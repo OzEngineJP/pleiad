@@ -306,17 +306,111 @@ if (isReviewMode()) prepareReviewHost({ dataDir: store.dataDir, backendIds: list
 // 起動が遅いとき（main は 60 秒で「まだ起動中」を出す。desktop/boot-wait.cjs）、どの段に掛かったかを後から読めるように
 const bootStages = [];
 const bootStage = name => { bootStages.push(`${name}=${Math.round(performance.now())}`); };
+
+// ---- 早い待ち受け ------------------------------------------------------------
+// 待ち受けは、重い起動の段（会話・タスク・worktree の読み込み。実データでは 1 分近くかかる）より前に始める。
+// 更新でサーバーが入れ替わる間、保持役の CLI は同じ URL を叩き続ける。待ち受けがないと、その間は ECONNREFUSED になり、
+// CLI の MCP クライアントは一度つなぎ損ねた HTTP の MCP をその run の間は再接続しない（動いていた子が pleiad_shell を使えなくなる。#386）。
+// 起動の途中で届いた要求の扱い:
+//   - 会話ごとの MCP・CLI の口（付け直したターンの CLI が叩き続ける URL）は、付け直したターンの口を戻し終えるまで断らずに保留する
+//     （core/boot-gate.mjs。上限は保留の時間 MCP_HOLD_MS と同時の数 MCP_HOLD_MAX。超えたら 503）
+//   - ほかは serving になる（準備が終わって通常の待ち受けに入る）まで 503・WebSocket は切る。まだ作っていない状態を読ませない
+// どちらも、ここで返すだけでデータには触れない（読むのも書くのも、保留が終わって handleRequest に渡ってから）。
+// main が起こしたサーバー（STARTED_BY_MAIN）は、データ置き場の鍵を待つより前から待ち受ける: 旧サーバーは終了の最初にポートを閉じ、
+// 鍵は終了の最後に放すので、鍵の後に待ち受けると、旧サーバーの後始末の間じゅうポートが閉じたままになる。
+// 旧サーバーがポートを手放した直後に取り、鍵が取れるまで（最長 LOCK_WAIT_MS）MCP の呼び出しを保留する。
+// 鍵が取れなければ、取ったポートをすぐ手放して終わる（下の鍵の待ちの失敗）。それ以外は、鍵とスキーマの後に待ち受ける
+const PORT = Number(BOOT_ENV.PLEIAD_PORT ?? 7420);
+const HOST = BOOT_ENV.PLEIAD_BIND ?? "127.0.0.1";
+// 試験用のつまみ（本番では未設定。PLEIAD_TEST_ で始まる）: 保留の時間の上限・同時の数の上限・鍵を待つ上限を小さくして、
+// 上限の動きを本物のサーバーで確かめる（tests/unit/mcp-boot-hold.mjs）
+const testGateKnob = name => Number(process.env[name]) > 0 ? Number(process.env[name]) : undefined;
+const mcpGate = createBootGate({ holdMs: testGateKnob('PLEIAD_TEST_BOOT_HOLD_LIMIT_MS'), maxHeld: testGateKnob('PLEIAD_TEST_BOOT_HOLD_MAX') });
+let serving = false;
+let handleRequest = null;   // 要求の本体（下の「要求の本体」で定める）。門を通った要求だけが渡る
+const MCP_HELD_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPENCODE_RELAY_PATH, OPS_PATH];
+const isHeldPath = (target = '') => { const pathname = target.split('?')[0]; return MCP_HELD_PATHS.some(p => pathname === p || pathname.startsWith(`${p}/`)); };
+const startingReply = res => {
+  res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '5' });
+  res.end(JSON.stringify({ error: 'Pleiad is starting' }));
+};
+const server = http.createServer(async (req, res) => {
+  if (!serving || !mcpGate.isOpen) {
+    if (!isHeldPath(req.url)) { if (!serving) return startingReply(res); }
+    else {
+      const outcome = await mcpGate.hold(res);
+      if (outcome === 'gone') return;
+      if (outcome === 'full' && mcpGate.stats().full === 1) console.log(`  [start] MCP calls held while starting reached the limit; refusing further ones with 503 until ready`);
+      if (outcome !== 'open') return startingReply(res);   // timeout（上限を過ぎた）・full（同時の数の上限）
+    }
+  }
+  if (!handleRequest) return startingReply(res);
+  return handleRequest(req, res);
+});
+// Windows は Hyper-V / WSL が TCP ポート範囲を予約するため、固定ポートが EACCES で落ちることがある。
+// `netsh interface ipv4 show excludedportrange protocol=tcp` で確認できる。範囲は再起動で動く。
+// 落ちるくらいなら空きポートへ逃がし、実際の URL を出す。
+// 付け直すターンがあるとき・main が起こしたサーバーは、固定のポートが塞がっていても空きポートへ移らず取れるまで待つ（上限 PORT_WAIT_MS。旧サーバーがポートを手放すのを待つ）:
+// 付け直したターンの MCP の口の URL はポートを含み、CLI が持っている URL は変えられない（docs/specs/host.md の 9）。上限を過ぎたら付け直しをあきらめ
+// （そのターンは restart の中断。adoptTurn の abandon）、これまでどおり空きポートへ移る
+const PORT_WAIT_MS = 10_000;
+const PORT_RETRY_MS = 40;
+let adoptingCount = 0;   // 付け直すターンの数（restoreAdoptedTurns の後に決まる）
+let adoptionKnown = false;   // 待ち受けは重い段より前に始めるので、付け直すターンの有無が決まる（adoptionKnown）まではあるかもしれないとして待つ
+let portDeadline = 0, portWaiting = false, portWaitNoted = false, adoptAbandoned = null, portTaken = false;
+const waitsForPort = () => !adoptionKnown || adoptingCount > 0 || (STARTED_BY_MAIN && PORT > 0);
+const onListenError = (err) => {
+  if (err.code !== "EACCES" && err.code !== "EADDRINUSE") throw err;
+  if (waitsForPort() && Date.now() < portDeadline) {
+    if (!portWaiting) console.log(`  port ${PORT} は使えない (${err.code})。${!adoptionKnown ? '付け直すターンの有無が決まるまで' : adoptingCount ? '付け直すターンがある' : 'main が起こした起動'}ので空くまで待つ（${PORT_WAIT_MS / 1000} 秒まで）。`);
+    else if (adoptionKnown && adoptingCount > 0 && !portWaitNoted) { portWaitNoted = true; console.log(`  port ${PORT} は付け直すターンがあるので空くまで待つ（${PORT_WAIT_MS / 1000} 秒まで）。`); }
+    portWaiting = true;
+    setTimeout(() => { server.once("error", onListenError); server.listen(PORT, HOST); }, PORT_RETRY_MS);
+    return;
+  }
+  // 付け直すターンがあれば（待ち受けを始めた時点ではまだ分からない）、adoptTurn が abandon として読む
+  adoptAbandoned = `port ${PORT} is not available (${err.code})`;
+  console.log(`  port ${PORT} は使えない (${err.code})。空きポートに切り替える。${adoptingCount ? '付け直すターンは中断として残す。' : ''}`);
+  server.listen(0, HOST);
+};
+server.once("error", onListenError);
+const listening = new Promise(resolve => server.once('listening', () => { portTaken = true; resolve(); }));
+/** 待ち受けを始める。waitMs: 固定のポートが塞がっているあいだ、空きポートへ移らずに待つ上限 */
+const beginListen = (waitMs) => {
+  portDeadline = Date.now() + waitMs;
+  bootStage('listen');
+  server.listen(PORT, HOST);
+};
+const EARLY_LISTEN = STARTED_BY_MAIN && PORT > 0;
+const lockWaitMs = testGateKnob('PLEIAD_TEST_LOCK_WAIT_MS') ?? LOCK_WAIT_MS;   // 試験用に短くできる（本番では未設定）
+if (EARLY_LISTEN) beginListen(lockWaitMs);   // 鍵が取れるまでの間に旧サーバーがポートを手放すのを待つ（鍵が取れなければ、この待ちごと終わる）
+
 const lockFrom = Date.now();
-const releaseDataLock = await acquireDataLockWait(store.dataDir, { timeoutMs: STARTED_BY_MAIN ? LOCK_WAIT_MS : 0 });
+let releaseDataLock;
+try {
+  releaseDataLock = await acquireDataLockWait(store.dataDir, { timeoutMs: STARTED_BY_MAIN ? lockWaitMs : 0 });
+} catch (error) {
+  if (EARLY_LISTEN) {
+    // 取ったポート（取れていなければ待ち）をすぐ手放して終わる。保留していた呼び出しはここで切れる（main は旧サーバーへ戻す）
+    console.error(`  [start] could not get the data lock; releasing port ${PORT}: ${String(error?.message ?? error)}`);
+    server.close();
+    server.closeAllConnections?.();
+    process.exit(1);
+  }
+  throw error;
+}
 const lockWaitedMs = Date.now() - lockFrom;
 if (STARTED_BY_MAIN && lockWaitedMs > 0) console.log(`  [start] got the data lock after ${lockWaitedMs} ms at=${Date.now()}`);
 bootStage('lock');
+// 鍵を待つ間の長い待ちは終わり。まだポートが取れていなければ、旧サーバーは鍵を手放す前にポートを閉じているはずなので、これまでどおり PORT_WAIT_MS だけ待つ
+if (EARLY_LISTEN && !portTaken) portDeadline = Date.now() + PORT_WAIT_MS;
 // 今までの利用者か: データ置き場に前の版が使った跡（設定・会話の記録の DB・形式番号・形式 1 の JSON）があるか（core/data-schema.mjs）。
 // 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見て、
 // 新しい置き場には印を書く（最初の起動が途中で落ちても、次の起動がこの版の作ったものを前の版の跡と取り違えない）
 const usedBefore = usedBeforeOf(store.dataDir);
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
+if (!EARLY_LISTEN) beginListen(PORT_WAIT_MS);   // main が起こしたのでなければ、鍵とスキーマの後に待ち受ける（上の「早い待ち受け」）
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
 // 委譲の段の Devin の候補を 1 回だけ外す（prefs.json の印で 1 回きり。core/prefs-migrations.mjs）。store が prefs.json を読む前に済ませる
 // （store の設定の書き込みの口 migratePrefs を通る）。画面には出さず、起動のログに 1 行だけ残す。失敗しても起動は止めない（印が立たないので、次の起動でやり直す）
@@ -543,8 +637,6 @@ import { COMMON_HEADERS, sendStatus } from './page-listener.mjs';
 
 // /tool-input の返事（数 MiB の入力）を縮める
 const gzipAsync = promisify(gzipCallback);
-const PORT =Number(BOOT_ENV.PLEIAD_PORT ?? 7420);
-const HOST = BOOT_ENV.PLEIAD_BIND ?? "127.0.0.1";
 const TOKEN = BOOT_ENV.PLEIAD_TOKEN ?? crypto.randomBytes(16).toString("hex");
 
 const NL = String.fromCharCode(10);
@@ -3266,27 +3358,8 @@ async function browserAttachment(sessionId, file) {
   }).catch(() => null);
 }
 
-// 待ち受けは起動の重い段（会話・タスク・worktree の読み込み）より前に始める（下の「早い待ち受け」）。起動の途中で届いた要求の扱い:
-//   - 会話ごとの MCP・CLI の口（付け直したターンの CLI が叩き続ける URL）は、付け直したターンの口を戻し終えるまで断らずに保留する（core/boot-gate.mjs）
-//   - ほかは serving になる（準備が終わって通常の待ち受けに入る）まで 503。まだ作っていない状態を読ませない
-const mcpGate = createBootGate();
-let serving = false;
-const MCP_HELD_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPS_PATH];
-const isHeldPath = (target = '') => { const pathname = target.split('?')[0]; return MCP_HELD_PATHS.some(p => pathname === p || pathname.startsWith(`${p}/`)); };
-const startingReply = res => {
-  res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '5' });
-  res.end(JSON.stringify({ error: 'Pleiad is starting' }));
-};
-
-const server = http.createServer(async (req, res) => {
-  if (!serving || !mcpGate.isOpen) {
-    if (!isHeldPath(req.url)) { if (!serving) return startingReply(res); }
-    else {
-      const outcome = await mcpGate.hold(res);
-      if (outcome === 'gone') return;
-      if (outcome === 'timeout') return startingReply(res);
-    }
-  }
+// 要求の本体（待ち受けは起動の早い段から始まる。上の「早い待ち受け」の server が、門を通した後にここへ渡す）
+handleRequest = async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const browserHandle = req.headers[BROWSER_SCOPE_HEADER];
   const browserScope = browserHandle === undefined ? null : takeBrowserScope(browserHandle);
@@ -3476,7 +3549,7 @@ const server = http.createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end("not found");
   }
-});
+};
 
 const wss = new WebSocketServer({ noServer: true });
 
@@ -3493,44 +3566,7 @@ server.on("upgrade", (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
 
-// ---- 早い待ち受け ------------------------------------------------------------
-// 待ち受けは、重い起動の段（turns・tasks・worktrees。実データでは 1 分近くかかる）より前、データ置き場のロックとスキーマを済ませた直後に始める。
-// 更新でサーバーが入れ替わる間、保持役の CLI は同じ URL を叩き続ける。ここで待ち受けないと、その間は ECONNREFUSED になり、
-// CLI の MCP クライアントは一度つなぎ損ねた HTTP の MCP をその run の間は再接続しない（動いていた子が pleiad_shell を使えなくなる。#386）。
-// 準備が終わる前に届いた MCP の呼び出しは断らずに保留し（mcpGate。上限 MCP_HOLD_MS）、付け直したターンの口を戻し終えてから処理する。
-// 通常の待ち受け（announce・画面・WebSocket）は、これまでどおり起動の最後（下の「待ち受けの完了」）から。
-//
-// Windows は Hyper-V / WSL が TCP ポート範囲を予約するため、固定ポートが EACCES で落ちることがある。
-// `netsh interface ipv4 show excludedportrange protocol=tcp` で確認できる。範囲は再起動で動く。
-// 落ちるくらいなら空きポートへ逃がし、実際の URL を出す。
-// 付け直すターンがあるとき・main が起こしたサーバーは、固定のポートが塞がっていても空きポートへ移らず取れるまで待つ（上限 PORT_WAIT_MS。旧サーバーがポートを手放すのを待つ）:
-// 付け直したターンの MCP の口の URL はポートを含み、CLI が持っている URL は変えられない（docs/specs/host.md の 9）。上限を過ぎたら付け直しをあきらめ
-// （そのターンは restart の中断。adoptTurn の abandon）、これまでどおり空きポートへ移る
-const PORT_WAIT_MS = 10_000;
-const PORT_RETRY_MS = 40;
-let adoptingCount = 0;   // 付け直すターンの数（restoreAdoptedTurns の後に決まる）
-let adoptionKnown = false;   // 待ち受けは重い段より前に始めるので、付け直すターンの有無が決まる（adoptionKnown）まではあるかもしれないとして待つ
-let portDeadline = 0, portWaiting = false, portWaitNoted = false, adoptAbandoned = null;
-const waitsForPort = () => !adoptionKnown || adoptingCount > 0 || (STARTED_BY_MAIN && PORT > 0);
-const onListenError = (err) => {
-  if (err.code !== "EACCES" && err.code !== "EADDRINUSE") throw err;
-  if (waitsForPort() && Date.now() < portDeadline) {
-    if (!portWaiting) console.log(`  port ${PORT} は使えない (${err.code})。${!adoptionKnown ? '付け直すターンの有無が決まるまで' : adoptingCount ? '付け直すターンがある' : 'main が起こした起動'}ので空くまで待つ（${PORT_WAIT_MS / 1000} 秒まで）。`);
-    else if (adoptionKnown && adoptingCount > 0 && !portWaitNoted) { portWaitNoted = true; console.log(`  port ${PORT} は付け直すターンがあるので空くまで待つ（${PORT_WAIT_MS / 1000} 秒まで）。`); }
-    portWaiting = true;
-    setTimeout(() => { server.once("error", onListenError); server.listen(PORT, HOST); }, PORT_RETRY_MS);
-    return;
-  }
-  // 付け直すターンがあれば（待ち受けを始めた時点ではまだ分からない）、adoptTurn が abandon として読む
-  adoptAbandoned = `port ${PORT} is not available (${err.code})`;
-  console.log(`  port ${PORT} は使えない (${err.code})。空きポートに切り替える。${adoptingCount ? '付け直すターンは中断として残す。' : ''}`);
-  server.listen(0, HOST);
-};
-server.once("error", onListenError);
-const listening = new Promise(resolve => server.once('listening', resolve));
-portDeadline = Date.now() + PORT_WAIT_MS;
-bootStage('listen');
-server.listen(PORT, HOST);
+// 待ち受けは起動の早い段（データ置き場の鍵の前。上の「早い待ち受け」）から始まっている。通常の待ち受けの完了は下の「待ち受けの完了」
 
 // ---- セッション一覧 ---------------------------------------------------------
 
@@ -14209,8 +14245,8 @@ for (const { card, source, ctx } of adopting) {
 const testGateDelayMs = Number(process.env.PLEIAD_TEST_BOOT_HOLD_MS) > 0 ? Number(process.env.PLEIAD_TEST_BOOT_HOLD_MS) : 0;
 void Promise.all(connectionsSettled).then(() => (testGateDelayMs ? new Promise(resolve => setTimeout(resolve, testGateDelayMs)) : null)).then(() => {
   mcpGate.open();
-  const { held, timedOut, gone } = mcpGate.stats();
-  console.log(`  [start] MCP gate opened after ${mcpGate.openedAfterMs} ms: held ${held} calls while starting (timed out ${timedOut}, dropped ${gone}), connections of ${adopting.length} adopted turns restored at=${Date.now()}`);
+  const { held, timedOut, gone, full } = mcpGate.stats();
+  console.log(`  [start] MCP gate opened after ${mcpGate.openedAfterMs} ms: held ${held} calls while starting (timed out ${timedOut}, dropped ${gone}, refused over the limit ${full}), connections of ${adopting.length} adopted turns restored at=${Date.now()}`);
 });
 await schedule.restore().catch(err => console.error('  再開の予定を戻せませんでした:', String(err?.message ?? err)));
 delegatedQueueReady = true;
