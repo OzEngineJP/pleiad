@@ -20,7 +20,7 @@
 #   WORK: the work folder path, chosen by main and recorded in the in-progress record. It must be a new direct child of the
 #         TARGET folder named .Pleiad.app.bridge.<suffix> (suffix: 6-32 letters or digits). swap creates it (root only, mode 700) and fails
 #         if it already exists. TARGET must be /Applications/Pleiad.app or <user's home>/Applications/Pleiad.app.
-#         If the user can already write the TARGET folder, the administrator step is refused (exit 11, no prompt)
+#         If the TARGET folder is not owned by root (like ~/Applications), the administrator step is refused (exit 11, no prompt)
 #   Exit codes (swap): 0 ok | 10 verification failed (signature, version, setuid/setgid) | 11 precondition broken (symlink, name, folder) | 1 other
 set -u
 
@@ -50,7 +50,6 @@ fi
 
 device_of() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1" 2>/dev/null; }
 owner_of() { stat -c %U "$1" 2>/dev/null || stat -f %Su "$1" 2>/dev/null; }
-group_of() { stat -c %G "$1" 2>/dev/null || stat -f %Sg "$1" 2>/dev/null; }
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
 
 # The home folder of USER (the only place besides /Applications the app may live)
@@ -61,19 +60,10 @@ home_of() {
   printf '%s' "$h"
 }
 
-# True when USER can write into DIR by its permission bits (owner, group or other class). Unknown counts as writable (fail closed)
-user_can_write() {
-  d=$1; u=$2
-  m=$(mode_of "$d") || return 0
-  o=${m#"${m%?}"}; m=${m%?}; g=${m#"${m%?}"}; m=${m%?}; w=${m#"${m%?}"}
-  if [ "$(owner_of "$d")" = "$u" ]; then bits=$w
-  else
-    bits=$o
-    gr=$(group_of "$d")
-    for x in $(id -Gn "$u" 2>/dev/null); do [ "$x" = "$gr" ] && bits=$g; done
-  fi
-  case "$bits" in [0-7]) ;; *) return 0 ;; esac
-  [ $((bits & 2)) -ne 0 ]
+# True when the folder is owned by root (like /Applications). Anyone else owning it (the user's ~/Applications) could rename or
+# replace a work folder placed in it, so the administrator step is not entered there. Unknown counts as not root (fail closed)
+root_owned() {
+  [ "$(owner_of "$1")" = root ]
 }
 
 copy_bundle() {
@@ -213,8 +203,12 @@ do_swap() {
   if [ "$(id -u)" = 0 ]; then chown -R -h 0:0 "$work/$APP_NAME" || exit 1; fi
   if has_setid "$work/$APP_NAME"; then exit 10; fi
   check_work || exit 11
-  verify_bundle "$work/$APP_NAME" "$req" || exit 10
-  check_version "$work/$APP_NAME" "$version" || exit 10
+  # If the work folder was swapped while the checks ran, the result says nothing about the copy: report the tampering (11) before a failed check (10)
+  verified=1
+  verify_bundle "$work/$APP_NAME" "$req" || verified=0
+  if [ "$verified" = 1 ]; then check_version "$work/$APP_NAME" "$version" || verified=0; fi
+  check_work || exit 11
+  [ "$verified" = 1 ] || exit 10
 
   # Hand the verified copy to the user while it is still inside the root-only work folder (never after the mv, where others can touch it).
   # Only entries with link count 1 (a hard link may point outside the tree)
@@ -312,10 +306,12 @@ do_main() {
 
   admin=0
   if needs_admin "$target" "$user"; then admin=1; fi
-  if [ "$admin" = 1 ] && user_can_write "$(dirname "$target")" "$user"; then
-    # The user can already write the target folder, so nothing there needs administrator privileges. And a work folder placed in a folder the user
-    # can write could be renamed or replaced by the user while the administrator step uses it. So do not elevate: refuse
-    err="the target folder is writable by the user: refusing the administrator step"
+  if [ "$admin" = 1 ] && ! root_owned "$(dirname "$target")"; then
+    # The target folder belongs to the user (like ~/Applications), so the user could rename or replace a work folder placed in it
+    # while the administrator step uses it, and nothing there needs administrator privileges anyway. So do not elevate: refuse.
+    # A root-owned folder (like /Applications, root:admin 775) is fine: only root and the admin group can change it,
+    # and check_work stops the swap before each step if the work folder was tampered with
+    err="the target folder is not owned by root: refusing the administrator step"
     status=11
   else
     err=$(run_swap "$elevate" "$admin" "$body" "$staged" "$target" "$legacy" "$user" "$group" "$req" "$version" "$work" 2>&1)

@@ -503,7 +503,7 @@ export default async function (t) {
       };
       const mainArgs = (s, { elevate = 'none', pid = s.dead, req = REQ, version = '2.0.0' } = {}) => ['-c', body, 'sh', 'main', String(pid), s.stagedApp, s.targetApp, s.legacyDir, s.marker, s.record, user, group, elevate, version, req, s.work];
       const envOf = (s, env = {}) => ({ ...process.env, PATH: `${s.bin}:${process.env.PATH}`, PLEIAD_BRIDGE_BODY: body, PLEIAD_BRIDGE_PATH: s.bin, PLEIAD_BRIDGE_HOME: s.root,
-        PLEIAD_BRIDGE_CODESIGN: path.join(s.bin, 'codesign'), PLEIAD_BRIDGE_SPCTL: path.join(s.bin, 'spctl'), PLEIAD_BRIDGE_PLISTBUDDY: path.join(s.bin, 'PlistBuddy'), BRIDGE_TEST_APPS: s.apps, ...env });
+        PLEIAD_BRIDGE_CODESIGN: path.join(s.bin, 'codesign'), PLEIAD_BRIDGE_SPCTL: path.join(s.bin, 'spctl'), PLEIAD_BRIDGE_PLISTBUDDY: path.join(s.bin, 'PlistBuddy'), BRIDGE_TEST_APPS: s.apps, BRIDGE_TEST_ROOT_DIR: s.apps, ...env });
       const runMain = (s, { elevate = 'none', env = {}, pid, version } = {}) => spawnSync('/bin/sh', mainArgs(s, { elevate, pid, version }), { encoding: 'utf8', env: envOf(s, env), timeout: 60_000 });
       const runMainAsync = (s, { elevate = 'none', env = {}, pid } = {}) => new Promise((resolve) => {
         const started = Date.now(); let stdout = '';
@@ -525,7 +525,10 @@ export default async function (t) {
           ...(signal ? [`if [ "$n" -eq ${signalAt} ]; then /bin/mv "$@"; kill -${signal} "$PPID"; exit 0; fi`] : []), 'exec /bin/mv "$@"']), { mode: 0o755 });
       };
       /** 管理者権限の身代わり: 書けない場所を書けるようにして（確認に通った体）、本文を渡された引数のまま走らせる */
-      const adminShims = (s) => {
+      // 入れ先のフォルダーを root の持ち物に見せる stat（非 root の試験では root の持ち主を作れない。/Applications の形）。環境 BRIDGE_TEST_ROOT_DIR のパスの %U だけを root にする
+      const rootOwnedFolder = (s) => fs.writeFileSync(path.join(s.bin, 'stat'), sh(['if [ "$1" = -c ] && [ "$2" = %U ] && [ "$3" = "$BRIDGE_TEST_ROOT_DIR" ]; then echo root; exit 0; fi', 'exec /usr/bin/stat "$@"']), { mode: 0o755 });
+      const adminShims = (s, { rootFolder = true } = {}) => {
+        if (rootFolder) rootOwnedFolder(s);
         fs.writeFileSync(path.join(s.bin, 'sudo'), sh(['[ "$1" = -n ] && shift', `printf '%s\\n' "$# $1 $2 $4 $5" > "${s.root}/sudo.args"`, `printf '%s' "$3" > "${s.root}/sudo.body"`, 'chmod 755 "$BRIDGE_TEST_APPS"', 'exec "$@"']), { mode: 0o755 });
         fs.writeFileSync(path.join(s.bin, 'osascript'), sh(['while [ "$1" = -e ]; do shift 2; done', 'if [ -n "${BRIDGE_TEST_CANCEL:-}" ]; then echo "execution error: User canceled. (-128)" >&2; exit 1; fi',
           'body=$1; shift', `printf '%s\\n' "$# $1 $4" > "${s.root}/osascript.args"`, `printf '%s' "$body" > "${s.root}/osascript.body"`, 'chmod 755 "$BRIDGE_TEST_APPS"', 'exec /bin/sh -c "$body" sh swap "$@"']), { mode: 0o755 });
@@ -639,7 +642,7 @@ export default async function (t) {
       }
       {
         // 管理者権限が要る（入れ先のフォルダーが書けない）: 権限の求め方が none なら、失敗として巻き戻し・旧い版を起こす
-        const s = scenario('swap-need-admin');
+        const s = scenario('swap-need-admin'); rootOwnedFolder(s);
         fs.chmodSync(s.apps, 0o555);
         const r = runMain(s, { elevate: 'none' });
         fs.chmodSync(s.apps, 0o755);
@@ -782,8 +785,11 @@ export default async function (t) {
         const rs = runMain(sym);
         t.ok('作業場所が symlink に差し替えられたら止まる（終了コード 11・旧い版のまま・symlink の先を消さない・legacy-app は空）', rs.status === 11 && idOf(sym.targetApp) === OLD_ID
           && fs.lstatSync(sym.work).isSymbolicLink() && fs.existsSync(path.join(sym.root, 'moved', 'Pleiad.app')) && !fs.existsSync(path.join(sym.legacyDir, 'Pleiad.app')));
+        // 作業場所を作り直された形（写しの無い、モード 755 の別のフォルダー）。確かめの結果は作り直された木の物なので、確かめの失敗（10）より先に差し替え（11）として止まる。
+        // 限界: 非 root の試験では、作り直したフォルダーも同じ利用者の持ち物になり、モードを 700 にされると check_work では見分けられない（そのときは写しが無いので確かめが 10 で止まる）。
+        // 本番は root が走らせるので、利用者が作り直した場所は持ち主（root でない）で弾ける。持ち主の側は下の swap-work-owner（stat の差し替え）で試す
         const wide = scenario('swap-work-mode');
-        hijack(wide, `chmod 755 "${wide.work}"`);
+        hijack(wide, `mv "${wide.work}" "${wide.root}/moved" && mkdir -m 755 "${wide.work}"`);
         const rw = runMain(wide);
         t.ok('作業場所のモードが 700 でなくなったら止まる（終了コード 11・旧い版のまま）', rw.status === 11 && idOf(wide.targetApp) === OLD_ID && !fs.existsSync(path.join(wide.legacyDir, 'Pleiad.app')) && stepOf(wide) === 'swap');
         const foreignOwner = scenario('swap-work-owner');
@@ -814,15 +820,23 @@ export default async function (t) {
         t.ok('戻しは入れ先の path に rm を向けない', !lines.some(line => line.startsWith('rm ') && line.split(' ').includes(s.targetApp)));
       }
       {
-        // 利用者が書ける入れ先のフォルダーなら、管理者の段に入らず断る（作業場所を利用者が差し替えられるため。管理者は要らないはず）
-        const s = scenario('swap-user-writable'); adminShims(s);
+        // 入れ先のフォルダーの持ち主が root でなければ（~/Applications の形）、管理者の段に入らず断る（作業場所を利用者が差し替えられるため。管理者は要らないはず）。
+        // root の持ち物のフォルダー（/Applications の形。root:admin の 775 で、利用者は admin グループ）は入る。非 root の試験では root の持ち主を作れないので、
+        // stat の差し替えでフォルダーの持ち主だけを root に見せる（持ち主を比べる owner_of の先を試す）
+        const s = scenario('swap-user-owned'); adminShims(s, { rootFolder: false });
         const r = runMain(s, { elevate: 'sudo', env: { PLEIAD_BRIDGE_FORCE_ADMIN: '1' } });
-        t.ok('管理者の段が要る扱いでも、利用者が書ける入れ先のフォルダーなら管理者の段に入らず断る（終了コード 11・sudo を呼ばない・旧い版のまま・step=swap）',
+        t.ok('管理者の段が要る扱いでも、入れ先のフォルダーが利用者の持ち物なら管理者の段に入らず断る（終了コード 11・sudo を呼ばない・旧い版のまま・step=swap）',
           r.status === 11 && !fs.existsSync(path.join(s.root, 'sudo.args')) && idOf(s.targetApp) === OLD_ID && stepOf(s) === 'swap' && opened(s) === `-n ${s.targetApp}`);
-        const locked = scenario('swap-user-locked'); adminShims(locked);
-        fs.chmodSync(locked.apps, 0o555);
-        const rl = runMain(locked, { elevate: 'sudo', env: { PLEIAD_BRIDGE_FORCE_ADMIN: '1' } });
-        t.ok('利用者が書けない入れ先のフォルダーなら、管理者の段に入る', rl.status === 0 && fs.existsSync(path.join(locked.root, 'sudo.args')) && idOf(locked.targetApp) === TEST_ID);
+        const rootFolder = (label, mode) => {
+          const x = scenario(label); adminShims(x);
+          fs.chmodSync(x.apps, mode);
+          return { x, r: runMain(x, { elevate: 'sudo', env: { PLEIAD_BRIDGE_FORCE_ADMIN: '1' } }) };
+        };
+        const grp = rootFolder('swap-root-group-writable', 0o775);
+        t.ok('入れ先のフォルダーが root の持ち物で、グループに書ける（/Applications の形）なら、管理者の段に入る（断らない・sudo を呼ぶ・新しい版が入る）',
+          grp.r.status === 0 && fs.existsSync(path.join(grp.x.root, 'sudo.args')) && idOf(grp.x.targetApp) === TEST_ID);
+        const lock = rootFolder('swap-root-locked', 0o555);
+        t.ok('入れ先のフォルダーが root の持ち物で、利用者が書けないなら、管理者の段に入る', lock.r.status === 0 && fs.existsSync(path.join(lock.x.root, 'sudo.args')) && idOf(lock.x.targetApp) === TEST_ID);
       }
       {
         // 本文は ASCII だけ（osascript の argv の文字コードを実機で確かめていない）。PATH は決まった場所に固定する
