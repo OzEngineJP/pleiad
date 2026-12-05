@@ -23,9 +23,16 @@ export default async function (t) {
   t.ok('installer.nsh は HKCU と HKLM の両方を見る（/currentuser・/allusers）', /pleiadRevertOne HKCU "\/currentuser"/.test(nsh) && /pleiadRevertOne HKLM "\/allusers"/.test(nsh));
   t.ok('installer.nsh は失敗したら入れずに止め、データを消すコマンドを持たない（RMDir・Delete は新 GUID のレジストリ以外に無い）', /SetErrorLevel 3/.test(nsh) && !/RMDir|\bDelete\s/.test(nsh.split(/!macro customInstall\r?\n/)[0]));
   t.ok('新 GUID のインストーラー自身は自分を消さない（APP_GUID の比較で囲う）', nsh.includes('!if "${APP_GUID}" != "${PLEIAD_NEW_GUID}"'));
-  t.ok('製品のビルドでは template 既定のエラーの窓（旧版の削除の失敗）に /SD を付けない（試験のビルドだけ PLEIAD_TEST_SILENT_DIALOG で /SD IDOK）',
-    /!ifdef PLEIAD_TEST_SILENT_DIALOG\s+MessageBox [^\r\n]*\$\(uninstallFailed\)[^\r\n]*\/SD IDOK\s+!else\s+MessageBox MB_OK\|MB_ICONEXCLAMATION "\$\(uninstallFailed\): \$R0"[ \t]*\r?\n/.test(nsh)
-    && !/^\s*!define\s+PLEIAD_TEST_SILENT_DIALOG\b/m.test(nsh));
+  {
+    // 製品のビルド（PLEIAD_TEST_SILENT_DIALOG が無い側）の revert の部分を取り出す。MessageBox は 2 つ（旧版の削除の失敗・新版の片付けの失敗）で、どちらにも /SD を付けない
+    const revert = nsh.split(/!macro customInstall\r?\n/)[0];
+    const product = revert.replace(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG\r?\n[\s\S]*?^[ \t]*!else\r?\n([\s\S]*?)^[ \t]*!endif\r?\n/gm, '$1');
+    const boxes = product.split(/\r?\n/).filter(l => /^\s*MessageBox\b/.test(l));
+    t.ok('製品のビルドでは MessageBox（旧版の削除の失敗・新版の片付けの失敗）に /SD を付けず、黙って入れるときも窓を出す（試験のビルドだけ PLEIAD_TEST_SILENT_DIALOG で /SD IDOK）',
+      boxes.length === 2 && boxes.every(l => !/\/SD\b/.test(l)) && /\$\(uninstallFailed\)/.test(boxes[0]) && /Could not remove the renamed Pleiad/.test(boxes[1])
+      && (revert.match(/^[ \t]*!ifdef PLEIAD_TEST_SILENT_DIALOG/gm) ?? []).length === 2
+      && !/^\s*!define\s+PLEIAD_TEST_SILENT_DIALOG\b/m.test(nsh));
+  }
   t.ok('試験用の GUID は 2 つとも本物と重ならず、互いに違う', (() => { try { assertRevertIsolated(); return OLD.guid !== NEW.guid; } catch { return false; } })());
   t.ok('試験用の製品名・パッケージ名（インストール先・データの名前になる）に ply・pleiad を含まない（本物と間違えて触れない）', [OLD, NEW].every(a => !/ply|pleiad/i.test(`${a.productName} ${a.packageName}`)));
   t.ok('試験の変種: old は new の GUID を片付ける、control は何にも当たらない、new は自分の GUID', VARIANTS.old.guid === NEW.guid && VARIANTS.old.app === OLD && VARIANTS.new.app === NEW && VARIANTS.control.guid !== NEW.guid && VARIANTS.control.guid !== OLD.guid);

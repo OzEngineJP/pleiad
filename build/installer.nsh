@@ -95,7 +95,12 @@
     !insertmacro pleiadRevertOne HKLM "/allusers"
     ${if} $pleiadRevFail != ""
       DetailPrint "The renamed Pleiad could not be removed. Aborting so that two copies are not left side by side."
-      MessageBox MB_OK|MB_ICONSTOP "Could not remove the renamed Pleiad that is already installed, so this older version was not installed. Please quit Pleiad first (also from the tray icon), then run this installer again. If it still fails, uninstall the renamed Pleiad from Windows Settings > Apps and run this installer again. Your data was not touched." /SD IDOK
+      ; 黙って入れる（/S）ときも窓を出す（/SD を付けない）。失敗したまま何も出ずにアプリが戻らない、を避ける。試験のビルドだけ /SD IDOK（上の窓と同じ）
+      !ifdef PLEIAD_TEST_SILENT_DIALOG
+        MessageBox MB_OK|MB_ICONSTOP "Could not remove the renamed Pleiad that is already installed, so this older version was not installed. Please quit Pleiad first (also from the tray icon), then run this installer again. If it still fails, uninstall the renamed Pleiad from Windows Settings > Apps and run this installer again. Your data was not touched." /SD IDOK
+      !else
+        MessageBox MB_OK|MB_ICONSTOP "Could not remove the renamed Pleiad that is already installed, so this older version was not installed. Please quit Pleiad first (also from the tray icon), then run this installer again. If it still fails, uninstall the renamed Pleiad from Windows Settings > Apps and run this installer again. Your data was not touched."
+      !endif
       SetErrorLevel 3
       Quit
     ${endIf}
