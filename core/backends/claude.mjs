@@ -1362,7 +1362,11 @@ export const backend = {
       }
       // 裏の作業と main の状態（background / phase）。変わったときだけ出る
       for (const ev of tracker.observe(message)) send(ev, replay);
-      if (!replay) settleInput();
+      // 上限で断られたのに裏の作業（local_bash・subagent）が残っている間は、入力が閉じられず query が終わらない（tracker.canCloseInput）。
+      // 終わらない限り limited の turnResult が出ず、server は別の委譲先へ切り替えられず、追加の指示も断られた main に積まれたままになる（2026-12-04）。
+      // 断られた main は裏の完了通知で再開しても同じ上限に当たるだけなので、待たずに入力を閉じる（CLI は残った裏の作業を止めて終わる）。
+      if (!replay && limit && !stop && tracker.tasks.length && (message.type === 'result' || tracker.phase === 'waiting')) closeInput();
+      else if (!replay) settleInput();
     };
 
     // 付け直し: 印から ack まで（旧サーバーが処理し終えた分）を読み直し、実行中のスナップショット・途中送信の控え・裏の作業・使用量を作る。

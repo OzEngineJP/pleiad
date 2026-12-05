@@ -4499,7 +4499,7 @@ function makeEmit(turn) {
       agentTasks?.observe(turn.info.sessionId, event); sessionCommands?.observe(turn.info.sessionId, event);
       // 委譲の子が仕事を始めた印。再生でも立てる（起きた仕事の記録の再生は、起きたことの証拠）
       const execution = taskExecutions.get(turn.info.sessionId);
-      if (execution && !execution.touched
+      if (execution && !execution.touched && !event.apiError
         && (REROUTE_TOUCHED_EVENTS.has(event.type) || (event.type === 'activity' && REROUTE_TOUCHED_ACTIVITY.has(event.state)))) execution.touched = true;
     }
     // git でしたこと（PR の作成など）をターンの終わりの要約に使う

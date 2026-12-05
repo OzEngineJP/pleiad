@@ -150,6 +150,42 @@ export default async function (t) {
     } finally { restore(); }
   }
 
+  // 互換の接続先の 402 も limited。合成の発言は text.end の apiError の印つき
+  {
+    const { q, restore } = fakeSdk();
+    try {
+      const turn = await startTurn();
+      q.push(init(), { type: 'assistant', session_id: SESSION, error: 'unknown', isApiErrorMessage: true, apiErrorStatus: 402, apiErrorType: 'billing_error',
+        message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 402 usage cap' }] } },
+      { ...errorResult(), api_error_status: 402 });
+      await until(turn.settled);
+      t.ok('402 の合成の発言だけで終わったターンは limited', results(turn.events) === 'limited', results(turn.events));
+      t.ok('合成の発言の text.end に apiError の印が付く', turn.events.find((e) => e.type === 'text.end')?.apiError === true);
+    } finally { restore(); }
+  }
+
+  // 裏のコマンドが生きている間に上限で断られたら、裏の完了を待たずに入力を閉じ、limited でターンを終える
+  // （終わらないと server が次の候補へ切り替えられず、追加の指示も断られた main に積まれたままになった）
+  for (const [label, limitRows] of [
+    ['429（rate_limit）', () => [{ type: 'assistant', session_id: SESSION, error: 'rate_limit', message: { role: 'assistant', content: [] } }, errorResult()]],
+    ['互換の接続先の 402', () => [{ type: 'assistant', session_id: SESSION, error: 'unknown', isApiErrorMessage: true, apiErrorStatus: 402, apiErrorType: 'billing_error',
+      message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 402 usage cap' }] } }, { ...errorResult(), api_error_status: 402 }]],
+  ]) {
+    const { q, restore } = fakeSdk();
+    try {
+      const turn = await startTurn();
+      q.push(init(),
+        start(), toolUse("toolu_bash", "Bash"), stop("tool_use"),
+        { type: "system", subtype: "task_started", task_id: "bsrv", task_type: "local_bash", description: "npm run dev", tool_use_id: "toolu_bash", session_id: SESSION },
+        { type: "system", subtype: "task_updated", task_id: "bsrv", patch: { is_backgrounded: true }, session_id: SESSION },
+        { type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "bsrv", task_type: "local_bash", description: "npm run dev" }], session_id: SESSION },
+        toolResult("toolu_bash", "moved to the background (ID: bsrv)."),
+        ...limitRows());
+      t.ok(`${label}: 裏のコマンドが生きていても、上限で断られたらターンが終わる`, await until(turn.settled), `settled=${turn.settled()} inputClosed=${q.inputClosed}`);
+      t.ok(`${label}: turnResult は limited が 1 回`, results(turn.events) === 'limited', results(turn.events));
+    } finally { restore(); }
+  }
+
   // ---- 3. 裏へ回ったまま終わらないコマンドが残ると、報告の後もターンは終わらない
   {
     const { q, restore } = fakeSdk({
