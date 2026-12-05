@@ -30,6 +30,20 @@
       "selectMainAria": "{{name}} をメインのホストにする",
       "allowChildAria": "{{name}} を子にも許可",
       "allowChildDisabledAria": "{{name}} は子に使えません"
+    },
+    "filter": {
+      "triggerAria": "絞り込み",
+      "add": "フィルター",
+      "addAria": "フィルターを追加",
+      "search": "絞り込む",
+      "searchAria": "フィルターの種類を絞り込む",
+      "searchValuesAria": "{{kind}} の値を絞り込む",
+      "kindsAria": "フィルターの種類",
+      "valuesAria": "{{kind}} の値",
+      "noMatches": "一致する候補がありません",
+      "deleteAria": "{{kind}} のフィルターを削除",
+      "chipAria": "{{kind}} のフィルター",
+      "chipWithValueAria": "{{kind}} のフィルター: {{value}}"
     }
   },
   "todoTabs": {
