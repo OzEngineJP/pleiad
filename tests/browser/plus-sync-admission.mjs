@@ -1,4 +1,4 @@
-// 設定 › Pleiad Plus の同期。偽の Plus と隔離した PC で承認済みの 5 場面を通す。
+// 設定 › 一般 › 設定の同期（ログインと PC の登録し直しは設定 › Pleiad Plus）。偽の Plus と隔離した PC で承認済みの 5 場面を通す。
 // ホームと CLAUDE_CONFIG_DIR は試験の置き場に向ける（本物の ~/.claude には触らない）。
 // 実行: node tests/browser/plus-sync-admission.mjs   （PLUS_SYNC_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
 import fs from 'node:fs';
@@ -97,22 +97,36 @@ async function startPc(label, name) {
       throw new Error(`${label}: ${sel} を押せない（同期の節: ${tx.slice(0, 300)}）`);
     }
   };
-  pc.openPlus = async () => {
+  // 設定を開き（開いていなければ）、列の項目を押してその面を出す
+  const openSettingsPage = async (tab, panel) => {
     await page.waitForSelector('html[data-agent-gate]', { state: 'attached' });
-    const button = await page.locator('#onboardingDialog').evaluate(dialog => dialog.open) ? '#onboardingGear' : '#settings';
-    await page.locator(button).click();
-    await page.waitForSelector('body.settings #settingsView');
-    await page.waitForSelector('#plusTab:not([hidden])');
-    await page.locator('#plusTab').click();
-    await page.waitForSelector('#plusPanel:not([hidden])');
+    if (!(await page.locator('body.settings #settingsView').count())) {
+      const button = await page.locator('#onboardingDialog').evaluate(dialog => dialog.open) ? '#onboardingGear' : '#settings';
+      await page.locator(button).click();
+      await page.waitForSelector('body.settings #settingsView');
+    }
+    await page.waitForSelector(`#${tab}:not([hidden])`);
+    // たたまれた分類の中なら、先に分類を開く
+    const links = await page.locator(`#${tab}`).evaluate(el => el.closest('[id^="settings-category-"]')?.id ?? '');
+    if (links.endsWith('-links')) {
+      const category = page.locator(`#${links.slice(0, -'-links'.length)}`);
+      if ((await category.getAttribute('aria-expanded')) === 'false') await category.click();
+    }
+    await page.locator(`#${tab}`).click();
+    await page.waitForSelector(`#${panel}:not([hidden])`);
   };
+  // 設定 › Pleiad Plus（ログイン・この PC の登録）
+  pc.openPlus = () => openSettingsPage('plusTab', 'plusPanel');
+  // 設定 › 一般 › 設定の同期（同期の行・承認・始め直しの知らせ）
+  pc.openSync = () => openSettingsPage('syncTab', 'syncPanel');
   pc.reregister = async () => {
     const before = pc.hostId;
+    await pc.openPlus();
     await pc.click('#plusPanel [data-fk="hostReregister"]');
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
       const match = Object.values(plus.state.hosts).find(h => h.uid === UID && h.name === name);
-      if (match) { pc.hostId = match.hostId; return before !== pc.hostId; }
+      if (match) { pc.hostId = match.hostId; await pc.openSync(); return before !== pc.hostId; }
       await page.waitForTimeout(100);
     }
     throw new Error(`${label}: 登録が戻らない`);
@@ -147,6 +161,7 @@ async function startPc(label, name) {
       if (!pc.hostId) await page.waitForTimeout(100);
     }
   }
+  await pc.openSync();
   await page.waitForSelector('#plusSyncSection', { timeout: 20_000 });
   return pc;
 }
@@ -210,10 +225,10 @@ try {
   await desk.page.locator('#backToChat').click();
   await desk.page.locator('#notifBell').click();
   const notifTx = await desk.waitText('#notifPanel', 'LAPTOP-7 が同期の許可を待っています', 15_000);
-  ok('通知: あなた待ちに 1 行・場所は「設定 › Pleiad Plus」', notifTx.includes('設定 › Pleiad Plus'), notifTx.slice(0, 300));
+  ok('通知: あなた待ちに 1 行・場所は「設定 › 設定同期」', notifTx.includes('設定 › 設定同期'), notifTx.slice(0, 300));
   await desk.shots('approval-notice', { only1280: true });
   await desk.page.locator('#notifPanel .nrow', { hasText: '同期の許可を待っています' }).first().click();
-  await desk.page.waitForSelector('#plusPanel:not([hidden])', { timeout: 10_000 });
+  await desk.page.waitForSelector('#syncPanel:not([hidden])', { timeout: 10_000 });
   if (!(await desk.page.locator('#plusSyncApproval[open]').count())) {
     await desk.page.locator('#plusSyncSection [data-fk="syncNow"]').click();
     await desk.page.waitForSelector('#plusSyncApproval[open]', { timeout: 30_000 });
@@ -237,6 +252,7 @@ try {
 
   // 04: 前の PC は、自分が知っている PC だと確かめてから申し込める。
   await old.click('#plusSyncSection [data-fk="syncNow"]');
+  await old.openPlus();
   await old.waitText('#plusPanel', '登録から外されています');
   ok('04: 1 回の操作で新しい登録に戻る', await old.reregister());
   tx = await old.waitText('#plusSyncSection', 'DESKTOP-3 で同期が始め直されました');
@@ -254,16 +270,20 @@ try {
   const next = await startPc('next', 'NEW-PC');
   await next.waitText('#plusSyncSection', 'に始まります');
   await desk.click('#plusSyncSection [data-fk="syncNow"]');
-  tx = await desk.waitText('#plusPanel', 'NEW-PC が同期を始め直そうとしています');
-  ok('05: 登録が外れた PC に知らせと止める操作を表示する',
-    tx.includes('心当たりがなければ止めてください') && tx.includes('この PC を登録し直す') && !tx.includes('鍵'), tx);
+  tx = await desk.waitText('#syncPanel', 'NEW-PC が同期を始め直そうとしています');
+  await desk.openPlus();
+  const removedTx = await desk.waitText('#plusPanel', 'この PC を登録し直す');
+  await desk.openSync();
+  ok('05: 登録が外れた PC に知らせと止める操作を表示する（登録し直す操作は Plus の面）',
+    tx.includes('心当たりがなければ止めてください') && removedTx.includes('この PC を登録し直す') && !tx.includes('鍵') && !removedTx.includes('鍵'), `${tx} / ${removedTx}`);
   await desk.shots('05-recovery-alert');
   await desk.page.locator('#backToChat').click();
   await desk.page.locator('#notifBell').click();
   const recTx = await desk.waitText('#notifPanel', 'NEW-PC が同期を始め直そうとしています');
-  ok('05: 通知から設定に戻れる', recTx.includes('設定 › Pleiad Plus'), recTx);
+  ok('05: 通知から設定に戻れる', recTx.includes('設定 › 設定同期'), recTx);
   await desk.shots('05-recovery-notice');
   await desk.page.locator('#notifPanel .nrow', { hasText: '同期を始め直そうとしています' }).first().click();
+  await desk.page.waitForSelector('#syncPanel:not([hidden])', { timeout: 10_000 });
   await desk.click('#plusSyncSection [data-fk="syncRecoveryStop"]');
   await desk.waitText('#plusSyncSection', '止めました');
   ok('05: 今の鍵の署名で始め直しを取り消す', !ledger().recovery);
@@ -290,8 +310,11 @@ try {
     } finally { resolve(); }
   }
   for (const pc of [desk, lap, old, next]) {
+    await pc.openSync();
+    const sync = await pc.page.locator('#syncPanel').textContent();
+    await pc.openPlus();
     const panel = await pc.page.locator('#plusPanel').textContent();
-    ok(`${pc.label}: Pleiad Plus の設定に「鍵」を表示しない`, !panel.includes('鍵'), panel);
+    ok(`${pc.label}: 設定同期と Pleiad Plus の設定に「鍵」を表示しない`, !sync.includes('鍵') && !panel.includes('鍵'), `${sync} / ${panel}`);
     await pc.ctx.close();
   }
 } finally {

@@ -146,7 +146,7 @@ export function OpenRouterSettings({ source, t, keys, voice, refresh, onMessage 
     };
   }, [source, keys, voice, t, registering, selection, viaPlus, plus, deferred, isVoice, use, title, selectLabel, pickerFocus, registerFocus, refresh, onMessage]);
 
-  return <section className="nf-section"><h4>{title}</h4>
+  return <section className="nf-section">{!isVoice && <h4>{title}</h4>}
     <div className="nf-card" ref={root} />
     {(!isVoice || !deferred) && <p className="mp-note">{isVoice ? t('apiKeys.voice.note') : t('apiKeys.computer.note')}</p>}
     {!isVoice && <p className="rm-state" role="status">{message}</p>}
