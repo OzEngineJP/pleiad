@@ -1085,7 +1085,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "c72e5204555a"
+      "input": "d81a1be29e49"
     },
     {
       "id": "browser.useProfile",
@@ -3863,66 +3863,6 @@
       "input": "0a55072ffef3"
     },
     {
-      "id": "plus.syncInbox",
-      "risk": "read",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": false,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "25c7d85c859a"
-    },
-    {
-      "id": "plus.syncInboxDrop",
-      "risk": "write",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": true,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "40c27295d5d7"
-    },
-    {
-      "id": "plus.syncInboxItem",
-      "risk": "read",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": false,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "8e648f8576fc"
-    },
-    {
-      "id": "plus.syncInboxTake",
-      "risk": "write",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": true,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "40c27295d5d7"
-    },
-    {
       "id": "plus.syncNow",
       "risk": "write",
       "riskOf": false,
@@ -3938,37 +3878,7 @@
       "input": "25c7d85c859a"
     },
     {
-      "id": "plus.syncOpenConflicts",
-      "risk": "write",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": true,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "25c7d85c859a"
-    },
-    {
       "id": "plus.syncRecoveryStop",
-      "risk": "write",
-      "riskOf": false,
-      "scope": "global",
-      "modeGate": true,
-      "hostScreenOnly": true,
-      "surfaces": {
-        "ui": true,
-        "mcp": false,
-        "cli": false
-      },
-      "legacyCommand": null,
-      "input": "25c7d85c859a"
-    },
-    {
-      "id": "plus.syncReset",
       "risk": "write",
       "riskOf": false,
       "scope": "global",
@@ -4035,7 +3945,7 @@
         }
       },
       "legacyCommand": "setRemoteResident",
-      "input": "1f4b75a6de1e"
+      "input": "5ce74a75cdd4"
     },
     {
       "id": "remote.status",
@@ -6100,21 +6010,24 @@
       ]
     },
     {
-      "key": "childThreadRenderer",
-      "risk": "write",
-      "riskOf": false,
-      "writable": true,
-      "prefKeys": [
-        "childThreadRenderer"
-      ]
-    },
-    {
-      "key": "chromeAutoAllow",
+      "key": "browserAccess",
       "risk": "write",
       "riskOf": true,
       "writable": true,
       "prefKeys": [
-        "chromeAutoAllow"
+        "browserAccess",
+        "confirmAgentSites",
+        "confirmExternalLoads"
+      ]
+    },
+    {
+      "key": "browserSites",
+      "risk": "write",
+      "riskOf": true,
+      "writable": true,
+      "prefKeys": [
+        "agentSitePermissions",
+        "externalSitePermissions"
       ]
     },
     {
@@ -6142,6 +6055,15 @@
       "writable": true,
       "prefKeys": [
         "chromeProfileNotes"
+      ]
+    },
+    {
+      "key": "chromeProfiles",
+      "risk": "write",
+      "riskOf": true,
+      "writable": true,
+      "prefKeys": [
+        "chromeProfiles"
       ]
     },
     {
@@ -6248,15 +6170,6 @@
       "writable": true,
       "prefKeys": [
         "externalSitePermissions"
-      ]
-    },
-    {
-      "key": "instructionBudget",
-      "risk": "write",
-      "riskOf": false,
-      "writable": true,
-      "prefKeys": [
-        "instructionBudget"
       ]
     },
     {
@@ -6379,7 +6292,7 @@
     {
       "key": "voice",
       "risk": "write",
-      "riskOf": true,
+      "riskOf": false,
       "writable": true,
       "prefKeys": [
         "voice"
@@ -6424,14 +6337,14 @@
       "agent-bound-never-full": "human-only=hidden",
       "agent-bound-readonly": "human-only=hidden"
     },
-    "childThreadRenderer": {
-      "human": "write=allow",
-      "agent-unbound": "write=allow",
-      "agent-bound-ask": "write=allow",
-      "agent-bound-never-full": "write=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
+    "browserAccess": {
+      "human": "write=allow guarded=allow",
+      "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
+      "agent-bound-ask": "write=allow guarded=ask",
+      "agent-bound-never-full": "write=allow guarded=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
     },
-    "chromeAutoAllow": {
+    "browserSites": {
       "human": "write=allow guarded=allow",
       "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
       "agent-bound-ask": "write=allow guarded=ask",
@@ -6458,6 +6371,13 @@
       "agent-bound-ask": "write=allow",
       "agent-bound-never-full": "write=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
+    },
+    "chromeProfiles": {
+      "human": "write=allow guarded=allow",
+      "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
+      "agent-bound-ask": "write=allow guarded=ask",
+      "agent-bound-never-full": "write=allow guarded=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
     },
     "claudeAccount": {
       "human": "human-only=allow",
@@ -6542,13 +6462,6 @@
       "agent-bound-ask": "write=allow guarded=ask",
       "agent-bound-never-full": "write=allow guarded=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
-    },
-    "instructionBudget": {
-      "human": "write=allow",
-      "agent-unbound": "write=allow",
-      "agent-bound-ask": "write=allow",
-      "agent-bound-never-full": "write=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
     "launchAtLogin": {
       "human": "guarded=allow",
@@ -6635,11 +6548,11 @@
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
     "voice": {
-      "human": "write=allow guarded=allow",
-      "agent-unbound": "write=allow guarded=deny:NEEDS_UI",
-      "agent-bound-ask": "write=allow guarded=ask",
-      "agent-bound-never-full": "write=allow guarded=allow",
-      "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
+      "human": "write=allow",
+      "agent-unbound": "write=allow",
+      "agent-bound-ask": "write=allow",
+      "agent-bound-never-full": "write=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
     "worktree": {
       "human": "write=allow",

@@ -120,7 +120,7 @@ export default async function (t) {
 
     class BeforePromptLimit extends DevinAcp {
       call(method, ...args) {
-        if (method === 'session/new') return Promise.reject(Object.assign(new Error('fixture rate limit'), { acpLimit: { resetsAt: Date.now() + 5000 } }));
+        if (method === 'session/new') return Promise.reject(Object.assign(new Error('fixture rate limit'), { backendLimit: { resetsAt: Date.now() + 5000 } }));
         return super.call(method, ...args);
       }
     }

@@ -3,7 +3,6 @@ import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
 import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry, mountLinkStatus, mountPanelHandoff } from '../../generated/react.mjs';
 import { notify, download } from '../../file-actions.mjs';
-import { budgetOf } from '../../instruction-amount.mjs';
 import { t } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
 import { copyText } from '../../code-copy.mjs';
@@ -71,7 +70,7 @@ export function createConversationPanels(dependencies) {
       session: () => state.sessions.find(s => s.id === state.current) ?? null,
       info: () => state.contextInfoId === state.current ? state.contextInfo : null,
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
-      isRunning: () => Boolean(state.current && state.runningIds.has(state.current)), budget: () => budgetOf(state.prefs),
+      isRunning: () => Boolean(state.current && state.runningIds.has(state.current)),
       askReview: draftReview, openAccount: options => claudeAccounts.open(options),
     },
     previewConfirmation: { getPrefs: () => state.prefs, openSettings: () => dependencies.settingsConnection.openPreviewSettings() },

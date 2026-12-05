@@ -75,8 +75,6 @@ try {
   const admin = await open({ port: server.port, token: server.token });
   await admin.cmd('authLogin', { backend: 'fake' });
   await admin.cmd('completeSetup', { backend: 'fake' });
-  // 偽のマイクはエコー除去の制約を受け付けないので切る（voice-call.mjs と同じ）
-  await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { echoCancellation: false, ackPhrase: false, narration: false } } });
   browser = await chromium.launch({ executablePath: chromiumPath(),
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${wav}%noloop`, '--autoplay-policy=no-user-gesture-required'] });
   const [VW, VH] = (process.env.SHOT_VIEWPORT || '1280x820').split('x').map(Number);

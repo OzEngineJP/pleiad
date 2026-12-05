@@ -336,8 +336,8 @@ async function hostOnlyScenes(t, scene) {
         const got = await code(remoteScreen.cmd(command, args));
         t.ok(`D: 端末の画面からの ${command} は host_only で断る`, got === 'host_only', String(got));
       }
-      // 操作の一覧の口（invoke { op }）で来るもの: アカウントの全部の PC に効く同期のスイッチ・やり直しと、登録し直し
-      for (const [op, args] of [['plus.syncSetEnabled', { enabled: false }], ['plus.syncReset', {}], ['plus.hostReregister', {}]]) {
+      // 操作の一覧の口（invoke { op }）で来るもの: アカウントの全部の PC に効く同期のスイッチと、登録し直し
+      for (const [op, args] of [['plus.syncSetEnabled', { enabled: false }], ['plus.hostReregister', {}]]) {
         const got = await code(remoteScreen.cmd('invoke', { op, args }));
         t.ok(`D: 端末の画面からの invoke ${op} は HOST_SCREEN_ONLY で断る`, got === 'HOST_SCREEN_ONLY', String(got));
       }
