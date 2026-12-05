@@ -3,14 +3,9 @@
 import { t } from './i18n.mjs';
 import qrcode from './vendor/qrcode-generator.mjs';
 import { relayHost, deviceIcon } from './remote-parts.mjs';
+import { formatCode, platformName } from './remote-code.mjs';
 
-export { relayHost, deviceIcon };
-
-/** 確認コードを 3 桁ずつに分ける（「482 193」）。6 桁でなければそのまま */
-export function formatCode(code) {
-  const s = String(code ?? '');
-  return /^\d{6}$/.test(s) ? `${s.slice(0, 3)} ${s.slice(3)}` : s;
-}
+export { relayHost, deviceIcon, formatCode, platformName };
 
 /** 残り時間（m:ss）。過ぎていれば 0:00 */
 export function remaining(expiresAt, now = Date.now()) {
@@ -32,13 +27,6 @@ export function qrPath(text) {
     for (let x = 0; x < n; x++) if (qr.isDark(y, x)) d += `M${x + quiet} ${y + quiet}h1v1h-1z`;
   }
   return { size: n + quiet * 2, d };
-}
-
-/** 端末の種類の名前。知らない値はそのまま */
-export function platformName(platform) {
-  const key = String(platform ?? '').toLowerCase();
-  // i18n-dynamic: settings.remote.platform.
-  return ['desktop', 'ios', 'android', 'browser'].includes(key) ? t(`settings.remote.platform.${key}`) : String(platform ?? '');
 }
 
 /** 中継の設定（URL と秘密）がそろっていて、つながらない（「サーバーへの接続に失敗しました」） */

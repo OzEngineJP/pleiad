@@ -608,15 +608,24 @@ export function registerWorkspacePagesLink(translate: (key: string) => string, a
   return registerAppArea(pagesArea(translate, { requiresPlus: false, activate }));
 }
 
+/**
+ * デスクトップ版の共同編集の口（live・liveDatabases）は、transport を作るときには読まず、ページの領域を開くときに読む。
+ * 左の列のワークスペースの切り替えが、画面の起動のときに client を読む（その client に複製の Yjs は要らない）
+ */
+const deferredLive = new WeakMap<object, () => Promise<Pick<WorkspaceTransport, 'live' | 'liveDatabases'>>>();
+
 export function registerWorkspacePages(store: Store, translate: (key: string) => string,
-  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = async () => {
+  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = () => {
     // デスクトップ版: 本文はホストの中継で同期し、collab の知らせはホストの SSE で受ける（共同編集）。
     // 複製（Yjs）は最初の画面の束に入れず、ページの領域を開くときに読む（Plus の画面の generated/workspace.mjs と同じ遅さ）
-    const transport = createWorkspaceDataTransport();
-    const { hostLiveDatabases, hostLivePages } = await import('./data/workspace-live-host.mjs');
-    const live = hostLivePages(transport);
-    const liveDatabases = hostLiveDatabases();
-    return { ...transport, ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
+    const transport: WorkspaceTransport = { ...createWorkspaceDataTransport() };
+    deferredLive.set(transport, async () => {
+      const { hostLiveDatabases, hostLivePages } = await import('./data/workspace-live-host.mjs');
+      const live = hostLivePages(transport);
+      const liveDatabases = hostLiveDatabases();
+      return { ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
+    });
+    return transport;
   }) {
   // transport は 1 つだけ作る（client は (store, transport) ごとに 1 つ。帯とページで client を分けない）
   let transport: Promise<WorkspaceTransport> | undefined;
@@ -632,11 +641,15 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     import('./workspace-pages'),
     import('./workspace-pages/database'),
     loadClient(),
-  ]).then(([pages, database, client]) =>
+  ]).then(async ([pages, database, client]) => {
+    // 共同編集の口は、ページの領域を作る前に client へ付ける（領域は作るときに client.live を見る）
+    const attach = deferredLive.get(await transport!);
+    if (attach) Object.assign(client, await attach());
     // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
     // storage: 保存容量の帯（80/95/100%）と、添付が容量で断られたときの「ストレージを管理」
     // openPolicy: ページの共有ダイアログから、管理者がワークスペースの共有ポリシーを変えに行く先（ダイアログでは変えない）
-    pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, plusEntrance: plusEntrance(store), ...database }));
+    return pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, plusEntrance: plusEntrance(store), ...database });
+  });
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();
   const List = lazy(() => load().then(area => ({ default: area.List })));
