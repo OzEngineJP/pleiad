@@ -6,6 +6,8 @@ import { createInputSettings, createNotificationSettings } from '../../web/ui/da
 import { createSettingsConnection } from '../../web/ui/data/settings-connection.mjs';
 import { createSecretStorageWatch } from '../../web/ui/data/secret-storage-watch.mjs';
 import { createBrowserSettings } from '../../web/ui/data/browser-settings.mjs';
+import { createDeviceSettings } from '../../web/ui/data/device-settings.mjs';
+import { configurePreviewConfirmation, confirmedPreview, receivePreviewViolation, releaseConfirmedPreview } from '../../web/preview-confirm.mjs';
 import { createPlusSettings } from '../../web/plus-settings-source.mjs';
 import { createUsageSource } from '../../web/usage-source.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
@@ -17,6 +19,10 @@ import { useSettingScope } from '../../web/ui/frame/settings-scope';
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  }
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
@@ -1185,67 +1191,305 @@ test('usage reads the shared source only after opening the page and unsubscribes
   } finally { source.dispose(); }
 });
 
-test('the browser confirmation route focuses permissions and saves through the host', async () => {
+test('the operation permissions route focuses allowed sites and saves through settings.set', async () => {
   const host = settingsHost();
   const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: null, chromeWaiting: [] });
   const origin = 'https://preview.example.invalid';
   try {
     const { props, update } = renderFrame({
       desktopSettings: { browser: { source, available: false, getAgentLabel: id => id } } });
-    fireEvent.click(screen.getByRole('button', { name: 'settings.nav.browser' }));
+    fireEvent.click(screen.getByRole('button', { name: 'settings.nav.operationAccess' }));
     expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['browser'] });
-    expect(props.outlets.settingsBody.querySelector('#browserPanel')).toBeNull();
-    act(() => host.emit({ type: 'prefs', prefs: { confirmExternalLoads: true, externalSitePermissions: [{ origin, mode: 'ask' }] } }));
-    expect(host.request).not.toHaveBeenCalled();
+    act(() => host.emit({ type: 'prefs', prefs: { confirmExternalLoads: true, confirmAgentSites: true, agentSitePermissions: [{ origin, mode: 'ask' }] } }));
     update({ route: { area: 'settings', path: ['browser', 'confirmation'] } });
     const allowed = await screen.findByRole('heading', { name: 'settings.browser.confirm.sites' });
     expect(document.activeElement).toBe(allowed);
-    expect(screen.queryByRole('switch', { name: 'settings.browser.confirm.agent' })).toBeNull();
     const group = screen.getByRole('group', { name: origin });
-    host.request.mockResolvedValueOnce({ confirmExternalLoads: true, externalSitePermissions: [{ origin, mode: 'always' }] });
     const button = within(group).getByRole('button', { name: 'settings.browser.confirm.always' });
     await act(async () => { fireEvent.click(button); });
     expect(button.getAttribute('aria-pressed')).toBe('true');
-    expect(host.request).toHaveBeenCalledWith('setPref', { key: 'externalSitePermissions', value: [{ origin, mode: 'always' }] });
+    expect(host.request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'browserSites', value: [{ origin, mode: 'always' }], scope: 'host' } });
+    fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.addSite' }));
+    const siteInput = await screen.findByLabelText('settings.operationAccess.siteField');
+    fireEvent.change(siteInput, { target: { value: 'docs.example.invalid' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.add' })); });
+    expect(host.request).toHaveBeenCalledWith('invoke', {
+      op: 'settings.set',
+      args: { key: 'browserSites', value: [{ origin, mode: 'always' }, { origin: 'https://docs.example.invalid', mode: 'always' }], scope: 'host' },
+    });
   } finally { source.dispose(); host.connection.dispose(); }
   expect(host.listeners.size).toBe(0);
 });
 
-test('desktop browser settings follow Chrome events, refresh profiles on reconnect, and stop on close', async () => {
+test('operation permissions hide browser controls when off and protect required Chrome profiles', async () => {
   const host = settingsHost();
-  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: null, chromeWaiting: [] });
-  const profiles = [{ browser: 'chrome', dir: 'Default', name: 'Work' }];
-  host.request.mockImplementation(async (command: string) => {
-    if (command === 'chromeStatus') return { state: 'off' };
-    if (command === 'invoke') return { profiles };
+  const source = createBrowserSettings(host.transport, { prefs: {
+    confirmAgentSites: true, confirmExternalLoads: true,
+    chromeNewProfile: { browser: 'chrome', dir: 'Default' },
+    chromeProfiles: [{ browser: 'chrome', dir: 'Default' }, { browser: 'chrome', dir: 'Profile 1' }],
+  }, chromeCapability: 'available', chromeWaiting: [] });
+  const profiles = [
+    { browser: 'chrome', dir: 'Default', name: 'Default' },
+    { browser: 'chrome', dir: 'Profile 1', name: 'Work' },
+  ];
+  host.request.mockImplementation(async (command: string, args?: any) => {
+    if (command === 'invoke' && args?.op === 'browser.listProfiles') return { profiles };
+    return {};
   });
   try {
-    const { update } = renderFrame({
-      desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
-    act(() => source.receiveHost('available'));
-    expect(host.request).not.toHaveBeenCalled();
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    const toggle = await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ });
+    fireEvent.click(toggle);
+    const boxes = await screen.findAllByRole('checkbox', { name: 'settings.operationAccess.allowProfile' });
+    expect((boxes[0] as HTMLInputElement).disabled).toBe(true);
+    expect((boxes[1] as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByRole('combobox', { name: 'settings.browser.agentBrowser.idleClose.label' })).toBeDefined();
+    const access = screen.getByRole('combobox', { name: 'settings.browser.access' });
+    await act(async () => { fireEvent.change(access, { target: { value: 'off' } }); });
+    expect(screen.queryByRole('combobox', { name: 'settings.browser.agentBrowser.idleClose.label' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /settings\.browser\.profiles\.title/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'settings.browser.confirm.sites' })).toBeNull();
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('the last usable Chrome profile cannot be unchecked and default-unset focuses the first profile without a check', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {
+    confirmAgentSites: true,
+    chromeProfiles: [{ browser: 'chrome', dir: 'Default' }],
+  }, chromeCapability: 'available', chromeWaiting: [] });
+  host.request.mockImplementation(async (command: string, args?: any) => {
+    if (command === 'invoke' && args?.op === 'browser.listProfiles') return { profiles: [{ browser: 'chrome', dir: 'Default', name: 'Default' }] };
+    return {};
+  });
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
+    const radio = await screen.findByRole('radio', { name: 'settings.operationAccess.makeDefault' }) as HTMLInputElement;
+    expect(radio.checked).toBe(false);
+    expect(document.activeElement).toBe(radio);
+    const box = screen.getByRole('checkbox', { name: 'settings.operationAccess.allowProfile' }) as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+    expect(box.title).toBe('settings.operationAccess.lastLocked');
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('computer access saves enabled/allowAllApps flags, adds apps, and hides lists when off', async () => {
+  const host = settingsHost();
+  const device = createDeviceSettings({
+    transport: host.transport, connection: host.connection,
+    initialLocale: { setting: 'ja', lang: 'ja' }, initialTheme: 'auto', applyTheme: vi.fn(),
+  });
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: null, chromeWaiting: [] });
+  host.request.mockImplementation(async (command: string, args?: any) => {
+    if (command === 'setPref' && args?.key === 'computerUse') return { computerUse: args.value };
+    if (command === 'invoke' && args?.op === 'apiKeys.list') return { keys: [] };
+    return {};
+  });
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id }, device } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    const access = await screen.findByRole('combobox', { name: 'settings.computer.access' }) as HTMLSelectElement;
+    expect(access.value).toBe('ask');
+    expect(screen.getByRole('list', { name: 'settings.computer.allowedTitle' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.addApp' }));
+    fireEvent.change(await screen.findByLabelText('settings.operationAccess.appName'), { target: { value: 'Notepad' } });
+    fireEvent.change(screen.getByLabelText('settings.operationAccess.appLocation'), { target: { value: 'C:\\Windows\\System32\\notepad.exe' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.add' })); });
+    expect(host.request).toHaveBeenCalledWith('setPref', {
+      key: 'computerUse',
+      value: expect.objectContaining({
+        enabled: true, allowAllApps: false,
+        alwaysAllowed: [expect.objectContaining({ id: 'exe:c:/windows/system32/notepad.exe', kind: 'exe', name: 'Notepad' })],
+      }),
+    });
+    await act(async () => { fireEvent.change(access, { target: { value: 'always' } }); });
+    expect(host.request).toHaveBeenCalledWith('setPref', {
+      key: 'computerUse',
+      value: expect.objectContaining({ enabled: true, allowAllApps: true }),
+    });
+    expect(screen.queryByRole('list', { name: 'settings.computer.allowedTitle' })).toBeNull();
+    await act(async () => { fireEvent.change(access, { target: { value: 'off' } }); });
+    expect(host.request).toHaveBeenCalledWith('setPref', {
+      key: 'computerUse',
+      value: expect.objectContaining({ enabled: false, allowAllApps: false }),
+    });
+    expect(screen.queryByRole('list', { name: 'settings.computer.allowedTitle' })).toBeNull();
+  } finally { source.dispose(); device.dispose(); host.connection.dispose(); }
+});
+
+const setSettingCalls = (host: { request: { mock: { calls: unknown[][] } } }) => host.request.mock.calls
+  .filter(([command, args]) => command === 'invoke' && ['settings.set', 'settings.reset'].includes((args as any)?.op))
+  .map(([, args]) => ({ op: (args as any).op, key: (args as any).args.key, value: (args as any).args.value }));
+
+function profileScreen(prefs: Record<string, unknown>, profiles: { browser: string; dir: string; name: string }[]) {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs, chromeCapability: 'available', chromeWaiting: [] });
+  host.request.mockImplementation(async (command: string, args?: any) => {
+    if (command === 'invoke' && args?.op === 'browser.listProfiles') return { profiles };
+    return {};
+  });
+  const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+  update({ route: { area: 'settings', path: ['browser'] } });
+  return { host, source };
+}
+
+const THREE = [
+  { browser: 'chrome', dir: 'Default', name: 'Default' },
+  { browser: 'chrome', dir: 'Profile 1', name: 'Work' },
+  { browser: 'chrome', dir: 'Profile 2', name: 'Home' },
+];
+const ref = (dir: string) => ({ browser: 'chrome', dir });
+
+test('toggling or removing an allowed site keeps the other rows in their original order', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: null, chromeWaiting: [] });
+  const a = 'https://a.example.invalid';
+  const b = 'https://b.example.invalid';
+  const c = 'https://c.example.invalid';
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: false, getAgentLabel: id => id } } });
+    act(() => host.emit({ type: 'prefs', prefs: { confirmExternalLoads: true, confirmAgentSites: true,
+      agentSitePermissions: [{ origin: a, mode: 'ask' }, { origin: b, mode: 'always' }, { origin: c, mode: 'ask' }] } }));
+    update({ route: { area: 'settings', path: ['browser'] } });
+    const groupA = await screen.findByRole('group', { name: a });
+    await act(async () => { fireEvent.click(within(groupA).getByRole('button', { name: 'settings.browser.confirm.always' })); });
+    expect(host.request).toHaveBeenLastCalledWith('invoke', { op: 'settings.set', args: { key: 'browserSites', scope: 'host',
+      value: [{ origin: a, mode: 'always' }, { origin: b, mode: 'always' }, { origin: c, mode: 'ask' }] } });
+    await act(async () => { fireEvent.click(within(screen.getByRole('group', { name: b })).getByRole('button', { name: 'settings.browser.confirm.ask' })); });
+    expect(host.request).toHaveBeenLastCalledWith('invoke', { op: 'settings.set', args: { key: 'browserSites', scope: 'host',
+      value: [{ origin: a, mode: 'always' }, { origin: b, mode: 'ask' }, { origin: c, mode: 'ask' }] } });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'settings.operationAccess.removeSite' })[0]); });
+    expect(host.request).toHaveBeenLastCalledWith('invoke', { op: 'settings.set', args: { key: 'browserSites', scope: 'host',
+      value: [{ origin: b, mode: 'ask' }, { origin: c, mode: 'ask' }] } });
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('an unchecked non-default profile is saved as the narrower chromeProfiles list', async () => {
+  const { host, source } = profileScreen({ confirmAgentSites: true, chromeNewProfile: ref('Default'),
+    chromeProfiles: [ref('Default'), ref('Profile 1'), ref('Profile 2')] }, THREE);
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
+    const boxes = await screen.findAllByRole('checkbox', { name: 'settings.operationAccess.allowProfile' }) as HTMLInputElement[];
+    expect(boxes.map(box => box.disabled)).toEqual([true, false, false]);
+    await act(async () => { fireEvent.click(boxes[1]); });
+    expect(setSettingCalls(host)).toEqual([{ op: 'settings.set', key: 'chromeProfiles', value: [ref('Default'), ref('Profile 2')] }]);
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('making a not-yet-usable profile the default allows it first, then saves the default', async () => {
+  const { host, source } = profileScreen({ confirmAgentSites: true, chromeNewProfile: ref('Default'),
+    chromeProfiles: [ref('Default')] }, THREE);
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
+    const radios = await screen.findAllByRole('radio', { name: 'settings.operationAccess.makeDefault' });
+    await act(async () => { fireEvent.click(radios[1]); });
+    expect(setSettingCalls(host)).toEqual([
+      { op: 'settings.set', key: 'chromeProfiles', value: [ref('Default'), ref('Profile 1')] },
+      { op: 'settings.set', key: 'chromeNewProfile', value: ref('Profile 1') },
+    ]);
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('resetting the Chrome profiles clears the usable list before the default', async () => {
+  const { host, source } = profileScreen({ confirmAgentSites: true, chromeNewProfile: ref('Profile 1'),
+    chromeProfiles: [ref('Default'), ref('Profile 1')] }, THREE);
+  try {
+    await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ });
+    const reset = document.querySelector('.oa-chrome-summary-wrap .setting-row-reset') as HTMLElement;
+    await act(async () => { fireEvent.click(reset); });
+    expect(setSettingCalls(host)).toEqual([
+      { op: 'settings.reset', key: 'chromeProfiles', value: undefined },
+      { op: 'settings.reset', key: 'chromeNewProfile', value: undefined },
+    ]);
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('profile notes are edited in the profile list and saved as chromeProfileNotes on blur', async () => {
+  const { host, source } = profileScreen({ confirmAgentSites: true,
+    chromeProfileNotes: [{ ...ref('Profile 1'), note: 'work account' }] }, THREE);
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
+    const inputs = await screen.findAllByPlaceholderText('settings.browser.profiles.notePlaceholder') as HTMLInputElement[];
+    expect(inputs.map(input => input.value)).toEqual(['', 'work account', '']);
+    fireEvent.change(inputs[2], { target: { value: '  home PC  ' } });
+    expect(host.request).not.toHaveBeenCalledWith('invoke', expect.objectContaining({ args: expect.objectContaining({ key: 'chromeProfileNotes' }) }));
+    await act(async () => { fireEvent.blur(inputs[2]); });
+    expect(setSettingCalls(host)).toEqual([{ op: 'settings.set', key: 'chromeProfileNotes',
+      value: [{ ...ref('Profile 1'), note: 'work account' }, { ...ref('Profile 2'), note: 'home PC' }] }]);
+    await act(async () => { fireEvent.change(inputs[1], { target: { value: '' } }); fireEvent.blur(inputs[1]); });
+    expect(setSettingCalls(host).at(-1)).toEqual({ op: 'settings.set', key: 'chromeProfileNotes', value: [{ ...ref('Profile 2'), note: 'home PC' }] });
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('the Chrome connection row connects and disconnects, and is hidden when off unless connected', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: 'available', chromeWaiting: [] });
+  host.request.mockImplementation(async (command: string, args?: any) => {
+    if (command === 'chromeStatus') return { state: 'off' };
+    if (command === 'invoke' && args?.op === 'browser.listProfiles') return { profiles: [] };
+    return {};
+  });
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
     update({ route: { area: 'settings', path: ['browser'] } });
     const connect = await screen.findByRole('button', { name: 'settings.browser.agentBrowser.off.connect' });
-    fireEvent.click(connect);
+    await act(async () => { fireEvent.click(connect); });
     expect(host.request).toHaveBeenCalledWith('chromeConnect');
-    act(() => host.emit({ type: 'chromeBrowser', state: 'connected', product: 'Chrome/146' }));
-    expect(await screen.findByRole('button', { name: 'settings.browser.agentBrowser.connected.disconnect' })).toBeDefined();
-    expect(await screen.findByText('Work')).toBeDefined();
-    const requests = (command: string) => host.request.mock.calls.filter(call => call[0] === command).length;
-    expect(requests('invoke')).toBe(2);
-    const idleSelect = screen.getByRole('combobox', { name: 'settings.browser.agentBrowser.idleClose.label' }) as HTMLSelectElement;
-    expect(idleSelect.value).toBe('1440');
-    host.request.mockResolvedValueOnce({ chromeIdleCloseMinutes: 30 });
-    await act(async () => { fireEvent.change(idleSelect, { target: { value: '30' } }); });
-    expect(host.request).toHaveBeenCalledWith('setPref', { key: 'chromeIdleCloseMinutes', value: 30 });
-    expect(idleSelect.value).toBe('30');
-    act(() => host.emit({ type: 'prefs', prefs: { chromeIdleCloseMinutes: 45 } }));
-    expect(idleSelect.value).toBe('45');
-    await act(async () => source.receiveHost('available'));
-    expect(requests('chromeStatus')).toBe(2);
-    expect(requests('invoke')).toBe(3);
-    update({ route: { area: 'chats', path: [] } });
-    act(() => host.emit({ type: 'chromeBrowser', state: 'connected' }));
-    expect(requests('invoke')).toBe(3);
+    act(() => host.emit({ type: 'chromeBrowser', state: 'connected', product: 'Chrome/131.0.1' }));
+    const disconnect = await screen.findByRole('button', { name: 'settings.browser.agentBrowser.connected.disconnect' });
+    await act(async () => { fireEvent.click(disconnect); });
+    expect(host.request).toHaveBeenCalledWith('chromeDisconnect');
+    const access = screen.getByRole('combobox', { name: 'settings.browser.access' });
+    await act(async () => { fireEvent.change(access, { target: { value: 'off' } }); });
+    expect(screen.queryByRole('button', { name: 'settings.browser.agentBrowser.connected.disconnect' })).not.toBeNull();
+    act(() => host.emit({ type: 'chromeBrowser', state: 'off' }));
+    expect(screen.queryByRole('button', { name: 'settings.browser.agentBrowser.off.connect' })).toBeNull();
+    await act(async () => { fireEvent.change(access, { target: { value: 'always' } }); });
+    expect(screen.queryByRole('button', { name: 'settings.browser.agentBrowser.off.connect' })).not.toBeNull();
   } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('the Chrome connection row shows the waiting-for-permission state and offers no auto-answer switch', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: 'available', chromeWaiting: ['Claude Code'] });
+  host.request.mockImplementation(async (command: string, args?: any) => {
+    if (command === 'chromeStatus') return { state: 'permission', product: 'Chrome/131.0.1' };
+    if (command === 'invoke' && args?.op === 'browser.listProfiles') return { profiles: [] };
+    return {};
+  });
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    expect(await screen.findByText('settings.browser.agentBrowser.waiting')).not.toBeNull();
+    expect(document.body.textContent).not.toContain('autoAllow');
+    expect(host.request).not.toHaveBeenCalledWith('invoke', expect.objectContaining({ args: expect.objectContaining({ key: 'chromeAutoAllow' }) }));
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('a blocked preview origin can be permitted from the allowed sites list', async () => {
+  const origin = 'https://cdn.example.invalid';
+  const frame = document.createElement('iframe');
+  frame.className = 'visualize-frame';
+  document.body.append(frame);
+  const restore = configurePreviewConfirmation({ getPrefs: () => ({ confirmExternalLoads: true }), openSettings: () => {}, mountNotice: null });
+  confirmedPreview(frame, () => '<p></p>');
+  receivePreviewViolation({ source: frame.contentWindow, data: { type: 'pleiad-preview-blocked', url: `${origin}/x.js` } });
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: { confirmExternalLoads: true, confirmAgentSites: true }, chromeCapability: null, chromeWaiting: [] });
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: false, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    act(() => host.emit({ type: 'prefs', prefs: { confirmExternalLoads: true, confirmAgentSites: true } }));
+    expect(await screen.findByRole('heading', { name: 'settings.browser.confirm.stopped' })).toBeDefined();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.permitSite' })); });
+    expect(host.request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'browserSites', scope: 'host', value: [{ origin, mode: 'always' }] } });
+    act(() => host.emit({ type: 'prefs', prefs: { confirmExternalLoads: true, confirmAgentSites: true, agentSitePermissions: [{ origin, mode: 'always' }], externalSitePermissions: [{ origin, mode: 'always' }] } }));
+    expect(screen.queryByRole('heading', { name: 'settings.browser.confirm.stopped' })).toBeNull();
+  } finally {
+    source.dispose(); host.connection.dispose();
+    releaseConfirmedPreview(frame); frame.remove(); restore();
+  }
 });

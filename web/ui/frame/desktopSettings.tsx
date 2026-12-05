@@ -107,14 +107,18 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       return ({ path }) => <ContextSettings options={context} place={path[0]} t={t} />;
     },
   });
-  if (browser) entries.push({
-    id: 'browser', group: 'application', get label() { return t('settings.nav.browser'); },
+  const { device, updates } = sources;
+  if (browser || device) entries.push({
+    id: 'browser', group: 'application', get label() { return t('settings.nav.operationAccess'); },
     loadBody: async () => {
-      const { BrowserSettings } = await import('./settings/BrowserSettings');
-      return ({ path }) => <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />;
+      if (browser) {
+        const { BrowserSettings } = await import('./settings/BrowserSettings');
+        return ({ path }) => <BrowserSettings {...browser} computer={device?.computer} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />;
+      }
+      const { ComputerSettings } = await import('./settings/ComputerSettings');
+      return () => <ComputerSettings source={device!.computer} t={t} />;
     },
   });
-  const { device, updates } = sources;
   if (device) entries.push({
     id: 'general', group: 'application', get label() { return t('settings.nav.general'); },
     get visible() { return device.general.getSnapshot().resident?.available === true; },
@@ -127,12 +131,6 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     loadBody: async () => {
       const { AppearanceSettings } = await import('./settings/AppearanceSettings');
       return () => <AppearanceSettings source={device.appearance} t={t} />;
-    },
-  }, {
-    id: 'computer', group: 'application', get label() { return t('settings.nav.computer'); },
-    loadBody: async () => {
-      const { ComputerSettings } = await import('./settings/ComputerSettings');
-      return () => <ComputerSettings source={device.computer} t={t} />;
     },
   }, {
     id: 'voice', group: 'application', get label() { return t('settings.nav.voice'); },

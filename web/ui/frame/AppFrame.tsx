@@ -157,7 +157,7 @@ const keep = <T extends HTMLElement>(nodes: Map<string, T>, id: string) => (node
 
 function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, settingsScope, translate: t, onNavigate, onExternal, onListChange, narrow,
   jump, onRead, currentWorkspace }: AppFrameProps & { jump?: SettingsJump; onRead: (id: string) => void; currentWorkspace?: WorkspaceItem }) {
-  const id = route.path[0];
+  const id = route.path[0] === 'computer' ? 'browser' : route.path[0];
   const available = id !== 'plus' || plus.available || !settings.some(entry => entry.id === id && entry.loadBody);
   const active = available && route.area === 'settings' ? id : '';
   const lane = useRef<HTMLDivElement>(null);
@@ -320,7 +320,7 @@ export function AppFrame(props: AppFrameProps) {
     .concat(props.areas.filter(entry => !['chats', 'channels', 'pages'].includes(entry.id)));
   const area = areas.find(item => item.id === route.area);
   const label = area?.label ?? t('app.settings');
-  const settingId = route.path[0];
+  const settingId = route.path[0] === 'computer' ? 'browser' : route.path[0];
   const setting = settings.find(entry => entry.id === settingId);
   // 固定の行の項目は分類ごとに 1 枚のページなので、見出しは分類の名前。登録された項目はその項目の名前
   const settingGroup = settingsGroups.find(([, , rows]) => rows.some(([id]) => id === settingId));

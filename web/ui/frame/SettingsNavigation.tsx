@@ -39,7 +39,7 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const term = query.trim().toLocaleLowerCase();
   const matches = (labels: readonly string[]) => labels.some(label => label.toLocaleLowerCase().includes(term));
-  const open = route.area === 'settings' ? route.path[0] : undefined;
+  const open = route.area === 'settings' ? (route.path[0] === 'computer' ? 'browser' : route.path[0]) : undefined;
   const openSection = route.area === 'settings' ? route.path[1] : undefined;
   const active = categoryOf(open, settings);
   const openFirstSection = entryFirstSection(settings, open);
