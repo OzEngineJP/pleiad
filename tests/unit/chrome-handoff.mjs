@@ -186,6 +186,34 @@ export default async function (t) {
     r.handoffs.close();
   }
 
+  // ---- カードに AI のタブの id を載せ、決着で固定を外す
+  {
+    const released = [];
+    const make = tab => {
+      const asked = fakeAsk();
+      const handoffs = createChromeHandoffs({ askPermission: asked.ask, connection: fakeConnection('connected'), sessionBusy: () => false, turnLive: () => true,
+        continueTurn: async () => {}, agentTab: () => tab, settled: (id, args) => { released.push([id, args.tabId]); } });
+      return { ...asked, handoffs };
+    };
+    const r = make('TAB-1');
+    r.handoffs.ask('s1', { reason: 'login', message: 'x' });
+    t.ok('ask は依頼を出した時点の AI のタブの id をカードに載せる', r.cards[0].opts.browserHandoff.tabId === 'TAB-1', JSON.stringify(r.cards[0].opts.browserHandoff));
+    const none = make(null);
+    none.handoffs.ask('s1', { reason: 'login', message: 'x' });
+    t.ok('AI のタブが無ければ tabId は載せない', !('tabId' in none.cards[0].opts.browserHandoff), JSON.stringify(none.cards[0].opts.browserHandoff));
+    r.cards[0].settle({ allow: true, response: { kind: 'resumed', at: '2026-10-08T00:00:00.000Z', url: 'https://a.example/', title: 'A', continued: false } });
+    t.ok('戻した（決着）とき、載せたタブの固定を外す', released.length === 1 && released[0][0] === 's1' && released[0][1] === 'TAB-1', JSON.stringify(released));
+    const d = make('TAB-2');
+    d.handoffs.ask('s2', { reason: 'login', message: 'x' });
+    d.cards[0].settle({ allow: false, messageKey: 'userDenied' });
+    t.ok('断ったときも外す', released.length === 2 && released[1][1] === 'TAB-2', JSON.stringify(released));
+    const e = make('TAB-3');
+    e.handoffs.ask('s3', { reason: 'login', message: 'x' });
+    e.handoffs.forget('s3');
+    t.ok('会話を消した（中断）ときも外す', released.length === 3 && released[2][1] === 'TAB-3', JSON.stringify(released));
+    r.handoffs.close(); none.handoffs.close(); d.handoffs.close(); e.handoffs.close();
+  }
+
   // ---- wait: 区切り・中断
   {
     const r = rig({ connection: 'connected' });

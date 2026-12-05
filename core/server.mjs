@@ -496,6 +496,9 @@ const chromeHandoffs = chromeConnection ? createChromeHandoffs({
   titleFor: ({ reason, message, sessionId }) => reason === 'connect' ? t('permission.browserHandoffConnect', { agent: runtime.turns.get(sessionId)?.backend.label ?? t('permission.agentFallback') }) : t('permission.browserHandoff', { message: handoffTitleLine(message) }),
   // 確認なし・制限なしのモード（範囲 full・自律 never。web/composer-controls.mjs の isDanger と同じ）の会話は、Pleiad の中の許可を飛ばす
   agentLabel: id => runtime.turns.get(id)?.backend.label ?? null,
+  // 依頼を出した時点の AI のタブ（カードの tabId）と、決着でそのタブの固定を外す口。どちらも中継・映像の見張りが出来た後に呼ばれる
+  agentTab: id => chromeRelay?.view.current(id) ?? null,
+  settled: (id, { tabId }) => chromeScreencast?.releasePin(id, tabId).catch(() => {}),
   autoConsent: id => { const live = runtime.turns.get(id); if (!live) return false; const m = modePosition(live.backend.modes()?.[live.info.mode]); return m.scope === 'full' && m.autonomy === 'never'; },
   log: line => console.log(`  ${line}`),
 }) : null;
