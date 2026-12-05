@@ -371,7 +371,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
 
   plus.route('GET', '/v1/tenants', (req, res) => bearer(req)
     ? send(res, 200, { tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
-      role: item.role, generation: 1 })) })
+      role: item.role, generation: 1, ...(item.deleteAt && { deleteAt: item.deleteAt }) })) })
     : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
   // ワークスペースを作る（デスクトップは POST /v1/tenants、ブラウザー版は POST /session/workspaces。どちらも { name }）。作った人が owner の組織になる。
   // 本物の Plus と同じく、デスクトップには作ったもの、ブラウザー版には所属の一覧を 201 で返す。createFail に { status, body } を入れると次の 1 回がその誤り

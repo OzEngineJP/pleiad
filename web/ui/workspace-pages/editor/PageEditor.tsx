@@ -11,6 +11,7 @@ import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageTitleField } from '../PageTitleField';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
+import { MoveDialog, moveTargetOf } from '../MoveDialog';
 import { placeIcon, placeName } from '../tree/PlaceDialogs';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
@@ -98,9 +99,11 @@ function selectedText(root: HTMLElement): TextSelection | undefined {
   } };
 }
 
-export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, onShare, onDelete, row = false }: {
+export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, onShare, onDelete, row = false,
+  expiredMove = false, withoutContract = false, openPlan, readOnlyUntil }: {
   store: PagesStore; doc: PageDocument; options: EditorOptions; open: (path: string[]) => void;
   renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onShare?: () => void; onDelete?: (id: string) => void;
+  expiredMove?: boolean; withoutContract?: boolean; openPlan?: () => void; readOnlyUntil?: string;
 }) {
   const { id } = doc;
   // The page is read and written through the client bound to the place it is kept in. A page kept on this PC has no comments (Plus's only)
@@ -119,6 +122,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const pages = useStore(store, state => state.pages);
   const treeReady = useStore(store, state => state.treeReady);
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
+  const [moving, setMoving] = useState(false);
+  const sections = Boolean(states?.pc && states.plus !== 'none');
+  const moveTo = moveTargetOf({ ...doc, place }, sections, Boolean(!states || states.plus === 'ready'));
   const pending = useStore(store, state => Boolean(state.pending[id] || state.creatingUnder[id]));
   const sync = useStore(store, state => state.sync[id]);
   const error = useStore(store, state => state.errors[id] ?? state.errors[state.creatingUnder[id] ?? '']);
@@ -501,7 +507,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   }
 
   const quota = sync?.quota && quotaLabels[sync.quota.kind];
-  const status = sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
+  const status = readOnlyUntil ? t('workspacePages.move.readOnlyUntil', { date: readOnlyUntil })
+    : sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
   return <div className="wp-editor">
@@ -509,17 +516,28 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     {!row && <header className="wp-top">
       {listOpener}
       <strong>{pageName(doc)}</strong>
-      {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
-      {(onDelete || onShare) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+      {expiredMove && moveTo === 'pc' && <Button type="button" className="btn" onClick={() => setMoving(true)}>{t('workspacePages.move.toPc')}</Button>}
+      {!expiredMove && onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
+      {(onDelete || onShare || moveTo) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
       {canComment && <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
         onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>}
     </header>}
     {pageMenu && <PageMenu onShare={onShare} state={pageMenu} onClose={() => setPageMenu(null)}
+      onMove={moveTo ? () => { setMoving(true); setPageMenu(null); } : undefined}
+      moveLabel={moveTo ? t(moveTo === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
       onDelete={onDelete && (() => onDelete(id))} />}
+    {moving && moveTo && <MoveDialog store={store} pages={[{ ...doc, place }]} to={moveTo} openPlan={openPlan} onClose={() => setMoving(false)} onOpen={next => open([next])} />}
     {!row && storage && <StorageBanner client={storage.client} openStorage={storage.open} />}
-    <div className="wp-scroll">
+    {withoutContract && <div className="wp-contract-blocked">
+      <h2>{t('workspacePages.move.noContractTitle')}</h2>
+      <div className="wp-contract-actions">
+        <Button type="button" className="btn btn-primary" onClick={() => setMoving(true)}>{t('workspacePages.move.toPc')}</Button>
+        {openPlan && <Button type="button" className="btn" onClick={openPlan}>{t('settings.plus.getPlus')}</Button>}
+      </div>
+    </div>}
+    <div className="wp-scroll" hidden={withoutContract}>
       <article className="wp-document">
         {!row && <>
           {parent ? <Button type="button" className="wp-page-link" onClick={() => open([parent.id])}><Icon name="back" />{pageName(parent)}</Button>
