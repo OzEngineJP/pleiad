@@ -190,7 +190,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
 
   /** 心拍の安いモデルを呼ぶ backend の id（internalStop の印と、能力の前検で使う） */
   const pulseBackendId = (bot, prefs) =>
-    bot.pulse?.backend || prefs.memoryLearnBackend || bot.backend || prefs.backend || host.listBackends()[0]?.id;
+    bot.pulse?.backend || bot.memory?.backend || bot.backend || prefs.backend || host.listBackends()[0]?.id;
 
   /**
    * 心拍の安いモデルを、bot の候補の順に 1 つずつ試す。会話のターンと同じ段・同じ上限の記録（host.botSlots）で、上限で止まった枠は飛ばす。
@@ -199,7 +199,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
    */
   async function askBackend(bot, prompt, prefs) {
     const slots = host.botSlots;
-    if (!slots || bot.pulse?.backend || prefs.memoryLearnBackend) return askSlot(bot, prompt, prefs, null);
+    if (!slots || bot.pulse?.backend || bot.memory?.backend) return askSlot(bot, prompt, prefs, null);
     const rejected = Object.create(null);
     const holds = [];
     for (;;) {
@@ -236,7 +236,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     // 接続先では公式の既定（prefs）のモデル・段を持ち込まない
     // 候補の切り替えに乗るときは、Bot.pulse.model は bot 自身の backend の候補にだけ使い、ほかは候補のモデルから選ぶ
     const askedModel = (target && backendId !== bot.backend ? '' : bot.pulse?.model) || (endpointId ? '' : prefs.backends?.[backendId]?.model)
-      || (!bot.pulse?.backend && !prefs.memoryLearnBackend && own ? (target ? target.model : bot.model) : undefined) || undefined;
+      || (!bot.pulse?.backend && !bot.memory?.backend && own ? (target ? target.model : bot.model) : undefined) || undefined;
     const model = await host.resolveModel(null, askedModel, backend, cwd, endpointId);
     const effort = await host.resolveEffort(null, (endpointId ? '' : prefs.backends?.[backendId]?.effort) || undefined, backend, model, cwd, row);
     const mode = narrowestMode(backend.modes());

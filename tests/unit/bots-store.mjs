@@ -156,6 +156,49 @@ export default async function (t) {
     const folders = normalizeFolders(['/a', '/a/', { path: '/b', access: 'ro' }, { path: '' }, { path: '/c', access: 'zzz' }, 5]);
     t.ok('フォルダー: 重複（末尾の区切り）は先を残し、access は rw か ro（既定 rw）', folders.map((f) => `${f.path}:${f.access}`).join() === '/a:rw,/b:ro,/c:rw', folders.map((f) => f.path).join());
     t.ok('フォルダーは 20 まで', normalizeFolders(Array.from({ length: 30 }, (_, i) => `/f${i}`)).length === 20);
+
+    // ---- 記憶の自動整理の設定（bot ごと）。前の版の bot へは、全体の設定を 1 回だけ写す
+    t.ok('memory が無い行は止めたまま・02:00・backend なし・since 0', JSON.stringify(n.memory) === JSON.stringify({ autoLearn: false, paused: false, at: '02:00', backend: '', since: 0 }), JSON.stringify(n.memory));
+    const mem = normalizeBot({ id: 'b', name: 'n', memory: { autoLearn: true, paused: true, at: '03:30', backend: 'codex', since: 1234 } }).memory;
+    t.ok('memory は保たれる（時刻は HH:MM・since は正の数）', mem.autoLearn && mem.paused && mem.at === '03:30' && mem.backend === 'codex' && mem.since === 1234);
+    const badMem = normalizeBot({ id: 'b', name: 'n', memory: { autoLearn: 'yes', at: '25:99', since: -1 } }).memory;
+    t.ok('真偽値でないものは止めたまま・読めない時刻は 02:00・負の since は 0', !badMem.autoLearn && badMem.at === '02:00' && badMem.since === 0);
+    const seedFile = path.join(dir, 'seed-bots.json');
+    await fs.writeFile(seedFile, JSON.stringify({ version: 1, bots: [bot('b_a', 'Aa'), bot('b_b', 'Bb', { memory: { autoLearn: false, paused: false, at: '05:00', backend: '', since: 0 } }), bot('b_c', 'Cc')] }));
+    const seeding = createBotStore({ file: seedFile });
+    await seeding.load();
+    t.ok('読んだだけでは memory を書き足さない（行のまま）', JSON.parse(await fs.readFile(seedFile, 'utf8')).bots.every((b) => b.id === 'b_b' || !('memory' in b)));
+    const seeded = await seeding.seedMemory({ autoLearn: true, paused: false, at: '03:30', backend: 'claude', since: 99 });
+    t.ok('memory を持たない bot にだけ全体の設定を写す（持つ bot は上書きしない）', seeded === 2 && seeding.get('b_a').memory.autoLearn === true && seeding.get('b_a').memory.at === '03:30' && seeding.get('b_a').memory.since === 99
+      && seeding.get('b_c').memory.backend === 'claude' && seeding.get('b_b').memory.at === '05:00' && seeding.get('b_b').memory.autoLearn === false);
+    t.ok('写した内容は bots.json に残り、2 回目は何も写さない', (await seeding.seedMemory({ autoLearn: true, at: '09:00' })) === 0
+      && JSON.parse(await fs.readFile(seedFile, 'utf8')).bots.find((b) => b.id === 'b_a').memory.at === '03:30');
+    const reread = createBotStore({ file: seedFile });
+    await reread.load();
+    t.ok('読み直しても対象にならない（もう memory を持つ）', (await reread.seedMemory({ autoLearn: true, at: '09:00' })) === 0 && reread.get('b_c').memory.at === '03:30');
+    // 前の版が bots.json を書き直して memory を落としても、写し終えた印は bots.json の外に残る。全体の設定（まだ ON）を再び写して、止めた bot を ON に戻さない
+    const rewritten = JSON.parse(await fs.readFile(seedFile, 'utf8'));
+    for (const b of rewritten.bots) delete b.memory;
+    await fs.writeFile(seedFile, JSON.stringify(rewritten));
+    const back = createBotStore({ file: seedFile });
+    await back.load();
+    t.ok('旧版が memory を落とした行は、印のあとは止めたまま入れる（全体の設定の ON を再び写さない）',
+      (await back.seedMemory({ autoLearn: true, paused: false, at: '09:00', backend: 'claude', since: 7 })) === 0
+      && back.list().every((b) => b.memory.autoLearn === false && b.memory.since === 0)
+      && JSON.parse(await fs.readFile(seedFile, 'utf8')).bots.every((b) => b.memory?.autoLearn === false));
+    // 全体の設定を読めなかった（null）ときは写さず、印も付けない。読めた次の起動でやり直す
+    const noPrefsDir = path.join(dir, 'fail');
+    await fs.mkdir(noPrefsDir, { recursive: true });
+    const noPrefsFile = path.join(noPrefsDir, 'bots.json');
+    await fs.writeFile(noPrefsFile, JSON.stringify({ version: 1, bots: [bot('b_f', 'Ff')] }));
+    const noPrefsStore = createBotStore({ file: noPrefsFile });
+    await noPrefsStore.load();
+    t.ok('全体の設定を読めなかった起動は何も写さず、印も付けない', (await noPrefsStore.seedMemory(null)) === 0
+      && !(await fs.access(path.join(noPrefsDir, 'bots.memory-seeded')).then(() => true, () => false)) && !('memory' in JSON.parse(await fs.readFile(noPrefsFile, 'utf8')).bots[0]));
+    const retried = createBotStore({ file: noPrefsFile });
+    await retried.load();
+    t.ok('次の起動で読めれば、そのとき 1 回だけ写して印を付ける', (await retried.seedMemory({ autoLearn: true, at: '04:00' })) === 1 && retried.get('b_f').memory.autoLearn === true
+      && await fs.access(path.join(noPrefsDir, 'bots.memory-seeded')).then(() => true, () => false));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

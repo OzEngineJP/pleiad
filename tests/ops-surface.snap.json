@@ -479,7 +479,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "3d21002b270a"
+      "input": "dab61098df1c"
     },
     {
       "id": "bots.delete",
@@ -628,7 +628,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "dfffc110353a"
+      "input": "3fb2d43109c3"
     },
     {
       "id": "brain.beat",
@@ -4794,7 +4794,7 @@
         }
       },
       "legacyCommand": "newSession",
-      "input": "2796e364c1c8"
+      "input": "ea3b3e314154"
     },
     {
       "id": "sessions.read",
@@ -5150,7 +5150,7 @@
         }
       },
       "legacyCommand": "setTurnSettings",
-      "input": "8c1abd22f8b5"
+      "input": "f1b523672931"
     },
     {
       "id": "sessions.stopBackground",

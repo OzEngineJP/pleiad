@@ -3,7 +3,6 @@ import type { ComponentProps } from 'react';
 import { authOutOf, learnEnabledOf } from '../../../memory-model.mjs';
 import { botIcon } from '../../../channels/bot-icon.mjs';
 import { Button } from '../../components/Button';
-import { Input } from '../../components/Input';
 import type { createMemoryPageOperations } from '../../data/memory-page-settings.mjs';
 import type { Translate } from '../types';
 
@@ -117,12 +116,10 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   const [enabledError, setEnabledError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const [time, setTime] = useState<string | null>(null);
   const refresh = useRef<() => void>(() => {});
   const refreshStatus = useRef<() => Promise<void>>(async () => {});
   const backend = source.learnBackend();
   const authOut = backend && authOutOf(source.getAuth(backend.id));
-  const auto = learnEnabledOf(null, prefs);
   const failed = learnEnabledOf(status, prefs) && !status?.running
     && (status === null || status?.failure || status?.halted || authOut);
   const showDirectory = directory.bots.length > 0;
@@ -170,14 +167,6 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
     };
   }, [source, operations]);
 
-  async function savePreference(key: 'memoryAutoLearn' | 'memoryLearnAt', value: boolean | string) {
-    setSaving(true);
-    setFeedback('');
-    try { await operations.setPreference(key, value); refresh.current(); }
-    catch { setFeedback('settings.memory.act.saveFailed'); }
-    finally { setSaving(false); }
-  }
-
   return <>
     <MemorySwitch label={t('settings.memory.botEnabled')} aria-checked={enabled ?? false}
       disabled={enabledSaving || typeof enabled !== 'boolean'} onClick={async () => {
@@ -190,17 +179,7 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
     <p className="mp-note" id="botEnableSaved" role="status">{enabledError && t('settings.memory.act.saveFailed')}</p>
     <h3 id="memoryHeading" hidden={!enabled && !showDirectory}>{t('settings.memory.title')}</h3>
     <div id="memoryOptions" className="mp-feature" hidden={!enabled}>
-      <MemorySwitch label={t('settings.memory.autoLearn')} aria-checked={auto}
-        disabled={saving} onClick={() => void savePreference('memoryAutoLearn', !auto)} />
-      <label className={`rm-switch learn-dep${auto ? '' : ' off-part'}`}>
-        <span className="rm-switch-label">{t('settings.memory.learnAt')}</span>
-        <Input className="mem-time" type="time" disabled={!auto || saving}
-          aria-label={t('settings.memory.learnAt')} value={time ?? prefs.memoryLearnAt ?? '02:00'}
-          onChange={event => setTime(event.currentTarget.value)} onBlur={() => {
-            if (time !== null && time !== prefs.memoryLearnAt) void savePreference('memoryLearnAt', time);
-            setTime(null);
-          }} />
-      </label>
+      <p className="mp-note" id="memoryMovedToBots">{t('settings.memory.movedToBots')}</p>
       <div className="mem-status" role="status" hidden={!failed}>{failed && t('settings.memory.status.organizeFailed')}</div>
       <div className="mem-actions" hidden={!failed}>
         <Button className="btn" disabled={saving} onClick={async () => {
