@@ -26,8 +26,7 @@ export const settingsGroups = [
     ['usage', 'usageTab', 'usagePanel', 'settings.nav.usage'],
     ['delegation', 'delegationTab', 'delegationPanel', 'settings.nav.delegation'],
     ['autoCompaction', 'autoCompactionTab', 'autoCompactionPanel', 'settings.nav.autoCompaction'],
-    ['browser', 'browserTab', 'browserPanel', 'settings.nav.browser'],
-    ['computer', 'computerTab', 'computerPanel', 'settings.nav.computer'],
+    ['browser', 'browserTab', 'browserPanel', 'settings.nav.operationAccess'],
   ]],
   ['plugins', 'settings.category.plugins', [
     ['context', 'openContext', 'contextPanel', 'settings.nav.context'],

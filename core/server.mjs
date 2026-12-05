@@ -31,7 +31,7 @@ import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, routingScopeErrorKey, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
+import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
@@ -855,9 +855,13 @@ const secrets = createSecrets({
   dataDir: store.dataDir, values: secretValueStore, apiKeys: () => apiKeys,
   // worktree（<リポジトリ>.pleiad/… など）の会話も、元のリポジトリのフォルダーの使い道を引く
   repoRoot: cwd => repoRootMemo.root(cwd),
+  // アカウントの層の台帳を結ぶ Plus のアカウント（plusSession は後で作る。呼ぶのは起動の後）
+  accountUid: () => plusSession.snapshot?.()?.account?.uid ?? null,
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   onChange: change => secretsChanged(change),
 });
+// アカウントの層を人が変えた知らせ（Plus の同期が 5 秒まとめて上げる）。同期で受けた変更・使った記録は知らせない
+const accountSecretsListeners = new Set();
 // 伏せる値の一覧は変わるたびに読み直す（送る口は待てない）。伏せる口（secretMasker・secretStream）はファイルの頭で作る
 let maskRefresh = Promise.resolve();
 function refreshSecretMask() {
@@ -1160,6 +1164,9 @@ plusSync = createPlusSync({
     log: line => console.log(`  ${line}`),
   }),
   settingsEvents: { subscribe: fn => { settingsListeners.add(fn); return () => settingsListeners.delete(fn); } },
+  // 秘密情報のアカウントの層（PC の鍵で包んで運ぶ。サーバーは中身を読めない）
+  accountSecrets: secrets.accountSync,
+  accountSecretsEvents: { subscribe: fn => { accountSecretsListeners.add(fn); return () => accountSecretsListeners.delete(fn); } },
   // api の 403 host（この PC の登録が外れた）→ 台帳を見直し、外れていれば登録し直す
   onHostLost: () => plusHost.recheck(),
   // 同期の券（v2 の api）はホストの鍵で取る。鍵がまだ無ければ作らずに待つ
@@ -2094,6 +2101,9 @@ async function secretsChanged(change = {}) {
   await refreshSecretMask();
   if (!change.use) await refreshRunningSecrets();
   emitGlobal({ type: 'secretsChanged', sessionId: null });
+  if ((change.layers ?? []).includes('account') && !change.synced && !change.use) {
+    for (const fn of accountSecretsListeners) { try { fn(); } catch {} }
+  }
 }
 /**
  * 古い口（setVoiceKey・setDelegationRoutingKey）の中身。移行済みなら API キーに登録して使うキーに選ぶ（同じ値があれば再利用）、
@@ -4991,8 +5001,6 @@ async function applyRoutingSettings(patch, where) {
   try {
     ({ own, settings } = layerRouting(await store.getPrefs(), patch, layer, {
       check: (changes) => {
-        const scopedKey = routingScopeErrorKey(changes, scope);
-        if (scopedKey) throw new RoutingSettingsError('scope', { key: scopedKey });
         if (!managedBackendIds) return;
         for (const candidates of Object.values(changes.tiers ?? {})) {
           for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
