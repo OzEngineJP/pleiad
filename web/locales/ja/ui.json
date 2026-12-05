@@ -30,6 +30,20 @@
       "selectMainAria": "{{name}} をメインのホストにする",
       "allowChildAria": "{{name}} を子にも許可",
       "allowChildDisabledAria": "{{name}} は子に使えません"
+    },
+    "filter": {
+      "triggerAria": "絞り込み",
+      "add": "フィルター",
+      "addAria": "フィルターを追加",
+      "search": "絞り込む",
+      "searchAria": "フィルターの種類を絞り込む",
+      "searchValuesAria": "{{kind}} の値を絞り込む",
+      "kindsAria": "フィルターの種類",
+      "valuesAria": "{{kind}} の値",
+      "noMatches": "一致する候補がありません",
+      "deleteAria": "{{kind}} のフィルターを削除",
+      "chipAria": "{{kind}} のフィルター",
+      "chipWithValueAria": "{{kind}} のフィルター: {{value}}"
     }
   },
   "todoTabs": {
@@ -2985,7 +2999,19 @@
       "organization": "組織",
       "operator": "運営者の管理",
       "operatorGroup": "運営者",
-      "plusSettingUnavailable": "Plus の設定を開けませんでした。ワークスペースの権限を確認して、もう一度お試しください。"
+      "plusSettingUnavailable": "Plus の設定を開けませんでした。ワークスペースの権限を確認して、もう一度お試しください。",
+      "workspace": "ワークスペース",
+      "workspaceList": "ワークスペース一覧",
+      "switchWorkspace": "ワークスペースを切り替え（{{name}}）",
+      "addWorkspace": "ワークスペースを追加",
+      "workspaceName": "ワークスペース名",
+      "createWorkspace": "作成",
+      "createWorkspaceFailed": "ワークスペースを作成できませんでした",
+      "createWorkspaceNeedsPayment": "ワークスペースを作成できませんでした。作成するには、Pleiad Plus での支払いが必要です。",
+      "workspaceNeedsPayment": "ワークスペース「{{name}}」を作成しました。使い始めるには、Pleiad Plus での支払いが必要です。",
+      "openPayments": "支払いの画面を開く",
+      "switchWorkspaceFailed": "ワークスペースを切り替えられませんでした",
+      "scheduledForDeletion": "削除予定"
     },
     "listSeparator": "・",
     "notConnected": "未接続",
@@ -5897,16 +5923,8 @@
       "restored": "「{{page}}」を元に戻しました",
       "deleteFailed": "ページを削除できませんでした",
       "restoreFailed": "ページを元に戻せませんでした",
-      "switchFailed": "ワークスペースを切り替えられませんでした",
-      "personalWorkspace": "自分のページ",
       "readOnly": "この組織は削除予定のため、読み取り専用です。変更は保存できません",
-      "scheduledNote": "この組織は{{date}}に削除される予定のため、読み取り専用です",
-      "scheduledForDeletion": "削除予定",
-      "workspaceGroup": {
-        "personal": "個人",
-        "organization": "組織",
-        "shared": "共有されたページ"
-      }
+      "scheduledNote": "この組織は{{date}}に削除される予定のため、読み取り専用です"
     },
     "editor": {
       "file": "ファイル",

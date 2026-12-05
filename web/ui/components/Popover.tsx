@@ -1,10 +1,11 @@
-import { useContext, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode, type RefObject } from 'react';
+import { useContext, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { OverlayContainer, useOverlay, type OverlayOpener } from './useOverlay';
 import './overlays.css';
 
 export type OverlayAnchor = { x: number; y: number; alignRight?: boolean; beside?: HTMLElement };
 type Props = {
+  ref?: RefObject<HTMLDivElement | null>;
   id?: string;
   label?: string;
   anchor: OverlayAnchor;
@@ -24,10 +25,11 @@ type Props = {
   children: ReactNode;
 };
 
-export function Popover({ id, label, anchor, onClose, opener, container, within, initialFocus,
+export function Popover({ ref: forwardedRef, id, label, anchor, onClose, opener, container, within, initialFocus,
   dismissOutside, focusOnOpen, className = 'pop', role = 'region', onKeyDown, onPointerEnter, onPointerLeave, onFocus, children }: Props) {
   const inherited = useContext(OverlayContainer);
   const ref = useRef<HTMLDivElement>(null);
+  useImperativeHandle(forwardedRef, () => ref.current!, []);
   useOverlay(ref, onClose, opener, initialFocus, dismissOutside, focusOnOpen);
   useLayoutEffect(() => {
     const panel = ref.current!;

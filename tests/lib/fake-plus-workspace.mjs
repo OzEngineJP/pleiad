@@ -181,6 +181,9 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     people: peopleCatalog, // listPeople が返す組織の候補（識別子と表示名だけ）
     failNext: null,      // { status, body, headers } を入れると、次の呼び出し 1 回がその誤りになる
     failOn: null,        // { operation, status, body } を入れると、その操作の次の 1 回だけがその誤りになる（ほかの操作は通る）
+    createFail: null,    // { status, body } を入れると、ワークスペースを作る次の 1 回がその誤り（名前を受けない 400、支払いが無くて作れない 403 not_plus など）
+    // true にすると、次に作る組織は支払い待ち（本物の Plus が組織の支払いを先に開けているときと同じく、作れるが開くと 403 not_plus）
+    createUnpaid: false,
     stage: 'write',      // 'read' なら書く呼び出しは FORBIDDEN
     honorIds,            // false なら、画面が決めた id を使わない古い Plus を真似る
     comments: [],        // Plus のコメントの行（投稿者は uid、範囲は文書の相対位置）。ローカルのストアは使わない
@@ -206,8 +209,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
    * 組織・ゲストのワークスペースを足す。role: owner|admin|member|guest（guest はページ・データベースを作る・消す・動かすと 403）。
    * deleteAt（ISO 文字列）を渡すと「削除予定」の組織: /session の所属に deleteAt が載り、書く呼び出しは 409 READ_ONLY（読むだけ）
    */
-  function addWorkspace({ name, kind = 'organization', role = 'owner', stage = 'write', dir, deleteAt } = {}) {
-    const workspace = { tenantId: crypto.randomUUID(), workspaceId: crypto.randomUUID(), name, kind, role, stage, deleteAt,
+  function addWorkspace({ name, kind = 'organization', role = 'owner', stage = 'write', dir, deleteAt, unpaid } = {}) {
+    const workspace = { tenantId: crypto.randomUUID(), workspaceId: crypto.randomUUID(), name, kind, role, stage, deleteAt, unpaid,
       dataDir: dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fake-plus-workspace-extra-')) };
     fs.mkdirSync(workspace.dataDir, { recursive: true });
     if (!dir) extraDirs.push(workspace.dataDir);
@@ -216,6 +219,9 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   }
   /** 所属が外れた（組織から抜けた・ゲストの共有が解かれた）ことにする。中身は残す */
   const removeWorkspace = id => workspaces.delete(id);
+  /** ブラウザー版のセッションが知る所属（GET /session と、作った後の POST /session/workspaces が返す形） */
+  const sessionTenants = () => [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role,
+    ...(item.deleteAt && { deleteAt: item.deleteAt }) }));
   const structural = new Set(['createPage', 'createDatabase', 'deletePage', 'movePage', 'restorePage', 'saveDefinition']);
   const bearer = req => /^Bearer .+/.test(req.headers.authorization ?? '');
   // /session/… はブラウザー版（クッキー + CSRF）、/v1/… はデスクトップのホスト（Bearer）。取り違えは通さない
@@ -367,9 +373,30 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     ? send(res, 200, { tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
       role: item.role, generation: 1 })) })
     : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
+  // ワークスペースを作る（デスクトップは POST /v1/tenants、ブラウザー版は POST /session/workspaces。どちらも { name }）。作った人が owner の組織になる。
+  // 本物の Plus と同じく、デスクトップには作ったもの、ブラウザー版には所属の一覧を 201 で返す。createFail に { status, body } を入れると次の 1 回がその誤り
+  plus.route('POST', /^\/(?:v1\/tenants|session\/workspaces)$/, async (req, res) => {
+    const text = await readBody(req);
+    const body = text ? JSON.parse(text) : {};
+    if (!authorized(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+    state.operations.push({ operation: 'tenant.create', body, ...via(req) });
+    if (state.createFail) {
+      const { status, body: failure } = state.createFail;
+      state.createFail = null;
+      return send(res, status, failure);
+    }
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name) return send(res, 400, { error: { code: 'bad_request', message: 'name' } });
+    const made = addWorkspace({ name, role: 'owner', unpaid: state.createUnpaid });
+    state.createUnpaid = false;
+    return viaSession(req) ? send(res, 201, { tenants: sessionTenants() })
+      : send(res, 201, { id: made.tenantId, kind: made.kind, name, role: made.role });
+  });
   plus.route('POST', new RegExp('^/(?:v1|session)/tenants/[^/]+/workspace$'), (req, res, url) => {
     if (!authorized(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
     const found = workspaces.get(decodeURIComponent(url.pathname.split('/')[3]));
+    // 支払い待ちの組織（unpaid）は、本物の Plus と同じく支払うまで開かない
+    if (found?.unpaid) return send(res, 403, { error: { code: 'not_plus', message: 'not plus' } });
     return found ? send(res, 200, { workspace_id: found.workspaceId }) : send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
   });
   plus.route('POST', /^\/(?:v1|session)\/workspace-data(?:-v2)?\/[A-Za-z]+$/, async (req, res, url) => {
@@ -646,9 +673,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   plus.route('GET', '/session', (req, res) => {
     if (!hasCookie(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
     const { uid, email, csrf, pagesEnabled, preferredTenant } = state.session;
-    return send(res, 200, { accountId: uid, uid, email, csrf, pagesEnabled, appApi: { browser: 1 },
-      tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role,
-        ...(item.deleteAt && { deleteAt: item.deleteAt }) })),
+    return send(res, 200, { accountId: uid, uid, email, csrf, pagesEnabled, appApi: { browser: 1 }, tenants: sessionTenants(),
       ...(preferredTenant && { preferredTenant }) });
   });
 

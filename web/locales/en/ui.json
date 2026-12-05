@@ -31,6 +31,20 @@
       "selectMainAria": "Make {{name}} the main host",
       "allowChildAria": "Allow {{name}} for children",
       "allowChildDisabledAria": "{{name}} cannot be used by children"
+    },
+    "filter": {
+      "triggerAria": "Filter",
+      "add": "Filter",
+      "addAria": "Add a filter",
+      "search": "Filter",
+      "searchAria": "Filter the filter types",
+      "searchValuesAria": "Filter the {{kind}} values",
+      "kindsAria": "Filter types",
+      "valuesAria": "{{kind}} values",
+      "noMatches": "No matching options",
+      "deleteAria": "Remove the {{kind}} filter",
+      "chipAria": "{{kind}} filter",
+      "chipWithValueAria": "{{kind}} filter: {{value}}"
     }
   },
   "todoTabs": {
@@ -3054,7 +3068,19 @@
       "organization": "Organization",
       "operator": "Operator administration",
       "operatorGroup": "Operator",
-      "plusSettingUnavailable": "This Plus setting could not be opened. Check your workspace access and try again."
+      "plusSettingUnavailable": "This Plus setting could not be opened. Check your workspace access and try again.",
+      "workspace": "Workspaces",
+      "workspaceList": "Workspace list",
+      "switchWorkspace": "Switch workspace ({{name}})",
+      "addWorkspace": "Add workspace",
+      "workspaceName": "Workspace name",
+      "createWorkspace": "Create",
+      "createWorkspaceFailed": "Could not create the workspace",
+      "createWorkspaceNeedsPayment": "Could not create the workspace. Creating one requires a payment in Pleiad Plus.",
+      "workspaceNeedsPayment": "Created the workspace \"{{name}}\". To start using it, complete the payment in Pleiad Plus.",
+      "openPayments": "Open payments",
+      "switchWorkspaceFailed": "Could not switch workspace",
+      "scheduledForDeletion": "Scheduled for deletion"
     },
     "listSeparator": ", ",
     "notConnected": "Not connected",
@@ -6019,16 +6045,8 @@
       "restored": "Restored \"{{page}}\"",
       "deleteFailed": "Could not delete the page",
       "restoreFailed": "Could not restore the page",
-      "switchFailed": "Could not switch workspace",
-      "personalWorkspace": "My pages",
       "readOnly": "This organization is scheduled for deletion and is read-only. Changes can't be saved.",
-      "scheduledNote": "This organization will be deleted on {{date}}, so it is read-only.",
-      "scheduledForDeletion": "Scheduled for deletion",
-      "workspaceGroup": {
-        "personal": "Personal",
-        "organization": "Organizations",
-        "shared": "Shared pages"
-      }
+      "scheduledNote": "This organization will be deleted on {{date}}, so it is read-only."
     },
     "editor": {
       "file": "File",

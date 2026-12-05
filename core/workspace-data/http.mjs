@@ -12,7 +12,7 @@ const operations = new Set([
   'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView', 'listPeople',
   'createRow', 'getRow', 'updateRow', 'backlinks', 'addAttachment', 'getAttachment',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown',
-  'previewCsv', 'importCsv', 'exportCsv', 'capabilities', 'workspaces', 'selectWorkspace', 'pageSharing',
+  'previewCsv', 'importCsv', 'exportCsv', 'capabilities', 'workspaces', 'selectWorkspace', 'createWorkspace', 'pageSharing',
   // Plus のストレージの使用量と、添付を消す・ごみ箱から戻す口。Plus につながる backend だけが持つ
   'storageUsage', 'deleteAttachment', 'restoreAttachment',
   // 共同編集（Plus の中継だけ）: ページ同期の中継・範囲、と知らせの購読（GET の SSE）
@@ -25,7 +25,7 @@ const operations = new Set([
 ]);
 const backendOnly = new Set(['pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence', 'databaseEvents']);
 // Plus にしか無い口。この PC のページ（place: 'pc'）には無い（コメント・共有は Plus のページだけ）
-const plusOnly = new Set([...PLUS_ONLY_SCREEN, 'selectWorkspace']);
+const plusOnly = new Set([...PLUS_ONLY_SCREEN, 'selectWorkspace', 'createWorkspace']);
 // 1 つのカーソルの大きさの上限（Yjs の相対位置 2 つ。本文は載らない）
 const CURSOR_LIMIT = 2_048;
 const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
@@ -173,7 +173,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）
       if (operation === 'workspaces') return send(res, 200, { key: 'local', current: '', items: [] });
       // 使用量と容量・添付のごみ箱は Plus のもの。ローカルのストアには無い（画面は、バナーを出さない）
-      if (operation === 'pageSharing' || operation === 'selectWorkspace' || operation === 'storageUsage'
+      if (operation === 'pageSharing' || operation === 'selectWorkspace' || operation === 'createWorkspace' || operation === 'storageUsage'
         || operation === 'deleteAttachment' || operation === 'restoreAttachment' || operation === 'listPeople'
         || (place === 'pc' && plusOnly.has(operation)) || backendOnly.has(operation)) {
         return send(res, 404, { code: 'NOT_FOUND' });

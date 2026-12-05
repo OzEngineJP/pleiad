@@ -190,6 +190,32 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       location.assign(url.href);
       return { key: workspaceKey(uid, id), current: id, reload: true };
     }
+    if (operation === 'createWorkspace') {
+      // Plus makes it (POST /session/workspaces answers the account's workspaces) and the page loads again there, as for a switch.
+      // The name rules and whether the account may make one are Plus's; its refusal comes back with Plus's code.
+      const name = typeof input.name === 'string' ? input.name.trim() : '';
+      if (!name) throw Object.assign(new Error('Invalid workspace name'), { code: 'INVALID' });
+      const { account } = await loadAccount();
+      const known = new Set(account.tenants.map(item => item.id));
+      const post = async (path, body) => {
+        const response = await sendHttp(path, {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: options.signal,
+          headers: { 'X-CSRF-Token': account.csrf, ...(body && { 'Content-Type': 'application/json' }) }, ...(body && { body: JSON.stringify(body) }),
+        });
+        const json = await response.json().catch(() => ({}));
+        if (response.ok) return json;
+        const error = json.error ?? json;
+        throw failureOf(Object.assign(new Error(error.message ?? 'Plus request failed'), { code: error.code, status: response.status }));
+      };
+      const json = await post('/session/workspaces', { name });
+      const made = (Array.isArray(json.tenants) ? json.tenants : []).find(item => item?.id && !known.has(item.id));
+      if (!made) throw Object.assign(new Error('Plus did not return the new workspace'), { code: 'UNAVAILABLE' });
+      account.tenants = json.tenants;
+      // An organization made before its first payment does not open until it is paid (403 not_plus). Ask before loading the page
+      // there, so the refusal reaches the dialog that asked instead of a page that cannot load
+      await post('/session/tenants/' + encodeURIComponent(made.id) + '/workspace');
+      return requestWorkspace('selectWorkspace', { id: made.id }, options);
+    }
     if (operation === 'capabilities') {
       // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure.
       try { return capabilitiesFor((await loadAccount()).tenant); } catch { return pagesCapabilities; }

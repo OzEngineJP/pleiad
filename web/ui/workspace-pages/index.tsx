@@ -73,15 +73,24 @@ export function createPagesArea(options: PagesAreaOptions): {
   // The route on screen right now: a delete finishes later, and where to go (or come back to) depends on where the person is by then.
   const route: { path: readonly string[] } = { path: [] };
   const useFollow = (path: readonly string[]) => useEffect(() => { route.path = path; });
-  // The page on screen belongs to the workspace that was shown: when the workspace changes (the person chose another one, or the
-  // account behind the host changed) it is closed. Both the list and the body watch, because either may be the one on screen.
-  const shown: { version?: number } = {};
-  const useCloseOnSwitch = (version: number, path: readonly string[], navigate: (path: string[]) => void) => useEffect(() => {
-    const before = shown.version;
-    shown.version = version;
-    if (client.workspaces && before !== undefined && before !== version && path.length) navigate([]);
-    // only a new workspace closes the page, not a new path
-  }, [version]);
+  // The page on screen belongs to the workspace it was opened in: when the workspace changes (the person chose another one, or
+  // the account behind the host changed) it is closed, and the new workspace's list shows instead. The old page is never drawn
+  // against the new workspace, even for the moment before the address changes (it is not there, and would show as missing).
+  // Both the list and the body watch, because either may be the one on screen.
+  const opened = { page: '', version: 0, closed: 0 };
+  /** The path to draw: the one asked for, or none while a page opened in an earlier workspace is still in the address. */
+  function useOpenPath(version: number, path: readonly string[], navigate: (path: string[]) => void) {
+    let stale = false;
+    if (!client.workspaces || !path.length) opened.page = '';
+    else if (path[0] !== opened.page) Object.assign(opened, { page: path[0], version });
+    else stale = opened.version !== version;
+    useEffect(() => {
+      if (!stale || opened.closed === version) return;
+      opened.closed = version;
+      navigate([]);
+    }, [stale, version]);
+    return stale ? [] : path;
+  }
   // A read-only workspace (the Plus browser reader) cannot delete, and neither can one the person only works inside (a guest).
   const remove = (store: PagesStore, navigate: (path: string[]) => void, structure: boolean) => client.readOnly || !structure ? undefined : (id: string) => {
     void deleteWithUndo({ store, id, getPath: () => route.path, open: navigate, notify: options.notify });
@@ -110,10 +119,10 @@ export function createPagesArea(options: PagesAreaOptions): {
     const capabilities = usePagesCapabilities(store.client);
     const structure = structureAllowed(capabilities);
     useFollow(path);
-    useCloseOnSwitch(version, path, navigate);
+    const shown = useOpenPath(version, path, navigate);
     const [share, setShare] = useState<{ version: number; page: Page }>();
     return <><PageTree key={version}
-      onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={path} open={next => { navigate(next); closeList(); }}
+      onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={shown} open={next => { navigate(next); closeList(); }}
       onDelete={remove(store, navigate, structure)} />
       {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={store.client} onClose={() => setShare(undefined)} />}</>;
   }
@@ -122,8 +131,7 @@ export function createPagesArea(options: PagesAreaOptions): {
     const capabilities = usePagesCapabilities(store.client);
     const structure = structureAllowed(capabilities);
     useFollow(path);
-    useCloseOnSwitch(version, path, navigate);
-    const [id, block] = path;
+    const [id, block] = useOpenPath(version, path, navigate);
     const onDelete = remove(store, navigate, structure);
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
