@@ -12,6 +12,7 @@
 //   触れてよいフォルダー … 行（パス・読み書き/読み取り）と［フォルダーを足す］。bots.update の folders（置き換え）
 //     実際に書き込みの範囲を限れないモード（範囲 full: Claude の Bypass・Codex の Bypass・Antigravity）だけ「すべてのフォルダー」で非活性（計画 §7.2-2）
 //   他の会話に送る … スイッチ（既定 ON）。bots.update の sendToOthers
+//   毎晩、記憶を整理する … スイッチ（新しい bot は既定 ON）。bots.update の memory.autoLearn（設定の「記憶」からはここへ来る）
 // 右に記憶の一覧（memory-list.mjs）と今週の使用量。操作はすべて host.invoke(op, args)。出来事は botsChanged・memoryChanged・channelsChanged。
 // 認証・1 日の上限・長い注記は出さない（接続先は、どれで動くかを選ぶ行だけ。登録・トークン・資格情報・互換の接続先は設定の各エージェントの「接続先」）。
 import { el, svgEl } from '../dom.mjs';
@@ -189,6 +190,15 @@ export function createBotPage(host) {
   const sendRow = el('div', 'bp-kvr bp-send');
   sendRow.append(el('span', 'k', t('channels:bot.send.label')), sw);
 
+  // 毎晩、記憶を整理する（bot ごと。止めているときは OFF に見せ、入れ直すと止めた印も外す）
+  const learn = el('button', 'cx-sw');
+  learn.type = 'button';
+  learn.id = 'botLearnSwitch';
+  learn.setAttribute('role', 'switch');
+  learn.setAttribute('aria-label', t('channels:bot.memory.autoLearn'));
+  const learnRow = el('div', 'bp-kvr bp-learn');
+  learnRow.append(el('span', 'k', t('channels:bot.memory.autoLearn')), learn);
+
   const runBlk = el('div', 'bp-blk');
   const runHead = el('h4', null, t('channels:bot.run.title'));
   runHead.tabIndex = -1;   // スレッドの入力欄の「ロゴ + モデル」の札から来たとき、ここへ移す（host.botFocus。show）
@@ -250,7 +260,7 @@ export function createBotPage(host) {
   };
   openTodo.onclick = () => openDirectTodo(S.bot);
   const foldBlk = el('div', 'bp-blk bp-folds');
-  foldBlk.append(sendRow, activityRow, intervalRow, openTodo, openMemory, routinesSlot);
+  foldBlk.append(sendRow, learnRow, activityRow, intervalRow, openTodo, openMemory, routinesSlot);
   let activitySeq = 0;
   let paused = null;
   function paintActivity() {
@@ -595,6 +605,7 @@ export function createBotPage(host) {
     const cur = vm();
     if (!cur) return;
     sw.setAttribute('aria-checked', String(cur.sendToOthers !== false));
+    learn.setAttribute('aria-checked', String(cur.memory?.autoLearn === true && cur.memory?.paused !== true));
     paintActivity();
   }
 
@@ -780,6 +791,12 @@ export function createBotPage(host) {
     const next = S.bot.sendToOthers === false;
     sw.setAttribute('aria-checked', String(next));
     update({ sendToOthers: next });
+  });
+  learn.addEventListener('click', () => {
+    if (S.draft || !S.bot) return;
+    const next = !(S.bot.memory?.autoLearn === true && S.bot.memory?.paused !== true);
+    learn.setAttribute('aria-checked', String(next));
+    update({ memory: next ? { autoLearn: true, paused: false } : { autoLearn: false } });
   });
   dmBtn.addEventListener('click', () => { if (S.bot?.dmChannelId) navigate({ kind: 'channel', id: S.bot.dmChannelId }); });
   moreBtn.addEventListener('click', () => {

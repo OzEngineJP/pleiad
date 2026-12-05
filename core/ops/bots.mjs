@@ -81,7 +81,7 @@ export const botOps = [
     id: 'bots.create',
     summary: 'agent:ops.bots.create.summary',
     risk: 'write',
-    riskReason: 'A new bot starts in the starting approval mode of its backend (Bypass: it can write anywhere and does not ask) with no folders; only a person can change the mode (bots.setMode). When an AI creates one, riskOf raises it to guarded so the user approves it first, and the card shows the mode it will start in',
+    riskReason: 'A new bot starts in the starting approval mode of its backend (Bypass: it can write anywhere and does not ask) with no folders; only a person can change the mode (bots.setMode). It also starts with the nightly memory auto-organize ON unless memory.autoLearn is false (the bot then learns from its own conversations every night). When an AI creates one, riskOf raises it to guarded so the user approves it first, and the card shows the mode it will start in and that the memory auto-organize is ON',
     input: z.object({
       name: z.string().min(1).max(64).describe(D('create', 'name')),
       icon: z.string().max(32).optional().describe(D('create', 'icon')),
@@ -109,6 +109,7 @@ export const botOps = [
           ...(args.color ? [{ path: 'color', before: null, after: String(args.color) }] : []),
           ...(args.backend ? [{ path: 'backend', before: null, after: args.backend }] : []),
           ...(plan ? [{ path: 'mode', before: null, after: plan.label }] : []),
+          { path: 'memory', before: null, after: (args.memory?.autoLearn ?? true) ? 'on' : 'off' },
           ...(args.persona ? [{ path: 'persona', before: null, after: clip(args.persona) }] : [])],
       };
     },
@@ -123,7 +124,7 @@ export const botOps = [
     id: 'bots.update',
     summary: 'agent:ops.bots.update.summary',
     risk: 'write',
-    riskReason: 'Changing the name, emoji icon, model or effort, or narrowing the folders, only changes a bot definition. Widening what a bot can touch (adding a folder, turning send-to-others on, a backend with a stronger approval mode), turning the heartbeat on or making it more frequent (the bot then acts by itself), and an AI changing a persona or image icon (its own included) are raised to guarded by riskOf',
+    riskReason: 'Changing the name, emoji icon, model or effort, or narrowing the folders, only changes a bot definition. Widening what a bot can touch (adding a folder, turning send-to-others on, a backend with a stronger approval mode), turning the heartbeat on or making it more frequent (the bot then acts by itself), turning the memory auto-organize on or changing the agent that organizes it, and an AI changing a persona or image icon (its own included) are raised to guarded by riskOf',
     input: z.object({
       botId: z.string().min(1).max(100).describe(D('update', 'botId')),
       name: z.string().min(1).max(64).optional().describe(D('update', 'name')),

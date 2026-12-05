@@ -9,6 +9,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { modePosition, scopeRank, autonomyRank } from '../../core/modes.mjs';
+import { backend as antigravity } from '../../core/backends/antigravity.mjs';
+import { backend as fakeBackend } from '../../core/backends/fake.mjs';
 
 export const name = 'server-auto-pick';
 export const title = '会話の自動選択（autoPick）: 入れる・切って元に戻す・上限で次の候補へ・承認モードは選ばない・新しい会話';
@@ -55,7 +58,15 @@ export default async function (t) {
     t.ok('次のターンは委譲の設定の先頭の候補（agy の flash）で走り、選んだ結果（candidate・target・at）を残す',
       autoRow?.backend === 'antigravity' && autoRow.model === 'gemini-3.8-flash-high' && autoRow.autoPick?.result?.candidate === FLASH
       && autoRow.autoPick.result.target?.backend === 'antigravity' && typeof autoRow.autoPick.result.at === 'number', JSON.stringify({ outcome: auto1.outcome, backend: autoRow?.backend, model: autoRow?.model, autoPick: autoRow?.autoPick }));
-    t.ok('承認モードは自動では変わらない', autoRow?.mode === before.mode, JSON.stringify({ before: before.mode, after: autoRow?.mode }));
+    // 承認モードは選ばないが、agent が替わると新しい agent の語彙に合わせて、前の強さを超えない最も近いものにする（fake の default は workspace・毎回聞く。agy は plan 以外が全範囲なので、収まる plan になる）
+    const agyModes = antigravity.modes();
+    const rankOf = (modes, id) => { const p = modePosition(modes[id]); return [scopeRank(p.scope), autonomyRank(p.autonomy)]; };
+    const [fs0, fa0] = rankOf(fakeBackend.modes(), before.mode);
+    const [fs1, fa1] = autoRow?.mode in agyModes ? rankOf(agyModes, autoRow.mode) : [99, 99];
+    t.ok('agent が替わっても承認モードは強くならない（新しい agent の語彙のうち、前の強さを超えない近いもの）', autoRow?.mode === 'plan' && fs1 <= fs0 && fa1 <= fa0, JSON.stringify({ before: before.mode, after: autoRow?.mode }));
+    // 自動選択が入っているあいだは、送信に付けた mode を無視する
+    await c.runTurn({ sessionId: sid, prompt: 'echo:mode-ignored', mode: 'bypass' }, { ms: 60_000 });
+    t.ok('自動選択が入っているあいだは、手で付けた mode を受けない（承認モードを強くできない）', (await row(sid))?.mode === 'plan', JSON.stringify((await row(sid))?.mode));
 
     // ---- 使える間は、選んだものをそのまま使う（選び直しで揺れない）
     await send(sid, 'echo:2');
@@ -70,7 +81,7 @@ export default async function (t) {
     t.ok('上限で止まった候補は飛ばし、次の候補へ替える', switched?.autoPick?.result?.candidate && switched.autoPick.result.candidate !== FLASH
       && `${switched.backend}:${switched.model}` === switched.autoPick.result.candidate,
       JSON.stringify({ backend: switched?.backend, model: switched?.model, result: switched?.autoPick?.result }));
-    t.ok('替わっても承認モードは変わらない', switched?.mode === before.mode);
+    t.ok('同じ agent の別の候補へ替わっても承認モードは変わらない', switched?.mode === autoRow?.mode, JSON.stringify({ was: autoRow?.mode, now: switched?.mode, backend: switched?.backend }));
 
     // ---- 切る: 控えた値を次のターンの予約として戻す
     const off = await c.cmd('setTurnSettings', { sessionId: sid, autoPick: false });

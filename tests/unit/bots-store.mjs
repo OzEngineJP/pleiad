@@ -176,6 +176,29 @@ export default async function (t) {
     const reread = createBotStore({ file: seedFile });
     await reread.load();
     t.ok('読み直しても対象にならない（もう memory を持つ）', (await reread.seedMemory({ autoLearn: true, at: '09:00' })) === 0 && reread.get('b_c').memory.at === '03:30');
+    // 前の版が bots.json を書き直して memory を落としても、写し終えた印は bots.json の外に残る。全体の設定（まだ ON）を再び写して、止めた bot を ON に戻さない
+    const rewritten = JSON.parse(await fs.readFile(seedFile, 'utf8'));
+    for (const b of rewritten.bots) delete b.memory;
+    await fs.writeFile(seedFile, JSON.stringify(rewritten));
+    const back = createBotStore({ file: seedFile });
+    await back.load();
+    t.ok('旧版が memory を落とした行は、印のあとは止めたまま入れる（全体の設定の ON を再び写さない）',
+      (await back.seedMemory({ autoLearn: true, paused: false, at: '09:00', backend: 'claude', since: 7 })) === 0
+      && back.list().every((b) => b.memory.autoLearn === false && b.memory.since === 0)
+      && JSON.parse(await fs.readFile(seedFile, 'utf8')).bots.every((b) => b.memory?.autoLearn === false));
+    // 全体の設定を読めなかった（null）ときは写さず、印も付けない。読めた次の起動でやり直す
+    const noPrefsDir = path.join(dir, 'fail');
+    await fs.mkdir(noPrefsDir, { recursive: true });
+    const noPrefsFile = path.join(noPrefsDir, 'bots.json');
+    await fs.writeFile(noPrefsFile, JSON.stringify({ version: 1, bots: [bot('b_f', 'Ff')] }));
+    const noPrefsStore = createBotStore({ file: noPrefsFile });
+    await noPrefsStore.load();
+    t.ok('全体の設定を読めなかった起動は何も写さず、印も付けない', (await noPrefsStore.seedMemory(null)) === 0
+      && !(await fs.access(path.join(noPrefsDir, 'bots.memory-seeded')).then(() => true, () => false)) && !('memory' in JSON.parse(await fs.readFile(noPrefsFile, 'utf8')).bots[0]));
+    const retried = createBotStore({ file: noPrefsFile });
+    await retried.load();
+    t.ok('次の起動で読めれば、そのとき 1 回だけ写して印を付ける', (await retried.seedMemory({ autoLearn: true, at: '04:00' })) === 1 && retried.get('b_f').memory.autoLearn === true
+      && await fs.access(path.join(noPrefsDir, 'bots.memory-seeded')).then(() => true, () => false));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

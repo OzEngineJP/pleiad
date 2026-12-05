@@ -29,7 +29,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { agentT } from '../i18n.mjs';
-import { modePosition, scopeRank, knownMode, startingMode } from '../modes.mjs';
+import { modePosition, scopeRank, cautiousMode, defaultMode, modeFor } from '../modes.mjs';
 import { workPlace } from '../../web/work-place.mjs';
 import { folderKey } from './store.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode } from './routing.mjs';
@@ -109,25 +109,8 @@ export function pickCwd(bot, channel, modeEntry) {
   return workPlace({ folders: bot?.folders, channelCwd: channel?.cwd, unrestricted: unrestrictedMode(modeEntry), home: os.homedir() }).cwd;
 }
 
-/** 控えめなモード: 作業場所に書けて毎回聞くもの（Claude の default・Codex の ask）。無ければ先頭（Antigravity は作業場所に限るモードが無いので先頭の default） */
-export function cautiousMode(modes) {
-  const entries = Object.entries(modes ?? {});
-  const weak = entries.find(([, m]) => { const p = modePosition(m); return p.scope === 'workspace' && p.autonomy === 'ask'; });
-  return (weak ?? entries[0])?.[0] ?? 'default';
-}
-
-/** 新しい bot の既定のモード: 会話の始まりと同じ Bypass（範囲が全部で、人に聞かない。core/modes.mjs の startingMode）。無ければ控えめなもの */
-export function defaultMode(modes) {
-  return startingMode(modes) || cautiousMode(modes);
-}
-
-/**
- * bot に保存したモードを今のエージェントのモードへ直す。保存が無い（''）なら既定（Bypass）、保存があるのに今のモードに無いもの（外したモード・
- * 別のエージェントの語彙）は黙って緩めず控えめなものへ寄せる。人が選んだ値は、いつもそのまま残る
- */
-export function modeFor(modes, stored) {
-  return knownMode(modes, stored) ?? (stored ? cautiousMode(modes) : defaultMode(modes));
-}
+// 承認モードの決め方（cautiousMode・defaultMode・modeFor）は core/modes.mjs の 1 つ（経路ごとに違う結果にならないように）
+export { cautiousMode, defaultMode, modeFor };
 
 const clip = (s, n) => { const a = [...String(s ?? '').replace(/\s+/g, ' ').trim()]; return a.length > n ? `${a.slice(0, n).join('')}…` : a.join(''); };
 
@@ -238,7 +221,7 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       // ルーティンの会話の承認モードはルーティンの mode（core/routines/runner.mjs）。人が bot のモードを変えても、実行中・過去の実行の強さは変えない
       // 心拍の会話は読み取りのモードで作る。人が bot のモードを変えても替えない
       // スレッドごとの上書き（以前の sidecar の overrides）は読まない。どのスレッドの会話も bot の設定に揃える
-      const botMode = knownMode(modes, bot.mode);
+      const botMode = modeFor(modes, bot.mode);
       if (botMode && meta.mode !== botMode && meta.bot?.kind !== 'routine' && meta.bot?.kind !== 'pulse') await host.store.setMode(sessionId, botMode);
       const cwd = meta.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
       const model = await host.resolveModel(null, bot.model || undefined, backend, cwd, endpoint);

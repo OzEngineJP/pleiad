@@ -91,9 +91,10 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
   const once = (key, fn) => { const running = locks.get(key); if (running) return running; const p = fn().finally(() => locks.delete(key)); locks.set(key, p); return p; };
   const log = (...a) => console.error('  bots:', ...a);
 
-  /** 前の版の全体の設定にあった記憶の自動整理の値（bot へ 1 回だけ写す元。読めなければ止めたまま） */
+  /** 前の版の全体の設定にあった記憶の自動整理の値（bot へ 1 回だけ写す元）。設定を読めなかったときは null（写さない・印も付けない） */
   const legacyMemory = async () => {
-    const prefs = await host?.store?.getPrefs?.().catch(() => null);
+    let prefs = null;
+    try { prefs = await host?.store?.getPrefs?.(); } catch { return null; }
     const from = typeof prefs?.memoryLearnFrom === 'number' ? prefs.memoryLearnFrom : Date.parse(prefs?.memoryLearnFrom ?? '');
     return { autoLearn: prefs?.memoryAutoLearn === true, paused: prefs?.memoryLearnPaused === true, at: prefs?.memoryLearnAt,
       backend: prefs?.memoryLearnBackend, since: from };
@@ -324,7 +325,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         if (given.at !== undefined && !(typeof given.at === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(given.at))) throw invalid('memory.at: HH:MM');
         if (given.backend && !backendOf(given.backend)) throw invalid(`memory.backend: unknown or disabled: ${given.backend}`);
       }
-      const fromGlobal = await legacyMemory();
+      const fromGlobal = (await legacyMemory()) ?? {};
       const t = now();
       const memory = normalizeBotMemory({
         autoLearn: given?.autoLearn ?? true, paused: given?.paused ?? false,
@@ -445,9 +446,11 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         const before = bot.memory ?? normalizeBotMemory(null);
         const merged = { ...before, ...(m.autoLearn !== undefined ? { autoLearn: m.autoLearn } : {}), ...(m.paused !== undefined ? { paused: m.paused } : {}),
           ...(m.at !== undefined ? { at: m.at } : {}), ...(m.backend !== undefined ? { backend: m.backend } : {}) };
-        // OFF から ON にするたびに世代（since）を進め、止めていた印を外す。それより前の発言は読まない
+        // OFF から ON にするたびに世代（since）を進め、止めていた印を外す（世代は学習全体で 1 つ。core/memory/learn.mjs の botPrefs）
         if (m.autoLearn === true && !before.autoLearn) { merged.since = Math.max(now(), before.since ?? 0) + 1; if (m.paused === undefined) merged.paused = false; }
         next.memory = normalizeBotMemory(merged);
+        // 記憶の整理を始める（OFF→ON）・整理に使うエージェントを替える向きは広げる向き（AI が自分で入れられない。人が入れる）。OFF にする向きは write のまま
+        if ((!before.autoLearn && next.memory.autoLearn) || (next.memory.backend ?? '') !== (before.backend ?? '')) reasons.push('memory');
         const show = (v) => `${v.autoLearn ? 'on' : 'off'}${v.paused ? ' (paused)' : ''} · ${v.at}${v.backend ? ` · ${v.backend}` : ''}`;
         if (show(before) !== show(next.memory) || before.since !== next.memory.since) row('memory', show(before), show(next.memory));
       }

@@ -233,6 +233,25 @@ export default async function (t) {
     const memBadBackend = await call(human, 'bots.update', { botId: owl, memory: { backend: 'no-such-agent' } });
     t.ok('時刻の形式・知らないエージェントは INVALID で、設定は変わらない', memBadAt.code === 'INVALID' && memBadBackend.code === 'INVALID'
       && (await f.service.get({ botId: owl })).memory.at === '03:45', JSON.stringify([memBadAt, memBadBackend]));
+    // AI が自動で整理するのを入れる・整理に使う接続先を替えるのは承認（記憶の内容を夜に読んで書く場所が変わる）。止める向きは承認なし
+    const approvalsBefore = approvals.length;
+    await call(human, 'bots.update', { botId: owl, memory: { autoLearn: false } });
+    const memAskOn = await call(asking, 'bots.update', { botId: owl, memory: { autoLearn: true } });
+    t.ok('AI が OFF→ON にすると承認カード（まだ変わらない）', memAskOn.pending === true && approvals.length === approvalsBefore + 1 && approvals.at(-1).change.loosens === true
+      && (await f.service.get({ botId: owl })).memory.autoLearn === false, JSON.stringify(memAskOn));
+    approvals.pop();
+    const memAskOff = await call(asking, 'bots.update', { botId: owl, memory: { autoLearn: false, at: '05:00' } });
+    t.ok('OFF のまま（または止める向き）の変更は承認なしで通る', memAskOff.ok && !memAskOff.pending && memAskOff.result.memory.at === '05:00' && approvals.length === approvalsBefore, JSON.stringify(memAskOff));
+    const memAskBackend = await call(asking, 'bots.update', { botId: owl, memory: { backend: 'claude' } });
+    t.ok('AI が整理に使う接続先を替えると承認カード（まだ変わらない）', memAskBackend.pending === true && approvals.length === approvalsBefore + 1 && (await f.service.get({ botId: owl })).memory.backend !== 'claude', JSON.stringify(memAskBackend));
+    approvals.pop();
+    const memHumanBackend = await call(human, 'bots.update', { botId: owl, memory: { backend: 'claude' } });
+    t.ok('人は承認なしで替えられる', memHumanBackend.ok && memHumanBackend.result.memory.backend === 'claude');
+    t.ok('bots.create の riskReason は、記憶の自動整理が既定で ON と言い、カードに memory の行が出る',
+      /nightly memory auto-organize ON/i.test(registry.get('bots.create').riskReason));
+    const memCard = await call(asking, 'bots.create', { name: 'MemCard', backend: 'claude' });
+    t.ok('AI が作るときの承認カードに、記憶の自動整理（on）の行が出る', memCard.pending === true && approvals.at(-1).change.rows.some((r) => r.path === 'memory' && r.after === 'on'), JSON.stringify(approvals.at(-1)?.change));
+    approvals.pop();
     const uploadDir = path.join(dir, 'uploads');
     await fs.mkdir(uploadDir);
     const source = path.join(uploadDir, 'source.png');

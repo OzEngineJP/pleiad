@@ -161,6 +161,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    * 夜の整理の設定は bot ごと（bot.memory。core/bots/store.mjs の normalizeBotMemory）。ここで、全体の設定と同じ形の 4 つのキーに畳む:
    * 1 つでも自動で整理する bot（autoLearn）があれば ON・その全部が止まっていれば paused・時刻は動いている bot でいちばん早いもの・
    * 世代（memoryLearnFrom）はそれらの since の最大・追いかけない下限（memoryLearnFloor）は最小。
+   * 世代は bot ごとではなく学習全体で 1 つ: 動いている bot のどれかを OFF→ON にすると世代が上がり、ほかの bot の実行中の整理も中止され（記録は壊れない）、
+   * 止まっていた状態（halt）も解ける。発言を読む範囲は LOOKBACK（since では絞らない）なので、bot の since は「その bot を ON にした時刻より前に静かになったスレッドは追いかけない」判定にだけ効く。
    * 動いている bot（learnBots: id → memory）だけが読む発言・書く層になる。全体の設定（prefs の memoryAutoLearn など）はもう読まない（消さない）。
    * 試験が readPrefs を渡したときは、渡された値をそのまま全体の設定として使い、bot では絞らない
    */

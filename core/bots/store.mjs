@@ -76,7 +76,8 @@ const TIME_RX = /^([01]\d|2[0-3]):[0-5]\d$/;
 /**
  * 記憶の自動整理の設定を整える（bot ごと。以前は全体の設定だった memoryAutoLearn・memoryLearnPaused・memoryLearnAt・memoryLearnBackend）。
  * autoLearn・paused は true のときだけ（既定は止めたまま）。at は HH:MM（読めなければ既定）、backend は整理に使うエージェント（'' = 会話の既定）。
- * since は autoLearn を入れた時刻（ms。入れ直すたびに替わり、それより前の発言は読まない目印になる）
+ * since は autoLearn を入れた時刻（ms。入れ直すたびに替わる世代の目印。夜の整理の世代は学習全体で 1 つ（動いている bot の since の最大）で、
+ * 読む発言の範囲は直近の一定期間。since より前に静かになったスレッドは追いかけない判定にだけ使う）
  */
 export function normalizeBotMemory(raw) {
   const m = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -138,6 +139,7 @@ export function createBotStore({ file } = {}) {
   let loaded = false;           // load() が一度成功したか。まだなら、書き込みは先に読む（読む前に書くと、ファイルの既存の行を消す）
   let broken = null;            // 読めなかった理由（BotStoreError）。立っている間は書かない
   let unseeded = new Set();     // 読んだとき memory（記憶の自動整理の設定）を持たなかった bot の id
+  const seededMarker = path.join(path.dirname(file), 'bots.memory-seeded');   // 全体の設定を bot へ写し終えた印（bots.json の外。旧版が bots.json を書き直しても残る）
   let queue = Promise.resolve();
   const serial = (fn) => { const task = queue.catch(() => {}).then(fn); queue = task; return task; };
   const copy = (b) => structuredClone(b);
@@ -224,20 +226,28 @@ export function createBotStore({ file } = {}) {
     },
     /**
      * 記憶の自動整理の設定を持たない bot（読んだとき memory が無かった行）へ、全体の設定の写しを 1 回だけ入れる。
-     * 入れた行は memory を持つので、次の読み込みからは対象にならない（印を別に持たない）。前の版が bots.json を書き直して memory を消した行は、
-     * その版が効かせていた全体の設定で入れ直される。対象が無ければ書かない。返りは入れた bot の数
+     * 「写した」印は bots.json の外（隣の bots.memory-seeded）に持つ。前の版が bots.json を書き直して memory を消しても、
+     * 新しい版へ戻ったとき、まだ残っている古い全体の設定を再び写さない（止めた bot が ON に戻らない）。印があるときに memory の無い行は、止めたまま入れる。
+     * memory が null（全体の設定を読めなかった）なら何もしない（印も付けず、次の起動でやり直す）。返りは入れた bot の数
      */
     seedMemory(memory) {
       return serial(async () => {
         await ready();
+        if (!memory) return 0;
+        const marked = await fs.access(seededMarker).then(() => true, () => false);
         const targets = bots.filter((x) => unseeded.has(x.id) && !x.plain);
         unseeded = new Set();
-        if (!targets.length) return 0;
-        const seeded = normalizeBotMemory(memory);
-        const before = bots;
-        bots = bots.map((x) => (targets.includes(x) ? { ...x, memory: seeded } : x));
-        try { await save(); } catch (e) { bots = before; unseeded = new Set(targets.map((x) => x.id)); throw e; }
-        return targets.length;
+        if (targets.length) {
+          const seeded = normalizeBotMemory(marked ? { ...memory, autoLearn: false, paused: false, since: 0 } : memory);
+          const before = bots;
+          bots = bots.map((x) => (targets.includes(x) ? { ...x, memory: seeded } : x));
+          try { await save(); } catch (e) { bots = before; unseeded = new Set(targets.map((x) => x.id)); throw e; }
+        }
+        if (!marked) {
+          await fs.mkdir(path.dirname(file), { recursive: true });
+          await writeAtomic(seededMarker, `${JSON.stringify({ at: Date.now() })}\n`);
+        }
+        return marked ? 0 : targets.length;
       });
     },
     remove(id) {

@@ -36,7 +36,7 @@ import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
-import { canDelegate, resolveDelegatedMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
+import { canDelegate, resolveDelegatedMode, carryMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
 import { createGitActivity } from './git-activity.mjs';
 import * as gitInfo from './git-info.mjs';
 import { createRepoRootMemo } from './repo-root-memo.mjs';
@@ -2334,7 +2334,7 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
   }
 
   const parent = getBackend(bot.backend);
-  if (!parent?.modes()[bot.mode]) return null;
+  if (!parent?.modes()) return null;
   const rejected = Object.assign(Object.create(null), { [pinned]: 'recently_limited' });
   const location = cwd ?? meta?.cwd ?? channel?.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
   const { picked } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd: location, accept: async ({ candidate, tier, backend, model, account, endpoint }) => {
@@ -2393,7 +2393,8 @@ async function routeChatTurn(meta, { cwd }) {
   const previous = meta?.autoPick?.result;
   if (previous?.candidate && previous.target && Object.values(settings.tiers).some(list => list.includes(previous.candidate))) {
     const state = checkCandidate(previous.candidate, { usage, settings, now, blocked: slotBlocked, endpoints });
-    if (state.ok && !state.deferred) return { candidate: previous.candidate, keep: true, target: previous.target };
+    // 前に選んだ接続先・アカウントが消えていたら、そのまま使わず選び直す（そのターンが失敗しないように）
+    if (state.ok && !state.deferred && await confirmRoutingTarget(previous.target, cwd).catch(() => null)) return { candidate: previous.candidate, keep: true, target: previous.target };
   }
   const judged = { judge: 'none', signals: null, probabilities: null, fallback: null };
   const rejected = Object.create(null);
@@ -10377,7 +10378,11 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const autoMeta = sessionId && !hooks.pendingDecision && !hooks.internal && !hooks.compact ? await store.get(sessionId) : null;
   const auto = autoMeta?.autoPick?.on && !autoMeta.bot && !autoMeta.delegation
     ? await routeChatTurn(autoMeta, { cwd: userReserved?.cwd ?? args?.worktreeCwd ?? autoMeta.cwd ?? args?.cwd }).catch(() => null) : null;
-  const reserved = auto ? { ...userReserved, ...auto.target } : userReserved;
+  // 予約しておいた承認モードが、自動で選んだエージェントの語彙に無ければ使わない（下で前のモードの強さから選び直す）。
+  // 自動で選ぶ会話では、送信が運ぶ承認モード（args.mode）も使わない（人が選ぶのは予約か会話の保存値）
+  const autoVocab = auto ? getBackend(auto.target.backend)?.modes() : null;
+  const reserved = auto ? { ...userReserved, ...auto.target, ...(userReserved?.mode && autoVocab && !autoVocab[userReserved.mode] ? { mode: undefined } : {}) } : userReserved;
+  const priorMode = auto && sessionId ? (await store.get(sessionId)).mode : null;   // エージェントを替える前の会話の承認モード
   assertBackendAllowed(reserved?.backend);
   if (args?.settings && !getBackend(reserved.backend)) throw new Error(t('turn.reservedInvalid'));
   const delegated = Boolean(sessionId && (await store.get(sessionId)).delegation);
@@ -10438,7 +10443,10 @@ async function prepareTurn(args, hooks, compactionRevision) {
   }
   // 会話の言語（エージェントに渡す文の言語）。記録にあればそれ、無ければ今の画面の言語で決めて保存する（新規は id が決まったとき）
   const agentLocale = sessionId ? await ensureAgentLocale(sessionId) : currentLocale();
-  const permissionMode = await resolveMode(sessionId, reserved ? reserved.mode || undefined : args?.mode, backend);
+  // 自動で選んだ結果エージェントが替わったときは、前の承認モードの強さを超えない、新しい語彙でいちばん近いものを使う（保存値の名前を写さない）
+  const carried = auto && !reserved?.mode && previousTurnBackend.id !== backend.id
+    ? carryMode({ fromModes: previousTurnBackend.modes(), fromMode: priorMode, toModes: backend.modes() }) : null;
+  const permissionMode = carried ?? await resolveMode(sessionId, reserved ? reserved.mode || undefined : args?.mode, backend);
   // 予約のモデルは選んだときに確かめ、送る直前に形を確かめた値をそのまま渡す。予約の無い送信も同じく、保存値を一覧で裁かず
   // そのまま渡す（一覧が縮んでいても黙って既定へ戻さない。別エージェントのモデルだけ既定に戻す。sendModel）
   const model = reserved ? reserved.model : await sendModel(sessionId, args?.model, backend, endpointId);
