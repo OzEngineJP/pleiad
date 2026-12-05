@@ -3,7 +3,10 @@ import { isKnownBlock as sharedIsKnownBlock, knownBlockTypes as sharedKnownBlock
 export type Page = {
   id: string; parentId: string | null; position: number; title: string;
   kind: 'page' | 'database' | 'row'; inline: boolean;
-  access?: number; generation: number; revision: number; createdAt: string; updatedAt: string;
+  access?: number;
+  /** The reader's own permission and role in the workspace, when Plus tells it with the page (no one else's, no address). */
+  viewer?: { access: 'read' | 'comment' | 'edit' | 'share'; role: string };
+  generation: number; revision: number; createdAt: string; updatedAt: string;
 };
 export type Mark = { type: string; attrs?: Record<string, string> };
 export type Block = {

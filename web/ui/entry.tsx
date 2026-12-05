@@ -103,7 +103,7 @@ import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
 import type { WorkspaceClient } from './workspace-pages/workspace-client';
 import { StorageBanner } from './storage/StorageBanner';
-import { createStorageOpener } from './storage/open-storage';
+import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -603,6 +603,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   ]).then(([pages, loaded]) => pages.createWorkspaceClient(store, loaded));
   loadWorkspaceClient = loadClient;
   const openStorage = createStorageOpener(store, notify);
+  const openPolicy = createWorkspaceSettingsOpener(store, notify);
   const loadArea = () => Promise.all([
     import('./workspace-pages'),
     import('./workspace-pages/database'),
@@ -610,7 +611,8 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   ]).then(([pages, database, client]) =>
     // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
     // storage: 保存容量の帯（80/95/100%）と、添付が容量で断られたときの「ストレージを管理」
-    pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, ...database }));
+    // openPolicy: ページの共有ダイアログから、管理者がワークスペースの共有ポリシーを変えに行く先（ダイアログでは変えない）
+    pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, ...database }));
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();
   const List = lazy(() => load().then(area => ({ default: area.List })));
