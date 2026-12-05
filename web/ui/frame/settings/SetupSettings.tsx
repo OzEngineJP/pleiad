@@ -18,8 +18,29 @@ export function SetupSettings({ options, usage, agent, t }: {
   const usageRef = useRef<HTMLDivElement>(null);
   // 「使用量」へ飛んできたとき（path の 2 つ目が usage）は、接続先の一覧を飛ばして使用量の先頭に合わせる
   const toUsage = agent === 'usage';
+  const controlsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (toUsage) usageRef.current?.scrollIntoView?.({ block: 'start' });
+    if (!toUsage) return;
+    const align = () => usageRef.current?.scrollIntoView?.({ block: 'start' });
+    align();
+    // 上の接続先の一覧が後から描かれて高さが変わっても、開いた直後の少しの間は位置を合わせ直す
+    // （人がスクロール・キー操作を始めたら止める）
+    const controls = controlsRef.current;
+    if (!controls || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(align);
+    observer.observe(controls);
+    const stop = () => observer.disconnect();
+    const timer = window.setTimeout(stop, 2000);
+    window.addEventListener('wheel', stop, { once: true, passive: true });
+    window.addEventListener('touchstart', stop, { once: true, passive: true });
+    window.addEventListener('keydown', stop, { once: true });
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+      window.removeEventListener('wheel', stop);
+      window.removeEventListener('touchstart', stop);
+      window.removeEventListener('keydown', stop);
+    };
   }, [toUsage, Boolean(usage)]);
   const checking = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -42,7 +63,7 @@ export function SetupSettings({ options, usage, agent, t }: {
   }
 
   return <div id="settingsAgentSlot">
-    <div id="agentControls">
+    <div id="agentControls" ref={controlsRef}>
       <AgentConnections source={options.connections} agent={toUsage ? undefined : agent} live={setLive} t={t} />
       <p id="authLive" className="visually-hidden" role="status" aria-live="polite">{live}</p>
       <Button className="btn" id="refreshAgents" disabled={busy} onClick={() => void recheck()}>

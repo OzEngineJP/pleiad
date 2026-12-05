@@ -537,6 +537,10 @@ test('settings list seven categories with their items, one Pleiad Plus item unde
   fireEvent.change(search, { target: { value: 'app.frame.storage' } });
   expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).className).not.toContain('setting-mismatch');
   expect(menu.querySelector('#delegationTab')!.className).toContain('setting-mismatch');
+  // 「使用量」の名前では、使用量を中に持つエージェントのページ（setup）に当たる
+  fireEvent.change(search, { target: { value: 'settings.nav.usage' } });
+  expect(menu.querySelector('#setupTab')!.className).not.toContain('setting-mismatch');
+  expect(menu.querySelector('#delegationTab')!.className).toContain('setting-mismatch');
 });
 
 test('a category opens its first item and folds its own items; the item rows jump inside the open page', () => {

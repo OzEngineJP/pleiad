@@ -48,8 +48,10 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
       const label = extension?.label ?? t(key);
       // 「請求」「ストレージ」「組織」は Pleiad Plus のページの中にあるので、その名前でも見つかるようにする
       // （契約があるときは、固定の行ごと隠れ、Plus が返した項目が自分の名前で並ぶ）
+      // 「使用量」はエージェントのページの中にあるので、その名前でも見つかるようにする
       const keywords = id === 'plus'
-        ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')] : [label];
+        ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')]
+        : id === 'setup' ? [label, t('settings.nav.usage')] : [label];
       return { id, button, panel, label, keywords, hidden: rowHidden(id, settings, plus),
         warning: extension?.warning === true ? extension.warningLabel ?? label : undefined };
     });
