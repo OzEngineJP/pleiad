@@ -55,7 +55,7 @@ export default async function (t) {
     const warm = steps.findIndex((step) => step.name === 'Prepare verified Electron');
     assert.equal(product.length, 1);
     assert.equal(product[0].uses, pin);
-    assert.equal(product[0].with.ref, '${{ inputs.tag || github.ref_name }}');
+    assert.equal(product[0].with.ref, '${{ needs.source.outputs.sha }}');
     assert.equal(product[0].with['persist-credentials'], false);
     assert.equal(steps[helper].uses, pin);
     assert.equal(steps[helper].with.ref, '${{ github.workflow_sha }}');
@@ -63,7 +63,7 @@ export default async function (t) {
     assert.equal(steps[helper].with['persist-credentials'], false);
     assert.equal(steps[warm].run, 'node release-prep/scripts/prepare-electron.mjs --release');
     assert.ok(npm >= 0 && npm < helper && helper < warm);
-    t.ok(`${jobName}: 準備は workflow の commit から取り、製品 checkout はタグのまま、npm ci の後に温める`, true);
+    t.ok(`${jobName}: 準備は workflow の commit から取り、製品 checkout は source のジョブが解いたタグの commit、npm ci の後に温める`, true);
   }
   const helperFile = path.join(repo, 'release-prep', 'scripts', 'prepare-electron.mjs');
   const resolved = createRequire(helperFile).resolve('electron/package.json');

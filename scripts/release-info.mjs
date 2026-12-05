@@ -3,13 +3,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 import { compareVersions } from '../web/versions.mjs';
+import releaseChannel from '../desktop/release-channel.cjs';
 export { compareVersions };
 export async function generateReleaseInfo({ requireNewNotes = false } = {}) {
   const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
   const files = (await fs.readdir(path.join(root, 'releases'))).filter(f => f.endsWith('.json'));
-  const releases = await Promise.all(files.map(async file => JSON.parse(await fs.readFile(path.join(root, 'releases', file), 'utf8'))));
+  const kind = releaseChannel.releaseKind(pkg.version);
+  // α の原稿（統合ブランチから main に入る）は、β・安定版の画面のノートに出さない。α の版は両方を持つ（docs/desktop-releases.md「α 版」）
+  const releases = (await Promise.all(files.map(async file => JSON.parse(await fs.readFile(path.join(root, 'releases', file), 'utf8')))))
+    .filter(r => kind === 'alpha' || releaseChannel.releaseKind(r.version) !== 'alpha');
   const current = releases.find(r => r.version === pkg.version);
-  if (!current || !/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(pkg.version)) throw new Error('Version and release notes must match');
+  if (!current || !kind) throw new Error('Version and release notes must match');
   for (const r of releases) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date) || !r.title || !r.sections?.length || !r.sections.every(s => s.title && s.items?.every(i => typeof i === 'string'))) throw new Error('Invalid release notes');
   }

@@ -1,5 +1,6 @@
-// Evaluation release の macOS は CPU ごとのジョブ（mac (x64)・mac (arm64)）で作るので、latest-mac.yml が 2 つできる。
-// 公開のジョブが、両方の配布物を 1 つの場所に写し、latest-mac.yml を 1 つにまとめる（docs/desktop-releases.md「macOS の配布」）。
+// Evaluation release の macOS は CPU ごとのジョブ（mac (x64)・mac (arm64)）で作るので、mac のフィード（β・安定版は latest-mac.yml、
+// α は alpha-mac.yml）が 2 つできる。公開のジョブが、両方の配布物を 1 つの場所に写し、フィードを 1 つにまとめる
+// （docs/desktop-releases.md「macOS の配布」）。フィードの名前は版の種類から desktop/release-channel.cjs の feedFile が決める。
 // electron-updater（MacUpdater）は files から CPU に合う zip を選ぶので、両方の files を並べればよい。
 //   node scripts/release-mac-merge.mjs <写し先> <版> <CPU ごとの artifact の場所>...
 import fs from 'node:fs/promises';
@@ -7,21 +8,25 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
+import releaseChannel from '../desktop/release-channel.cjs';
 
+const { releaseKind, feedFile } = releaseChannel;
 const ARCHS = ['x64', 'arm64'];
 const ASSET = /\.(dmg|zip|blockmap)$/;
 
 export async function mergeMacReleases(output, version, directories) {
-  if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version)) throw new Error('Invalid version');
+  const kind = releaseKind(version);
+  if (!kind) throw new Error('Invalid version');
+  const feed = feedFile({ kind, platform: 'darwin' });
   const builds = new Map();
   for (const directory of directories) {
     const names = await fs.readdir(directory);
-    if (!names.includes('latest-mac.yml')) throw new Error(`Missing latest-mac.yml in ${directory}`);
-    const data = parse(await fs.readFile(path.join(directory, 'latest-mac.yml'), 'utf8'));
-    if (data?.version !== version || !data.files?.length) throw new Error(`Invalid latest-mac.yml in ${directory}`);
+    if (!names.includes(feed)) throw new Error(`Missing ${feed} in ${directory}`);
+    const data = parse(await fs.readFile(path.join(directory, feed), 'utf8'));
+    if (data?.version !== version || !data.files?.length) throw new Error(`Invalid ${feed} in ${directory}`);
     // 1 つのジョブは 1 つの CPU だけを作る。名前は Pleiad-<版>-mac-<CPU>.<拡張子>（electron-builder.yml の artifactName）
     const archs = new Set(data.files.map(file => ARCHS.find(arch => file.url === `Pleiad-${version}-mac-${arch}${path.extname(file.url)}`)));
-    if (archs.size !== 1 || archs.has(undefined)) throw new Error(`latest-mac.yml in ${directory} must describe one CPU architecture`);
+    if (archs.size !== 1 || archs.has(undefined)) throw new Error(`${feed} in ${directory} must describe one CPU architecture`);
     const [arch] = archs;
     if (builds.has(arch)) throw new Error(`Duplicate macOS ${arch} build`);
     for (const file of data.files) {
@@ -43,7 +48,7 @@ export async function mergeMacReleases(output, version, directories) {
   const files = ARCHS.flatMap(arch => builds.get(arch).data.files);
   const first = builds.get('x64').data;
   const releaseDate = ARCHS.map(arch => builds.get(arch).data.releaseDate).filter(Boolean).sort().at(-1);
-  await fs.writeFile(path.join(output, 'latest-mac.yml'), stringify({ version, files, path: first.path, sha512: first.sha512, ...(releaseDate ? { releaseDate } : {}) }));
+  await fs.writeFile(path.join(output, feed), stringify({ version, files, path: first.path, sha512: first.sha512, ...(releaseDate ? { releaseDate } : {}) }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

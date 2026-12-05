@@ -32,6 +32,7 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 | 別の commit・別の workflow・PR・手動の起動・別の枝の成功しか無い | `fallback` |
 | `reuse` と判定した直後に run を読み直すと、attempt・状態・結論が変わっていた（jobs を読んだ後に再実行が始まった） | 待つ。新しい attempt を同じ規則で見直す |
 | API の失敗（HTTP の失敗・時間切れ）が 3 回続いた | `fallback`。テストを省く方には倒さない |
+| α のタグ（`alpha-v…`。統合ブランチの commit で、main の CI の結果を持たない） | `fallback`（理由 `alpha-source`）。結果を探さずに全部のテストを回す（[desktop-releases.md](desktop-releases.md)「α 版」） |
 
 必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は `needs: [test, safe-storage]` で、main の push で回るほかのジョブ（`test` の shard 全部と、`safe-storage` の 3 本）が全部 `success` のときだけ走る（`if` を持たないので、落ちた・取り消された・飛ばされたジョブが 1 つでもあれば走らない）。
 `test` は `npm test` を shard ごとのジョブに分けている（Windows 6・ubuntu は Node の版ごとに 2）ので、shard の数や matrix を変えても `REQUIRED_JOBS` は直さなくてよい。

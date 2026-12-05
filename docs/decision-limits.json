@@ -7,6 +7,6 @@
   "command-line": { "decisions": 0, "specBytes": 500 },
   "design-tokens": { "decisions": 0, "specBytes": 1181 },
   "public-site": { "decisions": 0, "specBytes": 497 },
-  "delivery": { "decisions": 11, "specBytes": 1670 },
+  "delivery": { "decisions": 11, "specBytes": 1787 },
   "repository": { "decisions": 10, "specBytes": 1491 }
 }

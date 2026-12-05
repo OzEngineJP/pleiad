@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { fmt } from '../../../i18n.mjs';
 import { updateProgress, type createUpdateSettings } from '../../data/update-settings.mjs';
 import { Button } from '../../components/Button';
+import { Switch } from '../../components/Switch';
+import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import type { Translate } from '../types';
 import { createReleaseNotesState, ReleaseNotes, scrollToReleaseHeading } from './ReleaseNotes';
 
@@ -33,6 +35,7 @@ function UpdateHistory({ source, info, state, notesRequest }: { source: Source }
 export function UpdateSettings({ source, t }: { source: Source; t: Translate }) {
   const { state, info, busy, installing, failure, notesRequest } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [confirm, setConfirm] = useState(false);
+  const [askAlpha, setAskAlpha] = useState(false);
   const focus = useRef<'confirm' | 'install' | null>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const installButton = useRef<HTMLButtonElement>(null);
@@ -70,10 +73,17 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     showLast = Boolean(lastChecked) && !state.target;
   }
   const working = busy || ['checking', 'downloading', 'installing'].includes(phase);
-  const channel = state?.channel === 'beta' ? 'beta' : 'stable';
+  const channel = state?.channel === 'alpha' || state?.channel === 'beta' ? state.channel : 'stable';
+  // α は先行版も受け取る上に立つ（α のときは「先行版も受け取る」もオン）。先行版をオフにすると α も外れて安定版になる
   function toggleChannel() {
     if (working) return;
-    void source.action('preferences', { channel: channel === 'beta' ? 'stable' : 'beta' });
+    void source.action('preferences', { channel: channel === 'stable' ? 'beta' : 'stable' });
+  }
+  // オンは確かめてから（閉じたら何も変えない）。オフは確かめず、先行版は受け取り続ける
+  function toggleAlpha() {
+    if (working) return;
+    if (channel === 'alpha') void source.action('preferences', { channel: 'beta' });
+    else setAskAlpha(true);
   }
 
   return <>
@@ -107,11 +117,25 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
       <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
         <span className="rm-lbl">{t('settings.updates.beta')}</span>
         <Button className="cx-sw" role="switch" aria-label={t('settings.updates.beta')} aria-disabled={working}
-          aria-checked={channel === 'beta'} onClick={toggleChannel} />
+          aria-checked={channel !== 'stable'} onClick={toggleChannel} />
+      </div>
+    </div>
+    <div className="t-sec t-exp" hidden={!state?.enabled}><h3>{t('settings.updates.experimental')}</h3>
+      <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
+        <span className="rm-lbl">{t('settings.updates.alpha')}</span>
+        <Switch aria-label={t('settings.updates.alpha')} aria-disabled={working} checked={channel === 'alpha'} onClick={toggleAlpha} />
       </div>
     </div>
     <div className="t-sec"><h3>{t('settings.updates.releaseNotes')}</h3>
       <UpdateHistory source={source} info={info} state={state} notesRequest={notesRequest} />
     </div>
+    {askAlpha && <ConfirmDialog id="alphaConfirm" className="t-alpha-dialog" title={t('settings.updates.alphaConfirm.title')}
+      message={t('settings.updates.alphaConfirm.unstable')} confirmLabel={t('settings.updates.alphaConfirm.accept')} confirmDisabled={working}
+      onClose={() => setAskAlpha(false)}
+      onConfirm={() => { setAskAlpha(false); void source.action('preferences', { channel: 'alpha' }); }}>
+      <p className="confirm-dialog-message">{t('settings.updates.alphaConfirm.leave')}</p>
+      <p className="confirm-dialog-message">{t('settings.updates.alphaConfirm.data')}</p>
+      <p className="confirm-dialog-message">{t('settings.updates.alphaConfirm.report')}</p>
+    </ConfirmDialog>}
   </>;
 }
