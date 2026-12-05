@@ -23,6 +23,8 @@ const operations = new Set([
   'databaseEvents',
   // この PC と Plus の間のページの移動（moves を渡したときだけ）: 移す前の見積もり・移す・進み具合・止める・途中のものをやめる
   ...MOVE_OPERATIONS,
+  // 新しいページを置く場所の既定（ホストが覚える。{} で読み、{ value: 'pc' | 'plus' } で決める。defaultPlace を渡したときだけ）
+  'defaultPlace',
 ]);
 function pcUserName() {
   try { return os.userInfo().username || 'PC'; } catch { return 'PC'; }
@@ -41,8 +43,9 @@ const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION
  * local: true なら、入力の place が 'pc' の呼び出しは backend があってもこの PC の SQLite へ回す（個人のワークスペースの
  * この PC の分。サインインしていなくても使える）。place を省くと今までどおり（backend があればそこ）。
  * moves: この PC と Plus の間の移動（core/plus/page-moves.mjs の createPageMoves）。
+ * defaultPlace: 新しいページを置く場所の既定の覚え（core/plus/default-place.mjs。AI の既定と同じもの）。
  */
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local = false, moves }) {
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local = false, moves, defaultPlace }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -154,6 +157,14 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       if (!announce) return send(res, 404, { code: 'NOT_FOUND' });
       announce(cursor);
       return send(res, 200, {});
+    }
+    if (operation === 'defaultPlace') {
+      if (!defaultPlace) return send(res, 404, { code: 'NOT_FOUND' });
+      if (input.value !== undefined) {
+        if (input.value !== 'pc' && input.value !== 'plus') return send(res, 400, { code: 'INVALID' });
+        defaultPlace.set(input.value);
+      }
+      return send(res, 200, { value: defaultPlace.get() ?? null });
     }
     const { place, ...rest } = input;
     if (place !== undefined && place !== 'pc' && place !== 'plus') return send(res, 400, { code: 'INVALID' });
