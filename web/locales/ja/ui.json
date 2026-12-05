@@ -4612,9 +4612,7 @@
       "service": {
         "openrouter": "OpenRouter"
       },
-      "keyCancel": "やめる",
       "keyInput": "{{service}} のキー",
-      "advanced": "詳しい設定",
       "levelsTitle": "レベルごとの候補",
       "levelName": "レベル {{n}}",
       "levelEmpty": "レベルがありません",
@@ -4644,8 +4642,6 @@
       "kindDesc": "AI に渡す説明",
       "kindDelete": "この作業の種類を削除",
       "kindDelConfirm": "「{{name}}」を削除しますか？",
-      "kindAdded": "{{name}} を追加しました",
-      "kindDeleted": "{{name}} を削除しました",
       "usageAt": "使用量の取得: {{time}}",
       "usageNever": "使用量はまだ取得していません",
       "refresh": "取り直す",
@@ -4673,13 +4669,15 @@
       "lowHeadroom": "余裕が少ない（{{reason}}）",
       "avoid": "後回しにする使用率（5時間以外）",
       "avoidUnit": "% 以上",
+      "avoidValue": "{{value}}%",
       "pace": "週次のペース",
       "paceUnit": "倍を超えたら後回し",
-      "reset": "既定に戻す",
-      "resetConfirm": "委譲の設定を既定に戻しますか。キーは残ります。",
+      "paceValue": "{{value}} 倍",
       "saveFailed": "保存できませんでした: {{error}}",
       "loadFailed": "読み込めませんでした: {{error}}",
       "loading": "読み込んでいます",
+      "folderPick": "上の帯でフォルダーを選ぶと、そのフォルダーだけの設定を変えられます。",
+      "keyPerPc": "判定に使うキーは、使う PC ごとに選びます。その PC で「この PC」の範囲を開いて選んでください。",
       "retry": "再試行"
     }
   },

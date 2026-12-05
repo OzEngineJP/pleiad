@@ -4723,9 +4723,7 @@
       "service": {
         "openrouter": "OpenRouter"
       },
-      "keyCancel": "Cancel",
       "keyInput": "{{service}} key",
-      "advanced": "Advanced settings",
       "levelsTitle": "Candidates by level",
       "levelName": "Level {{n}}",
       "levelEmpty": "No levels",
@@ -4755,8 +4753,6 @@
       "kindDesc": "Description sent to the AI",
       "kindDelete": "Delete this work kind",
       "kindDelConfirm": "Delete \"{{name}}\"?",
-      "kindAdded": "Added {{name}}",
-      "kindDeleted": "Deleted {{name}}",
       "usageAt": "Usage checked: {{time}}",
       "usageNever": "Usage hasn't been checked yet",
       "refresh": "Check again",
@@ -4784,13 +4780,15 @@
       "lowHeadroom": "Low headroom ({{reason}})",
       "avoid": "Defer at usage (except 5h)",
       "avoidUnit": "% or more",
+      "avoidValue": "{{value}}%",
       "pace": "Weekly pace",
       "paceUnit": "× or faster defers",
-      "reset": "Reset to default",
-      "resetConfirm": "Reset the delegation settings to default? Keys are kept.",
+      "paceValue": "{{value}}×",
       "saveFailed": "Couldn't save: {{error}}",
       "loadFailed": "Couldn't load: {{error}}",
       "loading": "Loading",
+      "folderPick": "Choose a folder from the bar above to change the settings for that folder only.",
+      "keyPerPc": "The key used for judging is chosen per PC. Open the \"This PC\" scope on the PC that will use it.",
       "retry": "Retry"
     }
   },

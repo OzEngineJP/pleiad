@@ -71,7 +71,6 @@
 - `web/context-tabs.mjs`
 - `web/context.mjs`
 - `web/delegation-routing-view.mjs`
-- `web/delegation-settings.mjs`
 - `web/hooks-card.mjs`
 - `web/hooks-matrix.mjs`
 - `web/hooks-unify-ui.mjs`
