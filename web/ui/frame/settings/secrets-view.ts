@@ -259,4 +259,4 @@ export function useEffectText(use: ApiUse, t: Translate): string {
 }
 
 /** 使っている所の設定のページ（settings.nav.<名前>） */
-export const useNav = (use: ApiUse) => (use.kind === 'voice' ? 'voice' : use.kind === 'judge' ? 'delegation' : use.kind === 'computer' ? 'computer' : 'agents');
+export const useNav = (use: ApiUse) => (use.kind === 'voice' ? 'voice' : use.kind === 'judge' ? 'delegation' : use.kind === 'computer' ? 'operationAccess' : 'agents');

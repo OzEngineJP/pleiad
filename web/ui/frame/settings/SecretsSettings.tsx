@@ -296,7 +296,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
 
   const openUse = (use: ApiUse) => {
     if (use.kind === 'endpoint') openEndpoints?.(use.agent ?? '');
-    else openPage?.(use.kind === 'voice' ? 'voice' : use.kind === 'computer' ? 'computer' : 'delegation');
+    else openPage?.(use.kind === 'voice' ? 'voice' : use.kind === 'computer' ? 'browser' : 'delegation');
   };
 
   // ---- 行
