@@ -1,4 +1,5 @@
 import { settingsGroups } from '../../frame-settings.mjs';
+import { plusEntryCategory } from '../../plus-settings-contract.mjs';
 import type { FrameState, SettingsCategory, SettingsEntry } from './types';
 
 type Plus = FrameState['plus'];
@@ -10,11 +11,18 @@ export const hasContract = (settings: readonly SettingsEntry[]) => settings.some
 /** 固定の行（web/frame-settings.mjs）に無い、登録された項目 */
 export const isRegistered = (entry: SettingsEntry) => !settingsGroups.some(([, , rows]) => rows.some(([id]) => id === entry.id));
 
-/** 登録された項目の分類。運営者は運営者、organization はワークスペース、application は一般、ほかはアカウント */
+/** 左の列の項目として使う ID。契約の節は <項目>/<節> として表す */
+export const settingsNavId = (id: string, section?: string) => section ? `${id}/${section}` : id;
+
+/** 左の列の項目の ID を、設定の route の path に戻す */
+export const settingsNavPath = (id: string) => id.split('/');
+
+/** 登録された項目の分類。運営者は運営者、organization はワークスペース、application は一般。Plus は契約の category と ID から振り分ける */
 export function registeredCategory(entry: SettingsEntry): SettingsCategory {
   if (entry.group === 'operator') return 'operator';
   if (entry.group === 'organization') return 'workspace';
   if (entry.group === 'application') return 'general';
+  if (entry.group === 'plus') return plusEntryCategory(entry);
   return 'account';
 }
 

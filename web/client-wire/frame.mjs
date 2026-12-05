@@ -122,6 +122,6 @@ export async function wirePlusSettingsContract(session) {
     return;
   }
   const tenants = [session.tenant, ...(session.account.tenants ?? [])].filter(Boolean);
-  const start = startupSettingsEntry(frame.settingsEntryIds(), location, tenants);
+  const start = startupSettingsEntry(frame.settingsContractEntries(), location, tenants);
   if (start && frame.startAtSettings(start.id)) history.replaceState(history.state, '', start.replace);
 }

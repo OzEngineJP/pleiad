@@ -3,7 +3,7 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { ChevronIcon, SearchIcon, SettingsCategoryIcon } from './icons';
 import { settingsGroups } from '../../frame-settings.mjs';
-import { categoryOf, entryHidden, isRegistered, registeredCategory, rowHidden } from './settings-categories';
+import { categoryOf, entryHidden, isRegistered, registeredCategory, rowHidden, settingsNavId, settingsNavPath } from './settings-categories';
 import type { AppRoute, FrameState, SettingsCategory, Translate } from './types';
 
 interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus'> {
@@ -18,7 +18,13 @@ interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus'> {
   onListChange?: (open: boolean) => void;
 }
 
-interface Link { id: string; button: string; panel: string; label: string; keywords: string[]; hidden: boolean; warning?: string; sub?: string }
+interface Link {
+  id: string; entryId: string; sectionId?: string; button: string; panel: string;
+  label: string; keywords: string[]; hidden: boolean; warning?: string; sub?: string;
+}
+
+const entryFirstSection = (settings: readonly { id: string; sections?: ReadonlyArray<{ id: string }> }[], id?: string) =>
+  id ? settings.find(entry => entry.id === id)?.sections?.[0]?.id : undefined;
 
 /**
  * 設定の左の列。1 段目は分類、2 段目はその分類の項目。開いている分類だけ 2 段目を広げる（開いている分類を押すとたたむ）。
@@ -32,16 +38,19 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
   const term = query.trim().toLocaleLowerCase();
   const matches = (labels: readonly string[]) => labels.some(label => label.toLocaleLowerCase().includes(term));
   const open = route.area === 'settings' ? route.path[0] : undefined;
+  const openSection = route.area === 'settings' ? route.path[1] : undefined;
   const active = categoryOf(open, settings);
+  const openFirstSection = entryFirstSection(settings, open);
+  const openLinkId = open ? settingsNavId(open, openSection ?? openFirstSection) : undefined;
   // 設定を開いたとき、焦点は開いた項目の行へ（開く前はその行がたたまれていて、web/onboarding.mjs の open が焦点を置けない）
   const opened = useRef(false);
   useLayoutEffect(() => {
     const was = opened.current;
     opened.current = Boolean(open);
-    if (!open || was || narrow || nav.current?.contains(document.activeElement)) return;
-    buttons.current.get(open)?.focus();
-  }, [open, narrow]);
-  const jump = (id: string) => onJump ? onJump(id) : onNavigate({ area: 'settings', path: [id] });
+    if (!openLinkId || was || narrow || nav.current?.contains(document.activeElement)) return;
+    buttons.current.get(openLinkId)?.focus();
+  }, [open, openLinkId, narrow]);
+  const jump = (id: string) => onJump ? onJump(id) : onNavigate({ area: 'settings', path: settingsNavPath(id) });
   const categories = settingsGroups.map(([category, heading, rows]) => {
     const links: Link[] = rows.map(([id, button, panel, key]) => {
       const extension = settings.find(entry => entry.id === id);
@@ -50,12 +59,23 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
       // （契約があるときは、固定の行ごと隠れ、Plus が返した項目が自分の名前で並ぶ）
       const keywords = id === 'plus'
         ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')] : [label];
-      return { id, button, panel, label, keywords, hidden: rowHidden(id, settings, plus),
+      return { id, entryId: id, button, panel, label, keywords, hidden: rowHidden(id, settings, plus),
         warning: extension?.warning === true ? extension.warningLabel ?? label : undefined };
     });
     for (const entry of settings) if (isRegistered(entry) && registeredCategory(entry) === category) {
-      links.push({ id: entry.id, button: `frame-setting-${entry.id}`, panel: 'frameSettingBody', label: entry.label, sub: entry.sub,
-        keywords: [entry.label, ...(entry.sub ? [entry.sub] : [])], hidden: entryHidden(entry, plus) });
+      const hidden = entryHidden(entry, plus);
+      if (!entry.sections?.length) {
+        links.push({ id: entry.id, entryId: entry.id, button: `frame-setting-${entry.id}`, panel: 'frameSettingBody',
+          label: entry.label, sub: entry.sub, keywords: [entry.label, ...(entry.sub ? [entry.sub] : [])], hidden });
+        continue;
+      }
+      // 分類で並べる Plus の項目は、項目自身でなく節を 2 段目に並べる。開くと同じ本文のその節へ移る
+      for (const section of entry.sections) {
+        const id = settingsNavId(entry.id, section.id);
+        links.push({ id, entryId: entry.id, sectionId: section.id, button: `frame-setting-${entry.id}-${section.id}`,
+          panel: 'frameSettingBody', label: section.label,
+          keywords: [entry.label, section.label, ...(entry.sub ? [entry.sub] : [])], hidden });
+      }
     }
     const shown = links.filter(link => !link.hidden);
     const found = shown.filter(link => matches(link.keywords));
@@ -77,7 +97,7 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
             if (category === active) { setCollapsedFor(collapsedFor === category ? undefined : category); return; }
             if (!first) return;
             setCollapsedFor(undefined);
-            onNavigate({ area: 'settings', path: [first] });
+            onNavigate({ area: 'settings', path: settingsNavPath(first) });
             // 引き出しでは、分類を選んだら閉じずに中の項目を選ばせる
             if (narrow) onListChange?.(true);
           }}>
@@ -86,15 +106,19 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
         </Button>
         <div className={expanded ? 'settings-links' : 'settings-links shut'} id={linksId} inert={!expanded}>
           <div>
-            {links.map(link => <Button key={link.id} id={link.button} aria-controls={link.panel} className={matches(link.keywords)
-              ? 'settings-link' : 'settings-link setting-mismatch'}
-              aria-pressed={open === link.id} aria-current={(current ?? open) === link.id ? 'location' : undefined}
-              aria-label={link.warning} hidden={link.hidden}
-              ref={node => { if (node) buttons.current.set(link.id, node); else buttons.current.delete(link.id); }}
-              onClick={() => jump(link.id)}>
-              {link.sub ? <span className="settings-entry-text">{link.label}<small>{link.sub}</small></span> : link.label}
-              {link.warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
-            </Button>)}
+            {links.map(link => {
+              const pressed = open === link.entryId && (!link.sectionId || (openSection ?? openFirstSection) === link.sectionId);
+              const isCurrent = current ? current === link.id : pressed;
+              return <Button key={link.id} id={link.button} aria-controls={link.panel} className={matches(link.keywords)
+                ? 'settings-link' : 'settings-link setting-mismatch'}
+                aria-pressed={pressed} aria-current={isCurrent ? 'location' : undefined}
+                aria-label={link.warning} hidden={link.hidden}
+                ref={node => { if (node) buttons.current.set(link.id, node); else buttons.current.delete(link.id); }}
+                onClick={() => jump(link.id)}>
+                {link.sub ? <span className="settings-entry-text">{link.label}<small>{link.sub}</small></span> : link.label}
+                {link.warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
+              </Button>;
+            })}
           </div>
         </div>
       </div>;

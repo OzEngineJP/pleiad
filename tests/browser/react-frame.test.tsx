@@ -668,14 +668,15 @@ function contractSettings(overrides: Partial<PlusSettingsHandlers> = {}, operato
   return { handlers, disposed, mount, settings };
 }
 
-test('settings with a Plus contract list the Plus items under account, the operator category, and drop the fixed Plus row and page', () => {
+test('settings with a legacy Plus contract sort account vs workspace items, show the operator category, and drop the fixed Plus row and page', () => {
   const { settings } = contractSettings();
   const route = { area: 'settings' as const, path: ['plus-account'] };
   const { props, update } = renderFrame({ route, settings, plus: { ...signedIn, operator: true } });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  // 運営者の項目があるときだけ、運営者の分類が最後に出る（ワークスペースは項目が無いので出さない）
-  expect(shownCategories(menu)).toEqual([...sevenCategories.filter(name => name !== 'settings.category.workspace'), 'app.frame.operatorGroup']);
-  expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account', 'frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
+  // 古い形の契約（category なし）でも、アカウントはアカウント、使用量・ストレージ・組織はワークスペース、運営者は運営者に振り分ける
+  expect(shownCategories(menu)).toEqual([...sevenCategories, 'app.frame.operatorGroup']);
+  expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account']);
+  expect(categoryLinks(menu, 'workspace')).toEqual(['frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
   expect(categoryLinks(menu, 'operator')).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
   expect(within(menu).getByRole('button', { name: 'General' }).id).toBe('generalTab');
   const visible = (category: string) => categoryLinks(menu, category).filter(id =>
@@ -694,18 +695,82 @@ test('settings with a Plus contract list the Plus items under account, the opera
 
   // 検索は名前と補足に当たる
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'production' } });
-  expect(visible('account')).toEqual(['frame-setting-plus-organization']);
-  expect(shownCategories(menu)).toEqual(['settings.category.account']);
+  expect(visible('workspace')).toEqual(['frame-setting-plus-organization']);
+  expect(shownCategories(menu)).toEqual(['settings.category.workspace']);
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'audit' } });
   expect(visible('operator')).toEqual(['frame-setting-operator-audit']);
-  expect(visible('account')).toEqual([]);
+  expect(visible('workspace')).toEqual([]);
 
-  // ログインしていなければ、Plus の項目も運営者の項目も出さない（アカウントと運営者の分類ごと）
+  // ログインしていなければ、Plus の項目も運営者の項目も出さない（アカウント・ワークスペース・運営者の分類ごと）
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: '' } });
   update({ route, settings, plus: { available: true, connected: false, email: '', operator: false } });
   expect(shownCategories(menu)).toEqual(sevenCategories.filter(name => !['settings.category.account', 'settings.category.workspace'].includes(name)));
   expect(within(menu).queryByRole('button', { name: 'Audit log' })).toBeNull();
   expect(within(menu).queryByRole('button', { name: 'Billing' })).toBeNull();
+});
+
+test('a categorized Plus contract lists its sections in the second menu level and scrolls inside Shadow DOM without remounting', async () => {
+  const handlers: PlusSettingsHandlers = {
+    session: { id: 'account-1' }, tenantId: 'tenant-org', theme: () => 'light',
+    close: vi.fn(), openExternal: vi.fn(), signOut: vi.fn(), changed: vi.fn(),
+  };
+  const scrolled: string[] = [];
+  const mount = vi.fn((id: string, root: HTMLElement, _context: PlusSettingsContext) => {
+    const host = document.createElement('div');
+    const shadow = host.attachShadow({ mode: 'open' });
+    for (const sec of id === 'plus-account' ? ['profile', 'identity'] : ['overview', 'members', 'usage', 'storage']) {
+      const section = document.createElement('section');
+      section.dataset.section = sec;
+      section.scrollIntoView = () => { scrolled.push(sec); };
+      shadow.append(section);
+    }
+    root.append(host);
+    return () => { host.remove(); };
+  });
+  const contract: PlusSettingsContract = {
+    mount,
+    entries: [
+      {
+        id: 'plus-account', group: 'plus', category: 'account', label: 'Account', sub: 'person@example.invalid',
+        sections: [{ id: 'profile', label: 'Profile' }, { id: 'identity', label: 'Connections' }],
+      },
+      {
+        id: 'plus-workspace', group: 'plus', category: 'workspace', label: 'Workspace', sub: 'Acme', tenantId: 'tenant-org',
+        sections: [
+          { id: 'overview', label: 'General' },
+          { id: 'members', label: 'Members' },
+          { id: 'usage', label: 'Usage' },
+          { id: 'storage', label: 'Storage' },
+        ],
+      },
+    ],
+  };
+  const settings: SettingsEntry[] = [
+    { id: 'general', label: 'General', group: 'application' },
+    ...plusSettingsEntries(contract, handlers, key => key),
+  ];
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus-workspace', 'overview'] }, settings, plus: signedIn });
+  const menu = screen.getByRole('navigation', { name: 'app.settings' });
+  expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account-profile', 'frame-setting-plus-account-identity']);
+  expect(categoryLinks(menu, 'workspace')).toEqual([
+    'frame-setting-plus-workspace-overview', 'frame-setting-plus-workspace-members',
+    'frame-setting-plus-workspace-usage', 'frame-setting-plus-workspace-storage',
+  ]);
+  expect(within(menu).getByRole('button', { name: 'General', pressed: true }).id).toBe('frame-setting-plus-workspace-overview');
+  await waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
+  expect(mount.mock.calls[0][2].section).toBe('overview');
+
+  // 同じワークスペースの中の別の節を押すと、path が [entry, section] になり、mount を作り直さず Shadow DOM の節へ送る
+  fireEvent.click(within(menu).getByRole('button', { name: 'Usage' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-workspace', 'usage'] });
+  update({ route: { area: 'settings', path: ['plus-workspace', 'usage'] } });
+  expect(mount).toHaveBeenCalledTimes(1);
+  expect(scrolled).toEqual(['usage']);
+  expect(within(menu).getByRole('button', { name: 'Usage', pressed: true }).id).toBe('frame-setting-plus-workspace-usage');
+
+  // アカウントの分類を押すと最初の節（profile）へ移る
+  fireEvent.click(menu.querySelector('#settings-category-account')!);
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-account', 'profile'] });
 });
 
 test('the storage item is Plus\'s own item: Pleiad adds no storage row of its own with a contract, and none when Plus returns no item', async () => {

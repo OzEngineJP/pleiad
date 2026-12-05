@@ -6,8 +6,9 @@ import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSe
 import { AccountMenu } from './AccountMenu';
 import { WorkspaceRail } from './WorkspaceRail';
 import { PlusBrowserPage, PlusPageContext } from './settings/plus-page';
+import { SettingsSectionJumpContext } from './PlusSettingsEntry';
 import { ScopedSection, useScopeFolders } from './settings-scope';
-import { categoryOf, hasContract, rowHidden } from './settings-categories';
+import { categoryOf, hasContract, rowHidden, settingsNavPath } from './settings-categories';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { TabList, TabPanel } from '../components/Tabs';
@@ -276,7 +277,7 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
       })}
     </div>}
     <section id="frameSettingBody" className="settings-lane" hidden={!solo}>
-      {solo}
+      <SettingsSectionJumpContext.Provider value={jump}>{solo}</SettingsSectionJumpContext.Provider>
     </section>
   </PlusPageContext.Provider>;
 }
@@ -314,7 +315,8 @@ export function AppFrame(props: AppFrameProps) {
   function onJump(id: string) {
     const scroller = outlets.settingsBody.closest<HTMLElement>('.settings-content');
     if (!scroller || !settingsPages.some(([rowId]) => rowId === id)) {
-      onNavigate({ area: 'settings', path: [id] });
+      onNavigate({ area: 'settings', path: settingsNavPath(id) });
+      setJump(prev => ({ id, smooth: true, n: (prev?.n ?? 0) + 1 }));
       if (narrow) onListChange(false);
       return;
     }

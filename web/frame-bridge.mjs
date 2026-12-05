@@ -7,7 +7,7 @@ import { shortcutLabel } from './keyboard.mjs';
 import { currentFrameRoute, frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 import { readLegacyFrameRoute } from './view-address.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
-import { externalUrl, plusSectionEntryId } from './plus-settings-contract.mjs';
+import { externalUrl, plusEntryCategory, plusSectionEntryId } from './plus-settings-contract.mjs';
 import { signOutPlus } from './plus-account.mjs';
 import { validDisplayName } from './plus-profile.mjs';
 import { settingsPages } from './frame-settings.mjs';
@@ -57,8 +57,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   // Plus の設定の契約（web/plus-settings-contract.mjs）が登録した項目。ブラウザー版で契約があるときだけ空でない
   const contractEntries = () => plusBrowser ? frame().settings.filter(entry => entry.contract && entry.loadBody) : [];
   const contractIds = () => contractEntries().map(entry => entry.id);
-  // 左の列の「Pleiad Plus」の固定の行（id=plus）の代わりに開く、契約の Plus の先頭の項目
-  const contractHome = () => contractEntries().find(entry => entry.group === 'plus' && visibleSettings(entry.id))?.id;
+  // 左の列の「Pleiad Plus」の固定の行（id=plus）の代わりに開く、契約の Plus の先頭の項目（アカウントを優先）
+  const contractHome = () => {
+    const entries = contractEntries().filter(entry => entry.group === 'plus' && visibleSettings(entry.id));
+    return (entries.find(entry => plusEntryCategory(entry) === 'account') ?? entries[0])?.id;
+  };
   const visibleSettings = id => {
     const row = settingsPages.find(([key]) => key === id);
     const entry = frame().settings.find(item => item.id === id);
@@ -329,8 +332,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       // （作ったばかりの組織の支払い）は枠の中で開かず、その組織を付けた行き先へ移る（別の組織の支払いの画面を出さない）。
       // ストレージの項目は今までどおり枠の中で開く（Plus の画面の中でワークスペースを選び直せる）
       const named = Boolean(tenantId) && section !== 'storage';
-      const entry = named ? null : plusSectionEntryId(contractIds(), section, kind);
-      if (entry && await navigate({ area: 'settings', path: [entry] })) return;
+      const entry = named ? null : plusSectionEntryId(contractEntries(), section, kind);
+      if (entry && await navigate({ area: 'settings', path: entry.split('/') })) return;
       const [pageId, viewId] = settingsParent.area === 'pages' ? settingsParent.path : [];
       const url = await plusSettingsDestination(plusBrowser, section, {
         origin: location.origin, pageId, viewId, kind, tenantId,
@@ -354,10 +357,15 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     },
     /** 契約の項目のうち、枠に登録されているもの（読み込みのあと・開始の前に、起動の URL の解釈へ渡す） */
     settingsEntryIds: contractIds,
+    settingsContractEntries: contractEntries,
     /** 起動の URL が指す契約の項目を、最初の画面として開く（start の前だけ）。開けなければ false で、今までどおりの最初の画面 */
     startAtSettings(id) {
-      if (started || !contractIds().includes(id) || !visibleSettings(id)) return false;
-      initial = { area: 'settings', path: [id] };
+      const path = id.split('/');
+      const [entryId, sectionId] = path;
+      const entry = contractEntries().find(item => item.id === entryId);
+      if (started || !entry || !visibleSettings(entryId)) return false;
+      if (sectionId && Array.isArray(entry.sections) && !entry.sections.some(item => item.id === sectionId)) return false;
+      initial = { area: 'settings', path };
       keepSettingsParent = true;
       return true;
     },
