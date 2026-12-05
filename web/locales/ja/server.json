@@ -1393,6 +1393,7 @@
       "unknownLevel": "知らないレベルです: {{level}}",
       "badCandidates": "「{{level}}」の候補が不正です（backend:model の形で、重複なし、20 件まで）",
       "badRow": "「{{kind}}」のレベルの並びが不正です（低・中・高の 3 つ）",
+      "scope": "「{{key}}」はこの範囲では変えられません",
       "badEfforts": "「{{level}}」の思考の強さの形が不正です",
       "badEffortKey": "「{{level}}」の思考の強さの対象が不正です（行の既定は *、あとは backend:model）: {{key}}",
       "badEffort": "「{{level}}」の思考の強さが不正です（low・medium・high・xhigh・max、会話の既定に従うなら空）: {{value}}"

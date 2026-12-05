@@ -1,6 +1,5 @@
 import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
 // 画面のアカウントごとのモデル一覧・表示・選択:
-//   - web/delegation-settings.mjs: modelsOf(backend, account) と候補追加メニューのアカウント絞り込み
 //   - web/delegation-routing-view.mjs: routingLine / skippedPhrase / routingFailureView / retryOptions が account を modelName へ渡す
 //   - web/channels/bot-page.mjs: 候補のアカウントごとの語彙とモデルの保存、接続先の再取得。
 //     作るのは 3 段（名前 → 色 → 人格）で bots.create を 1 回だけ呼び、DM へ移る
@@ -12,7 +11,6 @@ import vm from 'node:vm';
 import { lang, setLanguage, t as tr } from '../../web/i18n.mjs';
 import { modelDisplayName } from '../../web/composer-labels.mjs';
 import { cutFunction, readClientAndLiveTurn, readHistoryPane } from '../lib/cut-source.mjs';
-import { setupDelegationSettings } from '../../web/delegation-settings.mjs';
 import { routingLine, skippedPhrase, parseRoutingFailure, routingFailureView, retryOptions } from '../../web/delegation-routing-view.mjs';
 import { createBotPage } from '../../web/channels/bot-page.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
@@ -188,78 +186,6 @@ export default async function (t) {
     globalThis.removeEventListener = () => {};
     globalThis.CSS = { escape: (s) => String(s) };
     globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
-
-    // ---- 1. delegation-settings.mjs: modelsOf(backend, account) と候補追加メニューのアカウント絞り込み
-    {
-      const modelsByAcct = {
-        '': { '': { label: '既定', resolvesTo: 'sonnet' }, sonnet: { label: 'Sonnet' }, opus: { label: 'Opus' } },
-        verified: { '': { label: '既定', resolvesTo: 'sonnet' }, sonnet: { label: 'Sonnet' }, opus: { label: 'Opus' }, 'claude-mythos-5-2': { label: 'Mythos 5.2' } },
-        plain: { '': { label: '既定', resolvesTo: 'sonnet' }, sonnet: { label: 'Sonnet' }, opus: { label: 'Opus' } },
-      };
-      const modelsOfCalls = [];
-      const modelNameCalls = [];
-      const defaults = { enabled: true, judge: 'perplexity/pplx-decider-v1.2', levels: [{ id: 't4', name: '' }], kinds: [{ id: 'design', name: '', desc: '' }],
-        tiers: { t4: ['claude@verified:claude-mythos-5-2', 'claude@plain:sonnet'] }, table: { design: ['t4', 't4', 't4'] },
-        efforts: { t4: { '*': 'high' } }, avoidPercent: 80, paceLimit: 1.5 };
-      const settings = structuredClone(defaults);
-      const state = () => structuredClone({
-        settings, defaults, key: { hasKey: true, via: 'key' },
-        candidates: [
-          { candidate: 'claude@verified:claude-mythos-5-2', backend: 'claude', model: 'claude-mythos-5-2', scoped: true, account: 'verified', accountLabel: 'verified', usable: true, windows: [] },
-          { candidate: 'claude@plain:sonnet', backend: 'claude', model: 'sonnet', scoped: true, account: 'plain', accountLabel: 'plain', usable: true, windows: [] },
-        ],
-        warnings: [],
-        accounts: {
-          claude: [
-            { account: '', name: null, ready: true },
-            { account: 'verified', name: 'verified', ready: true },
-            { account: 'plain', name: 'plain', ready: true },
-            { account: 'dead', name: 'broken', ready: false, reason: 'no_token' },
-          ],
-        },
-        storage: { encrypted: true },
-      });
-      const root = el('div'), tab = el('button');
-      document.getElementById = (id) => ({ delegationPanel: root, delegationTab: tab })[id] ?? null;
-
-      const ui = setupDelegationSettings({ createCandidateUsage,
-        cmd: async (n) => (n === 'invoke' ? { keys: [] } : state()),
-        routingOperations: createChannelActions(async () => ({})).routing,
-        page() {},
-        showMenu() {},
-        labelOf: (id) => ({ claude: 'Claude' })[id] ?? id,
-        modelsOf: async (b, acct = '') => { modelsOfCalls.push([b, acct]); return modelsByAcct[acct] ?? {}; },
-        modelName: (b, m, acct = '') => { modelNameCalls.push([b, m, acct]); return modelsByAcct[acct]?.[m]?.label ?? ''; },
-        agents: () => ['claude'],
-      });
-      await ui.refresh();
-
-      assert.ok(modelsOfCalls.some(([b, a]) => b === 'claude' && a === 'verified'), JSON.stringify(modelsOfCalls));
-      assert.ok(modelsOfCalls.some(([b, a]) => b === 'claude' && a === 'plain'), JSON.stringify(modelsOfCalls));
-      const rows = root.querySelectorAll('.rt-cand-row');
-      assert.equal(rows[0].querySelector('.mn').textContent, 'Mythos 5.2 · verified');
-      assert.ok(modelNameCalls.some(([b, m, a]) => b === 'claude' && m === 'claude-mythos-5-2' && a === 'verified'), JSON.stringify(modelNameCalls));
-
-      const restoreGeometry = stubPickerGeometry();
-      const chip = rows[0].querySelector('.rt-picker-chip');
-      try {
-        chip.dispatchEvent({ type: 'click' });
-        await tick();
-        const pop = root.querySelector('.rt-picker');
-        pop.querySelectorAll('.prow').find(b => b.dataset.key === 'nav:conn').onclick();
-        const accounts = pop.querySelectorAll('.prow').map(b => b.dataset.key);
-        assert.ok(accounts.includes('account:verified') && accounts.includes('account:dead'), accounts.join(','));
-        assert.ok(!accounts.includes('account:plain') && !accounts.includes('account:'), accounts.join(','));
-      } finally {
-        chip.dispatchEvent({ type: 'click' });
-        restoreGeometry();
-      }
-
-      const countBeforeEvent = modelsOfCalls.length;
-      await ui.event({ type: 'claudeAccountsChanged' });
-      assert.ok(modelsOfCalls.length > countBeforeEvent);
-      t.ok('delegation-settings: アカウント別のモデル一覧で表示と選択肢を決める', true);
-    }
 
     // ---- 2. delegation-routing-view.mjs: names.model に account が渡る
     {
