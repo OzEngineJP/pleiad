@@ -2168,7 +2168,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (before?.size) animateThreadPositions(before);
     },
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
-    setFace(next) {
+    setFace(next, { repaint } = {}) {
       if (next === face) return;
       offsets.set(face, { scrollTop: root.scrollTop, activeKey });
       face = next;
@@ -2177,8 +2177,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       activeKey = saved?.activeKey ?? null;
       lastSelection = saved ? last.currentId && `s:${last.currentId}` : null;
       renderedRows.clear();
-      render();
+      // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
+      if (repaint) repaint(); else render();
       if (saved) root.scrollTop = saved.scrollTop;
+      // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
+      if (saved && repaint && !dirty) {
+        const selection = logicalItems.find(entry => entry.item.selected);
+        if (selection) reveal(selection);
+      }
       viewport.syncScroll?.();
     },
     get face() { return face; },
