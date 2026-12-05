@@ -5974,6 +5974,8 @@
         "resume": "続ける",
         "giveUp": "元に戻す",
         "givenUp": "元の場所に戻しました",
+        "givenUpKeptOnPc": "{{count}} 件のページは Plus に既に無かったため、この PC に残しています。",
+        "givenUpLeftOnPlus": "Plus に {{count}} 件の写しが残っています（消せませんでした）。Plus で不要な方を消してください。",
         "stopAsked": "中止を頼みました。止まるまでお待ちください",
         "stopLate": "ここから先は中止できません。このまま移し終えます",
         "stopFailed": "中止を頼めませんでした。移動はそのまま続いています",

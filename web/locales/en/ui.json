@@ -6093,6 +6093,8 @@
         "resume": "Continue",
         "giveUp": "Put back",
         "givenUp": "The pages are back where they were",
+        "givenUpKeptOnPc": "{{count}} page(s) were already gone from Plus, so they are kept on this PC.",
+        "givenUpLeftOnPlus": "{{count}} cop(ies) could not be removed and are still on Plus. Delete the copy you do not need there.",
         "stopAsked": "Stopping. Please wait until it stops",
         "stopLate": "It can no longer be stopped. It will finish moving",
         "stopFailed": "Could not ask it to stop. The move is still running",

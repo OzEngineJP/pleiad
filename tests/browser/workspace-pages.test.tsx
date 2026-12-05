@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, expect, test, vi } from 'vitest';
 import { PageEditor } from '../../web/ui/workspace-pages/editor/PageEditor';
 import { PageTree } from '../../web/ui/workspace-pages/tree/PageTree';
-import { moveTargetOf } from '../../web/ui/workspace-pages/MoveDialog';
+import { MoveDialog, moveTargetOf } from '../../web/ui/workspace-pages/MoveDialog';
 import { createWorkspaceHttpTransport } from '../../web/ui/data/workspace-http';
 import { deleteWithUndo } from '../../web/ui/workspace-pages/delete-page';
 import { dayOf } from '../../web/ui/workspace-pages/database/model';
@@ -228,7 +228,10 @@ function moveHost({ overCapacity = false, workspace }: { overCapacity?: boolean;
     HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
   }
   let finishMove: ((error?: unknown) => void) | undefined;
-  const control = { hold: false, pending: [] as unknown[], stoppable: true, sharing: undefined as undefined | ((id: string, action: string) => unknown) };
+  const control = {
+    hold: false, pending: [] as unknown[], stoppable: true, sharing: undefined as undefined | ((id: string, action: string) => unknown),
+    abandoned: {} as Record<string, unknown>, exported: undefined as undefined | (() => unknown),
+  };
   const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
     if (operation === 'capabilities') return {};
     if (operation === 'defaultPlace') return { value: 'plus' };
@@ -246,7 +249,8 @@ function moveHost({ overCapacity = false, workspace }: { overCapacity?: boolean;
     }
     if (operation === 'moveStatus') return { running: { done: 0, total: 2, stoppable: control.stoppable }, pending: control.pending, kept: [] };
     if (operation === 'moveStop') return control.stoppable ? { requestId: input.requestId, stopping: true, stoppable: true } : { requestId: input.requestId, stopping: false, stoppable: false };
-    if (operation === 'moveAbandon') { control.pending = []; return { requestId: input.requestId, state: 'abandoned' }; }
+    if (operation === 'moveAbandon') { control.pending = []; return { requestId: input.requestId, state: 'abandoned', ...control.abandoned }; }
+    if (operation === 'exportMarkdown') { const given = control.exported?.(); return given ?? { files: { 'a.md': '# a' }, attachments: {} }; }
     throw new Error(`unexpected ${operation}`);
   });
   const switcher = workspace ? {
@@ -336,6 +340,63 @@ test('a move that stopped half way is continued with the same request ID or give
   fireEvent.click(await within(again).findByRole('button', { name: 'workspacePages.move.giveUp' }));
   await vi.waitFor(() => expect(giving.request.mock.calls.some(([operation, input]) => operation === 'moveAbandon' && input.requestId === 'req-given-up')).toBe(true));
   expect(await within(again).findByText('workspacePages.move.givenUp')).toBeTruthy();
+});
+
+test('giving up says where the pages stayed when the host could not put everything back', async () => {
+  const kept = moveHost();
+  kept.control.pending = [{ requestId: 'req-kept', to: 'plus', pageIds: ['pc-page'], state: 'written' }];
+  kept.control.abandoned = { keptOnPc: ['pc-page'] };
+  const first = await openMove(kept);
+  fireEvent.click(await within(first).findByRole('button', { name: 'workspacePages.move.giveUp' }));
+  expect(await within(first).findByText('workspacePages.move.givenUpKeptOnPc')).toBeTruthy();
+  expect(within(first).queryByText('workspacePages.move.givenUp')).toBeNull();
+  cleanup();
+
+  const left = moveHost();
+  left.control.pending = [{ requestId: 'req-left', to: 'pc', pageIds: ['plus-page'], state: 'written' }];
+  left.control.abandoned = { leftOnPlus: ['plus-page'] };
+  const second = await openMove(left, 'workspacePages.move.toPc');
+  fireEvent.click(await within(second).findByRole('button', { name: 'workspacePages.move.giveUp' }));
+  expect(await within(second).findByText('workspacePages.move.givenUpLeftOnPlus')).toBeTruthy();
+  expect(within(second).queryByText('workspacePages.move.givenUp')).toBeNull();
+});
+
+test('a move continued from another direction is shown and offered for export in its own direction', async () => {
+  const fake = moveHost();
+  // The dialog was opened to move to Plus, while the stopped move goes to this PC
+  fake.control.pending = [{ requestId: 'req-back', to: 'pc', pageIds: ['plus-page'], state: 'written' }];
+  fake.control.sharing = (_id, action) => action === 'grants' ? { grants: [{ name: '花子', access: 3 }] } : undefined;
+  const dialog = await openMove(fake);
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'workspacePages.move.resume' }));
+  const done = await screen.findByRole('dialog', { name: 'workspacePages.move.donePc' });
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.export' })).toBeTruthy();
+  expect(within(done).queryByText('花子')).toBeNull();
+  expect(within(done).queryByText('workspacePages.move.removedThings')).toBeNull();
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'movePages' && input.requestId === 'req-back' && input.to === 'pc')).toBe(true);
+});
+
+test('moving several pages to this PC lists the sharing of each page with its name', async () => {
+  const fake = moveHost();
+  fake.control.sharing = (id, action) => action === 'grants'
+    ? { grants: [{ name: id === 'plus-a' ? '花子' : '太郎', access: id === 'plus-a' ? 3 : 1 }] } : undefined;
+  render(<MoveDialog store={fake.store} pages={[{ ...item('plus-a', null, 0), place: 'plus' }, { ...item('plus-b', null, 1), place: 'plus' }]} to="pc" onClose={() => {}} />);
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByText('plus-a / 花子')).toBeTruthy();
+  expect(within(dialog).getByText('plus-b / 太郎')).toBeTruthy();
+  expect(within(dialog).queryByText('workspacePages.move.noSharing')).toBeNull();
+});
+
+test('a failed export shows the reason and leaves the result on screen', async () => {
+  const fake = moveHost();
+  fake.control.exported = () => { throw new Error('export refused'); };
+  const dialog = await openMove(fake, 'workspacePages.move.toPc');
+  await within(dialog).findByText('workspacePages.move.noSharing');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  const done = await screen.findByRole('dialog', { name: 'workspacePages.move.donePc' });
+  fireEvent.click(within(done).getByRole('button', { name: 'workspacePages.move.export' }));
+  expect((await within(done).findByRole('alert')).textContent).toBe('export refused');
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.export' })).toHaveProperty('disabled', false);
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.open' })).toBeTruthy();
 });
 
 test('a failed move keeps its request ID so that pressing move again finishes the same move', async () => {

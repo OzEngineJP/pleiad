@@ -141,6 +141,8 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
   const [unstoppable, setUnstoppable] = useState(false);
   const [notice, setNotice] = useState('');
   const [abandoning, setAbandoning] = useState(false);
+  // The move that ran (or runs) here: a move that stopped earlier can be continued from any dialog, in its own direction
+  const [moved, setMoved] = useState<{ place: Place; own: boolean }>();
   const request = useRef('');
   const download = useRef<HTMLAnchorElement>(null);
   const client = store.client.places ? withPlace(store.client, 'plus') : store.client;
@@ -193,10 +195,11 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
     setNotice('');
     setStopState(undefined);
     setUnstoppable(false);
+    setMoved({ place, own: place === to && ids.length === roots.length && ids.every(id => roots.includes(id)) });
     setRunning({ requestId, done: 0, total });
     try {
-      const moved = await store.client.request<Result>('movePages', { pageIds: ids, to: place, requestId });
-      setResult(moved);
+      const finished = await store.client.request<Result>('movePages', { pageIds: ids, to: place, requestId });
+      setResult(finished);
       setInterrupted(undefined);
       request.current = '';
       setRunning(undefined);
@@ -225,11 +228,16 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
     if (!interrupted || abandoning) return;
     setAbandoning(true);
     try {
-      await store.client.request('moveAbandon', { requestId: interrupted.requestId });
+      const given = await store.client.request<{ keptOnPc?: string[]; leftOnPlus?: string[] }>('moveAbandon', { requestId: interrupted.requestId });
       request.current = '';
       setInterrupted(undefined);
       setError('');
-      setNotice(t('workspacePages.move.givenUp'));
+      // Only a move that put every page back says so; what stayed where is said by place
+      const notes = [
+        given?.keptOnPc?.length ? t('workspacePages.move.givenUpKeptOnPc', { count: given.keptOnPc.length }) : '',
+        given?.leftOnPlus?.length ? t('workspacePages.move.givenUpLeftOnPlus', { count: given.leftOnPlus.length }) : '',
+      ].filter(Boolean);
+      setNotice(notes.length ? notes.join(' ') : t('workspacePages.move.givenUp'));
       store.retry('tree');
     } catch (failed) {
       setError((failed as Error).message || t('workspacePages.move.failed'));
@@ -268,8 +276,13 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
     } finally { setExporting(false); }
   }
 
-  const movingTitle = result ? t(to === 'pc' ? 'workspacePages.move.donePc' : 'workspacePages.move.donePlus')
-    : running ? t(to === 'pc' ? 'workspacePages.move.movingPc' : 'workspacePages.move.movingPlus')
+  const direction = moved?.place ?? to;
+  // What was planned and what the sharing screen listed are about this dialog's pages; a continued move of other pages has neither
+  const own = moved?.own ?? true;
+  const movedCounts: Plan = own && plan ? { ...plan, ...result! } : { to: direction, pages: Object.keys(result?.pageIds ?? {}).length,
+    databases: 0, rows: 0, attachments: 0, attachmentBytes: null, comments: null, cut: result?.cut ?? [], overCapacity: false };
+  const movingTitle = result ? t(direction === 'pc' ? 'workspacePages.move.donePc' : 'workspacePages.move.donePlus')
+    : running ? t(direction === 'pc' ? 'workspacePages.move.movingPc' : 'workspacePages.move.movingPlus')
       : moveTo(to);
   const close = running ? undefined : onClose;
   return <Dialog label={movingTitle} onClose={close} dismissOutside={!running} className="wp-sharing wp-move-dialog">
@@ -288,14 +301,14 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
       {stopState === 'failed' && <p className="wp-sharing-alert" role="alert">{t('workspacePages.move.stopFailed')}</p>}
       <div className="wp-sharing-actions"><Button type="button" className="btn" disabled={stopState === 'asked' || unstoppable} onClick={() => void stop()}>{t('workspacePages.move.stop')}</Button></div>
     </div> : result ? <>
-      <section className="wp-move-section"><h3>{t('workspacePages.move.moved')}</h3>{countRows({ ...plan!, ...result })}</section>
+      <section className="wp-move-section"><h3>{t('workspacePages.move.moved')}</h3>{countRows(movedCounts)}</section>
       {result.cut.length > 0 && <section className="wp-move-section"><h3>{t('workspacePages.move.removedRelations', { count: result.cut.length })}</h3>
         {result.cut.map((entry, index) => <div key={index} className="wp-move-line"><Icon name="link" /><span>{cutText(entry)}</span></div>)}
       </section>}
-      {to === 'pc' && <section className="wp-move-section"><h3>{t('workspacePages.move.removedThings')}</h3>{shareRows(sharing)}</section>}
+      {direction === 'pc' && own && <section className="wp-move-section"><h3>{t('workspacePages.move.removedThings')}</h3>{shareRows(sharing)}</section>}
       {result.keptOnPlus?.length ? <p className="wp-sharing-note">{t('workspacePages.move.keptOnPlus')}</p> : null}
       <div className="wp-sharing-actions">
-        {to === 'pc' && <Button type="button" className="btn" disabled={exporting} onClick={() => void exportZip()}>{t('workspacePages.move.export')}</Button>}
+        {direction === 'pc' && <Button type="button" className="btn" disabled={exporting} onClick={() => void exportZip()}>{t('workspacePages.move.export')}</Button>}
         <Button type="button" className="btn btn-primary" onClick={() => {
           const first = Object.values(result.pageIds)[0];
           onClose();
