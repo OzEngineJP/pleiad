@@ -2,15 +2,17 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { loginItemView } from '../../../login-item-view.mjs';
 import { Button } from '../../components/Button';
+import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
+import './remote-settings.css';
 
+/** 設定 › ホストと端末 › この PC。スリープ・ログイン時の起動はデスクトップ版だけ（常駐できるとき）、bot を使うかはどの画面にも出す */
 export function GeneralSettings({ source, t }: { source: ReturnType<typeof createDeviceSettings>['general']; t: Translate }) {
-  const { resident, login } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const { resident, login, botEnabled } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { void source.refreshLogin(); }, [source]);
+  useEffect(() => { void source.refreshLogin(); void source.refreshBot(); }, [source]);
   const view = loginItemView(login);
-  if (!resident?.available) return null;
 
   async function change(save: () => Promise<void>) {
     setBusy(true);
@@ -21,25 +23,24 @@ export function GeneralSettings({ source, t }: { source: ReturnType<typeof creat
   }
   const launch = t('settings.updates.resident.launchAtLogin');
   const sleep = t('settings.updates.resident.sleep');
-  return <div id="residentSettings">
-    <div className="rm-gh">{t('settings.updates.resident.title')}</div>
-    {view.visible && <>
-      <div className="rm-mrow"><span className="rm-lbl">{launch}</span>
-        <Button className="cx-sw" role="switch" aria-label={launch} aria-checked={view.checked} disabled={busy}
-          onClick={() => void change(() => source.setLogin(!view.checked))} />
-      </div>
-      {view.blocked && <p className="rm-weak rm-note-row">{source.platform === 'darwin'
-        ? t('settings.updates.resident.launchAtLoginBlockedMac') : t('settings.updates.resident.launchAtLoginBlockedWin')}</p>}
-    </>}
-    <div className="rm-mrow rm-wrap"><span className="rm-lbl">{sleep}</span>
-      <div className="seg rm-seg" role="group" aria-label={sleep}>
-        {(['working', 'off'] as const).map(value => <Button key={value} className={resident.sleep === value ? 'btn on' : 'btn'}
+  const bots = t('settings.memory.botEnabled');
+  return <section className="hs-section">
+    {resident?.available && <SettingRow label={sleep}>
+      <div className="seg sec" role="group" aria-label={sleep}>
+        {(['working', 'off'] as const).map(value => <Button key={value} className={resident.sleep === value ? 'on' : undefined}
           aria-pressed={resident.sleep === value} disabled={busy}
           onClick={() => { if (resident.sleep !== value) void change(() => source.saveResident({ sleep: value })); }}>
           {value === 'working' ? t('settings.updates.resident.sleepWorking') : t('settings.updates.resident.sleepOff')}
         </Button>)}
       </div>
-    </div>
-    {error && <p className="rm-err" role="alert">{error}</p>}
-  </div>;
+    </SettingRow>}
+    {resident?.available && view.visible && <SettingRow label={launch}
+      description={view.blocked
+        ? (source.platform === 'darwin' ? t('settings.updates.resident.launchAtLoginBlockedMac') : t('settings.updates.resident.launchAtLoginBlockedWin'))
+        : t('settings.updates.resident.launchAtLoginNote')}
+      toggle={{ checked: view.checked, disabled: busy, onChange: () => void change(() => source.setLogin(!view.checked)) }} />}
+    <SettingRow label={bots}
+      toggle={{ checked: botEnabled === true, disabled: busy || typeof botEnabled !== 'boolean', onChange: () => void change(() => source.setBot(botEnabled !== true)) }} />
+    {error && <p className="mp-state" role="alert">{error}</p>}
+  </section>;
 }

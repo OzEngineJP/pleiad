@@ -23,15 +23,19 @@ import { resolveClientLocale } from '../../i18n.mjs';
  * loginItem?: { get: () => Promise<LoginStatus>, set: (enabled: boolean) => Promise<LoginStatus> },
  * platform?: string,
  * voiceUnavailable?: string,
+ * botEnablement?: Pick<ReturnType<typeof import('../../bot-enablement.mjs').createBotEnablement>, 'read' | 'write'>,
  * }} options
  */
-export function createDeviceSettings({ transport, connection, initialLocale, initialTheme, initialPrefs, applyTheme, loginItem, platform, voiceUnavailable }) {
+export function createDeviceSettings({ transport, connection, initialLocale, initialTheme, initialPrefs, applyTheme, loginItem, platform, voiceUnavailable, botEnablement }) {
   const { request } = transport;
   const shared = createStore(() => ({
     locale: initialLocale, theme: initialTheme, resident: /** @type {Resident | null} */ (null),
     login: /** @type {LoginStatus | null} */ (null), computer: computerUsePrefs(initialPrefs),
     capabilities: /** @type {Capabilities | null} */ (null),
+    /** この PC で bot を使うか。読めるまで null */
+    botEnabled: /** @type {boolean | null} */ (null),
   }));
+  let botVersion = 0;
   const snapshot = { subscribe: shared.subscribe, getSnapshot: shared.getState };
   let residentVersion = 0;
   let computerVersion = 0;
@@ -48,6 +52,9 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
       const resolved = resolveClientLocale(frame.locale);
       if (resolved) shared.setState({ locale: { setting: resolved.setting, lang: resolved.lang } });
       void refreshResident();
+      void refreshBot();
+    } else if (frame.kind === 'event' && event.type === 'botEnablementChanged') {
+      void refreshBot();
     } else if (frame.kind === 'event' && event.type === 'prefs') {
       computerVersion++;
       const resolved = resolveClientLocale(event.locale);
@@ -61,6 +68,12 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
     const revision = ++residentVersion;
     const status = await connection.operations.remoteStatus().catch(() => null);
     if (revision === residentVersion) shared.setState({ resident: status?.resident ?? null });
+  }
+  async function refreshBot() {
+    if (!botEnablement) return;
+    const at = ++botVersion;
+    const value = await botEnablement.read().catch(() => null);
+    if (at === botVersion && typeof value === 'boolean') shared.setState({ botEnabled: value });
   }
   /** @param {Partial<Resident>} patch */
   async function saveResident(patch) {
@@ -100,11 +113,14 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
     /** @param {Capabilities | null} capabilities */
     receiveCapabilities(capabilities) { shared.setState({ capabilities }); },
     general: {
-      ...snapshot, platform, saveResident,
-      /** @param {() => void} listener */
-      subscribeAvailability: listener => shared.subscribe((next, previous) => {
-        if (Boolean(next.resident?.available) !== Boolean(previous.resident?.available)) listener();
-      }),
+      ...snapshot, platform, saveResident, refreshBot,
+      /** bot を使う・使わない。サーバーが返した値を反映する */
+      async setBot(/** @type {boolean} */ enabled) {
+        if (!botEnablement) return;
+        const at = ++botVersion;
+        const value = await botEnablement.write(enabled);
+        if (at === botVersion && typeof value === 'boolean') shared.setState({ botEnabled: value });
+      },
       async refreshLogin() {
         if (!loginItem) return;
         const at = ++loginVersion;
