@@ -278,9 +278,7 @@
       "confirmBody": "Saves your conversations and drafts, then restarts Pleiad.",
       "confirmInstall": "Save and restart",
       "later": "Later",
-      "autoCheck": "Check for updates automatically",
       "beta": "Get beta versions",
-      "autoDownload": "Download updates automatically",
       "releaseNotes": "Release notes",
       "docs": "User guide",
       "mcpTitle": "Use Pleiad from other AI tools",
@@ -291,7 +289,6 @@
       "copyFailed": "Couldn't copy",
       "resident": {
         "title": "Keep running",
-        "keepRunning": "Keep running when the window is closed (stay in the tray)",
         "launchAtLogin": "Start Pleiad when you sign in (starts without opening the window)",
         "launchAtLoginBlockedWin": "It is turned off in Windows Settings or the Startup tab of Task Manager. Turn it on there and Pleiad will start.",
         "launchAtLoginBlockedMac": "Allow it in System Settings under Login Items and Pleiad will start.",
@@ -731,10 +728,6 @@
           "failed": "Couldn't turn on the Chrome setting",
           "note": "Pleiad opens Chrome's settings page, turns on remote debugging, and connects.",
           "manual": "Turn it on yourself"
-        },
-        "autoAllow": {
-          "label": "Answer Chrome's prompt automatically",
-          "note": "Pleiad answers Chrome's \"Allow remote debugging?\" prompt for you, only for connections you allowed on the card or with Connect, and for conversations in a no-confirmation mode."
         },
         "idleClose": {
           "label": "Close idle Chrome windows after",
@@ -1713,12 +1706,6 @@
     "row": {
       "shadowed": "An override in the same location takes precedence",
       "conditional": "Only for {{paths}}"
-    },
-    "budget": {
-      "label": "Budget for your instructions",
-      "unit": "tokens",
-      "note": "When your user and location instructions together exceed this, the conversation's side panel says so (the conversation is not stopped)",
-      "invalid": "Enter a whole number from {{min}} to {{max}}"
     },
     "tabs": {
       "aria": "Plugin categories",
@@ -4879,15 +4866,9 @@
     "settingFailed": "Could not save auto compaction settings: {{error}}",
     "otherConversationFailed": "Could not complete compaction for “{{title}}”: {{error}}",
     "autoEnabled": "Automatically compact idle conversations",
-    "minSize": "Minimum size",
-    "delegatedSize": "Room before compacting delegated children",
-    "delegatedHint": "A delegated Claude child is compacted automatically by Claude Code once its context passes its fixed part (the size of its first request: instructions, tools, and so on) plus this amount. 0 turns it off (the Claude Code default); otherwise at least 30k. Parent conversations are not affected",
-    "kTokens": "k tokens",
+    "fixedValues": "The size that triggers compaction (150k tokens), the room before delegated children are compacted (100k tokens) and the wait after you leave (50 min for Claude Code, 25 min for the others) are fixed and cannot be changed",
     "agent": "Agent",
     "enabled": "On / Off",
-    "delay": "Delay",
-    "agentDelay": "{{agent}} delay",
-    "minutes": "min",
     "saveFailed": "Could not save auto compaction settings: {{error}}"
   },
   "contextRebuild": {

@@ -820,6 +820,7 @@ const SUITES = [
   // 形式 1（記録ごとの JSON）→ 2（SQLite）の移行: 成功・失敗しても元が残る・2 回目は移行しない・整形済み/compact
   './unit/schema-migration.mjs',
   './unit/prefs-migrations.mjs',
+  './unit/retired-settings.mjs',
   // 設定の範囲: 一度きりの移行で効いている値が変わらない（乱数の全数）・版を戻した差分はこの PC へ・優先順位と出どころ・ops の scope
   './unit/settings-scope.mjs',
   // データ置き場のプロセス単位の排他: 生きている別プロセスがあれば止める・古いロックは取り直す・消した会話を更新で戻さない

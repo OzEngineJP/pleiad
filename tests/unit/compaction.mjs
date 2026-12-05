@@ -1,5 +1,5 @@
 import { createCompactionScheduler, idleCompactionGuards } from '../../core/compaction-scheduler.mjs';
-import { normalizeCompactionSettings, delegatedCompactWindow, delegatedCompactThreshold, delegatedCompactPlan } from '../../core/compaction-settings.mjs';
+import { normalizeCompactionSettings, compactionForSave, delegatedCompactWindow, delegatedCompactThreshold, delegatedCompactPlan } from '../../core/compaction-settings.mjs';
 import { createContextBases } from '../../core/context-bases.mjs';
 import { backend as claude, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
 import { normalizeSdkMessage, createClaudeCompactDiagnostic, claudeCompactionsFromHistory } from '../../core/backends/claude-normalize.mjs';
@@ -107,22 +107,21 @@ export default async function (t) {
   const defaults = normalizeCompactionSettings();
   t.ok('既定は Claude のみ 50 分（Codex は切り・25 分）、最小 150k', defaults.enabled && defaults.minTokens === 150000
     && defaults.claude.enabled && defaults.claude.delayMinutes === 50 && !defaults.codex.enabled && defaults.codex.delayMinutes === 25);
-  t.ok('設定の入切・待ち時間を保持する', normalizeCompactionSettings({ codex: { enabled: true, delayMinutes: 12 } }).codex.delayMinutes === 12);
-  t.ok('不正な設定を拒否する', (() => { try { normalizeCompactionSettings({ minTokens: -1 }); return false; } catch { return true; } })());
+  t.ok('設定の入切は保持し、待ち時間・大きさ・空きは固定の値のまま（保存してあっても読まない）',
+    (() => { const x = normalizeCompactionSettings({ codex: { enabled: true, delayMinutes: 12 }, minTokens: 60000, delegatedHeadroom: 30000 });
+      return x.codex.enabled && x.codex.delayMinutes === 25 && x.minTokens === 150000 && x.delegatedHeadroom === 100000; })());
+  t.ok('壊れた古い数の値が残っていても読まずに固定の値で動く', (() => { try {
+    const x = normalizeCompactionSettings({ minTokens: -1, delegatedHeadroom: 'x', delegatedTokens: 'x', claude: { enabled: true, delayMinutes: -5 } });
+    return x.minTokens === 150000 && x.delegatedHeadroom === 100000 && x.claude.delayMinutes === 50 && !('delegatedTokens' in x); } catch { return false; } })());
+  t.ok('入切の型が違えば拒否する', (() => { try { normalizeCompactionSettings({ enabled: 'yes' }); return false; } catch { return true; } })());
+  t.ok('保存するときは、前の版が書いた数の値を消さずに残す',
+    (() => { const out = compactionForSave({ minTokens: 60000, delegatedHeadroom: 0, claude: { enabled: true, delayMinutes: 12 } }, normalizeCompactionSettings({ enabled: false }));
+      return out.enabled === false && out.minTokens === 60000 && out.delegatedHeadroom === 0 && out.claude.delayMinutes === 12 && out.codex.delayMinutes === 25; })());
 
-  // 委譲の子の閾値 = 固定の部分 + 空き（delegatedHeadroom）: 既定 10 万・0 はオフ・0 以外は 3 万〜100 万
-  const rejects = (input) => { try { normalizeCompactionSettings(input); return false; } catch { return true; } };
-  t.ok('委譲の子の空きは既定 10 万で、保存済みの設定（項目なし）にも既定が入る',
-    defaults.delegatedHeadroom === 100000 && normalizeCompactionSettings({ enabled: false, minTokens: 60000 }).delegatedHeadroom === 100000);
-  t.ok('委譲の子の空きは 0（オフ）と 3 万〜100 万を受け、それ以外は拒否する',
-    normalizeCompactionSettings({ delegatedHeadroom: 0 }).delegatedHeadroom === 0 && normalizeCompactionSettings({ delegatedHeadroom: 30000 }).delegatedHeadroom === 30000
-    && normalizeCompactionSettings({ delegatedHeadroom: 1_000_000 }).delegatedHeadroom === 1_000_000
-    && rejects({ delegatedHeadroom: 29999 }) && rejects({ delegatedHeadroom: 1_000_001 }) && rejects({ delegatedHeadroom: -1 })
-    && rejects({ delegatedHeadroom: 1.5 }) && rejects({ delegatedHeadroom: '100000' }));
+  const defaults2 = defaults;
+  t.ok('委譲の子の空きは固定の 10 万', defaults2.delegatedHeadroom === 100000 && normalizeCompactionSettings({ enabled: false, minTokens: 60000 }).delegatedHeadroom === 100000);
   const legacy = normalizeCompactionSettings({ delegatedTokens: 180000, minTokens: 60000 });
-  t.ok('前の版の delegatedTokensが残っていても読めて、結果には残さない（空きは既定に戻る）',
-    !('delegatedTokens' in legacy) && legacy.delegatedHeadroom === 100000 && legacy.minTokens === 60000
-    && normalizeCompactionSettings({ delegatedTokens: 'x' }).delegatedHeadroom === 100000);
+  t.ok('前の版の delegatedTokens が残っていても読めて、結果には残さない', !('delegatedTokens' in legacy) && legacy.delegatedHeadroom === 100000 && legacy.minTokens === 150000);
 
   t.ok('子の窓は閾値 + 33000 で、閾値は 7 万に上げ、窓は 100 万に丸める',
     delegatedCompactWindow(150000, {}) === '183000' && delegatedCompactWindow(70000, {}) === '103000'
@@ -143,11 +142,9 @@ export default async function (t) {
   t.ok('同じ作業場所・同じモデル（same）・直近（recent）の出どころをそのまま返し、不正な値は default にする',
     plan({}, { tokens: 80000, source: 'same' })?.source === 'same' && plan({}, { tokens: 60000, source: 'recent' })?.threshold === 160000
     && plan({}, { tokens: 0, source: 'same' })?.source === 'default' && plan({}, { tokens: 1_500_000, source: 'own' })?.base === 70000);
-  t.ok('空きを足しても 7 万に満たない・100 万を超える閾値は、CLI が使う値（丸めた後）を返す',
-    plan({ delegatedHeadroom: 30000 }, { tokens: 20000, source: 'own' })?.threshold === 70000
-    && plan({ delegatedHeadroom: 1_000_000 }, { tokens: 71000, source: 'own' })?.threshold === 967000);
-  t.ok('空きが 0（オフ）か利用者の環境変数があれば計画を作らない',
-    plan({ delegatedHeadroom: 0 }, { tokens: 71000, source: 'own' }) === null
+  t.ok('空きは固定の 10 万。保存された別の値があっても使わず、利用者の環境変数があれば計画を作らない',
+    plan({ delegatedHeadroom: 30000 }, { tokens: 71000, source: 'own' })?.threshold === 171000
+    && plan({ delegatedHeadroom: 0 }, { tokens: 71000, source: 'own' })?.threshold === 171000
     && plan({}, { tokens: 71000, source: 'own' }, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' }) === null);
 
   // 直近の固定の部分（core/context-bases.mjs）: 同じ作業場所・同じモデル → 直近 → 無し。再起動をまたいで context-bases.json に残る

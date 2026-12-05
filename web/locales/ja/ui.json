@@ -277,9 +277,7 @@
       "confirmBody": "会話と下書きを保存してPleiadを再起動します。",
       "confirmInstall": "保存して再起動",
       "later": "あとで",
-      "autoCheck": "更新を自動で確認する",
       "beta": "先行版も受け取る",
-      "autoDownload": "更新を自動でダウンロードする",
       "releaseNotes": "リリースノート",
       "docs": "使い方の文書",
       "mcpTitle": "外の AI から Pleiad を使う",
@@ -290,7 +288,6 @@
       "copyFailed": "コピーできませんでした",
       "resident": {
         "title": "常駐",
-        "keepRunning": "ウィンドウを閉じても動かし続ける（トレイに残す）",
         "launchAtLogin": "サインイン時に Pleiad を起動する（ウィンドウは出さずに起動）",
         "launchAtLoginBlockedWin": "Windows の設定またはタスクマネージャーの「スタートアップ」で無効になっています。そこで有効にすると起動します。",
         "launchAtLoginBlockedMac": "システム設定の「ログイン項目」で許可すると起動します。",
@@ -729,10 +726,6 @@
           "failed": "Chrome の設定をオンにできませんでした",
           "note": "押すと、Pleiad が Chrome の設定の画面を開き、リモート デバッグをオンにしてつなぎます。",
           "manual": "自分でオンにする"
-        },
-        "autoAllow": {
-          "label": "Chrome の確認に自動で答える",
-          "note": "Chrome に出る「リモート デバッグを許可しますか？」に、Pleiad が代わりに答えます。答えるのは、あなたがカードや「つなぐ」で許可した接続と、確認なしのモードの会話の接続だけです。"
         },
         "idleClose": {
           "label": "使われていない Chrome のウィンドウを自動で閉じる",
@@ -1670,12 +1663,6 @@
     "row": {
       "shadowed": "同じ場所の override が優先",
       "conditional": "{{paths}} のときだけ"
-    },
-    "budget": {
-      "label": "自分で書いた指示の目安",
-      "unit": "トークン",
-      "note": "ユーザーとこの場所の指示の合計がこれを超えると、会話の右パネルで知らせます（会話は止めません）",
-      "invalid": "{{min}}〜{{max}} の整数で入れてください"
     },
     "tabs": {
       "aria": "プラグインの種類",
@@ -4761,15 +4748,9 @@
     "settingFailed": "自動圧縮の設定を保存できませんでした: {{error}}",
     "otherConversationFailed": "「{{title}}」の圧縮操作を完了できませんでした: {{error}}",
     "autoEnabled": "放置した会話を自動で圧縮する",
-    "minSize": "対象にする最小サイズ",
-    "delegatedSize": "委譲の子の圧縮までの空き",
-    "delegatedHint": "委譲した Claude の子は、コンテキストが「固定の部分（最初のリクエストの大きさ。指示・道具など）＋ この量」を超えると、Claude Code が自動で圧縮します。0 でオフ（Claude Code の既定）、それ以外は 30k 以上。親の会話には影響しません",
-    "kTokens": "k トークン",
+    "fixedValues": "対象にする大きさ（15 万トークン）、委譲の子の圧縮までの空き（10 万トークン）、離れてからの待ち時間（Claude Code は 50 分、ほかは 25 分）は固定で、変えられません",
     "agent": "エージェント",
     "enabled": "入 / 切",
-    "delay": "待ち時間",
-    "agentDelay": "{{agent}} の待ち時間",
-    "minutes": "分",
     "saveFailed": "自動圧縮の設定を保存できませんでした：{{error}}"
   },
   "contextRebuild": {

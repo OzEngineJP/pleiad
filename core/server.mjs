@@ -8,7 +8,7 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, migrateSettingScopesOnce, startModePins } from './prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
 import { HOST as HOST_SCOPE, folderChoice, importTop, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
@@ -52,7 +52,7 @@ import { isHash, blobPath, BUNDLE_LIMITS } from './viz-bundle.mjs';
 import { createPrReader, basicPr, PR_READ_MAX } from './git-prs.mjs';
 import { mergePrs, unionPrs } from './session-prs.mjs';
 import { createUpdateGate } from './update-gate.mjs';
-import { ensureDataSchema, priorUseOf } from './data-schema.mjs';
+import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
 import { eventsNotice, noticeResultParts } from './task-notice-events.mjs';
@@ -94,7 +94,7 @@ import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
 import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
-import { normalizeCompactionSettings, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
+import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, validContextBase } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
@@ -192,7 +192,6 @@ import { pinnedFetch } from './pinned-fetch.mjs';
 import { createVisualizationCollector, visualizeInstructions } from './visualize.mjs';
 import { plyParts } from './instruction-amount.mjs';
 import { computerPrompt } from './backends/computer-delivery.mjs';
-import { MIN_BUDGET, MAX_BUDGET } from '../web/instruction-amount.mjs';
 import { agentLevel, canPick } from '../web/agent-usable.mjs';
 import { browserEnvironment, browserInstruction, forgetBrowserEnvironment, discardBrowserEnvironment, settleBrowserEnvironment, sweepBrowserEnvironments, chromeRelayBrowser, locateAgentBrowser } from './agent-browser.mjs';
 import { createChromeWindowCloser, resolveChromeIdleMs } from './chrome/close-window.mjs';
@@ -213,7 +212,7 @@ import { holderLink } from './holder/link.mjs';
 import { closeAll as closeDataDb } from './db.mjs';
 import { createApprovalIds } from './approval-id.mjs';
 import { createScreencastHub, screencastCommand } from './browser-screencast.mjs';
-import { createChromeConnection } from './chrome/connection.mjs';
+import { createChromeConnection, autoAllowOf } from './chrome/connection.mjs';
 import { chromeLinkEnabled, openChromeLink, shutdownHolderIfIdle } from './chrome/link.mjs';
 import { chromeHomes, readLastUsedProfile } from './chrome/locate.mjs';
 import { parentPortChromeOs } from './chrome/os.mjs';
@@ -309,8 +308,9 @@ const lockWaitedMs = Date.now() - lockFrom;
 if (STARTED_BY_MAIN && lockWaitedMs > 0) console.log(`  [start] got the data lock after ${lockWaitedMs} ms at=${Date.now()}`);
 bootStage('lock');
 // 今までの利用者か: データ置き場に前の版が使った跡（設定・会話の記録の DB・形式番号・形式 1 の JSON）があるか（core/data-schema.mjs）。
-// 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見る
-const usedBefore = priorUseOf(store.dataDir);
+// 新しい置き場でも、すぐ下の ensureDataSchema が DB と形式番号を作り、Devin の移行が prefs.json を作るので、その前に見て、
+// 新しい置き場には印を書く（最初の起動が途中で落ちても、次の起動がこの版の作ったものを前の版の跡と取り違えない）
+const usedBefore = usedBeforeOf(store.dataDir);
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
 bootStage('schema');
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
@@ -381,8 +381,8 @@ const chromeLink = chromeOs && chromeLinkEnabled({ runtimeRoot: BOOT_ENV.PLEIAD_
   : null;
 const chromeConnection = chromeOs
   ? createChromeConnection({ locate: chromeLocate, os: chromeOs, link: chromeLink, log: line => console.log(`  ${line}`),
-    // 設定 › ブラウザーの「Chrome の確認に自動で答える」（既定はオン）
-    autoAllow: async () => (await store.getPrefs()).chromeAutoAllow !== false })
+    // Chrome の確認に自動で答える（設定には出さない。答えるのは人が許可した接続と確認なしの会話だけ）。前の版で明示して切っていた人（chromeAutoAllow が false）は今までどおり確認する
+    autoAllow: async () => autoAllowOf(await store.getPrefs()) })
   : null;
 // 人を待つ場面の台帳（接続の許可の案内・ログインなどの依頼。core/chrome/handoff.mjs）。待ちは askPermission の outlivesTurn で出す。
 // control は第 6 段の core/chrome/control.mjs（{ state, onChange }）。中継の後に作られるので、下の chromeControl を作った所で useControl で差し込む
@@ -494,7 +494,8 @@ try {
 } catch (err) {
   console.error('  自動圧縮の保存済み設定が不正です。既定値に戻します:', String(err?.message ?? err));
   compactionSettings = normalizeCompactionSettings();
-  await store.setPref('autoCompaction', compactionSettings).catch(saveError => {   // ops-allow-setpref: 起動時に壊れた保存値を既定へ戻す（設定の一覧が読む前）
+  // 直すのは入切だけ。前の版が書いた数・知らない欄は残す（前の版へ戻したときに効くように）
+  await store.setPref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, compactionSettings)).catch(saveError => {   // ops-allow-setpref: 起動時に壊れた保存値を既定へ戻す（設定の一覧が読む前）
     console.error('  自動圧縮の既定値を保存できませんでした:', String(saveError?.message ?? saveError));
   });
 }
@@ -623,6 +624,15 @@ const IMAGE_MIME = /^image\//;
 // Native sessions opened outside this host may not have sidecar metadata yet.
 const workspaceRoots = new Set([process.cwd()]);
 const contextSettings = createContextSettings(store.dataDir);
+// 外部の設定ファイル（~/.claude・~/.codex など）の自動の検出は、新しく入れた人では行わない。今までの利用者は、探していた読み込み元を
+// 設定ファイルに書き残して同じに動かす（黙って外れない。設定で外せる）。1 回きり（prefs.json の印）。書けなければ印を立てず、次の起動でやり直す
+try {
+  if (!((await store.getPrefs()).migrations ?? []).includes(PLUGIN_SOURCES)) {
+    const pinned = usedBefore ? await contextSettings.pinDetection() : false;
+    await store.migratePrefs((prefs) => pluginSourcesOnce(prefs, { pinned }));
+    if (pinned) console.log(`  ${t('data.pluginSourcesPinned')}`);
+  }
+} catch (e) { console.error(`  ${t('data.pluginSourcesFailed')}`, String(e?.message ?? e)); }
 const contextAgents = createContextAgents(store.dataDir);
 // 外部 MCP の行のスイッチでオフにする前の組（context-mcp-was.json。覚えだけで、設定ではない）
 const mcpWas = createMcpWas(store.dataDir);
@@ -1301,7 +1311,8 @@ plusSync.onChange(({ state, wait }) => {
 // ホストとして常駐する設定（docs/specs/remote-relay.md。core/remote/resident.mjs）。使うのはデスクトップ版のホストだけ（available）。
 // トレイとスリープの抑止は main（desktop/resident.cjs）が持つ。リモート・実行中の作業・ルーティンの変更時に送る
 const residentPrefs = createResidentPrefs({ dataDir: store.dataDir });
-const withResident = status => ({ ...status, resident: { available: mainPort.hosted, ...residentPrefs.get() } });
+// keepRunning は設定ではなくなった（いつも常駐）。前の版の画面・端末が読むので、いつも true で載せる
+const withResident = status => ({ ...status, resident: { available: mainPort.hosted, keepRunning: true, ...residentPrefs.get() } });
 const remoteStatus = async () => withResident(await remote.status());
 /** 設定 › 通知の材料: この PC の設定と、スマホ（デスクトップ版の端末以外）の一覧。鍵は含まない */
 const notifyStatus = async () => ({
@@ -4168,6 +4179,7 @@ async function resetPrefs(keys, backendId, where) {
   assertBackendAllowed(backendId);
   // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
   const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
+  // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の ENABLED_ONLY）
   const prefs = await store.resetScopedPref(keys, backendId, { ...where, check });
   if (keys.includes('autoCompaction')) {
     const effective = effectiveCompaction(prefs);
@@ -4913,12 +4925,13 @@ function settingsChanged(keys, actor = { by: 'human' }) {
  */
 async function applyAutoCompaction(settings, where) {
   if (where && where.scope !== HOST_SCOPE) {
-    const prefs = await savePref('autoCompaction', settings, undefined, { quiet: true, ...where });
+    const prefs = await savePref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings), undefined, { quiet: true, ...where });
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
     return settings;
   }
-  return useCompaction(settings, () => store.setPref('autoCompaction', settings));   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
+  // 保存するのは変えられる項目（enabled）だけ。前の版が書いた数（minTokens など）は消さずに残す（core/compaction-settings.mjs の compactionForSave）
+  return useCompaction(settings, async () => store.setPref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings)));   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
 }
 
 /** 頂の自動圧縮の設定（壊れていれば既定） */
@@ -7572,7 +7585,7 @@ const opsRemote = {
   // agentLines: この PC の AI からほかの PC へ任せる線の、ホストごとの状態（main が持つ。デスクトップ版の外では null）
   status: async () => ({ ...(await remoteStatus()), agentLines: await remoteAgentLinesNow() }),
   setResident: async (patch) => {
-    await residentPrefs.set({ keepRunning: patch.keepRunning, sleep: patch.sleep });
+    await residentPrefs.set({ sleep: patch.sleep });
     const status = await remoteStatus();
     emitGlobal({ type: 'remoteStatus', status, sessionId: null });
     postResident({ status });
@@ -8784,8 +8797,8 @@ const computerBridge = computerDriver ? createComputerBridge({
     rememberSession: async (sessionId, ids) => store.setSessionData(sessionId, 'computerApps', [...new Set([...((await store.get(sessionId)).computerApps ?? []), ...ids])]),
     rememberAlways: async app => { const prefs = await store.rememberComputerApp(app); emitGlobal({ type: 'prefs', sessionId: null, prefs, locale }); },
     markIntroduced: async () => {
-      const current = normalizeComputerUse((await store.getPrefs()).computerUse);
-      if (!current.introduced) await savePref('computerUse', { ...current, introduced: true });
+      if (normalizeComputerUse((await store.getPrefs()).computerUse).introduced) return;
+      emitGlobal({ type: 'prefs', sessionId: null, prefs: await store.markComputerIntroduced(), locale });
     },
   },
   // wait_until の問い。キーは設定 › コンピューターの操作で人が選んだもの（computer:decider。Pleiad Plus か OpenRouter のキー）。選ぶまでは via が null で、画面を送らない

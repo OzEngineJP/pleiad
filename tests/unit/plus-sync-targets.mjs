@@ -130,7 +130,7 @@ export default async function (t) {
     //   shell         → この PC だけ（sync でも運ばない）
     const prefs = {
       migrations: [SETTING_SCOPES],
-      scopes: { account: { locale: 'en', autoCompaction: 'acct' }, host: { autoCompaction: 'host', shellTool: 'pwsh' }, folders: {} },
+      scopes: { account: { locale: 'en', autoCompaction: { enabled: true } }, host: { autoCompaction: { enabled: true, background: { enabled: false } }, shellTool: 'pwsh' }, folders: {} },
     };
     const top = () => ({ ...prefs.scopes.account, ...prefs.scopes.host, migrations: prefs.migrations, scopes: prefs.scopes });
     const calls = [];
@@ -159,7 +159,7 @@ export default async function (t) {
     const ss = createSyncSettings({ settings: stubSettings, ctx, onWritten: k => notified.push(...k) });
     const listed = await ss.list();
     t.ok('運ぶのはアカウントの層の値（この PC の層の値は読まない）',
-      JSON.stringify(listed) === JSON.stringify([{ key: 'locale', value: 'en' }, { key: 'compaction.auto', value: 'acct' }]), JSON.stringify(listed));
+      JSON.stringify(listed) === JSON.stringify([{ key: 'locale', value: 'en' }, { key: 'compaction.auto', value: { enabled: true } }]), JSON.stringify(listed));
     t.ok('この PC だけの設定・sync: false・読むだけ・prefs のキーの無い設定は運ぶ設定ではない',
       ['shellTool', 'notSynced', 'readOnlyOne', 'noKeys'].every(k => !ss.has(k)) && ss.has('locale') && ss.has('compaction.auto'));
     t.ok('運ばない設定は受けても書かない・消さない', !(await ss.write('shellTool', 'bash')) && !(await ss.reset('shellTool')) && prefs.scopes.host.shellTool === 'pwsh');
@@ -167,17 +167,17 @@ export default async function (t) {
     t.ok('normalize で落ちる値は書かない', !(await ss.write('locale', 'xx')) && prefs.scopes.account.locale === 'ja');
     calls.length = 0;
     t.ok('アカウントとこの PC に置ける設定は、アカウントの層にだけ書く（この PC の層はそのまま）',
-      (await ss.write('compaction.auto', 'acct2')) && prefs.scopes.account.autoCompaction === 'acct2' && prefs.scopes.host.autoCompaction === 'host'
+      (await ss.write('compaction.auto', { enabled: false })) && prefs.scopes.account.autoCompaction?.enabled === false && prefs.scopes.host.autoCompaction?.background?.enabled === false
       && JSON.stringify(calls) === JSON.stringify([['account', 'autoCompaction']]), JSON.stringify(calls));
     calls.length = 0;
     t.ok('既定に戻すと、アカウントの層からだけ外す（この PC の層はそのまま）',
-      (await ss.reset('compaction.auto')) && !('autoCompaction' in prefs.scopes.account) && prefs.scopes.host.autoCompaction === 'host'
+      (await ss.reset('compaction.auto')) && !('autoCompaction' in prefs.scopes.account) && prefs.scopes.host.autoCompaction?.background?.enabled === false
       && JSON.stringify(calls) === JSON.stringify([['reset', 'account', 'autoCompaction']]), JSON.stringify(calls));
 
     const tgS = createSyncTargets({ dataDir: path.join(tmp, 'data4'), settings: ss });
-    prefs.scopes.account.autoCompaction = 'acct';
+    prefs.scopes.account.autoCompaction = { enabled: true };
     const sScan = await tgS.scan();
-    t.ok('設定は settings/<key> に JSON で載る', sScan.get('settings/compaction.auto')?.content.toString() === '"acct"' && sScan.get('settings/compaction.auto').kind === 'setting'
+    t.ok('設定は settings/<key> に JSON で載る', sScan.get('settings/compaction.auto')?.content.toString() === '{"enabled":true}' && sScan.get('settings/compaction.auto').kind === 'setting'
       && !sScan.has('settings/shellTool'));
     t.ok('運ぶ設定だけを運ぶ（carried）', tgS.carried('settings/locale') && tgS.carried('settings/compaction.auto') && !tgS.carried('settings/shellTool') && !tgS.carried('settings/notSynced'));
     t.ok('settings/<運ばない key> を受けても書かない', !(await tgS.write('settings/shellTool', Buffer.from('"bash"'), 0)) && prefs.scopes.host.shellTool === 'pwsh');
@@ -191,7 +191,7 @@ export default async function (t) {
     let threw = null;
     try { await tgS.scan(); } catch (e) { threw = e; }
     t.ok('層が無いと scan が投げる（頂の値をアカウントの値として配らない）', threw?.code === 'not_migrated');
-    t.ok('層が無いと受けた値を書かない・消さない', !(await ss.write('locale', 'ja')) && !(await ss.reset('compaction.auto')) && prefs.scopes.account.autoCompaction === 'acct');
+    t.ok('層が無いと受けた値を書かない・消さない', !(await ss.write('locale', 'ja')) && !(await ss.reset('compaction.auto')) && prefs.scopes.account.autoCompaction?.enabled === true);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
   }
