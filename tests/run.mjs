@@ -52,7 +52,7 @@ const SUITES = [
   './unit/plus-model-connection.mjs',
   // Plus の操作（plus.status・voice.status・delegation.routing）: agent には uid・メールを出さない
   './unit/plus-ops-identity.mjs',
-  // 設定 › Pleiad Plus（web/plus-settings.mjs）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）
+  // 設定 › Pleiad Plus（web/plus-settings-source.mjs と React の設定ページ）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）
   './unit/plus-settings.mjs',
   // 設定 › Pleiad Plus の「同期」（web/plus-sync.mjs）: 状態ごとの行とボタン・時刻と MB の書式（DOM の代役）
   './unit/plus-sync-ui.mjs',

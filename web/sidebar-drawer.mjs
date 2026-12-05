@@ -72,7 +72,7 @@ export function createSidebarDrawer({
   /** 今見えている ≡（Chats・チャンネル・スレッドの頭のどれか）。Channels の面に覆われた Chats の頭（inert）は数えない。見えていなければ Chats の #openSidebar */
   const visibleOpener = () => [...document.querySelectorAll(".side-opener")].find(b => b.getClientRects().length && !b.closest("[inert]")) ?? $("openSidebar");
 
-  // Pleiad Plus の状態（設定 › Pleiad Plus の status。web/plus-settings.mjs）を画面の枠へ渡す。
+  // Pleiad Plus の状態（設定 › アカウントの status。web/plus-settings-source.mjs）を画面の枠へ渡す。
   //   アカウントの入口は、アイコンの列のいちばん下の丸（web/ui/frame/AccountMenu.tsx）だけ。枠が状態から丸とメニューを描く
   function paintSideFoot() {
     frame.hostPlus(getPlusStatus());
