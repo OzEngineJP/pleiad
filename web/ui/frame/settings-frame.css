@@ -43,6 +43,8 @@
 .settings-lane .rt-table :is(th,td){background:transparent}
 
 @media (max-width:700px){
+  /* 左の列を引き出しにしている間は、幕の下の本文を送らない（幕の下にスクロールバーを出さない。溝の幅は残るので本文は動かない） */
+  html.side-open .settings-content{overflow-y:hidden}
   .settings-lane{padding-inline:0 var(--sp-2)}
   .settings-section + .settings-section{margin-top:var(--sp-5)}
   .settings-menu .settings-link{min-height:36px}

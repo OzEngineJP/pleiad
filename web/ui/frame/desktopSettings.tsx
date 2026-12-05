@@ -36,8 +36,6 @@ export interface DesktopSettingsSources {
 export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Translate): SettingsEntry[] {
   const entries: SettingsEntry[] = [];
   const { input, notifications, usage, browser, plus, context, apiKeys, remote, setup } = sources;
-  // 範囲（アカウント・この PC・フォルダー）を持つ項目。core/settings-scope.mjs の層に合わせる（自動圧縮はフォルダーの層を持たない）
-  const scoped = (scopes: SettingsEntry['scopes']) => sources.scope ? { scopes } : {};
   if (plus) entries.push({
     id: 'plus', group: 'plus', get label() { return t('settings.nav.plus'); },
     loadBody: async () => {
@@ -67,7 +65,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     },
   });
   if (setup) entries.push({
-    id: 'setup', group: 'application', get label() { return t('settings.nav.agents'); }, ...scoped(['account', 'host', 'folder']),
+    id: 'setup', group: 'application', get label() { return t('settings.nav.agents'); },
     loadBody: async () => {
       const { SetupSettings } = await import('./settings/SetupSettings');
       return ({ path }) => <SetupSettings options={setup} agent={path[0]} t={t} />;
@@ -150,7 +148,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (sources.autoCompaction) {
     const source = sources.autoCompaction;
     entries.push({
-      id: 'autoCompaction', group: 'application', get label() { return t('settings.nav.autoCompaction'); }, ...scoped(['account', 'host']),
+      id: 'autoCompaction', group: 'application', get label() { return t('settings.nav.autoCompaction'); },
       loadBody: async () => {
         const { AutoCompactionSettings } = await import('./settings/AutoCompactionSettings');
         return () => <AutoCompactionSettings source={source} t={t} />;
@@ -160,7 +158,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (sources.delegation) {
     const source = sources.delegation;
     entries.push({
-      id: 'delegation', group: 'application', get label() { return t('settings.nav.delegation'); }, ...scoped(['account', 'host', 'folder']),
+      id: 'delegation', group: 'application', get label() { return t('settings.nav.delegation'); },
       loadBody: async () => {
         const { DelegationSettings } = await import('./settings/DelegationSettings');
         return () => <DelegationSettings source={source} t={t} />;

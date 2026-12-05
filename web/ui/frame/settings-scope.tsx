@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { ScopeHeaderBar, type ScopeFolderItem, type SettingScope } from '../patterns/ScopeHeaderBar';
 
 /** 範囲つきの設定の読み書きの口（#336 の settings.get・settings.set・settings.reset）と、フォルダーの候補 */
@@ -21,10 +21,18 @@ export interface SettingScopeValue {
   reset: (key: string, options?: WriteOptions) => Promise<any>;
 }
 
-const ScopeContext = createContext<SettingScopeValue | null>(null);
+const ScopeContext = createContext<{ value: SettingScopeValue; claim: () => void } | null>(null);
 
-/** 範囲の帯の下の本文が、帯で選んだ範囲の値を読み書きする。帯の外（範囲を持たない項目）では null */
-export const useSettingScope = () => useContext(ScopeContext);
+/**
+ * 範囲の帯の下の本文が、帯で選んだ範囲の値を読み書きする。帯の外（範囲を持たない項目）では null。
+ * 呼んだ本文があって初めて、見出しが帯になる（範囲を読まない本文の上に帯を出し、選んだ範囲と違う層へ書かせないため）
+ */
+export function useSettingScope() {
+  const context = useContext(ScopeContext);
+  const claim = context?.claim;
+  useLayoutEffect(() => { claim?.(); }, [claim]);
+  return context?.value ?? null;
+}
 
 const baseName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 
@@ -68,11 +76,18 @@ interface ScopedHeadingProps {
   folders: ReturnType<typeof useScopeFolders>;
   title: ReactNode;
   icon: ReactNode;
+  /** 本文が範囲を読むまでの見出し（印つき） */
+  heading: ReactNode;
   children: ReactNode;
 }
 
-/** 範囲を持つ項目の見出し。範囲を切り替える帯（ScopeHeaderBar）を見出しにし、本文へ選んだ範囲を渡す。最初はこの PC */
-export function ScopedSection({ scopes, source, folders, title, icon, children }: ScopedHeadingProps) {
+/**
+ * 範囲を持つ項目の見出し。本文が useSettingScope を呼んだら、範囲を切り替える帯（ScopeHeaderBar）を見出しにし、
+ * 本文へ選んだ範囲を渡す。最初はこの PC。呼ばない本文のあいだは、ほかの項目と同じ見出しのまま
+ */
+export function ScopedSection({ scopes, source, folders, title, icon, heading, children }: ScopedHeadingProps) {
+  const [claimed, setClaimed] = useState(false);
+  const claim = useCallback(() => setClaimed(true), []);
   const [scope, setScope] = useState<SettingScope>(scopes.includes('host') ? 'host' : scopes[0]);
   const [folderId, setFolderId] = useState<string>();
   const folder = scope === 'folder' ? (folders.folders.find(item => item.id === folderId) ?? folders.folders[0])?.path : undefined;
@@ -87,13 +102,16 @@ export function ScopedSection({ scopes, source, folders, title, icon, children }
       reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
     };
   }, [scope, folder, source]);
-  return <ScopeContext.Provider value={value}>
-    <ScopeHeaderBar className="settings-scope-band" scopes={scopes} scope={scope} onScopeChange={setScope}
-      title={title} icon={icon}
-      folders={folders.folders} selectedFolderId={folder}
-      onSelectFolder={setFolderId}
-      onAddFolderPath={path => { folders.add(path); setFolderId(path); }}
-      recentSuggestions={folders.suggestions} />
+  const context = useMemo(() => ({ value, claim }), [value, claim]);
+  return <ScopeContext.Provider value={context}>
+    {claimed
+      ? <ScopeHeaderBar className="settings-scope-band" scopes={scopes} scope={scope} onScopeChange={setScope}
+        title={title} icon={icon}
+        folders={folders.folders} selectedFolderId={folder}
+        onSelectFolder={setFolderId}
+        onAddFolderPath={path => { folders.add(path); setFolderId(path); }}
+        recentSuggestions={folders.suggestions} />
+      : heading}
     {children}
   </ScopeContext.Provider>;
 }

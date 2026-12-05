@@ -599,7 +599,8 @@ test('a settings page stacks its category\'s items with icon headings, and items
   const probe = (name: string) => () => <ScopeProbe name={name} />;
   const settings: SettingsEntry[] = [
     { id: 'setup', label: 'Agents', group: 'application', scopes: ['account', 'host', 'folder'], Body: probe('setup') },
-    { id: 'usage', label: 'Usage', group: 'application', Body: probe('usage') },
+    // 範囲を書いても、本文が範囲を読まない（useSettingScope を呼ばない）項目には帯を出さない
+    { id: 'usage', label: 'Usage', group: 'application', scopes: ['account', 'host'], Body: () => <p>usage body</p> },
     { id: 'autoCompaction', label: 'Compaction', group: 'application', scopes: ['account', 'host'], Body: probe('compaction') },
   ];
   renderFrame({ route: { area: 'settings', path: ['setup'] }, settings,
@@ -608,7 +609,7 @@ test('a settings page stacks its category\'s items with icon headings, and items
   const sections = [...lane.querySelectorAll<HTMLElement>(':scope > .settings-section')];
   // 同じ分類（エージェント）で本文のある項目が、1 枚のページに上から並ぶ
   expect(sections.map(section => section.dataset.section)).toEqual(['setup', 'usage', 'autoCompaction']);
-  // 範囲を持たない項目は、印つきの見出し。範囲を持つ項目は、範囲の帯が見出しになる（印は帯の題の前）
+  // 本文が範囲を読まない項目は、印つきの見出し。範囲を読む項目は、範囲の帯が見出しになる（印は帯の題の前）
   const usage = sections[1].querySelector('h3.settings-heading')!;
   expect(usage.querySelector('svg')).not.toBeNull();
   expect(usage.textContent).toBe('Usage');

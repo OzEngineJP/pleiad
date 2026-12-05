@@ -156,7 +156,6 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
   const sectionNodes = useRef(new Map<string, HTMLElement>());
   const headingNodes = useRef(new Map<string, HTMLHeadingElement>());
   const lockedUntil = useRef(0);
-  const folders = useScopeFolders(desktopSettings?.scope);
   // Plus の設定の契約（web/plus-settings-contract.mjs）の項目があるときは、その項目が左の列に並ぶので、Pleiad Plus の入口のページは出さない
   const contract = hasContract(settings);
   const closeList = () => { if (narrow) onListChange(false); };
@@ -183,6 +182,8 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
   const page = useMemo(() => ({ plus, plusSections, onExternal, openSettings: (setting: string) => onNavigate({ area: 'settings', path: [setting] }) }),
     [plus, plusSections, onExternal, onNavigate]);
   const stacked = sections.map(section => section.id).join(' ');
+  // 帯のフォルダーの一覧は、範囲を持つ項目があるページでだけ読む
+  const folders = useScopeFolders(sections.some(section => section.scopes) ? desktopSettings?.scope : undefined);
 
   // 項目を開いた・左の列で項目を押したとき、その見出しを本文の上の端に合わせる。後から読み込まれる本文で位置がずれたら置き直す。
   // 押したとき（jump）だけ、同じ分類の中なら滑らかに動かし、見出しに焦点を置く（一度だけ使う）
@@ -252,16 +253,18 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
     {sections.length > 0 && <div className="settings-lane" ref={lane}>
       {sections.map(section => {
         const icon = <SettingsIcon name={section.id} />;
-        const heading = <h3 className="settings-heading" tabIndex={-1} ref={keep(headingNodes.current, section.id)}>
-          {section.scopes ? null : icon}{section.label}
+        // 範囲の帯の中では、印は帯が見出しの前に置く
+        const heading = (withIcon: boolean) => <h3 className="settings-heading" tabIndex={-1} ref={keep(headingNodes.current, section.id)}>
+          {withIcon && icon}{section.label}
         </h3>;
         return <section key={section.id} id={section.panel} className="settings-section" data-section={section.id} aria-label={section.label}
           ref={keep(sectionNodes.current, section.id)}>
           {section.scopes
-            ? <ScopedSection scopes={section.scopes} source={desktopSettings?.scope} folders={folders} title={heading} icon={icon}>
+            ? <ScopedSection scopes={section.scopes} source={desktopSettings?.scope} folders={folders}
+              title={heading(false)} icon={icon} heading={heading(true)}>
               {section.body}
             </ScopedSection>
-            : <>{heading}{section.body}</>}
+            : <>{heading(true)}{section.body}</>}
         </section>;
       })}
     </div>}

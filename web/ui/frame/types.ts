@@ -53,8 +53,8 @@ export interface SettingsEntry {
   warning?: boolean;
   warningLabel?: string;
   /**
-   * 値を範囲（アカウント・この PC・フォルダー）ごとに持てる項目。あると、本文の見出しが範囲を切り替える帯になり、
-   * 本文は useSettingScope で選んだ範囲の値を読み書きする（web/ui/frame/settings-scope.tsx）。
+   * 値を範囲（アカウント・この PC・フォルダー）ごとに持てる項目。本文が useSettingScope で選んだ範囲の値を読み書きするときだけ書く。
+   * 本文が useSettingScope を呼ぶと、見出しが範囲を切り替える帯になる（呼ばない本文には帯を出さない。web/ui/frame/settings-scope.tsx）。
    */
   scopes?: readonly SettingScope[];
 }
