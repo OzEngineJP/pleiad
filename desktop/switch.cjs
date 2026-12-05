@@ -75,6 +75,8 @@ function judgeCheck(check, { ipc = MAIN_IPC } = {}) {
  *     ask({ reason })       → 'now' | 'later'（互換性が無い場合の確認）。
  *                          画面が答える（answer）ときは null・undefined を返す（ダイアログを出さない）
  *     lock() / unlock()    update-lock（{ ok, reason }）/ update-unlock
+ *     prelaunch(runtime, mode)  （無くてもよい）S1 へ shutdown を送る前に S2 のプロセスだけを起こす。S2 は起動の最初にデータ置き場の持ち主になるのを待つ
+ *     cancelPrelaunch()    S1 が止まらなかったとき、起こしておいた S2 を止める
  *     stopOld()            S1 に shutdown を送り、プロセスが終わるのを待つ → { ok } / { ok: false, error }
  *     reattachOld()        S1 が終わらなかったとき付け直す → boolean
  *     startNew(runtime, mode) / startPrevious(runtime, mode) → S2 の ready（失敗は例外）
@@ -160,8 +162,14 @@ function createSwitch({ server, target, effects, log = () => {}, now = () => Dat
 
     if (!await beginSwitch()) return snap;
     emit({ state: 'stopping' });
+    // 新しいサーバーのプロセスを、旧サーバーへ shutdown を送る前に起こす。新しいサーバーは起動の最初にデータ置き場の持ち主になるのを待つ（25ms 刻み。
+    // 最大 30 秒）ので、旧サーバーが止まりきるまでの間に、プロセスの起動と読み込みを済ませておける（ポートの閉じている間を縮める。Issue #386）。
+    // 起こせなかったら（失敗は握りつぶす）、旧サーバーが止まった後に今までどおり起こす
+    let prelaunched = false;
+    if (!restart && effects.prelaunch) prelaunched = await Promise.resolve(effects.prelaunch(plan.runtime, plan.mode)).then(() => true, error => { log(`could not start the new server early: ${errorText(error)}`); return false; });
     const stopped = await Promise.resolve(effects.stopOld()).catch(error => ({ ok: false, error: errorText(error) }));
     if (!stopped?.ok) {
+      if (prelaunched) await Promise.resolve(effects.cancelPrelaunch?.()).catch(() => {});
       log(`the old server did not stop: ${stopped?.error ?? '?'}`);
       if (await Promise.resolve(effects.reattachOld()).catch(() => false)) effects.unlock();
       emit({ state: 'failed', error: stopped?.error ?? 'the old server did not stop' });
@@ -288,14 +296,22 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
   exists = file => require('node:fs').existsSync(file) }) {
   const oldPid = () => link.pid ?? ready.pid ?? null;
 
-  async function start(runtime, mode) {
+  /** S1 に shutdown を送る前に起こしておいた S2（prelaunch の結果。startNew が 1 回だけ使う） */
+  let early = null;
+  const launchOf = (runtime, mode) => {
     const env2 = boot.serverEnv({ baseEnv: env, agentBrowserDir: runtime.agentBrowserDir, root: runtime.root, key: runtime.key, logFile: boot.serverLogFile(runtime.root),
       port: ready.port, token: ready.token, systemLocale, execPath, resourcesPath, stableCliEnv: runtimeLib().stableCliEnv({ execPath, resourcesPath, runtimeRoot: runtime.root }) });
+    return boot.launchServer({ mode, nodeExe: runtime.nodeExe, args: [path.join(runtime.appDir, 'core', 'server.mjs')], cwd, env: env2 });
+  };
+
+  async function start(runtime, mode, { useEarly = false } = {}) {
     let launched = null;
+    const pre = useEarly ? early : null;
+    early = null;
     const next = waitForReady(link, readyTimeoutMs);
     try {
       await boot.startAndConnect({ link, dataDir, logFile: boot.serverLogFile(runtime.root), log, timeoutMs: readyTimeoutMs,
-        launch: async () => (launched = await boot.launchServer({ mode, nodeExe: runtime.nodeExe, args: [path.join(runtime.appDir, 'core', 'server.mjs')], cwd, env: env2 })) });
+        launch: async () => (launched = pre ?? await launchOf(runtime, mode)) });
       rearm();
       const started = await next.promise;
       await runtimeLib().activateCli({ root: runtime.root, key: runtime.key });
@@ -327,6 +343,15 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
     ask,
     lock: () => request('update-lock'),
     unlock: () => { link.postMessage({ type: 'update-unlock' }); },
+    async prelaunch(runtime, mode) {
+      early = await launchOf(runtime, mode);
+      log(`started the new server early (pid ${early.pid}): it waits for the data lock until the old server stops`);
+    },
+    async cancelPrelaunch() {
+      const pid = early?.pid;
+      early = null;
+      if (pid && alive(pid)) { try { process.kill(pid); } catch { /* もう居ない */ } }
+    },
     async stopOld() {
       const pid = oldPid();
       link.postMessage({ type: 'shutdown' });
@@ -344,7 +369,7 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
       if (attached) rearm();
       return attached;
     },
-    startNew: (runtime, mode) => start(runtime, mode),
+    startNew: (runtime, mode) => start(runtime, mode, { useEarly: true }),
     async startPrevious(runtime, mode) {
       const previous = ready.runtimeKey ? await runtimeLib().locate({ root: runtime.root, key: ready.runtimeKey }) : null;
       if (!previous) throw new Error(`the previous version is not in the runtime location (${ready.runtimeKey ?? 'unknown'})`);
