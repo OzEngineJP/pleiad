@@ -423,7 +423,7 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 ### 配り方とその理由
 
 同じリポジトリ（`OzEngineJP/pleiad`）の Releases に、タグ `alpha-vX.Y.Z-alpha.N` の Pre-release として出す。α の Release に載せるフィードは `alpha.yml`・`alpha-mac.yml` だけで、`latest*.yml` は載せない（β・安定版の Release にも `alpha*.yml` を載せない）。
-- **別のリポジトリにしない。** 導入済みのアプリの配布先（`app-update.yml`）はこのリポジトリに焼き込まれている。α の利用者は α より新しい β・安定版も受け取るので、配布先を分けると 2 か所を見る作りが要る。Environment `release` の秘密・Variables・immutable releases の設定もそのまま使える（リポジトリや GitHub の設定を足さない）。
+- **別のリポジトリにしない。** 導入済みのアプリの配布先（`app-update.yml`）はこのリポジトリに焼き込まれている。α の利用者は α より新しい β・安定版も受け取るので、配布先を分けると 2 か所を見る作りが要る。Environment `release` の秘密・Variables・immutable releases の設定もそのまま使える（足した GitHub の設定は、下の「出す前の確かめ」の ruleset だけ）。
 - **タグの頭を `v` にしない。** 今までに出した版の選び方（`NewestReleaseProvider`。先行版を受け取る人）は、タグから `v` を外して semver で読めるものだけを候補にする。`alpha-v…` は読めないので、古い版を直さなくても候補に入らない。`v0.49.1-alpha.1` にすると、`0.49.0-beta.4` を入れた β の利用者に「一番新しい先行版」として届いてしまう。安定版の利用者は `/releases/latest`（Latest）だけを見るので、Pre-release の α は届かない。
 - **フィードの名前を分ける。** 何かの間違いで α の Release が選ばれても、`latest*.yml` が無いので入れられずに失敗する（入れない側に倒れる）。名前は `desktop/release-channel.cjs` の `feedName` の 1 か所で決め、ビルドの設定（`electron-builder.release.cjs` の `channel`）・artifact の照合・mac のまとめ・公開の確かめが同じ関数を使う。#134 の N+1（新しい製品 id）で mac のフィードの名前を変えるときも、ここに足す（古い製品 id の版が読むフィードに α を載せない）。
 - **選び方。** 新しい版の選び方（`desktop/update-auth.cjs`）は、`updater.channel` が `alpha` で先行版も受け取るときだけ `alpha-v` のタグを候補に入れ、選んだ Release の種類からフィードの名前を決める。`v` のタグに α の版があっても（出し間違い）、誰にも選ばせない。mac の橋の入口（`pleiad-mac.yml`）は α の Release を見ない。
@@ -435,23 +435,30 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 - 統合ブランチを main に入れた後の β は、α と同じ X.Y.Z の `-beta.1`（`0.49.1-beta.1`）にする。semver では `alpha` < `beta` なので、どの α より新しく、α の利用者もそのまま β へ移る。
 - α の原稿（`releases/<版>.json`）は統合ブランチと一緒に main に入るが、β・安定版のアプリ内のリリースノート（`web/release-info.json`）には載せない。統合後の β の原稿で、α で入った変更をまとめる。
 
+### 出す前の確かめ
+
+`scripts/release-alpha-guard.mjs` の 3 つを、`release-bump.mjs` の α と `Evaluation release` の `source` ジョブ（読むだけの権限）の両方が使う。
+- **形式を上げる変更は先に main へ入れる。** データの形式（`DATA_SCHEMA` と移行）・通信の形（`PROTOCOL_VERSION`・`IPC_RANGE`）・設定の形を変える変更は、先に main に入れて β で出してから統合ブランチに取り込む（[決定](decisions/desktop-release-versioning.md)）。α の利用者は後で新しい β へ移るので、α で保存したデータと設定をその β がそのまま読めなければならない。出す commit の `DATA_SCHEMA`・`PROTOCOL_VERSION`・`IPC_RANGE`（`core/main-link.mjs` と `desktop/server-link.cjs`）が origin/main より上なら止まる。設定の形は番号を持たないので、出す人が差分を見る。
+- **GitHub の守り。** ruleset「release tags」が `refs/tags/v*` と `refs/tags/alpha-v*` の作成・更新・削除を admin だけに許し、ruleset「protect integ」が `refs/heads/integ/*` の削除と non-fast-forward を禁じる（2026-12 に入れた）。有効な ruleset がこれを守っていなければ止まり、足りないものを出す（読めないときも止まる）。GitHub の `*` は `/` をまたがないので、統合ブランチの名前は `integ/<名前>` の 1 段にする（`release-bump.mjs` は使うブランチそのものが守られていることも確かめる）。
+- **古い α の Release は数十件を超える前に消す。** 今までに出した版は Release の一覧の 1 ページ目（新しい順に 100 件）しか見ない。そこが α で埋まると、その版の利用者に β・安定版が届かなくなる。`release-bump.mjs` は `alpha-v` の Release が 30 件を超えると注意を出す。消すのは統合後の β より古い α から（α の利用者は β へ移っている）。
+
 ### 出し方
 
 1. 統合ブランチに origin/main を取り込み、検証して origin に置く（`release-bump.mjs` は、ブランチが origin/main を含み、origin/<ブランチ> より遅れていないことを確かめる）。
-2. 統合ブランチの上で `node scripts/release-bump.mjs 0.49.1-alpha.1 --push` を打つ。原稿・版の commit・タグ `alpha-v0.49.1-alpha.1` を作り、`git push --atomic origin <ブランチ> alpha-v0.49.1-alpha.1` で送ってから、`gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.49.1-alpha.1` で公開を起こす。main の CI は待たない。文書の確かめは飛ばす（α は site に出さない。統合後の β で確かめる）。`--from`・`--stable` は付けられない。起こせなかったときは、打つ命令を出して止まる。
-3. `Evaluation release` は main のワークフローで動き、渡されたタグを checkout する。どのジョブも、手動実行であること・タグの commit が origin の `integ/*` に含まれること・`node desktop/release-channel.cjs <タグ>` が版と合うことを確かめる（v のタグは今までどおり main に含まれることを確かめる）。`ci-gate` は α を `fallback`（理由 `alpha-source`）にして全部のテストを回す（[release-ci-reuse.md](release-ci-reuse.md)）。
-4. `publish` は Pre-release として公開し、`release-feed.mjs` が `alpha*.yml` だけが載っていることを確かめる。`plus-app-release` は起こさない。サイト（`site/tools/build-site.mjs`）は安定版だけを拾うので、α は載らない。
+2. 統合ブランチの上で `node scripts/release-bump.mjs 0.49.1-alpha.1 --push` を打つ。上の確かめを通してから、原稿・版の commit・タグ `alpha-v0.49.1-alpha.1` を作り、`git push --atomic origin <ブランチ> alpha-v0.49.1-alpha.1` で送ってから、`gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.49.1-alpha.1` で公開を起こす。main の CI は待たない。文書の確かめは飛ばす（α は site に出さない。統合後の β で確かめる）。`--from`・`--stable` は付けられず、`--push` は `--offline` と一緒に使えない。起こせなかったときは、打つ命令を出して止まる。
+3. `Evaluation release` は main のワークフローで動く。最初の `source` ジョブがタグを 1 回だけ commit に直し（push のときは `GITHUB_SHA` と同じことも確かめる）、α なら上の確かめを通す。後のジョブはその commit を checkout し、タグがまだその commit を指していることを確かめてから組む（β・安定版も同じ）。どのジョブも、手動実行であること・タグの commit が origin の `integ/*` に含まれること・`node desktop/release-channel.cjs <タグ>` が版と合うことを確かめる（v のタグは今までどおり main に含まれることを確かめる）。`ci-gate` は α を `fallback`（理由 `alpha-source`）にして全部のテストを回す（[release-ci-reuse.md](release-ci-reuse.md)）。
+4. `publish` は、Windows・macOS の配布物に添えた組んだ commit（`source-commit.txt`）が `source` の commit と同じことを確かめてから、Pre-release として公開し、`release-feed.mjs` が `alpha*.yml` だけが載っていることを確かめる。`plus-app-release` は起こさない。サイト（`site/tools/build-site.mjs`）は安定版だけを拾うので、α は載らない。
 
 同じ `desktop-release` の並びに入るので、α と β の公開は重ならない。古い `Desktop signed release`・`Desktop publish or rollout` は α を扱わない（β・安定版だけ）。
 
 ### 利用者の操作
 
 設定の「アプリ情報・更新」の「試験的な機能」に「α 版を受け取る」のスイッチを置く（release 設定の配布版だけ。見え方は [design-system.md](design-system.md)「アプリの更新」）。
-- オンにするときは確かめの窓を出す。α は不安定なことがある・オフにすると今の α より新しい β か安定版が出たときにそちらへ移り、前の版には戻らない・データは前の版でも読める形で保存する・不具合を知らせてほしい、を書き、「受け取る」で `channel` を `alpha` にする。窓を閉じたら何も変えない。
+- オンにするときは確かめの窓を出す。α は不安定なことがある・オフにすると今の α より新しい β か安定版が出たときにそちらへ移り、前の版には戻らない・新しい β か安定版へ移ってもデータはそのまま読める（上の「形式を上げる変更は先に main へ入れる」で守る）・不具合を知らせてほしい、を書き、「受け取る」で `channel` を `alpha` にする。窓を閉じたら何も変えない。
 - オフは確かめずに `channel` を `beta` にする（先行版は受け取り続ける）。「先行版も受け取る」をオフにすると、α も外れて安定版になる。
 - α を外しても `allowDowngrade` は常に `false` なので、今の α より新しい β・安定版が出るまで今の α のまま。
 - α の版を新しく入れた人の既定の `channel` は `alpha`。前の版は `alpha` を知らないので、`updates.json` の `channel: alpha` を前の版が読むと、その版の既定に戻る。
-- AI の操作（op）からはチャンネルを変えられない（変える op が無いので、承認カードも要らない）。
+- チャンネルは画面からデスクトップの更新の設定（`desktop/updates.cjs` の `preferences`）で変え、ops からは変えられない（変える op が無いので、承認カードも要らない）。
 
 ## リリース判定
 

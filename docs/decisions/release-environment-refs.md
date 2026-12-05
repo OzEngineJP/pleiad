@@ -17,4 +17,4 @@ enforced_by:
 
 ## 守り方
 
-`release` を使うワークフローを足す・変える PR では、GitHub の Settings の Environments で、許可された参照が main と `v*` タグだけのままかを配布管理者が実際に確かめる。`integ/*` に main と同じ保護があることも確かめる。ワークフローの記述は試験で読めるが、GitHub 側の設定はリポジトリから確認できない。
+`release` を使うワークフローを足す・変える PR では、GitHub の Settings の Environments で、許可された参照が main と `v*` タグだけのままかを配布管理者が実際に確かめる。ワークフローの記述は試験で読めるが、GitHub 側の設定はリポジトリから確認できない。`alpha-v*` のタグと `integ/*` のブランチの ruleset は、`scripts/release-alpha-guard.mjs` が α を出す前に読んで確かめる。
