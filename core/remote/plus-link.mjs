@@ -143,7 +143,11 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
         throw new AdmissionError('account');
       }
       const browser = p.deviceKind === 'browser';
-      if ((p.deviceKind !== undefined && !browser) || browser !== (cleanLabel(hello.platform, 32) === 'browser') || (browser &&
+      // 'phone' はスマホからクラウドのホストへつなぐ券。この確かめを知らない古いホストは未知の deviceKind として断るので、
+      // 券を出す側が確認を足したつもりでも、古いホストでは確認なしに端末が結ばれない
+      const phone = p.deviceKind === 'phone';
+      if ((p.deviceKind !== undefined && !browser && !phone) || browser !== (cleanLabel(hello.platform, 32) === 'browser') || (phone &&
+        (!Number.isInteger(p.iat) || !Number.isInteger(p.exp) || p.exp <= p.iat || p.exp - p.iat > 60 || p.exp <= Math.floor(now() / 1000))) || (browser &&
         (hello.platform !== 'browser' || !allowedBrowserOrigin || p.origin !== allowedBrowserOrigin || hello.plus.origin !== p.origin ||
           !Number.isInteger(p.iat) || !Number.isInteger(p.exp) || p.exp <= p.iat || p.exp - p.iat > 60 ||
           typeof p.tenantId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.tenantId) ||
@@ -160,7 +164,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
         tenantId: p.tenantId, workspaceKind: p.workspaceKind,
         // The host widens the access only after checking its own cloud identity (browserAccess in browser-workspace.mjs).
         ...browserTicketExtras(p),
-      }) : null };
+      }) : null, phone, cloudConfirmed: p.cloudConfirmed === true };
     }
     if (cleanLabel(hello.platform, 32) === 'browser') throw new AdmissionError('account');
     if (st.admission != null) throw new AdmissionError('update_required');
@@ -226,10 +230,10 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
     ws.once('close', endNext);
 
     // 2. メッセージ 1 の plus を確かめる（別のアカウントのものは窓を出さずに断る）
-    let uid, scope;
+    let uid, scope, phone, cloudConfirmed;
     try {
       const verify = cleanLabel(hello.platform, 32) === 'browser' ? verifyHello : (verifyAdmission ?? verifyHello);
-      ({ uid, scope } = await verify({ hello, remoteStatic: publicKey, hostId: identity.hostId, uid: st.uid }));
+      ({ uid, scope, phone, cloudConfirmed } = await verify({ hello, remoteStatic: publicKey, hostId: identity.hostId, uid: st.uid }));
     } catch (e) {
       if (!(e instanceof AdmissionError)) log(`plus admit: ${e.message}`);
       return refuse(e instanceof AdmissionError ? e.reason : 'account');
@@ -290,6 +294,9 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
     }
     // 5a. 自動承認の条件と接続の上限を確かめる。
     if (ctx.autoApprove?.(uid)) {
+      // スマホの券は、新しい端末の確認（Plus が直近のログインを確かめて載せる cloudConfirmed）を通った鍵だけ新しく結ぶ。
+      // 許可済みの鍵は上の admitKnown で通っているので、ここに来るのは知らない鍵だけ
+      if (phone && !cloudConfirmed) return refuse('approval');
       const limited = await checkRequest({ publicKey });
       if (limited) return refuse(limited);
       requestTimes.push(now());
