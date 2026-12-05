@@ -164,6 +164,27 @@ export default async function (t) {
       }, /inconsistent/);
     }
 
+    // ---- 旧い id のまま α を入れている人: β・安定版の新しい id の版へ、版を下げる入れ替えをしない ----
+    // 橋（desktop/mac-bridge.cjs の offerFor）は「配布先の版 > 今の版」のときだけ入る。α は β・安定版より新しい番号（X.Y.(Z+1)-alpha.N）なので断る
+    const bridgeConfig = { bundleId: NEW_BUNDLE_ID };
+    const offerAt = (currentVersion, feedVersion) => bridgeModule.offerFor({ feed: { bundleId: NEW_BUNDLE_ID, version: feedVersion }, selfBundleId: 'jp.example.old', config: bridgeConfig, currentVersion });
+    t.ok('旧い id の α（0.50.1-alpha.3）は、新しい id の β（0.50.0-beta.4）・安定版（0.50.0）へ下げて入れ替えない', offerAt('0.50.1-alpha.3', '0.50.0-beta.4') === null && offerAt('0.50.1-alpha.3', '0.50.0') === null);
+    t.ok('同じ版へも入れ替えない（上がるときだけ）', offerAt('0.50.0', '0.50.0') === null && offerAt('0.50.1-alpha.3', '0.50.1-alpha.3') === null);
+    t.ok('配布先の版が今より新しければ、α からでも入る（版が上がる）', offerAt('0.50.1-alpha.3', '0.50.1')?.version === '0.50.1' && offerAt('0.49.0-beta.2', '0.50.0-beta.1')?.version === '0.50.0-beta.1');
+
+    // 新しい id の α の入口（pleiad-alpha-mac.yml）を橋の取り口が見る（channel を渡したとき）
+    const bridgeFetch = async channel => {
+      const asked = [];
+      const fetchFn = async (url) => {
+        asked.push(String(url));
+        if (String(url).endsWith('/releases/latest')) return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ assets: ['pleiad-mac.yml', 'pleiad-alpha-mac.yml'].map(name => ({ name, browser_download_url: `https://example.test/dl/${name}` })) }) };
+        return { ok: true, status: 200, text: async () => `from ${String(url).split('/').pop()}` };
+      };
+      const found = await require('../../desktop/update-auth.cjs').fetchBridgeFeed({ config: { owner: 'example', repo: 'releases' }, token: null, allowPrerelease: false, channel, fetchFn, cache: new Map() });
+      return found?.text;
+    };
+    t.ok('橋の取り口: 既定は pleiad-mac.yml、alpha は pleiad-alpha-mac.yml を取る', await bridgeFetch() === 'from pleiad-mac.yml' && await bridgeFetch('alpha') === 'from pleiad-alpha-mac.yml');
+
     // ---- アプリ（update-auth）の入口の名前は channel の関数と同じ ----
     const configFile = path.join(dir, 'app-update.yml');
     const entryName = async (channel, macNewId = true) => {
