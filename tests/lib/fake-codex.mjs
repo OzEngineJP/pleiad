@@ -232,8 +232,8 @@ async function runTurn(t, turnId, text) {
   notify("thread/tokenUsage/updated", {
     threadId: t.id, turnId,
     tokenUsage: {
-      last: { cachedInputTokens: 0, inputTokens: text === 'large-context' ? 49995 : 10, outputTokens: 5,
-        reasoningOutputTokens: 2, totalTokens: text === 'large-context' ? 50000 : 15 },
+      last: { cachedInputTokens: 0, inputTokens: text === 'large-context' ? 159995 : 10, outputTokens: 5,
+        reasoningOutputTokens: 2, totalTokens: text === 'large-context' ? 160000 : 15 },
       total: { cachedInputTokens: 0, inputTokens: 10, outputTokens: 5, reasoningOutputTokens: 2, totalTokens: 15 },
       modelContextWindow: 200000,
     },

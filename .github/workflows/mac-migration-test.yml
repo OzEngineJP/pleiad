@@ -1,0 +1,112 @@
+name: Mac migration test
+# mac の橋（desktop/mac-bridge.cjs。Issue #134 の PR-4m）を、署名・公証した試験用の版で通しで確かめる（docs/desktop-releases.md「mac の橋の署名つき通し試験」）。
+# 手で動かす専用: PR・push では走らない（test.yml の test-summary にも入れない）。
+#   gh workflow run mac-migration-test.yml --ref main
+# 試験用の id（dev.pleiad.migtest.old → dev.pleiad.migtest.new）・製品名（PleiadMigTest）・データの置き場は、本物の Pleiad と重ならない
+# （scripts/mac-migtest/lib.mjs の assertMacMigtestIsolated が止める）。配布物には何も出さず、artifact（保存 7 日）にだけ置く。
+# artifact は 2 つ: mac-migtest-report（小さい結果。落ちても残る）と mac-migtest-artifacts（署名した 3 版。大きい）。結果を読むだけなら前者だけ落とす。
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-migration-test
+  cancel-in-progress: false
+jobs:
+  mac-migration-test:
+    # 署名・公証の Secrets は Environment「release」にだけ置く（evaluation-release.yml と同じ）。出せる人も同じ
+    environment: release
+    if: (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    # 3 版の署名・公証（Apple の待ちで揺れる）と、a〜e の通し試験
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # 同梱する Swift のヘルパー（scripts/build-computer-mac.cjs）を、本物の配布と同じ Xcode で作る
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.16"
+          cache: npm
+      - run: npm ci
+      - name: Prepare verified Electron
+        run: node scripts/prepare-electron.mjs --release
+      # 橋の確かめ（sudo の道）に、パスワードなしの sudo が要る。使えなければここで止める（GitHub の macOS runner は使える）
+      - name: Check passwordless sudo
+        run: sudo -n true
+      # App Store Connect の API キー（.p8）は中身を Secret に置き、公証にはファイルの場所を渡す（evaluation-release.yml と同じ）
+      - name: Prepare notarization key
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          [ -n "$APPLE_API_KEY_P8" ] || { echo 'Missing secret APPLE_API_KEY'; exit 1; }
+          key="$RUNNER_TEMP/apple-api-key.p8"
+          (umask 077; printf '%s\n' "$APPLE_API_KEY_P8" > "$key")
+          echo "APPLE_API_KEY=$key" >> "$GITHUB_ENV"
+      # 3 版（旧 1.0.0 橋なし・旧 1.0.1 橋あり・新 2.0.0）を署名して公証する。ソースは使い捨ての checkout の中で試験用に書き換える。
+      # 署名の鍵は electron-builder が一時の鍵束に入れて、終わると消す
+      - name: Build, sign and notarize the three test versions
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: node scripts/mac-migtest/build.mjs
+      # 署名の鍵と公証の鍵は、ここから先（通し試験）には要らない。先に片付ける
+      - name: Remove notarization key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/apple-api-key.p8"
+      - name: Verify signature and notarization of the test versions
+        run: |
+          set -e
+          work="$RUNNER_TEMP/mac-migtest-verify"
+          rm -rf "$work"; mkdir -p "$work"
+          for key in old100 old101 new200; do
+            mkdir -p "$work/$key"
+            ditto -x -k "mac-migtest-artifacts/$key-arm64.zip" "$work/$key"
+            app="$work/$key/PleiadMigTest.app"
+            codesign --verify --deep --strict "$app"
+            spctl --assess --type execute -vv "$app"
+            echo "$key: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist") $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          done
+          rm -rf "$work"
+      # §6.1 の a〜e を、手元の HTTP feed（latest-mac.yml・pleiad-mac.yml）で順に流す。落ちた項目があれば最後に落とす（結果は summary.json）
+      - name: Run migration scenarios (a to e)
+        timeout-minutes: 25
+        run: node scripts/mac-migtest/runner.mjs
+      # 結果（項目ごと・確かめごと・片付けの警告）。落ちた項目の詳しい記録（プロセスの出力・Squirrel と ShipIt の記録・フォルダーの中身）は、
+      # 上の実行のステップのログに折りたたんで出る
+      - name: Summary
+        if: always()
+        run: node scripts/mac-migtest/summary.mjs >> "$GITHUB_STEP_SUMMARY"
+      # 小さい結果だけの artifact（summary.json と項目ごとの JSON）。大きい成果物とは分け、落ちても必ず残す
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mac-migtest-report
+          if-no-files-found: warn
+          retention-days: 7
+          path: mac-migtest-report/
+      # 署名・公証した 3 版（zip・dmg。1 GB 近い）。結果を読むだけなら要らない
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        timeout-minutes: 15
+        with:
+          name: mac-migtest-artifacts
+          if-no-files-found: warn
+          retention-days: 7
+          path: mac-migtest-artifacts/
+      # 試験用の入れ先・Keychain の項目・プロセスは runner.mjs が片付けるが、途中で落ちた場合に備えて、試験用の名前だけを消す
+      - name: Cleanup test leftovers
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/apple-api-key.p8"
+          pkill -f 'PleiadMigTest.app/Contents/MacOS/PleiadMigTest' || true
+          sudo rm -rf /Applications/PleiadMigTest.app || true
+          rm -rf "$HOME/Applications/PleiadMigTest.app" "$HOME/Library/Application Support/PleiadMigTest" "$HOME/.pleiad-migtest" "$HOME/Library/Application Support/pleiad-migtest-runtime" || true
+          security delete-generic-password -s 'PleiadMigTest Safe Storage' >/dev/null 2>&1 || true

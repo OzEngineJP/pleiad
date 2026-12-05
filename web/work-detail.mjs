@@ -834,10 +834,10 @@ export function createClientWorkDetail(dependencies) {
 
   // { view, id, owner（bg.view）, ready, instrStale, instrBusy, instrAgain }
 
-  /** 子の会話のモーダルの描き方。'live'（既定）か 'reread'（従来の読み直し）。URL の ?childThread=reread が設定より先 */
+  /** 子の会話のモーダルの描き方。'live'（いつもこれ）か 'reread'（従来の読み直し。診断・試験専用: URL の ?childThread=reread のときだけ。設定にも画面にも出さない） */
   function childThreadRenderer() {
     try { if (new URLSearchParams(location.search).get('childThread') === 'reread') return 'reread'; } catch {}
-    return dependencies.state.prefs?.childThreadRenderer === 'reread' ? 'reread' : 'live';
+    return 'live';
   }
 
   const liveChildEligible = (item) => Boolean(item) && item.source === 'task' && item.group === 'agent' && Boolean(item.childId)

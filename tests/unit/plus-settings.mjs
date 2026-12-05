@@ -284,23 +284,22 @@ export default async function (t) {
   function mountSettings(source) {
     const panel = document.body.appendChild(document.createElement('section'));
     const root = createRoot(panel);
-    flushSync(() => root.render(createElement(PlusSettings, { source, t: translate, openExternal: () => {}, inbox: false })));
+    flushSync(() => root.render(createElement(PlusSettings, { source, t: translate, openExternal: () => {} })));
     const event = detail => flushSync(() => source.event(detail));
     return { panel, event, dispose: () => root.unmount() };
   }
 
-  // ---- 容量の上限を知らせ、確かめた後に同期をリセットする ----
+  // ---- 容量の上限を知らせる（同期のリセットのボタンは無い）・登録し直し ----
   {
     const env = makeEnv();
     const invoked = [];
-    let resetReply = null;
     let mounted;
     try {
       const source = createPlusSettings({
         request: async (name, args) => {
           if (name !== 'invoke') return null;
           invoked.push([args.op, args.args]);
-          return args.op === 'plus.syncReset' ? resetReply : {};
+          return {};
         },
         getPrefs: () => ({}),
       });
@@ -311,18 +310,13 @@ export default async function (t) {
       t.ok('free: 同期のまとまりは出さない', !settings.panel.querySelector('#plusSyncSection'));
       settings.event({ type: 'plusStatus', status: { ...BASE, signedIn: true, account: ACCOUNT, host: { state: 'registered' } } });
       const syncBox = settings.panel.querySelector('#plusSyncSection');
-      t.ok('plus: 同期のまとまりが出る（見出し・スイッチ・同期するもの）', syncBox?.textContent.includes('設定・skill・指示ファイルを同期する'));
+      t.ok('plus: 同期のまとまりが出る（見出し・スイッチ・同期するもの）', syncBox?.textContent.includes('設定と Pleiad の skill を同期する'), syncBox?.textContent);
       settings.event({ type: 'plusSyncStatus', status: { state: 'waiting_key', wait: { kind: 'preparing' } } });
       t.ok('準備中は同期のリセットを表示しない', !byFk(panel(), 'syncReset'));
       settings.event({ type: 'plusSyncStatus', status: { state: 'quota', totalBytes: 2000, limitBytes: 2000 } });
-      flushSync(() => byFk(panel(), 'syncReset').click());
-      t.ok('容量上限のときは確かめを開く', byFk(panel(), 'syncResetYes')?.disabled === false);
-      resetReply = { reset: true, status: { state: 'idle', wait: null } };
-      byFk(panel(), 'syncResetYes').click();
-      await new Promise(r => setImmediate(r));
-      const sentReset = invoked.find(([op]) => op === 'plus.syncReset');
-      t.ok('確かめたら引数なしでリセットを送り、確かめを閉じる',
-        JSON.stringify(sentReset?.[1]) === '{}' && !byFk(panel(), 'syncResetYes'), JSON.stringify(sentReset));
+      t.ok('容量上限でも同期のリセットのボタン・確かめは出さない（上限を知らせるだけ）',
+        !byFk(panel(), 'syncReset') && !byFk(panel(), 'syncResetYes') && settings.panel.textContent.includes('同期の容量の上限に達しました'), settings.panel.textContent);
+      t.ok('同期のリセットは送らない', !invoked.some(([op]) => op === 'plus.syncReset'));
       // 利用者が外した PC: 「この PC を登録し直す」は plus.hostReregister
       settings.event({ type: 'plusStatus', status: { ...BASE, signedIn: true, account: ACCOUNT, host: { state: 'removed' } } });
       byFk(panel(), 'hostReregister').click();
@@ -335,7 +329,7 @@ export default async function (t) {
     }
   }
 
-  // ---- 同期の鍵を渡す承認の窓（status.approvals。端末の承認の窓と同じ rm-dialog）・リセットの操作 ----
+  // ---- 同期の鍵を渡す承認の窓（status.approvals。端末の承認の窓と同じ rm-dialog）・始め直された同期に加わる操作 ----
   {
     const { mountPlusApproval } = await loadReactView(new URL('../../web/ui/frame/settings/PlusApproval.tsx', import.meta.url));
     const env = makeEnv();

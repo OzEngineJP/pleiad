@@ -43,6 +43,7 @@ import { loginCancelledError, loginTimeoutError } from "../auth/login-watch.mjs"
 import { stripInjectedContext } from "../system-messages.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { delegatedCompactThreshold } from '../compaction-settings.mjs';
+import { limitError } from './limit-error.mjs';
 
 const NL = String.fromCharCode(10);
 
@@ -2278,7 +2279,7 @@ const backend = {
     // 呼び出し側の作業場所を使う（learner はホーム、題・候補は呼び出し側の指定）。MCP を読む cwd と実行の cwd を一致させる。
     // locale は codex の内部呼出しでは使わない（題の指示はサーバーが作る）
     const workdir = cwd || os.tmpdir();
-    let text = "", error = null, usage = null, nativeId = null;
+    let text = "", error = null, usage = null, nativeId = null, limit = null;
     try {
       // モデル・段が来なければ軽いものを選ぶ（一覧に無いモデルを名指しすると落ちる）。
       // 互換の接続先はその接続先の既定のモデルで段を送らずに作る（公式の model/list は互換の先のモデルを知らない）
@@ -2292,12 +2293,17 @@ const backend = {
           if (ev.type === "session") nativeId = ev.sessionId ?? nativeId;
           if (ev.type === "usage") usage = { inputTokens: ev.inputTokens ?? null, outputTokens: ev.outputTokens ?? null, cachedTokens: ev.cachedTokens ?? null };
           if (ev.type === "turnResult" && ev.outcome !== "ok") error = ev.error || ev.outcome;
+          // 上限の見分けはふだんのターンのもの（failureResult。codexLimitError と account/rateLimits/read の解除時刻）をそのまま使う
+          if (ev.type === "turnResult" && ev.outcome === "limited") limit = { resetsAt: ev.resetsAt ?? null, window: ev.window ?? null };
         },
       });
     } finally { signal?.removeEventListener('abort', stop); }
     // 止められても、取れた分の使用量は捨てない（internal-call が aborted の行に載せる）
     if (ac.signal.aborted) return { text, usage, nativeId, aborted: true };
-    if (error) { const e = new Error(String(error)); e.usage = usage; e.nativeId = nativeId; throw e; }
+    if (error) {
+      const e = limit ? limitError(String(error), limit) : new Error(String(error));   // 上限なら共通の印つき（心拍が次の候補へ進む）
+      e.usage = usage; e.nativeId = nativeId; throw e;
+    }
     return { text, usage, nativeId };
   },
 

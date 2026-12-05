@@ -19,6 +19,7 @@ export default async function(t) {
       projects: { [repo]: { mcpServers: { fromProject: { command: 'node' } } } },
     }));
     const settings = createContextSettings(path.join(tmp, 'data'), home);
+    await settings.pinDetection();   // 新しい利用者は外部の自動検出が切れている。この試験は検出が入っている前提で ~/.claude.json を読む
     const effective = await settings.get(repo);
     const scan = await scanContext(effective, { home, runtime: true });
     t.ok('大きな ~/.claude.json でも探索の問題にならない', scan.diagnostics.length === 0 && !scan.limited, JSON.stringify(scan.diagnostics));

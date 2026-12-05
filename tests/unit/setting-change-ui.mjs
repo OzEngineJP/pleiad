@@ -54,6 +54,14 @@ export default async function (t) {
   const sites = approvalChange({ ...payload, key: "agentSitePermissions", rows: [{ path: "agentSitePermissions", before: '[{"origin":"https://a.example","mode":"always"}]',
     after: '[{"origin":"https://a.example","mode":"always"},{"origin":"https://b.example","mode":"ask"}]' }] });
   t.ok("サイトの一覧は増えた分を「サイト（毎回聞く）」で言う。JSON は出さない", text(changeBody(sites)).includes("追加https://b.example（毎回聞く）") && !text(changeBody(sites)).includes("{") && !text(changeBody(sites)).includes("削除"));
+  const profiles = (before, after) => approvalChange({ ...payload, key: "chromeProfiles", rows: [{ path: "chromeProfiles", before, after }] }).rows[0];
+  const chromeOnly = profiles('[{"browser":"chrome","dir":"Default"}]', '[{"browser":"chrome","dir":"Default"},{"browser":"chrome","dir":"Profile 1"}]');
+  t.ok("プロフィール: Chrome だけの一覧はフォルダー名で言う", chromeOnly.list.added.join() === "Profile 1" && chromeOnly.after === "Default、Profile 1", JSON.stringify(chromeOnly));
+  const mixed = profiles('[{"browser":"chrome","dir":"Default"}]', '[{"browser":"chrome","dir":"Default"},{"browser":"edge","dir":"Default"}]');
+  t.ok("プロフィール: 別のブラウザーの同じフォルダー名を足すと、増えた件にブラウザーを添えて出す", mixed.list.added.join() === "Edge · Default" && mixed.list.removed.length === 0
+    && mixed.before === "Chrome · Default" && text(changeBody({ ...approvalChange({ ...payload, key: "chromeProfiles", rows: [{ path: "chromeProfiles", before: '[{"browser":"chrome","dir":"Default"}]', after: '[{"browser":"chrome","dir":"Default"},{"browser":"edge","dir":"Default"}]' }] }) })).includes("追加Edge · Default"), JSON.stringify(mixed));
+  const edgeOnly = profiles("null", '[{"browser":"edge","dir":"Default"}]');
+  t.ok("プロフィール: Edge だけに絞る変更もブラウザーを添える（「すべてのプロフィール」→「Edge · Default」）", edgeOnly.before === "すべてのプロフィール" && edgeOnly.after === "Edge · Default", JSON.stringify(edgeOnly));
   const unreadable = changeBody({ ...many, rows: [{ ...many.rows[2], list: null, before: "[1", after: "[2" }] });
   t.ok("読めない一覧は生の値で出す", text(unreadable.querySelector(".ap-was")) === "[1");
   t.ok("note(設定以外の操作)は弱い字で出す", text(changeBody({ ...c, rows: [], note: "probe" }).querySelectorAll(".sub")[0]) === "probe");

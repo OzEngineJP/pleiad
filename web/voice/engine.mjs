@@ -8,7 +8,7 @@
 //   thinking   発言を送ってから最初の音（またはターンの終わり）まで
 //   listening  それ以外
 // 読み上げ中の扱い（承認済み 2026-10-07）:
-//   話して止める（設定 bargeIn が入っていて、エコー除去が効いている）: 読み上げ中もマイクを聞き、読み上げ用の高い閾値（通常の 3 倍）を約 250ms 超えたら読み上げを止める。
+//   話して止める（エコー除去はいつも入れる）: 読み上げ中もマイクを聞き、読み上げ用の高い閾値（通常の 3 倍）を約 250ms 超えたら読み上げを止める。
 //     止める前の約 0.6 秒は先に持っておき、止めたら頭から送る（話し始めが欠けない）。
 //   それ以外（半二重）: 読み上げ中とその後 300ms は、マイクの音声を送らない（スピーカーの音を自分の発言と取り違えて送らないため）。
 // ミュートは音声フレームを送らないだけで、トラックは止めない（止めると録音中の表示が消えて再開が遅い）。通話を終えるとトラックを止める。
@@ -50,15 +50,15 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
   let startedAt = 0, seq = 0;
   let awaitingReply = false, replySince = 0;
   let hearingUntil = 0, voicedRun = 0, halfUntil = 0, micLevel = 0, lastFinalAt = 0, latSent = true;
-  let bargeConfigured = false, echoOn = true, bargeMs = 0, bargeRing = [], lastSegId = null;
+  let bargeConfigured = false, bargeMs = 0, bargeRing = [], lastSegId = null;
   const noticeSegs = new Set();     // 決まった文（受け取りの一言・待ちの実況）の文の id
   const gate = createSendGate();
   const hold = createTurnHold();
   let holdSig = '';
   let shown = 'off';
 
-  /** 話して止める: 設定が入っていて、エコー除去が効いていて、スピーカーが生きている */
-  const bargeArmed = () => bargeConfigured && echoOn && !speakerMuted && !muted;
+  /** 話して止める: ホストの固定の動きが入っていて、スピーカーとマイクが生きている */
+  const bargeArmed = () => bargeConfigured && !speakerMuted && !muted;
   /** まとめ待ち: 溜めた言葉がある・ホストが文字を出している最中 */
   const holding = () => !muted && hold.active && (hold.busy || hold.view(now()).text !== '');
 
@@ -215,14 +215,12 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
     /**
      * 通話を始める。ユーザーの操作（クリック）の中で呼ぶ（AudioContext の解錠）。
      * @param {object} target { kind: 'chat', sessionId } | { kind: 'thread', channelId, threadId }
-     * @param {{ echoCancellation?: boolean }} [opts]
      * @returns {Promise<boolean>} 始まったら true。マイクが許可されない・キーが無いなどは false（理由は denied と notice）
      */
-    async start(target, { echoCancellation = true } = {}) {
+    async start(target) {
       if (active || starting) finish('restart');
       const mine = ++seq;
       denied = null;
-      echoOn = echoCancellation !== false;
       starting = true;
       refresh();
       try {
@@ -230,7 +228,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
         ctx = new AudioContextImpl({ latencyHint: 'interactive' });
         if (ctx.state === 'suspended') await ctx.resume();
         player = make.createPlayer({ context: ctx, onEvent: onPlayer });
-        capture = make.createCapture({ context: ctx, echoCancellation, onFrame });
+        capture = make.createCapture({ context: ctx, onFrame });
         link = make.createLink({ token, WebSocketImpl, onJson, onAudio: (id, bytes) => player?.chunk(id, bytes),
           onClose: () => { if (active || starting) { emit({ type: 'notice', code: 'link' }); finish('link'); } } });
         const ready = new Promise((resolve, reject) => {
@@ -312,10 +310,8 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
     /** 話して止める（barge）が、いま効いているか */
     get bargeActive() { return active && bargeArmed(); },
     /**
-     * この通話で効いているエコー除去（始めたときの値）と、話して止めるが入っているか（ready で受けた値）。通話中に設定を替えても、
-     * 録音の制約（getUserMedia）も ready の値も変わらないので、画面（ヒントの一行）はこの値で理由を出す（設定の今の値ではなく）
+     * 話して止めるが入っているか（ready で受けた値。エコー除去はいつも入れる）。画面（ヒントの一行）はこの値で出し分ける
      */
-    get echoCancellation() { return echoOn; },
     get bargeEnabled() { return bargeConfigured; },
     /** まとめ待ちの区切りの長さ（ms） */
     get holdMs() { return hold.holdMs; },

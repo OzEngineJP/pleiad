@@ -66,8 +66,6 @@ export default async function (tt) {
     d = describeNotification({ id: 'n5', kind: 'mention', actor: { kind: 'bot', name: 'Lynx' }, at: 1, unread: true, target: { channelId: 'c1', threadId: 't1', postId: 'p1' }, channelName: 'release-ci' }, t);
     tt.ok('@あなた は「Lynx が @あなた と書きました」・@・スレッドの題が無ければ #チャンネルだけ', d.line === 'Lynx が @あなた と書きました' && d.icon === 'mention' && d.place === '#release-ci');
     tt.ok('書いた人の名前が無い @あなた は「@あなた 宛ての投稿があります」', describeNotification({ id: 'n6', kind: 'mention', at: 1, unread: true, target: { channelId: 'c1' } }, t).line === '@あなた 宛ての投稿があります');
-    d = describeNotification({ id: 'n7', kind: 'wait', ask: 'syncInbox', count: 3, at: 1, unread: true, target: { settings: 'plus' } }, t);
-    tt.ok('同期で届いた変更は「同期で届いた変更が 3 件あります」・◆・場所は 設定 › Pleiad Plus', d.line === '同期で届いた変更が 3 件あります' && d.icon === 'wait' && d.place === '設定 › Pleiad Plus' && d.open === true, JSON.stringify(d));
 
     d = describeNotification({ id: 'n8', kind: 'wait', ask: 'syncApproval', count: 1, title: 'lap', at: 1, unread: true, target: { settings: 'plus' } }, t);
     tt.ok('新しい PC 1 台が同期の許可を待つと、名前と設定への入口を表示する', d.line === 'lap が同期の許可を待っています' && d.icon === 'wait' && d.place === '設定 › Pleiad Plus' && d.open === true, JSON.stringify(d));
@@ -83,9 +81,8 @@ export default async function (tt) {
       d.line === 'tablet で同期が始め直されました' && d.icon === 'wait' && d.place === '設定 › Pleiad Plus' && d.open === true
       && describeNotification({ id: 'n14', kind: 'wait', ask: 'syncRestarted', title: '', at: 1, unread: true, target: { settings: 'plus' } }, t).line === '同期が始め直されました', JSON.stringify(d));
 
-    tt.ok('届いた変更の通知は「届いた変更」の面、許可待ちの通知は Plus の面を開く',
-      notificationTarget({ ask: 'syncInbox', target: { settings: 'plus' } }).pane === 'inbox'
-      && notificationTarget({ ask: 'syncApproval', target: { settings: 'plus' } }).pane === undefined
+    tt.ok('同期の通知（許可待ち・始め直し）は Plus の面を開く（面の中の区画は指さない）',
+      notificationTarget({ ask: 'syncApproval', target: { settings: 'plus' } }).pane === undefined
       && notificationTarget({ ask: 'syncApproval', target: { settings: 'plus' } }).settings === 'plus'
       && notificationTarget({ ask: 'syncRecovery', target: { settings: 'plus' } }).pane === undefined
       && notificationTarget({ ask: 'syncRestarted', target: { settings: 'plus' } }).settings === 'plus'
