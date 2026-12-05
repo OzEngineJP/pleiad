@@ -113,6 +113,7 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
   const request = useRef('');
+  const download = useRef<HTMLAnchorElement>(null);
   const client = store.client.places ? withPlace(store.client, 'plus') : store.client;
 
   useEffect(() => {
@@ -176,10 +177,12 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
       for (const [path, text] of Object.entries(answer.files)) files[path] = encoder.encode(text);
       for (const [path, item] of Object.entries(answer.attachments)) files[path] = binary(item.bytes);
       const url = URL.createObjectURL(makeZip(files));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${title || 'pages'}.zip`;
-      link.click();
+      const link = download.current;
+      if (link) {
+        link.href = url;
+        link.download = `${title || 'pages'}.zip`;
+        link.click();
+      }
       URL.revokeObjectURL(url);
     } finally { setExporting(false); }
   }
@@ -189,6 +192,7 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
       : moveTo(to);
   const close = running ? undefined : onClose;
   return <Dialog label={movingTitle} onClose={close} dismissOutside={!running} className="wp-sharing wp-move-dialog">
+    <a ref={download} className="wp-sr-only" aria-hidden="true" />
     <header className="wp-sharing-head">
       <div><h2>{movingTitle}</h2><p className="wp-sharing-sub">{pages.length > 1 ? t('workspacePages.move.pageCount', { count: pages.length }) : title}</p></div>
       {!running && <DialogClose onClose={onClose} />}
