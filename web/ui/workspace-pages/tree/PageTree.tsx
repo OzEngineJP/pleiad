@@ -1,15 +1,28 @@
-import { t } from '../../../i18n.mjs';
+import { fmt, t } from '../../../i18n.mjs';
 import { Button, Input } from '../../components/Controls';
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { moveTarget, pageName, type Page, type SearchResult } from '../model';
 import { retryable, type PagesStore } from '../pages-store';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
-import { WorkspaceSwitcher } from './WorkspaceSwitcher';
+import type { WorkspaceSwitcher } from '../workspaces';
 
 type Drop = { id: string; relation: 'before' | 'inside' | 'after' };
+
+/**
+ * 削除予定の組織は読めるが書けない。開いたままの画面でその理由が分かるよう、一覧の上に日付つきで一行出す
+ * （「この組織は 2026年12月29日 に削除される予定のため、読み取り専用です」。日付が読めないときは日付なしの文）。
+ * ワークスペースを選ぶのは左のアイコンの列のボタン（frame/WorkspaceRail.tsx）
+ */
+function ScheduledNote({ switcher }: { switcher: WorkspaceSwitcher }) {
+  const state = useSyncExternalStore(switcher.subscribe, switcher.getState);
+  const deleteAt = state.items.find(item => item.id === state.current)?.deleteAt;
+  if (!deleteAt) return null;
+  const date = fmt.dateTime(deleteAt, { year: 'numeric', month: 'long', day: 'numeric' });
+  return <p className="wp-ws-note">{date ? t('workspacePages.pages.scheduledNote', { date }) : t('workspacePages.pages.readOnly')}</p>;
+}
 
 export function PageTree({ store, path, open, onDelete, onShare }: {
   store: PagesStore; path: readonly string[]; open: (path: string[]) => void; onDelete?: (id: string) => void; onShare?: (page: Page) => void;
@@ -180,7 +193,7 @@ export function PageTree({ store, path, open, onDelete, onShare }: {
   }
 
   return <section className="wp-list" aria-label={t('workspacePages.pages.list')}>
-    {store.client.workspaces && <WorkspaceSwitcher switcher={store.client.workspaces} />}
+    {store.client.workspaces && <ScheduledNote switcher={store.client.workspaces} />}
     <label className="wp-search"><Icon name="search" /><Input type="search" placeholder={t('workspacePages.pages.search')} aria-label={t('workspacePages.pages.search')}
       value={query} onChange={event => { setQuery(event.target.value); setResults(null); setSearchError(false); }} /></label>
     {!readOnly && <div className="wp-new-row">

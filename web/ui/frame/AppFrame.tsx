@@ -4,6 +4,7 @@ import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSettings';
 import { AccountMenu } from './AccountMenu';
+import { WorkspaceRail } from './WorkspaceRail';
 import { PlusBrowserPage, PlusPageContext } from './settings/plus-page';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
@@ -11,6 +12,7 @@ import { TabList, TabPanel } from '../components/Tabs';
 import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SolidRailIcon } from './icons';
 import { settingsPages } from '../../frame-settings.mjs';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry, Translate } from './types';
+import type { WorkspaceSwitcher } from '../workspace-pages/workspaces';
 
 export type { AppRoute, FrameArea, FrameSectionProps, SettingsEntry } from './types';
 export type FrameOutlets = Record<'rail' | 'header' | 'list' | 'body' | 'settingsNav' | 'settingsHeader' | 'settingsBody', HTMLElement>;
@@ -23,6 +25,10 @@ export interface AppFrameProps extends FrameState {
   onExternal: (url: string) => void;
   nativeRailTabs?: boolean;
   desktopSettings?: DesktopSettingsSources;
+  /** ワークスペースの一覧と切り替え。Plus のページに届く画面だけが渡す。無ければアイコンの列にワークスペースのボタンを出さない */
+  workspaces?: WorkspaceSwitcher;
+  /** 画面の下の短い知らせ（ワークスペースを切り替えられなかったときに出す） */
+  notify?: (text: string) => void;
 }
 
 const nativeTabs = {
@@ -30,7 +36,7 @@ const nativeTabs = {
   channels: { id: 'faceChannels', wrap: 'faceChannelsWrap', panel: 'channelsView' },
 };
 
-function Rail({ areas, route, plus, settings, accountActions, translate: t, onNavigate, onExternal, listOpen, onListChange, nativeRailTabs }: AppFrameProps) {
+function Rail({ areas, route, plus, settings, accountActions, translate: t, onNavigate, onExternal, listOpen, onListChange, nativeRailTabs, workspaces, notify }: AppFrameProps) {
   const tablist = useRef<HTMLDivElement>(null);
   const plate = useRef<HTMLSpanElement>(null);
   const tabs = useRef(new Map<string, HTMLButtonElement>());
@@ -78,6 +84,7 @@ function Rail({ areas, route, plus, settings, accountActions, translate: t, onNa
       aria-keyshortcuts={shortcutAria('B')} aria-label="Pleiad" onClick={() => onListChange(!listOpen)}>
       <BrandIcon /><ListIcon className="pm-op" />
     </Button>
+    <WorkspaceRail switcher={workspaces} translate={t} notify={notify} />
     <TabList className="side-face" id="sideFace" ref={tablist} aria-orientation="vertical"
       aria-label={t('app.frame.navigation')} onKeyDown={move}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined); }}>

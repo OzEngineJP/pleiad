@@ -221,6 +221,28 @@ async function workspaceSwitchTests(t) {
     await bare.run('selectWorkspace', { id: again.tenantId });
     t.ok('保管するファイルを渡さない中継は、この起動の間だけ選びを覚える（ファイルは作らない）',
       (await bare.run('workspaces', {})).current === again.tenantId && !fs.existsSync(file));
+
+    // 新しいワークスペースを作る: Plus に作って、そのまま選ぶ（名前の前後の空白は落とす）
+    const making = relay();
+    const created = await making.run('createWorkspace', { name: '  Seamth ' });
+    const made = (await making.run('workspaces', {})).items.find(item => item.id === created.current);
+    t.ok('作ると Plus に名前だけを送り、作った所が今の所になって保管される',
+      fake.state.operations.filter(item => item.operation === 'tenant.create').at(-1)?.body.name === 'Seamth'
+      && made?.name === 'Seamth' && made.group === 'organization' && made.writable === true
+      && created.key === 'user-1:' + created.current && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === created.current);
+    const tries = () => fake.state.operations.filter(item => item.operation === 'tenant.create').length;
+    const before = tries();
+    t.ok('名前が空白だけなら Plus に送らず 400 INVALID', await code(making.run('createWorkspace', { name: '   ' })) === 'INVALID' && tries() === before);
+    fake.state.createFail = { status: 403, body: { error: { code: 'forbidden', message: 'plan' } } };
+    t.ok('Plus が断ったら誤りを返し、選びは元のまま',
+      await code(making.run('createWorkspace', { name: 'Other' })) === 'FORBIDDEN'
+      && (await making.run('workspaces', {})).current === created.current && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === created.current);
+    const fixed = createPlusWorkspacePages({ session, fixed: { uid: 'user-1', tenantId: created.current } });
+    t.ok('1 つのワークスペースに結び付いた中継からは作らない（403 FORBIDDEN）',
+      await code(fixed.run('createWorkspace', { name: 'Fixed' })) === 'FORBIDDEN' && tries() === before + 1);
+    account = { signedIn: false };
+    t.ok('ログアウト中に作ると 401 UNAUTHORIZED', await code(making.run('createWorkspace', { name: 'Out' })) === 'UNAUTHORIZED' && tries() === before + 1);
+    account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
   } finally {
     fake.close();
     await plus.close();

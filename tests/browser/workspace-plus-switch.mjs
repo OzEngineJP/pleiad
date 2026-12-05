@@ -1,7 +1,7 @@
 // Plus につないだデスクトップの「ページ」で、ワークスペース（個人・組織・共有されたページ）を切り替える（段 3）。
-// 実ホスト＋ビルドした画面＋偽の Plus。1 つだけなら押せない名前の行、複数ならメニュー（見出し・チェック）。
+// 実ホスト＋ビルドした画面＋偽の Plus。左のアイコンの列のワークスペースのボタンから、横に開くメニューで選ぶ（今のものにチェック）。
 // 選ぶとそのワークスペースのページに替わり、開いていたページは閉じる。選びは開き直しても残り、
-// 別のアカウントになる・所属が外れると個人に戻る。ゲストの所には作る・消す入口が出ない。
+// 別のアカウントになる・所属が外れると個人に戻る。ゲストの所には作る・消す入口が出ない。メニューの「＋ ワークスペースを追加」で作れる。
 // WORKSPACE_SWITCH_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
@@ -98,14 +98,29 @@ try {
       }
       assert.deepEqual((await names()).sort(), [...expected].sort());
     };
-    const switcher = () => list().locator('.wp-workspace');
-    const menuButton = label => list().locator('button.wp-workspace').filter({ hasText: label });
+    // ワークスペースのボタンは、左のアイコンの列の P の印のすぐ下（幅 360 では引き出しの中）
+    const trigger = () => page.locator('.side-rail > .workspace-trigger');
+    const menu = () => page.getByRole('menu', { name: 'ワークスペース' });
+    const showRail = async () => {
+      if (width === 360 && !await drawerOpen()) {
+        await page.locator('#appAreaOpener').click();
+        await page.waitForFunction(() => document.documentElement.classList.contains('side-open'));
+      }
+      await trigger().waitFor();
+    };
+    const triggerIs = name => page.waitForFunction(value => document.querySelector('.side-rail > .workspace-trigger')?.getAttribute('title') === value, name);
     // 選んである行は、チェックの印（CSS の content）が名前に付く。名前は含むかで合わせる
-    const choice = (menu, name) => menu.getByRole('menuitemradio', { name: new RegExp(name) });
-    const chooseWorkspace = async (from, to) => {
-      await menuButton(from).click();
-      await choice(page.getByRole('menu', { name: 'ワークスペース' }), to).click();
-      await page.getByRole('menu', { name: 'ワークスペース' }).waitFor({ state: 'hidden' });
+    const choice = name => menu().getByRole('menuitemradio', { name: new RegExp(name) });
+    const openMenu = async () => {
+      await showRail();
+      await trigger().click();
+      await menu().waitFor();
+    };
+    const chooseWorkspace = async to => {
+      await openMenu();
+      await choice(to).click();
+      await menu().waitFor({ state: 'hidden' });
+      await triggerIs(to);
     };
     try {
       await page.goto(base);
@@ -115,54 +130,55 @@ try {
       await titleIs('個人のメモ');
       await showList();
 
-      // 1. 選べる所が 1 つだけ: 押せない名前の行（▾ なし）。個人は「自分のページ」、四角はアカウントの頭文字
-      await switcher().waitFor();
-      assert.equal(await switcher().getAttribute('data-static'), 'true');
-      assert.equal(await list().locator('button.wp-workspace').count(), 0);
-      assert.equal((await switcher().textContent()).trim(), 'U自分のページ');
-      assert.equal(await switcher().evaluate(element => element === element.parentElement.firstElementChild), true);
+      // 1. 選べる所が 1 つだけでもボタンは出る（追加の入口がメニューにある）。四角はアカウントの頭文字、名前は Plus が付けた名前
+      await showRail();
+      assert.equal(await trigger().evaluate(element => element.previousElementSibling?.id), 'sideMark');
+      assert.equal((await trigger().textContent()).trim(), 'U');
+      assert.equal(await trigger().getAttribute('aria-label'), 'ワークスペースを切り替え（Personal）');
+      assert.equal(await trigger().getAttribute('aria-haspopup'), 'menu');
+      assert.equal(await list().locator('.wp-workspace, .wp-ws-mark').count(), 0);   // ページの一覧からは外した
+      await openMenu();
+      assert.deepEqual(await menu().locator('[role=menuitemradio] .lbl').allTextContents(), ['Personal']);
+      assert.equal(await menu().getByRole('menuitem', { name: 'ワークスペースを追加' }).count(), 1);
       await shot('switch-single');
+      await page.keyboard.press('Escape');
+      await menu().waitFor({ state: 'hidden' });
 
-      // 2. 組織とゲストを足して開き直す: ▾ の付いた行になり、押すと個人・組織・共有されたページの見出しで並ぶ（今のものにチェック）
+      // 2. 組織とゲストを足して開き直す: 一覧は Plus の並び（見出しなし）、今のものにチェック、どの行も頭文字の四角（読み上げない）
       const acme = plus.addWorkspace({ name: 'Acme', role: 'admin' });
       const partner = plus.addWorkspace({ name: 'Partner', role: 'guest' });
       plus.withStore(seed(['Acme の方針', 'Acme のロードマップ']), acme);
       plus.withStore(seed(['共有メモ'], { blank: true }), partner);
       await page.reload();
       await titleIs('個人のメモ');
-      await showList();
-      const button = menuButton(/自分のページ/);
-      await button.waitFor();
-      assert.equal(await button.getAttribute('aria-haspopup'), 'menu');
-      await button.click();
-      const menu = page.getByRole('menu', { name: 'ワークスペース' });
-      await menu.waitFor();
-      assert.deepEqual(await menu.locator('.head, [role=menuitemradio] .lbl').allTextContents(),
-        ['個人', '自分のページ', '組織', 'Acme', '共有されたページ', 'Partner']);
-      // どの項目も、行と同じ頭文字の四角を持つ（個人はアカウントの頭文字、組織は組織名の頭文字）。四角は読み上げない
-      assert.deepEqual(await menu.locator('[role=menuitemradio] .wp-ws-mark').allTextContents(), ['U', 'A', 'P']);
-      assert.equal(await menu.locator('[role=menuitemradio] .wp-ws-mark:not([aria-hidden=true])').count(), 0);
-      assert.equal(await choice(menu, '自分のページ').getAttribute('aria-checked'), 'true');
-      assert.equal(await choice(menu, 'Acme').getAttribute('aria-checked'), 'false');
+      await openMenu();
+      assert.deepEqual(await menu().locator('[role=menuitemradio] .lbl').allTextContents(), ['Personal', 'Acme', 'Partner']);
+      assert.deepEqual(await menu().locator('[role=menuitemradio] .workspace-mark').allTextContents(), ['U', 'A', 'P']);
+      assert.equal(await menu().locator('[role=menuitemradio] .workspace-mark:not([aria-hidden=true])').count(), 0);
+      assert.equal(await choice('Personal').getAttribute('aria-checked'), 'true');
+      assert.equal(await choice('Acme').getAttribute('aria-checked'), 'false');
+      assert.equal(await menu().getByRole('button', { name: /^(閉じる|キャンセル)$/ }).count(), 0);
       await shot('switch-menu');
 
       // 3. 組織を選ぶ: そのワークスペースのページに替わり、開いていたページは閉じる（空の状態）。選びは開き直しても残る
-      await choice(menu, 'Acme').click();
-      await menu.waitFor({ state: 'hidden' });
+      await choice('Acme').click();
+      await menu().waitFor({ state: 'hidden' });
+      await triggerIs('Acme');
+      await showList();
       await listIs(['Acme の方針', 'Acme のロードマップ']);
-      await menuButton(/Acme/).waitFor();
       assert.equal(await page.evaluate(() => location.hash), '#pleiad/pages');
       assert.equal(await page.getByRole('textbox', { name: 'ページの題' }).count(), 0);
-      assert.equal(await list().locator('.wp-ws-mark').textContent(), 'A');
+      assert.equal((await trigger().textContent()).trim(), 'A');
       await shot('switch-organization');
       await page.reload();
       await showList();
-      await menuButton(/Acme/).waitFor();
+      await triggerIs('Acme');
       await listIs(['Acme の方針', 'Acme のロードマップ']);
       assert.equal(await list().locator('.wp-new-row').count(), 1);                 // 管理者は作れる
 
       // 4. ゲストの所: 見えて中身は編集できるが、作る・消す・動かす入口は出ない（押して「保存できませんでした」になる入口を残さない）
-      await chooseWorkspace(/Acme/, 'Partner');
+      await chooseWorkspace('Partner');
+      await showList();
       await listIs(['共有メモ']);
       assert.equal(await list().locator('.wp-new-row').count(), 0);
       assert.equal(await list().locator('.wp-tree-add, .wp-tree-more').count(), 0);
@@ -186,12 +202,43 @@ try {
       plus.removeWorkspace(partner.tenantId);
       await page.reload();
       await showList();
-      await menuButton(/自分のページ/).waitFor();
+      await triggerIs('Personal');
       await listIs(['個人のメモ', '日々の記録']);
       assert.equal(await list().locator('.wp-new-row').count(), 1);
 
-      // 6. ログインし直して別のアカウントになったら、前の人の選びは使わず個人に戻る
-      await chooseWorkspace(/自分のページ/, 'Acme');
+      // 6. ＋ ワークスペースを追加: 名前の欄だけの確認のダイアログ（✖ と「作成」だけ）。作れなければダイアログに理由が出て、
+      //    作れたら閉じてそのワークスペースに移る（空の一覧。作った人は作れる）
+      await goto(`#pleiad/pages/${fixture.personal}`);
+      await titleIs('個人のメモ');
+      await openMenu();
+      await menu().getByRole('menuitem', { name: 'ワークスペースを追加' }).click();
+      const dialog = page.getByRole('dialog', { name: 'ワークスペースを追加' });
+      await dialog.waitFor();
+      assert.equal(await menu().count(), 0);
+      const nameField = dialog.getByRole('textbox', { name: 'ワークスペース名' });
+      assert.equal(await nameField.evaluate(element => element === document.activeElement), true);
+      assert.equal(await dialog.getByRole('textbox').count(), 1);
+      assert.deepEqual(await dialog.locator('button').evaluateAll(nodes => nodes.map(node => node.textContent.trim() || node.getAttribute('aria-label'))),
+        ['閉じる', '作成']);
+      assert.equal(await dialog.getByRole('button', { name: '作成' }).isDisabled(), true);
+      await nameField.fill('Seamth');
+      await shot('switch-add');
+      plus.state.createFail = { status: 400, body: { error: { code: 'bad_request', message: 'name' } } };
+      await dialog.getByRole('button', { name: '作成' }).click();
+      assert.equal(await dialog.getByRole('alert').textContent(), 'ワークスペースを作成できませんでした');
+      await shot('switch-add-failed');
+      await dialog.getByRole('button', { name: '作成' }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      await triggerIs('Seamth');
+      assert.equal((await trigger().textContent()).trim(), 'S');
+      await showList();
+      await listIs([]);
+      assert.equal(await list().locator('.wp-new-row').count(), 1);
+      assert.deepEqual(plus.state.operations.filter(item => item.operation === 'tenant.create').map(item => item.body), [{ name: 'Seamth' }, { name: 'Seamth' }]);
+
+      // 7. ログインし直して別のアカウントになったら、前の人の選びは使わず個人に戻る
+      await chooseWorkspace('Acme');
+      await showList();
       await listIs(['Acme の方針', 'Acme のロードマップ']);
       await server.signOut();
       const another = { ...PLUS_ACCOUNT, uid: 'user-2', email: 'user-2@example.com' };
@@ -201,11 +248,11 @@ try {
       await page.waitForSelector('html[data-agent-gate=off]');
       await goto('#pleiad/pages');
       await showList();
-      await menuButton(/自分のページ/).waitFor();
+      await triggerIs('Personal');
       await listIs(['個人のメモ', '日々の記録']);
 
       assert.deepEqual(errors, []);
-      console.log('OK Plus workspace switch: single row, menu, switch closes the page, choice kept, guest without create entries, fall back to personal', width, theme);
+      console.log('OK Plus workspace switch: rail button and menu, switch closes the page, choice kept, guest without create entries, fall back to personal, add a workspace', width, theme);
     } catch (error) {
       if (shots) await page.screenshot({ path: path.join(shots, `failed-${width}-${theme}.png`) }).catch(() => {});
       throw error;

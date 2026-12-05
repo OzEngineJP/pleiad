@@ -515,7 +515,9 @@ function ConnectedFrame({ store, subscribeLanguage, ...wiring }: FrameWiring & {
   const snapshot = useStore(store, state => state.frame);
   const [, refreshLanguage] = useReducer((revision: number) => revision + 1, 0);
   useEffect(() => subscribeLanguage(refreshLanguage), [subscribeLanguage]);
-  return <AppFrame {...snapshot} {...wiring} />;
+  // 左の列のワークスペースのボタンは、ページの画面と同じ client の切り替えを使う（選ぶとページの画面も移る）
+  const workspaces = useWorkspaceClient(store)?.workspaces;
+  return <AppFrame {...snapshot} {...wiring} workspaces={workspaces} notify={notify} />;
 }
 
 export function mountAppFrame(element: HTMLElement, store: Store, wiring: FrameWiring) {
@@ -632,8 +634,8 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   return remove;
 }
 
-function ChatStorageBanner({ store }: { store: Store }) {
-  // Plus にログインしていて、ページの画面（client の読み込み口）が登録されたときだけ読む。読めなければ帯は出ない
+/** Plus にログインしていて、ページの画面（client の読み込み口）が登録されたときだけ読む。読めないか、ログアウトした後は undefined */
+function useWorkspaceClient(store: Store) {
   const connected = useStore(store, state => state.frame.plus.connected);
   const ready = useStore(store, state => state.frame.pagesReady);
   const [client, setClient] = useState<WorkspaceClient>();
@@ -643,8 +645,14 @@ function ChatStorageBanner({ store }: { store: Store }) {
     void loadWorkspaceClient().then(loaded => { if (live) setClient(loaded); }, () => {});
     return () => { live = false; };
   }, [connected, ready]);
+  return connected ? client : undefined;
+}
+
+function ChatStorageBanner({ store }: { store: Store }) {
+  // 読めなければ帯は出ない
+  const client = useWorkspaceClient(store);
   const open = useMemo(() => createStorageOpener(store, notify), [store]);
-  return <StorageBanner client={client} enabled={connected && Boolean(client)} openStorage={open} />;
+  return <StorageBanner client={client} enabled={Boolean(client)} openStorage={open} />;
 }
 
 /** チャットの画面の上（頭の行の下）の、保存容量の帯。ページの画面と同じ使用量を読む */

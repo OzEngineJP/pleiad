@@ -561,6 +561,18 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 :root.desktop dialog:modal{top:var(--bar-h)}
 :root.desktop #lightbox img{max-height:calc(92vh - 124px - var(--bar-h))}
 
+/* ==================== ブラウザー版の窓の枠（共通枠 B） ====================
+   デスクトップ版の帯と同じ組み方で、帯の高さだけ 8px にする。紙は上に 8px、左に脇の面をあけて置き、左上を丸める。
+   脇は上端から始まり、見出しの高さはデスクトップ版の帯と同じ 40px（帯の高さに結ぶと 8px に潰れて、題とボタンが切れる）。
+   700px 以下は紙の角を出さないので、余白も付けない（狭い窓は今のまま）。モバイル版の殻（.remote-mobile）は自前の帯を持つ */
+@media (min-width:701px){
+  :root:not(.desktop,.remote-mobile) body{grid-template-rows:var(--sp-2) minmax(0,1fr);background:var(--surface-0)}
+  :root:not(.desktop,.remote-mobile) #sidebar{grid-area:1/1/-1/2}
+  :root:not(.desktop,.remote-mobile) body > :is(main,.file-preview){grid-row:2}
+  :root:not(.desktop,.remote-mobile) body > main{grid-column:2;--paper-tl:var(--r-l);--paper-tr:0px;border-radius:var(--paper-tl) var(--paper-tr) 0 0}
+  :root:not(.desktop,.remote-mobile) #sidebar header{height:40px;padding:0 var(--sp-2) 0 var(--sp-3)}
+}
+
 /* ==================== リモートの窓（docs/specs/remote-relay.md。web/remote-badge.mjs、desktop/remote-preload.cjs の plyRemote） ====================
    帯・脇の見出し・タイトル行はホストと同じ構造（リモート専用の配置ルールは無い。2026-11-09 承認）。リモートの印は
    脇のいちばん下の 1 行「⇄ リモート: ホスト名」（差しの青 --ink-blue、ホスト名は等幅）。
