@@ -289,7 +289,7 @@ function fakeServer(initial) {
         compaction: async (where, value) => { state.prefs = withScopedValue(state.prefs, 'autoCompaction', value, undefined, where); },
         routing: (where, patch) => applyRouting(patch, where),
       },
-      reset: async (where, keys, backendId) => { log.writes.push(['reset', where.scope, keys, backendId]); state.prefs = withoutScopedValue(state.prefs, keys, backendId, where); },
+      reset: async (where, keys, backendId, item) => { log.writes.push(['reset', where.scope, keys, backendId, item]); state.prefs = withoutScopedValue(state.prefs, keys, backendId, { ...where, item }); },
     },
     recordSetting: async (entry) => { log.records.push(entry); },
     audit: async () => {},
@@ -1156,6 +1156,38 @@ export default async function (t) {
       t.ok('項目が残っていれば、残りの項目だけがこの PC の層に残る', again.ok && part.ok && sameJson(hostLayer(f), { paceLimit: 2 }), JSON.stringify(hostLayer(f)));
       const whole = await invoke(f, human, 'settings.reset', { key: 'delegationRouting', scope: HOST });
       t.ok('settings.reset（この PC）は層のキーごと外し、アカウントの値が効く', whole.ok && !Object.hasOwn(f.state.prefs.scopes.host, 'delegationRouting') && top(f)?.enabled === false, JSON.stringify([whole, f.state.prefs.scopes.host]));
+    }
+    {
+      // 項目ごとの ↺（settings.reset の item）は、その項目の値も墓標もその項目だけ外す。委譲の画面（delegationRouting）も自動圧縮の画面（compaction.auto）も同じ引数
+      const cases = [
+        { key: 'delegationRouting', pref: 'delegationRouting', account: { avoidPercent: 60, paceLimit: 2 }, host: { enabled: false }, items: ['avoidPercent', 'paceLimit'], back: { avoidPercent: 60 } },
+        { key: 'compaction.auto', pref: 'autoCompaction', account: { claude: { enabled: false }, codex: { enabled: false } }, host: { enabled: false }, items: ['claude', 'codex'], back: { claude: { enabled: false } } },
+      ];
+      for (const c of cases) {
+        const withAccount = withScopedValue(migrated({ locale: 'ja', backend: 'claude' }, ['locale', 'backend']), c.pref, c.account, undefined, { scope: ACCOUNT });
+        const rewritten = { ...withAccount, [c.pref]: c.host };   // 前の版が頂を書き換えた
+        const f = fakeServer(importTop(rewritten).prefs);
+        const layer = () => f.state.prefs.scopes.host[c.pref];
+        const [first, second] = c.items;
+        t.ok(`項目の ↺ ${c.key}: 前の版が書き換えた頂を取り込むと、アカウントだけにある項目は墓標（null）になる`,
+          sameJson(layer(), { ...c.host, [first]: null, [second]: null }), JSON.stringify(f.state.prefs.scopes));
+        const accountBefore = JSON.stringify(f.state.prefs.scopes.account);
+        const got = (await invoke(f, human, 'settings.get', { key: c.key, scope: HOST })).result;
+        t.ok(`項目の ↺ ${c.key}: settings.get の items は項目ごとの出どころを返し、↺ に渡す名前になる`, got.items?.enabled === 'host' && Object.hasOwn(got.items, first) && Object.hasOwn(got.items, second), JSON.stringify(got.items));
+        const one = await invoke(f, human, 'settings.reset', { key: c.key, scope: HOST, item: first });
+        t.ok(`項目の ↺ ${c.key}: item を付けると、その項目の墓標だけ外れ、ほかの項目の墓標と値は残る`,
+          one.ok && one.result.changed === true && sameJson(layer(), { ...c.host, [second]: null }) && JSON.stringify(f.state.prefs.scopes.account) === accountBefore
+            && f.log.writes.at(-1)[4] === first, JSON.stringify([one, f.state.prefs.scopes]));
+        const seen = (await invoke(f, human, 'settings.get', { key: c.key, scope: HOST })).result.value;
+        t.ok(`項目の ↺ ${c.key}: 外した項目にはアカウントの値が戻り、もう片方は外れたまま`,
+          sameJson(Object.fromEntries(Object.entries(c.back).map(([k]) => [k, seen[k]])), c.back) && seen[second] !== c.account[second], JSON.stringify(seen));
+        const two = await invoke(f, human, 'settings.reset', { key: c.key, scope: HOST, item: second });
+        t.ok(`項目の ↺ ${c.key}: 残りの墓標を外しても、この PC の値（変えた項目）は残る`,
+          two.ok && sameJson(layer(), c.host), JSON.stringify(f.state.prefs.scopes.host));
+        const own = await invoke(f, human, 'settings.reset', { key: c.key, scope: HOST, item: Object.keys(c.host)[0] });
+        t.ok(`項目の ↺ ${c.key}: この PC の値の項目を外すと、層のキーごと無くなる`,
+          own.ok && !Object.hasOwn(f.state.prefs.scopes.host, c.pref), JSON.stringify(f.state.prefs.scopes.host));
+      }
     }
     {
       // アカウントだけが持つ項目をこの PC で既定に戻すこと（墓標になって消えない）
