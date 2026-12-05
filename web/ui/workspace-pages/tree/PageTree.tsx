@@ -8,6 +8,7 @@ import { moveTarget, pageName, type Page, type Place, type SearchResult } from '
 import { retryable, type PagesStore } from '../pages-store';
 import { withPlace } from '../workspace-client';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
+import { MoveDialog, moveTargetOf } from '../MoveDialog';
 import { PlusGuideDialog, placeIcon, placeName, usePlaceChoice, type PlusEntrance } from './PlaceDialogs';
 import type { WorkspaceSwitcher, WorkspaceSwitcherState } from '../workspaces';
 
@@ -72,7 +73,9 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
   const plusStructure = structureAllowed(usePagesCapabilities(plusClient, plusReady));
   // 削除予定の組織（Plus）は読めるが書けない。この PC のページは、その間も書ける
   const switched = useSyncExternalStore(store.client.workspaces?.subscribe ?? noSubscribe, store.client.workspaces?.getState ?? noState);
-  const scheduled = Boolean(switched.items.find(item => item.id === switched.current)?.deleteAt);
+  const currentWorkspace = switched.items.find(item => item.id === switched.current);
+  const scheduled = Boolean(currentWorkspace?.deleteAt);
+  const expiredPersonal = Boolean(currentWorkspace?.kind === 'personal' && currentWorkspace.deleteAt);
   const structureOf = (place?: Place) => place === 'pc' || (plusStructure && !scheduled);
   const readOnly = Boolean(store.client.readOnly);
   const pages = useStore(store, state => state.pages);
@@ -94,7 +97,16 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
   const choice = usePlaceChoice(store);
   const canShare = (page: Page) => Boolean(onShare && !readOnly && !scheduled && page.place !== 'pc' && (page.access ?? 0) >= 1);
   const [menu, setMenu] = useState<(PageMenuState & { id: string; page: Page }) | null>(null);
+  const [moving, setMoving] = useState<{ pages: Page[]; to: Place } | null>(null);
   const menuPage = menu?.page;
+  const moveToOf = (page?: Page) => {
+    const to = moveTargetOf(page, sections, plusReady);
+    if (!to || !page) return undefined;
+    // Plus へは書けるときだけ。契約切れの読み取りからこの PC へ戻す移動は、読み取りのままでも出す
+    if (readOnly && !expiredPersonal) return undefined;
+    if (to === 'plus' && !structureOf('plus')) return undefined;
+    return to;
+  };
   const canCreate = !readOnly && (sections ? Boolean(states?.pc) || (plusReady && structureOf('plus')) : structureOf('plus'));
   // 検索は、読める保存先のそれぞれに聞いて 1 つの結果にまとめる
   const searched = sections ? [states?.pc && 'pc', states?.plus === 'ready' && 'plus'].filter(Boolean) as Place[] : [undefined];
@@ -219,7 +231,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
         onFocus={event => { if (event.target === event.currentTarget) setFocus(page.id); }}
         onKeyDown={event => keys(event, page, children)}
         onContextMenu={event => {
-          if ((!onDelete || locked) && !canShare(page)) return;
+          if ((!onDelete || locked) && !canShare(page) && !moveToOf(page)) return;
           event.preventDefault();
           event.stopPropagation();
           setMenu({ id: page.id, page, anchor: { x: event.clientX, y: event.clientY }, opener: nodes.current.get(page.id) ?? null });
@@ -244,7 +256,7 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
             <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
           </Button> : <span className="wp-tree-leaf">{glyph}</span>}
           <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>
-          {((onDelete && !locked) || canShare(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
+          {((onDelete && !locked) || canShare(page) || moveToOf(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
             aria-label={t('workspacePages.pages.pageMore', { page: label })}
             onClick={event => setMenu({ id: page.id, page, anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
           {!locked && <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>}
@@ -291,8 +303,11 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
       </section>
       {states?.plus === 'ready' ? <section className="wp-place" aria-label={placeName('plus')}>
         <div className="wp-place-head">
-          <h3>{placeIcon('plus')}{placeName('plus')}</h3>
-          {!readOnly && structureOf('plus') && <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.places.addTo', { place: placeName('plus') })}
+          <h3>{placeIcon('plus')}{placeName('plus')}{expiredPersonal && <span className="wp-place-note-inline">{t('workspacePages.move.readOnly')}</span>}</h3>
+          {expiredPersonal ? <Button type="button" className="wp-place-link" onClick={() => {
+            const roots = rootsOf('plus').filter(page => !page.parentId);
+            if (roots.length) setMoving({ pages: roots, to: 'pc' });
+          }}>{t('workspacePages.move.moveAllToPc')}</Button> : !readOnly && structureOf('plus') && <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.places.addTo', { place: placeName('plus') })}
             onClick={() => add(null, false, 'plus')}><Icon name="plus" /></Button>}
         </div>
         {tree('plus', placeName('plus'))}
@@ -309,7 +324,11 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
     </>}
     {menu && <PageMenu state={menu} onClose={() => setMenu(null)}
       onShare={menuPage && canShare(menuPage) ? () => onShare?.(menuPage) : undefined}
+      onMove={menuPage && moveToOf(menuPage) ? () => { setMoving({ pages: [menuPage], to: moveToOf(menuPage)! }); setMenu(null); } : undefined}
+      moveLabel={menuPage && moveToOf(menuPage) ? t(moveToOf(menuPage) === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
       onDelete={onDelete && !readOnly && structureOf(menuPage?.place) ? () => onDelete(menu.id) : undefined} />}
+    {moving && <MoveDialog store={store} pages={moving.pages} to={moving.to} openPlan={entrance?.billing}
+      onClose={() => setMoving(null)} onOpen={id => open([id])} />}
     {choice.dialog}
     {guide && <PlusGuideDialog entrance={entrance} signedOut={states?.plus === 'loggedOut'} onClose={() => setGuide(false)} />}
   </section>;

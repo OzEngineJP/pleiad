@@ -11,6 +11,7 @@ import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageTitleField } from '../PageTitleField';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
+import { MoveDialog, moveTargetOf } from '../MoveDialog';
 import { placeIcon, placeName } from '../tree/PlaceDialogs';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
@@ -119,6 +120,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const pages = useStore(store, state => state.pages);
   const treeReady = useStore(store, state => state.treeReady);
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
+  const [moving, setMoving] = useState(false);
+  const sections = Boolean(states?.pc && states.plus !== 'none');
+  const moveTo = moveTargetOf({ ...doc, place }, sections, Boolean(!states || states.plus === 'ready'));
   const pending = useStore(store, state => Boolean(state.pending[id] || state.creatingUnder[id]));
   const sync = useStore(store, state => state.sync[id]);
   const error = useStore(store, state => state.errors[id] ?? state.errors[state.creatingUnder[id] ?? '']);
@@ -510,14 +514,17 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       {listOpener}
       <strong>{pageName(doc)}</strong>
       {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
-      {(onDelete || onShare) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+      {(onDelete || onShare || moveTo) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
       {canComment && <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
         onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>}
     </header>}
     {pageMenu && <PageMenu onShare={onShare} state={pageMenu} onClose={() => setPageMenu(null)}
+      onMove={moveTo ? () => { setMoving(true); setPageMenu(null); } : undefined}
+      moveLabel={moveTo ? t(moveTo === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
       onDelete={onDelete && (() => onDelete(id))} />}
+    {moving && moveTo && <MoveDialog store={store} pages={[{ ...doc, place }]} to={moveTo} onClose={() => setMoving(false)} onOpen={next => open([next])} />}
     {!row && storage && <StorageBanner client={storage.client} openStorage={storage.open} />}
     <div className="wp-scroll">
       <article className="wp-document">

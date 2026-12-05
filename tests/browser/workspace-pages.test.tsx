@@ -1,10 +1,22 @@
-import { expect, test, vi } from 'vitest';
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { PageTree } from '../../web/ui/workspace-pages/tree/PageTree';
+import { moveTargetOf } from '../../web/ui/workspace-pages/MoveDialog';
 import { createWorkspaceHttpTransport } from '../../web/ui/data/workspace-http';
 import { deleteWithUndo } from '../../web/ui/workspace-pages/delete-page';
 import { dayOf } from '../../web/ui/workspace-pages/database/model';
 import { moveTarget, textSplice, type Page } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
+
+vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
+vi.mock('../../web/i18n.mjs', async importOriginal => ({
+  ...await importOriginal<Record<string, unknown>>(),
+  t: (key: string) => key,
+}));
+
+afterEach(cleanup);
 
 const item = (id: string, parentId: string | null, position: number): Page =>
   ({ id, parentId, position, title: id, kind: 'page', inline: false, generation: 1, revision: 0, createdAt: '', updatedAt: '' });
@@ -206,4 +218,99 @@ test('places instants on calendar days in the display timezone, not UTC', () => 
   expect(dayOf({ instant: '2026-12-01T15:30:00Z', timeZone: 'Asia/Tokyo' }, 'Asia/Tokyo')).toBe('2026-12-02');
   expect(dayOf({ instant: '2026-12-01T15:30:00Z', timeZone: 'Asia/Tokyo' }, 'America/Los_Angeles')).toBe('2026-12-01');
   expect(dayOf({ date: '2026-12-02' }, 'Asia/Tokyo')).toBe('2026-12-02');
+});
+
+// The move between this PC and Plus: a host with both places and the move endpoints the screen uses.
+function moveHost({ overCapacity = false, workspace }: { overCapacity?: boolean; workspace?: unknown } = {}) {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  }
+  let finishMove: ((error?: unknown) => void) | undefined;
+  const control = { hold: false };
+  const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
+    if (operation === 'capabilities') return {};
+    if (operation === 'defaultPlace') return { value: 'plus' };
+    if (operation === 'listPages') return input.place === 'pc' ? [item('pc-page', null, 0)] : [item('plus-page', null, 0)];
+    if (operation === 'movePlan') return { to: input.to, pages: 1, databases: 0, rows: 0, attachments: 1, attachmentBytes: 500_000, comments: 0, cut: [], overCapacity };
+    if (operation === 'storageUsage') return { usedBytes: 1_000_000, limitBytes: 2_000_000, remainingBytes: overCapacity ? 100_000 : 1_000_000 };
+    if (operation === 'pageSharing') return input.action === 'settings' ? { publications: [], guests: [] } : { grants: [] };
+    if (operation === 'movePages') {
+      if (control.hold) { control.hold = false; return new Promise((_resolve, reject) => { finishMove = error => reject(error); }); }
+      return { to: input.to, pages: 1, databases: 0, rows: 0, attachments: 1, attachmentBytes: 500_000, comments: 0, cut: [], overCapacity: false, rootIds: ['moved-page'], pageIds: { 'pc-page': 'moved-page', 'plus-page': 'moved-page' } };
+    }
+    if (operation === 'moveStatus') return { running: { done: 0, total: 2 }, pending: [], kept: [] };
+    if (operation === 'moveStop') return { requestId: input.requestId, stopping: true };
+    throw new Error(`unexpected ${operation}`);
+  });
+  const switcher = workspace ? {
+    getState: () => workspace, subscribe: () => () => {}, ready: async () => {}, select: async () => {}, create: async () => {},
+    scope: { getSnapshot: () => 0, subscribe: () => () => {} },
+  } : undefined;
+  const client = { request, places: true, workspaces: switcher } as unknown as WorkspaceClient;
+  return { request, store: createPagesStore(client), holdNext() { control.hold = true; }, stopMove(error?: unknown) { finishMove?.(error); } };
+}
+async function mountMoveHost(options: Parameters<typeof moveHost>[0] = {}) {
+  const fake = moveHost(options);
+  render(<PageTree store={fake.store} path={[]} open={() => {}} onDelete={() => {}} />);
+  await act(async () => { await fake.store.loadTree(); });
+  return fake;
+}
+
+test('the page menu moves a page after a confirmation and the result offers the moved page', async () => {
+  await mountMoveHost();
+  const pc = screen.getByRole('region', { name: 'workspacePages.places.pc' });
+  fireEvent.click(within(pc).getByRole('button', { name: /workspacePages\.pages\.pageMore/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'workspacePages.move.toPlus' }));
+  const dialog = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect(within(dialog).getByText('workspacePages.move.whatMoves')).toBeTruthy();
+  expect(within(dialog).getByText('workspacePages.move.plusCapacity')).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  const done = await screen.findByRole('dialog', { name: 'workspacePages.move.donePlus' });
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.open' })).toBeTruthy();
+});
+
+test('insufficient Plus capacity disables the move and names the way to the plan', async () => {
+  const billing = vi.fn();
+  const fake = moveHost({ overCapacity: true });
+  render(<PageTree store={fake.store} path={[]} open={() => {}} entrance={{ billing }} />);
+  await act(async () => { await fake.store.loadTree(); });
+  fireEvent.click(within(screen.getByRole('region', { name: 'workspacePages.places.pc' })).getByRole('button', { name: /workspacePages\.pages\.pageMore/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'workspacePages.move.toPlus' }));
+  const dialog = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect(within(dialog).getByRole('button', { name: 'workspacePages.move.move' })).toHaveProperty('disabled', true);
+  expect(within(dialog).getByText('workspacePages.move.short')).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.planManage' }));
+  expect(billing).toHaveBeenCalledTimes(1);
+});
+
+test('stopping a move asks the host to stop it and the page is left where it was', async () => {
+  const fake = moveHost();
+  render(<PageTree store={fake.store} path={[]} open={() => {}} />);
+  await act(async () => { await fake.store.loadTree(); });
+  fireEvent.click(within(screen.getByRole('region', { name: 'workspacePages.places.pc' })).getByRole('button', { name: /workspacePages\.pages\.pageMore/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'workspacePages.move.toPlus' }));
+  const dialog = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  fake.holdNext();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  const moving = await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  expect(within(moving).queryByRole('button', { name: 'dialog.close' })).toBeNull();
+  await act(async () => { fireEvent.click(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })); });
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'movePages' && typeof input.requestId === 'string')).toBe(true);
+  expect(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })).toBeTruthy();
+  expect(screen.getAllByText('pc-page').length).toBeGreaterThan(0);
+});
+
+test('an expired personal Plus is read-only with a move-all action, and a team workspace never offers moving to this PC', async () => {
+  const workspace = {
+    status: 'ready', current: 'personal', failed: false,
+    items: [{ id: 'personal', name: '自分', kind: 'personal', role: 'owner', group: 'personal', writable: false, deleteAt: '2026-12-31T00:00:00Z' }],
+  };
+  await mountMoveHost({ workspace });
+  const plus = screen.getByRole('region', { name: /workspacePages\.places\.plus/ });
+  expect(within(plus).getByText('workspacePages.move.readOnly')).toBeTruthy();
+  expect(within(plus).getByRole('button', { name: 'workspacePages.move.moveAllToPc' })).toBeTruthy();
+  expect(within(plus).queryByRole('button', { name: /workspacePages\.places\.addTo/ })).toBeNull();
+  expect(moveTargetOf({ ...item('team-page', null, 0), place: 'plus' }, false, true)).toBeUndefined();
+  expect(moveTargetOf({ ...item('pc-page', null, 0), place: 'pc' }, true, true)).toBe('plus');
 });
