@@ -2692,9 +2692,12 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 #contextStrip > .context-meter-wrap{order:2;flex:none}
 #contextStrip > .context-strip-status{order:3}
 #contextStrip > .usage-chip{order:4;margin-left:0;flex:none}
-#thContextStrip > .usage-chip{order:1}
+#thContextStrip > .work-entry{order:1;margin-left:auto}
+#thContextStrip > .context-meter-wrap{order:2;flex:none}
+#thContextStrip > .context-strip-status{order:3}
+#thContextStrip > .usage-chip{order:4;margin-left:0;flex:none}
 /* 列が狭く、縮めた形でも入り切らないとき（compaction.css の .tight）だけ、札を縮めて中を切る */
-#contextStrip.tight > :is(.context-meter-wrap,.usage-chip){flex:0 1 auto;min-width:0}
+:is(#contextStrip,#thContextStrip).tight > :is(.context-meter-wrap,.usage-chip){flex:0 1 auto;min-width:0}
 /* 子の会話のモーダルの入力欄の上の帯。メインの帯と同じ並び・寸法で、文脈の使用量（メニュー付き）・圧縮の状態・使用量のチップを出す */
 #wkContextStrip{padding:0;margin-bottom:8px;min-height:28px;gap:8px}
 #wkContextStrip::before{content:"";flex:1}
