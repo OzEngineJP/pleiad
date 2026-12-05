@@ -305,13 +305,14 @@ export function PageTree({ store, path, open, onDelete, onShare, entrance }: {
       </section>
       {states?.plus === 'ready' ? <section className="wp-place" aria-label={placeName('plus')}>
         <div className="wp-place-head">
-          <h3>{placeIcon('plus')}{placeName('plus')}{expiredPersonal && <span className="wp-place-note-inline">{withoutContract ? t('workspacePages.move.noContract') : t('workspacePages.move.readOnly')}</span>}</h3>
+          <h3>{placeIcon('plus')}{placeName('plus')}</h3>
           {expiredPersonal ? <Button type="button" className="wp-place-link" onClick={() => {
             const roots = rootsOf('plus').filter(page => !page.parentId);
             if (roots.length) setMoving({ pages: roots, to: 'pc' });
           }}>{t('workspacePages.move.moveAllToPc')}</Button> : !readOnly && structureOf('plus') && <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.places.addTo', { place: placeName('plus') })}
             onClick={() => add(null, false, 'plus')}><Icon name="plus" /></Button>}
         </div>
+        {expiredPersonal && <p className="wp-place-state">{withoutContract ? t('workspacePages.move.noContract') : t('workspacePages.move.readOnly')}</p>}
         {tree('plus', placeName('plus'))}
       </section> : states?.plus === 'loggedOut' || states?.plus === 'free' ? <section className="wp-place" aria-label={placeName('plus')}>
         <div className="wp-place-head"><h3>{placeIcon('plus')}{placeName('plus')}</h3></div>

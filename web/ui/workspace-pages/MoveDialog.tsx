@@ -7,6 +7,7 @@ import { Icon } from './Icon';
 import { pageName, type Page, type Place } from './model';
 import type { PagesStore } from './pages-store';
 import { withPlace } from './workspace-client';
+import { levelName } from './sharing/api';
 
 type Cut = { kind: string; pageId?: string; page?: string; databaseId?: string; database?: string; property?: string; block?: string };
 type Plan = {
@@ -17,9 +18,17 @@ type Result = Plan & { rootIds: string[]; pageIds: Record<string, string>; keptO
 type Usage = { usedBytes: number; limitBytes: number; remainingBytes: number };
 type ShareSettings = { publications?: unknown[]; guests?: { used_by_name?: string | null; access?: string }[] };
 type ShareGrants = { grants?: { name?: string | null; principal?: string; access: number }[]; memberDefault?: { effective: number } | null };
+type ShareInfo = { page: string; settings?: ShareSettings; grants?: ShareGrants };
+type PendingMove = { requestId: string; to: Place; pageIds: string[]; state: string };
+type MoveStatus = {
+  running?: { requestId: string; to: Place; done: number; total: number; stopping?: boolean; stoppable?: boolean } | null;
+  pending?: PendingMove[]; kept?: unknown[];
+};
 
 // i18n-dynamic: ui:workspacePages.move.
+// i18n-dynamic: ui:workspacePages.sharing.
 const PROGRESS_POLL_MS = 120; // wait: 移動の進み具合を画面に映す間隔
+const DOWNLOAD_URL_REVOKE_MS = 1000; // wait: ブラウザーが保存要求を取り出すまで ZIP の URL を残す
 const other = (place: Place): Place => place === 'pc' ? 'plus' : 'pc';
 const moveTo = (place: Place) => t(place === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus');
 
@@ -40,20 +49,35 @@ function countRows(plan: Plan) {
   return rows;
 }
 
-function shareRows(settings?: ShareSettings, grants?: ShareGrants) {
+function shareRows(entries: ShareInfo[]) {
   const rows: ReactNode[] = [];
-  const people = new Map<string, string>();
-  for (const grant of grants?.grants ?? []) {
-    const name = grant.name ?? grant.principal ?? '';
-    if (name) people.set(name, String(grant.access));
+  const people = new Map<string, { name: string; access: string; page: string }>();
+  const accessLabel = (access: number | string | undefined) => {
+    const level = typeof access === 'number' ? levelName(access) : access;
+    return level ? t(`workspacePages.sharing.${level}`) : '';
+  };
+  for (const entry of entries) {
+    for (const grant of entry.grants?.grants ?? []) {
+      const name = grant.name ?? grant.principal ?? '';
+      if (name) people.set(`${entry.page}:${name}`, { name, access: accessLabel(grant.access), page: entry.page });
+    }
+    for (const guest of entry.settings?.guests ?? []) {
+      const name = guest.used_by_name ?? '';
+      if (name) people.set(`${entry.page}:${name}`, { name, access: accessLabel(guest.access), page: entry.page });
+    }
   }
-  for (const guest of settings?.guests ?? []) {
-    const name = guest.used_by_name ?? '';
-    if (name) people.set(name, guest.access ?? '');
+  const many = entries.length > 1;
+  for (const person of people.values()) {
+    const shown = many ? `${person.page} / ${person.name}` : person.name;
+    rows.push(<div key={shown} className="wp-move-line"><Icon name="people" /><span>{shown}</span><strong>{person.access}</strong></div>);
   }
-  for (const [name, access] of people) rows.push(<div key={name} className="wp-move-line"><Icon name="people" /><span>{name}</span><strong>{access}</strong></div>);
-  if (settings?.publications?.length) rows.push(<div key="pub" className="wp-move-line"><Icon name="link" /><span>{t('workspacePages.move.webPublication')}</span><strong>{t('workspacePages.move.published')}</strong></div>);
-  if (!rows.length && (settings || grants)) rows.push(<div key="share" className="wp-move-line"><Icon name="people" /><span>{t('workspacePages.move.sharing')}</span><strong>{t('workspacePages.move.removed')}</strong></div>);
+  for (const entry of entries) {
+    if (entry.settings?.publications?.length) {
+      const shown = many ? `${entry.page} / ${t('workspacePages.move.webPublication')}` : t('workspacePages.move.webPublication');
+      rows.push(<div key={`${entry.page}:publication`} className="wp-move-line"><Icon name="link" /><span>{shown}</span><strong>{t('workspacePages.move.published')}</strong></div>);
+    }
+  }
+  if (!rows.length) rows.push(<div key="none" className="wp-move-line"><Icon name="people" /><span>{t('workspacePages.move.noSharing')}</span></div>);
   return rows;
 }
 
@@ -107,27 +131,36 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
   const title = pageName(pages[0] ?? { kind: 'page', title: '' });
   const [plan, setPlan] = useState<Plan>();
   const [usage, setUsage] = useState<Usage>();
-  const [sharing, setSharing] = useState<{ settings?: ShareSettings; grants?: ShareGrants }>({});
+  const [sharing, setSharing] = useState<ShareInfo[]>([]);
   const [result, setResult] = useState<Result>();
   const [running, setRunning] = useState<{ requestId: string; done: number; total: number }>();
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [interrupted, setInterrupted] = useState<PendingMove>();
+  const [stopState, setStopState] = useState<'asked' | 'late' | 'failed'>();
+  const [unstoppable, setUnstoppable] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [abandoning, setAbandoning] = useState(false);
   const request = useRef('');
   const download = useRef<HTMLAnchorElement>(null);
   const client = store.client.places ? withPlace(store.client, 'plus') : store.client;
 
   useEffect(() => {
     const controller = new AbortController();
+    void refreshInterrupted();
     store.client.request<Plan>('movePlan', { pageIds: roots, to }, { signal: controller.signal }).then(setPlan, failed => {
       if (!controller.signal.aborted) setError((failed as Error).message || t('workspacePages.move.failed'));
     });
     if (to === 'plus') client.request<Usage>('storageUsage', {}, { signal: controller.signal }).then(setUsage, () => {});
     if (to === 'pc') {
-      const shareClient = store.clientOf(roots[0]);
-      Promise.all([
-        shareClient.request<ShareSettings>('pageSharing', { action: 'settings', pageId: roots[0] }, { signal: controller.signal }).catch(() => undefined),
-        shareClient.request<ShareGrants>('pageSharing', { action: 'grants', pageId: roots[0] }, { signal: controller.signal }).catch(() => undefined),
-      ]).then(([settings, grants]) => { if (!controller.signal.aborted) setSharing({ settings, grants }); });
+      Promise.all(pages.map(async page => {
+        const shareClient = store.clientOf(page.id);
+        const [settings, grants] = await Promise.all([
+          shareClient.request<ShareSettings>('pageSharing', { action: 'settings', pageId: page.id }, { signal: controller.signal }).catch(() => undefined),
+          shareClient.request<ShareGrants>('pageSharing', { action: 'grants', pageId: page.id }, { signal: controller.signal }).catch(() => undefined),
+        ]);
+        return { page: pageName(page), settings, grants };
+      })).then(entries => { if (!controller.signal.aborted) setSharing(entries); });
     }
     return () => controller.abort();
   }, [store, to, roots.join()]);
@@ -135,35 +168,81 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
   useEffect(() => {
     if (!running || result) return;
     const timer = window.setInterval(() => {
-      void store.client.request<{ running?: { done: number; total: number } | null }>('moveStatus', {}).then(status => {
-        if (status.running) setRunning(current => current ? { ...current, ...status.running } : current);
+      void store.client.request<MoveStatus>('moveStatus', {}).then(status => {
+        const now = status.running;
+        if (!now) return;
+        setRunning(current => current ? { ...current, done: now.done, total: now.total } : current);
+        if (now.stoppable === false) setUnstoppable(true);
       }).catch(() => {});
     }, PROGRESS_POLL_MS);
     return () => window.clearInterval(timer);
   }, [Boolean(running), Boolean(result), store]);
 
-  async function start() {
-    if (!plan || plan.overCapacity) return;
-    const requestId = crypto.randomUUID();
+  /** A move that stopped half way is still on the host: the same request ID finishes it, giving up puts the pages back */
+  async function refreshInterrupted() {
+    const status = await store.client.request<MoveStatus>('moveStatus', {}).catch(() => undefined);
+    const pending = status?.pending?.find(move => move.requestId === request.current) ?? status?.pending?.[0];
+    setInterrupted(pending);
+    if (pending) request.current = pending.requestId;
+    return pending;
+  }
+
+  async function run(requestId: string, ids: string[], place: Place, total: number) {
     request.current = requestId;
     setError('');
-    setRunning({ requestId, done: 0, total: Math.max(1, plan.pages + plan.attachments) });
+    setNotice('');
+    setStopState(undefined);
+    setUnstoppable(false);
+    setRunning({ requestId, done: 0, total });
     try {
-      const moved = await store.client.request<Result>('movePages', { pageIds: roots, to, requestId });
+      const moved = await store.client.request<Result>('movePages', { pageIds: ids, to: place, requestId });
       setResult(moved);
+      setInterrupted(undefined);
+      request.current = '';
       setRunning(undefined);
       store.retry('tree');
     } catch (failed) {
       setRunning(undefined);
       const code = (failed as { code?: string }).code;
       setError(code === 'STOPPED' ? t('workspacePages.move.stopped') : (failed as Error).message || t('workspacePages.move.failed'));
+      if (code === 'STOPPED') request.current = '';
+      await refreshInterrupted();
       store.retry('tree');
     }
   }
 
+  async function start() {
+    if (!plan || plan.overCapacity) return;
+    await run(request.current || crypto.randomUUID(), roots, to, Math.max(1, plan.pages + plan.attachments));
+  }
+
+  async function resume() {
+    if (!interrupted) return;
+    await run(interrupted.requestId, interrupted.pageIds, interrupted.to, Math.max(1, interrupted.pageIds.length));
+  }
+
+  async function giveUp() {
+    if (!interrupted || abandoning) return;
+    setAbandoning(true);
+    try {
+      await store.client.request('moveAbandon', { requestId: interrupted.requestId });
+      request.current = '';
+      setInterrupted(undefined);
+      setError('');
+      setNotice(t('workspacePages.move.givenUp'));
+      store.retry('tree');
+    } catch (failed) {
+      setError((failed as Error).message || t('workspacePages.move.failed'));
+    } finally { setAbandoning(false); }
+  }
+
   async function stop() {
-    if (!request.current) return;
-    await store.client.request('moveStop', { requestId: request.current }).catch(() => {});
+    if (!request.current || stopState === 'asked') return;
+    setStopState('asked');
+    try {
+      const answer = await store.client.request<{ stopping?: boolean; stoppable?: boolean }>('moveStop', { requestId: request.current });
+      if (answer?.stoppable === false || answer?.stopping === false) { setStopState('late'); setUnstoppable(true); }
+    } catch { setStopState('failed'); }
   }
 
   async function exportZip() {
@@ -183,7 +262,9 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
         link.download = `${title || 'pages'}.zip`;
         link.click();
       }
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_REVOKE_MS);
+    } catch (failed) {
+      setError((failed as Error).message || t('workspacePages.move.exportFailed'));
     } finally { setExporting(false); }
   }
 
@@ -198,16 +279,20 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
       {!running && <DialogClose onClose={onClose} />}
     </header>
     {error && <p className="wp-sharing-alert" role="alert">{error}</p>}
+    {notice && <p className="wp-sharing-note" role="status">{notice}</p>}
     {running ? <div className="wp-move-progress" role="status">
       <div className="wp-move-bar"><span style={{ width: `${Math.min(100, running.total ? running.done / running.total * 100 : 0)}%` }} /></div>
       <p>{t('workspacePages.move.progress', { done: running.done, total: running.total })}</p>
-      <div className="wp-sharing-actions"><Button type="button" className="btn" onClick={() => void stop()}>{t('workspacePages.move.stop')}</Button></div>
+      {(stopState === 'late' || unstoppable) && <p className="wp-sharing-note">{t('workspacePages.move.stopLate')}</p>}
+      {stopState === 'asked' && !unstoppable && <p className="wp-sharing-note">{t('workspacePages.move.stopAsked')}</p>}
+      {stopState === 'failed' && <p className="wp-sharing-alert" role="alert">{t('workspacePages.move.stopFailed')}</p>}
+      <div className="wp-sharing-actions"><Button type="button" className="btn" disabled={stopState === 'asked' || unstoppable} onClick={() => void stop()}>{t('workspacePages.move.stop')}</Button></div>
     </div> : result ? <>
       <section className="wp-move-section"><h3>{t('workspacePages.move.moved')}</h3>{countRows({ ...plan!, ...result })}</section>
       {result.cut.length > 0 && <section className="wp-move-section"><h3>{t('workspacePages.move.removedRelations', { count: result.cut.length })}</h3>
         {result.cut.map((entry, index) => <div key={index} className="wp-move-line"><Icon name="link" /><span>{cutText(entry)}</span></div>)}
       </section>}
-      {to === 'pc' && <section className="wp-move-section"><h3>{t('workspacePages.move.removedThings')}</h3>{shareRows(sharing.settings, sharing.grants)}</section>}
+      {to === 'pc' && <section className="wp-move-section"><h3>{t('workspacePages.move.removedThings')}</h3>{shareRows(sharing)}</section>}
       {result.keptOnPlus?.length ? <p className="wp-sharing-note">{t('workspacePages.move.keptOnPlus')}</p> : null}
       <div className="wp-sharing-actions">
         {to === 'pc' && <Button type="button" className="btn" disabled={exporting} onClick={() => void exportZip()}>{t('workspacePages.move.export')}</Button>}
@@ -217,9 +302,17 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
           if (first) onOpen?.(first);
         }}>{t('workspacePages.move.open')}</Button>
       </div>
+    </> : interrupted ? <>
+      <section className="wp-move-section"><h3>{t('workspacePages.move.interrupted')}</h3>
+        <p className="wp-sharing-note">{t('workspacePages.move.interruptedBody', { count: interrupted.pageIds.length, place: moveTo(interrupted.to) })}</p>
+      </section>
+      <div className="wp-sharing-actions">
+        <Button type="button" className="btn" disabled={abandoning} onClick={() => void giveUp()}>{t('workspacePages.move.giveUp')}</Button>
+        <Button type="button" className="btn btn-primary" disabled={abandoning} onClick={() => void resume()}>{t('workspacePages.move.resume')}</Button>
+      </div>
     </> : plan ? <>
       <section className="wp-move-section"><h3>{t('workspacePages.move.whatMoves')}</h3>{countRows(plan)}</section>
-      {to === 'pc' && <section className="wp-move-section"><h3>{t('workspacePages.move.sharingRemoved')}</h3>{shareRows(sharing.settings, sharing.grants)}</section>}
+      {to === 'pc' && <section className="wp-move-section"><h3>{t('workspacePages.move.sharingRemoved')}</h3>{shareRows(sharing)}</section>}
       {plan.cut.length > 0 && <section className="wp-move-section"><h3>{t('workspacePages.move.cutRelationsTitle', { count: plan.cut.length })}</h3>
         {plan.cut.map((entry, index) => <div key={index} className="wp-move-line"><Icon name="link" /><span>{cutText(entry)}</span></div>)}
       </section>}
