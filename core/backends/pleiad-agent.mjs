@@ -194,6 +194,7 @@ async function relayModel(frame, config, getKey, write, signal) {
   }
   const response = await fetch(config.url, { method: 'POST', headers,
     body: JSON.stringify(body), signal, redirect: 'error' });
+  if (response.status === 401 && config.managed) getKey.invalidate?.(key);
   // The body of an upstream error can include credentials. Send only the status.
   await write({ type: 'model.headers', id: frame.id, status: response.status,
     headers: { 'content-type': response.headers.get('content-type') || 'application/json' } });
@@ -271,7 +272,7 @@ async function replyToHook(runner, frame, signal) {
 async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model, mode, effort, endpoint, emit, onPromptDelivered,
   signal: controller, control, askPermission, agentRuntime, contextRuntime, controlRuntime, shellRuntime,
   computerRuntime, browserRuntime, browserInstructions, pendingDecision, addedInstructions, botInstructions, visualizeInstructions,
-  hooksRuntime, scanOptions, trigger, internal }) {
+  hooksRuntime, scanOptions, trigger, internal, billing }) {
   const signal = controller?.signal;
   const cli = cliPath();
   if (!cli) throw new Error('Configure the Pleiad Agent executable first');
@@ -363,7 +364,10 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
       model ||= Object.keys(catalog ?? {})[0];
       if (!model || !catalog || !Object.hasOwn(catalog, model)) throw new Error('Select an available Pleiad Plus model');
       config = { model, protocol: 'openai', url: plus.url, managed: true, openRouter: true, vision: catalog[model].vision === true, windowTokens: catalog[model].context };
-      getKey = requestSignal => plus.authorization(model, requestSignal);
+      // 払うワークスペースと使った人（料金 v2）。billing の無い呼び出し（古い呼び元）は今までどおり個人
+      getKey = requestSignal => plus.authorization(model, requestSignal, billing);
+      // チャットが券を断ったら（401。PC の時計のずれ・券の失効）、その券は使い回さず次の呼びで取り直す
+      getKey.invalidate = key => plus.invalidate?.(key);
     }
     if (!config.model) throw new Error('Select a Pleiad Agent model');
     if (!internal) await mkdir(homeDir, { recursive: true });
@@ -559,9 +563,9 @@ export const backend = {
   capabilities: CAPABILITY_STATES[ID],
   traits: AGENT_TRAITS[ID],
   internalCallSettings: ({ model, effort }) => ({ model, effort }),
-  async internalTurn({ prompt, model, effort, cwd, endpoint, signal }) {
+  async internalTurn({ prompt, model, effort, cwd, endpoint, signal, billing }) {
     let completion, failure;
-    await runTurn({ prompt, model, effort, cwd: cwd || os.tmpdir(), endpoint, signal: { signal }, internal: true, emit(frame) {
+    await runTurn({ prompt, model, effort, cwd: cwd || os.tmpdir(), endpoint, signal: { signal }, internal: true, billing, emit(frame) {
       if (frame.type === 'completion') completion = { text: frame.text, usage: frame.usage };
       if (frame.type === 'turnResult' && frame.outcome === 'error') failure = frame.error;
     } });
