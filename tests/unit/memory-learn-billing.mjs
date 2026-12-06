@@ -1,0 +1,113 @@
+// 記憶の整理の AI 呼び出しの払い先（料金 v2）: 整理する bot のワークスペースを払い先にし、
+// 同じ束に別のワークスペースの bot が居ても分けて呼ぶ。個人の bot は今までどおり tenantId null。
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { backend as fake } from '../../core/backends/fake.mjs';
+import { createChannelService } from '../../core/channels/service.mjs';
+import { createMemoryService } from '../../core/memory/service.mjs';
+import { createMemoryLearner } from '../../core/memory/learn.mjs';
+import { clock } from '../../core/routines/clock.mjs';
+
+export const name = 'memory-learn-billing';
+export const title = '記憶の整理の払い先: 整理する bot のワークスペース。混在は分け、個人は tenantId null のまま';
+
+const OWL = 'b_owl12345';
+const FOX = 'b_fox12345';
+const W_ORG = '33333333-3333-4333-8333-333333333333';
+const memoryOf = (extra = {}) => ({ autoLearn: true, paused: false, at: '02:00', backend: '', since: 1000, ...extra });
+const statementsOf = (prompt) => JSON.parse(prompt.split('\n').find((line) => line.startsWith('Human statements: ')).slice('Human statements: '.length));
+const sortItemsOf = (prompt) => JSON.parse(prompt.split('\n').find((line) => line.startsWith('Memories: ')).slice('Memories: '.length));
+
+export default async function (t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-billing-'));
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const rows = [
+      { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+    ];
+    const bots = { get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null, list: async () => rows.map((b) => structuredClone(b)) };
+    const channels = createChannelService({ dir: path.join(dir, 'channels') });
+    await channels.start();
+    const memory = createMemoryService({ dataDir: dir, channels });
+    await memory.start();
+    const side = new Map();
+    const calls = [];
+    const host = {
+      store: {
+        getAll: async () => Object.fromEntries(side), get: async (id) => side.get(id) ?? {},
+        getPrefs: async () => ({ backend: 'fake', memoryEpisodeSummary: true }),
+        setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {},
+      },
+      getBackend: (id) => (id === 'fake' ? fake : null), listBackends: () => [fake],
+      resolveModel: async () => '', resolveEffort: async () => '',
+      internalCall: async (req) => {
+        calls.push(req);
+        return { ...(await fake.internalTurn({ prompt: req.prompt })), callId: `call-${calls.length}` };
+      },
+    };
+    const learner = createMemoryLearner({ dataDir: dir, channels, bots, memory, host, clock,
+      readMessages: async (id) => fake.getMessages(id), listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })) });
+
+    // 組織の bot 宛ての投稿と、個人の bot の会話が同じ束に入る形を作る
+    const channel = await channels.create({ name: 'org-work', members: [OWL], workspaceId: W_ORG }, { kind: 'human' });
+    await channels.post({ channelId: channel.id, text: '覚えて: 組織の進捗は一行ずつ伝えてください。', mentions: [OWL] }, { kind: 'human' });
+    const chat = `fake-${crypto.randomUUID()}`;
+    for (const prompt of ['はじめまして。', '覚えて: 個人の返事は結論を最初に書いてください。']) {
+      await fake.runTurn({ sessionId: chat, prompt, cwd: dir, mode: 'default', model: '',
+        emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
+    }
+    side.set(chat, { backend: 'fake', lastModified: Date.now(), bot: { botId: FOX, kind: 'dm' } });
+
+    const run = await learner.runNow();
+    assert.equal(run.changed, 2, '組織の投稿と個人の会話の両方から記憶を書く');
+    const learnerCalls = calls.filter((call) => call.kind === 'learner');
+    assert.equal(learnerCalls.length, 2, 'ワークスペースの違う bot の発言は別の内部呼び出しに分ける');
+    const orgCall = learnerCalls.find((call) => call.billing?.tenantId === W_ORG);
+    const personalCall = learnerCalls.find((call) => call.billing && Object.hasOwn(call.billing, 'tenantId') && call.billing.tenantId === null);
+    assert.ok(orgCall, '組織の bot の整理に組織の tenantId を付ける');
+    assert.ok(personalCall, '個人の bot の整理にも billing を付け、tenantId は null のまま');
+    assert.deepEqual(orgCall.billing, { tenantId: W_ORG, purpose: 'conversation', source: 'internal' });
+    assert.deepEqual(personalCall.billing, { tenantId: null, purpose: 'conversation', source: 'internal' });
+    const orgStatements = statementsOf(orgCall.prompt).map((item) => item.text).join('\n');
+    const personalStatements = statementsOf(personalCall.prompt).map((item) => item.text).join('\n');
+    assert.ok(orgStatements.includes('組織の進捗') && !orgStatements.includes('個人の返事'), '組織の呼び出しに個人の発言を混ぜない');
+    assert.ok(personalStatements.includes('個人の返事') && !personalStatements.includes('組織の進捗'), '個人の呼び出しに組織の発言を混ぜない');
+    t.ok('夜の整理は払い先ごとに分け、個人は null のまま', true);
+
+    // 静かなスレッドの要約（episode）も、要約する bot のワークスペースを払い先にする
+    const episode = await learner.summarizeEpisode({ botId: OWL, channelId: channel.id, threadId: 'thread-1',
+      posts: [{ id: 'p-episode', author: { kind: 'human' }, text: '覚えて: エピソードの整理でも組織の決まりを優先してください。', at: Date.now() }], previous: '' });
+    assert.ok(episode, 'episode の要約を作る');
+    const episodeCall = calls.find((call) => call.kind === 'episode');
+    assert.deepEqual(episodeCall?.billing, { tenantId: W_ORG, purpose: 'conversation', source: 'internal' });
+    t.ok('エピソード要約はその bot のワークスペースを払い先にする', true);
+
+    // 渡す場面の振り分け（sort）も、記憶を持つ bot のワークスペースごとに分ける。
+    // 夜の整理が write した記憶には既定の段が付くので、段なしの行は正本へ直接足す
+    await memory.store.add({ layer: OWL, text: '組織の進捗は一行ずつ伝える決まり', by: { kind: 'human' } });
+    await memory.store.add({ layer: FOX, text: '個人の返事は結論を最初に書く決まり', by: { kind: 'human' } });
+    await learner.learnNow();
+    const sortCalls = calls.filter((call) => call.kind === 'sort');
+    assert.equal(sortCalls.length, 2, 'ワークスペースの違う bot の記憶は別の振り分け呼び出しに分ける');
+    const orgSort = sortCalls.find((call) => call.billing?.tenantId === W_ORG);
+    const personalSort = sortCalls.find((call) => call.billing && Object.hasOwn(call.billing, 'tenantId') && call.billing.tenantId === null);
+    assert.deepEqual(orgSort?.billing, { tenantId: W_ORG, purpose: 'conversation', source: 'internal' });
+    assert.deepEqual(personalSort?.billing, { tenantId: null, purpose: 'conversation', source: 'internal' });
+    const orgSortText = sortItemsOf(orgSort.prompt).map((item) => item.body).join('\n');
+    const personalSortText = sortItemsOf(personalSort.prompt).map((item) => item.body).join('\n');
+    assert.ok(orgSortText.includes('組織の進捗') && !orgSortText.includes('個人の返事'), '組織の振り分けに個人の記憶を混ぜない');
+    assert.ok(personalSortText.includes('個人の返事') && !personalSortText.includes('組織の進捗'), '個人の振り分けに組織の記憶を混ぜない');
+    t.ok('振り分けも記憶を持つ bot のワークスペースごとに分ける', true);
+
+    learner.close();
+    memory.stop();
+    await channels.close();
+  } finally {
+    clearInterval(keepAlive);
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}

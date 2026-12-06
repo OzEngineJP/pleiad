@@ -40,6 +40,7 @@ import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 import { SORT_BATCH_ITEMS, sortItemOf, sortBatchOf, sortPrompt, parseSortAnswer, workspaceOfSources, decideTier } from './sort.mjs';
 import { NIGHTLY_TIER_CHANGES, nightlyItemOf, nightlyMemoryBudget, selectNightlyCandidates, parseTierChanges, decideNightlyTier } from './nightly.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
+import { turnBilling } from '../plus/turn-billing.mjs';
 
 export const LEARNER_ID = 'b_learner';
 export const DEFAULT_LEARN_AT = '02:00';
@@ -176,7 +177,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       memoryLearnAt: [...live, ...rows].map((bot) => bot.memory.at).sort()[0] ?? DEFAULT_LEARN_AT,
       memoryLearnBackend: live.map((bot) => bot.memory.backend).find(Boolean) ?? '',
       memoryLearnFrom: sinces.length ? Math.max(...sinces) : 0, memoryLearnFloor: sinces.length ? Math.min(...sinces) : 0,
-      learnBots: new Map(live.map((bot) => [bot.id, bot.memory])) };
+      learnBots: new Map(live.map((bot) => [bot.id, { ...bot.memory, workspaceId: bot.workspaceId ?? null,
+        ...(bot.workspaceUnavailable === true ? { workspaceUnavailable: true } : {}) }])) };
   }
   async function readPrefs() {
     const prefs = storedPrefs ? await storedPrefs() : await botPrefs();
@@ -250,6 +252,61 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       },
       ofEntry: async (entry) => entry.workspace || workspaceOfSources(entry.sources, { cwdOf: cwdOfSession, workspaceOf: ofCwd }),
     };
+  }
+
+  // 記憶の整理の AI の料金は、整理する bot のワークスペースが払う（pulse・threadCwd と同じ形）。
+  // 払い先の違う bot を 1 回の呼び出しに混ぜられないので、夜の整理・振り分けは払い先ごとに分ける。
+  const billingKey = (billing) => billing.unavailable === true ? 'unavailable' : billing.tenantId ?? 'personal';
+
+  async function botBilling(botId, learnBots = null, cache = new Map()) {
+    if (!cache.has(botId)) {
+      const configured = learnBots?.get(botId);
+      const row = configured && (Object.hasOwn(configured, 'workspaceId') || Object.hasOwn(configured, 'workspaceUnavailable'))
+        ? configured
+        : await bots.get({ botId }).catch(() => null);
+      const workspaceId = typeof row?.workspaceId === 'string' && row.workspaceId ? row.workspaceId : null;
+      cache.set(botId, turnBilling({ workspaceId, unavailable: row?.workspaceUnavailable === true || !row, bot: true, internal: true }));
+    }
+    return cache.get(botId);
+  }
+
+  /** 発言の束を払い先ごとに分ける。複数の bot 宛ての発言は、その workspace の bot 宛ての部分だけを写す */
+  async function splitStatementsByBilling(allItems, learnBots) {
+    const cache = new Map();
+    const groups = new Map();
+    for (const item of allItems) {
+      const ids = [...new Set([item.botId, ...(item.botIds ?? [])].filter((id) => id && (!learnBots || learnBots.has(id))))];
+      const parts = new Map();
+      for (const id of ids) {
+        const billing = await botBilling(id, learnBots, cache);
+        const key = billingKey(billing);
+        if (!parts.has(key)) parts.set(key, { billing, ids: [] });
+        parts.get(key).ids.push(id);
+      }
+      for (const part of parts.values()) {
+        const key = billingKey(part.billing);
+        if (!groups.has(key)) groups.set(key, { billing: part.billing, items: [] });
+        const direct = item.botId && part.ids.includes(item.botId) ? item.botId : null;
+        const mentions = part.ids.filter((id) => id !== direct);
+        const copy = { ...item };
+        if (direct) copy.botId = direct; else delete copy.botId;
+        if (mentions.length || Array.isArray(item.botIds)) copy.botIds = mentions; else delete copy.botIds;
+        groups.get(key).items.push(copy);
+      }
+    }
+    return [...groups.values()];
+  }
+
+  /** 振り分ける記憶を、その記憶を持つ bot の払い先ごとに分ける */
+  async function splitMemoriesByBilling(entries, cache = new Map()) {
+    const groups = new Map();
+    for (const entry of entries) {
+      const billing = await botBilling(entry.layer, null, cache);
+      const key = billingKey(billing);
+      if (!groups.has(key)) groups.set(key, { billing, entries: [] });
+      groups.get(key).entries.push(entry);
+    }
+    return [...groups.values()];
   }
 
   async function collect(scope = null) {
@@ -358,7 +415,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     return { items: items.sort((a, b) => a.at - b.at), cursor: next, deferred, full: full() };
   }
 
-  async function askBackend(prompt, prefs, guard = null, kind = 'learner') {
+  async function askBackend(prompt, prefs, guard = null, kind = 'learner', billing = null) {
     const backendId = prefs.memoryLearnBackend || prefs.backend || host.listBackends()[0]?.id;
     const backend = host.getBackend(backendId);
     if (!backend) throw new Error(`learner backend unavailable: ${backendId}`);
@@ -373,7 +430,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     // 解決の await 中に OFF・停止・世代替わりがあり得る。呼ぶ直前に確かめ、止まっていたら新しい AI 呼び出しへは進まない（中止は失敗・halt にしない）
     if (guard && !(await guard())) throw stopped();
     // 内部呼出し（Issue #180。会話も接続先の履歴も作らない。分離できない backend では INTERNAL_UNAVAILABLE が飛ぶ → 理由付きで停止）
-    const out = await host.internalCall({ kind, backend, prompt, model, effort, mode, cwd, locale: locale() });
+    const out = await host.internalCall({ kind, backend, prompt, model, effort, mode, cwd, locale: locale(), ...(billing ? { billing } : {}) });
     // 利用者の OFF・停止による中止は失敗にしない（旧経路の stopped と同じ扱い。設定に停止理由を出さない）。
     // 処理の上限時間切れと空の回答は、止めたのではなく失敗なので、理由付きの失敗（既存の recordFailure → halted）へ回す
     if (out?.aborted) {
@@ -476,6 +533,19 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     // bot ごとの設定のとき: 自動で整理している bot に向けた発言だけを読み（それ以外は読み飛ばす）、整理の AI は読む bot の設定の接続先を使う
     const learnBots = basePrefs.learnBots ?? null;
     const items = learnBots ? allItems.filter((item) => [item.botId, ...(item.botIds ?? [])].some((id) => id && learnBots.has(id))) : allItems;
+    const groups = await splitStatementsByBilling(items, learnBots);
+    const total = { changed: 0, retiered: 0 };
+    for (const group of groups) {
+      if (!(await mayWrite())) break;
+      const done = await processGroup(group.items, basePrefs, mayWrite, tierBudget, runId, learnBots, group.billing);
+      total.changed += done.changed;
+      total.retiered += done.retiered;
+      if (state.status.halted) break;
+    }
+    return total;
+  }
+
+  async function processGroup(items, basePrefs, mayWrite, tierBudget, runId, learnBots, billing) {
     const backendOf = learnBots ? items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).map((id) => learnBots.get(id)?.backend).find(Boolean) : null;
     const prefs = backendOf ? { ...basePrefs, memoryLearnBackend: backendOf } : basePrefs;
     const resolver = placeResolver();
@@ -505,7 +575,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       budget: nightlyMemoryBudget(estimateTokens(head + concernPrompt + statements)) });
     const prompt = `${head}${concernPrompt}Existing memories: ${JSON.stringify(picked.entries.map(nightlyItemOf))}\n${statements}`;
     if (!(await mayWrite())) return { changed: 0, retiered: 0 };   // memory.list の await 中に OFF/停止/世代替わりがあり得るので、ask の直前に確かめ直す
-    const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayWrite);
+    const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayWrite, 'learner', billing);
     const answer = parseAnswer(typeof response === 'string' ? response : response.text);
     let changed = await writeCandidates(answer.memories, items, response, picked.entries, null, mayWrite, runId, learnBots);
     for (const change of (Array.isArray(answer.concerns) ? answer.concerns : []).slice(0, concerns.length)) {
@@ -535,6 +605,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     if (prefs.learnBots && !prefs.learnBots.has(botId)) return null;   // その bot が自動で整理していなければ、要約もしない
     const human = posts.filter((p) => p.author?.kind === 'human' && !p.taint && !p.deletedAt && p.text?.trim());
     if (!human.length) return null;
+    const billing = await botBilling(botId, prefs.learnBots ?? null);
     const items = human.map((p) => ({ kind: 'post', channelId, threadId, postId: p.id, text: p.text, at: p.at ?? 0 }));
     const existing = (await memory.list()).filter((e) => e.layer === botId && e.tier !== 'archive');
     const transcript = posts.filter((p) => !p.taint && !p.deletedAt && p.state !== 'working' && p.text?.trim()
@@ -547,7 +618,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     let result, response;
     try {
       if (!(await mayWriteSummary(gen))) return null;   // ask 直前にも確かめる（memory.list 等の await 中に OFF/停止され得る）
-      response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, () => mayWriteSummary(gen), 'episode');
+      response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, () => mayWriteSummary(gen), 'episode', billing);
       result = parseLearnerJson(String(typeof response === 'string' ? response : response.text).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
       if (typeof result.summary !== 'string' || !result.summary.trim()) throw new Error('learner returned no episode summary');
     } catch (e) {
@@ -792,11 +863,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   const sortStateOf = (record) => !record ? 'none' : ['going', 'done', 'failed', 'undone'].includes(record.status) ? record.status : 'going';
 
   /** 1 束の問い合わせ。形の壊れた返りは 1 回だけ取り直す。ほかの失敗・中止はそのまま投げる */
-  async function askSort(batch, prefs, mayContinue) {
+  async function askSort(batch, prefs, mayContinue, billing = null) {
     const prompt = sortPrompt(batch);
     for (let attempt = 0; ; attempt++) {
       if (!(await mayContinue())) throw stopped();
-      const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayContinue, 'sort');
+      const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayContinue, 'sort', billing);
       try { return parseSortAnswer(typeof response === 'string' ? response : response.text, batch); }
       catch (e) { if (attempt >= 1 || !/^sort returned /.test(e.message)) throw e; }
     }
@@ -818,6 +889,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const persist = (patch = {}) => sortSave(record = { ...ensureRecord(), ...patch, updatedAt: now() });
     const attempted = new Set();      // この晩に問い合わせた id（答えが無かった・失敗した記憶を、同じ晩に何度も送らない）
     const workspaceFor = placeResolver().ofEntry;
+    const billingCache = new Map();
     let streak = 0, placed = 0;
     try {
       await memory.archiveLegacyPromises();   // 先に既存の約束の保存段を整理する（何度行っても同じ）
@@ -833,11 +905,13 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         const migration = `sort:${record.runId}`;
         const places = new Map();
         for (const entry of chunk) places.set(entry.id, await workspaceFor(entry));
-        const batch = sortBatchOf(chunk.map((entry) => sortItemOf(entry, places.get(entry.id))));
+        // 払い先（記憶を持つ bot のワークスペース）ごとに分ける。混ざっていたら先頭の払い先だけをこの束で送り、残りは次の束へ回す
+        const [group] = await splitMemoriesByBilling(chunk, billingCache);
+        const batch = sortBatchOf(group.entries.map((entry) => sortItemOf(entry, places.get(entry.id))));
         const entries = new Map(chunk.map((entry) => [entry.id, entry]));
         for (const item of batch) attempted.add(item.id);
         let answers;
-        try { answers = await askSort(batch, prefs, mayContinue); }
+        try { answers = await askSort(batch, prefs, mayContinue, group.billing); }
         catch (e) {
           if (e?.stopped) break;
           log('sort batch failed:', String(e?.message ?? e).slice(0, ERROR_MAX));
