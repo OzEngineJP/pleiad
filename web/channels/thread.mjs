@@ -27,6 +27,7 @@ import { replyExcerpt } from './reply-excerpt.mjs';
 import { makeBranchRow } from '../branch-view.mjs';
 import { penGlyph } from '../resend-band.mjs';
 import { createDeck } from './deck.mjs';
+import { createChildHostsCache, childHostsView as buildChildHostsView } from './child-hosts.mjs';
 import { createThreadHead } from './thread-head.mjs';
 import { conversationIcon } from '../conversation-usage.mjs';
 import { isComposingKey, isMac } from '../keyboard.mjs';
@@ -154,25 +155,16 @@ export function createThread(host) {
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
   });
 
-  /** 会話ごとの「子にも許可」の読み込み結果（sessionId → { status, hosts, seq }。null は一覧未設定 = 制限なし） */
-  const childHostsCache = new Map();
-  let childHostsSeq = 0;
-
-  function ensureChildHosts(sessionId, { force = false } = {}) {
-    if (!sessionId || typeof host.invoke !== 'function') return;
-    const current = childHostsCache.get(sessionId);
-    if (!force && current && (current.status === 'loading' || current.status === 'loaded')) return;
-    const seq = ++childHostsSeq;
-    childHostsCache.set(sessionId, { status: 'loading', hosts: current?.hosts, seq });
-    host.invoke('sessions.childHosts', { sessionId }).then((got) => {
-      if (childHostsCache.get(sessionId)?.seq !== seq) return;
-      childHostsCache.set(sessionId, { status: 'loaded', hosts: Array.isArray(got?.hosts) ? got.hosts : null, seq });
-      if (S.ready && S.threadId) composer.refresh();
-    }, () => {
-      if (childHostsCache.get(sessionId)?.seq !== seq) return;
-      childHostsCache.set(sessionId, { status: 'error', hosts: current?.hosts, seq });
-      if (S.ready && S.threadId) composer.refresh();
-    });
+  /**
+   * 会話ごとの「子にも許可」の読み込み結果（web/channels/child-hosts.mjs）。取りに行くのは描画の外だけ:
+   * スレッドを読み終えたとき（load）・ポップを開いたとき（place.onOpen。強制）・知らせを受けたとき（channelThread）。childHostsView は読むだけ
+   */
+  const childHosts = createChildHostsCache({
+    invoke: (op, args) => host.invoke(op, args),
+    onChange: () => { if (S.ready && S.threadId) composer.refresh(); },
+  });
+  function ensureChildHosts(sessionId, opts) {
+    if (typeof host.invoke === 'function') childHosts.ensure(sessionId, opts);
   }
 
   /**
@@ -206,52 +198,10 @@ export function createThread(host) {
 
   const placeHosts = () => pickerHosts({ local: host.localHost?.() ?? { id: 'local', name: '' }, remoteHosts: host.remoteHosts?.() ?? null, plusHosts: host.plusHosts?.() ?? null });
 
-  /**
-   * 「子にも許可」の画面の状態。
-   * 会話が無い新しいスレッドは未選択なら []（0 台）。既存の会話は sessions.childHosts を読み、一覧が無い（null）ときは全ホストに展開せず「子への制限なし」で表示する
-   */
-  function childHostsView(bot, session, hosts) {
-    const mainHostId = hosts[0]?.id ?? 'local';
-    const noOtherHosts = hosts.length < 2 || !S.threadId;
-    if (!session.sessionId) {
-      const saved = S.thread?.placeChoice?.[bot.id]?.childHosts;
-      return {
-        childHostIds: Array.isArray(saved) ? saved.filter((id) => id !== mainHostId) : [],
-        childDisabled: noOtherHosts,
-      };
-    }
-    const entry = childHostsCache.get(session.sessionId);
-    if (!entry) ensureChildHosts(session.sessionId);
-    const latest = childHostsCache.get(session.sessionId);
-    if (latest?.hosts !== undefined) {
-      if (latest.hosts === null) {
-        return {
-          childHostIds: [],
-          childDisabled: noOtherHosts,
-          summaryNote: t('ui:composer.place.childUnrestricted'),
-          explanation: t('ui:composer.place.childUnrestrictedNote'),
-        };
-      }
-      return {
-        childHostIds: latest.hosts.filter((id) => id !== mainHostId),
-        childDisabled: noOtherHosts,
-      };
-    }
-    if (latest?.status === 'error') {
-      return {
-        childHostIds: [],
-        childDisabled: true,
-        summaryNote: t('ui:composer.place.childLoadFailedSummary'),
-        explanation: t('ui:composer.place.childLoadFailed'),
-      };
-    }
-    return {
-      childHostIds: [],
-      childDisabled: true,
-      summaryNote: t('ui:composer.place.childLoadingSummary'),
-      explanation: t('ui:composer.place.childLoading'),
-    };
-  }
+  /** 「子にも許可」の画面の状態（読むだけ。描画から取得は始めない）。組み立ては web/channels/child-hosts.mjs */
+  const childHostsView = (bot, session, hosts) => buildChildHostsView({
+    cache: childHosts, session, hosts, hasThread: Boolean(S.threadId), savedHosts: S.thread?.placeChoice?.[bot.id]?.childHosts,
+  });
 
   /** 入力欄の作業場所の選びを保存する（フォルダー・子にも許可）。断られたら入力欄の下に出し、画面は保存済みの形へ戻す */
   function savePlace(choice) {
@@ -260,7 +210,7 @@ export function createThread(host) {
     return host.invoke('channels.setThreadPlace', { channelId: S.channelId, threadId: S.threadId, botId: bot.id, ...choice })
       .then((res) => {
         if (choice.childHosts !== undefined && res?.sessionId) {
-          childHostsCache.set(res.sessionId, { status: 'loaded', hosts: Array.isArray(res.childHosts) ? res.childHosts : null, seq: ++childHostsSeq });
+          childHosts.store(res.sessionId, res.childHosts);
         }
       })
       .catch((err) => composer.say(t('channels:thread.place.saveFailed', { error: err?.message ?? String(err) }), true))
@@ -899,7 +849,7 @@ export function createThread(host) {
   function reset() {
     Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map() });
     answerTarget = null; answerOpener = null; paintAnswerTarget();
-    toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHostsCache.clear();
+    toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
     perms.replaceChildren();
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
@@ -943,6 +893,7 @@ export function createThread(host) {
       paintPlaceholder();
       syncContext();
       syncSubs();
+      ensureChildHosts(receiverSession()?.sessionId);   // 開く前に読んでおく（描画の外。入力欄の描き直しは onChange）
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       paintPendingPerms();
       refreshPending();
@@ -1414,10 +1365,8 @@ export function createThread(host) {
       const retitled = (S.thread?.title ?? '') !== (ev.thread.title ?? '');
       const placeChanged = JSON.stringify(S.thread?.placeChoice ?? null) !== JSON.stringify(ev.thread.placeChoice ?? null);
       S.thread = { autoTitle: S.thread?.autoTitle, ...ev.thread };
-      if (placeChanged) {
-        const sid = receiverSession()?.sessionId;
-        if (sid) ensureChildHosts(sid, { force: true });
-      }
+      // 選びが変わったら取り直す。会話が新しくなった（スレッドの sessions が動いた）ときは、まだ読んでいない会話だけ読む（描画の中では取らない）
+      ensureChildHosts(receiverSession()?.sessionId, { force: placeChanged });
       paintRdiv();
       if (threadReadOnly()) composer.edit.end({ restore: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));
