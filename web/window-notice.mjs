@@ -26,6 +26,8 @@ export function windowView(event, t = translate) {
         action: 'reload', actionLabel: t('app.hostWindow.signedOut.action') }) };
     }
     case 'access-denied': {
+      const unavailable = reason === 'host_unavailable' && noticeOf({ state, reason, host, code, name });
+      if (unavailable) return { label: '', overlay: view(unavailable, { host, name, code }, t, shown) };
       const removed = reason === 'host_removed';
       const id = removed ? 'removed' : 'blocked';
       // i18n-dynamic: app.remoteStop.

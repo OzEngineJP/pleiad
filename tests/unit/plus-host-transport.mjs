@@ -426,6 +426,49 @@ scenario('a window whose host left the list, or whose list cannot be read, repor
   assert.equal(transport.status.state, 'connecting', 'the base is untouched');
 });
 
+scenario('a ticket 404 for a host still in the list is not reported as removal', async t => {
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, team.id, otherPc);
+  const { transport, mounts } = fixture(t, { hostMemory, hosts: [cloud, otherPc],
+    send({ path }) {
+      if (path.startsWith('/session/hosts?')) return json({ hosts: [cloud, otherPc] });
+      if (path.endsWith('/ticket')) return json({ error: { code: 'not_found' } }, 404);
+    } });
+  await transport.connect();
+  const win = openPcWindow(transport, otherPc.id);
+  await until(() => mounts.length === 2);
+  await mounts[1].tickets();
+  mounts[1].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => win.last()?.state === 'access-denied');
+  assert.equal(win.last().reason, 'host_unavailable');
+  assert.equal(win.last().httpStatus, 404);
+  assert.deepEqual(hostMemory.read(basicAccount.accountId, team.id), { last: otherPc.id, approved: [otherPc.id], windows: undefined });
+});
+
+scenario('a ticket 404 whose host-list check fails is not reported as removal', async t => {
+  let failList = false;
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, team.id, otherPc);
+  const { transport, mounts } = fixture(t, { hostMemory, hosts: [cloud, otherPc],
+    send({ path }) {
+      if (path.startsWith('/session/hosts?')) {
+        if (failList) return json({ error: { code: 'plus_unavailable' } }, 500);
+        return json({ hosts: [cloud, otherPc] });
+      }
+      if (path.endsWith('/ticket')) return json({ error: { code: 'not_found' } }, 404);
+    } });
+  await transport.connect();
+  const win = openPcWindow(transport, otherPc.id);
+  await until(() => mounts.length === 2);
+  await mounts[1].tickets();
+  failList = true;
+  mounts[1].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => win.last()?.state === 'error');
+  assert.equal(win.last().reason, 'plus_unavailable');
+  assert.equal(win.last().httpStatus, 500);
+  assert.deepEqual(hostMemory.read(basicAccount.accountId, team.id), { last: otherPc.id, approved: [otherPc.id], windows: undefined });
+});
+
 scenario('windows keep their connection when the base retries, and close with the base only when the workspace changes or the transport closes', async t => {
   const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc] });
   assert.equal(transport.openWindow(otherPc.id, { frame: {}, onState() {} }), null, 'no window before the account and workspace are known');
@@ -696,9 +739,13 @@ scenario('host memory keeps approved PCs, the last PC and the open windows per a
 
 scenario('a shared PC removed while open turns its 404 ticket failure into access-denied with host_removed', async t => {
   let removed = false;
-  const { transport, mounts } = fixture(t, {
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, team.id, pc);
+  const { transport, mounts, requests } = fixture(t, {
+    hostMemory,
     hosts: [cloud, pc],
     send({ path }) {
+      if (path.startsWith('/session/hosts?')) return json({ hosts: removed ? [cloud] : [cloud, pc] });
       if (removed && path.endsWith('/challenge')) return json({ error: { code: 'not_found' } }, 404);
     },
   });
@@ -708,10 +755,14 @@ scenario('a shared PC removed while open turns its 404 ticket failure into acces
   await until(() => mounts.length === 2);
   mounts[1].report({ state: 'ready' });
   await until(() => win.last()?.state === 'ready');
+  const hostLists = () => requests.filter(({ path }) => path.startsWith('/session/hosts?')).length;
+  const before = hostLists();
   removed = true;
   await mounts[1].tickets();
   mounts[1].report({ state: 'stopped', reason: 'ticket' });
   await until(() => win.last()?.state === 'access-denied');
   assert.equal(win.last().reason, 'host_removed');
   assert.equal(win.last().httpStatus, 404);
+  assert.equal(hostLists(), before + 1);
+  assert.deepEqual(hostMemory.read(basicAccount.accountId, team.id), { last: undefined, approved: [], windows: undefined });
 });

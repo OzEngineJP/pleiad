@@ -72,6 +72,8 @@ export default async function (t) {
       n('access-denied', 'cloud_hosts_pending').id === 'cloudPending' && n('access-denied', 'forbidden') === null);
     t.ok('ワークスペースから外された共有ホストは、やり直しの無い案内（実行中の停止を知らせる）',
       n('access-denied', 'host_removed').id === 'hostRemoved' && !n('access-denied', 'host_removed').action);
+    t.ok('一覧に残っているホストの 404 は外されたと言わず、持ち主・管理者に確かめたあとやり直せる案内',
+      n('access-denied', 'host_unavailable').id === 'hostUnavailable' && n('access-denied', 'host_unavailable').action === 'retry');
     t.ok('つなぐ途中・つながった・切れた（reconnecting）は案内にしない', ['idle', 'loading-hosts', 'connecting', 'ready', 'reconnecting', 'sign-in-required', 'version-mismatch']
       .every((s) => n(s) === null));
     const pc = { id: 'pc1', name: 'office-pc', kind: 'pc', status: 'ready' };
