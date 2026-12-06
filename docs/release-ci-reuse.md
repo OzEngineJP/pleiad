@@ -1,6 +1,6 @@
 # リリースでの main の CI の結果の使い方
 
-タグの `Evaluation release`（`.github/workflows/evaluation-release.yml`）は、同じ commit の main の CI（`.github/workflows/test.yml` の push の run）が、必須のジョブを全部通していれば、その結果を使って release の中の `npm test` を省く。
+タグの `Evaluation release`（`.github/workflows/evaluation-release.yml`）は、同じ commit の CI（`.github/workflows/test.yml` の push の run。β・正式版は main、α は同じ α のタグ）が、必須のジョブを全部通していれば、その結果を使って release の中の `npm test` を省く。
 CI が赤ければ公開しない。使える成功が無ければ、今までどおり release の中で `npm test` を全部回す。
 
 ## 流れ
@@ -18,7 +18,7 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 対象にする run は次をすべて満たすものだけ。API の絞り込みに加えて、スクリプトでも 1 件ずつ確かめる。
 
 - workflow が `.github/workflows/test.yml`（名前で引いた workflow の id と path が一致し、`active`）
-- `head_sha` がタグの指す commit、`event` が `push`、`head_branch` が `main`、リポジトリ（fork でない）が同じ
+- `head_sha` がタグの指す commit、`event` が `push`、`head_branch` が `main`（α は、そのタグの名前。下の「α のタグ」）、リポジトリ（fork でない）が同じ
 - jobs は run の**最新の attempt**の番号で読み、各ジョブの `run_id`・`run_attempt`・`head_sha` も一致する
 
 | 状態 | 判定 |
@@ -32,7 +32,18 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 | 別の commit・別の workflow・PR・手動の起動・別の枝の成功しか無い | `fallback` |
 | `reuse` と判定した直後に run を読み直すと、attempt・状態・結論が変わっていた（jobs を読んだ後に再実行が始まった） | 待つ。新しい attempt を同じ規則で見直す |
 | API の失敗（HTTP の失敗・時間切れ）が 3 回続いた | `fallback`。テストを省く方には倒さない |
-| α のタグ（`alpha-v…`。統合ブランチの commit で、main の CI の結果を持たない） | `fallback`（理由 `alpha-source`）。結果を探さずに全部のテストを回す（[desktop-releases.md](desktop-releases.md)「α 版」） |
+| α のタグで、同じタグの push の run が無い（`test.yml` がタグで起きない版・まだ始まっていない） | 始めの 5 分は待ち、それでも無ければ `fallback`（理由 `no-run`） |
+
+### α のタグ
+
+α（`alpha-v…`）は統合ブランチ（`integ/*`）の commit で、main の push の run を持たない。そこで `test.yml` は α のタグ（`on.push.tags: ['alpha-v[0-9]*']`）の push でも同じ試験を回し、`ci-gate` はその run を β・正式版と**同じ規則**で読む。違うのは次の 2 点だけ。
+
+- `head_branch` が `main` でなく、**判定するタグの名前そのもの**であること（タグの push の run の `head_branch` はタグの名前になる）。別の α のタグ・`main`・統合ブランチ・PR の run は、同じ commit でも使わない。API の問い合わせは `branch=` で絞らず（タグ名での絞り込みの動きに頼らない）、commit と `push` で絞った run を 1 件ずつ `head_branch` で確かめる。
+- `decision-ledger` の `release-main-guard`（main に α の版を入れない検査）は、main への push と main 向けの PR だけで呼ぶ（α のタグの push では、α の版を持つ commit なので飛ばす）。
+
+そのほか（同じ commit・同じ workflow・`push`・同じリポジトリ・`test-summary`・最新の attempt・赤の扱い・読み直し・待ち方）は変わらない。タグ push の CI は 1 タグにつき 1 回で、統合ブランチへの push のたびには回らない。
+α の bump の commit は統合ブランチに直接入り、それ自体の CI を持たない。このため、この commit の CI はタグを送った時に初めて回る（`release-bump.mjs --push` が commit とタグを `--atomic` で一緒に送る）。
+使い回せるのは、`test.yml` が α のタグで起きる版（この変更が統合ブランチに入った後の commit）から。それより前の commit のタグには run が無く、5 分待って `fallback` になる（`release-tests` が全部回す）。
 
 必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は `needs: [test, safe-storage]` で、main の push で回るほかのジョブ（`test` の shard 全部と、`safe-storage` の 3 本）が全部 `success` のときだけ走る（`if` を持たないので、落ちた・取り消された・飛ばされたジョブが 1 つでもあれば走らない）。
 `test` は `npm test` を shard ごとのジョブに分けている（Windows 6・ubuntu は Node の版ごとに 2）ので、shard の数や matrix を変えても `REQUIRED_JOBS` は直さなくてよい。
@@ -42,7 +53,7 @@ test.yml に push で回るジョブを足したら、`test-summary` の `needs`
 
 ## CI の流し直しと、取り消さない push
 
-- test.yml の `npm test` の脚（shard ごとの `node tests/run.mjs --jobs 2 --retry-failed 1 --shard k/N`）と、release の fallback の全部のテスト（`release-tests`。こちらは shard に分けない）は、**落ちた suite だけを新しい worker で 1 回流し直す**。通ればそのジョブは success で終わるので、この照合は何も変えずに `reuse` と読む（ジョブの結論だけを見る。警告の注釈は結論を変えない）。2 回目も落ちたジョブは `failure` で、今までどおり赤。
+- test.yml の `npm test` の脚（shard ごとの `node tests/run.mjs --jobs 2 --retry-failed 1 --shard k/N`）と、release の fallback の全部のテスト（`release-tests`。3 つの束に並べる。下の「環境の差」の shard の行）は、**落ちた suite だけを新しい worker で 1 回流し直す**。通ればそのジョブは success で終わるので、この照合は何も変えずに `reuse` と読む（ジョブの結論だけを見る。警告の注釈は結論を変えない）。2 回目も落ちたジョブは `failure` で、今までどおり赤。
 - 流し直したことは、ジョブの警告の注釈（`::warning`）とジョブのまとめ（step summary）に、どの suite が 1 回目のどの判定で落ちたかと一緒に残る。`test-timings-*` の成果物の `suites[].retried` にも入る。リリースの前後で気になったら、test.yml の run のまとめを見る。
 - test.yml の `concurrency` は、PR だけ古い run を止める。main への push と手動の起動は、group を commit ごとに分けて取り消さない（タグを打った commit の run が後の push で `cancelled` になって `fallback` に落ち、release が全部のテストを回し直すのを避ける）。
 - `--shard` の分け方は、OS ごとの重みの表（`tests/suite-weights.win32.json`・`tests/suite-weights.linux.json`）で決まる。重みは分け方のためだけで、表が古くても全部の suite がちょうど 1 つの shard に入ることは変わらない（偏ると 1 つの shard が長くなるだけ。更新は [dev-verification.md](dev-verification.md)）。
@@ -51,7 +62,7 @@ test.yml に push で回るジョブを足したら、`test-summary` の `needs`
 
 - 30 秒ごとに読み直し、40 分で打ち切る（`--wait-minutes 40`。test.yml の `test` の 1 ジョブ（1 shard）の上限は 25 分で、shard は並んで走る。runner の順番待ちなどで 40 分を超えて終わらないときは、待ちを打ち切って `fallback` になる）。打ち切ったら `fallback`。
 - ビルドは判定を待たずに走っているので、ここで待つ間も `windows`・`mac` は進む。待ちが長くても、公開までの時間は「ビルド・公証」と「判定」の長いほうで決まる。
-- 始めの 5 分は、run が無いのも待つ（`--missing-grace-minutes 5`）。タグと main を同時に push すると、release が test.yml の run より先に始まることがあるため。
+- 始めの 5 分は、run が無いのも待つ（`--missing-grace-minutes 5`）。タグと main を同時に push すると、release が test.yml の run より先に始まることがあるため（α も、タグの push の run がまだ始まっていないときがある）。
 - API の 1 回の呼び出しは、応答の本文を読み終えるまでを 20 秒で打ち切る（`--request-timeout-seconds 20`）。接続や本文が止まっても、待ちの期限の判定へ戻る。
 - API から来た文字（ジョブの名前など）は 1 行にしてから書く。ログは `ci-gate: ` で始め、`GITHUB_OUTPUT` は `decision` を最後の行に書く（ログの行頭が workflow command の `::` にならず、出力の行も増やせない）。
 - 待つのは `ci-gate`（ubuntu）で、Windows の runner は使わない。ジョブの上限は 50 分。
@@ -67,7 +78,7 @@ test.yml に push で回るジョブを足したら、`test-summary` の `needs`
 | 依存 | 同じ lockfile から `npm ci`。release だけ、その後に koffi の arm64 の本体を `--force` で足す。`windows` ジョブは（判定を待たずに）毎回、足した後の `node_modules` で、`koffi`・`node-pty` を読めるかと、`computer-native`（本物の koffi の構造体の配置）・`desktop-updates`（配布の手順のスクリプト）の 2 本を回す |
 | `TEMP`・`TMP` | release はテストの一時ファイルを `RUNNER_TEMP` の下に分けている。テストの置き場の違いで、配布物には入らない。`release-tests`（全部のテスト）と `windows` の短い検査の両方に効く |
 | runner の image | どちらも `windows-latest`。image の版までは揃えない |
-| shard | CI は `npm test` を shard に分けて並べ、`release-tests`（`fallback` のとき）は 1 つのジョブで全部を回す。suite の集合は同じ（全 suite がちょうど 1 つの shard に入る。`tests/unit/runner-contract.mjs`）。`fallback` は shard で速くしない |
+| shard | CI は `npm test` を（Windows は 6 つの）shard に分けて並べる。`release-tests`（`fallback` のとき）は、`npm test` を 2 つの shard（`--shard 1/2`・`2/2`）と、画面の検査（`test:web`・下書き・`compare:web`）の 3 つの束に並べる（1 本のときは α で約 70 分かかった）。suite の集合は同じ（全 suite がちょうど 1 つの shard に入る。`tests/unit/runner-contract.mjs`）。どの束が落ちても `publish` は走らない |
 
 署名・ビルド・配布物の検査（`build-evaluation.ps1` の署名の確認、`release-artifacts.mjs`、アップロードしたものの SHA-256 の照合）は今までどおり release で行う。
 
