@@ -117,11 +117,11 @@ async function closeRig(rig) {
 
 /**
  * WebSocket の通信量を CDP で数える（ページの中で JSON.parse しないので、計測する画面の重さに混ざらない）。
- * loadSession は、送ったコマンドの id と、返事の id を突き合わせて数える
+ * loadSession と invoke の操作（op ごと）は、送ったコマンドの id と、返事の id を突き合わせて数える
  */
 function wireCounter(cdp) {
-  let sentIds = new Map();
-  const zero = () => ({ frames: 0, bytes: 0, loadSession: { count: 0, bytes: 0 }, commands: {} });
+  let sentIds = new Map();   // id → 'loadSession' | `op:${op}`
+  const zero = () => ({ frames: 0, bytes: 0, loadSession: { count: 0, bytes: 0 }, commands: {}, ops: {} });
   let acc = zero();
   const bytesOf = (data) => Buffer.byteLength(String(data ?? ''), 'utf8');
   cdp.send('Network.enable').catch(() => {});
@@ -131,7 +131,15 @@ function wireCounter(cdp) {
     try { m = JSON.parse(text); } catch { return; }
     if (!m?.command) return;
     acc.commands[m.command] = (acc.commands[m.command] ?? 0) + 1;
-    if (m.command === 'loadSession') { acc.loadSession.count++; sentIds.set(String(m.id), true); }
+    if (m.command === 'loadSession') { acc.loadSession.count++; sentIds.set(String(m.id), 'loadSession'); }
+    if (m.command === 'invoke' && typeof m.args?.op === 'string') {
+      const row = acc.ops[m.args.op] ?? (acc.ops[m.args.op] = { count: 0, bytes: 0, calls: [] });
+      row.count++;
+      // 何を読んだか（channels.read の threadId・before・limit など）を残す。数とバイトだけでは、
+      // 「要らない読みをした」かを言えない（Issue #468）
+      if (row.calls.length < 200) row.calls.push(m.args.args ?? {});
+      sentIds.set(String(m.id), `op:${m.args.op}`);
+    }
   });
   cdp.on('Network.webSocketFrameReceived', ({ response }) => {
     const text = String(response?.payloadData ?? '');
@@ -143,7 +151,11 @@ function wireCounter(cdp) {
     const head = text.slice(0, 200);
     let id = /"id":"(\d+)"/.exec(head)?.[1];
     if (!id) { try { const m = JSON.parse(text); if (m.kind === 'response') id = String(m.id); } catch { return; } }
-    if (id && sentIds.delete(id)) acc.loadSession.bytes += size;
+    const kind = id ? sentIds.get(id) : undefined;
+    if (!kind) return;
+    sentIds.delete(id);
+    if (kind === 'loadSession') acc.loadSession.bytes += size;
+    else acc.ops[kind.slice(3)].bytes += size;
   });
   return {
     reset() { acc = zero(); sentIds = new Map(); },

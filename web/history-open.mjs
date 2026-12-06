@@ -35,17 +35,20 @@ export function oldRowsShowing(log) {
   return full - log.scrollTop - height > LATEST_SLACK_PX;
 }
 
-const IDLE = Object.freeze({ load() {}, build() {}, shown() {}, cancel() {}, older() {} });
+const IDLE = Object.freeze({ load() {}, build() {}, paint() {}, shown() {}, cancel() {}, older() {} });
 
 /**
  * 開く 1 回分の印を始める。
- * record: slowClient.recordHistoryOpen。pane: child | task | host | main | subagent。sessionId（サブエージェントは親の会話、ホストの子は taskId）・agentId。
+ * record: slowClient.recordHistoryOpen。pane: child | task | host | main | subagent | thread。
+ * sessionId（サブエージェントは親の会話、ホストの子は taskId、スレッドはスレッド）・agentId。
+ * thread のときは channelId も渡す（そのチャンネルの channels.read の回数・バイト・時間をまとめて数える）。
  * from: 入口（card | list | thread | tool | other）。at: 押した時刻（performance.now）。log: 行を描く欄（古い行が先に見えたかを見る）。
  * alive: 開いた画面がまだ同じか（閉じた・替わったら、見えないまま終わった印で出す）。
  * phase: open（開いた）| reread（走っているサブエージェントの読み直し。作り直しの時間 buildMs が 1 秒以上のときだけ出す）
+ *        | older（スレッドで手前を読んだ。paint で描いた行数を渡す）
  */
 export function startHistoryOpen({
-  record, pane, sessionId, agentId = null, from = null, running = false, backend = null,
+  record, pane, sessionId, agentId = null, from = null, running = false, backend = null, channelId = null,
   at = clock(), log = null, alive = () => true, phase = 'open',
 } = {}) {
   if (typeof record !== 'function' || !sessionId || !pane) return IDLE;
@@ -53,17 +56,30 @@ export function startHistoryOpen({
     pane, sessionId, ...(agentId ? { agentId } : {}), ...(from ? { from } : {}), phase,
     running: Boolean(running), ...(backend ? { backend } : {}), relay: replyWatch.relay === true,
   };
+  // スレッドは 1 回の開きで複数の channels.read を出す（本体・枝の元・兄弟の件数）。
+  // 会話の loadSession と同じく、待ち時間と大きさをまとめて数え、描いた行数も載せる
+  const thread = pane === 'thread' && typeof channelId === 'string' && channelId.length > 0;
   let reply = null, counts = null, buildMs = null, olderAuto = 0, oldFirst = false;
+  let readCount = 0, readMs = 0, readBytes = 0, painted = 0;
   let shownAt = null, ended = false, sampler = null, tail = null, settle = null;
   const tasks = [];
 
-  // 返事の待ち時間と大きさ。最初に返った同じ会話の読み込みだけ（手前の読み足し・枝の要約は除く）
-  const matches = pane === 'subagent'
-    ? (r) => r.command === 'loadSubagent' && r.args?.sessionId === sessionId && r.args?.agentId === agentId
-    : pane === 'host'
-      ? (r) => r.command === 'invoke' && r.args?.op === 'delegation.hostView' && r.args?.args?.taskId === sessionId
-      : (r) => r.command === 'loadSession' && r.args?.sessionId === sessionId && !r.args?.older && !r.args?.outline;
-  const onReply = (r) => { if (!reply && matches(r)) reply = { ms: r.ms, bytes: r.bytes }; };
+  // 返事の待ち時間と大きさ。会話は最初に返った同じ会話の読み込みだけ（手前の読み足し・枝の要約は除く）。
+  // スレッドは、このチャンネルの channels.read をまとめて数える。開くときは手前を読まない（before 無し）、
+  // 手前の読み足しは before 付きの 1 回だけ（開く印と older の印で二重に数えない）
+  const matches = thread
+    ? (r) => r.command === 'invoke' && r.args?.op === 'channels.read' && r.args?.args?.channelId === channelId
+      && (phase === 'older') === (r.args?.args?.before !== undefined)
+    : pane === 'subagent'
+      ? (r) => r.command === 'loadSubagent' && r.args?.sessionId === sessionId && r.args?.agentId === agentId
+      : pane === 'host'
+        ? (r) => r.command === 'invoke' && r.args?.op === 'delegation.hostView' && r.args?.args?.taskId === sessionId
+        : (r) => r.command === 'loadSession' && r.args?.sessionId === sessionId && !r.args?.older && !r.args?.outline;
+  const onReply = (r) => {
+    if (!matches(r)) return;
+    if (thread) { readCount += 1; readMs += r.ms; readBytes += r.bytes; return; }
+    if (!reply) reply = { ms: r.ms, bytes: r.bytes };
+  };
   replyWatch.listeners.add(onReply);
 
   // 長い仕事（50ms 以上の主スレッドの塞がり）。押す前から溜まった分は時刻で除く
@@ -88,6 +104,8 @@ export function startHistoryOpen({
     },
     /** 行を作って差し替えた時間（読み直しの重さ） */
     build(ms) { if (Number.isFinite(ms)) buildMs = ms; },
+    /** 描いた行の数（スレッド。開いたとき・手前を読んだとき） */
+    paint(rows) { if (Number.isSafeInteger(rows) && rows > 0) painted += rows; },
     /** 最新を描いて末尾へ送った。描いたコマの後を「見えた」時刻にする */
     shown() {
       if (ended || settle) return;
@@ -132,7 +150,7 @@ export function startHistoryOpen({
     cleanup();
     const end = shownAt ?? clock();
     const ms = end - at;
-    const slow = phase === 'reread' ? buildMs !== null && buildMs >= HISTORY_OPEN_SLOW_MS : ms >= HISTORY_OPEN_SLOW_MS || oldFirst;
+    const slow = phase === 'reread' ? buildMs !== null && buildMs >= HISTORY_OPEN_SLOW_MS : ms >= HISTORY_OPEN_SLOW_MS || (phase === 'open' && oldFirst);
     if (!slow) return;
     const until = shownAt === null ? end : shownAt + (phase === 'open' ? HISTORY_OPEN_TAIL_MS : 0);
     const within = tasks.filter(task => task.start >= at && task.start < until);
@@ -142,6 +160,7 @@ export function startHistoryOpen({
       record({
         ...facts, ms: Math.round(ms),
         ...(counts ?? {}),
+        ...(thread ? { reads: readCount, ...(readBytes ? { bytes: readBytes } : {}), ...(readMs ? { readMs: Math.round(readMs) } : {}), ...(painted ? { painted } : {}) } : {}),
         ...(reply ? { replyMs: Math.round(reply.ms), bytes: reply.bytes } : {}),
         ...(buildMs !== null ? { buildMs: Math.round(buildMs) } : {}),
         ...(phase === 'open' ? { olderAuto, oldFirst } : {}),
