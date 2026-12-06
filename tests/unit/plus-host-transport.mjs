@@ -491,7 +491,13 @@ scenario('windows keep their connection when the base retries, and close with th
   mounts[3].report({ state: 'ready' });
   await transport.connect({ tenantId: personal.id });
   assert.equal(mounts[3].closed, true, 'a window of another workspace is closed');
-  assert.equal(second.handle.state, 'ready');
+  // 閉じる前に最後の状態を窓へ伝える（閉じたあとの emit は届かないので、ready のまま残らない）
+  assert.equal(second.handle.state, 'access-denied');
+  assert.equal(second.last().state, 'access-denied');
+  assert.equal(second.last().reason, 'account_changed');
+  assert.equal(win.states.length, count, 'a window the user already closed is not told anything');
+  mounts[3].report({ state: 'disconnected' });
+  assert.equal(second.last().state, 'access-denied', 'nothing is reported after the final state');
   const third = openPcWindow(transport, otherPc.id);
   await until(() => mounts.length === 6);
   transport.close();
@@ -568,6 +574,48 @@ scenario('a PC connection has its own ready, command, bulk and HTTP channel, sep
   const previewReply = await previewPromise;
   assert.equal(previewReply.status, 200);
   assert.deepEqual(previewReply.json(), { name: 'README.md' });
+});
+
+scenario('a PC connection stops reading an HTTP reply that is larger than the cap, from the header or from the bytes', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc] });
+  await transport.connect();
+  const base = await open(mounts[0]);
+  base.frame(hostReady);
+  await waitForStatus(transport, 'ready');
+  const peer = transport.openConnection(otherPc.id, { onState() {} });
+  await until(() => mounts.length === 2);
+  const socket = await open(mounts[1]);
+  socket.frame(hostReady);
+  await until(() => peer.connected);
+  const bytes = n => new Uint8Array(n).fill(97);
+
+  // 申告された大きさが上限を超える: 本文を待たずに断る
+  let announced = mounts[1].stream();
+  const byHeader = peer.http('/file-preview?path=big.bin', { maxBytes: 16 }).then(() => null, error => error);
+  const headerStream = await announced;
+  headerStream.raw({ type: 'response', head: { status: 200, headers: { 'Content-Length': '17' } } });
+  const headerError = await byHeader;
+  assert.equal(headerError?.code, 'too-large');
+
+  // 申告が無い（または嘘）でも、貯まった分が上限を超えたら断り、それ以上は貯めない
+  announced = mounts[1].stream();
+  const byBytes = peer.http('/file-preview?path=stream.bin', { maxBytes: 16 }).then(() => null, error => error);
+  const dataStream = await announced;
+  dataStream.raw({ type: 'response', head: { status: 200, headers: {} } });
+  dataStream.raw({ type: 'data', index: 1, data: bytes(10) });
+  dataStream.raw({ type: 'data', index: 2, data: bytes(10) });
+  dataStream.raw({ type: 'data', index: 3, data: bytes(10) });
+  const bytesError = await byBytes;
+  assert.equal(bytesError?.code, 'too-large');
+
+  // 上限ちょうどは通る
+  announced = mounts[1].stream();
+  const exact = peer.http('/file-preview?path=ok.bin', { maxBytes: 16 });
+  const okStream = await announced;
+  okStream.raw({ type: 'response', head: { status: 200, headers: { 'content-length': '16' } } });
+  okStream.raw({ type: 'data', index: 1, data: bytes(16) });
+  okStream.raw({ type: 'end' });
+  assert.equal((await exact).bytes.length, 16);
 });
 
 scenario('closing a PC connection leaves the base and the other connections alone', async t => {

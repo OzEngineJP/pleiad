@@ -174,6 +174,7 @@ export function wireSession() {
     mainHostId: () => app.mainHostId?.() ?? 'local',
     noteSessionHost: app.noteSessionHost,
     hostOfSession: (id) => app.hostRouter?.hostOfSession(id) ?? 'local',
+    sessionHost: (id) => app.hostRouter?.knownHostOfSession(id) ?? null,
     currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
     setCurrentHost: (hostId, id) => app.hostRouter?.setCurrent(hostId, id),
     resolveConversationTarget: app.resolveConversationTarget,

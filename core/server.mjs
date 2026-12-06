@@ -14007,11 +14007,13 @@ wss.on("connection", (ws, req) => {
         // ホストで開く・検査済みのパスを画面へ返す操作は遠隔から断る。開けるのは HTML だけ
         case "hostCapabilities": {
           // hostName は添付の「ホストから <ホスト名>」の見出し（リモートの印の無いブラウザーで使う）
+          // hostId はこのホストの実 ID（デスクトップ版で別ホストへ childHosts を送受するとき 'local' と写し合う）
           // chromeWindow: 会話の Chrome の窓の映像を見られるか（リモートの端末も。見るだけ）
           // features.childHosts: この接続で会話ごとの「子にも許可」（sessions.childHosts / sessions.setChildHosts）を読み書きできるか
+          const ownHostId = remote.hostInfo()?.hostId ?? null;
           const childHosts = (!browserScope || browserRemote)
             && Boolean(opsRegistry.get('sessions.childHosts')?.surfaces?.ui && opsRegistry.get('sessions.setChildHosts')?.surfaces?.ui);
-          return reply(true, { osActions: local, hostName: os.hostname(), ...(isReviewMode() ? { reviewMode: true } : {}), chromeWindow: Boolean(chromeScreencast),
+          return reply(true, { osActions: local, hostName: os.hostname(), ...(ownHostId ? { hostId: ownHostId } : {}), ...(isReviewMode() ? { reviewMode: true } : {}), chromeWindow: Boolean(chromeScreencast),
             ...(childHosts ? { features: { childHosts: true } } : {}),
             // エージェントのブラウザー（PC の Chrome）への接続の入口。ホストの PC の画面だけ。Electron の無いホストは false、OS の層が使えなければ 'unsupported'
             chromeBrowser: local && chromeConnection ? (chromeConnection.state().state === 'unsupported' ? 'unsupported' : 'available') : false,

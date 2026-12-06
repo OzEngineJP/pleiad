@@ -22,9 +22,16 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
     if (hosts.size === 1) return localSlot.cards;
     const all = new Map();
     for (const slot of hosts.values()) {
-      for (const [id, card] of slot.cards) all.set(id, card);
+      // 同じ id を別のホストが名乗っても、先に持っていたホストのカードを差し替えない（後のホストが勝たない）
+      for (const [id, card] of slot.cards) if (!all.has(id)) all.set(id, card);
     }
     return all;
+  }
+
+  function hostsOf(id) {
+    const holders = [];
+    for (const [hostId, slot] of hosts) if (slot.cards.has(id)) holders.push(hostId);
+    return holders;
   }
 
   function connectHost(hostId, hostInstance) {
@@ -102,9 +109,12 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
       return how;
     },
     isReady: (hostId = 'local') => Boolean(hosts.get(hostId || 'local')?.ready),
+    /** その id を持っているホストすべて（通常は 1 つ）。(hostId, id) の組で数える */
+    hostsOf,
+    /** 持ち主が 1 つに決まるときだけ返す。複数のホストが同じ id を持つとき・無いときは null（最初に見つけたホストを選ばない） */
     hostOf(id) {
-      for (const [hostId, slot] of hosts) if (slot.cards.has(id)) return hostId;
-      return null;
+      const holders = hostsOf(id);
+      return holders.length === 1 ? holders[0] : null;
     },
     get host() { return localSlot.host; },
     get revision() { return localSlot.revision; },

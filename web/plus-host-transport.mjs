@@ -3,6 +3,8 @@ import { createHostMemory } from './plus-host-memory.mjs';
 
 const STREAM_TIMEOUT = 30_000;
 const BULK_TIMEOUT = 60_000;
+/** HTTP の返事の本文の上限（デスクトップの口 desktop/remote-windows.cjs の maxHttpBytes と同じ） */
+const HTTP_MAX_BYTES = 36 * 1024 * 1024;
 const bulkPath = /^\/bulk\/[0-9a-f]{32}$/;
 /** まだ作っていないクラウドのホスト（Plus の一覧に無い）。id は中継の id と重ならない形にする */
 const NEW_CLOUD = Object.freeze({ id: 'cloud:new', kind: 'cloud', status: 'offline' });
@@ -50,7 +52,11 @@ function concatBytes(chunks) {
   return out;
 }
 
-function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal } = {}) {
+function tooLarge() {
+  return Object.assign(new Error('Host HTTP reply too large'), { code: 'too-large' });
+}
+
+function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal, maxBytes = HTTP_MAX_BYTES } = {}) {
   if (!bus) return Promise.reject(new Error('Host HTTP channel unavailable'));
   if (!/^\/(?!\/)[^\r\n\0]*$/.test(String(path ?? ''))) return Promise.reject(new Error('Invalid host HTTP path'));
   return new Promise((resolve, reject) => {
@@ -58,14 +64,26 @@ function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal
     const chunks = [];
     let status = 502;
     let responseHeaders = {};
+    let total = 0;
+    let settled = false;
     const bodyBytes = typeof body === 'string' ? new TextEncoder().encode(body)
       : body instanceof Uint8Array ? body : undefined;
     const stream = openStream(bus, 'http', { path, method, headers }, ({ type, head, data }) => {
+      if (settled) return;
       if (type === 'response') {
         status = head?.status ?? 502;
         responseHeaders = head?.headers ?? {};
+        // 申告された大きさが上限を超えるなら、本文を読み始める前に断る
+        const declared = Number(Object.entries(responseHeaders).find(([key]) => key.toLowerCase() === 'content-length')?.[1]);
+        if (Number.isFinite(declared) && declared > maxBytes) return finish(tooLarge());
       }
-      if (type === 'data' && data) chunks.push(data instanceof Uint8Array ? data : new Uint8Array(data));
+      if (type === 'data' && data) {
+        const chunk = data instanceof Uint8Array ? data : new Uint8Array(data);
+        total += chunk.length;
+        // 相手が上限を超えて送り続けても、貯め込まない（読むのをやめて口を閉じる）
+        if (total > maxBytes) return finish(tooLarge());
+        chunks.push(chunk);
+      }
       if (type === 'reset' || type === 'close') finish(new Error('Host HTTP reply disconnected'));
       if (type === 'end') {
         const bytes = concatBytes(chunks);
@@ -82,6 +100,8 @@ function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal
     const abort = () => finish(signal.reason);
     signal?.addEventListener('abort', abort, { once: true });
     function finish(error, result) {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
       stream.close();
@@ -490,7 +510,10 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       Object.assign(connection, { account, tenant, tenants: account.tenants, csrf: account.csrf });
       // 別のアカウント・ワークスペースの窓は、ここで閉じる（同じなら、土台のやり直しでは窓を切らない）
       for (const other of [...windowConnections]) {
-        if (other.account.accountId !== account.accountId || other.tenant.id !== tenant?.id) closeWindow(other);
+        // 切る前に、窓へ「このアカウント・ワークスペースでは使えない」と知らせる（閉じたあとの emit は届かないので、先に出す）
+        if (other.account.accountId !== account.accountId || other.tenant.id !== tenant?.id) {
+          closeWindow(other, ['access-denied', { reason: 'account_changed', httpStatus: 403 }]);
+        }
       }
       if (!tenant || tenant.role === 'guest') return publish('access-denied');
       connection.cloudEnabled = Boolean(account.cloudEnabled);
@@ -509,7 +532,9 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     } catch (error) { failure(connection, error); }
   }
 
-  function closeWindow(connection) {
+  /** @param {[string, object?]} [finalState] 閉じる前に窓へ最後に伝える状態（閉じたあとの emit は届かない） */
+  function closeWindow(connection, finalState) {
+    if (finalState && windowConnections.has(connection)) connection.emit(...finalState);
     windowConnections.delete(connection);
     connection.abort.abort();
     closeRemote(connection);

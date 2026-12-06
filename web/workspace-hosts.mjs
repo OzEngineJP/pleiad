@@ -83,3 +83,20 @@ export function changeMain({ mainHostId, childHostIds, cwd, nextMainId, firstFol
 export function placeLabel({ hostName, folderName }) {
   return hostName ? `${hostName} / ${folderName}` : folderName;
 }
+
+/**
+ * newSession で sourceSessionId を引き継ぎ元として残せるか（作る先のホストが元の会話のホストと同じか）。
+ * host-router が別のホストへ送るとき sourceSessionId を落とす判定と、作成側の「子にも許可」引き継ぎ判定を揃える。
+ */
+export function keepsSourceSession(sourceSessionId, targetHost = 'local', { sessionHost, hostOfSession } = {}) {
+  if (!sourceSessionId) return false;
+  const target = targetHost || 'local';
+  if (sessionHost) {
+    const known = sessionHost(sourceSessionId);
+    return known === target || (target === 'local' && known === null);
+  }
+  if (hostOfSession) {
+    try { return (hostOfSession(sourceSessionId) ?? 'local') === target; } catch { return false; }
+  }
+  return target === 'local';
+}

@@ -789,6 +789,154 @@ ${emitSource}`, context);
         h.createdWindows[0]?.close();
       } finally { h.cleanup(); }
     }
+
+    // 9〜12. U-3-2b の後始末: 画面が pagehide で閉じに来ない経路の解放・失敗文・createHostWindow の失敗経路
+    {
+      /** 信頼済みの手元の窓をもう 1 枚足す（webContents は EventEmitter。Electron の webContents と同じく destroyed・did-start-navigation などを発する） */
+      const addLocal = h => {
+        const win = new EventEmitter();
+        win._destroyed = false;
+        win.isDestroyed = () => win._destroyed;
+        win.webContents = Object.assign(new EventEmitter(), { mainFrame: { url: 'http://127.0.0.1:7420/' }, isDestroyed: () => win._destroyed, send() {} });
+        h.trust.register(win, { kind: 'local', origin: 'http://127.0.0.1:7420' });
+        return win;
+      };
+      /** 窓が消える（Electron は webContents に destroyed を発してから isDestroyed が true になる） */
+      const destroy = win => { win._destroyed = true; win.webContents.emit('destroyed'); win.emit('closed'); };
+      const settle = () => new Promise(r => setTimeout(r, 5));
+      /** createDevice の差し替え。open を待たせる・list や open を失敗させる・記録を空にする */
+      const makeDevice = ({ gate = null, listError = null, openError = null, empty = false } = {}) => {
+        const closed = [];
+        const emitter = new EventEmitter();
+        const record = { hostId: hostId1, hostName: 'desk1', relayUrl: 'https://relay.example.net', via: 'plus', port: 52001, state: 'connected' };
+        return { closed, make: () => ({
+          on: (ev, fn) => emitter.on(ev, fn),
+          async list() { if (listError) throw listError; return empty ? [] : [record]; },
+          async open(id) {
+            if (gate) await gate;
+            if (openError) throw openError;
+            return { port: 52001, token: `tok-${id}`, url: `http://127.0.0.1:52001/?token=tok-${id}`, status: { state: 'connected' }, link: { via: 'plus' } };
+          },
+          async proxy(id) {
+            if (openError) throw openError;
+            return { port: 52001, token: `tok-${id}`, url: `http://127.0.0.1:52001/?token=tok-${id}` };
+          },
+          retry() {}, async close(id) { closed.push(id); }, async disconnect() {}, async remove() {}, async closeAll() {},
+        }) };
+      };
+
+      // 9. 画面が口を開いている間に窓が閉じたら、開いたプロキシを残さない
+      {
+        let release;
+        const gate = new Promise(r => { release = r; });
+        const dev = makeDevice({ gate });
+        const h = setupHarness({ extraDeps: { createDevice: dev.make } });
+        try {
+          const w = addLocal(h);
+          const pending = h.invokeIpc('pleiad:host-connection-open', w, hostId1);
+          await settle();
+          destroy(w);
+          release();
+          const res = await pending;
+          await settle();
+          t.ok('口を開く間に窓が閉じたら、プロキシを閉じて失敗（closed）を返す', res.ok === false && res.code === 'closed' && dev.closed.includes(hostId1), JSON.stringify({ res, closed: dev.closed }));
+        } finally { h.cleanup(); }
+      }
+
+      // 10. pagehide が来ない経路（窓の破棄・遷移・描画プロセスの異常終了）でも口を手放す。listener は窓ごとに 1 組だけ
+      {
+        const h = setupHarness();
+        try {
+          const wa = addLocal(h), wb = addLocal(h);
+          await h.invokeIpc('pleiad:host-connection-open', wa, hostId1);
+          await h.invokeIpc('pleiad:host-connection-open', wb, hostId1);
+          const hold = ev => wa.webContents.listenerCount(ev);
+          // 開き直しても listener は増えない（以前は開くたびに once('destroyed') が 1 つ増えた）
+          await h.invokeIpc('pleiad:host-connection-open', wa, hostId1);
+          t.ok('同じ窓が口を何度開いても、離れたときの listener は 1 組のまま',
+            hold('destroyed') === 1 && hold('did-start-navigation') === 1 && hold('render-process-gone') === 1,
+            JSON.stringify([hold('destroyed'), hold('did-start-navigation'), hold('render-process-gone')]));
+
+          // 同じ文書の中の遷移・サブフレームの遷移では手放さない
+          wa.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+          wa.webContents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+          await settle();
+          t.ok('同じ文書の中の遷移と、サブフレームの遷移では口を手放さない', !h.closedHosts.includes(hostId1) && hold('did-start-navigation') === 1);
+
+          // 本体フレームが別の文書へ遷移したら、その窓の口を手放す（もう 1 枚の窓が持つ間はプロキシを閉じない）
+          wa.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+          await settle();
+          t.ok('本体の遷移で窓の口を手放し、listener も外す。ほかの窓が持つ間はプロキシを閉じない',
+            !h.closedHosts.includes(hostId1) && hold('destroyed') === 0 && hold('did-start-navigation') === 0 && hold('render-process-gone') === 0,
+            JSON.stringify(h.closedHosts));
+
+          wb.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+          await settle();
+          t.ok('描画プロセスが終わったら最後の窓の口も手放し、プロキシを閉じる', h.closedHosts.filter(id => id === hostId1).length === 1, JSON.stringify(h.closedHosts));
+
+          // 窓の破棄
+          const wc = addLocal(h);
+          await h.invokeIpc('pleiad:host-connection-open', wc, hostId1);
+          destroy(wc);
+          await settle();
+          t.ok('窓が破棄されたら口を手放してプロキシを閉じる（pagehide が来なくても）', h.closedHosts.filter(id => id === hostId1).length === 2, JSON.stringify(h.closedHosts));
+
+          // pagehide の close で手放した窓は、listener も外れる
+          const wd = addLocal(h);
+          await h.invokeIpc('pleiad:host-connection-open', wd, hostId1);
+          await h.invokeIpc('pleiad:host-connection-close', wd, hostId1);
+          t.ok('close で手放したら listener も外れる', wd.webContents.listenerCount('destroyed') === 0 && wd.webContents.listenerCount('did-start-navigation') === 0);
+        } finally { h.cleanup(); }
+      }
+
+      // 11. createHostWindow の失敗経路: list が落ちても・記録が無くても、開いたプロキシを残さない（画面が口を持っていれば残す）
+      {
+        const dev = makeDevice({ listError: new Error('list failed') });
+        const h = setupHarness({ extraDeps: { createDevice: dev.make } });
+        try {
+          let failed = null;
+          try { await h.rwInstance.openHost(hostId1); } catch (e) { failed = e; }
+          t.ok('list が失敗したら、開いたプロキシを閉じて失敗を返す', failed?.message === 'list failed' && dev.closed.includes(hostId1) && h.createdWindows.length === 0, JSON.stringify(dev.closed));
+        } finally { h.cleanup(); }
+        const dev2 = makeDevice({ empty: true });
+        const h2 = setupHarness({ extraDeps: { createDevice: dev2.make } });
+        try {
+          let failed = null;
+          try { await h2.rwInstance.openHost(hostId1); } catch (e) { failed = e; }
+          t.ok('記録が無ければ、開いたプロキシを閉じて unknown-host を返す', failed?.code === 'unknown-host' && dev2.closed.includes(hostId1), JSON.stringify(dev2.closed));
+        } finally { h2.cleanup(); }
+        // 1 つの画面が同じホストの口を持っている間は、窓の失敗でプロキシを閉じない
+        const dev3 = makeDevice({ empty: true });
+        const h3 = setupHarness({ extraDeps: { createDevice: dev3.make } });
+        try {
+          await h3.invokeIpc('pleiad:host-connection-open', h3.localWin, hostId1);
+          try { await h3.rwInstance.openHost(hostId1); } catch {}
+          t.ok('画面が口を持っているホストは、リモートの窓の失敗でプロキシを閉じない', !dev3.closed.includes(hostId1), JSON.stringify(dev3.closed));
+          await h3.invokeIpc('pleiad:host-connection-close', h3.localWin, hostId1);
+          t.ok('その口を閉じたら、プロキシを閉じる', dev3.closed.includes(hostId1));
+        } finally { h3.cleanup(); }
+      }
+
+      // 12. 手元の窓へ返す失敗の文: 分かっている code は固定の文、それ以外は例外の文（パスなど）を載せない
+      {
+        const internalPath = '/home/someone/.config/pleiad/remote/details.json';
+        const dev = makeDevice({ openError: Object.assign(new Error(`ENOENT: no such file ${internalPath}`), { code: 'ENOENT' }) });
+        const h = setupHarness({ extraDeps: { createDevice: dev.make } });
+        try {
+          const open = await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1);
+          const http = await h.invokeIpc('pleiad:host-connection-http', h.localWin, hostId1, { path: '/x' });
+          t.ok('分からない失敗は code=error と固定の文を返し、例外の文（パス）を載せない',
+            open.ok === false && open.code === 'error' && http.ok === false && http.code === 'error'
+            && !JSON.stringify([open, http]).includes('details.json') && !JSON.stringify([open, http]).includes('ENOENT'), JSON.stringify([open, http]));
+          const unknown = await h.invokeIpc('pleiad:host-connection-open', h.localWin, '../evil');
+          const method = await h.invokeIpc('pleiad:host-connection-http', h.localWin, hostId1, { path: '/x', method: 'DELETE' });
+          const badPath = await h.invokeIpc('pleiad:host-connection-http', h.localWin, hostId1, { path: '//evil.example/x' });
+          t.ok('分かっている失敗は code を保ち、固定の文を返す',
+            unknown.code === 'unknown-host' && method.code === 'method' && method.message === 'method not allowed'
+            && badPath.code === 'path' && badPath.message === 'invalid path', JSON.stringify([unknown, method, badPath]));
+        } finally { h.cleanup(); }
+      }
+    }
   }
 
   // ---------------------------------------------------------------- 本体の文言
