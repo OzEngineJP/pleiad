@@ -3436,6 +3436,7 @@
     }
   },
   "composer": {
+    "autoPick": { "label": "エージェントとモデルを自動で選ぶ", "value": "自動で選択", "chip": "自動" },
     "destination": {
       "sentAria": "モデル: {{backend}} · {{model}}{{effort}}",
       "botAria": "Bot とモデル: {{name}}（{{backend}} · {{model}}{{effort}}）",

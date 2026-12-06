@@ -13,6 +13,7 @@ import { ConversationHeader, presentBrowserEntry, type HeaderActions, type Heade
 import { AuthLinkContents } from './components/AuthLinkContents';
 import { ContextInstructions } from './side-tools/ContextInstructions';
 import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
+import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
 import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
@@ -731,6 +732,7 @@ export function registerPlusBrowserSettings(open: NonNullable<FrameState['plusSe
 }
 
 export const mountHeaderUsage = (chip: HTMLElement, title: HTMLElement, body: HTMLElement) => presentHeaderUsage(createRoot, chip, title, body);
+export const mountAgentCard = (chip: HTMLElement, pop: HTMLElement, initial: Record<string, any>) => presentAgentCard(createRoot, chip, pop, initial);
 
 // 束ねた素の JavaScript（添付の枠・ログインの操作・フックの差分・操作の画像）が読む取り付け（web/react-entry.mjs）。
 registerReactEntry({ mountPendingAttachment, mountAuthLinks, mountLineDifference, mountComputerCaptureDialog });

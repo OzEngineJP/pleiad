@@ -62,6 +62,7 @@ export function createChildComposer(ports) {
         worktreePending: Boolean(row.worktreePending) };
     },
     controls: workControls,
+    mountAgentCard: ports.mountAgentCard,
     outbox: {
       schedules: ports.schedules.forSession,
       cancelSchedule: ports.schedules.cancel,
