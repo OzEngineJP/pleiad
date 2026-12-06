@@ -58,7 +58,7 @@ vi.mock('../../web/i18n.mjs', () => ({
 
 type Loose = Record<string, any>;
 const mounted: Array<{ dispose: () => void }> = [];
-afterEach(() => { for (const view of mounted.splice(0)) view.dispose(); cleanup(); document.body.replaceChildren(); });
+afterEach(() => { delete (window as Loose).plyDesktop; for (const view of mounted.splice(0)) view.dispose(); cleanup(); document.body.replaceChildren(); });
 
 const hostRows = [
   { id: 'local', name: 'この PC', status: 'オンライン', available: true, permitted: true },
@@ -296,4 +296,37 @@ test('re-runs refresh when capabilities arrive while the pop stays open after re
     expect(box.checked).toBe(true);
   });
   expect(req).toHaveBeenCalledWith('sessions.childHosts', { sessionId: 's1' });
+});
+
+test('choose folder opens FolderBrowser instead of the local OS dialog when main host is remote, and verifies local dialog picks', async () => {
+  const chooseFolder = vi.fn(async () => 'D:\\work\\picked');
+  (window as Loose).plyDesktop = { chooseFolder };
+
+  // 別のホスト（mac）がメインのときは、plyDesktop.chooseFolder があっても呼ばず FolderBrowser を開く
+  const remoteList = vi.fn(async (path: string) => ({ path, dirs: ['repo'], parent: '/srv/work' }));
+  const onRemoteCwd = vi.fn();
+  const { pop, view } = mount(
+    { cwd: '/srv/work/app', place: place({ mainHostId: 'mac', localHostId: 'local', host: 'MacBook' }) },
+    { cwd: onRemoteCwd },
+    { listFolders: remoteList },
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'フォルダーを選ぶ…' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'このフォルダーにする' })).toBeTruthy());
+  expect(chooseFolder).not.toHaveBeenCalled();
+  expect(remoteList).toHaveBeenCalledWith('/srv/work/app');
+  expect(pop.querySelector('.cbrowse')).toBeTruthy();
+  view.dispose();
+
+  // メインが手元のときは OS のダイアログを使い、選んだ値も verify（listFolders）を通してから commit する
+  const localList = vi.fn(async (path: string) => ({ path, dirs: [], parent: null }));
+  const onLocalCwd = vi.fn();
+  mount(
+    { cwd: 'D:\\work\\app', place: place({ mainHostId: 'local', localHostId: 'local' }) },
+    { cwd: onLocalCwd },
+    { listFolders: localList },
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'フォルダーを選ぶ…' }));
+  await waitFor(() => expect(onLocalCwd).toHaveBeenCalledWith('D:\\work\\picked'));
+  expect(chooseFolder).toHaveBeenCalledTimes(1);
+  expect(localList).toHaveBeenCalledWith('D:\\work\\picked');
 });

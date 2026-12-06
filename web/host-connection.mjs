@@ -1,9 +1,9 @@
-// ホストごとの口 hostConnection(hostId)（U-1-0 の取り決め §1・§4・§5。決定 docs/decisions/single-screen-multi-host.md）。
+// ホストごとの口 hostConnection(hostId)（U-1-0 の取り決め §1・§2・§4・§5。決定 docs/decisions/single-screen-multi-host.md）。
 // 画面は使うホストごとに 1 本の口を持ち、会話・作業場所の表示はその口の state（8 分類 + つながった ready）だけを見る。
 //   - 手元のホスト: 今の口（web/transport.mjs）のまま。
 //   - ブラウザー（Plus）の土台のクラウドのホスト: Plus の転送（plusHost）の土台の口。
-//   - ブラウザー（Plus）のほかの PC: plusHost.openConnection(hostId) が張る PC ごとの口。大きい返事の別取り（bulk）は使わない。
-//   - デスクトップの手元以外のホスト（端末内プロキシのトークンの受け渡し）はまだ無い。state は error（code: no-transport）で返す。
+//   - ブラウザー（Plus）のほかの PC: plusHost.openConnection(hostId) が張る PC ごとの口（iframe 無し）。
+//   - デスクトップの手元以外のホスト: main が信頼済みの窓にだけ渡す端末内プロキシの URL とトークンで張る口。
 
 /** 口の状態の 8 分類（会話・一覧・作業場所の表示はこれだけを見る）。つながっているときの ready は、その外の 1 つ */
 export const HOST_STATES = Object.freeze(['connecting', 'offline', 'cloud-stopped', 'approval-required',
@@ -22,7 +22,13 @@ const TABLES = Object.freeze({
     'update-required': 'update-required', 'version-mismatch': 'update-required',
     ready: HOST_READY,
   },
-  device: { paused: 'offline', revoked: 'no-access', reapprove: 'no-access', removed: 'no-access', ready: HOST_READY },
+  device: {
+    connecting: 'connecting', reconnecting: 'connecting',
+    paused: 'offline', offline: 'offline',
+    revoked: 'no-access', reapprove: 'no-access', removed: 'no-access',
+    update: 'update-required',
+    connected: HOST_READY, ready: HOST_READY,
+  },
   delegation: { HOST_OFFLINE: 'offline', OFFLINE: 'offline', HOST_NOT_ALLOWED: 'no-access' },
   view: { denied: 'no-access', unsupported: 'update-required' },
   code: { reauth_required: 'sign-in-required' },
@@ -48,6 +54,45 @@ export function failureOf(hostId, state, { code, message } = {}) {
   return Object.assign(new Error(message ?? code ?? state), { hostId, state, ...(code && { code }) });
 }
 
+/**
+ * 会話の鍵 (hostId, sessionId) を解決する純粋な関数（contract-multi-host.md §2）。
+ * 知らないホストや古い鍵ではほかのホストを探して回らず not-found を返す。
+ * @param {{ hostId?: string | null, sessionId?: string | null }} key
+ * @param {{
+ *   issuerHostId?: string | null,
+ *   localHostId?: string,
+ *   knownHosts?: Iterable<string> | ((hostId: string) => boolean) | null,
+ *   stateOf?: ((hostId: string) => string | undefined) | null,
+ * }} [ctx]
+ * @returns {{ kind: 'open', hostId: string, sessionId: string }
+ *   | { kind: 'not-found', hostId: string, sessionId: string }
+ *   | { kind: 'unavailable', hostId: string, state: string }}
+ */
+export function resolveConversation({ hostId = null, sessionId = '' } = {}, {
+  issuerHostId = null,
+  localHostId = '',
+  knownHosts = null,
+  stateOf = null,
+} = {}) {
+  const sid = typeof sessionId === 'string' ? sessionId : '';
+  const isLocalId = (id) => id === 'local' || (localHostId !== '' && id === localHostId);
+  const isKnown = (id) => {
+    if (isLocalId(id)) return true;
+    if (knownHosts == null) return true;
+    if (typeof knownHosts === 'function') return Boolean(knownHosts(id));
+    if (knownHosts instanceof Set) return knownHosts.has(id);
+    for (const item of knownHosts) if (item === id) return true;
+    return false;
+  };
+  const requested = typeof hostId === 'string' && hostId ? hostId
+    : (typeof issuerHostId === 'string' && issuerHostId ? issuerHostId : 'local');
+  const resolvedHost = isLocalId(requested) ? 'local' : requested;
+  if (!sid || !isKnown(resolvedHost)) return { kind: 'not-found', hostId: resolvedHost, sessionId: sid };
+  const state = stateOf ? stateOf(resolvedHost) : HOST_READY;
+  if (state && state !== HOST_READY) return { kind: 'unavailable', hostId: resolvedHost, state };
+  return { kind: 'open', hostId: resolvedHost, sessionId: sid };
+}
+
 /** command の失敗（transport.request の reject）を口の失敗の形にする */
 function commandFailure(hostId, error) {
   if (error?.hostId && error?.state) return error;
@@ -58,16 +103,43 @@ function commandFailure(hostId, error) {
   return failureOf(hostId, state, { code, message: error?.message });
 }
 
+async function localHttp(path, { method = 'GET', headers = {}, body = null, signal } = {}, send = globalThis.fetch) {
+  if (typeof send !== 'function') throw new Error('fetch unavailable');
+  const response = await send(path, {
+    method, headers, credentials: 'same-origin', cache: 'no-store', signal,
+    ...(body != null && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
+  });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return {
+    status: response.status,
+    headers: Object.fromEntries(response.headers?.entries?.() ?? []),
+    bytes,
+    text: () => new TextDecoder().decode(bytes),
+    json: () => JSON.parse(new TextDecoder().decode(bytes)),
+  };
+}
+
 /**
  * ホストごとの口の入れ物。
  * @param {object} o
  * @param {string} [o.localHostId] 手元のホストの中継の ID（無ければ 'local' だけが手元を指す）
- * @param {{ request: Function, subscribe: Function, connected?: boolean, ready?: object, subscribeStatus?: Function }} o.local 今の口（web/transport.mjs。Plus の土台のときは plusHost 自身）
+ * @param {{ request: Function, subscribe: Function, connected?: boolean, ready?: object, generation?: number, subscribeStatus?: Function }} o.local 今の口（web/transport.mjs。Plus の土台のときは plusHost 自身）
  * @param {object | null} [o.plus] createPlusHostTransport の返り値（ブラウザー（Plus）の画面のとき）
+ * @param {{ create: (hostId: string) => object | null } | null} [o.desktop] デスクトップの端末内プロキシの口を作る橋
+ * @param {(hostId: string, connection: object) => void | null} [o.onOpen] 口が開いたときの通知
+ * @param {typeof fetch} [o.fetch] 手元の HTTP 取得に使う fetch
  */
-export function createHostConnections({ localHostId = '', local, plus = null }) {
+export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, fetch: send = globalThis.fetch } = {}) {
   const entries = new Map();
-  const isLocal = (hostId) => hostId === 'local' || (localHostId !== '' && hostId === localHostId);
+  // Plus のブラウザーでは、この画面の口（local）は土台のクラウドのホストそのもの。土台の実 ID も手元の別名にして 1 つの口にまとめる
+  const screenIsBase = Boolean(plus && local === plus);
+  const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
+  const isLocal = (hostId) => {
+    if (hostId === 'local') return true;
+    const own = localIdNow();
+    if (own !== '' && hostId === own) return true;
+    return screenIsBase && Boolean(hostId) && hostId === plus.status?.host?.id;
+  };
   const isBase = (hostId) => Boolean(plus && (plus.status?.host?.id === hostId || plus.hosts?.some?.((h) => h.id === hostId && h.kind === 'cloud')));
 
   function build(hostId) {
@@ -76,11 +148,11 @@ export function createHostConnections({ localHostId = '', local, plus = null }) 
     let capabilities = null;
     let capabilitiesPromise = null;
     let protocolVersion = null;
-    let peer = null;          // plusHost.openConnection の返り値（ほかの PC）
+    let peer = null;          // plusHost.openConnection または desktop.create の返り値
     let disposers = [];
     let kind = 'local';
 
-    const emit = () => { for (const listener of listeners) listener(state); };
+    const emit = () => { for (const listener of [...listeners]) listener(state); };
     const set = (next, details = {}) => {
       if (next === state && !details.force) return;
       state = next;
@@ -105,18 +177,21 @@ export function createHostConnections({ localHostId = '', local, plus = null }) 
       capabilitiesPromise = promise;
       return promise;
     }
-    const source = () => (kind === 'peer' ? peer : kind === 'base' ? plus : kind === 'local' ? local : null);
-    const rawRequest = (command, args) => {
+    const isBaseLink = () => kind === 'base' || (kind === 'local' && screenIsBase);
+    const source = () =>(kind === 'peer' || kind === 'desktop' ? peer : kind === 'base' ? plus : kind === 'local' ? local : null);
+    const rawRequest = (command, args, options) => {
       const link = source();
       if (!link) return Promise.reject(failureOf(hostId, 'connecting'));
-      return link.request(command, args);
+      return link.request(command, args, options);
     };
 
     if (isLocal(hostId)) {
       kind = 'local';
       const sync = () => {
         protocolVersion = local.ready?.protocolVersion ?? protocolVersion;
-        set(local.connected ? HOST_READY : 'connecting');
+        // 土台のクラウドが手元の口のときは、Plus の状態（停止中・承認待ちなど）の 8 分類をそのまま見せる
+        if (screenIsBase && plus.status?.state && !local.connected) set(classifyHostState('plus', plus.status.state));
+        else set(local.connected ? HOST_READY : 'connecting');
         if (local.connected && !capabilities) loadCapabilities(rawRequest);
       };
       sync();
@@ -140,17 +215,33 @@ export function createHostConnections({ localHostId = '', local, plus = null }) 
         },
       });
       if (!peer) set('sign-in-required');
+    } else if (desktop) {
+      // デスクトップの手元以外のホスト。main が信頼済みの窓にだけ返す端末内プロキシの URL とトークンでつなぐ
+      kind = 'desktop';
+      peer = desktop.create(hostId);
+      if (!peer) set('no-access');
+      else {
+        const applyDesktopState = (raw) => {
+          protocolVersion = peer.ready?.protocolVersion ?? protocolVersion;
+          set(raw === HOST_READY || HOST_STATES.includes(raw) ? raw : classifyHostState('device', raw));
+          if (state === HOST_READY && !capabilities && peer) loadCapabilities(rawRequest);
+        };
+        if (peer.state) applyDesktopState(peer.state);
+        disposers.push(peer.onState(({ state: raw }) => applyDesktopState(raw)));
+      }
     } else {
-      // デスクトップの手元以外のホスト。端末内プロキシのトークンの受け渡し（main → preload）がまだ無いので、つなげない
       kind = 'none';
       set('error');
     }
 
     return {
       hostId,
+      get kind() { return kind; },
       get state() { return state; },
       get capabilities() { return capabilities; },
       get protocolVersion() { return protocolVersion; },
+      get ready() { return source()?.ready ?? null; },
+      get generation() { return source()?.generation ?? 0; },
       /** hostCapabilities がまだ取れていなければ読み込み、結果（未接続・失敗なら null）を返す */
       readCapabilities() {
         if (state !== HOST_READY) return Promise.resolve(null);
@@ -164,21 +255,41 @@ export function createHostConnections({ localHostId = '', local, plus = null }) 
         }
         return rawRequest('invoke', { op, args }).catch((error) => { throw commandFailure(hostId, error); });
       },
-      /** op ではない command（hostCapabilities など）をそのまま送る */
-      command(name, args = {}) {
-        if (state !== HOST_READY) return Promise.reject(failureOf(hostId, state));
-        return rawRequest(name, args).catch((error) => { throw commandFailure(hostId, error); });
+      /** op ではない command（hostCapabilities・newSession・loadSession 等）をそのまま送る */
+      command(name, args = {}, options) {
+        if (state !== HOST_READY) {
+          return Promise.reject(failureOf(hostId, state, kind === 'none' ? { code: 'no-transport' } : {}));
+        }
+        return rawRequest(name, args, options).catch((error) => { throw commandFailure(hostId, error); });
       },
-      subscribe(listener) { return source()?.subscribe?.(listener) ?? (() => {}); },
+      /** HTTP の側（/file-preview・/_pleiad/s/...・/bulk 等）をそのホストの口から取る */
+      http(path, options) {
+        if (state !== HOST_READY) {
+          return Promise.reject(failureOf(hostId, state, kind === 'none' ? { code: 'no-transport' } : {}));
+        }
+        if (kind === 'local') return localHttp(path, options, send).catch((error) => { throw commandFailure(hostId, error); });
+        const link = source();
+        if (typeof link?.http !== 'function') return Promise.reject(failureOf(hostId, 'error', { code: 'no-http' }));
+        return link.http(path, options).catch((error) => { throw commandFailure(hostId, error); });
+      },
+      subscribe(listener) {
+        const link = source();
+        if (!link?.subscribe) return () => {};
+        // 手元以外の口の ready フレームは、手元の画面のリロードや起動処理へ漏らさない
+        if (kind === 'local') return link.subscribe(listener);
+        return link.subscribe((frame, generation) => {
+          if (frame?.kind !== 'ready') listener(frame, generation);
+        });
+      },
       onState(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       /** cloud-stopped のときだけ。クラウドのホストを起こす（送る前に呼ぶ） */
       async wake() {
-        if (state !== 'cloud-stopped' || kind !== 'base') return;
+        if (state !== 'cloud-stopped' || !isBaseLink()) return;
         await plus.wakeCloud();
       },
       /** つなぎ直す（承認のあとや error の再試行） */
-      retry() { return kind === 'peer' ? peer?.retry?.() : kind === 'base' ? plus.retry() : undefined; },
-      approve() { if (kind === 'peer') peer?.approve?.(); else if (kind === 'base') plus.approve(); },
+      retry() { return kind === 'peer' || kind === 'desktop' ? peer?.retry?.() : isBaseLink() ? plus.retry() : undefined; },
+      approve() { if (kind === 'peer') peer?.approve?.(); else if (isBaseLink()) plus.approve(); },
       close() {
         for (const dispose of disposers) dispose();
         disposers = [];
@@ -190,13 +301,32 @@ export function createHostConnections({ localHostId = '', local, plus = null }) 
   }
 
   return {
+    /** この画面が hostId へ口を張れる手段（手元・Plus・デスクトップのプロキシ橋）を持つか */
+    hasTransport(hostId) {
+      return isLocal(hostId) || Boolean(plus) || Boolean(desktop);
+    },
     /** hostId の口（無ければ張る）。手元は 'local' でも手元のホストの ID でも同じ口 */
     hostConnection(hostId) {
       const key = isLocal(hostId) ? 'local' : hostId;
       let entry = entries.get(key);
-      if (!entry) entries.set(key, entry = build(key));
+      if (!entry) {
+        entries.set(key, entry = build(key));
+        onOpen?.(key, entry);
+      }
       return entry;
     },
+    /** すでに張ってある口の状態。一覧に並べただけのホストへ接続を張らない */
+    hostStateIfOpen(hostId) {
+      const key = isLocal(hostId) ? 'local' : hostId;
+      return entries.get(key)?.state;
+    },
+    /** すでに張ってある口の能力（未取得なら null） */
+    capabilitiesOf(hostId) {
+      const key = isLocal(hostId) ? 'local' : hostId;
+      return entries.get(key)?.capabilities ?? null;
+    },
+    /** 開いているすべての口 */
+    openHosts() { return [...entries.keys()]; },
     /** 口を閉じる（状態の覚えは呼び出し側が持つ） */
     closeHost(hostId) {
       const key = isLocal(hostId) ? 'local' : hostId;

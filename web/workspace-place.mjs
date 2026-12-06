@@ -14,8 +14,10 @@ import { baseName } from './path-names.mjs';
  * @param {() => { id: string, name?: string }} o.localHost 手元のホスト
  * @param {() => Record<string, { name?: string, online?: boolean }> | null} [o.remoteHosts] 委譲でつないでいるホスト
  * @param {() => readonly object[] | null} [o.plusHosts] Plus のホストの一覧（ブラウザーだけ）
- * @param {{ hostConnection: (hostId: string) => { state: string, capabilities: object | null, request: Function, wake: Function, onState?: Function, readCapabilities?: Function } }} o.connections
- * @param {(hostId: string) => boolean} [o.canOpen] そのホストをメインとして開けるか。既定は手元だけ
+ * @param {{ hostConnection: (hostId: string) => any, hostStateIfOpen?: (hostId: string) => string | undefined, hasTransport?: (hostId: string) => boolean }} o.connections
+ * @param {(hostId: string) => boolean} [o.canOpen] そのホストをメインとして開けるか。既定は手元と、口が ready（または起こせる cloud-stopped）のホスト
+ * @param {() => boolean} [o.mainFixed] 会話が始まっていて、メインのホストを変えられないか（最初の実行まで false。どのホストにある会話でも true）
+ * @param {(sessionId: string) => string | null} [o.sessionHost] 既にある会話のホスト（手元は 'local'）。知らない会話は null。既存の会話のメインはここから毎回求める
  * @param {() => string} o.getCwd 今の作業場所
  * @param {(path: string) => void} o.setCwd 作業場所を変える（次のターンから適用）
  * @param {() => { value: string }[]} [o.recent] 手元の最近のフォルダー
@@ -30,6 +32,8 @@ export function createWorkspacePlace({
   plusHosts = () => null,
   connections,
   canOpen,
+  mainFixed = () => false,
+  sessionHost = () => null,
   getCwd,
   setCwd,
   recent = () => [],
@@ -78,27 +82,48 @@ export function createWorkspacePlace({
 
   /** ホストごとに最後に使ったフォルダー（メインを戻したとき、そのホストの先頭に戻す） */
   const lastFolder = new Map();
-  const openable = canOpen ?? ((hostId) => hostId === localHost().id || hostId === 'local');
+  const watched = new Set();
 
-  let watchedHostId = null;
-  let unwatchMain = null;
-  function watchMain(hostId) {
-    if (watchedHostId === hostId) return;
-    unwatchMain?.();
-    watchedHostId = hostId;
+  const isLocalId = (hostId) => hostId === localHost().id || hostId === 'local';
+  const hasTransport = (hostId) => isLocalId(hostId) || Boolean(connections.hasTransport?.(hostId));
+
+  // 口の状態変化でポップ・チップを描き直す（1 つの口につき 1 回だけ購読。手元とその実 ID は同じ口）。
+  // ポップを開いたまま再接続して能力が届いたときは、読み込み中のまま止めず refresh() を呼び直す
+  function watchHost(hostId) {
+    const key = isLocalId(hostId) ? 'local' : hostId;
+    if (watched.has(key) || !hasTransport(hostId)) return;
+    watched.add(key);
     const connection = connections.hostConnection(hostId);
-    unwatchMain = connection.onState?.(() => {
+    connection.onState?.(() => {
       const sid = syncSession();
       const entry = sid ? entries.get(sid) : null;
-      // ポップを開いたまま再接続して能力が届いたときは、読み込み中のまま止めず refresh() を呼び直す
-      if (entry?.needsRefresh && connection.capabilities !== null) {
+      if (entry?.needsRefresh && key === (isLocalId(mainId(sid)) ? 'local' : mainId(sid)) && connection.capabilities !== null) {
         entry.needsRefresh = false;
         void refresh();
         return;
       }
       repaint();
-    }) ?? null;
+    });
   }
+
+  // 口が ready のホストは開ける。cloud-stopped は人が選んで起こせるのでメイン選択は許し、フォルダー面で起動を案内する
+  const defaultCanOpen = (hostId) => {
+    if (isLocalId(hostId)) return true;
+    const state = connections.hostStateIfOpen?.(hostId);
+    if (state === 'ready' || state === 'cloud-stopped') return true;
+    if (!hasTransport(hostId)) return false;
+    // 口を張れる環境で、一覧上のクラウド停止中は選んで起こせる
+    const plus = (plusHosts() ?? []).find(h => h.id === hostId);
+    if (plus?.kind === 'cloud' && plus.status !== 'ready' && plus.status !== 'online' && !plus.updateRequired) return true;
+    return false;
+  };
+  const openable = canOpen ?? defaultCanOpen;
+
+  // すでに張ってある口の状態を優先。メインに選んだホストと手元は必ず口を見る
+  const stateOf = (hostId, main = mainId()) => {
+    if (isLocalId(hostId) || hostId === main) return connections.hostConnection(hostId).state;
+    return connections.hostStateIfOpen?.(hostId);
+  };
 
   /** 今の会話 ID へ合わせる。会話が変わったら未確定の選択を捨て、新しい会話のサーバー値が届くまで押せない状態にする */
   function syncSession() {
@@ -133,11 +158,15 @@ export function createWorkspacePlace({
     return sid;
   }
 
-  const chosenMainFor = (sid) => (sid ? entries.get(sid)?.chosenMain ?? null : draftChosenMain);
+  // 既にある会話のメインは、会話を持つホスト（ルーターが知っている出所）から毎回求める。保存するのは新しい会話の下書きの選択だけ。
+  // 別のホストの会話を開いた・別の会話から戻ったときも、保存した値が捨てられて手元へ戻ることがない
+  const hostOfExisting = (sid) => {
+    const hostId = sessionHost(sid);
+    if (hostId == null) return null;
+    return hostId === 'local' ? localHost().id : hostId;
+  };
+  const chosenMainFor = (sid) => (sid ? hostOfExisting(sid) ?? entries.get(sid)?.chosenMain ?? null : draftChosenMain);
   const mainId = (sid = syncSession()) => chosenMainFor(sid) ?? localHost().id;
-
-  // 口を張るのは手元とメインに選んだホストだけ（一覧に並べただけのホストに接続を張らない）。ほかは一覧の元の情報から決める
-  const stateOf = (hostId, main = mainId()) => (hostId === localHost().id || hostId === main ? connections.hostConnection(hostId).state : undefined);
 
   function hosts(main = mainId()) {
     return pickerHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen: openable });
@@ -147,7 +176,8 @@ export function createWorkspacePlace({
 
   function firstFolder(hostId) {
     if (lastFolder.has(hostId)) return lastFolder.get(hostId);
-    return hostId === localHost().id ? recent()[0]?.value ?? getCwd() : '';
+    if (isLocalId(hostId)) return recent()[0]?.value ?? getCwd();
+    return connections.hostConnection(hostId)?.ready?.homeDir ?? '';
   }
 
   async function readCapabilities(connection) {
@@ -220,10 +250,11 @@ export function createWorkspacePlace({
   /** ポップに渡す形 */
   function place() {
     const sid = syncSession();
-    const main = mainId(sid);
-    watchMain(main);
-    const list = hosts(main);
+    const mainRaw = mainId(sid);
+    watchHost(mainRaw);
+    const list = hosts(mainRaw);
     const local = list[0].id;
+    const main = isLocalId(mainRaw) ? local : mainRaw;
     const connection = connections.hostConnection(main);
     const caps = connection.capabilities;
     const capsKnown = caps !== null;
@@ -272,11 +303,11 @@ export function createWorkspacePlace({
 
     return {
       hosts: list, mainHostId: main, childHostIds,
-      mainFixed: false,
+      mainFixed: Boolean(mainFixed()),
       childDisabled,
       ...(summaryNote ? { summaryNote } : {}),
       ...(explanation ? { explanation } : {}),
-      folderUnavailable: !openable(main),
+      folderUnavailable: !openable(main) || (!isLocalId(main) && stateOf(main, main) !== 'ready'),
       cloudStopped: stateOf(main, main) === 'cloud-stopped',
       host: nameOf(main, list),
       localHostId: local,
@@ -288,13 +319,18 @@ export function createWorkspacePlace({
     const sid = syncSession();
     const main = mainId(sid);
     const folderName = cwd ? baseName(cwd) : t('composer.cwd.unset');
-    return placeLabel({ hostName: nameOf(main, hosts(main)), folderName });
+    // 手元がメインのときはホスト名ではなく「この PC」。ほかのホストはホスト名のまま
+    const hostName = isLocalId(main) ? t('composer.place.localName') : nameOf(main, hosts(main));
+    return placeLabel({ hostName, folderName });
   }
 
   function selectMain(nextMainId) {
+    // 会話が始まったあとはメインのホストを変えない（一覧でも押せない。ほかの道から来ても断る）
+    if (mainFixed()) return;
     const sid = syncSession();
     const from = mainId(sid);
     if (getCwd()) lastFolder.set(from, getCwd());
+    watchHost(nextMainId);
     const currentChildren = !sid ? readDraftChildren()
       : Array.isArray(entries.get(sid)?.hosts) ? entries.get(sid).hosts : [];
     const next = changeMain({ mainHostId: from, childHostIds: currentChildren, cwd: getCwd(), nextMainId, firstFolder });
@@ -382,12 +418,26 @@ export function createWorkspacePlace({
     throw entry.initialError;
   }
 
+  /** 使ってよいオンラインのホストの口を張る（cloud-stopped は起こさず、未承認 PC には承認を求めない） */
+  function warmHosts() {
+    for (const [id, host] of Object.entries(remoteHosts() ?? {})) {
+      if (host?.online !== false && hasTransport(id)) watchHost(id);
+    }
+    for (const host of plusHosts() ?? []) {
+      if (!host?.id || !hasTransport(host.id) || host.updateRequired || host.status === 'offline') continue;
+      if (host.kind === 'cloud' && host.status !== 'ready' && host.status !== 'online') continue;
+      if (host.kind === 'pc' && host.approved !== true) continue;
+      watchHost(host.id);
+    }
+  }
+
   /** ポップを開いたとき。メインのホストから会話の子に許すホストを読み直す（null は制限なしのまま保持し、[] と混ぜない） */
   async function refresh() {
+    warmHosts();
     const sid = syncSession();
     const main = mainId(sid);
     const connection = connections.hostConnection(main);
-    watchMain(main);
+    watchHost(main);
     if (!sid) {
       if (connection.capabilities === null) {
         await readCapabilities(connection);
@@ -447,8 +497,9 @@ export function createWorkspacePlace({
   }
 
   return {
-    place, chipText, selectMain, toggleChild, refresh, wake, applyNewSession, settle,
-    get mainHostId() { return mainId(); },
+    place, chipText, selectMain, toggleChild, refresh, warmHosts, wake, applyNewSession, settle,
+    /** 画面の外へ渡す鍵。手元（Plus のブラウザーでは土台）は実 ID でも 'local' で返す（会話の作成・読み込みが 'local' を手元の印に使う） */
+    get mainHostId() { return isLocalId(mainId()) ? 'local' : mainId(); },
     get childHostIds() {
       const sid = syncSession();
       if (!sid) return readDraftChildren();

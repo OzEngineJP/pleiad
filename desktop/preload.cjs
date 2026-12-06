@@ -58,6 +58,17 @@ contextBridge.exposeInMainWorld('plyDesktop', {
   },
   // ホストの子の会話を、そのホストのリモートの窓で開く（承認の中継のカードの「子の会話を見る」）。この窓（ローカル）にだけ出す
   openRemoteSession: (hostId, sessionId) => ipcRenderer.invoke('pleiad:open-remote-session', hostId, sessionId),
+  // 1 つの画面からホストごとの口へつなぐ（U-1-0）。URL とトークンはこの信頼済みの窓にだけ返る。HTTP はオリジンが違うので main 経由で取る
+  hostConnections: {
+    open: hostId => ipcRenderer.invoke('pleiad:host-connection-open', hostId),
+    close: hostId => ipcRenderer.invoke('pleiad:host-connection-close', hostId),
+    http: (hostId, request) => ipcRenderer.invoke('pleiad:host-connection-http', hostId, request),
+    onStatus: listener => {
+      const handler = (_event, payload) => listener(payload);
+      ipcRenderer.on('pleiad:host-connection-status', handler);
+      return () => ipcRenderer.removeListener('pleiad:host-connection-status', handler);
+    },
+  },
   update: (action, value) => ipcRenderer.invoke('pleiad:update', action, value),
   onUpdateDrafts: (flush, release) => {
     ipcRenderer.on('pleiad:flush-update-drafts', async (_event, id) => {

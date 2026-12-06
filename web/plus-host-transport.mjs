@@ -22,13 +22,13 @@ function pause(ms, signal) {
   });
 }
 
-function openStream(bus, type, head, receive) {
+function openStream(bus, type, head, receive, body = undefined) {
   const { port1, port2 } = new MessageChannel();
   port1.onmessage = ({ data }) => {
     if (data.type === 'data') port1.postMessage({ type: 'credit', index: data.index });
     receive(data);
   };
-  bus.postMessage({ type, head }, [port2]);
+  bus.postMessage({ type, head, ...(body !== undefined ? { body } : {}) }, [port2]);
   return {
     send(data) { port1.postMessage({ type: 'send', data }); },
     close() {
@@ -36,6 +36,59 @@ function openStream(bus, type, head, receive) {
       port1.close();
     },
   };
+}
+
+function concatBytes(chunks) {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.length;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+function readHttp(bus, path, { method = 'GET', headers = {}, body = null, signal } = {}) {
+  if (!bus) return Promise.reject(new Error('Host HTTP channel unavailable'));
+  if (!/^\/(?!\/)[^\r\n\0]*$/.test(String(path ?? ''))) return Promise.reject(new Error('Invalid host HTTP path'));
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const chunks = [];
+    let status = 502;
+    let responseHeaders = {};
+    const bodyBytes = typeof body === 'string' ? new TextEncoder().encode(body)
+      : body instanceof Uint8Array ? body : undefined;
+    const stream = openStream(bus, 'http', { path, method, headers }, ({ type, head, data }) => {
+      if (type === 'response') {
+        status = head?.status ?? 502;
+        responseHeaders = head?.headers ?? {};
+      }
+      if (type === 'data' && data) chunks.push(data instanceof Uint8Array ? data : new Uint8Array(data));
+      if (type === 'reset' || type === 'close') finish(new Error('Host HTTP reply disconnected'));
+      if (type === 'end') {
+        const bytes = concatBytes(chunks);
+        finish(null, {
+          status,
+          headers: responseHeaders,
+          bytes,
+          text: () => new TextDecoder().decode(bytes),
+          json: () => JSON.parse(new TextDecoder().decode(bytes)),
+        });
+      }
+    }, bodyBytes);
+    const timer = setTimeout(() => finish(new Error('Host HTTP reply timed out')), BULK_TIMEOUT);
+    const abort = () => finish(signal.reason);
+    signal?.addEventListener('abort', abort, { once: true });
+    function finish(error, result) {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      stream.close();
+      if (error) reject(error);
+      else resolve(result);
+    }
+  });
 }
 
 function readBulk(bus, path, signal) {
@@ -95,13 +148,18 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     canSend: (command, args) => baseLink.ready !== null && canSend(command, args),
     fetchBulk: path => readBulk(active.bus, path, active.socket.signal),
   });
-  /** 土台以外のホストの接続の口。大きい返事の別取り（bulk）は持たない（local のホストだけ。docs/decisions/single-screen-multi-host.md） */
+  /** 土台以外のホストの接続の口。大きい返事の別取り（bulk）と HTTP も、同じ暗号化チャネルのストリームで読む */
   function createPeerLink() {
-    const link = { ready: null, transport: null };
+    const link = { ready: null, transport: null, connection: null };
     link.transport = createTransport({
       message,
       canSend: (command, args) => link.ready !== null && canSend(command, args),
-      fetchBulk: () => Promise.reject(new Error('Bulk replies are only read from the local host')),
+      fetchBulk: path => {
+        const bus = link.connection?.bus;
+        const signal = link.connection?.socket?.signal;
+        if (!bus || !signal) return Promise.reject(new Error('Host bulk reply unavailable'));
+        return readBulk(bus, path, signal);
+      },
     });
     return link;
   }
@@ -287,7 +345,10 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
           clearTimeout(deadline);
           link.ready = frame;
           connection.wasReady = true;
-          if (connection.host) hostMemory.used(...remembered(connection), connection.host);
+          if (connection.host) {
+            hostMemory.used(...remembered(connection), connection.host);
+            if (connection.window) markHost(connection, connection.host.id, true);
+          }
           emit(connection, 'ready', { ready: frame });
         }
         if (link.ready && frame && !lifetime.signal.aborted) socket.onmessage({ data });
@@ -446,7 +507,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
 
   /**
    * 土台以外のホスト（PC）に、画面のない自前の接続を 1 本張る（U-1-0 の hostConnection(hostId)）。窓（iframe）は持たず、
-   * command を送る request / subscribe を返す。大きい返事の別取り（bulk）は使わない。土台のやり直しでは切れない。
+   * command を送る request / subscribe と HTTP を読む http を返す。土台のやり直しでは切れない。
    * @param {string} hostId
    * @param {{ onState: (state: { state: string, host?: object, code?: string, reason?: string }) => void }} o
    */
@@ -455,6 +516,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     const peer = openPeer(hostId, { onState, link });
     if (!peer) return null;
     return { ...peer, request: link.transport.request, subscribe: link.transport.subscribe,
+      http: (path, options) => readHttp(link.connection?.bus, path, { ...options, signal: options?.signal ?? link.connection?.socket?.signal }),
       get ready() { return link.ready; }, get generation() { return link.transport.generation; },
       get connected() { return link.ready !== null; } };
   }
@@ -471,6 +533,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         last = state;
         onState(Object.freeze({ state, host: connection.host && hostSummary(connection.host), ...details }));
       } };
+    if (link) link.connection = connection;
     windowConnections.add(connection);
     let run = 0;
     // quiet: 見に行くだけで、案内は替えない（PC が起きるのを待つ間、10 秒ごとに点滅させない）
@@ -513,6 +576,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
 
   return {
     request: transport.request, subscribe: transport.subscribe,
+    http: (path, options) => readHttp(active?.bus, path, { ...options, signal: options?.signal ?? active?.socket?.signal }),
     get generation() { return transport.generation; },
     get connected() { return baseLink.ready !== null; },
     get ready() { return baseLink.ready; },
