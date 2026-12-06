@@ -73,9 +73,10 @@ export function mergeHostScoped(hosts, { locale } = {}) {
     for (const row of host.statuses ?? []) {
       const name = text(row?.status);
       if (!name) continue;
-      const heading = headings.get(name) ?? { name, hosts: [], count: 0, icon: null, firstUsedAt: null };
+      const heading = headings.get(name) ?? { name, hosts: [], count: 0, hostCounts: {}, icon: null, firstUsedAt: null };
       if (!heading.hosts.includes(hostId)) heading.hosts.push(hostId);
       heading.count += Number.isFinite(row.count) ? row.count : 0;
+      if (Number.isFinite(row.currentCount)) heading.hostCounts[hostId] = row.currentCount;
       heading.icon ??= text(row.icon) || null;
       const first = text(row.firstUsedAt);
       if (first && (!heading.firstUsedAt || first < heading.firstUsedAt)) heading.firstUsedAt = first;

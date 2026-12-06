@@ -2293,6 +2293,24 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     get filter() { return { ...filter }; },
     /** その行のホストが今のホストの絞り込みに入っているか（U-4-3。レールの点・検索の行を同じ絞り込みで数える） */
     hostPass,
+    /** 状態を削除したとき、ほかのホストにも及ぶ影響（台数と、読めたホストごとの今の件数。U-4-3 修正 4） */
+    statusDeleteImpact(status) {
+      const others = (directory.hosts ?? []).filter((h) => h?.id && h.id !== 'local');
+      if (!others.length) return { otherHosts: 0, counts: [] };
+      const unreachedIds = new Set((directory.unreached ?? []).map((u) => u.hostId));
+      const heading = (directory.statusHeadings ?? []).find((x) => x.name === status);
+      const counts = [];
+      for (const h of others) {
+        if (h.askable === false || unreachedIds.has(h.id)) continue;
+        const name = h.name || h.id;
+        if (heading && Number.isFinite(heading.hostCounts?.[h.id])) {
+          counts.push({ hostId: h.id, name, count: heading.hostCounts[h.id] });
+        } else if (!heading || !heading.hosts?.includes(h.id)) {
+          counts.push({ hostId: h.id, name, count: 0 });
+        }
+      }
+      return { otherHosts: others.length, counts };
+    },
     /**
      * 直前の操作を取り消す一行。状態が黙って動く操作（グループの出入り・移動）でだけ出す。
      * 押すか、閉じるか、次の操作か、しばらく経つと消える

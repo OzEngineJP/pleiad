@@ -7,6 +7,8 @@ import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createSidebar as createChannelsSidebar } from '../../web/channels/sidebar.mjs';
 import { openChannelSettings } from '../../web/channels/feed-settings.mjs';
 import { createRoutineStore } from '../../web/channels/routine-store.mjs';
+import { createSidebarMenus } from '../../web/sidebar-menus.mjs';
+import { mergeHostScoped } from '../../web/host-scoped-merge.mjs';
 import { t as translate } from '../../web/i18n.mjs';
 
 export const name = 'side-host-filter';
@@ -336,5 +338,73 @@ export default async function (t) {
       JSON.stringify({ searchCall, pauseCall }));
   } finally {
     menuEnv.restore();
+  }
+
+  // ---- 状態の削除の確認（U-4-3 修正 4）: ほかのホストでも外れることと、読めたホストごとの件数を出す
+  const delEnv = installDom({}, { desktop: true });
+  try {
+    const side = createSide({});
+    const shownMenus = [];
+    const menus = createSidebarMenus({
+      side,
+      writes: {
+        changeStatus() {}, deleteSessionRow() {}, groupItems: () => [],
+        ungroupFamily() {}, moveGroup() {}, changeStatusName() {},
+      },
+      sidebarActions: {},
+      sessions: () => [{ id: 's1', status: '作業中' }, { id: 's2', status: '作業中' }],
+      statuses: () => [{ status: '作業中' }],
+      showMenu: (_x, _y, items, title) => shownMenus.push({ items, title }),
+      t: translate,
+    });
+    const openDeleteConfirm = () => {
+      shownMenus.length = 0;
+      menus.groupMenu('作業中', 0, 0);
+      const delItem = shownMenus.at(-1).items.find((i) => i.label === translate('session.menu.deleteStatus'));
+      delItem.onClick();
+      return shownMenus.at(-1).title?.text ?? '';
+    };
+
+    // 1 台だけのとき: ほかのホストの文は出ない
+    side.setDirectory({ hosts: [HOSTS[0]], channels: [], bots: [], statusHeadings: [] });
+    const singleText = openDeleteConfirm();
+    t.ok('ホストが 1 台だけのときは、ほかのホストの文を出さない',
+      singleText.includes('2 件') && !singleText.includes('ほかの'), singleText);
+
+    // 複数ホスト（Studio は今の件数 3 件を読めた・MacBook はオフライン）
+    const mergedWithCounts = mergeHostScoped([
+      { hostId: 'local', statuses: [{ status: '作業中', count: 5, currentCount: 2 }] },
+      { hostId: 'studio', statuses: [{ status: '作業中', count: 9, currentCount: 3 }] },
+      { hostId: 'mac', unreached: { state: 'offline' } },
+    ]);
+    side.setDirectory({
+      hosts: [...HOSTS, { id: 'mac', name: 'MacBook', state: 'offline', askable: false }],
+      channels: [], bots: [],
+      statusHeadings: mergedWithCounts.statusHeadings,
+      unreached: mergedWithCounts.unreached,
+    });
+    const withCountsText = openDeleteConfirm();
+    t.ok('ほかのホストがあるときは、ほかの N 台でも外れることと読めたホストごとの件数を出す',
+      withCountsText.includes('ほかの 2 台でも外れます') && withCountsText.includes('Studio: 3 件') && !withCountsText.includes('MacBook'),
+      withCountsText);
+
+    // ほかのホストがどれも件数未読（オフライン or 旧版で currentCount なし）
+    const mergedLegacy = mergeHostScoped([
+      { hostId: 'local', statuses: [{ status: '作業中', count: 5 }] },
+      { hostId: 'studio', statuses: [{ status: '作業中', count: 9 }] },
+      { hostId: 'mac', unreached: { state: 'offline' } },
+    ]);
+    side.setDirectory({
+      hosts: [...HOSTS, { id: 'mac', name: 'MacBook', state: 'offline', askable: false }],
+      channels: [], bots: [],
+      statusHeadings: mergedLegacy.statusHeadings,
+      unreached: mergedLegacy.unreached,
+    });
+    const noCountsText = openDeleteConfirm();
+    t.ok('ほかのホストの件数が読めないときも「ほかの N 台でも外れます」を出す',
+      noCountsText.includes('ほかの 2 台でも外れます。'), noCountsText);
+    menus.dispose();
+  } finally {
+    delEnv.restore();
   }
 }

@@ -178,10 +178,23 @@ export function createSidebarMenus({
   }
 
   function confirmDeleteStatus(st, count, x, y) {
+    const base = t('pending.deleteStatusConfirm', { status: st, count, destination: t('session.status.none') });
+    const impact = side?.statusDeleteImpact?.(st);
+    let text = base;
+    if (impact?.otherHosts > 0) {
+      if (impact.counts?.length) {
+        const details = impact.counts
+          .map((c) => t('pending.deleteStatusHostCount', { host: c.name, count: c.count }))
+          .join(t('pending.deleteStatusHostSep'));
+        text = t('pending.deleteStatusConfirmOtherHostsCounts', { base, count: impact.otherHosts, details });
+      } else {
+        text = t('pending.deleteStatusConfirmOtherHosts', { base, count: impact.otherHosts });
+      }
+    }
     showSidebarMenu(x, y, [
       { label: t('pending.cancel'), onClick: () => {} },
       { label: t('session.menu.deleteStatus'), onClick: () => changeStatusName(st, '') },
-    ], { text: t('pending.deleteStatusConfirm', { status: st, count, destination: t('session.status.none') }), wrap: true });
+    ], { text, wrap: true });
   }
 
   function groupMenu(st, x, y) {

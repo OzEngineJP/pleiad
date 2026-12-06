@@ -133,6 +133,12 @@
     "cancel": "Cancel",
     "failed": "✕ Could not complete the action · {{reason}}",
     "deleteStatusConfirm": "Delete “{{status}}”? Conversations to move: {{count}}. Destination: “{{destination}}”.",
+    "deleteStatusConfirmOtherHosts_one": "{{base}} This status is also removed on {{count}} other host.",
+    "deleteStatusConfirmOtherHosts_other": "{{base}} This status is also removed on {{count}} other hosts.",
+    "deleteStatusConfirmOtherHostsCounts_one": "{{base}} This status is also removed on {{count}} other host ({{details}}).",
+    "deleteStatusConfirmOtherHostsCounts_other": "{{base}} This status is also removed on {{count}} other hosts ({{details}}).",
+    "deleteStatusHostCount": "{{host}}: {{count}}",
+    "deleteStatusHostSep": ", ",
     "deletedStatus": "Deleted “{{status}}”",
     "deleteSessionConfirm": "Delete “{{title}}”? This cannot be undone. The agent's own record of the conversation (such as the Claude Code transcript) is kept."
   },
