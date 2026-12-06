@@ -47,6 +47,7 @@ export function createWorkspaceDataTransport({ plus, ...hostOptions } = {}) {
   return plus ?? createWorkspaceHttpTransport({ places: true, ...hostOptions });
 }
 
+export const PLUS_WORKSPACE_KEY = 'pleiad.plusWorkspace.v1';
 const releaseStartup = /^\/_app\/releases\/([a-f0-9]{64})\/startup\.json$/;
 const reloginKey = 'pleiad.plus.relogin';
 const reloginIntervalMs = 60_000;
@@ -61,6 +62,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   reload = () => location.reload?.(),
   // sessionStorage は、使えない設定では触るだけで例外になる。使うときに取る（取れなければ読み直さない）。
   storage = () => globalThis.window?.sessionStorage,
+  workspaceStorage = () => globalThis.window?.localStorage,
 } = {}) {
   const query = new URLSearchParams(location.search);
   let session;
@@ -110,9 +112,19 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
         throw new Error('Incompatible Plus startup contract');
       }
       const requested = query.get('workspace') ?? query.get('tenant');
-      const tenant = requested ? account.tenants.find(item => item.id === requested.toLowerCase())
-        : account.tenants.find(item => item.id === account.preferredTenant)
-          ?? account.tenants.find(item => item.kind === 'personal') ?? account.tenants[0];
+      const uid = account.uid ?? account.accountId ?? '';
+      let savedWorkspace = null;
+      try {
+        const raw = JSON.parse(workspaceStorage()?.getItem(PLUS_WORKSPACE_KEY) ?? 'null');
+        if (raw && raw.uid === uid && typeof raw.tenantId === 'string') savedWorkspace = raw.tenantId;
+      } catch {}
+      const tenant = (requested ? account.tenants.find(item => item.id === requested.toLowerCase()) : null)
+        ?? (savedWorkspace ? account.tenants.find(item => item.id === savedWorkspace) : null)
+        ?? account.tenants.find(item => item.id === account.preferredTenant)
+        ?? account.tenants.find(item => item.kind === 'personal') ?? account.tenants[0];
+      if (uid && tenant?.id) {
+        try { workspaceStorage()?.setItem(PLUS_WORKSPACE_KEY, JSON.stringify({ uid, tenantId: tenant.id })); } catch {}
+      }
       return { manifest, account, tenant };
     })().catch(error => { session = undefined; throw error; });
     return session;

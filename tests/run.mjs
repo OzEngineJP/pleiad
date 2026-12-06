@@ -137,19 +137,12 @@ const SUITES = [
   './unit/workspace-hosts.mjs',
   // 本物の hostCapabilities 経由の childHosts 往復・古いホスト表示・新規 0 台・会話ごとの状態分離（web/workspace-place.mjs）
   './unit/workspace-place-roundtrip.mjs',
-  // 動かせるウィンドウの状態（web/window-model.mjs。Plus のブラウザーで PC のホストを窓のように浮かべる）
-  './unit/window-model.mjs',
-  // PC の窓の描画（帯・最小化・最大化・ドラッグ・膜・狭い画面のシート）・窓の案内・脇の行と PC の一覧（jsdom）
-  './unit/window-frame.mjs',
-  // PC の窓の管理（開く・最小化・上限 4・読み込み直しで戻す・クラウドを使えない人の自動で開く・クラウドで開く）と最初の画面
-  './unit/plus-host-windows.mjs',
   './unit/plus-first-screen.mjs',
-  './unit/remote-plus-hosts.mjs',
   // Plus のブラウザー版をリモートと同じ動きに（起動で最後の会話を開く・確かめられない worktree の警告を出さない）
   './unit/plus-browser-parity.mjs',
   './unit/plus-browser-access.mjs',
-  // 担当の一覧に Pleiad Agent が無いときの案内（web/pleiad-agent-hint.mjs）
-  './unit/pleiad-agent-hint.mjs',
+  // U-5-1: 旧リモート窓撤去後のワークスペース・会話復元・古いリンク解決・自分の中継の守り
+  './unit/u51-restore-and-links.mjs',
   // 遅い命令・イベントループ・送信待ちの診断記録
   './unit/slow-log.mjs',
   // 会話を開いてから最新が見えるまでの印（web/history-open.mjs）: 遅い・古い行が先に見えたときだけ残す

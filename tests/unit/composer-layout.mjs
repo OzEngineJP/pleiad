@@ -117,11 +117,9 @@ export default async function (t) {
   t.ok('リモートの帯を塗らない（--fill-primary を帯・殻の帯に使わない）', !/:root\.remote \.titlebar\{[^}]*fill-primary/.test(css) && !/\.host-bar\{[^}]*fill-primary/.test(css));
   t.ok('リモートの窓の帯・脇・タイトル行はホストと同じ構造（リモート専用の配置ルールは無い。2026-11-09 承認）',
     !/:root\.desktop\.remote[^\n{]*titlebar|:root\.desktop\.remote #sidebar|:root\.desktop\.remote[^\n{]*\.top\{position:fixed/.test(css));
-  // レールのボタンの位置と macOS の設定の操作は tests/browser/sidebar-rail.mjs で確認する。
-  t.ok('リモートの印は脇のいちばん下の行で、接続情報は行の上に開く',
-    /#sidebar > \.remote-badge\{display:flex[^}]*border-radius:0/.test(css)
-    && /#sidebar > \.remote-badge::before\{content:"";position:absolute;[^}]*height:1px;[^}]*background:linear-gradient\(var\(--line-faint\)/.test(css)
-    && /\.remote-pop:not\(\[hidden\]\)\{display:block;position:fixed;left:12px;bottom:44px/.test(css));
+  // サイドバーのリモート印・窓は U-5-1 で撤去済み
+  t.ok('デスクトップ版のサイドバーリモート印・Plus の浮く窓のスタイルは無い',
+    !/#sidebar > \.remote-badge/.test(css) && !/\.remote-pop\b/.test(css) && !/\.win-layer\b/.test(css));
   t.ok('簡易ブラウザーの行の輪は内側に描く（一覧のスクロールの箱の端で切れていた）', /\.cbrowse \.copt:focus-visible\{outline-offset:-2px\}/.test(css));
   // 発言の引用は入力欄の引用と同じ左の縦線（docs/design-system.md「4.5 会話」。見た目は tests/browser/message-quote-bar.cjs）
   const Q = String.raw`:is\((?=[^)]*\.body\b)(?=[^)]*\.post-body\b)(?=[^)]*\.th-log-text\b)[^)]+\) blockquote`;

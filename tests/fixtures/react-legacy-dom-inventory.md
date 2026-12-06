@@ -67,10 +67,9 @@
 - `web/lock-tip.mjs`
 - `web/notify-settings.mjs`
 - `web/plus-key-row.mjs`
-- `web/remote-badge.mjs`
 - `web/remote-hosts.mjs`
 - `web/remote-parts.mjs`
-- `web/remote-plus-hosts.mjs`
+- `web/remote-shell.mjs`
 - `web/setting-change.mjs`
 - `web/settings-trace.mjs`
 
@@ -223,8 +222,6 @@
 - `web/notification-inbox.mjs`
 - `web/onboarding.mjs`
 - `web/plus-approval.mjs`
-- `web/plus-host-rows.mjs`
-- `web/plus-host-windows.mjs`
 - `web/plus-inbox.mjs`
 - `web/plus-sync.mjs`
 - `web/release-notes.mjs`
@@ -233,5 +230,3 @@
 - `web/session-todo.mjs`
 - `web/updates.mjs`
 - `web/usage.mjs`
-- `web/window-frame.mjs`
-- `web/window-notice.mjs`

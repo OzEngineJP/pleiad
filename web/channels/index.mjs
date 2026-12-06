@@ -40,7 +40,7 @@ import { createFeed } from './feed.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
 import { openChannelSettings } from './feed-settings.mjs';
-import { remoteInfo } from '../remote-badge.mjs';
+import { remoteInfo } from '../remote-shell.mjs';
 import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation } from '../generated/react.mjs';
 
 /** WS の出来事のうち、この画面が受けるもの（core/protocol.mjs の EVENTS）。ほかの出来事も部品の onEvent には全部届く（permission など） */

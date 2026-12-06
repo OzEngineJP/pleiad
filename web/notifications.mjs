@@ -107,7 +107,7 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
     let target = typeof value === 'string'
       ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : channelNoticeAddress(value) ?? { sessionId: value }
       : value;
-    if (!target.settings && !target.channelId && target.sessionId) {
+    if (!target.settings && !target.channelId && target.sessionId && (!target.hostId || target.hostId === 'local')) {
       const place = resolveSession(target.sessionId);
       if (place?.channelId) target = { ...target, ...place };
       else if (place?.bot) {
@@ -116,7 +116,7 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
       }
     }
     if (!target.settings && !target.channelId && !target.sessionId) return Promise.resolve(false);
-    const key = JSON.stringify([target.settings, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
+    const key = JSON.stringify([target.hostId ?? null, target.settings, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
     if (active?.key === key) return active.promise;
     const visit = { key, promise: null };
     active = visit;
@@ -130,7 +130,8 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
         return openedChannel;
       }
       if (target.uuid && openSessionMessage) return openSessionMessage(target);
-      const opened = await openSession(target.sessionId, { ...options, isCurrent });
+      const sessionOpts = { ...options, ...(target.hostId ? { hostId: target.hostId } : {}), isCurrent };
+      const opened = await openSession(target.sessionId, sessionOpts);
       if (!opened || !isCurrent()) return false;
       if (target.uuid) await jumpToMessage(target.uuid, { sessionId: target.sessionId, isCurrent });
       return isCurrent();

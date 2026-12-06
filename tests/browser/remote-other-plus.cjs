@@ -416,7 +416,6 @@ if (require.main === module) {
         notifyCompletion: () => {},
         onNotificationClick: () => {},
         chooseFolder: async () => null,
-        openRemoteHosts: async () => {},
         hosts: {
           init: async () => ({ ok: true, hosts: getVisibleHosts(), plus: state.plus, encrypted: true }),
           list: async ({ fresh } = {}) => ({ ok: true, hosts: getVisibleHosts(), plus: state.plus }),
@@ -437,7 +436,6 @@ if (require.main === module) {
           remove: async (hostId, via) => ({ ok: true }),
           onCode: (fn) => codeListeners.push(fn),
           onChange: (fn) => changeListeners.push(fn),
-          onOpen: () => {},
         },
       };
     });

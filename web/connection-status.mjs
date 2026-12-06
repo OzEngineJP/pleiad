@@ -1,4 +1,4 @@
-import { remoteInfo } from './remote-badge.mjs';
+import { remoteInfo } from './remote-shell.mjs';
 import { versionReload } from './interrupt.mjs';
 
 // 接続の状態の見せ方（docs/design-system.md「接続の状態」）。困っているときだけ、困り方で 2 段に分けて出す。

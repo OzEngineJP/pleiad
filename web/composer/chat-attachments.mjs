@@ -3,7 +3,7 @@ import { t, lang as uiLang } from '../i18n.mjs';
 import { attachSources } from '../composer-layout.mjs';
 import { normalizeAttachmentPath } from '../timeline.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
-import { remoteInfo } from '../remote-badge.mjs';
+import { remoteInfo } from '../remote-shell.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
 
 export function createChatAttachments(ports) {

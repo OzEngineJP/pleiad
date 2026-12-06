@@ -743,7 +743,7 @@ export function createMainConversationSelection(ports) {
       state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
       state.rebuilds = []; state.rebuildPhase = null; closedQuestions.replace();
       paintContextStrip();
-      if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id });
+      if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id, ...(targetHost && targetHost !== 'local' ? { hostId: targetHost } : {}) });
       state.loadingSession = id;
       ports.syncWorkEntry();
       if (fresh) ports.freshSessionId = id;
@@ -803,6 +803,9 @@ export function createMainConversationSelection(ports) {
   async function openConversation(id, { jump = null, keepDrawer = false, hostId = null, issuerHostId = null } = {}) {
     if (!id) return false;
     let resolvedHost = hostId ?? null;
+    if (ports.prepareHost && ((hostId !== null && hostId !== 'local') || issuerHostId !== null)) {
+      await ports.prepareHost(hostId ?? issuerHostId);
+    }
     if (ports.resolveConversationTarget && (hostId !== null || issuerHostId !== null)) {
       const resolved = ports.resolveConversationTarget({ hostId, sessionId: id, issuerHostId });
       if (resolved.kind !== 'open') {
@@ -956,7 +959,8 @@ export function createMainConversationSelection(ports) {
     if (state.contextInfoId !== id) { state.contextInfo = null; state.contextInfoId = null; }   // 前の会話の記録を持ち越さない
     paintOutbox();
     if (!empty) refreshOutbox(id).catch(() => {});
-    if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id });
+    const paintedHost = ports.currentHostId?.() ?? 'local';
+    if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id, ...(paintedHost !== 'local' ? { hostId: paintedHost } : {}) });
     state.awaitingSession = false;
     state.submitting = false;
     mainView.adopt(data);   // 発言・窓の先頭・提示・開いた直後の発言の id は本文の面の持ち物

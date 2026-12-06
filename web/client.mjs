@@ -256,7 +256,7 @@ function onHostMessage(m) {
       app.channelPresence.report(true);
       app.detail.reconnect();
       return restoreConversationAtStartup({
-        wanted: app.mobileNotify.takeOpenRequest(),
+        wanted: app.mobileNotify.takeOpenTarget(),
         initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
         currentId: () => app.state.current, sessions: () => app.state.sessions,
         listReady: () => app.listLoaded.sessions, openGate: app.openGate,
@@ -264,7 +264,7 @@ function onHostMessage(m) {
         onFirstList: listener => app.sessionList.onNextList(listener),
         refreshList: () => app.refresh({ sharePending: true, listedOnly: true }), loadThreadIndex: app.loadThreadIndex,
         mobile: () => Boolean(app.plusBrowser) || browserEmbedded || app.inMobileShell(), lazyNew: () => Boolean(app.plusBrowser) || browserEmbedded, chatsVisible: () => app.channelsUi.tab === 'chats',
-        newest: app.mostRecentSession, select: app.select, startNew: app.startNew, openNotification: app.openNotificationTarget,
+        newest: app.mostRecentSession, select: app.select, startNew: app.startNew, openHostSession: app.openConversation, openNotification: app.openNotificationTarget,
         historyFailed: () => app.composerWait.mode === 'failed', disconnected: () => t('app.disconnected'),
         startFrame: options => app.frame.start(options),
       }).catch(e => {

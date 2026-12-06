@@ -375,7 +375,7 @@ export function createReadonlyHistory(dependencies) {
     // ホストの子の長い会話は末尾だけ運ぶ。省いた分は先頭に 1 行（デスクトップ版は「ホストで開く」で全文へ）
     if (omitted) {
       const note = el('div', 'work-head omitted', t('dialog.work.hostOmitted', { count: omitted.count }));
-      if (window.plyDesktop?.openRemoteSession && !window.plyRemote && omitted.item?.remoteSessionId) {
+      if (!window.plyRemote && omitted.item?.remoteSessionId) {
         const open = el('button', 'btn btn-quiet', t('dialog.work.openOnHost'));
         open.type = 'button';
         open.onclick = () => openOnHost(omitted.item);

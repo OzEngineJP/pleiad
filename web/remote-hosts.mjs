@@ -167,42 +167,14 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   // ---- 描く
   function build() {
     if (!inited) init();
-    if (detailId === 'cloud') {
-      if (!plus.cloud?.visible) { detailId = ''; message = ''; return list(); }
-      return cloudDetail();
-    }
     const host = detailId && hosts.find(h => h.hostId === detailId);
     if (detailId && !host) { detailId = ''; renaming = false; removing = false; }
     return host ? detail(host) : list();
   }
 
-  /** 既知の理由は、ブラウザー版のクラウドの案内と同じ題。券の文言はそのまま出さない */
-  function cloudNotice(code) {
-    if (code === 'capacity') return t('app.hostNotice.capacity.title');
-    if (code === 'tenant_credit_exhausted') return t('app.hostNotice.credit.title');
-    if (code === 'tenant_host_limit') return t('app.hostNotice.hostLimit.title');
-    if (code === 'cloud_hosts_pending') return t('app.hostNotice.cloudPending.title');
-    if (code === 'stopped') return t('app.hostNotice.stopped.title');
-    return t('app.hostNotice.unavailable.title');
-  }
-
   function list() {
     const out = [];
     if (loadError) out.push(errorLine(loadError));
-
-    // ---- まとまり: クラウドのホスト（Pleiad Agent）。Plus にログインしていて、見える人だけ
-    if (plus.status === 'plus' && plus.cloud?.visible) {
-      const cloudSec = el('section', 'rm-group');
-      cloudSec.append(groupHead(t('settings.remote.cloud.group')));
-      cloudSec.append(listRow({
-        icon: 'cloud',
-        name: t('settings.remote.cloud.name'),
-        sub: plus.cloud.state === 'stopped' ? t('settings.remote.cloud.stopped') : '',
-        key: 'cloud',
-        onclick: () => openDetail('cloud'),
-      }));
-      out.push(cloudSec);
-    }
 
     // ---- まとまり 1: Pleiad Plus（この面はデスクトップのローカルの窓だけ。リモートの窓・モバイルの殻には出ない）
     if (plus.needsUpdate) {
@@ -276,8 +248,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
                 key: `host-${h.hostId}`,
                 onclick: () => {
                   if (line.needsApproval) startPlusPair(h);
-                  else if (line.canOpen) openHost(h.hostId, { via: 'plus' });
-                  else if (line.revoked) openDetail(h.hostId);
+                  else openDetail(h.hostId);
                 },
               });
               plusSec.append(pcWorkspaces?.row(row, h.hostId, line.name) ?? row);
@@ -308,43 +279,9 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     return out;
   }
 
-  /** 詳しい画面を開く（自分の中継の行と、取り消された Plus の行で共通） */
+  /** 詳しい画面を開く（自分の中継の行と Plus の行で共通） */
   function openDetail(hostId) {
     detailId = hostId; renaming = false; removing = false; message = ''; onChange();
-  }
-
-  function cloudDetail() {
-    const cloud = plus.cloud ?? {};
-    const out = detailHead({
-      icon: 'cloud',
-      name: t('settings.remote.cloud.name'),
-      onBack: () => { detailId = ''; message = ''; onChange(); },
-    });
-    out.push(keyValues([
-      [t('settings.remote.detail.method'), t('settings.remote.groups.plus')],
-      [t('settings.remote.cloud.agent'), t('settings.remote.cloud.agentName')],
-      [t('settings.remote.detail.lastSeen'), cloud.lastConnectedAt ? fmt.relative(cloud.lastConnectedAt) : t('settings.remote.detail.never')],
-    ]));
-    const acts = el('div', 'rm-acts');
-    const opening = busy.has('cloud');
-    const label = opening
-      ? (cloud.state === 'running' ? t('settings.remote.hosts.opening') : t('settings.remote.cloud.starting'))
-      : t('settings.remote.hosts.open');
-    const open = button(label, () => openCloud(), 'btn btn-primary');
-    open.dataset.fk = 'cloud-open';
-    open.disabled = opening;
-    acts.append(open);
-    out.push(acts);
-    if (message) out.push(errorLine(message));
-    return out;
-  }
-
-  async function openCloud() {
-    busy.add('cloud'); message = ''; onChange();
-    const r = await bridge.openCloud();
-    busy.delete('cloud');
-    message = r?.ok ? '' : cloudNotice(r?.code);
-    await refresh({ fresh: true });
   }
 
   function detail(host) {
@@ -370,20 +307,22 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     else if (removing) out.push(removeLine(host, line.name));
     else {
       const acts = el('div', 'rm-acts');
-      const opening = busy.has(host.hostId);
-      const open = button(opening ? t('settings.remote.hosts.opening') : t('settings.remote.hosts.open'), () => openHost(host.hostId, { via: host.via }), 'btn btn-primary');
-      open.dataset.fk = 'open';
-      open.disabled = !line.canOpen || opening;
-      const rename = button(t('settings.remote.hosts.rename'), () => { renaming = true; message = ''; onChange(); }, 'btn btn-quiet');
-      rename.dataset.fk = 'rename';
-      const remove = button(t('settings.remote.hosts.remove'), () => { removing = true; message = ''; onChange(); }, 'btn btn-quiet');
-      remove.dataset.fk = 'remove';
-      if (line.canOpen) acts.append(open);
-      else if (plusRevoked) {
+      const isOwn = (host.via ?? 'own') === 'own';
+      if (isOwn && line.canOpen) {
+        const opening = busy.has(host.hostId);
+        const open = button(opening ? t('settings.remote.hosts.opening') : t('settings.remote.hosts.open'), () => openHost(host.hostId, { via: host.via }), 'btn btn-primary');
+        open.dataset.fk = 'open';
+        open.disabled = opening;
+        acts.append(open);
+      } else if (plusRevoked) {
         const ask = button(t('settings.remote.hosts.requestApproval'), () => startPlusPair(host), 'btn btn-primary');
         ask.dataset.fk = 'requestApproval';
         acts.append(ask);
       }
+      const rename = button(t('settings.remote.hosts.rename'), () => { renaming = true; message = ''; onChange(); }, 'btn btn-quiet');
+      rename.dataset.fk = 'rename';
+      const remove = button(t('settings.remote.hosts.remove'), () => { removing = true; message = ''; onChange(); }, 'btn btn-quiet');
+      remove.dataset.fk = 'remove';
       acts.append(rename, remove);
       out.push(acts);
     }
@@ -619,7 +558,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       if (mine.direct) {
         wz = null;
         paintWizard();
-        await openHost(mine.foundHost.hostId, { via: 'plus' });
+        await refresh();
         return;
       }
       wz.doneName = wz.foundHost.name || r.host?.name || '';

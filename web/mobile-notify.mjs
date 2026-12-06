@@ -60,6 +60,20 @@ export function setupMobileNotify({ host = window, present, openSession, managed
         return id;
       } catch { return null; }
     },
+    /** 古い会話リンク（?open=<会話>&host=<ホスト> 等）を 1 回だけ取り出し、URL から消す */
+    takeOpenTarget() {
+      try {
+        const url = new URL(host.location.href);
+        const id = url.searchParams.get('open');
+        const hostId = url.searchParams.get('host') || url.searchParams.get('hostId');
+        if (!id) return null;
+        url.searchParams.delete('open');
+        url.searchParams.delete('host');
+        url.searchParams.delete('hostId');
+        host.history?.replaceState?.(null, '', url.pathname + url.search + url.hash);
+        return hostId ? { sessionId: id, hostId } : id;
+      } catch { return null; }
+    },
     hide, opened,
     dispose() { disposed = true; if (!managedLifecycle) host.removeEventListener?.('plyremote:open', opened); hide(); },
     get available() { return Boolean(api); },

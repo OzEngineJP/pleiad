@@ -82,7 +82,7 @@ async function until(fn, label) {
 const allHosts = new Map();
 const shell = await listen(async (req, res) => {
   if (req.url === '/') return send(res, `<!doctype html><title>Browser remote test</title>
-    <style>iframe{width:98%;height:45vh}#plusWindows .win-frame{width:100%;height:95vh;border:0}</style>
+    <style>iframe{width:98%;height:45vh}</style>
     <script type="importmap">{"imports":{"i18next":"/fixture/i18next.mjs"}}</script>`);
   const fixture = /^\/fixture\/((?:[\w-]+\/)*[\w-]+\.mjs)$/.exec(req.url)?.[1];
   if (fixture) return send(res, await readFile(fixture === 'i18next.mjs'
@@ -771,41 +771,6 @@ startHostLoader({
       await view.locator('#sidebar').waitFor({ state: 'visible', timeout: 30_000 });
       await until(async () => await authCheck() === 204, 'rebound view reaches the host');
       scenarios.push('recovery requested while reconnecting after the worker lost the route');
-
-      if (!oldSide) {
-        const viewport = page.viewportSize();
-        await page.setViewportSize({ width: 360, height: 800 });
-        for (const tenantId of [personalTenant, organizationTenant]) {
-          await page.evaluate(async value => {
-            const { setupPlusHostWindows } = await import('/fixture/plus-host-windows.mjs');
-            const hosts = [{ id: value.hostId, name: value.name, kind: 'pc' }];
-            window.pagesOpened = 0;
-            window.testWindows = setupPlusHostWindows({ side: null, t: key => key,
-              plusHost: {
-                hosts, status: { hosts, accountId: 'fixture', tenant: { id: value.tenantId } },
-                memory: { read: () => ({}), saveWindows() {} },
-                subscribeStatus: () => () => {}, subscribeHosts: () => () => {},
-                openWindow: (_, { frame, onState }) => window.connectHost(value, frame, onState),
-              },
-              pages: { available: () => true, open: async () => { window.pagesOpened++; return true; } },
-            });
-            document.querySelector('#plusWindows').style.cssText = 'position:fixed;inset:0;z-index:5;background:white';
-            window.testWindows.openHost(value.hostId, { max: true });
-          }, { ...options(desk), tenantId });
-          const pcWindow = page.frameLocator('#plusWindows iframe').frameLocator('#view');
-          await pcWindow.locator('#facePages').waitFor({ state: 'attached', timeout: 30_000 });
-          const status = await pcWindow.locator('html').evaluate(async () => (await fetch('/workspace-data/listPages', {
-            method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
-          })).status);
-          assert.equal(status, 403, 'browser window cannot read host workspace-data');
-          await pcWindow.locator('#openSidebar').click();
-          await pcWindow.locator('#facePages').click();
-          await page.waitForFunction(hostId => window.pagesOpened === 1 && window.testWindows.model.get(hostId).min, desk.hostId);
-          await page.evaluate(() => window.testWindows.dispose());
-        }
-        await page.setViewportSize(viewport);
-        scenarios.push('360px personal and organization PC windows open Pages in the Plus base');
-      }
 
       const atRevocation = issued.get(desk.hostId).length;
       await desk.pc.cmd('remoteRevoke', { id: desk.deviceId });

@@ -696,7 +696,7 @@ function subView(ctx) {
             onPick: () => ctx.pick("agent", () => { if (b.id !== d.backend) ctx.on.backend(b.id); }) }));
         } else other.push(unusableAgentRow(b, v));
       }
-      // このホストで選べない Pleiad Agent（web/pleiad-agent-hint.mjs）。訳と、取れるなら次の一手
+      // このホストで選べない担当の案内（agentHint）。訳と、取れるなら次の一手
       const hint = d.agentHint;
       if (hint) {
         let op = null;

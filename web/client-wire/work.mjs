@@ -84,6 +84,7 @@ export function wireWork() {
     get navNarrow() { return app.navNarrow; },
     noteEndpointFailure: app.noteEndpointFailure,
     get noteShown() { return app.noteShown; },
+    openConversation: app.openConversation,
     openTocSheet,
     get outboxes() { return app.outboxes; },
     get paintDelegateStates() { return app.paintDelegateStates; },

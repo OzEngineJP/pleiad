@@ -6,7 +6,7 @@ import {
 } from '../../../remote-state.mjs';
 import { fmt } from '../../../i18n.mjs';
 import { openExternalLink } from '../../../link-open.mjs';
-import { inMobileShell } from '../../../remote-badge.mjs';
+import { inMobileShell } from '../../../remote-shell.mjs';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Controls';
 import { Dialog, DialogClose } from '../../components/Dialog';
@@ -68,20 +68,11 @@ function Details({ pairs }: { pairs: [string, string][] }) {
   </dl>;
 }
 
-/** 寄せ済みの回数（開き直したときに、前に寄せた分でもう一度動かさない） */
-let handledFocus = 0;
-
-/** ほかの PC へ（手元のアプリでつないだ PC の一覧）。ジャンプリスト・Dock・--remote-hosts から開かれると、ここまで寄せる */
-function OtherPcs({ source, t, focus }: { source: RemoteSettingsSource; t: Translate; focus: number }) {
-  const section = useRef<HTMLDivElement>(null);
+/** ほかの PC へ（手元のアプリでつないだ PC の一覧） */
+function OtherPcs({ source, t }: { source: RemoteSettingsSource; t: Translate }) {
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => body.current ? source.attachOtherPcs(body.current) : undefined, [source]);
-  useEffect(() => {
-    if (focus <= handledFocus) return;
-    handledFocus = focus;
-    section.current?.scrollIntoView({ block: 'start' });
-  }, [focus]);
-  return <div className="hs-sub" ref={section} id="hs-other-pcs">
+  return <div className="hs-sub" id="hs-other-pcs">
     <div className="hs-sub-head">
       <h4>{t('settings.remote.relays.otherTitle')}</h4>
       <Button className="btn" data-fk="add" onClick={() => void source.openAddOtherPc()}>{t('settings.remote.addHost')}</Button>
@@ -91,15 +82,8 @@ function OtherPcs({ source, t, focus }: { source: RemoteSettingsSource; t: Trans
   </div>;
 }
 
-/** Plus のブラウザー（PC の一覧だけの旧い面）。設定の本体の枠へ付ける */
-function LegacyHosts({ source }: { source: RemoteSettingsSource }) {
-  const body = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => body.current ? source.attachLegacy(body.current) : undefined, [source]);
-  return <div ref={body} style={{ display: 'contents' }} />;
-}
-
 export function RemoteSettings({ source, t }: { source: RemoteSettingsSource; t: Translate }) {
-  return source.legacy ? <LegacyHosts source={source} /> : <HostRemote source={source} t={t} />;
+  return <HostRemote source={source} t={t} />;
 }
 
 function HostRemote({ source, t }: { source: RemoteSettingsSource; t: Translate }) {
@@ -277,7 +261,7 @@ function HostRemote({ source, t }: { source: RemoteSettingsSource; t: Translate 
         </fieldset>}
       </>}
     </div>}
-    {source.hasOtherPcs && <OtherPcs source={source} t={t} focus={state.otherFocus} />}
+    {source.hasOtherPcs && <OtherPcs source={source} t={t} />}
     {inMobileShell() && typeof (window as Window & { plyRemote?: { openPair?: () => void } }).plyRemote?.openPair === 'function' && (
       <div className="hs-sub" id="hs-other-pcs">
         <div className="hs-sub-head">

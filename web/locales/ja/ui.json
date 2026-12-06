@@ -673,14 +673,6 @@
         "reapprove": "もう一度の許可が要る端末",
         "revoked": "取り消した端末"
       },
-      "cloud": {
-        "group": "Pleiad Agent",
-        "name": "クラウド（Pleiad Agent）",
-        "stopped": "止まっています",
-        "starting": "起動しています…",
-        "agent": "エージェント",
-        "agentName": "Pleiad Agent"
-      },
       "state": {
         "connected": "つながっています · {{where}}",
         "connectedPlain": "つながっています",
@@ -2201,8 +2193,7 @@
       "answered": "答えた",
       "hostOffline": "ホストがオフライン",
       "viewDetail": "詳細を見る",
-      "hostCanAnswer": "依頼元の会話（⇄ {{device}}）でも答えられます",
-      "viewChildFailed": "リモートのウィンドウを開けませんでした: {{error}}"
+      "hostCanAnswer": "依頼元の会話（⇄ {{device}}）でも答えられます"
       },
       "allowedAlways": "常に許可した",
       "allowed": "許可した",
@@ -3031,35 +3022,6 @@
       "stillStale": "{{time}} に確認しました。まだ開き直しが必要です。",
       "unreachable": "{{time}} に確認しました。サーバーに接続できませんでした。"
     },
-    "hostRows": {
-      "entry": "リモート",
-      "label": "PC のホスト",
-      "heading": "PC",
-      "none": "このワークスペースで使える PC はありません。PC の Pleiad で 設定 › リモート を開き、このワークスペースへの公開をオンにしてください。",
-      "noneOrg": "{{name}} で使える PC はありません。PC の Pleiad で 設定 › リモート を開き、このワークスペースへの公開をオンにしてください。",
-      "nonePersonal": "使える PC はありません。PC の Pleiad で Pleiad Plus にログインすると、ここに出ます。",
-      "updateRequired": "{{name}} は Pleiad の更新が必要です",
-      "offline": "オフライン",
-      "update": "更新が要ります",
-      "approve": "許可が要ります"
-    },
-    "hostWindow": {
-      "back": "最小化して、クラウドに戻る",
-      "minimize": "最小化",
-      "maximize": "最大化",
-      "restore": "元の大きさに戻す",
-      "close": "閉じる（PC の作業は続きます）",
-      "reconnecting": "つなぎ直しています",
-      "offline": "ホストがオフライン",
-      "connecting": "つないでいます",
-      "limit": "PC の窓は {{count}} つまで開けます。使っていない窓を閉じてください。",
-      "approvingBody": "PC の窓の確認コードが上の数字なら、「許可する」を押してください。許可されると自動でつながります。",
-      "signedOut": {
-        "title": "ログインが切れました",
-        "body": "もう一度ログインすると、続きから使えます。",
-        "action": "ログインし直す"
-      }
-    },
     "hostNotice": {
       "starting": { "title": "クラウドのホストを起動しています…" },
       "connecting": { "title": "つないでいます…" },
@@ -3254,7 +3216,6 @@
     },
     "link": {
       "blocked": "安全でないリンクのため無効化",
-      "hostOnly": "localhost のリンクはホストの PC でだけ開けます。",
       "copy": "リンクをコピー",
       "copied": "リンクをコピーしました",
       "copyFailed": "コピーできませんでした"
@@ -3554,10 +3515,6 @@
     },
     "agent": "エージェント",
     "usage": "使用量",
-    "pleiadAgent": {
-      "useCloud": "この PC では使えません · クラウドのホストで使えます",
-      "toCloud": "クラウドで開く"
-    },
     "account": {
       "connectors": {
         "count": "コネクター {{n}}",
@@ -4068,15 +4025,6 @@
       "signed-out": "ログインしていません",
       "paused": "Plus が止まっています",
       "stopped": "接続を止めました"
-    },
-    "pop": {
-      "label": "リモートの接続",
-      "relay": "中継",
-      "connectedAt": "つないだ時刻",
-      "device": "この端末",
-      "state": "状態",
-      "retry": "再試行",
-      "close": "このウィンドウを閉じる"
     },
     "loginOnHostShort": "ホストの PC でログイン",
     "loginOnHost": "このログインはホストの PC で行ってください。ログインの戻り先がホストの PC なので、この端末からは完了できません。",

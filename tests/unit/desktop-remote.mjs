@@ -114,7 +114,7 @@ export default async function (t) {
     t.ok('状態が無ければ接続中', rw.publicStatus(null).state === 'connecting');
     const row = rw.hostRow({ hostId: HOST_ID, hostName: 'desk', label: '', relayUrl: 'https://r.example/', state: 'revoked', deviceId: 'd1', port: 3 });
     t.ok('一覧の行: 取り消し済みは revoked、deviceId・port は出さない', row.state === 'revoked' && !('deviceId' in row) && !('port' in row) && row.relay === 'r.example');
-    t.ok('ジャンプリストの引数で 設定 › リモート › ほかの PC へ を開く', rw.wantsHostsWindow(['x', rw.HOSTS_ARG]) && !rw.wantsHostsWindow(['x']) && !rw.wantsHostsWindow(null));
+    t.ok('--remote-hosts 引数・wantsHostsWindow は廃止済み', !('HOSTS_ARG' in rw) && !('wantsHostsWindow' in rw));
     const bmp = rw.drawOverlayBitmap(32);
     const px = (x, y) => [...bmp.subarray((y * 32 + x) * 4, (y * 32 + x) * 4 + 4)];
     const blue = [...Array(32 * 32).keys()].some(i => bmp[i * 4 + 3] === 255 && bmp[i * 4] > bmp[i * 4 + 2] + 40);
@@ -144,21 +144,14 @@ export default async function (t) {
     const local = runPreload('preload.cjs');
     const hosts = local.exposed.plyDesktop?.hosts;
     const hostConns = local.exposed.plyDesktop?.hostConnections;
-    t.ok('ローカルの窓: 同じ PC のブリッジと ほかの PC へ・ホストごとの口を出し、plyRemote は出さない',
+    t.ok('ローカルの窓: 同じ PC のブリッジと ほかの PC へ・ホストごとの口を出し、plyRemote・旧窓入口は出さない',
       typeof local.exposed.plyDesktop?.chooseFolder === 'function' && typeof local.exposed.plyDesktop.update === 'function'
-      && typeof local.exposed.plyDesktop.openRemoteHosts === 'function' && !('plyRemote' in local.exposed)
-      && ['init', 'list', 'pair', 'cancelPair', 'open', 'rename', 'remove', 'onCode', 'onChange', 'onOpen'].every(k => typeof hosts?.[k] === 'function')
+      && !('openRemoteHosts' in local.exposed.plyDesktop) && !('openRemoteSession' in local.exposed.plyDesktop) && !('plyRemote' in local.exposed)
+      && ['init', 'list', 'pair', 'cancelPair', 'open', 'rename', 'remove', 'onCode', 'onChange'].every(k => typeof hosts?.[k] === 'function')
+      && !('openCloud' in (hosts ?? {})) && !('onOpen' in (hosts ?? {}))
       && ['open', 'close', 'http', 'onStatus'].every(k => typeof hostConns?.[k] === 'function'));
-    local.exposed.plyDesktop.openRemoteHosts();
     hosts.pair('pleiad://pair?x');
-    t.ok('ほかの PC へ を開く口と、ペアリングの口', local.invoked.map(s => s[0]).join() === 'pleiad:open-remote-hosts,pleiad:hosts-pair');
-    // 開く合図は画面が聞く前に来ても落とさない（ジャンプリストからの起動は読み込みの直後に届く）
-    local.emit('pleiad:open-remote-hosts-tab');
-    let opened = 0;
-    hosts.onOpen(() => { opened++; });
-    t.ok('聞く前に届いた開く合図は、聞いたときに 1 回だけ渡す', opened === 1);
-    local.emit('pleiad:open-remote-hosts-tab');
-    t.ok('聞いた後の合図はそのまま渡す', opened === 2);
+    t.ok('ペアリングの口', local.invoked.map(s => s[0]).join() === 'pleiad:hosts-pair');
   }
 
   // ---------------------------------------------------------------- ほかの PC へ の一覧の行
@@ -167,9 +160,9 @@ export default async function (t) {
     t.ok('一覧の行に、ホストの許可と線の状態が載る（前の版の agentUse・秘密は載らない）', arow.agentAllowed === true && arow.agentState === 'ready' && !('agentUse' in arow) && !('token' in arow));
   }
 
-  // ---------------------------------------------------------------- 画面のバッジ
+  // ---------------------------------------------------------------- モバイル版の殻の帯（web/remote-shell.mjs。デスクトップのバッジは U-5-1 で撤去済み）
   {
-    const { setupRemoteBadge, badgeView, remoteInfo } = await import('../../web/remote-badge.mjs');
+    const { setupHostBar, badgeView, remoteInfo } = await import('../../web/remote-shell.mjs');
     const mkDoc = () => {
       const html = new N('html'), body = new N('body'), bar = new N('div');
       bar.className = 'titlebar';
@@ -185,72 +178,19 @@ export default async function (t) {
       const listeners = {};
       return { documentElement: html, body, sidebar: aside, railNav, gear, list, querySelector: s => body.querySelector(s), addEventListener: (ty, fn) => { (listeners[ty] ??= []).push(fn); }, fire: (ty, e) => (listeners[ty] ?? []).forEach(f => f(e)) };
     };
-    t.ok('plyRemote が無ければ描かない（ローカルの窓・ブラウザー版）', setupRemoteBadge({ remote: undefined, doc: mkDoc() }) === null && remoteInfo({}) === null);
-    let statusListener = null, closed = 0, retried = 0;
-    const remote = { hostId: HOST_ID, hostName: 'desktop-home', relay: 'relay.example.net', device: 'thinkpad', shell: 'desktop',
-      status: () => Promise.resolve({ state: 'connected', connectedAt: Date.UTC(2026, 8, 23, 3, 1) }), onStatus: fn => { statusListener = fn; },
-      closeWindow: () => { closed++; }, retry: () => { retried++; } };
-    const doc = mkDoc();
-    const ui = setupRemoteBadge({ remote, doc });
-    t.ok('状態を受け取るまでは「接続しています…」を添える（つながる前から平常の形に見せない）',
-      ui.badge.textContent.includes('接続しています…') && ui.badge.attrs['data-state'] === 'connecting', ui.badge.textContent);
-    await new Promise(r => setTimeout(r, 0));
-    t.ok('html に .remote を付ける', doc.documentElement.classList.contains('remote'));
-    t.ok('印は脇のいちばん下（一覧の次。アカウントの行はレールの丸に移ったので下端の行は無い）。面は帯の直後（押せる要素。帯は aria-hidden のまま）',
-      doc.sidebar.children.at(-1) === ui.badge && doc.sidebar.children.indexOf(ui.badge) === doc.sidebar.children.indexOf(doc.list) + 1 && doc.body.children[1] === ui.pop);
-    t.ok('畳んだレールの ⇄ は設定（#railSettings）の上', doc.railNav.children.indexOf(ui.rail) === doc.railNav.children.indexOf(doc.gear) - 1);
-    t.ok('バッジ: 「リモート: desktop-home」、つながっている間は状態を添えない', ui.badge.textContent === 'リモート:desktop-home' && ui.badge.getAttribute('aria-expanded') === 'false', ui.badge.textContent);
-    t.ok('バッジの title にホスト名', String(ui.badge.attrs.title).includes('desktop-home'));
-    t.ok('レールの ⇄ の読み上げは「リモート: desktop-home」', String(ui.rail.attrs['aria-label']).includes('desktop-home'), ui.rail.attrs['aria-label']);
-    t.ok('面: ホスト名・状態・中継・つないだ時刻・この端末', ['desktop-home', '接続済み', 'relay.example.net', 'thinkpad'].every(s => ui.pop.textContent.includes(s)) && ui.pop.textContent.includes('つないだ時刻'));
-    const [retryBtn, closeBtn] = ui.pop.querySelector('.acts').children;
-    t.ok('つながっている間は再試行を出さない', retryBtn.hidden === true);
-    ui.badge.onclick({ stopPropagation() {}, currentTarget: ui.badge });
-    t.ok('押すと面が開く', ui.pop.hidden === false && ui.badge.getAttribute('aria-expanded') === 'true');
-    doc.fire('keydown', { key: 'Escape' });
-    t.ok('Esc で閉じる', ui.pop.hidden === true);
-    ui.rail.onclick({ stopPropagation() {}, currentTarget: ui.rail });
-    t.ok('レールの ⇄ からも同じ面が開く', ui.pop.hidden === false && ui.rail.getAttribute('aria-expanded') === 'true');
-    doc.fire('keydown', { key: 'Escape' });
-    t.ok('Esc で閉じる（レールからも）', ui.pop.hidden === true);
-    // 700px 以下の添え字（.host-sub、行の先頭。依頼元の行の前。モバイル版の殻と同じ置き方）
-    const colD = new N('div'); colD.className = 'title-col';
-    const lineD = new N('div'); lineD.className = 'title-sub';
-    const originD = new N('span'); originD.id = 'remoteOriginLine';
-    lineD.append(originD); colD.append(lineD); doc.body.append(colD);
-    const uiSub = setupRemoteBadge({ remote: { ...remote, onStatus: () => {} }, doc });
-    t.ok('タイトルの下の行の先頭に添え字（依頼元の行の前、⇄ とホスト名）',
-      uiSub.sub && lineD.children.indexOf(uiSub.sub) === 0 && lineD.children.indexOf(originD) === 1 && uiSub.sub.textContent.includes('desktop-home'), uiSub.sub?.textContent);
-    // 添え字から開く面はその行の直下に出す（下端固定ではない。2026-11-09 のずれ直し）
-    uiSub.sub.getBoundingClientRect = () => ({ left: 70, bottom: 104, right: 200, top: 80, width: 130, height: 24 });
-    uiSub.sub.onclick({ stopPropagation() {}, currentTarget: uiSub.sub });
-    t.ok('添え字を押しても同じ面が開く', uiSub.pop.hidden === false && uiSub.sub.getAttribute('aria-expanded') === 'true');
-    t.ok('添え字から開く面はその行の直下（要素の位置から fixed の left/top を取る）',
-      uiSub.pop.style.top === '110px' && uiSub.pop.style.left === '70px' && uiSub.pop.style.bottom === 'auto', JSON.stringify(uiSub.pop.style));
-    doc.fire('keydown', { key: 'Escape' });
-    t.ok('添え字からも Esc で閉じる', uiSub.pop.hidden === true);
-    uiSub.badge.onclick({ stopPropagation() {}, currentTarget: uiSub.badge });
-    t.ok('脇の行・レールから開く面は下端固定のまま（位置は付け直さない）',
-      uiSub.pop.hidden === false && !uiSub.pop.style.top && !uiSub.pop.style.left && !uiSub.pop.style.bottom, JSON.stringify(uiSub.pop.style));
-    doc.fire('keydown', { key: 'Escape' });
-    statusListener({ state: 'host-offline' });
-    t.ok('ホストがオフライン: バッジに状態を添え、面に再試行', ui.badge.textContent.includes('ホストがオフライン') && retryBtn.hidden === false && ui.badge.attrs['data-state'] === 'host-offline');
-    t.ok('ホストがオフライン: レールの読み上げにも状態を添える', String(ui.rail.attrs['aria-label']).includes('ホストがオフライン'));
-    retryBtn.onclick(); closeBtn.onclick();
-    t.ok('再試行・この窓を閉じるは plyRemote へ', retried === 1 && closed === 1);
-    statusListener({ state: 'revoked' });
-    t.ok('取り消し: 再試行は出さない（本体が読み直して案内を出す）', retryBtn.hidden === true && ui.badge.textContent.includes('取り消されました'));
-    t.ok('知らない状態は接続中として扱う', badgeView(remoteInfo(remote), { state: 'weird' }).state === 'connected');
-    // 止まった線・Plus が止まっている: 接続済みに見せず、状態を添える（再試行は出さない）
+    t.ok('plyRemote が無ければ描かない（ローカルの窓・ブラウザー版）', setupHostBar({ remote: undefined, doc: mkDoc() }) === null && remoteInfo({}) === null);
+    t.ok('デスクトップの窓ではモバイルの帯を描かない',
+      setupHostBar({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'desktop' }, doc: mkDoc() }) === null);
+    t.ok('知らない状態は接続中として扱う', badgeView(remoteInfo({ hostId: HOST_ID, hostName: 'desktop-home' }), { state: 'weird' }).state === 'connected');
     for (const state of ['reapprove', 'removed', 'blocked', 'limit', 'update', 'signed-out', 'paused']) {
-      const v = badgeView(remoteInfo(remote), { state });
-      t.ok(`${state}: バッジに状態を添え、再試行は出さない`, v.state === state && v.suffix && !v.suffix.startsWith('remote.') && v.retry === false, JSON.stringify(v));
+      const v = badgeView(remoteInfo({ hostId: HOST_ID, hostName: 'desktop-home' }), { state });
+      t.ok(`${state}: 状態文言があり再試行は出さない`, v.state === state && v.suffix && !v.suffix.startsWith('remote.') && v.retry === false, JSON.stringify(v));
     }
 
     // モバイル版の殻（docs/specs/remote-relay.md）: 上端のホスト名の帯。押すとホスト一覧へ（面は出さない）
     let backs = 0;
     const mdoc = mkDoc();
-    const mobile = setupRemoteBadge({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'mobile' }, doc: mdoc, back: () => { backs++; } });
+    const mobile = setupHostBar({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'mobile' }, doc: mdoc, back: () => { backs++; } });
     t.ok('モバイル: html に .remote と .remote-mobile', mdoc.documentElement.classList.contains('remote') && mdoc.documentElement.classList.contains('remote-mobile'));
     t.ok('モバイル: 帯は body の先頭、面は作らない', mdoc.body.children[0] === mobile.bar && mobile.pop === null && mobile.bar.children[0] === mobile.badge);
     t.ok('モバイル: 帯にホスト名、読み上げは「戻る」', mobile.badge.textContent.startsWith('desktop-home') && String(mobile.badge.attrs['aria-label']).startsWith('戻る'), mobile.badge.textContent);
@@ -261,7 +201,7 @@ export default async function (t) {
     await new Promise(r => setTimeout(r, 0));
     t.ok('モバイル: 押すと backToHosts', backs === 1);
     let viaRemote = 0;
-    const m2 = setupRemoteBadge({ remote: { hostId: HOST_ID, shell: 'mobile', backToHosts: () => { viaRemote++; } }, doc: mkDoc(), back: () => { backs++; } });
+    const m2 = setupHostBar({ remote: { hostId: HOST_ID, shell: 'mobile', backToHosts: () => { viaRemote++; } }, doc: mkDoc(), back: () => { backs++; } });
     m2.badge.onclick();
     await new Promise(r => setTimeout(r, 0));
     t.ok('モバイル: plyRemote.backToHosts があればそちら（名前が無ければ hostId の頭）', viaRemote === 1 && backs === 1 && m2.badge.textContent.startsWith(HOST_ID.slice(0, 8)));
@@ -271,7 +211,7 @@ export default async function (t) {
     col.className = 'title-col';
     tdoc.body.append(col);
     let subBacks = 0;
-    const withSub = setupRemoteBadge({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'mobile', status: () => Promise.resolve({ state: 'host-offline' }) }, doc: tdoc, back: () => { subBacks++; } });
+    const withSub = setupHostBar({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'mobile', status: () => Promise.resolve({ state: 'host-offline' }) }, doc: tdoc, back: () => { subBacks++; } });
     await new Promise(r => setTimeout(r, 0));
     t.ok('モバイル: タイトルの列の中に添え字（ホスト名と状態）', withSub.sub && col.children.includes(withSub.sub) && withSub.sub.textContent.includes('desktop-home') && withSub.sub.textContent.includes('ホストがオフライン'), withSub.sub?.textContent);
     t.ok('モバイル: 添え字の読み上げは帯のバッジと同じ「戻る: …」', String(withSub.sub.attrs['aria-label']).startsWith('戻る') && withSub.sub.attrs['aria-label'] === withSub.badge.attrs['aria-label']);
@@ -374,8 +314,9 @@ ${emitSource}`, context);
         return ports.get(id);
       };
       const records = [
-        { hostId: hostId1, hostName: 'desk1', relayUrl: 'https://relay.example.net', via: 'plus', port: portOf(hostId1), state: 'connected' },
-        { hostId: hostId2, hostName: 'desk2', relayUrl: 'https://relay.example.net', via: 'plus', port: portOf(hostId2), state: 'host-offline' },
+        { hostId: hostId1, hostName: 'desk1', relayUrl: 'https://relay.example.net', via: 'own', port: portOf(hostId1), state: 'connected' },
+        { hostId: hostId2, hostName: 'desk2', relayUrl: 'https://relay.example.net', via: 'own', port: portOf(hostId2), state: 'host-offline' },
+        { hostId: 'zzzzzzzzzzzzzzzzzzzzzzzzzz', hostName: 'plus-pc', relayUrl: 'https://relay.example.net', via: 'plus', port: portOf('plus-pc'), state: 'connected' },
       ];
       let removed = new Set();
       let loadQueue = null;
@@ -433,7 +374,8 @@ ${emitSource}`, context);
         async list() { return records.filter(r => !removed.has(r.hostId)); },
         async open(id) {
           const port = customPort?.(id) ?? portOf(id);
-          return { port, token: `tok-${id}`, url: `http://127.0.0.1:${port}/?token=tok-${id}`, status: { state: 'connected' }, link: { via: 'plus' } };
+          const rec = records.find(r => r.hostId === id);
+          return { port, token: `tok-${id}`, url: `http://127.0.0.1:${port}/?token=tok-${id}`, status: { state: 'connected' }, link: { via: rec?.via ?? 'own' } };
         },
         async proxy(id) {
           const port = customPort?.(id) ?? portOf(id);
@@ -500,20 +442,21 @@ ${emitSource}`, context);
           && offline.state === 'host-offline' && Boolean(hostLine(offline).sub) && !Object.hasOwn(offline, 'plusOnline'),
           JSON.stringify(hosts));
         t.ok('ペアリング前の PC は Plus 台帳から見つかる',
-          hosts.length === 3 && unpaired.hostId === unpairedId && unpaired.state === 'unpaired'
-          && unpaired.plusOnline === true && hostLine(unpaired).needsApproval, JSON.stringify(hosts));
+          hosts.some(h => h.hostId === unpairedId && h.state === 'unpaired' && h.plusOnline === true && hostLine(h).needsApproval), JSON.stringify(hosts));
       } finally { h.cleanup(); }
     }
 
     {
       const h = setupHarness({ cloudHostId: hostId1, workerRequest: async kind => kind === 'plus-hosts' ? { ok: true, hosts: [
         { hostId: hostId1, online: true },
-      ] } : kind === 'plus-cloud' ? { ok: true, cloud: { visible: false, pending: true } } : null });
+      ] } : null });
       try {
         const { hosts } = await h.invokeIpc('pleiad:hosts-list', h.localWin);
         t.ok('クラウドのホストは Plus の PC の一覧に出さない', hosts.every(row => row.hostId !== hostId1) && hosts.some(row => row.hostId === hostId2), JSON.stringify(hosts));
-        const denied = await h.invokeIpc('pleiad:hosts-open-cloud', h.localWin);
-        t.ok('名簿の外のアカウントで開くと cloud_hosts_pending で失敗する', denied?.ok === false && denied?.code === 'cloud_hosts_pending', JSON.stringify(denied));
+        t.ok('クラウド窓開く・Jump/Dock IPC は登録しない',
+          !h.ipcHandles.has('pleiad:hosts-open-cloud') && !h.ipcHandles.has('pleiad:open-remote-hosts') && !h.ipcHandles.has('pleiad:open-remote-session'));
+        const plusDeny = await h.invokeIpc('pleiad:hosts-open', h.localWin, 'zzzzzzzzzzzzzzzzzzzzzzzzzz');
+        t.ok('Plus ホストの別窓は開けない（unsupported）。自分の中継のみ残す', plusDeny?.ok === false && plusDeny?.code === 'unsupported', JSON.stringify(plusDeny));
         await h.invokeIpc('pleiad:hosts-set-plus-use', h.localWin, false);
         const saved = JSON.parse(fs.readFileSync(path.join(h.dir, 'remote-hosts-dev', 'settings.json'), 'utf8'));
         t.ok('公式の中継のスイッチを変えてもクラウドのホストの id は残る', saved.cloudHostId === hostId1 && saved.plus.use === false, JSON.stringify(saved));
@@ -591,23 +534,10 @@ ${emitSource}`, context);
       try {
         await h2.rwInstance.openHost(hostId1);
         const w2 = h2.createdWindows[0];
-        await h2.invokeIpc('pleiad:hosts-remove', h2.localWin, hostId1, 'plus');
+        await h2.invokeIpc('pleiad:hosts-remove', h2.localWin, hostId1, 'own');
         t.ok('設定のホスト削除 (pleiad:hosts-remove) でも外れる',
           w2.isDestroyed() && w2.overlayCalls.at(-1)?.overlay === null && h2.localWin.overlayCalls.at(-1)?.overlay === null);
       } finally { h2.cleanup(); }
-
-      const h3 = setupHarness();
-      try {
-        await h3.rwInstance.openHost(hostId1);
-        await h3.rwInstance.openHost(hostId2);
-        const [w3, w4] = h3.createdWindows;
-        await h3.invokeIpc('pleiad:hosts-set-plus-use', h3.localWin, false);
-        t.ok('「Pleiad Plus を使う」をオフ (pleiad:hosts-set-plus-use) で両方閉じても両方外れ、最後にローカルも外れる',
-          w3.isDestroyed() && w4.isDestroyed()
-          && w3.overlayCalls.at(-1)?.overlay === null && w4.overlayCalls.at(-1)?.overlay === null
-          && h3.localWin.overlayCalls.at(-1)?.overlay === null,
-          JSON.stringify({ w3: w3.overlayCalls, w4: w4.overlayCalls, local: h3.localWin.overlayCalls }));
-      } finally { h3.cleanup(); }
     }
 
     // 4. 読み込み途中や ready-to-show 前に閉じ始めた窓には後から印を付け直さない
@@ -808,14 +738,14 @@ ${emitSource}`, context);
       const makeDevice = ({ gate = null, listError = null, openError = null, empty = false } = {}) => {
         const closed = [];
         const emitter = new EventEmitter();
-        const record = { hostId: hostId1, hostName: 'desk1', relayUrl: 'https://relay.example.net', via: 'plus', port: 52001, state: 'connected' };
+        const record = { hostId: hostId1, hostName: 'desk1', relayUrl: 'https://relay.example.net', via: 'own', port: 52001, state: 'connected' };
         return { closed, make: () => ({
           on: (ev, fn) => emitter.on(ev, fn),
           async list() { if (listError) throw listError; return empty ? [] : [record]; },
           async open(id) {
             if (gate) await gate;
             if (openError) throw openError;
-            return { port: 52001, token: `tok-${id}`, url: `http://127.0.0.1:52001/?token=tok-${id}`, status: { state: 'connected' }, link: { via: 'plus' } };
+            return { port: 52001, token: `tok-${id}`, url: `http://127.0.0.1:52001/?token=tok-${id}`, status: { state: 'connected' }, link: { via: 'own' } };
           },
           async proxy(id) {
             if (openError) throw openError;
@@ -944,11 +874,9 @@ ${emitSource}`, context);
     try {
       await desktopI18n.initDesktopI18n({ env: { PLEIAD_LOCALE: 'en' } });
       const en = desktopI18n.t('remote.windowTitle', { host: 'desk' });
-      const enJump = desktopI18n.t('remote.hosts.jumpTask');
       await desktopI18n.initDesktopI18n({ env: { PLEIAD_LOCALE: 'ja' } });
       const ja = desktopI18n.t('remote.windowTitle', { host: 'desk' });
       t.ok('OS の窓タイトルは言語ごと', en === 'Pleiad — Remote: desk' && ja === 'Pleiad — リモート: desk', `${en} / ${ja}`);
-      t.ok('ジャンプリストの項目も言語ごと', enJump === 'To other PCs' && desktopI18n.t('remote.hosts.jumpTask') === 'ほかの PC へ', enJump);
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-desktop-i18n-'));
       try {
         fs.writeFileSync(path.join(tmp, 'prefs.json'), JSON.stringify({ locale: 'en' }));

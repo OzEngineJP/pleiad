@@ -506,7 +506,7 @@ export function createClientWorkSupport(dependencies) {
     }
     const agent = item.group === 'agent';
     const command = item.group === 'command';
-    const canOpenHost = item.source === 'task' && item.host && window.plyDesktop?.openRemoteSession && !window.plyRemote && item.remoteSessionId;
+    const canOpenHost = item.source === 'task' && item.host && !window.plyRemote && item.remoteSessionId;
     const canStop = command && item.live !== false && (item.entry.capabilities ?? dependencies.capsOf(item.entry.backend)).stopBackground;
     const stop = canStop ? {
       label: t('dialog.work.stopLabel', { name: item.task.label || item.task.id }),

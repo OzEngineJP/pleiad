@@ -56,10 +56,8 @@ import * as todoPresentation from './conversation-support/TodoPresentation';
 import { mountTodoBoard as presentTodoBoard } from './conversation-support/TodoBoard';
 import { mountTodoChooser } from './conversation-support/TodoChooser';
 import { mountMarkdownToolbar } from './conversation-support/MarkdownToolbar';
-import { mountWindowNotice } from './frame/WindowNotice';
 import { mountPlusApproval as presentPlusApproval } from './frame/settings/PlusApproval';
 import { mountRemoteApproval as presentRemoteApproval } from './frame/settings/RemoteApproval';
-import { mountWindowLayer } from './frame/WindowLayer';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
 import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripStatus } from './history/ContextUsage';
@@ -505,8 +503,6 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
 export const mountPlusApproval = mountDetached(presentPlusApproval);
 export const mountRemoteApproval = mountDetached(presentRemoteApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
-export const createWindowNotice = mountAt(mountWindowNotice);
-export const presentWindowLayer = mountAt(mountWindowLayer);
 export const createMobileNotifyBand = (host: HTMLElement) => presentMobileNotifyBand(host, createRoot);
 export function mountTodoTabs(
   rail: HTMLElement, board: HTMLElement, chooser: HTMLElement, ...args: Parameters<typeof todoPresentation.mountTodoTabs> extends [unknown, ...infer Args] ? Args : never
@@ -628,10 +624,6 @@ let loadWorkspaceClient: (() => Promise<WorkspaceClient>) | undefined;
 
 function pagesArea(translate: (key: string) => string, options: Omit<FrameArea, 'id' | 'label' | 'icon'>): FrameArea {
   return { ...options, id: 'pages', get label() { return translate('app.frame.pages'); }, icon: <SolidRailIcon name="pages" /> };
-}
-
-export function registerWorkspacePagesLink(translate: (key: string) => string, activate: () => void) {
-  return registerAppArea(pagesArea(translate, { requiresPlus: false, activate }));
 }
 
 /**

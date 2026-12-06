@@ -1,4 +1,4 @@
-import { remoteInfo } from './remote-badge.mjs';
+import { remoteInfo } from './remote-shell.mjs';
 import { childRoute, restoredSession } from './child-route.mjs';
 import { channelNoticeAddress } from './view-address.mjs';
 
@@ -6,17 +6,21 @@ import { channelNoticeAddress } from './view-address.mjs';
 export function restoreConversationAtStartup({
   wanted, initialRoute, initialAddress, currentId, sessions, listReady, openGate, isDelegated,
   onFirstList, refreshList, loadThreadIndex, mobile, lazyNew = () => false, chatsVisible, newest, select, startNew,
-  openNotification, historyFailed, disconnected, startFrame,
+  openHostSession = null, openNotification, historyFailed, disconnected, startFrame,
 }) {
   if (!wanted && initialRoute?.area === 'channels') startFrame();
   const restore = initialRoute?.area === 'channels' ? null : initialAddress?.sessionId ?? currentId();
-  const restored = restore && restoredSession(restore, sessions());
+  const restoreHost = initialRoute?.area === 'channels' ? null
+    : (initialAddress?.hostId && initialAddress.hostId !== 'local' ? initialAddress.hostId : null);
+  const restored = restore && (restoreHost ? restore : restoredSession(restore, sessions()));
   const notification = openGate.checkpoint();
-  const channelNotice = wanted && channelNoticeAddress(wanted);
+  const wantedRemote = typeof wanted === 'object' && wanted !== null && Boolean(wanted.hostId && wanted.hostId !== 'local');
+  const channelNotice = typeof wanted === 'string' && channelNoticeAddress(wanted);
   async function openWanted() {
-    if (!channelNotice && !listReady()) {
+    if (!wantedRemote && !channelNotice && !listReady()) {
       // Known roots can open immediately. Children need the sidebar to find their parents.
-      const delegated = isDelegated(wanted).catch(() => undefined);
+      const wantedId = typeof wanted === 'string' ? wanted : wanted?.sessionId;
+      const delegated = wantedId ? isDelegated(wantedId).catch(() => undefined) : Promise.resolve(false);
       const listed = Promise.resolve().then(() => listing);
       if (await Promise.race([delegated, listed]) !== false) {
         await listed;
@@ -28,7 +32,9 @@ export function restoreConversationAtStartup({
   }
 
   let opened = wanted ? openWanted()
-    : restored ? select(restored, { reload: restored === currentId(), keepDrawer: true, restoreAccess: true }) : null;
+    : restored ? (restoreHost
+      ? (openHostSession ?? select)(restored, { hostId: restoreHost, keepDrawer: true, restoreAccess: true })
+      : select(restored, { reload: restored === currentId(), keepDrawer: true, restoreAccess: true })) : null;
   opened?.catch(() => {});
   const bootSelection = currentId();
   const ticket = channelNotice ? null : openGate.checkpoint();
@@ -53,12 +59,12 @@ export function restoreConversationAtStartup({
     if (opened) {
       // The first list can reveal the parent of the conversation we just restored.
       const mayReroute = () => ticket && !ticket.stale() && currentId() === bootSelection;
-      const child = !wanted && mayReroute() && childRoute(restore, sessions());
+      const child = !wanted && !restoreHost && mayReroute() && childRoute(restore, sessions());
       if (child && bootSelection !== child.root) {
         await select(child.root, { keepDrawer: true });
       } else {
         await opened;
-        if (mayReroute() && !wanted && historyFailed() && !sessions().some(row => row.id === restored)) {
+        if (!restoreHost && mayReroute() && !wanted && historyFailed() && !sessions().some(row => row.id === restored)) {
           await openFallback();
         }
       }

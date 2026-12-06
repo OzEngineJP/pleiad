@@ -1,7 +1,7 @@
 import { createShellHistory } from '../shell-history.mjs';
 import { t } from '../i18n.mjs';
 import { randomId } from '../dom.mjs';
-import { remoteInfo } from '../remote-badge.mjs';
+import { remoteInfo } from '../remote-shell.mjs';
 
 export function createChatShell(ports) {
   let shellHistory, shellComposer;

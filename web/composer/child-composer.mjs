@@ -5,7 +5,7 @@ import { createWorkComposer } from './work-composer.mjs';
 import { notify } from '../file-actions.mjs';
 import { attachmentLine } from '../timeline.mjs';
 import { randomId } from '../dom.mjs';
-import { remoteInfo } from '../remote-badge.mjs';
+import { remoteInfo } from '../remote-shell.mjs';
 
 export function createChildComposer(ports) {
   // 子の会話のモーダルの入力欄。メインと同じ部品を #workBody の外に置き、送る先は「いま詳細に出している子」。
