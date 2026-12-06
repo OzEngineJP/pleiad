@@ -386,6 +386,8 @@ const SUITES = [
   './unit/ops-surface.mjs',
   // 操作の一覧の中身（会話・設定・委譲）・MCP の生成器と橋・pleiad_control の 3 つのエージェントへの渡し方・サーバー越しの HTTP と権限の配線・CLI と pleiad mcp
   './unit/ops-sessions.mjs',
+  // delegation.tasks の tree: 記録を全部読まず索引で子孫だけを引く・返す行と順は全件をなめたときと同じ・親を複数まとめて指定
+  './unit/ops-delegation-tree.mjs',
   // 会話・選べるもの・委譲の続き（sessions.new・abort・setTurnSettings・agents.*・delegation.retry ほか）: 危険度・人だけの項目・画面と AI の形・理由の記録・自分の子だけ
   './unit/ops-conversations.mjs',
   // 別の会話への送信（sessions.send）・送信待ちの取り消しと送り直し・既読: 強さの比べ方・歯止め・送り手の印
@@ -465,6 +467,8 @@ const SUITES = [
   './unit/background-model.mjs',
   // 委譲の行: running は終わっていない・通知が届いていない短い行だけ。会話の分は agentTasks の tree・taskIds で読み、running を重ねる
   './unit/task-cards.mjs',
+  // スレッドの会話の木は 1 回の要求にまとめる（会話の数だけ agentTasks を出さない。Issue #466）
+  './unit/task-tree-batch.mjs',
   './unit/work-support-lifecycle.mjs',
   './unit/server-running-slim.mjs',
   './unit/task-instructions.mjs',

@@ -54,6 +54,32 @@ export function createConversationSelection({ read, drafts, history, selected, c
   };
 }
 
+/**
+ * まとめて読んだ木（parentSessionIds で 1 回に読んだ分）を、会話ごとの行に分ける。
+ * 分けた行の順は返ってきた順（記録に入った順）のまま。子の会話が孫の行も持つので、parentSessionId → 子の会話をたどる
+ */
+export function groupTaskTreeRows(ids, rows) {
+  const byParent = new Map();
+  for (const r of rows) {
+    if (r?.parentSessionId == null) continue;
+    if (!byParent.has(r.parentSessionId)) byParent.set(r.parentSessionId, []);
+    byParent.get(r.parentSessionId).push(r);
+  }
+  const out = new Map();
+  for (const id of ids) {
+    const keep = new Set(), sessions = new Set([id]), queue = [id];
+    while (queue.length) {
+      for (const r of byParent.get(queue.shift()) ?? []) {
+        if (keep.has(r.taskId)) continue;
+        keep.add(r.taskId);
+        if (r.sessionId && !sessions.has(r.sessionId)) { sessions.add(r.sessionId); queue.push(r.sessionId); }
+      }
+    }
+    out.set(id, rows.filter(r => keep.has(r.taskId)));
+  }
+  return out;
+}
+
 export function createSessionStore({ cmd: request, conversationOnly = false, queryClient }) {
   const restricted = typeof conversationOnly === 'function' ? conversationOnly : () => Boolean(conversationOnly);
   const candidates = createCandidateQueries(queryClient);
@@ -97,8 +123,51 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   const folders = candidates('folders', path => request('listDirs', { path }), { staleTime: 0, gcTime: 0 });
   const gitRoots = new Map();
   const taskTrees = createAccountRequestCache({ read: id => request('agentTasks', { sessionId: id, tree: true }), accept: Array.isArray });
+  // まとめて読んでいる間の控え（id -> その会話の行の約束）。同じ会話を二重に読まない
+  const taskTreeLoads = new Map();
+  // つなぎ直した後に、つなぎ直す前の要求の答えを覚えないための世代（id ごとの版も見る）
+  let taskTreeGeneration = 0;
+  const taskTreeVersion = new Map();
   const lineages = createAccountRequestCache({ read: id => request('lineage', { sessionId: id }), accept: result => Boolean(result) });
   let header = null;
+
+  /**
+   * いくつかの会話の木を、まだ持っていない分だけ 1 回の要求でまとめて読む。返すのは id -> 行の Map。
+   * スレッドは会話が多く、開くたびに会話の数だけ agentTasks を出していた（Issue #466）
+   */
+  function readTaskTrees(ids) {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (!unique.length) return Promise.resolve(new Map());
+    if (restricted()) return Promise.resolve(new Map(unique.map(id => [id, null])));
+    const done = new Map(), need = [], waiting = new Map();
+    for (const id of unique) {
+      if (taskTrees.cache.has(id)) done.set(id, Promise.resolve(taskTrees.cache.get(id)));
+      else if (taskTreeLoads.has(id)) waiting.set(id, taskTreeLoads.get(id));
+      else need.push(id);
+    }
+    const generation = taskTreeGeneration, versions = new Map(need.map(id => [id, taskTreeVersion.get(id) ?? 0]));
+    if (need.length) {
+      // 1 回の要求で根に指定できるのは 100 会話まで（delegation.tasks の上限）。それを超えるスレッドは分けて読む
+      const chunks = [];
+      for (let offset = 0; offset < need.length; offset += 100) chunks.push(need.slice(offset, offset + 100));
+      const request_ = Promise.all(chunks.map(chunk => request('agentTasks', { sessionIds: chunk, tree: true }).then(rows => {
+        const grouped = Array.isArray(rows) ? groupTaskTreeRows(chunk, rows) : null;
+        // 読んでいる間に捨てられた会話の答えは覚えない（つなぎ直し・その会話の変更）
+        if (grouped && generation === taskTreeGeneration) for (const id of chunk) {
+          if ((taskTreeVersion.get(id) ?? 0) === versions.get(id)) taskTrees.cache.set(id, grouped.get(id) ?? []);
+        }
+        return grouped;
+      }).catch(() => null))).then(results => {
+        const merged = new Map();
+        for (const grouped of results) if (grouped) for (const [id, rows] of grouped) merged.set(id, rows);
+        return merged;
+      }).finally(() => { for (const id of need) taskTreeLoads.delete(id); });
+      for (const id of need) taskTreeLoads.set(id, request_.then(grouped => grouped?.get(id) ?? null));
+    }
+    const all = new Map([...done, ...waiting]);
+    for (const id of need) all.set(id, taskTreeLoads.get(id));
+    return Promise.all([...all].map(async ([id, promise]) => [id, await promise])).then(entries => new Map(entries));
+  }
 
   function invalidateVocab(backend) {
     models.invalidate(key => !backend || JSON.parse(key)[0] === backend);
@@ -147,7 +216,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     reconnect() {
       header = null;
       modes.invalidate(); invalidateVocab(); worktrees.invalidate(); gitStatus.invalidate(); folders.invalidate(); usageReads.invalidate();
-      gitRoots.clear(); taskTrees.invalidate(); lineages.invalidate();
+      gitRoots.clear(); taskTrees.invalidate(); taskTreeLoads.clear(); taskTreeGeneration++; lineages.invalidate();
     },
     connections,
     gitStatus: (args, { cwd = args.cwd, fresh = false } = {}) => gitStatus.get([{ ...args, fresh }, cwd ?? ''], { refresh: fresh }),
@@ -161,11 +230,16 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
       });
     },
     taskTree: id => restricted() ? Promise.resolve(null) : taskTrees.get(id),
+    // いくつかの会話の木を 1 回に読む（id -> 行の Map）。持っている分は読み直さない
+    taskTrees: ids => readTaskTrees(ids),
     invalidateTaskTrees(task) {
-      if (!task) return taskTrees.invalidate();
+      if (!task) { taskTreeGeneration++; taskTreeLoads.clear(); return taskTrees.invalidate(); }
       for (const id of taskTrees.keys()) {
         if (id === task.parentSessionId || taskTrees.cache.get(id)?.some(row =>
-          row.taskId === task.taskId || (row.sessionId && row.sessionId === task.parentSessionId))) taskTrees.invalidate(id);
+          row.taskId === task.taskId || (row.sessionId && row.sessionId === task.parentSessionId))) {
+          taskTreeVersion.set(id, (taskTreeVersion.get(id) ?? 0) + 1);
+          taskTrees.invalidate(id);
+        }
       }
     },
     tasks: async ids => restricted() || !ids.length ? [] : await request('agentTasks', { taskIds: ids }) ?? [],
