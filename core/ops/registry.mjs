@@ -293,7 +293,8 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
   /**
    * 関所。すべての口はここを通る。
    *   principal  { by: 'human', via?: 'ui', local?: boolean } | { by: 'agent', via: 'mcp'|'cli'|'mcp-stdio', sessionId?: string }
-   *   deps       handler へ渡す依存。ほかに locale（失敗の文の言語）・modeOf(sessionId)（束縛された会話の承認モード）・audit(entry)
+   *   deps       handler へ渡す依存。ほかに locale（失敗の文の言語）・modeOf(sessionId)（束縛された会話の承認モード）・audit(entry)・
+   *              narrow(actor, args, op)（主体のワークスペースへ狭める。返した欄を ctx に重ねる。core/ops/workspace-scope.mjs）
    * 返り値: { ok: true, result, decision } | { ok: false, code, error, issues?, decision? } |
    *         承認待ち { ok: true, pending: true, result: { status: 'pending', code: 'PENDING_APPROVAL', requestId, message }, decision: 'ask' }
    */
@@ -331,7 +332,10 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
     const mode = sessionId ? await deps.modeOf?.(sessionId) : undefined;
     const subject = { by: principal.by, sessionId, mode };
     const actor = { by: principal.by, ...(principal.via ? { via: principal.via } : {}), ...(sessionId ? { sessionId } : {}) };
-    const ctx = { ...deps, actor, principal, op, registry: api };
+    // 主体のワークスペースへ狭める（core/ops/workspace-scope.mjs）。handler が見る会話の一覧・検索を差し替え、
+    // ほかのワークスペースの会話を名指す引数を断る（OpError を投げる）。無ければ今までどおり全部を見る
+    const narrowed = deps.narrow ? await deps.narrow(actor, parsed.data, op) : null;
+    const ctx = { ...deps, ...narrowed, actor, principal, op, registry: api };
 
     // 値に依って危険度が上がる操作は、定義の risk より下げない
     let risk = op.risk;

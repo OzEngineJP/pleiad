@@ -1,6 +1,7 @@
 // bot の定義の保存（<data>/bots.json。`{ version: 1, bots: Bot[] }`）。形の正本は core/channels/types.mjs の Bot。
 // 保存は core/atomic-file.mjs の writeAtomic、書き込みは全体で 1 本の直列化キュー。読めない版・壊れた JSON は読み込まずに止める
 // （`BotStoreError`。上書きして消さない。hooks.json の parseConfig と同じ方針）。
+// bot の workspaceId は bots.json の行と、隣の bots.workspaces.json の控えの両方に持つ（旧版の書き直しで消えても戻す）。
 //
 //   createBotStore({ file }) → BotStore
 //     load(): Promise<void>                … 読む（無ければ空）。読めなければ BotStoreError を投げ、以後の書き込みも断る
@@ -130,6 +131,9 @@ export function normalizeBot(raw, now = Date.now()) {
     // 組み込みの bot（チャンネルのスレッドの「bot なし」。人格・記憶・心拍を持たず、名前で呼べない）
     ...(raw.plain === true ? { plain: true } : {}),
     ...(raw.deletionPending === true ? { deletionPending: true } : {}),
+    // 属するワークスペース（Plus の tenant の id）。無ければ個人。古い版が書き直すと消えるので、
+    // 隣の bots.workspaces.json にも控え、読むときに戻す（createBotStore の load）
+    ...(typeof raw.workspaceId === 'string' && raw.workspaceId ? { workspaceId: raw.workspaceId } : {}),
   };
 }
 
@@ -140,6 +144,28 @@ export function createBotStore({ file } = {}) {
   let broken = null;            // 読めなかった理由（BotStoreError）。立っている間は書かない
   let unseeded = new Set();     // 読んだとき memory（記憶の自動整理の設定）を持たなかった bot の id
   const seededMarker = path.join(path.dirname(file), 'bots.memory-seeded');   // 全体の設定を bot へ写し終えた印（bots.json の外。旧版が bots.json を書き直しても残る）
+  // bot の workspaceId の控え（`{ version: 1, bots: { [botId]: workspaceId } }`）。bots.json の外に置くのは、旧版が bots.json を
+  // 書き直すと normalizeBot に無い欄が消えるため。読むとき、workspaceId の無い行へ控えから戻す。控えが読めなければ戻さない（個人のまま）
+  const workspaceFile = path.join(path.dirname(file), 'bots.workspaces.json');
+  let workspaceSaved = '';      // 最後に書いた（読んだ）控えの中身。同じなら書かない
+  const workspaceMap = () => Object.fromEntries(bots.filter((b) => b.workspaceId).map((b) => [b.id, b.workspaceId]));
+  const saveWorkspaces = async () => {
+    const map = workspaceMap();
+    const text = JSON.stringify(map);
+    if (text === workspaceSaved) return;
+    try {
+      if (!Object.keys(map).length) await fs.rm(workspaceFile, { force: true });
+      else await writeAtomic(workspaceFile, `${JSON.stringify({ version: 1, bots: map }, null, 2)}\n`);
+      workspaceSaved = text;
+    } catch (e) { console.error(`  bots: could not save the bot workspaces (${e.code ?? e.message}): ${workspaceFile}`); }
+  };
+  const readWorkspaces = async () => {
+    try {
+      const data = JSON.parse(await fs.readFile(workspaceFile, 'utf8'));
+      const map = data?.version === 1 && data.bots && typeof data.bots === 'object' ? data.bots : {};
+      return Object.fromEntries(Object.entries(map).filter(([id, ws]) => id && typeof ws === 'string' && ws));
+    } catch { return {}; }
+  };
   let queue = Promise.resolve();
   const serial = (fn) => { const task = queue.catch(() => {}).then(fn); queue = task; return task; };
   const copy = (b) => structuredClone(b);
@@ -154,6 +180,7 @@ export function createBotStore({ file } = {}) {
   const save = async () => {
     await fs.mkdir(path.dirname(file), { recursive: true });
     await writeAtomic(file, `${JSON.stringify({ version: BOTS_VERSION, bots }, null, 2)}\n`);
+    await saveWorkspaces();
   };
 
   // 読み込みも書き込みと同じ直列化キューに並べる。キューの外で走ると、起動中に作られた行（put が mkdir を待っている間）や、読んでいる間に作られた行を、読み込みの結果で丸ごと置き換えて消す
@@ -162,7 +189,7 @@ export function createBotStore({ file } = {}) {
     for (let attempt = 0; ; attempt++) {
       try { text = await fs.readFile(file, 'utf8'); break; }
       catch (e) {
-        if (e.code === 'ENOENT') { bots = []; broken = null; loaded = true; return; }
+        if (e.code === 'ENOENT') { bots = []; broken = null; loaded = true; workspaceSaved = JSON.stringify(await readWorkspaces()); return; }
         if (TRANSIENT_READ.has(e.code) && attempt < READ_RETRIES.length) { await wait(READ_RETRIES[attempt]); continue; }
         // 読めなかっただけで「bot が 0 件」と見なさない（次の保存で bots.json を空の一覧で上書きしてしまう）。読み直すには再起動する
         broken = new BotStoreError('BOTS_UNREADABLE', `bots.json could not be read (${e.code ?? e.message}); check whether another program has it open: ${file}`);
@@ -179,6 +206,10 @@ export function createBotStore({ file } = {}) {
     broken = null;
     loaded = true;
     bots = data.bots.map((b) => normalizeBot(b)).filter(Boolean);
+    // 旧版が書き直して workspaceId が消えた行へ、控えから戻す（メモリで埋めるだけ。次の保存で bots.json にも残る）
+    const savedWorkspaces = await readWorkspaces();
+    workspaceSaved = JSON.stringify(savedWorkspaces);
+    for (const b of bots) if (!b.workspaceId && Object.hasOwn(savedWorkspaces, b.id)) b.workspaceId = savedWorkspaces[b.id];
     // 記憶の自動整理の設定を持たない行（前の版が書いた行・前の版が書き直して消えた行）。seedMemory が全体の設定から写す
     unseeded = new Set(data.bots.filter((b) => b && typeof b === 'object' && typeof b.id === 'string' && !(b.memory && typeof b.memory === 'object')).map((b) => b.id));
     // 色を持たない前の版の bot には、作った順の色を付ける。メモリで埋めるだけでここでは書かないが、

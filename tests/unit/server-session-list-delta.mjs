@@ -97,6 +97,46 @@ async function reconcileRows(t) {
     && placeChanges[0].length === 1 && placeChanges[0][0].id === 'created' && placeChanges[0][0].place === 'new-place');
 }
 
+// 一覧をワークスペースで狭める: 会話の info.workspaceId（個人は null）。切り替えていない外部の会話・保存だけの行・
+// 前からの会話（workspaceId を持たない）は個人。会話が持つネイティブの id からも、その会話のワークスペースを引ける
+async function workspaceRows(t) {
+  const backend = {
+    id: 'cli', nativeListReliable: true, isDeletedNative: () => false,
+    async listNativeSessions() { return [{ sessionId: 'n-team', title: 'native of team' }, { sessionId: 'outside', title: 'outside' }]; },
+  };
+  const view = createSessionList({
+    backends: [backend], backendOf: id => id === backend.id ? backend : null,
+    compose: (b, info, meta, id) => ({ id, backend: b.id, title: info?.title ?? meta?.title, lastModified: info?.lastModified }),
+    isInternal: () => false, checkPlace: async () => true, onExternalChange: () => {}, onPlaceChange: () => {},
+  });
+  const records = {
+    mine: { backend: 'cli', info: { title: 'mine', lastModified: 3 } },
+    team: { backend: 'cli', nativeId: 'n-team', info: { title: 'team', lastModified: 2, workspaceId: 'tenant-a' } },
+    other: { backend: 'cli', info: { title: 'other', lastModified: 1, workspaceId: 'tenant-b' } },
+  };
+  await view.initialize({ saved: { backend: 'cli', title: 'saved only' } }, async (emit) => { for (const [id, record] of Object.entries(records)) emit(id, record, []); });
+  await view.reconcile();
+  const listed = (scope) => view.list(scope).map(row => row.id).sort().join();
+  t.ok('ワークスペースを省けば今までどおり全部を並べる', listed() === 'mine,other,outside,saved,team', listed());
+  t.ok('個人（null）は workspaceId を持たない会話・外部の会話・保存だけの行', listed({ workspaceId: null }) === 'mine,outside,saved', listed({ workspaceId: null }));
+  t.ok('チームはそのチームの会話だけ（ほかのチームの会話を並べない）', listed({ workspaceId: 'tenant-a' }) === 'team' && listed({ workspaceId: 'tenant-b' }) === 'other');
+  t.ok('workspaceOf は会話の id・その会話のネイティブの id から引け、知らない会話は個人（null）',
+    view.workspaceOf('team') === 'tenant-a' && view.workspaceOf('n-team') === 'tenant-a' && view.workspaceOf('outside') === null && view.workspaceOf('nothing') === null);
+}
+
+// 会話をチームのものにする（ブラウザー版のチームの窓で作った会話と同じ info.workspaceId）。ホストを止めている間に表を直に書く
+function markTeam(dir, id, workspaceId) {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  const db = new DatabaseSync(path.join(dir, 'pleiad.db'));
+  try {
+    const row = db.prepare('SELECT data FROM conversations WHERE id = ?').get(id);
+    if (!row) throw new Error(`no conversation ${id} in ${JSON.stringify(db.prepare('SELECT id, substr(data, 1, 200) AS head FROM conversations').all())}`);
+    const data = JSON.parse(row.data);
+    data.info = { ...data.info, workspaceId };
+    db.prepare('UPDATE conversations SET data = ? WHERE id = ?').run(JSON.stringify(data), id);
+  } finally { db.close(); }
+}
+
 // 委譲の子が多い一覧を、会話の表に直に入れて作る（fake の会話を 400 本立てるより速い）
 function seed(dir) {
   const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
@@ -127,6 +167,7 @@ function seed(dir) {
 
 export default async function (t) {
   await reconcileRows(t);
+  await workspaceRows(t);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-list-delta-'));
   await (await startServer({ env: ENV, dataDir: dir })).stop();   // 表を作らせる
   const ids = seed(dir);
@@ -200,7 +241,18 @@ export default async function (t) {
     t.ok('バックエンドを切り替えても同じ ID の行が 1 つだけ出る', switched.length === 1 && switched[0].backend === 'antigravity');
     await local.cmd('setTitle', { sessionId, title: '停止直前に保存' });
     await local.cmd('setStatus', { sessionId: ids[1], status: '待機中' });
+    // チームの会話と個人の会話（画面と同じく newSession で作る）。fake の "control-info" は、その会話の AI に渡る接続のトークンを返す
+    const turnIn = async (c, sessionId) => {
+      const turn = await c.runTurn({ prompt: 'control-info', sessionId, cwd: dir, backend: 'fake', mode: 'bypass' }, { ms: 30_000 });
+      const loaded = await c.cmd('loadSession', { sessionId: turn.sessionId });
+      return { sessionId: turn.sessionId, token: JSON.parse(loaded.messages.at(-1).text).token };
+    };
+    const teamConv = (await local.cmd('newSession', { backend: 'fake', cwd: dir })).sessionId;
+    const personalConv = (await local.cmd('newSession', { backend: 'fake', cwd: dir })).sessionId;
+    await turnIn(local, teamConv);
+    await turnIn(local, personalConv);
     await server.kill();
+    markTeam(dir, teamConv, 'tenant-a');
     server = await startServer({ env: ENV, dataDir: dir });
     const restarted = await open({ port: server.port, token: server.token });
     try {
@@ -214,6 +266,99 @@ export default async function (t) {
         restoredChild?.status === '待機中' && restoredChild.parent === ids[0]
         && restoredChild.mode === 'plan' && restoredChild.model === 'fixture-model'
         && changes.some(change => change.field === 'status' && change.to === '待機中'));
+
+      // ---- チームの会話の隔て。Plus にサインインしていないデスクトップは個人を選んでいる
+      t.ok('個人のデスクトップの一覧にチームの会話は出ない（個人の会話は出る。再起動のあとも分かれたまま）',
+        !restored.some(row => row.id === teamConv) && restored.some(row => row.id === personalConv));
+      const opRows = await restarted.cmd('invoke', { op: 'sessions.list', args: {} });
+      t.ok('画面の操作（sessions.list）も個人の会話だけ', Array.isArray(opRows) && !opRows.some(row => row.id === teamConv) && opRows.some(row => row.id === personalConv));
+      const team = await turnIn(restarted, teamConv);
+      const mine = await turnIn(restarted, personalConv);
+      const callOp = async (token, op, body) => (await fetch(`http://127.0.0.1:${server.port}/api/ops/${op}`, {
+        method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+      const teamSees = await callOp(team.token, 'sessions.list', {});
+      t.ok('チームの会話の AI は、そのチームの会話だけを一覧で見る', teamSees.result?.total === 1 && teamSees.result.sessions.map(row => row.id).join() === teamConv,
+        JSON.stringify(teamSees).slice(0, 300));
+      const mineSees = await callOp(mine.token, 'sessions.list', {});
+      const mineRows = mineSees.result?.sessions ?? [];
+      t.ok('個人の会話の AI の一覧にチームの会話は出ない', !mineRows.some(row => row.id === teamConv) && mineRows.some(row => row.id === personalConv), JSON.stringify(mineSees).slice(0, 300));
+      const peek = await callOp(mine.token, 'sessions.get', { sessionId: teamConv });
+      const none = await callOp(mine.token, 'sessions.get', { sessionId: 'no-such-conversation' });
+      t.ok('個人の会話の AI がチームの会話を名指すと、無い会話と同じ SESSION_NOT_FOUND', peek.code === 'SESSION_NOT_FOUND' && none.code === 'SESSION_NOT_FOUND'
+        && peek.error.replace(teamConv, 'X') === none.error.replace('no-such-conversation', 'X'), JSON.stringify([peek, none]).slice(0, 300));
+      t.ok('チームの会話の AI も個人の会話を名指せない', (await callOp(team.token, 'sessions.get', { sessionId: personalConv })).code === 'SESSION_NOT_FOUND');
+      t.ok('自分のワークスペースの会話は名指せる', (await callOp(mine.token, 'sessions.get', { sessionId: personalConv })).result?.id === personalConv
+        && (await callOp(team.token, 'sessions.get', { sessionId: teamConv })).result?.id === teamConv);
+
+      // ---- 読む・送る・探す op でも、ほかの所の会話を名指せない（無い会話と同じ）
+      const readPeek = await callOp(mine.token, 'sessions.read', { sessionId: teamConv });
+      const sendPeek = await callOp(mine.token, 'sessions.send', { sessionId: teamConv, text: '届かないはず' });
+      const sendNone = await callOp(mine.token, 'sessions.send', { sessionId: 'no-such-conversation', text: '届かないはず' });
+      t.ok('AI の sessions.read・sessions.send でほかの所の会話を名指すと SESSION_NOT_FOUND（送らない）',
+        readPeek.code === 'SESSION_NOT_FOUND' && sendPeek.code === 'SESSION_NOT_FOUND' && sendNone.code === 'SESSION_NOT_FOUND'
+        && sendPeek.error.replace(teamConv, 'X') === sendNone.error.replace('no-such-conversation', 'X')
+        && (await callOp(team.token, 'sessions.read', { sessionId: teamConv })).result?.total > 0, JSON.stringify([readPeek, sendPeek]).slice(0, 300));
+      // 検索は会話を filters.sessionIds で絞る。ほかの所の会話は、無い会話を指したときと同じく当たり 0 件（在ることを明かさない）
+      const search = (token, sessionIds) => callOp(token, 'sessions.search', { query: 'control-info', ...(sessionIds ? { filters: { sessionIds } } : {}) });
+      let teamHit;
+      for (let i = 0; i < 60 && !(teamHit?.result?.total > 0); i++) { teamHit = await search(team.token, [teamConv]); if (!(teamHit?.result?.total > 0)) await new Promise(r => setTimeout(r, 100)); }
+      const searchPeek = await search(mine.token, [teamConv]);
+      const searchNone = await search(mine.token, ['no-such-conversation']);
+      const searchAll = await search(mine.token);
+      t.ok('AI の sessions.search はほかの所の会話を返さない（名指しても、無い会話を指したときと同じ 0 件）',
+        teamHit?.result?.sessions?.[0]?.sessionId === teamConv && searchPeek.result?.total === 0 && searchNone.result?.total === 0
+        && JSON.stringify(searchPeek.result) === JSON.stringify(searchNone.result)
+        && searchAll.result?.sessions?.some(s => s.sessionId === personalConv) && !searchAll.result.sessions.some(s => s.sessionId === teamConv),
+        JSON.stringify([teamHit, searchPeek, searchAll]).slice(0, 400));
+
+      // ---- 委譲のタスク: 依頼元の会話の所の AI にだけ見せる。外の AI の一覧には出さず、結果・指示は無いタスクと同じ TASK_NOT_FOUND
+      // 委譲は走っているターンの中からだけ呼べるので、fake の "ply:" でチームの会話のターンから pleiad_delegate を呼ぶ
+      const delegateTurn = await restarted.runTurn({ sessionId: teamConv, cwd: dir, backend: 'fake', mode: 'bypass',
+        prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: 'echo:TEAM_CHILD', title: 'チームの子' } }) }, { ms: 60_000 });
+      const delegated = (() => { try { return JSON.parse(delegateTurn.events.find(e => e.type === 'tool.result' && e.sessionId === teamConv)?.text ?? '{}'); } catch { return {}; } })();
+      const taskId = delegated.taskId;
+      let teamTask;
+      for (let i = 0; i < 300 && teamTask?.result?.result !== 'TEAM_CHILD'; i++) { teamTask = await callOp(team.token, 'delegation.status', { taskId }); if (teamTask?.result?.result !== 'TEAM_CHILD') await new Promise(r => setTimeout(r, 100)); }
+      const childConv = teamTask?.result?.sessionId;
+      t.ok('チームの会話の AI は、自分の委譲を一覧・結果・指示で見る', /^ply-task-/.test(taskId ?? '') && teamTask.result?.result === 'TEAM_CHILD'
+        && (await callOp(team.token, 'delegation.tasks', {})).result?.tasks.some(r => r.taskId === taskId)
+        && (await callOp(team.token, 'delegation.instructions', { taskId })).ok !== false, JSON.stringify([delegated, teamTask]).slice(0, 400));
+      const mineTasks = await callOp(mine.token, 'delegation.tasks', {});
+      const mineStatus = await callOp(mine.token, 'delegation.status', { taskId });
+      const mineInstr = await callOp(mine.token, 'delegation.instructions', { taskId });
+      const noTask = await callOp(mine.token, 'delegation.status', { taskId: 'ply-task-none' });
+      t.ok('個人の会話の AI には、チームの会話の委譲が一覧に出ず、結果・指示は TASK_NOT_FOUND（無いタスクと同じ）',
+        Array.isArray(mineTasks.result?.tasks) && !mineTasks.result.tasks.some(r => r.taskId === taskId)
+        && mineStatus.code === 'TASK_NOT_FOUND' && mineInstr.code === 'TASK_NOT_FOUND' && noTask.code === 'TASK_NOT_FOUND'
+        && mineStatus.error.replace(taskId, 'X') === noTask.error.replace('ply-task-none', 'X'), JSON.stringify([mineTasks, mineStatus, mineInstr]).slice(0, 400));
+      t.ok('委譲の子の会話は依頼元の所を継ぎ、個人の会話の AI からは名指せない', typeof childConv === 'string'
+        && (await callOp(mine.token, 'sessions.get', { sessionId: childConv })).code === 'SESSION_NOT_FOUND'
+        && (await callOp(team.token, 'sessions.get', { sessionId: childConv })).result?.id === childConv);
+
+      // ---- 会話を作ったときの配信: デスクトップ（個人）の接続には、ほかの所の会話の行を載せない（id だけ。一覧に足さない）
+      const fromMark = restarted.mark();
+      const teamNew = (await callOp(team.token, 'sessions.new', { backend: 'fake', cwd: dir })).result?.sessionId;
+      const mineNew = (await callOp(mine.token, 'sessions.new', { backend: 'fake', cwd: dir })).result?.sessionId;
+      await restarted.waitFor(e => e.type === 'sessionsChanged' && e.sessionId === mineNew && e.session, { from: fromMark, ms: 10_000 }).catch(() => null);
+      const changed = (id) => restarted.events.filter(e => e.type === 'sessionsChanged' && e.sessionId === id);
+      t.ok('チームの会話の AI が sessions.new で作った会話の行は、個人のデスクトップに届かない（同じ所の会話の行は届く）',
+        typeof teamNew === 'string' && changed(teamNew).length >= 1 && changed(teamNew).every(e => !e.session)
+        && changed(mineNew).some(e => e.session?.id === mineNew), JSON.stringify({ team: changed(teamNew), mine: changed(mineNew).map(e => Boolean(e.session)) }).slice(0, 400));
+
+      // ---- ワークスペースごとの前の会話: デスクトップの主の枠で開いた会話だけを、その会話のワークスペースに覚える
+      const lastFile = path.join(dir, 'workspace-last.json');
+      const lastOf = async () => JSON.parse(await fs.readFile(lastFile, 'utf8').catch(() => '{}')).last ?? {};
+      const settle = async (pred) => { for (let i = 0; i < 40 && !pred(await lastOf()); i++) await new Promise(r => setTimeout(r, 50)); return lastOf(); };
+      await restarted.cmd('presence', { sessionId: teamConv, visible: true });
+      await restarted.cmd('presence', { sessionId: personalConv, visible: true });
+      await restarted.cmd('presence', { sessionId: ids[5], visible: true, slot: 'modal' });
+      await restarted.cmd('presence', { sessionId: ids[6], visible: false });
+      const last = await settle(l => l.personal === personalConv && l['tenant-a'] === teamConv);
+      t.ok('主の枠で開いた会話を、その会話のワークスペースの前の会話として残す（子の窓・見ていない報告は覚えない）',
+        last.personal === personalConv && last['tenant-a'] === teamConv && Object.keys(last).length === 2, JSON.stringify(last));
+      await restarted.cmd('deleteSession', { sessionId: personalConv });
+      const forgot = await settle(l => !('personal' in l));
+      t.ok('消した会話は前の会話から外す（ほかのワークスペースの分は残す）', !('personal' in forgot) && forgot['tenant-a'] === teamConv, JSON.stringify(forgot));
     } finally { restarted.close(); }
   } finally {
     remote.close();

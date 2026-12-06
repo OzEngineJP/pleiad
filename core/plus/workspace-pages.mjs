@@ -13,7 +13,7 @@ import { validDisplayName } from '../../web/plus-profile.mjs';
 import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
-import { createWorkspaceSelection } from './workspace-selection.mjs';
+import { conversationWorkspaceOfTenant, createWorkspaceSelection, tenantKind } from './workspace-selection.mjs';
 import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
   isPropertyConflict, pagesCapabilities, passthrough, codeForStatus, sharingReason, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
@@ -54,10 +54,17 @@ export function relayErrorOf(error) {
 /**
  * @param {object} o
  * @param {{ status: Function, client: { request: Function } }} o.session core/plus/session.mjs の createPlusSession の結果
- * @param {{ get: (uid: string) => string | undefined, set: (uid: string, tenantId: string | undefined) => void }} [o.selection]
- *   選んでいるワークスペース（tenant の id）の保管（core/plus/workspace-selection.mjs）。無ければ、この起動の間だけ覚える
+ * @param {{ get: (uid: string) => string | undefined, set: (uid: string, tenantId: string | undefined, kind?: string) => void,
+ *   learn?: (uid: string, tenantId: string, kind: string) => void }} [o.selection]
+ *   選んでいるワークスペース（tenant の id と種類）の保管（core/plus/workspace-selection.mjs）。無ければ、この起動の間だけ覚える
+ * @param {(workspaceId: string | null) => string | null} [o.lastConversation]
+ *   そのワークスペースで前に開いていた会話の id（会話の workspaceId で引く。個人は null）。切り替えの答えに lastSessionId として載せる
  */
-export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}), connectCollab, fixed }) {
+export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}), connectCollab, fixed, lastConversation }) {
+  const lastOf = tenant => {
+    const id = lastConversation?.(conversationWorkspaceOfTenant(tenant));
+    return id ? { lastSessionId: id } : {};
+  };
   let scoped; // { uid, wanted, promise }: ログインした人・選んだワークスペースごとの範囲
 
   const request = (method, path, options) => session.client.request(method, path,
@@ -76,6 +83,8 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   function currentTenant(uid, tenants, wanted) {
     const chosen = wanted ? tenants.find(item => item.id === wanted) : undefined;
     if (wanted && !chosen) selection?.set(uid, undefined);
+    // 種類を覚える（会話・bot に付ける workspaceId の元。古い版が書き直して落とした種類もここで戻る）
+    if (chosen) selection?.learn?.(uid, chosen.id, tenantKind(chosen));
     return chosen ?? tenants.find(item => item.kind === 'personal') ?? tenants[0];
   }
 
@@ -111,7 +120,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     if (!current) throw new WorkspaceRelayError('FORBIDDEN', 'Plus workspace unavailable');
     const status = await session.status({ refresh: false });
     const displayName = profile?.uid === uid ? validDisplayName(profile.displayName) : undefined;
-    return workspaceList({ uid, email: status?.email, displayName, tenants, current: current.id });
+    return { ...workspaceList({ uid, email: status?.email, displayName, tenants, current: current.id }), ...lastOf(current) };
   }
 
   /** 選びを保管して、その所へ切り替える。切り替えられなければ元に戻して誤りを返す */
@@ -119,12 +128,14 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     requireValue(typeof id === 'string' && id, 'Invalid workspace');
     const uid = await signedInUid();
     const tenants = await listTenants();
-    if (!tenants.some(item => item.id === id)) throw new WorkspaceRelayError('NOT_FOUND', 'Workspace not found');
+    const tenant = tenants.find(item => item.id === id);
+    if (!tenant) throw new WorkspaceRelayError('NOT_FOUND', 'Workspace not found');
     const previous = selection?.get(uid);
-    selection?.set(uid, id);
+    const previousTenant = previous ? tenants.find(item => item.id === previous) : undefined;
+    selection?.set(uid, id, tenantKind(tenant));
     try { await loadScope(); }
-    catch (error) { selection?.set(uid, previous); throw error; }
-    return { key: workspaceKey(uid, id), current: id };
+    catch (error) { selection?.set(uid, previous, previousTenant ? tenantKind(previousTenant) : undefined); throw error; }
+    return { key: workspaceKey(uid, id), current: id, ...lastOf(tenant) };
   }
 
   /**

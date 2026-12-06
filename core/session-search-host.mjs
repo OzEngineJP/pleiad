@@ -16,8 +16,9 @@ const STALL_MS = 60_000;
 const OPEN_DELAY_MS = 2000;
 const OPEN_GAP_MS = 60_000;
 
+// workspaceOf(id) … 会話のワークスペース（個人は null）。一覧の行に載せ、search(input, { workspaceId }) がそのワークスペースの会話だけを探す
 export function createHostSessionSearch({
-  file = ':memory:', listSessions, resolveBackend, onError = () => {},
+  file = ':memory:', listSessions, resolveBackend, onError = () => {}, workspaceOf = () => null,
   responseMs = 1500, createWorker = options => new Worker(new URL('./session-search-worker.mjs', import.meta.url), options),
   openDelayMs = OPEN_DELAY_MS, openGapMs = OPEN_GAP_MS, now = Date.now,
 }) {
@@ -139,7 +140,7 @@ export function createHostSessionSearch({
               id: r.id ?? r.sessionId, title: r.title, status: r.status, cwd: r.cwd,
               backend: r.backend, lastModified: r.lastModified, delegation: r.delegation
                 ? { parentSessionId: r.delegation.parentSessionId } : null,
-              parent: r.parent, bot: Boolean(r.bot),
+              parent: r.parent, bot: Boolean(r.bot), workspaceId: workspaceOf(r.id ?? r.sessionId) ?? null,
             }));
           } else if (message.method === 'source') value = await source(state, ...message.args);
           else if (message.method === 'page') value = page(state, ...message.args);
@@ -225,9 +226,10 @@ export function createHostSessionSearch({
   }
 
   return {
-    async search(input) {
+    /** scope.workspaceId を渡すと、そのワークスペースの会話だけを探す（個人は null。省けば全部） */
+    async search(input, scope = {}) {
       normalizeInput(input);
-      const result = await read('search', [input], emptySearch);
+      const result = await read('search', scope.workspaceId === undefined ? [input] : [input, { workspaceId: scope.workspaceId }], emptySearch);
       const sessions = result.sessions.filter(row => !deleted.has(row.sessionId));
       return sessions.length === result.sessions.length ? result : { ...result, sessions, partial: true };
     },
