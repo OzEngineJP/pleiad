@@ -133,6 +133,7 @@ export function createChatDelivery(ports) {
     // メインの履歴を読み直している間も、子の入力欄は子の表示状態に従う。
     if (request.sessionId === ports.freshSessionId) await ports.creatingSession;
     if (request.sessionId === ports.loadingSession) throw new Error(t('chat.composer.historyNotLoaded'));
+    await ports.settleChildHosts?.(request.sessionId);
     return acceptChatMessage(request);
   }
 
@@ -208,6 +209,9 @@ export function createChatDelivery(ports) {
       if (pending?.creationRequest && !ports.creatingSession) {
         const result = await conversationWrites.create(pending.creationRequest);
         id = result.sessionId;
+        const inherited = Boolean(pending.creationRequest.sourceSessionId);
+        const chosen = Array.isArray(ports.draft?.childHosts) ? ports.draft.childHosts : null;
+        if (chosen !== null || !inherited) await Promise.resolve(ports.applyNewChildHosts?.(id, chosen ?? [])).catch(() => {});
         if (result.session && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
         const blank = ports.drafts.get('');
         if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
