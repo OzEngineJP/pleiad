@@ -13374,7 +13374,9 @@ wss.on("connection", (ws, req) => {
         case 'plusLogout':
           return reply(true, await plusSession.logout());
         case 'remotePcWorkspaces': {
-          const { hostId, tenantId, enabled } = args ?? {};
+          const { pcHostId, hostId: legacyHostId, tenantId, enabled } = args ?? {};
+          // 新しい画面はルーターの宛先 hostId と重ならない pcHostId で送る。古い画面の互換のため hostId も受ける
+          const hostId = pcHostId !== undefined ? pcHostId : legacyHostId;
           if (!plusSession.snapshot().signedIn || typeof hostId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostId)) {
             return reply(false, t('remote.pcWorkspacesInvalid'));
           }

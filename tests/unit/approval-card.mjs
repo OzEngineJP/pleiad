@@ -3,8 +3,10 @@
 //   - 送れなかったら押す前の形に戻し、理由をカードの中に出す（会話の末尾のシステム行に逃がさない）。押し直せる
 //   - 決着後の一行に対象の要約（web/approval-summary.mjs）。押すと承認したときの入力を開ける
 import { approvalTarget } from '../../web/approval-summary.mjs';
+import { createHistoryActions } from '../../web/history-actions.mjs';
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
+import { createHostRouter } from '../../web/host-router.mjs';
 import { flushSync, historyBodies, withReactHistory } from '../lib/history-react.mjs';
 
 export const name = 'approval-card';
@@ -258,4 +260,67 @@ export default withReactHistory(async function (t) {
     !hostButtons.includes('許可') && hostCard.textContent.includes('Remote-PC'), hostCard.outerHTML);
   setWaiting([]);
   t.ok('スレッドのホスト専用承認: 別の画面で片付いたら .th-perms から取り除かれる', !hostWrap.isConnected);
+
+  // 6. 記録の無い id をほかのホスト（host-b）表示中に送信したとき: ルーターで止まり、カードは黙って畳まれずエラー表示を出す
+  {
+    const localSent = [];
+    const remoteSent = [];
+    const router = createHostRouter({
+      localHostId: () => 'host-local',
+      localRequestHost: async (command, args) => { localSent.push({ command, args }); return {}; },
+      hostConnections: {
+        hostConnection: id => ({
+          hostId: id, kind: 'desktop', state: 'ready', generation: 1,
+          command: async (command, args) => { remoteSent.push({ hostId: id, command, args }); return {}; },
+        }),
+      },
+    });
+    router.setCurrent('host-b', 's-b');
+    const unrecordedApprovals = createHistoryApprovals();
+    const unrecordedCards = createHistoryApprovalCards({
+      approvals: unrecordedApprovals,
+      historyBodies: historyBodies(),
+      historyActions: createHistoryActions(router.requestHost),
+      activity: { afterPermission() {}, show() {}, suspend() {} },
+      openTask() {},
+      wrap: (node, key) => { const row = document.createElement('div'); row.className = 'mw'; if (key) row.dataset.key = key; row.append(node); return row; },
+      hhmm: () => '12:00',
+    });
+
+    const unrecordedSecEv = {
+      id: 'unrecorded-perm-sec',
+      sessionId: 's-b',
+      toolName: 'pleiad_control',
+      input: {},
+      secretRequest: {
+        requestId: 'unrecorded-sec-req',
+        kind: 'secret',
+        name: 'UNRECORDED_KEY',
+        label: '未記録の鍵',
+        reason: 'ルーターの失敗表示を確かめる',
+        scope: 'all',
+      },
+    };
+    let unrecordedSecCard;
+    flushSync(() => { unrecordedSecCard = unrecordedCards.permissionCard(unrecordedSecEv, perms); });
+    unrecordedSecCard.querySelector('input[type="password"]').value = 'should-not-leak';
+    flushSync(() => { [...unrecordedSecCard.querySelectorAll('.card-actions button')].find(b => b.textContent === '保存').click(); });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const secFail = unrecordedSecCard.querySelector('.res.fail')?.textContent ?? '';
+    t.ok('記録の無い秘密の回答は host-b へ送らず失敗し、カードは黙って畳まれずエラーを出す',
+      localSent.length === 0 && remoteSent.length === 0
+      && !unrecordedSecCard.classList.contains('done') && secFail.includes('secret request id has no known host'),
+      JSON.stringify({ localSent, remoteSent, done: unrecordedSecCard.classList.contains('done'), secFail }));
+
+    const unrecordedPermEv = { id: 'unrecorded-perm-tool', sessionId: 's-b', toolName: 'Bash', input: { command: 'echo hi' } };
+    let unrecordedPermCard;
+    flushSync(() => { unrecordedPermCard = unrecordedCards.permissionCard(unrecordedPermEv, thread); });
+    flushSync(() => { [...unrecordedPermCard.querySelectorAll('.card-actions button')].find(b => b.textContent === '許可').click(); });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const permFail = unrecordedPermCard.querySelector('.res.fail')?.textContent ?? '';
+    t.ok('記録の無い承認は host-b へ送らず失敗し、カードは黙って畳まれずエラーを出す',
+      localSent.length === 0 && remoteSent.length === 0
+      && !unrecordedPermCard.classList.contains('done') && permFail.includes('approval id has no known host'),
+      JSON.stringify({ localSent, remoteSent, done: unrecordedPermCard.classList.contains('done'), permFail }));
+  }
 });
