@@ -50,6 +50,9 @@ const SUITES = [
   './unit/plus-tickets.mjs',
   // Plus のモデル一覧（core/plus/model-connection.mjs）: /v1/models が無いときの組み込みの一覧
   './unit/plus-model-connection.mjs',
+  // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）
+  './unit/plus-turn-billing.mjs',
+  './unit/plus-billing-passthrough.mjs',
   // Plus の操作（plus.status・voice.status・delegation.routing）: agent には uid・メールを出さない
   './unit/plus-ops-identity.mjs',
   // 設定 › Pleiad Plus（web/plus-settings-source.mjs と React の設定ページ）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）

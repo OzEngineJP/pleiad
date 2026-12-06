@@ -108,6 +108,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     syncFail: [],
     ticketKeysDown: false,    // 真の間は /.well-known/pleiad-keys が 503
     ticketFail: [],           // 券の口への誤りの差し込み（上の説明）
+    modelTickets: false,      // 真なら PC の証明（purpose model → { pcProof, expiresAt }）を出す。偽なら切り替え前の Plus（purpose model は 400）
   };
   const challenges = new Map(); // challengeId -> { nonce, serverPrivateKey, publicKey, hostId, uid, purpose, expiresAt }
   const codes = new Map();    // code -> { challenge, redirectUri, uid, email, expiresAt, used }
@@ -971,7 +972,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
       return err(res, fail.status, fail.code, fail.message ?? fail.code, fail.extra ?? {});
     }
     if (challenge) {
-      if (!['host', 'device', 'sync'].includes(body.purpose)) return err(res, 400, 'bad_request', 'purpose');
+      if (!['host', 'device', 'sync', ...(state.modelTickets ? ['model'] : [])].includes(body.purpose)) return err(res, 400, 'bad_request', 'purpose');
       const pub = b64urlToBuf(body.publicKey);
       if (pub.length !== 32 || typeof body.hostId !== 'string' || !/^[a-z2-7]{26}$/.test(body.hostId)) return err(res, 400, 'bad_request', 'publicKey');
       if (body.purpose !== 'device' && hostIdFor(pub) !== body.hostId) return err(res, 422, 'bad_proof', 'bad proof');
@@ -994,6 +995,13 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     if (state.state !== 'on') return err(res, 503, 'unavailable', 'unavailable');
     if (purpose === 'sync' && accountOf(uid).sync?.enabled === false) return err(res, 403, 'forbidden', 'sync_disabled');
     const expiresAt = new Date((nowSec() + 300) * 1000).toISOString();
+    if (purpose === 'model') {
+      // PC の証明（Plus の pleiad-model-host。約 1 時間）。呼んだ人と PC に結ばれる
+      const exp = nowSec() + 3600;
+      const out = { pcProof: signTicket({ ...ticketClaims('pleiad-model-host', uid, { hostId }), exp }), expiresAt: new Date(exp * 1000).toISOString() };
+      state.tickets.push({ purpose, hostId, uid, ...out });
+      return json(res, 200, out);
+    }
     if (purpose === 'sync') {
       const out = { sync: signTicket(ticketClaims('sync', uid, { hostId })), expiresAt };
       state.tickets.push({ purpose, hostId, uid, ...out });
@@ -1036,20 +1044,42 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
 }
 
 // Model tickets and the OpenAI-compatible stream use different credentials.
-export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, desktopToken, model = 'fixture' }) {
-  const tickets = new Map();
+// v2: 切り替え後の Plus のふり。`/v1/workspace-model-tickets` を足し、組織（v2.tenants）の券を出す。券は 60 秒の間なら何度でも使える
+//   （本物は券が状態を持たない）。plus.state.modelTickets を真にして PC の証明も出す。v2.issued に受けた本文を残す
+export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, desktopToken, model = 'fixture', v2 = null }) {
+  const tickets = new Map();   // ticket → { tenantId, purpose }
   const completions = [];
   const issue = (res, body) => {
     if (body.model !== model || body.purpose !== 'conversation') return err(res, 400, 'bad_request', 'model or purpose');
     const ticket = crypto.randomUUID();
-    tickets.set(ticket, body.tenantId);
+    tickets.set(ticket, { tenantId: body.tenantId, purpose: 'conversation', once: true });
     return json(res, 201, { ticket, expiresAt: new Date(Date.now() + 60_000).toISOString() });
   };
+  if (v2) {
+    plus.state.modelTickets = true;
+    v2.issued ??= [];
+    v2.tenants ??= [];
+    plus.route('POST', '/v1/workspace-model-tickets', async (req, res) => {
+      const body = JSON.parse(await readBody(req));
+      if (req.headers.authorization !== 'Bearer ' + desktopToken) return err(res, 401, 'unauthenticated', 'desktop identity');
+      v2.issued.push(body);
+      if (!plus.state.tickets.some(row => row.purpose === 'model' && row.pcProof === body.pcProof)) return err(res, 403, 'pc_proof', 'pc proof');
+      if (![runtime.tenantId, ...v2.tenants.map(row => row.id)].includes(body.tenantId)) return err(res, 403, 'pc_not_in_workspace', 'workspace');
+      if (v2.deny?.[body.tenantId]) return err(res, 403, v2.deny[body.tenantId], 'denied');
+      if (body.model !== model || !['conversation', 'title', 'suggestions', 'compaction', 'judge', 'computer', 'voice'].includes(body.purpose)) {
+        return err(res, 400, 'bad_request', 'model or purpose');
+      }
+      if (body.actorUid && v2.actors && !v2.actors.includes(body.actorUid)) return err(res, 403, 'actor_not_allowed', 'actor');
+      const ticket = crypto.randomUUID();
+      tickets.set(ticket, { tenantId: body.tenantId, purpose: body.purpose, once: false });
+      return json(res, 201, { ticket, expiresAt: new Date(Date.now() + (v2.clockOffsetMs ?? 0) + 60_000).toISOString() });
+    });
+  }
   plus.route('GET', '/v1/models', (req, res) => req.headers.authorization
     ? err(res, 400, 'bad_request', 'unexpected authentication')
     : json(res, 200, { data: [{ id: model, name: 'Fixture model', reasoning_efforts: ['high'] }] }));
   plus.route('GET', '/v1/tenants', (req, res) => req.headers.authorization === 'Bearer ' + desktopToken
-    ? json(res, 200, { tenants: [{ id: runtime.tenantId, kind: 'personal' }] })
+    ? json(res, 200, { tenants: [{ id: runtime.tenantId, kind: 'personal' }, ...(v2?.tenants ?? [])] })
     : err(res, 401, 'unauthenticated', 'desktop identity'));
   plus.route('POST', '/v1/model-tickets', async (req, res) => {
     const body = JSON.parse(await readBody(req));
@@ -1068,15 +1098,15 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
   });
   plus.route('POST', '/v1/chat/completions', async (req, res) => {
     const ticket = req.headers.authorization?.replace(/^Bearer /, '');
-    const tenantId = tickets.get(ticket);
-    tickets.delete(ticket);
+    const held = tickets.get(ticket);
+    if (held?.once) tickets.delete(ticket);
     const body = JSON.parse(await readBody(req));
-    if (!tenantId || req.headers['x-pleiad-tenant'] !== tenantId ||
-        req.headers['x-pleiad-model-purpose'] !== 'conversation' || !/^[0-9a-f-]{36}$/.test(req.headers['x-request-id'] ?? '') ||
+    if (!held || req.headers['x-pleiad-tenant'] !== held.tenantId ||
+        req.headers['x-pleiad-model-purpose'] !== held.purpose || !/^[0-9a-f-]{36}$/.test(req.headers['x-request-id'] ?? '') ||
         body.model !== model || body.stream !== true || !Array.isArray(body.tools)) {
       return err(res, 403, 'ticket_scope', 'model ticket scope');
     }
-    completions.push({ ticket, id: req.headers['x-request-id'], body });
+    completions.push({ ticket, id: req.headers['x-request-id'], body, tenantId: held.tenantId, purpose: held.purpose });
     const abort = new AbortController();
     res.once('close', () => abort.abort());
     try {
