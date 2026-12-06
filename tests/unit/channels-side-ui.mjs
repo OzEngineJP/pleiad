@@ -171,7 +171,7 @@ export default async function (t) {
             path: new URL(args.path, pathToFileURL(args.importer)).href,
             external: true,
           }));
-          b.onResolve({ filter: /^\// }, (args) => ({ path: args.path, external: true }));
+          b.onResolve({ filter: /^\// }, (args) => (args.kind === 'entry-point' ? null : { path: args.path, external: true }));
           b.onLoad({ filter: /react-stub/, namespace: 'stub' }, () => ({ contents: stubCode }));
         },
       }],
