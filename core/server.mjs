@@ -6139,7 +6139,8 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
     const manual = { ...(current.selectedSettings ?? {}) };
     let pendingWorktree = current.worktreePending ?? false;
     let { backend: targetId, model, mode, account, endpoint } = args;
-    if (!cancel && current.unsent && requestedCwd && await repoDefaultKey(requestedCwd) !== await repoDefaultKey(current.nextSettings?.cwd ?? current.cwd)) {
+    // bot の会話の設定（エージェント・モデル・エフォート・承認モード・アカウント・接続先・worktree）は bot の定義で決まる。未送信でも作業場所の変更で人の既定を上書きしない
+    if (!cancel && current.unsent && !current.bot && requestedCwd && await repoDefaultKey(requestedCwd) !== await repoDefaultKey(current.nextSettings?.cwd ?? current.cwd)) {
       const remembered = await repoDefaultFor(requestedCwd);
       const preferred = getBackend(remembered?.backend) ? remembered.backend : (await pickBackend(null)).id;
       if (!manual.backend && targetId === undefined) targetId = preferred;
@@ -6151,10 +6152,8 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
       if (!manual.model && model === undefined) model = scoped?.model ?? global.model ?? '';
       if (!manual.effort && args.effort === undefined) args = { ...args, effort: scoped?.effort ?? global.effort ?? '' };
       if (!manual.mode && mode === undefined) mode = scoped?.mode ?? global.mode;
-      // bot の会話のアカウントは bot の定義（bots.setAccount）。スレッドで作業場所を変えても Chats の既定に替えない
-      if (!manual.account && account === undefined && !current.bot) account = scoped?.account ?? await defaultAccount(bid);
-      // bot の会話の接続先も bot の定義（bots.setAccount）。アカウントと同じく、作業場所を変えても既定に替えない
-      if (!manual.endpoint && endpoint === undefined && !current.bot) endpoint = scoped?.endpoint ?? await compatEndpoints.defaultFor(bid);
+      if (!manual.account && account === undefined) account = scoped?.account ?? await defaultAccount(bid);
+      if (!manual.endpoint && endpoint === undefined) endpoint = scoped?.endpoint ?? await compatEndpoints.defaultFor(bid);
       pendingWorktree = Boolean(!manual.worktree && remembered?.worktree && !worktreeHost.worktrees.lookup(requestedCwd));
     }
     if (args.worktreePending === false || requestedCwd && worktreeHost.worktrees.lookup(requestedCwd)) pendingWorktree = false;
