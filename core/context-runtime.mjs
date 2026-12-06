@@ -522,7 +522,9 @@ export function contextTools(runtime, userPrompt = '') {
   const delivered = runtime.delivered ??= {};
   /** 記録の行を「読み込み済み」にし、頼まれた回数を数える（短い一行で返した分も含む） */
   const mark = id => { const row = runtime.report.entries.find(e => e.id === id); if (row) { row.status = 'loaded'; row.calls = (row.calls ?? 0) + 1; } return row; };
-  return { tools, prompt, sections, externalMcp, async call(name, args) {
+  // partial: この回のプロンプトは一部が欠けている（読めないファイルがあった）。会話の最初のプロンプトを記録して使い回すエージェント
+  // （Claude の systemPrompt の記録）に、欠けた回を残させないために使う
+  return { tools, prompt, sections, externalMcp, partial: Boolean(unreadable), async call(name, args) {
     const full = args?.full === true;
     if (name === 'load_skill') {
       const item = active.find(s => s.id === args?.id);

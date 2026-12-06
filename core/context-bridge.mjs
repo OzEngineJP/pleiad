@@ -422,6 +422,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       // held: 保持役の子に付け直した外部 MCP の id（起こし直していない。状態が残っている）
       const heldIds = [...binding.leases].filter(([, lease]) => lease?.held).map(([id]) => id);
       // sections: prompt の内訳（Pleiad が足した文の量を数える。core/instruction-amount.mjs）
+      // partial: 読めないファイルがあって、この回の prompt は一部が欠けている（Claude はこの回のシステムプロンプトを会話に記録させない）
       // markUnstopped: 止めるはずだった自分の MCP（mcp.suppress）を、起動のときに止められなかった（写しの置き場のリンクを作れなかった）。
       // その行を「自分の側を使う」に戻し、鍵の理由 'nolinks' を付ける（右パネルが、off なのにつながっていることと、その理由を出す）
       const markUnstopped = async (names = []) => {
@@ -441,7 +442,7 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
       const sections = binding.overflowGuide
         ? { ...helpers.sections, guide: [helpers.sections.guide, binding.overflowGuide].filter(Boolean).join('\n\n') }
         : helpers.sections;
-      return { owners: runtime.owners, mcp: runtime.mcp ?? { named: false, suppress: [] }, docs: runtime.docs ?? null, prompt: promptText, sections, locale: runtime.locale, url: `${origin}${CONTEXT_MCP_PATH}`, headers: { Authorization: `Bearer ${token}` }, shape, held: heldIds, close, markUnstopped };
+      return { owners: runtime.owners, mcp: runtime.mcp ?? { named: false, suppress: [] }, docs: runtime.docs ?? null, prompt: promptText, partial: Boolean(helpers.partial), sections, locale: runtime.locale, url: `${origin}${CONTEXT_MCP_PATH}`, headers: { Authorization: `Bearer ${token}` }, shape, held: heldIds, close, markUnstopped };
     } catch (e) { binding.discard = true; await close(); throw e; }
     finally { opening.delete(binding); }
   }

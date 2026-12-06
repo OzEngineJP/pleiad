@@ -312,5 +312,7 @@ export default async function(t) {
     const recoveredPrompt=contextTools(recovered).prompt;
     t.ok('次の回に読めれば、そのファイルを普通に渡し、知らせは消える',recoveredPrompt.includes('BUSY_ROOT')&&recoveredPrompt.includes('- busy:')&&!recoveredPrompt.includes('EBUSY')&&!recovered.report.diagnostics,recoveredPrompt);
     t.ok('固定（pin）は欠けた回だけ変わり、読めれば元に戻る',Boolean(busy)&&busy.pin!==unlocked.pin&&recovered.pin===unlocked.pin);
+    // 欠けた回の印。会話の最初のプロンプトを記録して使い回すエージェント（Claude）に、欠けた回を記録させないために使う
+    t.ok('欠けた回だけ partial の印が付き、読めた回には付かない',Boolean(busy)&&contextTools(busy).partial===true&&contextTools(recovered).partial===false&&contextTools(unlocked).partial===false);
   }finally{client?.close();await host?.stop();await connection?.close();if(server)await new Promise(r=>server.close(r));if(!containsPath(os.tmpdir(),tmp))throw new Error('bad test path');await fs.rm(tmp,{recursive:true,maxRetries:5,retryDelay:100});}
 }
