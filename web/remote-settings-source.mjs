@@ -54,6 +54,8 @@ export function createRemoteSettings(options) {
     otherFocus: 0,
     /** この PC を使うワークスペース（ホスト id ごと）。{ rows: { id, name, kind, enabled, reason }[], busy, error } */
     pcWorkspaces: /** @type {Record<string, { account?: string | null, rows: any[], busy?: boolean, error?: boolean }>} */ ({}),
+    /** 組織への共有を ON にする前の確認ダイアログ（B1(a): 組織の仕事専用の PC のみ共有を確かめる） */
+    pendingShare: /** @type {{ hostId: string, workspace: { id: string, name: string, kind: string } } | null} */ (null),
   }));
   const set = store.setState;
   let remoteVersion = 0, plusVersion = 0, disposed = false;
@@ -155,6 +157,25 @@ export function createRemoteSettings(options) {
     }
   }
 
+  /** ワークスペースの共有を切り替える。組織への共有を ON にするときは確認ダイアログを挟む（B1(a)） */
+  function requestPcWorkspace(hostId, workspace, enabled) {
+    if (!hostId || !workspace?.id) return;
+    if (enabled && workspace.kind !== 'personal') {
+      set({ pendingShare: { hostId, workspace } });
+      return;
+    }
+    return pcUpdate(hostId, { tenantId: workspace.id, enabled });
+  }
+  function confirmPcWorkspaceShare() {
+    const pending = store.getState().pendingShare;
+    if (!pending) return;
+    set({ pendingShare: null });
+    return pcUpdate(pending.hostId, { tenantId: pending.workspace.id, enabled: true });
+  }
+  function cancelPcWorkspaceShare() {
+    if (store.getState().pendingShare) set({ pendingShare: null });
+  }
+
   // ---- ほかの PC へ（デスクトップの手元のアプリのペアリング済みホスト。一覧の描画は web/remote-hosts.mjs）
   /** 一覧の描き直しの宛先（区画が付いている間だけ） */
   let repaintOther = () => {};
@@ -192,7 +213,7 @@ export function createRemoteSettings(options) {
         if (openRows.has(hostId)) openRows.delete(hostId); else { openRows.add(hostId); void pcUpdate(hostId); }
         repaintOther(true);
       },
-      onToggle: (workspace, enabled) => void pcUpdate(hostId, { tenantId: workspace.id, enabled }),
+      onToggle: (workspace, enabled) => void requestPcWorkspace(hostId, workspace, enabled),
     });
   }
 
@@ -257,6 +278,9 @@ export function createRemoteSettings(options) {
     /** この PC を使うワークスペースを読む／1 つ切り替える（ワークスペースの見せ先のホストごと） */
     loadPcWorkspaces: hostId => pcUpdate(hostId),
     setPcWorkspace: (hostId, tenantId, enabled) => pcUpdate(hostId, { tenantId, enabled }),
+    requestPcWorkspace,
+    confirmPcWorkspaceShare,
+    cancelPcWorkspaceShare,
 
     toggleAllow() {
       const next = !(store.getState().status?.enabled === true);

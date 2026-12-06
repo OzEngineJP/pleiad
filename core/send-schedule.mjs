@@ -29,7 +29,7 @@ export function parseAt(value) {
  * 送信予定の行を作る。会話の存在・枠の数は呼び出し側が確かめる。足りない・おかしい指定は理由つきの Error
  * @returns schedule.json の行（id は送信の messageId から決まるので、同じ指定を送り直しても 1 件）
  */
-export function buildSendRow({ sessionId, messageId, prompt, attachments, cwd, mode, at, by = 'human' }, now = Date.now()) {
+export function buildSendRow({ sessionId, messageId, prompt, attachments, cwd, mode, at, by = 'human', actorUid, actorWorkspace }, now = Date.now()) {
   if (typeof messageId !== 'string' || !MESSAGE_ID.test(messageId)) throw new Error(t('send.messageIdRequired'));
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error(t('send.messageRequired'));
   if (attachments !== undefined && !Array.isArray(attachments)) throw new Error(t('send.invalidAttachments'));
@@ -37,7 +37,9 @@ export function buildSendRow({ sessionId, messageId, prompt, attachments, cwd, m
   if (!Number.isFinite(when)) throw new Error(t('schedule.invalidTime'));
   if (when < now + MIN_AHEAD_MS) throw new Error(t('schedule.past'));
   if (when - now > MAX_AHEAD_MS) throw new Error(t('schedule.tooFar'));
-  const args = { prompt, ...(attachments ? { attachments } : {}), ...(cwd ? { cwd } : {}), ...(mode ? { mode } : {}) };
+  const actor = typeof actorUid === 'string' && actorUid && typeof actorWorkspace === 'string' && actorWorkspace
+    ? { actorUid, actorWorkspace: actorWorkspace.toLowerCase() } : {};
+  const args = { prompt, ...(attachments ? { attachments } : {}), ...(cwd ? { cwd } : {}), ...(mode ? { mode } : {}), ...actor };
   return { id: `send:${messageId}`, kind: 'send', sessionId, messageId, at: Math.round(when), createdAt: now, by, args };
 }
 

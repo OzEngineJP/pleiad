@@ -57,6 +57,7 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  * @param {() => number} o.plusDevices  via:'plus' の端末の数（PATCH deviceCount 用）
  * @param {(state: { state, hostId, error }) => void} [o.onHostState] 状態が変わるたび（session.setHost に加えて呼ぶ）
  * @param {(tenantIds: string[]) => void} [o.onWorkspacesRemoved] 共有していた組織から外されたとき（GET /v1/hosts の workspaces の差分。受け口は core/remote/shared-host.mjs）
+ * @param {(tenantIds: string[]) => void} [o.onWorkspacesChanged] 今の共有先の組織の一覧を読むたび（再共有で「外された」印を消すため）
  * @param {() => Promise<string|null>} [o.syncPublicKey] 同期の公開鍵（raw 32 バイトの base64url）。無ければ送らない
  * @param {() => Promise<1|2|null>} [o.apiAdmission] api の受け入れの版（/v1/auth/config の admission。null = 前の版の api）
  * @param {Record<string, boolean>} [o.capabilities]  共有ホストの宣言（既定は shared-host.mjs の SHARED_HOST_CAPABILITIES。試験が ON を渡す）
@@ -66,7 +67,7 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  * @param {{ setTimeout: Function, clearTimeout: Function, setInterval: Function }} [o.timers] 試験の時計用
  */
 export function createPlusHost({ session, store, appVersion = '', platform = process.platform,
-  hostName, plusDevices, onHostState = () => {}, onWorkspacesRemoved = () => {}, log = () => {}, retryMs = 60_000, recheckMs = 30 * 60_000,
+  hostName, plusDevices, onHostState = () => {}, onWorkspacesRemoved = () => {}, onWorkspacesChanged = () => {}, log = () => {}, retryMs = 60_000, recheckMs = 30 * 60_000,
   syncPublicKey = async () => null, apiAdmission = async () => null, capabilities = SHARED_HOST_CAPABILITIES,
   timers = { setTimeout, clearTimeout, setInterval } } = {}) {
   let host = { state: 'none', hostId: null, error: null };
@@ -85,6 +86,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
   function noteWorkspaces(now) {
     const before = sharedSeen;
     sharedSeen = now;
+    onWorkspacesChanged([...now]);
     if (!before) return;
     const gone = [...before].filter(id => !now.has(id));
     if (gone.length) onWorkspacesRemoved(gone);

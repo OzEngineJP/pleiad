@@ -88,9 +88,10 @@ export class AdmissionError extends Error {
  * @param {number} [o.admitWindowMs]   上限を数える窓（既定 1 時間）
  * @param {boolean} [o.sharedHost]  共有ホストの受け入れと宣言（既定は SHARED_HOST_DECLARED＝今は false。試験が true を渡す）
  * @param {Record<string, boolean>} [o.capabilities]  host の券に載せる共有ホストの宣言（既定は sharedHost に連動）
+ * @param {(tenantId: string) => boolean | Promise<boolean>} [o.checkSharedWorkspace]  外されたワークスペースのメンバーの券を断る検査（任意）
  */
 export function createPlusLink({ session, verifier, issuer = null, ticketVerifier = null, remote, verifyAdmission = null, browserOrigin = 'https://app.pleiad.dev', onAdmitted = () => {}, onHostLost = () => {}, log = () => {},
-  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = sharedHost ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({}) } = {}) {
+  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = sharedHost ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({}), checkSharedWorkspace = null } = {}) {
   const origin = URL.canParse(browserOrigin) ? new URL(browserOrigin) : null;
   const allowedBrowserOrigin = origin?.origin === browserOrigin && (
     origin.protocol === 'https:' || (origin.protocol === 'http:' &&
@@ -162,6 +163,9 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
           !['personal', 'organization'].includes(p.workspaceKind) ||
           !browserTicketExtras(p) ||
           p.exp <= Math.floor(now() / 1000)))) {
+        throw new AdmissionError('account');
+      }
+      if (member && checkSharedWorkspace && !(await checkSharedWorkspace(p.tenantId))) {
         throw new AdmissionError('account');
       }
       let fresh;

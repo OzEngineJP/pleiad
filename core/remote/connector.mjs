@@ -607,7 +607,7 @@ export function createRemoteHost({
       role: 'host', transport, send: b => ws.send(b),
       hello: { app: appVersion, hostName: cfg.hostName }, bufferedAmount: () => ws.bufferedAmount,
     });
-    const entry = { ch, ws, link };
+    const entry = { ch, ws, link, scope };
     if (!channels.has(deviceId)) channels.set(deviceId, new Set());
     channels.get(deviceId).add(entry);
     ws.on('message', b => ch.receive(b));
@@ -627,7 +627,9 @@ export function createRemoteHost({
       }
       forwardStream(s, { target, token, device: { id: deviceId, platform: device.platform }, pagePorts, scope });
     });
-    ch.on('close', err => closeWs(ws, err?.code === 'revoked' ? HOST_CLOSE.UNAUTHORIZED : err?.code === 'shutdown' ? HOST_CLOSE.SHUTDOWN : 1000));
+    ch.on('close', err => closeWs(ws,
+      err?.code === 'revoked' || err?.code === 'account' ? HOST_CLOSE.UNAUTHORIZED : err?.code === 'shutdown' ? HOST_CLOSE.SHUTDOWN : 1000,
+      err?.code === 'account' ? 'account' : ''));
     ws.on('close', () => {
       ch.close();
       const set = channels.get(deviceId);
@@ -1314,6 +1316,21 @@ export function createRemoteHost({
       for (const d of [...deviceCache.values()]) await revokeDevice(d.id, { record: false });
       await apply();
       return status();
+    },
+
+    /** 共有から外されたワークスペースのメンバーの接続を 4401 account で閉じる（G7） */
+    closeSharedWorkspaces(workspaceIds) {
+      const gone = workspaceIds instanceof Set ? workspaceIds : new Set([...(workspaceIds ?? [])].map(id => String(id).toLowerCase()).filter(Boolean));
+      if (!gone.size) return;
+      for (const set of channels.values()) {
+        for (const { ch, ws, scope } of [...set]) {
+          if (scope?.owner !== false) continue;
+          const tid = typeof scope.tenantId === 'string' ? scope.tenantId.toLowerCase() : '';
+          if (!tid || !gone.has(tid)) continue;
+          ch.goaway('account', 'workspace removed');
+          closeWs(ws, HOST_CLOSE.UNAUTHORIZED, 'account');
+        }
+      }
     },
 
     /** 終了時。設定は変えずにつながりだけ閉じる。 */

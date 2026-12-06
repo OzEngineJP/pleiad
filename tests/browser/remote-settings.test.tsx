@@ -237,7 +237,21 @@ test('the workspace list for this PC loads on demand, saves one switch and ignor
   const teamB = group.querySelector('[data-workspace="t2"]') as HTMLInputElement;
   expect(teamB.disabled).toBe(true);
   await act(async () => { fireEvent.click(group.querySelector('[data-workspace="t1"]')!); });
+  // B1(a): 組織への共有を ON にするときは、組織の仕事専用の PC であることを確認してから送る
+  expect(calls).not.toContainEqual({ hostId: 'host-1', tenantId: 't1', enabled: true });
+  const dialog = await screen.findByRole('dialog', { name: 'settings.remote.workspaces.shareConfirmTitle' });
+  expect(within(dialog).getByText(/settings\.remote\.workspaces\.shareConfirmBody Team A/)).toBeDefined();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'dialog.close' }));
+  expect(screen.queryByRole('dialog', { name: 'settings.remote.workspaces.shareConfirmTitle' })).toBeNull();
+  expect(calls).not.toContainEqual({ hostId: 'host-1', tenantId: 't1', enabled: true });
+  await act(async () => { fireEvent.click(group.querySelector('[data-workspace="t1"]')!); });
+  const dialog2 = await screen.findByRole('dialog', { name: 'settings.remote.workspaces.shareConfirmTitle' });
+  await act(async () => { fireEvent.click(within(dialog2).getByRole('button', { name: 'settings.remote.workspaces.shareConfirmAction' })); });
   expect(calls).toContainEqual({ hostId: 'host-1', tenantId: 't1', enabled: true });
+  // OFF にするときは確認ダイアログを出さずにすぐ送る
+  await act(async () => { fireEvent.click(group.querySelector('[data-workspace="t1"]')!); });
+  expect(screen.queryByRole('dialog', { name: 'settings.remote.workspaces.shareConfirmTitle' })).toBeNull();
+  expect(calls).toContainEqual({ hostId: 'host-1', tenantId: 't1', enabled: false });
 });
 
 test('adding a device on the own relay draws the pairing QR from the payload the server gave, the same one the apps read', async () => {

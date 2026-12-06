@@ -143,6 +143,9 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
             waits.set(id, { reason: 'turn' });
             return update(id, item.id, { status: 'queued', dispatch: null, error: null, connectorsError: null }, accepted && !starting ? 'sent' : starting && !accepted ? 'queued' : 'sending');
           }
+          if (outcome === 'paused') {
+            return update(id, item.id, { status: 'paused', dispatch: null, error: null, connectorsError: null }, accepted && !starting ? 'sent' : starting && !accepted ? 'queued' : 'sending');
+          }
           if (outcome === 'undelivered' && starting && !accepted) {
             return update(id, item.id, { status: 'failed', error: t('queue.undelivered') }, 'queued');
           }
@@ -178,6 +181,22 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
     for (const item of items) if (item.status === 'queued') item.status = 'paused';
     await save(id, items);
   });
+  /** 条件に合う送信待ち（queued）の項目だけを保留（paused）にする。args（actorUid 等）は変えない */
+  const pauseMatching = async match => {
+    for (const [id, meta] of Object.entries(await store.getAll())) {
+      if (!meta?.outbox?.some(item => item.status === 'queued' && match(item))) continue;
+      await serial(id, async () => {
+        const items = await list(id);
+        let dirty = false;
+        for (const item of items) {
+          if (item.status !== 'queued' || !match(item)) continue;
+          item.status = 'paused';
+          dirty = true;
+        }
+        if (dirty) await save(id, items);
+      });
+    }
+  };
   // 保留（paused）を全部、並びのまま送信待ちへ戻す。1 件ずつの「再送する」（action の retry）と同じ書き換えを、
   // 中断した会話の「再開」と、中断した会話への新しい送信でまとめて行う（core/server.mjs の resumeSession・sendMessage）。
   // failed: true なら送れなかった（failed）ものも戻す。failed はエージェントに渡っていない（undelivered）ので送り直してよい。
@@ -213,7 +232,7 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
     busySessions() { return [...new Set([...locks.keys(), ...workers.keys()])]; },
     retryPaused,
     settleSteering: id => steering.get(id),
-    list: id => serial(id, async () => view(id, await list(id))), kick, pause,
+    list: id => serial(id, async () => view(id, await list(id))), kick, pause, pauseMatching,
     async confirmed(id, messageId) {
       await update(id, messageId, { status: 'sent' }, 'sending');
       kick(id).catch(() => {});

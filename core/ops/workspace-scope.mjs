@@ -21,6 +21,28 @@
 import { agentT } from '../i18n.mjs';
 import { OpError } from './registry.mjs';
 
+/**
+ * 共有ホストのメンバー（持ち主ではない人・その人のターンで動く AI）に許す書く操作の領域。
+ * 会話・ワークスペースの持ち物（チャンネル・bot・記憶・brain・ToDo・ページ・worktree・委譲・会話のシェル）に閉じるものだけ。
+ * これ以外の書く操作（settings・compatEndpoints・apiKeys・secrets・mcp・hooks・context の global・routines・app・remote・plus・notify・statuses・browser の PC 設定など）は、
+ * PC 全体の設定を変える操作として HOST_OWNER_ONLY で断る（新しく増えた PC 全体の設定の操作も既定で閉じる）。
+ */
+const MEMBER_WRITABLE_AREAS = new Set([
+  'sessions', 'todos', 'todoLists', 'todoBoards', 'workspace', 'delegation',
+  'worktrees', 'shell', 'channels', 'bots', 'memory', 'brain',
+  'notifications', 'drafts', 'attachments', 'probe',
+]);
+const MEMBER_WRITABLE_OPS = new Set(['context.refresh', 'context.setSessionMcp', 'browser.useProfile', 'computer.stop']);
+
+/** PC 全体の設定を変える書く操作か（読むだけ・会話とワークスペース内の操作は false） */
+export function isHostWideWriteOp(op) {
+  if (!op || typeof op.id !== 'string') return false;
+  if (op.risk === 'read') return false;
+  const area = op.id.split('.')[0];
+  if (MEMBER_WRITABLE_AREAS.has(area) || MEMBER_WRITABLE_OPS.has(op.id)) return false;
+  return true;
+}
+
 /** 会話を名指す、最上位の入力の欄（sessionIds は配列） */
 export const SESSION_ARG_KEYS = Object.freeze(['sessionId', 'parentSessionId', 'sourceSessionId']);
 
@@ -227,6 +249,7 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
     // 共有ホストのメンバー（ホストのオーナーではない人）が、入っていないワークスペースの会話を id で名指したら、
     // 無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。オーナーは断らない（次の行へ進む）
     if (nonOwner) {
+      if (isHostWideWriteOp(op)) throw new OpError('HOST_OWNER_ONLY', agentT(locale, 'ops.errors.HOST_OWNER_ONLY', { id: op.id }));
       const outside = await firstOutsideSession(args, await access(workspaceId));
       if (outside) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id: outside }));
     }
@@ -254,10 +277,13 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
  * @returns {(actor: object, args: object, op?: object) => Promise<{ actorWorkspaceId: string|null, sessions: object, app: object, delegation?: object,
  *   sessionInWorkspace?: (id: string) => Promise<boolean> }>}
  */
-export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, delegation, belongings, locale }) {
+export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, delegation, belongings, isNonOwner = null, locale }) {
   return async (actor, args, op) => {
     const workspaceId = (await workspaceOfActor(actor, op)) ?? null;
     const agent = actor?.by === 'agent';
+    if (isNonOwner && await isNonOwner(actor, workspaceId) && isHostWideWriteOp(op)) {
+      throw new OpError('HOST_OWNER_ONLY', agentT(locale, 'ops.errors.HOST_OWNER_ONLY', { id: op.id }));
+    }
     let allowed;
     const allowedHere = async () => (allowed ??= await access(workspaceId));
     if (agent) {
