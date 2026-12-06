@@ -1487,6 +1487,8 @@ const SUITES = [
   // --- memory-learn・sessions-send・webhook (L1・X1・H1、P3) ---
   './unit/webhook.mjs',
   './unit/memory-learn.mjs',
+  // 記憶の整理の払い先（料金 v2）: 整理する bot のワークスペース。混在は分け、個人は tenantId null のまま
+  './unit/memory-learn-billing.mjs',
   './unit/memory-learn-gate.mjs',
   // 夜の整理の走り方: ほかのターンで止まらない・走っている会話は次へ・飛ばした回数と理由・失敗の間隔・対象を絞った実行
   './unit/memory-learn-schedule.mjs',
