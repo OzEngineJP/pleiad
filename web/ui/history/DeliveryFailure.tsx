@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '../components/Button';
+import { ArowList } from '../agents/ArowList';
 import { RunningMark } from '../components/RunningMark';
 import { t } from './history-text';
 
@@ -8,7 +9,8 @@ type Operation = 'retry' | 'cancel';
 type Recovery = {
   ready?: boolean;
   cause?: string;
-  buildRows?: () => HTMLElement;
+  /** 設定と同じ形の行（web/ui/agents/ArowList.tsx）。ロゴの列は出さない */
+  rows?: { agent: Record<string, any>; kit: Record<string, any>; sdkOnly: boolean; near: Record<string, any> | null };
   waiting?: boolean;
   action?: { label: string; className: string; act: string; aria?: string; run: () => void } | null;
 };
@@ -22,13 +24,6 @@ export function DeliveryFailure({ error, recovery, act, onError }: {
   const pending = useRef(new Set<Operation>());
   const [busy, setBusy] = useState<Operation[]>([]);
   const [actionError, setActionError] = useState('');
-  const buildRows = recovery?.buildRows;
-  const attachRows = useCallback((host: HTMLDivElement | null) => {
-    if (!host || !buildRows) return;
-    const rows = buildRows();
-    host.append(rows);
-    return () => rows.remove();
-  }, [buildRows]);
   async function run(operation: Operation) {
     if (pending.current.has(operation)) return;
     pending.current.add(operation);
@@ -52,11 +47,13 @@ export function DeliveryFailure({ error, recovery, act, onError }: {
       <Button className="btn" disabled={busy.includes('cancel')} onClick={() => run('cancel')}>{t('outbox.cancel')}</Button>
     </>;
   }
-  const { ready, cause, waiting, action } = recovery;
+  const { ready, cause, waiting, action, rows } = recovery;
   return <>
     <div className="fail-head">{failed}</div>
     {cause && <div className="fail-cause">{cause}</div>}
-    {buildRows && <div className="fail-rows" ref={attachRows} />}
+    {rows && <div className="fail-rows">
+      <ArowList agents={[rows.agent]} kit={rows.kit} logo={false} sdkOnly={rows.sdkOnly} near={rows.near} />
+    </div>}
     {waiting && <div className="fix-run"><span className="st wait"><RunningMark />{t('settings.agents.loginPending')}</span></div>}
     <div className="acts">
       {ready && <Button className="btn btn-primary" data-fix="resend" disabled={busy.includes('retry')}

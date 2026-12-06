@@ -54,12 +54,13 @@ export default async function (t) {
   const unlisted = [];
   const outsideWeb = [];
   const reads = [];
-  for (const rel of rawServedModules()) {
+  // 配る web/ui の .mjs（例外の側）が相対で読むものも同じ範囲の中（store-kit のように、web/ の生の .mjs は読まず、例外のファイルだけが読むものを足し忘れない）
+  for (const rel of [...rawServedModules(), ...SERVED_UI_MODULES]) {
     // 型だけの参照（JSDoc の import('./ui/…')）は実行時に読まないので、コメントを外して数える
     const source = fs.readFileSync(path.join(WEB, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     for (const m of source.matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]*)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)/g)) {
       const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1] ?? m[2]));
-      if (target.startsWith('../')) outsideWeb.push(`${rel} → ${target}`);
+      if (target.startsWith('../') && !rel.startsWith('ui/')) outsideWeb.push(`${rel} → ${target}`);
       if (!/^ui\//.test(target)) continue;
       reads.push(`${rel} → ${target}`);
       if (!publishedWebFile(target)) unlisted.push(`${rel} → ${target}`);

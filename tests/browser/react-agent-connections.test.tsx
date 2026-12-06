@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 // 設定 › エージェントの接続先の一覧（行・状態・操作・SDK・ログインの途中の案内・接続先の一覧の枠）。
-// 行の段の決め方は本物の部品（web/agent-row.mjs の createRowKit）を使い、認証の状態と操作は小さな写しで差し替える
+// 行の段の決め方は本物の部品（web/agent-row-core.mjs の createRowKit）を使い、認証の状態と操作は小さな写しで差し替える
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { SetupSettings } from '../../web/ui/frame/settings/SetupSettings';
 import type { AgentConnectionsSource } from '../../web/ui/frame/settings/AgentConnections';
-import { createRowKit } from '../../web/agent-row.mjs';
+import { createRowKit } from '../../web/agent-row-core.mjs';
 import { t as appT } from '../../web/i18n.mjs';
 
 afterEach(cleanup);
@@ -18,7 +18,7 @@ const t = (key: string, values?: Record<string, string | number>) => values ? `$
 type Auth = Record<string, any>;
 type Backend = { id: string; label: string; capabilities?: Record<string, any> };
 
-function fakeConnections(backends: Backend[], auth: Record<string, Auth>, extra: Partial<AgentConnectionsSource> = {}) {
+function fakeConnections(backends: Backend[], auth: Record<string, Auth>, extra: { source?: Partial<AgentConnectionsSource>; conn?: Record<string, any> } = {}) {
   const state = {
     backends, auth: new Map(Object.entries(auth)), authNote: new Map<string, string>(),
     logoutNote: new Map<string, string>(), authUrl: new Map<string, { url: string; message?: string }>(),
@@ -32,29 +32,29 @@ function fakeConnections(backends: Backend[], auth: Record<string, Auth>, extra:
     termsUrl: 'https://example.test/terms', actions, onChange: notify,
   });
   const rowAgent = (b: Backend) => ({ id: b.id, label: b.label, capabilities: b.capabilities, ...state.auth.get(b.id) && { installCommand: state.auth.get(b.id)!.installCommand, installUrl: state.auth.get(b.id)!.installUrl } });
+  // 一覧の面（ConnectionPanels）の状態と操作は controller と 3 つの store が持つ。ここでは、描くのに要る分だけの写し
+  const fakeStore = (more: Record<string, unknown> = {}) => ({ subscribe: () => () => {}, state: { version: 0 }, openAgent: '', ...more });
+  const conn: Record<string, any> = {
+    openAgent: '', addOpen: '', logoutAsking: '', loggingOut: new Set<string>(),
+    chatGpt: { status: {}, action: '', error: '', logout: '' },
+    connCounts: vi.fn(() => ({ n: 2, fix: 0 })), askConnLists: vi.fn(), askLogout: vi.fn(), toggleAgentConn: vi.fn(),
+    revealAgentConns: vi.fn(), closeAgentConns: vi.fn(), connIsDefault: vi.fn(() => false), chatGptAvailable: vi.fn(() => false),
+    adding: vi.fn(() => false), login: vi.fn(), setConnDefault: vi.fn(), addEnding: vi.fn(),
+    ...extra.conn,
+  };
   const source: AgentConnectionsSource = {
     read: () => state,
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     agentRows: kit as unknown as AgentConnectionsSource['agentRows'],
-    rowAgent, isRemote: () => false,
-    askConnLists: vi.fn(), connCounts: vi.fn(() => ({ n: 2, fix: 0 })),
-    checkAuthNow: vi.fn(), askLogout: vi.fn(), toggleAgentConn: vi.fn(),
-    connPanel: vi.fn((b: Backend) => {
-      calls.push('connPanel');
-      const panel = document.createElement('div');
-      panel.className = 'conn-panel';
-      panel.textContent = `panel ${b.id}`;
-      return panel;
-    }),
+    rowAgent, isRemote: () => false, plusSignedIn: () => false, openPlusPage: vi.fn(),
+    conn,
+    stores: { claudeAccounts: fakeStore({ envApiKey: () => false }), agentAccounts: fakeStore(), compatEndpoints: fakeStore() } as unknown as AgentConnectionsSource['stores'],
+    checkAuthNow: vi.fn(),
     submitCode: vi.fn(async () => true),
-    parkConnPanels: vi.fn(() => { calls.push('park'); return null; }),
-    restoreConnPanels: vi.fn(() => { calls.push('restore'); }),
-    restoreConnFocus: vi.fn(() => { calls.push('focus'); }),
-    closeAgentConns: vi.fn(), openAgent: vi.fn(),
     focusTargets: { auth: null, logout: null },
-    ...extra,
+    ...extra.source,
   };
-  return { source, state, notify, actions, calls, listeners };
+  return { source, state, notify, actions, calls, listeners, conn };
 }
 
 function mount(source: AgentConnectionsSource, props: { agent?: string } = {}) {
@@ -70,7 +70,7 @@ test('a signed-in agent without a connection list offers sign-out and a status c
   const card = row('opencode');
   expect(within(card).getByText('settings.agents.stateOn')).toBeTruthy();
   fireEvent.click(within(card).getByRole('button', { name: 'settings.agents.signOut' }));
-  expect(source.askLogout).toHaveBeenCalledWith(expect.objectContaining({ id: 'opencode' }));
+  expect(source.conn.askLogout).toHaveBeenCalledWith(expect.objectContaining({ id: 'opencode' }));
   fireEvent.click(within(card).getByRole('button', { name: 'settings.agents.checkStatus' }));
   expect(source.checkAuthNow).toHaveBeenCalledOnce();
   const meta = card.querySelector('.agent-meta')!;
@@ -89,8 +89,8 @@ test('a logged-out agent shows the sign-in step through the shared row state and
   expect(actions.login).toHaveBeenCalledWith(expect.objectContaining({ id: 'codex' }));
 });
 
-test('an agent with connection lists shows a count, a status check and a toggle; the list body sits in a frame React does not own', () => {
-  const { source, calls } = fakeConnections([{ id: 'claude', label: 'Claude Code', capabilities: { accounts: 'token' } }],
+test('an agent with connection lists shows a count, a status check and a toggle; the list body (CLI login card first) sits in the closed frame', () => {
+  const { source } = fakeConnections([{ id: 'claude', label: 'Claude Code', capabilities: { accounts: 'token' } }],
     { claude: { installed: true, supported: true, loggedIn: true } });
   mount(source);
   const card = row('claude');
@@ -98,39 +98,39 @@ test('an agent with connection lists shows a count, a status check and a toggle;
   expect(within(card).queryByRole('button', { name: 'settings.agents.signOut' })).toBeNull();
   const host = card.querySelector('.agent-conn') as HTMLElement;
   expect(host.hidden).toBe(true);
-  expect(host.textContent).toBe('panel claude');
-  expect(source.askConnLists).toHaveBeenCalled();
-  expect(calls.slice(0, 4)).toEqual(['park', 'connPanel', 'restore', 'focus']);
+  expect(host.querySelector('.conn-panel [data-conn="cli"]')).toBeTruthy();
+  expect(source.conn.askConnLists).toHaveBeenCalled();
   const toggle = within(card).getByRole('button', { name: /conn\.toggle/ });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(toggle);
-  expect(source.toggleAgentConn).toHaveBeenCalledWith(expect.objectContaining({ id: 'claude' }));
+  expect(source.conn.toggleAgentConn).toHaveBeenCalledWith(expect.objectContaining({ id: 'claude' }));
   fireEvent.click(within(card).getByRole('button', { name: 'settings.agents.checkStatus' }));
   expect(source.checkAuthNow).toHaveBeenCalledOnce();
 });
 
-test('a redraw rebuilds the list body but keeps the rows, the open state set by the shared code and the typed text', () => {
-  const { source, state, notify } = fakeConnections([{ id: 'claude', label: 'Claude Code', capabilities: { accounts: 'token' } }],
+test('a redraw keeps the rows and the list body (not rebuilt); the open state follows the controller', () => {
+  const { source, state, notify, conn } = fakeConnections([{ id: 'claude', label: 'Claude Code', capabilities: { accounts: 'token' } }],
     { claude: { installed: true, supported: true, loggedIn: true } });
   mount(source);
   const card = row('claude');
   const host = card.querySelector('.agent-conn') as HTMLElement;
-  // 共有の部品が開け閉めする印（React は触らない）
-  host.hidden = false; card.classList.add('open'); card.querySelector('.connect')!.setAttribute('aria-expanded', 'true');
+  const panel = host.querySelector('.conn-panel');
+  expect(card.classList.contains('open')).toBe(false);
+  conn.openAgent = 'claude';
   state.auth.set('claude', { installed: true, supported: true, loggedIn: true, accountReady: true });
   act(() => notify());
   expect(row('claude')).toBe(card);
   expect(card.querySelector('.agent-conn')).toBe(host);
+  expect(host.querySelector('.conn-panel')).toBe(panel);
   expect(host.hidden).toBe(false);
   expect(card.classList.contains('open')).toBe(true);
   expect(card.querySelector('.connect')!.getAttribute('aria-expanded')).toBe('true');
-  expect(source.connPanel).toHaveBeenCalledTimes(2);
 });
 
 test('a counted row says how many connections need attention', () => {
   const { source } = fakeConnections([{ id: 'antigravity', label: 'Antigravity', capabilities: { accounts: 'agent' } }],
     { antigravity: { installed: true, supported: true, loggedIn: true } },
-    { connCounts: vi.fn(() => ({ n: 1, fix: 1 })) });
+    { conn: { connCounts: vi.fn(() => ({ n: 1, fix: 1 })) } });
   mount(source);
   expect(row('antigravity').querySelector('.arow-s .st.fail')?.textContent).toBe('conn.needFix {"n":1}');
 });
@@ -160,7 +160,7 @@ test('a login in progress shows the cancel step, the login links and a code box 
 test('a command to type in a terminal is shown with its note, and a failed code leaves the box usable', async () => {
   const submitCode = vi.fn(async () => false);
   const { source, state } = fakeConnections([{ id: 'agy', label: 'Antigravity', capabilities: { submitCode: true } }],
-    { agy: { installed: true, supported: true, loggedIn: false, pending: true } }, { submitCode });
+    { agy: { installed: true, supported: true, loggedIn: false, pending: true } }, { source: { submitCode } });
   state.authUrl.set('agy', { url: 'agy login --code', message: 'Run this in a terminal' });
   mount(source);
   const card = row('agy');
@@ -251,9 +251,9 @@ test('the requested agent is opened after the first draw, and leaving closes eve
   const { source } = fakeConnections([{ id: 'claude', label: 'Claude Code', capabilities: { accounts: 'token' } }],
     { claude: { installed: true, supported: true, loggedIn: true } });
   const view = mount(source, { agent: 'claude' });
-  expect(source.openAgent).toHaveBeenCalledWith('claude', document.getElementById('authSec'));
+  expect(source.conn.revealAgentConns).toHaveBeenCalledWith('claude');
   view.unmount();
-  expect(source.closeAgentConns).toHaveBeenCalled();
+  expect(source.conn.closeAgentConns).toHaveBeenCalled();
 });
 
 test('the row that was focused keeps focus when its buttons swap, and a lost focus goes to the swapped button', () => {
