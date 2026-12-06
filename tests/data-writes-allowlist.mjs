@@ -368,8 +368,8 @@ export const DATA_WRITES = [
   { file: 'desktop/desktop-log.cjs', sites: 3, targets: [
     { name: '(置き場の外) Electron の userData の logs/desktop.log と、1 世代前の desktop.log.old', limit: 'MAX_BYTES=1MB を超えたら .old へ回し、rename 失敗時は先頭から書き直して約 2MB までに収める', reason: 'renderer の終了・読み込み失敗・無応答・子プロセスの終了の記録。1 行ずつ同期追記し、回すときは名前を替える（失敗時のみ先頭書き換え）', appendOnly: true },
   ] },
-  { file: 'desktop/remote-windows.cjs', sites: 1, targets: [
-    { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use }, cloudHostId? }）', reason: '端末のリモート設定（公式の中継を使うか、開いたクラウドのホストの id）。変更時に丸ごと書く' },
+  { file: 'desktop/remote-hosts.cjs', sites: 1, targets: [
+    { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use } } などリモート設定のみ）', reason: '端末のリモート設定（公式の中継を使うか等）。変更時に丸ごと書く' },
   ] },
   { file: 'desktop/mac-bridge.cjs', sites: 4, targets: [
     { name: '(置き場の外) Electron の appData/Pleiad/bridge/stage/ の update.zip と extracted/', limit: '更新の zip 1 つ（配布物の大きさ。同じ版は取り直さない）と、その展開 1 つ。確かめに落ちたら stage/ ごと消し、入れ替えが終われば消える', reason: 'mac の橋（#134）。別の bundle id の新しい版を、electron-updater を通さずに取って署名を確かめるための作業場所。確かめた後だけ入れ替える。印（下）は stage/ の外に置き、取り直しで消えない' },

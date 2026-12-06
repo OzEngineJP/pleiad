@@ -65,8 +65,6 @@
   "web/style.css | .pop .li .hint | font-family: var(--font-mono)",
   "web/style.css | .relay-host | font-family: var(--font-mono)",
   "web/style.css | .remote-badge .host | font-family: var(--font-mono)",
-  "web/style.css | .remote-pop .remote-host | font-family: var(--font-mono)",
-  "web/style.css | .remote-pop dd | font-family: var(--font-mono)",
   "web/style.css | .shell-head .where | font-family: var(--font-mono)",
   "web/style.css | .slash-hint | font-family: var(--font-mono)",
   "web/style.css | .snip.tool | font-family: var(--font-mono)",

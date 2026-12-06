@@ -17,7 +17,10 @@ const inventoryPath = 'tests/fixtures/react-legacy-dom-inventory.md';
 const formerInventoryPaths = ['docs/migrations/react/legacy-dom-inventory.md'];
 // 比べる相手（main）の記録にある旧い名前のファイルを、改名後の名前へ読み替える（#134 の名前の移行）。
 // 名前だけが変わったファイルの違反が「新しく増えた」と数えられないようにする。
-const renamedSinceBase = { 'web/ply-instructions-card.mjs': 'web/pleiad-instructions-card.mjs' }; // legacy-name-ok
+const renamedSinceBase = {
+  'web/ply-instructions-card.mjs': 'web/pleiad-instructions-card.mjs', // legacy-name-ok
+  'web/remote-badge.mjs': 'web/remote-shell.mjs', // U-5-1: モバイル殻・リモート窓用の最小抽出
+};
 const renamePath = file => renamedSinceBase[file] ?? file;
 const renameKey = key => {
   const old = Object.keys(renamedSinceBase).find(file => key.startsWith(file + ' '));
