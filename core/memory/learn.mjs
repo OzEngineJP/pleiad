@@ -45,6 +45,7 @@ import { estimateTokens } from '../../web/token-estimate.mjs';
 import { PlusModelError } from '../plus/model-connection.mjs';
 import { PlusError } from '../plus/client.mjs';
 import { turnBilling } from '../plus/turn-billing.mjs';
+import { PLUS_BACKEND_ID } from '../backends/agents.mjs';
 
 export const LEARNER_ID = 'b_learner';
 export const DEFAULT_LEARN_AT = '02:00';
@@ -133,7 +134,6 @@ const refusalCodeOf = (error) => {
   if (typeof code === 'string' && code !== 'unknown' && /^[a-z][a-z0-9_]{0,63}$/.test(code)) return code;
   return Number.isInteger(error?.status) ? `http_${error.status}` : 'unknown';
 };
-const PLUS_BACKEND_ID = 'pleiad-agent';
 /** 学びの回と振り分けで断り・通った記録・カーソルを分け合う鍵（払い先と接続先の両方。別の接続先への呼び出しを止めず、別接続先の成功で Plus の飛ばし記録を消さない） */
 const refusalKey = (payerKey, backendId) => `${payerKey}\0${backendId ?? ''}`;
 const payerOfRefusalKey = (key) => { const sep = key.indexOf('\0'); return sep >= 0 ? key.slice(0, sep) : key; };
