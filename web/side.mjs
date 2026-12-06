@@ -280,7 +280,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let wait = null;
   const openRow = (id, jump, hostId = null) => {
     if (frame && id != null && !jump && (!hostId || hostId === 'local') && face === 'chats' && !String(id).startsWith('thread:')) {
-      frame.navigate([id]);
+      frame.navigate([id], hostId ? { hostId } : undefined);
       frame.closeList();
       return;
     }
@@ -662,7 +662,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const menu = (x, y) => onContext?.(s, x, y, placement);
     nextRows.set(key, { signature, node: r });
     treeItem(r, `s:${s.id ?? ""}`, level, {
-      open: () => { if (!open) openRow(s.id); },
+      open: () => { if (!open) openRow(s.id, null, 'local'); },
       menu: onContext && s.id != null && menu,
     });
     r.setAttribute("aria-selected", String(open));
@@ -709,7 +709,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (onContext) parts.push(rowMenuPart(t("session.rowMore", { title }), menu));
     rowContents(r, parts);
     r.setAttribute("aria-label", [title, folderLabel, spoken([...glyph.children].filter(child => child !== status).concat(status, when))].filter(Boolean).join(", "));
-    r.onclick = event => { if (!event?.target?.closest?.('button') && !open) openRow(s.id); };
+    r.onclick = event => { if (!event?.target?.closest?.('button') && !open) openRow(s.id, null, 'local'); };
     r.oncontextmenu = (e) => { if (!onContext || s.id == null) return; e.preventDefault(); menu(e.clientX, e.clientY); };
     return r;
   }
@@ -1475,7 +1475,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const interactive = s.id != null && pendingRow?.kind !== 'new';
     if (pendingRow) r.classList.add('pending-row', `pending-${pendingRow.kind ?? 'move'}`);
     // 開いている会話は白い面（.sel）と aria-selected・aria-current。指している項目（キーボード）とは別に示す
-    const openConversation = () => { if (!open) openRow(s.id); };
+    const openConversation = () => { if (!open) openRow(s.id, null, 'local'); };
     const menu = disclosure && onFamilyContext
       ? (x, y) => onFamilyContext(s, disclosure.list, x, y)
       : onContext && interactive && ((x, y) => onContext(s, x, y));

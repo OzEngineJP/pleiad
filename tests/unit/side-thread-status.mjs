@@ -83,6 +83,7 @@ const walk = (node, fn) => { fn(node); for (const c of node.children ?? []) if (
 const find = (root, pred) => { let out = null; walk(root, (n) => { if (!out && pred(n)) out = n; }); return out; };
 const sectionOf = (root, status) => find(root, (n) => n.dataset.sideKey === `group:${status}`);
 const rowOf = (root, id) => find(root, (n) => n.dataset.session === id);
+const j2 = (value) => JSON.stringify(value);
 
 /** 最小のドラッグの出来事。preventDefault・stopPropagation・dataTransfer だけ持つ */
 const dragEvent = (type, store = {}) => ({
@@ -179,6 +180,30 @@ export default async function (t) {
     t.ok('bot の会話の行は掴めないまま（状態を持たない）', !rowOf(root, 's2') || rowOf(root, 's2').draggable !== true);
   } finally {
     dom.restore();
+  }
+
+  // ---- 手元の一覧の行から開くとき、行き先のホストは 'local' と明示する（別のホストが同じ ID を名乗っていても手元へ行く）
+  const openHostDom = installDom();
+  try {
+    const opened = [];
+    const navigated = [];
+    const side = createSide({ onOpen: (id, jump, hostId) => opened.push([id, jump, hostId]) });
+    side.render([{ id: 's_dup', title: '手元の会話', status: 'A', cwd: '/work', lastModified: 1000 }], { statuses: [{ status: 'A' }] });
+    const root = openHostDom.els.get('groups');
+    const row = rowOf(root, 's_dup');
+    row.treeOpen();
+    row.onclick({ target: { closest: () => null } });
+    t.ok('枠が無い面: 行から開くと onOpen に hostId local を渡す（行の onclick も・キーボードの open も）',
+      j2(opened) === j2([['s_dup', null, 'local'], ['s_dup', null, 'local']]), j2(opened));
+    const disconnect = side.connectFrameList('chats', { active: true, navigate: (path, target) => navigated.push([path, target]), closeList: () => {} });
+    await Promise.resolve();
+    opened.length = 0;
+    rowOf(root, 's_dup').treeOpen();
+    t.ok('枠のある面: 行から開くと frame.navigate に hostId local を渡し、onOpen は通らない',
+      j2(navigated) === j2([[['s_dup'], { hostId: 'local' }]]) && !opened.length, j2({ navigated, opened }));
+    disconnect();
+  } finally {
+    openHostDom.restore();
   }
 
   // ---- 走っている行の印は、チャットの行とチャンネルのスレッドの行で同じ弧（衛星は裏の作業を待つときだけ）

@@ -24,7 +24,7 @@ export type FrameOutlets = Record<'rail' | 'header' | 'list' | 'body' | 'setting
 export interface AppFrameProps extends FrameState {
   outlets: FrameOutlets;
   translate: Translate;
-  onNavigate: (route: AppRoute) => void;
+  onNavigate: (route: AppRoute, target?: { hostId?: string }) => void;
   onListChange: (open: boolean) => void;
   onExternal: (url: string) => void;
   nativeRailTabs?: boolean;
@@ -372,7 +372,7 @@ export function AppFrame(props: AppFrameProps) {
   }
   const section: FrameSectionProps = {
     path: route.path, active: true,
-    navigate: path => onNavigate({ area: route.area, path }),
+    navigate: (path, target) => target ? onNavigate({ area: route.area, path }, target) : onNavigate({ area: route.area, path }),
     closeList: () => { if (narrow) onListChange(false); },
   };
   const opener = <Opener {...props} id="appAreaOpener" />;

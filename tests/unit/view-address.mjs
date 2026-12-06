@@ -34,8 +34,20 @@ export default async function (t) {
   nav.dispose();
   t.ok('解除した移動口を呼んでも表示しない', await nav.applyRoute({ area: 'chats', path: [] }) === false);
   t.ok('旧版の会話を枠の経路へ復元できる', readLegacyFrameRoute(memoryStorage({ 'pleiad-current': 's9' })).path[0] === 's9');
+  // 枠の navigate(path, { hostId }) の hostId は、会話を開く口（openSession）まで届く（一覧の行は 'local' を渡す）
+  const hostSeen = [];
+  const hostNav = createNativeNavigation({
+    navigate: () => {}, setTab: () => {}, openChannels: () => true, onDisplayed: () => {},
+    openSession: address => { hostSeen.push(address); },
+  });
+  await hostNav.applyRoute({ area: 'chats', path: ['s_dup'] }, { hostId: 'local' });
+  await hostNav.applyRoute({ area: 'chats', path: ['s_plain'] });
+  hostNav.dispose();
+  t.ok('枠の移動で渡した hostId を、会話を開く口へそのまま渡す（渡さなければ付けない）',
+    hostSeen[0]?.sessionId === 's_dup' && hostSeen[0]?.hostId === 'local'
+    && hostSeen[1]?.sessionId === 's_plain' && !('hostId' in hostSeen[1]), JSON.stringify(hostSeen));
   // ---- 形をまとめる
-  const j = (v) => JSON.stringify(v);
+  const j =(v) => JSON.stringify(v);
   t.ok('会話（通知の target）は一時チャットのスレッド。発言へ送るなら uuid', j(toAddress({ sessionId: 's1', uuid: 'u1' })) === j({ channelId: HOME, sessionId: 's1', uuid: 'u1' }));
   t.ok('通知の target のチャンネル・スレッド・投稿', j(toAddress({ channelId: 'c_1', threadId: 'p_0', postId: 'p_2' })) === j({ channelId: 'c_1', threadId: 'p_0', postId: 'p_2' }));
   t.ok('channels:show の detail（チャンネル・スレッド・投稿）', j(toAddress({ kind: 'channel', id: 'c_1', threadId: 'p_0', postId: 'p_2' })) === j({ channelId: 'c_1', threadId: 'p_0', postId: 'p_2' }));

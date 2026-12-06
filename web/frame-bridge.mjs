@@ -264,7 +264,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   };
   mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
-    onNavigate: route => { void navigate(route).catch(console.error); },
+    onNavigate: (route, target) => { void navigate(route, target).catch(console.error); },
     onExternal: openLink,
   });
   applyDom(outlets.header);
