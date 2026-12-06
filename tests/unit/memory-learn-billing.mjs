@@ -9,6 +9,7 @@ import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
+import { PlusError } from '../../core/plus/client.mjs';
 import { PlusModelError } from '../../core/plus/model-connection.mjs';
 import { clock } from '../../core/routines/clock.mjs';
 
@@ -118,6 +119,8 @@ export default async function (t) {
   await twoPersonalBots(t);
   await pausedBotLeftOut(t);
   await billingGroupFailure(t);
+  await orgCreditExhaustionDoesNotStarvePersonal(t);
+  await sameChannelDoubleBilling(t);
 }
 
 /** 払い先を読めない bot は unavailable の群になり、個人の群に混ざらない */
@@ -304,6 +307,121 @@ async function billingGroupFailure(t) {
   }
 }
 
+/** 問題 1: 同じチャンネルに組織の bot と個人の bot がいても、個人の分を二重に払わない */
+async function sameChannelDoubleBilling(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-billing-'));
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const rows = [
+      { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+    ];
+    const calls = [];
+    let orgFail = true;
+    const { learner, channels, memory } = await learnerOf(dir, rows, {
+      internalCall: async (req) => {
+        calls.push(req);
+        if (orgFail && req.billing?.tenantId === W_ORG) throw new PlusModelError('pc_not_in_workspace', 'not in workspace');
+        const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+        return { ...out, callId: `call-${calls.length}` };
+      },
+    });
+    const channel = await channels.create({ name: 'shared-room', members: [OWL, FOX], workspaceId: W_ORG }, { kind: 'human' });
+    await channels.post({ channelId: channel.id, text: '覚えて: 共有チャンネルの返事は結論から先に書いてください。', mentions: [OWL, FOX] }, { kind: 'human' });
+    await channels.post({ channelId: channel.id, text: '覚えて: 個人の bot 宛ての補足は短く添えてください。', mentions: [FOX] }, { kind: 'human' });
+
+    await learner.runNow();
+    const personalCalls = () => calls.filter((call) => call.kind === 'learner' && call.billing && call.billing.tenantId === null && call.billing.unavailable !== true);
+    assert.equal(personalCalls().length, 1, '1 回目の整理で個人の呼び出しが 1 回走る');
+    assert.equal((await memory.list({ layer: FOX })).length, 2, '個人の bot の記憶が書かれる');
+    assert.equal((await memory.list({ layer: OWL })).length, 0, '落ちた組織の bot の記憶はまだ書かれない');
+
+    await learner.runNow();
+    assert.equal(personalCalls().length, 1, '同じチャンネルの組織が落ち続けても、個人の分をもう一度払わない');
+
+    orgFail = false;
+    await learner.runNow();
+    assert.equal(personalCalls().length, 1, '組織が直ってやり直しても、個人の分はもう呼ばない');
+    assert.equal((await memory.list({ layer: OWL })).length, 1, '直った後は組織の bot の記憶だけが書かれる');
+    t.ok('同じチャンネルに組織と個人の bot が居ても、個人の分を二重に払わない', true);
+
+    learner.close();
+    memory.stop();
+    await channels.close();
+  } finally {
+    clearInterval(keepAlive);
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}
+
+/** 問題 2: 組織の払い先がクレジット切れ等で落ち続けても、同じチャンネルにいる個人の整理は進み続ける */
+async function orgCreditExhaustionDoesNotStarvePersonal(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-billing-'));
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const rows = [
+      { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+    ];
+    const calls = [];
+    const { learner, channels, memory, bots, host } = await learnerOf(dir, rows, {
+      internalCall: async (req) => {
+        calls.push(req);
+        if (req.billing?.tenantId === W_ORG) throw new PlusError({ status: 429, code: 'insufficient_balance', message: 'insufficient balance' });
+        const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+        return { ...out, callId: `call-${calls.length}` };
+      },
+    });
+    const channel = await channels.create({ name: 'shared-busy', members: [OWL, FOX], workspaceId: W_ORG }, { kind: 'human' });
+    // 1 束の上限（40 件）を超える組織向け投稿の後ろに、同じチャンネルの個人向け投稿を置く
+    for (let i = 0; i < 45; i++) {
+      await channels.post({ channelId: channel.id, text: `覚えて: 組織のルール ${i + 1} 番目を確認してください。`, mentions: [OWL] }, { kind: 'human' });
+    }
+    await channels.post({ channelId: channel.id, text: '覚えて: 同じチャンネルでも個人の 1 つ目の整理は進んでください。', mentions: [FOX] }, { kind: 'human' });
+
+    const personalCalls = () => calls.filter((call) => call.kind === 'learner' && call.billing && call.billing.tenantId === null && call.billing.unavailable !== true);
+    await learner.runNow();
+    assert.equal(learner.isHalted(), false, '組織のクレジット切れで全体の停止（halted）にならない');
+    assert.equal((await learner.status()).failure, null, '組織のクレジット切れで全体の失敗待ちにならない');
+    assert.equal(personalCalls().length, 1, '45 件の組織投稿が落ちていても、同じチャンネルの個人の整理が走る');
+    assert.ok((await memory.list({ layer: FOX })).some((entry) => entry.text.includes('個人の 1 つ目の整理')), '個人の 1 つ目の記憶が書かれる');
+
+    // 2 回目: 組織が引き続きクレジット切れでも、同じチャンネルに追加された個人の新しい投稿が進み、前の分は再請求しない
+    await channels.post({ channelId: channel.id, text: '覚えて: 組織が落ち続けても個人の 2 つ目の整理も進んでください。', mentions: [FOX] }, { kind: 'human' });
+    await learner.runNow();
+    assert.equal(learner.isHalted(), false);
+    assert.equal(personalCalls().length, 2, '新しい個人の投稿の分だけ 2 回目の呼び出しが走る');
+    const secondPrompt = statementsOf(personalCalls().at(-1).prompt).map((item) => item.text).join('\n');
+    assert.ok(secondPrompt.includes('個人の 2 つ目の整理') && !secondPrompt.includes('個人の 1 つ目の整理'), '個人の 2 回目は新しい投稿だけを読む');
+    assert.ok((await memory.list({ layer: FOX })).some((entry) => entry.text.includes('個人の 2 つ目の整理')), '個人の 2 つ目の記憶が書かれる');
+
+    // エピソード要約も組織のクレジット切れで全体の停止にせず、個人の要約を止めない
+    const orgEpisode = await learner.summarizeEpisode({ botId: OWL, channelId: channel.id, threadId: 'thread-org-credit',
+      posts: [{ id: 'p-org-credit', author: { kind: 'human' }, text: '覚えて: 組織の要約はクレジット切れで飛ばす。', at: Date.now() }], previous: '' });
+    assert.equal(orgEpisode, null, '組織のクレジット切れで要約は飛ばす');
+    assert.equal(learner.isHalted(), false, '組織のクレジット切れ要約で共有の停止にしない');
+    const personalEpisode = await learner.summarizeEpisode({ botId: FOX, channelId: channel.id, threadId: 'thread-fox-credit',
+      posts: [{ id: 'p-fox-credit', author: { kind: 'human' }, text: '覚えて: 個人の要約は続けてください。', at: Date.now() }], previous: '' });
+    assert.ok(personalEpisode?.text, '組織がクレジット切れでも個人の要約は進む');
+
+    // 再起動後も払い先ごとのカーソルが保たれ、個人は再請求されない
+    learner.close();
+    const restarted = createMemoryLearner({ dataDir: dir, channels, bots, memory, host, clock,
+      readMessages: async (id) => fake.getMessages(id), listSessions: async () => [] });
+    await restarted.start();
+    await restarted.runNow();
+    assert.equal(personalCalls().length, 2, '再起動後も済んだ個人の投稿をもう一度呼ばない');
+    t.ok('組織のクレジット切れが続いても、同じチャンネルの個人の整理は止まらず二重にも払わない', true);
+
+    restarted.close();
+    memory.stop();
+    await channels.close();
+  } finally {
+    clearInterval(keepAlive);
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}
+
 async function learnerOf(dir, rows, { brain = null, internalCall = null } = {}) {
   const bots = {
     get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
@@ -339,5 +457,5 @@ async function learnerOf(dir, rows, { brain = null, internalCall = null } = {}) 
     readMessages: async (id) => fake.getMessages(id),
     listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })),
   });
-  return { calls, learner, channels, memory, side, host };
+  return { calls, learner, channels, memory, side, host, bots };
 }
