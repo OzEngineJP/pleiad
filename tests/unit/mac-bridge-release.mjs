@@ -48,9 +48,9 @@ export default async function (t) {
       await fs.writeFile(path.join(out, 'latest-mac.yml'), stringify({ version, files: files.map(url => ({ url, sha512: sha512(`${url}\n`), size: url.length + 1 })), path: files[0], sha512: sha512(`${files[0]}\n`), releaseDate: '2026-12-01T00:00:00.000Z' }));
       return out;
     };
-    /** 版 N の Release の身代わり。opts で壊す */
+    /** 版 N の Release の身代わり。本物（v0.49.0-beta.7）と同じく feed には zip・dmg の両方があり、落とす資産は zip だけ。opts で壊す */
     const bridgeRelease = async (opts = {}) => {
-      const { version = MAC_BRIDGE_VERSION, archs = ['x64', 'arm64'], tamper = false, urlFor = arch => `Pleiad-${version}-mac-${arch}.zip`, noFeed = false, blockmaps = true } = opts;
+      const { version = MAC_BRIDGE_VERSION, archs = ['x64', 'arm64'], tamper = false, urlFor = arch => `Pleiad-${version}-mac-${arch}.zip`, dmgArchs = archs, dmgUrlFor = arch => `Pleiad-${version}-mac-${arch}.dmg`, extraFiles = [], pathOverride, noFeed = false, blockmaps = true } = opts;
       const out = path.join(dir, `bridge-${crypto.randomUUID()}`); await fs.mkdir(out);
       const files = [];
       for (const arch of archs) {
@@ -61,8 +61,16 @@ export default async function (t) {
           if (blockmaps) await fs.writeFile(path.join(out, `${url}.blockmap`), `map ${arch}`);
         }
         files.push({ url, sha512: sha512(bytes), size: bytes.length });
+        if (dmgArchs.includes(arch)) {
+          const dmg = dmgUrlFor(arch);
+          files.push({ url: dmg, sha512: sha512(`bridge dmg ${arch}`), size: 99 });
+        }
       }
-      if (!noFeed) await fs.writeFile(path.join(out, OLD_FEED), stringify({ version, files, path: files[0].url, sha512: files[0].sha512 }));
+      for (const arch of dmgArchs) {
+        if (!archs.includes(arch)) files.push({ url: dmgUrlFor(arch), sha512: sha512(`bridge dmg ${arch}`), size: 99 });
+      }
+      for (const extra of extraFiles) files.push(extra);
+      if (!noFeed) await fs.writeFile(path.join(out, OLD_FEED), stringify({ version, files, path: pathOverride !== undefined ? pathOverride : files[0].url, sha512: files[0].sha512, releaseDate: '2026-12-06T06:07:26.627Z' }));
       return out;
     };
     const downloadFrom = source => async (tag, target) => {
@@ -84,9 +92,11 @@ export default async function (t) {
     t.ok('pleiad-mac.yml に bundleId（新しい id）の欄がある', newFeed.bundleId === NEW_BUNDLE_ID && NEW_BUNDLE_ID === 'dev.pleiad.desktop');
     const oldFeedText = await fs.readFile(path.join(merged, OLD_FEED), 'utf8');
     const oldFeed = parse(oldFeedText);
-    t.ok('latest-mac.yml は N の zip（旧い id）を指したまま（N の feed の中身そのまま）', oldFeedText === await fs.readFile(path.join(goodBridge, OLD_FEED), 'utf8') && oldFeed.version === MAC_BRIDGE_VERSION
-      && oldFeed.files.every(f => f.url.startsWith(`Pleiad-${MAC_BRIDGE_VERSION}-mac-`) && f.url.endsWith('.zip')) && !('bundleId' in oldFeed));
-    t.ok('N の zip（x64・arm64）と blockmap が毎回のリリースに添え直される', ['x64', 'arm64'].every(arch => names.includes(`Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.zip`) && names.includes(`Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.zip.blockmap`)));
+    const sourceOldFeed = parse(await fs.readFile(path.join(goodBridge, OLD_FEED), 'utf8'));
+    t.ok('latest-mac.yml は N の feed から dmg 項目を除いた zip 2 件だけを指し、path・sha512・releaseDate を保つ', sourceOldFeed.files.length === 4 && oldFeed.version === MAC_BRIDGE_VERSION
+      && oldFeed.files.map(f => f.url).join() === `Pleiad-${MAC_BRIDGE_VERSION}-mac-x64.zip,Pleiad-${MAC_BRIDGE_VERSION}-mac-arm64.zip`
+      && oldFeed.path === `Pleiad-${MAC_BRIDGE_VERSION}-mac-x64.zip` && oldFeed.sha512 === sourceOldFeed.sha512 && oldFeed.releaseDate === sourceOldFeed.releaseDate && !('bundleId' in oldFeed));
+    t.ok('N の zip（x64・arm64）と blockmap が毎回のリリースに添え直され、N の dmg は写されない', ['x64', 'arm64'].every(arch => names.includes(`Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.zip`) && names.includes(`Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.zip.blockmap`) && !names.includes(`Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.dmg`)));
     t.ok('新しい版の物も全部そろっている（4 つの本体・4 つの blockmap）', names.filter(n => n.startsWith(`Pleiad-${NEW}-`)).length === 8);
     t.ok('添え直した zip は N の feed の sha512 と一致する', (await Promise.all(oldFeed.files.map(async f => sha512(await fs.readFile(path.join(merged, f.url)))  === f.sha512))).every(Boolean));
 
@@ -98,11 +108,15 @@ export default async function (t) {
 
     // sha512 の確かめ・N の Release の検査
     await rejects('N の zip の中身が feed の sha512 と違えば止まる', async () => merge(await bridgeRelease({ tamper: true }), { label: 'x1' }), /Checksum mismatch/);
-    await rejects('N の Release に CPU が片方しか無ければ止まる', async () => merge(await bridgeRelease({ archs: ['x64'] }), { label: 'x2' }), /Missing macOS arm64 ZIP/);
+    await rejects('N の Release に CPU が片方の zip しか無ければ止まる（もう片方の dmg があっても通さない）', async () => merge(await bridgeRelease({ archs: ['x64'], dmgArchs: ['x64', 'arm64'] }), { label: 'x2' }), /Missing macOS arm64 ZIP/);
     await rejects('N の Release に feed が無ければ止まる', async () => merge(await bridgeRelease({ noFeed: true }), { label: 'x3' }), /Missing latest-mac\.yml/);
     await rejects('N の feed の版が N でなければ止まる', async () => merge(await bridgeRelease({ version: '0.49.0-beta.1', urlFor: arch => `Pleiad-0.49.0-beta.1-mac-${arch}.zip` }), { label: 'x4' }), /Invalid latest-mac\.yml/);
-    await rejects('N の feed に dir を抜ける名前があれば止まる', async () => merge(await bridgeRelease({ urlFor: arch => `../evil-${arch}.zip` }), { label: 'x5' }), /Unsafe or unexpected file/);
-    await rejects('N の feed に zip でない物があれば止まる', async () => merge(await bridgeRelease({ urlFor: arch => `Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.dmg` }), { label: 'x6' }), /Unsafe or unexpected file/);
+    await rejects('N の feed に dir を抜ける zip 名があれば止まる', async () => merge(await bridgeRelease({ urlFor: arch => `../evil-${arch}.zip` }), { label: 'x5' }), /Unsafe or unexpected file/);
+    await rejects('N の feed に zip・dmg 以外の拡張子（.exe 等）があれば止まる', async () => merge(await bridgeRelease({ extraFiles: [{ url: `Pleiad-${MAC_BRIDGE_VERSION}-win-x64.exe`, sha512: 'x', size: 1 }] }), { label: 'x6' }), /Unsafe or unexpected file/);
+    await rejects('N の feed に別の版の dmg があれば止まる', async () => merge(await bridgeRelease({ dmgUrlFor: arch => `Pleiad-0.49.0-beta.6-mac-${arch}.dmg` }), { label: 'x6b' }), /Unsafe or unexpected file/);
+    await rejects('N の feed に dir を抜ける dmg 名があれば止まる', async () => merge(await bridgeRelease({ dmgUrlFor: arch => `../Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.dmg` }), { label: 'x6c' }), /Unsafe or unexpected file/);
+    await rejects('N の feed の path が zip 以外（.dmg）を指せば止まる', async () => merge(await bridgeRelease({ pathOverride: `Pleiad-${MAC_BRIDGE_VERSION}-mac-x64.dmg` }), { label: 'x6d' }), /Unsafe or unexpected path/);
+    await rejects('N の feed に zip が 1 つも無く dmg だけなら止まる', async () => merge(await bridgeRelease({ archs: [], dmgArchs: ['x64', 'arm64'], pathOverride: `Pleiad-${MAC_BRIDGE_VERSION}-mac-x64.zip` }), { label: 'x6e' }), /Invalid latest-mac\.yml/);
     await rejects('N の zip が実際に無ければ止まる', async () => {
       const source = await bridgeRelease();
       await fs.rm(path.join(source, `Pleiad-${MAC_BRIDGE_VERSION}-mac-arm64.zip`));

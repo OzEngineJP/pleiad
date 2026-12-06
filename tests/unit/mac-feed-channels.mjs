@@ -71,13 +71,14 @@ export default async function (t) {
       await fs.writeFile(path.join(out, macFeedNames(channel).oldFeed), stringify({ version, files: files.map(url => ({ url, sha512: sha512(`${url}\n`), size: url.length + 1 })), path: files[0], sha512: sha512(`${files[0]}\n`) }));
       return out;
     };
-    // 版 N の Release（既定の channel だけで公開された）の身代わり
+    // 版 N の Release（既定の channel だけで公開された。本物と同じく feed には zip・dmg の両方があり、落とす資産は zip だけ）の身代わり
     const bridge = path.join(dir, 'bridge'); await fs.mkdir(bridge);
     const bridgeFiles = [];
     for (const arch of ['x64', 'arm64']) {
       const url = `Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.zip`;
       await fs.writeFile(path.join(bridge, url), `bridge zip ${arch}`);
       bridgeFiles.push({ url, sha512: sha512(`bridge zip ${arch}`), size: 1 });
+      bridgeFiles.push({ url: `Pleiad-${MAC_BRIDGE_VERSION}-mac-${arch}.dmg`, sha512: sha512(`bridge dmg ${arch}`), size: 2 });
     }
     await fs.writeFile(path.join(bridge, OLD_FEED), stringify({ version: MAC_BRIDGE_VERSION, files: bridgeFiles, path: bridgeFiles[0].url, sha512: bridgeFiles[0].sha512 }));
     const download = async (tag, target) => { for (const file of await fs.readdir(bridge)) await fs.copyFile(path.join(bridge, file), path.join(target, file)); };
@@ -92,8 +93,8 @@ export default async function (t) {
       const added = parse(await fs.readFile(path.join(output, newFeed), 'utf8'));
       const legacy = parse(await fs.readFile(path.join(output, oldFeed), 'utf8'));
       t.ok(`${channel}: 新しい feed ${newFeed} は新しい版と bundleId を持つ`, added.version === NEW && added.bundleId === NEW_BUNDLE_ID);
-      t.ok(`${channel}: 旧い id の feed ${oldFeed} は版 N のまま（新しい版・bundleId・新しい zip を載せない）`, legacy.version === MAC_BRIDGE_VERSION && !('bundleId' in legacy)
-        && legacy.files.every(f => f.url.startsWith(`Pleiad-${MAC_BRIDGE_VERSION}-`)) && !JSON.stringify(legacy).includes(NEW));
+      t.ok(`${channel}: 旧い id の feed ${oldFeed} は版 N のまま dmg 項目を除いた zip 2 件だけ（新しい版・bundleId・新しい zip を載せない）`, legacy.version === MAC_BRIDGE_VERSION && !('bundleId' in legacy)
+        && legacy.files.map(f => f.url).join() === `Pleiad-${MAC_BRIDGE_VERSION}-mac-x64.zip,Pleiad-${MAC_BRIDGE_VERSION}-mac-arm64.zip` && !JSON.stringify(legacy).includes(NEW));
       t.ok(`${channel}: 旧い feed の検査（assertFrozenOldFeed）を通る`, (() => { try { assertFrozenOldFeed(legacy, oldFeed); return true; } catch { return false; } })());
       t.ok(`${channel}: 出力にある mac の feed はこの channel の 2 つだけ`, names.filter(n => classifyMacFeed(n)).sort().join() === [newFeed, oldFeed].sort().join());
     }
@@ -231,8 +232,10 @@ export default async function (t) {
     const alphaNames = await fs.readdir(alphaOut);
     const alphaNew = parse(await fs.readFile(path.join(alphaOut, 'pleiad-alpha-mac.yml'), 'utf8'));
     const alphaOld = parse(await fs.readFile(path.join(alphaOut, 'alpha-mac.yml'), 'utf8'));
-    t.ok('α の版: 新しい feed は pleiad-alpha-mac.yml（版・bundleId あり）、旧い feed は alpha-mac.yml で N のまま', alphaNew.version === ALPHA && alphaNew.bundleId === NEW_BUNDLE_ID
-      && alphaOld.version === MAC_BRIDGE_VERSION && !('bundleId' in alphaOld) && !JSON.stringify(alphaOld).includes(ALPHA));
+    t.ok('α の版: 新しい feed は pleiad-alpha-mac.yml（版・bundleId あり）、旧い feed は alpha-mac.yml で N の zip 2 件のみ（dmg を除く）', alphaNew.version === ALPHA && alphaNew.bundleId === NEW_BUNDLE_ID
+      && alphaOld.version === MAC_BRIDGE_VERSION && !('bundleId' in alphaOld) && !JSON.stringify(alphaOld).includes(ALPHA)
+      && alphaOld.files.map(f => f.url).join() === `Pleiad-${MAC_BRIDGE_VERSION}-mac-x64.zip,Pleiad-${MAC_BRIDGE_VERSION}-mac-arm64.zip`
+      && !alphaNames.some(n => n.startsWith(`Pleiad-${MAC_BRIDGE_VERSION}-`) && n.endsWith('.dmg')));
     t.ok('α の版: 出力に latest-mac.yml・pleiad-mac.yml を作らない', !alphaNames.includes(OLD_FEED) && !alphaNames.includes(NEW_FEED));
     const alphaRelease = async () => {
       const copy = path.join(dir, `alpha-release-${crypto.randomUUID()}`); await fs.mkdir(copy);

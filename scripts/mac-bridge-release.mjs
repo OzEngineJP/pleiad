@@ -12,7 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 
 // feed のファイル名の決まりは desktop/mac-feeds.cjs の 1 か所（アプリも同じ物を使う）。ここで名前を組み立てない
 const { DEFAULT_CHANNEL, macFeedNames, classifyMacFeed, macFeedsIn } = createRequire(import.meta.url)('../desktop/mac-feeds.cjs');
@@ -126,8 +126,10 @@ export function ghDownload({ bridgeVersion = MAC_BRIDGE_VERSION, repo = process.
 }
 
 /**
- * 版 N の zip（x64・arm64）と blockmap を出力へ添え直し、N の latest-mac.yml をそのまま置く。
+ * 版 N の zip（x64・arm64）と blockmap を出力へ添え直し、N の feed から .dmg 項目を除いて書き出す。
  * N の feed に書かれた sha512 と、落とした zip の中身が合わなければ止まる（ここで合わない物を公開しない）。
+ * 配布済みの旧い id の版は PrivateGitHubProvider.resolveFiles が feed の files 全件が Release に在ることを求めるため、
+ * 添え直さない版 N の .dmg 項目は形式だけ確かめて落とし・写しを省き、出力の feed の files からも除く。
  * @param {object} o
  * @param {string} o.output  公開する物を集めたフォルダー（新しい版の物が入っている）
  * @param {(tag: string, directory: string) => Promise<void>} o.download  版 N の Release から落とす
@@ -142,21 +144,33 @@ export async function reattachBridgeAssets({ output, download, bridgeVersion = M
     const feedText = await fs.readFile(path.join(work, OLD_FEED), 'utf8').catch(() => { throw new Error(`Missing ${OLD_FEED} in v${bridgeVersion}`); });
     const feed = parse(feedText);
     if (feed?.version !== bridgeVersion || !Array.isArray(feed.files) || !feed.files.length) throw new Error(`Invalid ${OLD_FEED} in v${bridgeVersion}`);
+    const prefix = `Pleiad-${bridgeVersion}-mac-`;
     const copies = [];
+    const zipFiles = [];
     for (const file of feed.files) {
-      if (typeof file?.url !== 'string' || path.basename(file.url) !== file.url || !file.url.endsWith('.zip')) throw new Error(`Unsafe or unexpected file in ${OLD_FEED}: ${file?.url}`);
+      if (typeof file?.url !== 'string' || path.basename(file.url) !== file.url) throw new Error(`Unsafe or unexpected file in ${OLD_FEED}: ${file?.url}`);
+      if (file.url.endsWith('.dmg')) {
+        if (!file.url.startsWith(prefix)) throw new Error(`Unsafe or unexpected file in ${OLD_FEED}: ${file.url}`);
+        continue;
+      }
+      if (!file.url.endsWith('.zip')) throw new Error(`Unsafe or unexpected file in ${OLD_FEED}: ${file.url}`);
       const bytes = await fs.readFile(path.join(work, file.url)).catch(() => { throw new Error(`Missing asset: ${file.url}`); });
       if (sha512Of(bytes) !== file.sha512) throw new Error(`Checksum mismatch: ${file.url}`);
       copies.push(file.url);
+      zipFiles.push(file);
       const blockmap = `${file.url}.blockmap`;
       if ((await fs.stat(path.join(work, blockmap)).catch(() => null))?.isFile()) copies.push(blockmap);
     }
-    try { assertFrozenOldFeed(feed, OLD_FEED, bridgeVersion); } catch { throw new Error(`Invalid ${OLD_FEED} in v${bridgeVersion}`); }
-    for (const arch of ARCHS) if (!feed.files.some(file => file.url.includes(`-mac-${arch}.`))) throw new Error(`Missing macOS ${arch} ZIP in v${bridgeVersion}`);
+    if (feed.path !== undefined && (typeof feed.path !== 'string' || path.basename(feed.path) !== feed.path || !feed.path.endsWith('.zip'))) {
+      throw new Error(`Unsafe or unexpected path in ${OLD_FEED}: ${feed.path}`);
+    }
+    const outputFeed = { ...feed, files: zipFiles };
+    try { assertFrozenOldFeed(outputFeed, OLD_FEED, bridgeVersion); } catch { throw new Error(`Invalid ${OLD_FEED} in v${bridgeVersion}`); }
+    for (const arch of ARCHS) if (!zipFiles.some(file => file.url.includes(`-mac-${arch}.`))) throw new Error(`Missing macOS ${arch} ZIP in v${bridgeVersion}`);
     const present = new Set(await fs.readdir(output));
     for (const name of [...copies, target]) if (present.has(name)) throw new Error(`Bridge asset collides with a new asset: ${name}`);
     for (const name of copies) await fs.copyFile(path.join(work, name), path.join(output, name), fs.constants.COPYFILE_EXCL);
-    await fs.writeFile(path.join(output, target), feedText);
+    await fs.writeFile(path.join(output, target), stringify(outputFeed));
     return { version: bridgeVersion, files: copies };
   } finally {
     await fs.rm(work, { recursive: true, force: true });
