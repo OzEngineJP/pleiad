@@ -150,14 +150,8 @@ body.file-preview-wide .file-preview-resize:not(.side-resize){display:none}
 .file-preview[data-mode=browser] .file-preview-body-layout{padding-bottom:16px}
 .file-preview[data-mode=browser] .file-preview-content{overflow:hidden}
 /* 設定 › ブラウザー */
-.browser-setting{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;max-width:560px;margin:8px 0}
 .browser-setting-note{color:var(--ink-weak);font-size:var(--fs-s)}
 .browser-setting-note kbd{font:var(--fs-xs) var(--font-mono);background:var(--surface-1);border-radius:var(--r-pill);padding:1px 7px;color:var(--ink)}
-.browser-confirm-settings{max-width:680px;margin-top:24px}
-.browser-confirm-settings h3{font-size:var(--fs);margin:24px 0 12px}
-.browser-confirm-settings h4{font-size:var(--fs-s);color:var(--ink-weak);font-weight:400;margin:18px 0 8px}
-.browser-confirm-settings .browser-setting{max-width:none;padding:10px 0}
-.browser-site-name{flex:1;min-width:140px;overflow-wrap:anywhere}
 /* 設定 › ブラウザー › エージェントのブラウザー（PC の Chrome への接続） */
 .browser-conn-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:42px;padding:4px 6px;border-radius:var(--r-m);min-width:0}
 .browser-conn-mark{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--surface-1);color:var(--ink);flex:none}
@@ -171,17 +165,6 @@ body.file-preview-wide .file-preview-resize:not(.side-resize){display:none}
 .browser-conn-steps li{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
 .browser-conn-steps .n{display:grid;place-items:center;width:20px;height:20px;margin-top:1px;border-radius:50%;background:var(--surface-1);font-size:var(--fs-xs);font-weight:600;flex:none}
 .browser-conn-steps code{font:var(--fs-s) var(--font-mono);background:var(--surface-1);border-radius:var(--r-pill);padding:1px 8px;overflow-wrap:anywhere}
-.browser-chrome-setting .browser-setting-note{padding-left:46px;margin:8px 0 0}
-.browser-chrome-setting .browser-idle-select{min-width:160px}
-.browser-chrome-error:empty{display:none}
-/* 設定 › ブラウザー › Chrome のプロフィール（新しい会話の既定と、プロフィールごとのメモ）。
-   既定のプルダウンは共通の combo（web/combo.mjs） */
-.browser-profile-setting .browser-setting{padding:6px 0}
-.browser-profile-setting .combo.browser-pick{flex:2;min-width:200px;max-width:320px}
-.browser-profile .browser-site-name small{display:block;color:var(--ink-weak);font-size:var(--fs-xs)}
-.browser-profile input[type=text]{flex:2;min-width:200px}
-/* 「エージェントの操作」の見出しは、上の節（エージェントのブラウザー）の後に、ほかの節の見出しと同じ 24px を空ける */
-.browser-agent-setting{margin-top:24px}
 .preview-blocked{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;color:var(--ink-weak);font-size:var(--fs-s);flex:none}
 .preview-blocked span{flex:1;min-width:160px}
 .preview-blocked button{border:0;background:none;color:var(--ink-blue);font:inherit;cursor:pointer;padding:4px}

@@ -26,10 +26,6 @@
 /* ---------- 入力欄のチップ ---------- */
 .chip.wt{color:var(--ink-blue)}
 .chip .wt-sfx{white-space:nowrap}
-.chip .wt-busy{color:var(--ink-weak);font-size:var(--fs-s)}
-/* 確認中: 「…」を 1.1s で脈打たせる（確定した「書き込み中」と区別する。動きを減らす設定では止める） */
-.chip .wt-busy.checking{animation:chip-check 1.1s ease-in-out infinite}
-@media (prefers-reduced-motion:reduce){.chip .wt-busy.checking{animation:none}}
 .crow.fit-nosplit .wt-sfx{display:none}
 :is(#cwdChip,#thCwdChip,#wkCwdChip) .wt-sfx[hidden]{display:none}
 /* 480px 以下は作業ディレクトリが 2 段目の全幅に出る（style.css「スマホの幅の設定は 2 段」）ので、「書き込み中」を出すために宛先・モデルや承認モードの字を隠さない */
@@ -51,13 +47,6 @@
 
 /* ---------- 右パネル「残っている worktree」 ---------- */
 .wt-item{background:var(--surface-1);border-radius:var(--r-m);padding:12px 14px;margin-top:8px}
-.wt-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:100%;padding:4px 0;border:0;background:none;text-align:left;cursor:pointer;font:inherit;font-size:var(--fs-s);color:var(--ink-weak)}
-.wt-row code{color:var(--ink)}
-.wt-row:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px;border-radius:var(--r-s)}
-.wt-chev{display:inline-flex;margin-left:auto}
-.wt-chev svg.i{width:12px;height:12px;transition:transform var(--dur) var(--ease-out)}
-.wt-row[aria-expanded="true"] .wt-chev svg.i{transform:rotate(90deg)}
-.wt-files{list-style:none;margin:0 0 4px 21px;padding:0;font:var(--fs-xs)/1.7 var(--font-mono);color:var(--ink);overflow-wrap:anywhere}
 .wt-item-acts{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:6px}
 .wt-item-acts .btn,.wt-stat .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:var(--r-pill);font-size:var(--fs-s)}
 .wt-item-acts .btn-primary{height:32px;padding:0 16px}
@@ -66,10 +55,3 @@
 .wt-stat{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding-top:6px;font-size:var(--fs-s);color:var(--ink)}
 .wt-stat .btn{height:24px;padding:0 10px;font-size:var(--fs-xs)}
 .wt-stat.wt-fail{color:var(--ink-weak)}
-.wt-safety{list-style:none;margin:10px 4px 0;padding:0;font-size:var(--fs-xs);color:var(--ink-weak)}
-.wt-safety li{display:flex;align-items:flex-start;gap:6px;margin:2px 0}
-.wt-safety .wt-ic{margin-top:3px}
-
-/* ---------- 設定 ---------- */
-.wt-settings h3{margin:0 0 12px}
-.wt-settings .rm-switch{margin-bottom:8px}

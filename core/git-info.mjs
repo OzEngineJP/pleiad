@@ -278,7 +278,7 @@ export function parseHunkHeader(header) {
 
 /**
  * 統一差分を読んで { hunks: [{ header, oldStart, oldCount, newStart, newCount, section, lines: [{ t: '+'|'-'|' ', s }] }] } にする。
- * ヘッダー（diff --git・index・---・+++）は捨てる。行番号は見出しの oldStart / newStart から数える（web/git-diff.mjs）。
+ * ヘッダー（diff --git・index・---・+++）は捨てる。行番号は見出しの oldStart / newStart から数える（web/git-diff-model.mjs）。
  * 「\ No newline at end of file」は直前の行の印として落とす
  */
 export function parseUnifiedDiff(text) {

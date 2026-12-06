@@ -38,7 +38,7 @@
 .settings-content .settings-scope-band h3.settings-heading{margin:0}
 
 /* ---- 本文の中の灰色の面をなくす（項目の中の札・箱は本文の地に置き、区切りは余白で付ける） ---- */
-.settings-lane :is(.nf-card,.mp-panel,.cx-card,.hk-card,.agent-list,.mp-card,.rt-tier,.rt-policy,.rm-group,.ps-section,
+.settings-lane :is(.nf-card,.mp-panel,.cx-card,.agent-list,.mp-card,.rt-tier,.rt-policy,.rm-group,.ps-section,
   .ta-panel,.usage-card,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
   background:transparent;box-shadow:none;border-radius:0;padding-inline:0}
 .settings-lane :is(.agent-card,.rt-cand-row,.cx-list,.cx-note){background:transparent}

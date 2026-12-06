@@ -1,5 +1,4 @@
 import { Fragment, useLayoutEffect, useState, type ReactNode } from 'react';
-import type { diffHTML } from '../../git-diff.mjs';
 import { buildItems, gapSection, pairRows, type DiffRow, type GitDiff } from '../../git-diff-model.mjs';
 import { ToolIcon } from './ToolIcon';
 import { Button } from '../components/Button';
@@ -15,7 +14,6 @@ export type GitDiffContentProps = {
   open?: Set<number>;
   onExpand?: (gap: number) => void;
   onChanges?: (changes: number) => void;
-  formatDiff?: typeof diffHTML;
   translate?: SideToolsTranslation;
 };
 

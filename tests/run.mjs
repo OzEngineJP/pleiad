@@ -1106,8 +1106,6 @@ const SUITES = [
   './unit/antigravity-logout.mjs',
   './unit/claude-accounts.mjs',
   './unit/server-claude-accounts.mjs',
-  // 同じ設定の画面の差し替え（web/dom-patch.mjs）を本物の Chrome で（B1_BROWSER_TEST=1。tests/browser/dom-patch.mjs）
-  './unit/dom-patch-browser.mjs',
   // サーバー通し: Claude のアカウント別モデル一覧・Mythos・委譲・bot・アカウント切替/入替
   './unit/server-claude-account-models.mjs',
   // サーバー通し: 設定 › 外部 MCP のコネクターの一覧を既定の Claude アカウントで読む（オフは main と同じ・オンは会話と同じ組み立て・止める条件ではログイン中へ戻らない）

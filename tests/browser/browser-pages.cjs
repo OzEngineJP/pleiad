@@ -2,6 +2,7 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 module.exports = async function({browser,check,screenshots}) {
+  const { ACTIVITY_BRIDGE } = await import('../../web/visualize-document.mjs');
   const repo = path.resolve(__dirname,'../..');
   const fixture = `<!doctype html><html lang="ja" data-theme="light"><meta charset="utf-8">
 <script type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs"}}</script>
@@ -60,7 +61,7 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
     else if (data.command?.type === 'navigate') location.replace(data.command.url);
   });
   pageState('ready');
-</script><script type="module">import {installPageActivity} from "/web/pages/activity.mjs";installPageActivity();</script>`;
+</script>${ACTIVITY_BRIDGE}`;
   const tree = [{id:'D:/work',name:'work',kind:'directory',children:[{id:'D:/work/docs',name:'docs',kind:'directory',open:true,children:[{id:'D:/work/docs/plan.md',name:'plan.md',kind:'file'},{id:'D:/work/docs/report.html',name:'report.html',kind:'file'},{id:'D:/work/docs/notes.md',name:'notes.md',kind:'file'}]},{id:'D:/work/src',name:'src',kind:'directory'}]}];
   const previewOwners=[];
   const server=http.createServer(async(req,res)=>{try{

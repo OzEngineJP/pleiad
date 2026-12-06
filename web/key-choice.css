@@ -16,7 +16,6 @@
 .ak-pick .mp-keyrow { margin:6px 0 0 28px; }
 .ak-pick .ak-cap { margin:4px 0 0 28px; display:block; }
 .ak-pick .ak-warn { margin-left:28px; }
-.ak-pick .ak-manage { margin:2px 0 0; }
 /* 「使うキー」の選択（独自のリストボックス。標準の select ではない） */
 .ak-selwrap { position:relative; display:inline-block; max-width:100%; }
 .ak-selbtn { display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:6px 12px; border-radius:var(--r-pill); background:var(--surface-1); color:var(--ink); text-align:left; cursor:pointer; transition:background-color var(--dur-fast) var(--ease-out); }

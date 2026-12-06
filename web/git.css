@@ -106,9 +106,6 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .tree .fr{--lv:0}
 
 /* ---- 変更タブ ---- */
-.gp .ch-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:2px 2px 8px}
-.gp .ch-bar .grow{flex:1}
-.gp .ch-bar .seg button{padding:2px 9px}
 .gp .tree{outline:none}
 .gp .grp{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:2px 6px;border:0;background:none;border-radius:var(--r-s);cursor:pointer;font-size:var(--fs-xs);font-weight:600;color:var(--ink-weak);letter-spacing:.04em;text-align:left}
 .gp .grp:hover{background:var(--surface-hover)}
@@ -184,7 +181,6 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .hc.f{background:repeating-linear-gradient(135deg,var(--surface-2) 0 4px,var(--surface-1) 4px 9px)}
 .gp .sbs > .dgap, .gp .sbs > .dgap-lines{grid-column:1/-1}
 .gp .sbs > .dgap-lines{display:grid;grid-template-columns:subgrid;column-gap:2px}
-.gp .dx-note{font-size:var(--fs-xs);color:var(--ink-weak);margin:8px 4px 0}
 /* ================= v2: 変更タブ（変更＋履歴） ================= */
 .gp{--halo:color-mix(in oklab,var(--line-blue) 24%,var(--surface-paper))}
 .gp .cgv{padding-bottom:4px}
@@ -262,12 +258,9 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .wdet{padding:2px 8px 12px 34px}
 .gp .wdet .gh{font-size:var(--fs-xs);color:var(--ink-weak);font-weight:600;letter-spacing:.04em;margin:6px 0 2px}
 .gp .wdet .fr{padding-left:4px}
-.gp .wdet .acts3{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.gp .wdet .acts3 .btn{height:28px;font-size:var(--fs-xs)}
 .gp .wdet .safe{font-size:var(--fs-xs);color:var(--ink-weak);margin-top:6px}
 .gp .wdet .res{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:var(--fs-s);margin-top:8px}
 .gp .wdet .res .btn{height:24px;font-size:var(--fs-xs)}
-.gp .wsep{height:6px}
 /* ---- ref の札（ブランチ・タグ・リモート） ---- */
 .gp .ref{display:inline-flex;align-items:center;gap:3px;flex:0 1 auto;min-width:3.4em;font-size:var(--fs-xs);line-height:1.6;padding:0 7px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--ink-weak);white-space:nowrap;max-width:11em;overflow:hidden;text-overflow:ellipsis}
 .gp .ref svg{flex:none}
