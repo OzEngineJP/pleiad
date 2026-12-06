@@ -105,11 +105,11 @@ export function createNotificationInbox({ store, invoke, openTarget }) {
     /** @param {unknown} event */
     onEvent(event) {
       if (disposed) return;
-      const result = counts.safeParse(event);
-      if (!result.success) return;
+      if (!counts.safeParse(event).success) return;
+      // 届いた数はホスト全体の数（選んでいる所に絞っていない）なのでベルには使わず、この画面の所で数え直す（reconnected と同じ道）
       countRevision++;
-      update(result.data);
-      if (read().open) { clearTimeout(timer); timer = setTimeout(load, 120); }
+      clearTimeout(timer);
+      timer = setTimeout(() => { void reconnected(); }, read().open ? 120 : 0);
     },
     reconnected,
     dispose() { if (!disposed) { disposed = true; countRevision++; close(); marking.clear(); } },

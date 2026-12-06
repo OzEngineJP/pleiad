@@ -187,7 +187,8 @@ export const routineOps = [
     output: z.object({ routineId: z.string(), deleted: z.boolean() }),
     confirm: async (ctx, { routineId: id }) => {
       const r = await run(ctx, () => ctx.routines.get({ routineId: id }));
-      return { before: stable(r), loosens: false, rows: [{ path: 'routine', before: r ? r.name : id, after: null }] };
+      if (!r) throw new OpError('ROUTINE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.ROUTINE_NOT_FOUND', { id }));
+      return { before: stable(r), loosens: false, rows: [{ path: 'routine', before: r.name, after: null }] };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['routines', 'delete'], positional: ['routineId'] } },
     handler: (ctx, { routineId: id }) => run(ctx, async () => { await ctx.routines.remove({ routineId: id }); return { routineId: id, deleted: true }; }),

@@ -18,6 +18,7 @@ import { RoutineError } from '../../core/routines/service.mjs';
 import { routineWorkspaceId } from '../../core/routines/workspace.mjs';
 import { matchingRoutines } from '../../core/routines/events.mjs';
 import { createNotifications } from '../../core/notifications.mjs';
+import { createBotSessions } from '../../core/bots/sessions.mjs';
 
 export const name = 'workspace-belongings';
 export const title = '持ち物の関所: 個人の AI はチームの bot のチャンネル・人格・ToDo・記憶・brain を読み書きできない（逆も）。チャンネルの所は古い版を通っても残る。作成の知らせは別の所へ行を渡さない';
@@ -272,6 +273,10 @@ export default async function (t) {
     for (const id of ['routines.resume', 'routines.run', 'routines.delete']) guardedOut.push(await rrun(agent('s_me'), id, { routineId: outsideId }, approving));
     t.ok('routines.resume・run・delete: ほかの所のルーティンは、承認カードを出す前に ROUTINE_NOT_FOUND で断る（承認の口は呼ばれず、書き込みは走らない）',
       guardedOut.every((o) => !o.ok && o.code === 'ROUTINE_NOT_FOUND') && asked === 0 && rw.resume === 0 && rw.run === 0 && rw.remove === 0, JSON.stringify(guardedOut));
+    const delNone = await rrun(agent('s_me'), 'routines.delete', { routineId: 'r_none_such' }, approving);
+    t.ok('routines.delete: 無い id もほかの所の id と同じ ROUTINE_NOT_FOUND で断る（承認カードを出さず、書き込みは走らない）',
+      !delNone.ok && delNone.code === 'ROUTINE_NOT_FOUND' && asked === 0 && rw.remove === 0
+      && delNone.error.replace('r_none_such', 'X') === guardedOut[2].error.replace(outsideId, 'X'), JSON.stringify(delNone));
     t.ok('チームの AI からも、個人のルーティン（bot が個人なら、チームの部屋に投稿するものも）は同じに断る',
       await sameRoutine('r_me', (id) => ({ routineId: id }), 'routines.get', rTeam) && await sameRoutine('r_cross', (id) => ({ routineId: id }), 'routines.get', rTeam)
       && await sameRoutine('r_plain_me', (id) => ({ routineId: id, name: 'HACK' }), 'routines.update', rTeam) && rw.update === 0);
@@ -334,14 +339,14 @@ export default async function (t) {
     const nTeam = (id, args = {}) => rrun(agent('s_team'), id, args, { notifications: inbox });
     t.ok('notifications.list: 個人の AI は個人の会話・個人のチャンネルの通知と host の通知だけ（チームの会話・チャンネル・チームの bot の DM の通知は並ばない）',
       idsOf(await nMe('notifications.list')) === ids(nMeSession, nMeChannel, nHost), idsOf(await nMe('notifications.list')));
-    t.ok('notifications.list: チームの AI はチームの通知（チャンネルを指す行はチャンネルの持ち主に従う）と host の通知だけ',
-      idsOf(await nTeam('notifications.list')) === ids(nTeamSession, nTeamChannel, nTeamWait, nTeamDm, nHost), idsOf(await nTeam('notifications.list')));
+    t.ok('notifications.list: チームの AI はチームの通知（チャンネルを指す行はチャンネルの持ち主に従う）だけ。host の通知（端末の承認待ち・同期）は見えない',
+      idsOf(await nTeam('notifications.list')) === ids(nTeamSession, nTeamChannel, nTeamWait, nTeamDm), idsOf(await nTeam('notifications.list')));
     const meCount = (await nMe('notifications.count')).result;
     const teamCount = (await nTeam('notifications.count')).result;
-    t.ok('notifications.count: 件数も見える通知から数える（ほかの所の未読・あなた待ちが混ざらない）',
-      meCount.unread === 3 && meCount.waiting === 1 && teamCount.unread === 5 && teamCount.waiting === 2 && (await nMe('notifications.list')).result.unread === 3, JSON.stringify([meCount, teamCount]));
+    t.ok('notifications.count: 件数も見える通知から数える（ほかの所の未読・あなた待ちが混ざらない。host の行はチームの AI の数に入らない）',
+      meCount.unread === 3 && meCount.waiting === 1 && teamCount.unread === 4 && teamCount.waiting === 1 && (await nMe('notifications.list')).result.unread === 3, JSON.stringify([meCount, teamCount]));
     const waitOnly = idsOf(await nTeam('notifications.list', { filter: 'wait' }));
-    t.ok('notifications.list: 種類の絞り込み（wait）も同じ範囲の中だけ', waitOnly === ids(nTeamWait, nHost) && idsOf(await nMe('notifications.list', { filter: 'wait' })) === nHost);
+    t.ok('notifications.list: 種類の絞り込み（wait）も同じ範囲の中だけ', waitOnly === ids(nTeamWait) && idsOf(await nMe('notifications.list', { filter: 'wait' })) === nHost);
     const paged = [];
     let cursor;
     for (let i = 0; i < 6; i++) {
@@ -380,6 +385,15 @@ export default async function (t) {
       teamAll.result.changed === 4 && unreadOf().has(nMeLater) && ![nTeamSession, nTeamChannel, nTeamWait, nTeamDm].some((id) => unreadOf().has(id)), JSON.stringify(teamAll));
     t.ok('個人の通知は、個人の画面・AI からいつもどおり既読にできる（断りすぎない）',
       (await nMe('notifications.markRead', { ids: [nMeLater] })).result.changed === 1 && !unreadOf().has(nMeLater));
+    // host の行（端末の承認待ち）: チームの AI は読めず、markRead の all・ids の対象にもならない。個人の AI は読めて既読にできる
+    const nDevice = nAdd('wait', 'wait:device:d1', { data: { ask: 'device', title: 'OWNER-iPhone' } });
+    const unreadDevice = () => unreadOf().has(nDevice);
+    const teamHostAll = await nTeam('notifications.markRead', { all: true });
+    const teamHostIds = await nTeam('notifications.markRead', { ids: [nDevice] });
+    t.ok('notifications.markRead: チームの AI の all・ids は host の行（端末の承認待ち）を既読にしない',
+      teamHostAll.ok && teamHostIds.ok && teamHostIds.result.changed === 0 && unreadDevice(), JSON.stringify([teamHostAll, teamHostIds]));
+    t.ok('notifications.list: 個人の AI には host の行が見え、既読にできる（断りすぎない）',
+      idsOf(await nMe('notifications.list')).includes(nDevice) && (await nMe('notifications.markRead', { ids: [nDevice] })).result.changed === 1 && !unreadDevice());
 
     // ---- 人の画面（所を固定）: 断らないが、一覧・検索は選んでいる所に狭まる
     const screen =createFixedScopeNarrow({ workspaceId: TEAM, belongings, locale: 'ja', delegation: undefined, access: async () => () => true });
@@ -420,6 +434,24 @@ export default async function (t) {
     t.ok('作成でない知らせ（所を載せない）は、一覧の引き当てで決める・行が無い知らせはそのまま',
       eventForDesktop({ type: 'sessionsChanged', sessionId: 's_a', session: { id: 's_a' } }, { workspaceOf: () => TEAM, desktopWorkspace: null }).session === undefined
       && eventForDesktop({ type: 'sessionsChanged' }, unlisted).type === 'sessionsChanged' && eventForDesktop({ type: 'other', session: {} }, unlisted).session !== undefined);
+    // ---- bot の会話の所: チームの bot はその bot の所・組み込みの plain は起きた部屋の所（ルーティンと同じ決め方）・部屋が無ければ個人
+    const made = [];
+    const sessHost = {
+      getBackend: () => ({ id: 'fake', modes: () => ({ default: { scope: 'workspace', autonomy: 'ask' } }), capabilities: {} }),
+      resolveModel: async () => '', resolveEffort: async () => '', currentLocale: () => 'ja',
+      createConversation: async (_backend, info) => { made.push(info); return `sess-${made.length}`; },
+      store: { get: async () => ({}), setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {}, removeSession: async () => {} },
+    };
+    const botSessions = createBotSessions({ host: sessHost });
+    const plain = { id: 'b_agent', name: 'Agent', plain: true, backend: 'fake' };
+    await botSessions.create({ bot: plain, channel: { id: teamCh, kind: 'channel', name: 'team-room', workspaceId: TEAM }, kind: 'thread', rootText: 'hi' });
+    await botSessions.create({ bot: plain, channel: { id: meCh, kind: 'channel', name: 'me-room' }, kind: 'thread', rootText: 'hi' });
+    await botSessions.create({ bot: plain, kind: 'learner' });
+    await botSessions.create({ bot: { ...bots[1], backend: 'fake' }, channel: { id: dm.id, kind: 'dm', name: 'Team', workspaceId: TEAM }, kind: 'dm' });
+    await botSessions.create({ bot: { ...bots[0], backend: 'fake' }, channel: { id: teamCh, kind: 'channel', name: 'team-room', workspaceId: TEAM }, kind: 'thread', rootText: 'hi' });
+    t.ok('チームの部屋で plain の bot を呼んだ会話は、その部屋の所（ws-team）に属する。個人の部屋・部屋の無い会話は個人（欄なし）',
+      made[0].workspaceId === TEAM && !('workspaceId' in made[1]) && !('workspaceId' in made[2]), JSON.stringify(made.slice(0, 3)));
+    t.ok('チームの bot の会話は bot の所・個人の bot の会話は、チームの部屋に居ても個人（bot が先）', made[3].workspaceId === TEAM && !('workspaceId' in made[4]), JSON.stringify(made.slice(3)));
     inbox.close();
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});

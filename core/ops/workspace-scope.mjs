@@ -127,14 +127,15 @@ export function createBelongingsScope({ workspaceId, enforce, belongings, sessio
   };
   /**
    * 通知の行がこのワークスペースのものか。チャンネルを指す行はチャンネルの持ち主で決める（bot のスレッドの会話はチャンネルに従う）。
-   * チャンネルを指さずに会話を指す行は、会話の持ち主で決める。どちらも指さない行（同期・リモートの端末の待ち）は host の行なので、どこでも見える。
+   * チャンネルを指さずに会話を指す行は、会話の持ち主で決める。どちらも指さない行（同期・リモートの端末の待ち）は host の行（持ち主の端末の話）なので、
+   * 人の画面にはどこでも見せ、AI には個人の所の AI にだけ見せる（チームの AI は読めず、markRead の対象にもならない）。
    * 引けない（消えた）チャンネル・会話の行は個人のものとして数える
    */
   const notificationVisible = async (row) => {
     const { sessionId, channelId } = row?.target ?? {};
     if (channelId) { const c = await belongings.channel(channelId).catch(() => null); return same(c?.workspaceId ?? null); }
     if (sessionId) return sessionInWorkspace ? Boolean(await sessionInWorkspace(sessionId).catch(() => false)) : true;
-    return true;
+    return enforce ? ws === null : true;
   };
   return {
     workspaceId: ws, enforce: Boolean(enforce), botVisible, channelVisible, botInWorkspace, channelInWorkspace, routineInWorkspace, notificationVisible,

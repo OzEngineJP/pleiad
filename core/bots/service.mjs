@@ -430,7 +430,8 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         if (p.backend && !backendOf(p.backend)) throw invalid(`pulse.backend: unknown or disabled: ${p.backend}`);
         if (p.channelId) {
           const channel = await channels?.get?.({ channelId: p.channelId }).catch(() => null);
-          if (!channel || channel.kind !== 'channel' || channel.archivedAt) throw invalid(`pulse.channelId: not a channel: ${p.channelId}`);
+          if (!channel) throw new BotError('CHANNEL_NOT_FOUND', `channel not found: ${p.channelId}`, { id: p.channelId });
+          if (channel.kind !== 'channel' || channel.archivedAt) throw invalid(`pulse.channelId: not a channel: ${p.channelId}`);
         }
         const before = bot.pulse ?? normalizePulse(null);
         next.pulse = normalizePulse({ ...before, ...p });
