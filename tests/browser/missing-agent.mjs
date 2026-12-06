@@ -62,19 +62,28 @@ const unseedSdk = dataDir => fs.rmSync(path.join(dataDir, 'claude-sdk'), { recur
  */
 async function leftEdges(page, scope) {
   return page.evaluate(async (scope) => {
-    const m = await import('/agent-row.mjs');
+    const { createRowKit } = await import('/agent-row-core.mjs');
+    const { mountOnboardingAgents } = await import('/generated/react.mjs');
     const rows = [...document.querySelectorAll(`${scope} [data-row="claude"]`)].filter(r => r.offsetParent);
     const row = rows[0];
     if (!row) return null;
     const agent = { id: 'claude', label: 'Claude Code', description: 'エージェントの説明', capabilities: {} };
     const logo = !row.classList.contains('nologo');
     const base = { supported: true, installed: true, loggedIn: true };
+    // 同じ行の部品（ArowList）を、実際の文脈の親へ足して読む
+    const mountRow = (st, termsUrl) => {
+      const host = document.createElement('div');
+      host.style.display = 'contents';
+      const kit = createRowKit({ getAuth: () => st, getEndpoints: () => null, isRemote: () => false, termsUrl, actions: {}, onChange() {} });
+      mountOnboardingAgents(host, { agents: [agent], kit, desc: true, logo });
+      row.parentElement.append(host);
+      return host;
+    };
     const extra = [
-      m.agentRow({ agent, desc: true, logo, on: {}, st: { ...base, sdk: { ready: false, fetching: { received: 1000, total: 4000 }, version: '0.3.288' } } }),
-      m.agentRow({ agent, desc: true, logo, on: {}, st: { ...base, sdk: { ready: false, error: { kind: 'network', message: 'ネットワークに届かない' }, version: '0.3.288' } } }),
-      m.agentRow({ agent, desc: true, logo, on: {}, termsUrl: 'https://example.com/terms', st: { ...base, sdk: { ready: false, version: '0.3.288' } } }),
+      mountRow({ ...base, sdk: { ready: false, fetching: { received: 1000, total: 4000 }, version: '0.3.288' } }),
+      mountRow({ ...base, sdk: { ready: false, error: { kind: 'network', message: 'ネットワークに届かない' }, version: '0.3.288' } }),
+      mountRow({ ...base, sdk: { ready: false, version: '0.3.288' } }, 'https://example.com/terms'),
     ];
-    row.parentElement.append(...extra);
     const left = e => (e ? Math.round(e.getBoundingClientRect().left * 10) / 10 : null);
     const out = { name: left(row.querySelector('.arow-n')) ?? left(row.querySelector('.ar2-m')), desc: [], sdkName: [], terms: [], progress: [], failure: [] };
     for (const r of [row, ...extra]) {
@@ -461,10 +470,20 @@ try {
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     const rows = await page.evaluate(async () => {
-      const m = await import('/agent-row.mjs');
+      const { createRowKit } = await import('/agent-row-core.mjs');
+      const { mountOnboardingAgents } = await import('/generated/react.mjs');
       const agent = { id: 'claude', label: 'Claude Code', description: 'x', capabilities: {} };
       const base = { supported: true, installed: true, loggedIn: true, sdk: { ready: true, version: '0.3.288' } };
-      const text = (st, remote = false) => { const r = m.agentRow({ agent, st, remote, on: {} }); return { text: r.innerText.split(/\s+/).join(' '), ops: [...r.querySelectorAll('button')].map(x => x.textContent.trim()) }; };
+      const text = (st, remote = false) => {
+        const host = document.createElement('div');
+        document.body.append(host);
+        const kit = createRowKit({ getAuth: () => st, getEndpoints: () => null, isRemote: () => remote, termsUrl: '', actions: {}, onChange() {} });
+        mountOnboardingAgents(host, { agents: [agent], kit });
+        const r = host.querySelector('[data-row="claude"]');
+        const out = { text: r.innerText.split(/\s+/).join(' '), ops: [...r.querySelectorAll('button')].map(x => x.textContent.trim()) };
+        host.remove();
+        return out;
+      };
       return {
         expired: text({ ...base, expired: true }),
         remote: text({ ...base, loggedIn: false }, true),
@@ -508,8 +527,9 @@ try {
     s = await scene({ login: true, sdk: 'local', backends: 'claude' });
     await s.page.waitForSelector('#prompt', { timeout: 20_000 });
     await s.page.waitForFunction(() => document.getElementById('prompt') && !document.getElementById('onboardingDialog')?.open && window.__ready !== false, null, { timeout: 20_000 });
+    await settled(s.page);   // 起動時の判定が済む前にログアウトすると、ログアウト後の状態で判定が走り「使えるエージェントがありません」の窓が出る
     s.logout();
-    await retryUntil(s.page, () => document.getElementById('railSettings').click(), () => Boolean(document.getElementById('refreshAgents')?.offsetParent));
+    await retryUntil(s.page, () => document.getElementById('settings').click(), () => Boolean(document.getElementById('refreshAgents')?.offsetParent));
     await retryUntil(s.page, () => document.getElementById('refreshAgents').click(), () => Boolean(document.querySelector('body.settings [data-act="login"]')));
     await backToChat(s.page);
     await s.page.waitForFunction(() => { const e = document.getElementById('noAgent'); return e && !e.hidden && e.offsetParent; }, null, { timeout: 20_000 });
@@ -533,7 +553,7 @@ try {
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);
-    await page.evaluate(() => document.getElementById('railSettings').click());
+    await page.evaluate(() => document.getElementById('settings').click());
     const card = page.locator('#authSec [data-agent="antigravity"]');
     await card.locator('button:has-text("状態を確認")').click();
     await card.locator('button:has-text("ログイン")').first().waitFor({ timeout: 10_000 });
@@ -557,7 +577,7 @@ try {
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);
-    await page.evaluate(() => document.getElementById('railSettings').click());
+    await page.evaluate(() => document.getElementById('settings').click());
     await page.waitForSelector('#authSec [data-agent="antigravity"]', { timeout: 10_000 });
     const card = page.locator('#authSec [data-agent="antigravity"]');
     await card.locator('button:has-text("状態を確認")').click();
@@ -594,7 +614,7 @@ try {
     check(!(await dialogOpen(page)) && !(await listShown(page)), '使えるので、窓も会話の中の一覧も出ない');
     await page.fill('#prompt', 'こんにちは');
     check(await page.evaluate(() => !document.getElementById('send').disabled), '送信ボタンは無効にならない');
-    await retryUntil(page, () => document.getElementById('railSettings').click(), () => Boolean(document.querySelector('#authSec [data-agent="claude"]')), 15_000);
+    await retryUntil(page, () => document.getElementById('settings').click(), () => Boolean(document.querySelector('#authSec [data-agent="claude"]')), 15_000);
     await page.evaluate(() => document.getElementById('setupTab')?.click());
     const card = page.locator('#authSec [data-agent="claude"]');
     await card.locator('button:has-text("やめる")').waitFor({ timeout: 10_000 });
@@ -742,7 +762,7 @@ try {
     let s = await scene({ login: true, sdk: 'local', backends: 'claude', env: { FAKE_CLAUDE_COUNT_FILE: count } });
     await s.page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(s.page);
-    await s.page.evaluate(() => document.getElementById('railSettings').click());
+    await s.page.evaluate(() => document.getElementById('settings').click());
     await s.page.waitForSelector('#authSec', { state: 'visible', timeout: 10_000 });
     await stable(s.page, read, 3000);   // 起動の確かめが落ち着いてから数え始める
     const base = read();
@@ -785,7 +805,7 @@ try {
     check(text.includes('ホストの PC でログイン'), '一覧の行が「ホストの PC でログイン」を案内する', text);
     check(await page.locator('#noAgent button:has-text("ログイン")').count() === 0, 'この窓からログインを始めるボタンは出ない');
     check(await sendDisabled(page), '送信ボタンは押せない');
-    await page.evaluate(() => document.getElementById('railSettings').click());
+    await page.evaluate(() => document.getElementById('settings').click());
     check(await settingsOpen(page), '設定へ行ける（過去の会話・設定は塞がれない）');
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);

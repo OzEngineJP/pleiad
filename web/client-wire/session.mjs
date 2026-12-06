@@ -14,7 +14,7 @@ import { createComposerUsage } from '../ui/data/client-settings.mjs';
 import { app } from '../client-app.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
-Object.assign(app, { refreshAuth, openAgentConns, loadConfirmedEndpoints, renderAuth, authUrlBox, submitAuthCode, authLogin, checkAuthNow, authFailureRow, resendFailedTurn, noteEndpointFailure, receiveNextSettings, chooseSettings, paintSettingsNotice, accountList, loadAccounts, accountOptionsOf, accountLabel, defaultEndpointLabel, endpointLabel, endpointViewOf, renderSessions, startNew, select, openConversation, syncHistory, forkFrom });
+Object.assign(app, { refreshAuth, openAgentConns, loadConfirmedEndpoints, renderAuth, submitAuthCode, authLogin, checkAuthNow, authFailureRow, resendFailedTurn, noteEndpointFailure, receiveNextSettings, chooseSettings, paintSettingsNotice, accountList, loadAccounts, accountOptionsOf, accountLabel, defaultEndpointLabel, endpointLabel, endpointViewOf, renderSessions, startNew, select, openConversation, syncHistory, forkFrom });
 
 export function wireSession() {
   ({ efforts: app.effortsLoader, loadHistory: app.loadHistory } = app.sessionStore);
@@ -45,10 +45,10 @@ export function wireSession() {
     messageRow: app.messageRow, syncHistory: app.syncHistory, composerError: app.composerError, resendFrom: app.resendFrom, conversationRequests: app.conversationRequests, rewindSend: app.rewindSend,
     messageAttachments: app.messageAttachments, thread: app.thread, wrap: app.wrap, relayoutBranches: (...args) => app.relayoutBranches(...args), append: app.append,
   });
-  ({ agentConnections: app.agentConnections, connIsDefault: app.connIsDefault, setConnDefault: app.setConnDefault, askConnLists: app.askConnLists, connCounts: app.connCounts, connPanel: app.connPanel,
-    askLogout: app.askLogout, connAddEnd: app.connAddEnd, revealAgentConns: app.revealAgentConns, mountPanel: app.mountPanel, closeAgentConns: app.closeAgentConns, toggleAgentConn: app.toggleAgentConn,
-    parkConnPanels: app.parkConnPanels, restoreConnPanels: app.restoreConnPanels, restoreConnFocus: app.restoreConnFocus, authCancelling: app.authCancelling, rowAgent: app.rowAgent, usableNow: app.usableNow,
-    agentRows: app.agentRows,
+  ({ agentConnections: app.agentConnections, connIsDefault: app.connIsDefault, setConnDefault: app.setConnDefault, askConnLists: app.askConnLists, connCounts: app.connCounts,
+    askLogout: app.askLogout, revealAgentConns: app.revealAgentConns, closeAgentConns: app.closeAgentConns, toggleAgentConn: app.toggleAgentConn,
+    authCancelling: app.authCancelling, rowAgent: app.rowAgent, usableNow: app.usableNow,
+    agentRows: app.agentRows, focusTargets: app.focusTargets,
     authListeners: app.authListeners } = app.agentAuthentication);
   // ---------------------------------------------------------------- 入力欄の combo
   // 人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
@@ -70,7 +70,7 @@ export function wireSession() {
   app.connectionChoices = createConnectionChoices({
     requestHost: app.requestHost, sessionStore: app.sessionStore, $: app.$,
     get onboarding() { return app.onboarding; }, forgetVocab: app.forgetVocab, agentConnections: app.agentConnections, renderAuth: app.renderAuth, connIsDefault: app.connIsDefault,
-    setConnDefault: app.setConnDefault, connAddEnd: app.connAddEnd, labelOf: app.labelOf, capsOf: app.capsOf, state: app.state, effortsLoader: app.effortsLoader, syncTopbar: app.syncTopbar, mountPanel: app.mountPanel,
+    setConnDefault: app.setConnDefault, labelOf: app.labelOf, capsOf: app.capsOf, state: app.state, effortsLoader: app.effortsLoader, syncTopbar: app.syncTopbar,
     get usageSource() { return app.usageSource; }, openAgentConns: app.openAgentConns,
   });
   ({ claudeAccounts: app.claudeAccounts,
@@ -225,7 +225,6 @@ function refreshAuth(...args) { return app.agentAuthentication.refreshAuth(...ar
 function openAgentConns(...args) { return app.agentAuthentication.openAgentConns(...args); }
 function loadConfirmedEndpoints(...args) { return app.agentAuthentication.loadConfirmedEndpoints(...args); }
 function renderAuth(...args) { return app.agentAuthentication.renderAuth(...args); }
-function authUrlBox(...args) { return app.agentAuthentication.authUrlBox(...args); }
 function submitAuthCode(...args) { return app.agentAuthentication.submitAuthCode(...args); }
 function authLogin(...args) { return app.agentAuthentication.authLogin(...args); }
 function checkAuthNow(...args) { return app.agentAuthentication.checkAuthNow(...args); }

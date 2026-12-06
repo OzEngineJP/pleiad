@@ -9,7 +9,7 @@ import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
 
 export const name = 'agent-accounts-ui';
-export const title = 'Account UI keeps login attempts, views and cache generations separate across delayed responses';
+export const title = 'Account request cache, composer account policy and client synchronization keep stale responses apart (the panel itself: tests/browser/react-agent-accounts.test.tsx)';
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -38,158 +38,15 @@ export default async function test(t) {
     createTextNode: text => { const node = new Node('span'); node.textContent = text; return node; },
   };
   globalThis.window = { open: () => { const popup = { location: { href: '' }, closed: 0, close() { this.closed++; } }; popups.push(popup); return popup; } };
-  const { setupAgentAccounts, createAccountRequestCache, composerAccount } = await import('../../web/agent-accounts.mjs');
+  const { createAccountRequestCache, composerAccount } = await import('../../web/account-utils.mjs');
   const { paintAuthFailure } = await import('../../web/auth-expired.mjs');
   const { vocabKey, vocabReady, defaultModelOf, createEffortsLoader, createEffortsView } = await import('../../web/composer-vocab.mjs');
   const { createSessionStore } = await import('../../web/session-store.mjs');
   const { t: tr } = i18n;
   const $ = id => nodes.get(id);
-  const account = (id, name = id) => ({ id, name, hasCredential: false });
-  const calls = [];
-  let autoLists = true, rows = new Map(), currentUi = null;
-  const changes = [];
-  const cmd = (name, { op, args }) => {
-    assert.equal(name, 'invoke');
-    const response = deferred(), verb = op.slice('accounts.'.length);
-    calls.push({ verb, args, ...response });
-    if (verb === 'list' && autoLists) response.resolve({ accounts: rows.get(args.backend) ?? [] });
-    return response.promise;
-  };
-  const fresh = () => {
-    nodes.clear(); popups.length = 0; calls.length = 0; changes.length = 0;
-    const controls = new Node('div'); controls.id = 'agentControls';
-    autoLists = true; rows = new Map([['codex', [account('A'), account('B'), account('C')]], ['opencode', [account('O')]]]);
-    currentUi = setupAgentAccounts({ cmd, openSettings() {}, labelOf: id => id, onChange: id => changes.push(id) });
-    return currentUi;
-  };
-  const requests = verb => calls.filter(c => c.verb === verb);
-  const login = id => {
-    const card = $('aaList').children.find(n => n.querySelector('strong')?.textContent === id);
-    assert.ok(card, `account ${id} exists`);
-    return card.querySelectorAll('button')[0].onclick();
-  };
-  const cancel = () => $('aaFlowBody').querySelectorAll('button').find(b => b.textContent === tr('agentAccounts.cancel')).onclick();
-  const beginForm = value => { currentUi.add(); $('aaName').value = value; };
-  const submit = () => $('aaForm').onsubmit({ preventDefault() {} });
   const check = label => t.ok(label, true);
 
   try {
-    {
-      const ui = fresh(); await ui.open('codex'); await login('A');
-      const old = requests('login')[0], oldPopup = popups[0];
-      ui.authEvent({ backend: 'codex', accountId: 'A', loginId: old.args.attempt, phase: 'url', url: 'https://auth.example.invalid/old' });
-      assert.ok(oldPopup.location.href.endsWith('/old'));
-      const cancelling = cancel(); await tick();
-      const retry = login('A'); await tick();
-      assert.equal(requests('login').length, 1, 'same-ID retry waits for cancellation acknowledgment');
-      requests('cancel')[0].resolve({ cancelled: true }); await cancelling; await retry;
-      const current = requests('login')[1], currentPopup = popups[1];
-      assert.notEqual(old.args.attempt, current.args.attempt);
-      assert.equal(requests('cancel')[0].args.attempt, old.args.attempt);
-      old.reject(new Error('old login failed')); await tick();
-      ui.authEvent({ backend: 'codex', accountId: 'A', phase: 'url', url: 'https://auth.example.invalid/missing-nonce' });
-      ui.authEvent({ backend: 'codex', accountId: 'A', loginId: old.args.attempt, phase: 'url', url: 'https://auth.example.invalid/stale' });
-      assert.equal(currentPopup.location.href, ''); assert.equal(currentPopup.closed, 0);
-      assert.ok($('aaFlowBody').textContent.includes(tr('agentAccounts.flow.starting')));
-      ui.authEvent({ backend: 'codex', accountId: 'A', loginId: current.args.attempt, phase: 'url', url: 'https://auth.example.invalid/current' });
-      assert.ok(currentPopup.location.href.endsWith('/current'));
-      current.resolve({ label: 'new identity' }); await tick();
-      // 済んだ流れは「ログインしました」の一言だけ。ログインした名前（メール）はカードの状態の行に出る
-      assert.ok($('aaFlowBody').textContent.includes(tr('conn.loggedInNote')));
-      check('cancel and same-ID retry serialize; old results and missing/wrong nonce events cannot repaint or close the new popup');
-    }
-    {
-      const ui = fresh(); await ui.open('codex'); await login('A');
-      const old = requests('login')[0];
-      const b = login('B'); await tick(); const c = login('C'); await tick();
-      assert.equal(requests('login').length, 1);
-      await ui.open('codex');
-      requests('cancel')[0].resolve({ cancelled: false }); await b; await c;
-      assert.deepEqual(requests('login').map(r => r.args.id), ['A', 'C']);
-      assert.ok(popups[1].closed > 0); assert.equal(popups[2].closed, 0);
-      old.resolve({ label: 'old success' }); await tick();
-      assert.ok($('aaFlowTitle').textContent.includes('C')); assert.equal(popups[2].closed, 0);
-      requests('login')[1].resolve({ label: 'C done' }); await tick();
-      check('overlapping A-to-B-to-C cancellation starts only C; an already committed old login updates only its backend cache');
-    }
-    {
-      const ui = fresh(); await ui.open('codex'); await login('A');
-      const old = requests('login')[0];
-      await ui.open('opencode'); const next = login('O'); await tick();
-      assert.equal(requests('login').length, 1);
-      requests('cancel')[0].resolve({ cancelled: true }); await next;
-      old.resolve({ label: 'old backend identity' }); await tick();
-      assert.equal(ui.openAgent, 'opencode'); assert.ok($('aaFlowTitle').textContent.includes('O'));
-      assert.equal(popups[1].closed, 0); assert.equal(requests('list').at(-1).args.backend, 'codex');
-      const current = requests('login')[1];
-      ui.authEvent({ backend: 'codex', accountId: 'O', loginId: current.args.attempt, phase: 'url', url: 'https://auth.example.invalid/wrong-backend' });
-      assert.equal(popups[1].location.href, '');
-      current.resolve({ label: 'O' }); await tick();
-      check('backend changes cancel before dispatch, and old backend login completion cannot repaint the new flow');
-    }
-    {
-      const ui = fresh(); await ui.open('codex'); await login('A');
-      const stopping = cancel(); await tick(); requests('cancel')[0].reject(new Error('cancel failed')); await stopping;
-      const retry = login('A'); await tick();
-      assert.equal(requests('login').length, 1); assert.equal(requests('cancel').length, 2);
-      requests('cancel')[1].resolve({ cancelled: true }); await retry;
-      requests('login')[0].reject(new Error('cancelled old attempt')); requests('login')[1].resolve({ label: 'A' }); await tick();
-      check('a failed cancellation retains attempt ownership and must be retried before another login can start');
-    }
-    {
-      const ui = fresh(); autoLists = false;
-      const openingA = ui.open('codex'); await tick();
-      const openingB = ui.open('opencode'); await tick();
-      requests('list')[1].resolve({ accounts: [account('O')] }); await openingB;
-      beginForm('keep B form');
-      requests('list')[0].resolve({ accounts: [account('A')] }); await openingA;
-      assert.equal(ui.openAgent, 'opencode');
-      assert.equal($('aaName').value, 'keep B form'); assert.equal($('aaForm').hidden, false);
-      assert.equal($('aaList').querySelector('strong').textContent, 'O');
-      check('older panel-open response cannot repaint or reset another backend view');
-    }
-    for (const action of ['create', 'rename', 'remove']) {
-      const ui = fresh(); await ui.open('codex');
-      let pending;
-      if (action === 'remove') {
-        $('aaList').children[0].querySelectorAll('button')[2].onclick();
-        pending = $('aaList').children[0].querySelectorAll('button').at(-1).onclick();
-      } else {
-        if (action === 'rename') $('aaList').children[0].querySelectorAll('button')[1].onclick();
-        else beginForm('new A');
-        $('aaName').value = 'changed A'; pending = submit();
-      }
-      await tick();
-      await ui.open('opencode'); beginForm('keep O');
-      requests(action)[0].resolve({ id: 'new-A', name: 'changed A' }); await pending; await tick();
-      assert.equal($('aaName').value, 'keep O'); assert.equal($('aaForm').hidden, false);
-      assert.equal(requests('login').length, 0);
-      assert.equal(requests('list').at(-1).args.backend, 'codex');
-      assert.deepEqual(changes, ['codex']);
-      check(`delayed ${action} refreshes its original backend and preserves the new view's form without starting a hidden login`);
-    }
-    {
-      const ui = fresh(); await ui.open('codex'); await login('A');
-      const card = $('aaList').children[0]; card.querySelectorAll('button')[2].onclick();
-      $('aaList').children[0].querySelectorAll('button').at(-1).onclick();
-      requests('remove')[0].reject(new Error('account busy')); await tick();
-      assert.equal($('aaFlow').hidden, false); assert.ok($('aaFlowTitle').textContent.includes('A'));
-      assert.ok($('aaState').textContent.includes('account busy'));
-      requests('login')[0].resolve({ label: 'A' }); await tick();
-      check('refused deletion preserves visible login status and exposes the deletion error');
-    }
-    {
-      const ui = fresh(); autoLists = false;
-      const old = ui.load('codex', true); await tick();
-      const newer = ui.load('codex', true); await tick();
-      requests('list')[1].resolve({ accounts: [{ ...account('A'), hasCredential: true }] }); await newer;
-      requests('list')[0].resolve({ accounts: [account('deleted')] }); await old;
-      assert.deepEqual(ui.list('codex').map(a => a.id), ['A']); assert.equal(ui.list('codex')[0].hasCredential, true);
-      const pending = ui.load('codex', true); await tick(); ui.invalidate();
-      requests('list')[2].resolve({ accounts: [account('invalidated')] }); await pending;
-      assert.deepEqual(ui.list('codex'), []);
-      check('old and invalidated list responses cannot restore deleted accounts or stale credential flags');
-    }
     {
       const reads = [], cache = createAccountRequestCache({ read: key => { const value = deferred(); reads.push({ key, ...value }); return value.promise; } });
       const old = cache.get('codex:A'); await tick(); cache.invalidate();
@@ -397,48 +254,6 @@ export default async function test(t) {
       props.reissue();
       assert.equal(opened, 1); assert.equal(signedIn, 0);
       check('account auth-expired action opens account settings without pretending to start a login or resend');
-    }
-    {
-      // 追加は、どのエージェントも注意の画面を挟まず、すぐ名前の欄を開く（Antigravity も）
-      const dialogOf = ui => ui.panel.children.find(n => n.tagName === 'DIALOG');
-      for (const id of ['codex', 'antigravity']) {
-        const ui = fresh(); await ui.open(id);
-        ui.add();
-        assert.equal($('aaForm').hidden, false, `${id}: the name form opens at once`);
-        assert.equal(dialogOf(ui), undefined, `${id}: no modal in between`);
-      }
-      assert.equal(calls.filter(c => c.verb === 'create').length, 0);
-      check('adding an account opens the name form at once for every agent, Antigravity included (no notice modal)');
-    }
-    {
-      // メッセージだけの段（URL もコマンドも無い auth イベント）。どのエージェントにも効く
-      const ui = fresh(); await ui.open('codex'); await login('A');
-      const current = requests('login')[0];
-      ui.authEvent({ backend: 'codex', accountId: 'A', loginId: current.args.attempt, phase: 'url', message: 'Sign in to Google in your browser' });
-      const text = $('aaFlowBody').textContent;
-      assert.ok(text.includes('Sign in to Google in your browser'), text);
-      assert.ok(!$('aaFlowBody').querySelectorAll('code').length, 'no empty command line');
-      assert.ok(!$('aaFlowBody').querySelectorAll('a').length, 'no link without a URL');
-      assert.ok($('aaFlowBody').querySelectorAll('button').some(b => b.textContent === tr('agentAccounts.cancel')), 'the cancel button stays');
-      ui.authEvent({ backend: 'codex', accountId: 'A', loginId: current.args.attempt, phase: 'url', url: 'https://accounts.example.invalid/x', message: 'Sign in' });
-      assert.ok($('aaFlowBody').querySelectorAll('a').length === 1, 'a later https URL upgrades the step to a link');
-      current.resolve({ label: 'A' }); await tick();
-      check('a message-only login step shows the message and cancel (no link, no empty command), and a later URL still becomes a link');
-    }
-    {
-      // 3 つの止め方（server.json の文面）が ja・en の両方にあり、ログインが要るときは［ログインする］の道が出る
-      for (const lang of ['ja', 'en']) {
-        const dict = JSON.parse(await readFile(new URL(`../../web/locales/${lang}/server.json`, import.meta.url), 'utf8'));
-        const a = dict.antigravity.accounts;
-        assert.ok(a.fileStorageUnsupported && a.appDataUnreachable && a.loginTokenMissing, `${lang}: Antigravity account stop messages`);
-        assert.ok(/\{\{agent\}\}/.test(dict.accounts.backend.notLoggedIn), `${lang}: notLoggedIn names the agent`);
-      }
-      const ui = fresh(); rows.set('antigravity', [{ ...account('G') }, { ...account('H'), hasCredential: true }]);
-      await ui.open('antigravity');
-      const labels = id => $('aaList').children.find(n => n.querySelector('strong')?.textContent === id).querySelectorAll('button').map(b => b.textContent);
-      assert.ok(labels('G').includes(tr('conn.login')), 'a logged-out Antigravity account offers the login button');
-      assert.ok(!labels('H').includes(tr('conn.login')), 'a logged-in one does not');
-      check('Antigravity stop messages exist in ja/en and a logged-out account keeps the same login button as the other agents');
     }
   } finally {
     await i18n.setLanguage(originalLanguage);

@@ -55,14 +55,9 @@
 
 ### G2 設定
 
-- `web/agent-accounts.mjs`
 - `web/agent-connections.mjs`
-- `web/agent-row.mjs`
 - `web/api-key-ui.mjs`
-- `web/claude-accounts.mjs`
-- `web/compat-endpoints.mjs`
 - `web/computer-settings.mjs`
-- `web/conn-card.mjs`
 - `web/context-matrix.mjs`
 - `web/context-scope-marks.mjs`
 - `web/context-tabs.mjs`
@@ -215,7 +210,6 @@
 ### G7 ToDo・Markdown の編集・その他
 
 - `web/auth-expired.mjs`
-- `web/auth-links.mjs`
 - `web/brand-marks.mjs`
 - `web/client-agents.mjs`
 - `web/client-keyboard.mjs`

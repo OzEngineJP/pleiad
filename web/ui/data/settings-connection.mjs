@@ -1,7 +1,7 @@
 import { gateKind, usableReport } from '../../agent-usable.mjs';
 import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../preview-confirm.mjs';
 import { createSettingsOperations } from '../../settings-operations.mjs';
-import { CLAUDE_ACCOUNTS_KEY } from '../../claude-accounts.mjs';
+import { CLAUDE_ACCOUNTS_KEY } from '../../account-utils.mjs';
 
 const eventTypes = new Set([
   'auth', 'claudeLogin', 'claudeSdk', 'compatEndpointsChanged', 'apiKeysChanged', 'secretsChanged',

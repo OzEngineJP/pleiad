@@ -152,7 +152,7 @@ export function createClaudeAccounts({ dataDir, cliConfig = cliConfigFile(), log
     },
     /**
      * 追加の前の検査（ブラウザーでの認可を回す前に止めるため）。名前が不正・重複なら例外（code: bad-name。
-     * 画面はこれだけを名前の欄に出し、ほかの失敗は流れの所に［やり直す］と出す。web/claude-accounts.mjs）
+     * 画面はこれだけを名前の欄に出し、ほかの失敗は流れの所に［やり直す］と出す。web/ui/agents/ClaudeAccountsPanel.tsx）
      */
     async assertNameFree(name) {
       let label;
