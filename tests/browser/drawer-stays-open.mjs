@@ -99,7 +99,7 @@ try {
   check(!('chMore' in saved) && !('statusMore' in saved) && Array.isArray(saved.collapsed), '前の版の chMore・statusMore は次の保存で消える', saved);
   await tapKeeps(page.locator(`${home} .grp > .grp-head .grp-name`).first(), '状態の見出し（開く）');
   check(await count(madeRows) === CHATS, '開き直しても全部が並ぶ');
-  await tapKeeps(page.locator('#filterBtn'), 'フィルター');
+  await tapKeeps(page.locator('.filter-mount .notion-filter-trigger'), 'フィルター');
   await page.keyboard.press('Escape');
   await page.evaluate(() => document.body.click());
   await tapKeeps(page.locator(`${sessionRows} .row-more`).first(), '会話の行の「…」');

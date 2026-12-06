@@ -151,10 +151,6 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
   transition:background-color var(--dur-fast) var(--ease-out)}
 .egrid button:hover{background:var(--surface-hover)}   /* 触れると薄い丸 */
 .egrid button.on{background:var(--surface-sel)}
-/* 設定とフィルターは開いた元の下、右寄せ */
-/* フィルター。候補が多いときは面の中でスクロール（画面の 60% まで）。上に絞り込みの欄 */
-#filterPop{right:12px;top:36px;width:250px;max-height:60vh;display:flex;flex-direction:column}
-#filterPop .pop-body{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 /* 右クリックのメニュー。画面に固定して置く */
 .pop.menu{position:fixed;z-index:50;min-width:210px;max-width:min(320px,92vw);max-height:80vh;overflow-y:auto}
 
@@ -262,21 +258,25 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .side-av svg.i{width:16px;height:16px}
 .auth-dot{position:absolute;top:1px;right:1px;width:8px;height:8px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:0 0 0 2px var(--surface-0)}
 /* 一覧の中身（検索欄・新しいチャット・行）は、レールの右の端から承認済みのモックと同じだけ離す（検索欄 --sp-1、行 --sp-2。以前は 12px・10px で、レールとの間が空いて見えた） */
-.search{display:flex;align-items:center;gap:4px;padding:var(--sp-1) var(--sp-1) var(--sp-2);position:relative}
-/* 検索欄。消すボタンは欄の中の右端（語があるときだけ）。焦点の輪は欄全体に付く */
-.qbox{flex:1;min-width:0;display:flex;align-items:center;background:var(--surface-paper);border-radius:var(--r-pill)}
+.search{display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:var(--sp-1) var(--sp-1) var(--sp-2);position:relative}
+/* 検索欄。消すボタンは欄の中の右端（語があるときだけ）。焦点の輪は欄全体に付く。右端の 32px は絞り込みの漏斗（.filter-mount）が重なる */
+.qbox{flex:none;min-width:0;min-height:32px;padding-right:32px;display:flex;align-items:center;background:var(--surface-paper);border-radius:var(--r-pill)}
 .qbox:has(input:focus-visible){outline:2px solid var(--line-blue);outline-offset:1px}
 .qbox input{flex:1;min-width:0;background:transparent;border-radius:var(--r-pill);padding:6px 12px;font-size:var(--fs)}
 .qbox input:focus-visible{outline:none}
 .qbox input::placeholder{color:var(--ink-weak)}
 .qbox input::-webkit-search-cancel-button{display:none}
-.qbox #filterBtn{width:32px;height:32px;flex:none;border-radius:var(--r-pill)}
+/* 絞り込み。漏斗は検索欄の右端に重ね、条件の札（NotionFilter の .notion-filter-chips）は欄の下に並ぶ。面の位置は部品全体の下辺から出るので、部品の枠は残す */
+.filter-mount{display:block;min-width:0}
+.filter-mount .notion-filter-trigger{position:absolute;top:var(--sp-1);right:var(--sp-1);width:32px;height:32px;border-radius:var(--r-pill)}
+.filter-mount .notion-filter-chips{padding:0 var(--sp-1)}
 .side-add-row{display:flex;align-items:center;gap:6px;min-height:32px;padding:0 8px;text-align:left;border-radius:var(--r-s);background:transparent;color:var(--ink);font-size:var(--fs);font-weight:400;cursor:pointer}
 .side-add-row > svg.i{width:20px;height:16px;flex:none;color:var(--ink-weak)}
 .side-add-row:hover,.side-add-row:focus-visible{background:var(--surface-hover)}
 #newSession{margin:var(--sp-1) var(--sp-2) 0;flex:none}
 @media (pointer:coarse), (max-width:700px){
-  .qbox #filterBtn{width:44px;height:44px}
+  .qbox{min-height:44px;padding-right:44px}
+  .filter-mount .notion-filter-trigger{width:44px;height:44px}
   .side-add-row,.qbox input{font-size:16px}
   .side-add-row{min-height:44px}
 }
@@ -288,14 +288,13 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 #recentPop .li svg.i{width:13px;height:13px;flex:none;color:var(--ink-weak)}
 #recentPop .li::before{display:none}
 #recentPop .li.kb{background:var(--surface-hover)}
-/* 絞られている条件の札。白い pill に本文色。× で外す */
-.fchips{display:flex;flex-wrap:wrap;gap:4px;padding:0 12px 6px}
-.fchips:empty{display:none}
+/* 絞られている条件の札（NotionFilter の .fchip）。白い pill に本文色。値の面の削除ボタンで外す */
 .fchip{display:inline-flex;align-items:center;gap:2px;background:var(--surface-paper);border-radius:var(--r-pill);padding:2px 4px 2px 10px;font-size:var(--fs-xs);color:var(--ink);max-width:100%;min-width:0}
 .fchip .k{color:var(--ink-weak);margin-right:4px;flex:none}
 .fchip .v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fchip .x{background:transparent;color:var(--ink-weak);cursor:pointer;padding:0 6px;line-height:1;border-radius:var(--r-pill);flex:none}
-.fchip .x:hover{color:var(--ink)}
+/* 届かなかったホスト（検索結果の件数の下） */
+.res-unreached{padding:0 var(--sp-3) var(--sp-1);font-size:var(--fs-xs);color:var(--ink-weak)}
+.res-unreached[hidden]{display:none}
 .groups{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--sp-1) var(--sp-2) var(--sp-4);display:flex;flex-direction:column;gap:2px}
 .grp-head{display:flex;align-items:center;gap:4px;padding:2px 4px 6px 2px;font-size:var(--fs-s);min-height:28px}
 /* 落とせる先。掴んでいる間、上に来たグループの面が一段持ち上がる（線は引かない） */
@@ -452,7 +451,7 @@ button.conn-lost:hover{color:var(--ink)}
    列の幅も面もそのままなので、切り替わったことは列の中身だけで分かる。モーダルは重ねない */
 .settings-menu,.settings-view,#appAreaView,#appFrameListMount{display:none}
 #appFrameRailMount,#appFrameHeaderMount,#appFrameSettingsNavMount,#appFrameSettingsHeaderMount,#appFrameSettingsBodyMount{display:contents}
-body:is(.settings,.frame-custom-area) > #sidebar > :is(.search,.fchips,.filter-outside,.res-head,.groups,#newSession,#searchHint,#keyHint){display:none}
+body:is(.settings,.frame-custom-area) > #sidebar > :is(.search,.filter-outside,.res-head,.groups,#newSession,#searchHint,#keyHint){display:none}
 .settings-top{display:flex;align-items:center;gap:8px;padding:8px 16px}
 .settings-top h2{font-size:var(--fs-ui);margin:0 auto 0 0}
 .back-chat{display:inline-flex;align-items:center;gap:4px;flex:none;padding:6px 8px;color:var(--ink-weak);
@@ -2486,7 +2485,6 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   :root.desktop body:not(.settings) > main{--paper-tl:0px}
   :root.desktop body:not(.settings,.file-preview-open,.file-preview-leaving) > .titlebar{background:var(--surface-paper);--surface-bar-end:var(--surface-paper)}
   /* 浮く面は画面の幅に収める */
-  #filterPop{width:min(250px,calc(100% - 24px))}
   #iconPop{width:min(312px,calc(100vw - 16px))}
   .egrid{grid-template-columns:repeat(auto-fill,30px);justify-content:space-between}
   .clist{max-width:calc(100vw - 24px)}

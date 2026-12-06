@@ -34,6 +34,8 @@ import { branchIcon } from "./icons.mjs";
 import { parseTerms, matchLocal, findRanges, localOrder, periodSince, pushRecentSearch, searchShortcutLabel, searchShortcutAria } from "./session-find.mjs";
 import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
 import { brandLogoUrl, ensureBrandMark } from "./brand-marks.mjs";
+import { searchAcrossHosts, unreachedLine } from './sidebar-search.mjs';
+import { hostStatusText } from './workspace-hosts.mjs';
 
 /**
  * エージェントのロゴ（14px）。一覧の行とバックグラウンドのダイアログで使う。ロゴはエージェントの記述の brand（web/agent-brands.mjs）。
@@ -261,7 +263,7 @@ function sameInput(snap, v) {
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
-                             onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch }) {
+                             onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const viewport = createViewport(root);
@@ -271,8 +273,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const prefs = loadPrefs();
   let frame = null;
   let wait = null;
-  const openRow = (id, jump) => {
-    if (frame && id != null && !jump && face === 'chats' && !String(id).startsWith('thread:')) {
+  const openRow = (id, jump, hostId = null) => {
+    if (frame && id != null && !jump && (!hostId || hostId === 'local') && face === 'chats' && !String(id).startsWith('thread:')) {
       frame.navigate([id]);
       frame.closeList();
       return;
@@ -285,7 +287,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         return;
       }
     }
-    const opened = onOpen?.(id, jump);
+    const opened = onOpen?.(id, jump, hostId);
     frame?.closeList();
     return opened;
   };
@@ -481,7 +483,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     dirty = false;
     painted = { minute: Math.floor(Date.now() / 60000), input: Object.fromEntries(Object.entries(last).map(([k, v]) => [k, snapshotInput(v)])) };
 
-    $("filterBtn").classList.toggle("on", filtering());
     renderChips();
     paintActive();
   }
@@ -1512,31 +1513,74 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return r;
   }
 
-  function renderChips() {
-    const box = $("fchips");
-    box.replaceChildren();
-    const chip = (k, v, clear) => {
-      const c = el("span", "fchip");
-      c.append(el("span", "k", k), el("span", "v", v));
-      const x = el("button", "x", "×");
-      x.type = "button";
-      x.title = t("sidebar.filter.remove");
-      x.onclick = () => { clear(); save(); render(); };
-      c.append(x);
-      box.append(c);
-    };
-    for (const id of filter.backends) chip(t("sidebar.filter.agent"), agentTitle(id), () => { filter.backends = filter.backends.filter(x => x !== id); });
-    const current = last.sessions.find(s => s.id === last.currentId);
-    $("filterOutside").hidden = !current || matchesFilter(current);
-    if (filter.dir != null) chip(t("sidebar.filter.place"), shortDir(filter.dir) || filter.dir, () => { filter.dir = null; });
-    if (filter.status !== undefined) chip(t("sidebar.filter.status"), filter.status ?? t("session.status.none"), () => { filter.status = undefined; });
-    if (filter.period) chip(t("sidebar.filter.period"), periodLabel(filter.period), () => { filter.period = 0; });
-    // 語があるときだけ効く絞り込み（発言者・含める）。語を消すと札も消える
-    if ($("q").value.trim()) {
-      if (scope.speaker !== "any") chip(t("sidebar.filter.speaker"), scope.speaker === "user" ? t("sidebar.filter.speakerUser") : t("sidebar.filter.speakerAssistant"), () => { scope.speaker = "any"; });
-      if (scope.delegated) chip(t("sidebar.filter.include"), t("sidebar.filter.includeDelegated"), () => { scope.delegated = false; });
-      if (scope.tools) chip(t("sidebar.filter.include"), t("sidebar.filter.includeTools"), () => { scope.tools = false; });
+  const NONE_STATUS_VALUE = "__none__";
+  const drawSidebarFilter = mountSidebarFilter && $("filterMount") ? mountSidebarFilter($("filterMount")) : null;
+
+  function filterConditions() {
+    const out = [];
+    if (filter.backends.length) out.push({ kind: "agent", values: [...filter.backends] });
+    if (filter.dir != null) out.push({ kind: "folder", values: [filter.dir] });
+    if (filter.status !== undefined) out.push({ kind: "status", values: [filter.status ?? NONE_STATUS_VALUE] });
+    if (filter.period) out.push({ kind: "period", values: [String(filter.period)] });
+    if (searchBox.value.trim()) {
+      if (scope.speaker !== "any") out.push({ kind: "speaker", values: [scope.speaker] });
+      const include = [...(scope.delegated ? ["delegated"] : []), ...(scope.tools ? ["tools"] : [])];
+      if (include.length) out.push({ kind: "include", values: include });
     }
+    return out;
+  }
+
+  function applyFilterConditions(next) {
+    filter.backends = [];
+    filter.dir = null;
+    filter.status = undefined;
+    filter.period = 0;
+    scope.speaker = "any";
+    scope.delegated = false;
+    scope.tools = false;
+    for (const condition of next) {
+      if (condition.kind === "agent") filter.backends = [...condition.values];
+      else if (condition.kind === "folder") filter.dir = condition.values[0] ?? null;
+      else if (condition.kind === "status") filter.status = condition.values[0] === NONE_STATUS_VALUE ? null : condition.values[0];
+      else if (condition.kind === "period") filter.period = Number(condition.values[0]) || 0;
+      else if (condition.kind === "speaker") scope.speaker = condition.values[0] ?? "any";
+      else if (condition.kind === "include") {
+        scope.delegated = condition.values.includes("delegated");
+        scope.tools = condition.values.includes("tools");
+      }
+    }
+    save();
+    render();
+  }
+
+  function filterKinds() {
+    const dirs = new Map();
+    for (const s of last.sessions) { const dir = s.worktree?.origin ?? s.cwd; if (dir) dirs.set(dir, (dirs.get(dir) ?? 0) + 1); }
+    const counts = new Map();
+    for (const s of [...last.sessions.filter((s) => !s.bot), ...last.threads]) { const k = statusKey(s); counts.set(k, (counts.get(k) ?? 0) + 1); }
+    const agents = new Map(Object.entries(last.backendLabels ?? {}));
+    for (const s of last.sessions) if (s.backend && !agents.has(s.backend)) agents.set(s.backend, agentTitle(s.backend));
+    return [
+      { id: "agent", label: t("sidebar.filter.agent"), multi: true, options: [...agents].map(([id, label]) => ({ value: id, label, hint: String(last.sessions.filter(s => s.backend === id).length) })) },
+      { id: "folder", label: t("chat.composer.cwd"), allLabel: t("sidebar.filter.all"), options: [...dirs].sort((a, b) => b[1] - a[1]).map(([dir, count]) => ({ value: dir, label: shortDir(dir) || dir, title: dir, hint: String(count) })) },
+      { id: "status", label: t("sidebar.filter.status"), allLabel: t("sidebar.filter.all"), options: groupOrder().map((st) => ({ value: st ?? NONE_STATUS_VALUE, label: st ?? t("session.status.none"), hint: String(counts.get(st) ?? 0) })) },
+      { id: "period", label: t("sidebar.filter.period"), allLabel: t("sidebar.filter.all"), options: PERIODS.filter(Boolean).map((days) => ({ value: String(days), label: periodLabel(days) })) },
+      { id: "speaker", label: t("sidebar.filter.speaker"), requiresQuery: true, allLabel: t("sidebar.filter.all"), options: [
+        { value: "user", label: t("sidebar.filter.speakerUser") },
+        { value: "assistant", label: t("sidebar.filter.speakerAssistant") },
+      ] },
+      { id: "include", label: t("sidebar.filter.include"), requiresQuery: true, multi: true, options: [
+        { value: "delegated", label: t("sidebar.filter.includeDelegated") },
+        { value: "tools", label: t("sidebar.filter.includeTools") },
+      ] },
+    ];
+  }
+
+  function renderChips() {
+    const current = last.sessions.find(s => s.id === last.currentId);
+    const outside = $("filterOutside");
+    if (outside) outside.hidden = !current || matchesFilter(current);
+    drawSidebarFilter?.({ kinds: filterKinds(), value: filterConditions(), query: searchBox.value, onChange: applyFilterConditions });
   }
 
   function periodLabel(days) {
@@ -1614,8 +1658,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const seq = ++remoteSeq;
     const sig = listSig;
     // チャンネルの投稿も同時に探す（channels.search。失敗しても会話の結果は出す）
+    const input = searchInput(q);
+    const searchSessions = async () => {
+      if (!searchHosts) return onSearch ? onSearch(input) : null;
+      return searchAcrossHosts({ hosts: searchHosts.hosts(), search: searchHosts.search, input });
+    };
     const [result, posts] = await Promise.all([
-      onSearch ? Promise.resolve().then(() => onSearch(searchInput(q))).catch(() => null) : null,
+      onSearch || searchHosts ? Promise.resolve().then(searchSessions).catch(() => null) : null,
       channelsLink?.searchPosts ? channelsLink.searchPosts(q).catch(() => []) : [],
     ]);
     if (seq !== remoteSeq) return;                 // もっと新しい問い合わせが走っている
@@ -1678,11 +1727,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         total: r.total + homeMatches.length,
         partial: Boolean(r.partial),
         rows: [...r.sessions.map((x) => ({
-          id: x.sessionId, session: byId.get(x.sessionId) ?? null, title: x.title === "(no title)" ? "" : x.title, status: x.status,
+          id: x.sessionId, hostId: x.hostId ?? 'local', hostName: r.hostNames?.[x.hostId ?? 'local'] ?? '', session: byId.get(x.sessionId) ?? null, title: x.title === "(no title)" ? "" : x.title, status: x.status,
           cwd: x.cwd, backend: x.backend, lastModified: x.lastModified,
           parent: x.parentSessionId ? { id: x.parentSessionId, title: byId.get(x.parentSessionId)?.title ?? "" } : null,
           count: x.hitCount, hit: x.hits?.[0] ?? null,
         })), ...homeMatches],
+        unreached: r.unreached ?? [],
+        hostNames: r.hostNames ?? {},
       };
     }
     // 本文まで探す口が無い・探すのに失敗したときは、手元の結果が最終
@@ -1695,11 +1746,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (q) { recentSearches = pushRecentSearch(recentSearches, q, RECENT_SEARCH_MAX); try { localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(recentSearches)); } catch { /* 保存できなくても動く */ } }
     if (r.channelId) { channelsLink?.open(r); frame?.closeList(); return; }
     const hit = r.hit?.uuid ? r.hit : null;
-    openRow(r.id, hit ? { uuid: hit.uuid, role: hit.role, query: q, speaker: scope.speaker } : null);
+    openRow(r.id, hit ? { uuid: hit.uuid, role: hit.role, query: q, speaker: scope.speaker } : null, r.hostId ?? 'local');
   }
 
-  function resultView(r, index, terms, sources) {
-    const key = `${r.id}:${index}`;
+  function resultView(r, index, terms, sources, multiHost = false) {
+    const key = `${r.hostId ?? 'local'}:${r.id}:${index}`;
     const matched = (text) => ({ text, ranges: findRanges(text, terms) });
     const when = r.lastModified ? relTime(r.lastModified) : '';
     const meta = [];
@@ -1714,6 +1765,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         label: [title, r.dmThread ? r.channelName : `#${r.channelName}`, when].filter(Boolean).join(", ") };
     }
     if (sources) meta.push({ className: "row-src", text: t("channels:side.home") });
+    if (multiHost && r.hostName) meta.push({ className: "row-src", text: r.hostName });
     meta.push({ className: "row-when", text: when });
     if (last.backendLabels && r.backend) meta.push({ className: "row-be-slot", text: "", logo: backendLogo(r.backend, agentTitle(r.backend)) });
     if (r.status) meta.push({ className: "row-st", text: r.status });
@@ -1722,7 +1774,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // i18n-dynamic: sidebar.search.who.
     const who = r.hit ? t(`sidebar.search.who.${r.hit.role}`) : "";
     const spoken = r.hit ? t("sidebar.search.rowWho", { who, text: r.hit.excerpt }) : "";
-    return { key, session: r.id ?? "", selected: r.id === last.currentId, meta, open: () => openResult(r),
+    return { key, session: r.id ?? "", selected: r.id === last.currentId && (r.hostId ?? 'local') === 'local', meta, open: () => openResult(r),
       heading: { ...matched(r.title), count: r.count, countLabel: r.count > 0 ? t("sidebar.search.hits", { count: r.count }) : undefined },
       excerpt: r.hit ? { text: r.hit.excerpt, ranges: r.hit.ranges, who, tool: r.hit.role === "tool", cropped: (r.hit.ranges?.[0]?.[0] ?? 0) >= 16 } : undefined,
       label: [r.title || t("session.untitled"), spoken, r.count > 0 ? t("sidebar.search.rowHits", { count: r.count }) : "", when].filter(Boolean).join(", "),
@@ -1737,13 +1789,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function renderResults(q) {
     if (!searchOn) { searchOn = true; paintMode(true); }
     wantRemote(q);
-    const { server, total, partial, rows, mixed, sources } = resultRows(q);
+    const { server, total, partial, rows, mixed, sources, unreached = [], hostNames = {} } = resultRows(q);
+    const multiHost = Object.keys(hostNames).length > 1;
     const terms = parseTerms(q);
     wait = null;
     plan = createSidebarTree();
     resultNodes = rows;
     rows.forEach((r, i) => {
-      const key = `result:${r.id}`;
+      const key = `result:${r.hostId ?? 'local'}:${r.id}`;
       addTo(plan.tree, deferred(key, 64, () => {
         const signature = JSON.stringify([r, i, terms, sources, document.documentElement.lang, Math.floor(Date.now() / 60000)]);
         const cached = renderedRows.get(key);
@@ -1756,7 +1809,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     });
     const footer = server && total > rows.length ? t("sidebar.search.more", { count: total - rows.length })
       : server && !rows.length ? (sources ? t("channels:side.search.none") : t("sidebar.search.none")) : "";
-    setSearchResults(rows.map((r, i) => resultView(r, i, terms, sources)), footer);
+    setSearchResults(rows.map((r, i) => resultView(r, i, terms, sources, multiHost)), footer);
     if (footer) {
       const note = el("div", "empty", footer);
       note.setAttribute("role", "none");
@@ -1770,6 +1823,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const countText = mixed ? t("channels:side.search.count", { count: total }) : t("sidebar.search.count", { count: total });
     $("resCount").textContent = countText;
     $("resArc").replaceChildren(...(partial ? [runMark(t("sidebar.search.searching"))] : []));
+    const missed = $("resUnreached");
+    if (missed) {
+      const line = unreachedLine(unreached, hostNames, hostStatusText, (hosts) => t("sidebar.search.unreached", { hosts }));
+      missed.hidden = !line;
+      missed.textContent = line;
+    }
     const sort = $("resSort");
     sort.setAttribute("aria-pressed", String(sortMode === "recent"));
     sort.querySelector("span").textContent = sortMode === "recent" ? t("sidebar.search.sort.recent") : t("sidebar.search.sort.relevance");
@@ -1777,7 +1836,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     sort.setAttribute("aria-label", sort.title);
     // 読み上げは、本文まで探した結果が届いてから 1 度（手元の結果で 2 度言わない）
     if (server && !partial) $("resLive").textContent = rows.length ? countText : sources ? t("channels:side.search.none") : t("sidebar.search.none");
-    $("filterBtn").classList.toggle("on", filtering());
     renderChips();
     syncSearchHint();
   }
@@ -1836,7 +1894,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     syncSearchHint();
   }
   function syncRecent() {
-    const show = document.activeElement === searchBox && !searchBox.value && recentSearches.length > 0 && $("filterPop").hidden;
+    const show = document.activeElement === searchBox && !searchBox.value && recentSearches.length > 0;
     if (!show) { closeRecent(); return; }
     recentOpen = true;
     showRecent({ words: recentSearches, active: recentAt, label: t("sidebar.search.recent"), select: useRecent, close: closeRecent });
@@ -1921,7 +1979,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // ---- 浮く面 --------------------------------------------------------------
 
-  const pops = ["filterPop", "iconPop"];
+  const pops = ["iconPop"];
   const closePops = (except) => {
     for (const id of pops) {
       if (id !== except) {
@@ -1948,89 +2006,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     b.onclick = onClick;
     return b;
   }
-
-  // フィルター。作業ディレクトリ × 状態、AND。候補が多いので上に絞り込みの欄、下は面の中でスクロール
-  $("filterBtn").onclick = (e) => {
-    e.stopPropagation();
-    const p = $("filterPop");
-    const wasHidden = p.hidden;
-    closePops();
-    if (!wasHidden) return;
-    p.hidden = false;
-    p.replaceChildren();
-    const q = document.createElement("input");
-    q.className = "field";
-    q.placeholder = t("sidebar.filter.placeholder");
-    q.setAttribute("aria-label", t("sidebar.filter.inputLabel"));
-    const body = el("div", "pop-body");
-    p.append(q, body);
-    const dirs = new Map();
-    for (const s of last.sessions) { const dir = s.worktree?.origin ?? s.cwd; if (dir) dirs.set(dir, (dirs.get(dir) ?? 0) + 1); }
-    const counts = new Map();
-    for (const s of [...last.sessions.filter((s) => !s.bot), ...last.threads]) { const k = statusKey(s); counts.set(k, (counts.get(k) ?? 0) + 1); }
-    const pick = (f) => { f(); save(); render(); p.hidden = true; };
-    closeRecent();
-    const paint = () => {
-      const needle = q.value.trim().toLowerCase();
-      const hit = (s) => !needle || s.toLowerCase().includes(needle);
-      body.replaceChildren();
-      body.append(el("div", "head", t("sidebar.filter.agents")));
-      const agents = new Map(Object.entries(last.backendLabels ?? {}));
-      for (const s of last.sessions) if (s.backend && !agents.has(s.backend)) agents.set(s.backend, agentTitle(s.backend));
-      if (!needle) body.append(li(t("sidebar.filter.all"), null, !filter.backends.length, () => { filter.backends = []; save(); render(); paint(); }));
-      for (const [id, label] of agents) {
-        if (!hit(label) && !hit(id)) continue;
-        const on = filter.backends.includes(id);
-        const b = li(label, String(last.sessions.filter(s => s.backend === id).length), on, () => {
-          filter.backends = on ? filter.backends.filter(x => x !== id) : [...filter.backends, id]; save(); render(); paint();
-          [...body.querySelectorAll('[data-backend]')].find(x => x.dataset.backend === id)?.focus();
-        }, agentLogo(id));
-        b.dataset.backend = id; b.setAttribute("aria-pressed", String(on)); body.append(b);
-      }
-      body.append(el("div", "head", t("chat.composer.cwd")));
-      if (!needle) body.append(li(t("sidebar.filter.all"), null, filter.dir == null, () => pick(() => { filter.dir = null; })));
-      for (const [d, n] of [...dirs].sort((a, b) => b[1] - a[1])) {
-        if (!hit(d)) continue;
-        const b = li(shortDir(d) || d, String(n), filter.dir === d, () => pick(() => { filter.dir = d; }));
-        b.title = d;
-        body.append(b);
-      }
-      body.append(el("div", "head", t("sidebar.filter.status")));
-      if (!needle) body.append(li(t("sidebar.filter.all"), null, filter.status === undefined, () => pick(() => { filter.status = undefined; })));
-      for (const st of groupOrder()) {
-        if (!hit(st ?? t("session.status.none"))) continue;
-        body.append(li(st ?? t("session.status.none"), String(counts.get(st) ?? 0), filter.status === st, () => pick(() => { filter.status = st; })));
-      }
-      body.append(el("div", "head", t("sidebar.filter.period")));
-      for (const days of PERIODS) {
-        if (needle ? !days || !hit(periodLabel(days)) : false) continue;
-        body.append(li(periodLabel(days), null, filter.period === days, () => pick(() => { filter.period = days; })));
-      }
-      // 語があるときだけ。語が無ければ意味が無いので出さない
-      if (searchBox.value.trim()) {
-        body.append(el("div", "head", t("sidebar.filter.speaker")));
-        for (const [who, label] of [["any", t("sidebar.filter.all")], ["user", t("sidebar.filter.speakerUser")], ["assistant", t("sidebar.filter.speakerAssistant")]]) {
-          if (needle && (who === "any" || !hit(label))) continue;
-          body.append(li(label, null, scope.speaker === who, () => pick(() => { scope.speaker = who; })));
-        }
-        body.append(el("div", "head", t("sidebar.filter.include")));
-        for (const [key, label] of [["delegated", t("sidebar.filter.includeDelegated")], ["tools", t("sidebar.filter.includeTools")]]) {
-          if (!hit(label)) continue;
-          const b = li(label, null, scope[key], () => { scope[key] = !scope[key]; render(); paint(); });
-          b.setAttribute("aria-pressed", String(scope[key]));
-          body.append(b);
-        }
-      }
-    };
-    q.oninput = paint;
-    q.onkeydown = (e) => {
-      if (isComposingKey(e)) return;
-      if (e.key === "Escape") { e.preventDefault(); p.hidden = true; }
-      if (e.key === "Enter") { e.preventDefault(); body.querySelector(".li")?.click(); }   // 先頭の候補で確定
-    };
-    paint();
-    setTimeout(() => q.focus(), 0);
-  };
 
   // ---- アイコン選択（絵文字ピッカー）。既定はフォルダ。人間が選ぶ経路。AI は set_status で同じ値を渡せる ----
 

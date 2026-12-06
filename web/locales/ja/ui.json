@@ -2973,7 +2973,6 @@
     "closeSidebar": "サイドバーを閉じる",
     "search": "会話を検索",
     "searchTitle": "会話を検索（{{key}}）",
-    "filterTitle": "作業ディレクトリ・状態・エージェントで絞る",
     "filterOutside": "この会話はフィルター対象外です",
     "clearFilter": "絞り込みを解除",
     "update": {
@@ -3654,6 +3653,7 @@
       "rowHits_other": "一致 {{count}} 件",
       "delegated": "委譲 · {{parent}}",
       "delegatedNoParent": "委譲",
+      "unreached": "届かなかったホスト: {{hosts}}",
       "keyHint": {
         "move": "選ぶ",
         "open": "開く",
@@ -3669,13 +3669,8 @@
       "hereInside": "今いる会話はこの中。押すと開く"
     },
     "filter": {
-      "remove": "外す",
       "agent": "エージェント",
-      "place": "場所",
       "status": "状態",
-      "placeholder": "絞り込む",
-      "inputLabel": "候補を絞り込む",
-      "agents": "エージェント（複数選択）",
       "all": "すべて",
       "period": "期間",
       "periodToday": "今日",

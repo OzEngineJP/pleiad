@@ -3037,7 +3037,6 @@
     "closeSidebar": "Close sidebar",
     "search": "Search conversations",
     "searchTitle": "Search conversations ({{key}})",
-    "filterTitle": "Filter by working directory, status, or agent",
     "filterOutside": "This conversation doesn't match the filters",
     "clearFilter": "Clear filters",
     "update": {
@@ -3745,6 +3744,7 @@
       "rowHits_other": "{{count}} matches",
       "delegated": "Delegated · {{parent}}",
       "delegatedNoParent": "Delegated",
+      "unreached": "Hosts not reached: {{hosts}}",
       "keyHint": {
         "move": "Select",
         "open": "Open",
@@ -3760,13 +3760,8 @@
       "hereInside": "The current conversation is in here. Click to expand"
     },
     "filter": {
-      "remove": "Remove",
       "agent": "Agent",
-      "place": "Location",
       "status": "Status",
-      "placeholder": "Filter",
-      "inputLabel": "Filter options",
-      "agents": "Agents (multiple)",
       "all": "All",
       "period": "Period",
       "periodToday": "Today",

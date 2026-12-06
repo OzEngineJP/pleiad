@@ -43,8 +43,8 @@ function createSide(options) {
 }
 
 // createSide が触る要素の id（web/index.html の脇）。無いと getElementById が null を返して落ちるので全部置く
-const IDS = ['groups', 'q', 'fchips', 'filterBtn', 'filterOutside', 'keyHint', 'clearFilterOutside', 'newSession',
-  'settings', 'sidebar', 'qClear', 'recentPop', 'filterPop', 'resHead', 'resArc', 'resCount', 'resLive', 'resSort',
+const IDS = ['groups', 'q', 'filterMount', 'filterOutside', 'keyHint', 'clearFilterOutside', 'newSession',
+  'settings', 'sidebar', 'qClear', 'recentPop', 'resHead', 'resArc', 'resCount', 'resUnreached', 'resLive', 'resSort',
   'searchHint', 'sideUndo'];
 
 /** dom-stub（document.createElement だけ）に、createSide が要る面を足す。終わったら元に戻す（同じ worker の後の suite へ残さない） */
