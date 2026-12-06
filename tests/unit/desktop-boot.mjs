@@ -152,6 +152,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './server-restart.cjs': { createServerRestarter: options => { calls.restarterOptions = options; return { restart: async () => { calls.restarts++; calls.order.push('restart'); return typeof restart === 'function' ? restart(calls) : restart; } }; } },
     './worker-messages.cjs': workerMessages,
     './login-item.cjs': loginItem,
+    './legacy-cleanup.cjs': { removeLegacyUpdaterCache: () => false },
     './plus-link.cjs': plusLink,
     './switch.cjs': {
       startSwitch: options => { const control = { replacing: false, cancelled: false, cancel() { this.cancelled = true; }, options }; calls.switches.push(control); return control; },

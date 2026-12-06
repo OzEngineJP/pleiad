@@ -4,6 +4,7 @@
 //   new      新しい内部名の版を模す（appId test.pleiad.zdrevertnew）。build/installer.nsh を、そのまま（自分の GUID なので片付けは働かない）
 //   old      古い内部名の版を模す（appId test.pleiad.zdrevertold）。build/installer.nsh の PLEIAD_NEW_GUID を new の GUID にして、片付けを働かせる
 //   control  old と同じ appId で、PLEIAD_NEW_GUID をどれにも当たらない値にしたもの。片付けが無い旧版の動き（2 つ並ぶ）を見せる対照
+// どの変種も PLEIAD_OLD_GUID は何にも当たらない値（前向きの移行の処理は止める。それは scripts/zero-downtime/forward が試す）
 // 本物の build/installer.nsh を include するので、本番の NSIS の処理をそのまま試せる。本物の GUID は PLEIAD_NEW_GUID の既定値として本番の版に入る
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,7 +44,8 @@ export function buildVariant(name, work = workDir()) {
   // 本物の installer.nsh を include する前に、PLEIAD_NEW_GUID を試験用の値にする。
   // PLEIAD_TEST_SILENT_DIALOG は試験のビルドだけに入れる（template 既定のエラーの窓に /SD IDOK を付け、黙って入れる試験が窓で止まらないようにする）。製品のビルドには入れない
   const include = path.join(dir, 'installer-test.nsh');
-  fs.writeFileSync(include, `!define PLEIAD_NEW_GUID "${guid}"\n!define PLEIAD_TEST_SILENT_DIALOG\n!include "${installerNsh}"\n`);
+  // 前向きの移行（旧 GUID の版の引き継ぎ・PR-7w）の部分は、旧 GUID を何にも当たらない値にして止める（本物の旧 GUID を読んで、この PC の本物の Pleiad を片付けないため）
+  fs.writeFileSync(include, `!define PLEIAD_NEW_GUID "${guid}"\n!define PLEIAD_OLD_GUID "${NO_MATCH_GUID}"\n!define PLEIAD_TEST_SILENT_DIALOG\n!include "${installerNsh}"\n`);
   const config = {
     appId: app.appId, productName: app.productName, artifactName: `${app.productName}-\${version}.\${ext}`,
     compression: 'store', npmRebuild: false, electronVersion: '44.5.1',

@@ -9,8 +9,11 @@ const { createLoginItem, attachLoginItem, HIDDEN_ARG, launchedHidden } = require
 export const name = 'desktop-login-item';
 export const title = 'OS にサインインしたら Pleiad を起動する設定: 登録するパス・引数、OS の実際の状態、静かな起動';
 
-const INSTALLED = 'C:\\Users\\u\\AppData\\Local\\Programs\\Pleiad\\Ply.exe';
-const AUMID = 'jp.ply.desktop';
+const INSTALLED = 'C:\\Users\\u\\AppData\\Local\\Programs\\Pleiad\\Pleiad.exe';
+const AUMID = 'dev.pleiad.desktop';
+/** 内部名を変える前の版が Run に書いた値の名前（旧い AUMID）と、旧い実行ファイル */
+const LEGACY_AUMID = 'jp.ply.desktop'; // legacy-name-ok
+const LEGACY_EXE = 'C:\\Users\\u\\AppData\\Local\\Programs\\Ply\\Ply.exe'; // legacy-name-ok
 
 /** 偽の electron.app。登録の呼び出しの引数を溜め、レジストリの Run の代わりの表を持つ（本物の OS には何も書かない） */
 function fakeApp({ execPath = INSTALLED, items = [], disabled = false } = {}) {
@@ -23,8 +26,9 @@ function fakeApp({ execPath = INSTALLED, items = [], disabled = false } = {}) {
       calls.set.push(settings);
       const path = settings.path ?? execPath;
       const args = settings.args ?? [];
-      app.table.items = app.table.items.filter(item => item.name !== AUMID);
-      if (settings.openAtLogin) app.table.items.push({ name: AUMID, path, args, scope: 'user', enabled: disabled ? false : settings.enabled !== false });
+      const name = settings.name ?? AUMID;
+      app.table.items = app.table.items.filter(item => item.name !== name);
+      if (settings.openAtLogin) app.table.items.push({ name, path, args, scope: 'user', enabled: disabled ? false : settings.enabled !== false });
     },
     getLoginItemSettings(options = {}) {
       calls.get.push(options);
@@ -69,7 +73,7 @@ export default async function(t) {
   }
   // 更新・再インストールで入れ先が変わった／古い版のパスが残った登録は、起動のときに今のパスへ直す
   {
-    const stale = { name: AUMID, path: 'C:\\Users\\u\\AppData\\Local\\agent-host-runtime\\app\\0.13.0-beta.2-abcd\\Ply.exe', args: ['--hidden'], scope: 'user', enabled: true };
+    const stale = { name: AUMID, path: 'C:\\Users\\u\\AppData\\Local\\agent-host-runtime\\app\\0.13.0-beta.2-abcd\\Pleiad.exe', args: ['--hidden'], scope: 'user', enabled: true };
     const app = fakeApp({ items: [stale] });
     const item = createLoginItem({ app, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, store: false });
     t.ok('古いパスの登録だけがあるとき、状態は オフ（今の exe では起動しない）', item.info().enabled === false);
@@ -80,7 +84,7 @@ export default async function(t) {
   }
   {
     // タスクマネージャーで無効にした古いパスの登録は、直しても無効のまま（利用者の選択を戻さない）
-    const app = fakeApp({ items: [{ name: AUMID, path: 'D:\old\Ply.exe', args: ['--hidden'], scope: 'user', enabled: false }] });
+    const app = fakeApp({ items: [{ name: AUMID, path: 'D:\\old\\Pleiad.exe', args: ['--hidden'], scope: 'user', enabled: false }] });
     const item = createLoginItem({ app, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, store: false });
     item.reconcile();
     t.ok('無効にされていた古い登録は、直しても無効のまま', app.calls.set[0]?.enabled === false && app.calls.set[0].path === INSTALLED, JSON.stringify(app.calls.set));
@@ -89,8 +93,40 @@ export default async function(t) {
     const app = fakeApp();
     const item = createLoginItem({ app, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, store: false });
     t.ok('登録が無い人には reconcile は何も書かない（勝手にオンにしない）', item.reconcile() === false && app.calls.set.length === 0);
-    const machine = fakeApp({ items: [{ name: AUMID, path: 'D:\\old\\Ply.exe', args: [], scope: 'machine', enabled: true }] });
+    const machine = fakeApp({ items: [{ name: AUMID, path: 'D:\\old\\Pleiad.exe', args: [], scope: 'machine', enabled: true }] });
     t.ok('全ユーザー（machine）の登録は触らない', createLoginItem({ app: machine, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, store: false }).reconcile() === false && machine.calls.set.length === 0);
+  }
+  // 内部名を変える前の版の登録（Run の値の名前が旧い AUMID・旧い exe）: reconcile が今の名前・今の exe へ引き継いで、旧い名前の値を消す
+  {
+    const legacy = { name: LEGACY_AUMID, path: LEGACY_EXE, args: ['--hidden'], scope: 'user', enabled: true };
+    const app = fakeApp({ items: [legacy] });
+    const item = createLoginItem({ app, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, legacyUserModelId: LEGACY_AUMID, store: false });
+    t.ok('旧い名前の登録だけがあるとき、状態はオフ（今の名前では登録が無い）', item.info().enabled === false);
+    t.ok('reconcile は旧い登録を今の名前・今の exe・--hidden で書き、旧い名前の値を消す', item.reconcile() === true
+      && app.table.items.length === 1 && app.table.items[0].name === AUMID && app.table.items[0].path === INSTALLED
+      && JSON.stringify(app.table.items[0].args) === JSON.stringify([HIDDEN_ARG]) && app.table.items[0].enabled === true, JSON.stringify(app.table.items));
+    t.ok('旧い名前の値は name を指定して外す', app.calls.set.some(call => call.openAtLogin === false && call.name === LEGACY_AUMID), JSON.stringify(app.calls.set));
+    t.ok('引き継いだ後は読み直してもオン・もう一度 reconcile しても書かない', item.info().enabled === true && item.reconcile() === false && app.calls.set.length === 2);
+  }
+  {
+    // 旧い登録が無効（タスクマネージャーで止めていた）なら、引き継いだ登録も無効のまま
+    const app = fakeApp({ items: [{ name: LEGACY_AUMID, path: LEGACY_EXE, args: ['--hidden'], scope: 'user', enabled: false }] });
+    const item = createLoginItem({ app, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, legacyUserModelId: LEGACY_AUMID, store: false });
+    item.reconcile();
+    t.ok('無効にされていた旧い登録は、引き継いでも無効のまま', app.table.items.length === 1 && app.table.items[0].name === AUMID && app.table.items[0].enabled === false, JSON.stringify(app.table.items));
+  }
+  {
+    // 今の名前の登録がすでにあるときは、旧い名前の値を消すだけ（今の登録は上書きしない）
+    const current = { name: AUMID, path: INSTALLED, args: ['--hidden'], scope: 'user', enabled: true };
+    const app = fakeApp({ items: [current, { name: LEGACY_AUMID, path: LEGACY_EXE, args: ['--hidden'], scope: 'user', enabled: true }] });
+    const item = createLoginItem({ app, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, legacyUserModelId: LEGACY_AUMID, store: false });
+    t.ok('今の登録がある人は、旧い名前の値を消すだけ', item.reconcile() === true && app.calls.set.length === 1 && app.calls.set[0].name === LEGACY_AUMID
+      && app.table.items.length === 1 && app.table.items[0].name === AUMID, JSON.stringify(app.calls.set));
+    // 旧い名前も今の名前も無い人には何も書かない・全ユーザー（machine）の旧い値には触れない
+    const none = fakeApp();
+    t.ok('旧い登録が無い人には何も書かない', createLoginItem({ app: none, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, legacyUserModelId: LEGACY_AUMID, store: false }).reconcile() === false && none.calls.set.length === 0);
+    const machine = fakeApp({ items: [{ name: LEGACY_AUMID, path: LEGACY_EXE, args: [], scope: 'machine', enabled: true }] });
+    t.ok('旧い名前の全ユーザー（machine）の値は触れない', createLoginItem({ app: machine, platform: 'win32', execPath: INSTALLED, appUserModelId: AUMID, legacyUserModelId: LEGACY_AUMID, store: false }).reconcile() === false && machine.calls.set.length === 0);
   }
   // 使えない構成: 開発起動・Store の MSIX・Linux。呼んでも登録しない
   for (const [label, options] of [
@@ -118,9 +154,9 @@ export default async function(t) {
     t.ok('macOS の隠し起動は wasOpenedAtLogin で分かる', item.launchedHidden([]) === true);
   }
   // 静かな起動の判定（引数）
-  t.ok('--hidden があれば静かな起動', launchedHidden(['C:\\Ply.exe', '--hidden']) === true);
-  t.ok('--hidden が無ければ普通の起動', launchedHidden(['C:\\Ply.exe']) === false && launchedHidden(undefined) === false);
-  t.ok('似た引数（--hidden-x）は静かな起動にしない', launchedHidden(['Ply.exe', '--hidden-x']) === false);
+  t.ok('--hidden があれば静かな起動', launchedHidden(['C:\\Pleiad.exe', '--hidden']) === true);
+  t.ok('--hidden が無ければ普通の起動', launchedHidden(['C:\\Pleiad.exe']) === false && launchedHidden(undefined) === false);
+  t.ok('似た引数（--hidden-x）は静かな起動にしない', launchedHidden(['Pleiad.exe', '--hidden-x']) === false);
 
   // main の配線: 登録する exe は main 自身の process.execPath（インストーラーが置いた exe）。版ごとの実行場所のパスは使わない
   {
@@ -131,6 +167,15 @@ export default async function(t) {
     const args = relaunch([INSTALLED, '--hidden', '--lifecycle-restart=old', '--no-sandbox']);
     t.ok('main.cjs: 再起動の relaunch は --hidden と以前の依頼番号を引き継がない',
       /app\.relaunch\(\{ args: relaunchArgs\(process\.argv\) \}\)/.test(main) && args.join() === '--no-sandbox');
+  }
+
+  // main の AUMID: 新しい名前（electron-builder.yml の appId と同じ）。旧い名前は引き継ぎ用にだけ渡す
+  {
+    const main = fs.readFileSync(new URL('../../desktop/main.cjs', import.meta.url), 'utf8');
+    const builder = fs.readFileSync(new URL('../../electron-builder.yml', import.meta.url), 'utf8');
+    const appId = /^appId:\s*(\S+)/m.exec(builder)?.[1];
+    t.ok('main.cjs: AUMID は electron-builder.yml の appId と同じ（開発起動は .dev を付ける）', appId === AUMID && main.includes(`app.isPackaged ? '${appId}' : '${appId}.dev'`));
+    t.ok('main.cjs: 旧い AUMID は legacyUserModelId にだけ渡す', /legacyUserModelId: LEGACY_APP_USER_MODEL_ID/.test(main) && /LEGACY_APP_USER_MODEL_ID = 'jp\.ply\.desktop'/.test(main) && !/setAppUserModelId\(LEGACY/.test(main));
   }
 
   // サーバーからの依頼（pleiad_control の設定）を受けて main が答える橋
