@@ -237,7 +237,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 /* 脇の右端の幅の境目。掴める幅と見える細い丸い棒はファイルプレビューの境目（file-preview.css）と同じ */
 #sidebar > .side-resize{inset:0 -4px 0 auto}
 .side-resize.dragging::before{background:var(--surface-3)}
-body:has(.side-resize.dragging){cursor:col-resize;user-select:none}
+:root.side-resizing body{cursor:col-resize;user-select:none}
 @media (max-width:700px){.side-resize{display:none}}
 /* 脇とデスクトップのタイトルバーは共通の面を使う */
 #sidebar,.titlebar{background:var(--surface-0);background-image:radial-gradient(var(--line-faint) 1px,transparent 1.2px);background-size:24px 24px}

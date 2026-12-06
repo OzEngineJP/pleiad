@@ -25,9 +25,11 @@ export default async function (t) {
     && root.style.getPropertyValue('--side-w-saved') === '368px');
 
   handle.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, clientX: 368 }));
+  const grabbing = root.classList.contains('side-resizing') && handle.classList.contains('dragging');
   handle.onpointermove?.(new window.MouseEvent('pointermove', { bubbles: true, clientX: 450 }));
   handle.onpointerup?.(new window.MouseEvent('pointerup', { bubbles: true, clientX: 450 }));
   t.ok('ドラッグで広げてブラウザーに保存する', handle.getAttribute('aria-valuenow') === '450' && window.localStorage.getItem(SIDEBAR_WIDTH_KEY) === '450');
+  t.ok('掴んでいる間だけ root に side-resizing が付き、離すと外れる', grabbing && !root.classList.contains('side-resizing') && !handle.classList.contains('dragging'));
 
   handle.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft' }));
   t.ok('左矢印で 16px 縮めて保存する', handle.getAttribute('aria-valuenow') === '434' && window.localStorage.getItem(SIDEBAR_WIDTH_KEY) === '434');
