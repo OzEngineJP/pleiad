@@ -8,7 +8,7 @@ import { mountMainConversationDrafts } from '../generated/client-conversation.mj
 import { createClientNativeRoutes } from '../view-address.mjs';
 import { mountClientChannels } from '../channels/index.mjs';
 import { mountClientNotificationInbox } from '../notification-inbox.mjs';
-import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from '../generated/react.mjs';
+import { createBotFolders, createBotIdentity, createBotOnboarding, createBotPage, createChannelComposer, createChannelPosts, createComposerNotices, createDeleteConfirmation, createRoutingCandidateUsage, createThreadComposer, openRoutineDialog } from '../generated/react.mjs';
 import { randomId } from '../dom.mjs';
 import { createClientFramePresentation } from '../ui/data/frame-presentation.mjs';
 import { createConversationPanels } from '../ui/side-tools/conversation-panels.mjs';
@@ -82,15 +82,15 @@ export function wirePanels() {
   ({ voiceUi: app.voiceUi } = app.chatVoice.initVoice());
   ({ botEnablement: app.botEnablement, channelsUi: app.channelsUi } = mountClientChannels({
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
-    createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
-    createRoutingCandidateUsage, openRoutineDialog, mountTodoControls, mountTodoRow,
+    createBotOnboarding, createBotPage, createChannelComposer, createChannelPosts, createComposerNotices,
+    createDeleteConfirmation, createRoutingCandidateUsage, createThreadComposer, openRoutineDialog, mountTodoControls, mountTodoRow,
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
     mountTodoMap, mountTodoStack,
     transport: app.transport, $: app.$, sessionStore: app.sessionStore, initialNativeRoute: app.initialNativeRoute, nativeNavigation: app.nativeNavigation,
     voiceUi: app.voiceUi, channelActions: app.channelActions, renderOutbox, narrowView: app.narrowView, setDrawer: app.setDrawer, state: app.state,
     filePreview: app.filePreview, side: app.side, whenOnline: app.whenOnline, traceWaitingDraw: app.traceWaitingDraw, questionCard: app.questionCard,
     permissionCard: app.permissionCard, watchingNow: app.watchingNow, noteNativeAddress: app.noteNativeAddress, renderSessions: app.renderSessions, usageSource: app.usageSource,
-    agentRows: app.agentRows, rowAgent: app.rowAgent, cwdOptions: app.cwdOptions, openMemorySettings: app.openMemorySettings, runtime: app.runtime,
+    agentRows: app.agentRows, rowAgent: app.rowAgent, cwdOptions: app.cwdOptions, openMemorySettings: app.openMemorySettings, runtime: app.runtime, plusHost: app.plusHost,
     connChoices: app.connChoices, capsOf: app.capsOf, claudeAccounts: app.claudeAccounts, agentAccounts: app.agentAccounts, openAgentConns: app.openAgentConns,
     watchSessions: app.watchSessions, backgroundItems: app.backgroundItems, channelTaskListeners: app.channelTaskListeners, openWork: app.openWork, linkDelegateCard: app.linkDelegateCard,
     channelRoots: app.channelRoots, paintDelegateCards: app.paintDelegateCards, setSidebar: app.setSidebar, conversationSupport: app.conversationSupport, labelOf: app.labelOf,

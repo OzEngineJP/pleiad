@@ -1492,6 +1492,21 @@
       "input": "5fb08bd9af74"
     },
     {
+      "id": "channels.setThreadPlace",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "a19a7137f421"
+    },
+    {
       "id": "channels.setThreadStatus",
       "risk": "write",
       "riskOf": false,

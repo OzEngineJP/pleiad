@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { moveItem } from '../../web/reorder.mjs';
-import { applyPatch, diffFromDefaults } from '../../web/routing-levels.mjs';
+import { applyPatch, diffFromDefaults } from '../../web/routing-patch.mjs';
 import { normalizeSettings } from '../../core/delegation-routing.mjs';
 
 export const name = 'delegation-order';

@@ -13,9 +13,9 @@ function Icon({ path }: { path: string }) {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>;
 }
 
-type Folder = { path: string; accessLabel: string; toggleLabel: string; removeLabel: string };
-type Props = {
-  folders: Folder[];
+export type BotFolderRow = { path: string; accessLabel: string; toggleLabel: string; removeLabel: string };
+export type BotFoldersProps = {
+  folders: BotFolderRow[];
   unlimited: boolean;
   allLabel: string;
   emptyLabel: string;
@@ -25,7 +25,7 @@ type Props = {
   remove: (path: string) => void;
 };
 
-function BotFolders({ folders, unlimited, allLabel, emptyLabel, toggleTitle, removeTitle, toggle, remove }: Props) {
+export function BotFolders({ folders, unlimited, allLabel, emptyLabel, toggleTitle, removeTitle, toggle, remove }: BotFoldersProps) {
   const rows = folders.map(({ path, accessLabel, toggleLabel, removeLabel }) => (
     <div className="bp-fold" data-path={path} key={path}>
       <Icon path={folderPath} />
@@ -43,7 +43,7 @@ function BotFolders({ folders, unlimited, allLabel, emptyLabel, toggleTitle, rem
   return rows.length > 0 ? rows : <p className="bp-empty">{emptyLabel}</p>;
 }
 
-type PickerProps = {
+export type FolderPickerProps = {
   opener: HTMLButtonElement;
   labels: { title: string; placeholder: string; path: string; choose: string };
   close: () => void;
@@ -53,11 +53,11 @@ type PickerProps = {
   browse: (box: HTMLElement, error: HTMLElement, done: (path: string) => void) => (path: string) => void;
 };
 
-function FolderPicker({ opener, labels, close, pick, check, chooseFolder, browse }: PickerProps) {
+export function FolderPicker({ opener, labels, close, pick, check, chooseFolder, browse }: FolderPickerProps) {
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const browseError = useRef<HTMLParagraphElement>(null);
-  const browseFolders = useRef<ReturnType<PickerProps['browse']>>(null);
+  const browseFolders = useRef<ReturnType<FolderPickerProps['browse']>>(null);
   const checkRevision = useRef(0);
   const [error, setError] = useState('');
   const bounds = opener.getBoundingClientRect();
@@ -118,7 +118,7 @@ export function createBotFolders(createRoot: MountRoot, target: HTMLElement) {
   const root = createRoot(target);
   const picker = createRoot(document.createDocumentFragment());
   return {
-    render: (props: Props) => flushSync(() => root.render(<BotFolders {...props} />)),
-    showPicker: (props: PickerProps | null) => flushSync(() => picker.render(props && <FolderPicker {...props} />)),
+    render: (props: BotFoldersProps) => flushSync(() => root.render(<BotFolders {...props} />)),
+    showPicker: (props: FolderPickerProps | null) => flushSync(() => picker.render(props && <FolderPicker {...props} />)),
   };
 }
