@@ -128,7 +128,8 @@ export default withReactHistory(async function (t) {
     task.includes('conversationSupport.childTimeline(item.childId)')
     && json(reads) === json([['loadSession', { sessionId: 'child', live: true }]]));
   t.ok('詳細は出来事を畳んで保存済みの履歴の後ろに足す',
-    task.includes('streamMessages(data.stream?.events') && task.includes('[...(data.messages ?? []), ...live.messages]'));
+    task.includes('streamMessages(data.stream?.events') && task.includes('const saved = data.messages ?? []')
+    && task.includes('messages: [...saved, ...live.messages]'));
   t.ok('指示の行は畳んだ発言を含めた一覧へ受け付けた位置で置く（件数ではなく ID で照合）', task.includes('instructions: instructionData.instructions ?? []'));
 
   // 受付の出来事（taskInstruction）は、受け付けた位置に発言の印を置く。状態は instructions の記録が正
