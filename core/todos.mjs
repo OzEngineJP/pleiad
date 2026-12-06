@@ -10,6 +10,7 @@ import { isTaskId } from './legacy-names.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { openData } from './data-schema.mjs';
 import { todoTable } from './db.mjs';
+import { parseThreadTodoScope, todoScopeOf } from './bots/todo-scope.mjs';
 
 export const TODO_STATUSES = Object.freeze(['todo', 'doing', 'done']);
 export const LINK_KINDS = Object.freeze(['file', 'dir', 'url']);
@@ -182,14 +183,20 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
   const renumber = items => items.forEach((t, i) => { t.order = i + 1; });
   /**
    * 保存して { rev, items（全件）, touched, removed } を返す。touched・removed は前の並び（previous）からの差
-   * （ops が AI へ変わった項目だけ返すのに使う。画面へ配る onChange は全件のまま）
+   * （ops が AI へ変わった項目だけ返すのに使う。画面へ配る onChange は全件のまま）。
+   * thread の持ち主には、変更を配る先（同じ bot・スレッドの会話の sessionId。members）を付ける
    */
   const commit = (scope, previous, items, removed, changed, by) => {
     const cycle = cycleIn(items);
     if (cycle) throw new TodoError('CYCLE', `"after" would make a loop (at ${cycle})`, { id: cycle });
     const rev = open().replace(scope.kind, scope.id, items, removed);
     const out = { rev, items: view(items) };
-    try { onChange({ scope, rev, items: out.items, changed, by }); } catch { /* 配るのに失敗しても保存は済んでいる */ }
+    let eventScope = scope;
+    if (scope.kind === 'thread') {
+      const parsed = parseThreadTodoScope(scope.id);
+      eventScope = { ...scope, members: parsed ? open().threadSessions(parsed.botId, parsed.threadId) : [] };
+    }
+    try { onChange({ scope: eventScope, rev, items: out.items, changed, by }); } catch { /* 配るのに失敗しても保存は済んでいる */ }
     return { ...out, ...touchedOf(view(previous), out.items) };
   };
   const afterIds = (list, known, self) => {
@@ -204,17 +211,30 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     return out;
   };
 
-  /** 結べるのは同じ会話から出した委譲だけ。別の会話の委譲と分かったら保存のときに断る（会話でない持ち主・まだ記録に無い委譲は見ない） */
+  /**
+   * 委譲がこの持ち主のものか。session はその会話から出た委譲だけ。thread は同じ bot・スレッドのどの会話から出た委譲も
+   * （候補の切り替えで会話が変わっても、前の会話から結んだ委譲を今の会話から直せる）。会話でない持ち主・記録に無い委譲は見ない
+   */
+  const ownsTask = (scope, task) => {
+    const parent = task?.parentSessionId;
+    if (typeof parent !== 'string') return false;
+    if (scope.kind === 'session') return parent === scope.id;
+    if (scope.kind !== 'thread') return false;
+    const owner = todoScopeOf(parent, open().botOf(parent));
+    return owner.kind === 'thread' && owner.id === scope.id;
+  };
+
+  /** 結べるのはこの持ち主から出した委譲だけ。別の持ち主の委譲と分かったら保存のときに断る */
   const taskChecker = scope => taskId => {
-    if (scope.kind !== 'session') return;
+    if (scope.kind !== 'session' && scope.kind !== 'thread') return;
     const task = taskOf(taskId);
-    if (task && task.parentSessionId !== scope.id) throw new TodoError('TASK_OWNER', `task ${taskId} was not delegated from conversation ${scope.id}`, { taskId, sessionId: scope.id });
+    if (task && !ownsTask(scope, task)) throw new TodoError('TASK_OWNER', `task ${taskId} was not delegated from ${scope.kind} ${scope.id}`, { taskId, sessionId: scope.id });
   };
 
   function syncItem(scope, item) {
-    if (scope.kind !== 'session' || !item.external?.taskId) return false;
+    if ((scope.kind !== 'session' && scope.kind !== 'thread') || !item.external?.taskId) return false;
     const task = taskOf(item.external.taskId);
-    return task?.parentSessionId === scope.id && applyTask(item, task);
+    return ownsTask(scope, task) && applyTask(item, task);
   }
 
   /** changes を並び（写し）に順に当てて、新しい並びと changed を返す（update と、remove のつなぎ直しが共用） */
@@ -260,9 +280,14 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       return { id, name };
     },
     removeSession(id) { open().removeScope('session', id); },
+    /** 持ち主ごと消す（チャンネルの削除で、そのチャンネルのスレッドの ToDo を消す） */
+    removeScope(scope) {
+      const s = scopeOf(scope);
+      open().removeScope(s.kind, s.id);
+    },
     syncTasks() {
-      for (const id of open().linkedSessions()) {
-        const scope = { kind: 'session', id };
+      for (const { kind, id } of open().linkedScopes()) {
+        const scope = { kind, id };
         const { items } = read(scope);
         const previous = items.map(t => ({ ...t }));
         const changed = [];

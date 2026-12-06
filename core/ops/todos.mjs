@@ -11,6 +11,7 @@ import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { byAgent } from './redact.mjs';
 import { TODO_LINKS_MAX, TODO_PATH_MAX, TODO_STATUSES, TODO_TITLE_MAX, TODO_URL_MAX, LINK_KINDS, todoCounts } from '../todos.mjs';
+import { todoScopeOf } from '../bots/todo-scope.mjs';
 
 const D = (id, key) => `agent:ops.todos.${id}.${key}`;
 const RISK_REASON = "A to-do item is a note inside one conversation. Writing it sends nothing, deletes no work and widens no permission; it is removed together with the conversation. A human can edit another conversation's to-dos too, so an agent is treated the same";
@@ -46,7 +47,7 @@ const itemOut = z.object({
 });
 const countsOut = z.object({ total: z.number().int(), todo: z.number().int(), doing: z.number().int(), done: z.number().int(), waiting: z.number().int() });
 const listOut = z.object({
-  sessionId: z.string().optional(), botId: z.string().optional(), scopeKind: z.enum(['session','bot']).optional(), scopeId: z.string().optional(), rev: z.number().int(), items: z.array(itemOut),
+  sessionId: z.string().optional(), botId: z.string().optional(), scopeKind: z.enum(['session','thread','bot']).optional(), scopeId: z.string().optional(), rev: z.number().int(), items: z.array(itemOut),
   counts: countsOut.optional(), matched: z.number().int().optional(), nextOffset: z.number().int().optional(),
 });
 /**
@@ -54,13 +55,15 @@ const listOut = z.object({
  * 名前を result にしないのは、invoke の包み（{ result }）を剥がす使い手（response.result ?? response）と取り違えないため
  */
 const writeOut = z.object({
-  sessionId: z.string().optional(), botId: z.string().optional(), scopeKind: z.enum(['session','bot']).optional(), scopeId: z.string().optional(), rev: z.number().int(), returned: z.enum(['changed', 'all']), items: z.array(itemOut),
+  sessionId: z.string().optional(), botId: z.string().optional(), scopeKind: z.enum(['session','thread','bot']).optional(), scopeId: z.string().optional(), rev: z.number().int(), returned: z.enum(['changed', 'all']), items: z.array(itemOut),
   removed: z.array(z.string()).optional(), counts: countsOut,
 });
 
 /**
  * AI は sessionId を省けば自分の会話。画面は sessionId か botId を渡す。botId なら scope kind 'bot'。
- * botId: 'self' は、bot の会話から自分の bot（memory の layer: 'self' と同じ）。bot でない会話では断る
+ * botId: 'self' は、bot の会話から自分の bot（memory の layer: 'self' と同じ）。bot でない会話では断る。
+ * 会話の持ち主は core/bots/todo-scope.mjs の 1 つの関数で決める（bot のスレッドの会話は「bot とスレッド」）。
+ * anchor は呼ばれた会話の sessionId（スレッドの持ち主でも、存在の確認と画面の照合はこの会話で行う）
  */
 async function targetScope(ctx, given, bot) {
   if (given && bot) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'sessionId and botId cannot be used together' }));
@@ -72,16 +75,20 @@ async function targetScope(ctx, given, bot) {
   if (bot) return { kind: 'bot', id: bot };
   const id = given ?? (byAgent(ctx) ? ctx.actor?.sessionId : null);
   if (!id) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.sessionRequired'));
-  return { kind: 'session', id };
+  let own = null;
+  try { own = (await ctx.botOfSession?.(id)) ?? null; } catch { /* 読めなければ会話ごと */ }
+  return { ...todoScopeOf(id, own), anchor: id };
 }
-const scopeOut = scope => scope.kind === 'bot'
-  ? { botId: scope.id, scopeKind: 'bot', scopeId: scope.id }
-  : { sessionId: scope.id, scopeKind: 'session', scopeId: scope.id };
+const scopeOut = scope => {
+  if (scope.kind === 'bot') return { botId: scope.id, scopeKind: 'bot', scopeId: scope.id };
+  if (scope.kind === 'thread') return { sessionId: scope.anchor ?? scope.id, scopeKind: 'thread', scopeId: scope.id };
+  return { sessionId: scope.id, scopeKind: 'session', scopeId: scope.id };
+};
 const missing = (ctx, id) => new OpError('SESSION_NOT_FOUND', agentT(ctx.locale, 'ops.errors.SESSION_NOT_FOUND', { id }));
-async function requireScope(ctx, { kind, id }) {
+async function requireScope(ctx, { kind, id, anchor }) {
   if (kind === 'bot') {
     if (!(await ctx.bots.get({ botId: id }))) throw new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id }));
-  } else if (!(await ctx.sessions.get(id))) throw missing(ctx, id);
+  } else if (!(await ctx.sessions.get(anchor ?? id))) throw missing(ctx, anchor ?? id);
 }
 /** 書いた人。AI は自分の会話のエージェント（画面の「Claude が完了」の名前に使う） */
 async function byOf(ctx) {

@@ -368,6 +368,77 @@ export function migrateSchema5To6(dir, { now = new Date(), afterMemoryDelete, af
   } finally { db.close(); }
 }
 
+/**
+ * 形式 6 → 7（bot のスレッドの会話の ToDo を「bot とスレッド」の持ち主へまとめる。Issue #462）。
+ * 候補の切り替え（#261）で同じスレッドに会話が増えると、会話ごとの一覧が分かれ、パネルから前の項目が消えていた。
+ * bot の脇の記録が kind 'thread' の会話の session の ToDo を、`${botId}:${threadId}` の持ち主 1 つへ移す。
+ * 並びは会話の作成順（sessions.seq）→ 項目の順（ord・created_at）。ord は 1 から振り直し、行の id と作成の記録は変えない。
+ * 元の会話の todo_scopes は消し、スレッドの版（rev）は元の会話の最大の版を継ぐ（クライアントの ifRev を飛ばさない）。
+ * DB 全体と data-schema.json を backup-schema6-<日時>/ へ写してから 1 つのトランザクションで移し、読み戻して確かめてから番号を 7 にする。
+ * 失敗したら番号は 6 のまま。2 回流しても、移す行がもう無いので同じ結果になる。
+ * options.afterTodosMerge(db) はテスト用（移した後・確定前に失敗を差し込む）
+ */
+export function migrateSchema6To7(dir, { now = new Date(), afterTodosMerge } = {}) {
+  assertNotGuarded(dir, 'merge thread to-dos in');
+  const reason = checkDb(dbPath(dir));
+  if (reason) throw new Error(`pleiad.db: ${reason}`);
+  let backup = path.join(dir, `backup-schema6-${stamp(now)}`);
+  for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema6-${stamp(now)}-${n}`);
+  fs.mkdirSync(backup, { recursive: true });
+  const db = new (loadSqlite().DatabaseSync)(dbPath(dir));
+  try {
+    db.prepare('VACUUM INTO ?').run(dbPath(backup));
+    if (exists(path.join(dir, 'data-schema.json'))) fs.copyFileSync(path.join(dir, 'data-schema.json'), path.join(backup, 'data-schema.json'));
+    transaction(db, () => {
+      const count = () => Number(db.prepare('SELECT COUNT(*) AS n FROM todos').get().n);
+      const total = count();
+      const rows = db.prepare(`SELECT t.id, t.scope_id AS scopeId, t.ord, s.seq AS seq,
+          json_extract(f.value, '$.botId') AS botId, json_extract(f.value, '$.threadId') AS threadId
+        FROM todos t
+        JOIN session_fields f ON f.session_id = t.scope_id AND f.field = 'bot'
+        JOIN sessions s ON s.session_id = t.scope_id
+        WHERE t.scope_kind = 'session'
+          AND json_extract(f.value, '$.kind') = 'thread'
+          AND json_extract(f.value, '$.botId') IS NOT NULL
+          AND json_extract(f.value, '$.threadId') IS NOT NULL
+        ORDER BY s.seq, t.ord, t.created_at, t.id`).all();
+      const groups = new Map();
+      for (const row of rows) {
+        const scopeId = `${row.botId}:${row.threadId}`;
+        if (!groups.has(scopeId)) groups.set(scopeId, { scopeId, sourceIds: new Set(), items: [] });
+        const group = groups.get(scopeId);
+        group.sourceIds.add(row.scopeId);
+        group.items.push(row);
+      }
+      const expected = [];
+      const revOf = (kind, id) => Number(db.prepare('SELECT rev FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').get(kind, id)?.rev ?? 0);
+      for (const group of groups.values()) {
+        let rev = revOf('thread', group.scopeId);
+        for (const id of group.sourceIds) rev = Math.max(rev, revOf('session', id));
+        group.items.forEach((row, index) => {
+          db.prepare("UPDATE todos SET scope_kind = 'thread', scope_id = ?, ord = ? WHERE id = ? AND scope_kind = 'session' AND scope_id = ?")
+            .run(group.scopeId, index + 1, row.id, row.scopeId);
+          expected.push({ id: row.id, scopeId: group.scopeId, ord: index + 1 });
+        });
+        for (const id of group.sourceIds) db.prepare("DELETE FROM todo_scopes WHERE scope_kind = 'session' AND scope_id = ?").run(id);
+        db.prepare("INSERT INTO todo_scopes (scope_kind, scope_id, rev) VALUES ('thread', ?, ?) ON CONFLICT (scope_kind, scope_id) DO UPDATE SET rev = excluded.rev")
+          .run(group.scopeId, rev);
+      }
+      afterTodosMerge?.(db);
+      if (expected.length) {
+        const ids = expected.map(row => row.id);
+        const got = db.prepare(`SELECT id, scope_id AS scopeId, ord FROM todos WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id`).all(...ids)
+          .map(row => ({ id: row.id, scopeId: row.scopeId, ord: row.ord }));
+        const want = [...expected].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        if (!isDeepStrictEqual(got, want)) throw new Error('read-back differs from the merged thread to-dos');
+      }
+      if (count() !== total) throw new Error('the number of to-dos changed while merging');
+    });
+    writeSchemaFile(dir, 7);
+    return { backup, counts: {} };
+  } finally { db.close(); }
+}
+
 /** 番号確定後の片付けを再開する。移行後の予期しない旧ログ追記は保全して停止する。 */
 export function finishMemoryLogMigration(dir, { remove = file => fs.rmSync(file, { force: true }) } = {}) {
   const log = path.join(dir, 'memory', 'log.jsonl');

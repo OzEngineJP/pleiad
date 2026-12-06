@@ -14,6 +14,7 @@ import { LOOP_TEXT_MAX } from '../brain/answer.mjs';
 import { slashPath } from '../git-root.mjs';
 import { MEMORY_TIERS, WORKSPACE_MAX, oneLine } from '../memory/store.mjs';
 import { MEMORY_KINDS, MEMORY_STATUSES, WEIGHT_MIN, WEIGHT_MAX } from '../memory/strength.mjs';
+import { todoScopeOf } from '../bots/todo-scope.mjs';
 
 const D = (id, key) => `agent:ops.memory.${id}.${key}`;
 
@@ -133,7 +134,8 @@ async function redirectPromise(ctx, who, err, { text, sources }) {
   if (!note || [...note].length > LOOP_TEXT_MAX) throw err;
   const backend = (await ctx.sessions?.get(who.sessionId).catch(() => null))?.row?.backend;
   const session = await ctx.botOfSession?.(who.sessionId);
-  const scope = { kind: 'session', id: who.sessionId };
+  // スレッドの会話なら「bot とスレッド」の一覧へ（todos.* と同じ変換。Issue #462）
+  const scope = todoScopeOf(who.sessionId, session);
   const by = backend ? { kind: 'agent', backend: String(backend) } : { kind: 'agent' };
   try {
     const existing = ctx.todos.list(scope).items.find(item => item.text === note && item.status !== 'done');

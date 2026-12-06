@@ -34,6 +34,7 @@ import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
+import { channelThreadScopes } from './bots/todo-scope.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, carryMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
@@ -1375,6 +1376,10 @@ const todoBoards = createTodoBoards(plusSession);
 const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTasks?.todoState(id),
   onChange: ({ scope, rev, items, changed, by }) => {
     if (scope.kind === 'session') emitGlobal({ type: 'todosChanged', sessionId: scope.id, scopeKind: 'session', scopeId: scope.id, rev, items, changed, by });
+    // スレッドの持ち主の変更は、同じ bot・スレッドの会話すべてへ配る（画面は開いている会話の sessionId で照合する）
+    if (scope.kind === 'thread') {
+      for (const sessionId of scope.members ?? []) emitGlobal({ type: 'todosChanged', sessionId, scopeKind: 'thread', scopeId: scope.id, rev, items, changed, by });
+    }
     if (scope.kind === 'bot') emitGlobal({ type: 'todosChanged', botId: scope.id, scopeKind: 'bot', scopeId: scope.id, rev, items, changed, by });
     if (scope.kind === 'list') emitGlobal({ type: 'todoListChanged', listId: scope.id, rev });
   } });
@@ -10408,14 +10413,17 @@ function makeBotHost() {
     sessionBusy: id => sessionBusy(id),
     refuseBotDelete: id => refuseDelete(id, { bot: true }),
     async deleteChannelSessions(channelId) {
-      const ids = new Set(Object.entries(await store.getAll())
-        .filter(([, meta]) => meta.bot?.channelId === channelId).map(([id]) => id));
+      const entries = Object.entries(await store.getAll());
+      const ids = new Set(entries.filter(([, meta]) => meta.bot?.channelId === channelId).map(([id]) => id));
+      // スレッドの ToDo は「bot とスレッド」の持ち物で、会話を消しても残る。会話を消す前に持ち主を集めて、後で持ち主ごと消す
+      const threadScopes = channelThreadScopes(entries.map(([, meta]) => meta), channelId);
       const options = { bot: true, discardQueued: true };
       for (const id of ids) await refuseDelete(id, options);
       for (const row of schedule.list()) {
         if (row.channelId === channelId || ids.has(row.sessionId)) await schedule.cancel(row.id);
       }
       for (const id of ids) await deleteSessionOf(id, options);
+      for (const id of threadScopes) sessionTodos.removeScope({ kind: 'thread', id });
       threadDrafts.removeChannel(channelId);
     },
     // スレッドを分ける（channels.branchThread）: bot の会話の発言（分けた行）を読み、切り口で会話を分ける
