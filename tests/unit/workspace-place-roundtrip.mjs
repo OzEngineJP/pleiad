@@ -166,6 +166,18 @@ export default async function (tt) {
     tt.ok('新しい会話で選んだ一覧 ["h2"] がサーバーへ保存される',
       JSON.stringify(readNew1.hosts) === '["h2"]', JSON.stringify(readNew1));
 
+    // 4b. 指摘 A: 元の会話（sourceSessionId）がある新しい会話は、サーバーが写した一覧を [] で上書きせず refresh() で読める
+    {
+      const inherited = await transport.request('newSession', { cwd: work, backend: 'fake', sourceSessionId: 'sess-b' });
+      // source がある未編集の新規会話では applyNewSession([]) を呼ばない → サーバーが写した ['h2','h3'] がそのまま残る
+      currentSid = inherited.sessionId;
+      await place.refresh();
+      const readInherited = await localConn.request('sessions.childHosts', { sessionId: inherited.sessionId });
+      tt.ok('元の会話（sourceSessionId）から作った新しい会話は、サーバーが引き継いだ一覧 ["h2","h3"] を refresh() で読める',
+        JSON.stringify(readInherited.hosts) === '["h2","h3"]' && JSON.stringify(place.place().childHostIds) === '["h2","h3"]',
+        JSON.stringify({ server: readInherited.hosts, ui: place.place().childHostIds }));
+    }
+
     // 5. 遅延した会話 A の refresh 応答が会話 B に混ざらない（非同期の追い越し防止）
     {
       let resolveA;
@@ -230,6 +242,124 @@ export default async function (tt) {
         && ctrl.childHostIds.length === 0
         && calls.length === 0,
         JSON.stringify({ oldView, calls }));
+      // 古いホスト（capabilities !== null で features なし）では applyNewSession → settle が送信を止めない
+      await ctrl.applyNewSession('old-new', []);
+      let oldSettleOk = true;
+      try { await ctrl.settle('old-new'); } catch { oldSettleOk = false; }
+      tt.ok('古いホスト（features なし）では初期保存をスキップし、settle は送信を止めない', oldSettleOk && calls.length === 0);
+    }
+
+    // 6b. 指摘 B: 能力を読めなかった（readCapabilities が null）とき 1 回だけ読み直す。それでもだめなら settle が投げて送信を止め、回復後に再送できる
+    {
+      let capAttempts = 0;
+      let capResult = null;
+      const saved = [];
+      const flakyConn = {
+        state: HOST_READY,
+        get capabilities() { return capResult; },
+        readCapabilities: async () => {
+          capAttempts++;
+          if (capAttempts === 2) capResult = { features: { childHosts: true } };
+          return capResult;
+        },
+        request: async (op, args) => { saved.push({ op, args }); return { sessionId: args.sessionId, hosts: args.hosts, changed: true }; },
+        wake: async () => {},
+        onState: () => () => {},
+      };
+      const ctrl = createWorkspacePlace({
+        connections: { hostConnection: () => flakyConn },
+        localHost: () => ({ id: 'local', name: 'PC' }),
+        remoteHosts: () => remoteHosts,
+        getCwd: () => work,
+        setCwd: () => {},
+        sessionId: () => '',
+        repaint: () => {},
+      });
+      await ctrl.applyNewSession('retry-ok', []);
+      await ctrl.settle('retry-ok');
+      tt.ok('能力取得が 1 回目だけ null でも、1 回読み直して [] を保存できる',
+        capAttempts === 2 && saved.length === 1 && JSON.stringify(saved[0].args) === JSON.stringify({ sessionId: 'retry-ok', hosts: [] }),
+        JSON.stringify({ capAttempts, saved }));
+
+      // 2 回とも null のとき: 黙って成功せず settle が投げて送信を止める。回復後に再度の settle で保存が通る
+      let failAttempts = 0;
+      let recovered = false;
+      const saved2 = [];
+      const brokenConn = {
+        state: HOST_READY,
+        get capabilities() { return recovered ? { features: { childHosts: true } } : null; },
+        readCapabilities: async () => {
+          failAttempts++;
+          return recovered ? { features: { childHosts: true } } : null;
+        },
+        request: async (op, args) => { saved2.push({ op, args }); return { sessionId: args.sessionId, hosts: args.hosts, changed: true }; },
+        wake: async () => {},
+        onState: () => () => {},
+      };
+      const ctrl2 = createWorkspacePlace({
+        connections: { hostConnection: () => brokenConn },
+        localHost: () => ({ id: 'local', name: 'PC' }),
+        remoteHosts: () => remoteHosts,
+        getCwd: () => work,
+        setCwd: () => {},
+        sessionId: () => '',
+        repaint: () => {},
+      });
+      await ctrl2.applyNewSession('retry-fail', []);
+      let blocked = false;
+      try { await ctrl2.settle('retry-fail'); } catch { blocked = true; }
+      tt.ok('能力取得が 2 回とも null なら、新しい会話が黙って制限なしで始まらないよう settle が送信を止める',
+        failAttempts === 2 && blocked && saved2.length === 0,
+        JSON.stringify({ failAttempts, blocked, saved2 }));
+      recovered = true;
+      await ctrl2.settle('retry-fail');
+      tt.ok('能力が回復したあとの再送（settle）で [] を保存して通せる',
+        saved2.length === 1 && JSON.stringify(saved2[0].args) === JSON.stringify({ sessionId: 'retry-fail', hosts: [] }),
+        JSON.stringify(saved2));
+    }
+
+    // 6c. 指摘 C: ポップを開いたまま再接続して能力が届いたら refresh() を呼び直し、「読み込んでいます…」のまま止まらない
+    {
+      let connState = 'connecting';
+      let connCaps = null;
+      const listeners = new Set();
+      let childReads = 0;
+      let repaintsC = 0;
+      const reconnectingConn = {
+        get state() { return connState; },
+        get capabilities() { return connCaps; },
+        readCapabilities: async () => connCaps,
+        request: async (op, args) => {
+          if (op === 'sessions.childHosts') { childReads++; return { sessionId: args.sessionId, hosts: ['h2'] }; }
+          return { sessionId: args.sessionId, hosts: args.hosts, changed: true };
+        },
+        wake: async () => {},
+        onState: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+      };
+      const ctrl = createWorkspacePlace({
+        connections: { hostConnection: () => reconnectingConn },
+        localHost: () => ({ id: 'local', name: 'PC' }),
+        remoteHosts: () => remoteHosts,
+        getCwd: () => work,
+        setCwd: () => {},
+        sessionId: () => 'sess-c',
+        repaint: () => { repaintsC++; },
+      });
+      // 接続が切れている間にポップを開く（refresh）→ 能力が無いので読み込み待ち（childDisabled: true）
+      await ctrl.refresh();
+      const beforeReconnect = ctrl.place();
+      tt.ok('切断中にポップを開いた直後は childDisabled: true かつ childHosts 未取得',
+        beforeReconnect.childDisabled === true && childReads === 0, JSON.stringify(beforeReconnect));
+      // ポップを開いたまま再接続して hostCapabilities が届く
+      connState = HOST_READY;
+      connCaps = { features: { childHosts: true } };
+      for (const fn of listeners) fn(connState);
+      await waitFor(() => !ctrl.place().childDisabled && ctrl.place().childHostIds.length === 1, 1000, 'auto refresh after reconnect');
+      const afterReconnect = ctrl.place();
+      tt.ok('ポップを開いたまま再接続して能力が届くと自動で refresh() し直し、["h2"] が操作可能になる',
+        childReads === 1 && afterReconnect.childDisabled === false
+        && JSON.stringify(afterReconnect.childHostIds) === '["h2"]' && repaintsC > 0,
+        JSON.stringify({ childReads, afterReconnect, repaintsC }));
     }
   } finally {
     connections?.closeAll();

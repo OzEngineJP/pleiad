@@ -209,7 +209,9 @@ export function createChatDelivery(ports) {
       if (pending?.creationRequest && !ports.creatingSession) {
         const result = await conversationWrites.create(pending.creationRequest);
         id = result.sessionId;
-        await Promise.resolve(ports.applyNewChildHosts?.(id, Array.isArray(ports.draft?.childHosts) ? ports.draft.childHosts : [])).catch(() => {});
+        const inherited = Boolean(pending.creationRequest.sourceSessionId);
+        const chosen = Array.isArray(ports.draft?.childHosts) ? ports.draft.childHosts : null;
+        if (chosen !== null || !inherited) await Promise.resolve(ports.applyNewChildHosts?.(id, chosen ?? [])).catch(() => {});
         if (result.session && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
         const blank = ports.drafts.get('');
         if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {

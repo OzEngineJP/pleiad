@@ -161,12 +161,15 @@ export function mountMainSessionSettings(ports) {
    * できた会話へ、作っている間に選んだ設定を流す（作業場所 → 選んだ順の変更）。newSession の引数に載せた分（持ち越した設定）も、
    * 覚える印（rememberModel など）とエージェントの切り替えに伴う既定への戻りは予約を通すのが正本なので、もう一度流す（同じ値なら予約は変わらない）
    */
-  function sendDraftSettings(draft, sessionId, requestedCwd) {
+  function sendDraftSettings(draft, sessionId, requestedCwd, { inherited = false } = {}) {
     const chosenCwd = draft.cwd;
     if (chosenCwd && chosenCwd !== requestedCwd) reserveSettings({ cwd: chosenCwd }, sessionId);
     for (const patch of draft.changes ?? []) reserveSettings(patch, sessionId);
-    // 新しい会話の「子にも許可」は 0 台（[]）から始め、作成直後・最初の送信の前に保存する
-    const childHosts = Array.isArray(draft.childHosts) ? draft.childHosts : [];
+    // 元の会話（sourceSessionId）があるときはサーバーが引き継いだ「子にも許可」をそのまま使い、
+    // 人が送信前に選び直したときと元の会話が無いとき（[] = 0 台）だけ保存する
+    const explicit = Array.isArray(draft.childHosts);
+    if (!explicit && inherited) return Promise.resolve();
+    const childHosts = explicit ? draft.childHosts : [];
     return Promise.resolve(ports.applyNewChildHosts?.(sessionId, childHosts)).catch(() => {});
   }
   /**

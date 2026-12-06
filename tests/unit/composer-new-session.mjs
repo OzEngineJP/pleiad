@@ -820,4 +820,37 @@ export default async function (t) {
     t.ok('sessions.setChildHosts が終わったら最初の sendMessage が送られる',
       sentChosen.length === 1 && sentChosen[0].args.prompt === '許可つき最初の送信');
   }
+
+  // 3. 指摘 A: 元の会話（sourceSessionId）から作った新しい会話は、人が選び直さなければ sessions.setChildHosts([]) で上書きしない
+  {
+    await switchTo(a.id);
+    calls.length = 0;
+    prompt.value = '';
+    const makingInherited = run('startNew()');
+    await reply('newSession', { sessionId: 's_inherited' });
+    await reply('watchSession', { empty: true });
+    await makingInherited;
+    const newArgs = calls.find(c => c.command === 'newSession')?.args;
+    const setCalls = calls.filter(c => c.command === 'invoke' && c.args?.op === 'sessions.setChildHosts' && c.args?.args?.sessionId === 's_inherited');
+    t.ok('元の会話（sourceSessionId）から作った未編集の新規会話は sessions.setChildHosts([]) を送らず、サーバーの引き継ぎを保つ',
+      newArgs?.sourceSessionId === a.id && setCalls.length === 0,
+      JSON.stringify({ newArgs, setCalls }));
+  }
+
+  // 4. 指摘 A: 元の会話（sourceSessionId）があっても、作成中に人がポップで選び直せばその一覧を保存する
+  {
+    await switchTo(a.id);
+    calls.length = 0;
+    prompt.value = '';
+    const makingOverride = run('startNew()');
+    await on.openPlace();
+    on.childHost('mac', true);
+    await reply('newSession', { sessionId: 's_inherited_override' });
+    await reply('watchSession', { empty: true });
+    await makingOverride;
+    const setCalls = calls.filter(c => c.command === 'invoke' && c.args?.op === 'sessions.setChildHosts' && c.args?.args?.sessionId === 's_inherited_override');
+    t.ok('元の会話があっても、送信前に人が選び直した一覧は sessions.setChildHosts で保存する',
+      setCalls.length === 1 && JSON.stringify(setCalls[0].args.args.hosts) === '["mac"]',
+      JSON.stringify(setCalls));
+  }
 }

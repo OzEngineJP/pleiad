@@ -569,7 +569,10 @@ export function createMainConversationSelection(ports) {
     // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の送信）なら、そこで選んだ設定（chooseSettings）を持ち越す。
     // 別の会話から作るときは、その会話の設定をサーバーが引き継ぐ（newSession の sourceSessionId）
     const carried = changes ?? (source ? [] : state.draft.changes ?? []);
-    const carriedChildHosts = Array.isArray(childHosts) ? childHosts : (source ? [] : state.draft.childHosts ?? []);
+    // 新しい会話で人が明示的に選んだ「子にも許可」（未選択は null。元の会話があればサーバーの引き継ぎを使い、無ければ [] で始める）
+    const carriedChildHosts = Array.isArray(childHosts) ? [...childHosts]
+      : source ? null
+        : Array.isArray(state.draft.childHosts) ? [...state.draft.childHosts] : null;
     const chosen = draftView(carried);
     // 別の会話から作るときは、作る前に見えていた選択を表示の元に残す（サーバーも同じ作業場所の会話からは同じ値を引き継ぐ。
     // 持ち越した変更とは別: 作成の引数には載せず、「選んだ」印（selectedSettings）も付けない）
@@ -588,7 +591,7 @@ export function createMainConversationSelection(ports) {
       backend: backend ?? chosen.backend, cwd: requestedCwd, status,
       ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) };
     // lazy の欄は作成の約束（requestId）をまだ持たない。送信の時に startNew が作り、その約束で受け取りと作成が揃う
-    const draft = { status, cwd: requestedCwd, changes: [...carried], childHosts: [...carriedChildHosts], base, created: null, ...(lazy ? {} : { creationRequest }) };
+    const draft = { status, cwd: requestedCwd, changes: [...carried], childHosts: carriedChildHosts ? [...carriedChildHosts] : null, base, created: null, ...(lazy ? {} : { creationRequest }) };
     state.draft = draft;
     const firstSend = !source && receipts.get('');
     if (!lazy && firstSend && !firstSend.sessionId && !firstSend.creationRequest) {
@@ -621,7 +624,7 @@ export function createMainConversationSelection(ports) {
         side.keep(status);
         if (result.session) ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
         draft.created = draft.sessionId = result.sessionId;
-        const childHostsSaved = sendDraftSettings(draft, result.sessionId, creationRequest.cwd);
+        const childHostsSaved = sendDraftSettings(draft, result.sessionId, creationRequest.cwd, { inherited: Boolean(creationRequest.sourceSessionId) });
         let opening;
         if (state.current === null && state.draft === draft) {
           // 開き直しと違い、欄に触らない（無効にしない・下書きを読み直さない）。写しも取らない:
@@ -643,7 +646,7 @@ export function createMainConversationSelection(ports) {
         renderSessions();
         Promise.resolve(settingsWrites.get(result.sessionId)).catch(() => {}).then(() => {
           const touched = draft.changes.length > 0 || draft.cwd !== requestedCwd;
-          if (state.draft === draft) { draft.changes = []; draft.childHosts = []; draft.base = null; draft.created = null; }
+          if (state.draft === draft) { draft.changes = []; draft.childHosts = null; draft.base = null; draft.created = null; }
           if (touched && state.current === result.sessionId) ports.syncTopbar().catch(() => {});
         }).catch(() => {});
         await opening;

@@ -254,3 +254,46 @@ test('shows unrestricted note for legacy null conversations separately from 0-ho
   expect((screen.getByRole('checkbox', { name: 'MacBook を子にも許可' }) as HTMLInputElement).disabled).toBe(true);
   expect(pop.querySelector('.host-picker-note')).toBeTruthy();
 });
+
+test('re-runs refresh when capabilities arrive while the pop stays open after reconnect', async () => {
+  let state = 'connecting';
+  let capabilities: Record<string, any> | null = null;
+  const listeners = new Set<() => void>();
+  const req = vi.fn(async (op: string) => (op === 'sessions.childHosts' ? { sessionId: 's1', hosts: ['mac'] } : {}));
+  let viewRef: { paint: (target: Loose) => void } | null = null;
+  const ctrl = createWorkspacePlace({
+    connections: {
+      hostConnection: () => ({
+        get state() { return state; },
+        get capabilities() { return capabilities; },
+        readCapabilities: async () => capabilities,
+        request: req,
+        wake: vi.fn(),
+        onState: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+      }),
+    },
+    localHost: () => ({ id: 'local', name: 'この PC' }),
+    remoteHosts: () => ({ mac: { name: 'MacBook', online: true } }),
+    getCwd: () => 'D:\\work\\app',
+    setCwd: () => {},
+    sessionId: () => 's1',
+    repaint: () => { viewRef?.paint({ cwd: 'D:\\work\\app', recent: [], place: ctrl.place() }); },
+  });
+  await ctrl.refresh();
+  const { view } = mount({ place: ctrl.place() });
+  viewRef = view;
+  fireEvent.click(screen.getByRole('button', { name: /ホスト.*この PC/ }));
+  expect(screen.getByText(/許可の一覧を読み込んでいます/)).toBeTruthy();
+  expect((screen.getByRole('checkbox', { name: 'MacBook を子にも許可' }) as HTMLInputElement).disabled).toBe(true);
+
+  // ポップを開いたまま再接続して能力が届くと、自動で refresh() が走りチェック可能になる
+  state = 'ready';
+  capabilities = { features: { childHosts: true } };
+  for (const fn of listeners) fn();
+  await waitFor(() => {
+    const box = screen.getByRole('checkbox', { name: 'MacBook を子にも許可' }) as HTMLInputElement;
+    expect(box.disabled).toBe(false);
+    expect(box.checked).toBe(true);
+  });
+  expect(req).toHaveBeenCalledWith('sessions.childHosts', { sessionId: 's1' });
+});

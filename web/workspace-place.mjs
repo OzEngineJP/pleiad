@@ -61,6 +61,10 @@ export function createWorkspacePlace({
     hosts: undefined,
     saveFailed: false,
     stale: false,
+    needsRefresh: false,
+    initialPending: null,
+    initialError: null,
+    initialReported: false,
     loadSeq: 0,
     saveSeq: 0,
     saving: false,
@@ -83,7 +87,17 @@ export function createWorkspacePlace({
     unwatchMain?.();
     watchedHostId = hostId;
     const connection = connections.hostConnection(hostId);
-    unwatchMain = connection.onState?.(() => { repaint(); }) ?? null;
+    unwatchMain = connection.onState?.(() => {
+      const sid = syncSession();
+      const entry = sid ? entries.get(sid) : null;
+      // ポップを開いたまま再接続して能力が届いたときは、読み込み中のまま止めず refresh() を呼び直す
+      if (entry?.needsRefresh && connection.capabilities !== null) {
+        entry.needsRefresh = false;
+        void refresh();
+        return;
+      }
+      repaint();
+    }) ?? null;
   }
 
   /** 今の会話 ID へ合わせる。会話が変わったら未確定の選択を捨て、新しい会話のサーバー値が届くまで押せない状態にする */
@@ -97,7 +111,8 @@ export function createWorkspacePlace({
       if (prevEntry) {
         prevEntry.loadSeq++;
         prevEntry.stale = true;
-        if (!prevEntry.saving) entries.delete(prev);
+        prevEntry.needsRefresh = false;
+        if (!prevEntry.saving && !prevEntry.initialPending) entries.delete(prev);
       }
     }
     if (!sid) {
@@ -111,6 +126,7 @@ export function createWorkspacePlace({
         nextEntry.serverHosts = undefined;
         nextEntry.hosts = undefined;
         nextEntry.saveFailed = false;
+        nextEntry.needsRefresh = false;
         nextEntry.stale = false;
       }
     }
@@ -140,33 +156,61 @@ export function createWorkspacePlace({
     return connection.capabilities;
   }
 
+  /** 能力の読み込み自体に失敗した（null）ときは 1 回だけ読み直す（古いホストの {} とは分ける） */
+  async function readCapabilitiesWithRetry(connection) {
+    let caps = await readCapabilities(connection);
+    if (caps === null) caps = await readCapabilities(connection);
+    return caps;
+  }
+
   /** その会話の保存を直列に送る。失敗時は直近の確定値へ戻し、画面に失敗を出す */
-  function enqueueSave(sid, entry, main, nextHosts) {
+  function enqueueSave(sid, entry, main, nextHosts, { initial = false } = {}) {
     const seq = ++entry.saveSeq;
     const snapshot = [...nextHosts];
     entry.saving = true;
     const work = entry.saveChain.catch(() => {}).then(async () => {
       const connection = connections.hostConnection(main);
-      const caps = await readCapabilities(connection);
-      if (!caps?.features?.childHosts) return;
+      const caps = await readCapabilitiesWithRetry(connection);
+      if (caps === null) throw new Error(t('composer.place.childSaveFailed'));
+      if (!caps?.features?.childHosts) {
+        // 古いホスト（features.childHosts なし）: 保存できないため初期保存の待ちだけ解く
+        if (initial && entry.saveSeq === seq) {
+          entry.initialPending = null;
+          entry.initialError = null;
+          entry.initialReported = false;
+        }
+        return;
+      }
       const saved = await connection.request('sessions.setChildHosts', { sessionId: sid, hosts: snapshot });
       const confirmed = Array.isArray(saved?.hosts) ? saved.hosts.filter((id) => id !== main) : snapshot;
       entry.serverHosts = confirmed;
       if (entry.saveSeq === seq) {
         entry.hosts = [...confirmed];
+        entry.status = 'loaded';
         entry.saveFailed = false;
+        entry.initialPending = null;
+        entry.initialError = null;
+        entry.initialReported = false;
         if ((sessionId() || '') === sid) repaint();
       }
-    }).catch(() => {
+    }).catch((error) => {
       if (entry.saveSeq === seq) {
-        entry.hosts = entry.serverHosts === null ? null : Array.isArray(entry.serverHosts) ? [...entry.serverHosts] : [];
+        if (initial) {
+          entry.status = 'error';
+          entry.hosts = undefined;
+          entry.initialPending = { main, hosts: snapshot };
+          entry.initialError = error instanceof Error ? error : new Error(t('composer.place.childSaveFailed'));
+          entry.initialReported = false;
+        } else {
+          entry.hosts = entry.serverHosts === null ? null : Array.isArray(entry.serverHosts) ? [...entry.serverHosts] : [];
+        }
         entry.saveFailed = true;
         if ((sessionId() || '') === sid) repaint();
       }
     }).finally(() => {
       if (entry.saveSeq === seq) {
         entry.saving = false;
-        if (entry.stale && (sessionId() || '') !== sid) entries.delete(sid);
+        if (entry.stale && !entry.initialPending && (sessionId() || '') !== sid) entries.delete(sid);
       }
     });
     entry.saveChain = work;
@@ -218,7 +262,7 @@ export function createWorkspacePlace({
     } else if (entry?.status === 'error') {
       childDisabled = true;
       summaryNote = t('composer.place.childLoadFailedSummary');
-      explanation = t('composer.place.childLoadFailed');
+      explanation = entry.saveFailed ? t('composer.place.childSaveFailed') : t('composer.place.childLoadFailed');
     } else {
       // 既存の会話のサーバー値がまだ届いていない: 届くまでチェックを押せない
       childDisabled = true;
@@ -314,17 +358,28 @@ export function createWorkspacePlace({
     entry.chosenMain = draftChosenMain;
     entry.status = 'loaded';
     entry.stale = false;
+    entry.needsRefresh = false;
     entry.serverHosts = [...normalized];
     entry.hosts = [...normalized];
     entry.saveFailed = false;
-    return enqueueSave(sid, entry, main, normalized);
+    return enqueueSave(sid, entry, main, normalized, { initial: true });
   }
 
-  /** その会話で進行中の「子にも許可」の保存が終わるのを待つ（最初の送信の前に揃える） */
+  /** その会話で進行中の「子にも許可」の保存が終わるのを待つ（最初の送信の前に揃える）。
+   *  新しい会話の初期保存ができなかったときは送信を止め、再送時にやり直す */
   async function settle(sid = sessionId() || '') {
     if (!sid) return;
     const entry = entries.get(sid);
-    if (entry) await entry.saveChain.catch(() => {});
+    if (!entry) return;
+    await entry.saveChain.catch(() => {});
+    if (!entry.initialError) return;
+    if (entry.initialReported && entry.initialPending) {
+      const { main, hosts: pendingHosts } = entry.initialPending;
+      await enqueueSave(sid, entry, main, pendingHosts, { initial: true });
+      if (!entry.initialError) return;
+    }
+    entry.initialReported = true;
+    throw entry.initialError;
   }
 
   /** ポップを開いたとき。メインのホストから会話の子に許すホストを読み直す（null は制限なしのまま保持し、[] と混ぜない） */
@@ -342,6 +397,7 @@ export function createWorkspacePlace({
     }
     const entry = getOrCreateEntry(sid);
     const seq = ++entry.loadSeq;
+    entry.needsRefresh = false;
     if (entry.status !== 'loaded') {
       entry.status = 'loading';
       entry.saveFailed = false;
@@ -349,8 +405,20 @@ export function createWorkspacePlace({
     }
     if (entry.saving) await entry.saveChain.catch(() => {});
     if ((sessionId() || '') !== sid || entry.loadSeq !== seq) return;
+    if (entry.initialPending) {
+      const { main: pendingMain, hosts: pendingHosts } = entry.initialPending;
+      await enqueueSave(sid, entry, pendingMain, pendingHosts, { initial: true });
+      if ((sessionId() || '') !== sid || entry.loadSeq !== seq) return;
+    }
     const caps = await readCapabilities(connection);
     if ((sessionId() || '') !== sid || entry.loadSeq !== seq) return;
+    if (caps === null) {
+      // 接続前・再接続中などで能力をまだ読めない: ポップを開いたまま能力が届いたら自動で refresh() し直す
+      entry.needsRefresh = true;
+      if (entry.status === 'loading') entry.status = 'idle';
+      repaint();
+      return;
+    }
     if (!caps?.features?.childHosts) {
       if (entry.status === 'loading') entry.status = 'idle';
       repaint();
