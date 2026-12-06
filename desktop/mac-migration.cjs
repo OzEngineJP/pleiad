@@ -3,7 +3,7 @@
 //
 //   1. applyMacIdentity  アプリの名前を Pleiad にし（鍵束の項目は "Pleiad Safe Storage"）、userData を <appData>/agent-host → <appData>/Pleiad へ移す（identity-move.cjs）
 //   2. migrateSecretKeys 旧い鍵（"agent-host Safe Storage"）で暗号化された秘密を、新しい鍵で書き直す
-//   3. cleanupOldIdentity 旧い id が残した物（Caches・Preferences・TCC）を片付ける
+//   3. cleanupOldIdentity 旧い id が残した物（Caches・Preferences）を片付ける
 //
 // 秘密の書き直し（migrateSecretKeys）の順:
 //   a. 印 <userData>/secret-key-migration.json が done なら何もしない（legacy-app が残っていれば消すだけ）
@@ -37,7 +37,6 @@ const OLD_BUNDLE_ID = 'jp.ply.desktop'; // legacy-name-ok
 const OLD_UPDATER_CACHE = 'agent-host-updater'; // legacy-name-ok
 const CHILD_TIMEOUT_MS = 60 * 1000;
 const KEYCHAIN_TIMEOUT_MS = 5 * 60 * 1000;
-const TCC_TIMEOUT_MS = 10 * 1000;
 const MAX_ATTEMPTS = 3; // wait: 古いアプリの子が応答しない・書き直しが毎回失敗する端末で、起動のたびにやり直し続けない上限（越えたら入れ直しにして終える）
 const MAX_OUTPUT_CHARS = 8 * 1024 * 1024;
 const FILE_MODE = 0o600;
@@ -49,8 +48,6 @@ const DATA_SECRET_FILES = [
 ];
 /** userData の中の秘密のファイル（リモートの端末の資格情報。desktop/remote-windows.cjs） */
 const USER_DATA_SECRET_FILES = [nodePath.join('remote-hosts', 'secrets.json')];
-/** 旧い id の TCC（プライバシー）の項目。reset が失敗しても無視する（G30）。再許可はコンピューターの操作の最初の使用で案内される */
-const TCC_SERVICES = ['ScreenCapture', 'Accessibility', 'Microphone'];
 const PERMISSION_PANES = [
   'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
   'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
@@ -382,11 +379,11 @@ function updaterCacheDirName({ fs = nodeFs, feedFile, appName = NEW_APP_NAME }) 
 /**
  * 旧い id が残した物を 1 回だけ片付ける（§1.5）。済んだ印 <userData>/mac-identity-cleanup.json。
  * 移し終えた後（秘密の移行の印が done）にだけ呼ぶ。失敗しても投げない。
- * @returns {Promise<{ ran: boolean, removed: string[], tcc: Array<{ service: string, ok: boolean }> }>}
+ * @returns {Promise<{ ran: boolean, removed: string[] }>}
  */
-async function cleanupOldIdentity({ userData, home = nodeOs.homedir(), fs = nodeFs, run = runProcess, platform = process.platform, currentUpdaterCache, now = Date.now, log = () => {} }) {
+async function cleanupOldIdentity({ userData, home = nodeOs.homedir(), fs = nodeFs, platform = process.platform, currentUpdaterCache, now = Date.now, log = () => {} }) {
   const markerFile = nodePath.join(userData, CLEANUP_MARKER_FILE);
-  if (platform !== 'darwin' || readMarker(fs, markerFile)?.done) return { ran: false, removed: [], tcc: [] };
+  if (platform !== 'darwin' || readMarker(fs, markerFile)?.done) return { ran: false, removed: [] };
   const targets = [
     nodePath.join(home, 'Library', 'Caches', `${OLD_BUNDLE_ID}.ShipIt`),
     nodePath.join(home, 'Library', 'Caches', OLD_BUNDLE_ID),
@@ -402,14 +399,8 @@ async function cleanupOldIdentity({ userData, home = nodeOs.homedir(), fs = node
       removed.push(nodePath.basename(target));
     } catch (error) { log(`cleanup failed: ${nodePath.basename(target)} (${error?.code ?? 'error'})`); }
   }
-  const tcc = [];
-  for (const service of TCC_SERVICES) {
-    let ok = false;
-    try { const result = await run('/usr/bin/tccutil', ['reset', service, OLD_BUNDLE_ID], { timeoutMs: TCC_TIMEOUT_MS }); ok = !result.startError && !result.timedOut && result.exitCode === 0; } catch { ok = false; }
-    tcc.push({ service, ok });
-  }
-  try { writeJsonAtomic(fs, markerFile, { done: true, at: new Date(now()).toISOString(), removed, tcc }); } catch (error) { log(`cleanup marker failed: ${error?.code ?? 'error'}`); }
-  return { ran: true, removed, tcc };
+  try { writeJsonAtomic(fs, markerFile, { done: true, at: new Date(now()).toISOString(), removed }); } catch (error) { log(`cleanup marker failed: ${error?.code ?? 'error'}`); }
+  return { ran: true, removed };
 }
 
 /**
@@ -419,7 +410,7 @@ async function cleanupOldIdentity({ userData, home = nodeOs.homedir(), fs = node
 function shouldGuideRegrant(cleanup) { return Boolean(cleanup?.ran); }
 
 module.exports = {
-  NEW_APP_NAME, SEALED_BY, MARKER_FILE, CLEANUP_MARKER_FILE, BAK_SUFFIX, OLD_KEYCHAIN_SERVICE, OLD_BUNDLE_ID, MAX_ATTEMPTS, TCC_SERVICES, PERMISSION_PANES,
+  NEW_APP_NAME, SEALED_BY, MARKER_FILE, CLEANUP_MARKER_FILE, BAK_SUFFIX, OLD_KEYCHAIN_SERVICE, OLD_BUNDLE_ID, MAX_ATTEMPTS, PERMISSION_PANES,
   DATA_SECRET_FILES, USER_DATA_SECRET_FILES,
   applyMacIdentity, migrateSecretKeys, createMigratingSafeStorage, decryptWithKeychainPassword, readOldKeychainPassword,
   cleanupOldIdentity, updaterCacheDirName, shouldGuideRegrant, bridgeConfig,
