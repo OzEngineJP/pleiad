@@ -10704,6 +10704,8 @@ async function prepareTurn(args, hooks, compactionRevision) {
   let plyContext = managed(policy) && acceptsPlyContext(backend, policy);
   let resolvedContext = plyContext ? await resolveRuntime(policy, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput(), snapshots: CONTEXT_SNAPSHOTS, locale: agentLocale, agent: backend.id,
     devinImportsStopped: await hooksAgents.importsStoppedFor(backend.id, cwd) }) : null;
+  // 読めなかった・扱えなかったファイルはターンを止めずに渡さない。どのファイルが・なぜ（OS のコード）を server.log に残す（エージェントにはプロンプトで伝える）
+  for (const d of resolvedContext?.report.diagnostics ?? []) console.error(`  context: 渡せなかったファイル（${sessionId ?? '-'}）: ${d.path} — ${d.message}${d.code ? ` (${d.code})` : ''}`);
   // 名前ごとのモデルで、指示・Skills がエージェントそのまま、中継する MCP も止める名前も 0 なら、エージェント任せの道と同じにする
   // （ターンだけの口・中継を起こさない。/ ）
   // off にしたのに止められなかった名前（作業場所の定義・リンクを作れない PC）だけは、エージェント任せの記録にも残す（右パネルの鍵）

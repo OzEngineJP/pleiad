@@ -139,12 +139,20 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   const entries = [], diagnostics = [], searched = [], configs = [], skipped = [], cache = new Map();
   let bytes = 0, operations = 0, limited = false;
   const claudeJsonKey = pathKey(path.join(home, '.claude.json'));
-  function issue(file, message) { if (diagnostics.length < 100) diagnostics.push({ path: file, message }); }
+  // 探索の問題の 1 件。reason は context.scan の下のキー名（エージェントへの知らせは会話の言語で引き直す。message は画面・server.log 用のサーバーの言語）。
+  // code は読めなかった理由の OS のコード（EBUSY・EACCES など）。同じファイルの同じ問題は 1 件にする（読めなかったファイルは控えないので、同じ探索で 2 度読むと 2 度出る）
+  // i18n-dynamic: context.scan.
+  const problem = (file, reason, code) => ({ path: file, reason, message: t(`context.scan.${reason}`), ...(code ? { code } : {}) });
+  function issue(file, reason, code) {
+    if (diagnostics.length >= 100 || diagnostics.some(d => d.path === file && d.reason === reason)) return;
+    diagnostics.push(problem(file, reason, code));
+  }
   /** 外部 MCP の設定ファイルの問題。softMcp なら止めずに skipped へ（そのファイルの名前は渡さない） */
-  function mcpIssue(file, message) { if (!softMcp) return issue(file, message); if (skipped.length < 100) skipped.push({ path: file, message }); }
+  function mcpIssue(file, reason, code) { if (!softMcp) return issue(file, reason, code); if (skipped.length < 100) skipped.push(problem(file, reason, code)); }
   function budget() {
     if (++operations > 5000 || bytes >= MAX_TOTAL || entries.length >= MAX_ENTRIES) {
-      if (!limited) issue(cwd, t('context.scan.limitReached'));
+      // 上限に達したことは 100 件の枠が埋まっていても残す（探索が途中までだと伝えるため）
+      if (!limited) diagnostics.push(problem(cwd, 'limitReached'));
       limited = true; return false;
     }
     return true;
@@ -159,7 +167,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       if (!stat.isFile()) return null;
       const claudeJson = key === claudeJsonKey;
       const max = claudeJson ? MAX_CLAUDE_JSON : MAX_FILE;
-      if (stat.size > max || (!claudeJson && bytes + stat.size > MAX_TOTAL)) { report(file, t('context.scan.tooLarge')); return null; }
+      if (stat.size > max || (!claudeJson && bytes + stat.size > MAX_TOTAL)) { report(file, 'tooLarge'); return null; }
       let body;
       if (claudeJson) body = await fs.readFile(file);   // 調べた後に育っても、下の長さの確かめで止める
       else {
@@ -167,22 +175,22 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
         try { const b = Buffer.alloc(MAX_FILE + 1); const r = await handle.read(b, 0, b.length, 0); body = b.subarray(0, r.bytesRead); }
         finally { await handle.close(); }
       }
-      if (body.length > max) { report(file, t('context.scan.tooLarge')); return null; }
+      if (body.length > max) { report(file, 'tooLarge'); return null; }
       if (!claudeJson) bytes += body.length;
       const result = { text: body.toString('utf8').replace(/^\uFEFF/, ''), real: await fs.realpath(file), bytes: body.length };
       cache.set(key, result); return result;
-    } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) report(file, t('context.scan.fileUnreadable')); return null; }
+    } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) report(file, 'fileUnreadable', e.code); return null; }
   }
   async function list(dir) {
     if (!budget()) return [];
     try { return (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name)); }
-    catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) issue(dir, t('context.scan.dirUnreadable')); return []; }
+    catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) issue(dir, 'dirUnreadable', e.code); return []; }
   }
   const ancestors = [];
   let root = cwd;
   for (let dir = cwd; ; dir = path.dirname(dir)) {
     ancestors.unshift(dir);
-    try { await fs.stat(path.join(dir, '.git')); root = dir; break; } catch (e) { if (e.code !== 'ENOENT') issue(dir, t('context.scan.gitRootFailed')); }
+    try { await fs.stat(path.join(dir, '.git')); root = dir; break; } catch (e) { if (e.code !== 'ENOENT') issue(dir, 'gitRootFailed', e.code); }
     if (path.dirname(dir) === dir) { ancestors.splice(0, ancestors.length, cwd); break; }
   }
   const exclusions = { user: {}, directory: {} };
@@ -212,7 +220,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     const data = await read(file);
     if (!data || !data.text.trim()) return;
     const key = pathKey(data.real);
-    if (stack.has(key)) { issue(file, t('context.scan.circularReference')); return; }
+    if (stack.has(key)) { issue(file, 'circularReference'); return; }
     // tokens: 渡す本文の量の見積もり（設定と右パネルの行の「約 N」、右パネルの「指示の量」）
     const item = add(data, file, ctx, { kind: 'instruction', name: path.basename(file), status, bytes: data.bytes, hash: digest(data.text), content: data.text,
       tokens: estimateTokens(instructionBody({ ...more, content: data.text })), references: [], ...more });
@@ -222,13 +230,13 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     const imports = data.text.replace(/```[^]*?```/g, '').split(/\r?\n/).filter(l => /^\s*@/.test(l));
     for (const line of imports) {
       const match = /^\s*@(?:"([^"]+)"|(\S+))\s*$/.exec(line);
-      if (!match) { issue(file, t('context.scan.complexImport')); continue; }
+      if (!match) { issue(file, 'complexImport'); continue; }
       const ref = match[1] ?? match[2];
-      if (/^[a-z]+:\/\//i.test(ref)) { issue(file, t('context.scan.urlImport')); continue; }
+      if (/^[a-z]+:\/\//i.test(ref)) { issue(file, 'urlImport'); continue; }
       const target = path.resolve(path.dirname(file), /^~[/\\]/.test(ref) ? path.join(home, ref.slice(2)) : ref);
       if (!item.references.includes(target)) item.references.push(target);
-      if (depth >= 5) { issue(target, t('context.scan.importDepth')); continue; }
-      if (!await read(target)) { issue(target, t('context.scan.importUnreadable')); continue; }
+      if (depth >= 5) { issue(target, 'importDepth'); continue; }
+      if (!await read(target)) { issue(target, 'importUnreadable'); continue; }
       const { rule, ...inherited } = more;
       await instruction(target, ctx, status === 'conditional' ? 'conditional' : 'candidate', depth + 1, new Set([...stack, key]), inherited);
     }
@@ -249,9 +257,9 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       const match = FRONTMATTER.exec(data.text);
       let meta = null;
       try { meta = match ? yaml(match[1] ?? '', { maxAliasCount: 20, logLevel: 'silent' }) : null; }
-      catch { issue(file, t('context.scan.ruleFrontmatter')); continue; }
+      catch { issue(file, 'ruleFrontmatter'); continue; }
       const raw = record(meta) ? meta.paths : undefined, paths = raw == null ? null : globList(raw);
-      if (raw != null && !paths) { issue(file, t('context.scan.rulePaths')); continue; }
+      if (raw != null && !paths) { issue(file, 'rulePaths'); continue; }
       await instruction(file, ctx, paths ? 'conditional' : 'candidate', 0, new Set(), { rule: true, ...(paths ? { paths, pathsBase } : {}) });
     }
   }
@@ -264,7 +272,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       const match = FRONTMATTER.exec(data.text);
       let meta = {};
       try { if (!match) throw new Error(); meta = yaml(match[1] ?? '', { maxAliasCount: 20, logLevel: 'silent' }); if (!record(meta)) throw new Error(); }
-      catch { meta = {}; issue(file, t('context.scan.skillFrontmatter')); }
+      catch { meta = {}; issue(file, 'skillFrontmatter'); }
       const name = typeof meta?.name === 'string' ? meta.name : entry.name;
       // 本文は frontmatter を含めたまま返す。画面が表に起こす項目を絞らないため
       add(data, file, ctx, { kind: 'skill', name, description: typeof meta?.description === 'string' ? meta.description : '', hash: digest(data.text),
@@ -287,9 +295,9 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       const match = FRONTMATTER.exec(data.text);
       let meta = null;
       try { meta = match ? yaml(match[1] ?? '', { maxAliasCount: 20, logLevel: 'silent' }) : null; }
-      catch { issue(file, t('context.scan.ruleFrontmatter')); continue; }
+      catch { issue(file, 'ruleFrontmatter'); continue; }
       const raw = record(meta) ? meta.paths ?? meta.globs : undefined, paths = raw == null ? null : globList(raw);
-      if (raw != null && !paths) { issue(file, t('context.scan.rulePaths')); continue; }
+      if (raw != null && !paths) { issue(file, 'rulePaths'); continue; }
       await instruction(file, ctx, paths ? 'conditional' : 'candidate', 0, new Set(), { rule: true, ...(paths ? { paths, pathsBase: ctx.appliesTo } : {}) });
     }
   }
@@ -304,15 +312,15 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     const text = ctx.source === 'devin' ? stripJsonc(data.text) : data.text;
     let config;
     try { config = path.extname(file) === '.toml' ? toml(text) : JSON.parse(text); }
-    catch { mcpIssue(file, t('context.scan.mcpParse')); return; }
-    if (!record(config)) { mcpIssue(file, t('context.scan.mcpInvalid')); return; }
+    catch { mcpIssue(file, 'mcpParse'); return; }
+    if (!record(config)) { mcpIssue(file, 'mcpInvalid'); return; }
     const servers = select(config);
     if (servers == null) return;
-    if (!record(servers)) { mcpIssue(file, t('context.scan.mcpServersInvalid')); return; }
+    if (!record(servers)) { mcpIssue(file, 'mcpServersInvalid'); return; }
     const shown = {};
     for (const [name, value] of Object.entries(servers)) {
       if (!budget()) break;
-      if (!record(value)) { mcpIssue(file, t('context.scan.mcpServerInvalid')); continue; }
+      if (!record(value)) { mcpIssue(file, 'mcpServerInvalid'); continue; }
       shown[name] = safeDefinition(value);
       add(data, file, ctx, { kind: 'mcp', name, status: value.enabled === false || value.disabled === true ? 'disabled' : 'candidate',
         ...(runtime ? { definition: value, hash: digest(JSON.stringify(value)) } : {}), transport: typeof value.command === 'string' ? 'stdio' : typeof (value.url ?? value.baseUrl) === 'string' ? 'http' : 'unknown',

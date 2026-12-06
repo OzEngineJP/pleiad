@@ -538,7 +538,11 @@
       "externalMcp": "External MCP tools registered in Pleiad appear in the pleiad_context tool list with names starting with m_. The [server name / tool name] prefix in each description identifies the original names.",
       "externalMcpDeferred": "{{deferred}} additional external MCP tools are omitted from the direct tool list due to the declaration budget (servers: {{servers}}). Use pleiad_context mcp_search to find them by name, server, or description (including their inputSchema) and mcp_call to run them.",
       "skillLine": "- {{name}}: {{description}} (id: {{id}}, directory: {{dir}})",
-      "none": "(none)"
+      "none": "(none)",
+      "unreadable": "Pleiad could not read or handle the following files, so they were not provided this turn (or only partly). If you need their contents, read the file yourself or tell the user:\n{{lines}}",
+      "unreadableLine": "- {{path}} ({{reason}})",
+      "unreadableLineCode": "- {{path}} ({{code}}: {{reason}})",
+      "unreadableMore": "- {{count}} more"
     },
     "errors": {
       "skillUnavailable": "This Skill is not available in this session.",

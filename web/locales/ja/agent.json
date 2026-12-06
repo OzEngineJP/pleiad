@@ -537,7 +537,11 @@
       "externalMcp": "Pleiad に登録した外部 MCP のツールは pleiad_context の一覧に m_ で始まる名前で出ます。説明の先頭の [サーバー名 / ツール名] が元の名前です。",
       "externalMcpDeferred": "外部 MCP のツールが上限を超えるため、{{deferred}} 件は一覧に出していません（対象サーバー: {{servers}}）。一覧に無い外部 MCP のツールは pleiad_context の mcp_search で名前・サーバー・説明から探し（入力スキーマも返ります）、mcp_call で実行してください。",
       "skillLine": "- {{name}}: {{description}}（id: {{id}}、ディレクトリ: {{dir}}）",
-      "none": "（なし）"
+      "none": "（なし）",
+      "unreadable": "次のファイルは Pleiad が読めなかった・扱えなかったため、この回は渡していない（一部だけのこともある）。中身が要るときは、そのファイルを自分で読むか、利用者に伝える:\n{{lines}}",
+      "unreadableLine": "- {{path}}（{{reason}}）",
+      "unreadableLineCode": "- {{path}}（{{code}}: {{reason}}）",
+      "unreadableMore": "- ほか {{count}} 件"
     },
     "errors": {
       "skillUnavailable": "このセッションで利用できない Skill です",
