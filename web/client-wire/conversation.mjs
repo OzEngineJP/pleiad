@@ -20,6 +20,7 @@ export function wireConversation() {
     historyActions: app.historyActions, handoffActions: app.handoffActions, historyBrowser: app.historyBrowser,
   } = createHistoryRequests({
     approvals: app.approvals, requestHost: app.requestHost,
+    hostForRequest: (command, args) => app.hostRouter?.hostForRequest(command, args) ?? 'local',
   }));
   ({
     historyBodies: app.historyBodies, updateHeaderEntry: app.updateHeaderEntry, setRemoteOrigin: app.setRemoteOrigin, startForkPending: app.startForkPending,

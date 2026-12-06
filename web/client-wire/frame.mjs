@@ -57,7 +57,7 @@ export function wireFrame() {
     get state() { return app.state; },
   }));
   app.settingsOperations = createSettingsOperations(app.requestHost);
-  app.hostStartup = createHostStartupOperations({ request: app.requestHost, transport: app.transport });
+  app.hostStartup = createHostStartupOperations({ request: app.localRequestHost, transport: app.transport, hostConnections: app.hostConnections });
   app.conversationSupport = createConversationSupportOperations(app.requestHost);
   app.uiStore = createUiStore();
   app.frame = setupFrame(app.uiStore, { setSidebar: open => app.setSidebar(open), getSettings: () => app.onboarding,

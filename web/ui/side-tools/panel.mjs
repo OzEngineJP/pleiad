@@ -16,7 +16,7 @@ import { createBrowserDestinationMemory } from './browser-destination-memory.mjs
  */
 export function mountConversationSideTools({
   createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
-  jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse,
+  jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession,
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
 }) {
   const lifetime = new AbortController();
@@ -44,7 +44,7 @@ export function mountConversationSideTools({
   const createTreeViews = () => createFileTreePresentation(createRoot);
   const preview = setupFilePreview({
     getContext, useFile: (file, element) => useFile(file, getContext(element)?.sessionId, element),
-    canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions,
+    canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions, fetchForSession,
     createPane: (actions, translate) => createFilePreviewPane(createRoot, actions, translate),
     createFileTreePresentation: createTreeViews,
     mountPreviewState: (element, props) => mountFilePreviewState(createRoot, element, props),

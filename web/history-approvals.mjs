@@ -2,42 +2,69 @@ import { createCardRoll } from './card-roll.mjs';
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 
-/** One host snapshot, shared by the conversation surfaces connected to that host. */
+/** Per-host approval snapshots shared by the conversation surfaces (U-1-0). */
 export function createHistoryApprovals({ onChange, canPrune = () => true } = {}) {
   const open = createCardRoll();
   // 応答を送り続けるまま一覧から消えたカードの畳み方（web/card-roll.mjs は決着の fold を送信中のカードに保留する）。
   // 決着の便りの後に届く waitingCards には resolutions が載らない（core/server.mjs の waitingChanged は差分で渡す）ので、
   // 応答が戻ったときに通知のときと同じ決着で畳めるよう、ここに取っておく（history-approval-cards.mjs の foldIfResolved が引く）
   const deferredFolds = new Map();
-  let host;
-  let revision = -1;
-  let ready = false;
-  let cards = new Map();
+  const hosts = new Map(); // hostId -> { host, revision, ready, cards }
+  const ensureHost = (hostId = 'local') => {
+    const key = hostId || 'local';
+    let slot = hosts.get(key);
+    if (!slot) hosts.set(key, slot = { host: undefined, revision: -1, ready: false, cards: new Map() });
+    return slot;
+  };
+  const localSlot = ensureHost('local');
 
-  function connect(hostInstance) {
-    if (hostInstance !== host) {
-      for (const id of open.ids()) open.fold(id, { by: null });
-      deferredFolds.clear();
-      host = hostInstance;
-      revision = -1;
-      cards = new Map();
+  function mergedCards() {
+    if (hosts.size === 1) return localSlot.cards;
+    const all = new Map();
+    for (const slot of hosts.values()) {
+      for (const [id, card] of slot.cards) all.set(id, card);
     }
-    ready = false;
+    return all;
   }
 
-  function apply(event) {
-    if (event.type !== 'waitingCards' || event.hostInstance !== host
+  function connectHost(hostId, hostInstance) {
+    const slot = ensureHost(hostId);
+    if (hostInstance !== slot.host) {
+      for (const id of slot.cards.keys()) open.fold(id, { by: null });
+      if (slot === localSlot) {
+        for (const id of open.ids()) {
+          if (![...hosts.values()].some(other => other !== slot && other.cards.has(id))) open.fold(id, { by: null });
+        }
+      }
+      for (const id of slot.cards.keys()) deferredFolds.delete(id);
+      slot.host = hostInstance;
+      slot.revision = -1;
+      slot.cards = new Map();
+    }
+    slot.ready = false;
+  }
+
+  function connect(hostInstance) { connectHost('local', hostInstance); }
+
+  function disconnectHost(hostId = 'local') {
+    const slot = hosts.get(hostId || 'local');
+    if (slot) slot.ready = false;
+  }
+
+  function apply(event, hostId = 'local') {
+    const slot = ensureHost(hostId);
+    if (event.type !== 'waitingCards' || event.hostInstance !== slot.host
       || !Number.isSafeInteger(event.revision) || !Array.isArray(event.cards)
-      || event.revision < revision) return false;
-    ready = true;
-    if (event.revision === revision) return false;
-    revision = event.revision;
-    const previous = cards;
-    cards = new Map(event.cards.map(card => [card.id, card]));
+      || event.revision < slot.revision) return false;
+    slot.ready = true;
+    if (event.revision === slot.revision) return false;
+    slot.revision = event.revision;
+    const previous = slot.cards;
+    slot.cards = new Map(event.cards.map(card => [card.id, card]));
     const resolved = new Map((event.resolutions ?? []).map(result => [result.id, result]));
     if (canPrune()) open.prune();
     for (const id of open.ids()) {
-      const card = cards.get(id);
+      const card = slot.cards.get(id);
       const before = previous.get(id);
       if (card) {
         deferredFolds.delete(id);
@@ -49,6 +76,8 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
         }
         continue;
       }
+      // ほかのホストが持っているカードは、このホストの waitingCards で畳まない
+      if (!before && !resolved.has(id) && [...hosts.values()].some(other => other !== slot && other.cards.has(id))) continue;
       const result = resolved.get(id);
       const how = result && Object.hasOwn(result, 'by') ? { by: result.by, allow: result.allow === true, peer: result.peer }
         : before?.browserHandoff && result ? { by: 'handoff', settled: result } : { by: 'elsewhere' };
@@ -57,32 +86,46 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
       if (open.has(id)) { if (!deferredFolds.has(id)) deferredFolds.set(id, how); }
       else deferredFolds.delete(id);
     }
+    const all = mergedCards();
     // 一覧に戻った・名簿から外れたカードの取り置きは落とす
-    for (const id of deferredFolds.keys()) if (cards.has(id) || !open.has(id)) deferredFolds.delete(id);
-    onChange?.(event);
+    for (const id of deferredFolds.keys()) if (all.has(id) || !open.has(id)) deferredFolds.delete(id);
+    onChange?.(event, hostId || 'local');
     return true;
   }
 
   return {
-    connect, disconnect: () => { ready = false; }, apply, open,
+    connect, connectHost, disconnect: () => disconnectHost('local'), disconnectHost, apply, open,
     /** 応答待ちのまま一覧から消えたカードの、通知時の畳み方を引き取る（無ければ undefined） */
     takeDeferredFold: id => {
       const how = deferredFolds.get(id);
       deferredFolds.delete(id);
       return how;
     },
-    get host() { return host; },
-    get revision() { return revision; },
-    get ready() { return ready; },
-    get cards() { return cards; },
-    forSession: sessionId => Array.from(cards.values()).filter(card => card.sessionId === sessionId),
+    isReady: (hostId = 'local') => Boolean(hosts.get(hostId || 'local')?.ready),
+    hostOf(id) {
+      for (const [hostId, slot] of hosts) if (slot.cards.has(id)) return hostId;
+      return null;
+    },
+    get host() { return localSlot.host; },
+    get revision() { return localSlot.revision; },
+    get ready() { return localSlot.ready; },
+    get cards() { return mergedCards(); },
+    forSession: (sessionId, hostId = null) => {
+      if (hostId) {
+        const slot = hosts.get(hostId);
+        return slot ? Array.from(slot.cards.values()).filter(card => card.sessionId === sessionId) : [];
+      }
+      return Array.from(mergedCards().values()).filter(card => card.sessionId === sessionId);
+    },
     dispose() {
       for (const id of open.ids()) open.fold(id, { by: null });
       deferredFolds.clear();
-      host = undefined;
-      revision = -1;
-      ready = false;
-      cards.clear();
+      hosts.clear();
+      localSlot.host = undefined;
+      localSlot.revision = -1;
+      localSlot.ready = false;
+      localSlot.cards = new Map();
+      hosts.set('local', localSlot);
     },
   };
 }

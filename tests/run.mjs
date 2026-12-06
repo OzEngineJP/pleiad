@@ -128,6 +128,8 @@ const SUITES = [
   './unit/plus-host-transport.mjs',
   // ホストごとの口（web/host-connection.mjs）: 8 分類・失敗の形・手元／土台のクラウド／PC／口なし
   './unit/host-connection.mjs',
+  // 複数ホストの口切替・デスクトップ口・解決・承認分離・HTTP 中継（web/desktop-host-transport.mjs・web/host-router.mjs）
+  './unit/multi-host-router.mjs',
   // 入力欄の作業場所ポップのホスト一覧・メイン変更の 3 点の連動（web/workspace-hosts.mjs）
   './unit/workspace-hosts.mjs',
   // 動かせるウィンドウの状態（web/window-model.mjs。Plus のブラウザーで PC のホストを窓のように浮かべる）

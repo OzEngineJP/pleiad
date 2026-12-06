@@ -155,13 +155,45 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   return { loadSession, loadScope, workspaceRequest, syncRequest, databaseTicket, writable: true };
 }
 
-/** Read the host's capabilities for the connection that requested them. */
-export function createHostStartupOperations({ request, transport }) {
+/**
+ * Read host capabilities per host (U-1-0).
+ * The local host uses the main transport generation; remote hosts use their own hostConnection
+ * so capabilities from one host never overwrite another host's capabilities.
+ */
+export function createHostStartupOperations({ request, transport, hostConnections = null }) {
+  const byHost = new Map();
   return {
-    async hostCapabilities(apply) {
-      const generation = transport.generation;
-      const capabilities = await request('hostCapabilities');
-      if (transport.connected && transport.generation === generation) apply(capabilities);
+    async hostCapabilities(apply, hostId = 'local') {
+      if (!hostId || hostId === 'local') {
+        const generation = transport.generation;
+        const capabilities = await request('hostCapabilities');
+        if (transport.connected && transport.generation === generation) {
+          byHost.set('local', capabilities ?? null);
+          apply?.(capabilities);
+        }
+        return capabilities;
+      }
+      const connection = hostConnections?.hostConnection?.(hostId);
+      if (!connection || connection.state !== 'ready') return null;
+      const generation = connection.generation;
+      const capabilities = await connection.command('hostCapabilities');
+      if (connection.state === 'ready' && connection.generation === generation) {
+        byHost.set(hostId, capabilities ?? null);
+        apply?.(capabilities);
+      }
+      return capabilities;
+    },
+    capabilitiesFor(hostId = 'local') {
+      const key = !hostId || hostId === 'local' ? 'local' : hostId;
+      if (key !== 'local') {
+        const live = hostConnections?.capabilitiesOf?.(key);
+        if (live) return live;
+      }
+      return byHost.get(key) ?? null;
+    },
+    clearHost(hostId) {
+      if (hostId) byHost.delete(hostId);
+      else byHost.clear();
     },
   };
 }

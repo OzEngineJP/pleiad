@@ -1,0 +1,102 @@
+// 入口（web/client.mjs）が呼ぶ複数ホストの配線: ホストごとの口（hostConnections）・ルーター（hostRouter）・
+// 手元以外のホストからのイベント受信（onRemoteHostMessage）・会話の鍵の解決（resolveConversationTarget）。
+import { createTransport } from '../transport.mjs';
+import { createHostConnections, resolveConversation } from '../host-connection.mjs';
+import { createDesktopHostConnection } from '../desktop-host-transport.mjs';
+import { createHostRouter } from '../host-router.mjs';
+import { hostStatusText } from '../workspace-hosts.mjs';
+import { t } from '../i18n.mjs';
+import { savedEvent } from '../saved-text.mjs';
+import { escText } from '../client-format.mjs';
+import { app } from '../client-app.mjs';
+
+export function wireHosts({ protocolVersion }) {
+  app.localRequestHost = app.requestHost;
+  const canSendToRemoteHost = hostId => (command, args) => app.approvals.isReady(hostId)
+    || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest');
+  const desktopHostBridge = window.plyDesktop?.hostConnections ? {
+    create: hostId => createDesktopHostConnection(hostId, {
+      bridge: window.plyDesktop.hostConnections, createTransport,
+      message: key => t(`app.${key}`), canSend: canSendToRemoteHost(hostId), protocolVersion,
+    }),
+  } : null;
+
+  // 画面が最初につないだホストの実 ID。Plus のブラウザーでは土台のクラウドのホスト（'local' はその別名）、デスクトップは手元のホスト
+  const ownHostId = () => app.plusHost ? app.plusHost.status?.host?.id ?? '' : app.runtime?.hostCaps?.hostId ?? '';
+  app.ownHostId = ownHostId;
+  app.hostConnections = createHostConnections({
+    localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
+    onOpen(hostId, connection) {
+      if (connection.kind === 'local' || connection.kind === 'base') return;
+      let prevState = null;
+      connection.onState(state => {
+        if (state === 'ready' && prevState !== 'ready') {
+          const instance = connection.ready?.hostInstance;
+          if (instance) app.approvals?.connectHost?.(hostId, instance);
+          app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
+        } else if (state !== 'ready' && prevState === 'ready') {
+          app.approvals?.disconnectHost?.(hostId);
+        }
+        prevState = state;
+        app.controls?.paint?.();
+      });
+      connection.subscribe(frame => onRemoteHostMessage(hostId, frame));
+    },
+  });
+
+  app.hostRouter = createHostRouter({
+    localHostId: ownHostId,
+    localRequestHost: app.localRequestHost,
+    hostConnections: app.hostConnections,
+    localGeneration: () => app.transport.generation,
+    statusMessage: state => hostStatusText(state),
+  });
+  app.noteSessionHost = app.hostRouter.noteSessionHost;
+  app.hostStatusMessage = state => hostStatusText(state);
+  app.resolveConversationTarget = ({ hostId = null, sessionId = '', issuerHostId = null } = {}) => {
+    const known = new Set();
+    for (const id of Object.keys(app.state?.work?.remoteHosts ?? {})) known.add(id);
+    for (const h of app.plusHost?.status?.hosts ?? []) if (h?.id) known.add(h.id);
+    for (const id of app.hostConnections.openHosts()) known.add(id);
+    return resolveConversation({ hostId, sessionId }, {
+      issuerHostId,
+      localHostId: ownHostId(),
+      knownHosts: known,
+      stateOf: id => (id === 'local' ? (app.transport.connected ? 'ready' : 'connecting') : app.hostConnections.hostConnection(id).state),
+    });
+  };
+  app.requestHost = app.hostRouter.requestHost;
+  app.hostTransport = {
+    request: (command, args, options) => app.requestHost(command, args, options),
+    get generation() { return app.hostRouter.generationFor(); },
+  };
+  app.fetchHost = app.hostRouter.fetchForSession;
+  addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
+}
+
+/** 手元以外のホストの口から届いたフレーム。ready は口の中で処理済みで、手元の画面のリロードや設定の上書きを起こさない */
+export function onRemoteHostMessage(hostId, m) {
+  if (!m || m.kind === 'ready') return;
+  if (m.kind === 'event') {
+    const ev = m.event;
+    if (!ev) return;
+    app.hostRouter.recordEvent(hostId, ev);
+    if (ev.type === 'waitingCards') {
+      if (app.approvals.apply(ev, hostId)) app.paintWaitingCards?.(ev);
+      return;
+    }
+    // ホスト全体の一覧・設定・稼働状況は手元の状態を上書きしない。今開いている会話の実行中だけ追う
+    if (ev.type === 'running') {
+      if (app.hostRouter.currentHostId === hostId && app.state.current) {
+        const active = Array.isArray(ev.turns) && ev.turns.some(turn => turn.sessionId === app.state.current);
+        if (active) app.state.runningIds.add(app.state.current);
+        else app.state.runningIds.delete(app.state.current);
+        app.syncRunState?.();
+      }
+      return;
+    }
+    if (ev.type === 'sessionsChanged') return;
+    return app.onEvent(savedEvent(ev), false, hostId);
+  }
+  if (m.kind === 'error') app.sys(`error: ${escText(m.error)}`);
+}

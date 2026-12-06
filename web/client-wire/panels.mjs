@@ -55,6 +55,8 @@ export function wirePanels() {
     updateHeaderEntry: app.updateHeaderEntry, contextMenu: app.contextMenu, narrowView: app.narrowView,
     get sessionTodo() { return app.sessionTodo; }, reserveSettings: app.reserveSettings, applyCwd: app.applyCwd, worktreeLineMode: app.worktreeLineMode, thread: app.thread,
     transport: app.transport, hostStartup: app.hostStartup,
+    fetchForSession: app.fetchHost,
+    currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
     get remoteSettings() { return app.remoteSettings; },
     get deviceSettings() { return app.deviceSettings; },
     get browserSettings() { return app.browserSettings; }, syncAttachButton: app.syncAttachButton, renderAttached: app.renderAttached,

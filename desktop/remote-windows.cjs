@@ -214,8 +214,29 @@ function createRemoteWindows(deps) {
   }
 
   const opening = new Map();       // hostId -> Promise（2 度押しで 2 枚開かない）
+  const embeddedOwners = new Map(); // hostId -> Set<webContents>（手元の窓が 1 つの画面で開いている口。リモートの窓とプロキシを共有する）
   const connectedAt = new Map();   // hostId -> 最後につながった時刻（ms）
+  const MAX_HTTP_BYTES = 36 * 1024 * 1024;
   let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null;
+
+  function trackEmbeddedOwner(hostId, sender) {
+    if (!sender || sender.isDestroyed?.()) return;
+    let owners = embeddedOwners.get(hostId);
+    if (!owners) embeddedOwners.set(hostId, owners = new Set());
+    if (owners.has(sender)) return;
+    owners.add(sender);
+    sender.once?.('destroyed', () => { void releaseEmbeddedOwner(hostId, sender); });
+  }
+
+  async function releaseEmbeddedOwner(hostId, sender) {
+    const owners = embeddedOwners.get(hostId);
+    if (owners) {
+      owners.delete(sender);
+      if (owners.size === 0) embeddedOwners.delete(hostId);
+    }
+    if (embeddedOwners.has(hostId) || windows.has(hostId)) return;
+    try { await (await device()).close(hostId); } catch {}
+  }
 
   function device() {
     devicePromise ??= (async () => {
@@ -299,13 +320,22 @@ function createRemoteWindows(deps) {
 
   function onStatus(s) {
     if (s.state === 'connected') connectedAt.set(s.hostId, Date.now());
+    const pub = publicStatus(s, connectedAt.get(s.hostId) ?? null);
     const entry = windows.get(s.hostId);
     if (entry && !entry.win.isDestroyed()) {
       const before = entry.state;
       entry.state = s.state;
-      entry.win.webContents.send('pleiad:remote-status-changed', publicStatus(s, connectedAt.get(s.hostId) ?? null));
+      entry.win.webContents.send('pleiad:remote-status-changed', pub);
       // 取り消しや Plus からの除外で /ws が切れたら、読み直してプロキシの案内を出す
       if ((s.state === 'revoked' || s.state === 'removed') && before !== s.state) entry.win.webContents.reload();
+    }
+    const owners = embeddedOwners.get(s.hostId);
+    if (owners) {
+      for (const sender of [...owners]) {
+        if (sender.isDestroyed?.()) owners.delete(sender);
+        else sender.send?.('pleiad:host-connection-status', { hostId: s.hostId, status: pub });
+      }
+      if (owners.size === 0) embeddedOwners.delete(s.hostId);
     }
     pushHosts();
   }
@@ -541,7 +571,7 @@ function createRemoteWindows(deps) {
       const wasClosing = entry.closing;
       windows.delete(hostId);
       if (!wasClosing) syncTaskbarOverlay();
-      d.close(hostId).catch(() => {});   // 手元のプロキシを閉じるだけ。ホストの作業は止めない
+      if (!embeddedOwners.has(hostId)) d.close(hostId).catch(() => {});   // 手元のプロキシを閉じるだけ。ホストの作業は止めない
       pushHosts();
     });
     pushHosts();
@@ -777,6 +807,68 @@ function createRemoteWindows(deps) {
     ipcMain.handle('pleiad:hosts-open', async (event, hostId, opts) => {
       trust.check(event, ['local']);
       try { await openHost(hostId, opts || {}); return { ok: true }; } catch (e) { return fail(e); }
+    });
+
+    // 1 つの画面からホストごとの口へつなぐ（U-1-0）。プロキシの URL とトークンは、信頼済みのローカルの窓の本体フレームにだけ返す。
+    // 値をログ・返り値の失敗文へは載せない（trust.check が通らない iframe・別オリジンにはそもそも返らない）。
+    ipcMain.handle('pleiad:host-connection-open', async (event, hostId) => {
+      trust.check(event, ['local']);
+      try {
+        if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+        const px = await (await device()).open(hostId);
+        trackEmbeddedOwner(hostId, event.sender);
+        return { ok: true, hostId, url: px.url, token: px.token, status: publicStatus(px.status, connectedAt.get(hostId) ?? null) };
+      } catch (e) { return fail(e); }
+    });
+    ipcMain.handle('pleiad:host-connection-close', async (event, hostId) => {
+      trust.check(event, ['local']);
+      try {
+        if (HOST_ID.test(String(hostId))) await releaseEmbeddedOwner(hostId, event.sender);
+        return { ok: true };
+      } catch (e) { return fail(e); }
+    });
+    // プロキシの HTTP は手元の窓から別オリジンになる。CORS を開けず、main が既定の Host とプロキシの Cookie を付けて取り、結果だけ返す。
+    ipcMain.handle('pleiad:host-connection-http', async (event, hostId, input) => {
+      trust.check(event, ['local']);
+      try {
+        if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+        const method = String(input?.method ?? 'GET').toUpperCase();
+        if (!['GET', 'HEAD', 'POST'].includes(method)) throw Object.assign(new Error('method not allowed'), { code: 'method' });
+        const reqPath = String(input?.path ?? '');
+        if (!/^\/(?!\/)[^\r\n\0]*$/.test(reqPath)) throw Object.assign(new Error('invalid path'), { code: 'path' });
+        const d = await device();
+        const px = (await d.proxy?.(hostId)) ?? (await d.open(hostId));
+        trackEmbeddedOwner(hostId, event.sender);
+        const headers = {
+          cookie: `pleiad_remote_token=${encodeURIComponent(px.token)}`,
+          'sec-fetch-site': 'same-origin',
+          ...(method === 'POST' ? { origin: `http://127.0.0.1:${px.port}` } : {}),
+        };
+        for (const key of ['accept', 'content-type', 'range']) {
+          const value = input?.headers?.[key];
+          if (typeof value === 'string' && value.length < 1000 && !/[\r\n]/.test(value)) headers[key] = value;
+        }
+        const body64 = input?.bodyBase64;
+        const body = typeof body64 === 'string' && body64 ? Buffer.from(body64, 'base64') : undefined;
+        const response = await fetch(`http://127.0.0.1:${px.port}${reqPath}`, {
+          method, headers, redirect: 'manual',
+          ...(body && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
+        });
+        const contentLength = Number(response.headers.get('content-length'));
+        if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_BYTES) {
+          throw Object.assign(new Error('response too large'), { code: 'too-large' });
+        }
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (bytes.length > MAX_HTTP_BYTES) {
+          throw Object.assign(new Error('response too large'), { code: 'too-large' });
+        }
+        const outHeaders = {};
+        for (const [k, v] of response.headers.entries()) {
+          if (k.toLowerCase() === 'set-cookie') continue;
+          outHeaders[k] = v;
+        }
+        return { ok: true, status: response.status, headers: outHeaders, bodyBase64: bytes.toString('base64') };
+      } catch (e) { return fail(e); }
     });
     ipcMain.handle('pleiad:hosts-open-cloud', async event => {
       trust.check(event, ['local']);

@@ -254,10 +254,17 @@ export function createMainControls(ports) {
     if (list) ports.renderSessions();
   }
 
-  const connections = createHostConnections({ localHostId: '', local: ports.transport, plus: ports.plusHost ?? null });
+  const baseHost = () => ports.plusHost?.status?.host ?? null;
+  const connections = ports.hostConnections ?? createHostConnections({ localHostId: () => baseHost()?.id ?? '', local: ports.transport, plus: ports.plusHost ?? null });
   const place = createWorkspacePlace({
     connections,
-    localHost: () => ({ id: 'local', name: remoteInfo(window.plyRemote)?.host ?? ports.runtime.hostCaps?.hostName ?? '' }),
+    // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
+    localHost: () => ({
+      id: baseHost()?.id || 'local',
+      name: remoteInfo(window.plyRemote)?.host ?? baseHost()?.name ?? ports.runtime.hostCaps?.hostName ?? '',
+    }),
+    // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）
+    mainFixed: () => ports.current != null && ports.current !== '' && ports.sessions.some(s => s.id === ports.current),
     remoteHosts: () => ports.remoteHosts,
     plusHosts: () => ports.plusHost?.status?.hosts ?? null,
     getCwd: () => ports.cwd,
@@ -269,7 +276,11 @@ export function createMainControls(ports) {
 
   function mountControls() {
     controls = ports.chatComposer.useControls({
-      listFolders: ports.sessionStore.listFolders,
+      listFolders: (path) => {
+        const host = place.mainHostId;
+        if (!host || host === 'local') return ports.sessionStore.listFolders(path);
+        return ports.requestHost ? ports.requestHost('listDirs', { path, hostId: host }) : ports.sessionStore.listFolders(path);
+      },
       agentCard: ports.mountAgentCard,
       workspacePlace: ports.mountWorkspacePlace,
       get: () => {
@@ -386,5 +397,10 @@ export function createMainControls(ports) {
     return { controls, slashSkills };
   }
 
-  return { chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls };
+  return {
+    chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
+    mainHostId: () => place.mainHostId,
+    setMainHost: (hostId) => place.setMainHost(hostId),
+    warmHosts: () => place.warmHosts(),
+  };
 }

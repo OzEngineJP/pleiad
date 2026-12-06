@@ -78,6 +78,10 @@ export function wireComposer() {
     get cwdOptions() { return app.cwdOptions; },
     get mountAgentCard() { return mountAgentCard; },
     get mountWorkspacePlace() { return mountWorkspacePlace; },
+    get hostConnections() { return app.hostConnections; },
+    get hostTransport() { return app.hostTransport; },
+    get requestHost() { return app.requestHost; },
+    get mainHostId() { return app.mainHostId; },
     get remoteHosts() { return app.state.work?.remoteHosts ?? null; },
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; },
     get draftView() { return app.draftView; },
@@ -260,7 +264,7 @@ export function wireComposer() {
   app.chatShell = createChatShell(app.composerPorts);
   ({ copyShellToComposer: app.copyShellToComposer, changeShellSkip: app.changeShellSkip, runShellFromComposer: app.runShellFromComposer } = app.chatShell);
   app.mainControls = createMainControls(app.composerPorts);
-  ({ chooseModel: app.chooseModel, retryWithModel: app.retryWithModel, pendingChoice: app.pendingChoice, composerSelection: app.composerSelection, selectedBackend: app.selectedBackend, vocabCwd: app.vocabCwd, adoptEfforts: app.adoptEfforts, syncTopbar: app.syncTopbar } = app.mainControls);
+  ({ chooseModel: app.chooseModel, retryWithModel: app.retryWithModel, pendingChoice: app.pendingChoice, composerSelection: app.composerSelection, selectedBackend: app.selectedBackend, vocabCwd: app.vocabCwd, adoptEfforts: app.adoptEfforts, syncTopbar: app.syncTopbar, mainHostId: app.mainHostId, setMainHost: app.setMainHost, warmHosts: app.warmHosts } = app.mainControls);
   app.chatAttachments = createChatAttachments(app.composerPorts);
   ({ applyCwd: app.applyCwd, syncAttachButton: app.syncAttachButton, attachHostFiles: app.attachHostFiles, uploadsHere: app.uploadsHere, adoptUploads: app.adoptUploads, uploadBlockReason: app.uploadBlockReason, orderedAttachments: app.orderedAttachments, renderAttached: app.renderAttached, flashAttachEntry: app.flashAttachEntry, adoptAttachment: app.adoptAttachment, fitPrompt: app.fitPrompt, wireDropZone: app.wireDropZone, useGitText: app.useGitText } = app.chatAttachments);
   ({ submittingMessages: app.submittingMessages } = app.chatOutbox.initSubmissions());

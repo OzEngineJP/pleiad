@@ -2594,7 +2594,8 @@
       "failed": "{{head}} {{error}}",
       "unknownReason": "理由不明",
       "modeSaveFailed": "承認モードを保存できませんでした: {{error}}",
-      "historyFailed": "履歴を読めなかった: {{error}}"
+      "historyFailed": "履歴を読めなかった: {{error}}",
+      "sessionNotFound": "会話が見つかりません"
     },
     "model": {
       "default": "既定",
