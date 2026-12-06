@@ -258,6 +258,115 @@ export default async function (t) {
         await w.d.turnExtras(w.turn);
         t.ok('cwd がどこにも無い会話は null（作業場所なし）', w.memoryCalls.at(-1)?.cwd === null);
       }
+      // U-3-3b: A（ターン開始時の予約 cwd 再検査）・B（画面投稿起点は []・ルーティン/AI は null）・D（setChildHosts 失敗時はターンを始めず理由をスレッドへ）・E（reserveCwd 失敗時は placeChoice を保存しない）
+      {
+        const allowedDir = await fs.mkdir(path.join(tmp, 'u33b-allowed'), { recursive: true }).then(fs.realpath);
+        const removableDir = await fs.mkdir(path.join(tmp, 'u33b-removable'), { recursive: true }).then(fs.realpath);
+        const w = world('none', { modes: { b_1: { id: 'default', label: '通常' } } });
+        let botFolders = [{ path: allowedDir, access: 'rw' }, { path: removableDir, access: 'rw' }];
+        w.d.bots.get = async ({ botId }) => (botId === 'b_1' ? { id: 'b_1', name: 'Owl', icon: '🦉', backend: 'fake', mode: 'default', folders: botFolders } : null);
+        w.host.getBackend = () => ({ id: 'fake', modes: () => ({ default: { id: 'default', scope: 'workspace', autonomy: 'confirm' } }) });
+        w.sessions.s1.cwd = allowedDir;
+        w.sessions.s1.backend = 'fake';
+        w.sessions.s1.mode = 'default';
+        w.turns.clear();
+
+        // E: reserveCwd が投げたら placeChoice を保存しない
+        w.host.reserveCwd = async () => { throw new Error('preparingSettings'); };
+        const eThrew = await w.d.setThreadPlace({ channelId: 'c_1', threadId: 'p_root', botId: 'b_1', cwd: removableDir }).then(() => false, () => true);
+        t.ok('U-3-3b E: reserveCwd が投げたら setThreadPlace は失敗し placeChoice を保存しない',
+          eThrew && w.threads['c_1/p_root'].placeChoice === undefined, JSON.stringify(w.threads['c_1/p_root'].placeChoice));
+
+        // A: 予約成功後に bot のフォルダーから外されたら、ターン開始時に予約を打ち消して今のフォルダーのまま動かす
+        const reservedCalls = [];
+        w.host.reserveCwd = async (sid, cwd) => {
+          reservedCalls.push({ sid, cwd });
+          w.sessions[sid].nextSettings = cwd === w.sessions[sid].cwd ? null : { backend: 'fake', cwd };
+        };
+        await w.d.setThreadPlace({ channelId: 'c_1', threadId: 'p_root', botId: 'b_1', cwd: removableDir });
+        t.ok('U-3-3b A 前提: 予約が通れば nextSettings.cwd と placeChoice が保存される',
+          w.sessions.s1.nextSettings?.cwd === removableDir && w.threads['c_1/p_root'].placeChoice?.b_1?.cwd === removableDir);
+        botFolders = [{ path: allowedDir, access: 'rw' }];
+        const pA = { id: 'p_a', channelId: 'c_1', threadId: 'p_root', author: { kind: 'human' }, text: '@Owl 続き', mentions: ['b_1'], at: 5000, reactions: {} };
+        w.posts.push(pA);
+        await w.d.onPosted(pA, w.channel);
+        await tick();
+        t.ok('U-3-3b A: 外されたフォルダーの予約はターン開始前に打ち消され、placeChoice.cwd も外れる',
+          w.sessions.s1.nextSettings === null && reservedCalls.at(-1)?.cwd === allowedDir
+          && !w.threads['c_1/p_root'].placeChoice?.b_1?.cwd && w.started.length === 1,
+          JSON.stringify({ next: w.sessions.s1.nextSettings, reservedCalls, choice: w.threads['c_1/p_root'].placeChoice, started: w.started.length }));
+
+        // B & D: 新規スレッド会話の childHosts 初期値（画面投稿は []、事前選択はその一覧、ルーティン・AI は null）と失敗時のフェイルクローズ
+        const childHostCalls = [];
+        const removedSessions = [];
+        let failChildHosts = false;
+        let createdSeq = 0;
+        w.d.bots.createSession = async ({ botId, threadId }) => {
+          const sessionId = `s_u33b_${++createdSeq}`;
+          w.sessions[sessionId] = { cwd: allowedDir, backend: 'fake', mode: 'default', bot: { botId, kind: 'thread', channelId: 'c_1', threadId, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+          return { sessionId };
+        };
+        w.host.deleteUnsent = async () => {};
+        w.host.store.removeSession = async (id) => { removedSessions.push(id); delete w.sessions[id]; };
+        w.host.setChildHosts = async (sid, hosts) => {
+          childHostCalls.push({ sid, hosts });
+          if (failChildHosts) throw new Error('disk full');
+          w.sessions[sid].childHosts = hosts === null ? null : { hosts };
+        };
+
+        // B1: 人が画面から新規スレッドに投稿（placeChoice なし）→ []（0 台）
+        const pHuman = { id: 'p_b_human', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '@Owl はじめ', mentions: ['b_1'], at: 6000, reactions: {} };
+        w.posts.push(pHuman);
+        await w.d.onPosted(pHuman, w.channel);
+        await tick();
+        const sidHuman = w.threads['c_1/p_b_human']?.sessions?.b_1;
+        t.ok('U-3-3b B: 人の投稿で始まる新規スレッド会話は childHosts=[]（0 台）で始まる',
+          Boolean(sidHuman) && JSON.stringify(w.sessions[sidHuman]?.childHosts?.hosts) === '[]',
+          JSON.stringify({ sidHuman, calls: childHostCalls }));
+
+        // B2: 人が先に選んだ一覧があるときは、その一覧を使う
+        const pChosen = { id: 'p_b_chosen', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '根', mentions: [], at: 6100, reactions: {} };
+        w.posts.push(pChosen);
+        await w.d.setThreadPlace({ channelId: 'c_1', threadId: pChosen.id, botId: 'b_1', childHosts: ['host-mac'] });
+        const pChosenReply = { id: 'p_b_chosen_2', channelId: 'c_1', threadId: pChosen.id, author: { kind: 'human' }, text: '@Owl お願い', mentions: ['b_1'], at: 6200, reactions: {} };
+        w.posts.push(pChosenReply);
+        await w.d.onPosted(pChosenReply, w.channel);
+        await tick();
+        const sidChosen = w.threads['c_1/p_b_chosen']?.sessions?.b_1;
+        t.ok('U-3-3b B: 事前に選んだ childHosts があれば新規会話へそのまま入る',
+          Boolean(sidChosen) && JSON.stringify(w.sessions[sidChosen]?.childHosts?.hosts) === '["host-mac"]',
+          JSON.stringify({ sidChosen, calls: childHostCalls }));
+
+        // B3: ルーティン・AI 起点は null のまま（setChildHosts を呼ばない）
+        const beforeNonHuman = childHostCalls.length;
+        const pRoutine = { id: 'p_b_routine', channelId: 'c_1', threadId: null, author: { kind: 'system' }, text: '定時', mentions: ['b_1'], at: 6300, reactions: {} };
+        w.posts.push(pRoutine);
+        await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: pRoutine.id, post: pRoutine, kind: 'routine', routineId: 'r_1' });
+        const pAi = { id: 'p_b_ai', channelId: 'c_1', threadId: null, author: { kind: 'agent', sessionId: 's_caller' }, text: '@Owl AI から', mentions: ['b_1'], at: 6400, reactions: {} };
+        w.posts.push(pAi);
+        await w.d.onPosted(pAi, w.channel, { checked: true });
+        await tick();
+        const sidRoutine = w.threads['c_1/p_b_routine']?.sessions?.b_1;
+        const sidAi = w.threads['c_1/p_b_ai']?.sessions?.b_1;
+        t.ok('U-3-3b B: ルーティン・AI が始める会話は childHosts を設定せず null のまま',
+          Boolean(sidRoutine) && Boolean(sidAi) && childHostCalls.length === beforeNonHuman
+          && w.sessions[sidRoutine]?.childHosts === undefined && w.sessions[sidAi]?.childHosts === undefined,
+          JSON.stringify({ sidRoutine, sidAi, beforeNonHuman, after: childHostCalls.length }));
+
+        // D: 会話作成直後の setChildHosts が失敗したら、最初のターンを始めず、セッションを紐付けず、理由をスレッドへ出す
+        failChildHosts = true;
+        const startedBeforeD = w.started.length;
+        const postsBeforeD = w.posts.length;
+        const pFail = { id: 'p_d_fail', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '@Owl 失敗する', mentions: ['b_1'], at: 6500, reactions: {} };
+        w.posts.push(pFail);
+        await w.d.onPosted(pFail, w.channel);
+        await tick();
+        const failNotice = w.posts.slice(postsBeforeD).find((p) => p.author?.kind === 'system' && p.threadId === pFail.id);
+        t.ok('U-3-3b D: setChildHosts が失敗したら最初のターンを始めず、スレッドに会話を紐付けず、理由をスレッドへ出す',
+          w.started.length === startedBeforeD && !w.threads['c_1/p_d_fail']?.sessions?.b_1
+          && removedSessions.length === 1 && Boolean(failNotice) && failNotice.text.includes('disk full'),
+          JSON.stringify({ startedDiff: w.started.length - startedBeforeD, th: w.threads['c_1/p_d_fail'], removedSessions, failNotice }));
+      }
       // チャンネルの「ここでの決まり」（memo）: 受け取っていない・変わった・取り直し（圧縮）のときだけ、末尾の文脈の包みで渡す。指示ではなく材料として包む
       {
         const w = world('none', { memoryNotes: ['<pleiad-memory-core>核</pleiad-memory-core>', '<pleiad-turn-context>末尾</pleiad-turn-context>'] });
