@@ -122,6 +122,8 @@ body.file-preview-wide .file-preview-resize:not(.side-resize){display:none}
   :root.desktop body:is(.file-preview-open,.file-preview-leaving):not(.file-preview-wide) > .titlebar{background:linear-gradient(to left,var(--surface-0) var(--file-preview-shown,var(--file-preview-width)),var(--surface-paper) 0)}
   :root.desktop body.file-preview-open > main{--paper-tl:0px;--paper-tr:0px}
   :root.desktop body.file-preview-wide > .titlebar{background:var(--surface-0)}   /* 広げたプレビューだけが下にある。点は脇の印なので載せない */
+  /* ブラウザー版の枠（web/style.css）も同じ見え方にする。帯が無いので、紙を上の余白まで延ばして角を立てる */
+  :root:not(.desktop,.remote-mobile) body.file-preview-open > main{grid-row:1/-1;--paper-tl:0px;--paper-tr:0px}
 }
 @media(max-width:760px){
   body:is(.file-preview-open,.file-preview-leaving){grid-template-columns:var(--side-col) minmax(0,1fr)}

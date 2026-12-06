@@ -211,39 +211,6 @@ export default async function (t) {
       await settle();
       t.ok('行が画面から外れた後にログインが済んでも、送り直さない（別の描画が受け持つ）', v.calls.resend.length === 0);
     }
-    {
-      const { createMcpMatrix } = await import('../../web/mcp-matrix.mjs');
-      const matrix = createMcpMatrix({ section: { addButton: () => doc.createElement('button') } });
-      const row = { id: 'acct-000000000001', name: NAME, enabled: false, usageLogin: true, status: 'ok', connectors: [] };
-      const host = doc.createElement('div');
-      const calls = [];
-      const ctx = {
-        matrix: { agents: [], rows: [], connectorAccounts: [row] },
-        scan: {}, cwd: '/example', opened: new Set(),
-        work: run => run(), rerender() {}, async reloadMatrix() {},
-        async cmd(command, request) { calls.push([command, request]); },
-      };
-      const render = () => {
-        host.replaceChildren();
-        matrix.reset();
-        matrix.render(host, ctx);
-        return host.textContent;
-      };
-      // 専用フォルダ方式だけ。方式を切り替えるスイッチは無い
-      for (const enabled of [false, true]) {
-        row.enabled = enabled;
-        render();
-        t.ok(`方式の切り替えは出さない（コネクター${enabled ? 'オン' : 'オフ'}の行）`, host.querySelector('.cx-acct-mode') === null && calls.length === 0);
-      }
-      // 更新のあとの準備で共有へ移した・退避した項目は、オンの行に出す（移したことを画面で知らせる）
-      row.moved = { shared: ['projects', 'skills'], archived: ['settings.json'] };
-      const shown = render();
-      t.ok('更新のあとの準備で移した項目（共有へ移した・名前が重なって退避した）を行に出す',
-        shown.includes(tr('mcp.accounts.movedShared', { entries: 'projects, skills' })) && shown.includes(tr('mcp.accounts.movedArchived', { entries: 'settings.json' })), shown);
-      row.moved = { shared: [], archived: [] };
-      const quiet = render();
-      t.ok('移した項目が無ければ何も出さない', !quiet.includes('projects') && !quiet.includes('claude-usage'), quiet);
-    }
   } finally {
     for (const root of roots) flushSync(() => root.unmount());
     await new Promise(resolve => setImmediate(resolve));

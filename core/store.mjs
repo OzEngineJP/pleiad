@@ -17,7 +17,7 @@
 //   readAt          … 確認済みの完了時刻（completedAt のうち人が見たもの）。ホストに 1 つで、どの端末・窓から見ても同じ
 //                     （markRead。大きい方だけを採り、completedAt を超えない。docs/design.md「完了・未確認」）
 //   routing         … 委譲の子の会話が、どう選ばれたか（pleiad_delegate の返り値の routing と同じ形。core/delegation-routing.mjs）
-//   interrupted     … 中断したまま次のターンが始まっていない印 { at, reason }（reason: user|update|quit|hostAway|restart）。
+//   interrupted     … 中断したまま次のターンが始まっていない印 { at, reason }（reason: user|update|quit|hostAway|restart|hostRemoved）。
 //                     ターンが中断で終わったら書き、次のターンの開始で null にする（core/server.mjs。docs/design.md「中断と再開」）
 //   stops           … 中断（と再起動）で Pleiad が止めたもののうち、まだエージェントに伝えていないもの
 //                     { tasks: [{ key, taskId, title, status, unread, restart? }], background: [{ key, id, kind, label }],
@@ -328,9 +328,9 @@ export async function setScopedPref(key, value, backendId, { scope = HOST, folde
  * 範囲の層から keys を外す（その範囲は広い範囲の値か既定を継ぐ）。backendId を付けると backends[backendId] の同じキーも外す。
  * check(next) は書く前の外した後の設定を受け、投げれば書かない（広い範囲から戻る値が、この PC では使えないときなど）
  */
-export async function resetScopedPref(keys, backendId, { scope = HOST, folder, check } = {}) {
+export async function resetScopedPref(keys, backendId, { scope = HOST, folder, check, item } = {}) {
   return exclusive(async () => {
-    const all = withoutScopedValue(await readScoped(), keys, backendId, { scope, folder });
+    const all = withoutScopedValue(await readScoped(), keys, backendId, { scope, folder, item });
     check?.(all);
     await prefs.write(all);
     return { ...all };

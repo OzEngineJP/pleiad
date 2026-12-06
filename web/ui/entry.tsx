@@ -13,6 +13,7 @@ import { ConversationHeader, presentBrowserEntry, type HeaderActions, type Heade
 import { AuthLinkContents } from './components/AuthLinkContents';
 import { ContextInstructions } from './side-tools/ContextInstructions';
 import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
+import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
 import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
@@ -52,6 +53,7 @@ import { mountTodoChooser } from './conversation-support/TodoChooser';
 import { mountMarkdownToolbar } from './conversation-support/MarkdownToolbar';
 import { mountWindowNotice } from './frame/WindowNotice';
 import { mountPlusApproval as presentPlusApproval } from './frame/settings/PlusApproval';
+import { mountRemoteApproval as presentRemoteApproval } from './frame/settings/RemoteApproval';
 import { mountWindowLayer } from './frame/WindowLayer';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
@@ -102,8 +104,11 @@ import { createWorkspaceDataTransport } from '../transport.mjs';
 import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
 import type { WorkspaceClient } from './workspace-pages/workspace-client';
+import type { PlusEntrance } from './workspace-pages/tree/PlaceDialogs';
+import { openExternalLink } from '../link-open.mjs';
+import { sectionUrls } from './frame/settings/plus-page';
 import { StorageBanner } from './storage/StorageBanner';
-import { createStorageOpener } from './storage/open-storage';
+import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -474,6 +479,7 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
   authLinkObserver.observe(host.ownerDocument.documentElement, { childList: true, subtree: true });
 }
 export const mountPlusApproval = mountDetached(presentPlusApproval);
+export const mountRemoteApproval = mountDetached(presentRemoteApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
 export const createWindowNotice = mountAt(mountWindowNotice);
 export const presentWindowLayer = mountAt(mountWindowLayer);
@@ -509,7 +515,10 @@ function ConnectedFrame({ store, subscribeLanguage, ...wiring }: FrameWiring & {
   const snapshot = useStore(store, state => state.frame);
   const [, refreshLanguage] = useReducer((revision: number) => revision + 1, 0);
   useEffect(() => subscribeLanguage(refreshLanguage), [subscribeLanguage]);
-  return <AppFrame {...snapshot} {...wiring} />;
+  // 左の列のワークスペースのボタンは、ページの画面と同じ client の切り替えを使う（選ぶとページの画面も移る）
+  // ログインしていなくても、この PC のページは使える（この PC の個人のワークスペースが出る）ので、読み込みはログインを待たない
+  const workspaces = useWorkspaceClient(store, true)?.workspaces;
+  return <AppFrame {...snapshot} {...wiring} workspaces={workspaces} notify={notify} />;
 }
 
 export function mountAppFrame(element: HTMLElement, store: Store, wiring: FrameWiring) {
@@ -554,21 +563,39 @@ export { createSecretStorageWatch } from './data/secret-storage-watch.mjs';
 export const mountPlusEntrance = ({ translate }: { translate: Translate }) => mountEntrance({ translate, createRoot });
 
 export function registerDesktopSettings(sources: DesktopSettingsSources) {
-  for (const entry of desktopSettingsEntries(sources, t)) {
-    registerAppSetting(entry);
-    if (entry.id === 'general') sources.device?.general.subscribeAvailability(() => {
-      applicationStore?.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } }));
-    });
-  }
+  for (const entry of desktopSettingsEntries(sources, t)) registerAppSetting(entry);
   // アカウントのメニュー（列のいちばん下の丸）の「ログイン」「ログアウト」は、設定の Pleiad Plus のボタンと同じ操作を送る
   const store = applicationStore;
   const plus = sources.plus;
-  if (!store || !plus) return () => {};
-  const actions = { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } };
-  store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
-  return () => store.setState(({ frame }) => frame.accountActions === actions
-    ? { frame: { ...frame, accountActions: undefined } }
-    : { frame });
+  // 範囲を持つ設定の項目（帯）が読み書きする口。ブラウザー版でも同じ（Plus の有無に関わらない）
+  const scope = sources.scope;
+  if (store && scope) store.setState(({ frame }) => ({ frame: { ...frame, settingsScope: scope } }));
+  const actions = plus ? { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } } : undefined;
+  if (store && actions) store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
+  // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
+  return () => store?.setState(({ frame }) => ({
+    frame: {
+      ...frame,
+      ...(actions && frame.accountActions === actions ? { accountActions: undefined } : {}),
+      ...(scope && frame.settingsScope === scope ? { settingsScope: undefined } : {}),
+    },
+  }));
+}
+
+/**
+ * ページの一覧の「Plus でできること」の案内が出す 2 つの入口: ログイン（ホストの Plus へのログイン）と、Plus の支払いの画面。
+ * ログインはデスクトップ版だけ（フレームがアカウントの操作を持つとき）。支払いは、設定の Plus の節の登録があればそれ、無ければ既定のリンク
+ */
+function plusEntrance(store: Store): PlusEntrance {
+  const frame = () => store.getState().frame;
+  return {
+    signIn: () => { frame().accountActions?.signIn?.(); },
+    billing: () => {
+      const sections = frame().plusSections;
+      if (sections) void sections('billing', 'personal').catch(() => openExternalLink(sectionUrls.billing));
+      else openExternalLink(sectionUrls.billing);
+    },
+  };
 }
 
 /** ページの画面とチャットの上の保存容量の帯が、同じ client（同じ使用量の入れ物）を使うための、画面で 1 つの読み込み口 */
@@ -582,15 +609,24 @@ export function registerWorkspacePagesLink(translate: (key: string) => string, a
   return registerAppArea(pagesArea(translate, { requiresPlus: false, activate }));
 }
 
+/**
+ * デスクトップ版の共同編集の口（live・liveDatabases）は、transport を作るときには読まず、ページの領域を開くときに読む。
+ * 左の列のワークスペースの切り替えが、画面の起動のときに client を読む（その client に複製の Yjs は要らない）
+ */
+const deferredLive = new WeakMap<object, () => Promise<Pick<WorkspaceTransport, 'live' | 'liveDatabases'>>>();
+
 export function registerWorkspacePages(store: Store, translate: (key: string) => string,
-  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = async () => {
+  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = () => {
     // デスクトップ版: 本文はホストの中継で同期し、collab の知らせはホストの SSE で受ける（共同編集）。
     // 複製（Yjs）は最初の画面の束に入れず、ページの領域を開くときに読む（Plus の画面の generated/workspace.mjs と同じ遅さ）
-    const transport = createWorkspaceDataTransport();
-    const { hostLiveDatabases, hostLivePages } = await import('./data/workspace-live-host.mjs');
-    const live = hostLivePages(transport);
-    const liveDatabases = hostLiveDatabases();
-    return { ...transport, ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
+    const transport: WorkspaceTransport = { ...createWorkspaceDataTransport() };
+    deferredLive.set(transport, async () => {
+      const { hostLiveDatabases, hostLivePages } = await import('./data/workspace-live-host.mjs');
+      const live = hostLivePages(transport);
+      const liveDatabases = hostLiveDatabases();
+      return { ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
+    });
+    return transport;
   }) {
   // transport は 1 つだけ作る（client は (store, transport) ごとに 1 つ。帯とページで client を分けない）
   let transport: Promise<WorkspaceTransport> | undefined;
@@ -601,20 +637,27 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   ]).then(([pages, loaded]) => pages.createWorkspaceClient(store, loaded));
   loadWorkspaceClient = loadClient;
   const openStorage = createStorageOpener(store, notify);
+  const openPolicy = createWorkspaceSettingsOpener(store, notify);
   const loadArea = () => Promise.all([
     import('./workspace-pages'),
     import('./workspace-pages/database'),
     loadClient(),
-  ]).then(([pages, database, client]) =>
+  ]).then(async ([pages, database, client]) => {
+    // 共同編集の口は、ページの領域を作る前に client へ付ける（領域は作るときに client.live を見る）
+    const attach = deferredLive.get(await transport!);
+    if (attach) Object.assign(client, await attach());
     // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
     // storage: 保存容量の帯（80/95/100%）と、添付が容量で断られたときの「ストレージを管理」
-    pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, ...database }));
+    // openPolicy: ページの共有ダイアログから、管理者がワークスペースの共有ポリシーを変えに行く先（ダイアログでは変えない）
+    return pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, plusEntrance: plusEntrance(store), ...database });
+  });
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();
   const List = lazy(() => load().then(area => ({ default: area.List })));
   const Body = lazy(() => load().then(area => ({ default: area.Body })));
+  // requiresPlus: false: ログインしていなくても、この PC のページを開ける（Plus のブラウザー版は入口の画面が覆うので変わらない）
   const remove = registerAppArea(pagesArea(translate, {
-    providesHeader: true,
+    providesHeader: true, requiresPlus: false,
     List: props => <Suspense><List {...props} /></Suspense>,
     Body: props => <Suspense fallback={<PageLoading />}>
       <Body {...props} />
@@ -626,24 +669,38 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   return remove;
 }
 
-function ChatStorageBanner({ store }: { store: Store }) {
-  // Plus にログインしていて、ページの画面（client の読み込み口）が登録されたときだけ読む。読めなければ帯は出ない
+/**
+ * ページの画面（client の読み込み口）が登録されたときに読む。既定では、Plus にログインしている間だけ（保存容量の帯は Plus のもの）。
+ * 読めないときは undefined。anyone: ログインしていなくても読む（この PC のページの画面と、左の列の個人のワークスペース用）
+ */
+function useWorkspaceClient(store: Store, anyone = false) {
   const connected = useStore(store, state => state.frame.plus.connected);
   const ready = useStore(store, state => state.frame.pagesReady);
   const [client, setClient] = useState<WorkspaceClient>();
   useEffect(() => {
-    if (!connected || !ready || !loadWorkspaceClient) return;
+    if (!(connected || anyone) || !ready || !loadWorkspaceClient) return;
     let live = true;
     void loadWorkspaceClient().then(loaded => { if (live) setClient(loaded); }, () => {});
     return () => { live = false; };
-  }, [connected, ready]);
+  }, [connected, ready, anyone]);
+  return connected || anyone ? client : undefined;
+}
+
+function ChatStorageBanner({ store }: { store: Store }) {
+  // 読めなければ帯は出ない
+  const client = useWorkspaceClient(store);
   const open = useMemo(() => createStorageOpener(store, notify), [store]);
-  return <StorageBanner client={client} enabled={connected && Boolean(client)} openStorage={open} />;
+  return <StorageBanner client={client} enabled={Boolean(client)} openStorage={open} />;
 }
 
 /** チャットの画面の上（頭の行の下）の、保存容量の帯。ページの画面と同じ使用量を読む */
 export function mountStorageBanner(host: HTMLElement, store: Store) {
   createRoot(host).render(<ChatStorageBanner store={store} />);
+}
+
+/** Plus の設定でワークスペースの名前や削除予定が変わったとき、左の列と設定の見出しのワークスペース一覧を読み直す */
+export function refreshWorkspaces() {
+  void loadWorkspaceClient?.().then(client => client.workspaces?.refresh(), () => {});
 }
 
 /**
@@ -675,6 +732,7 @@ export function registerPlusBrowserSettings(open: NonNullable<FrameState['plusSe
 }
 
 export const mountHeaderUsage = (chip: HTMLElement, title: HTMLElement, body: HTMLElement) => presentHeaderUsage(createRoot, chip, title, body);
+export const mountAgentCard = (chip: HTMLElement, pop: HTMLElement, initial: Record<string, any>) => presentAgentCard(createRoot, chip, pop, initial);
 
 // 束ねた素の JavaScript（添付の枠・ログインの操作・フックの差分・操作の画像）が読む取り付け（web/react-entry.mjs）。
 registerReactEntry({ mountPendingAttachment, mountAuthLinks, mountLineDifference, mountComputerCaptureDialog });

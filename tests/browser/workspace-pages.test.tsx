@@ -1,10 +1,23 @@
-import { expect, test, vi } from 'vitest';
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { PageEditor } from '../../web/ui/workspace-pages/editor/PageEditor';
+import { PageTree } from '../../web/ui/workspace-pages/tree/PageTree';
+import { MoveDialog, moveTargetOf } from '../../web/ui/workspace-pages/MoveDialog';
 import { createWorkspaceHttpTransport } from '../../web/ui/data/workspace-http';
 import { deleteWithUndo } from '../../web/ui/workspace-pages/delete-page';
 import { dayOf } from '../../web/ui/workspace-pages/database/model';
 import { moveTarget, textSplice, type Page } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
+
+vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
+vi.mock('../../web/i18n.mjs', async importOriginal => ({
+  ...await importOriginal<Record<string, unknown>>(),
+  t: (key: string) => key,
+}));
+
+afterEach(cleanup);
 
 const item = (id: string, parentId: string | null, position: number): Page =>
   ({ id, parentId, position, title: id, kind: 'page', inline: false, generation: 1, revision: 0, createdAt: '', updatedAt: '' });
@@ -206,4 +219,336 @@ test('places instants on calendar days in the display timezone, not UTC', () => 
   expect(dayOf({ instant: '2026-12-01T15:30:00Z', timeZone: 'Asia/Tokyo' }, 'Asia/Tokyo')).toBe('2026-12-02');
   expect(dayOf({ instant: '2026-12-01T15:30:00Z', timeZone: 'Asia/Tokyo' }, 'America/Los_Angeles')).toBe('2026-12-01');
   expect(dayOf({ date: '2026-12-02' }, 'Asia/Tokyo')).toBe('2026-12-02');
+});
+
+// The move between this PC and Plus: a host with both places and the move endpoints the screen uses.
+function moveHost({ overCapacity = false, workspace }: { overCapacity?: boolean; workspace?: unknown } = {}) {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  }
+  let finishMove: ((error?: unknown) => void) | undefined;
+  const control = {
+    hold: false, pending: [] as unknown[], stoppable: true, sharing: undefined as undefined | ((id: string, action: string) => unknown),
+    abandoned: {} as Record<string, unknown>, exported: undefined as undefined | (() => unknown),
+    // A move the host runs that this screen did not start, and the result of the last one that ended
+    running: undefined as undefined | Record<string, unknown> | null, finished: null as null | Record<string, unknown>,
+  };
+  const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
+    if (operation === 'capabilities') return {};
+    if (operation === 'defaultPlace') return { value: 'plus' };
+    if (operation === 'listPages') return input.place === 'pc' ? [item('pc-page', null, 0)] : [item('plus-page', null, 0)];
+    if (operation === 'movePlan') return { to: input.to, pages: 1, databases: 0, rows: 0, attachments: 1, attachmentBytes: 500_000, comments: 0, cut: [], overCapacity };
+    if (operation === 'storageUsage') return { usedBytes: 1_000_000, limitBytes: 2_000_000, remainingBytes: overCapacity ? 100_000 : 1_000_000 };
+    if (operation === 'pageSharing') {
+      const given = control.sharing?.(String(input.pageId), String(input.action));
+      if (given) return given;
+      return input.action === 'settings' ? { publications: [], guests: [] } : { grants: [] };
+    }
+    if (operation === 'movePages') {
+      if (control.hold) { control.hold = false; return new Promise((_resolve, reject) => { finishMove = error => reject(error); }); }
+      return { to: input.to, pages: 1, databases: 0, rows: 0, attachments: 1, attachmentBytes: 500_000, comments: 0, cut: [], overCapacity: false, rootIds: ['moved-page'], pageIds: { 'pc-page': 'moved-page', 'plus-page': 'moved-page' } };
+    }
+    if (operation === 'moveStatus') {
+      return { running: control.running !== undefined ? control.running : { done: 0, total: 2, stoppable: control.stoppable },
+        finished: control.finished, pending: control.pending, kept: [] };
+    }
+    if (operation === 'moveStop') return control.stoppable ? { requestId: input.requestId, stopping: true, stoppable: true } : { requestId: input.requestId, stopping: false, stoppable: false };
+    if (operation === 'moveAbandon') { control.pending = []; return { requestId: input.requestId, state: 'abandoned', ...control.abandoned }; }
+    if (operation === 'exportMarkdown') { const given = control.exported?.(); return given ?? { files: { 'a.md': '# a' }, attachments: {} }; }
+    throw new Error(`unexpected ${operation}`);
+  });
+  const switcher = workspace ? {
+    getState: () => workspace, subscribe: () => () => {}, ready: async () => {}, select: async () => {}, create: async () => {},
+    scope: { getSnapshot: () => 0, subscribe: () => () => {} },
+  } : undefined;
+  const client = { request, places: true, workspaces: switcher } as unknown as WorkspaceClient;
+  return { request, store: createPagesStore(client), holdNext() { control.hold = true; }, control, stopMove(error?: unknown) { finishMove?.(error); } };
+}
+async function mountMoveHost(options: Parameters<typeof moveHost>[0] = {}) {
+  const fake = moveHost(options);
+  render(<PageTree store={fake.store} path={[]} open={() => {}} onDelete={() => {}} />);
+  await act(async () => { await fake.store.loadTree(); });
+  return fake;
+}
+
+test('the page menu moves a page after a confirmation and the result offers the moved page', async () => {
+  await mountMoveHost();
+  const pc = screen.getByRole('region', { name: 'workspacePages.places.pc' });
+  fireEvent.click(within(pc).getByRole('button', { name: /workspacePages\.pages\.pageMore/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'workspacePages.move.toPlus' }));
+  const dialog = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect(await within(dialog).findByText('workspacePages.move.whatMoves')).toBeTruthy();
+  expect(await within(dialog).findByText('workspacePages.move.plusCapacity')).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  const done = await screen.findByRole('dialog', { name: 'workspacePages.move.donePlus' });
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.open' })).toBeTruthy();
+});
+
+test('insufficient Plus capacity disables the move and names the way to the plan', async () => {
+  const billing = vi.fn();
+  const fake = moveHost({ overCapacity: true });
+  render(<PageTree store={fake.store} path={[]} open={() => {}} entrance={{ billing }} />);
+  await act(async () => { await fake.store.loadTree(); });
+  fireEvent.click(within(screen.getByRole('region', { name: 'workspacePages.places.pc' })).getByRole('button', { name: /workspacePages\.pages\.pageMore/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'workspacePages.move.toPlus' }));
+  const dialog = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect(await within(dialog).findByText('workspacePages.move.short')).toBeTruthy();
+  expect(within(dialog).getByRole('button', { name: 'workspacePages.move.move' })).toHaveProperty('disabled', true);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.planManage' }));
+  expect(billing).toHaveBeenCalledTimes(1);
+});
+
+test('stopping a move asks the host to stop it and the page is left where it was', async () => {
+  const fake = moveHost();
+  render(<PageTree store={fake.store} path={[]} open={() => {}} />);
+  await act(async () => { await fake.store.loadTree(); });
+  fireEvent.click(within(screen.getByRole('region', { name: 'workspacePages.places.pc' })).getByRole('button', { name: /workspacePages\.pages\.pageMore/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'workspacePages.move.toPlus' }));
+  const dialog = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  await within(dialog).findByText('workspacePages.move.whatMoves');
+  fake.holdNext();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  const moving = await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  expect(within(moving).queryByRole('button', { name: 'dialog.close' })).toBeNull();
+  await act(async () => { fireEvent.click(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })); });
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'movePages' && typeof input.requestId === 'string')).toBe(true);
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'moveStop'
+    && input.requestId === fake.request.mock.calls.find(([operation]) => operation === 'movePages')?.[1]?.requestId)).toBe(true);
+  expect(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })).toBeTruthy();
+  expect(screen.getAllByText('pc-page').length).toBeGreaterThan(0);
+});
+
+async function openMove(fake: ReturnType<typeof moveHost>, to: 'workspacePages.move.toPlus' | 'workspacePages.move.toPc' = 'workspacePages.move.toPlus') {
+  render(<PageTree store={fake.store} path={[]} open={() => {}} />);
+  await act(async () => { await fake.store.loadTree(); });
+  const place = to === 'workspacePages.move.toPlus' ? 'workspacePages.places.pc' : 'workspacePages.places.plus';
+  fireEvent.click(within(screen.getByRole('region', { name: place })).getByRole('button', { name: /workspacePages\.pages\.pageMore/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name: to }));
+  return screen.findByRole('dialog', { name: to });
+}
+
+test('a move that stopped half way is continued with the same request ID or given up from the dialog', async () => {
+  const fake = moveHost();
+  fake.control.pending = [{ requestId: 'req-stopped', to: 'plus', pageIds: ['pc-page'], state: 'written' }];
+  const dialog = await openMove(fake);
+  expect(await within(dialog).findByText('workspacePages.move.interrupted')).toBeTruthy();
+  expect(within(dialog).queryByRole('button', { name: 'workspacePages.move.move' })).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.resume' }));
+  await screen.findByRole('dialog', { name: 'workspacePages.move.donePlus' });
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'movePages' && input.requestId === 'req-stopped')).toBe(true);
+  cleanup();
+
+  const giving = moveHost();
+  giving.control.pending = [{ requestId: 'req-given-up', to: 'plus', pageIds: ['pc-page'], state: 'written' }];
+  const again = await openMove(giving);
+  fireEvent.click(await within(again).findByRole('button', { name: 'workspacePages.move.giveUp' }));
+  await vi.waitFor(() => expect(giving.request.mock.calls.some(([operation, input]) => operation === 'moveAbandon' && input.requestId === 'req-given-up')).toBe(true));
+  expect(await within(again).findByText('workspacePages.move.givenUp')).toBeTruthy();
+});
+
+test('giving up says where the pages stayed when the host could not put everything back', async () => {
+  const kept = moveHost();
+  kept.control.pending = [{ requestId: 'req-kept', to: 'plus', pageIds: ['pc-page'], state: 'written' }];
+  kept.control.abandoned = { keptOnPc: ['pc-page'] };
+  const first = await openMove(kept);
+  fireEvent.click(await within(first).findByRole('button', { name: 'workspacePages.move.giveUp' }));
+  expect(await within(first).findByText('workspacePages.move.givenUpKeptOnPc')).toBeTruthy();
+  expect(within(first).queryByText('workspacePages.move.givenUp')).toBeNull();
+  cleanup();
+
+  const left = moveHost();
+  left.control.pending = [{ requestId: 'req-left', to: 'pc', pageIds: ['plus-page'], state: 'written' }];
+  left.control.abandoned = { leftOnPlus: ['plus-page'] };
+  const second = await openMove(left, 'workspacePages.move.toPc');
+  fireEvent.click(await within(second).findByRole('button', { name: 'workspacePages.move.giveUp' }));
+  expect(await within(second).findByText('workspacePages.move.givenUpLeftOnPlus')).toBeTruthy();
+  expect(within(second).queryByText('workspacePages.move.givenUp')).toBeNull();
+});
+
+test('a move continued from another direction is shown and offered for export in its own direction', async () => {
+  const fake = moveHost();
+  // The dialog was opened to move to Plus, while the stopped move goes to this PC
+  fake.control.pending = [{ requestId: 'req-back', to: 'pc', pageIds: ['plus-page'], state: 'written' }];
+  fake.control.sharing = (_id, action) => action === 'grants' ? { grants: [{ name: '花子', access: 3 }] } : undefined;
+  const dialog = await openMove(fake);
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'workspacePages.move.resume' }));
+  const done = await screen.findByRole('dialog', { name: 'workspacePages.move.donePc' });
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.export' })).toBeTruthy();
+  expect(within(done).queryByText('花子')).toBeNull();
+  expect(within(done).queryByText('workspacePages.move.removedThings')).toBeNull();
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'movePages' && input.requestId === 'req-back' && input.to === 'pc')).toBe(true);
+});
+
+const watchedResult = { to: 'plus', pages: 1, databases: 0, rows: 0, attachments: 1, attachmentBytes: 500_000, comments: 0, cut: [], overCapacity: false,
+  rootIds: ['moved-page'], pageIds: { 'pc-page': 'moved-page' } };
+
+test('a dialog opened while a move runs is connected to its progress and shows the result when it ends', async () => {
+  const fake = moveHost();
+  fake.control.running = { requestId: 'req-running', to: 'plus', pageIds: ['pc-page'], done: 1, total: 2, stoppable: true };
+  await openMove(fake);
+  const moving = await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  expect(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })).toBeTruthy();
+  expect(within(moving).queryByRole('button', { name: 'workspacePages.move.move' })).toBeNull();
+  expect(within(moving).queryByRole('button', { name: 'dialog.close' })).toBeNull();
+  await act(async () => { fireEvent.click(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })); });
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'moveStop' && input.requestId === 'req-running')).toBe(true);
+
+  fake.control.running = null;
+  fake.control.finished = { requestId: 'req-running', to: 'plus', result: watchedResult };
+  const done = await screen.findByRole('dialog', { name: 'workspacePages.move.donePlus' });
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.open' })).toBeTruthy();
+  // The move is the host's own: the screen only watches it and never sends it again
+  expect(fake.request.mock.calls.some(([operation]) => operation === 'movePages')).toBe(false);
+});
+
+test('a watched move that ended without a result says it stopped, or offers to continue it when it stopped half way', async () => {
+  const stopped = moveHost();
+  stopped.control.running = { requestId: 'req-gone', to: 'plus', pageIds: ['pc-page'], done: 0, total: 2, stoppable: true };
+  await openMove(stopped);
+  await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  stopped.control.running = null;
+  const refused = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect((await within(refused).findByRole('alert')).textContent).toBe('workspacePages.move.stopped');
+  expect(stopped.request.mock.calls.some(([operation]) => operation === 'movePages')).toBe(false);
+  cleanup();
+
+  const half = moveHost();
+  half.control.running = { requestId: 'req-half', to: 'plus', pageIds: ['pc-page'], done: 1, total: 2, stoppable: true };
+  await openMove(half);
+  await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  half.control.running = null;
+  half.control.pending = [{ requestId: 'req-half', to: 'plus', pageIds: ['pc-page'], state: 'written' }];
+  const interrupted = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect(await within(interrupted).findByText('workspacePages.move.interrupted')).toBeTruthy();
+  expect(within(interrupted).getByRole('button', { name: 'workspacePages.move.resume' })).toBeTruthy();
+});
+
+test('moving several pages to this PC lists the sharing of each page with its name', async () => {
+  const fake = moveHost();
+  fake.control.sharing = (id, action) => action === 'grants'
+    ? { grants: [{ name: id === 'plus-a' ? '花子' : '太郎', access: id === 'plus-a' ? 3 : 1 }] } : undefined;
+  render(<MoveDialog store={fake.store} pages={[{ ...item('plus-a', null, 0), place: 'plus' }, { ...item('plus-b', null, 1), place: 'plus' }]} to="pc" onClose={() => {}} />);
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByText('plus-a / 花子')).toBeTruthy();
+  expect(within(dialog).getByText('plus-b / 太郎')).toBeTruthy();
+  expect(within(dialog).queryByText('workspacePages.move.noSharing')).toBeNull();
+});
+
+test('a failed export shows the reason and leaves the result on screen', async () => {
+  const fake = moveHost();
+  fake.control.exported = () => { throw new Error('export refused'); };
+  const dialog = await openMove(fake, 'workspacePages.move.toPc');
+  await within(dialog).findByText('workspacePages.move.noSharing');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  const done = await screen.findByRole('dialog', { name: 'workspacePages.move.donePc' });
+  fireEvent.click(within(done).getByRole('button', { name: 'workspacePages.move.export' }));
+  expect((await within(done).findByRole('alert')).textContent).toBe('export refused');
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.export' })).toHaveProperty('disabled', false);
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.open' })).toBeTruthy();
+});
+
+test('a move refused because another one is running says so in the screen\'s own words, not the host\'s English', async () => {
+  const fake = moveHost();
+  const dialog = await openMove(fake);
+  await within(dialog).findByText('workspacePages.move.whatMoves');
+  fake.holdNext();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  await act(async () => { fake.stopMove(Object.assign(new Error('Another move is running. Wait for it to finish.'), { code: 'CONFLICT' })); });
+  const refused = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect((await within(refused).findByRole('alert')).textContent).toBe('workspacePages.move.anotherRunning');
+  expect(within(refused).queryByText(/Another move is running/)).toBeNull();
+});
+
+test('a failed move keeps its request ID so that pressing move again finishes the same move', async () => {
+  const fake = moveHost();
+  const dialog = await openMove(fake);
+  await within(dialog).findByText('workspacePages.move.whatMoves');
+  fake.holdNext();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  const first = fake.request.mock.calls.find(([operation]) => operation === 'movePages')?.[1]?.requestId;
+  fake.control.pending = [{ requestId: first, to: 'plus', pageIds: ['pc-page'], state: 'written' }];
+  await act(async () => { fake.stopMove(Object.assign(new Error('incomplete'), { code: 'MOVE_INCOMPLETE' })); });
+  const stopped = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  fireEvent.click(await within(stopped).findByRole('button', { name: 'workspacePages.move.resume' }));
+  await screen.findByRole('dialog', { name: 'workspacePages.move.donePlus' });
+  const ids = fake.request.mock.calls.filter(([operation]) => operation === 'movePages').map(([, input]) => input.requestId);
+  expect(ids).toEqual([first, first]);
+});
+
+test('the stop button sends moveStop for the running move and says so when the move can no longer be stopped', async () => {
+  const fake = moveHost();
+  fake.control.stoppable = false;
+  const dialog = await openMove(fake);
+  await within(dialog).findByText('workspacePages.move.whatMoves');
+  fake.holdNext();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'workspacePages.move.move' }));
+  const moving = await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  const requestId = fake.request.mock.calls.find(([operation]) => operation === 'movePages')?.[1]?.requestId;
+  await act(async () => { fireEvent.click(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })); });
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'moveStop' && input.requestId === requestId)).toBe(true);
+  expect(await within(moving).findByText('workspacePages.move.stopLate')).toBeTruthy();
+  expect(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })).toHaveProperty('disabled', true);
+});
+
+test('moving to this PC lists the sharing of the page, names the access and says when nothing is shared', async () => {
+  const fake = moveHost();
+  fake.control.sharing = (id, action) => id === 'plus-page' && action === 'grants' ? { grants: [{ name: '花子', access: 3 }] } : undefined;
+  const shared = await openMove(fake, 'workspacePages.move.toPc');
+  expect(await within(shared).findByText('花子')).toBeTruthy();
+  expect(within(shared).getByText('workspacePages.sharing.edit')).toBeTruthy();
+  expect(within(shared).queryByText('workspacePages.move.sharing')).toBeNull();
+  cleanup();
+
+  const none = await openMove(moveHost(), 'workspacePages.move.toPc');
+  expect(await within(none).findByText('workspacePages.move.noSharing')).toBeTruthy();
+});
+
+test('an expired personal Plus is read-only with a move-all action, and a team workspace never offers moving to this PC', async () => {
+  const workspace = {
+    status: 'ready', current: 'personal', failed: false,
+    items: [{ id: 'personal', name: '自分', kind: 'personal', role: 'owner', group: 'personal', writable: false, deleteAt: '2026-12-31T00:00:00Z' }],
+  };
+  await mountMoveHost({ workspace });
+  const plus = screen.getByRole('region', { name: /workspacePages\.places\.plus/ });
+  expect(within(plus).getByText('workspacePages.move.readOnly')).toBeTruthy();
+  expect(within(plus).getByRole('button', { name: 'workspacePages.move.moveAllToPc' })).toBeTruthy();
+  expect(within(plus).queryByRole('button', { name: /workspacePages\.places\.addTo/ })).toBeNull();
+  expect(moveTargetOf({ ...item('team-page', null, 0), place: 'plus' }, false, true)).toBeUndefined();
+  expect(moveTargetOf({ ...item('pc-page', null, 0), place: 'pc' }, true, true)).toBe('plus');
+});
+
+test('a personal Plus whose grace has ended replaces the page with the way out and hides row actions', async () => {
+  const workspace = {
+    status: 'ready', current: 'personal', failed: false,
+    items: [{ id: 'personal', name: '自分', kind: 'personal', role: 'owner', group: 'personal', writable: false, deleteAt: '2026-01-01T00:00:00Z' }],
+  };
+  const fake = await mountMoveHost({ workspace });
+  const plus = screen.getByRole('region', { name: /workspacePages\.places\.plus/ });
+  expect(within(plus).getByText('workspacePages.move.noContract')).toBeTruthy();
+  expect(within(plus).getByRole('button', { name: 'workspacePages.move.moveAllToPc' })).toBeTruthy();
+  expect(within(plus).queryByRole('button', { name: /workspacePages\.pages\.pageMore/ })).toBeNull();
+
+  const doc = { ...item('plus-page', null, 0), revision: 1, blocks: [] } as never;
+  cleanup();
+  const billing = vi.fn();
+  render(<PageEditor store={fake.store} doc={doc} options={{}} open={() => {}} renderRowPage={() => null}
+    expiredMove withoutContract openPlan={billing} />);
+  expect(screen.getByRole('heading', { name: 'workspacePages.move.noContractTitle' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'settings.plus.getPlus' }));
+  expect(billing).toHaveBeenCalledTimes(1);
+  const move = screen.getAllByRole('button', { name: 'workspacePages.move.toPc' })[0];
+  fireEvent.click(move);
+  expect(await screen.findByRole('dialog', { name: 'workspacePages.move.toPc' })).toBeTruthy();
+});
+
+test('the no-contract guide copy exists in Japanese and English', async () => {
+  const ja = (await import('../../web/locales/ja/ui.json')).default;
+  const en = (await import('../../web/locales/en/ui.json')).default;
+  expect(ja.workspacePages.move.noContractTitle).toBe('Pleiad Plus の契約がありません');
+  expect(ja.settings.plus.getPlus).toBe('Pleiad Plus にする');
+  expect(en.workspacePages.move.noContractTitle).toBe('No Pleiad Plus contract');
+  expect(en.workspacePages.move.noContract).toBe('No contract');
 });

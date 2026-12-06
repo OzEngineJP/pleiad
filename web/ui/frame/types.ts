@@ -1,4 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
+import type { SettingScope } from '../patterns/ScopeHeaderBar';
+import type { SettingsScopeSource } from './settings-scope';
 
 export interface AppRoute {
   area: string;
@@ -26,12 +28,14 @@ export interface FrameArea {
 }
 
 /**
- * 設定の左のまとまりは「Pleiad Plus」「運営者」「アプリ」の 3 つ。運営者は、Plus の設定の契約（web/plus-settings-contract.mjs）が
- * 運営者の項目を返したときだけ出る。Plus 側が古い名前（profile・account・organization）で登録した項目は、型は受け付け、
- * 実行時に Plus のまとまりへ寄せて出す（SettingsNavigation）。
+ * 登録された項目の出どころ。左の列の分類（SettingsCategory）は、固定の行（web/frame-settings.mjs）に無い項目だけこれで決める:
+ * 運営者は運営者、organization はワークスペース、application は一般、ほか（plus・profile・account）はアカウント
+ * （web/ui/frame/settings-categories.ts）。Plus 側が古い名前（profile・account・organization）で登録した項目も、型は受け付ける。
  */
 export type LegacySettingsGroup = 'profile' | 'account' | 'organization';
 export type SettingsGroup = 'plus' | 'operator' | 'application' | LegacySettingsGroup;
+/** 設定の左の列の 1 段目。運営者は、Plus の設定の契約が運営者の項目を返したときだけ出る */
+export type SettingsCategory = 'general' | 'agents' | 'plugins' | 'secrets' | 'hosts' | 'account' | 'workspace' | 'operator';
 export type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 export interface SettingsEntry {
@@ -46,9 +50,20 @@ export interface SettingsEntry {
   contract?: boolean;
   /** 行の補足（組織名など。契約の項目の sub） */
   sub?: string;
+  /** Plus の設定の契約が指定した分類。古い Plus は付けない */
+  category?: 'account' | 'workspace';
+  /** Plus の設定の契約が返した、分類の中の節。左の列は項目自身ではなく節を並べる */
+  sections?: ReadonlyArray<{ id: string; label: string }>;
   /** 行の右に ⚠ を出す（色だけにしない）。warningLabel は読み上げる名前（状態を含める） */
   warning?: boolean;
   warningLabel?: string;
+  /**
+   * 値を範囲（アカウント・この PC・フォルダー）ごとに持てる項目。本文が useSettingScope で選んだ範囲の値を読み書きするときだけ書く。
+   * 本文が useSettingScope を呼ぶと、見出しが範囲を切り替える帯になる（呼ばない本文には帯を出さない。web/ui/frame/settings-scope.tsx）。
+   */
+  scopes?: readonly SettingScope[];
+  /** 帯の右に出すもの（今の範囲と、フォルダーならその絶対パスが渡る）。帯を出す項目のものだけが使われる */
+  bandActions?: (current: { scope: SettingScope; folder?: string }) => ReactNode;
 }
 
 export type NativeLists = Record<'chats' | 'channels', ComponentType<FrameSectionProps>>;
@@ -87,6 +102,8 @@ export interface FrameState {
   plusSections?: PlusSectionOpen;
   /** 登録されていれば、アカウントのメニューに「ログイン」「ログアウト」が出る。無ければ「設定」（と運営の画面）だけ。 */
   accountActions?: AccountActions;
+  /** 登録されていれば、範囲を持つ設定の項目が、帯で選んだ範囲の値を読み書きする口（settings.get・settings.set・settings.reset）。 */
+  settingsScope?: SettingsScopeSource;
   listOpen: boolean;
   narrow: boolean;
 }

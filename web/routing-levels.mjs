@@ -6,6 +6,7 @@ import { effortSelect } from './effort-select.mjs';
 import { paintWhoChip, renderModel, panel } from './composer-controls.mjs';
 import { createReorder, moveItem } from './reorder.mjs';
 import { ROLES_BY_AGENT, KIND, KIND_LABEL } from './compat-presets.mjs';
+import { applyPatch } from './routing-patch.mjs';
 
 const LEVELS_MAX = 10;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -18,6 +19,8 @@ export function diffFromDefaults(value, defaults) {
   }
   return same(value, defaults) ? null : value;
 }
+
+export { applyPatch };
 
 function button(text, onclick, className = 'btn') {
   const b = el('button', className, text);

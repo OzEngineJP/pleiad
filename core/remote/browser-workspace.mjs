@@ -55,6 +55,8 @@ export function browserTicketExtras(claims) {
 // Place limits stay for both: browser connections are never local (OS actions, voice, host-only commands).
 export function browserAccess(scope, { cloudTenantId = null } = {}) {
   if (!scope) return null;
+  // A member of a shared host (owner:false, core/remote/shared-host.mjs) is never the host's owner: only that workspace's conversations.
+  if (scope.owner === false) return 'conversation';
   if (scope.workspaceKind === 'personal') return 'remote';
   const ownCloud = typeof cloudTenantId === 'string' && cloudTenantId &&
     scope.hostKind === 'cloud' && scope.tenantId === cloudTenantId.toLowerCase();

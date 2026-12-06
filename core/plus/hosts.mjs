@@ -37,6 +37,7 @@
 // （state: none / registering / registered / removed / taken / limit / update / error）。
 import { cleanLabel } from '../remote/pairing.mjs';
 import { proofFor } from './tickets.mjs';
+import { SHARED_HOST_CAPABILITIES, sharedWorkspaceIds } from '../remote/shared-host.mjs';
 
 /** v2 の api が、PUT・PATCH に載せた同期の公開鍵を断った（400 bad_request syncPublicKey） */
 const refusedSyncKey = e => e?.status === 400 && e?.code === 'bad_request' && /syncPublicKey/.test(String(e?.message ?? ''));
@@ -55,6 +56,7 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  * @param {() => string} o.hostName   今のホスト名（cfg.hostName）
  * @param {() => number} o.plusDevices  via:'plus' の端末の数（PATCH deviceCount 用）
  * @param {(state: { state, hostId, error }) => void} [o.onHostState] 状態が変わるたび（session.setHost に加えて呼ぶ）
+ * @param {(tenantIds: string[]) => void} [o.onWorkspacesRemoved] 共有していた組織から外されたとき（GET /v1/hosts の workspaces の差分。受け口は core/remote/shared-host.mjs）
  * @param {() => Promise<string|null>} [o.syncPublicKey] 同期の公開鍵（raw 32 バイトの base64url）。無ければ送らない
  * @param {() => Promise<1|2|null>} [o.apiAdmission] api の受け入れの版（/v1/auth/config の admission。null = 前の版の api）
  * @param {(line: string) => void} [o.log]
@@ -63,7 +65,7 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  * @param {{ setTimeout: Function, clearTimeout: Function, setInterval: Function }} [o.timers] 試験の時計用
  */
 export function createPlusHost({ session, store, appVersion = '', platform = process.platform,
-  hostName, plusDevices, onHostState = () => {}, log = () => {}, retryMs = 60_000, recheckMs = 30 * 60_000,
+  hostName, plusDevices, onHostState = () => {}, onWorkspacesRemoved = () => {}, log = () => {}, retryMs = 60_000, recheckMs = 30 * 60_000,
   syncPublicKey = async () => null, apiAdmission = async () => null, timers = { setTimeout, clearTimeout, setInterval } } = {}) {
   let host = { state: 'none', hostId: null, error: null };
   let chain = Promise.resolve();
@@ -75,6 +77,16 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
   let rechecking = null;
   let recheckTimer = null;
   let v2Seen = false;         // api が同期の公開鍵を断った（v2 の api）。覚えの admission が古くても送らない
+  let sharedSeen = null;      // 前に見た、共有している組織の tenantId（初回は null。差分から「外された」を知る）
+
+  /** 共有先の組織の一覧を覚え、前に在って今無いものを onWorkspacesRemoved に渡す（初回の覚えは渡さない） */
+  function noteWorkspaces(now) {
+    const before = sharedSeen;
+    sharedSeen = now;
+    if (!before) return;
+    const gone = [...before].filter(id => !now.has(id));
+    if (gone.length) onWorkspacesRemoved(gone);
+  }
 
   function setHost(next) {
     host = next;
@@ -126,6 +138,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     const list = await session.client.request('GET', '/v1/hosts');
     const mine = Array.isArray(list?.hosts) ? list.hosts.find(h => h?.hostId === hostId) : null;
     if (mine && mine.publicKey === publicKey) {
+      noteWorkspaces(sharedWorkspaceIds(mine));
       registered = { hostId, publicKey, name: mine.name, platform: mine.platform, deviceCount: mine.deviceCount ?? null };
       const patch = {};
       if (mine.name !== body.name) patch.name = body.name;
@@ -158,6 +171,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
       proof: proofFor({ privateKey: identity.privateKey, hostId, nonce: challenge.nonce, serverPublicKey: challenge.serverPublicKey, purpose: 'register' }),
       publicKey,
       ...body,
+      capabilities: SHARED_HOST_CAPABILITIES,   // 共有ホストの宣言。PUT のたびに送る（載せなければ「何もできない」扱い）
       ...(syncPub ? { syncPublicKey: syncPub } : {}),
     };
     const out = await sendHost('PUT', `/v1/hosts/${hostId}`, put);
@@ -240,8 +254,9 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     rechecking = (async () => {
       if (!eligible() || host.state !== 'registered' || !host.hostId) return;
       const list = await session.client.request('GET', '/v1/hosts');
-      const listed = Array.isArray(list?.hosts) && list.hosts.some(h => h?.hostId === host.hostId);
-      if (listed) return;
+      const mine = Array.isArray(list?.hosts) ? list.hosts.find(h => h?.hostId === host.hostId) : null;
+      if (mine) { noteWorkspaces(sharedWorkspaceIds(mine)); return; }
+      noteWorkspaces(new Set());   // 台帳から外れた = 共有していた先もすべて外れた
       log('plus host: registration lost');
       await maybeRegister();
     })().catch(e => log(`plus host: recheck failed (${e?.code ?? 'error'})`)).finally(() => { rechecking = null; });

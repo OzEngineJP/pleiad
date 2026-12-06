@@ -52,7 +52,7 @@ const SUITES = [
   './unit/plus-model-connection.mjs',
   // Plus の操作（plus.status・voice.status・delegation.routing）: agent には uid・メールを出さない
   './unit/plus-ops-identity.mjs',
-  // 設定 › Pleiad Plus（web/plus-settings.mjs）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）
+  // 設定 › Pleiad Plus（web/plus-settings-source.mjs と React の設定ページ）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）
   './unit/plus-settings.mjs',
   // 設定 › Pleiad Plus の「同期」（web/plus-sync.mjs）: 状態ごとの行とボタン・時刻と MB の書式（DOM の代役）
   './unit/plus-sync-ui.mjs',
@@ -146,6 +146,8 @@ const SUITES = [
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
   './unit/server-session-list-delta.mjs',
+  // 組織を選んだデスクトップ: 種類の覚え直しを一覧が待たない・作る会話に所が付き、一覧と検索が狭まる（偽の Plus）
+  './unit/desktop-workspace-kind.mjs',
 
   // computer use のオーバーレイと Esc: 窓・フェード・Esc の登録と解除・止める流れ・倍率の違うモニターの座標（偽の electron。OS の入力は送らない）
   './unit/computer-overlay.mjs',
@@ -523,9 +525,7 @@ const SUITES = [
   './unit/delegation-effort-view.mjs',
   './unit/delegation-order.mjs',
   // 設定 › 委譲の読み込み: 未読込は偽の OFF でなく場所取り・初回の失敗は再試行・取り直しは前の値のまま
-  './unit/delegation-loading.mjs',
   // 設定 › 委譲「委譲先の自動選択に使うキー」: 登録欄を開いたまま別の行を選ぶと畳んで印が動く
-  './unit/delegation-key-choice.mjs',
   // Pleiad の指示: 担当によらず届く・依頼元と子で違う・足した指示・既定の編集・前の版のスイッチ・Codex のロード済みスレッド
   './unit/server-added-context.mjs',
   './unit/usage.mjs',
@@ -581,10 +581,8 @@ const SUITES = [
   './unit/compat-models.mjs',
   // 入力欄の設定のチップ: フォルダーの一覧（listDirs）・「既定」の解決・エフォートの既定の段
   './unit/composer-settings.mjs',
-  // アカウント別のモデル一覧の画面配線（委譲設定・委譲表示・bot ページ・スレッド入力欄）
+  // アカウント別のモデル一覧の画面配線（委譲表示・bot ページ・スレッド入力欄）
   './unit/web-account-models.mjs',
-  // 設定 › 入力（web/input-settings.mjs）: 次の発言の候補の行は、能力の印があるエージェントがいるときだけ（#147）
-  './unit/input-settings.mjs',
   './unit/context-transports.mjs',
   // 外部 MCP の接続の鍵: 起動ごとに変わる値では変わらず、${env:…} の参照先を変えたら変わる
   './unit/context-key.mjs',
@@ -708,17 +706,8 @@ const SUITES = [
   './unit/context-ui.mjs',
   './unit/session-context-place.mjs',
   './unit/context-scope-marks.mjs',
-  // 設定 › プラグイン・右パネルの 4 タブ・フォルダーまとまり・絞り込み・鍵の吹き出し（web/context-tabs.mjs・lock-tip.mjs・context.mjs・session-context.mjs）
+  // 右パネルの 4 タブ・フォルダーまとまり・絞り込み・鍵の吹き出し（web/context-tabs.mjs・lock-tip.mjs・session-context.mjs）
   './unit/context-tabs-and-lock-tip.mjs',
-  './unit/context-panel-tabs.mjs',
-  // 同じ画面を本物の Chrome で（B1_BROWSER_TEST=1。tests/browser/context-tabs-and-lock-tip.mjs）
-  './unit/context-tabs-browser.mjs',
-  // 設定 › プラグイン › Hooks の Hook × エージェントの表と右の欄の「この場所で使うか」を本物の Chrome で（B1_BROWSER_TEST=1。tests/browser/hooks-matrix.mjs）
-  './unit/hooks-matrix-browser.mjs',
-  // 同じ表の、ブラウザーで作れない形（管理者の Hook・Grok Build の設定の Hook）と鍵の文・確認の注意・保存の失敗で戻す（DOM の代役）
-  './unit/hooks-matrix-ui.mjs',
-  // Pleiad の指示の並べ替え: 取っ手のキーとメニュー・続けて動かす・フォーカス・読み上げ（タッチで引く操作は tests/browser/ply-instructions-reorder.mjs）
-  './unit/ply-instructions-order.mjs',
   // 指示の量: 自分で書いた分と Pleiad が足した分・目安・エージェント任せの見積もり
   './unit/instruction-amount.mjs',
   // 気になる所: 違うファイルのほぼ同じ段落・もう無いパス（言語に依存しない判定）・サーバー越しの対象
@@ -756,6 +745,8 @@ const SUITES = [
   './unit/work-controls.mjs',
   // 入力欄の待ち（web/composer-wait.mjs）: 会話を開く・初めての接続・読み込みの失敗・作成中の送信の予約
   './unit/composer-wait.mjs',
+  // 自動選択のスイッチ（web/composer/main-controls.mjs の toggleAutoPick）: 保存に失敗したら元に戻す
+  './unit/auto-pick-toggle.mjs',
   // 入力欄の ↑ の呼び出し（web/composer/recall.mjs）: 送ったときは並びを読み直さず（送信の準備と取り合う）、送った文を先頭に足す・同じ文は 1 つ
   './unit/composer-recall.mjs',
   // 承認カード: 受け取られるまで送信中・失敗はカードの中・決着後の一行に対象と開閉
@@ -845,6 +836,8 @@ const SUITES = [
   './unit/schema-migration.mjs',
   './unit/prefs-migrations.mjs',
   './unit/retired-settings.mjs',
+  // 自動圧縮の入切: 範囲の層は変えた項目だけを持ち、↺ は項目ごと
+  './unit/compaction-scope-items.mjs',
   // 設定の範囲: 一度きりの移行で効いている値が変わらない（乱数の全数）・版を戻した差分はこの PC へ・優先順位と出どころ・ops の scope
   './unit/settings-scope.mjs',
   // データ置き場のプロセス単位の排他: 生きている別プロセスがあれば止める・古いロックは取り直す・消した会話を更新で戻さない
@@ -1194,6 +1187,8 @@ const SUITES = [
   './unit/remote-tickets.mjs',
   // クラウドのホストへの Plus ブラウザーの受け入れ: 券を通った新しい鍵は確認なしで許可し、PC は承認の窓のまま
   './unit/remote-cloud-browser.mjs',
+  // 共有ホスト: メンバーの受け入れ・capabilities の宣言・経路ごとの非オーナー拒否とオーナー許可・外されたときの停止
+  './unit/shared-host.mjs',
   // 審査の招待: 同じコードで複数台・台数と 1 時間の上限・期限・取り消しと作り直しで端末が切れる・審査モードでしか作れない。中継とホストをこのプロセスで立てて往復する
   './unit/remote-review-invite.mjs',
   // 端末の AI からの委譲の口 /agent（ホスト側。core/remote/agent-port.mjs）: 許可・防火壁・委譲と状態・承認モードの継承と引き上げ・上限・承認の中継と人の答え・取り消し
@@ -1400,6 +1395,8 @@ const SUITES = [
   './unit/workspace-data.mjs',
   // この PC のページ: サインインなしの個人のワークスペース・AI の読み書き・組織の会話での拒否・Plus との移動（途中の失敗・やり直し・読むだけ）
   './unit/workspace-local-pages.mjs',
+  // 新しいページの置き場所の既定: ホストが覚える・画面と AI が同じ値を見る・別の端末からも同じ
+  './unit/default-place.mjs',
   // デスクトップ版のページ・データベース: ホストの中継で Plus を読み書きする（作成・編集・削除と元に戻す・DB の行・誤りの形・ログアウト）
   './unit/plus-workspace-pages.mjs',
   // ブラウザー版のページ・データベース: Plus のセッション + CSRF で読み書きする（組み立てはデスクトップの中継と共有）

@@ -9,7 +9,7 @@ import { browserEmbedded, unavailableVoice } from '../../remote/browser-view.mjs
 import { setupHeaderUsage } from '../../header-usage.mjs';
 import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
-import { mountHeaderUsage, mountOnboardingCwd, mountPlusApproval } from '../../generated/react.mjs';
+import { mountHeaderUsage, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
 import { authLinks } from '../../auth-links.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 
@@ -43,7 +43,7 @@ export function createClientSettings(dependencies) {
     state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
     claudeAccounts, connectorsLoginEvent, runtime, completionNotifications, sessionTodo, paintSideFoot,
     renderAuth, usageSource, usageLogin, setupComposerUsage, frame, $, requestHost, authCancelling, agentRows, loadConfirmedEndpoints,
-    settingsOperations, authUrlBox, sessionStore, side, startNew, hasFailedOutbox, usableNow,
+    settingsOperations, authUrlBox, submitAuthCode, sessionStore, side, startNew, hasFailedOutbox, usableNow,
     refreshAuth, syncRunState, transport, savedTheme, applyTheme, botEnablement, channelsUi,
     authLogin, setDrawer, controls, syncStripVisible, capsOf,
     agentAccounts, openAgentConns, cwdOptions, showMenu, subscribeBrands, channelActions, routingNames,
@@ -116,11 +116,11 @@ export function createClientSettings(dependencies) {
   }
 
   function accountSettingsEvent(ev) {
-    // Pleiad に登録した外部 MCP のログインの進み具合。会話には出さず、設定 › コンテキストと会話の右パネル（web/context.mjs・web/session-context.mjs）へ渡す
+    // Pleiad に登録した外部 MCP のログインの進み具合。会話には出さず、設定 › プラグインと会話の右パネル（web/ui/frame/settings/plugins/McpSettings.tsx・web/session-context.mjs）へ渡す
     if (ev.type === 'mcpAuth') { window.dispatchEvent(new CustomEvent('pleiad:mcp-auth', { detail: ev })); return true; }
     // Claude のアカウントの claude.ai のログイン（claude auth login）の進み具合。設定のアカウントの画面へ渡す
     if (ev.type === 'claudeLogin') { claudeAccounts.loginEvent(ev); connectorsLoginEvent(ev); return true; }
-    // リモート（ホスト側）の状態とペアリング。承認のダイアログはどの画面にいても出す（web/remote.mjs）
+    // リモート（ホスト側）の状態とペアリング。承認のダイアログはどの画面にいても出す（RemoteApproval）
     if (ev.type === 'remoteStatus' || ev.type === 'remotePairing') {
       // 端末の追加の承認待ちは、ホストの画面だけが OS の通知でも知らせる（端末の画面では許可できない）
       if (ev.type === 'remotePairing' && ev.phase === 'request' && runtime.osActions === true) completionNotifications.deviceWaiting(ev.request);
@@ -165,6 +165,7 @@ export function createClientSettings(dependencies) {
       initialLocale: state.locale, initialTheme: savedTheme(), initialPrefs: state.prefs, applyTheme,
       loginItem: !window.plyRemote ? window.plyDesktop?.loginItem : undefined,
       platform: window.plyDesktop?.platform, voiceUnavailable: browserEmbedded ? unavailableVoice() : undefined,
+      botEnablement,
     });
     autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
     memorySettings = {
@@ -173,6 +174,8 @@ export function createClientSettings(dependencies) {
       getAuth: (id) => state.auth.get(id),
       // 設定を閉じて、その bot のページへ（記憶の欄がそこにある）
       openBot: (id) => { onboarding.close(); channelsUi.show({ kind: 'bot', id, memory: true }); },
+      // bot のスイッチは、設定 › ホストと端末にある
+      openHostSettings: () => settingsConnection.openSettings('general'),
       // 記憶の整理に使うエージェント（memoryLearnBackend は心拍と共用。core の learn.mjs と同じ解決順: 空なら会話の既定、それも無ければ先頭。
       // 明示の id が残って消えた（stale）ときは core もそこで失敗するので、別のエージェントの認証を当てない = null）
       learnBackend: () => {
@@ -214,7 +217,11 @@ export function createClientSettings(dependencies) {
         : account && capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account }) : openAgentConns(backend),
       get current() { return { backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }; },
     };
-    remoteSettings = createRemoteSettings({ request: requestHost, open: onboarding.open, plusHosts });
+    remoteSettings = createRemoteSettings({
+      request: requestHost, open: onboarding.open, plusHosts,
+      openWorkspaceHosts: () => settingsConnection.openSettings('plus-organization'),
+    });
+    mountRemoteApproval(remoteSettings);
     // 設定 › Pleiad Plus
     plusSettings = createPlusSettings({
       request: requestHost, getPrefs: () => state.prefs,
@@ -237,12 +244,19 @@ export function createClientSettings(dependencies) {
     // 設定 › API キー。使っている所のリンクは、接続先は設定 › エージェント設定の接続先の面、通話・委譲はそのページへ
     apiKeysSettings = { request: requestHost, subscribe: settingsConnection.subscribe,
       storage: createSecretStorageWatch({ request: requestHost, subscribe: transport.subscribe }),
-      openEndpoints: openAgentConns, recentFolders: () => cwdOptions().map((o) => o.value) };
+      openEndpoints: openAgentConns, openPage: (name) => settingsConnection.openSettings(name),
+      recentFolders: () => cwdOptions().map((o) => o.value),
+      // デスクトップ版のフォルダー選択。ブラウザー版には無く、パスを打つ（結果は文字列・{path}・[パス] のどれでも受ける）
+      chooseFolder: window.plyDesktop?.chooseFolder ? async () => {
+        const picked = await window.plyDesktop.chooseFolder().catch(() => null);
+        const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
+        return typeof chosen === 'string' && chosen ? chosen : null;
+      } : undefined };
     contextSettings = {
-      request: requestHost, subscribe: settingsConnection.subscribe, showMenu,
-      recentPlaces: cwdOptions, backends: () => state.backends, getPrefs: () => state.prefs,
+      request: requestHost, subscribe: settingsConnection.subscribe,
       openDelegation: () => settingsConnection.openSettings('delegation'),
-      openClaudeAccount: options => claudeAccounts.open(options),
+      // コネクターのアカウントの「ログイン」「ログインし直す」: Claude のアカウントの面を、そのアカウントの行から開く
+      openAccount: (opts) => claudeAccounts.open(opts),
       subscribeBrands,
     };
     return { browserSettings, inputSettings, notifySettings };
@@ -266,14 +280,15 @@ export function createClientSettings(dependencies) {
     };
     const setupSettings = {
       recheck: refreshAuth,
-      presentation: {
+      shell: { agents: () => state.backends, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe },
+      connections: {
         read: () => state,
         subscribe(listener) {
           authListeners.add(listener);
           return () => authListeners.delete(listener);
         },
         agentRows, rowAgent, isRemote: () => Boolean(window.plyRemote), askConnLists, connCounts,
-        checkAuthNow, askLogout, toggleAgentConn, connPanel, authLinks, authUrlBox,
+        checkAuthNow, askLogout, toggleAgentConn, connPanel, submitCode: submitAuthCode,
         parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns, openAgent: revealAgentConns,
         focusTargets: {
           get auth() { return dependencies.authFocus; },
@@ -283,7 +298,15 @@ export function createClientSettings(dependencies) {
         },
       },
     };
+    // 設定 › エージェント › チャットの既定値（選んだ範囲の層を読み書きする本文。一覧と接続先の管理は会話の入力欄と同じものを使う）
+    const chatDefaults = {
+      agents: () => state.backends.filter((b) => b.id !== 'fake').map((b) => ({ id: b.id, label: b.label })),
+      loadVocab: (id) => loadVocab(id, '', state.cwd || ''),
+      loadEfforts: ({ backend, model }) => requestHost('efforts', { backend, account: '', model, cwd: state.cwd || undefined }),
+      showMenu, subscribe: settingsConnection.subscribe, openConns: openAgentConns,
+    };
     registerDesktopSettings({
+      chatDefaults,
       setup: setupSettings, device: deviceSettings, updates: dependencies.updatesUi,
       memory: memorySettings, autoCompaction: autoCompactionSettings, delegation: delegationSettings,
       input: inputSettings, notifications: notifySettings, usage: usageSettings,
@@ -291,6 +314,15 @@ export function createClientSettings(dependencies) {
       // ブラウザー版（Plus が配る画面）には、この PC の Plus の設定（plusSettings）が無い。枠が組み立てるページを出す
       plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: remoteSettings,
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
+      // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
+      scope: {
+        invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions(),
+        // デスクトップ版だけ、パス入力の面から OS のフォルダー選択ダイアログを開ける
+        chooseFolder: window.plyDesktop?.chooseFolder ? async () => {
+          const picked = await window.plyDesktop.chooseFolder().catch(() => null);
+          return typeof picked === 'string' ? picked : picked?.path ?? picked?.[0] ?? null;
+        } : undefined,
+      },
     });
   }
 

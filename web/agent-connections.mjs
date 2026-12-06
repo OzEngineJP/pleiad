@@ -613,6 +613,19 @@ export function createAgentAuthentication(dependencies) {
     repaintSendFailures();
   }
 
+  /** 手貼りした認可コードを渡す。失敗はそのカードの一文にして描き直す（true = 渡せた） */
+  async function submitAuthCode(b, input) {
+    try {
+      await settingsOperations.authSubmit({ backend: b.id, input });
+      return true;
+    } catch (err) {
+      state.authNote.set(b.id, t("settings.agents.loginFailed", { error: err.message }));
+      renderAuth();
+      dependencies.onboarding.paint();
+      return false;
+    }
+  }
+
   /**
    * Claude Agent SDK の取得の案内と、端末で打つコマンドの案内と、コールバックを取れないときの手貼り。
    * 設定画面と初期設定ダイアログの両方に出す。**初期設定は modal なので、
@@ -641,14 +654,7 @@ export function createAgentAuthentication(dependencies) {
         const v = inp.value.trim();
         if (!v) return;
         send.disabled = true;
-        try {
-          await settingsOperations.authSubmit({ backend: b.id, input: v });
-        } catch (err) {
-          state.authNote.set(b.id, t("settings.agents.loginFailed", { error: err.message }));
-          renderAuth();
-          dependencies.onboarding.paint();
-          send.disabled = false;
-        }
+        if (!(await submitAuthCode(b, v))) send.disabled = false;
       };
       send.onclick = (e) => { e.stopPropagation(); submit(); };
       inp.onkeydown = (e) => { if (isComposingKey(e)) return; if (e.key === "Enter") { e.preventDefault(); submit(); } };
@@ -947,7 +953,7 @@ export function createAgentAuthentication(dependencies) {
     agentConnections, connIsDefault, setConnDefault, askConnLists, connCounts, connPanel, askLogout,
     connAddEnd, revealAgentConns, mountPanel, closeAgentConns, toggleAgentConn, parkConnPanels,
     restoreConnPanels, restoreConnFocus, authCancelling, rowAgent, usableNow, agentRows, authListeners,
-    refreshAuth, openAgentConns, loadConfirmedEndpoints, renderAuth, authUrlBox, authLogin, checkAuthNow,
+    refreshAuth, openAgentConns, loadConfirmedEndpoints, renderAuth, authUrlBox, submitAuthCode, authLogin, checkAuthNow,
     authFailureRow, resendFailedTurn, noteEndpointFailure,
     get confirmedEndpoints() { return confirmedEndpoints; }, get authFocus() { return authFocus; },
     set authFocus(value) { authFocus = value; }, connectionEvent,

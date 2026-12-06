@@ -251,4 +251,20 @@ export default async function (t) {
     stopped.search.stop(); stopped.search.refresh("x");
     t.ok("stop した後は読み込みを始めない", stopped.calls.stored.length + stopped.calls.full.length === 0);
   }
+
+  // ------------------------------------------------------------ ワークスペースで狭める
+  {
+    const { search } = make([
+      row("mine", { messages: [msg("user", "共通の語 と 個人")] }),
+      row("legacy", { workspaceId: undefined, messages: [msg("user", "共通の語 と 前からの会話")] }),
+      row("team", { workspaceId: "tenant-a", messages: [msg("user", "共通の語 と チーム")] }),
+      row("other", { workspaceId: "tenant-b", messages: [msg("user", "共通の語 と 別のチーム")] }),
+    ]);
+    await search.search({ query: "" }); await search.idle();
+    const q = async (scope) => ids(await search.search({ query: "共通の語" }, scope)).sort().join();
+    t.ok("workspaceId を省けば全部の会話を探す（今までどおり）", await q(undefined) === "legacy,mine,other,team");
+    t.ok("個人（null）は workspaceId を持たない会話（前からの会話を含む）だけ", await q({ workspaceId: null }) === "legacy,mine");
+    t.ok("チームはそのチームの会話だけ（ほかのチームの会話を出さない）", await q({ workspaceId: "tenant-a" }) === "team" && await q({ workspaceId: "tenant-b" }) === "other");
+    t.ok("会話の無いワークスペースは何も出さない", await q({ workspaceId: "tenant-z" }) === "");
+  }
 }

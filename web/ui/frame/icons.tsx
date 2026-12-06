@@ -100,8 +100,19 @@ export function AccountIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19c1.2-3.2 3.6-4.8 6.5-4.8s5.3 1.6 6.5 4.8"/></svg>;
 }
 
+/** この PC・ホスト（画面と台） */
+export function HostIcon() {
+  return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.2"/><path d="M6 14h4M8 11v3"/></svg>;
+}
+
+/** 開いて閉じる行の印（右向き。開いているときは CSS で下へ回す） */
+export function ChevronIcon({ className }: { className?: string } = {}) {
+  return <svg className={className ? `i ${className}` : 'i'} viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>;
+}
+
 const settingsPaths = new Map([
   ['setup', 'M12 7V4m-8 9H2m20 0h-2M9 11v2m6-2v2M7 7h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3z'],
+  ['chatDefaults', 'M4 5h16v11h-8l-5 4v-4H4zm4 4h8m-8 3h5'],
   ['usage', 'M4 17a8 8 0 0 1 16 0H4zm8 0 3-5'],
   ['organization', 'M15 19v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m16 0v-2a4 4 0 0 0-2.5-3.7M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zm3-3a3 3 0 0 1 0 6'],
   ['remote', 'M10 13a4 4 0 0 0 5.7 0l4-4a4 4 0 0 0-5.7-5.7l-2 2m2 5.7a4 4 0 0 0-5.7 0l-4 4a4 4 0 0 0 5.7 5.7l2-2'],
@@ -112,11 +123,17 @@ const settingsPaths = new Map([
   ['computer', 'M3 5h18v12H3zm9 12v4m-4 0h8'],
   ['voice', 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm-6 9a6 6 0 0 0 12 0m-6 6v3'],
   ['updates', 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0zm-9-1v5m0-9v.1'],
+  ['instructions', 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7'],
+  ['skills', 'm12 3 2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z'],
+  ['mcp', 'M9 3v5m6-5v5M7 8h10v4a5 5 0 0 1-10 0zm5 9v4'],
+  ['hooks', 'M12 4v8a4 4 0 1 1-4-4M12 4a2 2 0 1 0 0 .01'],
+  ['services', 'M4 6h16v5H4zm0 7h16v5H4zM8 8.5h.1M8 15.5h.1'],
+  ['sync', 'M20 11a8 8 0 0 0-14.9-3M4 5v4h4m-4 4a8 8 0 0 0 14.9 3M20 19v-4h-4'],
 ]);
 const settingsIconAliases = new Map([
-  ['integrations', 'remote'], ['delegation', 'organization'],
+  ['integrations', 'remote'], ['delegation', 'organization'], ['workspace', 'organization'], ['browser', 'computer'],
   // Plus の設定の契約の項目（web/plus-settings-contract.mjs）。知らない ID は歯車
-  ['plus-account', 'plus'], ['plus-billing', 'usage'], ['plus-organization', 'organization'], ['plus-organization-billing', 'usage'],
+  ['plus-account', 'plus'], ['plus-workspace', 'organization'], ['plus-billing', 'usage'], ['plus-organization', 'organization'], ['plus-organization-billing', 'usage'],
   ['operator-accounts', 'organization'], ['operator-usage', 'usage'], ['operator-tenant-billing', 'usage'],
   ['operator-audit', 'apiKeys'], ['operator-admins', 'apiKeys'],
 ]);
@@ -126,8 +143,19 @@ export function SettingsIcon({ name: id }: { name: string }) {
   if (name === 'plus') return <AccountIcon />;
   if (name === 'notify') return <BellIcon />;
   if (name === 'memory') return <PagesIcon />;
-  if (['context', 'browser'].includes(name)) return <ListIcon />;
+  if (name === 'general') return <HostIcon />;
+  if (name === 'context') return <ListIcon />;
   const key = settingsIconAliases.get(name) ?? name;
   const path = settingsPaths.get(key);
   return path ? <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg> : <GearIcon />;
+}
+
+const categoryIcons: Record<string, string> = { agents: 'setup', secrets: 'apiKeys', workspace: 'organization', plugins: 'skills', account: 'plus' };
+
+/** 設定の分類（左の列の 1 段目）のアイコン */
+export function SettingsCategoryIcon({ name }: { name: string }) {
+  if (name === 'general') return <GearIcon />;
+  if (name === 'hosts') return <HostIcon />;
+  if (name === 'operator') return <OperatorIcon />;
+  return <SettingsIcon name={categoryIcons[name] ?? name} />;
 }

@@ -1,4 +1,4 @@
-import { t } from '../../i18n.mjs';
+import { fmt, t } from '../../i18n.mjs';
 import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Button } from '../components/Controls';
@@ -14,7 +14,8 @@ import { StorageBanner } from '../storage/StorageBanner';
 import { PageTree } from './tree/PageTree';
 import { ShareDialog } from './sharing/ShareDialog';
 import { pageName, type Page } from './model';
-import type { WorkspaceClient } from './workspace-client';
+import { usePlaceChoice, type PlusEntrance } from './tree/PlaceDialogs';
+import { withPlace, type WorkspaceClient } from './workspace-client';
 import './pages.css';
 
 // Structural contract shared with AppFrame. The fixture uses the same entry points.
@@ -24,6 +25,10 @@ export type PagesAreaOptions = EditorOptions & {
   subscribeSync?: (pageId: string, onState: (state: SyncState) => void) => (() => void) | void;
   /** The short notice at the bottom of the app (the "元に戻す" after a page is deleted). Without it the page is still deleted, only the notice is skipped. */
   notify?: Notice;
+  /** Opens the workspace's sharing policy (settings). The sharing dialog offers it to an admin when the policy forbids something; the dialog never changes the policy itself. Required, so that no caller leaves the admin without the way in. */
+  openPolicy: (tenantId?: string) => void;
+  /** The guide of what Plus adds opens the sign-in and the payment page through these. Absent: the guide only explains. */
+  plusEntrance?: PlusEntrance;
 };
 const noScope = () => undefined;
 const noSubscription = () => () => {};
@@ -47,20 +52,33 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   }, [active, id, options, store]);
   const [share, setShare] = useState(false);
   const listed = useStore(store, state => state.pages.find(page => page.id === id));
+  // A page kept on this PC is read and written through the client bound to it, and has no sharing or comments
+  const client = store.clientOf(id);
+  const onPc = store.placeOf(id) === 'pc';
+  const switcher = store.client.workspaces;
+  const workspace = useSyncExternalStore(switcher?.subscribe ?? noSubscription, () => switcher?.subscribe ? switcher.getState() : undefined);
+  const currentWorkspace = workspace?.items?.find(item => item.id === workspace.current);
+  const expiredPersonal = Boolean(currentWorkspace?.kind === 'personal' && currentWorkspace.deleteAt);
+  const expiredAt = expiredPersonal ? Date.parse(currentWorkspace?.deleteAt ?? '') : Number.NaN;
+  const withoutContract = expiredPersonal && Number.isFinite(expiredAt) && expiredAt <= Date.now();
+  const readOnlyUntil = expiredPersonal && !withoutContract
+    ? fmt.dateTime(currentWorkspace?.deleteAt ?? '', { month: 'long', day: 'numeric' }) : undefined;
   if (!doc) return error
     ? <>{listOpener && <header className="wp-top">{listOpener}</header>}<div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div></>
     : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
-  const onShare = sharing && (doc.access ?? 0) >= 4 ? () => setShare(true) : undefined;
-  const dialog = share && onShare && <ShareDialog page={doc} client={store.client} onClose={() => setShare(false)} />;
+  // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
+  const onShare = sharing && !onPc && !expiredPersonal && (doc.access ?? 0) >= 1 ? () => setShare(true) : undefined;
+  const dialog = share && onShare && <ShareDialog page={doc} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
   const Database = options.DatabasePage;
   if (!row && !naming && doc.kind === 'database' && Database) {
-    return <><Database onShare={onShare} client={store.client} databaseId={id} viewId={routeBlock}
+    return <><Database onShare={onShare} client={client} databaseId={id} viewId={routeBlock}
       onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
       banner={options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
       onDelete={row || !onDelete ? undefined : () => onDelete(id)} onDeleteRow={onDelete} />{dialog}</>;
   }
   return <><PageEditor onShare={onShare} doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
-    routeBlock={routeBlock} row={row} listOpener={listOpener} onDelete={onDelete} />{dialog}</>;
+    routeBlock={routeBlock} row={row} listOpener={listOpener} onDelete={onDelete}
+    expiredMove={expiredPersonal} withoutContract={withoutContract} openPlan={options.plusEntrance?.billing} readOnlyUntil={readOnlyUntil} />{dialog}</>;
 }
 
 export function createPagesArea(options: PagesAreaOptions): {
@@ -73,15 +91,24 @@ export function createPagesArea(options: PagesAreaOptions): {
   // The route on screen right now: a delete finishes later, and where to go (or come back to) depends on where the person is by then.
   const route: { path: readonly string[] } = { path: [] };
   const useFollow = (path: readonly string[]) => useEffect(() => { route.path = path; });
-  // The page on screen belongs to the workspace that was shown: when the workspace changes (the person chose another one, or the
-  // account behind the host changed) it is closed. Both the list and the body watch, because either may be the one on screen.
-  const shown: { version?: number } = {};
-  const useCloseOnSwitch = (version: number, path: readonly string[], navigate: (path: string[]) => void) => useEffect(() => {
-    const before = shown.version;
-    shown.version = version;
-    if (client.workspaces && before !== undefined && before !== version && path.length) navigate([]);
-    // only a new workspace closes the page, not a new path
-  }, [version]);
+  // The page on screen belongs to the workspace it was opened in: when the workspace changes (the person chose another one, or
+  // the account behind the host changed) it is closed, and the new workspace's list shows instead. The old page is never drawn
+  // against the new workspace, even for the moment before the address changes (it is not there, and would show as missing).
+  // Both the list and the body watch, because either may be the one on screen.
+  const opened = { page: '', version: 0, closed: 0 };
+  /** The path to draw: the one asked for, or none while a page opened in an earlier workspace is still in the address. */
+  function useOpenPath(version: number, path: readonly string[], navigate: (path: string[]) => void) {
+    let stale = false;
+    if (!client.workspaces || !path.length) opened.page = '';
+    else if (path[0] !== opened.page) Object.assign(opened, { page: path[0], version });
+    else stale = opened.version !== version;
+    useEffect(() => {
+      if (!stale || opened.closed === version) return;
+      opened.closed = version;
+      navigate([]);
+    }, [stale, version]);
+    return stale ? [] : path;
+  }
   // A read-only workspace (the Plus browser reader) cannot delete, and neither can one the person only works inside (a guest).
   const remove = (store: PagesStore, navigate: (path: string[]) => void, structure: boolean) => client.readOnly || !structure ? undefined : (id: string) => {
     void deleteWithUndo({ store, id, getPath: () => route.path, open: navigate, notify: options.notify });
@@ -93,6 +120,7 @@ export function createPagesArea(options: PagesAreaOptions): {
         scope,
         workspaces: client.workspaces,
         readOnly: client.readOnly,
+        ...(client.places ? { places: true } : {}),
         ...(client.live ? { live: client.live } : {}),
         request(operation, input, requestOptions) {
           if (!Object.is(snapshot, scope?.getSnapshot())) {
@@ -107,24 +135,30 @@ export function createPagesArea(options: PagesAreaOptions): {
   }
   function List({ path, navigate, closeList }: PagesSectionProps) {
     const { store, version } = usePages();
-    const capabilities = usePagesCapabilities(store.client);
-    const structure = structureAllowed(capabilities);
+    const plusClient = store.client.places ? withPlace(store.client, 'plus') : store.client;
+    const plusStatus = useStore(store, state => state.placeStates?.plus);
+    const capabilities = usePagesCapabilities(plusClient, !store.client.places || plusStatus === undefined || plusStatus === 'ready');
+    // With two places the tree decides per page (a page kept on this PC is always writable); the delete itself is the same
+    const structure = store.client.places || structureAllowed(capabilities);
     useFollow(path);
-    useCloseOnSwitch(version, path, navigate);
+    const shown = useOpenPath(version, path, navigate);
     const [share, setShare] = useState<{ version: number; page: Page }>();
     return <><PageTree key={version}
-      onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={path} open={next => { navigate(next); closeList(); }}
-      onDelete={remove(store, navigate, structure)} />
-      {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={store.client} onClose={() => setShare(undefined)} />}</>;
+      onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={shown} open={next => { navigate(next); closeList(); }}
+      onDelete={remove(store, navigate, structure)} entrance={options.plusEntrance} />
+      {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={plusClient} openPolicy={options.openPolicy} onClose={() => setShare(undefined)} />}</>;
   }
   function Body({ path, navigate, active, listOpener }: PagesSectionProps) {
     const { store, version } = usePages();
-    const capabilities = usePagesCapabilities(store.client);
-    const structure = structureAllowed(capabilities);
     useFollow(path);
-    useCloseOnSwitch(version, path, navigate);
-    const [id, block] = path;
+    const [id, block] = useOpenPath(version, path, navigate);
+    const plusStatus = useStore(store, state => state.placeStates?.plus);
+    const pc = useStore(store, state => state.placeStates?.pc);
+    // What the page on screen can do is what the place it is kept in can do. With no page open, the person can add one where any place allows it
+    const capabilities = usePagesCapabilities(store.clientOf(id ?? ''), !store.client.places || Boolean(id) || plusStatus === undefined || plusStatus === 'ready');
+    const structure = structureAllowed(capabilities) || (!id && Boolean(pc));
     const onDelete = remove(store, navigate, structure);
+    const choice = usePlaceChoice(store);
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
       store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} onDelete={onDelete} sharing={capabilities.sharing} row />;
@@ -134,10 +168,10 @@ export function createPagesArea(options: PagesAreaOptions): {
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       {options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
       <div className="wp-empty">
-        {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
+        {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => choice.create(false, page => navigate([page.id]))}>
           <Icon name="plus" />{t('workspacePages.pages.create')}
         </Button>}
-      </div></>;
+      </div>{choice.dialog}</>;
   }
   return {
     id: 'pages',

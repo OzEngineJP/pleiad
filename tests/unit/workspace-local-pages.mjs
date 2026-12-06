@@ -509,6 +509,17 @@ async function moveOpTests(t, pcDir, plusDir) {
   const again = await approved(own, 'workspace.movePages', { ...input, pageIds: [other.root.id] }, deps);
   t.ok('AI の移動も、同じ requestId の違う移動は REQUEST_ID_REUSED', again.code === 'REQUEST_ID_REUSED' &&
     titled(pcDir, '別のページ').length === 1);
+  const late = tree(pcDir, '戻れない点を知らせるページ');
+  let passed = 0;
+  await withMover(mover => mover.move({ pageIds: [late.root.id], to: 'plus', requestId: randomUUID(), unstoppable: () => { passed++; } }));
+  const early = tree(pcDir, '戻れない点の前で止まるページ');
+  const earlyStop = new AbortController();
+  earlyStop.abort();
+  let passedEarly = 0;
+  await assert.rejects(withMover(mover => mover.move({ pageIds: [early.root.id], to: 'plus', requestId: randomUUID(),
+    signal: earlyStop.signal, unstoppable: () => { passedEarly++; } })), code('STOPPED'));
+  t.ok('移動は、元を消し始める戻れない点を過ぎるときに一度だけ知らせ、止められた移動は知らせない', passed === 1 && passedEarly === 0 &&
+    titled(plusDir, '戻れない点を知らせるページ').length === 1 && titled(pcDir, '戻れない点の前で止まるページ').length === 1);
   t.ok('組織の会話からは移せない', (await approved(teamActor, 'workspace.movePages', { ...input, requestId: randomUUID() }, deps)).code === 'WORKSPACE_FORBIDDEN');
   signedIn = false;
   t.ok('サインインしていなければ移せない', (await approved(own, 'workspace.movePages', { ...input, requestId: randomUUID() }, deps)).code === 'WORKSPACE_SIGN_IN_REQUIRED');
@@ -528,11 +539,112 @@ async function httpTests(t, pcDir) {
     !Object.hasOwn(asked[0][1], 'place') && (await call(both, 'listPages', {})).body.from === 'plus');
   t.ok('この PC のページにコメントの口は無い（404）',
     (await call(both, 'listComments', { place: 'pc', pageId: created.body.id })).status === 404);
+  const named = await call(both, 'workspaces', { place: 'pc' });
+  const personal = named.body.items?.[0];
+  t.ok('place: pc の workspaces は、この PC のユーザー名の個人のワークスペース 1 つを返す（place を省くと従来どおり空）',
+    named.status === 200 && named.body.current === 'personal' && named.body.items.length === 1 &&
+    personal.id === 'personal' && personal.group === 'personal' && personal.writable === true &&
+    personal.name === os.userInfo().username + "'s workspace" &&
+    (await call(makeWorkspaceDataHttp(pcDir, { authorize: () => true }), 'workspaces', {})).body.items.length === 0);
   const plusOnlyHost = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend });
   t.ok('ページを置かないホストの place: pc は 404、知らない place は 400',
     (await call(plusOnlyHost, 'listPages', { place: 'pc' })).status === 404 &&
     (await call(both, 'listPages', { place: 'usb' })).status === 400);
   t.ok('移動の口は moves を渡したホストだけ', (await call(both, 'moveStatus', {})).status === 404);
+}
+
+/**
+ * Stopping a move through the host (core/plus/page-moves.mjs): before the pages leave their first place the move ends with
+ * everything where it was; after it, stop says it cannot stop and the move is finished
+ */
+async function hostStopTests(t, pcDir, plusDir) {
+  const plus = fakePlus(plusDir);
+  // A step of the move can be held where the test wants to ask the host to stop (match picks the operation; the first one is held)
+  let gate = null;
+  const hold = match => {
+    let reached;
+    let release;
+    const arrived = new Promise(resolve => { reached = resolve; });
+    const open = new Promise(resolve => { release = resolve; });
+    let taken = false;
+    gate = async operation => { if (taken || !match(operation)) return; taken = true; reached(); await open; };
+    return { arrived, release };
+  };
+  const session = { status: async () => ({ signedIn: true, uid: 'user' }),
+    client: { async request() { return { tenants: [{ id: randomUUID(), kind: 'personal', name: 'Mine', role: 'owner' }] }; } } };
+  const moves = createPageMoves({ session, openLocal: () => openWorkspaceStore(pcDir),
+    relayOf: () => ({ run: async (operation, input) => { await gate?.(operation); return plus.remote(operation, input); } }) });
+
+  const before = tree(pcDir, '地点の前で止めるページ');
+  const beforeKey = randomUUID();
+  const early = hold(() => true);
+  const earlyMove = moves.move({ pageIds: [before.root.id], to: 'plus', requestId: beforeKey }).catch(error => error);
+  await early.arrived;
+  const earlyRunning = moves.status().running;
+  const earlyAnswer = moves.stop({ requestId: beforeKey });
+  early.release();
+  const earlyOutcome = await earlyMove;
+  t.ok('ホストの中止は、戻れない点の前なら止まり（stopping: true）、ページは元の所に残って Plus には何も残らない',
+    earlyRunning?.stoppable === true && earlyAnswer.stopping === true && earlyAnswer.stoppable === true &&
+    earlyOutcome.code === 'STOPPED' && titled(pcDir, '地点の前で止めるページ').length === 1 &&
+    titled(plusDir, '地点の前で止めるページ').length === 0 && moves.status().running === null);
+
+  const after = tree(plusDir, '地点の後で止められないページ');
+  const afterKey = randomUUID();
+  const late = hold(operation => operation === 'deletePage');
+  const lateMove = moves.move({ pageIds: [after.root.id], to: 'pc', requestId: afterKey }).catch(error => error);
+  await late.arrived;
+  const lateRunning = moves.status().running;
+  const lateAnswer = moves.stop({ requestId: afterKey });
+  late.release();
+  const lateOutcome = await lateMove;
+  t.ok('ホストの中止は、戻れない点を過ぎたら止められないと返し（stopping: false, stoppable: false）、移動は最後まで終わる',
+    lateRunning?.stoppable === false && lateAnswer.stopping === false && lateAnswer.stoppable === false &&
+    lateOutcome.to === 'pc' && titled(pcDir, '地点の後で止められないページ').length === 1 &&
+    titled(plusDir, '地点の後で止められないページ').length === 0 && moves.status().running === null);
+  assert.throws(() => moves.stop({ requestId: afterKey }), code('NOT_FOUND'));
+
+  // A move to this PC that stopped with its copy written here (Plus could not be changed) and is run again: only taking the
+  // pages from Plus is left, so it cannot be stopped from the start
+  const written = tree(plusDir, '写しを書いたあとに再開するページ');
+  const writtenKey = randomUUID();
+  plus.fail.set('deletePage', () => offline());
+  const interrupted = await moves.move({ pageIds: [written.root.id], to: 'pc', requestId: writtenKey }).catch(error => error);
+  plus.reset();
+  const resumed = hold(operation => operation === 'deletePage');
+  const resumedMove = moves.move({ pageIds: [written.root.id], to: 'pc', requestId: writtenKey }).catch(error => error);
+  await resumed.arrived;
+  const resumedRunning = moves.status().running;
+  const resumedAnswer = moves.stop({ requestId: writtenKey });
+  resumed.release();
+  const resumedOutcome = await resumedMove;
+  t.ok('写しを書いたあとで止まった移動を再開すると、すぐ止められなくなり、中止は stoppable: false で断り、最後まで終わる',
+    interrupted.code === 'MOVE_INCOMPLETE' && resumedRunning?.stoppable === false &&
+    resumedAnswer.stopping === false && resumedAnswer.stoppable === false && resumedOutcome.to === 'pc' &&
+    titled(pcDir, '写しを書いたあとに再開するページ').length === 1 && titled(plusDir, '写しを書いたあとに再開するページ').length === 0);
+
+  // While a move runs, a second move and a give-up are refused with CONFLICT and leave the running move as it is
+  const busy = tree(plusDir, '走っている間に割り込まれるページ');
+  const other = tree(plusDir, '割り込もうとするページ');
+  const busyKey = randomUUID();
+  plus.fail.set('deletePage', () => offline());
+  const stopped = await moves.move({ pageIds: [busy.root.id], to: 'pc', requestId: busyKey }).catch(error => error);
+  plus.reset();
+  const running = hold(operation => operation === 'deletePage');
+  const busyMove = moves.move({ pageIds: [busy.root.id], to: 'pc', requestId: busyKey }).catch(error => error);
+  await running.arrived;
+  const second = await moves.move({ pageIds: [other.root.id], to: 'pc', requestId: randomUUID() }).catch(error => error);
+  const gaveUp = await moves.abandon({ requestId: busyKey }).catch(error => error);
+  const still = moves.status().running;
+  const busyOutcome = (running.release(), await busyMove);
+  t.ok('走っている間の 2 つ目の移動とやめるは CONFLICT（Another move is running）で断られ、走っている移動は書き換わらない',
+    stopped.code === 'MOVE_INCOMPLETE' && second.code === 'CONFLICT' && /Another move is running/.test(second.message) &&
+    gaveUp.code === 'CONFLICT' && /Another move is running/.test(gaveUp.message) &&
+    still?.requestId === busyKey && still.to === 'pc' && busyOutcome.to === 'pc' &&
+    still.pageIds?.length === 1 && still.pageIds[0] === busy.root.id &&
+    moves.status().finished?.requestId === busyKey && moves.status().finished.result === busyOutcome &&
+    titled(pcDir, '走っている間に割り込まれるページ').length === 1 && titled(plusDir, '割り込もうとするページ').length === 1 &&
+    titled(pcDir, '割り込もうとするページ').length === 0 && moves.status().running === null);
 }
 
 export default async function (t) {
@@ -544,6 +656,7 @@ export default async function (t) {
     await signedInTests(t, pc, made);
     await moveTests(t, dir('moves-pc'), dir('moves-plus'));
     await moveOpTests(t, dir('op-pc'), dir('op-plus'));
+    await hostStopTests(t, dir('stop-pc'), dir('stop-plus'));
     await httpTests(t, dir('http-pc'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

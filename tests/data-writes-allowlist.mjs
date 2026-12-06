@@ -253,7 +253,11 @@ export const DATA_WRITES = [
     { name: 'plus-config.json', limit: '固定（/v1/auth/config の応答の写し。秘密を含まない）', reason: 'Pleiad Plus の設定の写し。api に届かないときに使う。読めたときだけ書き直す' },
   ] },
   { file: 'core/plus/workspace-selection.mjs', sites: 2, targets: [
-    { name: 'plus-workspace.json（保存中は同じ場所の .<pid>.tmp）', limit: '固定（{ version, uid, tenantId } の 1 件。数百バイト。秘密ではない id だけ）', reason: 'デスクトップの「ページ」で選んでいる Plus のワークスペース（tenant）の覚え。次の起動でも同じ所を開くためのもので、選びを変えたときだけ一時ファイルに書いてから置き換える。選びを消すときはファイルごと消す' },
+    { name: 'plus-workspace.json（保存中は同じ場所の .<pid>.tmp）', limit: '固定（{ version, uid, tenantId, kind } の 1 件。数百バイト。秘密ではない id と種類だけ）', reason: 'デスクトップの「ページ」で選んでいる Plus のワークスペース（tenant）の覚え。次の起動でも同じ所を開くためのもので、選びを変えたときと、種類（個人・組織）を覚え直したときだけ一時ファイルに書いてから置き換える。選びを消すときはファイルごと消す' },
+    { name: 'workspace-last.json（保存中は同じ場所の .<pid>.tmp）', limit: '入っているワークスペース 1 つにつき 1 行（ワークスペースの id と会話の id）。ワークスペースの数は Plus の所属の数で、通常は数個', reason: 'ワークスペースごとに、デスクトップの主の枠で最後に開いた会話の覚え。開く会話が変わったときと、覚えている会話を消したときだけ書く' },
+  ] },
+  { file: 'core/plus/default-place.mjs', sites: 2, targets: [
+    { name: 'page-default-place.json（保存中は同じ場所の .<pid>.tmp）', limit: '固定（{ version, place } の 1 件。数十バイト。\'pc\' か \'plus\' の 1 語だけ）', reason: '新しいページ（親の無いもの）を置く場所の既定の覚え。画面で選んだ置き場所と、AI がページを作るときの既定が同じ値を見るためのもので、選びを変えたときだけ一時ファイルに書いてから置き換える' },
   ] },
   { file: 'core/plus/sync/engine.mjs', sites: 1, targets: [
     { name: 'plus/sync-state.json', limit: '同期する項目 1 つにつき 1 行（itemId・rev・sha256・mtime）。項目は Pleiad の skill のファイルと、アカウントの範囲の既定でない設定で、合計はサーバーの返す limitBytes に従う。消した項目の行も残る', reason: '同期の手元の覚え。1 回の同期の終わりに書く。中身・鍵は入れない' },
@@ -373,9 +377,10 @@ export const DATA_WRITES = [
     { name: '(置き場の外) Electron の userData/pleiad-identity.json', limit: '固定の小ささ（{ movedFrom, at, version } の 1 件、数百バイト以下）', reason: 'userData の移行完了と出来上がりの印。SQLite DB 起動前の冷えた起動時に参照するため DB の行には置けない。移行時に 1 回だけ書く' },
     { name: '(置き場の外) Electron の userData/pleiad-move-retry.json', limit: '固定の小ささ（{ code, at, version } の 1 件、数百バイト以下）', reason: 'rename が EPERM・EBUSY 等で失敗したときに旧い userData に残す再試行の印。SQLite DB 起動前の冷えた起動時の処理のため DB の行には置けず、移行成功後に削除する' },
   ] },
-  { file: 'core/bots/store.mjs', sites: 2, targets: [
+  { file: 'core/bots/store.mjs', sites: 3, targets: [
     { name: 'bots.json', limit: 'bot の定義。人が 1 件ずつ作る（1 件の大きさは NAME_MAX=32 字・PERSONA_MAX_CHARS=6000 字・FOLDERS_MAX=20・SEND_TARGETS_MAX=100。件数の上限はコードに無いが、通常は数個から数十）', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },
     { name: 'bots.memory-seeded（bots.json の隣の印）', limit: '固定の小ささ（写し終えた時刻の 1 行）。1 つの置き場に 1 ファイルで、1 回だけ書く', reason: '全体の記憶の設定を bot ごとへ写し終えた印。旧版が bots.json を書き直しても、止めた bot が全体の設定から ON に戻らないようにする' },
+    { name: 'bots.workspaces.json（bots.json の隣の控え）', limit: '組織の bot 1 件につき 1 行（bot の id と tenant の id）。組織の bot が無ければファイルごと消す', reason: 'bot のワークスペースの控え。旧版が bots.json を書き直して欄が消えても、読むときに戻す。bots.json と同じく利用者の操作に比例する' },
   ] },
   { file: 'core/bots/service.mjs', sites: 1, targets: [
     { name: 'uploads/bot-icons/<botId>-<random>.(png|jpg|webp)', limit: 'マジックバイトを確かめた PNG・JPEG・WebP を ICON_INPUT_MAX=1MiB まで写す。画面からの画像は送信前に 256×256 WebP に縮小する。bot ごとに現行の 1 枚だけ保持する', reason: 'bot の画像アイコンの写し。保存成功後に古い写しを消す' },

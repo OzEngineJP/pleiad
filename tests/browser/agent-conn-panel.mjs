@@ -86,13 +86,13 @@ try {
   const card = id => `#authSec .agent-card[data-agent="${id}"]`;
   const toggle = async (page, id) => { await page.locator(`${card(id)} .connect`).click(); await page.waitForTimeout(600); };
   const closeConn = async (page, id) => { await page.locator(`${card(id)} .connect`).click(); await page.waitForTimeout(300); };
-  // ［状態を再確認］。カードが描き直される（renderAuth）
+  // ［状態を再確認］。確認の間はボタンが押せなくなり、終わると戻る（カードは React が使い回す）
   // keepFocus: フォーカスを動かさずに押す（打っている間の裏の描き直し。SDK の取得・接続先の変更のイベントと同じ）
   const recheck = async (page, { keepFocus = false } = {}) => {
-    await page.evaluate(() => { for (const c of document.querySelectorAll('#authSec .agent-card')) c.dataset.old = '1'; });
     if (keepFocus) await page.evaluate(() => document.getElementById('refreshAgents').click());
     else await page.locator('#refreshAgents').click();
-    await page.waitForFunction(() => document.querySelectorAll('#authSec .agent-card').length && !document.querySelector('#authSec .agent-card[data-old]'), null, { timeout: 15000 });
+    await page.waitForTimeout(150);
+    await page.waitForFunction(() => document.querySelectorAll('#authSec .agent-card').length && !document.getElementById('refreshAgents').disabled, null, { timeout: 15000 });
     await page.waitForTimeout(300);
   };
   // 開いている枠の中身（節ごと）。面が入っていて見えているか、文字に「null」が無いか

@@ -2,7 +2,7 @@
 // ブラウザーには「この PC へ」の切り替えも中継サーバーも無い。Pleiad Plus の PC の一覧と「PC を追加」だけを出す。
 //   一覧の行を押すと、その PC の窓を開く（web/plus-host-windows.mjs の openHost）。脇の「リモート ›」の一覧と同じ行
 //   「PC を追加」は、Pleiad を入れてこのアカウントでログインする案内を、見出しの下に開く（ブラウザーから PC を設定する手段は無い）
-// デスクトップの設定（web/remote.mjs）は触らない。remote-settings-source.mjs が、ブラウザーのときだけここへ渡す。
+// デスクトップの設定（web/ui/frame/settings/RemoteSettings.tsx）は触らない。remote-settings-source.mjs が、ブラウザーのときだけここへ渡す。
 import { t as translate } from './i18n.mjs';
 import { el } from './dom.mjs';
 import { deviceIcon, groupHead, iconButton, installPcBody, listRow, paintInto } from './remote-parts.mjs';

@@ -15,7 +15,7 @@ const search = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = search.get('theme') ?? 'light';
 const client = createWorkspaceClient(createWorkspaceUiStore({}), createWorkspaceHttpTransport());
 const { List, Body } = createPagesArea({
-  client, workspaceName: '制作チーム', author: '佐倉 美咲', mentionNames: ['佐倉 美咲', '田中 翔'],
+  client, workspaceName: '制作チーム', author: '佐倉 美咲', mentionNames: ['佐倉 美咲', '田中 翔'], openPolicy: () => {},
 });
 
 function Fixture() {

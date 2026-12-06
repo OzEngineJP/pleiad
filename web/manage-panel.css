@@ -61,7 +61,7 @@
 .mp-check { display:flex; gap:8px; align-items:center; margin-top:14px; }
 .mp-link { color:var(--ink-blue); }
 @media(max-width:520px) { .mp-grid { grid-template-columns:1fr; } .mp-panel { padding:14px; } .mp-presets { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-/* 設定 › 委譲（web/delegation-settings.mjs）。種類ごとの自動選択・キー・段ごとの候補・種類 × 難しさ・使用量の方針 */
+/* 設定 › 委譲（web/ui/frame/settings/DelegationSettings.tsx）。種類ごとの自動選択・キー・段ごとの候補・種類 × 難しさ・使用量の方針 */
 #delegationPanel .rm-state:empty,#delegationPanel [hidden]{display:none}
 .rt-judge-list{display:flex;flex-direction:column;gap:6px}
 .rt-judge-row{display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap}
@@ -181,11 +181,11 @@
 .rt-policy{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 16px}
 .rt-policy .mp-field{margin-top:6px}
 .rt-number-row{display:flex;align-items:center;gap:8px}
-.mp-field .rt-number-row input:not([type=checkbox]){width:90px;flex:none}
+.mp-field .rt-number-row input:not([type=checkbox]){width:90px;flex:none;border:1px solid var(--line-strong);border-radius:var(--r-s);background:var(--surface-1)} /* allow-border: 数値の欄は枠で入力できる所だと分かる */
 .rt-unit{font-size:var(--fs-s);color:var(--ink-weak)}
 .rt-reset{margin:18px 0 8px}
 .rt-reset>.btn{color:var(--ink-blue)}
-/* 設定 › リモート（web/remote.mjs・web/remote-hosts.mjs・web/remote-parts.mjs）と 設定 › アプリ情報・更新 › 常駐（web/resident-settings.mjs）。
+/* 設定のほかの PC へ（web/remote-hosts.mjs・web/remote-parts.mjs）と Plus・コンピューターの設定が使う行の部品。
    タブの行・スイッチの行・まとまり・一覧の行・詳しい画面・＋ の流れのダイアログ・承認のダイアログ */
 .rm-switch { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-top:8px; }
 .rm-switch-label { font-weight:600; cursor:pointer; }
@@ -214,12 +214,6 @@
 button.rm-row { cursor:pointer; }
 button.rm-row:hover { background:var(--surface-hover); }
 .rm-row > svg.i { color:var(--ink-weak); }
-.rm-pc-workspace-row { display:flex; align-items:center; }
-.rm-pc-workspace-row > .rm-row { flex:1; min-width:0; }
-.rm-pc-workspace-gear { flex:none; display:grid; place-items:center; min-width:36px; min-height:36px; }
-.rm-pc-workspace-choices { min-width:0; margin:0 8px 8px; padding:6px 12px 10px; border:0; background:var(--surface-2); border-radius:var(--r-s); }
-.rm-pc-workspace-choices legend { padding:0 4px; }
-.rm-pc-workspace-choice { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:32px; }
 .rm-rt { flex:1; min-width:0; display:flex; flex-direction:column; }
 /* アカウントの行の丸（設定 › Pleiad Plus。メールの頭の 1 文字） */
 .rm-av { display:grid; place-items:center; flex:none; width:36px; height:36px; border-radius:50%;
@@ -255,11 +249,6 @@ button.rm-row:hover { background:var(--surface-hover); }
 .settings-content .rm-agent { margin:12px 8px 0; }
 .rm-kv + .rm-mrow { margin-top:12px; }
 .rm-wiz .rm-weak { margin:0; color:var(--ink-weak); }
-#residentSettings { margin:28px 0 0; }
-#residentSettings[hidden] { display:none; }
-#residentSettings .rm-gh { margin-bottom:4px; }
-#residentSettings :is(.rm-gh, .rm-mrow) { padding-left:0; padding-right:0; }
-.settings-content #residentSettings .rm-note-row { margin-left:0; margin-right:0; }
 .rm-ext { display:inline-flex; align-items:center; gap:4px; color:var(--ink-blue); text-decoration:none; }
 .rm-ext:hover { text-decoration:underline; }
 .rm-ext svg.i { width:13px; height:13px; }
@@ -491,3 +480,22 @@ button.rm-row:hover { background:var(--surface-hover); }
 .mp-acct .mp-stage .mp-actions>.btn.lnk:first-child{margin-right:auto}
 .mp-duo{display:flex;gap:10px;align-items:center;margin-left:auto}
 .mp-acct .mp-stage code{font-family:var(--font-mono,ui-monospace,Consolas,monospace);font-size:.92em}
+
+.rt-number-row > .rt-reset-field.btn-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  color: var(--ink-weak);
+}
+
+.rt-reset-field .i {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

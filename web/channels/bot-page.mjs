@@ -18,7 +18,7 @@
 import { el, svgEl } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { createRoutingLevels } from '../routing-levels.mjs';
-import { applyPatch } from '../delegation-settings.mjs';
+import { applyPatch } from '../routing-levels.mjs';
 import { moreIcon } from '../icons.mjs';
 import { isComposingKey } from '../keyboard.mjs';
 import { runMark } from '../arc.mjs';

@@ -1,39 +1,58 @@
-// デスクトップの「ページ」で選んでいるワークスペース（Plus の tenant）を、この PC に覚えておく。
-// 次の起動でも同じ所を開くためのもので、秘密ではない（tenant の id とログインした人の uid だけ）。
+// デスクトップで選んでいるワークスペース（Plus の tenant）を、この PC に覚えておく。
+// 次の起動でも同じ所を開くためのもので、秘密ではない（tenant の id・種類とログインした人の uid だけ）。
 // uid を一緒に持つのは、ログインし直して別のアカウントになったときに、前の人の選びを使わず個人に戻すため。
 // 壊れたファイル・読めないファイルは「選んでいない」として扱う（個人に戻るだけで、止めない）。
+//
+// 選びはページだけでなく、会話・bot にも効く。会話・bot の workspaceId は、個人なら付けない（null）、
+// 組織・共有された所なら tenant の id（ブラウザー版の browserWorkspaceKey と同じ決まり。core/remote/browser-workspace.mjs）。
+// 種類（kind）は、選んだときと一覧を読んだときに覚える。古い版がこのファイルを書き直すと kind が落ちるが、
+// 落ちている間は会話を個人に付け（安全な側）、次に一覧を読んだときに覚え直す。
+//
+// ワークスペースごとの「前に開いていた会話」も、この PC に覚える（createLastConversations）。
 import fs from 'node:fs';
 import path from 'node:path';
+
+const KINDS = new Set(['personal', 'organization']);
+/** 個人のワークスペースの、前の会話の覚え場所の鍵（会話の workspaceId が null の所） */
+export const PERSONAL_WORKSPACE_KEY = 'personal';
+
+/** 覚える種類。自分の個人の所だけ 'personal'。組織と、ゲストとして入っている所（ほかの人の個人の所を含む）は 'organization' */
+export const tenantKind = tenant => (tenant?.kind === 'personal' && tenant?.role !== 'guest' ? 'personal' : 'organization');
+/** その所で作る会話・bot の workspaceId（個人は null） */
+export const conversationWorkspaceOfTenant = tenant => (tenantKind(tenant) === 'personal' ? null : tenant.id);
+
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+function writeJson(file, value) {
+  try {
+    if (!value) { fs.rmSync(file, { force: true }); return; }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(value) + '\n', 'utf8');
+    fs.renameSync(tmp, file);
+  } catch { /* 保管できなくても、この起動の間は覚えている */ }
+}
 
 /**
  * @param {object} o
  * @param {string} [o.file] 保管するファイル（JSON。dataDir の下）。無ければ、この起動の間だけ覚える
- * @returns {{ get: (uid: string) => string | undefined, set: (uid: string, tenantId: string | undefined) => void }}
  */
 export function createWorkspaceSelection({ file }) {
-  let cache; // { uid, tenantId } | null（ファイルを読んだあとの値。undefined は未読）
+  let cache; // { uid, tenantId, kind? } | null（ファイルを読んだあとの値。undefined は未読）
 
   function load() {
     if (cache !== undefined) return cache;
-    if (!file) { cache = null; return cache; }
-    try {
-      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-      cache = typeof raw?.uid === 'string' && typeof raw?.tenantId === 'string' && raw.uid && raw.tenantId
-        ? { uid: raw.uid, tenantId: raw.tenantId } : null;
-    } catch { cache = null; }
+    const raw = file ? readJson(file) : null;
+    cache = typeof raw?.uid === 'string' && typeof raw?.tenantId === 'string' && raw.uid && raw.tenantId
+      ? { uid: raw.uid, tenantId: raw.tenantId, ...(KINDS.has(raw.kind) ? { kind: raw.kind } : {}) } : null;
     return cache;
   }
 
   function save(value) {
     cache = value;
-    if (!file) return;
-    try {
-      if (!value) { fs.rmSync(file, { force: true }); return; }
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, ...value }) + '\n', 'utf8');
-      fs.renameSync(tmp, file);
-    } catch { /* 保管できなくても、この起動の間は選びを覚えている */ }
+    if (file) writeJson(file, value ? { version: 1, ...value } : null);
   }
 
   return {
@@ -45,7 +64,62 @@ export function createWorkspaceSelection({ file }) {
       save(null);
       return undefined;
     },
-    /** tenantId が空なら選びを消す（個人に戻す） */
-    set(uid, tenantId) { save(tenantId ? { uid, tenantId } : null); },
+    /** tenantId が空なら選びを消す（個人に戻す）。kind は 'personal' | 'organization'（分からなければ省く） */
+    set(uid, tenantId, kind) { save(tenantId ? { uid, tenantId, ...(KINDS.has(kind) ? { kind } : {}) } : null); },
+    /** 一覧で分かった種類を覚える（選んでいる所のときだけ。同じなら書かない） */
+    learn(uid, tenantId, kind) {
+      const saved = load();
+      if (!saved || saved.uid !== uid || saved.tenantId !== tenantId || !KINDS.has(kind) || saved.kind === kind) return;
+      save({ ...saved, kind });
+    },
+    /** 種類がまだ分からない（古い版が書き直した）か */
+    unknownKind(uid) { const saved = load(); return Boolean(saved && saved.uid === uid && !saved.kind); },
+    /**
+     * 会話・bot に付けるワークスペース。組織・共有された所なら tenant の id、
+     * 個人（選んでいない・個人を選んでいる・別の人の選び・種類が分からない）なら null
+     */
+    conversationWorkspace(uid) {
+      const saved = load();
+      return saved && uid && saved.uid === uid && saved.kind === 'organization' ? saved.tenantId : null;
+    },
+  };
+}
+
+/**
+ * ワークスペースごとの、前に開いていた会話（workspace-last.json）。鍵は会話の workspaceId（個人は PERSONAL_WORKSPACE_KEY）。
+ * ファイルが壊れていても止めない（前の会話を戻さないだけ）。消した会話の id が残っていても、画面は無い会話として扱う。
+ * @param {object} o
+ * @param {string} [o.file]
+ */
+export function createLastConversations({ file }) {
+  let cache; // Map<key, sessionId>
+  const keyOf = workspaceId => (typeof workspaceId === 'string' && workspaceId ? workspaceId : PERSONAL_WORKSPACE_KEY);
+
+  function load() {
+    if (cache) return cache;
+    const raw = file ? readJson(file) : null;
+    cache = new Map(Object.entries(raw?.last && typeof raw.last === 'object' ? raw.last : {})
+      .filter(([key, id]) => key && typeof id === 'string' && id));
+    return cache;
+  }
+  const save = () => { if (file) writeJson(file, { version: 1, last: Object.fromEntries(load()) }); };
+
+  return {
+    /** そのワークスペースで前に開いていた会話の id。無ければ null */
+    get(workspaceId) { return load().get(keyOf(workspaceId)) ?? null; },
+    /** そのワークスペースで今開いている会話を覚える。同じなら書かない */
+    set(workspaceId, sessionId) {
+      if (typeof sessionId !== 'string' || !sessionId) return;
+      const key = keyOf(workspaceId);
+      if (load().get(key) === sessionId) return;
+      load().set(key, sessionId);
+      save();
+    },
+    /** 消した会話を、どのワークスペースの前の会話からも外す */
+    forget(sessionId) {
+      let changed = false;
+      for (const [key, id] of load()) if (id === sessionId) { load().delete(key); changed = true; }
+      if (changed) save();
+    },
   };
 }

@@ -317,7 +317,7 @@ export const EVENTS = new Set([
   "tool.result",     // { id, text, isError, truncated }
   "activity",        // { state: thinking|writing|compacting|waiting|running|retrying|idle, label?, retry? }。retrying はバックエンドが上限・一時的な失敗のあと再試行を待っている。retry: { attempt, next（epoch ms）, message, reason, limit }
   "compaction", "contextWindow", "compactionSchedule", "autoCompactionSettings", "conversationAutoCompaction",
-  "turnResult",      // { outcome: ok|error|aborted|limited, turns?, costUsd?, error?, reason?, resetsAt?, window?, scope? }。limited は使用量の上限で止まった（resetsAt は解ける時刻の epoch ms。分からなければ無い。window は止まった枠の名前、scope: 'account' はアカウント全体、'model' はモデル単体の枠）。costUsd はこのターンの推計費用（Claude はターン開始時の累計からの差分）。reason は aborted のときの中断の理由（user|update|quit|hostAway）
+  "turnResult",      // { outcome: ok|error|aborted|limited, turns?, costUsd?, error?, reason?, resetsAt?, window?, scope? }。limited は使用量の上限で止まった（resetsAt は解ける時刻の epoch ms。分からなければ無い。window は止まった枠の名前、scope: 'account' はアカウント全体、'model' はモデル単体の枠）。costUsd はこのターンの推計費用（Claude はターン開始時の累計からの差分）。reason は aborted のときの中断の理由（user|update|quit|hostAway|hostRemoved）
   //   kind: 'auth' はログインの期限切れ（401）の失敗。pristine はツールの実行も返答の本文もまだ出ていなかった（最初の API 呼び出しで断られた）。
   //   kind: 'model' は選んだモデルを CLI/API が断った失敗（Claude は 404、Codex は model_not_found）。委譲の自動の振り分けの子なら、次の候補で作り直す。
   //   見分けは backend の中で行う。見分けられない backend は kind を付けず、ふつうの失敗として理由を出す。pristine が true なら返答・ツールがまだ出ていない

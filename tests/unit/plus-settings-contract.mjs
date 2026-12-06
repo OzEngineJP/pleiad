@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
-  externalUrl, isSettingsEntryId, loadPlusSettingsContract, plusSectionEntryId, settingsBodyUrl, startupSettingsEntry, validSettingsEntries,
+  contractCategories, externalUrl, isSettingsEntryId, loadPlusSettingsContract, plusEntryCategory,
+  plusSectionEntryId, settingsBodyUrl, startupSettingsEntry, validSettingsEntries,
 } from '../../web/plus-settings-contract.mjs';
 
 export const name = 'plus-settings-contract';
@@ -112,7 +113,8 @@ export default async function (t) {
   assert.equal(normal.value.release, release);
   assert.deepEqual(normal.value.entries.map(item => item.id), ['plus-account', 'plus-billing', 'plus-organization', 'operator-accounts']);
   assert.deepEqual(normal.value.entries.map(item => item.group), ['plus', 'plus', 'plus', 'operator']);
-  assert.deepEqual(calls, [{ session: sessionValue.account, tenant: workspace, locale: 'en' }]);
+  assert.deepEqual(calls, [{ session: sessionValue.account, tenant: workspace, locale: 'en', categories: contractCategories }]);
+  assert.deepEqual(contractCategories, ['general', 'agents', 'plugins', 'secrets', 'hosts', 'account', 'workspace']);
   const root = { nodeName: 'DIV' };
   const context = { signal: new AbortController().signal, close() {} };
   const dispose = normal.value.mount('plus-billing', root, context);
@@ -125,7 +127,7 @@ export default async function (t) {
   calls.length = 0;
   const noTenant = await load(session(), fake);
   assert.equal(noTenant.value.entries.length, 4);
-  assert.deepEqual(calls, [{ session: session().account, tenant: null, locale: 'ja' }]);
+  assert.deepEqual(calls, [{ session: session().account, tenant: null, locale: 'ja', categories: contractCategories }]);
   t.ok('ワークスペースが無いとき tenant は null、locale の既定は ja', true);
 
   // 読み込めない・形が合わない
@@ -253,6 +255,108 @@ export default async function (t) {
     ['theme と別の問い合わせ', at('/settings/operator/alpha', '?theme=dark&return=%2F', '', tenants, operatorIds)],
   ]) assert.equal(result, null, label);
   t.ok('項目が登録されていない節・形が合わない節・奥のパス・theme 以外の問い合わせは null（URL もそのまま。運営者でない人はいつもの最初の画面）', true);
+
+  // 7 分類への対応: category・sections の検査、分類の振り分け、新しいバンドルと古いバンドルの両立（contract: 1）
+  const categorized = validSettingsEntries([
+    {
+      id: 'plus-account', group: 'plus', label: 'アカウント', sub: 'person@example.com', category: 'account',
+      sections: [{ id: 'profile', label: ' プロフィール ' }, { id: 'identity', label: '連携' }, { id: 'profile', label: '重複' },
+        { id: 'Bad!', label: '不正' }, { id: 'empty', label: '  ' }, null],
+    },
+    {
+      id: 'plus-workspace', group: 'plus', label: 'ワークスペース', sub: 'Acme', tenantId: 'tenant-org', category: 'workspace',
+      sections: [{ id: 'overview', label: '基本情報' }, { id: 'members', label: 'メンバー' }, { id: 'usage', label: '使用量' }, { id: 'storage', label: 'ストレージ' }],
+    },
+    { id: 'plus-unknown-cat', group: 'plus', label: '未知の分類', category: 'general', sections: 'invalid' },
+    { id: 'operator-accounts', group: 'operator', label: 'アカウント管理', category: 'account' },
+  ]);
+  assert.deepEqual(categorized, [
+    {
+      id: 'plus-account', group: 'plus', label: 'アカウント', sub: 'person@example.com', category: 'account',
+      sections: [{ id: 'profile', label: 'プロフィール' }, { id: 'identity', label: '連携' }],
+    },
+    {
+      id: 'plus-workspace', group: 'plus', label: 'ワークスペース', sub: 'Acme', tenantId: 'tenant-org', category: 'workspace',
+      sections: [{ id: 'overview', label: '基本情報' }, { id: 'members', label: 'メンバー' }, { id: 'usage', label: '使用量' }, { id: 'storage', label: 'ストレージ' }],
+    },
+    { id: 'plus-unknown-cat', group: 'plus', label: '未知の分類' },
+    { id: 'operator-accounts', group: 'operator', label: 'アカウント管理' },
+  ]);
+  assert.equal(validSettingsEntries([{
+    id: 'plus-workspace', group: 'plus', label: 'W',
+    sections: Array.from({ length: 30 }, (_, index) => ({ id: `sec-${index}`, label: `S${index}` })),
+  }])[0].sections.length, 16);
+  t.ok('category（account/workspace、group: plus のみ）と sections（{id,label}・重複と不正を除外・最大 16）を検査して残す', true);
+
+  // group: 'plus' の振り分け: 新しいバンドルは category、古いバンドルは ID からアカウント／ワークスペースへ振り分ける
+  assert.equal(plusEntryCategory({ id: 'plus-account', group: 'plus', category: 'account' }), 'account');
+  assert.equal(plusEntryCategory({ id: 'plus-workspace', group: 'plus', category: 'workspace' }), 'workspace');
+  assert.equal(plusEntryCategory({ id: 'plus-account', group: 'plus' }), 'account');
+  for (const wsId of ['plus-billing', 'plus-storage', 'plus-organization', 'plus-organization-billing', 'plus-organization-acme', 'plus-workspace']) {
+    assert.equal(plusEntryCategory({ id: wsId, group: 'plus' }), 'workspace', wsId);
+  }
+  assert.equal(plusEntryCategory({ id: 'plus-other', group: 'plus' }), 'account');
+  assert.equal(plusEntryCategory({ id: 'operator-audit', group: 'operator' }), 'operator');
+  t.ok('group: plus の項目は category を優先し、分類を持たない古いバンドルは plus-account をアカウント、使用量・ストレージ・組織をワークスペースへ振り分ける', true);
+
+  // 新しいバンドル（plus-workspace + sections）の入口対応と起動 URL
+  const modernEntries = [
+    { id: 'plus-account', group: 'plus', category: 'account', label: 'アカウント', sections: [{ id: 'profile', label: 'プロフィール' }] },
+    {
+      id: 'plus-workspace', group: 'plus', category: 'workspace', label: 'ワークスペース', tenantId: 'tenant-org',
+      sections: [{ id: 'overview', label: '基本情報' }, { id: 'usage', label: '使用量' }, { id: 'storage', label: 'ストレージ' }],
+    },
+  ];
+  assert.equal(plusSectionEntryId(modernEntries, 'organization', 'organization'), 'plus-workspace/overview');
+  assert.equal(plusSectionEntryId(modernEntries, 'billing', 'personal'), 'plus-workspace/usage');
+  assert.equal(plusSectionEntryId(modernEntries, 'billing', 'organization'), 'plus-workspace/usage');
+  assert.equal(plusSectionEntryId(modernEntries, 'billing'), null);
+  assert.equal(plusSectionEntryId(modernEntries, 'storage'), 'plus-workspace/storage');
+  assert.equal(plusSectionEntryId(['plus-account', 'plus-workspace'], 'storage'), 'plus-workspace/storage');
+  // ゲスト・課金無効・ストレージ無効などでその節が無いときは null
+  const guestEntries = [{ id: 'plus-workspace', group: 'plus', category: 'workspace', label: 'ワークスペース', sections: [{ id: 'overview', label: '基本情報' }] }];
+  assert.equal(plusSectionEntryId(guestEntries, 'organization', 'organization'), 'plus-workspace/overview');
+  assert.equal(plusSectionEntryId(guestEntries, 'billing', 'organization'), null);
+  assert.equal(plusSectionEntryId(guestEntries, 'storage', 'organization'), null);
+  assert.deepEqual(startupSettingsEntry(modernEntries, { pathname: '/settings/billing', search: '?tenant=tenant-personal', hash: '' }, tenants),
+    { id: 'plus-workspace/usage', replace: '/' });
+  assert.deepEqual(startupSettingsEntry(modernEntries, { pathname: '/settings/billing', search: '?tenant=tenant-org', hash: '' }, tenants),
+    { id: 'plus-workspace/usage', replace: '/' });
+  assert.deepEqual(startupSettingsEntry(modernEntries, { pathname: '/settings/storage', search: '?tenant=tenant-org', hash: '#pleiad/pages/p1' }, tenants),
+    { id: 'plus-workspace/storage', replace: '/#pleiad/pages/p1' });
+  assert.deepEqual(startupSettingsEntry(modernEntries, { pathname: '/settings/organization', search: '?tenant=tenant-org', hash: '' }, tenants),
+    { id: 'plus-workspace/overview', replace: '/' });
+  assert.equal(startupSettingsEntry(guestEntries, { pathname: '/settings/storage', search: '?tenant=tenant-org', hash: '' }, tenants), null);
+  t.ok('新しいバンドル（plus-workspace + sections）でも組織・請求・ストレージの入口と起動 URL が該当する節へ開き、無い節は null', true);
+
+  // 古いバンドルとの互換: categories を無視して分類なしの項目を返すモジュールでも contract: 1 のまま開く
+  const legacyBundle = {
+    settingsEntries({ session: acc, tenant: cur, locale: loc }) {
+      assert.ok(acc && loc === 'ja');
+      return [
+        { id: 'plus-account', group: 'plus', label: 'アカウント', sub: acc.email },
+        { id: 'plus-billing', group: 'plus', label: '使用状況と請求', tenantId: 'tenant-personal' },
+        { id: 'plus-storage', group: 'plus', label: 'ストレージ', tenantId: cur?.id ?? 'tenant-personal' },
+        { id: 'plus-organization', group: 'plus', label: '組織', sub: 'Acme', tenantId: 'tenant-org' },
+        { id: 'plus-organization-billing', group: 'plus', label: '組織の使用状況と請求', sub: 'Acme', tenantId: 'tenant-org' },
+      ];
+    },
+    mountSettingsEntry() { return () => {}; },
+  };
+  const legacyLoaded = await load(session({ tenant: workspace }), legacyBundle);
+  assert.equal(legacyLoaded.value.entries.length, 5);
+  assert.deepEqual(legacyLoaded.value.entries.map(item => [item.id, plusEntryCategory(item)]), [
+    ['plus-account', 'account'],
+    ['plus-billing', 'workspace'],
+    ['plus-storage', 'workspace'],
+    ['plus-organization', 'workspace'],
+    ['plus-organization-billing', 'workspace'],
+  ]);
+  assert.equal(plusSectionEntryId(legacyLoaded.value.entries, 'billing', 'personal'), 'plus-billing');
+  assert.equal(plusSectionEntryId(legacyLoaded.value.entries, 'billing', 'organization'), 'plus-organization-billing');
+  assert.equal(plusSectionEntryId(legacyLoaded.value.entries, 'storage'), 'plus-storage');
+  assert.equal(plusSectionEntryId(legacyLoaded.value.entries, 'organization', 'organization'), 'plus-organization');
+  t.ok('分類を持たない古い形のバンドルも contract: 1 のまま読み込み、アカウントとワークスペースに振り分けて開ける', true);
 
   // ctx.openExternal の URL の検査
   assert.equal(externalUrl('https://billing.example.com/portal?x=1', origin), 'https://billing.example.com/portal?x=1');
