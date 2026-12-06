@@ -192,7 +192,19 @@ export function createClientNativeRoutes(ports) {
     const address = toAddress(view);
     ports.nativeAddress = address;
     const remote = Boolean(address?.hostId && address.hostId !== 'local');
-    if (address) writeAddress(getStorage(), address, { workspaceId: workspaceIdOf() });
+    const storage = getStorage();
+    const workspaceId = workspaceIdOf();
+    if (address && storage) {
+      if (remote || ports.plusBrowser || workspaceId || !isSession(address)) {
+        writeAddress(storage, address, { workspaceId });
+      } else {
+        try {
+          storage.removeItem?.(VIEW_KEY);
+          storage.setItem(LEGACY_SESSION_KEY, address.sessionId);
+          storage.setItem('pleiad-side-tab', 'chats');
+        } catch { /* 保存できなくても画面は動く */ }
+      }
+    }
     // ほかのホストの画面は URL・戻るの履歴・lastChannelAddress に載せない（再読み込みや戻るでこの PC の別 id を開かない。U-4-3 修正 3）
     if (!remote) {
       const channel = toShowDetail(address);

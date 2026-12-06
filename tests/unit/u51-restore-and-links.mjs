@@ -129,6 +129,20 @@ export default async function (t) {
         frameNoted.length === 0
         && readAddress(ls, { workspaceId: 'ws-a' })?.sessionId === 'rem-s2'
         && readAddress(ls, { workspaceId: 'ws-a' })?.hostId === 'host-win');
+
+      // デスクトップ側では、リモート→ローカルへ戻したら古いリモート VIEW_KEY を消して pleiad-current に保つ
+      const deskLs = memoryStorage({ [VIEW_KEY]: JSON.stringify({ channelId: 'home', sessionId: 'rem-old', hostId: 'host-mac' }) });
+      const deskRoutes = createClientNativeRoutes({
+        plusBrowser: null,
+        storage: () => deskLs,
+        frame: { noteNative: () => {}, navigate: () => {} },
+        state: { current: null },
+        channelsUi: { setTab() {}, show: () => {}, panelSession: () => null },
+        panels: { browserDestinationChanged() {} },
+      });
+      deskRoutes.noteNativeAddress({ sessionId: 'local-1' });
+      t.ok('デスクトップのローカル会話へ戻るとリモート VIEW_KEY を外し pleiad-current から復元できる',
+        deskLs.getItem(VIEW_KEY) === null && readAddress(deskLs)?.sessionId === 'local-1');
     } finally {
       if (prevLoc === undefined) delete globalThis.location;
       else globalThis.location = prevLoc;
