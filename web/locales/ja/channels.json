@@ -195,6 +195,7 @@
     "rename": "スレッドの題",
     "compactNoSession": "宛先の bot はこのスレッドでまだ話していないので、圧縮するものがありません",
     "renameFailed": "題を変えられませんでした: {{error}}",
+    "place": { "saveFailed": "作業場所を保存できませんでした: {{error}}" },
     "noSource": "この投稿を受けた bot の会話はまだありません",
     "resend": { "running": "作業中の返事は、送り直すと止まります。分岐して送ると、このスレッドで続きます。", "failed": "送り直せませんでした: {{error}}" },
     "branch": { "original": "オリジナル", "nth": "枝 {{n}}", "from": "分岐元: 「{{title}}」の発言から", "failed": "分岐できませんでした: {{error}}" },

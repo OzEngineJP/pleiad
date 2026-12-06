@@ -21,8 +21,8 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ops-channels-'));
   try {
     // ---- 定義
-    t.ok('操作はスレッドの整理と次の行動の提案とチャンネルの削除を含めて 27 個', IDS.every((id) => registry.get(id))
-      && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 27 && !registry.get('channels.threadBudget'));
+    t.ok('操作はスレッドの整理と次の行動の提案とチャンネルの削除を含めて 28 個', IDS.every((id) => registry.get(id))
+      && registry.ops.filter((o) => o.id.startsWith('channels.')).length === 28 && !registry.get('channels.threadBudget'));
     const deletion = registry.get('channels.deleteChannel');
     t.ok('完全な削除は guarded で画面からだけ使える', deletion.risk === 'guarded'
       && deletion.surfaces.ui && !deletion.surfaces.mcp && !deletion.surfaces.cli);
@@ -38,6 +38,9 @@ export default async function (t) {
     t.ok('分岐 branchThread は書き込みで、画面の道具だけ（MCP・CLI に出さない。人だけ）', registry.get('channels.branchThread').risk === 'write' && registry.get('channels.branchThread').surfaces.mcp === false && !registry.get('channels.branchThread').surfaces.cli);
     t.ok('原文 deliveries は読み取りで、画面の道具だけ（MCP・CLI に出さない。人だけ）', registry.get('channels.deliveries').risk === 'read' && registry.get('channels.deliveries').surfaces.ui === true
       && registry.get('channels.deliveries').surfaces.mcp === false && !registry.get('channels.deliveries').surfaces.cli);
+    const place = registry.get('channels.setThreadPlace');
+    t.ok('入力欄の作業場所 setThreadPlace は書き込みで、画面の道具だけ（MCP・CLI に出さない。人だけ）', place.risk === 'write' && place.riskReason.length > 20
+      && place.surfaces.ui === true && place.surfaces.mcp === false && !place.surfaces.cli);
     const risk = (id) => registry.get(id).risk;
     t.ok('危険度: 読む 6 つは read・書く 12 は write・wake は guarded（human-only はない。つ以外は AI も使える）', ['list', 'get', 'read', 'search', 'wakePreview', 'threads'].every((v) => risk(`channels.${v}`) === 'read')
       && ['create', 'update', 'archive', 'post', 'edit', 'delete', 'react', 'markRead', 'stopThread', 'setThreadStatus', 'setThreadTitle'].every((v) => risk(`channels.${v}`) === 'write') && risk('channels.wake') === 'guarded' && risk('channels.schedulePost') === 'guarded');

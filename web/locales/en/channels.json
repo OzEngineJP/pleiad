@@ -203,6 +203,7 @@
     "sourceFailed": "Could not read the original text: {{error}}",
     "heardMark": "overheard",
     "renameFailed": "Couldn't change the title: {{error}}",
+    "place": { "saveFailed": "Couldn't save the working place: {{error}}" },
     "loading": "Loading…",
     "loadFailed": "Could not load: {{error}}",
     "replies_one": "{{count}} reply",

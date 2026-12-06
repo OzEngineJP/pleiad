@@ -103,7 +103,14 @@ export function createThread(host) {
     host,
     // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
     kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts },
-    place: {},
+    place: {
+      onCwd: (path) => savePlace({ cwd: path }),
+      onChildHost: (hostId, allowed) => {
+        const next = new Set(childHostIds());
+        if (allowed) next.add(hostId); else next.delete(hostId);
+        savePlace({ childHosts: [...next] });
+      },
+    },
     placeState: () => placeState(),
     bucket: () => S.channelId,
     nextActionScope: () => S.ready && S.threadId && watching() && !S.channel?.archivedAt
@@ -135,15 +142,33 @@ export function createThread(host) {
     const session = bot ? receiverSession() : null;
     if (!bot || !session || bot.plain) return null;
     places.warm([bot]);   // 会話があると receiverSession は取りに行かない。Bypass かどうかはモードの一覧が要る（取れたら onReady で描き直す）
-    const local = host.localHost?.() ?? { id: 'local', name: '' };
-    const hosts = pickerHosts({ local, remoteHosts: host.remoteHosts?.() ?? null, plusHosts: host.plusHosts?.() ?? null });
+    const hosts = placeHosts();
+    const choice = S.thread?.placeChoice?.[bot.id];
     return {
       hostName: hosts[0]?.name ?? '',
-      cwd: session.cwd,
+      cwd: choice?.cwd ?? session.cwd,   // 選んだフォルダーは次のターンから使われる（保存は channels.setThreadPlace）
       allowedFolders: (bot.folders ?? []).map((f) => ({ path: f.path, accessLabel: f.access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro') })),
       unlimitedFolders: places.isUnlimited(bot),
-      place: { hosts, mainHostId: hosts[0]?.id ?? 'local', childHostIds: [], mainLocked: true, childDisabled: true },
+      place: { hosts, mainHostId: hosts[0]?.id ?? 'local', childHostIds: childHostIds(), mainLocked: true, childDisabled: hosts.length < 2 || !S.threadId },
     };
+  }
+
+  const placeHosts = () => pickerHosts({ local: host.localHost?.() ?? { id: 'local', name: '' }, remoteHosts: host.remoteHosts?.() ?? null, plusHosts: host.plusHosts?.() ?? null });
+
+  /** 「子にも許可」のホスト。選んでいなければ制限なし（bot の会話はふだん一覧を持たない）なので、メイン以外の全部が許可の形 */
+  function childHostIds() {
+    const bot = receiver();
+    const saved = bot ? S.thread?.placeChoice?.[bot.id]?.childHosts : null;
+    return saved ?? placeHosts().slice(1).map((h) => h.id);
+  }
+
+  /** 入力欄の作業場所の選びを保存する（フォルダー・子にも許可）。断られたら入力欄の下に出し、画面は保存済みの形へ戻す */
+  function savePlace(choice) {
+    const bot = receiver();
+    if (!bot || !S.threadId) return Promise.resolve();
+    return host.invoke('channels.setThreadPlace', { channelId: S.channelId, threadId: S.threadId, botId: bot.id, ...choice })
+      .catch((err) => composer.say(t('channels:thread.place.saveFailed', { error: err?.message ?? String(err) }), true))
+      .finally(() => composer.refresh());
   }
 
   // ---------------------------------------------------------------- 返信先（answerTo。承認済み 2026-12-04）
