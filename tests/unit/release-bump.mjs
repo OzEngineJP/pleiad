@@ -133,7 +133,8 @@ export default async function (t) {
     for (const [f, text] of Object.entries(formatFiles)) fs.writeFileSync(path.join(work, f), text);
     // release-info.mjs は版の比較を web/versions.mjs から読む（画面と同じもの）。版の種類とタグは desktop/release-channel.cjs
     fs.copyFileSync(path.join(ROOT, 'web', 'versions.mjs'), path.join(work, 'web', 'versions.mjs'));
-    fs.copyFileSync(path.join(ROOT, 'desktop', 'release-channel.cjs'), path.join(work, 'desktop', 'release-channel.cjs'));
+    // release-channel.cjs は mac のフィードの名前を desktop/mac-feeds.cjs の macFeedNames から決める（一緒に写す）
+    for (const f of ['release-channel.cjs', 'mac-feeds.cjs']) fs.copyFileSync(path.join(ROOT, 'desktop', f), path.join(work, 'desktop', f));
     fs.writeFileSync(path.join(work, '.gitignore'), 'temporary/\n');
     fs.writeFileSync(path.join(work, 'package.json'), PKG('0.1.0-beta.2'));
     fs.writeFileSync(path.join(work, 'package-lock.json'), LOCK('0.1.0-beta.2'));

@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { moveUserData, isComplete, IDENTITY_FILE, RETRY_FILE } = require('../../desktop/identity-move.cjs');
+const { createMacBridge, removeBridgeStage, MARKER_FILE: FAILED_MARKER, ADMIN_GUIDANCE_FILE: GUIDANCE_MARKER } = require('../../desktop/mac-bridge.cjs');
 
 export const name = 'identity-move';
 export const title = 'userData の移動: 冷えた起動・旧い版が生きている・EPERM・出来上がっている・中途半端・両方ある・新しく入れた・印';
@@ -152,6 +153,23 @@ export default async function (t) {
       const hs = setup(); fs.mkdirSync(hs.newDir, { recursive: true }); fs.writeFileSync(path.join(hs.newDir, 'bridge-admin-guidance.json'), '{"version":"2.0.0"}');
       const rs = moveUserData({ app: fakeApp(), appData: hs.appData, now });
       t.ok('（旧い版が直下に置いた印は中途半端として脇へ置かれる。だから新しい版は bridge/ の中へ置く）', rs.action === 'moved' && rs.stray === `${hs.newDir}.stray-${now()}`);
+      // N+1 の最初の起動に近い形: bridge/ に失敗の印・案内の印・作業場所（途中の zip）、legacy-app もあり、旧い場所に本物のデータがある
+      const all = setup(); const bridgeDir = path.join(all.newDir, 'bridge');
+      fs.mkdirSync(path.join(bridgeDir, 'stage', 'extracted'), { recursive: true }); fs.writeFileSync(path.join(bridgeDir, 'stage', 'update.zip'), 'partial');
+      fs.writeFileSync(path.join(bridgeDir, FAILED_MARKER), JSON.stringify({ at: 'x', step: 'admin', version: '2.0.0' })); fs.writeFileSync(path.join(bridgeDir, GUIDANCE_MARKER), '{"version":"2.0.0"}');
+      fs.mkdirSync(path.join(all.newDir, 'legacy-app', 'Pleiad.app'), { recursive: true }); fs.writeFileSync(path.join(all.newDir, 'legacy-app', 'Pleiad.app', 'marker'), 'LEGACY');
+      const ra = moveUserData({ app: fakeApp(), appData: all.appData, now });
+      t.ok('橋の物が全部ある（2 つの印・stage・legacy-app）: 脇へ置かず（stray 無し）旧い場所から移し、橋の物はどれも元の位置に残る',
+        ra.action === 'moved' && !ra.stray && read(all.newDir, 'Local State') === 'OLD-KEY' && !fs.existsSync(`${all.newDir}.stray-${now()}`) && !fs.existsSync(`${all.newDir}.keep-${now()}`)
+        && fs.existsSync(path.join(bridgeDir, FAILED_MARKER)) && fs.existsSync(path.join(bridgeDir, GUIDANCE_MARKER)) && read(all.newDir, 'legacy-app', 'Pleiad.app', 'marker') === 'LEGACY' && fs.existsSync(path.join(bridgeDir, 'stage', 'update.zip')));
+      // そのまま N+1 の橋が印を読める（takeFailure）・案内の印は版ごとに 1 回のまま・stage だけが消える
+      const heard = [];
+      const afterMove = createMacBridge({ pkg: { macBridge: { bundleId: 'dev.pleiad.test', teamId: 'TEAM' } }, version: '1.0.0', appPath: null, supportDir: all.newDir, feedFile: '', platform: 'darwin', arch: 'arm64', onAdminGuidance: info => heard.push(info) });
+      const failure = afterMove.takeFailure();
+      t.ok('移した後も失敗の印を読める（step=admin・版つき）。読んだ印は消え、案内の印は残る', failure?.step === 'admin' && failure.version === '2.0.0' && !fs.existsSync(path.join(bridgeDir, FAILED_MARKER)) && fs.existsSync(path.join(bridgeDir, GUIDANCE_MARKER)));
+      t.ok('案内済みの版は markGuided が false（N+1 の起動で DMG の案内を二度出さない）', afterMove.markGuided('2.0.0') === false && heard.length === 0);
+      t.ok('stage/ だけを消す（作業場所の zip と空の extracted/）。印の置き場 bridge/ と legacy-app は残る', removeBridgeStage({ supportDir: all.newDir }) === true && !fs.existsSync(path.join(bridgeDir, 'stage'))
+        && fs.existsSync(path.join(bridgeDir, GUIDANCE_MARKER)) && fs.existsSync(path.join(all.newDir, 'legacy-app', 'Pleiad.app', 'marker')));
     }
 
     // ---- 新しく入れた人: どちらも無い → 新しい場所で始める。旧い場所は作らない
