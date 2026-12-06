@@ -16,6 +16,36 @@ const SKILLS = [
   { name: "daily-report", description: "進捗報告の下書きを作る。レビュー観点も添える", hint: "<日付>", from: "プロジェクト" },
 ];
 
+// 非同期の続き（イテレーターの受け取り・await の連鎖）を流し切る。時間は待たない（マイクロタスクが空になるまで）
+const flush = () => new Promise((r) => setImmediate(r));
+
+// 手で進める時計。setupSlashSkills の待ち（印・間引き・閉じる遅れ）はこれで動かし、実時間の setTimeout に頼らない。
+// advance(ms) は、期限が来た待ちを時刻の順に 1 つずつ動かし、そのたびに非同期の続きを流し切る（PC が忙しくても前後が入れ替わらない）
+const vclock = (() => {
+  let at = 0, seq = 0;
+  const q = new Map();
+  return {
+    setTimeout(fn, ms) { const h = ++seq; q.set(h, { at: at + ms, fn }); return h; },
+    clearTimeout(h) { q.delete(h); },
+    now: () => at,
+    async advance(ms) {
+      const end = at + ms;
+      await flush();
+      for (;;) {
+        let next = null;
+        for (const [h, e] of q) if (e.at <= end && (next === null || e.at < q.get(next).at)) next = h;
+        if (next === null) break;
+        const e = q.get(next);
+        q.delete(next);
+        at = Math.max(at, e.at);
+        e.fn();
+        await flush();
+      }
+      at = end;
+    },
+  };
+})();
+
 function mount({ cwd = "D:/work", backend, load, raw, now, canCompact = () => true, compactNote, idPrefix, compact, headLabel, badge, timing } = {}) {
   const input = el("textarea");
   input.value = "";
@@ -28,7 +58,7 @@ function mount({ cwd = "D:/work", backend, load, raw, now, canCompact = () => tr
     input, list, hint,
     cwd: typeof cwd === "function" ? cwd : () => cwd,
     ...(backend !== undefined ? { backend: typeof backend === "function" ? backend : () => backend } : {}),
-    now, canCompact, compactNote, idPrefix, compact, headLabel, badge, timing,
+    now: now ?? vclock.now, canCompact, compactNote, idPrefix, compact, headLabel, badge, timing, clock: vclock,
     // raw は load をそのまま渡す（イテレーターを返すものを試す）
     load: raw ? (key, b) => { calls.push(b ? `${key}|${b}` : key); return raw(key, b); }
       : async (key, b) => { calls.push(b ? `${key}|${b}` : key); return load ? load(key, b) : SKILLS; },
@@ -40,7 +70,7 @@ function mount({ cwd = "D:/work", backend, load, raw, now, canCompact = () => tr
     return { taken, prevented };
   };
   // load は async。マイクロタスクを流してから見る
-  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const settle = flush;
   const options = () => list.children.filter((c) => c.classList.contains("it"));
   return { input, list, hint, calls, slash, type, key, settle, options };
 }
@@ -315,7 +345,8 @@ export default async function (t) {
       } },
     };
   };
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 手で進める時計を ms 進める（実時間は待たない）。印の出る・消える、読み上げの間引きの前後は、ここで決まる
+  const wait = (ms) => vclock.advance(ms);
   const TIMING = { showAfter: 5, fade: 5, barHold: 10, okHold: 20 };
   const names = (mm) => mm.options().map((o) => o.querySelector(".name").textContent);
   const headN = (mm) => mm.list.querySelector(".head")?.querySelector(".n")?.textContent;
@@ -471,7 +502,7 @@ export default async function (t) {
     const list7 = el("ul", "clist"); list7.hidden = true;
     const placed = [];
     list7.after = (node) => { placed.push(node); node.remove = () => { placed.length = 0; }; };
-    const slash7 = setupSlashSkills({ input: input7, list: list7, hint: el("div"), timing: { ...TIMING, announce: 30 }, compact: false, load: () => fs7.iter });
+    const slash7 = setupSlashSkills({ input: input7, list: list7, hint: el("div"), timing: { ...TIMING, announce: 30 }, clock: vclock, compact: false, load: () => fs7.iter });
     const a11y = { list: list7, slash: slash7, get nextSibling() { return placed[0]; } };
     input7.value = "/"; input7.setSelectionRange(1, 1); input7.dispatchEvent({ type: "input" });
     await wait(15);
@@ -505,7 +536,7 @@ export default async function (t) {
     const input = el("textarea"); input.value = "";
     input.setSelectionRange = (a, b) => { input.selectionStart = a; input.selectionEnd = b; };
     const list2 = el("ul", "clist"); list2.hidden = true;
-    const s2 = setupSlashSkills({ input, list: list2, hint: el("div"), cwd: () => cwdNow, timing: TIMING, compact: false,
+    const s2 = setupSlashSkills({ input, list: list2, hint: el("div"), cwd: () => cwdNow, timing: TIMING, clock: vclock, compact: false,
       load: (key, b, opt) => { const s = stream(); cur.push({ key, opt, s }); return s.iter; } });
     input.value = "/"; input.setSelectionRange(1, 1); input.dispatchEvent({ type: "input" });
     await wait(10);

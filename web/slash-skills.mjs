@@ -90,8 +90,9 @@ const rowKey = (s) => (s.command ? "c:" : "s:") + s.name;
  * @param {(key:string) => Node|string|null} [o.headLabel] 見出しの「スキル」の代わりに出すもの（取れた候補の元の key を渡す。例: 「Owl のスキル · パス」）
  * @param {(skill:object) => Node|null} [o.badge] 行の先頭（名前の前）に足すもの（例: そのスキルを持つ bot の顔）
  * @param {{showAfter?:number, fade?:number, barHold?:number, okHold?:number}} [o.timing] 待ちの印を出すまで・薄れる時間・棒と ✓ を残す時間（ms。テストのためだけに差し替えられる）
+ * @param {{setTimeout:(fn:() => void, ms:number) => unknown, clearTimeout:(h:unknown) => void}} [o.clock] 待ち（印・間引き・閉じる遅れ）の時計（テストのためだけに、手で進める時計へ差し替えられる。既定は setTimeout）
  */
-export function setupSlashSkills({ input, list, hint, load, cwd = () => "", backend = () => "", canCompact = () => true, compactNote = () => "", now = () => Date.now(), off = () => false, idPrefix = "slash-option", compact = true, headLabel = () => null, badge = () => null, timing = {} }) {
+export function setupSlashSkills({ input, list, hint, load, cwd = () => "", backend = () => "", canCompact = () => true, compactNote = () => "", now = () => Date.now(), off = () => false, idPrefix = "slash-option", compact = true, headLabel = () => null, badge = () => null, timing = {}, clock = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) } }) {
   // 同じ作業ディレクトリ・エージェントなら使い回す。ただし古くなったら取り直す（編集中に足したスキルを拾う）
   const FRESH_MS = 60_000;
   // 待ちの印は 150ms 経ってから出す（それまでに揃えば一度も出さない）。揃ったら、語は --dur で薄れ、棒は満ちてから、✓ は少し見せてから薄れる。
@@ -108,8 +109,8 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   let inside = false, lockH = null;
   const nodes = new Map();             // 行の key → 要素（出ている行は作り直さず、並べ替えと更新だけ）
   const timers = new Set();
-  const later = (fn, ms) => { const h = setTimeout(() => { timers.delete(h); fn(); }, ms); timers.add(h); return h; };
-  const clearTimers = () => { for (const h of timers) clearTimeout(h); timers.clear(); announcing = null; };
+  const later = (fn, ms) => { const h = clock.setTimeout(() => { timers.delete(h); fn(); }, ms); timers.add(h); return h; };
+  const clearTimers = () => { for (const h of timers) clock.clearTimeout(h); timers.clear(); announcing = null; };
 
   // 目に見えない読み上げの場所（読み込み中と、読めた件数）。一覧のすぐ後ろに置く
   const speaker = el("div", "visually-hidden");
@@ -372,7 +373,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     // 古い一覧を見せていた（開き直し）: 新しい一覧に差し替える
     if (r.reopen && isOpen() && lastQ !== null) refilter();
     if (r.shown) startFin(r);
-    if (announcing != null) { clearTimeout(announcing); timers.delete(announcing); announcing = null; }
+    if (announcing != null) { clock.clearTimeout(announcing); timers.delete(announcing); announcing = null; }
     if (r.shown && !r.reopen) say(t("composer.skills.loadedLive", { n: r.got.length }));
     repaint();
   };
@@ -385,7 +386,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     failed = !r.reopen;
     if (!r.reopen) { skills = r.got; skillsKey = null; }
     fin = null;
-    if (announcing != null) { clearTimeout(announcing); timers.delete(announcing); announcing = null; }
+    if (announcing != null) { clock.clearTimeout(announcing); timers.delete(announcing); announcing = null; }
     say(failed ? t("composer.skills.failed") : "");
     repaint();
   };
@@ -496,7 +497,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   input.addEventListener("keyup", e => {
     if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) sync();
   });
-  input.addEventListener("blur", () => { setTimeout(close, 120); });
+  input.addEventListener("blur", () => { clock.setTimeout(close, 120); });
   // 一覧の上端の棒の下地は、スクロールしている間だけ濃くする（行の字が棒のすぐ下でぶつ切りに見えないように）
   list.addEventListener?.("scroll", () => { list.classList.toggle("scrolled", list.scrollTop > 0); syncStuck(); }, { passive: true });
   // マウスが乗っている間は一覧の高さを固定する（読み込みで行が増えても、指している行が動かない）。離れる・打ち直すと解く
