@@ -169,12 +169,13 @@ function FolderSection({ state }: { state: PlaceState }) {
     commit(found?.path || value);
   }
 
+  const desktop = (window as Loose).plyDesktop;
+  const mainIsLocal = !d.place || d.place.mainHostId === (d.place.localHostId ?? 'local');
+
   const chooseFolder = async () => {
     setError('');
     // デスクトップ版でメインが手元のときだけ OS のダイアログ（選んだ値も verify で確かめてから保存する）。
     // 別のホストやブラウザー版は、メインのホストの一覧を辿る FolderBrowser を開く
-    const desktop = (window as Loose).plyDesktop;
-    const mainIsLocal = !d.place || d.place.mainHostId === d.place.localHostId;
     if (mainIsLocal && desktop?.chooseFolder) {
       const picked = await desktop.chooseFolder().catch(() => null);
       const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
@@ -239,13 +240,15 @@ function FolderSection({ state }: { state: PlaceState }) {
           <Button className="btn link" onClick={() => setBrowseFrom({ dir: check.nearest as string, n: (browseFrom?.n ?? 0) + 1 })}>{t('composer.cwd.chooseFrom')}</Button></p>}
       </>}
     </div>
-    <div className="chead">{recentLabel}</div>
-    {recents.length
-      ? <div className="clistbox" role="listbox" aria-label={recentLabel}>
-        {recents.map(recent => <Option key={recent.value} on={recent.value === cwd} main={baseName(recent.value)} sub={recent.value} right={recent.time ? relTime(recent.time) : ''} title={recent.value}
-          onPick={() => { if (inputRef.current) inputRef.current.value = recent.value; void verify(recent.value); }} />)}
-      </div>
-      : <p className="cnote">{t('composer.cwd.noRecent')}</p>}
+    {mainIsLocal && <>
+      <div className="chead">{recentLabel}</div>
+      {recents.length
+        ? <div className="clistbox" role="listbox" aria-label={recentLabel}>
+          {recents.map(recent => <Option key={recent.value} on={recent.value === cwd} main={baseName(recent.value)} sub={recent.value} right={recent.time ? relTime(recent.time) : ''} title={recent.value}
+            onPick={() => { if (inputRef.current) inputRef.current.value = recent.value; void verify(recent.value); }} />)}
+        </div>
+        : <p className="cnote">{t('composer.cwd.noRecent')}</p>}
+    </>}
     <Button className="caction" onClick={() => { void chooseFolder(); }}><Glyph paths={[FOLDER, FOLDER_ADD]} /><span>{t('composer.cwd.choose')}</span></Button>
     {busyNote && <p className="wt-busy-note">{busyNote}</p>}
     {d.worktree?.canSplit && <Button className="caction wt-start" onClick={() => { state.hide(); state.on.worktreeSplit?.(); }}><BranchGlyph /><span>{t('worktree.start')}</span></Button>}

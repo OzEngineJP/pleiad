@@ -155,7 +155,12 @@ export function createHistoryRequests(dependencies) {
   const historyActions = createHistoryActions(requestHost);
 
   const requestHandoff = (...args) => {
-    const targetHost = hostForRequest ? hostForRequest(...args) : 'local';
+    let targetHost = 'local';
+    try {
+      if (hostForRequest) targetHost = hostForRequest(...args);
+    } catch (error) {
+      return Promise.reject(error); // 持ち主が決まらない id は、同期の例外にせず失敗として返す
+    }
     const ready = approvals.isReady ? approvals.isReady(targetHost) : approvals.ready;
     return ready ? requestHost(...args) : Promise.reject(new Error(t('app.notConnected')));
   };

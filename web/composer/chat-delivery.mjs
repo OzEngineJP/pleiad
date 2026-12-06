@@ -3,6 +3,7 @@ import { el, randomId } from '../dom.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
 import { createSender } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
+import { keepsSourceSession } from '../workspace-hosts.mjs';
 
 export function createChatDelivery(ports) {
   let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
@@ -209,10 +210,12 @@ export function createChatDelivery(ports) {
       if (pending?.creationRequest && !ports.creatingSession) {
         const result = await conversationWrites.create(pending.creationRequest);
         id = result.sessionId;
-        const inherited = Boolean(pending.creationRequest.sourceSessionId);
+        const creationHost = pending.creationRequest.hostId ?? 'local';
+        ports.noteSessionHost?.(id, creationHost);
+        const inherited = keepsSourceSession(pending.creationRequest.sourceSessionId, creationHost, ports);
         const chosen = Array.isArray(ports.draft?.childHosts) ? ports.draft.childHosts : null;
-        if (chosen !== null || !inherited) await Promise.resolve(ports.applyNewChildHosts?.(id, chosen ?? [])).catch(() => {});
-        if (result.session && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
+        if (chosen !== null || !inherited) await Promise.resolve(ports.applyNewChildHosts?.(id, chosen ?? [], { hostId: creationHost })).catch(() => {});
+        if (result.session && creationHost === 'local' && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
         const blank = ports.drafts.get('');
         if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
           const { creationRequest: _, ...value } = blank;

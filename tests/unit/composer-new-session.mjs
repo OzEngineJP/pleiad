@@ -853,4 +853,70 @@ export default async function (t) {
       setCalls.length === 1 && JSON.stringify(setCalls[0].args.args.hosts) === '["mac"]',
       JSON.stringify(setCalls));
   }
+
+  // 5. U-3-2b 後追い d: 別ホストに作る新しい会話では sourceSessionId が落ちるため、draft.childHosts が null でも [] を保存する
+  {
+    const savedCalls = [];
+    const prev = {
+      mainHostId: context.mainHostId,
+      sessionHost: context.sessionHost,
+      hostOfSession: context.hostOfSession,
+      noteSessionHost: context.noteSessionHost,
+      applyNewChildHosts: context.applyNewChildHosts,
+    };
+    context.mainHostId = () => 'host-b';
+    context.sessionHost = (sid) => (sid === 'host-b-src' ? 'host-b' : sid === a.id ? 'local' : null);
+    context.hostOfSession = (sid) => context.sessionHost(sid) ?? 'local';
+    context.noteSessionHost = noop;
+    context.applyNewChildHosts = (sid, hosts, opts) => {
+      savedCalls.push({ sid, hosts, hostId: opts?.hostId });
+      return Promise.resolve();
+    };
+    try {
+      // 5-1. startNew（conversation-writes.mjs）: 元の会話が local で作成先が host-b → draft.childHosts が null でも [] を保存
+      await switchTo(a.id);
+      calls.length = 0;
+      prompt.value = '';
+      const cross = run('startNew()');
+      await reply('newSession', { sessionId: 's_cross_host' });
+      await reply('watchSession', { empty: true });
+      await cross;
+      t.ok('startNew: 元の会話と別のホスト（host-b）で作るときは、draft.childHosts が null でも [] を保存する',
+        savedCalls.length === 1 && savedCalls[0].sid === 's_cross_host'
+        && JSON.stringify(savedCalls[0].hosts) === '[]' && savedCalls[0].hostId === 'host-b',
+        JSON.stringify(savedCalls));
+
+      // 5-2. chat-delivery.mjs（pending.creationRequest の再送パス）: 同様に [] を保存する
+      savedCalls.length = 0;
+      state.current = null;
+      state.draft = { status: null, cwd: state.homeDir, changes: [], childHosts: null, base: null, created: null };
+      context.receipts.set('', {
+        id: 'm_retry_cross', messageId: 'm_retry_cross', prompt: '再送', settings: { cwd: state.homeDir }, revision: 'rev-cross',
+        creationRequest: { requestId: 'req-cross', includeSession: true, sourceSessionId: a.id, hostId: 'host-b', cwd: state.homeDir },
+      });
+      const retrying = run('submit({ retry: true })');
+      await reply('newSession', { sessionId: 's_retry_cross' });
+      await retrying;
+      t.ok('chat-delivery: 作成やり直し経路でも別ホスト作成なら [] を保存する',
+        savedCalls.length === 1 && savedCalls[0].sid === 's_retry_cross'
+        && JSON.stringify(savedCalls[0].hosts) === '[]' && savedCalls[0].hostId === 'host-b',
+        JSON.stringify(savedCalls));
+
+      // 5-3. 元の会話と作成先が同じホスト（host-b → host-b）なら引き継ぐため保存を飛ばす
+      savedCalls.length = 0;
+      state.current = null;
+      state.draft = { status: null, cwd: state.homeDir, changes: [], childHosts: null, base: null, created: null };
+      context.receipts.set('', {
+        id: 'm_retry_same', messageId: 'm_retry_same', prompt: '同ホスト再送', settings: { cwd: state.homeDir }, revision: 'rev-same',
+        creationRequest: { requestId: 'req-same', includeSession: true, sourceSessionId: 'host-b-src', hostId: 'host-b', cwd: state.homeDir },
+      });
+      const retryingSame = run('submit({ retry: true })');
+      await reply('newSession', { sessionId: 's_retry_same' });
+      await retryingSame;
+      t.ok('元の会話と作成先が同じホスト（host-b）のときは、引き継ぎを保つため保存を飛ばす',
+        savedCalls.length === 0, JSON.stringify(savedCalls));
+    } finally {
+      Object.assign(context, prev);
+    }
+  }
 }

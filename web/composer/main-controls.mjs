@@ -263,6 +263,7 @@ export function createMainControls(ports) {
       id: baseHost()?.id || 'local',
       name: remoteInfo(globalThis.window?.plyRemote)?.host ?? baseHost()?.name ?? ports.runtime.hostCaps?.hostName ?? '',
     }),
+    ownHostId: () => ports.ownHostId?.() ?? '',
     // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。
     // 会話がどのホストにあっても固定する（別のホストの会話は手元の一覧に無いので、ルーターが知っている会話も数える）
     mainFixed: () => ports.current != null && ports.current !== ''
@@ -296,10 +297,11 @@ export function createMainControls(ports) {
         const wanted = vocabKey({ backend: bid, account: choice.account, endpoint: choice.endpoint,
           cwd: vocabCwd(choice.session, choice.draft) });
         const modelsReady = vocabReady(ports.vocabKey, wanted), effortsReady = modelsReady && ports.effortsView.ready(effortSelection());
+        const placeView = place.place();
         return {
-          cwd: ports.cwd, recent: ports.cwdOptions(),
+          cwd: ports.cwd, recent: placeView.mainHostId === placeView.localHostId ? ports.cwdOptions() : [],
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
-          place: place.place(),
+          place: placeView,
           backends: ports.backends, backend: bid,
           // エージェントの行の右端の週の使用量（取れないものは出さない）
           backendUsage: (id) => weekUsage(ports.usageSource.get(id)?.quota, ""),
@@ -407,7 +409,7 @@ export function createMainControls(ports) {
     chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
     mainHostId: () => place.mainHostId,
     warmHosts: () => place.warmHosts(),
-    applyNewChildHosts: (sessionId, hosts) => place.applyNewSession(sessionId, hosts),
+    applyNewChildHosts: (sessionId, hosts, options) => place.applyNewSession(sessionId, hosts, options),
     settleChildHosts: (sessionId) => place.settle(sessionId),
   };
 }

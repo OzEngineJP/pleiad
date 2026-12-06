@@ -1,7 +1,7 @@
 // 会話の鍵 (hostId, sessionId) に応じてコマンド・承認・HTTP を各ホストの口へ振り分けるルーター（U-1-0）。
 // 画面を配ったホストのサーバーへ、ほかのホストの会話や操作を中継しない（docs/decisions/single-screen-multi-host.md）。
 import { failureOf, HOST_READY } from './host-connection.mjs';
-import { hostStatusText } from './workspace-hosts.mjs';
+import { hostStatusText, keepsSourceSession } from './workspace-hosts.mjs';
 
 function makeResponse(reply) {
   const headerMap = new Map();
@@ -21,6 +21,42 @@ function makeResponse(reply) {
   };
 }
 
+// 起こしたあと ready を待つ上限。これを過ぎたら、その時点の状態で失敗にする（待ち続けて画面を固めない）
+export const WAKE_READY_LIMIT_MS = 30_000;
+// 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
+const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
+
+/** 口が ready になる（または起動の途中をやめる）まで、上限つきで待つ。先に今の状態を見る */
+function awaitReady(connection, limitMs) {
+  const settled = () => connection.state === HOST_READY || !STARTING_STATES.has(connection.state);
+  if (settled() || typeof connection.onState !== 'function') return Promise.resolve();
+  return new Promise((resolve) => {
+    let off = () => {};
+    let timer = null;
+    const done = () => { clearTimeout(timer); off(); resolve(); };
+    timer = setTimeout(done, limitMs);
+    off = connection.onState(() => { if (settled()) done(); }) ?? off;
+    if (settled()) done();
+  });
+}
+
+/** (hostId, id) の組で持つ。同じ id を別のホストが名乗っても、先の持ち主を上書きしない */
+function createHolders() {
+  const byId = new Map(); // id -> Set<hostId>
+  return {
+    add(id, hostId) {
+      let holders = byId.get(id);
+      if (!holders) byId.set(id, holders = new Set());
+      holders.add(hostId);
+    },
+    of(id) { return byId.has(id) ? [...byId.get(id)] : []; },
+  };
+}
+
+function ambiguousId(kind, hosts) {
+  return Object.assign(new Error(`${kind} id is held by more than one host`), { code: 'ambiguous-id', hosts });
+}
+
 /**
  * @param {object} o
  * @param {() => string} [o.localHostId]
@@ -29,6 +65,7 @@ function makeResponse(reply) {
  * @param {() => number} [o.localGeneration]
  * @param {typeof fetch} [o.fetch]
  * @param {(state: string) => string} [o.statusMessage]
+ * @param {number} [o.wakeReadyLimitMs]
  */
 export function createHostRouter({
   localHostId = () => '',
@@ -37,13 +74,14 @@ export function createHostRouter({
   localGeneration = () => 0,
   fetch: send = globalThis.fetch?.bind(globalThis),
   statusMessage = (state) => hostStatusText(state),
+  wakeReadyLimitMs = WAKE_READY_LIMIT_MS,
 }) {
   let currentHostId = 'local';
   let currentSessionId = null;
-  const sessionHosts = new Map();      // sessionId -> hostId（最新の紐付け）
-  const approvalHosts = new Map();     // approval/permission id -> hostId
-  const secretRequestHosts = new Map(); // secrets.answerRequest の requestId -> hostId
-  const shellRunHosts = new Map();     // shell runId -> hostId
+  const sessionHosts = createHolders();      // sessionId -> (hostId)
+  const approvalHosts = createHolders();      // approval/permission id -> (hostId)
+  const secretRequestHosts = createHolders(); // secrets.answerRequest の requestId -> (hostId)
+  const shellRunHosts = createHolders();      // shell runId -> (hostId)
 
   const normalizeHost = (hostId) => {
     if (!hostId || hostId === 'local') return 'local';
@@ -53,45 +91,49 @@ export function createHostRouter({
 
   function noteSessionHost(sessionId, hostId) {
     if (typeof sessionId !== 'string' || !sessionId) return;
-    const normalized = normalizeHost(hostId);
-    // いま開いている会話と同じ sessionId が別ホストの通知で届いたとき、開いている側のホストを上書きしない
-    if (currentSessionId === sessionId && currentHostId !== normalized) return;
-    sessionHosts.set(sessionId, normalized);
+    sessionHosts.add(sessionId, normalizeHost(hostId));
   }
 
   function setCurrent(hostId, sessionId = null) {
     currentHostId = normalizeHost(hostId);
     currentSessionId = sessionId || null;
-    if (currentSessionId) sessionHosts.set(currentSessionId, currentHostId);
+    if (currentSessionId) sessionHosts.add(currentSessionId, currentHostId);
   }
 
   function hostOfSession(sessionId) {
     if (sessionId && sessionId === currentSessionId) return currentHostId;
-    if (sessionId && sessionHosts.has(sessionId)) return sessionHosts.get(sessionId);
-    return 'local';
+    const holders = sessionId ? sessionHosts.of(sessionId) : [];
+    if (holders.length === 0) return 'local';
+    if (holders.length === 1) return holders[0];
+    throw ambiguousId('session', holders);
   }
 
-  /** 会話のホスト。ルーターがまだ知らない会話は null（hostOfSession は知らない会話を 'local' とみなす） */
+  /** 会話のホスト。ルーターがまだ知らない・複数のホストが持つ会話は null（hostOfSession は知らない会話を 'local' とみなす） */
   function knownHostOfSession(sessionId) {
     if (sessionId && sessionId === currentSessionId) return currentHostId;
-    return sessionId && sessionHosts.has(sessionId) ? sessionHosts.get(sessionId) : null;
+    const holders = sessionId ? sessionHosts.of(sessionId) : [];
+    return holders.length === 1 ? holders[0] : null;
+  }
+
+  /**
+   * id の持ち主のホスト。知らない id は今のホスト。複数のホストが同じ id を持つときは、どちらかへ黙って送らない
+   * （承認・秘密の回答を別のホストへ渡さない）。shell の止めだけは、今のホストが持っていればそれを選ぶ
+   */
+  function hostOfId(table, id, kind, { preferCurrent = false } = {}) {
+    const holders = id ? table.of(id) : [];
+    if (holders.length === 0) return currentHostId;
+    if (holders.length === 1) return holders[0];
+    if (preferCurrent && holders.includes(currentHostId)) return currentHostId;
+    throw ambiguousId(kind, holders);
   }
 
   function hostForRequest(command, args = {}) {
     if (typeof args?.hostId === 'string' && args.hostId) return normalizeHost(args.hostId);
-    if (command === 'resolvePermission') {
-      if (args?.id && approvalHosts.has(args.id)) return approvalHosts.get(args.id);
-      return currentHostId;
-    }
+    if (command === 'resolvePermission') return hostOfId(approvalHosts, args?.id, 'approval');
     if (command === 'invoke' && args?.op === 'secrets.answerRequest') {
-      const reqId = args?.args?.requestId;
-      if (reqId && secretRequestHosts.has(reqId)) return secretRequestHosts.get(reqId);
-      return currentHostId;
+      return hostOfId(secretRequestHosts, args?.args?.requestId, 'secret request');
     }
-    if (command === 'stopShell') {
-      if (args?.runId && shellRunHosts.has(args.runId)) return shellRunHosts.get(args.runId);
-      return currentHostId;
-    }
+    if (command === 'stopShell') return hostOfId(shellRunHosts, args?.runId, 'shell run', { preferCurrent: true });
     const inner = command === 'invoke' ? args?.args : null;
     const sid = args?.sessionId ?? inner?.sessionId;
     if (typeof sid === 'string' && sid) return hostOfSession(sid);
@@ -102,10 +144,17 @@ export function createHostRouter({
     const targetHost = hostForRequest(command, args);
     const hasHostField = args && Object.hasOwn(args, 'hostId');
     const clean = hasHostField ? (() => { const copy = { ...args }; delete copy.hostId; return copy; })() : args;
-    if (targetHost === 'local') return localRequestHost(command, clean, options);
+    // 別のホストで作る新しい会話には、元ホストの sourceSessionId を引き継ぎ元として渡さない
+    const payload = command === 'newSession' && clean?.sourceSessionId
+      && !keepsSourceSession(clean.sourceSessionId, targetHost, { sessionHost: knownHostOfSession })
+      ? { ...clean, sourceSessionId: null }
+      : clean;
+    if (targetHost === 'local') return localRequestHost(command, payload, options);
     const connection = hostConnections.hostConnection(targetHost);
     if (command === 'newSession' && connection.state === 'cloud-stopped') {
       await connection.wake().catch(() => {});
+      // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
+      await awaitReady(connection, wakeReadyLimitMs);
     }
     if (connection.state !== HOST_READY) {
       const message = statusMessage(connection.state);
@@ -114,13 +163,9 @@ export function createHostRouter({
         message,
       });
     }
-    // 別のホストで作る新しい会話には、元ホストの sourceSessionId を引き継ぎ元として渡さない
-    const payload = command === 'newSession' && clean?.sourceSessionId && hostOfSession(clean.sourceSessionId) !== targetHost
-      ? { ...clean, sourceSessionId: null }
-      : clean;
     const result = await connection.command(command, payload, options);
     if (command === 'newSession' && result?.sessionId) {
-      sessionHosts.set(result.sessionId, targetHost);
+      sessionHosts.add(result.sessionId, targetHost);
     }
     return result;
   }
@@ -131,18 +176,18 @@ export function createHostRouter({
     const source = normalizeHost(hostId);
     if (event.type === 'waitingCards' && Array.isArray(event.cards)) {
       for (const card of event.cards) {
-        if (card?.id) approvalHosts.set(card.id, source);
-        if (card?.secretRequest?.requestId) secretRequestHosts.set(card.secretRequest.requestId, source);
+        if (card?.id) approvalHosts.add(card.id, source);
+        if (card?.secretRequest?.requestId) secretRequestHosts.add(card.secretRequest.requestId, source);
         if (card?.sessionId) noteSessionHost(card.sessionId, source);
       }
       return;
     }
     if (event.type === 'permission') {
-      if (event.id) approvalHosts.set(event.id, source);
-      if (event.secretRequest?.requestId) secretRequestHosts.set(event.secretRequest.requestId, source);
+      if (event.id) approvalHosts.add(event.id, source);
+      if (event.secretRequest?.requestId) secretRequestHosts.add(event.secretRequest.requestId, source);
     }
     if (typeof event.type === 'string' && event.type.startsWith('shell.') && event.runId) {
-      shellRunHosts.set(event.runId, source);
+      shellRunHosts.add(event.runId, source);
     }
     if (typeof event.sessionId === 'string' && event.sessionId) noteSessionHost(event.sessionId, source);
   }

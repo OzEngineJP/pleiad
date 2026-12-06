@@ -220,13 +220,46 @@ function createRemoteWindows(deps) {
   const HTTP_TIMEOUT_MS = httpTimeoutMs;   // Plus の readHttp（BULK_TIMEOUT）と同じ 60 秒
   let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null;
 
+  // 窓（webContents）ごとに、持っている口の hostId と、離れたときの印（listener）を 1 組だけ持つ。口を開き直しても listener は増えない
+  const embeddedSenders = new Map(); // webContents -> { hosts: Set<hostId>, detach(): void }
+
+  /** 窓が口を持ったと覚える。もう窓が無い（開いている間に閉じた）なら false。呼び側は開いたプロキシを閉じる */
   function trackEmbeddedOwner(hostId, sender) {
-    if (!sender || sender.isDestroyed?.()) return;
+    if (!sender || sender.isDestroyed?.()) return false;
     let owners = embeddedOwners.get(hostId);
     if (!owners) embeddedOwners.set(hostId, owners = new Set());
-    if (owners.has(sender)) return;
     owners.add(sender);
-    sender.once?.('destroyed', () => { void releaseEmbeddedOwner(hostId, sender); });
+    let rec = embeddedSenders.get(sender);
+    if (!rec) {
+      // 画面が pagehide で口を閉じに来ないまま離れる経路（窓の破棄・別ページへの遷移・描画プロセスの異常終了）でも、持っていた口を手放す
+      const leave = () => { void releaseEmbeddedSender(sender); };
+      const onNavigate = (details, _url, inPlace, legacyMainFrame) => {
+        const event = details && typeof details === 'object' ? details : {};
+        const isMainFrame = event.isMainFrame ?? legacyMainFrame ?? true;
+        const isSameDocument = event.isSameDocument ?? Boolean(inPlace);
+        if (isMainFrame && !isSameDocument) leave();
+      };
+      sender.on?.('destroyed', leave);
+      sender.on?.('render-process-gone', leave);
+      sender.on?.('did-start-navigation', onNavigate);
+      rec = {
+        hosts: new Set(),
+        detach() {
+          for (const [name, fn] of [['destroyed', leave], ['render-process-gone', leave], ['did-start-navigation', onNavigate]]) {
+            (sender.removeListener ?? sender.off)?.call(sender, name, fn);
+          }
+        },
+      };
+      embeddedSenders.set(sender, rec);
+    }
+    rec.hosts.add(hostId);
+    return true;
+  }
+
+  /** 口を持っている窓・リモートの窓・開いている途中の窓のどれも無ければ、手元のプロキシを閉じる（ホストの作業は止めない） */
+  async function closeIfUnheld(hostId) {
+    if (embeddedOwners.has(hostId) || windows.has(hostId) || opening.has(hostId)) return;   // 開いている途中のリモートの窓のプロキシも残す
+    try { await (await device()).close(hostId); } catch {}
   }
 
   async function releaseEmbeddedOwner(hostId, sender) {
@@ -235,8 +268,19 @@ function createRemoteWindows(deps) {
       owners.delete(sender);
       if (owners.size === 0) embeddedOwners.delete(hostId);
     }
-    if (embeddedOwners.has(hostId) || windows.has(hostId) || opening.has(hostId)) return;   // 開いている途中のリモートの窓のプロキシも残す
-    try { await (await device()).close(hostId); } catch {}
+    const rec = embeddedSenders.get(sender);
+    if (rec) {
+      rec.hosts.delete(hostId);
+      if (rec.hosts.size === 0) { rec.detach(); embeddedSenders.delete(sender); }
+    }
+    await closeIfUnheld(hostId);
+  }
+
+  /** 窓が離れた（破棄・遷移・描画プロセスの終了）。その窓が持っていた口を全部手放す */
+  async function releaseEmbeddedSender(sender) {
+    const rec = embeddedSenders.get(sender);
+    if (!rec) return;
+    for (const hostId of [...rec.hosts]) await releaseEmbeddedOwner(hostId, sender);
   }
 
   function device() {
@@ -500,8 +544,12 @@ function createRemoteWindows(deps) {
     // 窓はそのホストの線（AI の口と同じ 1 本。経路は core/remote/device.mjs の pickHostRecord だけが選ぶ）を使う
     const proxy = await d.open(hostId);
     const via = proxy.link.via;
-    const rec = (await d.list()).find(h => h.hostId === hostId && (h.via ?? 'own') === via);
-    if (!rec) { await d.close(hostId).catch(() => {}); throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' }); }
+    // ここから窓ができるまでに失敗したら、開いたプロキシを閉じる（窓ができれば、その窓の closed が閉じる）。1 つの画面が口を持っていれば残す
+    const closeProxy = () => (embeddedOwners.has(hostId) ? Promise.resolve() : d.close(hostId).catch(() => {}));
+    let rec;
+    try { rec = (await d.list()).find(h => h.hostId === hostId && (h.via ?? 'own') === via); }
+    catch (e) { await closeProxy(); throw e; }
+    if (!rec) { await closeProxy(); throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' }); }
     const name = displayName(rec);
     const origin = `http://127.0.0.1:${proxy.port}`;
     const ses = session.fromPartition(partitionFor(hostId));
@@ -697,6 +745,21 @@ function createRemoteWindows(deps) {
 
   const fail = e => ({ ok: false, code: e?.code ?? 'error', message: String(e?.message ?? e) });
 
+  // 1 つの画面（手元の窓）の口へ返す失敗。分かっている code は固定の文にし、それ以外は例外の文（パス・内部の状態を含みうる）を返さない
+  const CONNECTION_FAILURE_TEXT = {
+    'unknown-host': () => t('remote.hosts.unknown'),
+    update: () => 'host update required',
+    method: () => 'method not allowed',
+    path: () => 'invalid path',
+    'too-large': () => 'response too large',
+    timeout: () => 'request timed out',
+    closed: () => 'window closed',
+  };
+  const connectionFail = e => {
+    const code = typeof e?.code === 'string' && Object.hasOwn(CONNECTION_FAILURE_TEXT, e.code) ? e.code : 'error';
+    return { ok: false, code, message: CONNECTION_FAILURE_TEXT[code]?.() ?? 'host connection failed' };
+  };
+
   function attach() {
     // ---- ローカルの窓から
     ipcMain.handle('pleiad:open-remote-hosts', event => { trust.check(event, ['local']); openHostsTab(); });
@@ -817,16 +880,20 @@ function createRemoteWindows(deps) {
       try {
         if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
         const px = await (await device()).open(hostId);
-        trackEmbeddedOwner(hostId, event.sender);
+        // 開いている間に窓が閉じていたら、誰も持たないプロキシを残さない
+        if (!trackEmbeddedOwner(hostId, event.sender)) {
+          await closeIfUnheld(hostId);
+          throw Object.assign(new Error('window closed'), { code: 'closed' });
+        }
         return { ok: true, hostId, url: px.url, token: px.token, status: publicStatus(px.status, connectedAt.get(hostId) ?? null) };
-      } catch (e) { return fail(e); }
+      } catch (e) { return connectionFail(e); }
     });
     ipcMain.handle('pleiad:host-connection-close', async (event, hostId) => {
       trust.check(event, ['local']);
       try {
         if (HOST_ID.test(String(hostId))) await releaseEmbeddedOwner(hostId, event.sender);
         return { ok: true };
-      } catch (e) { return fail(e); }
+      } catch (e) { return connectionFail(e); }
     });
     // プロキシの HTTP は手元の窓から別オリジンになる。CORS を開けず、main が既定の Host とプロキシの Cookie を付けて取り、結果だけ返す。
     ipcMain.handle('pleiad:host-connection-http', async (event, hostId, input) => {
@@ -839,7 +906,10 @@ function createRemoteWindows(deps) {
         if (!/^\/(?!\/)[^\r\n\0]*$/.test(reqPath)) throw Object.assign(new Error('invalid path'), { code: 'path' });
         const d = await device();
         const px = (await d.proxy?.(hostId)) ?? (await d.open(hostId));
-        trackEmbeddedOwner(hostId, event.sender);
+        if (!trackEmbeddedOwner(hostId, event.sender)) {
+          await closeIfUnheld(hostId);
+          throw Object.assign(new Error('window closed'), { code: 'closed' });
+        }
         const headers = {
           cookie: `pleiad_remote_token=${encodeURIComponent(px.token)}`,
           'sec-fetch-site': 'same-origin',
@@ -890,7 +960,7 @@ function createRemoteWindows(deps) {
           outHeaders[k] = v;
         }
         return { ok: true, status: response.status, headers: outHeaders, bodyBase64: bytes.toString('base64') };
-      } catch (e) { return fail(e); }
+      } catch (e) { return connectionFail(e); }
     });
     ipcMain.handle('pleiad:hosts-open-cloud', async event => {
       trust.check(event, ['local']);

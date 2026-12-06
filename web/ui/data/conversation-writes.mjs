@@ -16,6 +16,7 @@ import { createSender } from '../../composer/sender.mjs';
 import { childRoute } from '../../child-route.mjs';
 import { startHistoryOpen } from '../../history-open.mjs';
 import { t } from '../../i18n.mjs';
+import { keepsSourceSession } from '../../workspace-hosts.mjs';
 
 const timeout = { timeoutMs: 15_000 };
 const receiptStorageKey = 'pleiad-message-receipts';
@@ -628,7 +629,9 @@ export function createMainConversationSelection(ports) {
         // 別のホストで作った会話の行は手元の一覧に入れない（手元の一覧は手元の会話だけ。入れると手元の会話に見え、メインの固定の判定も揺れる）
         if (result.session && creationHost === 'local') ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
         draft.created = draft.sessionId = result.sessionId;
-        const childHostsSaved = sendDraftSettings(draft, result.sessionId, creationRequest.cwd, { inherited: Boolean(creationRequest.sourceSessionId) });
+        const targetHost = creationRequest.hostId ?? 'local';
+        const inherited = keepsSourceSession(creationRequest.sourceSessionId, targetHost, ports);
+        const childHostsSaved = sendDraftSettings(draft, result.sessionId, creationRequest.cwd, { inherited, hostId: targetHost });
         let opening;
         if (state.current === null && state.draft === draft) {
           // 開き直しと違い、欄に触らない（無効にしない・下書きを読み直さない）。写しも取らない:

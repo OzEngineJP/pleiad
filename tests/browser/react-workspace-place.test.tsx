@@ -6,6 +6,7 @@ import { mountWorkspacePlace } from '../../web/ui/composer/WorkspacePlacePop';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 
 vi.mock('../../web/i18n.mjs', () => ({
+  fmt: { relative: () => 'たった今' },
   t: (key: string, values: Record<string, string | number> = {}) => ({
     'pattern.hostPicker.host': 'ホスト',
     'pattern.hostPicker.noAccess': '利用権なし',
@@ -329,4 +330,24 @@ test('choose folder opens FolderBrowser instead of the local OS dialog when main
   await waitFor(() => expect(onLocalCwd).toHaveBeenCalledWith('D:\\work\\picked'));
   expect(chooseFolder).toHaveBeenCalledTimes(1);
   expect(localList).toHaveBeenCalledWith('D:\\work\\picked');
+});
+
+test('hides the local recent folders section when main host is remote, and shows it when local', () => {
+  const recents = [{ value: 'D:\\work\\app', time: Date.now() }];
+  const { pop, view } = mount({
+    cwd: '/srv/work/app',
+    recent: recents,
+    place: place({ mainHostId: 'mac', localHostId: 'local', host: 'MacBook' }),
+  });
+  expect(pop.querySelector('.chead')).toBeNull();
+  expect(screen.queryByText('最近')).toBeNull();
+  expect(screen.queryByText('D:\\work\\app')).toBeNull();
+
+  view.paint({
+    cwd: 'D:\\work\\app',
+    recent: recents,
+    place: place({ mainHostId: 'local', localHostId: 'local' }),
+  });
+  expect(screen.getByText('最近')).toBeTruthy();
+  expect(screen.getByText('D:\\work\\app')).toBeTruthy();
 });
