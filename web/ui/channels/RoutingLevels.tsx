@@ -266,7 +266,7 @@ function CandidatePickerPopover({
     const models = modelsFor(backend, account, cat);
     const preferred = models['']?.resolvesTo;
     const ids = [preferred, ...Object.keys(models)].filter(Boolean);
-    if (allowDefault) ids.unshift('');
+    if (allowDefault && ids.length) ids.unshift('');
     return [...new Set(ids)].map(model => candidateOf(backend, model, account));
   }).filter(id => !duplicate(id));
 
