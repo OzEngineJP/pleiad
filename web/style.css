@@ -1797,7 +1797,7 @@ button.prow:hover{background:var(--surface-hover)}
 .prow.backhead .ic{color:var(--ink)}
 /* 自動で選ぶスイッチ（U-3-1）。字は読むだけの行と揃え、スイッチは右端 */
 .prow.auto-pick{cursor:default}
-.prow.auto-pick .auto-pick-label{width:auto;color:var(--ink);font-size:var(--fs);font-weight:600}
+.prow.auto-pick .auto-pick-label{width:auto;color:var(--ink);font-size:var(--fs)}
 .prow.auto-pick .cx-sw{flex:none;margin-left:auto}
 .prow.auto-pick+.prow[aria-disabled=true]{opacity:.72}
 /* 使えないエージェント（エージェントの一覧の下に離し、薄く、選べない。右に状態の言葉とその場の操作） */

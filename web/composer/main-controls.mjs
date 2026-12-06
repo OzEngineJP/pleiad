@@ -6,6 +6,22 @@ import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { createCloudLink, pleiadAgentHint } from '../pleiad-agent-hint.mjs';
 
+/**
+ * 「エージェントとモデルを自動で選ぶ」のスイッチ。会話の見え方を先に書き換えて描き、予約の保存に失敗したら書き換える前の値へ戻す。
+ * 失敗を待つ間に別の通知が session.autoPick を置き換えていたら、その新しい値を残す（戻さない）。
+ * 新しい会話の欄（session なし）は下書きに集めるだけで、保存の応答は無い。
+ */
+export function toggleAutoPick({ session, value, choose, paint }) {
+  const before = session?.autoPick;
+  const optimistic = session ? { ...(before ?? {}), on: Boolean(value) } : null;
+  if (session) session.autoPick = optimistic;
+  paint();
+  return Promise.resolve(choose({ autoPick: Boolean(value) })).catch(() => {
+    if (session && session.autoPick === optimistic) session.autoPick = before;
+    paint();
+  });
+}
+
 export function createMainControls(ports) {
   let controls;
   // Plus のブラウザーの PC の窓の中の画面だけ、窓を開いたページ（土台のクラウド）への口を持つ（「クラウドで開く」）
@@ -286,12 +302,10 @@ export function createMainControls(ports) {
         worktreeSplit: () => ports.startWorktree(),
         worktreeBack: () => ports.backFromWorktree(),
         backend: (v) => { ports.shownBackend = v; controls.paint(); warmAgentChoices(v); ports.chooseSettings({ backend: v, model: "" }); },
-        autoPick: (v) => {
-          const session = ports.sessions.find(s => s.id === ports.current);
-          if (session) session.autoPick = { ...(session.autoPick ?? {}), on: Boolean(v) };
-          controls.paint();
-          ports.chooseSettings({ autoPick: Boolean(v) }).catch(() => controls.paint());
-        },
+        autoPick: (v) => toggleAutoPick({
+          session: ports.sessions.find(s => s.id === ports.current), value: v,
+          choose: (patch) => ports.chooseSettings(patch), paint: () => controls.paint(),
+        }),
         model: (v) => chooseModel(v),
         // 互換の接続先。'' は公式。モデルは接続先の既定（メイン）に戻る（server も同じ）
         endpoint: (v) => { ports.endpoint = v; ports.model = ""; ports.effort = ""; controls.paint(); ports.chooseSettings({ endpoint: v }); warmEfforts({ endpoint: v, model: "" }); },
