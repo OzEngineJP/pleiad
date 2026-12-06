@@ -3,6 +3,8 @@
 // 読めない・書けないは、無い持ち物と同じ CHANNEL_NOT_FOUND・BOT_NOT_FOUND（在ることを明かさない）で、handler は走らない（書き込みの数が増えない）。
 // サーバーを立てずに、本物のチャンネルのサービス・ToDo の保管（一時ディレクトリ）と偽の bot・記憶・brain で、registry.invoke を通す。
 // あわせて、チャンネルの workspaceId が古い版の書き直し（{...c, ...patch}）を通っても残ること、作成の知らせ（eventForDesktop）が別の所へ行を渡さないこと。
+// ルーティン（持ち主は動かす bot・plain なら投稿先のチャンネル。routineId・見張る会話・bot・チャンネルを名指せない・一覧に並ばない・イベントのトリガが別の所の会話に反応しない）、
+// bots.update の pulse.channelId、通知の受信箱（一覧・件数・既読が主体の所の通知だけ）も同じ形で閉じる。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +14,10 @@ import { createTodos } from '../../core/todos.mjs';
 import { BotStoreError } from '../../core/bots/store.mjs';
 import { createOpsNarrow, createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
 import { eventForDesktop } from '../../core/session-list.mjs';
+import { RoutineError } from '../../core/routines/service.mjs';
+import { routineWorkspaceId } from '../../core/routines/workspace.mjs';
+import { matchingRoutines } from '../../core/routines/events.mjs';
+import { createNotifications } from '../../core/notifications.mjs';
 
 export const name = 'workspace-belongings';
 export const title = '持ち物の関所: 個人の AI はチームの bot のチャンネル・人格・ToDo・記憶・brain を読み書きできない（逆も）。チャンネルの所は古い版を通っても残る。作成の知らせは別の所へ行を渡さない';
@@ -197,8 +203,186 @@ export default async function (t) {
     t.ok('brain.loopAdd: 個人の AI はチームの bot の気がかりを足せない（書き込みは走らない）', !loop.ok && loop.code === 'BOT_NOT_FOUND' && writes.brain === 0, JSON.stringify(loop));
     t.ok('brain.view: 同じ所の bot は読める', (await asTeam('brain.view', { botId: 'b_team' })).ok);
 
+    // ---- bots.update の pulse.channelId（心拍の投稿先）: ほかの所のチャンネルを指せない
+    const pulseOut = await asMe('bots.update', { botId: 'b_me', pulse: { channelId: teamRoom.result.id } });
+    // 無いチャンネルは、bots.update では承認の前提（guarded）に進むので、文の比べ先は channels.get の「無いチャンネル」
+    const pulseNone = await asMe('channels.get', { channelId: 'c_none_such' });
+    t.ok('bots.update: pulse.channelId にほかの所のチャンネルを渡すと CHANNEL_NOT_FOUND（書き込みは走らない）',
+      !pulseOut.ok && pulseOut.code === 'CHANNEL_NOT_FOUND' && writes.bots === 0, JSON.stringify([pulseOut, writes]));
+    t.ok('bots.update: ほかの所のチャンネルの断りは、無いチャンネルと同じ文', pulseOut.error?.replace(teamRoom.result.id, 'X') === pulseNone.error?.replace('c_none_such', 'X'), JSON.stringify(pulseNone));
+    const pulseOwn = await asMe('bots.update', { botId: 'b_me', pulse: { channelId: meRoom.result.id } });
+    t.ok('bots.update: 同じ所のチャンネルは pulse.channelId に渡せる（断らない）', pulseOwn.code !== 'CHANNEL_NOT_FOUND' && pulseOwn.code !== 'BOT_NOT_FOUND', JSON.stringify(pulseOwn));
+
+    // ---- routines（持ち主は動かす bot。plain の bot なら投稿先のチャンネル）
+    const routineRow = (id, botId, channelId, trigger = { kind: 'daily', at: '09:00' }) => ({
+      id, name: `name-${id}`, botId, channelId, prompt: 'p', trigger, mode: 'default', approvalTimeoutMin: 30, paused: false,
+      createdBy: { kind: 'human' }, createdAt: 1, nextAt: null,
+    });
+    const meCh = meRoom.result.id, teamCh = teamRoom.result.id;
+    const routineRows = [
+      routineRow('r_me', 'b_me', meCh), routineRow('r_team', 'b_team', teamCh),
+      routineRow('r_plain_me', 'b_agent', meCh), routineRow('r_plain_team', 'b_agent', teamCh),
+      routineRow('r_cross', 'b_me', teamCh),   // 個人の bot のルーティンが、チームの部屋へ投稿する（持ち主は bot）
+    ];
+    const rw = { create: 0, update: 0, pause: 0, resume: 0, run: 0, remove: 0 };
+    const needRoutine = (id) => { const r = routineRows.find((x) => x.id === id); if (!r) throw new RoutineError('ROUTINE_NOT_FOUND', { id }); return r; };
+    const routinesDep = {
+      list: async () => routineRows,
+      get: async ({ routineId }) => routineRows.find((r) => r.id === routineId) ?? null,
+      planCreate: async () => ({ loosens: false, label: 'default' }),
+      planUpdate: async ({ routineId }) => ({ routine: needRoutine(routineId), next: {}, loosens: false, reasons: [], rows: [{ path: 'name', before: 'a', after: 'b' }] }),
+      create: async (input) => { rw.create++; return routineRow('r_new', input.botId, input.channelId, input.trigger); },
+      update: async ({ routineId }) => { const r = needRoutine(routineId); rw.update++; return r; },
+      pause: async ({ routineId }) => { const r = needRoutine(routineId); rw.pause++; return r; },
+      resume: async ({ routineId }) => { const r = needRoutine(routineId); rw.resume++; return r; },
+      run: async ({ routineId }) => { needRoutine(routineId); rw.run++; return { state: 'started' }; },
+      remove: async ({ routineId }) => { needRoutine(routineId); rw.remove++; },
+      workspaceOf: (r) => routineWorkspaceId(r, { bot: (id) => botsDep.get({ botId: id }), channelWorkspace: (id) => channels.workspaceOf(id) }),
+    };
+    belongings.routine = async (id) => routinesDep.get({ routineId: id });
+    belongings.routineWorkspace = (r) => routinesDep.workspaceOf(r);
+    let asked = 0;
+    const approving = { routines: routinesDep, approve: async (req) => { asked++; lastProceed = req.proceed; return { pending: true, requestId: 'r1' }; } };
+    const rrun = (principal, id, args, over = {}) => run(principal, id, args, { routines: routinesDep, ...over });
+    const rMe = (id, args) => rrun(agent('s_me'), id, args);
+    const rTeam = (id, args) => rrun(agent('s_team'), id, args);
+    const sameRoutine = async (outside, args, id, ask = rMe) => {
+      const a = await ask(id, args(outside));
+      const b = await ask(id, args('r_none_such'));
+      return !a.ok && a.code === 'ROUTINE_NOT_FOUND' && a.code === b.code && a.error.replace(outside, 'X') === b.error.replace('r_none_such', 'X');
+    };
+
+    t.ok('ルーティンの持ち主: 個人の bot は個人・チームの bot はチーム・plain は投稿先のチャンネルの持ち主・bot が先（個人の bot がチームの部屋へ投稿しても個人）',
+      await routinesDep.workspaceOf(routineRows[0]) === null && await routinesDep.workspaceOf(routineRows[1]) === TEAM
+      && await routinesDep.workspaceOf(routineRows[2]) === null && await routinesDep.workspaceOf(routineRows[3]) === TEAM && await routinesDep.workspaceOf(routineRows[4]) === null);
+    t.ok('ルーティンの持ち主: bot もチャンネルも引けない（消えた）ものは個人', await routineWorkspaceId({ botId: 'b_gone', channelId: 'c_gone' }, { bot: async () => null, channelWorkspace: async () => undefined }) === null);
+
+    // 一覧
+    const rList = (await rMe('routines.list', {})).result.routines.map((r) => r.id).sort().join();
+    const rListTeam = (await rTeam('routines.list', {})).result.routines.map((r) => r.id).sort().join();
+    t.ok('routines.list: 個人の AI は個人の bot のルーティン・個人の部屋の plain のルーティンだけ（チームのものを並べない）', rList === 'r_cross,r_me,r_plain_me', rList);
+    t.ok('routines.list: チームの AI はチームの bot のルーティン・チームの部屋の plain のルーティンだけ', rListTeam === 'r_plain_team,r_team', rListTeam);
+    // 書き込み（update・pause は write。resume・run・delete は guarded）: ほかの所の id は、無い id と同じ断りで、確認の前に断る
+    const outsideId = 'r_team';
+    t.ok('routines.get: ほかの所のルーティンは、無いルーティンと同じ ROUTINE_NOT_FOUND', await sameRoutine(outsideId, (id) => ({ routineId: id }), 'routines.get'));
+    t.ok('routines.update: ほかの所のルーティンは書き換えられない（無い id と同じ断り・書き込みは走らない）',
+      await sameRoutine(outsideId, (id) => ({ routineId: id, name: 'HACK' }), 'routines.update') && rw.update === 0);
+    t.ok('routines.pause: ほかの所のルーティンは止められない（書き込みは走らない）', await sameRoutine(outsideId, (id) => ({ routineId: id }), 'routines.pause') && rw.pause === 0);
+    const guardedOut = [];
+    for (const id of ['routines.resume', 'routines.run', 'routines.delete']) guardedOut.push(await rrun(agent('s_me'), id, { routineId: outsideId }, approving));
+    t.ok('routines.resume・run・delete: ほかの所のルーティンは、承認カードを出す前に ROUTINE_NOT_FOUND で断る（承認の口は呼ばれず、書き込みは走らない）',
+      guardedOut.every((o) => !o.ok && o.code === 'ROUTINE_NOT_FOUND') && asked === 0 && rw.resume === 0 && rw.run === 0 && rw.remove === 0, JSON.stringify(guardedOut));
+    t.ok('チームの AI からも、個人のルーティン（bot が個人なら、チームの部屋に投稿するものも）は同じに断る',
+      await sameRoutine('r_me', (id) => ({ routineId: id }), 'routines.get', rTeam) && await sameRoutine('r_cross', (id) => ({ routineId: id }), 'routines.get', rTeam)
+      && await sameRoutine('r_plain_me', (id) => ({ routineId: id, name: 'HACK' }), 'routines.update', rTeam) && rw.update === 0);
+    // create・update の入力: 見張る会話（trigger.scope.sessionIds）・bot・チャンネル
+    const watchTeam = { kind: 'event', on: 'failed', scope: { sessionIds: ['s_team'] } };
+    const createWatch = await rrun(agent('s_me'), 'routines.create', { name: 'n', botId: 'b_me', channelId: meCh, prompt: 'p', trigger: watchTeam }, approving);
+    const updateWatch = await rrun(agent('s_me'), 'routines.update', { routineId: 'r_me', trigger: watchTeam }, approving);
+    t.ok('routines.create・update: trigger.scope.sessionIds にほかの所の会話を入れると SESSION_NOT_FOUND（無い会話と同じ断り・書き込みは走らない）',
+      !createWatch.ok && createWatch.code === 'SESSION_NOT_FOUND' && !updateWatch.ok && updateWatch.code === 'SESSION_NOT_FOUND' && rw.create === 0 && rw.update === 0
+      && createWatch.error.replace('s_team', 'X') === (await rMe('routines.create', { name: 'n', botId: 'b_me', channelId: meCh, prompt: 'p', trigger: { ...watchTeam, scope: { sessionIds: ['s_none_such'] } } })).error.replace('s_none_such', 'X'), JSON.stringify([createWatch, updateWatch]));
+    const crossBot = await rrun(agent('s_me'), 'routines.create', { name: 'n', botId: 'b_team', channelId: meCh, prompt: 'p', trigger: { kind: 'daily', at: '09:00' } }, approving);
+    const crossChannel = await rrun(agent('s_me'), 'routines.create', { name: 'n', botId: 'b_me', channelId: teamCh, prompt: 'p', trigger: { kind: 'daily', at: '09:00' } }, approving);
+    t.ok('routines.create: ほかの所の bot・チャンネルを指すと BOT_NOT_FOUND・CHANNEL_NOT_FOUND（書き込みは走らない）',
+      crossBot.code === 'BOT_NOT_FOUND' && crossChannel.code === 'CHANNEL_NOT_FOUND' && rw.create === 0, JSON.stringify([crossBot, crossChannel]));
+    // 断りすぎない: 個人の AI は個人・plain、チームの AI はチーム・plain を、いつもどおり使える
+    t.ok('個人の AI: 自分のルーティン（個人の bot・個人の部屋の plain）を get・update・pause できる',
+      (await rMe('routines.get', { routineId: 'r_me' })).ok && (await rMe('routines.get', { routineId: 'r_plain_me' })).ok && (await rMe('routines.get', { routineId: 'r_cross' })).ok
+      && (await rMe('routines.update', { routineId: 'r_me', name: 'ok' })).ok && (await rMe('routines.update', { routineId: 'r_plain_me', name: 'ok' })).ok
+      && (await rMe('routines.pause', { routineId: 'r_me' })).ok && rw.update === 2 && rw.pause === 1);
+    t.ok('チームの AI: チームの bot・チームの部屋の plain のルーティンを get・update・pause できる',
+      (await rTeam('routines.get', { routineId: 'r_team' })).ok && (await rTeam('routines.get', { routineId: 'r_plain_team' })).ok
+      && (await rTeam('routines.update', { routineId: 'r_team', name: 'ok' })).ok && (await rTeam('routines.pause', { routineId: 'r_plain_team' })).ok && rw.update === 3 && rw.pause === 2);
+    const own = [
+      await proceeded(await rrun(agent('s_me'), 'routines.delete', { routineId: 'r_me' }, approving)),
+      await proceeded(await rrun(agent('s_team'), 'routines.run', { routineId: 'r_team' }, approving)),
+      await proceeded(await rrun(agent('s_me'), 'routines.create', { name: 'n', botId: 'b_agent', channelId: meCh, prompt: 'p', trigger: { kind: 'event', on: 'failed', scope: 'all' } }, approving)),
+    ];
+    t.ok('自分の所の delete・run・create（承認のあと）は走る。plain の bot・scope: all の作成も断らない', own.every((o) => o?.ok) && rw.remove === 1 && rw.run === 1 && rw.create === 1, JSON.stringify(own));
+
+    // イベントのトリガ（scope: 'all'）: ほかの所の会話の完了・失敗に反応しない
+    const eventRoutines = [
+      routineRow('e_me', 'b_me', meCh, { kind: 'event', on: 'failed', scope: 'all' }),
+      routineRow('e_team', 'b_team', teamCh, { kind: 'event', on: 'failed', scope: 'all' }),
+      routineRow('e_plain_team', 'b_agent', teamCh, { kind: 'event', on: 'failed', scope: 'all' }),
+      routineRow('e_me_watch_team', 'b_me', meCh, { kind: 'event', on: 'failed', scope: { sessionIds: ['s_team'] } }),
+    ];
+    const owners = new Map();
+    for (const r of eventRoutines) owners.set(r.id, await routinesDep.workspaceOf(r));
+    const hit = (sessionWorkspace) => matchingRoutines(eventRoutines, { on: 'failed', sessionId: 's_team', sessionWorkspace, routineWorkspace: (r) => owners.get(r.id) }).map((r) => r.id).join();
+    t.ok('イベント（scope: all）: チームの会話の失敗はチームのルーティンだけが拾い、個人のルーティンは動かない', hit(TEAM) === 'e_team,e_plain_team', hit(TEAM));
+    t.ok('イベント（scope: all）: 個人の会話の失敗は個人のルーティンだけ（チームのルーティンは動かない）',
+      matchingRoutines(eventRoutines, { on: 'failed', sessionId: 's_me', sessionWorkspace: null, routineWorkspace: (r) => owners.get(r.id) }).map((r) => r.id).join() === 'e_me');
+    t.ok('イベント（sessionIds）: 個人のルーティンがチームの会話を名指していても、その会話（チームの所）の失敗では動かない', !hit(TEAM).includes('e_me_watch_team'));
+    t.ok('イベント: ワークスペースを渡さない呼び出し（今までの形）は、今までどおり scope だけで選ぶ',
+      matchingRoutines(eventRoutines, { on: 'failed', sessionId: 's_team' }).map((r) => r.id).join() === 'e_me,e_team,e_plain_team,e_me_watch_team');
+
+    // ---- notifications（受信箱）: 行の target.channelId はチャンネルの持ち主・target.sessionId は会話の持ち主・どちらも無い行は host の行でどこでも見える
+    const inbox = createNotifications({ dataDir: path.join(tmp, 'notifications') });
+    const nAdd = (kind, dedupeKey, over = {}) => inbox.add({ kind, dedupeKey, ...over }).id;
+    const nMeSession = nAdd('done', 'done:s_me:1', { sessionId: 's_me' });
+    const nTeamSession = nAdd('done', 'done:s_team:1', { sessionId: 's_team' });
+    const nMeChannel = nAdd('mention', 'mention:p1', { channelId: meCh });
+    const nTeamChannel = nAdd('mention', 'mention:p2', { channelId: teamCh });
+    const nTeamWait = nAdd('wait', 'wait:a1', { sessionId: 's_team', data: { ask: 'approval' } });
+    const nTeamDm = nAdd('failed', 'failed:dm:1', { channelId: dm.id, sessionId: 's_me' });   // チームの bot の DM（会話が個人でも、チャンネルの持ち主に従う）
+    const nHost = inbox.standing('sync', { version: 1, data: { ask: 'syncApproval' } }).id;      // どのチャンネル・会話も指さない host の待ち
+    const idsOf = (out) => out.result.items.map((i) => i.id).sort().join();
+    const ids = (...list) => list.sort().join();
+    const nMe = (id, args = {}) => rrun(agent('s_me'), id, args, { notifications: inbox });
+    const nTeam = (id, args = {}) => rrun(agent('s_team'), id, args, { notifications: inbox });
+    t.ok('notifications.list: 個人の AI は個人の会話・個人のチャンネルの通知と host の通知だけ（チームの会話・チャンネル・チームの bot の DM の通知は並ばない）',
+      idsOf(await nMe('notifications.list')) === ids(nMeSession, nMeChannel, nHost), idsOf(await nMe('notifications.list')));
+    t.ok('notifications.list: チームの AI はチームの通知（チャンネルを指す行はチャンネルの持ち主に従う）と host の通知だけ',
+      idsOf(await nTeam('notifications.list')) === ids(nTeamSession, nTeamChannel, nTeamWait, nTeamDm, nHost), idsOf(await nTeam('notifications.list')));
+    const meCount = (await nMe('notifications.count')).result;
+    const teamCount = (await nTeam('notifications.count')).result;
+    t.ok('notifications.count: 件数も見える通知から数える（ほかの所の未読・あなた待ちが混ざらない）',
+      meCount.unread === 3 && meCount.waiting === 1 && teamCount.unread === 5 && teamCount.waiting === 2 && (await nMe('notifications.list')).result.unread === 3, JSON.stringify([meCount, teamCount]));
+    const waitOnly = idsOf(await nTeam('notifications.list', { filter: 'wait' }));
+    t.ok('notifications.list: 種類の絞り込み（wait）も同じ範囲の中だけ', waitOnly === ids(nTeamWait, nHost) && idsOf(await nMe('notifications.list', { filter: 'wait' })) === nHost);
+    const paged = [];
+    let cursor;
+    for (let i = 0; i < 6; i++) {
+      const page = (await nMe('notifications.list', { limit: 1, ...(cursor ? { before: cursor } : {}) })).result;
+      paged.push(...page.items.map((x) => x.id));
+      if (!page.hasMore) break;
+      cursor = page.items[0].seq;
+    }
+    t.ok('notifications.list: 頁をめくっても（limit 1・before）見える通知を 1 件ずつ過不足なく返し、見えない行で頁が欠けない', paged.sort().join() === ids(nMeSession, nMeChannel, nHost), paged.join());
+    // 画面（所を固定）: 選んでいる所の通知だけ
+    const accessOf = async (ws) => (id) => Object.hasOwn(sessionOwner, id) && sessionOwner[id] === ws;
+    const screenOf = (ws) => ({ ...deps, notifications: inbox, narrow: createFixedScopeNarrow({ workspaceId: ws, belongings, locale: 'ja', delegation: undefined, access: accessOf }), actorWorkspaceId: ws });
+    const teamScreen = screenOf(TEAM), meScreen = screenOf(null);
+    t.ok('画面（チームを選んでいる）: notifications.list・count はチームの通知と host の通知だけ',
+      idsOf(await run(HUMAN, 'notifications.list', {}, teamScreen)) === ids(nTeamSession, nTeamChannel, nTeamWait, nTeamDm, nHost)
+      && (await run(HUMAN, 'notifications.count', {}, teamScreen)).result.unread === 5);
+    t.ok('画面（個人を選んでいる）: notifications.list・count は個人の通知と host の通知だけ',
+      idsOf(await run(HUMAN, 'notifications.list', {}, meScreen)) === ids(nMeSession, nMeChannel, nHost) && (await run(HUMAN, 'notifications.count', {}, meScreen)).result.waiting === 1);
+    const screenRoutines = async (ws, over = {}) => (await run(HUMAN, 'routines.list', {}, { ...screenOf(ws), routines: routinesDep, ...over })).result.routines.map((r) => r.id).sort().join();
+    t.ok('画面: routines.list は選んでいる所のルーティンだけ（チーム・個人どちらでも）・名指した id は断らない',
+      await screenRoutines(TEAM) === 'r_plain_team,r_team' && await screenRoutines(null) === 'r_cross,r_me,r_plain_me'
+      && (await run(HUMAN, 'routines.get', { routineId: 'r_me' }, { ...teamScreen, routines: routinesDep })).ok);
+    // 既読: ids でも all でも、見える通知だけ（ほかの所の通知は未読のまま）
+    const unreadOf = () => new Set(inbox.list({ limit: 100 }).items.filter((i) => i.unread).map((i) => i.id));
+    const markIds = await nMe('notifications.markRead', { ids: [nTeamSession, nTeamChannel, nMeSession] });
+    t.ok('notifications.markRead ids: ほかの所の通知の id を渡しても既読にならない（見える通知の分だけ changed）',
+      markIds.ok && markIds.result.changed === 1 && unreadOf().has(nTeamSession) && unreadOf().has(nTeamChannel) && !unreadOf().has(nMeSession), JSON.stringify(markIds));
+    const markAll = await nMe('notifications.markRead', { all: true });
+    const unreadNow = unreadOf();
+    t.ok('notifications.markRead all: 個人の AI は、ほかの所（チーム）の未読を消さない・自分の所と host の通知は既読にする',
+      markAll.result.changed === 2 && [nTeamSession, nTeamChannel, nTeamWait, nTeamDm].every((id) => unreadNow.has(id)) && !unreadNow.has(nMeChannel) && !unreadNow.has(nHost)
+      && markAll.result.unread === 0 && (await nTeam('notifications.count')).result.unread === 4, JSON.stringify([markAll, [...unreadNow]]));
+    const nMeLater = nAdd('done', 'done:s_me:2', { sessionId: 's_me' });
+    const teamAll = await run(HUMAN, 'notifications.markRead', { all: true }, teamScreen);
+    t.ok('画面（チームを選んでいる）の markRead all: チームの通知だけ既読にし、個人の未読は残る',
+      teamAll.result.changed === 4 && unreadOf().has(nMeLater) && ![nTeamSession, nTeamChannel, nTeamWait, nTeamDm].some((id) => unreadOf().has(id)), JSON.stringify(teamAll));
+    t.ok('個人の通知は、個人の画面・AI からいつもどおり既読にできる（断りすぎない）',
+      (await nMe('notifications.markRead', { ids: [nMeLater] })).result.changed === 1 && !unreadOf().has(nMeLater));
+
     // ---- 人の画面（所を固定）: 断らないが、一覧・検索は選んでいる所に狭まる
-    const screen = createFixedScopeNarrow({ workspaceId: TEAM, belongings, locale: 'ja', delegation: undefined, access: async () => () => true });
+    const screen =createFixedScopeNarrow({ workspaceId: TEAM, belongings, locale: 'ja', delegation: undefined, access: async () => () => true });
     const screenDeps = { ...deps, narrow: screen, actorWorkspaceId: TEAM };
     const screenList = JSON.stringify(await run(HUMAN, 'channels.list', {}, screenDeps));
     t.ok('画面（チームを選んでいる）: channels.list はチームの部屋だけ・bots.list はチームの bot と組み込みの bot だけ',
@@ -236,6 +420,7 @@ export default async function (t) {
     t.ok('作成でない知らせ（所を載せない）は、一覧の引き当てで決める・行が無い知らせはそのまま',
       eventForDesktop({ type: 'sessionsChanged', sessionId: 's_a', session: { id: 's_a' } }, { workspaceOf: () => TEAM, desktopWorkspace: null }).session === undefined
       && eventForDesktop({ type: 'sessionsChanged' }, unlisted).type === 'sessionsChanged' && eventForDesktop({ type: 'other', session: {} }, unlisted).session !== undefined);
+    inbox.close();
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
   }

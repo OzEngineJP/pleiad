@@ -68,7 +68,11 @@ export const routineOps = [
     id: 'routines.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
     output: z.object({ routines: z.array(routineRow) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['routines', 'list'] } },
-    handler: async (ctx) => ({ routines: await ctx.routines.list() }),
+    // 人にも AI にも、主体のワークスペースのルーティンだけ（ルーティンの持ち主は動かす bot で決まる。core/routines/workspace.mjs）
+    handler: async (ctx) => {
+      const all = await ctx.routines.list();
+      return { routines: ctx.workspaceScope ? await ctx.workspaceScope.filterRoutines(all) : all };
+    },
   }),
 
   defineOp({

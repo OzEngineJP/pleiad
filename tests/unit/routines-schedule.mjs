@@ -443,6 +443,29 @@ export default async function (t) {
       w.service.stop();
     }
 
+    // ================================================================ イベントのトリガ: ワークスペースをまたがない
+    {
+      const w = await world();
+      const owners = { s_team: 'ws-team' };   // 会話のワークスペース（無いものは個人）
+      w.host.sessionWorkspaceId = (id) => owners[id] ?? null;
+      w.botList.push({ id: 'b_team', name: 'Team', icon: '🦊', backend: 'fake', mode: 'default', folders: [], workspaceId: 'ws-team' });
+      const teamChannel = await w.channels.create({ name: 'team-ops', workspaceId: 'ws-team' }, { kind: 'human' });
+      await w.service.start();
+      await w.service.create(base(w, { name: '個人の失敗の調査', trigger: { kind: 'event', on: 'failed', scope: 'all' } }), { kind: 'human' });
+      await w.service.create(base(w, { name: 'チームの失敗の調査', botId: 'b_team', channelId: teamChannel.id, trigger: { kind: 'event', on: 'failed', scope: 'all' } }), { kind: 'human' });
+      w.hostSessions.s_chat = { title: '個人の会話' };
+      w.hostSessions.s_team = { title: 'チームの会話' };
+      w.service.onSessionDone('s_team', 'error');
+      await until(async () => (w.wakes.length === 1 ? true : null), { label: 'チームの会話の失敗' });
+      await sleep(150);
+      t.ok('チームの会話の失敗では、チームのルーティンだけが走る（scope: all でも、個人のルーティンは動かない）', w.wakes.length === 1 && w.wakes[0].botId === 'b_team', JSON.stringify(w.wakes.map((x) => x.botId)));
+      w.service.onSessionDone('s_chat', 'error');
+      await until(async () => (w.wakes.length === 2 ? true : null), { label: '個人の会話の失敗' });
+      await sleep(150);
+      t.ok('個人の会話の失敗では、個人のルーティンだけが走る（チームのルーティンは動かない）', w.wakes.length === 2 && w.wakes[1].botId === 'b_owl', JSON.stringify(w.wakes.map((x) => x.botId)));
+      w.service.stop();
+    }
+
     // ================================================================ 試しの実行
     {
       const w = await world();

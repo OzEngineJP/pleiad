@@ -8336,6 +8336,9 @@ const opsBelongings = {
     const ws = await botHost?.opsDeps().channels.workspaceOf(id).catch(() => undefined);
     return ws === undefined ? null : { workspaceId: ws };
   },
+  // ルーティンの持ち主は、動かす bot（plain なら投稿先のチャンネル）で決まる（core/routines/workspace.mjs）
+  routine: async (id) => (await botHost?.opsDeps().routines.get({ routineId: id }).catch(() => null)) ?? null,
+  routineWorkspace: (routine) => botHost.opsDeps().routines.workspaceOf(routine),
 };
 
 function opsDeps(lng = currentLocale(), { workspaceId } = {}) {
@@ -10529,6 +10532,8 @@ function makeBotHost() {
       : backendForAccount(backend, await accountResolve(backend, accountId)),
     accountBackend: (backend, accountId) => scopedOrUnavailable(backend, accountId),
     sessionBusy: id => sessionBusy(id),
+    // イベントのトリガ（scope: 'all'）が、終わった会話と同じワークスペースのルーティンだけを動かすために使う（個人は null）
+    sessionWorkspaceId: id => conversationWorkspaceId(id),
     refuseBotDelete: id => refuseDelete(id, { bot: true }),
     async deleteChannelSessions(channelId) {
       const ids = new Set(Object.entries(await store.getAll())
