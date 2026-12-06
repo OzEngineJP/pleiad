@@ -150,13 +150,18 @@ export function createClientNativeRoutes(ports) {
   const initialNativeAddress = initialNativeRoute && nativeViewForRoute(initialNativeRoute);
 
   function noteNativeAddress(view) {
-    ports.nativeAddress = toAddress(view);
-    const channel = toShowDetail(ports.nativeAddress);
-    if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
-    frame.noteNative(ports.nativeAddress);
-    const visibleSession = ports.nativeAddress?.sessionId
-      ?? (ports.nativeAddress?.channelId && ports.nativeAddress.channelId !== HOME ? ports.channelsUi?.panelSession?.() : null)
-      ?? null;
+    const address = toAddress(view);
+    ports.nativeAddress = address;
+    const remote = Boolean(address?.hostId && address.hostId !== 'local');
+    // ほかのホストの画面は URL・戻るの履歴・lastChannelAddress に載せない（再読み込みや戻るでこの PC の別 id を開かない。U-4-3 修正 3）
+    if (!remote) {
+      const channel = toShowDetail(address);
+      if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
+      frame.noteNative(address);
+    }
+    const visibleSession = remote ? null : (address?.sessionId
+      ?? (address?.channelId && address.channelId !== HOME ? ports.channelsUi?.panelSession?.() : null)
+      ?? null);
     ports.panels?.browserDestinationChanged?.(visibleSession);
   }
   const nativeNavigation = createNativeNavigation({
@@ -257,7 +262,7 @@ export function createViewAddress({ storage, openSession, openChannels, location
     /** 見ている場所が替わった（開いた側が知らせる）。残す */
     note(input) {
       const a = toAddress(input);
-      if (!a || sameAddress(a, current)) return;
+      if (!a || (a.hostId && a.hostId !== 'local') || sameAddress(a, current)) return;
       current = storedAddress(a);
       const hash = addressHash(current);
       const previous = addressFromHash(location.hash);
