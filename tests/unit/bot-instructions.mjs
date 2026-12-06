@@ -178,6 +178,13 @@ export default async function (t) {
   const chatWithContext = await claudeTurn({ controlRuntime: { url: 'http://127.0.0.1:1/mcp/control', headers: { Authorization: 'Bearer x' }, instructions: 'CONTROL-INSTRUCTIONS', env: {} } });
   ok('Claude: bot でない会話は snapshot も自動メモリの設定も変えない（Chats の挙動のまま）', chatWithContext.systemPrompt && !('snapshot' in chatWithContext.systemPrompt) && !plainClaude.settings && !chatWithContext.settings, JSON.stringify([chatWithContext.systemPrompt, chatWithContext.settings]));
   ok('Claude: 同じ人格の次のターンは snapshot も自動メモリの設定も同じ（キャッシュの並びを変えない）', JSON.stringify(second.systemPrompt) === JSON.stringify((await claudeTurn({ botInstructions: ja, botFolders: folders })).systemPrompt) && second.systemPrompt.snapshot === false && JSON.stringify(second.settings) === JSON.stringify(first.settings));
+  // 読めないファイルがあって指示・Skills が欠けたターン（contextRuntime.partial）は、bot でなくても記録させない。
+  // 最初のターンで欠けると、欠けた一覧と「読めなかった」の知らせが会話の終わりまで使い回される（2026-12-06 の実機の確認）
+  const contextTurn = partial => claudeTurn({ contextRuntime: { owners: { instruction: 'agents', skill: 'agents', mcp: 'agents' }, mcp: { named: false, suppress: [] }, docs: null,
+    prompt: 'CONTEXT-PROMPT', partial, url: 'http://127.0.0.1:1/mcp/context', headers: { Authorization: 'Bearer x' } } });
+  const [partialTurn, wholeTurn] = [await contextTurn(true), await contextTurn(false)];
+  ok('Claude: 読めないファイルで欠けたターンは systemPrompt.snapshot: false（次のターンに読めれば届く）', partialTurn?.systemPrompt?.snapshot === false && partialTurn.systemPrompt.append.includes('CONTEXT-PROMPT'), JSON.stringify(partialTurn?.systemPrompt).slice(0, 120));
+  ok('Claude: 欠けていないターンは snapshot を変えない（最初のターンを記録して使い回す既定のまま）', wholeTurn?.systemPrompt && !('snapshot' in wholeTurn.systemPrompt) && wholeTurn.systemPrompt.append.includes('CONTEXT-PROMPT'), JSON.stringify(wholeTurn?.systemPrompt).slice(0, 120));
   // S-9: ro のフォルダーの編集は Claude Code の deny ルール（disallowedTools）で断る。ro が無ければ付けない
   ok('S-9: Claude は ro のフォルダーの Edit（Write・NotebookEdit を含む）を disallowedTools の deny ルールで断る', first.disallowedTools?.join() === 'Edit(//docs/**)', JSON.stringify(first.disallowedTools));
   ok('S-9: deny ルールのパスは // で始まる絶対パス（Windows は C:\\a → //c/a にそろえる）', readOnlyDenyRules(['C:\\Users\\me\\docs\\', 'd:/x/y', '/work/b']).join() === 'Edit(//c/Users/me/docs/**),Edit(//d/x/y/**),Edit(//work/b/**)', readOnlyDenyRules(['C:\\Users\\me\\docs\\']).join());
