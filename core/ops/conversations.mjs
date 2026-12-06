@@ -263,7 +263,9 @@ export const conversationOps = [
     output: z.object({ status: z.enum(['started', 'queued']) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'compact'], positional: ['sessionId'] } },
     legacyCommand: 'compactConversation',
-    handler: (ctx, { sessionId: id }) => fromHost(() => ctx.conversations.compact(id)),
+    handler: (ctx, { sessionId: id }) => fromHost(() => ctx.principal?.by === 'agent'
+      ? ctx.conversations.compact(id, { callerSessionId: ctx.principal.sessionId })
+      : ctx.conversations.compact(id)),
   }),
 
   defineOp({

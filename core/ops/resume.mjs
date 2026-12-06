@@ -42,7 +42,9 @@ export const resumeOps = [
     }),
     output: z.object({ id: z.string(), at: z.number(), messageId: z.string() }),
     surfaces: uiCli(['sessions', 'schedule-send'], ['sessionId']),
-    handler: (ctx, args) => ctx.limitResume.scheduleSend({ ...args, messageId: args.messageId ?? `sched-${crypto.randomUUID()}` }, ctx.principal?.by ?? 'human') }),
+    handler: (ctx, args) => ctx.principal?.by === 'agent'
+      ? ctx.limitResume.scheduleSend({ ...args, messageId: args.messageId ?? `sched-${crypto.randomUUID()}` }, 'agent', { callerSessionId: ctx.principal.sessionId })
+      : ctx.limitResume.scheduleSend({ ...args, messageId: args.messageId ?? `sched-${crypto.randomUUID()}` }, ctx.principal?.by ?? 'human') }),
   defineOp({ id: 'sessions.sendScheduledNow', summary: 'agent:ops.sessions.sendScheduledNow.summary', risk: 'guarded',
     approvalWords: 'sendNow',
     confirm: (ctx, args) => agentT(ctx.locale, 'ops.sessions.sendScheduledNow.confirm', { id: args.id }),

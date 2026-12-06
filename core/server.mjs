@@ -150,7 +150,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, isNonOwnerScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -1248,16 +1248,63 @@ const plusTickets = createTicketIssuer({ request: plusTicketRequest, admission: 
 const plusTicketVerifier = createTicketVerifier({ keysUrl: () => `${plusConfig.apiBase}/.well-known/pleiad-keys` });
 // 共有ホスト（core/remote/shared-host.mjs）: 非オーナーが始めた会話の記録と、ホストが組織から外されたときの停止
 const sharedTurns = createSharedTurnLedger();
+const queuedSharedSessions = new Set();
+const sharedWsConnections = new Set();
+// 会話ごとの「最後にターンを始めた人」（G3: 内部の知らせのターン・圧縮・引き継ぎ・再起動後の戻しが actorUid を落とさないよう引き継ぐ）
+const lastTurnActors = new Map();
+function recordSessionActor(sessionId, actor) {
+  if (!sessionId) return;
+  const norm = actor && typeof actor.uid === 'string' && actor.uid && typeof actor.workspace === 'string' && actor.workspace
+    ? { uid: actor.uid, workspace: actor.workspace.toLowerCase() } : null;
+  lastTurnActors.set(sessionId, norm);
+  void store.setSessionData(sessionId, 'lastActor', norm).catch(() => {});
+}
+async function sessionLastActor(sessionId) {
+  if (!sessionId) return null;
+  const live = sharedTurns.get(sessionId);
+  if (live) return live;
+  if (lastTurnActors.has(sessionId)) return lastTurnActors.get(sessionId);
+  const saved = (await store.get(sessionId).catch(() => null))?.lastActor ?? null;
+  const norm = saved && typeof saved.uid === 'string' && saved.uid && typeof saved.workspace === 'string' && saved.workspace
+    ? { uid: saved.uid, workspace: saved.workspace.toLowerCase() } : null;
+  lastTurnActors.set(sessionId, norm);
+  return norm;
+}
 const sharedRecheckMs = Number(process.env.PLEIAD_SHARED_RECHECK_MS);
-const sharedRecheck = createSharedRecheck({ ledger: sharedTurns, recheck: () => plusHost.recheck(),
-  ...(Number.isFinite(sharedRecheckMs) && sharedRecheckMs > 0 ? { intervalMs: sharedRecheckMs } : {}) });
-const stopSharedTurns = removed => stopRemovedSharedTurns({ ledger: sharedTurns, removed, running: id => runtime.turns.has(id),
-  abort: o => abortSessions({ ...o, internal: true }) }).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
+const sharedRecheck = createSharedRecheck({
+  ledger: sharedTurns,
+  hasPending: () => queuedSharedSessions.size > 0 || sharedWsConnections.size > 0,
+  recheck: () => plusHost.recheck(),
+  ...(Number.isFinite(sharedRecheckMs) && sharedRecheckMs > 0 ? { intervalMs: sharedRecheckMs } : {}),
+});
+const closeRemovedSharedConnections = gone => {
+  remote.closeSharedWorkspaces(gone);
+  for (const ws of [...sharedWsConnections]) {
+    const scope = browserConnections.get(ws);
+    if (!isNonOwnerScope(scope)) continue;
+    const key = browserWorkspaceKey(scope);
+    if (key && gone.has(key.toLowerCase())) {
+      sharedWsConnections.delete(ws);
+      try { ws.close(4401, 'account'); } catch {}
+    }
+  }
+};
+const stopSharedTurns = removed => stopRemovedSharedTurns({
+  ledger: sharedTurns, removed,
+  running: id => runtime.turns.has(id),
+  abort: o => abortSessions({ ...o, internal: true }),
+  pauseQueued: gone => outbox.pauseMatching(item => { const a = actorFromArgs(item.args); return Boolean(a && gone.has(a.workspace)); }),
+  closeConnections: closeRemovedSharedConnections,
+}).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
+// 試験専用の緩め: PLEIAD_KIND が未設定で、有効なバックエンドが fake だけのときに限り、PLEIAD_TEST_SHARED_HOST=1 で共有ホストの登録宣言と受け入れを ON にできる
+const testSharedHost = testSharedHostAllowed({ flag: process.env.PLEIAD_TEST_SHARED_HOST, kind: BOOT_ENV.PLEIAD_KIND, backendIds: listBackends().map(b => b.id) });
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION,
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
   plusDevices: () => plusDevicesNow,
   onWorkspacesRemoved: removed => { void stopSharedTurns(removed); },
+  onWorkspacesChanged: current => sharedTurns.syncShared(current),
+  ...(testSharedHost ? { capabilities: SHARED_HOST_CAPABILITIES_ON } : {}),
   // 登録中・登録済みの状態変化は中継リンクの条件へ反映する。ここから再登録を始めると onHostState と循環する。
   onHostState: s => { remote.setPlusHostState(s); syncPlusLink({ registerHost: false }); },
   syncPublicKey: () => plusSync ? plusSync.publicKey() : Promise.resolve(null),
@@ -1292,8 +1339,12 @@ let plusDevicesNow = 0;
 const plusLink = createPlusLink({
   session: plusSession, verifier: plusVerifier, issuer: plusTickets, ticketVerifier: plusTicketVerifier, remote,
   browserOrigin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN,
-  // 試験専用の緩め: PLEIAD_KIND が未設定で、有効なバックエンドが fake だけのときに限り、PLEIAD_TEST_SHARED_HOST=1 で共有ホストの受け入れを ON にできる
-  ...(testSharedHostAllowed({ flag: process.env.PLEIAD_TEST_SHARED_HOST, kind: BOOT_ENV.PLEIAD_KIND, backendIds: listBackends().map(b => b.id) }) ? { sharedHost: true } : {}),
+  ...(testSharedHost ? { sharedHost: true } : {}),
+  checkSharedWorkspace: async tenantId => {
+    if (!sharedTurns.isRemoved(tenantId)) return true;
+    await plusHost.recheck();
+    return !sharedTurns.isRemoved(tenantId);
+  },
   onAdmitted: () => { void plusHost.syncDeviceCount(); },
   // 中継の 4401 host（この PC の登録が外れた）→ 同期の 403 host と同じく台帳を見直す
   onHostLost: () => { void plusHost.recheck(); },
@@ -3066,13 +3117,14 @@ async function deliverJobEnd(sessionId, job, tail) {
     try {
       // 会話が消えた（shellEndPending から外れた）・output / stop の戻りで終わりを受け取ったジョブには、届けない
       if (!shellEndPending.get(sessionId)?.has(job.jobId) || shellBridge.job(sessionId, job.jobId)?.endReceived) return;
-      const live = await noticeTarget(sessionId).catch(() => null);
+      const actor = await sessionLastActor(sessionId).catch(() => null);
+      const live = await noticeTarget(sessionId, actor).catch(() => null);
       if (live && (await steerNotice(live, sessionId, prompt, [])) === 'ok') return;
       if (!live && !(await noticeBlocked(sessionId).catch(() => true))) {
         await recordTaskNotice(sessionId, prompt).catch(() => {});
         // 同じ会話で待っていた知らせが同時に起きると、先に始めた 1 本がターンを取り、残りは 'requeue'（受け取れていない）で戻る。
         // 渡せていないので捨てず、待ち受けに戻る。始まったターンが途中送信を受けられるようになった出来事（control.onReady）か、その片付けで渡し直す
-        if ((await runTurn({ sessionId, prompt }, () => {}, { internal: true }).catch(() => 'error')) !== 'requeue') return;
+        if ((await runTurn({ sessionId, prompt, ...actorArgs(actor) }, () => {}, { internal: true }).catch(() => 'error')) !== 'requeue') return;
       }
       setShellEndHeld(sessionId, job.jobId, await heldByHuman(sessionId).catch(() => false));
       await watch.woken;
@@ -3511,6 +3563,9 @@ handleRequest = async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const browserHandle = req.headers[BROWSER_SCOPE_HEADER];
   const browserScope = browserHandle === undefined ? null : takeBrowserScope(browserHandle);
+  if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) {
+    return sendStatus(req, res, 404, 'not found');
+  }
   const browserRemote = browserLevel(browserScope) === 'remote';
   const browserResource = browserScope && browserHttpResource(url.pathname, browserRemote ? 'remote' : 'conversation');
   if (browserHandle !== undefined && !browserResource) return sendStatus(req, res, 404, 'not found');
@@ -5027,6 +5082,7 @@ function makeEmit(turn) {
       turn.key = event.sessionId;
       runtime.turns.set(turn.key, turn);
       if (turn.actor) sharedTurns.start(turn.key, turn.actor);
+      if (turn.actor || turn.userInitiated) recordSessionActor(turn.info.sessionId, turn.actor);
       // 実際に使った承認モードとモデル、どのエージェントのものかをセッションに残す。
       // 既定から引き継いだ場合、書かないと一覧の表示と実際の挙動がずれる。
       // backend を書いておかないと、次に開いたときに誰に聞けばよいか分からない。
@@ -6330,7 +6386,7 @@ async function requestWritableCompaction(args) {
   if (!backend) throw new Error(t('session.notFound'));
   if (!backend.capabilities?.compact) throw Object.assign(new Error(t('compaction.unsupported')), { code: 'UNSUPPORTED' });
   const queued = sessionBusy(sessionId);
-  void compactConversation(sessionId).catch(err => compactionStartFailed(sessionId, 'manual', err));
+  void compactConversation(sessionId, 'manual', { actor: args?.actor }).catch(err => compactionStartFailed(sessionId, 'manual', err));
   return { status: queued ? 'queued' : 'started' };
 }
 
@@ -6563,6 +6619,17 @@ const workspaceOperations = createWorkspaceOperations({
 // 人の画面・束縛されない CLI はデスクトップで選んでいるワークスペース（個人は null）。起動の直後の種類の覚え直しを待つのは、会話を作る op だけ
 const opsActorWorkspace = async (actor, op) => actor?.by === 'agent' && actor.sessionId
   ? await conversationWorkspaceId(actor.sessionId) : await desktopWorkspaceId({ wait: op?.id === 'sessions.new' });
+// 共有ホストのメンバーのターンで動く AI か（B1(b): PC 全体の設定を変える ops を断るため）。
+// 共有中の組織の会話で持ち主の動いているターンが確認できないときは安全側（メンバー側）に倒す
+const opsActorIsNonOwner = async (actor, workspaceId) => {
+  if (actor?.by !== 'agent' || !actor.sessionId) return false;
+  const sid = actor.sessionId;
+  if (sharedTurns.get(sid)) return true;
+  const live = runtime.turns.get(sid);
+  if (live) return Boolean(live.actor);
+  if (await sessionLastActor(sid)) return true;
+  return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId)));
+};
 
 const opsConversations = {
   // workspaceId は関所が決めた主体のワークスペース（ctx.actorWorkspaceId）。無ければデスクトップで選んでいるワークスペース
@@ -6576,11 +6643,14 @@ const opsConversations = {
     if (note && sessionId) await store.recordChange(sessionId, { ...changeBy(actor), field: 'abort', to: result.reason, reason: note });
     return result;
   },
-  compact: (sessionId) => requestCompaction({ sessionId }),
+  compact: async (sessionId, { callerSessionId } = {}) => requestCompaction({
+    sessionId,
+    actor: callerSessionId ? ((sharedTurns.get(callerSessionId) ?? await sessionLastActor(callerSessionId)) ?? undefined) : null,
+  }),
   cancelCompaction: (sessionId) => cancelRequestedCompaction({ sessionId }),
   setAutoCompaction: (sessionId, off) => setConversationAutoCompactionOf({ sessionId, off }),
   setTurnSettings: (args) => reserveTurnSettings(args),
-  applyTurnSettings: (args) => applyTurnSettingsNow(args),
+  applyTurnSettings: async (args) => applyTurnSettingsNow(args, { actor: await sessionLastActor(args?.sessionId) }),
   suggestTitle: (sessionId) => suggestTitleOf({ sessionId }),
   outbox: (sessionId) => outbox.list(sessionId),
   messageAction: async (sessionId, messageId, action, { callerSessionId } = {}) => {
@@ -8379,7 +8449,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
       narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, nonOwner, locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn,
-        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings }),
+        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner }),
     }),
     limitResume: {
       resume: (sessionId, opts) => resumeSession(sessionId, {
@@ -8388,7 +8458,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       }),
       messages: id => outbox.list(id),
       schedules: id => schedule.list().filter(row => !id || row.sessionId === id),
-      scheduleSend: (input, by) => scheduleSendMessage(input, by),
+      scheduleSend: (input, by, opts) => scheduleSendMessage(input, by, actor ?? (opts?.callerSessionId ? actorArgs(sharedTurns.get(opts.callerSessionId)) : null)),
       // 「今すぐ送る」。取り出した予定を同じ入口で送る。送れなければ予定に戻す（失っても二重にもしない）
       sendScheduledNow: async id => {
         const kind = schedule.get(id)?.kind;
@@ -8412,6 +8482,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     delegation,
     conversations: actor ? {
       ...opsConversations,
+      compact: (sessionId) => requestCompaction({ sessionId, actor }),
       messageAction: (sessionId, messageId, action) => outbox.action(sessionId, messageId, action, { actor }),
       applyTurnSettings: (args) => applyTurnSettingsNow(args, { actor }),
     } : opsConversations,
@@ -9432,6 +9503,10 @@ const outbox = createMessageQueue({
       if (item?.args?.sentBy && await botHost?.restingSession(id)) { restingOutbox.add(id); return { blocked: true, wait: { reason: 'resting' } }; }
       return null;
     }
+    // 始めた人が動いているターンと違う発言は、途中送信（steer）せず今のターンの終わりまで送信待ちにする（G6: メンバーと持ち主の混線防止）
+    if (item && !sameActor(actorFromArgs(item.args), sharedTurns.get(id) ?? turn.actor ?? null)) {
+      return { turn, blocked: true, wait: { reason: 'turn' }, phase: turn.info.phase, steer: null };
+    }
     const steer = turn.control.steer;
     // 送るのは outbox の item そのもの（本文だけではない）。バックエンドは item.id を
     // 相手に預け、「渡った」合図（userMessage.delivered）でこの id を返してくる
@@ -9468,6 +9543,12 @@ const outbox = createMessageQueue({
     }, { signal: hooks?.signal, taskId: hooks?.taskId, queued: true }))
     : runTurn(args, onStarted, { queued: true }),
   changed: (sessionId, messages) => {
+    if (messages.some(m => (m.status === 'queued' || m.status === 'sending') && actorFromArgs(m.args))) {
+      queuedSharedSessions.add(sessionId);
+      sharedRecheck.watch();
+    } else {
+      queuedSharedSessions.delete(sessionId);
+    }
     emitGlobal({ type: 'outbox', sessionId, messages });
     botHost?.onFree(sessionId);
     for (const watch of [...(outboxWatchers.get(sessionId) ?? [])]) watch(messages);
@@ -9582,9 +9663,10 @@ const noticeBlocked = async owner => (await noticeOccupied(owner)) || Boolean(aw
  * 人間の送信待ちを優先する決まりは変えない（outbox に未送があれば渡さない）。
  * 渡してよい条件は completion-notices.mjs の canSteerNotice
  */
-async function noticeTarget(owner) {
+async function noticeTarget(owner, actor = undefined) {
   const turn = runtime.turns.get(owner);
   if (!turn) return null;
+  if (actor !== undefined && !sameActor(actor, sharedTurns.get(owner) ?? turn.actor ?? null)) return null;
   const unsent = (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
   return canSteerNotice(turn, { unsent, nextSettings: (await store.get(owner)).nextSettings }) ? turn : null;
 }
@@ -9963,8 +10045,8 @@ const remoteDelegation = createRemoteDelegation({
   deliverNotice: async (owner, build) => {
     if (isRemoteOwner(owner)) return 'ok';
     if (await noticeBlocked(owner)) return 'requeue';
-    const lng = await ensureAgentLocale(owner);
-    return runTurn({ sessionId: owner, prompt: build(lng) }, () => {}, { internal: true });
+    const [lng, actor] = await Promise.all([ensureAgentLocale(owner), sessionLastActor(owner)]);
+    return runTurn({ sessionId: owner, prompt: build(lng), ...actorArgs(actor) }, () => {}, { internal: true });
   },
 });
 function syncTodoTasks() {
@@ -10286,7 +10368,7 @@ agentTasks = await createAgentTasks({
   // 依頼元が完了通知を受け取れるか。受け取れない間、委譲の管理は通知の状態を書き換えない（保存を減らす）
   ready: async task => isRemoteOwner(task.parentSessionId) ? remoteAgentPort.online(parseRemoteOwner(task.parentSessionId)?.deviceId) : !(await noticeBlocked(task.parentSessionId)),
   // 走っている依頼元のターンへ、今すぐ途中送信で渡せるか（無音・コマンドの通知は使わない）
-  steerable: async task => !isRemoteOwner(task.parentSessionId) && Boolean(await noticeTarget(task.parentSessionId)),
+  steerable: async task => !isRemoteOwner(task.parentSessionId) && Boolean(await noticeTarget(task.parentSessionId, task.actor ?? null)),
   // 追加指示を受け付けた直後（agentTasks が保存した時点）。会話への位置はこの出来事の位置（streamSeq）で確定する。
   // 画面の行の向こう側は instructions の記録（state）で描くので、渡るまでの表示も位置もこれだけで済む
   accepted: (r, instruction) => {
@@ -10339,7 +10421,8 @@ agentTasks = await createAgentTasks({
     if (isRemoteOwner(owner)) return remoteDeliver(tasks);
     // 取り消し・すべて止めるで止めた子の会話へは、孫の完了通知も新しいターンを始めずに捨てる（止めた依頼の続きをホストで動かさない）
     if ((await delegationRoot(owner)).remote?.stoppedAt) return 'ok';
-    const live = await noticeTarget(owner);
+    const wakeActor = sharedWakeActor(tasks);
+    const live = await noticeTarget(owner, wakeActor);
     if (!live && await noticeBlocked(owner)) return 'requeue';
     // 完了通知は依頼元の会話の言語で。人間の発言と見分ける印は文言ではなく、送った本文のハッシュ（taskNotices。recordTaskNotice）
     const prompt = completionNotice(await ensureAgentLocale(owner), tasks);
@@ -10351,7 +10434,6 @@ agentTasks = await createAgentTasks({
       void receipt.then(() => agentTasks.renotify(tasks)).catch(() => {});
     };
     const delivered = () => { void accept().catch(() => {}); };
-    const wakeActor = tasks.find(t => t.actor)?.actor ?? null;
     const outcome = live
       ? await steerNotice(live, owner, prompt, tasks, null, { beforeDelivery, delivered, redeliver })
       : await runTurn({ sessionId: owner, prompt, ...actorArgs(wakeActor) }, () => {}, {
@@ -10391,7 +10473,7 @@ agentTasks = await createAgentTasks({
     const name = [getBackend(target.backend)?.label ?? target.backend, target.model, target.endpointLabel ?? target.accountLabel].filter(Boolean).join(' · ');
     // i18n-dynamic: agent:delegation.notice
     const prompt = agentT(lng, target.reason === 'auth' ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name, taskId: task.taskId, title: delegatedNoticeTitle(task) });
-    const live = await noticeTarget(owner);
+    const live = await noticeTarget(owner, task.actor ?? null);
     if (live) return steerNotice(live, owner, prompt, [], null, { redeliver });
     if (await noticeBlocked(owner)) return 'requeue';
     await recordTaskNotice(owner, prompt);
@@ -10407,7 +10489,7 @@ agentTasks = await createAgentTasks({
       : agentT(lng, 'delegation.retryWhenUnknown', { attempt: retry.attempt ?? 1 });
     const vars = { taskId: task.taskId, title: delegatedNoticeTitle(task), when, message: redactForPeer(String(retry.message ?? ''), 300) };
     const prompt = retry.limit ? agentT(lng, 'delegation.retryNoticeLimit', vars) : agentT(lng, 'delegation.retryNoticeError', vars);
-    const live = await noticeTarget(owner);
+    const live = await noticeTarget(owner, task.actor ?? null);
     if (live) { const r = await steerNotice(live, owner, prompt, []); if (r === 'ok') accepted?.(); return r; }
     if (await noticeBlocked(owner)) return 'requeue';
     return runTurn({ sessionId: owner, prompt, ...actorArgs(task.actor) }, () => {}, { internal: true, onAccepted: accepted });
@@ -10417,7 +10499,7 @@ agentTasks = await createAgentTasks({
     if (isRemoteOwner(owner)) return 'ok';
     const lng = await ensureAgentLocale(owner);
     const prompt = agentT(lng, 'delegation.silenceNotice', { taskId: task.taskId, title: delegatedNoticeTitle(task), minutes });
-    const live = await noticeTarget(owner);
+    const live = await noticeTarget(owner, task.actor ?? null);
     if (live) { const r = await steerNotice(live, owner, prompt, []); if (r === 'ok') accepted?.(); return r; }
     if (await noticeBlocked(owner)) return 'requeue';
     return runTurn({ sessionId: owner, prompt, ...actorArgs(task.actor) }, () => {}, { internal: true, onAccepted: accepted });
@@ -10461,11 +10543,12 @@ sessionCommands = createSessionCommands({
     // i18n-dynamic: agent:shell.command
     const prompt = agentT(lng, command.startUnconfirmed ? 'shell.commandStartNotice' : 'shell.commandNotice', { noticeId: `${command.source}:${command.id}`, command: redactForPeer(command.command, 200),
       minutes: command.elapsedMinutes, hint: plyShellOffered(sessionId) ? agentT(lng, 'shell.commandHint') : '' });
-    const live = await noticeTarget(sessionId);
+    const actor = await sessionLastActor(sessionId);
+    const live = await noticeTarget(sessionId, actor);
     if (live) return steerNotice(live, sessionId, prompt, [], null, { delivered: accept, redeliver: requeue });
     if (await noticeBlocked(sessionId)) return 'requeue';
     await recordTaskNotice(sessionId, prompt);
-    return runTurn({ sessionId, prompt }, () => {}, { internal: true, onAccepted: accept });
+    return runTurn({ sessionId, prompt, ...actorArgs(actor) }, () => {}, { internal: true, onAccepted: accept });
   },
   raise: (sessionId, command) => { void inboxSources.commandStuck({ sessionId, id: `${command.source}:${command.id}` }); },
   settle: (sessionId, command) => { void inboxSources.commandSettled({ sessionId, id: `${command.source}:${command.id}` }); },
@@ -10502,7 +10585,8 @@ settingApprovals = await createSettingApprovals({
   route: routeSettingNotice,
   onError: e => console.error('  設定の変更の承認の台帳:', String(e?.message ?? e)),
   deliver: async (sessionId, notices, { accepted } = {}) => {
-    const live = await noticeTarget(sessionId);
+    const actor = await sessionLastActor(sessionId);
+    const live = await noticeTarget(sessionId, actor);
     // 途中で入れられなかった分の続きは、走っているターンへ繰り返し送らない。
     if (notices.some(n => n.nextTurn) && (live || await noticeBlocked(sessionId))) return 'requeue';
     if (!live && await noticeBlocked(sessionId)) return 'requeue';
@@ -10516,7 +10600,7 @@ settingApprovals = await createSettingApprovals({
       }
       return r === 'requeue' ? 'requeue' : r === 'ok' ? 'ok' : 'error';
     }
-    return (await runTurn({ sessionId, prompt }, () => {}, { internal: true, onAccepted: accepted })) === 'requeue' ? 'requeue' : 'ok';
+    return (await runTurn({ sessionId, prompt, ...actorArgs(actor) }, () => {}, { internal: true, onAccepted: accepted })) === 'requeue' ? 'requeue' : 'ok';
   },
 });
 if (settingApprovals.restored) console.log(`  前の起動で承認を待っていた設定の変更 ${settingApprovals.restored} 件を取り下げた（結果を会話へ届ける）`);
@@ -10660,6 +10744,9 @@ const ANSWER_EVENTS = new Set(['text.delta', 'text.end', 'thinking.delta', 'tool
 
 async function runTurnInternal(args, onStarted, hooks) {
   const { sessionId = null } = args ?? {};
+  // 外されたワークスペースのメンバーのターンは始めない（G1/G7。送信待ちからは保留に戻し、actorUid は外さない）
+  const starter = actorFromArgs(args);
+  if (starter && sharedTurns.isRemoved(starter.workspace)) return hooks.queued ? 'paused' : 'cancelled';
   if (hooks.canStart && !hooks.canStart()) return 'cancelled';
   if ((hooks.internal || hooks.signal) && (sessionBusy(sessionId))) return 'requeue';
   if (switching.has(sessionId) || forking.has(sessionId)) throw new Error(t('agents.switching'));
@@ -11041,7 +11128,15 @@ async function prepareTurn(args, hooks, compactionRevision) {
   runtime.turns.set(turn.key, turn);
   // 動いているターンの始めた人を台帳へ載せる（メンバーが始めたターンだけ。オーナーは載せない。終わりは endTurn で消す）
   sharedTurns.start(turn.key, turn.actor);
-  if (turn.actor) sharedRecheck.watch();
+  if (turn.info.sessionId && (turn.actor || turn.userInitiated)) recordSessionActor(turn.info.sessionId, turn.actor);
+  if (turn.actor) {
+    if (sharedTurns.isRemoved(turn.actor.workspace)) {
+      turn.abortReason = HOST_REMOVED_REASON;
+      turn.ac.abort();
+    } else {
+      sharedRecheck.watch();
+    }
+  }
   for (const read of liveReads) if (read.sessionId === sessionId) read.turn = turn;
   // worktree を使うターン。会話の id が決まったら台帳に控える
   turn.worktreeId = worktreeEntry?.id ?? null;
@@ -12387,7 +12482,7 @@ const compactionScheduler = createCompactionScheduler({
       && !blockingWaits().some(w => w.payload.sessionId === id);
   },
   compact: async (id, _sessionId, current) => {
-    if (current()) await runTurn({ sessionId: id, prompt: '/compact' }, () => {},
+    if (current()) await runTurn({ sessionId: id, prompt: '/compact', ...actorArgs(await sessionLastActor(id)) }, () => {},
       { compact: 'idle', ...idleCompactionGuards(current, () => sessionBusy(id)) });
   },
 });
@@ -12400,24 +12495,25 @@ async function compactionStartFailed(sessionId, trigger, err) {
   } catch (saveError) { console.error('  圧縮失敗の記録に失敗:', String(saveError?.message ?? saveError)); }
   emitGlobal({ type: 'compaction', sessionId, ...entry });
 }
-async function compactConversation(sessionId, trigger = 'manual') { return withWritableSession(sessionId, () => compactWritableConversation(sessionId, trigger)); }
-async function compactWritableConversation(sessionId, trigger = 'manual') {
+async function compactConversation(sessionId, trigger = 'manual', opts = {}) { return withWritableSession(sessionId, () => compactWritableConversation(sessionId, trigger, opts)); }
+async function compactWritableConversation(sessionId, trigger = 'manual', { actor } = {}) {
   const backend = await compactionBackend(sessionId);
   if (!backend?.capabilities?.compact) throw Object.assign(new Error(t('compaction.unsupported')), { code: 'UNSUPPORTED' });
+  const compactActor = actor === undefined ? await sessionLastActor(sessionId) : actor;
   if (sessionBusy(sessionId)) {
     if (queuedCompactions.has(sessionId)) return 'queued';
     queuedCompactions.add(sessionId);
     void (async () => {
       try {
         while (sessionBusy(sessionId)) await waitFree(sessionId, 30_000);
-        if (queuedCompactions.has(sessionId)) await runTurn({ sessionId, prompt: '/compact' }, () => {}, { compact: trigger });
+        if (queuedCompactions.has(sessionId)) await runTurn({ sessionId, prompt: '/compact', ...actorArgs(compactActor) }, () => {}, { compact: trigger });
       } catch (err) {
         await compactionStartFailed(sessionId, trigger, err);
       } finally { queuedCompactions.delete(sessionId); }
     })();
     return 'queued';
   }
-  return runTurn({ sessionId, prompt: '/compact' }, () => {}, { compact: trigger });
+  return runTurn({ sessionId, prompt: '/compact', ...actorArgs(compactActor) }, () => {}, { compact: trigger });
 }
 function notifyFree(id) {
   botHost?.onFree(id);
@@ -12678,7 +12774,8 @@ async function continueAfterHandoff(sessionId, kind, messageId) {
   // i18n-dynamic: browserHandoff.continue.
   const prompt = t(`browserHandoff.continue.${kind === 'connected' ? 'connected' : 'resumed'}`, { lng });
   // 委譲の子では「Chrome を戻した続き」の名札にし、完了通知のきっかけにする（人の指示には数えない）
-  return outbox.accept(sessionId, messageId, { prompt, ...(agentTasks.isChild(sessionId) ? { byHandoff: true } : {}) });
+  const actor = await sessionLastActor(sessionId);
+  return outbox.accept(sessionId, messageId, { prompt, ...(agentTasks.isChild(sessionId) ? { byHandoff: true } : {}), ...actorArgs(actor) });
 }
 
 // 再開を受け付けている最中の会話（二度押し・別の端末からの再開で二重に送らない）。
@@ -12714,7 +12811,8 @@ async function resumeWritableSession(sessionId, { onSettled, actor = null } = {}
     if (open.some(m => m.status === 'sending') || open[0]?.status === 'queued'
       || items.some(m => m.status === 'sent' && Date.parse(m.at) > interrupted.at)) throw resumeRunning();
     if (open.some(m => m.status === 'unknown')) throw Object.assign(new Error(t('resume.outboxUnknown')), { code: 'OUTBOX_UNKNOWN' });
-    const starter = actorFromArgs(actor) ? actorArgs(actor) : null;
+    const starterArgs = actorArgs(actor);
+    const starter = Object.keys(starterArgs).length ? starterArgs : null;
     const released = await outbox.retryPaused(sessionId, { failed: true, actor: starter });
     if (released.length) {
       sent = released;
@@ -12920,13 +13018,13 @@ async function holdBotSchedule(row) {
 const postScheduled = (row) => botHost.opsDeps().channels.post({ channelId: row.channelId, threadId: row.threadId, text: row.args.prompt,
   ...(row.args.attachments?.length ? { attachments: row.args.attachments } : {}), ...(row.args.to ? { to: row.args.to } : {}), ...(row.args.answerTo ? { answerTo: row.args.answerTo } : {}), clientId: row.clientId }, { kind: 'human' });
 
-async function scheduleSendMessage(input, by = 'human') { return withWritableSession(input.sessionId, () => scheduleWritableSendMessage(input, by)); }
-async function scheduleWritableSendMessage(input, by = 'human') {
+async function scheduleSendMessage(input, by = 'human', actor = null) { return withWritableSession(input.sessionId, () => scheduleWritableSendMessage(input, by, actor)); }
+async function scheduleWritableSendMessage(input, by = 'human', actor = null) {
   const { sessionId } = input ?? {};
   const gate = await botSession(sessionId) ? botHost.enablement : null;
   await gate?.requireEnabled();
   if (!sessionId || !refuseRetired(await resolveBackendForSession(sessionId))) throw new Error(t('session.notFound'));
-  const row = buildSendRow({ ...input, sessionId, by });
+  const row = buildSendRow({ ...input, ...actorArgs(actor), sessionId, by });
   const rows = schedule.list().filter(r => r.kind === 'send');
   const existing = rows.find(r => r.id === row.id);
   if (existing) {
@@ -12945,7 +13043,12 @@ wss.on("connection", (ws, req) => {
   const browserHandle = req.headers[BROWSER_SCOPE_HEADER];
   const browserScope = takeBrowserScope(browserHandle);
   if (browserHandle !== undefined && !browserScope) return ws.close(1008);
+  if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) return ws.close(4401, 'account');
   if (browserScope) browserConnections.set(ws, browserScope);
+  if (isNonOwnerScope(browserScope)) {
+    sharedWsConnections.add(ws);
+    sharedRecheck.watch();
+  }
   // Plus のブラウザーの接続が、端末のリモートと同じ命令を使えるか（'remote'）、そのワークスペースの会話だけか（'conversation'）
   const browserRemote = browserLevel(browserScope) === 'remote';
   // OS の操作（revealPath / openPath）を許すのは、サーバーのある PC の画面からの接続だけ（core/os-open.mjs）
@@ -13012,7 +13115,10 @@ wss.on("connection", (ws, req) => {
     const viewer = screencastClients.get(ws);
     if (viewer) chromeScreencastHub?.forget(viewer);
     // 共有ホストのメンバーの接続が切れた: Plus が外したときの切断（4401 'account'）かもしれないので、ホストの共有先を見直す
-    if (isNonOwnerScope(browserScope)) sharedRecheck.nudge();
+    if (isNonOwnerScope(browserScope)) {
+      sharedWsConnections.delete(ws);
+      sharedRecheck.nudge();
+    }
   });
 
   ws.on("message", async (raw) => {
@@ -13097,6 +13203,11 @@ wss.on("connection", (ws, req) => {
     let releaseUpdateGate;
     try {
       if (browserScope) {
+        if (isNonOwnerScope(browserScope) && sharedTurns.isRemoved(browserWorkspaceKey(browserScope))) {
+          reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
+          ws.close(4401, 'account');
+          return;
+        }
         let target = browserCommandTarget(msg.command, args, browserRemote ? 'remote' : 'conversation');
         if (msg.command === 'resolvePermission' && !args?.always && args?.scope !== 'always') {
           target = null;   // resolvePermission checks both the displayed conversation and the target.
@@ -14635,7 +14746,7 @@ serving = true;
 void announce();
 slowLog.startLoopMonitor({ getInFlight: () => wsInFlight });
 await Promise.all([...restoringAgentDecisions].map(([sessionId, { decision }]) => new Promise(started => {
-  void runTurn({ sessionId, prompt: '' }, started, { internal: true, quiet: true, pendingDecision: decision })
+  void sessionLastActor(sessionId).then(actor => runTurn({ sessionId, prompt: '', ...actorArgs(actor) }, started, { internal: true, quiet: true, pendingDecision: decision }))
     .catch(error => console.error('Could not resume Pleiad Agent decision:', String(error?.message ?? error)))
     .finally(() => {
       finalizeAdoptedCards(sessionId);
