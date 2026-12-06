@@ -83,6 +83,7 @@ import { isNextActionTarget, nextActionRequest } from './next-actions.mjs';
 import { modeFor, realDirectory, threadCwdAllowed } from './sessions.mjs';
 import { suggestThreadCwd } from './thread-cwd.mjs';
 import { antigravityRefusal } from '../backends/antigravity-limit.mjs';
+import { effectiveChildHosts } from '../remote/agent-protocol.mjs';
 
 /** ターンの投稿の本文を書き換える間隔の下限（ms）。全接続へ配る間隔と同じ */
 export const PROGRESS_INTERVAL_MS = 1000;
@@ -534,11 +535,12 @@ ${text}`;
         }
       }
       if (origin && unique.length) await channels.threads.update(channel.id, threadId, { origin }).catch((e) => log('could not write the thread origin:', errText(e)));
+      const bySession = extra.bySession ?? (kind === 'bot' ? post.turn?.sessionId ?? null : kind === 'agent' ? post.author?.sessionId ?? null : null);
       let addressed = null;
       for (const botId of unique) {
         if (held.has(botId)) continue;
         const nextAction = isNextActionTarget(post, channel, botId);
-        const deliver = signalApproval => wake({ botId, channel, threadId, post, nextAction, onApproval: signalApproval })
+        const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, nextAction, onApproval: signalApproval })
           .catch((e) => { log(`${botId} could not be woken:`, errText(e)); return null; });
         const woken = unique.length > 1 ? await untilApproval(deliver, onApproval) : await deliver(onApproval);
         if (heard.length) addressed = woken;
@@ -823,14 +825,14 @@ ${text}`;
   }
 
   /** 保存した選択のフォルダーが、今も使えるか（実パスのまま存在し、bot の今の触れてよいフォルダーの中か）。使えれば実パス、使えなければ null */
-  async function usablePlaceCwd(botId, saved, backend, targetMode = null) {
+  async function usablePlaceCwd(botId, saved, backend, targetMode = null, sessionMode = null) {
     const current = saved && await getBot(botId);
     if (!current || !backend) return null;
     const real = await realDirectory(saved);
     if (!real) return null;
     const modes = backend.modes();
-    // モードは bot の保存値を読む所と同じ規則で引く（別名は今のモードへ直し、知らない名前は控えめなものへ。空なら bot のモード）。生の名前で引いて外れると、制限なしモードの別名でも不必要に落ちる
-    return await threadCwdAllowed(current, real, modes[modeFor(modes, targetMode || current.mode)]) ? real : null;
+    // モードは bot の保存値を読む所と同じ規則で引く（別名は今のモードへ直し、知らない名前は控えめなものへ。空なら会話に保存したモード、無ければ bot のモード）。生の名前で引いて外れると、制限なしモードの別名でも不必要に落ちる
+    return await threadCwdAllowed(current, real, modes[modeFor(modes, targetMode || sessionMode || current.mode)]) ? real : null;
   }
 
   /** 次に作る会話の作業フォルダー: 入力欄で選んで保存したもの（channels.setThreadPlace）。無い・今は許されないなら null */
@@ -855,7 +857,7 @@ ${text}`;
     if (!bot) return null;
     if (bot.plain) return cwd;
     const selected = host.getBackend?.(backend ?? meta.backend ?? bot.backend);
-    return await usablePlaceCwd(botId, cwd, selected, mode ?? meta.mode ?? null);
+    return await usablePlaceCwd(botId, cwd, selected, mode, meta.mode ?? null);
   }
 
   /** 予約された作業場所だけを打ち消す（今のフォルダーを予約し直す。できなければ nextSettings から cwd を外す）。ほかの予約（モデル・モードなど）は残す */
@@ -882,14 +884,14 @@ ${text}`;
     const bot = await getBot(sb.botId);
     if (!bot || bot.plain) return;
     const backend = host.getBackend?.(reserved.backend ?? meta.backend ?? bot.backend);
-    const mode = reserved.mode ?? meta.mode ?? null;
-    if (await usablePlaceCwd(bot.id, reserved.cwd, backend, mode)) return;
+    const mode = reserved.mode || meta.mode || null;
+    if (await usablePlaceCwd(bot.id, reserved.cwd, backend, mode, meta.mode ?? null)) return;
     await dropReservedCwd(sessionId, meta);
     // スレッドに保存した選択にも使えないフォルダーが残っていれば外す（入力欄の表示と実態をそろえる）
     if (sb.channelId && threadId) {
       const th = await channels.threads.get(sb.channelId, threadId).catch(() => null);
       const saved = th?.placeChoice?.[bot.id]?.cwd;
-      if (saved && !(await usablePlaceCwd(bot.id, saved, backend, mode))) {
+      if (saved && !(await usablePlaceCwd(bot.id, saved, backend, mode, meta.mode ?? null))) {
         await channels.threads.update(sb.channelId, threadId, { placeChoice: { [bot.id]: { cwd: null } } }).catch(() => {});
       }
     }
@@ -950,8 +952,26 @@ ${text}`;
     return { channelId: channel.id, threadId, botId: bot.id, cwd: saved.cwd ?? null, childHosts: saved.childHosts ?? null, sessionId };
   }
 
+  /** 会話（sessionId）の「子にも許可」の実効の一覧（親の委譲の鎖との共通部分）。読めない・見つからない・壊れているときは []（閉じる側） */
+  async function readEffectiveChildHosts(sessionId) {
+    if (!sessionId || !host.store?.get) return [];
+    try {
+      const hosts = await effectiveChildHosts(sessionId, async (id) => {
+        const meta = await host.store.get(id);
+        const found = meta && typeof meta === 'object'
+          && Object.keys(meta).some((k) => k !== 'history' || (Array.isArray(meta.history) && meta.history.length > 0));
+        if (!found) throw new Error(`session not found: ${id}`);
+        if (meta.childHosts != null && !Array.isArray(meta.childHosts?.hosts)) throw new Error(`invalid childHosts: ${id}`);
+        return meta;
+      });
+      return Array.isArray(hosts) ? [...hosts] : hosts;
+    } catch {
+      return [];
+    }
+  }
+
   /** この bot の、このスレッド（DM なら DM）の会話。無ければ作る */
-  async function sessionFor({ bot, channel, threadId, post, backend = null, cwd = null, limitedSession = null, kind = 'thread', routineId = null, onApproval }) {
+  async function sessionFor({ bot, channel, threadId, post, bySession = null, backend = null, cwd = null, limitedSession = null, kind = 'thread', routineId = null, onApproval }) {
     const choose = async sessionId => {
       if (!limitedSession && sessionId && (active.has(sessionId) || starting.has(sessionId) || rt()?.turns?.has(sessionId))) {
         return botCandidates(botRoutingSettings(bot)).length > 1 ? { keep: true } : undefined;
@@ -1014,16 +1034,29 @@ ${text}`;
       const rootPost = threadId === post?.id ? post : await channels.getPost({ channelId: channel.id, postId: threadId }).catch(() => null);
       const rootText = rootPost?.text ?? '';
       const made = await bots.createSession({ botId: bot.id, channel, threadId, kind, ...(routineId ? { routineId } : {}), rootText, selection, ...(backend ? { backend } : {}), ...(cwd ? { cwd } : {}) });
-      // 「子にも許可」の初期値: 置き換え（existing）なら元の会話の一覧をそのまま（null も含む。あとから絞った許可を placeChoice で広げ直さない）。
-      // 最初の会話なら、先に人が選んだ一覧があればそれ、人が始めたスレッドの新しい会話は []（0 台）。「人が始めた」は、この投稿が人のものか、スレッドの最初の投稿（根）が人のもの。
-      // 人のスレッドの中で bot が別の bot を @ で呼んだ会話も [] から始める（呼んだ bot の許可は引き継がない）。
-      // ルーティン・AI・CLI が始める会話と、根が人でない DM の最上位は null（制限なし）のまま。反映に失敗したら開く側に倒さず、最初のターンを始めずに理由をスレッドへ出す
+      // 「子にも許可」の初期値: 置き換え（existing）なら元の会話の実効の一覧をそのまま（null も含む。あとから絞った許可を placeChoice で広げ直さない。読めないときは []）。
+      // 最初の会話なら、先に人が選んだ一覧があればそれ。根の投稿を読めなければ []（閉じる側）。
+      // 人が始めたスレッド（この投稿または根が人のもの）の新しい会話は []（0 台。人のスレッドの中で bot が別の bot を @ で呼んだ会話も [] で、呼び出し元の許可は引き継がない）。
+      // それ以外で bot・AI の投稿から始まる新しい会話は、呼び出し元の会話の実効の「子にも許可」（effectiveChildHosts）を上限・初期値にする（呼び出し元が [] なら []、不明・読めないなら []）。
+      // ルーティン（routine / system）が直接起こす会話は、人が作った定期実行なので null（制限なし）のまま。反映に失敗したら開く側に倒さず、最初のターンを始めずに理由をスレッドへ出す
       const savedChildHosts = th?.placeChoice?.[bot.id]?.childHosts;
-      const existingHosts = existing ? (await host.store?.get?.(existing).catch(() => null))?.childHosts?.hosts : null;
-      const humanStarted = post?.author?.kind === 'human' || rootPost?.author?.kind === 'human';
-      const initialChildHosts = existing ? (Array.isArray(existingHosts) ? existingHosts : null)
-        : Array.isArray(savedChildHosts) ? savedChildHosts
-        : (kind === 'thread' && humanStarted ? [] : null);
+      const callerSessionId = bySession
+        ?? (post?.author?.kind === 'bot' ? post.turn?.sessionId ?? null
+          : post?.author?.kind === 'agent' ? post.author.sessionId ?? null
+          : null);
+      const initialChildHosts = existing
+        ? await readEffectiveChildHosts(existing)
+        : Array.isArray(savedChildHosts)
+          ? savedChildHosts
+          : !rootPost
+            ? []
+            : (post?.author?.kind === 'human' || rootPost.author?.kind === 'human')
+              ? []
+              : (post?.author?.kind === 'bot' || post?.author?.kind === 'agent')
+                ? await readEffectiveChildHosts(callerSessionId)
+                : (post?.author?.kind === 'routine' || post?.author?.kind === 'system')
+                  ? null
+                  : [];
       if (initialChildHosts !== null && host.setChildHosts) {
         try {
           await host.setChildHosts(made.sessionId, initialChildHosts);
@@ -1053,13 +1086,13 @@ ${text}`;
    * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける。休憩中なら知らせずに配らない。
    * talkingTo: 聞こえた投稿が誰との話の続きか（bot の id。自分なら残さない）
    */
-  async function wake({ botId, channel, threadId, post, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, onApproval, onSession = null }) {
-    const args = { botId, channel, threadId, post, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession };
+  async function wake({ botId, channel, threadId, post, bySession = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, onApproval, onSession = null }) {
+    const args = { botId, channel, threadId, post, bySession, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession };
     if (bots.withActivity) return bots.withActivity(botId, () => wakeOwned(args));
     return wakeOwned(args);
   }
 
-  async function wakeOwned({ botId, channel, threadId, post, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession }) {
+  async function wakeOwned({ botId, channel, threadId, post, bySession, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession }) {
     if (closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     const bot = await getBot(botId);
     if (!bot) return null;
@@ -1067,7 +1100,7 @@ ${text}`;
     const hasAlternatives = botCandidates(botRoutingSettings(bot)).length > 1;
     if (!hasAlternatives && (heard ? resting.until(bot) : await restingWake(bot, channel, threadId))) return null;
     const sessionBot = mode ? { ...bot, mode } : bot;
-    const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });
+    const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, bySession, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });
     if (sessionId === undefined || closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     if (sessionId && onSession && await onSession(sessionId) === false) return null;
     if (!sessionId) {
@@ -1076,7 +1109,7 @@ ${text}`;
     }
     // 呼んだのが別の bot なら、この会話のターンが終わったときに返事を返す相手として残す（人・ルーティン・外から来た文には返さない）
     const caller = post.author?.kind === 'bot' && post.author.botId !== botId ? post.author.botId : null;
-    const item = await inbox.add({ sessionId, botId, channelId: channel.id, threadId, postId: post.id, nextAction, ...(caller ? { caller } : {}), ...(heard ? { heard: true } : {}), ...(heard && talkingTo && talkingTo !== botId ? { heardTo: talkingTo } : {}) });
+    const item = await inbox.add({ sessionId, botId, channelId: channel.id, threadId, postId: post.id, nextAction, ...(caller ? { caller } : {}), ...(bySession ? { bySession } : {}), ...(heard ? { heard: true } : {}), ...(heard && talkingTo && talkingTo !== botId ? { heardTo: talkingTo } : {}) });
     if (threadId) await bumpCalls(channel.id, threadId);
     await pump(sessionId);
     return { sessionId, itemId: item?.id ?? null };
@@ -1171,7 +1204,7 @@ ${text}`;
       if (manual && rec.threadId && rec.channelId === channel.id && (rec.threadId ?? null) === (group[0].threadId ?? null)) {
         const woke = await splitPost(rec).catch((e) => { log('could not split the turn post:', errText(e)); return null; });
         // 待たずに起こす（呼び合いが同時に起きても、この会話の配りが相手の配りを待って止まらない）
-        if (woke) Promise.resolve().then(() => route(woke, channel)).catch((e) => log('could not handle an @ in a reply:', errText(e)));
+        if (woke) Promise.resolve().then(() => route(woke, channel, { bySession: rec.sessionId })).catch((e) => log('could not handle an @ in a reply:', errText(e)));
       }
       let accepted = false;
       try {
@@ -2016,7 +2049,7 @@ ${text}`;
     if (woke) {
       try {
         const channel = await channels.get({ channelId: rec.channelId });
-        await route(woke, channel);
+        await route(woke, channel, { bySession: rec.sessionId });
       } catch (e) { log('could not handle an @ in a reply:', errText(e)); }
     }
     // 呼ばれて答えたなら、返事を呼んだ bot の会話へ返す（暗黙のメンションではなく「呼んだ相手が答えた」こと）

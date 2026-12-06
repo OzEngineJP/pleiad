@@ -141,5 +141,43 @@ export default async function(t) {
     await c.cmd('deleteUnsentSession', empty);
     t.ok('未送信セッションを明示的に削除', !(await row(empty.sessionId)));
     await c.cmd('deleteUnsentSession', { sessionId: id }).then(() => t.ok('送信済みを誤削除しない', false), () => t.ok('送信済みを誤削除しない', true));
+
+    // 未送信の bot 会話で別フォルダーを予約しても、人の既定（backend・model・mode）を上書きしない
+    const call = (op, args) => c.cmd('invoke', { op, args });
+    await call('settings.set', { key: 'botEnabled', value: true });
+    const botDirA = await fs.mkdir(path.join(dataDir, 'bot-dir-a'), { recursive: true }).then(() => fs.realpath(path.join(dataDir, 'bot-dir-a')));
+    const botDirB = await fs.mkdir(path.join(dataDir, 'bot-dir-b'), { recursive: true }).then(() => fs.realpath(path.join(dataDir, 'bot-dir-b')));
+    const botDirC = await fs.mkdir(path.join(dataDir, 'bot-dir-c'), { recursive: true }).then(() => fs.realpath(path.join(dataDir, 'bot-dir-c')));
+    await c.cmd('setPref', { key: 'backend', value: 'codex' });
+    await c.cmd('setPref', { key: 'model', value: 'fast', backend: 'fake' });
+    await c.cmd('setPref', { key: 'mode', value: 'auto', backend: 'fake' });
+    await c.cmd('setPref', { key: 'mode', value: 'readonly', backend: 'codex' });
+    const owl = await call('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake', model: 'smart' });
+    await call('bots.update', { botId: owl.id, folders: [{ path: botDirA, access: 'rw' }, { path: botDirB, access: 'rw' }, { path: botDirC, access: 'rw' }] });
+    const ch = await call('channels.create', { name: 'unsent-bot', members: [owl.id] });
+    // 先頭フォルダーを一時的に消して初回ターンを準備失敗させ、thread.sessions に未送信（unsent: true）の bot 会話が残る状況を作る
+    await fs.rmdir(botDirA);
+    const root = await call('channels.post', { channelId: ch.id, text: '@Owl echo:hi' });
+    const endAt = Date.now() + 15_000;
+    let botSid = null;
+    while (Date.now() < endAt) {
+      const read = await call('channels.read', { channelId: ch.id, threadId: root.id });
+      const th = read.threads?.[0];
+      if (th?.sessions?.[owl.id] && th.state === 'failed') { botSid = th.sessions[owl.id]; break; }
+      await new Promise(r => setTimeout(r, 40));
+    }
+    const beforePlace = botSid ? await row(botSid) : null;
+    await call('channels.setThreadPlace', { channelId: ch.id, threadId: root.id, botId: owl.id, cwd: botDirB });
+    const afterPlace = botSid ? await row(botSid) : null;
+    await c.cmd('setPref', { key: 'backend', value: 'fake' });
+    await call('channels.setThreadPlace', { channelId: ch.id, threadId: root.id, botId: owl.id, cwd: botDirC });
+    const afterSameBackend = botSid ? await row(botSid) : null;
+    t.ok('未送信の bot 会話で別のフォルダーを予約しても、人の既定のエージェント・モデル・承認モードが入らない',
+      Boolean(botSid) && beforePlace?.unsent === true
+      && afterPlace?.nextSettings?.cwd === botDirB && afterPlace?.nextSettings?.backend === 'fake'
+      && afterPlace?.nextSettings?.model === 'smart' && afterPlace?.nextSettings?.mode === undefined
+      && afterSameBackend?.nextSettings?.cwd === botDirC && afterSameBackend?.nextSettings?.backend === 'fake'
+      && afterSameBackend?.nextSettings?.model === 'smart' && afterSameBackend?.nextSettings?.mode === undefined,
+      JSON.stringify({ botSid, unsent: beforePlace?.unsent, afterPlace: afterPlace?.nextSettings, afterSameBackend: afterSameBackend?.nextSettings }));
   } finally { c.close(); await server.stop(); }
 }
