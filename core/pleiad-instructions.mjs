@@ -326,7 +326,8 @@ export function layerInstructions(host, account) {
     }
     if (h && (!a || h.on === false || h.pin === true || !isBuiltin(h.id))) { item.on = h.on; from.on = 'host'; }
     else { item.on = a?.on ?? h?.on ?? true; from.on = a?.on !== undefined ? 'account' : 'default'; }
-    item.layer = { account: Boolean(a), host: Boolean(h), from };
+    // accountOn は、この PC の上書きを除いたアカウントの層の入り切り（画面のアカウントの範囲のスイッチ用）。アカウントの層に行が無ければ null
+    item.layer = { account: Boolean(a), host: Boolean(h), accountOn: a ? (a.on ?? true) : null, from };
     return item;
   };
   const accountUser = account.filter(i => !isBuiltin(i.id));

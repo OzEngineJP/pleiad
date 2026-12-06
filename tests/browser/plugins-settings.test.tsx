@@ -14,11 +14,12 @@ import type { PluginsSource } from '../../web/ui/frame/settings/plugins/shared';
 
 // この環境では辞書ファイルを読めず、文は訳のキーのまま出る（ほかの画面の試験と同じ）。文面そのものは辞書のファイルで確かめる
 // 帯が渡す範囲。テストごとに差し替える
-const band = vi.hoisted(() => ({ current: null as null | { scope: 'host' | 'folder'; folder?: string } }));
+const band = vi.hoisted(() => ({ current: null as null | { scope: 'account' | 'host' | 'folder'; folder?: string } }));
 vi.mock('../../web/ui/frame/settings-scope', () => ({ useSettingScope: () => band.current }));
 
 const FOLDER = 'D:/demo/app';
 const HOST = { scope: 'host' as const };
+const ACCOUNT = { scope: 'account' as const };
 const IN_FOLDER = { scope: 'folder' as const, folder: FOLDER };
 const NO_FOLDER = { scope: 'folder' as const };
 
@@ -32,6 +33,7 @@ type Handler = (args: any) => unknown;
 function makeSource(handlers: Record<string, Handler>) {
   const request = vi.fn(async (command: string, args?: any) => {
     const handler = handlers[command];
+    if (!handler && command === 'invoke') return { skills: [] };
     if (!handler) throw new Error(`unexpected command: ${command}`);
     return handler(args ?? {});
   });
@@ -52,19 +54,158 @@ test('desktopSettingsEntries: 範囲を持つのは指示・Skills・外部 MCP�
   expect(ids).toEqual(['instructions', 'skills', 'mcp', 'hooks', 'services']);
   for (const e of entries) {
     if (e.id === 'services') expect(e.scopes).toBeUndefined();
-    else expect(e.scopes).toEqual(['host', 'folder']);
+    else expect(e.scopes).toEqual(['account', 'host', 'folder']);
   }
   expect(desktopSettingsEntries({}, key => key).some(e => ['instructions', 'skills', 'mcp', 'hooks', 'services'].includes(e.id))).toBe(false);
 });
 
-test('Skills: 渡している Skill が無いときは短い案内だけで、追加ボタンもアカウントの層も出さない', async () => {
+test('Skills: Pleiad に登録する欄に「Skill を追加」を出し、エージェントの Skill が無い案内も出す', async () => {
   band.current = HOST;
   const { source, request } = makeSource({ docMatrix: () => docGrid([]) });
   const { container } = render(<SkillsSettings source={source} />);
   expect(await screen.findByText('settings.plugins.skillsEmpty')).toBeDefined();
-  expect(container.querySelector('.cx-add')).toBeNull();
-  expect(container.textContent).toBe('settings.plugins.skillsEmpty');
+  const add = container.querySelector('.cx-add');
+  expect(add?.textContent).toBe('settings.plugins.skillAdd');
+  expect(add?.querySelector('svg path')?.getAttribute('d')).toBe('M12 5v14M5 12h14');
   expect(request).toHaveBeenCalledWith('docMatrix', { kind: 'skill', place: 'default' });
+});
+
+test('Skills: 追加の流れはインラインのカードで、選んだ範囲を savePleiadSkill の scope に入れる', async () => {
+  band.current = ACCOUNT;
+  const { source, request } = makeSource({ docMatrix: () => docGrid([]) });
+  const { container } = render(<SkillsSettings source={source} />);
+  await screen.findByText('settings.plugins.skillsEmpty');
+  fireEvent.click(container.querySelector('.cx-add') as HTMLElement);
+  const form = await waitFor(() => container.querySelector('form.mcp-form') as HTMLFormElement);
+  expect(form.querySelector('.cx-khead .tbtn')).not.toBeNull();
+  const inputs = [...form.querySelectorAll('input')] as HTMLInputElement[];
+  fireEvent.change(inputs[0], { target: { value: 'daily-report' } });
+  fireEvent.change(inputs[1], { target: { value: '日報を作る' } });
+  fireEvent.change(form.querySelector('textarea') as HTMLTextAreaElement, { target: { value: '手順' } });
+  fireEvent.submit(form);
+  await waitFor(() => expect(request.mock.calls.some(c => c[0] === 'invoke' && c[1]?.op === 'context.savePleiadSkill')).toBe(true));
+  const call = request.mock.calls.find(c => c[0] === 'invoke' && c[1]?.op === 'context.savePleiadSkill');
+  expect(call?.[1]?.args).toMatchObject({ name: 'daily-report', description: '日報を作る', body: '手順', scope: 'account', on: true });
+});
+
+test('Skills: アカウントの範囲ではアカウントの Skill だけを出し、切り替えは account の層へ書く', async () => {
+  band.current = ACCOUNT;
+  const rows = [
+    { name: 'acct', description: 'account', source: 'account', on: true, places: 'all' },
+    { name: 'host-only', description: 'host', source: 'host', on: true, places: 'all' },
+  ];
+  const { source, request } = makeSource({
+    docMatrix: () => docGrid([]),
+    invoke: ({ op }: any) => (op === 'context.pleiadSkills' ? { skills: rows } : 'acct'),
+  });
+  const { container } = render(<SkillsSettings source={source} />);
+  await screen.findByText('acct');
+  expect(container.querySelector('.cx-pleiad-skills')?.textContent).toContain('acct');
+  expect(container.querySelector('.cx-pleiad-skills')?.textContent).not.toContain('host-only');
+  fireEvent.click(container.querySelector('.cx-pleiad-skills [data-key="acct"] .cx-sw') as HTMLElement);
+  await waitFor(() => expect(request.mock.calls.some(c => c[0] === 'invoke' && c[1]?.op === 'context.setPleiadSkill')).toBe(true));
+  const call = request.mock.calls.find(c => c[0] === 'invoke' && c[1]?.op === 'context.setPleiadSkill');
+  expect(call?.[1]?.args).toEqual({ name: 'acct', scope: 'account', on: false });
+});
+
+test('Skills: 切った Skill の編集で on を送らない（編集で勝手に入にならない）', async () => {
+  band.current = HOST;
+  const rows = [{ name: 'mine', description: '説明', source: 'host', on: false, places: 'all' }];
+  const { source, request } = makeSource({
+    docMatrix: () => docGrid([]),
+    invoke: ({ op }: any) => (op === 'context.pleiadSkills' ? { skills: rows, name: 'mine', description: '説明', body: '手順', source: 'host' } : 'mine'),
+  });
+  const { container } = render(<SkillsSettings source={source} />);
+  await screen.findByText('mine');
+  fireEvent.click(container.querySelector('.cx-pleiad-skills [data-key="mine"] .cx-tog') as HTMLElement);
+  const editButton = await waitFor(() => screen.getByText('settings.plugins.skillEdit'));
+  fireEvent.click(editButton);
+  await waitFor(() => expect(container.querySelector('form.mcp-form')).not.toBeNull());
+  const form = container.querySelector('form.mcp-form') as HTMLFormElement;
+  fireEvent.change(form.querySelector('textarea') as HTMLTextAreaElement, { target: { value: '手順を直した' } });
+  fireEvent.submit(form);
+  await waitFor(() => expect(request.mock.calls.some(c => c[1]?.op === 'context.savePleiadSkill')).toBe(true));
+  const args = request.mock.calls.find(c => c[1]?.op === 'context.savePleiadSkill')?.[1]?.args;
+  expect(args).toMatchObject({ name: 'mine', body: '手順を直した', scope: 'host' });
+  expect('on' in args).toBe(false);
+});
+
+test('Skills: アカウントの範囲では、この PC の上書きを除いたアカウントの層の値でスイッチを出し、上書きを注記する', async () => {
+  band.current = ACCOUNT;
+  // アカウントの層は入、この PC は切に上書き（重ねた値は切）
+  const rows = [{ name: 'acct', description: 'account', source: 'account', on: false, places: 'all', layers: { account: { on: true }, host: { on: false } } }];
+  const { source, request } = makeSource({
+    docMatrix: () => docGrid([]),
+    invoke: ({ op }: any) => (op === 'context.pleiadSkills' ? { skills: rows } : 'acct'),
+  });
+  const { container } = render(<SkillsSettings source={source} />);
+  await screen.findByText('acct');
+  const row = container.querySelector('.cx-pleiad-skills [data-key="acct"]') as HTMLElement;
+  expect(row.className).not.toContain('off');
+  expect(row.textContent).toContain('settings.plugins.hostOverrideOff');
+  fireEvent.click(row.querySelector('.cx-sw') as HTMLElement);
+  await waitFor(() => expect(request.mock.calls.some(c => c[1]?.op === 'context.setPleiadSkill')).toBe(true));
+  expect(request.mock.calls.find(c => c[1]?.op === 'context.setPleiadSkill')?.[1]?.args).toEqual({ name: 'acct', scope: 'account', on: false });
+});
+
+test('Skills: この PC の同名の Skill が覆っていても、アカウントの範囲ではアカウントの Skill の行を出して注記する', async () => {
+  band.current = ACCOUNT;
+  const rows = [{ name: 'same', description: 'host', source: 'host', shadows: true, on: true, places: 'all', layers: { account: null, host: { on: true } } }];
+  const { source } = makeSource({
+    docMatrix: () => docGrid([]),
+    invoke: ({ op }: any) => (op === 'context.pleiadSkills' ? { skills: rows } : 'same'),
+  });
+  const { container } = render(<SkillsSettings source={source} />);
+  await screen.findByText('same');
+  const row = container.querySelector('.cx-pleiad-skills [data-key="same"]') as HTMLElement;
+  expect(row.textContent).toContain('settings.plugins.skillShadowed');
+  expect(row.querySelector('.cx-sw')).toBeNull();
+});
+
+test('指示: アカウントの範囲では、この PC の上書きを除いた値でスイッチを出し、この PC で直した既定に「既定に戻す」を出さない', async () => {
+  band.current = ACCOUNT;
+  const base = { ...plyState.items[0], tag: 'default', modified: true };
+  const state = { ...plyState, items: [
+    // この PC で切に上書き（アカウントの層は入）
+    { ...base, id: 'o', name: '上書きされた決まり', on: false, layer: { account: true, host: true, accountOn: true, from: { on: 'host' } } },
+    // アカウントも切で、この PC も切（アカウントの層の値は切。重ねた値の逆ではない）
+    { ...base, id: 'p', name: '両方切の決まり', on: false, layer: { account: true, host: true, accountOn: false, from: { on: 'host' } } },
+    // この PC で本文を直した既定（アカウントの層は触っていない）
+    { ...base, id: 'm', name: 'この PC で直した既定', on: true, layer: { account: false, host: true, accountOn: null, from: { on: 'default', body: 'host' } } },
+    // アカウントの層が本文を直した既定
+    { ...base, id: 'u', name: 'アカウントで直した既定', on: true, layer: { account: true, host: false, from: { on: 'default', body: 'account' } } },
+  ] };
+  const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText('上書きされた決まり');
+  const over = container.querySelector('[data-id="o"]') as HTMLElement;
+  expect(over.className).not.toContain('off');
+  expect(over.textContent).toContain('settings.plugins.hostOverrideOff');
+  fireEvent.click(over.querySelector('.cx-sw') as HTMLElement);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'o', on: false, scope: 'account' }));
+  const both = container.querySelector('[data-id="p"]') as HTMLElement;
+  expect(both.className).toContain('off');
+  fireEvent.click(both.querySelector('.cx-sw') as HTMLElement);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'p', on: true, scope: 'account' }));
+  for (const id of ['m', 'u']) fireEvent.click(container.querySelector(`[data-id="${id}"] .cx-open`) as HTMLElement);
+  const resets = [...container.querySelectorAll('.cx-peek .btn')].filter(b => b.textContent === 'context.ply.reset');
+  expect(resets).toHaveLength(1);
+  expect(container.querySelector('[data-id="m"]')?.textContent).toContain('context.ply.badge.default');
+  expect(container.querySelector('[data-id="u"]')?.textContent).toContain('context.ply.badge.modified');
+});
+
+test('指示: アカウントの範囲では書き込みに scope account を付け、この PC だけの custom 行は出さない', async () => {
+  band.current = ACCOUNT;
+  const state = { ...plyState, items: [
+    { ...plyState.items[0], id: 'a', name: 'アカウントの決まり', layer: { account: true, host: false } },
+    { ...plyState.items[0], id: 'h', name: 'この PC だけの決まり', layer: { account: false, host: true } },
+  ] };
+  const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText('アカウントの決まり');
+  expect(container.textContent).not.toContain('この PC だけの決まり');
+  fireEvent.click(container.querySelector('[data-id="a"] .cx-sw') as HTMLElement);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'a', on: false, scope: 'account' }));
 });
 
 test('帯の範囲が書き込み先の層と一致する: この PC は place=default・cwd なし、フォルダーは絶対パス', async () => {
@@ -227,7 +368,7 @@ test('指示: PC 全体の指示はフォルダーの範囲では読み取りだ
   expect(hostView.container.querySelector('.cx-add')).not.toBeNull();
   const down = hostView.container.querySelectorAll('.tmove')[0].querySelectorAll('button')[1] as HTMLElement;
   fireEvent.click(down);
-  await waitFor(() => expect(host.request).toHaveBeenCalledWith('setPlyInstructions', { action: 'order', ids: ['b', 'a'] }));
+  await waitFor(() => expect(host.request).toHaveBeenCalledWith('setPlyInstructions', { action: 'order', ids: ['b', 'a'], scope: 'host' }));
   expect(host.request).toHaveBeenCalledWith('docMatrix', { kind: 'instruction', place: 'default' });
 });
 

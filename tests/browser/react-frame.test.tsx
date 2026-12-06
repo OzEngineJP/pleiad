@@ -158,15 +158,15 @@ test('the plugin page has one scope band for all five screens; the folder range 
   await screen.findByText('settings.plugins.skillsEmpty', {}, { timeout: 5000 });
   await waitFor(() => expect(lane().querySelectorAll('.settings-scope-band')).toHaveLength(1));
   const seg = () => [...lane().querySelectorAll<HTMLButtonElement>('.settings-scope-band .scope-header-bar-seg button')];
-  // この PC とフォルダーの 2 つだけ（アカウントの層は無い）。最初はこの PC
-  expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+  // アカウント・この PC・フォルダーの 3 つ。最初はこの PC
+  expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
   // 5 つの画面の見出しは残る（帯の下に重なる）
   expect(lane().querySelectorAll(':scope > .settings-section')).toHaveLength(5);
   const askedHost = request.mock.calls.filter(call => call[0] === 'docMatrix').map(call => (call[1] as { cwd?: string } | undefined)?.cwd);
   expect(askedHost.every(cwd => cwd === undefined)).toBe(true);
   // フォルダーが 1 つも無い範囲: 帯は 1 つのまま、画面ごとに「フォルダーが無い」と出し、フォルダーは読まない
   const before = request.mock.calls.length;
-  fireEvent.click(seg()[1]);
+  fireEvent.click(seg()[2]);
   await waitFor(() => expect(lane().querySelectorAll('.cx-empty')).not.toHaveLength(0));
   expect(lane().querySelectorAll('.settings-scope-band')).toHaveLength(1);
   expect(lane().textContent).toContain('settings.plugins.noFolder');
@@ -186,7 +186,7 @@ test('opening a plugin screen with a folder in the route lands on the folder ran
   });
   await waitFor(() => expect(document.querySelectorAll('.settings-scope-band')).toHaveLength(1));
   const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.settings-scope-band .scope-header-bar-seg button')];
-  await waitFor(() => expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'true']));
+  await waitFor(() => expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true']));
   await waitFor(() => expect(request.mock.calls.some(call => JSON.stringify(call[1] ?? {}).includes('D:/work/app'))).toBe(true));
 });
 
