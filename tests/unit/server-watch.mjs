@@ -57,6 +57,10 @@ export default async function (t) {
     {
       const nonStream = (c, f) => c.since(f).filter((e) => !streamEvents.has(e.type) && e.type !== "reply");
       const countsOf = (list) => list.reduce((m, e) => { const k = e.sessionId ? `${e.type}@${e.sessionId === x ? "x" : e.sessionId === y ? "y" : "?"}` : e.type; m[k] = (m[k] || 0) + 1; return m; }, {});
+      // 起動直後の plusBoot（/v1/auth/config の読み取り）が mark() と sleep の間に割り込むと、片方のソケットだけ
+      // plusStatus 等を拾って件数がずれる。先に読み込みを終え、両ソケットを 1 往復させてから境界を取る。
+      await runner.cmd("plusStatus").catch(() => {});
+      await Promise.all([phone.cmd("listSessions"), runner.cmd("listSessions")]);
       from = phone.mark(); runFrom = runner.mark();
       await runner.cmd("runTurn", { ...turn, prompt: "echo:開いていない会話の分の出来事", sessionId: x });
       await Promise.all([endOf(phone, x, from), endOf(runner, x, runFrom)]);
