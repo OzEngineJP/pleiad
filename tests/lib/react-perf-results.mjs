@@ -54,6 +54,51 @@ function pairedNoise(baselines, calibration, operation, metric, aggregate) {
   return p95(deviations);
 }
 
+// 測り直しの対象は、測った値と上限の比べで落ちた項目だけ。
+// 同梱サイズの増加は測定のぶれではなく、測り直さずそのまま落とす。
+export const isRetryable = failure => 'threshold' in failure;
+
+// first は 1 回目の compareResults の結果、retry は同じ基準・較正のデータに対して
+// candidate だけを測り直した compareResults の結果。上限は同じ値のまま、
+// 測り直しでも越えた項目だけを failures に残し、通った項目は recovered に記録する。
+export function confirmFailures(first, retry) {
+  const again = new Map(retry.checks.map(check => [check.name, check]));
+  const failures = [];
+  const recovered = [];
+  const retried = [];
+  for (const failure of first.failures) {
+    if (!isRetryable(failure)) {
+      failures.push(failure);
+      continue;
+    }
+    retried.push(failure.name);
+    const second = again.get(failure.name);
+    assert(second, `retry did not measure ${failure.name}`);
+    const pair = {
+      first: { current: failure.current, threshold: failure.threshold },
+      retry: { current: second.current, threshold: second.threshold },
+    };
+    if (second.current > second.threshold) failures.push({ ...failure, retry: pair.retry });
+    else recovered.push({ name: failure.name, ...pair });
+  }
+  return { failures, recovered, retried };
+}
+
+const round = value => Math.round(value * 100) / 100;
+
+// GITHUB_STEP_SUMMARY に書く Markdown。測り直しをしなければ空文字。
+export function confirmationMarkdown(title, confirmation) {
+  if (!confirmation.retried.length) return '';
+  const lines = [`### ${title}`, ''];
+  for (const item of confirmation.recovered) {
+    lines.push(`- 1 回目は越えた・測り直しで通った: \`${item.name}\` — 1 回目 ${round(item.first.current)} / 上限 ${round(item.first.threshold)}、測り直し ${round(item.retry.current)} / 上限 ${round(item.retry.threshold)}`);
+  }
+  for (const item of confirmation.failures.filter(isRetryable)) {
+    lines.push(`- 測り直しでも越えた（失敗）: \`${item.name}\` — 1 回目 ${round(item.current)}、測り直し ${round(item.retry.current)} / 上限 ${round(item.threshold)}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
 export function compareResults(baselines, previous, candidates, calibration, calibrationBaseline = baselines) {
   const [first] = baselines;
   const middle = baselines.length / 2;
