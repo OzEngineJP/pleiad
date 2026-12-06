@@ -25,6 +25,7 @@ import { groupTargets, expandGroups } from '../channels/group-mentions.mjs';
 import { OpError, defineOp } from './registry.mjs';
 import { humanOnlyFields } from './host.mjs';
 import { strongerMode } from '../bots/approval.mjs';
+import { widerChildHosts } from '../remote/agent-protocol.mjs';
 import { modePosition, scopeRank } from '../modes.mjs';
 
 const D = (id, key) => `agent:ops.channels.${id}.${key}`;
@@ -80,8 +81,8 @@ export async function authorOf(ctx) {
 /** 束縛された会話が bot の会話なら、その sidecar の bot（botId・kind・channelId・threadId）。そうでなければ null */
 const boundBot = async (ctx) => (ctx.actor?.sessionId ? (await ctx.botOfSession?.(ctx.actor.sessionId)) ?? null : null);
 
-/** この投稿が起こす宛先の bot のうち、動く承認モードが投稿の主体の会話より強いものの id（確認が要る）。route（core/bots/dispatch.mjs）と同じ宛先の決め方 */
-async function strongTargets(ctx, channelId, text, author) {
+/** この投稿が起こす宛先の bot のうち、動く承認モードが投稿の主体の会話より強いか、「子にも許可」が主体の会話より広いものの id（確認が要る）。route（core/bots/dispatch.mjs）と同じ宛先の決め方 */
+async function strongTargets(ctx, channelId, text, author, threadId) {
   if (!ctx.bots?.approvalOf || !ctx.channels.mentionsOf) return [];
   const channel = await ctx.channels.get({ channelId }).catch(() => null);
   if (!channel || channel.archivedAt) return [];
@@ -89,10 +90,26 @@ async function strongTargets(ctx, channelId, text, author) {
     ? (author.kind === 'bot' || !channel.botId ? [] : [channel.botId])
     : (await ctx.channels.mentionsOf(text, author, { channelId, actorWorkspaceId: ctx.actorWorkspaceId })).filter((m) => m !== 'you' && m !== author.botId);
   const subject = await ctx.modeOf?.(ctx.actor.sessionId);
+  const callerHosts = typeof ctx.effectiveChildHostsOf === 'function' && (author.kind === 'bot' || author.kind === 'agent')
+    ? await ctx.effectiveChildHostsOf(ctx.actor.sessionId)
+    : null;
+  const checkHosts = Array.isArray(callerHosts);
+  const th = checkHosts && threadId ? await ctx.channels.threads?.get?.(channelId, threadId).catch(() => null) : null;
   const held = [];
   for (const id of new Set(ids)) {
     const target = await ctx.bots.approvalOf({ botId: id });
-    if (target && strongerMode(target.entry, subject)) held.push(id);
+    if (target && strongerMode(target.entry, subject)) { held.push(id); continue; }
+    if (!checkHosts) continue;
+    let targetHosts = callerHosts;
+    if (channel.kind === 'dm' && !threadId) {
+      const dmBot = await ctx.bots.get?.({ botId: id }).catch(() => null);
+      targetHosts = dmBot?.dmSessionId ? await ctx.effectiveChildHostsOf(dmBot.dmSessionId) : null;
+    } else if (threadId) {
+      const existingSid = th?.sessions?.[id] ?? null;
+      if (existingSid) targetHosts = await ctx.effectiveChildHostsOf(existingSid);
+      else if (Array.isArray(th?.placeChoice?.[id]?.childHosts)) targetHosts = th.placeChoice[id].childHosts;
+    }
+    if (widerChildHosts(targetHosts, callerHosts)) held.push(id);
   }
   return held;
 }
@@ -550,8 +567,8 @@ export const channelOps = [
       }
       const origin = inThread && target === null ? { channelId: sb.channelId, threadId: sb.threadId } : undefined;
       await refuseReadOnlyElsewhere(ctx, { channelId: args.channelId, threadId: target });
-      // 起こす宛先に強い bot がいれば、投稿は残して起こさず、承認（channels.wake）を出す。人の投稿は確認しない
-      const held = author.kind === 'human' ? [] : await run(ctx, () => strongTargets(ctx, args.channelId, args.text, author));
+      // 起こす宛先に強い bot か「子にも許可」が広い会話があれば、投稿は残して起こさず、承認（channels.wake）を出す。人の投稿は確認しない
+      const held = author.kind === 'human' ? [] : await run(ctx, () => strongTargets(ctx, args.channelId, args.text, author, target));
       // 要確認の印は、実行を担う bot（ルーティンの実行を含む）だけが付けられる
       const saved = await run(ctx, () => ctx.channels.post({
         ...args, actorWorkspaceId: ctx.actorWorkspaceId, ...(files ? { attachments: files } : {}), ...(groupMentions ? { mentions: groupMentions } : {}), ...(sb?.taint ? { taint: sb.taint } : {}), ...(target !== undefined ? { threadId: target } : {}), ...(state && author.kind === 'bot' ? { state } : {}),

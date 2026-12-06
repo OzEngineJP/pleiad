@@ -121,6 +121,47 @@ export async function effectiveChildHosts(owner, getSession) {
 }
 
 /**
+ * 会話（sessionId）の「子にも許可」の実効の一覧（親の委譲の鎖との共通部分）。
+ * 読めない・見つからない・壊れている・鎖が深すぎるときは []（閉じる側）を返す
+ */
+export async function readEffectiveChildHosts(sessionId, getSession) {
+  if (!sessionId || typeof getSession !== 'function') return [];
+  try {
+    const hosts = await effectiveChildHosts(sessionId, async (id) => {
+      const meta = await getSession(id);
+      const found = meta && typeof meta === 'object'
+        && Object.keys(meta).some((k) => k !== 'history' || (Array.isArray(meta.history) && meta.history.length > 0));
+      if (!found) throw new Error(`session not found: ${id}`);
+      if (meta.childHosts != null && !Array.isArray(meta.childHosts?.hosts)) throw new Error(`invalid childHosts: ${id}`);
+      return meta;
+    });
+    return Array.isArray(hosts) ? [...hosts] : hosts;
+  } catch {
+    return [];
+  }
+}
+
+/** 起こす側（target）の「子にも許可」が、呼び出し元（caller）より広いか（null は制限なし） */
+export function widerChildHosts(target, caller) {
+  if (!Array.isArray(caller)) return false;
+  if (!Array.isArray(target)) return true;
+  const allowed = new Set(caller);
+  return target.some((h) => !allowed.has(h));
+}
+
+/**
+ * 元の会話（fromId）の「子にも許可」の実効の一覧を、新しい会話（toId）へ写す。
+ * 元に一覧が無ければ何も書かない（制限なしのまま）。読めない・壊れているときは []（どこへも任せない）を書く
+ */
+export async function inheritChildHosts({ store, fromId, toId, who = { by: 'human' }, via, reason, at = new Date().toISOString() }) {
+  if (!fromId || !toId || !store?.get || !store?.setSessionData) return;
+  const hosts = await readEffectiveChildHosts(fromId, (id) => store.get(id));
+  if (hosts === null) return;
+  await store.setSessionData(toId, 'childHosts', { hosts, by: who.by, via, at, ...(who.bySession ? { bySession: who.bySession } : {}) });
+  await store.recordChange?.(toId, { ...who, via, field: 'childHosts', from: null, to: hosts, reason: reason ?? via });
+}
+
+/**
  * 端末が送る依頼元。形を正規化する（承認モードの位置は core/modes.mjs の modePosition と同じ形。不明な値は弱い側へ）。
  * childHosts は依頼元の会話の「子にも許可」のホスト。送られたときだけ載せる（古い端末は送らないので、載らない = 一覧の制限なし）
  */
