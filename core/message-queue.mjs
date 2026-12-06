@@ -1,6 +1,7 @@
 // Durable acceptance is separate from execution. A lost backend acknowledgement
 // is never retried automatically: the original may already have been consumed.
 import { t } from './i18n.mjs';
+import { sameActor } from './remote/shared-host.mjs';
 export function createMessageQueue({ store, active, start, changed, delivered, applyReserved = null, prepare = null, discard = null }) {
   const locks = new Map();
   const workers = new Map();
@@ -191,6 +192,7 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
         for (const item of items) {
           if (item.status !== 'queued' || !match(item)) continue;
           item.status = 'paused';
+          item.held = 'hostRemoved';
           dirty = true;
         }
         if (dirty) await save(id, items);
@@ -216,6 +218,8 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
       const ids = [];
       for (const item of items) {
         if (item.status !== 'paused' && !(failed && item.status === 'failed')) continue;
+        if (item.held === 'hostRemoved' && !sameActor(actor ?? null, item.args)) continue;
+        delete item.held;
         item.status = 'queued'; item.error = null; item.connectorsError = null;
         if (actor !== undefined) item.args = applyActor(item.args, actor);
         ids.push(item.id);
@@ -330,6 +334,8 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
             ? { actorUid: args.actorUid, actorWorkspace: args.actorWorkspace } : null;
           for (const pending of items) {
             if (pending.status !== 'paused') continue;
+            if (pending.held === 'hostRemoved' && !sameActor(incomingActor, pending.args)) continue;
+            delete pending.held;
             pending.status = 'queued';
             pending.error = null;
             delete pending.connectorsError;
@@ -351,6 +357,7 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
         if (!item || ['sent', 'sending', 'cancelled'].includes(item.status)) throw new Error(t('queue.notEditable'));
         if (!['cancel', 'retry'].includes(action)) throw new Error(t('queue.invalidAction'));
         item.status = action === 'cancel' ? 'cancelled' : 'queued';
+        if (action === 'retry') delete item.held;
         item.error = null;
         delete item.dispatch;
         delete item.connectorsError;

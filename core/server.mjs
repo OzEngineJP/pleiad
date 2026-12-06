@@ -150,7 +150,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, isNonOwnerScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -6628,7 +6628,7 @@ const opsActorIsNonOwner = async (actor, workspaceId) => {
   const live = runtime.turns.get(sid);
   if (live) return Boolean(live.actor);
   if (await sessionLastActor(sid)) return true;
-  return Boolean(workspaceId && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId)));
+  return Boolean(workspaceId && (SHARED_HOST_DECLARED || testSharedHost) && (sharedTurns.isShared(workspaceId) || sharedTurns.isRemoved(workspaceId)));
 };
 
 const opsConversations = {
@@ -12811,7 +12811,8 @@ async function resumeWritableSession(sessionId, { onSettled, actor = null } = {}
     if (open.some(m => m.status === 'sending') || open[0]?.status === 'queued'
       || items.some(m => m.status === 'sent' && Date.parse(m.at) > interrupted.at)) throw resumeRunning();
     if (open.some(m => m.status === 'unknown')) throw Object.assign(new Error(t('resume.outboxUnknown')), { code: 'OUTBOX_UNKNOWN' });
-    const starter = actorFromArgs(actor) ? actorArgs(actor) : null;
+    const starterArgs = actorArgs(actor);
+    const starter = Object.keys(starterArgs).length ? starterArgs : null;
     const released = await outbox.retryPaused(sessionId, { failed: true, actor: starter });
     if (released.length) {
       sent = released;

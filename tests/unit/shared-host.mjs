@@ -412,6 +412,8 @@ export default async function (t) {
       !/sharedTurns\.note\(/.test(src) && /runtime\.turns\.set\(turn\.key,\s*turn\);\s*\r?\n[^\n]*\r?\n\s*sharedTurns\.start\(turn\.key,\s*turn\.actor\)/.test(src) && /runtime\.turns\.delete\(turn\.key\);\s*\r?\n\s*sharedTurns\.clear\(turn\.key\)/.test(src));
     t.ok('配線: 画面の中断コマンドからは hostRemoved を渡せない（内部の中断だけ）', /internal\s*&&\s*reason\s*===\s*HOST_REMOVED_REASON/.test(src));
     t.ok('配線: アカウントの同期で、メンバーの端末を自分のものとして外さない', /plusDeviceBelongsTo\(d,\s*uid\)/.test(src));
+    t.ok('配線: 共有ワークスペースだけを根拠にメンバーへ倒す最後の段は、宣言 ON（試験の口を含む）のときだけ効く',
+      /SHARED_HOST_DECLARED\s*\|\|\s*testSharedHost/.test(src) && /sharedTurns\.isShared\(workspaceId\)\s*\|\|\s*sharedTurns\.isRemoved\(workspaceId\)/.test(src));
 
     // outbox の retryPaused / accept(resumePaused) / action(retry) が actorUid・actorWorkspace を再開した人に合わせる
     const memStore = new Map([['s1', { outbox: [] }]]);
@@ -455,6 +457,18 @@ export default async function (t) {
     t.ok('outbox pauseMatching: 外されたワークスペースのメンバー項目だけ actorUid を保ったまま paused にし、オーナー項目は queued のまま',
       pausedMem?.status === 'paused' && pausedMem?.args?.actorUid === MEMBER && keptOwn?.status === 'queued',
       JSON.stringify({ pausedMem, keptOwn }));
+    await queue.accept('s1', 'm-own-after-remove', { prompt: 'owner-after-remove' }, { resumePaused: true });
+    await queue.retryPaused('s1', { failed: true, actor: null });
+    await queue.accept('s1', 'm-other-after-remove', { prompt: 'other-after-remove', actorUid: 'user-3', actorWorkspace: TENANT }, { resumePaused: true });
+    const heldAfterOthers = (await queue.list('s1')).find(m => m.id === 'm-mem-5678');
+    t.ok('outbox hostRemoved 保留: 持ち主・別メンバーの送信や持ち主の再開では actorUid を書き換えず paused のまま',
+      heldAfterOthers?.status === 'paused' && heldAfterOthers?.held === 'hostRemoved' && heldAfterOthers?.args?.actorUid === MEMBER,
+      JSON.stringify(heldAfterOthers));
+    await queue.accept('s1', 'm-same-after-reshare', { prompt: 'same-after-reshare', actorUid: MEMBER, actorWorkspace: TENANT }, { resumePaused: true });
+    const releasedSame = (await queue.list('s1')).find(m => m.id === 'm-mem-5678');
+    t.ok('outbox hostRemoved 保留: 再共有後に同じ始めた人が送れば queued に戻し、印を外す',
+      releasedSame?.status === 'queued' && releasedSame?.held === undefined && releasedSame?.args?.actorUid === MEMBER,
+      JSON.stringify(releasedSame));
   }
 
   // ---- 6) 外されたとき: 非オーナーが始めた動いているターンだけを止める（台帳の部品）
@@ -969,6 +983,12 @@ async function runServerIntegration(t) {
     t.ok('統合 G1: 外された後に持ち主のターンが終わっても、送信待ちのメンバーの項目は保留のままで走り出さない（actorUid も保つ）',
       g1Item?.status === 'paused' && g1Item?.args?.actorUid === MEMBER && g1Item?.args?.actorWorkspace === TENANT && !(await isRunning(sG1)),
       JSON.stringify({ g1Item, running: await isRunning(sG1) }));
+    await admin.cmd('sendMessage', { sessionId: sG1, messageId: 'msg-g1-own-after', prompt: 'echo:owner-after-remove' });
+    await sleep(300);
+    const g1HeldAfterOwner = (await admin.cmd('listMessages', { sessionId: sG1 })).find(m => m.id === 'msg-g1-mem-001');
+    t.ok('統合 G1 負例: 外した後に持ち主が同じ会話へ送っても、メンバー項目は actorUid を保ったまま paused',
+      g1HeldAfterOwner?.status === 'paused' && g1HeldAfterOwner?.args?.actorUid === MEMBER && g1HeldAfterOwner?.args?.actorWorkspace === TENANT,
+      JSON.stringify(g1HeldAfterOwner));
     const g7NewSession = await refuses(memWs.cmd('newSession', { backend: 'fake', cwd: scratch }));
     let g7RejoinRefused = false;
     try { await connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair: memKey, ticket: await makeMemberTicket(memKey, TENANT, MEMBER) }); }
@@ -997,13 +1017,17 @@ async function runServerIntegration(t) {
     t.ok('統合 B2(resume): メンバーが resume に actorUid を混ぜて送るとスキーマで断られる',
       (await refuses(memWs.cmd('resume', { sessionId: sMemResume, actorUid: 'spoofed-on-resume' }))) === 'INVALID');
     await memWs.cmd('resume', { sessionId: sMemResume });
-    await admin.cmd('resume', { sessionId: sOwnerResume });
-    await until(async () => await isRunning(sMemResume) && await isRunning(sOwnerResume), 10_000, '再開した 2 ターンが走り出す');
+    await until(() => isRunning(sMemResume), 10_000, 'メンバーの再開ターンが走り出す');
+    const ownerHeldBeforeRetry = (await admin.cmd('listMessages', { sessionId: sOwnerResume })).find(m => m.id === 'msg-or-000002');
+    await admin.cmd('messageAction', { sessionId: sOwnerResume, messageId: 'msg-or-000002', action: 'retry' });
+    await until(() => isRunning(sOwnerResume), 10_000, 'オーナーの 1 件再送ターンが走り出す');
     const memResumeItem = (await admin.cmd('listMessages', { sessionId: sMemResume })).find(m => m.id === 'msg-mr-000002');
     const ownerResumeItem = (await admin.cmd('listMessages', { sessionId: sOwnerResume })).find(m => m.id === 'msg-or-000002');
-    t.ok('統合 B2(resume): メンバーの再開は actorUid=MEMBER を載せ、オーナーの再開は actorUid を外す',
-      memResumeItem?.args?.actorUid === MEMBER && memResumeItem?.args?.actorWorkspace === TENANT && ownerResumeItem?.args?.actorUid === undefined,
-      JSON.stringify({ mem: memResumeItem?.args, owner: ownerResumeItem?.args }));
+    t.ok('統合 B2(resume): メンバーの再開は actorUid=MEMBER を保って戻し、オーナーのまとめ再開では戻さず、1 件再送ではオーナーの項目にする',
+      memResumeItem?.args?.actorUid === MEMBER && memResumeItem?.args?.actorWorkspace === TENANT
+      && ownerHeldBeforeRetry?.status === 'paused' && ownerHeldBeforeRetry?.args?.actorUid === MEMBER
+      && ownerResumeItem?.args?.actorUid === undefined,
+      JSON.stringify({ mem: memResumeItem, before: ownerHeldBeforeRetry, owner: ownerResumeItem }));
 
     // もう一度 TENANT を外す → メンバーが再開した方だけ止まり、オーナーが再開した方は続く
     plus.state.hosts[hostId].workspaces = [];
