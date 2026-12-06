@@ -1361,6 +1361,8 @@ const SUITES = [
   './unit/bot-instructions.mjs',
   // ほかのスレッド・DM で進めている自分の作業の一覧（行・作業中は全部・溢れは件数・差分）と todos.list { botId: 'self' }
   './unit/bot-other-threads.mjs',
+  // スレッドの bot の ToDo は「bot とスレッド」の持ち物（#462）: 候補の切り替えで会話が変わっても同じ一覧・委譲の反映・別の bot と混ざらない・チャンネル削除・形式 6 → 7 の移行
+  './unit/bot-thread-todos.mjs',
   // --- memory (S3) ---
   // 正本（markdown・log.jsonl・手で壊した行・墓石・rev）と、索引（FTS5 と、node:sqlite を読み込めないときの走査・壊れた索引の作り直し）
   './unit/memory-store.mjs',

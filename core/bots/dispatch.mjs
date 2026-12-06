@@ -70,6 +70,7 @@ import { agentT } from '../i18n.mjs';
 import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS } from '../channels/types.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
+import { todoScopeOf } from './todo-scope.mjs';
 import { createInboxStore } from './inbox.mjs';
 import { strongerMode } from './approval.mjs';
 import { createResting } from './resting.mjs';
@@ -1328,7 +1329,7 @@ ${text}`;
     } catch (e) { log('could not check the persona of a conversation:', errText(e)); }
     if (!rec.inner && host.todos) {
       try {
-        const { items } = host.todos.list({ id: sessionId });
+        const { items } = host.todos.list(todoScopeOf(sessionId, sb));
         const { text, versions } = todoContext({ items, previous: sb.snapshotDue ? {} : sb.todoVersions,
           wrap: body => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body) });
         rec.todoVersions = versions;
