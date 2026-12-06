@@ -49,6 +49,8 @@ function markSvg(kind) {
   if (kind === 'wait') return '<svg viewBox="0 0 16 16" aria-hidden="true"><circle class="dotted" cx="8" cy="8" r="6"/></svg>';
   return '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg>';
 }
+/** 印の SVG を host に入れる（ToDo の印と同じ形・描き方。入力欄の「/」の読み込みの ✓ も使う） */
+export function setMark(host, kind) { host.innerHTML = markSvg(kind); }
 // i18n-dynamic: todo.status.
 // i18n-dynamic: todo.view.
 // i18n-dynamic: todo.links.kind.
@@ -641,7 +643,7 @@ export function createSessionTodo(o) {
     const node = els.get(it.id), p = node._p, kind = kindOf(it, S.hasDependencies);
     if (node.dataset.kind !== kind) {
       node.classList.toggle('just', kind === 'done' && !!node.dataset.kind);
-      node.dataset.kind = kind; p.mark.innerHTML = markSvg(kind);
+      node.dataset.kind = kind; setMark(p.mark, kind);
     }
     p.mark.setAttribute('aria-checked', it.status === 'done' ? 'true' : 'false');
     p.mark.setAttribute('aria-label', t('todo.markLabel', { text: it.text, status: statusLabel(kind) }));

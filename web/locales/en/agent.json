@@ -1776,7 +1776,11 @@
         "cursor": "The next value of the previous result. Continues from there.",
         "maxChars": "The most characters of one body (default 2000, at most 20000). Longer text is cut and marked truncated.",
         "backend": "The agent id (claude, codex and so on). From a conversation, omit it to use that conversation's agent.",
-        "skillName": "The Skill name (lowercase letters, digits, hyphens; up to 64 characters)."
+        "skillName": "The Skill name (lowercase letters, digits, hyphens; up to 64 characters).",
+        "progressive": "Used only by the screen (the composer's \"/\"). true returns what has been read so far, and the rest is fetched with scan and after. Agents and the CLI leave it out.",
+        "skillScan": "Used only by the screen. The scan (the id of the running read) from the previous result; pass it to fetch the rest.",
+        "skillAfter": "Used only by the screen. How many items it already has; the call waits until there are more than that.",
+        "skillGen": "Used only by the screen. The order generation it already has; if it differs from the server's, the whole list is returned again."
       },
       "settings": {
         "summary": "Context settings (where instructions, Skills and external MCP are read from, and who owns them): the default and the per-place overrides."
