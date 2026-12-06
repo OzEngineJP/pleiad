@@ -6,9 +6,9 @@ export function emitter() {
     emit() { for (const fn of [...listeners]) fn(); },
   };
 }
-export const desktop = () => Boolean(window.plyDesktop) && !window.plyRemote;
+export const desktop = () => Boolean(globalThis.window?.plyDesktop) && !globalThis.window?.plyRemote;
 export const openPopup = () => {
   if (desktop()) return null;
-  try { const popup = window.open('', '_blank'); if (popup) popup.opener = null; return popup; } catch { return null; }
+  try { const popup = globalThis.window?.open?.('', '_blank') ?? null; if (popup) popup.opener = null; return popup; } catch { return null; }
 };
 export const closePopup = record => { try { record?.popup?.close?.(); } catch {} if (record) record.popup = null; };

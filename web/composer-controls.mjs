@@ -218,7 +218,7 @@ export function panel(chip, pop, { align = "left", render, onShow, onHide, width
       self.hide();
       return;
     }
-    const after = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const after = (a, b) => Boolean(typeof Node === "function" && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     // モデルの面（2 段の面）: ↑↓ で行・エフォートの棒・検索の欄を上から順に移る（端で止まる）。
     // 押せない行の中の操作（使えないエージェントの「入れる」など）からは、その前後の行へ
@@ -552,7 +552,7 @@ function opButton(cls, label) {
 
 /** 行の操作（web/agent-row-core.mjs の condensed の op）を、メニューのボタンにする。DOM がそのまま来たもの（Pleiad Agent の案内）は触らない */
 function agentOpEl(op) {
-  if (!op || op instanceof Node) return op;
+  if (!op || (typeof Node === "function" && op instanceof Node) || typeof op.nodeType === "number" || typeof op.tagName === "string") return op;
   const b = opButton(op.className, op.label);
   if (op.act) b.dataset.act = op.act;
   if (op.aria) b.setAttribute("aria-label", op.aria);
