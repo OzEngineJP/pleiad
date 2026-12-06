@@ -180,6 +180,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   const remembered = connection => [connection.account?.accountId, connection.tenant?.id];
 
   function closeRemote(connection) {
+    connection.remoteRun = (connection.remoteRun ?? 0) + 1;
     connection.workerReady = false;
     clearTimeout(connection.reopen);
     connection.socket?.close();
@@ -253,6 +254,23 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       : error.status === 403 || error.status === 404 ? 'access-denied' : 'error';
     closeRemote(connection);
     emit(connection, state, { reason: error.code, httpStatus: error.status });
+  }
+
+  async function confirmTicket404(connection, target, remoteRun) {
+    try {
+      const listed = await listHosts(connection);
+      if (connection.signal.aborted || connection.remoteRun !== remoteRun) return;
+      if (listed.hosts.some(host => host.id === target.id)) {
+        emit(connection, 'access-denied', { reason: 'host_unavailable', httpStatus: 404 });
+        return;
+      }
+      hostMemory.forget(connection.account.accountId, connection.tenant.id, target.id);
+      markHost(connection, target.id, false);
+      emit(connection, 'access-denied', { reason: 'host_removed', httpStatus: 404 });
+    } catch (error) {
+      if (connection.remoteRun !== remoteRun) return;
+      failure(connection, error);
+    }
   }
 
   /**
@@ -433,7 +451,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
           else if (connection.ticketError?.code === 'reauth_required') {
             emit(connection, 'sign-in-required', { reason: connection.ticketError.code, httpStatus: connection.ticketError.status });
           } else if (!cloud && connection.ticketError?.status === 404) {
-            emit(connection, 'access-denied', { reason: 'host_removed', httpStatus: 404 });
+            void confirmTicket404(connection, target, connection.remoteRun);
           } else if (connection.ticketError) failure(connection, connection.ticketError);
           else emit(connection, 'stopped', { reason });
         }
