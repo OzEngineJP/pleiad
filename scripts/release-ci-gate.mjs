@@ -1,13 +1,15 @@
-// タグのリリースが、同じ commit の main の CI（test.yml の push の run）の成功をそのまま使えるかを決める。
+// タグのリリースが、同じ commit の CI（test.yml の push の run）の成功をそのまま使えるかを決める。
+// β・安定版は main の push の run、α（統合ブランチの commit）は同じタグ（alpha-v…）の push で起きた run を見る（gateTarget。docs/release-ci-reuse.md）。
 //
 //   node scripts/release-ci-gate.mjs --tag v0.7.4 [--sha <40 桁>] --repo OzEngineJP/pleiad [--wait-minutes 40] [--interval-seconds 30] [--missing-grace-minutes 5] [--request-timeout-seconds 20]
 //   --sha: evaluation-release の source のジョブが解いた commit。タグがもう別の commit を指していたら、判定を出さずに止める（終了コード 2）
 //
 // 結果（GITHUB_OUTPUT の decision）:
-//   reuse    … 同じ commit の test.yml（push・main）の最新の attempt で、必須のジョブがすべて success。release の npm test を省ける
-//   fallback … 使える成功が無い（run が無い・cancelled・skipped・一部だけ・期限までに終わらない・API の失敗）か、α のタグ（alpha-source。待たない）。release の中で npm test を全部回す
+//   reuse    … 同じ commit の test.yml（push。β・安定版は main、α は同じタグ）の最新の attempt で、必須のジョブがすべて success。release の npm test を省ける
+//   fallback … 使える成功が無い（run が無い・cancelled・skipped・一部だけ・期限までに終わらない・API の失敗）。release の中で npm test を全部回す
 //   失敗の終了コード … 同じ commit の CI が赤い（failure・timed_out・action_required・startup_failure）。公開しない
 // 読むのは GitHub の API だけ（GET）。トークンは GITHUB_TOKEN（actions: read）。値はログに出さない。理由と規則は docs/release-ci-reuse.md
+// α の run の head_branch はタグの名前（タグの push の run）。run が無い（その commit の test.yml がタグの push で回らない版）ときは、待った後に fallback
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,16 +30,16 @@ const RED = new Set(['failure', 'timed_out', 'action_required', 'startup_failure
  * 1 回分の状態（workflow・run・最新の attempt の jobs）から判定する。API は呼ばない。
  * @returns {{ verdict: 'reuse'|'fail'|'pending'|'fallback', reason: string, run?: object, notes: string[] }}
  */
-export function evaluate({ repo, sha, workflow, runs, jobsByRun, requiredJobs = REQUIRED_JOBS, skippedOnPush = SKIPPED_ON_PUSH }) {
+export function evaluate({ repo, sha, workflow, runs, jobsByRun, branch = BRANCH, requiredJobs = REQUIRED_JOBS, skippedOnPush = SKIPPED_ON_PUSH }) {
   const notes = [];
   if (!workflow) return { verdict: 'fallback', reason: 'workflow-missing', notes };
   if (workflow.path !== WORKFLOW_PATH) return { verdict: 'fallback', reason: `workflow-path:${workflow.path}`, notes };
   if (workflow.state !== 'active') return { verdict: 'fallback', reason: `workflow-state:${workflow.state}`, notes };
-  // API の絞り込みに頼らず、自分でも同じ commit・同じ workflow・main への push・同じリポジトリかを確かめる
+  // API の絞り込みに頼らず、自分でも同じ commit・同じ workflow・同じ ref（main、α はそのタグ）への push・同じリポジトリかを確かめる
   const candidates = [];
   for (const run of runs ?? []) {
     const why = run.head_sha !== sha ? 'sha' : run.workflow_id !== workflow.id ? 'workflow-id' : run.path !== WORKFLOW_PATH ? 'path'
-      : run.event !== 'push' ? 'event' : run.head_branch !== BRANCH ? 'branch'
+      : run.event !== 'push' ? 'event' : run.head_branch !== branch ? 'branch'
       : run.repository?.full_name !== repo || run.head_repository?.full_name !== repo ? 'repository' : null;
     if (why) notes.push(`run ${run.id}: ignored (${why})`);
     else candidates.push(run);
@@ -79,11 +81,22 @@ function evaluateRun(run, jobs, sha, requiredJobs, skippedOnPush) {
   return { verdict: 'reuse', reason: 'success' };
 }
 
+/**
+ * 判定に使う run の head_branch と、API でも branch を絞るか。
+ * β・安定版は main への push の run（API でも branch=main で絞る）。α は統合ブランチの commit で、main の CI の run を持たない。
+ * test.yml の on.push.tags が、α のタグ（alpha-v…）の push でも CI を回す。その run の head_branch はタグの名前なので、それと一致する run だけを使う
+ * （α は API の branch の絞り込みに頼らない。タグの名前での絞り込みの動きに依存せず、evaluate が 1 件ずつ head_branch を確かめる）
+ */
+export function gateTarget(tag) {
+  const alpha = releaseChannel.releaseKind(releaseChannel.versionOfTag(tag)) === 'alpha';
+  return alpha ? { branch: tag, filterBranch: false } : { branch: BRANCH, filterBranch: true };
+}
+
 /** GitHub の API から 1 回分の状態を読む。request(path) は JSON を返す（404 は null）。 */
-export async function readState({ request, repo, sha }) {
+export async function readState({ request, repo, sha, branch = BRANCH, filterBranch = true }) {
   const workflow = await request(`/repos/${repo}/actions/workflows/${WORKFLOW_PATH.split('/').pop()}`);
-  if (!workflow) return { repo, sha, workflow: null, runs: [], jobsByRun: {} };
-  const query = new URLSearchParams({ head_sha: sha, event: 'push', branch: BRANCH, per_page: '100' });
+  if (!workflow) return { repo, sha, branch, workflow: null, runs: [], jobsByRun: {} };
+  const query = new URLSearchParams({ head_sha: sha, event: 'push', ...(filterBranch ? { branch } : {}), per_page: '100' });
   const list = await request(`/repos/${repo}/actions/workflows/${workflow.id}/runs?${query}`);
   const runs = list?.workflow_runs ?? [];
   if ((list?.total_count ?? 0) > runs.length) throw new Error('Too many runs for one commit');
@@ -95,7 +108,7 @@ export async function readState({ request, repo, sha }) {
     if (page.total_count > page.jobs.length) throw new Error(`Too many jobs in run ${run.id}`);
     jobsByRun[run.id] = page.jobs;
   }
-  return { repo, sha, workflow, runs, jobsByRun };
+  return { repo, sha, branch, workflow, runs, jobsByRun };
 }
 
 // reuse と判定した run を読み直した結果が、判定に使った attempt のままの成功か
@@ -165,12 +178,6 @@ export function resolveTagCommit(tag, cwd = process.cwd()) {
   const sha = execFileSync('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], { cwd, encoding: 'utf8' }).trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Tag does not resolve to a commit');
   return sha;
-}
-
-/** α のタグなら、main の CI を読まずに fallback（全部のテストを回す）。ほかは null（main の CI を読む） */
-export function alphaGate(tag) {
-  if (releaseChannel.releaseKind(releaseChannel.versionOfTag(tag)) !== 'alpha') return null;
-  return { verdict: 'fallback', reason: 'alpha-source', notes: ['Alpha releases come from an integ/* branch, which has no main CI run; the release runs the full test'] };
 }
 
 /**
@@ -260,9 +267,11 @@ async function main() {
   const sha = resolveTagCommit(opt.tag ?? '');
   if (opt.sha !== undefined && (!/^[0-9a-f]{40}$/.test(opt.sha) || opt.sha !== sha)) throw new Error('Release tag no longer points at the commit resolved by the source job');
   const request = githubRequest({ token, apiUrl: process.env.GITHUB_API_URL || undefined, timeoutMs });
-  // α は統合ブランチ（integ/*）の commit で、main の CI の run が無い。待たずに release の中で全部のテストを回す（docs/desktop-releases.md「α 版」）
-  const result = alphaGate(opt.tag) ?? await waitForCi({
-    read: () => readState({ request, repo, sha }),
+  // α は統合ブランチ（integ/*）の commit で、main の CI の run が無い。同じタグの push の run（test.yml の on.push.tags）を β と同じ規則で読む（docs/desktop-releases.md「α 版」）
+  const target = gateTarget(opt.tag);
+  say(`reading push runs of ${target.branch} for ${sha}`);
+  const result = await waitForCi({
+    read: () => readState({ request, repo, sha, ...target }),
     confirm: run => request(`/repos/${repo}/actions/runs/${run.id}`),
     deadlineMs, intervalMs, missingGraceMs,
     log: say,
@@ -273,7 +282,7 @@ async function main() {
   say(`decision=${decision} reason=${result.reason}`);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary(report, sha));
   if (decision === 'fail') {
-    console.error(`::error::main CI is red for ${sha} (${commandText(result.reason)}). Fix main or re-run the failed jobs; the release is not published.`);
+    console.error(`::error::${target.branch === BRANCH ? 'main' : 'tag'} CI is red for ${sha} (${commandText(result.reason)}). Fix the branch or re-run the failed jobs; the release is not published.`);
     process.exitCode = 1;
     return;
   }

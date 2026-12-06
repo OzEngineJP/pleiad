@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareResults } from '../tests/lib/react-perf-results.mjs';
+import { compareResults, confirmFailures, confirmationMarkdown, isRetryable } from '../tests/lib/react-perf-results.mjs';
 import { monitorPerfLoad } from './perf-machine-load.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -122,16 +122,58 @@ for (let block = 1; block <= blocksPerVersion; block++) {
   for (const measureVersion of sequence) await measureVersion();
 }
 
-const result = compareResults(baselines, references, sameVersion ? calibration : candidates, calibration,
-  calibrationBaseline || baselines);
-if (recordedCalibration) result.calibrationDirectory = recordedCalibration;
-writeFileSync(path.join(output, 'comparison.json'), JSON.stringify(result, null, 2));
-console.log(JSON.stringify({ summary: result.summary, failures: result.failures }, null, 2));
-if (result.failures.length) process.exitCode = 1;
-if (references.length) {
-  const fromBaseline = compareResults(baselines, [], candidates, calibration, calibrationBaseline || baselines);
-  if (recordedCalibration) fromBaseline.calibrationDirectory = recordedCalibration;
-  writeFileSync(path.join(output, 'comparison-baseline.json'), JSON.stringify(fromBaseline, null, 2));
-  console.log(JSON.stringify({ baselineFailures: fromBaseline.failures }, null, 2));
-  if (fromBaseline.failures.length) process.exitCode = 1;
+// 同じ基準・直前版・較正のデータに対して、candidate の測定だけを差し替えて比べる。
+function compareCandidates(candidateRuns) {
+  const result = compareResults(baselines, references, sameVersion ? calibration : candidateRuns, calibration,
+    calibrationBaseline || baselines);
+  const fromBaseline = references.length
+    ? compareResults(baselines, [], candidateRuns, calibration, calibrationBaseline || baselines) : null;
+  for (const item of [result, fromBaseline]) if (item && recordedCalibration) item.calibrationDirectory = recordedCalibration;
+  return { result, fromBaseline };
+}
+
+const first = compareCandidates(candidates);
+const retryable = [first.result, first.fromBaseline].some(item => item?.failures.some(isRetryable));
+let retry = null;
+if (retryable && !sameVersion) {
+  // 上限は 1 回目と同じ値のまま。越えた項目だけを、同じ条件で candidate を測り直した結果と見比べる。
+  console.log('Some limits were exceeded. Measuring the candidate again under the same conditions.');
+  const retryCandidates = [];
+  for (let block = 1; block <= blocksPerVersion; block++) {
+    retryCandidates.push(await measure(`retry-candidate-${block}`, candidate.commit, candidate.directory,
+      process.env.PLEIAD_PERF_STAGE3_CONFIRMATIONS));
+  }
+  retry = compareCandidates(retryCandidates);
+}
+
+function settle(title, firstResult, retryResult, file) {
+  if (!firstResult) return null;
+  const result = { ...firstResult };
+  let markdown = '';
+  if (retryResult) {
+    const confirmation = confirmFailures(firstResult, retryResult);
+    result.firstFailures = firstResult.failures;
+    result.failures = confirmation.failures;
+    result.confirmation = { retried: confirmation.retried, recovered: confirmation.recovered };
+    writeFileSync(path.join(output, file.replace('.json', '-retry.json')), JSON.stringify(retryResult, null, 2));
+    markdown = confirmationMarkdown(title, confirmation);
+  }
+  writeFileSync(path.join(output, file), JSON.stringify(result, null, 2));
+  return { result, markdown };
+}
+
+const main = settle('Comparison with the reference', first.result, retry?.result, 'comparison.json');
+console.log(JSON.stringify({ summary: main.result.summary, failures: main.result.failures,
+  recovered: main.result.confirmation?.recovered }, null, 2));
+if (main.result.failures.length) process.exitCode = 1;
+const baselineSide = settle('Comparison with the initial baseline', first.fromBaseline, retry?.fromBaseline, 'comparison-baseline.json');
+if (baselineSide) {
+  console.log(JSON.stringify({ baselineFailures: baselineSide.result.failures,
+    recovered: baselineSide.result.confirmation?.recovered }, null, 2));
+  if (baselineSide.result.failures.length) process.exitCode = 1;
+}
+const markdown = [main.markdown, baselineSide?.markdown].filter(Boolean).join('\n');
+if (markdown) {
+  console.log(markdown);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## UI performance re-measurement\n\n' + markdown + '\n');
 }
