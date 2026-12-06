@@ -1,6 +1,7 @@
 // 記憶の整理の AI 呼び出しの払い先（料金 v2）: 整理する bot のワークスペースを払い先にし、
 // 同じ束に別のワークスペースの bot が居ても分けて呼ぶ。個人の bot は今までどおり tenantId null。
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import { createMemoryLearner } from '../../core/memory/learn.mjs';
 import { PlusError } from '../../core/plus/client.mjs';
 import { PlusModelError } from '../../core/plus/model-connection.mjs';
 import { clock } from '../../core/routines/clock.mjs';
+import { startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
 
 export const name = 'memory-learn-billing';
 export const title = '記憶の整理の払い先: 整理する bot のワークスペース。混在は分け、個人は tenantId null のまま';
@@ -121,6 +123,7 @@ export default async function (t) {
   await billingGroupFailure(t);
   await orgCreditExhaustionDoesNotStarvePersonal(t);
   await sameChannelDoubleBilling(t);
+  await pleiadAgentManagedFailures(t);
 }
 
 /** 払い先を読めない bot は unavailable の群になり、個人の群に混ざらない */
@@ -418,6 +421,149 @@ async function orgCreditExhaustionDoesNotStarvePersonal(t) {
     await channels.close();
   } finally {
     clearInterval(keepAlive);
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}
+
+/** Pleiad Agent の internalTurn 経由で (a) PlusModelError と (b) 中継 429 が起きても、個人と振り分けが進む */
+async function pleiadAgentManagedFailures(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-pa-'));
+  const keepAlive = setInterval(() => {}, 1000);
+  const fixture = await startPleiadAgentFixture({
+    token: 'passthrough-key',
+    reply: async (body) => {
+      const prompt = String(body.messages?.at(-1)?.content ?? '');
+      const kind = prompt.includes('<pleiad-memory-sort>') ? 'sort' : prompt.includes('<pleiad-memory-episode>') ? 'episode' : 'learner';
+      return (await fake.internalTurn({ prompt, kind })).text;
+    },
+  });
+  let mode = 'auth-error';
+  const proxy = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    if (mode === 'proxy-429' && req.headers['x-pleiad-tenant'] === W_ORG) {
+      res.writeHead(429, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'insufficient_balance', detail: 'upstream-body-ignored' } }));
+      return;
+    }
+    const upstream = await fetch(fixture.model.baseUrl + '/chat/completions', {
+      method: req.method,
+      headers: { 'content-type': 'application/json', authorization: req.headers.authorization ?? '' },
+      body,
+    });
+    res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || 'text/event-stream' });
+    res.end(Buffer.from(await upstream.arrayBuffer()));
+  });
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+  const savedEnv = {};
+  for (const key of Object.keys(fixture.env)) savedEnv[key] = process.env[key];
+  Object.assign(process.env, fixture.env, { PLEIAD_AGENT_MODEL: '', PLEIAD_AGENT_BASE_URL: '', PLEIAD_AGENT_API_KEY: '' });
+
+  const { backend: pleiadAgent } = await import('../../core/backends/pleiad-agent.mjs');
+  const plus = {
+    url: new URL(proxyUrl + '/v1/chat/completions'),
+    async models() { return { fixture: { label: 'Fixture', vision: false, context: 32_000 } }; },
+    async authorization(model, signal, billing) {
+      if (billing?.tenantId === W_ORG) {
+        if (mode === 'auth-error') throw new PlusModelError('pc_not_in_workspace', 'not in workspace');
+        return { key: 'org-key', headers: { 'x-pleiad-tenant': W_ORG } };
+      }
+      return { key: 'passthrough-key', headers: {} };
+    },
+  };
+  pleiadAgent.attachHost({ pleiadAgentPlus: plus, pleiadAgentModelKey: async () => null });
+
+  try {
+    // 組織の bot を bots.list の先頭に置く
+    const rows = [
+      { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+    ];
+    const bots = {
+      get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
+      list: async () => rows.map((b) => structuredClone(b)),
+    };
+    const channels = createChannelService({ dir: path.join(dir, 'channels') });
+    await channels.start();
+    const memory = createMemoryService({ dataDir: dir, channels });
+    await memory.start();
+    const calls = [];
+    const host = {
+      store: {
+        getAll: async () => ({}), get: async () => ({}),
+        getPrefs: async () => ({ backend: 'pleiad-agent', memoryEpisodeSummary: true }),
+        setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {},
+      },
+      getBackend: (id) => (id === 'pleiad-agent' ? pleiadAgent : null),
+      listBackends: () => [pleiadAgent],
+      resolveModel: async () => 'fixture',
+      resolveEffort: async () => '',
+      internalCall: async (req) => {
+        calls.push(req);
+        const out = await req.backend.internalTurn({
+          prompt: req.prompt, model: req.model, effort: req.effort, cwd: req.cwd, billing: req.billing,
+        });
+        return { ...out, callId: `call-${calls.length}` };
+      },
+    };
+    const learner = createMemoryLearner({
+      dataDir: dir, channels, bots, memory, host, clock,
+      readMessages: async () => [],
+      listSessions: async () => [],
+    });
+
+    const channel = await channels.create({ name: 'pa-shared', members: [OWL, FOX], workspaceId: W_ORG }, { kind: 'human' });
+    await channels.post({ channelId: channel.id, text: '覚えて: 組織の投稿 1 件目です。', mentions: [OWL] }, { kind: 'human' });
+    await channels.post({ channelId: channel.id, text: '覚えて: 個人の投稿 1 件目は止まらずに進んでください。', mentions: [FOX] }, { kind: 'human' });
+    await memory.store.add({ layer: FOX, text: '個人の振り分け 1 件目の記憶', by: { kind: 'human' } });
+
+    // (a) authorization が PlusModelError('pc_not_in_workspace') を投げる場面
+    const first = await learner.runNow();
+    const personalLearnerCalls = () => calls.filter((call) => call.kind === 'learner' && call.billing?.tenantId === null);
+    assert.equal(learner.isHalted(), false, 'Pleiad Agent 経由の PlusModelError でも halted にならない');
+    assert.equal((await learner.status()).failure, null);
+    assert.equal(personalLearnerCalls().length, 1, '組織が先頭でも個人の整理が呼ばれる');
+    assert.ok((await memory.list({ layer: FOX })).some((entry) => entry.text.includes('個人の投稿 1 件目')), '個人の記憶が書かれる');
+    assert.ok(first.sorted >= 1, '振り分けも走る');
+
+    // (b) 中継が 429 を返す場面
+    mode = 'proxy-429';
+    await channels.post({ channelId: channel.id, text: '覚えて: 中継 429 でも個人の投稿 2 件目は進んでください。', mentions: [FOX] }, { kind: 'human' });
+    await memory.store.add({ layer: FOX, text: '個人の振り分け 2 件目の記憶', by: { kind: 'human' } });
+    const second = await learner.runNow();
+    assert.equal(learner.isHalted(), false, 'Pleiad Agent 経由の中継 429 でも halted にならない');
+    assert.equal((await learner.status()).failure, null);
+    assert.equal(personalLearnerCalls().length, 2, '中継 429 でも個人の整理が 2 回目として進む');
+    assert.ok((await memory.list({ layer: FOX })).some((entry) => entry.text.includes('個人の投稿 2 件目')), '個人の 2 件目の記憶が書かれる');
+    assert.ok(second.sorted >= 1, '中継 429 でも振り分けが走る');
+
+    // 通常の会話ターンでは利用者向けの失敗文を変えない
+    mode = 'auth-error';
+    const turnEvents = [];
+    await pleiadAgent.runTurn({
+      prompt: 'hi', hostSessionId: `pa-${crypto.randomUUID()}`, cwd: dir, mode: 'plan', model: 'fixture',
+      emit: (ev) => turnEvents.push(ev), onPromptDelivered: () => {}, askPermission: async () => ({ allow: false }),
+      billing: { tenantId: W_ORG, purpose: 'conversation', source: 'conversation' },
+    });
+    const turnResult = turnEvents.find((ev) => ev.type === 'turnResult');
+    assert.equal(turnResult?.outcome, 'error');
+    assert.equal(turnResult?.error, 'Pleiad Agent could not complete the turn', '会話画面のエラー文は変えない');
+
+    t.ok('Pleiad Agent の internalTurn 経由でも PlusModelError と中継 429 で個人と振り分けが進む', true);
+    learner.close();
+    memory.stop();
+    await channels.close();
+  } finally {
+    clearInterval(keepAlive);
+    pleiadAgent.attachHost({ pleiadAgentPlus: undefined, pleiadAgentModelKey: undefined });
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await new Promise((resolve) => proxy.close(resolve));
+    await fixture.close();
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
   }
 }

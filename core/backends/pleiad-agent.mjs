@@ -14,6 +14,8 @@ import { AGENT_TRAITS, CAPABILITY_STATES } from './agent-marks.mjs';
 import { docStopsNative } from './context-capabilities.mjs';
 import { createHookRunner } from './opencode-hooks.mjs';
 import { computerResult, computerToolInput, isComputerTool, mcpText } from './computer-delivery.mjs';
+import { PlusError } from '../plus/client.mjs';
+import { PlusModelError } from '../plus/model-connection.mjs';
 
 const ID = 'pleiad-agent';
 const require = createRequire(import.meta.url);
@@ -159,7 +161,7 @@ function liveEvents(emit, trigger) {
 }
 
 // Keep authentication in the parent, including when a provider returns an error.
-async function relayModel(frame, config, getKey, write, signal) {
+async function relayModel(frame, config, getKey, write, signal, onManagedError) {
   if (frame.body?.model !== config.model) throw new Error('Unexpected model');
   if (config.chatGpt) {
     const response = await config.chatGpt.openChatGptResponse(frame.body,
@@ -195,6 +197,10 @@ async function relayModel(frame, config, getKey, write, signal) {
   const response = await fetch(config.url, { method: 'POST', headers,
     body: JSON.stringify(body), signal, redirect: 'error' });
   if (response.status === 401 && config.managed) getKey.invalidate?.(key);
+  // Plus 中継の課金・権限エラー（402/403/429）は状態コードだけを持ち帰る（本文は鍵が混ざりうるため読まない）。
+  if (config.managed && !signal.aborted && (response.status === 402 || response.status === 403 || response.status === 429)) {
+    onManagedError?.({ status: response.status });
+  }
   // The body of an upstream error can include credentials. Send only the status.
   await write({ type: 'model.headers', id: frame.id, status: response.status,
     headers: { 'content-type': response.headers.get('content-type') || 'application/json' } });
@@ -272,7 +278,7 @@ async function replyToHook(runner, frame, signal) {
 async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model, mode, effort, endpoint, emit, onPromptDelivered,
   signal: controller, control, askPermission, agentRuntime, contextRuntime, controlRuntime, shellRuntime,
   computerRuntime, browserRuntime, browserInstructions, pendingDecision, addedInstructions, botInstructions, visualizeInstructions,
-  hooksRuntime, scanOptions, trigger, internal, billing }) {
+  hooksRuntime, scanOptions, trigger, internal, billing, onManagedError }) {
   const signal = controller?.signal;
   const cli = cliPath();
   if (!cli) throw new Error('Configure the Pleiad Agent executable first');
@@ -484,8 +490,14 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
       } else if (frame.type === 'model.request' && frame.turnId === id && !requests.has(frame.id)) {
         const request = new AbortController();
         requests.set(frame.id, request);
-        void relayModel(frame, config, getKey, write, request.signal).catch(error => {
+        void relayModel(frame, config, getKey, write, request.signal, onManagedError).catch(error => {
           if (config.chatGpt && !request.signal.aborted) protocolError = error.message;
+          if (config.managed && !request.signal.aborted && !signal?.aborted) {
+            if (error instanceof PlusModelError) onManagedError?.(error);
+            else if (error instanceof PlusError && (error.status === 402 || error.status === 403 || error.status === 429)) {
+              onManagedError?.({ status: error.status, code: error.code });
+            }
+          }
           if (!request.signal.aborted) return send({ type: 'model.error', id: frame.id });
         }).finally(() => requests.delete(frame.id));
       } else if (frame.type === 'model.cancel') {
@@ -564,13 +576,20 @@ export const backend = {
   traits: AGENT_TRAITS[ID],
   internalCallSettings: ({ model, effort }) => ({ model, effort }),
   async internalTurn({ prompt, model, effort, cwd, endpoint, signal, billing }) {
-    let completion, failure;
-    await runTurn({ prompt, model, effort, cwd: cwd || os.tmpdir(), endpoint, signal: { signal }, internal: true, billing, emit(frame) {
+    let completion, failure, managedFailure;
+    const onManagedError = error => { managedFailure ??= error; };
+    await runTurn({ prompt, model, effort, cwd: cwd || os.tmpdir(), endpoint, signal: { signal }, internal: true, billing, onManagedError, emit(frame) {
       if (frame.type === 'completion') completion = { text: frame.text, usage: frame.usage };
       if (frame.type === 'turnResult' && frame.outcome === 'error') failure = frame.error;
     } });
     if (signal?.aborted) return { ...completion, aborted: true };
-    if (failure || !completion) throw new Error(failure ?? 'Pleiad Agent returned no completion');
+    if (failure || !completion) {
+      if (managedFailure instanceof PlusModelError) throw managedFailure;
+      const err = new Error(failure ?? 'Pleiad Agent returned no completion');
+      if (managedFailure?.code != null) err.code = managedFailure.code;
+      if (managedFailure?.status != null) err.status = managedFailure.status;
+      throw err;
+    }
     return completion;
   },
   async suggestNext(args) {

@@ -40,7 +40,6 @@ import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 import { SORT_BATCH_ITEMS, sortItemOf, sortBatchOf, sortPrompt, parseSortAnswer, workspaceOfSources, decideTier } from './sort.mjs';
 import { NIGHTLY_TIER_CHANGES, nightlyItemOf, nightlyMemoryBudget, selectNightlyCandidates, parseTierChanges, decideNightlyTier } from './nightly.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
-import { PlusError } from '../plus/client.mjs';
 import { PlusModelError } from '../plus/model-connection.mjs';
 import { turnBilling } from '../plus/turn-billing.mjs';
 
@@ -110,14 +109,11 @@ const BILLING_STOP_CODES = new Set([
   'account_disabled',
   'forbidden',
 ]);
-/** 払い先が理由の止まり方。この群だけを飛ばし、ほかの群は続ける（中身も ID も状態に残さない） */
+/** 払い先が理由の止まり方（PlusModelError・402/403/429・課金コード）。この群だけを飛ばし、ほかの群は続ける（中身も ID も状態に残さない） */
 const isBillingStop = (error) => {
   if (!error || typeof error !== 'object') return false;
   if (error instanceof PlusModelError) return typeof error.code === 'string';
-  if (error instanceof PlusError) {
-    return error.status === 402 || error.status === 403 || error.status === 429
-      || (typeof error.code === 'string' && (BILLING_STOP_CODES.has(error.code) || /^pc_[a-z0-9_]+$/.test(error.code)));
-  }
+  if (error.status === 402 || error.status === 403 || error.status === 429) return true;
   return typeof error.code === 'string' && (BILLING_STOP_CODES.has(error.code) || /^pc_[a-z0-9_]+$/.test(error.code));
 };
 const CURSOR_GROUPS = ['sessions', 'seen', 'posts', 'postOffsets'];
