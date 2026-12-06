@@ -4001,6 +4001,30 @@ async function knownModelNames(backend, cwd, endpointId = '') {
   const names = Object.keys(models).filter(id => id && !models[id]?.hidden).slice(0, 30);
   return names.join(', ') || '-';
 }
+/** 固定の委譲で受け付けた明示モデルの注意。一覧で断らない代わりに、一覧に無いこと・確かめられなかったことを依頼元へ返す */
+// i18n-dynamic: agent:delegation.modelNotInList
+// i18n-dynamic: agent:delegation.modelListUnverified
+async function fixedModelWarning(backend, model, cwd, endpointId, lng) {
+  if (!model) return null;
+  let verified = false, known = false, names = null;
+  if (endpointId) {
+    const row = await endpointRow(endpointId).catch(() => null);
+    const ids = Array.isArray(row?.models) ? row.models.filter(id => typeof id === 'string' && id) : [];
+    if (ids.length) { verified = true; known = ids.includes(model); names = ids.slice(0, 30); }
+  } else {
+    const models = await backend.models(cwd).catch(() => null);
+    const ids = models && typeof models === 'object' ? Object.keys(models).filter(Boolean) : [];
+    if (ids.length) {
+      verified = true; known = ids.includes(model);
+      names = ids.filter(id => !models[id]?.hidden).slice(0, 30);
+    }
+  }
+  if (verified && known) return null;
+  const key = verified ? 'delegation.modelNotInList' : 'delegation.modelListUnverified';
+  const code = verified ? 'model_not_in_list' : 'model_list_unverified';
+  return { code, model, backend: backend.id, models: verified ? names : null,
+    message: agentT(lng, key, { model, backend: backend.id, models: (names ?? []).join(', ') || '-' }) };
+}
 async function resolveModel(sessionId, given, backend, cwd, endpointId = '') {
   const asked = typeof given === "string" ? given : null;
   const saved = sessionId ? (await store.get(sessionId)).model : null;
@@ -9903,6 +9927,7 @@ agentTasks = await createAgentTasks({
     if (!auto && !(model === '' || isModelId(model))) {
       throw new Error(agentT(lng, 'delegation.modelUnknown', { model: args.model, backend: backend.id, models: await knownModelNames(backend, cwd) }));
     }
+    const modelWarning = !auto && typeof args.model === 'string' && args.model ? await fixedModelWarning(backend, model, cwd, endpoint, lng) : null;
     // 選んだモデルを使えなくなっていたら、黙って既定に落とさず断る
     if (auto && model !== args.model) throw new Error(agentT(lng, 'routing.modelUnavailable', { model: args.model, backend: backend.id }));
     // 自動の振り分け・人が選び直した委譲の子の強さは、上書き → 段の既定 → そのモデルに合わせる。
@@ -9961,7 +9986,7 @@ agentTasks = await createAgentTasks({
       if (worktree) await worktreeHost.abandon(worktree.id).catch(() => {});
       throw e;
     }
-    return { backend: backend.id, model, effort, cwd, mode, sessionId, ...(worktree ? { worktree } : {}), ...(routing ? { routing } : {}),
+    return { backend: backend.id, model, effort, cwd, mode, sessionId, ...(modelWarning ? { modelWarning } : {}), ...(worktree ? { worktree } : {}), ...(routing ? { routing } : {}),
       ...(remoteReq ? { requester: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title,
         ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) };
   },

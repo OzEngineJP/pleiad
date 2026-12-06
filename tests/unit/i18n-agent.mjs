@@ -41,6 +41,14 @@ export default async function (t) {
   t.ok("pleiad_delegate の説明に 9 種類の kind が載る", ["trivial", "mechanical", "investigate", "implement", "review", "design", "ux_change", "ux_new", "visual"]
     .every(k => toolsEn.find(x => x.name === "pleiad_delegate").description.includes(`- ${k}: `) && toolsJa.find(x => x.name === "pleiad_delegate").description.includes(`- ${k}: `)));
   t.ok("ja のツールの説明は日本語", toolsJa.every(x => JP.test(x.description)), toolsJa.map(x => x.description.slice(0, 20)).join(" / "));
+  const delegateEn = toolsEn.find(x => x.name === "pleiad_delegate").description, delegateJa = toolsJa.find(x => x.name === "pleiad_delegate").description;
+  const sendEn = toolsEn.find(x => x.name === "pleiad_task_send").description, sendJa = toolsJa.find(x => x.name === "pleiad_task_send").description;
+  t.ok("固定の委譲の説明: 一覧に無い名前はエラーではなくそのまま渡し、注意とバックエンドごとの差を書く",
+    delegateJa.includes("一覧に無い名前も既定には戻さずそのまま実行先へ渡し") && delegateJa.includes("modelWarning") && delegateJa.includes("Devin") && delegateJa.includes("Antigravity")
+    && delegateEn.includes("passed through unchanged") && delegateEn.includes("modelWarning") && delegateEn.includes("Devin") && delegateEn.includes("Antigravity")
+    && !delegateJa.includes("当たらない名前は既定に戻さずエラーにし") && !delegateEn.includes("matches nothing is an error"));
+  t.ok("pleiad_task_send の説明にも、モデル変更は一覧で断らず実行先が判断することが載る",
+    sendJa.includes("一覧に無い名前は断らずそのまま実行先へ渡す") && sendEn.includes("not in the list is passed through unchanged"));
   for (const locale of ['ja', 'en']) {
     const edited = agentTools(locale, [], ['fake'], [{ id: 'implement', name: 'Changed', desc: 'CUSTOM_KIND_DESCRIPTION' }]).find(x => x.name === 'pleiad_delegate');
     t.ok(`${locale}: 種類を削除・書き換えると元の説明や固定の境目は残らない`, edited.description.includes('- implement: CUSTOM_KIND_DESCRIPTION')

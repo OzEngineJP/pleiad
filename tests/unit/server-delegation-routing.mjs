@@ -34,7 +34,7 @@ export default async function (t) {
   await new Promise(r => jev.listen(0, '127.0.0.1', r));
   const server = await startServer({ dataDir: scratch, env: {
     PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
-    FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-lite-high', PLEIAD_ROUTING_USAGE: 'on',
+    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-lite-high', PLEIAD_ROUTING_USAGE: 'on',
     PLEIAD_OPENROUTER_API: `http://127.0.0.1:${jev.address().port}/api`, ...await claudeAccountServerEnv(path.join(scratch, 'fake-cli')) } });
   // 承認カード（子の承認の中継・親より強い子の引き上げの確認）が出たら許して進める。引き上げは server-agent-tasks・server-delegation-settings が数える
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
@@ -65,7 +65,7 @@ export default async function (t) {
     let state;
     for (let i = 0; i < 200; i++) {
       state = await c.cmd('delegationRouting');
-      if (state.candidates.find(x => x.candidate === 'antigravity:gemini-3.8-flash-high')?.usable) break;
+      if (state.candidates.find(x => x.candidate === 'antigravity:gemini-4-neon-high')?.usable) break;
       await sleep(100);
     }
     t.ok('設定は既定値（有効）で、9 種類・レベル・判定のモデルを返す', state.settings.enabled === true && state.settings.kinds.length === 9
@@ -73,11 +73,11 @@ export default async function (t) {
       && state.defaults.judge === 'perplexity/pplx-decider-v1.2' && !Object.hasOwn(state.settings.tiers, 'tv'));
     t.ok('編集画面に、依頼元の AI が使う既定の説明を返す', state.kindDescriptions.implement.includes('仕様')
       && state.kindDescriptions.implement.includes('形') && Object.values(state.kindDescriptions).every(desc => desc.length > 0 && desc.length <= 300));
-    const gem = state.candidates.find(x => x.candidate === 'antigravity:gemini-3.8-flash-high');
+    const gem = state.candidates.find(x => x.candidate === 'antigravity:gemini-4-neon-high');
     t.ok('候補ごとに今の使用量と使えるかどうかを返す（agy の使用量を定期的に取っている）', gem?.usable === true && gem.windows.length === 2 && gem.checkedAt
       && state.candidates.find(x => x.candidate === 'claude:opus').reason === 'unavailable', JSON.stringify(gem));
     t.ok('今の一覧に無い候補・使えないバックエンドを知らせる', state.warnings.some(w => w.candidate === 'codex:gpt-6-sol' && w.reason === 'unavailable')
-      && state.warnings.some(w => w.candidate === 'antigravity:claude-opus-4-6-thinking' && w.reason === 'model_unknown'), JSON.stringify(state.warnings));
+      && state.warnings.some(w => w.candidate === 'antigravity:claude-opus-5-5-high' && w.reason === 'model_unknown'), JSON.stringify(state.warnings));
     t.ok('キーは未登録（判定に使うキーは 1 つ）', state.key.hasKey === false);
 
     // ---- kind の検査
@@ -95,7 +95,7 @@ export default async function (t) {
     t.ok('キーが無ければ自動選択のモデルへ送らず、難しさ mid で選ぶ（fallback: no_key）', !noKey.isError && noKey.data.routing.mode === 'auto' && noKey.data.routing.fallback === 'no_key'
       && noKey.data.routing.judge === 'none' && noKey.data.routing.difficulty === 'mid' && jevCalls.length === 0, noKey.text.slice(0, 300));
     t.ok('自動で選んだ委譲先で子を作る（antigravity の gemini）', noKey.data.backend === 'antigravity' && noKey.data.routing.target.backend === 'antigravity'
-      && noKey.data.routing.target.model === 'gemini-3.8-flash-high' && !noKey.data.routing.target.account && noKey.data.routing.tier === 't1');
+      && noKey.data.routing.target.model === 'gemini-4-neon-high' && !noKey.data.routing.target.account && noKey.data.routing.tier === 't1');
 
     // ---- キーを登録して Jev に聞く
     await c.cmd('setDelegationRoutingKey', { service: 'nope', key: 'x' }).then(() => t.ok('知らないサービスは断る', false), () => t.ok('知らないサービスは断る', true));
@@ -143,7 +143,7 @@ export default async function (t) {
     t.ok('タスクに routing を保存する（確率つき）', row?.routing?.mode === 'auto' && row.routing.probabilities.choose === 0.01 && tasks.find(x => x.taskId === pinned.data.taskId).routing.mode === 'pinned');
     // 画面の一覧（listSessions）は routing を載せない。会話の記録そのものは操作の一覧で見る
     const sessions = await c.cmd('invoke', { op: 'sessions.list', args: {} });
-    t.ok('子の会話のメタデータにも routing', sessions.find(s => s.id === row.sessionId)?.routing?.target?.model === 'gemini-3.8-flash-high');
+    t.ok('子の会話のメタデータにも routing', sessions.find(s => s.id === row.sessionId)?.routing?.target?.model === 'gemini-4-neon-high');
     t.ok('画面の一覧には routing を載せない', !('routing' in ((await c.cmd('listSessions')).find(s => s.id === row.sessionId) ?? { routing: 1 })));
     const status = await call(sid, { kind: 'trivial', task: 'agy-auto-status' });
     await sleep(100);
@@ -156,7 +156,7 @@ export default async function (t) {
       && row?.routing?.targetWindows?.length === 2 && row.routing.targetWindows.every(w => typeof w.usedPercent === 'number' && w.label), JSON.stringify({ reply: r.targetWindows, saved: row?.routing?.targetWindows }));
 
     // ---- 別の候補でやり直す（委譲カードの操作。retryAgentTask）
-    await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-pro-high'], t2: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-lite-high'] } } });
+    await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-4-neon-high', 'antigravity:gemini-3.8-pro-high'], t2: ['antigravity:gemini-4-neon-high', 'antigravity:gemini-3.8-lite-high'] } } });
     let pro;
     for (let i = 0; i < 100; i++) {
       pro = (await c.cmd('delegationRouting')).candidates.find(x => x.candidate === 'antigravity:gemini-3.8-pro-high');
@@ -167,7 +167,7 @@ export default async function (t) {
     const origin = await call(sid, { kind: 'trivial', task: 'agy-retry-origin', context: 'CTX-RETRY-7' });
     const retryErr = async (args, re, label) => c.cmd('retryAgentTask', { taskId: origin.data.taskId, ...args })
       .then(() => t.ok(label, false), e => t.ok(label, re.test(e.message), e.message));
-    await retryErr({ candidate: 'antigravity:gemini-3.8-flash-high' }, /同じ/, '元と同じ委譲先ではやり直さない');
+    await retryErr({ candidate: 'antigravity:gemini-4-neon-high' }, /同じ/, '元と同じ委譲先ではやり直さない');
     await retryErr({ candidate: 'claude:haiku' }, /使えません/, '今使えない候補ではやり直さない');
     await retryErr({ candidate: 'nope' }, /形/, '候補の形が不正なら断る');
     for (let i = 0; i < 200 && (await c.cmd('agentTasks')).find(x => x.taskId === origin.data.taskId)?.status !== 'completed'; i++) await sleep(100);
@@ -176,7 +176,7 @@ export default async function (t) {
     t.ok('依頼元より強い承認モードにならないので、確かめずに作る', !retried.confirm && Boolean(retried.task), JSON.stringify(retried).slice(0, 300));
     const rr = retried.task?.routing;
     t.ok('やり直しは新しいタスク。元のタスクと「人が委譲先を変えた」を routing に残す', retried.task?.taskId !== origin.data.taskId && rr?.mode === 'manual'
-      && rr.retry?.of === origin.data.taskId && rr.retry.by === 'user' && rr.retry.from?.model === 'gemini-3.8-flash-high' && rr.kind === 'trivial'
+      && rr.retry?.of === origin.data.taskId && rr.retry.by === 'user' && rr.retry.from?.model === 'gemini-4-neon-high' && rr.kind === 'trivial'
       && rr.target.model === 'gemini-3.8-pro-high' && retried.task.model === 'gemini-3.8-pro-high' && retried.task.parentSessionId === sid, JSON.stringify(retried));
     // 完了通知のターンが終わるまで待ち、依頼元の会話に届いた通知の本文を見る。
     // agent-tasks.json はサーバーが書き換えている最中に読むと Windows で書き換えが失敗するので、ここでは読まない
@@ -205,13 +205,13 @@ export default async function (t) {
     t.ok('全部の候補がだめならエラー（線と飛ばした候補の理由つき）', none.isError && none.text.includes('線 80%')
       && none.text.includes('claude:haiku (t1): unavailable') && none.text.includes('claude:opus (t4): unavailable') && none.text.includes('backend'), none.text);
     state = await c.cmd('setDelegationRouting', { settings: { tiers: null, enabled: false } });
-    t.ok('null の項目は既定に戻す', state.settings.tiers.t1.join() === 'antigravity:gemini-3.8-flash-high,claude:haiku' && state.settings.enabled === false);
+    t.ok('null の項目は既定に戻す', state.settings.tiers.t1.join() === 'antigravity:gemini-4-neon-high,claude:haiku' && state.settings.enabled === false);
     const off = await call(sid, { kind: 'trivial', task: 'agy-off' });
     t.ok('無効なら backend を求める', off.isError && off.text.includes('backend'));
     // account だけ書いた依頼にも同じ文で backend を求める（「自動で選ばせるなら account を省いて」とは返さない。Issue #29）
     const offAccount = await call(sid, { kind: 'trivial', task: 'agy-off', account: 'login' });
     t.ok('無効なら、account だけ書いた依頼にも backend を求める（自動の選択は勧めない）', offAccount.isError && offAccount.text === off.text, offAccount.text);
-    const offModel = await call(sid, { kind: 'trivial', task: 'agy-off', model: 'gemini-3.8-flash-high' });
+    const offModel = await call(sid, { kind: 'trivial', task: 'agy-off', model: 'gemini-4-neon-high' });
     t.ok('無効なら、model だけ書いた依頼にも backend を求める', offModel.isError && offModel.text === off.text, offModel.text);
     const prefs = JSON.parse(await fs.readFile(path.join(scratch, 'prefs.json'), 'utf8'));
     t.ok('prefs.json には変えた項目だけ', JSON.stringify(prefs.delegationRouting) === '{"enabled":false}', JSON.stringify(prefs.delegationRouting));
@@ -239,11 +239,11 @@ export default async function (t) {
       return id;
     };
     const registered = await seedClaudeAccount(scratch, 'routing');
-    await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-pro-high'], t2: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-lite-high'] } } });
+    await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-4-neon-high', 'antigravity:gemini-3.8-pro-high'], t2: ['antigravity:gemini-4-neon-high', 'antigravity:gemini-3.8-lite-high'] } } });
     await c.cmd('delegationRouting', { refresh: true });
     const owner = await parentOn(registered);
     const limited = await call(owner, { kind: 'trivial', task: 'limit-no-reply' });
-    t.ok('（準備）登録した Claude のアカウントの会話から、自動で agy に任せる', limited.data?.routing?.target?.model === 'gemini-3.8-flash-high'
+    t.ok('（準備）登録した Claude のアカウントの会話から、自動で agy に任せる', limited.data?.routing?.target?.model === 'gemini-4-neon-high'
       && (await c.cmd('listSessions')).find(s => s.id === owner)?.claudeAccount === registered, limited.text.slice(0, 300));
     const stoppedRow = await settle(limited.data?.taskId);
     // flash から同じ子のまま pro に切り替える。pro も上限で断る。偽の agy の Claude と GPT の枠は 5 時間が 100% だが、
@@ -252,11 +252,11 @@ export default async function (t) {
       stoppedRow?.status === 'failed' && stoppedRow.limit?.backend === 'antigravity' && (await c.cmd('listSessions')).find(s => s.id === limited.data.sessionId)?.claudeAccount === '',
       JSON.stringify(stoppedRow?.limit ?? stoppedRow?.status));
     t.ok('止まった枠の記録に、依頼元の Claude のアカウントの id を載せない（agy は自分の台帳のアカウント。登録が無ければログイン中）', stoppedRow?.limit && !JSON.stringify(stoppedRow.limit).includes(registered) && !stoppedRow.routing?.target?.account, JSON.stringify(stoppedRow?.limit));
-    await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-pro-high', 'antigravity:gemini-3.8-mini-high'], t2: ['antigravity:gemini-3.8-flash-high', 'antigravity:gemini-3.8-lite-high'] } } });
+    await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-4-neon-high', 'antigravity:gemini-3.8-pro-high', 'antigravity:gemini-3.8-mini-high'], t2: ['antigravity:gemini-4-neon-high', 'antigravity:gemini-3.8-lite-high'] } } });
     const after = await call(owner, { kind: 'trivial', task: 'agy-after-limit' });
     const afterSaved = (await c.cmd('agentTasks')).find(x => x.taskId === after.data?.taskId);
     const afterSkipped = afterSaved?.routing?.skipped ?? [];
-    const skippedFlash = afterSkipped.find(s => s.candidate === 'antigravity:gemini-3.8-flash-high');
+    const skippedFlash = afterSkipped.find(s => s.candidate === 'antigravity:gemini-4-neon-high');
     const skippedHeld = afterSkipped.find(s => s.candidate === 'antigravity:gemini-3.8-pro-high');
     t.ok('次の自動の振り分けは、止まった枠を recently_limited で飛ばして次の候補を選ぶ',
       !after.isError && after.data.routing.target.model === 'gemini-3.8-mini-high' && !('skipped' in after.data.routing)
@@ -268,12 +268,12 @@ export default async function (t) {
     t.ok('実際に断られた枠だけが止まる（5 時間が 100% でも断られるまでは枠を止めない。止まるのは 3 つ）', heldAgy.length === 3
       && heldAgy.every(x => x.reason === 'recently_limited'), JSON.stringify(heldAgy));
     t.ok('使用量（providerUsage の held）の agy の行に、継いだ Claude のアカウントを載せない',
-      heldAgy.some(x => x.model === 'gemini-3.8-flash-high' && x.reason === 'recently_limited') && !JSON.stringify(heldAgy).includes(registered), JSON.stringify(heldAgy));
+      heldAgy.some(x => x.model === 'gemini-4-neon-high' && x.reason === 'recently_limited') && !JSON.stringify(heldAgy).includes(registered), JSON.stringify(heldAgy));
     const usageFrom = c.mark();
     await turnOn(owner, prompt('pleiad_usage', { backend: 'antigravity' }));
     const usageText = (await c.waitFor(e => e.type === 'tool.result' && e.sessionId === owner, { from: usageFrom, ms: 60000 })).text;
     const plyHeld = JSON.parse(usageText).backends[0].held ?? [];
-    t.ok('pleiad_usage の agy の行にも、継いだ Claude のアカウントを載せない', plyHeld.some(x => x.model === 'gemini-3.8-flash-high') && !usageText.includes(registered), usageText.slice(0, 600));
+    t.ok('pleiad_usage の agy の行にも、継いだ Claude のアカウントを載せない', plyHeld.some(x => x.model === 'gemini-4-neon-high') && !usageText.includes(registered), usageText.slice(0, 600));
 
     // 対照: ログイン中のアカウント（claudeAccount が空）の会話。別のモデルの枠で同じことをする
     await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-3.8-mini-high'], t2: ['antigravity:gemini-3.8-mini-high'] } } });
