@@ -6477,6 +6477,9 @@ async function renameStatusGroup(args, actor) {
   const next = typeof to === "string" ? to.trim() : "";
   // 件数で切らない（500 件より古い会話の状態も外す・移す）。sidecar の行は sessionList が全部足し、tag の側は everyTag で全部読む
   const hit = (await sessionList({ limit: 500, track: false, everyTag: true })).filter((x) => (x.status ?? "") === from);
+  const channels = botHost?.opsDeps().channels;
+  const threadHits = ((await channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status === from);
+  const total = hit.length + threadHits.length;
   let done = 0;
   for (const x of hit) {
     const backend = getBackend(x.backend);
@@ -6487,7 +6490,12 @@ async function renameStatusGroup(args, actor) {
       ...(next ? savedReason('renameStatus', { to: next }) : savedReason('deleteGroup')),
     });
     if (nativeSaved) sessionView.nativeEdit(backend, x.id, { tag: next || null });
-    emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total: hit.length });
+    emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total });
+  }
+  // チャンネルのスレッドの状態（channels.setThreadStatus）も statuses.list で数えるので一緒に移す
+  for (const th of threadHits) {
+    await channels.threads.update(th.channelId, th.threadId, { status: next || null }).catch(() => null);
+    emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total });
   }
   // statuses.json の器（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
   await store.moveStatus(from, next || null);
@@ -6495,9 +6503,9 @@ async function renameStatusGroup(args, actor) {
   if (record !== false) {
     await store.recordStatusRename({ from, to: next || null, by: changeBy(actor).by }).catch(() => null);
   }
-  emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: hit.length,
+  emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: total,
          ...(next ? savedReason('renamedGroup', { from, to: next }) : savedReason('deletedGroup', { from })) });
-  return { moved: hit.length };
+  return { moved: total };
 }
 
 /** 設定の「使用量」の 1 エージェント分（delegation.usage。WS の providerUsage の中身） */
@@ -10846,9 +10854,13 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 自動で選ぶ会話では、送信が運ぶ承認モード（args.mode）も使わない（人が選ぶのは予約か会話の保存値）
   const autoVocab = auto ? getBackend(auto.target.backend)?.modes() : null;
   let reserved = auto ? { ...userReserved, ...auto.target, ...(userReserved?.mode && autoVocab && !autoVocab[userReserved.mode] ? { mode: undefined } : {}) } : userReserved;
-  // bot の会話に予約された作業場所は、ターンの始まりに実パスで確かめ直す（選んだ後に bot のフォルダーから外れていたら予約を打ち消し、今のフォルダーのまま動かす）
+  // bot の会話に予約された作業場所は、ターンの始まりに実パスで確かめ直す（選んだ後に bot のフォルダーから外れていたら予約を打ち消し、今のフォルダーのまま動かす）。
+  // 通ったときは、検査に使った実パスで走らせる（検査のあとに junction・symlink が差し替わっても、通ったものと別の場所では動かさない）
   if (sessionId && reserved?.cwd && botHost && (await store.get(sessionId).catch(() => null))?.bot) {
-    if (!(await botHost.reservedCwdAllowed(sessionId, reserved))) {
+    const checkedCwd = await botHost.reservedCwdFor(sessionId, reserved);
+    if (checkedCwd) {
+      if (checkedCwd !== reserved.cwd) reserved = { ...reserved, cwd: checkedCwd };
+    } else {
       const { cwd: _drop, ...rest } = reserved;
       reserved = rest;
       if (userReserved?.cwd && !args?.settings) {

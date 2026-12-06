@@ -37,7 +37,7 @@ export function createFeed(host) {
   if (!body || !top || !title) return {};
 
   const S = {
-    id: null, channel: null, posts: [], index: new Map(), summaries: {}, threads: {}, nextBefore: null,
+    id: null, hostId: null, channel: null, posts: [], index: new Map(), summaries: {}, threads: {}, nextBefore: null,
     bots: new Map(), loadingOlder: null, seq: 0, readSent: 0, ready: false,
     queue: [],   // 読み込んでいる間に届いた出来事。読み終えてから順に当てる（読んだ写しが古くても取りこぼさない）
   };
@@ -245,7 +245,7 @@ export function createFeed(host) {
     members.setAttribute('aria-label', members.title);
     members.append(el('span', 'ch-av you', youInitial()), ...memberBots().map((b) => botIcon(b, 'ch-av')));
     x(members);
-    if (!ch.archivedAt) x(headingButton(host, ch));   // ［ルーティン n］（W5）
+    if (!ch.archivedAt && !S.hostId) x(headingButton(host, ch));   // ［ルーティン n］（W5）
     if (dmBot) x(todoEntry);
     paintPlaceholder();
     composer.setDisabled(Boolean(ch.archivedAt), t('channels:feed.archived'));
@@ -566,7 +566,7 @@ export function createFeed(host) {
   }
 
   function onChannelsChanged(ev) {
-    if (ev.removed === S.id) { S.seq += 1; S.id = null; S.channel = null; root.hidden = true; composer.setDraftKey(null); clearHead(); if (emptyNote) emptyNote.hidden = false; return; }
+    if (ev.removed === S.id) { S.seq += 1; S.id = null; S.hostId = null; S.channel = null; root.hidden = true; composer.setDraftKey(null); clearHead(); if (emptyNote) emptyNote.hidden = false; return; }
     if (ev.channel?.id !== S.id) return;
     if (!S.ready) { S.queue.push(ev); return; }
     const was = new Set(archiveOf(S.channel));
@@ -653,8 +653,10 @@ export function createFeed(host) {
     },
     show(view) {
       if (view?.kind !== 'channel' || !view.id) { this.hide(); return; }
-      const same = S.id === view.id && S.ready;
+      const hostId = typeof view.hostId === 'string' && view.hostId && view.hostId !== 'local' ? view.hostId : null;
+      const same = S.id === view.id && S.hostId === hostId && S.ready;
       S.id = view.id;
+      S.hostId = hostId;
       S.viewThread = view.threadId ?? null;
       composer.setDraftKey(feedDraftKey(view.id));   // 書きかけはチャンネルごと（別のチャンネルへ移っても残り、戻ると出る）
       root.hidden = false;

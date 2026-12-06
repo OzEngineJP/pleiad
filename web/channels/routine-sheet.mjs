@@ -32,6 +32,7 @@ const DELETE_CONFIRM_MS = 4000;
 
 export function createRoutineSheet(host, { onClose }) {
   const store = getRoutineStore(host);
+  const invokeBase = (op, args) => (host.invokeBase ?? host.invoke)(op, args);
   let sheet = null;          // 開いているシート { onEvent(ev), focus() }
   let opening = 0;
   let routineId = null;
@@ -44,7 +45,7 @@ export function createRoutineSheet(host, { onClose }) {
     const oldSheet = sheet;
     sheet = null;
     oldSheet?.close();
-    const read = (op, args) => host.invoke(op, args).catch(() => null);
+    const read = (op, args) => invokeBase(op, args).catch(() => null);
     const [bl, cl, fresh] = await Promise.all([
       read('bots.list', {}), read('channels.list', {}),
       detail.routineId ? read('routines.get', { routineId: detail.routineId }) : null,
@@ -52,7 +53,7 @@ export function createRoutineSheet(host, { onClose }) {
     if (ticket !== opening) return;
     const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
     if (detail.routineId && !routine) return;   // 消えている
-    const made = buildSheet({ host, store, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
+    const made = buildSheet({ host, invokeBase, store, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
       if (sheet !== made) return;
       sheet = null;
       if (targetId) onClose();
@@ -77,7 +78,7 @@ export function createRoutineSheet(host, { onClose }) {
     if (block.el.parentNode !== slot) slot.append(block.el);
     block.setBot(botId === 'new' ? null : botId, channelsById);
     try {
-      const r = await host.invoke('channels.list', {});
+      const r = await invokeBase('channels.list', {});
       if (revision !== blockRevision) return;
       channelsById = new Map((r?.channels ?? []).map((c) => [c.id, c]));
       block.setBot(botId === 'new' ? null : botId, channelsById);
@@ -90,7 +91,8 @@ export function createRoutineSheet(host, { onClose }) {
       sheet?.onEvent?.(ev);
     },
     show(view) {
-      if (view?.kind === 'bot' && view.id) mountBlock(view.id);
+      const remote = typeof view?.hostId === 'string' && view.hostId && view.hostId !== 'local';
+      if (view?.kind === 'bot' && view.id && !remote) mountBlock(view.id);
       else { blockRevision++; block.setBot(null); }
     },
     open,
@@ -102,7 +104,7 @@ export function createRoutineSheet(host, { onClose }) {
 // ====================================================================================================================
 // シート
 
-function buildSheet({ host, store, routine, bots, channels, channelId, botId, done }) {
+function buildSheet({ host, invokeBase, store, routine, bots, channels, channelId, botId, done }) {
   let isNew = !routine;
   const botOf = (id) => bots.find((b) => b.id === id) ?? null;
   const channelOptions = () => {
@@ -420,7 +422,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     if (busy) return null;
     setBusy(true);
     try {
-      const result = await host.invoke('routines.rotateSecret', { routineId: D.id });
+      const result = await invokeBase('routines.rotateSecret', { routineId: D.id });
       return closed ? null : result.secret;
     } finally {
       setBusy(false);
@@ -507,8 +509,8 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   async function persist({ asTrial }) {
     const fields = M.fieldsOf(D);
     if (!D.id) {
-      let r = await host.invoke('routines.create', { ...fields, paused: asTrial });
-      if (asTrial && r && !r.paused) r = await host.invoke('routines.pause', { routineId: r.id }).catch(() => r);
+      let r = await invokeBase('routines.create', { ...fields, paused: asTrial });
+      if (asTrial && r && !r.paused) r = await invokeBase('routines.pause', { routineId: r.id }).catch(() => r);
       D.id = r.id;
       D.trigger = structuredClone(r.trigger);
       current = r;
@@ -518,7 +520,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
       return r.id;
     }
     if (dirty()) {
-      const r = await host.invoke('routines.update', { routineId: D.id, ...fields });
+      const r = await invokeBase('routines.update', { routineId: D.id, ...fields });
       current = { ...current, ...r };
       D.trigger = structuredClone(r.trigger);
       store.put(current);
@@ -536,7 +538,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
       const newHook = D.trigger.kind === 'webhook' && current?.trigger?.kind !== 'webhook';
       const id = await persist({ asTrial: false });
       if (wasTrial) {
-        const r = await host.invoke('routines.resume', { routineId: id });
+        const r = await invokeBase('routines.resume', { routineId: id });
         current = { ...current, ...r };
         store.put(current);
       }
@@ -563,7 +565,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     try {
       const id = await persist({ asTrial: true });
       if (closed) { dropTemp(); return; }   // 作っている間に閉じられた
-      const r = await host.invoke('routines.run', { routineId: id, dryRun: true });
+      const r = await invokeBase('routines.run', { routineId: id, dryRun: true });
       if (!dlg.isConnected) return;
       const state = typeof r?.state === 'string' ? r.state : 'done';
       const summary = typeof r?.summary === 'string' ? r.summary : typeof r?.text === 'string' ? r.text : '';
@@ -594,7 +596,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     deleteArmed = 0;
     setBusy(true);
     try {
-      await host.invoke('routines.delete', { routineId: D.id });
+      await invokeBase('routines.delete', { routineId: D.id });
       store.drop(D.id);
       finalized = true;
       closeSheet();
@@ -611,7 +613,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     setBusy(true);
     clearErrors();
     try {
-      const r = await host.invoke(paused ? 'routines.pause' : 'routines.resume', { routineId: D.id });
+      const r = await invokeBase(paused ? 'routines.pause' : 'routines.resume', { routineId: D.id });
       current = { ...current, ...r };
       store.put(current);
       paintState();
@@ -629,7 +631,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     if (!tempCreated || finalized || !D.id) return;
     const id = D.id;
     tempCreated = false;
-    host.invoke('routines.delete', { routineId: id }).then(() => store.drop(id)).catch(() => {});
+    invokeBase('routines.delete', { routineId: id }).then(() => store.drop(id)).catch(() => {});
   }
   // Esc・［取り消す］・× のどれで閉じても通る後始末
   function closeSheet() {

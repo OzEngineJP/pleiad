@@ -3,6 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { createBotPage } from '../../web/ui/channels/BotPage';
 import { createDeleteConfirmation } from '../../web/ui/channels/BotDeleteDialog';
+import { createChannelComposer } from '../../web/ui/channels/ChannelComposer';
+import { createChannelPosts } from '../../web/ui/channels/ChannelPosts';
+import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
+import { createFeed } from '../../web/channels/feed.mjs';
+
+vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
 beforeAll(() => {
   if (!HTMLDialogElement.prototype.showModal) {
@@ -172,4 +178,79 @@ test('remote bot page passes its hostId when invoking deleteBot', async () => {
   menuItems[0].onClick();
   expect(deleted[0]?.hostId).toBe('studio');
   page.dispose();
+});
+
+test('remote bot page hides routine block and publish row while local bot page shows them', async () => {
+  const { host } = fakeHost(bot({ id: 'b1', name: 'Owl' }));
+  host.invokeBase = host.invoke;
+  const page = createBotPage(createRoot, host, {
+    body,
+    getTop: () => view.querySelector<HTMLElement>('.top'),
+    getChannelsView: () => view,
+  });
+  const routines = createRoutineSheet(host, { onClose: vi.fn() });
+
+  page.show({ kind: 'bot', id: 'b1' });
+  routines.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Owl'));
+  await vi.waitFor(() => expect(view.querySelector<HTMLElement>('#botRoutines')?.hidden).toBe(false));
+  expect(view.querySelector('.bp-publish')).not.toBeNull();
+
+  page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  routines.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  await vi.waitFor(() => expect(view.querySelector('.bp-publish')).toBeNull());
+  expect(view.querySelector<HTMLElement>('#botRoutines')?.hidden).toBe(true);
+
+  page.show({ kind: 'bot', id: 'b1' });
+  routines.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(view.querySelector('.bp-publish')).not.toBeNull());
+  expect(view.querySelector<HTMLElement>('#botRoutines')?.hidden).toBe(false);
+
+  routines.hide();
+  page.dispose();
+});
+
+test('remote channel feed omits routines heading button while local channel shows it', async () => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+  });
+  const title = document.createElement('span');
+  title.id = 'channelsPageTitle';
+  view.querySelector('.top')!.append(title);
+
+  const invokeBase = vi.fn(async (op: string, args: Loose = {}) => {
+    if (op === 'channels.get') return { id: args.channelId, kind: 'channel', name: args.channelId === 'c2' ? 'design' : 'dev', members: [] };
+    if (op === 'bots.list') return { bots: [] };
+    if (op === 'channels.read') return { posts: [], summaries: {}, threads: [], nextBefore: null };
+    if (op === 'routines.list') return { routines: [] };
+    return {};
+  });
+  let viewHostId: string | null = null;
+  const host: Loose = {
+    invokeBase,
+    invoke: (op: string, args: Loose = {}) => invokeBase(op, viewHostId ? { ...args, hostId: viewHostId } : args),
+    state: { backends: [], sessions: [] },
+    createChannelComposer: (id: string, skills: boolean, tr: any, actions: any) => createChannelComposer(createRoot, id, skills, tr, actions),
+    createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
+    navigate: vi.fn(),
+    openRoutine: vi.fn(),
+    showChannelMenu: vi.fn(),
+  };
+  const feed = createFeed(host);
+
+  viewHostId = null;
+  await feed.show({ kind: 'channel', id: 'c1' });
+  await vi.waitFor(() => expect(view.querySelector('.top .ch-routines')).not.toBeNull());
+
+  viewHostId = 'studio';
+  await feed.show({ kind: 'channel', id: 'c2', hostId: 'studio' });
+  await vi.waitFor(() => expect(title.textContent).toContain('design'));
+  expect(view.querySelector('.top .ch-routines')).toBeNull();
+
+  viewHostId = null;
+  await feed.show({ kind: 'channel', id: 'c1', hostId: 'local' });
+  await vi.waitFor(() => expect(view.querySelector('.top .ch-routines')).not.toBeNull());
+
+  feed.hide();
 });

@@ -154,6 +154,61 @@ export default async function (t) {
     await reloadSidebar();
     t.ok('直った後に読み直しても・再度つながり直しても rename を送り直さない',
       renameCalls.length === 1, JSON.stringify(renameCalls));
+
+    // ---- 5) ずっと届いていたホストに旧名が残っていても修復を送らない
+    const sBStay = await cB.runTurn({ prompt: 'echo:b-stay-online' });
+    await cB.cmd('setStatus', { sessionId: sBStay.sessionId, status: '常時接続旧' });
+    await reloadSidebar();
+    await sleep(30);
+    await cA.cmd('invoke', { op: 'statuses.rename', args: { from: '常時接続旧', to: '常時接続新' } });
+    await reloadSidebar();
+    const sBStayAfter = (await cB.cmd('listSessions')).find((s) => s.id === sBStay.sessionId);
+    t.ok('ずっと届いていたホストに旧名が残っていても修復を送らない',
+      renameCalls.length === 1 && sBStayAfter?.status === '常時接続旧',
+      JSON.stringify({ renameCalls, status: sBStayAfter?.status }));
+    await cB.cmd('setStatus', { sessionId: sBStay.sessionId, status: '' });
+
+    // ---- 6) チャンネルのスレッドの状態も statuses.rename（と修復）で移る
+    await cA.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    await cB.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    const chA = await cA.cmd('invoke', { op: 'channels.create', args: { name: 'thread-rename-a' } });
+    const postA = await cA.cmd('invoke', { op: 'channels.post', args: { channelId: chA.id, text: 'スレッドの根' } });
+    await cA.cmd('invoke', { op: 'channels.setThreadStatus', args: { channelId: chA.id, threadId: postA.id, status: '旧スレッド' } });
+    await sleep(20);
+    await cA.cmd('invoke', { op: 'statuses.rename', args: { from: '旧スレッド', to: '新スレッド' } });
+    const pageA = await cA.cmd('invoke', { op: 'channels.read', args: { channelId: chA.id, threadId: postA.id } });
+    const stAfterThreadRename = await cA.cmd('invoke', { op: 'statuses.list', args: {} });
+    const oldThRow = stAfterThreadRename.find((r) => r.status === '旧スレッド');
+    const newThRow = stAfterThreadRename.find((r) => r.status === '新スレッド');
+    t.ok('改名でスレッドの状態も新名に移り、statuses.list の旧名の currentCount が 0 になる',
+      pageA?.threads?.[0]?.status === '新スレッド' && (oldThRow?.currentCount ?? 0) === 0 && newThRow?.currentCount === 1,
+      JSON.stringify({ thread: pageA?.threads?.[0], oldThRow, newThRow }));
+
+    // 削除でもスレッドの状態が外れる
+    await cA.cmd('invoke', { op: 'statuses.rename', args: { from: '新スレッド', to: '' } });
+    const pageAAfterDel = await cA.cmd('invoke', { op: 'channels.read', args: { channelId: chA.id, threadId: postA.id } });
+    t.ok('削除でスレッドの状態も外れる',
+      !pageAAfterDel?.threads?.[0]?.status, JSON.stringify(pageAAfterDel?.threads?.[0]));
+
+    // 別ホストのスレッドに旧名が残っていたときも、復帰の 1 回で直り、2 回目は送り直さない
+    const chB = await cB.cmd('invoke', { op: 'channels.create', args: { name: 'thread-rename-b' } });
+    const postB = await cB.cmd('invoke', { op: 'channels.post', args: { channelId: chB.id, text: '別ホストのスレッド' } });
+    await cB.cmd('invoke', { op: 'channels.setThreadStatus', args: { channelId: chB.id, threadId: postB.id, status: '旧スレッド修復' } });
+    studioState = 'offline';
+    await reloadSidebar();
+    await sleep(30);
+    await cA.cmd('invoke', { op: 'statuses.rename', args: { from: '旧スレッド修復', to: '新スレッド修復' } });
+    studioState = 'ready';
+    await reloadSidebar();
+    await sleep(300);
+    const pageBAfter = await cB.cmd('invoke', { op: 'channels.read', args: { channelId: chB.id, threadId: postB.id } });
+    studioState = 'offline';
+    await reloadSidebar();
+    studioState = 'ready';
+    await reloadSidebar();
+    t.ok('別ホストのスレッドの旧名も復帰の 1 回で直り、再度つながり直しても送り直さない',
+      pageBAfter?.threads?.[0]?.status === '新スレッド修復' && renameCalls.length === 2,
+      JSON.stringify({ thread: pageBAfter?.threads?.[0], renameCalls }));
     void triggerRender;
   } finally {
     sidebar?.dispose?.();

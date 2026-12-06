@@ -22,7 +22,13 @@ const OWL = 'b_owl12345';
 const FOX = 'b_fox12345';
 const BEAR = 'b_bear1234';
 const BAT = 'b_bat12345';
+const OWL2 = 'b_owl22345';
+const OWL3 = 'b_owl32345';
 const W_ORG = '33333333-3333-4333-8333-333333333333';
+const W_ORG2 = '44444444-4444-4444-8444-444444444444';
+const W_ORG3 = '55555555-5555-4555-8555-555555555555';
+const DAY = 86_400_000;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const memoryOf = (extra = {}) => ({ autoLearn: true, paused: false, at: '02:00', backend: '', since: 1000, ...extra });
 const statementsOf = (prompt) => JSON.parse(prompt.split('\n').find((line) => line.startsWith('Human statements: ')).slice('Human statements: '.length));
 const sortItemsOf = (prompt) => JSON.parse(prompt.split('\n').find((line) => line.startsWith('Memories: ')).slice('Memories: '.length));
@@ -124,6 +130,11 @@ export default async function (t) {
   await orgCreditExhaustionDoesNotStarvePersonal(t);
   await sameChannelDoubleBilling(t);
   await pleiadAgentManagedFailures(t);
+  await billingStopNeedsPlusMark(t);
+  await plusMarkedRefusalSkipsOnlyThatPayer(t);
+  await sortNightSkipsRefusedPayers(t);
+  await billingSkippedIsVisible(t);
+  await billingSkippedFollowsThePayers(t);
 }
 
 /** 払い先を読めない bot は unavailable の群になり、個人の群に混ざらない */
@@ -279,7 +290,9 @@ async function billingGroupFailure(t) {
     await learner.runNow();
     const personalLearner = () => calls.filter((call) => call.kind === 'learner' && call.billing && call.billing.tenantId === null && call.billing.unavailable !== true);
     assert.equal(learner.isHalted(), false, '組織の群が落ちても夜の整理は止まらない');
-    assert.equal(learner.state().status.billingSkipped, 1, '飛ばした払い先の数だけを状態に残す');
+    const skipped = (await learner.status()).billingSkipped;
+    assert.equal(skipped?.count, 1, '飛ばした払い先の数を状態に残す');
+    assert.deepEqual([skipped?.personal, skipped?.org, skipped?.codes], [0, 1, ['pc_not_in_workspace']], '払い先の種類（組織）と断りのコードだけを持つ');
     assert.equal(personalLearner().length, 1, '個人の群の呼び出しは 1 回のまま');
 
     const orgEpisode = await learner.summarizeEpisode({ botId: OWL, channelId: channel.id, threadId: 'thread-org',
@@ -539,6 +552,17 @@ async function pleiadAgentManagedFailures(t) {
     assert.ok((await memory.list({ layer: FOX })).some((entry) => entry.text.includes('個人の投稿 2 件目')), '個人の 2 件目の記憶が書かれる');
     assert.ok(second.sorted >= 1, '中継 429 でも振り分けが走る');
 
+    // internalTurn が投げる失敗には Plus の断りの印が付く（learn の isBillingStop はこの印だけを見る。状態コードだけの Error は印にならない）
+    mode = 'proxy-429';
+    const refused = await pleiadAgent.internalTurn({ prompt: 'hi', model: 'fixture', cwd: dir,
+      billing: { tenantId: W_ORG, purpose: 'conversation', source: 'internal' } }).then(() => null, (error) => error);
+    assert.ok(refused instanceof Error, '中継 429 で internalTurn は投げる');
+    assert.equal(refused.status, 429);
+    assert.equal(refused.plusStop, true, 'Plus の断りには plusStop の印を付ける');
+    const refusedPersonal = await pleiadAgent.internalTurn({ prompt: 'hi', model: 'fixture', cwd: dir,
+      billing: { tenantId: null, purpose: 'conversation', source: 'internal' } }).then(() => null, (error) => error);
+    assert.equal(refusedPersonal, null, '断られていない払い先の呼び出しは投げない');
+
     // 通常の会話ターンでは利用者向けの失敗文を変えない
     mode = 'auth-error';
     const turnEvents = [];
@@ -568,7 +592,7 @@ async function pleiadAgentManagedFailures(t) {
   }
 }
 
-async function learnerOf(dir, rows, { brain = null, internalCall = null } = {}) {
+async function learnerOf(dir, rows, { brain = null, internalCall = null, now } = {}) {
   const bots = {
     get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
     list: async () => rows.map((b) => structuredClone(b)),
@@ -599,9 +623,254 @@ async function learnerOf(dir, rows, { brain = null, internalCall = null } = {}) 
     }),
   };
   const learner = createMemoryLearner({
-    dataDir: dir, channels, bots, memory, brain, host, clock,
+    dataDir: dir, channels, bots, memory, brain, host, clock, ...(now ? { now } : {}),
     readMessages: async (id) => fake.getMessages(id),
     listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })),
   });
   return { calls, learner, channels, memory, side, host, bots };
+}
+
+/**
+ * 後でよい 2: 払い先が理由の停止（isBillingStop）は、Plus の断りの印だけで決める。
+ * ほかの backend の 429・403・状態コードだけ・課金っぽいコードだけの Error は、今までどおり全体の停止（halted）にする
+ */
+async function billingStopNeedsPlusMark(t) {
+  const others = {
+    '状態 429 だけ（ほかの backend の過負荷）': () => Object.assign(new Error('Too Many Requests'), { status: 429 }),
+    '状態 403 だけ': () => Object.assign(new Error('Forbidden'), { status: 403 }),
+    '状態 402 だけ': () => Object.assign(new Error('Payment Required'), { status: 402 }),
+    '課金っぽいコードだけ（rate_limited）': () => Object.assign(new Error('slow down'), { code: 'rate_limited' }),
+    'pc_ で始まるコードだけ': () => Object.assign(new Error('not allowed'), { code: 'pc_not_in_workspace' }),
+    'Plus への接続失敗（network）': () => new PlusError({ code: 'network', message: 'fetch failed' }),
+  };
+  for (const [label, make] of Object.entries(others)) {
+    const calls = [];
+    await withLearner(orgAndPersonalRows(), { internalCall: refusingCall(calls, (billing) => billing?.tenantId === W_ORG, make) }, async ({ learner, channels }) => {
+      await postBoth(channels);
+      await assert.rejects(learner.runNow(), `${label}: 払い先の理由にせず、夜の整理を失敗させる`);
+      assert.equal(learner.isHalted(), true, `${label}: 全体の停止（halted）になる`);
+      assert.equal((await learner.status()).billingSkipped, null, `${label}: 飛ばした払い先として数えない`);
+    });
+  }
+  t.ok('Plus の印の無い 429・403・402・課金っぽいコードだけ・接続失敗は、今までどおり全体の停止', true);
+}
+
+/** 後でよい 2: Plus の断りの印（plusStop・Plus の例外クラス）が付いていれば、その払い先だけを飛ばして個人は進む */
+async function plusMarkedRefusalSkipsOnlyThatPayer(t) {
+  const refusals = {
+    '印だけ（状態もコードも無い）': () => Object.assign(new Error('Plus refused the call'), { plusStop: true }),
+    'pleiad-agent が付ける形（状態・コード・印）': () => Object.assign(new Error('Pleiad Agent could not complete the turn'), { plusStop: true, status: 429, code: 'insufficient_balance' }),
+    'PlusError の 429': () => new PlusError({ status: 429, code: 'insufficient_balance', message: 'insufficient balance' }),
+    'PlusModelError': () => new PlusModelError('pc_not_in_workspace', 'not in workspace'),
+  };
+  for (const [label, make] of Object.entries(refusals)) {
+    const calls = [];
+    await withLearner(orgAndPersonalRows(), { internalCall: refusingCall(calls, (billing) => billing?.tenantId === W_ORG, make) }, async ({ learner, channels, memory }) => {
+      await postBoth(channels);
+      await learner.runNow();
+      assert.equal(learner.isHalted(), false, `${label}: 全体の停止にしない`);
+      assert.equal((await learner.status()).failure, null, `${label}: 失敗待ちにもしない`);
+      const personal = calls.filter((call) => call.kind === 'learner' && call.billing?.tenantId === null);
+      assert.equal(personal.length, 1, `${label}: 個人の整理は進む`);
+      assert.ok((await memory.list({ layer: FOX })).some((entry) => entry.text.includes('個人の返事')), `${label}: 個人の記憶が書かれる`);
+      assert.equal((await learner.status()).billingSkipped?.count, 1, `${label}: 飛ばした払い先は 1 つ`);
+    });
+  }
+  t.ok('Plus の断りの印（plusStop・PlusError・PlusModelError）が付いた失敗は、その払い先だけを飛ばす', true);
+}
+
+/**
+ * 後でよい 3: 振り分けで払い先の断りは、連続失敗（SORT_FAILED_STREAK）に数えない。
+ * 断られた払い先の記憶は今夜の対象から外し、次の払い先の束へ進む（断られた呼び出しは支払いが起きていないので段も付けない）
+ */
+async function sortNightSkipsRefusedPayers(t) {
+  const rows = () => [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
+    { id: OWL2, name: 'owl2', plain: false, workspaceId: W_ORG2, memory: memoryOf() },
+    { id: OWL3, name: 'owl3', plain: false, workspaceId: W_ORG3, memory: memoryOf() },
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+  ];
+  const addMemories = async (memory) => {
+    // 組織の 3 つの払い先の記憶を、個人の記憶より前（at の昇順）に置く。同じ時刻にならないよう間を空ける
+    for (const layer of [OWL, OWL2, OWL3]) {
+      await memory.store.add({ layer, text: `組織の記憶 ${layer}`, by: { kind: 'human' } });
+      await pause(5);
+    }
+    for (const n of [1, 2]) {
+      await memory.store.add({ layer: FOX, text: `個人の記憶 ${n}`, by: { kind: 'human' } });
+      await pause(5);
+    }
+  };
+
+  // (a) 払い先の断り（Plus の 429）が 3 つ続いても、個人の記憶は振り分けられ、失敗の数にも入らない
+  const calls = [];
+  await withLearner(rows(), { internalCall: refusingCall(calls, (billing) => billing?.tenantId != null,
+    () => new PlusError({ status: 429, code: 'insufficient_balance', message: 'insufficient balance' })) }, async ({ learner, memory }) => {
+    await addMemories(memory);
+    const run = await learner.runNow();
+    assert.equal(run.sorted, 2, '組織の払い先が先に 3 つ断られても、個人の 2 件は振り分けられる');
+    assert.ok((await memory.list({ layer: FOX })).every((entry) => entry.tier), '個人の記憶に段が付く');
+    for (const layer of [OWL, OWL2, OWL3]) {
+      assert.ok((await memory.list({ layer })).every((entry) => !entry.tier), `断られた払い先の記憶（${layer}）には段を付けない`);
+    }
+    const sort = await learner.sortStatus();
+    assert.notEqual(sort.status, 'failed', '払い先の断りで振り分けを failed にしない');
+    assert.equal(sort.failures, 0, '払い先の断りは失敗の数に入れない');
+    const sortCalls = calls.filter((call) => call.kind === 'sort');
+    assert.equal(sortCalls.filter((call) => call.billing?.tenantId != null).length, 3, '断られた払い先は 1 晩に 1 回ずつだけ呼ぶ（同じ払い先を繰り返さない）');
+    assert.equal(sortCalls.filter((call) => call.billing?.tenantId === null).length, 1, '個人の束は 1 回呼ぶ');
+    assert.equal(learner.isHalted(), false);
+    assert.equal((await learner.status()).failure, null);
+  });
+
+  // (b) 払い先の理由ではない失敗は今までどおり連続失敗に数え、3 束続けば打ち切って failed にする
+  const failingCalls = [];
+  await withLearner(rows(), { internalCall: refusingCall(failingCalls, (billing) => billing?.tenantId != null,
+    () => new Error('sort backend crashed')) }, async ({ learner, memory }) => {
+    await addMemories(memory);
+    const run = await learner.runNow();
+    assert.equal(run.sorted, 0, '払い先と関係ない失敗が 3 束続くと、その晩の振り分けは打ち切る');
+    const sort = await learner.sortStatus();
+    assert.equal(sort.status, 'failed');
+    assert.equal(sort.failures, 3);
+    assert.ok((await memory.list({ layer: FOX })).every((entry) => !entry.tier), '打ち切られた晩は個人の記憶も決めない');
+  });
+  t.ok('振り分けで払い先の断りは連続失敗に数えず、個人の束へ進む（ほかの失敗は今までどおり打ち切る）', true);
+}
+
+/**
+ * 後でよい 1: 払い先が理由で整理を飛ばしたことを status().billingSkipped に出す。
+ * 払い先の種類（個人・組織）と数・断りのコード・飛ばし始めた時刻だけ。ワークスペースの ID・投稿の本文・秘密は持たない
+ */
+async function billingSkippedIsVisible(t) {
+  let offset = 0;
+  let orgFails = true;
+  const calls = [];
+  const secretish = () => Object.assign(new Error('Bearer sk-live-SECRET 組織の進捗'), { plusStop: true, status: 429, code: 'Bearer sk-live-SECRET' });
+  let makeError = secretish;
+  const internalCall = refusingCall(calls, (billing) => orgFails && billing?.tenantId === W_ORG, () => makeError());
+  await withLearner(orgAndPersonalRows(), { now: () => Date.now() + offset, internalCall }, async ({ learner, channels, memory, bots, host, dir }) => {
+    const rooms = await postBoth(channels);
+    assert.equal((await learner.status()).billingSkipped, null, '飛ばしていないうちは null');
+
+    const before = Date.now();
+    await learner.runNow();
+    const first = (await learner.status()).billingSkipped;
+    assert.ok(first, '払い先の理由で飛ばしたら billingSkipped を出す');
+    assert.equal(first.count, 1);
+    assert.equal(first.personal, 0);
+    assert.equal(first.org, 1);
+    assert.deepEqual(first.codes, ['http_429'], '読めない形のコードは、そのまま出さず状態コードに置き換える');
+    assert.ok(first.since >= before && first.since <= Date.now(), '飛ばし始めた時刻');
+    assert.equal(first.nearLookback, false, '始めたばかりは古い発言の注意を出さない');
+    const shown = JSON.stringify(await learner.status());
+    for (const secret of [W_ORG, rooms.org.id, OWL, '組織の進捗', 'sk-live-SECRET', 'Bearer']) {
+      assert.ok(!shown.includes(secret), `status() に ${secret === W_ORG ? 'ワークスペース ID' : secret} を載せない`);
+    }
+
+    // 同じ払い先が飛ばされ続けても、飛ばし始めた時刻は動かさない。断りのコードは新しいものにする
+    makeError = () => new PlusError({ status: 429, code: 'insufficient_balance' });
+    offset = 2 * DAY;
+    await learner.runNow();
+    const again = (await learner.status()).billingSkipped;
+    assert.equal(again.since, first.since, '飛ばし始めた時刻は最初のまま');
+    assert.deepEqual(again.codes, ['insufficient_balance']);
+    assert.equal(again.nearLookback, false);
+
+    // 読む範囲（14 日）に近づく・過ぎると、古い発言の注意の印が立つ
+    offset = 12 * DAY;
+    assert.equal((await learner.status()).billingSkipped.nearLookback, true, '14 日に近づいたら印を立てる');
+    offset = 15 * DAY;
+    assert.equal((await learner.status()).billingSkipped.nearLookback, true, '14 日を過ぎても印を立て続ける');
+    offset = 2 * DAY;
+
+    // 会話ごとの scoped の回は、その払い先の発言を読まなかったので、飛ばした記録を消さない
+    await learner.runNow({ scope: { sessionIds: [], channelIds: [] } });
+    assert.deepEqual((await learner.status()).billingSkipped, again, 'scoped の回で飛ばした記録を消さない');
+
+    // 再起動しても残る
+    learner.close();
+    const restarted = createMemoryLearner({ dataDir: dir, channels, bots, memory, host, clock, now: () => Date.now() + offset,
+      readMessages: async (id) => fake.getMessages(id), listSessions: async () => [] });
+    await restarted.start();
+    assert.deepEqual((await restarted.status()).billingSkipped, again, '再起動しても飛ばした記録は残る');
+
+    // 払い先が直れば消える
+    orgFails = false;
+    await restarted.runNow();
+    assert.equal((await restarted.status()).billingSkipped, null, '直って整理できたら billingSkipped を消す');
+    assert.ok((await memory.list({ layer: OWL })).some((entry) => entry.text.includes('組織の進捗')), '直った後は組織の記憶が書かれる');
+    restarted.close();
+  });
+
+  // 個人の払い先が断られたときは personal に数える
+  await withLearner(orgAndPersonalRows(), { internalCall: refusingCall([], (billing) => billing?.tenantId === null,
+    () => new PlusError({ status: 403, code: 'not_plus' })) }, async ({ learner, channels }) => {
+    await postBoth(channels);
+    await learner.runNow();
+    const skipped = (await learner.status()).billingSkipped;
+    assert.deepEqual([skipped?.count, skipped?.personal, skipped?.org, skipped?.codes], [1, 1, 0, ['not_plus']]);
+  });
+  t.ok('status().billingSkipped は払い先の種類・数・コード・始めた時刻だけを出し、ID と本文は載せない', true);
+}
+
+/** 後でよい 1（続き）: 整理をやめた bot の払い先・払い先の変わった bot は、飛ばした記録から外れる */
+async function billingSkippedFollowsThePayers(t) {
+  const rows = orgAndPersonalRows();
+  const internalCall = refusingCall([], (billing) => billing?.tenantId === W_ORG, () => new PlusError({ status: 429, code: 'monthly_limit' }));
+  await withLearner(rows, { internalCall }, async ({ learner, channels }) => {
+    await postBoth(channels);
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped?.org, 1);
+    rows[0].memory.paused = true;   // 組織の bot の整理を止める（払い先ごと整理の対象から外れる）
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped, null, '整理をやめた bot の払い先は、飛ばしている扱いから外す');
+  });
+  t.ok('整理をやめた bot の払い先は、飛ばした記録から外れる', true);
+}
+
+/** 作業場所（一時フォルダー）つきで learnerOf を 1 つ動かし、終わったら片付ける */
+async function withLearner(rows, options, body) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-billing-'));
+  const keepAlive = setInterval(() => {}, 1000);
+  let made = null;
+  try {
+    made = await learnerOf(dir, rows, options);
+    await body({ ...made, dir });
+  } finally {
+    clearInterval(keepAlive);
+    made?.learner.close();
+    made?.memory.stop();
+    await made?.channels.close().catch(() => {});
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}
+
+/** 組織の bot 宛ての投稿と、個人の bot 宛ての投稿を 1 件ずつ置く */
+async function postBoth(channels, { org = true, personal = true } = {}) {
+  const made = {};
+  if (org) {
+    made.org = await channels.create({ name: 'org-room', members: [OWL], workspaceId: W_ORG }, { kind: 'human' });
+    await channels.post({ channelId: made.org.id, text: '覚えて: 組織の進捗は一行ずつ伝えてください。', mentions: [OWL] }, { kind: 'human' });
+  }
+  if (personal) {
+    made.mine = await channels.create({ name: 'my-room', members: [FOX] }, { kind: 'human' });
+    await channels.post({ channelId: made.mine.id, text: '覚えて: 個人の返事は結論を最初に書いてください。', mentions: [FOX] }, { kind: 'human' });
+  }
+  return made;
+}
+
+const orgAndPersonalRows = () => [
+  { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
+  { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+];
+
+/** 払い先ごとの呼び出し。断る払い先（isRefused）には refuse() が作る失敗を投げ、それ以外は fake に答えさせる */
+function refusingCall(calls, isRefused, refuse) {
+  return async (req) => {
+    calls.push(req);
+    if (isRefused(req.billing)) throw refuse();
+    const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+    return { ...out, callId: `call-${calls.length}` };
+  };
 }
