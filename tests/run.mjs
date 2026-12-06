@@ -126,6 +126,10 @@ const SUITES = [
   './unit/refresh-batch.mjs',
   './unit/command-reply.mjs',
   './unit/plus-host-transport.mjs',
+  // ホストごとの口（web/host-connection.mjs）: 8 分類・失敗の形・手元／土台のクラウド／PC／口なし
+  './unit/host-connection.mjs',
+  // 入力欄の作業場所ポップのホスト一覧・メイン変更の 3 点の連動（web/workspace-hosts.mjs）
+  './unit/workspace-hosts.mjs',
   // 動かせるウィンドウの状態（web/window-model.mjs。Plus のブラウザーで PC のホストを窓のように浮かべる）
   './unit/window-model.mjs',
   // PC の窓の描画（帯・最小化・最大化・ドラッグ・膜・狭い画面のシート）・窓の案内・脇の行と PC の一覧（jsdom）

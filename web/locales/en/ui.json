@@ -3548,6 +3548,30 @@
       "chipAria": "Working directory: {{cwd}}",
       "unset": "Not set"
     },
+    "place": {
+      "chipAria": "Workspace: {{place}}",
+      "chipTitle": "{{place}} (changes apply from the next turn)",
+      "localName": "This PC",
+      "folderHeading": "Folder",
+      "folderUnavailable": "Folders on this host cannot be chosen from here yet",
+      "mainFixed": "The main host cannot be changed once the conversation has started",
+      "mainLocked": "Bot threads run on this PC",
+      "cloudStopped": "The cloud host is stopped. Sending starts it",
+      "wake": "Start the cloud",
+      "status": {
+        "ready": "Connected",
+        "local": "This PC",
+        "connecting": "Connecting…",
+        "offline": "Offline",
+        "cloudStopped": "Cloud · stopped",
+        "approvalRequired": "Approval required",
+        "signInRequired": "Sign-in required",
+        "noAccess": "No access",
+        "updateRequired": "Update required",
+        "error": "Cannot connect",
+        "noTransport": "Not available from here yet"
+      }
+    },
     "agent": "Agent",
     "usage": "Usage",
     "pleiadAgent": {

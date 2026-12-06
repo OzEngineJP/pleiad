@@ -3463,6 +3463,30 @@
       "chipAria": "作業ディレクトリ: {{cwd}}",
       "unset": "未指定"
     },
+    "place": {
+      "chipAria": "作業場所: {{place}}",
+      "chipTitle": "{{place}}（変更は次のターンから適用）",
+      "localName": "この PC",
+      "folderHeading": "フォルダー",
+      "folderUnavailable": "このホストのフォルダーは、ここではまだ選べません",
+      "mainFixed": "メインのホストは、会話を始めたあとは変えられません",
+      "mainLocked": "ボットのスレッドは、この PC で動きます",
+      "cloudStopped": "クラウドのホストは止まっています。送ると起動します",
+      "wake": "クラウドを起こす",
+      "status": {
+        "ready": "つながっています",
+        "local": "この PC",
+        "connecting": "つないでいます…",
+        "offline": "オフライン",
+        "cloudStopped": "クラウド · 停止中",
+        "approvalRequired": "承認が必要です",
+        "signInRequired": "ログインが必要です",
+        "noAccess": "利用権がありません",
+        "updateRequired": "アップデートが必要です",
+        "error": "つながりません",
+        "noTransport": "ここからはまだ使えません"
+      }
+    },
     "agent": "エージェント",
     "usage": "使用量",
     "pleiadAgent": {

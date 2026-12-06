@@ -1,0 +1,70 @@
+// 入力欄の作業場所ポップに渡すホストの一覧とメイン変更の連動（web/workspace-hosts.mjs）の試験。画面のない純粋な関数。
+//   - pickerHosts: 先頭は手元・Plus の一覧と委譲のホストを重ねず足す・状態ごとの「選べる／利用権なし」
+//   - changeMain: メインを変えると 3 点（子から外す・先頭のフォルダー・表示）が一緒に変わる。同じホストなら何も変えない
+//   - placeLabel: 「ホスト名 / フォルダー名」
+import { pickerHosts, changeMain, placeLabel, hostStatusText } from '../../web/workspace-hosts.mjs';
+
+export const name = 'workspace-hosts';
+export const title = '作業場所ポップのホスト一覧・メイン変更の 3 点の連動・チップの表示';
+
+export default async function (t) {
+  // ---- 一覧
+  {
+    const hosts = pickerHosts({ local: { id: 'local', name: 'Studio' } });
+    t.ok('手元だけでも 1 行・選べて利用権あり', hosts.length === 1 && hosts[0].id === 'local' && hosts[0].name === 'Studio' && hosts[0].available && hosts[0].permitted);
+    t.ok('手元の名前が無ければ「この PC」', pickerHosts({ local: { id: 'local' } })[0].name === 'この PC');
+  }
+  {
+    const hosts = pickerHosts({
+      local: { id: 'local', name: 'Studio' },
+      plusHosts: [
+        { id: 'cloud1', name: 'Cloud', kind: 'cloud', status: 'stopped' },
+        { id: 'pc-off', name: 'Laptop', kind: 'pc', status: 'offline' },
+        { id: 'pc-old', name: 'Old', kind: 'pc', status: 'online', updateRequired: true },
+        { id: 'pc-ok', name: 'Desk', kind: 'pc', status: 'online' },
+      ],
+      remoteHosts: { 'pc-ok': { name: 'Desk (delegated)' }, deleg: { name: 'Remote', online: false } },
+      stateOf: (id) => (id === 'pc-ok' ? 'ready' : id === 'denied' ? 'no-access' : undefined),
+    });
+    const by = Object.fromEntries(hosts.map((h) => [h.id, h]));
+    t.ok('先頭は手元', hosts[0].id === 'local');
+    t.ok('同じ id は 1 行にまとめる（Plus の名前を使う）', hosts.filter((h) => h.id === 'pc-ok').length === 1 && by['pc-ok'].name === 'Desk');
+    t.ok('止まっているクラウドは「停止中」で選べる（送ると起こす）', by.cloud1.available && by.cloud1.status === hostStatusText('cloud-stopped'));
+    t.ok('オフラインのホストはメインに選べないが、利用権はある', !by['pc-off'].available && by['pc-off'].permitted);
+    t.ok('アップデートが要るホストは選べない', !by['pc-old'].available && by['pc-old'].status === hostStatusText('update-required'));
+    t.ok('つながっているホストは選べる', by['pc-ok'].available && by['pc-ok'].permitted);
+    t.ok('委譲のホストが落ちていればオフライン', !by.deleg.available && by.deleg.status === hostStatusText('offline'));
+  }
+  {
+    const denied = pickerHosts({ local: { id: 'local' }, remoteHosts: { denied: { name: 'Denied' } }, stateOf: (id) => (id === 'denied' ? 'no-access' : undefined) })[1];
+    t.ok('利用権の無いホストは permitted:false（子にも許可・メインとも押せない）', denied.permitted === false && denied.available === false);
+  }
+  {
+    const hosts = pickerHosts({ local: { id: 'local' }, remoteHosts: { far: { name: 'Far' } }, stateOf: () => 'ready', canOpen: (id) => id === 'local' });
+    t.ok('口が無いホストは、つながる印でも選べず「ここからはまだ使えません」', hosts[1].available === false && hosts[1].permitted && hosts[1].status === hostStatusText('ready', { noTransport: true }));
+  }
+  {
+    const many = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`h${i}`, { name: `Host ${i}` }]));
+    t.ok('12 ホストを並べられる', pickerHosts({ local: { id: 'local' }, remoteHosts: many }).length === 12);
+  }
+
+  // ---- メイン変更の 3 点
+  {
+    const firstFolder = (id) => ({ b: '/home/b/recent', c: undefined })[id];
+    const next = changeMain({ mainHostId: 'a', childHostIds: ['b', 'c'], cwd: '/work/a', nextMainId: 'b', firstFolder });
+    t.ok('新しいメインは子から外れる', next.changed && next.mainHostId === 'b' && next.childHostIds.join() === 'c');
+    t.ok('フォルダーはそのホストの先頭に変わる', next.cwd === '/home/b/recent');
+    const empty = changeMain({ mainHostId: 'a', childHostIds: [], cwd: '/work/a', nextMainId: 'c', firstFolder });
+    t.ok('先頭のフォルダーが無ければ空にする（前のホストのパスを残さない）', empty.cwd === '' && empty.mainHostId === 'c');
+    const same = changeMain({ mainHostId: 'a', childHostIds: ['b'], cwd: '/work/a', nextMainId: 'a', firstFolder });
+    t.ok('同じホストを選び直しても何も変えない', !same.changed && same.cwd === '/work/a' && same.childHostIds.join() === 'b');
+    const input = ['b'];
+    changeMain({ mainHostId: 'a', childHostIds: input, cwd: '', nextMainId: 'b', firstFolder });
+    t.ok('元の配列は書き換えない', input.join() === 'b');
+  }
+
+  // ---- 表示
+  t.ok('ホスト名 / フォルダー名', placeLabel({ hostName: 'Studio', folderName: 'pleiad' }) === 'Studio / pleiad');
+  t.ok('ホスト名が無ければフォルダー名だけ', placeLabel({ hostName: '', folderName: 'pleiad' }) === 'pleiad');
+  t.ok('知らない状態は「つながりません」', hostStatusText('???') === hostStatusText('error'));
+}

@@ -86,14 +86,25 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   /** 窓の接続（土台の接続とは別。土台のやり直しでは切れない） */
   const windowConnections = new Set();
   let active;
-  let ready = null;
   let hostCaches;
   let status = Object.freeze({ state: 'idle', generation: 0 });
-  const transport = createTransport({
+  /** 接続ごとの「ready の知らせ」と command の口。土台は 1 つ、ほかのホストの接続（openConnection）は 1 本ずつ持つ */
+  const baseLink = { ready: null, transport: null };
+  const transport = baseLink.transport = createTransport({
     message,
-    canSend: (command, args) => ready !== null && canSend(command, args),
+    canSend: (command, args) => baseLink.ready !== null && canSend(command, args),
     fetchBulk: path => readBulk(active.bus, path, active.socket.signal),
   });
+  /** 土台以外のホストの接続の口。大きい返事の別取り（bulk）は持たない（local のホストだけ。docs/decisions/single-screen-multi-host.md） */
+  function createPeerLink() {
+    const link = { ready: null, transport: null };
+    link.transport = createTransport({
+      message,
+      canSend: (command, args) => link.ready !== null && canSend(command, args),
+      fetchBulk: () => Promise.reject(new Error('Bulk replies are only read from the local host')),
+    });
+    return link;
+  }
 
   function publish(state, details = {}) {
     const host = active?.host;
@@ -239,6 +250,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
 
   function openSocket(connection) {
     if (connection.socket || !connection.workerReady || connection.signal.aborted) return;
+    const link = connection.link ?? baseLink;
     const lifetime = new AbortController();
     const socket = {
       readyState: WebSocket.CONNECTING,
@@ -251,7 +263,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         stream.close();
         socket.readyState = WebSocket.CLOSED;
         connection.socket = null;
-        ready = null;
+        link.ready = null;
         socket.onclose();
       },
     };
@@ -265,31 +277,31 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         let frame;
         try { frame = JSON.parse(data); } catch { return; }
         if (frame?.kind === 'ready') {
-          if (ready) return;
+          if (link.ready) return;
           if (frame.protocolVersion !== protocolVersion) {
             closeRemote(connection);
-            publish('version-mismatch', { expectedProtocolVersion: protocolVersion,
+            emit(connection, 'version-mismatch', { expectedProtocolVersion: protocolVersion,
               protocolVersion: frame.protocolVersion, version: frame.version, build: frame.build });
             return;
           }
           clearTimeout(deadline);
-          ready = frame;
+          link.ready = frame;
           connection.wasReady = true;
           if (connection.host) hostMemory.used(...remembered(connection), connection.host);
-          publish('ready', { ready: frame });
+          emit(connection, 'ready', { ready: frame });
         }
-        if (ready && frame && !lifetime.signal.aborted) socket.onmessage({ data });
+        if (link.ready && frame && !lifetime.signal.aborted) socket.onmessage({ data });
       }
       if (type === 'reset' || type === 'close') socket.close();
     });
     const deadline = setTimeout(() => socket.close(), STREAM_TIMEOUT);
     connection.socket = socket;
-    transport.attach(socket, { open() {}, close() {
+    link.transport.attach(socket, { open() {}, close() {
       if (!connection.workerReady || connection.signal.aborted) return;
       connection.reopen = setTimeout(() => openSocket(connection), 1000);
-      publish('reconnecting');
+      emit(connection, 'reconnecting');
     } });
-    publish(connection.wasReady ? 'reconnecting' : 'connecting');
+    emit(connection, connection.wasReady ? 'reconnecting' : 'connecting');
   }
 
   function mount(connection, target, interactive = false) {
@@ -429,11 +441,30 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
    * @returns {null | { retry(): Promise<void>, approve(): void, close(): void, readonly state: string }}  接続がまだ決まっていなければ null
    */
   function openWindow(hostId, { frame, sessionId, onState }) {
+    return openPeer(hostId, { frame, sessionId, onState });
+  }
+
+  /**
+   * 土台以外のホスト（PC）に、画面のない自前の接続を 1 本張る（U-1-0 の hostConnection(hostId)）。窓（iframe）は持たず、
+   * command を送る request / subscribe を返す。大きい返事の別取り（bulk）は使わない。土台のやり直しでは切れない。
+   * @param {string} hostId
+   * @param {{ onState: (state: { state: string, host?: object, code?: string, reason?: string }) => void }} o
+   */
+  function openConnection(hostId, { onState }) {
+    const link = createPeerLink();
+    const peer = openPeer(hostId, { onState, link });
+    if (!peer) return null;
+    return { ...peer, request: link.transport.request, subscribe: link.transport.subscribe,
+      get ready() { return link.ready; }, get generation() { return link.transport.generation; },
+      get connected() { return link.ready !== null; } };
+  }
+
+  function openPeer(hostId, { frame, sessionId, onState, link }) {
     const base = active;
     if (!base?.account || !base.tenant) return null;
     const abort = new AbortController();
     let last = 'connecting';
-    const connection = { window: true, hostId, frame, sessionId, abort, signal: abort.signal,
+    const connection = { window: true, hostId, frame, sessionId, link, abort, signal: abort.signal,
       account: base.account, tenant: base.tenant, csrf: base.csrf,
       emit(state, details) {
         if (abort.signal.aborted) return;
@@ -483,8 +514,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   return {
     request: transport.request, subscribe: transport.subscribe,
     get generation() { return transport.generation; },
-    get connected() { return ready !== null; },
-    get ready() { return ready; },
+    get connected() { return baseLink.ready !== null; },
+    get ready() { return baseLink.ready; },
     get status() { return status; },
     subscribeStatus(listener) {
       statusListeners.add(listener);
@@ -493,6 +524,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     connect,
     retry() { return connect({ tenantId: active?.tenant?.id ?? active?.tenantId }); },
     openWindow,
+    openConnection,
     /** 覚えていること（許可済みの PC・最後に使った PC・開いていた窓）。窓の管理（web/plus-host-windows.mjs）が読み書きする */
     memory: hostMemory,
     /** 今のホストの一覧（クラウドの土台も含む。PC に許可済みの印が付く）と、古い版で開けない組織の PC の名前 */
