@@ -95,7 +95,8 @@ export default async function (t) {
     const signal = () => new AbortController().signal;
     const posts = path => seen.filter(row => row.method === 'POST' && row.path === path);
     const reset = () => { seen.length = 0; v2.issued.length = 0; };
-    const status = (code, status = 403) => Object.assign(new Error(code), { status, code });
+    // 本物の Plus の 403 は code が forbidden・理由は message（PlusError と同じ形）。403 以外は code に入れる
+    const status = (code, status = 403) => Object.assign(new Error(code), { status, code: status === 403 ? 'forbidden' : code });
 
     // 払う先: 何も付けない・個人 → 個人。新しい口で、PC の証明を付ける
     let conn = make();
@@ -196,7 +197,7 @@ export default async function (t) {
       conn = make();
       reset();
       inject.push({ path: '/v1/workspace-model-tickets', error: status(code) });
-      await assert.rejects(conn.authorization('fixture', signal(), { tenantId: ORG }), error => error.code === code);
+      await assert.rejects(conn.authorization('fixture', signal(), { tenantId: ORG }), error => error.code === code && error.status === 403);
       assert.equal(posts('/v1/model-tickets').length, 0);
       assert.equal(conn.oldPlus(), false);
     }
@@ -361,6 +362,34 @@ export default async function (t) {
       clock.off = 0;
     }
     t.ok('券の使い回しは expiresAt と「受け取ってから 50 秒」の早いほう（PC の時計が遅れていても 60 秒を超えない）。401 の券は捨てる', true);
+
+    // PC の時計が 6 分遅れている: 証明は Plus の時計では切れているのに、PC は切れたと気づけない。Plus の 403（code forbidden・理由 pc_proof）で取り直して通る
+    {
+      const lines = [];
+      clock.off = -6 * 60_000;
+      conn = make({ log: line => lines.push(line) });
+      reset();
+      const before = await conn.authorization('fixture', signal(), { tenantId: PERSONAL });
+      const stale = v2.issued.at(-1).pcProof;
+      v2.expiredProofs = new Set([stale]);
+      try {
+        clock.off = -6 * 60_000 + 55_000;   // 使い回しの券は切れた。PC の時計では証明はまだ 60 分近く残っている
+        const after = await conn.authorization('fixture', signal(), { tenantId: PERSONAL });
+        assert.notEqual(after.key, before.key);
+        assert.equal(posts('/v1/tickets/challenge').length, 2, '証明を取り直した');
+        assert.equal(posts('/v1/workspace-model-tickets').length, 3, '切れた証明で 1 回断られ、新しい証明でやり直した');
+        assert.notEqual(v2.issued.at(-1).pcProof, stale);
+        assert.equal(posts('/v1/model-tickets').length, 0, '古い口へは回らない');
+        assert.equal(conn.oldPlus(), false);
+        // 組織でも同じ
+        clock.off = -6 * 60_000 + 110_000;
+        v2.expiredProofs = new Set([v2.issued.at(-1).pcProof]);
+        assert.ok((await conn.authorization('fixture', signal(), { tenantId: ORG })).key);
+        assert.equal(posts('/v1/tickets/challenge').length, 3);
+      } finally { v2.expiredProofs = null; clock.off = 0; }
+      assert.equal(lines.length, 0, '取り直しで通ったので、止めた記録は残らない');
+    }
+    t.ok('PC の時計が 6 分遅れて証明が切れた後の呼びは、Plus の 403 forbidden（理由 pc_proof）で証明を取り直して通る（個人も組織も古い口へ落ちない）', true);
 
     // 使い回しの鍵に出どころ（source）を含める
     conn = make();

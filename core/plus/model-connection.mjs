@@ -38,9 +38,18 @@ export class PlusModelError extends Error {
  * 証明の段の 404 は「この PC の登録が無い」（host not found）で、古い Plus ではない。券の口の 400 は入力の誤りなので古い Plus とは見ない
  */
 const isOldPlus = error => (error?.status === 404 && error.proofStep !== true) || (error?.status === 400 && error.proofStep === true);
+/**
+ * 403 の理由。本物の Plus は券の口の 403 を code `forbidden`・message に理由（pc_proof・actor_proof_required・pc_not_in_workspace …）で返す。
+ * 理由を code に入れて返す口（証明の段の host_removed など）もあるので、どちらの形も同じ理由として読む。403 でなければ null
+ */
+const reasonOf = error => {
+  if (error?.status !== 403) return null;
+  if (error.code === 'forbidden') return typeof error.message === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(error.message) ? error.message : 'forbidden';
+  return typeof error.code === 'string' ? error.code : null;
+};
 /** 証明の段で、この PC が使えないと Plus が返した（外された 403 host_removed・登録が無い 404）。覚えは PC ごと */
 const hostStopCode = error => error?.proofStep === true && error.hostId
-  ? (error.status === 403 && error.code === 'host_removed' ? 'pc_removed' : error.status === 404 ? 'pc_not_registered' : null) : null;
+  ? (reasonOf(error) === 'host_removed' ? 'pc_removed' : error.status === 404 ? 'pc_not_registered' : null) : null;
 
 /**
  * @param {object} o
@@ -215,7 +224,7 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
             break;
           } catch (error) {
             // 証明が切れた・外れた: 取り直して 1 回だけやり直す
-            if (attempt === 0 && error?.status === 403 && error.code === 'pc_proof') { proof = null; continue; }
+            if (attempt === 0 && reasonOf(error) === 'pc_proof') { proof = null; continue; }
             throw error;
           }
         }
@@ -233,7 +242,15 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
           if (gen === epoch) oldPlusUntil = now() + OLD_PLUS_MS;
           return useOldDoor();
         }
-        if (!(error instanceof PlusModelError)) stopped(String(error?.code ?? 'error'), error?.status);
+        if (!(error instanceof PlusModelError)) {
+          // 券の口の 403: 理由（pc_proof・actor_proof_required・pc_not_in_workspace …）を code にして投げ、ログにも理由を残す（本物は code が forbidden）
+          const reason = reasonOf(error);
+          if (reason && reason !== 'forbidden') {
+            stopped(reason, error.status);
+            throw Object.assign(new PlusModelError(reason, error.message), { status: error.status });
+          }
+          stopped(String(error?.code ?? 'error'), error?.status);
+        }
         throw error;
       }
       if (!validTicket(reply)) throw new Error('Invalid Plus model ticket');

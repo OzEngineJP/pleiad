@@ -1067,19 +1067,22 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
       v2.issued.push(body);
       // 本物と同じ順: PC の証明（外された PC の証明は pc_proof） → その PC が組織に入っているか（pc_hosts） → 禁止・用途・使った人
       const proofRow = plus.state.tickets.find(row => row.purpose === 'model' && row.pcProof === body.pcProof);
-      if (!proofRow || plus.state.hostsRemoved[proofRow.hostId]) return err(res, 403, 'pc_proof', 'pc proof');
-      if (![runtime.tenantId, ...v2.tenants.map(row => row.id)].includes(body.tenantId)) return err(res, 403, 'pc_not_in_workspace', 'workspace');
+      // 本物の Plus は 403 を code forbidden・message に理由で返す（errors.mjs の forbidden(reason)）
+      const forbidden = reason => err(res, 403, 'forbidden', reason);
+      // v2.expiredProofs: 切れた（Plus の時計で期限を過ぎた）証明の印。PC の時計が遅れていて、PC は切れたと気づけない場面を作る
+      if (!proofRow || plus.state.hostsRemoved[proofRow.hostId] || v2.expiredProofs?.has(body.pcProof)) return forbidden('pc_proof');
+      if (![runtime.tenantId, ...v2.tenants.map(row => row.id)].includes(body.tenantId)) return forbidden('pc_not_in_workspace');
       // v2.pcHosts: { [tenantId]: [hostId] }。書いた組織は、その PC だけが入っている（無い組織は PC を問わない）
       if (body.tenantId !== runtime.tenantId && v2.pcHosts?.[body.tenantId] && !v2.pcHosts[body.tenantId].includes(proofRow.hostId)) {
-        return err(res, 403, 'pc_not_in_workspace', 'workspace');
+        return forbidden('pc_not_in_workspace');
       }
-      if (v2.deny?.[body.tenantId]) return err(res, 403, v2.deny[body.tenantId], 'denied');
+      if (v2.deny?.[body.tenantId]) return forbidden(v2.deny[body.tenantId]);
       if (body.model !== model || !['conversation', 'title', 'suggestions', 'compaction', 'judge', 'computer', 'voice'].includes(body.purpose)) {
         return err(res, 400, 'bad_request', 'model or purpose');
       }
       // 呼んだ人（PC の証明の uid）と別の人を使った人にするには、その人の証明が要る（U-1-9 で送る）。v2.actorProof = 'accepted' は、証明を見ずに通す印
-      if (body.actorUid && body.actorUid !== proofRow.uid && !body.actorProof && v2.actorProof !== 'accepted') return err(res, 403, 'actor_proof_required', 'actor proof');
-      if (body.actorUid && v2.actors && !v2.actors.includes(body.actorUid)) return err(res, 403, 'actor_not_allowed', 'actor');
+      if (body.actorUid && body.actorUid !== proofRow.uid && !body.actorProof && v2.actorProof !== 'accepted') return forbidden('actor_proof_required');
+      if (body.actorUid && v2.actors && !v2.actors.includes(body.actorUid)) return forbidden('actor_not_allowed');
       const ticket = crypto.randomUUID();
       tickets.set(ticket, { tenantId: body.tenantId, purpose: body.purpose, once: false });
       return json(res, 201, { ticket, expiresAt: new Date(Date.now() + (v2.clockOffsetMs ?? 0) + 60_000).toISOString() });
