@@ -149,7 +149,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, isNonOwnerScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, isNonOwnerScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -1291,8 +1291,8 @@ let plusDevicesNow = 0;
 const plusLink = createPlusLink({
   session: plusSession, verifier: plusVerifier, issuer: plusTickets, ticketVerifier: plusTicketVerifier, remote,
   browserOrigin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN,
-  // 試験専用の緩め: バックエンドが fake だけのときに限り、PLEIAD_TEST_SHARED_HOST=1 で共有ホストの受け入れを ON にできる
-  ...(process.env.PLEIAD_BACKENDS === 'fake' && process.env.PLEIAD_TEST_SHARED_HOST === '1' ? { sharedHost: true } : {}),
+  // 試験専用の緩め: PLEIAD_KIND が未設定で、有効なバックエンドが fake だけのときに限り、PLEIAD_TEST_SHARED_HOST=1 で共有ホストの受け入れを ON にできる
+  ...(testSharedHostAllowed({ flag: process.env.PLEIAD_TEST_SHARED_HOST, kind: BOOT_ENV.PLEIAD_KIND, backendIds: listBackends().map(b => b.id) }) ? { sharedHost: true } : {}),
   onAdmitted: () => { void plusHost.syncDeviceCount(); },
   // 中継の 4401 host（この PC の登録が外れた）→ 同期の 403 host と同じく台帳を見直す
   onHostLost: () => { void plusHost.recheck(); },

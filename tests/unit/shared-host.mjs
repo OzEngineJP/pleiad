@@ -32,7 +32,7 @@ import { createMessageQueue } from '../../core/message-queue.mjs';
 import {
   SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES, SHARED_HOST_CAPABILITIES_ON, HOST_REMOVED_REASON,
   sharedWorkspaceIds, sharedBrowserTicket, plusDeviceBelongsTo, isNonOwnerScope,
-  createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs,
+  createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, testSharedHostAllowed,
 } from '../../core/remote/shared-host.mjs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey } from '../../core/remote/browser-workspace.mjs';
 import { createFixedScopeNarrow, firstOutsideSession, namedSessions } from '../../core/ops/workspace-scope.mjs';
@@ -257,6 +257,13 @@ export default async function (t) {
     t.ok('宣言スイッチ: 既定 OFF（SHARED_HOST_CAPABILITIES は空で凍結・ON の中身は sharedHost: true）',
       SHARED_HOST_DECLARED === false && Object.keys(SHARED_HOST_CAPABILITIES).length === 0 && Object.isFrozen(SHARED_HOST_CAPABILITIES)
       && SHARED_HOST_CAPABILITIES_ON.sharedHost === true && Object.isFrozen(SHARED_HOST_CAPABILITIES_ON));
+    t.ok('試験専用の ON: PLEIAD_KIND 未設定・有効なバックエンドが fake だけ・PLEIAD_TEST_SHARED_HOST=1 のときだけ。クラウドの PC（kind=cloud）・fake 以外が混じる・フラグ無しでは ON にならない',
+      testSharedHostAllowed({ flag: '1', kind: undefined, backendIds: ['fake'] }) === true
+      && testSharedHostAllowed({ flag: '1', kind: 'cloud', backendIds: ['fake'] }) === false
+      && testSharedHostAllowed({ flag: '1', kind: undefined, backendIds: ['fake', 'claude'] }) === false
+      && testSharedHostAllowed({ flag: '1', kind: undefined, backendIds: [] }) === false
+      && testSharedHostAllowed({ flag: undefined, kind: undefined, backendIds: ['fake'] }) === false
+      && testSharedHostAllowed({ flag: '0', kind: undefined, backendIds: ['fake'] }) === false);
     t.ok('actorOf / actorFromArgs / actorArgs: メンバーの接続だけ actorUid・actorWorkspace を作り、オーナーは空',
       actorOf({ owner: false, uid: MEMBER, tenantId: TENANT.toUpperCase() })?.actorUid === MEMBER
       && actorOf({ owner: false, uid: MEMBER, tenantId: TENANT.toUpperCase() })?.actorWorkspace === TENANT

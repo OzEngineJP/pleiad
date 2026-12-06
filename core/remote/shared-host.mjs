@@ -21,6 +21,16 @@
  */
 export const SHARED_HOST_DECLARED = false;
 
+/**
+ * 試験専用の口: 実サーバー統合試験が共有ホストの受け入れを ON にしてよいか。
+ * PLEIAD_TEST_SHARED_HOST=1 に加えて、クラウドの PC（PLEIAD_KIND が設定済み）ではなく、今有効なバックエンドが fake だけのときに限る
+ * @param {{ flag?: string, kind?: string, backendIds?: string[] }} p flag: PLEIAD_TEST_SHARED_HOST・kind: 起動時の PLEIAD_KIND・backendIds: listBackends() の id
+ */
+export function testSharedHostAllowed({ flag, kind, backendIds } = {}) {
+  const ids = Array.isArray(backendIds) ? backendIds : [];
+  return flag === '1' && !kind && ids.length > 0 && ids.every(id => id === 'fake');
+}
+
 /** 宣言が ON のときに載せる中身 */
 export const SHARED_HOST_CAPABILITIES_ON = Object.freeze({ sharedHost: true });
 
