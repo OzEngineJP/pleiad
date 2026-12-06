@@ -3408,8 +3408,9 @@ const WORKSPACE_KIND_WAIT_MS = 3000;   // 種類を覚え直す Plus の一覧�
 const WORKSPACE_KIND_RETRY_MS = 60_000; // 覚え直せなかった（Plus に届かない・選んだ所が一覧に無い）あと、次に読みに行くまでの間。その間は待たずに個人
 async function desktopWorkspaceId() {
   if (BOOT_ENV.PLEIAD_KIND === 'cloud') return null;
-  const status = await plusSession.status({ refresh: false }).catch(() => null);
-  const uid = status?.signedIn ? status.uid : null;
+  // 手元の状態の写しだけを見る（status() は Plus の設定を 5 分ごとに読み直すので、画面の操作や会話を作るのが通信を待つ）
+  const status = plusSession.snapshot();
+  const uid = status.signedIn ? status.uid : null;
   if (!uid) return null;
   if (workspaceSelection.unknownKind(uid) && (relearnWorkspaceKind || Date.now() >= relearnWorkspaceKindAfter)) {
     relearnWorkspaceKind ??= workspacePagesBackend.run('workspaces', {}).catch(() => null).finally(() => {
