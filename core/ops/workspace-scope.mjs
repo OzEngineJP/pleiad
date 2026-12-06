@@ -116,7 +116,7 @@ const ALIASES = new Set(['self', 'plain', 'home', 'user', 'you', 'here', 'everyo
 
 /**
  * 入力が名指すチャンネル・bot・ルーティンの id（重なりなし。呼び名は除く）。op の領域（channels・memory・routines）で見る欄が増える。
- * bots.update の pulse.channelId（心拍の投稿先）も、チャンネルを名指す欄として拾う
+ * bots.update の pulse.channelId（心拍の投稿先）と、memory.write・edit の sources[].channelId（投稿の出どころ）も、チャンネルを名指す欄として拾う
  */
 export function namedBelongings(args, op) {
   const out = { channelIds: [], botIds: [], routineIds: [] };
@@ -125,6 +125,9 @@ export function namedBelongings(args, op) {
   const text = (v) => (typeof v === 'string' && v && !ALIASES.has(v) ? [v] : []);
   for (const key of CHANNEL_ARG_KEYS) out.channelIds.push(...text(args[key]));
   if (area === 'bots') out.channelIds.push(...text(args.pulse?.channelId));
+  if (area === 'memory' && Array.isArray(args.sources)) {
+    for (const s of args.sources) if (s?.kind === 'post') out.channelIds.push(...text(s.channelId));
+  }
   if (area === 'routines') for (const key of ROUTINE_ARG_KEYS) out.routineIds.push(...text(args[key]));
   for (const key of [...BOT_ARG_KEYS, ...(BOT_ARG_KEYS_BY_AREA[area] ?? [])]) out.botIds.push(...text(args[key]));
   for (const key of BOT_LIST_ARG_KEYS) if (Array.isArray(args[key])) for (const v of args[key]) out.botIds.push(...text(v));
@@ -198,35 +201,40 @@ export function createBelongingsScope({ workspaceId, enforce, belongings, sessio
 
 /**
  * 受信箱（core/notifications.mjs の list・counts・markRead）を、見える行だけに狭める。
- * 受信箱は上限 200 件程度なので、頁をめくって見える行を集める（hasMore・before の seq は元のまま使える）。
- * 件数（unread・waiting）は見える行から数え直す。既読は、見える行の id だけを元の markRead に渡す（all も、ids も）
+ * 受信箱は上限 200 件程度なので、1 回の呼び出しで全部の行を新しい順に 1 度だけなめて、見える行を集める（見えるかの判定は行 1 つに付き 1 回）。
+ * 一覧の頁（種類の絞り込み・before・limit）も件数も、集めた見える行から作る。件数（unread・waiting）は、頁・種類の絞り込みの外の行も含めて、
+ * 見える行から数える（元の受信箱の件数と同じ決まり）。既読は、見える行の id だけを元の markRead に渡す（all も、ids も）
  * @param {object} inbox 元の受信箱
  * @param {(row: object) => Promise<boolean>} visible 行が見えるか
  */
 export function narrowNotifications(inbox, visible) {
   const PAGE = 100;
-  async function collect({ filter = 'all', before = null, want = Infinity } = {}) {
+  // 元の受信箱の絞り込み（core/notifications.mjs の FILTERS）と同じ: 知らない値は all。試験が、元の受信箱の list と同じ答えかを確かめる
+  const KIND_OF_FILTER = { wait: 'wait', mention: 'mention' };
+  /** 見える行を、新しい順（seq の降順）に全部集める */
+  async function visibleRows() {
     const rows = [];
-    let cursor = before ?? null;
+    let cursor = null;
     for (;;) {
-      const page = inbox.list({ filter, before: cursor, limit: PAGE });
+      const page = inbox.list({ filter: 'all', before: cursor, limit: PAGE });
       for (const row of page.items) if (await visible(row)) rows.push(row);
       cursor = page.items.at(-1)?.seq;
-      if (rows.length >= want) return { rows, more: true };
-      if (!page.hasMore || cursor == null) return { rows, more: false };
+      if (!page.hasMore || cursor == null) return rows;
     }
   }
   const countsOf = (rows) => ({ unread: rows.filter((r) => r.unread).length, waiting: rows.filter((r) => r.kind === 'wait' && r.resolvedAt === undefined).length });
-  const counts = async () => countsOf((await collect()).rows);
   return {
     async list({ filter = 'all', before = null, limit = 50 } = {}) {
       const size = Math.min(Math.max(Math.trunc(limit) || 50, 1), PAGE);
-      const { rows } = await collect({ filter, before: Number.isFinite(before) ? before : null, want: size + 1 });
-      return { items: rows.slice(0, size), hasMore: rows.length > size, ...(await counts()) };
+      const rows = await visibleRows();
+      const kind = Object.hasOwn(KIND_OF_FILTER, filter) ? KIND_OF_FILTER[filter] : null;
+      const cursor = Number.isFinite(before) && before ? before : null;   // 元の受信箱も、0 は「指さない」と同じに読む
+      const matching = rows.filter((r) => (kind === null || r.kind === kind) && (cursor === null || r.seq < cursor));
+      return { items: matching.slice(0, size), hasMore: matching.length > size, ...countsOf(rows) };
     },
-    counts,
+    async counts() { return countsOf(await visibleRows()); },
     async markRead({ ids = null, all = false } = {}) {
-      const { rows } = await collect();
+      const rows = await visibleRows();
       const named = new Set(Array.isArray(ids) ? ids : []);
       const mine = rows.filter((r) => r.unread && (all || named.has(r.id))).map((r) => r.id);
       return mine.length ? inbox.markRead({ ids: mine }) : { changed: 0 };
@@ -273,11 +281,14 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
  * @param {(workspaceId: string|null) => object} o.appFor そのワークスペースに狭めた ctx.app
  * @param {object} [o.delegation] 元の ctx.delegation（渡せば delegation.* の op のときに狭める）
  * @param {object} [o.belongings] チャンネル・bot の持ち主の引き当て（createBelongingsScope。渡せば AI の名指しを断り、ctx.workspaceScope を渡す）
+ * @param {(id: string) => Promise<boolean>} [o.sessionExists] 会話が在るか（conversationWorkspaceLookup の found）。access は知らない会話を個人に数えるので、
+ *   個人の AI が無い会話を名指しても通ってしまう。渡せば、AI が routines.create・update の trigger.scope.sessionIds に無い会話を入れたとき、
+ *   ほかの所の会話と同じ SESSION_NOT_FOUND で断る（在るか無いかが所の外から分からないように）
  * @param {string} [o.locale] 断るときの文の言語
  * @returns {(actor: object, args: object, op?: object) => Promise<{ actorWorkspaceId: string|null, sessions: object, app: object, delegation?: object,
  *   sessionInWorkspace?: (id: string) => Promise<boolean> }>}
  */
-export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, delegation, belongings, isNonOwner = null, locale }) {
+export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, delegation, belongings, isNonOwner = null, sessionExists = null, locale }) {
   return async (actor, args, op) => {
     const workspaceId = (await workspaceOfActor(actor, op)) ?? null;
     const agent = actor?.by === 'agent';
@@ -292,6 +303,13 @@ export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor,
         const inside = await allowedHere();
         const outside = named.find((id) => !inside(id));
         if (outside) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id: outside }));
+      }
+      // 見張る会話（routines の trigger.scope.sessionIds）は、handler が在るかを確かめずに保存する。個人の AI は知らない id も access を通るので、ここで在るかを確かめる
+      const watched = args?.trigger?.scope?.sessionIds;
+      if (sessionExists && Array.isArray(watched)) {
+        for (const id of namedSessions({ sessionIds: watched }).filter((s) => s !== actor.sessionId)) {
+          if (!(await sessionExists(id))) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id }));
+        }
       }
     }
     const scope = belongings ? createBelongingsScope({ workspaceId, enforce: agent, belongings, locale, sessionInWorkspace: async (id) => (await allowedHere())(id) }) : null;
