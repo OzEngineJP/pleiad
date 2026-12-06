@@ -57,6 +57,7 @@ import { paintAuthFailure } from '../../web/auth-expired.mjs';
 import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 import { applyToolResult, renderAssistantMarkdown, renderToolCall } from '../../web/render.mjs';
+import { createConversationToc } from '../../web/conversation-toc.mjs';
 import { renderPresent } from '../lib/legacy-history-present.mjs';
 import { attachmentListItem, paintUserBody } from '../../web/user-message.mjs';
 import { createHistoryMessageActions } from '../../web/message-actions.mjs';
@@ -1016,6 +1017,95 @@ test('tool rows retain input controls and keyboard focus when a result arrives',
   } finally {
     projectTool.dispose();
     thread.remove();
+  }
+});
+
+test('deferred tool rows paint the closed card body only when it opens', () => {
+  const thread = document.createElement('main');
+  document.body.append(thread);
+  const projectTool = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
+  try {
+    const row = renderToolCall('Bash', { command: 'printenv' }, { id: 'deferred', projectTool, deferred: true, deferInput: true });
+    thread.append(row);
+    applyToolResult(row, { text: 'first line' });
+    projectTool.commit();
+    const fold = row.querySelector<HTMLDetailsElement>('.tc-details')!;
+    expect(fold.open).toBe(false);
+    expect(row.querySelector('.tc-input')).toBeNull();
+    expect(row.querySelector('.tc-term')?.textContent).toBe('');
+    fold.open = true;
+    fold.dispatchEvent(new Event('toggle'));
+    expect(row.querySelector('.tc-input')?.textContent).toContain('printenv');
+    expect(row.querySelector('.tc-term')?.textContent).toContain('first line');
+
+    // 取り置きの筋を使わない行（今までどおり）は、閉じたままでも中身を描く
+    const eager = renderToolCall('Read', { file_path: 'note.txt' }, { id: 'eager', projectTool, deferred: true });
+    thread.append(eager);
+    projectTool.commit();
+    expect(eager.querySelector('.tc-input')?.textContent).toContain('note.txt');
+
+    // 会話内検索のために、折りたたみを開かずに中身だけ描ける
+    const revealed = renderToolCall('Bash', { command: 'ls' }, { id: 'revealed', projectTool, deferred: true, deferInput: true });
+    thread.append(revealed);
+    applyToolResult(revealed, { text: 'a.txt' });
+    projectTool.commit();
+    revealed.paintDeferredBody();
+    expect(revealed.querySelector('.tc-input')?.textContent).toContain('ls');
+    expect(revealed.querySelector<HTMLDetailsElement>('.tc-details')?.open).toBe(false);
+  } finally {
+    projectTool.dispose();
+    thread.remove();
+  }
+});
+
+test('conversation search counts a deferred tool result from the row, before its card is opened', () => {
+  const thread = document.createElement('div');
+  const log = document.createElement('div');
+  document.body.append(log, thread);
+  const projectTool = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
+  try {
+    const row = document.createElement('div');
+    row.className = 'mw';
+    const bodyWrap = document.createElement('div');
+    bodyWrap.className = 'mw-body';
+    const ai = document.createElement('div');
+    ai.className = 'm ai';
+    const answer = document.createElement('div');
+    answer.className = 'body';
+    answer.textContent = 'まとめ';
+    const card = renderToolCall('Bash', { command: 'grep needle' }, { id: 'search', projectTool, deferred: true, deferInput: true });
+    applyToolResult(card, { text: 'the needle line' }, true);
+    projectTool.commit();
+    expect(card.querySelector('.tc-output')).toBeNull();
+    ai.append(answer, card);
+    bodyWrap.append(ai);
+    row.append(bodyWrap);
+    thread.append(row);
+
+    let sheet: HTMLElement | null = null;
+    vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const toc = createConversationToc({
+      thread: () => thread, log,
+      nav: { turns: () => [], turnInfo: () => ({ plain: '', pieces: [], at: '' }), currentIndex: () => -1, goTo() {}, scrollToRow() {}, onUpdate() {} },
+      preview: { openPanel() {}, close() {}, panelOpen: () => false },
+      narrow: { matches: true, addEventListener() {}, removeEventListener() {} },
+      openSheet: (body: HTMLElement) => { sheet = body; return () => {}; },
+      createRows: () => Object.assign(() => {}, { dispose() {} }),
+    });
+    try {
+      toc.open();
+      toc.carry('needle', { scope: 'tool' });
+      expect(sheet?.querySelector('.toc-count')?.textContent).toContain('1');
+      // 指した一致を印すために、中身を描いて数える（数は 1 のまま・行の文と描いた文で二重に数えない）
+      expect(card.querySelector('.tc-output')?.textContent).toContain('the needle line');
+    } finally {
+      toc.dispose();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    projectTool.dispose();
+    thread.remove();
+    log.remove();
   }
 });
 

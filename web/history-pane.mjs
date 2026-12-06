@@ -112,7 +112,11 @@ export function createHistoryPane(hooks) {
   function retainThread({ keepItems, items }) {
     const rows = new Map();
     for (const row of thread.children) if (row.dataset.h && row.dataset.key) rows.set(row.dataset.key, row);
-    const keyOf = it => it.kind === "present" ? `p:${it.pi}` : `m:${it.mi}`;
+    // 子の会話の追加の指示・依頼の行も、描いたときの data-key で見つける（指示・依頼があると発言の添字がずれるが、行そのものは動かない）
+    const keyOf = it => it.kind === "present" ? `p:${it.pi}`
+      : it.kind === "instruction" ? `instruction:${it.instruction?.id}`
+      : it.kind === "request" ? "request"
+      : `m:${it.mi}`;
     let boundary = null, from = 0;
     for (let i = keepItems - 1; i >= 0 && !boundary; i--) {
       boundary = rows.get(keyOf(items[i])) ?? null;
@@ -121,7 +125,10 @@ export function createHistoryPane(hooks) {
     if (!boundary) return null;
     let prevRole = null;
     for (let i = from - 1; i >= 0 && prevRole === null; i--) {
-      const row = items[i].kind === "msg" ? rows.get(keyOf(items[i])) : null;
+      const it = items[i];
+      // 指示・依頼の行は人の発言と同じ扱い（paintHistoryRows の prevRole と同じ）
+      if (it.kind === "instruction" || it.kind === "request") { if (rows.get(keyOf(it))) prevRole = "user"; continue; }
+      const row = it.kind === "msg" ? rows.get(keyOf(it)) : null;
       if (row) prevRole = rowRole(row);
     }
     resetLiveTurn();
@@ -366,7 +373,7 @@ export function createHistoryPane(hooks) {
       const cards = (m.toolCalls ?? []).map((c) => {
         const projection = historyBodies;
         const card = renderToolCall(c.name, c.input, { id: c.id, at: c.at, startedAt: c.startedAt, endAt: c.endAt,
-          lazyInput: lazyInputOf(c, sessionId), projectTool: projection, deferred: true });
+          lazyInput: lazyInputOf(c, sessionId), projectTool: projection, deferred: true, deferInput: readonly });   // 読むだけの筋（子の会話のモーダル）は、閉じたカードの入力の中身を開くまで描かない
         if (c.result) {
           // endAt（正規化が tool_result の時刻を持つとき）を結果に乗せて渡す。畳んだ仮の発言は result.at（サーバーの時計）が既にある
           const res = c.result && typeof c.result === 'object' ? { ...c.result, at: c.endAt ?? c.result.at } : c.result;
@@ -376,7 +383,7 @@ export function createHistoryPane(hooks) {
         if (c.id && (!readonly || linkCards)) toolCardMap().set(c.id, card);
         return card;
       });
-      if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null, { projectTool: historyBodies, deferred: true }));
+      if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null, { projectTool: historyBodies, deferred: true, deferInput: readonly }));
       node.append(...toolNodes(cards, subagentToolsOf(m.backend ?? backend ?? activeBackendId())));
       if (m.text) historyBodies.assistant(node, m.text, refs);
     }
