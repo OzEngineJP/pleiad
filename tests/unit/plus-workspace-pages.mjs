@@ -47,8 +47,11 @@ async function workspaceSwitchTests(t) {
   const failing = new Set();
   let account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
   const real = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });
+  // GET /v1/account の答え（表示名を含む）。偽の Plus はこの試験の券から uid を読めないので、ここで返す
+  let profile = { uid: 'user-1', email: 'user@example.com', status: 'plus' };
   const session = { status: async () => account, client: { request: (method, requestPath, options) => failing.has(requestPath)
-    ? Promise.reject(new PlusError({ status: 503, code: 'unavailable' })) : real.request(method, requestPath, options) } };
+    ? Promise.reject(new PlusError({ status: 503, code: 'unavailable' }))
+    : requestPath === '/v1/account' ? Promise.resolve(profile) : real.request(method, requestPath, options) } };
   // ワークスペースごとの前の会話。起こし直しは、ファイルから読み直す新しい保管で確かめる
   const lastFile = path.join(root, 'workspace-last.json');
   let last = createLastConversations({ file: lastFile });
@@ -59,7 +62,25 @@ async function workspaceSwitchTests(t) {
     const only = await pages.run('workspaces', {});
     t.ok('ワークスペースが 1 つだけなら、一覧は個人の 1 件（key は uid と tenant の組）',
       only.items.length === 1 && only.items[0].id === fake.state.tenantId && only.items[0].group === 'personal'
-      && only.current === fake.state.tenantId && only.key === 'user-1:' + fake.state.tenantId && only.email === 'user@example.com');
+      && only.current === fake.state.tenantId && only.key === 'user-1:' + fake.state.tenantId && only.email === 'user@example.com'
+      && !Object.hasOwn(only, 'displayName'));
+
+    // 個人の所の頭文字に使う表示名。ブラウザー版と同じく、表示名があれば渡し、無い・使えない・読めないときはメールだけ
+    profile = { ...profile, displayName: '  Hanako Yamada ' };
+    const named = await pages.run('workspaces', {});
+    t.ok('Plus のアカウントに表示名があれば、一覧に表示名（前後の空白を落とす）とメールの両方が載る',
+      named.displayName === 'Hanako Yamada' && named.email === 'user@example.com');
+    profile = { ...profile, displayName: 'x'.repeat(41) };
+    const tooLong = await pages.run('workspaces', {});
+    profile = { ...profile, uid: 'user-2', displayName: 'Taro Suzuki' };
+    const otherUser = await pages.run('workspaces', {});
+    profile = { uid: 'user-1', email: 'user@example.com', status: 'plus', displayName: 'Hanako Yamada' };
+    failing.add('/v1/account');
+    const unreadable = await pages.run('workspaces', {});
+    failing.clear();
+    t.ok('表示名が長すぎる・別の人のアカウントの答え・アカウントが読めないときは、表示名を載せず一覧は出す（頭文字はメール）',
+      [tooLong, otherUser, unreadable].every(list => !Object.hasOwn(list, 'displayName') && list.email === 'user@example.com'
+        && list.items.length === 1));
 
     const acme = fake.addWorkspace({ name: 'Acme', role: 'owner' });
     const beta = fake.addWorkspace({ name: 'Beta', role: 'member' });
@@ -250,6 +271,28 @@ async function workspaceSwitchTests(t) {
     await bare.run('selectWorkspace', { id: again.tenantId });
     t.ok('保管するファイルを渡さない中継は、この起動の間だけ選びを覚える（ファイルは作らない）',
       (await bare.run('workspaces', {})).current === again.tenantId && !fs.existsSync(file));
+
+    // 新しいワークスペースを作る: Plus に作って、そのまま選ぶ（名前の前後の空白は落とす）
+    const making = relay();
+    const created = await making.run('createWorkspace', { name: '  Seamth ' });
+    const made = (await making.run('workspaces', {})).items.find(item => item.id === created.current);
+    t.ok('作ると Plus に名前だけを送り、作った所が今の所になって保管される',
+      fake.state.operations.filter(item => item.operation === 'tenant.create').at(-1)?.body.name === 'Seamth'
+      && made?.name === 'Seamth' && made.group === 'organization' && made.writable === true
+      && created.key === 'user-1:' + created.current && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === created.current);
+    const tries = () => fake.state.operations.filter(item => item.operation === 'tenant.create').length;
+    const before = tries();
+    t.ok('名前が空白だけなら Plus に送らず 400 INVALID', await code(making.run('createWorkspace', { name: '   ' })) === 'INVALID' && tries() === before);
+    fake.state.createFail = { status: 403, body: { error: { code: 'forbidden', message: 'plan' } } };
+    t.ok('Plus が断ったら誤りを返し、選びは元のまま',
+      await code(making.run('createWorkspace', { name: 'Other' })) === 'FORBIDDEN'
+      && (await making.run('workspaces', {})).current === created.current && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === created.current);
+    const fixed = createPlusWorkspacePages({ session, fixed: { uid: 'user-1', tenantId: created.current } });
+    t.ok('1 つのワークスペースに結び付いた中継からは作らない（403 FORBIDDEN）',
+      await code(fixed.run('createWorkspace', { name: 'Fixed' })) === 'FORBIDDEN' && tries() === before + 1);
+    account = { signedIn: false };
+    t.ok('ログアウト中に作ると 401 UNAUTHORIZED', await code(making.run('createWorkspace', { name: 'Out' })) === 'UNAUTHORIZED' && tries() === before + 1);
+    account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
   } finally {
     fake.close();
     await plus.close();
@@ -680,6 +723,34 @@ export default async function (t) {
     const noDeleteId = await call('deleteAttachment', { pageId: id });
     t.ok('pageId・id の無い削除は Plus へ送らず 400 INVALID', noDeletePage.body.code === 'INVALID' && noDeleteId.body.code === 'INVALID'
       && sent('attachment.release').length === 6);
+    // 共有の画面の中継: 人の検索は問い合わせ（?q=）に載せ、リンクの作り直しは空の本文で、決まった経路へ Bearer で届く
+    const candidates = await call('pageSharing', { pageId: id, action: 'candidates', body: { q: '山田 太郎&a=1' } });
+    const candidatesSent = sent('page-sharing').at(-1);
+    t.ok('人の検索は GET .../sharing/candidates?q=（文字は URL に直して載せる。本文は送らない）へ Bearer で届く',
+      candidates.status === 200 && candidatesSent.method === 'GET' && candidatesSent.tail === 'sharing/candidates'
+      && candidatesSent.query === '?q=' + encodeURIComponent('山田 太郎&a=1') && candidatesSent.body === undefined
+      && candidatesSent.pageId === id && /^Bearer /.test(candidatesSent.authorization));
+    const publicationId = randomUUID();
+    const reissued = await call('pageSharing', { pageId: id, action: 'reissue', id: publicationId, body: {} });
+    const reissueSent = sent('page-sharing').at(-1);
+    t.ok('リンクの作り直しは POST .../sharing/publications/{id}/reissue へ届き、Plus の答え（url）をそのまま返す',
+      reissued.status === 200 && reissued.body.url === 'https://example.invalid/p/reissued' && reissueSent.method === 'POST'
+      && reissueSent.tail === 'sharing/publications/' + publicationId + '/reissue');
+    // Plus が共有を断る理由は message にだけ入る（code は conflict/forbidden のまま）。画面が理由を出せるよう、中継は message を残す
+    const refusals = [['inherit', 409, 'conflict', 'share_lockout'], ['reissue', 409, 'conflict', 'publication_expired'], ['reissue', 403, 'forbidden', 'publication_scope']];
+    for (const [action, status, code, message] of refusals) {
+      fake.state.sharing.fail = { status, code, message };
+      const refused = await call('pageSharing', { pageId: id, action, id: publicationId, body: action === 'inherit' ? { restricted: true } : {} });
+      t.ok(`共有の操作（${action}）を Plus が ${status} ${message} で断ると、理由（message: ${message}）を画面へそのまま返す`,
+        refused.status === status && refused.body.code === (status === 409 ? 'CONFLICT' : 'FORBIDDEN') && refused.body.message === message);
+    }
+    fake.state.sharing.fail = { status: 409, code: 'conflict', message: 'something_else' };
+    const otherConflict = await call('pageSharing', { pageId: id, action: 'candidates', body: { q: 'a' } });
+    t.ok('共有の理由でない 409 は、今までどおり message を理由として運ばない（ほかの画面の戻り値を変えない）',
+      otherConflict.status === 409 && otherConflict.body.code === 'CONFLICT' && otherConflict.body.message === 'conflict');
+    const badShare = await call('pageSharing', { pageId: 'x', action: 'candidates', body: { q: 'a' } });
+    const badAction = await call('pageSharing', { pageId: id, action: 'nothing' });
+    t.ok('ページの id が UUID でない・知らない操作は Plus へ送らず 400 INVALID', badShare.body.code === 'INVALID' && badAction.body.code === 'INVALID');
     const fileRestored = await call('restoreAttachment', { ids: [trashMe.id] });
     const restoreSent = sent('storage.restore').at(-1);
     t.ok('ごみ箱から戻すと、POST /storage/restore { ids } へ Bearer で届き、{ restored, restoredBytes, usage } を返す',

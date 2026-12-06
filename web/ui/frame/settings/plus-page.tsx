@@ -1,23 +1,25 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { plusSectionVisible } from '../../../frame-settings.mjs';
 import { Button } from '../../components/Button';
+import type { WorkspaceItem } from '../../workspace-pages/workspaces';
 import type { FrameState, Translate } from '../types';
 
 /** 運営者の画面（Plus の運営者だけ）。ブラウザー版もデスクトップ版も外のブラウザーで開く。 */
 export const operatorUrl = 'https://account.pleiad.dev/admin/tenant-billing';
-const sectionUrls = {
+export const sectionUrls = {
   organization: 'https://app.pleiad.dev/settings/organization',
   billing: 'https://app.pleiad.dev/settings/billing',
   storage: 'https://app.pleiad.dev/settings/storage',
 };
 
 /**
- * 設定 › Pleiad Plus のページを組み立てるのに要る、画面枠の外の情報。
- * ページの本文（デスクトップ版は PlusSettings、ブラウザー版は PlusBrowserPage）が同じ入口の行を出せるよう、枠が配る。
+ * 設定 › アカウント・ワークスペース（契約が無いときの固定ページ）を組み立てるのに要る、画面枠の外の情報。
+ * デスクトップ版とブラウザー版のフォールバックが同じ入口の行を出せるよう、枠が配る。
  */
 export interface PlusPageValue {
   plus: FrameState['plus'];
   plusSections?: FrameState['plusSections'];
+  workspace?: WorkspaceItem;
   onExternal: (url: string) => void;
   openSettings: (id: string) => void;
 }
@@ -32,11 +34,15 @@ function ChevronMark() {
   return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>;
 }
 
-/** アカウントの行。表示名は今のところ無いので、名前の欄にはメールを出す。 */
-export function PlusAccountRow({ email, provider, t }: { email?: string; provider?: string; t: Translate }) {
+/** アカウントの行。表示名があれば名前を先頭に出し、メールとログイン方法を添える。 */
+export function PlusAccountRow({ displayName, email, provider, t }: { displayName?: string; email?: string; provider?: string; t: Translate }) {
+  const shown = displayName?.trim() || email?.trim() || '';
+  const showEmailBelow = Boolean(displayName?.trim() && email?.trim() && displayName.trim() !== email.trim());
   return <div className="rm-row" id="plusAccountRow">
-    <span className="rm-av">{email?.trim().charAt(0).toUpperCase() || '?'}</span>
-    <span className="rm-rt"><span className="rm-nm rm-strong">{email}</span>
+    <span className="rm-av">{Array.from(shown)[0]?.toUpperCase() || '?'}</span>
+    <span className="rm-rt">
+      <span className="rm-nm rm-strong">{shown}</span>
+      {showEmailBelow && <span className="rm-sub">{email}</span>}
       {provider === 'google.com' && <span className="rm-sub">{t('settings.plus.providerGoogle')}</span>}
     </span>
   </div>;
@@ -62,46 +68,16 @@ function EntryRow({ entry, t }: { entry: Entry; t: Translate }) {
   </>;
 }
 
-function entries(page: PlusPageValue, t: Translate): Entry[] {
-  const { plus, plusSections, onExternal } = page;
-  const organization = plus.settings?.organizationName || undefined;
-  const rows: Entry[] = [];
-  if (plusSectionVisible('billing', plus)) rows.push({
-    id: 'billing', label: t('app.frame.consumption'),
-    open: plusSections ? () => plusSections('billing', 'personal') : () => onExternal(sectionUrls.billing),
-  });
-  // 「使用状況と請求」の次、「組織」の前。開く先はワークスペース（tenant）ごとの Plus のストレージの画面
-  if (plusSectionVisible('storage', plus)) rows.push({
-    id: 'storage', label: t('app.frame.storage'),
-    open: plusSections ? () => plusSections('storage', undefined) : () => onExternal(sectionUrls.storage),
-  });
-  if (plusSectionVisible('organization', plus)) rows.push({
-    id: 'organization', label: t('app.frame.organization'), sub: organization,
-    open: plusSections ? () => plusSections('organization', 'organization') : () => onExternal(sectionUrls.organization),
-  });
-  if (plusSections && plusSectionVisible('organization-billing', plus)) rows.push({
-    id: 'organization-billing', label: t('settings.plus.organizationBilling'), sub: organization,
-    open: () => plusSections('billing', 'organization'),
-  });
-  if (plusSectionVisible('operator', plus)) rows.push({
-    id: 'operator', label: t('app.frame.operator'), open: () => onExternal(operatorUrl),
-  });
-  return rows;
-}
-
-/** ② 使用状況と請求・組織。lead には今の使用状況や請求のボタンなど、その場の状態に依る部品を渡す。 */
-export function PlusEntriesSection({ t, lead }: { t: Translate; lead?: ReactNode }) {
+/** 運営者の管理への行（アカウントのページ用。運営者でない人には出さない）。 */
+export function PlusOperatorRow({ t }: { t: Translate }) {
   const page = useContext(PlusPageContext);
-  const rows = page ? entries(page, t) : [];
-  if (!lead && rows.length === 0) return null;
-  return <section className="rm-group" id="plusEntries">
-    <div className="rm-gh">{t('settings.plus.sectionBilling')}</div>
-    {lead}
-    {rows.map(entry => <EntryRow key={entry.id} entry={entry} t={t} />)}
+  if (!page || !plusSectionVisible('operator', page.plus)) return null;
+  return <section className="rm-group" id="plusOperator">
+    <EntryRow entry={{ id: 'operator', label: t('app.frame.operator'), open: () => page.onExternal(operatorUrl) }} t={t} />
   </section>;
 }
 
-/** ③ の末尾の行。「リモート」の設定へ移る（デスクトップ版だけ）。 */
+/** リモートの設定へ移る行（デスクトップ版だけ）。 */
 export function PlusRemoteLink({ t }: { t: Translate }) {
   const page = useContext(PlusPageContext);
   if (!page) return null;
@@ -111,9 +87,105 @@ export function PlusRemoteLink({ t }: { t: Translate }) {
   </Button>;
 }
 
+export type WorkspaceGroupId = 'overview' | 'members' | 'hosts' | 'policy' | 'usage' | 'storage' | 'admin';
+
 /**
- * ブラウザー版（Plus が配る画面）の Pleiad Plus のページ。この PC の接続（中継・同期・リモートの PC）はデスクトップだけのものなので、
- * アカウントと使用状況・請求・組織だけを同じ順で出す。
+ * 開いているワークスペースで出すグループを決める（Plus バンドルの workspaceSections と同じ規則）。
+ * 個人のワークスペースではメンバー・管理を隠す。ゲストは基本情報だけ。
+ */
+export function workspaceGroupsFor(workspace: WorkspaceItem | undefined, plus: FrameState['plus']) {
+  const kind: 'personal' | 'organization' = workspace?.kind ?? (plus.settings?.organizationName ? 'organization' : 'personal');
+  const role = workspace?.role ?? (kind === 'personal' ? 'owner' : 'admin');
+  const personal = kind === 'personal';
+  const guest = !personal && role === 'guest';
+  const manages = personal || role === 'owner' || role === 'admin';
+  const groups: WorkspaceGroupId[] = ['overview'];
+  if (!personal && manages) groups.push('members');
+  if (!guest) groups.push('hosts');
+  if (manages) groups.push('policy');
+  if (manages) groups.push('usage');
+  if (!guest && plusSectionVisible('storage', plus)) groups.push('storage');
+  if (!personal && manages) groups.push('admin');
+  return { kind, personal, guest, manages, groups };
+}
+
+/**
+ * ワークスペースの設定ページ（契約が無いときの固定ページ。デスクトップ版とブラウザー版のフォールバックで共有）。
+ * 個人のワークスペースではメンバー・管理を隠し、使用量とストレージをワークスペース側に置く。
+ */
+export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
+  t: Translate; usageLead?: ReactNode; showRemoteLink?: boolean;
+}) {
+  const page = useContext(PlusPageContext);
+  if (!page || !page.plus.connected) return null;
+  const { plus, plusSections, workspace, onExternal } = page;
+  const { personal, manages, groups } = workspaceGroupsFor(workspace, plus);
+  const tenantId = workspace?.id;
+  const workspaceName = workspace?.name || (personal ? (plus.displayName || plus.email) : plus.settings?.organizationName) || '';
+  const openOrg = () => plusSections
+    ? plusSections('organization', 'organization', tenantId)
+    : onExternal(sectionUrls.organization);
+
+  const billingEntry: Entry | null = personal
+    ? (plusSectionVisible('billing', plus) ? {
+      id: 'billing', label: t('app.frame.consumption'),
+      open: plusSections ? () => plusSections('billing', 'personal', tenantId) : () => onExternal(sectionUrls.billing),
+    } : null)
+    : (plusSectionVisible('organization-billing', plus) ? {
+      id: 'organization-billing', label: t('settings.plus.organizationBilling'), sub: workspaceName || undefined,
+      open: plusSections ? () => plusSections('billing', 'organization', tenantId) : () => onExternal(sectionUrls.organization),
+    } : null);
+  // 個人のプラン・今月の利用・購入や管理のボタンは、個人のワークスペースのときだけ。組織では組織の入口だけを出す
+  const personalUsage = personal ? usageLead : null;
+
+  return <>
+    {groups.includes('overview') && <section className="rm-group" id="plusWorkspaceOverview" data-workspace-group="overview">
+      <div className="rm-gh">{t('settings.workspace.overview')}</div>
+      {workspaceName && <dl className="rm-kv"><dt>{t('settings.workspace.name')}</dt><dd>{workspaceName}</dd></dl>}
+      {!personal && manages && plusSectionVisible('organization', plus) && <EntryRow entry={{
+        id: 'organization', label: t('app.frame.organization'), sub: workspaceName || undefined, open: openOrg,
+      }} t={t} />}
+    </section>}
+    {groups.includes('members') && <section className="rm-group" id="plusWorkspaceMembers" data-workspace-group="members">
+      <div className="rm-gh">{t('settings.workspace.members')}</div>
+      <EntryRow entry={{ id: 'members', label: t('settings.workspace.openInPlus'), open: openOrg }} t={t} />
+    </section>}
+    {groups.includes('hosts') && <section className="rm-group" id="plusWorkspaceHosts" data-workspace-group="hosts">
+      <div className="rm-gh">{t('settings.workspace.hosts')}</div>
+      {personal && <p className="rm-weak">{t('settings.workspace.personalHosts')}</p>}
+      {showRemoteLink && <PlusRemoteLink t={t} />}
+      {!personal && manages && plusSectionVisible('organization', plus) && <EntryRow entry={{
+        id: 'hosts', label: t('settings.workspace.openInPlus'), open: openOrg,
+      }} t={t} />}
+    </section>}
+    {groups.includes('policy') && <section className="rm-group" id="plusWorkspacePolicy" data-workspace-group="policy">
+      <div className="rm-gh">{t('settings.workspace.policy')}</div>
+      <EntryRow entry={{
+        id: 'policy', label: t('settings.workspace.openInPlus'),
+        open: openOrg,
+      }} t={t} />
+    </section>}
+    {groups.includes('usage') && (personalUsage || billingEntry) && <section className="rm-group" id="plusWorkspaceUsage" data-workspace-group="usage">
+      <div className="rm-gh">{t('settings.workspace.usage')}</div>
+      {personalUsage}
+      {billingEntry && <EntryRow entry={billingEntry} t={t} />}
+    </section>}
+    {groups.includes('storage') && <section className="rm-group" id="plusWorkspaceStorage" data-workspace-group="storage">
+      <div className="rm-gh">{t('settings.workspace.storage')}</div>
+      <EntryRow entry={{
+        id: 'storage', label: t('app.frame.storage'),
+        open: plusSections ? () => plusSections('storage', undefined, tenantId) : () => onExternal(sectionUrls.storage),
+      }} t={t} />
+    </section>}
+    {groups.includes('admin') && <section className="rm-group" id="plusWorkspaceAdmin" data-workspace-group="admin">
+      <div className="rm-gh">{t('settings.workspace.admin')}</div>
+      <EntryRow entry={{ id: 'admin', label: t('settings.workspace.openInPlus'), open: openOrg }} t={t} />
+    </section>}
+  </>;
+}
+
+/**
+ * ブラウザー版（契約が無いとき）のアカウントのページ。アカウント情報だけを出す（使用量・ストレージはワークスペースへ移した）。
  */
 export function PlusBrowserPage({ t }: { t: Translate }) {
   const page = useContext(PlusPageContext);
@@ -123,9 +195,9 @@ export function PlusBrowserPage({ t }: { t: Translate }) {
     <section id="plusAccount">
       <div className="rm-gh">{t('settings.plus.account')}</div>
       {plus.connected
-        ? <PlusAccountRow email={plus.email} t={t} />
+        ? <PlusAccountRow displayName={plus.displayName} email={plus.email} t={t} />
         : <div className="rm-mrow"><span className="rm-lbl rm-plain">{t('settings.plus.signedOut')}</span></div>}
     </section>
-    <PlusEntriesSection t={t} />
+    <PlusOperatorRow t={t} />
   </>;
 }

@@ -83,38 +83,30 @@ try {
 
   if (process.env.PLEIAD_TEST_FRAME_SHOTS) await captureComparisons(process.env.PLEIAD_TEST_FRAME_SHOTS);
 
-  // ログインしていない: 左の列にページが出ない。ページの住所で開いても会話へ戻る。ログインすると出る
+  // ログインしていなくても、左の列にページが残る（この PC のページを使える）。ページを開いたままログアウトしても、そのまま開いている。
+  // ページの住所で開いても会話へ戻らない。Plus のブラウザー版だけは、ログインしていなければ入口の画面なので閉じる（そちらは frame-bridge の試験）
   await withPage(1280, {}, async page => {
     await plusKnown(page);
     await page.locator('#facePages').waitFor();
     await server.signOut();
-    await page.locator('#facePages').waitFor({ state: 'detached' });
-    assert.equal(await page.locator('#facePages').count(), 0);
+    // ログアウトの知らせが届いたあとも、札は消えない
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('#facePages').count(), 1);
     assert.deepEqual(await page.locator('#sideFace [role=tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.area)),
-      ['chats', 'channels', 'settings']);
-    const backToChats = () => page.waitForFunction(() => location.hash.startsWith('#pleiad/chats'));
-    await page.evaluate(() => { location.hash = '#pleiad/pages'; });
-    await backToChats();
-    assert.equal(await page.locator('#pagesList').count(), 0);
-    await server.signIn();
-    await page.locator('#facePages').waitFor();
-    assert.equal(await selected(page), 'chats');
+      ['chats', 'channels', 'pages', 'settings']);
     await page.locator('#facePages').click();
     await page.locator('#pagesList').waitFor();
     assert.equal(await selected(page), 'pages');
-    // ページを開いたままログアウトすると、直前の会話へ戻る。そのあとページの住所で開いても戻る
+    // ページを開いたままログアウトしても、ページの画面は閉じない
+    await server.signIn();
     await server.signOut();
-    await page.locator('#facePages').waitFor({ state: 'detached' });
-    await backToChats();
-    assert.equal(await page.locator('#pagesList').count(), 0);
-    await page.evaluate(() => { location.hash = '#pleiad/pages'; });
-    await backToChats();
-    assert.equal(await page.locator('#pagesList').count(), 0);
-    assert.equal(await page.locator('#facePages').count(), 0);
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('#pagesList').count(), 1);
+    assert.equal(await selected(page), 'pages');
     await server.signIn();
     await page.locator('#facePages').waitFor();
-    assert.equal(await selected(page), 'chats');
-    console.log('OK 1280: Pages is hidden while signed out to Pleiad Plus and shown after sign-in');
+    assert.equal(await selected(page), 'pages');
+    console.log('OK 1280: Pages stays in the rail while signed out to Pleiad Plus (the pages kept on this PC remain usable)');
   });
 
   await withPage(1280, {}, async page => {
@@ -212,21 +204,25 @@ try {
       assert.equal((await left('.settings-search')) - railRight, 4, '設定の検索欄');
       assert.equal((await left('#settingsNav button:not([hidden])')) - railRight, 8, '設定の行');
     }
-    for (const id of ['general', 'appearance', 'notify', 'setup', 'apiKeys', 'usage', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'computer', 'voice', 'remote', 'plus', 'updates']) {
+    for (const id of ['general', 'appearance', 'notify', 'setup', 'apiKeys', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'voice', 'remote', 'plus', 'updates']) {
       assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
     }
-    assert.equal(await page.locator('#openContext').isVisible(), true);
+    // 「プラグイン」の下の 5 画面（指示・Skills・外部 MCP・Hooks・外部サービス）が並ぶ
+    for (const id of ['instructions', 'skills', 'mcp', 'hooks', 'services']) {
+      assert.equal(await page.locator(`#settingsNav #${id}Tab`).isVisible(), true, id);
+    }
     // 課金・組織・プロフィールは設定の「Pleiad Plus」の中にあり、設定の一覧には別の行として出ない
     assert.equal(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab,#profileTab):visible').count(), 0);
     await page.locator('#settingsSearch').fill('外観');
     assert.equal(await page.locator('#setupTab').isVisible(), false);
     assert.equal(await page.locator('#appearanceTab').isVisible(), true);
-    await page.locator('#settingsSearch').fill('');
+    // 検索で絞った間は、当たった項目の分類が開いている。分類を開き直さずに、そのまま項目を押す
     await page.locator('#appearanceTab').click();
     await page.waitForURL(/#pleiad\/settings\/appearance$/);
-    await page.getByRole('heading', { name: '外観', exact: true }).waitFor();
+    await page.getByRole('heading', { name: '外観と言語', exact: true }).waitFor();
     await page.goBack();
     await page.locator('#setupPanel').waitFor();
+    await page.locator('#settingsSearch').fill('');
     await page.keyboard.press('Escape');
     assert.equal(await selected(page), 'pages');
     // アカウントの入口は、列のいちばん下（設定の歯車の下）の丸が 1 つだけ。人型のアイコンの画面も、リストの下の行も無い。
@@ -271,7 +267,9 @@ try {
       }));
       assert.equal(Math.round(side.height), 1300, `${label}: sidebar height ${side.height}`);
       assert.equal(Math.round(rail.height), 1300, `${label}: rail height ${rail.height}`);
-      assert.equal(Math.round(main.height), 1300, `${label}: main height ${main.height}`);
+      // ブラウザー版の共通の枠 B は、本文の面の上を 8px あける。面の下は画面の下まで届く
+      assert.ok(main.y >= 0 && main.y <= 8, `${label}: main top ${main.y}`);
+      assert.equal(Math.round(main.y + main.height), 1300, `${label}: main bottom ${main.y + main.height}`);
       assert.ok(composer.y + composer.height >= 1260, `${label}: composer bottom ${composer.y + composer.height}`);
       assert.equal(holder.height, 0, `${label}: brand-mark holder height ${holder.height}`);
       assert.equal(holder.position, 'absolute', `${label}: brand-mark holder position ${holder.position}`);
@@ -351,6 +349,9 @@ try {
     await drawer(page, false);
     await page.locator('#setupPanel').waitFor();
     await openDrawer(page, 'settingsOpener');
+    await drawer(page, true);
+    // 引き出しでは、分類（一般）を押しても閉じず、中の項目を選ばせる
+    await page.locator('#settings-category-general').click();
     await drawer(page, true);
     await page.locator('#appearanceTab').click();
     await drawer(page, false);

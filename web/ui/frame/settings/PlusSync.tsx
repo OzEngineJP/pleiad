@@ -103,7 +103,6 @@ export function PlusSync({ view, now = new Date() }: { view: Partial<SyncView>; 
   const switchLabel = t('settings.plus.syncSwitch');
   // i18n-dynamic: settings.plus.syncRecoveryNote.
   return <div id="plusSyncSection">
-    <div className="rm-gh">{t('settings.plus.sync')}</div>
     <div className="rm-mrow sync-row"><div className="rm-rt">
       <span className="rm-lbl">{switchLabel}</span>
       {enabled && line && <span className={`sync-st${line.kind === 'wait' ? ' is-wait' : ''}`} role="status" data-state={line.kind}>

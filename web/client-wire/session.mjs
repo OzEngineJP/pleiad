@@ -13,7 +13,7 @@ import { createComposerUsage } from '../ui/data/client-settings.mjs';
 import { app } from '../client-app.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
-Object.assign(app, { refreshAuth, openAgentConns, loadConfirmedEndpoints, renderAuth, authUrlBox, authLogin, checkAuthNow, authFailureRow, resendFailedTurn, noteEndpointFailure, receiveNextSettings, chooseSettings, paintSettingsNotice, accountList, loadAccounts, accountOptionsOf, accountLabel, defaultEndpointLabel, endpointLabel, endpointViewOf, renderSessions, startNew, select, openConversation, syncHistory, forkFrom });
+Object.assign(app, { refreshAuth, openAgentConns, loadConfirmedEndpoints, renderAuth, authUrlBox, submitAuthCode, authLogin, checkAuthNow, authFailureRow, resendFailedTurn, noteEndpointFailure, receiveNextSettings, chooseSettings, paintSettingsNotice, accountList, loadAccounts, accountOptionsOf, accountLabel, defaultEndpointLabel, endpointLabel, endpointViewOf, renderSessions, startNew, select, openConversation, syncHistory, forkFrom });
 
 export function wireSession() {
   ({ efforts: app.effortsLoader, loadHistory: app.loadHistory } = app.sessionStore);
@@ -98,7 +98,7 @@ export function wireSession() {
   app.usageSource = app.sessionStore.usage;
   ({ setupComposerUsage: app.setupComposerUsage, usageLogin: app.usageLogin } = createComposerUsage({
     $: app.$, source: app.usageSource, getBackends: () => app.state.backends, claudeAccounts: app.claudeAccounts, accountList: app.accountList,
-    openSettings: () => { void app.settingsConnection.openSettings('usage'); },
+    openSettings: () => { void app.settingsConnection.openSettings('setup', ['usage']); },
   }));
   // i18n-dynamic: channels:side.botState.
   ({ controls: app.controls, slashSkills: app.slashSkills } = app.mainControls.mountControls());
@@ -190,6 +190,7 @@ function openAgentConns(...args) { return app.agentAuthentication.openAgentConns
 function loadConfirmedEndpoints(...args) { return app.agentAuthentication.loadConfirmedEndpoints(...args); }
 function renderAuth(...args) { return app.agentAuthentication.renderAuth(...args); }
 function authUrlBox(...args) { return app.agentAuthentication.authUrlBox(...args); }
+function submitAuthCode(...args) { return app.agentAuthentication.submitAuthCode(...args); }
 function authLogin(...args) { return app.agentAuthentication.authLogin(...args); }
 function checkAuthNow(...args) { return app.agentAuthentication.checkAuthNow(...args); }
 function authFailureRow(...args) { return app.agentAuthentication.authFailureRow(...args); }

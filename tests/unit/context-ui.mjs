@@ -1,12 +1,10 @@
 // コンテキストの画面の小さな部品（DOM を使わない部分）。
 //   - 開始時と今の差分（行単位）
-//   - MCP の追加シートのコマンドの分け方
 import { lineDiff } from '../../web/line-diff.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
-import { splitCommand, joinCommand } from '../../web/mcp-config.mjs';
 
 export const name = 'context-ui';
-export const title = 'この会話のコンテキストの差分・トークン数の見積もり・MCP のコマンドの分け方';
+export const title = 'この会話のコンテキストの差分・トークン数の見積もり';
 
 export default function (t) {
   // トークン数の見積もり（設定の画面とサーバーで同じ数）
@@ -20,8 +18,4 @@ export default function (t) {
   t.ok('長いファイルでも前後の一致を落として比べる', large.filter(o => o.t !== ' ').length === 2);
   const huge = lineDiff(Array.from({ length: 1200 }, (_, i) => `a${i}`).join('\n'), Array.from({ length: 1200 }, (_, i) => `b${i}`).join('\n'));
   t.ok('大きすぎるときは削除と追加の塊にする（固まらない）', huge.length === 2400 && huge[0].t === '-' && huge[2399].t === '+');
-
-  t.ok('コマンドと引数に分ける', JSON.stringify(splitCommand('npx -y @modelcontextprotocol/server-github')) === JSON.stringify({ command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'] }));
-  t.ok('引用符の中の空白は区切らない', JSON.stringify(splitCommand('node "C:/Program Files/x.mjs" --flag')) === JSON.stringify({ command: 'node', args: ['C:/Program Files/x.mjs', '--flag'] }));
-  t.ok('分けたものを戻すと同じ意味になる', JSON.stringify(splitCommand(joinCommand('node', ['C:/Program Files/x.mjs', '-y']))) === JSON.stringify({ command: 'node', args: ['C:/Program Files/x.mjs', '-y'] }));
 }

@@ -3,7 +3,7 @@
 //   - 「戻す」の読み上げ（上のフォルダー／全体の設定）・全体の行の「website で別の設定」「n か所で別の設定」
 //   - 行の印の優先（追加 > 変更 > 受け継ぎ。全体の設定では何も付けない）
 //   - 節の頭の「?」: 押すと開き、もう一度・Esc で閉じる。右端の要素
-// 実ブラウザーの通しは tests/browser/context-tabs-and-lock-tip.mjs・hooks-matrix.mjs。
+// 画面の通しは tests/browser/plugins-settings.test.tsx。
 import { N } from '../lib/dom-stub.mjs';
 
 export const name = 'context-scope-marks';

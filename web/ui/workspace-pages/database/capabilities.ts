@@ -61,8 +61,8 @@ export const blockAllowed = (capabilities: PagesCapabilities, block: string) =>
  * Asks the host which entries it can save. A host without the operation (NOT_FOUND) has them all;
  * until the host answers, or when it cannot be asked, only what every host saves is shown.
  */
-export function usePagesCapabilities(client: DatabaseClient): PagesCapabilities {
-  const query = useDatabaseQuery<PagesCapabilities>(client, 'capabilities', client.readOnly ? null : {});
-  if (client.readOnly) return {};
+export function usePagesCapabilities(client: DatabaseClient, enabled = true): PagesCapabilities {
+  const query = useDatabaseQuery<PagesCapabilities>(client, 'capabilities', client.readOnly || !enabled ? null : {});
+  if (client.readOnly || !enabled) return {};
   return query.data ?? ((query.error as { code?: unknown } | undefined)?.code === 'NOT_FOUND' ? {} : restricted);
 }

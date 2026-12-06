@@ -24,6 +24,11 @@ export type WorkspaceSwitcherState = {
   items: WorkspaceItem[];
   /** The last switch did not go through. */
   failed: boolean;
+  /**
+   * The list is the one the host gives without Plus (not signed in, no contract, or Plus out of reach): only the personal
+   * workspace named after this PC's user. There is nothing to add or choose from.
+   */
+  local?: boolean;
 };
 export interface WorkspaceSwitcher {
   getState(): WorkspaceSwitcherState;
@@ -33,14 +38,35 @@ export interface WorkspaceSwitcher {
    * host reports another account or a workspace that was lost), and the screen then drops what it loaded.
    */
   scope: { getSnapshot: () => number; subscribe: (listener: () => void) => () => void };
-  /** Asks the host for the workspaces the person can choose from. Called each time the page list opens, so a new membership shows up. */
+  /** Asks the host for the workspaces the person can choose from. The rail asks again each time the window comes back, so a new membership shows up. */
   refresh(): Promise<void>;
   /** Resolves once the host has answered the first time (or could not be asked). Later calls do not wait. */
   ready(): Promise<void>;
+  /** Switches to another workspace. A failure sets `failed` (it does not throw). */
   select(id: string): Promise<void>;
+  /**
+   * Makes a workspace with this name and switches to it. A failure throws (the dialog that asked shows it): a `CreateFailure`
+   * with `payment` when Plus wants a payment first.
+   */
+  create(name: string): Promise<void>;
 }
+/**
+ * Why a workspace was not made. `payment`: Plus refused because nothing is paid for it yet. `made`: Plus did make the
+ * organization (it waits for its first payment and does not open until then), so its payment page is the one to open.
+ */
+export type CreateFailure = Error & { payment?: true; made?: string };
 
-type Answer = { key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
+/**
+ * Plus's refusal for an account or a new organization that has not paid (403 not_plus). The desktop relay and the browser
+ * reader both pass it on as FORBIDDEN with Plus's name as the message.
+ */
+const unpaid = (error: unknown) => (error as { code?: unknown } | null)?.code === 'FORBIDDEN' && (error as Error).message === 'not_plus';
+
+/** Plus does not know the person (signed out, no contract) or cannot be reached: the cases where this PC's pages still show. */
+const offline = (error: unknown) => ['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'].includes((error as { code?: string } | null)?.code ?? '');
+
+type Switched = { key?: unknown; current?: unknown; reload?: unknown } | null | undefined;
+type Answer ={ key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
 const groups = new Set<unknown>(['personal', 'organization', 'shared']);
 
 function parse(value: unknown): Answer | undefined {
@@ -58,12 +84,14 @@ function parse(value: unknown): Answer | undefined {
  * The browser version cannot change it in place: the host answers `reload: true` after pointing the address at the other
  * workspace, and the page is loaded again there.
  */
-export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'requestWorkspace'>): WorkspaceSwitcher {
+export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'requestWorkspace'> & { places?: boolean }): WorkspaceSwitcher {
   let state: WorkspaceSwitcherState = { status: 'loading', items: [], failed: false };
   let epoch = 0;
   let key: string | undefined;
   let pending: Promise<void> | undefined;
   let chosen = 0;
+  /** The workspace the latest switch asks for, while the host has not answered it */
+  let asked: string | undefined;
   const listeners = new Set<() => void>();
   const scopeListeners = new Set<() => void>();
   const set = (next: Partial<WorkspaceSwitcherState>) => {
@@ -78,13 +106,27 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
   function refresh() {
     pending ??= (async () => {
       const before = chosen;
+      let local = false;
       try {
-        const answer = parse(await transport.requestWorkspace('workspaces', {}));
+        let answer: Answer | undefined;
+        let failure: unknown;
+        try { answer = parse(await transport.requestWorkspace('workspaces', {})); } catch (error) { failure = error; }
+        // Without Plus (not signed in, no contract) the host still keeps this PC's pages: its own answer names the personal workspace
+        if (!answer && transport.places && (failure === undefined || state.status !== 'ready' || offline(failure))) {
+          try {
+            answer = parse(await transport.requestWorkspace('workspaces', { place: 'pc' }));
+            local = answer !== undefined;
+          } catch { /* the host keeps nothing on this PC either */ }
+        }
         if (before !== chosen) return; // a switch finished while asking: its answer is newer
-        if (!answer) { set({ status: 'unavailable', items: [], current: undefined }); return; }
+        if (!answer) {
+          if (failure !== undefined && state.status === 'ready') return;
+          set({ status: 'unavailable', items: [], current: undefined, local: undefined });
+          return;
+        }
         const changed = key !== undefined && key !== answer.key;
         key = answer.key;
-        set({ status: 'ready', current: answer.current, email: answer.email, displayName: answer.displayName, items: answer.items });
+        set({ status: 'ready', current: answer.current, email: answer.email, displayName: answer.displayName, items: answer.items, local });
         if (changed) advance();
       } catch {
         if (before === chosen && state.status !== 'ready') set({ status: 'unavailable', items: [], current: undefined });
@@ -95,20 +137,57 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     return pending;
   }
 
+  /** The host switched (to a chosen workspace or one it just made): show it now, then read the list again. */
+  async function switched(answer: Switched, fallback: string, made?: WorkspaceItem) {
+    if (answer?.reload === true) return; // the browser loads the page again in the other workspace
+    if (typeof answer?.key === 'string') key = answer.key;
+    const current = typeof answer?.current === 'string' ? answer.current : fallback;
+    const items = made && !state.items.some(item => item.id === current) ? [...state.items, { ...made, id: current }] : state.items;
+    set({ current, items });
+    advance();
+    await pending; // a read started before the switch answers the old list
+    void refresh();
+  }
+
   async function select(id: string) {
-    if (id === state.current) return;
-    chosen += 1;
+    // The one shown, or the one a switch still under way asks for. Choosing the shown one while another switch is under way
+    // goes back to it
+    if (id === (asked ?? state.current)) return;
+    const mine = chosen += 1;
+    asked = id;
     set({ failed: false });
     try {
-      const answer = await transport.requestWorkspace('selectWorkspace', { id }) as { key?: unknown; current?: unknown; reload?: unknown };
-      if (answer?.reload === true) return; // the browser loads the page again in the other workspace
-      if (typeof answer?.key === 'string') key = answer.key;
-      set({ current: typeof answer?.current === 'string' ? answer.current : id });
-      advance();
-      void refresh();
+      const answer = await transport.requestWorkspace('selectWorkspace', { id }) as Switched;
+      if (mine !== chosen) return; // chosen again meanwhile: the later choice decides what shows, and an older answer is dropped
+      asked = undefined;
+      await switched(answer, id);
     } catch {
+      if (mine !== chosen) return;
+      asked = undefined;
       set({ failed: true });
     }
+  }
+
+  async function create(name: string) {
+    chosen += 1;
+    asked = undefined;
+    set({ failed: false });
+    const known = new Set(state.items.map(item => item.id));
+    let answer: Switched;
+    try {
+      answer = await transport.requestWorkspace('createWorkspace', { name }) as Switched;
+    } catch (error) {
+      if (!unpaid(error)) throw error;
+      // Plus may have made the organization before refusing to open it: read the list again (after a read that was already
+      // under way, which answers the old list) and name the one that was not there before
+      await pending;
+      await refresh();
+      const made = state.items.find(item => !known.has(item.id) && item.kind === 'organization');
+      throw Object.assign(error as Error, { payment: true, ...(made && { made: made.id }) }) as CreateFailure;
+    }
+    if (typeof answer?.current !== 'string' && answer?.reload !== true) throw new Error('No workspace was made');
+    // Until the list is read again, the new one shows under the name typed (the person made it, so it is theirs to write in)
+    await switched(answer, '', { id: '', name: name.trim(), kind: 'organization', role: 'owner', group: 'organization', writable: true });
   }
 
   return {
@@ -121,5 +200,6 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     refresh,
     ready: () => state.status === 'loading' ? refresh() : Promise.resolve(),
     select,
+    create,
   };
 }

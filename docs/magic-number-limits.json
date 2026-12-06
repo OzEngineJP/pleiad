@@ -79,7 +79,6 @@
     "web/live-turn.mjs": 1,
     "web/outbox.mjs": 1,
     "web/remote-hosts.mjs": 2,
-    "web/remote.mjs": 2,
     "web/remote/browser-service-worker.mjs": 1,
     "web/ui/history/TerminalOutput.tsx": 1,
     "web/ui/history/ToolHeading.tsx": 1,

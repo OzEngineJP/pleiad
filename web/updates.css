@@ -24,6 +24,10 @@
 .t-prefs[hidden] { display:none; }
 .t-prefs .rm-mrow, .t-exp .rm-mrow { padding-left:0; padding-right:0; }
 .t-prefs .rm-mrow.off .rm-lbl, .t-exp .rm-mrow.off .rm-lbl { color:var(--ink-weak); }
+.t-prefs .rm-lbl { flex:1; }
+.t-prefs .seg { flex:none; }
+.t-prefs .seg button { flex:none; padding:4px 14px; }
+.t-prefs .seg button[aria-disabled="true"] { opacity:.45; cursor:default; }
 /* 試験的な機能（α 版を受け取る）。先行版の行の下に、見出しつきの 1 行 */
 .t-exp[hidden] { display:none; }
 .t-sec { margin:32px 0 0; }

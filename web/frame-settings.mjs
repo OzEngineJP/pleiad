@@ -1,32 +1,57 @@
-// i18n-dynamic: app.frame.application
+// i18n-dynamic: settings.category.general
+// i18n-dynamic: settings.category.agents
+// i18n-dynamic: settings.category.plugins
+// i18n-dynamic: settings.category.secrets
+// i18n-dynamic: settings.category.hosts
+// i18n-dynamic: settings.category.account
+// i18n-dynamic: settings.category.workspace
 // i18n-dynamic: app.frame.operatorGroup
-/** @type {readonly (readonly [import('./ui/frame/types').SettingsGroup, string, readonly (readonly [string, string, string, string])[]])[]} */
+/**
+ * 設定の分類。左の列は分類を 1 段目、その中の項目を 2 段目に並べ、本文は選んだ分類の項目を上から順に重ねる。
+ * 各行は [項目の ID, 左の列の行のボタンの id, 本文の節の id, 名前の鍵]。
+ * 運営者とワークスペースの行は固定では持たない（Plus の設定の契約が返した項目だけが入る。web/ui/frame/settings-categories.ts）。
+ * @type {readonly (readonly [import('./ui/frame/types').SettingsCategory, string, readonly (readonly [string, string, string, string])[]])[]}
+ */
 export const settingsGroups = [
-  // Plus には入口を 1 つだけ置く。アカウント・使用状況と請求・組織・運営者の入口はこのページの中に並べる。
-  // Plus の設定の契約（web/plus-settings-contract.mjs）があるときは、この入口の代わりに Plus が返した項目を左の列に並べる
-  ['plus', 'settings.nav.plus', [
-    ['plus', 'plusTab', 'plusPanel', 'settings.nav.plus'],
-  ]],
-  // 運営者のまとまりは、契約が運営者の項目を返したときだけ出る（行は固定では持たない）
-  ['operator', 'app.frame.operatorGroup', []],
-  ['application', 'app.frame.application', [
-    ['general', 'generalTab', 'generalPanel', 'settings.nav.general'],
+  ['general', 'settings.category.general', [
     ['appearance', 'appearanceTab', 'appearancePanel', 'settings.nav.appearance'],
-    ['notify', 'notifyTab', 'notifyPanel', 'settings.nav.notify'],
-    ['setup', 'setupTab', 'setupPanel', 'settings.nav.agents'],
-    ['apiKeys', 'apiKeysTab', 'apiKeysPanel', 'settings.nav.apiKeys'],
-    ['usage', 'usageTab', 'usagePanel', 'settings.nav.usage'],
-    ['delegation', 'delegationTab', 'delegationPanel', 'settings.nav.delegation'],
-    ['memory', 'memoryTab', 'memoryPanel', 'settings.nav.memory'],
     ['input', 'inputTab', 'inputPanel', 'settings.nav.input'],
-    ['context', 'openContext', 'contextPanel', 'settings.nav.context'],
-    ['autoCompaction', 'autoCompactionTab', 'autoCompactionPanel', 'settings.nav.autoCompaction'],
-    ['browser', 'browserTab', 'browserPanel', 'settings.nav.browser'],
-    ['computer', 'computerTab', 'computerPanel', 'settings.nav.computer'],
+    ['notify', 'notifyTab', 'notifyPanel', 'settings.nav.notify'],
+    ['sync', 'syncTab', 'syncPanel', 'settings.nav.sync'],
     ['voice', 'voiceTab', 'voicePanel', 'settings.nav.voice'],
-    ['remote', 'remoteTab', 'remotePanel', 'settings.nav.remote'],
     ['updates', 'updatesTab', 'updatesPanel', 'settings.nav.about'],
   ]],
+  ['agents', 'settings.category.agents', [
+    ['chatDefaults', 'chatDefaultsTab', 'chatDefaultsPanel', 'settings.nav.chatDefaults'],
+    ['setup', 'setupTab', 'setupPanel', 'settings.nav.connections'],
+    ['delegation', 'delegationTab', 'delegationPanel', 'settings.nav.delegation'],
+    ['autoCompaction', 'autoCompactionTab', 'autoCompactionPanel', 'settings.nav.autoCompaction'],
+    ['browser', 'browserTab', 'browserPanel', 'settings.nav.operationAccess'],
+  ]],
+  ['plugins', 'settings.category.plugins', [
+    ['instructions', 'instructionsTab', 'instructionsPanel', 'settings.nav.instructions'],
+    ['skills', 'skillsTab', 'skillsPanel', 'settings.nav.skills'],
+    ['mcp', 'mcpTab', 'mcpPanel', 'settings.nav.mcp'],
+    ['hooks', 'hooksTab', 'hooksPanel', 'settings.nav.hooks'],
+    ['services', 'servicesTab', 'servicesPanel', 'settings.nav.services'],
+  ]],
+  ['secrets', 'settings.category.secrets', [
+    ['apiKeys', 'apiKeysTab', 'apiKeysPanel', 'settings.nav.apiKeys'],
+  ]],
+  ['hosts', 'settings.category.hosts', [
+    ['general', 'generalTab', 'generalPanel', 'settings.nav.general'],
+    ['remote', 'remoteTab', 'remotePanel', 'settings.nav.remote'],
+    ['memory', 'memoryTab', 'memoryPanel', 'settings.nav.memory'],
+  ]],
+  // Plus にはアカウントとワークスペースの入口を分けて置く（使用量・ストレージはアカウントから外し、ワークスペースに置く）。
+  // Plus の設定の契約（web/plus-settings-contract.mjs）があるときは、この固定の入口の代わりに Plus が返した項目を並べる
+  ['account', 'settings.category.account', [
+    ['plus', 'plusTab', 'plusPanel', 'settings.nav.plus'],
+  ]],
+  ['workspace', 'settings.category.workspace', [
+    ['workspace', 'workspaceTab', 'workspacePanel', 'settings.category.workspace'],
+  ]],
+  ['operator', 'app.frame.operatorGroup', []],
 ];
 
 export const settingsPages = settingsGroups.flatMap(([, , rows]) => rows);

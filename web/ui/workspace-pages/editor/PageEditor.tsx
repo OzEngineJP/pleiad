@@ -1,6 +1,6 @@
 import { t } from '../../../i18n.mjs';
 import { Button, Input } from '../../components/Controls';
-import { Fragment, useEffect, useId, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { type Block, type Comment, type PageDocument, type Selection,
@@ -11,6 +11,8 @@ import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageTitleField } from '../PageTitleField';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
+import { MoveDialog, moveTargetOf } from '../MoveDialog';
+import { placeIcon, placeName } from '../tree/PlaceDialogs';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
 import { EditableText, fieldFor, offsets, restore, type TextField, type Highlight } from './EditableText';
@@ -68,6 +70,8 @@ function* elements(root: HTMLElement, match: (element: HTMLElement) => boolean):
   return undefined;
 }
 
+const noSubscription = () => () => {};
+
 function selectedText(root: HTMLElement): TextSelection | undefined {
   const selection = window.getSelection();
   if (!selection?.rangeCount || selection.isCollapsed) return;
@@ -95,18 +99,32 @@ function selectedText(root: HTMLElement): TextSelection | undefined {
   } };
 }
 
-export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, onShare, onDelete, row = false }: {
+export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, onShare, onDelete, row = false,
+  expiredMove = false, withoutContract = false, openPlan, readOnlyUntil }: {
   store: PagesStore; doc: PageDocument; options: EditorOptions; open: (path: string[]) => void;
   renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onShare?: () => void; onDelete?: (id: string) => void;
+  expiredMove?: boolean; withoutContract?: boolean; openPlan?: () => void; readOnlyUntil?: string;
 }) {
   const { id } = doc;
+  // The page is read and written through the client bound to the place it is kept in. A page kept on this PC has no comments (Plus's only)
+  const client = store.clientOf(id);
+  const place = store.placeOf(id);
+  const canComment = place !== 'pc';
+  const states = useStore(store, state => state.placeStates);
+  const switcher = store.client.workspaces;
+  const workspace = useSyncExternalStore(switcher?.subscribe ?? noSubscription, () => switcher?.subscribe ? switcher.getState() : undefined);
+  // The heading names where the page is kept; in a team's workspace (Plus only) it names the team
+  const team = workspace?.items?.find(item => item.id === workspace.current && item.group === 'organization')?.name;
   // A live page tells whether this person may edit it (a page shared read-only to them receives others' edits only)
   const access = useStore(store, state => state.live[id]);
-  const readOnly = store.client.readOnly || access === 'read';
-  const capabilities = usePagesCapabilities(store.client);
+  const readOnly = client.readOnly || access === 'read';
+  const capabilities = usePagesCapabilities(client);
   const pages = useStore(store, state => state.pages);
   const treeReady = useStore(store, state => state.treeReady);
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
+  const [moving, setMoving] = useState(false);
+  const sections = Boolean(states?.pc && states.plus !== 'none');
+  const moveTo = moveTargetOf({ ...doc, place }, sections, Boolean(!states || states.plus === 'ready'));
   const pending = useStore(store, state => Boolean(state.pending[id] || state.creatingUnder[id]));
   const sync = useStore(store, state => state.sync[id]);
   const error = useStore(store, state => state.errors[id] ?? state.errors[state.creatingUnder[id] ?? '']);
@@ -336,7 +354,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       setLinks(undefined);
       return;
     }
-    void store.client.request<{ views: { id: string }[] }>('getDatabase', { id: databaseId }).then(database => {
+    void client.request<{ views: { id: string }[] }>('getDatabase', { id: databaseId }).then(database => {
       if (database.views[0]) linkDatabase({ databaseId, viewId: database.views[0].id });
     }).catch(() => store.setState(state => ({ errors: { ...state.errors, [id]: t('workspacePages.editor.databaseOpenFailed') } })));
   }
@@ -437,7 +455,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       case 'horizontalRule': return <hr />;
       case 'markdownTable': return <MarkdownTable attrs={attrs} write={readOnly ? undefined : patch => attributes(patch, blockId + ':table')} />;
       case 'image':
-      case 'file': return <Attachment attrs={attrs} image={type === 'image'} client={store.client} pageId={id} />;
+      case 'file': return <Attachment attrs={attrs} image={type === 'image'} client={client} pageId={id} />;
       case 'childPage': {
         const child = pages.find(page => page.id === attrs.pageId);
         const removed = Boolean(attrs.pageId) && treeReady && !child; // 削除したあとも親の本文にはリンクの行が残る。行き先が無いと分かる表示にする
@@ -450,7 +468,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         const Database = options.DatabaseBlock;
         const database = pages.find(page => page.id === attrs.databaseId);
         return Database
-          ? <Database client={store.client} pageId={id} blockId={blockId} display={attrs.display}
+          ? <Database client={client} pageId={id} blockId={blockId} display={attrs.display}
             onOpenDatabase={({ databaseId, viewId }) => open(viewId ? [databaseId, viewId] : [databaseId])}
             renderRowPage={renderRowPage} onDeleteRow={onDelete} />
           : <Button type="button" className="wp-page-link" disabled={!attrs.databaseId}
@@ -489,7 +507,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   }
 
   const quota = sync?.quota && quotaLabels[sync.quota.kind];
-  const status = sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
+  const status = readOnlyUntil ? t('workspacePages.move.readOnlyUntil', { date: readOnlyUntil })
+    : sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
   return <div className="wp-editor">
@@ -497,21 +516,34 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     {!row && <header className="wp-top">
       {listOpener}
       <strong>{pageName(doc)}</strong>
-      {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
-      {(onDelete || onShare) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+      {expiredMove && moveTo === 'pc' && <Button type="button" className="btn" onClick={() => setMoving(true)}>{t('workspacePages.move.toPc')}</Button>}
+      {!expiredMove && onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
+      {(onDelete || onShare || moveTo) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
-      <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
-        onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>
+      {canComment && <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
+        onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>}
     </header>}
     {pageMenu && <PageMenu onShare={onShare} state={pageMenu} onClose={() => setPageMenu(null)}
+      onMove={moveTo ? () => { setMoving(true); setPageMenu(null); } : undefined}
+      moveLabel={moveTo ? t(moveTo === 'pc' ? 'workspacePages.move.toPc' : 'workspacePages.move.toPlus') : undefined}
       onDelete={onDelete && (() => onDelete(id))} />}
+    {moving && moveTo && <MoveDialog store={store} pages={[{ ...doc, place }]} to={moveTo} openPlan={openPlan} onClose={() => setMoving(false)} onOpen={next => open([next])} />}
     {!row && storage && <StorageBanner client={storage.client} openStorage={storage.open} />}
-    <div className="wp-scroll">
+    {withoutContract && <div className="wp-contract-blocked">
+      <h2>{t('workspacePages.move.noContractTitle')}</h2>
+      <div className="wp-contract-actions">
+        <Button type="button" className="btn btn-primary" onClick={() => setMoving(true)}>{t('workspacePages.move.toPc')}</Button>
+        {openPlan && <Button type="button" className="btn" onClick={openPlan}>{t('settings.plus.getPlus')}</Button>}
+      </div>
+    </div>}
+    <div className="wp-scroll" hidden={withoutContract}>
       <article className="wp-document">
         {!row && <>
           {parent ? <Button type="button" className="wp-page-link" onClick={() => open([parent.id])}><Icon name="back" />{pageName(parent)}</Button>
-            : <p className="wp-kicker">{options.workspaceName ?? t('workspacePages.pages.workspace')}</p>}
+            : place && states?.pc && states.plus !== 'none'
+              ? <p className="wp-kicker wp-place-mark">{placeIcon(place)}{placeName(place)}</p>
+              : <p className="wp-kicker">{options.workspaceName ?? team ?? t('workspacePages.pages.workspace')}</p>}
           <PageTitleField readOnly={readOnly} inputRef={pageTitle}
             label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
             placeholder={pageName({ ...doc, title: '' })} value={doc.title}
@@ -578,7 +610,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           setFullAttachment(undefined);
           // A host that decides the attachment's id (Plus) answers with it; the block must point at that one.
           // The name is the one the host kept (Plus shortens a long name; the page format refuses a block name over its limit)
-          void uploadAttachment(store.client, id, file, attachmentId).then(saved => {
+          void uploadAttachment(client, id, file, attachmentId).then(saved => {
             const name = saved?.name ?? file.name;
             addBlock({ type: place.choice, attrs: { attachmentId: saved?.id ?? attachmentId, name, alt: name } }, place.before, place.replace);
           }).catch(error => {
@@ -611,10 +643,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       <Button type="button" aria-label={t('workspacePages.editor.italic')} onPointerDown={event => event.preventDefault()} onClick={() => format('italic')}><em>I</em></Button>
       <Button type="button" aria-label={t('workspacePages.editor.underline')} onPointerDown={event => event.preventDefault()} onClick={() => format('underline')}><u>U</u></Button>
       <Button type="button" aria-label={t('workspacePages.editor.inlineCode')} onPointerDown={event => event.preventDefault()} onClick={() => format('code')}><Icon name="code" /></Button>
-      <Button type="button" onPointerDown={event => event.preventDefault()} onClick={() => {
+      {canComment && <Button type="button" onPointerDown={event => event.preventDefault()} onClick={() => {
         setComment(selected);
         setSelected(undefined);
-      }}><Icon name="comment" />{t('workspacePages.comments.title')}</Button>
+      }}><Icon name="comment" />{t('workspacePages.comments.title')}</Button>}
     </Popover>}
     {comment && <CommentPopover target={comment} comments={comments} close={() => {
       if (comment.anchor instanceof HTMLElement) comment.anchor.focus({ preventScroll: true });
@@ -628,8 +660,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }} resolve={readOnly ? undefined : (threadId, resolved) => { void store.resolveComment(id, threadId, resolved); }} />}
     {operations && <Popover anchor={operations.anchor} role="dialog" label={t('workspacePages.editor.blockActions')} className="wp-actions"
       close={() => { operations.anchor.focus(); setOperations(undefined); }}>
-      <Button type="button" autoFocus onClick={() => { setComment({ anchor: operations.anchor, blockId: operations.blockId }); setOperations(undefined); }}>{t('workspacePages.comments.add')}</Button>
-      <Button type="button" onClick={() => moveBlock(operations.blockId, -1)}>{t('workspacePages.editor.moveUp')}</Button>
+      {canComment && <Button type="button" autoFocus onClick={() => { setComment({ anchor: operations.anchor, blockId: operations.blockId }); setOperations(undefined); }}>{t('workspacePages.comments.add')}</Button>}
+      <Button type="button" autoFocus={!canComment} onClick={() => moveBlock(operations.blockId, -1)}>{t('workspacePages.editor.moveUp')}</Button>
       <Button type="button" onClick={() => moveBlock(operations.blockId, 1)}>{t('workspacePages.editor.moveDown')}</Button>
       <Button type="button" onClick={() => {
         void store.edit(id, current => [{ type: 'duplicate', blockId: operations.blockId,
@@ -653,7 +685,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     </Popover>}
     {links && <Popover anchor={links.anchor} role="dialog" label={t('workspacePages.editor.linkDatabase')} className="wp-actions"
       close={() => setLinks(undefined)}>
-      {LinkPicker ? <LinkPicker client={store.client} onSelect={linkDatabase} /> : <>
+      {LinkPicker ? <LinkPicker client={client} onSelect={linkDatabase} /> : <>
         {pages.filter(page => page.kind === 'database').map(page => <Button type="button" key={page.id}
           onClick={() => linkDatabase({ databaseId: page.id })}><Icon name="table" />{pageName(page)}</Button>)}
         {!pages.some(page => page.kind === 'database') && <p>{t('workspacePages.editor.noDatabases')}</p>}

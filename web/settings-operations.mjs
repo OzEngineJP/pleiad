@@ -7,7 +7,6 @@ export function createSettingsOperations(request) {
   return {
     invoke,
     setPreference: (key, value) => request('setPref', { key, value }),
-    setAutoCompaction: settings => request('setAutoCompaction', { settings }),
     authStatus: (backend, probe = false) => request('authStatus', { backend, ...(probe ? { probe } : {}) }),
     authLogin: args => request('authLogin', args),
     authSubmit: args => request('authSubmit', args),

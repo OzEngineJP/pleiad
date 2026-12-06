@@ -9,8 +9,9 @@ import { WorkspaceError } from '../workspace-data-core/validation.mjs';
  * stop it (only before the pages leave the first place: core/workspace-data/move.mjs).
  *
  * openLocal — () => an open store (openWorkspaceStore in core/workspace-data/index.mjs), closed after each call
+ * relayOf — the Plus relay of a workspace ({ session, fixed }) => { run }; a stand-in can be given for a test
  */
-export function createPageMoves({ session, openLocal, clock = () => new Date() }) {
+export function createPageMoves({ session, openLocal, clock = () => new Date(), relayOf = createPlusWorkspacePages }) {
   const running = new Set();
   let current = null;
 
@@ -24,7 +25,7 @@ export function createPageMoves({ session, openLocal, clock = () => new Date() }
     const ended = scheduledForDeletion(tenant);
     if (!tenant || (account && account.status !== 'plus' && !ended)) throw new WorkspaceRelayError('FORBIDDEN', 'not_plus');
     if (writing && ended) throw new WorkspaceRelayError('READ_ONLY', 'workspace_read_only');
-    const relay = createPlusWorkspacePages({ session, fixed: { uid, tenantId: tenant.id } });
+    const relay = relayOf({ session, fixed: { uid, tenantId: tenant.id } });
     return (operation, input) => relay.run(operation, input);
   }
   // The relay found only when a step needs Plus (status never does; giving up a move asks Plus which pages are still there)
@@ -49,13 +50,13 @@ export function createPageMoves({ session, openLocal, clock = () => new Date() }
     async move({ pageIds, to, requestId }) {
       const remote = await personal({ writing: to === 'plus' });
       const controller = new AbortController();
-      const entry = { requestId, to, done: 0, total: 0, stopping: false, controller };
+      const entry = { requestId, to, done: 0, total: 0, stopping: false, stoppable: true, controller };
       return withMover(remote, async mover => {
         // mover.move refuses a second move while one runs, before it waits for anything
         if (!running.size) current = entry;
         try {
           return await mover.move({ pageIds, to, requestId, signal: controller.signal,
-            progress: (done, total) => { entry.done = done; entry.total = total; } });
+            progress: (done, total) => { entry.done = done; entry.total = total; }, unstoppable: () => { entry.stoppable = false; } });
         } finally { if (current === entry) current = null; }
       });
     },
@@ -71,15 +72,16 @@ export function createPageMoves({ session, openLocal, clock = () => new Date() }
         pending = mover.pending();
         kept = mover.kept();
       } finally { local.close(); }
-      const { requestId, to, done, total, stopping } = current ?? {};
-      return { running: current ? { requestId, to, done, total, stopping } : null, pending, kept };
+      const { requestId, to, done, total, stopping, stoppable } = current ?? {};
+      return { running: current ? { requestId, to, done, total, stopping, stoppable } : null, pending, kept };
     },
     /** Stops the running move. It ends with every page where it was, unless it has already passed the point of no return */
     stop({ requestId }) {
       if (!current || current.requestId !== requestId) throw new WorkspaceError('NOT_FOUND', 'No running move with this request ID');
+      if (!current.stoppable) return { requestId, stopping: false, stoppable: false };
       current.stopping = true;
       current.controller.abort();
-      return { requestId, stopping: true };
+      return { requestId, stopping: true, stoppable: true };
     },
     /** Gives up a move that stopped with pages in both places, putting every page back where it was before */
     abandon({ requestId }) {

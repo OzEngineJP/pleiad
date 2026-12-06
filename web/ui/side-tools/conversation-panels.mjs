@@ -169,9 +169,14 @@ export function createConversationPanels(dependencies) {
   // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md §9）。
   // 出所はどちらも sessionContext の記録で、ターンの開始に届く contextUsage で更新する。
 
-  /** 設定のコンテキストのページを開く。place（フォルダーのパス）を渡すと、範囲をそのフォルダーにして開く（無ければ全体の設定） */
-  function openContextPage(place = null) {
-    return dependencies.settingsConnection.openSettings('context', place ? [place] : []);
+  /**
+   * 設定のプラグインのページを開く。引数はフォルダー（文字列）か { page, folder }。
+   * page は instructions（既定）・skills・mcp・hooks。folder があれば、そのフォルダーの範囲で開く（無ければ帯の初めの範囲＝この PC）。
+   * 行き先の道筋は [folder, 絶対パスの符号化]（web/ui/frame/AppFrame.tsx が帯の範囲に読む）
+   */
+  function openContextPage(target) {
+    const { page = 'instructions', folder = null } = typeof target === 'string' || target === null || target === undefined ? { folder: target } : target;
+    return dependencies.settingsConnection.openSettings(page, folder ? ['folder', encodeURIComponent(folder)] : []);
   }
 
   /** 頭の行の右の欄のボタンと「…」の点を描き直す。会話が替わったとき・読み込み記録が届いたとき */

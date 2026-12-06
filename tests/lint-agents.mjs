@@ -389,7 +389,7 @@ export const ALLOWED = [
   { file: 'web/hooks-card.mjs', expect: 'nativeHooks', reason: 'Hooks の機構を持つエージェントの欄（HOOK_AGENTS）' },
   // 互換エンドポイント（capabilities.compatEndpoints: true のエージェントだけ）
   { file: 'web/compat-presets.mjs', expect: 'compatEndpoints', reason: '互換エンドポイントの preset の対象' },
-  { file: 'web/api-keys-settings.mjs', expect: 'compatEndpoints', reason: 'API キーの設定カードでエージェント名を出す対象（互換エンドポイントの利用者）' },
+  { file: 'web/ui/frame/settings/secrets-view.ts', expect: 'compatEndpoints', reason: 'API キーの設定カードでエージェント名を出す対象（互換エンドポイントの利用者）' },
   ...['core/context-doc-matrix.mjs', 'core/context-runtime.mjs', 'core/context-scan.mjs', 'core/context-settings.mjs', 'web/session-context.mjs'].map(file => ({
     file, expect: 'nativeSources', reason: '指示・Skills・MCP の探索元の形式を持つエージェント',
   })),
@@ -400,7 +400,6 @@ export const ALLOWED = [
   { file: 'core/context-settings.mjs', ids: ['claude', 'codex'], reason: 'DEFAULT_SOURCES: 既定で探す探索元。新しいエージェントを既定で足すかは別の判断' },
   { file: 'core/context-scan.mjs', ids: ['claude', 'codex'], reason: 'ユーザーの全体の指示ファイルの別名（gemini は形式名でエージェントの id ではない）' },
   { file: 'core/mcp-config.mjs', ids: ['claude', 'codex', 'devin'], reason: '外部 MCP の設定ファイルとして読める形式（この 3 形式だけ読み方を持つ）' },
-  { file: 'web/mcp-config.mjs', ids: ['claude', 'codex', 'devin'], reason: 'MCP の設定カードが扱える形式（core/mcp-config.mjs と同じ 3 形式）' },
   { file: 'core/pleiad-instructions.mjs', ids: ['claude', 'codex'], reason: 'LEGACY_AGENTS: 前の版の選択肢（固定の組。今の選択肢は REGISTERABLE_AGENT_IDS から引く）' },
   { file: 'core/computer-use/apps.mjs', ids: ['claude', 'codex'], reason: 'computer-use が起動したと見なす CLI の実行ファイル名（プロセス名との照合）' },
   { file: 'core/ops/mcp.mjs', ids: ['claude', 'codex', 'devin'], reason: 'MCP の操作が扱える形式（core/mcp-config.mjs と同じ 3 形式）' },

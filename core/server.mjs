@@ -8,8 +8,8 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, startModePins } from './prefs-migrations.mjs';
-import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layersOf, viewAt } from './settings-scope.mjs';
+import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
+import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layerFields, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
 // ここは**エージェント非依存**。エージェントの実行もセッション管理も core/backends/<id>.mjs が持ち、
@@ -149,6 +149,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow } from './ops/workspace-scope.mjs';
+import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
@@ -1389,7 +1390,7 @@ plusSync.onChange(({ approvals }) => {
   try {
     const list = Array.isArray(approvals) ? approvals : [];
     inbox.standing('syncApproval', list.length
-      ? { version: list.map(a => `${a.hostId}:${a.code}`).join(','), at: Date.now(), data: { ask: 'syncApproval', count: list.length, title: list[0].name ?? '', settings: 'plus' } }
+      ? { version: list.map(a => `${a.hostId}:${a.code}`).join(','), at: Date.now(), data: { ask: 'syncApproval', count: list.length, title: list[0].name ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -1399,7 +1400,7 @@ plusSync.onChange(({ recoveryAlert }) => {
     const at = recoveryAlert?.requestedAt ?? null;
     inbox.standing('syncRecovery', recoveryAlert
       ? { version: String(at ?? recoveryAlert.readyAt ?? 'recovery'), at: Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.now(),
-        data: { ask: 'syncRecovery', title: recoveryAlert.requestedByName ?? '', settings: 'plus' } }
+        data: { ask: 'syncRecovery', title: recoveryAlert.requestedByName ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -1411,7 +1412,7 @@ plusSync.onChange(({ state, wait }) => {
     const r = state === 'waiting_key' && wait?.kind === 'restarted' ? wait : null;
     inbox.standing('syncRestarted', r
       ? { version: String(r.keyId), at: Date.now(),
-        data: { ask: 'syncRestarted', title: r.byName ?? '', settings: 'plus' } }
+        data: { ask: 'syncRestarted', title: r.byName ?? '', settings: 'sync' } }
       : null);
   } catch (e) { console.error(`  notifications: ${e.message}`); }
 });
@@ -3423,10 +3424,12 @@ async function desktopWorkspaceId() {
   }
   return workspaceSelection.conversationWorkspace(uid);
 }
+// 新しいページ（親の無いもの）を置く場所の既定。画面の選びと AI の既定は、ホストのこの 1 つを見る
+const pageDefaultPlace = localPages ? createDefaultPlace({ file: path.join(store.dataDir, 'page-default-place.json') }) : undefined;
 const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
   log: message => console.warn('[workspace-data] ' + message),
-  local: Boolean(localPages), moves: pageMoves,
+  local: Boolean(localPages), moves: pageMoves, defaultPlace: pageDefaultPlace,
   backend: workspacePagesBackend,
 });
 const browserConnections = new WeakMap();
@@ -4420,12 +4423,12 @@ async function browserOff() { return browserAccessOf(await store.getPrefs()) ===
  * 範囲（{ scope, folder }）の層から設定のキーを外す（settings.reset）。その範囲は広い範囲の値か既定を継ぐ。
  * 頂（この PC で効く値）が変わったものは、サーバーの持つ値（自動の圧縮・委譲・ブラウザーの確認・Chrome の窓・通知）も合わせる
  */
-async function resetPrefs(keys, backendId, where) {
+async function resetPrefs(keys, backendId, where, item) {
   assertBackendAllowed(backendId);
   // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
   const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
-  // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の ENABLED_ONLY）
-  const prefs = await store.resetScopedPref(keys, backendId, { ...where, check });
+  // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の NUMBERS_AT_TOP）
+  const prefs = await store.resetScopedPref(keys, backendId, { ...where, check, item });
   if (keys.includes('autoCompaction')) {
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
@@ -5179,15 +5182,16 @@ function settingsChanged(keys, actor = { by: 'human' }) {
  * 自動圧縮の設定を保存して配る。予約が走っていれば新しい設定に合わせて取り消す。保存に失敗したら元に戻す。
  * where（{ scope, folder }）がアカウントの範囲なら層へ書き、この PC で効く値（この PC の値があればそちら）が変わったときだけ予約と配信を合わせる
  */
-async function applyAutoCompaction(settings, where) {
-  if (where && where.scope !== HOST_SCOPE) {
-    const prefs = await savePref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings), undefined, { quiet: true, ...where });
-    const effective = effectiveCompaction(prefs);
-    if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
-    return settings;
-  }
-  // 保存するのは変えられる項目（enabled）だけ。前の版が書いた数（minTokens など）は消さずに残す（core/compaction-settings.mjs の compactionForSave）
-  return useCompaction(settings, async () => store.setPref('autoCompaction', compactionForSave((await store.getPrefs()).autoCompaction, settings)));   // ops-allow-setpref: 配信が prefs ではなく autoCompactionSettings の設定
+async function applyAutoCompaction(settings, where, patch) {
+  const at = { scope: where?.scope ?? HOST_SCOPE, folder: where?.folder };
+  // 層には変えた項目だけを置く（patch）。全体を受けたとき（同期）は、層がすでに持つ項目と、広い層・既定と違う項目だけ。数（閾値・待ち分）は層に置かず頂にだけ残る
+  const own = layerFields(await store.getPrefs(), 'autoCompaction', { ...at, patch, all: settings });
+  const save = () => savePref('autoCompaction', Object.keys(own).length ? own : null, undefined, { quiet: true, ...at });
+  if (at.scope === HOST_SCOPE) return useCompaction(settings, save);
+  // アカウントの範囲: この PC で効く値（この PC の値があればそちら）が変わったときだけ予約と配信を合わせる
+  const effective = effectiveCompaction(await save());
+  if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
+  return settings;
 }
 
 /** 頂の自動圧縮の設定（壊れていれば既定） */
@@ -5989,6 +5993,7 @@ async function setAutoPick(args) {
   if (meta.bot || meta.delegation) throw new Error(t('settings.autoPickUnavailable'));
   if (autoPick) {
     if (!meta.autoPick?.on) await store.setSessionData(sessionId, 'autoPick', { on: true, manual: manualPickOf(meta), result: null });
+    emitGlobal({ type: 'sessionsChanged', sessionId, session: sessionView.get(sessionId) });
     return null;
   }
   const manual = meta.autoPick?.manual;
@@ -5999,7 +6004,9 @@ async function setAutoPick(args) {
   // （自動で選ぶときと同じ carryMode。始まりのモード（Bypass・yolo）へ黙って広げない）。同じエージェントなら保存値のまま
   const target = manual.backend !== current.id ? getBackend(manual.backend) : null;
   const carried = target && meta.mode ? carryMode({ fromModes: current.modes(), fromMode: meta.mode, toModes: target.modes() }) : null;
-  return reserveTurnSettings({ sessionId, ...manual, ...(carried ? { mode: carried } : {}), keepPrefs: true });
+  const restored = await reserveTurnSettings({ sessionId, ...manual, ...(carried ? { mode: carried } : {}), keepPrefs: true });
+  emitGlobal({ type: 'sessionsChanged', sessionId, session: sessionView.get(sessionId) });
+  return restored;
 }
 
 /** 次のターンの設定を予約する（sessions.setTurnSettings。WS の setTurnSettings の中身）。予約は nextSettings。返り値は予約（取り消しは null） */
@@ -6485,6 +6492,7 @@ async function markReads(reads) {
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
 const workspaceOperations = createWorkspaceOperations({
   session: plusSession, local: localPages ?? undefined, moves: pageMoves,
+  defaultPlace: pageDefaultPlace && (async () => pageDefaultPlace.get()),
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;
     return await conversationWorkspaceId(id) ?? 'personal';
@@ -7435,7 +7443,9 @@ const opsContext = {
       }
       return key ? { ...p, kinds, overrides: (p.overrides ?? 0) + extra } : { ...p, kinds };
     };
-    return { ...v, defaults: attach(v.defaults, null), places: v.places.map((p) => attach(p, p.path)) };
+    // 今までの利用者の読み込み元を書き残したか（設定 › プラグインが、外せる読み込み元の一覧と案内を出すかの印）
+    const pluginSourcesPinned = ((await store.getPrefs()).migrations ?? []).includes(PLUGIN_SOURCES_PINNED);
+    return { ...v, pluginSourcesPinned, defaults: attach(v.defaults, null), places: v.places.map((p) => attach(p, p.path)) };
   },
   set: async (args, actor) => {
     const saved = await setContextSettingsWithDocAgents(args ?? {}, actor);
@@ -8430,7 +8440,7 @@ function opsDeps(lng = currentLocale(), { workspaceId } = {}) {
         if (chromeIdleMs !== null) void sweepChromeIdleWindows();
         return prefs;
       },
-      compaction: applyAutoCompaction,
+      compaction: (value, patch) => applyAutoCompaction(value, undefined, patch),
       contextRebuild: applyContextRebuild,
       routing: applyRoutingSettings,
       plyInstructions: applyPlyInstructions,
@@ -8438,11 +8448,11 @@ function opsDeps(lng = currentLocale(), { workspaceId } = {}) {
       // アカウント・フォルダーの範囲へ書く（where は { scope, folder }。core/settings-scope.mjs）
       scoped: {
         pref: (where, key, value, backendId) => savePref(key, value, backendId, where),
-        compaction: (where, value) => applyAutoCompaction(value, where),
+        compaction: (where, value, patch) => applyAutoCompaction(value, where, patch),
         routing: (where, patch) => applyRoutingSettings(patch, where),
       },
       // 範囲の層から外す（settings.reset）
-      reset: (where, keys, backendId) => resetPrefs(keys, backendId, where),
+      reset: (where, keys, backendId, item) => resetPrefs(keys, backendId, where, item),
     },
     // 設定を変えたことを全画面へ配り、会話に束縛された呼び出しならその会話の変更の記録に残す（by: 'agent'・via・bySession）
     recordSetting: async ({ key, before, after, reason, actor }) => {

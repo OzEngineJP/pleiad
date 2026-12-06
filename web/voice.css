@@ -197,10 +197,11 @@
 }
 
 /* 設定 › 通話（web/voice/settings.mjs）。面は .nf-card（--surface-1）に載せる（入力欄は --surface-paper で、面の上で見える） */
-#voicePanel .nf-card{padding:4px 14px 14px;margin:0}
+#voicePanel .nf-card{padding-block:4px 14px;margin:0}
 #voicePanel .nf-card .mp-row{margin-top:10px}
 #voicePanel .nf-card .mp-keyrow,#voicePanel .nf-card .rt-key-form{margin-top:10px}
 #voicePanel .nf-card .mp-keyrow input{min-width:0;padding:10px 14px;border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink)}
+#voicePanel .setting-row-actions input:not([type=radio]){width:220px;max-width:100%;min-width:0;padding:8px 12px;border-radius:var(--r-s);background:var(--surface-paper);box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--ink)}
 #voicePanel select{border:0;padding:8px 12px;border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink);max-width:100%}
 #voicePanel .vc-today{display:block;margin-top:14px}
 #voicePanel .mp-check{display:flex;align-items:center;gap:6px;margin-top:10px}

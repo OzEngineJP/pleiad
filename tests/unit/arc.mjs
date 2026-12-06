@@ -2,18 +2,15 @@
 import assert from 'node:assert/strict';
 import { N } from '../lib/dom-stub.mjs';
 import { runMark, satMark, stillMark } from '../../web/arc.mjs';
-import { createHooksMatrix } from '../../web/hooks-matrix.mjs';
 
 export const name = 'arc';
-export const title = '走っている印: rAF を使わない・点の数・hooks の読み込み前後';
+export const title = '走っている印: rAF を使わない・点の数';
 
 export default async function (t) {
   const oldRaf = globalThis.requestAnimationFrame;
   globalThis.requestAnimationFrame = () => { throw new Error('印で rAF を使わない'); };
   const oldTextNode = document.createTextNode;
   document.createTextNode = (text) => { const node = new N('span'); node.textContent = text; return node; };
-  const oldListen = document.addEventListener;
-  document.addEventListener = () => {}; // 節の「?」は外を押したら閉じる（document に聞く）
   try {
     const arc = runMark('実行中');
     assert.equal(arc.className, 'run');
@@ -22,23 +19,8 @@ export default async function (t) {
     assert.equal(satMark(8).querySelectorAll('circle').length, 3);
     assert.equal(stillMark('done').querySelectorAll('path').length, 1);
     t.ok('弧・衛星・静止の印は生成時に rAF を使わない', true);
-
-    let release;
-    const pending = new Promise(resolve => { release = resolve; });
-    const card = createHooksMatrix({
-      cmd: (name) => name === 'hooksMatrix' ? pending : Promise.resolve(null),
-      work: fn => fn(), saved: () => {}, failed: () => {}, opened: new Set(),
-    });
-    assert.equal(card.root.querySelectorAll('.run').length, 0, '作成直後は読み込み前');
-    const loading = card.load();
-    assert.equal(card.root.querySelectorAll('.run').length, 1, '読み込み中だけ印を置く');
-    release({ agents: ['claude'], adopted: true, revision: 'r', rows: [], groups: [], orphans: [] });
-    await loading;
-    assert.equal(card.root.querySelectorAll('.run').length, 0, '読み込みが終われば外す');
-    t.ok('hooks は一覧の読み込み開始まで印を置かない', true);
   } finally {
     globalThis.requestAnimationFrame = oldRaf;
     document.createTextNode = oldTextNode;
-    document.addEventListener = oldListen;
   }
 }

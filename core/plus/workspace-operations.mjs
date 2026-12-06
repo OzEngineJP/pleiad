@@ -60,6 +60,13 @@ export const isInvalidReference = error => error?.status === 400
 export const isPropertyConflict = error => error?.status === 409
   && /^property_(conversion|used_in_formula|used_in_view|name)\b/.test(String(error.message ?? ''));
 
+/**
+ * ページの共有で Plus が操作を断った理由（共有できなくなる引き継ぎの停止・期限切れの公開の再発行・見えない子を含む公開の再発行）。
+ * 409/403 の message にだけ入る（code は conflict/forbidden のまま）ので、画面がその理由を出せるよう、中継はこの message を残す
+ */
+export const SHARING_REASONS = new Set(['share_lockout', 'publication_expired', 'publication_scope']);
+export const sharingReason = error => [403, 409].includes(error?.status) && SHARING_REASONS.has(error.message) ? error.message : undefined;
+
 /** HTTP の状態から、画面が読む誤りの名前を決める（Plus が名前を返さなかったとき） */
 export function codeForStatus(status) {
   return status >= 500 ? 'UNAVAILABLE' : statusCode.get(status) ?? 'INVALID';
@@ -76,6 +83,7 @@ export function failureOf(error) {
   if (isFormulaError(code)) return new WorkspaceRelayError(code, String(error.message || code));
   if (typeof code === 'string' && (passthrough.has(code) || statusOf.has(code))) return error;
   if (isPropertyConflict(error)) return new WorkspaceRelayError('CONFLICT', String(error.message));
+  if (sharingReason(error)) return new WorkspaceRelayError(codeForStatus(error.status), error.message);
   if (Number.isInteger(error?.status)) return new WorkspaceRelayError(codeForStatus(error.status), typeof code === 'string' ? code : 'request',
     { quota: error.quota, detail: storageLimitDetail(error) });
   if (error instanceof TypeError) return new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus cannot be reached');
@@ -249,7 +257,8 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
   async function pageSharing({ pageId, action, id, body }, options) {
     const routes = {
       settings: ['GET', '/sharing'], publish: ['POST', '/sharing/publications'],
-      stop: ['DELETE', '/sharing/publications/:id'], invite: ['POST', '/sharing/guests'],
+      stop: ['DELETE', '/sharing/publications/:id'], reissue: ['POST', '/sharing/publications/:id/reissue'],
+      candidates: ['GET', '/sharing/candidates'], invite: ['POST', '/sharing/guests'],
       guest: ['PATCH', '/sharing/guests/:id'], revoke: ['DELETE', '/sharing/guests/:id'],
       grants: ['GET', '/grants'], grant: ['PUT', '/grants'], inherit: ['PATCH', '/grants'],
       policy: ['GET', null], setPolicy: ['PATCH', null],
@@ -264,6 +273,11 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
       requireValue(typeof pageId === 'string' && uuid.test(pageId), 'Invalid page');
       if (route.includes(':id')) requireValue(typeof id === 'string' && uuid.test(id), 'Invalid sharing id');
       path += '/workspaces/' + encodeURIComponent(scope.workspaceId) + '/pages/' + pageId + route.replace(':id', () => id);
+    }
+    // 人の検索は GET なので、入力の文字は問い合わせ（?q=）に載せる。Plus は 254 字までを受ける。
+    if (action === 'candidates') {
+      const text = typeof body?.q === 'string' ? body.q : '';
+      return await app.sharingRequest(method, path + '?q=' + encodeURIComponent(text), undefined, options) ?? {};
     }
     return await app.sharingRequest(method, path, body, options) ?? {};
   }

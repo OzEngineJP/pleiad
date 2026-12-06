@@ -516,7 +516,7 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
     }
   }
 
-  async function toPlus(requestId, pageIds, { send, progress, checkpoint }) {
+  async function toPlus(requestId, pageIds, { send, progress, checkpoint, unstoppable }) {
     let record = recorded(requestId, 'plus', pageIds);
     if (record?.state === 'done') return record.result;
     if (!record) await leftByEarlier(requestId, pageIds, send);
@@ -542,6 +542,7 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
       const written = await writeToPlus(bundle, ids, key, send, progress);
       // The last moment the move can still be stopped: from here the pages leave this PC in one transaction
       checkpoint();
+      unstoppable();
       return local.transfer.transaction(() => {
         if (localStamp(pageIds) !== before) throw new WorkspaceError('CONFLICT', CHANGED);
         const moved = new Set(bundle.databases.map(database => database.id));
@@ -588,10 +589,14 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
     return result;
   }
 
-  async function toPc(requestId, pageIds, { send, progress, checkpoint }) {
+  async function toPc(requestId, pageIds, { send, progress, checkpoint, unstoppable }) {
     const record = recorded(requestId, 'pc', pageIds);
     if (record?.state === 'done') return record.result;
-    if (record?.state === 'written') return removeMovedFromPlus(requestId, record);
+    if (record?.state === 'written') {
+      // The copy is already here: only taking the pages from Plus is left, and that cannot be stopped
+      unstoppable();
+      return removeMovedFromPlus(requestId, record);
+    }
     const read = await plusBundle(pageIds, { withBytes: true, send, progress });
     // Pages that an earlier move already copied here and Plus kept (it could not change them, or they changed there after
     // the copy), while that copy is still here: copying them again would leave them twice on this PC
@@ -609,6 +614,7 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
     }
     // The last moment the move can still be stopped: the copy is written here in one transaction, then the pages leave Plus
     checkpoint();
+    unstoppable();
     const written = local.transfer.transaction(() => {
       const imported = local.importWorkspace({ bundle, requestId: derivedId(requestId, 'import') });
       const result = { to: 'pc', rootIds: imported.rootIds, pageIds: imported.pageIds, cut, comments: null };
@@ -646,7 +652,7 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
      * signal stops it while nothing has left the first place yet (it then ends with STOPPED and every page is where it was).
      * progress(done, total) says how far the copy is.
      */
-    async move({ pageIds, to, requestId, signal, progress = () => {} }) {
+    async move({ pageIds, to, requestId, signal, progress = () => {}, unstoppable = () => {} }) {
       checkRoots(pageIds);
       if (!isId(requestId)) throw new WorkspaceError('INVALID', 'Invalid request ID');
       if (to !== 'plus' && to !== 'pc') throw new WorkspaceError('INVALID', 'Invalid place');
@@ -654,7 +660,7 @@ export function createPageMover({ local, remote, clock = () => new Date(), runni
       running.add(requestId);
       const checkpoint = () => { if (signal?.aborted) throw new WorkspaceError('STOPPED', STOPPED); };
       const send = async (operation, input) => { checkpoint(); return remote(operation, input); };
-      const steps = { send, progress, checkpoint };
+      const steps = { send, progress, checkpoint, unstoppable };
       try { return to === 'plus' ? await toPlus(requestId, pageIds, steps) : await toPc(requestId, pageIds, steps); }
       finally { running.delete(requestId); }
     },

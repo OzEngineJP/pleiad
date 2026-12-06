@@ -1287,7 +1287,7 @@ export function createClientWorkDetail(dependencies) {
       const pop = el('div', 'pop usage-pop');
       pop.id = 'wkUsagePop'; pop.setAttribute('role', 'dialog'); pop.hidden = true;
       workUsage = dependencies.setupComposerUsage({
-        openSettings: () => { dependencies.$('workDialog').close(); void dependencies.settingsConnection.openSettings('usage'); },
+        openSettings: () => { dependencies.$('workDialog').close(); void dependencies.settingsConnection.openSettings('setup', ['usage']); },
         onVisibility: () => dependencies.workComposer?.syncStrip(), chip: dependencies.workComposer.els.usageChip, pop, host: dependencies.$('workDialog'), column: dependencies.$('workDialog') });
       syncWorkUsage();
     }

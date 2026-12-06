@@ -328,9 +328,9 @@ export async function setScopedPref(key, value, backendId, { scope = HOST, folde
  * 範囲の層から keys を外す（その範囲は広い範囲の値か既定を継ぐ）。backendId を付けると backends[backendId] の同じキーも外す。
  * check(next) は書く前の外した後の設定を受け、投げれば書かない（広い範囲から戻る値が、この PC では使えないときなど）
  */
-export async function resetScopedPref(keys, backendId, { scope = HOST, folder, check } = {}) {
+export async function resetScopedPref(keys, backendId, { scope = HOST, folder, check, item } = {}) {
   return exclusive(async () => {
-    const all = withoutScopedValue(await readScoped(), keys, backendId, { scope, folder });
+    const all = withoutScopedValue(await readScoped(), keys, backendId, { scope, folder, item });
     check?.(all);
     await prefs.write(all);
     return { ...all };

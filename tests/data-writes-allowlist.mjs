@@ -256,6 +256,9 @@ export const DATA_WRITES = [
     { name: 'plus-workspace.json（保存中は同じ場所の .<pid>.tmp）', limit: '固定（{ version, uid, tenantId, kind } の 1 件。数百バイト。秘密ではない id と種類だけ）', reason: 'デスクトップの「ページ」で選んでいる Plus のワークスペース（tenant）の覚え。次の起動でも同じ所を開くためのもので、選びを変えたときと、種類（個人・組織）を覚え直したときだけ一時ファイルに書いてから置き換える。選びを消すときはファイルごと消す' },
     { name: 'workspace-last.json（保存中は同じ場所の .<pid>.tmp）', limit: '入っているワークスペース 1 つにつき 1 行（ワークスペースの id と会話の id）。ワークスペースの数は Plus の所属の数で、通常は数個', reason: 'ワークスペースごとに、デスクトップの主の枠で最後に開いた会話の覚え。開く会話が変わったときと、覚えている会話を消したときだけ書く' },
   ] },
+  { file: 'core/plus/default-place.mjs', sites: 2, targets: [
+    { name: 'page-default-place.json（保存中は同じ場所の .<pid>.tmp）', limit: '固定（{ version, place } の 1 件。数十バイト。\'pc\' か \'plus\' の 1 語だけ）', reason: '新しいページ（親の無いもの）を置く場所の既定の覚え。画面で選んだ置き場所と、AI がページを作るときの既定が同じ値を見るためのもので、選びを変えたときだけ一時ファイルに書いてから置き換える' },
+  ] },
   { file: 'core/plus/sync/engine.mjs', sites: 1, targets: [
     { name: 'plus/sync-state.json', limit: '同期する項目 1 つにつき 1 行（itemId・rev・sha256・mtime）。項目は Pleiad の skill のファイルと、アカウントの範囲の既定でない設定で、合計はサーバーの返す limitBytes に従う。消した項目の行も残る', reason: '同期の手元の覚え。1 回の同期の終わりに書く。中身・鍵は入れない' },
   ] },
