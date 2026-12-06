@@ -21,15 +21,18 @@ const SETTINGS_TARGET = 'settings:';
  * openSettings(page) は設定のそのページを開く
  */
 export function createCompletionNotifications({ host = window, openSession, openSettings = () => {}, settings = () => ({ done: true, reply: true, failed: true }),
-  isViewing = () => false, isFocused = () => false, managedLifecycle = false }) {
+  isViewing = () => false, isFocused = () => false, managedLifecycle = false, hostId = null }) {
   const seen = new Map();
   const seenReplies = new Set();
   let requested = false, disposed = false;
-  const openTarget = id => disposed ? undefined
-    : String(id).startsWith(SETTINGS_TARGET) ? openSettings(String(id).slice(SETTINGS_TARGET.length)) : openSession(id);
-  const release = managedLifecycle ? null : host.plyDesktop?.onNotificationClick?.(id => { void openTarget(id); });
-  const show = notice => {
+  // hostId: 複数のホストの画面で、この通知を出すホストの id（無ければ今のホスト）。通知に載せ、押したときの行き先にも渡す
+  const openTarget = (id, targetHost = hostId) => disposed ? undefined
+    : String(id).startsWith(SETTINGS_TARGET) ? openSettings(String(id).slice(SETTINGS_TARGET.length))
+      : targetHost ? openSession(id, { hostId: targetHost }) : openSession(id);
+  const release = managedLifecycle ? null : host.plyDesktop?.onNotificationClick?.((id, clickedHost) => { void openTarget(id, clickedHost || hostId); });
+  const show = shown => {
     if (disposed) return;
+    const notice = hostId ? { ...shown, hostId } : shown;
     try {
       if (host.plyDesktop?.notifyCompletion) {
         Promise.resolve(host.plyDesktop.notifyCompletion(notice)).catch(() => {});

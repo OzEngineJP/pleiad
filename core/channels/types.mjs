@@ -27,7 +27,23 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   members: string[],                                    // botId の並び（あなたは常に居る）
  *   memo: string,                                         // 「ここでの決まり」
  *   botId?: string,                                       // dm のときだけ
+ *   workspaceId?: string,                                 // 持ち主のワークスペース（無ければ個人）。dm は bot の持ち主に従い（既存の dm には書かれていない）、一時チャットは常に個人。古い版も欄を残す（{...c, ...patch} で書き戻す）ので DATA_SCHEMA は上げない
  *   createdAt: number, archivedAt?: number, lastPostAt: number }} Channel */
+
+/**
+ * チャンネルの持ち主のワークスペース（個人は null）。
+ * 一時チャットは常に個人。dm は bot の持ち主（既存の dm には欄が無いので bot から引く。bot が消えていれば欄、無ければ個人）。それ以外は欄。
+ * @param {Channel} channel
+ * @param {(botId: string) => string|null|undefined} botWorkspaceOf bot の持ち主を引く（知らない bot は undefined）
+ */
+export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
+  if (!channel || channel.home) return null;
+  if (channel.kind === 'dm' && channel.botId) {
+    const owner = botWorkspaceOf(channel.botId);
+    if (owner !== undefined) return owner ?? null;
+  }
+  return typeof channel.workspaceId === 'string' && channel.workspaceId ? channel.workspaceId : null;
+}
 
 /** 返答を書いた会話の、動かし方の写し（投稿の turn と notice に載る）
  * @typedef {{ backend: string, model?: string, account?: string }} Run */

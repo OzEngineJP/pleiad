@@ -183,6 +183,10 @@ export default async function(t) {
   t.ok('同じ承認のネイティブ通知も一度だけ', !notify(native[1]) && notices.length === 2);
   notices[0].emit('click');
   t.ok('最小化を解除して正しい会話へ戻す', calls.join() === 'restore,show,focus,pleiad:notification-click:a');
+  calls.length = 0;
+  t.ok('hostId 付きの通知も出る', notify({ ...native[0], completedAt: 20, hostId: 'host-b' }));
+  notices.at(-1).emit('click');
+  t.ok('複数のホストの画面の通知は、押すと会話の id とホストの id の両方が画面に届く', calls.join() === 'restore,show,focus,pleiad:notification-click:a:host-b', calls.join());
   unsupported = true;
   t.ok('OS未対応は安全に無視', !notify({ ...native[0], completedAt: 30 }));
   unsupported = false; fail = true;
@@ -197,6 +201,22 @@ export default async function(t) {
     openSession: () => {}, isFocused: () => true });
   desktopDevice.deviceWaiting(device);
   t.ok('デスクトップ版は画面の hasFocus で端末の承認待ちを止めず、本体へ渡す', toNative.length === 1 && toNative[0].kind === 'device');
+  // 複数のホストの画面: 通知に hostId が載り、押したときの行き先にも渡る（hostId が無ければ今までどおり）
+  {
+    const sentToNative = [], opened2 = []; let clickListener = null;
+    const j2 = (v) => JSON.stringify(v);
+    const hostDesktop = { plyDesktop: { notifyCompletion: n => { sentToNative.push(n); return Promise.resolve(true); }, onNotificationClick: l => { clickListener = l; return () => {}; } } };
+    const forHost = createCompletionNotifications({ host: hostDesktop, hostId: 'host-b', openSession: (id, opts) => opened2.push([id, opts?.hostId ?? null]) });
+    forHost.deviceWaiting(device);
+    t.ok('hostId を持つ画面は、通知に hostId を載せる', sentToNative.at(-1)?.hostId === 'host-b');
+    clickListener('s9', 'host-c'); clickListener('s9', null);
+    t.ok('押したときは、通知のホスト（無ければ自分のホスト）で開く', j2(opened2) === j2([['s9', 'host-c'], ['s9', 'host-b']]), j2(opened2));
+    const plainHost = createCompletionNotifications({ host: hostDesktop, openSession: (id, opts) => opened2.push([id, opts?.hostId ?? null]) });
+    plainHost.deviceWaiting(device);
+    t.ok('hostId を持たない画面は今までどおり（通知に hostId を載せず、行き先にも付けない）', !('hostId' in sentToNative.at(-1)));
+    clickListener('s9'); plainHost.openTarget('s7');
+    t.ok('hostId なしの行き先は id だけ', opened2.at(-1)[1] === null);
+  }
   const shownInBrowser = [];
   class TabNotice { static permission = 'granted'; constructor(title) { shownInBrowser.push(title); } }
   createCompletionNotifications({ host: { Notification: TabNotice }, openSession: () => {}, isFocused: () => true }).deviceWaiting(device);

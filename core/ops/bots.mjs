@@ -65,7 +65,11 @@ export const botOps = [
     input: z.object({}),
     output: z.object({ bots: z.array(botRow) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['bots', 'list'] } },
-    handler: guarded(async (ctx) => ({ bots: await ctx.bots.overview() })),
+    // 主体のワークスペースの bot だけ（組み込みの bot は全員に）。画面の呼び出しも、AI も同じ
+    handler: guarded(async (ctx) => {
+      const rows = await ctx.bots.overview();
+      return { bots: ctx.workspaceScope ? rows.filter(ctx.workspaceScope.botVisible) : rows };
+    }),
   }),
 
   defineOp({

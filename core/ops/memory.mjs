@@ -110,17 +110,26 @@ function layerOf(ctx, who, layer) {
   return name;
 }
 
-/** 検索の範囲。層の指定があればその層、無ければ bot は自分の層・それ以外は全部（undefined） */
-const scopeOf = (ctx, who, layer) => (layer ? { layer: layerOf(ctx, who, layer) } : who.botId ? { layers: [who.botId] } : {});
+/**
+ * 検索の範囲。層の指定があればその層、無ければ bot は自分の層・それ以外は主体のワークスペースの bot の層（関所が狭めを渡さない呼び出しは全部）。
+ * 層の指定がほかのワークスペースの bot なら、AI は関所が断る（BOT_NOT_FOUND）
+ */
+const scopeOf = async (ctx, who, layer) => {
+  if (layer) return { layer: layerOf(ctx, who, layer) };
+  if (who.botId) return { layers: [who.botId] };
+  return ctx.workspaceScope ? { layers: await ctx.workspaceScope.botIds() } : {};
+};
 
-/** 名指しの id が、この主体に見える記憶か（bot は自分の層だけ。見えないものは無いのと同じに） */
+/** 名指しの id が、この主体に見える記憶か（bot は自分の層だけ。AI はほかのワークスペースの bot の層も見えない。見えないものは無いのと同じに） */
 async function visibleEntry(ctx, who, id) {
   const entry = await ctx.memory.get({ id });
-  if (!entry || (who.botId && entry.layer !== who.botId)) {
+  if (!entry || (who.botId && entry.layer !== who.botId) || !(await layerInWorkspace(ctx, entry.layer))) {
     throw new OpError('MEMORY_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MEMORY_NOT_FOUND', { id }));
   }
   return entry;
 }
+/** AI の呼び出しで、その層がほかのワークスペースの bot のものでないか（人は画面が並べる範囲で足りるので見ない） */
+const layerInWorkspace = async (ctx, layer) => !ctx.workspaceScope?.enforce || await ctx.workspaceScope.botInWorkspace(layer);
 
 const callCtx = async (ctx, who) => ({
   sessions: ctx.sessions, botOfSession: ctx.botOfSession, sessionId: who.sessionId, locale: ctx.locale,
@@ -197,7 +206,10 @@ export const memoryOps = [
     handler: async (ctx, { query, layer, limit, workspace }) => {
       const who = await whoIs(ctx, { write: false });
       const sessionCwd = who.sessionId ? (await callCtx(ctx, who)).sessionCwd : undefined;
-      return guarded(ctx, () => ctx.memory.search({ query, limit: limit ?? 5, workspace, sessionCwd, ...scopeOf(ctx, who, layer) }));
+      const scope = await scopeOf(ctx, who, layer);
+      // 層の絞り込みが空（見える bot が居ない）のとき、記憶の側は「絞らない」と読むので、検索せず空で返す
+      if (scope.layers && !scope.layers.length) return [];
+      return guarded(ctx, () => ctx.memory.search({ query, limit: limit ?? 5, workspace, sessionCwd, ...scope }));
     },
   }),
 
@@ -382,7 +394,7 @@ export const memoryOps = [
     handler: async (ctx, { id }) => {
       const who = await whoIs(ctx);
       const gone = await ctx.memory.forgotten({ id });
-      if (gone && who.botId && gone.layer !== who.botId) {
+      if (gone && ((who.botId && gone.layer !== who.botId) || !(await layerInWorkspace(ctx, gone.layer)))) {
         throw new OpError('MEMORY_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MEMORY_NOT_FOUND', { id }));
       }
       return guarded(ctx, async () => ctx.memory.unforget({ id }, who.author, await callCtx(ctx, who)));
