@@ -91,9 +91,10 @@ export function nextColor(bots) {
   return first;
 }
 
-/** 作る 3 段（名前 → 色 → 人格）の下書きの初期値。エージェント・モデル・承認モードは既定のまま作る */
+/** 作る 3 段（名前 → 色 → 人格）の下書きの初期値。エージェント・モデル・承認モードは既定のまま作る。
+    hostId は作るホスト（U-4-3。この PC から始める） */
 export function newDraft(bots) {
-  return { step: 1, name: '', color: nextColor(bots), persona: '' };
+  return { step: 1, name: '', color: nextColor(bots), persona: '', hostId: 'local' };
 }
 
 /** フォルダー 1 行の読み書きを切り替えた新しい配列（bots.update の folders は置き換え） */

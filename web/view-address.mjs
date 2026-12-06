@@ -105,7 +105,7 @@ export function readLegacyBotView(storage) {
 }
 
 /** Translate navigation intentions and apply routes selected by the frame. */
-export function createNativeNavigation({ navigate, setTab, openSession, openChannels, onDisplayed }) {
+export function createNativeNavigation({ navigate, setTab, openSession, openChannels, onDisplayed, openHostView }) {
   let revision = 0;
   let disposed = false;
   return {
@@ -113,6 +113,11 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       if (disposed) return;
       const address = toAddress(input);
       if (!address) return;
+      // ほかのホストの場所は URL の経路に載せない（再読み込みは今のホストで開く）。URL を通さず、ホストを添えて直接開く
+      if (openHostView && address.hostId && address.hostId !== 'local') {
+        const opened = openHostView(address);
+        if (opened !== undefined) return opened;
+      }
       const tab = address.sessionId || address.channelId === HOME ? 'chats' : 'channels';
       return navigate(routeForNativeView(address, tab), { uuid: address.uuid, postId: address.postId });
     },
@@ -162,6 +167,12 @@ export function createClientNativeRoutes(ports) {
       return state.current ? { sessionId: state.current } : false;
     },
     openChannels: (detail, postId) => ports.channelsUi.show(detail, postId),
+    // ほかのホストのチャンネル・bot・ルーティン（U-4-3）。そのホストの口へ開く（web/channels/index.mjs の viewHostId）
+    openHostView: (address) => {
+      const detail = toShowDetail(address);
+      if (!detail) return undefined;   // 会話は今のホストの一覧のものとして開く（ほかのホストの会話の行はまだ混ぜていない）
+      return ports.channelsUi?.show?.({ ...detail, hostId: address.hostId });
+    },
     onDisplayed: noteNativeAddress,
   });
 

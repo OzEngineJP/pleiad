@@ -3685,7 +3685,11 @@
       "speakerAssistant": "AI",
       "include": "含める",
       "includeDelegated": "委譲の子と bot の会話",
-      "includeTools": "ツールの入力"
+      "includeTools": "ツールの入力",
+      "host": "ホスト",
+      "allHosts": "すべてのホスト",
+      "thisPc": "この PC",
+      "hostCreate": "{{host}} に作る"
     },
     "emoji": {
       "title": "「{{status}}」のアイコン",
