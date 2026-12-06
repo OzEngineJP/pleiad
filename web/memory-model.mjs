@@ -43,6 +43,18 @@ export function learnPanelView(status, { enabled, authOut, unconfirmed } = {}) {
   return { mode: 'waiting', actions: ['now'] };
 }
 
+/**
+ * 払い先の都合（Plus の利用枠・ワークスペース）で整理を飛ばしている印（memory.learnStatus の billingSkipped）。
+ * 数・払い先の種別・断りの符号だけが来る（ワークスペースの ID も発言も無い）ので、画面に出すのは「飛ばしている」と「古い発言が落ちうる」の 2 文だけ。
+ * 毎晩の整理が止まっている（off）ときは出さない（飛ばしているのではなく動いていない）。
+ *   near … 飛ばし始めてから読み返す期間（14 日）に近いか超えた（core が決める。古い発言は整理されないことがある）
+ */
+export function billingSkippedView(status, { enabled } = {}) {
+  const skipped = status?.billingSkipped;
+  if (!enabled || !skipped || typeof skipped !== 'object' || !(Number(skipped.count) > 0)) return null;
+  return { near: skipped.nearLookback === true };
+}
+
 const count = (value) => (Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0);
 
 /**

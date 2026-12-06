@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
-import { authOutOf, learnEnabledOf } from '../../../memory-model.mjs';
+import { authOutOf, billingSkippedView, learnEnabledOf } from '../../../memory-model.mjs';
 import { botIcon } from '../../../channels/bot-icon.mjs';
 import { Button } from '../../components/Button';
 import type { createMemoryPageOperations } from '../../data/memory-page-settings.mjs';
@@ -123,6 +123,7 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   const failed = learnEnabledOf(status, prefs) && !status?.running
     && (status === null || status?.failure || status?.halted || authOut);
   const showDirectory = directory.bots.length > 0;
+  const skipped = billingSkippedView(status, { enabled: learnEnabledOf(status, prefs) });
 
   useEffect(() => {
     let mounted = true;
@@ -186,6 +187,9 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
         }}>{t('settings.memory.act.retry')}</Button>
         {authOut && backend && <Button className="btn" onClick={() => source.onLogin(backend)}>{t('settings.memory.act.login')}</Button>}
       </div>
+      {skipped && <p className="mp-note" id="memoryBillingSkipped" role="status">
+        {t('settings.memory.status.billingSkipped')}{skipped.near && <> {t('settings.memory.status.billingSkippedOld')}</>}
+      </p>}
       <p className="mp-note" role="status">{feedback && t(feedback)}</p>
     </div>
     <RecentChanges operations={operations} running={Boolean(status?.running)} status={status} t={t}
