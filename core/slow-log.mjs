@@ -25,11 +25,11 @@ const ALLOWED_KINDS = new Set([
   'history-open',
 ]);
 // 会話を開いて最新が見えるまで（history-open）の欄。押した所・窓・道（中継か）と、時間の内訳
-const HISTORY_PANES = new Set(['child', 'main', 'subagent']);
+const HISTORY_PANES = new Set(['child', 'main', 'subagent', 'thread']);
 const HISTORY_ENTRIES = new Set(['card', 'list', 'thread', 'tool', 'other']);
-const HISTORY_PHASES = new Set(['open', 'reread']);
-const HISTORY_MS_KEYS = ['serverMs', 'replyMs', 'buildMs', 'longTaskMs', 'longTaskMaxMs'];
-const HISTORY_COUNT_KEYS = ['bytes', 'served', 'total', 'olderAuto', 'longTasks'];
+const HISTORY_PHASES = new Set(['open', 'reread', 'older']);
+const HISTORY_MS_KEYS = ['serverMs', 'replyMs', 'buildMs', 'readMs', 'longTaskMs', 'longTaskMaxMs'];
+const HISTORY_COUNT_KEYS = ['bytes', 'served', 'total', 'olderAuto', 'longTasks', 'reads', 'painted'];
 const HISTORY_BOOL_KEYS = ['running', 'relay', 'oldFirst', 'closed'];
 // 裏で定期に読む命令（使用枠。5 分ごとに 35〜91 秒かかる）。1 回ずつ書くと記録の 4 割を占めて
 // 4 時間で流れるので、1 時間に 1 行だけ、回数（repeats）と最も遅かった ms を書く

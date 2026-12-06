@@ -337,6 +337,8 @@ export function mountClientChannels(ports) {
     whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
     openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin),   // 添付の画像を大きく見る（会話と同じライトボックス）
     traceWaitingDraw: (ev, node) => traceWaitingDraw(ev, node, 'thread'),
+    // スレッドを開いて最新が見えるまでの印（web/history-open.mjs）。呼ぶときに読む（会話だけの窓では null）
+    recordHistoryOpen: () => ports.recordHistoryOpen,
     permissionCard: (ev, into) => (ev.kind === 'question' ? questionCard(ev, into) : permissionCard(ev, into)),   // 質問も同じ口（bot の質問）
     openSession: (id) => nativeNavigation.open({ sessionId: id }),
     completionPresenceChanged: () => queueMicrotask(() => ports.channelPresence.report()),
