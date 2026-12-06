@@ -262,7 +262,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
     if (!fetch.ok) errors.push(`git fetch origin main に失敗した（${fetch.err}）`);
     else if (alpha) {
       // α: 統合ブランチは origin/main を含み（main の直しと版の番号を見落とさない）、origin/<ブランチ> より遅れていない。
-      // 公開の CI は origin の integ/* にある commit だけを α にする。main の CI は待たない（ci-gate の alpha-source が全部のテストを回す）
+      // 公開の CI は origin の integ/* にある commit だけを α にする。main の CI は待たない（ci-gate が、このタグの push で回った CI を使い回す。無ければ release-tests が全部のテストを回す）
       if (!git(['merge-base', '--is-ancestor', 'refs/remotes/origin/main', 'HEAD'], { allowFail: true }).ok) errors.push(`${branch} が origin/main を含んでいない。origin/main を ${branch} に取り込んで検証し直してから（main の直しが α に抜け、main の最新の β も版の番号から見落とす）`);
       const f = git(['fetch', 'origin', branch], { allowFail: true });
       if (!f.ok) errors.push(`origin に ${branch} が無いか読めない（${f.err}）。統合ブランチを origin に置いてから α を出す`);
