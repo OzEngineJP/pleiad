@@ -159,3 +159,38 @@ test('profileChanged drops an invalid name and does nothing while signed out', (
   frame.profileChanged('太郎');
   expect('displayName' in plus()).toBe(false);
 });
+
+test('viewing another host does not alter the URL hash, browser history, or back navigation', async () => {
+  const pushSpy = vi.spyOn(history, 'pushState');
+  const replaceSpy = vi.spyOn(history, 'replaceState');
+  const applied: Array<{ area: string; path: string[] }> = [];
+  const store = createUiStore();
+  const frame = setupFrame(store, {
+    setSidebar: vi.fn(),
+    getSettings: () => ({ isOpen: () => false, open: () => true, close() {} }),
+    getNativeView: () => ({ current: () => ({ channelId: 'c_remote', hostId: 'studio' }), setTab: vi.fn(), go: vi.fn() }),
+    getNativeNavigation: () => ({
+      applyRoute: async (route: { area: string; path: string[] }) => {
+        applied.push(route);
+        return route;
+      },
+      invalidate: vi.fn(),
+    }),
+    plusBrowser: null,
+  } as never);
+  await frame.navigate({ area: 'channels', path: ['channel', 'c_local'] });
+  const hashBefore = location.hash;
+  const pushCount = pushSpy.mock.calls.length;
+  const replaceCount = replaceSpy.mock.calls.length;
+
+  frame.noteNative({ channelId: 'c_remote', hostId: 'studio' } as never);
+  expect(location.hash).toBe(hashBefore);
+  expect(pushSpy.mock.calls.length).toBe(pushCount);
+  expect(replaceSpy.mock.calls.length).toBe(replaceCount);
+  expect(store.getState().frame.route).toEqual({ area: 'channels', path: ['channel', 'c_local'] });
+
+  // 戻る（popstate）でも、ほかのホストの id（c_remote）をこの PC で開かない
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await vi.waitFor(() => expect(applied.filter(r => r.path.includes('c_local')).length).toBeGreaterThanOrEqual(2));
+  expect(applied.some(r => r.path.includes('c_remote'))).toBe(false);
+});

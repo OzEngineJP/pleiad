@@ -235,6 +235,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   function noteNative(address) {
+    // ほかのホストの画面は URL・履歴に載せない（U-4-3 修正 3）
+    if (address?.hostId && address.hostId !== 'local') return;
     const tab = nativeTab();
     selectedNative = nativeRoutes[tab] = routeForNativeView(address, tab);
     if (!changingNative && !body.classList.contains('settings') && (nativeReady || nativeArea(frame().route.area))) {

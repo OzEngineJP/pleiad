@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { createBotPage } from '../../web/ui/channels/BotPage';
+import { createDeleteConfirmation } from '../../web/ui/channels/BotDeleteDialog';
+
+beforeAll(() => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  }
+});
 
 // 個別の bot ページ（U-3-3）。公開・記憶の自動整理は bot ごとの設定として、このページが持つ。
 // 画面全体の打鍵は tests/browser/bot-model-pick.mjs（実ブラウザー）。ここは取り付けと保存の入口だけ見る
@@ -83,5 +91,85 @@ test('a bot in a full-scope mode shows all folders and disables the folder contr
   const { page } = await opened(bot({ mode: 'bypass', folders: [{ path: '/work', access: 'rw' }] }));
   await vi.waitFor(() => expect(body.querySelector('.bp-folders.all')).not.toBeNull());
   expect(body.textContent).toContain('bot.folders.unlimited');
+  page.dispose();
+});
+
+test('delete confirmation routes by row hostId even when host.invoke targets another host', async () => {
+  const calls: Array<{ op: string; args: Loose }> = [];
+  let viewHostId: string | null = 'studio';
+  const invokeBase = vi.fn(async (op: string, args: Loose = {}) => {
+    calls.push({ op, args });
+    if (op === 'bots.get') return { id: args.botId, name: args.botId, deletion: { conversations: 0, routines: 0 } };
+    return {};
+  });
+  const delHost: Loose = {
+    t: (k: string) => k,
+    invokeBase,
+    invokeOn: (hostId: string | undefined, op: string, args: Loose = {}) => (
+      hostId && hostId !== 'local' ? invokeBase(op, { ...args, hostId }) : invokeBase(op, args)
+    ),
+    invoke: (op: string, args: Loose = {}) => (
+      viewHostId && viewHostId !== 'local' ? invokeBase(op, { ...args, hostId: viewHostId }) : invokeBase(op, args)
+    ),
+  };
+  const delCtrl = createDeleteConfirmation(createRoot, delHost);
+
+  // ほかのホスト（studio）を表示中でも、手元の bot・チャンネル削除は手元（hostId なし）へ送る
+  delHost.deleteBot({ id: 'b_local', name: 'Owl', hostId: 'local' });
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')?.disabled).toBe(false));
+  document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')!.click();
+  await vi.waitFor(() => expect(document.querySelector('.bot-delete-confirm')).toBeNull());
+  expect(calls).toEqual([
+    { op: 'bots.get', args: { botId: 'b_local' } },
+    { op: 'bots.delete', args: { botId: 'b_local' } },
+  ]);
+
+  calls.length = 0;
+  delHost.deleteChannel({ id: 'c_local', name: 'dev', archivedAt: 1, hostId: 'local' });
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')).not.toBeNull());
+  document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')!.click();
+  await vi.waitFor(() => expect(document.querySelector('.bot-delete-confirm')).toBeNull());
+  expect(calls).toEqual([
+    { op: 'channels.deleteChannel', args: { channelId: 'c_local' } },
+  ]);
+
+  // 逆に手元を表示中でも、studio の bot・チャンネル削除は studio へ送る
+  viewHostId = null;
+  calls.length = 0;
+  delHost.deleteBot({ id: 'b_remote', name: 'Fox', hostId: 'studio' });
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')?.disabled).toBe(false));
+  document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')!.click();
+  await vi.waitFor(() => expect(document.querySelector('.bot-delete-confirm')).toBeNull());
+  expect(calls).toEqual([
+    { op: 'bots.get', args: { botId: 'b_remote', hostId: 'studio' } },
+    { op: 'bots.delete', args: { botId: 'b_remote', hostId: 'studio' } },
+  ]);
+
+  calls.length = 0;
+  delHost.deleteChannel({ id: 'c_remote', name: 'design', archivedAt: 1, hostId: 'studio' });
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')).not.toBeNull());
+  document.querySelector<HTMLButtonElement>('.bot-delete-confirm button[type="submit"]')!.click();
+  await vi.waitFor(() => expect(document.querySelector('.bot-delete-confirm')).toBeNull());
+  expect(calls).toEqual([
+    { op: 'channels.deleteChannel', args: { channelId: 'c_remote', hostId: 'studio' } },
+  ]);
+  delCtrl.dispose();
+});
+
+test('remote bot page passes its hostId when invoking deleteBot', async () => {
+  const { host } = fakeHost(bot({ id: 'b_remote', name: 'Fox' }));
+  const deleted: Loose[] = [];
+  host.deleteBot = vi.fn((record: Loose) => deleted.push(record));
+  const page = createBotPage(createRoot, host, {
+    body,
+    getTop: () => view.querySelector<HTMLElement>('.top'),
+    getChannelsView: () => view,
+  });
+  page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Fox'));
+  view.querySelector<HTMLButtonElement>('.bp-more')!.click();
+  const menuItems = host.showMenu.mock.calls.at(-1)?.[2] as Loose[];
+  menuItems[0].onClick();
+  expect(deleted[0]?.hostId).toBe('studio');
   page.dispose();
 });

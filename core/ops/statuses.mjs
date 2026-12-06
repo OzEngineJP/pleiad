@@ -43,8 +43,10 @@ export const statusOps = [
       limit: z.number().int().min(1).max(PAGE_MAX).optional().describe(D('list', 'limit')),
       cursor: z.string().max(400).optional().describe(D('list', 'cursor')),
     }),
-    output: z.object({ total: z.number().int(), statuses: z.array(z.object({ status: z.string(), count: z.number().int(), firstUsedAt: z.string().nullable(),
-      lastUsedAt: z.string().nullable(), icon: z.string().nullable(), kept: z.boolean() })), next: z.string().nullable() }),
+    output: z.object({ total: z.number().int(), statuses: z.array(z.object({ status: z.string(), count: z.number().int(),
+      currentCount: z.number().int().optional(), firstUsedAt: z.string().nullable(),
+      lastUsedAt: z.string().nullable(), activeAt: z.string().nullable().optional(),
+      icon: z.string().nullable(), kept: z.boolean() })), next: z.string().nullable() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['statuses', 'list'] } },
     legacyCommand: 'listStatuses',
     handler: async (ctx, page) => {
@@ -63,11 +65,14 @@ export const statusOps = [
     input: z.object({
       from: z.string().trim().min(1).max(60).describe(D('rename', 'from')),
       to: z.string().trim().max(60).optional().describe(D('rename', 'to')),
+      repair: z.boolean().optional().describe(D('rename', 'repair')),
     }),
     output: z.object({ moved: z.number().int() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['statuses', 'rename'], positional: ['from', 'to'] } },
     legacyCommand: 'renameStatus',
-    handler: (ctx, { from, to }) => fromHost(() => ctx.statuses.rename(from, to ?? '', ctx.actor)),
+    handler: (ctx, { from, to, repair }) => fromHost(() => (repair
+      ? ctx.statuses.rename(from, to ?? '', ctx.actor, { record: false })
+      : ctx.statuses.rename(from, to ?? '', ctx.actor))),
   }),
 
   // 人が替えた・消したグループの記録（90 日分）。複数のホストの画面が、改名の時に届かなかったホストの旧名を直すために読む。AI には出さない

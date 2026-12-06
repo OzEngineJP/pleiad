@@ -39,6 +39,13 @@ export default async function (t) {
     const list = await store.getStatusRenames({ now });
     t.ok('読むと古い順に 2 件', list.length === 2 && list[0].from === '旧' && list[1].from === '消す', JSON.stringify(list));
 
+    // 同じ from/to の記録は重ねない（最新の時刻の 1 件だけを残す）
+    await store.recordStatusRename({ from: '旧', to: '新', at: iso(now - 200), now });
+    const deduped = await store.getStatusRenames({ now });
+    t.ok('同じ from/to の記録は重ねず 1 件にまとまる',
+      deduped.length === 2 && deduped.filter((r) => r.from === '旧' && r.to === '新').length === 1
+      && Date.parse(deduped.find((r) => r.from === '旧').at) === now - 200, JSON.stringify(deduped));
+
     // 古い版との互換: statuses.json には何も足さない（最上位のキーが全部グループ名として読まれるため）
     const names = await fs.readdir(dir);
     t.ok('記録は status-renames.json に置く', names.includes('status-renames.json'), names.join());

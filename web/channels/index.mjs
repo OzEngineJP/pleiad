@@ -71,7 +71,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const parts = [];
   parts.push((host.createDeleteConfirmation ?? defaultCreateDeleteConfirmation)(host));
   host.openChannelSettings = async (channel, returnTo) => {
-    const got = channel.kind === 'dm' ? null : await host.invoke('bots.list', {});
+    const got = channel.kind === 'dm' ? null : await host.invokeOn(channel?.hostId, 'bots.list', {});
     return openChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
   };
   // 見ている場所（web/view-address.mjs）。部品が host.noteView で知らせ、Channels の側へ戻ったときに知らせ直せるよう最後の 1 つを持つ
@@ -280,7 +280,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     openRoutine: detail => host.openRoutine(detail),
     openChannelSettings: (channel, returnTo) => host.openChannelSettings(channel, returnTo),
     deleteChannel: (channel, opener) => host.deleteChannel(channel, opener),
-    toggleArchiveChannel: channel => host.invoke('channels.archive', { channelId: channel.id, on: !channel.archivedAt }),
+    toggleArchiveChannel: channel => host.invokeOn(channel?.hostId, 'channels.archive', { channelId: channel.id, on: !channel.archivedAt }),
     /** 右パネルの作業場所の基準。Channels の中の要素でなければ null */
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#channelsView')) return null;

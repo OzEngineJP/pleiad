@@ -132,6 +132,10 @@
     "cancel": "やめる",
     "failed": "✕ 操作できませんでした · {{reason}}",
     "deleteStatusConfirm": "「{{status}}」を削除しますか。{{count}} 件の会話は「{{destination}}」へ移ります。",
+    "deleteStatusConfirmOtherHosts_other": "{{base}}ほかの {{count}} 台でも外れます。",
+    "deleteStatusConfirmOtherHostsCounts_other": "{{base}}ほかの {{count}} 台でも外れます（{{details}}）。",
+    "deleteStatusHostCount": "{{host}}: {{count}} 件",
+    "deleteStatusHostSep": "・",
     "deletedStatus": "「{{status}}」を削除しました",
     "deleteSessionConfirm": "「{{title}}」を削除しますか。元に戻せません。エージェント側の会話の記録（Claude Code の transcript など）は残ります。"
   },

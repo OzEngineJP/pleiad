@@ -30,7 +30,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS 
     lastTry = now();
     loading = (async () => {
       try {
-        rows = listOf(await host.invoke('routines.list', {}));
+        rows = listOf(await (host.invokeBase ?? host.invoke)('routines.list', {}));
         loaded = true;
         fails = 0;
         emit('load');

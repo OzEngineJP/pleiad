@@ -53,4 +53,11 @@ export default async function (t) {
   t.ok('ホストの状態は 8 つ', HOST_STATES.length === 8 && ['update-required', 'cloud-stopped', 'approval-required'].every((s) => HOST_STATES.includes(s)));
   const empty = mergeHostScoped(undefined);
   t.ok('入力が無くても空で返る', empty.channels.length === 0 && empty.bots.length === 0 && empty.statusHeadings.length === 0 && empty.unreached.length === 0);
+
+  const counted = mergeHostScoped([
+    { hostId: 'local', statuses: [{ status: '作業中', count: 5, currentCount: 2 }] },
+    { hostId: 'studio', statuses: [{ status: '作業中', count: 9, currentCount: 3 }] },
+  ]);
+  const h = counted.statusHeadings.find((x) => x.name === '作業中');
+  t.ok('ホストごとの今の件数（currentCount）を hostCounts に残す', h?.hostCounts?.local === 2 && h?.hostCounts?.studio === 3, JSON.stringify(h));
 }
