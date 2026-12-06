@@ -10,11 +10,11 @@ import { createPlusLink } from '../../core/remote/plus-link.mjs';
 import { createPlusConfig } from '../../core/plus/config.mjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { createIdTokenVerifier } from '../../core/plus/verify.mjs';
-import { createTicketIssuer, createTicketVerifier, issueTicket } from '../../core/plus/tickets.mjs';
+import { createTicketIssuer, createTicketVerifier, issueTicket, proofFor } from '../../core/plus/tickets.mjs';
 import { createPlusRelayAuthz } from '../lib/plus-relay-authz.mjs';
 import { plainCipher } from '../../core/secret-store.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
-import { admitDevice } from '../lib/remote-device.mjs';
+import { admitDevice, connectDevice } from '../lib/remote-device.mjs';
 import { generateKeyPair } from '../../core/remote/noise.mjs';
 
 export const name = 'remote-cloud-browser';
@@ -42,7 +42,7 @@ function within(p, ms, label) {
   ]);
 }
 
-async function harness({ hostKind, admitLimit } = {}) {
+async function harness({ hostKind, admitLimit, cloud = hostKind === 'cloud' ? { tenantId: TENANT, generation: 1 } : null } = {}) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-cloud-browser-')));
   const dataDir = path.join(scratch, 'data');
   const plus = await startFakePlus();
@@ -65,7 +65,7 @@ async function harness({ hostKind, admitLimit } = {}) {
   const session = { snapshot: () => ({ signedIn: true, account }), getIdToken: async () => plus.issueIdToken(UID), client, setHost: () => {}, onChange: () => {} };
   const issuer = createTicketIssuer({ request: (method, p, body) => client.request(method, p, { body }), admission: () => 2 });
   const plusLink = createPlusLink({ session, verifier, issuer, ticketVerifier: createTicketVerifier({ keysUrl: () => plus.ticketKeysUrl }),
-    remote, browserOrigin: ORIGIN, log: () => {}, admitLimit });
+    remote, browserOrigin: ORIGIN, log: () => {}, admitLimit, cloud });
   remote.setPlusProvider(plusLink.provider);
   const sync = async (limits = account.limits) => {
     const r = await remote.status();
@@ -95,7 +95,8 @@ async function harness({ hostKind, admitLimit } = {}) {
   const phoneTicket = async (keyPair, patch = {}) => {
     const base = await deviceTicket(keyPair);
     const p = JSON.parse(Buffer.from(base.admission.split('.')[1], 'base64url').toString('utf8'));
-    return { relay: base.relay, admission: forged(base.admission, { deviceKind: 'phone', exp: p.iat + 60, ...patch }) };
+    const cloudClaims = cloud ? { tenantId: cloud.tenantId, cloudGeneration: cloud.generation } : {};
+    return { relay: base.relay, admission: forged(base.admission, { deviceKind: 'phone', ...cloudClaims, exp: p.iat + 60, ...patch }) };
   };
   const admitPhone = async (keyPair, { mode = 'admit', patch, platform = 'android', ...extra } = {}) => {
     const ticket = await phoneTicket(keyPair, patch);
@@ -108,7 +109,7 @@ async function harness({ hostKind, admitLimit } = {}) {
     return admitDevice({ relayUrl, hostId: identity.hostId, hostPublicKey: identity.publicKey, keyPair, ticket, platform, name: 'Desktop', mode, ...extra });
   };
   const rows = async () => (await remote.store.devices()).filter(d => d.via === 'plus');
-  return { plus, relay, remote, sync, admitBrowser, admitPhone, admitPlain, rows,
+  return { plus, relay, relayUrl, remote, identity, sync, admitBrowser, admitPhone, admitPlain, rows,
     async close() { await relay.close(); await plus.close(); } };
 }
 
@@ -186,6 +187,14 @@ export default async function (t) {
       t.ok('クラウド: 別のアカウントのスマホの券は確認の印があっても denied account',
         other?.denied === true && other?.reason === 'account' && (await h.rows()).length === before.length, JSON.stringify(other));
 
+      const wrongTenant = await h.admitPhone(phone, { patch: { cloudConfirmed: true, tenantId: '11111111-1111-4111-8111-111111111111' } });
+      t.ok('クラウド: 別の tenantId のスマホの券は denied account',
+        wrongTenant?.denied === true && wrongTenant?.reason === 'account' && (await h.rows()).length === before.length, JSON.stringify(wrongTenant));
+
+      const wrongGen = await h.admitPhone(phone, { patch: { cloudConfirmed: true, cloudGeneration: 2 } });
+      t.ok('クラウド: 別の cloudGeneration のスマホの券は denied account',
+        wrongGen?.denied === true && wrongGen?.reason === 'account' && (await h.rows()).length === before.length, JSON.stringify(wrongGen));
+
       // 確認の印のあるスマホの券: 新しい鍵を結ぶ
       const ok = await within(h.admitPhone(phone, { patch: { cloudConfirmed: true } }), 15_000, '確認済みのスマホ');
       const row = (await h.rows()).find(d => d.id === ok?.deviceId);
@@ -237,6 +246,98 @@ export default async function (t) {
       const approved = await within(pending, 15_000, 'PC の承認の答え');
       t.ok('PC: 人が選んだつなぎは承認の窓を通り、許可で入る', Boolean(approved?.deviceId) && req.platform === 'browser' && req.code === shown,
         JSON.stringify(approved?.denied ? approved : approved?.deviceId));
+    } finally { await h.close(); }
+  }
+
+  // ---- fake-plus の cloud-ticket と cloud-relay-ticket: 結び付け → 切断 → 6 分後のつなぎ直しまで通す
+  {
+    const h = await harness({ hostKind: 'cloud', cloud: { tenantId: TENANT, generation: 1 } });
+    try {
+      h.plus.state.cloudPhoneTickets = true;
+      h.plus.state.cloudHosts[TENANT] = { hostId: h.identity.hostId, uid: UID, generation: 1, workspaceKind: 'personal' };
+      const postCloud = async (idToken, endpoint, body) => {
+        const res = await fetch(`${h.plus.url}${endpoint}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${idToken}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };
+      };
+      const takeCloudTicket = async (idToken, kind, keyPair) => {
+        const base = `/v1/tenants/${TENANT}/hosts/${h.identity.hostId}/${kind}`;
+        const ch = await postCloud(idToken, `${base}/challenge`, {
+          publicKey: b64url(keyPair.publicKey), deviceKind: 'phone', deviceId: '00000000-0000-4000-8000-000000000001',
+        });
+        if (ch.status !== 200) return ch;
+        const proof = proofFor({
+          privateKey: keyPair.privateKey, hostId: h.identity.hostId,
+          nonce: ch.body.nonce, serverPublicKey: ch.body.serverPublicKey, purpose: 'device',
+        });
+        return postCloud(idToken, base, kind === 'cloud-ticket'
+          ? { challengeId: ch.body.challengeId, proof, deviceKind: 'phone', deviceId: '00000000-0000-4000-8000-000000000001' }
+          : { challengeId: ch.body.challengeId, proof });
+      };
+
+      const kp = generateKeyPair();
+      const freshToken = h.plus.issueIdToken(UID);
+      const pairRes = await takeCloudTicket(freshToken, 'cloud-ticket', kp);
+      t.ok('cloud-ticket: 直近のログインで relay と admission が出る',
+        pairRes.status === 200 && Boolean(pairRes.body?.relay) && Boolean(pairRes.body?.admission), JSON.stringify(pairRes));
+
+      const creds = await within(admitDevice({
+        relayUrl: h.relayUrl,
+        hostId: h.identity.hostId, hostPublicKey: h.identity.publicKey, keyPair: kp,
+        ticket: pairRes.body, platform: 'android', name: 'Cloud Phone', mode: 'pair',
+      }), 15_000, 'cloud-ticket でスマホを結び付ける');
+      t.ok('cloud-ticket でスマホが承認なしに結ばれる', Boolean(creds?.deviceId) && Boolean(creds?.token) && !creds.denied, JSON.stringify(creds));
+
+      const firstRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', kp);
+      t.ok('cloud-relay-ticket: 初回接続用に relay だけ出る（admission は無い）',
+        firstRelay.status === 200 && Boolean(firstRelay.body?.relay) && firstRelay.body.admission === undefined, JSON.stringify(firstRelay));
+      const d1 = await within(connectDevice(creds, { extraHeaders: { 'x-pleiad-ticket': firstRelay.body.relay } }), 15_000, 'cloud-relay-ticket 初回接続');
+      t.ok('cloud-relay-ticket で 1 回目の接続が通る', Boolean(d1?.hello), JSON.stringify(d1?.hello));
+      d1.close();
+
+      // 6 分後（auth_time が 360 秒前）: cloud-ticket は reauth_required だが cloud-relay-ticket でつなぎ直せる
+      const oldToken = h.plus.issueIdToken(UID, { auth_time: Math.floor(Date.now() / 1000) - 360 });
+      const blockedPair = await takeCloudTicket(oldToken, 'cloud-ticket', kp);
+      t.ok('6 分後の cloud-ticket は 403 reauth_required で止まる',
+        blockedPair.status === 403 && blockedPair.body?.error?.code === 'reauth_required', JSON.stringify(blockedPair));
+
+      const reconnectRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      t.ok('6 分後の cloud-relay-ticket は 200 で relay が出る（admission は無い）',
+        reconnectRelay.status === 200 && Boolean(reconnectRelay.body?.relay) && reconnectRelay.body.admission === undefined, JSON.stringify(reconnectRelay));
+      const d2 = await within(connectDevice(creds, { extraHeaders: { 'x-pleiad-ticket': reconnectRelay.body.relay } }), 15_000, '6 分後の再接続');
+      t.ok('6 分後に cloud-relay-ticket でクラウドのホストへつなぎ直せる', Boolean(d2?.hello), JSON.stringify(d2?.hello));
+      d2.close();
+
+      // 止まったクラウドのホストへのつなぎ直し: 404（removed）ではなく 503 cloud_host_not_running + Retry-After を返し、起動後は再接続できる
+      h.plus.state.cloudHosts[TENANT].state = 'stopped';
+      const stoppedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      t.ok('止まったクラウドのホストの cloud-relay-ticket は 404 ではなく 503 cloud_host_not_running（Retry-After 付き）',
+        stoppedRelay.status === 503 && stoppedRelay.body?.error?.code === 'cloud_host_not_running'
+          && Boolean(stoppedRelay.headers.get('retry-after')), JSON.stringify({ status: stoppedRelay.status, body: stoppedRelay.body }));
+      h.plus.state.cloudHosts[TENANT].state = 'running';
+      const resumedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      const d3 = await within(connectDevice(creds, { extraHeaders: { 'x-pleiad-ticket': resumedRelay.body.relay } }), 15_000, '停止後の再起動で再接続');
+      t.ok('クラウドのホストが再び running になれば cloud-relay-ticket でつなぎ直せる', Boolean(d3?.hello), JSON.stringify(d3?.hello));
+      d3.close();
+
+      // 鍵を知らないスマホが、受け入れの切符なし（中継の切符だけ）で hello を送ると update_required で断られる（plus-link.mjs）
+      const beforeRows = (await h.rows()).length;
+      const strangerKp = generateKeyPair();
+      const strangerRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', strangerKp);
+      t.ok('知らない鍵でも中継の切符だけは取れる（admission は無い）',
+        strangerRelay.status === 200 && Boolean(strangerRelay.body?.relay) && strangerRelay.body.admission === undefined, JSON.stringify(strangerRelay));
+      const noAdmission = await within(admitDevice({
+        relayUrl: h.relayUrl,
+        hostId: h.identity.hostId, hostPublicKey: h.identity.publicKey, keyPair: strangerKp,
+        ticket: strangerRelay.body, platform: 'android', name: 'Stranger Phone', mode: 'pair',
+      }), 15_000, '受け入れ切符なしの hello');
+      t.ok('鍵を知らないスマホが受け入れ切符なし（中継の切符だけ）で hello を送ると denied update_required（登録しない）',
+        noAdmission?.denied === true && noAdmission?.reason === 'update_required'
+          && (await h.rows()).length === beforeRows && (await h.remote.status()).pairing.requests.length === 0,
+        JSON.stringify(noAdmission));
     } finally { await h.close(); }
   }
 }

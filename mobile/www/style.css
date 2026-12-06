@@ -132,3 +132,4 @@ textarea:focus { outline: 2px solid var(--lineb); outline-offset: 0; }
 .plan-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .plan-details.limits { margin: 0 0 16px; }
 #plusLimitsLabel { margin-top: 16px; }
+.boot-actions { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }

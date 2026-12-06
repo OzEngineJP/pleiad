@@ -65,8 +65,6 @@
 		<string>en</string>
 		<string>ja</string>
 	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>Scan the pairing QR code shown on your Pleiad host.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -78,6 +76,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan the pairing QR code shown on your Pleiad host.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

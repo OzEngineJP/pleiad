@@ -9,7 +9,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let root = PleiadBridgeViewController()
         let links = options.urlContexts.map { $0.url }
-        root.resumeOnLaunch = links.isEmpty && session.stateRestorationActivity == nil
         window = UIWindow(windowScene: scene)
         window?.rootViewController = root
         window?.makeKeyAndVisible()

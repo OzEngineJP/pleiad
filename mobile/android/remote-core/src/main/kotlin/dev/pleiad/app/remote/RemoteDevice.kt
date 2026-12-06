@@ -42,6 +42,8 @@ data class HostRecord(
     val uid: String? = null,
     /** When the host said this device must be allowed again on its screen (cleared on the next connection). */
     val reapproveAt: Long? = null,
+    /** Workspace id when this host is a Pleiad Cloud host (null for PC hosts). */
+    val cloudTenantId: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("hostId", hostId).put("hostName", hostName).put("label", label).put("relayUrl", relayUrl)
@@ -50,9 +52,10 @@ data class HostRecord(
         .put("revokedAt", revokedAt ?: JSONObject.NULL)
         .put("via", via).put("uid", uid ?: JSONObject.NULL)
         .apply { if (reapproveAt != null) put("reapproveAt", reapproveAt) }
+        .apply { if (cloudTenantId != null) put("cloudTenantId", cloudTenantId) }
 
     /** For the shell UI: no key material. */
-    fun toPublicJson(): JSONObject = toJson().apply { remove("hostPublicKey"); remove("uid") }
+    fun toPublicJson(): JSONObject = toJson().apply { remove("hostPublicKey"); remove("uid"); remove("cloudTenantId") }
 
     companion object {
         private fun time(o: JSONObject, k: String): Long? = when (val v = o.opt(k)) {
@@ -66,6 +69,7 @@ data class HostRecord(
             o.getString("hostPublicKey"), o.getString("deviceId"), o.optInt("port", 0),
             time(o, "pairedAt"), time(o, "lastConnectedAt"), time(o, "revokedAt"),
             o.optString("via", "own").ifEmpty { "own" }, o.optString("uid").ifEmpty { null }, time(o, "reapproveAt"),
+            o.optString("cloudTenantId").ifEmpty { null },
         )
     }
 }
@@ -120,6 +124,13 @@ class FileDeviceStore(val dir: File, private val cipher: SecretCipher = PlainCip
         val priv = secrets.optString("deviceKey").takeIf { it.isNotEmpty() }?.let { PairingCodec.b64urlDecode(it) }
             ?: KeyPair.generate().privateKey.also { writeSecrets(secrets.put("deviceKey", PairingCodec.b64urlEncode(it))) }
         KeyPair.fromPrivate(priv).also { keyPair = it }
+    }
+
+    /** Stable UUID identifying this phone to Plus ticket endpoints. Created once and persisted sealed. */
+    fun deviceId(): String = synchronized(lock) {
+        val secrets = readSecrets()
+        secrets.optString("deviceId").takeIf { it.isNotEmpty() }
+            ?: java.util.UUID.randomUUID().toString().lowercase().also { writeSecrets(secrets.put("deviceId", it)) }
     }
 
     // ── Notifications while away (docs/specs/remote-relay.md): the device's notification key (one for all hosts; the AAD binds
@@ -178,7 +189,7 @@ class FileDeviceStore(val dir: File, private val cipher: SecretCipher = PlainCip
     fun credentials(hostId: String, via: String = "own"): HostCreds? = synchronized(lock) {
         val h = readHosts().find { it.hostId == hostId && it.via == via } ?: return null
         val token = readSecrets().optJSONObject(secretKeyOf(hostId, via))?.optString("token")?.takeIf { it.isNotEmpty() } ?: return null
-        HostCreds(h.hostId, PairingCodec.b64urlDecode(h.hostPublicKey), h.relayUrl, h.deviceId, token, h.hostName, via, h.uid)
+        HostCreds(h.hostId, PairingCodec.b64urlDecode(h.hostPublicKey), h.relayUrl, h.deviceId, token, h.hostName, via, h.uid, h.cloudTenantId)
     }
 
     /** The device key used for that host's record (deviceKey when the record has none). Null when there is no record. */
@@ -201,7 +212,8 @@ class FileDeviceStore(val dir: File, private val cipher: SecretCipher = PlainCip
         val prev = list.find { it.hostId == c.hostId && it.via == via }
         val rec = HostRecord(
             c.hostId, PairingCodec.cleanLabel(c.hostName), prev?.label ?: "", c.relayUrl, PairingCodec.b64urlEncode(c.hostPublicKey),
-            c.deviceId, prev?.port ?: 0, System.currentTimeMillis(), null, null, via, uid,
+            c.deviceId, prev?.port ?: 0, System.currentTimeMillis(), null, null, via, uid, null,
+            c.cloudTenantId ?: prev?.cloudTenantId,
         )
         val kept = list.filterNot { it.hostId == c.hostId && (it.via == via || via == "plus" && it.via == "plus") }
         writeHosts(kept + rec)

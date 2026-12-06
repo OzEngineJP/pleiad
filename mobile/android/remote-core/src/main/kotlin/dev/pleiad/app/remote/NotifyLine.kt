@@ -122,6 +122,7 @@ class NotifyLine(
                         "unknown-host" -> stopAs = "removed"
                         "plus-no-relay" -> stopAs = "blocked"
                         "plus-paused" -> waitAs = "paused"
+                        "host-offline" -> waitAs = "host-offline"
                     }
                     log("notify line: ticket failed: ${if (e is PairError) e.code else e.javaClass.simpleName}")
                     null

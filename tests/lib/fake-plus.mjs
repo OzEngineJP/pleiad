@@ -111,6 +111,8 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     ticketKeysDown: false,    // 真の間は /.well-known/pleiad-keys が 503
     ticketFail: [],           // 券の口への誤りの差し込み（上の説明）
     modelTickets: false,      // 真なら PC の証明（purpose model → { pcProof, expiresAt }）を出す。偽なら切り替え前の Plus（purpose model は 400）
+    cloudPhoneTickets: false, // 真なら /v1/auth/config に cloudPhoneTickets: true を載せ、cloud-ticket / cloud-relay-ticket を受ける
+    cloudHosts: {},           // tenantId -> { hostId, uid, generation?, workspaceKind? }（クラウドのホストの名簿）
   };
   const challenges = new Map(); // challengeId -> { nonce, serverPrivateKey, publicKey, hostId, uid, purpose, expiresAt }
   const codes = new Map();    // code -> { challenge, redirectUri, uid, email, expiresAt, used }
@@ -229,6 +231,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
         token: { projectId: PROJECT_ID, apiKey: API_KEY },
         urls: { login: `${origin}/login`, account: `${origin}/account`, profile: `${origin}/profile`, relay: relayUrl, refresh: `${origin}/v1/token` },
         minClient: state.minClient,
+        ...(state.cloudPhoneTickets ? { cloudPhoneTickets: true } : {}),
         ...(oldApi() ? {} : { admission: state.admissionRequired ? 2 : 1 }),
       });
     }
@@ -302,6 +305,30 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     // 券の発行（POST /v1/tickets/challenge・POST /v1/tickets）。前の版の api には無い
     if ((url.pathname === '/v1/tickets/challenge' || url.pathname === '/v1/tickets') && req.method === 'POST' && !oldApi()) {
       return ticketRoute(req, res, url);
+    }
+    // クラウドのホストの状態確認（GET /v1/tenants/{t}/cloud-host）
+    const cloudInspectMatch = !oldApi() && req.method === 'GET'
+      ? /^\/v1\/tenants\/([^/]+)\/cloud-host$/.exec(url.pathname)
+      : null;
+    if (cloudInspectMatch) {
+      const uid = uidOf(req);
+      if (!uid) return err(res, 401, 'unauthenticated', 'no token');
+      if (accountOf(uid).status !== 'plus') return err(res, 403, 'not_plus', 'not plus');
+      const cloud = state.cloudHosts[cloudInspectMatch[1]];
+      if (!cloud || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
+      const st = cloud.state ?? 'running';
+      return json(res, 200, {
+        state: st,
+        ...(cloud.reason ? { reason: cloud.reason } : {}),
+        ...(st === 'running' && !cloud.reason ? { relayHostId: cloud.hostId, relayUrl } : {}),
+      });
+    }
+    // クラウドのホストのスマホ切符（POST /v1/tenants/{t}/hosts/{h}/cloud-ticket{/challenge}・cloud-relay-ticket{/challenge}）
+    const cloudTicketMatch = !oldApi() && req.method === 'POST'
+      ? /^\/v1\/tenants\/([^/]+)\/hosts\/([a-z2-7]{26})\/(cloud-ticket|cloud-relay-ticket)(\/challenge)?$/.exec(url.pathname)
+      : null;
+    if (cloudTicketMatch) {
+      return cloudTicketRoute(req, res, cloudTicketMatch);
     }
     // ホストの登録（GET /v1/hosts・POST /v1/hosts/challenge・PUT/PATCH/DELETE /v1/hosts/{hostId}。Plus の利用者だけ）
     if (url.pathname === '/v1/hosts' || url.pathname.startsWith('/v1/hosts/')) {
@@ -1017,6 +1044,69 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     const out = { relay: signTicket(ticketClaims('relay', uid, { role: purpose, sub, hostId, lim })), expiresAt };
     if (purpose === 'device') out.admission = signTicket(ticketClaims('pleiad-host', uid, { hostId, devicePub: b64url(ch.publicKey) }));
     state.tickets.push({ purpose, hostId, uid, ...(body.capabilities ? { capabilities: body.capabilities } : {}), ...out });
+    return json(res, 200, out);
+  }
+
+  async function cloudTicketRoute(req, res, [, tenantId, hostId, kind, isChallenge]) {
+    const uid = uidOf(req);
+    if (!uid) return err(res, 401, 'unauthenticated', 'no token');
+    if (accountOf(uid).status !== 'plus') return err(res, 403, 'not_plus', 'not plus');
+    if (!state.cloudPhoneTickets) return err(res, 403, 'cloud_phone_unsupported', 'cloud phone tickets unsupported');
+    if (kind === 'cloud-ticket' && !recentLogin(req)) {
+      return err(res, 403, 'reauth_required', 'reauth required', { maxAgeSeconds: REAUTH_SECONDS });
+    }
+    let body = {};
+    try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return err(res, 400, 'bad_request', 'body'); }
+    const cloud = state.cloudHosts[tenantId];
+    if (!cloud || cloud.hostId !== hostId || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
+    if ((cloud.state ?? 'running') !== 'running' || cloud.reason) {
+      return err(res, 503, 'cloud_host_not_running', 'cloud host not running', {}, { 'retry-after': '5' });
+    }
+    const generation = Number.isInteger(cloud.generation) && cloud.generation >= 0 ? cloud.generation : 1;
+    if (isChallenge) {
+      if (body.deviceKind !== 'phone') return err(res, 400, 'bad_request', 'deviceKind');
+      if (body.deviceId !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(String(body.deviceId))) {
+        return err(res, 400, 'bad_request', 'deviceId');
+      }
+      const pub = b64urlToBuf(body.publicKey);
+      if (pub.length !== 32) return err(res, 400, 'bad_request', 'publicKey');
+      return json(res, 200, newChallenge({
+        publicKey: pub, hostId, tenantId, uid, purpose: 'device', kind, deviceId: body.deviceId ?? null,
+      }));
+    }
+    if (body.deviceKind !== undefined && body.deviceKind !== 'phone') return err(res, 400, 'bad_request', 'deviceKind');
+    const ch = challenges.get(body.challengeId);
+    challenges.delete(body.challengeId);
+    if (!ch || ch.kind !== kind || ch.uid !== uid || ch.hostId !== hostId || ch.tenantId !== tenantId ||
+        Date.now() >= ch.expiresAt || !proofOk(ch, ch.publicKey, hostId, 'device', body.proof) ||
+        (ch.deviceId && body.deviceId !== undefined && body.deviceId !== ch.deviceId)) {
+      return err(res, 422, 'bad_proof', 'bad proof');
+    }
+    if (state.state !== 'on') return err(res, 503, 'unavailable', 'unavailable');
+    const now = nowSec();
+    const limits = accountOf(uid).limits ?? {};
+    const lim = { hosts: Number.isInteger(limits.hosts) ? limits.hosts : null, devicesPerHost: Number.isInteger(limits.devicesPerHost) ? limits.devicesPerHost : null };
+    const sub = hostIdFor(ch.publicKey);
+    const access = { kind: 'cloud', tenantId, cloudHostId: hostId, cloudGeneration: String(generation) };
+    const relay = signTicket({
+      ...ticketClaims('relay', uid, { role: 'device', sub, hostId, deviceKind: 'phone', access, lim }),
+    });
+    const expiresAt = new Date((now + 300) * 1000).toISOString();
+    const out = kind === 'cloud-ticket'
+      ? {
+          relay,
+          admission: signTicket({
+            ...ticketClaims('pleiad-host', uid, {
+              hostId, devicePub: b64url(ch.publicKey), deviceKind: 'phone',
+              cloudConfirmed: true, tenantId, workspaceKind: cloud.workspaceKind ?? 'personal',
+              cloudGeneration: generation,
+            }),
+            exp: now + 60,
+          }),
+          expiresAt,
+        }
+      : { relay, expiresAt };
+    state.tickets.push({ kind, purpose: 'device', tenantId, hostId, uid, ...out });
     return json(res, 200, out);
   }
 

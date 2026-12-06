@@ -29,7 +29,7 @@ import { versionReload } from './interrupt.mjs';
  * @param {() => Promise<'ok'|'denied'|'unreachable'>} o.check  今のトークンが HTTP で通るか
  * @param {() => void} o.reconnect  WebSocket を開き直す
  * @param {() => void} [o.onChange] 送信の押せる・押せないが変わったとき
- * @param {() => void} [o.leave]    ホストの一覧へ戻る（モバイルの殻の backToHosts）。無ければ止まった案内にボタンを出さない
+ * @param {() => void} [o.leave]    戻る（モバイルの殻の backToHosts）。無ければ止まった案内にボタンを出さない
  */
 /** 待っても戻らない線の状態（core/remote/device-link.mjs・Android の DeviceLink）。stopped は窓を開いた直後にも出るので含めない */
 const STOP_STATES = new Set(['revoked', 'reapprove', 'removed', 'blocked', 'limit', 'update', 'signed-out']);
