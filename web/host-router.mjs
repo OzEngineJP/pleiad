@@ -117,23 +117,27 @@ export function createHostRouter({
 
   /**
    * id の持ち主のホスト。知らない id は今のホスト。複数のホストが同じ id を持つときは、どちらかへ黙って送らない
-   * （承認・秘密の回答を別のホストへ渡さない）。shell の止めだけは、今のホストが持っていればそれを選ぶ
+   * （承認・秘密の回答を別のホストへ渡さない）。明示の hostId があっても、持ち主ではないホストへは渡さない。
+   * shell の止めだけは、今のホストが持っていればそれを選ぶ
    */
-  function hostOfId(table, id, kind, { preferCurrent = false } = {}) {
+  function hostOfId(table, id, kind, { preferCurrent = false, explicitHost = null } = {}) {
     const holders = id ? table.of(id) : [];
     if (holders.length === 0) return currentHostId;
     if (holders.length === 1) return holders[0];
+    if (explicitHost && holders.includes(explicitHost)) return explicitHost;
     if (preferCurrent && holders.includes(currentHostId)) return currentHostId;
     throw ambiguousId(kind, holders);
   }
 
   function hostForRequest(command, args = {}) {
-    if (typeof args?.hostId === 'string' && args.hostId) return normalizeHost(args.hostId);
-    if (command === 'resolvePermission') return hostOfId(approvalHosts, args?.id, 'approval');
+    const explicitHost = typeof args?.hostId === 'string' && args.hostId ? normalizeHost(args.hostId) : null;
+    // 承認・秘密の回答・シェルの止めは、明示の hostId があっても持ち主のホストにだけ送る（ほかのホストへ渡さない）
+    if (command === 'resolvePermission') return hostOfId(approvalHosts, args?.id, 'approval', { explicitHost });
     if (command === 'invoke' && args?.op === 'secrets.answerRequest') {
-      return hostOfId(secretRequestHosts, args?.args?.requestId, 'secret request');
+      return hostOfId(secretRequestHosts, args?.args?.requestId, 'secret request', { explicitHost });
     }
-    if (command === 'stopShell') return hostOfId(shellRunHosts, args?.runId, 'shell run', { preferCurrent: true });
+    if (command === 'stopShell') return hostOfId(shellRunHosts, args?.runId, 'shell run', { preferCurrent: true, explicitHost });
+    if (explicitHost) return explicitHost;
     const inner = command === 'invoke' ? args?.args : null;
     const sid = args?.sessionId ?? inner?.sessionId;
     if (typeof sid === 'string' && sid) return hostOfSession(sid);

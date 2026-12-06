@@ -142,6 +142,10 @@ export default async function (t) {
   t.ok('チャンネルの設定とアーカイブは行の hostId で host.invokeOn へ送る',
     /host\.invokeOn\(channel\?\.hostId,\s*'bots\.list'/.test(index)
     && /host\.invokeOn\(channel\?\.hostId,\s*'channels\.archive'/.test(index));
+  t.ok('setupChannels は渡された invokeOn を使い、invoke の内側 args に hostId を混ぜない',
+    /invokeOnBase\(hostId,\s*op,\s*args\)/.test(index)
+    && /host\.invokeOn\(viewHostId,\s*op,\s*args\)/.test(index)
+    && !/invokeBase\(op,\s*\{\s*\.\.\.args,\s*hostId/.test(index));
   const sidebar = read('web/channels/sidebar.mjs');
   t.ok('読むのは channels.list・bots.list・channels.search、作るのは channels.create（invoke だけ。新しい WS コマンドは足さない）',
     // ホストごとに読む（U-4-3）ので invokeAt(ホスト, …) / invokeBase(…) でもよい。どちらも invoke の道を通る

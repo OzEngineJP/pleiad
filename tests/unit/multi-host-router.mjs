@@ -13,6 +13,8 @@ import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { keepsSourceSession } from '../../web/workspace-hosts.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
+import { registry as opsRegistry } from '../../core/ops/index.mjs';
 
 export const name = 'multi-host-router';
 export const title = '複数ホストの口切替・デスクトップ口・解決・承認分離・HTTP 中継・作業場所の canOpen';
@@ -665,6 +667,107 @@ export default async function (t) {
         && keepsSourceSession('remote-src', 'local', { sessionHost: router.knownHostOfSession }) === false
         && keepsSourceSession('remote-src', 'host-b', { sessionHost: router.knownHostOfSession }) === true
         && keepsSourceSession('local-src', 'local', { sessionHost: router.knownHostOfSession }) === true);
+    }
+
+    // ---------------------------------------------------------------- 14. U-4-3 チャンネル操作の invoke 振り分け・op 引数 hostId の保持・承認/秘密/shell の別ホスト迂回防止
+    {
+      const localCalls = [];
+      const remoteCalls = [];
+      const makeConn = (id) => ({
+        hostId: id, kind: 'desktop', state: 'ready', generation: 1,
+        command: async (command, args) => { remoteCalls.push({ hostId: id, command, args }); return { ok: true, host: id }; },
+      });
+      const conns = { 'host-a': makeConn('host-a'), 'host-b': makeConn('host-b') };
+      const router = createHostRouter({
+        localHostId: () => 'host-local',
+        localRequestHost: async (command, args) => { localCalls.push({ command, args }); return { ok: true, host: 'local' }; },
+        hostConnections: { hostConnection: (id) => conns[id] ?? { hostId: id, kind: 'none', state: 'error', generation: 0 } },
+      });
+      const actions = createChannelActions(router.requestHost);
+
+      // ほかのホストのチャンネル操作（invokeOn / setThreadStatus / organizeThreads）はそのホストの口へ届き、hostId は送る引数から外れる
+      await actions.invokeOn('host-b', 'channels.archive', { channelId: 'c1', on: true });
+      await actions.setThreadStatus({ channelId: 'c1', threadId: 't1', hostId: 'host-b' }, 'done');
+      await actions.organizeThreads({ channelId: 'c1', hostId: 'host-b', action: 'createFolder', name: 'A' });
+      t.ok('ほかのホストのチャンネル操作（invokeOn / setThreadStatus / organizeThreads）は host-b の口へ届き、手元へ流れず hostId も外れる',
+        localCalls.length === 0
+        && remoteCalls.length === 3
+        && remoteCalls.every((c) => c.hostId === 'host-b' && c.command === 'invoke' && !('hostId' in c.args) && !('hostId' in (c.args.args ?? {})))
+        && remoteCalls[0].args.op === 'channels.archive' && remoteCalls[0].args.args.channelId === 'c1' && remoteCalls[0].args.args.on === true
+        && remoteCalls[1].args.op === 'channels.setThreadStatus' && remoteCalls[1].args.args.threadId === 't1'
+        && remoteCalls[2].args.op === 'channels.organizeThreads' && remoteCalls[2].args.args.name === 'A',
+        JSON.stringify({ localCalls, remoteCalls }));
+
+      // 手元のチャンネル操作（hostId なし・'local'・localHostId と一致）は手元へ届き、hostId は残らない
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+      await actions.invoke('channels.archive', { channelId: 'c-local-1', on: true });
+      await actions.invokeOn('local', 'channels.archive', { channelId: 'c-local-2', on: false });
+      await actions.invokeOn('host-local', 'channels.archive', { channelId: 'c-local-3', on: true });
+      t.ok('手元のチャンネル操作（hostId なし・local・手元の実 ID）は手元へ届き、外側・内側とも hostId を残さない',
+        remoteCalls.length === 0
+        && localCalls.length === 3
+        && localCalls.every((c) => c.command === 'invoke' && !('hostId' in c.args) && !('hostId' in (c.args.args ?? {})))
+        && localCalls.map((c) => c.args.args.channelId).join(',') === 'c-local-1,c-local-2,c-local-3',
+        JSON.stringify({ localCalls, remoteCalls }));
+
+      // op 自身が正規引数として hostId を持つ手元専用操作（delegation.hostView・plus.syncApprove）は手元へ届き、内側の hostId を壊さない
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+      await router.requestHost('invoke', { op: 'delegation.hostView', args: { taskId: 'ply-task-1', hostId: 'host-b' } });
+      await router.requestHost('invoke', { op: 'plus.syncApprove', args: { hostId: 'host-b', code: '123456' } });
+      t.ok('delegation.hostView と plus.syncApprove は内側の args.hostId を保ったまま手元へ届く',
+        remoteCalls.length === 0
+        && localCalls.length === 2
+        && localCalls[0].args.op === 'delegation.hostView' && localCalls[0].args.args.hostId === 'host-b'
+        && localCalls[1].args.op === 'plus.syncApprove' && localCalls[1].args.args.hostId === 'host-b',
+        JSON.stringify({ localCalls, remoteCalls }));
+
+      // サーバー側の op スキーマは .strict() のため、内側に余分な hostId が混ざった channels.archive は INVALID で断られる
+      const strictRejected = await opsRegistry.invoke(
+        { by: 'human', via: 'ui', local: true },
+        'channels.archive',
+        { channelId: 'c1', on: true, hostId: 'host-b' },
+        {},
+      );
+      t.ok('channels.archive の内側に余分な hostId が残るとサーバーの strict 検査が INVALID で断る',
+        strictRejected.ok === false && strictRejected.code === 'INVALID', JSON.stringify(strictRejected));
+
+      // 承認・秘密の回答・shell 停止は、外側や内側の hostId を付けても持ち主以外のホストへ回せない
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+      router.setCurrent('local', 's-local');
+      router.recordEvent('local', {
+        type: 'waitingCards',
+        cards: [
+          { id: 'only-local-perm', sessionId: 's-local', secretRequest: { requestId: 'only-local-sec' } },
+          { id: 'dup-perm-2', sessionId: 's-local', secretRequest: { requestId: 'dup-sec-2' } },
+        ],
+      });
+      router.recordEvent('host-a', {
+        type: 'waitingCards',
+        cards: [{ id: 'dup-perm-2', sessionId: 's-a', secretRequest: { requestId: 'dup-sec-2' } }],
+      });
+      router.recordEvent('host-a', { type: 'shell.started', runId: 'run-a-only', sessionId: 's-a' });
+
+      await router.requestHost('resolvePermission', { id: 'only-local-perm', allow: true, hostId: 'host-b' });
+      await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: 'host-b', args: { requestId: 'only-local-sec', value: 'top-secret' } });
+      await router.requestHost('invoke', { op: 'secrets.answerRequest', args: { requestId: 'only-local-sec', value: 'top-secret', hostId: 'host-b' } });
+      await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: 'host-b', args: { requestId: 'unknown-sec', value: 'top-secret' } });
+      await router.requestHost('stopShell', { runId: 'run-a-only', hostId: 'host-b' });
+      const dupPermWrong = await router.requestHost('resolvePermission', { id: 'dup-perm-2', allow: true, hostId: 'host-b' }).then(() => null, (e) => e);
+      const dupSecWrong = await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: 'host-b', args: { requestId: 'dup-sec-2', value: 'x' } }).then(() => null, (e) => e);
+
+      t.ok('承認・秘密の回答・shell 停止は、外側や内側の hostId で持ち主以外の host-b へ回せない',
+        !remoteCalls.some((c) => c.hostId === 'host-b')
+        && localCalls.length === 4
+        && localCalls[0].command === 'resolvePermission' && !('hostId' in localCalls[0].args)
+        && localCalls[1].command === 'invoke' && localCalls[1].args.op === 'secrets.answerRequest' && !('hostId' in localCalls[1].args)
+        && localCalls[2].command === 'invoke' && localCalls[2].args.op === 'secrets.answerRequest'
+        && localCalls[3].command === 'invoke' && localCalls[3].args.args.requestId === 'unknown-sec'
+        && remoteCalls.length === 1 && remoteCalls[0].hostId === 'host-a' && remoteCalls[0].command === 'stopShell' && !('hostId' in remoteCalls[0].args)
+        && dupPermWrong?.code === 'ambiguous-id' && dupSecWrong?.code === 'ambiguous-id',
+        JSON.stringify({ localCalls, remoteCalls, dupPermWrong: dupPermWrong?.code, dupSecWrong: dupSecWrong?.code }));
     }
   } finally {
     globalThis.WebSocket = prevWS;
