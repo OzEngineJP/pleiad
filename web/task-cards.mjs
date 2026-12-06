@@ -46,7 +46,7 @@ export function staleTasks(rows, live = []) {
 }
 
 /** One index for the main conversation, work dialog and channel threads. */
-export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
+export function createTaskIndex({ taskTree, taskTrees, tasks, invalidateTaskTrees }) {
   const owners = new Map();
   const listeners = new Set();
   const roots = new Map();
@@ -67,36 +67,71 @@ export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
     return row.updatedAt != null && previous?.updatedAt != null && row.updatedAt < previous.updatedAt;
   }
 
-  async function refreshRows(root, ids, retry = true) {
-    for (let offset = 0; offset < ids.length; offset += 100) {
-      const rows = await tasks(ids.slice(offset, offset + 100)).catch(() => null);
-      if (!Array.isArray(rows) || roots.get(root.id) !== root) return;
-      for (const row of rows) {
-        if (!older(row, root.rows.get(row.taskId))) root.rows.set(row.taskId, row);
+  /**
+   * 会話ごとに集めた「読み直す行」を、まとめて 1 回（100 件ずつ）で読んで各会話へ配る。
+   * plan は Map<root, Set<taskId>>。会話ごとに要求していたのをやめた（スレッドは会話が多く、
+   * running の放送のたびに会話の数だけ agentTasks を出していた。Issue #466）
+   */
+  async function refreshRows(plan, retry = true) {
+    const ids = new Set();
+    for (const set of plan.values()) for (const id of set) ids.add(id);
+    if (!ids.size) return;
+    const all = [...ids], stalePlan = new Map();
+    for (let offset = 0; offset < all.length; offset += 100) {
+      const slice = all.slice(offset, offset + 100);
+      const rows = await tasks(slice).catch(() => null);
+      if (!Array.isArray(rows)) return;
+      const byId = new Map(rows.map(row => [row.taskId, row]));
+      for (const [root, wanted] of plan) {
+        if (roots.get(root.id) !== root) continue;
+        const got = slice.map(id => byId.get(id)).filter(row => row && wanted.has(row.taskId));
+        for (const row of got) if (!older(row, root.rows.get(row.taskId))) root.rows.set(row.taskId, row);
+        const stale = retry ? staleTasks(got, [...live.values()]) : [];
+        if (!stale.length) continue;
+        if (!stalePlan.has(root)) stalePlan.set(root, new Set());
+        for (const id of stale) stalePlan.get(root).add(id);
       }
       publish();
-      const stale = staleTasks(rows, [...live.values()]);
-      if (retry && stale.length) await refreshRows(root, stale, false);
     }
+    if (stalePlan.size) await refreshRows(stalePlan, false);
   }
 
-  function load(root, force = false) {
-    if (root.pending && !force) return root.pending;
-    const previous = new Map(root.rows);
-    const request = taskTree(root.id).catch(() => null).then(rows => {
-      if (roots.get(root.id) !== root || root.pending !== request || !Array.isArray(rows)) return;
-      root.loaded = true;
-      const deliveredSinceStart = [...root.rows.values()].filter(row => row !== previous.get(row.taskId));
-      root.rows = new Map(rows.map(row => [row.taskId, older(row, root.rows.get(row.taskId)) ? root.rows.get(row.taskId) : row]));
-      for (const row of deliveredSinceStart) {
-        if (!older(row, root.rows.get(row.taskId))) root.rows.set(row.taskId, row);
+  function applyTree(root, rows, previous) {
+    root.loaded = true;
+    const deliveredSinceStart = [...root.rows.values()].filter(row => row !== previous.get(row.taskId));
+    root.rows = new Map(rows.map(row => [row.taskId, older(row, root.rows.get(row.taskId)) ? root.rows.get(row.taskId) : row]));
+    for (const row of deliveredSinceStart) {
+      if (!older(row, root.rows.get(row.taskId))) root.rows.set(row.taskId, row);
+    }
+    publish();
+  }
+
+  // まとめて読む口が無いときは、会話ごとに読む（古い呼び出し元）
+  const readTrees = taskTrees ?? (ids => Promise.all(ids.map(id => taskTree(id).then(rows => [id, rows], () => [id, null]))).then(entries => new Map(entries)));
+
+  /** まだ読んでいない会話の木を 1 回の要求でまとめて読む。force なら持っていても読み直す */
+  function loadMany(list, force = false) {
+    const targets = [...new Set(list)].filter(root => root && roots.get(root.id) === root && (force || (!root.loaded && !root.pending)));
+    if (!targets.length) return Promise.resolve();
+    const previous = new Map(targets.map(root => [root, new Map(root.rows)]));
+    const request = readTrees(targets.map(root => root.id)).catch(() => null).then(groups => {
+      if (!groups) return;
+      const stalePlan = new Map();
+      for (const root of targets) {
+        if (roots.get(root.id) !== root || root.pending !== request) continue;
+        const rows = groups.get(root.id);
+        if (!Array.isArray(rows)) continue;
+        applyTree(root, rows, previous.get(root));
+        const stale = staleTasks(rows, [...live.values()]);
+        if (stale.length) stalePlan.set(root, new Set(stale));
       }
-      publish();
-      return refreshRows(root, staleTasks(rows, [...live.values()]), false);
-    }).finally(() => { if (root.pending === request) root.pending = null; });
-    root.pending = request;
+      if (stalePlan.size) return refreshRows(stalePlan, false);
+    }).finally(() => { for (const root of targets) if (root.pending === request) root.pending = null; });
+    for (const root of targets) root.pending = request;
     return request;
   }
+
+  const load = (root, force = false) => loadMany([root], force);
 
   return {
     all: () => [...merged.values()],
@@ -109,14 +144,17 @@ export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
       const notify = () => listener?.();
       owners.set(owner, watched);
       listeners.add(notify);
+      const toLoad = [];
       for (const id of watched) {
         let root = roots.get(id);
         if (!root) {
           root = { id, rows: new Map(), pending: null, loaded: false };
           roots.set(id, root);
         }
-        if (loadInitially && !root.loaded) void load(root);
+        if (loadInitially && !root.loaded) toLoad.push(root);
       }
+      // 会話の数だけ要求しない。開いたスレッドの会話の木は 1 回にまとめる（Issue #466）
+      if (toLoad.length) void loadMany(toLoad);
       return () => {
         if (!owners.delete(owner)) return;
         listeners.delete(notify);
@@ -135,13 +173,17 @@ export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
       publish();
     },
     fetch(ids, { roots: requested = [...roots.keys()], known = false } = {}) {
-      return Promise.all(requested.map(id => roots.get(id)).filter(Boolean).map(root => {
-        const wanted = [...new Set(ids)].filter(id => !known || root.rows.has(id));
-        return refreshRows(root, wanted);
-      }));
+      const wanted = [...new Set(ids)], plan = new Map();
+      for (const id of requested) {
+        const root = roots.get(id);
+        if (!root) continue;
+        const list = wanted.filter(x => !known || root.rows.has(x));
+        if (list.length) plan.set(root, new Set(list));
+      }
+      return refreshRows(plan);
     },
     refresh(ids = [...roots.keys()]) {
-      return Promise.all(ids.map(id => roots.get(id)).filter(Boolean).map(root => load(root, true)));
+      return loadMany(ids.map(id => roots.get(id)).filter(Boolean), true);
     },
     update(rows = []) {
       if (disposed) return;
@@ -152,10 +194,12 @@ export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
         if (!old || old.updatedAt !== row.updatedAt || old.status !== row.status) invalidateTaskTrees(row);
       }
       for (const row of previous.values()) if (!live.has(row.taskId)) invalidateTaskTrees(row);
+      const plan = new Map();
       for (const root of roots.values()) {
         const ids = tasksToFetch({ cards: root.rows, live: rows, prevLive: previous, sessionId: root.id });
-        if (ids.length) void refreshRows(root, ids);
+        if (ids.length) plan.set(root, new Set(ids));
       }
+      if (plan.size) void refreshRows(plan);
       publish();
     },
     dispose() {
@@ -240,6 +284,7 @@ export function createClientTaskCards(dependencies) {
     TASK_LIVE = new Set(['queued', 'running', 'cancelling']);
     taskIndex = createTaskIndex({
       taskTree: id => dependencies.sessionStore.taskTree(id),
+      taskTrees: ids => dependencies.sessionStore.taskTrees(ids),
       tasks: ids => dependencies.sessionStore.tasks(ids),
       invalidateTaskTrees: item => dependencies.sessionStore.invalidateTaskTrees(item),
     });
