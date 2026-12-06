@@ -23,6 +23,9 @@ vi.mock('../../web/i18n.mjs', () => ({
     'composer.model.notListed': '一覧にありません',
     'composer.model.candidates': 'モデルの候補',
     'composer.model.noList': '一覧がありません',
+    'composer.usage': '使用量',
+    'composer.endpoint.manage': '接続先を管理…',
+    'settings.agents.claudeSdk.terms': '利用規約',
   }[key]?.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name] ?? '') ?? key),
 }));
 
@@ -130,4 +133,98 @@ test('the card can be mounted before the composer has any values and shows them 
   card.paint(target());
   expect(chip.textContent).toContain('Sonnet 5');
   expect(pop.querySelector('[data-key="nav:model"]')).not.toBeNull();
+});
+
+test('uninstalled or unusable agents cannot be picked and show their status and action', () => {
+  const onBackend = vi.fn();
+  const onInstall = vi.fn();
+  const openUsage = vi.fn();
+  const hide = vi.fn();
+  const chip = document.createElement('button');
+  const pop = document.createElement('div');
+  document.body.append(chip, pop);
+  const initial = target({
+    backends: [
+      { id: 'claude', label: 'Claude Code' },
+      { id: 'codex', label: 'Codex' },
+      { id: 'antigravity', label: 'Antigravity' },
+    ],
+    agentView: (id: string) => {
+      if (id === 'claude') return { usable: true };
+      if (id === 'codex') return {
+        usable: false,
+        status: '未インストール',
+        state: { kind: 'out', text: '未インストール', wait: false },
+        op: { label: 'インストール', className: 'btn btn-quiet', act: 'install', run: onInstall },
+        terms: false,
+      };
+      return {
+        usable: false,
+        status: 'ログインを待っています',
+        state: { kind: 'wait', text: 'ログインを待っています', wait: true },
+        op: null,
+        terms: false,
+      };
+    },
+    destination: { backendLabel: (id: string) => id, openUsage },
+  });
+  const card = mountAgentCard(createRoot, chip, pop, { target: initial, on: { backend: onBackend }, hide });
+  mounted.push(card);
+
+  fireEvent.click(pop.querySelector<HTMLElement>('[data-key="nav:agent"]')!);
+  const claudeRow = pop.querySelector<HTMLElement>('[data-key="backend:claude"]')!;
+  const codexRow = pop.querySelector<HTMLElement>('[data-key="backend:codex"]')!;
+  const agyRow = pop.querySelector<HTMLElement>('[data-key="backend:antigravity"]')!;
+
+  expect(claudeRow.tagName).toBe('BUTTON');
+  expect(claudeRow.getAttribute('aria-disabled')).toBeNull();
+  expect(codexRow.tagName).toBe('DIV');
+  expect(codexRow.classList.contains('agent-off')).toBe(true);
+  expect(codexRow.getAttribute('aria-disabled')).toBe('true');
+  expect(codexRow.getAttribute('aria-selected')).toBe('false');
+  expect(codexRow.textContent).toContain('未インストール');
+  expect(agyRow.classList.contains('agent-off')).toBe(true);
+  expect(agyRow.querySelector('.run')).not.toBeNull();
+
+  // 使えない行をクリックしても backend は切り替わらない
+  fireEvent.click(codexRow);
+  fireEvent.click(codexRow.querySelector('.val')!);
+  expect(onBackend).not.toHaveBeenCalled();
+
+  // 行の操作ボタン（インストール）は押せる
+  fireEvent.click(codexRow.querySelector<HTMLElement>('[data-act="install"]')!);
+  expect(onInstall).toHaveBeenCalledOnce();
+  expect(onBackend).not.toHaveBeenCalled();
+
+  // 一覧の下の操作の行（使用量）が出る
+  const usageLink = pop.querySelector<HTMLElement>('[data-key="agent:usage"]')!;
+  expect(usageLink.textContent).toContain('使用量');
+  fireEvent.click(usageLink);
+  expect(hide).toHaveBeenCalledWith(false);
+  expect(openUsage).toHaveBeenCalledOnce();
+});
+
+test('agentHint makes the agent row openable and runs its cloud action', () => {
+  const run = vi.fn();
+  const hide = vi.fn();
+  const chip = document.createElement('button');
+  const pop = document.createElement('div');
+  document.body.append(chip, pop);
+  const card = mountAgentCard(createRoot, chip, pop, {
+    target: target({
+      backendSwitchable: false,
+      agentHint: { id: 'pleiad-agent', label: 'Pleiad Agent', status: 'クラウドで使えます', action: { label: 'クラウドで開く', run } },
+    }),
+    on: {},
+    hide,
+  });
+  mounted.push(card);
+  expect(pop.querySelector<HTMLElement>('[data-key="nav:agent"]')?.tagName).toBe('BUTTON');
+  fireEvent.click(pop.querySelector<HTMLElement>('[data-key="nav:agent"]')!);
+  const hintRow = pop.querySelector<HTMLElement>('[data-key="backend:pleiad-agent"]')!;
+  expect(hintRow.classList.contains('agent-off')).toBe(true);
+  expect(hintRow.textContent).toContain('クラウドで使えます');
+  fireEvent.click(pop.querySelector<HTMLElement>('[data-key="agent:hint"]')!);
+  expect(hide).toHaveBeenCalledWith(false);
+  expect(run).toHaveBeenCalledOnce();
 });

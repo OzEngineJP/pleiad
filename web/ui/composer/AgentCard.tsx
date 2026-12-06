@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Switch } from '../components/Switch';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
+import { RunningMark } from '../components/RunningMark';
 import { t } from '../../i18n.mjs';
 import { agentBrand } from '../../../web/agent-brands.mjs';
 import { brandLogoUrl, ensureBrandMark } from '../../../web/brand-marks.mjs';
@@ -28,6 +29,7 @@ const CHART = 'M5 19V11M12 19V5M19 19v-6';
 const PLUG = 'M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5';
 const SHIELD = 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z';
 const WARN = ['M12 3.5l9.5 16.5h-19z', 'M12 10v4.5M12 17.2v.3'];
+const REOPEN = 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5';
 const SWITCHED = ['M5 8.5h14M15.5 5l3.5 3.5-3.5 3.5', 'M19 15.5H5M8.5 12L5 15.5 8.5 19'];
 const MODEL_ICON = ['M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z', 'M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3'];
 const DEFAULT_TAG = () => t('chat.model.default');
@@ -107,6 +109,30 @@ function LinkRow({ k, icon, text, onClick }: { k: string; icon?: ReactNode; text
   </Button>;
 }
 
+type AgentOp = { label?: string; className?: string; act?: string; aria?: string; dataKey?: string; run?: () => void };
+
+function UnusableAgentRow({ id, label, view }: { id: string; label: string; view: Loose }) {
+  const op = view.op as AgentOp | null | undefined;
+  return <div className="prow popt agent-off" role="option" aria-selected="false" aria-disabled="true" data-key={`backend:${id}`}>
+    <Icon><BackendMark id={id} label={label} /></Icon>
+    <span className="val two">
+      <span className="nm">{label}</span>
+      {!view.state && view.status && <span className="nt">{view.status}</span>}
+      {view.terms && <a className="lnk q" href={view.termsUrl} target="_blank" rel="noreferrer">{t('settings.agents.claudeSdk.terms')}</a>}
+    </span>
+    {view.state && <span className="meta agent-off-st">
+      <span className={`st${view.state.kind ? ` ${view.state.kind}` : ''}`}>
+        {view.state.wait && <RunningMark />}
+        {view.state.text}
+      </span>
+    </span>}
+    {op && <Button type="button" className={`${op.className ?? 'btn'} agent-off-op`} data-act={op.act} data-key={op.dataKey} aria-label={op.aria}
+      onClick={event => { event.stopPropagation(); op.run?.(); }}>
+      {op.label}{op.act === 'reopen' && <Glyph paths={[REOPEN]} />}
+    </Button>}
+  </div>;
+}
+
 function PList({ rows, label, className = '' }: { rows: ReactNode[]; label?: string; className?: string }) {
   return <div className={`plist${className ? ` ${className}` : ''}`} role={label ? 'listbox' : undefined} aria-label={label}>{rows}</div>;
 }
@@ -160,10 +186,14 @@ function TopView({ state, render }: { state: CardState; render: () => void }) {
   const labelOf = (id: string) => d.backends?.find((b: Loose) => b.id === id)?.label ?? d.destination?.backendLabel?.(id) ?? id;
   const conn = connShown(d), ep = d.endpoint;
   rows.push(<NavRow key="agent" k="nav:agent" icon={<BackendMark id={d.backend} label={labelOf(d.backend)} />} label={t('composer.agent')} value={automatic ? autoValue : labelOf(d.backend)}
+    meta={automatic || conn ? null : <WeekMeta usage={agentRowUsage(d, d.backend)} />}
     onClick={!automatic && (d.backendSwitchable || d.agentHint) ? () => { state.view = 'agent'; render(); } : null} />);
   if (conn) {
     const cur = connOptions(d).find(o => o.key === connSelected(d));
     rows.push(<NavRow key="conn" k="nav:conn" icon={<Glyph paths={[PLUG]} />} label={t('composer.endpoint.title')} value={automatic ? autoValue : cur?.label ?? ''}
+      title={automatic ? undefined : cur?.title} note={!automatic && cur?.warn ? cur.note : undefined}
+      two={!automatic && Boolean(cur?.warn)} warn={!automatic && Boolean(cur?.warn)}
+      meta={!automatic && cur?.kind === 'account' ? <WeekMeta usage={cur.usage} /> : null}
       onClick={!automatic && !d.connLocked ? () => { state.view = 'conn'; render(); } : null} />);
   }
   const modelValue = ep?.row ? compatModelLabel(d.model || ep.row.roles?.main || '').text || t('conn.endpointDefault') : d.modelsPending ? '…' : resolvedModel(d.models ?? {}, d.model).label;
@@ -175,7 +205,7 @@ function TopView({ state, render }: { state: CardState; render: () => void }) {
   if (Object.keys(d.modes ?? {}).length || d.modesPending) {
     const m = d.modes?.[d.mode], danger = isDanger(m);
     rows.push(<NavRow key="mode" k="nav:mode" icon={<Glyph paths={danger ? WARN : [SHIELD]} />} label={t('chat.composer.mode')} value={d.modesPending ? '…' : m?.label ?? d.mode} danger={danger}
-      title={danger ? t('composer.mode.dangerTitle') : undefined} onClick={d.modeDisabled || !state.on.mode ? null : () => { state.view = 'mode'; render(); }} />);
+      title={d.modeDisabled ? d.lockedNote : danger ? t('composer.mode.dangerTitle') : undefined} onClick={d.modeDisabled || !state.on.mode ? null : () => { state.view = 'mode'; render(); }} />);
   }
   return <PList rows={rows} />;
 }
@@ -241,16 +271,58 @@ function SubView({ state, render }: { state: CardState; render: () => void }) {
   const d = state.target, back = () => { state.view = 'top'; state.q = ''; render(); };
   const pick = (fn: () => void) => { back(); fn(); };
   if (state.view === 'agent') {
-    const rows = (d.backends ?? []).map((b: Loose) => <OptRow key={b.id} k={`backend:${b.id}`} sel={b.id === d.backend} icon={<BackendMark id={b.id} label={b.label} />} name={b.label}
-      meta={<WeekMeta usage={agentRowUsage(d, b.id)} />} onPick={() => pick(() => { if (b.id !== d.backend) state.on.backend?.(b.id); })} />);
-    return <div className="view-in"><BackHead title={t('composer.agent')} back={back} /><PList rows={rows} label={t('composer.agent')} /></div>;
+    if (!d.backendSwitchable && !d.agentHint) {
+      state.view = 'top';
+      state.q = '';
+      return <TopView state={state} render={render} />;
+    }
+    const usable: ReactNode[] = [];
+    const other: ReactNode[] = [];
+    for (const b of d.backends ?? []) {
+      const v = d.agentView?.(b.id) ?? null;
+      if (!v || v.usable) {
+        usable.push(<OptRow key={b.id} k={`backend:${b.id}`} sel={b.id === d.backend} icon={<BackendMark id={b.id} label={b.label} />} name={b.label}
+          meta={<WeekMeta usage={agentRowUsage(d, b.id)} />} onPick={() => pick(() => { if (b.id !== d.backend) state.on.backend?.(b.id); })} />);
+      } else {
+        other.push(<UnusableAgentRow key={b.id} id={b.id} label={b.label} view={v} />);
+      }
+    }
+    const hint = d.agentHint;
+    if (hint) {
+      const op: AgentOp | null = hint.action
+        ? { label: hint.action.label, className: 'btn btn-primary', dataKey: 'agent:hint', run: () => { state.hide(false); hint.action.run(); } }
+        : null;
+      other.push(<UnusableAgentRow key={`hint:${hint.id}`} id={hint.id} label={hint.label} view={{ status: hint.status, op }} />);
+    }
+    const links: ReactNode[] = [];
+    if (d.destination?.openUsage) {
+      links.push(<LinkRow key="agent:usage" k="agent:usage" icon={<Glyph paths={[CHART]} />} text={t('composer.usage')}
+        onClick={() => { state.hide(false); d.destination.openUsage(); }} />);
+    }
+    const manage = d.endpoint?.manage ?? d.connManage;
+    if (manage) {
+      links.push(<LinkRow key="epmanage" k="epmanage" icon={<Glyph paths={[PLUG]} />} text={t('composer.endpoint.manage')}
+        onClick={() => { state.hide(false); manage(); }} />);
+    }
+    return <div className="view-in"><BackHead title={t('composer.agent')} back={back} />
+      <PList rows={usable} label={t('composer.agent')} />
+      {other.length > 0 && <PList rows={other} label={t('composer.agent')} className="unusable" />}
+      {links.length > 0 && <PList rows={links} />}</div>;
   }
   if (state.view === 'conn') {
-    const sel = connSelected(d), rows = connOptions(d).map(o => <OptRow key={o.key} k={o.key} sel={o.key === sel} name={o.label} note={o.note} two={Boolean(o.note)} warn={o.warn}
+    const ep = d.endpoint, sel = connSelected(d), opts = connOptions(d);
+    const rows = opts.map(o => <OptRow key={o.key} k={o.key} sel={o.key === sel} icon={o.warn ? <Glyph paths={WARN} /> : undefined}
+      name={o.label} note={o.note} two={Boolean(o.note)} warn={o.warn} title={o.title}
       tag={o.isDefault ? DEFAULT_TAG() : ''} meta={o.kind === 'account' ? <WeekMeta usage={o.usage} /> : null} onPick={() => pick(() => {
+        if (o.key === sel || o.gone) return;
         if (o.kind === 'endpoint') state.on.endpoint?.(o.value); else if (state.on.conn) state.on.conn({ endpoint: '', account: o.value }); else state.on.account?.(o.value);
       })} />);
-    return <div className="view-in"><BackHead title={t('composer.endpoint.title')} back={back} /><PList rows={rows} label={t('composer.endpoint.title')} /></div>;
+    const manage = ep?.manage ?? d.connManage;
+    return <div className="view-in"><BackHead title={t('composer.endpoint.title')} back={back} />
+      <PList rows={rows} label={t('composer.endpoint.title')} />
+      {ep?.row && ep.lost && <p className="pnote">{t('composer.endpoint.lost', { items: ep.lost })}</p>}
+      {manage && <PList rows={[<LinkRow key="epmanage" k="epmanage" icon={<Glyph paths={[PLUG]} />} text={t('composer.endpoint.manage')}
+        onClick={() => { state.hide(false); manage(); }} />]} />}</div>;
   }
   if (state.view === 'model') return <ModelView state={state} render={render} back={back} pick={pick} />;
   if (state.view === 'mode') {

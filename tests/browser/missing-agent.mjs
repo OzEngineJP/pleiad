@@ -37,10 +37,10 @@ function seedSdk(dataDir) {
   fs.writeFileSync(path.join(dir, 'sdk.mjs'), 'export {};\n');
   fs.writeFileSync(path.join(dataDir, 'claude-sdk', 'consent.json'), JSON.stringify({ acceptedAt: new Date().toISOString() }));
 }
-/** 偽の Antigravity CLI（`agy`。未ログイン: models が「Please sign in」で落ちる）を置き、PLEIAD_AGY_BIN に渡す値を返す */
-function installFakeAgy(dir) {
+/** 偽の Antigravity CLI（`agy`）を置き、PLEIAD_AGY_BIN に渡す値を返す */
+function installFakeAgy(dir, scriptName = 'fake-agy-signin.mjs') {
   fs.mkdirSync(dir, { recursive: true });
-  const script = fileURLToPath(new URL('../lib/fake-agy-signin.mjs', import.meta.url));
+  const script = fileURLToPath(new URL(`../lib/${scriptName}`, import.meta.url));
   if (process.platform === 'win32') {
     const cmd = path.join(dir, 'agy.cmd');
     fs.writeFileSync(cmd, `@"${process.execPath}" "${script}" %*
@@ -548,47 +548,59 @@ try {
   }]);
 
   scenes.push(['ログインの途中: 2 秒ごとの確かめ直しで「待っている」が戻らない（URL の欄・［やめる］が残り、二重に始められない）', async () => {
-    // Antigravity は、サーバーが pending を返さない（ログインは端末で行い、Pleiad は見張るだけ）
-    const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-login')) } });
+    // ログインは agy acp の authenticate がブラウザーの完了を待つ間、pending が続く
+    const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: {
+      PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-login'), 'fake-agy.mjs'),
+      FAKE_AGY_NEEDS_AUTH: '1', FAKE_AGY_AUTH_FILE: path.join(scratch, 'agy-login-auth'), FAKE_AGY_AUTH_HOLD_MS: '30000',
+    } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);
     await page.evaluate(() => document.getElementById('settings').click());
     const card = page.locator('#authSec [data-agent="antigravity"]');
-    await card.locator('button:has-text("状態を確認")').click();
-    await card.locator('button:has-text("ログイン")').first().waitFor({ timeout: 10_000 });
-    await card.locator('button:has-text("ログイン")').first().click();
-    await card.locator('button:has-text("やめる")').waitFor({ timeout: 10_000 });
+    await card.locator('button.connect').waitFor({ timeout: 10_000 });
+    if (await card.locator('button.connect').getAttribute('aria-expanded') !== 'true') await card.locator('button.connect').click();
+    const loginBtn = card.locator('[data-conn="cli"] button[data-act="login"]');
+    await loginBtn.waitFor({ timeout: 10_000 });
+    await loginBtn.click();
+    const cancelBtn = card.locator('button[data-act="cancel"]');
+    await cancelBtn.waitFor({ timeout: 10_000 });
     // 確かめ直しは 2 秒ごと。三回り（6 秒）たっても、待っている表示のまま
     await page.waitForTimeout(6000);
     const text = await card.innerText();
     check(/ログインを待っている/.test(text), 'ログインの途中: 6 秒たっても「待っている」のまま', text);
-    check(await card.locator('button:has-text("やめる")').count() === 1, '［やめる］が残っている');
-    check(await card.getByRole('button', { name: 'ログイン', exact: true }).count() === 0, '［ログイン］に戻らない（二重に始められない）');
+    check(await cancelBtn.count() === 1, '［やめる］が残っている');
+    check(await loginBtn.count() === 0, '［ログイン］に戻らない（二重に始められない）');
     check(await card.locator('.copy, button:has-text("コピー")').count() >= 1, 'URL（端末で打つコマンド）の欄が残っている');
-    await card.locator('button:has-text("やめる")').click();
-    await card.getByRole('button', { name: 'ログイン', exact: true }).waitFor({ timeout: 10_000 });
+    await cancelBtn.click();
+    await loginBtn.waitFor({ timeout: 10_000 });
     check(!/ログインを待っている/.test(await card.innerText()), 'やめると未ログインに戻る');
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
   scenes.push(['ログインの途中: ［やめる］で待ちが外れて「ログイン」に戻り、確かめ直しの後も戻ったまま', async () => {
-    const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: { PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-cancel')) } });
+    const s = await scene({ login: true, sdk: 'local', backends: 'claude,antigravity', env: {
+      PLEIAD_AGY_BIN: installFakeAgy(path.join(scratch, 'agy-cancel'), 'fake-agy.mjs'),
+      FAKE_AGY_NEEDS_AUTH: '1', FAKE_AGY_AUTH_FILE: path.join(scratch, 'agy-cancel-auth'), FAKE_AGY_AUTH_HOLD_MS: '30000',
+    } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);
     await page.evaluate(() => document.getElementById('settings').click());
     await page.waitForSelector('#authSec [data-agent="antigravity"]', { timeout: 10_000 });
     const card = page.locator('#authSec [data-agent="antigravity"]');
-    await card.locator('button:has-text("状態を確認")').click();
-    await card.locator('button:has-text("ログイン")').first().waitFor({ timeout: 10_000 });
-    await card.locator('button:has-text("ログイン")').first().click();
-    await card.locator('button:has-text("やめる")').waitFor({ timeout: 10_000 });
-    await card.locator('button:has-text("やめる")').click();
-    await card.getByRole('button', { name: 'ログイン', exact: true }).waitFor({ timeout: 10_000 });
+    await card.locator('button.connect').waitFor({ timeout: 10_000 });
+    if (await card.locator('button.connect').getAttribute('aria-expanded') !== 'true') await card.locator('button.connect').click();
+    const loginBtn = card.locator('[data-conn="cli"] button[data-act="login"]');
+    await loginBtn.waitFor({ timeout: 10_000 });
+    await loginBtn.click();
+    const cancelBtn = card.locator('button[data-act="cancel"]');
+    await cancelBtn.waitFor({ timeout: 10_000 });
+    await cancelBtn.click();
+    await loginBtn.waitFor({ timeout: 10_000 });
     check(true, '［やめる］で待ちが外れて「ログイン」に戻る');
     await page.waitForTimeout(6000);   // 2 秒ごとの確かめ直しが何度か回る
-    check(await card.getByRole('button', { name: 'ログイン', exact: true }).count() === 1 && await card.locator('button:has-text("やめる")').count() === 0, '確かめ直しの後も「ログイン」のまま（待ちに戻らない）');
+    check(await loginBtn.count() === 1 && await cancelBtn.count() === 0, '確かめ直しの後も「ログイン」のまま（待ちに戻らない）');
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
@@ -629,33 +641,53 @@ try {
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await settled(page);
-    // 作る 3 段はエージェントを既定のまま作る。画面と同じ WS で作ってから、その bot のページで確かめる
+    // 作る 3 段はエージェントを既定のまま作る。画面と同じ WS で bot を ON にして作って、その bot のページで確かめる
     const botId = await page.evaluate(() => new Promise((resolve, reject) => {
       const token = new URL(location.href).searchParams.get('token') ?? '';
       const ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`);
-      ws.onopen = () => ws.send(JSON.stringify({ kind: 'command', command: 'invoke', id: 'ma1', args: { op: 'bots.create', args: { name: 'Agent' } } }));
-      ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.kind !== 'response' || m.id !== 'ma1') return; ws.close(); m.ok ? resolve(m.result.id) : reject(new Error(String(m.error))); };
+      ws.onopen = () => ws.send(JSON.stringify({ kind: 'command', command: 'invoke', id: 'ma0', args: { op: 'settings.set', args: { key: 'botEnabled', value: true } } }));
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.kind !== 'response') return;
+        if (m.id === 'ma0') {
+          if (!m.ok) { ws.close(); reject(new Error(String(m.error))); return; }
+          ws.send(JSON.stringify({ kind: 'command', command: 'invoke', id: 'ma1', args: { op: 'bots.create', args: { name: 'Agent' } } }));
+          return;
+        }
+        if (m.id !== 'ma1') return;
+        ws.close();
+        m.ok ? resolve(m.result.id) : reject(new Error(String(m.error)));
+      };
       ws.onerror = () => reject(new Error('ws'));
     }));
-    await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id } })), botId);
+    await page.evaluate((id) => { location.hash = `#pleiad/channels/bot/${encodeURIComponent(id)}`; }, botId);
     await page.waitForSelector('#botView:not([hidden]) .bp-head', { timeout: 15_000 });
-    await page.waitForFunction(() => document.querySelector('#botModelChip .v')?.textContent, null, { timeout: 15_000 });
-    const before = await page.locator('#botModelChip').getAttribute('data-backend');
-    await page.locator('#botModelChip').click();
-    await page.locator('[data-key="nav:agent"]:visible').click();
-    await page.waitForSelector('[data-key="backend:codex"]', { timeout: 10_000 });
-    // 状態の読み込みが済んで、使える Claude が選べる行になるのを待つ（済まないままなら、下の確認が行の中身つきで落ちる）
-    await page.waitForFunction(() => { const r = document.querySelector('[data-key="backend:claude"]'); return r && !r.classList.contains('agent-off'); }, null, { timeout: 20_000 }).catch(() => {});
-    const rows = await page.evaluate(() => [...document.querySelectorAll('[data-key^="backend:"]')].map(r => ({ id: r.dataset.key.slice(8), off: r.classList.contains('agent-off'), disabled: r.getAttribute('aria-disabled') === 'true', text: r.innerText.split(/\s+/).join(' ') })));
+    const row = page.locator('#botView .rt-cand-row').first();
+    const chip = row.locator('.rt-picker-chip');
+    await chip.waitFor({ timeout: 15_000 });
+    const before = await row.getAttribute('data-candidate');
+    await chip.click();
+    await page.locator('#botView .rt-picker [data-key="nav:agent"]:visible').click();
+    await page.waitForSelector('#botView .rt-picker [data-key="backend:codex"]', { timeout: 10_000 });
+    // モデル一覧の読み込みが済んで、使える Claude が選べる行になるのを待つ
+    await page.waitForFunction(() => {
+      const r = document.querySelector('#botView .rt-picker [data-key="backend:claude"]');
+      return r && !r.hasAttribute('disabled') && r.getAttribute('aria-disabled') !== 'true';
+    }, null, { timeout: 20_000 }).catch(() => {});
+    const rows = await page.evaluate(() => [...document.querySelectorAll('#botView .rt-picker [data-key^="backend:"]')].map(r => ({
+      id: r.dataset.key.slice(8),
+      disabled: r.disabled || r.getAttribute('aria-disabled') === 'true',
+      text: r.innerText.split(/\s+/).join(' '),
+    })));
     const by = Object.fromEntries(rows.map(r => [r.id, r]));
-    check(by.claude && !by.claude.off, '使える Claude Code は選べる行', rows);
-    check(by.codex?.off && by.codex.disabled, '未インストールの Codex は選べない行', rows);
-    check(by.antigravity?.off && by.antigravity.disabled, '未ログインの Antigravity は選べない行', rows);
-    check(/未インストール/.test(by.codex.text), 'Codex の行に状態「未インストール」が出る', by.codex.text);
-    check(/未ログイン|未確認/.test(by.antigravity.text), 'Antigravity の行に状態（まだ確かめていない: 未確認）が出る', by.antigravity.text);
-    await page.locator('[data-key="backend:codex"] .val').click({ force: true });
+    check(by.claude && !by.claude.disabled, '使える Claude Code は選べる行', rows);
+    check(by.codex?.disabled, '未インストールの Codex は選べない行', rows);
+    check(by.antigravity?.disabled, '未ログインの Antigravity は選べない行', rows);
+    check(/モデルの一覧を読めません/.test(by.codex.text), 'Codex の行に選べない理由が出る', by.codex.text);
+    check(/モデルの一覧を読めません/.test(by.antigravity.text), 'Antigravity の行に選べない理由が出る', by.antigravity.text);
+    await page.locator('#botView .rt-picker [data-key="backend:codex"] .val').click({ force: true });
     await page.waitForTimeout(500);
-    check(await page.locator('#botModelChip').getAttribute('data-backend') === before, '使えない行を押しても、選んでいるエージェントは変わらない', before);
+    check(await row.getAttribute('data-candidate') === before, '使えない行を押しても、選んでいる候補は変わらない', before);
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
