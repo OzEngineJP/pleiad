@@ -803,8 +803,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
 
   /**
    * 払い先が理由で飛ばしている群の記録を、この実行の結果で作り直す（null は飛ばしていない）。
-   * 断られた払い先は記録に入れる（飛ばし始めた時刻 since は、続けて断られる間は最初のまま）。断られずに読み終えた払い先・整理の対象でなくなった払い先は外す。
-   * 読まなかった払い先（中断・会話ごとの回・呼び出しの上限）は前のまま残す。旧経路（learnBots なし）は群ごとの読み済みが分からないので、
+   * 断られた払い先は記録に入れる（飛ばし始めた時刻 since は、続けて断られる間は最初のまま）。実際に問い合わせて通った払い先・整理の対象でなくなった払い先は外す。
+   * 読まなかった・問い合わせなかった払い先（中断・会話ごとの回・呼び出しの上限・14 日経過などで束が空）は前のまま残す。旧経路（learnBots なし）は群ごとの読み済みが分からないので、
    * 全部を読み切った回（会話ごとでなく・中断も上限もなかった回）だけ、断られなかった群を外す
    */
   function nextBillingSkips({ refused, visited, resolved, scope, stopped, more }) {
@@ -815,7 +815,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       if (resolved ? !resolved.payers.has(key) || (!scope && visited.has(key)) : (!scope && !stopped && !more)) continue;
       next[key] = entry;
     }
-    for (const [key, code] of refused) next[key] = { kind: key === 'personal' ? 'personal' : 'org', code, since: previous[key]?.since ?? now() };
+    for (const [key, code] of refused) {
+      if (resolved && !resolved.payers.has(key)) continue;
+      next[key] = { kind: key === 'personal' ? 'personal' : 'org', code, since: previous[key]?.since ?? now() };
+    }
     return Object.keys(next).length ? next : null;
   }
 
@@ -833,7 +836,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       let read = 0, changed = 0, retiered = 0, sorted = 0, calls = 0, more = false, stopped = false, deferBilling = false;
       const deferred = new Set();
       const refused = new Map();      // この実行で払い先が断った群: 払い先の鍵 → 断りのコード
-      const visited = new Set();      // この実行で断られずに読み終えた払い先の鍵（飛ばした記録から外す）
+      const visited = new Set();      // この実行で実際に問い合わせて通った払い先の鍵（飛ばした記録から外す）
       const tierBudget = { left: NIGHTLY_TIER_CHANGES };   // 段の付け直しは 1 回の実行（束をまたいで）20 件まで
       const resolved = await resolvePayers(prefs.learnBots ?? null);
       try {
@@ -917,7 +920,6 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
               } else {
                 commitCursor();
                 await save();
-                visited.add(payer.key);
                 if (!batch.full) payer.done = true;
               }
             }
@@ -967,7 +969,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       }
       // 最後に、渡す場面の振り分け（会話ごとの scoped の回は除く）。失敗は sortNight が握るので、夜の整理の失敗・停止にはならない
       if (!scope && !stopped && await mayWrite(gen)) {
-        sorted = await sortNight(gen, prefs, runId);
+        sorted = await sortNight(gen, prefs, runId, { refused, visited });
       }
       const result = { at: now(), read, changed, retiered, sorted, deferred: deferred.size, ...(more ? { more: true } : {}), ...(stopped ? { stopped: state.status.halted ? 'halted' : 'off' } : {}), ...(scope ? { scoped: true } : {}) };
       if (!scope) state.lastRunAt = startedAt;
@@ -1146,7 +1148,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    * 夜の整理の最後の振り分け。1 回に SORT_NIGHT_BATCHES 束まで。OFF・世代替わり・停止で次の束へ進まない。失敗してもここで握り、夜の整理の失敗にしない。
    * 返りは決めた数（placed）。走らなかったときは 0
    */
-  async function sortNight(gen, prefs, runId) {
+  async function sortNight(gen, prefs, runId, { refused = null, visited = null } = {}) {
     if (sortRunning) return 0;
     const last = sortRead();
     // 取り消した後は、スイッチを入れ直す（世代が替わる）まで決め直さない
@@ -1159,21 +1161,31 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const attempted = new Set();      // この晩に問い合わせた id（答えが無かった・失敗した記憶を、同じ晩に何度も送らない）
     const workspaceFor = placeResolver().ofEntry;
     const billingCache = new Map();
-    const refusedPayers = new Set();  // この晩に Plus が断った払い先の鍵。その払い先の記憶は、この晩はもう送らない
+    const refusedPayers = new Set(refused?.keys() ?? []);  // この晩に Plus が断った払い先の鍵。その払い先の記憶は、この晩はもう送らない
     let streak = 0, placed = 0;
     try {
       await memory.archiveLegacyPromises();   // 先に既存の約束の保存段を整理する（何度行っても同じ）
       for (let bundle = 0; bundle < SORT_NIGHT_BATCHES; bundle++) {
         if (!(await mayContinue())) break;
-        const untiered = (await memory.list()).filter((e) => !e.tier && !attempted.has(e.id));
+        const allUntiered = (await memory.list()).filter((e) => !e.tier);
+        const untiered = allUntiered.filter((e) => !attempted.has(e.id));
         const open = [];
         for (const entry of untiered) {
           if (!refusedPayers.size || !refusedPayers.has(billingKey(await botBilling(entry.layer, null, billingCache)))) open.push(entry);
         }
         const chunk = open.sort(sortOrder).slice(0, SORT_BATCH_ITEMS);
         if (!chunk.length) {
-          // 断られた払い先の記憶が残っているときは、決めきった（done）にしない。次の晩に続きから
-          if (open.length < untiered.length) break;
+          // 断られた払い先の記憶（この晩に試した分も含む）が段なしのまま残っているときは、決めきった（done）にしない。次の晩に続きから
+          let refusedLeft = false;
+          if (refusedPayers.size) {
+            for (const entry of allUntiered) {
+              if (refusedPayers.has(billingKey(await botBilling(entry.layer, null, billingCache)))) { refusedLeft = true; break; }
+            }
+          }
+          if (refusedLeft) {
+            if (last?.status === 'done') persist({ status: 'going' });
+            break;
+          }
           // 段なしが無い晩は DB を書かない（未完の前の走り going / failed 等を done に畳むときだけ書く）
           if (record || (last && last.status !== 'done' && last.status !== 'undone')) persist({ status: 'done' });
           break;
@@ -1194,8 +1206,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           if (isBillingStop(e)) {
             // 払い先が理由の断り（Plus が払えないと答えた）。呼び出しは支払われておらず、段も付けない。
             // 連続失敗には数えず、この払い先の記憶は今夜の対象から外して、次の払い先の束へ進む
-            log('sort batch skipped, the payer was refused:', refusalCodeOf(e));
-            refusedPayers.add(billingKey(group.billing));
+            const key = billingKey(group.billing);
+            const code = refusalCodeOf(e);
+            log('sort batch skipped, the payer was refused:', code);
+            refusedPayers.add(key);
+            refused?.set(key, code);
             bundle--;   // 断られた束は数えない（払い先は有限で、断られた払い先は 1 晩に 1 回だけ呼ぶ）
             continue;
           }
@@ -1206,6 +1221,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           bundle--;   // 失敗した束は数えない（上限は決められた束の数）
           continue;
         }
+        visited?.add(billingKey(group.billing));
         streak = 0;
         if (!(await mayContinue())) break;   // 返りを待つ間に OFF・世代替わりがあれば書かない（止め方は夜の整理のスイッチ 1 つ）
         const tiers = { ...record.tiers };
