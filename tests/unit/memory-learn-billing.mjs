@@ -133,8 +133,11 @@ export default async function (t) {
   await billingStopNeedsPlusMark(t);
   await plusMarkedRefusalSkipsOnlyThatPayer(t);
   await sortNightSkipsRefusedPayers(t);
+  await sortNightSkipsRemainingOfRefusedPayer(t);
   await billingSkippedIsVisible(t);
   await billingSkippedFollowsThePayers(t);
+  await learnAndSortShareRefusedPayers(t);
+  await billingSkippedStaysAfterLookbackExpires(t);
 }
 
 /** 払い先を読めない bot は unavailable の群になり、個人の群に混ざらない */
@@ -597,7 +600,7 @@ async function learnerOf(dir, rows, { brain = null, internalCall = null, now } =
     get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
     list: async () => rows.map((b) => structuredClone(b)),
   };
-  const channels = createChannelService({ dir: path.join(dir, 'channels') });
+  const channels = createChannelService({ dir: path.join(dir, 'channels'), ...(now ? { now } : {}) });
   await channels.start();
   const memory = createMemoryService({ dataDir: dir, channels });
   await memory.start();
@@ -714,6 +717,7 @@ async function sortNightSkipsRefusedPayers(t) {
       assert.ok((await memory.list({ layer })).every((entry) => !entry.tier), `断られた払い先の記憶（${layer}）には段を付けない`);
     }
     const sort = await learner.sortStatus();
+    assert.notEqual(sort.status, 'done', '断られた払い先の記憶が 1 束に収まっても、残っていれば done にしない');
     assert.notEqual(sort.status, 'failed', '払い先の断りで振り分けを failed にしない');
     assert.equal(sort.failures, 0, '払い先の断りは失敗の数に入れない');
     const sortCalls = calls.filter((call) => call.kind === 'sort');
@@ -736,6 +740,39 @@ async function sortNightSkipsRefusedPayers(t) {
     assert.ok((await memory.list({ layer: FOX })).every((entry) => !entry.tier), '打ち切られた晩は個人の記憶も決めない');
   });
   t.ok('振り分けで払い先の断りは連続失敗に数えず、個人の束へ進む（ほかの失敗は今までどおり打ち切る）', true);
+}
+
+/**
+ * 項目 1: 振り分けで断られた払い先に 51 件以上の記憶があっても、その払い先への振り分け呼び出しは 1 晩に 1 回だけで、
+ * 残りの記憶を次の束で送り直さず、sortStatus().status は done にならない
+ */
+async function sortNightSkipsRemainingOfRefusedPayer(t) {
+  const calls = [];
+  await withLearner(orgAndPersonalRows(), {
+    internalCall: refusingCall(calls, (billing) => billing?.tenantId === W_ORG,
+      () => new PlusError({ status: 429, code: 'insufficient_balance', message: 'insufficient balance' })),
+  }, async ({ learner, memory }) => {
+    for (let i = 0; i < 55; i++) {
+      await memory.store.add({ layer: OWL, text: `組織の未振り分け記憶 ${i + 1}`, by: { kind: 'human' } });
+    }
+    await pause(5);
+    await memory.store.add({ layer: FOX, text: '個人の未振り分け記憶 1', by: { kind: 'human' } });
+
+    const run = await learner.runNow();
+    const sortCalls = calls.filter((call) => call.kind === 'sort');
+    const orgSortCalls = sortCalls.filter((call) => call.billing?.tenantId === W_ORG);
+    const personalSortCalls = sortCalls.filter((call) => call.billing?.tenantId === null);
+    assert.equal(orgSortCalls.length, 1, '51 件以上ある断られた払い先への振り分け呼び出しは 1 晩に 1 回だけ');
+    assert.equal(personalSortCalls.length, 1, '残りをスキップして個人の束へ進む');
+    assert.equal(run.sorted, 1, '個人の 1 件は振り分けられる');
+    assert.ok((await memory.list({ layer: OWL })).every((entry) => !entry.tier), '断られた払い先の記憶には段を付けない');
+    assert.ok((await memory.list({ layer: FOX })).every((entry) => entry.tier), '個人の記憶には段が付く');
+    const sort = await learner.sortStatus();
+    assert.notEqual(sort.status, 'done', '断られた払い先の記憶が残っている間は done にしない');
+    assert.notEqual(sort.status, 'failed', '払い先の断りで failed にしない');
+    assert.equal(sort.failures, 0);
+  });
+  t.ok('51 件以上の記憶がある断られた払い先も 1 晩に 1 回しか呼ばず、done にしない', true);
 }
 
 /**
@@ -827,6 +864,103 @@ async function billingSkippedFollowsThePayers(t) {
     assert.equal((await learner.status()).billingSkipped, null, '整理をやめた bot の払い先は、飛ばしている扱いから外す');
   });
   t.ok('整理をやめた bot の払い先は、飛ばした記録から外れる', true);
+}
+
+/**
+ * 項目 3: 学びの回で断られた払い先は同じ晩の振り分けで呼ばず、振り分けだけで見つかった断りも billingSkipped に載せ、
+ * 振り分けが通れば消す（ID や本文は出さない）
+ */
+async function learnAndSortShareRefusedPayers(t) {
+  // (a) 学びの回で断られた払い先は、同じ晩の振り分けで 1 回も呼ばれない
+  const callsA = [];
+  await withLearner(orgAndPersonalRows(), {
+    internalCall: refusingCall(callsA, (billing) => billing?.tenantId === W_ORG,
+      () => new PlusError({ status: 429, code: 'insufficient_balance' })),
+  }, async ({ learner, channels, memory }) => {
+    await postBoth(channels, { personal: false });
+    await memory.store.add({ layer: OWL, text: '組織の未振り分け記憶 1', by: { kind: 'human' } });
+    await memory.store.add({ layer: FOX, text: '個人の未振り分け記憶 1', by: { kind: 'human' } });
+
+    const run = await learner.runNow();
+    assert.equal(callsA.filter((c) => c.kind === 'learner' && c.billing?.tenantId === W_ORG).length, 1, '学びの回で組織を 1 回呼ぶ');
+    assert.equal(callsA.filter((c) => c.kind === 'sort' && c.billing?.tenantId === W_ORG).length, 0, '学びの回で断られた払い先は、同じ晩の振り分けで呼ばない');
+    assert.equal(callsA.filter((c) => c.kind === 'sort' && c.billing?.tenantId === null).length, 1, '個人の振り分けは進む');
+    assert.equal(run.sorted, 1);
+    assert.notEqual((await learner.sortStatus()).status, 'done', '組織の未振り分け記憶が残っているので done にしない');
+    assert.equal((await learner.status()).billingSkipped?.org, 1);
+  });
+
+  // (b) 学びの回に発言が無く、振り分けだけで見つかった断りも billingSkipped に出し、直って振り分けが通れば消える
+  const callsB = [];
+  let orgFails = true;
+  await withLearner(orgAndPersonalRows(), {
+    internalCall: refusingCall(callsB, (billing) => orgFails && billing?.tenantId === W_ORG,
+      () => Object.assign(new Error('Bearer sk-sort-SECRET 組織の記憶本文'), { plusStop: true, status: 429, code: 'Bearer sk-sort-SECRET' })),
+  }, async ({ learner, memory }) => {
+    await memory.store.add({ layer: OWL, text: '組織の記憶秘密本文', by: { kind: 'human' } });
+    await pause(5);
+    await memory.store.add({ layer: FOX, text: '個人の記憶', by: { kind: 'human' } });
+
+    await learner.runNow();
+    const status1 = await learner.status();
+    assert.ok(status1.billingSkipped, '振り分けで見つかった断りも billingSkipped に出す');
+    assert.deepEqual([status1.billingSkipped.count, status1.billingSkipped.personal, status1.billingSkipped.org, status1.billingSkipped.codes],
+      [1, 0, 1, ['http_429']]);
+    const shown = JSON.stringify(status1);
+    for (const secret of [W_ORG, OWL, '組織の記憶秘密本文', 'sk-sort-SECRET', 'Bearer']) {
+      assert.ok(!shown.includes(secret), `status() に ${secret === W_ORG ? 'ワークスペース ID' : secret} を載せない`);
+    }
+
+    orgFails = false;
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped, null, '振り分けが通れば billingSkipped を消す');
+    assert.ok((await memory.list({ layer: OWL })).every((entry) => entry.tier), '直った後は組織の記憶も振り分けられる');
+  });
+  t.ok('学びの回と振り分けで断られた払い先を分け合い、振り分けの断りも billingSkipped に出す', true);
+}
+
+/**
+ * 項目 4: 断られ続けている払い先の発言が 14 日を過ぎて読めなくなった瞬間に「飛ばしています」の案内が消えない。
+ * 実際に問い合わせて通ったときだけ外す
+ */
+async function billingSkippedStaysAfterLookbackExpires(t) {
+  const baseNow = Date.now();
+  let offset = 0;
+  let orgFails = true;
+  const calls = [];
+  await withLearner(orgAndPersonalRows(), {
+    now: () => baseNow + offset,
+    internalCall: refusingCall(calls, (billing) => orgFails && billing?.tenantId === W_ORG,
+      () => new PlusError({ status: 429, code: 'insufficient_balance' })),
+  }, async ({ learner, channels, memory }) => {
+    const rooms = await postBoth(channels);
+    await learner.runNow();
+    const first = (await learner.status()).billingSkipped;
+    assert.ok(first, '最初は断られて billingSkipped が付く');
+    assert.equal(first.nearLookback, false);
+
+    // 15 日後: 残っていた組織の発言が 14 日を過ぎて読めなくなり、束が空になる
+    offset = 15 * DAY;
+    await learner.runNow();
+    const afterExpire = (await learner.status()).billingSkipped;
+    assert.ok(afterExpire, '発言が 14 日を過ぎて読めなくなっても billingSkipped を消さない');
+    assert.equal(afterExpire.since, first.since, '飛ばし始めた時刻は最初のまま');
+    assert.equal(afterExpire.nearLookback, true, '14 日を過ぎたので古い発言の注意を出したままにする');
+
+    // 16 日後に新しい発言が来ても、断られ続けていれば since は最初のまま。直って整理できれば消える
+    offset = 16 * DAY;
+    await channels.post({ channelId: rooms.org.id, text: '覚えて: 組織の新しい投稿も一行ずつ伝えてください。', mentions: [OWL] }, { kind: 'human' });
+    await learner.runNow();
+    const stillRefused = (await learner.status()).billingSkipped;
+    assert.equal(stillRefused?.since, first.since, '再び断られても since は最初のまま');
+    assert.equal(stillRefused?.nearLookback, true);
+
+    orgFails = false;
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped, null, '直って実際に問い合わせて整理できたら billingSkipped を消す');
+    assert.ok((await memory.list({ layer: OWL })).some((entry) => entry.text.includes('組織の新しい投稿')), '直った後の発言は整理される');
+  });
+  t.ok('発言が 14 日を過ぎて読めなくなった瞬間も billingSkipped と注意を残し、実際に通ったときにだけ外す', true);
 }
 
 /** 作業場所（一時フォルダー）つきで learnerOf を 1 つ動かし、終わったら片付ける */
