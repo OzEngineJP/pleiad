@@ -3669,6 +3669,8 @@
     "skills": {
       "none": "No matching skills",
       "failed": "Couldn't get the skills list",
+      "loadingLive": "Loading skills",
+      "loadedLive": "{{n}} skills loaded",
       "args": "Arguments  {{hint}}"
     }
   },

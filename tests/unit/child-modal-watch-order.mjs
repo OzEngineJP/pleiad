@@ -15,7 +15,8 @@ export const title = 'モーダルで子を開く: 見張りを読み込みの�
 export default async function (t) {
   // ---- 画面の側の並び
   const calls = [];
-  const body = { dataset: {} };
+  // 描いた後に、上へ巻いたときだけ手前を読む見張り（web/pull-up.mjs）を本文に付けるので、addEventListener を持たせる
+  const body = { dataset: {}, scrollTop: 0, scrollHeight: 0, clientHeight: 0, addEventListener() {} };
   const detail = createClientWorkDetail({
     $: id => id === 'workBody' ? body : { open: true },
     bg: { view: {} },
@@ -29,6 +30,8 @@ export default async function (t) {
       childTimeline: async id => { calls.push(['load', id]); return {}; },
       instructions: async () => ({}),
     },
+    // 子の会話は末尾の窓で読む（loadHistory。childTimeline は ?childThread=reread の診断の道だけ）
+    loadHistory: async ({ sessionId }) => { calls.push(['load', sessionId]); return {}; },
     readonlyThread: () => ({}),
     state: { waitingCards: new Map() },
   });

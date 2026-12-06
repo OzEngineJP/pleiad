@@ -53,7 +53,7 @@ export function mountChildComposer(operations, view) {
 /**
  * @param {object} h 呼び出し側（web/client.mjs）が渡す持ち分
  * @param {HTMLElement} h.slot 入力欄を置く場所（#workComposerSlot）
- * @param {(cwd: string) => Promise<any>} h.slashSkills
+ * @param {(cwd: string, backend?: string) => AsyncIterable<object>|Promise<any>} h.slashSkills 「/」の候補（読めたものから順に届くイテレーター。web/slash-skills.mjs）
  * @param {(sessionId: string, messageId: string) => Promise<any>} h.editQueued
  * @param {{ get: (id: string) => object|undefined, set: (id: string, value: object) => Promise<void> }} h.drafts 会話ごとの下書き（メインと同じ入れ物）
  * @param {object} h.attachHost 添付が使うホスト（operations・whenOnline・openImage・filePreview）

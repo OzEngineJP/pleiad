@@ -16,6 +16,8 @@ const digest = s => crypto.createHash('sha256').update(s).digest('hex');
 const record = v => v && typeof v === 'object' && !Array.isArray(v);
 // 読む量の上限（気になる所の計算も同じ上限で読む: core/context-findings.mjs）
 export const MAX_FILE = 256 * 1024, MAX_TOTAL = 4 * 1024 * 1024, MAX_ENTRIES = 1000;
+// 入力欄の「/」の候補で SKILL.md を並べて読む数。読むのに時間がかかる場所で測り（15 件・1 本 14.6 秒 → 2 本 7.4 秒 → 4 本 4.0 秒 → 8 本 4.0 秒）、増やしても速くならない 4 にした
+const SKILL_READ_PARALLEL = 4;
 // `~/.claude.json` だけの上限。Claude Code が履歴・機能フラグのキャッシュを溜めて 256 KB を超える（2026-11-19 に 267 KB で全会話の送信が止まった）。
 // ここから使うのは MCP の登録だけで、全文は外へ出さない（renderServers）ので、合計の枠（MAX_TOTAL）にも数えない
 export const MAX_CLAUDE_JSON = 16 * 1024 * 1024;
@@ -130,7 +132,12 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   devinHome = process.env.DEVIN_CONFIG_HOME ? path.join(process.env.DEVIN_CONFIG_HOME, 'devin') : path.join(process.env.APPDATA ?? process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'devin'),
   geminiHome = path.join(home, '.gemini'), grokHome = process.env.GROK_HOME || path.join(home, '.grok'),
   // softMcp: 名前ごとのモデルで、外部 MCP の設定ファイルが読めない（壊れている・大きすぎる）ときに、そのファイルだけ飛ばして skipped に残す
-  softMcp = false } = {}) {
+  softMcp = false,
+  // only: 探す種類を絞る（['skill'] なら Skills だけ。入力欄の「/」の候補は Skills しか使わない）
+  // progress: 渡すと Skills を並べて読み、順番どおりに足せた分から progress({ entries, read, total, home }) で知らせる（入力欄の「/」の候補を読めた分から出す。
+  //   total は読むものの数（SKILL.md の無いフォルダーは数えない）。entries は足せた分の並び（途中の生の配列なので書き換えない）。読み終わった後の返り値は従来と同じ）
+  // signal: 止められる（progress があるとき、次の SKILL.md を読む前に止まり、読み途中の 1 件も待たずに、SCAN_ABORTED で落ちる）
+  only = null, progress = null, signal = null } = {}) {
   const { cwd } = settings;
   const userInstructions = userInstructionPaths({ home, claudeHome, codexHome, geminiHome });
   // 種類ごと・範囲（user = home / directory = Git ルート〜作業場所）ごとの探し方。形式 1 の { user, directory } も受け付ける
@@ -139,27 +146,43 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   const entries = [], diagnostics = [], searched = [], configs = [], skipped = [], cache = new Map();
   let bytes = 0, operations = 0, limited = false;
   const claudeJsonKey = pathKey(path.join(home, '.claude.json'));
-  function issue(file, message) { if (diagnostics.length < 100) diagnostics.push({ path: file, message }); }
+  // 探索の問題の 1 件。reason は context.scan の下のキー名（エージェントへの知らせは会話の言語で引き直す。message は画面・server.log 用のサーバーの言語）。
+  // code は読めなかった理由の OS のコード（EBUSY・EACCES など）。同じファイルの同じ問題は 1 件にする（読めなかったファイルは控えないので、同じ探索で 2 度読むと 2 度出る）
+  // i18n-dynamic: context.scan.
+  const problem = (file, reason, code) => ({ path: file, reason, message: t(`context.scan.${reason}`), ...(code ? { code } : {}) });
+  function issue(file, reason, code) {
+    if (diagnostics.length >= 100 || diagnostics.some(d => d.path === file && d.reason === reason)) return;
+    diagnostics.push(problem(file, reason, code));
+  }
   /** 外部 MCP の設定ファイルの問題。softMcp なら止めずに skipped へ（そのファイルの名前は渡さない） */
-  function mcpIssue(file, message) { if (!softMcp) return issue(file, message); if (skipped.length < 100) skipped.push({ path: file, message }); }
+  function mcpIssue(file, reason, code) { if (!softMcp) return issue(file, reason, code); if (skipped.length < 100) skipped.push(problem(file, reason, code)); }
   function budget() {
     if (++operations > 5000 || bytes >= MAX_TOTAL || entries.length >= MAX_ENTRIES) {
-      if (!limited) issue(cwd, t('context.scan.limitReached'));
+      // 上限に達したことは 100 件の枠が埋まっていても残す（探索が途中までだと伝えるため）
+      if (!limited) diagnostics.push(problem(cwd, 'limitReached'));
       limited = true; return false;
     }
     return true;
   }
+  // 並べて読むとき、同じファイル（.agents/skills を common と codex の両方が探す、など）を二重に読まないため、読んでいる途中のものは同じ約束を返す
+  const inflight = new Map();
   async function read(file, soft = false) {
-    const report = soft ? mcpIssue : issue;
     if (!budget()) return null;
     const key = pathKey(file);
     if (cache.has(key)) return cache.get(key);
+    if (inflight.has(key)) return inflight.get(key);
+    const reading = readFile(file, soft, key);
+    inflight.set(key, reading);
+    try { return await reading; } finally { inflight.delete(key); }
+  }
+  async function readFile(file, soft, key) {
+    const report = soft ? mcpIssue : issue;
     try {
       const stat = await fs.stat(file);
       if (!stat.isFile()) return null;
       const claudeJson = key === claudeJsonKey;
       const max = claudeJson ? MAX_CLAUDE_JSON : MAX_FILE;
-      if (stat.size > max || (!claudeJson && bytes + stat.size > MAX_TOTAL)) { report(file, t('context.scan.tooLarge')); return null; }
+      if (stat.size > max || (!claudeJson && bytes + stat.size > MAX_TOTAL)) { report(file, 'tooLarge'); return null; }
       let body;
       if (claudeJson) body = await fs.readFile(file);   // 調べた後に育っても、下の長さの確かめで止める
       else {
@@ -167,28 +190,29 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
         try { const b = Buffer.alloc(MAX_FILE + 1); const r = await handle.read(b, 0, b.length, 0); body = b.subarray(0, r.bytesRead); }
         finally { await handle.close(); }
       }
-      if (body.length > max) { report(file, t('context.scan.tooLarge')); return null; }
+      if (body.length > max) { report(file, 'tooLarge'); return null; }
       if (!claudeJson) bytes += body.length;
       const result = { text: body.toString('utf8').replace(/^\uFEFF/, ''), real: await fs.realpath(file), bytes: body.length };
       cache.set(key, result); return result;
-    } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) report(file, t('context.scan.fileUnreadable')); return null; }
+    } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) report(file, 'fileUnreadable', e.code); return null; }
   }
   async function list(dir) {
     if (!budget()) return [];
     try { return (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name)); }
-    catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) issue(dir, t('context.scan.dirUnreadable')); return []; }
+    catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e.code)) issue(dir, 'dirUnreadable', e.code); return []; }
   }
   const ancestors = [];
   let root = cwd;
   for (let dir = cwd; ; dir = path.dirname(dir)) {
     ancestors.unshift(dir);
-    try { await fs.stat(path.join(dir, '.git')); root = dir; break; } catch (e) { if (e.code !== 'ENOENT') issue(dir, t('context.scan.gitRootFailed')); }
+    try { await fs.stat(path.join(dir, '.git')); root = dir; break; } catch (e) { if (e.code !== 'ENOENT') issue(dir, 'gitRootFailed', e.code); }
     if (path.dirname(dir) === dir) { ancestors.splice(0, ancestors.length, cwd); break; }
   }
   const exclusions = { user: {}, directory: {} };
   for (const scope of ['user', 'directory']) {
     for (const kind of KINDS) {
       const list = exclusions[scope][kind] = [];
+      if (only && !only.includes(kind)) continue;
       for (const p of plan[scope].kinds[kind]?.excludePaths ?? []) {
         list.push(p);
         try { list.push(await fs.realpath(p)); } catch {}
@@ -212,7 +236,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     const data = await read(file);
     if (!data || !data.text.trim()) return;
     const key = pathKey(data.real);
-    if (stack.has(key)) { issue(file, t('context.scan.circularReference')); return; }
+    if (stack.has(key)) { issue(file, 'circularReference'); return; }
     // tokens: 渡す本文の量の見積もり（設定と右パネルの行の「約 N」、右パネルの「指示の量」）
     const item = add(data, file, ctx, { kind: 'instruction', name: path.basename(file), status, bytes: data.bytes, hash: digest(data.text), content: data.text,
       tokens: estimateTokens(instructionBody({ ...more, content: data.text })), references: [], ...more });
@@ -222,13 +246,13 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     const imports = data.text.replace(/```[^]*?```/g, '').split(/\r?\n/).filter(l => /^\s*@/.test(l));
     for (const line of imports) {
       const match = /^\s*@(?:"([^"]+)"|(\S+))\s*$/.exec(line);
-      if (!match) { issue(file, t('context.scan.complexImport')); continue; }
+      if (!match) { issue(file, 'complexImport'); continue; }
       const ref = match[1] ?? match[2];
-      if (/^[a-z]+:\/\//i.test(ref)) { issue(file, t('context.scan.urlImport')); continue; }
+      if (/^[a-z]+:\/\//i.test(ref)) { issue(file, 'urlImport'); continue; }
       const target = path.resolve(path.dirname(file), /^~[/\\]/.test(ref) ? path.join(home, ref.slice(2)) : ref);
       if (!item.references.includes(target)) item.references.push(target);
-      if (depth >= 5) { issue(target, t('context.scan.importDepth')); continue; }
-      if (!await read(target)) { issue(target, t('context.scan.importUnreadable')); continue; }
+      if (depth >= 5) { issue(target, 'importDepth'); continue; }
+      if (!await read(target)) { issue(target, 'importUnreadable'); continue; }
       const { rule, ...inherited } = more;
       await instruction(target, ctx, status === 'conditional' ? 'conditional' : 'candidate', depth + 1, new Set([...stack, key]), inherited);
     }
@@ -249,28 +273,62 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       const match = FRONTMATTER.exec(data.text);
       let meta = null;
       try { meta = match ? yaml(match[1] ?? '', { maxAliasCount: 20, logLevel: 'silent' }) : null; }
-      catch { issue(file, t('context.scan.ruleFrontmatter')); continue; }
+      catch { issue(file, 'ruleFrontmatter'); continue; }
       const raw = record(meta) ? meta.paths : undefined, paths = raw == null ? null : globList(raw);
-      if (raw != null && !paths) { issue(file, t('context.scan.rulePaths')); continue; }
+      if (raw != null && !paths) { issue(file, 'rulePaths'); continue; }
       await instruction(file, ctx, paths ? 'conditional' : 'candidate', 0, new Set(), { rule: true, ...(paths ? { paths, pathsBase } : {}) });
     }
   }
+  function addSkill(data, file, ctx, dirName) {
+    const match = FRONTMATTER.exec(data.text);
+    let meta = {};
+    try { if (!match) throw new Error(); meta = yaml(match[1] ?? '', { maxAliasCount: 20, logLevel: 'silent' }); if (!record(meta)) throw new Error(); }
+    catch { meta = {}; issue(file, 'skillFrontmatter'); }
+    const name = typeof meta?.name === 'string' ? meta.name : dirName;
+    // 本文は frontmatter を含めたまま返す。画面が表に起こす項目を絞らないため
+    add(data, file, ctx, { kind: 'skill', name, description: typeof meta?.description === 'string' ? meta.description : '', hash: digest(data.text),
+      bytes: data.bytes, content: data.text,
+      ...(runtime ? { metadata: meta } : {}), extensions: Object.keys(meta ?? {}).filter(k => !['name', 'description', 'license', 'compatibility', 'metadata'].includes(k)) });
+  }
+  // progress があるときは、SKILL.md の読みを後でまとめて並べて行う（フォルダーの一覧は速いので、先に全部並べる）
+  const skillJobs = [];
   async function skills(dir, ctx) {
     searched.push({ path: dir, kind: 'skill', ...ctx });
     for (const entry of await list(dir)) {
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      const file = path.join(dir, entry.name, 'SKILL.md'), data = await read(file);
-      if (!data) continue;
-      const match = FRONTMATTER.exec(data.text);
-      let meta = {};
-      try { if (!match) throw new Error(); meta = yaml(match[1] ?? '', { maxAliasCount: 20, logLevel: 'silent' }); if (!record(meta)) throw new Error(); }
-      catch { meta = {}; issue(file, t('context.scan.skillFrontmatter')); }
-      const name = typeof meta?.name === 'string' ? meta.name : entry.name;
-      // 本文は frontmatter を含めたまま返す。画面が表に起こす項目を絞らないため
-      add(data, file, ctx, { kind: 'skill', name, description: typeof meta?.description === 'string' ? meta.description : '', hash: digest(data.text),
-        bytes: data.bytes, content: data.text,
-        ...(runtime ? { metadata: meta } : {}), extensions: Object.keys(meta ?? {}).filter(k => !['name', 'description', 'license', 'compatibility', 'metadata'].includes(k)) });
+      const file = path.join(dir, entry.name, 'SKILL.md');
+      if (progress) { skillJobs.push({ file, ctx, dirName: entry.name, done: false, data: null }); continue; }
+      const data = await read(file);
+      if (data) addSkill(data, file, ctx, entry.name);
     }
+  }
+  /**
+   * 読むのに時間がかかる場所（読みが 1 件ずつ遅い）でも早く出るよう、SKILL.md を SKILL_READ_PARALLEL 並びで読む。
+   * 足すのは並びの順（直列と同じ並び）で、先頭から読めた分だけ。total は読むものの数で、SKILL.md の無いフォルダーは読んだ時点で外す（棒が戻らない）
+   */
+  async function runSkillJobs() {
+    let total = skillJobs.length, done = 0, next = 0, flushed = 0;
+    const tell = () => progress({ entries, read: done, total, home });
+    tell();
+    // 止められたら、読み途中の 1 件（遅い場所では 1 件に何秒もかかる）を待たずに離れる。読み自体は裏で終わる（結果は捨てる）
+    const stopped = signal ? new Promise((resolve) => { if (signal.aborted) resolve(null); else signal.addEventListener('abort', () => resolve(null), { once: true }); }) : null;
+    const worker = async () => {
+      while (next < skillJobs.length) {
+        if (signal?.aborted) return;
+        const job = skillJobs[next++];
+        job.data = stopped ? await Promise.race([read(job.file).catch(() => null), stopped]) : await read(job.file);
+        if (signal?.aborted) return;
+        job.done = true;
+        if (job.data) done++; else total--;
+        while (flushed < skillJobs.length && skillJobs[flushed].done) {
+          const j = skillJobs[flushed++];
+          if (j.data) addSkill(j.data, j.file, j.ctx, j.dirName);
+        }
+        tell();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SKILL_READ_PARALLEL, skillJobs.length) }, worker));
+    if (signal?.aborted) throw Object.assign(new Error('scan aborted'), { code: 'SCAN_ABORTED' });
   }
   /**
    * Devin が読む他ツールの規則（.devin/rules・.windsurf/rules・.cursor/rules の .md・.mdc）。
@@ -287,9 +345,9 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       const match = FRONTMATTER.exec(data.text);
       let meta = null;
       try { meta = match ? yaml(match[1] ?? '', { maxAliasCount: 20, logLevel: 'silent' }) : null; }
-      catch { issue(file, t('context.scan.ruleFrontmatter')); continue; }
+      catch { issue(file, 'ruleFrontmatter'); continue; }
       const raw = record(meta) ? meta.paths ?? meta.globs : undefined, paths = raw == null ? null : globList(raw);
-      if (raw != null && !paths) { issue(file, t('context.scan.rulePaths')); continue; }
+      if (raw != null && !paths) { issue(file, 'rulePaths'); continue; }
       await instruction(file, ctx, paths ? 'conditional' : 'candidate', 0, new Set(), { rule: true, ...(paths ? { paths, pathsBase: ctx.appliesTo } : {}) });
     }
   }
@@ -304,15 +362,15 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     const text = ctx.source === 'devin' ? stripJsonc(data.text) : data.text;
     let config;
     try { config = path.extname(file) === '.toml' ? toml(text) : JSON.parse(text); }
-    catch { mcpIssue(file, t('context.scan.mcpParse')); return; }
-    if (!record(config)) { mcpIssue(file, t('context.scan.mcpInvalid')); return; }
+    catch { mcpIssue(file, 'mcpParse'); return; }
+    if (!record(config)) { mcpIssue(file, 'mcpInvalid'); return; }
     const servers = select(config);
     if (servers == null) return;
-    if (!record(servers)) { mcpIssue(file, t('context.scan.mcpServersInvalid')); return; }
+    if (!record(servers)) { mcpIssue(file, 'mcpServersInvalid'); return; }
     const shown = {};
     for (const [name, value] of Object.entries(servers)) {
       if (!budget()) break;
-      if (!record(value)) { mcpIssue(file, t('context.scan.mcpServerInvalid')); continue; }
+      if (!record(value)) { mcpIssue(file, 'mcpServerInvalid'); continue; }
       shown[name] = safeDefinition(value);
       add(data, file, ctx, { kind: 'mcp', name, status: value.enabled === false || value.disabled === true ? 'disabled' : 'candidate',
         ...(runtime ? { definition: value, hash: digest(JSON.stringify(value)) } : {}), transport: typeof value.command === 'string' ? 'stdio' : typeof (value.url ?? value.baseUrl) === 'string' ? 'http' : 'unknown',
@@ -446,22 +504,24 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   for (const scope of ['user', 'directory'].filter(s => scopes.includes(s))) {
     const spec = plan[scope];
     // 探す形式は種類ごと。並びは種類の順に初めて出てきた順（形式 1 は全種類で同じ並び）
-    const sources = [...new Set(KINDS.flatMap(k => spec.kinds[k]?.sources ?? []))];
+    const wanted = KINDS.filter(k => !only || only.includes(k));
+    const sources = [...new Set(wanted.flatMap(k => spec.kinds[k]?.sources ?? []))];
     for (const source of sources) {
-      const kinds = KINDS.filter(k => spec.kinds[k]?.sources.includes(source));
+      const kinds = wanted.filter(k => spec.kinds[k]?.sources.includes(source));
       for (const base of scope === 'user' ? [home] : ancestors) await scanBase(base, source, scope, kinds);
     }
     // 足した場所（探す場所を足す）は種類ごと。その種類の、この範囲の探す形式で、プロジェクトと同じ置き方を探す
-    const roots = [...new Set(KINDS.flatMap(k => spec.kinds[k] ? spec.roots[k] ?? [] : []))];
+    const roots = [...new Set(wanted.flatMap(k => spec.kinds[k] ? spec.roots[k] ?? [] : []))];
     for (const base of roots) {
       for (const source of SOURCES) {
-        const kinds = KINDS.filter(k => spec.kinds[k]?.sources.includes(source) && (spec.roots[k] ?? []).includes(base));
+        const kinds = wanted.filter(k => spec.kinds[k]?.sources.includes(source) && (spec.roots[k] ?? []).includes(base));
         if (kinds.length) await scanBase(base, source, scope, kinds, true);
       }
     }
   }
+  if (progress) await runSkillJobs();
   // Pleiad 自身の登録（core/pleiad-mcp.mjs）。ユーザー全体に効き、同名のネイティブ登録より優先する
-  if (plyServers?.servers?.length && plan.user.kinds.mcp && scopes.includes('user')) {
+  if (plyServers?.servers?.length && plan.user.kinds.mcp && scopes.includes('user') && (!only || only.includes('mcp'))) {
     const file = plyServers.file, ctx = { source: 'ply', scope: 'user', appliesTo: null }, shown = {};
     searched.push({ path: file, kind: 'mcp', ...ctx });
     for (const { name, definition } of plyServers.servers) {

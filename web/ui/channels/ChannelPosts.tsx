@@ -124,10 +124,17 @@ export function createChannelPosts<P extends Post>(createRoot: MountRoot, elemen
         {empty && <p className="ch-empty-feed">{empty}</p>}
         {activity && <div ref={node => { if (node) activity(node); }} />}
       </>));
-      // 新しく並んだ行・中身の変わった行を、コミットが終わってから描く
-      for (const [id, post] of [...unpainted]) {
-        unpainted.delete(id);
-        repaintRow(post);
+      // 新しく並んだ行・中身の変わった行を、コミットが終わってから 1 回の同期描画にまとめて描く。
+      // 1 件ずつ flushSync すると、51 件なら同期のコミットが 52 回続き、その間ずっと画面が固まる（#468）
+      if (unpainted.size) {
+        const pending = [...unpainted];
+        unpainted.clear();
+        flushSync(() => {
+          for (const [id, post] of pending) {
+            try { repaints.get(id)?.(post); }
+            catch (error) { console.error('channel post paint failed', id, error); }
+          }
+        });
       }
     },
   };

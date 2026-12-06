@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { brainTable, memoryStateTable, todoTable, transaction, wakeTable } from '../db.mjs';
+import { todoScopeOf } from '../bots/todo-scope.mjs';
 
 /** Compatibility views for the heartbeat and reservation scheduler over the ToDo rows. */
 export function followUpTable(db, now) {
@@ -8,7 +9,8 @@ export function followUpTable(db, now) {
   const scopeOf = value => {
     const source = value.sources?.find(source => source.sessionId || source.channelId);
     const sessionId = value.sessionId ?? source?.sessionId ?? (source?.channelId ? todos.concernSession(value.botId, source) : null);
-    return sessionId ? { kind: 'session', id: sessionId } : { kind: 'bot', id: value.botId };
+    // スレッドの会話から生まれた気がかりは、会話ではなく「bot とスレッド」の一覧へ（Issue #462）
+    return sessionId ? todoScopeOf(sessionId, todos.botOf(sessionId)) : { kind: 'bot', id: value.botId };
   };
   const activeTask = new Set(['queued', 'running', 'cancelling', 'waiting', 'stopUnconfirmed']);
   /** 心拍の②に渡す「誰の番か」（呼ぶかどうかの関門ではなく、②が読む事実。人の返事待ち・動いている子の作業待ち・時刻待ち・自分の番） */

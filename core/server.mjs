@@ -34,6 +34,7 @@ import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
+import { channelThreadScopes } from './bots/todo-scope.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, carryMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
@@ -110,6 +111,7 @@ import { connectorListProbe, createClaudeConnectorsWiring } from './claude-conne
 import { shouldMarkUsageExpired } from './backends/claude-usage.mjs';
 import { claudeSdkVersion } from './claude-sdk.mjs';
 import { scanContext, skillList } from './context-scan.mjs';
+import { createSkillRuns } from './skills-progressive.mjs';
 import { acceptsPlyContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
 import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, normalizeAccountInstructions, normalizePlyInstructions, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
 import { createLayerFiles } from './pleiad-account.mjs';
@@ -1441,6 +1443,10 @@ const todoBoards = createTodoBoards(plusSession);
 const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTasks?.todoState(id),
   onChange: ({ scope, rev, items, changed, by }) => {
     if (scope.kind === 'session') emitGlobal({ type: 'todosChanged', sessionId: scope.id, scopeKind: 'session', scopeId: scope.id, rev, items, changed, by });
+    // スレッドの持ち主の変更は、同じ bot・スレッドの会話すべてへ配る（画面は開いている会話の sessionId で照合する）
+    if (scope.kind === 'thread') {
+      for (const sessionId of scope.members ?? []) emitGlobal({ type: 'todosChanged', sessionId, scopeKind: 'thread', scopeId: scope.id, rev, items, changed, by });
+    }
     if (scope.kind === 'bot') emitGlobal({ type: 'todosChanged', botId: scope.id, scopeKind: 'bot', scopeId: scope.id, rev, items, changed, by });
     if (scope.kind === 'list') emitGlobal({ type: 'todoListChanged', listId: scope.id, rev });
   } });
@@ -4136,6 +4142,30 @@ async function knownModelNames(backend, cwd, endpointId = '') {
   const models = await backend.models(cwd).catch(() => ({}));
   const names = Object.keys(models).filter(id => id && !models[id]?.hidden).slice(0, 30);
   return names.join(', ') || '-';
+}
+/** 固定の委譲で受け付けた明示モデルの注意。一覧で断らない代わりに、一覧に無いこと・確かめられなかったことを依頼元へ返す */
+// i18n-dynamic: agent:delegation.modelNotInList
+// i18n-dynamic: agent:delegation.modelListUnverified
+async function fixedModelWarning(backend, model, cwd, endpointId, lng) {
+  if (!model) return null;
+  let verified = false, known = false, names = null;
+  if (endpointId) {
+    const row = await endpointRow(endpointId).catch(() => null);
+    const ids = Array.isArray(row?.models) ? row.models.filter(id => typeof id === 'string' && id) : [];
+    if (ids.length) { verified = true; known = ids.includes(model); names = ids.slice(0, 30); }
+  } else {
+    const models = await backend.models(cwd).catch(() => null);
+    const ids = models && typeof models === 'object' ? Object.keys(models).filter(Boolean) : [];
+    if (ids.length) {
+      verified = true; known = ids.includes(model);
+      names = ids.filter(id => !models[id]?.hidden).slice(0, 30);
+    }
+  }
+  if (verified && known) return null;
+  const key = verified ? 'delegation.modelNotInList' : 'delegation.modelListUnverified';
+  const code = verified ? 'model_not_in_list' : 'model_list_unverified';
+  return { code, model, backend: backend.id, models: verified ? names : null,
+    message: agentT(lng, key, { model, backend: backend.id, models: (names ?? []).join(', ') || '-' }) };
 }
 async function resolveModel(sessionId, given, backend, cwd, endpointId = '') {
   const asked = typeof given === "string" ? given : null;
@@ -7548,6 +7578,8 @@ async function sessionConnectorsInfo(sessionId) {
   };
 }
 
+// 入力欄の「/」の候補の、走っている探索（全接続で 1 つ。同じ場所の呼び出しは合流する）
+const skillRuns = createSkillRuns();
 // コンテキスト（core/ops/context.mjs）の本体。設定を変えたら全画面へ settingsChanged（変えた主体つき）
 const opsContext = {
   // deny: 読み取りで起こすとき止める、claude.ai 以外の既知の名前（Claude の設定・Pleiad の登録）。プラグインの名前はここで足す。
@@ -7835,7 +7867,9 @@ const opsContext = {
   scan: async ({ cwd, place, scope } = {}) => scanContext(await contextSettings.get(cwd ?? process.cwd(), { level: place === 'default' ? 'default' : null }),
     { plyServers: await plyMcp.scanInput(), ...(scope === 'user' || scope === 'directory' ? { scopes: [scope] } : {}) }),
   // 入力欄の「/」の候補。コンテキストの画面と同じ探索・名前×エージェントの表に従い、有効なスキルだけを返す
-  skills: async (cwd, backend = null) => {
+  // progress: 渡すと読めた分から知らせる（入力欄の「/」の progressive。skills-progressive.mjs）。progress({ read, total, list }) の list は、その時点の候補の並びを作る関数
+  // signal: 止められる（progress と一緒に渡す。止まると SCAN_ABORTED で落ちる）
+  skills: async (cwd, backend = null, { progress = null, signal = null } = {}) => {
     const target = cwd ?? process.cwd();
     const [effective, rawConfig, docAgents] = await Promise.all([
       contextSettings.get(target),
@@ -7844,17 +7878,32 @@ const opsContext = {
     ]);
     const sourceState = resolveEffectiveDocSource(rawConfig, docAgents, effective.cwd, 'skill');
     const agent = backend && DOC_AGENT_IDS.includes(backend) ? backend : null;
-    if (!sourceState.touched && !agent) return skillList(await scanContext(effective, SCAN_OPTIONS));
+    // 候補の並びは Skills だけを使うので、進みを知らせるときは Skills だけを探す
+    const watch = (render) => (progress ? { progress: (p) => progress({ read: p.read, total: p.total, list: () => render(p) }), only: ['skill'], signal } : {});
+    if (!sourceState.touched && !agent) return skillList(await scanContext(effective, { ...SCAN_OPTIONS, ...watch((p) => skillList({ entries: p.entries })) }));
+    const stopped = progress ? await hooksAgents.devinImportsStopped(effective.cwd) : null;
+    const render = (entries, home, devinImportsStopped) => {
+      const matrix = buildDocMatrix({ kind: 'skill', entries, legacyConfig: rawConfig, docAgentsConfig: docAgents, cwd: effective.cwd, home, devinImportsStopped });
+      const chosen = matrix.rows
+        .filter((row) => (agent ? Boolean(row.cells[agent]?.on) : row.anyOn))
+        .map((row) => ({ ...row.chosen, status: 'candidate' }));
+      return skillList({ home, entries: chosen });
+    };
     const [scan, devinImportsStopped] = await Promise.all([
-      scanContext({ cwd: effective.cwd, plan: docScanPlan(effective.plan, 'skill') }, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput() }),
-      hooksAgents.devinImportsStopped(effective.cwd),
+      scanContext({ cwd: effective.cwd, plan: docScanPlan(effective.plan, 'skill') },
+        { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput(), ...watch((p) => render(p.entries, p.home, stopped)) }),
+      progress ? stopped : hooksAgents.devinImportsStopped(effective.cwd),
     ]);
-    const matrix = buildDocMatrix({ kind: 'skill', entries: scan.entries, legacyConfig: rawConfig, docAgentsConfig: docAgents, cwd: effective.cwd, home: scan.home, devinImportsStopped });
-    const entries = matrix.rows
-      .filter((row) => (agent ? Boolean(row.cells[agent]?.on) : row.anyOn))
-      .map((row) => ({ ...row.chosen, status: 'candidate' }));
-    return skillList({ home: scan.home, entries });
+    return render(scan.entries, scan.home, devinImportsStopped);
   },
+  // 入力欄の「/」の候補を、読めた分から返す（コマンド slashSkills の progressive）。同じ場所の 2 つ目の呼び出しは、走っている探索に合流する。
+  // 探索を始めた呼び出しの間だけ探索の錠を持つ（lock。接続ごと）。続き・合流の呼び出しは錠を使わない
+  // lock は接続ごとの錠で、探索の持ち主も兼ねる（同じ接続が別の場所を始めたら、前の探索は止める。接続が切れても止める。skillRuns.abortOwner）
+  skillsProgressive: ({ cwd, backend = null, scan, after, gen, lock = null }) => skillRuns.poll({
+    key: `${cwd ?? ''}\0${backend ?? ''}`, scan, after, gen, owner: lock,
+    start: ({ progress, signal }) => (lock ? lock.run(() => opsContext.skills(cwd, backend, { progress, signal })) : opsContext.skills(cwd, backend, { progress, signal })),
+  }),
+  abortSkills: (lock) => skillRuns.abortOwner(lock),
 };
 
 /**
@@ -10154,6 +10203,7 @@ agentTasks = await createAgentTasks({
     if (!auto && !(model === '' || isModelId(model))) {
       throw new Error(agentT(lng, 'delegation.modelUnknown', { model: args.model, backend: backend.id, models: await knownModelNames(backend, cwd) }));
     }
+    const modelWarning = !auto && typeof args.model === 'string' && args.model ? await fixedModelWarning(backend, model, cwd, endpoint, lng) : null;
     // 選んだモデルを使えなくなっていたら、黙って既定に落とさず断る
     if (auto && model !== args.model) throw new Error(agentT(lng, 'routing.modelUnavailable', { model: args.model, backend: backend.id }));
     // 自動の振り分け・人が選び直した委譲の子の強さは、上書き → 段の既定 → そのモデルに合わせる。
@@ -10212,7 +10262,7 @@ agentTasks = await createAgentTasks({
       if (worktree) await worktreeHost.abandon(worktree.id).catch(() => {});
       throw e;
     }
-    return { backend: backend.id, model, effort, cwd, mode, sessionId, ...(worktree ? { worktree } : {}), ...(routing ? { routing } : {}),
+    return { backend: backend.id, model, effort, cwd, mode, sessionId, ...(modelWarning ? { modelWarning } : {}), ...(worktree ? { worktree } : {}), ...(routing ? { routing } : {}),
       ...(parent?.actor ? { actor: parent.actor } : {}),
       ...(remoteReq ? { requester: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title,
         ...(Array.isArray(remoteReq.childHosts) ? { childHosts: remoteReq.childHosts } : {}) } } : {}) };
@@ -10665,14 +10715,17 @@ function makeBotHost() {
     sessionWorkspaceId: id => conversationWorkspaceId(id),
     refuseBotDelete: id => refuseDelete(id, { bot: true }),
     async deleteChannelSessions(channelId) {
-      const ids = new Set(Object.entries(await store.getAll())
-        .filter(([, meta]) => meta.bot?.channelId === channelId).map(([id]) => id));
+      const entries = Object.entries(await store.getAll());
+      const ids = new Set(entries.filter(([, meta]) => meta.bot?.channelId === channelId).map(([id]) => id));
+      // スレッドの ToDo は「bot とスレッド」の持ち物で、会話を消しても残る。会話を消す前に持ち主を集めて、後で持ち主ごと消す
+      const threadScopes = channelThreadScopes(entries.map(([, meta]) => meta), channelId);
       const options = { bot: true, discardQueued: true };
       for (const id of ids) await refuseDelete(id, options);
       for (const row of schedule.list()) {
         if (row.channelId === channelId || ids.has(row.sessionId)) await schedule.cancel(row.id);
       }
       for (const id of ids) await deleteSessionOf(id, options);
+      for (const id of threadScopes) sessionTodos.removeScope({ kind: 'thread', id });
       threadDrafts.removeChannel(channelId);
     },
     // スレッドを分ける（channels.branchThread）: bot の会話の発言（分けた行）を読み、切り口で会話を分ける
@@ -11005,6 +11058,8 @@ async function prepareTurn(args, hooks, compactionRevision) {
   let plyContext = managed(policy) && acceptsPlyContext(backend, policy);
   let resolvedContext = plyContext ? await resolveRuntime(policy, { ...SCAN_OPTIONS, plyServers: await plyMcp.scanInput(), snapshots: CONTEXT_SNAPSHOTS, locale: agentLocale, agent: backend.id,
     devinImportsStopped: await hooksAgents.importsStoppedFor(backend.id, cwd) }) : null;
+  // 読めなかった・扱えなかったファイルはターンを止めずに渡さない。どのファイルが・なぜ（OS のコード）を server.log に残す（エージェントにはプロンプトで伝える）
+  for (const d of resolvedContext?.report.diagnostics ?? []) console.error(`  context: 渡せなかったファイル（${sessionId ?? '-'}）: ${d.path} — ${d.message}${d.code ? ` (${d.code})` : ''}`);
   // 名前ごとのモデルで、指示・Skills がエージェントそのまま、中継する MCP も止める名前も 0 なら、エージェント任せの道と同じにする
   // （ターンだけの口・中継を起こさない。/ ）
   // off にしたのに止められなかった名前（作業場所の定義・リンクを作れない PC）だけは、エージェント任せの記録にも残す（右パネルの鍵）
@@ -13135,6 +13190,8 @@ wss.on("connection", (ws, req) => {
       sharedWsConnections.delete(ws);
       sharedRecheck.nudge();
     }
+    // 「/」の候補を読んでいる途中なら止める（探索の錠を手放し、要らない読みを続けない）
+    opsContext.abortSkills(wsScanLock);
   });
 
   ws.on("message", async (raw) => {
@@ -13706,7 +13763,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.resume', args);
 
         case 'agentTasks':
-          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, tree: args?.tree, taskIds: args?.taskIds });
+          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds });
         case 'agentTaskInstructions':
           return await viaOp('delegation.instructions', args);
         case 'cancelAgentTask':

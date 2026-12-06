@@ -78,6 +78,21 @@ export default async function (t) {
   rereadFast.build(200);
   rereadFast.shown();
 
+  // スレッド: 1 回の開きで出る channels.read をまとめて数え、描いた行数も載せる
+  const thread = startHistoryOpen({ record: record('thread'), pane: 'thread', sessionId: 't-1', channelId: 'ch-th', at: now() - 1400 });
+  reply({ command: 'invoke', args: { op: 'channels.read', args: { channelId: 'ch-other', threadId: 't-1' } }, ms: 900, bytes: 90000 });   // 別のチャンネル
+  reply({ command: 'invoke', args: { op: 'channels.get', args: { channelId: 'ch-th' } }, ms: 900, bytes: 90000 });                        // 別の命令
+  reply({ command: 'invoke', args: { op: 'channels.read', args: { channelId: 'ch-th', threadId: 't-1' } }, ms: 210, bytes: 5200 });
+  reply({ command: 'invoke', args: { op: 'channels.read', args: { channelId: 'ch-th', threadId: 't-2' } }, ms: 90, bytes: 300 });
+  thread.paint(51);
+  thread.paint(0);
+  thread.shown();
+  // 手前の読み足し（phase: older）: 足した行数と、その 1 回の読みを載せる
+  const older = startHistoryOpen({ record: record('older'), pane: 'thread', sessionId: 't-1', channelId: 'ch-th', phase: 'older', at: now() - 1300 });
+  reply({ command: 'invoke', args: { op: 'channels.read', args: { channelId: 'ch-th', threadId: 't-1', before: 'p-1' } }, ms: 480, bytes: 4000 });
+  older.paint(20);
+  older.shown();
+
   // 読めなかった（失敗は別の印が持つ）: 残さない
   startHistoryOpen({ record: record('cancelled'), pane: 'child', sessionId: 's-cancel', at: now() - 3000 }).cancel();
   // 渡す先が投げても、画面の側へは投げない
@@ -106,6 +121,14 @@ export default async function (t) {
   t.ok('走っているサブエージェントの読み直しは、作り直しが 1 秒以上のときだけ（開いた時間は問わない）', records.get('rereadSlow').length === 1
     && r.phase === 'reread' && r.pane === 'subagent' && r.agentId === 'a-1' && r.buildMs === 1250 && r.replyMs === 300 && r.bytes === 800 && r.served === 300
     && r.olderAuto === undefined && r.oldFirst === undefined && records.get('rereadFast').length === 0, JSON.stringify([...records.get('rereadSlow'), ...records.get('rereadFast')]));
+  const [th] = records.get('thread');
+  t.ok('スレッド: 同じチャンネルの channels.read だけを回数・時間・大きさにまとめ、描いた行数も載せる', records.get('thread').length === 1
+    && th.pane === 'thread' && th.sessionId === 't-1' && th.phase === 'open' && th.reads === 2 && th.readMs === 300 && th.bytes === 5500
+    && th.painted === 51 && th.replyMs === undefined && th.serverMs === undefined, JSON.stringify(records.get('thread')));
+  const [od] = records.get('older');
+  t.ok('スレッドの手前の読み足し: phase が older で、その 1 回の読みと足した行数を持つ（olderAuto は持たない）', records.get('older').length === 1
+    && od.pane === 'thread' && od.phase === 'older' && od.reads === 1 && od.readMs === 480 && od.bytes === 4000 && od.painted === 20
+    && od.olderAuto === undefined && od.oldFirst === undefined, JSON.stringify(records.get('older')));
   t.ok('読めなかったときは残さない', records.get('cancelled').length === 0);
   t.ok('終わった印は返事の見張りを外す（開いたまま溜まらない）', replyWatch.listeners.size === before, String(replyWatch.listeners.size));
 
@@ -115,6 +138,10 @@ export default async function (t) {
   t.ok('history-open の行は、id・数・時間・印だけを残す', clean?.kind === 'history-open' && clean.pane === 'child' && clean.from === 'card'
     && clean.serverMs === 1100 && clean.replyMs === 1300 && clean.bytes === 4567 && clean.served === 3 && clean.total === 10 && clean.olderAuto === 1
     && clean.oldFirst === false && clean.running === true && clean.backend === 'codex' && !/secret|SECRET|leak|Users/.test(cleanText), cleanText);
+  const cleanThread = sanitizeSlowEntry({ ...th, kind: 'history-open', source: 'client', text: 'SECRET BODY', title: 'Secret title', path: 'C:/work/secret.txt' });
+  const cleanThreadText = JSON.stringify(cleanThread);
+  t.ok('history-open: スレッドの行も、窓・回数・時間・描いた行数だけを残す', cleanThread?.pane === 'thread' && cleanThread.reads === 2
+    && cleanThread.readMs === 300 && cleanThread.bytes === 5500 && cleanThread.painted === 51 && !/secret|SECRET|Users/.test(cleanThreadText), cleanThreadText);
   t.ok('history-open: 知らない窓・時間の無い行は捨て、印の形でない id は落とす',
     sanitizeSlowEntry({ kind: 'history-open', pane: 'popup', ms: 2000 }) === null && sanitizeSlowEntry({ kind: 'history-open', pane: 'child' }) === null
     && sanitizeSlowEntry({ kind: 'history-open', pane: 'subagent', ms: 2000, agentId: 'a b/c', from: 'menu', phase: 'boot' })?.agentId === undefined

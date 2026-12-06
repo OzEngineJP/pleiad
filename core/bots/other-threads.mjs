@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { agentT } from '../i18n.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
+import { todoScopeOf } from './todo-scope.mjs';
 
 /** 作業中でないスレッドを載せる、最後の動きからの日数（承認済み 2026-12-04） */
 export const OTHER_THREADS_WINDOW_MS = 3 * 86_400_000;
@@ -57,9 +58,10 @@ const doingOf = (items) => {
  */
 export async function collectRows({ bot, sessionId, cwd, channels, host, runningOf = () => false, now }) {
   const rows = [];
-  const small = async (sid) => {
-    const meta = await host.store.get(sid).catch(() => null);
-    const { items } = host.todos?.list({ id: sid }) ?? { items: [] };
+  const small = async (sid, known) => {
+    const meta = known !== undefined ? known : await host.store.get(sid).catch(() => null);
+    // スレッドの会話の ToDo は「bot とスレッド」の持ち物（候補の切り替えをまたいで 1 つの一覧）
+    const { items } = host.todos?.list(todoScopeOf(sid, meta?.bot)) ?? { items: [] };
     return { meta, counts: turnCounts(items), doing: doingOf(items) };
   };
   const who = bot.icon ? `${bot.icon} ${bot.name}` : String(bot.name ?? '');
@@ -95,12 +97,14 @@ export async function collectRows({ bot, sessionId, cwd, channels, host, running
       const row = index.find((r) => r.threadId === t.threadId);
       if (!row) continue;
       const sid = t.sessions[bot.id];
+      const meta = await host.store.get(sid).catch(() => null);
       const liveState = row.live?.[bot.id] ?? (runningOf(sid) ? 'working' : 'idle');
-      // 作業中でなく、動きが古いスレッドは、子の作業を待つ ToDo があるときだけ読み進める（会話の題・cwd の読み取りは直近のものに限る）
+      // 作業中でなく、動きが古いスレッドは、子の作業を待つ ToDo があるときだけ読み進める（会話の題・cwd の読み取りは直近のものに限る）。
+      // 持ち主は small と同じ変換（会話の脇の記録）から決める
       if (liveState === 'idle' && now - row.lastAt > OTHER_THREADS_WINDOW_MS && row.state === 'idle'
-        && turnCounts(host.todos?.list({ id: sid }).items).task === 0) continue;
+        && turnCounts(host.todos?.list(todoScopeOf(sid, meta?.bot))?.items ?? []).task === 0) continue;
       finish({ key: `${channelId}/${t.threadId}`, kind: 'thread', channelName: channel.name, threadId: t.threadId, sessionId: sid,
-        title: row.title, lastAt: row.lastAt, state: liveState }, await small(sid), liveState !== 'idle');
+        title: row.title, lastAt: row.lastAt, state: liveState }, await small(sid, meta), liveState !== 'idle');
     }
   }
   // DM: bot ごとに会話が 1 本

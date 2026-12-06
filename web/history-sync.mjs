@@ -56,6 +56,9 @@ const samePresent = (a, b) => a === b || presentSig(a) === presentSig(b);
 /** 描く行の並び（buildItems）の 2 つの項目が、同じ行になるか */
 function sameItem(a, b, refsChanged, attachmentsChanged) {
   if (a.kind !== b.kind) return false;
+  // 子の会話の行（追加の指示・依頼）は発言を持たないので、行の中身で比べる
+  if (a.kind === "instruction") return a.instruction?.id === b.instruction?.id && messageSig(a.instruction) === messageSig(b.instruction);
+  if (a.kind === "request") return a.text === b.text && a.at === b.at;
   if (a.kind === "present") return a.pi === b.pi && a.anchorMi === b.anchorMi && samePresent(a.p, b.p);
   if (a.mi !== b.mi || !sameMessage(a.m, b.m)) return false;
   // 発言の本文に取り込んで描く添付（human の提示）が変わった（結び付いた・外れた）
@@ -70,12 +73,13 @@ const compactionOf = (entries) => new Map((entries ?? []).filter(e => ["complete
  * 静かな読み直しで、今の画面の行を先頭から何項目まで残せるか。
  * old が今描いてある側、next が読み直した側（どちらも { messages, presents, compactions, base?, presentBase? }。base は窓の最初の通し番号）。
  * 返すのは { keepItems, items }（items は next の描く行の並び）。1 つも残せなければ null（全部描き直す）。
- * 圧縮の区切りが変わったときは、区切りの後ろの最初の発言から描き直す（区切りの直後の行は「続き」の形を変えるので）
+ * 圧縮の区切りが変わったときは、区切りの後ろの最初の発言から描き直す（区切りの直後の行は「続き」の形を変えるので）。
+ * build は描く行の並びを作る関数（既定は buildItems。子の会話は追加の指示・依頼の行を足した並びを渡す）
  */
-export function retainPlan(old, next) {
+export function retainPlan(old, next, build = buildItems) {
   if (!old.messages?.length) return null;
-  const oldItems = buildItems(old.messages, old.presents ?? [], old.base ?? 0, old.presentBase ?? 0);
-  const items = buildItems(next.messages ?? [], next.presents ?? [], next.base ?? 0, next.presentBase ?? 0);
+  const oldItems = build(old.messages, old.presents ?? [], old.base ?? 0, old.presentBase ?? 0);
+  const items = build(next.messages ?? [], next.presents ?? [], next.base ?? 0, next.presentBase ?? 0);
   const oldRefs = new Set((old.presents ?? []).map(p => p?.reference).filter(Boolean));
   const newRefs = new Set((next.presents ?? []).map(p => p?.reference).filter(Boolean));
   const refsChanged = (text) => typeof text === "string" && text.includes("visualize")

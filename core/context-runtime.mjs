@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { instructionBody, scanContext } from './context-scan.mjs';
 import { DEFAULT_OWNERS, KINDS, SOURCES, containsPath, legacyPlan, matchesGlobs, normalizePlan, pathKey } from './context-settings.mjs';
-import { t, agentT } from './i18n.mjs';
+import { t, agentT, agentLocaleOf, FALLBACK } from './i18n.mjs';
 import { agentOf } from './backends/agents.mjs';
 import { mcpOffBlockedByLinks, nativeMcpOffMode } from './backends/mcp-off-home.mjs';
 import { DOC_AGENT_TRAITS, docToolRequirements } from './backends/context-capabilities.mjs';
@@ -122,6 +122,30 @@ const properties = { type: 'object', properties: { id: { type: 'string' }, full:
  */
 // エージェントに渡す文（前置き・ツールの説明・返り）は会話の言語で引く（agent 名前空間。runtime.locale）。en は以前の英語の固定文と同じ
 const alreadyLine = (locale, label, scope) => agentT(locale, 'context.alreadyProvided', { label, scope });
+/** 渡せなかったファイルの知らせに並べる行の上限（残りは件数だけ。100 件まで残る診断で指示欄を埋めない） */
+const UNREADABLE_NOTICE_LINES = 20;
+/** 会話の記録に残す診断の上限（instructions_for_path で足す分も含めて、探索 1 回の上限と同じ件数） */
+const DIAGNOSTICS_KEPT = 100;
+/**
+ * 探索で読めなかった・扱えなかったファイル（report.diagnostics）の知らせ。無ければ空文字。
+ * 同じファイルは 1 行にし、OS のコード（EBUSY など）のある行を残す（@参照先が読めないと、読めない・参照先を読めないの 2 件になる）
+ */
+function unreadableNotice(locale, diagnostics = []) {
+  const rows = new Map();
+  for (const d of diagnostics) {
+    const key = pathKey(d.path), was = rows.get(key);
+    if (!was || (!was.code && d.code)) rows.set(key, d);
+  }
+  if (!rows.size) return '';
+  const lng = agentLocaleOf(locale) ?? FALLBACK;
+  // i18n-dynamic: context.scan.
+  const reasonOf = d => (d.reason ? t(`context.scan.${d.reason}`, { lng }) : d.message);
+  const lines = [...rows.values()].slice(0, UNREADABLE_NOTICE_LINES).map(d => (d.code
+    ? agentT(locale, 'context.prompt.unreadableLineCode', { path: d.path, reason: reasonOf(d), code: d.code })
+    : agentT(locale, 'context.prompt.unreadableLine', { path: d.path, reason: reasonOf(d) })));
+  if (rows.size > UNREADABLE_NOTICE_LINES) lines.push(agentT(locale, 'context.prompt.unreadableMore', { count: rows.size - UNREADABLE_NOTICE_LINES }));
+  return agentT(locale, 'context.prompt.unreadable', { lines: lines.join('\n') });
+}
 
 /**
  * 前のターンの方針 previous を、今の設定 settings（contextSettings.get の結果）で解き直す。設定の変更を次のターンから効かせるため。
@@ -311,10 +335,11 @@ export async function resolveRuntime(policy, options = {}) {
   const { snapshots, locale, agent = policy.agent ?? null, forceInstructionCoarse = false, devinImportsStopped = false, ...scanOptions } = options;
   const settings = runtimeSettings(policy, { agent });
   const mcpRules = agentMcpRules(settings.plan, agent);
-  // 名前ごとのモデルでは、外部 MCP の設定ファイルが 1 つ壊れていても会話を止めない（そのファイルの名前だけ渡さない）。指示・Skills の失敗は従来どおり止める
+  // 名前ごとのモデルでは、外部 MCP の設定ファイルが 1 つ壊れていても会話を止めない（そのファイルの名前だけ渡さない）。
+  // 指示・Skills のファイルが読めない・扱えない（ほかのプロセスが開いている・frontmatter が壊れている・探索の上限）ときも会話は止めない。
+  // そのファイルを渡さずに続け、記録（report.diagnostics）とエージェントへの知らせ（contextTools）にパスと理由を残す。次のターンは読み直す
   const scan = await scanContext(settings, { ...scanOptions, runtime: true, softMcp: Boolean(mcpRules) });
   const removed = new Set(policy.removedMcp ?? []);
-  if (scan.limited || scan.diagnostics.length) throw new Error(t('context.runtime.unresolved', { detail: scan.diagnostics[0]?.message ?? t('context.runtime.scanLimit') }));
 
   const docActive = docActiveKinds(policy);
   const docInstActive = Boolean(docActive.instruction && agent && policy.rawConfig && policy.docAgents);
@@ -338,6 +363,7 @@ export async function resolveRuntime(policy, options = {}) {
   const instructions = [], conditional = [], skills = [], servers = [], seen = new Set(), names = new Map();
   const suppress = new Set(), nativeNames = new Set();
   if (scan.skipped?.length) report.skipped = scan.skipped.map(({ path: file, message }) => ({ path: file, message }));
+  if (scan.diagnostics.length) report.diagnostics = scan.diagnostics.map(({ path: file, reason, message, code }) => ({ path: file, reason, message, ...(code ? { code } : {}) }));
   // このエージェント自身の設定にある名前と、そのうち止められない名前（shadowed の行も含む）。先に集める
   const ownNames = mcpRules ? mcpRules.ownNamesOf(scan.entries) : new Set();
   const fixedNames = mcpRules ? mcpRules.fixedNamesOf(scan.entries) : new Set();
@@ -485,16 +511,20 @@ export function contextTools(runtime, userPrompt = '') {
   const rules = req.needInstructionsForPath && scoped.length ? agentT(locale, 'context.prompt.scopedRules', { rules: [...new Set(scoped)].join('\n') }) : '';
   const skillList = req.needLoadSkill ? agentT(locale, 'context.prompt.skills', { catalog: catalog || agentT(locale, 'context.prompt.none') }) : '';
   const externalMcp = runtime.servers?.length ? agentT(locale, 'context.prompt.externalMcp') : '';
-  const prompt = [runtime.prompt, descendants, rules, skillList, externalMcp].filter(Boolean).join('\n\n');
+  // 探索で読めなかったファイル。この回は渡していないことを、エージェントに伝える（黙って欠けると、指示や Skill が無いものとして進めてしまう）
+  const unreadable = unreadableNotice(locale, runtime.report?.diagnostics);
+  const prompt = [runtime.prompt, descendants, rules, skillList, externalMcp, unreadable].filter(Boolean).join('\n\n');
   // 量を数えるための内訳（右パネルの「指示の量」）。指示ファイルの本文は記録の行（tokens）で数えるので、
   // ここはファイルを包む文（「〈パス〉の指示（適用範囲: …）:」）と案内、Skills の一覧だけ
   const wrappers = (runtime.instructions ?? []).map(i => agentT(locale, 'context.instructionsFrom', { path: i.path, scope: i.appliesTo ?? agentT(locale, 'context.allDirectories'), content: '' }));
-  const sections = { guide: [...wrappers, descendants, rules, externalMcp].filter(Boolean).join('\n\n'), skills: skillList };
+  const sections = { guide: [...wrappers, descendants, rules, externalMcp, unreadable].filter(Boolean).join('\n\n'), skills: skillList };
   // 渡し済みの控え。prompt を組み立てた後に触る（プロンプトには影響させない）
   const delivered = runtime.delivered ??= {};
   /** 記録の行を「読み込み済み」にし、頼まれた回数を数える（短い一行で返した分も含む） */
   const mark = id => { const row = runtime.report.entries.find(e => e.id === id); if (row) { row.status = 'loaded'; row.calls = (row.calls ?? 0) + 1; } return row; };
-  return { tools, prompt, sections, externalMcp, async call(name, args) {
+  // partial: この回のプロンプトは一部が欠けている（読めないファイルがあった）。会話の最初のプロンプトを記録して使い回すエージェント
+  // （Claude の systemPrompt の記録）に、欠けた回を残させないために使う
+  return { tools, prompt, sections, externalMcp, partial: Boolean(unreadable), async call(name, args) {
     const full = args?.full === true;
     if (name === 'load_skill') {
       const item = active.find(s => s.id === args?.id);
@@ -546,7 +576,12 @@ export function contextTools(runtime, userPrompt = '') {
         if (before === digest && !full) return alreadyLine(locale, item.path, scope);
         return `${before && before !== digest ? agentT(locale, 'context.fileChanged') + '\n' : ''}${agentT(locale, 'context.fileBody', { scope, path: item.path, content: item.content })}`;
       });
-      return textResult(parts.join('\n\n') || agentT(locale, 'context.errors.noMore'));
+      // 子の探索で読めなかったファイル（開始時やこの会話で前に伝えたものは除く）も、止めずに伝え、会話の記録に足す
+      const told = new Set((runtime.report.diagnostics ?? []).map(d => pathKey(d.path)));
+      const fresh = (child.report.diagnostics ?? []).filter(d => !told.has(pathKey(d.path)));
+      if (fresh.length) runtime.report.diagnostics = [...(runtime.report.diagnostics ?? []), ...fresh].slice(0, DIAGNOSTICS_KEPT);
+      const notice = unreadableNotice(locale, fresh);
+      return textResult([parts.join('\n\n') || agentT(locale, 'context.errors.noMore'), notice].filter(Boolean).join('\n\n'));
     }
     throw new Error(agentT(locale, 'context.errors.unknownTool'));
   } };

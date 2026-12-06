@@ -47,7 +47,7 @@ export default async function (t) {
     const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: prompt('pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'fast', task: 'echo:A' }) });
     parent = first.sessionId;
     const plain = JSON.parse(first.events.find(e => e.type === 'tool.result').text);
-    t.ok('一覧の id はそのまま子のモデルになる', (await taskOf(plain.taskId))?.model === 'fast');
+    t.ok('一覧の id はそのまま子のモデルになり、注意は出ない', (await taskOf(plain.taskId))?.model === 'fast' && !plain.modelWarning, JSON.stringify(plain.modelWarning ?? null));
     await settle(plain.taskId);
 
     const callsBefore = fss.existsSync(`${modelsFile}.calls`) ? fss.readFileSync(`${modelsFile}.calls`, 'utf8') : '';
@@ -63,12 +63,24 @@ export default async function (t) {
     const before = (await tasks()).length;
     const unknown = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'no-such-model', task: 'echo:C' });
     t.ok('未掲載モデルもそのまま子へ渡す', !unknown.error && (await taskOf(unknown.taskId))?.model === 'no-such-model', JSON.stringify(unknown));
+    t.ok('未掲載モデルでは、断らずに注意と選べる名前が返る', unknown.modelWarning?.code === 'model_not_in_list'
+      && unknown.modelWarning.model === 'no-such-model' && unknown.modelWarning.backend === 'fake'
+      && Array.isArray(unknown.modelWarning.models) && unknown.modelWarning.models.includes('fast') && unknown.modelWarning.models.includes('smart')
+      && typeof unknown.modelWarning.message === 'string' && unknown.modelWarning.message.length > 0, JSON.stringify(unknown.modelWarning ?? null));
     await settle(unknown.taskId);
     t.ok('未掲載モデルの子を 1 件だけ作る', (await tasks()).length === before + 1);
     const withEffort = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'future-model', effort: 'future-effort', task: 'echo:E' });
     const withEffortTask = await taskOf(withEffort.taskId);
     t.ok('未掲載モデルの明示した段を一覧で断らない', !withEffort.error && withEffortTask?.effort === 'future-effort', JSON.stringify(withEffort));
     await settle(withEffort.taskId);
+
+    // 一覧そのものが読めていない（既定の行だけ）ときは、一覧に無いと決めつけず「確かめられなかった」という注意にする
+    fss.writeFileSync(modelsFile, JSON.stringify({ normal: {}, refreshed: {} }));
+    const unreadable = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'uncharted-model', task: 'echo:F' });
+    t.ok('一覧を読めていないときも受け付け、注意は「確かめられなかった」になる', !unreadable.error
+      && unreadable.modelWarning?.code === 'model_list_unverified' && unreadable.modelWarning.models === null
+      && typeof unreadable.modelWarning.message === 'string' && unreadable.modelWarning.message.length > 0, JSON.stringify(unreadable.modelWarning ?? unreadable));
+    await settle(unreadable.taskId);
 
     const unset = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', task: 'echo:D' });
     const unsetTask = await taskOf(unset.taskId);

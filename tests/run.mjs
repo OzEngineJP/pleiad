@@ -396,6 +396,8 @@ const SUITES = [
   './unit/ops-surface.mjs',
   // 操作の一覧の中身（会話・設定・委譲）・MCP の生成器と橋・pleiad_control の 3 つのエージェントへの渡し方・サーバー越しの HTTP と権限の配線・CLI と pleiad mcp
   './unit/ops-sessions.mjs',
+  // delegation.tasks の tree: 記録を全部読まず索引で子孫だけを引く・返す行と順は全件をなめたときと同じ・親を複数まとめて指定
+  './unit/ops-delegation-tree.mjs',
   // 会話・選べるもの・委譲の続き（sessions.new・abort・setTurnSettings・agents.*・delegation.retry ほか）: 危険度・人だけの項目・画面と AI の形・理由の記録・自分の子だけ
   './unit/ops-conversations.mjs',
   // 別の会話への送信（sessions.send）・送信待ちの取り消しと送り直し・既読: 強さの比べ方・歯止め・送り手の印
@@ -475,6 +477,8 @@ const SUITES = [
   './unit/background-model.mjs',
   // 委譲の行: running は終わっていない・通知が届いていない短い行だけ。会話の分は agentTasks の tree・taskIds で読み、running を重ねる
   './unit/task-cards.mjs',
+  // スレッドの会話の木は 1 回の要求にまとめる（会話の数だけ agentTasks を出さない。Issue #466）
+  './unit/task-tree-batch.mjs',
   './unit/work-support-lifecycle.mjs',
   './unit/server-running-slim.mjs',
   './unit/task-instructions.mjs',
@@ -691,6 +695,9 @@ const SUITES = [
   './unit/claude-connectors-auth.mjs',
   './unit/claude-own-dir.mjs',
   './unit/context-scan.mjs',
+  './unit/skills-progressive.mjs',
+  // 「/」の候補の受け取り側（web/ui/data/skill-stream.mjs）: scan・after・gen の受け渡し・from・SCAN_BUSY の引き直し・古い core の配列・画面が替わったら止まる
+  './unit/skill-stream.mjs',
   './unit/context-claude-json-size.mjs',
   // コンテキストの設定の形式 2 と、形式 1 からの移行（意味が変わらないこと）
   './unit/context-settings.mjs',
@@ -1367,6 +1374,8 @@ const SUITES = [
   './unit/bot-instructions.mjs',
   // ほかのスレッド・DM で進めている自分の作業の一覧（行・作業中は全部・溢れは件数・差分）と todos.list { botId: 'self' }
   './unit/bot-other-threads.mjs',
+  // スレッドの bot の ToDo は「bot とスレッド」の持ち物（#462）: 候補の切り替えで会話が変わっても同じ一覧・委譲の反映・別の bot と混ざらない・チャンネル削除・形式 6 → 7 の移行
+  './unit/bot-thread-todos.mjs',
   // --- memory (S3) ---
   // 正本（markdown・log.jsonl・手で壊した行・墓石・rev）と、索引（FTS5 と、node:sqlite を読み込めないときの走査・壊れた索引の作り直し）
   './unit/memory-store.mjs',

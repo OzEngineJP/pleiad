@@ -20,7 +20,8 @@ if (argv[0] === 'logout') {
   process.exit(0);
 }
 if (argv[0] === 'models') {
-  if (!loggedIn()) { console.error('Not logged in. Run `grok login`.'); process.exit(1); }
+  // 実機（1.0.62）は認証が無くても終了コード 0 で終え、標準出力に未認証と出す
+  if (!loggedIn()) { console.log('You are not authenticated.\n'); }
   console.log('Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5');
   process.exit(0);
 }
