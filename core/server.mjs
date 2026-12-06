@@ -5937,6 +5937,7 @@ async function setAutoPick(args) {
   if (meta.bot || meta.delegation) throw new Error(t('settings.autoPickUnavailable'));
   if (autoPick) {
     if (!meta.autoPick?.on) await store.setSessionData(sessionId, 'autoPick', { on: true, manual: manualPickOf(meta), result: null });
+    emitGlobal({ type: 'sessionsChanged', sessionId, session: sessionView.get(sessionId) });
     return null;
   }
   const manual = meta.autoPick?.manual;
@@ -5947,7 +5948,9 @@ async function setAutoPick(args) {
   // （自動で選ぶときと同じ carryMode。始まりのモード（Bypass・yolo）へ黙って広げない）。同じエージェントなら保存値のまま
   const target = manual.backend !== current.id ? getBackend(manual.backend) : null;
   const carried = target && meta.mode ? carryMode({ fromModes: current.modes(), fromMode: meta.mode, toModes: target.modes() }) : null;
-  return reserveTurnSettings({ sessionId, ...manual, ...(carried ? { mode: carried } : {}), keepPrefs: true });
+  const restored = await reserveTurnSettings({ sessionId, ...manual, ...(carried ? { mode: carried } : {}), keepPrefs: true });
+  emitGlobal({ type: 'sessionsChanged', sessionId, session: sessionView.get(sessionId) });
+  return restored;
 }
 
 /** 次のターンの設定を予約する（sessions.setTurnSettings。WS の setTurnSettings の中身）。予約は nextSettings。返り値は予約（取り消しは null） */

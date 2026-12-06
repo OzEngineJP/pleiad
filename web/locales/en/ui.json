@@ -3553,6 +3553,7 @@
     }
   },
   "composer": {
+    "autoPick": { "label": "Choose agent and model automatically", "value": "Chosen automatically", "chip": "Auto" },
     "destination": {
       "sentAria": "Model: {{backend}} · {{model}}{{effort}}",
       "botAria": "Bot and model: {{name}} ({{backend}} · {{model}}{{effort}})",
