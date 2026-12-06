@@ -95,7 +95,8 @@ export default async function (t) {
     t.ok('壊れた .mcp.json は読み飛ばす（ターンは続き、登録は渡る）', !(broken instanceof Error) && names(broken).join() === 'reg', broken?.message);
     t.ok('読み飛ばした理由が記録に残る', (broken.report?.skipped ?? []).some(s => s.path.endsWith('.mcp.json')), broken.report?.skipped);
     const oldModel = await resolveRuntime(policy(null), { home, plyServers: plyServers(['reg']) }).catch(e => e);
-    t.ok('agents が無い従来の会話は今までどおり、壊れた設定で止まる', oldModel instanceof Error);
+    t.ok('agents が無い従来の会話でも、壊れた設定でターンを止めず、渡せなかったファイルとして記録に残す',
+      !(oldModel instanceof Error) && (oldModel.report?.diagnostics ?? []).some(d => d.path.endsWith('.mcp.json')), oldModel?.message ?? oldModel?.report?.diagnostics);
     const keepOff = await resolveRuntime(policy({ off: { cl: ['claude'] }, spread: {} }), { home, plyServers: plyServers([]), agent: 'claude' });
     t.ok('読み飛ばしても、止めた名前は止めたまま', keepOff.mcp.suppress.includes('cl'), keepOff.mcp);
     await fs.rm(path.join(cwd, '.mcp.json'));

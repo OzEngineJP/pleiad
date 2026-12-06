@@ -311,7 +311,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "8e8a1f8f652d"
+      "input": "feddfa19623f"
     },
     {
       "id": "app.restart",
@@ -2321,7 +2321,7 @@
         }
       },
       "legacyCommand": "slashSkills",
-      "input": "aef6b2aea2a9"
+      "input": "f28527c433c0"
     },
     {
       "id": "delegation.delegate",
@@ -2491,7 +2491,7 @@
         }
       },
       "legacyCommand": "agentTasks",
-      "input": "7e323f4c8002"
+      "input": "bb2ea6dd0e57"
     },
     {
       "id": "delegation.taskSend",

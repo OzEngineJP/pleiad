@@ -80,7 +80,7 @@ export function createHistoryApprovalCards({
    * アプリの承認（permission の computerApp）。見出しは「{エージェント} に「{アプリ}」の操作を許可しますか？」、答えは
    * 「常に許可」（文字だけ）・「拒否」（薄い面）・「この会話で許可」（塗り）。置き場はツールの承認と同じ（塊の最新の行の場所 / 単独のカード）
    */
-  function computerApproval(ev, approval, row) {
+  function computerApproval(ev, approval, row, into = null, { suppressDetails = false } = {}) {
     const heading = approvalHeading(approval);
     const m = el('div', row ? 'tc-appr' : 'm card');
     const project = historyBodies.actionApproval(m);
@@ -92,7 +92,7 @@ export function createHistoryApprovalCards({
     let status, offline, settled;
     const paint = () => project({ computer, heading, allowLabel, alwaysLabel, status, offline, settled,
       inlineId: row ? ev.id : undefined, decide: settle,
-      openDetail: ev.remote ? () => openTask(ev.remote.taskId) : undefined });
+      openDetail: ev.remote && !suppressDetails ? () => openTask(ev.remote.taskId) : undefined });
     const collapse = (text, at) => {
       m.classList.add('done');
       m.closest('.mw')?.classList.add('done');
@@ -154,7 +154,7 @@ export function createHistoryApprovalCards({
       openCards.add(ev.id, { el: m, sending: () => Boolean(status?.sending),
         fold: () => foldApprovalRow(ev.id, { box: m, row, details, host }) });
     } else {
-      placeCard(m, ev, null);
+      placeCard(m, ev, into);
       paint();
       registerRelayCard(ev, { m, isDone: () => Boolean(settled), isSending: () => Boolean(status?.sending),
         drawFold: text => collapse(text), setOnline: online => {
@@ -212,7 +212,7 @@ export function createHistoryApprovalCards({
    * 答えには出したカードの受領証を添える（サーバーが照合する）。押したら「◯◯を送っています…」でボタンを止め、受け取られてから 1 行に畳む
    * （失敗したら押す前の形に戻って押し直せる）。別の端末での回答・取り下げは待ち一覧への反映で畳む。
    */
-  function settingChangeApproval(ev, change) {
+  function settingChangeApproval(ev, change, into = null) {
     const m = el('div', 'm card');
     const project = historyBodies.actionApproval(m);
     const heading = changeHeading(change);
@@ -243,7 +243,7 @@ export function createHistoryApprovalCards({
       }
       if (m.isConnected) collapse(resultText(ok ? 'allowed' : 'denied'));
     }
-    placeCard(m, ev, null);
+    placeCard(m, ev, into);
     paint();
     const resultText = trackSettingCard(ev, m, () => Boolean(status?.sending), collapse, outcome => settingOutcomeText(change, outcome));
     return m;
@@ -254,11 +254,11 @@ export function createHistoryApprovalCards({
    * AI が secrets.request で人に値を頼んだ。値は画面から保存先へ直に送り（secrets.answerRequest）、AI には保存した名前だけが後で届く。
    * カードは承認カードと同じ並びで、ターンが終わっても残る。保存・やめると 1 行に畳む。
    */
-  function secretRequestCard(ev) {
+  function secretRequestCard(ev, into = null) {
     return mountSecretRequest(ev, {
       project: historyBodies.secretRequest,
       actions: historyActions,
-      place: (row, event) => placeCard(row, event, null),
+      place: (row, event) => placeCard(row, event, into),
       track: trackSettingCard,
       formatTime: hhmm,
       alreadyResolved,
@@ -544,8 +544,17 @@ export function createHistoryApprovalCards({
   }
 
   function permissionCard(ev, into = null, { suppressDetails = false } = {}) {
+    if (ev.remote?.hostOnly) return hostOnlyCard(ev, into, { suppressDetails });
+    if (ev.secretRequest?.requestId) return secretRequestCard(ev, into);
+    const settingChange = ev.settingChange ? approvalChange(ev.settingChange) : null;
+    if (settingChange) return settingChangeApproval(ev, settingChange, into);
     if (ev.browserHandoff) return browserHandoffCard(ev, into);
     if (ev.chromeWait && ev.remote) return chromeWaitCard(ev, into, { suppressDetails });
+    const computerApp = ev.computerApp ? approvalApps(ev.computerApp) : null;
+    if (computerApp) {
+      const row = into?.matches?.(".tc") ? into : null;
+      return computerApproval(ev, computerApp, row, row ? null : into, { suppressDetails });
+    }
     if (into?.matches?.(".tc")) return rowApprovalCard(ev, into);
     const m = el("div", "m card");
     const project = historyBodies.permission(m);

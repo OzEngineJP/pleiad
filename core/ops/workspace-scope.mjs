@@ -8,7 +8,7 @@
 // 狭めるもの:
 //   - ctx.sessions（list・rows）と ctx.app（searchSessions・sessionRoots・sentMessages・running）を、そのワークスペースの会話だけに差し替える
 //   - ctx.actorWorkspaceId … 主体のワークスペース（作る bot・会話に付ける。個人は null）
-//   - AI が最上位の入力の欄（sessionId・parentSessionId・sourceSessionId・sessionIds）でほかのワークスペースの会話を名指したら、
+//   - AI が最上位の入力の欄（sessionId・parentSessionId・sourceSessionId・sessionIds・parentSessionIds）でほかのワークスペースの会話を名指したら、
 //     無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。人は断らない（画面は今のワークスペースの会話しか並べない）。
 //     入れ子の欄は、routines の trigger.scope.sessionIds だけを見る（イベントのトリガが見張る会話。ほかの入れ子の欄はここでは見ない）
 //   - 共有ホストのメンバー（ホストのオーナーではない人。createFixedScopeNarrow の nonOwner）は、人でも同じ欄で断る（firstOutsideSession）。
@@ -43,7 +43,7 @@ export function isHostWideWriteOp(op) {
   return true;
 }
 
-/** 会話を名指す、最上位の入力の欄（sessionIds は配列） */
+/** 会話を名指す、最上位の入力の欄（sessionIds・parentSessionIds は配列） */
 export const SESSION_ARG_KEYS = Object.freeze(['sessionId', 'parentSessionId', 'sourceSessionId']);
 
 /** 入力が名指す会話の id（重なりなし） */
@@ -51,6 +51,7 @@ export function namedSessions(args) {
   if (!args || typeof args !== 'object') return [];
   const ids = SESSION_ARG_KEYS.map((key) => args[key]);
   if (Array.isArray(args.sessionIds)) ids.push(...args.sessionIds);
+  if (Array.isArray(args.parentSessionIds)) ids.push(...args.parentSessionIds);
   // routines.create・update のイベントのトリガが見張る会話（trigger.scope.sessionIds。scope: 'all' は文字列で、ここには入らない）
   const watched = args.trigger?.scope?.sessionIds;
   if (Array.isArray(watched)) ids.push(...watched);
@@ -88,6 +89,7 @@ export function narrowDelegation(delegation, allowed, { workspaceId, agent }) {
   return {
     ...delegation,
     list: (owner) => (delegation.list(owner) ?? []).filter(inside),
+    ...(delegation.descendants ? { descendants: (roots) => (delegation.descendants(roots) ?? []).filter(inside) } : {}),
     ...(agent ? {
       get: (taskId, offset) => { const r = delegation.get(taskId, offset); return inside(r) ? r : null; },
       instructions: (taskId) => (inside(delegation.get(taskId)) ? delegation.instructions(taskId) : null),
@@ -266,7 +268,8 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
       narrowed.workspaceScope = createBelongingsScope({ workspaceId, enforce: nonOwner, belongings, locale,
         sessionInWorkspace: async (id) => (await access(workspaceId))(id) });
     }
-    if (readsDelegation(op) && !args?.parentSessionId && !args?.taskIds) {
+    const hasParents = Boolean(args?.parentSessionId || args?.parentSessionIds?.length);
+    if (readsDelegation(op) && !hasParents && !args?.taskIds) {
       narrowed.delegation = narrowDelegation(delegation, await access(workspaceId), { workspaceId, agent: false });
     }
     return Object.keys(narrowed).length ? narrowed : null;
@@ -318,7 +321,8 @@ export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor,
     // AI の op が入力の欄の外で会話を選んだとき（sessions.send の転送先など）に、同じ所の会話かを確かめる
     if (agent) narrowed.sessionInWorkspace = async (id) => (await allowedHere())(id);
     // 人（束縛されない CLI・HTTP）は、画面と同じく名指さない一覧だけを狭める
-    const pinned = !agent && (args?.parentSessionId || args?.taskIds);
+    const hasParents = Boolean(args?.parentSessionId || args?.parentSessionIds?.length);
+    const pinned = !agent && (hasParents || args?.taskIds);
     if (delegation && readsDelegation(op) && !pinned) {
       narrowed.delegation = narrowDelegation(delegation, await allowedHere(), { workspaceId, agent });
     }

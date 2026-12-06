@@ -724,6 +724,17 @@ export function todoTable(db) {
         : prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.followUp.type') = ? AND json_extract(external, '$.followUp.botId') = ?").all(type, botId);
       return rows.map(r => ({ ...todoRow(r), scope: { kind: r.scope_kind, id: r.scope_id } }));
     },
+    /** 会話の bot の脇の記録（session_fields の 'bot'）。無ければ null（core/bots/todo-scope.mjs の持ち主の判定に使う） */
+    botOf(sessionId) {
+      const row = prepared(db, "SELECT value FROM session_fields WHERE session_id = ? AND field = 'bot'").get(sessionId);
+      return row ? parseJson(row.value, null) : null;
+    },
+    /** 同じ bot・スレッドの会話の sessionId（変更を配る先）。消えた会話の行は session_fields ごと消えているので入らない */
+    threadSessions(botId, threadId) {
+      return prepared(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
+        AND json_extract(value, '$.kind') = 'thread' AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.threadId') = ?
+        ORDER BY session_id`).all(botId, threadId).map(r => r.session_id);
+    },
     /** 持ち主の項目を並び順に */
     list(kind, id) { return prepared(db, 'SELECT * FROM todos WHERE scope_kind = ? AND scope_id = ? ORDER BY ord, created_at').all(kind, id).map(todoRow); },
     removeScope(kind, id) {
@@ -732,8 +743,9 @@ export function todoTable(db) {
         prepared(db, 'DELETE FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').run(kind, id);
       });
     },
-    linkedSessions() {
-      return prepared(db, "SELECT DISTINCT scope_id FROM todos WHERE scope_kind = 'session' AND json_extract(external, '$.taskId') IS NOT NULL").all().map(r => r.scope_id);
+    /** 委譲（taskId）を結んだ項目のある持ち主。thread の一覧も含む（会話ごとではない） */
+    linkedScopes() {
+      return prepared(db, "SELECT DISTINCT scope_kind AS kind, scope_id AS id FROM todos WHERE json_extract(external, '$.taskId') IS NOT NULL").all();
     },
     rev(kind, id) { return Number(prepared(db, 'SELECT rev FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').get(kind, id)?.rev ?? 0); },
     /** 持ち主の項目をまとめて書き替え、版を 1 つ上げる（1 つのトランザクション）。新しい版を返す */

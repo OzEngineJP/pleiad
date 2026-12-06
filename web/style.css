@@ -223,6 +223,39 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 :is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.it[aria-disabled=true] .name{color:var(--ink-weak)}
 :is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.it[aria-disabled=true] .desc{white-space:normal}
 :is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .none{padding:6px 10px;font-size:var(--fs-meta);color:var(--ink-weak);cursor:default}
+/* 読み込んだものから順に出す（web/slash-skills.mjs）。待っている間は、見出しを上の端に留めて弧と「読み込み中…」を載せ、
+   その上の端に読んだ割合の棒を置く。一覧の末尾に行は足さない。揃ったら ✓ に変わって薄れ、棒は満ちてから薄れる */
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list){scroll-padding-top:28px}
+/* 印と語は見出しの行の高さを変えない（14px の帯に収める）。出し入れで下の行がずれないように */
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head.sk-pin{position:sticky;top:0;z-index:2;background:var(--surface-paper)}
+/* 留まっている間（下に行が潜っている間）だけ、上の余白の帯を地で覆い、下に（.pop と同じ --shadow の）細い影を落として切れ目を意図に見せる。自然な位置では前の行にかぶらない（web/slash-skills.mjs が .sk-stuck を付ける） */
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list).sk-stuck .head.sk-pin{box-shadow:0 -6px 0 var(--surface-paper),0 5px 8px -5px var(--shadow)}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st{display:inline-flex;align-items:center;gap:6px;min-width:0;align-self:center;height:14px;line-height:14px}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st:empty{display:none}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st>*{animation:sk-fade var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st>.pending-glint{animation:sk-fade var(--dur) var(--ease-out),pending-glint 1.6s var(--ease-organic) infinite}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st .out{opacity:0;transition:opacity var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .n{display:inline-block}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .n.bump{animation:bgc-num-in var(--dur) var(--ease-out)}
+@keyframes sk-fade{from{opacity:0}}
+/* 読み終わった印。会話の ToDo の完了の ✓（td-draw）と同じ形・描き方 */
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-ok{display:inline-grid;place-items:center;width:14px;height:14px;color:var(--ink);flex:none}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-ok svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-ok path{stroke-dasharray:1;stroke-dashoffset:0;animation:td-draw var(--dur) var(--ease-out)}
+/* 一覧の上の端の棒（読んだ割合）。.md-att-up-bar と同じ太さ・色。一覧の最初の行にして sticky で留め、スクロールしても残す */
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.sk-prog{position:sticky;top:0;z-index:3;display:block;height:0;min-height:0;padding:0;margin:0;cursor:default;pointer-events:none}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog::before{content:"";position:absolute;left:-6px;right:-6px;top:-6px;height:6px;pointer-events:none;background:var(--surface-paper)}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list).scrolled .sk-prog::before{height:14px;background:linear-gradient(var(--surface-paper) 6px,transparent)}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog i{position:absolute;left:6px;right:6px;top:-4px;height:2px;border-radius:var(--r-pill);background:var(--surface-2);overflow:hidden;animation:sk-fade var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog i::after{content:"";display:block;height:100%;width:calc(var(--p,0) * 100%);border-radius:inherit;background:var(--fill-primary);color:var(--on-fill);transition:width var(--dur) var(--ease-out);
+  -webkit-mask-image:linear-gradient(90deg,rgba(0,0,0,.55) 35%,#000 50%,rgba(0,0,0,.55) 65%);mask-image:linear-gradient(90deg,rgba(0,0,0,.55) 35%,#000 50%,rgba(0,0,0,.55) 65%);
+  -webkit-mask-size:300% 100%;mask-size:300% 100%;animation:pending-glint 1.6s var(--ease-organic) infinite}
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog.out i{opacity:0;transition:opacity var(--dur) var(--ease-out)}
+/* 届いた行の出方。下から 4px 浮かびながら出る */
+:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.sk-arrive{animation:sk-arrive var(--dur) var(--ease-out)}
+@keyframes sk-arrive{from{opacity:0;transform:translateY(4px)}}
+/* 動きを減らす設定: 光・出方を止める（回転は .run 側、--dur は tokens.css で 0ms になるので、薄れる・伸びるは一瞬で済む） */
+@media (prefers-reduced-motion:reduce){:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.sk-arrive,:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st>*,:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st>.pending-glint,:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog i{animation:none}:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog i::after{animation:none;-webkit-mask-image:none;mask-image:none}:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-ok path{animation:none}}
 /* 選んだ直後だけ、引数の書き方を入力欄の足元に薄く。打ち始めると消える */
 .slash-hint{font-size:var(--fs-xs);color:var(--ink-weak);padding:4px 16px 0;min-height:22px;font-family:var(--font-mono)}
 .slash-hint:empty{padding:0;min-height:0}

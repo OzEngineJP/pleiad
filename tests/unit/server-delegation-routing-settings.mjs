@@ -13,7 +13,7 @@ export default async function (t) {
   await fs.writeFile(path.join(scratch, 'prefs.json'), JSON.stringify({ delegationRouting: { enabled: false } }));
   const server = await startServer({ dataDir: scratch, env: {
     PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
-    FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high',
+    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,claude-opus-5-5-high,gemini-3.8-flash-high,gemini-3.8-pro-high',
     FAKE_AGY_USAGE_DELAY_MS: '1200', PLEIAD_ROUTING_USAGE: 'on',
   } });
   const c = await open({ port: server.port, token: server.token });

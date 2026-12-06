@@ -934,17 +934,20 @@ export function createGrokBackend({ Acp = null, command = () => cliCommand('grok
       child.once('close', code => finish(null, code));
     });
   }
-  /** auth.json の登録、XAI_API_KEY、`grok models` のどれかが通ればログイン済み */
+  /** auth.json の登録、XAI_API_KEY、`grok models` が認証の元（config.toml のモデルごとの API キーなど）を示すのどれかならログイン済み */
   /** 'in' | 'out' | 'unknown'（CLI を起こせなかった・時間切れ。ログインしていないとは言えない） */
   async function signedInState() {
     if (envForScope().XAI_API_KEY) return 'in';
     try {
       if (Object.keys(JSON.parse(fs.readFileSync(path.join(homeForScope(), 'auth.json'), 'utf8'))).length) return 'in';
     } catch {}
-    if (!command()) return 'out';
+    // 接続先専用の GROK_HOME は Pleiad が持ち、XAI_API_KEY も外している。auth.json が無ければ未ログイン
+    if (accountScope || !command()) return 'out';
     let ran = true;
-    const { code } = await runAuth(['models'], { timeoutMs: 10000 }).catch(() => { ran = false; return { code: -1 }; });
-    return !ran ? 'unknown' : code === 0 ? 'in' : 'out';
+    const { code, out, err } = await runAuth(['models'], { timeoutMs: 10000 }).catch(() => { ran = false; return { code: -1, out: '', err: '' }; });
+    if (!ran) return 'unknown';
+    // 1.0.x は認証が無くても終了コード 0 で終え、標準出力に `You are not authenticated.` と出す
+    return code === 0 && !/not authenticated/i.test(`${out}\n${err}`) ? 'in' : 'out';
   }
   async function signedIn() { return (await signedInState()) === 'in'; }
 }

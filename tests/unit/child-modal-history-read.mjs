@@ -40,6 +40,8 @@ export default async function (t) {
     const view = {
       loads, displayLoad: null, historyPane,
       thread: { querySelector: selector => (knobs.live && selector.includes('live:') ? {} : null) },
+      // 静かな読み直しの境目（実例の planFor）: adopt の前・読み直した側で決める
+      planFor(next) { order.push("plan"); return { keepItems: 0, items: [], next }; },
       adopt(data) { order.push("adopt"); historyPane.messages = data.messages; historyPane.presents = data.presents ?? []; historyPane.base = data.base ?? 0; },
       async paint(data, opts) {
         order.push("paint");
@@ -87,9 +89,10 @@ export default async function (t) {
     t.ok("差分: 大きい返事は bulk で頼む（主の静かな読み直しと同じ）", r.calls[0].bulk === true);
     t.ok("差分: つないだ結果は全量と同じ発言になり、画面（adopt → paint）に渡る", same(r.view.historyPane.messages, remote));
     const p = r.paints[0];
-    t.ok("描き方: 静かな読み直し（quiet）・描き替え（plan なし）・取り置きの読み込みを渡す", p.quiet === true && p.plan === undefined && p.id === "child-1" && p.load && r.loads.isPending(p.load) === false);
-    t.ok("順序: 読み込みを始める（begin）→ 頼む（cmd）→ 持ち物にする（adopt）→ 描く（paint）→ 仕上げ（finish・settle・目次）",
-      r.order.join() === "begin,cmd,adopt,paint,finish,settle,toc", r.order.join());
+    t.ok("描き方: 静かな読み直し（quiet）・残す境目（plan。変わる前の側と読み直した側で adopt の前に決める）・取り置きの読み込みを渡す",
+      p.quiet === true && p.plan && p.plan.next?.messages?.length === 42 && p.id === "child-1" && p.load && r.loads.isPending(p.load) === false);
+    t.ok("順序: 読み込みを始める（begin）→ 頼む（cmd）→ 境目を決める（plan）→ 持ち物にする（adopt）→ 描く（paint）→ 仕上げ（finish・settle・目次）",
+      r.order.join() === "begin,cmd,plan,adopt,paint,finish,settle,toc", r.order.join());
   }
   {
     // 手元の先頭がサーバーと違う: サーバーは全量を返し、全量に置き換える（差分の失敗の戻り先は主と同じ）
@@ -326,6 +329,88 @@ export default async function (t) {
     wd.dispose();
   }
 
+  // ---- 完了した子の詳細（client の taskThread）も末尾の 1 窓で読み、2 回目は続きだけ・筋は前の行を残して当てる。上へ巻いたら手前を読む
+  {
+    const { N } = await import("../lib/dom-stub.mjs");
+    const msgs = Array.from({ length: 12 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant", uuid: `q${i}`, text: `本文 ${i}`,
+      at: new Date(Date.UTC(2026, 10, 15, 0, i)).toISOString(),
+    }));
+    const body = new N("div");
+    body.scrollHeight = 1000; body.clientHeight = 500; body.scrollTop = 0;
+    body.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500 });
+    const view = { key: "t:9", item: null };
+    const calls = [];
+    const threads = [];
+    let reply = { messages: msgs, presents: [], base: 0, presentBase: 0, total: 12 };
+    const detail = createClientWorkDetail({
+      $: (id) => id === "workBody" ? body : id === "workDialog" ? { open: true, dataset: {} } : new N("div"),
+      bg: { view },
+      state: { waitingCards: new Map(), current: "root" },
+      conversationSupport: {
+        instructions: async () => ({ instructions: [] }),
+        childTimeline: (id, opt) => { calls.push(["childTimeline", id, opt ?? null]); return Promise.resolve(reply); },
+        watchModal: async () => {},
+      },
+      loadHistory: (args, prev, opts) => { calls.push(["loadHistory", args.sessionId, prev, opts]); return Promise.resolve(reply); },
+      readonlyThread: (messages, opts) => { const th = new N("div"); threads.push({ messages, opts, th }); return th; },
+      workComposer: { offerDraft() {} },
+      syncDialogPanels: () => {},
+      modalPresence: { report() {}, reset() {} },
+    });
+    const item = { source: "task", group: "agent", taskId: "task-9", childId: "child-9", backend: "claude", live: false, request: "お願いします" };
+    view.item = item;
+    const prevRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (fn) => { fn(); return 1; };
+    try {
+      await detail.taskThread(item);
+      t.ok("taskThread: 開くときは末尾の 1 窓を頼む（全量の childTimeline を読まない）",
+        calls[0]?.[0] === "loadHistory" && calls[0][1] === "child-9" && calls[0][2] === null
+        && calls[0][3]?.window === true && calls[0][3]?.bulk === true && !calls.some(c => c[0] === "childTimeline"),
+        JSON.stringify(calls));
+      const first = threads[0]?.opts;
+      t.ok("taskThread: 最初は頼み文を添えた筋を、前に描いた筋なし（into なし）で描く",
+        first?.base === 0 && first?.prompt === "お願いします" && first?.sessionId === "child-9" && first?.reuse === true && first?.into === null,
+        JSON.stringify({ base: first?.base, prompt: first?.prompt, into: first?.into }));
+
+      // 2 回目: 持っている窓の続きだけを頼み、筋は前のものを into に渡す（行を作り直さない）
+      body.append(threads[0].th);
+      reply = { messages: msgs.slice(6).concat([{ role: "assistant", uuid: "qnew", text: "あとから", at: msgs[11].at }]), presents: [], base: 6, presentBase: 0, total: 13 };
+      await detail.taskThread(item);
+      const again = calls[1];
+      t.ok("taskThread: 2 回目は持っている窓を添えて続きだけを頼む",
+        again?.[0] === "loadHistory" && again[1] === "child-9" && again[2]?.base === 0 && again[2]?.messages?.length === 12
+        && again[3]?.window === true && again[3]?.bulk === true, JSON.stringify(again?.slice?.(1)));
+      const second = threads[1]?.opts;
+      t.ok("taskThread: 2 回目は前の筋（into）へ当て、窓の途中なので頼み文は添えない",
+        second?.base === 6 && second?.prompt === null && second?.into === threads[0].th && second?.reuse === true
+        && threads[1].messages.length === 7, JSON.stringify({ base: second?.base, prompt: second?.prompt, into: !!second?.into, n: threads[1]?.messages?.length }));
+      t.ok("taskThread: view は今描いた窓と筋を持つ（次回の続きと遡りの手がかり）",
+        view.task?.childId === "child-9" && view.task?.base === 6 && view.taskThread === threads[1].th);
+
+      // 上へ巻いたら、窓の手前（before = 窓の先頭）を 1 まとまり読んで、前の筋へ足す
+      body.replaceChildren(threads[1].th);
+      const olderReply = { older: true, messages: msgs.slice(0, 6), presents: [], base: 0, presentBase: 0, until: 6, presentUntil: 0, total: 13 };
+      const beforeOlder = calls.length;
+      const prevTimeline = detail.taskThread;
+      reply = olderReply;
+      // taskPull は paintTask が作る。上へのホイールで手前を読む
+      body.dispatchEvent({ type: "wheel", deltaY: -1 });
+      await new Promise((r) => setTimeout(r, 10));
+      const olderCall = calls.slice(beforeOlder).find(c => c[0] === "childTimeline");
+      t.ok("taskThread: 上へ巻いたら窓の手前を 1 まとまり読む（before は窓の先頭）",
+        olderCall?.[1] === "child-9" && olderCall[2]?.older?.before === 6 && olderCall[2]?.older?.count > 0
+        && olderCall[2]?.older?.check && olderCall[2]?.bulk === true, JSON.stringify(olderCall));
+      const third = threads[2]?.opts;
+      t.ok("taskThread: 手前を足したら、前の筋へ当てて窓の先頭を下げる（見ていた行は作り直さない）",
+        third?.base === 0 && third?.into === threads[1].th && third?.splits?.includes(6) && threads[2].messages.length === 13,
+        JSON.stringify({ base: third?.base, into: !!third?.into, splits: third?.splits, n: threads[2]?.messages?.length }));
+      t.ok("taskThread は遡りの読み直しの口を持ったまま", typeof prevTimeline === "function");
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+    }
+  }
+
   // ---- 上へ遡る paintOlder で、oldBase より前へ移る追加の指示行を正しい時系列位置へ描き直す
   {
     const { createConversationView } = await import("../../web/conversation-view.mjs");
@@ -508,6 +593,97 @@ export default async function (t) {
       if (hadRect) rowProto.getBoundingClientRect = prevRect; else delete rowProto.getBoundingClientRect;
       if (hadNext && prevNext) Object.defineProperty(rowProto, "nextElementSibling", prevNext); else delete rowProto.nextElementSibling;
       globalThis.requestAnimationFrame = prevRaf2;
+    }
+  }
+
+  // ---- ターンの終わりの描き直し（#469）: 変わらない行は同じ DOM のまま残し、変わった行と足した行だけ描く
+  {
+    const { createConversationView } = await import("../../web/conversation-view.mjs");
+    const { N } = await import("../lib/dom-stub.mjs");
+    class Row extends N {
+      matches(sel) {
+        const tokens = sel.trim().match(/:not\([^)]*\)|\.[\w-]+|\[[\w-]+(?:="[^"]*")?\]|[a-z]+/gi) ?? [];
+        return tokens.every(tok => {
+          if (tok.startsWith(":not(")) return !this.matches(tok.slice(5, -1));
+          if (tok.startsWith(".")) return this._classes().includes(tok.slice(1));
+          if (tok.startsWith("[")) {
+            const m = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(tok);
+            return m ? (m[2] !== undefined ? this.attrs[m[1]] === m[2] : m[1] in this.attrs) : false;
+          }
+          return this.tagName === tok.toUpperCase();
+        });
+      }
+      querySelectorAll(sel) {
+        const parts = sel.replace(/^:scope\s*>?\s*/, "").trim().split(/\s*>\s*|\s+/);
+        const direct = /^:scope\s*>/.test(sel);
+        const out = [];
+        const walk = (n, depth) => {
+          for (const c of n.children) {
+            if (this.matches.call(c, parts.at(-1))) out.push(c);
+            if (!direct || depth > 0) walk(c, depth + 1);
+          }
+        };
+        walk(this, 0);
+        return out;
+      }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+      getBoundingClientRect() { return { top: 0, bottom: 20, height: 20, left: 0, right: 100, width: 100 }; }
+    }
+    const mk = (tag, cls) => { const n = new Row(tag); if (cls) n.className = cls; return n; };
+    const thread = mk("div", "thread");
+    thread.append(mk("svg", "spine"));
+    const log = mk("div", "log");
+    log.scrollHeight = 1000; log.clientHeight = 500; log.scrollTop = 0;
+    const hookMap = {
+      userMsg: (text) => { const m = mk("div", "m user"); const w = mk("div", "who"); w.append(mk("span")); const b = mk("div", "body"); b.textContent = text; m.append(w, b); return m; },
+      aiMsg: (m) => { const r = mk("div", "m ai"); r.textContent = m?.text ?? ""; return r; },
+      historyRow: (m) => { const r = mk("div", "m"); r.textContent = m?.text ?? ""; return r; },
+      renderPresent: () => mk("div", "m"), spine: () => mk("svg", "spine"),
+      historyBodies: { assistant(t, text) { const b = mk("div", "body"); b.dataset.raw = text; b.textContent = text; t.append(b); }, older() {}, commit() {} },
+      isBusy: () => false, isLoadingSession: () => false, isEditing: () => false,
+      currentSession: () => "c-turn", backendVocab: () => null,
+      settle: (fn) => fn?.(), schedule: (fn) => fn(), cancelFrame: () => {},
+      onViewport: () => () => {}, resizeComposer: () => () => {},
+      clearRunningTools: () => {}, updateRunningCount: () => {}, syncToolExpandAll: () => {}, updateBranches: () => {}, syncEdit: () => {},
+    };
+    const view = createConversationView({
+      sessionId: "c-turn", role: "child", log, thread, frame: mk("div", "frame"),
+      hooks: new Proxy(hookMap, { get: (t, k) => (k in t ? t[k] : () => undefined) }),
+    });
+    const prevRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => 1;
+    try {
+      const msgs = Array.from({ length: 12 }, (_, i) => ({
+        role: i % 2 === 0 ? "user" : "assistant", uuid: `t${i}`, text: i === 4 ? "途中の指示" : `本文 ${i}`,
+        at: new Date(Date.UTC(2026, 10, 15, 0, i)).toISOString(),
+      }));
+      const inst = { id: "turn-1", text: "途中の指示", at: Date.parse(msgs[4].at), state: "delivered", nativeId: msgs[4].uuid };
+      view.setInstructions([inst]);
+      const data1 = { messages: msgs, presents: [], base: 0, total: 12, presentBase: 0 };
+      view.adopt(data1);
+      const res = await view.paint(data1, { id: "c-turn" });
+      view.finish(res, {});
+      const painted = () => new Map([...thread.children].filter(c => c.dataset?.h && c.dataset?.key).map(c => [c.dataset.key, c]));
+      const before = painted();
+      t.ok("準備: 12 発言と途中の指示の行が描けている（届いた発言の行は指示の行に置き換わる）", before.size === 12 && before.has("instruction:turn-1") && !before.has("m:4"), JSON.stringify([...before.keys()]));
+
+      const msgs2 = msgs.map((m, i) => i === 10 ? { ...m, text: "本文 10（確定）" } : m);
+      msgs2.push({ role: "assistant", uuid: "t-new", text: "ターンの終わりの答え", at: new Date(Date.UTC(2026, 10, 15, 1, 0)).toISOString() });
+      const data2 = { messages: msgs2, presents: [], base: 0, total: 13, presentBase: 0 };
+      const plan = view.planFor(data2);                 // adopt の前（syncModalChildHistory と同じ）
+      view.adopt(data2);
+      const res2 = await view.paint(data2, { id: "c-turn", quiet: true, plan });
+      view.finish(res2, { quiet: true });
+      const after = painted();
+      const kept = [...before].filter(([k, node]) => after.get(k) === node).map(([k]) => k);
+      const fresh = [...after.keys()].filter(k => !kept.includes(k));
+      t.ok("ターンの終わり: 残す境目（plan）があり、先頭から変わらない行は同じ DOM のまま残る", plan && plan.keepItems > 0 && kept.length >= 10, `keepItems=${plan?.keepItems} kept=${kept.length}`);
+      t.ok("ターンの終わり: 描き直すのは変わった行と足した行だけ（残した行を全部描き直さない）", fresh.length <= 3 && fresh.includes("m:10") && fresh.includes("m:12"), JSON.stringify(fresh));
+      t.ok("ターンの終わり: 途中の指示の行も残る（子の筋の添字がずれない）", kept.includes("instruction:turn-1"), JSON.stringify([...after.keys()]));
+      t.ok("ターンの終わり: 行の並びは全量を描いたときと同じ", JSON.stringify([...after.keys()]) === JSON.stringify(["m:0", "m:1", "m:2", "m:3", "instruction:turn-1", "m:5", "m:6", "m:7", "m:8", "m:9", "m:10", "m:11", "m:12"]), JSON.stringify([...after.keys()]));
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      view.dispose();
     }
   }
 }
