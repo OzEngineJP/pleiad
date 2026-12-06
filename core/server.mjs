@@ -10846,9 +10846,13 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 自動で選ぶ会話では、送信が運ぶ承認モード（args.mode）も使わない（人が選ぶのは予約か会話の保存値）
   const autoVocab = auto ? getBackend(auto.target.backend)?.modes() : null;
   let reserved = auto ? { ...userReserved, ...auto.target, ...(userReserved?.mode && autoVocab && !autoVocab[userReserved.mode] ? { mode: undefined } : {}) } : userReserved;
-  // bot の会話に予約された作業場所は、ターンの始まりに実パスで確かめ直す（選んだ後に bot のフォルダーから外れていたら予約を打ち消し、今のフォルダーのまま動かす）
+  // bot の会話に予約された作業場所は、ターンの始まりに実パスで確かめ直す（選んだ後に bot のフォルダーから外れていたら予約を打ち消し、今のフォルダーのまま動かす）。
+  // 通ったときは、検査に使った実パスで走らせる（検査のあとに junction・symlink が差し替わっても、通ったものと別の場所では動かさない）
   if (sessionId && reserved?.cwd && botHost && (await store.get(sessionId).catch(() => null))?.bot) {
-    if (!(await botHost.reservedCwdAllowed(sessionId, reserved))) {
+    const checkedCwd = await botHost.reservedCwdFor(sessionId, reserved);
+    if (checkedCwd) {
+      if (checkedCwd !== reserved.cwd) reserved = { ...reserved, cwd: checkedCwd };
+    } else {
       const { cwd: _drop, ...rest } = reserved;
       reserved = rest;
       if (userReserved?.cwd && !args?.settings) {

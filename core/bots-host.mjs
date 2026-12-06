@@ -262,7 +262,8 @@ export function createBotHost(deps) {
         await enablement.requireEnabled();
         return dispatch.setThreadPlace(args);
       } }),
-    reservedCwdAllowed: guard('reservedCwdAllowed', (sessionId, reserved) => dispatch.reservedCwdAllowed(sessionId, reserved), false),
+    // 予約された作業場所の確かめ直し。通れば検査に使った実パス、通らない・壊れたときは null（閉じる側）
+    reservedCwdFor: guard('reservedCwdFor', (sessionId, reserved) => dispatch.reservedCwdFor(sessionId, reserved), null),
     // 人格とフォルダーは bots（S2）、末尾の notes は dispatch（S4。記憶の差分など）。bot の会話でなければどちらも空
     turnExtras: guard('turnExtras', async (turn) => {
       const setup = await bots.turnSetup(turn);
