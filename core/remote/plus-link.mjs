@@ -86,9 +86,10 @@ export class AdmissionError extends Error {
  * @param {Function} [o.now]
  * @param {number} [o.admitLimit]      1 時間の申し込みの上限（既定 20）
  * @param {number} [o.admitWindowMs]   上限を数える窓（既定 1 時間）
+ * @param {Record<string, boolean>} [o.capabilities]  host の券に載せる共有ホストの宣言（既定は SHARED_HOST_CAPABILITIES＝今は空。試験が ON を渡す）
  */
 export function createPlusLink({ session, verifier, issuer = null, ticketVerifier = null, remote, verifyAdmission = null, browserOrigin = 'https://app.pleiad.dev', onAdmitted = () => {}, onHostLost = () => {}, log = () => {},
-  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000 } = {}) {
+  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, capabilities = SHARED_HOST_CAPABILITIES } = {}) {
   const origin = URL.canParse(browserOrigin) ? new URL(browserOrigin) : null;
   const allowedBrowserOrigin = origin?.origin === browserOrigin && (
     origin.protocol === 'https:' || (origin.protocol === 'http:' &&
@@ -353,7 +354,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       let out = null;
       if (issuer) {
         // 共有ホストの宣言（capabilities.sharedHost）は host の券に毎回載せる。載せないと Plus は非オーナーを通さない
-        try { out = await issuer.issue({ purpose: 'host', keyPair: identity, hostId: identity.hostId, capabilities: SHARED_HOST_CAPABILITIES }); }
+        try { out = await issuer.issue({ purpose: 'host', keyPair: identity, hostId: identity.hostId, capabilities }); }
         catch (e) {
           const v = issueRefusal(e);
           if (v?.error) throw Object.assign(new Error(v.error.message), { linkError: v.error });

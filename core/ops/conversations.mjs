@@ -456,7 +456,7 @@ export const conversationOps = [
       const id = targetOf(ctx, given);
       if (!(await ctx.conversations.outbox(id)).some((m) => m.id === messageId))
         throw new OpError('MESSAGE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MESSAGE_NOT_FOUND', { id: messageId }));
-      await fromHost(() => ctx.conversations.messageAction(id, messageId, action));
+      await fromHost(() => ctx.conversations.messageAction(id, messageId, action, ctx.principal?.by === 'agent' ? { callerSessionId: ctx.principal.sessionId } : undefined));
       const item = (await ctx.conversations.outbox(id)).find((m) => m.id === messageId);
       return { sessionId: id, messageId, status: String(item?.status ?? '') };
     },

@@ -59,6 +59,7 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  * @param {(tenantIds: string[]) => void} [o.onWorkspacesRemoved] 共有していた組織から外されたとき（GET /v1/hosts の workspaces の差分。受け口は core/remote/shared-host.mjs）
  * @param {() => Promise<string|null>} [o.syncPublicKey] 同期の公開鍵（raw 32 バイトの base64url）。無ければ送らない
  * @param {() => Promise<1|2|null>} [o.apiAdmission] api の受け入れの版（/v1/auth/config の admission。null = 前の版の api）
+ * @param {Record<string, boolean>} [o.capabilities]  共有ホストの宣言（既定は shared-host.mjs の SHARED_HOST_CAPABILITIES。試験が ON を渡す）
  * @param {(line: string) => void} [o.log]
  * @param {number} [o.retryMs]  ネットの誤り・5xx のやり直しの間隔（既定 1 分）
  * @param {number} [o.recheckMs]  登録が外れていないかの見直しの間隔（既定 30 分。0 で見直さない）
@@ -66,7 +67,8 @@ const PLATFORM = { win32: 'win32', darwin: 'darwin', linux: 'linux' };
  */
 export function createPlusHost({ session, store, appVersion = '', platform = process.platform,
   hostName, plusDevices, onHostState = () => {}, onWorkspacesRemoved = () => {}, log = () => {}, retryMs = 60_000, recheckMs = 30 * 60_000,
-  syncPublicKey = async () => null, apiAdmission = async () => null, timers = { setTimeout, clearTimeout, setInterval } } = {}) {
+  syncPublicKey = async () => null, apiAdmission = async () => null, capabilities = SHARED_HOST_CAPABILITIES,
+  timers = { setTimeout, clearTimeout, setInterval } } = {}) {
   let host = { state: 'none', hostId: null, error: null };
   let chain = Promise.resolve();
   let activeRegistration = null;
@@ -171,7 +173,8 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
       proof: proofFor({ privateKey: identity.privateKey, hostId, nonce: challenge.nonce, serverPublicKey: challenge.serverPublicKey, purpose: 'register' }),
       publicKey,
       ...body,
-      capabilities: SHARED_HOST_CAPABILITIES,   // 共有ホストの宣言。PUT のたびに送る（載せなければ「何もできない」扱い）
+      // 共有ホストの宣言。宣言が ON の間は PUT のたびに送る（載せなければ「何もできない」扱い）。OFF（SHARED_HOST_DECLARED）なら載せない
+      ...(capabilities && Object.keys(capabilities).length ? { capabilities } : {}),
       ...(syncPub ? { syncPublicKey: syncPub } : {}),
     };
     const out = await sendHost('PUT', `/v1/hosts/${hostId}`, put);

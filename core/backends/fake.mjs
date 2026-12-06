@@ -638,6 +638,11 @@ export const backend = {
         const abort = signal?.signal;
         if (abort?.aborted) { stop(); resolve(); } else abort?.addEventListener?.("abort", () => { stop(); resolve(); }, { once: true });
       });
+      if (signal?.signal?.aborted) {
+        if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.updateSecrets = null; }
+        emit({ type: "turnResult", outcome: "aborted" });
+        return { sessionId: id };
+      }
     }
     const limitTurn = plain || /^(?:echo|ply|steps):/.test(text) ? null : /\bLIMIT_TURN:(\d+)/.exec(text)?.[1];
     if (!plain && (text.startsWith('limit ') || limitTurn)) {
