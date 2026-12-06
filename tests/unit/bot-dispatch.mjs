@@ -1371,6 +1371,48 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
           : 'bot: [[no-reply]] だけを出して上限で終わったときは、黙ると決めたものとして次の候補へ渡し直さない',
         reruns.length === 0, JSON.stringify(w.started.map(({ args }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 80) }))));
       }
+      // #436: inbox を通らないターンに相乗りした quiet リアクションがあるときの、上限での次の候補への切り替え。
+      // 内部のターン（委譲の通知）なら、通知とリアクションを一緒に次の会話へ移す。人が直接送ったターン（項目は相乗りしたリアクションだけ）なら、
+      // リアクションは元の会話の送信待ちへ戻し、ターンの投稿を取り下げず、次の候補へ移さない
+      for (const kind of ['internal', 'human']) {
+        const w = world('none', { realStart: true });
+        const bot = await w.d.bots.get({ botId: 'b_1' });
+        bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
+        w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+        w.d.bots.createSession = async () => { w.sessions.s2 = { bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } }; return { sessionId: 's2' }; };
+        w.turns.delete('s1');
+        w.posts[0].reactions = { '👍': [{ kind: 'human' }] };
+        await w.d.inbox.add({ sessionId: 's1', botId: 'b_1', channelId: 'c_1', threadId: 'p_root', postId: 'p_root', reaction: { emoji: '👍', by: { kind: 'human' }, byKey: 'human', at: 1, quiet: true } });
+        const notice = '<task-notice>子の作業が終わりました。結果は 3 件です。</task-notice>';
+        const turn = { info: { sessionId: 's1' }, agentLocale: 'ja', usage: {}, stream: {},
+          ...(kind === 'internal' ? { userInitiated: false, internalPrompt: notice, promptAccepted: true } : { userInitiated: true }) };
+        const extra = await w.d.turnExtras(turn);
+        const thumb = (text) => String(text).split('reaction="👍"').length - 1;
+        t.ok(`bot: 上限の前提（${kind}）: inbox を通らないターンに pending な quiet リアクションが相乗りする`,
+          thumb(extra.notes.join('\n')) === 1 && (await w.d.inbox.list({ sessionId: 's1', status: 'delivering' })).length === 1, JSON.stringify(extra.notes));
+        await w.d.onTurnEnd(turn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        const items = await w.d.inbox.list({});
+        const reaction = items.filter((i) => i.reaction);
+        const starts = w.started.filter(({ args }) => args.sessionId === 's2');
+        const seenOnS2 = starts.map(({ args }) => thumb(args.prompt)).reduce((a, b) => a + b, 0);
+        const dump = JSON.stringify({ items, starts: w.started.map(({ args }) => ({ sessionId: args.sessionId, prompt: args.prompt?.slice(0, 300) })), posts: w.posts.map((p) => ({ id: p.id, state: p.state, notice: p.notice?.kind })) });
+        if (kind === 'internal') {
+          t.ok('bot: 内部のターン（委譲の通知）が相乗りしたリアクション付きで上限になったら、通知を次の候補の会話へ移して始める',
+            starts.length === 1 && starts[0].args.prompt.includes(notice) && starts[0].hooks?.internal === true && w.threads['c_1/p_root'].sessions.b_1 === 's2', dump);
+          t.ok('bot: 相乗りしたリアクションも次の会話へ移り、元の会話には残らず、二重に渡らない（次の会話の入力に 1 回だけ）',
+            reaction.length === 1 && reaction[0].sessionId === 's2' && !items.some((i) => i.sessionId === 's1' && i.status !== 'sent')
+            && seenOnS2 === 1, dump);
+        } else {
+          t.ok('bot: 人が直接送ったターンが上限になっても、相乗りしたリアクションだけを次の候補へ移さず、始め直さない',
+            starts.length === 0 && w.started.length === 0, dump);
+          // リアクションは、元の会話の送信待ちに戻った後、ほかの送信待ちと同じく次の候補の会話へ付いて行く（消えず・1 件のまま・起こす力は無いので始めない）。
+          // 渡し直し（limitSwitched）ではなく、途中で止めた扱い（limitStopped）になる
+          const line = w.posts.find((p) => p.author.kind === 'system' && p.notice);
+          t.ok('bot: そのリアクションは消えず 1 件のまま次の候補の送信待ちへ付いて行き、人のターンは渡し直しにならない（止めた扱い）',
+            reaction.length === 1 && reaction[0].sessionId === 's2' && reaction[0].status === 'pending' && line?.notice.kind === 'limitStopped', dump);
+        }
+      }
       // E1-2（Antigravity）: 会話を続けるときに人格（エージェント定義）を渡し直しても最初の指示のまま動くので、人格を直した後の最初のターンに、新しい人格を末尾の文脈として渡す
       {
         const mk = (backend) => {

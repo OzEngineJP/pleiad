@@ -55,6 +55,10 @@ export default async function (t) {
       'Please react 👍 to approve.',
       'Give a thumbs up 👍 to merge.',
       'Respond with 👍 or 👎.',
+      '進めてよければ 👍 を付けると進めます。',
+      '問題なければ 👍 を押せば進めます。',
+      'Reply 👍 to confirm.',
+      '👍 or 👎 to approve',
     ];
     const reactionAskNo = [
       '✅ テスト通過',
@@ -69,6 +73,15 @@ export default async function (t) {
       '`よければ 👍 をください`',
       '> よければ 👍 をください\n了解しました。',
       '🎉 をください',
+      // 完了報告: 行頭の絵文字の後に普通の文が続くだけ（絵文字が依頼の目的語ではない）
+      '✅ 確認をお願いします',
+      '✅ 修正しました。ご確認ください。',
+      '✅ 対応完了。レビューをお願いします。',
+      '❌ 失敗: 原因を教えてください',
+      '⭕ 対応済み。お知らせください',
+      '✅ マージ済み。リアクション機能を実装しました。',
+      '💯 …リアクションをいただけました',
+      '💯 で完了。確認をお願いします',
     ];
     t.ok('問いかけの投稿: 答えの絵文字とリアクション依頼が同じ行にある',
       reactionAskYes.every(asksQuestion), JSON.stringify(reactionAskYes.filter((s) => !asksQuestion(s))));
