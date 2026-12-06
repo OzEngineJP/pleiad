@@ -343,7 +343,8 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     let rec = try device.store.host(target.hostId, via: "plus")
                     let currentState = device.proxy(target.hostId)?.link.state
-                    if currentState == "revoked" || (try device.store.credentials(target.hostId, via: "plus")) == nil ||
+                    let creds = try device.store.credentials(target.hostId, via: "plus")
+                    if currentState == "revoked" || creds == nil ||
                        rec?.revokedAt != nil || rec?.reapproveAt != nil {
                         try self.admitPc(device, host)
                     }
