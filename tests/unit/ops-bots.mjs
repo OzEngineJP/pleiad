@@ -36,7 +36,7 @@ function fake(dataDir, { dmFails = false } = {}) {
   const calls = { dm: [], archive: [], update: [], conversations: [], events: [], reserved: [] };
   const channels = {
     createDm: async ({ bot }) => { if (dmFails) throw new Error('channels.createDm is not implemented yet'); calls.dm.push(bot.id); return { id: `c_dm_${bot.id}`, kind: 'dm', name: bot.name, cwd: null }; },
-    get: async ({ channelId }) => ({ id: channelId, kind: 'dm', name: 'dm', cwd: null }),
+    get: async ({ channelId }) => (String(channelId).startsWith('c_none') ? null : { id: channelId, kind: String(channelId).startsWith('c_room') ? 'channel' : 'dm', name: 'dm', cwd: null }),
     update: async (args, author) => { calls.update.push({ ...args, author }); },
     archive: async (args) => { calls.archive.push(args); },
   };
@@ -105,6 +105,13 @@ export default async function (t) {
         .map((a) => call(human, 'bots.create', a)))).every((r) => !r.ok && r.code === 'INVALID'));
     t.ok('バックエンドを省くと既定（先頭）', (await call(human, 'bots.create', { name: 'Default' })).result.backend === 'claude');
     t.ok('アイコンを省いて作ると未設定', (await f.service.list()).find((b) => b.name === 'Default').icon === '');
+
+    // ---- 心拍の投稿先（pulse.channelId）: 無い部屋は CHANNEL_NOT_FOUND（ほかの所の部屋と同じ断り）。DM は INVALID のまま
+    const pulseNone = await call(human, 'bots.update', { botId: owl, pulse: { channelId: 'c_none_such' } });
+    const pulseDm = await call(human, 'bots.update', { botId: owl, pulse: { channelId: `c_dm_${owl}` } });
+    const pulseRoom = await call(human, 'bots.update', { botId: owl, pulse: { channelId: 'c_room_1' } });
+    t.ok('bots.update: pulse.channelId が無い部屋なら CHANNEL_NOT_FOUND・DM は INVALID・部屋は通る',
+      !pulseNone.ok && pulseNone.code === 'CHANNEL_NOT_FOUND' && pulseNone.error.includes('c_none_such') && !pulseDm.ok && pulseDm.code === 'INVALID' && pulseRoom.ok, JSON.stringify([pulseNone, pulseDm, pulseRoom]));
 
     // ---- AI が作る: 承認が要る
     const asking = { ...agent('ask'), mode: MODES.ask };

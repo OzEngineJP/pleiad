@@ -69,4 +69,15 @@ export const statusOps = [
     legacyCommand: 'renameStatus',
     handler: (ctx, { from, to }) => fromHost(() => ctx.statuses.rename(from, to ?? '', ctx.actor)),
   }),
+
+  // 人が替えた・消したグループの記録（90 日分）。複数のホストの画面が、改名の時に届かなかったホストの旧名を直すために読む。AI には出さない
+  defineOp({
+    id: 'statuses.renames',
+    summary: 'agent:ops.statuses.renames.summary',
+    risk: 'read',
+    input: z.object({}),
+    output: z.object({ renames: z.array(z.object({ from: z.string(), to: z.string().nullable(), at: z.string(), by: z.enum(['human', 'agent']) })) }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: async (ctx) => ({ renames: await fromHost(() => ctx.statuses.renames()) }),
+  }),
 ];

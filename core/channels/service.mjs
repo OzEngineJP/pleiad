@@ -58,7 +58,7 @@ import { isUnreadCompletion } from '../../web/unread.mjs';
 import { EMOJI_RE } from '../../web/emoji.mjs';
 import { replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER, threadGroups } from '../../web/channels/thread-folders.mjs';
-import { authorKey, isAuthor, isId, newId, POST_STATES } from './types.mjs';
+import { authorKey, channelWorkspaceId, isAuthor, isId, newId, POST_STATES } from './types.mjs';
 import { createChannelStore } from './store.mjs';
 import { createThreadStore, emptyThread, threadTitle } from './threads.mjs';
 import { parseMentions } from './mentions.mjs';
@@ -160,8 +160,25 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
 
   const bots = async () => { try { return (await listBots?.()) ?? []; } catch { return []; } };
   const autoTitle = (root, titleBots) => threadTitle(root.text, { bots: titleBots, attachments: root.attachments });
-  // bot の投稿は、bot を呼ぶのが行頭の半角の @ だけ（strict）。人は全角の ＠ も文中も数える
-  const resolveMentions = async (text, author) => parseMentions(text, await bots(), { strict: author?.kind === 'bot' }).mentions;
+  // チャンネルの持ち主のワークスペース（個人は null）。DM は bot に従い、それ以外は channel.workspaceId（無ければ個人。一時チャットも個人）
+  const workspaceOfChannel = (channel, botList) => channelWorkspaceId(channel, (id) => botList.find((b) => b.id === id)?.workspaceId);
+  /** 持ち主のワークスペースを欄にして返す（DM は bot の持ち主を写す。個人は欄なし）。外へ返す定義の形 */
+  const owned = (channel, botList) => {
+    const workspaceId = workspaceOfChannel(channel, botList);
+    const { workspaceId: _stored, ...rest } = channel;
+    return workspaceId ? { ...rest, workspaceId } : rest;
+  };
+  /** そのチャンネルの持ち主のワークスペースにいる bot（@ の解き方・メンバーの検査の範囲。plain は含めない: listBots が返さない） */
+  // 一時チャット（home）は個人のものだが、チームのワークスペースの画面の一時チャットにもチームの bot が居る。そこは書く側（actorWorkspaceId）の範囲で解く
+  // （書く側が分からない呼び出し = 画面・bot の中の処理は、今までどおり全部）
+  const botsOf = async (channel, actorWorkspaceId) => {
+    const all = await bots();
+    if (channel.home) return actorWorkspaceId === undefined ? all : all.filter((b) => (b.workspaceId ?? null) === actorWorkspaceId);
+    const ws = workspaceOfChannel(channel, all);
+    return all.filter((b) => (b.workspaceId ?? null) === ws);
+  };
+  // bot の投稿は、bot を呼ぶのが行頭の半角の @ だけ（strict）。人は全角の ＠ も文中も数える。チャンネルの持ち主のワークスペースの bot だけを解く
+  const resolveMentions = async (text, author, channel, actorWorkspaceId) => parseMentions(text, channel ? await botsOf(channel, actorWorkspaceId) : await bots(), { strict: author?.kind === 'bot' }).mentions;
 
   async function need(channelId) {
     const channel = typeof channelId === 'string' ? await store.channel(channelId) : null;
@@ -190,9 +207,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     if (ids.length > LIMITS.members) throw invalid(`members has more than ${LIMITS.members} bots`);
     return ids;
   }
-  async function checkMembers(ids) {
+  /** メンバーは同じ PC の bot で、チャンネルと同じワークスペースのものだけ（ほかのワークスペースの bot は無い bot と同じ断り方） */
+  async function checkMembers(ids, workspaceId = null) {
     if (!ids.length || !listBots) return;
-    const known = new Set((await bots()).map((b) => b.id));
+    const known = new Set((await bots()).filter((b) => (b.workspaceId ?? null) === (workspaceId ?? null)).map((b) => b.id));
     const unknown = ids.filter((id) => !known.has(id));
     if (unknown.length) throw invalid(`unknown bot: ${unknown.join(', ')}`);
   }
@@ -303,6 +321,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     async list() {
       const [channels, reads, threads] = await Promise.all([store.channels(), store.allReadStates(), threadStore.list()]);
       const threadReads = new Map(threads.map((th) => [`${th.channelId}\n${th.threadId}`, th.readAt ?? 0]));
+      const botList = await bots();
       return Promise.all(channels.map(async (channel) => {
         const read = { readAt: 0, mentionAt: 0, ...reads[channel.id] };
         let unread = 0, directUnread = 0, mentions = 0;
@@ -316,7 +335,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           }
           if (p.at > (replyReadAt ?? read.mentionAt) && p.mentions?.includes('you')) mentions++;
         }
-        return { ...shown(channel), unread, directUnread, mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
+        return { ...owned(shown(channel), botList), unread, directUnread, mentions, threadsWorking: threads.filter((t) => t.channelId === channel.id && t.state === 'working').length };
       }));
     },
     async hasBotHistory(builtInIds) {
@@ -331,7 +350,12 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
       return false;
     },
-    get: async ({ channelId }) => shown(await need(channelId)),
+    get: async ({ channelId }) => owned(shown(await need(channelId)), await bots()),
+    /** チャンネルの持ち主のワークスペース（個人は null。無いチャンネルは undefined）。関所が「ほかのワークスペースのチャンネル」を断るのに使う */
+    async workspaceOf(channelId) {
+      const channel = typeof channelId === 'string' ? await store.channel(channelId) : null;
+      return channel ? workspaceOfChannel(channel, await bots()) : undefined;
+    },
     async saveDraft(channelId, save) {
       const channel = await store.channel(channelId);
       return channel && !deleting.has(channelId) ? save() : null;
@@ -409,10 +433,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
      * スレッドの索引（脇の 2 つの並べ方の材料）。チャンネル（DM・アーカイブを除く。channelId を渡せばそのチャンネルだけ）ごとに、
      * 返信があるか状態を持つ根を、最後の動きの新しい順に perChannel 件（all なら全部）。total はそのチャンネルのスレッドの数
      */
-    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, all = false } = {}) {
+    // visible: 持ち主のワークスペースを欄にしたチャンネルを受け、見せてよいかを返す（呼び出し側のワークスペースへ狭める）。省けば全部
+    async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, all = false } = {}, { visible } = {}) {
       if (channelId) await need(channelId);
-      const channels = (await store.channels()).filter((c) => (channelId ? c.id === channelId : c.kind === 'channel' && !c.archivedAt));
       const [reads, states, titleBots] = await Promise.all([store.allReadStates(), threadStore.list(), bots()]);
+      const channels = (await store.channels())
+        .filter((c) => (channelId ? c.id === channelId : c.kind === 'channel' && !c.archivedAt))
+        .filter((c) => !visible || visible(owned(shown(c), titleBots)));
       const byKey = new Map(states.map((th) => [`${th.channelId}\n${th.threadId}`, th]));
       const per = Math.min(Math.max(1, Math.floor(perChannel) || THREADS_PER_CHANNEL), THREADS_PER_CHANNEL_MAX);
       const threads = [], totals = {};
@@ -512,12 +539,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       });
     },
 
-    async search({ query, channelId, limit = LIMITS.searchDefault }) {
+    async search({ query, channelId, limit = LIMITS.searchDefault }, { visible } = {}) {
       const q = foldName(query).trim();
       if (!q) return { hits: [] };
       const max = Math.min(Math.max(1, Math.floor(limit) || LIMITS.searchDefault), LIMITS.searchMax);
       if (channelId) await need(channelId);
-      const channels = (await store.channels()).filter((c) => !channelId || c.id === channelId);
+      const botList = visible ? await bots() : [];
+      const channels = (await store.channels()).filter((c) => (!channelId || c.id === channelId) && (!visible || visible(owned(shown(c), botList))));
       const hits = [];
       for (const channel of channels) {
         const archive = new Set(channel.kind === 'channel' ? channel.threadFolders?.groups?.archive : []);
@@ -533,23 +561,25 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return { hits: hits.sort((a, b) => b.at - a.at).slice(0, max) };
     },
 
-    async create({ name, purpose = '', cwd = null, members = [] }, _author) {
+    // workspaceId: 作るチャンネルの持ち主のワークスペース（個人・省略は欄なし）。メンバーはそのワークスペースの bot だけ
+    async create({ name, purpose = '', cwd = null, members = [], workspaceId = null }, _author) {
       await hooks.requireEnabled?.();
       const n = normalizeChannelName(name);
       if (typeof purpose !== 'string' || purpose.length > LIMITS.purpose) throw invalid(`purpose is longer than ${LIMITS.purpose} characters`);
       const ids = validateMembers(members);
-      await checkMembers(ids);
+      await checkMembers(ids, workspaceId);
       await checkNameFree(n);
       await hooks.requireEnabled?.();
       const t = now();
-      return saveChannel({ id: newId('channel', t), kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', createdAt: t, lastPostAt: t });
+      return saveChannel({ id: newId('channel', t), kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), createdAt: t, lastPostAt: t });
     },
     async createDm({ bot }) {
       if (!bot?.id) throw invalid('bot is required');
       const existing = (await store.channels()).find((c) => c.kind === 'dm' && c.botId === bot.id);
       if (existing) return existing.name === bot.name ? existing : saveChannel({ ...existing, name: bot.name });
       const t = now();
-      return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id, createdAt: t, lastPostAt: t });
+      // 持ち主は bot の持ち主を控える（読むときは bot に従うので、控えは古い版が開いたときの手掛かり）
+      return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id, ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
     },
     async update({ channelId, name, purpose, cwd, members, memo }, _author) {
       const channel = await need(channelId);
@@ -563,7 +593,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (purpose !== undefined) { if (typeof purpose !== 'string' || purpose.length > LIMITS.purpose) throw invalid(`purpose is longer than ${LIMITS.purpose} characters`); patch.purpose = purpose; }
       if (memo !== undefined) { if (typeof memo !== 'string' || memo.length > LIMITS.memo) throw invalid(`memo is longer than ${LIMITS.memo} characters`); patch.memo = memo; }
       if (cwd !== undefined) patch.cwd = checkCwd(cwd);
-      if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members); }
+      if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, workspaceOfChannel(channel, await bots())); }
       return patchChannel(channelId, (c) => ({ ...c, ...patch }));
     },
     async archive({ channelId, on }, _author) {
@@ -596,7 +626,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
     },
 
-    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo }, author) {
+    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo, actorWorkspaceId }, author) {
       await hooks.requirePost?.({ turn }, author);
       if (!isAuthor(author)) throw invalid('author is invalid');
       const channel = await need(channelId);
@@ -626,7 +656,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           throw invalid('answerTo must be a post in this thread');
         }
       }
-      const resolved = mentions ?? await resolveMentions(text, author);
+      const resolved = mentions ?? await resolveMentions(text, author, channel, actorWorkspaceId);
       await hooks.requirePost?.({ turn }, author);
 
       // bot がターンの中で書く: 返事をターンの投稿に入れるかは、その会話のターンを持つ dispatch が決める（最初の 1 件だけ）。
@@ -649,7 +679,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const at = now();
       // 一時チャットで宛先に選んだ bot は、メンバーに足す（@ の候補・流れの頭の並びに出る）
       if (channel.home && to && !(channel.members ?? []).includes(to)) {
-        if (!(await bots()).some((b) => b.id === to)) throw invalid('to must be a bot id');
+        if (!(await botsOf(channel, actorWorkspaceId)).some((b) => b.id === to)) throw invalid('to must be a bot id');
         await hooks.requirePost?.({ turn }, author);
         await patchChannel(channelId, (c) => ({ ...c, members: [...(c.members ?? []), to] }));
       }
@@ -720,7 +750,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (text !== undefined) {
         checkText(text, { allowEmpty: Boolean(presents?.length || post.presents?.length || attachments?.length || post.attachments?.length) });
         op.text = text;
-        op.mentions = mentions ?? await resolveMentions(text, post.author);
+        op.mentions = mentions ?? await resolveMentions(text, post.author, await need(channelId));
       } else if (mentions !== undefined) op.mentions = mentions;
       if (state !== undefined) {
         if (!POST_STATES.includes(state)) throw invalid(`state must be one of ${POST_STATES.join(' / ')}`);
@@ -809,7 +839,11 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return (await threadStore.get(channelId, threadId));
     },
 
-    mentionsOf: (text, author) => resolveMentions(String(text ?? ''), author),
+    // channelId を渡すと、そのチャンネルの持ち主のワークスペースの bot だけを解く（一時チャットは actorWorkspaceId の範囲）
+    async mentionsOf(text, author, { channelId, actorWorkspaceId } = {}) {
+      const channel = typeof channelId === 'string' ? await store.channel(channelId) : null;
+      return resolveMentions(String(text ?? ''), author, channel ?? undefined, actorWorkspaceId);
+    },
 
     threads: {
       get: (channelId, threadId) => threadStore.get(channelId, threadId),

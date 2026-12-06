@@ -22,6 +22,7 @@ function asOpError(ctx, err) {
   if (!(err instanceof BotStoreError)) return err;
   if (err.code === 'CANNOT_DELETE') return new OpError('CANNOT_DELETE', err.message);
   if (err.code === 'BOT_NOT_FOUND') return new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id: err.id ?? '' }));
+  if (err.code === 'CHANNEL_NOT_FOUND') return new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale, 'ops.errors.CHANNEL_NOT_FOUND', { id: err.id ?? '' }));
   if (err.code === 'BOT_NAME_TAKEN') return new OpError('BOT_NAME_TAKEN', agentT(ctx.locale, 'ops.errors.BOT_NAME_TAKEN', { name: err.name ?? '' }));
   return new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: err.detail ?? err.message }));
 }
@@ -65,7 +66,11 @@ export const botOps = [
     input: z.object({}),
     output: z.object({ bots: z.array(botRow) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['bots', 'list'] } },
-    handler: guarded(async (ctx) => ({ bots: await ctx.bots.overview() })),
+    // 主体のワークスペースの bot だけ（組み込みの bot は全員に）。画面の呼び出しも、AI も同じ
+    handler: guarded(async (ctx) => {
+      const rows = await ctx.bots.overview();
+      return { bots: ctx.workspaceScope ? rows.filter(ctx.workspaceScope.botVisible) : rows };
+    }),
   }),
 
   defineOp({

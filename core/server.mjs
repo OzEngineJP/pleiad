@@ -100,7 +100,7 @@ import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agent
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
-import { createSessionList, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
+import { createSessionList, eventForDesktop, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
 import { CONNECTOR_TTL_MS, connectorList, createConnectorReader, readClaudePlugins } from './context-claude-extras.mjs';
@@ -4274,9 +4274,10 @@ function sendTo(frame, waiting) {
   // 一覧の取り直しの合図だけにする（取り直しの一覧は所で狭めてある）。ブラウザー版の窓は下の browserCanUseSession が見る
   let desktopText;
   const textForDesktop = () => {
-    desktopText ??= event?.type === 'sessionsChanged' && event.session && event.sessionId
-      && sessionView.workspaceOf(event.sessionId) !== desktopWorkspaceNow()
-      ? secretMasker.json(JSON.stringify({ ...frame, event: { ...event, session: undefined } })) : text;
+    if (desktopText !== undefined) return desktopText;
+    const forDesktop = event?.type === 'sessionsChanged' && event.session
+      ? eventForDesktop(event, { workspaceOf: (id) => sessionView.workspaceOf(id), desktopWorkspace: desktopWorkspaceNow() }) : event;
+    desktopText = forDesktop !== event ? secretMasker.json(JSON.stringify({ ...frame, event: forDesktop })) : text;
     return desktopText;
   };
   for (const ws of runtime.sockets) {
@@ -5999,7 +6000,8 @@ async function initializeSession(args, creation, workspaceId, actor = undefined)
     if (creation) await store.setSessionData(sessionId, 'creationReady', true, { durable: true });
   } catch (e) { await deleteUnsentConversation(sessionId); await store.removeSession(sessionId); releaseAgentConnection(sessionId); throw e; }
   const session = sessionView.get(sessionId) ?? withWorktree(sessionRow(backend, null, { ...await store.get(sessionId), id: sessionId }));
-  emitGlobal({ type: "sessionsChanged", sessionId, session, requestId: creation?.requestId });
+  // workspaceId: 作った会話のワークスペース（個人は null）。行がまだ一覧に載っていない作成でも、sendTo が別の所の画面へ行を渡さないために載せる
+  emitGlobal({ type: "sessionsChanged", sessionId, session, workspaceId, requestId: creation?.requestId });
   if (timing) {
     timing.push(performance.now());
     const phases = ['resolveInputs', 'createRecord', 'saveSettings', 'chooseChromeProfile', 'finalizeAndBroadcast'];
@@ -6417,6 +6419,8 @@ async function renameStatusGroup(args, actor) {
   }
   // statuses.json の器（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
   await store.moveStatus(from, next || null);
+  // 複数のホストの画面が、届かなかったホストの旧名を直すための記録（人の操作だけ。store.recordStatusRename）。残せなくても改名は成り立つ
+  await store.recordStatusRename({ from, to: next || null, by: changeBy(actor).by }).catch(() => null);
   emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: hit.length,
          ...(next ? savedReason('renamedGroup', { from, to: next }) : savedReason('deletedGroup', { from })) });
   return { moved: hit.length };
@@ -6709,6 +6713,7 @@ const opsStatuses = {
     extra: ((await botHost?.opsDeps().channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status).map((th) => ({ status: th.status, at: th.updatedAt })) });
   },
   rename: (from, to, actor) => renameStatusGroup({ from, to }, actor),
+  renames: () => store.getStatusRenames(),
 };
 
 /** worktree を作れなかった理由 → 画面の言語の文（server:worktree.fail.<reason>）の OpError */
@@ -8325,6 +8330,19 @@ function opsDelegation() {
  * 操作の一覧（registry.invoke）へ渡す依存。locale は呼び出し元の言語（会話の言語・PC の言語）。
  * modeOf は束縛された会話の承認モード（引けなければ undefined。policy は弱い側に倒す）。audit は書く操作の記録（by: 'agent'・via・sessionId）
  */
+// 持ち物（bot・チャンネル）の持ち主の引き当て。関所（core/ops/workspace-scope.mjs）が、AI の名指しを持ち主のワークスペースで断るのに使う
+const opsBelongings = {
+  bot: async (id) => (await botHost?.opsDeps().bots.get({ botId: id }).catch(() => null)) ?? null,
+  bots: async () => (await botHost?.opsDeps().bots.list().catch(() => null)) ?? [],
+  channel: async (id) => {
+    const ws = await botHost?.opsDeps().channels.workspaceOf(id).catch(() => undefined);
+    return ws === undefined ? null : { workspaceId: ws };
+  },
+  // ルーティンの持ち主は、動かす bot（plain なら投稿先のチャンネル）で決まる（core/routines/workspace.mjs）
+  routine: async (id) => (await botHost?.opsDeps().routines.get({ routineId: id }).catch(() => null)) ?? null,
+  routineWorkspace: (routine) => botHost.opsDeps().routines.workspaceOf(routine),
+};
+
 function opsDeps(lng = currentLocale(), { workspaceId } = {}) {
   // ワークスペースの範囲。画面の呼び出しは workspaceId を渡す（ブラウザー版はその窓の、デスクトップは選んでいる所）。
   // 渡さない呼び出し（AI・CLI・HTTP の口）は、関所が主体ごとに決める（core/ops/workspace-scope.mjs の narrow）。
@@ -8339,9 +8357,9 @@ function opsDeps(lng = currentLocale(), { workspaceId } = {}) {
     app: fixed ? opsAppIn(workspaceId) : opsApp,
     sessions: fixed ? opsSessionsFor(workspaceId) : opsSessions,
     ...(fixed ? { actorWorkspaceId: workspaceId,
-      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess }) } : {
+      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn,
-        delegation, workspaceOfActor: opsActorWorkspace }),
+        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings }),
     }),
     limitResume: {
       resume: resumeSession,
@@ -10516,6 +10534,8 @@ function makeBotHost() {
       : backendForAccount(backend, await accountResolve(backend, accountId)),
     accountBackend: (backend, accountId) => scopedOrUnavailable(backend, accountId),
     sessionBusy: id => sessionBusy(id),
+    // イベントのトリガ（scope: 'all'）が、終わった会話と同じワークスペースのルーティンだけを動かすために使う（個人は null）
+    sessionWorkspaceId: id => conversationWorkspaceId(id),
     refuseBotDelete: id => refuseDelete(id, { bot: true }),
     async deleteChannelSessions(channelId) {
       const ids = new Set(Object.entries(await store.getAll())
@@ -13824,7 +13844,9 @@ wss.on("connection", (ws, req) => {
             chromeBrowser: local && chromeConnection ? (chromeConnection.state().state === 'unsupported' ? 'unsupported' : 'available') : false,
             computerUse: computerUseCapability({ hasParentPort: Boolean(computerDriver), platform: computerDriver?.kind === 'fake' ? 'win32' : undefined, ready: computerDriver?.state() ?? null }),
             // ファイルのページと隔離の port（リスナーが立つ前は null）
-            browserUnify: { pages: pagePorts?.pages ?? null, isolated: pagePorts?.isolated ?? null } });
+            browserUnify: { pages: pagePorts?.pages ?? null, isolated: pagePorts?.isolated ?? null },
+            // このホストの持ち物（チャンネル・bot・ToDo・記憶・brain）の関所がワークスペースで狭まっているか。無いホストは新しい画面で update-required に数える
+            hostScoped: true });
         }
         // コンピューターの操作を止める（docs/specs/desktop.md「computerStop」）。ホストの OS を操作する命令ではなく、止める側なので、リモートの端末からも受ける（computer.stop）
         case "computerStop":

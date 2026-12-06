@@ -41,6 +41,8 @@ export default async function (t) {
   t.ok('channels:show の detail（チャンネル・スレッド・投稿）', j(toAddress({ kind: 'channel', id: 'c_1', threadId: 'p_0', postId: 'p_2' })) === j({ channelId: 'c_1', threadId: 'p_0', postId: 'p_2' }));
   t.ok('channels:show の detail（bot のページ・ルーティン）', j(toAddress({ kind: 'bot', id: 'b_1' })) === j({ botId: 'b_1' }) && j(toAddress({ kind: 'routine', id: 'r_1' })) === j({ routineId: 'r_1' }));
   t.ok('わからない形・空は null', toAddress(null) === null && toAddress({}) === null && toAddress({ kind: 'channel' }) === null && toAddress('x') === null);
+  t.ok('hostId は行き先に残る（複数のホストの画面の通知・URL 以外の行き先）', toAddress({ sessionId: 's1', hostId: 'host-b' })?.hostId === 'host-b'
+    && toAddress({ channelId: 'c_1', hostId: 'host-b' })?.hostId === 'host-b' && !('hostId' in toAddress({ channelId: 'c_1' })));
   t.ok('空の threadId・postId は持たない', j(toAddress({ channelId: 'c_1', threadId: null, postId: '' })) === j({ channelId: 'c_1' }));
 
   // ---- channels:show へ戻す

@@ -231,7 +231,7 @@ export default async function (t) {
       efforts: async () => ({ backend: 'x', efforts: { '': { label: 'E', ...secret } } }),
       authStatus: async () => ({ backend: 'x', status: { supported: true, installed: true, loggedIn: true, account: EMAIL, detail: 'ChatGPT / plus', path: MARKER, ...secret } }),
     },
-    statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }] },
+    statuses: { list: async () => [{ status: 'a', count: 1, firstUsedAt: 'a', lastUsedAt: 'b', icon: null, kept: false, ...secret }], renames: async () => [{ from: 'a', to: 'b', at: '2026-01-01T00:00:00.000Z', by: 'human' }] },
     voice: { status: async () => ({ hasKey: true, storage: { encrypted: true, backend: 'fake' }, today: { callSeconds: 0, sttSeconds: 0, ttsChars: 0 }, active: 0 }) },
     // API キー。値は持たない（名前・プロバイダー・確認の結果・使っている所だけ）
     apiKeys: { list: async () => ({ migration: { state: 'done' }, storage: { encrypted: true, backend: 'fake' }, keys: [{ id: 'key-aaaaaaaaaaaa', provider: 'openrouter', label: 'OpenRouter', uses: [{ kind: 'voice' }], ...secret }], uses: { voice: 'key-aaaaaaaaaaaa', 'judge:routing': null }, guide: null }),

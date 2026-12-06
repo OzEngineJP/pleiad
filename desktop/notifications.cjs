@@ -36,7 +36,9 @@ function createDesktopNotifications({ Notification, getWindow, icon, isInFront =
         if (!window || window.isDestroyed()) return;
         if (window.isMinimized()) window.restore();
         window.show(); window.focus();
-        window.webContents.send('pleiad:notification-click', notice.sessionId);
+        // hostId は複数のホストの画面が付ける（どのホストの通知か）。無ければ今までどおり行き先だけ
+        const hostId = typeof notice.hostId === 'string' && notice.hostId && notice.hostId.length <= 200 ? notice.hostId : null;
+        window.webContents.send('pleiad:notification-click', ...(hostId ? [notice.sessionId, hostId] : [notice.sessionId]));
       });
       const release = () => live.delete(notification);
       notification.on('close', release);

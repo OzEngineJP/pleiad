@@ -1132,6 +1132,9 @@
         "summary": "Rename a status group. Every conversation in it gets the new status and a change-log row. An empty to removes the group and the status.",
         "from": "The current group name.",
         "to": "The new name. Empty removes the group."
+      },
+      "renames": {
+        "summary": "Return the record (last 90 days) of status groups a human renamed or removed. A multi-host screen reads it to fix the old name on a host that was unreachable at the time."
       }
     },
     "agents": {

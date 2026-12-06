@@ -68,7 +68,11 @@ export const routineOps = [
     id: 'routines.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
     output: z.object({ routines: z.array(routineRow) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['routines', 'list'] } },
-    handler: async (ctx) => ({ routines: await ctx.routines.list() }),
+    // 人にも AI にも、主体のワークスペースのルーティンだけ（ルーティンの持ち主は動かす bot で決まる。core/routines/workspace.mjs）
+    handler: async (ctx) => {
+      const all = await ctx.routines.list();
+      return { routines: ctx.workspaceScope ? await ctx.workspaceScope.filterRoutines(all) : all };
+    },
   }),
 
   defineOp({
@@ -183,7 +187,8 @@ export const routineOps = [
     output: z.object({ routineId: z.string(), deleted: z.boolean() }),
     confirm: async (ctx, { routineId: id }) => {
       const r = await run(ctx, () => ctx.routines.get({ routineId: id }));
-      return { before: stable(r), loosens: false, rows: [{ path: 'routine', before: r ? r.name : id, after: null }] };
+      if (!r) throw new OpError('ROUTINE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.ROUTINE_NOT_FOUND', { id }));
+      return { before: stable(r), loosens: false, rows: [{ path: 'routine', before: r.name, after: null }] };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['routines', 'delete'], positional: ['routineId'] } },
     handler: (ctx, { routineId: id }) => run(ctx, async () => { await ctx.routines.remove({ routineId: id }); return { routineId: id, deleted: true }; }),
