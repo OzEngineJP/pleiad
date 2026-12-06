@@ -155,6 +155,7 @@ function BotPageInner({ host, mountPoints, bind }: {
 
   const stateRef = useRef({
     id: null as string | null,
+    hostId: null as string | null,
     visible: false,
     bot: null as Loose | null,
     draft: null as { step: number; name: string; color: number; persona: string; hostId: string } | null,
@@ -497,6 +498,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     closePanels();
     S.visible = false;
     S.id = null;
+    S.hostId = null;
     S.routingSerial += 1;
     S.routingData = null;
     S.draft = null;
@@ -517,6 +519,7 @@ function BotPageInner({ host, mountPoints, bind }: {
         if (view?.kind !== 'bot' || !view.id) { hide(); return; }
         const S = stateRef.current;
         S.visible = true;
+        S.hostId = typeof view.hostId === 'string' && view.hostId && view.hostId !== 'local' ? view.hostId : 'local';
         const top = mountPoints.getTop();
         S.topEl = top;
         top?.classList.add('bot-top');
@@ -755,7 +758,7 @@ function BotPageInner({ host, mountPoints, bind }: {
       onClick={() => {
         const r = moreRef.current!.getBoundingClientRect();
         host.showMenu?.(r.left, r.bottom, [{
-          label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot?.(bot, moreRef.current),
+          label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot?.(bot ? { ...bot, hostId: stateRef.current.hostId } : bot, moreRef.current),
         }], bot?.name);
       }}>
       <MoreGlyph />

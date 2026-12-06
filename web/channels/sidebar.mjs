@@ -75,9 +75,10 @@ export function createSidebar(host, getTabs) {
   // 一覧は各ホストの servers が持つ。ここは各ホストの答えを集め、web/host-scoped-merge.mjs で 1 つにまとめる。
   // 読み込みはホストごとに分ける（host.invokeBase は今のホストだけ。web/channels/index.mjs）
   const HOST_WAIT_MS = 8000;
+  const invokeBase = (op, args = {}) => (host.invokeBase ?? host.invoke)(op, args);
   const invokeAt = (hostId, op, args = {}) => (host.invokeOn
     ? host.invokeOn(hostId, op, args)
-    : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : host.invoke(op, args));
+    : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : invokeBase(op, args));
   const localHostName = () => host.localHost?.()?.name ?? '';
   const hostList = () => searchHostList({
     local: { id: 'local', name: localHostName(), state: host.hostStateOf?.('local') ?? 'ready' },
@@ -307,7 +308,7 @@ export function createSidebar(host, getTabs) {
       { label: t('channels:routines.edit'), onClick: () => openRoutine({ routineId: r.id }) },
       { label: t('channels:routines.openChannel'), onClick: () => navigate({ kind: 'channel', id: r.channelId }) },
       { label: r.paused ? t('channels:routines.state.resume') : t('channels:routines.state.pause'),
-        onClick: () => host.invoke(r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res })).catch(() => {}) },
+        onClick: () => invokeBase(r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res })).catch(() => {}) },
     ], r.name);
   }
   routineStore.subscribe(() => {
@@ -477,7 +478,7 @@ export function createSidebar(host, getTabs) {
       });
     },
     // 本文は今のホストだけ（ほかのホストの投稿の本文まではまだ探さない）
-    searchPosts: async (query) => postRows((await host.invoke('channels.search', { query: query.slice(0, 200) }))?.hits ?? [], whoOf),
+    searchPosts: async (query) => postRows((await invokeBase('channels.search', { query: query.slice(0, 200) }))?.hits ?? [], whoOf),
     open: (row) => navigate({ ...showDetail(row), ...(row.hostId ? { hostId: row.hostId } : {}) }),
   });
   // Chats の一覧が描き直されたら（走る・待つ・既読が動いた）、bot の状態とタブの点を合わせる

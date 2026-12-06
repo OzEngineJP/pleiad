@@ -907,7 +907,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const open = () => openChannel(key, channel.hostId);
       const { wrapper } = section(`chsec:${ck}`, 'chsec thread-channel', true);
       addTo(wrapper, header({ cls: 'chsec-head', id: 'c:' + ck, isChannel: true, open, suffix,
-        menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel }, x, y)),
+        menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu(local ? { channel } : { channel, onOpen: open }, x, y)),
         glyph: el('span', 'chsec-ic', '#'), label: name, members: [] }));
       return wrapper;
     }
@@ -921,9 +921,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     glyph.setAttribute('aria-hidden', 'true');
     glyph.append(el('span', 'chsec-ic', '#'), chevron());
     glyph.onclick = () => toggle(closed);
+    const open = () => onOpenChannel ? openChannel(key, channel.hostId) : toggle(closed);
     const heading = header({ cls: 'chsec-head', id: `c:${ck}`, isChannel: true, closed, toggle, suffix,
-      open: () => onOpenChannel ? openChannel(key, channel.hostId) : toggle(closed),
-      menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel }, x, y)),
+      open,
+      menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu(local ? { channel } : { channel, onOpen: open }, x, y)),
       glyph, label: name, members: rows, directUnread: closed ? channel.unread : channel.directUnread });
     // ほかのホストのチャンネルには、この PC からは会話を移せない（ホストをまたぐ移動はしない）
     if (local) dropTarget(heading, key, drag => drag.kind === 'thread', () => ({
@@ -941,7 +942,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const toggle = (open) => setOpen(id, open, archive);
       const head = header({ cls: 'channel-folder-head' + (archive ? ' channel-archive-head' : ''), id, closed, toggle,
         open: () => toggle(closed), glyph: threadFolderIcon(archive), label: folder.name, members: groups.get(folder.id),
-        menu: !archive && onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel, folder, index }, x, y)) });
+        menu: local && !archive && onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel, folder, index }, x, y)) });
       head.addEventListener('click', (e) => { if (e.target === head || e.target.closest('.channel-folder-icon')) toggle(closed); });
       if (local && !archive) dragSource(head, key, 'folder', folder.id);
       if (local) dropTarget(head, key, drag => drag.kind === 'thread' || !archive, (after, drag) => drag.kind === 'thread'

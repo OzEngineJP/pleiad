@@ -99,7 +99,8 @@ export function openChannelSettings({ host, channel, bots, returnTo }) {
     if (!isDm) {
       Object.assign(args, { name: name.value.trim() || channel.name, purpose: purpose.value, cwd: cwd.value() || null, members: [...members] });
     }
-    run(() => host.invoke('channels.update', args));
+    const send = (op, payload) => (host.invokeOn ? host.invokeOn(channel?.hostId, op, payload) : host.invoke(op, payload));
+    run(() => send('channels.update', args));
   };
   dlg.showModal();
   (isDm ? memo : name).focus();

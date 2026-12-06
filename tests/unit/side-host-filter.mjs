@@ -2,6 +2,11 @@
 // 行に添えるホスト名・絞っているときの届かないホストの 1 行を、web/side.mjs を dom-stub で描いて確かめる。
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
+import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
+import { createSidebar as createChannelsSidebar } from '../../web/channels/sidebar.mjs';
+import { openChannelSettings } from '../../web/channels/feed-settings.mjs';
+import { createRoutineStore } from '../../web/channels/routine-store.mjs';
 import { t as translate } from '../../web/i18n.mjs';
 
 export const name = 'side-host-filter';
@@ -194,5 +199,142 @@ export default async function (t) {
     t.ok('止まっているクラウドホストは、絞り込みの外でも常に知らせる', Boolean(lineOf('cloud')) && lineOf('cloud').textContent.includes('Cloud box'));
   } finally {
     unreached.restore();
+  }
+
+  // ---- 行のメニュー・操作の送信先（U-4-3 修正 2）: ほかのホストの見出しメニューは「開く」だけ・行のホストへ送る・ルーティンと検索は手元へ送る
+  const menuEnv = installDom();
+  try {
+    const opened = [];
+    const menuContexts = new Map();
+    const side = createSide({
+      onOpenChannel: (id, hostId) => opened.push({ id, hostId }),
+      onThreadFolderMenu: (ctx) => menuContexts.set(ctx.channel.id, ctx),
+    });
+    const archivedRemote = { id: 'c3', kind: 'channel', name: 'old-design', hostId: 'studio', archivedAt: 100 };
+    side.setDirectory({ hosts: HOSTS, channels: [...CHANNELS, archivedRemote], bots: BOTS });
+    side.setFace('channels');
+    side.render([], { statuses: [], threads: [] });
+    const root = menuEnv.els.get('groups');
+    const triggerMenu = (label) => {
+      const head = find(root, (n) => n.classList.contains('chsec-head') && find(n, (c) => c.classList.contains('grp-name') && c.textContent === label));
+      head?.oncontextmenu?.({ preventDefault() {}, clientX: 0, clientY: 0 });
+    };
+    triggerMenu('dev');
+    triggerMenu('design');
+    triggerMenu('old-design');
+    const localItems = threadFolderItems(menuContexts.get('c1'), () => {});
+    const remoteItems = threadFolderItems(menuContexts.get('c2'), () => {});
+    const remoteArchivedItems = threadFolderItems(menuContexts.get('c3'), () => {});
+    t.ok('この PC のチャンネルの見出しメニューは設定・アーカイブ・フォルダー作成を持つ',
+      localItems.some((x) => x.label === translate('channels:side.channelSettings'))
+      && localItems.some((x) => x.label === translate('channels:side.archiveChannel'))
+      && localItems.some((x) => x.label === translate('channels:side.createFolder')));
+    t.ok('ほかのホストのチャンネルの見出しメニューは「開く」だけ（通常・アーカイブとも）',
+      remoteItems.length === 1 && remoteItems[0].label === translate('channels:routines.openChannel')
+      && remoteArchivedItems.length === 1 && remoteArchivedItems[0].label === translate('channels:routines.openChannel'));
+    remoteItems[0].onClick();
+    remoteArchivedItems[0].onClick();
+    t.ok('ほかのホストのチャンネルの「開く」は、そのホストで開く',
+      opened.length === 2 && opened[0].id === 'c2' && opened[0].hostId === 'studio'
+      && opened[1].id === 'c3' && opened[1].hostId === 'studio', JSON.stringify(opened));
+
+    // organizeThreads は行の hostId を引き継ぐ
+    const reqs = [];
+    const actions = createChannelActions((cmd, payload) => { reqs.push({ cmd, ...payload }); return Promise.resolve({}); });
+    await actions.organizeThreads({ channelId: 'c1', action: 'createFolder', name: 'A' });
+    await actions.organizeThreads({ channelId: 'c2', hostId: 'studio', action: 'createFolder', name: 'B' });
+    t.ok('organizeThreads は手元なら hostId なし、ほかのホストなら hostId 付きで送る',
+      reqs[0].op === 'channels.organizeThreads' && !('hostId' in reqs[0].args)
+      && reqs[1].op === 'channels.organizeThreads' && reqs[1].args.hostId === 'studio', JSON.stringify(reqs));
+
+    // ほかのホストの画面を開いている間（host.invoke が studio 向き）でも、
+    // チャンネル設定・ルーティンの止め/再開・投稿検索は行のホスト／手元へ送る
+    const sent = [];
+    let viewHostId = 'studio';
+    const invokeBase = async (op, args = {}) => {
+      sent.push({ via: 'base', op, args });
+      if (op === 'routines.list') return { routines: [{ id: 'r1', name: 'Daily', channelId: 'c1', paused: false }] };
+      if (op === 'channels.search') return { hits: [] };
+      return {};
+    };
+    const host = {
+      invokeBase,
+      invokeOn: (hostId, op, args = {}) => invokeBase(op, hostId && hostId !== 'local' ? { ...args, hostId } : args),
+      invoke: (op, args = {}) => invokeBase(op, viewHostId && viewHostId !== 'local' ? { ...args, hostId: viewHostId } : args),
+    };
+    // openChannelSettings（DM）: studio 表示中に手元 DM を保存 → hostId なし（手元）へ送る。逆も
+    const prevBody = document.body;
+    const body = new N('body');
+    document.body = body;
+    const origCreateElement = document.createElement;
+    document.createElement = (tag) => {
+      const node = origCreateElement(tag);
+      if (tag === 'dialog') { node.showModal = () => {}; node.close = () => {}; }
+      return node;
+    };
+    try {
+      const localDlg = openChannelSettings({ host, channel: { id: 'dm1', kind: 'dm', name: 'Owl', hostId: 'local', memo: '' }, bots: [] });
+      localDlg.children[0].onsubmit({ preventDefault() {} });
+      await Promise.resolve();
+      viewHostId = null;
+      const remoteDlg = openChannelSettings({ host, channel: { id: 'dm2', kind: 'dm', name: 'Fox', hostId: 'studio', memo: '' }, bots: [] });
+      remoteDlg.children[0].onsubmit({ preventDefault() {} });
+      await Promise.resolve();
+      const updates = sent.filter((s) => s.op === 'channels.update');
+      t.ok('ほかのホストを開いたまま手元の DM 設定を保存すると手元へ送り、逆もそのホストへ送る',
+        updates.length === 2 && !('hostId' in updates[0].args) && updates[0].args.channelId === 'dm1'
+        && updates[1].args.hostId === 'studio' && updates[1].args.channelId === 'dm2', JSON.stringify(updates));
+    } finally {
+      document.createElement = origCreateElement;
+      document.body = prevBody;
+    }
+
+    // ルーティンの読み込み・止め・投稿検索は、ほかのホストを開いていてもいつも手元（invokeBase）へ送る
+    viewHostId = 'studio';
+    const rStore = createRoutineStore(host);
+    await rStore.refresh();
+    const listCall = sent.find((s) => s.op === 'routines.list');
+    t.ok('ルーティンの一覧読み込みは、ほかのホスト表示中でも手元へ送る', Boolean(listCall) && !('hostId' in listCall.args));
+
+    const panel = new N('div');
+    const secCh = new N('div');
+    const secRt = new N('div');
+    panel.querySelector = (sel) => (sel.includes('channels') ? secCh : sel.includes('routines') ? secRt : null);
+    menuEnv.els.set('channelsSide', panel);
+    let searchLink = null;
+    let shownRoutineMenu = null;
+    const prevNavigator = globalThis.navigator;
+    if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
+    const sidebarHost = {
+      ...host,
+      side: {
+        setDirectory() {},
+        setFace() {},
+        refreshChannelExtras() {},
+        connectChannels(link) { searchLink = link; return () => {}; },
+        onRender() { return () => {}; },
+      },
+      navigate() {},
+      openRoutine() {},
+      showMenu(_x, _y, items) { shownRoutineMenu = items; },
+      localHost: () => ({ id: 'local', name: 'この PC' }),
+      hostStateOf: () => 'ready',
+    };
+    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
+    await new Promise((r) => setTimeout(r, 20));
+    await searchLink.searchPosts('hello');
+    const rtRow = find(secRt, (n) => n.dataset?.kind === 'routine');
+    rtRow?.treeMenu?.(0, 0);
+    shownRoutineMenu?.find((i) => i.label === translate('channels:routines.state.pause'))?.onClick();
+    await new Promise((r) => setTimeout(r, 10));
+    chSide.dispose();
+    if (!prevNavigator) delete globalThis.navigator;
+    const searchCall = sent.find((s) => s.op === 'channels.search');
+    const pauseCall = sent.find((s) => s.op === 'routines.pause');
+    t.ok('ほかのホスト表示中でも、脇の投稿検索とルーティンの一時停止は手元（invokeBase）へ送る',
+      Boolean(searchCall) && !('hostId' in searchCall.args) && Boolean(pauseCall) && !('hostId' in pauseCall.args),
+      JSON.stringify({ searchCall, pauseCall }));
+  } finally {
+    menuEnv.restore();
   }
 }
