@@ -13375,7 +13375,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.resume', args);
 
         case 'agentTasks':
-          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, tree: args?.tree, taskIds: args?.taskIds });
+          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds });
         case 'agentTaskInstructions':
           return await viaOp('delegation.instructions', args);
         case 'cancelAgentTask':

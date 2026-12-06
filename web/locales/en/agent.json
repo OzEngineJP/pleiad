@@ -1517,6 +1517,7 @@
       "tasks": {
         "summary": "List delegated child tasks, newest first (request and result text are not included).",
         "parentSessionId": "Filter by the requesting conversation's id.",
+        "parentSessionIds": "Give several requesting conversation ids at once (same handling as parentSessionId, at most 100).",
         "tree": "Use with parentSessionId. Also include tasks that child conversations delegated in turn.",
         "taskIds": "Return only these task ids (at most 100).",
         "status": "Filter by status (queued, running, completed, and so on).",
