@@ -153,8 +153,10 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await page.locator('#faceChats').click();
   await row(saved).click();
   await ready('質問 159');
+  // agentTasks の木は、会話 1 つでもまとめ読み（sessionIds）で出る（Issue #466）。どちらの形でも 1 回だけ
+  const asksFor = m => m.args.sessionId === saved || (Array.isArray(m.args.sessionIds) && m.args.sessionIds.includes(saved));
   for (const command of ['agentTasks', 'lineage']) {
-    const count = sent.filter(m => m.command === command && m.args.sessionId === saved).length;
+    const count = sent.filter(m => m.command === command && asksFor(m)).length;
     check(count === 1, `${command} was sent ${count} times for the same conversation`);
   }
 
