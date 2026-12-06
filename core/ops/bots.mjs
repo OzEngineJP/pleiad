@@ -43,6 +43,7 @@ const botShape = {
   createdAt: z.number(), updatedAt: z.number(),
   plain: z.boolean().optional(),   // 組み込みの bot（チャンネルのスレッドの「bot なし」）
   deletionPending: z.boolean().optional(),
+  workspaceId: z.string().optional(),   // 作ったワークスペース（組織・共有された所の tenant の id。個人は無し）
 };
 const botRow = z.object({
   ...botShape,
@@ -115,7 +116,9 @@ export const botOps = [
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['bots', 'create'] } },
     handler: guarded(async (ctx, { reason: _reason, ...input }) => {
-      const bot = await ctx.bots.create(input, ctx.principal?.by === 'agent' ? { kind: 'agent', sessionId: ctx.actor?.sessionId ?? '' } : { kind: 'human' });
+      // 作った主体のワークスペースに付ける（入力の欄ではない。関所が決めた ctx.actorWorkspaceId。個人は付けない）
+      const workspace = typeof ctx.actorWorkspaceId === 'string' && ctx.actorWorkspaceId ? { workspaceId: ctx.actorWorkspaceId } : {};
+      const bot = await ctx.bots.create({ ...input, ...workspace }, ctx.principal?.by === 'agent' ? { kind: 'agent', sessionId: ctx.actor?.sessionId ?? '' } : { kind: 'human' });
       return (await ctx.bots.overview({ botId: bot.id }))[0];
     }),
   }),

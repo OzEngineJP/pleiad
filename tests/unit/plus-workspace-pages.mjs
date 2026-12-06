@@ -8,7 +8,7 @@ import { createPlusClient, PlusError } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { createWorkspaceOperations } from '../../core/plus/workspace.mjs';
 import { registry } from '../../core/ops/index.mjs';
-import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
+import { conversationWorkspaceOfTenant, createLastConversations, createWorkspaceSelection, tenantKind } from '../../core/plus/workspace-selection.mjs';
 import { blocksOf, createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
@@ -52,7 +52,10 @@ async function workspaceSwitchTests(t) {
   const session = { status: async () => account, client: { request: (method, requestPath, options) => failing.has(requestPath)
     ? Promise.reject(new PlusError({ status: 503, code: 'unavailable' }))
     : requestPath === '/v1/account' ? Promise.resolve(profile) : real.request(method, requestPath, options) } };
-  const relay = () => createPlusWorkspacePages({ session, selection: createWorkspaceSelection({ file }) });
+  // ワークスペースごとの前の会話。起こし直しは、ファイルから読み直す新しい保管で確かめる
+  const lastFile = path.join(root, 'workspace-last.json');
+  let last = createLastConversations({ file: lastFile });
+  const relay = () => createPlusWorkspacePages({ session, selection: createWorkspaceSelection({ file }), lastConversation: id => last.get(id) });
   const code = async promise => promise.then(() => undefined, error => relayErrorOf(error).code);
   try {
     let pages = relay();
@@ -108,9 +111,12 @@ async function workspaceSwitchTests(t) {
       (await pages.run('editBlocks', { id: orgPage.id, ifRevision: orgPage.revision, edits: [{ type: 'insert', at: 0, block: { type: 'paragraph',
         attrs: { blockId: randomUUID() }, content: [{ type: 'text', text: '組織の本文' }] } }] })).page.id === orgPage.id
       && fake.state.operations.filter(item => item.operation === 'sync.authorize').at(-1).body.scope.tenantId === acme.tenantId);
-    t.ok('保管したファイルは tenant の id と uid だけ（秘密を入れない）',
-      JSON.stringify(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort()) === JSON.stringify(['tenantId', 'uid', 'version'])
-      && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === acme.tenantId);
+    t.ok('保管したファイルは tenant の id・種類と uid だけ（秘密を入れない）',
+      JSON.stringify(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort()) === JSON.stringify(['kind', 'tenantId', 'uid', 'version'])
+      && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === acme.tenantId && JSON.parse(fs.readFileSync(file, 'utf8')).kind === 'organization');
+    t.ok('組織を選んでいる間、会話・bot に付けるワークスペースはその tenant の id（別の人には付けない）',
+      createWorkspaceSelection({ file }).conversationWorkspace('user-1') === acme.tenantId
+      && createWorkspaceSelection({ file }).conversationWorkspace(null) === null);
 
     const workspace = createWorkspaceOperations({ session, workspaceOf: async () => 'personal' });
     const actor = { by: 'agent', via: 'mcp', sessionId: 'bot-session' };
@@ -178,6 +184,29 @@ async function workspaceSwitchTests(t) {
     t.ok('ホストを起こし直しても（新しい中継と選択の保管）、同じ所を開く',
       (await pages.run('workspaces', {})).current === acme.tenantId
       && (await pages.run('listPages', { all: true })).some(page => page.title === 'Acme の資料'));
+
+    // 古い版が plus-workspace.json を書き直して種類（kind）が落ちた: 分かるまで会話は個人に付け（安全な側）、一覧を読むと覚え直す
+    fs.writeFileSync(file, JSON.stringify({ version: 1, uid: 'user-1', tenantId: acme.tenantId }) + '\n');
+    const dropped = createWorkspaceSelection({ file });
+    t.ok('種類の落ちた選びは「分からない」で、会話・bot は個人に付ける（選びそのものは残る）',
+      dropped.unknownKind('user-1') && dropped.conversationWorkspace('user-1') === null && dropped.get('user-1') === acme.tenantId);
+    await createPlusWorkspacePages({ session, selection: dropped }).run('workspaces', {});
+    t.ok('一覧を読むと選んでいる所の種類を覚え直し、保管にも戻る',
+      !dropped.unknownKind('user-1') && dropped.conversationWorkspace('user-1') === acme.tenantId
+      && JSON.parse(fs.readFileSync(file, 'utf8')).kind === 'organization');
+
+    // 前の会話: 一覧と切り替えの答えに、その所で前に開いていた会話が載る。次の起動でも同じ
+    t.ok('前の会話を覚えていない所の答えには lastSessionId を載せない', !('lastSessionId' in await pages.run('workspaces', {})));
+    last.set(acme.tenantId, 'conv-acme');
+    last.set(null, 'conv-personal');
+    last = createLastConversations({ file: lastFile });
+    pages = relay();
+    t.ok('ホストを起こし直しても、今の所（組織）の前の会話が一覧の答えに載る', (await pages.run('workspaces', {})).lastSessionId === 'conv-acme');
+    const toPersonal = await pages.run('selectWorkspace', { id: fake.state.tenantId });
+    t.ok('個人に切り替えると個人の前の会話が載り、会話に付けるワークスペースは個人（null）になる',
+      toPersonal.lastSessionId === 'conv-personal' && JSON.parse(fs.readFileSync(file, 'utf8')).kind === 'personal'
+      && createWorkspaceSelection({ file }).conversationWorkspace('user-1') === null);
+    t.ok('組織に戻すと組織の前の会話が載る', (await pages.run('selectWorkspace', { id: acme.tenantId })).lastSessionId === 'conv-acme');
 
     // 役割: ゲストは読むだけ。画面に作る・消す・動かす入口を出さない印を返す
     const memberCaps = await pages.run('capabilities', {});
@@ -283,6 +312,40 @@ async function workspaceSwitchTests(t) {
     t.ok('壊れたファイルは「選んでいない」として扱う（止めない）', createWorkspaceSelection({ file: stored }).get('u1') === undefined);
     createWorkspaceSelection({ file: stored }).set('u1', undefined);
     t.ok('空を入れると選びが消える', !fs.existsSync(stored));
+
+    // 種類: 自分の個人の所だけ personal。ゲストとして入っている所（ほかの人の個人の所を含む）は organization
+    t.ok('種類の決まり: 自分の個人の所は personal（会話は null）、組織・ゲストの所は organization（会話は tenant の id）',
+      tenantKind({ id: 'p', kind: 'personal', role: 'owner' }) === 'personal' && conversationWorkspaceOfTenant({ id: 'p', kind: 'personal', role: 'owner' }) === null
+      && tenantKind({ id: 'g', kind: 'personal', role: 'guest' }) === 'organization' && conversationWorkspaceOfTenant({ id: 'g', kind: 'personal', role: 'guest' }) === 'g'
+      && conversationWorkspaceOfTenant({ id: 'o', kind: 'organization', role: 'member' }) === 'o');
+    const kinds = createWorkspaceSelection({ file: stored });
+    kinds.set('u1', 't1', 'organization');
+    kinds.learn('u1', 'other', 'personal');
+    kinds.learn('u2', 't1', 'personal');
+    t.ok('learn は、その人が選んでいる所の種類だけを覚え直す（ほかの所・ほかの人の分は無視）',
+      createWorkspaceSelection({ file: stored }).conversationWorkspace('u1') === 't1');
+    kinds.set('u1', 't1', 'unknown-kind');
+    t.ok('知らない種類は保管しない（分からない扱い。会話は個人）',
+      kinds.unknownKind('u1') && !('kind' in JSON.parse(fs.readFileSync(stored, 'utf8'))) && kinds.conversationWorkspace('u1') === null);
+
+    // ワークスペースごとの前の会話（workspace-last.json）
+    const lastStored = path.join(dir, 'sub', 'last.json');
+    const lastOne = createLastConversations({ file: lastStored });
+    t.ok('前の会話を覚えていない所は null', lastOne.get('t1') === null && lastOne.get(null) === null);
+    lastOne.set('t1', 's1');
+    lastOne.set(null, 's2');
+    lastOne.set('t2', 's1');
+    const reopened = createLastConversations({ file: lastStored });
+    t.ok('所ごとに覚え、新しく開き直しても同じ（個人は personal の鍵）',
+      reopened.get('t1') === 's1' && reopened.get(null) === 's2' && reopened.get('') === 's2'
+      && JSON.parse(fs.readFileSync(lastStored, 'utf8')).last.personal === 's2');
+    reopened.forget('s1');
+    t.ok('消した会話は、どの所の前の会話からも外す', createLastConversations({ file: lastStored }).get('t1') === null
+      && createLastConversations({ file: lastStored }).get('t2') === null && createLastConversations({ file: lastStored }).get(null) === 's2');
+    reopened.set('t1', '');
+    t.ok('空の id は覚えない', createLastConversations({ file: lastStored }).get('t1') === null);
+    fs.writeFileSync(lastStored, '{ broken');
+    t.ok('壊れたファイルは「覚えていない」として扱う（止めない）', createLastConversations({ file: lastStored }).get(null) === null);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 

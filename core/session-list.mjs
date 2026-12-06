@@ -22,6 +22,11 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     return !source?.isDeletedNative(id) && (!owner || owner === id || !managed.has(owner));
   }
 
+  /** 会話のワークスペース（info.workspaceId。個人・Pleiad が持たない会話は null）。conversationWorkspaceAccess と同じ決まり */
+  function workspaceOf(id) {
+    return (managed.get(id) ?? managed.get(owners.get(id)))?.info?.workspaceId ?? null;
+  }
+
   function listedIndependentlyOfNativeHistory(id) {
     return managed.has(id) || Boolean(backendOf(side.get(id)?.backend));
   }
@@ -229,11 +234,12 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       }
       return rows;
     },
+    workspaceOf,
     list({ limit = NORMAL_LIMIT, includeInternal = false, workspaceId } = {}) {
       return ordered.filter(entry => {
         const id = entry.id;
         if (!includeInternal && entry.hidden) return false;
-        if (workspaceId !== undefined && ((managed.get(id) ?? managed.get(owners.get(id)))?.info?.workspaceId ?? null) !== workspaceId) return false;
+        if (workspaceId !== undefined && workspaceOf(id) !== workspaceId) return false;
         if (listedIndependentlyOfNativeHistory(id)) return true;
         const source = native.get(entry.row.backend);
         return limit > NORMAL_LIMIT || source?.recent.has(id);

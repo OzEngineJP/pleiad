@@ -199,6 +199,42 @@ export default async function (t) {
     await retried.load();
     t.ok('次の起動で読めれば、そのとき 1 回だけ写して印を付ける', (await retried.seedMemory({ autoLearn: true, at: '04:00' })) === 1 && retried.get('b_f').memory.autoLearn === true
       && await fs.access(path.join(noPrefsDir, 'bots.memory-seeded')).then(() => true, () => false));
+
+    // ---- bot のワークスペース: 行と bots.workspaces.json の控えの両方に持ち、旧版が書き直して消えても控えから戻す
+    t.ok('normalizeBot は workspaceId を残す（空・文字列でないものは持たない＝個人）', normalizeBot({ id: 'b', name: 'n', workspaceId: 'tenant-a' }).workspaceId === 'tenant-a'
+      && !('workspaceId' in normalizeBot({ id: 'b', name: 'n', workspaceId: '' })) && !('workspaceId' in normalizeBot({ id: 'b', name: 'n', workspaceId: 7 })) && !('workspaceId' in normalizeBot({ id: 'b', name: 'n' })));
+    const wsDir = path.join(dir, 'ws');
+    await fs.mkdir(wsDir, { recursive: true });
+    const wsFile = path.join(wsDir, 'bots.json');
+    const sideFile = path.join(wsDir, 'bots.workspaces.json');
+    const exists = (p) => fs.access(p).then(() => true, () => false);
+    const wsStore = createBotStore({ file: wsFile });
+    await wsStore.load();
+    await wsStore.put(bot('b_p', 'Personal'));
+    t.ok('どの bot もチームに属さなければ控えは作らない', !(await exists(sideFile)));
+    await wsStore.put(bot('b_t', 'Team', { workspaceId: 'tenant-a' }));
+    const sideData = JSON.parse(await fs.readFile(sideFile, 'utf8'));
+    t.ok('チームの bot は bots.json の行と控えの両方に workspaceId が残る', JSON.parse(await fs.readFile(wsFile, 'utf8')).bots.find((b) => b.id === 'b_t').workspaceId === 'tenant-a'
+      && sideData.version === 1 && JSON.stringify(sideData.bots) === JSON.stringify({ b_t: 'tenant-a' }) && wsStore.get('b_p').workspaceId === undefined);
+    // 旧版（normalizeBot が workspaceId を知らない）が bots.json を書き直した形: 行から workspaceId が消え、控えは残る
+    const oldRewrite = JSON.parse(await fs.readFile(wsFile, 'utf8'));
+    for (const b of oldRewrite.bots) delete b.workspaceId;
+    await fs.writeFile(wsFile, JSON.stringify(oldRewrite));
+    const afterOld = createBotStore({ file: wsFile });
+    await afterOld.load();
+    t.ok('旧版が書き直して行から消えた workspaceId を、控えから戻す（個人の bot は個人のまま）', afterOld.get('b_t').workspaceId === 'tenant-a' && afterOld.get('b_p').workspaceId === undefined);
+    await afterOld.put({ ...afterOld.get('b_p'), persona: '更新' });
+    t.ok('次の保存で bots.json の行にも書き戻す', JSON.parse(await fs.readFile(wsFile, 'utf8')).bots.find((b) => b.id === 'b_t').workspaceId === 'tenant-a');
+    await afterOld.remove('b_t');
+    t.ok('チームの bot を消すと控えも消える（残る bot がすべて個人なら控えのファイルごと）', !(await exists(sideFile)));
+    await afterOld.put(bot('b_t2', 'Team2', { workspaceId: 'tenant-b' }));
+    await fs.writeFile(sideFile, '{ broken');
+    const rewritten2 = JSON.parse(await fs.readFile(wsFile, 'utf8'));
+    for (const b of rewritten2.bots) delete b.workspaceId;
+    await fs.writeFile(wsFile, JSON.stringify(rewritten2));
+    const brokenSide = createBotStore({ file: wsFile });
+    await brokenSide.load();
+    t.ok('控えが読めなければ戻さない（個人のまま。起動は止めない）', brokenSide.problem === null && brokenSide.get('b_t2').workspaceId === undefined);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

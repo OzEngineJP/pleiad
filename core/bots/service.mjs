@@ -13,7 +13,8 @@
 //   start(): Promise<void>・stop(): void
 //   list(): Promise<Bot[]>・get({ botId }): Promise<Bot|null>
 //   byName(name): Promise<Bot|null>               … @ の解析（core/channels/mentions.mjs）が使う。名前はチャンネルを通して一意（NFKC・大小を区別しない）
-//   create({ name, icon?, persona?, backend?, model?, effort? }, author): Promise<Bot>
+//   create({ name, icon?, persona?, backend?, model?, effort?, workspaceId? }, author): Promise<Bot>
+//                                                 … workspaceId は ops が作り手のワークスペースから付ける（入力の欄ではない。個人は null）
 //   update({ botId, name?, icon?, persona?, backend?, model?, effort?, folders?, sendToOthers?, pulse? }, author): Promise<Bot>
 //                                                 … フォルダー・送る先を広げる向き・心拍を入れる／間隔を縮める向きは ops が guarded にする（riskOf。planUpdate().loosens）。
 //                                                   pulse は渡した欄だけ変わる（{ on?, everyMin?, backend?, model?, channelId? }）
@@ -340,6 +341,8 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
           id, name, icon, iconImage, persona, color, backend: backendId, model: input?.model ?? '', effort: input?.effort ?? '', account: '', endpoint: '',
           mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true, memory,
           dmChannelId: '', dmSessionId: null, createdAt: t, updatedAt: t,
+          // 作ったワークスペース（ops の bots.create が、作った人・エージェントのワークスペースを渡す。個人は付けない）
+          ...(typeof input?.workspaceId === 'string' && input.workspaceId ? { workspaceId: input.workspaceId } : {}),
         });
       } catch (e) { await removeIcon(iconImage); throw e; }
       send({ type: 'botsChanged', bot });

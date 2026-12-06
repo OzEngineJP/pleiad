@@ -165,7 +165,9 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       const { backend, mode, cwd, model, effort, endpoint } = target
         ? { ...target, cwd: cwdHint ?? pickCwd(bot, channel, target.backend.modes()[target.mode]) }
         : await resolve(bot, channel, cwdHint, backendHint);
-      const info = { title: sessionTitle(bot, channel, rootText), cwd, createdAt: now(), lastModified: now() };
+      // bot の会話は bot のワークスペースに属する（個人の bot は付けない）
+      const info = { title: sessionTitle(bot, channel, rootText), cwd, createdAt: now(), lastModified: now(),
+        ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}) };
       const sessionId = await host.createConversation(backend, info);
       const sidecar = {
         botId: bot.id, kind, channelId: channel?.id ?? null, threadId: threadId ?? null,

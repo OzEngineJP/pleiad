@@ -596,14 +596,16 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
     return { byConv, everything };
   }
 
-  async function search(input) {
+  // workspaceId を渡すと、そのワークスペースの会話（一覧の行の workspaceId。個人は null）だけを探す（省けば全部）
+  async function search(input, { workspaceId } = {}) {
     const q = normalizeInput(input);
     const f = q.filters;
     // 最初の 1 回は start の一覧をそのまま使う（二重に読まない）
     const first = !starting;
     await start();
     const list = first ? rows : await refreshRows();
-    const scope = list.filter((r) => !deleted.has(r.id) && passesFilters(r, f));
+    const scope = list.filter((r) => !deleted.has(r.id) && passesFilters(r, f)
+      && (workspaceId === undefined || (r.workspaceId ?? null) === workspaceId));
 
     // 探されている会話を先に読む。索引より新しい会話は少しだけ待って読み直す
     const pendingReads = [];
