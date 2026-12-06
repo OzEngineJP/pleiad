@@ -556,7 +556,7 @@ export const channelOps = [
       const saved = await run(ctx, () => ctx.channels.post({
         ...args, actorWorkspaceId: ctx.actorWorkspaceId, ...(files ? { attachments: files } : {}), ...(groupMentions ? { mentions: groupMentions } : {}), ...(sb?.taint ? { taint: sb.taint } : {}), ...(target !== undefined ? { threadId: target } : {}), ...(state && author.kind === 'bot' ? { state } : {}),
         ...(author.kind === 'human' ? {} : { hold: held }), ...(origin ? { origin } : {}),
-        ...(author.kind === 'bot' ? { bySession: ctx.actor.sessionId } : {}),
+        ...(author.kind === 'bot' || author.kind === 'agent' ? { bySession: ctx.actor.sessionId } : {}),
       }, author));
       // 起こす宛先に強い bot がいれば承認を出す。ターンの投稿に入った返事も同じ
       if (!held.length) return addedMembers.length ? { ...saved, addedMembers } : saved;

@@ -337,11 +337,12 @@ export default async function (t) {
           Boolean(sidChosen) && JSON.stringify(w.sessions[sidChosen]?.childHosts?.hosts) === '["host-mac"]',
           JSON.stringify({ sidChosen, calls: childHostCalls }));
 
-        // B3: ルーティン・AI 起点は null のまま（setChildHosts を呼ばない）
+        // B3: ルーティン・制限なしの AI 起点は null のまま（setChildHosts を呼ばない）
         const beforeNonHuman = childHostCalls.length;
         const pRoutine = { id: 'p_b_routine', channelId: 'c_1', threadId: null, author: { kind: 'system' }, text: '定時', mentions: ['b_1'], at: 6300, reactions: {} };
         w.posts.push(pRoutine);
         await w.d.wake({ botId: 'b_1', channel: w.channel, threadId: pRoutine.id, post: pRoutine, kind: 'routine', routineId: 'r_1' });
+        w.sessions.s_caller = { backend: 'fake' };
         const pAi = { id: 'p_b_ai', channelId: 'c_1', threadId: null, author: { kind: 'agent', sessionId: 's_caller' }, text: '@Owl AI から', mentions: ['b_1'], at: 6400, reactions: {} };
         w.posts.push(pAi);
         await w.d.onPosted(pAi, w.channel, { checked: true });
@@ -488,31 +489,144 @@ export default async function (t) {
             JSON.stringify({ logged, started: w.started.length - before.started, notice }));
         }
 
-        // 9: 人が始めたスレッドで bot が @ で呼んだ bot の新しい会話も [] で始まる。根が AI・ルーティンなら null のまま。呼び出し元の許可は引き継がない
+        // 9: 人が始めたスレッドで bot が @ で呼んだ bot の新しい会話も [] で始まる。呼び出し元の許可を上限にし、不明・読めないときは []（閉じる側）
         {
           const w = fresh();
           const calls = [];
           const root = human('p_9_root', null, '根', []);
           const viaBot = { id: 'p_9_call', channelId: 'c_1', threadId: root.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 9100, reactions: {} };
           w.posts.push(root, viaBot);
-          w.sessions.s1.childHosts = { hosts: ['caller-only'] };   // 呼び出し元の許可（引き継がない）
-          await w.d.onPosted(viaBot, w.channel, { checked: true });
+          w.sessions.s1.childHosts = { hosts: ['caller-only'] };   // 呼び出し元の許可（人が根のスレッドでは引き継がない）
+          await w.d.onPosted(viaBot, w.channel, { checked: true, bySession: 's1' });
           await tick();
           const called = w.threads[`c_1/${root.id}`]?.sessions?.b_2;
           calls.push(...w.hostCalls);
           t.ok('U-3-3b 後続 9: 人が始めたスレッドで bot が @ で呼んだ bot の新しい会話は childHosts=[]（呼び出し元の許可は引き継がない）',
             Boolean(called) && JSON.stringify(w.sessions[called]?.childHosts?.hosts) === '[]', JSON.stringify({ called, calls }));
 
-          for (const [label, author] of [['AI', { kind: 'agent', sessionId: 's_caller' }], ['ルーティン', { kind: 'system' }]]) {
-            const aiRoot = { id: `p_9_${label}`, channelId: 'c_1', threadId: null, author, text: '根', mentions: [], at: 9200, reactions: {} };
-            const aiCall = { id: `p_9_${label}_call`, channelId: 'c_1', threadId: aiRoot.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 9300, reactions: {} };
+          // 9-1: 人が根のスレッドの bot（[]）が new: true（threadId: null）で別の bot を呼ぶ → 新スレッドの根は bot だが、呼ばれた側も []
+          const hRoot = human('p_9_new_hroot', null, '@Owl はじめ', ['b_1'], 9150);
+          w.posts.push(hRoot);
+          await w.d.onPosted(hRoot, w.channel);
+          await tick();
+          const sidA = w.threads[`c_1/${hRoot.id}`]?.sessions?.b_1;
+          const newFlowCall = { id: 'p_9_new_flow', channelId: 'c_1', threadId: null, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 別スレッドでお願い', mentions: ['b_2'], at: 9160, reactions: {} };
+          w.posts.push(newFlowCall);
+          await w.d.onPosted(newFlowCall, w.channel, { checked: true, bySession: sidA, origin: { channelId: 'c_1', threadId: hRoot.id } });
+          await tick();
+          const sidBFromNew = w.threads[`c_1/${newFlowCall.id}`]?.sessions?.b_2;
+          t.ok('U-3-3b 後続 9: 人が根のスレッドの bot が new: true で別の bot を呼んでも childHosts=[]',
+            Boolean(sidA) && JSON.stringify(w.sessions[sidA]?.childHosts?.hosts) === '[]'
+            && Boolean(sidBFromNew) && JSON.stringify(w.sessions[sidBFromNew]?.childHosts?.hosts) === '[]',
+            JSON.stringify({ sidA, aHosts: w.sessions[sidA]?.childHosts, sidBFromNew, bHosts: w.sessions[sidBFromNew]?.childHosts }));
+
+          // 9-2: 根が bot のスレッドで、人の返信の後に bot が別の bot を呼ぶ → 呼ばれた側も []
+          const botRoot = { id: 'p_9_botroot', channelId: 'c_1', threadId: null, author: { kind: 'bot', botId: 'b_1' }, text: 'bot の根', mentions: [], at: 9170, reactions: {} };
+          const humanReply = human('p_9_botroot_h', botRoot.id, '@Owl 確認して', ['b_1'], 9180);
+          w.posts.push(botRoot, humanReply);
+          await w.d.onPosted(humanReply, w.channel);
+          await tick();
+          const sidOwlInBotRoot = w.threads[`c_1/${botRoot.id}`]?.sessions?.b_1;
+          const botFollowCall = { id: 'p_9_botroot_b', channelId: 'c_1', threadId: botRoot.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 続きをお願い', mentions: ['b_2'], at: 9190, reactions: {} };
+          w.posts.push(botFollowCall);
+          await w.d.onPosted(botFollowCall, w.channel, { checked: true, bySession: sidOwlInBotRoot });
+          await tick();
+          const sidLynxInBotRoot = w.threads[`c_1/${botRoot.id}`]?.sessions?.b_2;
+          t.ok('U-3-3b 後続 9: 根が bot のスレッドで人の返信の後に bot が別の bot を呼ぶと childHosts=[]',
+            Boolean(sidOwlInBotRoot) && JSON.stringify(w.sessions[sidOwlInBotRoot]?.childHosts?.hosts) === '[]'
+            && Boolean(sidLynxInBotRoot) && JSON.stringify(w.sessions[sidLynxInBotRoot]?.childHosts?.hosts) === '[]',
+            JSON.stringify({ sidOwlInBotRoot, owlHosts: w.sessions[sidOwlInBotRoot]?.childHosts, sidLynxInBotRoot, lynxHosts: w.sessions[sidLynxInBotRoot]?.childHosts }));
+
+          // 9-3: 呼び出し元の bot の会話が ['host-a']（親の委譲チェーンでの絞り込みも含む）のとき → 呼ばれた側も ['host-a'] を超えない
+          w.sessions.s_host_a = { backend: 'fake', childHosts: { hosts: ['host-a'] } };
+          const scopedCall = { id: 'p_9_scoped', channelId: 'c_1', threadId: null, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx host-a だけで', mentions: ['b_2'], at: 9200, reactions: {} };
+          w.posts.push(scopedCall);
+          await w.d.onPosted(scopedCall, w.channel, { checked: true, bySession: 's_host_a' });
+          await tick();
+          const sidScoped = w.threads[`c_1/${scopedCall.id}`]?.sessions?.b_2;
+          w.sessions.s_parent_a = { backend: 'fake', childHosts: { hosts: ['host-a'] } };
+          w.sessions.s_child_ab = { backend: 'fake', childHosts: { hosts: ['host-a', 'host-b'] }, delegation: { parentSessionId: 's_parent_a' } };
+          const chainedCall = { id: 'p_9_chained', channelId: 'c_1', threadId: null, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 鎖', mentions: ['b_2'], at: 9205, reactions: {} };
+          w.posts.push(chainedCall);
+          await w.d.onPosted(chainedCall, w.channel, { checked: true, bySession: 's_child_ab' });
+          await tick();
+          const sidChained = w.threads[`c_1/${chainedCall.id}`]?.sessions?.b_2;
+          w.sessions.s_ai_a = { backend: 'fake', childHosts: { hosts: ['host-a'] } };
+          const aiScopedCall = { id: 'p_9_ai_scoped', channelId: 'c_1', threadId: null, author: { kind: 'agent', sessionId: 's_ai_a' }, text: '@Lynx AI から', mentions: ['b_2'], at: 9210, reactions: {} };
+          w.posts.push(aiScopedCall);
+          await w.d.onPosted(aiScopedCall, w.channel, { checked: true });
+          await tick();
+          const sidAiScoped = w.threads[`c_1/${aiScopedCall.id}`]?.sessions?.b_2;
+          t.ok('U-3-3b 後続 9: 呼び出し元の会話が ["host-a"]（親の委譲の鎖・AI 起点を含む）なら、呼ばれた側も ["host-a"] を超えない',
+            JSON.stringify(w.sessions[sidScoped]?.childHosts?.hosts) === '["host-a"]'
+            && JSON.stringify(w.sessions[sidChained]?.childHosts?.hosts) === '["host-a"]'
+            && JSON.stringify(w.sessions[sidAiScoped]?.childHosts?.hosts) === '["host-a"]',
+            JSON.stringify({ scoped: w.sessions[sidScoped]?.childHosts, chained: w.sessions[sidChained]?.childHosts, ai: w.sessions[sidAiScoped]?.childHosts }));
+
+          // 9-4: 根の投稿を読めない → 呼び出し元が制限なしでも []（閉じる側）
+          w.sessions.s_unlimited = { backend: 'fake' };
+          const realGetPost = w.channels.getPost;
+          w.channels.getPost = async ({ postId }) => {
+            if (postId === 'p_9_missing_root') throw new Error('post read failed');
+            return realGetPost({ postId });
+          };
+          const orphanCall = { id: 'p_9_orphan_call', channelId: 'c_1', threadId: 'p_9_missing_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 根が読めない', mentions: ['b_2'], at: 9220, reactions: {} };
+          w.posts.push(orphanCall);
+          await w.d.onPosted(orphanCall, w.channel, { checked: true, bySession: 's_unlimited' }).finally(() => { w.channels.getPost = realGetPost; });
+          await tick();
+          const sidOrphan = w.threads['c_1/p_9_missing_root']?.sessions?.b_2;
+          t.ok('U-3-3b 後続 9: 根の投稿を読めないときは null ではなく childHosts=[]（閉じる側）',
+            Boolean(sidOrphan) && JSON.stringify(w.sessions[sidOrphan]?.childHosts?.hosts) === '[]',
+            JSON.stringify({ sidOrphan, hosts: w.sessions[sidOrphan]?.childHosts }));
+
+          // 9-5: 根が AI・ルーティンのスレッドの対照: 呼び出し元の bot が制限なしなら null のまま、呼び出し元が分からない・読めないなら []（閉じる側）
+          for (const [label, author] of [['AI', { kind: 'agent', sessionId: 's_unlimited' }], ['ルーティン', { kind: 'system' }]]) {
+            const aiRoot = { id: `p_9_${label}`, channelId: 'c_1', threadId: null, author, text: '根', mentions: [], at: 9230, reactions: {} };
+            const aiCall = { id: `p_9_${label}_call`, channelId: 'c_1', threadId: aiRoot.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 9240, reactions: {} };
             w.posts.push(aiRoot, aiCall);
             const before = w.hostCalls.length;
-            await w.d.onPosted(aiCall, w.channel, { checked: true });
+            await w.d.onPosted(aiCall, w.channel, { checked: true, bySession: 's_unlimited' });
             await tick();
             const sid = w.threads[`c_1/${aiRoot.id}`]?.sessions?.b_2;
-            t.ok(`U-3-3b 後続 9: 根が ${label} のスレッドで bot が呼んだ bot の会話は childHosts を設定せず null のまま`,
+            t.ok(`U-3-3b 後続 9: 根が ${label} のスレッドで制限なしの bot（bySession あり）が呼んだ会話は null のまま`,
               Boolean(sid) && w.hostCalls.length === before && w.sessions[sid]?.childHosts === undefined, JSON.stringify({ sid, calls: w.hostCalls.slice(before) }));
+
+            const unknownRoot = { id: `p_9_${label}_unknown`, channelId: 'c_1', threadId: null, author, text: '根', mentions: [], at: 9250, reactions: {} };
+            const unknownCall = { id: `p_9_${label}_unknown_call`, channelId: 'c_1', threadId: unknownRoot.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 呼び出し元なし', mentions: ['b_2'], at: 9260, reactions: {} };
+            w.posts.push(unknownRoot, unknownCall);
+            await w.d.onPosted(unknownCall, w.channel, { checked: true });
+            await tick();
+            const sidUnknown = w.threads[`c_1/${unknownRoot.id}`]?.sessions?.b_2;
+            t.ok(`U-3-3b 後続 9: 根が ${label} のスレッドでも呼び出し元の会話が分からないときは childHosts=[]（閉じる側）`,
+              Boolean(sidUnknown) && JSON.stringify(w.sessions[sidUnknown]?.childHosts?.hosts) === '[]',
+              JSON.stringify({ sidUnknown, hosts: w.sessions[sidUnknown]?.childHosts }));
+          }
+
+          // 9-6: 置き換え（existing）で元の会話が読めないときは null ではなく []（閉じる側）
+          {
+            const wr = world('none', { realStart: true });
+            const bot = await wr.d.bots.get({ botId: 'b_1' });
+            bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
+            wr.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+            wr.d.bots.createSession = async () => { wr.sessions.s2 = { bot: { ...wr.sessions.s1.bot, postCursor: null, delivered: [] } }; return { sessionId: 's2' }; };
+            wr.host.setChildHosts = async (sid, hosts) => { wr.sessions[sid].childHosts = hosts === null ? null : { hosts }; };
+            const realStoreGet = wr.host.store.get;
+            let failExistingRead = false;
+            wr.host.store.get = async (id) => {
+              if (failExistingRead && id === 's1') throw new Error('store unreadable');
+              return realStoreGet(id);
+            };
+            wr.turns.delete('s1');
+            await wr.d.onPosted(wr.posts[0], wr.channel);
+            await until(() => wr.d.activeCount() === 1, { label: '置き換え読込失敗テストでターン開始' });
+            const realCreate = wr.d.bots.createSession;
+            wr.d.bots.createSession = async (...a) => { failExistingRead = true; return realCreate(...a); };
+            await wr.d.onTurnEnd(wr.turn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+            failExistingRead = false;
+            await tick();
+            t.ok('U-3-3b 後続 9: 置き換えで元の会話の一覧を読めないときは null ではなく childHosts=[]（閉じる側）',
+              wr.threads['c_1/p_root'].sessions.b_1 === 's2' && JSON.stringify(wr.sessions.s2?.childHosts?.hosts) === '[]',
+              JSON.stringify({ sessions: wr.threads['c_1/p_root'].sessions, s2Hosts: wr.sessions.s2?.childHosts }));
           }
         }
 
