@@ -9,13 +9,13 @@
 //   （要らない探索を始めさせない）
 
 // 別画面の探索（SCAN_BUSY）が終わるまでの再試行の間隔と回数
-const BUSY = { retries: 15, waitMs: 200 }; // wait: 別の画面の探索が終わらない間だけ待つ、回数に上限のある再試行（来ないかもしれない相手への期限）
+const BUSY = { limit: 15, waitMs: 200 }; // wait: 別の画面の探索が終わらない間だけ待つ、回数に上限のある再試行（来ないかもしれない相手への期限）
 
 /**
  * @param {(op: string, args: object) => Promise<any>} request
  * @param {{ cwd?: string, backend?: string, retries?: number, waitMs?: number, current?: () => boolean }} [o]
  */
-export async function* streamSkills(request, { cwd, backend, retries = BUSY.retries, waitMs = BUSY.waitMs, current = () => true } = {}) {
+export async function* streamSkills(request, { cwd, backend, retries = BUSY.limit, waitMs = BUSY.waitMs, current = () => true } = {}) {
   const base = { ...(cwd ? { cwd } : {}), ...(backend ? { backend } : {}), progressive: true };
   let scan, after = 0, gen;
   for (;;) {
