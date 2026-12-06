@@ -165,7 +165,7 @@ export class AgyAcp extends AcpClient {
       onOverflow: onDrop,
       maxFrameBytes: MAX_AGY_FRAME_BYTES,
       decorateError: (reject, { error, method, params }) => {
-        // 構造化した安全な印だけを載せる（wire の message はここから外へ出さない）
+        // 構造化した安全な印だけを載せる（伏せて切った文面は基底が載せる。ここで載せる印は wire の message を丸ごとは渡さない）
         const text = String(error?.message ?? '');
         const limit = antigravityLimit(text);
         if (limit) reject.backendLimit = limit;
@@ -177,7 +177,7 @@ export class AgyAcp extends AcpClient {
         // 会話が見つからない（resume・load の失敗の見分け）
         if (error?.code === -32002) reject.notFound = true;
         // ログイン（authenticate）を agy が断った理由（例: -32603 no Gemini Enterprise license…）。ログインの段で本人に見せる
-        // ためだけに、1 行・300 字までに整えて載せる（ほかの依頼の wire の message は今までどおり外へ出さない）
+        // ためだけに、1 行・300 字までに整えて載せる（ほかの依頼の失敗の文面は、基底の acpRequestFailure が伏せて載せる）
         if (method === 'authenticate' && error?.code !== -32001) {
           const reason = authRefusalReason(text);
           if (reason) reject.authRefused = reason;

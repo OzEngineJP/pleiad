@@ -92,7 +92,7 @@ jobs:
         shell: pwsh
         run: |
           $installers = @(Get-ChildItem dist-desktop -Filter *.exe)
-          $apps = @(Get-ChildItem dist-desktop -Recurse -Filter Ply.exe)
+          $apps = @(Get-ChildItem dist-desktop -Recurse -Filter Pleiad.exe)
           if ($installers.Count -eq 0 -or $apps.Count -lt 2) { throw 'Missing Windows installer or architecture' }
           foreach ($artifact in ($installers + $apps)) {
             $signature = Get-AuthenticodeSignature -LiteralPath $artifact.FullName

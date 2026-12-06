@@ -267,8 +267,8 @@ export default async function (t) {
     const bodyTrace = diagnosed.turnResults.at(-1);
     t.ok("本文付き ERROR は失敗だが本文を残す", bodyError.outcome === "error" && textOf(bodyError) === "本文は届いた"
       && diagnosed.messages.at(-1)?.text === "本文は届いた", JSON.stringify(bodyTrace));
-    // ACP は依頼の失敗として届く。失敗の文面は安全な固定文（wire の message は残さない）
-    t.ok("失敗理由を会話の控えに残す", bodyTrace?.source === "exception" && bodyTrace.outcome === "error" && Boolean(bodyTrace.error), JSON.stringify(bodyTrace));
+    // ACP は依頼の失敗として届く。失敗の文面は、番号と伏せて切った message（秘密の形は伏せる。data は丸ごとは載せない）
+    t.ok("失敗理由を会話の控えに残す", bodyTrace?.source === "exception" && bodyTrace.outcome === "error" && bodyTrace.error?.includes("結果は失敗"), JSON.stringify(bodyTrace));
     const { DatabaseSync } = loadSqlite();
     const db = new DatabaseSync(path.join(dataDir, "pleiad.db"), { readOnly: true });
     let failures;
