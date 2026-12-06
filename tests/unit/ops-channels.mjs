@@ -217,12 +217,15 @@ export default async function (t) {
         s_plan_dm: { botId: 'b_lynx', kind: 'dm', channelId: null, threadId: null },
       };
       const sessionMode = { s_chat: 'default', s_chat_auto: 'auto', s_owl: 'default', s_owl_dm: 'default', s_fox: 'auto', s_lynx: 'bypass', s_plan: 'plan', s_plan_dm: 'plan' };
+      const sessionHosts = {};
+      const dmSessions = {};
       const bots = {
         approvalOf: async ({ botId }) => { const b = BOTS.find((x) => x.id === botId); if (!b) return null; const mode = botModes[botId]; return { ...b, mode, label: MODE_ENTRY[mode].label, entry: MODE_ENTRY[mode] }; },
-        get: async ({ botId }) => BOTS.find((b) => b.id === botId) ?? null,
+        get: async ({ botId }) => { const b = BOTS.find((b) => b.id === botId); return b ? { ...b, ...(dmSessions[botId] ? { dmSessionId: dmSessions[botId] } : {}) } : null; },
       };
       const asked = [], woke = [];
-      const rdeps = { locale: 'ja', channels: reviewChannels, bots, botOfSession: async (id) => sidecars[id] ?? null, modeOf: async (id) => MODE_ENTRY[sessionMode[id]] ?? MODE_ENTRY.default, audit: () => {},
+      const rdeps = { locale: 'ja', channels: reviewChannels, bots, botOfSession: async (id) => sidecars[id] ?? null, modeOf: async (id) => MODE_ENTRY[sessionMode[id]] ?? MODE_ENTRY.default,
+        effectiveChildHostsOf: async (id) => (Object.hasOwn(sessionHosts, id) ? sessionHosts[id] : null), audit: () => {},
         wake: async (a) => { woke.push(a); return { woken: true }; }, approve: async (req) => { asked.push(req); return { pending: true, requestId: `r${asked.length}` }; } };
       const call = (p, id, args, d = rdeps) => registry.invoke(p, id, args, d);
       const lastHook = () => posted.at(-1);
@@ -320,6 +323,54 @@ export default async function (t) {
       await first.proceed();
       botModes.b_lynx = 'bypass';
       t.ok('channels.wake: 許可のあとに bot のモードが変わっていたら、起こさずに聞き直す（受領証の照合）', asked.length === reask + 1 && woke.length === 2, `${asked.length} ${reask} ${woke.length}`);
+
+      // U-3-3b fix10 & 後でよいもの 5: AI 投稿の bySession と、同じモードでも「子にも許可」が広い相手への @ / DM は channels.wake 承認カードが出る
+      {
+        sessionHosts.s_chat = ['host-a'];
+        sessionHosts.s_chat_bypass = [];
+        sessionHosts.s_owl_wide = ['host-a', 'host-b'];
+        sessionHosts.s_owl_sub = ['host-a'];
+        const chThread = await reviewChannels.post({ channelId: made.id, text: '子ホスト比較のスレッド' }, { kind: 'human' });
+        await reviewChannels.threads.update(made.id, chThread.id, { sessions: { b_owl: 's_owl_wide' } });
+        const chSubThread = await reviewChannels.post({ channelId: made.id, text: '部分集合のスレッド' }, { kind: 'human' });
+        await reviewChannels.threads.update(made.id, chSubThread.id, { sessions: { b_owl: 's_owl_sub' } });
+
+        const markCh = asked.length;
+        const widePost = await call(agent('s_chat'), 'channels.post', { channelId: made.id, threadId: chThread.id, text: '@Owl 広い会話へ' });
+        await settle();
+        t.ok('U-3-3b 後続 5（ops/channels.mjs）: AI の投稿で extra.bySession が渡る', lastHook().extra.bySession === 's_chat', JSON.stringify(lastHook()?.extra));
+        t.ok('U-3-3b fix10: 同じモードでも相手の既存会話の childHosts が広ければ（["host-a","host-b"] vs ["host-a"]）、hold に入り channels.wake 承認が出る',
+          widePost.ok && JSON.stringify(lastHook().extra.hold) === '["b_owl"]' && widePost.result.wake?.[0]?.status === 'pending' && asked.length === markCh + 1,
+          JSON.stringify({ hold: lastHook()?.extra?.hold, wake: widePost.result.wake }));
+        const wokeBefore = woke.length;
+        await asked.at(-1).proceed();
+        t.ok('U-3-3b fix10: 承認カードで許可すると起きる', woke.length === wokeBefore + 1 && woke.at(-1).postId === widePost.result.id && woke.at(-1).botId === 'b_owl');
+
+        const subPost = await call(agent('s_chat'), 'channels.post', { channelId: made.id, threadId: chSubThread.id, text: '@Owl 部分集合へ' });
+        await settle();
+        t.ok('U-3-3b fix10: 相手の既存会話が部分集合（["host-a"]）なら承認なしで起きる',
+          subPost.ok && subPost.result.wake === undefined && JSON.stringify(lastHook().extra.hold) === '[]',
+          JSON.stringify({ wake: subPost.result.wake, hold: lastHook()?.extra?.hold }));
+
+        dmSessions.b_owl = 's_owl_dm_wide';
+        const dmOwl = await reviewChannels.createDm({ bot: { id: 'b_owl', name: 'Owl', dmChannelId: '' } });
+        sessionHosts.s_chat = [];
+        const dmMark = asked.length;
+        const dmWide = await call(agent('s_chat'), 'channels.post', { channelId: dmOwl.id, text: 'DM の広い会話へ' });
+        await settle();
+        t.ok('U-3-3b fix10: 同じモードでも [] の AI が制限なしの DM へ書くと、hold に入り channels.wake 承認が出る',
+          dmWide.ok && JSON.stringify(lastHook().extra.hold) === '["b_owl"]' && dmWide.result.wake?.[0]?.status === 'pending' && asked.length === dmMark + 1,
+          JSON.stringify({ hold: lastHook()?.extra?.hold, wake: dmWide.result.wake }));
+        const wokeDmBefore = woke.length;
+        await asked.at(-1).proceed();
+        t.ok('U-3-3b fix10: DM の承認カードを許可すると起きる', woke.length === wokeDmBefore + 1 && woke.at(-1).postId === dmWide.result.id && woke.at(-1).botId === 'b_owl');
+
+        delete sessionHosts.s_chat;
+        const dmFree = await call(agent('s_chat'), 'channels.post', { channelId: dmOwl.id, text: '制限なし AI から DM' });
+        await settle();
+        t.ok('U-3-3b fix10: 対照: 制限なし（null）の AI が同じモードの DM へ書くときは承認なしで起きる',
+          dmFree.ok && dmFree.result.wake === undefined && JSON.stringify(lastHook().extra.hold) === '[]');
+      }
 
       // markRead の at は今を超えない（未来の時刻を入れて、そのチャンネルの未読の印を殺せない）
       const future = await call(agent('s_chat'), 'channels.markRead', { channelId: made.id, at: 9_000_000_000_000_000 });

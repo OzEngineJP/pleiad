@@ -84,7 +84,7 @@ import { isNextActionTarget, nextActionRequest } from './next-actions.mjs';
 import { modeFor, realDirectory, threadCwdAllowed } from './sessions.mjs';
 import { suggestThreadCwd } from './thread-cwd.mjs';
 import { antigravityRefusal } from '../backends/antigravity-limit.mjs';
-import { effectiveChildHosts } from '../remote/agent-protocol.mjs';
+import { readEffectiveChildHosts as readChildHosts, widerChildHosts } from '../remote/agent-protocol.mjs';
 
 /** ターンの投稿の本文を書き換える間隔の下限（ms）。全接続へ配る間隔と同じ */
 export const PROGRESS_INTERVAL_MS = 1000;
@@ -599,12 +599,13 @@ ${text}`;
     for (const deliver of waiting) await deliver();
   }
 
-  /** 強いモードの bot を返事の @ では起こさなかったことを、そのスレッドの投稿で知らせる（人が @ すれば起きる） */
+  /** 強いモードや広い「子にも許可」の bot を、返事の @ では起こさなかったことをそのスレッドの投稿で知らせる（人が @ すれば起きる） */
   async function announceHeld(channel, post, targetId, subjectId) {
-    const target = await bots.approvalOf({ botId: targetId });
-    const subject = await bots.approvalOf({ botId: subjectId });
+    const target = (await bots.approvalOf?.({ botId: targetId })) ?? (await getBot(targetId));
+    const subject = subjectId ? ((await bots.approvalOf?.({ botId: subjectId })) ?? (await getBot(subjectId))) : null;
     const label = (b) => `${b?.icon ?? ''} ${b?.name ?? ''}`.trim();
-    await systemPost(channel.id, post.threadId ?? null, agentT(locale(), 'channel.heldWake', { bot: label(target), mode: target?.label ?? '', from: label(subject) }));
+    const from = label(subject) || agentT(locale(), 'channel.envelope.from.agent');
+    await systemPost(channel.id, post.threadId ?? null, agentT(locale(), 'channel.heldWake', { bot: label(target), mode: target?.label ?? '', from }));
   }
 
   /**
@@ -973,22 +974,7 @@ ${text}`;
   }
 
   /** 会話（sessionId）の「子にも許可」の実効の一覧（親の委譲の鎖との共通部分）。読めない・見つからない・壊れているときは []（閉じる側） */
-  async function readEffectiveChildHosts(sessionId) {
-    if (!sessionId || !host.store?.get) return [];
-    try {
-      const hosts = await effectiveChildHosts(sessionId, async (id) => {
-        const meta = await host.store.get(id);
-        const found = meta && typeof meta === 'object'
-          && Object.keys(meta).some((k) => k !== 'history' || (Array.isArray(meta.history) && meta.history.length > 0));
-        if (!found) throw new Error(`session not found: ${id}`);
-        if (meta.childHosts != null && !Array.isArray(meta.childHosts?.hosts)) throw new Error(`invalid childHosts: ${id}`);
-        return meta;
-      });
-      return Array.isArray(hosts) ? [...hosts] : hosts;
-    } catch {
-      return [];
-    }
-  }
+  const readEffectiveChildHosts = (sessionId) => (host.store?.get ? readChildHosts(sessionId, (id) => host.store.get(id)) : Promise.resolve([]));
 
   /** この bot の、このスレッド（DM なら DM）の会話。無ければ作る */
   async function sessionFor({ bot, channel, threadId, post, bySession = null, backend = null, cwd = null, limitedSession = null, kind = 'thread', routineId = null, onApproval }) {
@@ -1126,6 +1112,20 @@ ${text}`;
     if (!sessionId) {
       if (!heard && !await restingWake(bot, channel, threadId)) await limitReached({ botId, channelId: channel.id, threadId });
       return null;
+    }
+    const authorKind = post?.author?.kind;
+    if (!approved && (authorKind === 'bot' || authorKind === 'agent')) {
+      const callerSessionId = bySession
+        ?? (authorKind === 'bot' ? post.turn?.sessionId ?? null
+          : post.author?.sessionId ?? null);
+      const [targetHosts, callerHosts] = await Promise.all([
+        readEffectiveChildHosts(sessionId),
+        readEffectiveChildHosts(callerSessionId),
+      ]);
+      if (widerChildHosts(targetHosts, callerHosts)) {
+        await announceHeld(channel, post, botId, authorKind === 'bot' ? post.author.botId : null);
+        return null;
+      }
     }
     // 呼んだのが別の bot なら、この会話のターンが終わったときに返事を返す相手として残す（人・ルーティン・外から来た文には返さない）
     const caller = post.author?.kind === 'bot' && post.author.botId !== botId ? post.author.botId : null;

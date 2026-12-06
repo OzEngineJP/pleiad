@@ -353,6 +353,47 @@ export default async function (t) {
     const again = await f.service.ensureDmSession({ botId: owl });
     t.ok('バックエンドを変えた bot の DM は新しい会話（古い会話は残る）', again.created === true && again.sessionId !== sess.sessionId && sessions[sess.sessionId] !== undefined);
     t.ok('同じなら使い回す', (await f.service.ensureDmSession({ botId: owl })).sessionId === again.sessionId && (await f.service.ensureDmSession({ botId: owl })).created === false);
+
+    // 直すもの 3: DM の会話の置き換えで、古い DM 会話の実効の childHosts を新しい DM 会話へ引き継ぐ（読めなければ []、制限なしは制限なしのまま）
+    sessions[again.sessionId].childHosts = { hosts: [] };
+    await call(human, 'bots.update', { botId: owl, backend: 'claude' });
+    const narrowedDm = await f.service.ensureDmSession({ botId: owl });
+    t.ok('U-3-3b fix10: DM の会話を [] に狭めて置き換えると、新しい DM の会話も [] になる',
+      narrowedDm.created === true && narrowedDm.sessionId !== again.sessionId
+      && JSON.stringify(sessions[narrowedDm.sessionId]?.childHosts?.hosts) === '[]',
+      JSON.stringify({ narrowedDm, hosts: sessions[narrowedDm.sessionId]?.childHosts }));
+
+    sessions[narrowedDm.sessionId].childHosts = { hosts: ['host-a'] };
+    const switchedDm = await f.service.ensureDmSession({
+      botId: owl,
+      selection: { candidate: 'claude:other', target: { backend: f.backends.claude, mode: 'default', model: 'm-other', effort: 'medium', account: '' } },
+    });
+    t.ok('U-3-3b fix10: 候補の切り替え（selection）で DM を置き換えるときも ["host-a"] を引き継ぐ',
+      switchedDm.created === true && switchedDm.sessionId !== narrowedDm.sessionId
+      && JSON.stringify(sessions[switchedDm.sessionId]?.childHosts?.hosts) === '["host-a"]',
+      JSON.stringify({ switchedDm, hosts: sessions[switchedDm.sessionId]?.childHosts }));
+
+    // 古い DM 会話が読めない（store.get が投げる）ときは []（閉じる側）になる
+    const origGet = f.host.store.get;
+    let failDmRead = false;
+    f.host.store.get = async (id) => {
+      if (failDmRead && id === switchedDm.sessionId) throw new Error('dm store read failed');
+      return origGet(id);
+    };
+    await call(human, 'bots.update', { botId: owl, backend: 'codex' });
+    failDmRead = true;
+    const failedReadDm = await f.service.ensureDmSession({ botId: owl }).finally(() => { failDmRead = false; f.host.store.get = origGet; });
+    t.ok('U-3-3b fix10: DM の置き換えで元の会話を読めないときは null ではなく []（閉じる側）になる',
+      failedReadDm.created === true && JSON.stringify(sessions[failedReadDm.sessionId]?.childHosts?.hosts) === '[]',
+      JSON.stringify({ failedReadDm, hosts: sessions[failedReadDm.sessionId]?.childHosts }));
+
+    // 対照: 元の DM 会話が制限なし（childHosts 未設定）なら、新しい DM 会話も制限なしのまま
+    delete sessions[failedReadDm.sessionId].childHosts;
+    await call(human, 'bots.update', { botId: owl, backend: 'claude' });
+    const unlimitedDm = await f.service.ensureDmSession({ botId: owl });
+    t.ok('U-3-3b fix10: 対照: 元の DM 会話が制限なし（null）なら、新しい DM 会話も制限なし（null）のまま',
+      unlimitedDm.created === true && sessions[unlimitedDm.sessionId]?.childHosts === undefined,
+      JSON.stringify({ unlimitedDm, hosts: sessions[unlimitedDm.sessionId]?.childHosts }));
     const thread = await f.service.createSession({ botId: owl, channel: { id: 'c_1', kind: 'channel', name: 'checkout-perf', cwd: folderA }, threadId: 'p_1', kind: 'thread', rootText: 'ページが重い\nなぜ' });
     t.ok('スレッドの会話の題は「🦉 Owl · #チャンネル › 根の頭」・チャンネルの cwd が bot のフォルダーの中ならそれ',
       calls.conversations.at(-1).info.title === '🦉 NightOwl · #checkout-perf › ページが重い なぜ' && thread.cwd === folderA && sessions[thread.sessionId].bot.threadId === 'p_1' && sessions[thread.sessionId].bot.kind === 'thread', calls.conversations.at(-1).info.title);

@@ -182,7 +182,7 @@ import { viewAnswer, viewInstructions, pickDescendants } from './remote/agent-vi
 import { streamMessages } from '../web/stream-messages.mjs';
 import { liveSnapshot } from './live-snapshot.mjs';
 import { parentPortRemoteAgent, createRemoteDelegation } from './remote-delegation.mjs';
-import { AgentError, remoteOwnerId, isRemoteOwner, parseRemoteOwner, RESULT_PAGE, normalizeChildHosts, effectiveChildHosts } from './remote/agent-protocol.mjs';
+import { AgentError, remoteOwnerId, isRemoteOwner, parseRemoteOwner, RESULT_PAGE, normalizeChildHosts, effectiveChildHosts, readEffectiveChildHosts, inheritChildHosts as inheritSessionChildHosts } from './remote/agent-protocol.mjs';
 import { createResidentPrefs, residentSignal, enabledRoutineCount } from './remote/resident.mjs';
 import { createPushNotifier } from './notify/notifier.mjs';
 import { createPresence } from './notify/presence.mjs';
@@ -5964,12 +5964,7 @@ async function changeChildHosts(sessionId, hosts, { via, actor } = {}) {
  * （自分・親・委譲に載った一覧の共通部分）を写す。元に一覧が無ければ何も写さない（制限なしのまま）。読めなければ空の一覧（どこへも任せない）に倒す
  */
 async function inheritChildHosts(fromId, toId, { actor, via, reason } = {}) {
-  let hosts;
-  try { hosts = await effectiveChildHosts(fromId, id => store.get(id)); } catch { hosts = []; }
-  if (hosts === null) return;
-  const who = changeBy(actor);
-  await store.setSessionData(toId, 'childHosts', { hosts, by: who.by, via, at: new Date().toISOString(), ...(who.bySession ? { bySession: who.bySession } : {}) });
-  await store.recordChange(toId, { ...who, via, field: 'childHosts', from: null, to: hosts, reason: reason ?? via });
+  return inheritSessionChildHosts({ store, fromId, toId, who: changeBy(actor), via, reason });
 }
 
 /** 受けた子の会話の一覧を、依頼元が今送ってきた一覧との共通部分に狭める（広げない）。一覧がまだ無ければ、送られた一覧にする */
@@ -8692,6 +8687,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     contextDefaults: () => contextSettings.get(os.homedir(), { level: 'default' }),
     // channels・bots・memory・routines・botOfSession（ops の handler が ctx.channels などで呼ぶ）
     ...botHost?.opsDeps(),
+    effectiveChildHostsOf: (id) => readEffectiveChildHosts(id, (s) => store.get(s)),
     // スレッドへの返信の予定（channels.schedulePost。kind 'post'）
     schedulePost: (args) => schedulePost(args),
     // 会話の発言を、包みを分ける前の生の本文で読む（channels.deliveries。エージェントに渡した原文）
