@@ -117,6 +117,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   bind: (bridge: InternalBridge) => void;
 }) {
   const [visible, setVisible] = useState(false);
+  const [remote, setRemote] = useState(false);
   const [botId, setBotId] = useState<string | null>(null);
   const [bot, setBot] = useState<Loose | null>(null);
   const [draft, setDraft] = useState<{ step: number; name: string; color: number; persona: string; hostId: string } | null>(null);
@@ -506,6 +507,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     S.memory?.setBot(null);
     flushSync(() => {
       setVisible(false);
+      setRemote(false);
       setBotId(null);
       setRoutingData(null);
       setDraft(null);
@@ -525,7 +527,10 @@ function BotPageInner({ host, mountPoints, bind }: {
         top?.classList.add('bot-top');
         const focus = host.botFocus?.botId === view.id ? host.botFocus : null;
         host.botFocus = null;
-        flushSync(() => setVisible(true));
+        flushSync(() => {
+          setVisible(true);
+          setRemote(S.hostId !== 'local');
+        });
         void openBot(view.id).then(() => {
           if (view.memory && S.visible && S.id === view.id) {
             memHeadRef.current?.focus({ preventScroll: true });
@@ -977,13 +982,13 @@ function BotPageInner({ host, mountPoints, bind }: {
             </div>
             <Button ref={todoEntryRef} type="button" className="btn btn-icon ch-todo" hidden><span className="entry-dot" /></Button>
             <div className="bp-frow-slot" id="botRoutinesSlot" />
-            <div className="bp-kvr bp-publish">
+            {!remote && <div className="bp-kvr bp-publish">
               <span className="k">{t('channels:bot.publish.label')}</span>
               <Button type="button" className="btn link bp-publish-btn"
                 onClick={() => { if (bot) host.openRoutine?.({ botId: bot.id }); }}>
                 {t('channels:bot.publish.manage')}
               </Button>
-            </div>
+            </div>}
           </div>
 
           <div className="bp-blk bp-memory">

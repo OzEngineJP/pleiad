@@ -305,6 +305,7 @@ export default async function (t) {
     menuEnv.els.set('channelsSide', panel);
     let searchLink = null;
     let shownRoutineMenu = null;
+    const openedRoutines = [];
     const prevNavigator = globalThis.navigator;
     if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
     const sidebarHost = {
@@ -317,13 +318,21 @@ export default async function (t) {
         onRender() { return () => {}; },
       },
       navigate() {},
-      openRoutine() {},
+      openRoutine(detail) { openedRoutines.push(detail); },
       showMenu(_x, _y, items) { shownRoutineMenu = items; },
       localHost: () => ({ id: 'local', name: 'この PC' }),
       hostStateOf: () => 'ready',
     };
     const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
     await new Promise((r) => setTimeout(r, 20));
+    const rtAddBtn = find(secRt, (n) => n.classList.contains('cs-add'));
+    chSide.show({ kind: 'channel', id: 'c2', hostId: 'studio' });
+    rtAddBtn?.dispatchEvent({ type: 'click', stopPropagation() {} });
+    chSide.show({ kind: 'channel', id: 'c1' });
+    rtAddBtn?.dispatchEvent({ type: 'click', stopPropagation() {} });
+    t.ok('ほかのホストのチャンネル表示中に脇の＋を押してもその channelId を渡さない（手元だけ渡す）',
+      openedRoutines.length === 2 && !('channelId' in openedRoutines[0]) && openedRoutines[1].channelId === 'c1',
+      JSON.stringify(openedRoutines));
     await searchLink.searchPosts('hello');
     const rtRow = find(secRt, (n) => n.dataset?.kind === 'routine');
     rtRow?.treeMenu?.(0, 0);
