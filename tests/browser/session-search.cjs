@@ -26,7 +26,7 @@ async (page) => {
   await page.evaluate(() => localStorage.clear());
   await page.goto(URL);
   await page.locator('#groups [role=treeitem]').first().waitFor();
-  if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
+  if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#onboardingDismiss').click();
   await page.waitForTimeout(300);
 
   // 語が無いときはいつもの木
@@ -64,7 +64,7 @@ async (page) => {
   });
   await page.reload();
   await page.locator('#groups [role=treeitem]').first().waitFor();
-  if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
+  if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#onboardingDismiss').click();
   await page.locator('#q').fill('レビュー待ち');
   await rows().first().waitFor();
   const early = await page.evaluate(() => ({ rows: document.querySelectorAll('#groups .row.res').length, snips: document.querySelectorAll('#groups .snip').length }));
@@ -121,7 +121,7 @@ async (page) => {
   check(byRecent.join() !== relevance.join() || byRecent.length === 2, 'the order follows the sort');
   await page.reload();
   await page.locator('#groups [role=treeitem]').first().waitFor();
-  if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
+  if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#onboardingDismiss').click();
   await search('gateway');
   check(/新しい順/.test(await page.locator('#resSort').innerText()), 'the sort is remembered on this device');
   await page.locator('#resSort').click();   // 関連度順へ戻す
@@ -130,11 +130,11 @@ async (page) => {
   const pop1 = (await filterKindLabels()).map(s => s.trim());
   check(pop1.includes('期間') && pop1.includes('発言者') && pop1.includes('含める'), 'the filter popover offers period, and (with a query) speaker and include');
   await page.locator('.notion-filter-pop .notion-filter-kind-row', { hasText: '含める' }).click();
-  await page.locator('.notion-filter-pop .notion-filter-check-row', { hasText: '委譲した会話' }).click();
+  await page.locator('.notion-filter-pop .notion-filter-check-row', { hasText: '委譲の子と bot の会話' }).click();
   await page.waitForTimeout(500);
   const withKids = await page.evaluate(() => [...document.querySelectorAll('#groups .row.res')].map(r => r.querySelector('.row-from')?.textContent ?? null).filter(Boolean));
   check(withKids.join() === '委譲 · 有料モードの切り替え', 'including delegated conversations shows the row as "委譲 · parent title"');
-  check((await filterChip('含める').filter({ hasText: '委譲した会話' }).count()) === 1, 'the include choice shows as a chip');
+  check((await filterChip('含める').filter({ hasText: '委譲の子と bot の会話' }).count()) === 1, 'the include choice shows as a chip');
   await removeFilterChip('含める');
   await page.waitForTimeout(450);
   check((await page.locator('#groups .row-from').count()) === 0, 'removing the chip removes the delegated rows');

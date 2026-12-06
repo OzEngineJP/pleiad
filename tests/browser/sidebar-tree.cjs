@@ -8,7 +8,7 @@ async (page, { url = page.url() } = {}) => {
   // Tall enough that a drag between two status groups needs no scrolling (rows are two lines).
   await page.setViewportSize({ width: 1280, height: 1000 });
   await page.goto(url);
-  await page.locator('#closeOnboarding').click({ timeout: 1500 }).catch(() => {});
+  await page.locator('#onboardingDismiss').click({ timeout: 1500 }).catch(() => {});
   await page.locator('#backToChat').click({ timeout: 1000 }).catch(() => {});
   await page.locator('#groups [data-side-key^="group:"]').first().waitFor();
   check(await page.locator('#sideOrder').count() === 0, 'one tree without the order switch');

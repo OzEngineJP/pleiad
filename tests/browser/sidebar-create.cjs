@@ -37,7 +37,7 @@ async page => {
   await page.goto(URL);
   await page.evaluate(() => { localStorage.removeItem('pleiad-side'); localStorage.removeItem('pleiad-side-routines-open'); });
   await page.reload();
-  await page.locator('#closeOnboarding').click({ timeout: 2000 }).catch(() => {});
+  await page.locator('#onboardingDismiss').click({ timeout: 2000 }).catch(() => {});
   await page.locator('#backToChat').click({ timeout: 1000 }).catch(() => {});
   // 「チャンネル ＋」は bot の面、新しいチャットの ＋ はチャットの面にある
   const face = async which => {
@@ -185,7 +185,7 @@ async page => {
   check(typeof home === 'string' && home.length > 0, 'ready の homeDir を受け取る');
   await page.evaluate(h => localStorage.setItem('pleiad-side', JSON.stringify({ filter: { backends: ['fake'], dir: h, status: '進行中' } })), home);
   await page.reload();
-  await page.locator('#closeOnboarding').click({ timeout: 1000 }).catch(() => {});
+  await page.locator('#onboardingDismiss').click({ timeout: 1000 }).catch(() => {});
   await face('chat');
   await page.locator('#newSession').waitFor();
   check(await page.locator('.filter-mount .notion-filter-chip').count() === 3, '絞り込みの札が 3 つ出る');
@@ -214,7 +214,7 @@ async page => {
   // ---- 360 幅: 引き出しの脇でも同じ入口があり、横にはみ出さない
   await page.setViewportSize({ width: 360, height: 760 });
   await page.reload();
-  await page.locator('#closeOnboarding').click({ timeout: 1000 }).catch(() => {});
+  await page.locator('#onboardingDismiss').click({ timeout: 1000 }).catch(() => {});
   const drawer = async (opener) => { if (!await page.locator('#sideFace').isVisible()) await page.locator(opener).click(); };
   await drawer('#openSidebar');
   await face('bot');
