@@ -425,6 +425,9 @@ class PleiadRemotePlugin : Plugin() {
                 if ((e.status == 401 || e.status == 403) && e.code == "reauth_required") {
                     return JSObject().put("status", "reauth-required")
                 }
+                if (e.status == 403 && e.code.isNotEmpty()) {
+                    return JSObject().put("status", "unavailable").put("code", "plus-no-relay")
+                }
                 val mapped = InitialHost.cloudFromApi(e.status, e.body)
                 if (mapped.pending) return JSObject().put("status", "no-host")
                 if (e.status == 503 && mapped.retryAt != null && System.currentTimeMillis() < deadline) {

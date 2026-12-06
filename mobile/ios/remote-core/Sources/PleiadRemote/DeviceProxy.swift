@@ -114,11 +114,13 @@ public struct DefaultTexts: ProxyTexts {
         }
     }
     public func title(_ state: String, cloud: Bool) -> String {
-        if cloud && state == "host-offline" { return "The cloud host is stopped" }
+        if cloud && state == "host-offline" { return "The cloud host is stopped or starting" }
+        if cloud && state == "blocked" { return "This account can't use the cloud host" }
         return title(state)
     }
     public func body(_ state: String, cloud: Bool) -> String {
-        if cloud && state == "host-offline" { return "Go back and tap \"Try again\" to start it." }
+        if cloud && state == "host-offline" { return "It will open automatically once connected. If it stays stopped, go back and tap \"Try again\"." }
+        if cloud && state == "blocked" { return "Check your subscription, then go back and tap \"Try again\"." }
         return body(state)
     }
     public func tokenRequired() -> String { "A token is required (open this from the app)" }

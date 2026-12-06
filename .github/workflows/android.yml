@@ -1,0 +1,61 @@
+# Android の端末側（mobile/android）の JVM 試験と debug ビルドを PR で回す。
+# 署名済みの公開用 APK・Google Play への配布は main への push の android-release.yml / android-play.yml が受け持つ。
+name: Android
+on:
+  pull_request:
+    paths:
+      - 'mobile/android/**'
+      - 'mobile/www/**'
+      - 'mobile/capacitor.config.json'
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+      - 'mobile/scripts/fake-host.mjs'
+      - 'core/remote/**'
+      - 'relay/server.mjs'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle*
+            mobile/android/gradle/wrapper/gradle-wrapper.properties
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+      # InteropTest（remote-core）は mobile/scripts/fake-host.mjs で本物の relay と core のサーバーを起動するので、
+      # ルートの依存も要る。Electron の本体は使わないので落とさない。
+      - name: Install root dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci
+      # core のサーバーは index.html を Vite のビルド（web/generated/）から組むので、無いと InteropTest の / が 404 になる
+      - name: Build web
+        run: npm run build:web
+      - name: Install and sync
+        working-directory: mobile
+        run: |
+          npm ci
+          npx cap sync android
+      - name: JVM tests and debug build
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :remote-core:test assembleDebug

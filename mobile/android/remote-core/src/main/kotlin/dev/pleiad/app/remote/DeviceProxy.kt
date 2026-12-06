@@ -73,12 +73,16 @@ object DefaultTexts : ProxyTexts {
         "removed" -> "On that PC, select \"Register this PC again\" under Settings › Pleiad Plus to connect again."
         else -> "Can't reach the relay. Check your network. This page opens automatically once connected."
     }
-    override fun title(state: String, cloud: Boolean) =
-        if (cloud && state == "host-offline") "The cloud host is stopped"
-        else title(state)
-    override fun body(state: String, cloud: Boolean) =
-        if (cloud && state == "host-offline") "Go back and tap \"Try again\" to start it."
-        else body(state)
+    override fun title(state: String, cloud: Boolean) = when {
+        cloud && state == "host-offline" -> "The cloud host is stopped or starting"
+        cloud && state == "blocked" -> "This account can't use the cloud host"
+        else -> title(state)
+    }
+    override fun body(state: String, cloud: Boolean) = when {
+        cloud && state == "host-offline" -> "It will open automatically once connected. If it stays stopped, go back and tap \"Try again\"."
+        cloud && state == "blocked" -> "Check your subscription, then go back and tap \"Try again\"."
+        else -> body(state)
+    }
     override fun tokenRequired() = "A token is required (open this from the app)"
     override fun lost() = "Lost the connection to the host"
     override fun backToHosts() = "Back"

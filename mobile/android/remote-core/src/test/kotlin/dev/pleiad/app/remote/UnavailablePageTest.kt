@@ -49,8 +49,15 @@ class UnavailablePageTest {
 
         val cloudCreds = creds.copy(via = "plus", cloudTenantId = "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
         val cloudHtml = DeviceProxy(loop, cloudCreds, KeyPair.generate(), texts = DefaultTexts).unavailablePage("host-offline")
-        assertTrue(cloudHtml.contains("<h1>The cloud host is stopped</h1>"))
-        assertTrue(cloudHtml.contains("Go back and tap &quot;Try again&quot; to start it."))
+        assertTrue(cloudHtml.contains("<h1>The cloud host is stopped or starting</h1>"))
+        assertTrue(cloudHtml.contains("It will open automatically once connected."))
+        assertTrue(cloudHtml.contains("tap &quot;Try again&quot;"))
         assertFalse(cloudHtml.contains("Make sure Pleiad is running on the host."))
+
+        val blockedHtml = DeviceProxy(loop, cloudCreds, KeyPair.generate(), texts = DefaultTexts).unavailablePage("blocked")
+        assertTrue(blockedHtml.contains("<h1>This account can&#39;t use the cloud host</h1>"))
+        assertTrue(blockedHtml.contains("Check your subscription"))
+        assertTrue(blockedHtml.contains("tap &quot;Try again&quot;"))
+        assertFalse(blockedHtml.contains("official relay"))
     }
 }

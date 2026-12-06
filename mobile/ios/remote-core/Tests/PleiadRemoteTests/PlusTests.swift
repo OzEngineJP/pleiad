@@ -379,6 +379,9 @@ final class PlusAdmissionErrorTests: XCTestCase {
         XCTAssertEqual("plus-paused", PlusAdmission.ticketError(PlusApiError(503, "x")).code)
         XCTAssertEqual("host-offline", PlusAdmission.ticketError(PlusApiError(503, "cloud_host_not_running")).code)
         XCTAssertEqual("host-offline", PlusAdmission.ticketError(PlusApiError(503, "x"), cloud: true).code)
+        XCTAssertEqual("plus-update", PlusAdmission.ticketError(PlusApiError(403, "forbidden", "cloud_phone_unsupported"), cloud: true).code)
+        XCTAssertEqual("plus-no-relay", PlusAdmission.ticketError(PlusApiError(403, "forbidden", "cloud_host_role"), cloud: true).code)
+        XCTAssertEqual("unreachable", PlusAdmission.ticketError(PlusApiError(403, "forbidden", "cloud_phone_unsupported")).code)
         XCTAssertEqual("unreachable", PlusAdmission.ticketError(PlusApiError(500, "x")).code)
         XCTAssertEqual("host-offline", LinkRules.ticketFailedState("host-offline"))
     }
