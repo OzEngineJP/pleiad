@@ -1,6 +1,7 @@
 // 入力欄の「作業場所」ポップ（web/ui/composer/WorkspacePlacePop.tsx）に渡すホストの一覧と、メイン変更の連動。画面のない純粋な関数。
 // ホストの状態は web/host-connection.mjs の 8 分類（と ready）で受け取り、元の状態の名前では分けない。
 import { t } from './i18n.mjs';
+// i18n-dynamic: ui:composer.place.status.
 
 const STATUS_KEY = Object.freeze({
   ready: 'composer.place.status.ready',

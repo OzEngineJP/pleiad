@@ -3499,7 +3499,6 @@
       "chipAria": "作業場所: {{place}}",
       "chipTitle": "{{place}}（変更は次のターンから適用）",
       "localName": "この PC",
-      "folderHeading": "フォルダー",
       "folderUnavailable": "このホストのフォルダーは、ここではまだ選べません",
       "mainFixed": "メインのホストは、会話を始めたあとは変えられません",
       "mainLocked": "ボットのスレッドは、この PC で動きます",

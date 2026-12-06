@@ -5,6 +5,9 @@ import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
 import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { createCloudLink, pleiadAgentHint } from '../pleiad-agent-hint.mjs';
+import { createWorkspacePlace } from '../workspace-place.mjs';
+import { createHostConnections } from '../host-connection.mjs';
+import { remoteInfo } from '../remote-badge.mjs';
 
 /**
  * 「エージェントとモデルを自動で選ぶ」のスイッチ。会話の見え方を先に書き換えて描き、予約の保存に失敗したら書き換える前の値へ戻す。
@@ -251,10 +254,24 @@ export function createMainControls(ports) {
     if (list) ports.renderSessions();
   }
 
+  const connections = createHostConnections({ localHostId: '', local: ports.transport, plus: ports.plusHost ?? null });
+  const place = createWorkspacePlace({
+    connections,
+    localHost: () => ({ id: 'local', name: remoteInfo(window.plyRemote)?.host ?? ports.runtime.hostCaps?.hostName ?? '' }),
+    remoteHosts: () => ports.remoteHosts,
+    plusHosts: () => ports.plusHost?.status?.hosts ?? null,
+    getCwd: () => ports.cwd,
+    setCwd: (path) => ports.applyCwd(path),
+    recent: () => ports.cwdOptions(),
+    sessionId: () => ports.current ?? '',
+    repaint: () => controls?.paint(),
+  });
+
   function mountControls() {
     controls = ports.chatComposer.useControls({
       listFolders: ports.sessionStore.listFolders,
       agentCard: ports.mountAgentCard,
+      workspacePlace: ports.mountWorkspacePlace,
       get: () => {
         const bid = ports.shownBackend ?? ports.activeBackendId();
         // 切り替えた直後は、前のエージェントのモデル・エフォートの一覧を出さない（取れたら syncTopbar が鍵を合わせる）
@@ -264,6 +281,8 @@ export function createMainControls(ports) {
         const modelsReady = vocabReady(ports.vocabKey, wanted), effortsReady = modelsReady && ports.effortsView.ready(effortSelection());
         return {
           cwd: ports.cwd, recent: ports.cwdOptions(),
+          // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
+          place: place.place(),
           backends: ports.backends, backend: bid,
           // エージェントの行の右端の週の使用量（取れないものは出さない）
           backendUsage: (id) => weekUsage(ports.usageSource.get(id)?.quota, ""),
@@ -299,6 +318,10 @@ export function createMainControls(ports) {
       },
       on: {
         cwd: ports.applyCwd,
+        openPlace: () => { void place.refresh(); },
+        mainHost: (id) => place.selectMain(id),
+        childHost: (id, allowed) => place.toggleChild(id, allowed),
+        wake: () => { void place.wake(); },
         worktreeSplit: () => ports.startWorktree(),
         worktreeBack: () => ports.backFromWorktree(),
         backend: (v) => { ports.shownBackend = v; controls.paint(); warmAgentChoices(v); ports.chooseSettings({ backend: v, model: "" }); },

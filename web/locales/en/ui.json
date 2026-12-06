@@ -3584,7 +3584,6 @@
       "chipAria": "Workspace: {{place}}",
       "chipTitle": "{{place}} (changes apply from the next turn)",
       "localName": "This PC",
-      "folderHeading": "Folder",
       "folderUnavailable": "Folders on this host cannot be chosen from here yet",
       "mainFixed": "The main host cannot be changed once the conversation has started",
       "mainLocked": "Bot threads run on this PC",

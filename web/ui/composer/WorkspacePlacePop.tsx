@@ -159,7 +159,7 @@ function FolderSection({ state }: { state: PlaceState }) {
       settle();
       setCheck({ kind: 'fail', text: failure.code === 'ENOENT' ? t('composer.cwd.notFound') : failure.message, nearest });
       setInvalid(true);
-      if (state.pop.contains(document.activeElement) || document.activeElement === document.body) inputRef.current?.focus();
+      if (state.pop.contains(document.activeElement) || document.activeElement?.tagName === 'BODY') inputRef.current?.focus();
       return;
     }
     if (mine !== state.seq) return;
@@ -229,7 +229,7 @@ function PlacePop({ state, render }: { state: PlaceState; render: () => void }) 
   const place = state.target.place as Loose | undefined;
   if (!place) return <FolderSection key={state.epoch} state={state} />;
   const host = <HostPickerList key="hosts" hosts={place.hosts} mainHostId={place.mainHostId} childHostIds={place.childHostIds}
-    mainFixed={place.mainFixed} mainLocked={place.mainLocked} childDisabled={place.childDisabled} explanation={place.explanation} summaryNote={place.summaryNote}
+    mainFixed={place.mainFixed} mainLocked={place.mainLocked} childDisabled={place.childDisabled} explanation={place.explanation ?? (place.mainLocked ? t('composer.place.mainLocked') : place.mainFixed ? t('composer.place.mainFixed') : undefined)} summaryNote={place.summaryNote}
     open={state.pickerOpen} onOpenChange={open => { state.pickerOpen = open; render(); }}
     onSelectMain={id => state.on.mainHost?.(id)} onToggleChildHost={(id, allowed) => state.on.childHost?.(id, allowed)} />;
   // 一覧を開いている間は、面の全部が一覧（戻る・Esc で 1 行に戻る）
