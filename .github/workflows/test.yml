@@ -5,6 +5,9 @@ name: test
 on:
   push:
     branches: [main]
+    # α のリリースのタグ。統合ブランチの commit は main の push の run を持たないので、タグの push でも同じ試験を回し、
+    # release の ci-gate がその run（head_branch がタグの名前）を使い回す（docs/release-ci-reuse.md）
+    tags: ['alpha-v[0-9]*']
   pull_request:
   workflow_dispatch:
   schedule:
@@ -37,7 +40,7 @@ jobs:
       # base が main の PR と main への push だけ。統合ブランチ（integ/*）自身の PR と、α のリリース（統合ブランチの commit から組む）は通す。
       # 統合ブランチを main に入れるとき、版の 3 ファイルを統合ブランチ側で解くと main が α の版のまま残る（docs/desktop-releases.md「α 版」）
       - name: Main must not carry an alpha version
-        if: github.event_name == 'push' || github.base_ref == 'main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.base_ref == 'main'
         run: node scripts/release-main-guard.mjs
       - run: npm ci --ignore-scripts
       - name: Check the document tree and Git trailers

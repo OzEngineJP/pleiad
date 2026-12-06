@@ -30,6 +30,10 @@ export default async function (t) {
     const messages = Array.from({ length: 2400 }, (_, i) => ({ role: 'user', uuid: `${id}-${i}`, text }));
     await fs.writeFile(path.join(dataDir, 'conversations', `${id}.json`), JSON.stringify({ messages }));
   }
+  // 個人のデスクトップから見えてはいけない、チームの会話（info.workspaceId）。本文は ss-gateway と同じ語を持つ
+  sessions['ss-team'] = { ...sessions['ss-gateway'], title: 'team gateway' };
+  saved['ss-team'] = { ...saved['ss-gateway'], info: { ...saved['ss-gateway'].info, sessionId: 'ss-team', title: 'team gateway', workspaceId: 'tenant-a' } };
+  await fs.copyFile(path.join(dataDir, 'conversations', 'ss-gateway.json'), path.join(dataDir, 'conversations', 'ss-team.json'));
   await fs.writeFile(indexFile, JSON.stringify(saved));
   await fs.writeFile(sessionFile, JSON.stringify(sessions));
   const server = await startServer({ env: { PLEIAD_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
@@ -72,6 +76,21 @@ export default async function (t) {
       && recent.sessions.every((s, i, a) => i === 0 || a[i - 1].lastModified >= s.lastModified), recent.sessions.map((s) => s.sessionId).join());
     t.ok('NFKC: 全角の ＣＩ に ci で当たる', (await search({ query: 'ci' })).sessions.some((s) => s.sessionId === 'ss-nightly'));
     t.ok('場所はフォルダー名だけ（パスの途中の語では当たらない）', (await search({ query: 'cwd' })).total === 0 && (await search({ query: 'shop-app' })).total > 0);
+
+    // ---- ワークスペースの隔て（人の画面の経路）。個人のデスクトップは、チームの会話に当たらない・名指しても在ることを明かさない
+    const teamSearch = await settled({ query: 'gateway', filters: { includeDelegated: true } });
+    t.ok('画面の sessions.search はチームの会話を返さない（同じ語・同じ本文でも）',
+      !teamSearch.sessions.some((s) => s.sessionId === 'ss-team') && teamSearch.sessions.some((s) => s.sessionId === 'ss-gateway'), teamSearch.sessions.map((s) => s.sessionId).join());
+    const teamPeek = await search({ query: 'gateway', filters: { sessionIds: ['ss-team'] } });
+    const teamNone = await search({ query: 'gateway', filters: { sessionIds: ['no-such-conversation'] } });
+    t.ok('チームの会話を名指しても、無い会話を指したときと同じ 0 件', teamPeek.total === 0 && JSON.stringify(teamPeek) === JSON.stringify(teamNone), JSON.stringify([teamPeek, teamNone]).slice(0, 300));
+    const teamList = await settled({ query: '', sort: 'recent', limit: 100 });
+    t.ok('語が空の一覧にもチームの会話は出ない・total は出る行と同じ数（外の会話を数えない）',
+      teamList.sessions.length > 0 && !teamList.sessions.some((s) => s.sessionId === 'ss-team') && teamList.total === teamList.sessions.length, JSON.stringify([teamList.total, teamList.sessions.length]));
+    // ホストの絞り込みは画面が持つ。サーバーは受けない（ほかのホストへ問い合わせることはしない）
+    const hostFilter = await search({ query: 'a', hosts: ['other'] }).catch((e) => e);
+    const hostInFilters = await search({ query: 'a', filters: { hostId: 'other' } }).catch((e) => e);
+    t.ok('ホストの絞り込みを送ると INVALID（画面が各ホストへ別々に問い合わせて混ぜる）', hostFilter.code === 'INVALID' && hostInFilters.code === 'INVALID', `${hostFilter.code} ${hostInFilters.code}`);
 
     const bad = await search({ query: Array.from({ length: 13 }, (_, i) => `w${i}`).join(' ') }).catch((e) => e);
     t.ok('語が多すぎるときは INVALID（落ちない）', bad.code === 'INVALID', `${bad.code} ${bad.message}`);
