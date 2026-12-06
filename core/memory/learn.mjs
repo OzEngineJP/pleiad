@@ -40,6 +40,7 @@ import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 import { SORT_BATCH_ITEMS, sortItemOf, sortBatchOf, sortPrompt, parseSortAnswer, workspaceOfSources, decideTier } from './sort.mjs';
 import { NIGHTLY_TIER_CHANGES, nightlyItemOf, nightlyMemoryBudget, selectNightlyCandidates, parseTierChanges, decideNightlyTier } from './nightly.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
+import { PlusModelError } from '../plus/model-connection.mjs';
 import { turnBilling } from '../plus/turn-billing.mjs';
 
 export const LEARNER_ID = 'b_learner';
@@ -94,6 +95,29 @@ export const episodeSummaryAllowedAt = (p, latestAt = null) => episodeSummaryAll
  * （取り直せばよい）。backend などから来た『JSON』を含む未知の失敗を取り違えないよう、自分が投げた形だけを名指しする
  */
 const TRANSIENT = /^learner turn: limited$|^learner returned (no memories array|no episode summary|malformed JSON)$/;
+/** 払い先が理由の止まり方。この群だけを飛ばし、ほかの群は続ける（中身も ID も状態に残さない） */
+const isBillingStop = (error) => error instanceof PlusModelError && typeof error.code === 'string'
+  && (error.code === 'workspace_unavailable' || error.code === 'plus_update_waiting' || /^pc_[a-z0-9_]+$/.test(error.code));
+/** 発言の出どころ（会話かチャンネル）。払い先の群が落ちたとき、その出どころだけカーソルを戻す */
+const itemSource = (item) => item.kind === 'post'
+  ? (item.channelId ? `channel\0${item.channelId}` : null)
+  : (item.sessionId ? `session\0${item.sessionId}` : null);
+const restoreCursor = (next, prev, sources) => {
+  const cursor = structuredClone(next);
+  const put = (group, id) => {
+    cursor[group] ??= {};
+    if (prev?.[group] && Object.hasOwn(prev[group], id)) cursor[group][id] = prev[group][id];
+    else delete cursor[group][id];
+  };
+  for (const source of sources) {
+    const sep = source.indexOf('\0');
+    const id = source.slice(sep + 1);
+    if (!id) continue;
+    if (source.slice(0, sep) === 'session') { put('sessions', id); put('seen', id); }
+    else { put('posts', id); put('postOffsets', id); }
+  }
+  return cursor;
+};
 /** 実行の世代。OFF→ON のたびに memoryLearnFrom が変わるので、世代の変化＝途中で切り替わった印 */
 const genOf = (p) => (autoLearnAllowed(p) ? timeOf(p?.memoryLearnFrom) : null);
 /** プロンプトに入れる発言の本文（STATEMENT_CHARS まで） */
@@ -101,8 +125,9 @@ const clip = (text) => { const a = [...String(text ?? '')]; return a.length > ST
 /** ms の時刻（数・ISO の文字列）。読めなければ 0 */
 const timeOf = (value) => { const n = typeof value === 'number' ? value : Date.parse(value ?? ''); return Number.isFinite(n) ? n : 0; };
 // status: 最後の結果 lastResult { at, read, changed, retiered（段を付け直した数）, deferred, scoped? }・その日の予定を飛ばした印 skip { due, reason, count, at }
-// （count は予定の回の数。同じ回を毎分数えない）・失敗 failure { at, message, count, retryAt }。成功で skip と failure を消す
-const emptyStatus = () => ({ lastResult: null, skip: null, failure: null, halted: null });
+// （count は予定の回の数。同じ回を毎分数えない）・失敗 failure { at, message, count, retryAt }。成功で skip と failure を消す。
+// billingSkipped は、払い先が理由で飛ばした群の数（払い先の数だけ。中身も ID も載せない）
+const emptyStatus = () => ({ lastResult: null, skip: null, failure: null, halted: null, billingSkipped: null });
 const emptyState = () => ({ version: 1, cursor: { sessions: {}, posts: {} }, lastRunAt: 0, status: emptyStatus() });
 const cleanTime = (value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value ?? '') ? value : DEFAULT_LEARN_AT;
 const ADOPTION = /採用|その案で|その方針で|それで(?:進め|お願い)|その通り|そうしてください|それに(?:しよう|します)|\b(?:I accept|let's use that|go with that|approved|adopt that)\b/i;
@@ -535,14 +560,32 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const items = learnBots ? allItems.filter((item) => [item.botId, ...(item.botIds ?? [])].some((id) => id && learnBots.has(id))) : allItems;
     const groups = await splitStatementsByBilling(items, learnBots);
     const total = { changed: 0, retiered: 0 };
+    const billingErrors = [];
     for (const group of groups) {
       if (!(await mayWrite())) break;
-      const done = await processGroup(group.items, basePrefs, mayWrite, tierBudget, runId, learnBots, group.billing);
-      total.changed += done.changed;
-      total.retiered += done.retiered;
+      try {
+        const done = await processGroup(group.items, basePrefs, mayWrite, tierBudget, runId, learnBots, group.billing);
+        total.changed += done.changed;
+        total.retiered += done.retiered;
+      } catch (e) {
+        // 払い先が理由の止まり方だけ、その群を飛ばしてほかの群を続ける。それ以外は今までどおり実行全体へ戻す
+        if (e?.stopped || !isBillingStop(e)) throw e;
+        billingErrors.push({ group, error: e });
+      }
       if (state.status.halted) break;
     }
-    return total;
+    // 全 bot の払い先が同時に読めないときは、今までどおり全体で止める（個人へ寄せない）
+    if (billingErrors.length && groups.length > 0 && groups.every((group) => group.billing?.unavailable === true)) throw billingErrors[0].error;
+    const skipped = new Set();
+    const failedSources = new Set();
+    for (const { group } of billingErrors) {
+      skipped.add(billingKey(group.billing));
+      for (const item of group.items) {
+        const source = itemSource(item);
+        if (source) failedSources.add(source);
+      }
+    }
+    return { ...total, skippedKeys: [...skipped], failedSources };
   }
 
   async function processGroup(items, basePrefs, mayWrite, tierBudget, runId, learnBots, billing) {
@@ -624,6 +667,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     } catch (e) {
       // 中止は失敗にしない。世代の替わった実行が遅れて返した失敗も、新しい世代を止めない（現在世代の別経路の停止は保持する）
       if (e?.stopped) return null;
+      // 払い先が理由のときは、この bot の要約だけを飛ばす（learner と共有の halted は立てない）
+      if (isBillingStop(e)) return null;
       if (genOf(await readPrefs()) === gen) await recordFailure(e, gen);   // 夜の整理と同じ停止状態へ（許可リスト以外は即 halted）
       throw e;
     }
@@ -681,11 +726,13 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       // 予定の回の lastRunAt は始めた時刻（走っている間に更新された会話・後へ回した会話を、次の回で読み落とさない）
       const startedAt = now();
       const runId = crypto.randomUUID();
-      let read = 0, changed = 0, retiered = 0, sorted = 0, calls = 0, more = false, stopped = false;
+      let read = 0, changed = 0, retiered = 0, sorted = 0, calls = 0, more = false, stopped = false, deferBilling = false;
       const deferred = new Set();
+      const skippedKeys = new Set();
       const tierBudget = { left: NIGHTLY_TIER_CHANGES };   // 段の付け直しは 1 回の実行（束をまたいで）20 件まで
       try {
         for (;;) {
+          const previous = state.cursor;
           const batch = await collect(scope);
           for (const id of batch.deferred) deferred.add(id);
           // OFF にされた直後（または OFF→ON で世代が替わった後）の AI 呼び出し・記憶の書き込みへは進まない
@@ -694,13 +741,19 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
             const done = await process(batch.items, prefs, () => mayWrite(gen), tierBudget, runId);
             changed += done.changed;
             retiered += done.retiered;
+            // 済んだ群のカーソルは進めたまま、落ちた群の会話・チャンネルだけ戻す（次の回にその群だけを回す。同じ実行ではやり直さない）
+            if (done.skippedKeys?.length) {
+              for (const key of done.skippedKeys) skippedKeys.add(key);
+              batch.cursor = restoreCursor(batch.cursor, previous, done.failedSources);
+              deferBilling = true;
+            }
             // 処理の途中で別経路が停止を記録していれば、続きの束・書き込みへは進まない（印も残す）
             if (state.status.halted) { stopped = true; break; }
           }
           read += batch.items.length;
           state = { ...state, cursor: batch.cursor };
           await save();
-          if (!batch.full) break;
+          if (deferBilling || !batch.full) break;
           if (++calls >= MAX_CALLS) { more = true; break; }
         }
       } catch (e) {
@@ -723,7 +776,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       // halted はラッチ（明示解除まで戻さない）。実行中にエピソード側が記録した停止・失敗（一時エラーの回数・retryAt）を、この成功で消さない
       state.status = { lastResult: result, runId, skip: scope ? state.status.skip : null,
         failure: state.status.failure === failureAtStart ? null : state.status.failure,
-        halted: state.status.halted ?? null };
+        halted: state.status.halted ?? null,
+        billingSkipped: skippedKeys.size || null };
       await save();
       return { read, changed, retiered, sorted, deferred: deferred.size, ...(more ? { more: true } : {}) };
     })().finally(() => { running = null; });

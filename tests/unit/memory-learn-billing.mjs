@@ -9,6 +9,7 @@ import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
+import { PlusModelError } from '../../core/plus/model-connection.mjs';
 import { clock } from '../../core/routines/clock.mjs';
 
 export const name = 'memory-learn-billing';
@@ -16,6 +17,8 @@ export const title = '記憶の整理の払い先: 整理する bot のワーク
 
 const OWL = 'b_owl12345';
 const FOX = 'b_fox12345';
+const BEAR = 'b_bear1234';
+const BAT = 'b_bat12345';
 const W_ORG = '33333333-3333-4333-8333-333333333333';
 const memoryOf = (extra = {}) => ({ autoLearn: true, paused: false, at: '02:00', backend: '', since: 1000, ...extra });
 const statementsOf = (prompt) => JSON.parse(prompt.split('\n').find((line) => line.startsWith('Human statements: ')).slice('Human statements: '.length));
@@ -110,4 +113,231 @@ export default async function (t) {
     clearInterval(keepAlive);
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
   }
+
+  await payerLocks(t);
+  await twoPersonalBots(t);
+  await pausedBotLeftOut(t);
+  await billingGroupFailure(t);
+}
+
+/** 払い先を読めない bot は unavailable の群になり、個人の群に混ざらない */
+async function payerLocks(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-billing-'));
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const rows = [
+      { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, workspaceUnavailable: true, memory: memoryOf() },
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+    ];
+    const { calls, learner, channels, memory, side } = await learnerOf(dir, rows);
+    const channel = await channels.create({ name: 'unread-org', members: [OWL] }, { kind: 'human' });
+    await channels.post({ channelId: channel.id, text: '覚えて: 読めない組織の進捗は一行ずつ伝えてください。', mentions: [OWL] }, { kind: 'human' });
+    const chat = `fake-${crypto.randomUUID()}`;
+    for (const prompt of ['はじめまして。', '覚えて: 個人の返事は結論を最初に書いてください。']) {
+      await fake.runTurn({ sessionId: chat, prompt, cwd: dir, mode: 'default', model: '',
+        emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
+    }
+    side.set(chat, { backend: 'fake', lastModified: Date.now(), bot: { botId: FOX, kind: 'dm' } });
+    await learner.runNow();
+    const learnerCalls = calls.filter((call) => call.kind === 'learner');
+    const blocked = learnerCalls.find((call) => call.billing?.unavailable === true);
+    const personal = learnerCalls.find((call) => call.billing && call.billing.tenantId === null && call.billing.unavailable !== true);
+    assert.equal(learnerCalls.length, 2, '払い先を読めない bot は個人の群に混ぜず別の呼び出しにする');
+    assert.ok(blocked, 'workspaceUnavailable の bot は unavailable の群になる');
+    assert.equal(blocked.billing.unavailable, true);
+    assert.ok(personal, '個人の bot は unavailable の群に入らない');
+    const blockedText = statementsOf(blocked.prompt).map((item) => item.text).join('\n');
+    const personalText = statementsOf(personal.prompt).map((item) => item.text).join('\n');
+    assert.ok(blockedText.includes('読めない組織') && !blockedText.includes('個人の返事'), 'unavailable の呼び出しに個人の発言を混ぜない');
+    assert.ok(personalText.includes('個人の返事') && !personalText.includes('読めない組織'), '個人の呼び出しに unavailable の発言を混ぜない');
+    t.ok('払い先を読めない bot は unavailable の群になり、個人の群に混ざらない', true);
+    learner.close();
+    memory.stop();
+    await channels.close();
+  } finally {
+    clearInterval(keepAlive);
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}
+
+/** 個人の bot が 2 つでも、夜の整理の呼び出しは 1 回のまま */
+async function twoPersonalBots(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-billing-'));
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const rows = [
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+      { id: BEAR, name: 'bear', plain: false, memory: memoryOf() },
+    ];
+    const { calls, learner, channels, memory, side } = await learnerOf(dir, rows);
+    for (const [botId, text] of [[FOX, '覚えて: 個人の返事は結論を最初に書いてください。'], [BEAR, '覚えて: もう1人の個人の bot にも同じ結論を先に書いてください。']]) {
+      const chat = `fake-${crypto.randomUUID()}`;
+      for (const prompt of ['はじめまして。', text]) {
+        await fake.runTurn({ sessionId: chat, prompt, cwd: dir, mode: 'default', model: '',
+          emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
+      }
+      side.set(chat, { backend: 'fake', lastModified: Date.now(), bot: { botId, kind: 'dm' } });
+    }
+    await learner.runNow();
+    const learnerCalls = calls.filter((call) => call.kind === 'learner');
+    assert.equal(learnerCalls.length, 1, '個人の bot が 2 つでも夜の整理の呼び出しは 1 回');
+    assert.equal(learnerCalls[0].billing.tenantId, null);
+    assert.notEqual(learnerCalls[0].billing.unavailable, true);
+    const both = statementsOf(learnerCalls[0].prompt).map((item) => item.text).join('\n');
+    assert.ok(both.includes('個人の返事') && both.includes('もう1人の個人'), '2 人の個人の発言を同じ呼び出しに入れる');
+    t.ok('個人の bot が 2 つのとき夜の整理の呼び出しは 1 回のまま', true);
+    learner.close();
+    memory.stop();
+    await channels.close();
+  } finally {
+    clearInterval(keepAlive);
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}
+
+/** 整理を止めている bot の気がかりと既存の記憶は、一緒に宛てた発言からも群に入れない */
+async function pausedBotLeftOut(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-billing-'));
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const rows = [
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+      { id: BAT, name: 'bat', plain: false, memory: memoryOf({ paused: true }) },
+    ];
+    const applied = [];
+    const brain = {
+      loops(botId) {
+        return botId === BAT ? [{ id: 'c-paused', text: '止めたbotの気がかり', taint: null }] : [];
+      },
+      applyLoops(botId, ops) {
+        applied.push(botId);
+        return { applied: ops };
+      },
+    };
+    const { calls, learner, channels, memory } = await learnerOf(dir, rows, { brain });
+    await memory.store.add({ layer: FOX, text: '動いているbotの既存の記憶', by: { kind: 'human' } });
+    await memory.store.add({ layer: BAT, text: '止めたbotの記憶', by: { kind: 'human' } });
+    const channel = await channels.create({ name: 'both', members: [FOX, BAT] }, { kind: 'human' });
+    await channels.post({ channelId: channel.id, text: '覚えて: 動いている bot の返事は短くしてください。', mentions: [FOX, BAT] }, { kind: 'human' });
+    await learner.runNow();
+    const prompt = calls.find((call) => call.kind === 'learner')?.prompt ?? '';
+    assert.ok(prompt.includes('動いているbotの既存の記憶'), '整理している bot の記憶はプロンプトに残る');
+    assert.ok(!prompt.includes('止めたbotの記憶'), '整理を止めている bot の記憶はプロンプトに入れない');
+    assert.ok(!prompt.includes('止めたbotの気がかり'), '整理を止めている bot の気がかりはプロンプトに入れない');
+    assert.deepEqual(applied, [], '整理を止めている bot の気がかりは解決済みにしない');
+    t.ok('整理を止めている bot の気がかりと記憶は群に入れない', true);
+    learner.close();
+    memory.stop();
+    await channels.close();
+  } finally {
+    clearInterval(keepAlive);
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}
+
+/**
+ * 組織の群だけが払い先の理由で落ちても、個人の群は 1 回のまま、要約と次の夜の整理は止まらず、
+ * 組織の発言は次の回に組織の払い先で呼ばれる
+ */
+async function billingGroupFailure(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-billing-'));
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const rows = [
+      { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+    ];
+    const calls = [];
+    const { learner, channels, memory, side } = await learnerOf(dir, rows, {
+      internalCall: async (req) => {
+        calls.push(req);
+        if (req.billing?.tenantId === W_ORG) throw new PlusModelError('pc_not_in_workspace', 'not in workspace');
+        const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+        if (req.kind === 'learner') {
+          const body = JSON.parse(out.text);
+          body.concerns = [{ botId: BAT, id: 'c-paused', status: 'resolved', sourceIndexes: [0] }];
+          return { text: JSON.stringify(body), callId: `call-${calls.length}` };
+        }
+        return { ...out, callId: `call-${calls.length}` };
+      },
+    });
+    const channel = await channels.create({ name: 'org-work', members: [OWL] }, { kind: 'human' });
+    await channels.post({ channelId: channel.id, text: '覚えて: 組織の進捗は一行ずつ伝えてください。', mentions: [OWL] }, { kind: 'human' });
+    const chat = `fake-${crypto.randomUUID()}`;
+    for (const prompt of ['はじめまして。', '覚えて: 個人の返事は結論を最初に書いてください。']) {
+      await fake.runTurn({ sessionId: chat, prompt, cwd: dir, mode: 'default', model: '',
+        emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
+    }
+    side.set(chat, { backend: 'fake', lastModified: Date.now(), bot: { botId: FOX, kind: 'dm' } });
+
+    await learner.runNow();
+    const personalLearner = () => calls.filter((call) => call.kind === 'learner' && call.billing && call.billing.tenantId === null && call.billing.unavailable !== true);
+    assert.equal(learner.isHalted(), false, '組織の群が落ちても夜の整理は止まらない');
+    assert.equal(learner.state().status.billingSkipped, 1, '飛ばした払い先の数だけを状態に残す');
+    assert.equal(personalLearner().length, 1, '個人の群の呼び出しは 1 回のまま');
+
+    const orgEpisode = await learner.summarizeEpisode({ botId: OWL, channelId: channel.id, threadId: 'thread-org',
+      posts: [{ id: 'p-org', author: { kind: 'human' }, text: '覚えて: 組織の要約も一行にしてください。', at: Date.now() }], previous: '' });
+    assert.equal(orgEpisode, null, '組織の要約は払い先の理由で飛ばす');
+    assert.equal(learner.isHalted(), false, '組織の要約が落ちても共有の停止にしない');
+    const personalEpisode = await learner.summarizeEpisode({ botId: FOX, channelId: channel.id, threadId: 'thread-fox',
+      posts: [{ id: 'p-fox', author: { kind: 'human' }, text: '覚えて: 個人の要約は結論を先に書いてください。', at: Date.now() }], previous: '' });
+    assert.ok(personalEpisode?.text, '個人の bot の要約は止まらない');
+    assert.equal(learner.isHalted(), false);
+
+    const second = await learner.runNow();
+    assert.notEqual(second.skipped, 'halted', '次の夜の整理が止まらない');
+    assert.equal(learner.isHalted(), false);
+    assert.equal(personalLearner().length, 1, 'やり直しても済んだ個人の群はもう呼ばない');
+    const orgCalls = calls.filter((call) => call.kind === 'learner' && call.billing?.tenantId === W_ORG);
+    assert.ok(orgCalls.length >= 2, '組織の発言は次の回にも呼ばれる');
+    const again = statementsOf(orgCalls.at(-1).prompt).map((item) => item.text).join('\n');
+    assert.ok(again.includes('組織の進捗'), '次の回は組織の払い先で組織の発言を呼ぶ');
+    t.ok('組織の群が落ちても個人は 1 回のまま、要約と次の夜の整理は止まらない', true);
+
+    learner.close();
+    memory.stop();
+    await channels.close();
+  } finally {
+    clearInterval(keepAlive);
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}
+
+async function learnerOf(dir, rows, { brain = null, internalCall = null } = {}) {
+  const bots = {
+    get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
+    list: async () => rows.map((b) => structuredClone(b)),
+  };
+  const channels = createChannelService({ dir: path.join(dir, 'channels') });
+  await channels.start();
+  const memory = createMemoryService({ dataDir: dir, channels });
+  await memory.start();
+  const side = new Map();
+  const calls = [];
+  const host = {
+    store: {
+      getAll: async () => Object.fromEntries(side), get: async (id) => side.get(id) ?? {},
+      getPrefs: async () => ({ backend: 'fake', memoryEpisodeSummary: true }),
+      setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {},
+    },
+    getBackend: (id) => (id === 'fake' ? fake : null), listBackends: () => [fake],
+    resolveModel: async () => '', resolveEffort: async () => '',
+    internalCall: internalCall ?? (async (req) => {
+      calls.push(req);
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      if (req.kind === 'learner') {
+        const body = JSON.parse(out.text);
+        body.concerns = [{ botId: BAT, id: 'c-paused', status: 'resolved', sourceIndexes: [0] }];
+        return { text: JSON.stringify(body), callId: `call-${calls.length}` };
+      }
+      return { ...out, callId: `call-${calls.length}` };
+    }),
+  };
+  const learner = createMemoryLearner({
+    dataDir: dir, channels, bots, memory, brain, host, clock,
+    readMessages: async (id) => fake.getMessages(id),
+    listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })),
+  });
+  return { calls, learner, channels, memory, side, host };
 }
