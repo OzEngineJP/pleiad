@@ -3,6 +3,7 @@ import type { SurfaceRoot as Root } from '../components/MessageOverlays';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Popover } from '../components/Popover';
+import { NotionFilter, type NotionFilterProps } from '../patterns/NotionFilter';
 
 export function openTocSheet(root: Root, body: HTMLElement, input: HTMLInputElement, opener: HTMLElement | null,
   title: string, closeLabel: string, close: () => void) {
@@ -19,6 +20,13 @@ export function openTocSheet(root: Root, body: HTMLElement, input: HTMLInputElem
 }
 
 type Recent = { words: string[]; active: number; label: string; select: (word: string) => void; close: () => void };
+/** 脇の検索欄の Notion 型フィルター。旧モジュールは描かず、条件の並びと検索語だけを渡す。 */
+export function mountSidebarFilter(root: Root) {
+  return (props: NotionFilterProps | null) => {
+    flushSync(() => root.render(props ? <NotionFilter {...props} className="sidebar-notion-filter" /> : null));
+  };
+}
+
 export function mountRecentSearch(root: Root, input: HTMLInputElement) {
   return (recent?: Recent) => {
     const bounds = input.getBoundingClientRect();

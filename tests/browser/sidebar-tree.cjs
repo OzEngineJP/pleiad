@@ -69,15 +69,24 @@ async (page, { url = page.url() } = {}) => {
   check(await review.locator(':scope > .rows').isVisible(), 'the other status folder stays open');
   await inProgress.locator('.grp-name').click();
 
-  await page.locator('#filterBtn').click();
-  await page.locator('#filterPop .li', { hasText: '進行中' }).click();
+  // 絞り込み（NotionFilter）: 漏斗 → 種類の行 → 値の行。条件を外すのは、札を押して開く値の面の削除ボタン
+  const filterTrigger = page.locator('.filter-mount .notion-filter-trigger');
+  const filterPop = page.locator('.notion-filter-pop');
+  const dropFirstChip = async () => {
+    await page.locator('.filter-mount .notion-filter-chip').first().click();
+    await filterPop.locator('.notion-filter-delete').click();
+  };
+  await filterTrigger.click();
+  await filterPop.locator('.notion-filter-kind-row', { hasText: '状態' }).click();
+  await filterPop.locator('.notion-filter-row', { hasText: '進行中' }).click();
   check(await groups.locator('.grp').count() === 1 && await page.locator('#groups .cs-sec').count() === 0, 'status filter keeps matching statuses');
-  await page.locator('#fchips .x').first().click();
-  await page.locator('#filterBtn').click();
-  await page.locator('#filterPop [data-backend="fake"]').click();
+  await dropFirstChip();
+  await filterTrigger.click();
+  await filterPop.locator('.notion-filter-kind-row', { hasText: 'エージェント' }).click();
+  await filterPop.locator('.notion-filter-check-row', { hasText: /fake/i }).click();
   await page.keyboard.press('Escape');
   check(await page.locator('#groups .chsec').count() === 0 && await page.locator('#groups > .grp').count() >= 1, 'agent filter keeps the status folders at the top (no チャット heading)');
-  await page.locator('#fchips .x').first().click();
+  await dropFirstChip();
 
   await page.locator('#q').fill('サイドバー');
   await page.locator('#groups .row.res').first().waitFor();

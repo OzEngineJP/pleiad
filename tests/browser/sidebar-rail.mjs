@@ -118,7 +118,7 @@ try {
     const chatTab = page.locator('#faceChats');
     const activeChatIcon = await railIconAppearance(chatTab);
     assert.equal(await page.locator('#sideFace .side-face-plate').evaluate(el => getComputedStyle(el).transitionDuration), '0.24s');
-    for (const selector of ['#sideMark', '#closeSidebar', '#notifBell', '#q', '#filterBtn', '#newSession', '#groups', '#settings', '#logFrame', '#composer', '#attach', '#send']) {
+    for (const selector of ['#sideMark', '#closeSidebar', '#notifBell', '#q', '.filter-mount .notion-filter-trigger', '#newSession', '#groups', '#settings', '#logFrame', '#composer', '#attach', '#send']) {
       assert.equal(await page.locator(selector).isVisible(), true, selector);
     }
     // アイコンの列とリストの間は、承認済みのモックと同じ余白（検索欄は列の右の端から 4px、行は 8px、見出しの字は 12px）。
@@ -135,9 +135,9 @@ try {
     await page.locator('#notifBell').click();
     await page.locator('#notifPanel').waitFor({ state: 'visible' });
     await page.keyboard.press('Escape');
-    await page.locator('#filterBtn').click();
-    await page.locator('#filterPop').waitFor({ state: 'visible' });
-    await page.locator('#filterBtn').click();
+    await page.locator('.filter-mount .notion-filter-trigger').click();
+    await page.locator('.notion-filter-pop').waitFor({ state: 'visible' });
+    await page.locator('.filter-mount .notion-filter-trigger').click();
     await page.locator('#faceChats').focus();
     await page.keyboard.press('ArrowDown');
     assert.equal(await focused(page), 'faceChannels');

@@ -131,7 +131,7 @@ async page => {
   const newChat = page.locator('#newSession');
   await page.mouse.move(900, 400);
   check(await newChat.isVisible() && await newChat.evaluate(n => Boolean(n.compareDocumentPosition(document.getElementById('groups')) & Node.DOCUMENT_POSITION_FOLLOWING)), '「新規チャット」は一覧の先頭にあり、触れなくても見える');
-  check(await page.locator('.qbox #filterBtn').isVisible(), '絞り込みボタンは検索欄の中にある');
+  check(await page.locator('.filter-mount .notion-filter-trigger').evaluate(n => { const f = n.getBoundingClientRect(), q = document.querySelector('.qbox').getBoundingClientRect(); return f.width > 0 && f.left >= q.left && f.right <= q.right + 1 && f.top >= q.top - 1 && f.bottom <= q.bottom + 1; }), '絞り込みボタンは検索欄の中にある');
   check(await newChat.getAttribute('aria-keyshortcuts') === 'Control+Shift+O' && (await newChat.getAttribute('title')).includes('Ctrl+Shift+O'), '＋ の名前に近道 Ctrl+Shift+O が出る');
   check(await page.locator('#sidebar header #newSession').count() === 0, '頭の行にはもう ＋ が無い');
   const waitNew = async (before) => {
@@ -166,10 +166,12 @@ async page => {
   await input.waitFor();
   check(await label.getAttribute('aria-expanded') === 'true' && await input.evaluate(n => n === document.activeElement), '閉じていても見出しの＋で一覧を開き、名前を入力できる');
   await input.fill('draft-x');
-  await page.locator('#filterBtn').click();
-  await page.locator('#filterPop [data-backend="fake"]').click();
+  await page.locator('.filter-mount .notion-filter-trigger').click();
+  await page.locator('.notion-filter-pop .notion-filter-kind-row', { hasText: 'エージェント' }).click();
+  await page.locator('.notion-filter-pop .notion-filter-check-row', { hasText: /fake/i }).click();
   await page.keyboard.press('Escape');
-  await page.locator('#fchips .fchip .x').first().click();
+  await page.locator('.filter-mount .notion-filter-chip').first().click();
+  await page.locator('.notion-filter-pop .notion-filter-delete').click();
   await input.waitFor();
   check(await input.inputValue() === 'draft-x', '打った名前は、絞り込みを掛けて外しても残る');
   await input.focus();
@@ -186,7 +188,7 @@ async page => {
   await page.locator('#closeOnboarding').click({ timeout: 1000 }).catch(() => {});
   await face('chat');
   await page.locator('#newSession').waitFor();
-  check(await page.locator('#fchips .fchip').count() === 3, '絞り込みの札が 3 つ出る');
+  check(await page.locator('.filter-mount .notion-filter-chip').count() === 3, '絞り込みの札が 3 つ出る');
   check(await page.locator('#groups .cs-sec').count() === 0, '絞っている間はルーティンと「チャンネル ＋」を出さない');
   before = (await sent('newSession')).length;
   await page.locator('#newSession').click();
@@ -202,7 +204,7 @@ async page => {
   check(await page.locator('#faceChannels').getAttribute('aria-pressed') === 'true', 'the bot face is shown before the new-chat press');
   before = (await sent('newSession')).length;
   await newChat.waitFor({ state: 'hidden' });
-  check(!await newChat.isVisible() && await page.locator('#fchips .fchip').count() === 3, 'bot の面には新規チャットの行がなく、絞り込みの条件は残る');
+  check(!await newChat.isVisible() && await page.locator('.filter-mount .notion-filter-chip').count() === 3, 'bot の面には新規チャットの行がなく、絞り込みの条件は残る');
   await page.keyboard.press('Control+Shift+O');
   args = await waitNew(before);
   check(await page.locator('#faceChats').getAttribute('aria-pressed') === 'true' && args.backend === 'fake', 'bot の面でも近道でチャット面に移って新規チャットが始まる');

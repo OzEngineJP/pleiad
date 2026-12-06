@@ -509,6 +509,7 @@ export const mountTodoMap = mountAt(todoPresentation.mountTodoMap);
 export const mountTodoEdges = mountAt(todoPresentation.mountTodoEdges);
 export const mountTodoStack = mountAt(todoPresentation.mountTodoStack);
 export const mountRecentSearch = mountDetached(searchSurfaces.mountRecentSearch);
+export const mountSidebarFilter = (host: HTMLElement) => searchSurfaces.mountSidebarFilter(createRoot(host));
 export const mountLinkStatus = mountDetached(presentLinkStatus);
 export const mountPanelHandoff = mountDetached(presentPanelHandoff);
 export const openTocSheet = mountDetached(searchSurfaces.openTocSheet);

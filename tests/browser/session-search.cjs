@@ -11,6 +11,16 @@ async (page) => {
   const titles = () => page.evaluate(() => [...document.querySelectorAll('#groups .row.res .row-t')].map(n => n.textContent));
   const search = async (text) => { await page.locator('#q').fill(text); await page.waitForTimeout(450); };
   const clear = async () => { await page.locator('#q').fill(''); await page.waitForTimeout(150); };
+  // 絞り込み（NotionFilter）: 漏斗で種類の一覧を開く → 種類の行 → 値の行。値の面の削除ボタンで条件を外す
+  const filterTrigger = () => page.locator('.filter-mount .notion-filter-trigger');
+  const filterKindLabels = async () => { await filterTrigger().click(); return page.locator('.notion-filter-pop .notion-filter-kind-row').allInnerTexts(); };
+  const chooseFilterKind = async (label) => { await filterTrigger().click(); await page.locator('.notion-filter-pop .notion-filter-kind-row', { hasText: label }).click(); };
+  const filterChip = (label) => page.locator('.filter-mount .notion-filter-chip', { hasText: label });
+  const removeFilterChip = async (label) => {
+    const chip = filterChip(label);
+    if ((await chip.getAttribute('aria-expanded')) !== 'true') await chip.click();   // 同じ種類の値の面が開いたままなら、もう一度押すと閉じてしまう
+    await page.locator('.notion-filter-pop .notion-filter-delete').click();
+  };
 
   await page.goto(URL);
   await page.evaluate(() => localStorage.clear());
@@ -117,40 +127,40 @@ async (page) => {
   await page.locator('#resSort').click();   // 関連度順へ戻す
 
   // 絞り込み: 語があるときだけ「発言者」と「含める」が出る。委譲の子を含めると「委譲 · 親の題」
-  await page.locator('#filterBtn').click();
-  const pop1 = await page.locator('#filterPop .head').allInnerTexts();
+  const pop1 = (await filterKindLabels()).map(s => s.trim());
   check(pop1.includes('期間') && pop1.includes('発言者') && pop1.includes('含める'), 'the filter popover offers period, and (with a query) speaker and include');
-  await page.locator('#filterPop .li', { hasText: '委譲した会話' }).click();
+  await page.locator('.notion-filter-pop .notion-filter-kind-row', { hasText: '含める' }).click();
+  await page.locator('.notion-filter-pop .notion-filter-check-row', { hasText: '委譲した会話' }).click();
   await page.waitForTimeout(500);
   const withKids = await page.evaluate(() => [...document.querySelectorAll('#groups .row.res')].map(r => r.querySelector('.row-from')?.textContent ?? null).filter(Boolean));
   check(withKids.join() === '委譲 · 有料モードの切り替え', 'including delegated conversations shows the row as "委譲 · parent title"');
-  check((await page.locator('#fchips .fchip', { hasText: '委譲した会話' }).count()) === 1, 'the include choice shows as a chip');
-  await page.locator('#fchips .fchip', { hasText: '委譲した会話' }).locator('.x').click();
+  check((await filterChip('含める').filter({ hasText: '委譲した会話' }).count()) === 1, 'the include choice shows as a chip');
+  await removeFilterChip('含める');
   await page.waitForTimeout(450);
   check((await page.locator('#groups .row-from').count()) === 0, 'removing the chip removes the delegated rows');
   await page.keyboard.press('Escape');
   await clear();
-  await page.locator('#filterBtn').click();
-  const pop2 = await page.locator('#filterPop .head').allInnerTexts();
+  const pop2 = (await filterKindLabels()).map(s => s.trim());
   check(pop2.includes('期間') && !pop2.includes('発言者') && !pop2.includes('含める'), 'without a query the speaker and include sections are not offered');
-  await page.locator('#filterPop .li', { hasText: '7 日' }).click();
-  check((await page.locator('#fchips .fchip', { hasText: '期間' }).count()) === 1, 'the period shows as a chip');
+  await page.locator('.notion-filter-pop .notion-filter-kind-row', { hasText: '期間' }).click();
+  await page.locator('.notion-filter-pop .notion-filter-row', { hasText: '7 日' }).click();
+  check((await filterChip('期間').count()) === 1, 'the period shows as a chip');
   const recentRows = await page.locator('#groups .row[data-session]').count();
   check(recentRows >= 8 && !(await page.locator('#groups .row[data-session]', { hasText: 'E2E を毎晩流す' }).count()), 'a period narrows the tree even with no words (a 40-day-old conversation drops out)');
-  await page.locator('#fchips .fchip', { hasText: '期間' }).locator('.x').click();
+  await removeFilterChip('期間');
   await search('ci');
   check((await titles()).includes('E2E を毎晩流す'), 'removing the period brings the old conversation back');
 
   // ツールの入力は既定で対象外・「含める」で選ぶ
   await search('createLogger');
   check((await rows().count()) === 0, 'tool inputs are not searched by default');
-  await page.locator('#filterBtn').click();
-  await page.locator('#filterPop .li', { hasText: 'ツールの入力' }).click();
+  await chooseFilterKind('含める');
+  await page.locator('.notion-filter-pop .notion-filter-check-row', { hasText: 'ツールの入力' }).click();
   await page.waitForTimeout(500);
   const tool = await page.evaluate(() => [...document.querySelectorAll('#groups .row.res')].map(r => r.querySelector('.snip.tool .snip-who')?.textContent));
   check(tool.join() === 'ツール', 'including tool inputs finds the command (shown as a tool excerpt)');
   await page.keyboard.press('Escape');
-  await page.locator('#fchips .fchip', { hasText: 'ツールの入力' }).locator('.x').click();
+  await removeFilterChip('含める');
   await clear();
 
   // 抜粋を押すとその発言へ飛び、輪（note-flash）。会話の中の検索は開かず、語だけ引き継ぐ

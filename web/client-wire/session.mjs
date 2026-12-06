@@ -1,9 +1,10 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 効き・認証・設定・接続の選択・使用量・左の一覧・会話の選択。
 // 元の client.mjs（分ける前）の L1024–1215 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
-import { createSidebarActions, createSidebarViewport, mountRecentSearch } from '../generated/react.mjs';
+import { createSidebarActions, createSidebarViewport, mountRecentSearch, mountSidebarFilter } from '../generated/react.mjs';
 import { createEffortsView } from '../composer-vocab.mjs';
 import { watchDisplayedCompletions } from '../unread.mjs';
 import { mountSessionSidebar } from '../session-list-sync.mjs';
+import { searchHostList } from '../sidebar-search.mjs';
 import { createMainConversationSelection, mountMainSessionSettings } from '../generated/client-conversation.mjs';
 import { createChannelActions } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
@@ -107,10 +108,37 @@ export function wireSession() {
 
   // ---------------------------------------------------------------- セッション一覧（web/side.mjs）
 
+  // 脇の検索が問い合わせるホスト。止まったクラウド・未承認・権限の無いホストへは張らず、最初から「届かなかった」側に回す。
+  const sidebarSearchHosts = {
+    hosts() {
+      return searchHostList({
+        local: { id: 'local', name: app.runtime?.hostCaps?.hostName ?? '', state: app.transport?.connected ? 'ready' : 'connecting' },
+        ownHostId: app.ownHostId?.() ?? '',
+        plusHosts: app.plusHost?.status?.hosts ?? [],
+        remoteHosts: app.state?.work?.remoteHosts ?? {},
+        stateOf: (id) => app.hostConnections?.hostStateIfOpen?.(id),
+      });
+    },
+    async search(hostId, input) {
+      const connection = app.hostConnections.hostConnection(hostId);
+      if (connection.state === 'connecting') {
+        await new Promise(resolve => {
+          const off = connection.onState(state => {
+            if (state === 'connecting') return;
+            off();
+            resolve();
+          });
+        });
+      }
+      return connection.request('sessions.search', input);
+    },
+  };
+
   app.sessionSidebar = mountSessionSidebar({
     requestHost: app.requestHost, uiStore: app.uiStore, state: app.state, sideNote: app.sideNote, frame: app.frame,
     readCompletions: app.readCompletions, backendLabels: app.backendLabels,
     createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
+    mountSidebarFilter, searchHosts: sidebarSearchHosts,
     get channelsUi() { return app.channelsUi; }, get nativeNavigation() { return app.nativeNavigation; },
     get startNew() { return app.startNew; }, get openFromSearch() { return app.openFromSearch; },
     get botEnablement() { return app.botEnablement; }, get settleDrawer() { return app.settleDrawer; },
