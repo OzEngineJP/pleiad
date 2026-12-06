@@ -245,9 +245,9 @@ export default async function (t) {
     const actions = createChannelActions((cmd, payload) => { reqs.push({ cmd, ...payload }); return Promise.resolve({}); });
     await actions.organizeThreads({ channelId: 'c1', action: 'createFolder', name: 'A' });
     await actions.organizeThreads({ channelId: 'c2', hostId: 'studio', action: 'createFolder', name: 'B' });
-    t.ok('organizeThreads は手元なら hostId なし、ほかのホストなら hostId 付きで送る',
-      reqs[0].op === 'channels.organizeThreads' && !('hostId' in reqs[0].args)
-      && reqs[1].op === 'channels.organizeThreads' && reqs[1].args.hostId === 'studio', JSON.stringify(reqs));
+    t.ok('organizeThreads は手元なら hostId なし、ほかのホストなら外側の hostId 付きで送る',
+      reqs[0].op === 'channels.organizeThreads' && !('hostId' in reqs[0]) && !('hostId' in reqs[0].args)
+      && reqs[1].op === 'channels.organizeThreads' && reqs[1].hostId === 'studio' && !('hostId' in reqs[1].args), JSON.stringify(reqs));
 
     // ほかのホストの画面を開いている間（host.invoke が studio 向き）でも、
     // チャンネル設定・ルーティンの止め/再開・投稿検索は行のホスト／手元へ送る

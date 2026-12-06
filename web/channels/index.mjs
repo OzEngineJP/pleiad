@@ -55,13 +55,17 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // 見ている面がほかのホストのチャンネル・bot・ルーティンなら、部品の操作（invoke）はそのホストの口へ送る（U-4-3）。
   // 脇の一覧の読み込みはホストごとに分けるので、元の invoke を host.invokeBase に残す（web/channels/sidebar.mjs）
   const invokeBase = host.invoke;
+  const invokeOnBase = typeof host.invokeOn === 'function' ? host.invokeOn : null;
   let viewHostId = null;
   host.invokeBase = invokeBase;
-  host.invokeOn = (hostId, op, args = {}) => (hostId && hostId !== 'local'
-    ? invokeBase(op, { ...args, hostId })
-    : invokeBase(op, args));
+  host.invokeOn = (hostId, op, args = {}) => {
+    if (!hostId || hostId === 'local') return invokeBase(op, args);
+    if (invokeOnBase) return invokeOnBase(hostId, op, args);
+    if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args);
+    return invokeBase(op, args);
+  };
   host.invoke = (op, args = {}) => (viewHostId && viewHostId !== 'local'
-    ? invokeBase(op, { ...args, hostId: viewHostId })
+    ? host.invokeOn(viewHostId, op, args)
     : invokeBase(op, args));
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
