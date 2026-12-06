@@ -188,7 +188,7 @@ export default async function (t) {
 
     // ---- 1 晩の上限: 10 束（500 件）まで。残りは次の晩。再起動をまたいでも同じ走りの続き
     const b = await fixture('batches');
-    for (let i = 0; i < 520; i++) await add(b.memory, `記憶 ${String(i).padStart(3, '0')}: 返事は短く`, { at: 1000 + i });
+    for (let i = 0; i < 520; i++) await add(b.memory, `記憶 ${String(i).padStart(3, '0')}: 返事は短く`);
     t.ok('残りの晩数は 1 晩 500 件で数える（520 件は 2 晩）', (await b.learner.sortStatus()).nights === 2);
     const runB1 = await b.learner.learnNow();
     const sizes = b.calls.map((c) => batchOf(c.prompt).length);
@@ -207,22 +207,27 @@ export default async function (t) {
 
     // ---- 不正な返り: 知らない id・二重・壊れた JSON（取り直し）。段なしのまま
     let nth = 0;
+    let answered = null;   // 2 回目の返りで「答えた」「綴り違い」にした id（束の並びは時刻 → 乱数の id 順で、3 件が同じミリ秒だと決まらない。並びに頼らず、AI へ渡った束から覚える）
     const c = await fixture('invalid', { call: async (req) => {
       nth++;
       const batch = batchOf(req.prompt);
       if (nth === 1) return { text: '壊れた返り', usage: null, callId: 'x1' };   // 1 回目: 構造が壊れている → 取り直し
-      if (nth === 2) return { text: JSON.stringify({ items: [{ id: batch[0].id, tier: 'always', reason: 'ok' }, { id: 'ghost', tier: 'always' }, { id: batch[0].id, tier: 'archive' }, { id: batch[1].id, tier: 'bogus' }] }), usage: null, callId: 'x2' };
+      if (nth === 2) {
+        answered = { good: batch[0].id, bogus: batch[1].id };
+        return { text: JSON.stringify({ items: [{ id: batch[0].id, tier: 'always', reason: 'ok' }, { id: 'ghost', tier: 'always' }, { id: batch[0].id, tier: 'archive' }, { id: batch[1].id, tier: 'bogus' }] }), usage: null, callId: 'x2' };
+      }
       return { text: '{}', usage: null, callId: 'x3' };
     } });
-    // 時刻を分けて並びを決める（同じミリ秒だと乱数の id 順になり、batch[0] が c0 とは限らない）
-    const c0 = await add(c.memory, '一つ目の記憶', { at: 1000 });
-    const c1 = await add(c.memory, '二つ目の記憶', { at: 1001 });
-    const c2 = await add(c.memory, '三つ目の記憶', { at: 1002 });
+    const cEntries = [await add(c.memory, '一つ目の記憶'), await add(c.memory, '二つ目の記憶'), await add(c.memory, '三つ目の記憶')];
     await c.learner.learnNow();
     const statusC = await c.learner.sortStatus();
     t.ok('壊れた返りは 1 回だけ取り直す（2 回目は読めた）', nth >= 2 && statusC.tiers.always === 1);
+    const cAfter = await Promise.all(cEntries.map((e) => byId(c.memory, e.id)));
+    const cGood = cAfter.find((e) => e.id === answered?.good);
+    const cRest = cAfter.filter((e) => e.id !== answered?.good);
     t.ok('知らない id・二重・綴り違いは無視。答えの無い記憶は段なしのまま（本文は不変）',
-      (await byId(c.memory, c0.id)).tier === 'always' && (await byId(c.memory, c1.id)).tier === undefined && (await byId(c.memory, c2.id)).tier === undefined && (await byId(c.memory, c1.id)).text === c1.text, JSON.stringify(statusC));
+      Boolean(answered) && cGood?.tier === 'always' && cRest.length === 2 && cRest.some((e) => e.id === answered.bogus) && cRest.every((e) => e.tier === undefined)
+      && cAfter.every((e, i) => e.text === cEntries[i].text), JSON.stringify({ statusC, answered }));
     t.ok('答えの無かった記憶は left に数え、同じ晩の中で何度も送り直さない', statusC.left === 2 && statusC.status === 'done' && nth === 2, `${nth} ${JSON.stringify(statusC)}`);
 
     // ---- 失敗: 3 束続けて落ちたらその晩の振り分けを打ち切る。夜の整理の失敗・停止にはしない。次の晩に続きから
@@ -232,7 +237,7 @@ export default async function (t) {
       if (broken) { failing++; throw new Error('backend は SECRET-TOKEN-123 で落ちた'); }
       return { ...(await fake.internalTurn({ prompt: req.prompt })), callId: `d-${n}` };
     } });
-    for (let i = 0; i < 160; i++) await add(d.memory, `落ちる記憶 ${i}`, { at: 1000 + i });
+    for (let i = 0; i < 160; i++) await add(d.memory, `落ちる記憶 ${i}`);
     const runD1 = await d.learner.learnNow();
     const statusD = await d.learner.sortStatus();
     t.ok('束が 3 回続けて失敗したら、その晩は打ち切る（段なしのまま・失敗の数が見える）', runD1.sorted === 0 && statusD.status === 'failed' && statusD.failures === 3 && statusD.tiers.always === 0 && statusD.untiered === 160 && failing === 3, JSON.stringify({ runD1, statusD }));
@@ -251,7 +256,7 @@ export default async function (t) {
       if (n === 1) { await new Promise((resolve) => { release = resolve; gate = true; }); }
       return { ...(await fake.internalTurn({ prompt: req.prompt })), callId: `c-${n}` };
     } });
-    for (let i = 0; i < 60; i++) await add(e.memory, `切る確認 ${String(i).padStart(2, '0')}`, { at: 1000 + i });
+    for (let i = 0; i < 60; i++) await add(e.memory, `切る確認 ${String(i).padStart(2, '0')}`);
     const runE = e.learner.learnNow();
     for (let i = 0; i < 200 && !gate; i++) await new Promise((r) => setTimeout(r, 10));
     const midStatus = await e.learner.sortStatus();
