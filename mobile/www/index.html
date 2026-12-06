@@ -7,48 +7,26 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<!-- The shell's own screen (docs/specs/remote-relay.md). Bundled in the app;
-     no host ever serves it. Host UIs open in a separate WebView without this bridge. -->
-<main id="list" class="shell">
-  <header class="top"><i class="logo"></i><b data-t="hosts.title"></b>
+<!-- The shell's boot screen (U-5-3). Bundled in the app; no host ever serves it.
+     It is not a host list: the native shell picks the first usable host and opens its chat. -->
+<main id="boot" class="shell">
+  <header class="top"><i class="logo"></i><b>Pleiad</b>
     <button id="notifyOpen" class="ib push" type="button" data-t-label="notify.open"><svg viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4"/></svg></button>
     <!-- Pleiad Plus: the signed-in account's initial; opens the account sheet -->
     <button id="plusAccount" class="acct" type="button" hidden></button></header>
-  <p id="hostBanner" class="weak" role="status" hidden></p>
-  <div id="hosts" class="card list" role="list"></div>
-  <p id="empty" class="weak" hidden data-t="hosts.empty"></p>
-  <button id="add" class="add" type="button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span data-t="hosts.add"></span></button>
+  <section class="card boot-card" aria-live="polite">
+    <div class="boot-mark"><i class="logo biglogo"></i></div>
+    <p id="bootStatus" class="boot-status" data-t="boot.connecting"></p>
+    <div id="bootCode" class="code" hidden></div>
+    <p id="bootError" class="error" role="alert" hidden></p>
+    <button id="bootRetry" class="btn fill" type="button" hidden data-t="boot.retry"></button>
+  </section>
   <!-- Pleiad Plus の入口（ログイン・状態の知らせ） -->
   <div id="plus" class="plus" hidden></div>
   <p class="foot weak" data-t="hosts.foot"></p>
   <p id="plain" class="foot warn" hidden data-t="hosts.notEncrypted"></p>
   <!-- Google Play asks for the privacy policy inside the app too (site/privacy/). An outside URL: Capacitor opens it in the browser -->
   <p class="weak legal"><a id="privacy" class="link" data-t="hosts.privacy" href="https://pleiad.dev/privacy/"></a></p>
-</main>
-
-<main id="pair" class="shell" hidden>
-  <header class="top"><button id="pairBack" class="ib" type="button" data-t-label="common.back"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><b data-t="pair.title"></b></header>
-  <section id="pairStart" class="card">
-    <button id="scan" class="add" type="button"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg><span data-t="pair.scan"></span></button>
-    <p id="scanNote" class="weak" hidden></p>
-    <label class="lbl" for="code" data-t="pair.pasteLabel"></label>
-    <textarea id="code" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" data-t-placeholder="pair.pastePlaceholder"></textarea>
-    <button id="usePaste" class="btn" type="button" data-t="pair.add"></button>
-  </section>
-  <section id="pairConfirm" class="card" hidden>
-    <p><span data-t="pair.confirmLead"></span> <b id="confirmName"></b></p>
-    <p class="weak"><span data-t="pair.relay"></span> <span id="confirmRelay" class="mono"></span></p>
-    <p id="confirmKnown" class="weak" hidden data-t="pair.known"></p>
-    <div class="acts"><button id="confirmYes" class="btn fill" type="button" data-t="pair.add"></button><button id="confirmNo" class="btn" type="button" data-t="common.cancel"></button></div>
-  </section>
-  <section id="pairWait" class="card" hidden>
-    <p id="waitLead"></p>
-    <div id="waitCode" class="code" aria-live="polite"></div>
-    <p id="waitNote" class="weak center"></p>
-    <button id="pairCancel" class="btn" type="button" data-t="common.cancel"></button>
-  </section>
-  <p id="pairError" class="error" role="alert" hidden></p>
-  <p class="foot weak" data-t="pair.fullAccess"></p>
 </main>
 
 <!-- 離れていても届く通知の設定。設定は端末ごと。アプリの中だけの画面で、ホストは配らない -->
@@ -69,6 +47,7 @@
   <p class="foot weak" data-t="notify.foot"></p>
 </main>
 
+
 <!-- Pleiad Plus のアカウントのシート -->
 <div id="acctSheet" class="sheetWrap" hidden>
   <div id="acctBack" class="sheetBack"></div>
@@ -81,6 +60,7 @@
     <button id="acctLogout" class="btn" type="button"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg><span data-t="plus.logout"></span></button>
   </div>
 </div>
+
 
 <main id="plusPlan" class="shell" hidden>
   <header class="top"><button id="plusPlanBack" class="ib" type="button" data-t-label="common.back"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><b>Pleiad Plus</b></header>

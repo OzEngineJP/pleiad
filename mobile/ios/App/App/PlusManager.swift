@@ -277,6 +277,60 @@ final class PlusManager {
         }
     }
 
+
+    /// GET an authenticated Plus api path, refreshing the ID token once on a 401. Blocking: call from a worker.
+    private func getPlus(_ path: String) throws -> JSON {
+        guard let first = idToken() else { throw PairError("plus-signed-out") }
+        do { return try PlusApi.getAuthed(apiBase, idToken: first, clientTag: clientTag, path: path) }
+        catch let e as PlusApiError {
+            guard e.status == 401 else { throw e }
+            guard let again = currentIdToken() else { throw PairError("plus-signed-out") }
+            return try PlusApi.getAuthed(apiBase, idToken: again, clientTag: clientTag, path: path)
+        }
+    }
+
+    /// POST an authenticated Plus api path, refreshing the ID token once on a 401. Blocking: call from a worker.
+    private func postPlus(_ path: String, _ body: JSON) throws -> JSON {
+        guard let first = idToken() else { throw PairError("plus-signed-out") }
+        do { return try PlusApi.postAuthed(apiBase, idToken: first, clientTag: clientTag, path: path, payload: body) }
+        catch let e as PlusApiError {
+            guard e.status == 401 else { throw e }
+            guard let again = currentIdToken() else { throw PairError("plus-signed-out") }
+            return try PlusApi.postAuthed(apiBase, idToken: again, clientTag: clientTag, path: path, payload: body)
+        }
+    }
+
+    /// The caller's own personal workspace (the cloud host a phone boots into lives there).
+    func personalTenantId() throws -> String? {
+        for row in try getPlus("/v1/tenants")["tenants"]?.array ?? [] {
+            if row["kind"]?.string == "personal" && row["role"]?.string == "owner" { return row["id"]?.string }
+        }
+        return nil
+    }
+
+    func cloudInspect(_ tenantId: String) throws -> JSON {
+        try getPlus("/v1/tenants/\(tenantId)/cloud-host")
+    }
+
+    func cloudWake(_ tenantId: String) throws -> JSON {
+        try postPlus("/v1/tenants/\(tenantId)/cloud-host/wake", [:])
+    }
+
+    /// The cloud-host ticket for a phone. Plus may answer 403 cloud_phone_unsupported until the route is opened.
+    func cloudTicket(_ tenantId: String, _ hostId: String, keyPair: KeyPair) throws -> PlusTicket {
+        let base = "/v1/tenants/\(tenantId)/hosts/\(hostId)/cloud-ticket"
+        let publicKey = PairingCodec.b64urlEncode(keyPair.publicKey)
+        let ch = try postPlus("\(base)/challenge", ["publicKey": .string(publicKey)])
+        guard let nonce = ch["nonce"]?.string, let server = ch["serverPublicKey"]?.string, let challengeId = ch["challengeId"]?.string else {
+            throw PlusApiError(502, "bad_response")
+        }
+        let proof = try PlusTickets.proof(privateKey: keyPair.privateKey, hostId: hostId, nonce: nonce,
+                                          serverPublicKey: server, purpose: PlusTickets.PURPOSE_DEVICE)
+        let o = try postPlus(base, ["challengeId": .string(challengeId), "proof": .string(proof)])
+        guard let relay = o["relay"]?.string, !relay.isEmpty else { throw PlusApiError(502, "bad_response") }
+        return PlusTicket(relay: relay, admission: o["admission"]?.string)
+    }
+
     /// [read]: [hosts] はいま読んだ台帳（PlusHostList.combine の ledgerRead）。失敗時は最後に取れた一覧。
     struct HostsResult {
         var hosts: [PlusHost]

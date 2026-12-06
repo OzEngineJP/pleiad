@@ -170,7 +170,6 @@ class HostActivity : ComponentActivity() {
                 // Never a fixed "own": a host paired only with Plus would not open, and a Plus window would be closed for own.
                 val via = intent.getStringExtra(EXTRA_VIA) ?: device.routeFor(hostId) ?: "own"
                 route = via
-                ResumeStore(this).remember(hostId, via)
                 // This window holds the proxy it is given: a window finishing after this must not close it under us
                 val px = device.open(hostId, via, this@HostActivity)
                 runOnUiThread { if (!isFinishing && !isDestroyed) showHost(px) }
@@ -536,10 +535,9 @@ class HostActivity : ComponentActivity() {
         try { r.postMessage(JSONObject().put("type", "status").put("status", s.toJson()).toString()) } catch (_: Exception) {}
     }
 
-    /** The user left for the host list: the next launcher start shows the list too, not this host (ResumeStore). */
+    /** The user left the chat: the app steps back (there is no host list to return to; the next start opens the chat again). */
     private fun backToList() {
-        ResumeStore(this).forget(hostId)
-        runOnUiThread { finish() }
+        runOnUiThread { moveTaskToBack(true) }
     }
 
     private fun offerBack() {

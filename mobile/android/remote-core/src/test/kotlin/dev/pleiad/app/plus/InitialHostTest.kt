@@ -1,0 +1,37 @@
+package dev.pleiad.app.plus
+
+import dev.pleiad.app.remote.HostRecord
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class InitialHostTest {
+    private fun host(id: String, online: Boolean = true) = PlusHost(id, "key-$id", "pc-$id", "win32", online, null, null)
+    private fun saved(id: String, via: String = "own", revoked: Long? = null) =
+        HostRecord(id, id, "", "https://relay.example", "key", "dev", 0, null, null, revoked, via)
+
+    @Test fun firstOnlinePlusPcWins() {
+        assertEquals(InitialTarget("b", "plus"), InitialHost.choose(emptyList(), listOf(host("a", online = false), host("b"))))
+    }
+
+    @Test fun legacyOwnRelayIsTheNextCandidate() {
+        assertEquals(InitialTarget("o", "own"), InitialHost.choose(listOf(saved("o")), listOf(host("a", online = false))))
+    }
+
+    @Test fun offlinePcAndRevokedOwnRelayFallThroughToCloud() {
+        assertEquals(null, InitialHost.choose(listOf(saved("o", revoked = 1)), listOf(host("a", online = false))))
+    }
+
+    @Test fun cloud404IsStoppedAndRunningWithRelayOpens() {
+        assertEquals("stopped", InitialHost.cloudFromApi(404, null).state)
+        val running = InitialHost.cloudFromApi(200, JSONObject("""{"state":"running","relayHostId":"aaaaaaaaaaaaaaaaaaaaaaaaaa","relayHostKey":"key","relayUrl":"https://relay.example"}"""))
+        assertEquals("open", InitialHost.cloudAction(running))
+    }
+
+    @Test fun stoppedWakesTwiceThenFailsAndStartingWaits() {
+        assertEquals("wake", InitialHost.cloudAction(InitialHost.cloudFromApi(200, JSONObject("""{"state":"stopped"}"""))))
+        assertEquals("fail", InitialHost.cloudAction(MobileCloudHost("stopped"), wakes = 2))
+        assertEquals("wait", InitialHost.cloudAction(MobileCloudHost("starting")))
+        assertEquals("fail", InitialHost.cloudAction(MobileCloudHost("unknown")))
+    }
+}

@@ -16,7 +16,10 @@ import dev.pleiad.app.remote.Pairing
 import dev.pleiad.app.remote.PairingCodec
 import dev.pleiad.app.remote.HostCreds
 import dev.pleiad.app.remote.HostRoute
+import dev.pleiad.app.plus.InitialHost
 import dev.pleiad.app.plus.PlusAdmission
+import dev.pleiad.app.plus.PlusApiError
+import dev.pleiad.app.plus.PlusHost
 import dev.pleiad.app.plus.PlusHostList
 import java.util.concurrent.Executors
 
@@ -26,7 +29,7 @@ import java.util.concurrent.Executors
  * cancelled, aborted, timeout, handshake, bad-response, storage, unknown-host, plus-unpaired, plus-reapprove, plus-no-relay,
  * plus-paused, revoked);
  * the page translates them.
- * Events: `status` { hostId, state, ... }, `pairCode` { code } (QR pairing and admit()), `pairLink` {} (then call takePairLink()).
+ * Events: `status` { hostId, state, ... }, `pairCode` { code } (admit() and boot()).
  */
 @CapacitorPlugin(
     name = "PleiadRemote",
@@ -36,12 +39,6 @@ class PleiadRemotePlugin : Plugin() {
     companion object {
         private val worker = Executors.newCachedThreadPool { r -> Thread(r, "pleiad-plugin").also { it.isDaemon = true } }
         @Volatile private var instance: PleiadRemotePlugin? = null
-        @Volatile private var pendingLink: String? = null
-
-        fun offerLink(payload: String) {
-            pendingLink = payload
-            instance?.notifyListeners("pairLink", JSObject())   // the page then calls takePairLink()
-        }
     }
 
     private val device get() = (context.applicationContext as PleiadApp).device
@@ -99,7 +96,6 @@ class PleiadRemotePlugin : Plugin() {
             val gone = PlusHostList.gone(device.store.hosts(), fetched.hosts)
             for (rec in gone) {
                 device.remove(rec.hostId, "plus")
-                if (device.store.hosts().none { it.hostId == rec.hostId }) ResumeStore(context).forget(rec.hostId)
             }
             if (gone.isNotEmpty()) app.notifyHub.hostsChanged()
         }
@@ -203,6 +199,125 @@ class PleiadRemotePlugin : Plugin() {
         call.resolve()
     }
 
+
+    /** Open hostId in the host WebView. Returns the route used. Blocking: call from the worker. */
+    private fun openHostNow(hostId: String, requested: String? = null): String {
+        val app = context.applicationContext as PleiadApp
+        val state = app.plus.stateJson()
+        val listed = app.plus.cachedHosts().hosts.find { it.hostId == hostId }
+        val plusVisible = state.optString("plus") == "on" && state.optString("login") == "in" && state.optString("status") == "plus"
+        val hasOwn = device.store.credentials(hostId, "own") != null
+        val hasPlus = plusVisible && (device.store.host(hostId, "plus") != null || listed != null)
+        val via = requested?.takeIf { (it == "own" && hasOwn) || (it == "plus" && hasPlus) }
+            ?: HostRoute.choose(hasOwn, hasPlus, listed?.online, device.connectedVia()[hostId])
+            ?: throw IllegalArgumentException("unknown-host")
+        val current = device.proxy(hostId)?.link?.status
+        if (via == "plus" && current?.state == "signed-out") throw PairError("plus-signed-out")
+        if (via == "plus" && current?.state == "blocked") throw PairError("plus-no-relay")
+        if (via == "plus" && current?.state == "limit") throw PairError("plus-limit")
+        if (via == "plus" && current?.state == "update") throw PairError("plus-update")
+        if (via == "plus" && current?.state == "removed") throw PairError("plus-removed")
+        if (device.store.credentials(hostId, via) == null) throw IllegalArgumentException("unknown-host")
+        device.open(hostId, via)
+        startHost(hostId, via)
+        return via
+    }
+
+    private fun startHost(hostId: String, via: String) {
+        val i = Intent(context, HostActivity::class.java).putExtra(HostActivity.EXTRA_HOST_ID, hostId).putExtra(HostActivity.EXTRA_VIA, via)
+        activity.runOnUiThread { activity.startActivity(i) }
+    }
+
+    /** Admit this device to a PC on the Plus ledger, showing the same approval code as the removed manual flow did. */
+    private fun admitPc(host: PlusHost) {
+        val app = context.applicationContext as PleiadApp
+        val token = app.plus.idToken() ?: throw PairError("plus-signed-out")
+        val relay = app.plus.currentRelayUrl() ?: throw PairError("unreachable")
+        val uid = app.plus.currentUid()
+        device.admitPlus(host.hostId, PlusAdmission.MODE_PAIR, uid) { kp ->
+            PlusAdmission.admit(host, relay, token, kp, app.deviceName(), BuildConfig.VERSION_NAME, mode = PlusAdmission.MODE_PAIR,
+                onCode = { code -> notifyListeners("pairCode", JSObject().put("code", code)) },
+                ticket = { app.plus.deviceTicket(host.hostId, kp) }).copy(uid = uid)
+        }
+    }
+
+    /** The first usable PC, otherwise the personal workspace's cloud host. Blocking; the shell page waits on this promise. */
+    @PluginMethod(returnType = PluginMethod.RETURN_PROMISE)
+    fun boot(call: PluginCall) {
+        bg(call) {
+            val app = context.applicationContext as PleiadApp
+            val state = app.plus.stateJson()
+            val plusVisible = state.optString("plus") == "on" && state.optString("login") == "in" && state.optString("status") == "plus"
+            val fetched = if (plusVisible) app.plus.fetchHosts() else app.plus.cachedHosts()
+            val target = InitialHost.choose(device.store.hosts(), fetched.hosts)
+            if (target != null) {
+                if (target.via == "plus") {
+                    val host = fetched.hosts.find { it.hostId == target.hostId } ?: throw IllegalArgumentException("unknown-host")
+                    val rec = device.store.host(target.hostId, "plus")
+                    if (device.store.credentials(target.hostId, "plus") == null || rec?.revokedAt != null || rec?.reapproveAt != null) admitPc(host)
+                }
+                openHostNow(target.hostId, target.via)
+                call.resolve(JSObject().put("status", "opened"))
+                return@bg
+            }
+            if (state.optString("login") != "in") {
+                call.resolve(JSObject().put("status", "signed-out"))
+                return@bg
+            }
+            if (!plusVisible) {
+                call.resolve(JSObject().put("status", "no-host"))
+                return@bg
+            }
+            val tenant = app.plus.personalTenantId() ?: run {
+                call.resolve(JSObject().put("status", "no-host"))
+                return@bg
+            }
+            call.resolve(bootCloud(tenant))
+        }
+    }
+
+    /** Inspect → wake → wait until the cloud host answers with relay credentials, then admit this phone and open it. */
+    private fun bootCloud(tenantId: String): JSObject {
+        val app = context.applicationContext as PleiadApp
+        val deadline = System.currentTimeMillis() + 100_000
+        var wakes = 0
+        while (true) {
+            val cloud = try {
+                InitialHost.cloudFromApi(200, app.plus.cloudInspect(tenantId))
+            } catch (e: PlusApiError) {
+                if (e.status == 404) InitialHost.cloudFromApi(404, null) else throw e
+            }
+            when (InitialHost.cloudAction(cloud, wakes)) {
+                "open" -> {
+                    val host = PlusHost(cloud.relayHostId!!, cloud.relayHostKey!!, "クラウド", "cloud", true, null, null)
+                    if (device.store.credentials(host.hostId, "plus") == null || device.store.host(host.hostId, "plus")?.reapproveAt != null) {
+                        val token = app.plus.idToken() ?: throw PairError("plus-signed-out")
+                        val uid = app.plus.currentUid()
+                        device.admitPlus(host.hostId, PlusAdmission.MODE_PAIR, uid) { kp ->
+                            PlusAdmission.admit(host, cloud.relayUrl!!, token, kp, app.deviceName(), BuildConfig.VERSION_NAME,
+                                mode = PlusAdmission.MODE_PAIR,
+                                onCode = { code -> notifyListeners("pairCode", JSObject().put("code", code)) },
+                                ticket = { app.plus.cloudTicket(tenantId, host.hostId, kp) }).copy(uid = uid)
+                        }
+                    }
+                    if (device.store.credentials(host.hostId, "plus") == null) throw IllegalArgumentException("unknown-host")
+                    device.open(host.hostId, "plus")
+                    startHost(host.hostId, "plus")
+                    return JSObject().put("status", "opened")
+                }
+                "wake" -> {
+                    app.plus.cloudWake(tenantId)
+                    wakes++
+                }
+                "wait" -> {
+                    if (System.currentTimeMillis() >= deadline) return JSObject().put("status", "cloud-starting")
+                    Thread.sleep(InitialHost.cloudDelayMs(cloud.retryAt))
+                }
+                else -> return JSObject().put("status", "unavailable").put("code", cloud.reason ?: "unavailable")
+            }
+        }
+    }
+
     @PluginMethod
     fun open(call: PluginCall) {
         val hostId = call.getString("hostId") ?: return call.reject("hostId", "unknown-host")
@@ -260,7 +375,6 @@ class PleiadRemotePlugin : Plugin() {
     fun remove(call: PluginCall) = bg(call) {
         val hostId = call.getString("hostId") ?: ""
         device.remove(hostId, call.getString("via") ?: "own")
-        ResumeStore(context).forget(hostId)
         (context.applicationContext as PleiadApp).notifyHub.hostsChanged()
         call.resolve()
     }
@@ -300,13 +414,5 @@ class PleiadRemotePlugin : Plugin() {
     fun notifyOpenSystemSettings(call: PluginCall) {
         NotifyControl.openSystemSettings(context)
         call.resolve()
-    }
-
-    /** A pleiad://pair link the app was opened with (once). */
-    @PluginMethod
-    fun takePairLink(call: PluginCall) {
-        val p = pendingLink
-        pendingLink = null
-        call.resolve(JSObject().put("payload", p))
     }
 }

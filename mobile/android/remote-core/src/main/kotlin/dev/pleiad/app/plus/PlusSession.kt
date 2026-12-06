@@ -177,6 +177,10 @@ object PlusApi {
     fun postAuthed(client: OkHttpClient, apiBase: String, idToken: String, clientTag: String, path: String, payload: JSONObject): JSONObject =
         postJson(client, "$apiBase$path", payload, mapOf("Authorization" to "Bearer $idToken", "X-Pleiad-Client" to clientTag))
 
+    /** GET <apiBase><path> with the ID token (workspace and cloud-host calls). Throws PlusApiError. */
+    fun getAuthed(client: OkHttpClient, apiBase: String, idToken: String, clientTag: String, path: String): JSONObject =
+        getJson(client, "$apiBase$path", mapOf("Authorization" to "Bearer $idToken", "X-Pleiad-Client" to clientTag))
+
     /** GET /v1/hosts with the current account token. */
     fun fetchHosts(client: OkHttpClient, apiBase: String, idToken: String, clientTag: String): List<PlusHost> {
         val o = getJson(client, "$apiBase/v1/hosts", mapOf("Authorization" to "Bearer $idToken", "X-Pleiad-Client" to clientTag))

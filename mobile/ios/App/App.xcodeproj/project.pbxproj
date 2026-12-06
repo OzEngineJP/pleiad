@@ -20,9 +20,7 @@
 		B17400000000000000000001 /* PleiadRemotePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000001 /* PleiadRemotePlugin.swift */; };
 		B17400000000000000000002 /* PleiadShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000002 /* PleiadShell.swift */; };
 		B17400000000000000000003 /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000003 /* KeychainVault.swift */; };
-		B17400000000000000000004 /* QRScannerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000004 /* QRScannerPlugin.swift */; };
 		B17400000000000000000005 /* HostViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000005 /* HostViewController.swift */; };
-		B17400000000000000000006 /* ResumeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000006 /* ResumeStore.swift */; };
 		B17400000000000000000007 /* ShellTexts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000007 /* ShellTexts.swift */; };
 		B17400000000000000000008 /* plyremote.js in Resources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000008 /* plyremote.js */; };
 		B17400000000000000000009 /* PlusStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17400000000000000000009 /* PlusStore.swift */; };
@@ -57,9 +55,7 @@ E17400000000000000000306 = {isa = PBXTargetDependency; target = 504EC3031FED7965
 		A17400000000000000000001 /* PleiadRemotePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PleiadRemotePlugin.swift; sourceTree = "<group>"; };
 		A17400000000000000000002 /* PleiadShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PleiadShell.swift; sourceTree = "<group>"; };
 		A17400000000000000000003 /* KeychainVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainVault.swift; sourceTree = "<group>"; };
-		A17400000000000000000004 /* QRScannerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerPlugin.swift; sourceTree = "<group>"; };
 		A17400000000000000000005 /* HostViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostViewController.swift; sourceTree = "<group>"; };
-		A17400000000000000000006 /* ResumeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResumeStore.swift; sourceTree = "<group>"; };
 		A17400000000000000000007 /* ShellTexts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellTexts.swift; sourceTree = "<group>"; };
 		A17400000000000000000008 /* plyremote.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = plyremote.js; sourceTree = "<group>"; };
 		A17400000000000000000009 /* PlusStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlusStore.swift; sourceTree = "<group>"; };
@@ -115,9 +111,7 @@ A17400000000000000000305,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				A17400000000000000000008 /* plyremote.js */,
 				A17400000000000000000007 /* ShellTexts.swift */,
-				A17400000000000000000006 /* ResumeStore.swift */,
 				A17400000000000000000005 /* HostViewController.swift */,
-				A17400000000000000000004 /* QRScannerPlugin.swift */,
 				A17400000000000000000003 /* KeychainVault.swift */,
 				A17400000000000000000002 /* PleiadShell.swift */,
 				A17400000000000000000001 /* PleiadRemotePlugin.swift */,
@@ -230,9 +224,7 @@ B17400000000000000000304 /* PrivacyInfo.xcprivacy in Resources */,
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				B17400000000000000000007 /* ShellTexts.swift in Sources */,
-				B17400000000000000000006 /* ResumeStore.swift in Sources */,
 				B17400000000000000000005 /* HostViewController.swift in Sources */,
-				B17400000000000000000004 /* QRScannerPlugin.swift in Sources */,
 				B17400000000000000000003 /* KeychainVault.swift in Sources */,
 				B17400000000000000000002 /* PleiadShell.swift in Sources */,
 				B17400000000000000000001 /* PleiadRemotePlugin.swift in Sources */,

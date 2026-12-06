@@ -43,7 +43,6 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        ResumeStore.remember(hostId, via: via)
         let isDark = traitCollection.userInterfaceStyle == .dark
         let paper = isDark ? HostViewController.darkPaper : .white
         applyBars(isDark, paper, paper)
@@ -86,7 +85,6 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     func leave(forget: Bool) {
         if left { return }
         left = true
-        if forget { ResumeStore.forget(hostId) }
         teardown()
         let id = hostId
         HostViewController.worker.async { [device] in device.close(id) }

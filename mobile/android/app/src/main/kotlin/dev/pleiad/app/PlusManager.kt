@@ -21,6 +21,7 @@ import dev.pleiad.app.plus.PlusHost
 import dev.pleiad.app.remote.Http
 import dev.pleiad.app.remote.KeyPair
 import dev.pleiad.app.remote.PairError
+import dev.pleiad.app.remote.PairingCodec
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -275,6 +276,54 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
     } catch (e: PlusApiError) {
         if (e.status == 403 && (e.code == "not_plus" || e.code == "account_disabled")) refreshAccount()
         throw e
+    }
+
+
+    /** GET an authenticated Plus api path, refreshing the ID token once on a 401. Blocking: call from a worker. */
+    private fun getPlus(path: String): JSONObject {
+        val first = idToken() ?: throw PairError("plus-signed-out")
+        return try { PlusApi.getAuthed(Http.client, apiBase, first, clientTag, path) }
+        catch (e: PlusApiError) {
+            if (e.status != 401) throw e
+            val again = currentIdToken() ?: throw PairError("plus-signed-out")
+            PlusApi.getAuthed(Http.client, apiBase, again, clientTag, path)
+        }
+    }
+
+    /** POST an authenticated Plus api path, refreshing the ID token once on a 401. Blocking: call from a worker. */
+    private fun postPlus(path: String, body: JSONObject): JSONObject {
+        val first = idToken() ?: throw PairError("plus-signed-out")
+        return try { PlusApi.postAuthed(Http.client, apiBase, first, clientTag, path, body) }
+        catch (e: PlusApiError) {
+            if (e.status != 401) throw e
+            val again = currentIdToken() ?: throw PairError("plus-signed-out")
+            PlusApi.postAuthed(Http.client, apiBase, again, clientTag, path, body)
+        }
+    }
+
+    /** The caller's own personal workspace (the cloud host a phone boots into lives there). */
+    fun personalTenantId(): String? {
+        val rows = getPlus("/v1/tenants").optJSONArray("tenants") ?: return null
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            if (row.optString("kind") == "personal") return row.optString("id").ifEmpty { null }
+        }
+        return null
+    }
+
+    fun cloudInspect(tenantId: String): JSONObject = getPlus("/v1/tenants/$tenantId/cloud-host")
+
+    fun cloudWake(tenantId: String): JSONObject = postPlus("/v1/tenants/$tenantId/cloud-host/wake", JSONObject())
+
+    /** The cloud-host ticket for a phone. Plus may answer 403 cloud_phone_unsupported until the route is opened. */
+    fun cloudTicket(tenantId: String, hostId: String, keyPair: KeyPair): PlusTicket {
+        val base = "/v1/tenants/$tenantId/hosts/$hostId/cloud-ticket"
+        val publicKey = PairingCodec.b64urlEncode(keyPair.publicKey)
+        val ch = postPlus("$base/challenge", JSONObject().put("publicKey", publicKey))
+        val proof = PlusTickets.proof(keyPair.privateKey, hostId, ch.optString("nonce"), ch.optString("serverPublicKey"), PlusTickets.PURPOSE_DEVICE)
+        val o = postPlus(base, JSONObject().put("challengeId", ch.optString("challengeId")).put("proof", proof))
+        val relay = o.optString("relay").ifEmpty { throw PlusApiError(502, "bad_response") }
+        return PlusTicket(relay, o.optString("admission").ifEmpty { null })
     }
 
     /** [read]: [hosts] is the ledger read just now, not the last known list (PlusHostList.combine's ledgerRead). */

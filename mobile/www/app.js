@@ -1,24 +1,18 @@
-// The shell's host list and pairing (docs/specs/remote-relay.md). Talks only to the native PleiadRemote plugin
-// (mobile/android/.../PleiadRemotePlugin.kt) and the ML Kit barcode plugin. Plugins come from Capacitor's global proxy
-// (no bundler): window.Capacitor.Plugins.X.
+// The shell's boot screen (U-5-3): no host list, QR pairing, pasted registration codes or pair links.
+// It asks the native shell for the first usable host (a PC first, otherwise the workspace cloud host) and stays
+// only as the sign-in / wait / error surface while that host's chat opens in the host WebView.
 (function () {
   const { t, apply, ago, lang } = window.shellI18n;
   const $ = id => document.getElementById(id);
   const Plugins = window.Capacitor?.Plugins ?? {};
   const Remote = Plugins.PleiadRemote;
-  const Scanner = Plugins.BarcodeScanner;
   const Plus = Plugins.PleiadPlus;
-  const hosts = new Map();      // hostId -> record (+ state)
-  let pairingActive = false;
-  let pairHostName = '';
-  const notes = new Map();      // hostId -> note on the row until the next try (a Plus host declined this device)
 
   apply(document);
   $('privacy').href = t('hosts.privacyUrl');
 
   function show(view) {
-    $('list').hidden = view !== 'list';
-    $('pair').hidden = view !== 'pair';
+    $('boot').hidden = view !== 'boot';
     $('notify').hidden = view !== 'notify';
     $('plusPlan').hidden = view !== 'plusPlan';
   }
@@ -33,284 +27,53 @@
 
   function errorText(e) {
     const code = e?.code || 'internal';
-    // 読めないコードの訳（e.data.detail は PairingCodec.parse の sub）。アプリの入れ方の QR はデスクトップでペアリングの QR と並ぶので言い分ける
-    if (code === 'payload' && e?.data?.detail === 'installLink') return t('err.payload.installLink');
-    if (code === 'payload' && e?.data?.detail === 'unsupportedVersion') return t('err.payload.unsupportedVersion');
     return t(`err.${code}`, { detail: e?.message ?? '' }) || t('err.internal', { detail: e?.message ?? code });
   }
 
-  // ── host list ──
+  // ── boot ──
 
-  function label(h) { return h.label || h.hostName || h.hostId.slice(0, 8); }
+  let booting = false;
+  let bootAgain = false;
 
-  // A host paired both ways is one row (`both`); `via` is the route a tap opens it with. Its state names that route.
-  function stateLine(h) {
-    const s = routeState(h);
-    if (!h.both || !s.st) return s;
-    return { st: `${s.st} · ${t(h.via === 'plus' ? 'hosts.route.plus' : 'hosts.route.own')}`, when: s.on ? '' : s.when, on: s.on };
+  function bootText(key, { error = false, retry = false, code = '' } = {}) {
+    $('bootStatus').textContent = key ? t(key) : '';
+    $('bootStatus').hidden = !key;
+    $('bootError').textContent = error || '';
+    $('bootError').hidden = !error;
+    $('bootRetry').hidden = !retry;
+    $('bootCode').textContent = code;
+    $('bootCode').hidden = !code;
   }
 
-  function routeState(h) {
-    if (h.via === 'plus') {
-      const st = h.state === 'signed-out' ? t('plus.notSignedIn')
-        : h.state === 'blocked' ? t('plus.noRelay')
-        : h.state === 'limit' ? t('plus.limit')
-        : h.state === 'update' ? t('plus.update')
-        : h.state === 'removed' ? t('plus.removed')
-        : h.state === 'paused' ? (pstate?.plus === 'maintenance' ? t('plus.maintenance') : t('plus.temporarilyUnavailable'))
-        : h.state === 'reapprove' ? t('plus.reapprove')
-        : h.state === 'revoked' ? t('plus.revoked')
-        : h.state === 'readmit' || h.state === 'connecting' ? t('plus.connecting')
-        : h.state === 'offline' ? t('plus.unreachable') : t(h.online ? 'plus.online' : 'plus.offlineHost');
-      const when = h.lastConnectedAt ? t('hosts.lastUsed', { when: ago(h.lastConnectedAt) }) : t('hosts.neverUsed');
-      return { st, when, on: !!h.online };
-    }
-    const st = h.state && h.state !== 'closed' && h.state !== 'stopped' ? t(`state.${h.state}`) : '';
-    const when = h.lastConnectedAt ? t('hosts.lastUsed', { when: ago(h.lastConnectedAt) }) : t('hosts.neverUsed');
-    return { st, when, on: h.state === 'connected' };
-  }
-
-  const DOTS = '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>';
-
-  function render() {
-    const box = $('hosts');
-    box.replaceChildren();
-    const list = [...hosts.values()].sort((a, b) => {
-      if (a.lastConnectedAt || b.lastConnectedAt) return (b.lastConnectedAt ?? 0) - (a.lastConnectedAt ?? 0);
-      const ap = a.via === 'plus', bp = b.via === 'plus';
-      if (ap !== bp) return ap ? 1 : -1;
-      return ap ? 0 : (b.pairedAt ?? 0) - (a.pairedAt ?? 0);
-    });
-    $('empty').hidden = list.length > 0;
-    box.hidden = list.length === 0;
-    for (const h of list) {
-      const row = document.createElement('div');
-      row.className = 'host';
-      row.setAttribute('role', 'listitem');
-      const open = document.createElement('button');
-      open.type = 'button';
-      open.className = 'open';
-      const nm = document.createElement('div');
-      nm.className = 'nm';
-      nm.textContent = label(h);
-      const { st, when, on } = stateLine(h);
-      const line = document.createElement('div');
-      line.className = 'st';
-      const dot = document.createElement('span');
-      dot.className = `dot${on ? ' on' : ''}`;
-      dot.hidden = !st;
-      const note = notes.get(h.hostId);
-      line.append(dot, document.createTextNode(note ?? [st, when].filter(Boolean).join(' · ')));
-      if (note || h.state === 'revoked' || h.state === 'reapprove' || h.state === 'removed') line.classList.add('warn');
-      open.append(nm, line);
-      open.onclick = () => openHost(h);
-      const more = document.createElement('button');
-      more.type = 'button';
-      more.className = 'ib more';
-      more.innerHTML = DOTS;
-      more.setAttribute('aria-label', t('hosts.more', { host: label(h) }));
-      more.onclick = e => { e.stopPropagation(); hostMenu(h, more); };
-      row.append(open, more);
-      box.append(row);
-    }
-  }
-
-  // list() reads run side by side (iOS reads on a concurrent queue): one that started before sign-in finished (no Plus hosts)
-  // can return after a newer one, so a read older than the list on screen is dropped
-  let listSeq = 0, shownSeq = 0;
-  async function refresh() {
-    if (!Remote) return;
-    const seq = ++listSeq;
+  async function boot() {
+    if (!Remote?.boot) return;
+    if (booting) { bootAgain = true; return; }
+    booting = true;
+    bootAgain = false;
+    bootText('boot.connecting');
     try {
-      const { hosts: list, plusError } = await Remote.list();
-      if (seq < shownSeq) return;
-      shownSeq = seq;
-      hosts.clear();
-      for (const h of list) hosts.set(h.hostId, h);
-      const banner = $('hostBanner');
-      banner.textContent = plusError === 'no-relay' ? t('plus.noRelay') : plusError ? t('plus.unreachable') : '';
-      banner.hidden = !banner.textContent;
-      $('empty').textContent = pstate?.login === 'in' && pstate?.status === 'plus' && list.length === 0 ? t('hosts.plusEmpty') : t('hosts.empty');
-      render();
-    } catch (e) { toast(errorText(e)); }
-  }
-
-  // A Plus host this device is not allowed on yet (or must be allowed on again, or that revoked it) is asked on its screen first.
-  const ASK_PLUS = new Set(['unpaired', 'reapprove', 'revoked']);
-
-  async function openHost(h) {
-    if (h.via === 'plus' && ASK_PLUS.has(h.state)) { await askPlus(h); return; }
-    if (h.state === 'revoked') { startPair(); return; }
-    try { await Remote.open({ hostId: h.hostId, via: h.via }); } catch (e) {
-      if (h.via === 'plus' && (e?.code === 'plus-unpaired' || e?.code === 'plus-reapprove')) { await askPlus(h); return; }
-      toast(errorText(e));
-    }
-  }
-
-  /** The QR pairing's wait screen for a Plus host: the host shows the same code in its approval window. */
-  async function askPlus(h) {
-    if (pairingActive) return;
-    pairingActive = true;
-    pairHostName = label(h);
-    notes.delete(h.hostId);
-    pairError('');
-    $('waitLead').textContent = t('pair.connecting');
-    $('waitCode').textContent = '';
-    $('waitNote').textContent = '';
-    pairStep('wait');
-    show('pair');
-    try {
-      await Remote.admit({ hostId: h.hostId });
-      pairingActive = false;
-      show('list');
-      await refresh();
-      await Remote.open({ hostId: h.hostId, via: 'plus' });
+      const result = await Remote.boot();
+      const status = result?.status ?? 'unavailable';
+      if (status === 'opened') bootText('boot.connecting', { retry: true });   // behind the chat window; shown again if the user leaves it
+      else if (status === 'cloud-starting') bootText('boot.cloudStarting', { retry: true });
+      else if (status === 'approval') bootText('boot.approval', { code: formatCode(result?.code) });
+      else if (status === 'signed-out') bootText('boot.signIn');
+      else if (status === 'no-host') bootText('boot.noHost', { retry: true });
+      else bootText('', { error: errorText({ code: t(`err.${result?.code}`) ? result.code : 'unavailable' }), retry: true });
     } catch (e) {
-      pairingActive = false;
-      show('list');
-      // a declined key is kept out for an hour on the host; a Plus request is made again from this list, not with a new code
-      if (e?.code === 'denied') notes.set(h.hostId, t('err.plus-denied'));
-      else if (e?.code === 'expired' || e?.code === 'timeout') notes.set(h.hostId, t('err.plus-expired'));
-      else if (e?.code === 'unknown-host') notes.set(h.hostId, t('err.plus-removed'));
-      else if (e?.code !== 'aborted') toast(errorText(e));
-      render(); // show the reason now: the list read below can take a while
-      await refresh();
+      if (e?.code === 'plus-signed-out') bootText('boot.signIn');
+      else bootText('', { error: errorText(e), retry: true });
+    } finally {
+      booting = false;
+      if (bootAgain) boot();
     }
   }
 
-  function closeMenus() { document.querySelectorAll('.menu').forEach(m => m.remove()); }
-
-  function hostMenu(h, anchor) {
-    closeMenus();
-    const menu = document.createElement('div');
-    menu.className = 'menu';
-    menu.setAttribute('role', 'menu');
-    const item = (text, fn) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.setAttribute('role', 'menuitem');
-      b.textContent = text;
-      b.onclick = () => { closeMenus(); fn(); };
-      menu.append(b);
-    };
-    item(t('hosts.rename'), async () => {
-      const v = window.prompt(t('hosts.renamePrompt'), label(h));
-      if (v == null) return;
-      try { await Remote.rename({ hostId: h.hostId, label: v, via: h.both ? 'both' : h.via }); await refresh(); } catch (e) { toast(errorText(e)); }
-    });
-    if (h.via === 'own' || h.both) item(t('hosts.remove'), async () => {
-      if (!window.confirm(t('hosts.removeConfirm', { host: label(h) }))) return;
-      try { await Remote.remove({ hostId: h.hostId, via: 'own' }); await refresh(); } catch (e) { toast(errorText(e)); }
-    });
-    const r = anchor.getBoundingClientRect();
-    menu.style.top = `${r.bottom + window.scrollY + 4}px`;
-    menu.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
-    document.body.append(menu);
-    menu.querySelector('button')?.focus();
-  }
-  document.addEventListener('click', e => { if (!e.target.closest?.('.menu')) closeMenus(); });
-
-  // ── pairing ──
-
-  function pairStep(step) {
-    $('pairStart').hidden = step !== 'start';
-    $('pairConfirm').hidden = step !== 'confirm';
-    $('pairWait').hidden = step !== 'wait';
+  function formatCode(code) {
+    return /^\d{6}$/.test(code ?? '') ? `${code.slice(0, 3)} ${code.slice(3)}` : '';
   }
 
-  function pairError(text) {
-    const el = $('pairError');
-    el.textContent = text || '';
-    el.hidden = !text;
-  }
-
-  function startPair() {
-    pairError('');
-    $('code').value = '';
-    $('scanNote').hidden = true;
-    pairStep('start');
-    show('pair');
-  }
-
-  async function scan() {
-    pairError('');
-    $('scanNote').hidden = true;
-    if (!Scanner) { pairError(t('pair.scanFailed')); return; }
-    try {
-      const perm = await Scanner.requestPermissions();
-      if (perm?.camera && perm.camera !== 'granted' && perm.camera !== 'limited') { pairError(t('pair.cameraDenied')); return; }
-      const avail = await Scanner.isGoogleBarcodeScannerModuleAvailable().catch(() => ({ available: true }));
-      if (!avail.available) {
-        Scanner.installGoogleBarcodeScannerModule().catch(() => {});
-        $('scanNote').textContent = t('pair.scanUnavailable');
-        $('scanNote').hidden = false;
-        return;
-      }
-      const { barcodes } = await Scanner.scan({ formats: ['QR_CODE'] });
-      const text = barcodes?.[0]?.rawValue ?? barcodes?.[0]?.displayValue ?? '';
-      if (!text) return;   // closed the scanner
-      await confirmThenPair(text, { ask: false });
-    } catch (e) {
-      const msg = String(e?.message ?? '');
-      if (/cancel/i.test(msg)) return;
-      pairError(/module/i.test(msg) ? t('pair.scanUnavailable') : t('pair.scanFailed'));
-    }
-  }
-
-  /** Check the payload; ask first when it came from outside the app (a link), then pair. */
-  async function confirmThenPair(payload, { ask }) {
-    pairError('');
-    let info;
-    try { info = await Remote.parse({ payload }); } catch (e) { pairStep('start'); show('pair'); pairError(errorText(e)); return; }
-    pairHostName = info.hostName || info.hostId.slice(0, 8);
-    if (!ask && !info.known) return pair(payload);
-    $('confirmName').textContent = pairHostName;
-    $('confirmRelay').textContent = info.relayUrl;
-    $('confirmKnown').hidden = !info.known;
-    $('confirmYes').onclick = () => pair(payload);
-    pairStep('confirm');
-    show('pair');
-  }
-
-  async function pair(payload) {
-    if (pairingActive) return;
-    pairingActive = true;
-    pairError('');
-    $('waitLead').textContent = t('pair.connecting');
-    $('waitCode').textContent = '';
-    $('waitNote').textContent = '';
-    pairStep('wait');
-    show('pair');
-    try {
-      const { host } = await Remote.pair({ payload });
-      pairingActive = false;
-      toast(t('pair.done', { host: host.label || host.hostName || pairHostName }));
-      await refresh();
-      show('list');
-    } catch (e) {
-      pairingActive = false;
-      pairStep('start');
-      if (e?.code !== 'aborted') pairError(errorText(e));
-    }
-  }
-
-  function onPairCode({ code }) {
-    if (!pairingActive || !/^\d{6}$/.test(code ?? '')) return;
-    $('waitLead').textContent = t('pair.approveOn', { host: pairHostName });
-    $('waitCode').textContent = `${code.slice(0, 3)} ${code.slice(3)}`;
-    $('waitNote').textContent = t('pair.codeNote');
-  }
-
-  async function cancelPair() {
-    if (pairingActive) { try { await Remote.cancelPair(); } catch {} }
-  }
-
-  async function takeLink() {
-    try {
-      const { payload } = await Remote.takePairLink();
-      if (payload) await confirmThenPair(payload, { ask: true });
-    } catch {}
-  }
+  $('bootRetry').onclick = boot;
 
   // ── notifications while away ──
   // Settings are per device and live natively (the notification service reads them); the host is told by the service.
@@ -355,8 +118,9 @@
     row.onclick = e => { if (e.target.closest('.link')) return; toggleNotify(row.dataset.row); };
   });
   $('notifyOpen').onclick = () => { show('notify'); loadNotify(); };
-  $('notifyBack').onclick = () => show('list');
+  $('notifyBack').onclick = () => show('boot');
   $('notifySystem').onclick = () => Remote.notifyOpenSystemSettings?.();
+
 
   // ── Pleiad Plus ──
   // The native PleiadPlus plugin owns the session; the page paints state() / the `state` event.
@@ -380,14 +144,14 @@
       billingWaiting = false;
       billingRequest = null;
       acctSheet(false);
-      if (!$('plusPlan').hidden) show('list');
+      if (!$('plusPlan').hidden) show('boot');
     }
     pstate = next;
     if (next.billing?.state === 'pending' || contractStates.includes(next.billing?.state)) billingWaiting = false;
     paintPlus();
     if (!$('acctSheet').hidden) acctSheet(true);
     paintPlan();
-    refresh();
+    boot();
   }
 
   function descriptionList(list, rows) {
@@ -404,7 +168,7 @@
   function paintPlan() {
     if ($('plusPlan').hidden) return;
     const s = pstate;
-    if (s?.login !== 'in' || !hasPlan(s)) { show('list'); return; }
+    if (s?.login !== 'in' || !hasPlan(s)) { show('boot'); return; }
     const card = $('plusPlanCard');
     card.replaceChildren();
     const billing = s.billing;
@@ -587,58 +351,38 @@
     $('acctSheet').hidden = !open;
   }
 
+
   // ── wiring ──
 
   $('plusAccount').onclick = () => acctSheet(true);
   $('acctBack').onclick = () => acctSheet(false);
   $('acctPlus').onclick = () => { acctSheet(false); show('plusPlan'); paintPlan(); };
-  $('plusPlanBack').onclick = () => { show('list'); acctSheet(true); };
+  $('plusPlanBack').onclick = () => { show('boot'); acctSheet(true); };
   $('acctManage').onclick = () => { acctSheet(false); Plus?.openAccount().catch(() => {}); };
   $('acctLogout').onclick = () => { acctSheet(false); Plus?.logout().catch(() => {}); };
 
-  $('add').onclick = startPair;
-  $('scan').onclick = scan;
-  $('usePaste').onclick = () => { const v = $('code').value.trim(); if (v) confirmThenPair(v, { ask: false }); };
-  $('confirmNo').onclick = () => { pairStep('start'); show('list'); };
-  $('pairCancel').onclick = cancelPair;
-  $('pairBack').onclick = async () => { await cancelPair(); show('list'); };
-
-  // Android back: close the pairing screen first, then let the app go to the background
+  // Android back: close sheets and settings first, then let the app go to the background
   Plugins.App?.addListener?.('backButton', () => {
     if (!$('acctSheet').hidden) acctSheet(false);
-    else if (!$('pair').hidden) { cancelPair(); show('list'); }
     else if (!$('plusPlan').hidden) $('plusPlanBack').click();
-    else if (!$('notify').hidden) show('list');
+    else if (!$('notify').hidden) show('boot');
     else Plugins.App.minimizeApp?.();
   });
 
   if (Remote) {
-    Remote.addListener('status', s => {
-      const h = hosts.get(s.hostId);
-      // 'stopped' = the host window was left: reload so a stored revoked state (revokedAt) shows again
-      if (!h || s.state === 'stopped') return refresh();
-      h.state = s.state;
-      if (s.state === 'connected') h.lastConnectedAt = Date.now();
-      render();
+    Remote.addListener('pairCode', ({ code }) => {
+      const formatted = formatCode(code);
+      if (formatted) bootText('boot.approval', { code: formatted });
     });
-    Remote.addListener('pairCode', onPairCode);
-    Remote.addListener('pairLink', takeLink);
     Remote.info().then(i => { $('plain').hidden = i.encrypted !== false; }).catch(() => {});
-    // Coming back (from the system's notification settings, say): re-read what the system says
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); if (!$('notify').hidden) loadNotify(); } });
-    let pullY = null;
-    $('list').addEventListener('touchstart', e => { pullY = window.scrollY === 0 ? e.touches[0]?.clientY ?? null : null; }, { passive: true });
-    $('list').addEventListener('touchend', e => {
-      const endY = e.changedTouches[0]?.clientY;
-      if (pullY != null && endY != null && endY - pullY > 72) refresh();
-      pullY = null;
-    }, { passive: true });
-    refresh().then(takeLink);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) { boot(); if (!$('notify').hidden) loadNotify(); }
+    });
   }
   if (Plus) {
     let sawEvent = false;
     Plus.addListener('state', s => { sawEvent = true; setPlusState(s); });
     Plus.state().then(s => { if (!sawEvent) setPlusState(s); }).catch(() => {});
-  }
-  show('list');
+  } else boot();
+  show('boot');
 })();

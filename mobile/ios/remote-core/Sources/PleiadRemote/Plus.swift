@@ -366,6 +366,11 @@ public enum PlusApi {
         try PlusHttp.request("POST", "\(apiBase)\(path)", headers: apiHeaders(clientTag, ["Authorization": "Bearer \(idToken)"]), json: payload)
     }
 
+    /// GET <apiBase><path> with the ID token (workspace and cloud-host calls). Throws PlusApiError.
+    public static func getAuthed(_ apiBase: String, idToken: String, clientTag: String, path: String) throws -> JSON {
+        try PlusHttp.request("GET", "\(apiBase)\(path)", headers: apiHeaders(clientTag, ["Authorization": "Bearer \(idToken)"]))
+    }
+
     /// GET /v1/hosts with the current account token.
     public static func fetchHosts(_ apiBase: String, idToken: String, clientTag: String) throws -> [PlusHost] {
         let o = try PlusHttp.request("GET", "\(apiBase)/v1/hosts",
@@ -566,6 +571,11 @@ public final class PlusSession {
 public struct PlusTicket {
     public var relay: String
     public var admission: String?
+
+    public init(relay: String, admission: String? = nil) {
+        self.relay = relay
+        self.admission = admission
+    }
 }
 
 public enum PlusTickets {
@@ -658,6 +668,17 @@ public struct PlusHost {
     public var online: Bool
     public var lastSeenAt: Int64?
     public var createdAt: Int64?
+
+    public init(hostId: String, publicKey: String, name: String, platform: String, online: Bool,
+                lastSeenAt: Int64? = nil, createdAt: Int64? = nil) {
+        self.hostId = hostId
+        self.publicKey = publicKey
+        self.name = name
+        self.platform = platform
+        self.online = online
+        self.lastSeenAt = lastSeenAt
+        self.createdAt = createdAt
+    }
 }
 
 /// One row of the host list. via is the route a tap opens it with (HostRoute); both says the device is paired with the

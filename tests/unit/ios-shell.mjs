@@ -53,10 +53,9 @@ export default async function (t) {
   const expected = [...android.matchAll(/@PluginMethod(?:\([^\n]*\))?\s+fun (\w+)/g)].map(m => m[1]).filter(n => !n.startsWith('notify')).sort();
   t.ok('通知以外の Android の API が揃う', JSON.stringify(methods) === JSON.stringify(expected), JSON.stringify(methods));
   t.ok('公開メソッドに実装がある', methods.every(n => plugin.includes(`@objc func ${n}(`)));
-  const scanner = read(`${APP}/QRScannerPlugin.swift`);
   const www = read('mobile/www/app.js');
-  const scannerCalls = [...www.matchAll(/Scanner\.(\w+)\(/g)].map(m => m[1]);
-  t.ok('www のスキャナー呼出しをそのまま受ける', scannerCalls.every(n => scanner.includes(`CAPPluginMethod(name: "${n}"`)));
+  const remoteCalls = [...www.matchAll(/Remote\??\.(\w+)\(/g)].map(m => m[1]).filter(n => !n.startsWith('notify') && n !== 'addListener');
+  t.ok('www の PleiadRemote 呼出しはどれも iOS が受ける（QR スキャナーの口は無い）', remoteCalls.length > 0 && remoteCalls.every(n => methods.includes(n)) && !www.includes('BarcodeScanner'), remoteCalls.join());
   const host = read(`${APP}/HostViewController.swift`);
   t.ok('ネイティブでも窓・main frame・オリジンを確認する', host.includes('message.webView === web') && host.includes('message.frameInfo.isMainFrame') && host.includes('message.frameInfo.securityOrigin') && host.includes('== origin') && !host.includes('import Capacitor'));
   t.ok('殻は info に OS の印を入れない', !host.includes('"platform"'));
@@ -65,15 +64,15 @@ export default async function (t) {
   t.ok('殻の Swift ファイルをすべてビルドに登録する', fs.readdirSync(dir).filter(n => n.endsWith('.swift')).every(n => pbx.includes(`${n} in Sources`)));
   t.ok('CLI の生成物と別に remote-core を取り込む', pbx.includes('relativePath = "../remote-core"') && pbx.includes('PleiadRemote in Frameworks'));
   const plist = read(`${APP}/Info.plist`);
-  t.ok('カメラの用途・URL スキーム・ローカル通信を宣言し任意の平文を許さない', plist.includes('NSCameraUsageDescription') && plist.includes('<string>pleiad</string>') && plist.includes('NSAllowsLocalNetworking') && !plist.includes('NSAllowsArbitraryLoads'));
+  t.ok('URL スキーム・ローカル通信を宣言し、カメラは使わず、任意の平文を許さない', !plist.includes('NSCameraUsageDescription') && plist.includes('<string>pleiad</string>') && plist.includes('NSAllowsLocalNetworking') && !plist.includes('NSAllowsArbitraryLoads'));
   const shell = read('mobile/ios/remote-core/Sources/PleiadRemote/Shell.swift');
   t.ok('ShellBridge が auth のリンクを見分ける', /static func isAuthLink\(scheme: String\?, host: String\?\)/.test(shell));
   const bridge = read(`${APP}/PleiadBridgeViewController.swift`);
   const offer = bridge.slice(bridge.indexOf('func offerLink'));
   const authAt = offer.indexOf('isAuthLink');
-  const pairAt = offer.indexOf('isPairLink');
-  t.ok('auth のリンクを pair より先に見る', authAt >= 0 && pairAt > authAt);
-  const authBranch = offer.slice(authAt, pairAt);
+  const plusAt = offer.indexOf('"plus"');
+  t.ok('auth のリンクを plus のリンクより先に見る。ペアリンクは扱わない', authAt >= 0 && plusAt > authAt && !offer.includes('isPairLink'));
+  const authBranch = offer.slice(authAt, plusAt);
   t.ok('auth のリンクは PlusManager へ渡して戻る（state の検証は PlusManager 側）',
     authBranch.includes('PleiadShell.plus?.onAuthLink') && authBranch.includes('return') && !/leave\(|PleiadRemotePlugin\.offerLink/.test(authBranch));
   t.ok('plus/enable・disable のリンクは入口の印を変える',

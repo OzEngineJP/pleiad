@@ -14,19 +14,13 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "admit", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelPair", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "boot", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "rename", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "takePairLink", returnType: CAPPluginReturnPromise),
     ]
 
     private static let worker = DispatchQueue(label: "pleiad-plugin", qos: .userInitiated, attributes: .concurrent)
     private static weak var instance: PleiadRemotePlugin?
-    private static let linkLock = NSLock()
-    private static var pendingLink: String?
-    static func offerLink(_ payload: String) {
-        linkLock.lock(); pendingLink = payload; linkLock.unlock()
-        instance?.notifyListeners("pairLink", data: [:])
-    }
 
     private let pairLock = NSLock()
     private var pairing: Pairing?
@@ -53,11 +47,6 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private func forgetWhen(_ hostId: String) {
-        let others = (try? PleiadShell.requireDevice().store.hosts()) ?? []
-        if others.allSatisfy({ $0.hostId != hostId }) { ResumeStore.forget(hostId) }
-    }
-
     @objc func info(_ call: CAPPluginCall) {
         bg(call) { device in
             call.resolve(["deviceName": PleiadShell.deviceName, "app": device.app, "encrypted": device.store.protected])
@@ -78,7 +67,6 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
             if ledgerRead {
                 for rec in PlusHostList.gone(try device.store.hosts(), fetched.hosts) {
                     _ = try device.remove(rec.hostId, via: "plus")
-                    self.forgetWhen(rec.hostId)
                 }
             }
             // 1 台 1 行。via はタップで開く経路（PlusHostList.combine）、both は両方の経路でペアリング済みの印。
@@ -234,6 +222,134 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+
+    /// Open hostId in the host WebView. The caller is on the plugin worker.
+    private func openHostNow(_ device: RemoteDevice, _ hostId: String, requested: String?, call: CAPPluginCall) throws {
+        guard let plus = PleiadShell.plus else {
+            if try device.store.credentials(hostId, via: "own") == nil { throw UnknownHost() }
+            _ = try device.open(hostId, via: "own")
+            presentHost(hostId, via: "own", call: call)
+            return
+        }
+        let listed = plus.cachedHosts().hosts.first(where: { $0.hostId == hostId })
+        let hasOwn = try device.store.credentials(hostId, via: "own") != nil
+        let plusRec = try device.store.host(hostId, via: "plus")
+        let hasPlus = plus.plusUsable && (plusRec != nil || listed != nil)
+        guard let via = requested.flatMap({ ($0 == "own" && hasOwn) || ($0 == "plus" && hasPlus) ? $0 : nil })
+            ?? HostRoute.choose(hasOwn: hasOwn, hasPlus: hasPlus, plusOnline: listed?.online,
+                                connectedVia: device.connectedVia()[hostId]) else { throw UnknownHost() }
+        if try device.store.credentials(hostId, via: via) == nil { throw UnknownHost() }
+        _ = try device.open(hostId, via: via)
+        presentHost(hostId, via: via, call: call)
+    }
+
+    /// Admit this device to a PC on the Plus ledger, showing the same approval code as the removed manual flow did.
+    private func admitPc(_ device: RemoteDevice, _ host: PlusHost) throws {
+        guard let plus = PleiadShell.plus else { throw PairError("plus-signed-out") }
+        guard let token = plus.idToken() else { throw PairError("plus-signed-out") }
+        guard let relay = plus.currentRelayUrl() else { throw PairError("unreachable") }
+        let uid = plus.currentUid()
+        _ = try device.admitPlus(host.hostId, mode: PlusAdmission.MODE_PAIR, uid: uid) { kp in
+            try PlusAdmission.admit(host: host, relayUrl: relay, idToken: token, keyPair: kp, name: PleiadShell.deviceName,
+                                    app: device.app, mode: PlusAdmission.MODE_PAIR,
+                                    onCode: { code in self.notifyListeners("pairCode", data: ["code": code]) },
+                                    ticket: { try plus.deviceTicket(host.hostId, keyPair: kp) }).with(uid: uid)
+        }
+    }
+
+    /// The first usable PC, otherwise the personal workspace's cloud host. Blocking; the shell page waits on this promise.
+    @objc func boot(_ call: CAPPluginCall) {
+        bg(call) { [weak self] device in
+            guard let self else { return }
+            guard let plus = PleiadShell.plus else {
+                if let target = InitialHost.choose(try device.store.hosts(), []) {
+                    try self.openHostNow(device, target.hostId, requested: target.via, call: call)
+                } else {
+                    call.resolve(["status": "signed-out"])
+                }
+                return
+            }
+            let state = plus.stateJson()
+            let plusVisible = plus.plusUsable
+            let fetched = plusVisible ? plus.fetchHosts() : plus.cachedHosts()
+            if let target = InitialHost.choose(try device.store.hosts(), fetched.hosts) {
+                if target.via == "plus" {
+                    guard let host = fetched.hosts.first(where: { $0.hostId == target.hostId }) else { throw UnknownHost() }
+                    let rec = try device.store.host(target.hostId, via: "plus")
+                    if try device.store.credentials(target.hostId, via: "plus") == nil || rec?.revokedAt != nil || rec?.reapproveAt != nil {
+                        try self.admitPc(device, host)
+                    }
+                }
+                try self.openHostNow(device, target.hostId, requested: target.via, call: call)
+                return
+            }
+            if state["login"]?.string != "in" {
+                call.resolve(["status": "signed-out"])
+                return
+            }
+            guard plusVisible else {
+                call.resolve(["status": "no-host"])
+                return
+            }
+            guard let tenant = try plus.personalTenantId() else {
+                call.resolve(["status": "no-host"])
+                return
+            }
+            try self.bootCloud(device, tenant, call: call)
+        }
+    }
+
+    /// Inspect → wake → wait until the cloud host answers with relay credentials, then admit this phone and open it.
+    private func bootCloud(_ device: RemoteDevice, _ tenantId: String, call: CAPPluginCall) throws {
+        guard let plus = PleiadShell.plus else { throw PairError("plus-signed-out") }
+        let deadline = Date().addingTimeInterval(100)
+        var wakes = 0
+        while true {
+            let cloud: MobileCloudHost
+            do {
+                cloud = InitialHost.cloudFromApi(status: 200, body: try plus.cloudInspect(tenantId))
+            } catch let e as PlusApiError {
+                guard e.status == 404 else { throw e }
+                cloud = InitialHost.cloudFromApi(status: 404, body: nil)
+            }
+            switch InitialHost.cloudAction(cloud, wakes: wakes) {
+            case "open":
+                guard let hostId = cloud.relayHostId, let key = cloud.relayHostKey, let relayUrl = cloud.relayUrl else {
+                    call.resolve(["status": "unavailable", "code": "unavailable"])
+                    return
+                }
+                let host = PlusHost(hostId: hostId, publicKey: key, name: "クラウド", platform: "cloud", online: true)
+                let rec = try device.store.host(hostId, via: "plus")
+                if try device.store.credentials(hostId, via: "plus") == nil || rec?.reapproveAt != nil {
+                    guard let token = plus.idToken() else { throw PairError("plus-signed-out") }
+                    let uid = plus.currentUid()
+                    _ = try device.admitPlus(hostId, mode: PlusAdmission.MODE_PAIR, uid: uid) { kp in
+                        try PlusAdmission.admit(host: host, relayUrl: relayUrl, idToken: token, keyPair: kp,
+                                                name: PleiadShell.deviceName, app: device.app, mode: PlusAdmission.MODE_PAIR,
+                                                onCode: { code in self.notifyListeners("pairCode", data: ["code": code]) },
+                                                ticket: { try plus.cloudTicket(tenantId, hostId, keyPair: kp) }).with(uid: uid)
+                    }
+                }
+                if try device.store.credentials(hostId, via: "plus") == nil { throw UnknownHost() }
+                _ = try device.open(hostId, via: "plus")
+                presentHost(hostId, via: "plus", call: call)
+                return
+            case "wake":
+                _ = try plus.cloudWake(tenantId)
+                wakes += 1
+            case "wait":
+                if Date() >= deadline {
+                    call.resolve(["status": "cloud-starting"])
+                    return
+                }
+                Thread.sleep(forTimeInterval: Double(InitialHost.cloudDelayMs(cloud.retryAt)) / 1000)
+            default:
+                call.resolve(["status": "unavailable", "code": cloud.reason ?? "unavailable"])
+                return
+            }
+        }
+    }
+
     @objc func rename(_ call: CAPPluginCall) {
         bg(call) { device in
             let hostId = call.getString("hostId") ?? ""
@@ -263,16 +379,8 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         bg(call) { device in
             let hostId = call.getString("hostId") ?? ""
             _ = try device.remove(hostId, via: call.getString("via") ?? "own")
-            self.forgetWhen(hostId)
             call.resolve()
         }
-    }
-    @objc func takePairLink(_ call: CAPPluginCall) {
-        PleiadRemotePlugin.linkLock.lock()
-        let p = PleiadRemotePlugin.pendingLink
-        PleiadRemotePlugin.pendingLink = nil
-        PleiadRemotePlugin.linkLock.unlock()
-        call.resolve(["payload": p.map { $0 as Any } ?? NSNull()])
     }
 }
 private struct UnknownHost: Error, CustomStringConvertible {
