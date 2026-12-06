@@ -1,5 +1,5 @@
 import { createCandidateQueries } from './candidate-queries.mjs';
-import { createAccountRequestCache } from './agent-accounts.mjs';
+import { createAccountRequestCache } from './account-utils.mjs';
 import { createEffortsLoader, modelsRequest, vocabKey } from './composer-vocab.mjs';
 import { syncRequest, joinReply, WINDOW_MESSAGES, WINDOW_BYTES } from './history-sync.mjs';
 import { createUsageSource } from './usage.mjs';

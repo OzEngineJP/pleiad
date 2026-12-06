@@ -9,8 +9,7 @@ import { browserEmbedded, unavailableVoice } from '../../remote/browser-view.mjs
 import { setupHeaderUsage } from '../../header-usage.mjs';
 import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
-import { mountHeaderUsage, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
-import { authLinks } from '../../auth-links.mjs';
+import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 
 export function bindAuthenticationSettingsButton(element, closePops, openSettings) {
@@ -43,13 +42,11 @@ export function createClientSettings(dependencies) {
     state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
     claudeAccounts, connectorsLoginEvent, runtime, completionNotifications, sessionTodo, paintSideFoot,
     renderAuth, usageSource, usageLogin, setupComposerUsage, frame, $, requestHost, authCancelling, agentRows, loadConfirmedEndpoints,
-    settingsOperations, authUrlBox, submitAuthCode, sessionStore, side, startNew, hasFailedOutbox, usableNow,
+    settingsOperations, submitAuthCode, sessionStore, side, startNew, hasFailedOutbox, usableNow,
     refreshAuth, syncRunState, transport, savedTheme, applyTheme, botEnablement, channelsUi,
     authLogin, setDrawer, controls, syncStripVisible, capsOf,
     agentAccounts, openAgentConns, cwdOptions, showMenu, subscribeBrands, channelActions, routingNames,
-    loadVocab, authListeners, rowAgent, askConnLists, connCounts, checkAuthNow, askLogout,
-    toggleAgentConn, connPanel, parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns,
-    revealAgentConns,
+    loadVocab, authListeners, rowAgent, checkAuthNow, focusTargets, openPlusPage,
     labelOf, plusBrowser, plusHosts
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
@@ -64,7 +61,8 @@ export function createClientSettings(dependencies) {
     // 「使えるエージェントがありません」が自分で閉じたとき、使えるようになったものを会話の既定にする
     onGate: () => dependencies.noAgent?.sync(),
     onUsable: (id) => { if (id && state.backendId !== id) { state.backendId = id; state.prefs.backend = id; settingsOperations.setPreference('backend', id).catch(() => {}); } },
-    authUrlBox, mountCwd: mountOnboardingCwd,
+    getPending: (id) => state.authUrl.get(id), submitCode: submitAuthCode,
+    mountCwd: mountOnboardingCwd, mountAgents: mountOnboardingAgents, mountAuth: mountOnboardingAuth,
     authNote: (id) => state.authNote.get(id) ?? '', folderBrowser, listFolders: sessionStore.listFolders,
     onClose: () => side.redraw(), onView: frame.settingsChanged,
     begin: async (settings, prompt) => {
@@ -77,7 +75,7 @@ export function createClientSettings(dependencies) {
   });
   // 会話の途中で使えるエージェントが 0 件になったときの、空の会話の中央の一覧と、案内・設定の面が見えている間の裏の読み直し
   dependencies.noAgent = setupNoAgent({
-    present: createNoAgentPresentation($('noAgent'), { renderAgentRows: host => agentRows.paint(host, onboarding.agents(), { desc: true }) }),
+    present: createNoAgentPresentation($('noAgent'), { agents: () => onboarding.agents(), kit: agentRows }),
     suppressed: () => Boolean(onboarding.gated()),
     wanted: () => !onboarding.gated() && !state.messages.length && !hasFailedOutbox() && listKind(usableNow()),
     recheck: () => refreshAuth(), onChange: () => syncRunState(),
@@ -287,15 +285,11 @@ export function createClientSettings(dependencies) {
           authListeners.add(listener);
           return () => authListeners.delete(listener);
         },
-        agentRows, rowAgent, isRemote: () => Boolean(window.plyRemote), askConnLists, connCounts,
-        checkAuthNow, askLogout, toggleAgentConn, connPanel, submitCode: submitAuthCode,
-        parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns, openAgent: revealAgentConns,
-        focusTargets: {
-          get auth() { return dependencies.authFocus; },
-          set auth(value) { dependencies.authFocus = value; },
-          get logout() { return agentConnections.logoutFocus; },
-          set logout(value) { agentConnections.logoutFocus = value; },
-        },
+        agentRows, rowAgent, isRemote: () => Boolean(window.plyRemote),
+        checkAuthNow, submitCode: submitAuthCode, focusTargets,
+        // 接続先の一覧の状態と操作（web/ui/data/connections/connection-controller.mjs）と、管理の面の store
+        conn: agentConnections, stores: { claudeAccounts, agentAccounts, compatEndpoints },
+        plusSignedIn: () => plusSettings?.status?.signedIn, openPlusPage,
       },
     };
     // 設定 › エージェント › チャットの既定値（選んだ範囲の層を読み書きする本文。一覧と接続先の管理は会話の入力欄と同じものを使う）

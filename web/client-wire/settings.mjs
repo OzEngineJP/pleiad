@@ -46,7 +46,7 @@ export function wireSettings() {
     renderAuth: app.renderAuth, usageSource: app.usageSource, usageLogin: app.usageLogin, setupComposerUsage: app.setupComposerUsage, frame: app.frame, $: app.$, requestHost: app.requestHost, authCancelling: app.authCancelling, agentRows: app.agentRows, loadConfirmedEndpoints: app.loadConfirmedEndpoints,
     get confirmedEndpoints() { return app.agentAuthentication.confirmedEndpoints; },
     get noAgent() { return app.noAgent; }, set noAgent(value) { app.noAgent = value; }, settingsOperations: app.settingsOperations,
-    authUrlBox: app.authUrlBox, submitAuthCode: app.submitAuthCode, sessionStore: app.sessionStore, side: app.side,
+    submitAuthCode: app.submitAuthCode, sessionStore: app.sessionStore, side: app.side,
     get creatingSession() { return app.creatingSession; }, startNew: app.startNew, hasFailedOutbox: app.hasFailedOutbox, usableNow: app.usableNow,
     refreshAuth: app.refreshAuth, syncRunState: app.syncRunState, transport: app.transport, savedTheme: app.savedTheme, applyTheme: app.applyTheme, botEnablement: app.botEnablement, channelsUi: app.channelsUi,
     authLogin: app.authLogin,
@@ -54,9 +54,7 @@ export function wireSettings() {
     controls: app.controls, syncStripVisible: app.syncStripVisible, capsOf: app.capsOf, agentAccounts: app.agentAccounts, openAgentConns: app.openAgentConns,
     get notifyPc() { return app.notifyPc; }, set notifyPc(value) { app.notifyPc = value; }, cwdOptions: app.cwdOptions,
     showMenu: app.showMenu, subscribeBrands: app.subscribeBrands, channelActions: app.channelActions, routingNames: app.routingNames, loadVocab: app.loadVocab, authListeners: app.authListeners, rowAgent: app.rowAgent,
-    askConnLists: app.askConnLists, connCounts: app.connCounts, checkAuthNow: app.checkAuthNow, askLogout: app.askLogout, toggleAgentConn: app.toggleAgentConn, connPanel: app.connPanel, parkConnPanels: app.parkConnPanels,
-    restoreConnPanels: app.restoreConnPanels, restoreConnFocus: app.restoreConnFocus, closeAgentConns: app.closeAgentConns, revealAgentConns: app.revealAgentConns,
-    get authFocus() { return app.agentAuthentication.authFocus; }, set authFocus(value) { app.agentAuthentication.authFocus = value; }, labelOf: app.labelOf, plusBrowser: app.plusBrowser,
+    checkAuthNow: app.checkAuthNow, focusTargets: app.focusTargets, openPlusPage: () => app.openPlusPage(), labelOf: app.labelOf, plusBrowser: app.plusBrowser,
     // Plus のブラウザーの 設定 › リモートは、PC の一覧だけ（web/remote-plus-hosts.mjs）。窓の管理は startup が後で作る
     plusHosts: app.plusHost ? { plusHost: app.plusHost, windows: () => app.plusWindows } : null,
   });

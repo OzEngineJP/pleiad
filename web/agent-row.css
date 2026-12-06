@@ -1,4 +1,4 @@
-/* エージェントの行（web/agent-row.mjs。docs/design-system.md「エージェントの行」）。
+/* エージェントの行（web/ui/agents/ArowList.tsx。docs/design-system.md「エージェントの行」）。
    初回の案内・「使えるエージェントがありません」・設定・会話の中の一覧・送れなかった行で同じ形。
    3 列の格子: ロゴ | 名前と状態・説明・コマンド | 操作。SDK の行は同じ格子の続き */
 .alist{display:flex;flex-direction:column;gap:2px;padding:4px;border-radius:var(--r-m);background:var(--surface-0)}

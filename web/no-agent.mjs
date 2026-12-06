@@ -1,5 +1,5 @@
 // 会話の途中で使えるエージェントが 0 件になった（直した直後も）ときの、空の会話の中央の一覧（docs/specs/desktop.md「使えるエージェントが無いとき」）。
-// ダイアログは出さない。同じ行の部品（web/agent-row.mjs）で並べ、直ると 900ms 待ってから 240ms で薄れて消える。
+// ダイアログは出さない。同じ行の部品（web/ui/agents/ArowList.tsx）で並べ、直ると 900ms 待ってから 240ms で薄れて消える。
 // 送信ボタンを押せなくする（下書きは書ける）のは呼び出し側（client.mjs の syncRunState が blocks() を読む）
 import { t } from './i18n.mjs';
 

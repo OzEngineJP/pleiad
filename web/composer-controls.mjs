@@ -21,6 +21,7 @@ import { splitChipLabel } from "./composer-layout.mjs";
 import { botIcon } from "./channels/bot-icon.mjs";
 import { defaultModeOf } from "./mode-defaults.mjs";
 import { agentLogo } from "./side.mjs";
+import { runMark } from "./arc.mjs";
 import { percentText } from "./header-usage.mjs";
 
 /** 一覧の「既定」の札 */
@@ -413,6 +414,7 @@ const SEARCH = ["M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z", "M20 20l-4.2-
 const CUBE = ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5M12 12v9"];
 const GAUGE = ["M4 18a8 8 0 1 1 16 0", "M12 18l4-5"];
 const CHART = "M5 19V11M12 19V5M19 19v-6";
+const REOPEN = "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5";
 const PLUG = "M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5";
 /** 面 -> { view, q }（view は top / agent / conn / model / mode。q はモデルの検索の字） */
 const views = new WeakMap();
@@ -539,6 +541,26 @@ function focusView(pop) {
     ?? pop.querySelector("button.prow:not(.backhead):not([aria-disabled=true]), .eslider:not([aria-disabled=true])"))?.focus({ preventScroll: true });
 }
 
+/** 文字だけの小さな入れ物（.nm・.nt・.meta・.st など）。使えない行の部品が共有する */
+const spanOf = (cls, text) => el("span", cls, text);
+/** ボタン 1 つ（class・文字）。使えない行の操作と、Pleiad Agent の案内の操作が共有する */
+function opButton(cls, label) {
+  const b = el("button", cls, label);
+  b.type = "button";
+  return b;
+}
+
+/** 行の操作（web/agent-row-core.mjs の condensed の op）を、メニューのボタンにする。DOM がそのまま来たもの（Pleiad Agent の案内）は触らない */
+function agentOpEl(op) {
+  if (!op || op instanceof Node) return op;
+  const b = opButton(op.className, op.label);
+  if (op.act) b.dataset.act = op.act;
+  if (op.aria) b.setAttribute("aria-label", op.aria);
+  b.onclick = (e) => { e.stopPropagation(); op.run?.(); };
+  if (op.act === "reopen") b.append(glyph(REOPEN));
+  return b;
+}
+
 /** 使えないエージェントの行（選べない。右に状態の言葉とその場の操作）。状態は「本体 · SDK」の 1 行 */
 function unusableAgentRow(b, v) {
   const r = el("div", "prow popt agent-off");
@@ -547,13 +569,24 @@ function unusableAgentRow(b, v) {
   r.setAttribute("aria-disabled", "true");
   r.dataset.key = `backend:${b.id}`;
   const val = el("span", "val two");
-  val.append(el("span", "nm", b.label));
+  val.append(spanOf("nm", b.label));
   // 状態が 1 つだけの行は、操作の左に置く。本体と SDK の 2 つがある行（Claude Code）は名前の下に並べる
-  if (!v.state && v.status) val.append(el("span", "nt", v.status));
-  if (v.terms) val.append(v.terms);
+  if (!v.state && v.status) val.append(spanOf("nt", v.status));
+  if (v.terms) {
+    const terms = Object.assign(el("a", "lnk q", t("settings.agents.claudeSdk.terms")), { href: v.termsUrl, target: "_blank", rel: "noreferrer" });
+    val.append(terms);
+  }
   r.append(icon(logo(b.id)), val);
-  if (v.state) { const st = el("span", "meta agent-off-st"); st.append(v.state); r.append(st); }
-  if (v.op) { v.op.classList.add("agent-off-op"); r.append(v.op); }
+  if (v.state) {
+    const st = spanOf(`st${v.state.kind ? ` ${v.state.kind}` : ""}`);
+    if (v.state.wait) st.append(runMark());
+    st.append(v.state.text);
+    const cell = spanOf("meta agent-off-st");
+    cell.append(st);
+    r.append(cell);
+  }
+  const op = agentOpEl(v.op);
+  if (op) { op.classList.add("agent-off-op"); r.append(op); }
   return r;
 }
 
@@ -668,8 +701,7 @@ function subView(ctx) {
       if (hint) {
         let op = null;
         if (hint.action) {
-          op = el("button", "btn btn-primary", hint.action.label);
-          op.type = "button";
+          op = opButton("btn btn-primary", hint.action.label);
           op.dataset.key = "agent:hint";
           op.onclick = () => { ctx.hide(false); hint.action.run(); };
         }

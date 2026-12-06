@@ -1,4 +1,4 @@
-import { composerAccount } from '../agent-accounts.mjs';
+import { composerAccount } from '../account-utils.mjs';
 import { browserEmbedded } from '../remote/browser-view.mjs';
 import { t } from '../i18n.mjs';
 import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
