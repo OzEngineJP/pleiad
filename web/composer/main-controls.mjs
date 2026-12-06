@@ -49,7 +49,8 @@ export function createMainControls(ports) {
     const account = composerAccount({ backend, session, draft, prefs: ports.prefs, kind: ports.capsOf(backend).accounts });
     const endpoint = draft?.endpoint ?? (draft?.reset ? '' : ports.endpointOf(session));
     const model = draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model) ?? '';
-    return { session, draft, backend, account, endpoint, model, hasAccounts: Boolean(ports.capsOf(backend).accounts) };
+    const autoPick = draft?.autoPick !== undefined ? { on: Boolean(draft.autoPick) } : session?.autoPick ?? null;
+    return { session, draft, backend, account, endpoint, model, autoPick, hasAccounts: Boolean(ports.capsOf(backend).accounts) };
   }
 
   function selectedBackend() { return composerSelection().backend; }
@@ -237,6 +238,7 @@ export function createMainControls(ports) {
   function mountControls() {
     controls = ports.chatComposer.useControls({
       listFolders: ports.sessionStore.listFolders,
+      agentCard: ports.mountAgentCard,
       get: () => {
         const bid = ports.shownBackend ?? ports.activeBackendId();
         // 切り替えた直後は、前のエージェントのモデル・エフォートの一覧を出さない（取れたら syncTopbar が鍵を合わせる）
@@ -253,6 +255,7 @@ export function createMainControls(ports) {
           backendHasAccounts: (id) => ports.accountList(id).length > 0,
           // エージェントが 1 つしか無ければ選ぶ口を出さない
           backendSwitchable: ports.backends.length > 1,
+          autoPick: choice.autoPick,
           agentView: (id) => { const b = ports.backends.find((x) => x.id === id); return b ? ports.agentRows.condensed(ports.rowAgent(b)) : null; },
           // Plus のブラウザーの PC の窓の中だけ、選べない Pleiad Agent の案内を出す
           agentHint: pleiadAgentHint({ backends: ports.backends, plusHost: ports.plusHost, cloudLink }),
@@ -283,6 +286,12 @@ export function createMainControls(ports) {
         worktreeSplit: () => ports.startWorktree(),
         worktreeBack: () => ports.backFromWorktree(),
         backend: (v) => { ports.shownBackend = v; controls.paint(); warmAgentChoices(v); ports.chooseSettings({ backend: v, model: "" }); },
+        autoPick: (v) => {
+          const session = ports.sessions.find(s => s.id === ports.current);
+          if (session) session.autoPick = { ...(session.autoPick ?? {}), on: Boolean(v) };
+          controls.paint();
+          ports.chooseSettings({ autoPick: Boolean(v) }).catch(() => controls.paint());
+        },
         model: (v) => chooseModel(v),
         // 互換の接続先。'' は公式。モデルは接続先の既定（メイン）に戻る（server も同じ）
         endpoint: (v) => { ports.endpoint = v; ports.model = ""; ports.effort = ""; controls.paint(); ports.chooseSettings({ endpoint: v }); warmEfforts({ endpoint: v, model: "" }); },

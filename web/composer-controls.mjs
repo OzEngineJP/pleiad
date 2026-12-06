@@ -971,7 +971,9 @@ export function renderMode({ pop, target: d, on, hide }) {
  * @param {object} o.on 変更を返す口 { cwd, backend, model, effort, account, mode }。openModel はモデルの面を開いたとき
  * @param {{ chips?: { cwd, model }, pops?: { cwd, model } }} [o.els] チップと面の要素。省けば Chats の入力欄の固定の id
  */
-export function setupComposerControls({ listFolders, get, on, els = {} }) {
+const autoPickOn = d => Boolean(d?.autoPick?.on ?? d?.autoPick === true);
+
+export function setupComposerControls({ listFolders, get, on, agentCard = null, els = {} }) {
   const $ = (id) => document.getElementById(id);
   const chips = els.chips ?? { cwd: $("cwdChip"), model: $("modelChip") };
   const pops = els.pops ?? { cwd: $("cwdPop"), model: $("modelPop") };
@@ -1138,12 +1140,17 @@ export function setupComposerControls({ listFolders, get, on, els = {} }) {
     input.select?.();
   }
 
-  // ---- エージェント・モデル・エフォート・アカウント・承認モード（2 段の面。承認モードは 1 段目の最後の行）
+  // ---- エージェント・モデル・エフォート・アカウント・承認モード（React の設定カード。work の欄など口が無い所は従来の描画）
+  let reactAgentCard = null;
   const model = panel(chips.model, pops.model, {
     align: "right",
-    render: () => renderModel({ pop: pops.model, target: get(), on, hide: (focus) => model.hide(focus) }),
+    render: () => {
+      if (reactAgentCard) { reactAgentCard.reset(); reactAgentCard.render(); }
+      else renderModel({ pop: pops.model, target: get(), on, hide: (focus) => model.hide(focus) });
+    },
     onShow: () => on.openModel?.(),
   });
+  if (agentCard) reactAgentCard = agentCard(chips.model, pops.model, { target: get(), on, hide: (focus) => model.hide(focus) });
 
   /** チップの字を今の値に合わせる。開いている面も描き直す（値が変わった・候補が届いた） */
   function paint() {
@@ -1190,7 +1197,9 @@ export function setupComposerControls({ listFolders, get, on, els = {} }) {
     const connection = row?.name ?? account?.label;
     const epLabel = connection ? endpointChipLabel({ connection, model: epModel?.text ?? modelHead, fullModel: epModel?.id,
       effort: row ? effortStops(d.efforts, d.effort).current : modelTail }) : null;
-    paintWhoChip(chips.model, { bot: d.destination?.bot, backend: d.backend,
+    if (reactAgentCard) {
+      reactAgentCard.paint({ ...d, on });
+    } else paintWhoChip(chips.model, { bot: d.destination?.bot, backend: d.backend,
       backendLabel: d.destination?.backendLabel?.(d.backend) ?? d.backend,
       model: epLabel ? epLabel.head : modelHead, effort: epLabel ? epLabel.tail : modelTail,
       sent: Boolean(d.destination?.sent), endpoint: Boolean(row), oneM: Boolean(epModel?.oneM), pending: Boolean(d.modelsPending && !connection),
@@ -1205,6 +1214,11 @@ export function setupComposerControls({ listFolders, get, on, els = {} }) {
     const m = d.modesPending ? null : d.modes?.[d.mode];
     const danger = isDanger(m);
     chips.model.dataset.mode = d.mode ?? "";
+    if (reactAgentCard) {
+      const baseLabel = autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
+      chips.model.setAttribute("aria-label", t("composer.model.chipTitle", { label: baseLabel }));
+      chips.model.title = epLabel ? t("composer.model.chipTitle", { label: epLabel.full }) : "";
+    }
     if (m) {
       const modeFull = m.label ?? d.mode ?? "";
       const modeAria = danger ? t("composer.mode.chipAriaDanger", { mode: modeFull }) : t("composer.mode.chipAria", { mode: modeFull });
@@ -1212,7 +1226,7 @@ export function setupComposerControls({ listFolders, get, on, els = {} }) {
       chips.model.title = `${chips.model.title} · ${danger ? t("composer.mode.dangerTitle") : modeAria}`;
       // 危険なモード（確認なし・制限なし）は既定のモードでも印を出す。既定が yolo の会話（Antigravity の新しい会話など）で
       // 「既定だから」と印を消すと、承認を聞かないまま走ることが目に見えない（#147）
-      if (danger || d.mode !== defaultModeOf(d.modes)) {
+      if (!reactAgentCard && (danger || d.mode !== defaultModeOf(d.modes))) {
         const modeShort = m.short && m.short !== modeFull ? m.short : "";
         const mark = el("span", `mk${danger ? " danger" : ""}${markedMode !== undefined && markedMode !== d.mode ? " in" : ""}`);
         mark.setAttribute("aria-hidden", "true");
@@ -1228,12 +1242,14 @@ export function setupComposerControls({ listFolders, get, on, els = {} }) {
       const why = t("composer.model.switchedTitle", { model: d.switched.label });
       chips.model.setAttribute("aria-label", `${chips.model.getAttribute("aria-label")} · ${why}`);
       chips.model.title = `${chips.model.title} · ${why}`;
-      const mark = el("span", "mk sw");
-      mark.setAttribute("aria-hidden", "true");
-      mark.append(glyph(...SWITCH), el("span", "full", d.switched.label));
-      const sep = el("span", "dotsep", "·");
-      sep.setAttribute("aria-hidden", "true");
-      chips.model.querySelector(".caret")?.before(sep, mark);
+      if (!reactAgentCard) {
+        const mark = el("span", "mk sw");
+        mark.setAttribute("aria-hidden", "true");
+        mark.append(glyph(...SWITCH), el("span", "full", d.switched.label));
+        const sep = el("span", "dotsep", "·");
+        sep.setAttribute("aria-hidden", "true");
+        chips.model.querySelector(".caret")?.before(sep, mark);
+      }
     }
     // 開いている面も描き直す。触っていた部品へフォーカスを戻す（data-key で引き直す）。
     // 戻すときは面をスクロールさせない（開いたときに焦点を置いた上の行へ、なぞって下げた一覧が引き戻される）。
