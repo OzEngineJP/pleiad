@@ -198,7 +198,6 @@ export function createSidebar(host, getTabs) {
         S.loaded = true;
         paint();
         if (wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
-        repairStatuses(answers);
       } catch {
         // まだつながっていない・切れている。次の出来事（つながると一覧の出来事が届く）で読み直す
         S.stale = true;
