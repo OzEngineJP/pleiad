@@ -138,6 +138,11 @@ export default async function (t) {
   await billingSkippedFollowsThePayers(t);
   await learnAndSortShareRefusedPayers(t);
   await billingSkippedStaysAfterLookbackExpires(t);
+  await sortUsesEachBotBackendAndSplitsByBackend(t);
+  await sortSkipsDisabledPausedAndNonBotMemories(t);
+  await refusalKeyDistinguishesBackends(t);
+  await refusalOfInactivePayerNotRecorded(t);
+  await sortStatusReturnsToGoingWhenNewPayerRefusedAfterDone(t);
 }
 
 /** 払い先を読めない bot は unavailable の群になり、個人の群に混ざらない */
@@ -595,7 +600,7 @@ async function pleiadAgentManagedFailures(t) {
   }
 }
 
-async function learnerOf(dir, rows, { brain = null, internalCall = null, now } = {}) {
+async function learnerOf(dir, rows, { brain = null, internalCall = null, now, defaultBackend = 'fake', backends = null } = {}) {
   const bots = {
     get: async ({ botId }) => rows.find((b) => b.id === botId) ?? null,
     list: async () => rows.map((b) => structuredClone(b)),
@@ -606,13 +611,15 @@ async function learnerOf(dir, rows, { brain = null, internalCall = null, now } =
   await memory.start();
   const side = new Map();
   const calls = [];
+  const backendList = backends ?? [fake];
+  const backendMap = new Map(backendList.map((b) => [b.id, b]));
   const host = {
     store: {
       getAll: async () => Object.fromEntries(side), get: async (id) => side.get(id) ?? {},
-      getPrefs: async () => ({ backend: 'fake', memoryEpisodeSummary: true }),
+      getPrefs: async () => ({ backend: defaultBackend, memoryEpisodeSummary: true }),
       setMeta: async () => {}, setMode: async () => {}, setModel: async () => {}, setSessionData: async () => {},
     },
-    getBackend: (id) => (id === 'fake' ? fake : null), listBackends: () => [fake],
+    getBackend: (id) => backendMap.get(id) ?? null, listBackends: () => backendList,
     resolveModel: async () => '', resolveEffort: async () => '',
     internalCall: internalCall ?? (async (req) => {
       calls.push(req);
@@ -961,6 +968,216 @@ async function billingSkippedStaysAfterLookbackExpires(t) {
     assert.ok((await memory.list({ layer: OWL })).some((entry) => entry.text.includes('組織の新しい投稿')), '直った後の発言は整理される');
   });
   t.ok('発言が 14 日を過ぎて読めなくなった瞬間も billingSkipped と注意を残し、実際に通ったときにだけ外す', true);
+}
+
+/**
+ * 振り分けの bot ごと実行: 先頭の bot が Plus（pleiad-agent）、個人の bot が Claude Code（claude）や既定（''→claude）のとき、
+ * 個人の記憶の振り分けは Claude Code で呼ばれ Plus には呼ばれない。同じ払い先でも接続先が違えば別の束に分ける
+ */
+async function sortUsesEachBotBackendAndSplitsByBackend(t) {
+  const plusBackend = { ...fake, id: 'pleiad-agent' };
+  const claudeBackend = { ...fake, id: 'claude' };
+  const rows = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: OWL2, name: 'owl2', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'claude' }) },
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: '' }) },
+  ];
+  await withLearner(rows, { defaultBackend: 'claude', backends: [plusBackend, claudeBackend] }, async ({ calls, learner, memory }) => {
+    await memory.store.add({ layer: OWL, text: '組織の Plus 向け記憶', by: { kind: 'human' } });
+    await pause(5);
+    await memory.store.add({ layer: OWL2, text: '組織の Claude 向け記憶', by: { kind: 'human' } });
+    await pause(5);
+    await memory.store.add({ layer: FOX, text: '個人の Claude 明示記憶', by: { kind: 'human' } });
+    await pause(5);
+    await memory.store.add({ layer: BEAR, text: '個人の既定接続先記憶', by: { kind: 'human' } });
+
+    const run = await learner.runNow();
+    assert.equal(run.sorted, 4, '4 件すべて振り分けられる');
+    const sortCalls = calls.filter((c) => c.kind === 'sort');
+    assert.equal(sortCalls.length, 3, '組織×Plus・組織×Claude・個人×Claude の 3 束に分かれる');
+
+    const plusSorts = sortCalls.filter((c) => c.backend?.id === 'pleiad-agent');
+    const claudeSorts = sortCalls.filter((c) => c.backend?.id === 'claude');
+    assert.equal(plusSorts.length, 1, 'Plus で呼ばれるのは組織の Plus bot の束だけ');
+    assert.equal(plusSorts[0].billing?.tenantId, W_ORG, 'Plus の呼び出しは組織の払い先だけ');
+    const plusBodies = sortItemsOf(plusSorts[0].prompt).map((i) => i.body).join('\n');
+    assert.ok(plusBodies.includes('組織の Plus 向け記憶'), 'Plus の束に OWL の記憶が入る');
+    assert.ok(!plusBodies.includes('個人の') && !plusBodies.includes('組織の Claude'), 'Plus の束に他接続先の記憶を混ぜない');
+
+    assert.equal(claudeSorts.length, 2, 'Claude 側は組織の束と個人の束の 2 回');
+    const orgClaude = claudeSorts.find((c) => c.billing?.tenantId === W_ORG);
+    const personalClaude = claudeSorts.find((c) => c.billing && c.billing.tenantId === null);
+    assert.ok(orgClaude, '組織の Claude bot は Claude で呼ばれる');
+    assert.ok(sortItemsOf(orgClaude.prompt).every((i) => i.body.includes('組織の Claude')));
+    assert.ok(personalClaude, '個人の bot は Claude で呼ばれ、先頭 bot の Plus に引きずられない');
+    const personalBodies = sortItemsOf(personalClaude.prompt).map((i) => i.body).join('\n');
+    assert.ok(personalBodies.includes('個人の Claude 明示記憶') && personalBodies.includes('個人の既定接続先記憶'),
+      '同じ個人×Claude（明示と既定）はまとめて Claude で呼ばれる');
+  });
+  t.ok('振り分けは記憶を持つ bot の接続先で呼び、払い先と接続先ごとに分ける', true);
+}
+
+/**
+ * 振り分けの対象は学びが動いている bot の記憶だけ:
+ * 学びを切った bot・止めた bot・削除済み bot・bot 層でない記憶は振り分けで呼ばず、消さず、段も変えない
+ */
+async function sortSkipsDisabledPausedAndNonBotMemories(t) {
+  const rows = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
+    { id: FOX, name: 'fox', plain: false, workspaceId: W_ORG2, memory: memoryOf({ autoLearn: false }) },
+    { id: BAT, name: 'bat', plain: false, workspaceId: W_ORG3, memory: memoryOf({ paused: true }) },
+  ];
+  await withLearner(rows, {}, async ({ calls, learner, memory }) => {
+    await memory.store.add({ layer: OWL, text: '動いている bot の未振り分け記憶', by: { kind: 'human' } });
+    await memory.store.add({ layer: FOX, text: '学びを切った bot の未振り分け記憶', by: { kind: 'human' } });
+    await memory.store.add({ layer: BAT, text: '止めた bot の未振り分け記憶', by: { kind: 'human' } });
+    await memory.store.add({ layer: BEAR, text: '消した bot の未振り分け記憶', by: { kind: 'human' } });
+    // bot の層でない記憶が混ざっていた場合も振り分け対象から外す
+    const originalList = memory.list.bind(memory);
+    memory.list = async (...args) => [
+      ...await originalList(...args),
+      { id: 'm_nonbot123456', layer: 'shared', text: 'bot の層でない記憶', at: 1, updatedAt: 1, by: { kind: 'human' }, sources: [] },
+    ];
+
+    const run = await learner.runNow();
+    assert.equal(run.sorted, 1, '動いている bot の 1 件だけを振り分ける');
+    const sortCalls = calls.filter((c) => c.kind === 'sort');
+    assert.equal(sortCalls.length, 1, '振り分けの呼び出しは動いている bot の 1 回だけ');
+    assert.equal(sortCalls[0].billing?.tenantId, W_ORG);
+    const items = sortItemsOf(sortCalls[0].prompt);
+    assert.equal(items.length, 1);
+    assert.ok(items[0].body.includes('動いている bot'));
+
+    for (const [layer, label] of [[FOX, '学びを切った bot'], [BAT, '止めた bot'], [BEAR, '消した bot']]) {
+      const list = await originalList({ layer });
+      assert.equal(list.length, 1, `${label} の記憶は消さない`);
+      assert.equal(list[0].tier, undefined, `${label} の記憶の段は変えない`);
+    }
+    assert.equal((await learner.sortStatus()).status, 'done', '動いている bot の記憶を決めきれば done');
+  });
+  t.ok('学びを切った・止めた・消した bot と bot 層でない記憶は振り分けずそのまま残す', true);
+}
+
+/**
+ * 断りの鍵に払い先と接続先の両方を持つ:
+ * - Plus で断られた払い先でも、同じ晩の Claude Code の bot の振り分けは呼ばれる
+ * - Claude Code の振り分けが通っても、Plus の「飛ばしています」記録は消さない
+ * - Plus 側が通ったときにだけ記録を消す
+ */
+async function refusalKeyDistinguishesBackends(t) {
+  const plusBackend = { ...fake, id: 'pleiad-agent' };
+  const claudeBackend = { ...fake, id: 'claude' };
+  const baseNow = Date.now();
+  let offset = 0;
+  let plusFails = true;
+  const calls = [];
+  const rows = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: OWL2, name: 'owl2', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  await withLearner(rows, {
+    now: () => baseNow + offset,
+    defaultBackend: 'claude',
+    backends: [plusBackend, claudeBackend],
+    internalCall: async (req) => {
+      calls.push(req);
+      if (plusFails && req.backend?.id === 'pleiad-agent' && req.billing?.tenantId === W_ORG) {
+        throw new PlusError({ status: 429, code: 'insufficient_balance', message: 'insufficient balance' });
+      }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${calls.length}` };
+    },
+  }, async ({ learner, channels, memory }) => {
+    const room = await channels.create({ name: 'org-dual', members: [OWL, OWL2], workspaceId: W_ORG }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: Plus 担当の組織ルールは簡潔に書いてください。', mentions: [OWL] }, { kind: 'human' });
+    const owlMem = (await memory.store.add({ layer: OWL, text: 'Plus 担当の未振り分け記憶', by: { kind: 'human' } })).entry;
+    await memory.store.add({ layer: OWL2, text: 'Claude 担当の未振り分け記憶 1', by: { kind: 'human' } });
+
+    // 1 晩目: Plus の学びが断られても、同じ払い先の Claude の振り分けは同じ晩に呼ばれる
+    const run1 = await learner.runNow();
+    assert.equal(calls.filter((c) => c.kind === 'learner' && c.backend?.id === 'pleiad-agent').length, 1, 'Plus の学びを 1 回呼ぶ');
+    assert.equal(calls.filter((c) => c.kind === 'sort' && c.backend?.id === 'pleiad-agent').length, 0, '断られた Plus の振り分けは同じ晩に呼ばない');
+    assert.equal(calls.filter((c) => c.kind === 'sort' && c.backend?.id === 'claude').length, 1, '同じ払い先でも Claude の振り分けは同じ晩に呼ばれる');
+    assert.equal(run1.sorted, 1);
+    assert.ok((await memory.list({ layer: OWL2 })).every((e) => e.tier), 'Claude 担当の記憶に段が付く');
+    assert.ok((await memory.list({ layer: OWL })).every((e) => !e.tier), 'Plus 担当の記憶は段なしのまま');
+    const skip1 = (await learner.status()).billingSkipped;
+    assert.deepEqual([skip1?.count, skip1?.personal, skip1?.org, skip1?.codes], [1, 0, 1, ['insufficient_balance']]);
+
+    // 2 晩目: Plus 側の発言は 14 日を過ぎて呼ばれず（未振り分けも人が段を付けた）、Claude 側の振り分けだけが通る
+    // Claude が通っても Plus の「飛ばしています」記録と since は消えない
+    await memory.place({ id: owlMem.id, tier: 'always', reason: 'manual' });
+    offset = 15 * DAY;
+    await memory.store.add({ layer: OWL2, text: 'Claude 担当の未振り分け記憶 2', by: { kind: 'human' } });
+    await learner.runNow();
+    assert.equal(calls.filter((c) => c.kind === 'sort' && c.backend?.id === 'claude').length, 2, '2 晩目も Claude の振り分けが通る');
+    const skip2 = (await learner.status()).billingSkipped;
+    assert.ok(skip2, 'Plus 以外の接続先が通っても Plus の billingSkipped は消さない');
+    assert.equal(skip2.since, skip1.since, '飛ばし始めた時刻は最初のまま');
+    assert.equal(skip2.nearLookback, true);
+
+    // 3 晩目: Plus が直って Plus 側が通れば消える
+    plusFails = false;
+    offset = 16 * DAY;
+    await memory.store.add({ layer: OWL, text: 'Plus 担当の回復後の記憶', by: { kind: 'human' } });
+    await learner.runNow();
+    assert.equal(calls.filter((c) => c.kind === 'sort' && c.backend?.id === 'pleiad-agent').length, 1, '回復後は Plus の振り分けが通る');
+    assert.equal((await learner.status()).billingSkipped, null, 'Plus 側が通ったら billingSkipped を消す');
+  });
+  t.ok('断りの鍵は払い先と接続先を区別し、別接続先の振り分けを止めず Plus の飛ばし記録も消さない', true);
+}
+
+/**
+ * M7: 学びの対象でなくなった払い先の断りは billingSkipped に入れない（nextBillingSkips の対象外ガードを守る）
+ */
+async function refusalOfInactivePayerNotRecorded(t) {
+  const rows = orgAndPersonalRows();
+  const calls = [];
+  await withLearner(rows, {
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.billing?.tenantId === W_ORG) {
+        // 呼び出しの途中で組織の bot の整理が止まり、断りが返る場面
+        rows[0].memory.paused = true;
+        throw new PlusError({ status: 429, code: 'insufficient_balance', message: 'insufficient balance' });
+      }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${calls.length}` };
+    },
+  }, async ({ learner, channels }) => {
+    await postBoth(channels);
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped, null, '学びの対象でなくなった払い先の断りは billingSkipped に入れない');
+  });
+  t.ok('学びの対象でない払い先の断りは billingSkipped に入れない', true);
+}
+
+/**
+ * M8: 1 晩目に done まで振り分けた後、2 晩目に新しい記憶の払い先が断られたら sortStatus().status が going に戻る
+ */
+async function sortStatusReturnsToGoingWhenNewPayerRefusedAfterDone(t) {
+  let orgFails = false;
+  const calls = [];
+  await withLearner(orgAndPersonalRows(), {
+    internalCall: refusingCall(calls, (billing) => orgFails && billing?.tenantId === W_ORG,
+      () => new PlusError({ status: 429, code: 'insufficient_balance', message: 'insufficient balance' })),
+  }, async ({ learner, channels, memory }) => {
+    // 1 晩目: 個人の記憶を振り分けきって done にする
+    await memory.store.add({ layer: FOX, text: '1 晩目の個人の記憶', by: { kind: 'human' } });
+    await learner.runNow();
+    assert.equal((await learner.sortStatus()).status, 'done', '1 晩目は done まで振り分ける');
+
+    // 2 晩目: 組織の払い先が学びの回で断られ、同じ組織に新しい未振り分け記憶がある（振り分けは 1 束も送らず終わる）
+    orgFails = true;
+    await postBoth(channels, { org: true, personal: false });
+    await memory.store.add({ layer: OWL, text: '2 晩目の組織の未振り分け記憶', by: { kind: 'human' } });
+    const sortBefore = calls.filter((c) => c.kind === 'sort').length;
+    await learner.runNow();
+    assert.equal(calls.filter((c) => c.kind === 'sort').length, sortBefore, '断られた組織は 2 晩目の振り分けで呼ばない');
+    assert.equal((await learner.sortStatus()).status, 'going', '2 晩目に新しい記憶の払い先が断られたら sortStatus().status を going に戻す');
+  });
+  t.ok('1 晩目に done になった後、2 晩目に新しい記憶の払い先が断られたら sortStatus().status が going になる', true);
 }
 
 /** 作業場所（一時フォルダー）つきで learnerOf を 1 つ動かし、終わったら片付ける */
