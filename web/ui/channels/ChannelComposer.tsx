@@ -11,6 +11,7 @@ import { setupMentionComplete } from '../../channels/mention-complete.mjs';
 import { setupMentionBlocks } from '../../channels/mention-blocks.mjs';
 import { channelAttachmentHost } from '../../channels/ch-attachments.mjs';
 import { createNextActions } from '../../channels/next-actions.mjs';
+import { compactCommand, firstMentioned, parsePlan, scanSkills } from '../../channels/feed-skills.mjs';
 import { runMark } from '../../arc.mjs';
 import { t as i18nT, lang } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
@@ -177,6 +178,14 @@ export type ThreadComposerOptions = {
   onSend: (post: Loose) => Promise<void>;
   receiver?: () => Loose | null;
   session?: () => { sessionId: string | null; cwd: string; backend?: string } | null;
+  sessionOf?: ((bot: Loose) => { sessionId: string | null; cwd: string; backend?: string } | null) | null;
+  skills?: {
+    key: (text: string) => string;
+    load: (key: string) => Promise<Loose[]>;
+    headLabel?: (key: string) => Node | string | null;
+    badge?: (skill: Loose) => Node | null;
+    warm?: () => void;
+  } | null;
   onStop?: () => void;
   schedules?: () => Loose[];
   compact?: (sessionId: string) => Promise<void>;
@@ -196,7 +205,7 @@ export type ThreadComposerOptions = {
 
 export function createThreadComposer(createRoot: MountRoot, {
   host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview,
-  replyTo = () => null, onSend, receiver = () => null, session = () => null, onStop = () => {},
+  replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
 }: ThreadComposerOptions) {
@@ -386,24 +395,38 @@ export function createThreadComposer(createRoot: MountRoot, {
       change: () => saveDraftSoon(),
     },
   });
-  const destSession = () => session();
-  c.useSlash({
+  // 欄の「/」のスキル候補と /compact。宛先は本文の @ が先（先頭の 1 体）。@ が無ければ受ける bot（前に答えた bot）
+  const destSession = () => {
+    const bot = sessionOf ? firstMentioned(input.value ?? '', blockBots()) : null;
+    return (bot && sessionOf ? sessionOf(bot) : null) ?? session();
+  };
+  // 「/」の候補は、本文で @ した bot それぞれの動く場所の分を合わせる（流れの欄と同じ web/channels/feed-skills.mjs）。@ が無ければ受ける bot のもの
+  c.useSlash(skills ? {
+    cwd: () => skills.key(input.value ?? ''),
+    // 引く bot が 1 体もいないとき（受ける bot もいない）は、既定の場所の候補を出す
+    load: (key: string) => (parsePlan(key).groups.length ? skills.load(key) : scanSkills(host, '')),
+    headLabel: skills.headLabel,
+    badge: skills.badge,
+    canCompact: () => Boolean(destSession()?.sessionId),
+    off: () => c.editor.inCode(),
+  } : {
     cwd: () => destSession()?.cwd ?? '',
     backend: () => destSession()?.backend ?? '',
     canCompact: () => Boolean(destSession()?.sessionId),
     load: host.loadSkills,
     off: () => c.editor.inCode(),
   });
+  // 欄の `!`: 受ける bot の、このスレッドの会話の作業場所で走らせる（結果は次の配達に付く。コマンド内の @ では宛先を替えない）
   c.useShell({
-    availability: () => (destSession()?.sessionId ? { ok: true } : { ok: false, text: t('channels:thread.shellNoSession') }),
-    where: () => ({ cwd: destSession()?.cwd ?? '' }),
+    availability: () => (session()?.sessionId ? { ok: true } : { ok: false, text: t('channels:thread.shellNoSession') }),
+    where: () => ({ cwd: session()?.cwd ?? '' }),
     touch: () => matchMedia('(pointer:coarse)').matches,
     onAsText: () => submit(),
     onChange: () => c.fit(),
   });
   async function runShell() {
     const command = input.value;
-    const s = destSession();
+    const s = session();
     if (!command.trim() || !s?.sessionId) return;
     input.value = '';
     c.shell.exit();
@@ -517,12 +540,14 @@ export function createThreadComposer(createRoot: MountRoot, {
     if (!body.text.trim() && !body.attachments.length) return;
     const block = att.blockReason();
     if (block) { say(block); att.flash(); return; }
-    if (body.text.trim() === '/compact' && !body.attachments.length) {
+    // /compact: 宛先の bot の、このスレッドの会話を圧縮する（投稿にはしない）
+    if (!body.attachments.length && compactCommand(body.text, blockBots())) {
       const s = destSession();
       if (!s?.sessionId) { say(t('channels:thread.compactNoSession')); return; }
       const owner = draftKey ?? '';
+      const sent = input.value;
       sending.add(owner); syncSend();
-      try { await compact(s.sessionId); if (owner === (draftKey ?? '') && input.value.trim() === '/compact') { input.value = ''; saveDraft(); } }
+      try { await compact(s.sessionId); if (owner === (draftKey ?? '') && input.value === sent) { input.value = ''; saveDraft(); paintHint(); c.fit(); } }
       catch (err: any) { if (owner === (draftKey ?? '')) say(t('channels:feed.composer.failed', { error: err?.message ?? String(err) }), true); }
       finally { sending.delete(owner); syncSend(); }
       return;

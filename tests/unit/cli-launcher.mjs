@@ -122,7 +122,7 @@ export default async function (t) {
   const sh = await fs.readFile(path.join(CLI_DIR, 'pleiad'), 'utf8');
   const cmd = await fs.readFile(path.join(CLI_DIR, 'pleiad.cmd'), 'utf8');
   t.ok('起動口: シェルスクリプトは LF（CRLF だと sh が読めない）', sh.startsWith('#!/bin/sh\n') && !sh.includes('\r'));
-  t.ok('起動口: .cmd は CRLF・内蔵 Node で走らせる', cmd.split('\n').slice(0, -1).every(line => line.endsWith('\r')) && cmd.includes('ELECTRON_RUN_AS_NODE=1') && cmd.includes('Ply.exe'));
+  t.ok('起動口: .cmd は CRLF・内蔵 Node で走らせる', cmd.split('\n').slice(0, -1).every(line => line.endsWith('\r')) && cmd.includes('ELECTRON_RUN_AS_NODE=1') && cmd.includes('Pleiad.exe') && !cmd.includes('Ply.exe'));
   t.ok('起動口: 実行場所の版の bin では runtime-node.txt の指す pleiad-node を先に探す（.cmd・sh とも）', cmd.includes('runtime-node.txt') && cmd.includes('pleiad-node.exe') && sh.includes('runtime-node.txt') && sh.includes('pleiad-node'));
   const builder = await fs.readFile(path.join(ROOT, 'electron-builder.yml'), 'utf8');
   t.ok('デスクトップ版に bin/ を同梱する（electron-builder.yml の files）', /^\s*- bin\/\*\*\s*$/m.test(builder));

@@ -12,7 +12,9 @@
     "errors": {
       "usageExhausted": "{{agent}} reported an insufficient usage balance or allowance. Check current usage and try again later.",
       "paymentRequired": "{{agent}} reported that payment is required (HTTP 402). Check billing and your usage balance, then send your message again.",
-      "rateLimited": "{{agent}} has reached its request limit. Wait before sending your message again."
+      "rateLimited": "{{agent}} has reached its request limit. Wait before sending your message again.",
+      "failed": "{{agent}} ACP request failed (code {{code}}): {{detail}}",
+      "failedWithId": "{{agent}} ACP request failed (code {{code}}, {{idName}} {{id}}): {{detail}}"
     }
   },
   "claudeSdk": {

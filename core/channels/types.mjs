@@ -224,7 +224,7 @@ const attrs = (obj) => Object.entries(obj).filter(([, v]) => v !== null && v !==
  * channel は表示名（`#名前`・DM は bot の名前）、channelId は channels.post などの操作へ渡すチャンネルの id（`channel-id` 属性。任意）、
  * from は表示名（bot は `🦉 Owl (bot)`）、at は ISO の分まで（呼び出し側が決める）。
  * reply: `reply="true"`。呼んだ bot（@ で起こした相手）の返事（bot の会話でそのターンの終わりに返す）
- * heard: `heard="true"`。あなたに @ していない人の投稿で、スレッドのほかの bot（宛先）も受けている。返事をするかは bot が決める
+ * heard: `heard="true"`。あなたに @ していない人の投稿で、スレッドのほかの bot（宛先）も受けている（その bot の投稿を `>` で引用して別の bot へ @ した投稿は、引用元の bot にこの形で届く。to は付かない）。返事をするかは bot が決める
  * to: `to="🦉 Owl (bot)"`。聞こえた投稿（heard）が、その bot との話の続き（その bot への返事・引用）であること。bot の名前だけを入れる
  * reaction: `reaction="👍"`。from が、この bot の投稿（post）にそのリアクションを付けた（本文はリアクションの説明と投稿の書き出し）
  */

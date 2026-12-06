@@ -8,6 +8,8 @@
 //   2. 正式な版だけの利用者は /releases/latest を読み、GitHub はここにプレリリースを返さない
 //   3. 仮に選んでも、α の Release には latest*.yml が無いので、electron-updater は何も入れずに確認を失敗で終える
 
+const { macFeedNames } = require('./mac-feeds.cjs');
+
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-(beta|alpha)\.(\d+))?$/;
 const ALPHA_TAG_PREFIX = 'alpha-v';
 const KINDS = ['stable', 'beta', 'alpha'];
@@ -45,19 +47,32 @@ function builderChannel(kind) {
 /**
  * 更新フィードの名前（拡張子なし）。electron-updater の Provider.getChannelFilePrefix と同じ規則
  * （Windows は名前だけ・mac は -mac・Linux は -linux と x64 以外の CPU）。
- * #134 の N+1 で製品 id ごとの名前（新しい id の mac は pleiad-mac.yml）を足すときも、ここに足す
+ * mac の名前は desktop/mac-feeds.cjs の macFeedNames（#134 の bundle id 移行。名前を決める唯一の場所）から取る。
+ * 論理の channel は builderChannel(kind)（α は alpha、それ以外は latest）で、identity が
+ *   'old'（既定。旧い id の版が読む <channel>-mac。latest-mac・alpha-mac）か
+ *   'new'（新しい id の版が読む pleiad-mac・pleiad-alpha-mac）かを選ぶ
  */
-function feedName({ kind, platform, arch = process.arch }) {
+function feedName({ kind, platform, arch = process.arch, identity = 'old' }) {
   const base = builderChannel(kind);
-  if (platform === 'darwin') return `${base}-mac`;
+  if (platform === 'darwin') {
+    if (identity !== 'old' && identity !== 'new') throw new Error(`Unsupported app identity: ${identity}`);
+    const names = macFeedNames(base);
+    return identity === 'new' ? names.newChannelName : names.oldFeed.replace(/\.yml$/, '');
+  }
   if (platform === 'linux') return `${base}-linux${arch === 'x64' ? '' : `-${arch}`}`;
   return base;
 }
 
 function feedFile(options) { return `${feedName(options)}.yml`; }
 
-/** その種類の Release に必ず載るフィード（Windows と mac）。配布のスクリプトの確かめと載せる物の一覧に使う */
+/** その種類の Release に必ず載るフィード（Windows と、旧い id の mac）。新しい id の mac は newIdFeedFile */
 function feedFiles(kind) { return [feedFile({ kind, platform: 'win32' }), feedFile({ kind, platform: 'darwin' })]; }
+
+/** 新しい id（dev.pleiad.desktop）の mac の版が読むフィード（pleiad-mac.yml・pleiad-alpha-mac.yml） */
+function newIdFeedFile(kind) { return feedFile({ kind, platform: 'darwin', identity: 'new' }); }
+
+/** その種類の Release に載りうるフィードすべて（Windows・旧い id の mac・新しい id の mac）。ほかの種類の Release に載せない物の一覧に使う */
+function allFeedFiles(kind) { return [...feedFiles(kind), newIdFeedFile(kind)]; }
 
 /**
  * 配布の CI（PowerShell の手順など、このモジュールを読み込めない所）が使う形。タグを確かめて、版・種類・フィードの名前を返す。
@@ -69,10 +84,10 @@ function describeTag(tag, packageVersion) {
   if (packageVersion !== undefined && packageVersion !== version) throw new Error(`Tag ${tag} does not match package version ${packageVersion}`);
   const kind = releaseKind(version);
   const [windowsFeed, macFeed] = feedFiles(kind);
-  return { tag, version, kind, prerelease: kind !== 'stable', windowsFeed, macFeed };
+  return { tag, version, kind, prerelease: kind !== 'stable', windowsFeed, macFeed, newIdMacFeed: newIdFeedFile(kind) };
 }
 
-module.exports = { VERSION, ALPHA_TAG_PREFIX, KINDS, releaseKind, releaseTag, versionOfTag, builderChannel, feedName, feedFile, feedFiles, describeTag };
+module.exports = { VERSION, ALPHA_TAG_PREFIX, KINDS, releaseKind, releaseTag, versionOfTag, builderChannel, feedName, feedFile, feedFiles, newIdFeedFile, allFeedFiles, describeTag };
 
 // node desktop/release-channel.cjs <タグ> → {"tag","version","kind","prerelease","windowsFeed","macFeed"}（package.json の版と照らす）
 if (require.main === module) {

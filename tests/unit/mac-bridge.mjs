@@ -330,17 +330,42 @@ export default async function (t) {
         const heavyHome = path.join(root, 'Heavy'); const heavyApp = makeApp(path.join(heavyHome, 'Applications', 'Pleiad.app'), { id: OLD_ID, version: '1.9.0' });
         fs.writeFileSync(path.join(heavyApp, 'Contents', 'foreign'), 'x');
         const lstats = [];
-        const spyFs = { ...fs, lstatSync: (p, ...rest) => { lstats.push(String(p)); const s = fs.lstatSync(p, ...rest); return String(p).endsWith('foreign') ? { uid: s.uid + 1, isDirectory: () => false, isSymbolicLink: () => false } : s; } };
+        let foreignOn = true; let clock = 1_000_000;
+        const spyFs = { ...fs, lstatSync: (p, ...rest) => { lstats.push(String(p)); const s = fs.lstatSync(p, ...rest); return foreignOn && String(p).endsWith('foreign') ? { uid: s.uid + 1, isDirectory: () => false, isSymbolicLink: () => false } : s; } };
         const heavyCalls = []; const heavyGuided = [];
-        const heavy = make({ appPath: heavyApp, home: heavyHome, supportDir: path.join(root, 'support-heavy'), uid: ownUid, fs: spyFs, fetchFn: fakeFetch({}, heavyCalls), onAdminGuidance: info => heavyGuided.push(info) });
+        const heavy = make({ appPath: heavyApp, home: heavyHome, supportDir: path.join(root, 'support-heavy'), uid: ownUid, fs: spyFs, now: () => clock, fetchFn: fakeFetch({}, heavyCalls), onAdminGuidance: info => heavyGuided.push(info) });
         const o1 = await heavy.check(feedOf(feedText())); await heavy.check(feedOf(feedText())); await heavy.check(feedOf(feedText()));
         t.ok('check は軽い確かめだけ（1 回につき app 本体の lstat 1 回・全件は見ない）。持ち主が自分なら offer を返す', o1?.version === '2.0.0' && o1.blocked === undefined && lstats.length === 3 && lstats.every(p => p === heavyApp) && heavyGuided.length === 0);
         const heavyBlocked = await heavy.download(o1).then(() => null, e => e);
         const afterScan = lstats.length;
         t.ok('download の前に全件を 1 回見て、中に他人の持ち物があれば zip を取らず bridgeStep=admin で止まる・案内を 1 回出す', heavyBlocked?.bridgeStep === 'admin' && heavyBlocked.version === '2.0.0' && heavyCalls.length === 0 && afterScan > 3 && heavyGuided.length === 1);
         const again2 = await heavy.check(feedOf(feedText()));
-        await heavy.download(o1).catch(() => {});
-        t.ok('全件の結果は版ごとに持つ: 次の check・download は全件を見直さず、案内も繰り返さない。check は { blocked: true }', again2?.blocked === true && lstats.length === afterScan && heavyGuided.length === 1);
+        t.ok('「要る」の結果は RESCAN_MS の間は持つ: 次の check は全件を見直さず { blocked: true }、案内も繰り返さない', again2?.blocked === true && lstats.length === afterScan + 1 && heavyGuided.length === 1);
+        // 利用者が持ち主を直したら、再起動なしで橋に戻れる（落とす前の走査は「要る」も取り直す）
+        const beforeRetry = lstats.length;
+        const stillBlocked = await heavy.download(o1).then(() => null, e => e);
+        t.ok('直す前の download は全件を取り直して、まだ止まる（zip は取らない・案内は繰り返さない）', stillBlocked?.bridgeStep === 'admin' && lstats.length > beforeRetry + 3 && heavyCalls.length === 0 && heavyGuided.length === 1);
+        foreignOn = false;
+        t.ok('直した後でも、RESCAN_MS 前の check は持っている結果のまま止まる（毎回の全件走査をしない）', (await heavy.check(feedOf(feedText())))?.blocked === true);
+        const recovered = await heavy.download(o1).then(() => null, e => e);
+        t.ok('直した後の download は全件を取り直して止まらず、zip の取得へ進む（再起動は要らない）', recovered?.bridgeStep !== 'admin' && heavyCalls.length === 1);
+        const back = await heavy.check(feedOf(feedText()));
+        t.ok('その後の check は offer を返し、blocked は解ける（案内は 1 回のまま）', back?.version === '2.0.0' && back.blocked === undefined && heavy.blocked === null && heavyGuided.length === 1);
+        {
+          // 時間で解く: ダウンロードを待たず、RESCAN_MS が過ぎた後の check が全件を取り直す
+          foreignOn = true; clock = 5_000_000;
+          const timedGuided = [];
+          const timed = make({ appPath: heavyApp, home: heavyHome, supportDir: path.join(root, 'support-timed'), uid: ownUid, fs: spyFs, now: () => clock, fetchFn: fakeFetch({}, []), onAdminGuidance: info => timedGuided.push(info) });
+          const t1 = await timed.check(feedOf(feedText()));
+          await timed.download(t1).catch(() => {});
+          t.ok('時間で解く準備: 全件で止まり、案内は 1 回', (await timed.check(feedOf(feedText())))?.blocked === true && timedGuided.length === 1);
+          foreignOn = false;
+          clock += bridge.RESCAN_MS - 1;
+          t.ok('RESCAN_MS の 1 ms 前は、直していても止まったまま', (await timed.check(feedOf(feedText())))?.blocked === true);
+          clock += 1;
+          const freed = await timed.check(feedOf(feedText()));
+          t.ok('RESCAN_MS が過ぎた check が全件を取り直し、止まらなくなる（案内は繰り返さない）', freed?.version === '2.0.0' && freed.blocked === undefined && timed.blocked === null && timedGuided.length === 1);
+        }
         // 全件を見て問題なければ、次の download は軽い確かめ（1 回の lstat）だけ
         const cleanLstats = [];
         const cleanFs = { ...fs, lstatSync: (p, ...rest) => { cleanLstats.push(String(p)); return fs.lstatSync(p, ...rest); } };
@@ -362,6 +387,7 @@ export default async function (t) {
       const live = make({ run: runner.run, fetchFn: fakeFetch({ [url]: zip }, calls) });
       const staged = await live.download(offer, () => {});
       t.ok('download: 取って確かめた .app を staged に持つ', staged.version === '2.0.0' && fs.existsSync(staged.appPath) && live.staged === staged);
+      t.ok('download の後、作業場所に update.zip は残らない（展開できた時点で消す）', !fs.existsSync(path.join(live.workDir, 'update.zip')));
       const again = await live.download(offer);
       t.ok('同じ版を再度 download しても取り直さない（確認の繰り返しで捨てない）', again === staged && calls.length === 1);
       const blocked = await admin.download(offer).then(() => null, e => e);
@@ -418,6 +444,37 @@ export default async function (t) {
       t.ok('recover: 記録があっても入れ先が実在すれば何もしない', await rb.recover() === 'none' && !fs.existsSync(recordFile));
       fs.writeFileSync(rb.markerFile, JSON.stringify({ at: 'x', step: 'restore', version: '2.0.0' }));
       t.ok('takeFailure は印の場所を見る', rb.takeFailure()?.step === 'restore' && rb.takeFailure() === null);
+      {
+        // 入れ替えの最後の確かめで止まった（check の後で入れ先が管理者の持ち物になった）: 印は step=admin。次の起動で DMG の案内に回す
+        const mgDir = path.join(root, 'support-mg'); const mgHeard = [];
+        const mg = make({ supportDir: mgDir, onAdminGuidance: info => mgHeard.push(info) });
+        fs.mkdirSync(mg.bridgeDir, { recursive: true });
+        fs.writeFileSync(mg.markerFile, JSON.stringify({ at: 'x', step: 'admin', version: '2.0.0' }));
+        const stop = mg.takeFailure();
+        t.ok('step=admin の印は読んで消し、版を返す（main が DMG の案内に回す）', stop?.step === 'admin' && stop.version === '2.0.0' && !fs.existsSync(mg.markerFile));
+        t.ok('markGuided: 初回は true で案内の印を書く。同じ版は、同じ起動でも別の起動でも false（案内を二度出さない）', mg.markGuided('2.0.0') === true && fs.existsSync(mg.guidanceFile)
+          && mg.markGuided('2.0.0') === false && make({ supportDir: mgDir }).markGuided('2.0.0') === false);
+        const sameAdmin = make({ supportDir: mgDir, uid: ownUid + 1, onAdminGuidance: info => mgHeard.push(info) });
+        t.ok('markGuided で案内した版は、その後の check（管理者が要る）でも繰り返さない', (await sameAdmin.check(feedOf(feedText())))?.blocked === true && mgHeard.length === 0);
+        t.ok('別の版は新しい案内として true（印は最後に案内した 1 版だけを持つ）', mg.markGuided('2.0.1') === true);
+        // 逆順: check が先に案内した版は、admin の印を読んだ側が出し直さない
+        const rev = make({ supportDir: path.join(root, 'support-rev'), uid: ownUid + 1, onAdminGuidance: info => mgHeard.push(info) });
+        await rev.check(feedOf(feedText()));
+        t.ok('check が先に案内した版は、admin の印を読んでも markGuided は false（案内は 1 回）', mgHeard.length === 1 && rev.markGuided('2.0.0') === false);
+      }
+      {
+        // N+1 の最初の起動: 橋の作業場所（途中の zip・空の extracted/）だけを消し、印と legacy-app は残す
+        const sd = path.join(root, 'support-stage'); const stage = path.join(sd, 'bridge', 'stage');
+        fs.mkdirSync(path.join(stage, 'extracted'), { recursive: true }); fs.writeFileSync(path.join(stage, 'update.zip'), 'partial');
+        fs.writeFileSync(path.join(sd, 'bridge', bridge.MARKER_FILE), '{}'); fs.writeFileSync(path.join(sd, 'bridge', bridge.ADMIN_GUIDANCE_FILE), '{}');
+        makeApp(path.join(sd, 'legacy-app', 'Pleiad.app'), { id: OLD_ID, version: '1.0.0' });
+        const logged = [];
+        t.ok('removeBridgeStage は stage/ だけを消す（印 2 つと legacy-app は残す）', bridge.removeBridgeStage({ supportDir: sd, log: m => logged.push(m) }) === true && !fs.existsSync(stage)
+          && fs.existsSync(path.join(sd, 'bridge', bridge.MARKER_FILE)) && fs.existsSync(path.join(sd, 'bridge', bridge.ADMIN_GUIDANCE_FILE)) && fs.existsSync(path.join(sd, 'legacy-app', 'Pleiad.app')));
+        t.ok('stage/ が無ければ何もしない（false・投げない）', bridge.removeBridgeStage({ supportDir: sd }) === false && bridge.removeBridgeStage({ supportDir: path.join(root, 'nowhere') }) === false);
+        const noRm = { ...fs, existsSync: () => true, rmSync: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } };
+        t.ok('消せなくても投げない（false・次の起動でもう一度）', bridge.removeBridgeStage({ fs: noRm, supportDir: sd, log: m => logged.push(m) }) === false && logged.some(m => m.includes('EBUSY')));
+      }
     }
 
     // ---- 配布先からの pleiad-mac.yml の取得（desktop/update-auth.cjs）
@@ -556,7 +613,7 @@ export default async function (t) {
         const root = fresh(spaced ? `${label} with space` : label);
         const apps = path.join(root, 'Applications'); const support = path.join(root, spaced ? 'App Support' : 'support');
         const legacyDir = path.join(support, 'legacy-app'); const record = path.join(legacyDir, bridge.SWAP_RECORD_FILE);
-        const stagedApp = path.join(support, 'bridge', 'extracted', 'Pleiad.app'); const targetApp = path.join(apps, 'Pleiad.app');
+        const stagedApp = path.join(support, 'bridge', 'stage', 'extracted', 'Pleiad.app'); const targetApp = path.join(apps, 'Pleiad.app');
         fs.mkdirSync(apps, { recursive: true });
         if (target) makeApp(targetApp, { id: OLD_ID, version: '1.9.0', mark: 'OLD' });
         if (staged) makeApp(stagedApp, { id: TEST_ID, version: '2.0.0', mark: stagedMark });
@@ -610,6 +667,7 @@ export default async function (t) {
         t.ok('入れ替え: 終了コード 0・新しい版が入れ先に入り、旧い版が legacy-app へ移る', r.status === 0 && idOf(s.targetApp) === TEST_ID && idOf(path.join(s.legacyDir, 'Pleiad.app')) === OLD_ID && markOf(path.join(s.legacyDir, 'Pleiad.app')).includes('OLD'));
         t.ok('新しい版を open -n で起こす・印は書かない', opened(s) === `-n ${s.targetApp}` && !fs.existsSync(s.marker));
         t.ok('取った場所（staged）・入れ替え中の記録・一時の場所は片付く', !fs.existsSync(s.stagedApp) && !fs.existsSync(s.record) && leftovers(s).length === 0);
+        t.ok('入れ替えの後、橋の作業場所に zip は残らない（残るのは空の extracted/ だけ。N+1 の最初の起動で stage/ ごと消す）', !fs.existsSync(path.join(s.support, 'bridge', 'stage', 'update.zip')) && fs.readdirSync(path.dirname(s.stagedApp)).length === 0);
         const lines = loggedTools(s);
         t.ok('管理者の段の確かめ: 取った .app ではなく、入れ先と同じフォルダーに作った一時の場所の写しに、3 本を順に通す', lines.length === 3
           && lines[0].startsWith('codesign --verify --deep --strict ') && lines[1] === `codesign --verify -R=${REQ} ${lines[1].split(' ').at(-1)}` && lines[2].startsWith('spctl -a -t exec -vv ')
@@ -716,7 +774,8 @@ export default async function (t) {
         fs.chmodSync(s.apps, 0o555);
         const r = runMain(s);
         fs.chmodSync(s.apps, 0o755);
-        t.ok('書けない場所なら昇格せず入れ替えない（終了コード 11・旧い版のまま・印 step=swap・旧い版を起こす）', r.status === 11 && idOf(s.targetApp) === OLD_ID && stepOf(s) === 'swap' && opened(s) === `-n ${s.targetApp}`);
+        t.ok('書けない場所なら昇格せず入れ替えない（終了コード 11・旧い版のまま・印 step=admin・旧い版を起こす）', r.status === 11 && idOf(s.targetApp) === OLD_ID && stepOf(s) === 'admin' && opened(s) === `-n ${s.targetApp}`);
+        t.ok('admin で止まった回は何も試していない: 一時の場所・記録の残りも無い（失敗の印は admin の 1 つだけ）', leftovers(s).length === 0 && !fs.existsSync(s.record));
         t.ok('この判定は legacy-app の前の版を消す前に行う（入れ替えない回で、前の旧い版を失わない）', idOf(path.join(s.legacyDir, 'Pleiad.app')) === 'stale' && leftovers(s).length === 0);
       }
       {
