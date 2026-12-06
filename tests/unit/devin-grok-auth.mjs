@@ -69,6 +69,24 @@ export default async function testDevinGrokAuth(t) {
     await grok.auth.logout();   // fixture は auth.json を消す
     st = await grok.auth.status();
     assert.equal(st.loggedIn, false, 'grok: logout で auth.json が消えて未ログイン');
+
+    // ---- Grok の接続先（専用の GROK_HOME）: 未認証でも `grok models` は終了コード 0。それでログイン済みにしない（#454） ----
+    const scopedHome = path.join(scratch, 'grok-scoped');
+    await fs.mkdir(scopedHome, { recursive: true });
+    const scoped = createGrokBackend({ command: () => [process.execPath, fixture('grok')], accountScope: { dir: scopedHome, env: {} } });
+    st = await scoped.auth.status();
+    assert.equal(st.loggedIn, false, 'grok 接続先: auth.json が無ければ、models が終了コード 0 でも未ログイン');
+    const sEvents = [];
+    let sAnnounce;
+    const sGuidance = new Promise(resolve => { sAnnounce = resolve; });
+    const sLogin = scoped.auth.login({ emit: e => { sEvents.push(e); if (e.phase === 'url') sAnnounce(); } });
+    await Promise.race([sGuidance, sLogin]);
+    assert.equal(sEvents[0]?.phase, 'url', 'grok 接続先: ログインのコマンドが出る');
+    assert.match(sEvents[0].url, /GROK_HOME=.*grok-scoped.*login$/, 'grok 接続先: 専用の GROK_HOME を付けた grok login');
+    await fs.writeFile(path.join(scopedHome, 'auth.json'), '{"grok.com":{}}');
+    await sLogin;
+    assert.equal(sEvents.at(-1).phase, 'done');
+    assert.equal((await scoped.auth.status()).loggedIn, true, 'grok 接続先: auth.json ができればログイン済み');
     t.ok('devin/grok の status・login の案内・logout が fixture で通る', true);
   } finally {
     clearInterval(keepAlive);
