@@ -73,6 +73,9 @@
 .th-frame > .th-log{height:100%;padding-right:34px}
 .th-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px 10px 12px;scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
 .th-log:focus-visible{outline:none}
+/* 画面の外の投稿の行は、見えるまでレイアウトしない（会話の .mw と同じ扱い。web/style.css）。
+   遡って 50 件足すときも、足した行のうち画面に入る分だけを並べる。auto は一度描いた行の高さを覚える（#468） */
+#chThread .th-log .post{content-visibility:auto;contain-intrinsic-size:auto 96px}
 /* 列（Chats と同じ入れ物 .col-lane。style.css の「列」）: 投稿・返事・承認・`!` の行（.th-root・.th-rdiv・.th-replies・.th-perms・.th-shells）と入力欄を、
    欄の真ん中の同じ列に置く。投稿はアバター（32px と間の 10px）と左右の余白（10px ずつ）の分だけ本文より広いので、列の幅は --col + 62px にして
    本文の幅を Chats と同じにする。欄の左の余白（10px）は列の入れ物に移し、［広げる］が欄の左端から 4px まで届くようにする。

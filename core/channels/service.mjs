@@ -160,6 +160,39 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
 
   const bots = async () => { try { return (await listBots?.()) ?? []; } catch { return []; } };
   const autoTitle = (root, titleBots) => threadTitle(root.text, { bots: titleBots, attachments: root.attachments });
+
+  /**
+   * 分岐の行（web/branch-view.mjs の makeBranchRow）の材料。スレッドの読みが all を持っている間に組む。
+   * 開くたびにチャンネルの 100 件・兄弟のスレッドを 100 件ずつ読み直さないため、件数はここで数えて返す。
+   * origin: 分岐元のスレッドの id。points: この画面に出す分岐点ごとに、[分岐元, 枝…] の id と、分岐点より後ろの投稿の数。
+   * from: 枝の画面の頭に出す「分岐元」の題（枝でなければ null）
+   */
+  async function branchSummaryOf({ channelId, all, root, titleBots }) {
+    const origin = root.branchOf?.threadId ?? root.id;
+    const roots = all.filter((p) => p.threadId === null && p.branchOf?.threadId === origin && !p.deletedAt);
+    const points = [];
+    for (const postId of new Set(roots.map((r) => r.branchOf.postId))) {
+      // 枝の画面は、その枝を分けた 1 点だけ。元の画面は、いま載っている分岐点を描き分けで選ぶ
+      if (root.branchOf && postId !== root.branchOf.postId) continue;
+      const ids = [origin, ...roots.filter((r) => r.branchOf.postId === postId).map((r) => r.id).sort((a, b) => (a < b ? -1 : 1))];
+      points.push({ postId, siblings: ids.map((id) => ({ id, n: countAfter(all, origin, id, postId) })) });
+    }
+    let from = null;
+    if (root.branchOf) {
+      const originRoot = all.find((p) => p.id === origin && p.threadId === null);
+      const thread = await threadStore.get(channelId, origin).catch(() => null);
+      const title = thread?.title || (originRoot ? autoTitle(originRoot, titleBots) : '');
+      from = { title: title || null };
+    }
+    return { origin, from, points };
+  }
+  /** そのスレッドで分岐点より後ろの投稿の数（分岐元は id で、枝は写した投稿の copyOf で分岐点を探す） */
+  function countAfter(all, origin, threadId, postId) {
+    const threadRoot = all.find((p) => p.id === threadId && p.threadId === null);
+    const seq = [ ...(threadRoot ? [threadRoot] : []), ...all.filter((p) => p.threadId === threadId) ];
+    const i = seq.findIndex((p) => (threadId === origin ? p.id === postId : p.copyOf === postId));
+    return i >= 0 ? seq.length - i - 1 : 0;
+  }
   // bot の投稿は、bot を呼ぶのが行頭の半角の @ だけ（strict）。人は全角の ＠ も文中も数える
   const resolveMentions = async (text, author) => parseMentions(text, await bots(), { strict: author?.kind === 'bot' }).mentions;
 
@@ -377,8 +410,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const targets = new Set(page.map((p) => p.answerTo).filter(Boolean));
         const originals = new Map([root, ...replies].filter((p) => targets.has(p.id)).map((p) => [p.id, p]));
         const quotes = Object.fromEntries([...targets].map((id) => [id, quoteInfoOf(id, originals.get(id))]));
-        const shownThread = { ...thread, autoTitle: autoTitle(root, await bots()) };
-        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [shownThread], summaries: {}, nextBefore: start > 0 ? page[0].id : null, quotes };
+        const titleBots = await bots();
+        const shownThread = { ...thread, autoTitle: autoTitle(root, titleBots) };
+        const branches = await branchSummaryOf({ channelId, all, root, titleBots });
+        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [shownThread], summaries: {}, nextBefore: start > 0 ? page[0].id : null, quotes, branches };
       }
       const feed = all.filter((p) => p.threadId === null);
       const end = before === undefined ? feed.length : feed.findIndex((p) => p.id === before);
