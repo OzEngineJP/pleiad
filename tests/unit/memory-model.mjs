@@ -1,6 +1,6 @@
 // 毎晩の整理の状態の決まり（web/memory-model.mjs。DOM に触れない）:
 // 実効の入切・確定の未ログイン・受動の未確認と、設定 › bot の状態の優先順・bot ページの導線の短い状態・「渡す場面が決まっていない記憶」の欄（毎晩の整理が少しずつ決める分）。
-import { learnEnabledOf, authOutOf, authUnconfirmedOf, learnPanelView, learnRouteView, sortPanelView } from '../../web/memory-model.mjs';
+import { learnEnabledOf, authOutOf, authUnconfirmedOf, learnPanelView, learnRouteView, sortPanelView, billingSkippedView } from '../../web/memory-model.mjs';
 
 export const name = 'memory-model';
 export const title = '記憶の自動整理: 実効の入切・認証の確かさ・状態の優先順（停止・失敗は未確認で隠さない）';
@@ -67,6 +67,23 @@ export default async function (t) {
     const at = new Date(2030, 0, 2, 3, 4).getTime();
     const v = learnRouteView({ nextAt: at }, { enabled: true });
     return v.key === 'next' && typeof v.params.at === 'string' && v.params.at.length > 0;
+  })());
+
+  // ---- 払い先の都合で整理を飛ばしている印（memory.learnStatus の billingSkipped。数と種別・符号だけで、ワークスペースの ID も発言も持たない）
+  const skip = (over = {}) => ({ count: 2, personal: 1, org: 1, codes: ['pc_not_in_workspace'], since: 1, nearLookback: false, ...over });
+  t.ok('飛ばしていなければ出さない（印が無い・null・数が 0・壊れた形）',
+    billingSkippedView({ enabled: true }, { enabled: true }) === null && billingSkippedView({ billingSkipped: null }, { enabled: true }) === null
+    && billingSkippedView({ billingSkipped: skip({ count: 0 }) }, { enabled: true }) === null && billingSkippedView({ billingSkipped: 'x' }, { enabled: true }) === null
+    && billingSkippedView(null, { enabled: true }) === null && billingSkippedView(undefined) === null);
+  t.ok('飛ばしていれば 1 文だけ出す（まだ期間には遠い: near は false）', (() => {
+    const v = billingSkippedView({ billingSkipped: skip() }, { enabled: true });
+    return v && v.near === false;
+  })());
+  t.ok('読み返す期間（14 日）に近いか超えたら、古い発言の一文も足す（near）', billingSkippedView({ billingSkipped: skip({ nearLookback: true }) }, { enabled: true })?.near === true);
+  t.ok('毎晩の整理が止まっているときは出さない（飛ばしているのではなく動いていない）', billingSkippedView({ billingSkipped: skip() }, { enabled: false }) === null);
+  t.ok('見せるのは near だけ（符号・ID・数は画面に渡さない）', (() => {
+    const v = billingSkippedView({ billingSkipped: skip({ tenantId: 'org-secret', text: '秘密の本文' }) }, { enabled: true });
+    return Object.keys(v).join() === 'near' && !JSON.stringify(v).includes('secret') && !JSON.stringify(v).includes('秘密');
   })());
 
   // ---- 渡す場面が決まっていない記憶（memory.sortStatus。設定 › bot の 2 つ目のかたまり。数・内訳だけで、始める・止める操作は無い）

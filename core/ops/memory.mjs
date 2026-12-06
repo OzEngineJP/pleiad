@@ -54,6 +54,10 @@ const learnStatusOut = z.object({
   skip: z.object({ reason: z.string(), count: z.number(), at: z.number() }).nullable(),
   failure: z.object({ message: z.string(), count: z.number(), at: z.number(), retryAt: z.number() }).nullable(),
   halted: z.object({ message: z.string(), at: z.number() }).nullable(),
+  // 払い先（Plus の利用枠・ワークスペース）が理由で整理を飛ばしているとき。払い先の種類ごとの数・断りのコード・飛ばし始めた時刻だけ
+  // （ワークスペースの ID・投稿の本文・秘密は返さない）。nearLookback は、読む範囲（14 日）に迫った・過ぎたとき true
+  billingSkipped: z.object({ count: z.number().int(), personal: z.number().int(), org: z.number().int(), codes: z.array(z.string()),
+    since: z.number(), nearLookback: z.boolean() }).nullable().optional(),
 });
 
 // 渡す場面の振り分け（夜の整理の最後に 1 回 500 件まで）の様子（数・内訳・失敗の数だけ。記憶の本文は返さない）。

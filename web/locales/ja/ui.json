@@ -334,7 +334,9 @@
         }
       },
       "status": {
-        "organizeFailed": "記憶を整理できませんでした。"
+        "organizeFailed": "記憶を整理できませんでした。",
+        "billingSkipped": "Plus の利用枠・ワークスペースの都合で、整理を飛ばしています。",
+        "billingSkippedOld": "古い発言は整理されないことがあります。"
       },
       "act": {
         "retry": "再試行",

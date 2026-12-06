@@ -588,6 +588,8 @@ export const backend = {
       const err = new Error(failure ?? 'Pleiad Agent returned no completion');
       if (managedFailure?.code != null) err.code = managedFailure.code;
       if (managedFailure?.status != null) err.status = managedFailure.status;
+      // Plus が断った（402/403/429 + 課金のコード）印。記憶の整理はこの印だけで「払い先が理由の止まり」と決める（ほかの backend の 429 とは区別する）
+      if (managedFailure) err.plusStop = true;
       throw err;
     }
     return completion;

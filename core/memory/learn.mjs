@@ -41,6 +41,7 @@ import { SORT_BATCH_ITEMS, sortItemOf, sortBatchOf, sortPrompt, parseSortAnswer,
 import { NIGHTLY_TIER_CHANGES, nightlyItemOf, nightlyMemoryBudget, selectNightlyCandidates, parseTierChanges, decideNightlyTier } from './nightly.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
 import { PlusModelError } from '../plus/model-connection.mjs';
+import { PlusError } from '../plus/client.mjs';
 import { turnBilling } from '../plus/turn-billing.mjs';
 
 export const LEARNER_ID = 'b_learner';
@@ -109,13 +110,29 @@ const BILLING_STOP_CODES = new Set([
   'account_disabled',
   'forbidden',
 ]);
-/** 払い先が理由の止まり方（PlusModelError・402/403/429・課金コード）。この群だけを飛ばし、ほかの群は続ける（中身も ID も状態に残さない） */
+/**
+ * 払い先が理由の止まり方。Plus が断った印のある失敗だけ（この群を飛ばし、ほかの群は続ける。中身も ID も状態に残さない）。
+ * 印は、Pleiad Agent が Plus の 402/403/429 を受けたときに付ける plusStop と、Plus の例外クラス（PlusModelError・断りの形の PlusError）。
+ * ほかの backend の 429 や、状態コード・課金っぽいコードだけの Error は Plus の断りと決められないので、今までどおり実行全体の失敗にする
+ */
 const isBillingStop = (error) => {
   if (!error || typeof error !== 'object') return false;
+  if (error.plusStop === true) return true;
   if (error instanceof PlusModelError) return typeof error.code === 'string';
-  if (error.status === 402 || error.status === 403 || error.status === 429) return true;
-  return typeof error.code === 'string' && (BILLING_STOP_CODES.has(error.code) || /^pc_[a-z0-9_]+$/.test(error.code));
+  if (error instanceof PlusError) {
+    return error.status === 402 || error.status === 403 || error.status === 429
+      || (typeof error.code === 'string' && (BILLING_STOP_CODES.has(error.code) || /^pc_[a-z0-9_]+$/.test(error.code)));
+  }
+  return false;
 };
+/** 断りの理由を表す短いコード（画面・状態へ出してよい形だけ。読めない形の文字列はそのまま出さず、状態コードに置き換える） */
+const refusalCodeOf = (error) => {
+  const code = error?.code;
+  if (typeof code === 'string' && code !== 'unknown' && /^[a-z][a-z0-9_]{0,63}$/.test(code)) return code;
+  return Number.isInteger(error?.status) ? `http_${error.status}` : 'unknown';
+};
+/** 飛ばし続けて、読む範囲（LOOKBACK_MS）がこの時間まで迫った・過ぎたら「古い発言は整理されないことがある」と伝える */
+const NEAR_LOOKBACK_MS = 2 * 86_400_000;
 const CURSOR_GROUPS = ['sessions', 'seen', 'posts', 'postOffsets'];
 const emptyCursor = () => ({ sessions: {}, seen: {}, posts: {}, postOffsets: {} });
 /** 発言の出どころ（会話かチャンネル）。単一パスで払い先の一部が落ちたとき、その出どころだけカーソルを戻す */
@@ -146,8 +163,9 @@ const clip = (text) => { const a = [...String(text ?? '')]; return a.length > ST
 const timeOf = (value) => { const n = typeof value === 'number' ? value : Date.parse(value ?? ''); return Number.isFinite(n) ? n : 0; };
 // status: 最後の結果 lastResult { at, read, changed, retiered（段を付け直した数）, deferred, scoped? }・その日の予定を飛ばした印 skip { due, reason, count, at }
 // （count は予定の回の数。同じ回を毎分数えない）・失敗 failure { at, message, count, retryAt }。成功で skip と failure を消す。
-// billingSkipped は、払い先が理由で飛ばした群の数（払い先の数だけ。中身も ID も載せない）
-const emptyStatus = () => ({ lastResult: null, skip: null, failure: null, halted: null, billingSkipped: null });
+// billingSkips は、払い先が理由で飛ばしている群の記録 { <払い先の鍵>: { kind: 'personal'|'org', code, since } }（status() には鍵を出さず、
+// 種類ごとの数・断りのコード・飛ばし始めた時刻だけを billingSkipped として返す。投稿の本文・秘密は持たない）
+const emptyStatus = () => ({ lastResult: null, skip: null, failure: null, halted: null, billingSkips: null });
 const emptyState = () => ({ version: 1, cursor: { sessions: {}, posts: {} }, payerCursors: {}, lastRunAt: 0, status: emptyStatus() });
 const cleanTime = (value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value ?? '') ? value : DEFAULT_LEARN_AT;
 const ADOPTION = /採用|その案で|その方針で|それで(?:進め|お願い)|その通り|そうしてください|それに(?:しよう|します)|\b(?:I accept|let's use that|go with that|approved|adopt that)\b/i;
@@ -255,7 +273,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     for (const [kind, map] of Object.entries(rows)) {
       if (kind === 'meta') {
         if (Number.isFinite(map.lastRunAt)) loaded.lastRunAt = map.lastRunAt;
-        if (map.status && typeof map.status === 'object') loaded.status = { ...emptyStatus(), ...map.status };
+        if (map.status && typeof map.status === 'object') {
+          loaded.status = { ...emptyStatus(), ...map.status };
+          delete loaded.status.billingSkipped;   // 前の版が数だけを持っていた欄。今は billingSkips の記録から作る
+        }
       }
       else if (kind === 'payer.init') {
         for (const payerKey of Object.keys(map)) loaded.payerCursors[payerKey] ??= emptyCursor();
@@ -641,16 +662,16 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     }
     // 全 bot の払い先が同時に読めないときは、今までどおり全体で止める（個人へ寄せない）
     if (billingErrors.length && groups.length > 0 && groups.every((group) => group.billing?.unavailable === true)) throw billingErrors[0].error;
-    const skipped = new Set();
+    const skipped = new Map();
     const failedSources = new Set();
-    for (const { group } of billingErrors) {
-      skipped.add(billingKey(group.billing));
+    for (const { group, error } of billingErrors) {
+      skipped.set(billingKey(group.billing), refusalCodeOf(error));
       for (const item of group.items) {
         const source = itemSource(item);
         if (source) failedSources.add(source);
       }
     }
-    return { ...total, skippedKeys: [...skipped], failedSources };
+    return { ...total, skipped, failedSources };
   }
 
   async function processGroup(items, basePrefs, mayWrite, tierBudget, runId, learnBots, billing) {
@@ -780,6 +801,24 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     return halted ?? state.status.halted;
   }
 
+  /**
+   * 払い先が理由で飛ばしている群の記録を、この実行の結果で作り直す（null は飛ばしていない）。
+   * 断られた払い先は記録に入れる（飛ばし始めた時刻 since は、続けて断られる間は最初のまま）。断られずに読み終えた払い先・整理の対象でなくなった払い先は外す。
+   * 読まなかった払い先（中断・会話ごとの回・呼び出しの上限）は前のまま残す。旧経路（learnBots なし）は群ごとの読み済みが分からないので、
+   * 全部を読み切った回（会話ごとでなく・中断も上限もなかった回）だけ、断られなかった群を外す
+   */
+  function nextBillingSkips({ refused, visited, resolved, scope, stopped, more }) {
+    const previous = state.status.billingSkips ?? {};
+    const next = {};
+    for (const [key, entry] of Object.entries(previous)) {
+      if (refused.has(key)) continue;
+      if (resolved ? !resolved.payers.has(key) || (!scope && visited.has(key)) : (!scope && !stopped && !more)) continue;
+      next[key] = entry;
+    }
+    for (const [key, code] of refused) next[key] = { kind: key === 'personal' ? 'personal' : 'org', code, since: previous[key]?.since ?? now() };
+    return Object.keys(next).length ? next : null;
+  }
+
   async function runNow({ scope = null } = {}) {
     if (running) return running;
     const failureAtStart = state.status.failure;   // 走っている間に別経路（エピソード等）が記録した失敗を、この成功で消さないための参照
@@ -793,7 +832,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const runId = crypto.randomUUID();
       let read = 0, changed = 0, retiered = 0, sorted = 0, calls = 0, more = false, stopped = false, deferBilling = false;
       const deferred = new Set();
-      const skippedKeys = new Set();
+      const refused = new Map();      // この実行で払い先が断った群: 払い先の鍵 → 断りのコード
+      const visited = new Set();      // この実行で断られずに読み終えた払い先の鍵（飛ばした記録から外す）
       const tierBudget = { left: NIGHTLY_TIER_CHANGES };   // 段の付け直しは 1 回の実行（束をまたいで）20 件まで
       const resolved = await resolvePayers(prefs.learnBots ?? null);
       try {
@@ -863,11 +903,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
                   commitCursor();
                   await save();
                   calls++;
+                  visited.add(payer.key);
                   if (!batch.full) payer.done = true;
                 } catch (e) {
                   // 払い先が理由の止まり方だけ、この払い先を今回の実行から外し、カーソルを進めずほかの払い先を続ける
                   if (e?.stopped || !isBillingStop(e)) throw e;
-                  skippedKeys.add(payer.key);
+                  refused.set(payer.key, refusalCodeOf(e));
                   payer.done = true;
                   read += batch.items.length;
                   firstBillingError ??= e;
@@ -876,6 +917,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
               } else {
                 commitCursor();
                 await save();
+                visited.add(payer.key);
                 if (!batch.full) payer.done = true;
               }
             }
@@ -897,8 +939,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
               changed += done.changed;
               retiered += done.retiered;
               // 済んだ群のカーソルは進めたまま、落ちた群の会話・チャンネルだけ戻す（次の回にその群だけを回す。同じ実行ではやり直さない）
-              if (done.skippedKeys?.length) {
-                for (const key of done.skippedKeys) skippedKeys.add(key);
+              if (done.skipped?.size) {
+                for (const [key, code] of done.skipped) refused.set(key, code);
                 batch.cursor = restoreCursor(batch.cursor, previous, done.failedSources);
                 deferBilling = true;
               }
@@ -933,7 +975,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       state.status = { lastResult: result, runId, skip: scope ? state.status.skip : null,
         failure: state.status.failure === failureAtStart ? null : state.status.failure,
         halted: state.status.halted ?? null,
-        billingSkipped: skippedKeys.size || null };
+        billingSkips: nextBillingSkips({ refused, visited, resolved, scope, stopped, more }) };
       await save();
       return { read, changed, retiered, sorted, deferred: deferred.size, ...(more ? { more: true } : {}) };
     })().finally(() => { running = null; });
@@ -1037,6 +1079,23 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       skip: state.status.skip ? { reason: state.status.skip.reason, count: state.status.skip.count, at: state.status.skip.at } : null,
       failure: failure ? { message: failure.message, count: failure.count, at: failure.at, retryAt: failure.retryAt } : null,
       halted: halted ? { message: halted.message, at: halted.at } : null,
+      billingSkipped: billingSkippedView(at),
+    };
+  }
+
+  /**
+   * 払い先が理由で整理を飛ばしていることの見せ方。払い先の種類（個人・組織）ごとの数・断りのコード・飛ばし始めた時刻だけ
+   * （ワークスペースの ID・投稿の本文・秘密は持たない）。nearLookback は、飛ばし始めて読む範囲（14 日）に迫った・過ぎたとき true
+   */
+  function billingSkippedView(at) {
+    const entries = Object.values(state.status.billingSkips ?? {});
+    if (!entries.length) return null;
+    const since = Math.min(...entries.map((entry) => entry.since));
+    const personal = entries.filter((entry) => entry.kind === 'personal').length;
+    return {
+      count: entries.length, personal, org: entries.length - personal,
+      codes: [...new Set(entries.map((entry) => entry.code))].sort(),
+      since, nearLookback: at - since >= LOOKBACK_MS - NEAR_LOOKBACK_MS,
     };
   }
 
@@ -1100,13 +1159,21 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const attempted = new Set();      // この晩に問い合わせた id（答えが無かった・失敗した記憶を、同じ晩に何度も送らない）
     const workspaceFor = placeResolver().ofEntry;
     const billingCache = new Map();
+    const refusedPayers = new Set();  // この晩に Plus が断った払い先の鍵。その払い先の記憶は、この晩はもう送らない
     let streak = 0, placed = 0;
     try {
       await memory.archiveLegacyPromises();   // 先に既存の約束の保存段を整理する（何度行っても同じ）
       for (let bundle = 0; bundle < SORT_NIGHT_BATCHES; bundle++) {
         if (!(await mayContinue())) break;
-        const chunk = (await memory.list()).filter((e) => !e.tier && !attempted.has(e.id)).sort(sortOrder).slice(0, SORT_BATCH_ITEMS);
+        const untiered = (await memory.list()).filter((e) => !e.tier && !attempted.has(e.id));
+        const open = [];
+        for (const entry of untiered) {
+          if (!refusedPayers.size || !refusedPayers.has(billingKey(await botBilling(entry.layer, null, billingCache)))) open.push(entry);
+        }
+        const chunk = open.sort(sortOrder).slice(0, SORT_BATCH_ITEMS);
         if (!chunk.length) {
+          // 断られた払い先の記憶が残っているときは、決めきった（done）にしない。次の晩に続きから
+          if (open.length < untiered.length) break;
           // 段なしが無い晩は DB を書かない（未完の前の走り going / failed 等を done に畳むときだけ書く）
           if (record || (last && last.status !== 'done' && last.status !== 'undone')) persist({ status: 'done' });
           break;
@@ -1124,6 +1191,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         try { answers = await askSort(batch, prefs, mayContinue, group.billing); }
         catch (e) {
           if (e?.stopped) break;
+          if (isBillingStop(e)) {
+            // 払い先が理由の断り（Plus が払えないと答えた）。呼び出しは支払われておらず、段も付けない。
+            // 連続失敗には数えず、この払い先の記憶は今夜の対象から外して、次の払い先の束へ進む
+            log('sort batch skipped, the payer was refused:', refusalCodeOf(e));
+            refusedPayers.add(billingKey(group.billing));
+            bundle--;   // 断られた束は数えない（払い先は有限で、断られた払い先は 1 晩に 1 回だけ呼ぶ）
+            continue;
+          }
           log('sort batch failed:', String(e?.message ?? e).slice(0, ERROR_MAX));
           streak++;
           persist({ failures: record.failures + 1, ...(streak >= SORT_FAILED_STREAK ? { status: 'failed' } : {}) });

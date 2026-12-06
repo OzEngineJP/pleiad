@@ -335,7 +335,9 @@
         }
       },
       "status": {
-        "organizeFailed": "Could not organize memories."
+        "organizeFailed": "Could not organize memories.",
+        "billingSkipped": "Memory organizing is being skipped because of a Plus usage limit or a workspace issue.",
+        "billingSkippedOld": "Older statements may not be organized."
       },
       "act": {
         "retry": "Retry",
