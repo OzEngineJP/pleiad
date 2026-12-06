@@ -53,6 +53,8 @@ enum ShellTexts {
     static var tokenRequired: String { pick("A token is required (open this from the app)", "トークンが要る（アプリから開いてください）") }
     static var lost: String { pick("Lost the connection to the host", "ホストとの接続が切れました") }
     static var backToHosts: String { pick("Back", "戻る") }
+    static var retry: String { pick("Try again", "もう一度") }
+    static var closeToStart: String { pick("Close", "閉じる") }
     static var hostOpenFailed: String { pick("Couldn't open this host. Go back and try again.", "このホストを開けませんでした。戻ってもう一度試してください。") }
     static var linkHostOnly: String { pick("localhost links open only on the host's PC.", "localhost のリンクはホストの PC でだけ開けます。") }
     static var scanCancel: String { pick("Cancel", "キャンセル") }

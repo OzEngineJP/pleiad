@@ -119,7 +119,58 @@ class RemovedHostTest {
         assertEquals("removed", LinkRules.ticketFailedState("unknown-host"))
         assertEquals("blocked", LinkRules.ticketFailedState("plus-no-relay"))
         assertEquals("paused", LinkRules.ticketFailedState("plus-paused"))
+        assertEquals("host-offline", LinkRules.ticketFailedState("host-offline"))
         assertEquals("offline", LinkRules.ticketFailedState("unreachable"))
+    }
+
+    @Test fun theStoppedCloudHostRetriesAsHostOfflineInsteadOfRemoved() {
+        val cloudCreds = creds.copy(cloudTenantId = "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        val loop = Loop("test-loop")
+        val asked = AtomicInteger()
+        val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val link = DeviceLink(loop, cloudCreds, KeyPair.generate(), backoff = Backoff(10, 10, 10),
+            plusTicket = { _, _ ->
+                asked.incrementAndGet()
+                throw dev.pleiad.app.plus.PlusAdmission.cloudTicketError(
+                    dev.pleiad.app.plus.PlusApiError(503, "cloud_host_not_running"), hostId,
+                ) { throw AssertionError("unexpected inspect") }
+            })
+        link.onStatus { seen.add(it.state) }
+        try {
+            link.start()
+            waitFor { asked.get() >= 3 }
+            assertEquals("never removed", false, "removed" in seen)
+            assertEquals("reports host-offline", true, "host-offline" in seen)
+            assertEquals("keeps retrying", true, asked.get() >= 3)
+        } finally {
+            link.stop()
+            loop.shutdown()
+        }
+    }
+
+    @Test fun theStoppedCloudHostWith404InspectsAndRetriesAsHostOffline() {
+        val cloudCreds = creds.copy(cloudTenantId = "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        val loop = Loop("test-loop")
+        val asked = AtomicInteger()
+        val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val link = DeviceLink(loop, cloudCreds, KeyPair.generate(), backoff = Backoff(10, 10, 10),
+            plusTicket = { _, _ ->
+                asked.incrementAndGet()
+                throw dev.pleiad.app.plus.PlusAdmission.cloudTicketError(
+                    dev.pleiad.app.plus.PlusApiError(404, "not_found"), hostId,
+                ) { org.json.JSONObject("""{"state":"stopped"}""") }
+            })
+        link.onStatus { seen.add(it.state) }
+        try {
+            link.start()
+            waitFor { asked.get() >= 3 }
+            assertEquals("never removed", false, "removed" in seen)
+            assertEquals("reports host-offline", true, "host-offline" in seen)
+            assertEquals("keeps retrying", true, asked.get() >= 3)
+        } finally {
+            link.stop()
+            loop.shutdown()
+        }
     }
 
     @Test fun theNotifyLineTellsAnUpdateFromARevocation() {

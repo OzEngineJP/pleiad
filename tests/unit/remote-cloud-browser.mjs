@@ -261,7 +261,7 @@ export default async function (t) {
           headers: { authorization: `Bearer ${idToken}`, 'content-type': 'application/json' },
           body: JSON.stringify(body),
         });
-        return { status: res.status, body: await res.json().catch(() => null) };
+        return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };
       };
       const takeCloudTicket = async (idToken, kind, keyPair) => {
         const base = `/v1/tenants/${TENANT}/hosts/${h.identity.hostId}/${kind}`;
@@ -310,6 +310,34 @@ export default async function (t) {
       const d2 = await within(connectDevice(creds, { extraHeaders: { 'x-pleiad-ticket': reconnectRelay.body.relay } }), 15_000, '6 分後の再接続');
       t.ok('6 分後に cloud-relay-ticket でクラウドのホストへつなぎ直せる', Boolean(d2?.hello), JSON.stringify(d2?.hello));
       d2.close();
+
+      // 止まったクラウドのホストへのつなぎ直し: 404（removed）ではなく 503 cloud_host_not_running + Retry-After を返し、起動後は再接続できる
+      h.plus.state.cloudHosts[TENANT].state = 'stopped';
+      const stoppedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      t.ok('止まったクラウドのホストの cloud-relay-ticket は 404 ではなく 503 cloud_host_not_running（Retry-After 付き）',
+        stoppedRelay.status === 503 && stoppedRelay.body?.error?.code === 'cloud_host_not_running'
+          && Boolean(stoppedRelay.headers.get('retry-after')), JSON.stringify({ status: stoppedRelay.status, body: stoppedRelay.body }));
+      h.plus.state.cloudHosts[TENANT].state = 'running';
+      const resumedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      const d3 = await within(connectDevice(creds, { extraHeaders: { 'x-pleiad-ticket': resumedRelay.body.relay } }), 15_000, '停止後の再起動で再接続');
+      t.ok('クラウドのホストが再び running になれば cloud-relay-ticket でつなぎ直せる', Boolean(d3?.hello), JSON.stringify(d3?.hello));
+      d3.close();
+
+      // 鍵を知らないスマホが、受け入れの切符なし（中継の切符だけ）で hello を送ると update_required で断られる（plus-link.mjs）
+      const beforeRows = (await h.rows()).length;
+      const strangerKp = generateKeyPair();
+      const strangerRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', strangerKp);
+      t.ok('知らない鍵でも中継の切符だけは取れる（admission は無い）',
+        strangerRelay.status === 200 && Boolean(strangerRelay.body?.relay) && strangerRelay.body.admission === undefined, JSON.stringify(strangerRelay));
+      const noAdmission = await within(admitDevice({
+        relayUrl: h.relayUrl,
+        hostId: h.identity.hostId, hostPublicKey: h.identity.publicKey, keyPair: strangerKp,
+        ticket: strangerRelay.body, platform: 'android', name: 'Stranger Phone', mode: 'pair',
+      }), 15_000, '受け入れ切符なしの hello');
+      t.ok('鍵を知らないスマホが受け入れ切符なし（中継の切符だけ）で hello を送ると denied update_required（登録しない）',
+        noAdmission?.denied === true && noAdmission?.reason === 'update_required'
+          && (await h.rows()).length === beforeRows && (await h.remote.status()).pairing.requests.length === 0,
+        JSON.stringify(noAdmission));
     } finally { await h.close(); }
   }
 }

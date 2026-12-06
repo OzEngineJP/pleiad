@@ -306,6 +306,23 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     if ((url.pathname === '/v1/tickets/challenge' || url.pathname === '/v1/tickets') && req.method === 'POST' && !oldApi()) {
       return ticketRoute(req, res, url);
     }
+    // クラウドのホストの状態確認（GET /v1/tenants/{t}/cloud-host）
+    const cloudInspectMatch = !oldApi() && req.method === 'GET'
+      ? /^\/v1\/tenants\/([^/]+)\/cloud-host$/.exec(url.pathname)
+      : null;
+    if (cloudInspectMatch) {
+      const uid = uidOf(req);
+      if (!uid) return err(res, 401, 'unauthenticated', 'no token');
+      if (accountOf(uid).status !== 'plus') return err(res, 403, 'not_plus', 'not plus');
+      const cloud = state.cloudHosts[cloudInspectMatch[1]];
+      if (!cloud || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
+      const st = cloud.state ?? 'running';
+      return json(res, 200, {
+        state: st,
+        ...(cloud.reason ? { reason: cloud.reason } : {}),
+        ...(st === 'running' && !cloud.reason ? { relayHostId: cloud.hostId, relayUrl } : {}),
+      });
+    }
     // クラウドのホストのスマホ切符（POST /v1/tenants/{t}/hosts/{h}/cloud-ticket{/challenge}・cloud-relay-ticket{/challenge}）
     const cloudTicketMatch = !oldApi() && req.method === 'POST'
       ? /^\/v1\/tenants\/([^/]+)\/hosts\/([a-z2-7]{26})\/(cloud-ticket|cloud-relay-ticket)(\/challenge)?$/.exec(url.pathname)
@@ -1042,6 +1059,9 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return err(res, 400, 'bad_request', 'body'); }
     const cloud = state.cloudHosts[tenantId];
     if (!cloud || cloud.hostId !== hostId || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
+    if ((cloud.state ?? 'running') !== 'running' || cloud.reason) {
+      return err(res, 503, 'cloud_host_not_running', 'cloud host not running', {}, { 'retry-after': '5' });
+    }
     const generation = Number.isInteger(cloud.generation) && cloud.generation >= 0 ? cloud.generation : 1;
     if (isChallenge) {
       if (body.deviceKind !== 'phone') return err(res, 400, 'bad_request', 'deviceKind');

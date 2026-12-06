@@ -22,12 +22,18 @@ enum PleiadShell {
                 if status.state == "blocked" && status.closeCode == 4401 { plus.refreshAccount() }
             }
             device.plusTicket = { hostId, keyPair in
+                let tenantId = try device.store.host(hostId, via: "plus")?.cloudTenantId
                 do {
-                    if let tenantId = try device.store.host(hostId, via: "plus")?.cloudTenantId {
+                    if let tenantId {
                         return try plus.cloudRelayTicket(tenantId, hostId, keyPair: keyPair)
                     }
                     return try plus.deviceTicket(hostId, keyPair: keyPair)?.relay
-                } catch let e as PlusApiError { throw PlusAdmission.ticketError(e) }
+                } catch let e as PlusApiError {
+                    if let tenantId {
+                        throw PlusAdmission.cloudTicketError(e, hostId: hostId) { try plus.cloudInspect(tenantId) }
+                    }
+                    throw PlusAdmission.ticketError(e)
+                }
             }
             device.plusReadmit = { hostId in
                 let saved = try? device.store.host(hostId, via: "plus")

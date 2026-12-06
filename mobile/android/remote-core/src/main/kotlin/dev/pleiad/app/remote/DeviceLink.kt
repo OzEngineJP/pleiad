@@ -85,6 +85,7 @@ object LinkRules {
         "unknown-host" -> "removed"
         "plus-no-relay" -> "blocked"
         "plus-paused" -> "paused"
+        "host-offline" -> "host-offline"
         else -> "offline"
     }
 }

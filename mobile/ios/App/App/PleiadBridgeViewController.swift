@@ -23,15 +23,30 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
         // 最初のチャットは起動画面（www）が PleiadRemote.boot() で開く。ここでは何も復元しない。
     }
 
+    func closeHostWindow(notifyClosed: Bool = false, completion: (() -> Void)? = nil) {
+        guard let host = hostWindow else {
+            completion?()
+            return
+        }
+        hostWindow = nil
+        host.leave(forget: false)
+        host.dismiss(animated: true) {
+            if notifyClosed { PleiadRemotePlugin.notifyHostClosed() }
+            completion?()
+        }
+    }
+
     @discardableResult
     func openHost(_ hostId: String, via: String) -> Bool {
         guard let device = PleiadShell.device, hostWindow == nil, presentedViewController == nil, view.window != nil else { return false }
         lastOpenedHost = (hostId, via)
         let host = HostViewController(hostId: hostId, via: via, device: device)
         hostWindow = host
-        host.onOpenPair = { [weak self, weak host] in
-            host?.dismiss(animated: true) {
-                self?.hostWindow = nil
+        host.onClose = { [weak self] in
+            self?.closeHostWindow(notifyClosed: true)
+        }
+        host.onOpenPair = { [weak self] in
+            self?.closeHostWindow(notifyClosed: false) {
                 PleiadRemotePlugin.offerOpenPair()
             }
         }
@@ -49,9 +64,8 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
         // OS のカメラなどから開かれた pleiad://pair?... は登録確認画面へ着地する。
         if ShellBridge.isPairLink(scheme: url.scheme, host: url.host) {
             let raw = url.absoluteString
-            if let host = hostWindow {
-                host.dismiss(animated: true) { [weak self] in
-                    self?.hostWindow = nil
+            if hostWindow != nil {
+                closeHostWindow(notifyClosed: false) {
                     PleiadRemotePlugin.offerLink(raw)
                 }
             } else {

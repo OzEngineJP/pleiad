@@ -1,4 +1,5 @@
 // Pleiad Plus の純粋な部分の試験（Android の plus/*Test.kt の iOS 版）。認証の URL/状態・設定・セッション記録・券・一覧。
+import Foundation
 import XCTest
 @testable import PleiadRemote
 
@@ -376,7 +377,71 @@ final class PlusAdmissionErrorTests: XCTestCase {
         XCTAssertEqual("plus-no-relay", PlusAdmission.ticketError(PlusApiError(403, "account_disabled")).code)
         XCTAssertEqual("plus-no-relay", PlusAdmission.ticketError(PlusApiError(403, "not_plus")).code)
         XCTAssertEqual("plus-paused", PlusAdmission.ticketError(PlusApiError(503, "x")).code)
+        XCTAssertEqual("host-offline", PlusAdmission.ticketError(PlusApiError(503, "cloud_host_not_running")).code)
+        XCTAssertEqual("host-offline", PlusAdmission.ticketError(PlusApiError(503, "x"), cloud: true).code)
         XCTAssertEqual("unreachable", PlusAdmission.ticketError(PlusApiError(500, "x")).code)
+        XCTAssertEqual("host-offline", LinkRules.ticketFailedState("host-offline"))
+    }
+
+    func testCloudTicketErrorConfirms404ViaInspectAndRetriesStoppedHost() {
+        XCTAssertEqual("host-offline", PlusAdmission.cloudTicketError(PlusApiError(503, "cloud_host_not_running"), hostId: "h1") {
+            XCTFail("503 should not call cloudInspect")
+            return [:]
+        }.code)
+        XCTAssertEqual("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            ["state": "stopped"]
+        }.code)
+        XCTAssertEqual("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            ["state": "starting"]
+        }.code)
+        XCTAssertEqual("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            ["state": "running", "reason": "host_unreachable", "relayHostId": "h1"]
+        }.code)
+        XCTAssertEqual("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(503, "unavailable")
+        }.code)
+        XCTAssertEqual("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            ["state": "running", "relayHostId": "h2"]
+        }.code)
+        XCTAssertEqual("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(404, "not_found")
+        }.code)
+
+        let loop = Loop(name: "cloud-stopped-test")
+        let hostId = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let creds = HostCreds(hostId: hostId, hostPublicKey: Bytes(repeating: 1, count: 32), relayUrl: "http://127.0.0.1:9",
+                              deviceId: "d", token: "t", hostName: "クラウド", via: "plus", uid: "u",
+                              cloudTenantId: "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        let lock = NSLock()
+        var asked = 0
+        var seen = Set<String>()
+        let link = DeviceLink(loop: loop, creds: creds, keyPair: KeyPair.generate(),
+                              backoff: Backoff(minMs: 10, maxMs: 10, stableMs: 10),
+                              plusTicket: { _, _ in
+                                  lock.lock(); asked += 1; lock.unlock()
+                                  throw PlusAdmission.cloudTicketError(PlusApiError(503, "cloud_host_not_running"), hostId: hostId) { [:] }
+                              })
+        link.onStatus { s in
+            lock.lock(); seen.insert(s.state); lock.unlock()
+        }
+        defer {
+            link.stop()
+            loop.shutdown()
+        }
+        link.start()
+        let end = Date().addingTimeInterval(3)
+        while Date() < end {
+            lock.lock(); let n = asked; lock.unlock()
+            if n >= 3 { break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        lock.lock()
+        let finalAsked = asked
+        let finalSeen = seen
+        lock.unlock()
+        XCTAssertGreaterThanOrEqual(finalAsked, 3)
+        XCTAssertTrue(finalSeen.contains("host-offline"))
+        XCTAssertFalse(finalSeen.contains("removed"))
     }
 }
 

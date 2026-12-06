@@ -53,6 +53,10 @@ class PleiadRemotePlugin : Plugin() {
             pendingOpenPair = true
             instance?.notifyListeners("openPair", JSObject())
         }
+
+        fun notifyHostClosed() {
+            instance?.notifyListeners("hostClosed", JSObject())
+        }
     }
 
     private val device get() = (context.applicationContext as PleiadApp).device
@@ -461,7 +465,8 @@ class PleiadRemotePlugin : Plugin() {
                         device.store.updateHost(host.hostId, "plus") { it.copy(cloudTenantId = tenantId) }
                     }
                     if (device.store.credentials(host.hostId, "plus") == null) throw IllegalArgumentException("unknown-host")
-                    device.open(host.hostId, "plus")
+                    val px = device.open(host.hostId, "plus")
+                    if (px.link.state in setOf("removed", "offline", "host-offline")) px.retryNow()
                     startHost(host.hostId, "plus")
                     return JSObject().put("status", "opened")
                 }

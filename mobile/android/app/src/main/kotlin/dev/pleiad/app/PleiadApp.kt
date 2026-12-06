@@ -115,12 +115,15 @@ class PleiadApp : Application() {
     }
 
     /** The relay ticket (role device) for one connection; null when the api has no tickets yet. Blocking. */
-    private fun relayTicket(hostId: String, keyPair: KeyPair): String? = try {
+    private fun relayTicket(hostId: String, keyPair: KeyPair): String? {
         val tenantId = device.store.host(hostId, "plus")?.cloudTenantId
-        if (tenantId != null) plus.cloudRelayTicket(tenantId, hostId, keyPair)
-        else plus.deviceTicket(hostId, keyPair)?.relay
-    } catch (e: PlusApiError) {
-        throw PlusAdmission.ticketError(e)
+        return try {
+            if (tenantId != null) plus.cloudRelayTicket(tenantId, hostId, keyPair)
+            else plus.deviceTicket(hostId, keyPair)?.relay
+        } catch (e: PlusApiError) {
+            throw if (tenantId != null) PlusAdmission.cloudTicketError(e, hostId) { plus.cloudInspect(tenantId) }
+            else PlusAdmission.ticketError(e)
+        }
     }
 
     fun deviceName(): String =

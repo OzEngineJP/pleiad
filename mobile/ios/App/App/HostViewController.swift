@@ -9,6 +9,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     let hostId: String
     let via: String
+    var onClose: (() -> Void)?
     var onOpenPair: (() -> Void)?
     private let device: RemoteDevice
     private var plusToken: Int?
@@ -79,6 +80,14 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 DispatchQueue.main.async { self?.pushAccount() }
             }
         }
+        openProxy()
+    }
+
+    private func openProxy() {
+        errorPanel?.removeFromSuperview()
+        errorPanel = nil
+        spinner.startAnimating()
+        let id = hostId
         HostViewController.worker.async { [weak self, device, via] in
             do {
                 let px = try device.open(id, via: via)
@@ -87,6 +96,15 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 NSLog("Pleiad: open host: %@", String(describing: error))
                 DispatchQueue.main.async { self?.showError(ShellTexts.hostOpenFailed) }
             }
+        }
+    }
+
+    private func closeHost() {
+        leave(forget: false)
+        if let onClose {
+            onClose()
+        } else {
+            dismiss(animated: true)
         }
     }
     func leave(forget: Bool) {
@@ -130,11 +148,18 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         label.text = text
         label.numberOfLines = 0
         label.textColor = dark ? .white : .label
-        let retry = UIButton(configuration: .plain(), primaryAction: UIAction(title: ShellTexts.backToHosts) { [weak self] _ in
+        let retry = UIButton(configuration: .plain(), primaryAction: UIAction(title: ShellTexts.retry) { [weak self] _ in
             guard let self else { return }
-            if let px = self.proxy { self.load(px) }
+            if let px = self.proxy {
+                self.load(px)
+            } else {
+                self.openProxy()
+            }
         })
-        let panel = UIStackView(arrangedSubviews: [label, retry])
+        let close = UIButton(configuration: .plain(), primaryAction: UIAction(title: ShellTexts.closeToStart) { [weak self] _ in
+            self?.closeHost()
+        })
+        let panel = UIStackView(arrangedSubviews: [label, retry, close])
         panel.axis = .vertical
         panel.spacing = 12
         panel.backgroundColor = view.backgroundColor
@@ -247,7 +272,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             pushAccount()
         case "retry": proxy?.retryNow()
         case "theme": applyTheme(m)
-        case "back": break
+        case "back": closeHost()
         case "account.state":
             replyTo(reqId, PleiadShell.plus?.stateJson() ?? .object([:]))
         case "account.login":

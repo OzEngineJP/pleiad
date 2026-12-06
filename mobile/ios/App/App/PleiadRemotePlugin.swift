@@ -37,6 +37,9 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         linkLock.lock(); pendingOpenPair = true; linkLock.unlock()
         instance?.notifyListeners("openPair", data: [:])
     }
+    static func notifyHostClosed() {
+        instance?.notifyListeners("hostClosed", data: [:])
+    }
 
     private let pairLock = NSLock()
     private var pairing: Pairing?
@@ -476,7 +479,8 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 let host = PlusHost(hostId: hostId, publicKey: key, name: "クラウド", platform: "cloud", online: true)
                 let rec = try device.store.host(hostId, via: "plus")
-                if try device.store.credentials(hostId, via: "plus") == nil || rec?.revokedAt != nil || rec?.reapproveAt != nil {
+                let existingCreds = try device.store.credentials(hostId, via: "plus")
+                if existingCreds == nil || rec?.revokedAt != nil || rec?.reapproveAt != nil {
                     guard let token = plus.idToken() else { throw PairError("plus-signed-out") }
                     let uid = plus.currentUid()
                     let handle = Pairing()
@@ -505,8 +509,11 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 } else if rec?.cloudTenantId != tenantId {
                     _ = try device.store.updateHost(hostId, via: "plus") { $0.cloudTenantId = tenantId }
                 }
-                if try device.store.credentials(hostId, via: "plus") == nil { throw UnknownHost() }
-                _ = try device.open(hostId, via: "plus")
+                let readyCreds = try device.store.credentials(hostId, via: "plus")
+                if readyCreds == nil { throw UnknownHost() }
+                let px = try device.open(hostId, via: "plus")
+                let st = px.link.state
+                if st == "removed" || st == "offline" || st == "host-offline" { px.retryNow() }
                 presentHost(hostId, via: "plus", call: call, result: ["status": "opened"])
                 return ["status": "opened"]
             case "wake":

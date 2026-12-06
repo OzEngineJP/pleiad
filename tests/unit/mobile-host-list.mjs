@@ -79,6 +79,7 @@ async function runShell({ bootResults = [], plusState = null, pairLink = null } 
   return {
     nodes, calls, document,
     emitPlus: s => { curPlus = s; for (const fn of plusListeners.get('state') ?? []) fn(s); return flush(); },
+    emitRemote: (ev, data = {}) => { for (const fn of remoteListeners.get(ev) ?? []) fn(data); return flush(); },
     emitVisibility: hidden => { document.hidden = hidden; for (const fn of docListeners.get('visibilitychange') ?? []) fn(); return flush(); },
   };
 }
@@ -121,4 +122,23 @@ export default async function (t) {
   t.ok('ペアリンクでは確認画面 #pairConfirm を開き、勝手につなぎ始めない',
     r.nodes.get('pair')?.hidden === false && r.nodes.get('pairConfirm')?.hidden === false
       && r.calls.filter(c => c[0] === 'pair').length === 0);
+
+  // 5. 窓が閉じた知らせ（hostClosed）で lastBootStatus を消し、起動画面に「もう一度」「QR」「ログイン」を出す（2.1）
+  r = await runShell({ bootResults: [{ status: 'opened' }, { status: 'opened' }], plusState: { plus: 'off', login: 'out' } });
+  t.ok('開いた直後は QR とログインを出さない',
+    r.nodes.get('bootSignIn')?.hidden === true && r.nodes.get('bootOwnRelay')?.hidden === true);
+  await r.emitRemote('hostClosed');
+  t.ok('窓が閉じた知らせで起動画面に「もう一度」「自分の中継（QR）」「ログイン」が出る',
+    r.nodes.get('boot')?.hidden === false
+      && r.nodes.get('bootRetry')?.hidden === false
+      && r.nodes.get('bootOwnRelay')?.hidden === false
+      && r.nodes.get('bootSignIn')?.hidden === false
+      && r.nodes.get('bootActions')?.hidden === false);
+  await r.emitVisibility(false);
+  t.ok('窓を閉じた直後の visibilitychange で勝手に同じ窓へ戻り直さない',
+    r.calls.filter(c => c[0] === 'boot').length === 1, JSON.stringify(r.calls));
+  r.nodes.get('bootRetry').click();
+  await new Promise(resolve => setImmediate(resolve));
+  t.ok('「もう一度」を押すと boot() をやり直せる',
+    r.calls.filter(c => c[0] === 'boot').length === 2, JSON.stringify(r.calls));
 }

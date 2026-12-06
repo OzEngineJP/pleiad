@@ -40,11 +40,17 @@ export default async function (t) {
   // ---- 起動時は覚えたホストではなく、殻の起動画面が boot() で最初の使えるホストを開く（U-5-3）
   const main = read(`${APP}/kotlin/dev/pleiad/app/MainActivity.kt`);
   const plugin = read(`${APP}/kotlin/dev/pleiad/app/PleiadRemotePlugin.kt`);
-  t.ok('前回のホストの記憶（ResumeStore）と起動時の復元（resumeLastHost）は無い。戻る口は背面へ回すだけ（一覧は無い）',
+  const pleiadApp = read(`${APP}/kotlin/dev/pleiad/app/PleiadApp.kt`);
+  t.ok('前回のホストの記憶（ResumeStore）と起動時の復元（resumeLastHost）は無い。back はホストの窓を閉じて起動画面へ hostClosed を知らせる',
     !fs.existsSync(path.join(ROOT, APP, 'kotlin/dev/pleiad/app/ResumeStore.kt'))
       && !/ResumeStore/.test(host + plugin + main) && !/resumeLastHost|ResumePolicy\.decide/.test(main)
-      && /"back" -> backToList\(\)/.test(host) && /private fun backToList\(\) \{\s+runOnUiThread \{ moveTaskToBack\(true\) \}/.test(host)
+      && /"back" -> backToList\(\)/.test(host)
+      && /private fun backToList\(\) \{[\s\S]*?PleiadRemotePlugin\.notifyHostClosed\(\)[\s\S]*?finish\(\)/.test(host)
+      && plugin.includes('notifyListeners("hostClosed"')
       && /val w = web \?: return backToList\(\)/.test(host) && /if \(result != "true"\) moveTaskToBack\(true\)/.test(host));
+  t.ok('Android のクラウドホストは cloudTicketError + cloudInspect を使い、bootCloud open で removed/offline/host-offline なら retryNow する',
+    pleiadApp.includes('PlusAdmission.cloudTicketError(') && pleiadApp.includes('plus.cloudInspect(')
+      && /val px = device\.open\(host\.hostId, "plus"\)[\s\S]*px\.retryNow\(\)/.test(plugin));
   const ini = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/InitialHost.kt');
   t.ok('Android の boot: 最初の使える PC（Plus → 自前の中継）→ 無ければ個人ワークスペースのクラウドホスト（cloudPhoneTickets 時のみ）を確認・起こす・待つ',
     /fun boot\(call: PluginCall\)/.test(plugin) && /InitialHost\.choose\(/.test(plugin) && /InitialHost\.cloudAction\(/.test(plugin)

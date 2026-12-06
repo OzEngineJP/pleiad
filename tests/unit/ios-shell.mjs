@@ -57,10 +57,20 @@ export default async function (t) {
   const remoteCalls = [...www.matchAll(/Remote\??\.(\w+)\(/g)].map(m => m[1]).filter(n => !n.startsWith('notify') && n !== 'addListener');
   t.ok('www の PleiadRemote 呼出しはどれも iOS が受ける', remoteCalls.length > 0 && remoteCalls.every(n => methods.includes(n)), remoteCalls.join());
   const host = read(`${APP}/HostViewController.swift`);
-  t.ok('ネイティブでも窓・main frame・オリジンを確認し、back で onLeave しな（殻へ戻らない）',
+  const bridgeSrc = read(`${APP}/PleiadBridgeViewController.swift`);
+  const shellSrc = read(`${APP}/PleiadShell.swift`);
+  t.ok('ネイティブでも窓・main frame・オリジンを確認し、back で leave(forget: false) の後 dismiss して hostClosed を知らせる',
     host.includes('message.webView === web') && host.includes('message.frameInfo.isMainFrame')
       && host.includes('message.frameInfo.securityOrigin') && host.includes('== origin')
-      && !host.includes('import Capacitor') && /case "back":\s*break/.test(host) && !/onLeave/.test(host));
+      && !host.includes('import Capacitor') && /case "back":\s*closeHost\(\)/.test(host)
+      && /func closeHost\(\)[\s\S]*leave\(forget: false\)/.test(host)
+      && host.includes('ShellTexts.retry') && host.includes('ShellTexts.closeToStart')
+      && /func closeHostWindow\([\s\S]*host\.leave\(forget: false\)[\s\S]*host\.dismiss\(animated: true\)/.test(bridgeSrc)
+      && bridgeSrc.includes('PleiadRemotePlugin.notifyHostClosed()')
+      && plugin.includes('notifyListeners("hostClosed"'));
+  t.ok('iOS のクラウドホストは cloudTicketError + cloudInspect を使い、bootCloud open で removed/offline/host-offline なら retryNow する',
+    shellSrc.includes('PlusAdmission.cloudTicketError(') && shellSrc.includes('plus.cloudInspect(')
+      && /let px = try device\.open\(hostId, via: "plus"\)[\s\S]*px\.retryNow\(\)/.test(plugin));
   t.ok('殻は info に OS の印を入れない', !host.includes('"platform"'));
   const pbx = read('mobile/ios/App/App.xcodeproj/project.pbxproj');
   const dir = fileURLToPath(new URL(`../../${APP}/`, import.meta.url));

@@ -41,6 +41,31 @@ class PlusAdmissionTest {
         assertEquals("plus-no-relay", PlusAdmission.ticketError(PlusApiError(403, "not_plus")).code)
         // Plus is paused: like the relay's 4401 'plus unavailable'
         assertEquals("plus-paused", PlusAdmission.ticketError(PlusApiError(503, "unavailable")).code)
+        // Cloud hosts: 503 (or cloud_host_not_running) retries as host-offline; PC hosts keep 404 -> unknown-host and 503 -> plus-paused
+        assertEquals("host-offline", PlusAdmission.ticketError(PlusApiError(503, "cloud_host_not_running")).code)
+        assertEquals("host-offline", PlusAdmission.ticketError(PlusApiError(503, "unavailable"), cloud = true).code)
+        assertEquals("host-offline", PlusAdmission.cloudTicketError(PlusApiError(503, "cloud_host_not_running"), "h1") {
+            throw AssertionError("503 should not call cloudInspect")
+        }.code)
+        // Cloud host 404 checks cloudInspect before marking unknown-host (removed)
+        assertEquals("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            JSONObject("""{"state":"stopped"}""")
+        }.code)
+        assertEquals("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            JSONObject("""{"state":"starting"}""")
+        }.code)
+        assertEquals("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            JSONObject("""{"state":"running","reason":"host_unreachable","relayHostId":"h1"}""")
+        }.code)
+        assertEquals("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(503, "unavailable")
+        }.code)
+        assertEquals("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            JSONObject("""{"state":"running","relayHostId":"h2"}""")
+        }.code)
+        assertEquals("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(404, "not_found")
+        }.code)
         val other = PlusAdmission.ticketError(PlusApiError(500, "internal"))
         assertEquals("unreachable", other.code)
         assertEquals("ticket-500", other.detail)

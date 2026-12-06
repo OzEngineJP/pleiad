@@ -780,15 +780,45 @@ public enum PlusAdmission {
     /**
      * A failed ticket issue, told like the relay's close reasons: 426 → update the app; 404 / 403 host_removed → the host
      * is not on the account (any more; 4401 'host'); 403 account_disabled / not_plus → the account cannot use the relay
-     * (4401 'account'); 503 → Plus is paused (4401 'plus unavailable'); else unreachable.
+     * (4401 'account'); 503 → host-offline for cloud hosts (or cloud_host_not_running), else Plus is paused (4401
+     * 'plus unavailable'); else unreachable.
      */
-    public static func ticketError(_ e: PlusApiError) -> PairError {
+    public static func ticketError(_ e: PlusApiError, cloud: Bool = false) -> PairError {
         if (e.status == 401 || e.status == 403) && e.code == "reauth_required" { return PairError("reauth-required", e.code) }
         if e.status == 426 { return PairError("plus-update", e.code) }
         if e.status == 404 || (e.status == 403 && e.code == "host_removed") { return PairError("unknown-host", e.code) }
         if e.status == 403 && (e.code == "account_disabled" || e.code == "not_plus") { return PairError("plus-no-relay", e.code) }
+        if e.status == 503 && (cloud || e.code == "cloud_host_not_running") { return PairError("host-offline", e.code) }
         if e.status == 503 { return PairError("plus-paused", e.code) }
         return PairError("unreachable", "ticket-\(e.status)")
+    }
+
+    /**
+     * A failed ticket issue for a cloud host (has cloudTenantId): 503 retries as host-offline, and 404 checks
+     * cloudInspect before declaring the host removed (a sleeping/starting/unreachable cloud host retries as host-offline).
+     */
+    public static func cloudTicketError(_ e: PlusApiError, hostId: String, inspect: () throws -> JSON) -> PairError {
+        guard e.status == 404 else { return ticketError(e, cloud: true) }
+        do {
+            let body = try inspect()
+            let cloud = InitialHost.cloudFromApi(status: 200, body: body)
+            if cloud.pending { return PairError("unknown-host", e.code) }
+            if let currentId = cloud.relayHostId, currentId != hostId { return PairError("unknown-host", e.code) }
+            return PairError("host-offline", e.code)
+        } catch let ie as PlusApiError {
+            if ie.status == 404 { return PairError("unknown-host", e.code) }
+            if ie.status == 403 && (ie.code == "cloud_hosts_pending" || ie.code == "host_removed") {
+                return PairError("unknown-host", e.code)
+            }
+            if ie.status == 403 && (ie.code == "account_disabled" || ie.code == "not_plus") {
+                return PairError("plus-no-relay", ie.code)
+            }
+            return PairError("host-offline", e.code)
+        } catch let pe as PairError {
+            return pe.code == "plus-signed-out" ? pe : PairError("host-offline", e.code)
+        } catch {
+            return PairError("host-offline", e.code)
+        }
     }
 
     /// The relay closed during the handshake: 4401 'update required' means the relay takes tickets only.

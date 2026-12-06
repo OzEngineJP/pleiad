@@ -39,6 +39,7 @@
   let booting = false;
   let bootAgain = false;
   let lastBootStatus = null;
+  let hostClosedIdle = false;
   let reauthNeeded = false;
   let reauthRetried = false;
   let bootWaitingApproval = false;
@@ -66,12 +67,34 @@
     $('bootSignIn').disabled = blocked;
   }
 
+  function paintClosedBoot() {
+    bootText('boot.closed', {
+      retry: true,
+      signIn: true,
+      signInKey: pstate?.login === 'in' ? 'plus.reauth' : 'plus.signin',
+      ownRelay: true,
+    });
+    paintBootControls();
+  }
+
+  function onHostClosed() {
+    lastBootStatus = null;
+    hostClosedIdle = true;
+    reauthNeeded = false;
+    reauthRetried = false;
+    bootWaitingApproval = false;
+    if (!$('pair').hidden) return;
+    show('boot');
+    paintClosedBoot();
+  }
+
   async function boot() {
     if (!Remote?.boot) return;
     if (!$('pair').hidden) return;
     if (booting) { bootAgain = true; return; }
     booting = true;
     bootAgain = false;
+    hostClosedIdle = false;
     bootWaitingApproval = false;
     bootText('boot.connecting');
     try {
@@ -171,7 +194,7 @@
       } catch {}
     }
     show('boot');
-    if (lastBootStatus !== 'opened') boot();
+    if (lastBootStatus !== 'opened' && !hostClosedIdle) boot();
   }
 
   async function scan() {
@@ -227,6 +250,7 @@
       const { host } = await Remote.pair({ payload });
       pairingActive = false;
       lastBootStatus = 'opened';
+      hostClosedIdle = false;
       show('boot');
       bootText('boot.connecting', { retry: true });
       await Remote.open({ hostId: host.hostId, via: host.via || 'own' });
@@ -369,6 +393,10 @@
         boot();
       } else if (!reauthNeeded && lastBootStatus === 'signed-out' && next.login === 'in') {
         boot();
+      } else if (hostClosedIdle && prevLogin !== 'in' && next.login === 'in') {
+        boot();
+      } else if (hostClosedIdle) {
+        paintClosedBoot();
       }
     }
   }
@@ -586,6 +614,7 @@
     Remote.addListener('pairCode', onPairCode);
     Remote.addListener('pairLink', () => { takeLink(); });
     Remote.addListener('openPair', () => { takeOpenPairAsk(); });
+    Remote.addListener('hostClosed', onHostClosed);
     Remote.info().then(i => { $('plain').hidden = i.encrypted !== false; }).catch(() => {});
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) return;
@@ -594,7 +623,7 @@
         if (linked) return;
         return takeOpenPairAsk();
       }).then(handled => {
-        if (!handled && !$('boot').hidden && lastBootStatus !== 'opened' && !booting && !bootWaitingApproval) boot();
+        if (!handled && !$('boot').hidden && lastBootStatus !== 'opened' && !hostClosedIdle && !booting && !bootWaitingApproval) boot();
       }).catch(() => {});
     });
   }

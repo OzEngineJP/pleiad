@@ -614,9 +614,14 @@ class HostActivity : ComponentActivity() {
         try { r.postMessage(JSONObject().put("type", "status").put("status", s.toJson()).toString()) } catch (_: Exception) {}
     }
 
-    /** The user left the chat: the app steps back (there is no host list to return to; the next start opens the chat again). */
+    /** Close this host window and return to the start screen (same on Android and iOS). */
     private fun backToList() {
-        runOnUiThread { moveTaskToBack(true) }
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            (application as PleiadApp).hostWindowOpen = false
+            PleiadRemotePlugin.notifyHostClosed()
+            finish()
+        }
     }
 
     private fun offerBack() {
