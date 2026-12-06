@@ -15,7 +15,7 @@ import { createChAttachments } from './ch-attachments.mjs';
 import { DRAFT_STORE, parseDrafts, serializeDrafts } from './ch-attach-model.mjs';
 import { createNextActions } from './next-actions.mjs';
 
-// ---- 書きかけ（端末の localStorage。入力欄どうしで共有する 1 つの入れ物。スレッドの入力欄 thread-composer.mjs も同じものを使う）
+// ---- 書きかけ（端末の localStorage。入力欄どうしで共有する 1 つの入れ物。スレッドの入力欄 web/ui/channels/ChannelComposer.tsx も同じものを使う）
 let drafts = null;
 export const draftStore = () => (drafts ??= parseDrafts((() => { try { return localStorage.getItem(DRAFT_STORE); } catch { return null; } })()));
 export function removeChannelDrafts(channelId) {

@@ -10,9 +10,10 @@
 //   - ctx.actorWorkspaceId … 主体のワークスペース（作る bot・会話に付ける。個人は null）
 //   - AI が最上位の入力の欄（sessionId・parentSessionId・sourceSessionId・sessionIds）でほかのワークスペースの会話を名指したら、
 //     無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。人は断らない（画面は今のワークスペースの会話しか並べない）。
-//     入れ子の欄（routines の schedule.scope.sessionIds など）はここでは見ない
+//     入れ子の欄は、routines の trigger.scope.sessionIds だけを見る（イベントのトリガが見張る会話。ほかの入れ子の欄はここでは見ない）
 //   - 共有ホストのメンバー（ホストのオーナーではない人。createFixedScopeNarrow の nonOwner）は、人でも同じ欄で断る（firstOutsideSession）。
 //     オーナーは断らない（画面が今のワークスペースの会話しか並べないので、自分の別のワークスペースの会話は名指さない）
+//   - 持ち物（チャンネル・bot の定義・ToDo・記憶の bot の層・brain）も同じ形で閉じる。下の「持ち物」の節
 //   - ctx.sessionInWorkspace(id)（AI だけ）… op が入力の欄の外で選んだ会話（sessions.send の転送先）が同じ所かを、op の中で確かめる
 //   - ctx.delegation（委譲のタスク。delegation.* の op のときだけ）… 一覧は、依頼元の会話がそのワークスペースのタスクだけ。
 //     AI の get・instructions は、依頼元が外のタスクを無いタスク（TASK_NOT_FOUND）にする。
@@ -28,6 +29,9 @@ export function namedSessions(args) {
   if (!args || typeof args !== 'object') return [];
   const ids = SESSION_ARG_KEYS.map((key) => args[key]);
   if (Array.isArray(args.sessionIds)) ids.push(...args.sessionIds);
+  // routines.create・update のイベントのトリガが見張る会話（trigger.scope.sessionIds。scope: 'all' は文字列で、ここには入らない）
+  const watched = args.trigger?.scope?.sessionIds;
+  if (Array.isArray(watched)) ids.push(...watched);
   return [...new Set(ids.filter((id) => typeof id === 'string' && id))];
 }
 
@@ -69,15 +73,156 @@ export function narrowDelegation(delegation, allowed, { workspaceId, agent }) {
   };
 }
 
+// ---- 持ち物（チャンネル・bot の定義・記憶・ToDo・brain）。bot とそのチャンネルは、作ったワークスペースのもの（bot.workspaceId。個人は無し）。
+// 組み込みの bot（plain。「bot なし」）はどのワークスペースにも居る。チャンネルの持ち主は channel.workspaceId（無ければ個人。DM は bot に従う。一時チャットは個人）。
+//   - AI が最上位の入力の欄でほかのワークスペースのチャンネル・bot を名指したら、無いものと同じ CHANNEL_NOT_FOUND・BOT_NOT_FOUND で断る（在ることを明かさない）。
+//     無い id は断らない（handler が自分の「無い」で答える）。人は断らない（画面は今のワークスペースのものしか並べない）
+//   - ctx.workspaceScope … 一覧・検索を主体のワークスペースへ狭める部品（AI・人どちらにも渡す。handler が使う）
+
+/** チャンネルを名指す、最上位の入力の欄 */
+export const CHANNEL_ARG_KEYS = Object.freeze(['channelId']);
+/** bot を名指す、最上位の入力の欄（どの op でも） */
+export const BOT_ARG_KEYS = Object.freeze(['botId']);
+/** bot の id の並びの欄（チャンネルのメンバー・起こす bot の確認） */
+export const BOT_LIST_ARG_KEYS = Object.freeze(['members', 'confirmedWake']);
+/** routines.* だけでルーティンを指す欄 */
+export const ROUTINE_ARG_KEYS = Object.freeze(['routineId']);
+/** channels.* だけで bot を指す欄（投稿・予約投稿の宛先）と、memory.* だけで bot を指す欄（記憶の層） */
+const BOT_ARG_KEYS_BY_AREA = Object.freeze({ channels: ['to'], memory: ['layer'] });
+/** id の欄に入るが、bot・チャンネルの id ではない呼び名 */
+const ALIASES = new Set(['self', 'plain', 'home', 'user', 'you', 'here', 'everyone']);
+
+/**
+ * 入力が名指すチャンネル・bot・ルーティンの id（重なりなし。呼び名は除く）。op の領域（channels・memory・routines）で見る欄が増える。
+ * bots.update の pulse.channelId（心拍の投稿先）も、チャンネルを名指す欄として拾う
+ */
+export function namedBelongings(args, op) {
+  const out = { channelIds: [], botIds: [], routineIds: [] };
+  if (!args || typeof args !== 'object') return out;
+  const area = typeof op?.id === 'string' ? op.id.split('.')[0] : '';
+  const text = (v) => (typeof v === 'string' && v && !ALIASES.has(v) ? [v] : []);
+  for (const key of CHANNEL_ARG_KEYS) out.channelIds.push(...text(args[key]));
+  if (area === 'bots') out.channelIds.push(...text(args.pulse?.channelId));
+  if (area === 'routines') for (const key of ROUTINE_ARG_KEYS) out.routineIds.push(...text(args[key]));
+  for (const key of [...BOT_ARG_KEYS, ...(BOT_ARG_KEYS_BY_AREA[area] ?? [])]) out.botIds.push(...text(args[key]));
+  for (const key of BOT_LIST_ARG_KEYS) if (Array.isArray(args[key])) for (const v of args[key]) out.botIds.push(...text(v));
+  out.channelIds = [...new Set(out.channelIds)];
+  out.botIds = [...new Set(out.botIds)];
+  out.routineIds = [...new Set(out.routineIds)];
+  return out;
+}
+
+/**
+ * 持ち物を主体のワークスペースへ狭める部品（ctx.workspaceScope）。
+ * @param {object} o
+ * @param {string|null} o.workspaceId 主体のワークスペース（個人は null）
+ * @param {boolean} o.enforce AI の呼び出しか（名指しの断りは AI だけ）
+ * @param {object} o.belongings サーバーの持ち物の引き当て
+ * @param {(id: string) => Promise<{ workspaceId?: string|null, plain?: boolean }|null>} o.belongings.bot bot の持ち主（無ければ null）
+ * @param {() => Promise<object[]>} o.belongings.bots bot の一覧（workspaceId・plain つき）
+ * @param {(id: string) => Promise<{ workspaceId?: string|null }|null>} o.belongings.channel チャンネルの持ち主（無ければ null。'home' は一時チャット）
+ * @param {(id: string) => Promise<object|null>} [o.belongings.routine] ルーティン（無ければ null）
+ * @param {(routine: object) => Promise<string|null>} [o.belongings.routineWorkspace] ルーティンのワークスペース（core/routines/workspace.mjs の決まり。個人は null）
+ * @param {(id: string) => Promise<boolean>} [o.sessionInWorkspace] 会話がこのワークスペースのものか（通知の絞り込み。人にも AI にも使う）
+ * @param {string} [o.locale]
+ */
+export function createBelongingsScope({ workspaceId, enforce, belongings, sessionInWorkspace, locale }) {
+  const ws = workspaceId ?? null;
+  const same = (value) => (value ?? null) === ws;
+  const botVisible = (bot) => Boolean(bot) && (bot.plain === true || same(bot.workspaceId));
+  const channelVisible = (channel) => Boolean(channel) && same(channel.workspaceId);
+  // 無い id は「見える」に数える（handler が自分の BOT_NOT_FOUND・CHANNEL_NOT_FOUND で答え、ここでは在り方を明かさない）
+  const botInWorkspace = async (id) => { const b = await belongings.bot(id).catch(() => null); return !b || botVisible(b); };
+  const channelInWorkspace = async (id) => { const c = await belongings.channel(id).catch(() => null); return !c || channelVisible(c); };
+  // ルーティンの持ち主は、動かす bot（plain なら投稿先のチャンネル）で決まる。引けなければ見えないものに数える（一覧）
+  const routineVisible = async (routine) => (belongings.routineWorkspace ? same(await belongings.routineWorkspace(routine)) : true);
+  const routineInWorkspace = async (id) => {
+    const r = await Promise.resolve(belongings.routine?.(id)).catch(() => null);
+    return !r || routineVisible(r).catch(() => false);
+  };
+  /**
+   * 通知の行がこのワークスペースのものか。チャンネルを指す行はチャンネルの持ち主で決める（bot のスレッドの会話はチャンネルに従う）。
+   * チャンネルを指さずに会話を指す行は、会話の持ち主で決める。どちらも指さない行（同期・リモートの端末の待ち）は host の行（持ち主の端末の話）なので、
+   * 人の画面にはどこでも見せ、AI には個人の所の AI にだけ見せる（チームの AI は読めず、markRead の対象にもならない）。
+   * 引けない（消えた）チャンネル・会話の行は個人のものとして数える
+   */
+  const notificationVisible = async (row) => {
+    const { sessionId, channelId } = row?.target ?? {};
+    if (channelId) { const c = await belongings.channel(channelId).catch(() => null); return same(c?.workspaceId ?? null); }
+    if (sessionId) return sessionInWorkspace ? Boolean(await sessionInWorkspace(sessionId).catch(() => false)) : true;
+    return enforce ? ws === null : true;
+  };
+  return {
+    workspaceId: ws, enforce: Boolean(enforce), botVisible, channelVisible, botInWorkspace, channelInWorkspace, routineInWorkspace, notificationVisible,
+    /** このワークスペースの bot の id（記憶の層・一覧の絞り込み） */
+    botIds: async () => (await belongings.bots()).filter(botVisible).map((b) => b.id),
+    /** ルーティンの一覧を、このワークスペースのものだけにする */
+    async filterRoutines(list) {
+      const out = [];
+      for (const r of list ?? []) if (await routineVisible(r).catch(() => false)) out.push(r);
+      return out;
+    },
+    /** 受信箱（ctx.notifications）を、このワークスペースの通知だけを見る・既読にするものへ狭める */
+    notifications: (inbox) => narrowNotifications(inbox, notificationVisible),
+    /** 名指した持ち物がほかのワークスペースにあれば、無いものと同じに断る */
+    async refuseOutside(args, op) {
+      const { channelIds, botIds, routineIds } = namedBelongings(args, op);
+      for (const id of routineIds) if (!(await routineInWorkspace(id))) throw new OpError('ROUTINE_NOT_FOUND', agentT(locale, 'ops.errors.ROUTINE_NOT_FOUND', { id }));
+      for (const id of channelIds) if (!(await channelInWorkspace(id))) throw new OpError('CHANNEL_NOT_FOUND', agentT(locale, 'ops.errors.CHANNEL_NOT_FOUND', { id }));
+      for (const id of botIds) if (!(await botInWorkspace(id))) throw new OpError('BOT_NOT_FOUND', agentT(locale, 'ops.errors.BOT_NOT_FOUND', { id }));
+    },
+  };
+}
+
+/**
+ * 受信箱（core/notifications.mjs の list・counts・markRead）を、見える行だけに狭める。
+ * 受信箱は上限 200 件程度なので、頁をめくって見える行を集める（hasMore・before の seq は元のまま使える）。
+ * 件数（unread・waiting）は見える行から数え直す。既読は、見える行の id だけを元の markRead に渡す（all も、ids も）
+ * @param {object} inbox 元の受信箱
+ * @param {(row: object) => Promise<boolean>} visible 行が見えるか
+ */
+export function narrowNotifications(inbox, visible) {
+  const PAGE = 100;
+  async function collect({ filter = 'all', before = null, want = Infinity } = {}) {
+    const rows = [];
+    let cursor = before ?? null;
+    for (;;) {
+      const page = inbox.list({ filter, before: cursor, limit: PAGE });
+      for (const row of page.items) if (await visible(row)) rows.push(row);
+      cursor = page.items.at(-1)?.seq;
+      if (rows.length >= want) return { rows, more: true };
+      if (!page.hasMore || cursor == null) return { rows, more: false };
+    }
+  }
+  const countsOf = (rows) => ({ unread: rows.filter((r) => r.unread).length, waiting: rows.filter((r) => r.kind === 'wait' && r.resolvedAt === undefined).length });
+  const counts = async () => countsOf((await collect()).rows);
+  return {
+    async list({ filter = 'all', before = null, limit = 50 } = {}) {
+      const size = Math.min(Math.max(Math.trunc(limit) || 50, 1), PAGE);
+      const { rows } = await collect({ filter, before: Number.isFinite(before) ? before : null, want: size + 1 });
+      return { items: rows.slice(0, size), hasMore: rows.length > size, ...(await counts()) };
+    },
+    counts,
+    async markRead({ ids = null, all = false } = {}) {
+      const { rows } = await collect();
+      const named = new Set(Array.isArray(ids) ? ids : []);
+      const mine = rows.filter((r) => r.unread && (all || named.has(r.id))).map((r) => r.id);
+      return mine.length ? inbox.markRead({ ids: mine }) : { changed: 0 };
+    },
+  };
+}
+
 /**
  * 人の画面（ワークスペースを固定した呼び出し）の関所。ctx.sessions・ctx.app は呼び出し元が先に狭めて渡すので、
- * ここでは委譲の一覧だけを狭める（親もタスクも名指さない一覧のとき）
+ * ここでは委譲の一覧（親もタスクも名指さない一覧のとき）と、持ち物の絞り込み（ctx.workspaceScope）を渡す
  * @param {object} o
  * @param {string|null} o.workspaceId
  * @param {object} o.delegation 元の ctx.delegation
  * @param {(workspaceId: string|null) => Promise<(id: string) => boolean>} o.access
+ * @param {object} [o.belongings] createBelongingsScope の belongings（渡せば ctx.workspaceScope を渡す）
+ * @param {string} [o.locale]
  */
-export function createFixedScopeNarrow({ workspaceId, delegation, access, nonOwner = false, locale }) {
+export function createFixedScopeNarrow({ workspaceId, delegation, access, belongings, nonOwner = false, locale }) {
   return async (actor, args, op) => {
     // 共有ホストのメンバー（ホストのオーナーではない人）が、入っていないワークスペースの会話を id で名指したら、
     // 無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。オーナーは断らない（次の行へ進む）
@@ -85,8 +230,15 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, nonOwn
       const outside = await firstOutsideSession(args, await access(workspaceId));
       if (outside) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id: outside }));
     }
-    if (!readsDelegation(op) || args?.parentSessionId || args?.taskIds) return null;
-    return { delegation: narrowDelegation(delegation, await access(workspaceId), { workspaceId, agent: false }) };
+    const narrowed = {};
+    if (belongings) {
+      narrowed.workspaceScope = createBelongingsScope({ workspaceId, enforce: nonOwner, belongings, locale,
+        sessionInWorkspace: async (id) => (await access(workspaceId))(id) });
+    }
+    if (readsDelegation(op) && !args?.parentSessionId && !args?.taskIds) {
+      narrowed.delegation = narrowDelegation(delegation, await access(workspaceId), { workspaceId, agent: false });
+    }
+    return Object.keys(narrowed).length ? narrowed : null;
   };
 }
 
@@ -97,11 +249,12 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, nonOwn
  * @param {(workspaceId: string|null) => object} o.sessionsFor そのワークスペースに狭めた ctx.sessions
  * @param {(workspaceId: string|null) => object} o.appFor そのワークスペースに狭めた ctx.app
  * @param {object} [o.delegation] 元の ctx.delegation（渡せば delegation.* の op のときに狭める）
+ * @param {object} [o.belongings] チャンネル・bot の持ち主の引き当て（createBelongingsScope。渡せば AI の名指しを断り、ctx.workspaceScope を渡す）
  * @param {string} [o.locale] 断るときの文の言語
  * @returns {(actor: object, args: object, op?: object) => Promise<{ actorWorkspaceId: string|null, sessions: object, app: object, delegation?: object,
  *   sessionInWorkspace?: (id: string) => Promise<boolean> }>}
  */
-export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, delegation, locale }) {
+export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, delegation, belongings, locale }) {
   return async (actor, args, op) => {
     const workspaceId = (await workspaceOfActor(actor, op)) ?? null;
     const agent = actor?.by === 'agent';
@@ -115,7 +268,9 @@ export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor,
         if (outside) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id: outside }));
       }
     }
-    const narrowed = { actorWorkspaceId: workspaceId, sessions: sessionsFor(workspaceId), app: appFor(workspaceId) };
+    const scope = belongings ? createBelongingsScope({ workspaceId, enforce: agent, belongings, locale, sessionInWorkspace: async (id) => (await allowedHere())(id) }) : null;
+    if (agent && scope) await scope.refuseOutside(args, op);
+    const narrowed = { actorWorkspaceId: workspaceId, sessions: sessionsFor(workspaceId), app: appFor(workspaceId), ...(scope ? { workspaceScope: scope } : {}) };
     // AI の op が入力の欄の外で会話を選んだとき（sessions.send の転送先など）に、同じ所の会話かを確かめる
     if (agent) narrowed.sessionInWorkspace = async (id) => (await allowedHere())(id);
     // 人（束縛されない CLI・HTTP）は、画面と同じく名指さない一覧だけを狭める

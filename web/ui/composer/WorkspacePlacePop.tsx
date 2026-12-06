@@ -171,12 +171,17 @@ function FolderSection({ state }: { state: PlaceState }) {
 
   const chooseFolder = async () => {
     setError('');
-    // デスクトップ版は OS のダイアログ。ブラウザー版はサーバーが返す一覧を面の中で辿る
+    // デスクトップ版でメインが手元のときだけ OS のダイアログ（選んだ値も verify で確かめてから保存する）。
+    // 別のホストやブラウザー版は、メインのホストの一覧を辿る FolderBrowser を開く
     const desktop = (window as Loose).plyDesktop;
-    if (desktop?.chooseFolder) {
+    const mainIsLocal = !d.place || d.place.mainHostId === d.place.localHostId;
+    if (mainIsLocal && desktop?.chooseFolder) {
       const picked = await desktop.chooseFolder().catch(() => null);
       const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
-      if (chosen) commit(chosen);
+      if (chosen) {
+        if (inputRef.current) inputRef.current.value = chosen;
+        void verify(chosen);
+      }
       return;
     }
     setBrowseFrom({ dir: cwd, n: (browseFrom?.n ?? 0) + 1 });
@@ -188,6 +193,30 @@ function FolderSection({ state }: { state: PlaceState }) {
   const recentLabel = t('composer.cwd.recent');
 
   if (d.place?.folderUnavailable) return <p className="cnote">{t('composer.place.folderUnavailable')}</p>;
+
+  if (Array.isArray(d.allowedFolders)) {
+    const allowed = d.allowedFolders as { path: string; accessLabel?: string }[];
+    const title = t('channels:bot.folders.title');
+    if (d.unlimitedFolders) return <>
+      <div className="chead">{title}</div>
+      <div className="clistbox" role="listbox" aria-label={title}>
+        <Option on main={t('channels:bot.folders.all')} onPick={() => undefined} />
+      </div>
+      {allowed.length > 0 && <div className="clistbox folders-off" role="listbox" aria-disabled="true" style={{ opacity: .45, pointerEvents: 'none' }}>
+        {allowed.map(folder => <Option key={folder.path} main={baseName(folder.path)} sub={folder.path}
+          right={folder.accessLabel ?? ''} title={folder.path} onPick={() => undefined} />)}
+      </div>}
+    </>;
+    return <>
+      <div className="chead">{title}</div>
+      {allowed.length
+        ? <div className="clistbox" role="listbox" aria-label={title}>
+          {allowed.map(folder => <Option key={folder.path} on={folder.path === cwd} main={baseName(folder.path)} sub={folder.path}
+            right={folder.accessLabel ?? ''} title={folder.path} onPick={() => commit(folder.path)} />)}
+        </div>
+        : <p className="cnote">{t('channels:bot.folders.none')}</p>}
+    </>;
+  }
 
   return <>
     {current && <div className="wt-splitbar">

@@ -473,6 +473,43 @@ export async function moveStatus(from, to) {
   });
 }
 
+// ---- 状態グループの改名の記録（status-renames.json） --------------------------
+// 複数のホストの画面（web/status-rename-repair.mjs）が、改名の時に届かなかったホストの旧名を直すための記録。
+// statuses.json の中には置かない: 古い版は statuses.json の最上位のキーを全部「状態の名前」として読む（getStatusEntries）ので、
+// 足した欄が「renames」という空のグループとして古い版の一覧に出てしまう。別のファイルなら古い版は読まない・触らない。
+// 形は { version: 1, renames: [{ from, to, at, by }] }（to は null = グループの削除。at は ISO 時刻）。人の操作だけを残す（AI の改名は残さない）。
+// 保持は STATUS_RENAME_RETENTION_MS（書くとき・読むときに古いものを落とす）と STATUS_RENAME_MAX 件（多ければ古い方から）。
+const STATUS_RENAMES = path.join(DIR, "status-renames.json");
+const statusRenames = jsonFile(STATUS_RENAMES);
+export const STATUS_RENAME_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+export const STATUS_RENAME_MAX = 200;
+
+const cleanRename = (r) => {
+  const at = typeof r?.at === "string" ? Date.parse(r.at) : NaN;
+  if (typeof r?.from !== "string" || !r.from || !Number.isFinite(at)) return null;
+  return { from: r.from, to: typeof r.to === "string" && r.to ? r.to : null, at: new Date(at).toISOString(), by: r.by === "agent" ? "agent" : "human" };
+};
+const liveRenames = (list, now) => (Array.isArray(list) ? list : []).map(cleanRename)
+  .filter((r) => r && now - Date.parse(r.at) <= STATUS_RENAME_RETENTION_MS)
+  .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-STATUS_RENAME_MAX);
+
+/** 保持の中にある改名の記録（古い順）。画面が各ホストから読んで、旧名のままのホストを直すのに使う */
+export async function getStatusRenames({ now = Date.now() } = {}) {
+  return liveRenames((await statusRenames.read()).renames, now);
+}
+
+/** 人の改名・削除を 1 件残す。to が空なら削除。AI の操作（by が human でない）は残さない */
+export async function recordStatusRename({ from, to, by = "human", at = new Date().toISOString(), now = Date.now() }) {
+  if (by !== "human") return null;
+  return exclusive(async () => {
+    const entry = cleanRename({ from, to, at, by });
+    if (!entry) return null;
+    const current = await statusRenames.read();
+    await statusRenames.write({ ...current, version: 1, renames: liveRenames([...(current.renames ?? []), entry], now) });
+    return entry;
+  });
+}
+
 export async function get(sessionId) {
   const all = await load();
   return all[sessionId] ?? { history: [] };

@@ -39,15 +39,15 @@ import { createSideTabs } from './side-tabs.mjs';
 import { createFeed } from './feed.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
-import { createDeleteConfirmation } from './bot-delete.mjs';
 import { openChannelSettings } from './feed-settings.mjs';
+import { remoteInfo } from '../remote-badge.mjs';
+import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation } from '../generated/react.mjs';
 
 /** WS の出来事のうち、この画面が受けるもの（core/protocol.mjs の EVENTS）。ほかの出来事も部品の onEvent には全部届く（permission など） */
 export const CHANNEL_EVENTS = new Set([
   'channelsChanged', 'channelPost', 'channelReaction', 'channelThread', 'channelRead', 'botNextActionsChanged', 'botsChanged', 'memoryChanged', 'brainChanged', 'routinesChanged',
 ]);
 
-import { createBotPage } from './bot-page.mjs';
 import { createRoutineSheet } from './routine-sheet.mjs';
 
 export function setupChannels(services, { legacyEvents = true } = {}) {
@@ -58,7 +58,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const controller = new AbortController();
   const { signal } = controller;
   const parts = [];
-  parts.push(createDeleteConfirmation(host));
+  parts.push((host.createDeleteConfirmation ?? defaultCreateDeleteConfirmation)(host));
   host.openChannelSettings = async (channel, returnTo) => {
     const got = channel.kind === 'dm' ? null : await host.invoke('bots.list', {});
     return openChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
@@ -89,7 +89,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   parts.push(thread);
 
   // W4 bot のページ（show({ kind: 'bot', id })。id が 'new' なら作る画面）
-  parts.push(createBotPage(host));
+  const body = document.getElementById('channelsBody');
+  parts.push((host.createBotPage ?? defaultCreateBotPage)(host, body));
 
   // ルーティンの編集。旧一覧が送るイベントもこの入口につなぐ。
   let beforeRoutine = null;
@@ -106,7 +107,6 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const each = (name, ...args) => { for (const part of parts) part[name]?.(...args); };
   // 面を切り替えたら、メインはその面で最後に開いたものへ戻る。bot の面で何も開いていなければ最初の bot の DM か初めての bot の段
   let showing = false;   // show() の中の切り替え（開く先はその show が決める）
-  const body = document.getElementById('channelsBody');
   const list = document.getElementById('groups');
   let access;
   let requestedView;
@@ -251,7 +251,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     },
     hide() { each('hide'); tabs.set('chats'); },
     sideTabChanged(tab) { each('sideTabChanged', tab); },
-    /** 接続先の登録が変わった（アカウント・互換の接続先。web/client.mjs が一覧を取り直せる状態にしてから呼ぶ。bot のページの行。web/channels/bot-page.mjs） */
+    /** 接続先の登録が変わった（アカウント・互換の接続先。web/client.mjs が一覧を取り直せる状態にしてから呼ぶ。bot のページの行。web/ui/channels/BotPage.tsx） */
     connChanged() { each('connChanged'); },
     /** 予定（schedule.json）が動いた（スレッドへの返信の予定の行。web/channels/thread.mjs） */
     schedulesChanged(entries) {
@@ -307,14 +307,15 @@ export function mountClientChannels(ports) {
   const {
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
     createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
-    createRoutingCandidateUsage, openRoutineDialog, mountTodoControls, mountTodoRow,
+    createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer,
+    mountTodoControls, mountTodoRow,
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
     mountTodoMap, mountTodoStack,
     transport, $, sessionStore, initialNativeRoute, nativeNavigation,
     voiceUi, channelActions, renderOutbox, narrowView, setDrawer, state,
     filePreview, side, whenOnline, traceWaitingDraw, questionCard,
     permissionCard, watchingNow, noteNativeAddress, renderSessions, usageSource,
-    agentRows, rowAgent, cwdOptions, openMemorySettings, runtime,
+    agentRows, rowAgent, cwdOptions, openMemorySettings, runtime, plusHost,
     connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns,
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
@@ -328,7 +329,10 @@ export function mountClientChannels(ports) {
   addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
   const channelsUi = setupChannels({
     openTocSheet, createTocRowsPresentation, renderOutbox,
-    botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: initialNativeRoute?.area,
+    botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
+    localHost: () => ({ id: 'local', name: remoteInfo(window.plyRemote)?.host ?? runtime.hostCaps?.hostName ?? '' }),
+    remoteHosts: () => state.work?.remoteHosts ?? null,
+    plusHosts: () => plusHost?.status?.hosts ?? null,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     voice: voiceUi,
     ...channelActions,

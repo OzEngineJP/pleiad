@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
-import { createRoutingLevels, diffFromDefaults } from '../../../routing-levels.mjs';
+import { diffFromDefaults } from '../../../routing-patch.mjs';
+import { RoutingLevels as SharedRoutingLevels, type RoutingLevelsProps } from '../../channels/RoutingLevels';
 import { kindText, difficultyText } from '../../../delegation-routing-view.mjs';
 import { keepFocus, keySelect, manageLink, registerForm, statusLine } from '../../../api-key-ui.mjs';
 import { keyRadioGroup, keyRadioRow, plusKeyRow, plusRowVisible } from '../../../plus-key-row.mjs';
@@ -13,7 +14,7 @@ import type { createDelegationPageOperations } from '../../data/delegation-page-
 import type { Translate } from '../types';
 import { useSettingScope } from '../settings-scope';
 
-type LevelOptions = Parameters<typeof createRoutingLevels>[0];
+type LevelOptions = RoutingLevelsProps;
 type Operations = ReturnType<typeof createDelegationPageOperations>;
 type RoutingData = Awaited<ReturnType<Operations['read']>>;
 type Patch = Parameters<ReturnType<Operations['createEditor']>['update']>[0];
@@ -22,13 +23,14 @@ type Kind = { id: string; name?: string; desc?: string };
 type MenuItem = { label: string; hint?: string; checked?: boolean; onClick: () => void } | { sep: true };
 
 export interface DelegationSettingsSource extends Pick<LevelOptions, 'labelOf' | 'modelName'
-  | 'agents' | 'recheckEndpoint' | 'loadEfforts' | 'createCandidateUsage' | 'workingDirectory'> {
+  | 'agents' | 'recheckEndpoint' | 'loadEfforts' | 'workingDirectory'> {
   operations: Operations;
   openPage: Parameters<typeof manageLink>[0];
   showMenu: (x: number, y: number, items: MenuItem[], title: string, options?: { onClose: () => void }) => unknown;
   modelsOf: (agent: string, account?: string) => Promise<unknown>;
   openAccount: (agent: string, account: string) => void;
   openConns: (agent: string) => void;
+  createCandidateUsage?: unknown;
 }
 
 const difficulties = ['low', 'mid', 'high'];
@@ -134,32 +136,28 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision }: {
   source: DelegationSettingsSource; data: RoutingData; root: React.RefObject<HTMLDivElement | null>;
   save: (patch: Patch) => void; refresh: () => Promise<void>; modelsRevision: number;
 }) {
-  const host = useRef<HTMLDivElement>(null);
-  const latest = useRef(data);
-  const controller = useRef<ReturnType<typeof createRoutingLevels> | null>(null);
   const [status, setStatus] = useState('');
-  const [paintVersion, redraw] = useState(0);
-  const dirty = useRef(false);
-  useEffect(() => { latest.current = data; }, [data]);
-  useEffect(() => {
-    // The shared level editor predates TypeScript annotations for its callbacks.
-    const options = {
-      ...source, root: root.current!, advancedBody: host.current!, getData: () => latest.current,
-      save, paintAdvanced: () => redraw(value => value + 1), announceOrder: setStatus,
-      refreshUsage: refresh, needsRepaint: () => dirty.current,
-    };
-    const levels = createRoutingLevels(options as unknown as LevelOptions);
-    controller.current = levels;
-    return () => { levels.replace([]); controller.current = null; };
-  }, [root, save, source, refresh]);
-  const settings = JSON.stringify(data.settings);
-  useEffect(() => {
-    const levels = controller.current!;
-    dirty.current = levels.busy;
-    if (!levels.busy) levels.replace([levels.block()]);
-  }, [settings, paintVersion, save, source, refresh, modelsRevision]);
-  useEffect(() => { controller.current?.paintUsage(); }, [data]);
-  return <><div ref={host} /><div className="visually-hidden" role="status" aria-atomic="true">{status}</div></>;
+  return <>
+    <SharedRoutingLevels
+      data={data}
+      save={save}
+      showMenu={source.showMenu as RoutingLevelsProps['showMenu']}
+      labelOf={source.labelOf}
+      modelsOf={source.modelsOf as RoutingLevelsProps['modelsOf']}
+      modelName={source.modelName}
+      agents={source.agents}
+      openConns={source.openConns}
+      openAccount={source.openAccount}
+      recheckEndpoint={source.recheckEndpoint}
+      loadEfforts={source.loadEfforts}
+      announceOrder={setStatus}
+      refreshUsage={refresh}
+      workingDirectory={source.workingDirectory}
+      portalContainer={root.current}
+      modelsRevision={modelsRevision}
+    />
+    <div className="visually-hidden" role="status" aria-atomic="true">{status}</div>
+  </>;
 }
 
 function CommitField({ value, commit, children }: {

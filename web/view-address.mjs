@@ -32,6 +32,12 @@ export function channelNoticeAddress(id) {
  * channels:show の detail（{ kind: 'channel'|'bot'|'routine', id, threadId?, postId? }）。わからなければ null
  */
 export function toAddress(input) {
+  const base = addressOf(input);
+  // 複数のホストの画面では、どのホストの場所かを hostId で持つ（無ければ今のホスト。通知・検索の行き先が渡す）。URL の経路には載せない（再読み込みは今のホストで開く）
+  return base && str(input?.hostId) ? { ...base, hostId: input.hostId } : base;
+}
+
+function addressOf(input) {
   if (!input || typeof input !== 'object') return null;
   if (input.kind === 'bot' && str(input.id)) return { botId: input.id };
   if (input.kind === 'routine' && str(input.id)) return { routineId: input.id };

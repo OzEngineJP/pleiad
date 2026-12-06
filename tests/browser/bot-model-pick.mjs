@@ -38,7 +38,7 @@ try {
   const call = (op, args) => client.cmd('invoke', { op, args });
   await call('settings.set', { key: 'botEnabled', value: true });
 
-  // web/channels/bot-page.mjs の create() と同じ引数（名前・エージェントだけ）
+  // web/ui/channels/BotPage.tsx の create() と同じ引数（名前・エージェントだけ）
   const bot = await call('bots.create', { name: 'Manager', backend: 'fake' });
   await call('bots.update', { botId: bot.id, folders: [{ path: cwd, access: 'rw' }] });
   assert.equal((await call('bots.routing', { botId: bot.id })).placeholder, 'fake:', '作ったばかりの bot は仮の候補を知らせる');

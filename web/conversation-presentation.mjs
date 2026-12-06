@@ -150,12 +150,15 @@ export function createMountedApprovals(dependencies) {
 
 export function createHistoryRequests(dependencies) {
   const {
-    approvals, requestHost,
+    approvals, requestHost, hostForRequest = null,
   } = dependencies;
   const historyActions = createHistoryActions(requestHost);
 
-  const requestHandoff = (...args) =>
-    approvals.ready ? requestHost(...args) : Promise.reject(new Error(t('app.notConnected')));
+  const requestHandoff = (...args) => {
+    const targetHost = hostForRequest ? hostForRequest(...args) : 'local';
+    const ready = approvals.isReady ? approvals.isReady(targetHost) : approvals.ready;
+    return ready ? requestHost(...args) : Promise.reject(new Error(t('app.notConnected')));
+  };
 
   const handoffActions = createHistoryActions(requestHandoff);
 

@@ -35,7 +35,7 @@ function serve(channel, { data, port }, finished) {
       stream.on('response', head => send('response', { head }));
       stream.on('data', chunk);
       stream.on('end', () => finish('end'));
-      stream.end().catch(() => {});
+      stream.end(data.body).catch(() => {});
     } else {
       stream = channel.openWs(data.head);
       stream.on('accept', () => send('open'));

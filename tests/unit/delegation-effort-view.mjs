@@ -1,10 +1,10 @@
-// 設定 › 委譲の思考の強さ（web/delegation-effort.mjs・web/effort-select.mjs・web/routing-levels.mjs）と、委譲カードの内訳の一言（effortLine）。
+// 設定 › 委譲の思考の強さ（web/delegation-effort.mjs・web/effort-select.mjs・web/ui/channels/RoutingLevels.tsx）と、委譲カードの内訳の一言（effortLine）。
 // 決め方は core の decideEffort と同じ答えになること（画面が見せる強さ = 子が走る強さ）。DOM は最小のスタブ（開く・選ぶ・保存の送信まで）
 import assert from 'node:assert/strict';
 import { EFFORT_LEVELS, fitEffort, candidateEffort, tierEffort, withEffort } from '../../web/delegation-effort.mjs';
 import { decideEffort, normalizeSettings } from '../../core/delegation-routing.mjs';
 import { effortLine, routingDetail, pinnedDetail } from '../../web/delegation-routing-view.mjs';
-import { diffFromDefaults } from '../../web/routing-levels.mjs';
+import { diffFromDefaults } from '../../web/routing-patch.mjs';
 
 export const name = 'delegation-effort-view';
 export const title = '委譲の思考の強さの画面: 選択肢・由来の文・保存する差分・選べない候補・内訳の一言。決め方は core と同じ答え';

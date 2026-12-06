@@ -76,7 +76,6 @@
 - `web/remote-hosts.mjs`
 - `web/remote-parts.mjs`
 - `web/remote-plus-hosts.mjs`
-- `web/routing-levels.mjs`
 - `web/setting-change.mjs`
 - `web/settings-trace.mjs`
 
@@ -156,9 +155,7 @@
 
 - `web/bot-enablement.mjs`
 - `web/channels/agent-run.mjs`
-- `web/channels/bot-delete.mjs`
 - `web/channels/bot-icon.mjs`
-- `web/channels/bot-page.mjs`
 - `web/channels/cwd-field.mjs`
 - `web/channels/deck.mjs`
 - `web/channels/feed-settings.mjs`
@@ -176,7 +173,6 @@
 - `web/channels/routine-sheet.mjs`
 - `web/channels/side-tabs.mjs`
 - `web/channels/sidebar.mjs`
-- `web/channels/thread-composer.mjs`
 - `web/channels/thread-head.mjs`
 - `web/channels/thread-stream.mjs`
 - `web/channels/thread.mjs`

@@ -2644,7 +2644,8 @@
       "failed": "{{head}} {{error}}",
       "unknownReason": "unknown reason",
       "modeSaveFailed": "Couldn't save the approval mode: {{error}}",
-      "historyFailed": "Couldn't load the history: {{error}}"
+      "historyFailed": "Couldn't load the history: {{error}}",
+      "sessionNotFound": "Conversation not found"
     },
     "model": {
       "default": "Default",

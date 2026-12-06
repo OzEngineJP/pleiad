@@ -100,7 +100,7 @@ import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agent
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
-import { createSessionList, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
+import { createSessionList, eventForDesktop, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
 import { CONNECTOR_TTL_MS, connectorList, createConnectorReader, readClaudePlugins } from './context-claude-extras.mjs';
@@ -134,6 +134,7 @@ import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection } from './plus/model-connection.mjs';
+import { conversationBilling } from './plus/turn-billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
@@ -624,7 +625,7 @@ import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, i
 import { textForTitleModel } from './prompt-title.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
-import { nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId } from './conversations.mjs';
+import { nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup } from './conversations.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { startBrowserUnifyListeners } from './browser-unify-listeners.mjs';
 import { createBrowserUnifyWs, isBrowserUnifyCommand } from './browser-unify-ws.mjs';
@@ -4285,9 +4286,10 @@ function sendTo(frame, waiting) {
   // 一覧の取り直しの合図だけにする（取り直しの一覧は所で狭めてある）。ブラウザー版の窓は下の browserCanUseSession が見る
   let desktopText;
   const textForDesktop = () => {
-    desktopText ??= event?.type === 'sessionsChanged' && event.session && event.sessionId
-      && sessionView.workspaceOf(event.sessionId) !== desktopWorkspaceNow()
-      ? secretMasker.json(JSON.stringify({ ...frame, event: { ...event, session: undefined } })) : text;
+    if (desktopText !== undefined) return desktopText;
+    const forDesktop = event?.type === 'sessionsChanged' && event.session
+      ? eventForDesktop(event, { workspaceOf: (id) => sessionView.workspaceOf(id), desktopWorkspace: desktopWorkspaceNow() }) : event;
+    desktopText = forDesktop !== event ? secretMasker.json(JSON.stringify({ ...frame, event: forDesktop })) : text;
     return desktopText;
   };
   for (const ws of runtime.sockets) {
@@ -6013,7 +6015,8 @@ async function initializeSession(args, creation, workspaceId, actor = undefined)
     if (creation) await store.setSessionData(sessionId, 'creationReady', true, { durable: true });
   } catch (e) { await deleteUnsentConversation(sessionId); await store.removeSession(sessionId); releaseAgentConnection(sessionId); throw e; }
   const session = sessionView.get(sessionId) ?? withWorktree(sessionRow(backend, null, { ...await store.get(sessionId), id: sessionId }));
-  emitGlobal({ type: "sessionsChanged", sessionId, session, requestId: creation?.requestId });
+  // workspaceId: 作った会話のワークスペース（個人は null）。行がまだ一覧に載っていない作成でも、sendTo が別の所の画面へ行を渡さないために載せる
+  emitGlobal({ type: "sessionsChanged", sessionId, session, workspaceId, requestId: creation?.requestId });
   if (timing) {
     timing.push(performance.now());
     const phases = ['resolveInputs', 'createRecord', 'saveSettings', 'chooseChromeProfile', 'finalizeAndBroadcast'];
@@ -6394,7 +6397,8 @@ async function suggestWritableTitleOf(args) {
     // 共通の内部呼出し（Issue #180。usage は internalTask 欄付きで記録。kind 'title'）。外側の返りは従来どおり文字列
     const out = await internalCalls.call({ kind: 'title', backend, prompt: prompt + NL + NL + gist, locale: lng,
       ...backend.internalCallSettings?.(saved),
-      endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? '') });
+      endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''),
+      billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { bot: Boolean(saved.bot), internal: true, purpose: 'title' }) });
     if (out?.aborted) throw new Error('aborted');
     title = String(out?.text ?? "");
   } catch (err) {
@@ -6430,6 +6434,8 @@ async function renameStatusGroup(args, actor) {
   }
   // statuses.json の器（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
   await store.moveStatus(from, next || null);
+  // 複数のホストの画面が、届かなかったホストの旧名を直すための記録（人の操作だけ。store.recordStatusRename）。残せなくても改名は成り立つ
+  await store.recordStatusRename({ from, to: next || null, by: changeBy(actor).by }).catch(() => null);
   emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: hit.length,
          ...(next ? savedReason('renamedGroup', { from, to: next }) : savedReason('deletedGroup', { from })) });
   return { moved: hit.length };
@@ -6726,6 +6732,7 @@ const opsStatuses = {
     extra: ((await botHost?.opsDeps().channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status).map((th) => ({ status: th.status, at: th.updatedAt })) });
   },
   rename: (from, to, actor) => renameStatusGroup({ from, to }, actor),
+  renames: () => store.getStatusRenames(),
 };
 
 /** worktree を作れなかった理由 → 画面の言語の文（server:worktree.fail.<reason>）の OpError */
@@ -8342,6 +8349,19 @@ function opsDelegation() {
  * 操作の一覧（registry.invoke）へ渡す依存。locale は呼び出し元の言語（会話の言語・PC の言語）。
  * modeOf は束縛された会話の承認モード（引けなければ undefined。policy は弱い側に倒す）。audit は書く操作の記録（by: 'agent'・via・sessionId）
  */
+// 持ち物（bot・チャンネル）の持ち主の引き当て。関所（core/ops/workspace-scope.mjs）が、AI の名指しを持ち主のワークスペースで断るのに使う
+const opsBelongings = {
+  bot: async (id) => (await botHost?.opsDeps().bots.get({ botId: id }).catch(() => null)) ?? null,
+  bots: async () => (await botHost?.opsDeps().bots.list().catch(() => null)) ?? [],
+  channel: async (id) => {
+    const ws = await botHost?.opsDeps().channels.workspaceOf(id).catch(() => undefined);
+    return ws === undefined ? null : { workspaceId: ws };
+  },
+  // ルーティンの持ち主は、動かす bot（plain なら投稿先のチャンネル）で決まる（core/routines/workspace.mjs）
+  routine: async (id) => (await botHost?.opsDeps().routines.get({ routineId: id }).catch(() => null)) ?? null,
+  routineWorkspace: (routine) => botHost.opsDeps().routines.workspaceOf(routine),
+};
+
 function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor = null } = {}) {
   // ワークスペースの範囲。画面の呼び出しは workspaceId を渡す（ブラウザー版はその窓の、デスクトップは選んでいる所）。
   // 渡さない呼び出し（AI・CLI・HTTP の口）は、関所が主体ごとに決める（core/ops/workspace-scope.mjs の narrow）。
@@ -8357,9 +8377,9 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     sessions: fixed ? opsSessionsFor(workspaceId) : opsSessions,
     ...(fixed ? { actorWorkspaceId: workspaceId,
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
-      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, nonOwner, locale: lng }) } : {
+      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, nonOwner, locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn,
-        delegation, workspaceOfActor: opsActorWorkspace }),
+        delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings }),
     }),
     limitResume: {
       resume: (sessionId, opts) => resumeSession(sessionId, {
@@ -10545,6 +10565,8 @@ function makeBotHost() {
       : backendForAccount(backend, await accountResolve(backend, accountId)),
     accountBackend: (backend, accountId) => scopedOrUnavailable(backend, accountId),
     sessionBusy: id => sessionBusy(id),
+    // イベントのトリガ（scope: 'all'）が、終わった会話と同じワークスペースのルーティンだけを動かすために使う（個人は null）
+    sessionWorkspaceId: id => conversationWorkspaceId(id),
     refuseBotDelete: id => refuseDelete(id, { bot: true }),
     async deleteChannelSessions(channelId) {
       const ids = new Set(Object.entries(await store.getAll())
@@ -10582,14 +10604,19 @@ function makeBotHost() {
     endpointResolve: (id, backendId) => compatEndpoints.resolve(id, backendId),
     // bot のアカウントを、送った会話（Codex・OpenCode）では次のターンの予約にする。人の既定には覚えない
     reserveAccount: (sessionId, account) => reserveTurnSettings({ sessionId, account, keepPrefs: true }),
+    // 入力欄で選んだ作業場所を、いる会話へ効かせる（次のターンの予約と「子にも許可」。channels.setThreadPlace。フォルダーは dispatch が先に通している）
+    reserveCwd: (sessionId, cwd) => reserveTurnSettings({ sessionId, cwd }),
+    setChildHosts: (sessionId, hosts) => changeChildHosts(sessionId, hosts, { via: 'ui' }),
   });
 }
 // ターンの外で起きたことをバックエンドから受け取る口（docs/specs/host.md）。
 // codex（バックグラウンド端末）が使う
 const pleiadAgentPlus = createPlusModelConnection({
   apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
-  runtime: cloudRuntime,
+  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(),
 });
+// 別のアカウントの券・ワークスペースの一覧・PC の証明を持ち越さない
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') pleiadAgentPlus.forget(); });
 for (const b of listBackends()) {
   b.attachHost?.({
     pleiadAgentPlus,
@@ -11246,6 +11273,10 @@ async function beginTurn(ctx) {
     mode: permissionMode,
     model: model || undefined,
     effort,
+    // AI の料金を払うワークスペース（会話の属する所）と使った人（core/plus/turn-billing.mjs）
+    // 圧縮のターンは purpose compaction（Plus の使用量の内訳で会話本体と分ける）。会話の記録が読めなければ個人へ寄せず止める（unavailable）
+    billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { actorUid: args.actorUid, bot: Boolean(sessionMeta?.bot), routine: Boolean(sessionMeta?.bot?.routineId),
+      internal: Boolean(hooks.internal), ...(hooks.compact ? { purpose: 'compaction' } : {}) }),
     // 渡った合図（onPromptDelivered）を呼ばないバックエンド（antigravity）もある。返答の中身が届いたら渡ったとみなす
     // 試験のサーバー（PLEIAD_BACKEND_CONTRACT=strict）では、バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らす
     emit: contractEmit((event, opts) => { if (ANSWER_EVENTS.has(event?.type)) ctx.onPromptDelivered(); return emit(event, opts); }, backend.id),
@@ -12265,7 +12296,8 @@ async function runPromptSuggestion(turn, gist, signal, options) {
   if ((saved.compatEndpoint && !endpoint) || signal.aborted) return null;
   const out = await internalCalls.call({ kind: 'suggest', backend, prompt: suggestionPrompt(gist, options), signal,
     ...backend.internalCallSettings?.(saved),
-    endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''), locale: await ensureAgentLocale(id) });
+    endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''), locale: await ensureAgentLocale(id),
+    billing: await conversationBilling(conversationWorkspaceLookup, id, { internal: true, purpose: 'suggestions' }) });
   return out?.aborted ? null : (out?.text ?? null);
 }
 
@@ -13862,7 +13894,9 @@ wss.on("connection", (ws, req) => {
             chromeBrowser: local && chromeConnection ? (chromeConnection.state().state === 'unsupported' ? 'unsupported' : 'available') : false,
             computerUse: computerUseCapability({ hasParentPort: Boolean(computerDriver), platform: computerDriver?.kind === 'fake' ? 'win32' : undefined, ready: computerDriver?.state() ?? null }),
             // ファイルのページと隔離の port（リスナーが立つ前は null）
-            browserUnify: { pages: pagePorts?.pages ?? null, isolated: pagePorts?.isolated ?? null } });
+            browserUnify: { pages: pagePorts?.pages ?? null, isolated: pagePorts?.isolated ?? null },
+            // このホストの持ち物（チャンネル・bot・ToDo・記憶・brain）の関所がワークスペースで狭まっているか。無いホストは新しい画面で update-required に数える
+            hostScoped: true });
         }
         // コンピューターの操作を止める（docs/specs/desktop.md「computerStop」）。ホストの OS を操作する命令ではなく、止める側なので、リモートの端末からも受ける（computer.stop）
         case "computerStop":

@@ -344,6 +344,24 @@ export default async function (t) {
       t.ok('ops: メンバーが自分のワークスペースの会話を名指すなら通る', !(memberOk instanceof Error), String(memberOk?.code));
     }
 
+    // (d2) 持ち物の関所（U-1-14 と混ぜた形）: メンバーの画面の一覧は選んでいる所だけ・オーナーは自分の PC の持ち物を断らない
+    {
+      const bots = [{ id: 'b-mem', workspaceId: browserWorkspaceKey(member) }, { id: 'b-other', workspaceId: 'ws-other' }, { id: 'b-mine', workspaceId: null }];
+      const belongings = {
+        bot: async id => bots.find(b => b.id === id) ?? null, bots: async () => bots,
+        channel: async () => null, routine: async () => null, routineWorkspace: async () => null,
+      };
+      const scopeOf = async (scope, nonOwner) => (await createFixedScopeNarrow({
+        workspaceId: browserWorkspaceKey(scope), delegation, access: accessOf, belongings, nonOwner, locale: 'ja',
+      })({ by: 'human', via: 'ui' }, {}, op))?.workspaceScope;
+      const m = await scopeOf(member, true);
+      const o = await scopeOf(member, false);
+      t.ok('持ち物の関所: メンバーの画面は enforce され、bot の一覧が選んでいるワークスペースの所だけになる',
+        m?.enforce === true && (await m.botIds()).join() === 'b-mem', JSON.stringify(await m?.botIds()));
+      t.ok('持ち物の関所: オーナーの画面は enforce されない（自分の PC の持ち物を断らない）。一覧は選んでいる所の bot',
+        o?.enforce === false && (await o.botIds()).join() === 'b-mem');
+    }
+
     // (e) HTTP の資源: 会話の範囲で出せるのは会話に結んだ口だけ（/file-preview・/computer-shot などは出さない）
     t.ok('HTTP: 会話の範囲では /present-body・/tool-input・/local-file だけ会話の資源（関所は sessionId を確かめる）',
       ['/present-body', '/tool-input', '/local-file'].every(p => browserHttpResource(p, 'conversation') === 'conversation'));

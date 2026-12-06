@@ -5,6 +5,18 @@ const NATIVE_LIST_LIMIT = 500;
 export const SESSION_LIST_RECONCILE_MS = 10_000;
 const compare = (a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0) || a.tie - b.tie;
 
+/**
+ * デスクトップの画面へ渡す sessionsChanged の知らせ。今いるワークスペースの会話でなければ、行（session）を外して一覧の取り直しの合図だけにする。
+ * 作成の知らせは作った所（event.workspaceId。個人は null）を載せる。行がまだ一覧に載っていない作成でも、一覧の引き当て（workspaceOf）は
+ * 個人に数えてしまうので、載せた所を先に見る。載せない知らせ（ほかの変更）は一覧の引き当てで決める
+ * @returns {object} 渡す知らせ（外した場合は新しい object、そのままなら同じ event）
+ */
+export function eventForDesktop(event, { workspaceOf, desktopWorkspace }) {
+  if (event?.type !== 'sessionsChanged' || !event.session || !event.sessionId) return event;
+  const place = event.workspaceId !== undefined ? event.workspaceId : workspaceOf(event.sessionId);
+  return place === desktopWorkspace ? event : { ...event, session: undefined };
+}
+
 // Rebuildable view of the two saved conversation sources. An entry is replaced, never
 // mutated after publication, so the WebSocket can reuse its presentation and fingerprint.
 export function createSessionList({ backends, backendOf, compose, isInternal, checkPlace, onExternalChange, onPlaceChange }) {

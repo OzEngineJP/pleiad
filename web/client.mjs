@@ -15,6 +15,7 @@ import { reloadForVersion } from './connection-status.mjs';
 import { escText, html } from './client-format.mjs';
 import { wireComposer } from './client-wire/composer.mjs';
 import { wireRuntime } from './client-wire/runtime.mjs';
+import { wireHosts } from './client-wire/hosts.mjs';
 import { enterPlus, wireFrame, wirePlusSettingsContract } from './client-wire/frame.mjs';
 import { wireConversation } from './client-wire/conversation.mjs';
 import { wireHistory } from './client-wire/history.mjs';
@@ -30,9 +31,9 @@ import { app } from './client-app.mjs';
 const PROTOCOL = 4;
 ({ transport: app.transport, requestHost: app.requestHost, slowClient: app.slowClient, readyDiagnostics: app.readyDiagnostics, plusBrowser: app.plusBrowser, plusHost: app.plusHost } = createClientTransport({
   message: key => t(`app.${key}`), protocolVersion: PROTOCOL,
-  canSend: (command, args) => app.approvals.ready || command !== 'resolvePermission'
-    && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
+  canSend: (command, args) => app.approvals.ready || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 }));
+wireHosts({ protocolVersion: PROTOCOL });
 Object.assign(app, { onEvent, connect, onHostMessage });  // 下の関数宣言（巻き上がる）を、部品が app 経由で使う
 wireComposer();
 wireRuntime();
@@ -45,14 +46,10 @@ wirePanels();
 addEventListener('pagehide', event => {
   void app.saveDraft().catch(() => {});
   if (event.persisted) return;
-  app.resumeStrip.dispose();
-  app.resume.dispose();
-  app.childSubagents.dispose();
-  app.hostTree.dispose();
-  app.notificationNavigation.dispose();
+  app.resumeStrip.dispose(); app.resume.dispose(); app.childSubagents.dispose();
+  app.hostTree.dispose(); app.notificationNavigation.dispose();
   app.unregisterPlusBrowserSettings?.();
-  unsubscribeHost();
-  plusLink?.dispose();
+  unsubscribeHost(); plusLink?.dispose();
 });
 wireLists();
 
@@ -87,7 +84,8 @@ if (app.plusBrowser) {
 } else {
   connect();
 }
-function onEvent(ev, replay = false) {
+function onEvent(ev, replay = false, sourceHost = 'local') {
+  if (ev.sessionId && ev.sessionId === app.state.current && app.hostRouter && !app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return;
   if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
   if (app.conversationPanels.browserEvent(ev)) return;
   if (app.sessionSidebar.onChannelEvent(ev, replay)) return;
@@ -277,8 +275,9 @@ function onHostMessage(m) {
 
     // 保存される文言（変更の理由・添付の見出し）を今の言語に（web/saved-text.mjs）
     if (m.kind === "event") {
+      app.hostRouter.recordEvent('local', m.event);
       if (m.event?.type === 'waitingCards') return app.applyWaitingCards(m.event);
-      return onEvent(savedEvent(m.event));
+      return onEvent(savedEvent(m.event), false, 'local');
     }
     // PC の内蔵ブラウザーの画面（見ている接続にだけ届く）
     if (m.kind === "screencast") return m.source === 'chrome' ? app.panels.onEvent(m) : undefined;

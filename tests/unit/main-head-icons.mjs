@@ -32,5 +32,5 @@ export default function (t) {
   t.ok('スレッドの頭は menuIcon・searchIcon・wandIcon を使う', ['menuIcon', 'searchIcon', 'wandIcon'].every((n) => thread.includes(n)));
   t.ok('スレッドの頭に ≡ のパスを書き写していない', !thread.includes(MENU_PATH));
   t.ok('チャンネルの流れの右上に ⋮ ボタンを出さない', !read('web/channels/feed.mjs').includes('moreIcon'));
-  t.ok('bot のページの ⋮ は moreIcon', read('web/channels/bot-page.mjs').includes('moreIcon'));
+  t.ok('bot のページの ⋮ は moreIcon', read('web/ui/channels/BotPage.tsx').includes('moreIcon'));
 }

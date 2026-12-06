@@ -41,7 +41,7 @@ function BotColors({ current, title, colors, icon, pick, selected }: Swatches) {
 
 type ColorPicker = Omit<Swatches, 'selected'> & { opener: HTMLButtonElement; close: () => void };
 
-function BotColorPicker({ opener, close, ...swatches }: ColorPicker) {
+export function BotColorPicker({ opener, close, ...swatches }: ColorPicker) {
   const selected = useRef<HTMLButtonElement>(null);
   const bounds = opener.getBoundingClientRect();
   return <Popover label={swatches.title} className="pop cpop bp-color-pop" opener={opener}
@@ -53,7 +53,7 @@ function BotColorPicker({ opener, close, ...swatches }: ColorPicker) {
   </Popover>;
 }
 
-function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick }: Screen) {
+export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick }: Screen) {
   const [name, setName] = useState(draft.name);
   const focusControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
