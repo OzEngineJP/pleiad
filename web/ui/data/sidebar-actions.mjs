@@ -1,4 +1,16 @@
-export function createSidebarActions(request) {
+/**
+ * @param {(command: string, args: object, options?: object) => Promise<any>} request
+ * @param {() => { id: string, askable?: boolean }[]} [hostTargets] 問い合わせてよいほかのホスト（U-4-3 の状態の見出しの揃え用）
+ */
+export function createSidebarActions(request, hostTargets = () => []) {
+  // 状態の見出しの作成・改名・アイコンは、届くほかのホストにも同じ操作を送る（改名の記録も各ホストに残る）。
+  // 届かないホストは後から statuses.renames と突き合わせて揃える（web/status-rename-repair.mjs）。手元の結果は待たせない
+  const fanout = (command, args) => {
+    for (const target of hostTargets() ?? []) {
+      if (!target?.id || target.id === 'local' || target.askable === false) continue;
+      request(command, { ...args, hostId: target.id }).catch(() => {});
+    }
+  };
   return {
     listSessions: (args, wait) => request('listSessions', args, { ...wait, bulk: true }),
     listStatuses: wait => request('listStatuses', {}, wait),
@@ -8,7 +20,7 @@ export function createSidebarActions(request) {
     setStatus: args => request('setStatus', args),
     setGrouped: args => request('setGrouped', args),
     search: args => request('invoke', { op: 'sessions.search', args }),
-    setIcon: (status, icon) => request('setStatusIcon', { status, icon }),
+    setIcon: (status, icon) => { fanout('setStatusIcon', { status, icon }); return request('setStatusIcon', { status, icon }); },
     deleteSession: (sessionId, command) => request(command, { sessionId }),
     lineage: sessionId => request('lineage', { sessionId }),
     compact: sessionId => request('compactConversation', { sessionId }),
@@ -16,7 +28,7 @@ export function createSidebarActions(request) {
     setTurnSettings: (sessionId, patch) => request('setTurnSettings', { sessionId, ...patch }),
     setMode: (sessionId, mode) => request('setMode', { sessionId, mode, reasonKey: 'menu' }),
     changes: sessionId => request('sessionChanges', { sessionId }),
-    createStatus: status => request('createStatus', { status }),
-    renameStatus: (from, to) => request('renameStatus', { from, to }),
+    createStatus: status => { fanout('createStatus', { status }); return request('createStatus', { status }); },
+    renameStatus: (from, to) => { fanout('renameStatus', { from, to }); return request('renameStatus', { from, to }); },
   };
 }

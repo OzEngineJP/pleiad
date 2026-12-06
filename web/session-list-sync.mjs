@@ -236,7 +236,8 @@ export function mountSessionSidebar(ports) {
   // メインの面（会話 / Channels）。channelsUi はこの後で作るので、作る前（起動の途中）は会話の面とみなす
   const surface = () => { try { return ports.channelsUi.tab; } catch { return 'chats'; } };
   /** 脇の行の id がスレッドの行（"thread:<チャンネル>:<根>"）なら { channelId, threadId } */
-  const sidebarActions = createSidebarActions(requestHost);
+  // 状態の見出しの作成・改名・アイコンを、届くほかのホストにも同じく届ける（U-4-3。ports.hostTargets は client-wire/session.mjs）
+  const sidebarActions = createSidebarActions(requestHost, ports.hostTargets);
   const channelActions = createChannelActions(requestHost);
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
@@ -251,7 +252,8 @@ export function mountSessionSidebar(ports) {
       return id == null ? ports.startNew(state.draft) : ports.openFromSearch(id, jump, hostId);
     },
     onNavigate: address => ports.nativeNavigation.open(address),
-    onOpenChannel: (channelId) => ports.nativeNavigation.open({ channelId }),
+    // ほかのホストのチャンネルは住所（URL）に載らないので hostId を添えて native の道へ（U-4-3）
+    onOpenChannel: (channelId, hostId) => ports.nativeNavigation.open({ channelId, ...(hostId ? { hostId } : {}) }),
     onNewBot: async (anchor) => {
       if (await ports.botEnablement.request(anchor)) ports.nativeNavigation.open({ kind: 'bot', id: 'new' });
     },

@@ -317,6 +317,10 @@
 .cs-new-line .cs-new-input:focus-visible{outline:none}   /* 輪は欄の行（.cs-new-line）に付ける。検索欄の .qbox と同じ */
 .cs-new-line:has(.cs-new-input:focus-visible){outline:2px solid var(--line-blue);outline-offset:-1px}
 .cs-new-err{padding:0 10px 2px;font-size:var(--fs-xs);color:var(--ink-strong)}
+/* 名前の欄の右の「この PC ▾」（U-4-3。ホストが 2 つ以上のときだけ） */
+.cs-new-line .cs-new-host{flex:none;width:auto;height:24px;padding:0 6px;border:0;border-radius:var(--r-s);background:none;font:inherit;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap;cursor:pointer}
+.cs-new-line .cs-new-host::after{content:"▾";margin-left:4px;font-size:10px;opacity:.8}
+.cs-new-line .cs-new-host:hover{background:var(--surface-2);color:var(--ink)}
 
 /* Chats の一覧: あなた待ちの bot の会話の印（bot のアイコンと #チャンネル）と、検索の結果の出どころ */
 .row-ch{display:inline-flex;align-items:center;gap:4px;min-width:0;white-space:nowrap}
@@ -343,3 +347,18 @@ body.channels:not(.settings,.app-area-open) .channels-view{display:flex;flex-dir
 @media (max-width:700px){#chOpenSidebar{display:inline-flex}.channels-view .top > :is(h2,input){padding-left:6px;padding-right:6px}}
 /* 脇のスレッドの行の「分岐」の札（枝のスレッド） */
 .row-branch{margin-left:4px;padding:0 5px;border-radius:var(--r-pill);background:var(--surface-2);font-size:var(--fs-xs);color:var(--ink-weak)}
+
+/* 複数のホストの持ち物を混ぜた一覧（U-4-3）。行の名前の横に弱くホスト名、届かないホストは 1 行でその状態 */
+#groups .host-suffix{margin-left:6px;font-weight:400;font-size:var(--side-detail);color:var(--ink-weak);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:50%}
+#groups .grp-name[data-host]::after{content:attr(data-host);margin-left:6px;font-weight:400;font-size:var(--side-detail);color:var(--ink-weak)}
+/* 届かないホストの行。押せない字だけ（sideAddRow の plain） */
+#groups .side-host-line{cursor:default;pointer-events:none}
+/* 状態の字を削らないよう、印・ボタン用の列も使って 1 行に収める（360px で「オフライン」が消えない） */
+#groups .side-host-line>.row-t{grid-column:2 / -1;color:var(--ink-weak);font-size:var(--side-detail);font-weight:400}
+/* 狭い画面ではホスト名を 2 行目へ（行の高さは中身に合わせる） */
+@media (max-width:420px){
+  #groups .host-suffix{display:block;margin-left:0;max-width:100%}
+  #groups .grp-name[data-host]{white-space:normal;overflow:visible;text-overflow:clip}
+  #groups .grp-name[data-host]::after{display:block;margin-left:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #groups :is(.botsec-head,.channel-thread-face):has(.host-suffix,.grp-name[data-host]){height:auto;min-height:var(--side-row-height);padding-block:3px}
+}

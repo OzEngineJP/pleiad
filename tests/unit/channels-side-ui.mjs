@@ -141,7 +141,8 @@ export default async function (t) {
   t.ok('部品の一覧に脇が入っている（タブは関数で渡す。一覧の後で作られるため）', /const sidebar = createSidebar\(host, \(\) => tabs\);\s*parts\.push\(sidebar\)/.test(index) && /from '\.\/sidebar\.mjs'/.test(index));
   const sidebar = read('web/channels/sidebar.mjs');
   t.ok('読むのは channels.list・bots.list・channels.search、作るのは channels.create（invoke だけ。新しい WS コマンドは足さない）',
-    ['channels.list', 'bots.list', 'channels.search', 'channels.create'].every((op) => sidebar.includes(`invoke('${op}'`)) && !/host\.cmd\(/.test(sidebar));
+    // ホストごとに読む（U-4-3）ので invokeAt(ホスト, …) でもよい。どちらも invoke の道を通る
+    ['channels.list', 'bots.list', 'channels.search', 'channels.create'].every((op) => new RegExp(`(?:invoke|invokeAt)\\([^)]*'${op.replace('.', '\\.')}'`).test(sidebar)) && !/host\.cmd\(/.test(sidebar));
   t.ok('受ける出来事', ['channelsChanged', 'channelPost', 'channelRead', 'channelThread', 'botsChanged'].every((e) => sidebar.includes(`'${e}'`)));
   t.ok('チャンネル・DM・bot の作成は Channels の移動口を使う', /host\.navigate\(detail\)/.test(sidebar) && /kind: 'bot', id: 'new'/.test(sidebar) && /b\.dmChannelId/.test(sidebar));
   t.ok('web/client.mjs・core/server.mjs には依存を足していない', !/client\.mjs|server\.mjs/.test(sidebar + read('web/channels/side-model.mjs')));

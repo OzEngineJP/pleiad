@@ -16,6 +16,9 @@ import { shownBot } from './plain-bot.mjs';
 import { getRoutineStore } from './routine-store.mjs';
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
+import { mergeHostScoped } from '../host-scoped-merge.mjs';
+import { searchHostList } from '../sidebar-search.mjs';
+import { planStatusRepair } from '../status-rename-repair.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -26,6 +29,19 @@ const ROUTINES_OPEN_KEY = 'pleiad-side-routines-open';   // ルーティンの�
 
 const message = (e) => String(e?.message ?? e ?? '');
 
+/** 小さなボタンの作りはここ 1 か所に寄せる（ボタンの生成を増やさない。U-4-3） */
+function sideButton(cls, { title = '', iconPath = '', label = '', menu = false, onClick } = {}) {
+  const button = el('button', cls);
+  button.type = 'button';
+  button.tabIndex = -1;
+  if (title) { button.title = title; button.setAttribute('aria-label', title); }
+  if (menu) button.setAttribute('aria-haspopup', 'menu');
+  if (iconPath) button.append(icon(iconPath));
+  if (label) button.textContent = label;
+  if (onClick) button.addEventListener('click', onClick);
+  return button;
+}
+
 /**
  * @param {object} host  web/channels/index.mjs の host
  * @param {() => { tab: string, setDot(name: string, kind: string|null): void }} getTabs  脇のタブ（部品を並べた後に作られるので関数で受ける）
@@ -35,12 +51,16 @@ export function createSidebar(host, getTabs) {
   if (!panel) return {};
   const side = host.side;
   const S = {
-    channels: [],            // channels.list（unread・mentions 付き）
-    bots: [],                // bots.list
+    channels: [],            // channels.list（unread・mentions 付き）。全ホストの行を 1 つにまとめ、hostId を付ける
+    bots: [],                // bots.list（同じく hostId 付き。色はアカウント全体で 1〜8 を割り当て直す）
+    statusHeadings: [],      // 状態の見出し（同じ名前は 1 つ。web/side.mjs が使う）
+    unreached: [],           // 届かなかったホスト（一覧の上に 1 行ずつ）
+    hosts: [],               // 一覧に混ぜているホスト（web/sidebar-search.mjs の行）
     loaded: false,           // 一度でも読めた
     stale: true,             // 読み直しが要る（接続の前に読もうとして失敗した・出来事が来た）
     view: null,              // メインに出している面（show の view）。帯の選ばれた bot
     creating: false,         // チャンネルの名前の欄を出している
+    createHost: 'local',     // チャンネルを作るホスト（'local' は今の PC）
     createError: '',
     routinesOpen: false,     // ルーティンの見出しを開いている
   };
@@ -50,6 +70,61 @@ export function createSidebar(host, getTabs) {
   const navigate = detail => host.navigate(detail);
   const openRoutine = detail => host.openRoutine(detail);
   const newRoutine = () => openRoutine(S.view?.kind === 'channel' ? { channelId: S.view.id } : {});
+
+  // ---------------------------------------------------------------- ホストをまたいだ一覧（U-4-3）
+  // 一覧は各ホストの servers が持つ。ここは各ホストの答えを集め、web/host-scoped-merge.mjs で 1 つにまとめる。
+  // 読み込みはホストごとに分ける（host.invokeBase は今のホストだけ。web/channels/index.mjs）
+  const HOST_WAIT_MS = 8000;
+  const invokeAt = (hostId, op, args = {}) => (host.invokeOn
+    ? host.invokeOn(hostId, op, args)
+    : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : host.invoke(op, args));
+  const localHostName = () => host.localHost?.()?.name ?? '';
+  const hostList = () => searchHostList({
+    local: { id: 'local', name: localHostName(), state: host.hostStateOf?.('local') ?? 'ready' },
+    ownHostId: host.ownHostId?.() ?? '',
+    plusHosts: host.plusHosts?.() ?? [],
+    remoteHosts: host.remoteHosts?.() ?? {},
+    stateOf: (id) => host.hostStateOf?.(id),
+  });
+  const hostName = (hostId) => (hostId === 'local' ? localHostName() : S.hosts.find((h) => h.id === hostId)?.name ?? hostId);
+  const withTimeout = (promise) => {
+    let timer = 0;
+    return Promise.race([
+      promise.finally(() => clearTimeout(timer)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), HOST_WAIT_MS); }),
+    ]);
+  };
+  /** 1 ホストの一覧。届かない・つながっていないホストは読みに行かず「届かなかった」にする（一覧から消え、1 行で出る） */
+  async function fetchHost(h) {
+    const state = h.state === 'ready' ? 'error' : h.state;
+    if (!h.askable || (h.id !== 'local' && h.state !== 'ready')) return { hostId: h.id, unreached: { state } };
+    try {
+      // 状態の一覧と改名の記録は、古い版のホストには無い（無くても一覧は出す）
+      const [c, b, st, rn] = await withTimeout(Promise.all([
+        invokeAt(h.id, 'channels.list', {}),
+        invokeAt(h.id, 'bots.list', {}),
+        invokeAt(h.id, 'statuses.list', {}).catch(() => null),
+        invokeAt(h.id, 'statuses.renames', {}).catch(() => null),
+      ]));
+      return { hostId: h.id, channels: c?.channels ?? [], bots: b?.bots ?? [], statuses: st?.statuses ?? [], renames: rn?.renames ?? [] };
+    } catch {
+      return { hostId: h.id, unreached: { state } };
+    }
+  }
+  // 改名に間に合わなかったホスト（オフラインだった等）の旧名を、改名の記録に合わせて直す。
+  // 同じ組み合わせでは 1 回だけ送る（直らないホストを読み直すたびに叩き続けない）
+  const repaired = new Set();
+  function repairStatuses(answers) {
+    let acted = false;
+    for (const act of planStatusRepair(answers).actions) {
+      const key = `${act.hostId}\0${act.from}\0${act.to ?? ''}`;
+      if (repaired.has(key)) continue;
+      repaired.add(key);
+      acted = true;
+      invokeAt(act.hostId, 'statuses.rename', { from: act.from, to: act.to ?? '' }).catch(() => {});
+    }
+    if (acted) reloadSoon();
+  }
 
   const channelForm = secs.channels;
   if (channelForm) channelForm.startCreate = startCreate;
@@ -71,13 +146,7 @@ export function createSidebar(host, getTabs) {
     const name = el('span', 'grp-name', t('channels:side.sections.routines'));
     head.addEventListener('click', head.treeOpen);
     const marks = el('span', 'cs-rt-marks');
-    const add = el('button', 'btn btn-icon grp-add cs-add');
-    add.type = 'button';
-    add.tabIndex = -1;
-    add.title = t('channels:routines.new');
-    add.setAttribute('aria-label', t('channels:routines.new'));
-    add.append(icon(ICONS.plus));
-    add.addEventListener('click', (e) => { e.stopPropagation(); newRoutine(); });
+    const add = sideButton('btn btn-icon grp-add cs-add', { title: t('channels:routines.new'), iconPath: ICONS.plus, onClick: (e) => { e.stopPropagation(); newRoutine(); } });
     head.append(sideDisclosure(icon(ICONS.clock)), name, marks, add);
     const rows = el('div', 'rows side-list-rows');
     rows.setAttribute('role', 'group');
@@ -111,13 +180,25 @@ export function createSidebar(host, getTabs) {
     S.stale = false;
     loading = (async () => {
       try {
-        const [c, b] = await Promise.all([host.invoke('channels.list', {}), host.invoke('bots.list', {})]);
+        const hosts = hostList();
+        const answers = await Promise.all(hosts.map(fetchHost));
         if (disposed) return;
-        S.channels = c?.channels ?? [];
-        S.bots = (b?.bots ?? []).map((x) => shownBot(x, t));
+        S.hosts = hosts;
+        // 今の PC の口がまだ答えない（つながっていない）ときは、持っている一覧を消さない。つながったら読み直す
+        if (answers.find((a) => a.hostId === 'local')?.unreached) {
+          S.stale = true;
+          if (!S.loaded) paint();
+          return;
+        }
+        const merged = mergeHostScoped(answers, { locale: navigator.language });
+        S.channels = merged.channels;
+        S.bots = merged.bots.map((x) => shownBot(x, t));
+        S.statusHeadings = merged.statusHeadings;
+        S.unreached = merged.unreached;
         S.loaded = true;
         paint();
         if (wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
+        repairStatuses(answers);
       } catch {
         // まだつながっていない・切れている。次の出来事（つながると一覧の出来事が届く）で読み直す
         S.stale = true;
@@ -131,7 +212,7 @@ export function createSidebar(host, getTabs) {
 
   // ---------------------------------------------------------------- 描画
   const live = () => ({ sessions: host.state?.sessions ?? [], runningIds: host.state?.runningIds ?? new Set(),
-    waitingIds: host.state?.waitingIds ?? new Set(), homeChannels: new Set(S.channels.filter(c => c.home).map(c => c.id)) });
+    waitingIds: host.state?.waitingIds ?? new Set(), homeChannels: new Set(S.channels.filter(c => c.home && (c.hostId ?? 'local') === 'local').map(c => c.id)) });
 
   function paint() {
     paintCreate();
@@ -143,16 +224,25 @@ export function createSidebar(host, getTabs) {
   // ---- Bots（bot の面の木の行は web/side.mjs の botSection が描く。ここは状態・メニュー・選ばれた行を渡す）
   // 組み込みの bot（bot なし）は出さない
   function paintBots() {
-    side?.setDirectory?.({ channels: S.channels, bots: S.bots, stateOf: (b) => botState(b, live()), botMenu, selected: selectedRow(S.view, S.bots) });
+    side?.setDirectory?.({
+      channels: S.channels, bots: S.bots, statusHeadings: S.statusHeadings, hosts: S.hosts, unreached: S.unreached,
+      // ほかのホストの bot は、この PC の会話（state.sessions）と照らさない（同じ id が別の会話に当たらないように）
+      stateOf: (b) => botState(b, b.hostId && b.hostId !== 'local' ? {} : live()), botMenu, selected: selectedRow(S.view, S.bots),
+    });
   }
 
+  const rowHost = (b) => b.hostId && b.hostId !== 'local' ? b.hostId : null;
+  const viewAt = (b, detail) => ({ ...detail, ...(rowHost(b) ? { hostId: rowHost(b) } : {}) });
+
   function botMenu(b, x, y, opener, options) {
-    const dm = S.channels.find(channel => channel.id === b.dmChannelId);
+    const dm = S.channels.find(channel => channel.id === b.dmChannelId && (channel.hostId ?? 'local') === (b.hostId ?? 'local'));
+    const remote = rowHost(b);
     (host.showSidebarMenu ?? host.showMenu)?.(x, y, [
-      ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), onClick: () => navigate({ kind: 'channel', id: b.dmChannelId }) }] : []),
-      ...(dm ? [{ label: t('channels:side.dmSettings'), onClick: () => host.openChannelSettings(dm, opener) }] : []),
-      { label: t('channels:side.openBot'), onClick: () => navigate({ kind: 'bot', id: b.id }) },
-      ...(!b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
+      ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), onClick: () => navigate(viewAt(b, { kind: 'channel', id: b.dmChannelId })) }] : []),
+      // 設定・削除はそのホストの部品が開く。いまは今のホストの分だけ（ほかのホストの bot は開くだけ）
+      ...(!remote && dm ? [{ label: t('channels:side.dmSettings'), onClick: () => host.openChannelSettings(dm, opener) }] : []),
+      { label: t('channels:side.openBot'), onClick: () => navigate(viewAt(b, { kind: 'bot', id: b.id })) },
+      ...(!remote && !b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
     ], b.name, options);
   }
 
@@ -235,9 +325,42 @@ export function createSidebar(host, getTabs) {
     createOpener = () => document.getElementById(openerId)?.focus();
     reveal();
     S.creating = true;
+    S.createHost = 'local';
     S.createError = '';
     paintCreate();
     channelForm.querySelector('.cs-new input')?.focus();
+  }
+  const createHostLabel = (id) => (id === 'local' ? t('sidebar.filter.thisPc') : hostName(id));
+  /** 名前の欄の右の「この PC ▾」。押すとホストの一覧を開き、作るホストを選ぶ（2 つ以上のときだけ） */
+  function createHostButton(input) {
+    const title = () => t('sidebar.filter.hostCreate', { host: createHostLabel(S.createHost) });
+    const button = sideButton('cs-new-host', {
+      title: title(), menu: true, label: createHostLabel(S.createHost),
+      onClick: (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const r = button.getBoundingClientRect();
+        (host.showSidebarMenu ?? host.showMenu)?.(r.left, r.bottom + 4, S.hosts.map((h) => ({
+          label: createHostLabel(h.id),
+          radio: true,
+          checked: h.id === S.createHost,
+          disabled: !h.askable,
+          onClick: () => {
+            S.createHost = h.id;
+            button.dataset.host = h.id;
+            button.textContent = createHostLabel(h.id);
+            button.title = title();
+            button.setAttribute('aria-label', title());
+            input.focus();
+          },
+        })), t('sidebar.filter.host'), { opener: button });
+      },
+    });
+    button.dataset.host = S.createHost;
+    // 欄から離れた（blur）で畳まないように、押した時点で入力欄へ戻す
+    button.addEventListener('mousedown', (e) => e.preventDefault());
+    button.addEventListener('pointerdown', (e) => e.stopPropagation());
+    return button;
   }
   function endCreate() {
     S.creating = false;
@@ -269,6 +392,8 @@ export function createSidebar(host, getTabs) {
     input.value = S.createDraft ?? '';
     input.addEventListener('input', () => { S.createDraft = input.value; });
     line.append(hash, input);
+    // ホストが 2 つ以上のときだけ、作るホストを選ぶ（既定はこの PC）
+    if (S.hosts.length >= 2) line.append(createHostButton(input));
     wrap.append(line);
     if (S.createError) {
       const err = el('div', 'cs-new-err', S.createError);
@@ -289,14 +414,15 @@ export function createSidebar(host, getTabs) {
       if (!name) { endCreate(); return; }
       busy = true;
       try {
-        const channel = await host.invoke('channels.create', { name });
+        const at = S.createHost;
+        const channel = await invokeAt(at, 'channels.create', { name });
         S.creating = false;
         S.createError = '';
         S.createDraft = '';
-        S.channels = [...S.channels.filter((c) => c.id !== channel.id), { ...channel, unread: 0, mentions: 0 }];
+        S.channels = [...S.channels.filter((c) => c.id !== channel.id || (c.hostId ?? 'local') !== at), { ...channel, hostId: at, unread: 0, mentions: 0 }];
         side?.setDirectory?.({ channels: S.channels, bots: S.bots });   // 木にすぐ出す（読み直しを待たない）
         paintCreate();
-        navigate({ kind: 'channel', id: channel.id });
+        navigate({ kind: 'channel', id: channel.id, ...(at !== 'local' ? { hostId: at } : {}) });
         reloadSoon();
       } catch (err) {
         S.createError = message(err);
@@ -307,8 +433,13 @@ export function createSidebar(host, getTabs) {
         busy = false;
       }
     });
-    // 空のまま離れたら畳む（打った名前があれば残す）
-    input.addEventListener('blur', () => { setTimeout(() => { if (S.creating && !input.value.trim() && document.activeElement !== input) endCreate(); }, 0); });
+    // 空のまま離れたら畳む（打った名前があれば残す）。作るホストの一覧へ移ったときは畳まない
+    input.addEventListener('blur', () => {
+      setTimeout(() => {
+        const inMenu = document.activeElement?.closest?.('.pop');
+        if (S.creating && !input.value.trim() && !inMenu && document.activeElement !== input) endCreate();
+      }, 0);
+    });
     return wrap;
   }
 
@@ -317,8 +448,14 @@ export function createSidebar(host, getTabs) {
     const tabs = getTabs?.();
     if (!tabs) return;
     const now = live();
+    // レールの点は、絞り込んで見えているホストの分だけ数える（U-4-3）
+    const pass = (row) => (side?.hostPass ? side.hostPass(row.hostId ?? 'local') : true);
     const chats = side?.attention?.() ?? {};
-    const dots = tabDots({ channels: S.channels, botStates: S.bots.map((b) => botState(b, now)), chats, channelThreadsUnread: chats.channelThreadsUnread });
+    const dots = tabDots({
+      channels: S.channels.filter(pass),
+      botStates: S.bots.filter(pass).map((b) => botState(b, b.hostId && b.hostId !== 'local' ? {} : now)),
+      chats, channelThreadsUnread: chats.channelThreadsUnread,
+    });
     tabs.setDot('chats', dots.chats);
     tabs.setDot('channels', dots.channels);
   }
@@ -331,9 +468,18 @@ export function createSidebar(host, getTabs) {
     return '';
   };
   const disconnectSearch = side?.connectChannels?.({
-    matchNames: (terms) => channelNameRows(S.channels, terms),
+    // 名前の一致は全ホストのチャンネルから。ほかのホストの行は id にホストを付け、開くときに hostId を添える
+    matchNames: (terms) => {
+      const pass = (row) => (side?.hostPass ? side.hostPass(row.hostId ?? 'local') : true);
+      return S.channels.filter(pass).flatMap((channel) => {
+        const at = channel.hostId ?? 'local';
+        const rows = channelNameRows([channel], terms);
+        return at === 'local' ? rows : rows.map((row) => ({ ...row, id: `${at}:${row.id}`, hostId: at }));
+      });
+    },
+    // 本文は今のホストだけ（ほかのホストの投稿の本文まではまだ探さない）
     searchPosts: async (query) => postRows((await host.invoke('channels.search', { query: query.slice(0, 200) }))?.hits ?? [], whoOf),
-    open: (row) => navigate(showDetail(row)),
+    open: (row) => navigate({ ...showDetail(row), ...(row.hostId ? { hostId: row.hostId } : {}) }),
   });
   // Chats の一覧が描き直されたら（走る・待つ・既読が動いた）、bot の状態とタブの点を合わせる
   const disconnectRender = side?.onRender?.(() => { if (S.stale && !loading) load(); else paintDots(); });
@@ -349,9 +495,11 @@ export function createSidebar(host, getTabs) {
   // bot の面で、まだ何も開いていない: 最初の bot の DM、bot が 0 なら初めての bot の段
   let wantDefault = false;
   function defaultDestination() {
-    const first = S.bots.find((b) => !b.plain);
-    const channel = S.channels.find(c => c.kind === 'channel' && !c.home && !c.archivedAt)
-      ?? S.channels.find(c => c.kind === 'channel' && !c.home);
+    // 最初に開く面は今の PC のもの（ほかのホストの場所を勝手に開かない）
+    const local = (row) => (row.hostId ?? 'local') === 'local';
+    const first = S.bots.find((b) => !b.plain && local(b));
+    const channel = S.channels.find(c => local(c) && c.kind === 'channel' && !c.home && !c.archivedAt)
+      ?? S.channels.find(c => local(c) && c.kind === 'channel' && !c.home);
     return first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId }
       : channel ? { kind: 'channel', id: channel.id }
         : first ? { kind: 'bot', id: first.id } : { kind: 'bot', id: 'new' };
@@ -372,12 +520,13 @@ export function createSidebar(host, getTabs) {
 
   async function validView(view) {
     if (!view || view.id === 'new') return false;
+    const at = view.hostId ?? 'local';
     try {
-      if (view.kind === 'bot') return Boolean(await host.invoke('bots.get', { botId: view.id }));
-      if (view.kind === 'routine') return Boolean(await host.invoke('routines.get', { routineId: view.id }));
-      if (view.kind !== 'channel' || !await host.invoke('channels.get', { channelId: view.id })) return false;
+      if (view.kind === 'bot') return Boolean(await invokeAt(at, 'bots.get', { botId: view.id }));
+      if (view.kind === 'routine') return Boolean(await invokeAt(at, 'routines.get', { routineId: view.id }));
+      if (view.kind !== 'channel' || !await invokeAt(at, 'channels.get', { channelId: view.id })) return false;
       if (!view.threadId) return true;
-      const thread = await host.invoke('channels.read', { channelId: view.id, threadId: view.threadId, limit: 1 });
+      const thread = await invokeAt(at, 'channels.read', { channelId: view.id, threadId: view.threadId, limit: 1 });
       return Boolean(thread?.posts?.length);
     } catch { return false; }
   }

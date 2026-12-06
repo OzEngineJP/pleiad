@@ -1,12 +1,17 @@
 /** Create the operations shared by the Channels body and sidebar. */
 export function createChannelActions(request) {
   const invoke = (op, args = {}) => request('invoke', { op, args });
+  // ほかのホストの操作（U-4-3）。ルーターが args.hostId で振り分ける（web/host-router.mjs）。'local' は今の口
+  const invokeOn = (hostId, op, args = {}) => (hostId && hostId !== 'local'
+    ? request('invoke', { op, args: { ...args, hostId } })
+    : request('invoke', { op, args }));
   const routing = {
     recheckEndpoint: id => request('compatEndpointRecheck', { id }),
     loadEfforts: args => request('efforts', args),
   };
   return {
     invoke,
+    invokeOn,
     routing,
     requestAttachment: request,
     loadModes: backend => request('modes', { backend }),

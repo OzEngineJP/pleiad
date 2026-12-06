@@ -4,16 +4,19 @@ import type { MountRoot } from '../entry';
 import { isComposingKey } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { Input, Textarea } from '../components/Input';
+import { Menu } from '../components/Menu';
 import { Popover } from '../components/Popover';
 
-type Draft = { step: number; name: string; color: number; persona: string };
+type Draft = { step: number; name: string; color: number; persona: string; hostId: string };
+type Host = { id: string; name: string; state: string; askable: boolean };
 type Screen = {
   draft: Draft; busy: boolean; error: string; focus: boolean;
-  go: (step: number) => void; create: () => void; pick: (color: number) => void;
+  hosts: Host[]; hostLabel: (host: Host) => string;
+  go: (step: number) => void; create: () => void; pick: (color: number) => void; hostPick: (id: string) => void;
   icon: (slot: HTMLElement, color: number, className: string, size: number) => void;
   labels: {
     title: string; name: string; namePlaceholder: string; color: string; colors: string[];
-    persona: string; personaPlaceholder: string; back: string; next: string; create: string;
+    host: string; persona: string; personaPlaceholder: string; back: string; next: string; create: string;
   };
 };
 
@@ -53,7 +56,31 @@ export function BotColorPicker({ opener, close, ...swatches }: ColorPicker) {
   </Popover>;
 }
 
-export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick }: Screen) {
+// 作るホストを選ぶ 1 つの欄（U-4-3）。押すと下に一覧が開き、選ぶと閉じる。
+function HostSelect({ draft, hosts, hostLabel, labels, hostPick }: Pick<Screen, 'draft' | 'hosts' | 'hostLabel' | 'labels' | 'hostPick'>) {
+  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const current = hosts.find(host => host.id === draft.hostId) ?? hosts[0];
+  return <>
+    <Button ref={button} className="bp-ob-host-select" aria-haspopup="menu" aria-expanded={anchor !== null}
+      onClick={event => {
+        if (anchor) { setAnchor(null); return; }
+        const bounds = event.currentTarget.getBoundingClientRect();
+        setAnchor({ x: bounds.left, y: bounds.bottom + 6 });
+      }}>
+      <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="12" rx="2" /><path d="M9 20h6M12 16.5V20" /></svg>
+      <span className="bp-ob-host-name">{hostLabel(current)}</span>
+      <svg className="bp-ob-host-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+    </Button>
+    {anchor && <Menu label={labels.host} anchor={anchor} opener={() => button.current} onClose={() => setAnchor(null)}
+      items={hosts.map(host => ({
+        key: host.id, label: hostLabel(host), radio: true, checked: host.id === draft.hostId, disabled: !host.askable,
+        onClick: () => { draft.hostId = host.id; hostPick(host.id); },
+      }))} />}
+  </>;
+}
+
+export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick, hosts, hostLabel, hostPick }: Screen) {
   const [name, setName] = useState(draft.name);
   const focusControl = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -76,6 +103,11 @@ export function BotOnboarding({ draft, focus, busy, error, labels, icon, go, cre
             event.preventDefault();
             if (name.trim()) go(2);
           }} />
+        {/* 作るホスト（U-4-3）。2 つ以上のホストがあるときだけ、名前の下に出す */}
+        {hosts.length >= 2 && <>
+          <span className="bp-ob-l bp-ob-hostlabel">{labels.host}</span>
+          <HostSelect draft={draft} hosts={hosts} hostLabel={hostLabel} labels={labels} hostPick={hostPick} />
+        </>}
       </> : draft.step === 2 ? <>
         <span className="bp-ob-l">{labels.color}</span>
         <BotColors current={draft.color} title={labels.color} colors={labels.colors}

@@ -67,13 +67,17 @@ export function showDetail(row) {
   return { kind: 'channel', id: row.channelId, ...(row.threadId ? { threadId: row.threadId } : {}), ...(row.postId ? { postId: row.postId } : {}) };
 }
 
-/** 今開いている面（show の view）から、脇で選ばれて見える行。DM は bot の行が受け持つ */
+/** 今開いている面（show の view）から、脇で選ばれて見える行。DM は bot の行が受け持つ。
+ *  ほかのホストの面（view.hostId）は、同じ id の別の行を選ばないよう hostId を添える（今のホストは付けない） */
 export function selectedRow(view, bots = []) {
   if (!view?.id) return null;
-  if (view.kind === 'bot') return view.id === 'new' ? null : { kind: 'bot', id: view.id };
+  const hostId = view.hostId && view.hostId !== 'local' ? view.hostId : null;
+  const at = hostId ? { hostId } : {};
+  const sameHost = (b) => (b.hostId ?? 'local') === (hostId ?? 'local');
+  if (view.kind === 'bot') return view.id === 'new' ? null : { kind: 'bot', id: view.id, ...at };
   if (view.kind === 'channel') {
-    const owner = bots.find((b) => b.dmChannelId === view.id);
-    return owner ? { kind: 'bot', id: owner.id } : { kind: 'channel', id: view.id };
+    const owner = bots.find((b) => sameHost(b) && b.dmChannelId === view.id);
+    return owner ? { kind: 'bot', id: owner.id, ...at } : { kind: 'channel', id: view.id, ...at };
   }
-  return { kind: view.kind, id: view.id };
+  return { kind: view.kind, id: view.id, ...at };
 }

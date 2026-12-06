@@ -52,6 +52,17 @@ import { createRoutineSheet } from './routine-sheet.mjs';
 
 export function setupChannels(services, { legacyEvents = true } = {}) {
   const host = { ...services };
+  // 見ている面がほかのホストのチャンネル・bot・ルーティンなら、部品の操作（invoke）はそのホストの口へ送る（U-4-3）。
+  // 脇の一覧の読み込みはホストごとに分けるので、元の invoke を host.invokeBase に残す（web/channels/sidebar.mjs）
+  const invokeBase = host.invoke;
+  let viewHostId = null;
+  host.invokeBase = invokeBase;
+  host.invokeOn = (hostId, op, args = {}) => (hostId && hostId !== 'local'
+    ? invokeBase(op, { ...args, hostId })
+    : invokeBase(op, args));
+  host.invoke = (op, args = {}) => (viewHostId && viewHostId !== 'local'
+    ? invokeBase(op, { ...args, hostId: viewHostId })
+    : invokeBase(op, args));
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;
@@ -194,8 +205,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     async show(target, postId = null, { refreshDefault = false } = {}) {
       if (signal.aborted) return false;
       const { postId: ignored, ...view } = target ?? {};
+      // この面がどのホストのものか（部品の invoke の行き先。'local' は今のホスト）
+      viewHostId = typeof view?.hostId === 'string' && view.hostId && view.hostId !== 'local' ? view.hostId : null;
       // 一時チャットの流れは無い。前の回のアドレス・古いリンクの 'home' はチャットの面へ
-      if (view?.kind === 'channel' && view.id === 'home' && !view.threadId) { tabs.set('chats'); return true; }
+      if (view?.kind === 'channel' && view.id === 'home' && !view.threadId) { viewHostId = null; tabs.set('chats'); return true; }
       if (!view.id && legacyEvents) {
         tabs.set('channels');
         return true;
@@ -249,8 +262,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       }
       return current() ? view : false;
     },
-    hide() { each('hide'); tabs.set('chats'); },
-    sideTabChanged(tab) { each('sideTabChanged', tab); },
+    hide() { viewHostId = null; each('hide'); tabs.set('chats'); },
+    sideTabChanged(tab) { if (tab === 'chats') viewHostId = null; each('sideTabChanged', tab); },
     /** 接続先の登録が変わった（アカウント・互換の接続先。web/client.mjs が一覧を取り直せる状態にしてから呼ぶ。bot のページの行。web/ui/channels/BotPage.tsx） */
     connChanged() { each('connChanged'); },
     /** 予定（schedule.json）が動いた（スレッドへの返信の予定の行。web/channels/thread.mjs） */
@@ -320,6 +333,7 @@ export function mountClientChannels(ports) {
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, showChannelMenu, showMessageSource, historyPresent,
+    hostConnections, ownHostId, hostStateOf, desktop,
   } = ports;
 
   let chatsRepainted = false;
@@ -333,6 +347,8 @@ export function mountClientChannels(ports) {
     localHost: () => ({ id: 'local', name: remoteInfo(window.plyRemote)?.host ?? runtime.hostCaps?.hostName ?? '' }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHosts: () => plusHost?.status?.hosts ?? null,
+    // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
+    hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     voice: voiceUi,
     ...channelActions,

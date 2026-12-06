@@ -8,6 +8,7 @@ import { applyPatch } from '../../routing-patch.mjs';
 import { folderBrowser, isDanger, resolvedModel } from '../../composer-controls.mjs';
 import { defaultModeOf } from '../../mode-defaults.mjs';
 import { compatModelLabel } from '../../compat-models.mjs';
+import { searchHostList } from '../../sidebar-search.mjs';
 import { createMemoryList } from '../../channels/memory-list.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import * as M from '../../channels/bot-model.mjs';
@@ -118,7 +119,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const [visible, setVisible] = useState(false);
   const [botId, setBotId] = useState<string | null>(null);
   const [bot, setBot] = useState<Loose | null>(null);
-  const [draft, setDraft] = useState<{ step: number; name: string; color: number; persona: string } | null>(null);
+  const [draft, setDraft] = useState<{ step: number; name: string; color: number; persona: string; hostId: string } | null>(null);
   const [obFocus, setObFocus] = useState(false);
   const [obRevision, setObRevision] = useState(0);
   const [createBusy, setCreateBusy] = useState(false);
@@ -156,7 +157,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     id: null as string | null,
     visible: false,
     bot: null as Loose | null,
-    draft: null as { step: number; name: string; color: number; persona: string } | null,
+    draft: null as { step: number; name: string; color: number; persona: string; hostId: string } | null,
     gone: false,
     bots: new Map<string, Loose>(),
     channels: new Map<string, Loose>(),
@@ -418,7 +419,7 @@ function BotPageInner({ host, mountPoints, bind }: {
 
     if (id === 'new') {
       S.bot = null;
-      const d = M.newDraft([...S.bots.values()]);
+      const d = M.newDraft([...S.bots.values()]);   // hostId は 'local' から（U-4-3。2 つ以上のホストのときだけ 1 段目に選択が出る）
       S.draft = d;
       S.memory?.setBot(null);
       setBot(null);
@@ -621,6 +622,16 @@ function BotPageInner({ host, mountPoints, bind }: {
   const showBody = !gone && !creating && Boolean(bot);
   const colorNames = useMemo(() => COLOR_KEYS.map(key => t(key)), []);
 
+  // 作るホストの一覧（U-4-3。脇の検索・一覧と同じまとめ方。先頭はこの PC）
+  const createHosts = () => searchHostList({
+    local: { id: 'local', name: host.localHost?.()?.name ?? '', state: host.hostStateOf?.('local') ?? 'ready' },
+    ownHostId: host.ownHostId?.() ?? '',
+    plusHosts: host.plusHosts?.() ?? [],
+    remoteHosts: host.remoteHosts?.() ?? {},
+    stateOf: (id: string) => host.hostStateOf?.(id),
+  });
+  const createHostLabel = (item: { id: string; name: string }) => item.id === 'local' ? t('sidebar.filter.thisPc') : item.name;
+
   // 作成フロー（3 段）
   const goStep = (step: number) => {
     const d = stateRef.current.draft;
@@ -640,15 +651,21 @@ function BotPageInner({ host, mountPoints, bind }: {
     setCreateBusy(true);
     try {
       if (host.botEnablement && !await host.botEnablement.request()) return;
+      // 作るホスト（U-4-3）。ほかのホストならその口へ（ホストをまたいで操作しない）
+      const at = d.hostId ?? 'local';
       const backend = backends().find(b => b.id === host.state?.backendId)?.id ?? backends()[0]?.id;
-      const made = await host.invoke('bots.create', {
+      const made = at === 'local' ? await host.invoke('bots.create', {
         name: trimmed, color: d.color,
         ...(backend ? { backend } : {}),
         ...(d.persona.trim() ? { persona: d.persona } : {}),
+      }) : await host.invokeOn(at, 'bots.create', {
+        name: trimmed, color: d.color,      // backend はそのホストの既定に任せる
+        ...(d.persona.trim() ? { persona: d.persona } : {}),
       });
-      stateRef.current.bots.set(made.id, made);
+      if (at === 'local') stateRef.current.bots.set(made.id, made);
       if (stateRef.current.draft === d) {
-        host.navigate(made.dmChannelId ? { kind: 'channel', id: made.dmChannelId } : { kind: 'bot', id: made.id });
+        const where = made.dmChannelId ? { kind: 'channel', id: made.dmChannelId } : { kind: 'bot', id: made.id };
+        host.navigate(at === 'local' ? where : { ...where, hostId: at });
       }
     } catch (e) {
       if (stateRef.current.draft === d) setCreateError(t('channels:bot.createFailed', { error: messageOf(e) }));
@@ -813,14 +830,17 @@ function BotPageInner({ host, mountPoints, bind }: {
       <div className="bp-ob" hidden={!creating}>
         {draft && <BotOnboarding key={obRevision} draft={draft} focus={obFocus} busy={createBusy} error={createError}
           icon={onboardingIcon}
+          hosts={createHosts()} hostLabel={createHostLabel}
           labels={{
             title: t('channels:side.newBot'), name: t('channels:bot.nameLabel'), namePlaceholder: t('channels:bot.namePlaceholder'),
             color: t('channels:bot.color.title'), colors: colorNames, persona: t('channels:bot.persona.label'),
+            host: t('sidebar.filter.host'),
             personaPlaceholder: t('channels:bot.persona.placeholder'), back: t('channels:bot.onboard.back'),
             next: t('channels:bot.onboard.next'), create: t('channels:bot.createButton'),
           }}
           go={goStep}
           create={() => { void createBot(); }}
+          hostPick={id => { setObFocus(false); setDraft({ ...draft, hostId: id }); }}
           pick={color => {
             if (!stateRef.current.draft) return;
             stateRef.current.draft.color = color;

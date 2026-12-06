@@ -3776,7 +3776,11 @@
       "speakerAssistant": "AI",
       "include": "Include",
       "includeDelegated": "Delegated and bot conversations",
-      "includeTools": "Tool inputs"
+      "includeTools": "Tool inputs",
+      "host": "Host",
+      "allHosts": "All hosts",
+      "thisPc": "This PC",
+      "hostCreate": "Create in {{host}}"
     },
     "emoji": {
       "title": "Icon for \"{{status}}\"",

@@ -13,6 +13,9 @@ import { createAgentAuthentication, createConnectionChoices } from '../agent-con
 import { createComposerUsage } from '../ui/data/client-settings.mjs';
 import { app } from '../client-app.mjs';
 
+/** 口が connecting のままのとき、検索を待つ長さ（sessions.search の打ち切り 10 秒に合わせる） */
+const HOST_WAIT_MS = 10_000;
+
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { refreshAuth, openAgentConns, loadConfirmedEndpoints, renderAuth, authUrlBox, submitAuthCode, authLogin, checkAuthNow, authFailureRow, resendFailedTurn, noteEndpointFailure, receiveNextSettings, chooseSettings, paintSettingsNotice, accountList, loadAccounts, accountOptionsOf, accountLabel, defaultEndpointLabel, endpointLabel, endpointViewOf, renderSessions, startNew, select, openConversation, syncHistory, forkFrom });
 
@@ -122,13 +125,18 @@ export function wireSession() {
     async search(hostId, input) {
       const connection = app.hostConnections.hostConnection(hostId);
       if (connection.state === 'connecting') {
-        await new Promise(resolve => {
-          const off = connection.onState(state => {
-            if (state === 'connecting') return;
+        // 待ちには期限を置く。待ち切れずに打ち切られた検索は送らない（つながってから、捨てた語で走らせない）
+        const state = await new Promise(resolve => {
+          let timer = 0;
+          const off = connection.onState(next => {
+            if (next === 'connecting') return;
+            clearTimeout(timer);
             off();
-            resolve();
+            resolve(next);
           });
+          timer = setTimeout(() => { off(); resolve(null); }, HOST_WAIT_MS);
         });
+        if (state === null) throw { hostId, state: 'error', reason: 'timeout' };
       }
       return connection.request('sessions.search', input);
     },
@@ -139,6 +147,8 @@ export function wireSession() {
     readCompletions: app.readCompletions, backendLabels: app.backendLabels,
     createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
     mountSidebarFilter, searchHosts: sidebarSearchHosts,
+    // 状態の見出しの作成・改名・アイコンを届くほかのホストにも送る（U-4-3）
+    hostTargets: () => sidebarSearchHosts.hosts().filter((h) => h.id !== 'local' && h.askable),
     get channelsUi() { return app.channelsUi; }, get nativeNavigation() { return app.nativeNavigation; },
     get startNew() { return app.startNew; }, get openFromSearch() { return app.openFromSearch; },
     get botEnablement() { return app.botEnablement; }, get settleDrawer() { return app.settleDrawer; },
