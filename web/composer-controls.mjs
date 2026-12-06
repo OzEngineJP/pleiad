@@ -530,7 +530,7 @@ function connOptions(d) {
 }
 /** 選んでいる接続先の key。互換を選んでいればそれ、無ければアカウント（'' = CLI のログイン） */
 const connSelected = (d) => (d.endpoint?.selected ? `endpoint:${d.endpoint.selected}` : `account:${d.accounts ? d.account ?? "" : ""}`);
-/** 1 段目に接続先の行を出すか。選べる先が CLI のログインだけで、それを選んでいれば出さない（bot のページの注記も同じ判定。web/channels/bot-page.mjs） */
+/** 1 段目に接続先の行を出すか。選べる先が CLI のログインだけで、それを選んでいれば出さない（bot のページの注記も同じ判定。web/ui/channels/BotPage.tsx） */
 export const connShown = (d) => connOptions(d).length > 1 || connSelected(d) !== "account:";
 
 /** 2 段目に入ったときのフォーカス: 検索の欄 → 選んでいる行 → 最初の行 */

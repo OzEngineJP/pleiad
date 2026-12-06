@@ -140,13 +140,13 @@ export default async function (t) {
   t.ok('「動かし方」を開く: botFocus を置いてから bot のページへ移る', json(h.botFocus) === json({ botId: 'b_owl', section: 'run' }) && json(nav) === json([{ kind: 'bot', id: 'b_owl' }]));
 
   // ---- 配線（文字列で）
-  const thread = read('web/channels/thread.mjs'), feed = read('web/channels/feed.mjs'), botPage = read('web/channels/bot-page.mjs'), composer = read('web/channels/thread-composer.mjs');
+  const thread = read('web/channels/thread.mjs'), feed = read('web/channels/feed.mjs'), botPage = read('web/ui/channels/BotPage.tsx'), composer = read('web/ui/channels/ChannelComposer.tsx');
   t.ok('スレッドの使用量の札は bot の定義ではなく、会話の行から読む（liveRun）', /liveRun\(\{ bot, row, posts: S\.posts \}\)/.test(thread) && !/usage\?\.show\(\{ backend: bot\.backend/.test(thread) && /host\.state\?\.sessions\?\.find/.test(thread));
   t.ok('スレッド・DM とも、会話の行と予約が変わったら読み直す（sessionsChanged・nextSettings）', /sessionsChanged/.test(thread) && /nextSettings/.test(thread) && /sessionsChanged/.test(feed) && /nextSettings/.test(feed) && /liveRun/.test(feed));
   t.ok('DM の使用量の札も会話の行から（bot.dmSessionId）', /dmSessionId/.test(feed) && !/usage\?\.show\(\{ backend: bot\.backend/.test(feed));
   t.ok('入力欄の読むだけの札を押すと bot のページの「動かし方」へ（openBotRun）', /runChip\.addEventListener\('click'/.test(thread) && /openBotRun\(host, bot\.id\)/.test(thread));
   t.ok('入力欄の札はチャットのモデルのチップを使い回す（読むだけ。UNUSED から外れ、設定の編集は持たない）', /work: \{[^}]*runChip: els\.modelChip/.test(composer) && !/'modelChip'/.test(composer.slice(composer.indexOf('const UNUSED'), composer.indexOf('const UNUSED') + 400)) && /承認済み 2026-12-01/.test(composer));
-  t.ok('bot のページは botFocus を 1 度だけ読み、「動かし方」へ移して印を消す', /host\.botFocus\?\.botId === view\.id/.test(botPage) && /host\.botFocus = null/.test(botPage) && /runHead\.focus\(/.test(botPage) && /runHead\.tabIndex = -1/.test(botPage));
+  t.ok('bot のページは botFocus を 1 度だけ読み、「動かし方」へ移して印を消す', /host\.botFocus\?\.botId === view\.id/.test(botPage) && /host\.botFocus = null/.test(botPage) && /runHeadRef\.current\?\.focus\(/.test(botPage) && /tabIndex=\{-1\}/.test(botPage));
   const post = read('web/channels/post.mjs');
   t.ok('返答の頭は返答の記録から（botPostRun → postRun）・既定と違うモデルだけ添える', /botPostRun/.test(post) && /postModelLabel\(run, models\)/.test(post) && /'post-model'/.test(post));
   t.ok('知らせの記録（Post.notice）は fillPost とスレッドの React の行の両方で描く', /postNoticeParts/.test(post) && /describeSystem/.test(thread) && /postNoticeParts/.test(thread));

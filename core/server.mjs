@@ -10553,6 +10553,9 @@ function makeBotHost() {
     endpointResolve: (id, backendId) => compatEndpoints.resolve(id, backendId),
     // bot のアカウントを、送った会話（Codex・OpenCode）では次のターンの予約にする。人の既定には覚えない
     reserveAccount: (sessionId, account) => reserveTurnSettings({ sessionId, account, keepPrefs: true }),
+    // 入力欄で選んだ作業場所を、いる会話へ効かせる（次のターンの予約と「子にも許可」。channels.setThreadPlace。フォルダーは dispatch が先に通している）
+    reserveCwd: (sessionId, cwd) => reserveTurnSettings({ sessionId, cwd }),
+    setChildHosts: (sessionId, hosts) => changeChildHosts(sessionId, hosts, { via: 'ui' }),
   });
 }
 // ターンの外で起きたことをバックエンドから受け取る口（docs/specs/host.md）。
