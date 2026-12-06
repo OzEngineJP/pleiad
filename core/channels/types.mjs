@@ -80,6 +80,7 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   channelId: string, threadId: string,
  *   sessions: { [botId: string]: string },                // スレッドごと・bot ごとの会話
  *   initialCwd?: string|null,                            // 初回に選んだ実パス。null は既定、欄が無ければ未確認
+ *   placeChoice?: { [botId: string]: { cwd?: string, childHosts?: string[] } }, // 入力欄の作業場所で人が選んだもの（bot ごと。cwd は選んだフォルダー、childHosts は「子にも許可」のホスト。無ければ決めていない）
  *   state: 'idle'|'working'|'waiting'|'failed',
  *   live?: { [botId: string]: 'working'|'waiting' },       // いま動いている bot ごとの状態（state はスレッド全体の集計なので、どの bot かはここで持つ。流れの要約の行が名前を出す）
  *   calls: number,                                        // bot が起こされた回数（数えるだけ。上限には使わず、画面にも出さない）

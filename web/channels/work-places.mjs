@@ -50,6 +50,10 @@ export function createWorkPlaces({ host, onReady = () => {} }) {
       const entry = bot?.plain ? null : modeEntryFor(modes.get(bot?.backend), bot?.mode);
       return workPlace({ folders: bot?.folders, channelCwd, unrestricted: unrestrictedEntry(entry), home: host.state?.homeDir ?? '' });
     },
+    isUnlimited(bot) {
+      if (!bot || bot.plain) return true;
+      return unrestrictedEntry(modeEntryFor(modes.get(bot.backend), bot.mode));
+    },
     loaded: (backend) => modes.has(backend),
   };
 }

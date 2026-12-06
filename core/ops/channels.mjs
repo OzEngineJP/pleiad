@@ -233,6 +233,23 @@ export const channelOps = [
     handler: async (ctx, args) => run(ctx, async () => { await refuseHidden(ctx); return ctx.channels.setThreadTitle(args, await authorOf(ctx)); }),
   }),
   defineOp({
+    // bot スレッドの入力欄で選んだ作業場所（フォルダーと「子にも許可」）。スレッドごと・bot ごとに保存し、次のターンから効かせる。会話がまだ無くても保存できる。画面の道具（人だけ）
+    id: 'channels.setThreadPlace', summary: D('setThreadPlace', 'summary'), risk: 'write',
+    riskReason: 'Saves the working folder and the child hosts a human picked in a bot thread composer, for that thread and bot only. The folder is checked by real path against the folders the bot may already work in (a folder outside them, or a junction leading outside, is refused), so it never widens what the bot may touch. Narrowing the child hosts only closes a gate. Only a human can set it, so no approval card is needed',
+    input: z.object({
+      channelId: channelId('setThreadPlace'), threadId: postId('setThreadPlace', 'threadId'), botId: z.string().min(1).describe(D('setThreadPlace', 'botId')),
+      cwd: z.string().min(1).max(4096).nullable().optional().describe(D('setThreadPlace', 'cwd')),
+      childHosts: z.array(z.string().min(1).max(200)).max(100).nullable().optional().describe(D('setThreadPlace', 'childHosts')),
+    }),
+    output: z.object({ channelId: z.string(), threadId: z.string(), botId: z.string(), cwd: z.string().nullable(), childHosts: z.array(z.string()).nullable(), sessionId: z.string().nullable() }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: async (ctx, args) => {
+      if (ctx.principal?.by !== 'human' || !ctx.setThreadPlace) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
+      try { return await run(ctx, () => ctx.setThreadPlace(args)); }
+      catch (e) { if (e?.code === 'INVALID') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: e.message })); throw e; }
+    },
+  }),
+  defineOp({
     id: 'channels.nextActions', summary: D('nextActions', 'summary'), risk: 'write',
     riskReason: 'Consumes a suggestion in the conversation composer without sending a post or changing stored data',
     input: z.object({

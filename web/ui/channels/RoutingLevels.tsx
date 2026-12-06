@@ -1,0 +1,1121 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
+import { t } from '../../i18n.mjs';
+import { tierText, skipText, usageSummary, splitCandidate, kindText } from '../../delegation-routing-view.mjs';
+import { EFFORT_LEVELS, candidateEffort, tierEffort, withEffort } from '../../delegation-effort.mjs';
+import { moveItem } from '../../reorder.mjs';
+import { ROLES_BY_AGENT, KIND, KIND_LABEL } from '../../compat-presets.mjs';
+import { diffFromDefaults } from '../../routing-patch.mjs';
+import { resolvedModel, effortStops, modelRowIds, holdsDefault, splitModelRows } from '../../composer-labels.mjs';
+import { compatModelLabel, modelCandidates, searchModels, resolveTyped, moreText, ONE_M_TITLE } from '../../compat-models.mjs';
+import { isComposingKey } from '../../keyboard.mjs';
+import { percentText } from '../../header-usage.mjs';
+import { Button } from '../components/Button';
+import { Input } from '../components/Input';
+import { Popover, type OverlayAnchor } from '../components/Popover';
+import { BackendMark } from '../composer/AgentCard';
+import { RoutingCandidateUsageLines, type RoutingUsageLine } from './RoutingCandidateUsage';
+
+type Loose = Record<string, any>;
+type MenuItem = { key?: string; label?: string; hint?: string; checked?: boolean; disabled?: boolean; danger?: boolean; keepOpen?: boolean; sep?: boolean; onClick?: () => void; action?: { label: string; sub: () => MenuItem[] } };
+
+export type RoutingLevelsProps = {
+  data: Loose;
+  save: (patch: Loose) => void;
+  showMenu: (x: number, y: number, items: MenuItem[], title: string | null, options?: { opener?: () => HTMLElement | null; onClose?: () => void }) => unknown;
+  labelOf: (id: string) => string;
+  modelsOf: (backend: string, account?: string) => Promise<Loose>;
+  modelName: (backend: string, model: string, account?: string) => string | undefined;
+  agents?: () => string[];
+  openConns?: ((backend: string) => void) | null;
+  openAccount?: (backend: string, account: string) => void;
+  recheckEndpoint?: (id: string) => Promise<Loose>;
+  loadEfforts: (args: Loose) => Promise<Loose>;
+  announceOrder?: (msg: string) => void;
+  refreshUsage?: () => Promise<void>;
+  workingDirectory?: () => string;
+  allowDefault?: boolean;
+  minCandidates?: number;
+  portalContainer?: HTMLElement | null;
+  modelsRevision?: number;
+};
+
+const LEVELS_MAX = 10;
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const newId = (prefix: string) => `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
+
+const CARET = 'M7 10l5 5 5-5';
+const GO = 'M10 7l5 5-5 5';
+const BACK = 'M14 7l-5 5 5 5';
+const CHECK = 'M5 12.5l4.5 4.5L19 7.5';
+const SEARCH = ['M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z', 'M20 20l-4.2-4.2'];
+const CUBE = ['M12 3l8 4.5v9L12 21l-8-4.5v-9z', 'M4 7.5l8 4.5 8-4.5M12 12v9'];
+const GAUGE = ['M4 18a8 8 0 1 1 16 0', 'M12 18l4-5'];
+const PLUG = 'M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5';
+const CLOSE_PATH = 'M6 6l12 12M18 6L6 18';
+const CHEV_SMALL = 'M3 4.5l3 3 3-3';
+const DEFAULT_TAG = () => t('chat.model.default');
+
+function Glyph({ paths, className = 'i' }: { paths: string[]; className?: string }) {
+  return <svg className={className} viewBox="0 0 24 24" aria-hidden="true">{paths.map((d, i) => <path key={i} d={d} />)}</svg>;
+}
+
+function SmallChev() {
+  return <span className="ef-chev" aria-hidden="true">
+    <svg viewBox="0 0 12 12" aria-hidden="true"><path d={CHEV_SMALL} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  </span>;
+}
+
+function GripGlyph() {
+  return <svg className="i" viewBox="0 0 16 16" aria-hidden="true">
+    {[[5, 3.5], [11, 3.5], [5, 8], [11, 8], [5, 12.5], [11, 12.5]].map(([cx, cy], i) => (
+      <circle key={i} cx={cx} cy={cy} r={1.2} fill="currentColor" stroke="none" />
+    ))}
+  </svg>;
+}
+
+function WeekMeta({ usage }: { usage?: { used: number; high?: boolean; label?: string } | null }) {
+  if (!usage) return null;
+  const percent = percentText(usage.used);
+  return <span className={`meta${usage.high ? ' hot' : ''}`} title={usage.label ? `${usage.label} ${percent}` : undefined}>
+    <span className="usage-mini" aria-hidden="true"><i style={{ width: `${Math.min(100, Math.max(0, usage.used))}%` }} /></span>
+    {usage.label ? <><span className="usage-mini-label">{usage.label}</span>{percent}</> : t('composer.account.week', { percent })}
+  </span>;
+}
+
+function NavRow({ k, icon, label, value, note, two, warn, meta, onClick }: {
+  k: string; icon?: ReactNode; label: string; value: ReactNode; note?: ReactNode; two?: boolean; warn?: boolean; meta?: ReactNode;
+  onClick?: (() => void) | null;
+}) {
+  const body = <>
+    <span className="ic">{icon}</span>
+    <span className="lb">{label}</span>
+    <span className={`val${two ? ' two' : ''}`}><span className="nm">{value}</span>{note && <span className={`nt${warn ? ' warn' : ''}`}>{note}</span>}</span>
+    {meta}
+    <span className="end" aria-hidden="true">{onClick && <Glyph paths={[GO]} />}</span>
+  </>;
+  if (!onClick) return <div className="prow" data-key={k} aria-disabled="true">{body}</div>;
+  return <Button type="button" className="prow" data-key={k} onClick={onClick}>{body}</Button>;
+}
+
+function OptRow({ k, sel, icon, name, note, two, warn, tag, meta, badge, title, onPick, disabledReason }: {
+  k: string; sel?: boolean; icon?: ReactNode; name: ReactNode; note?: ReactNode; two?: boolean; warn?: boolean; tag?: string; meta?: ReactNode;
+  badge?: { text: string; title?: string }; title?: string; onPick: () => void; disabledReason?: ReactNode | null;
+}) {
+  const disabled = Boolean(disabledReason);
+  return <Button type="button" className="prow popt" data-key={k} role="option" aria-selected={sel ? 'true' : 'false'}
+    title={title} disabled={disabled} aria-disabled={disabled ? 'true' : undefined} onClick={disabled ? undefined : onPick}>
+    <span className="ic">{icon}</span>
+    <span className={`val${two || disabled ? ' two' : ''}`}>
+      <span className="nm">{name}</span>
+      {badge && <span className="cbadge" title={badge.title}>{badge.text}</span>}
+      {note && <span className={`nt${warn ? ' warn' : ''}`}>{note}</span>}
+      {disabledReason && <span className="nt">{disabledReason}</span>}
+    </span>
+    {tag && <span className="tag">{tag}</span>}
+    {meta}
+    <span className={`end${sel ? ' ok' : ''}`} aria-hidden="true">{sel && <Glyph paths={[CHECK]} />}</span>
+  </Button>;
+}
+
+function BackHead({ title, back }: { title: string; back: () => void }) {
+  return <Button type="button" className="prow backhead" data-key="back" onClick={back}>
+    <span className="ic"><Glyph paths={[BACK]} /></span><span className="val">{title}</span><span className="end" aria-hidden="true" />
+  </Button>;
+}
+
+function LevelEffortSelect({ lv, name, list, data, saveEfforts, portalContainer }: {
+  lv: string; name: string; list: string[]; data: Loose; saveEfforts: (efforts: Loose) => void; portalContainer?: HTMLElement | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [anchor, setAnchor] = useState<OverlayAnchor>({ x: 0, y: 0, alignRight: true });
+  const { value, changed } = tierEffort({ settings: data.settings, defaults: data.defaults, tier: lv });
+  const shown = value === '' ? t('routing.effort.conversation') : value;
+  const conversationOf = (backend: string) => data.conversationEfforts?.[backend] ?? '';
+  const nows = [...new Set(list.map(c => conversationOf(splitCandidate(c).backend) || t('routing.effort.unset')))];
+  const recommended = data.defaults.efforts?.[lv]?.['*'] ?? '';
+
+  const rows: ({ kind: 'opt'; label: string; hint: string; on: boolean; value: string } | { kind: 'sep' } | { kind: 'foot'; text: string })[] = [
+    { kind: 'opt', label: t('routing.effort.followConversation'), hint: nows.length === 1 ? t('routing.effort.now', { value: nows[0] }) : t('routing.effort.perAgent'), on: value === '', value: '' },
+    { kind: 'sep' },
+    ...EFFORT_LEVELS.map(level => ({ kind: 'opt' as const, label: level, hint: level === recommended ? t('routing.effort.recommended') : '', on: value === level, value: level })),
+    { kind: 'foot', text: t('routing.effort.fitNote') },
+  ];
+
+  function toggle() {
+    if (open) { setOpen(false); return; }
+    const rect = buttonRef.current?.getBoundingClientRect();
+    setAnchor({ x: rect ? rect.right : 0, y: rect ? rect.bottom + 4 : 0, alignRight: true });
+    setOpen(true);
+  }
+
+  function pick(next: string) {
+    setOpen(false);
+    buttonRef.current?.focus({ preventScroll: true });
+    saveEfforts(withEffort(data.settings.efforts, lv, '*', next));
+  }
+
+  return <span className="ef-wrap">
+    <Button ref={buttonRef} type="button" className={changed ? 'ef-btn changed' : 'ef-btn'}
+      data-focus-key={`${lv}|*`} aria-haspopup="listbox" aria-expanded={open}
+      aria-label={t('routing.effort.tierLabel', { tier: name, value: shown })} onClick={toggle}>
+      <span>{t('routing.effort.tierDefault')}</span>
+      <span className="ef-v">{shown}</span>
+      <SmallChev />
+    </Button>
+    {open && <Popover className="pop ef-pop" role="listbox" label={t('routing.effort.tierHead', { tier: name })}
+      anchor={anchor} opener={() => buttonRef.current} container={portalContainer} onClose={() => setOpen(false)}>
+      <div className="ef-head">{t('routing.effort.tierHead', { tier: name })}</div>
+      {rows.map((row, idx) => {
+        if (row.kind === 'sep') return <div className="sep" key={`sep-${idx}`} />;
+        if (row.kind === 'foot') return <p className="ef-foot" key={`foot-${idx}`}>{row.text}</p>;
+        return <Button key={row.label} type="button" className="li" role="option" aria-selected={row.on ? 'true' : 'false'}
+          onClick={() => pick(row.value)}>
+          <span className="tick" aria-hidden="true">{row.on ? '✓' : ''}</span>
+          <span className="lbl">{row.label}</span>
+          {row.hint && <span className="hint">{row.hint}</span>}
+        </Button>;
+      })}
+    </Popover>}
+  </span>;
+}
+
+type PickerProps = {
+  tier: string;
+  tierName: string;
+  candidate: string | null;
+  position: number;
+  opener: HTMLButtonElement;
+  data: Loose;
+  labelOf: (id: string) => string;
+  modelsOf: (backend: string, account?: string) => Promise<Loose>;
+  modelName: (backend: string, model: string, account?: string) => string | undefined;
+  agents: () => string[];
+  openConns?: ((backend: string) => void) | null;
+  loadEfforts: (args: Loose) => Promise<Loose>;
+  workingDirectory: () => string;
+  allowDefault: boolean;
+  portalContainer?: HTMLElement | null;
+  saveCandidate: (tier: string, before: string | null, id: string, effort: string | undefined, adding: boolean, position: number) => void;
+  selectEffort: (tier: string, candidate: string, value: string | undefined) => void;
+  onCandidateChanged: (nextId: string) => void;
+  onClose: (focus?: boolean) => void;
+};
+
+type PickerView = 'top' | 'agent' | 'conn' | 'model';
+
+function CandidatePickerPopover({
+  tier, candidate: initialCandidate, position, opener, data, labelOf, modelsOf, modelName, agents, openConns,
+  loadEfforts, workingDirectory, allowDefault, portalContainer, saveCandidate, selectEffort, onCandidateChanged, onClose,
+}: PickerProps) {
+  const adding = initialCandidate === null;
+  const [currentCandidate, setCurrentCandidate] = useState<string>(initialCandidate ?? '');
+  const [view, setView] = useState<PickerView>('top');
+  const [q, setQ] = useState('');
+  const [draft, setDraft] = useState('');
+  const [draftEffort, setDraftEffort] = useState<string | undefined>(undefined);
+  const [catalog, setCatalog] = useState<Map<string, Loose>>(() => new Map());
+  const [catalogFailed, setCatalogFailed] = useState<Set<string>>(() => new Set());
+  const [loading, setLoading] = useState(true);
+  const [effortPending, setEffortPending] = useState(false);
+  const [effortFailed, setEffortFailed] = useState(false);
+  const [effortOptions, setEffortOptions] = useState<Loose | null | undefined>(undefined);
+  const [resolvedCapability, setResolvedCapability] = useState<{ id: string; value: { levels: string[]; fixed: string | null } } | null>(null);
+  const requestRef = useRef(0);
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const currentRef = useRef(currentCandidate);
+  currentRef.current = currentCandidate;
+  const draftEffortRef = useRef(draftEffort);
+  draftEffortRef.current = draftEffort;
+
+  const bounds = opener.getBoundingClientRect();
+  const anchor: OverlayAnchor = { x: bounds.left, y: bounds.bottom + 4 };
+
+  const list = () => (dataRef.current.settings.tiers[tier] ?? []) as string[];
+  const accountsOf = (backend: string) => dataRef.current.accounts?.[backend] ?? null;
+  const endpointsOf = (backend: string) => (dataRef.current.endpoints?.[backend] ?? []) as Loose[];
+  const candidateOf = (backend: string, model: string, account?: string) => `${backend}${account ? `@${account}` : ''}:${model}`;
+  const endpointCandidate = (backend: string, model: string, endpoint: string) => `${backend}@${endpoint}:${model}`;
+  const scopedOf = ({ backend, account }: { backend: string; account?: string | null }) => Boolean(accountsOf(backend)) || account != null;
+  const keyOf = (backend: string, account: string) => JSON.stringify([backend, account]);
+  const backendIds = () => [...new Set([...agents(), ...(dataRef.current.candidates ?? []).map((c: Loose) => c.backend)].filter(Boolean))];
+  const accountRows = (backend: string) => (accountsOf(backend) ?? [{ account: '' }]) as Loose[];
+  const modelsFor = (backend: string, account: string, cat = catalogRef.current) => (cat.get(keyOf(backend, account)) ?? {}) as Loose;
+  const modelIds = (models: Loose) => Object.keys(models).filter(id => id || allowDefault);
+  const duplicate = (id: string) => id !== (adding ? null : currentRef.current) && list().includes(id);
+  const duplicateText = () => t('routing.settings.candidateDuplicate');
+  const endpointProblem = (e: Loose | null | undefined) => !e ? t('routing.unavailable.no_endpoint') : e.state && e.state !== 'ready' ? t(`routing.unavailable.${e.state}`) : null;
+  const accountText = (backend: string, account?: string | null) => {
+    const row = accountsOf(backend)?.find((a: Loose) => a.account === (account ?? ''));
+    if (!account) return row?.sameAs ? t('routing.settings.accountLoginSame', { name: row.sameAs }) : t('routing.settings.accountLogin');
+    return row?.name ?? account;
+  };
+  const endpointModels = (row: Loose | undefined) => [...new Set([row?.roles?.main, ...(row?.models ?? [])].filter(Boolean))];
+  const endpointFirst = (backend: string, endpoint: string) => endpointModels(endpointsOf(backend).find(e => e.id === endpoint))
+    .map(m => endpointCandidate(backend, m, endpoint)).find(id => !duplicate(id)) ?? null;
+  const officialFirst = (backend: string, account: string, cat = catalogRef.current) => {
+    const models = modelsFor(backend, account, cat);
+    return [...new Set([models['']?.resolvesTo, ...modelIds(models)].filter(Boolean))]
+      .map(m => candidateOf(backend, m, account)).find(id => !duplicate(id)) ?? null;
+  };
+  const alternatives = (backend: string, cat = catalogRef.current) => accountRows(backend).flatMap(({ account }) => {
+    const models = modelsFor(backend, account, cat);
+    const preferred = models['']?.resolvesTo;
+    const ids = [preferred, ...Object.keys(models)].filter(Boolean);
+    if (allowDefault) ids.unshift('');
+    return [...new Set(ids)].map(model => candidateOf(backend, model, account));
+  }).filter(id => !duplicate(id));
+
+  const capabilityOf = useCallback((id: string, cat = catalogRef.current, resolved = resolvedCapability) => {
+    const { backend, account, model, endpoint } = splitCandidate(id);
+    if (endpoint) return resolved?.id === id ? resolved.value : undefined;
+    const models = modelsFor(backend, account ?? '', cat);
+    const entry = models[model];
+    if (!entry) return undefined;
+    const named = entry.family ? entry : models[entry.resolvesTo]?.family ? models[entry.resolvesTo] : null;
+    if (named) return { levels: [] as string[], fixed: (named.level ?? null) as string | null };
+    if (!Array.isArray(entry.efforts)) return undefined;
+    return { levels: entry.efforts as string[], fixed: null as string | null };
+  }, [resolvedCapability]);
+
+  const change = useCallback(async (id: string, catOverride?: Map<string, Loose>, loadingDone = false) => {
+    if (!id) return;
+    const { backend, account, model, endpoint } = splitCandidate(id);
+    if ((!loadingDone && loading) || (!model && !allowDefault) || duplicate(id)) return;
+    const serial = ++requestRef.current;
+    const selecting = adding || id !== currentRef.current;
+    setEffortPending(true);
+    setEffortFailed(false);
+    setEffortOptions(undefined);
+    const cat = catOverride ?? catalogRef.current;
+    const known = capabilityOf(id, cat);
+    const fixed = known?.fixed ?? null;
+    const options = fixed ? null
+      : await loadEfforts(endpoint ? { backend, model, endpoint, cwd: workingDirectory() || undefined }
+        : { backend, model, account: account ?? '', cwd: workingDirectory() || undefined }).catch(() => null);
+    if (serial !== requestRef.current || duplicate(id)) return;
+    setEffortPending(false);
+    setEffortFailed(options === null && !fixed);
+    setEffortOptions(options);
+    const capability = known ?? { levels: Object.keys(options ?? {}).filter(Boolean), fixed };
+    const previous = adding ? draftEffortRef.current : dataRef.current.settings.efforts?.[tier]?.[currentRef.current];
+    const keep = capability.levels.length && (previous === '' || capability.levels.includes(previous)) ? previous : undefined;
+    setResolvedCapability({ id, value: capability });
+    if (adding) {
+      setDraft(id);
+      setDraftEffort(keep);
+    } else if (selecting) {
+      const before = currentRef.current;
+      setCurrentCandidate(id);
+      currentRef.current = id;
+      onCandidateChanged(id);
+      saveCandidate(tier, before, id, keep, false, position);
+    }
+  }, [adding, allowDefault, capabilityOf, loadEfforts, loading, onCandidateChanged, position, saveCandidate, tier, workingDirectory]);
+
+  useEffect(() => {
+    const serial = ++requestRef.current;
+    setLoading(true);
+    if (adding) {
+      const firstBackend = backendIds()[0];
+      setDraft(firstBackend ? candidateOf(firstBackend, '', '') : '');
+      setDraftEffort(undefined);
+    }
+    const nextCat = new Map<string, Loose>();
+    const nextFailed = new Set<string>();
+    void Promise.all(backendIds().flatMap(backend => accountRows(backend).map(async ({ account }) => {
+      const models = await modelsOf(backend, account).catch(() => null);
+      if (serial !== requestRef.current) return;
+      if (models == null) nextFailed.add(keyOf(backend, account));
+      else nextCat.set(keyOf(backend, account), models);
+    }))).then(() => {
+      if (serial !== requestRef.current) return;
+      catalogRef.current = nextCat;
+      setCatalog(nextCat);
+      setCatalogFailed(nextFailed);
+      setLoading(false);
+      if (adding) {
+        const first = backendIds().flatMap(b => alternatives(b, nextCat))[0];
+        if (first) { void change(first, nextCat, true); return; }
+      } else if (currentRef.current) {
+        void change(currentRef.current, nextCat, true);
+      }
+    });
+    return () => { requestRef.current++; };
+  }, []);
+
+  const id = adding ? draft : currentCandidate;
+  const { backend, account: rawAccount, model, endpoint = null } = splitCandidate(id || '');
+  const account = rawAccount ?? '';
+  const models = modelsFor(backend, account);
+  const currentModels: Loose = Object.fromEntries(Object.entries(models).map(([modelId, entry]) => [
+    modelId, entry?.family && entry.level
+      ? { ...entry, label: [entry.label ?? modelId, entry.level].join(t('routing.line.join')) } : entry,
+  ]));
+  for (const saved of [...list(), id].filter(Boolean).map(splitCandidate)) {
+    if (saved.backend === backend && !saved.endpoint && (saved.account ?? '') === account && saved.model && !Object.hasOwn(currentModels, saved.model)) {
+      currentModels[saved.model] = { label: modelName(backend, saved.model, account) || saved.model };
+    }
+  }
+  const conversationOf = (b: string) => data.conversationEfforts?.[b] ?? '';
+  const defaultEffort = (b: string, a: string, m: string) => modelsFor(b, a)[m]?.defaultEffort;
+  const conversation = (b: string, a: string, m: string) => conversationOf(b) || defaultEffort(b, a, m) || '';
+  const effortSettings = adding ? { efforts: withEffort(data.settings.efforts, tier, id, draftEffort) } : data.settings;
+  const catalogCap = capabilityOf(id);
+  const capability = catalogCap ?? (effortPending ? undefined : resolvedCapability?.id === id ? resolvedCapability.value : undefined);
+  const effort: Loose = candidateEffort({ settings: effortSettings, tier, candidate: id, capability, conversation: conversation(backend, account, model) });
+  const adjustable = effort.kind === 'level';
+  const catalogError = catalogFailed.has(keyOf(backend, account));
+  const shownEfforts: Loose = effortPending || capability?.fixed ? {}
+    : capability?.levels?.length
+      ? Object.fromEntries([['', { resolvesTo: effort.tierDefault === '' ? effort.conversationValue : effort.tierValue }], ...capability.levels.map(v => [v, {}])])
+      : effortOptions ?? {};
+  const finalEfforts = (effortFailed || catalogError) && !catalogCap ? { '': { reason: t('composer.effort.failed') } } : shownEfforts;
+  const effortDisabled = !catalogCap && !effortOptions && !effortPending;
+
+  const usage = (b: string, a: string | undefined, m: string) => {
+    const states = (data.candidates ?? []).filter((c: Loose) => c.backend === b && !c.endpoint && (a === undefined || (c.account ?? '') === a));
+    const st = states.find((c: Loose) => c.model === m) ?? states[0];
+    const week = st?.windows?.find((w: Loose) => w.minutes === 7 * 24 * 60);
+    return Number.isFinite(week?.usedPercent) ? { used: week.usedPercent, high: week.usedPercent >= data.settings.avoidPercent } : null;
+  };
+
+  const blocked = (kind: 'agent' | 'endpoint' | 'account' | 'model', value: string): string | null => {
+    if (loading) return t('composer.model.loading');
+    if (kind === 'agent') {
+      if (alternatives(value).length) return null;
+      return accountRows(value).some(a => Object.keys(modelsFor(value, a.account)).some(Boolean))
+        ? duplicateText() : t('routing.settings.noModels');
+    }
+    if (kind === 'endpoint') {
+      const row = endpointsOf(backend).find(e => e.id === value);
+      return endpointProblem(row) ?? (endpointFirst(backend, value) ? null : endpointModels(row).length ? duplicateText() : t('routing.settings.noModels'));
+    }
+    if (kind === 'account' && endpoint) {
+      if (!modelIds(modelsFor(backend, value)).length) return t('routing.settings.noModels');
+      return officialFirst(backend, value) ? null : duplicateText();
+    }
+    const next = kind === 'model'
+      ? (endpoint ? endpointCandidate(backend, value, endpoint) : candidateOf(backend, value, account))
+      : candidateOf(backend, model, value);
+    return duplicate(next) ? duplicateText() : null;
+  };
+
+  const epRows = endpointsOf(backend);
+  const epRow = endpoint ? epRows.find(e => e.id === endpoint) ?? null : null;
+  const where = (e: Loose) => `${(KIND_LABEL as Loose)[e.kind ?? (KIND as Loose)[e.agent ?? backend]] ?? ''} · ${String(e.baseUrl ?? '').replace(/^https?:\/\//, '')}`;
+  const epOptions: Loose[] = epRows.length || endpoint ? [
+    { value: '', label: accountText(backend, ''), usage: usage(backend, '', model) },
+    ...epRows.map(e => ({
+      value: e.id, label: e.name, title: `${e.name}（${e.baseUrl ?? ''}）`, warn: Boolean(endpointProblem(e)),
+      sub: e.id === endpoint && endpointProblem(e) ? [endpointProblem(e), where(e)].join(t('routing.line.join')) : where(e),
+    })),
+    ...(endpoint && !epRow ? [{ value: endpoint, label: t('chat.endpoint.deleted'), sub: t('chat.account.chooseAgain'), gone: true }] : []),
+  ] : [];
+  const accountOpts: Loose[] | null = scopedOf({ backend, account: rawAccount }) ? [...new Set([...accountRows(backend).map(a => a.account), account])].filter(value => {
+    const available = modelsFor(backend, value);
+    return endpoint || value === account || duplicate(candidateOf(backend, model, value))
+      || !modelIds(available).length || Object.hasOwn(available, model)
+      || !accountRows(backend).some(a => Object.hasOwn(modelsFor(backend, a.account), model));
+  }).map(value => {
+    const ready = accountRows(backend).find(a => a.account === value)?.ready;
+    return {
+      value, label: accountText(backend, value), usage: usage(backend, value, model),
+      conn: ready === false || ready === undefined ? { text: t('routing.unavailable.no_token'), warn: true } : null,
+    };
+  }) : null;
+
+  const connItems: Loose[] = [];
+  if (accountOpts) {
+    for (const a of accountOpts) connItems.push({
+      key: `account:${a.value}`, kind: 'account', value: a.value, label: a.label,
+      note: a.conn?.text ?? '', warn: Boolean(a.conn?.warn), usage: a.usage,
+    });
+  } else if (epOptions.length) {
+    const o = epOptions.find(x => x.value === '');
+    if (o) connItems.push({ key: 'account:', kind: 'account', value: '', label: o.label, note: o.sub, usage: o.usage });
+  }
+  for (const o of epOptions) {
+    if (o.value !== '') connItems.push({ key: `endpoint:${o.value}`, kind: 'endpoint', value: o.value, label: o.label, note: o.sub, warn: Boolean(o.warn), title: o.title });
+  }
+  const connSelKey = endpoint ? `endpoint:${endpoint}` : `account:${accountOpts ? account : ''}`;
+  const showConn = connItems.length > 1 || connSelKey !== 'account:';
+
+  function pickEffort(v: string | undefined) {
+    if (adding) setDraftEffort(v);
+    else if (data.settings.efforts?.[tier]?.[currentCandidate] !== v) selectEffort(tier, currentCandidate, v);
+  }
+
+  function officialAccount(a: string) {
+    if (endpoint) { const next = officialFirst(backend, a); if (next) void change(next); return; }
+    if (!model && adding && !loading) { setDraft(candidateOf(backend, '', a)); }
+    else void change(candidateOf(backend, model, a));
+  }
+
+  const { stops, def, current: stopCurrent } = effortStops(finalEfforts, effort.value ?? '');
+  const effortAt = stops.indexOf(stopCurrent);
+
+  function renderEffortRow() {
+    if (!stops.length || effortDisabled) {
+      const why = effortPending || (loading && !catalogCap) ? t('composer.effort.loading') : finalEfforts?.['']?.reason ?? t('composer.effort.none');
+      return <NavRow k="nav:effort" icon={<Glyph paths={GAUGE} />} label={t('composer.effort.label')} value={why} onClick={null} />;
+    }
+    const n = stops.length;
+    const commitStop = (k: number) => {
+      if (k < 0 || k >= n) return;
+      const v = stops[k];
+      const next = v === def ? undefined : v;
+      pickEffort(next);
+    };
+    return <div className="prow erow">
+      <span className="ic"><Glyph paths={GAUGE} /></span>
+      <span className="lb">{t('composer.effort.label')}</span>
+      <span className="eslider ebars" role="slider" tabIndex={0} data-key="effort" aria-label={t('routing.effort.candidateSlider')}
+        aria-valuemin={0} aria-valuemax={n - 1} aria-valuenow={Math.max(0, effortAt)} aria-valuetext={effortAt < 0 ? DEFAULT_TAG() : stops[effortAt]}
+        onKeyDown={e => {
+          const k = e.key === 'ArrowLeft' ? effortAt - 1 : e.key === 'ArrowRight' ? effortAt + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+          if (k >= 0) { e.preventDefault(); commitStop(k); }
+        }}
+        onPointerDown={e => {
+          if (e.button) return;
+          const r = e.currentTarget.getBoundingClientRect();
+          commitStop(Math.floor(((e.clientX - r.left) / r.width) * n));
+        }}>
+        {stops.map((s: string, idx: number) => (
+          <i key={s} className={`${idx === stops.indexOf(def ?? '') ? 'def ' : ''}${idx <= effortAt ? 'on' : ''}`}
+            style={{ '--h': `${Math.round(28 + (72 * idx) / Math.max(1, n - 1))}%` } as React.CSSProperties} />
+        ))}
+      </span>
+      <span className="evalue" aria-hidden="true">{effortAt < 0 ? DEFAULT_TAG() : stops[effortAt]}</span>
+      <span className="end" aria-hidden="true" />
+    </div>;
+  }
+
+  function renderModelView() {
+    if (loading && !epRow) {
+      return <div className="view-in">
+        <BackHead title={t('composer.model.title')} back={() => { setView('top'); setQ(''); }} />
+        <p className="pnote">{t('composer.model.loading')}</p>
+      </div>;
+    }
+    const chooseModel = (m: string) => {
+      setView('top'); setQ('');
+      const next = endpoint ? endpointCandidate(backend, m || epRow?.roles?.main || model, endpoint) : candidateOf(backend, m, account);
+      void change(next);
+    };
+    if (!epRow) {
+      const resolved = resolvedModel(currentModels, model);
+      const selected = resolved.id;
+      const defModel = currentModels['']?.resolvesTo;
+      const ids = modelRowIds(currentModels, model);
+      const { main, other, quiet } = splitModelRows(currentModels, ids);
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = (mid: string) => { const m = currentModels[mid] ?? {}; return words.every(w => `${m.label ?? ''} ${m.note ?? ''} ${mid}`.toLowerCase().includes(w)); };
+      const row = (mid: string, note: boolean) => {
+        const m = currentModels[mid] ?? {};
+        const familySel = Boolean(m.family && m.family === (resolved.entry as Loose | null)?.family);
+        return <OptRow key={mid} k={`model:${mid}`} sel={mid === selected || familySel} name={m.label ?? mid} note={note ? m.note : ''}
+          tag={holdsDefault(currentModels, mid) ? DEFAULT_TAG() : ''} title={mid}
+          disabledReason={blocked('model', mid)} onPick={() => chooseModel(mid)} />;
+      };
+      const rows: ReactNode[] = [];
+      if (allowDefault && !words.length) {
+        rows.push(<OptRow key="def" k="model:" sel={!model} name={currentModels['']?.resolvedLabel ?? currentModels['']?.label ?? t('chat.next.useDefault')}
+          note={currentModels['']?.note} tag={DEFAULT_TAG()} disabledReason={blocked('model', '')} onPick={() => chooseModel('')} />);
+      }
+      rows.push(...main.filter(hits).map(mid => row(mid, true)));
+      const rest = other.filter(hits);
+      if (rest.length) rows.push(<div key="other" className="chead inlist">{t('composer.model.other')}</div>, ...rest.map(mid => row(mid, words.length > 0 || !quiet.has(mid))));
+      return <div className="view-in">
+        <BackHead title={t('composer.model.title')} back={() => { setView('top'); setQ(''); }} />
+        <div className="psearch"><Glyph paths={SEARCH} />
+          <Input value={q} placeholder={t('composer.model.search')} aria-label={t('composer.model.searchLabel')} data-key="model-q"
+            autoComplete="off" spellCheck={false} onChange={e => setQ(e.currentTarget.value)}
+            onKeyDown={e => {
+              if (!isComposingKey(e.nativeEvent) && e.key === 'Enter') {
+                e.preventDefault();
+                const typed = e.currentTarget.value.trim();
+                if (!typed) return;
+                const low = typed.toLowerCase();
+                const exact = ids.find(mid => mid.toLowerCase() === low || String(currentModels[mid]?.label ?? '').toLowerCase() === low);
+                chooseModel(exact ?? main.find(hits) ?? rest[0] ?? (typed === defModel ? '' : typed));
+              }
+            }} />
+        </div>
+        <div className="plist" role="listbox" aria-label={t('composer.model.title')}>{rows}</div>
+        {!rows.length && <p className="pnote">{t('composer.model.notListed')}</p>}
+      </div>;
+    }
+    const mainId = epRow.roles?.main ?? '';
+    const currentId = model || mainId;
+    const roleNames = ((ROLES_BY_AGENT as Loose)[backend] ?? []).map((r: Loose) => [r.key, r.short] as [string, string]);
+    const cands = modelCandidates(epRow.models ?? [], epRow.modelInfo ?? {}, [mainId, currentId]);
+    const { shown, more } = searchModels(cands, q.trim().toLowerCase());
+    const roleOf = (mid: string) => roleNames.filter(([k]: [string, string]) => epRow.roles?.[k] === mid && k !== 'main').map(([, s]: [string, string]) => s).join('・');
+    return <div className="view-in">
+      <BackHead title={t('composer.model.title')} back={() => { setView('top'); setQ(''); }} />
+      <div className="psearch"><Glyph paths={SEARCH} />
+        <Input value={q} placeholder={t('composer.model.search')} aria-label={t('composer.model.searchLabel')} data-key="model-q"
+          autoComplete="off" spellCheck={false} onChange={e => setQ(e.currentTarget.value)}
+          onKeyDown={e => {
+            if (!isComposingKey(e.nativeEvent) && e.key === 'Enter') {
+              e.preventDefault();
+              const resolvedId = resolveTyped(cands, e.currentTarget.value.trim());
+              if (resolvedId) chooseModel(resolvedId);
+            }
+          }} />
+      </div>
+      {shown.length > 0 ? <div className="plist" role="listbox" aria-label={t('composer.model.candidates')}>
+        {shown.map((c: Loose) => <OptRow key={c.id} k={`model:${c.id}`} sel={c.id === currentId} name={c.text} note={c.sub} title={c.id}
+          tag={c.id === mainId ? DEFAULT_TAG() : ''} meta={roleOf(c.id) ? <span className="meta">{roleOf(c.id)}</span> : null}
+          badge={c.oneM ? { text: '1M', title: ONE_M_TITLE } : undefined}
+          disabledReason={blocked('model', c.id)} onPick={() => chooseModel(c.id)} />)}
+      </div> : <p className="pnote">{q.trim() ? t('composer.model.notListed') : t('composer.model.noList')}</p>}
+      {more > 0 && <p className="pnote">{moreText(more)}</p>}
+    </div>;
+  }
+
+  const modelValue = epRow
+    ? compatModelLabel(model || epRow.roles?.main || '').text || t('conn.endpointDefault')
+    : loading ? '…'
+      : model ? (modelName(backend, model, account) || currentModels[model]?.label || model)
+        : t('chat.next.useDefault');
+  const curConn = connItems.find(o => o.key === connSelKey);
+  const confirmDisabled = loading || !backend || (!model && !allowDefault) || duplicate(id);
+
+  return <Popover className="pop cpop rt-picker" role="dialog"
+    label={opener.getAttribute('aria-label') ?? t('routing.settings.addCandidate')}
+    anchor={anchor} opener={opener} container={portalContainer}
+    onClose={() => onClose(true)}>
+    {view === 'top' && <>
+      <div className="plist">
+        <NavRow k="nav:agent" icon={<BackendMark id={backend} label={labelOf(backend)} />} label={t('composer.agent')} value={labelOf(backend)}
+          onClick={() => setView('agent')} />
+        {showConn && <NavRow k="nav:conn" icon={<Glyph paths={[PLUG]} />} label={t('composer.endpoint.title')} value={curConn?.label ?? ''}
+          onClick={() => setView('conn')} />}
+        <NavRow k="nav:model" icon={<Glyph paths={CUBE} />} label={t('composer.model.title')} value={modelValue}
+          onClick={() => { setView('model'); setQ(''); }} />
+        {renderEffortRow()}
+      </div>
+      {adjustable && <div className="plist">
+        <OptRow k="effort:conversation" sel={effort.own === ''} name={t('routing.effort.followConversation')}
+          onPick={() => pickEffort('')} />
+      </div>}
+      {adding && <Button type="button" className="prow rt-picker-confirm" data-key="confirm"
+        disabled={confirmDisabled} aria-disabled={confirmDisabled ? 'true' : undefined}
+        onClick={() => {
+          onClose(false);
+          saveCandidate(tier, null, id, draftEffort, true, position);
+        }}>
+        {t('routing.settings.candidateConfirm')}
+      </Button>}
+    </>}
+    {view === 'agent' && <div className="view-in">
+      <BackHead title={t('composer.agent')} back={() => setView('top')} />
+      <div className="plist" role="listbox" aria-label={t('composer.agent')}>
+        {backendIds().map(b => <OptRow key={b} k={`backend:${b}`} sel={b === backend}
+          icon={<BackendMark id={b} label={labelOf(b)} />} name={labelOf(b)}
+          meta={!accountsOf(b) ? <WeekMeta usage={usage(b, undefined, model)} /> : null}
+          disabledReason={blocked('agent', b)}
+          onPick={() => { setView('top'); const next = alternatives(b)[0]; if (next) void change(next); }} />)}
+      </div>
+    </div>}
+    {view === 'conn' && <div className="view-in">
+      <BackHead title={t('composer.endpoint.title')} back={() => setView('top')} />
+      <div className="plist" role="listbox" aria-label={t('composer.endpoint.title')}>
+        {connItems.map(o => <OptRow key={o.key} k={o.key} sel={o.key === connSelKey} name={o.label} note={o.note} two={Boolean(o.note)} warn={o.warn}
+          title={o.title} meta={o.kind === 'account' ? <WeekMeta usage={o.usage} /> : null}
+          disabledReason={blocked(o.kind === 'endpoint' ? 'endpoint' : 'account', o.value)}
+          onPick={() => {
+            setView('top');
+            if (o.kind === 'endpoint') { const next = endpointFirst(backend, o.value); if (next) void change(next); }
+            else officialAccount(o.value);
+          }} />)}
+        {openConns && <Button type="button" className="prow link" data-key="manage:conn" onClick={() => { onClose(false); openConns(backend); }}>
+          <span className="ic" /><span className="val"><span className="nm">{t('composer.endpoint.manage')}</span></span>
+          <span className="end" aria-hidden="true"><Glyph paths={[GO]} /></span>
+        </Button>}
+      </div>
+    </div>}
+    {view === 'model' && renderModelView()}
+  </Popover>;
+}
+
+export function RoutingLevels({
+  data, save, showMenu, labelOf, modelsOf, modelName,
+  agents = () => [], openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint,
+  loadEfforts, announceOrder = () => {}, refreshUsage = async () => {}, workingDirectory = () => '',
+  allowDefault = false, minCandidates = 0, portalContainer,
+}: RoutingLevelsProps) {
+  const levels = (data?.settings?.levels ?? []) as { id: string; name?: string }[];
+  const kinds = (data?.settings?.kinds ?? []) as { id: string; name?: string }[];
+  const [selectedLevel, setSelectedLevel] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [deletingLevel, setDeletingLevel] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [rechecking, setRechecking] = useState('');
+  const [levelMenuOpen, setLevelMenuOpen] = useState(false);
+  const [openPicker, setOpenPicker] = useState<{ tier: string; candidate: string | null; position: number; opener: HTMLButtonElement } | null>(null);
+  const [pendingFocus, setPendingFocus] = useState('');
+  const focusRefs = useRef(new Map<string, HTMLElement | null>());
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const renameDoneRef = useRef(false);
+
+  const registerFocus = (key: string) => (node: HTMLElement | null) => {
+    if (node) focusRefs.current.set(key, node);
+    else focusRefs.current.delete(key);
+  };
+
+  const lv = useMemo(() => {
+    if (selectedLevel && levels.some(l => l.id === selectedLevel)) return selectedLevel;
+    return levels[0]?.id ?? null;
+  }, [levels, selectedLevel]);
+
+  const levelAt = (id: string) => levels.findIndex(l => l.id === id);
+  const levelName = (id: string) => {
+    const i = levelAt(id);
+    return i < 0 ? tierText(id) : levels[i].name || t('routing.settings.levelName', { n: i + 1 });
+  };
+  const kindName = (id: string) => kinds.find(k => k.id === id)?.name || kindText(id);
+  const stateOf = (candidate: string) => (data.candidates ?? []).find((c: Loose) => c.candidate === candidate) ?? null;
+  const accountsOf = (backend: string) => data.accounts?.[backend] ?? null;
+  const endpointInfo = (id: string) => (Object.values(data.endpoints ?? {}).flat() as Loose[]).find(e => e.id === id) ?? null;
+  const scopedOf = ({ backend, account }: { backend: string; account?: string | null }) => Boolean(accountsOf(backend)) || account != null;
+  const accountText = (backend: string, account?: string | null) => {
+    const row = accountsOf(backend)?.find((a: Loose) => a.account === (account ?? ''));
+    if (!account) return row?.sameAs ? t('routing.settings.accountLoginSame', { name: row.sameAs }) : t('routing.settings.accountLogin');
+    return row?.name ?? account;
+  };
+  const endpointLabelOf = (candidate: string) => {
+    const { endpoint } = splitCandidate(candidate);
+    return endpointInfo(endpoint ?? '')?.name ?? stateOf(candidate)?.endpointLabel ?? t('chat.endpoint.deleted');
+  };
+  const candidateName = (candidate: string) => {
+    const parsed = splitCandidate(candidate);
+    if (parsed.endpoint) return [parsed.model || t('chat.next.useDefault'), endpointLabelOf(candidate)].join(t('routing.line.join'));
+    const model = parsed.model ? (modelName(parsed.backend, parsed.model, parsed.account ?? '') || parsed.model) : t('chat.next.useDefault');
+    return scopedOf(parsed) ? [model, accountText(parsed.backend, parsed.account)].join(t('routing.line.join')) : model;
+  };
+  const conversationOf = (backend: string) => data.conversationEfforts?.[backend] ?? '';
+
+  useEffect(() => {
+    if (!pendingFocus) return;
+    const target = focusRefs.current.get(pendingFocus);
+    if (target) {
+      target.focus({ preventScroll: true });
+      setPendingFocus('');
+    }
+  }, [pendingFocus, data, renaming, deletingLevel, lv]);
+
+  useEffect(() => {
+    if (renaming) {
+      renameDoneRef.current = false;
+      queueMicrotask(() => { renameInputRef.current?.focus({ preventScroll: true }); renameInputRef.current?.select(); });
+    }
+  }, [renaming]);
+
+  const saveNested = (key: string, value: Loose) => save({ [key]: diffFromDefaults(value, data.defaults[key]) });
+  const saveEfforts = (efforts: Loose) => saveNested('efforts', efforts);
+  const saveLevels = (list: { id: string; name?: string }[], extra: Loose = {}) =>
+    save({ levels: diffFromDefaults(list, data.defaults.levels), ...extra });
+
+  function changeOrder(tier: string, candidate: string, to: number) {
+    const current = (data.settings.tiers[tier] ?? []) as string[];
+    const next = moveItem(current, candidate, to);
+    if (!next) return;
+    setPendingFocus(`order|${tier}|${candidate}`);
+    saveNested('tiers', { ...data.settings.tiers, [tier]: next });
+    announceOrder(t('common.reorder.moved', { name: candidateName(candidate), position: to + 1 }));
+  }
+
+  async function recheck(id: string, name: string) {
+    if (rechecking || !checkEndpoint) return;
+    setRechecking(id);
+    try {
+      const r = await checkEndpoint(id);
+      announceOrder(r?.ok ? t('compat.list.recheckOk', { name }) : t('compat.list.recheckFailed', { name, error: r?.error ?? '' }));
+    } catch (e: any) { announceOrder(e?.message ?? String(e)); }
+    setRechecking('');
+    await refreshUsage();
+  }
+
+  function candidateUsageLines(candidate: string): { st: Loose | null; lines: RoutingUsageLine[] } {
+    const st = stateOf(candidate);
+    const parsed = splitCandidate(candidate);
+    const join = t('routing.line.join');
+    if (parsed.endpoint) {
+      const sub = [labelOf(parsed.backend), st && !st.usable ? skipText(st.reason, st.detail) : t('routing.settings.endpointNoUsage')];
+      const epId = st?.detail === 'check_failed' ? parsed.endpoint : '';
+      const epName = endpointInfo(epId)?.name ?? epId;
+      return {
+        st,
+        lines: [{
+          text: sub.join(join),
+          ...(epId ? {
+            check: {
+              label: rechecking === epId ? t('compat.checking') : t('routing.settings.recheck'),
+              checking: rechecking === epId,
+              run: () => { void recheck(epId, epName); },
+              accessibleName: t('routing.settings.recheckLabel', { name: epName }),
+            },
+          } : {}),
+        }],
+      };
+    }
+    const scoped = scopedOf(parsed);
+    const sub = scoped ? [] : [labelOf(parsed.backend)];
+    if (st?.usable) {
+      if (st.deferred) sub.push(t('routing.settings.lowHeadroom', { reason: skipText(st.reason) }));
+      const u = usageSummary(st); if (u) sub.push(u);
+    } else if (st) sub.push(skipText(st.reason, st.detail));
+    if (st?.modelNotListed) sub.push(skipText('model_unknown'));
+    if (!sub.length) return { st, lines: [] };
+    const relogin = scoped && parsed.account && st?.detail === 'no_token' ? parsed.account : '';
+    return {
+      st,
+      lines: [{
+        text: (st?.modelNotListed ? '⚠ ' : '') + sub.join(join),
+        strong: Boolean(st?.modelNotListed),
+        ...(relogin ? {
+          login: {
+            label: t('routing.settings.relogin'),
+            run: () => openAccount(parsed.backend, relogin),
+            accessibleName: t('routing.settings.reloginLabel', { account: accountText(parsed.backend, relogin) }),
+          },
+        } : {}),
+      }],
+    };
+  }
+
+  function moveLevel(targetLv: string, d: number) {
+    const i = levelAt(targetLv), j = i + d;
+    if (i < 0 || j < 0 || j >= levels.length) return;
+    const next = [...levels];
+    const [x] = next.splice(i, 1); next.splice(j, 0, x);
+    announceOrder(t('routing.settings.levelMoved', { name: levelName(targetLv), position: j + 1 }));
+    saveLevels(next);
+  }
+
+  function addLevel() {
+    let n = levels.length + 1;
+    while (levels.some(l => l.name === t('routing.settings.levelName', { n }))) n++;
+    const nextLv = { id: newId('l'), name: t('routing.settings.levelName', { n }) };
+    const last = levels.at(-1);
+    const tiers = { ...data.settings.tiers, [nextLv.id]: [] };
+    const efforts = { ...data.settings.efforts, [nextLv.id]: { '*': data.settings.efforts?.[last?.id ?? '']?.['*'] ?? '' } };
+    setSelectedLevel(nextLv.id);
+    setRenameDraft(nextLv.name);
+    setRenaming(true);
+    setDeletingLevel(null);
+    saveLevels([...levels, nextLv], {
+      tiers: diffFromDefaults(tiers, data.defaults.tiers),
+      efforts: diffFromDefaults(efforts, data.defaults.efforts),
+    });
+    announceOrder(t('routing.settings.levelAdded', { name: nextLv.name }));
+  }
+
+  function deleteLevel(targetLv: string, to: string | null) {
+    const name = levelName(targetLv);
+    const next = levels.filter(l => l.id !== targetLv);
+    const tiers = { ...data.settings.tiers }; delete tiers[targetLv];
+    const efforts = { ...data.settings.efforts }; delete efforts[targetLv];
+    const table = Object.fromEntries(Object.entries(data.settings.table ?? {}).map(([k, row]) => [k, (row as string[]).map(x => x === targetLv ? to : x)]));
+    setSelectedLevel(to ?? next[0]?.id ?? null);
+    setDeletingLevel(null);
+    setDeleteTarget(null);
+    saveLevels(next, {
+      tiers: diffFromDefaults(tiers, data.defaults.tiers),
+      efforts: diffFromDefaults(efforts, data.defaults.efforts),
+      ...(data.settings.table ? { table: diffFromDefaults(table, data.defaults.table) } : {}),
+    });
+    announceOrder(t('routing.settings.levelDeleted', { name }));
+  }
+
+  function levelActions(targetLv: string): MenuItem[] {
+    const i = levelAt(targetLv), n = levels.length;
+    const remainingCount = Object.entries(data.settings.tiers)
+      .filter(([id]) => id !== targetLv).flatMap(([, list]) => list as string[]).length;
+    return [
+      { label: t('routing.settings.levelRename'), onClick: () => { setSelectedLevel(targetLv); setRenameDraft(levels[i]?.name ?? levelName(targetLv)); setRenaming(true); setDeletingLevel(null); } },
+      { label: t('routing.settings.levelUp'), disabled: i <= 0, keepOpen: true, onClick: () => moveLevel(targetLv, -1) },
+      { label: t('routing.settings.levelDown'), disabled: i >= n - 1, keepOpen: true, onClick: () => moveLevel(targetLv, 1) },
+      { sep: true },
+      {
+        label: t('routing.settings.levelDelete'), danger: true,
+        disabled: !targetLv || n < 2 || remainingCount < minCandidates,
+        onClick: () => {
+          setSelectedLevel(targetLv);
+          setDeletingLevel(targetLv);
+          setRenaming(false);
+          setDeleteTarget((levels[i + 1] ?? levels[i - 1])?.id ?? null);
+          setPendingFocus('del-cancel');
+        },
+      },
+    ];
+  }
+
+  function openLevelSelect(event: MouseEvent<HTMLButtonElement>) {
+    const anchor = event.currentTarget;
+    anchor.focus({ preventScroll: true });
+    const r = anchor.getBoundingClientRect();
+    setLevelMenuOpen(true);
+    showMenu(r.left, r.bottom + 4, [
+      ...levels.map(l => ({
+        key: l.id, label: levelName(l.id), checked: l.id === lv,
+        onClick: () => { setSelectedLevel(l.id); setDeletingLevel(null); setPendingFocus('lvsel'); },
+        action: { label: t('routing.settings.levelActions', { name: levelName(l.id) }), sub: () => levelActions(l.id) },
+      })),
+      { sep: true },
+      { label: t('routing.settings.levelAdd'), disabled: levels.length >= LEVELS_MAX, onClick: addLevel },
+    ], null, {
+      opener: () => focusRefs.current.get('lvsel') ?? null,
+      onClose: () => setLevelMenuOpen(false),
+    });
+  }
+
+  const commitRename = (keep: boolean) => {
+    if (renameDoneRef.current || !lv) return;
+    renameDoneRef.current = true;
+    const i = levelAt(lv);
+    const trimmed = renameDraft.trim();
+    setRenaming(false);
+    if (keep && trimmed && trimmed !== levels[i]?.name) {
+      saveLevels(levels.map(l => l.id === lv ? { ...l, name: trimmed } : l));
+    }
+    setPendingFocus('lvsel');
+  };
+
+  const saveCandidate = useCallback((tier: string, before: string | null, id: string, effort: string | undefined, adding: boolean, position: number) => {
+    const list = (data.settings.tiers[tier] ?? []) as string[];
+    const duplicate = id !== before && list.includes(id);
+    if (!id || duplicate || (!adding && !list.includes(before ?? ''))) return;
+    const initial = data.placeholder;
+    const total = (Object.values(data.settings.tiers).flat() as string[]).length;
+    const placeholder = adding && initial && same(list, [initial]) && total === 1 ? initial : null;
+    const replaced = placeholder ?? before;
+    const next = placeholder ? [id] : adding ? [...list, id] : list.map(c => c === before ? id : c);
+    let efforts = data.settings.efforts;
+    if (replaced && replaced !== id) efforts = withEffort(efforts, tier, replaced, undefined);
+    efforts = withEffort(efforts, tier, id, effort);
+    save({
+      tiers: diffFromDefaults({ ...data.settings.tiers, [tier]: next }, data.defaults.tiers),
+      efforts: diffFromDefaults(efforts, data.defaults.efforts),
+    });
+    if (adding) {
+      setPendingFocus(`picker|${tier}|${next.length - 1}`);
+      announceOrder(placeholder
+        ? t('routing.settings.candidateChanged', { tier: levelName(tier), position: 1, candidate: candidateName(id) })
+        : t('routing.settings.candidateAdded', { tier: levelName(tier), candidate: candidateName(id) }));
+    } else if (before !== id) {
+      announceOrder(t('routing.settings.candidateChanged', { tier: levelName(tier), position: position + 1, candidate: candidateName(id) }));
+    }
+  }, [announceOrder, data, save]);
+
+  const selectCandidateEffort = useCallback((tier: string, candidate: string, value: string | undefined) => {
+    saveEfforts(withEffort(data.settings.efforts, tier, candidate, value));
+  }, [data, save]);
+
+  const list = lv ? ((data.settings.tiers[lv] ?? []) as string[]) : [];
+  const totalCandidates = (Object.values(data.settings.tiers ?? {}).flat() as string[]).length;
+
+  function handleGripKeyDown(tier: string, candidate: string, index: number, e: KeyboardEvent<HTMLButtonElement>) {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const target = e.key === 'ArrowUp' ? index - 1
+      : e.key === 'ArrowDown' ? index + 1
+        : e.key === 'Home' ? 0
+          : e.key === 'End' ? list.length - 1 : -1;
+    if (target < 0 || target >= list.length || target === index) return;
+    e.preventDefault();
+    changeOrder(tier, candidate, target);
+  }
+
+  function handleGripClick(tier: string, candidate: string, index: number, name: string, e: MouseEvent<HTMLButtonElement>) {
+    const r = e.currentTarget.getBoundingClientRect();
+    const last = list.length - 1;
+    showMenu(r.left, r.bottom + 4, [
+      { label: t('common.reorder.first'), disabled: index <= 0, onClick: () => changeOrder(tier, candidate, 0) },
+      { label: t('common.reorder.up'), disabled: index <= 0, onClick: () => changeOrder(tier, candidate, index - 1) },
+      { label: t('common.reorder.down'), disabled: index >= last, onClick: () => changeOrder(tier, candidate, index + 1) },
+      { label: t('common.reorder.last'), disabled: index >= last, onClick: () => changeOrder(tier, candidate, last) },
+    ], name, { opener: () => focusRefs.current.get(`order|${tier}|${candidate}`) ?? null });
+  }
+
+  // ポインタードラッグによる並べ替え
+  const dragRef = useRef<{ tier: string; candidate: string; startY: number; moved: boolean } | null>(null);
+  function handleGripPointerDown(tier: string, candidate: string, e: PointerEvent<HTMLButtonElement>) {
+    if (e.button !== 0 || list.length < 2) return;
+    dragRef.current = { tier, candidate, startY: e.clientY, moved: false };
+    const onMove = (ev: globalThis.PointerEvent) => {
+      if (!dragRef.current) return;
+      const dy = ev.clientY - dragRef.current.startY;
+      if (Math.abs(dy) < 24) return;
+      const idx = ((data.settings.tiers[tier] ?? []) as string[]).indexOf(candidate);
+      const nextIdx = dy > 0 ? Math.min(list.length - 1, idx + 1) : Math.max(0, idx - 1);
+      if (nextIdx !== idx) {
+        dragRef.current.moved = true;
+        dragRef.current.startY = ev.clientY;
+        changeOrder(tier, candidate, nextIdx);
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      dragRef.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  const usersOfDeleting = deletingLevel ? kinds.filter(k => (data.settings.table?.[k.id] ?? []).includes(deletingLevel)) : [];
+  const resolvedDeleteTo = deletingLevel
+    ? (deleteTarget && deleteTarget !== deletingLevel && levelAt(deleteTarget) >= 0 ? deleteTarget : (levels.find(l => l.id !== deletingLevel)?.id ?? null))
+    : null;
+
+  return <div className="rt-tier" data-tier={lv ?? undefined}>
+    <div className="rt-tier-head">
+      {renaming && lv ? (
+        <Input ref={renameInputRef} type="text" className="rt-lv-in" data-fk="lvin"
+          aria-label={t('routing.settings.levelRenameAria')} value={renameDraft}
+          onChange={e => setRenameDraft(e.currentTarget.value)}
+          onBlur={() => commitRename(true)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); commitRename(e.key === 'Enter'); }
+          }} />
+      ) : lv ? <>
+        <Button ref={registerFocus('lvsel')} type="button" className="ef-btn" data-fk="lvsel" data-focus-key="lvsel" data-lv-sel="1"
+          aria-haspopup="menu" aria-expanded={levelMenuOpen} aria-label={t('routing.settings.levelSelect', { name: levelName(lv) })}
+          onClick={openLevelSelect}>
+          <span className="ef-v">{levelName(lv)}</span>
+          <SmallChev />
+        </Button>
+        <LevelEffortSelect lv={lv} name={levelName(lv)} list={list} data={data} saveEfforts={saveEfforts} portalContainer={portalContainer} />
+      </> : <span className="rt-tier-name">{t('routing.settings.levelEmpty')}</span>}
+    </div>
+
+    {lv && deletingLevel === lv && <div className="mp-confirm" role="group" aria-label={t('routing.settings.levelDeleteAria')}>
+      <p className="q">{t('routing.settings.levelDelConfirm', { name: levelName(lv) })}</p>
+      {usersOfDeleting.length > 0 && resolvedDeleteTo && <span className="to">
+        {t('routing.settings.levelDelTo', { names: usersOfDeleting.map(k => kindName(k.id)).join(t('routing.settings.nameJoin')) })}
+        <Button ref={registerFocus('delto')} type="button" className="ef-btn" data-fk="delto" aria-haspopup="menu"
+          aria-label={t('routing.settings.levelDelToAria', { name: levelName(resolvedDeleteTo) })}
+          onClick={e => {
+            const r = e.currentTarget.getBoundingClientRect();
+            showMenu(r.left, r.bottom + 4, levels.filter(l => l.id !== lv).map(l => ({
+              label: l.name || t('routing.settings.levelName', { n: levelAt(l.id) + 1 }),
+              hint: String(levelAt(l.id) + 1),
+              checked: l.id === resolvedDeleteTo,
+              onClick: () => { setDeleteTarget(l.id); setPendingFocus('delto'); },
+            })), t('routing.settings.levelDelToTitle'));
+          }}>
+          <span className="ef-v">{levelName(resolvedDeleteTo)}</span>
+          <SmallChev />
+        </Button>
+      </span>}
+      <span className="acts">
+        <Button ref={registerFocus('del-cancel')} type="button" className="btn" onClick={() => { setDeletingLevel(null); setPendingFocus('lvsel'); }}>
+          {t('routing.settings.delCancel')}
+        </Button>
+        <Button type="button" className="btn danger" onClick={() => deleteLevel(lv, resolvedDeleteTo)}>
+          {t('routing.settings.delYes')}
+        </Button>
+      </span>
+    </div>}
+
+    {!list.length ? <p className="mp-note">{t('routing.settings.empty')}</p> : (
+      <ol className="rt-cand-list" aria-label={lv ? t('routing.settings.levelCandidates', { name: levelName(lv) }) : undefined}>
+        {list.map((candidate, j) => {
+          const { st, lines } = candidateUsageLines(candidate);
+          const name = candidateName(candidate);
+          const { backend, endpoint } = splitCandidate(candidate);
+          const effortVal = candidateEffort({
+            settings: data.settings, tier: lv!, candidate, capability: st?.effort, conversation: conversationOf(backend),
+          }).value ?? '';
+          const chipLabel = t('routing.settings.candidateChange', {
+            tier: levelName(lv!), position: j + 1,
+            candidate: [labelOf(backend), name, effortVal].filter(Boolean).join(t('routing.line.join')),
+          });
+          const isOpen = openPicker?.tier === lv && openPicker.candidate === candidate;
+          const removeLabel = t('routing.settings.candidateRemove', { name });
+          return <li key={candidate} className={`rt-cand-row${st && !st.usable ? ' off' : ''}`} data-candidate={candidate}>
+            <Button ref={registerFocus(`order|${lv}|${candidate}`)} type="button" className="btn btn-icon rt-grip"
+              data-fk={`order|${lv}|${candidate}`} disabled={list.length < 2}
+              aria-haspopup="menu" aria-label={t('common.reorder.label', { name })} aria-description={t('common.reorder.help')}
+              onKeyDown={e => handleGripKeyDown(lv!, candidate, j, e)}
+              onPointerDown={e => handleGripPointerDown(lv!, candidate, e)}
+              onClick={e => { if (!dragRef.current?.moved) handleGripClick(lv!, candidate, j, name, e); }}>
+              <GripGlyph />
+            </Button>
+            <div className="rt-cand-info">
+              <div className="rt-cand-name">
+                <span className="rt-n">{j + 1}.</span>
+                <Button ref={registerFocus(`picker|${lv}|${j}`)} type="button" className="chip model rt-picker-chip"
+                  data-fk={`picker|${lv}|${j}`} title={chipLabel} aria-label={chipLabel}
+                  aria-haspopup="dialog" aria-expanded={isOpen}
+                  onClick={e => {
+                    if (isOpen) { setOpenPicker(null); return; }
+                    setOpenPicker({ tier: lv!, candidate, position: j, opener: e.currentTarget });
+                  }}>
+                  {endpoint ? <span className="row-be compat-mark" aria-hidden="true">◇</span>
+                    : <BackendMark id={backend} label={labelOf(backend)} />}
+                  <span className="v split">
+                    <span className="mn">{name}</span>
+                    {effortVal && <span className="ef"> · {effortVal}</span>}
+                  </span>
+                  <Glyph paths={[CARET]} className="i caret" />
+                </Button>
+              </div>
+              <div className="rt-cand-usage">
+                <RoutingCandidateUsageLines lines={lines} separator={t('routing.line.join')} />
+              </div>
+            </div>
+            <div className="rt-cand-actions">
+              <Button type="button" className="btn btn-icon rt-move" title={removeLabel} aria-label={removeLabel}
+                disabled={totalCandidates <= minCandidates}
+                onClick={() => saveNested('tiers', { ...data.settings.tiers, [lv!]: list.filter(c => c !== candidate) })}>
+                <Glyph paths={[CLOSE_PATH]} />
+              </Button>
+            </div>
+          </li>;
+        })}
+      </ol>
+    )}
+
+    {lv && <Button ref={registerFocus(`add|${lv}`)} type="button" className="btn rt-add" data-fk={`add|${lv}`}
+      aria-haspopup="dialog" aria-expanded={openPicker?.tier === lv && openPicker.candidate === null}
+      onClick={e => {
+        if (openPicker?.tier === lv && openPicker.candidate === null) { setOpenPicker(null); return; }
+        setOpenPicker({ tier: lv, candidate: null, position: list.length, opener: e.currentTarget });
+      }}>
+      {t('routing.settings.addCandidate')}
+    </Button>}
+
+    {openPicker && <CandidatePickerPopover
+      key={`${openPicker.tier}|${openPicker.candidate ?? 'add'}`}
+      tier={openPicker.tier}
+      tierName={levelName(openPicker.tier)}
+      candidate={openPicker.candidate}
+      position={openPicker.position}
+      opener={openPicker.opener}
+      data={data}
+      labelOf={labelOf}
+      modelsOf={modelsOf}
+      modelName={modelName}
+      agents={agents}
+      openConns={openConns}
+      loadEfforts={loadEfforts}
+      workingDirectory={workingDirectory}
+      allowDefault={allowDefault}
+      portalContainer={portalContainer}
+      saveCandidate={saveCandidate}
+      selectEffort={selectCandidateEffort}
+      onCandidateChanged={nextId => setOpenPicker(prev => prev ? { ...prev, candidate: nextId } : null)}
+      onClose={() => setOpenPicker(null)} />}
+  </div>;
+}

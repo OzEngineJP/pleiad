@@ -189,6 +189,30 @@ function FolderSection({ state }: { state: PlaceState }) {
 
   if (d.place?.folderUnavailable) return <p className="cnote">{t('composer.place.folderUnavailable')}</p>;
 
+  if (Array.isArray(d.allowedFolders)) {
+    const allowed = d.allowedFolders as { path: string; accessLabel?: string }[];
+    const title = t('channels:bot.folders.title');
+    if (d.unlimitedFolders) return <>
+      <div className="chead">{title}</div>
+      <div className="clistbox" role="listbox" aria-label={title}>
+        <Option on main={t('channels:bot.folders.all')} onPick={() => undefined} />
+      </div>
+      {allowed.length > 0 && <div className="clistbox folders-off" role="listbox" aria-disabled="true" style={{ opacity: .45, pointerEvents: 'none' }}>
+        {allowed.map(folder => <Option key={folder.path} main={baseName(folder.path)} sub={folder.path}
+          right={folder.accessLabel ?? ''} title={folder.path} onPick={() => undefined} />)}
+      </div>}
+    </>;
+    return <>
+      <div className="chead">{title}</div>
+      {allowed.length
+        ? <div className="clistbox" role="listbox" aria-label={title}>
+          {allowed.map(folder => <Option key={folder.path} on={folder.path === cwd} main={baseName(folder.path)} sub={folder.path}
+            right={folder.accessLabel ?? ''} title={folder.path} onPick={() => commit(folder.path)} />)}
+        </div>
+        : <p className="cnote">{t('channels:bot.folders.none')}</p>}
+    </>;
+  }
+
   return <>
     {current && <div className="wt-splitbar">
       <BranchGlyph /><b>{t('worktree.label')}</b>

@@ -2,13 +2,74 @@ import type { MountRoot } from '../entry';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import { ThreadReplyTarget, type ReplyTarget } from './ThreadReply';
+import { ContextStripMeter, ContextStripStatus } from '../history/ContextUsage';
+import { presentResendBand } from '../history/ResendBand';
+import { mountWorkspacePlace } from '../composer/WorkspacePlacePop';
+import { panel as panelRaw } from '../../composer-controls.mjs';
+import { buildThreadContextView } from '../../channels/thread-context.mjs';
+import { setupMentionComplete } from '../../channels/mention-complete.mjs';
+import { setupMentionBlocks } from '../../channels/mention-blocks.mjs';
+import { channelAttachmentHost } from '../../channels/ch-attachments.mjs';
+import { createNextActions } from '../../channels/next-actions.mjs';
+import { runMark } from '../../arc.mjs';
+import { t as i18nT, lang } from '../../i18n.mjs';
+import { announce } from '../../message-actions.mjs';
+import { baseName } from '../../path-names.mjs';
+import { placeLabel } from '../../workspace-hosts.mjs';
 
 type Translate = (key: string, args?: Record<string, string>) => string;
 type WakeActions = { cancelWake: () => void; confirmWake: () => void };
+type Loose = Record<string, any>;
+// web/context-strip.mjs と同じ表記（あちらは generated/react.mjs を読むので、束ねる側からは読めない）
+const compactNumber = (value: number) => `${Math.round(value / 1000)}k`;
+const compactTime = (at: number) => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+// 旧 .mjs の JSDoc 型は部品の側の型を狭く推論するので、スレッドの入力欄では緩い型で呼ぶ
+// composer.mjs と ch-composer.mjs は md-editor.mjs 経由で generated/react.mjs を読むので、束ねる側からは読めない。
+// 呼ぶ側（channels/thread.mjs）が kit で渡す
+export type ThreadComposerKit = {
+  buildComposer: (prefix: string) => HTMLElement;
+  composerEls: (prefix: string, root: HTMLElement) => Loose;
+  createComposer: (options: Loose) => Loose;
+  draftStore: () => Map<string, Loose>;
+  persistDrafts: () => void;
+};
+const panel = panelRaw as unknown as (chip: HTMLElement, pop: HTMLElement, options: Loose) => Loose;
 
-export function createComposerNotices(createRoot: MountRoot, t: Translate, actions: WakeActions) {
+const PREFIX = 'th';
+const SAVE_WAIT_MS = 400;
+const SERVER_DRAFT_WAIT_MS = 1500;
+const NOTE_CLEAR_MS = 6000;
+// 例外は 1 つ: いま動いているエージェントとモデルを見せる読むだけの札（承認済み 2026-12-01。選ぶ口ではない）。
+// 作業場所のボタンは bot の触れてよいフォルダーだけを出す（メインは「この PC」固定。U-3-3）
+const UNUSED = ['armedChip', 'draftSaved', 'resume', 'nextSettings', 'resumeNote', 'armedNote', 'draftFail', 'connNote'];
+const FOLDER_PATH = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z';
+const CARET_PATH = 'M7 10l5 5 5-5';
+
+function BranchGlyph() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+    {[[6.75, 5.4], [6.75, 18.6], [17.25, 8.1]].map(([cx, cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={2.4} />)}
+    <path d="M6.75 7.8v8.4M17.25 10.5c0 3.3-2.4 4.35-5.4 4.8-2.85.45-5.1 1.05-5.1 2.1" />
+  </svg>;
+}
+
+function ThreadPlaceChip({ label, branch }: { label: string; branch: string }) {
+  return <>
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={FOLDER_PATH} /></svg>
+    <span className="v">{label}</span>
+    <span className="git-br" hidden={!branch}>{branch && <><BranchGlyph />{branch}</>}</span>
+    <svg className="i caret" viewBox="0 0 24 24" aria-hidden="true"><path d={CARET_PATH} /></svg>
+  </>;
+}
+
+/** React の根を載せる、レイアウトに出ない入れ物（display: contents）。画面の部品の取り付けで共有する */
+export function contentsHost(): HTMLDivElement {
   const container = document.createElement('div');
   container.style.display = 'contents';
+  return container;
+}
+
+export function createComposerNotices(createRoot: MountRoot, t: Translate, actions: WakeActions) {
+  const container = contentsHost();
   const root = createRoot(container);
   let hint!: HTMLDivElement;
   let wakeCard!: HTMLDivElement;
@@ -47,8 +108,7 @@ type ComposerActions = {
 } & WakeActions;
 
 export function createChannelComposer(createRoot: MountRoot, id: string, skills: boolean, t: Translate, actions: ComposerActions) {
-  const container = document.createElement('div');
-  container.style.display = 'contents';
+  const container = contentsHost();
   const root = createRoot(container);
   const sendLabel = t('channels:feed.composer.send');
   let form!: HTMLFormElement;
@@ -80,5 +140,598 @@ export function createChannelComposer(createRoot: MountRoot, id: string, skills:
   return {
     ...notices, ...elements, container, form,
     destroy() { notices.destroy(); root.unmount(); container.remove(); },
+  };
+}
+
+export type ThreadPlaceState = {
+  hostName: string;
+  cwd: string;
+  git?: { branch?: string; head?: string } | null;
+  recent?: { value: string; time?: number }[];
+  allowedFolders?: { path: string; accessLabel?: string }[];
+  unlimitedFolders?: boolean;
+  place: {
+    hosts: Loose[];
+    mainHostId: string;
+    childHostIds: string[];
+    mainLocked?: boolean;
+    childDisabled?: boolean;
+    explanation?: string;
+    summaryNote?: string;
+    folderUnavailable?: boolean;
+    cloudStopped?: boolean;
+  };
+  disabled?: boolean;
+};
+
+export type ThreadComposerOptions = {
+  host: Loose;
+  kit: ThreadComposerKit;
+  bucket?: () => string | null;
+  candidates: () => Loose[];
+  blockBots?: () => Loose[];
+  suggest?: () => Loose | null;
+  backendLabel?: (backend: string) => string;
+  wakePreview?: (text: string) => Promise<{ required: boolean; botIds: string[] }>;
+  replyTo?: () => string | null;
+  onSend: (post: Loose) => Promise<void>;
+  receiver?: () => Loose | null;
+  session?: () => { sessionId: string | null; cwd: string; backend?: string } | null;
+  onStop?: () => void;
+  schedules?: () => Loose[];
+  compact?: (sessionId: string) => Promise<void>;
+  pending?: () => { id: string; text: string }[];
+  withdrawPending?: (postId: string) => Promise<void>;
+  edit?: Loose;
+  nextActionScope?: () => Loose | null;
+  botOf?: (id: string) => Loose | undefined;
+  placeState?: () => ThreadPlaceState | null;
+  place?: {
+    onCwd?: (path: string) => void;
+    onChildHost?: (hostId: string, allowed: boolean) => void;
+    onOpen?: () => void;
+    onWake?: () => void;
+  };
+};
+
+export function createThreadComposer(createRoot: MountRoot, {
+  host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview,
+  replyTo = () => null, onSend, receiver = () => null, session = () => null, onStop = () => {},
+  schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {},
+  edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
+}: ThreadComposerOptions) {
+  const t = i18nT;
+  const { buildComposer, composerEls, createComposer, draftStore, persistDrafts } = kit;
+  const form = buildComposer(PREFIX) as HTMLFormElement;
+  form.classList.add('th-composer');
+  form.noValidate = true;
+  const els = composerEls(PREFIX, form);
+  for (const part of UNUSED) if (els[part]) els[part].hidden = true;
+  const meterId = els.contextMeter?.id;
+  if (els.contextMeterPop) els.contextMeterPop.hidden = true;
+  if (els.contextMeterWrap) els.contextMeterWrap.hidden = true;
+  if (els.workEntry) els.workEntry.hidden = false;
+  if (els.modelChip) els.modelChip.hidden = true;
+  if (els.cwdChip) els.cwdChip.hidden = true;
+  if (els.abort) {
+    els.abort.hidden = true;
+    els.abort.onclick = () => onStop();
+  }
+
+  // ---- スレッドの持ち物（提案・集団宛ての確認・@ の候補）
+  const notices = host.createComposerNotices(t, {
+    cancelWake: () => dismissWake(),
+    confirmWake: () => {
+      if (pendingWake && !busy() && !disabled) void sendBody(pendingWake.body, pendingWake.botIds);
+    },
+  });
+  const { wakeCard, wakeText, wakeButton } = notices;
+  const mentionWrap = contentsHost();
+  const mentionRoot = createRoot(mentionWrap);
+  let list!: HTMLUListElement;
+  flushSync(() => mentionRoot.render(
+    <ul id={`${PREFIX}Mentions`} ref={node => { if (node) list = node; }} className="mention-list"
+      role="listbox" aria-label={t('channels:feed.mention.label')} hidden />
+  ));
+  els.cbox.before(notices.container, mentionWrap);
+  const input = els.prompt;
+  input.setAttribute('aria-controls', list.id);
+
+  // ---- 作業場所ボタン（#thCwdChip / #thCwdPop。メイン「この PC」固定 + 子ホスト選択 + bot の触れてよいフォルダー限定）
+  let placeState: ThreadPlaceState | null = null;
+  let placeChipRoot: ReturnType<MountRoot> | null = null;
+  let placePopView: ReturnType<typeof mountWorkspacePlace> | null = null;
+  let placePanel: ReturnType<typeof panel> | null = null;
+  if (els.cwdChip && els.cwdPop) {
+    placeChipRoot = createRoot(els.cwdChip);
+    const listFolders = host.listFolders ?? (() => Promise.reject(new Error('listFolders is required')));
+    placePanel = panel(els.cwdChip, els.cwdPop, {
+      align: 'left',
+      render: () => { placePopView?.reset(); placePopView?.render(); },
+      onShow: () => placeHandlers?.onOpen?.(),
+      onHide: () => placePopView?.cancel(),
+    });
+    placePopView = mountWorkspacePlace(createRoot, els.cwdPop, {
+      target: {},
+      on: {
+        cwd: (path: string) => placeHandlers?.onCwd?.(path),
+        childHost: (id: string, allowed: boolean) => placeHandlers?.onChildHost?.(id, allowed),
+        wake: () => placeHandlers?.onWake?.(),
+      },
+      hide: (focus?: boolean) => placePanel?.hide(focus),
+      listFolders,
+    });
+  }
+
+  function buildPlaceTarget(state: ThreadPlaceState) {
+    return {
+      cwd: state.cwd,
+      recent: state.recent ?? [],
+      ...(state.allowedFolders !== undefined ? { allowedFolders: state.allowedFolders, unlimitedFolders: Boolean(state.unlimitedFolders) } : {}),
+      place: {
+        ...state.place,
+        mainLocked: state.place.mainLocked ?? true,
+        childDisabled: Boolean(disabled || state.disabled || state.place.childDisabled),
+      },
+    };
+  }
+
+  function paintPlace() {
+    if (!els.cwdChip || !placeChipRoot) return;
+    if (placeSource) placeState = placeSource();
+    if (!placeState) {
+      els.cwdChip.hidden = true;
+      placePanel?.hide(false);
+      return;
+    }
+    const folderName = placeState.cwd ? baseName(placeState.cwd) : t('chat.composer.cwd');
+    const label = placeLabel({ hostName: placeState.hostName, folderName });
+    const branch = placeState.git ? (placeState.git.branch ?? (placeState.git.head ? t('git.detached', { hash: placeState.git.head }) : '')) : '';
+    els.cwdChip.hidden = false;
+    els.cwdChip.disabled = Boolean(disabled || placeState.disabled);
+    els.cwdChip.dataset.value = placeState.cwd;
+    const baseTitle = placeState.cwd ? t('composer.place.chipTitle', { place: label }) : t('chat.composer.cwd');
+    const baseAria = t('composer.place.chipAria', { place: label });
+    els.cwdChip.title = branch ? `${baseTitle} · ${t('git.chipBranch', { branch })}` : baseTitle;
+    els.cwdChip.setAttribute('aria-label', branch ? `${baseAria} · ${t('git.chipBranch', { branch })}` : baseAria);
+    flushSync(() => placeChipRoot!.render(<ThreadPlaceChip label={label} branch={branch} />));
+    placePopView?.paint(buildPlaceTarget(placeState));
+    if (placePanel?.open) placePanel.place();
+  }
+
+  function syncPlace(next: ThreadPlaceState | null) {
+    placeState = next;
+    paintPlace();
+  }
+
+  let disabled = false, noteTimer: ReturnType<typeof setTimeout> | null = null;
+  let draftKey: string | null = null, saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingWake: { body: Loose; botIds: string[] } | null = null, pendingEdit: Loose | null = null;
+  let nextActions: Loose | undefined;
+  const sending = new Set<string>();
+  const failures = new Map<string, string>();
+  const busy = () => sending.has(draftKey ?? '');
+  const dismissWake = () => { pendingWake = null; wakeCard.hidden = true; };
+  const say = (text: string, sticky = false) => {
+    if (noteTimer) clearTimeout(noteTimer);
+    els.settingsError.textContent = text ?? '';
+    if (text && !sticky) noteTimer = setTimeout(() => { els.settingsError.textContent = ''; }, NOTE_CLEAR_MS);
+  };
+
+  function saveDraft() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    if (!draftKey) return;
+    const snap = edit.snapshot() ?? pendingEdit;
+    const d = { text: input.value ?? '', attached: c.attach.items, editing: input.editor.snapshotEditing(), at: Date.now(), ...(snap ? { edit: snap } : {}) };
+    if (!d.text.trim() && !d.attached.length && !snap) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
+    persistDrafts();
+    saveServerDraft();
+  }
+  let serverTimer: ReturnType<typeof setTimeout> | null = null;
+  const saveServerDraft = () => {
+    if (serverTimer) clearTimeout(serverTimer);
+    const key = draftKey;
+    if (!key || edit.active || pendingEdit) return;
+    const text = input.value, editing = input.editor.snapshotEditing();
+    serverTimer = setTimeout(() => { host.invoke('drafts.save', { key, text, editing, at: Date.now() }).catch(() => {}); }, SERVER_DRAFT_WAIT_MS);
+  };
+  async function loadServerDraft(key: string) {
+    if (!key || input.value.trim()) return;
+    const got = await host.invoke('drafts.load', { key }).catch(() => null);
+    if (draftKey !== key || input.value.trim() || !got?.text) return;
+    input.editor.restoreDraft(got.text, got.editing);
+    blocks.decorate();
+    c.fit();
+  }
+
+  const saveDraftSoon = () => { if (saveTimer === null) saveTimer = setTimeout(saveDraft, SAVE_WAIT_MS); };
+  function adopt(owner: string, item: Loose) {
+    const d = draftStore().get(owner) ?? { text: '', attached: [], at: 0 };
+    draftStore().set(owner, { ...d, attached: [...d.attached, item], at: Date.now() });
+    persistDrafts();
+  }
+
+  const c = createComposer({
+    canSubmit: () => !disabled,
+    els, prefix: PREFIX, t,
+    attach: {
+      host: channelAttachmentHost(host as never), bucket, owner: () => draftKey ?? '', accepts: () => !disabled, say, adopt,
+      onChange: () => { dismissWake(); saveDraft(); paintHint(); },
+    },
+    wait: { runMark, onChange: () => syncSend() },
+    keys: [(e: KeyboardEvent) => mention.keydown(e), (e: KeyboardEvent) => blocks.keydown(e), (e: KeyboardEvent) => c.slash?.keydown(e), (e: KeyboardEvent) => nextActions?.keydown(e)],
+    onSubmit: () => submit(),
+    onSchedule: () => c.sendMenu?.open(),
+  });
+  const att = c.attach;
+  const mention = setupMentionComplete({ input, list, candidates: candidates as never, idPrefix: `${PREFIX}-mention`, backendLabel, onChange: () => paintHint() });
+  const blocks = setupMentionBlocks({ input, bots: blockBots as never });
+  c.useSchedule({
+    context: () => ({ available: Boolean(input.value.trim() || att.items.length) && !disabled }),
+    environment: async () => (await host.scheduleEnvironment?.().catch(() => null)) ?? { persistent: true, hostZone: null },
+    onSchedule: (at: number) => submit({ at }),
+    onSendNow: () => submit({ at: null }),
+  });
+  const mountResendBand = ((note: HTMLElement, row: HTMLElement, actions: WakeActions) =>
+    (presentResendBand as unknown as (...args: unknown[]) => unknown)(createRoot(new DocumentFragment()), note, row, actions)) as never;
+  const edit = c.useEdit({
+    mountBand: mountResendBand,
+    kind: 'reply', texts: { running: t('channels:thread.resend.running') }, announce: (text: string) => announce(text),
+    host: {
+      read: () => ({ text: input.value, attached: att.ordered(), editing: input.editor.snapshotEditing() }),
+      write: ({ text, attached, editing }: Loose) => { c.shell?.reset?.(); att.restore(attached); input.editor.restoreDraft(text, editing); att.placeTail(); blocks.decorate(); c.fit(); paintHint(); },
+      send: (ctx: Loose) => editHost.send(ctx), branch: (ctx: Loose) => editHost.branch(ctx),
+      decorate: (id: string, on: boolean, tail: Loose) => editHost.decorate?.(id, on, tail), locate: (id: string) => editHost.locate?.(id),
+      change: () => saveDraftSoon(),
+    },
+  });
+  const destSession = () => session();
+  c.useSlash({
+    cwd: () => destSession()?.cwd ?? '',
+    backend: () => destSession()?.backend ?? '',
+    canCompact: () => Boolean(destSession()?.sessionId),
+    load: host.loadSkills,
+    off: () => c.editor.inCode(),
+  });
+  c.useShell({
+    availability: () => (destSession()?.sessionId ? { ok: true } : { ok: false, text: t('channels:thread.shellNoSession') }),
+    where: () => ({ cwd: destSession()?.cwd ?? '' }),
+    touch: () => matchMedia('(pointer:coarse)').matches,
+    onAsText: () => submit(),
+    onChange: () => c.fit(),
+  });
+  async function runShell() {
+    const command = input.value;
+    const s = destSession();
+    if (!command.trim() || !s?.sessionId) return;
+    input.value = '';
+    c.shell.exit();
+    saveDraft();
+    try { await host.runShell({ sessionId: s.sessionId, runId: `th-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, command, ...(s.cwd ? { cwd: s.cwd } : {}) }); say(''); }
+    catch (err: any) { c.shell.enter(); input.value = command; say(t('chat.shell.runFailed', { error: err?.message ?? String(err) }), true); }
+  }
+  const restoreOutboxText = (text: string) => {
+    if (input.value.trim()) input.setRangeText(text + '\n\n', 0, 0);
+    else input.value = text;
+    input.focus();
+    saveDraft();
+  };
+  const scheduleActions = {
+    now: async (entry: Loose) => { await host.invoke('sessions.sendScheduledNow', { id: entry.id }); },
+    cancel: async (entry: Loose) => { await host.invoke('sessions.cancelSchedule', { id: entry.id }); },
+    edit: async (entry: Loose) => {
+      const taken = await host.invoke('sessions.cancelSchedule', { id: entry.id });
+      const text = taken?.entry?.args?.prompt ?? entry.args?.prompt ?? '';
+      restoreOutboxText(text);
+    },
+  };
+  const pendingAction = async (postId: string, name: string) => {
+    const row = pending().find(p => p.id === postId);
+    await withdrawPending(postId);
+    if (name === 'edit' && row) restoreOutboxText(row.text);
+  };
+  function paintSchedules() {
+    host.renderOutbox?.(els.outbox, schedules(), scheduleActions);
+  }
+
+  els.attach.addEventListener('pointerdown', att.rememberAt, true);
+  els.attach.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') att.rememberAt(); }, true);
+  els.attach.addEventListener('click', () => { if (!disabled) els.fileIn.click(); });
+  els.fileIn.onchange = () => { att.attachFiles([...els.fileIn.files]); els.fileIn.value = ''; };
+
+  function syncSend() { els.send.disabled = busy() || disabled || Boolean(att.blockReason()); }
+
+  function paintHint() {
+    nextActions?.refresh();
+    const text = input.value.trim();
+    const bot = text && !disabled && !receiver() ? suggest() : null;
+    notices.showHint(bot && !/@/.test(text) ? bot.name : '', () => {
+      input.setRangeText(`@${bot?.name} `, 0, 0, 'end');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    });
+  }
+
+  const attempts = new Map<string, { key: string; id: string }>();
+  const clientIdOf = (owner: string, body: Loose, at: number | null) => {
+    const key = JSON.stringify([body, at ?? null]);
+    if (attempts.get(owner)?.key !== key) attempts.set(owner, { key, id: `th-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` });
+    return attempts.get(owner)!.id;
+  };
+  const versionOf = (text: string, items: Loose[]) => JSON.stringify([text ?? '', items ?? []]);
+  function clearSent(owner: string, version: string) {
+    if ((draftKey ?? '') === owner) {
+      if (versionOf(input.value, c.attach.items) !== version) return;
+      input.value = '';
+      att.clear();
+      dismissWake();
+      saveDraft();
+      paintHint();
+      c.fit();
+      return;
+    }
+    const d = draftStore().get(owner);
+    if (!d || versionOf(d.text, d.attached) !== version) return;
+    if (d.edit) draftStore().set(owner, { text: '', attached: [], at: Date.now(), edit: d.edit }); else draftStore().delete(owner);
+    persistDrafts();
+    if (owner) host.invoke('drafts.save', { key: owner, text: '', at: Date.now() }).catch(() => {});
+  }
+  async function sendBody(body: Loose, confirmedWake?: string[] | null, at: number | null = null) {
+    const owner = draftKey ?? '';
+    const version = versionOf(input.value, c.attach.items);
+    const clientId = clientIdOf(owner, body, at);
+    sending.add(owner);
+    failures.delete(owner);
+    syncSend();
+    wakeButton.disabled = true;
+    say('');
+    try {
+      if (host.botEnablement && !await host.botEnablement.request(input)) return;
+      if ((draftKey ?? '') !== owner) return;
+      await onSend({ ...body, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
+      attempts.delete(owner);
+      const target = replyTo();
+      if ((draftKey ?? '') !== owner || !target || target === body.answerTo) clearSent(owner, version);
+    } catch (err: any) {
+      const msg = t('channels:feed.composer.failed', { error: err?.message ?? String(err) });
+      if ((draftKey ?? '') === owner) { dismissWake(); say(msg, true); } else failures.set(owner, msg);
+    } finally {
+      sending.delete(owner);
+      syncSend();
+      wakeButton.disabled = false;
+    }
+  }
+  function composePost() {
+    const body = att.compose(input.value);
+    const answerTo = replyTo();
+    return answerTo ? { ...body, answerTo } : body;
+  }
+  async function submit({ at = null }: { at?: number | null } = {}) {
+    if (edit.active) return edit.send();
+    if (busy() || disabled || pendingWake) return;
+    if (c.shell?.active) return runShell();
+    if (c.shell?.blocked) return c.shell.flash?.();
+    c.slash?.close();
+    const body = composePost();
+    if (!body.text.trim() && !body.attachments.length) return;
+    const block = att.blockReason();
+    if (block) { say(block); att.flash(); return; }
+    if (body.text.trim() === '/compact' && !body.attachments.length) {
+      const s = destSession();
+      if (!s?.sessionId) { say(t('channels:thread.compactNoSession')); return; }
+      const owner = draftKey ?? '';
+      sending.add(owner); syncSend();
+      try { await compact(s.sessionId); if (owner === (draftKey ?? '') && input.value.trim() === '/compact') { input.value = ''; saveDraft(); } }
+      catch (err: any) { if (owner === (draftKey ?? '')) say(t('channels:feed.composer.failed', { error: err?.message ?? String(err) }), true); }
+      finally { sending.delete(owner); syncSend(); }
+      return;
+    }
+    if (at) { await sendBody(body, null, at); return; }
+    if (wakePreview && /[@＠](?:here|everyone)(?![\p{L}\p{N}_-])/iu.test(body.text)) {
+      const owner = draftKey ?? '';
+      sending.add(owner);
+      syncSend();
+      try {
+        const preview = await wakePreview(body.text);
+        if (owner !== (draftKey ?? '') || JSON.stringify(composePost()) !== JSON.stringify(body)) return;
+        if (preview.required) {
+          pendingWake = { body, botIds: preview.botIds };
+          wakeText.textContent = t('channels:feed.wakeConfirm.count', { count: String(preview.botIds.length) });
+          wakeCard.hidden = false;
+          wakeButton.focus();
+          return;
+        }
+      } catch (err: any) { if (owner === (draftKey ?? '')) say(t('channels:feed.composer.failed', { error: err?.message ?? String(err) }), true); return; }
+      finally { sending.delete(owner); syncSend(); }
+    }
+    await sendBody(body);
+  }
+  input.addEventListener('input', () => { dismissWake(); if (els.settingsError.textContent && !busy()) say(''); paintHint(); saveDraftSoon(); });
+  input.addEventListener('blur', saveDraft);
+  const onHidden = () => { if (document.visibilityState === 'hidden') saveDraft(); };
+  document.addEventListener('visibilitychange', onHidden);
+  addEventListener('pagehide', saveDraft);
+  els.cbox.addEventListener('pointerdown', (e: PointerEvent) => {
+    if ((e.target as Element | null)?.closest('button, .md-b, [contenteditable], input, .clist')) return;
+    e.preventDefault();
+    input.focus();
+  });
+
+  if (nextActionScope) nextActions = createNextActions({
+    host, input, box: els.cbox, scope: nextActionScope, botOf,
+    blocked: () => disabled || busy() || edit.active || pendingEdit || c.shell?.active || c.shell?.blocked || att.items.length > 0,
+  });
+
+  // ---- 上段の帯: 文脈のメーター（読むだけ）・自動圧縮の状態（読むだけ）
+  let contextData: Loose | null = null;
+  let contextShown = false;
+  let meterRoot: ReturnType<MountRoot> | null = null;
+  let statusRoot: ReturnType<MountRoot> | null = null;
+  const stripPhone = matchMedia('(max-width:480px)');
+  let stripLevel = 0;
+  const stripNeed: number[] = [];
+  const stripIsNarrow = () => stripPhone.matches || stripLevel > 0;
+  function syncStripVisible() {
+    if (!els.contextStrip) return;
+    const prev = els.contextStrip.hidden;
+    els.contextStrip.hidden = els.workEntry.hidden && els.usageChip.hidden && !contextShown;
+    els.contextStrip.classList.toggle('compact', stripIsNarrow());
+    if (prev && !els.contextStrip.hidden) fitStrip();
+  }
+  function fitStrip() {
+    const strip = els.contextStrip;
+    if (!strip) return;
+    const width = strip.getBoundingClientRect().width;
+    strip.classList.toggle('compact', stripIsNarrow());
+    if (strip.hidden || !width) return;
+    const set = (next: number) => {
+      stripLevel = next;
+      strip.classList.toggle('compact', stripIsNarrow());
+      strip.classList.toggle('tight', stripLevel > 1);
+    };
+    const need = () => {
+      const left = strip.getBoundingClientRect().left;
+      let right = 0;
+      for (const node of strip.children) if (node.offsetParent) right = Math.max(right, node.getBoundingClientRect().right - left);
+      return right;
+    };
+    const before = stripLevel;
+    while (stripLevel > 0 && width >= stripNeed[stripLevel - 1]) set(stripLevel - 1);
+    if (stripLevel !== before) paintContextNow();
+    while (stripLevel < 2 && need() > width + 0.5) {
+      stripNeed[stripLevel] = need();
+      set(stripLevel + 1);
+      paintContextNow();
+    }
+  }
+  function paintContextNow() {
+    const view = contextData
+      ? buildThreadContextView({ target: contextData.target, context: contextData.context, narrow: stripIsNarrow(), t, compactNumber, compactTime })
+      : { show: false } as Loose;
+    contextShown = Boolean(view.show);
+    if (els.contextStripStatus && !statusRoot) statusRoot = createRoot(els.contextStripStatus);
+    const statusId = els.contextStripStatus?.id?.replace(/Status$/, 'Text');
+    if (!view.show) {
+      if (els.contextMeterWrap) els.contextMeterWrap.hidden = true;
+      if (statusRoot) flushSync(() => statusRoot!.render(<ContextStripStatus id={statusId} />));
+      els.contextStrip?.removeAttribute('data-phase');
+      syncStripVisible();
+      return;
+    }
+    if (els.contextStrip) els.contextStrip.dataset.phase = view.phase ?? '';
+    if (els.contextMeterWrap) els.contextMeterWrap.hidden = !view.showMeter;
+    if (view.showMeter && els.contextMeterWrap) {
+      if (!meterRoot) meterRoot = createRoot(els.contextMeterWrap);
+      flushSync(() => meterRoot!.render(
+        <ContextStripMeter id={meterId} label={view.meterLabel} amounts={view.amounts} narrow={stripIsNarrow()}
+          scheduled={view.scheduled} time={view.time} readOnly subject={view.subject || undefined} />
+      ));
+    }
+    if (statusRoot) flushSync(() => statusRoot!.render(<ContextStripStatus {...view.status} id={statusId} />));
+    syncStripVisible();
+  }
+  function setContext(next: Loose | null) {
+    contextData = next ?? null;
+    paintContextNow();
+    fitStrip();
+  }
+  const stripWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fitStrip()) : null;
+  if (stripWatch) {
+    for (const node of [els.contextStrip, els.contextMeterWrap, els.usageChip, els.contextStripStatus, els.workEntry]) {
+      if (node) stripWatch.observe(node);
+    }
+  }
+  const onStripPhoneChange = () => { paintContextNow(); fitStrip(); };
+  stripPhone.addEventListener('change', onStripPhoneChange);
+
+  return {
+    dismissWake,
+    showReplyTarget: notices.showReplyTarget,
+    hasOpenSuggestions: () => !list.hidden || Boolean(els.skillList && !els.skillList.hidden),
+    el: form,
+    nextActions,
+    work: { strip: els.contextStrip, entry: els.workEntryButton, wrap: els.workEntry, usageChip: els.usageChip, runChip: els.modelChip, cwdChip: els.cwdChip },
+    setContext,
+    syncPlace,
+    syncStripVisible,
+    hasContext: () => contextShown,
+    input,
+    editor: c.editor,
+    attach: att,
+    composer: c,
+    focus: () => input.focus({ preventScroll: true }),
+    setPlaceholder(text: string) { input.placeholder = text; },
+    setDisabled(on: boolean, reason = '') {
+      disabled = Boolean(on);
+      input.disabled = disabled;
+      form.classList.toggle('disabled', disabled);
+      paintPlace();
+      syncSend();
+      say(on ? reason : '', true);
+      paintHint();
+    },
+    refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); c.fit(); },
+    setStop({ show = false, disabled: stopDisabled = false } = {}) {
+      els.abort.hidden = !show;
+      els.abort.disabled = stopDisabled;
+      c.fit();
+    },
+    paintSchedules,
+    pendingAction,
+    say,
+    clear() { dismissWake(); input.value = ''; att.clear(); say(''); saveDraft(); paintHint(); },
+    mention,
+    setDraftKey(key: string | null) {
+      if (key === draftKey) return;
+      dismissWake();
+      saveDraft();
+      edit.reset();
+      pendingEdit = null;
+      draftKey = key;
+      const d = key ? draftStore().get(key) : null;
+      att.restore(d?.attached);
+      input.editor.restoreDraft(d?.text ?? '', d?.editing);
+      att.placeTail();
+      blocks.decorate();
+      if (d?.edit) pendingEdit = d.edit;
+      if (!d && key) void loadServerDraft(key);
+      say(failures.get(key ?? '') ?? '', true);
+      failures.delete(key ?? '');
+      syncSend();
+      paintHint();
+    },
+    saveDraft,
+    edit,
+    syncEdit() {
+      if (edit.sending) return;
+      if (pendingEdit) {
+        const saved = pendingEdit;
+        pendingEdit = null;
+        edit.restore(saved, (id: string) => editHost.target?.(id) ?? null);
+        return;
+      }
+      if (!edit.active) return;
+      const found = editHost.target?.(edit.id);
+      if (!found) edit.targetLost(); else edit.setTail(found.tail);
+    },
+    bindDropZone: (zone: HTMLElement) => att.bindDropZone(zone),
+    voiceSlot: () => c.voiceSlot(),
+    destroy() {
+      saveDraft();
+      placePanel?.hide(false);
+      placePopView?.dispose();
+      placeChipRoot?.unmount();
+      meterRoot?.unmount();
+      statusRoot?.unmount();
+      mentionRoot.unmount();
+      mentionWrap.remove();
+      stripWatch?.disconnect();
+      stripPhone.removeEventListener('change', onStripPhoneChange);
+      document.removeEventListener('visibilitychange', onHidden);
+      removeEventListener('pagehide', saveDraft);
+      notices.destroy();
+      c.destroy();
+    },
   };
 }
