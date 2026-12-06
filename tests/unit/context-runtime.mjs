@@ -147,6 +147,16 @@ export default async function(t) {
     t.ok('Skill の説明が変われば変更ありにする',(await client.cmd('sessionContext',skilled)).changed?.differs===true);
     await write(path.join(cwd,'.agents/skills/example/SKILL.md'),'---\nname: RENAMED\ndescription: EDITED_DESCRIPTION\n---\nSKILL_BODY_EDITED');
     t.ok('Skill の名前が変われば変更ありにする',(await client.cmd('sessionContext',skilled)).changed?.differs===true);
+    // 探索で扱えないファイル（frontmatter の無い SKILL.md）があってもターンを止めず、会話の記録にそのファイルを残す
+    const brokenSkill=path.join(cwd,'.agents/skills/broken/SKILL.md');
+    await write(brokenSkill,'BROKEN_SKILL');
+    try {
+      const tolerant=await client.cmd('newSession',{cwd,backend:'fake'});
+      const tolerantTurn=await client.runTurn({...tolerant,prompt:'echo:tolerant'}).catch(e=>({outcome:'error',error:e.message}));
+      const tolerantContext=await client.cmd('sessionContext',tolerant).catch(e=>({error:e.message}));
+      const brokenReal=path.join(await fs.realpath(cwd),'.agents/skills/broken/SKILL.md');
+      t.ok('扱えないファイルがあってもターンを止めず、会話の記録にそのファイルを残す',tolerantTurn.outcome!=='error'&&tolerantContext?.report?.diagnostics?.some(d=>d.path===brokenReal),JSON.stringify({outcome:tolerantTurn.outcome,turnError:tolerantTurn.error,error:tolerantContext?.error,diagnostics:tolerantContext?.report?.diagnostics}));
+    } finally { await fs.rm(path.dirname(brokenSkill),{recursive:true,force:true}); }
     // 同じ名前の MCP が 2 つ（home の ~/.claude.json とこの場所の .mcp.json）: 止めずに 1 つを使い、どちらを使ったかを記録に残す
     const dupHome=path.join(tmp,'dup-home'),dupCwd=path.join(tmp,'dup-repo');
     await fs.mkdir(path.join(dupCwd,'.git'),{recursive:true});
@@ -262,6 +272,45 @@ export default async function(t) {
     t.ok('渡し直した後はまた短い一行',!(await ruleTools.call('instructions_for_path',{id:serverPath})).content[0].text.includes('SERVER_RULE_V2'));
     t.ok('渡し済みの rule を頼み直しても記録は loaded のまま',ruled.report.entries.find(e=>e.path.endsWith('server.md'))?.status==='loaded');
     await write(path.join(rulesCwd,'.claude/rules/broken.md'),'---\npaths: 3\n---\nBROKEN');
-    await rejects('解釈できない paths は診断にする',()=>resolveRuntime(rulesPolicy,{home:rulesHome}));
+    const brokenRuled=await resolveRuntime(rulesPolicy,{home:rulesHome}).catch(e=>e);
+    const brokenPrompt=brokenRuled instanceof Error?'':contextTools(brokenRuled).prompt;
+    t.ok('解釈できない paths の rule は渡さず、会話は止めずにそのファイルをエージェントに伝える',!(brokenRuled instanceof Error)&&brokenPrompt.includes(path.join(rulesCwd,'.claude/rules/broken.md'))&&!brokenPrompt.includes('BROKEN')&&brokenPrompt.includes('RULES_ROOT'),brokenRuled instanceof Error?brokenRuled.message:brokenPrompt);
+    // 探索中に読めないファイル（Windows の排他ロック = EBUSY）があっても会話を止めない。どのファイルが・なぜ渡らなかったかを
+    // エージェントに伝え、次の回に読めればそのファイルを普通に渡す（会話の固定に欠けた結果を残さない）
+    const busyCwd=path.join(realTmp,'busy-repo');
+    await fs.mkdir(path.join(busyCwd,'.git'),{recursive:true});
+    await write(path.join(busyCwd,'AGENTS.md'),'BUSY_ROOT');
+    await write(path.join(busyCwd,'CLAUDE.md'),'BUSY_CLAUDE');
+    await write(path.join(busyCwd,'.agents/skills/busy/SKILL.md'),'---\nname: busy\ndescription: locked skill\n---\nBUSY_SKILL');
+    await write(path.join(busyCwd,'.agents/skills/calm/SKILL.md'),'---\nname: calm\ndescription: readable skill\n---\nCALM_SKILL');
+    await write(path.join(busyCwd,'sub/AGENTS.md'),'BUSY_SUB');
+    const busyPolicy={...policy,cwd:busyCwd};
+    const lockedRoot=path.join(busyCwd,'AGENTS.md'),lockedSkill=path.join(busyCwd,'.agents/skills/busy/SKILL.md'),lockedSub=path.join(busyCwd,'sub/AGENTS.md');
+    const locked=new Set([lockedRoot,lockedSkill,lockedSub].map(p=>p.toLowerCase()));
+    const unlocked=await resolveRuntime(busyPolicy,{home});
+    const realOpen=fs.open;
+    fs.open=async(file,...rest)=>{
+      if(locked.has(path.resolve(String(file)).toLowerCase()))throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${file}'`),{code:'EBUSY'});
+      return realOpen.call(fs,file,...rest);
+    };
+    let busy=null,busyError=null,subText='';
+    try {
+      busy=await resolveRuntime(busyPolicy,{home}).catch(e=>{busyError=e;return null;});
+      if(busy)subText=await contextTools(busy).call('instructions_for_path',{id:path.join(busyCwd,'sub/x.txt')}).then(r=>r.content[0].text,e=>`threw: ${e.message}`);
+    } finally { fs.open=realOpen; }
+    t.ok('探索中にファイルが EBUSY で読めなくても resolveRuntime は止まらない',!busyError,busyError?.message);
+    const busyPrompt=busy?contextTools(busy).prompt:'';
+    t.ok('エージェントに渡る文脈に、読めなかったファイルのパスとコードが入る',[lockedRoot,lockedSkill,'EBUSY'].every(s=>busyPrompt.includes(s)),busyPrompt);
+    t.ok('読めたファイルは渡し、読めなかったファイルは渡さない',busyPrompt.includes('BUSY_CLAUDE')&&busyPrompt.includes('- calm:')&&!busyPrompt.includes('BUSY_ROOT')&&!busyPrompt.includes('- busy:'),busyPrompt);
+    t.ok('読めなかったファイルとコードを記録に残す',[lockedRoot,lockedSkill].every(p=>busy?.report.diagnostics?.some(d=>d.path===p&&d.code==='EBUSY')),JSON.stringify(busy?.report.diagnostics));
+    for (const [locale,said] of [['ja',/渡していない/],['en',/not provided/]]) {
+      const guide=busy?contextTools({...busy,locale}).sections.guide:'';
+      t.ok(locale+': 読めなかったファイルを会話の言語で伝える（指示の量の内訳にも入る）',said.test(guide)&&guide.includes(lockedSkill)&&guide.includes('EBUSY'),guide);
+    }
+    t.ok('instructions_for_path で読めない指示に当たっても止めず、パスとコードを返す',subText.includes(lockedSub)&&subText.includes('EBUSY')&&!subText.startsWith('threw'),subText);
+    const recovered=await resolveRuntime(busyPolicy,{home});
+    const recoveredPrompt=contextTools(recovered).prompt;
+    t.ok('次の回に読めれば、そのファイルを普通に渡し、知らせは消える',recoveredPrompt.includes('BUSY_ROOT')&&recoveredPrompt.includes('- busy:')&&!recoveredPrompt.includes('EBUSY')&&!recovered.report.diagnostics,recoveredPrompt);
+    t.ok('固定（pin）は欠けた回だけ変わり、読めれば元に戻る',Boolean(busy)&&busy.pin!==unlocked.pin&&recovered.pin===unlocked.pin);
   }finally{client?.close();await host?.stop();await connection?.close();if(server)await new Promise(r=>server.close(r));if(!containsPath(os.tmpdir(),tmp))throw new Error('bad test path');await fs.rm(tmp,{recursive:true,maxRetries:5,retryDelay:100});}
 }
