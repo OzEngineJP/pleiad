@@ -2,6 +2,7 @@ import { flushSync } from 'react-dom';
 import type { ReactNode } from 'react';
 import { Switch } from '../components/Switch';
 import { Button } from '../components/Button';
+import { Input } from '../components/Input';
 import { t } from '../../i18n.mjs';
 import { agentBrand } from '../../../web/agent-brands.mjs';
 import { brandLogoUrl, ensureBrandMark } from '../../../web/brand-marks.mjs';
@@ -152,10 +153,10 @@ function EffortRow({ d, onPick, render }: { d: Loose; onPick: (v: string) => voi
 
 function TopView({ state, render }: { state: CardState; render: () => void }) {
   const d = state.target, automatic = autoOn(d), autoValue = t('composer.autoPick.value');
-  const rows: ReactNode[] = [<div key="auto" className="prow auto-pick" data-key="auto-pick">
+  const rows: ReactNode[] = state.on.autoPick ? [<div key="auto" className="prow auto-pick" data-key="auto-pick">
     <span className="lb auto-pick-label">{t('composer.autoPick.label')}</span><span className="val" />
     <Switch checked={automatic} aria-label={t('composer.autoPick.label')} onClick={() => state.on.autoPick?.(!automatic)} />
-  </div>];
+  </div>] : [];
   const labelOf = (id: string) => d.backends?.find((b: Loose) => b.id === id)?.label ?? d.destination?.backendLabel?.(id) ?? id;
   const conn = connShown(d), ep = d.endpoint;
   rows.push(<NavRow key="agent" k="nav:agent" icon={<BackendMark id={d.backend} label={labelOf(d.backend)} />} label={t('composer.agent')} value={automatic ? autoValue : labelOf(d.backend)}
@@ -183,6 +184,59 @@ function BackHead({ title, back }: { title: string; back: () => void }) {
   return <Button type="button" className="prow backhead" data-key="back" onClick={back}><Icon><Glyph paths={[BACK]} /></Icon><span className="val">{title}</span><EndMark /></Button>;
 }
 
+
+function SearchRow({ state, render, onCommit }: { state: CardState; render: () => void; onCommit: (typed: string) => void }) {
+  return <div className="psearch"><Glyph paths={SEARCH} />
+    <Input value={state.q} placeholder={t('composer.model.search')} aria-label={t('composer.model.searchLabel')} data-key="model-q" autoComplete="off" spellCheck={false}
+      onInput={event => { state.q = event.currentTarget.value; render(); }}
+      onKeyDown={event => { if (!isComposingKey(event) && event.key === 'Enter') { event.preventDefault(); onCommit(event.currentTarget.value.trim()); } }} /></div>;
+}
+
+function ModelView({ state, render, back, pick }: { state: CardState; render: () => void; back: () => void; pick: (fn: () => void) => void }) {
+  const d = state.target, ep = d.endpoint;
+  if (d.modelsPending && !ep?.row) return <div className="view-in"><BackHead title={t('composer.model.title')} back={back} /><p className="pnote">{t('composer.model.loading')}</p></div>;
+  const choose = (value: string) => pick(() => { if (value !== (d.model ?? '')) state.on.model?.(value); });
+  if (!ep?.row) {
+    const models = d.models ?? {}, resolved = resolvedModel(models, d.model), selected = resolved.id, def = models['']?.resolvesTo;
+    const ids = modelRowIds(models, d.model), { main, other, quiet } = splitModelRows(models, ids);
+    const words = state.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = (id: string) => { const m = models[id] ?? {}; const text = `${m.label ?? ''} ${m.note ?? ''} ${id}`.toLowerCase(); return words.every(w => text.includes(w)); };
+    const row = (id: string, note: boolean) => {
+      const m = models[id] ?? {}, familySel = Boolean(m.family && m.family === (resolved.entry as Loose | null)?.family);
+      return <OptRow key={id} k={`model:${id}`} sel={id === selected || familySel} name={m.label ?? id} note={note ? m.note : ''} tag={holdsDefault(models, id) ? DEFAULT_TAG() : ''} title={id}
+        onPick={() => choose(id === def ? '' : id)} />;
+    };
+    const rows: ReactNode[] = [];
+    if (!words.length) rows.push(<OptRow key="def" k="model:" sel={!d.model} name={models['']?.resolvedLabel ?? models['']?.label ?? t('chat.next.useDefault')} note={models['']?.note} tag={DEFAULT_TAG()} onPick={() => choose('')} />);
+    rows.push(...main.filter(hits).map(id => row(id, true)));
+    const rest = other.filter(hits);
+    if (rest.length) rows.push(<div key="other" className="chead inlist">{t('composer.model.other')}</div>, ...rest.map(id => row(id, words.length > 0 || !quiet.has(id))));
+    return <div className="view-in"><BackHead title={t('composer.model.title')} back={back} />
+      <SearchRow state={state} render={render} onCommit={typed => {
+        if (!typed) return;
+        const low = typed.toLowerCase(), exact = ids.find(id => id.toLowerCase() === low || String(models[id]?.label ?? '').toLowerCase() === low);
+        choose(exact ?? main.find(hits) ?? rest[0] ?? typed);
+      }} />
+      <PList rows={rows} label={t('composer.model.title')} />
+      {!main.filter(hits).length && !rest.length && <p className="pnote">{t('composer.model.notListed')}</p>}</div>;
+  }
+  const main = ep.row.roles?.main ?? '', current = d.model || main;
+  const candidates = modelCandidates(ep.row.models ?? [], ep.row.modelInfo ?? {}, [main, current]);
+  const { shown, more } = searchModels(candidates, state.q.trim().toLowerCase());
+  const roleOf = (id: string) => (ep.roleNames ?? []).filter(([key]: [string, string]) => ep.row.roles?.[key] === id && key !== 'main').map(([, name]: [string, string]) => name).join('・');
+  const commit = (typed: string) => {
+    const id = resolveTyped(candidates, typed);
+    if (id) choose(id === main ? '' : id);
+  };
+  const rows = shown.map((c: Loose) => <OptRow key={c.id} k={`model:${c.id}`} sel={c.id === current} name={c.text} note={c.sub} title={c.id}
+    tag={c.id === main ? DEFAULT_TAG() : ''} meta={roleOf(c.id) ? <span className="meta">{roleOf(c.id)}</span> : null}
+    badge={c.oneM ? { text: '1M', title: ONE_M_TITLE } : undefined} onPick={() => choose(c.id === main ? '' : c.id)} />);
+  return <div className="view-in"><BackHead title={t('composer.model.title')} back={back} />
+    <SearchRow state={state} render={render} onCommit={commit} />
+    {rows.length ? <PList rows={rows} label={t('composer.model.candidates')} /> : <p className="pnote">{state.q.trim() ? t('composer.model.notListed') : t('composer.model.noList')}</p>}
+    {more > 0 && <p className="pnote">{moreText(more)}</p>}</div>;
+}
+
 function SubView({ state, render }: { state: CardState; render: () => void }) {
   const d = state.target, back = () => { state.view = 'top'; state.q = ''; render(); };
   const pick = (fn: () => void) => { back(); fn(); };
@@ -198,13 +252,7 @@ function SubView({ state, render }: { state: CardState; render: () => void }) {
       })} />);
     return <div className="view-in"><BackHead title={t('composer.endpoint.title')} back={back} /><PList rows={rows} label={t('composer.endpoint.title')} /></div>;
   }
-  if (state.view === 'model') {
-    const models = d.models ?? {}, ids = Object.keys(models).filter(Boolean);
-    const rows = [<OptRow key="def" k="model:" sel={!d.model} name={models['']?.resolvedLabel ?? models['']?.label ?? t('chat.next.useDefault')} tag={DEFAULT_TAG()} onPick={() => pick(() => state.on.model?.(''))} />];
-    rows.push(...ids.map(id => <OptRow key={id} k={`model:${id}`} sel={id === resolvedModel(models, d.model).id} name={models[id]?.label ?? id} note={models[id]?.note} tag={holdsDefault(models, id) ? DEFAULT_TAG() : ''}
-      onPick={() => pick(() => state.on.model?.(id))} />));
-    return <div className="view-in"><BackHead title={t('composer.model.title')} back={back} /><PList rows={rows} label={t('composer.model.title')} /></div>;
-  }
+  if (state.view === 'model') return <ModelView state={state} render={render} back={back} pick={pick} />;
   if (state.view === 'mode') {
     const def = defaultModeOf(d.modes), rows = (Object.entries(d.modes ?? {}) as [string, Loose][]).map(([id, m]) => <OptRow key={id} k={`mode:${id}`} sel={id === d.mode}
       icon={isDanger(m) ? <Glyph paths={WARN} /> : undefined} name={m.label ?? id} note={m.note} two tag={id === def ? DEFAULT_TAG() : ''}
@@ -219,11 +267,22 @@ function AgentCardPop({ state, render }: { state: CardState; render: () => void 
 }
 
 function AgentCardChip({ target: d }: { target: Loose }) {
-  const label = modelChipLabel(d.models, d.model, d.efforts, d.effort), { head, tail } = splitChipLabel(label);
+  const row = d.endpoint?.row;
+  const epModel = row ? compatModelLabel(d.model || row.roles?.main || '') : null;
+  const label = modelChipLabel(d.models, d.model, d.efforts, d.effort), { head: modelHead, tail: modelTail } = splitChipLabel(label);
+  const account = d.account && d.accounts?.find((a: Loose) => a.value === d.account && !a.gone);
+  const connection = row?.name ?? account?.label;
+  const epLabel = connection ? endpointChipLabel({ connection, model: epModel?.text ?? modelHead, fullModel: epModel?.id,
+    effort: row ? effortStops(d.efforts, d.effort).current : modelTail }) : null;
+  // splitChipLabel の tail は「 · 段」と区切りを含み、endpointChipLabel の tail は段だけ。区切りは下で 1 回だけ付ける。
+  const head = epLabel ? epLabel.head : modelHead, tail = (epLabel ? epLabel.tail : modelTail).replace(/^\s*·\s*/, '');
   const mode = d.modesPending ? null : d.modes?.[d.mode], danger = isDanger(mode), showMode = mode && (danger || d.mode !== defaultModeOf(d.modes));
+  const backendLabel = d.destination?.backendLabel?.(d.backend) ?? d.backend;
   return <>
-    {d.endpoint?.row ? <span className="row-be compat-mark" aria-hidden="true">◇</span> : <BackendMark id={d.backend} label={d.destination?.backendLabel?.(d.backend) ?? d.backend} />}
-    <span className="v split"><span className="mn">{autoOn(d) ? t('composer.autoPick.chip') : d.modelsPending ? '…' : head}</span>{tail && !autoOn(d) && <span className="ef"> · {tail}</span>}</span>
+    {d.destination?.bot ? <span className="av xs" aria-hidden="true">{d.destination.bot.avatar ?? d.destination.bot.name?.slice(0, 1) ?? '◇'}</span>
+      : row ? <span className="row-be compat-mark" aria-hidden="true">◇</span> : <BackendMark id={d.backend} label={backendLabel} />}
+    <span className="v split"><span className="mn">{autoOn(d) ? t('composer.autoPick.chip') : d.modelsPending && !connection ? '…' : head}</span>{tail && !autoOn(d) && <span className="ef"> · {tail}</span>}</span>
+    {epModel?.oneM && <span className="cbadge" title={ONE_M_TITLE}>1M</span>}
     {showMode && <><span className="dotsep" aria-hidden="true">·</span><span className={`mk${danger ? ' danger' : ''}`} aria-hidden="true"><Glyph paths={danger ? WARN : [SHIELD]} /><span className="full">{mode.label ?? d.mode}</span>{mode.short && <span className="short">{mode.short}</span>}</span></>}
     {d.switched?.label && <><span className="dotsep" aria-hidden="true">·</span><span className="mk sw" aria-hidden="true"><Glyph paths={SWITCHED} /><span className="full">{d.switched.label}</span></span></>}
     <Glyph paths={[CARET]} className="i caret" />

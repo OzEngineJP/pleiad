@@ -28,7 +28,6 @@ const DEFAULT_TAG = () => t("chat.model.default");
 const FOLDER = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
 const FOLDER_ADD = "M12 11v5M9.5 13.5h5";
 // 入れ替わりの印（⇄。安全装置でモデルが替わったとき）
-const SWITCH = ["M5 8.5h14M15.5 5l3.5 3.5-3.5 3.5", "M19 15.5H5M8.5 12L5 15.5 8.5 19"];
 const SHIELD = "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z";
 // Bypass のときに盾と入れ替える ⚠ の線画（字には ⚠ を書かない。記号は 1 つ）
 const WARN = ["M12 3.5l9.5 16.5h-19z", "M12 10v4.5M12 17.2v.3"];
@@ -993,7 +992,6 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   const modelName = el("span", "v");
   chips.model.append(glyph(...MODEL), modelName, glyph(CARET));
   chips.model.lastChild.classList.add("caret");
-  let markedMode;   // 前に描いた承認モード（印が替わったときだけ出る動きを付ける）
 
   // ---- 作業ディレクトリ
   let browsing = null;          // 簡易ブラウザーで開いているフォルダー（ブラウザー版だけ）
@@ -1141,16 +1139,17 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   }
 
   // ---- エージェント・モデル・エフォート・アカウント・承認モード（React の設定カード。work の欄など口が無い所は従来の描画）
-  let reactAgentCard = null;
+  let reactAgentCard;
   const model = panel(chips.model, pops.model, {
     align: "right",
     render: () => {
-      if (reactAgentCard) { reactAgentCard.reset(); reactAgentCard.render(); }
-      else renderModel({ pop: pops.model, target: get(), on, hide: (focus) => model.hide(focus) });
+      reactAgentCard.reset();
+      reactAgentCard.render();
     },
     onShow: () => on.openModel?.(),
   });
-  if (agentCard) reactAgentCard = agentCard(chips.model, pops.model, { target: get(), on, hide: (focus) => model.hide(focus) });
+  if (!agentCard) throw new Error('agentCard mount is required');
+  reactAgentCard = agentCard(chips.model, pops.model, { target: {}, on, hide: (focus) => model.hide(focus) });   // 値は paint が入れる（子の入力欄は組み立ての途中で get() が読めない）
 
   /** チップの字を今の値に合わせる。開いている面も描き直す（値が変わった・候補が届いた） */
   function paint() {
@@ -1197,14 +1196,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     const connection = row?.name ?? account?.label;
     const epLabel = connection ? endpointChipLabel({ connection, model: epModel?.text ?? modelHead, fullModel: epModel?.id,
       effort: row ? effortStops(d.efforts, d.effort).current : modelTail }) : null;
-    if (reactAgentCard) {
-      reactAgentCard.paint({ ...d, on });
-    } else paintWhoChip(chips.model, { bot: d.destination?.bot, backend: d.backend,
-      backendLabel: d.destination?.backendLabel?.(d.backend) ?? d.backend,
-      model: epLabel ? epLabel.head : modelHead, effort: epLabel ? epLabel.tail : modelTail,
-      sent: Boolean(d.destination?.sent), endpoint: Boolean(row), oneM: Boolean(epModel?.oneM), pending: Boolean(d.modelsPending && !connection),
-      // 互換の接続先は送る ID を含む全体を title に
-      title: epLabel ? t("composer.model.chipTitle", { label: epLabel.full }) : null });
+    reactAgentCard.paint({ ...d, on });
     chips.model.dataset.value = d.model ?? "";
     chips.model.dataset.backend = d.backend ?? "";
     // 承認モード。既定から外れているときだけ、モデルのチップの ▾ の前に「· 盾 名前」を --ink-blue で出す。
@@ -1214,42 +1206,20 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     const m = d.modesPending ? null : d.modes?.[d.mode];
     const danger = isDanger(m);
     chips.model.dataset.mode = d.mode ?? "";
-    if (reactAgentCard) {
-      const baseLabel = autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
-      chips.model.setAttribute("aria-label", t("composer.model.chipTitle", { label: baseLabel }));
-      chips.model.title = epLabel ? t("composer.model.chipTitle", { label: epLabel.full }) : "";
-    }
+    const baseLabel = autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
+    chips.model.setAttribute("aria-label", t("composer.model.chipTitle", { label: baseLabel }));
+    chips.model.title = epLabel ? t("composer.model.chipTitle", { label: epLabel.full }) : "";
     if (m) {
       const modeFull = m.label ?? d.mode ?? "";
       const modeAria = danger ? t("composer.mode.chipAriaDanger", { mode: modeFull }) : t("composer.mode.chipAria", { mode: modeFull });
       chips.model.setAttribute("aria-label", `${chips.model.getAttribute("aria-label")} · ${modeAria}`);
       chips.model.title = `${chips.model.title} · ${danger ? t("composer.mode.dangerTitle") : modeAria}`;
-      // 危険なモード（確認なし・制限なし）は既定のモードでも印を出す。既定が yolo の会話（Antigravity の新しい会話など）で
-      // 「既定だから」と印を消すと、承認を聞かないまま走ることが目に見えない（#147）
-      if (!reactAgentCard && (danger || d.mode !== defaultModeOf(d.modes))) {
-        const modeShort = m.short && m.short !== modeFull ? m.short : "";
-        const mark = el("span", `mk${danger ? " danger" : ""}${markedMode !== undefined && markedMode !== d.mode ? " in" : ""}`);
-        mark.setAttribute("aria-hidden", "true");
-        mark.append(glyph(...(danger ? WARN : [SHIELD])), el("span", "full", modeFull), ...(modeShort ? [el("span", "short", modeShort)] : []));
-        const sep = el("span", "dotsep", "·");
-        sep.setAttribute("aria-hidden", "true");
-        chips.model.querySelector(".caret")?.before(sep, mark);
-      }
-      markedMode = d.mode;
     }
     // 安全装置で別のモデルが答えているあいだ（承認済み 2026-11-13）。選んだモデルは残し、承認モードの印と同じ形で「⇄ 答えているモデル」を足す
     if (d.switched?.label) {
       const why = t("composer.model.switchedTitle", { model: d.switched.label });
       chips.model.setAttribute("aria-label", `${chips.model.getAttribute("aria-label")} · ${why}`);
       chips.model.title = `${chips.model.title} · ${why}`;
-      if (!reactAgentCard) {
-        const mark = el("span", "mk sw");
-        mark.setAttribute("aria-hidden", "true");
-        mark.append(glyph(...SWITCH), el("span", "full", d.switched.label));
-        const sep = el("span", "dotsep", "·");
-        sep.setAttribute("aria-hidden", "true");
-        chips.model.querySelector(".caret")?.before(sep, mark);
-      }
     }
     // 開いている面も描き直す。触っていた部品へフォーカスを戻す（data-key で引き直す）。
     // 戻すときは面をスクロールさせない（開いたときに焦点を置いた上の行へ、なぞって下げた一覧が引き戻される）。
