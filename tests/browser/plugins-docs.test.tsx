@@ -28,6 +28,7 @@ type Handler = (args: any) => unknown;
 function makeSource(handlers: Record<string, Handler>) {
   const request = vi.fn(async (command: string, args?: any) => {
     const handler = handlers[command];
+    if (!handler && command === 'invoke') return { skills: [] };
     if (!handler) throw new Error(`unexpected command: ${command}`);
     return handler(args ?? {});
   });
@@ -258,7 +259,7 @@ test('Skills の検索: 名前かパスで絞り込み、合うものが無い�
   fireEvent.change(input, { target: { value: 'nothing' } });
   expect(container.querySelectorAll('.cx-row')).toHaveLength(0);
   expect(container.textContent).toContain('context.find.none');
-  expect(commands().filter(c => c !== 'docMatrix')).toEqual([]);
+  expect(commands().filter(c => !['docMatrix', 'invoke'].includes(c))).toEqual([]);
 });
 
 test('指示のファイルごとのサイズ（目安のトークン）を、指示の行にだけ出す', async () => {
@@ -455,7 +456,7 @@ test('指示の並べ替え: 先頭の ↑・末尾の ↓ は押せず、押し
   expect(calls('setPlyInstructions')).toHaveLength(0);
   // 連携の行をまたいで、a の下は b
   fireEvent.click(btn('a', 1));
-  await waitFor(() => expect(calls('setPlyInstructions')).toEqual([{ action: 'order', ids: ['b', 'a', 'c'] }]));
+  await waitFor(() => expect(calls('setPlyInstructions')).toEqual([{ action: 'order', ids: ['b', 'a', 'c'], scope: 'host' }]));
   expect((await screen.findByRole('status')).textContent).toContain('context.saved');
 });
 
@@ -492,7 +493,7 @@ test('指示の削除は 2 度押して初めて書く。失敗したら理由�
   fireEvent.click(del());
   fireEvent.click(del());
   await waitFor(() => expect(container.querySelector('[data-id="b"]')).toBeNull());
-  expect(calls('setPlyInstructions').pop()).toEqual({ action: 'delete', id: 'b' });
+  expect(calls('setPlyInstructions').pop()).toEqual({ action: 'delete', id: 'b', scope: 'host' });
 });
 
 test('フォルダーの範囲の指示は読み取り専用: 並べ替え・足す・直す・消すを出さず、スイッチは鍵つきで押しても書かない', async () => {
