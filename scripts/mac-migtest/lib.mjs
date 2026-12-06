@@ -172,6 +172,8 @@ export function builderConfig(root, variant, outputDir) {
   // （公証は本物の配布と同じ afterSign。electron-builder 側の公証は止める）
   config.mac = {
     ...(config.mac ?? {}),
+    // electron-builder.yml の mac.appId（新しい製品 id）が試験用の id を上書きしないよう、版の id を mac 側にも入れる
+    appId: variant.bundleId,
     target: [{ target: 'dmg', arch: ['arm64'] }, { target: 'zip', arch: ['arm64'] }],
     hardenedRuntime: true,
     notarize: false,

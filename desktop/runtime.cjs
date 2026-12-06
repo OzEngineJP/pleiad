@@ -2,7 +2,7 @@
 //
 // 更新（NSIS）は $INSTDIR のプロセスだけを止める。サーバーを $INSTDIR の外の実行場所で走らせれば、main の入れ替えを越えて生き残れる。
 // この部品は、配布物（resources\app・resources\runtime・resources\agent-browser）から実行場所を組み、使われていない古い版を掃除する。
-//   <root>\node\<Node の版>-<sha256 の先頭>\pleiad-node.exe     公式の Node。名前を Ply.exe にしない（NSIS は名前でも止める）
+//   <root>\node\<Node の版>-<sha256 の先頭>\pleiad-node.exe     公式の Node。名前を Pleiad.exe にしない（NSIS は名前でも止める）
 //   <root>\store\<sha256>                                       中身のハッシュで 1 つずつ置く実体
 //   <root>\app\<アプリの版>-<ビルドの短いハッシュ>\               store へのハードリンクで組んだ resources\app の写し
 //   <root>\agent-browser\<同じ版の名前>\agent-browser.exe        PATH に足す置き場

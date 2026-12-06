@@ -1,4 +1,5 @@
 import { t } from '../i18n.mjs';
+import { redactForPeer } from '../redact.mjs';
 
 // 文言の保険。「quota exhausted」に加え、日次の実文言は quota と exhausted の間に "has been" が入る。
 // 間は "has been" だけに限り、離れた語の組み合わせまでは広げない。
@@ -18,8 +19,44 @@ function vendorKindOf(data, vendorKinds) {
   return null;
 }
 
+// 届いたエラーの文面を、会話に出す 1 行へ整える長さ（core/redact.mjs の redactForPeer の既定と同じ。形で伏せてから切る）
+const DETAIL_MAX = 300;
+// data から拾う追跡用の ID。キーは許可した名前だけ（区切り・大文字小文字は無視し、「vendor/」のような前置きは外して見る）。
+// 値は短い英数字の ID の形だけ。data は丸ごと載せない
+const TRACE_ID_KEYS = new Map([['requestid', 'request ID'], ['xrequestid', 'request ID'], ['traceid', 'trace ID']]);
+const TRACE_ID_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+/** 届いたエラーの文面を、伏せて 1 行・300 字までに整える。文字列でない・空なら null */
+function wireDetail(message) {
+  if (typeof message !== 'string') return null;
+  const line = message.slice(0, 16_384).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const out = redactForPeer(line, DETAIL_MAX);
+  return out ? out : null;
+}
+
+/** data（と data.error）の許可したキーから、追跡用の ID を 1 つ拾う。秘密の形に当たる値は拾わない。無ければ null */
+function wireTraceId(data) {
+  for (const holder of [data, data?.error]) {
+    if (!holder || typeof holder !== 'object' || Array.isArray(holder)) continue;
+    for (const [key, value] of Object.entries(holder)) {
+      const name = TRACE_ID_KEYS.get(key.split('/').pop().toLowerCase().replace(/[^a-z0-9]/g, ''));
+      if (!name) continue;
+      const id = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value;
+      if (typeof id !== 'string' || !TRACE_ID_VALUE.test(id)) continue;
+      // 伏せる規則に当たる値（秘密の形）は ID ではない。伏せた形でも載せない
+      if (redactForPeer(id, 128) === id) return { name, id };
+    }
+  }
+  return null;
+}
+
+/** 受け口で届いたエラーの文面を載せたエラーの印。文面を正規表現で見る側（Grok のログイン判定など）は、この印のエラーの文面を見ない（今までは固定の文だった） */
+export const WIRE_DETAIL = Symbol('ACP error with provider detail');
+
 /**
- * Classify known provider failures without exposing RPC messages or data.
+ * Classify known provider failures. 種類（上限・支払い・回数制限）に当たれば固定の文言だけ。
+ * 当たらないときだけ、エラーの番号と、伏せて 300 字までに切った文面（と追跡用の ID）を付ける（文面が空・文字列でなければ fallback）。
+ * data は丸ごとは載せない。
  * 文面（402・429・quota など）の判定はどのエージェントにも共通。プロバイダ固有の構造化種別（Devin の cognition.ai/errorKind など）は、
  * 呼び出し側が vendorKinds で渡す（core/backends/devin-acp.mjs の COGNITION_VENDOR_KINDS）
  */
@@ -37,6 +74,15 @@ export function acpRequestFailure(error, agent, fallback, { vendorKinds = null }
     message = t('acp.errors.paymentRequired', { agent });
   } else if (kind === 'rateLimited' || status.includes(429) || /\brate[ _-]?limit(?:ed|[ _-]exceeded)?\b|\btoo many requests\b|\bstatus(?: code)?\s*[:=]?\s*429\b/i.test(text)) {
     message = t('acp.errors.rateLimited', { agent });
+  } else {
+    const detail = wireDetail(error?.message);
+    if (detail) {
+      const trace = wireTraceId(data);
+      const code = Number.isSafeInteger(error?.code) ? error.code : -32000;
+      message = trace
+        ? t('acp.errors.failedWithId', { agent, code, detail, idName: trace.name, id: trace.id })
+        : t('acp.errors.failed', { agent, code, detail });
+    }
   }
   return { message, code: Number.isSafeInteger(error?.code) ? error.code : -32000 };
 }

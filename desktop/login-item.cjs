@@ -2,8 +2,8 @@
 // 持ち主は OS（Windows は HKCU\...\Run、macOS はログイン項目）。Pleiad は設定を別に覚えず、画面の表示も毎回 OS から読む
 // （設定アプリ・タスクマネージャー・レジストリの削除で外されたら、画面もオフになる）。
 //
-// 登録するのは版に依らない起動用の exe（process.execPath = $INSTDIR\Ply.exe）と --hidden。
-//   - main は更新（無停止の引き継ぎ を含む）の後も、インストーラーが置いた $INSTDIR\Ply.exe から起動する。
+// 登録するのは版に依らない起動用の exe（process.execPath = $INSTDIR\Pleiad.exe）と --hidden。
+//   - main は更新（無停止の引き継ぎ を含む）の後も、インストーラーが置いた $INSTDIR\Pleiad.exe から起動する。
 //     版ごとの実行場所（%LOCALAPPDATA%\agent-host-runtime\app\<版>\…）で走るのはサーバーだけで、main の exe ではない
 //   - なので更新しても登録は無効にならず、書き直しも要らない。それでも入れ先を変えた再インストールなどで古いパスが残ったら、
 //     起動のたびに reconcile が今の exe へ直す（登録が無い人には何も書かない）
@@ -30,9 +30,10 @@ class LoginItemError extends Error {
  * @param deps.platform       process.platform
  * @param deps.execPath       起動用の exe（Store 版では stableLauncher が App Execution Alias を返すが、Store 版はそもそも対象外）
  * @param deps.appUserModelId Windows の Run の値の名前（Electron は name を省くと AUMID を使い、読む側に name の指定が無い）
+ * @param deps.legacyUserModelId 内部名を変える前の版が Run に書いた値の名前（旧い AUMID）。あれば reconcile が引き継いで消す
  * @param deps.store          Microsoft Store の版か
  */
-function createLoginItem({ app, platform = process.platform, execPath = process.execPath, appUserModelId = null, store = false } = {}) {
+function createLoginItem({ app, platform = process.platform, execPath = process.execPath, appUserModelId = null, legacyUserModelId = null, store = false } = {}) {
   const reason = !app?.setLoginItemSettings || !app?.getLoginItemSettings ? 'api'
     : store ? 'store'
     : platform !== 'win32' && platform !== 'darwin' ? 'platform'
@@ -78,7 +79,16 @@ function createLoginItem({ app, platform = process.platform, execPath = process.
       try {
         const state = app.getLoginItemSettings({ path: execPath, args });
         const items = mine(state);
-        if (!items.length || items.some(item => samePath(item.path, execPath) && sameArgs(item.args, args))) return false;
+        let wrote = false;
+        // 内部名を変える前の版（Run の値の名前が旧い AUMID）の登録は、今の名前・今の exe へ引き継ぎ、旧い名前の値を消す。
+        // 旧い値の exe（旧い名前の実行ファイル）はもう無く、残すと別の値として並んで起動しない登録になる
+        const legacy = legacyUserModelId ? (state?.launchItems ?? []).filter(item => item?.scope === 'user' && item.name === legacyUserModelId) : [];
+        if (legacy.length) {
+          if (!items.length) app.setLoginItemSettings({ openAtLogin: true, path: execPath, args, enabled: legacy.every(item => item.enabled !== false) });
+          app.setLoginItemSettings({ openAtLogin: false, name: legacyUserModelId, path: legacy[0].path, args: Array.isArray(legacy[0].args) ? legacy[0].args : [] });
+          wrote = true;
+        }
+        if (!items.length || items.some(item => samePath(item.path, execPath) && sameArgs(item.args, args))) return wrote;
         app.setLoginItemSettings({ openAtLogin: true, path: execPath, args, enabled: items.every(item => item.enabled !== false) });
         return true;
       } catch { return false; }

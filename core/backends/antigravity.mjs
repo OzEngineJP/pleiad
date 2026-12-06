@@ -24,6 +24,7 @@ import { undelivered } from "./undelivered.mjs";
 import { antigravityRefusal, createRefusalWatch, mayBeRefusal } from "./antigravity-limit.mjs";
 import { agyComputerName, computerFailed, computerPrompt, computerResult, computerToolInput } from "./computer-delivery.mjs";
 import { createHeldAcp, heldAcpPlan, sweepIdleAcp } from "./acp-held.mjs";
+import { WIRE_DETAIL } from "./acp-error.mjs";
 import { createAcpSteer } from "./acp-steer.mjs";
 import { holderLink } from "../holder/link.mjs";
 import { bootEnv } from "../boot-env.mjs";
@@ -409,7 +410,9 @@ const modelsGateRetryMs = () => Number(process.env.PLEIAD_AGY_MODELS_GATE_RETRY_
  * `--print` 系（公式の headless 保証）は受動でも起こせる
  */
 /** 未認証の印（`agy models` の「Please sign in」と `--print` 系の authentication required） */
-const AUTH_REQUIRED = /sign in|authentication required/i;
+const AUTH_REQUIRED_RE = /sign in|authentication required/i;
+// 届いたエラーの文面（WIRE_DETAIL の印）は、これまで固定の文だった。文面での判定は変えない
+const authRequired = error => !error?.[WIRE_DETAIL] && AUTH_REQUIRED_RE.test(String(error?.message ?? error ?? ''));
 
 
 const cut = (s) => {
@@ -587,7 +590,7 @@ export const backend = {
         }
         return result;
       } catch (e) {
-        if (e?.code === 'AUTH_REQUIRED' || AUTH_REQUIRED.test(String(e?.message ?? e))) {
+        if (e?.code === 'AUTH_REQUIRED' || authRequired(e)) {
           catalog.authGuess = 'out';
           return { windows: [], reason: 'no-login', message: t("antigravity.auth.notLoggedIn") };
         }
@@ -672,7 +675,7 @@ export const backend = {
       try {
         await fetchModels(catalog, account);
       } catch (e) {
-        if (AUTH_REQUIRED.test(String(e?.message ?? e))) {
+        if (authRequired(e)) {
           catalog.authGuess = 'out';
           throw new Error(t('antigravity.auth.notLoggedIn'));
         }
@@ -1222,7 +1225,7 @@ export const backend = {
       if (!fatal && (hostSignal?.aborted || error?.aborted)) outcome = 'aborted';
       else if (!fatal && sent2 && error?.backendLimit) outcome = 'limited';
       else outcome = 'error';
-      if (outcome === 'error' && AUTH_REQUIRED.test(String(error?.message ?? ''))) {
+      if (outcome === 'error' && authRequired(error)) {
         catalog.authGuess = 'out';   // agy が自ら認証を求めた＝未ログインが確定
         // ログインは設定の［ログインする］（ブラウザー）から。1 つ目も端末のコマンドは案内しない
         error = Object.assign(new Error(profile.guard ? t('accounts.backend.notLoggedIn', { agent: 'Antigravity' }) : t('antigravity.auth.notLoggedInTurn')), { code: 'AGY_NOT_LOGGED_IN' });
@@ -1666,7 +1669,7 @@ export const backend = {
         return { loggedIn: true, account: t("antigravity.auth.account"), detail: t("antigravity.auth.detail"), ...offer() };
       } catch (err) {
         const message = String(err?.message ?? err);
-        if (AUTH_REQUIRED.test(message)) {
+        if (authRequired(err)) {
           catalog.authGuess = 'out';
           return { loggedIn: false, account: null, detail: t("antigravity.auth.notLoggedIn"), ...offer() };
         }
@@ -1978,7 +1981,7 @@ function refreshModelsSoon(catalog, account = null) {
   if (catalog.authGuess !== 'in' || catalog.modelsFetch) return;
   if (catalog.modelCache !== null && Date.now() - catalog.modelCacheAt < modelsTtlMs()) return;
   if (Date.now() - catalog.modelsFetchTriedAt < modelsTtlMs()) return;
-  void fetchModels(catalog, account).catch((e) => { if (AUTH_REQUIRED.test(String(e?.message ?? e))) catalog.authGuess = 'out'; });
+  void fetchModels(catalog, account).catch((e) => { if (authRequired(e)) catalog.authGuess = 'out'; });
 }
 
 // サーバが終わったら、サーバーの子として起こした agy を道連れにする（保持役の子には触れない。新しいサーバーが起動で拾う）。

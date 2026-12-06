@@ -3,7 +3,7 @@
 //   起動の引数（args）・session/update 以外の通知の振り分け（routeNotification）・エラーに載せる印（decorateError）・
 //   プロバイダ固有のエラー種別（vendorKinds。core/backends/acp-error.mjs）・超過した行の知らせ方（onDrop / onOverflow）だけ。
 // 保持役（core/holder/）に載せるときは held（core/backends/acp-held.mjs の createHeldAcp）を渡す。付け直しは adopt（{ promptId }）。
-import { acpRequestFailure } from './acp-error.mjs';
+import { acpRequestFailure, WIRE_DETAIL } from './acp-error.mjs';
 import { createLineReader } from '../link-codec.mjs';
 import { spawnCli } from '../cli-installation.mjs';
 import { killTree } from '../process-tree.mjs';
@@ -14,7 +14,7 @@ const SAFE_ERROR = Symbol('safe ACP error');
 const CALLBACK_CODES = new Set([-32700, -32600, -32601, -32602, -32603, -32800]);
 const PROCESS_CODES = new Set(['ENOENT', 'EACCES', 'EPERM', 'ENOEXEC', 'E2BIG', 'ENOMEM', 'EMFILE', 'ENFILE', 'EAGAIN', 'ENOTDIR', 'EINVAL']);
 
-/** 外へ出してよいエラー（文面は固定・code は JSON-RPC の番号か spawn の種別）。wire の message・data は載せない */
+/** 外へ出してよいエラー（code は JSON-RPC の番号か spawn の種別）。文面は固定。届いたエラーの文面を載せるのは acpRequestFailure（伏せて切る）だけ */
 function rpcError(message, code = -32000) {
   const error = new Error(message);
   error.code = code;
@@ -332,7 +332,9 @@ export class AcpClient {
       const e = frame.error;
       const failure = acpRequestFailure(e, this.label, `${this.label} ACP request failed`, { vendorKinds: this.vendorKinds });
       const reject = rpcError(failure.message, failure.code);
-      // 構造化した安全な印だけを載せる（wire の message/data/trace id はここから外へ出さない）
+      // 会話に出すのは、伏せて 300 字に切った文面と許可した種類の追跡用 ID だけ（acpRequestFailure）。wire の data は丸ごとは出さない。
+      // 文面を正規表現で見る側が、届いた文面で判定を変えないよう印を付ける。decorateError は構造化した安全な印だけを載せる
+      reject[WIRE_DETAIL] = true;
       if (this.decorateError) { try { this.decorateError(reject, { error: e, method: pending.method, params: pending.params }); } catch {} }
       pending.reject(reject);
     } else {
@@ -367,6 +369,7 @@ export class AcpClient {
       if (this.closing || this.gone || signal.aborted) return null;
       return this.onRequest(frame.method, frame.params, { signal });
     });
+    // AI のサービスへ返す答えは PC の外へ出る。固定の文と code だけ（onRequest が投げた文面も、届いたエラーの文面も載せない）
     Promise.race([handling, cancelled]).then(
       (result) => { if (!this.closing && !this.gone) this.#write({ jsonrpc: '2.0', id: frame.id, result: result ?? null }); },
       (error) => { if (!this.closing && !this.gone) this.#write({ jsonrpc: '2.0', id: frame.id, error: { code: CALLBACK_CODES.has(error?.code) ? error.code : -32603, message: `${this.label} ACP client request failed` } }); },

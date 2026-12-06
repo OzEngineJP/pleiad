@@ -14,6 +14,7 @@ import { conversation } from '../conversations.mjs';
 import { undelivered } from './undelivered.mjs';
 import { createGrokMapper } from './grok-normalize.mjs';
 import { createAcpSteer, PROTOCOL_REJECT_CODES } from './acp-steer.mjs';
+import { WIRE_DETAIL } from './acp-error.mjs';
 import { createHeldAcp, heldAcpPlan } from './acp-held.mjs';
 import { createAcpCloseTracker } from './acp-close-tracker.mjs';
 import { writeTurnPlugin, writeNativeShellOffProfile } from './grok-hooks.mjs';
@@ -32,7 +33,8 @@ const CARD_TEXT_MAX = 16 * 1024;
 const fail = (key, values = {}) => Object.assign(new Error(t(`grok.errors.${key}`, values)), {});
 
 const abortError = () => Object.assign(new Error('Grok turn cancelled'), { aborted: true });
-const isAuthError = error => /auth|credential|login|unauthorized/i.test(String(error?.message ?? '')) || error?.code === -32002;
+// 届いたエラーの文面（WIRE_DETAIL の印）は、これまで固定の文だった。文面での判定は変えず、見るのは code だけ
+const isAuthError = error => (!error?.[WIRE_DETAIL] && /auth|credential|login|unauthorized/i.test(String(error?.message ?? ''))) || error?.code === -32002;
 const LOGIN_TIMEOUT_MS = Number(process.env.PLEIAD_GROK_LOGIN_MS ?? 10 * 60_000);
 const LOGIN_POLL_MS = Number(process.env.PLEIAD_GROK_POLL_MS ?? 3_000);
 /** Grok の置き場（config.toml・auth.json）。試験は PLEIAD_GROK_HOME で差し替える */
