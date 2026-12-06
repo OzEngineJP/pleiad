@@ -3,10 +3,12 @@ title: リモート接続と中継
 paths:
   - relay/
   - core/remote/
+  - desktop/remote-hosts.cjs
   - web/host-connection.mjs
   - web/desktop-host-transport.mjs
   - web/host-router.mjs
   - web/plus-host-transport.mjs
+  - web/remote-shell.mjs
 ---
 
 ## 接続の設定・端末・権限
@@ -63,8 +65,8 @@ paths:
 
 画面は使うホストごとに 1 本の口を持ち、会話はその会話のホストの口で開き、送受信・承認・取り消し・履歴読み込みを行う。画面を配ったホストのサーバーはほかのホストの会話を読まず、画面の操作を中継しない。ホスト間の委譲の口は広げない。
 
-- デスクトップの手元の窓では、main が信頼済みの本体フレームにだけ端末内プロキシの URL とトークンを preload 経由で渡す。別オリジンのページ・iframe・リモートの窓からは取得できない。リモートの窓と手元の窓は同じプロキシを参照管理で共有する。
-- ブラウザー（Plus）では、iframe を使わずにホストごとの暗号化チャネルとコマンド口を張る。
+- デスクトップの手元の窓では、main が信頼済みの本体フレームにだけ端末内プロキシの URL とトークンを preload 経由で渡す（`desktop/remote-hosts.cjs` が一覧・ペアリング・接続管理、`desktop/remote-windows.cjs` が窓の寿命を担当）。別オリジンのページ・iframe・リモートの窓からは取得できない。自前の中継（`via === 'own'`）のみ暫定的にリモートの窓を残置し、手元の窓とプロキシを参照管理で共有する。
+- ブラウザー（Plus）は別ウィンドウや iframe を使わずホストごとの暗号化チャネルとコマンド口を張り、前回のワークスペース・会話の復元（`pleiad.plusWorkspace.v1`・`pleiad.view.v1`）と旧会話リンクを 1 画面へ解決する。Plus 経由の別窓・クラウド別枠・浮遊窓・デスクトップ脇のバッジ・ジャンプリスト・Dock メニュー・`--remote-hosts` 窓は撤去済み（モバイルの殻の `shell: 'mobile'` は `web/remote-shell.mjs` が担当）。
 - ほかのホストの HTTP（大きい返事の別取り・ファイルプレビューなど）は、デスクトップではプロキシの CORS を開けず main の IPC が Cookie と `Sec-Fetch-Site` を付けて中継し応答の `Set-Cookie` を落として返す。ブラウザーでは同じ暗号化チャネルの HTTP ストリームで取得する。
 - 会話は `(hostId, sessionId)` で指す。`local` と手元のホスト ID（Plus のブラウザーでは土台のクラウドの実 ID）は同じ 1 つの口へ解決し、`hostId` の無い古いリンクは出したホストまたは手元へ解決する。知らないホストはほかのホストを探さず「見つからない」とする。
 - 返事・出来事・承認の待ちカードは届いた口のホストに帰属させ、`hostCapabilities` と承認スナップショットはホストごとに持つ。手元以外の口は `version`・`build` の違いで画面を読み直さず、`protocolVersion` が違うときだけ `update-required` にする。

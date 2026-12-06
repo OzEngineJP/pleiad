@@ -634,7 +634,7 @@ export function createHistoryApprovalCards({
   function hostOnlyCard(ev, into = null, { suppressDetails = false } = {}) {
     const m = el("div", "m card");
     const project = historyBodies.hostApproval(m);
-    const props = { title: ev.title ?? "", host: ev.remote.hostName, desktop: Boolean(window.plyDesktop?.openRemoteSession && !window.plyRemote),
+    const props = { title: ev.title ?? "", host: ev.remote.hostName, desktop: !window.plyRemote,
       openDetail: suppressDetails ? undefined : () => openTask(ev.remote.taskId) };
     placeCard(m, ev, into);
     project(props);

@@ -10,7 +10,7 @@
 // 取り消すと消す（作るを押したら再開）。保存済みのルーティンは、直した内容を先に保存してから走らせる。
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
-import { remoteInfo } from '../remote-badge.mjs';
+import { remoteInfo } from '../remote-shell.mjs';
 import { runMark } from '../arc.mjs';
 import { backendLogo } from '../side.mjs';
 import { panel, renderMode, isDanger } from '../composer-controls.mjs';

@@ -73,9 +73,9 @@
     root.lang = known(asked) ? asked : String(navigator.language ?? '').toLowerCase().startsWith('ja') ? 'ja' : 'en';
   }
   if (desk) root.classList.add('desktop', desk.platform === 'darwin' ? 'mac' : 'overlay');
-  // リモートの窓（desktop/remote-preload.cjs の plyRemote）。印は脇のいちばん下の行（web/remote-badge.mjs）
+  // 自前中継のリモートの窓（desktop/remote-preload.cjs の plyRemote）とモバイル版の殻（web/remote-shell.mjs）
   if (remote) root.classList.add('remote');
-  // モバイル版の殻（docs/specs/remote-relay.md）。700px 以下はタイトルの下にホスト名、広い幅は帯にホスト名（web/remote-badge.mjs）
+  // モバイル版の殻（docs/specs/remote-relay.md）。700px 以下はタイトルの下にホスト名、広い幅は帯にホスト名（web/remote-shell.mjs）
   if (window.plyRemote?.shell === 'mobile') root.classList.add('remote-mobile');
 }
 </script>
@@ -171,7 +171,7 @@
            client.mjs が書く（web/open-sidebar-mark.mjs）。data-i18n-aria-label は置かない（訳し直しで件数の無い名前に戻るため） -->
       <button type="button" class="btn btn-icon side-toggle side-opener" id="openSidebar" data-shortcut="B" data-i18n-title="app.openSidebarTitle" aria-controls="sidebar" aria-keyshortcuts="Control+B"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <!-- タイトルの列（docs/design-system.md「会話の頭（狭い画面）」）。題と、所属・出どころの行（#titleSub）。
-           700px 以下は 2 行で、題の下に「⇄ ホスト名」（モバイル版の殻・リモートの窓の狭い幅。web/remote-badge.mjs）・
+           700px 以下は 2 行で、題の下に「⇄ ホスト名」（モバイル版の殻・リモートの窓の狭い幅。web/remote-shell.mjs）・
            「↖ 依頼元の会話」・「⇄ 端末の AI から」を弱い字で並べる -->
       <div class="title-col">
         <span id="conversationTitle"></span>

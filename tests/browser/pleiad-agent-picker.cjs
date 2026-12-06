@@ -61,7 +61,6 @@ async function runCase({ chromium, backends, shotName, expectPleiad }) {
       notifyCompletion: () => {},
       onNotificationClick: () => () => {},
       chooseFolder: async () => null,
-      openRemoteHosts: async () => {},
       hosts: {
         init: async () => ({ ok: true, hosts: [], plus, encrypted: true }),
         list: async () => ({ ok: true, hosts: [], plus }),
@@ -70,12 +69,10 @@ async function runCase({ chromium, backends, shotName, expectPleiad }) {
         pair: async () => ({ ok: true }),
         cancelPair: async () => ({ ok: true }),
         open: async () => ({ ok: true }),
-        openCloud: async () => ({ ok: true }),
         rename: async () => ({ ok: true }),
         remove: async () => ({ ok: true }),
         onCode: () => () => {},
         onChange: () => () => {},
-        onOpen: () => () => {},
       },
     };
   });

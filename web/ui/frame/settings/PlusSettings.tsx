@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { inMobileShell } from '../../../remote-badge.mjs';
+import { inMobileShell } from '../../../remote-shell.mjs';
 import { focusRemoteControl } from '../../../remote-parts.mjs';
 import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from '../../../plus-billing.mjs';
 import { resetDateText } from '../../../plus-key-row.mjs';

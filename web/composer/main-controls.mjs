@@ -1,13 +1,11 @@
 import { composerAccount } from '../account-utils.mjs';
-import { browserEmbedded } from '../remote/browser-view.mjs';
 import { t } from '../i18n.mjs';
 import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
 import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
-import { createCloudLink, pleiadAgentHint } from '../pleiad-agent-hint.mjs';
 import { createWorkspacePlace } from '../workspace-place.mjs';
 import { createHostConnections } from '../host-connection.mjs';
-import { remoteInfo } from '../remote-badge.mjs';
+import { remoteInfo } from '../remote-shell.mjs';
 
 /**
  * 「エージェントとモデルを自動で選ぶ」のスイッチ。会話の見え方を先に書き換えて描き、予約の保存に失敗したら書き換える前の値へ戻す。
@@ -27,8 +25,6 @@ export function toggleAutoPick({ session, value, choose, paint }) {
 
 export function createMainControls(ports) {
   let controls;
-  // Plus のブラウザーの PC の窓の中の画面だけ、窓を開いたページ（土台のクラウド）への口を持つ（「クラウドで開く」）
-  const cloudLink = browserEmbedded && window.parent !== window ? createCloudLink() : null;
 
   function chooseModel(v) {
     ports.switched = null;
@@ -311,8 +307,7 @@ export function createMainControls(ports) {
           backendSwitchable: ports.backends.length > 1,
           autoPick: choice.autoPick,
           agentView: (id) => { const b = ports.backends.find((x) => x.id === id); return b ? ports.agentRows.condensed(ports.rowAgent(b)) : null; },
-          // Plus のブラウザーの PC の窓の中だけ、選べない Pleiad Agent の案内を出す
-          agentHint: pleiadAgentHint({ backends: ports.backends, plusHost: ports.plusHost, cloudLink }),
+          agentHint: null,
           models: modelsReady ? ports.models : {}, modelsPending: !modelsReady, model: ports.model,
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
           switched: ports.switched && ports.switched.sessionId === ports.current && !ports.answeredByChosen(ports.switched.model) ? { label: modelDisplayName(ports.models ?? {}, ports.switched.model) } : null,

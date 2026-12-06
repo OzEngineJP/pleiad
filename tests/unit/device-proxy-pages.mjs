@@ -1,7 +1,6 @@
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { DeviceProxy, PROXY_COOKIE } from '../../core/remote/device-proxy.mjs';
-import { isHostOnlyUrl, watchHostOnlyLinks } from '../../web/host-only-links.mjs';
 
 export const name = 'device-proxy-pages';
 export const title = '端末プロキシのファイルページ: Cookie 認証・localhost の隔離待ち受け・両端の上限';
@@ -95,16 +94,6 @@ export default async function(t) {
       (await request(proxy.port, '/_pleiad/s/s1/api/declared', { method: 'HEAD', headers: cookie })).status === 200);
     const huge = await request(proxy.isolatedPort, '/f/key/huge.html', isolated);
     t.ok('端末の隔離応答は 32 MiB で切り、転送も取り消す', huge.aborted && huge.bytes <= 32 * 1024 * 1024 && resets >= 4 && releases > 0);
-    const origin = `http://127.0.0.1:${proxy.port}`, iso = `http://localhost:${proxy.isolatedPort}`;
-    t.ok('登録済みの隔離 origin だけはホスト専用リンクと誤認しない', !isHostOnlyUrl(`${iso}/viz/key/index.html`, origin, iso) &&
-      isHostOnlyUrl(`${iso}/api/env`, origin, iso) && isHostOnlyUrl('http://localhost:9999/viz/key/', origin, iso) &&
-      isHostOnlyUrl(`${iso}/f/key/a.html`, origin));
-    const handlers = {};
-    let prevented = false;
-    const stop = watchHostOnlyLinks({ root: { addEventListener: (k, fn) => { handlers[k] = fn; }, removeEventListener: k => { delete handlers[k]; } },
-      onHostScreen: () => false, origin: () => origin, isolatedOrigin: () => iso, notify: () => {} });
-    handlers.click({ target: { closest: () => ({ getAttribute: () => `${iso}/viz/key/index.html` }) }, preventDefault: () => { prevented = true; } });
-    t.ok('リンク監視にも隔離 origin を渡せる', !prevented); stop();
   } finally { await proxy.close(); }
   const originalListen = http.Server.prototype.listen;
   const makeProxy = () => {

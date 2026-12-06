@@ -13,6 +13,12 @@ const retiredSettings = new Set(['profile', 'local-account', 'billing', 'organiz
 const movedSettings = new Map([['usage', ['setup', 'usage']]]);
 
 export function currentFrameRoute({ area, path }) {
+  if (area === 'hosts') {
+    const [hostId, kind, ...rest] = path;
+    if (hostId && kind === 'chats') return { area: 'chats', path: rest[0] ? [hostId, rest[0]] : [] };
+    if (hostId && kind === 'channels') return { area: 'channels', path: rest };
+    return { area: 'chats', path: [] };
+  }
   if (area === 'account') return { area: 'settings', path: path.length === 0 || retiredSettings.has(path[0]) ? ['plus'] : path };
   if (area === 'settings' && retiredSettings.has(path[0])) return { area, path: ['plus'] };
   if (area === 'settings' && movedSettings.has(path[0])) return { area, path: movedSettings.get(path[0]) };
@@ -41,6 +47,7 @@ export function routeForNativeView(address, tab) {
 
 export function nativeViewForRoute({ area, path }) {
   if (area === 'chats' && path.length === 1) return { sessionId: path[0] };
+  if (area === 'chats' && path.length === 2) return { hostId: path[0], sessionId: path[1] };
   if (area !== 'channels') return null;
   const [kind, id, threadId] = path;
   if (!id) return null;

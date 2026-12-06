@@ -26,9 +26,7 @@ function createStore(initial) {
 
 /**
  * @typedef {{ request: ReturnType<typeof import('./transport.mjs').createTransport>['request'], open?: (page: string) => void,
- *   openWorkspaceHosts?: () => void,
- *   plusHosts?: Parameters<typeof import('./remote-plus-hosts.mjs').createRemotePlusHosts>[0] | null }} RemoteSettingsOptions
- * plusHosts: Plus のブラウザー（デスクトップの設定ではなく、PC の一覧だけを出す。web/remote-plus-hosts.mjs）
+ *   openWorkspaceHosts?: () => void }} RemoteSettingsOptions
  */
 
 /** @param {RemoteSettingsOptions} options */
@@ -50,8 +48,6 @@ export function createRemoteSettings(options) {
     offerEnd: /** @type {null | 'connecting' | 'expired' | 'cancelled'} */ (null),
     offerError: '',
     starting: false,
-    /** ジャンプリスト・Dock・--remote-hosts から「ほかの PC へ」を開かれた回数（画面がその区画まで寄せる） */
-    otherFocus: 0,
     /** この PC を使うワークスペース（ホスト id ごと）。{ rows: { id, name, kind, enabled, reason }[], busy, error } */
     pcWorkspaces: /** @type {Record<string, { account?: string | null, rows: any[], busy?: boolean, error?: boolean }>} */ ({}),
     /** 組織への共有を ON にする前の確認ダイアログ（B1(a): 組織の仕事専用の PC のみ共有を確かめる） */
@@ -59,26 +55,9 @@ export function createRemoteSettings(options) {
   }));
   const set = store.setState;
   let remoteVersion = 0, plusVersion = 0, disposed = false;
-  // Plus のブラウザーの画面（PC の一覧だけ）の旧い面
-  let legacy, legacyLoading;
   // ほかの PC へ（手元のアプリのペアリング済みホストの一覧。web/remote-hosts.mjs）
   const hostsBridge = typeof window !== 'undefined' && !window.plyRemote ? window.plyDesktop?.hosts : null;
   let otherLoading;
-
-  const legacyPage = () => {
-    if (!options.plusHosts) return Promise.resolve(null);
-    legacyLoading ??= import('./remote-plus-hosts.mjs').then(module => {
-      if (disposed) return null;
-      legacy = module.createRemotePlusHosts(/** @type {any} */ (options.plusHosts));
-      const { hostScreen, reviewMode, plusStatus, status } = store.getState();
-      legacy.setReviewMode(reviewMode);
-      legacy.setHostScreen(hostScreen);
-      if (plusStatus) legacy.event({ type: 'plusStatus', status: plusStatus });
-      if (status) legacy.event({ type: 'remoteStatus', status });
-      return legacy;
-    }, error => { legacyLoading = undefined; throw error; });
-    return legacyLoading;
-  };
 
   /** 操作を 1 つずつ。失敗の理由は画面の一行に出す */
   async function run(fn) {
@@ -94,8 +73,6 @@ export function createRemoteSettings(options) {
 
   async function refresh() {
     if (disposed) return;
-    if (legacy) return legacy.refresh();
-    if (options.plusHosts) return; // ブラウザーのホスト（クラウド）には、デスクトップの状態を尋ねる相手が無い（Session not found. になる）
     // 開いたときに account も読み直す（30 秒に 1 回まで。中継の 4401 account の止まりは、読めて plus なら解ける）
     const remoteAt = ++remoteVersion;
     const plusAt = ++plusVersion;
@@ -136,7 +113,6 @@ export function createRemoteSettings(options) {
       if (ev.phase === 'expired' && !ev.request && offer && !offerEnd) set({ offerEnd: 'expired' });
       if (ev.request && ev.phase !== 'request') dropRequest(ev.request.id);
     }
-    legacy?.event(ev);
   }
 
   /** この PC を使うワークスペースの一覧を読む／1 つ切り替える。アカウントが変わったあとに届いた答えは捨てる */
@@ -217,38 +193,19 @@ export function createRemoteSettings(options) {
     });
   }
 
-  // デスクトップのジャンプリスト・Dock・--remote-hosts の「ほかの PC へ」は、設定のこの画面（ほかの PC への区画）を開く
-  const stopOpen = hostsBridge?.onOpen?.(() => {
-    open('remote');
-    set(({ otherFocus }) => ({ otherFocus: otherFocus + 1 }));
-  });
-
   return {
     subscribe: store.subscribe,
     getSnapshot: store.getState,
-    /** Plus のブラウザー（PC の一覧だけの旧い面）か */
-    legacy: Boolean(options.plusHosts),
     event,
     refresh,
-    prepare: () => legacyPage(),
     get status() { return store.getState().status; },
-    setReviewMode(on) { set({ reviewMode: on === true }); legacy?.setReviewMode(on === true); },
-    setHostScreen(on) { set({ hostScreen: on === true }); legacy?.setHostScreen(on === true); },
-    /** 旧い面（Plus のブラウザー）を、設定の本体の枠へ付ける */
-    attachLegacy(/** @type {HTMLElement} */ panel) {
-      let active = true, detach;
-      void legacyPage().then(page => {
-        if (!active || !page) return;
-        detach = page.attach(panel);
-        void page.refresh();
-      }).catch(console.warn);
-      return () => { active = false; detach?.(); };
-    },
+    setReviewMode(on) { set({ reviewMode: on === true }); },
+    setHostScreen(on) { set({ hostScreen: on === true }); },
     openWorkspaceHosts,
     /** 設定のページを開く（Pleiad Plus の設定など） */
     openPage: open,
     /** ほかの PC へ（デスクトップの手元のアプリだけ。リモートの窓・モバイルの殻・ブラウザーには無い） */
-    hasOtherPcs: Boolean(hostsBridge) && !options.plusHosts,
+    hasOtherPcs: Boolean(hostsBridge),
     /** ほかの PC への一覧を、設定の本体の枠へ付ける。付けている間だけ 30 秒ごとに読み直す */
     attachOtherPcs(/** @type {HTMLElement} */ panel) {
       let active = true, unsubscribe, hostsApi;
@@ -329,8 +286,6 @@ export function createRemoteSettings(options) {
     dispose() {
       if (disposed) return;
       disposed = true;
-      stopOpen?.();
-      legacy?.dispose?.();
       void otherLoading?.then(loaded => loaded?.hosts.dispose(), () => {});
     },
   };

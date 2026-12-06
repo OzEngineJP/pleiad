@@ -1,4 +1,4 @@
-// PC の窓（web/window-frame.mjs・web/plus-host-rows.mjs・web/plus-host-windows.mjs）の試験が使う、jsdom の画面。
+// ブラウザ画面の単体試験が使う jsdom 環境の補助。
 // web/dom.mjs の el() は globalThis.document を使うため、試験の間だけ document と window を差し込み、終わったら戻す。
 import { JSDOM } from 'jsdom';
 

@@ -1,7 +1,4 @@
 const { contextBridge, ipcRenderer } = require('electron');
-// 設定 › リモート › ほかの PC へ を開く合図（ジャンプリスト・Dock・2 つ目の起動）。読み込みの直後に来ることがあるので、画面が聞く前の分も覚えておく
-let hostsTabPending = false, hostsTabListener = null;
-ipcRenderer.on('pleiad:open-remote-hosts-tab', () => { if (hostsTabListener) hostsTabListener(); else hostsTabPending = true; });
 // この窓が OS で前面にあるか（desktop/window-front.cjs。通知の「見ている」と在席の報告が使う）。初めの値は main に 1 度だけ同期で聞き、以後は変わるたびに届く
 let windowFront = true;
 try { windowFront = ipcRenderer.sendSync('pleiad:window-front-get') === true; } catch { windowFront = true; }
@@ -26,8 +23,6 @@ contextBridge.exposeInMainWorld('plyDesktop', {
     return () => ipcRenderer.removeListener('pleiad:notification-click', handler);
   },
   chooseFolder: () => ipcRenderer.invoke('pleiad:choose-folder'),
-  // 設定 › リモート › ほかの PC へ を開かせる（前の版の名前。今は main が hosts.onOpen に合図を返すだけ）。この窓（ローカル）にだけ出す
-  openRemoteHosts: () => ipcRenderer.invoke('pleiad:open-remote-hosts'),
   // ほかの PC へ（web/remote-hosts.mjs）: ペアリングしたホストの一覧と、貼り付けでのペアリング。手元のアプリの機能なので、この窓（ローカル）にだけ出す。
   // ローカルのサーバーの設定・操作の一覧には置かない（端末の AI が set_setting で入れられないように）
   hosts: {
@@ -38,7 +33,6 @@ contextBridge.exposeInMainWorld('plyDesktop', {
     pair: payload => ipcRenderer.invoke('pleiad:hosts-pair', payload),
     cancelPair: () => ipcRenderer.invoke('pleiad:hosts-pair-cancel'),
     open: (hostId, opts) => ipcRenderer.invoke('pleiad:hosts-open', hostId, opts),
-    openCloud: () => ipcRenderer.invoke('pleiad:hosts-open-cloud'),
     rename: (hostId, label, via) => ipcRenderer.invoke('pleiad:hosts-rename', hostId, label, via),
     remove: (hostId, via) => ipcRenderer.invoke('pleiad:hosts-remove', hostId, via),
     onCode: listener => {
@@ -51,14 +45,7 @@ contextBridge.exposeInMainWorld('plyDesktop', {
       ipcRenderer.on('pleiad:hosts-changed', handler);
       return () => ipcRenderer.removeListener('pleiad:hosts-changed', handler);
     },
-    onOpen: listener => {
-      hostsTabListener = () => listener();
-      if (hostsTabPending) { hostsTabPending = false; listener(); }
-      return () => { hostsTabListener = null; };
-    },
   },
-  // ホストの子の会話を、そのホストのリモートの窓で開く（承認の中継のカードの「子の会話を見る」）。この窓（ローカル）にだけ出す
-  openRemoteSession: (hostId, sessionId) => ipcRenderer.invoke('pleiad:open-remote-session', hostId, sessionId),
   // 1 つの画面からホストごとの口へつなぐ（U-1-0）。URL とトークンはこの信頼済みの窓にだけ返る。HTTP はオリジンが違うので main 経由で取る
   hostConnections: {
     open: hostId => ipcRenderer.invoke('pleiad:host-connection-open', hostId),

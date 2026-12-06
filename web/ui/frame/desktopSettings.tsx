@@ -57,7 +57,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (remote) entries.push({
     id: 'remote', group: 'application', get label() { return t('settings.nav.remote'); },
     loadBody: async () => {
-      const [{ RemoteSettings }] = await Promise.all([import('./settings/RemoteSettings'), remote.prepare()]);
+      const { RemoteSettings } = await import('./settings/RemoteSettings');
       return () => <RemoteSettings source={remote} t={t} />;
     },
   });

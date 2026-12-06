@@ -817,7 +817,6 @@ async function boot() {
   else window.show();
   // 登録が今の exe と違っていたら直す（登録が無い人には何も書かない）
   try { if (loginItem.reconcile()) log('login item: re-registered with the current executable'); } catch { /* 登録の読み書きの失敗で起動を止めない */ }
-  remoteWindows.handleArgv(process.argv);
   // 初回起動の argv と、起動前に届いたリンクの pleiad://plus/enable|disable をサーバーへ渡す（ほかの pleiad://… は無視する）
   if (pendingPlusLink) { const a = pendingPlusLink; pendingPlusLink = null; worker.postMessage({ type: 'plus-entrance', action: a }); }
   const argvLink = plusLinkArgv(process.argv);
@@ -1019,7 +1018,7 @@ else {
     if (isAppReturnLink(url) || handlePlusLink(url)) frontMainWindow();
   });
   // 自動起動（--hidden）が、すでに動いている Pleiad に重なっただけなら、窓を前に出さない
-  app.on('second-instance', (_event, argv) => { const action = plusLinkArgv(argv); if (action) { worker?.postMessage({ type: 'plus-entrance', action }); frontMainWindow(); return; } if (remoteWindows?.handleArgv(argv)) return; if (launchedHidden(argv)) return; if (window) { window.restore(); window.show(); window.focus(); } else bootWait?.nudge(); });
+  app.on('second-instance', (_event, argv) => { const action = plusLinkArgv(argv); if (action) { worker?.postMessage({ type: 'plus-entrance', action }); frontMainWindow(); return; } if (launchedHidden(argv)) return; if (window) { window.restore(); window.show(); window.focus(); } else bootWait?.nudge(); });
   app.on('before-quit', event => {
     if (!quitting && (crashRestarting || lifecycle?.stopping)) {
       event.preventDefault();

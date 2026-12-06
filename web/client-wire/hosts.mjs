@@ -65,6 +65,37 @@ export function wireHosts({ protocolVersion }) {
       stateOf: id => (id === 'local' ? (app.transport.connected ? 'ready' : 'connecting') : app.hostConnections.hostConnection(id).state),
     });
   };
+  /** リモートホストへの口を開き、connecting / cloud-stopped が落ち着くまで待つ（解決・復元時に呼ぶ） */
+  const HOST_POLL_MS = 50;
+  const HOST_DIRECTORY_WAIT_MS = 3000;
+  app.prepareHost = async (hostId, { waitMs = 10_000 } = {}) => {
+    if (!hostId || hostId === 'local' || hostId === ownHostId()) return;
+    const hasDirectory = () => Object.keys(app.state?.work?.remoteHosts ?? {}).includes(hostId)
+      || (app.plusHost?.status?.hosts ?? []).some(h => h?.id === hostId)
+      || app.hostConnections.openHosts().includes(hostId);
+    if (!hasDirectory()) {
+      const deadline = Date.now() + Math.min(waitMs, HOST_DIRECTORY_WAIT_MS);
+      while (!hasDirectory() && Date.now() < deadline && !app.state?.runningLoaded) {
+        await new Promise(resolve => setTimeout(resolve, HOST_POLL_MS)); // wait: wait for initial host directory load
+      }
+      if (!hasDirectory()) return;
+    }
+    const connection = app.hostConnections.hostConnection(hostId);
+    if (connection.state === 'cloud-stopped' && typeof connection.wake === 'function') {
+      connection.wake().catch(() => {});
+    }
+    if (connection.state !== 'connecting' && connection.state !== 'cloud-stopped') return;
+    await new Promise(resolve => {
+      let timer = 0;
+      const off = connection.onState(next => {
+        if (next === 'connecting' || next === 'cloud-stopped') return;
+        clearTimeout(timer);
+        off();
+        resolve();
+      });
+      timer = setTimeout(() => { off(); resolve(); }, waitMs); // wait: timeout while connecting to remote host
+    });
+  };
   app.requestHost = app.hostRouter.requestHost;
   app.hostTransport = {
     request: (command, args, options) => app.requestHost(command, args, options),

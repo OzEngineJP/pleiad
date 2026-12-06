@@ -139,12 +139,7 @@
     "overlay": "Remote",
     "notifyBody": "[{{host}}] {{body}}",
     "hosts": {
-      "jumpTask": "To other PCs",
-      "jumpTaskDescription": "Open a paired PC's Pleiad in a window on this PC",
       "unknown": "This host is not paired"
-    },
-    "cloud": {
-      "short": "Cloud"
     }
   },
   "chromePill": { "resume": "You are in control · Return to AI" },

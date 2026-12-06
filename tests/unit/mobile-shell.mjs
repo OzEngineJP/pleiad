@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { remoteInfo, badgeView, inMobileShell } from '../../web/remote-badge.mjs';
+import { remoteInfo, badgeView, inMobileShell } from '../../web/remote-shell.mjs';
 import { readClient } from '../lib/cut-source.mjs';
 
 export const name = 'mobile-shell';
@@ -15,7 +15,7 @@ const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const APP = 'mobile/android/app/src/main';
 
 export default async function (t) {
-  // ---- plyRemote（HostActivity が入れるもの）を web/remote-badge.mjs が読める
+  // ---- plyRemote（HostActivity が入れるもの）を web/remote-shell.mjs が読める
   const host = read(`${APP}/kotlin/dev/pleiad/app/HostActivity.kt`);
   const script = host.slice(host.indexOf('private fun remoteScript'), host.indexOf('private fun pushStatus'));
   const keys = ['hostId:', 'hostName:', 'relay:', 'device:', "shell: 'mobile'", 'status:', 'onStatus:', 'retry:', 'backToHosts:', 'closeWindow:', 'setTheme:'];

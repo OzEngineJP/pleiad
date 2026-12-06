@@ -297,33 +297,6 @@ try {
     console.log('OK 1280 desktop shell: title row, renderer layout, settings');
   });
 
-  await withPage(1280, { desktop: 'darwin', remote: true }, async page => {
-    await page.locator('html.desktop.mac.remote').waitFor();
-    const badge = page.locator('#remoteBadge');
-    const remoteButton = page.locator('#remoteRail');
-    const panel = page.locator('#remotePop');
-    const settings = page.locator('#settings');
-    await badge.click();
-    const panelBounds = await panel.boundingBox();
-    assert.ok(panelBounds.y + panelBounds.height <= (await badge.boundingBox()).y);
-    await page.keyboard.press('Escape');
-    await page.locator('#closeSidebar').click();
-    await remoteButton.click();
-    assert.equal(await panel.isVisible(), true);
-    const remoteBounds = await remoteButton.boundingBox();
-    const settingsBounds = await settings.boundingBox();
-    assert.ok(remoteBounds.y + remoteBounds.height <= settingsBounds.y);
-    await page.keyboard.press('Escape');
-    await settings.click();
-    const back = page.locator('#backToChat');
-    const titlebar = await page.locator('.titlebar').boundingBox();
-    assert.ok((await back.boundingBox()).y >= titlebar.y + titlebar.height);
-    assert.ok((await page.locator('#settingsSearch').boundingBox()).y >= titlebar.y + titlebar.height);
-    await back.click();
-    await page.waitForURL(/#pleiad\/chats/);
-    console.log('OK 1280 macOS renderer: remote badge, collapsed rail, settings below the title bar, return to chat');
-  });
-
   await withPage(360, { hasTouch: true, isMobile: true, reducedMotion: 'reduce' }, async page => {
     assert.equal(await page.locator('#sideFace .side-face-plate').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
     await plusKnown(page);

@@ -1,5 +1,4 @@
-// リモート（スマホ・デスクトップ版のリモートの窓・LAN のブラウザー）でリンクを押したときの行き先（docs/specs/remote-relay.md）。
-//   - web/host-only-links.mjs: localhost・ループバックは、サーバーのある PC の画面でなければ開かずに知らせる
+// リモート（スマホ・デスクトップ版の自分の中継の窓）でリンクを押したときの行き先（docs/specs/remote-relay.md）。
 //   - desktop/remote-windows.cjs の linkTarget: Web（既定のブラウザー）・localhost（知らせだけ）・それ以外（プロキシのページも開かない）
 //   - Android・iOS の殻（HostActivity・HostViewController・LinkPolicy）: 新しい窓を殻が受けて振り分ける取り決めを文字列で。規則そのものは
 //     mobile/android の LinkPolicyTest（Gradle）と mobile/ios の PolicyTests（swift test）が同じ表で確かめる
@@ -8,7 +7,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { isHostOnlyUrl, watchHostOnlyLinks } from '../../web/host-only-links.mjs';
 
 export const name = 'remote-links';
 export const title = 'リモートのリンク: localhost は知らせるだけ・Web は端末のブラウザー・プロキシのページは開かない（アプリの中の窓は無い）';
@@ -23,33 +21,6 @@ const LOOPBACK = ['http://localhost:3000/', 'http://LOCALHOST/', 'http://app.loc
 const WEB = ['https://example.com/a?b=c', 'http://example.org/', 'http://192.168.1.10:3000/', 'https://localhost.example.com/'];
 
 export default async function (t) {
-  // ---- 画面（web/host-only-links.mjs）
-  const page = 'http://127.0.0.1:51234';
-  t.ok('ループバックの http(s) はホストの PC でだけ開ける（10 進の IPv4・IPv4 射影の IPv6 も）',
-    LOOPBACK.every(u => isHostOnlyUrl(u, page)), LOOPBACK.filter(u => !isHostOnlyUrl(u, page)).join(' '));
-  t.ok('Web のページ・画面自身のオリジン・相対・ほかのスキームは止めない',
-    [...WEB, `${page}/viz/x/index.html`, '/local-file?path=x', '#top', 'mailto:a@example.com', 'not a url']
-      .every(u => !isHostOnlyUrl(u, page)));
-
-  const listeners = {};
-  const root = { addEventListener: (type, fn) => { listeners[type] = fn; }, removeEventListener: type => { delete listeners[type]; } };
-  let onHost = false;
-  const told = [];
-  watchHostOnlyLinks({ root, onHostScreen: () => onHost, notify: text => told.push(text), origin: () => page });
-  const click = (href, extra = {}) => {
-    const anchor = { getAttribute: () => href };
-    const ev = { type: 'click', button: 0, defaultPrevented: false, target: { closest: sel => (sel === 'a[href]' ? anchor : null) },
-      preventDefault() { this.defaultPrevented = true; }, ...extra };
-    (listeners[ev.type])(ev);
-    return ev.defaultPrevented;
-  };
-  t.ok('ほかの端末の画面では localhost のリンクを止めて知らせる（文言は辞書）',
-    click('http://localhost:3000/') && told.length === 1 && /localhost/.test(told[0]) && !told[0].includes('timeline.link'));
-  t.ok('Web のリンクは止めない（行き先はブラウザー・殻が決める）', !click('https://example.com/') && told.length === 1);
-  t.ok('中クリック（auxclick）も同じ。右クリックは見ない',
-    click('http://127.0.0.1:5173/', { type: 'auxclick', button: 1 }) && !click('http://127.0.0.1:5173/', { type: 'auxclick', button: 2 }));
-  onHost = true;
-  t.ok('サーバーのある PC の画面では止めない', !click('http://localhost:3000/'));
 
   // ---- デスクトップ版のリモートの窓（desktop/remote-windows.cjs）
   const origin = 'http://127.0.0.1:51234';
@@ -83,11 +54,10 @@ export default async function (t) {
   t.ok('振り分けは LinkPolicy（Web は ACTION_VIEW、localhost は知らせ）。アプリの中の写しのシートは無い',
     /LinkPolicy\.classify\(/.test(host) && /Intent\.ACTION_VIEW/.test(host) && /R\.string\.link_host_only/.test(host)
       && !/SNAPSHOT|showSheet|sheet_close/.test(host));
-  const ui = { ja: JSON.parse(read('web/locales/ja/ui.json')), en: JSON.parse(read('web/locales/en/ui.json')) };
   const res = lang => read(`mobile/android/app/src/main/res/${lang === 'ja' ? 'values-ja' : 'values'}/strings.xml`);
   const str = (xml, key) => xml.match(new RegExp(`<string name="${key}">([^<]*)</string>`))?.[1]?.replace(/\\'/g, "'");
-  t.ok('殻の知らせは画面の辞書と同じ文言（ja・en）',
-    ['ja', 'en'].every(l => str(res(l), 'link_host_only') === ui[l].timeline.link.hostOnly) && !/sheet_close/.test(res('ja') + res('en')));
+  t.ok('殻の知らせの文言が ja・en にある',
+    ['ja', 'en'].every(l => /localhost/i.test(str(res(l), 'link_host_only') ?? '')) && !/sheet_close/.test(res('ja') + res('en')));
 
   // ---- iOS の殻（HostViewController・LinkPolicy）
   const ios = read('mobile/ios/App/App/HostViewController.swift');

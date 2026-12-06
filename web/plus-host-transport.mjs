@@ -634,7 +634,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     retry() { return connect({ tenantId: active?.tenant?.id ?? active?.tenantId }); },
     openWindow,
     openConnection,
-    /** 覚えていること（許可済みの PC・最後に使った PC・開いていた窓）。窓の管理（web/plus-host-windows.mjs）が読み書きする */
+    /** 覚えていること（許可済みの PC・最後に使った PC。web/plus-host-memory.mjs） */
     memory: hostMemory,
     /** 今のホストの一覧（クラウドの土台も含む。PC に許可済みの印が付く）と、古い版で開けない組織の PC の名前 */
     get hosts() { return active?.hosts ?? []; },

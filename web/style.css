@@ -570,15 +570,8 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
   :root:not(.desktop,.remote-mobile) #sidebar header{height:40px;padding:0 var(--sp-2) 0 var(--sp-3)}
 }
 
-/* ==================== リモートの窓（docs/specs/remote-relay.md。web/remote-badge.mjs、desktop/remote-preload.cjs の plyRemote） ====================
-   帯・脇の見出し・タイトル行はホストと同じ構造（リモート専用の配置ルールは無い。2026-11-09 承認）。リモートの印は
-   脇のいちばん下の 1 行「⇄ リモート: ホスト名」（差しの青 --ink-blue、ホスト名は等幅）。
-   押すと接続の情報の面が上向きに開く。つながっていない間だけ、行の右に弱い字で状態を添える。
-   畳んだレールでは ⇄ を設定の上に、700px 以下ではタイトルの下の行に「· ⇄ ホスト名」（.host-sub。モバイル版の殻と同じ置き方）。
-   見分けはこの印と、OS の窓タイトル（Pleiad — リモート: ホスト名）・タスクバーの重ねアイコンで行う（desktop/remote-windows.cjs）。
-   帯の地と記号の色は、ローカルと同じく modal-title-bar.mjs が OS へ送る */
-.remote-badge,.remote-pop{display:none}
-/* 「⇄ リモート: ホスト名」の形（脇のいちばん下の行・モバイル版の殻の pill で共有。位置はそれぞれの規則が決める） */
+/* ==================== モバイル版の殻のホスト帯（web/remote-shell.mjs） ==================== */
+.remote-badge{display:none}
 :root.remote .remote-badge{align-items:center;gap:6px;border:0;border-radius:var(--r-pill);background:transparent;
   color:var(--ink-blue);font:inherit;font-size:var(--fs-s);font-weight:600;white-space:nowrap;cursor:pointer}
 :root.remote .remote-badge:hover,:root.remote .remote-badge[aria-expanded="true"]{background:var(--surface-2)}
@@ -586,107 +579,6 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 .remote-badge .i{width:15px;height:15px;flex:none}
 .remote-badge .host{font-family:var(--font-mono);min-width:0;overflow:hidden;text-overflow:ellipsis}
 .remote-badge .state{font-weight:400;flex:none}
-/* 脇のいちばん下の 1 行。高さ・ホバーは脇の行に揃え、上に髪の線を引く（::before で描く。border-top は片側の線なので使わない） */
-:root.remote:not(.remote-mobile) #sidebar > .remote-badge{display:flex;flex:none;width:100%;height:32px;
-  padding:0 10px 0 8px;border-radius:0;text-align:left;position:relative}
-:root.remote:not(.remote-mobile) #sidebar > .remote-badge::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;
-  background:linear-gradient(var(--line-faint),var(--line-faint));pointer-events:none}
-:root.remote:not(.remote-mobile) #sidebar > .remote-badge .host{flex:1}
-.side-rail .remote-rail{color:var(--ink-blue)}
-/* 面は脇のいちばん下の行の上に開く */
-:root.remote .remote-pop:not([hidden]){display:block;position:fixed;left:12px;bottom:44px;z-index:60;
-  width:min(300px,calc(100vw - 24px));padding:12px 14px;font-size:var(--fs-s)}
-.remote-pop .remote-host{font-family:var(--font-mono);overflow-wrap:anywhere}
-.remote-pop dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:8px 0 10px}
-.remote-pop dt{color:var(--ink-weak)}
-.remote-pop dd{margin:0;font-family:var(--font-mono);overflow-wrap:anywhere}
-.remote-pop .acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
-/* ==================== Plus のブラウザーの PC の窓（docs/design-system.md「PC の窓」。web/window-frame.mjs・plus-host-rows.mjs・plus-host-windows.mjs） ====================
-   土台はクラウドのホストの会話の画面。PC のホストはその上に窓として浮かぶ（動かす・大きさを変える・最小化・最大化・閉じる）。
-   最小化した窓は、脇のいちばん下（リモートの印と同じ形・同じ置き場所）の行「⇄ ホスト名」になる。「リモート ›」は PC の一覧を開く。
-   700px 以下では窓は全画面のシート（‹ で最小化して土台へ）、行は引き出しの下に置く */
-.rm-area{position:relative;flex:none;padding-top:6px;margin-top:4px}
-.rm-area::before{content:"";position:absolute;left:8px;right:8px;top:0;height:1px;background:var(--surface-3);pointer-events:none}
-.rm-item{display:flex;align-items:center;gap:7px;width:100%;height:32px;padding:0 10px 0 8px;border:0;border-radius:var(--r-s);
-  background:transparent;color:var(--ink-blue);font:inherit;font-size:var(--fs-s);font-weight:600;text-align:left;cursor:pointer}
-.rm-item:hover,.rm-item.on{background:var(--surface-hover)}
-.rm-item:focus-visible,.rm-row:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
-.rm-item .i{width:15px;height:15px;flex:none}
-.rm-item .host{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rm-item .state{margin-left:auto;flex:none;color:var(--ink-weak);font-weight:400;white-space:nowrap}
-.rm-item.minned .host{opacity:.75}
-.rm-item.cur{background:var(--surface-3)}
-.rm-item.entry{color:var(--ink-weak)}
-.rm-item.entry .host{font-family:inherit}
-.rm-item .tc-chev,.rm-row .tc-chev{opacity:1;margin:0 0 0 auto;color:var(--ink-weak)}
-/* 面（PC の一覧）。脇の下端の行の上・レールの右に開く。位置は web/plus-host-rows.mjs が決める */
-.pcpop{position:fixed;left:62px;bottom:48px;width:300px;max-width:calc(100vw - 16px);padding:8px;border-radius:var(--r-m);
-  background:var(--surface-paper);box-shadow:0 8px 28px var(--shadow);z-index:80}
-.pcpop[hidden]{display:none}
-.pcpop .hd{padding:4px 8px 2px;color:var(--ink-weak);font-size:var(--fs-s);font-weight:600;letter-spacing:.04em}
-.pcpop .rm-list{display:flex;flex-direction:column;gap:2px}
-.pcpop .none{margin:0;padding:10px 8px;color:var(--ink-weak);font-size:var(--fs-s)}
-.rm-row{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:6px 8px;border:0;border-radius:var(--r-s);
-  background:transparent;font:inherit;text-align:left;cursor:pointer}
-.rm-row:not(.rm-row-static):hover{background:var(--surface-hover)}
-.rm-row-static{cursor:default}
-.rm-row .i{width:16px;height:16px;flex:none;color:var(--ink-weak)}
-.rm-row .tx{display:flex;flex-direction:column;min-width:0}
-.rm-row .nm{font-size:var(--fs);color:var(--ink-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rm-row .sb{font-size:var(--fs-s);color:var(--ink-weak)}
-/* 窓の面。窓の外のクリックは下の画面へ通す（面の自身は pointer-events:none、窓だけ受ける） */
-.win-layer{position:fixed;inset:0;z-index:35;pointer-events:none}
-.win{position:absolute;display:grid;grid-template-rows:38px minmax(0,1fr);overflow:hidden;pointer-events:auto;border-radius:var(--r-m);
-  background:var(--surface-0);box-shadow:0 8px 28px var(--shadow),0 1px 3px var(--shadow);transition:box-shadow .12s}
-.win.max{left:0!important;top:0!important;width:100%!important;height:100%!important;border-radius:0}
-.win.min,.win[data-behind]{display:none}
-.win[data-paused] .win-body{content-visibility:hidden}
-.win-bar{display:flex;align-items:center;gap:7px;padding:0 4px 0 12px;color:var(--ink-blue);font-size:var(--fs-s);font-weight:600;
-  cursor:grab;user-select:none;touch-action:none;
-  background-image:radial-gradient(var(--line-faint) 1px,transparent 1.2px);background-size:24px 24px}
-.win-bar:active{cursor:grabbing}
-.win.max .win-bar{cursor:default}
-.win:not(.front) .win-bar{color:var(--ink-weak)}
-.win-bar .s{width:15px;height:15px;flex:none}
-.win-bar .host{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.win-bar .state{flex:none;color:var(--ink-weak);font-weight:400;white-space:nowrap}
-.win-bar .state[hidden]{display:none}
-.win-bar .sp{flex:1}
-.wbtn{display:grid;place-items:center;flex:none;width:30px;height:28px;padding:0;border:0;border-radius:var(--r-s);
-  background:transparent;color:var(--ink-weak);cursor:pointer}
-.wbtn:hover{background:var(--surface-hover);color:var(--ink-strong)}
-.wbtn.x:hover{color:var(--ink-danger)}
-.wbtn:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
-.wbtn.back{display:none}
-.win-body{position:relative;min-height:0;background:var(--surface-paper)}
-.win-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--surface-paper)}
-.win-layer.moving .win-frame{pointer-events:none}
-/* 前に出ていない窓の膜。iframe の中のクリックは親に届かないので、膜で受けて前に出す */
-.win-shield{position:absolute;inset:0;z-index:3;display:none}
-.win:not(.front) .win-shield{display:block}
-.win-grip{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;z-index:4}
-.win.max .win-grip{display:none}
-/* 窓の中央の案内（つなぎ中・オフライン・許可待ちなど） */
-.win-notice{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--surface-paper)}
-.win-notice[hidden]{display:none}
-.win-notice .box{max-width:440px;text-align:center}
-.win-notice h6{margin:0 0 6px;font-size:var(--fs-l);font-weight:600;color:var(--ink-strong)}
-.win-notice p{margin:0 0 14px;font-size:13px;color:var(--ink-weak)}
-.win-notice .wait{display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;color:var(--ink-weak)}
-.win-notice .code{margin:4px 0 12px;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.12em;color:var(--ink-strong)}
-@media (prefers-reduced-motion:reduce){.win-notice .rm-spin{animation-duration:3s}}
-@media (max-width:700px){
-  .rm-item{height:44px;font-size:13px}
-  .pcpop{left:8px;right:8px;width:auto;max-width:none;bottom:8px}
-  .win-layer{inset:var(--top-inset,0px) 0 0 0}
-  .win{left:0!important;top:0!important;width:100%!important;height:100%!important;border-radius:0;grid-template-rows:52px minmax(0,1fr)}
-  .win-bar{cursor:default;padding:0 4px;font-size:13px}
-  .win-bar:active{cursor:default}
-  .wbtn.mn,.wbtn.mx{display:none}
-  .wbtn{width:44px;height:44px}
-  .wbtn.back{display:grid}
-  .win-grip{display:none}
-}
 /* ホストで済ませるログインの一文（設定 › エージェント設定・初期設定・外部 MCP） */
 .remote-login-note{color:var(--ink-weak);font-size:var(--fs-s);flex-basis:100%}
 /* カードの短い形（長い一文は title） */
@@ -2517,7 +2409,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   #contextStrip > :is(.context-meter-wrap,.context-strip-status){display:none}
 }
 
-/* ---- モバイル版の殻（plyRemote.shell === 'mobile'、web/remote-badge.mjs の setupHostBar） ----
+/* ---- モバイル版の殻（plyRemote.shell === 'mobile'、web/remote-shell.mjs の setupHostBar） ----
    塗りは使わない（2026-09-23）。状態バーの下地は紙の色で、記号の明暗は殻が画面の配色に合わせる（plyRemote.setTheme）。
    - 700px 以下（スマホ）: 帯は置かない。タイトル行 1 本に、タイトルの下の差しの青の添え字「⇄ ホスト名」（等幅。押すとホスト一覧へ）
    - 701px 以上（タブレット）: 上端に帯（脇と同じ面）。左（脇の列の上）に「‹ ⇄ ホスト名」、右（会話の列の上）にタイトル行を上げる */

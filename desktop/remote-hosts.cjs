@@ -1,0 +1,560 @@
+// デスクトップ版のホスト一覧・ペアリング・埋め込み接続プロキシ管理（desktop/remote-windows.cjs から分離）。
+// 窓を持たない接続管理（一覧・署名・暗号化設定・hostConnections IPC・worker への agent bridge）を担う。
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { pathToFileURL } = require('node:url');
+const { t } = require('./i18n.cjs');
+
+const HOST_ID = /^[a-z2-7]{26}$/;
+const PUSH_DEBOUNCE_MS = 150; // 状態変化をまとめて送る待ち時間
+
+/** 一覧・タイトルに出す名前。利用者が付けた名前 → ホストの名乗り → hostId の頭 */
+function displayName(rec) {
+  return String(rec?.label || rec?.hostName || String(rec?.hostId ?? '').slice(0, 8));
+}
+
+/** 中継の URL から、面に出す部分（ホスト名とポート）だけ */
+function relayLabel(url) {
+  try { return new URL(url).host; } catch { return ''; }
+}
+
+/** 確認コード 482193 → 「482 193」（docs/specs/remote-relay.md） */
+function formatCode(code) {
+  const s = String(code ?? '');
+  return /^\d{6}$/.test(s) ? `${s.slice(0, 3)} ${s.slice(3)}` : s;
+}
+
+/** 画面へ渡す接続の状態（トークン・URL は入れない） */
+function publicStatus(status, connectedAt = null) {
+  if (!status) return { state: 'connecting', since: null, retryAt: null, connectedAt };
+  return { state: status.state, since: status.since ?? null, retryAt: status.retryAt ?? null, connectedAt,
+    ...(status.hostName ? { hostName: status.hostName } : {}) };
+}
+
+/** ほかのホストにつなぐ一覧の 1 行。device.list() の行から、秘密でも内部でもないものだけ */
+function hostRow(rec, { windowOpen = false } = {}) {
+  return { hostId: rec.hostId, name: displayName(rec), hostName: rec.hostName ?? '', label: rec.label ?? '',
+    relay: relayLabel(rec.relayUrl), state: rec.state ?? 'closed',
+    lastConnectedAt: rec.lastConnectedAt ?? null, pairedAt: rec.pairedAt ?? null, windowOpen,
+    via: rec.via ?? 'own',
+    ...(rec.state === 'unpaired' ? { plusOnline: rec.plusOnline } : {}),
+    platform: rec.platform ?? 'desktop',
+    agentAllowed: rec.agent?.allowed === true, agentState: rec.agent?.state ?? 'offline' };
+}
+
+const LOOPBACK_V4 = /^127(?:\.\d{1,3}){3}$/;
+
+/** localhost・ループバック。WHATWG の URL が正規化した hostname（IPv6 は [] 付き）を受ける */
+function isLoopbackHost(hostname) {
+  const h = String(hostname ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  return h === 'localhost' || h.endsWith('.localhost') || LOOPBACK_V4.test(h) || h === '0.0.0.0'
+    || h === '::1' || h === '::' || h.startsWith('::ffff:127.') || h.startsWith('::ffff:7f');
+}
+
+function readRemoteSettings(dir) {
+  try {
+    const p = path.join(dir, 'settings.json');
+    const raw = fs.readFileSync(p, 'utf8');
+    const j = JSON.parse(raw);
+    const cloudHostId = HOST_ID.test(j?.cloudHostId ?? '') ? j.cloudHostId : null;
+    return { plus: { use: j?.plus?.use !== false }, ...(cloudHostId ? { cloudHostId } : {}) };
+  } catch {
+    return { plus: { use: true } };
+  }
+}
+
+function writeRemoteSettings(dir, settings) {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const p = path.join(dir, 'settings.json');
+    fs.writeFileSync(p, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+  } catch {}
+}
+
+/**
+ * ホスト一覧・ペアリング・埋め込みプロキシの口（IPC）を作る。
+ * @param {object} deps
+ */
+function createRemoteHosts(deps) {
+  const { app, ipcMain, safeStorage, trust, workerRequest = null, desktopLog = null,
+    maxHttpBytes = 36 * 1024 * 1024, httpTimeoutMs = 60_000,
+    hasHostHold = () => false, onStatusChange = () => {}, onRenameHost = () => {},
+    onBeforeRemoveHost = () => {}, onDisablePlus = () => {} } = deps;
+  const platform = deps.platform ?? process.platform;
+  const remoteDir = deps.dir || path.join(app.getPath('userData'), app.isPackaged ? 'remote-hosts' : 'remote-hosts-dev');
+
+  const embeddedOwners = new Map(); // hostId -> Set<webContents>（手元の窓が 1 つの画面で開いている口）
+  const connectedAt = new Map();    // hostId -> 最後につながった時刻（ms）
+  const MAX_HTTP_BYTES = maxHttpBytes;
+  const HTTP_TIMEOUT_MS = httpTimeoutMs;
+  let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null;
+
+  const embeddedSenders = new Map(); // webContents -> { hosts: Set<hostId>, detach(): void }
+
+  function trackEmbeddedOwner(hostId, sender) {
+    if (!sender || sender.isDestroyed?.()) return false;
+    let owners = embeddedOwners.get(hostId);
+    if (!owners) embeddedOwners.set(hostId, owners = new Set());
+    owners.add(sender);
+    let rec = embeddedSenders.get(sender);
+    if (!rec) {
+      const leave = () => { void releaseEmbeddedSender(sender); };
+      const onNavigate = (details, _url, inPlace, legacyMainFrame) => {
+        const event = details && typeof details === 'object' ? details : {};
+        const isMainFrame = event.isMainFrame ?? legacyMainFrame ?? true;
+        const isSameDocument = event.isSameDocument ?? Boolean(inPlace);
+        if (isMainFrame && !isSameDocument) leave();
+      };
+      sender.on?.('destroyed', leave);
+      sender.on?.('render-process-gone', leave);
+      sender.on?.('did-start-navigation', onNavigate);
+      rec = {
+        hosts: new Set(),
+        detach() {
+          for (const [name, fn] of [['destroyed', leave], ['render-process-gone', leave], ['did-start-navigation', onNavigate]]) {
+            (sender.removeListener ?? sender.off)?.call(sender, name, fn);
+          }
+        },
+      };
+      embeddedSenders.set(sender, rec);
+    }
+    rec.hosts.add(hostId);
+    return true;
+  }
+
+  async function closeIfUnheld(hostId) {
+    if (embeddedOwners.has(hostId) || hasHostHold(hostId)) return;
+    try { await (await device()).close(hostId); } catch {}
+  }
+
+  async function releaseEmbeddedOwner(hostId, sender) {
+    const owners = embeddedOwners.get(hostId);
+    if (owners) {
+      owners.delete(sender);
+      if (owners.size === 0) embeddedOwners.delete(hostId);
+    }
+    const rec = embeddedSenders.get(sender);
+    if (rec) {
+      rec.hosts.delete(hostId);
+      if (rec.hosts.size === 0) { rec.detach(); embeddedSenders.delete(sender); }
+    }
+    await closeIfUnheld(hostId);
+  }
+
+  async function releaseEmbeddedSender(sender) {
+    const rec = embeddedSenders.get(sender);
+    if (!rec) return;
+    for (const hostId of [...rec.hosts]) await releaseEmbeddedOwner(hostId, sender);
+  }
+
+  function hasEmbeddedOwner(hostId) {
+    return embeddedOwners.has(hostId);
+  }
+
+  function device() {
+    devicePromise ??= (async () => {
+      if (deps.createDevice) {
+        const d = deps.createDevice();
+        d.on?.('status', onStatus);
+        d.on?.('agent-state', pushHosts);
+        return d;
+      }
+      const { createRemoteDevice } = await import(pathToFileURL(path.join(__dirname, '..', 'core', 'remote', 'device.mjs')).href);
+      const { safeStorageCipher } = require('./secret-bridge.cjs');
+      const d = createRemoteDevice({
+        dir: remoteDir,
+        cipher: safeStorageCipher({ safeStorage, platform }), app: app.getVersion(), name: os.hostname(), platform: 'desktop',
+        plusAuth: hostId => (readRemoteSettings(remoteDir).plus?.use !== false ? plusAuthFor(hostId) : null),
+        log: line => desktopLog?.info(line),
+        logAgentState: line => desktopLog?.info(line),
+      });
+      d.on('status', onStatus);
+      d.on('agent-state', pushHosts);
+      return d;
+    })();
+    devicePromise.catch(() => { devicePromise = null; });
+    return devicePromise;
+  }
+
+  let ticketsPromise = null;
+  function plusTickets() {
+    ticketsPromise ??= (async () => {
+      const { createTicketIssuer } = await import(pathToFileURL(path.join(__dirname, '..', 'core', 'plus', 'tickets.mjs')).href);
+      let admission = null;
+      const request = async (method, p, body) => {
+        const r = await workerRequest('plus-ticket', { path: p, body });
+        admission = r?.admission ?? null;
+        if (!r?.ok) throw Object.assign(new Error(r?.error || 'ticket failed'), { status: r?.status ?? null, code: r?.code ?? null });
+        return r.body;
+      };
+      return createTicketIssuer({ request, admission: () => admission });
+    })();
+    ticketsPromise.catch(() => { ticketsPromise = null; });
+    return ticketsPromise;
+  }
+  const deviceTicket = async (hostId, keyPair) => (await plusTickets()).issue({ purpose: 'device', keyPair, hostId });
+
+  function plusAuthFor(hostId) {
+    if (!workerRequest) return null;
+    const getIdToken = async ({ force = false } = {}) => {
+      const r = await workerRequest('plus-token', { force });
+      if (!r?.ok) throw Object.assign(new Error(r?.error || 'not signed in'), { code: 'not-signed-in' });
+      return r.idToken;
+    };
+    const getTicket = async ({ keyPair }) => {
+      try { return (await deviceTicket(hostId, keyPair))?.relay ?? null; }
+      catch (e) { throw e?.status === 426 ? Object.assign(new Error(e.message), { code: 'update' }) : e; }
+    };
+    const onReadmit = async () => {
+      const tokRes = await workerRequest('plus-token', { force: true });
+      const plusRes = await workerRequest('plus-hosts', { fresh: true });
+      const ph = plusRes?.hosts?.find(h => h.hostId === hostId);
+      if (!tokRes?.ok || !ph) return null;
+      const d = await device();
+      await d.admit({
+        hostId, hostPublicKey: ph.publicKey, relayUrl: plusRes.relayUrl,
+        idToken: tokRes.idToken, ticketFor: kp => deviceTicket(hostId, kp), uid: tokRes.uid, mode: 'admit',
+      });
+      pushHosts();
+      return { ...(await d.store.credentials(hostId, 'plus')), via: 'plus' };
+    };
+    return { getIdToken, getTicket, onReadmit };
+  }
+
+  function onStatus(s) {
+    if (s.state === 'connected') connectedAt.set(s.hostId, Date.now());
+    const pub = publicStatus(s, connectedAt.get(s.hostId) ?? null);
+    onStatusChange(s, pub);
+    const owners = embeddedOwners.get(s.hostId);
+    if (owners) {
+      for (const sender of [...owners]) {
+        if (sender.isDestroyed?.()) owners.delete(sender);
+        else sender.send?.('pleiad:host-connection-status', { hostId: s.hostId, status: pub });
+      }
+      if (owners.size === 0) embeddedOwners.delete(s.hostId);
+    }
+    pushHosts();
+  }
+
+  function localWindows() { return trust.entries('local').map(e => e.window).filter(w => w && !w.isDestroyed()); }
+
+  function pushHosts() {
+    if (pushTimer || !localWindows().length) return;
+    pushTimer = setTimeout(async () => {
+      pushTimer = null;
+      try {
+        const hosts = await listHosts();
+        const plus = await getPlusMeta();
+        for (const win of localWindows()) win.webContents.send('pleiad:hosts-changed', { hosts, plus });
+      } catch {}
+    }, PUSH_DEBOUNCE_MS); // wait: batch bursts of host status updates
+  }
+
+  async function setPlusUse(use) {
+    const s = readRemoteSettings(remoteDir);
+    s.plus = s.plus || {};
+    s.plus.use = Boolean(use);
+    writeRemoteSettings(remoteDir, s);
+    if (!s.plus.use) {
+      onDisablePlus();
+      try {
+        const d = await device();
+        const recs = await d.list();
+        for (const r of recs) {
+          if (r.via === 'plus') {
+            await d.disconnect(r.hostId, 'plus').catch(() => {});
+          }
+        }
+      } catch {}
+    }
+    await agentBridge?.refresh();
+    pushHosts();
+  }
+
+  async function getPlusMeta({ fresh = false } = {}) {
+    const s = readRemoteSettings(remoteDir);
+    const plusUse = s.plus?.use !== false;
+    let plusRes = null;
+    if (workerRequest) {
+      try { plusRes = await workerRequest('plus-hosts', { fresh }); } catch {}
+    }
+    return {
+      use: plusUse,
+      ok: plusRes ? plusRes.ok !== false : false,
+      state: plusRes?.state ?? 'on',
+      status: plusRes?.status ?? null,
+      email: plusRes?.email ?? null,
+      error: Boolean(plusRes?.error || (!plusRes && workerRequest)),
+      reason: plusRes?.reason ?? plusRes?.error ?? null,
+      urls: plusRes?.urls ?? null,
+      available: plusRes?.available !== false,
+      needsUpdate: plusRes?.needsUpdate === true,
+      hosts: plusRes?.hosts || [],
+    };
+  }
+
+  async function listHosts({ fresh = false, isWindowOpen = () => false } = {}) {
+    const d = await device();
+    const localHosts = await d.list();
+    const s = readRemoteSettings(remoteDir);
+    const plusUse = s.plus?.use !== false;
+    const cloudHostId = s.cloudHostId ?? null;
+
+    let plusRes = null;
+    if (plusUse && workerRequest) {
+      try { plusRes = await workerRequest('plus-hosts', { fresh }); }
+      catch {}
+    }
+    const result = [];
+    const seenHostIds = new Set();
+
+    for (const rec of localHosts) {
+      if (cloudHostId && rec.hostId === cloudHostId) continue;
+      const isPlus = rec.via === 'plus';
+      if (isPlus && !plusUse) continue;
+      seenHostIds.add(`${rec.hostId}:${rec.via ?? 'own'}`);
+      result.push(hostRow(rec, { windowOpen: isWindowOpen(rec.hostId) }));
+    }
+
+    if (plusUse && plusRes?.hosts) {
+      for (const ph of plusRes.hosts) {
+        if (plusRes.ownHostId && ph.hostId === plusRes.ownHostId) continue;
+        if (cloudHostId && ph.hostId === cloudHostId) continue;
+        const key = `${ph.hostId}:plus`;
+        if (seenHostIds.has(key)) continue;
+        result.push(hostRow({
+          hostId: ph.hostId,
+          name: ph.name || ph.hostId.slice(0, 8),
+          hostName: ph.name || '',
+          label: '',
+          relayUrl: plusRes.relayUrl || '',
+          state: 'unpaired',
+          plusOnline: Boolean(ph.online),
+          platform: ph.platform || 'desktop',
+          pairedAt: null,
+          lastConnectedAt: null,
+          via: 'plus',
+        }, { windowOpen: false }));
+      }
+    }
+    return result;
+  }
+
+  const fail = e => ({ ok: false, code: e?.code ?? 'error', message: String(e?.message ?? e) });
+
+  const CONNECTION_FAILURE_TEXT = {
+    'unknown-host': () => t('remote.hosts.unknown'),
+    update: () => 'host update required',
+    method: () => 'method not allowed',
+    path: () => 'invalid path',
+    'too-large': () => 'response too large',
+    timeout: () => 'request timed out',
+    closed: () => 'window closed',
+  };
+  const connectionFail = e => {
+    const code = typeof e?.code === 'string' && Object.hasOwn(CONNECTION_FAILURE_TEXT, e.code) ? e.code : 'error';
+    return { ok: false, code, message: CONNECTION_FAILURE_TEXT[code]?.() ?? 'host connection failed' };
+  };
+
+  function attach({ isWindowOpen = () => false } = {}) {
+    ipcMain.handle('pleiad:hosts-init', async event => {
+      trust.check(event, ['local']);
+      try {
+        const d = await device();
+        const storage = await d.store.storageStatus().catch(() => ({ encrypted: false }));
+        const [hosts, plus] = await Promise.all([listHosts({ isWindowOpen }), getPlusMeta()]);
+        return { ok: true, deviceName: os.hostname(), encrypted: Boolean(storage.encrypted), hosts, plus };
+      } catch (e) { return fail(e); }
+    });
+    ipcMain.handle('pleiad:hosts-list', async (event, opts) => {
+      trust.check(event, ['local']);
+      try {
+        const fresh = Boolean(opts?.fresh);
+        const [hosts, plus] = await Promise.all([listHosts({ fresh, isWindowOpen }), getPlusMeta({ fresh })]);
+        return { ok: true, hosts, plus };
+      } catch (e) { return fail(e); }
+    });
+    ipcMain.handle('pleiad:hosts-set-plus-use', async (event, use) => {
+      trust.check(event, ['local']);
+      try {
+        await setPlusUse(Boolean(use));
+        return { ok: true };
+      } catch (e) { return fail(e); }
+    });
+    ipcMain.handle('pleiad:hosts-pair', async (event, payload) => {
+      trust.check(event, ['local']);
+      pairing?.abort();
+      const ctl = pairing = new AbortController();
+      const sender = event.sender;
+      try {
+        const d = await device();
+        const rec = await d.pair(String(payload ?? '').trim(), { signal: ctl.signal,
+          onCode: code => { if (!sender.isDestroyed()) sender.send('pleiad:hosts-code', formatCode(code)); } });
+        await agentBridge?.refresh();
+        pushHosts();
+        return { ok: true, host: hostRow({ ...rec, state: 'closed' }) };
+      } catch (e) { return fail(e); }
+      finally { if (pairing === ctl) pairing = null; }
+    });
+    ipcMain.handle('pleiad:hosts-pair-cancel', event => { trust.check(event, ['local']); pairing?.abort(); pairing = null; });
+    ipcMain.handle('pleiad:hosts-admit', async (event, hostId) => {
+      trust.check(event, ['local']);
+      pairing?.abort();
+      const ctl = pairing = new AbortController();
+      const sender = event.sender;
+      try {
+        if (!workerRequest) throw new Error('workerRequest unavailable');
+        const tokRes = await workerRequest('plus-token');
+        if (!tokRes?.ok) throw new Error(tokRes?.error || 'not signed in');
+        const plusRes = await workerRequest('plus-hosts');
+        const ph = plusRes?.hosts?.find(h => h.hostId === hostId);
+        if (!ph) throw new Error('host not found');
+        const d = await device();
+        const rec = await d.admit({
+          hostId, hostPublicKey: ph.publicKey, relayUrl: plusRes.relayUrl,
+          idToken: tokRes.idToken, ticketFor: kp => deviceTicket(hostId, kp), uid: tokRes.uid, mode: 'pair', signal: ctl.signal,
+          onCode: code => { if (!sender.isDestroyed()) sender.send('pleiad:hosts-code', formatCode(code)); },
+        });
+        await agentBridge?.refresh();
+        pushHosts();
+        return { ok: true, host: hostRow({ ...rec, state: 'closed' }) };
+      } catch (e) { pushHosts(); return { ...fail(e), ...(e?.reason ? { reason: e.reason } : {}) }; }
+      finally { if (pairing === ctl) pairing = null; }
+    });
+
+    ipcMain.handle('pleiad:host-connection-open', async (event, hostId) => {
+      trust.check(event, ['local']);
+      try {
+        if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+        const px = await (await device()).open(hostId);
+        if (!trackEmbeddedOwner(hostId, event.sender)) {
+          await closeIfUnheld(hostId);
+          throw Object.assign(new Error('window closed'), { code: 'closed' });
+        }
+        return { ok: true, hostId, url: px.url, token: px.token, status: publicStatus(px.status, connectedAt.get(hostId) ?? null) };
+      } catch (e) { return connectionFail(e); }
+    });
+    ipcMain.handle('pleiad:host-connection-close', async (event, hostId) => {
+      trust.check(event, ['local']);
+      try {
+        if (HOST_ID.test(String(hostId))) await releaseEmbeddedOwner(hostId, event.sender);
+        return { ok: true };
+      } catch (e) { return connectionFail(e); }
+    });
+    ipcMain.handle('pleiad:host-connection-http', async (event, hostId, input) => {
+      trust.check(event, ['local']);
+      try {
+        if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+        const method = String(input?.method ?? 'GET').toUpperCase();
+        if (!['GET', 'HEAD', 'POST'].includes(method)) throw Object.assign(new Error('method not allowed'), { code: 'method' });
+        const reqPath = String(input?.path ?? '');
+        if (!/^\/(?!\/)[^\r\n\0]*$/.test(reqPath)) throw Object.assign(new Error('invalid path'), { code: 'path' });
+        const d = await device();
+        const px = (await d.proxy?.(hostId)) ?? (await d.open(hostId));
+        if (!trackEmbeddedOwner(hostId, event.sender)) {
+          await closeIfUnheld(hostId);
+          throw Object.assign(new Error('window closed'), { code: 'closed' });
+        }
+        const headers = {
+          cookie: `pleiad_remote_token=${encodeURIComponent(px.token)}`,
+          'sec-fetch-site': 'same-origin',
+          ...(method === 'POST' ? { origin: `http://127.0.0.1:${px.port}` } : {}),
+        };
+        for (const key of ['accept', 'content-type', 'range']) {
+          const value = input?.headers?.[key];
+          if (typeof value === 'string' && value.length < 1000 && !/[\r\n]/.test(value)) headers[key] = value;
+        }
+        const body64 = input?.bodyBase64;
+        const body = typeof body64 === 'string' && body64 ? Buffer.from(body64, 'base64') : undefined;
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), HTTP_TIMEOUT_MS);
+        let response;
+        let bytes;
+        try {
+          response = await fetch(`http://127.0.0.1:${px.port}${reqPath}`, {
+            method, headers, redirect: 'manual', signal: abort.signal,
+            ...(body && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
+          });
+          const contentLength = Number(response.headers.get('content-length'));
+          if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_BYTES) {
+            abort.abort();
+            throw Object.assign(new Error('response too large'), { code: 'too-large' });
+          }
+          const chunks = [];
+          let total = 0;
+          if (response.body) {
+            for await (const chunk of response.body) {
+              total += chunk.length;
+              if (total > MAX_HTTP_BYTES) {
+                abort.abort();
+                throw Object.assign(new Error('response too large'), { code: 'too-large' });
+              }
+              chunks.push(chunk);
+            }
+          }
+          bytes = Buffer.concat(chunks, total);
+        } catch (e) {
+          if (e?.code === 'too-large') throw e;
+          if (abort.signal.aborted) throw Object.assign(new Error('request timed out'), { code: 'timeout' });
+          throw e;
+        } finally { clearTimeout(timer); }
+        const outHeaders = {};
+        for (const [k, v] of response.headers.entries()) {
+          if (k.toLowerCase() === 'set-cookie') continue;
+          outHeaders[k] = v;
+        }
+        return { ok: true, status: response.status, headers: outHeaders, bodyBase64: bytes.toString('base64') };
+      } catch (e) { return connectionFail(e); }
+    });
+    ipcMain.handle('pleiad:hosts-rename', async (event, hostId, label, via = 'own') => {
+      trust.check(event, ['local']);
+      try {
+        await (await device()).rename(hostId, String(label ?? ''), via);
+        const rec = (await (await device()).list()).find(h => h.hostId === hostId && (h.via ?? 'own') === via);
+        onRenameHost(hostId, displayName(rec), via);
+        pushHosts();
+        return { ok: true };
+      } catch (e) { return fail(e); }
+    });
+    ipcMain.handle('pleiad:hosts-remove', async (event, hostId, via = 'own') => {
+      trust.check(event, ['local']);
+      try {
+        onBeforeRemoveHost(hostId, via);
+        await (await device()).remove(hostId, via);
+        await agentBridge?.refresh();
+        pushHosts();
+        return { ok: true };
+      } catch (e) { return fail(e); }
+    });
+
+    app.on('will-quit', () => { devicePromise?.then(d => d.closeAll()).catch(() => {}); });
+  }
+
+  function attachWorker(worker) {
+    const { attachRemoteAgentBridge } = require('./remote-agent-bridge.cjs');
+    agentBridge = attachRemoteAgentBridge(worker, {
+      getDevice: device, log: line => console.warn('[remote-agent]', line),
+      logDeliveryFailure: () => {
+        if (worker.connected === false) desktopLog?.info('remote agent: host state delivery skipped while server link is disconnected');
+        else desktopLog?.warn('remote agent: could not send host state to server');
+      },
+    });
+    agentBridge.refresh();
+    return agentBridge;
+  }
+
+  async function retryHost(hostId) {
+    (await device()).retry(hostId);
+    await agentBridge?.refresh();
+  }
+
+  return {
+    attach, attachWorker, device, listHosts, pushHosts, getPlusMeta, setPlusUse,
+    publicStatus, hasEmbeddedOwner, closeIfUnheld, connectedAt, retryHost, fail, localWindows,
+  };
+}
+
+module.exports = {
+  createRemoteHosts, HOST_ID, displayName, relayLabel, formatCode, publicStatus, hostRow, isLoopbackHost,
+};

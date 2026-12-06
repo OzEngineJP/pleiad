@@ -152,18 +152,34 @@ export default async function (t) {
         calls.length === 0 && Boolean(find(panel.build(), n => n?.dataset?.fk === 'requestApproval')) && !find(panel.build(), n => n?.dataset?.fk === 'open'), calls.join(','));
       find(panel.build(), n => n?.dataset?.fk === 'requestApproval').onclick();
       await settle();
-      t.ok('「もう一度許可を依頼する」で承認を頼み（admit）、許可されてから窓を開く',
-        calls.join(',') === 'admit:h-revoked,open:h-revoked', calls.join(','));
+      t.ok('「もう一度許可を依頼する」で承認を頼み（admit）完了後は別窓を開かない',
+        calls.join(',') === 'admit:h-revoked', calls.join(','));
       find(panel.build(), n => n?.dataset?.fk === 'back').onclick();
       await settle();
       calls.length = 0;
       row('h-reapprove').onclick();
       await settle();
-      t.ok('もう一度の許可が要る Plus の行は今まで通り、押すと承認を頼む', calls.join(',') === 'admit:h-reapprove,open:h-reapprove', calls.join(','));
+      t.ok('もう一度の許可が要る Plus の行は承認のみを頼み、別窓は開かない', calls.join(',') === 'admit:h-reapprove', calls.join(','));
       calls.length = 0;
       row('h-connected').onclick();
       await settle();
-      t.ok('つながる Plus の行は今まで通り、押すと開く（承認は頼まない）', calls.join(',') === 'open:h-connected', calls.join(','));
+      t.ok('つながる Plus の行は別窓を開かず詳しい画面を開く',
+        calls.length === 0 && Boolean(find(panel.build(), n => n?.dataset?.fk === 'rename')) && !find(panel.build(), n => n?.dataset?.fk === 'open'),
+        calls.join(','));
+      find(panel.build(), n => n?.dataset?.fk === 'back').onclick();
+      await settle();
+      const ownHost = { hostId: 'h-own', name: 'own-desk', via: 'own', state: 'closed', pairedAt: '2026-01-01T00:00:00.000Z', relay: 'relay.example.com' };
+      const ownAll = [...all, ownHost];
+      globalThis.window.plyDesktop.hosts.init = async () => ({ ok: true, hosts: ownAll, encrypted: true, plus: plusState });
+      globalThis.window.plyDesktop.hosts.list = async () => ({ ok: true, hosts: ownAll, plus: plusState });
+      await panel.refresh();
+      row('h-own').onclick();
+      await settle();
+      const ownOpen = find(panel.build(), n => n?.dataset?.fk === 'open');
+      t.ok('自分の中継（via: own）の行だけは、代替の窓を開く入口を残す', Boolean(ownOpen));
+      ownOpen.onclick();
+      await settle();
+      t.ok('自分の中継の行の「開く」で窓の口を呼ぶ', calls.join(',') === 'open:h-own', calls.join(','));
     } finally {
       globalThis.window = savedWindow;
       document.createElement = savedCreate;
@@ -194,59 +210,21 @@ export default async function (t) {
     }
   }
 
-  // ---- クラウドのホスト（Pleiad Agent）。見える人だけ一番上。行は詳しい画面へ。開くは openCloud
+  // ---- クラウドのまとまり・openCloud は U-5-1 で撤去済み
   {
     const savedWindow = globalThis.window, savedBody = document.body;
-    const calls = [];
     const find = (ns, pred) => { for (const n of ns ?? []) { if (pred(n)) return n; const hit = find(n?.children, pred); if (hit) return hit; } return null; };
-    // 行のボタンは空文字を textContent に置いてから子を足す。試験の DOM は先に置いた文字を優先するので、子があれば子を読む
-    const textOf = n => {
-      if (Array.isArray(n)) return n.map(textOf).join('');
-      if (!n) return '';
-      if (n.children?.length) return n.children.map(textOf).join('');
-      return n.textContent ?? '';
-    };
     const plusState = { status: 'plus', use: true, available: true, state: 'on', hosts: [], cloud: { visible: true, state: 'stopped', reason: null } };
     globalThis.window = { plyDesktop: { hosts: {
       onChange: () => {}, onCode: () => {},
       init: async () => ({ ok: true, hosts: [], encrypted: true, plus: plusState }),
       list: async () => ({ ok: true, hosts: [], plus: plusState }),
-      openCloud: async () => { calls.push('openCloud'); return { ok: false, code: 'unavailable' }; },
     } } };
     document.body = new N('body');
     try {
       const panel = setupRemoteHosts({ onChange: () => {}, cmd: async () => {}, page: () => {} });
       await panel.refresh();
-      const built = panel.build();
-      const row = find(built, n => n?.dataset?.fk === 'cloud');
-      const cloudAt = built.findIndex(sec => find([sec], n => n?.dataset?.fk === 'cloud'));
-      const plusAt = built.findIndex(sec => find([sec], n => n?.dataset?.fk === 'plusConnect'));
-      t.ok('見える人には、Plus の上に「クラウド（Pleiad Agent）」と「止まっています」',
-        Boolean(row) && cloudAt >= 0 && plusAt > cloudAt
-        && textOf(row).includes('クラウド（Pleiad Agent）') && textOf(row).includes('止まっています')
-        && textOf(built).includes('Pleiad Agent'));
-      row.onclick();
-      const open = find(panel.build(), n => n?.dataset?.fk === 'cloud-open');
-      t.ok('行を押すと詳しい画面（開く。名前の変更は無い）',
-        Boolean(open) && textOf(panel.build()).includes('Pleiad Plus') && textOf(panel.build()).includes('Pleiad Agent') && !find(panel.build(), n => n?.dataset?.fk === 'rename'));
-      open.onclick();
-      await new Promise(r => setTimeout(r, 5));
-      t.ok('開くはクラウドの窓で、失敗は案内の題', calls.join() === 'openCloud' && textOf(panel.build()).includes('クラウドのホストにつながりません'));
-    } finally {
-      globalThis.window = savedWindow;
-      document.body = savedBody;
-    }
-    globalThis.window = { plyDesktop: { hosts: {
-      onChange: () => {}, onCode: () => {},
-      init: async () => ({ ok: true, hosts: [], encrypted: true, plus: { status: 'plus', use: true, available: true, cloud: { visible: false } } }),
-      list: async () => ({ ok: true, hosts: [], plus: { status: 'plus', use: true, available: true, cloud: { visible: false } } }),
-    } } };
-    document.body = new N('body');
-    try {
-      const hidden = setupRemoteHosts({ onChange: () => {}, cmd: async () => {}, page: () => {} });
-      await hidden.refresh();
-      const find2 = (ns, pred) => { for (const n of ns ?? []) { if (pred(n)) return n; const hit = find2(n?.children, pred); if (hit) return hit; } return null; };
-      t.ok('見えない人にはクラウドのまとまりを出さない', !find2(hidden.build(), n => n?.dataset?.fk === 'cloud'));
+      t.ok('クラウド（Pleiad Agent）の別窓行は 設定 › リモート に出さない', !find(panel.build(), n => n?.dataset?.fk === 'cloud'));
     } finally {
       globalThis.window = savedWindow;
       document.body = savedBody;

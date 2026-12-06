@@ -1,6 +1,6 @@
 import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 import { plusSectionVisible } from '../../../frame-settings.mjs';
-import { inMobileShell } from '../../../remote-badge.mjs';
+import { inMobileShell } from '../../../remote-shell.mjs';
 import { Button } from '../../components/Button';
 import { Dialog, DialogClose } from '../../components/Dialog';
 import { SettingRow } from '../../patterns/SettingRow';
