@@ -70,6 +70,8 @@ export default async function (t) {
     t.ok('エラー・止まったは切れたとは言わず「やり直す」', n('error').id === 'error' && n('stopped').id === 'closed' && n('error').action === 'retry');
     t.ok('クラウドの準備待ち（cloud_hosts_pending）は案内、ほかの access-denied は止まった案内（HELD）',
       n('access-denied', 'cloud_hosts_pending').id === 'cloudPending' && n('access-denied', 'forbidden') === null);
+    t.ok('ワークスペースから外された共有ホストは、やり直しの無い案内（実行中の停止を知らせる）',
+      n('access-denied', 'host_removed').id === 'hostRemoved' && !n('access-denied', 'host_removed').action);
     t.ok('つなぐ途中・つながった・切れた（reconnecting）は案内にしない', ['idle', 'loading-hosts', 'connecting', 'ready', 'reconnecting', 'sign-in-required', 'version-mismatch']
       .every((s) => n(s) === null));
     const pc = { id: 'pc1', name: 'office-pc', kind: 'pc', status: 'ready' };

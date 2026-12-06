@@ -3121,7 +3121,8 @@
       "approving": { "title": "Waiting for you to allow it on the PC \"{{host}}\"", "body": "If the code in the window on the PC is {{code}}, press \"Allow\". It connects by itself once allowed." },
       "error": { "title": "Couldn't connect", "body": "Check your network and the state of Pleiad Plus, then connect again.", "action": "Connect again" },
       "closed": { "title": "The connection stopped", "body": "Connect again to pick up where you left off.", "action": "Connect again" },
-      "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.", "action": "Check again" }
+      "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.", "action": "Check again" },
+      "hostRemoved": { "title": "This host was removed from the workspace", "body": "Running work was stopped. If you need to continue, check with a workspace admin." }
     },
     "openSidebarTitle": "Open sidebar ({{key}})",
     "openSidebar": "Open sidebar",

@@ -15,7 +15,7 @@ if (!$unsigned) {
 if (!$env:PLY_RELEASE_REPOSITORY) { $env:PLY_RELEASE_REPOSITORY = 'OzEngineJP/pleiad' }
 & npm.cmd run desktop:dist -- --config electron-builder.release.cjs --win --x64 --publish never "--config.directories.output=$OutputDirectory"
 if ($LASTEXITCODE -ne 0) { throw 'Evaluation build failed.' }
-$artifacts = @((Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.exe')) + @((Get-ChildItem -LiteralPath $OutputDirectory -Recurse -Filter 'Ply.exe'))
+$artifacts = @((Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.exe')) + @((Get-ChildItem -LiteralPath $OutputDirectory -Recurse -Filter 'Pleiad.exe'))
 if ($artifacts.Count -lt 2) { throw 'Missing installer or packaged executable.' }
 foreach ($artifact in $artifacts) {
   $signature = Get-AuthenticodeSignature -LiteralPath $artifact.FullName

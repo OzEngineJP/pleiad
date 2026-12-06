@@ -23,14 +23,40 @@ export function skillBots(text, { bots = [], fallback = [] } = {}) {
 }
 
 /**
- * bot を動く場所（作業ディレクトリ）とエージェントごとに束ねる。場所は places.of(bot, channelCwd).cwd（空は「既定の場所」）
+ * 本文で最初に @ した bot（書いた順。素の bot は除く）。スレッドの入力欄が /compact の宛先を決めるのに使う。いなければ null
+ */
+export function firstMentioned(text, bots = []) {
+  return findMentionBlocks(text, bots).find((m) => !m.bot.plain)?.bot ?? null;
+}
+
+/**
+ * 本文が /compact コマンドだけか（bot への @ の塊と空白を除いた残りが `/compact` ちょうど）。
+ * 人の名前や @here など bot でない @ が混じるとき・`/compact` の前後に文があるときは false
+ */
+export function compactCommand(text, bots = []) {
+  const s = String(text ?? '');
+  const mentions = findMentionBlocks(s, bots).filter((m) => !m.bot.plain);
+  let rest = '';
+  let pos = 0;
+  for (const m of mentions) {
+    rest += `${s.slice(pos, m.start)} `;
+    pos = m.end;
+  }
+  rest += s.slice(pos);
+  return rest.trim() === '/compact';
+}
+
+/**
+ * bot を動く場所（作業ディレクトリ）とエージェントごとに束ねる。場所は places.of(bot, channelCwd).cwd（空は「既定の場所」）。
+ * places.of が backend も返すなら（会話を持つ bot の、実際に動いているエージェント）それを使い、無ければ bot の定義のもの
  * @returns {{ from: string, groups: { cwd: string, backend?: string, botIds: string[] }[], key: string }}
  */
 export function skillPlan(bots, channelCwd, places, from = 'members') {
   const byGroup = new Map();
   for (const bot of bots ?? []) {
-    const cwd = places.of(bot, channelCwd).cwd || '';
-    const backend = String(bot.backend ?? '').trim();
+    const where = places.of(bot, channelCwd);
+    const cwd = where.cwd || '';
+    const backend = String(where.backend ?? bot.backend ?? '').trim();
     const k = `${cwd}\0${backend}`;
     if (!byGroup.has(k)) byGroup.set(k, { cwd, ...(backend ? { backend } : {}), botIds: [] });
     byGroup.get(k).botIds.push(bot.id);
@@ -93,10 +119,13 @@ export async function scanSkills(host, cwd, { backend, retries = 15, waitMs = 20
  * @param {() => object[]} o.allBots 本文の @ で呼べる bot（DM は空）
  * @param {() => object[]} o.fallback 誰も @ していないときの宛先（呼べるメンバー。DM は DM の bot）
  * @param {() => string|null} o.channelCwd チャンネルの既定の作業フォルダー
+ * @param {(bot: object) => ({ cwd: string, backend?: string }|null)} [o.placeOf] bot の動く場所を画面が既に知っているとき（スレッドの、会話を持つ bot）。null なら places.of の判定
+ * @param {object} [o.places] 画面が持っている createWorkPlaces を共有するとき（省略時は内部で作る）
  * @returns {{ key: (text: string) => string, load: (key: string) => Promise<object[]>, headLabel: (key: string) => Node|string|null, badge: (skill: object) => Node|null, warm: () => void }}
  */
-export function createFeedSkills({ host, allBots, fallback, channelCwd }) {
-  const places = createWorkPlaces({ host });
+export function createFeedSkills({ host, allBots, fallback, channelCwd, placeOf = null, places: sharedPlaces = null }) {
+  const base = sharedPlaces ?? createWorkPlaces({ host });
+  const places = placeOf ? { ...base, of: (bot, cwd) => placeOf(bot) ?? base.of(bot, cwd) } : base;
   let shown = { plan: parsePlan(''), bots: new Map() };   // 今出している候補の引き先（見出し・行頭の顔に使う）
   const lookup = () => new Map([...(fallback() ?? []), ...(allBots() ?? [])].filter(Boolean).map((b) => [b.id, b]));
   // 場所ごとの組の並び（場所の名前順）ではなく、宛先の並び（@ なら呼べる bot の並び・メンバーならメンバーの並び）に揃える

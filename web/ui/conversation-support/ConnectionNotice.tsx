@@ -52,7 +52,8 @@ export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck,
     {createPortal(<div className="conn-lost" id="connLost" hidden={!view.side}
       data-kind={view.kind === 'lost' || view.kind === 'wait' || !view.side ? undefined : view.kind}>{view.side}</div>, sideHost)}
     {createPortal(<div ref={note} className="conn-note" id="connNote" hidden={view.kind === 'hidden'}
-      data-kind={view.kind === 'hidden' ? undefined : view.kind} tabIndex={-1}>
+      data-kind={view.kind === 'hidden' ? undefined : view.kind}
+      data-notice={view.kind === 'host' && view.id ? view.id : undefined} tabIndex={-1}>
       {detailed ? <>
         <div><b>{view.title}</b><div>{view.text}</div>
           {view.kind === 'stale' && <div className="conn-result" hidden={!view.result}>{view.result}</div>}

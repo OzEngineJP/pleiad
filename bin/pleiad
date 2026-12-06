@@ -1,6 +1,6 @@
 #!/bin/sh
 # pleiad CLI launcher. In the desktop app this file is <resources>/app/bin/pleiad and runs
-# bin/pleiad.mjs with the Node built into the app (Ply.exe, Pleiad.app/Contents/MacOS/Pleiad).
+# bin/pleiad.mjs with the Node built into the app (Pleiad.exe, Pleiad.app/Contents/MacOS/Pleiad).
 # In a per-version runtime copy (<runtime>/app/<version>/bin, docs/specs/desktop.md 1-3) it runs the
 # pleiad-node that ../runtime-node.txt names. In the repository it runs node.
 self=$0
@@ -17,7 +17,7 @@ if [ -f "$here/../runtime-node.txt" ]; then
     if [ -f "$exe" ] && [ -x "$exe" ]; then exec "$exe" "$here/pleiad.mjs" "$@"; fi
   done
 fi
-for exe in "$root/MacOS/Pleiad" "$root/Ply.exe"; do
+for exe in "$root/MacOS/Pleiad" "$root/Pleiad.exe"; do
   if [ -f "$exe" ] && [ -x "$exe" ]; then
     ELECTRON_RUN_AS_NODE=1 exec "$exe" "$here/pleiad.mjs" "$@"
   fi

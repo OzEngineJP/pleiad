@@ -432,6 +432,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
           else if (cloud && reason === 'approval') emit(connection, 'cloud-unavailable', { reason: 'approval' });
           else if (connection.ticketError?.code === 'reauth_required') {
             emit(connection, 'sign-in-required', { reason: connection.ticketError.code, httpStatus: connection.ticketError.status });
+          } else if (!cloud && connection.ticketError?.status === 404) {
+            emit(connection, 'access-denied', { reason: 'host_removed', httpStatus: 404 });
           } else if (connection.ticketError) failure(connection, connection.ticketError);
           else emit(connection, 'stopped', { reason });
         }

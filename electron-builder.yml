@@ -1,4 +1,6 @@
-appId: jp.ply.desktop
+# 内部名の移行（Issue #134）: 改名前は jp.ply.desktop（GUID 6cc4cb2e-…）。appId から作る GUID は変わる（9981391c-…）ので、nsis.guid は固定しない。
+# 古い GUID の版の引き継ぎは build/installer.nsh（docs/desktop-releases.md「内部名を変えた版への更新」）
+appId: dev.pleiad.desktop
 productName: Pleiad
 # pleiad:// リンク（plus/enable|disable）を受けるプロトコル（desktop/plus-link.cjs・desktop/main.cjs。MSIX は build/appx-manifest.xml の Extensions）
 protocols:
@@ -60,11 +62,10 @@ files:
   - "!node_modules/koffi/{doc,vendor,lib}/**"
 win:
   icon: desktop/icon.ico
-  # 表示名は Pleiad だが、実行ファイルは改名前の Ply.exe のまま置く。
-  # NSIS は「$INSTDIR\<実行ファイル>」が在るときだけ既存のショートカットを残して新しい名前へ付け替える（KeepShortcuts）。
-  # 名前を変えると改名前からの更新でショートカットが作り直され、タスクバーのピン留め（Ply.exe を指す）が切れる。
-  # 入れ先（レジストリの InstallLocation）・アンインストール情報（appId 由来の GUID）・userData（package.json の name）は元から名前に依らない
-  executableName: Ply
+  # 実行ファイルは Pleiad.exe（既定の入れ先は Programs\Pleiad）。
+  # 改名前の版（appId jp.ply.desktop・Ply.exe・Programs\Ply）からの引き継ぎ（入れ先・全員用・ショートカット・タスクバーの固定の付け替え）は
+  # build/installer.nsh の customInit・customUnInstallCheck・customInstall が行う
+  executableName: Pleiad
   target:
     - target: nsis
       arch: [x64, arm64]
@@ -74,6 +75,9 @@ nsis:
   allowToChangeInstallationDirectory: true
   include: build/installer.nsh
 mac:
+  # 新しい製品 id（#134 PR-7m）。先頭の appId は Windows（AUMID・NSIS）が使うので PR-7w まで残す。
+  # 旧い id の版（版 N の橋）がこの版へ入れ替わる（docs/desktop-releases.md「mac の橋」）
+  appId: dev.pleiad.desktop
   extraFiles:
     - from: desktop/computer/mac/dist/pleiad-computer-helper
       to: Helpers/pleiad-computer-helper

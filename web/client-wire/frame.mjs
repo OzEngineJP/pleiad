@@ -106,8 +106,8 @@ export async function wirePlusSettingsContract(session) {
       session: session.account, tenantId: session.tenant?.id,
       theme: () => document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
       close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut,
-      // ワークスペースの名前や削除予定が変わった通知。左の列と設定の見出しのワークスペース一覧を読み直す
-      changed: () => { refreshWorkspaces(); },
+      // ワークスペースの名前やホスト一覧・削除予定が変わった通知。左の列・設定の見出し・ホスト一覧を読み直す
+      changed: () => { refreshWorkspaces(); void app.plusHost?.refreshHosts?.(); },
       // 表示名を保存できた通知（検査済みの値）。枠の表示を GET /session の読み直しなしで変える。session.account は loadSession() の
       // 結果と同じ物なので、ここを書き換えるとコメントの作者名（web/ui/data/plus-workspace.mjs の identity）も次から新しい名前になる
       profileChanged: displayName => {
