@@ -262,6 +262,7 @@ export function createBotHost(deps) {
         await enablement.requireEnabled();
         return dispatch.setThreadPlace(args);
       } }),
+    reservedCwdAllowed: guard('reservedCwdAllowed', (sessionId, reserved) => dispatch.reservedCwdAllowed(sessionId, reserved), false),
     // 人格とフォルダーは bots（S2）、末尾の notes は dispatch（S4。記憶の差分など）。bot の会話でなければどちらも空
     turnExtras: guard('turnExtras', async (turn) => {
       const setup = await bots.turnSetup(turn);

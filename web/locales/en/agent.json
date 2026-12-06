@@ -2311,6 +2311,7 @@
       "gone": "No longer listed (finished or gone stale): {{ids}}"
     },
     "personaUpdated": "Your persona instructions have been updated. From now on, follow the instructions below in place of the persona and usage instructions given at the start of this conversation:\n{{persona}}",
+    "childHostsFailed": "Could not set allowed child hosts for {{bot}}, so no reply was started: {{error}}",
     "turn": { "failed": "Failed: {{error}}" }
   },
   "brain": {
