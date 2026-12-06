@@ -20,7 +20,6 @@
     "remove": "Delete its persona, setup, activity notes, and memories of this bot.",
     "conversations": "{{count}} conversations will remain available to read in Chats.",
     "routines": "{{count}} routines will be paused.",
-    "cancel": "Cancel",
     "confirm": "Delete",
     "deleting": "Deleting…",
     "failed": "Could not delete: {{error}}"
@@ -204,6 +203,7 @@
     "sourceFailed": "Could not read the original text: {{error}}",
     "heardMark": "overheard",
     "renameFailed": "Couldn't change the title: {{error}}",
+    "place": { "saveFailed": "Couldn't save the working place: {{error}}" },
     "loading": "Loading…",
     "loadFailed": "Could not load: {{error}}",
     "replies_one": "{{count}} reply",
@@ -242,8 +242,6 @@
     "run": {
       "title": "How it runs"
     },
-    "modeHumanOnly": "Only a person can change the approval mode",
-    "modeAccountHumanOnly": "Only a person can change the approval mode and the connection",
     "modeOnly": "{{backend}} only has the approval mode “{{mode}}”",
     "folders": {
       "title": "Folders it may touch",
@@ -270,10 +268,17 @@
     "todo": {
       "open": "View to-dos"
     },
+    "publish": {
+      "label": "Publishing & schedules",
+      "manage": "Manage"
+    },
     "memory": {
       "open": "View memories",
       "title": "Memory",
-      "autoLearn": "Organize memories every night"
+      "autoLearn": "Organize memories automatically",
+      "at": "Time to organize",
+      "backend": "Agent for organizing",
+      "backendAuto": "Auto"
     },
     "brain": {
       "activity": "Proactive activity",

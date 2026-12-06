@@ -87,7 +87,7 @@ async function strongTargets(ctx, channelId, text, author) {
   if (!channel || channel.archivedAt) return [];
   const ids = channel.kind === 'dm'
     ? (author.kind === 'bot' || !channel.botId ? [] : [channel.botId])
-    : (await ctx.channels.mentionsOf(text, author)).filter((m) => m !== 'you' && m !== author.botId);
+    : (await ctx.channels.mentionsOf(text, author, { channelId, actorWorkspaceId: ctx.actorWorkspaceId })).filter((m) => m !== 'you' && m !== author.botId);
   const subject = await ctx.modeOf?.(ctx.actor.sessionId);
   const held = [];
   for (const id of new Set(ids)) {
@@ -120,10 +120,21 @@ async function ownPost(ctx, args) {
  */
 async function homeArgs(ctx, args, { make = false } = {}) {
   if (args.channelId !== HOME_ALIAS) return args;
+  // 一時チャットは個人のもの。個人でないワークスペースの AI は、名指しても無いものと同じに断る
+  if (ctx.workspaceScope?.enforce && ctx.workspaceScope.workspaceId !== null) throw notFound(ctx, args.channelId);
   const home = make ? await ctx.channels.ensureHome() : await ctx.channels.home?.();
   return home ? { ...args, channelId: home.id } : null;
 }
 const notFound = (ctx, id) => new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale, 'ops.errors.CHANNEL_NOT_FOUND', { id }));
+/**
+ * 一覧・索引・検索で見せてよいチャンネルか（持ち主のワークスペースを欄にしたチャンネルを受ける）。主体のワークスペースのものだけ。
+ * 一時チャット（home）は、人の画面ならどのワークスペースでも出る（今の動き）。AI は個人のワークスペースだけ
+ */
+const channelFilter = (ctx) => {
+  const scope = ctx.workspaceScope;
+  if (!scope) return undefined;
+  return (channel) => (channel.home ? !scope.enforce || scope.workspaceId === null : scope.channelVisible(channel));
+};
 /** 組み込みの bot の呼び名（to・botId の 'plain'。チャンネルのスレッドの「bot なし」）。人だけが選べ、無ければ作る */
 const PLAIN = 'plain';
 async function plainId(ctx, id) {
@@ -137,7 +148,11 @@ export const channelOps = [
     id: 'channels.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
     output: z.object({ channels: z.array(z.unknown()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: true },
-    handler: async (ctx) => ({ channels: await ctx.channels.list() }),
+    handler: async (ctx) => {
+      const visible = channelFilter(ctx);
+      const channels = await ctx.channels.list();
+      return { channels: visible ? channels.filter(visible) : channels };
+    },
   }),
   defineOp({
     id: 'channels.get', summary: D('get', 'summary'), risk: 'read',
@@ -178,7 +193,7 @@ export const channelOps = [
     }),
     output: z.object({ threads: z.array(z.unknown()), totals: z.record(z.string(), z.number().int()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'threads'] } },
-    handler: (ctx, args) => run(ctx, () => ctx.channels.threadIndex(args)),
+    handler: (ctx, args) => run(ctx, () => ctx.channels.threadIndex(args, { visible: channelFilter(ctx) })),
   }),
   defineOp({
     id: 'channels.organizeThreads', summary: D('organizeThreads', 'summary'), risk: 'write',
@@ -216,6 +231,23 @@ export const channelOps = [
     output: z.object({ channelId: z.string(), threadId: z.string(), title: z.string() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'thread-title'], positional: ['channelId', 'threadId', 'title'] } },
     handler: async (ctx, args) => run(ctx, async () => { await refuseHidden(ctx); return ctx.channels.setThreadTitle(args, await authorOf(ctx)); }),
+  }),
+  defineOp({
+    // bot スレッドの入力欄で選んだ作業場所（フォルダーと「子にも許可」）。スレッドごと・bot ごとに保存し、次のターンから効かせる。会話がまだ無くても保存できる。画面の道具（人だけ）
+    id: 'channels.setThreadPlace', summary: D('setThreadPlace', 'summary'), risk: 'write',
+    riskReason: 'Saves the working folder and the child hosts a human picked in a bot thread composer, for that thread and bot only. The folder is checked by real path against the folders the bot may already work in (a folder outside them, or a junction leading outside, is refused), so it never widens what the bot may touch. Narrowing the child hosts only closes a gate. Only a human can set it, so no approval card is needed',
+    input: z.object({
+      channelId: channelId('setThreadPlace'), threadId: postId('setThreadPlace', 'threadId'), botId: z.string().min(1).describe(D('setThreadPlace', 'botId')),
+      cwd: z.string().min(1).max(4096).nullable().optional().describe(D('setThreadPlace', 'cwd')),
+      childHosts: z.array(z.string().min(1).max(200)).max(100).nullable().optional().describe(D('setThreadPlace', 'childHosts')),
+    }),
+    output: z.object({ channelId: z.string(), threadId: z.string(), botId: z.string(), cwd: z.string().nullable(), childHosts: z.array(z.string()).nullable(), sessionId: z.string().nullable() }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: async (ctx, args) => {
+      if (ctx.principal?.by !== 'human' || !ctx.setThreadPlace) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
+      try { return await run(ctx, () => ctx.setThreadPlace(args)); }
+      catch (e) { if (e?.code === 'INVALID') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: e.message })); throw e; }
+    },
   }),
   defineOp({
     id: 'channels.nextActions', summary: D('nextActions', 'summary'), risk: 'write',
@@ -363,7 +395,7 @@ export const channelOps = [
     }),
     output: z.object({ hits: z.array(z.unknown()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'search'], positional: ['query'] } },
-    handler: (ctx, args) => run(ctx, () => ctx.channels.search(args)),
+    handler: (ctx, args) => run(ctx, () => ctx.channels.search(args, { visible: channelFilter(ctx) })),
   }),
 
   defineOp({
@@ -379,7 +411,8 @@ export const channelOps = [
     riskOf: (ctx, args) => (ctx.principal?.by === 'agent' && args.cwd ? 'guarded' : 'write'),
     confirm: (_ctx, args) => ({ before: null, loosens: true, rows: [{ path: 'name', before: null, after: args.name }, { path: 'cwd', before: null, after: args.cwd ?? null }] }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'create'], positional: ['name'] } },
-    handler: async (ctx, args) => run(ctx, async () => ctx.channels.create(args, await authorOf(ctx))),
+    // 作ったチャンネルは、主体のワークスペースのもの（個人は欄なし）。メンバーもそのワークスペースの bot だけ
+    handler: async (ctx, args) => run(ctx, async () => ctx.channels.create({ ...args, workspaceId: ctx.actorWorkspaceId ?? null }, await authorOf(ctx))),
   }),
   defineOp({
     id: 'channels.update', summary: D('update', 'summary'), risk: 'write',
@@ -437,7 +470,7 @@ export const channelOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: false },
     handler: async (ctx, args) => run(ctx, async () => {
       const channel = await ctx.channels.get({ channelId: args.channelId });
-      const mentions = await ctx.channels.mentionsOf(args.text, { kind: 'human' });
+      const mentions = await ctx.channels.mentionsOf(args.text, { kind: 'human' }, { channelId: args.channelId, actorWorkspaceId: ctx.actorWorkspaceId });
       const group = await groupTargets(ctx.channels, channel, args.threadId, mentions);
       const botIds = group.groups ? expandGroups(mentions, group.botIds).filter((id) => !['you', 'here', 'everyone'].includes(id)) : [];
       // 起こす bot が 0 人なら確認は要らない（確認の画面は出さない）。投稿のほうも、0 人なら confirmedWake を求めない
@@ -480,7 +513,7 @@ export const channelOps = [
       let addedMembers = [];
       if (author.kind === 'human') {
         const channel = await run(ctx, () => ctx.channels.get({ channelId: args.channelId }));
-        const mentions = await ctx.channels.mentionsOf(args.text, author);
+        const mentions = await ctx.channels.mentionsOf(args.text, author, { channelId: args.channelId, actorWorkspaceId: ctx.actorWorkspaceId });
         const group = await groupTargets(ctx.channels, channel, threadId, mentions);
         if (group.groups) {
           const targets = expandGroups(mentions, group.botIds).filter((id) => !['you', 'here', 'everyone'].includes(id));
@@ -521,7 +554,7 @@ export const channelOps = [
       const held = author.kind === 'human' ? [] : await run(ctx, () => strongTargets(ctx, args.channelId, args.text, author));
       // 要確認の印は、実行を担う bot（ルーティンの実行を含む）だけが付けられる
       const saved = await run(ctx, () => ctx.channels.post({
-        ...args, ...(files ? { attachments: files } : {}), ...(groupMentions ? { mentions: groupMentions } : {}), ...(sb?.taint ? { taint: sb.taint } : {}), ...(target !== undefined ? { threadId: target } : {}), ...(state && author.kind === 'bot' ? { state } : {}),
+        ...args, actorWorkspaceId: ctx.actorWorkspaceId, ...(files ? { attachments: files } : {}), ...(groupMentions ? { mentions: groupMentions } : {}), ...(sb?.taint ? { taint: sb.taint } : {}), ...(target !== undefined ? { threadId: target } : {}), ...(state && author.kind === 'bot' ? { state } : {}),
         ...(author.kind === 'human' ? {} : { hold: held }), ...(origin ? { origin } : {}),
         ...(author.kind === 'bot' ? { bySession: ctx.actor.sessionId } : {}),
       }, author));

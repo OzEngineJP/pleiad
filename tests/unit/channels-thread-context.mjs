@@ -164,7 +164,7 @@ export default function (t) {
     narrowScheduledOnly.show && narrowScheduledOnly.showMeter === true && narrowScheduledOnly.scheduled === true && narrowScheduledOnly.amounts === null);
 
   // ---- 配線と読み取り専用の保証
-  const composerSrc = read('web/channels/thread-composer.mjs');
+  const composerSrc = read('web/ui/channels/ChannelComposer.tsx');
   const threadSrc = read('web/channels/thread.mjs');
   const usageTsx = read('web/ui/history/ContextUsage.tsx');
   const css = read('web/style.css');
@@ -173,8 +173,8 @@ export default function (t) {
   t.ok('thread-composer の UNUSED から contextMeterWrap と contextStripStatus を外し、読むだけの要素にしている',
     !/const UNUSED = \[[^\]]*contextMeterWrap/.test(composerSrc)
     && !/const UNUSED = \[[^\]]*contextStripStatus/.test(composerSrc)
-    && composerSrc.includes('mountContextStripMeter(els.contextMeterWrap)')
-    && composerSrc.includes('readOnly: true')
+    && composerSrc.includes('createRoot(els.contextMeterWrap)')
+    && /<ContextStripMeter[^>]*\sreadOnly\s/.test(composerSrc)
     && usageTsx.includes('className="context-meter readonly"'));
   t.ok('thread.mjs が contextWindow・compaction・compactionSchedule・contextRebuild・sessionsRefreshed を購読している',
     ['contextWindow:', 'compaction:', 'compactionSchedule:', 'contextRebuild:', 'sessionsRefreshed()'].every((k) => threadSrc.includes(k)));

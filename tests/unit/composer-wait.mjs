@@ -116,7 +116,7 @@ export default function (t) {
   const delivery = read('web/composer/chat-delivery.mjs');
   const startNew = writes.slice(writes.indexOf('async function startNew('), writes.indexOf('function branchIsFresh('));
   t.ok('新しい会話: 作成後に欄を写しで上書きしない（refresh の間に書いた字が消えていた）', !/draftText/.test(startNew) && !/\$\('prompt'\)\.value = draft/.test(startNew));
-  t.ok('新しい会話: select は fresh（欄に触らない）で開き、欄の字をこの会話の下書きにする', /select\(result\.sessionId, \{ fresh: true(, after: listing)? \}\)/.test(startNew) && /saveDraft\(\)/.test(startNew) && /dropBlankDraft\(\)/.test(startNew));
+  t.ok('新しい会話: select は fresh（欄に触らない）で開き、欄の字をこの会話の下書きにする', /select\(result\.sessionId, \{ fresh: true(, hostId: creationHost)?(, after: listing)? \}\)/.test(startNew) && /saveDraft\(\)/.test(startNew) && /dropBlankDraft\(\)/.test(startNew));
   t.ok('新しい会話: 別の会話から移ったときだけ欄を空にする', /if \(source\) \{\s*ports\.draftRevision = randomId\(\);\s*\$\('prompt'\)\.value = ''/.test(startNew));
   const select = writes.slice(writes.indexOf('async function select('), writes.indexOf('async function paintSession('));
   t.ok('会話を開く: アクセスが確定した会話は下書き入力を解く', /if \(editable\) \{\s*\$\("prompt"\)\.disabled = false;\s*if \(composerWait\.mode !== null\) composerWait\.idle\(\)/.test(select) && /composerWait\.busy\('access'\)/.test(select));

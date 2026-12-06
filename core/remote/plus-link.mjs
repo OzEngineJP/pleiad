@@ -50,7 +50,7 @@ import { Handshake, prologueFor, confirmationCode } from './noise.mjs';
 import { relayWsUrl, cleanLabel } from './pairing.mjs';
 import { createJtiStore, TicketError } from '../plus/tickets.mjs';
 import { browserTicketExtras } from './browser-workspace.mjs';
-import { SHARED_DEVICES_PER_HOST, SHARED_HOST_CAPABILITIES, sharedBrowserTicket, plusDeviceBelongsTo } from './shared-host.mjs';
+import { SHARED_DEVICES_PER_HOST, SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES_ON, sharedBrowserTicket, plusDeviceBelongsTo } from './shared-host.mjs';
 import { t } from '../i18n.mjs';
 
 const HOST_CLOSE = { BAD_REQUEST: 4400, UNAUTHORIZED: 4401 };
@@ -86,9 +86,11 @@ export class AdmissionError extends Error {
  * @param {Function} [o.now]
  * @param {number} [o.admitLimit]      1 時間の申し込みの上限（既定 20）
  * @param {number} [o.admitWindowMs]   上限を数える窓（既定 1 時間）
+ * @param {boolean} [o.sharedHost]  共有ホストの受け入れと宣言（既定は SHARED_HOST_DECLARED＝今は false。試験が true を渡す）
+ * @param {Record<string, boolean>} [o.capabilities]  host の券に載せる共有ホストの宣言（既定は sharedHost に連動）
  */
 export function createPlusLink({ session, verifier, issuer = null, ticketVerifier = null, remote, verifyAdmission = null, browserOrigin = 'https://app.pleiad.dev', onAdmitted = () => {}, onHostLost = () => {}, log = () => {},
-  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000 } = {}) {
+  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = sharedHost ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({}) } = {}) {
   const origin = URL.canParse(browserOrigin) ? new URL(browserOrigin) : null;
   const allowedBrowserOrigin = origin?.origin === browserOrigin && (
     origin.protocol === 'https:' || (origin.protocol === 'http:' &&
@@ -141,10 +143,10 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       let p;
       try { p = await ticketVerifier.verify(ticket, { aud: 'pleiad-host' }); }
       catch (e) { throw new AdmissionError(e instanceof TicketError && e.reason === 'unavailable' ? 'unavailable' : 'account'); }
-      // 別の uid の券は、共有ホストのメンバーの券（組織ワークスペースのブラウザーの券）だけ通す。Plus が会員であることと
-      // ホストが共有されていること（capabilities.sharedHost を宣言したホストだけ）を確かめて出す。ほかの別の uid は今までどおり断る
+      // 別の uid の券は、共有ホストの宣言が ON のときに限り、メンバーの券（組織ワークスペースのブラウザーの券）だけ通す。
+      // OFF の間はホスト側でも非オーナーを account で断る（Plus の canUsePc と二重の守り）。ほかの別の uid は今までどおり断る
       const owner = Boolean(st.uid) && p.uid === st.uid;
-      const member = !owner && Boolean(st.uid) && sharedBrowserTicket(p);
+      const member = Boolean(sharedHost) && !owner && Boolean(st.uid) && sharedBrowserTicket(p);
       if (p.hostId !== hostId || p.devicePub !== Buffer.from(remoteStatic).toString('base64url') || !(owner || member)) {
         throw new AdmissionError('account');
       }
@@ -353,7 +355,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       let out = null;
       if (issuer) {
         // 共有ホストの宣言（capabilities.sharedHost）は host の券に毎回載せる。載せないと Plus は非オーナーを通さない
-        try { out = await issuer.issue({ purpose: 'host', keyPair: identity, hostId: identity.hostId, capabilities: SHARED_HOST_CAPABILITIES }); }
+        try { out = await issuer.issue({ purpose: 'host', keyPair: identity, hostId: identity.hostId, capabilities }); }
         catch (e) {
           const v = issueRefusal(e);
           if (v?.error) throw Object.assign(new Error(v.error.message), { linkError: v.error });

@@ -559,7 +559,7 @@ export function createMainConversationSelection(ports) {
    * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
    * 最初の送信（chat-delivery の resolveSession が creatingSession ?? startNew() で作る）まで待つ。何も入れずに閉じれば何も残らない
    */
-  async function startNew({ status = null, cwd = "", backend, changes, keepDrawer = false, retryRequest, lazy = false } = {}) {
+  async function startNew({ status = null, cwd = "", backend, changes, childHosts, keepDrawer = false, retryRequest, lazy = false } = {}) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
@@ -569,6 +569,10 @@ export function createMainConversationSelection(ports) {
     // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の送信）なら、そこで選んだ設定（chooseSettings）を持ち越す。
     // 別の会話から作るときは、その会話の設定をサーバーが引き継ぐ（newSession の sourceSessionId）
     const carried = changes ?? (source ? [] : state.draft.changes ?? []);
+    // 新しい会話で人が明示的に選んだ「子にも許可」（未選択は null。元の会話があればサーバーの引き継ぎを使い、無ければ [] で始める）
+    const carriedChildHosts = Array.isArray(childHosts) ? [...childHosts]
+      : source ? null
+        : Array.isArray(state.draft.childHosts) ? [...state.draft.childHosts] : null;
     const chosen = draftView(carried);
     // 別の会話から作るときは、作る前に見えていた選択を表示の元に残す（サーバーも同じ作業場所の会話からは同じ値を引き継ぐ。
     // 持ち越した変更とは別: 作成の引数には載せず、「選んだ」印（selectedSettings）も付けない）
@@ -583,11 +587,13 @@ export function createMainConversationSelection(ports) {
     ports.watchTaskRoot(null);
     // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
     const previousRequest = !source ? ports.drafts.get('')?.creationRequest : null;
+    const creationHost = ports.mainHostId?.() ?? 'local';
     const creationRequest = retryRequest ?? previousRequest ?? { requestId: randomId(), includeSession: true, sourceSessionId: source,
+      hostId: creationHost === 'local' ? undefined : creationHost,
       backend: backend ?? chosen.backend, cwd: requestedCwd, status,
       ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) };
     // lazy の欄は作成の約束（requestId）をまだ持たない。送信の時に startNew が作り、その約束で受け取りと作成が揃う
-    const draft = { status, cwd: requestedCwd, changes: [...carried], base, created: null, ...(lazy ? {} : { creationRequest }) };
+    const draft = { status, cwd: requestedCwd, changes: [...carried], childHosts: carriedChildHosts ? [...carriedChildHosts] : null, base, created: null, ...(lazy ? {} : { creationRequest }) };
     state.draft = draft;
     const firstSend = !source && receipts.get('');
     if (!lazy && firstSend && !firstSend.sessionId && !firstSend.creationRequest) {
@@ -617,17 +623,19 @@ export function createMainConversationSelection(ports) {
     ports.creatingSession = (async () => {
       try {
         const result = await conversationWrites.create(creationRequest);
+        ports.noteSessionHost?.(result.sessionId, creationHost);
         side.keep(status);
-        if (result.session) ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
+        // 別のホストで作った会話の行は手元の一覧に入れない（手元の一覧は手元の会話だけ。入れると手元の会話に見え、メインの固定の判定も揺れる）
+        if (result.session && creationHost === 'local') ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
         draft.created = draft.sessionId = result.sessionId;
-        sendDraftSettings(draft, result.sessionId, creationRequest.cwd);
+        const childHostsSaved = sendDraftSettings(draft, result.sessionId, creationRequest.cwd, { inherited: Boolean(creationRequest.sourceSessionId) });
         let opening;
         if (state.current === null && state.draft === draft) {
           // 開き直しと違い、欄に触らない（無効にしない・下書きを読み直さない）。写しも取らない:
           // 作っている間に書いた字は、終わった時点で欄にあるものがそのまま、この会話の下書きになる
           if (result.session) state.mode = result.session.mode;
           const transferDraft = Boolean($('prompt').value || state.attached.length);
-          opening = select(result.sessionId, { fresh: true }).then(() => {
+          opening = select(result.sessionId, { fresh: true, hostId: creationHost }).then(() => {
             if (transferDraft && state.current === result.sessionId) ports.saveDraft().catch(() => {});
           }).catch(() => {});
           if (state.current === result.sessionId) ports.dropBlankDraft();
@@ -642,17 +650,18 @@ export function createMainConversationSelection(ports) {
         renderSessions();
         Promise.resolve(settingsWrites.get(result.sessionId)).catch(() => {}).then(() => {
           const touched = draft.changes.length > 0 || draft.cwd !== requestedCwd;
-          if (state.draft === draft) { draft.changes = []; draft.base = null; draft.created = null; }
+          if (state.draft === draft) { draft.changes = []; draft.childHosts = null; draft.base = null; draft.created = null; }
           if (touched && state.current === result.sessionId) ports.syncTopbar().catch(() => {});
         }).catch(() => {});
         await opening;
+        await childHostsSaved;
         return result.sessionId;
       } catch (e) {
         renderSessions();
         // 理由を案内の窓か空の会話の一覧が見せているときだけ、失敗の札を出さない（0 件でも、一覧が出ない場面 = 「たぶん」だけ・会話が開いている・リモートでは、札が唯一の知らせ）
         if (ports.noAgent?.visible() || ports.onboarding.gated()) return null;
         // やり直しは、失敗の後に欄で選び直した作業場所・設定も引き継ぐ
-        side.showUndo(t('pending.failed', { reason: e.message }), () => startNew({ status, cwd: draft.cwd || cwd, backend, changes: draft.changes, retryRequest: creationRequest }), { retry: true });
+        side.showUndo(t('pending.failed', { reason: e.message }), () => startNew({ status, cwd: draft.cwd || cwd, backend, changes: draft.changes, childHosts: draft.childHosts, retryRequest: creationRequest }), { retry: true });
       }
       finally { ports.creatingSession = null; }
     })();
@@ -689,11 +698,23 @@ export function createMainConversationSelection(ports) {
     return Boolean(r) && r.messages.length === r.k + 1;
   }
 
-  async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false } = {}) {
-    if (state.busy || (id === state.current && keepUpTo === undefined && !reload && !retry)) return;
+  async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false, hostId = null } = {}) {
+    const targetHost = hostId ?? ports.hostOfSession?.(id) ?? 'local';
+    const currentHost = ports.currentHostId?.() ?? 'local';
+    const sameTarget = id === state.current && targetHost === currentHost;
+    if (state.busy || (sameTarget && keepUpTo === undefined && !reload && !retry)) return;
+    if (targetHost !== 'local') {
+      const resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
+      if (resolved && resolved.kind !== 'open') {
+        const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
+        sys(html.t("chat.sys.historyFailed", { error: reason }));
+        return;
+      }
+    }
+    ports.setCurrentHost?.(targetHost, id);
     // 利用者・他の入口が別の会話を選んだ。開く途中の openConversation（子のモーダルを開くはずの呼び出し）は、後から重ねずに終わる
     if (!viaOpen && keepUpTo === undefined && !reload && !retry) openGate.interrupt();
-    const quiet = reload && !retry && id === state.current && keepUpTo === undefined && !state.loadingSession;
+    const quiet = reload && !retry && sameTarget && keepUpTo === undefined && !state.loadingSession;
     if (keepUpTo === undefined && !quiet && !fresh && !keepDrawer) ports.setDrawer(false);
     if (keepUpTo === undefined && !quiet) {
       // 開き直し: 先に空にして「読み込み中」。切り替え（keepUpTo）は剥がれた後に一緒に描くので、ここでは触らない
@@ -768,19 +789,31 @@ export function createMainConversationSelection(ports) {
    * - 待ちの間（会話の読み込み・タスクの行・最初の描画）に、後の openConversation や利用者の選び直し（select）があれば、前の呼び出しは何もせずに終わる
    *   （順番札 openGate）。最後に呼んだ会話だけが開く。待ちの間に利用者がモーダルを閉じた・別の子へ替えたときも、その子の筋へは送らない
    */
-  async function openConversation(id, { jump = null, keepDrawer = false } = {}) {
+  async function openConversation(id, { jump = null, keepDrawer = false, hostId = null, issuerHostId = null } = {}) {
     if (!id) return false;
+    let resolvedHost = hostId ?? null;
+    if (ports.resolveConversationTarget && (hostId !== null || issuerHostId !== null)) {
+      const resolved = ports.resolveConversationTarget({ hostId, sessionId: id, issuerHostId });
+      if (resolved.kind !== 'open') {
+        const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
+        sys(html.t("chat.sys.historyFailed", { error: reason }));
+        return false;
+      }
+      resolvedHost = resolved.hostId;
+    }
+    if (resolvedHost) ports.noteSessionHost?.(id, resolvedHost);
     const ticket = openGate.begin();
-    const route = childRoute(id, state.sessions);
+    const route = resolvedHost && resolvedHost !== 'local' ? null : childRoute(id, state.sessions);
     const dialog = $('workDialog');
     if (!route) {
       if (dialog.open) dialog.close();
-      if (jump && id === state.current && !state.loadingSession) {
+      const sameHost = !resolvedHost || resolvedHost === (ports.currentHostId?.() ?? 'local');
+      if (jump && id === state.current && sameHost && !state.loadingSession) {
         if (ports.narrowView.matches) ports.setDrawer(false);
         ports.revealMessage(jump);
         return true;
       }
-      await select(id, { ...(jump ? { jump } : {}), keepDrawer, viaOpen: true });
+      await select(id, { ...(jump ? { jump } : {}), keepDrawer, viaOpen: true, ...(resolvedHost ? { hostId: resolvedHost } : {}) });
       return !ticket.stale() && state.current === id && !state.loadingSession && composerWait.mode !== 'failed';
     }
     if (ports.narrowView.matches && !keepDrawer) ports.setDrawer(false);

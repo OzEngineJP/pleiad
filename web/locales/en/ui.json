@@ -2644,7 +2644,8 @@
       "failed": "{{head}} {{error}}",
       "unknownReason": "unknown reason",
       "modeSaveFailed": "Couldn't save the approval mode: {{error}}",
-      "historyFailed": "Couldn't load the history: {{error}}"
+      "historyFailed": "Couldn't load the history: {{error}}",
+      "sessionNotFound": "Conversation not found"
     },
     "model": {
       "default": "Default",
@@ -3580,6 +3581,38 @@
       "chipTitle": "{{cwd}} (changes apply from the next turn)",
       "chipAria": "Working directory: {{cwd}}",
       "unset": "Not set"
+    },
+    "place": {
+      "chipAria": "Workspace: {{place}}",
+      "chipTitle": "{{place}} (changes apply from the next turn)",
+      "localName": "This PC",
+      "folderUnavailable": "Folders on this host cannot be chosen from here yet",
+      "mainFixed": "The main host cannot be changed once the conversation has started",
+      "mainLocked": "Bot threads run on this PC",
+      "cloudStopped": "The cloud host is stopped. Sending starts it",
+      "wake": "Start the cloud",
+      "childUnrestricted": "No child limit",
+      "childUnrestrictedNote": "This conversation has no child host list yet, so children can use any host. Check hosts to limit delegation to them",
+      "childUnsupportedSummary": "Child limits unsupported",
+      "childUnsupported": "This host needs an update to save child host permissions",
+      "childLoadingSummary": "Loading…",
+      "childLoading": "Loading child host permissions…",
+      "childLoadFailedSummary": "Failed to load",
+      "childLoadFailed": "Could not load child host permissions. Open this menu again to retry",
+      "childSaveFailed": "Could not save child host permissions",
+      "status": {
+        "ready": "Online",
+        "local": "Online",
+        "connecting": "Connecting…",
+        "offline": "Offline",
+        "cloudStopped": "Stopped",
+        "approvalRequired": "Awaiting approval",
+        "signInRequired": "Sign-in required",
+        "noAccess": "No access",
+        "updateRequired": "Update required",
+        "error": "Cannot connect",
+        "noTransport": "Not available from here yet"
+      }
     },
     "agent": "Agent",
     "usage": "Usage",

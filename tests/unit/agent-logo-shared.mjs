@@ -1,5 +1,5 @@
 // エージェントのロゴの表（web/agent-brands.mjs）を、client.mjs と React の束（web/generated/）が同じ 1 つの実体で引く。
-//   - 設定の委譲の「レベルごとの候補」のチップ（web/routing-levels.mjs → paintWhoChip）は、エージェントの種類ごとのロゴを出す。
+//   - 設定の委譲の「レベルごとの候補」のチップ（web/ui/channels/RoutingLevels.tsx → paintWhoChip）は、エージェントの種類ごとのロゴを出す。
 //     ◇ になるのは、ロゴの無いエージェント・知らないエージェント・互換の接続先のときだけ
 //   - agent-brands.mjs・brand-marks.mjs は vite が束ねない（core/published-web.mjs の SHARED_BROWSER_MODULES）。
 //     束ねると束の中に空の表の写しができ、React の画面のロゴが全部 ◇ になる（12-01 に設定の委譲のページが React に移って起きた）

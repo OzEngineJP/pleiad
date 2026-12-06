@@ -456,6 +456,125 @@ scenario('windows keep their connection when the base retries, and close with th
   assert.equal(third.handle.state, 'connecting');
 });
 
+// ---- 土台以外の PC への、画面のない自前の口（openConnection。hostConnection(hostId) の PC 側）
+scenario('a PC connection has its own ready, command, bulk and HTTP channel, separate from the base', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc] });
+  assert.equal(transport.openConnection(otherPc.id, { onState() {} }), null, 'no connection before the workspace is known');
+  await transport.connect();
+  const base = await open(mounts[0]);
+  base.frame(hostReady);
+  await waitForStatus(transport, 'ready');
+
+  const states = [];
+  const peer = transport.openConnection(otherPc.id, { onState: event => states.push(event.state) });
+  await until(() => mounts.length === 2);
+  assert.equal('iframe' in mounts[1].options, false, 'a PC connection has no frame');
+  assert.equal(mounts[1].options.hostId, otherPc.id);
+  assert.equal(peer.connected, false);
+  await assert.rejects(peer.request('listSessions'), { commandRejected: true }, 'commands wait for the PC to be ready');
+
+  const socket = await open(mounts[1]);
+  socket.frame(hostReady);
+  await until(() => peer.connected);
+  assert.deepEqual(peer.ready, hostReady);
+  assert.equal(states.at(-1), 'ready');
+  assert.equal(transport.connected, true, 'the base is untouched');
+  assert.equal(transport.status.state, 'ready');
+
+  const receive = socket.receive('send');
+  const reply = peer.request('listSessions', { limit: 1 });
+  const sent = await receive;
+  assert.equal(sent.command, 'listSessions');
+  socket.frame({ kind: 'response', id: sent.id, ok: true, result: { sessions: [] } });
+  assert.deepEqual(await reply, { sessions: [] });
+
+  const events = [];
+  const stop = peer.subscribe(frame => events.push(frame));
+  const baseEvents = [];
+  const stopBase = transport.subscribe(frame => baseEvents.push(frame));
+  socket.frame({ kind: 'event', event: 'from-pc' });
+  await until(() => events.length === 1);
+  assert.equal(events[0].event, 'from-pc');
+  assert.deepEqual(baseEvents, [], 'the base does not see the PC\'s events');
+  stop();
+  stopBase();
+
+  // 大きい返事の別取り（bulk）と HTTP（プレビュー・ページ）も、その PC 自身の bus（暗号化チャネル）を通る
+  const bulkCommand = socket.receive('send');
+  const history = peer.request('loadHistory', {}, { bulk: true });
+  const command = await bulkCommand;
+  const bulkHttp = mounts[1].stream();
+  socket.frame({ kind: 'response', id: command.id, ok: true, bulk: bulkPath });
+  const bulkStream = await bulkHttp;
+  assert.equal(bulkStream.type, 'http');
+  assert.equal(bulkStream.head.path, bulkPath);
+  bulkStream.raw({ type: 'response', head: { status: 200 } });
+  bulkStream.raw({ type: 'data', index: 1, data: new TextEncoder().encode(JSON.stringify({ messages: [{ text: 'from-pc-bulk' }] })) });
+  bulkStream.raw({ type: 'end' });
+  assert.deepEqual(await history, { messages: [{ text: 'from-pc-bulk' }] });
+
+  const previewHttp = mounts[1].stream();
+  const previewPromise = peer.http('/file-preview?path=README.md', { headers: { accept: 'application/json' } });
+  const previewStream = await previewHttp;
+  assert.equal(previewStream.type, 'http');
+  assert.equal(previewStream.head.path, '/file-preview?path=README.md');
+  assert.equal(previewStream.head.method, 'GET');
+  previewStream.raw({ type: 'response', head: { status: 200, headers: { 'content-type': 'application/json' } } });
+  previewStream.raw({ type: 'data', index: 1, data: new TextEncoder().encode(JSON.stringify({ name: 'README.md' })) });
+  previewStream.raw({ type: 'end' });
+  const previewReply = await previewPromise;
+  assert.equal(previewReply.status, 200);
+  assert.deepEqual(previewReply.json(), { name: 'README.md' });
+});
+
+scenario('closing a PC connection leaves the base and the other connections alone', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc, pc] });
+  await transport.connect();
+  const base = await open(mounts[0]);
+  base.frame(hostReady);
+  await waitForStatus(transport, 'ready');
+  const first = transport.openConnection(otherPc.id, { onState() {} });
+  const second = transport.openConnection(pc.id, { onState() {} });
+  await until(() => mounts.length === 3);
+  const [a, b] = [await open(mounts[1]), await open(mounts[2])];
+  a.frame(hostReady);
+  b.frame(hostReady);
+  await until(() => first.connected && second.connected);
+  first.close();
+  assert.equal(mounts[1].closed, true);
+  assert.equal(first.connected, false);
+  assert.equal(second.connected, true);
+  assert.equal(transport.connected, true);
+  assert.equal(mounts[2].closed, false);
+});
+
+scenario('a PC connection that is offline or too old reports the same states without mounting', async t => {
+  const stale = { ...pc, updateRequired: true };
+  const { transport, mounts } = fixture(t, { hosts: [cloud, { ...otherPc, status: 'offline' }, stale] });
+  await transport.connect();
+  const states = [];
+  const off = transport.openConnection(otherPc.id, { onState: event => states.push(['off', event.state]) });
+  const old = transport.openConnection(pc.id, { onState: event => states.push(['old', event.state]) });
+  await until(() => states.some(([key, state]) => key === 'off' && state === 'host-offline')
+    && states.some(([key, state]) => key === 'old' && state === 'update-required'));
+  assert.equal(mounts.length, 1, 'only the base is mounted');
+  assert.equal(off.connected, false);
+  assert.equal(old.connected, false);
+});
+
+scenario('a PC connection whose protocol version differs stops with version-mismatch instead of reloading', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc] });
+  await transport.connect();
+  const states = [];
+  const peer = transport.openConnection(otherPc.id, { onState: event => states.push(event) });
+  await until(() => mounts.length === 2);
+  const socket = await open(mounts[1]);
+  socket.frame({ ...hostReady, protocolVersion: 99 });
+  await until(() => states.some(event => event.state === 'version-mismatch'));
+  assert.equal(states.find(event => event.state === 'version-mismatch').protocolVersion, 99);
+  assert.equal(peer.connected, false);
+});
+
 scenario('the host list can be read again and listened to; windows share it with the base', async t => {
   let hosts = [cloud];
   const { transport } = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts }); } });

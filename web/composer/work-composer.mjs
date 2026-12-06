@@ -260,6 +260,7 @@ export function createWorkComposer(h) {
     get: () => h.controls.get(childId),
     on: Object.fromEntries(Object.keys(h.controls.on).map((name) => [name, (...args) => h.controls.on[name](childId, ...args)])),
     agentCard: h.mountAgentCard,
+    workspacePlace: h.mountWorkspacePlace,
   });
   c.useSchedule({
     context: () => ({ available: Boolean(childId && (input.value.trim() || att.items.length)) }),

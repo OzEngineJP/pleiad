@@ -135,8 +135,8 @@ export function createComposer({ els, prefix = '', t, attach, isPlain = () => fa
       return parts.edit;
     },
     /** 設定のチップ（モデルと承認モード・作業ディレクトリ。web/composer-controls.mjs） */
-    useControls({ listFolders, get, on, agentCard = null }) {
-      parts.controls = setupComposerControls({ listFolders, get, on, agentCard, els: {
+    useControls({ listFolders, get, on, agentCard = null, workspacePlace = null }) {
+      parts.controls = setupComposerControls({ listFolders, get, on, agentCard, workspacePlace, els: {
         chips: { cwd: els.cwdChip, model: els.modelChip },
         pops: { cwd: els.cwdPop, model: els.modelPop } } });
       return parts.controls;

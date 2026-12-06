@@ -256,7 +256,13 @@ export function createBotHost(deps) {
       },
       // 送信待ちの投稿（channels.pending・channels.withdrawPending）
       pendingPosts: (args) => dispatch.pendingPosts(args),
-      withdrawPending: (args) => dispatch.withdrawPending(args) }),
+      withdrawPending: (args) => dispatch.withdrawPending(args),
+      // 入力欄で選んだ作業場所（フォルダーと「子にも許可」）の保存（channels.setThreadPlace）
+      setThreadPlace: async (args) => {
+        await enablement.requireEnabled();
+        return dispatch.setThreadPlace(args);
+      } }),
+    reservedCwdAllowed: guard('reservedCwdAllowed', (sessionId, reserved) => dispatch.reservedCwdAllowed(sessionId, reserved), false),
     // 人格とフォルダーは bots（S2）、末尾の notes は dispatch（S4。記憶の差分など）。bot の会話でなければどちらも空
     turnExtras: guard('turnExtras', async (turn) => {
       const setup = await bots.turnSetup(turn);

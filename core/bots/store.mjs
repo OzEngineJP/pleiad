@@ -159,16 +159,24 @@ export function createBotStore({ file } = {}) {
       workspaceSaved = text;
     } catch (e) { console.error(`  bots: could not save the bot workspaces (${e.code ?? e.message}): ${workspaceFile}`); }
   };
+  // 控えが読めなかった（無い以外の失敗）間は、workspaceId の無い行が個人かどうか分からない。AI の料金の払い先を個人へ寄せないよう、
+  // 返す写しに workspaceUnavailable を立てる（保存する行には載せない。normalizeBot が通さない）
+  let workspaceUnreadable = false;
   const readWorkspaces = async () => {
     try {
       const data = JSON.parse(await fs.readFile(workspaceFile, 'utf8'));
       const map = data?.version === 1 && data.bots && typeof data.bots === 'object' ? data.bots : {};
+      workspaceUnreadable = false;
       return Object.fromEntries(Object.entries(map).filter(([id, ws]) => id && typeof ws === 'string' && ws));
-    } catch { return {}; }
+    } catch (e) { workspaceUnreadable = e?.code !== 'ENOENT'; return {}; }
   };
   let queue = Promise.resolve();
   const serial = (fn) => { const task = queue.catch(() => {}).then(fn); queue = task; return task; };
-  const copy = (b) => structuredClone(b);
+  const copy = (b) => {
+    const c = structuredClone(b);
+    if (workspaceUnreadable && !c.workspaceId) c.workspaceUnavailable = true;
+    return c;
+  };
   const guard = () => { if (broken) throw broken; };
   // 書き込みの前に、まだ読んでいなければ読む（キューの中で呼ぶ）。起動の load より先に来た作成が、ファイルの既存の行を上書きして消さない
   const ready = async () => { if (!loaded && !broken) await load(); guard(); };

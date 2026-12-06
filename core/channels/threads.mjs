@@ -40,6 +40,28 @@ const num = (v, fallback) => (Number.isFinite(v) && v >= 0 ? v : fallback);
 export function applyThreadPatch(current, patch, now) {
   const next = structuredClone(current);
   if (patch.initialCwd === null || (typeof patch.initialCwd === 'string' && patch.initialCwd)) next.initialCwd = patch.initialCwd;
+  if (patch.placeChoice !== undefined) {
+    // 入力欄の作業場所で人が選んだもの（bot ごと。選んだフォルダーと「子にも許可」のホスト）。null でその bot の分を外す。
+    // 使うかどうかは dispatch が決める（実パスで bot の触れてよいフォルダーの中か見る）。ここは形だけ検査する
+    if (!patch.placeChoice || typeof patch.placeChoice !== 'object' || Array.isArray(patch.placeChoice)) throw new Error('placeChoice must be an object');
+    next.placeChoice ??= {};
+    for (const [botId, entry] of Object.entries(patch.placeChoice)) {
+      if (entry === null) { delete next.placeChoice[botId]; continue; }
+      const merged = { ...next.placeChoice[botId] };
+      if (entry?.cwd !== undefined) {
+        if (entry.cwd === null) delete merged.cwd;
+        else if (typeof entry.cwd === 'string' && entry.cwd && entry.cwd.length <= 4096 && !entry.cwd.includes('\0')) merged.cwd = entry.cwd;
+        else throw new Error('placeChoice.cwd must be a path string or null');
+      }
+      if (entry?.childHosts !== undefined) {
+        if (entry.childHosts === null) delete merged.childHosts;
+        else if (Array.isArray(entry.childHosts) && entry.childHosts.length <= 100 && entry.childHosts.every((h) => typeof h === 'string' && h && h.length <= 200)) merged.childHosts = [...new Set(entry.childHosts)];
+        else throw new Error('placeChoice.childHosts must be a list of host ids or null');
+      }
+      if (Object.keys(merged).length) next.placeChoice[botId] = merged; else delete next.placeChoice[botId];
+    }
+    if (!Object.keys(next.placeChoice).length) delete next.placeChoice;
+  }
   if (patch.deletedBot !== undefined) {
     if (!patch.deletedBot?.id || typeof patch.deletedBot.name !== 'string') throw new Error('deletedBot must identify the deleted bot');
     next.deletedBot = { id: patch.deletedBot.id, name: patch.deletedBot.name };

@@ -155,13 +155,45 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   return { loadSession, loadScope, workspaceRequest, syncRequest, databaseTicket, writable: true };
 }
 
-/** Read the host's capabilities for the connection that requested them. */
-export function createHostStartupOperations({ request, transport }) {
+/**
+ * Read host capabilities per host (U-1-0).
+ * The local host uses the main transport generation; remote hosts use their own hostConnection
+ * so capabilities from one host never overwrite another host's capabilities.
+ */
+export function createHostStartupOperations({ request, transport, hostConnections = null }) {
+  const byHost = new Map();
   return {
-    async hostCapabilities(apply) {
-      const generation = transport.generation;
-      const capabilities = await request('hostCapabilities');
-      if (transport.connected && transport.generation === generation) apply(capabilities);
+    async hostCapabilities(apply, hostId = 'local') {
+      if (!hostId || hostId === 'local') {
+        const generation = transport.generation;
+        const capabilities = await request('hostCapabilities');
+        if (transport.connected && transport.generation === generation) {
+          byHost.set('local', capabilities ?? null);
+          apply?.(capabilities);
+        }
+        return capabilities;
+      }
+      const connection = hostConnections?.hostConnection?.(hostId);
+      if (!connection || connection.state !== 'ready') return null;
+      const generation = connection.generation;
+      const capabilities = await connection.command('hostCapabilities');
+      if (connection.state === 'ready' && connection.generation === generation) {
+        byHost.set(hostId, capabilities ?? null);
+        apply?.(capabilities);
+      }
+      return capabilities;
+    },
+    capabilitiesFor(hostId = 'local') {
+      const key = !hostId || hostId === 'local' ? 'local' : hostId;
+      if (key !== 'local') {
+        const live = hostConnections?.capabilitiesOf?.(key);
+        if (live) return live;
+      }
+      return byHost.get(key) ?? null;
+    },
+    clearHost(hostId) {
+      if (hostId) byHost.delete(hostId);
+      else byHost.clear();
     },
   };
 }
@@ -177,11 +209,14 @@ export function createHostStartupOperations({ request, transport }) {
  */
 export function createTransport({ message, canSend, fetchBulk, onReply = null }) {
   let connection = null;
+  let readyFrame = null;
   let sequence = 0;
   let generation = 0;
   const pending = new Map();
   const listeners = new Set();
+  const statusListeners = new Set();
   const clock = () => globalThis.performance?.now?.() ?? Date.now();
+  const notifyStatus = () => { for (const listener of statusListeners) listener(); };
 
   // 返事を待った時間と大きさ（文字数）を onReply へ渡す（会話を開く印 web/history-open.mjs が使う）。返事の中身は渡さない
   function report(entry, bytes) {
@@ -200,15 +235,19 @@ export function createTransport({ message, canSend, fetchBulk, onReply = null })
   function disconnect() {
     if (!connection) return;
     connection = null;
+    readyFrame = null;
     const error = Object.assign(new Error(message('disconnected')), { disconnected: true });
     for (const [id, entry] of pending) settle(id, entry, entry.reject, error);
+    notifyStatus();
   }
 
   function receive(data, opened) {
     if (connection !== opened) return;
     const frame = JSON.parse(data);
     if (frame.kind !== 'response') {
+      if (frame.kind === 'ready') readyFrame = frame;
       for (const listener of listeners) listener(frame, opened.generation);
+      if (frame.kind === 'ready') notifyStatus();
       return;
     }
     const entry = pending.get(frame.id);
@@ -234,7 +273,7 @@ export function createTransport({ message, canSend, fetchBulk, onReply = null })
     attach(socket, lifecycle) {
       disconnect();
       const opened = connection = { socket, generation: ++generation };
-      socket.onopen = () => { if (connection === opened) lifecycle.open(); };
+      socket.onopen = () => { if (connection === opened) { lifecycle.open(); notifyStatus(); } };
       socket.onmessage = event => receive(event.data, opened);
       socket.onclose = () => {
         if (connection !== opened) return;
@@ -245,11 +284,17 @@ export function createTransport({ message, canSend, fetchBulk, onReply = null })
     },
     get generation() { return generation; },
     get connected() { return connection?.socket.readyState === WebSocket.OPEN; },
+    get ready() { return readyFrame; },
     close() { connection?.socket.close(); },
     /** @param {(frame: any, generation: number) => void} listener */
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    /** 接続が開いた・ready を受け取った・切れたことを知らせる（web/host-connection.mjs） */
+    subscribeStatus(listener) {
+      statusListeners.add(listener);
+      return () => statusListeners.delete(listener);
     },
     /** @param {string} command @param {Record<string, any>} args */
     request(command, args = {}, { timeoutMs = 0, bulk = false } = {}) {

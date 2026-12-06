@@ -240,6 +240,8 @@ export const RUN_ARG_PLUMBING = Object.freeze(new Set([
   'prompt', 'sessionId', 'messageId', 'cwd', 'mode', 'model', 'effort', 'emit', 'onPromptDelivered', 'askPermission', 'hostInvoke', 'restoredSteers',
   'signal', 'control', 'locale', 'delegatedChild', 'notes', 'shellAppends', 'botInstructions', 'botFolders',
   'compact', 'account', 'endpoint', 'autoCompactWindow', 'promptSuggestions',
+  // billing: AI の料金を払うワークスペースと使った人（core/plus/turn-billing.mjs）。Pleiad Plus に繋ぐバックエンド（pleiad-agent）だけが読む
+  'billing',
   // connectors: 登録した Claude のアカウントの専用フォルダの起動の直前の準備（prepare）と認証失敗の判定（core/claude-connectors-auth.mjs）。ターンが 401 に当たったときに使う
   'connectors',
   // onContextRebuild: 記録からの組み立て直しの区切りを会話へ記録する受け口。conversations.mjs の引き継ぎの包みが呼ぶ

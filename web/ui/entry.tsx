@@ -14,8 +14,11 @@ import { AuthLinkContents } from './components/AuthLinkContents';
 import { ContextInstructions } from './side-tools/ContextInstructions';
 import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
+import { mountWorkspacePlace as presentWorkspacePlace } from './composer/WorkspacePlacePop';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
-import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
+import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
+import { createBotPage as mountBotPage } from './channels/BotPage';
+import { createDeleteConfirmation as mountDeleteConfirmation } from './channels/BotDeleteDialog';
 import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
 import { createBotIdentity as mountIdentity } from './channels/BotIdentity';
 import { createBotFolders as mountFolders } from './channels/BotFolders';
@@ -215,6 +218,14 @@ export type MountRoot = typeof createRoot;
 export const createChannelPosts = mountPosts.bind(null, createRoot);
 export const createChannelComposer = mountComposer.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
+export const createThreadComposer = mountThreadComposer.bind(null, createRoot);
+// 取り付け先は #channelsBody（呼ぶ側が渡す）。その親の #channelsView と、その直下の .top（流れの見出し）はそこから辿る
+export const createBotPage = (host: Parameters<typeof mountBotPage>[1], body: HTMLElement | null) => mountBotPage(createRoot, host, {
+  body,
+  getTop: () => Array.from(body?.closest('#channelsView')?.children ?? []).find(child => child.classList.contains('top')) as HTMLElement | undefined ?? null,
+  getChannelsView: () => body?.closest<HTMLElement>('#channelsView') ?? null,
+});
+export const createDeleteConfirmation = mountDeleteConfirmation.bind(null, createRoot);
 export const createBotOnboarding = mountOnboarding.bind(null, createRoot);
 export const createBotIdentity = mountIdentity.bind(null, createRoot);
 export const createBotFolders = mountFolders.bind(null, createRoot);
@@ -733,6 +744,7 @@ export function registerPlusBrowserSettings(open: NonNullable<FrameState['plusSe
 
 export const mountHeaderUsage = (chip: HTMLElement, title: HTMLElement, body: HTMLElement) => presentHeaderUsage(createRoot, chip, title, body);
 export const mountAgentCard = (chip: HTMLElement, pop: HTMLElement, initial: Record<string, any>) => presentAgentCard(createRoot, chip, pop, initial);
+export const mountWorkspacePlace = (pop: HTMLElement, initial: Record<string, any>) => presentWorkspacePlace(createRoot, pop, initial);
 
 // 束ねた素の JavaScript（添付の枠・ログインの操作・フックの差分・操作の画像）が読む取り付け（web/react-entry.mjs）。
 registerReactEntry({ mountPendingAttachment, mountAuthLinks, mountLineDifference, mountComputerCaptureDialog });

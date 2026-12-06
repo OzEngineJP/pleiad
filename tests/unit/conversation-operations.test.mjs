@@ -55,7 +55,7 @@ test('a mounted child uses the shared operations for drafts and sends and releas
     rememberComposerTemplate(document.getElementById('composer'));
     const slot = document.body.appendChild(document.createElement('main'));
     child = mountChildComposer(operations, {
-      slot, send: { shown: () => false, paintRow() {} }, mountContextMeterMenu: () => () => {}, mountAgentCard: () => ({ reset() {}, render() {}, paint() {} }),
+      slot, send: { shown: () => false, paintRow() {} }, mountContextMeterMenu: () => () => {}, mountAgentCard: () => ({ reset() {}, render() {}, paint() {} }), mountWorkspacePlace: () => ({ reset() {}, render() {}, paint() {}, cancel() {} }),
       controls: { on: {}, get: () => ({ modes: {}, models: {}, cwd: '' }) }, cwdOf: () => '',
       agentLang: () => 'ja', sendOptions: () => ({}), captureSettings: () => ({ mode: 'plan' }),
       format: { attachedKey: path => path },

@@ -1,9 +1,9 @@
-// 委譲カードの振り分けの理由と設定 › 委譲の組み立て（web/delegation-routing-view.mjs・web/routing-levels.mjs）。DOM の大半は触らず、文と並びだけ見る
+// 委譲カードの振り分けの理由と設定 › 委譲の組み立て（web/delegation-routing-view.mjs・web/ui/channels/RoutingLevels.tsx）。DOM の大半は触らず、文と並びだけ見る
 import assert from 'node:assert/strict';
 import { lang, setLanguage, fmt } from '../../web/i18n.mjs';
 import { routingLine, skippedPhrase, judgeLine, tierLine, yesSignals, fallbackText, retryCandidates, retryOptions, usageRows, usageSummary, isAutoRouting, fallbackName, routingFacts, pinnedFacts, compactionLine,
   skipText, parseRoutingFailure, groupSkipped, groupText, routingFailureView } from '../../web/delegation-routing-view.mjs';
-import { diffFromDefaults } from '../../web/routing-levels.mjs';
+import { diffFromDefaults } from '../../web/routing-patch.mjs';
 
 export const name = 'delegation-routing-view';
 export const title = '委譲カードの理由・内訳の文、やり直しの候補の並び、設定の差分と自動選択の面の描き直し';

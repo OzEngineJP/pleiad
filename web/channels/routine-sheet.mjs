@@ -66,7 +66,7 @@ export function createRoutineSheet(host, { onClose }) {
     sheet = null;
     previous?.close();
   }
-  // ---- bot のページに畳んだ行「ルーティン」を差し込む（bot-page.mjs が畳んだ行の並びの 2 番目に用意した置き場 #botRoutinesSlot）
+  // ---- bot のページに畳んだ行「ルーティン」を差し込む（web/ui/channels/BotPage.tsx が畳んだ行の並びの 2 番目に用意した置き場 #botRoutinesSlot）
   const block = botBlock(host);
   let channelsById = new Map();
   let blockRevision = 0;

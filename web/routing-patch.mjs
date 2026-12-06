@@ -1,6 +1,16 @@
-// 委譲の設定のパッチを重ねる純関数。web/routing-levels.mjs（画面の部品を大きく引く）から分けて、
-// 起動のときから読む設定の操作（web/ui/data/delegation-page-settings.mjs）が、最初の画面の束に画面の部品を入れずに使えるようにする。
-// web/routing-levels.mjs が同じ名前で再び出す（呼び出し側は今までどおり）。
+// 委譲の設定のパッチを重ねる純関数。起動のときから読む設定の操作（web/ui/data/delegation-page-settings.mjs）と
+// 画面の部品（web/ui/channels/RoutingLevels.tsx・web/ui/frame/settings/DelegationSettings.tsx）の両方が使う。
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** 既定と違う項目だけの形（tiers・table は中の項目ごと）。全部既定なら null */
+export function diffFromDefaults(value, defaults) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const out = Object.fromEntries(Object.entries(value).filter(([k, v]) => !same(v, defaults?.[k])));
+    return Object.keys(out).length ? out : null;
+  }
+  return same(value, defaults) ? null : value;
+}
 
 /** 送る値が「既定との差の全体」（サーバーが丸ごと置き換える）の項目。重ねる先は今の値ではなく既定（段の既定に戻した行が残らないように） */
 const REPLACED = new Set(['efforts']);

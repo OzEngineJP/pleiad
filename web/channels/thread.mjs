@@ -11,7 +11,10 @@ import { t } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { withReaction } from './reactions.mjs';
-import { createThreadComposer } from './thread-composer.mjs';
+import { createThreadComposer as defaultCreateThreadComposer } from '../generated/react.mjs';
+import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
+import { draftStore, persistDrafts } from './ch-composer.mjs';
+import { pickerHosts } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
 import { notify } from '../file-actions.mjs';
@@ -69,7 +72,7 @@ export function createThread(host) {
   const cards = new Map();      // 承認の id -> .mw
   let windows = new Map();
   const tools = createToolSource({ loadToolSession: host.loadToolSession });
-  const places = createWorkPlaces({ host });   // bot が実際に動く場所（会話がまだ無いときの返信先の作業場所。core の pickCwd と同じ判定）
+  const places = createWorkPlaces({ host, onReady: () => composer?.refresh() });   // bot が実際に動く場所（会話がまだ無いときの返信先の作業場所。core の pickCwd と同じ判定）
 
   // ---------------------------------------------------------------- DOM
   const root = el('section', 'ch-thread');
@@ -94,10 +97,30 @@ export function createThread(host) {
   frame.append(log);
   // サブエージェントの入口（入力欄のすぐ上の右端。Chats の「バックグラウンド」と同じチップ。bot が委譲した子がいなければ出さない）。
   // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品。docs/design-system.md「バックグラウンド」）
-  // 入力欄は Chats の会話と同じ部品（web/channels/thread-composer.mjs）。宛先は本文の @ だけ
+  // 入力欄は Chats の会話と同じ部品（web/ui/channels/ChannelComposer.tsx）。宛先は本文の @ だけ
   let voiceView = null;
-  const composer = createThreadComposer({
+  const composer = (host.createThreadComposer ?? defaultCreateThreadComposer)({
     host,
+    // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
+    kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts },
+    place: {
+      onOpen: () => {
+        const sid = receiverSession()?.sessionId;
+        if (sid) ensureChildHosts(sid, { force: true });
+      },
+      onCwd: (path) => savePlace({ cwd: path }),
+      onChildHost: (hostId, allowed) => {
+        const bot = receiver();
+        const session = bot ? receiverSession() : null;
+        if (!bot || !session || bot.plain) return;
+        const view = childHostsView(bot, session, placeHosts());
+        if (view.childDisabled) return;
+        const next = new Set(view.childHostIds);
+        if (allowed) next.add(hostId); else next.delete(hostId);
+        savePlace({ childHosts: [...next] });
+      },
+    },
+    placeState: () => placeState(),
     bucket: () => S.channelId,
     nextActionScope: () => S.ready && S.threadId && watching() && !S.channel?.archivedAt
       ? { channelId: S.channelId, threadId: S.threadId, dm: S.channel?.kind === 'dm' } : null,
@@ -118,6 +141,119 @@ export function createThread(host) {
     edit: { target: (id) => resendTarget(id), send: (ctx) => resendSend(ctx), branch: (ctx) => resendBranch(ctx), decorate: (id, on, tail) => resendDecorate(id, on, tail), locate: (id) => resendLocate(id) },
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
   });
+
+  /** 会話ごとの「子にも許可」の読み込み結果（sessionId → { status, hosts, seq }。null は一覧未設定 = 制限なし） */
+  const childHostsCache = new Map();
+  let childHostsSeq = 0;
+
+  function ensureChildHosts(sessionId, { force = false } = {}) {
+    if (!sessionId || typeof host.invoke !== 'function') return;
+    const current = childHostsCache.get(sessionId);
+    if (!force && current && (current.status === 'loading' || current.status === 'loaded')) return;
+    const seq = ++childHostsSeq;
+    childHostsCache.set(sessionId, { status: 'loading', hosts: current?.hosts, seq });
+    host.invoke('sessions.childHosts', { sessionId }).then((got) => {
+      if (childHostsCache.get(sessionId)?.seq !== seq) return;
+      childHostsCache.set(sessionId, { status: 'loaded', hosts: Array.isArray(got?.hosts) ? got.hosts : null, seq });
+      if (S.ready && S.threadId) composer.refresh();
+    }, () => {
+      if (childHostsCache.get(sessionId)?.seq !== seq) return;
+      childHostsCache.set(sessionId, { status: 'error', hosts: current?.hosts, seq });
+      if (S.ready && S.threadId) composer.refresh();
+    });
+  }
+
+  /**
+   * 入力欄の作業場所ボタン（承認済み 2026-12-06）。メインは「この PC」に固定（data-locked）、出すのは受ける bot が触れてよいフォルダーだけ。
+   * 承認モードが Bypass（範囲を限れない）なら「すべてのフォルダー」を選んだ形にして、登録済みの行は薄字で残す
+   */
+  function placeState() {
+    const bot = receiver();
+    const session = bot ? receiverSession() : null;
+    if (!bot || !session || bot.plain) return null;
+    places.warm([bot]);   // 会話があると receiverSession は取りに行かない。Bypass かどうかはモードの一覧が要る（取れたら onReady で描き直す）
+    const hosts = placeHosts();
+    const choice = S.thread?.placeChoice?.[bot.id];
+    const child = childHostsView(bot, session, hosts);
+    return {
+      hostName: hosts[0]?.name ?? '',
+      cwd: choice?.cwd ?? session.cwd,   // 選んだフォルダーは次のターンから使われる（保存は channels.setThreadPlace）
+      allowedFolders: (bot.folders ?? []).map((f) => ({ path: f.path, accessLabel: f.access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro') })),
+      unlimitedFolders: places.isUnlimited(bot),
+      place: {
+        hosts,
+        mainHostId: hosts[0]?.id ?? 'local',
+        childHostIds: child.childHostIds,
+        mainLocked: true,
+        childDisabled: child.childDisabled,
+        ...(child.summaryNote ? { summaryNote: child.summaryNote } : {}),
+        ...(child.explanation ? { explanation: child.explanation } : {}),
+      },
+    };
+  }
+
+  const placeHosts = () => pickerHosts({ local: host.localHost?.() ?? { id: 'local', name: '' }, remoteHosts: host.remoteHosts?.() ?? null, plusHosts: host.plusHosts?.() ?? null });
+
+  /**
+   * 「子にも許可」の画面の状態。
+   * 会話が無い新しいスレッドは未選択なら []（0 台）。既存の会話は sessions.childHosts を読み、一覧が無い（null）ときは全ホストに展開せず「子への制限なし」で表示する
+   */
+  function childHostsView(bot, session, hosts) {
+    const mainHostId = hosts[0]?.id ?? 'local';
+    const noOtherHosts = hosts.length < 2 || !S.threadId;
+    if (!session.sessionId) {
+      const saved = S.thread?.placeChoice?.[bot.id]?.childHosts;
+      return {
+        childHostIds: Array.isArray(saved) ? saved.filter((id) => id !== mainHostId) : [],
+        childDisabled: noOtherHosts,
+      };
+    }
+    const entry = childHostsCache.get(session.sessionId);
+    if (!entry) ensureChildHosts(session.sessionId);
+    const latest = childHostsCache.get(session.sessionId);
+    if (latest?.hosts !== undefined) {
+      if (latest.hosts === null) {
+        return {
+          childHostIds: [],
+          childDisabled: noOtherHosts,
+          summaryNote: t('ui:composer.place.childUnrestricted'),
+          explanation: t('ui:composer.place.childUnrestrictedNote'),
+        };
+      }
+      return {
+        childHostIds: latest.hosts.filter((id) => id !== mainHostId),
+        childDisabled: noOtherHosts,
+      };
+    }
+    if (latest?.status === 'error') {
+      return {
+        childHostIds: [],
+        childDisabled: true,
+        summaryNote: t('ui:composer.place.childLoadFailedSummary'),
+        explanation: t('ui:composer.place.childLoadFailed'),
+      };
+    }
+    return {
+      childHostIds: [],
+      childDisabled: true,
+      summaryNote: t('ui:composer.place.childLoadingSummary'),
+      explanation: t('ui:composer.place.childLoading'),
+    };
+  }
+
+  /** 入力欄の作業場所の選びを保存する（フォルダー・子にも許可）。断られたら入力欄の下に出し、画面は保存済みの形へ戻す */
+  function savePlace(choice) {
+    const bot = receiver();
+    if (!bot || !S.threadId) return Promise.resolve();
+    return host.invoke('channels.setThreadPlace', { channelId: S.channelId, threadId: S.threadId, botId: bot.id, ...choice })
+      .then((res) => {
+        if (choice.childHosts !== undefined && res?.sessionId) {
+          childHostsCache.set(res.sessionId, { status: 'loaded', hosts: Array.isArray(res.childHosts) ? res.childHosts : null, seq: ++childHostsSeq });
+        }
+      })
+      .catch((err) => composer.say(t('channels:thread.place.saveFailed', { error: err?.message ?? String(err) }), true))
+      .finally(() => composer.refresh());
+  }
 
   // ---------------------------------------------------------------- 返信先（answerTo。承認済み 2026-12-04）
   // 入力欄のすぐ上の札: 吹き出し・投稿者名 · 元の投稿の書き出し（1 行）・✕。選ぶと入力欄へフォーカス、別の投稿を選ぶと入れ替わる。
@@ -742,7 +878,7 @@ export function createThread(host) {
   function reset() {
     Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map() });
     answerTarget = null; answerOpener = null; paintAnswerTarget();
-    toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
+    toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHostsCache.clear();
     perms.replaceChildren();
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
@@ -1255,7 +1391,12 @@ export function createThread(host) {
       if (!S.ready) { S.queue.push(ev); return; }
       const idle = S.thread?.state !== 'idle' && ev.thread.state === 'idle';
       const retitled = (S.thread?.title ?? '') !== (ev.thread.title ?? '');
+      const placeChanged = JSON.stringify(S.thread?.placeChoice ?? null) !== JSON.stringify(ev.thread.placeChoice ?? null);
       S.thread = { autoTitle: S.thread?.autoTitle, ...ev.thread };
+      if (placeChanged) {
+        const sid = receiverSession()?.sessionId;
+        if (sid) ensureChildHosts(sid, { force: true });
+      }
       paintRdiv();
       if (threadReadOnly()) composer.edit.end({ restore: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));

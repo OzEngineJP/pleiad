@@ -10,7 +10,7 @@ import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
 import { createDelegationPageOperations } from '../../web/ui/data/delegation-page-settings.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { mountAppFrame, registerDesktopSettings } from '../../web/ui/entry';
-import { applyPatch } from '../../web/routing-levels.mjs';
+import { applyPatch } from '../../web/routing-patch.mjs';
 import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
 
 // 入口（entry）が引く通信の層は、ブラウザーでだけ解ける絶対パスの取り込みを持つので、試験では空に差し替える

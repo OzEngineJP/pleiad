@@ -182,13 +182,24 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
   // 中断した会話の「再開」と、中断した会話への新しい送信でまとめて行う（core/server.mjs の resumeSession・sendMessage）。
   // failed: true なら送れなかった（failed）ものも戻す。failed はエージェントに渡っていない（undelivered）ので送り直してよい。
   // 結果不明（unknown）は戻さない（届いているかもしれない。人が確かめて選ぶ）。戻した項目の id を並びのまま返す
-  const retryPaused = async (id, { failed = false } = {}) => {
+  const applyActor = (args, actor) => {
+    const base = args && typeof args === 'object' ? args : {};
+    if (actor && typeof actor.actorUid === 'string' && actor.actorUid && typeof actor.actorWorkspace === 'string' && actor.actorWorkspace) {
+      return { ...base, actorUid: actor.actorUid, actorWorkspace: actor.actorWorkspace };
+    }
+    if (!Object.hasOwn(base, 'actorUid') && !Object.hasOwn(base, 'actorWorkspace')) return base;
+    const { actorUid: _u, actorWorkspace: _w, ...rest } = base;
+    return rest;
+  };
+  const retryPaused = async (id, { failed = false, actor } = {}) => {
     const released = await serial(id, async () => {
       const items = await list(id);
       const ids = [];
       for (const item of items) {
         if (item.status !== 'paused' && !(failed && item.status === 'failed')) continue;
-        item.status = 'queued'; item.error = null; item.connectorsError = null; ids.push(item.id);
+        item.status = 'queued'; item.error = null; item.connectorsError = null;
+        if (actor !== undefined) item.args = applyActor(item.args, actor);
+        ids.push(item.id);
       }
       if (ids.length) await save(id, items);
       return ids;
@@ -296,11 +307,14 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
         }
         if (items.filter(m => !['sent', 'cancelled'].includes(m.status)).length >= 100) throw new Error(t('queue.full', { max: 100 }));
         if (resumePaused) {
+          const incomingActor = typeof args?.actorUid === 'string' && args.actorUid && typeof args?.actorWorkspace === 'string' && args.actorWorkspace
+            ? { actorUid: args.actorUid, actorWorkspace: args.actorWorkspace } : null;
           for (const pending of items) {
             if (pending.status !== 'paused') continue;
             pending.status = 'queued';
             pending.error = null;
             delete pending.connectorsError;
+            pending.args = applyActor(pending.args, incomingActor);
           }
         }
         const item = { id: messageId, args, at: new Date().toISOString(), status: 'queued' };
@@ -311,7 +325,7 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
       kick(id).catch(() => {});
       return item;
     },
-    async action(id, messageId, action) {
+    async action(id, messageId, action, { actor } = {}) {
       await serial(id, async () => {
         const items = await list(id);
         const item = items.find(m => m.id === messageId);
@@ -321,6 +335,7 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
         item.error = null;
         delete item.dispatch;
         delete item.connectorsError;
+        if (action === 'retry' && actor !== undefined) item.args = applyActor(item.args, actor);
         await save(id, items);
       });
       kick(id).catch(() => {});

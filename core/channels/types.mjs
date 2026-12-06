@@ -27,7 +27,23 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   members: string[],                                    // botId の並び（あなたは常に居る）
  *   memo: string,                                         // 「ここでの決まり」
  *   botId?: string,                                       // dm のときだけ
+ *   workspaceId?: string,                                 // 持ち主のワークスペース（無ければ個人）。dm は bot の持ち主に従い（既存の dm には書かれていない）、一時チャットは常に個人。古い版も欄を残す（{...c, ...patch} で書き戻す）ので DATA_SCHEMA は上げない
  *   createdAt: number, archivedAt?: number, lastPostAt: number }} Channel */
+
+/**
+ * チャンネルの持ち主のワークスペース（個人は null）。
+ * 一時チャットは常に個人。dm は bot の持ち主（既存の dm には欄が無いので bot から引く。bot が消えていれば欄、無ければ個人）。それ以外は欄。
+ * @param {Channel} channel
+ * @param {(botId: string) => string|null|undefined} botWorkspaceOf bot の持ち主を引く（知らない bot は undefined）
+ */
+export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
+  if (!channel || channel.home) return null;
+  if (channel.kind === 'dm' && channel.botId) {
+    const owner = botWorkspaceOf(channel.botId);
+    if (owner !== undefined) return owner ?? null;
+  }
+  return typeof channel.workspaceId === 'string' && channel.workspaceId ? channel.workspaceId : null;
+}
 
 /** 返答を書いた会話の、動かし方の写し（投稿の turn と notice に載る）
  * @typedef {{ backend: string, model?: string, account?: string }} Run */
@@ -64,6 +80,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   channelId: string, threadId: string,
  *   sessions: { [botId: string]: string },                // スレッドごと・bot ごとの会話
  *   initialCwd?: string|null,                            // 初回に選んだ実パス。null は既定、欄が無ければ未確認
+ *   placeChoice?: { [botId: string]: { cwd?: string, childHosts?: string[] } }, // 入力欄の作業場所で人が選んだもの（bot ごと。cwd は選んだフォルダー、childHosts は「子にも許可」のホスト。無ければ決めていない）
  *   state: 'idle'|'working'|'waiting'|'failed',
  *   live?: { [botId: string]: 'working'|'waiting' },       // いま動いている bot ごとの状態（state はスレッド全体の集計なので、どの bot かはここで持つ。流れの要約の行が名前を出す）
  *   calls: number,                                        // bot が起こされた回数（数えるだけ。上限には使わず、画面にも出さない）

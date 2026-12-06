@@ -10,13 +10,14 @@
 //   - 値はここでは持たない。get() が毎回 client.mjs の状態から読み、変更は on.*() で client.mjs に返す
 //   - キーボード: チップは button（Enter / Space で開く）。Esc は 1 段戻り、1 段目なら閉じてチップへ戻る。一覧の中は ↑↓ で移る。
 //     面の外を押すと閉じる。面は画面の幅に収める（360px の画面でもはみ出さない）
-import { el, svgEl, relTime } from "./dom.mjs";
+import { el, svgEl } from "./dom.mjs";
 import { isComposingKey } from "./keyboard.mjs";
+import { placeLabel } from "./workspace-hosts.mjs";
+import { baseName } from "./path-names.mjs";
 import { resolvedModel, effortStops, modelChipLabel, modelRowIds, holdsDefault, endpointChipLabel, splitModelRows, agentRowUsage } from "./composer-labels.mjs";
 import { compatModelLabel, modelCandidates, searchModels, resolveTyped, moreText, ONE_M_TITLE } from "./compat-models.mjs";
 import { t } from "./i18n.mjs";
 import { splitChipLabel } from "./composer-layout.mjs";
-import { runMark } from "./arc.mjs";
 import { botIcon } from "./channels/bot-icon.mjs";
 import { defaultModeOf } from "./mode-defaults.mjs";
 import { agentLogo } from "./side.mjs";
@@ -116,21 +117,8 @@ function glyph(...paths) {
   return svg;
 }
 
-/** ひとつ上のフォルダー（D:\work\my-app → D:\work、D:\work → D:\）。根なら null */
-export function parentOf(p) {
-  const s = String(p ?? "").replace(/[\\/]+$/, "");
-  const at = Math.max(s.lastIndexOf("\\"), s.lastIndexOf("/"));
-  if (at < 0) return null;
-  const up = s.slice(0, at);
-  if (/^[A-Za-z]:$/.test(up)) return `${up}\\`;
-  return up || (s.startsWith("/") ? "/" : null);
-}
-
-/** パスの末尾（D:\work\my-app → my-app）。ドライブの根はそのまま */
-export function baseName(p) {
-  const parts = String(p ?? "").split(/[\\/]+/).filter(Boolean);
-  return parts.length ? parts[parts.length - 1] + (parts.length === 1 && /:$/.test(parts[0]) ? "\\" : "") : String(p ?? "");
-}
+// パスの文字を扱う関数は web/path-names.mjs（入力欄の作業場所のポップと共有）。ほかの面が読む口は従来のまま
+export { parentOf, baseName } from "./path-names.mjs";
 
 /** 承認モードが「確認なし・制限なし」か（core/modes.mjs の軸: 範囲 full・自律 never） */
 export const isDanger = (m) => m?.scope === "full" && m?.autonomy === "never";
@@ -214,6 +202,8 @@ export function panel(chip, pop, { align = "left", render, onShow, onHide, width
   pop.addEventListener("keydown", (e) => {
     if (isComposingKey(e)) return;
     if (e.key === "Escape") {
+      // ホストの一覧（HostPickerList）を開いているあいだの Esc は、一覧が 1 行に戻る（面ごとは閉じない。一覧自身が受ける）
+      if (e.target.closest?.(".host-picker-panel")) return;
       e.preventDefault(); e.stopPropagation();
       // モデルの面の 2 段目なら 1 段目へ戻り、開いた行へ。1 段目なら閉じる
       const v = views.get(pop);
@@ -540,7 +530,7 @@ function connOptions(d) {
 }
 /** 選んでいる接続先の key。互換を選んでいればそれ、無ければアカウント（'' = CLI のログイン） */
 const connSelected = (d) => (d.endpoint?.selected ? `endpoint:${d.endpoint.selected}` : `account:${d.accounts ? d.account ?? "" : ""}`);
-/** 1 段目に接続先の行を出すか。選べる先が CLI のログインだけで、それを選んでいれば出さない（bot のページの注記も同じ判定。web/channels/bot-page.mjs） */
+/** 1 段目に接続先の行を出すか。選べる先が CLI のログインだけで、それを選んでいれば出さない（bot のページの注記も同じ判定。web/ui/channels/BotPage.tsx） */
 export const connShown = (d) => connOptions(d).length > 1 || connSelected(d) !== "account:";
 
 /** 2 段目に入ったときのフォーカス: 検索の欄 → 選んでいる行 → 最初の行 */
@@ -972,7 +962,7 @@ export function renderMode({ pop, target: d, on, hide }) {
  */
 const autoPickOn = d => Boolean(d?.autoPick?.on ?? d?.autoPick === true);
 
-export function setupComposerControls({ listFolders, get, on, agentCard = null, els = {} }) {
+export function setupComposerControls({ listFolders, get, on, agentCard = null, workspacePlace = null, els = {} }) {
   const $ = (id) => document.getElementById(id);
   const chips = els.chips ?? { cwd: $("cwdChip"), model: $("modelChip") };
   const pops = els.pops ?? { cwd: $("cwdPop"), model: $("modelPop") };
@@ -993,142 +983,16 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   chips.model.append(glyph(...MODEL), modelName, glyph(CARET));
   chips.model.lastChild.classList.add("caret");
 
-  // ---- 作業ディレクトリ
-  let browsing = null;          // 簡易ブラウザーで開いているフォルダー（ブラウザー版だけ）
-  let checkSeq = 0;             // 打ったパス・最近の行を確かめている番号（新しく確かめ始めたら前の結果は捨てる）
-  const commitCwd = (v) => {
-    const value = String(v ?? "").trim();
-    if (!value) return;
-    folder.hide();
-    if (value !== get().cwd) on.cwd(value);
-  };
-  /**
-   * 打ったパス・最近の行は、決める前にサーバーでフォルダーがあるか確かめる（listDirs）。無ければ面を開いたまま、
-   * 欄の下に理由と、あるところまでのパス・「ここから選ぶ」を出す。150ms を越えたら欄の右端に弧と「確認しています…」
-   */
-  async function checkAndCommit(value, { input, msg, browse }) {
-    value = String(value ?? "").trim();
-    if (!value) return;
-    if (value === get().cwd) { folder.hide(); return; }
-    const seq = ++checkSeq;
-    msg.replaceChildren();
-    const wrap = input.parentElement;
-    const timer = setTimeout(() => {
-      if (seq !== checkSeq) return;
-      wrap.querySelector(".run")?.remove();
-      wrap.append(runMark(t("composer.cwd.checking")));
-      msg.replaceChildren(el("p", "cmsg checking", t("composer.cwd.checking")));
-    }, 150);
-    const done = () => { clearTimeout(timer); wrap.querySelector(".run")?.remove(); };
-    let found = null;
-    try { found = await listFolders(value); }
-    catch (e) {
-      if (seq !== checkSeq) return;
-      // あるところまで上へたどる（ENOENT のときだけ。権限などはそのフォルダーの理由を出す）
-      let nearest = null;
-      if (e.code === "ENOENT") {
-        for (let dir = parentOf(value), n = 0; dir && n < 12; dir = parentOf(dir), n++) {
-          const r = await listFolders(dir).catch(() => null);
-          if (seq !== checkSeq) return;
-          if (r) { nearest = r.path; break; }
-        }
-      }
-      done();
-      const fail = el("p", "cmsg fail", `✕ ${e.code === "ENOENT" ? t("composer.cwd.notFound") : e.message}`);
-      const out = [fail];
-      if (nearest) {
-        const hint = el("p", "cmsg hint");
-        const from = el("button", "btn link", t("composer.cwd.chooseFrom"));
-        from.type = "button";
-        from.onclick = () => browse(nearest);
-        hint.append(el("code", null, nearest), ` ${t("composer.cwd.exists")}`, from);
-        out.push(hint);
-      }
-      msg.replaceChildren(...out);
-      input.setAttribute("aria-invalid", "true");
-      if (pops.cwd.contains(document.activeElement) || document.activeElement === document.body) input.focus();
-      return;
-    }
-    if (seq !== checkSeq) return;
-    done();
-    msg.replaceChildren();
-    input.removeAttribute("aria-invalid");
-    commitCwd(found?.path || value);
-  }
-  function renderFolder() {
-    const d = get();
-    const pop = pops.cwd;
-    const input = el("input", "cpath");
-    input.value = d.cwd ?? "";
-    input.placeholder = t("composer.cwd.placeholder");
-    input.setAttribute("aria-label", t("composer.cwd.inputLabel"));
-    input.autocomplete = "off"; input.spellcheck = false;
-    // 欄と弧（確かめている間）の入れ物。欄の下に確かめた結果（無いフォルダー・あるところまで）
-    const inputWrap = el("div", "cpath-wrap");
-    inputWrap.append(input);
-    const msg = el("div", "cmsgs");
-    msg.setAttribute("role", "status");
-    const check = (value) => checkAndCommit(value, { input, msg, browse: (dir) => browse(dir) });
-    input.addEventListener("keydown", (e) => {
-      if (isComposingKey(e) || e.key !== "Enter") return;
-      e.preventDefault();     // フォームの送信にしない
-      check(input.value);
-    });
-    input.addEventListener("input", () => { checkSeq++; input.removeAttribute("aria-invalid"); msg.replaceChildren(); inputWrap.querySelector(".run")?.remove(); });
-    const recent = (d.recent ?? []).map((r) => row({
-      on: r.value === d.cwd, main: baseName(r.value), sub: r.value, right: r.time ? relTime(r.time) : "", mono: true, title: r.value,
-      onPick: () => { input.value = r.value; check(r.value); },
-    }));
-    const pick = el("button", "caction");
-    pick.type = "button";
-    pick.append(glyph(FOLDER, FOLDER_ADD), el("span", null, t("composer.cwd.choose")));
-    const err = el("p", "cerr");
-    err.setAttribute("role", "alert");
-    pick.onclick = async () => {
-      err.textContent = "";
-      // デスクトップ版は OS のダイアログ。ブラウザー版はサーバーが返す一覧を面の中で辿る
-      if (window.plyDesktop?.chooseFolder) {
-        const picked = await window.plyDesktop.chooseFolder().catch(() => null);
-        const chosen = typeof picked === "string" ? picked : picked?.path ?? picked?.[0];
-        if (chosen) commitCwd(chosen);
-        return;
-      }
-      browse(d.cwd || "");
-    };
-    const box = el("div", "cbrowse");
-    box.hidden = true;
-    const browse = folderBrowser({ listFolders, box, err, onChoose: commitCwd, onAt: (dir) => { browsing = dir; }, closed: () => pops.cwd.hidden });
-    // worktree: いるときは面の先頭に元の場所と「元の場所に戻す」、git の場所には末尾に「worktree で始める」
-    const current = d.worktree?.current;
-    const bar = current ? splitBar(current) : null;
-    // worktree を作れる場所では、末尾から明示的に始められる
-    const start = d.worktree?.canSplit ? splitItem() : null;
-    const busy = d.worktreeBusy ? el("p", "wt-busy-note", t("worktree.busyNote", { who: d.worktreeBusy.who })) : null;
-    pop.replaceChildren(...(bar ? [bar] : []), inputWrap, msg, head(t("composer.cwd.recent")),
-      recent.length ? listbox(t("composer.cwd.recent"), recent) : el("p", "cnote", t("composer.cwd.noRecent")),
-      pick, ...(busy ? [busy] : []), ...(start ? [start] : []), box, err);
-    if (browsing != null) browse(browsing);
-  }
-  function splitBar(current) {
-    const bar = el("div", "wt-splitbar");
-    const back = el("button", "btn btn-quiet", t("worktree.back"));
-    back.type = "button";
-    back.onclick = () => { folder.hide(); on.worktreeBack?.(); };
-    const orig = el("span", "wt-orig");
-    orig.append("· ", ...t("worktree.from", { path: "\u2063p\u2063" }).split("\u2063").map((piece) => (piece === "p" ? el("code", null, current.origin) : piece)).filter((x) => x !== ""));
-    bar.append(branchGlyph(), el("b", null, t("worktree.label")), orig, back);
-    return bar;
-  }
-  function splitItem() {
-    const b = el("button", "caction wt-start");
-    b.type = "button";
-    b.append(branchGlyph(), el("span", null, t("worktree.start")));
-    b.onclick = () => { folder.hide(); on.worktreeSplit?.(); };
-    return b;
-  }
-  // 閉じたら確かめている途中のパスは取り消す（Esc・面の外で閉じたのに、後から確かめが通って変わらないように）
-  const folder = panel(chips.cwd, pops.cwd, { align: "left", render: renderFolder, onHide: () => { checkSeq++; } });
-  chips.cwd.addEventListener("click", () => { if (!folder.open) browsing = null; });
+  // ---- 作業場所（ポップは React の WorkspacePlacePop。ホストの一覧とフォルダーの選び方は web/ui/composer/WorkspacePlacePop.tsx）
+  let reactPlace;
+  const folder = panel(chips.cwd, pops.cwd, {
+    align: "left",
+    render: () => { reactPlace.reset(); reactPlace.render(); },
+    onShow: () => on.openPlace?.(),
+    onHide: () => reactPlace.cancel(),   // 閉じたら確かめている途中のパスは取り消す
+  });
+  if (!workspacePlace) throw new Error("workspacePlace mount is required");
+  reactPlace = workspacePlace(pops.cwd, { target: {}, on, hide: (focus) => folder.hide(focus), listFolders });   // 値は paint が入れる
   /** 面の欄にパスを入れて選んだ状態にする（保存できなかった作業ディレクトリを「選び直す」） */
   function typeCwd(value) {
     const input = pops.cwd.querySelector(".cpath");
@@ -1157,8 +1021,11 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     // 作業ディレクトリ
     const cwd = d.cwd ?? "";
     const split = d.worktree?.current ?? (d.worktreePending ? { origin: cwd } : null);
-    cwdName.textContent = split ? baseName(split.origin) : cwd ? baseName(cwd) : t("chat.composer.cwd");
-    chips.cwd.title = cwd ? t("composer.cwd.chipTitle", { cwd }) : t("chat.composer.cwd");
+    const folderName = split ? baseName(split.origin) : cwd ? baseName(cwd) : t("chat.composer.cwd");
+    // ホストの口を持つ欄（Chats）は「ホスト名 / フォルダー名」。持たない欄（スレッド・作業）はフォルダー名だけ
+    const placeName = d.place ? placeLabel({ hostName: d.place.host, folderName }) : folderName;
+    cwdName.textContent = placeName;
+    chips.cwd.title = cwd ? (d.place ? t("composer.place.chipTitle", { place: placeName }) : t("composer.cwd.chipTitle", { cwd })) : t("chat.composer.cwd");
     if (split) chips.cwd.title = `${chips.cwd.title} · ${t("worktree.chipTitle", { origin: split.origin })}`;
     chips.cwd.classList.toggle("wt", Boolean(split));
     splitSuffix.hidden = !split;
@@ -1168,7 +1035,8 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     const check = busy ? "confirmed" : d.worktreeCheck ?? "confirmed";
     const lead = split ? splitGlyph : folderGlyph;
     if (chips.cwd.firstChild !== lead) chips.cwd.firstChild.replaceWith(lead);
-    chips.cwd.setAttribute("aria-label", t("composer.cwd.chipAria", { cwd: cwd || t("composer.cwd.unset") }));
+    chips.cwd.setAttribute("aria-label", d.place ? t("composer.place.chipAria", { place: placeName })
+      : t("composer.cwd.chipAria", { cwd: cwd || t("composer.cwd.unset") }));
     chips.cwd.dataset.value = cwd;
     chips.cwd.disabled = Boolean(d.cwdDisabled);
     if (d.cwdDisabled && d.lockedNote) addNote(chips.cwd, d.lockedNote);
@@ -1230,6 +1098,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
       p.render(); p.place();
       if (key) (p.pop.querySelector(`[data-key="${CSS.escape(key)}"]:not([hidden]):not(:disabled)`) ?? p.pop.querySelector('[aria-selected="true"]'))?.focus({ preventScroll: true });
     }
+    reactPlace.paint({ ...d, on });
     folder.place();
     fitRow();
   }

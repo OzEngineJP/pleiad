@@ -50,6 +50,9 @@ const SUITES = [
   './unit/plus-tickets.mjs',
   // Plus のモデル一覧（core/plus/model-connection.mjs）: /v1/models が無いときの組み込みの一覧
   './unit/plus-model-connection.mjs',
+  // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）
+  './unit/plus-turn-billing.mjs',
+  './unit/plus-billing-passthrough.mjs',
   // Plus の操作（plus.status・voice.status・delegation.routing）: agent には uid・メールを出さない
   './unit/plus-ops-identity.mjs',
   // 設定 › Pleiad Plus（web/plus-settings-source.mjs と React の設定ページ）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）
@@ -126,6 +129,14 @@ const SUITES = [
   './unit/refresh-batch.mjs',
   './unit/command-reply.mjs',
   './unit/plus-host-transport.mjs',
+  // ホストごとの口（web/host-connection.mjs）: 8 分類・失敗の形・手元／土台のクラウド／PC／口なし
+  './unit/host-connection.mjs',
+  // 複数ホストの口切替・デスクトップ口・解決・承認分離・HTTP 中継（web/desktop-host-transport.mjs・web/host-router.mjs）
+  './unit/multi-host-router.mjs',
+  // 入力欄の作業場所ポップのホスト一覧・メイン変更の 3 点の連動（web/workspace-hosts.mjs）
+  './unit/workspace-hosts.mjs',
+  // 本物の hostCapabilities 経由の childHosts 往復・古いホスト表示・新規 0 台・会話ごとの状態分離（web/workspace-place.mjs）
+  './unit/workspace-place-roundtrip.mjs',
   // 動かせるウィンドウの状態（web/window-model.mjs。Plus のブラウザーで PC のホストを窓のように浮かべる）
   './unit/window-model.mjs',
   // PC の窓の描画（帯・最小化・最大化・ドラッグ・膜・狭い画面のシート）・窓の案内・脇の行と PC の一覧（jsdom）
@@ -322,6 +333,10 @@ const SUITES = [
   './unit/ops-policy.mjs',
   './unit/workspace-ops.mjs',
   './unit/ops-registry.mjs',
+  './unit/workspace-belongings.mjs',
+  './unit/host-scoped-merge.mjs',
+  './unit/status-rename-repair.mjs',
+  './unit/status-renames.mjs',
   './unit/ops-coverage.mjs',
   // バックエンドの契約: 能力の印の明示・記述・性質ごとの契約の試験・runArgs の絞り込み・配達物の証拠の照らし方・対応表（静的）
   // （全エージェントに共通の試験 backend-common は下: 基本の流れ・中断・エラー・再起動の後の続きと、配達物が届くこと）
