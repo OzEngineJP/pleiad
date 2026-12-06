@@ -69,7 +69,7 @@ export function createSidebar(host, getTabs) {
 
   const navigate = detail => host.navigate(detail);
   const openRoutine = detail => host.openRoutine(detail);
-  const newRoutine = () => openRoutine(S.view?.kind === 'channel' ? { channelId: S.view.id } : {});
+  const newRoutine = () => openRoutine(S.view?.kind === 'channel' && (!S.view.hostId || S.view.hostId === 'local') ? { channelId: S.view.id } : {});
 
   // ---------------------------------------------------------------- ホストをまたいだ一覧（U-4-3）
   // 一覧は各ホストの servers が持つ。ここは各ホストの答えを集め、web/host-scoped-merge.mjs で 1 つにまとめる。
