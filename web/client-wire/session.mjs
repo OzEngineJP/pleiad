@@ -61,6 +61,7 @@ export function wireSession() {
     get controls() { return app.controls; }, get belongsHere() { return app.belongsHere; },
     get isRunningHere() { return app.isRunningHere; }, get compatEndpoints() { return app.compatEndpoints; },
     get endpointLabel() { return app.endpointLabel; }, get accountLabel() { return app.accountLabel; },
+    get applyNewChildHosts() { return app.applyNewChildHosts; },
     refresh: (...args) => app.refresh(...args),
   });
   ({ turnSettings: app.turnSettings, settingsWrites: app.settingsWrites, settingsFailures: app.settingsFailures, modeWrites: app.modeWrites, writeMode: app.writeMode, reserveSettings: app.reserveSettings, justCreated: app.justCreated, noteDraftChange: app.noteDraftChange, draftView: app.draftView, sendDraftSettings: app.sendDraftSettings, syncSettingsHold: app.syncSettingsHold } = app.mainSessionSettings);

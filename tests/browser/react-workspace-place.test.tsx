@@ -29,6 +29,15 @@ vi.mock('../../web/i18n.mjs', () => ({
     'composer.place.folderUnavailable': 'このホストのフォルダーは、ここからはまだ選べません',
     'composer.place.cloudStopped': 'クラウドホストは止まっています。',
     'composer.place.wake': '起こす',
+    'composer.place.childUnrestricted': '子への制限なし',
+    'composer.place.childUnrestrictedNote': 'この会話は「子にも許可」の一覧が未設定のため、制限なく子を任せられます。チェックを入れると選んだホストだけに絞れます',
+    'composer.place.childUnsupportedSummary': '子の許可は非対応',
+    'composer.place.childUnsupported': 'このホストは古い版のため、「子にも許可」を保存できません。ホストを更新してください',
+    'composer.place.childLoadingSummary': '読み込み中…',
+    'composer.place.childLoading': '許可の一覧を読み込んでいます…',
+    'composer.place.childLoadFailedSummary': '読み込みに失敗',
+    'composer.place.childLoadFailed': '「子にも許可」の一覧を読み込めませんでした。もう一度開いて確かめてください',
+    'composer.place.childSaveFailed': '「子にも許可」を保存できませんでした',
     'composer.cwd.placeholder': 'フォルダーのパス',
     'composer.cwd.inputLabel': '作業ディレクトリ',
     'composer.cwd.checking': '確認しています…',
@@ -182,7 +191,7 @@ test('a missing folder keeps the pop open with the reason and the nearest existi
 
 test('main-host change links the child allowance, the folder and the chip text (3 points)', async () => {
   const state = { cwd: 'D:\\work\\app' };
-  const connections = { hostConnection: () => ({ state: 'ready', capabilities: null, request: vi.fn(), wake: vi.fn() }) };
+  const connections = { hostConnection: () => ({ state: 'ready', capabilities: { features: { childHosts: true } }, request: vi.fn(), wake: vi.fn(), onState: () => () => {} }) };
   const repaint = vi.fn();
   const controller = createWorkspacePlace({
     connections,
@@ -207,4 +216,41 @@ test('main-host change links the child allowance, the folder and the chip text (
   controller.selectMain('local');
   expect(controller.mainHostId).toBe('local');
   expect(repaint).toHaveBeenCalled();
+});
+
+test('shows unrestricted note for legacy null conversations separately from 0-host new conversations, and disables checkboxes on old hosts', async () => {
+  // 1. 既存会話（null = 制限なし）
+  let sid = 'legacy';
+  const req = vi.fn(async (op: string) => (op === 'sessions.childHosts' ? { sessionId: sid, hosts: null } : { sessionId: sid, hosts: ['mac'], changed: true }));
+  const ctrl = createWorkspacePlace({
+    connections: { hostConnection: () => ({ state: 'ready', capabilities: { features: { childHosts: true } }, request: req, wake: vi.fn(), onState: () => () => {} }) },
+    localHost: () => ({ id: 'local', name: 'この PC' }),
+    remoteHosts: () => ({ mac: { name: 'MacBook', online: true } }),
+    getCwd: () => 'D:\\work\\app',
+    setCwd: () => {},
+    sessionId: () => sid,
+    repaint: () => {},
+  });
+  await ctrl.refresh();
+  const { pop, view } = mount({ place: ctrl.place() }, { childHost: (id: string, allowed: boolean) => { ctrl.toggleChild(id, allowed); view.paint({ cwd: 'D:\\work\\app', recent: [], place: ctrl.place() }); } });
+  expect(screen.getByText(/子への制限なし/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /ホスト.*この PC/ }));
+  expect(screen.getByText(/一覧が未設定のため/)).toBeTruthy();
+  expect((screen.getByRole('checkbox', { name: 'MacBook を子にも許可' }) as HTMLInputElement).checked).toBe(false);
+
+  // 2. 古いホスト（features.childHosts なし）: チェック無効で保存できない旨が出る
+  const oldCtrl = createWorkspacePlace({
+    connections: { hostConnection: () => ({ state: 'ready', capabilities: { osActions: true }, request: vi.fn(), wake: vi.fn(), onState: () => () => {} }) },
+    localHost: () => ({ id: 'local', name: 'この PC' }),
+    remoteHosts: () => ({ mac: { name: 'MacBook', online: true } }),
+    getCwd: () => 'D:\\work\\app',
+    setCwd: () => {},
+    sessionId: () => 'legacy',
+    repaint: () => {},
+  });
+  await oldCtrl.refresh();
+  view.paint({ cwd: 'D:\\work\\app', recent: [], place: oldCtrl.place() });
+  expect(screen.getByText(/このホストは古い版のため/)).toBeTruthy();
+  expect((screen.getByRole('checkbox', { name: 'MacBook を子にも許可' }) as HTMLInputElement).disabled).toBe(true);
+  expect(pop.querySelector('.host-picker-note')).toBeTruthy();
 });

@@ -559,7 +559,7 @@ export function createMainConversationSelection(ports) {
    * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
    * 最初の送信（chat-delivery の resolveSession が creatingSession ?? startNew() で作る）まで待つ。何も入れずに閉じれば何も残らない
    */
-  async function startNew({ status = null, cwd = "", backend, changes, keepDrawer = false, retryRequest, lazy = false } = {}) {
+  async function startNew({ status = null, cwd = "", backend, changes, childHosts, keepDrawer = false, retryRequest, lazy = false } = {}) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
@@ -569,6 +569,7 @@ export function createMainConversationSelection(ports) {
     // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の送信）なら、そこで選んだ設定（chooseSettings）を持ち越す。
     // 別の会話から作るときは、その会話の設定をサーバーが引き継ぐ（newSession の sourceSessionId）
     const carried = changes ?? (source ? [] : state.draft.changes ?? []);
+    const carriedChildHosts = Array.isArray(childHosts) ? childHosts : (source ? [] : state.draft.childHosts ?? []);
     const chosen = draftView(carried);
     // 別の会話から作るときは、作る前に見えていた選択を表示の元に残す（サーバーも同じ作業場所の会話からは同じ値を引き継ぐ。
     // 持ち越した変更とは別: 作成の引数には載せず、「選んだ」印（selectedSettings）も付けない）
@@ -587,7 +588,7 @@ export function createMainConversationSelection(ports) {
       backend: backend ?? chosen.backend, cwd: requestedCwd, status,
       ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) };
     // lazy の欄は作成の約束（requestId）をまだ持たない。送信の時に startNew が作り、その約束で受け取りと作成が揃う
-    const draft = { status, cwd: requestedCwd, changes: [...carried], base, created: null, ...(lazy ? {} : { creationRequest }) };
+    const draft = { status, cwd: requestedCwd, changes: [...carried], childHosts: [...carriedChildHosts], base, created: null, ...(lazy ? {} : { creationRequest }) };
     state.draft = draft;
     const firstSend = !source && receipts.get('');
     if (!lazy && firstSend && !firstSend.sessionId && !firstSend.creationRequest) {
@@ -620,7 +621,7 @@ export function createMainConversationSelection(ports) {
         side.keep(status);
         if (result.session) ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
         draft.created = draft.sessionId = result.sessionId;
-        sendDraftSettings(draft, result.sessionId, creationRequest.cwd);
+        const childHostsSaved = sendDraftSettings(draft, result.sessionId, creationRequest.cwd);
         let opening;
         if (state.current === null && state.draft === draft) {
           // 開き直しと違い、欄に触らない（無効にしない・下書きを読み直さない）。写しも取らない:
@@ -642,17 +643,18 @@ export function createMainConversationSelection(ports) {
         renderSessions();
         Promise.resolve(settingsWrites.get(result.sessionId)).catch(() => {}).then(() => {
           const touched = draft.changes.length > 0 || draft.cwd !== requestedCwd;
-          if (state.draft === draft) { draft.changes = []; draft.base = null; draft.created = null; }
+          if (state.draft === draft) { draft.changes = []; draft.childHosts = []; draft.base = null; draft.created = null; }
           if (touched && state.current === result.sessionId) ports.syncTopbar().catch(() => {});
         }).catch(() => {});
         await opening;
+        await childHostsSaved;
         return result.sessionId;
       } catch (e) {
         renderSessions();
         // 理由を案内の窓か空の会話の一覧が見せているときだけ、失敗の札を出さない（0 件でも、一覧が出ない場面 = 「たぶん」だけ・会話が開いている・リモートでは、札が唯一の知らせ）
         if (ports.noAgent?.visible() || ports.onboarding.gated()) return null;
         // やり直しは、失敗の後に欄で選び直した作業場所・設定も引き継ぐ
-        side.showUndo(t('pending.failed', { reason: e.message }), () => startNew({ status, cwd: draft.cwd || cwd, backend, changes: draft.changes, retryRequest: creationRequest }), { retry: true });
+        side.showUndo(t('pending.failed', { reason: e.message }), () => startNew({ status, cwd: draft.cwd || cwd, backend, changes: draft.changes, childHosts: draft.childHosts, retryRequest: creationRequest }), { retry: true });
       }
       finally { ports.creatingSession = null; }
     })();

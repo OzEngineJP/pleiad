@@ -1,7 +1,10 @@
 // チャットの入力欄の作業場所（チップとポップ）のデータ側。メインのホスト・子にも許すホスト・ホストごとのフォルダーを持ち、
 // ポップ（web/ui/composer/WorkspacePlacePop.tsx）に渡す形（place）と、選んだときの連動（メインの変更）を返す。画面は持たない。
 //   - ホストの状態は web/host-connection.mjs の口（hostConnection(hostId).state）だけを見る
-//   - 子に許すホストの保存は、メインのホストの口へ sessions.setChildHosts を送る（会話がまだ無いあいだは欄の中だけに持つ）
+//   - 状態は会話 ID ごとに分ける。会話が変わったら未確定の選択を捨て、その会話のサーバーの値が届くまでチェックを操作できないようにする
+//   - 新しい会話は []（0 台）で始め、会話の作成直後・最初の送信の前に sessions.setChildHosts で保存する
+//   - 既存の会話の null（一覧なし = 従来どおり制限なし）は [] や「今あるホスト全部」と混ぜず、別の表示にする
+//   - 古いホスト（hostCapabilities.features.childHosts が無い）では黙ってチェックを付けず、保存できない旨を画面に出す
 import { t } from './i18n.mjs';
 import { pickerHosts, changeMain, placeLabel } from './workspace-hosts.mjs';
 import { baseName } from './path-names.mjs';
@@ -11,28 +14,117 @@ import { baseName } from './path-names.mjs';
  * @param {() => { id: string, name?: string }} o.localHost 手元のホスト
  * @param {() => Record<string, { name?: string, online?: boolean }> | null} [o.remoteHosts] 委譲でつないでいるホスト
  * @param {() => readonly object[] | null} [o.plusHosts] Plus のホストの一覧（ブラウザーだけ）
- * @param {{ hostConnection: (hostId: string) => { state: string, capabilities: object | null, request: Function, wake: Function } }} o.connections
+ * @param {{ hostConnection: (hostId: string) => { state: string, capabilities: object | null, request: Function, wake: Function, onState?: Function, readCapabilities?: Function } }} o.connections
  * @param {(hostId: string) => boolean} [o.canOpen] そのホストをメインとして開けるか。既定は手元だけ
  * @param {() => string} o.getCwd 今の作業場所
  * @param {(path: string) => void} o.setCwd 作業場所を変える（次のターンから適用）
  * @param {() => { value: string }[]} [o.recent] 手元の最近のフォルダー
  * @param {() => string} [o.sessionId] 今の会話（まだ無ければ ''）
+ * @param {() => readonly string[]} [o.getDraftChildHosts] 新しい会話の下書きに選んだ「子にも許可」を読む
+ * @param {(hosts: string[]) => void} [o.setDraftChildHosts] 新しい会話の下書きに選んだ「子にも許可」を書く
  * @param {() => void} o.repaint チップとポップの描き直し
  */
-export function createWorkspacePlace({ localHost, remoteHosts = () => null, plusHosts = () => null, connections, canOpen, getCwd, setCwd, recent = () => [], sessionId = () => '', repaint }) {
-  // 手元の名前はウィンドウから読むので、作るときには引かない（最初に使うときに決める）
-  let chosenMain = null;
-  let childHostIds = [];
-  const mainId = () => chosenMain ?? localHost().id;
+export function createWorkspacePlace({
+  localHost,
+  remoteHosts = () => null,
+  plusHosts = () => null,
+  connections,
+  canOpen,
+  getCwd,
+  setCwd,
+  recent = () => [],
+  sessionId = () => '',
+  getDraftChildHosts,
+  setDraftChildHosts,
+  repaint,
+}) {
+  /** 新しい会話（まだ ID が無い間）の選択。getDraftChildHosts が渡されればそちら（state.draft）を正本にする */
+  let draftChosenMain = null;
+  let draftChildHosts = [];
+  const readDraftChildren = () => {
+    const raw = getDraftChildHosts ? getDraftChildHosts() : draftChildHosts;
+    return Array.isArray(raw) ? [...raw] : [];
+  };
+  const writeDraftChildren = (next) => {
+    const copy = [...next];
+    if (setDraftChildHosts) setDraftChildHosts(copy);
+    else draftChildHosts = copy;
+  };
+
+  /** 会話 ID ごとの状態。会話が変わったら前の会話の未確定の選択を捨て、次に開いたときはサーバーの最新値を取り直す */
+  const entries = new Map();
+  let activeSid = '';
+  const createEntry = () => ({
+    chosenMain: null,
+    status: 'idle',        // 'idle' | 'loading' | 'loaded' | 'error'
+    serverHosts: undefined, // undefined: 未読込 / null: 一覧なし（制限なし） / string[]: 明示の一覧
+    hosts: undefined,
+    saveFailed: false,
+    stale: false,
+    loadSeq: 0,
+    saveSeq: 0,
+    saving: false,
+    saveChain: Promise.resolve(),
+  });
+  const getOrCreateEntry = (sid) => {
+    let entry = entries.get(sid);
+    if (!entry) { entry = createEntry(); entries.set(sid, entry); }
+    return entry;
+  };
+
   /** ホストごとに最後に使ったフォルダー（メインを戻したとき、そのホストの先頭に戻す） */
   const lastFolder = new Map();
   const openable = canOpen ?? ((hostId) => hostId === localHost().id || hostId === 'local');
 
-  // 口を張るのは手元とメインに選んだホストだけ（一覧に並べただけのホストに接続を張らない）。ほかは一覧の元の情報から決める
-  const stateOf = (hostId) => (hostId === localHost().id || hostId === mainId() ? connections.hostConnection(hostId).state : undefined);
+  let watchedHostId = null;
+  let unwatchMain = null;
+  function watchMain(hostId) {
+    if (watchedHostId === hostId) return;
+    unwatchMain?.();
+    watchedHostId = hostId;
+    const connection = connections.hostConnection(hostId);
+    unwatchMain = connection.onState?.(() => { repaint(); }) ?? null;
+  }
 
-  function hosts() {
-    return pickerHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf, canOpen: openable });
+  /** 今の会話 ID へ合わせる。会話が変わったら未確定の選択を捨て、新しい会話のサーバー値が届くまで押せない状態にする */
+  function syncSession() {
+    const sid = sessionId() || '';
+    if (sid === activeSid) return sid;
+    const prev = activeSid;
+    activeSid = sid;
+    if (prev) {
+      const prevEntry = entries.get(prev);
+      if (prevEntry) {
+        prevEntry.loadSeq++;
+        prevEntry.stale = true;
+        if (!prevEntry.saving) entries.delete(prev);
+      }
+    }
+    if (!sid) {
+      draftChosenMain = null;
+      if (!getDraftChildHosts) draftChildHosts = [];
+    } else {
+      const nextEntry = entries.get(sid);
+      if (nextEntry?.stale) {
+        nextEntry.chosenMain = null;
+        nextEntry.status = 'idle';
+        nextEntry.serverHosts = undefined;
+        nextEntry.hosts = undefined;
+        nextEntry.saveFailed = false;
+        nextEntry.stale = false;
+      }
+    }
+    return sid;
+  }
+
+  const chosenMainFor = (sid) => (sid ? entries.get(sid)?.chosenMain ?? null : draftChosenMain);
+  const mainId = (sid = syncSession()) => chosenMainFor(sid) ?? localHost().id;
+
+  // 口を張るのは手元とメインに選んだホストだけ（一覧に並べただけのホストに接続を張らない）。ほかは一覧の元の情報から決める
+  const stateOf = (hostId, main = mainId()) => (hostId === localHost().id || hostId === main ? connections.hostConnection(hostId).state : undefined);
+
+  function hosts(main = mainId()) {
+    return pickerHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen: openable });
   }
 
   const nameOf = (hostId, list = hosts()) => list.find((host) => host.id === hostId)?.name ?? hostId;
@@ -42,16 +134,106 @@ export function createWorkspacePlace({ localHost, remoteHosts = () => null, plus
     return hostId === localHost().id ? recent()[0]?.value ?? getCwd() : '';
   }
 
+  async function readCapabilities(connection) {
+    if (connection.capabilities !== null) return connection.capabilities;
+    if (typeof connection.readCapabilities === 'function') return connection.readCapabilities();
+    return connection.capabilities;
+  }
+
+  /** その会話の保存を直列に送る。失敗時は直近の確定値へ戻し、画面に失敗を出す */
+  function enqueueSave(sid, entry, main, nextHosts) {
+    const seq = ++entry.saveSeq;
+    const snapshot = [...nextHosts];
+    entry.saving = true;
+    const work = entry.saveChain.catch(() => {}).then(async () => {
+      const connection = connections.hostConnection(main);
+      const caps = await readCapabilities(connection);
+      if (!caps?.features?.childHosts) return;
+      const saved = await connection.request('sessions.setChildHosts', { sessionId: sid, hosts: snapshot });
+      const confirmed = Array.isArray(saved?.hosts) ? saved.hosts.filter((id) => id !== main) : snapshot;
+      entry.serverHosts = confirmed;
+      if (entry.saveSeq === seq) {
+        entry.hosts = [...confirmed];
+        entry.saveFailed = false;
+        if ((sessionId() || '') === sid) repaint();
+      }
+    }).catch(() => {
+      if (entry.saveSeq === seq) {
+        entry.hosts = entry.serverHosts === null ? null : Array.isArray(entry.serverHosts) ? [...entry.serverHosts] : [];
+        entry.saveFailed = true;
+        if ((sessionId() || '') === sid) repaint();
+      }
+    }).finally(() => {
+      if (entry.saveSeq === seq) {
+        entry.saving = false;
+        if (entry.stale && (sessionId() || '') !== sid) entries.delete(sid);
+      }
+    });
+    entry.saveChain = work;
+    return work;
+  }
+
   /** ポップに渡す形 */
   function place() {
-    const list = hosts();
+    const sid = syncSession();
+    const main = mainId(sid);
+    watchMain(main);
+    const list = hosts(main);
     const local = list[0].id;
-    const main = mainId();
+    const connection = connections.hostConnection(main);
+    const caps = connection.capabilities;
+    const capsKnown = caps !== null;
+    const supported = Boolean(caps?.features?.childHosts);
+    const entry = sid ? entries.get(sid) : null;
+
+    let childHostIds = [];
+    let childDisabled = false;
+    let summaryNote;
+    let explanation;
+
+    if (capsKnown && !supported) {
+      // 古いホスト（features.childHosts が無い）: チェックを無効にし、保存できないことを隠さず出す
+      childDisabled = true;
+      summaryNote = t('composer.place.childUnsupportedSummary');
+      explanation = t('composer.place.childUnsupported');
+    } else if (!capsKnown) {
+      // hostCapabilities の読み込み前・未接続: 能力が分かるまでチェックを止める
+      childHostIds = sid ? [] : readDraftChildren();
+      childDisabled = true;
+      summaryNote = sid && entry?.status === 'loading' ? t('composer.place.childLoadingSummary') : undefined;
+      explanation = t('composer.place.childLoading');
+    } else if (!sid) {
+      // 新しい会話: 0 台（[]）から始まり、最初の送信の前に選んだ一覧を保存する
+      childHostIds = readDraftChildren();
+    } else if (entry?.status === 'loaded') {
+      if (entry.hosts === null) {
+        // 既存の会話で一覧を持たない（null = 制限なし）: [] や「今あるホスト全部」と混ぜずに別表示
+        childHostIds = [];
+        summaryNote = t('composer.place.childUnrestricted');
+        explanation = entry.saveFailed ? t('composer.place.childSaveFailed') : t('composer.place.childUnrestrictedNote');
+      } else {
+        childHostIds = entry.hosts;
+        explanation = entry.saveFailed ? t('composer.place.childSaveFailed') : undefined;
+      }
+    } else if (entry?.status === 'error') {
+      childDisabled = true;
+      summaryNote = t('composer.place.childLoadFailedSummary');
+      explanation = t('composer.place.childLoadFailed');
+    } else {
+      // 既存の会話のサーバー値がまだ届いていない: 届くまでチェックを押せない
+      childDisabled = true;
+      summaryNote = entry?.status === 'loading' ? t('composer.place.childLoadingSummary') : undefined;
+      explanation = t('composer.place.childLoading');
+    }
+
     return {
       hosts: list, mainHostId: main, childHostIds,
       mainFixed: false,
+      childDisabled,
+      ...(summaryNote ? { summaryNote } : {}),
+      ...(explanation ? { explanation } : {}),
       folderUnavailable: !openable(main),
-      cloudStopped: stateOf(main) === 'cloud-stopped',
+      cloudStopped: stateOf(main, main) === 'cloud-stopped',
       host: nameOf(main, list),
       localHostId: local,
     };
@@ -59,62 +241,156 @@ export function createWorkspacePlace({ localHost, remoteHosts = () => null, plus
 
   /** チップの字（ホスト名 / フォルダー名） */
   function chipText(cwd = getCwd()) {
+    const sid = syncSession();
+    const main = mainId(sid);
     const folderName = cwd ? baseName(cwd) : t('composer.cwd.unset');
-    return placeLabel({ hostName: nameOf(mainId()), folderName });
+    return placeLabel({ hostName: nameOf(main, hosts(main)), folderName });
   }
 
   function selectMain(nextMainId) {
-    const from = mainId();
+    const sid = syncSession();
+    const from = mainId(sid);
     if (getCwd()) lastFolder.set(from, getCwd());
-    const next = changeMain({ mainHostId: from, childHostIds, cwd: getCwd(), nextMainId, firstFolder });
+    const currentChildren = !sid ? readDraftChildren()
+      : Array.isArray(entries.get(sid)?.hosts) ? entries.get(sid).hosts : [];
+    const next = changeMain({ mainHostId: from, childHostIds: currentChildren, cwd: getCwd(), nextMainId, firstFolder });
     if (!next.changed) return;
-    chosenMain = next.mainHostId;
-    childHostIds = next.childHostIds;
+    if (!sid) {
+      draftChosenMain = next.mainHostId;
+      writeDraftChildren(next.childHostIds);
+    } else {
+      const entry = getOrCreateEntry(sid);
+      entry.chosenMain = next.mainHostId;
+      if (entry.status === 'loaded' && Array.isArray(entry.hosts)) {
+        entry.hosts = next.childHostIds;
+        void enqueueSave(sid, entry, next.mainHostId, next.childHostIds);
+      }
+    }
     if (next.cwd && next.cwd !== getCwd()) setCwd(next.cwd);
-    void saveChildren();
     repaint();
   }
 
   function toggleChild(hostId, allowed) {
-    if (hostId === mainId()) return;
-    const has = childHostIds.includes(hostId);
-    if (allowed === has) return;
-    childHostIds = allowed ? [...childHostIds, hostId] : childHostIds.filter((id) => id !== hostId);
-    void saveChildren();
-    repaint();
-  }
-
-  /** 会話があり、メインのホストが子の許可の保存を名乗っているときだけ保存する。失敗したら欄の中の値はそのまま残す */
-  async function saveChildren() {
-    const sid = sessionId();
-    const connection = connections.hostConnection(mainId());
-    if (!sid || !connection.capabilities?.features?.childHosts) return;
-    await connection.request('sessions.setChildHosts', { sessionId: sid, hosts: childHostIds }).catch(() => {});
-  }
-
-  /** ポップを開いたとき。メインのホストから会話の子に許すホストを読み直す（null は制限なし = メイン以外の許可されたホストすべて） */
-  async function refresh() {
-    const sid = sessionId();
-    const main = mainId();
+    const sid = syncSession();
+    const main = mainId(sid);
+    if (hostId === main) return;
     const connection = connections.hostConnection(main);
-    if (!sid || !connection.capabilities?.features?.childHosts) return;
+    if (!connection.capabilities?.features?.childHosts) return;
+    if (!sid) {
+      const current = readDraftChildren();
+      const has = current.includes(hostId);
+      if (allowed === has) return;
+      writeDraftChildren(allowed ? [...current, hostId] : current.filter((id) => id !== hostId));
+      repaint();
+      return;
+    }
+    const entry = entries.get(sid);
+    // サーバーの値が届くまで操作しない（前の会話の値を別会話に書かない）
+    if (!entry || entry.status !== 'loaded') return;
+    let next;
+    if (entry.hosts === null) {
+      if (!allowed) return;
+      next = [hostId];
+    } else {
+      const has = entry.hosts.includes(hostId);
+      if (allowed === has) return;
+      next = allowed ? [...entry.hosts, hostId] : entry.hosts.filter((id) => id !== hostId);
+    }
+    entry.hosts = next;
+    entry.saveFailed = false;
+    repaint();
+    void enqueueSave(sid, entry, main, next);
+  }
+
+  /**
+   * 新しい会話を作った直後に呼ぶ。選んだ「子にも許可」（未選択なら [] = 0 台）を、最初の送信の前にサーバーへ保存する。
+   * 保存は会話 ID に結び付けて直列に流し、できた会話の初期状態として持つ。
+   */
+  function applyNewSession(sid, initialHosts = readDraftChildren()) {
+    if (!sid) return Promise.resolve();
+    const main = draftChosenMain ?? localHost().id;
+    const normalized = Array.isArray(initialHosts) ? [...new Set(initialHosts.filter((id) => typeof id === 'string' && id && id !== main))] : [];
+    const entry = getOrCreateEntry(sid);
+    entry.chosenMain = draftChosenMain;
+    entry.status = 'loaded';
+    entry.stale = false;
+    entry.serverHosts = [...normalized];
+    entry.hosts = [...normalized];
+    entry.saveFailed = false;
+    return enqueueSave(sid, entry, main, normalized);
+  }
+
+  /** その会話で進行中の「子にも許可」の保存が終わるのを待つ（最初の送信の前に揃える） */
+  async function settle(sid = sessionId() || '') {
+    if (!sid) return;
+    const entry = entries.get(sid);
+    if (entry) await entry.saveChain.catch(() => {});
+  }
+
+  /** ポップを開いたとき。メインのホストから会話の子に許すホストを読み直す（null は制限なしのまま保持し、[] と混ぜない） */
+  async function refresh() {
+    const sid = syncSession();
+    const main = mainId(sid);
+    const connection = connections.hostConnection(main);
+    watchMain(main);
+    if (!sid) {
+      if (connection.capabilities === null) {
+        await readCapabilities(connection);
+        if ((sessionId() || '') === '') repaint();
+      }
+      return;
+    }
+    const entry = getOrCreateEntry(sid);
+    const seq = ++entry.loadSeq;
+    if (entry.status !== 'loaded') {
+      entry.status = 'loading';
+      entry.saveFailed = false;
+      repaint();
+    }
+    if (entry.saving) await entry.saveChain.catch(() => {});
+    if ((sessionId() || '') !== sid || entry.loadSeq !== seq) return;
+    const caps = await readCapabilities(connection);
+    if ((sessionId() || '') !== sid || entry.loadSeq !== seq) return;
+    if (!caps?.features?.childHosts) {
+      if (entry.status === 'loading') entry.status = 'idle';
+      repaint();
+      return;
+    }
     const read = await connection.request('sessions.childHosts', { sessionId: sid }).catch(() => null);
-    if (!read) return;
-    const list = hosts();
-    childHostIds = read.hosts == null
-      ? list.filter((host) => host.id !== main && host.permitted !== false).map((host) => host.id)
-      : read.hosts.filter((id) => id !== main);
+    if ((sessionId() || '') !== sid || entry.loadSeq !== seq) return;
+    if (!read) {
+      entry.status = 'error';
+      repaint();
+      return;
+    }
+    if (entry.saving) { repaint(); return; }
+    const serverHosts = read.hosts == null ? null : read.hosts.filter((id) => id !== main);
+    entry.serverHosts = serverHosts;
+    entry.hosts = serverHosts === null ? null : [...serverHosts];
+    entry.status = 'loaded';
+    entry.saveFailed = false;
     repaint();
   }
 
   async function wake() {
-    await connections.hostConnection(mainId()).wake().catch(() => {});
+    const sid = syncSession();
+    await connections.hostConnection(mainId(sid)).wake().catch(() => {});
     repaint();
   }
 
   return {
-    place, chipText, selectMain, toggleChild, refresh, wake,
+    place, chipText, selectMain, toggleChild, refresh, wake, applyNewSession, settle,
     get mainHostId() { return mainId(); },
-    get childHostIds() { return childHostIds; },
+    get childHostIds() {
+      const sid = syncSession();
+      if (!sid) return readDraftChildren();
+      const hostsValue = entries.get(sid)?.hosts;
+      return Array.isArray(hostsValue) ? hostsValue : [];
+    },
+    get childHostsState() {
+      const sid = syncSession();
+      if (!sid) return readDraftChildren();
+      return entries.get(sid)?.hosts;
+    },
   };
 }

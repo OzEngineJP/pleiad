@@ -257,13 +257,15 @@ export function createMainControls(ports) {
   const connections = createHostConnections({ localHostId: '', local: ports.transport, plus: ports.plusHost ?? null });
   const place = createWorkspacePlace({
     connections,
-    localHost: () => ({ id: 'local', name: remoteInfo(window.plyRemote)?.host ?? ports.runtime.hostCaps?.hostName ?? '' }),
+    localHost: () => ({ id: 'local', name: remoteInfo(globalThis.window?.plyRemote)?.host ?? ports.runtime.hostCaps?.hostName ?? '' }),
     remoteHosts: () => ports.remoteHosts,
     plusHosts: () => ports.plusHost?.status?.hosts ?? null,
     getCwd: () => ports.cwd,
     setCwd: (path) => ports.applyCwd(path),
     recent: () => ports.cwdOptions(),
     sessionId: () => ports.current ?? '',
+    getDraftChildHosts: () => ports.draft?.childHosts ?? [],
+    setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
     repaint: () => controls?.paint(),
   });
 
@@ -386,5 +388,9 @@ export function createMainControls(ports) {
     return { controls, slashSkills };
   }
 
-  return { chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls };
+  return {
+    chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
+    applyNewChildHosts: (sessionId, hosts) => place.applyNewSession(sessionId, hosts),
+    settleChildHosts: (sessionId) => place.settle(sessionId),
+  };
 }

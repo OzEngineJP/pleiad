@@ -62,8 +62,14 @@ export default async function (t) {
   let holdSave = null;   // saveDraft の応答を止める
   let failSave = null;   // saveDraft をこのメッセージで失敗させる
   let holdSend = null;   // sendMessage の応答を止める（遅い送信受理テスト用）
+  let holdChildHosts = null; // sessions.setChildHosts の応答を止める（送信との順序テスト用）
   const cmd = (command, args = {}) => {
     calls.push({ command, args });
+    if (command === 'hostCapabilities') return Promise.resolve({ features: { childHosts: true } });
+    if (command === 'invoke' && args?.op === 'sessions.setChildHosts') {
+      if (holdChildHosts) return new Promise((res) => { const fn = holdChildHosts; holdChildHosts = null; fn(res, args.args); });
+      return Promise.resolve({ sessionId: args.args.sessionId, hosts: args.args.hosts, changed: true });
+    }
     if (command === 'saveDraft' && holdSave) return new Promise(holdSave);
     if (command === 'saveDraft' && failSave) return Promise.reject(new Error(failSave));
     if (command === 'sendMessage' && holdSend) return new Promise(res => { const fn = holdSend; holdSend = null; fn(res); });
@@ -101,6 +107,8 @@ export default async function (t) {
   let now = Date.now(), draftTimer = null;
   const transport = {
     generation: 1,
+    connected: true,
+    subscribeStatus: () => () => {},
     request: async (command, args) => {
       const nextSettings = await context.cmd(command, args);
       if (command !== 'setTurnSettings') return nextSettings;
@@ -206,7 +214,9 @@ export default async function (t) {
   delivery.initSender();
   let on;
   context.chatComposer = { fit: noop, useControls: input => { on = input.on; return context.controls; }, useSlash: noop };
-  createMainControls(ports).mountControls();
+  const mainControls = createMainControls(ports);
+  mainControls.mountControls();
+  Object.assign(context, { applyNewChildHosts: mainControls.applyNewChildHosts, settleChildHosts: mainControls.settleChildHosts });
   context.composerWait = createComposerWait({ box: $('cbox'), prompt: $('prompt'), send: $('send'), note: $('composerNote'),
     busyLine: $('composerBusy'), busyText: $('composerBusyText'), t: k => k, runMark: () => { const s = new N('span'); s.className = 'run'; return s; },
     onChange: () => context.syncRunState(),
@@ -771,4 +781,43 @@ export default async function (t) {
     calls.filter(c => c.command === 'newSession').length === 1 && sends().length === lazyCount + 1
     && sends().at(-1)?.args.sessionId === 's_lazy_first' && sends().at(-1)?.args.prompt === '最初の字',
     JSON.stringify(calls.map(c => c.command)));
+
+  // ---------------------------------------------------------------- 新しい会話の「子にも許可」の初期値（[]）と送信前の保存順序
+  // 1. 何も選ばずに送った新しい会話は、最初の sendMessage より前に sessions.setChildHosts(hosts: []) を保存する
+  {
+    const setIndex = calls.findIndex(c => c.command === 'invoke' && c.args?.op === 'sessions.setChildHosts' && c.args?.args?.sessionId === 's_lazy_first');
+    const sendIndex = calls.findIndex(c => c.command === 'sendMessage' && c.args?.sessionId === 's_lazy_first');
+    t.ok('未選択の新規会話は最初の送信前に sessions.setChildHosts(hosts: []) を保存する',
+      setIndex >= 0 && sendIndex > setIndex && JSON.stringify(calls[setIndex].args.args.hosts) === '[]',
+      JSON.stringify({ setIndex, sendIndex, setArgs: calls[setIndex]?.args }));
+  }
+
+  // 2. 最初の送信前に「子にも許可」を選んだ場合、その一覧が最初の sendMessage より前に保存される（保存完了まで sendMessage を待つ）
+  {
+    await switchTo(a.id);
+    calls.length = 0;
+    prompt.value = '';
+    await run("startNew({ keepDrawer: true, lazy: true })");
+    await on.openPlace();
+    on.childHost('mac', true);
+    on.childHost('mini', true);
+    t.ok('送信前に選んだ「子にも許可」が draft.childHosts に入る', JSON.stringify(state.draft.childHosts) === '["mac","mini"]');
+    type('許可つき最初の送信');
+    let finishChildHosts = null;
+    let savedArgs = null;
+    holdChildHosts = (res, args) => { finishChildHosts = res; savedArgs = args; };
+    const sendingChosen = run('submit()');
+    await reply('newSession', { sessionId: 's_lazy_child_hosts' });
+    await reply('watchSession', { empty: true });
+    await settle();
+    t.ok('sessions.setChildHosts が終わるまでは最初の sendMessage を送らない',
+      Boolean(finishChildHosts) && JSON.stringify(savedArgs) === JSON.stringify({ sessionId: 's_lazy_child_hosts', hosts: ['mac', 'mini'] })
+      && !calls.some(c => c.command === 'sendMessage' && c.args.sessionId === 's_lazy_child_hosts'),
+      JSON.stringify({ savedArgs, sends: calls.filter(c => c.command === 'sendMessage') }));
+    finishChildHosts({ sessionId: 's_lazy_child_hosts', hosts: ['mac', 'mini'], changed: true });
+    await sendingChosen;
+    const sentChosen = calls.filter(c => c.command === 'sendMessage' && c.args.sessionId === 's_lazy_child_hosts');
+    t.ok('sessions.setChildHosts が終わったら最初の sendMessage が送られる',
+      sentChosen.length === 1 && sentChosen[0].args.prompt === '許可つき最初の送信');
+  }
 }

@@ -165,6 +165,9 @@ export function mountMainSessionSettings(ports) {
     const chosenCwd = draft.cwd;
     if (chosenCwd && chosenCwd !== requestedCwd) reserveSettings({ cwd: chosenCwd }, sessionId);
     for (const patch of draft.changes ?? []) reserveSettings(patch, sessionId);
+    // 新しい会話の「子にも許可」は 0 台（[]）から始め、作成直後・最初の送信の前に保存する
+    const childHosts = Array.isArray(draft.childHosts) ? draft.childHosts : [];
+    return Promise.resolve(ports.applyNewChildHosts?.(sessionId, childHosts)).catch(() => {});
   }
   /**
    * 設定を保存できなかった会話では、入力欄の上に理由と「再試行」「選び直す」（作業ディレクトリのとき）「取り消す」を出し、
