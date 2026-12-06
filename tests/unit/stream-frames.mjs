@@ -25,7 +25,7 @@ export default async function (t) {
     const activity = { el: null, text: "", show(text) { this.text = text; this.el = { isConnected: true }; c.shows++; }, hide: noop };
     const context = vm.createContext({
       state, log, activity, cancelBackfill: noop,
-      toolCardMap: () => state.toolCards,   // createHistoryPane が主の会話から受ける値（clearThread が使う）
+      toolCardMap: () => state.toolCards, historyBodies: null,   // createHistoryPane が主の会話から受ける値（clearThread が使う）
       pull: { reset: noop },   // 人が上へ巻いたかの見張り（web/pull-up.mjs。clearThread が描き直しで戻す）
       requestAnimationFrame: cb => { frames.push(cb); return frames.length; },
       cancelAnimationFrame: id => { frames[id - 1] = null; },

@@ -138,7 +138,7 @@ export default async function (t) {
     // 子の会話を開く呼び出しの世代（select が他の会話へ移ると古い呼び出しを止める）
     openGate: createOpenGate(),
     // createHistoryPane が主の会話から受ける値（clearThread が使う）
-    toolCardMap: () => state.toolCards,
+    toolCardMap: () => state.toolCards, historyBodies: null,
     // 人が上へ巻いたかの見張り（web/pull-up.mjs の watchPullUp。clearThread が描き直しで戻す）
     pull: { reset: noop },
   });
