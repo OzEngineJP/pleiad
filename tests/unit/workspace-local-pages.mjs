@@ -641,6 +641,8 @@ async function hostStopTests(t, pcDir, plusDir) {
     stopped.code === 'MOVE_INCOMPLETE' && second.code === 'CONFLICT' && /Another move is running/.test(second.message) &&
     gaveUp.code === 'CONFLICT' && /Another move is running/.test(gaveUp.message) &&
     still?.requestId === busyKey && still.to === 'pc' && busyOutcome.to === 'pc' &&
+    still.pageIds?.length === 1 && still.pageIds[0] === busy.root.id &&
+    moves.status().finished?.requestId === busyKey && moves.status().finished.result === busyOutcome &&
     titled(pcDir, '走っている間に割り込まれるページ').length === 1 && titled(plusDir, '割り込もうとするページ').length === 1 &&
     titled(pcDir, '割り込もうとするページ').length === 0 && moves.status().running === null);
 }

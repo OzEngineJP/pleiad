@@ -231,6 +231,8 @@ function moveHost({ overCapacity = false, workspace }: { overCapacity?: boolean;
   const control = {
     hold: false, pending: [] as unknown[], stoppable: true, sharing: undefined as undefined | ((id: string, action: string) => unknown),
     abandoned: {} as Record<string, unknown>, exported: undefined as undefined | (() => unknown),
+    // A move the host runs that this screen did not start, and the result of the last one that ended
+    running: undefined as undefined | Record<string, unknown> | null, finished: null as null | Record<string, unknown>,
   };
   const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
     if (operation === 'capabilities') return {};
@@ -247,7 +249,10 @@ function moveHost({ overCapacity = false, workspace }: { overCapacity?: boolean;
       if (control.hold) { control.hold = false; return new Promise((_resolve, reject) => { finishMove = error => reject(error); }); }
       return { to: input.to, pages: 1, databases: 0, rows: 0, attachments: 1, attachmentBytes: 500_000, comments: 0, cut: [], overCapacity: false, rootIds: ['moved-page'], pageIds: { 'pc-page': 'moved-page', 'plus-page': 'moved-page' } };
     }
-    if (operation === 'moveStatus') return { running: { done: 0, total: 2, stoppable: control.stoppable }, pending: control.pending, kept: [] };
+    if (operation === 'moveStatus') {
+      return { running: control.running !== undefined ? control.running : { done: 0, total: 2, stoppable: control.stoppable },
+        finished: control.finished, pending: control.pending, kept: [] };
+    }
     if (operation === 'moveStop') return control.stoppable ? { requestId: input.requestId, stopping: true, stoppable: true } : { requestId: input.requestId, stopping: false, stoppable: false };
     if (operation === 'moveAbandon') { control.pending = []; return { requestId: input.requestId, state: 'abandoned', ...control.abandoned }; }
     if (operation === 'exportMarkdown') { const given = control.exported?.(); return given ?? { files: { 'a.md': '# a' }, attachments: {} }; }
@@ -373,6 +378,50 @@ test('a move continued from another direction is shown and offered for export in
   expect(within(done).queryByText('花子')).toBeNull();
   expect(within(done).queryByText('workspacePages.move.removedThings')).toBeNull();
   expect(fake.request.mock.calls.some(([operation, input]) => operation === 'movePages' && input.requestId === 'req-back' && input.to === 'pc')).toBe(true);
+});
+
+const watchedResult = { to: 'plus', pages: 1, databases: 0, rows: 0, attachments: 1, attachmentBytes: 500_000, comments: 0, cut: [], overCapacity: false,
+  rootIds: ['moved-page'], pageIds: { 'pc-page': 'moved-page' } };
+
+test('a dialog opened while a move runs is connected to its progress and shows the result when it ends', async () => {
+  const fake = moveHost();
+  fake.control.running = { requestId: 'req-running', to: 'plus', pageIds: ['pc-page'], done: 1, total: 2, stoppable: true };
+  await openMove(fake);
+  const moving = await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  expect(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })).toBeTruthy();
+  expect(within(moving).queryByRole('button', { name: 'workspacePages.move.move' })).toBeNull();
+  expect(within(moving).queryByRole('button', { name: 'dialog.close' })).toBeNull();
+  await act(async () => { fireEvent.click(within(moving).getByRole('button', { name: 'workspacePages.move.stop' })); });
+  expect(fake.request.mock.calls.some(([operation, input]) => operation === 'moveStop' && input.requestId === 'req-running')).toBe(true);
+
+  fake.control.running = null;
+  fake.control.finished = { requestId: 'req-running', to: 'plus', result: watchedResult };
+  const done = await screen.findByRole('dialog', { name: 'workspacePages.move.donePlus' });
+  expect(within(done).getByRole('button', { name: 'workspacePages.move.open' })).toBeTruthy();
+  // The move is the host's own: the screen only watches it and never sends it again
+  expect(fake.request.mock.calls.some(([operation]) => operation === 'movePages')).toBe(false);
+});
+
+test('a watched move that ended without a result says it stopped, or offers to continue it when it stopped half way', async () => {
+  const stopped = moveHost();
+  stopped.control.running = { requestId: 'req-gone', to: 'plus', pageIds: ['pc-page'], done: 0, total: 2, stoppable: true };
+  await openMove(stopped);
+  await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  stopped.control.running = null;
+  const refused = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect((await within(refused).findByRole('alert')).textContent).toBe('workspacePages.move.stopped');
+  expect(stopped.request.mock.calls.some(([operation]) => operation === 'movePages')).toBe(false);
+  cleanup();
+
+  const half = moveHost();
+  half.control.running = { requestId: 'req-half', to: 'plus', pageIds: ['pc-page'], done: 1, total: 2, stoppable: true };
+  await openMove(half);
+  await screen.findByRole('dialog', { name: 'workspacePages.move.movingPlus' });
+  half.control.running = null;
+  half.control.pending = [{ requestId: 'req-half', to: 'plus', pageIds: ['pc-page'], state: 'written' }];
+  const interrupted = await screen.findByRole('dialog', { name: 'workspacePages.move.toPlus' });
+  expect(await within(interrupted).findByText('workspacePages.move.interrupted')).toBeTruthy();
+  expect(within(interrupted).getByRole('button', { name: 'workspacePages.move.resume' })).toBeTruthy();
 });
 
 test('moving several pages to this PC lists the sharing of each page with its name', async () => {
