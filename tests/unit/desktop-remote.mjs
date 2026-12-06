@@ -357,7 +357,7 @@ ${emitSource}`, context);
   {
     const hostId1 = HOST_ID;
     const hostId2 = 'bcdefghijklmnopqrstuvwxyza';
-    const setupHarness = ({ platform = 'win32', plusUse = true, workerRequest = null, cloudHostId = null, customPort = null } = {}) => {
+    const setupHarness = ({ platform = 'win32', plusUse = true, workerRequest = null, cloudHostId = null, customPort = null, extraDeps = {} } = {}) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-desktop-remote-overlay-'));
       const remoteDir = path.join(dir, 'remote-hosts-dev');
       fs.mkdirSync(remoteDir, { recursive: true });
@@ -469,6 +469,7 @@ ${emitSource}`, context);
         onLoopPrompt: async () => 'restart',
         onRestart: async () => {},
         isQuitting: () => false,
+        ...extraDeps,
       });
       rwInstance.attach();
 
@@ -730,6 +731,63 @@ ${emitSource}`, context);
         await new Promise(resolve => proxyStub.close(resolve));
         h.cleanup();
       }
+    }
+
+    // 7. HTTP の橋: content-length の無い大きな応答は読みながら数えて切り、終わらない応答は時間で切る
+    {
+      let bigClosed = false;
+      let hangClosed = false;
+      const stub = http.createServer((req, res) => {
+        if (req.url === '/big') {
+          // chunked（content-length 無し）。上限（試験では 64 KiB）を超えて流し続ける
+          res.writeHead(200, { 'content-type': 'application/octet-stream' });
+          res.on('close', () => { bigClosed = true; });
+          const timer = setInterval(() => { if (!res.destroyed) res.write(Buffer.alloc(16 * 1024)); }, 2);
+          res.on('close', () => clearInterval(timer));
+          return;
+        }
+        if (req.url === '/hang') {
+          res.writeHead(200, { 'content-type': 'text/plain' });
+          res.write('start');
+          res.on('close', () => { hangClosed = true; });
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end('small');
+      });
+      await new Promise(resolve => stub.listen(0, '127.0.0.1', resolve));
+      const stubPort = stub.address().port;
+      const h = setupHarness({ customPort: () => stubPort, extraDeps: { maxHttpBytes: 64 * 1024, httpTimeoutMs: 300 } });
+      try {
+        const small = await h.invokeIpc('pleiad:host-connection-http', h.localWin, hostId1, { path: '/small' });
+        t.ok('上限以内の応答はそのまま返る', small.ok === true && Buffer.from(small.bodyBase64, 'base64').toString() === 'small', JSON.stringify(small));
+        const big = await h.invokeIpc('pleiad:host-connection-http', h.localWin, hostId1, { path: '/big' });
+        await new Promise(r => setTimeout(r, 50));
+        t.ok('content-length の無い大きな応答は上限で切り、too-large を返す（プロキシ側も切る）',
+          big.ok === false && big.code === 'too-large' && bigClosed, JSON.stringify(big));
+        const hang = await h.invokeIpc('pleiad:host-connection-http', h.localWin, hostId1, { path: '/hang' });
+        await new Promise(r => setTimeout(r, 50));
+        t.ok('終わらない応答は時間の上限で切り、timeout を返す', hang.ok === false && hang.code === 'timeout' && hangClosed, JSON.stringify(hang));
+      } finally {
+        await new Promise(resolve => { stub.closeAllConnections?.(); stub.close(resolve); });
+        h.cleanup();
+      }
+    }
+
+    // 8. 開いている途中のリモートの窓のプロキシは、画面の口を閉じても閉じない
+    {
+      const h = setupHarness();
+      try {
+        const resolveLoads = h.deferLoads();
+        const openP = h.rwInstance.openHost(hostId1);
+        await new Promise(r => setTimeout(r, 10));
+        await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1);
+        await h.invokeIpc('pleiad:host-connection-close', h.localWin, hostId1);
+        t.ok('リモートの窓を開いている途中は host-connection-close でもプロキシを閉じない', !h.closedHosts.includes(hostId1), JSON.stringify(h.closedHosts));
+        resolveLoads();
+        await openP;
+        h.createdWindows[0]?.close();
+      } finally { h.cleanup(); }
     }
   }
 

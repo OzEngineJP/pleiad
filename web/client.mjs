@@ -35,8 +35,14 @@ const PROTOCOL = 4;
 }));
 wireHosts({ protocolVersion: PROTOCOL });
 Object.assign(app, { onEvent, connect, onHostMessage });  // 下の関数宣言（巻き上がる）を、部品が app 経由で使う
-wireComposer(); wireRuntime(); wireFrame(); wireConversation();
-wireHistory(); wireSession(); wireWork(); wirePanels();
+wireComposer();
+wireRuntime();
+wireFrame();
+wireConversation();
+wireHistory();
+wireSession();
+wireWork();
+wirePanels();
 addEventListener('pagehide', event => {
   void app.saveDraft().catch(() => {});
   if (event.persisted) return;

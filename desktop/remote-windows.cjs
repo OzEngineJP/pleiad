@@ -157,7 +157,7 @@ function drawOverlayBitmap(size = 32) {
 function createRemoteWindows(deps) {
   const { app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage, trust, icon, external, workerRequest = null,
     desktopLog = null, onLoopPrompt = null, onRestart = null, isQuitting = () => false, startedAt = Date.now(), onCrashDumped = null,
-    foreground = null } = deps;
+    foreground = null, maxHttpBytes = 36 * 1024 * 1024, httpTimeoutMs = 60_000 } = deps;
   const loopPrompt = onLoopPrompt || (deps.dialog ? createLoopPrompter({ dialog: deps.dialog, t }) : null);
   const platform = deps.platform ?? process.platform;
   const remoteDir = deps.dir || path.join(app.getPath('userData'), app.isPackaged ? 'remote-hosts' : 'remote-hosts-dev');
@@ -216,7 +216,8 @@ function createRemoteWindows(deps) {
   const opening = new Map();       // hostId -> Promise（2 度押しで 2 枚開かない）
   const embeddedOwners = new Map(); // hostId -> Set<webContents>（手元の窓が 1 つの画面で開いている口。リモートの窓とプロキシを共有する）
   const connectedAt = new Map();   // hostId -> 最後につながった時刻（ms）
-  const MAX_HTTP_BYTES = 36 * 1024 * 1024;
+  const MAX_HTTP_BYTES = maxHttpBytes;
+  const HTTP_TIMEOUT_MS = httpTimeoutMs;   // Plus の readHttp（BULK_TIMEOUT）と同じ 60 秒
   let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null;
 
   function trackEmbeddedOwner(hostId, sender) {
@@ -234,7 +235,7 @@ function createRemoteWindows(deps) {
       owners.delete(sender);
       if (owners.size === 0) embeddedOwners.delete(hostId);
     }
-    if (embeddedOwners.has(hostId) || windows.has(hostId)) return;
+    if (embeddedOwners.has(hostId) || windows.has(hostId) || opening.has(hostId)) return;   // 開いている途中のリモートの窓のプロキシも残す
     try { await (await device()).close(hostId); } catch {}
   }
 
@@ -850,18 +851,39 @@ function createRemoteWindows(deps) {
         }
         const body64 = input?.bodyBase64;
         const body = typeof body64 === 'string' && body64 ? Buffer.from(body64, 'base64') : undefined;
-        const response = await fetch(`http://127.0.0.1:${px.port}${reqPath}`, {
-          method, headers, redirect: 'manual',
-          ...(body && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
-        });
-        const contentLength = Number(response.headers.get('content-length'));
-        if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_BYTES) {
-          throw Object.assign(new Error('response too large'), { code: 'too-large' });
-        }
-        const bytes = Buffer.from(await response.arrayBuffer());
-        if (bytes.length > MAX_HTTP_BYTES) {
-          throw Object.assign(new Error('response too large'), { code: 'too-large' });
-        }
+        // 終わらない応答・大きすぎる応答で main を止めない。時間の上限は Plus の readHttp（BULK_TIMEOUT）と同じ 60 秒
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), HTTP_TIMEOUT_MS);
+        let response;
+        let bytes;
+        try {
+          response = await fetch(`http://127.0.0.1:${px.port}${reqPath}`, {
+            method, headers, redirect: 'manual', signal: abort.signal,
+            ...(body && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
+          });
+          const contentLength = Number(response.headers.get('content-length'));
+          if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_BYTES) {
+            abort.abort();
+            throw Object.assign(new Error('response too large'), { code: 'too-large' });
+          }
+          const chunks = [];
+          let total = 0;
+          if (response.body) {
+            for await (const chunk of response.body) {
+              total += chunk.length;
+              if (total > MAX_HTTP_BYTES) {
+                abort.abort();
+                throw Object.assign(new Error('response too large'), { code: 'too-large' });
+              }
+              chunks.push(chunk);
+            }
+          }
+          bytes = Buffer.concat(chunks, total);
+        } catch (e) {
+          if (e?.code === 'too-large') throw e;
+          if (abort.signal.aborted) throw Object.assign(new Error('request timed out'), { code: 'timeout' });
+          throw e;
+        } finally { clearTimeout(timer); }
         const outHeaders = {};
         for (const [k, v] of response.headers.entries()) {
           if (k.toLowerCase() === 'set-cookie') continue;
