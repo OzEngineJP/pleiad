@@ -12,7 +12,8 @@ import { registry } from '../../core/ops/index.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createTodos } from '../../core/todos.mjs';
 import { BotStoreError } from '../../core/bots/store.mjs';
-import { createOpsNarrow, createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
+import { createOpsNarrow, createFixedScopeNarrow, narrowNotifications } from '../../core/ops/workspace-scope.mjs';
+import { createMemoryService } from '../../core/memory/service.mjs';
 import { eventForDesktop } from '../../core/session-list.mjs';
 import { RoutineError } from '../../core/routines/service.mjs';
 import { routineWorkspaceId } from '../../core/routines/workspace.mjs';
@@ -287,6 +288,34 @@ export default async function (t) {
     t.ok('routines.create・update: trigger.scope.sessionIds にほかの所の会話を入れると SESSION_NOT_FOUND（無い会話と同じ断り・書き込みは走らない）',
       !createWatch.ok && createWatch.code === 'SESSION_NOT_FOUND' && !updateWatch.ok && updateWatch.code === 'SESSION_NOT_FOUND' && rw.create === 0 && rw.update === 0
       && createWatch.error.replace('s_team', 'X') === (await rMe('routines.create', { name: 'n', botId: 'b_me', channelId: meCh, prompt: 'p', trigger: { ...watchTeam, scope: { sessionIds: ['s_none_such'] } } })).error.replace('s_none_such', 'X'), JSON.stringify([createWatch, updateWatch]));
+    // 実物の access（conversationWorkspaceAccess）は、知らない会話の id を「個人」に数える。上の偽の access（知らない id は false）はこの穴を隠していたので、
+    // 実物と同じ決め方の access（知らない id は個人だけ通す）と、会話が在るかの引き当て（sessionExists）で試す
+    const serverNarrow = createOpsNarrow({ locale: 'ja', belongings,
+      workspaceOfActor: async (actor) => sessionOwner[actor.sessionId] ?? null,
+      access: async (ws) => (id) => (Object.hasOwn(sessionOwner, id) ? sessionOwner[id] === ws : ws === null),
+      sessionExists: async (id) => Object.hasOwn(sessionOwner, id),
+      sessionsFor: () => ({ list: () => [], get: async () => null }), appFor: () => ({}) });
+    const sMe = (id, args) => rrun(agent('s_me'), id, args, { ...approving, narrow: serverNarrow });
+    const sTeam = (id, args) => rrun(agent('s_team'), id, args, { ...approving, narrow: serverNarrow });
+    const watching = (ids) => ({ kind: 'event', on: 'failed', scope: { sessionIds: ids } });
+    const mkWatch = (ids, botId = 'b_me', channelId = meCh) => ({ name: 'n', botId, channelId, prompt: 'p', trigger: watching(ids) });
+    const [rwCreate, rwUpdate] = [rw.create, rw.update];
+    const askedBefore = asked;
+    const noneMe = await sMe('routines.create', mkWatch(['s_none_such']));
+    const noneMeUpdate = await sMe('routines.update', { routineId: 'r_me', trigger: watching(['s_none_such']) });
+    const outsideMe = await sMe('routines.create', mkWatch(['s_team']));
+    const noneTeam = await sTeam('routines.create', mkWatch(['s_none_such'], 'b_team', teamCh));
+    const mixed = await sMe('routines.create', mkWatch(['s_me', 's_none_such']));
+    t.ok('routines.create・update（個人の AI）: trigger.scope.sessionIds に無い会話を入れると SESSION_NOT_FOUND（承認カードも出さず・書き込みも走らない）',
+      !noneMe.ok && noneMe.code === 'SESSION_NOT_FOUND' && !noneMeUpdate.ok && noneMeUpdate.code === 'SESSION_NOT_FOUND' && !mixed.ok && mixed.code === 'SESSION_NOT_FOUND'
+      && rw.create === rwCreate && rw.update === rwUpdate && asked === askedBefore, JSON.stringify([noneMe, noneMeUpdate, mixed]));
+    t.ok('routines.create（個人の AI）: 無い会話の断りは、ほかの所の会話の断りと同じ文（在るか無いかが外から分からない）。チームの AI の無い会話も同じ',
+      !outsideMe.ok && outsideMe.code === noneMe.code && outsideMe.error.replace('s_team', 'X') === noneMe.error.replace('s_none_such', 'X')
+      && !noneTeam.ok && noneTeam.code === 'SESSION_NOT_FOUND' && noneTeam.error.replace('s_none_such', 'X') === noneMe.error.replace('s_none_such', 'X'), JSON.stringify([outsideMe, noneMe, noneTeam]));
+    const ownWatch = await sMe('routines.create', mkWatch(['s_me']));
+    const teamOwnWatch = await sTeam('routines.create', mkWatch(['s_team'], 'b_team', teamCh));
+    t.ok('routines.create: 在る自分の所の会話を見張るのは断らない（承認カードまで進む。個人・チームどちらの AI も）',
+      [ownWatch, teamOwnWatch].every((o) => o.ok && o.result?.code === 'PENDING_APPROVAL') && asked === askedBefore + 2, JSON.stringify([ownWatch, teamOwnWatch]));
     const crossBot = await rrun(agent('s_me'), 'routines.create', { name: 'n', botId: 'b_team', channelId: meCh, prompt: 'p', trigger: { kind: 'daily', at: '09:00' } }, approving);
     const crossChannel = await rrun(agent('s_me'), 'routines.create', { name: 'n', botId: 'b_me', channelId: teamCh, prompt: 'p', trigger: { kind: 'daily', at: '09:00' } }, approving);
     t.ok('routines.create: ほかの所の bot・チャンネルを指すと BOT_NOT_FOUND・CHANNEL_NOT_FOUND（書き込みは走らない）',
@@ -395,6 +424,90 @@ export default async function (t) {
     t.ok('notifications.list: 個人の AI には host の行が見え、既読にできる（断りすぎない）',
       idsOf(await nMe('notifications.list')).includes(nDevice) && (await nMe('notifications.markRead', { ids: [nDevice] })).result.changed === 1 && !unreadDevice());
 
+    // ---- narrowNotifications: 1 回の呼び出しで受信箱の行を 1 度だけなめる（見えるかの判定は 1 行 1 回）。結果は、なめ方を変える前と同じ
+    // 130 件（100 件ずつの頁を 2 つまたぐ）。5 件に 1 件が あなた待ち（うち 2 件は決着済み）・3 件に 1 件がメンション・残りは完了。session の番号が奇数の行は「見えない」
+    const bulk = createNotifications({ dataDir: path.join(tmp, 'notifications-narrow') });
+    for (let i = 0; i < 130; i++) {
+      bulk.add({ kind: i % 5 === 0 ? 'wait' : i % 3 === 0 ? 'mention' : 'done', dedupeKey: `bulk:${i}`, sessionId: `s_bulk_${i}`, viewing: i % 7 === 0 });
+    }
+    bulk.settle('bulk:0', 'approved'); bulk.settle('bulk:10', 'denied');
+    const bulkRows = () => bulk.list({ limit: 100 }).items.concat(bulk.list({ limit: 100, before: bulk.list({ limit: 100 }).items.at(-1).seq }).items);
+    const bulkAll = bulkRows();
+    const rowNo = (row) => Number(row.target.sessionId.split('_').at(-1));
+    const evenOnly = (row) => rowNo(row) % 2 === 0;
+    const visits = new Map();
+    const counted = (predicate) => async (row) => { visits.set(row.id, (visits.get(row.id) ?? 0) + 1); return predicate(row); };
+    const maxVisits = () => Math.max(0, ...visits.values());
+    t.ok('試験の下ごしらえ: 130 件を 2 頁ぶん並べられている（頁をまたぐ試験になっている）', bulkAll.length === 130 && bulk.counts().unread > 0 && bulk.counts().waiting === 24, `${bulkAll.length} ${JSON.stringify(bulk.counts())}`);
+
+    // 判定の回数: list・counts・markRead のどれも、行 1 つに付き判定は 1 回（今までは list が 2 回なめていた）
+    const spy = narrowNotifications(bulk, counted(evenOnly));
+    const nPlain = await spy.list();
+    t.ok('narrowNotifications.list: 見えるかの判定は行 1 つに付き 1 回（全部の行をなめても）', visits.size === 130 && maxVisits() === 1, `${visits.size} 行・最大 ${maxVisits()} 回`);
+    visits.clear(); await spy.list({ filter: 'wait', limit: 5 });
+    t.ok('narrowNotifications.list: 種類を絞っても（wait・limit 5）判定は行 1 つに付き 1 回', visits.size === 130 && maxVisits() === 1, `${visits.size} 行・最大 ${maxVisits()} 回`);
+    visits.clear(); await spy.list({ before: nPlain.items[3].seq, limit: 7 });
+    t.ok('narrowNotifications.list: before で頁をめくっても判定は行 1 つに付き 1 回', maxVisits() === 1, `最大 ${maxVisits()} 回`);
+    visits.clear(); await spy.counts();
+    t.ok('narrowNotifications.counts: 判定は行 1 つに付き 1 回', visits.size === 130 && maxVisits() === 1, `${visits.size} 行・最大 ${maxVisits()} 回`);
+
+    // 結果が変わらない: 全部見える判定なら、元の受信箱の list と同じ答え（種類の絞り込み・before・limit・件数・hasMore）
+    const freshInbox = createNotifications({ dataDir: path.join(tmp, 'notifications-narrow-fresh') });
+    for (let i = 0; i < 130; i++) freshInbox.add({ kind: i % 5 === 0 ? 'wait' : i % 3 === 0 ? 'mention' : 'done', dedupeKey: `fresh:${i}`, sessionId: `s_bulk_${i}`, viewing: i % 7 === 0 });
+    freshInbox.settle('fresh:0', 'approved'); freshInbox.settle('fresh:10', 'denied');
+    const everyone = narrowNotifications(freshInbox, async () => true);
+    const midSeq = freshInbox.list({ limit: 100 }).items[60].seq;
+    const sameAsRaw = [];
+    for (const filter of [undefined, 'all', 'wait', 'mention', 'bogus']) {
+      for (const limit of [undefined, 1, 7, 50, 100, 500, 0]) {
+        for (const before of [undefined, midSeq, 1, 999999]) {
+          const args = { ...(filter !== undefined ? { filter } : {}), ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { before } : {}) };
+          const a = JSON.stringify(await everyone.list(args)), b = JSON.stringify(freshInbox.list(args));
+          if (a !== b) sameAsRaw.push(`${JSON.stringify(args)}\n  ${a.slice(0, 200)}\n  ${b.slice(0, 200)}`);
+        }
+      }
+    }
+    t.ok('narrowNotifications.list: 全部見える判定なら、元の受信箱の list と同じ答え（filter・limit・before の組み合わせ 140 通り。items・hasMore・unread・waiting）', sameAsRaw.length === 0, sameAsRaw.slice(0, 2).join('\n'));
+    t.ok('narrowNotifications.counts: 全部見える判定なら、元の受信箱の件数と同じ', JSON.stringify(await everyone.counts()) === JSON.stringify(freshInbox.counts()));
+
+    // 一部だけ見える判定: 見える行だけが新しい順に過不足なく並び、件数は見える行から数える（頁・種類の絞り込みの外の行も数に入る）
+    const seeFor = (kindFilter) => bulkAll.filter((r) => evenOnly(r) && (kindFilter === 'all' || r.kind === kindFilter));
+    const part = narrowNotifications(bulk, evenOnly);
+    const pageAll = await part.list({ limit: 100 });
+    const wantAll = seeFor('all');
+    t.ok('narrowNotifications.list: 見える行（偶数）だけが新しい順に並ぶ・件数は見える行の数（頁の外の行・種類の絞り込みの外の行も数える）',
+      pageAll.items.map((r) => r.id).join() === wantAll.slice(0, 65).map((r) => r.id).join() && !pageAll.hasMore
+      && pageAll.unread === wantAll.filter((r) => r.unread).length && pageAll.waiting === wantAll.filter((r) => r.kind === 'wait' && r.resolvedAt === undefined).length,
+      JSON.stringify({ n: pageAll.items.length, want: wantAll.length, unread: pageAll.unread, waiting: pageAll.waiting }));
+    const walked = [];
+    let oldest;
+    for (let i = 0; i < 20; i++) {
+      const page = await part.list({ filter: 'mention', limit: 4, ...(oldest ? { before: oldest } : {}) });
+      walked.push(...page.items.map((r) => r.id));
+      if (!page.hasMore) break;
+      oldest = page.items.at(-1).seq;
+    }
+    t.ok('narrowNotifications.list: 種類（mention）を絞って 4 件ずつめくると、見える行を過不足なく 1 度ずつ返す（頁の継ぎ目の行が欠けない・重ならない）',
+      walked.join() === seeFor('mention').map((r) => r.id).join() && walked.length === new Set(walked).size, `${walked.length} / ${seeFor('mention').length}`);
+    const small = await part.list({ filter: 'wait', limit: 3 });
+    t.ok('narrowNotifications.list: hasMore は、見える行が頁の件数より多いときだけ true', small.items.length === 3 && small.hasMore
+      && !(await part.list({ filter: 'wait', limit: 100 })).hasMore, JSON.stringify({ items: small.items.length, hasMore: small.hasMore }));
+    // 既読（ここから受信箱が変わる）: 判定は行 1 つに付き 1 回・見える行（偶数）の未読だけが既読になり、見えない行（奇数）は未読のまま
+    const unreadBefore = bulk.counts();
+    visits.clear();
+    const marked = await spy.markRead({ all: true });
+    const markVisits = `${visits.size} 行・最大 ${maxVisits()} 回`;
+    const unreadEven = wantAll.filter((r) => r.unread).length;
+    const afterRead = bulkRows();
+    t.ok('narrowNotifications.markRead all: 判定は行 1 つに付き 1 回', visits.size === 130 && maxVisits() === 1, markVisits);
+    t.ok('narrowNotifications.markRead all: 見える行（偶数）の未読だけが既読になり、見えない行（奇数）は未読のまま',
+      marked.changed === unreadEven && afterRead.filter((r) => r.unread && evenOnly(r)).length === 0
+      && afterRead.filter((r) => r.unread).length === unreadBefore.unread - unreadEven, JSON.stringify({ marked, unreadEven, unreadBefore }));
+    visits.clear(); const oddUnread = afterRead.find((r) => r.unread && !evenOnly(r));
+    const markIdsOdd = await spy.markRead({ ids: [oddUnread.id] });
+    t.ok('narrowNotifications.markRead ids: 見えない行の id を渡しても既読にならない（判定は行 1 つに付き 1 回）',
+      markIdsOdd.changed === 0 && bulkRows().find((r) => r.id === oddUnread.id)?.unread === true && maxVisits() === 1);
+
     // ---- 人の画面（所を固定）: 断らないが、一覧・検索は選んでいる所に狭まる
     const screen =createFixedScopeNarrow({ workspaceId: TEAM, belongings, locale: 'ja', delegation: undefined, access: async () => () => true });
     const screenDeps = { ...deps, narrow: screen, actorWorkspaceId: TEAM };
@@ -404,6 +517,98 @@ export default async function (t) {
       && !JSON.stringify(await run(HUMAN, 'bots.list', {}, screenDeps)).includes('b_me'));
     t.ok('画面（チームを選んでいる）: memory.search はチームの層だけ', !JSON.stringify(await run(HUMAN, 'memory.search', { query: 'note' }, screenDeps)).includes('my note'));
     t.ok('画面は、名指した id を断らない（開いている部屋・bot はそのまま読める）', (await run(HUMAN, 'channels.get', { channelId: meRoom.result.id }, screenDeps)).ok);
+
+    // ---- memory.write・edit の sources[].channelId（記憶の出どころの投稿のチャンネル）: ほかの所・無いチャンネルは、ほかの op と同じ CHANNEL_NOT_FOUND
+    // 本物の記憶サービス（出どころを実物のチャンネルで確かめる）で試す。ほかの所の人の投稿を根拠にして書けてしまうと、その所のチャンネルの在る・無い・引用の当たり外れが分かる
+    // 記憶の層の id は「b_ + 小文字英数 6 字以上」の形でないと使えない（b_me・b_team は短くて通らない）ので、この節だけの bot を足す
+    const LAYER_ME = 'b_memmine01', LAYER_TEAM = 'b_memteam01';
+    const memBots = [{ id: LAYER_ME, name: 'MemMine', persona: '', createdAt: 3 }, { id: LAYER_TEAM, name: 'MemTeam', persona: '', workspaceId: TEAM, createdAt: 4 }];
+    bots.push(...memBots);
+    const memSvc = createMemoryService({ dataDir: path.join(tmp, 'memory'), channels });
+    await memSvc.start();
+    try {
+      const realMem = { ...deps, memory: memSvc };
+      const mMe = (id, args) => run(agent('s_me'), id, args, realMem);
+      const mTeam = (id, args) => run(agent('s_team'), id, args, realMem);
+      const Q_ME = '個人の部屋の話: レビューは小さく分けてください', Q_TEAM = 'チームの部屋の話: 本番のデプロイは金曜に出さないでほしい';
+      const humanMe = await channels.post({ channelId: meCh, text: `${Q_ME}。大きい差分は確認しづらいです` }, { kind: 'human' });
+      const humanTeam = await channels.post({ channelId: teamCh, text: `${Q_TEAM}。週末に直せないから` }, { kind: 'human' });
+      const srcMe = (channelId = meCh) => ({ kind: 'post', channelId, postId: humanMe.id, quote: Q_ME });
+      const srcTeam = (channelId = teamCh) => ({ kind: 'post', channelId, postId: humanTeam.id, quote: Q_TEAM });
+      const layerRows = async (layer) => (await memSvc.list({ layer })).map((e) => e.text);
+      const notFound = (out, id) => !out.ok && out.code === 'CHANNEL_NOT_FOUND' && out.error.includes(id);
+
+      // 自分の所の出どころは今までどおり書ける（断りすぎない）: id でも #名前でも
+      const okMe = await mMe('memory.write', { layer: LAYER_ME, text: 'レビューは小さく分ける', sources: [srcMe()] });
+      const okMeByName = await mMe('memory.write', { layer: LAYER_ME, text: '大きい差分は避ける', sources: [srcMe('#me-room')] });
+      const okTeam = await mTeam('memory.write', { layer: LAYER_TEAM, text: 'デプロイは金曜に出さない', sources: [srcTeam()] });
+      const okTeamByName = await mTeam('memory.write', { layer: LAYER_TEAM, text: '週末は直せないので金曜は避ける', sources: [srcTeam('#team-room')] });
+      t.ok('memory.write: 自分の所のチャンネルの人の投稿を出どころにして書ける（id・#名前どちらも。個人・チームどちらの AI も）',
+        okMe.ok && okMeByName.ok && okTeam.ok && okTeamByName.ok && okMe.result.sources?.[0]?.channelId === meCh && okMeByName.result.sources?.[0]?.channelId === meCh,
+        JSON.stringify([okMe, okMeByName, okTeam, okTeamByName]));
+
+      // ほかの所のチャンネル（id・#名前）: 出どころに書けない。書き込みは増えない
+      const rowsBefore = [await layerRows(LAYER_ME), await layerRows(LAYER_TEAM)];
+      const meToTeam = await mMe('memory.write', { layer: LAYER_ME, text: 'チームの話を個人の記憶へ', sources: [srcTeam()] });
+      const meToTeamByName = await mMe('memory.write', { layer: LAYER_ME, text: 'チームの話を個人の記憶へ（名前）', sources: [srcTeam('#team-room')] });
+      const teamToMe = await mTeam('memory.write', { layer: LAYER_TEAM, text: '個人の話をチームの記憶へ', sources: [srcMe()] });
+      const teamToMeByName = await mTeam('memory.write', { layer: LAYER_TEAM, text: '個人の話をチームの記憶へ（名前）', sources: [srcMe('#me-room')] });
+      const mixedSources = await mMe('memory.write', { layer: LAYER_ME, text: '自分の所と他所の出どころが混ざる', sources: [srcMe(), srcTeam()] });
+      const dmOut = await mMe('memory.write', { layer: LAYER_ME, text: 'チームの bot の DM を出どころに', sources: [srcTeam(dm.id)] });
+      t.ok('memory.write: ほかの所のチャンネル（id・#名前・DM・自分の所の出どころと混ぜても）を sources に書くと CHANNEL_NOT_FOUND（個人・チームどちらの AI も）',
+        notFound(meToTeam, teamCh) && notFound(meToTeamByName, '#team-room') && notFound(teamToMe, meCh) && notFound(teamToMeByName, '#me-room')
+        && notFound(mixedSources, teamCh) && notFound(dmOut, dm.id), JSON.stringify([meToTeam, meToTeamByName, teamToMe, teamToMeByName, mixedSources, dmOut]));
+      t.ok('memory.write: 断ったときは記憶に何も書かれない', JSON.stringify(rowsBefore) === JSON.stringify([await layerRows(LAYER_ME), await layerRows(LAYER_TEAM)]));
+
+      // 無いチャンネル: ほかの所のチャンネルと同じ CHANNEL_NOT_FOUND・同じ文（在るか無いかを出どころの断りで分けない）
+      const noneId = await mMe('memory.write', { layer: LAYER_ME, text: '無いチャンネルを出どころに', sources: [srcMe('c_none_such')] });
+      const noneName = await mMe('memory.write', { layer: LAYER_ME, text: '無い名前を出どころに', sources: [srcMe('#none-such')] });
+      const noneTeam = await mTeam('memory.write', { layer: LAYER_TEAM, text: '無いチャンネルを出どころに', sources: [srcTeam('c_none_such')] });
+      const sameText = (a, aId, b, bId) => typeof a.error === 'string' && typeof b.error === 'string' && a.error.replace(aId, 'X') === b.error.replace(bId, 'X');
+      t.ok('memory.write: 無いチャンネル（id・#名前）も CHANNEL_NOT_FOUND で断る（個人・チームどちらの AI も）',
+        notFound(noneId, 'c_none_such') && notFound(noneName, '#none-such') && notFound(noneTeam, 'c_none_such'), JSON.stringify([noneId, noneName, noneTeam]));
+      t.ok('memory.write: ほかの所のチャンネルの断りは、無いチャンネルの断りと同じ文（channels.get の無いチャンネルとも同じ）',
+        sameText(meToTeam, teamCh, noneId, 'c_none_such') && sameText(meToTeamByName, '#team-room', noneName, '#none-such')
+        && sameText(noneId, 'c_none_such', await asMe('channels.get', { channelId: 'c_none_such' }), 'c_none_such'),
+        JSON.stringify([meToTeam, noneId]));
+
+      // memory.edit も同じ口（本文を変えるときの sources。人が書いた記憶を直すときは guarded だが、確認の前に断る）
+      const target = okMe.result?.id;
+      const editOutside = await mMe('memory.edit', { id: target, text: 'チームの話で書き換える', sources: [srcTeam()] });
+      const editNone = await mMe('memory.edit', { id: target, text: '無いチャンネルで書き換える', sources: [srcMe('c_none_such')] });
+      const editOwn = await mMe('memory.edit', { id: target, text: 'レビューは小さく分けて出す', sources: [srcMe()] });
+      t.ok('memory.edit: sources にほかの所・無いチャンネルを書くと CHANNEL_NOT_FOUND（本文は変わらない）。自分の所の出どころなら直せる',
+        notFound(editOutside, teamCh) && notFound(editNone, 'c_none_such') && editOwn.ok && editOwn.result.text === 'レビューは小さく分けて出す',
+        JSON.stringify([editOutside, editNone, editOwn]));
+
+      // 人が書いた記憶を直すとき（riskOf が guarded）でも、他所の出どころ・無い出どころは承認カードを出す前に CHANNEL_NOT_FOUND で断る
+      const humanWrite = await run(HUMAN, 'memory.write', { layer: LAYER_ME, text: '人が画面から書く', sources: [srcTeam()] }, { ...realMem, actorWorkspaceId: null });
+      t.ok('memory.write: 人の呼び出しは出どころの所で断らない（今までどおり）', humanWrite.ok, JSON.stringify(humanWrite));
+      const humanEntryId = humanWrite.result?.id;
+      const askedMemBefore = asked;
+      const mApprove = { ...realMem, approve: approving.approve };
+      const guardEditId = await run(agent('s_me'), 'memory.edit', { id: humanEntryId, text: '書き換える', sources: [srcTeam()] }, mApprove);
+      const guardEditName = await run(agent('s_me'), 'memory.edit', { id: humanEntryId, text: '書き換える', sources: [srcTeam('#team-room')] }, mApprove);
+      const guardEditNone = await run(agent('s_me'), 'memory.edit', { id: humanEntryId, text: '書き換える', sources: [srcMe('c_none_such')] }, mApprove);
+      t.ok('memory.edit（人が書いた記憶・guarded）: sources に他所（id・#名前）・無いチャンネルを書くと承認カードを出さずに CHANNEL_NOT_FOUND',
+        notFound(guardEditId, teamCh) && notFound(guardEditName, '#team-room') && notFound(guardEditNone, 'c_none_such') && asked === askedMemBefore,
+        JSON.stringify([guardEditId, guardEditName, guardEditNone, asked - askedMemBefore]));
+
+      // 一時チャット（home）は個人のもの: 個人の AI は 'home' を出どころに書け、チームの AI は CHANNEL_NOT_FOUND で断られる
+      const homeCh = await channels.ensureHome();
+      const Q_HOME = '一時チャットでの約束: 朝に確認してから進める';
+      const humanHome = await channels.post({ channelId: homeCh.id, text: `${Q_HOME}こと` }, { kind: 'human' });
+      const srcHome = (channelId = 'home') => ({ kind: 'post', channelId, postId: humanHome.id, quote: Q_HOME });
+      const okHome = await mMe('memory.write', { layer: LAYER_ME, text: '朝に確認してから進める', sources: [srcHome('home')] });
+      const teamHome = await mTeam('memory.write', { layer: LAYER_TEAM, text: '一時チャットの話をチームへ', sources: [srcHome('home')] });
+      const teamHomeId = await mTeam('memory.write', { layer: LAYER_TEAM, text: '一時チャットの話をチームへ（id）', sources: [srcHome(homeCh.id)] });
+      t.ok('memory.write: 一時チャット（home）は個人の AI だけが出どころに書け、チームの AI は CHANNEL_NOT_FOUND（home でも id でも）',
+        okHome.ok && okHome.result.sources?.[0]?.channelId === homeCh.id && notFound(teamHome, 'home') && notFound(teamHomeId, homeCh.id),
+        JSON.stringify([okHome, teamHome, teamHomeId]));
+    } finally {
+      memSvc.stop();
+      for (const b of memBots) bots.splice(bots.indexOf(b), 1);
+    }
 
     // ---- チャンネルの所は古い版の書き直しを通っても残る（保存の欄は、旧版が {...c, ...patch} で書き戻しても消えない）
     const indexFile = path.join(channelsDir, 'index.json');

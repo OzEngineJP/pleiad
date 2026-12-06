@@ -1,3 +1,4 @@
+import { isId } from '../channels/types.mjs';
 import { threadTitle } from '../channels/threads.mjs';
 // bot の記憶（S3）の操作（`memory.*`）。操作の一覧の正本（docs/design.md「操作の一覧」）。id・危険度・口・引数と返りの形の契約は docs/specs/host.md「操作」。
 // handler は `ctx.memory`（core/memory/service.mjs。core/bots-host.mjs の BotHost.opsDeps）を呼ぶ。直のツール（mcp: 'direct'）は足さない（tests/unit/ops-surface.mjs の T4）。
@@ -131,6 +132,30 @@ async function visibleEntry(ctx, who, id) {
 /** AI の呼び出しで、その層がほかのワークスペースの bot のものでないか（人は画面が並べる範囲で足りるので見ない） */
 const layerInWorkspace = async (ctx, layer) => !ctx.workspaceScope?.enforce || await ctx.workspaceScope.botInWorkspace(layer);
 
+/**
+ * 記憶の出どころ（sources）の投稿のチャンネルを、主体のワークスペースのものに限る（AI の呼び出しだけ）。
+ * 出どころの確かめ（core/memory/guard.mjs）は、チャンネルを全部の一覧（ワークスペースを問わない）から引くので、ここで先に狭める。
+ * ほかのワークスペースのチャンネル・無いチャンネルは、どちらも CHANNEL_NOT_FOUND（ほかの op と同じ文）。#名前は見える一覧の中だけで引き、
+ * 引けた id に置き換えて渡す（確かめの側で全部の一覧から引き直さない）
+ */
+async function scopedSources(ctx, sources) {
+  const scope = ctx.workspaceScope;
+  if (!scope?.enforce || !Array.isArray(sources) || !sources.some((src) => src.kind === 'post' && src.channelId)) return sources;
+  const rows = (await ctx.channels?.list?.().catch(() => [])) ?? [];
+  const seen = rows.filter((c) => (c.home ? scope.workspaceId === null : scope.channelVisible(c)));
+  return sources.map((src) => {
+    if (src.kind !== 'post' || !src.channelId) return src;
+    const ref = src.channelId;
+    const name = ref.replace(/^#/, '');
+    const named = seen.filter((c) => c.name === name);
+    const hit = isId(ref, 'channel')
+      ? seen.find((c) => c.id === ref)
+      : seen.find((c) => c.id === ref) ?? named.find((c) => !c.archivedAt) ?? named[0];
+    if (!hit) throw new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale, 'ops.errors.CHANNEL_NOT_FOUND', { id: ref }));
+    return { ...src, channelId: hit.id };
+  });
+}
+
 const callCtx = async (ctx, who) => ({
   sessions: ctx.sessions, botOfSession: ctx.botOfSession, sessionId: who.sessionId, locale: ctx.locale,
   sessionCwd: who.sessionId ? (await ctx.sessionCwd?.(who.sessionId).catch(() => null)) ?? null : null,
@@ -252,13 +277,14 @@ export const memoryOps = [
       // 組み込みの bot（bot なし）は記憶を持たない
       if (who.botId && (await ctx.bots?.get({ botId: who.botId }).catch(() => null))?.plain) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'the built-in agent has no memory' }));
       const layer = layerOf(ctx, who, args.layer);
+      const sources = await scopedSources(ctx, args.sources);
       const call = await callCtx(ctx, who);
       return guarded(ctx, async () => {
         try {
-          return await ctx.memory.write({ layer, text: args.text, why: args.why, sources: args.sources, kind: args.kind, weight: args.weight, status: args.status,
+          return await ctx.memory.write({ layer, text: args.text, why: args.why, sources, kind: args.kind, weight: args.weight, status: args.status,
             tier: args.tier, workspace: args.workspace }, who.author, call);
         } catch (err) {
-          return redirectPromise(ctx, who, err, args);
+          return redirectPromise(ctx, who, err, { text: args.text, sources });
         }
       });
     },
@@ -288,6 +314,7 @@ export const memoryOps = [
       return entry.by?.kind === 'human' && rewrites ? 'guarded' : 'write';
     },
     confirm: async (ctx, args) => {
+      await scopedSources(ctx, args.sources);
       const entry = await ctx.memory.get({ id: args.id });
       const rows = [
         ...(args.text !== undefined ? [{ path: 'text', before: entry?.text ?? null, after: oneLine(args.text) }] : []),
@@ -299,8 +326,9 @@ export const memoryOps = [
     handler: async (ctx, args) => {
       const who = await whoIs(ctx);
       await visibleEntry(ctx, who, args.id);
+      const sources = await scopedSources(ctx, args.sources);
       const call = await callCtx(ctx, who);
-      return guarded(ctx, () => ctx.memory.edit({ id: args.id, text: args.text, why: args.why, sources: args.sources, kind: args.kind, weight: args.weight, status: args.status,
+      return guarded(ctx, () => ctx.memory.edit({ id: args.id, text: args.text, why: args.why, sources, kind: args.kind, weight: args.weight, status: args.status,
         tier: args.tier, workspace: args.workspace }, who.author, call));
     },
   }),
