@@ -1,5 +1,5 @@
 // mac の bundle id 移行の N+1（#134 PR-6 の mac の部分。desktop/mac-migration.cjs）。Electron・実機の鍵束は使わない。
-// safeStorage は身代わり（旧い鍵の暗号文は新しい鍵では開けない）、旧い版の子・security・tccutil は run の身代わり、ファイルは一時のフォルダーの本物。
+// safeStorage は身代わり（旧い鍵の暗号文は新しい鍵では開けない）、旧い版の子・security は run の身代わり、ファイルは一時のフォルダーの本物。
 // 秘密の値（平文）は、ディスクの全ファイルとログのどこにも出ないことも確かめる。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +12,7 @@ const mig = require('../../desktop/mac-migration.cjs');
 const { FLAG } = require('../../desktop/legacy-secrets.cjs');
 
 export const name = 'mac-migration';
-export const title = 'mac の N+1: 名前と userData・秘密の書き直し（子・鍵束の直読み・入れ直し・再試行の上限・.bak）・legacy-app の削除・片付け（Caches・Preferences・TCC）';
+export const title = 'mac の N+1: 名前と userData・秘密の書き直し（子・鍵束の直読み・入れ直し・再試行の上限・.bak）・legacy-app の削除・片付け（Caches・Preferences）';
 
 const OLD = 'old:'; const NEW = 'new:';
 /** 旧い鍵の暗号文（新しい鍵では開けない）と、新しい鍵の暗号文 */
