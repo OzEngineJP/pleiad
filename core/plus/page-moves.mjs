@@ -14,6 +14,8 @@ import { WorkspaceError } from '../workspace-data-core/validation.mjs';
 export function createPageMoves({ session, openLocal, clock = () => new Date(), relayOf = createPlusWorkspacePages }) {
   const running = new Set();
   let current = null;
+  // The last move that ended with its result, kept until the next move starts so that a screen that was away while it ran can show it
+  let finished = null;
 
   /** The Plus relay of the personal workspace. writing: the move writes to Plus, so a workspace that only reads is refused first */
   async function personal({ writing = false } = {}) {
@@ -50,13 +52,15 @@ export function createPageMoves({ session, openLocal, clock = () => new Date(), 
     async move({ pageIds, to, requestId }) {
       const remote = await personal({ writing: to === 'plus' });
       const controller = new AbortController();
-      const entry = { requestId, to, done: 0, total: 0, stopping: false, stoppable: true, controller };
+      const entry = { requestId, to, pageIds, done: 0, total: 0, stopping: false, stoppable: true, controller };
       return withMover(remote, async mover => {
         // mover.move refuses a second move while one runs, before it waits for anything
-        if (!running.size) current = entry;
+        if (!running.size) { current = entry; finished = null; }
         try {
-          return await mover.move({ pageIds, to, requestId, signal: controller.signal,
+          const result = await mover.move({ pageIds, to, requestId, signal: controller.signal,
             progress: (done, total) => { entry.done = done; entry.total = total; }, unstoppable: () => { entry.stoppable = false; } });
+          if (current === entry) finished = { requestId, to, result };
+          return result;
         } finally { if (current === entry) current = null; }
       });
     },
@@ -72,8 +76,8 @@ export function createPageMoves({ session, openLocal, clock = () => new Date(), 
         pending = mover.pending();
         kept = mover.kept();
       } finally { local.close(); }
-      const { requestId, to, done, total, stopping, stoppable } = current ?? {};
-      return { running: current ? { requestId, to, done, total, stopping, stoppable } : null, pending, kept };
+      const { requestId, to, pageIds, done, total, stopping, stoppable } = current ?? {};
+      return { running: current ? { requestId, to, pageIds, done, total, stopping, stoppable } : null, finished, pending, kept };
     },
     /** Stops the running move. It ends with every page where it was, unless it has already passed the point of no return */
     stop({ requestId }) {

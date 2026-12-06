@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t, fmt } from '../../../../i18n.mjs';
 import { estimateTokens } from '../../../../token-estimate.mjs';
 import { MarkdownContent } from '../../../components/MarkdownContent';
@@ -20,7 +20,7 @@ type Target = typeof TARGETS[number];
 
 type Item = {
   id: string; name: string; body: string; target: Target; on: boolean; tag: 'default' | 'linked' | 'custom';
-  modified?: boolean; agents: string[];
+  modified?: boolean; agents: string[]; layer?: { account?: boolean; host?: boolean; accountOn?: boolean | null; from?: Record<string, string> };
 };
 type State = { items: Item[]; agents: { id: string; label: string }[]; routing?: boolean; total: number; heading?: string };
 type Draft = { id: string | null; name: string; body: string; target: Target; agents: string[] };
@@ -31,17 +31,20 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   const place = usePluginPlace();
   useBrands(source);
   const status = useStatus();
-  const { data, error, setData } = useLoad<State | null>(source, () => source.request('plyInstructions', {}), [], !place.noFolder);
+  const { data, error, setData } = useLoad<State | null>(source, () => source.request('plyInstructions', {}), [place.scope], !place.noFolder);
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<Draft | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [fileRows, setFileRows] = useState(0);
   const [fileTokens, setFileTokens] = useState(0);
+  const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (armTimer.current) clearTimeout(armTimer.current); }, []);
   if (place.noFolder) return <NoFolder />;
   const readOnly = place.isFolder;
 
+  const writeScope = place.scope === 'account' ? 'account' : 'host';
   const change = (args: Record<string, unknown>) => status.run(async () => {
-    setData(await source.request('setPlyInstructions', args));
+    setData(await source.request('setPlyInstructions', { ...args, scope: writeScope }));
     return t('context.saved');
   });
   const toggleOpen = (id: string) => setOpened(prev => {
@@ -49,7 +52,17 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
     if (!next.delete(id)) next.add(id);
     return next;
   });
-  const movable = data?.items.filter(i => i.tag !== 'linked') ?? [];
+  // アカウントの範囲では、この PC だけの custom 行は編集できないので出さない（既定とアカウントの行は残す）
+  const visibleItems = data?.items.filter(i => place.scope !== 'account' || i.tag !== 'custom' || i.layer?.account) ?? [];
+  const accountView = place.scope === 'account';
+  // アカウントの範囲では、この PC の上書き（from.on が host）を除いたアカウントの層の値を見せる。
+  // アカウントの層の値は API の layer.accountOn（アカウントに行が無い・古いサーバーのときは重ねた値）
+  const hostOverride = (i: Item) => accountView && Boolean(i.layer?.account) && i.layer?.from?.on === 'host';
+  const accountOn = (i: Item) => (accountView && typeof i.layer?.accountOn === 'boolean' ? i.layer.accountOn : i.on);
+  // アカウントの範囲では、アカウントの層が内容を書き換えた既定の行だけ「編集済み」「既定に戻す」を出す
+  const modifiedHere = (i: Item) => Boolean(i.modified) && (!accountView
+    || ['name', 'body', 'target', 'agents'].some(f => i.layer?.from?.[f] === 'account'));
+  const movable = visibleItems.filter(i => i.tag !== 'linked');
   const move = (id: string, by: number) => {
     const ids = movable.map(i => i.id);
     const from = ids.indexOf(id);
@@ -59,7 +72,12 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
     void change({ action: 'order', ids });
   };
   const askDelete = (id: string) => {
-    if (armed !== id) { setArmed(id); setTimeout(() => setArmed(current => (current === id ? null : current)), CONFIRM_MS); return; }
+    if (armed !== id) {
+      setArmed(id);
+      if (armTimer.current) clearTimeout(armTimer.current);
+      armTimer.current = setTimeout(() => setArmed(current => (current === id ? null : current)), CONFIRM_MS);
+      return;
+    }
     setArmed(null);
     setOpened(prev => { const next = new Set(prev); next.delete(id); return next; });
     void change({ action: 'delete', id });
@@ -74,22 +92,26 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
       <span className="r">{total || t('context.ply.scopePlain')}</span>
     </div>
     {readOnly && <p className="cx-sub">{t('settings.plugins.pcWide')}</p>}
+    {!readOnly && place.scope === 'account' && <p className="cx-sub">{t('settings.plugins.accountReach')}</p>}
     {!data && (error ? <LoadState error={error} loading={false} /> : <p className="cx-empty">{t('context.ply.unavailable')}</p>)}
     {data && <div className={`cx-list${readOnly ? ' ro' : ''}`} role="group" aria-label={t('context.scope.sec.plyInstruction')}>
-      {data.items.map(item => {
+      {visibleItems.map(item => {
         const linked = item.tag === 'linked';
-        const off = !item.on || (linked && !data.routing);
+        const on = accountOn(item);
+        const off = !on || (linked && !data.routing);
+        const override = hostOverride(item);
         const badge = item.tag === 'default'
-          ? (item.modified ? t('context.ply.badge.modified') : t('context.ply.badge.default'))
+          ? (modifiedHere(item) ? t('context.ply.badge.modified') : t('context.ply.badge.default'))
           : linked ? t('context.ply.badge.linked') : '';
-        const sub = [t(`context.ply.target.${item.target}`), linked && !data.routing ? t('context.ply.routingOff') : ''].filter(Boolean).join(' · ');
+        const sub = [t(`context.ply.target.${item.target}`), linked && !data.routing ? t('context.ply.routingOff') : '',
+          override ? (item.on ? t('settings.plugins.hostOverrideOn') : t('settings.plugins.hostOverrideOff')) : ''].filter(Boolean).join(' · ');
         const open = opened.has(item.id);
         const index = movable.findIndex(i => i.id === item.id);
         return <div key={item.id} className="cx-item">
           <div className={`cx-row ag${off ? ' off' : ''}`} data-id={item.id}>
             <Button className="cx-open" aria-expanded={open} onClick={() => toggleOpen(item.id)}>
               <span className="t">
-                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}</span>
+                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}{item.layer?.account && <span className="cbadge">{t('pattern.scope.account')}</span>}</span>
                 <span className="p">{sub}</span>
               </span>
             </Button>
@@ -100,14 +122,14 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
                 aria-label={t('settings.plugins.moveDown', { name: item.name })} title={t('settings.plugins.moveDownShort')}
                 onClick={() => move(item.id, 1)}>↓</Button>
             </span>}
-            {linked ? <span className="cx-sw0" aria-hidden="true" /> : <WholeSwitch state={item.on ? 'true' : 'false'} next={item.on ? 'off' : 'on'}
+            {linked ? <span className="cx-sw0" aria-hidden="true" /> : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'}
               name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : null}
-              onToggle={() => void change({ action: 'toggle', id: item.id, on: !item.on })} />}
+              onToggle={() => void change({ action: 'toggle', id: item.id, on: !on })} />}
             <AgentStrip name={item.name}>
               {data.agents.map(a => {
                 if (linked) return <AgentChip key={a.id} agent={a.id} name={item.name}
                   cell={{ locked: true, on: Boolean(data.routing), reason: 'linked' }} />;
-                if (!item.on) return <AgentChip key={a.id} agent={a.id} cell={null} name={item.name} />;
+                if (!on) return <AgentChip key={a.id} agent={a.id} cell={null} name={item.name} />;
                 const has = item.agents.includes(a.id);
                 if (readOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
                   cell={{ locked: true, on: has, reason: 'readOnly', tip: t('settings.plugins.pcWide') }} />;
@@ -122,8 +144,8 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
               {linked && <Button className="cx-link" onClick={() => source.openDelegation?.()}>{t('context.ply.gotoDelegation')}</Button>}
               {!linked && !readOnly && <>
                 <Button className="btn btn-quiet" onClick={() => setDraft({ id: item.id, name: item.name, body: item.body, target: item.target, agents: [...item.agents] })}>{t('context.ply.edit')}</Button>
-                {item.tag === 'default' && item.modified && <Button className="btn" onClick={() => void change({ action: 'reset', id: item.id })}>{t('context.ply.reset')}</Button>}
-                {item.tag === 'custom' && <Button className="btn" onClick={() => askDelete(item.id)}>{armed === item.id ? t('context.ply.deleteConfirm') : t('context.ply.delete')}</Button>}
+                {item.tag === 'default' && modifiedHere(item) && <Button className="btn" onClick={() => void change({ action: 'reset', id: item.id })}>{t('context.ply.reset')}</Button>}
+                {item.tag === 'custom' && (place.scope === 'account' || !item.layer?.account) && <Button className="btn" onClick={() => askDelete(item.id)}>{armed === item.id ? t('context.ply.deleteConfirm') : t('context.ply.delete')}</Button>}
               </>}
             </div>
           </div>}
