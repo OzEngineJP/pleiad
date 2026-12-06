@@ -702,7 +702,15 @@ export function createMainConversationSelection(ports) {
   }
 
   async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false, hostId = null } = {}) {
-    const targetHost = hostId ?? ports.hostOfSession?.(id) ?? 'local';
+    let targetHost = hostId;
+    if (targetHost == null) {
+      try { targetHost = ports.hostOfSession?.(id) ?? 'local'; } catch (e) {
+        // 2 つ以上のホストが同じ ID を持つ（ambiguous-id）。どちらかへ黙って振らず、何も開かないまま黙りもしない
+        if (e?.code !== 'ambiguous-id') throw e;
+        sys(html.t("chat.sys.historyFailed", { error: e.message }));
+        return;
+      }
+    }
     const currentHost = ports.currentHostId?.() ?? 'local';
     const sameTarget = id === state.current && targetHost === currentHost;
     if (state.busy || (sameTarget && keepUpTo === undefined && !reload && !retry)) return;

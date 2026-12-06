@@ -8,6 +8,7 @@
 //     承認モードでグローバルの既定は変えない。
 // 見た目（150ms 後の弧・待機文言）は tests/unit/composer-wait.mjs、送った発言の吹き出しは tests/unit/send-display.mjs、ブラウザーでは tests/browser/composer-loading.cjs。
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
+import { createHostRouter } from '../../web/host-router.mjs';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
 import { cutFunction, openBridge, readWeb } from '../lib/cut-source.mjs';
@@ -59,7 +60,8 @@ export default async function (t) {
   // 偽の cmd。newSession・loadSession は手で返す。saveDraft・sendMessage は記録してすぐ返す
   const calls = [];
   const waiting = [];
-  let holdSave = null;   // saveDraft の応答を止める
+  const sysNotes = [];   // 会話の面に出す一言（sys）
+  let holdSave = null;  // saveDraft の応答を止める
   let failSave = null;   // saveDraft をこのメッセージで失敗させる
   let holdSend = null;   // sendMessage の応答を止める（遅い送信受理テスト用）
   let holdChildHosts = null; // sessions.setChildHosts の応答を止める（送信との順序テスト用）
@@ -144,7 +146,7 @@ export default async function (t) {
     }, loadHistory: createSessionStore({ cmd }).loadHistory, retainPlan, historyPane: { backfill: null, paintBefore: null, painting: false, olderFail: null },
     taskChromeRows: new Map(), chromeWindowRows: [], sessionContext: { isOpen: () => false }, rightPane: { isOpen: () => false },
     repaintTasks: noop,
-    cancelBackfill: noop, maybeLoadOlder: noop, hideOlder: noop, splitFirstPaint: () => null, paintedFloor: () => 0, requestAnimationFrame: noop, loadBranches: (id) => context.branches.load(id), retainThread: noop, holdReading: noop, t: (k, params) => params?.error ? `${k}: ${params.error}` : k, html: { t: k => k }, sys: noop, escText: x => x, NL: '\n',
+    cancelBackfill: noop, maybeLoadOlder: noop, hideOlder: noop, splitFirstPaint: () => null, paintedFloor: () => 0, requestAnimationFrame: noop, loadBranches: (id) => context.branches.load(id), retainThread: noop, holdReading: noop, t: (k, params) => params?.error ? `${k}: ${params.error}` : k, html: { t: (k, p) => (p?.error ? `${k}: ${p.error}` : k) }, sys: (message) => sysNotes.push(message), escText: x => x, NL: '\n',
     creatingSession: null, freshSessionId: null,
     scheduleSessionPaint: noop, paintWorktreeLines: noop, syncWorkResume: noop,
     refreshWorktree: async () => {}, activeBackendId: () => 'fake',
@@ -915,6 +917,60 @@ export default async function (t) {
       await retryingSame;
       t.ok('元の会話と作成先が同じホスト（host-b）のときは、引き継ぎを保つため保存を飛ばす',
         savedCalls.length === 0, JSON.stringify(savedCalls));
+    } finally {
+      Object.assign(context, prev);
+    }
+  }
+
+  // 6. U-3-2b 後続の後追い 1: 手元の一覧の行から開く会話は、同じ ID を名乗った別のホストへ振らない（本物の createHostRouter）
+  {
+    const prev = {
+      hostOfSession: context.hostOfSession, currentHostId: context.currentHostId, setCurrentHost: context.setCurrentHost,
+      noteSessionHost: context.noteSessionHost,
+    };
+    const routed = [];
+    const router = createHostRouter({
+      localHostId: () => 'host-local',
+      localRequestHost: async (command, args) => { routed.push({ host: 'local', command, sessionId: args.sessionId }); return {}; },
+      hostConnections: { hostConnection: (id) => ({ hostId: id, kind: 'desktop', state: 'ready', generation: 1,
+        command: async (command, args) => { routed.push({ host: id, command, sessionId: args.sessionId }); return {}; } }) },
+    });
+    context.hostOfSession = (id) => router.hostOfSession(id);
+    context.currentHostId = () => router.currentHostId;
+    context.setCurrentHost = (hostId, id) => router.setCurrent(hostId, id);
+    context.noteSessionHost = (id, hostId) => router.noteSessionHost(id, hostId);
+    try {
+      // 6-1. 別のホストが 1 度名乗った手元の会話を、一覧の行（hostId 'local' を渡す）から開くと手元へ行く
+      router.recordEvent('host-b', { type: 'status', sessionId: 's_local_dup' });
+      await switchTo(a.id);
+      const opening = run("openFromSearch('s_local_dup', null, 'local')");
+      await reply('loadSession', { messages: [] });
+      await opening;
+      await settle();
+      await router.requestHost('sendMessage', { sessionId: 's_local_dup', prompt: 'x' });
+      t.ok('別のホストが名乗った手元の会話を、hostId local で開くと手元の会話になり、以後の送信も手元へ行く',
+        state.current === 's_local_dup' && router.currentHostId === 'local'
+        && routed.at(-1)?.host === 'local' && routed.at(-1)?.command === 'sendMessage', JSON.stringify({ current: state.current, routed }));
+
+      // 6-2. 2 つのホストが持つ ID を hostId なしで開くと、どちらへも振らず、失敗の一言を出す（黙って何も開かない状態にしない）
+      router.recordEvent('host-b', { type: 'status', sessionId: 's_both' });
+      router.recordEvent('host-c', { type: 'status', sessionId: 's_both' });
+      for (const [label, open] of [['select', () => run("select('s_both')")], ['openConversation', () => run("openConversation('s_both')")]]) {
+        if (state.current !== a.id) await switchTo(a.id);
+        sysNotes.length = 0;
+        calls.length = 0;
+        routed.length = 0;
+        const result = await open().then(() => null, error => error);
+        await settle();
+        t.ok(`${label}: 2 つのホストが持つ ID を hostId なしで開くと、失敗の一言（historyFailed）を出し、どこも開かない`,
+          result === null && sysNotes.length === 1 && sysNotes[0].startsWith('chat.sys.historyFailed')
+          && state.current === a.id && !calls.some(c => c.command === 'loadSession'),
+          JSON.stringify({ result: String(result), sysNotes, current: state.current, calls: calls.map(c => c.command) }));
+      }
+      // 6-3. ambiguous-id 以外の失敗は握りつぶさない
+      context.hostOfSession = () => { throw new Error('boom'); };
+      const boom = await run("select('s_boom')").then(() => null, error => error);
+      t.ok('ambiguous-id 以外の例外は、そのまま呼び出し元へ出る', boom?.message === 'boom');
     } finally {
       Object.assign(context, prev);
     }
