@@ -59,7 +59,7 @@ export default async function test(t) {
   } catch (error) { t.ok('fake fixture はプロセスをまたいで session list を保持', false, error.stack); }
   finally { await reopened.close(); }
 
-  // 設定の値の断り（-32602）には、どの設定かだけの印を付ける。wire の message は外へ出さない
+  // 設定の値の断り（-32602）には、どの設定かだけの印を付ける。message は伏せて切った文だけを載せる（data は載せない）
   const configRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-devin-acp-config-'));
   const config = launch(configRoot);
   try {
@@ -68,7 +68,7 @@ export default async function test(t) {
     const refused = await config.call('session/set_config_option', { sessionId, configId: 'model', value: 'swe-2-1-high' }).catch(e => e);
     const otherFailure = await config.call('session/load', { sessionId: 'missing-session' }).catch(e => e);
     t.ok('set_config_option の -32602 は configRejected（configId だけ）を付け、ほかの失敗には付けない',
-      refused?.code === -32602 && JSON.stringify(refused.configRejected) === JSON.stringify({ option: 'model' }) && !refused.message.includes('swe-2-1-high')
+      refused?.code === -32602 && JSON.stringify(refused.configRejected) === JSON.stringify({ option: 'model' }) && refused.message.includes('swe-2-1-high')
         && otherFailure instanceof Error && !('configRejected' in otherFailure),
       JSON.stringify({ code: refused?.code, message: refused?.message, mark: refused?.configRejected, other: otherFailure?.configRejected }));
   } finally { await config.close(); await fs.rm(configRoot, { recursive: true, force: true }); await fs.rm(root, { recursive: true, force: true }); }
@@ -245,12 +245,12 @@ export default async function test(t) {
         const originalWrite = callbacks.proc.stdin.write.bind(callbacks.proc.stdin);
         callbacks.proc.stdin.write = (chunk, ...rest) => { const frame = JSON.parse(String(chunk)); if (frame.error) wire.push(frame.error); return originalWrite(chunk, ...rest); };
         const { sessionId } = await callbacks.call('session/new', { cwd: process.cwd() });
-        await assert.rejects(callbacks.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: '[permission]' }] }), { message: 'Devin ACP request failed' });
+        await assert.rejects(callbacks.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: '[permission]' }] }), error => error.message.includes('Devin ACP client request failed') && !error.message.includes(secret) && !error.message.includes('invalid.test'));
         assert.deepEqual(wire, [{ code: code === -32602 ? -32602 : -32603, message: 'Devin ACP client request failed' }]);
         const failed = callbacks.call('session/list', {});
-        inject(callbacks, { jsonrpc: '2.0', id: `pleiad-${callbacks.nextId}`, error: { code: -32042, message: secret, data: { token: secret } } });
-        await assert.rejects(failed, error => error.message === 'Devin ACP request failed' && error.code === -32042 && !Object.hasOwn(error, 'data') && !JSON.stringify(error).includes(secret));
-        t.ok(`callback と受信 RPC error の本文・data を公開せず許可した code だけ返す（${code}）`, true);
+        inject(callbacks, { jsonrpc: '2.0', id: `pleiad-${callbacks.nextId}`, error: { code: -32042, message: `rejected token=${secret}`, data: { token: secret } } });
+        await assert.rejects(failed, error => error.message.includes('rejected token=***') && error.code === -32042 && !Object.hasOwn(error, 'data') && !JSON.stringify(error).includes(secret));
+        t.ok(`callback の本文は AI のサービスへ返さず、受信 RPC error は伏せた文面だけで data を公開せず許可した code だけ返す（${code}）`, true);
       } finally { await callbacks.close(); }
     }
 
@@ -267,11 +267,11 @@ export default async function test(t) {
     const initFailure = path.join(scratch, 'initialize-failure.mjs');
     await fs.writeFile(initFailure, [
       "import readline from 'node:readline';",
-      "readline.createInterface({input:process.stdin}).on('line', line => { const m=JSON.parse(line); process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-32000,message:'SYNTHETIC_ACP_SECRET',data:{token:'SYNTHETIC_ACP_SECRET'}}})+'\\n'); });",
+      "readline.createInterface({input:process.stdin}).on('line', line => { const m=JSON.parse(line); process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,error:{code:-32000,message:'init refused token=SYNTHETIC_ACP_SECRET',data:{token:'SYNTHETIC_ACP_SECRET'}}})+'\\n'); });",
     ].join('\n'));
     const init = launch('', { command: [process.execPath, initFailure] });
     try {
-      await assert.rejects(init.start(), { message: 'Devin ACP request failed', code: -32000 });
+      await assert.rejects(init.start(), error => error.code === -32000 && error.message.includes('init refused token=***') && !error.message.includes(secret));
       await assert.rejects(init.start(), /closed/);
       t.ok('initialize 失敗後の start は古い Promise を再利用しない', true);
     } finally { await init.close(); }
