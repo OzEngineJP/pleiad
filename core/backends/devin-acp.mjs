@@ -27,7 +27,7 @@ export class DevinAcp extends AcpClient {
       // session/update 以外の通知。要求（id 付き）は基底が処理する
       routeNotification: (method, params, opts) => this.onNotification(method, params, opts),
       decorateError: (reject, { error, method, params }) => {
-        // 構造化した安全な印だけを載せる（wire の message/data/trace id はここから外へ出さない）
+        // 構造化した安全な印だけを載せる（伏せて切った文面と追跡用 ID は基底が載せる。ここでは wire の data を丸ごと渡さない）
         const limit = acpTurnLimit(error);
         if (limit) reject.backendLimit = limit;
         // 設定の値を CLI が断った印（-32602 Invalid params）。どの設定か（configId）だけを載せ、
