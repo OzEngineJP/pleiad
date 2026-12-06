@@ -194,6 +194,7 @@ async function relayModel(frame, config, getKey, write, signal) {
   }
   const response = await fetch(config.url, { method: 'POST', headers,
     body: JSON.stringify(body), signal, redirect: 'error' });
+  if (response.status === 401 && config.managed) getKey.invalidate?.(key);
   // The body of an upstream error can include credentials. Send only the status.
   await write({ type: 'model.headers', id: frame.id, status: response.status,
     headers: { 'content-type': response.headers.get('content-type') || 'application/json' } });
@@ -365,6 +366,8 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
       config = { model, protocol: 'openai', url: plus.url, managed: true, openRouter: true, vision: catalog[model].vision === true, windowTokens: catalog[model].context };
       // 払うワークスペースと使った人（料金 v2）。billing の無い呼び出し（古い呼び元）は今までどおり個人
       getKey = requestSignal => plus.authorization(model, requestSignal, billing);
+      // チャットが券を断ったら（401。PC の時計のずれ・券の失効）、その券は使い回さず次の呼びで取り直す
+      getKey.invalidate = key => plus.invalidate?.(key);
     }
     if (!config.model) throw new Error('Select a Pleiad Agent model');
     if (!internal) await mkdir(homeDir, { recursive: true });

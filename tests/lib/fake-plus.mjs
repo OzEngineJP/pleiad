@@ -60,6 +60,8 @@ const b64url = buf => Buffer.from(buf).toString('base64').replace(/\+/g, '-').re
 const b64urlToBuf = s => Buffer.from(String(s ?? '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
 const readBody = async req => { const chunks = []; for await (const c of req) chunks.push(c); return Buffer.concat(chunks).toString('utf8'); };
 const json = (res, status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
+// installFakePlusModels の外から使う誤り（startFakePlus の中の err と同じ形）。これが無いと、券の口の 403 が ReferenceError で落ちる
+const err = (res, status, code, message, extra = {}, headers = {}) => json(res, status, { error: { code, message, ...extra } }, headers);
 const ED25519_SPKI = Buffer.from('302a300506032b6570032100', 'hex');
 const edPublic = raw => crypto.createPublicKey({ key: Buffer.concat([ED25519_SPKI, raw]), format: 'der', type: 'spki' });
 const B64U32_RX = /^[A-Za-z0-9_-]{43}$/;
@@ -1063,12 +1065,20 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
       const body = JSON.parse(await readBody(req));
       if (req.headers.authorization !== 'Bearer ' + desktopToken) return err(res, 401, 'unauthenticated', 'desktop identity');
       v2.issued.push(body);
-      if (!plus.state.tickets.some(row => row.purpose === 'model' && row.pcProof === body.pcProof)) return err(res, 403, 'pc_proof', 'pc proof');
+      // 本物と同じ順: PC の証明（外された PC の証明は pc_proof） → その PC が組織に入っているか（pc_hosts） → 禁止・用途・使った人
+      const proofRow = plus.state.tickets.find(row => row.purpose === 'model' && row.pcProof === body.pcProof);
+      if (!proofRow || plus.state.hostsRemoved[proofRow.hostId]) return err(res, 403, 'pc_proof', 'pc proof');
       if (![runtime.tenantId, ...v2.tenants.map(row => row.id)].includes(body.tenantId)) return err(res, 403, 'pc_not_in_workspace', 'workspace');
+      // v2.pcHosts: { [tenantId]: [hostId] }。書いた組織は、その PC だけが入っている（無い組織は PC を問わない）
+      if (body.tenantId !== runtime.tenantId && v2.pcHosts?.[body.tenantId] && !v2.pcHosts[body.tenantId].includes(proofRow.hostId)) {
+        return err(res, 403, 'pc_not_in_workspace', 'workspace');
+      }
       if (v2.deny?.[body.tenantId]) return err(res, 403, v2.deny[body.tenantId], 'denied');
       if (body.model !== model || !['conversation', 'title', 'suggestions', 'compaction', 'judge', 'computer', 'voice'].includes(body.purpose)) {
         return err(res, 400, 'bad_request', 'model or purpose');
       }
+      // 呼んだ人（PC の証明の uid）と別の人を使った人にするには、その人の証明が要る（U-1-9 で送る）。v2.actorProof = 'accepted' は、証明を見ずに通す印
+      if (body.actorUid && body.actorUid !== proofRow.uid && !body.actorProof && v2.actorProof !== 'accepted') return err(res, 403, 'actor_proof_required', 'actor proof');
       if (body.actorUid && v2.actors && !v2.actors.includes(body.actorUid)) return err(res, 403, 'actor_not_allowed', 'actor');
       const ticket = crypto.randomUUID();
       tickets.set(ticket, { tenantId: body.tenantId, purpose: body.purpose, once: false });

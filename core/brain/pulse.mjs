@@ -255,7 +255,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     let out;
     try {
       out = await host.internalCall({ kind: 'pulse', backend: base, prompt, model, effort, mode, cwd, locale: locale(), botId: bot.id, accountId, ...(endpoint ? { endpoint } : {}),
-        billing: turnBilling({ workspaceId: bot.workspaceId, bot: true, internal: true }) });
+        billing: turnBilling({ workspaceId: bot.workspaceId, unavailable: bot.workspaceUnavailable === true, bot: true, internal: true }) });
     } catch (e) {
       // 上限の印（backendLimit）は枠に記録して、次の候補へ進ませる（記録できない（解除時刻がもう過ぎている）ときは、ふつうの失敗）
       const limit = limitOf(e);

@@ -1,6 +1,6 @@
 // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）: 払うワークスペースは会話の記録の値だけ、出どころの優先、使った人は文字列だけ。
 import assert from 'node:assert/strict';
-import { turnBilling } from '../../core/plus/turn-billing.mjs';
+import { turnBilling, conversationBilling } from '../../core/plus/turn-billing.mjs';
 import { RUN_ARG_PLUMBING } from '../../core/backends/contract.mjs';
 
 export const name = 'plus-turn-billing';
@@ -33,4 +33,21 @@ export default async function (t) {
 
   assert.ok(RUN_ARG_PLUMBING.has?.('billing') ?? RUN_ARG_PLUMBING.includes?.('billing'));
   t.ok('billing はバックエンドの契約の配管の引数に登録されている', true);
+
+  // 会話の記録から払い先を読む: 記録があって workspaceId が無いときだけ個人。読めない・記録が無いときは個人へ寄せず unavailable
+  assert.equal(turnBilling({ unavailable: true }).unavailable, true);
+  assert.ok(!('unavailable' in turnBilling()));
+  const rows = { org: { found: true, workspaceId: W }, mine: { found: true, workspaceId: null }, none: { found: false, workspaceId: null } };
+  const lookup = async id => { if (id === 'broken') throw new Error('unreadable'); return rows[id] ?? rows.none; };
+  assert.deepEqual(await conversationBilling(lookup, 'org', { purpose: 'title', internal: true }),
+    { tenantId: W, purpose: 'title', source: 'internal' });
+  assert.deepEqual(await conversationBilling(lookup, 'mine'), { tenantId: null, purpose: 'conversation', source: 'conversation' });
+  for (const id of ['none', 'broken']) {
+    const b = await conversationBilling(lookup, id, { actorUid: 'u1', bot: true });
+    assert.deepEqual(b, { tenantId: null, actorUid: 'u1', purpose: 'conversation', source: 'bot', unavailable: true });
+  }
+  assert.deepEqual(await conversationBilling(lookup, null), { tenantId: null, purpose: 'conversation', source: 'conversation' });
+  assert.equal((await conversationBilling(lookup, 'org', { workspaceId: 'forged', unavailable: true })).tenantId, W, '呼び側の workspaceId・unavailable は読まない');
+  assert.ok(!('unavailable' in await conversationBilling(lookup, 'org', { unavailable: true })));
+  t.ok('会話の記録が読めない・無いときは個人へ寄せず unavailable。記録があって workspaceId が無い会話だけ個人', true);
 }

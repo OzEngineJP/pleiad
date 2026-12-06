@@ -238,10 +238,16 @@ export async function conversationWorkspaceAccess(workspaceId) {
   };
 }
 
-export async function conversationWorkspaceId(id) {
+/** 会話の記録があるか（found）と、その会話のワークスペース（記録が無い・個人は null）。AI の料金を払う先を決めるときは、「記録があって workspaceId が無い」（個人）と「記録が読めない・無い」を区別する */
+export async function conversationWorkspaceLookup(id) {
   const entries = await all();
   const owner = Object.hasOwn(entries, id) ? id : await hostConversationOfNative(id);
-  return owner && Object.hasOwn(entries, owner) ? entries[owner].info?.workspaceId ?? null : null;
+  if (!owner || !Object.hasOwn(entries, owner)) return { found: false, workspaceId: null };
+  return { found: true, workspaceId: entries[owner].info?.workspaceId ?? null };
+}
+
+export async function conversationWorkspaceId(id) {
+  return (await conversationWorkspaceLookup(id)).workspaceId;
 }
 
 /** ネイティブの会話 id を持つ Pleiad の会話 id。無ければ null */

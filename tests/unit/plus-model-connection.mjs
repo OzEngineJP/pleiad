@@ -72,7 +72,8 @@ export default async function (t) {
     const hostId = hostIdFor(pc.publicKey);
     plus.state.hosts[hostId] = { hostId, publicKey: b64url(pc.publicKey), name: 'desk', platform: 'win32', online: true, lastSeenAt: null,
       syncPublicKey: null, createdAt: new Date().toISOString(), deviceCount: 0, uid: UID };
-    const v2 = { tenants: [{ id: ORG, kind: 'organization' }], actors: ['member-2'] };
+    // actorProof: 'accepted' = 使った人の証明（U-1-9）を見ずに通す Plus。既定の Plus は別の人の使用に証明を求める（下で確かめる）
+    const v2 = { tenants: [{ id: ORG, kind: 'organization' }], actors: ['member-2'], actorProof: 'accepted' };
     installFakePlusModels(plus, { upstream: plus.url + '/unused', upstreamKey: 'unused', runtime, desktopToken, v2 });
     plus.state.modelTickets = true;
     const PERSONAL = runtime.tenantId;
@@ -80,14 +81,16 @@ export default async function (t) {
     const real = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => desktopToken });
     const seen = [];                 // { method, path, body }
     const inject = [];               // { path, error }: その道の次の 1 回をこの誤りで落とす
+    const hold = { promise: null };  // 真の間、券の口の返事を止める（途中で forget() する試験）
     const client = { async request(method, path, options = {}) {
       seen.push({ method, path, body: options.body });
       const at = inject.findIndex(row => row.path === path);
       if (at >= 0) throw inject.splice(at, 1)[0].error;
+      if (hold.promise && path === '/v1/workspace-model-tickets') await hold.promise;
       return real.request(method, path, options);
     } };
     const clock = { off: 0 };
-    const make = (extra = {}) => createPlusModelConnection({ apiBase: plus.url, client, now: () => Date.now() + clock.off,
+    const make = (extra = {}) => createPlusModelConnection({ apiBase: plus.url, client, now: () => Date.now() + clock.off, log: () => {},
       identity: async () => ({ hostId, publicKey: pc.publicKey, privateKey: pc.privateKey }), ...extra });
     const signal = () => new AbortController().signal;
     const posts = path => seen.filter(row => row.method === 'POST' && row.path === path);
@@ -233,6 +236,161 @@ export default async function (t) {
       clock.off = v2.clockOffsetMs = 0;
     }
     t.ok('古い Plus（券の口の 404・証明の段の 400）は 5 分覚え、個人は今までの口と同じ本文で、組織・使った人が別なら待つ（plus_update_waiting）', true);
+
+    // 外された PC（墓石）: 個人の使った人なしだけ今までの口（持ち主の個人から払う）。組織・別の人は個人へ回さず pc_removed で止める
+    {
+      const lines = [];
+      plus.state.hostsRemoved[hostId] = true;
+      try {
+        conn = make({ log: line => lines.push(line) });
+        reset();
+        const viaOld = await conn.authorization('fixture', signal(), { tenantId: PERSONAL });
+        assert.equal(viaOld.headers['x-pleiad-tenant'], PERSONAL);
+        assert.deepEqual(posts('/v1/model-tickets').map(row => row.body), [{ tenantId: PERSONAL, model: 'fixture', purpose: 'conversation' }]);
+        assert.equal(conn.oldPlus(), false, '外された PC は古い Plus と覚えない');
+        const challenges = posts('/v1/tickets/challenge').length;
+        await assert.rejects(conn.authorization('fixture', signal(), { tenantId: ORG }), error => error instanceof PlusModelError && error.code === 'pc_removed');
+        await assert.rejects(conn.authorization('fixture', signal(), { tenantId: PERSONAL, actorUid: 'member-2' }), error => error.code === 'pc_removed');
+        assert.equal(posts('/v1/model-tickets').length, 1, '組織・別の人の呼びは個人の口へ回さない');
+        assert.equal(posts('/v1/workspace-model-tickets').length, 0);
+        assert.equal(posts('/v1/tickets/challenge').length, challenges, 'PC ごとの覚えの間は Plus に聞き直さない');
+        await conn.authorization('fixture', signal(), { tenantId: PERSONAL, purpose: 'title', source: 'internal' });
+        assert.equal(posts('/v1/model-tickets').length, 2, '個人は外された間も今までの口で続く');
+        assert.ok(lines.some(line => line.includes('pc_removed')), '止めた理由のコードを記録に残す');
+        assert.ok(lines.every(line => !line.includes(ORG) && !line.includes(PERSONAL) && !line.includes(hostId)), '記録に ID を載せない');
+        // 覚えは PC ごと: 別の PC は影響を受けない
+        const other = generateKeyPair();
+        const otherHost = hostIdFor(other.publicKey);
+        plus.state.hosts[otherHost] = { ...plus.state.hosts[hostId], hostId: otherHost, publicKey: b64url(other.publicKey) };
+        const sibling = make({ identity: async () => ({ hostId: otherHost, publicKey: other.publicKey, privateKey: other.privateKey }) });
+        reset();
+        assert.ok((await sibling.authorization('fixture', signal(), { tenantId: ORG })).key);
+        assert.equal(v2.issued.length, 1);
+        delete plus.state.hosts[otherHost];
+        // 証明を持っている間に外された: 予約の 403 pc_proof → 取り直しの 403 host_removed でも同じ
+        plus.state.hostsRemoved[hostId] = false;
+        conn = make();
+        await conn.authorization('fixture', signal(), { tenantId: ORG });
+        plus.state.hostsRemoved[hostId] = true;
+        reset();
+        await assert.rejects(conn.authorization('fixture', signal(), { tenantId: ORG, purpose: 'title', source: 'internal' }), error => error.code === 'pc_removed');
+        assert.equal(posts('/v1/workspace-model-tickets').length, 1);
+        assert.equal(posts('/v1/tickets/challenge').length, 1);
+        assert.equal(posts('/v1/model-tickets').length, 0);
+        const viaOldAgain = await conn.authorization('fixture', signal(), { tenantId: PERSONAL, purpose: 'title', source: 'internal' });
+        assert.equal(viaOldAgain.headers['x-pleiad-tenant'], PERSONAL);
+        assert.equal(posts('/v1/model-tickets').length, 1);
+        // 覚えは 60 秒で切れる（登録し直しを拾う）
+        plus.state.hostsRemoved[hostId] = false;
+        clock.off = v2.clockOffsetMs = 61_000;
+        reset();
+        assert.ok((await conn.authorization('fixture', signal(), { tenantId: ORG, purpose: 'suggestions', source: 'internal' })).key);
+        clock.off = v2.clockOffsetMs = 0;
+      } finally { plus.state.hostsRemoved[hostId] = false; clock.off = v2.clockOffsetMs = 0; }
+    }
+    t.ok('外された PC（墓石 403 host_removed）: 個人で使った人が無い呼びだけ今までの口、組織・別の人は pc_removed で止めて個人へ回さない。古い Plus とは覚えず、PC ごとに覚える', true);
+
+    // 登録の無い PC（証明の段の 404）: 古い Plus とは別。個人は今までの口、組織は pc_not_registered
+    {
+      const saved = plus.state.hosts[hostId];
+      delete plus.state.hosts[hostId];
+      try {
+        conn = make();
+        reset();
+        await conn.authorization('fixture', signal(), { tenantId: PERSONAL });
+        assert.equal(posts('/v1/model-tickets').length, 1);
+        assert.equal(conn.oldPlus(), false, '証明の段の 404 は古い Plus の印ではない');
+        await assert.rejects(conn.authorization('fixture', signal(), { tenantId: ORG }), error => error instanceof PlusModelError && error.code === 'pc_not_registered');
+        assert.equal(posts('/v1/workspace-model-tickets').length, 0);
+        assert.equal(posts('/v1/model-tickets').length, 1);
+      } finally { plus.state.hosts[hostId] = saved; }
+      // 券の口の 404 だけが古い Plus の印
+      conn = make();
+      inject.push({ path: '/v1/workspace-model-tickets', error: status('not_found', 404) });
+      await conn.authorization('fixture', signal(), { tenantId: PERSONAL });
+      assert.equal(conn.oldPlus(), true);
+    }
+    t.ok('証明の段の 404（PC の登録が無い）は pc_not_registered（個人は今までの口、組織は止める）。古い Plus の覚えは券の口の 404 だけ', true);
+
+    // 払う先を読めなかったターン（billing.unavailable）は、券を取る前に止める。個人へ寄せない
+    {
+      const lines = [];
+      conn = make({ log: line => lines.push(line) });
+      reset();
+      await assert.rejects(conn.authorization('fixture', signal(), { tenantId: null, unavailable: true, purpose: 'title', source: 'internal' }),
+        error => error instanceof PlusModelError && error.code === 'workspace_unavailable');
+      assert.equal(seen.length, 0, 'Plus へは何も送らない');
+      assert.ok(lines.some(line => line.includes('workspace_unavailable')));
+      const cloudConn = createPlusModelConnection({ apiBase: plus.url, client, cloud: true, runtime, log: () => {} });
+      await assert.rejects(cloudConn.authorization('fixture', signal(), { unavailable: true }), error => error.code === 'workspace_unavailable');
+      assert.equal(seen.length, 0);
+    }
+    t.ok('払う先を読めなかったターンは workspace_unavailable で、券の要求を出さずに止める（クラウドも）', true);
+
+    // 別の人の使用には証明が要る Plus（U-1-9 の前）: そのまま止め、古い口・個人へは落とさない
+    {
+      v2.actorProof = undefined;
+      try {
+        conn = make();
+        reset();
+        await assert.rejects(conn.authorization('fixture', signal(), { tenantId: ORG, actorUid: 'member-2' }), error => error.code === 'actor_proof_required');
+        assert.equal(posts('/v1/model-tickets').length, 0);
+        assert.equal(conn.oldPlus(), false);
+        assert.ok((await conn.authorization('fixture', signal(), { tenantId: ORG })).key, '呼んだ人本人の呼びは通る');
+      } finally { v2.actorProof = 'accepted'; }
+    }
+    t.ok('別の人を使った人にする呼びに証明が要る Plus では actor_proof_required のまま止まる（個人へ落とさない）', true);
+
+    // PC の時計に頼らない使い回し: Plus の expiresAt が遠くても、受け取ってから 50 秒（40 秒で取り直し）
+    {
+      clock.off = -30_000;                  // PC の時計が Plus より 30 秒遅れている（券の expiresAt が 90 秒先に見える）
+      conn = make();
+      reset();
+      const early = await conn.authorization('fixture', signal(), { tenantId: ORG });
+      clock.off = -30_000 + 30_000;         // 30 秒たつ: まだ使い回す
+      assert.equal((await conn.authorization('fixture', signal(), { tenantId: ORG })).key, early.key);
+      clock.off = -30_000 + 45_000;         // 45 秒たつ: Plus の expiresAt はまだ先に見えるが、受け取ってから 50 秒の期限が 10 秒を切る
+      const late = await conn.authorization('fixture', signal(), { tenantId: ORG });
+      assert.notEqual(late.key, early.key);
+      assert.equal(v2.issued.length, 2);
+      // チャットが 401 で断った券は使い回さない
+      conn.invalidate(late.key);
+      const again = await conn.authorization('fixture', signal(), { tenantId: ORG });
+      assert.notEqual(again.key, late.key);
+      assert.equal(v2.issued.length, 3);
+      clock.off = 0;
+    }
+    t.ok('券の使い回しは expiresAt と「受け取ってから 50 秒」の早いほう（PC の時計が遅れていても 60 秒を超えない）。401 の券は捨てる', true);
+
+    // 使い回しの鍵に出どころ（source）を含める
+    conn = make();
+    reset();
+    await conn.authorization('fixture', signal(), { tenantId: ORG, source: 'conversation' });
+    await conn.authorization('fixture', signal(), { tenantId: ORG, source: 'bot' });
+    assert.deepEqual(v2.issued.map(row => row.source), ['conversation', 'bot']);
+    await conn.authorization('fixture', signal(), { tenantId: ORG, purpose: 'compaction', source: 'conversation' });
+    assert.equal(v2.issued.at(-1).purpose, 'compaction');
+    t.ok('出どころが違えば別の券（使用量の内訳が混ざらない）。圧縮の用途 compaction もそのまま送る', true);
+
+    // forget() と飛んでいる要求: 前のサインインの要求の結果は覚えに入れない
+    {
+      conn = make();
+      reset();
+      let release;
+      hold.promise = new Promise(resolve => { release = resolve; });
+      const pending = conn.authorization('fixture', signal(), { tenantId: ORG });
+      for (let i = 0; i < 400 && !posts('/v1/workspace-model-tickets').length; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      assert.equal(posts('/v1/workspace-model-tickets').length, 1, '券の要求が飛んでいる');
+      conn.forget();
+      hold.promise = null;
+      release();
+      assert.ok((await pending).key, '飛んでいた呼び自身は券を受け取る');
+      const next = await conn.authorization('fixture', signal(), { tenantId: ORG });
+      assert.equal(v2.issued.length, 2, '前の世代の券は覚えに入っていない');
+      assert.equal(seen.filter(row => row.path === '/v1/tenants').length, 2, '一覧も前の世代の結果を覚えない');
+      assert.ok(next.key);
+    }
+    t.ok('forget() の後に返った前の世代の要求（券・一覧・証明）は覚えに入れない', true);
 
     // この PC の鍵が無い: 個人（使った人が本人）は今までの口、組織・別の人の使用は止める
     conn = make({ identity: async () => null });
