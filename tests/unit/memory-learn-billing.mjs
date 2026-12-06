@@ -10,6 +10,8 @@ import { backend as fake } from '../../core/backends/fake.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { createMemoryLearner } from '../../core/memory/learn.mjs';
+import { openData } from '../../core/data-schema.mjs';
+import { memoryStateTable } from '../../core/db.mjs';
 import { PlusError } from '../../core/plus/client.mjs';
 import { PlusModelError } from '../../core/plus/model-connection.mjs';
 import { clock } from '../../core/routines/clock.mjs';
@@ -143,6 +145,12 @@ export default async function (t) {
   await refusalKeyDistinguishesBackends(t);
   await refusalOfInactivePayerNotRecorded(t);
   await sortStatusReturnsToGoingWhenNewPayerRefusedAfterDone(t);
+  await learnSplitsPersonalBotsByBackend(t);
+  await learnSplitsOrgBotsByBackend(t);
+  await legacyPayerCursorsAndBillingSkips(t);
+  await sortStatusCountsOnlyActiveLearnBots(t);
+  await episodeSummaryUsesEachBotBackend(t);
+  await sortReloadsPrefsBeforeSorting(t);
 }
 
 /** 払い先を読めない bot は unavailable の群になり、個人の群に混ざらない */
@@ -1178,6 +1186,431 @@ async function sortStatusReturnsToGoingWhenNewPayerRefusedAfterDone(t) {
     assert.equal((await learner.sortStatus()).status, 'going', '2 晩目に新しい記憶の払い先が断られたら sortStatus().status を going に戻す');
   });
   t.ok('1 晩目に done になった後、2 晩目に新しい記憶の払い先が断られたら sortStatus().status が going になる', true);
+}
+
+/**
+ * S1: 個人の bot が 2 つ（FOX は Plus、BEAR は既定 '' または claude 明示）。
+ * (a) 学びの呼び出しは 2 回で、Plus には FOX 宛てだけ、Claude Code には BEAR 宛てだけが入る。
+ * (b) Plus が断っても BEAR の記憶は書かれ、Plus への呼び出しは 1 晩に 1 回、BEAR 宛ての発言は次の晩に Plus へ送られない。
+ * (c) 次の晩、断られた FOX の組だけ読み直される（BEAR の組は再送しない）
+ */
+async function learnSplitsPersonalBotsByBackend(t) {
+  const plusBackend = { ...fake, id: 'pleiad-agent' };
+  const claudeBackend = { ...fake, id: 'claude' };
+
+  for (const bearBackend of ['', 'claude']) {
+    const label = bearBackend === '' ? '既定(\'\')' : 'claude明示';
+    const makeRows = () => [
+      { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'pleiad-agent' }) },
+      { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: bearBackend }) },
+    ];
+
+    // (a) 両方通る場合: 学びの呼び出しは 2 回で、それぞれ自分の bot 宛ての分だけが入る
+    await withLearner(makeRows(), { defaultBackend: 'claude', backends: [plusBackend, claudeBackend] }, async ({ calls, learner, channels, memory }) => {
+      const foxRoom = await channels.create({ name: 'fox-room', members: [FOX] }, { kind: 'human' });
+      const bearRoom = await channels.create({ name: 'bear-room', members: [BEAR] }, { kind: 'human' });
+      const bothRoom = await channels.create({ name: 'both-room', members: [FOX, BEAR] }, { kind: 'human' });
+      await channels.post({ channelId: foxRoom.id, text: '覚えて: FOX の返事は箇条書きにしてください。', mentions: [FOX] }, { kind: 'human' });
+      await channels.post({ channelId: bearRoom.id, text: '覚えて: BEAR の返事は結論を先にしてください。', mentions: [BEAR] }, { kind: 'human' });
+      await channels.post({ channelId: bothRoom.id, text: '覚えて: 共有チャンネルの挨拶は短くしてください。', mentions: [FOX, BEAR] }, { kind: 'human' });
+
+      await learner.runNow();
+      const learnerCalls = calls.filter((c) => c.kind === 'learner');
+      assert.equal(learnerCalls.length, 2, `${label}: 学びの呼び出しは Plus と Claude の 2 回`);
+      const plusCall = learnerCalls.find((c) => c.backend?.id === 'pleiad-agent');
+      const claudeCall = learnerCalls.find((c) => c.backend?.id === 'claude');
+      assert.ok(plusCall && claudeCall, `${label}: Plus と Claude のそれぞれで 1 回ずつ呼ばれる`);
+      assert.equal(plusCall.billing?.tenantId, null);
+      assert.equal(claudeCall.billing?.tenantId, null);
+
+      const plusItems = statementsOf(plusCall.prompt);
+      const claudeItems = statementsOf(claudeCall.prompt);
+      const plusTexts = plusItems.map((i) => i.text).join('\n');
+      const claudeTexts = claudeItems.map((i) => i.text).join('\n');
+      assert.ok(plusTexts.includes('FOX の返事') && plusTexts.includes('共有チャンネル') && !plusTexts.includes('BEAR の返事'),
+        `${label}: Plus には FOX 宛てだけが入る`);
+      assert.ok(claudeTexts.includes('BEAR の返事') && claudeTexts.includes('共有チャンネル') && !claudeTexts.includes('FOX の返事'),
+        `${label}: Claude には BEAR 宛てだけが入る`);
+      assert.ok(plusItems.every((i) => !i.botIds?.includes(BEAR) && i.botId !== BEAR), `${label}: Plus に渡す発言へ BEAR の宛先を写さない`);
+      assert.ok(claudeItems.every((i) => !i.botIds?.includes(FOX) && i.botId !== FOX), `${label}: Claude に渡す発言へ FOX の宛先を写さない`);
+      assert.equal((await memory.list({ layer: FOX })).length, 2, `${label}: FOX の記憶が書かれる`);
+      assert.equal((await memory.list({ layer: BEAR })).length, 2, `${label}: BEAR の記憶が書かれる`);
+
+      // 次の晩は二重に呼ばない
+      await learner.runNow();
+      assert.equal(calls.filter((c) => c.kind === 'learner').length, 2, `${label}: 次の晩に同じ発言を再送しない`);
+    });
+
+    // (b)(c) Plus が断る場合: BEAR の記憶は書かれ、Plus は 1 晩 1 回、次の晩は断られた FOX の組だけ読み直される
+    let plusFails = true;
+    const calls = [];
+    await withLearner(makeRows(), {
+      defaultBackend: 'claude',
+      backends: [plusBackend, claudeBackend],
+      internalCall: async (req) => {
+        calls.push(req);
+        if (plusFails && req.backend?.id === 'pleiad-agent') {
+          throw new PlusError({ status: 429, code: 'insufficient_balance', message: 'insufficient balance' });
+        }
+        const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+        return { ...out, callId: `call-${calls.length}` };
+      },
+    }, async ({ learner, channels, memory }) => {
+      const room = await channels.create({ name: 'personal-mixed', members: [FOX, BEAR] }, { kind: 'human' });
+      await channels.post({ channelId: room.id, text: '覚えて: FOX の報告は 3 行までにしてください。', mentions: [FOX] }, { kind: 'human' });
+      await channels.post({ channelId: room.id, text: '覚えて: BEAR の報告は表で出してください。', mentions: [BEAR] }, { kind: 'human' });
+      await channels.post({ channelId: room.id, text: '覚えて: 共通の連絡は丁寧語にしてください。', mentions: [FOX, BEAR] }, { kind: 'human' });
+
+      const plusLearner = () => calls.filter((c) => c.kind === 'learner' && c.backend?.id === 'pleiad-agent');
+      const claudeLearner = () => calls.filter((c) => c.kind === 'learner' && c.backend?.id === 'claude');
+
+      // 1 晩目: Plus が断っても BEAR は進み、Plus 呼び出しは 1 回
+      await learner.runNow();
+      assert.equal(learner.isHalted(), false, `${label}: Plus の断りで halted にしない`);
+      assert.equal(plusLearner().length, 1, `${label}: 1 晩目の Plus 呼び出しは 1 回`);
+      assert.equal(claudeLearner().length, 1, `${label}: 1 晩目に Claude は 1 回呼ばれる`);
+      assert.ok(!statementsOf(plusLearner()[0].prompt).some((i) => i.text.includes('BEAR の報告')), `${label}: 1 晩目の Plus に BEAR 宛てを混ぜない`);
+      assert.equal((await memory.list({ layer: BEAR })).length, 2, `${label}: Plus が断っても BEAR の記憶が書かれる`);
+      assert.equal((await memory.list({ layer: FOX })).length, 0, `${label}: 断られた FOX の記憶はまだ 0`);
+      const skipped = (await learner.status()).billingSkipped;
+      assert.deepEqual([skipped?.count, skipped?.personal, skipped?.org], [1, 1, 0]);
+
+      // 2 晩目（まだ Plus が断る）: 断られた FOX の組だけ読み直され、BEAR 宛ては Plus にも Claude にも送られない
+      await learner.runNow();
+      assert.equal(plusLearner().length, 2, `${label}: 2 晩目も Plus 呼び出しは 1 回だけ増える`);
+      assert.equal(claudeLearner().length, 1, `${label}: 2 晩目に済んだ BEAR の組は読み直さない`);
+      const secondPlusText = statementsOf(plusLearner()[1].prompt).map((i) => i.text).join('\n');
+      assert.ok(secondPlusText.includes('FOX の報告') && !secondPlusText.includes('BEAR の報告'), `${label}: 2 晩目の Plus にも BEAR 宛てを送らない`);
+
+      // 3 晩目（Plus が回復）: FOX の組だけ完了し、BEAR はもう呼ばれない
+      plusFails = false;
+      await learner.runNow();
+      assert.equal(plusLearner().length, 3, `${label}: 回復後の 3 晩目に FOX の組だけ Plus を呼ぶ`);
+      assert.equal(claudeLearner().length, 1, `${label}: 回復後も BEAR の組は読み直さない`);
+      assert.equal((await memory.list({ layer: FOX })).length, 2, `${label}: 回復後に FOX の記憶が書かれる`);
+      assert.equal((await learner.status()).billingSkipped, null, `${label}: 回復後は billingSkipped が消える`);
+    });
+  }
+  t.ok('個人の Plus bot と Claude Code bot（既定・明示）は学びの回で別々に呼ばれ、カーソルも独立する', true);
+}
+
+/**
+ * 組織のワークスペースでも同じ形: 組織の Plus bot（OWL）と Claude Code bot（OWL2）が別々に呼ばれ、
+ * Plus が断っても Claude Code bot の記憶は進み、次の晩は断られた Plus の組だけ読み直される
+ */
+async function learnSplitsOrgBotsByBackend(t) {
+  const plusBackend = { ...fake, id: 'pleiad-agent' };
+  const claudeBackend = { ...fake, id: 'claude' };
+  let plusFails = true;
+  const calls = [];
+  const rows = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: OWL2, name: 'owl2', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  await withLearner(rows, {
+    defaultBackend: 'claude',
+    backends: [plusBackend, claudeBackend],
+    internalCall: async (req) => {
+      calls.push(req);
+      if (plusFails && req.backend?.id === 'pleiad-agent' && req.billing?.tenantId === W_ORG) {
+        throw new PlusError({ status: 429, code: 'insufficient_balance', message: 'insufficient balance' });
+      }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${calls.length}` };
+    },
+  }, async ({ learner, channels, memory }) => {
+    const room = await channels.create({ name: 'org-mixed', members: [OWL, OWL2], workspaceId: W_ORG }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: OWL の組織メモは箇条書きにしてください。', mentions: [OWL] }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: OWL2 の組織メモは結論から書いてください。', mentions: [OWL2] }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: 組織の共有連絡は日付を付けてください。', mentions: [OWL, OWL2] }, { kind: 'human' });
+
+    const plusLearner = () => calls.filter((c) => c.kind === 'learner' && c.backend?.id === 'pleiad-agent');
+    const claudeLearner = () => calls.filter((c) => c.kind === 'learner' && c.backend?.id === 'claude');
+
+    // 1 晩目: 組織の Plus が断っても、同じ組織の Claude bot は進み、それぞれ組織の払い先が付く
+    await learner.runNow();
+    assert.equal(plusLearner().length, 1, '組織の Plus 呼び出しは 1 回');
+    assert.equal(claudeLearner().length, 1, '組織の Claude 呼び出しは 1 回');
+    assert.equal(plusLearner()[0].billing?.tenantId, W_ORG);
+    assert.equal(claudeLearner()[0].billing?.tenantId, W_ORG);
+    const plusItems = statementsOf(plusLearner()[0].prompt);
+    const claudeItems = statementsOf(claudeLearner()[0].prompt);
+    assert.ok(plusItems.some((i) => i.text.includes('OWL の組織メモ')) && !plusItems.some((i) => i.text.includes('OWL2 の組織メモ')),
+      '組織の Plus には OWL 宛てだけが入る');
+    assert.ok(claudeItems.some((i) => i.text.includes('OWL2 の組織メモ')) && !claudeItems.some((i) => i.text.includes('OWL の組織メモ')),
+      '組織の Claude には OWL2 宛てだけが入る');
+    assert.ok(plusItems.every((i) => !i.botIds?.includes(OWL2)));
+    assert.ok(claudeItems.every((i) => !i.botIds?.includes(OWL)));
+    assert.equal((await memory.list({ layer: OWL2 })).length, 2, '組織の Claude bot の記憶は書かれる');
+    assert.equal((await memory.list({ layer: OWL })).length, 0, '断られた組織の Plus bot の記憶はまだ 0');
+    assert.deepEqual((await learner.status()).billingSkipped?.org, 1);
+
+    // 2 晩目: Plus 回復後、断られた OWL の組だけ読み直され、OWL2 は再送しない
+    plusFails = false;
+    await learner.runNow();
+    assert.equal(plusLearner().length, 2, '回復後に OWL の組だけ Plus を呼ぶ');
+    assert.equal(claudeLearner().length, 1, '済んだ OWL2 の組は 2 晩目に呼ばない');
+    assert.equal((await memory.list({ layer: OWL })).length, 2, '回復後に OWL の記憶が書かれる');
+    assert.equal((await learner.status()).billingSkipped, null);
+  });
+  t.ok('組織のワークスペースでも Plus bot と Claude Code bot は別々に呼ばれ、カーソルも独立する', true);
+}
+
+/**
+ * 旧版の payerCursors（払い先だけの鍵）・cursor と、旧版の billingSkips（接続先なしの `<払い先>`）を読めること。
+ * - 旧版のカーソル位置を、その払い先のすべての接続先の組の始まりとして引き継ぎ、過去の投稿・会話を再送しない
+ * - 旧版の billingSkips `<払い先>` は `<払い先>\0pleiad-agent` と同じものとして読み、別接続先が通っても消さず since も引き継ぐ
+ */
+async function legacyPayerCursorsAndBillingSkips(t) {
+  const plusBackend = { ...fake, id: 'pleiad-agent' };
+  const claudeBackend = { ...fake, id: 'claude' };
+
+  // (a) 旧版の payerCursors（払い先だけの鍵 W_ORG）と旧版の個人 cursor からの引き継ぎ
+  const rowsA = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: OWL2, name: 'owl2', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'claude' }) },
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: '' }) },
+  ];
+  await withLearner(rowsA, { defaultBackend: 'claude', backends: [plusBackend, claudeBackend] }, async ({ dir, calls, learner, channels, memory, side, bots, host }) => {
+    const orgRoom = await channels.create({ name: 'org-legacy', members: [OWL, OWL2], workspaceId: W_ORG }, { kind: 'human' });
+    const mineRoom = await channels.create({ name: 'mine-legacy', members: [FOX, BEAR] }, { kind: 'human' });
+    const oldOrg = await channels.post({ channelId: orgRoom.id, text: '覚えて: 古い組織ルールは再送しないでください。', mentions: [OWL, OWL2] }, { kind: 'human' });
+    const oldMine = await channels.post({ channelId: mineRoom.id, text: '覚えて: 古い個人ルールは再送しないでください。', mentions: [FOX, BEAR] }, { kind: 'human' });
+    const orgOffset = (await fs.stat(path.join(channels.dir, `${orgRoom.id}.jsonl`))).size;
+    const mineOffset = (await fs.stat(path.join(channels.dir, `${mineRoom.id}.jsonl`))).size;
+
+    const chatOwl = `fake-${crypto.randomUUID()}`;
+    const chatFox = `fake-${crypto.randomUUID()}`;
+    for (const [chatId, botId, text] of [
+      [chatOwl, OWL, '覚えて: 古い組織 DM も再送しないでください。'],
+      [chatFox, FOX, '覚えて: 古い個人 DM も再送しないでください。'],
+    ]) {
+      for (const prompt of ['はじめまして。', text]) {
+        await fake.runTurn({ sessionId: chatId, prompt, cwd: dir, mode: 'default', model: '',
+          emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
+      }
+      side.set(chatId, { backend: 'fake', lastModified: Date.now(), bot: { botId, kind: 'dm' } });
+    }
+
+    // 旧版の DB 状態（個人は cursor.*、組織は payer.<W_ORG>.*）を直接書いてから起動する
+    const handle = openData(dir);
+    try {
+      memoryStateTable(handle.db).save([
+        ['meta', 'lastRunAt', Date.now() - DAY],
+        ['cursor.sessions', chatFox, 4],
+        ['cursor.posts', mineRoom.id, oldMine.id],
+        ['cursor.postOffsets', mineRoom.id, mineOffset],
+        ['payer.init', W_ORG, true],
+        [`payer.${W_ORG}.sessions`, chatOwl, 4],
+        [`payer.${W_ORG}.posts`, orgRoom.id, oldOrg.id],
+        [`payer.${W_ORG}.postOffsets`, orgRoom.id, orgOffset],
+      ]);
+    } finally {
+      handle.release();
+    }
+
+    // 新しい投稿を 4 つの組それぞれに 1 件ずつ足す
+    await channels.post({ channelId: orgRoom.id, text: '覚えて: 新しい OWL の約束事です。', mentions: [OWL] }, { kind: 'human' });
+    await channels.post({ channelId: orgRoom.id, text: '覚えて: 新しい OWL2 の約束事です。', mentions: [OWL2] }, { kind: 'human' });
+    await channels.post({ channelId: mineRoom.id, text: '覚えて: 新しい FOX の約束事です。', mentions: [FOX] }, { kind: 'human' });
+    await channels.post({ channelId: mineRoom.id, text: '覚えて: 新しい BEAR の約束事です。', mentions: [BEAR] }, { kind: 'human' });
+
+    await learner.start();
+    await learner.runNow();
+    const learnerCalls = calls.filter((c) => c.kind === 'learner');
+    assert.equal(learnerCalls.length, 4, '組織×2・個人×2 の 4 組で 1 回ずつ呼ばれる');
+    for (const call of learnerCalls) {
+      const joined = statementsOf(call.prompt).map((i) => i.text).join('\n');
+      assert.ok(!joined.includes('古い組織ルール') && !joined.includes('古い個人ルール') && !joined.includes('古い組織 DM') && !joined.includes('古い個人 DM'),
+        '旧版のカーソルより前の投稿・DM を再送しない');
+    }
+    const orgPlus = learnerCalls.find((c) => c.billing?.tenantId === W_ORG && c.backend?.id === 'pleiad-agent');
+    const orgClaude = learnerCalls.find((c) => c.billing?.tenantId === W_ORG && c.backend?.id === 'claude');
+    const minePlus = learnerCalls.find((c) => c.billing?.tenantId === null && c.backend?.id === 'pleiad-agent');
+    const mineClaude = learnerCalls.find((c) => c.billing?.tenantId === null && c.backend?.id === 'claude');
+    assert.ok(statementsOf(orgPlus.prompt).every((i) => i.text.includes('新しい OWL の')));
+    assert.ok(statementsOf(orgClaude.prompt).every((i) => i.text.includes('新しい OWL2 の')));
+    assert.ok(statementsOf(minePlus.prompt).every((i) => i.text.includes('新しい FOX の')));
+    assert.ok(statementsOf(mineClaude.prompt).every((i) => i.text.includes('新しい BEAR の')));
+
+    // 再起動しても払い先×接続先ごとのカーソルが復元され、二重に呼ばれない
+    learner.close();
+    const restarted = createMemoryLearner({ dataDir: dir, channels, bots, memory, host, clock,
+      readMessages: async (id) => fake.getMessages(id), listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })) });
+    await restarted.start();
+    await restarted.runNow();
+    assert.equal(calls.filter((c) => c.kind === 'learner').length, 4, '再起動後も済んだ発言をもう一度呼ばない');
+    restarted.close();
+  });
+
+  // (b) 旧版の billingSkips（接続先なしの `<払い先>`）は `<払い先>\0pleiad-agent` と同じものとして読む
+  const baseNow = Date.now();
+  const oldSince = baseNow - 5 * DAY;
+  let offset = 0;
+  let plusFails = true;
+  const callsB = [];
+  const rowsB = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: OWL2, name: 'owl2', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'claude' }) },
+    { id: OWL3, name: 'owl3', plain: false, workspaceId: W_ORG2, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  await withLearner(rowsB, {
+    now: () => baseNow + offset,
+    defaultBackend: 'claude',
+    backends: [plusBackend, claudeBackend],
+    internalCall: async (req) => {
+      callsB.push(req);
+      if (plusFails && req.backend?.id === 'pleiad-agent' && req.billing?.tenantId === W_ORG) {
+        throw new PlusError({ status: 429, code: 'monthly_limit', message: 'monthly limit' });
+      }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${callsB.length}` };
+    },
+  }, async ({ dir, learner, channels, memory }) => {
+    const handle = openData(dir);
+    try {
+      memoryStateTable(handle.db).save([
+        ['meta', 'lastRunAt', baseNow - DAY],
+        ['meta', 'status', {
+          lastResult: null, skip: null, failure: null, halted: null,
+          billingSkips: {
+            [W_ORG]: { kind: 'org', code: 'insufficient_balance', since: oldSince },
+            [W_ORG2]: { kind: 'org', code: 'not_plus', since: oldSince },
+          },
+        }],
+      ]);
+    } finally {
+      handle.release();
+    }
+
+    await learner.start();
+    // 1 晩目: W_ORG では Plus を呼ばず Claude（OWL2）の振り分けだけ通る。W_ORG2 は Plus の bot が無いので対象外で外れる
+    await memory.store.add({ layer: OWL2, text: 'Claude 担当の未振り分け記憶', by: { kind: 'human' } });
+    await learner.runNow();
+    assert.equal(callsB.filter((c) => c.kind === 'sort' && c.backend?.id === 'claude').length, 1, 'Claude の振り分けが通る');
+    const afterClaude = (await learner.status()).billingSkipped;
+    assert.ok(afterClaude, '旧版の `<払い先>` は Plus の記録として読み、同じ払い先の Claude が通っても消さない');
+    assert.deepEqual([afterClaude.count, afterClaude.personal, afterClaude.org, afterClaude.codes, afterClaude.since],
+      [1, 0, 1, ['insufficient_balance'], oldSince], 'W_ORG2 は Plus bot が無いので外れ、W_ORG の since はそのまま残る');
+
+    // 2 晩目: W_ORG の Plus が再び断られるとコードだけ更新し since を引き継ぐ
+    offset = DAY;
+    const room = await channels.create({ name: 'org-legacy-skip', members: [OWL], workspaceId: W_ORG }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: Plus 担当の新しいルールです。', mentions: [OWL] }, { kind: 'human' });
+    await learner.runNow();
+    const afterRefusal = (await learner.status()).billingSkipped;
+    assert.deepEqual([afterRefusal?.codes, afterRefusal?.since], [['monthly_limit'], oldSince], '再び断られても旧版からの since を引き継ぐ');
+
+    // 3 晩目: Plus が回復して通れば消える
+    plusFails = false;
+    offset = 2 * DAY;
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped, null, 'Plus が通ったら旧版から引き継いだ billingSkipped を消す');
+  });
+  t.ok('旧版の payerCursors と billingSkips を引き継ぎ、他接続先の成功で消さず過去の発言も再送しない', true);
+}
+
+/**
+ * 後でよいもの 1: sortStatus の untiered と nights は、sortNight と同じ条件（学びが動いている bot の記憶だけ）で数える
+ */
+async function sortStatusCountsOnlyActiveLearnBots(t) {
+  const rows = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
+    { id: FOX, name: 'fox', plain: false, workspaceId: W_ORG2, memory: memoryOf({ autoLearn: false }) },
+    { id: BAT, name: 'bat', plain: false, workspaceId: W_ORG3, memory: memoryOf({ paused: true }) },
+  ];
+  await withLearner(rows, {}, async ({ learner, memory }) => {
+    await memory.store.add({ layer: OWL, text: '動いている bot の未振り分け記憶', by: { kind: 'human' } });
+    await memory.store.add({ layer: FOX, text: '学びを切った bot の未振り分け記憶', by: { kind: 'human' } });
+    await memory.store.add({ layer: BAT, text: '止めた bot の未振り分け記憶', by: { kind: 'human' } });
+    await memory.store.add({ layer: BEAR, text: '消した bot の未振り分け記憶', by: { kind: 'human' } });
+    const originalList = memory.list.bind(memory);
+    memory.list = async (...args) => [
+      ...await originalList(...args),
+      { id: 'm_nonbot223456', layer: 'shared', text: 'bot の層でない記憶', at: 1, updatedAt: 1, by: { kind: 'human' }, sources: [] },
+    ];
+
+    const before = await learner.sortStatus();
+    assert.equal(before.untiered, 1, '振り分け前も動いている bot の 1 件だけを数える');
+    assert.equal(before.nights, 1, 'あと何晩も動いている bot の件数から数える');
+
+    await learner.runNow();
+    const after = await learner.sortStatus();
+    assert.equal(after.status, 'done');
+    assert.equal(after.untiered, 0, '動いている bot の記憶を決めきったら untiered は 0');
+    assert.equal(after.nights, 0, '動いている bot の記憶を決めきったら nights も 0');
+  });
+  t.ok('sortStatus の決まっていない件数とあと何晩は、学びが動いている bot の記憶だけを数える', true);
+}
+
+/**
+ * 後でよいもの 2（N7）: 会話の要約（summarizeEpisode）を、全体の設定ではなくその bot の接続先で呼ぶ
+ */
+async function episodeSummaryUsesEachBotBackend(t) {
+  const plusBackend = { ...fake, id: 'pleiad-agent' };
+  const claudeBackend = { ...fake, id: 'claude' };
+  const rows = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BAT, name: 'bat', plain: false, memory: memoryOf({ backend: '' }) },
+  ];
+  await withLearner(rows, { defaultBackend: 'claude', backends: [plusBackend, claudeBackend] }, async ({ calls, learner, channels }) => {
+    const room = await channels.create({ name: 'ep-room', members: [FOX, BEAR, BAT] }, { kind: 'human' });
+    const posts = (id, text) => [{ id, author: { kind: 'human' }, text, at: Date.now() }];
+
+    await learner.summarizeEpisode({ botId: FOX, channelId: room.id, threadId: 't-fox', posts: posts('p-fox', '覚えて: FOX の要約は簡潔にしてください。') });
+    await learner.summarizeEpisode({ botId: BEAR, channelId: room.id, threadId: 't-bear', posts: posts('p-bear', '覚えて: BEAR の要約は箇条書きにしてください。') });
+    await learner.summarizeEpisode({ botId: BAT, channelId: room.id, threadId: 't-bat', posts: posts('p-bat', '覚えて: BAT の要約は結論を先にしてください。') });
+
+    const epCalls = calls.filter((c) => c.kind === 'episode');
+    assert.equal(epCalls.length, 3, '3 つの bot それぞれで要約を呼ぶ');
+    assert.equal(epCalls[0].backend?.id, 'pleiad-agent', 'Plus 設定の FOX の要約は pleiad-agent で呼ぶ');
+    assert.equal(epCalls[1].backend?.id, 'claude', 'Claude 設定の BEAR の要約は claude で呼ぶ');
+    assert.equal(epCalls[2].backend?.id, 'claude', '既定(\'\')の BAT の要約は会話の既定（claude）で呼び、先頭 bot の Plus に引きずられない');
+  });
+  t.ok('会話の要約（summarizeEpisode）は各 bot の接続先で呼ぶ', true);
+}
+
+/**
+ * 後でよいもの 2（N13）: 振り分けの前に設定を読み直す。学びの回の途中で止めた bot の記憶を、その晩の振り分けで呼ばない
+ */
+async function sortReloadsPrefsBeforeSorting(t) {
+  const plusBackend = { ...fake, id: 'pleiad-agent' };
+  const claudeBackend = { ...fake, id: 'claude' };
+  const rows = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'pleiad-agent', since: 1000 }) },
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude', since: 1000 }) },
+  ];
+  const calls = [];
+  await withLearner(rows, {
+    defaultBackend: 'claude',
+    backends: [plusBackend, claudeBackend],
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.kind === 'learner' && req.billing?.tenantId === W_ORG) {
+        // 学びの回の途中で組織の bot を止める（世代 since は変わらない）
+        rows[0].memory.paused = true;
+      }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${calls.length}` };
+    },
+  }, async ({ learner, channels, memory }) => {
+    const room = await channels.create({ name: 'org-pause-mid', members: [OWL], workspaceId: W_ORG }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: 組織の進捗は箇条書きで共有してください。', mentions: [OWL] }, { kind: 'human' });
+    const owlMem = (await memory.store.add({ layer: OWL, text: '途中で止めた組織 bot の未振り分け記憶', by: { kind: 'human' } })).entry;
+    await memory.store.add({ layer: FOX, text: '動いている個人 bot の未振り分け記憶', by: { kind: 'human' } });
+
+    await learner.runNow();
+    const sortCalls = calls.filter((c) => c.kind === 'sort');
+    assert.equal(sortCalls.length, 1, '振り分けは動いている個人 bot の 1 回だけ');
+    assert.equal(sortCalls[0].billing?.tenantId, null, '途中で止めた組織 bot の記憶は振り分けで呼ばない');
+    assert.equal(sortCalls[0].backend?.id, 'claude');
+    assert.equal((await memory.list({ layer: OWL })).find((e) => e.id === owlMem.id)?.tier, undefined, '途中で止めた bot の記憶の段は変えない');
+    assert.ok((await memory.list({ layer: FOX })).every((e) => Boolean(e.tier)), '動いている bot の記憶には段が付く');
+  });
+  t.ok('振り分けの前に設定を読み直し、学びの回の途中で止めた bot の記憶を振り分けない', true);
 }
 
 /** 作業場所（一時フォルダー）つきで learnerOf を 1 つ動かし、終わったら片付ける */
