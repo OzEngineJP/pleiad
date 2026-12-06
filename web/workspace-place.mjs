@@ -20,14 +20,16 @@ import { baseName } from './path-names.mjs';
  * @param {() => void} o.repaint チップとポップの描き直し
  */
 export function createWorkspacePlace({ localHost, remoteHosts = () => null, plusHosts = () => null, connections, canOpen, getCwd, setCwd, recent = () => [], sessionId = () => '', repaint }) {
-  let mainHostId = localHost().id;
+  // 手元の名前はウィンドウから読むので、作るときには引かない（最初に使うときに決める）
+  let chosenMain = null;
   let childHostIds = [];
+  const mainId = () => chosenMain ?? localHost().id;
   /** ホストごとに最後に使ったフォルダー（メインを戻したとき、そのホストの先頭に戻す） */
   const lastFolder = new Map();
   const openable = canOpen ?? ((hostId) => hostId === localHost().id || hostId === 'local');
 
   // 口を張るのは手元とメインに選んだホストだけ（一覧に並べただけのホストに接続を張らない）。ほかは一覧の元の情報から決める
-  const stateOf = (hostId) => (hostId === localHost().id || hostId === mainHostId ? connections.hostConnection(hostId).state : undefined);
+  const stateOf = (hostId) => (hostId === localHost().id || hostId === mainId() ? connections.hostConnection(hostId).state : undefined);
 
   function hosts() {
     return pickerHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf, canOpen: openable });
@@ -44,12 +46,13 @@ export function createWorkspacePlace({ localHost, remoteHosts = () => null, plus
   function place() {
     const list = hosts();
     const local = list[0].id;
+    const main = mainId();
     return {
-      hosts: list, mainHostId, childHostIds,
+      hosts: list, mainHostId: main, childHostIds,
       mainFixed: false,
-      folderUnavailable: !openable(mainHostId),
-      cloudStopped: stateOf(mainHostId) === 'cloud-stopped',
-      host: nameOf(mainHostId, list),
+      folderUnavailable: !openable(main),
+      cloudStopped: stateOf(main) === 'cloud-stopped',
+      host: nameOf(main, list),
       localHostId: local,
     };
   }
@@ -57,15 +60,15 @@ export function createWorkspacePlace({ localHost, remoteHosts = () => null, plus
   /** チップの字（ホスト名 / フォルダー名） */
   function chipText(cwd = getCwd()) {
     const folderName = cwd ? baseName(cwd) : t('composer.cwd.unset');
-    return placeLabel({ hostName: nameOf(mainHostId), folderName });
+    return placeLabel({ hostName: nameOf(mainId()), folderName });
   }
 
   function selectMain(nextMainId) {
-    const from = mainHostId;
+    const from = mainId();
     if (getCwd()) lastFolder.set(from, getCwd());
-    const next = changeMain({ mainHostId, childHostIds, cwd: getCwd(), nextMainId, firstFolder });
+    const next = changeMain({ mainHostId: from, childHostIds, cwd: getCwd(), nextMainId, firstFolder });
     if (!next.changed) return;
-    mainHostId = next.mainHostId;
+    chosenMain = next.mainHostId;
     childHostIds = next.childHostIds;
     if (next.cwd && next.cwd !== getCwd()) setCwd(next.cwd);
     void saveChildren();
@@ -73,7 +76,7 @@ export function createWorkspacePlace({ localHost, remoteHosts = () => null, plus
   }
 
   function toggleChild(hostId, allowed) {
-    if (hostId === mainHostId) return;
+    if (hostId === mainId()) return;
     const has = childHostIds.includes(hostId);
     if (allowed === has) return;
     childHostIds = allowed ? [...childHostIds, hostId] : childHostIds.filter((id) => id !== hostId);
@@ -84,7 +87,7 @@ export function createWorkspacePlace({ localHost, remoteHosts = () => null, plus
   /** 会話があり、メインのホストが子の許可の保存を名乗っているときだけ保存する。失敗したら欄の中の値はそのまま残す */
   async function saveChildren() {
     const sid = sessionId();
-    const connection = connections.hostConnection(mainHostId);
+    const connection = connections.hostConnection(mainId());
     if (!sid || !connection.capabilities?.features?.childHosts) return;
     await connection.request('sessions.setChildHosts', { sessionId: sid, hosts: childHostIds }).catch(() => {});
   }
@@ -92,25 +95,26 @@ export function createWorkspacePlace({ localHost, remoteHosts = () => null, plus
   /** ポップを開いたとき。メインのホストから会話の子に許すホストを読み直す（null は制限なし = メイン以外の許可されたホストすべて） */
   async function refresh() {
     const sid = sessionId();
-    const connection = connections.hostConnection(mainHostId);
+    const main = mainId();
+    const connection = connections.hostConnection(main);
     if (!sid || !connection.capabilities?.features?.childHosts) return;
     const read = await connection.request('sessions.childHosts', { sessionId: sid }).catch(() => null);
     if (!read) return;
     const list = hosts();
     childHostIds = read.hosts == null
-      ? list.filter((host) => host.id !== mainHostId && host.permitted !== false).map((host) => host.id)
-      : read.hosts.filter((id) => id !== mainHostId);
+      ? list.filter((host) => host.id !== main && host.permitted !== false).map((host) => host.id)
+      : read.hosts.filter((id) => id !== main);
     repaint();
   }
 
   async function wake() {
-    await connections.hostConnection(mainHostId).wake().catch(() => {});
+    await connections.hostConnection(mainId()).wake().catch(() => {});
     repaint();
   }
 
   return {
     place, chipText, selectMain, toggleChild, refresh, wake,
-    get mainHostId() { return mainHostId; },
+    get mainHostId() { return mainId(); },
     get childHostIds() { return childHostIds; },
   };
 }
