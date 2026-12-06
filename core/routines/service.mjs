@@ -10,6 +10,7 @@
 //                                           最後に動いた後で今より前の予定があれば、最新の 1 回だけ走らせる（根の投稿に routine.missed）
 //   stop(): void
 //   list(): Promise<(Routine & { nextAt: number|null })[]>・get({ routineId }): Promise<(Routine & { nextAt })|null>
+//   workspaceOf(routine): Promise<string|null>   … ルーティンのワークスペース（動かす bot の持ち主。plain なら投稿先のチャンネルの持ち主。個人は null）。関所と、イベントのトリガが使う
 //   create(input, author) / update({ routineId, ...patch }, author) / pause / resume / remove({ routineId }, author)
 //   planUpdate(input): Promise<{ routine, next, loosens, reasons, rows }>   … update の検査と、承認カードに出す前後。riskOf・confirm・update が同じ結果を使う
 //   planCreate(input): Promise<{ mode, label, loosens }>                    … create が作るルーティンのモードと、弱くないか（承認カードに出す）
@@ -32,6 +33,7 @@ import { createRoutineStore, RoutineStoreError, nameProblem, promptProblem, time
 import { validateTrigger, TriggerError, isTimed, nextFireAt, firesPerWeek } from './schedule.mjs';
 import { eventOfOutcome, fromBotSide, matchingRoutines } from './events.mjs';
 import { createRunner, RunnerError } from './runner.mjs';
+import { routineWorkspaceId } from './workspace.mjs';
 
 // i18n-dynamic: agent:routine.event.
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -256,10 +258,23 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     const generation = gate?.generation();
     const meta = await host?.store?.get?.(sessionId).catch(() => null);
     if (!meta || meta.delegation || fromBotSide(meta.bot) || generation !== gate?.generation()) return;
-    for (const r of matchingRoutines(store.list(), { on, sessionId })) {
+    // ルーティンと同じワークスペースの会話だけを対象にする（scope: 'all' でも、ほかのワークスペースの会話の完了では動かない）
+    const candidates = matchingRoutines(store.list(), { on, sessionId });
+    if (!candidates.length) return;
+    const sessionWorkspace = (await Promise.resolve(host?.sessionWorkspaceId?.(sessionId)).catch(() => null)) ?? null;
+    const owners = new Map();
+    for (const r of candidates) owners.set(r.id, await workspaceOf(r));
+    const targets = matchingRoutines(candidates, { on, sessionId, sessionWorkspace, routineWorkspace: (r) => owners.get(r.id) ?? null });
+    for (const r of targets) {
       runner.run(r, { source: 'event', note: eventNote(on, meta.title) }).catch((e) => log(`could not run ${r.name}:`, errText(e)));
     }
   }
+
+  /** ルーティンのワークスペース（動かす bot の持ち主。plain なら投稿先のチャンネルの持ち主。個人は null。core/routines/workspace.mjs） */
+  const workspaceOf = (routine) => routineWorkspaceId(routine, {
+    bot: (id) => bots.get({ botId: id }),
+    channelWorkspace: (id) => channels.workspaceOf?.(id),
+  });
 
   // ------------------------------------------------------------ サービス
 
@@ -321,6 +336,8 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       for (const id of [...timers.keys()]) disarm(id);
       runner.stop();
     },
+
+    workspaceOf,
 
     async list() { return store.list().map(withNext); },
     async get({ routineId }) { const r = store.get(routineId); return r ? withNext(r) : null; },

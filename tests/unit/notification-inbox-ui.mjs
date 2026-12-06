@@ -20,9 +20,11 @@ export default async function (tt) {
     invoke: async (op, args) => {
       calls.push({ op, args });
       if (op === 'notifications.list') return { items, unread: 2, waiting: 0, hasMore: false };
+      if (op === 'notifications.count') return scopedCount;
       return { unread: 1, waiting: 0, changed: 1 };
     },
   });
+  let scopedCount = { unread: 0, waiting: 0 };
   actions.show();
   await Promise.resolve();
   const current = () => store.getState().notificationInbox;
@@ -32,8 +34,13 @@ export default async function (tt) {
     !current().open && current().unread === 1 && current().items[0]?.unread === false
     && visited?.postId === 'p1' && visited.threadId === 't1'
     && calls.some(call => call.op === 'notifications.markRead' && call.args.ids?.[0] === 'n2'));
-  actions.onEvent({ unread: 4, waiting: 1 });
-  tt.ok('閉じている間も通知の出来事で未読と待機件数が変わる', current().unread === 4 && current().waiting === 1);
+  // 出来事の数はホスト全体の数。ベルには使わず、この画面の所の数（notifications.count）で取り直す
+  scopedCount = { unread: 2, waiting: 1 };
+  actions.onEvent({ unread: 4, waiting: 3 });
+  tt.ok('出来事の数（ホスト全体）をベルに入れない', current().unread === 1 && current().waiting === 0);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  tt.ok('閉じている間も通知の出来事で、この所の数を取り直して未読と待機件数が変わる',
+    current().unread === 2 && current().waiting === 1 && calls.filter(call => call.op === 'notifications.count').length === 1);
 
   const before = (await import('../../web/i18n.mjs')).lang;
   try {

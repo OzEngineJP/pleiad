@@ -333,6 +333,10 @@ const SUITES = [
   './unit/ops-policy.mjs',
   './unit/workspace-ops.mjs',
   './unit/ops-registry.mjs',
+  './unit/workspace-belongings.mjs',
+  './unit/host-scoped-merge.mjs',
+  './unit/status-rename-repair.mjs',
+  './unit/status-renames.mjs',
   './unit/ops-coverage.mjs',
   // バックエンドの契約: 能力の印の明示・記述・性質ごとの契約の試験・runArgs の絞り込み・配達物の証拠の照らし方・対応表（静的）
   // （全エージェントに共通の試験 backend-common は下: 基本の流れ・中断・エラー・再起動の後の続きと、配達物が届くこと）

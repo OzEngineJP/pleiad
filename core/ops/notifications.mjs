@@ -6,6 +6,10 @@ import { defineOp } from './registry.mjs';
 
 const D = (id, key) => `agent:ops.notifications.${id}.${key}`;
 
+// 受信箱は、主体のワークスペースの通知だけを見る・既読にする（人にも AI にも。チャンネルを指す行はチャンネルの持ち主、会話だけを指す行は会話の持ち主、
+// どちらも指さない行＝同期・リモートの端末の待ちは host の行なのでどこでも）。関所の部品が無い呼び出し（試験の最小の ctx）は絞らない
+const inboxOf = (ctx) => (ctx.workspaceScope?.notifications ? ctx.workspaceScope.notifications(ctx.notifications) : ctx.notifications);
+
 const target = z.object({
   sessionId: z.string().optional(), uuid: z.string().optional(),
   channelId: z.string().optional(), threadId: z.string().optional(), postId: z.string().optional(),
@@ -30,7 +34,7 @@ export const notificationOps = [
     }),
     output: z.object({ items: z.array(item), hasMore: z.boolean(), ...counts }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'list'] } },
-    handler: (ctx, args) => ctx.notifications.list(args),
+    handler: (ctx, args) => inboxOf(ctx).list(args),
   }),
 
   defineOp({
@@ -40,7 +44,7 @@ export const notificationOps = [
     input: z.object({}),
     output: z.object(counts),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'count'] } },
-    handler: (ctx) => ctx.notifications.counts(),
+    handler: (ctx) => inboxOf(ctx).counts(),
   }),
 
   defineOp({
@@ -54,9 +58,10 @@ export const notificationOps = [
     }),
     output: z.object({ changed: z.number().int(), ...counts }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'mark-read'] } },
-    handler: (ctx, args) => {
-      const { changed } = ctx.notifications.markRead(args);
-      return { changed, ...ctx.notifications.counts() };
+    handler: async (ctx, args) => {
+      const inbox = inboxOf(ctx);
+      const { changed } = await inbox.markRead(args);
+      return { changed, ...(await inbox.counts()) };
     },
   }),
 ];

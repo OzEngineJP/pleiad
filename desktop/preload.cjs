@@ -20,7 +20,8 @@ contextBridge.exposeInMainWorld('plyDesktop', {
   setTitleBar: colors => ipcRenderer.send('pleiad:title-bar', colors),
   notifyCompletion: notice => ipcRenderer.invoke('pleiad:notify-completion', notice),
   onNotificationClick: listener => {
-    const handler = (_event, sessionId) => listener(sessionId);
+    // 2 つ目の引数は通知を出したホストの id（複数のホストの画面）。古い画面は 1 つ目だけ使う
+    const handler = (_event, sessionId, hostId) => listener(sessionId, hostId ?? null);
     ipcRenderer.on('pleiad:notification-click', handler);
     return () => ipcRenderer.removeListener('pleiad:notification-click', handler);
   },

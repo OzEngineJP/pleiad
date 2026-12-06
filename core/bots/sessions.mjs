@@ -165,9 +165,11 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       const { backend, mode, cwd, model, effort, endpoint } = target
         ? { ...target, cwd: cwdHint ?? pickCwd(bot, channel, target.backend.modes()[target.mode]) }
         : await resolve(bot, channel, cwdHint, backendHint);
-      // bot の会話は bot のワークスペースに属する（個人の bot は付けない）
+      // bot の会話は bot のワークスペースに属する（個人の bot は付けない）。組み込みの plain は「どのワークスペースにも居る」ので、
+      // 起きた部屋の持ち主を写す（ルーティンの所の決め方 core/routines/workspace.mjs と同じ。部屋が無ければ個人）
+      const workspaceId = bot.plain === true ? (channel?.workspaceId ?? null) : (bot.workspaceId ?? null);
       const info = { title: sessionTitle(bot, channel, rootText), cwd, createdAt: now(), lastModified: now(),
-        ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}) };
+        ...(workspaceId ? { workspaceId } : {}) };
       const sessionId = await host.createConversation(backend, info);
       const sidecar = {
         botId: bot.id, kind, channelId: channel?.id ?? null, threadId: threadId ?? null,
