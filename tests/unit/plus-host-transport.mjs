@@ -457,7 +457,7 @@ scenario('windows keep their connection when the base retries, and close with th
 });
 
 // ---- 土台以外の PC への、画面のない自前の口（openConnection。hostConnection(hostId) の PC 側）
-scenario('a PC connection has its own ready and command channel, separate from the base, and never reads bulk', async t => {
+scenario('a PC connection has its own ready, command, bulk and HTTP channel, separate from the base', async t => {
   const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc] });
   assert.equal(transport.openConnection(otherPc.id, { onState() {} }), null, 'no connection before the workspace is known');
   await transport.connect();
@@ -499,12 +499,32 @@ scenario('a PC connection has its own ready and command channel, separate from t
   stop();
   stopBase();
 
-  // 大きい返事の別取り（bulk）は PC の口では使わない: ホストが bulk の道を返しても、読まずに失敗する
+  // 大きい返事の別取り（bulk）と HTTP（プレビュー・ページ）も、その PC 自身の bus（暗号化チャネル）を通る
   const bulkCommand = socket.receive('send');
   const history = peer.request('loadHistory', {}, { bulk: true });
   const command = await bulkCommand;
+  const bulkHttp = mounts[1].stream();
   socket.frame({ kind: 'response', id: command.id, ok: true, bulk: bulkPath });
-  await assert.rejects(history, /Bulk replies are only read from the local host/);
+  const bulkStream = await bulkHttp;
+  assert.equal(bulkStream.type, 'http');
+  assert.equal(bulkStream.head.path, bulkPath);
+  bulkStream.raw({ type: 'response', head: { status: 200 } });
+  bulkStream.raw({ type: 'data', index: 1, data: new TextEncoder().encode(JSON.stringify({ messages: [{ text: 'from-pc-bulk' }] })) });
+  bulkStream.raw({ type: 'end' });
+  assert.deepEqual(await history, { messages: [{ text: 'from-pc-bulk' }] });
+
+  const previewHttp = mounts[1].stream();
+  const previewPromise = peer.http('/file-preview?path=README.md', { headers: { accept: 'application/json' } });
+  const previewStream = await previewHttp;
+  assert.equal(previewStream.type, 'http');
+  assert.equal(previewStream.head.path, '/file-preview?path=README.md');
+  assert.equal(previewStream.head.method, 'GET');
+  previewStream.raw({ type: 'response', head: { status: 200, headers: { 'content-type': 'application/json' } } });
+  previewStream.raw({ type: 'data', index: 1, data: new TextEncoder().encode(JSON.stringify({ name: 'README.md' })) });
+  previewStream.raw({ type: 'end' });
+  const previewReply = await previewPromise;
+  assert.equal(previewReply.status, 200);
+  assert.deepEqual(previewReply.json(), { name: 'README.md' });
 });
 
 scenario('closing a PC connection leaves the base and the other connections alone', async t => {

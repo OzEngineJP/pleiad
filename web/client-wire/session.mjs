@@ -143,6 +143,13 @@ export function wireSession() {
   app.historyWaitId = 0;
   app.mainConversationSelection = createMainConversationSelection({
     state: app.state, uiStore: app.uiStore, runtime: app.runtime, draftView: app.draftView, activeBackendId: app.activeBackendId,
+    mainHostId: () => app.mainHostId?.() ?? 'local',
+    noteSessionHost: app.noteSessionHost,
+    hostOfSession: (id) => app.hostRouter?.hostOfSession(id) ?? 'local',
+    currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
+    setCurrentHost: (hostId, id) => app.hostRouter?.setCurrent(hostId, id),
+    resolveConversationTarget: app.resolveConversationTarget,
+    hostStatusMessage: app.hostStatusMessage,
     receipts: app.receipts, saveReceipts: app.saveReceipts, composerWait: app.composerWait, $: app.$, clearThread: app.clearThread,
     conversationWrites: app.conversationWrites, side: app.side, sendDraftSettings: app.sendDraftSettings, renderSessions: app.renderSessions, settingsWrites: app.settingsWrites,
     modeWrites: app.modeWrites, conversationRequests: app.conversationRequests, chatRecall: app.chatRecall, chatAttach: app.chatAttach, closedQuestions: app.closedQuestions,

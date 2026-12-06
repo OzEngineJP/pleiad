@@ -3,6 +3,10 @@ title: リモート接続と中継
 paths:
   - relay/
   - core/remote/
+  - web/host-connection.mjs
+  - web/desktop-host-transport.mjs
+  - web/host-router.mjs
+  - web/plus-host-transport.mjs
 ---
 
 ## 接続の設定・端末・権限
@@ -43,3 +47,14 @@ paths:
 | `RELAY_LOG` | ログの出力レベル |
 
 - 実行側が活動、出力、コマンド、承認や裏作業の待ちを伝え、依頼側で通知を選ぶ。
+
+## 1 つの画面から複数のホストを使う口
+
+画面は使うホストごとに 1 本の口を持ち、会話はその会話のホストの口で開き、送受信・承認・取り消し・履歴読み込みを行う。画面を配ったホストのサーバーはほかのホストの会話を読まず、画面の操作を中継しない。ホスト間の委譲の口は広げない。
+
+- デスクトップの手元の窓では、main が信頼済みの本体フレームにだけ端末内プロキシの URL とトークンを preload 経由で渡す。別オリジンのページ・iframe・リモートの窓からは取得できない。リモートの窓と手元の窓は同じプロキシを参照管理で共有する。
+- ブラウザー（Plus）では、iframe を使わずにホストごとの暗号化チャネルとコマンド口を張る。
+- ほかのホストの HTTP（大きい返事の別取り・ファイルプレビューなど）は、デスクトップではプロキシの CORS を開けず main の IPC が Cookie と `Sec-Fetch-Site` を付けて中継し応答の `Set-Cookie` を落として返す。ブラウザーでは同じ暗号化チャネルの HTTP ストリームで取得する。
+- 会話は `(hostId, sessionId)` で指す。`local` と手元のホスト ID（Plus のブラウザーでは土台のクラウドの実 ID）は同じ 1 つの口へ解決し、`hostId` の無い古いリンクは出したホストまたは手元へ解決する。知らないホストはほかのホストを探さず「見つからない」とする。
+- 返事・出来事・承認の待ちカードは届いた口のホストに帰属させ、`hostCapabilities` と承認スナップショットはホストごとに持つ。手元以外の口は `version`・`build` の違いで画面を読み直さず、`protocolVersion` が違うときだけ `update-required` にする。
+- 口の状態は 8 分類（`connecting`・`offline`・`cloud-stopped`・`approval-required`・`sign-in-required`・`no-access`・`update-required`・`error`）と `ready` に揃え、要求の失敗は `{ hostId, state, code?, message? }` の形で返す。
