@@ -30,6 +30,8 @@ import { NotificationInbox, type NotificationInboxProps } from './conversation-s
 import { createMobileNotifyBand as presentMobileNotifyBand } from './conversation-support/MobileNotifyBand';
 import { ChangeLog, type ChangeLogProps } from './conversation-support/ChangeLog';
 import { NoAgent, type NoAgentView } from './conversation-support/NoAgent';
+import { ArowList } from './agents/ArowList';
+import { LoginBox } from './agents/LoginBox';
 import { WorkList, type WorkListProps } from './conversation-support/WorkList';
 import { ResumeStrip, type ResumeStripProps } from './conversation-support/ResumeStrip';
 import { OpenDelegate } from './history/DelegateCard';
@@ -187,10 +189,10 @@ export function createWorkDetailHeadPresentation(host: HTMLElement) {
 
 export { mountWorkCommand } from './conversation-support/mountWorkCommand';
 
-export function createNoAgentPresentation(host: HTMLElement, fixed: Pick<NoAgentView, 'renderAgentRows'>) {
+export function createNoAgentPresentation(host: HTMLElement, fixed: Pick<NoAgentView, 'agents' | 'kit'>) {
   const root = createRoot(host);
   host.classList.add('setup');
-  return (view: Omit<NoAgentView, 'renderAgentRows'>) => {
+  return (view: Omit<NoAgentView, 'agents' | 'kit'>) => {
     host.hidden = !view.visible;
     host.classList.toggle('leave', view.leaving);
     root.render(<NoAgent {...view} {...fixed} />);
@@ -372,6 +374,17 @@ function OnboardingCwd({ cwd, home }: { cwd: string; home: boolean }) {
 export const mountOnboardingCwd = (container: HTMLElement, props: Parameters<typeof OnboardingCwd>[0]) =>
   mountContent(container, OnboardingCwd, props, true);
 
+// 初回の案内のエージェントの一覧（radiogroup の中身）と、ログインの URL・認可コードの欄
+export const mountOnboardingAgents = (container: HTMLElement, props: Parameters<typeof ArowList>[0]) =>
+  mountContent(container, ArowList, props, true);
+
+type OnboardingAuthProps = { backend: Parameters<typeof LoginBox>[0]['backend'] | null; pending: Parameters<typeof LoginBox>[0]['pending'] | null; submitCode: Parameters<typeof LoginBox>[0]['submitCode'] };
+function OnboardingAuth({ backend, pending, submitCode }: OnboardingAuthProps) {
+  return backend && pending ? <LoginBox key={backend.id} backend={backend} pending={pending} submitCode={submitCode} t={t} /> : null;
+}
+export const mountOnboardingAuth = (container: HTMLElement, props: OnboardingAuthProps) =>
+  mountContent(container, OnboardingAuth, props, true);
+
 export const mountPhoneInputSheet = (container: HTMLElement, props: PhoneInputSheetProps) =>
   mountContent(container, PhoneInputSheet, props, true);
 
@@ -509,6 +522,7 @@ export const mountTodoMap = mountAt(todoPresentation.mountTodoMap);
 export const mountTodoEdges = mountAt(todoPresentation.mountTodoEdges);
 export const mountTodoStack = mountAt(todoPresentation.mountTodoStack);
 export const mountRecentSearch = mountDetached(searchSurfaces.mountRecentSearch);
+export const mountSidebarFilter = (host: HTMLElement) => searchSurfaces.mountSidebarFilter(createRoot(host));
 export const mountLinkStatus = mountDetached(presentLinkStatus);
 export const mountPanelHandoff = mountDetached(presentPanelHandoff);
 export const openTocSheet = mountDetached(searchSurfaces.openTocSheet);

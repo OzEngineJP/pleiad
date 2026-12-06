@@ -641,7 +641,10 @@
         "personal": "個人",
         "pcNotAllowed": "この組織は個人の PC の利用を許可していません",
         "loading": "ワークスペースを読み込み中…",
-        "failed": "ワークスペースの設定を読み込み直してください"
+        "failed": "ワークスペースの設定を読み込み直してください",
+        "shareConfirmTitle": "この PC を組織に共有する",
+        "shareConfirmBody": "組織の仕事専用の PC だけを共有してください。「{{name}}」で共有すると、組織のメンバーがこの PC で AI を使えるようになります。個人のファイルや認証情報が入っていない PC だけを選んでください。",
+        "shareConfirmAction": "共有する"
       },
       "locked": "保存した秘密情報を読めないため、中継につなげません。",
       "addDevice": "端末を追加",
@@ -2989,7 +2992,6 @@
     "closeSidebar": "サイドバーを閉じる",
     "search": "会話を検索",
     "searchTitle": "会話を検索（{{key}}）",
-    "filterTitle": "作業ディレクトリ・状態・エージェントで絞る",
     "filterOutside": "この会話はフィルター対象外です",
     "clearFilter": "絞り込みを解除",
     "update": {
@@ -3071,7 +3073,8 @@
       "error": { "title": "つなげませんでした", "body": "ネットワークか Pleiad Plus の状態を確かめて、もう一度つないでください。", "action": "もう一度つなぐ" },
       "closed": { "title": "接続が止まりました", "body": "もう一度つなぐと、続きから使えます。", "action": "もう一度つなぐ" },
       "updatePc": { "title": "PC「{{host}}」の Pleiad を更新してください", "body": "この PC の Pleiad は古い版のため、ブラウザーから開けません。PC で Pleiad を最新の版に更新すると、ここからつながります。", "action": "もう一度確かめる" },
-      "hostRemoved": { "title": "このホストはワークスペースから外されました", "body": "実行中の作業は止まりました。続きが要るときは、ワークスペースの管理者に確かめてください。" }
+      "hostRemoved": { "title": "このホストはワークスペースから外されました", "body": "実行中の作業は止まりました。続きが要るときは、ワークスペースの管理者に確かめてください。" },
+      "hostUnavailable": { "title": "このホストは今は使えません", "body": "ワークスペースには残っています。ホストの更新・共有の設定・利用権を、持ち主かワークスペースの管理者に確かめてください。実行中の作業は止まりました。", "action": "もう一度確かめる" }
     },
     "openSidebarTitle": "サイドバーを開く（{{key}}）",
     "openSidebar": "サイドバーを開く",
@@ -3670,6 +3673,7 @@
       "rowHits_other": "一致 {{count}} 件",
       "delegated": "委譲 · {{parent}}",
       "delegatedNoParent": "委譲",
+      "unreached": "届かなかったホスト: {{hosts}}",
       "keyHint": {
         "move": "選ぶ",
         "open": "開く",
@@ -3685,13 +3689,8 @@
       "hereInside": "今いる会話はこの中。押すと開く"
     },
     "filter": {
-      "remove": "外す",
       "agent": "エージェント",
-      "place": "場所",
       "status": "状態",
-      "placeholder": "絞り込む",
-      "inputLabel": "候補を絞り込む",
-      "agents": "エージェント（複数選択）",
       "all": "すべて",
       "period": "期間",
       "periodToday": "今日",

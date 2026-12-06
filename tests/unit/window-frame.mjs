@@ -212,6 +212,8 @@ function notice(test, env) {
   test.ok('ログアウト: 読み込み直しの案内', signedOut.overlay.id === 'signedOut' && signedOut.overlay.action === 'reload');
   const removed = windowView({ state: 'access-denied', reason: 'host_removed' }, t);
   test.ok('PC が一覧から消えた: 止まった案内（待たない）', removed.overlay.id === 'removed' && removed.overlay.action === '');
+  const unavailable = windowView({ state: 'access-denied', reason: 'host_unavailable' }, t);
+  test.ok('一覧に残る PC の 404: 外されたと言わず、やり直しの案内', unavailable.overlay.id === 'hostUnavailable' && unavailable.overlay.action === 'retry');
   const blocked = windowView({ state: 'access-denied', reason: 'forbidden' }, t);
   test.ok('権限が無い: 止まった案内', blocked.overlay.id === 'blocked');
   const unknown = windowView({ state: 'something-new' }, t);

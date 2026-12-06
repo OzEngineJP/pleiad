@@ -29,13 +29,14 @@ import { startServer } from '../lib/server.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
 import { createMessageQueue } from '../../core/message-queue.mjs';
+import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import {
   SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES, SHARED_HOST_CAPABILITIES_ON, HOST_REMOVED_REASON,
   sharedWorkspaceIds, sharedBrowserTicket, plusDeviceBelongsTo, isNonOwnerScope,
-  createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, testSharedHostAllowed,
+  createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, testSharedHostAllowed,
 } from '../../core/remote/shared-host.mjs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey } from '../../core/remote/browser-workspace.mjs';
-import { createFixedScopeNarrow, firstOutsideSession, namedSessions } from '../../core/ops/workspace-scope.mjs';
+import { createFixedScopeNarrow, createOpsNarrow, firstOutsideSession, namedSessions, isHostWideWriteOp } from '../../core/ops/workspace-scope.mjs';
 import { REASONS as UI_INTERRUPT_REASONS } from '../../web/interrupt.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -272,6 +273,23 @@ export default async function (t) {
       && actorFromArgs({ actorUid: MEMBER }) === null && actorFromArgs(null) === null
       && actorArgs({ uid: MEMBER, workspace: TENANT.toUpperCase() }).actorUid === MEMBER
       && Object.keys(actorArgs(null)).length === 0);
+    t.ok('sameActor: オーナー同士・同じメンバー同士だけ true、オーナーとメンバー・別メンバーは false',
+      sameActor(null, null) && sameActor({ uid: MEMBER, workspace: TENANT }, { actorUid: MEMBER, actorWorkspace: TENANT.toUpperCase() })
+      && !sameActor(null, { uid: MEMBER, workspace: TENANT }) && !sameActor({ uid: MEMBER, workspace: TENANT }, null)
+      && !sameActor({ uid: MEMBER, workspace: TENANT }, { uid: 'user-3', workspace: TENANT })
+      && !sameActor({ uid: MEMBER, workspace: TENANT }, { uid: MEMBER, workspace: OTHER_TENANT }));
+    t.ok('sharedWakeActor: 全部オーナーなら null、メンバーが含まれる・混ざる場合は持ち主（null）に倒さない',
+      sharedWakeActor([{ actor: null }, {}]) === null
+      && sharedWakeActor([{ actor: { uid: MEMBER, workspace: TENANT } }])?.uid === MEMBER
+      && sharedWakeActor([{ actor: null }, { actor: { uid: MEMBER, workspace: TENANT } }])?.uid === MEMBER);
+    t.ok('isHostWideWriteOp: PC 全体を変える書く操作を断り、読むだけと会話・ワークスペース内の書く操作は通す',
+      isHostWideWriteOp({ id: 'settings.set', risk: 'write' }) && isHostWideWriteOp({ id: 'settings.reset', risk: 'write' })
+      && isHostWideWriteOp({ id: 'secrets.setVariable', risk: 'write' }) && isHostWideWriteOp({ id: 'mcp.save', risk: 'guarded' })
+      && isHostWideWriteOp({ id: 'hooks.save', risk: 'guarded' }) && isHostWideWriteOp({ id: 'compatEndpoints.delete', risk: 'guarded' })
+      && isHostWideWriteOp({ id: 'routines.create', risk: 'write' }) && isHostWideWriteOp({ id: 'context.setPlyInstructions', risk: 'guarded' })
+      && !isHostWideWriteOp({ id: 'settings.get', risk: 'read' }) && !isHostWideWriteOp({ id: 'secrets.list', risk: 'read' })
+      && !isHostWideWriteOp({ id: 'sessions.setTitle', risk: 'write' }) && !isHostWideWriteOp({ id: 'todos.add', risk: 'write' })
+      && !isHostWideWriteOp({ id: 'channels.post', risk: 'write' }) && !isHostWideWriteOp({ id: 'context.refresh', risk: 'write' }));
   }
 
   // ---- 4) 経路ごとの「非オーナー拒否・オーナー許可」
@@ -342,6 +360,19 @@ export default async function (t) {
       let memberOk = null;
       try { memberOk = await narrowFor(member, true)({ by: 'human', via: 'ui' }, { sessionId: 'in-t' }, op); } catch (e) { memberOk = e; }
       t.ok('ops: メンバーが自分のワークスペースの会話を名指すなら通る', !(memberOk instanceof Error), String(memberOk?.code));
+      let memberHostSetting = null;
+      try { await narrowFor(member, true)({ by: 'human', via: 'ui' }, { key: 'locale', value: 'en' }, { id: 'settings.set', risk: 'write' }); } catch (e) { memberHostSetting = e; }
+      t.ok('ops B1(b): createFixedScopeNarrow でも nonOwner の PC 全体設定変更は HOST_OWNER_ONLY', memberHostSetting?.code === 'HOST_OWNER_ONLY', String(memberHostSetting?.code));
+      const agentNarrow = createOpsNarrow({
+        workspaceOfActor: async () => TENANT, access: accessOf, sessionsFor: () => ({}), appFor: () => ({}),
+        isNonOwner: async a => a.sessionId === 'in-t', locale: 'ja',
+      });
+      let agentRefused = null;
+      try { await agentNarrow({ by: 'agent', sessionId: 'in-t' }, { key: 'locale', value: 'en' }, { id: 'settings.set', risk: 'write' }); } catch (e) { agentRefused = e; }
+      let ownerAllowed = null;
+      try { await agentNarrow({ by: 'agent', sessionId: 'owner-s' }, { key: 'locale', value: 'en' }, { id: 'settings.set', risk: 'write' }); } catch (e) { ownerAllowed = e; }
+      t.ok('ops B1(b): createOpsNarrow はメンバー主体の AI の PC 全体設定変更を HOST_OWNER_ONLY で断り、持ち主の AI は通す',
+        agentRefused?.code === 'HOST_OWNER_ONLY' && ownerAllowed === null, JSON.stringify({ agentRefused: agentRefused?.code, ownerAllowed: ownerAllowed?.code }));
     }
 
     // (d2) 持ち物の関所（U-1-14 と混ぜた形）: メンバーの画面の一覧は選んでいる所だけ・オーナーは自分の PC の持ち物を断らない
@@ -381,6 +412,8 @@ export default async function (t) {
       !/sharedTurns\.note\(/.test(src) && /runtime\.turns\.set\(turn\.key,\s*turn\);\s*\r?\n[^\n]*\r?\n\s*sharedTurns\.start\(turn\.key,\s*turn\.actor\)/.test(src) && /runtime\.turns\.delete\(turn\.key\);\s*\r?\n\s*sharedTurns\.clear\(turn\.key\)/.test(src));
     t.ok('配線: 画面の中断コマンドからは hostRemoved を渡せない（内部の中断だけ）', /internal\s*&&\s*reason\s*===\s*HOST_REMOVED_REASON/.test(src));
     t.ok('配線: アカウントの同期で、メンバーの端末を自分のものとして外さない', /plusDeviceBelongsTo\(d,\s*uid\)/.test(src));
+    t.ok('配線: 共有ワークスペースだけを根拠にメンバーへ倒す最後の段は、宣言 ON（試験の口を含む）のときだけ効く',
+      /SHARED_HOST_DECLARED\s*\|\|\s*testSharedHost/.test(src) && /sharedTurns\.isShared\(workspaceId\)\s*\|\|\s*sharedTurns\.isRemoved\(workspaceId\)/.test(src));
 
     // outbox の retryPaused / accept(resumePaused) / action(retry) が actorUid・actorWorkspace を再開した人に合わせる
     const memStore = new Map([['s1', { outbox: [] }]]);
@@ -416,6 +449,26 @@ export default async function (t) {
     const afterMemAccept = (await queue.list('s1')).find(m => m.id === 'm-mem-1234');
     t.ok('outbox accept(resumePaused): メンバーの新規送信で保留を戻すときはメンバーの actorUid を付ける',
       afterMemAccept?.args?.actorUid === MEMBER && afterMemAccept?.args?.actorWorkspace === TENANT);
+    await queue.accept('s1', 'm-own-9999', { prompt: 'owner-q' });
+    await queue.pauseMatching(item => item.args?.actorWorkspace === TENANT);
+    const afterPauseMatch = await queue.list('s1');
+    const pausedMem = afterPauseMatch.find(m => m.id === 'm-mem-5678');
+    const keptOwn = afterPauseMatch.find(m => m.id === 'm-own-9999');
+    t.ok('outbox pauseMatching: 外されたワークスペースのメンバー項目だけ actorUid を保ったまま paused にし、オーナー項目は queued のまま',
+      pausedMem?.status === 'paused' && pausedMem?.args?.actorUid === MEMBER && keptOwn?.status === 'queued',
+      JSON.stringify({ pausedMem, keptOwn }));
+    await queue.accept('s1', 'm-own-after-remove', { prompt: 'owner-after-remove' }, { resumePaused: true });
+    await queue.retryPaused('s1', { failed: true, actor: null });
+    await queue.accept('s1', 'm-other-after-remove', { prompt: 'other-after-remove', actorUid: 'user-3', actorWorkspace: TENANT }, { resumePaused: true });
+    const heldAfterOthers = (await queue.list('s1')).find(m => m.id === 'm-mem-5678');
+    t.ok('outbox hostRemoved 保留: 持ち主・別メンバーの送信や持ち主の再開では actorUid を書き換えず paused のまま',
+      heldAfterOthers?.status === 'paused' && heldAfterOthers?.held === 'hostRemoved' && heldAfterOthers?.args?.actorUid === MEMBER,
+      JSON.stringify(heldAfterOthers));
+    await queue.accept('s1', 'm-same-after-reshare', { prompt: 'same-after-reshare', actorUid: MEMBER, actorWorkspace: TENANT }, { resumePaused: true });
+    const releasedSame = (await queue.list('s1')).find(m => m.id === 'm-mem-5678');
+    t.ok('outbox hostRemoved 保留: 再共有後に同じ始めた人が送れば queued に戻し、印を外す',
+      releasedSame?.status === 'queued' && releasedSame?.held === undefined && releasedSame?.args?.actorUid === MEMBER,
+      JSON.stringify(releasedSame));
   }
 
   // ---- 6) 外されたとき: 非オーナーが始めた動いているターンだけを止める（台帳の部品）
@@ -451,6 +504,18 @@ export default async function (t) {
     t.ok('中断の理由 hostRemoved は画面の理由の一覧に在り、会話の末尾に「ホストが外されたため止まりました」が残る',
       UI_INTERRUPT_REASONS.includes(HOST_REMOVED_REASON) && ja.interrupt?.line?.[HOST_REMOVED_REASON] === 'ホストが外されたため止まりました'
       && typeof ja.interrupt?.label?.[HOST_REMOVED_REASON] === 'string');
+    t.ok('B1(a): 組織への共有 ON の確認文言に「組織の仕事専用の PC だけを共有してください」がある',
+      String(ja.settings?.remote?.workspaces?.shareConfirmBody ?? '').includes('組織の仕事専用の PC だけを共有してください'));
+    t.ok('台帳: 外されたワークスペースを覚え、再共有（syncShared）で解除する', (() => {
+      const l = createSharedTurnLedger();
+      l.syncShared([TENANT]);
+      const s1 = l.isShared(TENANT) && !l.isRemoved(TENANT);
+      l.markRemoved([TENANT]);
+      const s2 = !l.isShared(TENANT) && l.isRemoved(TENANT);
+      l.syncShared([TENANT]);
+      const s3 = l.isShared(TENANT) && !l.isRemoved(TENANT);
+      return s1 && s2 && s3;
+    })());
     const serverSrc = await fs.readFile(new URL('../../core/server.mjs', import.meta.url), 'utf8');
     t.ok('サーバーの中断の理由の一覧にも hostRemoved が在る', /const INTERRUPT_REASONS = new Set\([^)]*HOST_REMOVED_REASON/.test(serverSrc));
   }
@@ -460,10 +525,16 @@ export default async function (t) {
     const ledger = createSharedTurnLedger();
     let now = 1000;
     let calls = 0;
+    let queued = false;
     const gap = 50;
-    const recheck = createSharedRecheck({ ledger, recheck: () => { calls++; return Promise.resolve(); }, intervalMs: gap, now: () => now });
+    const recheck = createSharedRecheck({ ledger, hasPending: () => queued, recheck: () => { calls++; return Promise.resolve(); }, intervalMs: gap, now: () => now });
     recheck.watch();
     t.ok('動く会話が無ければ時計を回さない', !recheck.active());
+    queued = true;
+    recheck.watch();
+    t.ok('G1: 動いているターンが無くても、送信待ちのメンバー項目等があれば時計を回す', recheck.active());
+    queued = false;
+    await until(() => !recheck.active(), 2000, '送信待ちが無くなったら時計が止まる');
     ledger.start('m-1', { uid: MEMBER, workspace: TENANT });
     recheck.watch();
     t.ok('メンバーの動く会話があると時計を回す', recheck.active());
@@ -479,6 +550,38 @@ export default async function (t) {
     recheck.nudge();
     t.ok('間隔が過ぎたらまた見る', calls === 2, String(calls));
     recheck.stop();
+  }
+
+  // ---- 6c) G4: 始めた人の違う完了通知は、同じ依頼元でも混ぜずに分けて届ける
+  {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-g4-')));
+    let seq = 0, parentReady = false;
+    const batches = [];
+    const manager = await createAgentTasks({
+      dataDir: dir, log: () => {}, silenceMinutes: 0, commandMinutes: 0, backgroundMinutes: 0,
+      prepare: async (_owner, a) => ({
+        sessionId: `child-${++seq}`, backend: a.backend,
+        ...(a.task.startsWith('mem:') ? { actor: { uid: MEMBER, workspace: TENANT } } : {}),
+      }),
+      execute: async (_task, prompt) => ({ outcome: 'ok', text: `ok:${prompt}` }),
+      ready: async () => parentReady,
+      deliver: async (tasks) => {
+        batches.push(tasks.map(x => ({ id: x.taskId, uid: x.actor?.uid ?? null })));
+        return 'ok';
+      },
+    });
+    try {
+      const tOwner = await manager.call('p-g4', 'pleiad_delegate', { backend: 'fake', task: 'own:1' });
+      const tMem = await manager.call('p-g4', 'pleiad_delegate', { backend: 'fake', task: 'mem:1' });
+      const tMem2 = await manager.call('p-g4', 'pleiad_delegate', { backend: 'fake', task: 'mem:2' });
+      await until(() => [tOwner, tMem, tMem2].every(x => manager.get(x.taskId)?.status === 'completed'), 10_000, 'G4: 3 子完了');
+      parentReady = true;
+      await until(() => [tOwner, tMem, tMem2].every(x => manager.get(x.taskId)?.notification === 'sent'), 10_000, 'G4: 3 子通知完了');
+      const mixed = batches.some(b => new Set(b.map(x => x.uid)).size > 1);
+      t.ok('G4: 同じ依頼元に持ち主の子とメンバーの子の完了が同時に届いても、始めた人ごとに分けて届け、1 つに混ぜない',
+        batches.length === 2 && !mixed && batches.some(b => b.length === 1 && b[0].uid === null) && batches.some(b => b.length === 2 && b.every(x => x.uid === MEMBER)),
+        JSON.stringify(batches));
+    } finally { await manager.close(); }
   }
 
   // ---- 7) 統合: 実サーバー（core/server.mjs + fake）にメンバーが実物の中継から入り、経路の関所・actorUid 偽装不可・hostRemoved（a〜d・再開）を確かめる
@@ -526,7 +629,17 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
     ch.once('hello', h => { clearTimeout(timer); res(h); });
     ch.once('close', e => { clearTimeout(timer); rej(e ?? new Error('channel closed')); });
   });
-  ws.on('close', () => { closed = true; ch.close(); });
+  const closeInfo = { closed: false, code: null, reason: '' };
+  let resolveWsClose;
+  const wsClosed = new Promise(r => { resolveWsClose = r; });
+  ws.on('close', (code, reason) => {
+    closed = true;
+    closeInfo.closed = true;
+    closeInfo.code = code;
+    closeInfo.reason = Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason ?? '');
+    resolveWsClose(closeInfo);
+    ch.close();
+  });
   sink = b => ch.receive(b);
   for (const b of inbox.splice(0)) sink(b);
   ch.start();
@@ -570,7 +683,12 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
       s.on('reset', code => { clearTimeout(timer); reject(new Error(`WS /ws reset ${code}`)); });
     });
     await within(ready, 10_000, 'ブラウザー WS の ready');
+    const failPending = (err) => { for (const [id, p] of [...pending]) { pending.delete(id); p.rej(err); } };
+    s.on('close', (code, reason) => failPending(Object.assign(new Error(`ws closed ${code} ${reason ?? ''}`), { code: 'WS_CLOSED', wsCode: code, wsReason: reason ?? '' })));
+    s.on('reset', (code) => failPending(Object.assign(new Error(`ws reset ${code}`), { code: 'WS_RESET' })));
+    ch.once('close', () => failPending(Object.assign(new Error('channel closed'), { code: 'CHANNEL_CLOSED' })));
     const cmd = (command, args = {}) => new Promise((res, rej) => {
+      if (closed) return rej(Object.assign(new Error('ws closed'), { code: 'WS_CLOSED' }));
       const id = String(++seq);
       const timer = setTimeout(() => { pending.delete(id); rej(new Error(`cmd ${command} timeout`)); }, 15_000);
       pending.set(id, { res: v => { clearTimeout(timer); res(v); }, rej: e => { clearTimeout(timer); rej(e); } });
@@ -579,7 +697,7 @@ async function connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair
     return { cmd, events, close: () => s.close(1000).catch(() => {}) };
   };
 
-  return { get, openAppWs, close: () => { ch.close(); ws.close(1000); } };
+  return { get, openAppWs, closeInfo, wsClosed, close: () => { ch.close(); ws.close(1000); } };
 }
 
 async function runServerIntegration(t) {
@@ -619,6 +737,7 @@ async function runServerIntegration(t) {
       entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
       env: {
         PLEIAD_BACKENDS: 'fake',
+        PLEIAD_FAKE_SLOW_STEER: '1',
         PLEIAD_PLUS_API: plus.url,
         PLEIAD_TEST_SHARED_HOST: '1',
         PLEIAD_SHARED_RECHECK_MS: '80',
@@ -640,6 +759,8 @@ async function runServerIntegration(t) {
     await until(async () => (await admin.cmd('remoteStatus')).links?.plus?.state === 'connected', 15_000, 'サーバーの Plus 中継接続');
     const hostId = Object.keys(plus.state.hosts)[0];
     const hostPublicKey = Buffer.from(plus.state.hosts[hostId].publicKey, 'base64url');
+    t.ok('統合 T1: PLEIAD_TEST_SHARED_HOST=1 の実起動サーバーは、登録（PUT /v1/hosts）にも capabilities.sharedHost: true を載せる',
+      plus.state.hosts[hostId]?.capabilities?.sharedHost === true, JSON.stringify(plus.state.hosts[hostId]?.capabilities ?? null));
 
     // 共有先 TENANT を登録し、メンバー用の券を作る helper
     plus.state.hosts[hostId].workspaces = [{ tenantId: TENANT, kind: 'organization', shared: true }];
@@ -711,6 +832,39 @@ async function runServerIntegration(t) {
     t.ok('統合 B2: メンバーは WS runTurn を呼べない（SESSION_NOT_FOUND）',
       (await refuses(memWs.cmd('runTurn', { sessionId: sOrg, prompt: 'echo:x', actorUid: 'spoofed' }))) === 'SESSION_NOT_FOUND');
 
+    // ---- 7.2b) B1(b): メンバーの AI に PC 全体の設定を変える ops を許さない（持ち主の AI と会話の操作・読み取りは通る）
+    const lastAssistant = async id => (await admin.cmd('loadSession', { sessionId: id })).messages.filter(m => m.role === 'assistant').at(-1)?.text ?? '';
+    await memWs.cmd('sendMessage', {
+      sessionId: sOrg, messageId: 'msg-b1b-mem-set',
+      prompt: `control:${JSON.stringify([
+        { name: 'set_setting', arguments: { key: 'locale', value: 'en' } },
+        { name: 'call_op', arguments: { op: 'secrets.setVariable', args: { name: 'TEST_B1B', value: 'v' } } },
+        { name: 'call_op', arguments: { op: 'hooks.toggle', args: { id: 'h1', enabled: false } } },
+        { name: 'call_op', arguments: { op: 'mcp.save', args: { name: 'm1', mode: 'add', value: { command: 'echo' } } } },
+        { name: 'call_op', arguments: { op: 'sessions.setTitle', args: { title: 'member-title-ok' } } },
+        { name: 'get_setting', arguments: { key: 'locale' } },
+      ])}`,
+    });
+    await until(async () => !(await isRunning(sOrg)) && (await admin.cmd('listMessages', { sessionId: sOrg })).some(m => m.id === 'msg-b1b-mem-set' && m.status === 'sent'), 10_000, 'B1(b): メンバー AI 完了');
+    const b1bMemLines = (await lastAssistant(sOrg)).split('\n');
+    const parseLine = s => { try { return JSON.parse(s); } catch { return s; } };
+    const [b1bSet, b1bSecret, b1bHook, b1bMcp, b1bTitle, b1bGet] = b1bMemLines.map(parseLine);
+    t.ok('統合 B1(b): メンバーの AI が PC 全体の設定を変える操作（settings.set・secrets・hooks・mcp）を呼ぶと HOST_OWNER_ONLY で断られる',
+      b1bSet?.code === 'HOST_OWNER_ONLY' && b1bSecret?.code === 'HOST_OWNER_ONLY' && b1bHook?.code === 'HOST_OWNER_ONLY' && b1bMcp?.code === 'HOST_OWNER_ONLY',
+      JSON.stringify({ b1bSet, b1bSecret, b1bHook, b1bMcp }));
+    t.ok('統合 B1(b): メンバーの AI でも、会話の操作（sessions.setTitle）と読み取り（settings.get）は通る',
+      b1bTitle?.title === 'member-title-ok' && b1bGet?.key === 'locale',
+      JSON.stringify({ b1bTitle, b1bGet }));
+    await admin.cmd('sendMessage', {
+      sessionId: sOrg, messageId: 'msg-b1b-own-set',
+      prompt: `control:${JSON.stringify({ name: 'set_setting', arguments: { key: 'locale', value: 'en' } })}`,
+    });
+    await until(async () => !(await isRunning(sOrg)) && (await admin.cmd('listMessages', { sessionId: sOrg })).some(m => m.id === 'msg-b1b-own-set' && m.status === 'sent'), 10_000, 'B1(b): オーナー AI 完了');
+    const b1bOwnSet = parseLine(await lastAssistant(sOrg));
+    t.ok('統合 B1(b): 同じ組織の会話でも、持ち主の AI は HOST_OWNER_ONLY で断られない',
+      b1bOwnSet?.code !== 'HOST_OWNER_ONLY' && (b1bOwnSet?.key === 'locale' || b1bOwnSet?.value === 'en'),
+      JSON.stringify(b1bOwnSet));
+
     // ---- 7.3) B3: 外されたときの止め方（直接・a 送信待ち・b 委譲の子と起こされた依頼元・c 持ち主のターン保護・d 失敗送信）
 
     // 準備: 7 本のシナリオを同じ TENANT に立てる
@@ -720,8 +874,12 @@ async function runServerIntegration(t) {
     const sParentWake = await newOrgSession(memWs);
     const sParentChild = await newOrgSession(memWs);
     const sOwnerQueuedByMember = await newOrgSession(memWs);
+    const sMemberQueuedByOwner = await newOrgSession(memWs);
+    const sSameSteer = await newOrgSession(memWs);
+    const sG1 = await newOrgSession(memWs);
+    const sG3Shell = await newOrgSession(memWs);
     const sFailedSend = await newOrgSession(memWs);
-    // 再開テスト用: 先頭が slow、2 件目にも slow を積む（外されたら 1 件目が止まり 2 件目が paused で残る）
+    // 再開テスト用: 先頭が HOLD_TURN（途中送信なし）、2 件目に slow を積む（外されたら 1 件目が止まり 2 件目が paused で残る）
     const sMemResume = await newOrgSession(memWs);
     const sOwnerResume = await newOrgSession(memWs);
 
@@ -758,20 +916,51 @@ async function runServerIntegration(t) {
       return Boolean(childSessionId) && !(await isRunning(sParentChild)) && await isRunning(childSessionId);
     }, 15_000, 'b2: 親終了・子実行中');
 
-    // 6) c: 持ち主のターンが動いている会話にメンバーが送る（持ち主のターンを止めない）
+    // 6) c + G6: 持ち主の途中送信を受けるターンへメンバーが送っても途中送信されず送信待ちに留まる（逆向きも同じ・同一主体は途中送信される）
     await admin.cmd('sendMessage', { sessionId: sOwnerQueuedByMember, messageId: 'msg-own-c-001', prompt: 'slow' });
     await until(() => isRunning(sOwnerQueuedByMember), 10_000, 'c: オーナー開始');
     await memWs.cmd('sendMessage', { sessionId: sOwnerQueuedByMember, messageId: 'msg-mem-c-002', prompt: 'echo:queued-behind-owner' });
+    await memWs.cmd('sendMessage', { sessionId: sMemberQueuedByOwner, messageId: 'msg-mem-g6-001', prompt: 'slow' });
+    await until(() => isRunning(sMemberQueuedByOwner), 10_000, 'G6: メンバー開始');
+    await admin.cmd('sendMessage', { sessionId: sMemberQueuedByOwner, messageId: 'msg-own-g6-002', prompt: 'echo:queued-behind-member' });
+    await admin.cmd('sendMessage', { sessionId: sSameSteer, messageId: 'msg-same-0001', prompt: 'slow' });
+    await until(() => isRunning(sSameSteer), 10_000, 'G6: 同一主体開始');
+    await admin.cmd('sendMessage', { sessionId: sSameSteer, messageId: 'msg-same-0002', prompt: 'echo:same-actor-steer' });
+    await until(async () => (await admin.cmd('listMessages', { sessionId: sSameSteer })).find(m => m.id === 'msg-same-0002')?.status === 'sent', 10_000, '同一主体の途中送信');
+    await sleep(150);
+    const g6MemBehindOwner = (await admin.cmd('listMessages', { sessionId: sOwnerQueuedByMember })).find(m => m.id === 'msg-mem-c-002');
+    const g6OwnerBehindMem = (await admin.cmd('listMessages', { sessionId: sMemberQueuedByOwner })).find(m => m.id === 'msg-own-g6-002');
+    t.ok('統合 G6: メンバーの発言は持ち主の動いているターンへ途中送信されず送信待ちに留まる',
+      g6MemBehindOwner?.status === 'queued', JSON.stringify(g6MemBehindOwner));
+    t.ok('統合 G6(逆): 持ち主の発言もメンバーの動いているターンへ途中送信されず送信待ちに留まる',
+      g6OwnerBehindMem?.status === 'queued', JSON.stringify(g6OwnerBehindMem));
+
+    // G1: 持ち主の HOLD_TURN の後ろにメンバーの項目を送信待ちに積む（外した後にゲートを開けても走り出さないこと）
+    await admin.cmd('sendMessage', { sessionId: sG1, messageId: 'msg-g1-own-001', prompt: 'HOLD_TURN:g1-owner' });
+    await until(() => isRunning(sG1), 10_000, 'G1: 持ち主開始');
+    await memWs.cmd('sendMessage', { sessionId: sG1, messageId: 'msg-g1-mem-001', prompt: 'slow' });
+
+    // G3: メンバーのターンで裏のシェルジョブを起動してターンを終え、ジョブ終了の内部ターンが始まったあとに外すと hostRemoved で止まる
+    const g3GateFile = path.join(scratch, 'gate-g3-shell').replace(/\\/g, '/');
+    const g3Node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
+    const g3Code = JSON.stringify(`const f = require('node:fs'); const timer = setInterval(() => { if (f.existsSync(${JSON.stringify(g3GateFile)})) { clearInterval(timer); console.log('HOLD_' + 'TURN:g3-shell'); } }, 40);`);
+    await memWs.cmd('sendMessage', {
+      sessionId: sG3Shell, messageId: 'msg-g3-sh-001',
+      prompt: `shell:${JSON.stringify({ name: 'start', arguments: { command: `${g3Node} -e ${g3Code}` } })}`,
+    });
+    await until(async () => !(await isRunning(sG3Shell)) && (await admin.cmd('listMessages', { sessionId: sG3Shell })).some(m => m.id === 'msg-g3-sh-001' && m.status === 'sent'), 10_000, 'G3: シェル起動ターン完了');
+    await fs.writeFile(g3GateFile, 'open');
+    await until(() => isRunning(sG3Shell), 15_000, 'G3: シェル終了の内部ターン開始');
 
     // 7) d: 失敗したメンバーの sendMessage の後、オーナーがターンを始める（記録が残らない）
     await refuses(memWs.cmd('sendMessage', { sessionId: sFailedSend, messageId: 'bad', prompt: 'echo:fail' }));
     await admin.cmd('sendMessage', { sessionId: sFailedSend, messageId: 'msg-own-d-001', prompt: 'slow' });
 
-    // 再開テスト用の 2 会話（1 件目 slow・2 件目 slow を送信待ちに積む）
-    await memWs.cmd('sendMessage', { sessionId: sMemResume, messageId: 'msg-mr-000001', prompt: 'slow' });
+    // 再開テスト用の 2 会話（1 件目 HOLD_TURN・2 件目 slow を送信待ちに積む）
+    await memWs.cmd('sendMessage', { sessionId: sMemResume, messageId: 'msg-mr-000001', prompt: 'HOLD_TURN:mr-first' });
     await until(() => isRunning(sMemResume), 10_000, 'sMemResume 1 件目開始');
     await memWs.cmd('sendMessage', { sessionId: sMemResume, messageId: 'msg-mr-000002', prompt: 'slow' });
-    await memWs.cmd('sendMessage', { sessionId: sOwnerResume, messageId: 'msg-or-000001', prompt: 'slow' });
+    await memWs.cmd('sendMessage', { sessionId: sOwnerResume, messageId: 'msg-or-000001', prompt: 'HOLD_TURN:or-first' });
     await until(() => isRunning(sOwnerResume), 10_000, 'sOwnerResume 1 件目開始');
     await memWs.cmd('sendMessage', { sessionId: sOwnerResume, messageId: 'msg-or-000002', prompt: 'slow' });
 
@@ -788,7 +977,28 @@ async function runServerIntegration(t) {
       && (await interruptedReason(sOwnerResume)) === HOST_REMOVED_REASON, 15_000, 'hostRemoved でメンバーのターンが止まる');
 
     // 少し待ってもオーナーのターンは止まらず、子の停止で依頼元が起きないことを確かめる
-    await sleep(250);
+    await gates.open('g1-owner');
+    await sleep(300);
+    const g1Item = (await admin.cmd('listMessages', { sessionId: sG1 })).find(m => m.id === 'msg-g1-mem-001');
+    t.ok('統合 G1: 外された後に持ち主のターンが終わっても、送信待ちのメンバーの項目は保留のままで走り出さない（actorUid も保つ）',
+      g1Item?.status === 'paused' && g1Item?.args?.actorUid === MEMBER && g1Item?.args?.actorWorkspace === TENANT && !(await isRunning(sG1)),
+      JSON.stringify({ g1Item, running: await isRunning(sG1) }));
+    await admin.cmd('sendMessage', { sessionId: sG1, messageId: 'msg-g1-own-after', prompt: 'echo:owner-after-remove' });
+    await sleep(300);
+    const g1HeldAfterOwner = (await admin.cmd('listMessages', { sessionId: sG1 })).find(m => m.id === 'msg-g1-mem-001');
+    t.ok('統合 G1 負例: 外した後に持ち主が同じ会話へ送っても、メンバー項目は actorUid を保ったまま paused',
+      g1HeldAfterOwner?.status === 'paused' && g1HeldAfterOwner?.args?.actorUid === MEMBER && g1HeldAfterOwner?.args?.actorWorkspace === TENANT,
+      JSON.stringify(g1HeldAfterOwner));
+    const g7NewSession = await refuses(memWs.cmd('newSession', { backend: 'fake', cwd: scratch }));
+    let g7RejoinRefused = false;
+    try { await connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair: memKey, ticket: await makeMemberTicket(memKey, TENANT, MEMBER) }); }
+    catch (e) { g7RejoinRefused = /"reason":"account"/.test(String(e?.message ?? e)); }
+    t.ok('統合 G7: 外されたワークスペースのメンバーの接続は 4401 account で閉じられ、newSession も再入場も断られる',
+      memConn.closeInfo.closed && memConn.closeInfo.code === 4401 && g7NewSession !== null && g7RejoinRefused,
+      JSON.stringify({ closeInfo: memConn.closeInfo, g7NewSession, g7RejoinRefused }));
+    t.ok('統合 G3: メンバーの会話で起きた内部の知らせ（シェル終了）のターンも actorUid を引き継ぎ hostRemoved で止まる',
+      (await interruptedReason(sG3Shell)) === HOST_REMOVED_REASON && !(await isRunning(sG3Shell)),
+      JSON.stringify({ reason: await interruptedReason(sG3Shell), running: await isRunning(sG3Shell) }));
     t.ok('統合 B3: 直接のメンバーのターンは hostRemoved で止まる', (await interruptedReason(sMemDirect)) === HOST_REMOVED_REASON);
     t.ok('統合 B3(a): 送信待ちから走り出したメンバーのターンも hostRemoved で止まる', (await interruptedReason(sQueue)) === HOST_REMOVED_REASON);
     t.ok('統合 B3(b): 委譲の子の完了で起こされたメンバーの依頼元も hostRemoved で止まる', (await interruptedReason(sParentWake)) === HOST_REMOVED_REASON);
@@ -800,22 +1010,24 @@ async function runServerIntegration(t) {
 
     // ---- 7.4) 再開（sessions.resume）: メンバーの再開は actorUid を保ち hostRemoved で止まる・オーナーの再開は actorUid を外し続く
     plus.state.hosts[hostId].workspaces = [{ tenantId: TENANT, kind: 'organization', shared: true }];
-    const callsBeforeReadd = plus.state.calls.filter(c => c.method === 'GET' && c.path === '/v1/hosts').length;
-    await sleep(100);
-    const probeWs2 = await memConn.openAppWs();
-    await probeWs2.close();
-    await until(() => plus.state.calls.filter(c => c.method === 'GET' && c.path === '/v1/hosts').length > callsBeforeReadd, 10_000, '再共有の読み取り');
+    // 再共有すると、新しいメンバー接続の受け入れ時の recheck で「外された」印が解けて再び入れる
+    memConn = await connectBrowserViaRelay({ relayUrl, hostId, hostPublicKey, keyPair: memKey, ticket: await makeMemberTicket(memKey, TENANT, MEMBER) });
+    memWs = await memConn.openAppWs();
 
     t.ok('統合 B2(resume): メンバーが resume に actorUid を混ぜて送るとスキーマで断られる',
       (await refuses(memWs.cmd('resume', { sessionId: sMemResume, actorUid: 'spoofed-on-resume' }))) === 'INVALID');
     await memWs.cmd('resume', { sessionId: sMemResume });
-    await admin.cmd('resume', { sessionId: sOwnerResume });
-    await until(async () => await isRunning(sMemResume) && await isRunning(sOwnerResume), 10_000, '再開した 2 ターンが走り出す');
+    await until(() => isRunning(sMemResume), 10_000, 'メンバーの再開ターンが走り出す');
+    const ownerHeldBeforeRetry = (await admin.cmd('listMessages', { sessionId: sOwnerResume })).find(m => m.id === 'msg-or-000002');
+    await admin.cmd('messageAction', { sessionId: sOwnerResume, messageId: 'msg-or-000002', action: 'retry' });
+    await until(() => isRunning(sOwnerResume), 10_000, 'オーナーの 1 件再送ターンが走り出す');
     const memResumeItem = (await admin.cmd('listMessages', { sessionId: sMemResume })).find(m => m.id === 'msg-mr-000002');
     const ownerResumeItem = (await admin.cmd('listMessages', { sessionId: sOwnerResume })).find(m => m.id === 'msg-or-000002');
-    t.ok('統合 B2(resume): メンバーの再開は actorUid=MEMBER を載せ、オーナーの再開は actorUid を外す',
-      memResumeItem?.args?.actorUid === MEMBER && memResumeItem?.args?.actorWorkspace === TENANT && ownerResumeItem?.args?.actorUid === undefined,
-      JSON.stringify({ mem: memResumeItem?.args, owner: ownerResumeItem?.args }));
+    t.ok('統合 B2(resume): メンバーの再開は actorUid=MEMBER を保って戻し、オーナーのまとめ再開では戻さず、1 件再送ではオーナーの項目にする',
+      memResumeItem?.args?.actorUid === MEMBER && memResumeItem?.args?.actorWorkspace === TENANT
+      && ownerHeldBeforeRetry?.status === 'paused' && ownerHeldBeforeRetry?.args?.actorUid === MEMBER
+      && ownerResumeItem?.args?.actorUid === undefined,
+      JSON.stringify({ mem: memResumeItem, before: ownerHeldBeforeRetry, owner: ownerResumeItem }));
 
     // もう一度 TENANT を外す → メンバーが再開した方だけ止まり、オーナーが再開した方は続く
     plus.state.hosts[hostId].workspaces = [];
@@ -827,6 +1039,7 @@ async function runServerIntegration(t) {
     // 後片付け: 残っているオーナーのターンを止めてからサーバーを閉じる
     await admin.cmd('abort', {});
     await gates.open('wake-parent');
+    await gates.open('g3-shell');
   } finally {
     await otherWs?.close().catch(() => {});
     otherConn?.close();

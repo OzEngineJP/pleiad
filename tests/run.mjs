@@ -1096,10 +1096,8 @@ const SUITES = [
   './unit/opencode-accounts.mjs',
   './unit/opencode-usage.mjs',
   './unit/server-agent-accounts.mjs',
+  // 設定 › 公式アカウントの面そのものは tests/browser/react-agent-accounts.test.tsx。ここは要求のキャッシュ・composer の account の優先・同期
   './unit/agent-accounts-ui.mjs',
-  './unit/conn-card-logout.mjs',
-  // 設定 › Claude のアカウント（web/claude-accounts.mjs）: 送るコマンドの並び（origin/main と同じ）・流れを閉じない決まり・遅れて届く応答
-  './unit/claude-accounts-ui.mjs',
   // コネクターで止まった発言の失敗の行（web/connectors-fail.mjs）
   './unit/connectors-fail-ui.mjs',
   './unit/account-backend-i18n.mjs',
@@ -1156,6 +1154,8 @@ const SUITES = [
   './unit/session-search-host.mjs',
   // ホストをまたぐ検索のまとめ（web/session-search-merge.mjs）: 並び・2 回出さない/飛ばさない・同じ sessionId が 2 台・届かなかったホスト・打ち切り
   './unit/session-search-merge.mjs',
+  // 脇の検索がまたぐホストの一覧・全ホストへの問い合わせとまとめ・届かなかったホストの 1 行（web/sidebar-search.mjs）
+  './unit/sidebar-search.mjs',
   // 脇の検索の手元の照合（web/session-find.mjs）: core と同じ規則・並び・期間・最近の検索・近道
   './unit/session-find.mjs',
   // codex バックエンド。app-server の身代わり（tests/lib/fake-codex.mjs）と話すだけで、

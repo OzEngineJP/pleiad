@@ -963,7 +963,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         await persist('notify.done', sending.map(r => r.taskId));
         touched();
       });
-    } finally { for (const r of rows) notices.delete(r.taskId); noticeOwners.delete(owner); }
+    } finally {
+      for (const r of rows) notices.delete(r.taskId);
+      noticeOwners.delete(owner);
+    }
   }
   // 「止まっている可能性」の通知は、待っているだけの子には出さず、出すなら同じ子・同じコマンドで 1 回だけ。
   // 待っている先が動いている（実際の出力が伸びている）間と、明らかに待つためのコマンド（until / sleep / gh run watch など）は控える。
@@ -1202,10 +1205,14 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       }
     }
     for (const r of scanned) index.track(r.taskId);   // 片付いた裏のコマンドなど、この回で動きがなくなった行を外す
-    // 同じ親へ届ける完了通知は 1 つにまとめる
+    // 同じ親へ届ける完了通知は 1 つにまとめる。ただし始めた人（actor）が違うタスクは混ぜずに分けて届ける（G4）
+    const actorKey = actor => (typeof actor?.uid === 'string' && actor.uid && typeof actor?.workspace === 'string' && actor.workspace
+      ? `${actor.uid}\0${actor.workspace.toLowerCase()}` : '');
     for (const [owner, rows] of groups) {
       if (noticeOwners.has(owner)) continue;
-      spawn(notify(owner, rows).catch(e => report({ event: 'unexpected', operation: 'notify', taskId: rows[0].taskId, code: e?.code ?? null })));
+      const key = actorKey(rows[0].actor);
+      const batch = rows.filter(r => actorKey(r.actor) === key);
+      spawn(notify(owner, batch).catch(e => report({ event: 'unexpected', operation: 'notify', taskId: batch[0].taskId, code: e?.code ?? null })));
     }
   }
   const timer = setInterval(kick, 500); timer.unref();

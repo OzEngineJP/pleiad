@@ -61,6 +61,7 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
       if (reason === 'cloud_hosts_pending') return { id: 'cloudPending', action: 'retry' };
       // ワークスペースから外された共有ホスト。つなぎ直しても戻らないので、やり直しのボタンは付けない
       if (reason === 'host_removed') return { id: 'hostRemoved' };
+      if (reason === 'host_unavailable') return { id: 'hostUnavailable', action: 'retry' };
       return null;
     default: return null;
   }

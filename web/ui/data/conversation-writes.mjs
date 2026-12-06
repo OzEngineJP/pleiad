@@ -772,7 +772,7 @@ export function createMainConversationSelection(ports) {
    * 脇の検索の結果を押した。抜粋（jump）があればその発言へ飛び、無ければ（題・状態・場所だけの一致）ただ開く。
    * 今開いている会話の抜粋なら、読み直さずにその発言へ送る
    */
-  const openFromSearch = (id, jump) => openConversation(id, { jump });
+  const openFromSearch = (id, jump, hostId = null) => openConversation(id, { jump, ...(hostId ? { hostId } : {}) });
 
   /** 開く呼び出しの順番札（web/child-route.mjs）。openConversation が取り、select（利用者の選び直し）が古くする */
   const openGate = createOpenGate();

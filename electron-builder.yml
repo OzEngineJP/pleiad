@@ -39,6 +39,12 @@ files:
   - web/ui/data/client-settings.mjs
   # core/plus/workspace-pages.mjs が直接 import する（SERVED_UI_MODULES の最後の行と同じ）
   - web/ui/data/plus-workspace.mjs
+  # web/agent-connections.mjs が直接 import する（SERVED_UI_MODULES の最後の 5 行と同じ）
+  - web/ui/data/connections/claude-accounts-store.mjs
+  - web/ui/data/connections/agent-accounts-store.mjs
+  - web/ui/data/connections/compat-endpoints-store.mjs
+  - web/ui/data/connections/connection-controller.mjs
+  - web/ui/data/connections/store-kit.mjs
   - "!web/generated/.vite/**"
   - skills/visualize/**
   - package.json

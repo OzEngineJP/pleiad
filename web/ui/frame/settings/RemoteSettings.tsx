@@ -128,7 +128,7 @@ function HostRemote({ source, t }: { source: RemoteSettingsSource; t: Translate 
   // 承認のダイアログが出るので、端末を追加する窓は閉じる
   useEffect(() => { if (pendingRequests > 0) setDeviceFor(null); }, [pendingRequests]);
 
-  function closeAll() { source.clearMessage(); setAdding(false); setOwnForm(false); setRemoving(null); }
+  function closeAll() { source.clearMessage(); source.cancelPcWorkspaceShare(); setAdding(false); setOwnForm(false); setRemoving(null); }
 
   function relayName(which: 'plus' | 'own') {
     return which === 'plus' ? t('settings.remote.groups.plus') : status?.relayUrl ? relayHost(status.relayUrl) : t('settings.remote.groups.own');
@@ -268,7 +268,7 @@ function HostRemote({ source, t }: { source: RemoteSettingsSource; t: Translate 
         {workspacesOpen && <fieldset className="hs-workspaces" aria-busy={pcBusy} aria-label={t('settings.remote.workspaces.title')}>
           {pcRows.map(w => <label key={w.id} className="hs-workspace">
             <Checkbox checked={w.enabled} disabled={pcBusy || w.reason !== null} data-workspace={w.id}
-              onChange={event => void source.setPcWorkspace(thisPcId, w.id, event.currentTarget.checked)} />
+              onChange={event => void source.requestPcWorkspace(thisPcId, w, event.currentTarget.checked)} />
             <span>{w.kind === 'personal' ? t('settings.remote.workspaces.personal') : w.name}</span>
             {w.reason === 'pc_not_allowed' && <small>{t('settings.remote.workspaces.pcNotAllowed')}</small>}
           </label>)}
@@ -295,6 +295,13 @@ function HostRemote({ source, t }: { source: RemoteSettingsSource; t: Translate 
     {ownForm && <OwnRelayForm source={source} state={state} t={t} onClose={closeAll} />}
     {deviceFor && <AddDevice source={source} state={state} t={t} which={deviceFor} onClose={() => setDeviceFor(null)} />}
     {removing && <RemoveConfirm source={source} state={state} t={t} removing={removing} relayName={relayName} onClose={closeAll} />}
+    {state.pendingShare && <ConfirmDialog
+      title={t('settings.remote.workspaces.shareConfirmTitle')}
+      message={t('settings.remote.workspaces.shareConfirmBody', { name: state.pendingShare.workspace.name })}
+      confirmLabel={t('settings.remote.workspaces.shareConfirmAction')}
+      confirmDisabled={busy}
+      onConfirm={() => void source.confirmPcWorkspaceShare()}
+      onClose={() => source.cancelPcWorkspaceShare()} />}
   </section>;
 }
 

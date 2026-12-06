@@ -29,7 +29,7 @@
 .mp-panel .mp-state:empty { display:none; }
 .mp-panel details { margin-top:18px; }
 .mp-panel summary { cursor:pointer; color:var(--ink-blue); }
-/* 互換の接続先（web/compat-endpoints.mjs）。一覧の行の補足・追加の流れの段・プリセット・確認の結果 */
+/* 互換の接続先（web/ui/agents/CompatEndpointsPanel.tsx）。一覧の行の補足・追加の流れの段・プリセット・確認の結果 */
 .mp-card .mp-ln { display:block; margin-top:2px; font-size:12px; color:var(--ink-weak); overflow-wrap:anywhere; }
 .mp-card .mp-ln b { color:var(--ink); font-weight:600; }
 .mp-steps { display:flex; gap:4px 14px; flex-wrap:wrap; font-size:12px; color:var(--ink-weak); margin:0 0 4px; }

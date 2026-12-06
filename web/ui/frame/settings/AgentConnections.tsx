@@ -1,17 +1,16 @@
-import { useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useReducer, useRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '../../components/Button';
-import { Input } from '../../components/Input';
 import { AuthLinkContents } from '../../components/AuthLinkContents';
 import { RunningMark } from '../../components/RunningMark';
 import type { Translate } from '../types';
-import { placeConnectionLists, settleFocus } from '../../data/agent-connection-island.mjs';
+import { settleFocus } from '../../data/agent-connection-island.mjs';
 import { agentBrand } from '../../../agent-brands.mjs';
 import { brandLogoUrl, ensureBrandMark } from '../../../brand-marks.mjs';
-import { isLoginUrl } from '../../../auth-links.mjs';
-import { isComposingKey } from '../../../keyboard.mjs';
 import { formatBytes } from '../../../folder-upload.mjs';
-import { bodyAction, sdkFailedText, sdkFolded, sdkKey } from '../../../agent-row.mjs';
+import { bodyAction, sdkFailedText, sdkFolded, sdkKey } from '../../../agent-row-core.mjs';
+import { ConnectionPanels, type ConnectionPanelsSource } from '../../agents/ConnectionPanels';
+import { LoginBox } from '../../agents/LoginBox';
 
 type Backend = { id: string; label: string; capabilities?: Record<string, any> };
 type Auth = Record<string, any>;
@@ -19,7 +18,7 @@ type RowAgent = { id: string; label: string; capabilities?: Record<string, any>;
 type Step = { id: string; step: 'body' | 'sdk' } | null;
 
 /** 設定の画面が使う、認証・接続先の状態と操作。状態の持ち主は共有の認証の部品（web/agent-connections.mjs）で、この画面は描くだけ */
-export interface AgentConnectionsSource {
+export interface AgentConnectionsSource extends ConnectionPanelsSource {
   read: () => {
     backends: Backend[];
     auth: Map<string, Auth>;
@@ -36,26 +35,13 @@ export interface AgentConnectionsSource {
     bodyOf: (agent: RowAgent) => string;
   };
   rowAgent: (backend: Backend) => RowAgent;
-  isRemote: () => boolean;
-  askConnLists: (backend: Backend) => unknown;
-  connCounts: (backend: Backend, auth: Auth) => { n: number; fix: number };
   checkAuthNow: (backend: Backend) => unknown;
-  askLogout: (backend: Backend) => unknown;
-  toggleAgentConn: (backend: Backend) => unknown;
-  /** 接続先の一覧の中身（CLI のログインのカード・アカウント・互換の接続先の枠。ほかの画面と共有する DOM の部品） */
-  connPanel: (backend: Backend, auth: Auth, kinds: { accounts: unknown; endpoints: unknown }) => Node;
   submitCode: (backend: Backend, input: string) => Promise<boolean>;
-  parkConnPanels: (sec: HTMLElement) => FocusMemo;
-  restoreConnPanels: (sec: HTMLElement) => void;
-  restoreConnFocus: (memo: FocusMemo) => void;
-  closeAgentConns: (sec?: HTMLElement) => void;
-  openAgent: (agent: string, sec: HTMLElement) => void;
   focusTargets: {
     auth: { agent: string; pending: boolean } | null;
     logout: { agent: string; sel: string } | null;
   };
 }
-type FocusMemo = { el: HTMLElement; start: number | null; end: number | null } | null;
 
 /** 描き直しで消えうる要素に居たとき、同じカードの同じ役の要素へ戻すための目印 */
 function keepSelector(sec: HTMLElement, active: Element | null): { sel: string; agent: string } | null {
@@ -135,8 +121,8 @@ function ExternalIcon() {
   </svg>;
 }
 
-function AgentRow({ backend, st, near, hasConns, source, t }: {
-  backend: Backend; st: Auth; near: Step; hasConns: boolean; source: AgentConnectionsSource; t: Translate;
+function AgentRow({ backend, st, near, hasConns, open, source, t }: {
+  backend: Backend; st: Auth; near: Step; hasConns: boolean; open: boolean; source: AgentConnectionsSource; t: Translate;
 }) {
   const kit = source.agentRows;
   const agent = source.rowAgent(backend);
@@ -155,7 +141,7 @@ function AgentRow({ backend, st, near, hasConns, source, t }: {
   // 頭の行の状態は「● 接続先 N」か「⚠ 対応が要る接続先 N」。登録したアカウントが使えるだけで CLI のログインが無い行も、数で見せる
   const counted = hasConns && (['ok', 'nologin', 'expired'].includes(body)
     || (body === 'unconfirmed' && st.accountReady && !st.loggedIn && !st.unconfirmed));
-  const counts = counted ? source.connCounts(backend, st) : null;
+  const counts = counted ? source.conn.connCounts(backend, st) : null;
   const terms = sdk === 'none' && !remote;
   return <div className={`arow ar2`} data-row={agent.id} data-sig={`${body}/${sdk ?? ''}`}>
     <BackendLogo id={agent.id} label={agent.label} />
@@ -175,13 +161,13 @@ function AgentRow({ backend, st, near, hasConns, source, t }: {
       {hasConns
         ? showCheck && bodyButton?.act !== 'check' && checkButton
         : st.supported && st.loggedIn && !st.pending && !remote && <>
-          <Button className="btn" data-act="login" onClick={event => { event.stopPropagation(); source.askLogout(backend); }}>
+          <Button className="btn" data-act="login" onClick={event => { event.stopPropagation(); source.conn.askLogout(backend); }}>
             {t('settings.agents.signOut')}
           </Button>
           {/* 受動の確認では接続やモデルが空のまま残ることがあるため、人の明示操作で確かめ直せる入口を残す */}
           {checkButton}
         </>}
-      {hasConns && <Button className="btn connect" aria-expanded="false" onClick={event => { event.stopPropagation(); source.toggleAgentConn(backend); }}>
+      {hasConns && <Button className="btn connect" aria-expanded={open} onClick={event => { event.stopPropagation(); source.conn.toggleAgentConn(backend); }}>
         <span className="t">{t('conn.toggle')}</span>
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
       </Button>}
@@ -213,34 +199,6 @@ function AgentRow({ backend, st, near, hasConns, source, t }: {
   </div>;
 }
 
-/** ログインの途中の、端末で打つコマンドの案内と、コールバックを取れないときの認可コードの手貼り */
-function LoginBox({ backend, pending, source, t }: {
-  backend: Backend; pending: { url: string; message?: string }; source: AgentConnectionsSource; t: Translate;
-}) {
-  const [value, setValue] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function submit() {
-    const input = value.trim();
-    if (!input) return;
-    setBusy(true);
-    if (!(await source.submitCode(backend, input))) setBusy(false);
-  }
-  // ブラウザーで開く URL は入口のボタンだけで足りる。端末で打つコマンドは、どこで打つかの案内を添える。
-  // 貼り戻しを受けられるバックエンドにだけ入力欄を出す（受け取る口が無いのに出すと、貼っても何も起きない欄になる）
-  const message = pending.message && !isLoginUrl(pending.url) ? pending.message : '';
-  const paste = Boolean(pending.message && backend.capabilities?.submitCode);
-  if (!message && !paste) return null;
-  return <>
-    {message && <div className="auth-url">{message}</div>}
-    {paste && <div className="auth-paste">
-      <Input className="field" value={value} placeholder={t('settings.agents.pasteCode')}
-        onChange={event => setValue(event.target.value)}
-        onKeyDown={event => { if (isComposingKey(event.nativeEvent)) return; if (event.key === 'Enter') { event.preventDefault(); void submit(); } }} />
-      <Button className="btn" disabled={busy} onClick={event => { event.stopPropagation(); void submit(); }}>{t('settings.agents.submitCode')}</Button>
-    </div>}
-  </>;
-}
-
 function statusText(st: Auth, t: Translate) {
   return st.installed === false ? t('settings.agents.notInstalled')
     : !st.supported ? (st.error ? t('settings.agents.statusError', { error: st.error }) : t('settings.agents.loginUnsupported'))
@@ -254,7 +212,7 @@ function statusText(st: Auth, t: Translate) {
 /**
  * 設定 › エージェントの接続先の一覧。エージェントごとの行（状態・操作・SDK）と、
  * 開け閉めする接続先の一覧（CLI のログイン・アカウント・互換の接続先）を並べる。
- * 一覧の中身は、会話の入力欄・初回の案内と共有する DOM の部品が作る（持ち主は web/agent-connections.mjs）。この画面はそれを枠の中へ置く
+ * 一覧の中身は ConnectionPanels（状態は web/ui/data/connections/ の controller と store）。開け閉めはカードごとに hidden で切り替え、木は作り直さない
  */
 export function AgentConnections({ source, agent, live, t }: {
   source: AgentConnectionsSource; agent?: string; live: (text: string) => void; t: Translate;
@@ -267,13 +225,16 @@ export function AgentConnections({ source, agent, live, t }: {
   // 描き直す前に居た場所を覚える（押したボタンが入れ替わるカードで、同じ役の要素へ戻すため）
   useLayoutEffect(() => source.subscribe(() => {
     if (sec.current) keep.current = keepSelector(sec.current, document.activeElement);
-    // 共有の部品は描き直した直後に焦点や枠を触る（描き直しは同期で終わる前提）ので、その場で描く
+    // 共有の部品は描き直した直後に焦点を触る（描き直しは同期で終わる前提）ので、その場で描く
     flushSync(bump);
   }), [source]);
 
+  /** 外から開いたときに寄せるための、エージェントごとのカードの要素 */
+  const cardNodes = useRef(new Map<string, HTMLElement>());
   const state = source.read();
   const targets = state.backends;
   const plan = source.agentRows.plan(targets.map(source.rowAgent));
+  const openAgent: string = source.conn.openAgent;
   const cards = targets.map(b => {
     const st = state.auth.get(b.id) ?? {};
     // 接続先の一覧を持つエージェント（アカウント・互換）。持たない Devin の頭の行は今のまま
@@ -283,11 +244,11 @@ export function AgentConnections({ source, agent, live, t }: {
     return { b, st, accounts, endpoints, hasConns };
   });
 
-  // 接続先の一覧の中身を置く・面を枠へ戻す・焦点を戻す。React が触らない枠（.agent-conn）へ、描くたびに作り直す
+  // 一覧の数を出すための取得・焦点を戻す・読み上げ
   useLayoutEffect(() => {
     const root = sec.current;
     if (!root) return;
-    placeConnectionLists(root, cards, source);
+    for (const c of cards) if (c.hasConns) source.conn.askConnLists(c.b);
     // 押したボタンが消えたカード・確かめを開閉したカードでは、入れ替わったボタンへ
     settleFocus(root, { focusTargets: source.focusTargets, authState: state.auth, keep: keep.current });
     keep.current = null;
@@ -302,13 +263,15 @@ export function AgentConnections({ source, agent, live, t }: {
 
   // 外から開く（入力欄の「接続先を管理…」など）。最初に描いた後に、そのエージェントの一覧を開く
   useLayoutEffect(() => {
-    if (agent && sec.current) source.openAgent(agent, sec.current);
+    if (!agent || !sec.current) return;
+    source.conn.revealAgentConns(agent);
+    cardNodes.current.get(agent)?.scrollIntoView?.({ block: 'nearest' });
   }, [agent, source]);
-  useLayoutEffect(() => () => source.closeAgentConns(), [source]);
+  useLayoutEffect(() => () => source.conn.closeAgentConns(), [source]);
 
   return <div id="authSec" ref={sec} hidden={targets.length === 0}>
     {targets.length > 0 && <div className="agent-list">
-      {cards.map(({ b, st, hasConns }) => {
+      {cards.map(({ b, st, accounts, endpoints, hasConns }) => {
         const failed = !st.pending && state.authNote.get(b.id);
         // 接続先の一覧を持たないエージェントのログアウトの失敗は、頭の行の［ログアウト］を押したこのカードに出す
         const outFailed = !hasConns && state.logoutNote.get(b.id);
@@ -316,19 +279,23 @@ export function AgentConnections({ source, agent, live, t }: {
         const pending = state.authUrl.get(b.id);
         const url = st.pending && pending?.url;
         const accountMeta = !hasConns && st.loggedIn && st.account;
-        return <article className="agent-card" data-agent={b.id} key={b.id}>
-          <AgentRow backend={b} st={st} near={plan.near} hasConns={hasConns} source={source} t={t} />
+        const open = hasConns && openAgent === b.id;
+        return <article className={`agent-card${open ? ' open' : ''}`} data-agent={b.id} key={b.id}
+          ref={node => { if (node) cardNodes.current.set(b.id, node); else cardNodes.current.delete(b.id); }}>
+          <AgentRow backend={b} st={st} near={plan.near} hasConns={hasConns} open={open} source={source} t={t} />
           {(accountMeta || st.cliPath) && <div className="agent-meta">
             {accountMeta && <span className="acct">{st.account}</span>}
             {accountMeta && st.cliPath && <span className="sep">·</span>}
             {st.cliPath && <span className="path"
               title={st.cliVersion ? t('settings.agents.cliVersion', { agent: b.label, version: st.cliVersion }) : undefined}>{st.cliPath}</span>}
           </div>}
-          {hasConns && <div className="agent-conn" hidden />}
+          {hasConns && <div className="agent-conn" hidden={!open}>
+            <ConnectionPanels b={b} st={st} accounts={accounts} endpoints={endpoints} source={source} t={t} />
+          </div>}
           {failed && <div className="auth-note">{failed}</div>}
           {outFailed && <div className="auth-note" role="alert">{outFailed}</div>}
           {url && <div className="auth-links"><AuthLinkContents value={url} className="btn" /></div>}
-          {pending && <LoginBox backend={b} pending={pending} source={source} t={t} />}
+          {pending && <LoginBox backend={b} pending={pending} submitCode={source.submitCode} t={t} />}
         </article>;
       })}
     </div>}

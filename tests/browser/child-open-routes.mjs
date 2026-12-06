@@ -166,9 +166,11 @@ try {
   evaluate(() => { const q = document.getElementById('q'); q.focus(); });
   evaluate(() => { const q = document.getElementById('q'); q.value = 'GRANDMARK'; q.dispatchEvent(new Event('input', { bubbles: true })); });
   await sleep(600);
-  evaluate(() => document.getElementById('filterBtn').click());
+  evaluate(() => document.querySelector('.filter-mount .notion-filter-trigger').click());
   await sleep(300);
-  evaluate(() => { const li = [...document.querySelectorAll('#filterPop .li')].find(n => /委譲した会話/.test(n.textContent)); li?.click(); });
+  evaluate(() => [...document.querySelectorAll('.notion-filter-pop .notion-filter-kind-row')].find(n => /含める/.test(n.textContent))?.click());
+  await sleep(300);
+  evaluate(() => { const li = [...document.querySelectorAll('.notion-filter-pop .notion-filter-check-row')].find(n => /委譲した会話/.test(n.textContent)); li?.querySelector('input')?.click(); });
   await wait(() => evaluate(() => !!document.querySelector('#groups .row.res[data-session]')), 'a search result row');
   // 依頼元の子の会話にも孫への依頼文（GRANDMARK）が残るので、結果は複数。孫の行を選ぶ
   const ids = evaluate(() => [...document.querySelectorAll('#groups .row.res[data-session]')].map((n) => n.dataset.session));
@@ -303,9 +305,13 @@ try {
         evaluate(() => { const q = document.getElementById('q'); q.focus(); q.value = 'GRANDMARK'; q.dispatchEvent(new Event('input', { bubbles: true })); });
         await sleep(600);
         // 「委譲した会話を含める」は保存されるので、入っていなければ入れる（入っているものを押すと切れる）
-        evaluate(() => document.getElementById('filterBtn').click());
+        evaluate(() => document.querySelector('.filter-mount .notion-filter-trigger').click());
         await sleep(300);
-        evaluate(() => { const li = [...document.querySelectorAll('#filterPop .li')].find(n => /委譲した会話/.test(n.textContent)); if (li && li.getAttribute('aria-pressed') !== 'true') li.click(); document.getElementById('filterBtn').click(); });
+        evaluate(() => [...document.querySelectorAll('.notion-filter-pop .notion-filter-kind-row')].find(n => /含める/.test(n.textContent))?.click());
+        await sleep(300);
+        evaluate(() => { const input = [...document.querySelectorAll('.notion-filter-pop .notion-filter-check-row')].find(n => /委譲した会話/.test(n.textContent))?.querySelector('input'); if (input && !input.checked) input.click(); });
+        await sleep(300);
+        ab('press', 'Escape');
         await sleep(300);
         await wait(() => evaluate(() => !!document.querySelector('#groups .row.res[data-session]')), `shot ${label}: a search result row`, 10_000);
         evaluate((id) => [...document.querySelectorAll('#groups .row.res[data-session]')].find((n) => n.dataset.session === id)?.click(), grandRow.sessionId);

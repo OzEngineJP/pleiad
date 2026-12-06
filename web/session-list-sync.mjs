@@ -228,6 +228,7 @@ export function mountSessionSidebar(ports) {
     requestHost, uiStore, state, sideNote, frame,
     readCompletions, backendLabels,
     createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
+    mountSidebarFilter, searchHosts,
   } = ports;
 
   // ルーティンの見出しと「チャンネル ＋」の節（web/channels/sidebar.mjs が描く）。絞り込んでいないとき一覧に入る（web/side.mjs の buildPlaces）
@@ -241,13 +242,13 @@ export function mountSessionSidebar(ports) {
 
   const side = createSide({
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
-    mountRecentSearch,
+    mountRecentSearch, mountSidebarFilter, searchHosts,
     createViewport: root => createSidebarViewport(root, uiStore),
-    onOpen: (id, jump) => {
+    onOpen: (id, jump, hostId = null) => {
       const thread = threadOfRow(id);
       if (thread) return ports.nativeNavigation.open(thread);
       ports.channelsUi.setTab('chats');
-      return id == null ? ports.startNew(state.draft) : ports.openFromSearch(id, jump);
+      return id == null ? ports.startNew(state.draft) : ports.openFromSearch(id, jump, hostId);
     },
     onNavigate: address => ports.nativeNavigation.open(address),
     onOpenChannel: (channelId) => ports.nativeNavigation.open({ channelId }),

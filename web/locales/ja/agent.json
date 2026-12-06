@@ -1169,6 +1169,7 @@
     "errors": {
       "NOT_FOUND": "操作「{{id}}」はありません。",
       "HOST_SCREEN_ONLY": "この操作は、Pleiad が動いている PC の画面からだけできます。",
+      "HOST_OWNER_ONLY": "共有ホストのメンバーからは、PC 全体の設定を変える操作（{{id}}）はできません。PC の持ち主に頼んでください。",
       "REVIEW_MODE": "この Pleiad は審査用の設定で動いています。その操作（{{id}}）はできません。",
       "INVALID": "引数が正しくありません: {{detail}}",
       "READ_ONLY_MODE": "この会話は読み取り専用か計画モードなので、Pleiad の状態を変える操作（{{id}}）はできません。",

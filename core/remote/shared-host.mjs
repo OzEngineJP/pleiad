@@ -81,20 +81,46 @@ export const isNonOwnerScope = (scope) => scope?.owner === false;
  */
 export function createSharedTurnLedger() {
   const starters = new Map();
+  const removed = new Set();
+  const shared = new Set();
+  const norm = id => (typeof id === 'string' ? id.toLowerCase() : '');
   return {
     start(turnKey, starter) {
       if (typeof turnKey !== 'string' || !turnKey) return;
       const uid = typeof starter?.uid === 'string' ? starter.uid : '';
-      const workspace = typeof starter?.workspace === 'string' ? starter.workspace.toLowerCase() : '';
+      const workspace = norm(starter?.workspace);
       if (uid && workspace) starters.set(turnKey, { uid, workspace });
       else starters.delete(turnKey);
     },
     clear(turnKey) { starters.delete(turnKey); },
     /** 動いているターンの始めた人（無ければ null） */
     get(turnKey) { return starters.get(turnKey) ?? null; },
+    /** 外されたワークスペースを覚える（ターンの開始・送信待ち・WS 命令の拒否に使う） */
+    markRemoved(workspaceIds) {
+      for (const raw of workspaceIds ?? []) {
+        const ws = norm(raw);
+        if (!ws) continue;
+        removed.add(ws);
+        shared.delete(ws);
+      }
+    },
+    /** 今の共有先の一覧を反映する。共有先に戻ったワークスペースは「外された」から外す */
+    syncShared(workspaceIds) {
+      shared.clear();
+      for (const raw of workspaceIds ?? []) {
+        const ws = norm(raw);
+        if (!ws) continue;
+        shared.add(ws);
+        removed.delete(ws);
+      }
+    },
+    /** 外されたワークスペースか */
+    isRemoved(workspaceId) { const ws = norm(workspaceId); return Boolean(ws && removed.has(ws)); },
+    /** 今共有している組織ワークスペースか */
+    isShared(workspaceId) { const ws = norm(workspaceId); return Boolean(ws && shared.has(ws)); },
     /** 外されたワークスペースのメンバーが始めたターンの鍵を取り出す（取り出したものは記録から消す） */
     takeFor(workspaceIds) {
-      const gone = workspaceIds instanceof Set ? workspaceIds : new Set(workspaceIds ?? []);
+      const gone = new Set([...(workspaceIds ?? [])].map(norm).filter(Boolean));
       const out = [];
       for (const [id, s] of starters) if (gone.has(s.workspace)) { out.push(id); starters.delete(id); }
       return out;
@@ -129,6 +155,29 @@ export function actorArgs(starter) {
   return uid && workspace ? { actorUid: uid, actorWorkspace: workspace } : {};
 }
 
+/** 2 つの「始めた人」が同じか（両方オーナー（null）なら true。メンバーは uid と workspace が一致するときだけ true） */
+export function sameActor(a, b) {
+  const au = typeof a?.uid === 'string' && a.uid ? a.uid : typeof a?.actorUid === 'string' && a.actorUid ? a.actorUid : null;
+  const aw = (typeof a?.workspace === 'string' && a.workspace ? a.workspace : typeof a?.actorWorkspace === 'string' && a.actorWorkspace ? a.actorWorkspace : null)?.toLowerCase() ?? null;
+  const bu = typeof b?.uid === 'string' && b.uid ? b.uid : typeof b?.actorUid === 'string' && b.actorUid ? b.actorUid : null;
+  const bw = (typeof b?.workspace === 'string' && b.workspace ? b.workspace : typeof b?.actorWorkspace === 'string' && b.actorWorkspace ? b.actorWorkspace : null)?.toLowerCase() ?? null;
+  if (!au && !bu) return true;
+  return Boolean(au && bu && au === bu && aw && bw && aw === bw);
+}
+
+/**
+ * まとめて届ける完了通知の「始めた人」（G4）。
+ * agent-tasks.mjs が始めた人ごとに分けて渡す前提だが、万が一混ざった場合も持ち主（null）の力にせず最初のメンバーを返す。
+ * 全部が持ち主（actor なし）のときだけ null。
+ */
+export function sharedWakeActor(tasks) {
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    const a = actorFromArgs(task?.actor ? actorArgs(task.actor) : null);
+    if (a) return a;
+  }
+  return null;
+}
+
 /**
  * 非オーナーが始めた会話がある間と、非オーナーの接続が切れたときに、ホストの登録（共有先）を見直す。
  * 外されたことは GET /v1/hosts の workspaces の差分で分かる（通知は無い）。30 分ごとの見直し（core/plus/hosts.mjs）だけだと、
@@ -140,20 +189,22 @@ export const SHARED_RECHECK_MS = 60_000;
 /**
  * @param {object} o
  * @param {ReturnType<typeof createSharedTurnLedger>} o.ledger
+ * @param {() => boolean} [o.hasPending] 動いているターン以外に見直しを続ける理由（送信待ちのメンバー項目・開いているメンバー WS）
  * @param {() => unknown} o.recheck 台帳の見直し（plusHost.recheck）
  * @param {number} [o.intervalMs]
  * @param {() => number} [o.now]
  */
-export function createSharedRecheck({ ledger, recheck, intervalMs = SHARED_RECHECK_MS, now = Date.now }) {
+export function createSharedRecheck({ ledger, hasPending = () => false, recheck, intervalMs = SHARED_RECHECK_MS, now = Date.now }) {
   let timer = null;
   let last = -Infinity;
+  const activeWork = () => ledger.size() > 0 || Boolean(hasPending());
   const run = () => { last = now(); try { void Promise.resolve(recheck()).catch(() => {}); } catch { /* 見直しの失敗は次の間隔で */ } };
   const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
-  const tick = () => { if (!ledger.size()) return stop(); run(); };
+  const tick = () => { if (!activeWork()) return stop(); run(); };
   return {
-    /** 非オーナーが会話を始めたとき。動く会話がある間だけ、間隔ごとに見直す */
+    /** 非オーナーが会話を始めた・送信待ちを積んだ・接続したとき。動く仕事がある間だけ、間隔ごとに見直す */
     watch() {
-      if (timer || !ledger.size()) return;
+      if (timer || !activeWork()) return;
       timer = setInterval(tick, intervalMs);
       timer.unref?.();
     },
@@ -165,17 +216,23 @@ export function createSharedRecheck({ ledger, recheck, intervalMs = SHARED_RECHE
 }
 
 /**
- * ホストが外されたワークスペースの、非オーナーが始めて今動いている会話を止める。オーナーの会話は止めない。
+ * ホストが外されたワークスペースの、非オーナーの接続を閉じ、送信待ちの項目を保留にし、今動いている会話を止める。オーナーの会話は止めない。
  * @param {object} o
  * @param {ReturnType<typeof createSharedTurnLedger>} o.ledger
  * @param {Iterable<string>} o.removed 外されたワークスペースの tenantId
  * @param {(sessionId: string) => boolean} o.running 今動いているターンがあるか
  * @param {(o: { sessionId: string, reason: string }) => Promise<unknown>} o.abort 内部の中断（理由は hostRemoved）
+ * @param {(gone: Set<string>) => Promise<unknown>} [o.pauseQueued] 外されたワークスペースの送信待ち項目を保留にする（actorUid は外さない）
+ * @param {(gone: Set<string>) => unknown} [o.closeConnections] 外されたワークスペースのメンバー接続を 4401 account で閉じる
  * @returns {Promise<string[]>} 止めた会話の id
  */
-export async function stopRemovedSharedTurns({ ledger, removed, running, abort }) {
+export async function stopRemovedSharedTurns({ ledger, removed, running, abort, pauseQueued = null, closeConnections = null }) {
+  const gone = new Set([...removed].map((id) => String(id).toLowerCase()).filter(Boolean));
+  ledger.markRemoved?.(gone);
+  if (closeConnections) await closeConnections(gone);
+  if (pauseQueued) await pauseQueued(gone);
   const stopped = [];
-  for (const sessionId of ledger.takeFor(new Set([...removed].map((id) => String(id).toLowerCase())))) {
+  for (const sessionId of ledger.takeFor(gone)) {
     if (!running(sessionId)) continue;
     await abort({ sessionId, reason: HOST_REMOVED_REASON });
     stopped.push(sessionId);
