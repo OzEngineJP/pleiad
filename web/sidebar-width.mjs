@@ -54,6 +54,7 @@ export function mountSidebarWidth({ handle, root, narrowView, onLayout = () => {
     if (narrowView?.matches) return;
     event.preventDefault();
     handle.classList.add('dragging');
+    root.classList.add('side-resizing');   // 掴んでいる間のカーソルと選択の止めは、body:has(.dragging) にせず印で（:has は DOM の変更のたびに全体を調べる）
     const startX = event.clientX, startWidth = width;
     return {
       move(move) {
@@ -63,6 +64,7 @@ export function mountSidebarWidth({ handle, root, narrowView, onLayout = () => {
       },
       end() {
         handle.classList.remove('dragging');
+        root.classList.remove('side-resizing');
         persist();
         onLayout();
       },
@@ -88,6 +90,7 @@ export function mountSidebarWidth({ handle, root, narrowView, onLayout = () => {
       listeners.abort();
       unbind();
       handle.classList.remove('dragging');
+      root.classList.remove('side-resizing');
     },
   };
 }
