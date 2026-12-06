@@ -149,7 +149,7 @@ export function paintRunChip(chip, { bot, run, models, backendLabel }) {
   if (label) chip.removeAttribute('aria-busy'); else chip.setAttribute('aria-busy', 'true');
 }
 
-/** bot のページの「動かし方」を開く（bot のページ側が host.botFocus を 1 度だけ読む。web/channels/bot-page.mjs） */
+/** bot のページの「動かし方」を開く（bot のページ側が host.botFocus を 1 度だけ読む。web/ui/channels/BotPage.tsx） */
 export function openBotRun(host, botId) {
   host.botFocus = { botId, section: 'run' };
   host.navigate({ kind: 'bot', id: botId });

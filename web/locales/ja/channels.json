@@ -20,7 +20,6 @@
     "remove": "人格・動かし方・活動メモと、この bot の記憶を削除します。",
     "conversations": "会話 {{count}} 件は残り、チャットから閲覧できます。",
     "routines": "ルーティン {{count}} 件は一時停止します。",
-    "cancel": "やめる",
     "confirm": "削除する",
     "deleting": "削除中…",
     "failed": "削除できませんでした: {{error}}"
@@ -238,8 +237,6 @@
     "run": {
       "title": "動かし方"
     },
-    "modeHumanOnly": "承認モードは人間だけが変えられる",
-    "modeAccountHumanOnly": "承認モードと接続先は人間だけが変えられる",
     "modeOnly": "{{backend}} では承認モードが「{{mode}}」だけです",
     "folders": {
       "title": "触れてよいフォルダー",
@@ -266,10 +263,17 @@
     "todo": {
       "open": "ToDo を見る"
     },
+    "publish": {
+      "label": "公開と定期実行",
+      "manage": "管理"
+    },
     "memory": {
       "open": "記憶を見る",
       "title": "記憶",
-      "autoLearn": "毎晩、記憶を整理する"
+      "autoLearn": "記憶を自動で整理",
+      "at": "整理する時刻",
+      "backend": "整理に使うエージェント",
+      "backendAuto": "自動"
     },
     "brain": {
       "activity": "自発的な活動",

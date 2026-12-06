@@ -11,7 +11,10 @@ import { t } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { withReaction } from './reactions.mjs';
-import { createThreadComposer } from './thread-composer.mjs';
+import { createThreadComposer as defaultCreateThreadComposer } from '../generated/react.mjs';
+import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
+import { draftStore, persistDrafts } from './ch-composer.mjs';
+import { pickerHosts } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
 import { notify } from '../file-actions.mjs';
@@ -69,7 +72,7 @@ export function createThread(host) {
   const cards = new Map();      // 承認の id -> .mw
   let windows = new Map();
   const tools = createToolSource({ loadToolSession: host.loadToolSession });
-  const places = createWorkPlaces({ host });   // bot が実際に動く場所（会話がまだ無いときの返信先の作業場所。core の pickCwd と同じ判定）
+  const places = createWorkPlaces({ host, onReady: () => composer?.refresh() });   // bot が実際に動く場所（会話がまだ無いときの返信先の作業場所。core の pickCwd と同じ判定）
 
   // ---------------------------------------------------------------- DOM
   const root = el('section', 'ch-thread');
@@ -94,10 +97,14 @@ export function createThread(host) {
   frame.append(log);
   // サブエージェントの入口（入力欄のすぐ上の右端。Chats の「バックグラウンド」と同じチップ。bot が委譲した子がいなければ出さない）。
   // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品。docs/design-system.md「バックグラウンド」）
-  // 入力欄は Chats の会話と同じ部品（web/channels/thread-composer.mjs）。宛先は本文の @ だけ
+  // 入力欄は Chats の会話と同じ部品（web/ui/channels/ChannelComposer.tsx）。宛先は本文の @ だけ
   let voiceView = null;
-  const composer = createThreadComposer({
+  const composer = (host.createThreadComposer ?? defaultCreateThreadComposer)({
     host,
+    // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
+    kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts },
+    place: {},
+    placeState: () => placeState(),
     bucket: () => S.channelId,
     nextActionScope: () => S.ready && S.threadId && watching() && !S.channel?.archivedAt
       ? { channelId: S.channelId, threadId: S.threadId, dm: S.channel?.kind === 'dm' } : null,
@@ -118,6 +125,26 @@ export function createThread(host) {
     edit: { target: (id) => resendTarget(id), send: (ctx) => resendSend(ctx), branch: (ctx) => resendBranch(ctx), decorate: (id, on, tail) => resendDecorate(id, on, tail), locate: (id) => resendLocate(id) },
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
   });
+
+  /**
+   * 入力欄の作業場所ボタン（承認済み 2026-12-06）。メインは「この PC」に固定（data-locked）、出すのは受ける bot が触れてよいフォルダーだけ。
+   * 承認モードが Bypass（範囲を限れない）なら「すべてのフォルダー」を選んだ形にして、登録済みの行は薄字で残す
+   */
+  function placeState() {
+    const bot = receiver();
+    const session = bot ? receiverSession() : null;
+    if (!bot || !session || bot.plain) return null;
+    places.warm([bot]);   // 会話があると receiverSession は取りに行かない。Bypass かどうかはモードの一覧が要る（取れたら onReady で描き直す）
+    const local = host.localHost?.() ?? { id: 'local', name: '' };
+    const hosts = pickerHosts({ local, remoteHosts: host.remoteHosts?.() ?? null, plusHosts: host.plusHosts?.() ?? null });
+    return {
+      hostName: hosts[0]?.name ?? '',
+      cwd: session.cwd,
+      allowedFolders: (bot.folders ?? []).map((f) => ({ path: f.path, accessLabel: f.access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro') })),
+      unlimitedFolders: places.isUnlimited(bot),
+      place: { hosts, mainHostId: hosts[0]?.id ?? 'local', childHostIds: [], mainLocked: true, childDisabled: true },
+    };
+  }
 
   // ---------------------------------------------------------------- 返信先（answerTo。承認済み 2026-12-04）
   // 入力欄のすぐ上の札: 吹き出し・投稿者名 · 元の投稿の書き出し（1 行）・✕。選ぶと入力欄へフォーカス、別の投稿を選ぶと入れ替わる。

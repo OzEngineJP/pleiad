@@ -2,37 +2,41 @@ import { flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { Button } from '../components/Button';
 
-type Action = {
+export type RoutingUsageAction = {
   label: string;
   accessibleName: string;
   run: () => void;
   checking?: boolean;
 };
 
-type Line = {
+export type RoutingUsageLine = {
   text: string;
   strong?: boolean;
-  login?: Action;
-  check?: Action;
+  login?: RoutingUsageAction;
+  check?: RoutingUsageAction;
 };
 
-function RoutingAction({ action, recheck = false }: { action: Action; recheck?: boolean }) {
+function RoutingAction({ action, recheck = false }: { action: RoutingUsageAction; recheck?: boolean }) {
   return <Button className={recheck ? 'btn link rt-relogin rt-recheck' : 'btn link rt-relogin'}
     aria-label={action.accessibleName} aria-disabled={action.checking || undefined} onClick={action.run}>
     {action.label}
   </Button>;
 }
 
+export function RoutingCandidateUsageLines({ lines, separator }: { lines: RoutingUsageLine[]; separator: string }) {
+  return <>{lines.map(({ text, strong, login, check }, index) =>
+    <small className={strong ? 'rt-strong' : undefined} key={index}>
+      {text}{login && <>{separator}<RoutingAction action={login} /></>}
+      {check && <>{separator}<RoutingAction action={check} recheck /></>}
+    </small>,
+  )}</>;
+}
+
 export function createRoutingCandidateUsage(createRoot: MountRoot, slot: HTMLElement) {
   const root = createRoot(slot);
   return {
-    paint(lines: Line[], separator: string) {
-      flushSync(() => root.render(lines.map(({ text, strong, login, check }, index) =>
-        <small className={strong ? 'rt-strong' : undefined} key={index}>
-          {text}{login && <>{separator}<RoutingAction action={login} /></>}
-          {check && <>{separator}<RoutingAction action={check} recheck /></>}
-        </small>,
-      )));
+    paint(lines: RoutingUsageLine[], separator: string) {
+      flushSync(() => root.render(<RoutingCandidateUsageLines lines={lines} separator={separator} />));
     },
     unmount() { root.unmount(); },
   };
