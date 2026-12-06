@@ -372,7 +372,7 @@ export function AppFrame(props: AppFrameProps) {
   }
   const section: FrameSectionProps = {
     path: route.path, active: true,
-    navigate: (path, target) => onNavigate({ area: route.area, path }, target),
+    navigate: (path, target) => target ? onNavigate({ area: route.area, path }, target) : onNavigate({ area: route.area, path }),
     closeList: () => { if (narrow) onListChange(false); },
   };
   const opener = <Opener {...props} id="appAreaOpener" />;
