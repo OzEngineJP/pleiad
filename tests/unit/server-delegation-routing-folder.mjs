@@ -17,7 +17,7 @@ export default async function (t) {
   for (const dir of [a, b, off]) await fs.mkdir(dir);
   const server = await startServer({ dataDir: path.join(tmp, 'data'), env: {
     PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
-    FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-lite-high', PLEIAD_ROUTING_USAGE: 'on' } });
+    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,claude-opus-5-5-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-lite-high', PLEIAD_ROUTING_USAGE: 'on' } });
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
     if (ev.type === 'permission') await api.cmd('resolvePermission', { id: ev.id, allow: true }).catch(() => {});
   } });
@@ -47,7 +47,7 @@ export default async function (t) {
     const first = await call(null, { kind: 'trivial', task: 'agy-folder-first' });
     const sid = first.sessionId;
     const model = r => r.data?.routing?.target?.model;
-    t.ok('土台: フォルダーの層が無ければ、この PC の設定で選ぶ（t1 の先頭の gemini）', !first.isError && model(first) === 'gemini-3.8-flash-high', first.text.slice(0, 200));
+    t.ok('土台: フォルダーの層が無ければ、この PC の設定で選ぶ（t1 の先頭の gemini）', !first.isError && model(first) === 'gemini-4-neon-high', first.text.slice(0, 200));
 
     // ---- フォルダー a の層: t1 の候補だけを変える
     await setAt(a, { tiers: { t1: ['antigravity:gemini-3.8-lite-high'] } });
@@ -55,9 +55,9 @@ export default async function (t) {
     const inA = await call(sid, { kind: 'trivial', task: 'agy-folder-a', cwd: a });
     t.ok('そのフォルダーを作業場所にした委譲には、フォルダーの層の候補が効く', !inA.isError && model(inA) === 'gemini-3.8-lite-high', inA.text.slice(0, 300));
     const inB = await call(sid, { kind: 'trivial', task: 'agy-folder-b', cwd: b });
-    t.ok('層を持たないほかのフォルダーの委譲には効かない', !inB.isError && model(inB) === 'gemini-3.8-flash-high', inB.text.slice(0, 300));
+    t.ok('層を持たないほかのフォルダーの委譲には効かない', !inB.isError && model(inB) === 'gemini-4-neon-high', inB.text.slice(0, 300));
     const none = await call(sid, { kind: 'trivial', task: 'agy-folder-none' });
-    t.ok('フォルダーを書かない委譲（依頼元の作業場所）にも効かない', !none.isError && model(none) === 'gemini-3.8-flash-high', none.text.slice(0, 300));
+    t.ok('フォルダーを書かない委譲（依頼元の作業場所）にも効かない', !none.isError && model(none) === 'gemini-4-neon-high', none.text.slice(0, 300));
 
     // ---- 項目ごとに重ねる: この PC で変えた項目と、フォルダーの層の項目は別々に効く
     await invoke('settings.set', { key: 'delegationRouting', value: { tiers: { t1: ['antigravity:gemini-3.8-mini-high'] }, avoidPercent: 40 } });
