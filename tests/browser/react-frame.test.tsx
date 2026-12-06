@@ -211,20 +211,28 @@ test('remote settings fetch on open and release nothing global when the body clo
 
 function fakeConnections() {
   const detach = vi.fn();
-  const openAgent = vi.fn();
+  const openAgent = vi.fn();   // 開く依頼（controller の revealAgentConns）
   const subscribe = vi.fn(() => detach);
   const agent = { id: 'codex', label: 'Codex' };
+  const fakeStore = () => ({ subscribe: () => () => {}, state: { version: 0 }, openAgent: '' });
   const connections = {
     read: () => ({ backends: [agent], auth: new Map([[agent.id, { cliPath: 'codex', installed: true }]]),
       authNote: new Map(), logoutNote: new Map(), authUrl: new Map() }),
-    subscribe, openAgent, rowAgent: (backend: typeof agent) => backend,
+    subscribe, rowAgent: (backend: typeof agent) => backend,
     agentRows: {
       on: {}, copied: new Set(), termsUrl: 'https://example.test/terms',
       plan: () => ({ near: null }), bodyOf: () => 'ok',
     },
-    isRemote: () => false, askConnLists: vi.fn(), connCounts: vi.fn(), checkAuthNow: vi.fn(),
-    askLogout: vi.fn(), toggleAgentConn: vi.fn(), connPanel: vi.fn(), submitCode: vi.fn(),
-    parkConnPanels: vi.fn(), restoreConnPanels: vi.fn(), restoreConnFocus: vi.fn(), closeAgentConns: vi.fn(),
+    isRemote: () => false, plusSignedIn: () => false, openPlusPage: vi.fn(),
+    conn: {
+      openAgent: '', addOpen: '', logoutAsking: '', loggingOut: new Set<string>(),
+      chatGpt: { status: {}, action: '', error: '', logout: '' },
+      connCounts: vi.fn(), askConnLists: vi.fn(), askLogout: vi.fn(), toggleAgentConn: vi.fn(),
+      revealAgentConns: openAgent, closeAgentConns: vi.fn(), connIsDefault: vi.fn(() => false), chatGptAvailable: vi.fn(() => false),
+      adding: vi.fn(() => false), login: vi.fn(), setConnDefault: vi.fn(), addEnding: vi.fn(),
+    },
+    stores: { claudeAccounts: fakeStore(), agentAccounts: fakeStore(), compatEndpoints: fakeStore() },
+    checkAuthNow: vi.fn(), submitCode: vi.fn(),
     focusTargets: { auth: null, logout: null },
   };
   return { detach, openAgent, subscribe, connections };
@@ -237,7 +245,7 @@ test('the agent settings route attaches the requested agent and rechecks without
   expect(subscribe).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['setup', 'codex'] } });
   const button = await screen.findByRole('button', { name: 'settings.agents.recheck' });
-  expect(openAgent).toHaveBeenCalledWith('codex', document.getElementById('authSec'));
+  expect(openAgent).toHaveBeenCalledWith('codex');
   expect(document.querySelector('#authSec [data-agent="codex"] .agent-meta')?.textContent).toBe('codex');
   fireEvent.click(button);
   expect(await screen.findByText('Check failed')).toBeDefined();

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { isLoginUrl } from '../../auth-links.mjs';
+import { isLoginUrl } from '../../auth-link-utils.mjs';
 import { t } from '../../i18n.mjs';
 import { Button } from './Button';
 

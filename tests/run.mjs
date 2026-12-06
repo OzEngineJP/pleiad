@@ -1098,10 +1098,8 @@ const SUITES = [
   './unit/opencode-accounts.mjs',
   './unit/opencode-usage.mjs',
   './unit/server-agent-accounts.mjs',
+  // 設定 › 公式アカウントの面そのものは tests/browser/react-agent-accounts.test.tsx。ここは要求のキャッシュ・composer の account の優先・同期
   './unit/agent-accounts-ui.mjs',
-  './unit/conn-card-logout.mjs',
-  // 設定 › Claude のアカウント（web/claude-accounts.mjs）: 送るコマンドの並び（origin/main と同じ）・流れを閉じない決まり・遅れて届く応答
-  './unit/claude-accounts-ui.mjs',
   // コネクターで止まった発言の失敗の行（web/connectors-fail.mjs）
   './unit/connectors-fail-ui.mjs',
   './unit/account-backend-i18n.mjs',

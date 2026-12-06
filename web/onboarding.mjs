@@ -6,14 +6,15 @@ import { createSettingsOperations } from './settings-operations.mjs';
 
 /**
  * folderBrowser はブラウザー版の「フォルダーを選ぶ…」の簡易ブラウザー（web/composer-controls.mjs。入力欄の面と同じ部品）
- * kit は行の部品の束（web/agent-row.mjs の createRowKit。設定・会話の中の一覧と共有）、capabilities(id) は能力の印、
+ * kit は行の部品の束（web/agent-row-core.mjs の createRowKit。設定・会話の中の一覧と共有）、capabilities(id) は能力の印、
+ * mountAgents / mountAuth は一覧とログインの欄の React の面（web/ui/agents/）、getPending(id) はログインの途中の URL と案内、submitCode は手貼りの認可コードの受け口、
  * loadEndpoints() は確かめ済みの互換の接続先を読み直す、onUsable(id) は「使えるエージェントがありません」が自分で閉じたときの行き先、
  * authNote(id) は直前のログインの時間切れ・失敗の一文
  *
  * 初回の案内と「使えるエージェントがありません」は同じ窓で、閉じる口が無い（docs/specs/desktop.md「使えるエージェントが無いとき」）。
  * 出す・出さないの判断は web/agent-usable.mjs の gateKind だけ
  */
-export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, mountCwd, onClose, onView }) {
+export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, getPending, submitCode, begin, folderBrowser, listFolders, mountCwd, mountAgents, mountAuth, onClose, onView }) {
   const operations = createSettingsOperations(request);
   const $ = id => document.getElementById(id);
   const welcome = $('onboardingDialog');
@@ -71,30 +72,17 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
   }
   const agentsOf = () => (status?.agents || []).map(a => ({ ...a, capabilities: capabilities?.(a.id) ?? {} }));
   // 一覧は radiogroup。使える行だけが選べる（選べない行は役割を持たず、操作のボタンだけを持つ）。
-  // 矢印で選び、Tab では群ごと飛ばす（選択中の行だけ tabindex=0）
-  function move(ids, step) {
-    const index = ids.indexOf(selected);
-    selected = ids[(Math.max(index, 0) + step + ids.length) % ids.length];
-    paint({ focus: true });
-  }
-  $('onboardingAgentList').addEventListener('keydown', event => {
-    const row = event.target.closest?.('[data-pick]');
-    if (!row || event.target !== row || isComposingKey(event)) return;
-    if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); selected = row.dataset.pick; return paint({ focus: true }); }
-    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
-    const ids = [...$('onboardingAgentList').querySelectorAll('[data-pick]')].map(r => r.dataset.pick);
-    if (!step || ids.length < 2) return;
-    event.preventDefault();
-    move(ids, step);
-  });
+  // 矢印で選び、Tab では群ごと飛ばす（選択中の行だけ tabindex=0。キー操作は web/ui/agents/ArowList.tsx）
+  let agentsView, authView;
+  const choose = id => { selected = id; paint(); };
 
-  function paint({ focus = false } = {}) {
+  function paint() {
     const agents = agentsOf(), auth = getAuth();
     const { usable, pickable } = kit.plan(agents);
     if (!pickable.includes(selected)) selected = (pickable.includes(status?.backend) ? status.backend : usable[0] || pickable[0]) || '';
-    const list = $('onboardingAgentList');
-    kit.paint(list, agents, { desc: true, pick: { pickable: a => pickable.includes(a.id), selected, onPick: a => { selected = a.id; paint(); } } });
-    if (focus) list.querySelector('[aria-checked=true]')?.focus();
+    const agentProps = { agents, kit, desc: true, pick: { ids: pickable, selected, onSelect: choose } };
+    if (agentsView) agentsView.update(agentProps);
+    else agentsView = mountAgents($('onboardingAgentList'), agentProps);
 
     // 読み上げ: 状態が変わった行だけ伝える
     const live = $('onboardingLive');
@@ -107,8 +95,10 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
 
     // ログインの URL と手貼りの欄。ダイアログは modal なので、設定画面に出しても届かない
     const waiting = agents.find(a => auth.get(a.id)?.pending);
-    const box = authUrlBox?.(waiting?.id ?? selected);
-    $('onboardingAuth')?.replaceChildren(...(box ? [box] : []));
+    const backend = agents.find(a => a.id === (waiting?.id ?? selected)) ?? null;
+    const authProps = { backend, pending: backend ? getPending?.(backend.id) ?? null : null, submitCode };
+    if (authView) authView.update(authProps);
+    else if ($('onboardingAuth')) authView = mountAuth($('onboardingAuth'), authProps);
 
     $('completeSetup').disabled = !selected;
     const noted = agents.map(a => authNote?.(a.id)).find(Boolean);
