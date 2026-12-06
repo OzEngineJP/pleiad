@@ -1,0 +1,171 @@
+// 本物のサーバー 2 台（手元と別ホスト）と web/channels/sidebar.mjs をつなぎ、状態の自動修復を確かめる（U-4-3 修正 1 の本直し）。
+// 1) 改名して読み直すと statuses.rename を送らない
+// 2) 改名の後に旧名を付け直しても変わらない
+// 3) 削除の後に同じ名前を付け直しても外れない
+// 4) オフラインだったホストはつながった 1 回で直り、修復先のサーバーには改名の記録を残さない
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer } from '../lib/server.mjs';
+import { open } from '../lib/ws-client.mjs';
+import { N, installDomStub } from '../lib/dom-stub.mjs';
+import { createSidebar } from '../../web/channels/sidebar.mjs';
+
+export const name = 'server-status-repair';
+export const title = '本物のサーバーで状態の自動修復: 改名後に送らない・旧名や削除後の付け直しを変えない・オフライン復帰の 1 回で直す';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export default async function (t) {
+  const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-status-repair-')));
+  const dirA = path.join(scratch, 'host-a');
+  const dirB = path.join(scratch, 'host-b');
+  const srvA = await startServer({ dataDir: dirA, env: { PLEIAD_BACKENDS: 'fake' }, timeoutMs: 30_000 });
+  const srvB = await startServer({ dataDir: dirB, env: { PLEIAD_BACKENDS: 'fake' }, timeoutMs: 30_000 });
+  const cA = await open({ port: srvA.port, token: srvA.token, autoAllow: true });
+  const cB = await open({ port: srvB.port, token: srvB.token, autoAllow: true });
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLoc = globalThis.location;
+  const prevLs = globalThis.localStorage;
+  const prevNav = globalThis.navigator;
+  installDomStub();
+  const panel = new N('div');
+  const secCh = new N('div');
+  const secRt = new N('div');
+  panel.querySelector = (sel) => (sel.includes('channels') ? secCh : sel.includes('routines') ? secRt : null);
+  const origGetById = document.getElementById;
+  document.getElementById = (id) => (id === 'channelsSide' ? panel : origGetById?.(id) ?? null);
+  const ls = new Map();
+  globalThis.localStorage = { getItem: (k) => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v) };
+  if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
+
+  let sidebar = null;
+  try {
+    const invokeOnHost = (hostId, op, args = {}) => (hostId === 'studio' ? cB : cA).cmd('invoke', { op, args });
+    const renameCalls = [];
+    let studioState = 'ready';
+    let triggerRender = null;
+    const host = {
+      invokeBase: (op, args = {}) => invokeOnHost('local', op, args),
+      invoke: (op, args = {}) => invokeOnHost('local', op, args),
+      invokeOn: (hostId, op, args = {}) => {
+        if (op === 'statuses.rename') renameCalls.push({ hostId: hostId ?? 'local', args });
+        return invokeOnHost(hostId, op, args);
+      },
+      localHost: () => ({ id: 'local', name: 'この PC' }),
+      ownHostId: () => 'host-a',
+      plusHosts: () => [{ id: 'studio', name: 'Studio', online: studioState === 'ready' }],
+      remoteHosts: () => ({}),
+      hostStateOf: (id) => (id === 'local' ? 'ready' : studioState),
+      side: {
+        setDirectory() {},
+        setFace() {},
+        refreshChannelExtras() {},
+        connectChannels() { return () => {}; },
+        onRender(fn) { triggerRender = fn; return () => {}; },
+      },
+      navigate() {},
+      openRoutine() {},
+      showMenu() {},
+    };
+
+    const reloadSidebar = async () => {
+      sidebar.onEvent({ type: 'channelsChanged' });
+      await sleep(350);
+    };
+
+    // ---- 1) 改名して読み直すと statuses.rename を送らない
+    const sA1 = await cA.runTurn({ prompt: 'echo:a1' });
+    await cA.cmd('setStatus', { sessionId: sA1.sessionId, status: '作業中' });
+    await sleep(20);
+    await cA.cmd('invoke', { op: 'statuses.rename', args: { from: '作業中', to: '進行中' } });
+
+    const listAfterRename = await cA.cmd('invoke', { op: 'statuses.list', args: {} });
+    const oldRow = listAfterRename.find((r) => r.status === '作業中');
+    const newRow = listAfterRename.find((r) => r.status === '進行中');
+    t.ok('改名後の statuses.list は旧名の currentCount が 0・kept が false、新名は currentCount が 1',
+      oldRow && oldRow.count >= 1 && oldRow.currentCount === 0 && oldRow.kept === false && oldRow.activeAt === null
+      && newRow && newRow.currentCount === 1 && typeof newRow.activeAt === 'string',
+      JSON.stringify({ oldRow, newRow }));
+
+    sidebar = createSidebar(host, () => ({ tab: 'chats', setDot() {} }));
+    await sleep(300);
+    await reloadSidebar();
+    t.ok('改名して読み直しても statuses.rename を送らない', renameCalls.length === 0, JSON.stringify(renameCalls));
+
+    // ---- 2) 旧名を付け直しても変わらない（手元でも、オフラインから復帰した別ホストでも）
+    await sleep(30);
+    await cA.cmd('setStatus', { sessionId: sA1.sessionId, status: '作業中' });
+    await reloadSidebar();
+    const sA1After = (await cA.cmd('listSessions')).find((s) => s.id === sA1.sessionId);
+    t.ok('改名の後に手元で旧名を付け直して読み直しても変わらない',
+      renameCalls.length === 0 && sA1After?.status === '作業中', JSON.stringify({ renameCalls, status: sA1After?.status }));
+
+    // 別ホストでも改名記録の後に旧名を付け直し、オフライン→復帰しても変わらない
+    studioState = 'offline';
+    await reloadSidebar();
+    const sBRe = await cB.runTurn({ prompt: 'echo:b-reattach' });
+    await cB.cmd('setStatus', { sessionId: sBRe.sessionId, status: '作業中' });
+    studioState = 'ready';
+    await reloadSidebar();
+    const sBReAfter = (await cB.cmd('listSessions')).find((s) => s.id === sBRe.sessionId);
+    t.ok('改名記録の後に別ホストで旧名を付け直して再接続しても変わらない',
+      renameCalls.length === 0 && sBReAfter?.status === '作業中', JSON.stringify({ renameCalls, status: sBReAfter?.status }));
+
+    // ---- 3) 削除の後に同じ名前を付け直しても外れない
+    const sADel = await cA.runTurn({ prompt: 'echo:a-del' });
+    await cA.cmd('setStatus', { sessionId: sADel.sessionId, status: '保留' });
+    await sleep(20);
+    await cA.cmd('invoke', { op: 'statuses.rename', args: { from: '保留', to: '' } });
+    await sleep(30);
+    await cA.cmd('setStatus', { sessionId: sADel.sessionId, status: '保留' });
+    await reloadSidebar();
+    const sADelAfter = (await cA.cmd('listSessions')).find((s) => s.id === sADel.sessionId);
+    t.ok('削除の後に同じ名前を付け直しても外れない',
+      renameCalls.length === 0 && sADelAfter?.status === '保留', JSON.stringify({ renameCalls, status: sADelAfter?.status }));
+
+    // ---- 4) オフラインだったホストはつながった 1 回で直る（修復先は改名記録を増やさない・再読み込みでも再送しない）
+    const sBOld = await cB.runTurn({ prompt: 'echo:b-old' });
+    await cB.cmd('setStatus', { sessionId: sBOld.sessionId, status: '旧タスク' });
+    studioState = 'offline';
+    await reloadSidebar();
+    await sleep(30);
+    await cA.cmd('invoke', { op: 'statuses.rename', args: { from: '旧タスク', to: '新タスク' } });
+
+    studioState = 'ready';
+    await reloadSidebar();
+    await sleep(300);
+    const sBOldAfter = (await cB.cmd('listSessions')).find((s) => s.id === sBOld.sessionId);
+    const renamesOnB = (await cB.cmd('invoke', { op: 'statuses.renames', args: {} })).renames;
+    t.ok('オフラインだったホストがつながると 1 回だけ repair: true で rename を送り、旧名が直る',
+      renameCalls.length === 1 && renameCalls[0].hostId === 'studio'
+      && renameCalls[0].args.from === '旧タスク' && renameCalls[0].args.to === '新タスク' && renameCalls[0].args.repair === true
+      && sBOldAfter?.status === '新タスク',
+      JSON.stringify({ renameCalls, status: sBOldAfter?.status }));
+    t.ok('修復から送った rename は改名の記録を残さない', renamesOnB.length === 0, JSON.stringify(renamesOnB));
+
+    // 続けて読み直しても・もう一度オフライン→復帰しても、もう送らない
+    await reloadSidebar();
+    studioState = 'offline';
+    await reloadSidebar();
+    studioState = 'ready';
+    await reloadSidebar();
+    t.ok('直った後に読み直しても・再度つながり直しても rename を送り直さない',
+      renameCalls.length === 1, JSON.stringify(renameCalls));
+    void triggerRender;
+  } finally {
+    sidebar?.dispose?.();
+    cA.close();
+    cB.close();
+    await srvA.stop();
+    await srvB.stop();
+    await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
+    globalThis.localStorage = prevLs;
+    if (!prevNav) delete globalThis.navigator;
+  }
+}

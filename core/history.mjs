@@ -388,22 +388,33 @@ export async function listStatuses(backends = [], { list = (b, limit) => b.listS
     ),
   ]);
 
-  const seen = new Map(); // status -> { status, count, firstUsedAt, lastUsedAt }
+  const seen = new Map(); // status -> { status, count, currentCount, firstUsedAt, lastUsedAt, activeAt }
 
+  const ensure = (status) => {
+    let hit = seen.get(status);
+    if (!hit) {
+      hit = { status, count: 0, currentCount: 0, firstUsedAt: null, lastUsedAt: null, activeAt: null };
+      seen.set(status, hit);
+    }
+    return hit;
+  };
   const bump = (status, at) => {
     if (typeof status !== "string" || !status.trim()) return;
-    const hit = seen.get(status);
-    if (!hit) {
-      seen.set(status, { status, count: 1, firstUsedAt: at ?? null, lastUsedAt: at ?? null });
-      return;
-    }
+    const hit = ensure(status);
     hit.count += 1;
     if (at && (!hit.lastUsedAt || at > hit.lastUsedAt)) hit.lastUsedAt = at;
     if (at && (!hit.firstUsedAt || at < hit.firstUsedAt)) hit.firstUsedAt = at;
   };
+  const bumpCurrent = (status, at) => {
+    if (typeof status !== "string" || !status.trim()) return;
+    const hit = ensure(status);
+    hit.currentCount += 1;
+    if (at && (!hit.activeAt || at > hit.activeAt)) hit.activeAt = at;
+  };
 
-  // 1) sidecar の history。ここが「いつ・何度」の一次情報
+  // 1) sidecar の history。ここが「いつ・何度」の一次情報。今の状態（entry.status）は currentCount・activeAt へ数える
   const recorded = new Map(); // sessionId -> Set<status>
+  const sideHasCurrent = new Set(); // sidecar が今の status を持つ（null を含む）sessionId
   for (const [sessionId, entry] of Object.entries(side)) {
     const names = new Set();
     for (const h of entry?.history ?? []) {
@@ -412,27 +423,40 @@ export async function listStatuses(backends = [], { list = (b, limit) => b.listS
       if (typeof h.to === "string") names.add(h.to);
     }
     recorded.set(sessionId, names);
+    if (entry && Object.hasOwn(entry, "status")) {
+      sideHasCurrent.add(sessionId);
+      if (typeof entry.status === "string" && entry.status.trim()) {
+        const at = entry.statusChangedAt
+          ?? [...(entry.history ?? [])].reverse().find((h) => h?.field === "status" && h.to === entry.status)?.at
+          ?? null;
+        bumpCurrent(entry.status, at);
+      }
+    }
   }
 
-  // 2) バックエンドの tag。history に無い分だけ足す（同じ変更を二重に数えない）
+  // 2) バックエンドの tag。history に無い分だけ足す（同じ変更を二重に数えない）。今の件数は sidecar が上書きしていない分だけ
   for (const sessions of lists) {
     for (const s of sessions) {
       if (!s.tag) continue;
-      if (recorded.get(s.sessionId)?.has(s.tag)) continue;
       const at = side[s.sessionId]?.statusChangedAt ?? isoOrNull(s.lastModified);
-      bump(s.tag, at);
+      if (!recorded.get(s.sessionId)?.has(s.tag)) bump(s.tag, at);
+      if (!sideHasCurrent.has(s.sessionId)) bumpCurrent(s.tag, at);
     }
   }
 
   // 3) 会話の外で付いた状態（チャンネルのスレッドの状態。{ status, at }）。脇の「状態」の並べ方で会話と同じ器に入る
-  for (const e of extra) bump(e?.status, isoOrNull(e?.at));
+  for (const e of extra) {
+    const at = isoOrNull(e?.at);
+    bump(e?.status, at);
+    bumpCurrent(e?.status, at);
+  }
 
   // 4) statuses.json。人が作った（まだ誰も付いていない）グループはここにしか無い。
-  //    ある限り存在する（count 0、firstUsedAt は作った時刻）。アイコンも合流。付いていない状態は icon: null
+  //    ある限り存在する（count 0、firstUsedAt は作った時刻、activeAt も更新）。アイコンも合流。付いていない状態は icon: null
   for (const [status, e] of Object.entries(entries)) {
-    const hit = seen.get(status);
-    if (!hit) seen.set(status, { status, count: 0, firstUsedAt: e.createdAt ?? null, lastUsedAt: null });
-    else if (e.createdAt && (!hit.firstUsedAt || e.createdAt < hit.firstUsedAt)) hit.firstUsedAt = e.createdAt;
+    const hit = ensure(status);
+    if (e.createdAt && (!hit.firstUsedAt || e.createdAt < hit.firstUsedAt)) hit.firstUsedAt = e.createdAt;
+    if (e.createdAt && (!hit.activeAt || e.createdAt > hit.activeAt)) hit.activeAt = e.createdAt;
   }
   const out = [...seen.values()].map((s) => ({ ...s, icon: entries[s.status]?.icon ?? null, kept: Boolean(entries[s.status]) }));
   // 既出順。いつ使われたか分からないものは後ろ

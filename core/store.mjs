@@ -505,7 +505,9 @@ export async function recordStatusRename({ from, to, by = "human", at = new Date
     const entry = cleanRename({ from, to, at, by });
     if (!entry) return null;
     const current = await statusRenames.read();
-    await statusRenames.write({ ...current, version: 1, renames: liveRenames([...(current.renames ?? []), entry], now) });
+    // 同じ from/to の記録は重ねず、最新の時刻の 1 件だけを残す
+    const rest = (current.renames ?? []).filter((r) => !(r?.from === entry.from && (r?.to ?? null) === entry.to));
+    await statusRenames.write({ ...current, version: 1, renames: liveRenames([...rest, entry], now) });
     return entry;
   });
 }
