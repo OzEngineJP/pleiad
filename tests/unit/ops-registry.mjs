@@ -2,7 +2,8 @@
 // 実際の操作の一覧の中身（snapshot・辞書・主体ごとの見え方）は ops-surface.mjs。
 import { z } from 'zod';
 import { createRegistry, defineOp, defineSetting, inputJsonSchema, maskOutput, OpError, MASK } from '../../core/ops/registry.mjs';
-import { createOpsNarrow, namedSessions, SESSION_ARG_KEYS } from '../../core/ops/workspace-scope.mjs';
+import { createOpsNarrow, createFixedScopeNarrow, narrowDelegation, namedSessions, SESSION_ARG_KEYS } from '../../core/ops/workspace-scope.mjs';
+import { registry as fullRegistry } from '../../core/ops/index.mjs';
 import { backend as claude } from '../../core/backends/claude.mjs';
 import { backend as codex } from '../../core/backends/codex.mjs';
 
@@ -204,4 +205,84 @@ export default async function (t) {
   t.ok('ctx には actor・principal・op が残る（narrow の欄で上書きしない）', seen.at(-1).actor.by === 'human' && seen.at(-1).op.id === 't.see' && seen.at(-1).registry === scopeReg);
   const plain = await scopeReg.invoke(human, 't.see', {}, { locale: 'ja', sessions: { list: () => Object.keys(owner) }, app: { workspace: 'all' } });
   t.ok('narrow を渡さなければ今までどおり全部を見る', plain.ok && plain.result.ids.length === 4 && plain.result.app === 'all' && plain.result.ws === undefined);
+
+  // ---- 委譲のタスクを所で狭める（ctx.delegation。delegation.* の op のときだけ）
+  const TASKS = [{ taskId: 't-team', parentSessionId: 's-team' }, { taskId: 't-me', parentSessionId: 's-me' }, { taskId: 't-orphan', parentSessionId: null }];
+  const delegationStub = {
+    list: (ownerId) => TASKS.filter((r) => ownerId === undefined || r.parentSessionId === ownerId),
+    get: (taskId) => TASKS.find((r) => r.taskId === taskId) ?? null,
+    instructions: (taskId) => (TASKS.some((r) => r.taskId === taskId) ? [{ taskId, text: 'x' }] : null),
+    call: () => 'called',
+  };
+  const allowedIn = (ws) => (id) => Object.hasOwn(owner, id) && owner[id] === ws;
+  const taskIds = (rows) => rows.map((r) => r.taskId).join();
+  const teamAgent = narrowDelegation(delegationStub, allowedIn('tenant-a'), { workspaceId: 'tenant-a', agent: true });
+  const meAgent = narrowDelegation(delegationStub, allowedIn(null), { workspaceId: null, agent: true });
+  t.ok('narrowDelegation: 一覧は依頼元がその所の会話のタスクだけ（依頼元の無いタスクは個人）',
+    taskIds(teamAgent.list()) === 't-team' && taskIds(meAgent.list()) === 't-me,t-orphan' && taskIds(meAgent.list('s-team')) === '');
+  t.ok('narrowDelegation: AI の get・instructions は外のタスクを null（TASK_NOT_FOUND になる）にし、ほかの口（call）はそのまま',
+    teamAgent.get('t-me') === null && teamAgent.instructions('t-me') === null && teamAgent.get('t-team')?.taskId === 't-team'
+    && teamAgent.instructions('t-team')?.length === 1 && meAgent.get('t-orphan')?.taskId === 't-orphan' && meAgent.get('t-team') === null && teamAgent.call() === 'called');
+  const teamHuman = narrowDelegation(delegationStub, allowedIn('tenant-a'), { workspaceId: 'tenant-a', agent: false });
+  t.ok('narrowDelegation: 人は一覧だけを狭め、get・instructions は今までどおり（会話の委譲カード・通知から開く詳細）',
+    taskIds(teamHuman.list()) === 't-team' && teamHuman.get('t-me')?.taskId === 't-me' && teamHuman.instructions('t-me')?.length === 1);
+
+  const opsAsked = [];
+  const narrowD = createOpsNarrow({
+    locale: 'ja',
+    workspaceOfActor: async (actor, op) => { opsAsked.push(op?.id); return actor.sessionId ? owner[actor.sessionId] ?? null : 'tenant-a'; },
+    access: async (ws) => allowedIn(ws),
+    sessionsFor: () => ({ list: () => [] }), appFor: () => ({}),
+    delegation: delegationStub,
+  });
+  const peek = async (ctx) => ({ tasks: taskIds(ctx.delegation.list()), one: ctx.delegation.get('t-team')?.taskId ?? null,
+    inside: ctx.sessionInWorkspace ? [await ctx.sessionInWorkspace('s-team'), await ctx.sessionInWorkspace('s-me')].join() : 'none' });
+  const dReg = createRegistry({ ops: [
+    defineOp(base('delegation.peek', { input: z.object({ parentSessionId: z.string().optional(), taskIds: z.array(z.string()).optional() }), output: z.object({}).passthrough(), handler: peek })),
+    defineOp(base('t.other', { output: z.object({}).passthrough(), handler: peek })),
+  ] });
+  const dDeps = { locale: 'ja', modeOf, narrow: narrowD, delegation: delegationStub, sessions: { list: () => [] }, app: {} };
+  const meSees = await dReg.invoke(mcp('s-agent'), 'delegation.peek', {}, dDeps);
+  t.ok('関所: AI の delegation.* は、その会話の所のタスクだけ（外のタスクの get は null）', meSees.ok && meSees.result.tasks === 't-me,t-orphan' && meSees.result.one === null, JSON.stringify(meSees));
+  const humanAll = await dReg.invoke(human, 'delegation.peek', {}, dDeps);
+  const humanPinned = await dReg.invoke(human, 'delegation.peek', { parentSessionId: 's-me' }, dDeps);
+  t.ok('関所: 人は名指さない一覧だけを選んでいる所（tenant-a）に狭め、親・タスクを名指した読みは狭めない',
+    humanAll.result?.tasks === 't-team' && humanAll.result.one === 't-team' && humanPinned.result?.tasks === 't-team,t-me,t-orphan', JSON.stringify([humanAll, humanPinned]));
+  const otherOp = await dReg.invoke(mcp('s-agent'), 't.other', {}, dDeps);
+  t.ok('関所: delegation.* でない op の ctx.delegation は狭めない', otherOp.ok && otherOp.result.tasks === 't-team,t-me,t-orphan', JSON.stringify(otherOp));
+  t.ok('関所: sessionInWorkspace は AI だけに渡し、その会話の所の会話かを答える', meSees.result.inside === 'false,true' && humanAll.result.inside === 'none', JSON.stringify([meSees.result, humanAll.result]));
+  t.ok('関所: workspaceOfActor に呼んだ op を渡す（会話を作る op だけ所の覚え直しを待つため）', opsAsked.includes('delegation.peek') && opsAsked.includes('t.other'), opsAsked.join());
+
+  const fixedNarrow = createFixedScopeNarrow({ workspaceId: 'tenant-a', delegation: delegationStub, access: async (ws) => allowedIn(ws) });
+  const fixedDeps = { locale: 'ja', modeOf, narrow: fixedNarrow, delegation: delegationStub, sessions: { list: () => [] }, app: {} };
+  const fixedList = await dReg.invoke(human, 'delegation.peek', {}, fixedDeps);
+  const fixedPinned = await dReg.invoke(human, 'delegation.peek', { taskIds: ['t-me'] }, fixedDeps);
+  const fixedOther = await dReg.invoke(human, 't.other', {}, fixedDeps);
+  t.ok('画面の関所（所を固定）: 名指さない委譲の一覧だけを狭め、名指した読み・ほかの op はそのまま',
+    fixedList.result?.tasks === 't-team' && fixedPinned.result?.tasks === 't-team,t-me,t-orphan' && fixedOther.result?.tasks === 't-team,t-me,t-orphan',
+    JSON.stringify([fixedList, fixedPinned, fixedOther]));
+
+  // ---- 置き換えられた会話あての sessions.send の転送先も、同じ所の会話に限る
+  {
+    const where = { caller: null, old: null, 'new-mine': null, stale: null, 'new-team': 'tenant-a' };
+    const forwardTo = { old: 'new-mine', stale: 'new-team' };
+    const ASK = { scope: 'workspace', autonomy: 'ask', label: 'ask' };
+    const sent = [];
+    const get = async (id) => (Object.hasOwn(where, id) ? { row: { id, title: id } } : null);
+    const fwdNarrow = createOpsNarrow({ locale: 'ja',
+      workspaceOfActor: async (actor) => where[actor.sessionId] ?? null,
+      access: async (ws) => (id) => Object.hasOwn(where, id) && where[id] === ws,
+      sessionsFor: (ws) => ({ get: async (id) => (where[id] === ws ? get(id) : null) }), appFor: () => ({}) });
+    const fwdDeps = { locale: 'ja', modeOf: async () => ASK, botOfSession: async () => null, narrow: fwdNarrow, sessions: { get },
+      conversations: { modesOf: async () => [ASK], refused: async () => {}, send: async (a) => { sent.push(a.sessionId); return { id: `m${sent.length}`, status: 'queued' }; } },
+      currentSessionOf: async (id) => forwardTo[id] ?? id };
+    const send = (id) => fullRegistry.invoke({ by: 'agent', via: 'mcp', sessionId: 'caller' }, 'sessions.send', { sessionId: id, text: '続きを' }, fwdDeps);
+    const same = await send('old');
+    t.ok('sessions.send の転送先が同じ所の会話なら、今までどおり転送する', same.ok && same.result.sessionId === 'new-mine' && same.result.forwardedFrom === 'old' && sent.join() === 'new-mine', JSON.stringify(same));
+    const crossed = await send('stale');
+    const none = await send('no-such');
+    t.ok('転送先がほかの所の会話なら、送ろうとした会話が無いのと同じ SESSION_NOT_FOUND で断る（送らない・転送先を明かさない）',
+      crossed.code === 'SESSION_NOT_FOUND' && none.code === 'SESSION_NOT_FOUND' && sent.length === 1 && !JSON.stringify(crossed).includes('new-team')
+      && crossed.error?.replace('stale', 'X') === none.error?.replace('no-such', 'X'), JSON.stringify([crossed, none]));
+  }
 }

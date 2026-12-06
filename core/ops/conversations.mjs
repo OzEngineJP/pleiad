@@ -44,12 +44,18 @@ const sendLimiter = createSendLimiter();
 /**
  * sessions.send の宛先が置き換えられた会話（候補の切り替えで作り直された古い bot のスレッドの会話。#261）なら、スレッドの今の会話の id を返す。
  * 置き換えられていなければ（bot の会話でなければ・今の会話なら）宛先のまま。読めなければ転送せず宛先のまま（送信を止めない）。
- * 古い会話を起こすと、スレッドの会話と並んで動くので、断らず今の会話へ届ける。返り値の forwardedFrom と note で、送った側が以後の宛先を直せる
+ * 古い会話を起こすと、スレッドの会話と並んで動くので、断らず今の会話へ届ける。返り値の forwardedFrom と note で、送った側が以後の宛先を直せる。
+ * AI の送り先は、関所（core/ops/workspace-scope.mjs）が入力の id を確かめている。置き換えた先が別のワークスペースの会話なら、
+ * 宛先が無いのと同じ SESSION_NOT_FOUND で断る（先が在ることを明かさない）
  */
 async function deliveryTarget(ctx, id) {
   if (!ctx.currentSessionOf) return id;
-  const to = await Promise.resolve(ctx.currentSessionOf(id)).catch(() => id);
-  return typeof to === 'string' && to ? to : id;
+  const found = await Promise.resolve(ctx.currentSessionOf(id)).catch(() => id);
+  const to = typeof found === 'string' && found ? found : id;
+  if (to !== id && ctx.sessionInWorkspace && !(await ctx.sessionInWorkspace(to))) {
+    throw new OpError('SESSION_NOT_FOUND', agentT(ctx.locale, 'ops.errors.SESSION_NOT_FOUND', { id }));
+  }
+  return to;
 }
 
 /** Bot limits run after the shared guards and mode comparison, and again immediately before sending. */

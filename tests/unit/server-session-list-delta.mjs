@@ -290,6 +290,61 @@ export default async function (t) {
       t.ok('自分のワークスペースの会話は名指せる', (await callOp(mine.token, 'sessions.get', { sessionId: personalConv })).result?.id === personalConv
         && (await callOp(team.token, 'sessions.get', { sessionId: teamConv })).result?.id === teamConv);
 
+      // ---- 読む・送る・探す op でも、ほかの所の会話を名指せない（無い会話と同じ）
+      const readPeek = await callOp(mine.token, 'sessions.read', { sessionId: teamConv });
+      const sendPeek = await callOp(mine.token, 'sessions.send', { sessionId: teamConv, text: '届かないはず' });
+      const sendNone = await callOp(mine.token, 'sessions.send', { sessionId: 'no-such-conversation', text: '届かないはず' });
+      t.ok('AI の sessions.read・sessions.send でほかの所の会話を名指すと SESSION_NOT_FOUND（送らない）',
+        readPeek.code === 'SESSION_NOT_FOUND' && sendPeek.code === 'SESSION_NOT_FOUND' && sendNone.code === 'SESSION_NOT_FOUND'
+        && sendPeek.error.replace(teamConv, 'X') === sendNone.error.replace('no-such-conversation', 'X')
+        && (await callOp(team.token, 'sessions.read', { sessionId: teamConv })).result?.total > 0, JSON.stringify([readPeek, sendPeek]).slice(0, 300));
+      // 検索は会話を filters.sessionIds で絞る。ほかの所の会話は、無い会話を指したときと同じく当たり 0 件（在ることを明かさない）
+      const search = (token, sessionIds) => callOp(token, 'sessions.search', { query: 'control-info', ...(sessionIds ? { filters: { sessionIds } } : {}) });
+      let teamHit;
+      for (let i = 0; i < 60 && !(teamHit?.result?.total > 0); i++) { teamHit = await search(team.token, [teamConv]); if (!(teamHit?.result?.total > 0)) await new Promise(r => setTimeout(r, 100)); }
+      const searchPeek = await search(mine.token, [teamConv]);
+      const searchNone = await search(mine.token, ['no-such-conversation']);
+      const searchAll = await search(mine.token);
+      t.ok('AI の sessions.search はほかの所の会話を返さない（名指しても、無い会話を指したときと同じ 0 件）',
+        teamHit?.result?.sessions?.[0]?.sessionId === teamConv && searchPeek.result?.total === 0 && searchNone.result?.total === 0
+        && JSON.stringify(searchPeek.result) === JSON.stringify(searchNone.result)
+        && searchAll.result?.sessions?.some(s => s.sessionId === personalConv) && !searchAll.result.sessions.some(s => s.sessionId === teamConv),
+        JSON.stringify([teamHit, searchPeek, searchAll]).slice(0, 400));
+
+      // ---- 委譲のタスク: 依頼元の会話の所の AI にだけ見せる。外の AI の一覧には出さず、結果・指示は無いタスクと同じ TASK_NOT_FOUND
+      // 委譲は走っているターンの中からだけ呼べるので、fake の "ply:" でチームの会話のターンから pleiad_delegate を呼ぶ
+      const delegateTurn = await restarted.runTurn({ sessionId: teamConv, cwd: dir, backend: 'fake', mode: 'bypass',
+        prompt: 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: 'echo:TEAM_CHILD', title: 'チームの子' } }) }, { ms: 60_000 });
+      const delegated = (() => { try { return JSON.parse(delegateTurn.events.find(e => e.type === 'tool.result' && e.sessionId === teamConv)?.text ?? '{}'); } catch { return {}; } })();
+      const taskId = delegated.taskId;
+      let teamTask;
+      for (let i = 0; i < 300 && teamTask?.result?.result !== 'TEAM_CHILD'; i++) { teamTask = await callOp(team.token, 'delegation.status', { taskId }); if (teamTask?.result?.result !== 'TEAM_CHILD') await new Promise(r => setTimeout(r, 100)); }
+      const childConv = teamTask?.result?.sessionId;
+      t.ok('チームの会話の AI は、自分の委譲を一覧・結果・指示で見る', /^ply-task-/.test(taskId ?? '') && teamTask.result?.result === 'TEAM_CHILD'
+        && (await callOp(team.token, 'delegation.tasks', {})).result?.tasks.some(r => r.taskId === taskId)
+        && (await callOp(team.token, 'delegation.instructions', { taskId })).ok !== false, JSON.stringify([delegated, teamTask]).slice(0, 400));
+      const mineTasks = await callOp(mine.token, 'delegation.tasks', {});
+      const mineStatus = await callOp(mine.token, 'delegation.status', { taskId });
+      const mineInstr = await callOp(mine.token, 'delegation.instructions', { taskId });
+      const noTask = await callOp(mine.token, 'delegation.status', { taskId: 'ply-task-none' });
+      t.ok('個人の会話の AI には、チームの会話の委譲が一覧に出ず、結果・指示は TASK_NOT_FOUND（無いタスクと同じ）',
+        Array.isArray(mineTasks.result?.tasks) && !mineTasks.result.tasks.some(r => r.taskId === taskId)
+        && mineStatus.code === 'TASK_NOT_FOUND' && mineInstr.code === 'TASK_NOT_FOUND' && noTask.code === 'TASK_NOT_FOUND'
+        && mineStatus.error.replace(taskId, 'X') === noTask.error.replace('ply-task-none', 'X'), JSON.stringify([mineTasks, mineStatus, mineInstr]).slice(0, 400));
+      t.ok('委譲の子の会話は依頼元の所を継ぎ、個人の会話の AI からは名指せない', typeof childConv === 'string'
+        && (await callOp(mine.token, 'sessions.get', { sessionId: childConv })).code === 'SESSION_NOT_FOUND'
+        && (await callOp(team.token, 'sessions.get', { sessionId: childConv })).result?.id === childConv);
+
+      // ---- 会話を作ったときの配信: デスクトップ（個人）の接続には、ほかの所の会話の行を載せない（id だけ。一覧に足さない）
+      const fromMark = restarted.mark();
+      const teamNew = (await callOp(team.token, 'sessions.new', { backend: 'fake', cwd: dir })).result?.sessionId;
+      const mineNew = (await callOp(mine.token, 'sessions.new', { backend: 'fake', cwd: dir })).result?.sessionId;
+      await restarted.waitFor(e => e.type === 'sessionsChanged' && e.sessionId === mineNew && e.session, { from: fromMark, ms: 10_000 }).catch(() => null);
+      const changed = (id) => restarted.events.filter(e => e.type === 'sessionsChanged' && e.sessionId === id);
+      t.ok('チームの会話の AI が sessions.new で作った会話の行は、個人のデスクトップに届かない（同じ所の会話の行は届く）',
+        typeof teamNew === 'string' && changed(teamNew).length >= 1 && changed(teamNew).every(e => !e.session)
+        && changed(mineNew).some(e => e.session?.id === mineNew), JSON.stringify({ team: changed(teamNew), mine: changed(mineNew).map(e => Boolean(e.session)) }).slice(0, 400));
+
       // ---- ワークスペースごとの前の会話: デスクトップの主の枠で開いた会話だけを、その会話のワークスペースに覚える
       const lastFile = path.join(dir, 'workspace-last.json');
       const lastOf = async () => JSON.parse(await fs.readFile(lastFile, 'utf8').catch(() => '{}')).last ?? {};
