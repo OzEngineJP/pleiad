@@ -41,4 +41,16 @@ class UnavailablePageTest {
         assertTrue(page("reapprove").contains("allowed again on the host"))
         assertEquals(-1, page("offline").indexOf("Content-Security-Policy"))
     }
+
+    @Test fun cloudHostOfflineShowsCloudSpecificNoticeWhilePcKeepsPcNotice() {
+        val pcHtml = page("host-offline")
+        assertTrue(pcHtml.contains("<h1>Can&#39;t reach the host</h1>"))
+        assertTrue(pcHtml.contains("Make sure Pleiad is running on the host."))
+
+        val cloudCreds = creds.copy(via = "plus", cloudTenantId = "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        val cloudHtml = DeviceProxy(loop, cloudCreds, KeyPair.generate(), texts = DefaultTexts).unavailablePage("host-offline")
+        assertTrue(cloudHtml.contains("<h1>The cloud host is stopped</h1>"))
+        assertTrue(cloudHtml.contains("Go back and tap &quot;Try again&quot; to start it."))
+        assertFalse(cloudHtml.contains("Make sure Pleiad is running on the host."))
+    }
 }

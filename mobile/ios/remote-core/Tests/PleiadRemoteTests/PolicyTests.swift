@@ -133,6 +133,20 @@ final class UnavailablePageTests: XCTestCase {
         XCTAssertFalse(page("revoked").contains(#"http-equiv="refresh""#))
         XCTAssertFalse(page("offline").contains("Content-Security-Policy"))
     }
+
+    func testCloudHostOfflineShowsCloudSpecificNoticeWhilePcKeepsPcNotice() {
+        let pcHtml = page("host-offline")
+        XCTAssertTrue(pcHtml.contains("<h1>Can&#39;t reach the host</h1>"))
+        XCTAssertTrue(pcHtml.contains("Make sure Pleiad is running on the host."))
+
+        let cloudCreds = HostCreds(hostId: "h", hostPublicKey: Bytes(repeating: 0, count: 32), relayUrl: "https://relay.example",
+                                   deviceId: "d", token: "t", hostName: "クラウド", via: "plus", uid: "u",
+                                   cloudTenantId: "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        let cloudHtml = DeviceProxy(loop: loop, creds: cloudCreds, keyPair: KeyPair.generate(), texts: DefaultTexts()).unavailablePage("host-offline")
+        XCTAssertTrue(cloudHtml.contains("<h1>The cloud host is stopped</h1>"))
+        XCTAssertTrue(cloudHtml.contains("Go back and tap &quot;Try again&quot; to start it."))
+        XCTAssertFalse(cloudHtml.contains("Make sure Pleiad is running on the host."))
+    }
 }
 
 /// The QR payload and relay URL rules (core/remote/pairing.mjs). Node parity for the same inputs is in InteropTests.

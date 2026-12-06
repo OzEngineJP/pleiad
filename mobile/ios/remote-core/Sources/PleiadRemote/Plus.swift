@@ -810,7 +810,11 @@ public enum PlusAdmission {
             if ie.status == 403 && (ie.code == "cloud_hosts_pending" || ie.code == "host_removed") {
                 return PairError("unknown-host", e.code)
             }
-            if ie.status == 403 && (ie.code == "account_disabled" || ie.code == "not_plus") {
+            if ie.status == 403 && (ie.code == "reauth_required" || ie.code == "sso_required" ||
+                (ie.code == "forbidden" && ie.detail == "sso_proof")) {
+                return PairError("host-offline", e.code)
+            }
+            if ie.status == 403 && !ie.code.isEmpty {
                 return PairError("plus-no-relay", ie.code)
             }
             return PairError("host-offline", e.code)

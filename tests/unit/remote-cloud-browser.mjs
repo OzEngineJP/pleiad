@@ -254,7 +254,15 @@ export default async function (t) {
     const h = await harness({ hostKind: 'cloud', cloud: { tenantId: TENANT, generation: 1 } });
     try {
       h.plus.state.cloudPhoneTickets = true;
-      h.plus.state.cloudHosts[TENANT] = { hostId: h.identity.hostId, uid: UID, generation: 1, workspaceKind: 'personal' };
+      h.plus.state.cloudHosts[TENANT] = {
+        hostId: h.identity.hostId,
+        relay_host_id: h.identity.hostId,
+        relay_public_key: b64url(h.identity.publicKey),
+        uid: UID,
+        generation: 1,
+        workspaceKind: 'personal',
+        state: 'running',
+      };
       const postCloud = async (idToken, endpoint, body) => {
         const res = await fetch(`${h.plus.url}${endpoint}`, {
           method: 'POST',
@@ -311,13 +319,31 @@ export default async function (t) {
       t.ok('6 分後に cloud-relay-ticket でクラウドのホストへつなぎ直せる', Boolean(d2?.hello), JSON.stringify(d2?.hello));
       d2.close();
 
-      // 止まったクラウドのホストへのつなぎ直し: 404（removed）ではなく 503 cloud_host_not_running + Retry-After を返し、起動後は再接続できる
-      h.plus.state.cloudHosts[TENANT].state = 'stopped';
+      // 止まったクラウドのホストへのつなぎ直し: 本物の Plus（ランナーの change()）と同じく停止時は relay_host_id を消す（relay_public_key は残る）。
+      // それでも relay_public_key から引いて 404（removed）ではなく 503 cloud_host_not_running + Retry-After を返し、起動後は再接続できる
+      Object.assign(h.plus.state.cloudHosts[TENANT], { state: 'stopped', relay_host_id: null, hostId: null });
+      const stoppedInspect = await fetch(`${h.plus.url}/v1/tenants/${TENANT}/cloud-host`, {
+        headers: { authorization: `Bearer ${oldToken}` },
+      }).then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
+      t.ok('止まったクラウドのホストの inspect は 200 stopped で relayHostId を載せない',
+        stoppedInspect.status === 200 && stoppedInspect.body?.state === 'stopped' && stoppedInspect.body?.relayHostId === undefined,
+        JSON.stringify(stoppedInspect));
       const stoppedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
-      t.ok('止まったクラウドのホストの cloud-relay-ticket は 404 ではなく 503 cloud_host_not_running（Retry-After 付き）',
+      t.ok('止まったクラウドのホスト（relay_host_id なし）の cloud-relay-ticket は 404 ではなく 503 cloud_host_not_running（Retry-After 付き）',
         stoppedRelay.status === 503 && stoppedRelay.body?.error?.code === 'cloud_host_not_running'
           && Boolean(stoppedRelay.headers.get('retry-after')), JSON.stringify({ status: stoppedRelay.status, body: stoppedRelay.body }));
-      h.plus.state.cloudHosts[TENANT].state = 'running';
+      Object.assign(h.plus.state.cloudHosts[TENANT], { state: 'starting', relay_host_id: null, hostId: null });
+      const startingRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      t.ok('起動中のクラウドのホスト（relay_host_id なし）も 503 cloud_host_not_running を返す',
+        startingRelay.status === 503 && startingRelay.body?.error?.code === 'cloud_host_not_running',
+        JSON.stringify({ status: startingRelay.status, body: startingRelay.body }));
+      h.plus.state.cloudHosts[TENANT].revoked = true;
+      const revokedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      t.ok('失効したクラウドのホストは 503 ではなく 404 not_found を返す',
+        revokedRelay.status === 404 && revokedRelay.body?.error?.code === 'not_found',
+        JSON.stringify({ status: revokedRelay.status, body: revokedRelay.body }));
+      h.plus.state.cloudHosts[TENANT].revoked = false;
+      Object.assign(h.plus.state.cloudHosts[TENANT], { state: 'running', relay_host_id: h.identity.hostId, hostId: h.identity.hostId });
       const resumedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
       const d3 = await within(connectDevice(creds, { extraHeaders: { 'x-pleiad-ticket': resumedRelay.body.relay } }), 15_000, '停止後の再起動で再接続');
       t.ok('クラウドのホストが再び running になれば cloud-relay-ticket でつなぎ直せる', Boolean(d3?.hello), JSON.stringify(d3?.hello));

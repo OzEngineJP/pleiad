@@ -406,6 +406,39 @@ final class PlusAdmissionErrorTests: XCTestCase {
         XCTAssertEqual("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
             throw PlusApiError(404, "not_found")
         }.code)
+        // Cloud host 404 -> cloudInspect 403 stops retrying as plus-no-relay (blocked), except temporary / user-recoverable 403s
+        XCTAssertEqual("plus-no-relay", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "forbidden")
+        }.code)
+        XCTAssertEqual("plus-no-relay", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "account_disabled")
+        }.code)
+        XCTAssertEqual("plus-no-relay", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "not_plus")
+        }.code)
+        XCTAssertEqual("plus-no-relay", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "not_member")
+        }.code)
+        XCTAssertEqual("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "cloud_hosts_pending")
+        }.code)
+        XCTAssertEqual("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "host_removed")
+        }.code)
+        XCTAssertEqual("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "reauth_required")
+        }.code)
+        XCTAssertEqual("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "sso_required")
+        }.code)
+        XCTAssertEqual("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "forbidden", "sso_proof")
+        }.code)
+        XCTAssertEqual("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: "h1") {
+            throw PlusApiError(403, "")
+        }.code)
+        // PC hosts keep 403 forbidden as unreachable (unchanged)
+        XCTAssertEqual("unreachable", PlusAdmission.ticketError(PlusApiError(403, "forbidden")).code)
 
         let loop = Loop(name: "cloud-stopped-test")
         let hostId = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -442,6 +475,73 @@ final class PlusAdmissionErrorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(finalAsked, 3)
         XCTAssertTrue(finalSeen.contains("host-offline"))
         XCTAssertFalse(finalSeen.contains("removed"))
+    }
+
+    func testCloudHostStopsRetryingOnInspect403ForbiddenAndKeepsRetryingOnSso() {
+        let hostId = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let creds = HostCreds(hostId: hostId, hostPublicKey: Bytes(repeating: 1, count: 32), relayUrl: "http://127.0.0.1:9",
+                              deviceId: "d", token: "t", hostName: "クラウド", via: "plus", uid: "u",
+                              cloudTenantId: "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        // 403 forbidden from cloudInspect stops retrying as blocked
+        do {
+            let loop = Loop(name: "cloud-403-stop-test")
+            let lock = NSLock()
+            var asked = 0
+            let link = DeviceLink(loop: loop, creds: creds, keyPair: KeyPair.generate(),
+                                  backoff: Backoff(minMs: 10, maxMs: 10, stableMs: 10),
+                                  plusTicket: { _, _ in
+                                      lock.lock(); asked += 1; lock.unlock()
+                                      throw PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: hostId) {
+                                          throw PlusApiError(403, "forbidden")
+                                      }
+                                  })
+            defer {
+                link.stop()
+                loop.shutdown()
+            }
+            link.start()
+            let end = Date().addingTimeInterval(3)
+            while Date() < end && link.state != "blocked" {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+            lock.lock(); let finalAsked = asked; lock.unlock()
+            XCTAssertEqual("blocked", link.state)
+            XCTAssertEqual(1, finalAsked)
+        }
+        // 403 sso_required from cloudInspect keeps retrying as host-offline
+        do {
+            let loop = Loop(name: "cloud-403-sso-test")
+            let lock = NSLock()
+            var asked = 0
+            var seen = Set<String>()
+            let link = DeviceLink(loop: loop, creds: creds, keyPair: KeyPair.generate(),
+                                  backoff: Backoff(minMs: 10, maxMs: 10, stableMs: 10),
+                                  plusTicket: { _, _ in
+                                      lock.lock(); asked += 1; lock.unlock()
+                                      throw PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId: hostId) {
+                                          throw PlusApiError(403, "sso_required")
+                                      }
+                                  })
+            link.onStatus { s in
+                lock.lock(); seen.insert(s.state); lock.unlock()
+            }
+            defer {
+                link.stop()
+                loop.shutdown()
+            }
+            link.start()
+            let end = Date().addingTimeInterval(3)
+            while Date() < end {
+                lock.lock(); let n = asked; lock.unlock()
+                if n >= 3 { break }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            lock.lock(); let finalAsked = asked; let finalSeen = seen; lock.unlock()
+            XCTAssertGreaterThanOrEqual(finalAsked, 3)
+            XCTAssertTrue(finalSeen.contains("host-offline"))
+            XCTAssertFalse(finalSeen.contains("blocked"))
+        }
     }
 }
 

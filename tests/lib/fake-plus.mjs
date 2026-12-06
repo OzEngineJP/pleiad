@@ -112,7 +112,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     ticketFail: [],           // 券の口への誤りの差し込み（上の説明）
     modelTickets: false,      // 真なら PC の証明（purpose model → { pcProof, expiresAt }）を出す。偽なら切り替え前の Plus（purpose model は 400）
     cloudPhoneTickets: false, // 真なら /v1/auth/config に cloudPhoneTickets: true を載せ、cloud-ticket / cloud-relay-ticket を受ける
-    cloudHosts: {},           // tenantId -> { hostId, uid, generation?, workspaceKind? }（クラウドのホストの名簿）
+    cloudHosts: {},           // tenantId -> { relay_public_key, relay_host_id?, uid, state?, reason?, revoked?, generation?, workspaceKind? }（クラウドのホストの名簿）
   };
   const challenges = new Map(); // challengeId -> { nonce, serverPrivateKey, publicKey, hostId, uid, purpose, expiresAt }
   const codes = new Map();    // code -> { challenge, redirectUri, uid, email, expiresAt, used }
@@ -315,12 +315,13 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
       if (!uid) return err(res, 401, 'unauthenticated', 'no token');
       if (accountOf(uid).status !== 'plus') return err(res, 403, 'not_plus', 'not plus');
       const cloud = state.cloudHosts[cloudInspectMatch[1]];
-      if (!cloud || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
+      if (!cloud || cloud.revoked || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
       const st = cloud.state ?? 'running';
+      const relayHostId = cloud.relay_host_id ?? cloud.hostId ?? null;
       return json(res, 200, {
         state: st,
         ...(cloud.reason ? { reason: cloud.reason } : {}),
-        ...(st === 'running' && !cloud.reason ? { relayHostId: cloud.hostId, relayUrl } : {}),
+        ...(st === 'running' && !cloud.reason && relayHostId ? { relayHostId, relayUrl } : {}),
       });
     }
     // クラウドのホストのスマホ切符（POST /v1/tenants/{t}/hosts/{h}/cloud-ticket{/challenge}・cloud-relay-ticket{/challenge}）
@@ -1058,7 +1059,11 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     let body = {};
     try { body = JSON.parse((await readBody(req)) || '{}'); } catch { return err(res, 400, 'bad_request', 'body'); }
     const cloud = state.cloudHosts[tenantId];
-    if (!cloud || cloud.hostId !== hostId || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
+    // 本物の Plus（ownCloudHostState、PR #147 498d2dc）と同じく relay_public_key から hostId を引いて照合する
+    // （ランナーの change() は停止時に relay_host_id を NULL にするが、relay_public_key は残る）。
+    const cloudPub = cloud?.relay_public_key ? b64urlToBuf(cloud.relay_public_key) : null;
+    const cloudHostId = cloudPub?.length === 32 ? hostIdFor(cloudPub) : null;
+    if (!cloud || cloud.revoked || cloudHostId !== hostId || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
     if ((cloud.state ?? 'running') !== 'running' || cloud.reason) {
       return err(res, 503, 'cloud_host_not_running', 'cloud host not running', {}, { 'retry-after': '5' });
     }

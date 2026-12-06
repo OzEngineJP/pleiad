@@ -3,10 +3,12 @@
     <!-- web/locales/ja/server.json の remote.device.* と同じ文言 -->
     <string name="remote_revoked">この端末はホストで取り消されました</string>
     <string name="remote_host_offline">ホストにつながりません</string>
+    <string name="remote_cloud_host_offline">クラウドのホストは止まっています</string>
     <string name="remote_page_revoked">もう一度ペアリングしてください。</string>
     <string name="remote_reapprove">この端末はホストでもう一度の許可が要ります</string>
     <string name="remote_page_reapprove">ホストの画面でこの端末を許可してから、アプリを開き直してください。</string>
     <string name="remote_page_host_offline">ホストの Pleiad が起動しているか確かめてください。つながり次第、自動で開きます。</string>
+    <string name="remote_page_cloud_host_offline">戻って「もう一度」を押すと起こします。</string>
     <string name="remote_page_offline">中継につながりません。ネットワークを確かめてください。つながり次第、自動で開きます。</string>
     <string name="remote_plus_blocked">このアカウントでは公式の中継を使えません</string>
     <string name="remote_page_plus_blocked">このアカウントでは公式の中継を使えません。</string>

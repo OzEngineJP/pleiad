@@ -68,9 +68,25 @@ export default async function (t) {
       && /func closeHostWindow\([\s\S]*host\.leave\(forget: false\)[\s\S]*host\.dismiss\(animated: true\)/.test(bridgeSrc)
       && bridgeSrc.includes('PleiadRemotePlugin.notifyHostClosed()')
       && plugin.includes('notifyListeners("hostClosed"'));
-  t.ok('iOS のクラウドホストは cloudTicketError + cloudInspect を使い、bootCloud open で removed/offline/host-offline なら retryNow する',
+  t.ok('iOS のクラウドホストは cloudTicketError + cloudInspect を使い、bootCloud open で removed/blocked/offline/host-offline なら retryNow する',
     shellSrc.includes('PlusAdmission.cloudTicketError(') && shellSrc.includes('plus.cloudInspect(')
-      && /let px = try device\.open\(hostId, via: "plus"\)[\s\S]*px\.retryNow\(\)/.test(plugin));
+      && /let px = try device\.open\(hostId, via: "plus"\)[\s\S]*?"blocked"[\s\S]*?px\.retryNow\(\)/.test(plugin)
+      && /e\.code == "host-offline"[\s\S]*?"cloud-offline"/.test(plugin));
+  const plusSwift = read('mobile/ios/remote-core/Sources/PleiadRemote/Plus.swift');
+  const swiftCloudTicketFn = plusSwift.slice(plusSwift.indexOf('public static func cloudTicketError('), plusSwift.indexOf('static func handshakeClosed('));
+  t.ok('iOS cloudTicketError は cloudInspect の 403（reauth_required・sso_required・sso_proof を除く）を plus-no-relay（blocked）にして再試行を止める',
+    swiftCloudTicketFn.includes('ie.code == "reauth_required"') && swiftCloudTicketFn.includes('ie.code == "sso_required"')
+      && swiftCloudTicketFn.includes('ie.detail == "sso_proof"')
+      && /ie\.status == 403 && !ie\.code\.isEmpty[\s\S]*?PairError\("plus-no-relay",\s*ie\.code\)/.test(swiftCloudTicketFn));
+  const proxySwift = read('mobile/ios/remote-core/Sources/PleiadRemote/DeviceProxy.swift');
+  const shellTextsSwift = read(`${APP}/ShellTexts.swift`);
+  t.ok('iOS 止まったクラウドホストの窓の案内は PC 向けと分け、Android と同じ文言で内部名を出さない',
+    /func title\(_ state: String, cloud: Bool\)/.test(proxySwift) && /func body\(_ state: String, cloud: Bool\)/.test(proxySwift)
+      && /texts\.title\(state,\s*cloud:\s*cloud\)/.test(proxySwift) && /texts\.body\(state,\s*cloud:\s*cloud\)/.test(proxySwift)
+      && shellTextsSwift.includes('static var cloudHostOffline') && shellTextsSwift.includes('static var pageCloudHostOffline')
+      && shellTextsSwift.includes('クラウドのホストは止まっています') && shellTextsSwift.includes('戻って「もう一度」を押すと起こします。')
+      && shellTextsSwift.includes('The cloud host is stopped') && shellTextsSwift.includes('Go back and tap \\"Try again\\" to start it.')
+      && !/cloudHostOffline[\s\S]*host-offline/i.test(shellTextsSwift.slice(shellTextsSwift.indexOf('cloudHostOffline'), shellTextsSwift.indexOf('pageOffline'))));
   t.ok('殻は info に OS の印を入れない', !host.includes('"platform"'));
   const pbx = read('mobile/ios/App/App.xcodeproj/project.pbxproj');
   const dir = fileURLToPath(new URL(`../../${APP}/`, import.meta.url));
