@@ -1134,6 +1134,8 @@ const SUITES = [
   './unit/session-search-index.mjs',
   // 読み込み元（core/session-search-host.mjs）: 保存分は直接・それ以外は getMessages・完了通知とコマンドの行とツールの出力は写さない
   './unit/session-search-host.mjs',
+  // ホストをまたぐ検索のまとめ（web/session-search-merge.mjs）: 並び・2 回出さない/飛ばさない・同じ sessionId が 2 台・届かなかったホスト・打ち切り
+  './unit/session-search-merge.mjs',
   // 脇の検索の手元の照合（web/session-find.mjs）: core と同じ規則・並び・期間・最近の検索・近道
   './unit/session-find.mjs',
   // codex バックエンド。app-server の身代わり（tests/lib/fake-codex.mjs）と話すだけで、

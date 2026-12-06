@@ -15,8 +15,10 @@ const NOTICE = "[完了通知] 子の作業が終わりました: 秘密の通�
 const index = {
   hosted: { backend: "fake", nativeId: null, base: 0, segments: [], info: { title: "保存済みの会話" } },
   empty: { backend: "fake", nativeId: null, base: 0, segments: [], info: { title: "空の会話" } },
+  team: { backend: "fake", nativeId: null, base: 0, segments: [], info: { title: "チームの会話", workspaceId: "tenant-a" } },
 };
 const stored = {
+  team: { messages: [{ role: "user", uuid: "t1", text: "チームだけの本文 team-only-word", at: "2026-10-01T00:00:00Z" }] },
   hosted: { messages: [
     { role: "user", uuid: "h1", text: "保存分の本文 alpha", at: "2026-10-01T00:00:00Z" },
     { role: "user", uuid: "h2", text: "<command-name>/model</command-name>\n<command-message>model</command-message>", at: "2026-10-01T00:00:01Z" },
@@ -26,6 +28,7 @@ const stored = {
 };
 await fs.writeFile(path.join(scratch, "conversations.json"), JSON.stringify(index));
 await fs.writeFile(path.join(scratch, "conversations", "hosted.json"), JSON.stringify(stored.hosted));
+await fs.writeFile(path.join(scratch, "conversations", "team.json"), JSON.stringify(stored.team));
 
 const store = await import("../../core/store.mjs");
 await store.setSessionData("hosted", "taskNotices", [crypto.createHash("sha256").update(NOTICE).digest("hex")]);
@@ -44,8 +47,8 @@ const backend = { async getMessages(id) {
   await gate;
   return [row];
 } };
-const titles = { hosted: "保存済みの会話", empty: "空の会話", native: "native" };
-const rows = ["hosted", "empty", "native"].map((id) => ({ id, title: titles[id], status: null, cwd: "D:\dev\app", backend: "fake", lastModified: Date.now() - 60_000, delegation: null }));
+const titles = { hosted: "保存済みの会話", empty: "空の会話", native: "native", team: "チームの会話" };
+const rows = ["hosted", "empty", "native", "team"].map((id) => ({ id, title: titles[id], status: null, cwd: "D:\dev\app", backend: "fake", lastModified: Date.now() - 60_000, delegation: null }));
 let worker;
 let clock = 1_000_000;
 const refreshPosts = [];
@@ -53,6 +56,7 @@ const OPEN_DELAY = 40;
 const search = createHostSessionSearch({
   file: path.join(scratch, "search-index.db"),
   listSessions: async () => rows, resolveBackend: async () => backend,
+  workspaceOf: (id) => (id === "team" ? "tenant-a" : null),
   openDelayMs: OPEN_DELAY, openGapMs: 60_000, now: () => clock,
   createWorker: options => {
     worker = new Worker(new URL('../../core/session-search-worker.mjs', import.meta.url), options);
@@ -76,6 +80,23 @@ assert.equal(await ids("npm"), "", "ツールの入力は既定で対象外");
 const empty = (await search.search({ query: "空の会話" })).sessions[0];
 assert.equal(empty?.sessionId, "empty", "本文の無い会話も題には当たる");
 assert.equal(search.status().pending, 0, "全部写した");
+
+// ワークスペースの隔て: 範囲（scope.workspaceId）を渡すと、そのワークスペースの会話だけを探す。個人は null
+const inScope = async (query, workspaceId, filters) => (await search.search({ query, filters }, { workspaceId })).sessions.map((s) => s.sessionId).sort().join();
+assert.equal(await ids("team-only-word"), "team", "範囲を渡さなければ全部から探す（今までどおり）");
+assert.equal(await inScope("team-only-word", null), "", "個人の範囲ではチームの会話に当たらない");
+assert.equal(await inScope("team-only-word", "tenant-b"), "", "ほかのチームの範囲でも当たらない");
+assert.equal(await inScope("team-only-word", "tenant-a"), "team", "そのチームの範囲では当たる");
+assert.equal(await inScope("alpha", "tenant-a"), "", "チームの範囲に個人の会話は出ない");
+assert.equal(await inScope("alpha", null), "hosted", "個人の範囲には個人の会話が出る");
+assert.equal(await inScope("チームの会話", null), "", "題でも当たらない");
+assert.equal(await inScope("team-only-word", null, { sessionIds: ["team"] }), "", "範囲の外の会話を名指しても、当たりは無い（無い会話を指したときと同じ）");
+assert.equal(await inScope("team-only-word", null, { sessionIds: ["no-such-conversation"] }), "");
+const personalList = await search.search({ query: "" }, { workspaceId: null });
+assert.ok(!personalList.sessions.some((s) => s.sessionId === "team") && personalList.sessions.some((s) => s.sessionId === "hosted"), "語が空の一覧にも範囲の外の会話は出ない");
+assert.equal(personalList.total, personalList.sessions.length, "total は範囲の中の数（外の会話を数えて在ることを明かさない）");
+assert.equal(JSON.stringify(await search.search({ query: "team-only-word", filters: { sessionIds: ["team"] } }, { workspaceId: null })),
+  JSON.stringify(await search.search({ query: "team-only-word", filters: { sessionIds: ["no-such-conversation"] } }, { workspaceId: null })), "範囲の外の会話の名指しと無い会話の名指しは同じ答え");
 
 // 読んだだけでは conversations の記録に本文を持ち続けない（本文が二重にメモリへ載らない）
 const { readStoredMessages } = await import("../../core/conversations.mjs");
@@ -175,7 +196,7 @@ const reopened = createHostSessionSearch({ file: path.join(scratch, "search-inde
 await reopened.start();
 await reopened.idle();
 assert.equal((await reopened.search({ query: "must-not-return" })).total, 0);
-assert.equal(reopened.status().indexed, 2, "The deletion remains applied on disk after restart");
+assert.equal(reopened.status().indexed, 3,"The deletion remains applied on disk after restart");
 await reopened.stop();
 await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
 console.log("session search host wiring verified");
