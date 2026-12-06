@@ -144,8 +144,9 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
     ]);
     rememberAgentNames(grid?.labels);
     return { grid, ply, scan };
-  }, [place.cwd], !place.noFolder);
+  }, [place.cwd, place.scope], !place.noFolder && place.scope !== 'account');
   if (place.noFolder) return <NoFolder />;
+  if (place.scope === 'account') return <p className="cx-empty">{t('settings.plugins.accountUnsupported')}</p>;
   const brokenCode = (error as { code?: string } | null)?.code;
   const repairable = brokenCode === 'UNREADABLE' || brokenCode === 'HOOKS_BROKEN' || data?.grid?.unreadable;
   const repairBox = (message: string) => <p className="cx-note hk-broken" role="alert">

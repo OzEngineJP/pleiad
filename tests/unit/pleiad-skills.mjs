@@ -271,6 +271,17 @@ export default async function (t) {
     const pinned = changeHostInstructions(oldHost, account, { action: 'toggle', id: 'todos', on: true }, 'ja');
     t.ok('この PC で入れ直す: pin（選んだ印）が付き、アカウントの切る指定に勝つ', pinned.find((i) => i.id === 'todos').pin === true && layerInstructions(pinned, account).find((i) => i.id === 'todos').on === true
       && layerInstructions(pinned, account).find((i) => i.id === 'todos').layer.from.on === 'host');
+    // アカウントの層の入り切り（layer.accountOn）は、この PC の上書きに隠れない
+    const accountOnOf = (host, acc, id) => layerInstructions(host, normalizeAccountInstructions({ items: acc })).find((i) => i.id === id).layer;
+    const offOff = accountOnOf([{ id: 'todos', on: false }], [{ id: 'todos', on: false }], 'todos');
+    t.ok('layer.accountOn: アカウント切・この PC 切 → 重ねた値は切・accountOn も切（上書きの逆ではない）', layerInstructions([{ id: 'todos', on: false }], normalizeAccountInstructions({ items: [{ id: 'todos', on: false }] })).find((i) => i.id === 'todos').on === false
+      && offOff.accountOn === false && offOff.from.on === 'host');
+    const onOff = accountOnOf([{ id: 'todos', on: false }], [{ id: 'todos', on: true }], 'todos');
+    t.ok('layer.accountOn: アカウント入・この PC 切 → accountOn は入', onOff.accountOn === true && onOff.from.on === 'host');
+    const pinOn = accountOnOf([{ id: 'todos', on: true, pin: true }], [{ id: 'todos', on: false }], 'todos');
+    t.ok('layer.accountOn: アカウント切・この PC が pin で入 → accountOn は切', pinOn.accountOn === false && pinOn.from.on === 'host');
+    t.ok('layer.accountOn: アカウントの行が on を持たなければ既定の入、アカウントに行が無ければ null', accountOnOf([{ id: 'todos', on: false }, { id: 'ask' }], [{ id: 'ask', body: 'x', name: 'n', target: 'all', agents: [...AGENTS] }], 'ask').accountOn === true
+      && accountOnOf([{ id: 'todos', on: false }], [], 'todos').accountOn === null);
     // アカウントの項目を、この PC だけ切る（札）
     const stubbed = changeHostInstructions(oldHost, account, { action: 'toggle', id: 'u-team', on: false }, 'ja');
     const stub = stubbed.find((i) => i.id === 'u-team');
