@@ -679,6 +679,8 @@ const SUITES = [
   './unit/claude-own-dir.mjs',
   './unit/context-scan.mjs',
   './unit/skills-progressive.mjs',
+  // 「/」の候補の受け取り側（web/ui/data/skill-stream.mjs）: scan・after・gen の受け渡し・from・SCAN_BUSY の引き直し・古い core の配列・画面が替わったら止まる
+  './unit/skill-stream.mjs',
   './unit/context-claude-json-size.mjs',
   // コンテキストの設定の形式 2 と、形式 1 からの移行（意味が変わらないこと）
   './unit/context-settings.mjs',

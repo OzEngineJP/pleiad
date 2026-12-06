@@ -1,7 +1,8 @@
 import { isComposingKey } from "./keyboard.mjs";
-import { el, svgEl } from "./dom.mjs";
+import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { runMark } from "./arc.mjs";
+import { setMark } from "./session-todo.mjs";
 // カーソル位置の「/名前」だけを補完する（前後の文章・他のスキルは保持）。
 //
 // 日本語の文中は空白なしでも使える。URL・パスの内部では出さない。
@@ -67,9 +68,7 @@ export function filterSkills(skills, q) {
 function okMark() {
   const span = el("span", "sk-ok");
   span.setAttribute("aria-hidden", "true");
-  const svg = svgEl("svg", { viewBox: "0 0 14 14" });
-  svg.append(svgEl("path", { pathLength: 1, d: "M2.8 7.5l2.7 2.7 5.7-6.3" }));
-  span.append(svg);
+  setMark(span, "done");
   return span;
 }
 
@@ -80,9 +79,9 @@ const rowKey = (s) => (s.command ? "c:" : "s:") + s.name;
  * @param {HTMLElement} o.input 入力欄（textarea と同じ窓口を持つ編集欄。value・selectionStart / End・setRangeText）
  * @param {HTMLElement} o.list 候補の ul（.clist）
  * @param {HTMLElement} [o.hint] 引数の書き方を出す場所
- * @param {(cwd:string, backend?:string) => Promise<Array<object>>|AsyncIterable<{from:number, skills:object[], read:number, total:number, done:boolean}>} o.load
+ * @param {(cwd:string, backend?:string, options?:{current:() => boolean}) => Promise<Array<object>>|AsyncIterable<{from:number, skills:object[], read:number, total:number, done:boolean}>} o.load
  *   候補を取りに行く（cwd は今の作業ディレクトリ、backend は対象エージェント）。配列を返す（全部が一度に届く）か、
- *   読めた分から順に返すイテレーター（from が 0 なら持っている分を捨てて置き換える。そうでなければ from 件目からの続き。read / total は棒の割合）
+ *   読めた分から順に返すイテレーター（options.current は、この読み込みがまだ要るか。替わった・閉じたら false で、続きを呼ばないために使う。from が 0 なら持っている分を捨てて置き換える。そうでなければ from 件目からの続き。read / total は棒の割合）
  * @param {() => string} [o.cwd] 今の作業ディレクトリ
  * @param {() => string} [o.backend] 対象エージェント（省略時はエージェントを絞らない）
  * @param {() => number} [o.now] 取得した時刻の測り方（テストのためだけに差し替えられる）
@@ -95,19 +94,28 @@ const rowKey = (s) => (s.command ? "c:" : "s:") + s.name;
 export function setupSlashSkills({ input, list, hint, load, cwd = () => "", backend = () => "", canCompact = () => true, compactNote = () => "", now = () => Date.now(), off = () => false, idPrefix = "slash-option", compact = true, headLabel = () => null, badge = () => null, timing = {} }) {
   // 同じ作業ディレクトリ・エージェントなら使い回す。ただし古くなったら取り直す（編集中に足したスキルを拾う）
   const FRESH_MS = 60_000;
-  // 待ちの印は 150ms 経ってから出す（それまでに揃えば一度も出さない）。揃ったら、語は --dur で薄れ、棒は満ちてから、✓ は少し見せてから薄れる
-  const T = { showAfter: 150, fade: 240, barHold: 450, okHold: 900, ...timing };
+  // 待ちの印は 150ms 経ってから出す（それまでに揃えば一度も出さない）。揃ったら、語は --dur で薄れ、棒は満ちてから、✓ は少し見せてから薄れる。
+  // 読み上げ（見えない role="status"）の件数の更新は announce ms ごとに 1 回まで。失敗したあとの取り直しは retry ms 経ってから（打つたびに取り直さない）
+  const T = { showAfter: 150, fade: 240, barHold: 450, okHold: 900, announce: 1500, retry: 2000, ...timing };
 
   let skills = [], skillsKey = null, skillsAt = 0;
   let run = null, serial = 0;          // 今の読み込み。{ key, got, read, total, done, reopen, shown }
   let fin = null;                      // 揃った直後の印の薄れ方 { mark, words, bar }
   let failed = false, headVersion = 0;
+  let failedKey = null, failedAt = 0;  // 最後に失敗した場所と時刻（失敗は一覧を「読めた」と見なさない。次に開いたとき取り直す）
+  let announcing = null;               // 読み上げの更新の待ち（間引き）
   let items = [], activeKey = null, chosen = null, lastQ = null;
   let inside = false, lockH = null;
   const nodes = new Map();             // 行の key → 要素（出ている行は作り直さず、並べ替えと更新だけ）
   const timers = new Set();
-  const later = (fn, ms) => { const h = setTimeout(() => { timers.delete(h); fn(); }, ms); timers.add(h); };
-  const clearTimers = () => { for (const h of timers) clearTimeout(h); timers.clear(); };
+  const later = (fn, ms) => { const h = setTimeout(() => { timers.delete(h); fn(); }, ms); timers.add(h); return h; };
+  const clearTimers = () => { for (const h of timers) clearTimeout(h); timers.clear(); announcing = null; };
+
+  // 目に見えない読み上げの場所（読み込み中と、読めた件数）。一覧のすぐ後ろに置く
+  const speaker = el("div", "visually-hidden");
+  speaker.setAttribute("role", "status");
+  list.after?.(speaker);
+  const say = (text) => { if (speaker.textContent !== text) speaker.textContent = text; };
 
   const token = () => skillToken(input.value, input.selectionStart, input.selectionEnd);
   const query = () => token()?.query ?? null;
@@ -127,12 +135,20 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     list.style.maxHeight = `${Math.max(0, Math.min(312, Math.round(top - 8)))}px`;
   };
 
+  /** 見出しが上の端に留まっている（下に行が潜っている）間だけ .sk-stuck を付ける。自然な位置では見出しの影が前の行にかぶらない */
+  const syncStuck = () => {
+    const head = list.querySelector?.(".head.sk-pin");
+    const pad = parseFloat(globalThis.getComputedStyle?.(list)?.paddingTop) || 0;
+    const stuck = Boolean(head) && list.scrollTop > 0 && head.offsetTop - list.scrollTop <= pad + 0.5;
+    list.classList.toggle("sk-stuck", stuck);
+  };
   const unlock = () => { lockH = null; list.style.height = ""; };
   const close = () => {
     if (!isOpen()) return;
     list.hidden = true;
     list.replaceChildren();
-    list.classList?.remove("scrolled");
+    list.classList?.remove("scrolled", "sk-stuck");
+    list.removeAttribute?.("aria-busy");
     nodes.clear();
     items = [];
     lastQ = null;
@@ -141,9 +157,10 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   };
 
   const parts = (text, q) => {
-    const [a, b] = matchRange(text, q);
-    if (!a && !b) return [el("span", null, text)];
-    return [el("span", null, text.slice(0, a)), el("b", null, text.slice(a, b)), el("span", null, text.slice(b))];
+    const [a = 0, b = 0] = matchRange(text, q);
+    // 一致が無ければ全体を 1 つ、あれば 前・一致（太字）・後 の 3 つ
+    const cuts = a || b ? [["span", 0, a], ["b", a, b], ["span", b, undefined]] : [["span", 0, undefined]];
+    return cuts.map(([tag, x, y]) => el(tag, null, text.slice(x, y)));
   };
 
   // ---- 並べる候補
@@ -197,9 +214,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     if (r.type === "prog") {
       const li = el("li", "sk-prog");
       li.setAttribute("aria-hidden", "true");
-      const track = el("i"), fill = el("b");
-      track.append(fill);
-      li.append(track);
+      li.append(el("i"));   // 満ちる部分は i::after（--p）
       return li;
     }
     if (r.type === "cmdHead") { const li = el("li", "head", t("compaction.commandGroup")); li.setAttribute("role", "presentation"); return li; }
@@ -301,6 +316,8 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     while (list.children.length > rs.length) list.children[list.children.length - 1].remove();
     fit();
     list.hidden = false;
+    list.setAttribute?.("aria-busy", String(loading()));
+    syncStuck();
     // マウスが上に乗っている間は、読み込みで行が増えても一覧の高さを変えない（指している行が動かない）
     if (inside && (loading() || status()) && lockH == null && Number.isFinite(list.offsetHeight)) lockH = list.offsetHeight;
     if (lockH != null) list.style.height = `${lockH}px`;
@@ -336,7 +353,14 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     step(T.okHold + T.fade, () => { mine.mark = null; });
   };
 
-  const finish = (r, replaced) => {
+  /** 見えている一覧を、読めた分と打った語から組み直す。指している行は名前で保つ（無くなったら先頭） */
+  const refilter = () => {
+    const keep = activeKey;
+    items = filterSkills(pool(), lastQ);
+    activeKey = items.some((s) => rowKey(s) === keep) ? keep : items[0] ? rowKey(items[0]) : null;
+  };
+
+  const finish = (r) => {
     r.done = true;
     r.read = r.total;
     skills = r.got;
@@ -344,19 +368,25 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     skillsAt = now();
     headVersion++;
     failed = false;
-    // 古い一覧を見せていた（開き直し）か、並びが組み直された: 新しい一覧に差し替える。指している行は名前で保つ
-    if ((r.reopen || replaced) && isOpen() && lastQ !== null) items = filterSkills(pool(), lastQ);
+    failedKey = null;
+    // 古い一覧を見せていた（開き直し）: 新しい一覧に差し替える
+    if (r.reopen && isOpen() && lastQ !== null) refilter();
     if (r.shown) startFin(r);
+    if (announcing != null) { clearTimeout(announcing); timers.delete(announcing); announcing = null; }
+    if (r.shown && !r.reopen) say(t("composer.skills.loadedLive", { n: r.got.length }));
     repaint();
   };
 
   const fail = (r) => {
     r.done = true;
-    skillsKey = r.key;
-    skillsAt = now();
+    // 失敗は「読めた」ことにしない（部分の一覧は見せるが、次に開いたとき取り直す。打つたびに取り直さないよう、retry の間は待つ）
+    failedKey = r.key;
+    failedAt = now();
     failed = !r.reopen;
-    if (!r.reopen) skills = r.got;
+    if (!r.reopen) { skills = r.got; skillsKey = null; }
     fin = null;
+    if (announcing != null) { clearTimeout(announcing); timers.delete(announcing); announcing = null; }
+    say(failed ? t("composer.skills.failed") : "");
     repaint();
   };
 
@@ -365,22 +395,17 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     const had = r.got.length;
     const from = Number.isInteger(chunk.from) && chunk.from >= 0 ? chunk.from : had;
     const added = Array.isArray(chunk.skills) ? chunk.skills : [];
-    const replaced = from < had;
     r.got = from === 0 ? added.slice() : r.got.slice(0, from).concat(added);
     r.read = Number(chunk.read) || 0;
     r.total = Number(chunk.total) || 0;
-    if (!r.reopen && isOpen() && lastQ !== null) {
-      if (replaced || !had) {
-        // 最初に届いた分（と、組み直し）は、打った語の順位で並べる。指している行は名前で保つ
-        const keep = activeKey;
-        items = filterSkills(pool(), lastQ);
-        activeKey = items.some((s) => rowKey(s) === keep) ? keep : items[0] ? rowKey(items[0]) : null;
-      } else {
-        // 続きは、探す順のまま末尾に足す（出ている行は動かさない。並べ直すのは次に打ったとき）
-        items = items.concat(filterSkills(added, lastQ));
-      }
+    // 見えている一覧は、いつも「読めた分を、打った語で絞って並べた」ものと同じ。語が空なら末尾に足すだけで行は動かず、
+    // 語があるときは、後から届いたよい一致が上に入ってよい
+    if (!r.reopen && isOpen() && lastQ !== null) refilter();
+    if (chunk.done) return finish(r);
+    // 読み上げの件数は間引く（届くたびには読まない）
+    if (r.shown && !r.reopen && announcing == null) {
+      announcing = later(() => { announcing = null; if (run === r && !r.done) say(t("composer.skills.loadedLive", { n: r.got.length })); }, T.announce);
     }
-    if (chunk.done) return finish(r, replaced);
     repaint();
   };
 
@@ -410,11 +435,19 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     failed = false;
     const reopen = skillsKey === key;   // 古くなった一覧が手元にある: すぐ出し、裏で読み直して揃ったら差し替える
     if (!reopen) { skills = []; skillsKey = null; }
+    say("");
     const r = { key, got: [], read: 0, total: 0, done: false, reopen, shown: false, id: ++serial };
     run = r;
     open(q);
-    later(() => { if (run === r && !r.done) { r.shown = true; repaint(); } }, T.showAfter);
-    consume(r, (async () => (b ? load(c, b) : load(c)))());
+    later(() => {
+      if (run !== r || r.done) return;
+      r.shown = true;
+      if (!r.reopen) say(t("composer.skills.loadingLive"));
+      repaint();
+    }, T.showAfter);
+    // current: 画面が別の場所・閉じるに替わったら、受け取る側が探索の続きを呼ばないようにする（要らない探索を始めさせない）
+    const opt = { current: () => run === r };
+    consume(r, (async () => (b ? load(c, b, opt) : load(c, undefined, opt)))());
   }
 
   const commit = (i) => {
@@ -443,7 +476,9 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     if (q === null) return close();
     const c = cwdVal(), b = backendVal(), key = cacheKey();
     const readingHere = loading() && run.key === key;
-    if (!readingHere && (skillsKey !== key || now() - skillsAt >= FRESH_MS)) return ensure(key, c, b, q);
+    // 失敗したばかりの場所は、少し待つ（打つたびに取り直さない）。それ以外で、手元に無い・古いなら取りに行く
+    const justFailed = failedKey === key && now() - failedAt < T.retry;
+    if (!readingHere && !justFailed && (skillsKey !== key || now() - skillsAt >= FRESH_MS)) return ensure(key, c, b, q);
     // 同じ語のまま（カーソルだけ動いた）: 並びも指している行も変えない
     if (isOpen() && q === lastQ) return;
     open(q);
@@ -463,7 +498,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   });
   input.addEventListener("blur", () => { setTimeout(close, 120); });
   // 一覧の上端の棒の下地は、スクロールしている間だけ濃くする（行の字が棒のすぐ下でぶつ切りに見えないように）
-  list.addEventListener?.("scroll", () => list.classList.toggle("scrolled", list.scrollTop > 0), { passive: true });
+  list.addEventListener?.("scroll", () => { list.classList.toggle("scrolled", list.scrollTop > 0); syncStuck(); }, { passive: true });
   // マウスが乗っている間は一覧の高さを固定する（読み込みで行が増えても、指している行が動かない）。離れる・打ち直すと解く
   list.addEventListener?.("pointerenter", () => {
     inside = true;
@@ -508,5 +543,6 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     clearTimers();
     run = null;
     close();
+    speaker.remove?.();
   } };
 }

@@ -7621,7 +7621,8 @@ const opsContext = {
     { plyServers: await plyMcp.scanInput(), ...(scope === 'user' || scope === 'directory' ? { scopes: [scope] } : {}) }),
   // 入力欄の「/」の候補。コンテキストの画面と同じ探索・名前×エージェントの表に従い、有効なスキルだけを返す
   // progress: 渡すと読めた分から知らせる（入力欄の「/」の progressive。skills-progressive.mjs）。progress({ read, total, list }) の list は、その時点の候補の並びを作る関数
-  skills: async (cwd, backend = null, { progress = null } = {}) => {
+  // signal: 止められる（progress と一緒に渡す。止まると SCAN_ABORTED で落ちる）
+  skills: async (cwd, backend = null, { progress = null, signal = null } = {}) => {
     const target = cwd ?? process.cwd();
     const [effective, rawConfig, docAgents] = await Promise.all([
       contextSettings.get(target),
@@ -7631,7 +7632,7 @@ const opsContext = {
     const sourceState = resolveEffectiveDocSource(rawConfig, docAgents, effective.cwd, 'skill');
     const agent = backend && DOC_AGENT_IDS.includes(backend) ? backend : null;
     // 候補の並びは Skills だけを使うので、進みを知らせるときは Skills だけを探す
-    const watch = (render) => (progress ? { progress: (p) => progress({ read: p.read, total: p.total, list: () => render(p) }), only: ['skill'] } : {});
+    const watch = (render) => (progress ? { progress: (p) => progress({ read: p.read, total: p.total, list: () => render(p) }), only: ['skill'], signal } : {});
     if (!sourceState.touched && !agent) return skillList(await scanContext(effective, { ...SCAN_OPTIONS, ...watch((p) => skillList({ entries: p.entries })) }));
     const stopped = progress ? await hooksAgents.devinImportsStopped(effective.cwd) : null;
     const render = (entries, home, devinImportsStopped) => {
@@ -7650,10 +7651,12 @@ const opsContext = {
   },
   // 入力欄の「/」の候補を、読めた分から返す（コマンド slashSkills の progressive）。同じ場所の 2 つ目の呼び出しは、走っている探索に合流する。
   // 探索を始めた呼び出しの間だけ探索の錠を持つ（lock。接続ごと）。続き・合流の呼び出しは錠を使わない
-  skillsProgressive: ({ cwd, backend = null, scan, after, lock = null }) => skillRuns.poll({
-    key: `${cwd ?? ''}\0${backend ?? ''}`, scan, after,
-    start: ({ progress }) => (lock ? lock.run(() => opsContext.skills(cwd, backend, { progress })) : opsContext.skills(cwd, backend, { progress })),
+  // lock は接続ごとの錠で、探索の持ち主も兼ねる（同じ接続が別の場所を始めたら、前の探索は止める。接続が切れても止める。skillRuns.abortOwner）
+  skillsProgressive: ({ cwd, backend = null, scan, after, gen, lock = null }) => skillRuns.poll({
+    key: `${cwd ?? ''}\0${backend ?? ''}`, scan, after, gen, owner: lock,
+    start: ({ progress, signal }) => (lock ? lock.run(() => opsContext.skills(cwd, backend, { progress, signal })) : opsContext.skills(cwd, backend, { progress, signal })),
   }),
+  abortSkills: (lock) => skillRuns.abortOwner(lock),
 };
 
 /**
@@ -12816,6 +12819,8 @@ wss.on("connection", (ws, req) => {
     // 見ていた Chrome の窓の映像は、見る端末がいなくなれば止める
     const viewer = screencastClients.get(ws);
     if (viewer) chromeScreencastHub?.forget(viewer);
+    // 「/」の候補を読んでいる途中なら止める（探索の錠を手放し、要らない読みを続けない）
+    opsContext.abortSkills(wsScanLock);
   });
 
   ws.on("message", async (raw) => {

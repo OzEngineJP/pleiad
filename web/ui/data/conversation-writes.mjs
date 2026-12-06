@@ -109,7 +109,7 @@ export function createConversationRequests(request) {
     runShell: args => request('runShell', args),
     backends: () => request('backends'),
     // 入力欄の「/」の候補。読めたものから順に届く（イテレーター。web/slash-skills.mjs が受ける）
-    slashSkills: (cwd, backend) => streamSkills(request, { cwd, backend }),
+    slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, current: options?.current }),
     abort: sessionId => request('abort', { sessionId }),
     draftReview: args => request('newSession', args),
   };

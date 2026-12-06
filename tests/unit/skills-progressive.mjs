@@ -95,10 +95,128 @@ export default async function (t) {
   const p1 = r2.poll({ key: 'k', start: c2.start });
   c2.say([item('a'), item('b')], 2, 4);
   const s1 = await p1;
-  const p2 = r2.poll({ key: 'k', scan: s1.scan, after: 2, start: c2.start });
+  const p2 = r2.poll({ key: 'k', scan: s1.scan, after: 2, gen: s1.gen, start: c2.start });
   c2.say([item('z'), item('a'), item('b')], 3, 4);
   const s2 = await p2;
   t.ok('返した分の続きにならない並びになったら from を 0 に戻して全部返す', s2.from === 0 && s2.skills.map((s) => s.name).join() === 'z,a,b', JSON.stringify(s2));
+  t.ok('組み直しで gen が 1 つ増える', s2.gen === s1.gen + 1, `${s1.gen} → ${s2.gen}`);
+
+  // S3: 一度組み直した後は、新しい gen を持つ続きの呼び出しに from=0 を返し続けない（broke が戻らない不具合）
+  const p3 = r2.poll({ key: 'k', scan: s2.scan, after: 3, gen: s2.gen, start: c2.start });
+  c2.say([item('z'), item('a'), item('b'), item('c')], 4, 4);
+  const s3 = await p3;
+  t.ok('組み直しの後の続きは、gen が合っていれば from 件目からの続きだけ返す', s3.from === 3 && s3.skills.map((s) => s.name).join() === 'c' && s3.gen === s2.gen, JSON.stringify(s3));
+  // 古い gen を持つ続きは、増えていなくても全部返し直す
+  const stale = await r2.poll({ key: 'k', scan: s2.scan, after: 4, gen: s1.gen, start: c2.start });
+  t.ok('古い gen の続きは、全部を from=0 で返し直す', stale.from === 0 && stale.skills.length === 4, JSON.stringify(stale));
+
+  // S4: 名前が同じでも、説明・出どころ・ヒントが変わったら続きではない（先頭の行が変わったので組み直し）
+  for (const field of ['description', 'from', 'hint']) {
+    const c = control(), r = createSkillRuns();
+    const a = r.poll({ key: 'k', start: c.start });
+    c.say([{ name: 'a', description: 'one', from: 'x', hint: 'h' }], 1, 3);
+    const f1 = await a;
+    const b = r.poll({ key: 'k', scan: f1.scan, after: 1, gen: f1.gen, start: c.start });
+    c.say([{ name: 'a', description: 'one', from: 'x', hint: 'h', [field]: 'changed' }, { name: 'b' }], 2, 3);
+    const f2 = await b;
+    t.ok(`同じ名前でも ${field} が変わったら from を 0 に戻して置き換える`, f2.from === 0 && f2.skills.length === 2 && f2.gen === f1.gen + 1, JSON.stringify(f2));
+  }
+  {
+    const c = control(), r = createSkillRuns();
+    const a = r.poll({ key: 'k', start: c.start });
+    c.say([{ name: 'a', description: 'one' }], 1, 3);
+    const f1 = await a;
+    const b = r.poll({ key: 'k', scan: f1.scan, after: 1, gen: f1.gen, start: c.start });
+    c.say([{ name: 'a', description: 'one' }, { name: 'b' }], 2, 3);
+    const f2 = await b;
+    t.ok('中身が同じ行の続きは、組み直しにならない', f2.from === 1 && f2.gen === f1.gen, JSON.stringify(f2));
+  }
+
+  // M1: 並びを作る（list()）が投げたら、待っている呼び出しは失敗で戻り、次の呼び出しは取り直す（止まった探索に合流し続けない）
+  {
+    const c = control(), r = createSkillRuns();
+    const a = r.poll({ key: 'k', start: c.start });
+    let thrown = '';
+    a.catch((e) => { thrown = e.message; });
+    await later(5);
+    let boom = true;
+    c.say([], 0, 3);
+    // list が投げる進み通知
+    await new Promise((resolve) => setImmediate(resolve));
+    c.progress({ read: 1, total: 3, list: () => { if (boom) throw new Error('list boom'); return [item('a')]; } });
+    let message = '';
+    try { await a; } catch (e) { message = e.message; }
+    t.ok('list() が投げたら、待っていた呼び出しは失敗で戻る（止まったままにならない）', message === 'list boom', message || thrown);
+    t.ok('失敗した探索は登録簿に残らない', r.size() === 0, String(r.size()));
+    const c2b = control();
+    const again = r.poll({ key: 'k', start: c2b.start });
+    c2b.finish([item('ok')]);
+    const fine = await again;
+    t.ok('list() が投げた後の次の呼び出しは取り直す', c2b.starts === 1 && fine.skills.map((s) => s.name).join() === 'ok');
+  }
+  // M1: 続きの呼び出し（scan あり）で list() が投げても同じ
+  {
+    const c = control(), r = createSkillRuns();
+    const a = r.poll({ key: 'k', start: c.start });
+    c.say([item('a')], 1, 3);
+    const f1 = await a;
+    const b = r.poll({ key: 'k', scan: f1.scan, after: 1, gen: f1.gen, start: c.start });
+    await later(5);
+    c.progress({ read: 2, total: 3, list: () => { throw new Error('list boom 2'); } });
+    let message = '';
+    try { await b; } catch (e) { message = e.message; }
+    t.ok('続きの待ちでも、list() が投げたら失敗で戻る', message === 'list boom 2', message);
+    const c3b = control();
+    const again = r.poll({ key: 'k', start: c3b.start });
+    c3b.finish([item('x')]);
+    t.ok('続きで失敗した後も、次の呼び出しは取り直す', (await again).skills.length === 1 && c3b.starts === 1);
+  }
+
+  // S1: 同じ持ち主（接続）が別の key を始めたら、前の探索は止め、前の探索が手放すのを待ってから新しい探索を始める
+  {
+    const owner = {};
+    const r = createSkillRuns();
+    let oldSignal, releaseOld, newStartedAfterOldReleased = null;
+    let oldReleased = false;
+    const oldStart = ({ signal }) => new Promise((resolve, reject) => {
+      oldSignal = signal;
+      releaseOld = () => { oldReleased = true; reject(Object.assign(new Error('aborted'), { code: 'SCAN_ABORTED' })); };
+      signal.addEventListener('abort', () => setTimeout(releaseOld, 5), { once: true });
+    });
+    const oldPoll = r.poll({ key: 'A', owner, start: oldStart });
+    oldPoll.catch(() => {});
+    await later(5);
+    const cn = control();
+    const newStart = (args) => { newStartedAfterOldReleased = oldReleased; return cn.start(args); };
+    const newPoll = r.poll({ key: 'B', owner, start: newStart });
+    await later(2);
+    t.ok('別の key を始めたら、前の探索を止める', oldSignal.aborted === true);
+    let oldCode = '';
+    try { await oldPoll; } catch (e) { oldCode = e.code; }
+    t.ok('止めた探索を待っていた呼び出しは SCAN_ABORTED で戻る', oldCode === 'SCAN_ABORTED', oldCode);
+    cn.say([item('n1')], 1, 1);
+    const got = await newPoll;
+    t.ok('新しい探索は、前の探索が錠を手放した後に始まる', newStartedAfterOldReleased === true, String(newStartedAfterOldReleased));
+    t.ok('新しい探索の候補が届く', got.skills.map((s) => s.name).join() === 'n1');
+    // 同じ key の再入は止めない（合流）
+    const same = await r.poll({ key: 'B', owner, start: cn.start });
+    t.ok('同じ key の呼び出しは止めずに合流する', cn.starts === 1 && same.scan === got.scan);
+    // 接続が閉じたら止める
+    const cc = control();
+    const closing = r.poll({ key: 'C', owner, start: cc.start });
+    closing.catch(() => {});
+    await later(2);
+    r.abortOwner(owner);
+    let closeCode = '';
+    try { await closing; } catch (e) { closeCode = e.code; }
+    t.ok('abortOwner で走っている探索を止める', closeCode === 'SCAN_ABORTED', closeCode);
+    // owner の無い呼び出し（チャンネルの流れ など）は互いに止めない
+    const r0 = createSkillRuns();
+    const x = control(), y = control();
+    const px = r0.poll({ key: 'X', start: x.start }), py = r0.poll({ key: 'Y', start: y.start });
+    x.say([item('x')], 1, 1); y.say([item('y')], 1, 1);
+    t.ok('持ち主の無い探索は互いに止めない', (await px).skills[0].name === 'x' && (await py).skills[0].name === 'y');
+  }
 
   // 失敗は呼び出しに返し、次の呼び出しは取り直す
   const c3 = control();
@@ -150,6 +268,65 @@ export default async function (t) {
     t.ok('read は戻らない', seen.every((p, i) => i === 0 || p.read >= seen[i - 1].read));
     t.ok('足せた行の数も戻らない（先頭から連なる分だけ足す）', seen.every((p, i) => i === 0 || p.count >= seen[i - 1].count));
     t.ok('進みを何度かに分けて知らせる', seen.length >= 3, String(seen.length));
+
+    // 読みを遅らせて確かめる（読むのに時間がかかる場所の代わり）: 並列は 4 以下、終わる順が入れ替わっても並びは直列と同じ
+    const realOpen = fs.open;
+    let running = 0, peak = 0, opened = 0;
+    const delays = [60, 5, 40, 1, 30, 10, 50, 2];   // 読み始めた順に当てる。終わる順が入れ替わる
+    fs.open = async (file, ...rest) => {
+      if (!String(file).endsWith('SKILL.md')) return realOpen(file, ...rest);
+      const mine = delays[opened++ % delays.length];
+      running++; peak = Math.max(peak, running);
+      try { await later(mine); const handle = await realOpen(file, ...rest); return handle; }
+      finally { running--; }
+    };
+    try {
+      const arrivals = [];
+      const slow = await scanContext(effective, { ...options, progress: (p) => arrivals.push(p.entries.filter((e) => e.kind === 'skill').map((e) => e.name).join()) });
+      t.ok('読みの並列は 4 本以下', peak >= 2 && peak <= 4, `peak=${peak}`);
+      t.ok('終わる順が入れ替わっても、最終の並びは直列と同じ', skillList(slow).map((s) => s.name).join() === expected.join());
+      // 途中で見える行は、いつも最終の並びの先頭から連なる分（飛ばさない）
+      const finalNames = skillList(slow).map((s) => s.name);
+      t.ok('途中の並びは、いつも最終の並びの先頭から連なる分', arrivals.every((names) => { const got = names ? names.split(',') : []; return got.length <= finalNames.length && got.every((n, i) => n === finalNames[i]); }), arrivals.slice(-3).join(' | '));
+    } finally {
+      fs.open = realOpen;
+    }
+
+    // 止める: signal が止まったら、次の SKILL.md を読む前に SCAN_ABORTED で終わる
+    const controller = new AbortController();
+    let readsAfterAbort = 0, abortedAt = -1, count = 0;
+    fs.open = async (file, ...rest) => {
+      if (String(file).endsWith('SKILL.md')) { count++; if (abortedAt >= 0) readsAfterAbort++; await later(5); }
+      return realOpen(file, ...rest);
+    };
+    try {
+      let code = '';
+      try {
+        await scanContext(effective, { ...options, signal: controller.signal, progress: (p) => { if (p.read >= 2 && abortedAt < 0) { abortedAt = count; controller.abort(); } } });
+      } catch (e) { code = e.code; }
+      t.ok('signal が止まったら SCAN_ABORTED で終わる', code === 'SCAN_ABORTED', code);
+      // 止めた時点で読み始めていた分（他の 3 本）は読み終えるが、新しくは読み始めない（全部は読まない）
+      t.ok('止めた後は、次の SKILL.md を読み始めない', readsAfterAbort <= 3 && count < last.total, `after=${readsAfterAbort} count=${count} total=${last.total}`);
+    } finally {
+      fs.open = realOpen;
+    }
+
+    // 読み途中の遅い 1 件を待たずに離れる（遅い場所で、場所を替えたとき新しい側が待たされない）
+    const slowAbort = new AbortController();
+    fs.open = async (file, ...rest) => {
+      if (String(file).endsWith('SKILL.md')) await later(3000);
+      return realOpen(file, ...rest);
+    };
+    try {
+      const began = Date.now();
+      setTimeout(() => slowAbort.abort(), 40);
+      let code = '';
+      try { await scanContext(effective, { ...options, signal: slowAbort.signal, progress: () => {} }); } catch (e) { code = e.code; }
+      const took = Date.now() - began;
+      t.ok('読みが遅くても、止めたらその場で離れる（読み終わりを待たない）', code === 'SCAN_ABORTED' && took < 1500, `code=${code} took=${took}ms`);
+    } finally {
+      fs.open = realOpen;
+    }
   } finally {
     await fs.rm(raw, { recursive: true, force: true });
   }

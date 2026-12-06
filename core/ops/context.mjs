@@ -612,16 +612,17 @@ export const contextOps = [
   }),
   defineOp({
     id: 'context.skills', summary: 'agent:ops.context.skills.summary', risk: 'read',
-    // progressive・scan・after は画面（入力欄の「/」）だけの入力。AI・CLI の handler は読まない
+    // progressive・scan・after・gen は画面（入力欄の「/」）だけの入力。AI・CLI の handler は読まない
     input: z.object({ cwd: cwdArg, backend: backendArg, limit, cursor,
       progressive: z.boolean().optional().describe(A('progressive')),
       scan: z.string().max(40).optional().describe(A('skillScan')),
-      after: z.number().int().min(0).max(100_000).optional().describe(A('skillAfter')) }),
+      after: z.number().int().min(0).max(100_000).optional().describe(A('skillAfter')),
+      gen: z.number().int().min(0).max(1_000_000).optional().describe(A('skillGen')) }),
     output: z.object({ skills: z.array(loose) }).passthrough(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'skills'] } },
     legacyCommand: 'slashSkills',
-    uiHandler: (ctx, { cwd, backend, progressive, scan, after }) => progressive
-      ? ctx.context.skillsProgressive({ cwd, backend, scan, after, lock: ctx.scanLock })
+    uiHandler: (ctx, { cwd, backend, progressive, scan, after, gen }) => progressive
+      ? ctx.context.skillsProgressive({ cwd, backend, scan, after, gen, lock: ctx.scanLock })
       : exclusive(ctx, () => ctx.context.skills(cwd, backend)),
     handler: (ctx, { cwd, backend, limit: n, cursor: c }) => run(ctx, async () => {
       const dir = await cwdFor(ctx, cwd);

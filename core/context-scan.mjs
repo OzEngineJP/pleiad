@@ -136,7 +136,8 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
   // only: 探す種類を絞る（['skill'] なら Skills だけ。入力欄の「/」の候補は Skills しか使わない）
   // progress: 渡すと Skills を並べて読み、順番どおりに足せた分から progress({ entries, read, total, home }) で知らせる（入力欄の「/」の候補を読めた分から出す。
   //   total は読むものの数（SKILL.md の無いフォルダーは数えない）。entries は足せた分の並び（途中の生の配列なので書き換えない）。読み終わった後の返り値は従来と同じ）
-  only = null, progress = null } = {}) {
+  // signal: 止められる（progress があるとき、次の SKILL.md を読む前に止まり、読み途中の 1 件も待たずに、SCAN_ABORTED で落ちる）
+  only = null, progress = null, signal = null } = {}) {
   const { cwd } = settings;
   const userInstructions = userInstructionPaths({ home, claudeHome, codexHome, geminiHome });
   // 種類ごと・範囲（user = home / directory = Git ルート〜作業場所）ごとの探し方。形式 1 の { user, directory } も受け付ける
@@ -301,10 +302,14 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
     let total = skillJobs.length, done = 0, next = 0, flushed = 0;
     const tell = () => progress({ entries, read: done, total, home });
     tell();
+    // 止められたら、読み途中の 1 件（遅い場所では 1 件に何秒もかかる）を待たずに離れる。読み自体は裏で終わる（結果は捨てる）
+    const stopped = signal ? new Promise((resolve) => { if (signal.aborted) resolve(null); else signal.addEventListener('abort', () => resolve(null), { once: true }); }) : null;
     const worker = async () => {
       while (next < skillJobs.length) {
+        if (signal?.aborted) return;
         const job = skillJobs[next++];
-        job.data = await read(job.file);
+        job.data = stopped ? await Promise.race([read(job.file).catch(() => null), stopped]) : await read(job.file);
+        if (signal?.aborted) return;
         job.done = true;
         if (job.data) done++; else total--;
         while (flushed < skillJobs.length && skillJobs[flushed].done) {
@@ -315,6 +320,7 @@ export async function scanContext(settings, { home = os.homedir(), codexHome = p
       }
     };
     await Promise.all(Array.from({ length: Math.min(SKILL_READ_PARALLEL, skillJobs.length) }, worker));
+    if (signal?.aborted) throw Object.assign(new Error('scan aborted'), { code: 'SCAN_ABORTED' });
   }
   /**
    * Devin が読む他ツールの規則（.devin/rules・.windsurf/rules・.cursor/rules の .md・.mdc）。
