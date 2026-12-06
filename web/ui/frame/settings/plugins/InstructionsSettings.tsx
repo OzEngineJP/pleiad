@@ -20,7 +20,7 @@ type Target = typeof TARGETS[number];
 
 type Item = {
   id: string; name: string; body: string; target: Target; on: boolean; tag: 'default' | 'linked' | 'custom';
-  modified?: boolean; agents: string[];
+  modified?: boolean; agents: string[]; layer?: { account?: boolean; host?: boolean };
 };
 type State = { items: Item[]; agents: { id: string; label: string }[]; routing?: boolean; total: number; heading?: string };
 type Draft = { id: string | null; name: string; body: string; target: Target; agents: string[] };
@@ -31,7 +31,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   const place = usePluginPlace();
   useBrands(source);
   const status = useStatus();
-  const { data, error, setData } = useLoad<State | null>(source, () => source.request('plyInstructions', {}), [], !place.noFolder);
+  const { data, error, setData } = useLoad<State | null>(source, () => source.request('plyInstructions', {}), [place.scope], !place.noFolder);
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<Draft | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
@@ -40,8 +40,9 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   if (place.noFolder) return <NoFolder />;
   const readOnly = place.isFolder;
 
+  const writeScope = place.scope === 'account' ? 'account' : 'host';
   const change = (args: Record<string, unknown>) => status.run(async () => {
-    setData(await source.request('setPlyInstructions', args));
+    setData(await source.request('setPlyInstructions', { ...args, scope: writeScope }));
     return t('context.saved');
   });
   const toggleOpen = (id: string) => setOpened(prev => {
@@ -49,7 +50,9 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
     if (!next.delete(id)) next.add(id);
     return next;
   });
-  const movable = data?.items.filter(i => i.tag !== 'linked') ?? [];
+  // アカウントの範囲では、この PC だけの custom 行は編集できないので出さない（既定とアカウントの行は残す）
+  const visibleItems = data?.items.filter(i => place.scope !== 'account' || i.tag !== 'custom' || i.layer?.account) ?? [];
+  const movable = visibleItems.filter(i => i.tag !== 'linked');
   const move = (id: string, by: number) => {
     const ids = movable.map(i => i.id);
     const from = ids.indexOf(id);
@@ -74,9 +77,10 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
       <span className="r">{total || t('context.ply.scopePlain')}</span>
     </div>
     {readOnly && <p className="cx-sub">{t('settings.plugins.pcWide')}</p>}
+    {!readOnly && place.scope === 'account' && <p className="cx-sub">{t('settings.plugins.accountReach')}</p>}
     {!data && (error ? <LoadState error={error} loading={false} /> : <p className="cx-empty">{t('context.ply.unavailable')}</p>)}
     {data && <div className={`cx-list${readOnly ? ' ro' : ''}`} role="group" aria-label={t('context.scope.sec.plyInstruction')}>
-      {data.items.map(item => {
+      {visibleItems.map(item => {
         const linked = item.tag === 'linked';
         const off = !item.on || (linked && !data.routing);
         const badge = item.tag === 'default'
@@ -89,7 +93,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
           <div className={`cx-row ag${off ? ' off' : ''}`} data-id={item.id}>
             <Button className="cx-open" aria-expanded={open} onClick={() => toggleOpen(item.id)}>
               <span className="t">
-                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}</span>
+                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}{item.layer?.account && <span className="cbadge">{t('pattern.scope.account')}</span>}</span>
                 <span className="p">{sub}</span>
               </span>
             </Button>
@@ -123,7 +127,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
               {!linked && !readOnly && <>
                 <Button className="btn btn-quiet" onClick={() => setDraft({ id: item.id, name: item.name, body: item.body, target: item.target, agents: [...item.agents] })}>{t('context.ply.edit')}</Button>
                 {item.tag === 'default' && item.modified && <Button className="btn" onClick={() => void change({ action: 'reset', id: item.id })}>{t('context.ply.reset')}</Button>}
-                {item.tag === 'custom' && <Button className="btn" onClick={() => askDelete(item.id)}>{armed === item.id ? t('context.ply.deleteConfirm') : t('context.ply.delete')}</Button>}
+                {item.tag === 'custom' && (place.scope === 'account' || !item.layer?.account) && <Button className="btn" onClick={() => askDelete(item.id)}>{armed === item.id ? t('context.ply.deleteConfirm') : t('context.ply.delete')}</Button>}
               </>}
             </div>
           </div>}

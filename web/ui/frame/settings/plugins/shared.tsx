@@ -28,6 +28,8 @@ export function usePluginPlace() {
   const isFolder = scope?.scope === 'folder';
   const folder = isFolder ? scope?.folder : undefined;
   return {
+    /** 帯で選んだ範囲（account / host / folder） */
+    scope: scope?.scope ?? 'host',
     isFolder,
     folder,
     /** フォルダーの範囲なのにフォルダーが 1 つも無い */

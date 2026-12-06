@@ -98,7 +98,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
     ]);
     rememberAgentNames(matrix?.labels);
     return { matrix, registry, view };
-  }, [place.place], !place.noFolder);
+  }, [place.place, place.scope], !place.noFolder && place.scope !== 'account');
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [notes, setNotes] = useState<Record<string, Note>>({});
   const [draft, setDraft] = useState<McpDraft | null>(null);
@@ -117,6 +117,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
     else if (event.phase === 'error') note(event.name, { text: event.message ? t('mcp.loginFlow.failedWith', { error: event.message }) : t('mcp.loginFlow.failed') });
   }), [source]);
   if (place.noFolder) return <NoFolder />;
+  if (place.scope === 'account') return <p className="cx-empty">{t('settings.plugins.accountUnsupported')}</p>;
   if (!data?.matrix) return <LoadState error={error} loading={!error} />;
 
   const { matrix, registry, view } = data;
