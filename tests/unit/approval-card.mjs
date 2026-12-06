@@ -78,4 +78,184 @@ export default withReactHistory(async function (t) {
   const wrapper = restored.closest('.mw');
   approvals.open.fold('restored', { by: null });
   t.ok('ホストの入れ替わりでは同じ識別子のカードを復元できるよう、古いカードの行ごと取り除く', !wrapper.isConnected && !approvals.open.has('restored'));
+
+  // ---- スレッドの置き場（.th-perms）へ permissionCard(ev, perms) で描く専用カード（秘密情報の入力・設定の変更・アプリの承認・ホスト専用）
+  const perms = document.createElement('div');
+  perms.className = 'th-perms';
+  thread.append(perms);
+  const threadApprovals = createHistoryApprovals();
+  const savedSecrets = [];
+  const decided = [];
+  let rev = 0;
+  const setWaiting = list => threadApprovals.apply({
+    type: 'waitingCards', hostInstance: undefined, revision: ++rev, cards: list, resolutions: [],
+  });
+  const threadCards = createHistoryApprovalCards({
+    approvals: threadApprovals,
+    historyBodies: historyBodies(),
+    historyActions: {
+      saveSecret: async (requestId, fields) => { savedSecrets.push({ requestId, fields }); },
+      decide: async (id, choice) => { decided.push({ id, choice }); },
+      answer: async () => {},
+    },
+    activity: { afterPermission() {} },
+    openTask() {},
+    wrap: (node, key) => {
+      const row = document.createElement('div');
+      row.className = 'mw';
+      if (key) row.dataset.key = key;
+      row.append(node);
+      return row;
+    },
+    hhmm: () => '12:00',
+  });
+
+  // 1. 秘密情報の入力のカード（保存）
+  const secretSaveEv = {
+    id: 'perm-secret-save',
+    sessionId: 's-thread',
+    toolName: 'pleiad_control',
+    input: {},
+    secretRequest: {
+      requestId: 'secret-req-save',
+      kind: 'secret',
+      name: 'SAMPLE_API_TOKEN',
+      label: 'サンプル鍵',
+      reason: '試験のために必要',
+      scope: 'all',
+      agent: { id: 'claude', label: 'Claude Code' },
+    },
+  };
+  setWaiting([secretSaveEv]);
+  let secretCard;
+  flushSync(() => { secretCard = threadCards.permissionCard(secretSaveEv, perms); });
+  const secretWrap = secretCard.closest('.mw');
+  const secretInput = secretCard.querySelector('input[type="password"]');
+  const secretButtons = [...secretCard.querySelectorAll('.card-actions button')].map(b => b.textContent);
+  t.ok('スレッドの秘密情報の入力: 入力欄と［やめる］［保存］が出て、汎用承認の［許可］は出ない',
+    Boolean(secretCard.querySelector('.sr-card')) && Boolean(secretInput)
+    && secretButtons.join(',') === 'やめる,保存' && secretCard.textContent.includes('試験のために必要')
+    && perms.contains(secretWrap), secretCard.outerHTML);
+  secretInput.value = 'fixture-secret-val';
+  flushSync(() => { [...secretCard.querySelectorAll('.card-actions button')].find(b => b.textContent === '保存').click(); });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  t.ok('スレッドの秘密情報の入力: ［保存］で secrets.answerRequest へ値が届き、resolvePermission は呼ばれない',
+    savedSecrets.length === 1 && savedSecrets[0].requestId === 'secret-req-save'
+    && savedSecrets[0].fields?.value === 'fixture-secret-val' && decided.length === 0
+    && secretCard.classList.contains('done') && secretCard.textContent.includes('SAMPLE_API_TOKEN を保存しました'),
+    JSON.stringify({ savedSecrets, decided, text: secretCard.textContent }));
+  setWaiting([]);
+  t.ok('スレッドの秘密情報の入力: 決着後は名簿から外れ、畳んだ 1 行が残る', !threadApprovals.open.has('perm-secret-save') && secretWrap.isConnected);
+
+  // 2. 秘密情報の入力のカード（やめる）
+  const secretCancelEv = {
+    id: 'perm-secret-cancel',
+    sessionId: 's-thread',
+    toolName: 'pleiad_control',
+    input: {},
+    secretRequest: {
+      requestId: 'secret-req-cancel',
+      kind: 'secret',
+      name: 'SAMPLE_CANCEL_TOKEN',
+      label: 'キャンセル鍵',
+      reason: '中断の確認',
+      scope: 'all',
+      agent: { id: 'claude', label: 'Claude Code' },
+    },
+  };
+  setWaiting([secretCancelEv]);
+  let cancelCard;
+  flushSync(() => { cancelCard = threadCards.permissionCard(secretCancelEv, perms); });
+  flushSync(() => { [...cancelCard.querySelectorAll('.card-actions button')].find(b => b.textContent === 'やめる').click(); });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  t.ok('スレッドの秘密情報の入力: ［やめる］で拒否が届き、1 行に畳まれる',
+    decided.length === 1 && decided[0].id === 'perm-secret-cancel' && decided[0].choice?.allow === false
+    && cancelCard.classList.contains('done') && cancelCard.textContent.includes('やめました'), JSON.stringify(decided));
+  setWaiting([]);
+
+  // 2b. 別の画面で片付いた秘密情報の入力のカードは .th-perms から取り除かれる
+  const secretElsewhereEv = {
+    ...secretCancelEv,
+    id: 'perm-secret-elsewhere',
+    secretRequest: { ...secretCancelEv.secretRequest, requestId: 'secret-req-elsewhere' },
+  };
+  setWaiting([secretElsewhereEv]);
+  let elsewhereCard;
+  flushSync(() => { elsewhereCard = threadCards.permissionCard(secretElsewhereEv, perms); });
+  const elsewhereWrap = elsewhereCard.closest('.mw');
+  setWaiting([]);
+  t.ok('スレッドの秘密情報の入力: 別の画面で片付いたら .th-perms から取り除かれる', !elsewhereWrap.isConnected);
+
+  // 3. 設定の変更の承認カード（settingChange）
+  const settingEv = {
+    id: 'perm-setting',
+    sessionId: 's-thread',
+    toolName: 'pleiad_control',
+    input: {},
+    settingChange: {
+      op: 'settings.set',
+      key: 'confirmAgentSites',
+      words: 'setting',
+      requestId: 'set-req-1',
+      receipt: 'abcdef0123456789abcdef0123456789',
+      rows: [{ path: 'confirmAgentSites', before: 'true', after: 'false' }],
+      reason: '確認を省く',
+      agent: { id: 'claude', label: 'Claude Code' },
+    },
+  };
+  setWaiting([settingEv]);
+  let settingCard;
+  flushSync(() => { settingCard = threadCards.permissionCard(settingEv, perms); });
+  const settingButtons = [...settingCard.querySelectorAll('.card-actions button')].map(b => b.textContent);
+  t.ok('スレッドの設定の変更: 専用の承認カードが出て［拒否］と［変更を許可］が並ぶ',
+    Boolean(settingCard.querySelector('.cu-ap')) && settingButtons.join(',') === '拒否,変更を許可', settingCard.outerHTML);
+  flushSync(() => { [...settingCard.querySelectorAll('.card-actions button')].find(b => b.textContent === '変更を許可').click(); });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  t.ok('スレッドの設定の変更: 受領証つきで許可が届き、1 行に畳まれる',
+    decided.at(-1)?.id === 'perm-setting' && decided.at(-1)?.choice?.allow === true
+    && decided.at(-1)?.choice?.receipt === 'abcdef0123456789abcdef0123456789'
+    && settingCard.classList.contains('done'), JSON.stringify(decided.at(-1)));
+  setWaiting([]);
+
+  // 4. アプリの操作の承認カード（computerApp）
+  const computerEv = {
+    id: 'perm-computer',
+    sessionId: 's-thread',
+    toolName: 'pleiad_computer',
+    input: {},
+    computerApp: {
+      agent: { id: 'claude', label: 'Claude Code' },
+      apps: [{ id: 'notepad', name: 'メモ帳', risk: 'low' }],
+      reason: '文字の確認',
+    },
+  };
+  setWaiting([computerEv]);
+  let computerCard;
+  flushSync(() => { computerCard = threadCards.permissionCard(computerEv, perms); });
+  const allowSessionBtn = [...computerCard.querySelectorAll('.card-actions button')].find(b => b.textContent === 'この会話で許可');
+  t.ok('スレッドのアプリの承認: 専用の承認カードと［この会話で許可］が出る', Boolean(computerCard.querySelector('.cu-ap')) && Boolean(allowSessionBtn), computerCard.outerHTML);
+  flushSync(() => { allowSessionBtn.click(); });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  t.ok('スレッドのアプリの承認: scope=session で許可が届き、1 行に畳まれる',
+    decided.at(-1)?.id === 'perm-computer' && decided.at(-1)?.choice?.allow === true && decided.at(-1)?.choice?.scope === 'session'
+    && computerCard.classList.contains('done'),
+    JSON.stringify(decided.at(-1)));
+  setWaiting([]);
+
+  // 5. ホスト専用の承認カード（remote.hostOnly）
+  const hostOnlyEv = {
+    id: 'perm-host-only',
+    sessionId: 's-thread',
+    title: 'ホスト側の承認が必要',
+    remote: { hostName: 'Remote-PC', hostOnly: true, taskId: 'task-1' },
+  };
+  setWaiting([hostOnlyEv]);
+  let hostCard;
+  flushSync(() => { hostCard = threadCards.permissionCard(hostOnlyEv, perms); });
+  const hostWrap = hostCard.closest('.mw');
+  const hostButtons = [...hostCard.querySelectorAll('button')].map(b => b.textContent);
+  t.ok('スレッドのホスト専用承認: ［許可］ボタンを出さない専用の知らせカードが出る',
+    !hostButtons.includes('許可') && hostCard.textContent.includes('Remote-PC'), hostCard.outerHTML);
+  setWaiting([]);
+  t.ok('スレッドのホスト専用承認: 別の画面で片付いたら .th-perms から取り除かれる', !hostWrap.isConnected);
 });

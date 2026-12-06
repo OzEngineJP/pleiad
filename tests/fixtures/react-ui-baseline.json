@@ -592,7 +592,7 @@
     "web/sidebar-writes.mjs dom querySelector": 2,
     "web/slash-skills.mjs dom el": 19,
     "web/slash-skills.mjs dom querySelector": 1,
-    "web/slash-skills.mjs dom replaceChildren": 4,
+    "web/slash-skills.mjs dom replaceChildren": 1,
     "web/tab-strip.mjs control button": 1,
     "web/tab-strip.mjs control input": 1,
     "web/tab-strip.mjs dom createElement": 13,

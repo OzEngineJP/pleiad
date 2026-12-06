@@ -20,7 +20,7 @@ const week = (used, elapsed, extra = {}) => ({ label: 'week', usedPercent: used,
 const h5 = (used, extra = {}) => ({ label: '5h', usedPercent: used, minutes: 300, resetsAt: new Date(NOW + HOUR).toISOString(), ...extra });
 const models = ids => Object.fromEntries(ids.map(id => [id, true]));
 const ALL_MODELS = { claude: models(['haiku', 'sonnet', 'opus', 'fable']), codex: models(['gpt-6-luna', 'gpt-6-sol', 'gpt-6-astra']),
-  antigravity: models(['gemini-3.8-flash-high', 'claude-opus-4-6-thinking']) };
+  antigravity: models(['gemini-4-neon-high', 'claude-opus-5-5-high']) };
 /** 検証（policy.mjs）の場面を振り分けの snapshot にする。claude は main（ログイン中）と oz（登録）の 2 アカウント */
 function scenario({ main, oz, codex, agGemini, agClaude }) {
   const acct = (id, u) => ({ account: id, label: id || 'login', runnable: true, identity: { org: `org-${id || 'main'}`, email: `${id || 'main'}@example.com` },
@@ -67,6 +67,10 @@ export default async function (t) {
   t.ok('未設定なら既定値（既定で有効・判定は既定のモデル・レベルと種類は既定）', settings.enabled === true && settings.judge === DEFAULT_JUDGE
     && levelOrder(settings).join() === 't1,t2,t3,t4' && kindOrder(settings).join() === KINDS.join()
     && JSON.stringify(settings.tiers) === JSON.stringify(DEFAULTS.tiers) && settings.avoidPercent === 80 && settings.paceLimit === 1.2 && !Object.hasOwn(settings, 'staleMinutes'));
+  t.ok('既定の候補に、固定の一覧に無いモデル名が無い', Object.values(DEFAULTS.tiers).flat().every(candidate => {
+    const parsed = parseCandidate(candidate);
+    return parsed && ALL_MODELS[parsed.backend]?.[parsed.model] === true;
+  }), JSON.stringify(Object.values(DEFAULTS.tiers).flat()));
   const partial = normalizeSettings({ judge: 'someone/other-model', tiers: { t4: ['claude:fable'] }, avoidPercent: 70 });
   t.ok('一部だけの設定は既定で補う', partial.judge === 'someone/other-model' && partial.tiers.t4.join() === 'claude:fable' && partial.tiers.t1.length === 2 && partial.avoidPercent === 70);
   const rejects = [{ nope: 1 }, { enabled: 'yes' }, { avoidPercent: 0 }, { paceLimit: 'x' }, { judge: 'has space' }, { judge: 42 },
@@ -167,7 +171,7 @@ export default async function (t) {
     && windowsFor('antigravity', 'gemini-3.1-pro-high', aq3.windows).length === 0);
 
   // ---- 振り分け（検証の場面 S1〜S4 と同じ答え。temporary の policy.mjs の自己テスト）
-  t.ok('S1: 種類 trivial・低 → Antigravity Gemini Flash', target(routeAt('trivial', 'low', S1)) === 'antigravity:gemini-3.8-flash-high');
+  t.ok('S1: 種類 trivial・低 → Antigravity Gemini 4 Neon', target(routeAt('trivial', 'low', S1)) === 'antigravity:gemini-4-neon-high');
   t.ok('S1: design・高 → 書かない候補はログイン中のアカウントの Opus', target(routeAt('design', 'high', S1)) === 'claude:opus@main');
   const inOrder = routeAt('design', 'high', S1, withOz).routing;
   t.ok('ログイン中に余裕があれば、段の後ろの oz の候補は見ない（自動で釣り合わせない）', target({ ok: true, routing: inOrder }) === 'claude:opus@main'
@@ -195,18 +199,18 @@ export default async function (t) {
   t.ok('取得間隔の 3 倍（STALE_MS）を超えた使用量は usage_stale で飛ばし、次の候補（Haiku）へ', target(st) === 'claude:haiku@main' && st.routing.skipped[0].reason === 'usage_stale');
   t.ok('usageAt は選んだ候補の取得時刻（飛ばした古い候補の時刻ではない）。飛ばした候補には各自の取得時刻', st.routing.usageAt === new Date(NOW - 60_000).toISOString()
     && st.routing.skipped[0].checkedAt === new Date(NOW - STALE_MS - 60_000).toISOString());
-  const again = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:gemini-3.8-flash-high': 'model_unknown' } });
+  const again = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:gemini-4-neon-high': 'model_unknown' } });
   t.ok('選んだ後の確かめで落ちた候補（rejected）は理由を付けて飛ばし、次の候補へ', target(again) === 'claude:haiku@main' && again.routing.skipped[0].reason === 'model_unknown');
   const rejectedClaude = route({ kind: 'design', judged: { judge: DEFAULT_JUDGE, signals: byDifficulty.high }, settings: withOz, usage: S1, now: NOW,
     rejected: { 'claude:opus': 'model_unknown' } });
   t.ok('モデルの再確認で落ちたのはその候補（そのアカウント）の行だけで、同じ段の次の候補（oz の Opus）へ進む', target(rejectedClaude) === 'claude:opus@acct-oz'
     && rejectedClaude.routing.skipped.length === 1 && rejectedClaude.routing.skipped[0].account === '' && rejectedClaude.routing.skipped[0].reason === 'model_unknown',
     JSON.stringify(rejectedClaude.routing.skipped));
-  const unknownModel = { ...S1, antigravity: { ...S1.antigravity, models: { 'gemini-3.8-flash-high': false } } };
+  const unknownModel = { ...S1, antigravity: { ...S1.antigravity, models: { 'gemini-4-neon-high': false } } };
   const unlisted = routeAt('trivial', 'low', unknownModel);
-  t.ok('一覧に無いモデルでも飛ばさず選ぶ（使えるかは CLI が決める）', target(unlisted) === 'antigravity:gemini-3.8-flash-high' && unlisted.routing.skipped.length === 0, JSON.stringify(unlisted.routing));
-  t.ok('一覧に無い候補は、選べるまま「一覧に無い」知らせを付ける（modelNotListed）', (s => s?.usable === true && s.modelNotListed === true)(candidateStates({ settings, usage: unknownModel, now: NOW }).find(s => s.candidate === 'antigravity:gemini-3.8-flash-high')));
-  const refused = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:gemini-3.8-flash-high': 'model_rejected' } });
+  t.ok('一覧に無いモデルでも飛ばさず選ぶ（使えるかは CLI が決める）', target(unlisted) === 'antigravity:gemini-4-neon-high' && unlisted.routing.skipped.length === 0, JSON.stringify(unlisted.routing));
+  t.ok('一覧に無い候補は、選べるまま「一覧に無い」知らせを付ける（modelNotListed）', (s => s?.usable === true && s.modelNotListed === true)(candidateStates({ settings, usage: unknownModel, now: NOW }).find(s => s.candidate === 'antigravity:gemini-4-neon-high')));
+  const refused = route({ kind: 'trivial', judged: { judge: DEFAULT_JUDGE, signals: zero }, settings, usage: S1, now: NOW, rejected: { 'antigravity:gemini-4-neon-high': 'model_rejected' } });
   t.ok('CLI に断られた候補（model_rejected）は理由を付けて飛ばし、次の候補へ', target(refused) === 'claude:haiku@main' && refused.routing.skipped[0].reason === 'model_rejected');
   const gone = { ...S1, antigravity: { available: false, checkedAt: null, windows: [], models: {} } };
   t.ok('未接続のバックエンドは unavailable で飛ばす', routeAt('trivial', 'low', gone).routing.skipped[0].reason === 'unavailable');

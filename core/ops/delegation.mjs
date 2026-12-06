@@ -23,23 +23,37 @@ export const taskRow = (r) => ({
 });
 
 /**
- * delegation.tasks の行を選ぶ。parentSessionId はその会話から委譲したもの、tree を付けると子の会話がさらに委譲した子孫まで。
- * taskIds はその id の行だけ（ほかの条件と重ねる）
+ * 親の会話から下の階まで、記録に入った順にたどる。索引（ctx.delegation.descendants）があればそれを使う
+ * （数千件の記録をなめない）。無いときだけ全件を読んで、昔と同じ順で絞る
  */
-function selectTasks(ctx, { parentSessionId, tree = false, taskIds }) {
-  let rows = ctx.delegation?.list(tree ? undefined : parentSessionId) ?? [];
-  if (parentSessionId && tree) {
-    const byParent = new Map();
-    for (const r of rows) byParent.set(r.parentSessionId, [...(byParent.get(r.parentSessionId) ?? []), r]);
-    const keep = new Set(), seen = new Set([parentSessionId]), queue = [parentSessionId];
-    while (queue.length) {
-      for (const r of byParent.get(queue.shift()) ?? []) {
-        keep.add(r.taskId);
-        if (r.sessionId && !seen.has(r.sessionId)) { seen.add(r.sessionId); queue.push(r.sessionId); }
-      }
-    }
-    rows = rows.filter((r) => keep.has(r.taskId));
+function subtree(ctx, roots) {
+  if (ctx.delegation?.descendants) return ctx.delegation.descendants(roots);
+  const rows = ctx.delegation?.list(undefined) ?? [];
+  const byParent = new Map();
+  for (const r of rows) {
+    if (!byParent.has(r.parentSessionId)) byParent.set(r.parentSessionId, []);
+    byParent.get(r.parentSessionId).push(r);
   }
+  const keep = new Set(), seen = new Set(roots), queue = [...roots];
+  while (queue.length) {
+    for (const r of byParent.get(queue.shift()) ?? []) {
+      keep.add(r.taskId);
+      if (r.sessionId && !seen.has(r.sessionId)) { seen.add(r.sessionId); queue.push(r.sessionId); }
+    }
+  }
+  return rows.filter((r) => keep.has(r.taskId));
+}
+
+/**
+ * delegation.tasks の行を選ぶ。parentSessionId（parentSessionIds で複数）はその会話から委譲したもの、
+ * tree を付けると子の会話がさらに委譲した子孫まで。taskIds はその id の行だけ（ほかの条件と重ねる）
+ */
+function selectTasks(ctx, { parentSessionId, parentSessionIds, tree = false, taskIds }) {
+  const roots = [...new Set([...(parentSessionIds ?? []), ...(parentSessionId ? [parentSessionId] : [])])].filter(Boolean);
+  let rows;
+  if (!roots.length) rows = ctx.delegation?.list(undefined) ?? [];
+  else if (tree) rows = subtree(ctx, roots);
+  else rows = roots.flatMap((id) => ctx.delegation?.list(id) ?? []);
   if (taskIds) { const ids = new Set(taskIds); rows = rows.filter((r) => ids.has(r.taskId)); }
   return rows;
 }
@@ -55,6 +69,8 @@ export const delegationOps = [
     risk: 'read',
     input: z.object({
       parentSessionId: z.string().max(200).optional().describe(D('tasks', 'parentSessionId')),
+      // 会話をいくつも開いている画面（スレッド）が、木を 1 回の要求で読むため（parentSessionId と同じ扱い）
+      parentSessionIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'parentSessionIds')),
       tree: z.boolean().optional().describe(D('tasks', 'tree')),
       taskIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'taskIds')),
       status: z.string().max(40).optional().describe(D('tasks', 'status')),

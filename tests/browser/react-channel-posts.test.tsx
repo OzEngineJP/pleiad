@@ -4,6 +4,13 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createChannelPosts } from '../../web/ui/channels/ChannelPosts';
 
+// flushSync の呼び出し回数を数える（ChannelPosts が 1 件ずつ同期描画に戻っていないこと。Issue #468）
+const counted = vi.hoisted(() => ({ flushSync: 0 }));
+vi.mock('react-dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-dom')>();
+  return { ...actual, flushSync: (fn: () => void) => { counted.flushSync += 1; return actual.flushSync(fn); } };
+});
+
 // 返信の行の paint は、別の React の根へ flushSync で部品を描き、描かれた要素をその場で使う（作業ログの束など）。
 // コミットの中では flushSync が同期に描かれないので、paint は show のコミットが終わってから呼ぶこと。
 // 以前はレイアウト効果の中で呼んでいて、paint が落ちると返信の一覧ごと消えた。
@@ -37,6 +44,15 @@ test('rows painted with a nested synchronous React render keep the whole list', 
   // 古いページが前に足されるときも、新しい行が描かれ、既存の行も残る
   rows.show({ posts: [...posts(5)] });
   expect(host.querySelectorAll('.mark')).toHaveLength(5);
+});
+
+test('rows are painted in one synchronous batch, not one commit per row', () => {
+  counted.flushSync = 0;
+  const rows = createChannelPosts<P>(createRoot, host, (node, post) => { node.textContent = post.id; });
+  rows.show({ posts: posts(51) });
+  expect(host.textContent).toBe(posts(51).map((p) => p.id).join(''));
+  // 行を並べるコミット 1 回 + 描くコミット 1 回まで（直す前は 51 件で 52 回）
+  expect(counted.flushSync).toBeLessThanOrEqual(2);
 });
 
 test('a row whose paint throws does not remove the other rows', () => {

@@ -168,8 +168,8 @@ export default async function (t) {
   t.ok('変換できない入力は投げる', throws(() => inputJsonSchema(defineOp(base('t.date', { input: z.object({ at: z.date() }) })))) !== null);
 
   // ---- 主体のワークスペースへ狭める（core/ops/workspace-scope.mjs と invoke の deps.narrow）
-  t.ok('namedSessions: 最上位の sessionId・parentSessionId・sourceSessionId・sessionIds を重なりなしで拾う（空・文字列でないものは拾わない）',
-    JSON.stringify(namedSessions({ sessionId: 'a', parentSessionId: 'b', sourceSessionId: 'a', sessionIds: ['c', '', 3, 'b'], other: 'x' })) === JSON.stringify(['a', 'b', 'c'])
+  t.ok('namedSessions: 最上位の sessionId・parentSessionId・sourceSessionId・sessionIds・parentSessionIds を重なりなしで拾う（空・文字列でないものは拾わない）',
+    JSON.stringify(namedSessions({ sessionId: 'a', parentSessionId: 'b', sourceSessionId: 'a', sessionIds: ['c', '', 3, 'b'], parentSessionIds: ['d', 'b', ''], other: 'x' })) === JSON.stringify(['a', 'b', 'c', 'd'])
     && namedSessions(null).length === 0 && namedSessions({ schedule: { scope: { sessionIds: ['nested'] } } }).length === 0 && SESSION_ARG_KEYS.length === 3);
   // 会話の持ち主: s-team は tenant-a、s-me・s-agent は個人（null）
   const owner = { 's-team': 'tenant-a', 's-team2': 'tenant-a', 's-me': null, 's-agent': null };
@@ -210,6 +210,7 @@ export default async function (t) {
   const TASKS = [{ taskId: 't-team', parentSessionId: 's-team' }, { taskId: 't-me', parentSessionId: 's-me' }, { taskId: 't-orphan', parentSessionId: null }];
   const delegationStub = {
     list: (ownerId) => TASKS.filter((r) => ownerId === undefined || r.parentSessionId === ownerId),
+    descendants: (roots) => TASKS.filter((r) => roots.includes(r.parentSessionId)),
     get: (taskId) => TASKS.find((r) => r.taskId === taskId) ?? null,
     instructions: (taskId) => (TASKS.some((r) => r.taskId === taskId) ? [{ taskId, text: 'x' }] : null),
     call: () => 'called',
@@ -218,8 +219,9 @@ export default async function (t) {
   const taskIds = (rows) => rows.map((r) => r.taskId).join();
   const teamAgent = narrowDelegation(delegationStub, allowedIn('tenant-a'), { workspaceId: 'tenant-a', agent: true });
   const meAgent = narrowDelegation(delegationStub, allowedIn(null), { workspaceId: null, agent: true });
-  t.ok('narrowDelegation: 一覧は依頼元がその所の会話のタスクだけ（依頼元の無いタスクは個人）',
-    taskIds(teamAgent.list()) === 't-team' && taskIds(meAgent.list()) === 't-me,t-orphan' && taskIds(meAgent.list('s-team')) === '');
+  t.ok('narrowDelegation: 一覧・descendants は依頼元がその所の会話のタスクだけ（依頼元の無いタスクは個人）',
+    taskIds(teamAgent.list()) === 't-team' && taskIds(meAgent.list()) === 't-me,t-orphan' && taskIds(meAgent.list('s-team')) === ''
+    && taskIds(teamAgent.descendants(['s-team', 's-me'])) === 't-team' && taskIds(meAgent.descendants(['s-team', 's-me'])) === 't-me');
   t.ok('narrowDelegation: AI の get・instructions は外のタスクを null（TASK_NOT_FOUND になる）にし、ほかの口（call）はそのまま',
     teamAgent.get('t-me') === null && teamAgent.instructions('t-me') === null && teamAgent.get('t-team')?.taskId === 't-team'
     && teamAgent.instructions('t-team')?.length === 1 && meAgent.get('t-orphan')?.taskId === 't-orphan' && meAgent.get('t-team') === null && teamAgent.call() === 'called');
@@ -238,16 +240,20 @@ export default async function (t) {
   const peek = async (ctx) => ({ tasks: taskIds(ctx.delegation.list()), one: ctx.delegation.get('t-team')?.taskId ?? null,
     inside: ctx.sessionInWorkspace ? [await ctx.sessionInWorkspace('s-team'), await ctx.sessionInWorkspace('s-me')].join() : 'none' });
   const dReg = createRegistry({ ops: [
-    defineOp(base('delegation.peek', { input: z.object({ parentSessionId: z.string().optional(), taskIds: z.array(z.string()).optional() }), output: z.object({}).passthrough(), handler: peek })),
+    defineOp(base('delegation.peek', { input: z.object({ parentSessionId: z.string().optional(), parentSessionIds: z.array(z.string()).optional(), taskIds: z.array(z.string()).optional() }), output: z.object({}).passthrough(), handler: peek })),
     defineOp(base('t.other', { output: z.object({}).passthrough(), handler: peek })),
   ] });
   const dDeps = { locale: 'ja', modeOf, narrow: narrowD, delegation: delegationStub, sessions: { list: () => [] }, app: {} };
   const meSees = await dReg.invoke(mcp('s-agent'), 'delegation.peek', {}, dDeps);
   t.ok('関所: AI の delegation.* は、その会話の所のタスクだけ（外のタスクの get は null）', meSees.ok && meSees.result.tasks === 't-me,t-orphan' && meSees.result.one === null, JSON.stringify(meSees));
+  const meOutsideParents = await dReg.invoke(mcp('s-agent'), 'delegation.peek', { parentSessionIds: ['s-me', 's-team'] }, dDeps);
+  t.ok('関所: AI が parentSessionIds にほかのワークスペースの会話を入れると SESSION_NOT_FOUND', meOutsideParents.code === 'SESSION_NOT_FOUND', JSON.stringify(meOutsideParents));
   const humanAll = await dReg.invoke(human, 'delegation.peek', {}, dDeps);
   const humanPinned = await dReg.invoke(human, 'delegation.peek', { parentSessionId: 's-me' }, dDeps);
+  const humanPinnedMany = await dReg.invoke(human, 'delegation.peek', { parentSessionIds: ['s-me'] }, dDeps);
   t.ok('関所: 人は名指さない一覧だけを選んでいる所（tenant-a）に狭め、親・タスクを名指した読みは狭めない',
-    humanAll.result?.tasks === 't-team' && humanAll.result.one === 't-team' && humanPinned.result?.tasks === 't-team,t-me,t-orphan', JSON.stringify([humanAll, humanPinned]));
+    humanAll.result?.tasks === 't-team' && humanAll.result.one === 't-team' && humanPinned.result?.tasks === 't-team,t-me,t-orphan'
+    && humanPinnedMany.result?.tasks === 't-team,t-me,t-orphan', JSON.stringify([humanAll, humanPinned, humanPinnedMany]));
   const otherOp = await dReg.invoke(mcp('s-agent'), 't.other', {}, dDeps);
   t.ok('関所: delegation.* でない op の ctx.delegation は狭めない', otherOp.ok && otherOp.result.tasks === 't-team,t-me,t-orphan', JSON.stringify(otherOp));
   t.ok('関所: sessionInWorkspace は AI だけに渡し、その会話の所の会話かを答える', meSees.result.inside === 'false,true' && humanAll.result.inside === 'none', JSON.stringify([meSees.result, humanAll.result]));

@@ -329,6 +329,7 @@ export default async function (t) {
       ['parentSessionId', { sessionId: 'in-t', parentSessionId: 'in-o' }],
       ['sourceSessionId', { sourceSessionId: 'p-1' }],
       ['sessionIds', { sessionIds: ['in-t', 'in-o'] }],
+      ['parentSessionIds', { parentSessionIds: ['in-t', 'in-o'] }],
     ];
     for (const [key, args] of named) {
       const refused = await firstOutsideSession(args, insideFor(member));

@@ -34,7 +34,7 @@ export default async function (t) {
   const server = await startServer({ dataDir: scratch, env: {
     PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
     PLEIAD_FAKE_GATE_DIR: gateDir, PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0',
-    FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high',
+    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,claude-opus-5-5-high,gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high',
     PLEIAD_ROUTING_USAGE: 'on' } });
   // 承認カード（子の承認の中継・親より強い子の引き上げの確認）が出たら許して進める。引き上げは server-agent-tasks・server-delegation-settings が数える
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
@@ -94,9 +94,10 @@ export default async function (t) {
     const attempts = done?.routing?.attempts ?? [];
     // fake-agy の使用量は Claude 系の 5 時間枠が残り 0 だが、使用率だけでは先に断らない。上の段の Claude 系も一度試し、
     // 実際に断られてから次の候補（fake:fast）へ移る。断られた回は順に残り、使用率を理由にした除外（quota_full）は残らない
-    t.ok('routing.attempts に、断られた回（委譲先・会話・limited）が順に残る', attempts.length === 2
+    t.ok('routing.attempts に、断られた回（委譲先・会話・limited）が順に残る', attempts.length === 3
       && attempts[0].target?.backend === 'antigravity' && attempts[0].target?.model === 'gemini-3.8-flash-high'
-      && attempts[1].target?.backend === 'antigravity' && attempts[1].target?.model === 'claude-opus-4-6-thinking'
+      && attempts[1].target?.backend === 'antigravity' && attempts[1].target?.model === 'gemini-4-neon-high'
+      && attempts[2].target?.backend === 'antigravity' && attempts[2].target?.model === 'claude-opus-5-5-high'
       && attempts.every(a => a.sessionId === oldChild && a.outcome === 'limited' && a.continued), JSON.stringify(attempts));
     t.ok('使用率が 100% の枠を、quota_full で先に除かない', !(done?.routing?.skipped ?? []).some(x => x.reason === 'quota_full'),
       JSON.stringify(done?.routing?.skipped));

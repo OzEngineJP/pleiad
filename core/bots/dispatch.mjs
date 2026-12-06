@@ -70,6 +70,7 @@ import { agentT } from '../i18n.mjs';
 import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS } from '../channels/types.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
+import { todoScopeOf } from './todo-scope.mjs';
 import { createInboxStore } from './inbox.mjs';
 import { strongerMode } from './approval.mjs';
 import { createResting } from './resting.mjs';
@@ -274,6 +275,32 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   }
 
   /**
+   * リアクションの inbox 項目を `<pleiad-channel ... reaction="...">` の包みにまとめる（古い順）。
+   * 消えた投稿・渡す前に外されたリアクションは省き、staleIds として返す。
+   */
+  async function reactionEnvelopes({ channel, threadId, items, posts = [], botList, lng }) {
+    const common = { channel: channelLabel(channel), channelId: channel.id, thread: threadId ?? undefined };
+    const envelopes = [];
+    const deliveredIds = [];
+    const staleIds = [];
+    for (const item of [...items].sort((a, b) => (a.reaction.at ?? 0) - (b.reaction.at ?? 0))) {
+      const p = posts.find((x) => x.id === item.postId) ?? await channels.getPost({ channelId: channel.id, postId: item.postId }).catch(() => null);
+      // 消えた投稿・渡す前に外された（今は付いていない）リアクションは渡さない
+      if (!p || p.deletedAt || !(p.reactions?.[item.reaction.emoji] ?? []).some((a) => authorKey(a) === item.reaction.byKey)) {
+        staleIds.push(item.id);
+        continue;
+      }
+      deliveredIds.push(item.id);
+      envelopes.push(channelEnvelope({
+        ...common, post: p.id, from: await nameOf(item.reaction.by, botList, lng),
+        at: stamp(item.reaction.at ?? now()), reaction: item.reaction.emoji,
+        text: agentT(lng, 'channel.envelope.reaction', { emoji: item.reaction.emoji, text: excerpt(p.text) }),
+      }));
+    }
+    return { envelopes, deliveredIds, staleIds };
+  }
+
+  /**
    * bot の会話へ渡す文。items は同じ会話宛ての起こした投稿（trigger）。
    * 文脈 = postCursor より後の（無ければスレッドの）投稿のうち、いちばん後ろの trigger より前にあって、trigger ではなく、書き途中でなく、
    * この会話自身のターンの投稿でないもの（30 件・2 万字まで）。trigger より後ろの投稿は、次に渡す（二重に渡さない）。
@@ -341,16 +368,9 @@ ${text}`;
     for (const item of innerItems) parts.push(innerEnvelope({ kind: item.inner.kind === 'wake' ? 'wake' : 'pulse', at: stamp(item.at) }, item.inner.text));
     // 呼んだ bot の返事（reply）は、包みに reply="true" を付ける（固定文: 呼んだ bot の返事は reply の付いた包みで返ってくる）
     const replies = new Set(postItems.filter((i) => i.reply).map((i) => i.postId));
-    let reactions = 0;
-    for (const item of [...reactionItems].sort((a, b) => (a.reaction.at ?? 0) - (b.reaction.at ?? 0))) {
-      const p = posts.find((x) => x.id === item.postId) ?? await channels.getPost({ channelId: channel.id, postId: item.postId }).catch(() => null);
-      if (!p || p.deletedAt) continue;
-      // 渡す前に外された（今は付いていない）リアクションは渡さない
-      if (!(p.reactions?.[item.reaction.emoji] ?? []).some((a) => authorKey(a) === item.reaction.byKey)) continue;
-      reactions++;
-      parts.push(channelEnvelope({ ...common, post: p.id, from: await nameOf(item.reaction.by, botList, lng), at: stamp(item.reaction.at ?? now()), reaction: item.reaction.emoji,
-        text: agentT(lng, 'channel.envelope.reaction', { emoji: item.reaction.emoji, text: excerpt(p.text) }) }));
-    }
+    const { envelopes: reactionParts } = await reactionEnvelopes({ channel, threadId, items: reactionItems, posts, botList, lng });
+    parts.push(...reactionParts);
+    const reactions = reactionParts.length;
     for (const p of triggers) {
       const to = heardTo.has(p.id) ? await nameOf({ kind: 'bot', botId: heardTo.get(p.id) }, botList, lng) : undefined;
       parts.push(channelEnvelope({ ...(await env(p)), ...(replies.has(p.id) ? { reply: 'true' } : {}), ...(heardIds.has(p.id) ? { heard: 'true' } : {}), ...(to ? { to } : {}) }));
@@ -1458,7 +1478,7 @@ ${text}`;
       // 自分の心拍から起きたターン（inner: 結果の行の印）と、心拍が動いている bot か（呼ばれたターンの後にも流れへ 1 行足す）
       inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on),
       suggestionRequest: pre?.suggestionRequest ?? null, superseded,
-      seen: pre?.seen, itemIds: pre?.itemIds ?? [], cursor: pre?.cursor ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
+      seen: pre?.seen, itemIds: pre?.itemIds ?? [], piggybacked: false, cursor: pre?.cursor ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
       // 宛先の投稿で起きたのでないターンは、見せるもの（文・提示・承認待ち）ができるまでターンの投稿（「…」）を作らない。黙って終えたら何も残らない。
       // 聞こえた投稿だけ・リアクションだけ・心拍の引き継ぎや予約した起こし（inner）で起きたターンと、
       // Pleiad が内部で始めたターン（pre の無い userInitiated: false。子の完了の知らせ・上限でモデルを切り替えた続き・設定の切り替えの続き）。
@@ -1507,7 +1527,7 @@ ${text}`;
     } catch (e) { log('could not check the persona of a conversation:', errText(e)); }
     if (!rec.inner && host.todos) {
       try {
-        const { items } = host.todos.list({ id: sessionId });
+        const { items } = host.todos.list(todoScopeOf(sessionId, sb));
         const { text, versions } = todoContext({ items, previous: sb.snapshotDue ? {} : sb.todoVersions,
           wrap: body => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body) });
         rec.todoVersions = versions;
@@ -1543,6 +1563,38 @@ ${text}`;
           if (memo.note) notes = [...notes.slice(0, lead), memo.note, ...notes.slice(lead)];
         }
       } catch (e) { log('could not build the channel memo note:', errText(e)); }
+    }
+    // inbox を通らないターン（委譲の通知・人が会話の画面から直接送った入力など）でも、待っていた起こさないリアクションを相乗りで渡す
+    if (!pre && !superseded && !rec.ended && channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId)) {
+      try {
+        const pending = (await inbox.list({ sessionId, status: 'pending' })).filter((i) => i.reaction?.quiet);
+        if (pending.length) {
+          const live = [];
+          const dropped = [];
+          for (const item of pending) {
+            const stopped = Boolean(item.threadId) && (stoppedKeys.has(threadKeyOf(item.channelId, item.threadId)) || await threadStopped(item.channelId, item.threadId));
+            ((enablement && item.at < enablement.since()) || stopped ? dropped : live).push(item);
+          }
+          const channel = live.length ? await channels.get({ channelId }).catch(() => null) : null;
+          if (!channel || channel.archivedAt) {
+            dropped.push(...live);
+          } else {
+            const sameScope = live.filter((item) => item.channelId === channelId && (item.threadId ?? null) === (rec.threadId ?? null));
+            if (sameScope.length) {
+              const botList = await bots.list();
+              const { envelopes, deliveredIds, staleIds } = await reactionEnvelopes({ channel, threadId: rec.threadId, items: sameScope, botList, lng: turn.agentLocale ?? locale() });
+              dropped.push(...staleIds.map((id) => ({ id })));
+              if (deliveredIds.length && !rec.ended) {
+                await inbox.mark(deliveredIds, 'delivering');
+                rec.itemIds = deliveredIds;
+                rec.piggybacked = true;
+                notes = [...notes, ...envelopes];
+              }
+            }
+          }
+          if (dropped.length) await inbox.remove(dropped.map((i) => i.id));
+        }
+      } catch (e) { log('could not attach pending quiet reactions:', errText(e)); }
     }
     if (channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId) && !rec.deferPost && !superseded) {
       try {
@@ -1586,7 +1638,7 @@ ${text}`;
       startedAt: turn.startedAtMs ?? card?.startedAtMs ?? now(),
       postId: post?.id ?? null, postReady: Promise.resolve(post?.id ?? null),
       inner: null, pulseBot: Boolean(brain && bot.pulse?.on),
-      itemIds: [], cursor: sb.postCursor ?? null, tail: null, callers: new Map(), superseded,
+      itemIds: [], piggybacked: false, cursor: sb.postCursor ?? null, tail: null, callers: new Map(), superseded,
       // 投稿がまだ無かったターン（後で作るターンだった）は、付け直しても見せるものができるまで作らない。置き換えられた会話は作らない
       deferPost: !superseded && !post && (['pulse', 'learner'].includes(sb.kind) || (POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || Boolean(threadId)))),
       cur: '', last: '', parts: [], sawText: false, presents: [],
@@ -1607,6 +1659,7 @@ ${text}`;
     const recoverable = savedItems.filter(item => (botItemIds.has(item.id) || liveSteerIds.has(item.id)) && ['delivering', 'unknown'].includes(item.status));
     const initialItems = recoverable.filter(item => botItemIds.has(item.id));
     rec.itemIds = initialItems.map(item => item.id);
+    rec.piggybacked = initialItems.length > 0 && initialItems.every(item => Boolean(item.reaction?.quiet));
     if (rec.committed && rec.itemIds.length) await inbox.mark(rec.itemIds, 'sent');
     rec.callers = new Map([...(card?.botCallers ?? []), ...callersOf(associatedItems)].map(caller => [caller.botId, caller]));
     rec.inner = associatedItems.find(item => item.inner)?.inner ?? null;
@@ -1641,11 +1694,12 @@ ${text}`;
     rec.timer = null;
     if (active.get(rec.sessionId) === rec) active.delete(rec.sessionId);
     if (rec.postId) await channels.edit({ channelId: rec.channelId, postId: rec.postId, state: 'stopped' }, botAuthor(rec.botId)).catch(() => {});
-    // 渡った合図が無かった途中送信は次のターンで送り直す。始めの出来事も requeue なら未送のまま戻す。
+    // 渡った合図が無かった途中送信と、相乗りで渡した起こさないリアクションは次のターンで送り直す。始めの出来事も requeue なら未送のまま戻す。
     for (const [id, live] of [...liveSteers]) if (live.sessionId === rec.sessionId) { liveSteers.delete(id); await inbox.mark(live.ids, 'pending').catch(() => {}); }
     if (!rec.committed && rec.itemIds.length) {
       const stuck = (await inbox.list({ sessionId: rec.sessionId, status: 'delivering' }).catch(() => [])).filter((i) => rec.itemIds.includes(i.id)).map((i) => i.id);
-      if (stuck.length) await inbox.mark(stuck, requeue ? 'pending' : 'unknown', requeue ? {} : { error: 'the turn ended without reporting' }).catch(() => {});
+      const backToPending = requeue || rec.piggybacked;
+      if (stuck.length) await inbox.mark(stuck, backToPending ? 'pending' : 'unknown', backToPending ? {} : { error: 'the turn ended without reporting' }).catch(() => {});
     }
     await refreshThread(rec.channelId, rec.threadId);
   }
@@ -1973,11 +2027,11 @@ ${text}`;
       // 内部のターンの投稿は書き始めまで作らない（deferPost）ので、投稿の有無では書き始めたか分からない。
       // 何か書いた（[[no-reply]] だけも、黙ると決めた結果）・出したものがあれば移さない。
       // 完了の知らせは、エージェントが受け取る（promptAccepted）まで委譲の台帳が持ち主で、受け取られた後は台帳が送達済みにして手放す。bot が移すのは手放した後だけ（二重に入れない）
-      const noticePrompt = nextSession && !rec.itemIds.length && turn.userInitiated === false && typeof turn.internalPrompt === 'string' && turn.internalPrompt
+      const noticePrompt = nextSession && (!rec.itemIds.length || rec.piggybacked) && turn.userInitiated === false && typeof turn.internalPrompt === 'string' && turn.internalPrompt
         && (!turn.ledgerNotice || turn.promptAccepted)
         && !rec.presents.length && !writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError }).length
         ? turn.internalPrompt : null;
-      retry = Boolean(nextSession && untouched && (rec.itemIds.length || noticePrompt));
+      retry = Boolean(nextSession && untouched && ((!rec.piggybacked && rec.itemIds.length) || noticePrompt));
       if (retry && rec.postId) {
         try { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); }
         catch (e) { retry = false; log('could not withdraw the pending bot post:', errText(e)); }
@@ -1994,8 +2048,10 @@ ${text}`;
       if (state === 'failed' && !rec.committed && rec.error && POST_KINDS.has(rec.kind)) {
         await host.recordStartFailure?.(sessionId, rec.error);
       }
-      if (ok && !rec.committed) commit(rec);
-      if (!retry && !rec.committed && rec.itemIds.length) await inbox.mark(rec.itemIds, 'unknown', { error: rec.error ?? String(outcome) });
+      if (ok && !rec.committed) { commit(rec); await rec.marked; }
+      if (!retry && !rec.committed && rec.itemIds.length) {
+        await inbox.mark(rec.itemIds, rec.piggybacked ? 'pending' : 'unknown', rec.piggybacked ? {} : { error: rec.error ?? String(outcome) });
+      }
       // 聞こえた投稿だけのターンでも、assistant の文章があれば道具の前後を問わず残す。
       if (!retry && rec.deferPost && !rec.postId && ((!rec.spoke && !isSilentReply(speakingParts(writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError })).join('\n\n'))) || rec.presents.length || state === 'failed')) {
         rec.deferPost = false;

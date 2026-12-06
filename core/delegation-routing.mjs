@@ -54,8 +54,8 @@ export const DEFAULTS = Object.freeze({
   paceLimit: 1.2,
   // レベルごとの候補（レベルの id → backend:model・backend@account:model の並び）。クリエイティブの段にあった候補は最後のレベルの末尾へ
   tiers: Object.freeze({
-    t1: Object.freeze(['antigravity:gemini-3.8-flash-high', 'claude:haiku']),
-    t2: Object.freeze(['antigravity:gemini-3.8-flash-high', 'codex:gpt-6-luna', 'antigravity:claude-opus-4-6-thinking', 'claude:sonnet']),
+    t1: Object.freeze(['antigravity:gemini-4-neon-high', 'claude:haiku']),
+    t2: Object.freeze(['antigravity:gemini-4-neon-high', 'codex:gpt-6-luna', 'antigravity:claude-opus-5-5-high', 'claude:sonnet']),
     t3: Object.freeze(['codex:gpt-6-sol', 'claude:sonnet']),
     t4: Object.freeze(['claude:opus', 'claude:fable', 'codex:gpt-6-astra']),
   }),

@@ -169,7 +169,7 @@ export const appOps = [
         kind: z.enum(['client-pending', 'client-rtt', 'submit-wait', 'waiting-card', 'history-open']).describe('agent:ops.app.reportSlow.kind'),
         phase: z.enum(['received', 'ignored', 'drawn', 'open', 'reread']).optional(),
         // history-open（会話を開いて最新が見えるまで）の欄。本文・題・パスは載せない
-        pane: z.enum(['child', 'main', 'subagent']).optional(),
+        pane: z.enum(['child', 'task', 'host', 'main', 'subagent']).optional(),
         from: z.enum(['card', 'list', 'thread', 'tool', 'other']).optional(),
         agentId: z.string().max(80).optional(),
         backend: z.string().max(40).optional(),

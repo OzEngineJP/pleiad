@@ -16,7 +16,37 @@ const SKILLS = [
   { name: "daily-report", description: "進捗報告の下書きを作る。レビュー観点も添える", hint: "<日付>", from: "プロジェクト" },
 ];
 
-function mount({ cwd = "D:/work", backend, load, now, canCompact = () => true, compactNote, idPrefix, compact, headLabel, badge } = {}) {
+// 非同期の続き（イテレーターの受け取り・await の連鎖）を流し切る。時間は待たない（マイクロタスクが空になるまで）
+const flush = () => new Promise((r) => setImmediate(r));
+
+// 手で進める時計。setupSlashSkills の待ち（印・間引き・閉じる遅れ）はこれで動かし、実時間の setTimeout に頼らない。
+// advance(ms) は、期限が来た待ちを時刻の順に 1 つずつ動かし、そのたびに非同期の続きを流し切る（PC が忙しくても前後が入れ替わらない）
+const vclock = (() => {
+  let at = 0, seq = 0;
+  const q = new Map();
+  return {
+    setTimeout(fn, ms) { const h = ++seq; q.set(h, { at: at + ms, fn }); return h; },
+    clearTimeout(h) { q.delete(h); },
+    now: () => at,
+    async advance(ms) {
+      const end = at + ms;
+      await flush();
+      for (;;) {
+        let next = null;
+        for (const [h, e] of q) if (e.at <= end && (next === null || e.at < q.get(next).at)) next = h;
+        if (next === null) break;
+        const e = q.get(next);
+        q.delete(next);
+        at = Math.max(at, e.at);
+        e.fn();
+        await flush();
+      }
+      at = end;
+    },
+  };
+})();
+
+function mount({ cwd = "D:/work", backend, load, raw, now, canCompact = () => true, compactNote, idPrefix, compact, headLabel, badge, timing } = {}) {
   const input = el("textarea");
   input.value = "";
   input.setSelectionRange = (start, end) => { input.selectionStart = start; input.selectionEnd = end; };
@@ -28,8 +58,10 @@ function mount({ cwd = "D:/work", backend, load, now, canCompact = () => true, c
     input, list, hint,
     cwd: typeof cwd === "function" ? cwd : () => cwd,
     ...(backend !== undefined ? { backend: typeof backend === "function" ? backend : () => backend } : {}),
-    now, canCompact, compactNote, idPrefix, compact, headLabel, badge,
-    load: async (key, b) => { calls.push(b ? `${key}|${b}` : key); return load ? load(key, b) : SKILLS; },
+    now: now ?? vclock.now, canCompact, compactNote, idPrefix, compact, headLabel, badge, timing, clock: vclock,
+    // raw は load をそのまま渡す（イテレーターを返すものを試す）
+    load: raw ? (key, b) => { calls.push(b ? `${key}|${b}` : key); return raw(key, b); }
+      : async (key, b) => { calls.push(b ? `${key}|${b}` : key); return load ? load(key, b) : SKILLS; },
   });
   const type = (value, caret = value.length) => { input.value = value; input.setSelectionRange(caret, caret); input.dispatchEvent({ type: "input" }); };
   const key = (k, mods = {}) => {
@@ -38,7 +70,7 @@ function mount({ cwd = "D:/work", backend, load, now, canCompact = () => true, c
     return { taken, prevented };
   };
   // load は async。マイクロタスクを流してから見る
-  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const settle = flush;
   const options = () => list.children.filter((c) => c.classList.contains("it"));
   return { input, list, hint, calls, slash, type, key, settle, options };
 }
@@ -180,7 +212,7 @@ export default async function (t) {
   retype.type("");
   t.ok("読み込み中に / を消すと一覧は閉じる", !retype.slash.isOpen());
   retype.type("/");
-  t.ok("読み込み中に / を打ち直すと「読み込み中」の一覧を出し直す", retype.slash.isOpen() && retype.list.querySelector(".none") !== null);
+  t.ok("読み込み中に / を打ち直すと見出しだけの一覧を出し直す（末尾の行は足さない）", retype.slash.isOpen() && retype.list.querySelector(".head") !== null && retype.list.querySelector(".none") === null);
   t.ok("打ち直しでは読み込みを重ねない", retype.calls.length === 1, retype.calls.join());
   finishRetype(SKILLS);
   await retype.settle();
@@ -295,4 +327,247 @@ export default async function (t) {
   byAgent.type("/c");
   await byAgent.settle();
   t.ok("backend が変わると取り直し、新しいエージェントの候補を出す", byAgent.calls.join() === "D:/work|claude,D:/work|codex" && byAgent.options().some((o) => o.querySelector(".name").textContent.includes("codex-only")), byAgent.calls.join());
+
+  // ---- 読めたものから順に出す（progressive）。イテレーターが返す { from, skills, read, total, done } で描く
+  const sk = (n) => ({ name: n, description: `${n} の説明`, hint: "", from: "プロジェクト" });
+  // 手で進められる流れ。push した分だけ順に届く（done を渡すと閉じる）
+  const stream = () => {
+    const queue = []; let wake = null, closed = false;
+    return {
+      push(chunk) { queue.push(chunk); if (chunk.done) closed = true; wake?.(); },
+      iter: { async *[Symbol.asyncIterator]() {
+        for (;;) {
+          if (queue.length) { yield queue.shift(); continue; }
+          if (closed) return;
+          await new Promise((r) => { wake = r; });
+          wake = null;
+        }
+      } },
+    };
+  };
+  // 手で進める時計を ms 進める（実時間は待たない）。印の出る・消える、読み上げの間引きの前後は、ここで決まる
+  const wait = (ms) => vclock.advance(ms);
+  const TIMING = { showAfter: 5, fade: 5, barHold: 10, okHold: 20 };
+  const names = (mm) => mm.options().map((o) => o.querySelector(".name").textContent);
+  const headN = (mm) => mm.list.querySelector(".head")?.querySelector(".n")?.textContent;
+
+  const f1 = stream();
+  const pg = mount({ compact: false, timing: TIMING, raw: () => f1.iter });
+  pg.type("/");
+  await pg.settle();
+  t.ok("最初の 1 件が届くまでは見出しだけ（末尾に「読み込み中」の行も「一致なし」も足さない）",
+    pg.slash.isOpen() && pg.list.querySelector(".none") === null && pg.options().length === 0
+    && pg.list.children[pg.list.children.length - 1].classList.contains("head"));
+  f1.push({ from: 0, skills: [sk("alpha"), sk("beta")], read: 2, total: 4, done: false });
+  await wait(15);
+  t.ok("届いた分から出す", names(pg).join() === "/alpha,/beta", names(pg).join());
+  t.ok("見出しの件数は出ている行の数", headN(pg) === "2", headN(pg));
+  t.ok("読み込み中は見出しに弧と「読み込み中…」を載せ、見出しを留める",
+    pg.list.querySelector(".head").classList.contains("sk-pin")
+    && pg.list.querySelector(".head")?.querySelector(".sk-mk") !== null
+    && pg.list.querySelector(".head")?.querySelector(".sk-w")?.textContent === "読み込み中…");
+  t.ok("棒は読んだ割合（SKILL.md の数）", pg.list.querySelector(".sk-prog")?.style.getPropertyValue("--p") === "0.5",
+    String(pg.list.querySelector(".sk-prog")?.style.getPropertyValue("--p")));
+  t.ok("棒は一覧の最初の行（見出しの上）", pg.list.children[0].classList.contains("sk-prog"));
+  const alphaRow = pg.options()[0];
+  pg.key("ArrowDown");
+  t.ok("↓ で 2 つ目を指す", pg.options()[1].classList.contains("on"));
+  f1.push({ from: 2, skills: [sk("gamma"), sk("delta")], read: 3, total: 4, done: false });
+  await wait(5);
+  t.ok("続きは探した順に末尾へ足す", names(pg).join() === "/alpha,/beta,/gamma,/delta", names(pg).join());
+  t.ok("出ている行は作り直さない", pg.options()[0] === alphaRow);
+  t.ok("届いても指している行は同じ（名前で保つ）", pg.options()[1].classList.contains("on") && !pg.options()[0].classList.contains("on"));
+  t.ok("件数も増える", headN(pg) === "4", headN(pg));
+  t.ok("読み込み中に「一致するスキルがありません」を出さない", pg.list.querySelector(".none") === null);
+
+  f1.push({ from: 4, skills: [], read: 4, total: 4, done: true });
+  await wait(2);
+  t.ok("揃うと弧が ✓ に変わり、語は薄れ、棒は満ちる",
+    pg.list.querySelector(".head")?.querySelector(".sk-ok") !== null && pg.list.querySelector(".sk-prog")?.style.getPropertyValue("--p") === "1",
+    pg.list.querySelector(".head")?.querySelector(".sk-st")?.children.map((c) => c.className).join("|"));
+  await wait(60);
+  t.ok("揃ってしばらくすると印も棒も外れ、見出しの留めも解ける",
+    pg.list.querySelector(".sk-prog") === null && pg.list.querySelector(".head")?.querySelector(".sk-st").children.length === 0
+    && !pg.list.querySelector(".head").classList.contains("sk-pin"));
+  t.ok("揃っても行は増えず（末尾の行が畳まれることもなく）最後は候補の行", names(pg).length === 4
+    && pg.list.children[pg.list.children.length - 1].classList.contains("it") && headN(pg) === "4");
+  t.ok("取りに行くのは 1 回", pg.calls.length === 1, pg.calls.join());
+
+  // 打った語で絞っている間: 0 件のまま読み込み中なら一致なしを出さず、揃って 0 件のときだけ出す
+  const f2 = stream();
+  const none = mount({ compact: false, timing: TIMING, raw: () => f2.iter });
+  none.type("/zz");
+  f2.push({ from: 0, skills: [sk("alpha")], read: 1, total: 3, done: false });
+  await wait(15);
+  t.ok("一致が無くても読み込み中は「一致するスキルがありません」を出さず、見出しと棒を出す",
+    none.list.querySelector(".none") === null && none.list.querySelector(".head")?.querySelector(".sk-mk") !== null && none.list.querySelector(".sk-prog") !== null);
+  f2.push({ from: 1, skills: [sk("beta")], read: 3, total: 3, done: true });
+  await wait(2);
+  t.ok("揃って 0 件になったら「一致するスキルがありません」", none.list.querySelector(".none")?.textContent === "一致するスキルがありません");
+
+  // 見えている一覧は、いつも「読めた分を、打った語で絞って並べた」ものと同じ（filterSkills の結果）。届くたびに突き合わせる
+  const rowsOf = (mm) => names(mm).map((n) => n.replace(/^\//, ""));
+  const expectOf = (got, term) => filterSkills(got, term).map((s) => s.name);
+  // 語があるとき: 後から届いたよい一致は上に入ってよい。指している行は名前で保つ
+  const f3 = stream();
+  const flt = mount({ compact: false, timing: TIMING, raw: () => f3.iter });
+  flt.type("/re");
+  const arrived3 = [];
+  const chunk3a = [sk("daily-report"), sk("review")];
+  arrived3.push(...chunk3a);
+  f3.push({ from: 0, skills: chunk3a, read: 2, total: 4, done: false });
+  await wait(15);
+  t.ok("最初に届いた分は打った語の順位で並べる（前方一致が先）", rowsOf(flt).join() === expectOf(arrived3, "re").join() && names(flt).join() === "/review,/daily-report", names(flt).join());
+  flt.key("ArrowDown");
+  const pointed = () => flt.options().find((o) => o.classList.contains("on"))?.querySelector(".name").textContent;
+  t.ok("↓ で 2 つ目（daily-report）を指す", pointed() === "/daily-report", pointed());
+  const chunk3b = [sk("redo"), sk("zzz-report")];
+  arrived3.push(...chunk3b);
+  f3.push({ from: 2, skills: chunk3b, read: 4, total: 4, done: false });
+  await wait(5);
+  t.ok("後から届いた分も、見えている一覧は読めた分を絞って並べたものと同じ（よい一致は上に入る）",
+    rowsOf(flt).join() === expectOf(arrived3, "re").join(), `${rowsOf(flt).join()} vs ${expectOf(arrived3, "re").join()}`);
+  t.ok("並びが変わっても、指している行は名前で保つ", pointed() === "/daily-report", pointed());
+  flt.type("/red");
+  t.ok("次に打つと、その語で絞り直す", rowsOf(flt).join() === expectOf(arrived3, "red").join() && rowsOf(flt).join() === "redo", rowsOf(flt).join());
+  f3.push({ from: 4, skills: [], read: 4, total: 4, done: true });
+  await wait(2);
+
+  // 語が空のとき: 届いた分は末尾に足すだけで、行は動かない。届くたびに filterSkills と同じ
+  const f3e = stream();
+  const emp = mount({ compact: false, timing: TIMING, raw: () => f3e.iter });
+  emp.type("/");
+  const got3e = [];
+  let moved = false, prevRows = [], prevEls = [];
+  const chunks3e = [[sk("m1"), sk("c1")], [sk("a1")], [sk("z1"), sk("b1")]];
+  let at3e = 0;
+  for (const [i, c] of chunks3e.entries()) {
+    got3e.push(...c);
+    f3e.push({ from: at3e, skills: c, read: i + 1, total: 3, done: false });
+    at3e += c.length;
+    await wait(8);
+    const cur = rowsOf(emp);
+    if (prevRows.some((n, k) => cur[k] !== n)) moved = true;
+    if (prevEls.some((e, k) => emp.options()[k] !== e)) moved = true;
+    t.ok(`語が空: ${i + 1} 回目の到着で、見えている一覧は読めた分と同じ`, cur.join() === expectOf(got3e, "").join(), `${cur.join()} vs ${expectOf(got3e, "").join()}`);
+    prevRows = cur; prevEls = emp.options();
+  }
+  t.ok("語が空のとき、出ている行は動かず作り直さない（末尾に足すだけ）", !moved);
+  f3e.push({ from: 5, skills: [], read: 3, total: 3, done: true });
+  await wait(2);
+
+  // 読み込みが組み直されて（from が 0）届いたら、持っている分を置き換える。指している行は名前で保つ
+  const f4 = stream();
+  const rep = mount({ compact: false, timing: TIMING, raw: () => f4.iter });
+  rep.type("/");
+  f4.push({ from: 0, skills: [sk("a1"), sk("b1"), sk("c1")], read: 3, total: 5, done: false });
+  await wait(15);
+  rep.key("ArrowDown");
+  f4.push({ from: 0, skills: [sk("z0"), sk("a1"), sk("b1"), sk("c1")], read: 4, total: 5, done: false });
+  await wait(5);
+  const onRow = rep.options().find((o) => o.classList.contains("on"));
+  t.ok("置き換えても指している行は名前で保つ", names(rep).join() === "/z0,/a1,/b1,/c1" && onRow?.querySelector(".name").textContent === "/b1",
+    `${names(rep).join()} on=${onRow?.querySelector(".name").textContent}`);
+  f4.push({ from: 4, skills: [], read: 5, total: 5, done: true });
+  await wait(2);
+
+  // 60 秒を過ぎて開き直した: 古い一覧をすぐ出し、裏で読み直す。語は出さず（弧と棒だけ）、揃ったら差し替える
+  let clk = 1000;
+  const f5 = stream();
+  let first5 = true;
+  const re5 = mount({ compact: false, timing: TIMING, now: () => clk, raw: () => { if (first5) { first5 = false; return Promise.resolve([sk("old1"), sk("old2")]); } return f5.iter; } });
+  re5.type("/");
+  await re5.settle();
+  t.ok("最初の読み込みは配列でも出せる", names(re5).join() === "/old1,/old2", names(re5).join());
+  re5.type("");
+  clk += 61_000;
+  re5.type("/");
+  t.ok("開き直しは古い一覧をすぐ出す", names(re5).join() === "/old1,/old2", names(re5).join());
+  await wait(15);
+  t.ok("開き直しの裏の読み直しは弧と棒だけで、語は出さない",
+    re5.list.querySelector(".head")?.querySelector(".sk-mk") !== null && re5.list.querySelector(".head")?.querySelector(".sk-w") === null && re5.list.querySelector(".sk-prog") !== null);
+  f5.push({ from: 0, skills: [sk("new1")], read: 1, total: 2, done: false });
+  await wait(5);
+  t.ok("読み直しの途中は古い一覧のまま", names(re5).join() === "/old1,/old2", names(re5).join());
+  f5.push({ from: 1, skills: [sk("new2")], read: 2, total: 2, done: true });
+  await wait(5);
+  t.ok("揃ったら新しい一覧に差し替える", names(re5).join() === "/new1,/new2", names(re5).join());
+
+  // S7: 読み込み中は一覧に aria-busy、見えない role="status" に「読み込み中」と読めた件数（間引き）を出す
+  {
+    const fs7 = stream();
+    // 試験用の DOM には兄弟を持てる親が無いので、list.after / remove を差して見えない場所の出入りを見る
+    const input7 = el("textarea"); input7.value = "";
+    input7.setSelectionRange = (a, b) => { input7.selectionStart = a; input7.selectionEnd = b; };
+    const list7 = el("ul", "clist"); list7.hidden = true;
+    const placed = [];
+    list7.after = (node) => { placed.push(node); node.remove = () => { placed.length = 0; }; };
+    const slash7 = setupSlashSkills({ input: input7, list: list7, hint: el("div"), timing: { ...TIMING, announce: 30 }, clock: vclock, compact: false, load: () => fs7.iter });
+    const a11y = { list: list7, slash: slash7, get nextSibling() { return placed[0]; } };
+    input7.value = "/"; input7.setSelectionRange(1, 1); input7.dispatchEvent({ type: "input" });
+    await wait(15);
+    const sp = a11y.nextSibling;
+    t.ok("読み込み中の一覧に aria-busy=true", a11y.list.getAttribute("aria-busy") === "true", String(a11y.list.getAttribute("aria-busy")));
+    t.ok("見えない読み上げの場所（role=status）が一覧のすぐ後ろにある", sp?.getAttribute("role") === "status", String(sp?.getAttribute?.("role")));
+    t.ok("読み込み中を読み上げる", sp?.textContent === "スキルを読み込み中です", sp?.textContent);
+    fs7.push({ from: 0, skills: [sk("p1"), sk("p2")], read: 2, total: 5, done: false });
+    fs7.push({ from: 2, skills: [sk("p3")], read: 3, total: 5, done: false });
+    await wait(10);
+    t.ok("届くたびには読み上げない（間引く）", sp.textContent === "スキルを読み込み中です", sp.textContent);
+    await wait(40);
+    t.ok("間引いた後に読めた件数を 1 回読み上げる", sp.textContent === "3 件のスキルを読み込みました", sp.textContent);
+    fs7.push({ from: 3, skills: [sk("p4")], read: 5, total: 5, done: true });
+    await wait(5);
+    t.ok("揃ったら件数を読み上げ、aria-busy を外す", sp.textContent === "4 件のスキルを読み込みました" && a11y.list.getAttribute("aria-busy") === "false", `${sp.textContent} busy=${a11y.list.getAttribute("aria-busy")}`);
+    a11y.slash.destroy();
+    t.ok("destroy で読み上げの場所を外す", a11y.nextSibling !== sp);
+  }
+
+  // S1/S2: 画面が替わる・閉じる・壊れるときの、受け取る側の振る舞い（要らない探索の続きを呼ばせない）
+  {
+    const live = [];   // load が受け取った current と、その流れ
+    const mk = () => { const s = stream(); return s; };
+    let cwdNow = "D:/one";
+    const streams = [];
+    const sw = mount({ compact: false, timing: TIMING, cwd: () => cwdNow,
+      raw: (key, backend) => { const s = mk(); streams.push(s); return s.iter; } });
+    // load の第 3 引数（current）を取るため、setup に直接つなぐ
+    const cur = [];
+    const input = el("textarea"); input.value = "";
+    input.setSelectionRange = (a, b) => { input.selectionStart = a; input.selectionEnd = b; };
+    const list2 = el("ul", "clist"); list2.hidden = true;
+    const s2 = setupSlashSkills({ input, list: list2, hint: el("div"), cwd: () => cwdNow, timing: TIMING, clock: vclock, compact: false,
+      load: (key, b, opt) => { const s = stream(); cur.push({ key, opt, s }); return s.iter; } });
+    input.value = "/"; input.setSelectionRange(1, 1); input.dispatchEvent({ type: "input" });
+    await wait(10);
+    t.ok("load は current を受け取り、読み込み中は true", cur.length === 1 && cur[0].opt.current() === true);
+    cur[0].s.push({ from: 0, skills: [sk("o1")], read: 1, total: 3, done: false });
+    await wait(10);
+    // 作業ディレクトリが替わった（読み込み中）
+    cwdNow = "D:/two";
+    input.value = "/o"; input.setSelectionRange(2, 2); input.dispatchEvent({ type: "input" });
+    await wait(10);
+    t.ok("作業ディレクトリが替わったら、前の読み込みの current は false になり、新しい側が読み込みを始める",
+      cur.length === 2 && cur[0].opt.current() === false && cur[1].opt.current() === true && cur[1].key === "D:/two", `${cur.length}`);
+    cur[1].s.push({ from: 0, skills: [sk("t1")], read: 1, total: 2, done: false });
+    cur[0].s.push({ from: 1, skills: [sk("stale")], read: 2, total: 3, done: false });   // 古い側から届いても、新しい側の一覧に混ざらない
+    await wait(10);
+    t.ok("古い側から届いた分は新しい一覧に混ざらない", list2.children.filter((c) => c.classList.contains("it")).map((c) => c.querySelector(".name").textContent).join() === "", list2.children.length > 0 ? "" : "closed");
+    // 閉じても読み込みは続く（開き直したときに合流する）。destroy では止まる
+    s2.close();
+    t.ok("閉じるだけでは読み込みは止めない（開き直したとき続きから）", cur[1].opt.current() === true);
+    s2.destroy();
+    t.ok("destroy したら current は false（続きを呼ばせない）", cur[1].opt.current() === false);
+    cur[1].s.push({ from: 1, skills: [sk("t2")], read: 2, total: 2, done: true });
+    await wait(10);
+    t.ok("destroy 後に届いても描かない", list2.hidden === true && list2.children.length === 0);
+    streams.length = 0; live.length = 0; void sw;
+  }
+
+  // 読み込みが途中で失敗: 届いた分は残し、失敗を伝える
+  const bad = mount({ compact: false, timing: TIMING, raw: () => ({ async *[Symbol.asyncIterator]() { yield { from: 0, skills: [sk("kept")], read: 1, total: 2, done: false }; throw new Error("x"); } }) });
+  bad.type("/");
+  await wait(15);
+  t.ok("途中で失敗しても届いた分は残し、失敗を伝える", names(bad).join() === "/kept" && bad.list.querySelector(".none") !== null
+    && bad.list.querySelector(".none").textContent !== "一致するスキルがありません");
 }

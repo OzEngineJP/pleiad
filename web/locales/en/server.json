@@ -1056,8 +1056,6 @@
       "skillChoiceFirst": "Multiple definitions share this name; used the one in {{place}} (none chosen, so the first one found).",
       "placeUser": "User",
       "placeHere": "This place",
-      "unresolved": "Cannot fully resolve the context. Check the scan results: {{detail}}",
-      "scanLimit": "scan limit",
       "skillUnsupported": "Agent-specific settings: {{keys}}",
       "manualOnly": "Not invoked automatically. Exposed only in turns where your request contains $name.",
       "instructionsTooLarge": "Instruction files exceed 128 KiB in total. Narrow the search.",
