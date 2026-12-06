@@ -505,6 +505,12 @@ export default async function (t) {
     t.ok('windows のジョブは全部のテストを回さず、release の環境の短い検査だけを毎回ビルドの前に回す', !steps.some(s => /tests\/run\.mjs --jobs 2 --retry-failed 1/.test(s.run ?? '')) && smoke >= 0 && steps[smoke].if == null && /require\('koffi'\)/.test(steps[smoke].run) && builds.every(i => smoke < i));
     const fullTest = releaseTests.steps.find(s => s.run === 'node tests/run.mjs --jobs 2 --retry-failed 1');
     t.ok('release-tests は全部のテストを（test.yml と同じく落ちた suite だけ 1 回流し直して）回す', fullTest != null && fullTest.if == null);
+    // 全部の試験 約 28 分 + compare:web 約 26 分 + 前後で約 56 分。45 分では α（いつも fallback）が compare:web の途中で打ち切られた（0.49.1-alpha.2）
+    const compareWeb = releaseTests.steps.find(s => s.run === 'npm run compare:web');
+    const compareWarn = releaseTests.steps.find(s => /::warning/.test(s.run ?? '') && /compare:web/.test(s.run ?? ''));
+    t.ok('release-tests の上限は、全部の試験 + compare:web が収まる 75 分', releaseTests['timeout-minutes'] === 75, String(releaseTests['timeout-minutes']));
+    t.ok('compare:web が基準を越えても、止めるのは α 以外だけ（α は警告に残して公開を続ける）', compareWeb != null && compareWeb.id != null
+      && compareWeb['continue-on-error'] === "${{ startsWith(env.RELEASE_TAG, 'alpha-') }}" && compareWarn != null && compareWarn.if === `always() && steps.${compareWeb.id}.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')`, JSON.stringify([compareWeb, compareWarn]));
     const macSmokeRuns = macSmoke.steps.map(s => s.run ?? '').join('\n');
     const macBuildRuns = mac.steps.map(s => s.run ?? '').join('\n');
     t.ok('macOS の環境の検査（Release environment smoke・Keychain の検査）は mac-smoke に置き、mac のビルドには置かない', /require\('node-pty'\)/.test(macSmokeRuns) && /npm run test:safe-storage/.test(macSmokeRuns) && !/node-pty|test:safe-storage|tests\/run\.mjs/.test(macBuildRuns));
