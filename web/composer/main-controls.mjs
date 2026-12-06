@@ -254,10 +254,21 @@ export function createMainControls(ports) {
     if (list) ports.renderSessions();
   }
 
-  const connections = createHostConnections({ localHostId: '', local: ports.transport, plus: ports.plusHost ?? null });
+  const baseHost = () => ports.plusHost?.status?.host ?? null;
+  const connections = ports.hostConnections ?? createHostConnections({ localHostId: () => baseHost()?.id ?? '', local: ports.transport, plus: ports.plusHost ?? null });
   const place = createWorkspacePlace({
     connections,
-    localHost: () => ({ id: 'local', name: remoteInfo(globalThis.window?.plyRemote)?.host ?? ports.runtime.hostCaps?.hostName ?? '' }),
+    // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
+    localHost: () => ({
+      id: baseHost()?.id || 'local',
+      name: remoteInfo(globalThis.window?.plyRemote)?.host ?? baseHost()?.name ?? ports.runtime.hostCaps?.hostName ?? '',
+    }),
+    // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。
+    // 会話がどのホストにあっても固定する（別のホストの会話は手元の一覧に無いので、ルーターが知っている会話も数える）
+    mainFixed: () => ports.current != null && ports.current !== ''
+      && (ports.sessions.some(s => s.id === ports.current) || ports.sessionHost?.(ports.current) != null),
+    // 既にある会話のメインは、その会話を持つホストから毎回求める（別のホストの会話を開いても手元へ戻らない）
+    sessionHost: (id) => ports.sessionHost?.(id) ?? null,
     remoteHosts: () => ports.remoteHosts,
     plusHosts: () => ports.plusHost?.status?.hosts ?? null,
     getCwd: () => ports.cwd,
@@ -271,7 +282,11 @@ export function createMainControls(ports) {
 
   function mountControls() {
     controls = ports.chatComposer.useControls({
-      listFolders: ports.sessionStore.listFolders,
+      listFolders: (path) => {
+        const host = place.mainHostId;
+        if (!host || host === 'local') return ports.sessionStore.listFolders(path);
+        return ports.requestHost ? ports.requestHost('listDirs', { path, hostId: host }) : ports.sessionStore.listFolders(path);
+      },
       agentCard: ports.mountAgentCard,
       workspacePlace: ports.mountWorkspacePlace,
       get: () => {
@@ -390,6 +405,8 @@ export function createMainControls(ports) {
 
   return {
     chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
+    mainHostId: () => place.mainHostId,
+    warmHosts: () => place.warmHosts(),
     applyNewChildHosts: (sessionId, hosts) => place.applyNewSession(sessionId, hosts),
     settleChildHosts: (sessionId) => place.settle(sessionId),
   };

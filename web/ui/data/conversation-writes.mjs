@@ -587,7 +587,9 @@ export function createMainConversationSelection(ports) {
     ports.watchTaskRoot(null);
     // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
     const previousRequest = !source ? ports.drafts.get('')?.creationRequest : null;
+    const creationHost = ports.mainHostId?.() ?? 'local';
     const creationRequest = retryRequest ?? previousRequest ?? { requestId: randomId(), includeSession: true, sourceSessionId: source,
+      hostId: creationHost === 'local' ? undefined : creationHost,
       backend: backend ?? chosen.backend, cwd: requestedCwd, status,
       ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) };
     // lazy の欄は作成の約束（requestId）をまだ持たない。送信の時に startNew が作り、その約束で受け取りと作成が揃う
@@ -621,8 +623,10 @@ export function createMainConversationSelection(ports) {
     ports.creatingSession = (async () => {
       try {
         const result = await conversationWrites.create(creationRequest);
+        ports.noteSessionHost?.(result.sessionId, creationHost);
         side.keep(status);
-        if (result.session) ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
+        // 別のホストで作った会話の行は手元の一覧に入れない（手元の一覧は手元の会話だけ。入れると手元の会話に見え、メインの固定の判定も揺れる）
+        if (result.session && creationHost === 'local') ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
         draft.created = draft.sessionId = result.sessionId;
         const childHostsSaved = sendDraftSettings(draft, result.sessionId, creationRequest.cwd, { inherited: Boolean(creationRequest.sourceSessionId) });
         let opening;
@@ -631,7 +635,7 @@ export function createMainConversationSelection(ports) {
           // 作っている間に書いた字は、終わった時点で欄にあるものがそのまま、この会話の下書きになる
           if (result.session) state.mode = result.session.mode;
           const transferDraft = Boolean($('prompt').value || state.attached.length);
-          opening = select(result.sessionId, { fresh: true }).then(() => {
+          opening = select(result.sessionId, { fresh: true, hostId: creationHost }).then(() => {
             if (transferDraft && state.current === result.sessionId) ports.saveDraft().catch(() => {});
           }).catch(() => {});
           if (state.current === result.sessionId) ports.dropBlankDraft();
@@ -694,11 +698,23 @@ export function createMainConversationSelection(ports) {
     return Boolean(r) && r.messages.length === r.k + 1;
   }
 
-  async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false } = {}) {
-    if (state.busy || (id === state.current && keepUpTo === undefined && !reload && !retry)) return;
+  async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false, hostId = null } = {}) {
+    const targetHost = hostId ?? ports.hostOfSession?.(id) ?? 'local';
+    const currentHost = ports.currentHostId?.() ?? 'local';
+    const sameTarget = id === state.current && targetHost === currentHost;
+    if (state.busy || (sameTarget && keepUpTo === undefined && !reload && !retry)) return;
+    if (targetHost !== 'local') {
+      const resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
+      if (resolved && resolved.kind !== 'open') {
+        const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
+        sys(html.t("chat.sys.historyFailed", { error: reason }));
+        return;
+      }
+    }
+    ports.setCurrentHost?.(targetHost, id);
     // 利用者・他の入口が別の会話を選んだ。開く途中の openConversation（子のモーダルを開くはずの呼び出し）は、後から重ねずに終わる
     if (!viaOpen && keepUpTo === undefined && !reload && !retry) openGate.interrupt();
-    const quiet = reload && !retry && id === state.current && keepUpTo === undefined && !state.loadingSession;
+    const quiet = reload && !retry && sameTarget && keepUpTo === undefined && !state.loadingSession;
     if (keepUpTo === undefined && !quiet && !fresh && !keepDrawer) ports.setDrawer(false);
     if (keepUpTo === undefined && !quiet) {
       // 開き直し: 先に空にして「読み込み中」。切り替え（keepUpTo）は剥がれた後に一緒に描くので、ここでは触らない
@@ -773,19 +789,31 @@ export function createMainConversationSelection(ports) {
    * - 待ちの間（会話の読み込み・タスクの行・最初の描画）に、後の openConversation や利用者の選び直し（select）があれば、前の呼び出しは何もせずに終わる
    *   （順番札 openGate）。最後に呼んだ会話だけが開く。待ちの間に利用者がモーダルを閉じた・別の子へ替えたときも、その子の筋へは送らない
    */
-  async function openConversation(id, { jump = null, keepDrawer = false } = {}) {
+  async function openConversation(id, { jump = null, keepDrawer = false, hostId = null, issuerHostId = null } = {}) {
     if (!id) return false;
+    let resolvedHost = hostId ?? null;
+    if (ports.resolveConversationTarget && (hostId !== null || issuerHostId !== null)) {
+      const resolved = ports.resolveConversationTarget({ hostId, sessionId: id, issuerHostId });
+      if (resolved.kind !== 'open') {
+        const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
+        sys(html.t("chat.sys.historyFailed", { error: reason }));
+        return false;
+      }
+      resolvedHost = resolved.hostId;
+    }
+    if (resolvedHost) ports.noteSessionHost?.(id, resolvedHost);
     const ticket = openGate.begin();
-    const route = childRoute(id, state.sessions);
+    const route = resolvedHost && resolvedHost !== 'local' ? null : childRoute(id, state.sessions);
     const dialog = $('workDialog');
     if (!route) {
       if (dialog.open) dialog.close();
-      if (jump && id === state.current && !state.loadingSession) {
+      const sameHost = !resolvedHost || resolvedHost === (ports.currentHostId?.() ?? 'local');
+      if (jump && id === state.current && sameHost && !state.loadingSession) {
         if (ports.narrowView.matches) ports.setDrawer(false);
         ports.revealMessage(jump);
         return true;
       }
-      await select(id, { ...(jump ? { jump } : {}), keepDrawer, viaOpen: true });
+      await select(id, { ...(jump ? { jump } : {}), keepDrawer, viaOpen: true, ...(resolvedHost ? { hostId: resolvedHost } : {}) });
       return !ticket.stale() && state.current === id && !state.loadingSession && composerWait.mode !== 'failed';
     }
     if (ports.narrowView.matches && !keepDrawer) ports.setDrawer(false);

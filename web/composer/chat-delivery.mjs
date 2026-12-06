@@ -285,8 +285,9 @@ export function createChatDelivery(ports) {
   }
 
   function initDelivery() {
+    const writesTransport = ports.hostTransport ?? ports.transport;
     delivery = ports.createConversationDelivery({
-      storage: ports.readStorage, commands: ports.conversationRequests, generation: () => ports.transport.generation,
+      storage: ports.readStorage, commands: ports.conversationRequests, generation: () => writesTransport.generation,
       settleSend: id => conversationWrites.settleSend(id),
       changed(id, messages) {
         if (ports.current === id) syncOutboxRows(messages);
@@ -295,7 +296,7 @@ export function createChatDelivery(ports) {
     });
     ({ outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt,
       getReceipt: receiptFor, sending: sendingIds, local: unsentLocal } = delivery);
-    conversationWrites = ports.createConversationWrites(ports.transport, { outboxes,
+    conversationWrites = ports.createConversationWrites(writesTransport, { outboxes,
       onAccepted: (id, messages) => { if (ports.current === id) syncOutboxRows(messages); } });
     return { outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites };
   }

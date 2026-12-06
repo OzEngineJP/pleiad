@@ -171,12 +171,17 @@ function FolderSection({ state }: { state: PlaceState }) {
 
   const chooseFolder = async () => {
     setError('');
-    // デスクトップ版は OS のダイアログ。ブラウザー版はサーバーが返す一覧を面の中で辿る
+    // デスクトップ版でメインが手元のときだけ OS のダイアログ（選んだ値も verify で確かめてから保存する）。
+    // 別のホストやブラウザー版は、メインのホストの一覧を辿る FolderBrowser を開く
     const desktop = (window as Loose).plyDesktop;
-    if (desktop?.chooseFolder) {
+    const mainIsLocal = !d.place || d.place.mainHostId === d.place.localHostId;
+    if (mainIsLocal && desktop?.chooseFolder) {
       const picked = await desktop.chooseFolder().catch(() => null);
       const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
-      if (chosen) commit(chosen);
+      if (chosen) {
+        if (inputRef.current) inputRef.current.value = chosen;
+        void verify(chosen);
+      }
       return;
     }
     setBrowseFrom({ dir: cwd, n: (browseFrom?.n ?? 0) + 1 });

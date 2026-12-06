@@ -80,7 +80,7 @@ export function bindGitPanelShortcut(toggle, canOpen, signal) {
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, mountVisualization, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, mountPreviewState, mountVisualization, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews, fetchForSession = (_sid, path, init) => fetch(path, init) }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const listen = (type, handler, capture = false) => document.addEventListener(type, handler, { signal, capture });
@@ -191,7 +191,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   /** ツリーの 1 フォルダーを読む（開いたとき・続き）。読める範囲はプレビューと同じ口（/file-preview の list=1）が決める */
   async function listFolder(node, offset = 0) {
     const params = new URLSearchParams({ path:node.id, list:'1', ...(offset ? { offset:String(offset) } : {}), ...(context.sessionId ? { sessionId:context.sessionId } : {}) });
-    const response = await fetch(`/file-preview?${params}`, { credentials:'same-origin' });
+    const response = await fetchForSession(context.sessionId, `/file-preview?${params}`, { credentials:'same-origin' });
     if (response.status === 401) throw new Error(t('filePreview.error.auth'));
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error?.message || t('filePreview.treeLoadFailed'));
@@ -393,7 +393,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   async function request(raw, base, signal = abort?.signal, resource = false) {
     const params = new URLSearchParams({ path:raw, ...(context.sessionId ? { sessionId:context.sessionId } : {}), ...(context.at ? { at:context.at } : {}), ...(base ? { base } : {}), ...(resource ? { resource:'1' } : {}) });
-    const response = await fetch(`/file-preview?${params}`, { signal, credentials:'same-origin' });
+    const response = await fetchForSession(context.sessionId, `/file-preview?${params}`, { signal, credentials:'same-origin' });
     if (response.status === 401) throw new Error(t('filePreview.error.auth'));
     const data = await response.json();
     if (!response.ok) { const error = new Error(data.error?.message || t('filePreview.error.load')); error.path = data.path; throw error; }
@@ -746,7 +746,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
         }
         if (!VIZ_HASH.test(viz.hash ?? '')) return;
         const query = new URLSearchParams({ hash:viz.hash ?? '', entry:viz.entry ?? '' });
-        const res = await fetch(`/_pleiad/s/${encodeURIComponent(sessionId)}/api/viz?${query}`, { credentials:'same-origin', cache:'no-store' });
+        const res = await fetchForSession(sessionId, `/_pleiad/s/${encodeURIComponent(sessionId)}/api/viz?${query}`, { credentials:'same-origin', cache:'no-store' });
         if (!res.ok) throw Object.assign(new Error('read-failed'), { code:'read-failed' });
         const content = await res.text();
         downloadVisualization({ path:target.path, title:viz.title ?? target.title, content });

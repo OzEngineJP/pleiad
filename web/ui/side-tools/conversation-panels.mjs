@@ -50,7 +50,8 @@ export function createConversationPanels(dependencies) {
     },
     useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
     jump: jumpToConversation, showMenu, notify,
-    getCapabilities: () => runtime.hostCaps,
+    getCapabilities: () => hostStartup?.capabilitiesFor?.(dependencies.currentHostId?.()) ?? runtime.hostCaps,
+    fetchForSession: dependencies.fetchForSession,
     onLayout: () => { requestAnimationFrame(dependencies.relayoutBranchesStill); paintBrowserEntries(); },
     onMotion: (progress, phase, pixels) => browserEntry?.motion?.(progress, phase, pixels),
     osActions: () => runtime.osActions === true,
@@ -433,10 +434,10 @@ export function createConversationPanels(dependencies) {
         if (!row.mergeSessionId) return null;
         const title = state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '';
         const messageId = randomId();
-        await transport.request('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
+        await requestHost('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
         return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId };
       },
-      unask: (sent) => transport.request('messageAction', { sessionId: sent.sessionId, messageId: sent.messageId, action: 'cancel' }).then(() => true, () => false),
+      unask: (sent) => requestHost('messageAction', { sessionId: sent.sessionId, messageId: sent.messageId, action: 'cancel' }).then(() => true, () => false),
       archive: sideTools.worktrees.archive,
       restore: (row, ref, sessionId = state.current) => sideTools.worktrees.restore(sessionId, ref).then(() => true, () => false),
     };
