@@ -67,7 +67,7 @@ function within(p, ms, label) {
   ]);
 }
 
-async function harness({ hostKind, devicesPerHost = 8, capabilities } = {}) {
+async function harness({ hostKind, devicesPerHost = 8, sharedHost, capabilities } = {}) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-shared-host-')));
   const dataDir = path.join(scratch, 'data');
   const plus = await startFakePlus();
@@ -90,7 +90,8 @@ async function harness({ hostKind, devicesPerHost = 8, capabilities } = {}) {
   const session = { snapshot: () => ({ signedIn: true, account }), getIdToken: async () => plus.issueIdToken(UID), client, setHost: () => {}, onChange: () => {} };
   const issuer = createTicketIssuer({ request: (method, p, body) => client.request(method, p, { body }), admission: () => 2 });
   const plusLink = createPlusLink({ session, verifier, issuer, ticketVerifier: createTicketVerifier({ keysUrl: () => plus.ticketKeysUrl }),
-    remote, browserOrigin: ORIGIN, log: () => {}, ...(capabilities !== undefined ? { capabilities } : {}) });
+    remote, browserOrigin: ORIGIN, log: () => {},
+    ...(sharedHost !== undefined ? { sharedHost } : {}), ...(capabilities !== undefined ? { capabilities } : {}) });
   remote.setPlusProvider(plusLink.provider);
   const sync = async (limits = account.limits) => {
     const r = await remote.status();
@@ -123,9 +124,17 @@ async function harness({ hostKind, devicesPerHost = 8, capabilities } = {}) {
 const deniedWith = (r, reason) => r?.denied === true && r?.reason === reason;
 
 export default async function (t) {
-  // ---- 1) 受け入れ（ふつうの PC のホスト。オーナーは承認の窓が要るが、メンバーは窓なしで入る）
+  // ---- 1) 受け入れ（宣言 OFF の既定では断る。ON ならふつうの PC のホストでもメンバーは窓なしで入る）
   {
-    const h = await harness();
+    const hOff = await harness();
+    try {
+      const refused = await hOff.member(generateKeyPair());
+      t.ok('宣言 OFF（既定）: メンバーの券をホスト側でも denied account で断り、端末を作らない',
+        deniedWith(refused, 'account') && (await hOff.rows()).length === 0, JSON.stringify(refused));
+    } finally { await hOff.close(); }
+  }
+  {
+    const h = await harness({ sharedHost: true });
     try {
       const key = generateKeyPair();
       const first = await within(h.member(key), 15_000, 'メンバーの受け入れ');
@@ -158,7 +167,7 @@ export default async function (t) {
 
   // ---- 1b) 台数: メンバーの端末の別枠。オーナーの devicesPerHost には数えず、オーナーの枠が満杯でもメンバーは入る
   {
-    const h = await harness({ hostKind: 'cloud', devicesPerHost: 1 });
+    const h = await harness({ hostKind: 'cloud', devicesPerHost: 1, sharedHost: true });
     try {
       const owner = await within(h.admit(generateKeyPair(), { uid: UID }), 15_000, 'オーナーの受け入れ');
       t.ok('台数 1 のオーナーは 1 台目が入る', Boolean(owner?.deviceId) && !owner.denied, JSON.stringify(owner));
@@ -181,7 +190,7 @@ export default async function (t) {
       t.ok('宣言 OFF（既定）: host の券の申し込みに capabilities を載せない',
         hostTickets.length > 0 && hostTickets.every(x => x.capabilities === undefined), JSON.stringify(hostTickets.map(x => x.capabilities ?? null)));
     } finally { await hOff.close(); }
-    const h = await harness({ capabilities: SHARED_HOST_CAPABILITIES_ON });
+    const h = await harness({ sharedHost: true });
     try {
       const hostTickets = h.plus.state.tickets.filter(x => x.purpose === 'host');
       t.ok('宣言 ON: host の券の申し込みに capabilities.sharedHost: true が載る（載せない古いホストは Plus が非オーナーを通さない）',
@@ -586,6 +595,7 @@ async function runServerIntegration(t) {
       env: {
         PLEIAD_BACKENDS: 'fake',
         PLEIAD_PLUS_API: plus.url,
+        PLEIAD_TEST_SHARED_HOST: '1',
         PLEIAD_SHARED_RECHECK_MS: '80',
         PLUS_EXTERNAL_CAPTURE: capture,
         PLEIAD_OS_OPEN: 'dry',

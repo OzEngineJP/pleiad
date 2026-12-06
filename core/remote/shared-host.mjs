@@ -15,8 +15,8 @@
 //   ・非オーナーが入っていないワークスペースの会話を名指したときの断りは core/ops/workspace-scope.mjs の firstOutsideSession
 
 /**
- * 共有ホストの宣言のスイッチ（ここ 1 か所）。false の間、ホストは Plus へ capabilities.sharedHost を送らない
- * ＝Plus はメンバーを通さない（受け入れのコード・試験はそのまま。試験は SHARED_HOST_CAPABILITIES_ON を渡して ON で走らせる）。
+ * 共有ホストの宣言と受け入れのスイッチ（ここ 1 か所）。false の間、ホストは Plus へ capabilities.sharedHost を送らず、
+ * plus-link.mjs の受け入れでもメンバーの券を account で断る（試験は sharedHost: true / SHARED_HOST_CAPABILITIES_ON を渡して ON で走らせる）。
  * メンバーのターンにオーナーのどこまでの権限を渡すか（B1）が決まるまで OFF のままにする（docs/specs/remote-relay.md「共有ホスト」）
  */
 export const SHARED_HOST_DECLARED = false;

@@ -638,11 +638,6 @@ export const backend = {
         const abort = signal?.signal;
         if (abort?.aborted) { stop(); resolve(); } else abort?.addEventListener?.("abort", () => { stop(); resolve(); }, { once: true });
       });
-      if (signal?.signal?.aborted) {
-        if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.updateSecrets = null; }
-        emit({ type: "turnResult", outcome: "aborted" });
-        return { sessionId: id };
-      }
     }
     const limitTurn = plain || /^(?:echo|ply|steps):/.test(text) ? null : /\bLIMIT_TURN:(\d+)/.exec(text)?.[1];
     if (!plain && (text.startsWith('limit ') || limitTurn)) {
@@ -651,6 +646,11 @@ export const backend = {
       emit({ type: 'turnResult', outcome: 'limited', resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
         window: 'five_hour' });
       if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.updateSecrets = null; }
+      return { sessionId: id };
+    }
+    if (holdTurn && signal?.signal?.aborted) {
+      if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.updateSecrets = null; }
+      emit({ type: "turnResult", outcome: "aborted" });
       return { sessionId: id };
     }
     // 発言の id は先に決めておき、text.end に載せる（履歴と同じ id で分岐の起点になる）
