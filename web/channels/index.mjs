@@ -62,7 +62,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     if (!hostId || hostId === 'local') return invokeBase(op, args);
     if (invokeOnBase) return invokeOnBase(hostId, op, args);
     if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args);
-    return invokeBase(op, args);
+    throw new Error(`No remote transport for host "${hostId}"`);
   };
   host.invoke = (op, args = {}) => (viewHostId && viewHostId !== 'local'
     ? host.invokeOn(viewHostId, op, args)

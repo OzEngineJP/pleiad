@@ -253,16 +253,18 @@ export default async function (t) {
     // チャンネル設定・ルーティンの止め/再開・投稿検索は行のホスト／手元へ送る
     const sent = [];
     let viewHostId = 'studio';
-    const invokeBase = async (op, args = {}) => {
-      sent.push({ via: 'base', op, args });
-      if (op === 'routines.list') return { routines: [{ id: 'r1', name: 'Daily', channelId: 'c1', paused: false }] };
-      if (op === 'channels.search') return { hits: [] };
+    const actionsForHost = createChannelActions(async (command, payload = {}) => {
+      sent.push({ command, ...payload });
+      if (command === 'invoke' && payload.op === 'routines.list') return { routines: [{ id: 'r1', name: 'Daily', channelId: 'c1', paused: false }] };
+      if (command === 'invoke' && payload.op === 'channels.search') return { hits: [] };
       return {};
-    };
+    });
     const host = {
-      invokeBase,
-      invokeOn: (hostId, op, args = {}) => invokeBase(op, hostId && hostId !== 'local' ? { ...args, hostId } : args),
-      invoke: (op, args = {}) => invokeBase(op, viewHostId && viewHostId !== 'local' ? { ...args, hostId: viewHostId } : args),
+      invokeBase: actionsForHost.invoke,
+      invokeOn: actionsForHost.invokeOn,
+      invoke: (op, args = {}) => (viewHostId && viewHostId !== 'local'
+        ? actionsForHost.invokeOn(viewHostId, op, args)
+        : actionsForHost.invoke(op, args)),
     };
     // openChannelSettings（DM）: studio 表示中に手元 DM を保存 → hostId なし（手元）へ送る。逆も
     const prevBody = document.body;
@@ -283,9 +285,10 @@ export default async function (t) {
       remoteDlg.children[0].onsubmit({ preventDefault() {} });
       await Promise.resolve();
       const updates = sent.filter((s) => s.op === 'channels.update');
-      t.ok('ほかのホストを開いたまま手元の DM 設定を保存すると手元へ送り、逆もそのホストへ送る',
-        updates.length === 2 && !('hostId' in updates[0].args) && updates[0].args.channelId === 'dm1'
-        && updates[1].args.hostId === 'studio' && updates[1].args.channelId === 'dm2', JSON.stringify(updates));
+      t.ok('ほかのホストを開いたまま手元の DM 設定を保存すると手元へ送り、逆も外側の hostId でそのホストへ送る',
+        updates.length === 2
+        && !('hostId' in updates[0]) && !('hostId' in updates[0].args) && updates[0].args.channelId === 'dm1'
+        && updates[1].hostId === 'studio' && !('hostId' in updates[1].args) && updates[1].args.channelId === 'dm2', JSON.stringify(updates));
     } finally {
       document.createElement = origCreateElement;
       document.body = prevBody;
@@ -296,7 +299,8 @@ export default async function (t) {
     const rStore = createRoutineStore(host);
     await rStore.refresh();
     const listCall = sent.find((s) => s.op === 'routines.list');
-    t.ok('ルーティンの一覧読み込みは、ほかのホスト表示中でも手元へ送る', Boolean(listCall) && !('hostId' in listCall.args));
+    t.ok('ルーティンの一覧読み込みは、ほかのホスト表示中でも手元へ送る',
+      Boolean(listCall) && !('hostId' in listCall) && !('hostId' in listCall.args));
 
     const panel = new N('div');
     const secCh = new N('div');
@@ -343,7 +347,8 @@ export default async function (t) {
     const searchCall = sent.find((s) => s.op === 'channels.search');
     const pauseCall = sent.find((s) => s.op === 'routines.pause');
     t.ok('ほかのホスト表示中でも、脇の投稿検索とルーティンの一時停止は手元（invokeBase）へ送る',
-      Boolean(searchCall) && !('hostId' in searchCall.args) && Boolean(pauseCall) && !('hostId' in pauseCall.args),
+      Boolean(searchCall) && !('hostId' in searchCall) && !('hostId' in searchCall.args)
+      && Boolean(pauseCall) && !('hostId' in pauseCall) && !('hostId' in pauseCall.args),
       JSON.stringify({ searchCall, pauseCall }));
   } finally {
     menuEnv.restore();

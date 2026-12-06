@@ -57,6 +57,10 @@ function ambiguousId(kind, hosts) {
   return Object.assign(new Error(`${kind} id is held by more than one host`), { code: 'ambiguous-id', hosts });
 }
 
+function unknownId(kind) {
+  return Object.assign(new Error(`${kind} id has no known host`), { code: 'unknown-id' });
+}
+
 /**
  * @param {object} o
  * @param {() => string} [o.localHostId]
@@ -116,13 +120,17 @@ export function createHostRouter({
   }
 
   /**
-   * id の持ち主のホスト。知らない id は今のホスト。複数のホストが同じ id を持つときは、どちらかへ黙って送らない
+   * id の持ち主のホスト。記録の無い id は、手元を開いているときは手元へ送り、ほかのホストを開いているときは送らず失敗にする
+   * （allowUnknownRemote が真の shell 停止だけ今のホスト）。複数のホストが同じ id を持つときは、どちらかへ黙って送らない
    * （承認・秘密の回答を別のホストへ渡さない）。明示の hostId があっても、持ち主ではないホストへは渡さない。
    * shell の止めだけは、今のホストが持っていればそれを選ぶ
    */
-  function hostOfId(table, id, kind, { preferCurrent = false, explicitHost = null } = {}) {
+  function hostOfId(table, id, kind, { preferCurrent = false, explicitHost = null, allowUnknownRemote = false } = {}) {
     const holders = id ? table.of(id) : [];
-    if (holders.length === 0) return currentHostId;
+    if (holders.length === 0) {
+      if (!allowUnknownRemote && currentHostId !== 'local') throw unknownId(kind);
+      return currentHostId;
+    }
     if (holders.length === 1) return holders[0];
     if (explicitHost && holders.includes(explicitHost)) return explicitHost;
     if (preferCurrent && holders.includes(currentHostId)) return currentHostId;
@@ -136,7 +144,7 @@ export function createHostRouter({
     if (command === 'invoke' && args?.op === 'secrets.answerRequest') {
       return hostOfId(secretRequestHosts, args?.args?.requestId, 'secret request', { explicitHost });
     }
-    if (command === 'stopShell') return hostOfId(shellRunHosts, args?.runId, 'shell run', { preferCurrent: true, explicitHost });
+    if (command === 'stopShell') return hostOfId(shellRunHosts, args?.runId, 'shell run', { preferCurrent: true, explicitHost, allowUnknownRemote: true });
     if (explicitHost) return explicitHost;
     const inner = command === 'invoke' ? args?.args : null;
     const sid = args?.sessionId ?? inner?.sessionId;
