@@ -4567,7 +4567,6 @@
       }
     },
     "effort": {
-      "label": "思考",
       "conversation": "会話の既定",
       "unset": "未設定",
       "tierDefault": "レベルの既定",
