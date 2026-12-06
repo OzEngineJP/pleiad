@@ -7,13 +7,34 @@
   if (!bridge) return;
   const info = __PLY_INFO__;
   const listeners = new Set();
+  const accountListeners = new Set();
   let last = null;
+  let lastAccount = null;
+  const waiting = new Map();
+  let nextId = 0;
   const receive = (text) => {
     let m; try { m = JSON.parse(text); } catch (_) { return; }
     if (m && m.type === 'status') { last = m.status; for (const fn of listeners) { try { fn(last); } catch (_) {} } }
+    else if (m && m.type === 'account') { lastAccount = m.state; for (const fn of accountListeners) { try { fn(lastAccount); } catch (_) {} } }
+    else if (m && m.kind === 'reply' && waiting.has(m.id)) { const done = waiting.get(m.id); waiting.delete(m.id); done(m.result); }
   };
   Object.defineProperty(window, __PLY_RECEIVER__, { value: receive, writable: false, configurable: false, enumerable: false });
   const post = (type, extra) => bridge.postMessage(JSON.stringify(Object.assign({ type }, extra || {})));
+  const ask = (type, extra) => new Promise((resolve) => {
+    const id = ++nextId;
+    waiting.set(id, resolve);
+    post(type, Object.assign({ id }, extra || {}));
+    setTimeout(() => { if (waiting.delete(id)) resolve(null); }, 120000);
+  });
+  const account = Object.freeze({
+    state: () => lastAccount ? Promise.resolve(lastAccount) : ask('account.state'),
+    onState: (fn) => { accountListeners.add(fn); if (lastAccount) { try { fn(lastAccount); } catch (_) {} } return () => accountListeners.delete(fn); },
+    login: () => ask('account.login'),
+    logout: () => ask('account.logout'),
+    openAccount: () => ask('account.open'),
+    billingAction: (action) => ask('account.billingAction', { action }),
+    openBilling: (index) => ask('account.openBilling', index === undefined ? {} : { index }),
+  });
   const api = Object.freeze({
     hostId: info.hostId, hostName: info.hostName, relay: info.relay, device: info.device, shell: 'mobile',
     status: () => Promise.resolve(last),
@@ -22,6 +43,8 @@
     backToHosts: () => post('back'),
     closeWindow: () => post('back'),
     setTheme: (dark, colors) => post('theme', { dark: dark === true, top: String((colors && colors.top) || ''), bottom: String((colors && colors.bottom) || '') }),
+    account,
+    openPair: () => { post('pair.open'); return Promise.resolve(); },
   });
   Object.defineProperty(window, 'plyRemote', { value: api, writable: false, configurable: false, enumerable: false });
   Object.defineProperty(window, 'backToHosts', { value: api.backToHosts, writable: false, configurable: false, enumerable: false });

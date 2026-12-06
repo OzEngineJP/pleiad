@@ -46,7 +46,7 @@ node tests/run.mjs mobile-shell
 node tests/run.mjs mobile-web
 ```
 
-`PLEIAD_INTEROP=on` を付けると、Node が無い場合も往復試験を黙って省略しない。シミュレーターでは QR カメラを使えないので、ペアリング用リンクを貼り付けて接続する。Xcode では `npm run open:ios` から App スキームを開ける。
+`PLEIAD_INTEROP=on` を付けると、Node が無い場合も往復試験を黙って省略しない。起動するとチャットを開く（ホストの追加は Web の設定 › ワークスペース）。シミュレーターでは Plus にログインして接続する。Xcode では `npm run open:ios` から App スキームを開ける。
 
 ## TestFlight への自動の配布
 
@@ -86,9 +86,9 @@ Secrets は Environment `release` に置く。秘密ファイルはリポジト�
 
 App Store Connect で処理が終わった後、内部テスターのグループにビルドを追加する。招待先の iPad に TestFlight を入れ、招待を受けて Pleiad をインストールする。外部テスターへ配る場合はベータ版の審査も必要になる。[内部テスターを招待](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
 
-- ホストの QR を読み、双方の 6 桁のコードを確認して承認する。カメラ拒否・キャンセル・貼り付け・外部の `pleiad://pair` リンクも試す。
+- 起動してチャットが開くこと（PC が無ければクラウドホストを起こして待つこと）、初回に出る 6 桁のコードをホストで承認することを確かめる。ログインしていない・ホストが無いときの表示も見る。
 - 会話の表示・送信、添付の選択と保存、可視化の別窓、外部リンク、縦横の回転・キーボード・Split View を試す。
-- 背面・画面ロック・Wi-Fi の切替後に戻り、接続と最後の会話が復帰するか見る。再起動、一旦一覧へ戻った後の起動、端末の失効、ホスト削除も試す。
-- WKWebView のループバックで `isSecureContext`・`crypto.randomUUID()`・Cookie・WebSocket が動くか確認する（[docs/specs/mobile.md](specs/mobile.md#ホストの選択と表示)）。端末移行後は Keychain の鍵が移らず、再ペアリングすることを確かめる。
+- 背面・画面ロック・Wi-Fi の切替後に戻り、接続と最後の会話が復帰するか見る。再起動、一旦チャットを離れた後の起動、端末の失効、ホスト削除も試す。
+- WKWebView のループバックで `isSecureContext`・`crypto.randomUUID()`・Cookie・WebSocket が動くか確認する（[docs/specs/mobile.md](specs/mobile.md#起動とホストの表示)）。端末移行後は Keychain の鍵が移らず、再ペアリングすることを確かめる。
 
 Windows では UIKit・WebKit・AVFoundation・Security の型検査と署名を実行できない。Swift の核と JS の試験が通っても、アプリ全体のビルド・Keychain の試験は macOS CI、カメラ・中断復帰・配布は実機で初めて確かめられる。

@@ -114,6 +114,7 @@ public enum LinkRules {
         case "unknown-host": return "removed"
         case "plus-no-relay": return "blocked"
         case "plus-paused": return "paused"
+        case "host-offline": return "host-offline"
         default: return "offline"
         }
     }

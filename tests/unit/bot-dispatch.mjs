@@ -128,7 +128,7 @@ export default async function (t) {
         const memory = { turnContext: async (args) => { memoryCalls.push(args); return { notes: [...memoryNotes], memRev: 0, delivered: [], snapshotDue: false }; } };
         const d = createDispatcher({ channels, bots, memory, host, ...(brain ? { brain } : {}) });
         dRef = d;
-        return { d, memoryCalls, posts, threads, sessions, steers, emitted, started, aborted, steeredPresents, turn, turns, control, channel, host, setAccept: (f) => { accept = f; } };
+        return { d, memoryCalls, posts, threads, sessions, steers, emitted, started, aborted, steeredPresents, turn, turns, control, channel, channels, host, setAccept: (f) => { accept = f; } };
       };
       const statusOf = async (w, postId) => (await w.d.inbox.list({})).find((i) => i.postId === postId)?.status;
       const tick = () => sleep(60);
@@ -390,6 +390,179 @@ export default async function (t) {
           && (narrowed ? calls.length === 1 && JSON.stringify(calls[0]) === JSON.stringify({ sid: 's2', hosts: ['a'] })
             : calls.length === 0 && w.sessions.s2.childHosts === undefined),
         JSON.stringify({ calls, sessions: w.threads['c_1/p_root'].sessions }));
+      }
+      // U-3-3b 後続（review 2・5・6・8・9）: 部分失敗での予約の戻し・予約の掃除が投げても止めない・モードの別名・片付けの失敗のログ・bot 同士の呼び出しの 0 台
+      {
+        const mkdir = (n) => fs.mkdir(path.join(tmp, `u33b2-${n}`), { recursive: true }).then(fs.realpath);
+        const [dirA, dirB, dirC, outside] = [await mkdir('a'), await mkdir('b'), await mkdir('c'), await mkdir('outside')];
+        const backendModes = { default: { id: 'default', scope: 'workspace', autonomy: 'ask' }, bypass: { id: 'bypass', scope: 'full', autonomy: 'never', aliases: ['yolo'] } };
+        const botDef = (id, name) => ({ id, name, icon: '🦉', backend: 'fake', mode: 'default', folders: [dirA, dirB, dirC].map((p) => ({ path: p, access: 'rw' })) });
+        // 各場面で新しい世界を作る（前の場面のターンが動いたまま残らないように）
+        const fresh = () => {
+          const w = world('none', { more: true, modes: { b_1: { id: 'default', label: '通常' }, b_2: { id: 'default', label: '通常' } } });
+          w.d.bots.get = async ({ botId }) => (botId === 'b_1' ? botDef('b_1', 'Owl') : botId === 'b_2' ? botDef('b_2', 'Lynx') : null);
+          w.host.getBackend = () => ({ id: 'fake', modes: () => backendModes });
+          Object.assign(w.sessions.s1, { cwd: dirA, backend: 'fake', mode: 'default' });
+          w.turns.clear();
+          w.reservedLog = [];
+          w.host.reserveCwd = async (sid, cwd) => { w.reservedLog.push(cwd); w.sessions[sid].nextSettings = cwd === w.sessions[sid].cwd ? null : { backend: 'fake', cwd }; };
+          w.failChildHosts = false;
+          w.hostCalls = [];
+          w.host.setChildHosts = async (sid, hosts) => {
+            w.hostCalls.push({ sid, hosts });
+            if (w.failChildHosts) throw new Error('disk full');
+            w.sessions[sid].childHosts = hosts === null ? null : { hosts };
+          };
+          let seq = 0;
+          w.d.bots.createSession = async ({ botId, threadId }) => {
+            const sessionId = `s_u33b2_${botId}_${++seq}`;
+            w.sessions[sessionId] = { cwd: dirA, backend: 'fake', mode: 'default', bot: { botId, kind: 'thread', channelId: 'c_1', threadId, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+            return { sessionId };
+          };
+          w.host.deleteUnsent = async () => {};
+          w.host.store.removeSession = async (id) => { delete w.sessions[id]; };
+          w.place = (extra) => w.d.setThreadPlace({ channelId: 'c_1', threadId: 'p_root', botId: 'b_1', ...extra });
+          return w;
+        };
+        // dispatch のログ（console.error）を集める
+        const logged = [];
+        const quiet = async (fn) => {
+          const original = console.error;
+          console.error = (...a) => { logged.push(a.map(String).join(' ')); };
+          try { return await fn(); } finally { console.error = original; }
+        };
+        const human = (id, threadId, text, mentions = ['b_1'], at = 9000) => ({ id, channelId: 'c_1', threadId, author: { kind: 'human' }, text, mentions, at, reactions: {} });
+        const outcome = (promise) => promise.then(() => 'ok', (e) => e.message);
+
+        // 2: 予約が通った後に後段（setChildHosts・threads.update）が失敗したら、予約を元へ戻す。元のエラーは返す。placeChoice は残さない
+        {
+          const w = fresh();
+          w.failChildHosts = true;
+          const a = await quiet(() => outcome(w.place({ cwd: dirB, childHosts: ['h1'] })));
+          t.ok('U-3-3b 後続 2: 予約の後に setChildHosts が失敗したら、予約を今のフォルダーへ戻し、元のエラーを返し、placeChoice を残さない',
+            a === 'disk full' && w.sessions.s1.nextSettings === null && w.reservedLog.join('|') === [dirB, dirA].join('|') && w.threads['c_1/p_root'].placeChoice === undefined,
+            JSON.stringify({ a, next: w.sessions.s1.nextSettings, reserved: w.reservedLog, choice: w.threads['c_1/p_root'].placeChoice }));
+
+          w.failChildHosts = false;
+          w.reservedLog.length = 0;
+          const realUpdate = w.channels.threads.update;
+          w.channels.threads.update = async () => { throw new Error('write failed'); };
+          const b = await quiet(() => outcome(w.place({ cwd: dirB }))).finally(() => { w.channels.threads.update = realUpdate; });
+          t.ok('U-3-3b 後続 2: 予約の後に threads.update が失敗したときも、予約を今のフォルダーへ戻す',
+            b === 'write failed' && w.sessions.s1.nextSettings === null && w.reservedLog.join('|') === [dirB, dirA].join('|') && w.threads['c_1/p_root'].placeChoice === undefined,
+            JSON.stringify({ b, next: w.sessions.s1.nextSettings, reserved: w.reservedLog }));
+
+          // 前の予約があるときは、今のフォルダーではなくその前の予約へ戻す
+          w.failChildHosts = true;
+          w.reservedLog.length = 0;
+          w.sessions.s1.nextSettings = { backend: 'fake', cwd: dirC };
+          const c = await quiet(() => outcome(w.place({ cwd: dirB, childHosts: ['h1'] })));
+          t.ok('U-3-3b 後続 2: 前の予約があれば、失敗したときはその前の予約（今のフォルダーでなく）へ戻す',
+            c === 'disk full' && w.sessions.s1.nextSettings?.cwd === dirC && w.reservedLog.at(-1) === dirC,
+            JSON.stringify({ c, next: w.sessions.s1.nextSettings, reserved: w.reservedLog }));
+
+          // 戻しも失敗したら、ログに残し、返すのは最初のエラー
+          w.sessions.s1.nextSettings = null;
+          const reserve = w.host.reserveCwd;
+          w.host.reserveCwd = async (sid, cwd) => { if (cwd === dirA) throw new Error('reserve is busy'); return reserve(sid, cwd); };
+          logged.length = 0;
+          const d = await quiet(() => outcome(w.place({ cwd: dirB, childHosts: ['h1'] })));
+          t.ok('U-3-3b 後続 2: 戻しが失敗したら、ログに残し、最初のエラーを返す', d === 'disk full' && logged.some((l) => l.includes('reserve is busy')), JSON.stringify({ d, logged }));
+        }
+
+        // 8: 作り直しの片付け（deleteUnsent・removeSession）の失敗はログに出す。動き（理由の投稿・ターンを始めない）は変えない
+        {
+          const w = fresh();
+          w.failChildHosts = true;
+          w.host.deleteUnsent = async () => { throw new Error('unsent is stuck'); };
+          w.host.store.removeSession = async () => { throw new Error('remove is stuck'); };
+          const post = human('p_8_root', null, '@Owl 失敗する');
+          w.posts.push(post);
+          const before = { started: w.started.length, posts: w.posts.length };
+          logged.length = 0;
+          await quiet(async () => { await w.d.onPosted(post, w.channel); await tick(); });
+          const notice = w.posts.slice(before.posts).find((p) => p.author?.kind === 'system' && p.threadId === post.id);
+          t.ok('U-3-3b 後続 8: deleteUnsent・removeSession の失敗はログに出る（動きは変わらない: ターンは始まらず、理由の投稿が出る）',
+            logged.some((l) => l.includes('unsent is stuck')) && logged.some((l) => l.includes('remove is stuck'))
+            && w.started.length === before.started && !w.threads['c_1/p_8_root']?.sessions?.b_1 && Boolean(notice) && notice.text.includes('disk full'),
+            JSON.stringify({ logged, started: w.started.length - before.started, notice }));
+        }
+
+        // 9: 人が始めたスレッドで bot が @ で呼んだ bot の新しい会話も [] で始まる。根が AI・ルーティンなら null のまま。呼び出し元の許可は引き継がない
+        {
+          const w = fresh();
+          const calls = [];
+          const root = human('p_9_root', null, '根', []);
+          const viaBot = { id: 'p_9_call', channelId: 'c_1', threadId: root.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 9100, reactions: {} };
+          w.posts.push(root, viaBot);
+          w.sessions.s1.childHosts = { hosts: ['caller-only'] };   // 呼び出し元の許可（引き継がない）
+          await w.d.onPosted(viaBot, w.channel, { checked: true });
+          await tick();
+          const called = w.threads[`c_1/${root.id}`]?.sessions?.b_2;
+          calls.push(...w.hostCalls);
+          t.ok('U-3-3b 後続 9: 人が始めたスレッドで bot が @ で呼んだ bot の新しい会話は childHosts=[]（呼び出し元の許可は引き継がない）',
+            Boolean(called) && JSON.stringify(w.sessions[called]?.childHosts?.hosts) === '[]', JSON.stringify({ called, calls }));
+
+          for (const [label, author] of [['AI', { kind: 'agent', sessionId: 's_caller' }], ['ルーティン', { kind: 'system' }]]) {
+            const aiRoot = { id: `p_9_${label}`, channelId: 'c_1', threadId: null, author, text: '根', mentions: [], at: 9200, reactions: {} };
+            const aiCall = { id: `p_9_${label}_call`, channelId: 'c_1', threadId: aiRoot.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 9300, reactions: {} };
+            w.posts.push(aiRoot, aiCall);
+            const before = w.hostCalls.length;
+            await w.d.onPosted(aiCall, w.channel, { checked: true });
+            await tick();
+            const sid = w.threads[`c_1/${aiRoot.id}`]?.sessions?.b_2;
+            t.ok(`U-3-3b 後続 9: 根が ${label} のスレッドで bot が呼んだ bot の会話は childHosts を設定せず null のまま`,
+              Boolean(sid) && w.hostCalls.length === before && w.sessions[sid]?.childHosts === undefined, JSON.stringify({ sid, calls: w.hostCalls.slice(before) }));
+          }
+        }
+
+        // 5: 予約の掃除（sanitizeReservedCwd）が投げても、ターンは止めない。ログに出し、予約は使わず、今のフォルダーのまま続ける
+        {
+          const w = fresh();
+          w.sessions.s1.nextSettings = { backend: 'fake', cwd: dirB };
+          let broken = true;
+          const lookup = w.host.getBackend;
+          w.host.getBackend = (...a) => { if (broken) throw new Error('backend lookup exploded'); return lookup(...a); };
+          const run = w.host.runTurn;
+          w.host.runTurn = async (...a) => { broken = false; return run(...a); };
+          const post = human('p_5', 'p_root', '@Owl 続き');
+          w.posts.push(post);
+          logged.length = 0;
+          await quiet(async () => { await w.d.onPosted(post, w.channel); await tick(); });
+          t.ok('U-3-3b 後続 5: 予約の掃除が投げても、ログに出してターンは始まり、予約は使わず今のフォルダーのまま',
+            w.started.length === 1 && w.sessions.s1.nextSettings === null && w.sessions.s1.cwd === dirA && logged.some((l) => l.includes('backend lookup exploded')),
+            JSON.stringify({ started: w.started.length, next: w.sessions.s1.nextSettings, logged }));
+        }
+
+        // 6: 予約のモードを、ほかの所と同じ規則（別名を今のモードへ直し、直せなければ控えめなもの）で引く。別名の制限なしモードで予約が不必要に落ちない
+        for (const [label, mode, kept] of [['別名（yolo → bypass）は制限なしとして予約が残る', 'yolo', true], ['知らないモードは閉じる側（予約が打ち消される）', 'no-such-mode', false], ['モード名が空なら bot のモード（制限あり）で、外のフォルダーは打ち消される', '', false]]) {
+          const w = fresh();
+          w.sessions.s1.nextSettings = { backend: 'fake', cwd: outside, mode };
+          const post = human(`p_6_${mode || 'empty'}`, 'p_root', '@Owl 続き');
+          w.posts.push(post);
+          await w.d.onPosted(post, w.channel);
+          await tick();
+          t.ok(`U-3-3b 後続 6: ${label}`, w.started.length === 1 && (w.sessions.s1.nextSettings?.cwd === outside) === kept,
+            JSON.stringify({ started: w.started.length, next: w.sessions.s1.nextSettings }));
+        }
+
+        // 4: 予約の確かめ直し（reservedCwdFor）は、通ったら検査に使った実パスを返す（junction・symlink の名前のままでなく）。外へ出るもの・知らない bot は null。bot でない会話は渡された cwd のまま
+        {
+          const w = fresh();
+          const inside = path.join(tmp, 'u33b2-link-in');
+          const leaving = path.join(tmp, 'u33b2-link-out');
+          await fs.rm(inside, { recursive: true, force: true });
+          await fs.rm(leaving, { recursive: true, force: true });
+          await fs.symlink(dirB, inside, 'junction');
+          await fs.symlink(outside, leaving, 'junction');
+          const viaLink = await w.d.reservedCwdFor('s1', { cwd: inside, backend: 'fake' });
+          t.ok('U-3-3b 後続 4: bot のフォルダーの中を指す junction は、通ったうえで実パスで返す（junction の名前のままにしない）', viaLink === dirB, JSON.stringify({ viaLink, inside, dirB }));
+          t.ok('U-3-3b 後続 4: 実パスのままのフォルダーもそのまま返す', await w.d.reservedCwdFor('s1', { cwd: dirC, backend: 'fake' }) === dirC);
+          t.ok('U-3-3b 後続 4: bot のフォルダーの外へ出る junction は null（打ち消される）', await w.d.reservedCwdFor('s1', { cwd: leaving, backend: 'fake' }) === null);
+          w.sessions.s_not_bot = { cwd: dirA, backend: 'fake', mode: 'default' };
+          t.ok('U-3-3b 後続 4: bot の会話でなければ、確かめずに渡された cwd のまま返す', await w.d.reservedCwdFor('s_not_bot', { cwd: inside }) === inside);
+          t.ok('U-3-3b 後続 4: 予約が空なら何も確かめない', await w.d.reservedCwdFor('s1', {}) === null);
+        }
       }
       // チャンネルの「ここでの決まり」（memo）: 受け取っていない・変わった・取り直し（圧縮）のときだけ、末尾の文脈の包みで渡す。指示ではなく材料として包む
       {

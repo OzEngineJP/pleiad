@@ -1,6 +1,6 @@
 // いま見ている場所のアドレス（web/view-address.mjs）。通知の一覧・検索・脇の行が渡す行き先の形を 1 つにし、見ている場所を 1 つで残す。
 import { toAddress, toShowDetail, storedAddress, sameAddress, readAddress, createViewAddress, channelAddressForPath, HOME, VIEW_KEY } from '../../web/view-address.mjs';
-import { createNativeNavigation, readLegacyFrameRoute } from '../../web/view-address.mjs';
+import { createNativeNavigation, createClientNativeRoutes, readLegacyFrameRoute } from '../../web/view-address.mjs';
 
 export const name = 'view-address';
 export const title = '見ている場所のアドレス: 通知・検索・channels:show の形をまとめる・残す・前の版の印を読む';
@@ -34,8 +34,20 @@ export default async function (t) {
   nav.dispose();
   t.ok('解除した移動口を呼んでも表示しない', await nav.applyRoute({ area: 'chats', path: [] }) === false);
   t.ok('旧版の会話を枠の経路へ復元できる', readLegacyFrameRoute(memoryStorage({ 'pleiad-current': 's9' })).path[0] === 's9');
+  // 枠の navigate(path, { hostId }) の hostId は、会話を開く口（openSession）まで届く（一覧の行は 'local' を渡す）
+  const hostSeen = [];
+  const hostNav = createNativeNavigation({
+    navigate: () => {}, setTab: () => {}, openChannels: () => true, onDisplayed: () => {},
+    openSession: address => { hostSeen.push(address); },
+  });
+  await hostNav.applyRoute({ area: 'chats', path: ['s_dup'] }, { hostId: 'local' });
+  await hostNav.applyRoute({ area: 'chats', path: ['s_plain'] });
+  hostNav.dispose();
+  t.ok('枠の移動で渡した hostId を、会話を開く口へそのまま渡す（渡さなければ付けない）',
+    hostSeen[0]?.sessionId === 's_dup' && hostSeen[0]?.hostId === 'local'
+    && hostSeen[1]?.sessionId === 's_plain' && !('hostId' in hostSeen[1]), JSON.stringify(hostSeen));
   // ---- 形をまとめる
-  const j = (v) => JSON.stringify(v);
+  const j =(v) => JSON.stringify(v);
   t.ok('会話（通知の target）は一時チャットのスレッド。発言へ送るなら uuid', j(toAddress({ sessionId: 's1', uuid: 'u1' })) === j({ channelId: HOME, sessionId: 's1', uuid: 'u1' }));
   t.ok('通知の target のチャンネル・スレッド・投稿', j(toAddress({ channelId: 'c_1', threadId: 'p_0', postId: 'p_2' })) === j({ channelId: 'c_1', threadId: 'p_0', postId: 'p_2' }));
   t.ok('channels:show の detail（チャンネル・スレッド・投稿）', j(toAddress({ kind: 'channel', id: 'c_1', threadId: 'p_0', postId: 'p_2' })) === j({ channelId: 'c_1', threadId: 'p_0', postId: 'p_2' }));
@@ -123,4 +135,53 @@ export default async function (t) {
   t.ok('共通画面枠の設定の経路を会話の状態変化で上書きしない', location.hash === '#pleiad/settings/setup' && entries.length === 1);
   const settingsBoot = createViewAddress({ storage: previousStorage, location, history });
   t.ok('共通画面枠の設定を開くときは、以前の会話を復元しない', settingsBoot.start() === null);
+
+  // ---- ほかのホストの画面は URL・履歴・lastChannelAddress を更新しない（U-4-3 修正 3）
+  const beforeRemoteHash = location.hash;
+  const beforeRemoteCount = entries.length;
+  const beforeRemoteBot = routed.lastBot;
+  routed.note({ kind: 'channel', id: 'c_remote', hostId: 'studio' });
+  t.ok('createViewAddress.note は、ほかのホストの画面で URL・履歴・lastBot を変えない',
+    location.hash === beforeRemoteHash && entries.length === beforeRemoteCount && j(routed.lastBot) === j(beforeRemoteBot));
+
+  const prevLoc = globalThis.location, prevLs = globalThis.localStorage;
+  globalThis.location = { hash: '' };
+  globalThis.localStorage = memoryStorage();
+  try {
+    const frameNoted = [];
+    const frameNavigated = [];
+    const shownChannels = [];
+    const ports = {
+      frame: {
+        noteNative: (a) => frameNoted.push(a),
+        navigate: (r, d) => frameNavigated.push({ r, d }),
+      },
+      state: { current: null },
+      nativeAddress: null,
+      lastChannelAddress: null,
+      channelsUi: {
+        setTab() {},
+        show: (detail) => {
+          shownChannels.push(detail);
+          routes.noteNativeAddress(detail);
+          return detail;
+        },
+        panelSession: () => 'remote-session',
+      },
+      panels: { browserDestinationChanged() {} },
+    };
+    const routes = createClientNativeRoutes(ports);
+    routes.noteNativeAddress({ kind: 'channel', id: 'c_local' });
+    t.ok('手元のチャンネルでは lastChannelAddress と frame.noteNative を更新する',
+      ports.lastChannelAddress?.id === 'c_local' && frameNoted.length === 1 && frameNoted[0].channelId === 'c_local');
+    routes.nativeNavigation.open({ kind: 'channel', id: 'c_remote', hostId: 'studio' });
+    t.ok('ほかのホストを開いても frame.navigate・frame.noteNative を呼ばず、lastChannelAddress も変えない',
+      shownChannels.length === 1 && shownChannels[0].id === 'c_remote' && shownChannels[0].hostId === 'studio'
+      && frameNavigated.length === 0 && frameNoted.length === 1
+      && ports.lastChannelAddress?.id === 'c_local',
+      j({ shownChannels, frameNavigated, frameNoted, lastChannelAddress: ports.lastChannelAddress }));
+  } finally {
+    if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
+    if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;
+  }
 }

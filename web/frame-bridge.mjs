@@ -235,6 +235,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   function noteNative(address) {
+    // ほかのホストの画面は URL・履歴に載せない（U-4-3 修正 3）
+    if (address?.hostId && address.hostId !== 'local') return;
     const tab = nativeTab();
     selectedNative = nativeRoutes[tab] = routeForNativeView(address, tab);
     if (!changingNative && !body.classList.contains('settings') && (nativeReady || nativeArea(frame().route.area))) {
@@ -262,7 +264,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   };
   mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
-    onNavigate: route => { void navigate(route).catch(console.error); },
+    onNavigate: (route, target) => { void navigate(route, target).catch(console.error); },
     onExternal: openLink,
   });
   applyDom(outlets.header);

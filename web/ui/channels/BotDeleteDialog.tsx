@@ -33,33 +33,38 @@ function BotDeleteDialogView({ host, bind }: {
   const submittingRef = useRef(false);
   submittingRef.current = submitting;
 
-  const refresh = useCallback(async (targetId: string) => {
+  const invokeTarget = useCallback((record: Loose, op: string, args: Loose) => (
+    typeof host.invokeOn === 'function' ? host.invokeOn(record?.hostId, op, args) : host.invoke(op, args)
+  ), [host]);
+
+  const refresh = useCallback(async (record: Loose) => {
     const current = ++seqRef.current;
     try {
-      const bot = await host.invoke('bots.get', { botId: targetId });
+      const bot = await invokeTarget(record, 'bots.get', { botId: record.id });
       if (current !== seqRef.current || submittingRef.current || !reqRef.current) return;
       setBotInfo(bot);
     } catch (e: any) {
       if (current === seqRef.current) setError(e?.message ?? String(e));
     }
-  }, [host]);
+  }, [invokeTarget]);
 
   useEffect(() => {
     bind({
       open(next) {
         if (reqRef.current) return;
         seqRef.current++;
+        reqRef.current = next;
         setReq(next);
         setBotInfo(null);
         setSubmitting(false);
         setError('');
-        if (!next.channel) void refresh(next.record.id);
+        if (!next.channel) void refresh(next.record);
       },
       notify(event) {
         const cur = reqRef.current;
         if (cur && !cur.channel && !submittingRef.current
           && ['botsChanged', 'running', 'waiting', 'outbox', 'routinesChanged'].includes(event?.type)) {
-          void refresh(cur.record.id);
+          void refresh(cur.record);
         }
       },
     });
@@ -87,6 +92,7 @@ function BotDeleteDialogView({ host, bind }: {
   function close() {
     if (submitting) return;
     seqRef.current++;
+    reqRef.current = null;
     setReq(null);
     setBotInfo(null);
     setError('');
@@ -98,15 +104,16 @@ function BotDeleteDialogView({ host, bind }: {
     seqRef.current++;
     setError('');
     try {
-      if (req.channel) await host.invoke('channels.deleteChannel', { channelId: req.record.id });
-      else await host.invoke('bots.delete', { botId: req.record.id });
+      if (req.channel) await invokeTarget(req.record, 'channels.deleteChannel', { channelId: req.record.id });
+      else await invokeTarget(req.record, 'bots.delete', { botId: req.record.id });
       setSubmitting(false);
+      reqRef.current = null;
       setReq(null);
       setBotInfo(null);
     } catch (e: any) {
       setSubmitting(false);
       setError(t('channels:botDelete.failed', { error: e?.message ?? String(e) }));
-      if (!req.channel) await refresh(req.record.id);
+      if (!req.channel) await refresh(req.record);
     }
   }
 

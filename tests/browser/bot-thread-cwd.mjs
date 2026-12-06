@@ -240,6 +240,19 @@ try {
   assert.equal(afterRemoved.nextSettings ?? null, null, 'disallowed reserved cwd is cancelled');
   assert.equal((await read(early.id)).threads[0].placeChoice?.[owl.id]?.cwd, undefined, 'stale placeChoice.cwd is cleared');
 
+  // U-3-3b 後続 4: 予約に junction の名前が入っていても、確かめを通ったあとは検査に使った実パスで走る（名前のままで動かさない）。
+  // 入力欄の保存（setThreadPlace）は実パスに直して保存するので、junction の名前の予約は会話の設定（setTurnSettings）で直接入れる
+  const linkTarget = await fs.mkdir(path.join(registered, 'link-target'), { recursive: true }).then(fs.realpath);
+  const link = path.join(registered, 'link');
+  await fs.symlink(linkTarget, link, 'junction');
+  await call('sessions.setTurnSettings', { sessionId: afterRemoved.id, cwd: link });
+  assert.equal((await sessions(early.id))[0].nextSettings?.cwd, link, 'the junction path is reserved as given');
+  await post('@Owl echo:through a junction', { threadId: early.id });
+  await finished(early.id, 4);
+  const viaLink = (await sessions(early.id))[0];
+  assert.equal(viaLink.cwd, linkTarget, 'the turn runs in the real path that was checked, not in the junction name');
+  assert.equal(viaLink.nextSettings ?? null, null, 'the reservation is consumed');
+
   // 選んだ後に bot の触れてよいフォルダーが変わって外れたら、その選びは使わない（使うときにも実パスで確かめる）。AI の推測の道に戻る
   const elsewhere = await fs.mkdir(path.join(scratch, 'elsewhere'), { recursive: true }).then(fs.realpath);
   const foxSub = await fs.mkdir(path.join(fallback, 'sub'), { recursive: true }).then(fs.realpath);

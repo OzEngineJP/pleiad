@@ -99,7 +99,7 @@ final class UnavailablePageTests: XCTestCase {
         for state in ["offline", "host-offline", "revoked"] {
             let html = page(state)
             // Hidden until the app's host window provides window.backToHosts; the page has no CSP, so the inline script runs
-            XCTAssertTrue(html.contains(#"<button type="button" id="back-to-hosts" hidden>Back to hosts</button>"#), state)
+            XCTAssertTrue(html.contains(#"<button type="button" id="back-to-hosts" hidden>Back</button>"#), state)
             XCTAssertTrue(html.contains("window.backToHosts()"), state)
             XCTAssertTrue(html.contains("typeof window.backToHosts==='function'"), state)
         }

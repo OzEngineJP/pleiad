@@ -1339,6 +1339,7 @@ let plusDevicesNow = 0;
 const plusLink = createPlusLink({
   session: plusSession, verifier: plusVerifier, issuer: plusTickets, ticketVerifier: plusTicketVerifier, remote,
   browserOrigin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN,
+  ...(BOOT_ENV.PLEIAD_KIND === 'cloud' ? { cloud: { tenantId: cloudRuntime.tenantId ?? null, generation: cloudRuntime.generation } } : {}),
   ...(testSharedHost ? { sharedHost: true } : {}),
   checkSharedWorkspace: async tenantId => {
     if (!sharedTurns.isRemoved(tenantId)) return true;
@@ -6471,7 +6472,7 @@ async function suggestWritableTitleOf(args) {
 
 /** 状態のグループの名前を替える（statuses.rename。WS の renameStatus の中身）。付いている会話ごとに変更の記録を残す */
 async function renameStatusGroup(args, actor) {
-  const { from, to } = args ?? {};
+  const { from, to, record = true } = args ?? {};
   if (typeof from !== "string" || !from) throw new Error(t('statuses.renameFromRequired'));
   const next = typeof to === "string" ? to.trim() : "";
   // 件数で切らない（500 件より古い会話の状態も外す・移す）。sidecar の行は sessionList が全部足し、tag の側は everyTag で全部読む
@@ -6490,8 +6491,10 @@ async function renameStatusGroup(args, actor) {
   }
   // statuses.json の器（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
   await store.moveStatus(from, next || null);
-  // 複数のホストの画面が、届かなかったホストの旧名を直すための記録（人の操作だけ。store.recordStatusRename）。残せなくても改名は成り立つ
-  await store.recordStatusRename({ from, to: next || null, by: changeBy(actor).by }).catch(() => null);
+  // 複数のホストの画面が、届かなかったホストの旧名を直すための記録（人の操作だけ。修復からの呼び出しは残さない）。残せなくても改名は成り立つ
+  if (record !== false) {
+    await store.recordStatusRename({ from, to: next || null, by: changeBy(actor).by }).catch(() => null);
+  }
   emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: hit.length,
          ...(next ? savedReason('renamedGroup', { from, to: next }) : savedReason('deletedGroup', { from })) });
   return { moved: hit.length };
@@ -6801,7 +6804,7 @@ const opsStatuses = {
     return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend),
     extra: ((await botHost?.opsDeps().channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status).map((th) => ({ status: th.status, at: th.updatedAt })) });
   },
-  rename: (from, to, actor) => renameStatusGroup({ from, to }, actor),
+  rename: (from, to, actor, opts) => renameStatusGroup({ from, to, record: opts?.record }, actor),
   renames: () => store.getStatusRenames(),
 };
 
@@ -10843,9 +10846,13 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 自動で選ぶ会話では、送信が運ぶ承認モード（args.mode）も使わない（人が選ぶのは予約か会話の保存値）
   const autoVocab = auto ? getBackend(auto.target.backend)?.modes() : null;
   let reserved = auto ? { ...userReserved, ...auto.target, ...(userReserved?.mode && autoVocab && !autoVocab[userReserved.mode] ? { mode: undefined } : {}) } : userReserved;
-  // bot の会話に予約された作業場所は、ターンの始まりに実パスで確かめ直す（選んだ後に bot のフォルダーから外れていたら予約を打ち消し、今のフォルダーのまま動かす）
+  // bot の会話に予約された作業場所は、ターンの始まりに実パスで確かめ直す（選んだ後に bot のフォルダーから外れていたら予約を打ち消し、今のフォルダーのまま動かす）。
+  // 通ったときは、検査に使った実パスで走らせる（検査のあとに junction・symlink が差し替わっても、通ったものと別の場所では動かさない）
   if (sessionId && reserved?.cwd && botHost && (await store.get(sessionId).catch(() => null))?.bot) {
-    if (!(await botHost.reservedCwdAllowed(sessionId, reserved))) {
+    const checkedCwd = await botHost.reservedCwdFor(sessionId, reserved);
+    if (checkedCwd) {
+      if (checkedCwd !== reserved.cwd) reserved = { ...reserved, cwd: checkedCwd };
+    } else {
       const { cwd: _drop, ...rest } = reserved;
       reserved = rest;
       if (userReserved?.cwd && !args?.settings) {

@@ -346,6 +346,23 @@ test('the registered list and body share the route and the list can close the na
   expect(props.onListChange).toHaveBeenCalledWith(false);
 });
 
+test('a list row can pass the destination host to the route change, and omits it otherwise', () => {
+  const { props } = renderFrame({
+    route: { area: 'chats', path: [] },
+    areas: [{ id: 'chats', label: 'Chats', icon: null,
+      List: ({ navigate }: FrameSectionProps) => <>
+        <button onClick={() => navigate(['s_dup'], { hostId: 'local' })}>Open local</button>
+        <button onClick={() => navigate(['s_plain'])}>Open plain</button>
+      </>,
+      Body: ({ path }: FrameSectionProps) => <p>{path[0]}</p>,
+    }],
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Open local' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_dup'] }, { hostId: 'local' });
+  fireEvent.click(screen.getByRole('button', { name: 'Open plain' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_plain'] });
+});
+
 // 見出しのアイコンのボタン（ベル・一覧を閉じる）は、印の svg をボタンの直下に置く。span で包むと字の行の下の線に乗り、
 // 題の字より 2〜3px 上に見える（React へ移したときに一度戻った。12-02 のオーナーの報告）
 test('the list header icon buttons hold their icons directly, so they line up with the title', () => {
@@ -545,6 +562,67 @@ test('the browser form registers only a logout, so the signed-in menu has settin
   // ログインの操作は無いので、ログインしていなければ入口ごと出さない
   update({ plus: { available: true, connected: false, email: '', operator: false } });
   expect(props.outlets.rail.querySelector('#sideAvatar')).toBeNull();
+});
+
+test('in mobile shell, AccountMenu renders phone login/logout, plan, account sheet and notifications from plyRemote', async () => {
+  const login = vi.fn(async () => ({ ok: true }));
+  const logout = vi.fn(async () => ({ ok: true }));
+  const openAccount = vi.fn(async () => ({ ok: true }));
+  const billingAction = vi.fn(async () => ({ result: 'restored' }));
+  const notifyUpdate = vi.fn(async () => ({ enabled: true, permission: 'granted', settings: { enabled: true, reply: false } }));
+  let pushState: ((s: any) => void) | undefined;
+  let current: any = { plus: 'on', login: 'out', status: null };
+  (window as any).plyRemote = {
+    hostId: 'host-1',
+    shell: 'mobile',
+    account: {
+      state: async () => current,
+      onState: (fn: (s: any) => void) => { pushState = fn; return () => { pushState = undefined; }; },
+      login, logout, openAccount, billingAction, openBilling: async () => ({ ok: true }),
+    },
+    notify: {
+      state: async () => ({ enabled: true, permission: 'granted', settings: { enabled: true, reply: true } }),
+      enable: async () => ({ ok: true }),
+      update: notifyUpdate,
+    },
+    openPair: async () => {},
+  };
+  try {
+    const { props } = renderFrame({ plus: { available: false, connected: false, email: '', operator: false } });
+    const rail = props.outlets.rail.querySelector('#sideRail')!;
+    const person = within(rail as HTMLElement).getByRole('button', { name: 'app.frame.account' });
+    fireEvent.click(person);
+    const outMenu = await screen.findByRole('menu', { name: 'app.frame.account' });
+    expect(within(outMenu).getAllByRole('menuitem').map(i => i.textContent)).toEqual([
+      'settings.remote.groups.plusLogin',
+      'notify.mobile.title',
+      'app.settings',
+    ]);
+    fireEvent.click(within(outMenu).getByRole('menuitem', { name: 'settings.remote.groups.plusLogin' }));
+    expect(login).toHaveBeenCalledTimes(1);
+
+    current = {
+      plus: 'on', login: 'in', uid: 'u1', email: 'phone@example.invalid',
+      status: 'plus', billing: { state: 'none', canPurchase: { store: true } }, storeConfigured: true,
+    };
+    pushState?.(current);
+    const avatar = await within(rail as HTMLElement).findByRole('button', { name: 'phone@example.invalid' });
+    fireEvent.click(avatar);
+    const inMenu = await screen.findByRole('menu', { name: 'app.frame.account' });
+    expect(within(inMenu).getAllByRole('menuitem').map(i => i.textContent)).toEqual([
+      'Pleiad Plus',
+      'settings.plus.manage',
+      'notify.mobile.title',
+      'app.settings',
+      'settings.plus.signOut',
+    ]);
+    fireEvent.click(within(inMenu).getByRole('menuitem', { name: 'Pleiad Plus' }));
+    await screen.findByRole('dialog', { name: 'Pleiad Plus' });
+    fireEvent.click(screen.getByRole('button', { name: 'settings.plus.billing.restore' }));
+    expect(billingAction).toHaveBeenCalledWith('restore');
+  } finally {
+    delete (window as any).plyRemote;
+  }
 });
 
 // 左の列の 1 段目（隠れていない分類）の名前と、分類の 2 段目（出している項目）の id

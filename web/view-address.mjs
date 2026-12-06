@@ -121,7 +121,7 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       const tab = address.sessionId || address.channelId === HOME ? 'chats' : 'channels';
       return navigate(routeForNativeView(address, tab), { uuid: address.uuid, postId: address.postId });
     },
-    async applyRoute(route, { uuid, postId, tabButton } = {}) {
+    async applyRoute(route, { uuid, postId, tabButton, hostId } = {}) {
       if (disposed || (route.area !== 'chats' && route.area !== 'channels')) return false;
       const address = toAddress(nativeViewForRoute(route));
       if (route.path.length && !address) return false;
@@ -130,7 +130,7 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
       setTab(route.area, { quiet: true, button: tabButton });
       const outcome = route.area === 'channels'
         ? await openChannels(toShowDetail(address), postId ?? null)
-        : address && await openSession({ ...address, ...(uuid ? { uuid } : {}) });
+        : address && await openSession({ ...address, ...(uuid ? { uuid } : {}), ...(hostId ? { hostId } : {}) });
       if (!current() || outcome === false) return false;
       const displayed = toAddress(outcome) ?? address ?? (route.area === 'chats' ? { channelId: HOME } : null);
       const displayedRoute = routeForNativeView(displayed, route.area);
@@ -150,20 +150,25 @@ export function createClientNativeRoutes(ports) {
   const initialNativeAddress = initialNativeRoute && nativeViewForRoute(initialNativeRoute);
 
   function noteNativeAddress(view) {
-    ports.nativeAddress = toAddress(view);
-    const channel = toShowDetail(ports.nativeAddress);
-    if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
-    frame.noteNative(ports.nativeAddress);
-    const visibleSession = ports.nativeAddress?.sessionId
-      ?? (ports.nativeAddress?.channelId && ports.nativeAddress.channelId !== HOME ? ports.channelsUi?.panelSession?.() : null)
-      ?? null;
+    const address = toAddress(view);
+    ports.nativeAddress = address;
+    const remote = Boolean(address?.hostId && address.hostId !== 'local');
+    // ほかのホストの画面は URL・戻るの履歴・lastChannelAddress に載せない（再読み込みや戻るでこの PC の別 id を開かない。U-4-3 修正 3）
+    if (!remote) {
+      const channel = toShowDetail(address);
+      if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
+      frame.noteNative(address);
+    }
+    const visibleSession = remote ? null : (address?.sessionId
+      ?? (address?.channelId && address.channelId !== HOME ? ports.channelsUi?.panelSession?.() : null)
+      ?? null);
     ports.panels?.browserDestinationChanged?.(visibleSession);
   }
   const nativeNavigation = createNativeNavigation({
     navigate: frame.navigate,
     setTab: (tab, options) => ports.channelsUi.setTab(tab, options),
-    openSession: async ({ sessionId, uuid }) => {
-      await ports.openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null);
+    openSession: async ({ sessionId, uuid, hostId }) => {
+      await ports.openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null, hostId ?? null);
       return state.current ? { sessionId: state.current } : false;
     },
     openChannels: (detail, postId) => ports.channelsUi.show(detail, postId),
@@ -257,7 +262,7 @@ export function createViewAddress({ storage, openSession, openChannels, location
     /** 見ている場所が替わった（開いた側が知らせる）。残す */
     note(input) {
       const a = toAddress(input);
-      if (!a || sameAddress(a, current)) return;
+      if (!a || (a.hostId && a.hostId !== 'local') || sameAddress(a, current)) return;
       current = storedAddress(a);
       const hash = addressHash(current);
       const previous = addressFromHash(location.hash);

@@ -132,6 +132,10 @@
     "cancel": "やめる",
     "failed": "✕ 操作できませんでした · {{reason}}",
     "deleteStatusConfirm": "「{{status}}」を削除しますか。{{count}} 件の会話は「{{destination}}」へ移ります。",
+    "deleteStatusConfirmOtherHosts_other": "{{base}}ほかの {{count}} 台でも外れます。",
+    "deleteStatusConfirmOtherHostsCounts_other": "{{base}}ほかの {{count}} 台でも外れます（{{details}}）。",
+    "deleteStatusHostCount": "{{host}}: {{count}} 件",
+    "deleteStatusHostSep": "・",
     "deletedStatus": "「{{status}}」を削除しました",
     "deleteSessionConfirm": "「{{title}}」を削除しますか。元に戻せません。エージェント側の会話の記録（Claude Code の transcript など）は残ります。"
   },
@@ -227,6 +231,9 @@
       "overview": "基本情報",
       "members": "メンバー",
       "hosts": "ホストと連携",
+      "addHost": "ホストを追加",
+      "addOwnRelay": "自分の中継サーバーの PC をつなぐ（QR・貼り付け）",
+      "addOwnRelayHint": "ホストの Pleiad の「端末を追加」に出る QR コードか登録コードからつなぎます。",
       "policy": "共有ポリシー",
       "usage": "使用量",
       "storage": "ストレージ",
@@ -467,6 +474,7 @@
         "signInFailed": "ログインできませんでした",
         "tryAgain": "もう一度",
         "providerGoogle": "Google でログイン",
+        "providerApple": "Apple でログイン",
         "plan": "プラン",
         "free": "無料",
         "loading": "読み込んでいます",
@@ -502,7 +510,19 @@
           "paymentWeb": "支払い方法を更新",
           "paymentStore": "{{store}} で支払いを確認",
           "manageStore": "{{store}} で管理",
+          "manageWeb": "Web の契約管理",
+          "buyStore": "{{store}} で購入",
+          "restore": "購入を復元",
+          "restoring": "購入を復元中",
+          "restored": "購入を復元しました",
+          "noPurchase": "復元できる購入がありません",
+          "other": "購入は別の Pleiad Plus アカウントに登録されています",
+          "otherHint": "購入時に使った Pleiad Plus アカウントでログインし直してください。",
+          "renewal": "月額・自動更新。更新は {{store}} で停止できます。",
+          "limits": "利用上限",
+          "support": "お問い合わせ",
           "failed": "購入状況を確認できませんでした。もう一度お試しください。",
+          "free": "無料",
           "invitedPlan": "Pleiad Plus（招待）"
         },
         "getPlus": "Pleiad Plus にする",
@@ -4017,7 +4037,18 @@
     "mobile": {
       "band": "離れていても知らせますか？",
       "enable": "オンにする",
-      "later": "あとで"
+      "later": "あとで",
+      "title": "通知の設定",
+      "master": "この端末に知らせる",
+      "reply": "返事が要るとき（承認・質問）",
+      "failed": "失敗したとき",
+      "done": "終わったとき",
+      "doneSub": "30 秒未満の作業は知らせない",
+      "lockNames": "ロック画面に会話名を出す",
+      "skipPc": "PC で見ている会話は知らせない",
+      "denied": "Pleiad の通知が許可されていません。",
+      "openSettings": "端末の設定を開く",
+      "foot": "通知に載せるのは会話名だけです。ホストが暗号化して中継に渡します。"
     },
     "deviceWaiting": "◆ 承認を待っています",
     "deviceBody": "端末「{{name}}」が追加の許可を待っています"
@@ -4053,8 +4084,8 @@
     "loginOnHost": "このログインはホストの PC で行ってください。ログインの戻り先がホストの PC なので、この端末からは完了できません。",
     "updateStatus": "ホストで動いている Pleiad の版です",
     "updateOnHost": "ホストの Pleiad の更新はホストで行います。",
-    "backToHosts": "ホスト一覧に戻る",
-    "backToHostsTitle": "{{host}} から離れてホスト一覧に戻る"
+    "backToHosts": "戻る",
+    "backToHostsTitle": "{{host}} から戻る"
   },
   "upload": {
     "menu": {

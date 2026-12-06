@@ -280,7 +280,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let wait = null;
   const openRow = (id, jump, hostId = null) => {
     if (frame && id != null && !jump && (!hostId || hostId === 'local') && face === 'chats' && !String(id).startsWith('thread:')) {
-      frame.navigate([id]);
+      frame.navigate([id], hostId ? { hostId } : undefined);
       frame.closeList();
       return;
     }
@@ -662,7 +662,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const menu = (x, y) => onContext?.(s, x, y, placement);
     nextRows.set(key, { signature, node: r });
     treeItem(r, `s:${s.id ?? ""}`, level, {
-      open: () => { if (!open) openRow(s.id); },
+      open: () => { if (!open) openRow(s.id, null, 'local'); },
       menu: onContext && s.id != null && menu,
     });
     r.setAttribute("aria-selected", String(open));
@@ -709,7 +709,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (onContext) parts.push(rowMenuPart(t("session.rowMore", { title }), menu));
     rowContents(r, parts);
     r.setAttribute("aria-label", [title, folderLabel, spoken([...glyph.children].filter(child => child !== status).concat(status, when))].filter(Boolean).join(", "));
-    r.onclick = event => { if (!event?.target?.closest?.('button') && !open) openRow(s.id); };
+    r.onclick = event => { if (!event?.target?.closest?.('button') && !open) openRow(s.id, null, 'local'); };
     r.oncontextmenu = (e) => { if (!onContext || s.id == null) return; e.preventDefault(); menu(e.clientX, e.clientY); };
     return r;
   }
@@ -907,7 +907,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const open = () => openChannel(key, channel.hostId);
       const { wrapper } = section(`chsec:${ck}`, 'chsec thread-channel', true);
       addTo(wrapper, header({ cls: 'chsec-head', id: 'c:' + ck, isChannel: true, open, suffix,
-        menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel }, x, y)),
+        menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu(local ? { channel } : { channel, onOpen: open }, x, y)),
         glyph: el('span', 'chsec-ic', '#'), label: name, members: [] }));
       return wrapper;
     }
@@ -921,9 +921,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     glyph.setAttribute('aria-hidden', 'true');
     glyph.append(el('span', 'chsec-ic', '#'), chevron());
     glyph.onclick = () => toggle(closed);
+    const open = () => onOpenChannel ? openChannel(key, channel.hostId) : toggle(closed);
     const heading = header({ cls: 'chsec-head', id: `c:${ck}`, isChannel: true, closed, toggle, suffix,
-      open: () => onOpenChannel ? openChannel(key, channel.hostId) : toggle(closed),
-      menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel }, x, y)),
+      open,
+      menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu(local ? { channel } : { channel, onOpen: open }, x, y)),
       glyph, label: name, members: rows, directUnread: closed ? channel.unread : channel.directUnread });
     // ほかのホストのチャンネルには、この PC からは会話を移せない（ホストをまたぐ移動はしない）
     if (local) dropTarget(heading, key, drag => drag.kind === 'thread', () => ({
@@ -941,7 +942,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const toggle = (open) => setOpen(id, open, archive);
       const head = header({ cls: 'channel-folder-head' + (archive ? ' channel-archive-head' : ''), id, closed, toggle,
         open: () => toggle(closed), glyph: threadFolderIcon(archive), label: folder.name, members: groups.get(folder.id),
-        menu: !archive && onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel, folder, index }, x, y)) });
+        menu: local && !archive && onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel, folder, index }, x, y)) });
       head.addEventListener('click', (e) => { if (e.target === head || e.target.closest('.channel-folder-icon')) toggle(closed); });
       if (local && !archive) dragSource(head, key, 'folder', folder.id);
       if (local) dropTarget(head, key, drag => drag.kind === 'thread' || !archive, (after, drag) => drag.kind === 'thread'
@@ -1474,7 +1475,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const interactive = s.id != null && pendingRow?.kind !== 'new';
     if (pendingRow) r.classList.add('pending-row', `pending-${pendingRow.kind ?? 'move'}`);
     // 開いている会話は白い面（.sel）と aria-selected・aria-current。指している項目（キーボード）とは別に示す
-    const openConversation = () => { if (!open) openRow(s.id); };
+    const openConversation = () => { if (!open) openRow(s.id, null, 'local'); };
     const menu = disclosure && onFamilyContext
       ? (x, y) => onFamilyContext(s, disclosure.list, x, y)
       : onContext && interactive && ((x, y) => onContext(s, x, y));
@@ -2292,6 +2293,24 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     get filter() { return { ...filter }; },
     /** その行のホストが今のホストの絞り込みに入っているか（U-4-3。レールの点・検索の行を同じ絞り込みで数える） */
     hostPass,
+    /** 状態を削除したとき、ほかのホストにも及ぶ影響（台数と、読めたホストごとの今の件数。U-4-3 修正 4） */
+    statusDeleteImpact(status) {
+      const others = (directory.hosts ?? []).filter((h) => h?.id && h.id !== 'local');
+      if (!others.length) return { otherHosts: 0, counts: [] };
+      const unreachedIds = new Set((directory.unreached ?? []).map((u) => u.hostId));
+      const heading = (directory.statusHeadings ?? []).find((x) => x.name === status);
+      const counts = [];
+      for (const h of others) {
+        if (h.askable === false || unreachedIds.has(h.id)) continue;
+        const name = h.name || h.id;
+        if (heading && Number.isFinite(heading.hostCounts?.[h.id])) {
+          counts.push({ hostId: h.id, name, count: heading.hostCounts[h.id] });
+        } else if (!heading || !heading.hosts?.includes(h.id)) {
+          counts.push({ hostId: h.id, name, count: 0 });
+        }
+      }
+      return { otherHosts: others.length, counts };
+    },
     /**
      * 直前の操作を取り消す一行。状態が黙って動く操作（グループの出入り・移動）でだけ出す。
      * 押すか、閉じるか、次の操作か、しばらく経つと消える

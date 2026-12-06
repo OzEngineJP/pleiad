@@ -23,9 +23,9 @@ export function createChannelActions(request) {
     // スレッドの作業ログ（web/channels/thread-tools.mjs）。2 回目からは続き・末尾の窓だけを頼む（args）。提示の本文は使わないので印だけ（lazy）。
     // 大きい応答が WebSocket の後ろの返事（子のモーダルの読み込みなど）を待たせないよう、HTTP で受け取れる形（bulk）で頼む
     loadToolSession: (sessionId, args = {}) => request('loadSession', { sessionId, live: true, lazy: true, ...args }, { bulk: true }),
-    setThreadStatus: ({ channelId, threadId }, status) => invoke('channels.setThreadStatus', { channelId, threadId, status }),
+    setThreadStatus: ({ channelId, threadId, hostId }, status) => invokeOn(hostId, 'channels.setThreadStatus', { channelId, threadId, status }),
     loadThreadIndex: () => invoke('channels.threads', { all: true }),
-    organizeThreads: args => invoke('channels.organizeThreads', args),
+    organizeThreads: ({ hostId, ...args }) => invokeOn(hostId, 'channels.organizeThreads', args),
     reportPresence: (visible, sessionId, shownAt) => request('presence', { slot: 'channel', visible, sessionId, shownAt }),
     async scheduleEnvironment(hostZone) {
       const status = await request('remoteStatus').catch(() => null);

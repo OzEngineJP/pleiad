@@ -20,7 +20,7 @@ class UnavailablePageTest {
         for (state in listOf("offline", "host-offline", "revoked")) {
             val html = page(state)
             // Hidden until the app's host window provides window.backToHosts; the page has no CSP of its own, so the inline script runs
-            assertTrue(state, html.contains("""<button type="button" id="back-to-hosts" hidden>Back to hosts</button>"""))
+            assertTrue(state, html.contains("""<button type="button" id="back-to-hosts" hidden>Back</button>"""))
             assertTrue(state, html.contains("window.backToHosts()"))
             assertTrue(state, html.contains("typeof window.backToHosts==='function'"))
         }

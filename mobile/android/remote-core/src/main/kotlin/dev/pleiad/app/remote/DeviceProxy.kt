@@ -43,7 +43,7 @@ interface ProxyTexts {
     fun body(state: String): String
     fun tokenRequired(): String
     fun lost(): String
-    /** The notice page's button back to the host list (shown only where the app provides window.backToHosts). */
+    /** The notice page's back button (shown only where the app provides window.backToHosts). */
     fun backToHosts(): String
 }
 
@@ -61,7 +61,7 @@ object DefaultTexts : ProxyTexts {
     }
     override fun body(state: String) = when (state) {
         "revoked" -> "Pair this device again."
-        "reapprove" -> "Select this PC in the host list and get it allowed on the host's screen."
+        "reapprove" -> "Allow this device on the host screen, then reopen the app."
         "host-offline" -> "Make sure Pleiad is running on the host. This page opens automatically once connected."
         "blocked" -> "This account can't use the official relay."
         "limit" -> "This account has reached its limit."
@@ -73,7 +73,7 @@ object DefaultTexts : ProxyTexts {
     }
     override fun tokenRequired() = "A token is required (open this from the app)"
     override fun lost() = "Lost the connection to the host"
-    override fun backToHosts() = "Back to hosts"
+    override fun backToHosts() = "Back"
 }
 
 class DeviceProxy(

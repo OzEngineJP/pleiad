@@ -829,7 +829,8 @@ ${text}`;
     const real = await realDirectory(saved);
     if (!real) return null;
     const modes = backend.modes();
-    return await threadCwdAllowed(current, real, modes[targetMode ?? modeFor(modes, current.mode)]) ? real : null;
+    // モードは bot の保存値を読む所と同じ規則で引く（別名は今のモードへ直し、知らない名前は控えめなものへ。空なら bot のモード）。生の名前で引いて外れると、制限なしモードの別名でも不必要に落ちる
+    return await threadCwdAllowed(current, real, modes[modeFor(modes, targetMode || current.mode)]) ? real : null;
   }
 
   /** 次に作る会話の作業フォルダー: 入力欄で選んで保存したもの（channels.setThreadPlace）。無い・今は許されないなら null */
@@ -840,17 +841,37 @@ ${text}`;
     return usablePlaceCwd(bot.id, saved, selected, selection?.target?.mode ?? null);
   }
 
-  /** 予約された作業場所（nextSettings.cwd）が今も bot の触れてよいフォルダーの中か確かめる。bot の会話でなければ常に true */
-  async function reservedCwdAllowed(sessionId, { cwd, backend, mode } = {}) {
-    if (!sessionId || !cwd) return true;
+  /**
+   * 予約された作業場所（nextSettings.cwd）が今も bot の触れてよいフォルダーの中か確かめ、通れば**検査に使った実パス**を返す（通らなければ null）。
+   * 呼び出し側（prepareTurn）はこの実パスで走らせる。検査のあとに junction・symlink が差し替わっても、通ったものと別の場所では動かさない。
+   * bot の会話でない・bot がフォルダーの制限を持たない（plain）ときは、確かめるものが無いので渡された cwd のまま返す
+   */
+  async function reservedCwdFor(sessionId, { cwd, backend, mode } = {}) {
+    if (!sessionId || !cwd) return cwd ?? null;
     const meta = await host.store?.get?.(sessionId).catch(() => null);
     const botId = meta?.bot?.botId;
-    if (!botId) return true;
+    if (!botId) return cwd;
     const bot = await getBot(botId);
-    if (!bot) return false;
-    if (bot.plain) return true;
+    if (!bot) return null;
+    if (bot.plain) return cwd;
     const selected = host.getBackend?.(backend ?? meta.backend ?? bot.backend);
-    return Boolean(await usablePlaceCwd(botId, cwd, selected, mode ?? meta.mode ?? null));
+    return await usablePlaceCwd(botId, cwd, selected, mode ?? meta.mode ?? null);
+  }
+
+  /** 予約された作業場所だけを打ち消す（今のフォルダーを予約し直す。できなければ nextSettings から cwd を外す）。ほかの予約（モデル・モードなど）は残す */
+  async function dropReservedCwd(sessionId, meta = null) {
+    meta ??= await host.store?.get?.(sessionId).catch(() => null);
+    const reserved = meta?.nextSettings;
+    if (!reserved?.cwd) return;
+    let cleared = false;
+    if (meta.cwd && host.reserveCwd) {
+      cleared = await host.reserveCwd(sessionId, meta.cwd).then(() => true, () => false);
+    }
+    if (!cleared) {
+      const { cwd: _drop, ...rest } = reserved;
+      const next = Object.keys(rest).length ? rest : null;
+      await host.store?.setSessionData?.(sessionId, 'nextSettings', next, { durable: true }).catch(() => {});
+    }
   }
 
   /** ターンを始める前に、予約された作業場所（nextSettings.cwd）を実パスで確かめ直す。通らなければ予約を打ち消し、今のフォルダーのまま動かす */
@@ -863,15 +884,7 @@ ${text}`;
     const backend = host.getBackend?.(reserved.backend ?? meta.backend ?? bot.backend);
     const mode = reserved.mode ?? meta.mode ?? null;
     if (await usablePlaceCwd(bot.id, reserved.cwd, backend, mode)) return;
-    let cleared = false;
-    if (meta.cwd && host.reserveCwd) {
-      cleared = await host.reserveCwd(sessionId, meta.cwd).then(() => true, () => false);
-    }
-    if (!cleared) {
-      const { cwd: _drop, ...rest } = reserved;
-      const next = Object.keys(rest).length ? rest : null;
-      await host.store?.setSessionData?.(sessionId, 'nextSettings', next, { durable: true }).catch(() => {});
-    }
+    await dropReservedCwd(sessionId, meta);
     // スレッドに保存した選択にも使えないフォルダーが残っていれば外す（入力欄の表示と実態をそろえる）
     if (sb.channelId && threadId) {
       const th = await channels.threads.get(sb.channelId, threadId).catch(() => null);
@@ -906,15 +919,32 @@ ${text}`;
     const currentThread = await channels.threads.get(channel.id, threadId);
     const existingSessionId = currentThread?.sessions?.[bot.id] ?? null;
     const sidecar = existingSessionId && await sidecarOf(existingSessionId);
+    let reservedFrom = null;   // 予約を書き換えたときの、元の予約（なければ今のフォルダー）。あとの手順が失敗したら、ここへ戻す
     if (existingSessionId && sidecar?.botId === bot.id) {
       if (cwd !== undefined && !channel.cwd) {
         // 外したときといまの作業フォルダーを選んだときは、いまのフォルダーを予約して前の予約を打ち消す（同じなら予約は残らない）
-        const target = choice.cwd ?? (await host.store.get(existingSessionId)).cwd;
-        if (target && host.reserveCwd) await host.reserveCwd(existingSessionId, target);
+        const meta = await host.store.get(existingSessionId);
+        const target = choice.cwd ?? meta.cwd;
+        if (target && host.reserveCwd) {
+          const before = meta.nextSettings?.cwd ?? meta.cwd ?? null;
+          await host.reserveCwd(existingSessionId, target);
+          reservedFrom = before;
+        }
       }
-      if (childHosts !== undefined && host.setChildHosts) await host.setChildHosts(existingSessionId, childHosts);
     }
-    const thread = await channels.threads.update(channel.id, threadId, { placeChoice: { [bot.id]: choice } });   // 開いている画面へも知らせる
+    let thread;
+    try {
+      if (existingSessionId && sidecar?.botId === bot.id && childHosts !== undefined && host.setChildHosts) {
+        await host.setChildHosts(existingSessionId, childHosts);
+      }
+      thread = await channels.threads.update(channel.id, threadId, { placeChoice: { [bot.id]: choice } });   // 開いている画面へも知らせる
+    } catch (err) {
+      // 予約だけが先に効いたまま残ると、画面の選びと次のターンの作業フォルダーが食い違う。元の予約へ戻してから、もとの失敗を返す
+      if (reservedFrom && host.reserveCwd) {
+        await host.reserveCwd(existingSessionId, reservedFrom).catch(undoErr => log('could not restore the reserved folder after a failed place change:', errText(undoErr)));
+      }
+      throw err;
+    }
     const sessionId = thread.sessions?.[bot.id] ?? null;
     const saved = thread.placeChoice?.[bot.id] ?? {};
     return { channelId: channel.id, threadId, botId: bot.id, cwd: saved.cwd ?? null, childHosts: saved.childHosts ?? null, sessionId };
@@ -981,25 +1011,29 @@ ${text}`;
         cwd = chosen ?? (await host.store.get(existing)).cwd;
       }
       if (closed || controller.signal.aborted || (post && (!await allowed() || await threadStopped(channel.id, threadId)))) return;
-      const rootText = threadId === post?.id ? post.text : (await channels.getPost({ channelId: channel.id, postId: threadId }).catch(() => null))?.text ?? '';
+      const rootPost = threadId === post?.id ? post : await channels.getPost({ channelId: channel.id, postId: threadId }).catch(() => null);
+      const rootText = rootPost?.text ?? '';
       const made = await bots.createSession({ botId: bot.id, channel, threadId, kind, ...(routineId ? { routineId } : {}), rootText, selection, ...(backend ? { backend } : {}), ...(cwd ? { cwd } : {}) });
       // 「子にも許可」の初期値: 置き換え（existing）なら元の会話の一覧をそのまま（null も含む。あとから絞った許可を placeChoice で広げ直さない）。
-      // 最初の会話なら、先に人が選んだ一覧があればそれ、人が画面から投稿して始まる新しいスレッド会話は []（0 台）。
-      // ルーティン・AI・CLI が始める会話は null（制限なし）のまま。反映に失敗したら開く側に倒さず、最初のターンを始めずに理由をスレッドへ出す
+      // 最初の会話なら、先に人が選んだ一覧があればそれ、人が始めたスレッドの新しい会話は []（0 台）。「人が始めた」は、この投稿が人のものか、スレッドの最初の投稿（根）が人のもの。
+      // 人のスレッドの中で bot が別の bot を @ で呼んだ会話も [] から始める（呼んだ bot の許可は引き継がない）。
+      // ルーティン・AI・CLI が始める会話と、根が人でない DM の最上位は null（制限なし）のまま。反映に失敗したら開く側に倒さず、最初のターンを始めずに理由をスレッドへ出す
       const savedChildHosts = th?.placeChoice?.[bot.id]?.childHosts;
       const existingHosts = existing ? (await host.store?.get?.(existing).catch(() => null))?.childHosts?.hosts : null;
+      const humanStarted = post?.author?.kind === 'human' || rootPost?.author?.kind === 'human';
       const initialChildHosts = existing ? (Array.isArray(existingHosts) ? existingHosts : null)
         : Array.isArray(savedChildHosts) ? savedChildHosts
-        : (kind === 'thread' && post?.author?.kind === 'human' ? [] : null);
+        : (kind === 'thread' && humanStarted ? [] : null);
       if (initialChildHosts !== null && host.setChildHosts) {
         try {
           await host.setChildHosts(made.sessionId, initialChildHosts);
         } catch (err) {
           const reason = errText(err);
           log('could not set childHosts on new bot session:', reason);
+          // 片づけの失敗は握りつぶさず記録する（残った会話に気づけるように）。動きは変えない: 失敗しても理由の投稿まで進む
           const dropUnsent = host.deleteUnsent ?? (await import('../conversations.mjs')).deleteUnsentConversation;
-          await dropUnsent(made.sessionId).catch(() => {});
-          await host.store?.removeSession?.(made.sessionId).catch(() => {});
+          await Promise.resolve().then(() => dropUnsent(made.sessionId)).catch(e => log('could not drop the unsent bot session:', made.sessionId, errText(e)));
+          await Promise.resolve().then(() => host.store?.removeSession?.(made.sessionId)).catch(e => log('could not remove the bot session record:', made.sessionId, errText(e)));
           await systemPost(channel.id, threadId, agentT(locale(), 'channel.childHostsFailed', { bot: botLabel(bot), error: reason }), undefined, post?.taint);
           return undefined;
         }
@@ -1220,7 +1254,14 @@ ${text}`;
       return;
     }
     const threadId = items[0].threadId;
-    await sanitizeReservedCwd(sessionId, sb, threadId);
+    try {
+      await sanitizeReservedCwd(sessionId, sb, threadId);
+    } catch (err) {
+      // 確かめ直しで投げても、ターンは止めない（人の投稿が受け取られないまま残る）。予約は使わず、今のフォルダーのまま動かす（閉じる側）。
+      // 打ち消しも失敗したときは、prepareTurn の確かめ（reservedCwdFor）がもう一度落とす
+      log('could not re-check the reserved folder; running in the current folder:', errText(err));
+      await dropReservedCwd(sessionId).catch(e => log('could not drop the reserved folder:', errText(e)));
+    }
     const lng = await lngOf(sessionId);
     const built = await buildPrompt({ sessionId, sb, channel, threadId, items, lng });
     const ids = items.map((i) => i.id);
@@ -2262,7 +2303,7 @@ ${text}`;
       if (sb?.kind !== 'routine' || sb.routineId !== routineId || sb.threadId !== threadId) return null;
       return { sessionId: pending.sessionId, channelId: pending.channelId, started: false };
     },
-    start, stop, onFree, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, pendingPosts, withdrawPending, setThreadPlace, reservedCwdAllowed,
+    start, stop, onFree, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, pendingPosts, withdrawPending, setThreadPlace, reservedCwdFor,
     /**
      * 会話の「今の会話」（#261）。置き換えられた会話（sidecar `bot` の supersededBy）は、鎖をたどった末尾の会話を返す。置き換えられていなければ sessionId 自身。
      * sessions.send と子の完了の知らせが、宛先の会話が置き換えられていたときに今の会話へ届けるのに使う。輪・消えた引き継ぎ先は、転送せずその手前で止める

@@ -75,9 +75,10 @@ export function createSidebar(host, getTabs) {
   // 一覧は各ホストの servers が持つ。ここは各ホストの答えを集め、web/host-scoped-merge.mjs で 1 つにまとめる。
   // 読み込みはホストごとに分ける（host.invokeBase は今のホストだけ。web/channels/index.mjs）
   const HOST_WAIT_MS = 8000;
+  const invokeBase = (op, args = {}) => (host.invokeBase ?? host.invoke)(op, args);
   const invokeAt = (hostId, op, args = {}) => (host.invokeOn
     ? host.invokeOn(hostId, op, args)
-    : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : host.invoke(op, args));
+    : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : invokeBase(op, args));
   const localHostName = () => host.localHost?.()?.name ?? '';
   const hostList = () => searchHostList({
     local: { id: 'local', name: localHostName(), state: host.hostStateOf?.('local') ?? 'ready' },
@@ -106,24 +107,36 @@ export function createSidebar(host, getTabs) {
         invokeAt(h.id, 'statuses.list', {}).catch(() => null),
         invokeAt(h.id, 'statuses.renames', {}).catch(() => null),
       ]));
-      return { hostId: h.id, channels: c?.channels ?? [], bots: b?.bots ?? [], statuses: st?.statuses ?? [], renames: rn?.renames ?? [] };
+      return {
+        hostId: h.id,
+        channels: c?.channels ?? [],
+        bots: b?.bots ?? [],
+        statuses: Array.isArray(st) ? st : st?.statuses ?? [],
+        renames: rn?.renames ?? [],
+      };
     } catch {
       return { hostId: h.id, unreached: { state } };
     }
   }
-  // 改名に間に合わなかったホスト（オフラインだった等）の旧名を、改名の記録に合わせて直す。
-  // 同じ組み合わせでは 1 回だけ送る（直らないホストを読み直すたびに叩き続けない）
-  const repaired = new Set();
-  function repairStatuses(answers) {
-    let acted = false;
-    for (const act of planStatusRepair(answers).actions) {
-      const key = `${act.hostId}\0${act.from}\0${act.to ?? ''}`;
-      if (repaired.has(key)) continue;
-      repaired.add(key);
-      acted = true;
-      invokeAt(act.hostId, 'statuses.rename', { from: act.from, to: act.to ?? '' }).catch(() => {});
+  // 改名に間に合わなかったホストが「届かない」から「届く」に変わったときだけ、旧名を改名の記録に合わせて直す（手元の PC は対象外）。
+  // 修復から送る rename は repair: true を付け、改名の記録を残さない
+  const unreachedHosts = new Set();
+  function collectRecovered(answers) {
+    const recovered = new Set();
+    for (const a of answers) {
+      if (!a?.hostId || a.hostId === 'local') continue;
+      if (a.unreached) unreachedHosts.add(a.hostId);
+      else if (unreachedHosts.delete(a.hostId)) recovered.add(a.hostId);
     }
-    if (acted) reloadSoon();
+    return recovered;
+  }
+  function repairStatuses(answers, targets) {
+    if (!targets?.size) return;
+    const actions = planStatusRepair(answers, { targets }).actions;
+    if (!actions.length) return;
+    Promise.allSettled(actions.map((act) =>
+      invokeAt(act.hostId, 'statuses.rename', { from: act.from, to: act.to ?? '', repair: true })
+    )).then(() => reloadSoon());
   }
 
   const channelForm = secs.channels;
@@ -197,8 +210,9 @@ export function createSidebar(host, getTabs) {
         S.unreached = merged.unreached;
         S.loaded = true;
         paint();
+        const recovered = collectRecovered(answers);
         if (wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
-        repairStatuses(answers);
+        repairStatuses(answers, recovered);
       } catch {
         // まだつながっていない・切れている。次の出来事（つながると一覧の出来事が届く）で読み直す
         S.stale = true;
@@ -308,7 +322,7 @@ export function createSidebar(host, getTabs) {
       { label: t('channels:routines.edit'), onClick: () => openRoutine({ routineId: r.id }) },
       { label: t('channels:routines.openChannel'), onClick: () => navigate({ kind: 'channel', id: r.channelId }) },
       { label: r.paused ? t('channels:routines.state.resume') : t('channels:routines.state.pause'),
-        onClick: () => host.invoke(r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res })).catch(() => {}) },
+        onClick: () => invokeBase(r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res })).catch(() => {}) },
     ], r.name);
   }
   routineStore.subscribe(() => {
@@ -478,7 +492,7 @@ export function createSidebar(host, getTabs) {
       });
     },
     // 本文は今のホストだけ（ほかのホストの投稿の本文まではまだ探さない）
-    searchPosts: async (query) => postRows((await host.invoke('channels.search', { query: query.slice(0, 200) }))?.hits ?? [], whoOf),
+    searchPosts: async (query) => postRows((await invokeBase('channels.search', { query: query.slice(0, 200) }))?.hits ?? [], whoOf),
     open: (row) => navigate({ ...showDetail(row), ...(row.hostId ? { hostId: row.hostId } : {}) }),
   });
   // Chats の一覧が描き直されたら（走る・待つ・既読が動いた）、bot の状態とタブの点を合わせる
