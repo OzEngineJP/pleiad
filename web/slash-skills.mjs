@@ -157,14 +157,16 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
 
   /** 候補を取りに行く。同じ作業ディレクトリ・エージェントの新しい結果があれば使う */
   async function ensure(key, c, b) {
-    if (loadingKey === key) return;
-    if (skillsKey === key && now() - skillsAt < FRESH_MS) return;
+    if (skillsKey === key && now() - skillsAt < FRESH_MS && loadingKey !== key) return;
+    const again = loadingKey === key;
     loadingKey = key;
     items = [];
     input.removeAttribute("aria-activedescendant");
     fit();
     list.hidden = false;
     list.replaceChildren(el("li", "head"), el("li", "none", t("common.loading")));
+    // 読み込み中に `/` を消して打ち直した: 読み込みは続いているので、「読み込み中」の一覧だけ出し直す（取り直さない）
+    if (again) return;
     try {
       const got = await (b ? load(c, b) : load(c));
       if (loadingKey !== key) return;

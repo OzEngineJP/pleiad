@@ -43,6 +43,7 @@
 //     休憩中の bot には知らせずに届けない。
 //     聞こえた投稿の包みには、誰との話の続きかを to="<宛先の bot の名前>" で付ける（引用した bot か、最後に話した bot）。
 //     足すのは bot の名前だけ（bot の思考は渡さない）。@ のある投稿は @ の相手が受け、引用では宛先を変えない。
+//     ただし @ のある人の投稿が、@ の相手でない bot の投稿を引用しているなら、引用元の bot に聞こえた投稿として、宛先のターンを待たずにすぐ届ける（to は付けない。docs/decisions/quoted-bot-hears-mentioned-post.md）。
 //     bot・Chats の AI の @ の無い投稿は誰も起こさない（暗黙の宛先は人の投稿だけ。bot 同士が起こし合わない）。
 //   - ThreadState.stopped があれば、人が次に書くまで起こさない。ThreadState.calls は数えるだけ。
 //   - bot の投稿へのリアクションは、その bot の会話へ次に起きたときに渡す（包みに reaction="👍"）。起こすのは、問いかけの投稿に付いた答えのリアクション（👍 👎 など）だけで、
@@ -421,7 +422,8 @@ ${text}`;
 
   /**
    * 人の投稿の `>` の引用が、同じスレッドのそれより前の bot の投稿の本文と一致するなら、その bot（core/bots/quotes.mjs）。
-   * @ の無い人の投稿の宛先の 1 体にし、聞こえた投稿の包みの to にもする。引用が無い・当たらなければ null（conversingBot に任せる）
+   * @ の無い人の投稿の宛先の 1 体にし、聞こえた投稿の包みの to にもする（@ のある投稿では、@ の相手でなければ、引用元に聞こえた投稿として届ける）。
+   * 引用が無い・当たらなければ null（conversingBot に任せる）
    */
   async function quotedBot(channelId, threadId, post) {
     if (post.answerTo) {
@@ -482,7 +484,8 @@ ${text}`;
       const ownBot = kind === 'bot' ? post.author.botId : null;
       let threadId = post.threadId;
       let targets = [];
-      let heard = [];                                          // 宛先のほかに、聞こえた投稿として届ける bot（@ の無い人の投稿）
+      let heard = [];                                          // 宛先のほかに、聞こえた投稿として届ける bot（@ の無い人の投稿。@ のある投稿では、引用された @ の相手でない bot）
+      let heardNow = false;                                    // 聞こえた投稿を、宛先のターンの終わりを待たず、to も付けずに届ける（@ のある投稿の引用元）
       let origin = null;
       if (channel.kind === 'dm') {
         if (kind === 'bot') return;
@@ -503,8 +506,13 @@ ${text}`;
           origin = extra.origin ?? null;                       // bot が自分のスレッドから書いたなら、新しいスレッドは元のスレッドの［止める］に結ばれる
         } else {
           if (await threadStopped(channel.id, post.threadId)) return;
-          if (mentioned.length) targets = mentioned;
-          else if (kind === 'human' && !groupRequested) {
+          if (mentioned.length) {
+            targets = mentioned;
+            // @ のある人の投稿が、@ の相手でない bot の投稿を `>` で引用しているなら、引用元の bot にも聞こえた投稿として届ける（宛先は @ の相手のまま）。
+            // 話の続きの相手は引用元自身なので、to は付けず、@ の相手のターンも待たない（長い作業中でも、引用された bot がすぐ気付く）
+            const quoted = kind === 'human' ? await quotedBot(channel.id, post.threadId, post) : null;
+            if (quoted && !mentioned.includes(quoted)) { heard = [quoted]; heardNow = true; }
+          } else if (kind === 'human' && !groupRequested) {
             // @ の無い人の投稿は、`>` で引用した投稿の bot が受ける。引用が当たらなければ、そのスレッドで最後に話した bot が受ける
             // （作業中なら途中送信、そうでなければ新しいターン）。スレッドにいるほかの bot にも、聞こえた投稿として届く（返事をするかは各 bot が決める。
             // 包みの to に宛先の名前を付ける）。bot・AI の @ の無い投稿は誰も起こさない
@@ -535,7 +543,7 @@ ${text}`;
         const woken = unique.length > 1 ? await untilApproval(deliver, onApproval) : await deliver(onApproval);
         if (heard.length) addressed = woken;
       }
-      if (heard.length) await overhear({ addressed, heard, channel, threadId, post, talkingTo: targets[0] ?? null });
+      if (heard.length) await overhear({ addressed, heard, channel, threadId, post, talkingTo: heardNow ? null : targets[0] ?? null, immediate: heardNow });
     } catch (e) { log('failed to handle a post:', errText(e)); }
   }
 
@@ -548,15 +556,16 @@ ${text}`;
   /**
    * @ の無い人の投稿を、宛先でない bot（heard）に聞こえた投稿として届ける。宛先の bot がこの投稿で新しいターンを始めたなら、
    * そのターンが終わってから届ける（宛先の返事も見たうえで、付け足すことがあるかを決められる。全員が同じことを言わない）。
-   * 宛先が無い・作業中で途中送信した・起こせなかったときは、すぐ届ける。talkingTo = 誰との話の続きか（包みの to。受け取る bot 自身には付けない）
+   * 宛先が無い・作業中で途中送信した・起こせなかったときは、すぐ届ける。talkingTo = 誰との話の続きか（包みの to。受け取る bot 自身には付けない）。
+   * immediate = 宛先のターンを待たずにすぐ届ける（@ のある投稿を引用された bot）
    */
-  async function overhear({ addressed, heard, channel, threadId, post, talkingTo = null }) {
+  async function overhear({ addressed, heard, channel, threadId, post, talkingTo = null, immediate = false }) {
     const deliver = async () => {
       for (const botId of heard) await wake({ botId, channel, threadId, post, heard: true, talkingTo }).catch((e) => log(`${botId} could not hear a post:`, errText(e)));
     };
     const sid = addressed?.sessionId;
     const fresh = sid && addressed.itemId && [starting.get(sid), active.get(sid)].some((r) => r?.itemIds?.includes(addressed.itemId) && !r.ended);
-    if (!fresh) return deliver();
+    if (immediate || !fresh) return deliver();
     followers.set(sid, [...(followers.get(sid) ?? []), deliver]);
   }
 
