@@ -108,6 +108,86 @@ test('Skills: アカウントの範囲ではアカウントの Skill だけを�
   expect(call?.[1]?.args).toEqual({ name: 'acct', scope: 'account', on: false });
 });
 
+test('Skills: 切った Skill の編集で on を送らない（編集で勝手に入にならない）', async () => {
+  band.current = HOST;
+  const rows = [{ name: 'mine', description: '説明', source: 'host', on: false, places: 'all' }];
+  const { source, request } = makeSource({
+    docMatrix: () => docGrid([]),
+    invoke: ({ op }: any) => (op === 'context.pleiadSkills' ? { skills: rows, name: 'mine', description: '説明', body: '手順', source: 'host' } : 'mine'),
+  });
+  const { container } = render(<SkillsSettings source={source} />);
+  await screen.findByText('mine');
+  fireEvent.click(container.querySelector('.cx-pleiad-skills [data-key="mine"] .cx-tog') as HTMLElement);
+  const editButton = await waitFor(() => screen.getByText('settings.plugins.skillEdit'));
+  fireEvent.click(editButton);
+  await waitFor(() => expect(container.querySelector('form.mcp-form')).not.toBeNull());
+  const form = container.querySelector('form.mcp-form') as HTMLFormElement;
+  fireEvent.change(form.querySelector('textarea') as HTMLTextAreaElement, { target: { value: '手順を直した' } });
+  fireEvent.submit(form);
+  await waitFor(() => expect(request.mock.calls.some(c => c[1]?.op === 'context.savePleiadSkill')).toBe(true));
+  const args = request.mock.calls.find(c => c[1]?.op === 'context.savePleiadSkill')?.[1]?.args;
+  expect(args).toMatchObject({ name: 'mine', body: '手順を直した', scope: 'host' });
+  expect('on' in args).toBe(false);
+});
+
+test('Skills: アカウントの範囲では、この PC の上書きを除いたアカウントの層の値でスイッチを出し、上書きを注記する', async () => {
+  band.current = ACCOUNT;
+  // アカウントの層は入、この PC は切に上書き（重ねた値は切）
+  const rows = [{ name: 'acct', description: 'account', source: 'account', on: false, places: 'all', layers: { account: { on: true }, host: { on: false } } }];
+  const { source, request } = makeSource({
+    docMatrix: () => docGrid([]),
+    invoke: ({ op }: any) => (op === 'context.pleiadSkills' ? { skills: rows } : 'acct'),
+  });
+  const { container } = render(<SkillsSettings source={source} />);
+  await screen.findByText('acct');
+  const row = container.querySelector('.cx-pleiad-skills [data-key="acct"]') as HTMLElement;
+  expect(row.className).not.toContain('off');
+  expect(row.textContent).toContain('settings.plugins.hostOverrideOff');
+  fireEvent.click(row.querySelector('.cx-sw') as HTMLElement);
+  await waitFor(() => expect(request.mock.calls.some(c => c[1]?.op === 'context.setPleiadSkill')).toBe(true));
+  expect(request.mock.calls.find(c => c[1]?.op === 'context.setPleiadSkill')?.[1]?.args).toEqual({ name: 'acct', scope: 'account', on: false });
+});
+
+test('Skills: この PC の同名の Skill が覆っていても、アカウントの範囲ではアカウントの Skill の行を出して注記する', async () => {
+  band.current = ACCOUNT;
+  const rows = [{ name: 'same', description: 'host', source: 'host', shadows: true, on: true, places: 'all', layers: { account: null, host: { on: true } } }];
+  const { source } = makeSource({
+    docMatrix: () => docGrid([]),
+    invoke: ({ op }: any) => (op === 'context.pleiadSkills' ? { skills: rows } : 'same'),
+  });
+  const { container } = render(<SkillsSettings source={source} />);
+  await screen.findByText('same');
+  const row = container.querySelector('.cx-pleiad-skills [data-key="same"]') as HTMLElement;
+  expect(row.textContent).toContain('settings.plugins.skillShadowed');
+  expect(row.querySelector('.cx-sw')).toBeNull();
+});
+
+test('指示: アカウントの範囲では、この PC の上書きを除いた値でスイッチを出し、この PC で直した既定に「既定に戻す」を出さない', async () => {
+  band.current = ACCOUNT;
+  const base = { ...plyState.items[0], tag: 'default', modified: true };
+  const state = { ...plyState, items: [
+    // この PC で切に上書き（アカウントの層は入）
+    { ...base, id: 'o', name: '上書きされた決まり', on: false, layer: { account: true, host: true, from: { on: 'host' } } },
+    // この PC で本文を直した既定（アカウントの層は触っていない）
+    { ...base, id: 'm', name: 'この PC で直した既定', on: true, layer: { account: false, host: true, from: { on: 'default', body: 'host' } } },
+    // アカウントの層が本文を直した既定
+    { ...base, id: 'u', name: 'アカウントで直した既定', on: true, layer: { account: true, host: false, from: { on: 'default', body: 'account' } } },
+  ] };
+  const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText('上書きされた決まり');
+  const over = container.querySelector('[data-id="o"]') as HTMLElement;
+  expect(over.className).not.toContain('off');
+  expect(over.textContent).toContain('settings.plugins.hostOverrideOff');
+  fireEvent.click(over.querySelector('.cx-sw') as HTMLElement);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'o', on: false, scope: 'account' }));
+  for (const id of ['m', 'u']) fireEvent.click(container.querySelector(`[data-id="${id}"] .cx-open`) as HTMLElement);
+  const resets = [...container.querySelectorAll('.cx-peek .btn')].filter(b => b.textContent === 'context.ply.reset');
+  expect(resets).toHaveLength(1);
+  expect(container.querySelector('[data-id="m"]')?.textContent).toContain('context.ply.badge.default');
+  expect(container.querySelector('[data-id="u"]')?.textContent).toContain('context.ply.badge.modified');
+});
+
 test('指示: アカウントの範囲では書き込みに scope account を付け、この PC だけの custom 行は出さない', async () => {
   band.current = ACCOUNT;
   const state = { ...plyState, items: [

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
 import { Input, Textarea } from '../../../components/Input';
@@ -8,7 +8,8 @@ import { CONFIRM_MS, LoadState, WholeSwitch, useLoad, usePluginPlace, useStatus,
 type Layer = 'account' | 'host';
 type Skill = {
   name: string; description: string; body?: string; source: Layer; on: boolean; places: 'all' | { folders?: string[] };
-  from?: { on?: string; places?: string }; layers?: { account?: unknown; host?: unknown };
+  from?: { on?: string; places?: string }; shadows?: boolean;
+  layers?: { account?: { on?: boolean } | null; host?: { on?: boolean | null } | null };
 };
 type Draft = { name: string; description: string; body: string; existing?: Layer | null };
 
@@ -45,6 +46,8 @@ function PleiadSkills({ source, place, run }: {
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<Draft | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
+  const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (armTimer.current) clearTimeout(armTimer.current); }, []);
   const { data: loaded, error, reload } = useLoad<{ skills?: Skill[] }>(source,
     () => invoke(source, 'context.pleiadSkills'), [layer], enabled);
   const data = loaded?.skills ?? null;
@@ -52,16 +55,19 @@ function PleiadSkills({ source, place, run }: {
   if (place.isFolder) return null;
   if (place.noFolder) return null;
 
-  const rows = (data ?? []).filter(skill => layer === 'host' || skill.source === 'account');
+  // アカウントの範囲では、この PC の同名の Skill に覆われたアカウントの Skill（shadows）も出す
+  const rows = (data ?? []).filter(skill => layer === 'host' || skill.source === 'account' || skill.shadows);
   const toggleOpen = (name: string) => setOpened(prev => {
     const next = new Set(prev);
     if (!next.delete(name)) next.add(name);
     return next;
   });
+  // アカウントの範囲では、この PC の上書きを除いたアカウントの層の値を見せる（上書きは注記で知らせる）
+  const shownOn = (skill: Skill) => (layer === 'account' && skill.layers ? Boolean(skill.layers.account?.on) : skill.on);
   const toggle = (skill: Skill) => void run(async () => {
     // アカウントの Skill をこの PC の範囲で切り替えるときは、この PC の層に入り切りだけを重ねる
     const writeLayer = skill.source === 'account' && layer === 'host' ? 'host' : layer;
-    await invoke(source, 'context.setPleiadSkill', { name: skill.name, scope: writeLayer, on: !skill.on });
+    await invoke(source, 'context.setPleiadSkill', { name: skill.name, scope: writeLayer, on: !shownOn(skill) });
     await reload();
     return t('context.saved');
   });
@@ -76,7 +82,8 @@ function PleiadSkills({ source, place, run }: {
   const askDelete = (skill: Skill) => {
     if (armed !== skill.name) {
       setArmed(skill.name);
-      setTimeout(() => setArmed(current => (current === skill.name ? null : current)), CONFIRM_MS);
+      if (armTimer.current) clearTimeout(armTimer.current);
+      armTimer.current = setTimeout(() => setArmed(current => (current === skill.name ? null : current)), CONFIRM_MS);
       return;
     }
     setArmed(null);
@@ -97,7 +104,8 @@ function PleiadSkills({ source, place, run }: {
       await invoke(source, 'context.savePleiadSkill', {
         name, description, body,
         scope: value.existing ?? layer,
-        on: true,
+        // 新規のときだけ入にする。編集では on を送らず、今の入り切りを保つ
+        ...(value.existing ? {} : { on: true }),
       });
       setDraft(null);
       await reload();
@@ -114,33 +122,43 @@ function PleiadSkills({ source, place, run }: {
     {!error && !data && <LoadState error={null} loading />}
     {data && <div className="cx-list" role="group" aria-label={t('settings.plugins.pleiadSkillsTitle')}>
       {rows.map(skill => {
+        // この PC の同名の Skill が勝っていて、アカウントの Skill そのものは読めない行（アカウントの範囲だけ）
+        const shadowed = layer === 'account' && skill.source !== 'account';
         const ownLayer = skill.source === layer;
         const canEdit = ownLayer;
         const open = opened.has(skill.name);
-        const sub = [
+        const on = shadowed ? false : shownOn(skill);
+        const hostOn = layer === 'account' && !shadowed ? skill.layers?.host?.on : undefined;
+        const note = shadowed ? t('settings.plugins.skillShadowed')
+          : typeof hostOn === 'boolean' ? (hostOn ? t('settings.plugins.hostOverrideOn') : t('settings.plugins.hostOverrideOff')) : '';
+        const sub = shadowed ? note : [
           skill.description,
           layerName(skill.source),
           skill.places === 'all' ? t('settings.plugins.skillPlacesAll') : t('settings.plugins.skillPlacesFolders', { n: skill.places.folders?.length ?? 0 }),
+          note,
         ].filter(Boolean).join(' · ');
         return <div key={skill.name}>
-          <div className={`cx-row${skill.on ? '' : ' off'}`} data-key={skill.name}>
+          <div className={`cx-row${on ? '' : ' off'}`} data-key={skill.name}>
             <span className="cx-open">
               <span className="t">
                 <span className="nl">
                   <Button className="cx-tog nm" aria-expanded={open} onClick={() => toggleOpen(skill.name)}>{skill.name}</Button>
-                  {skill.source === 'account' && <span className="cbadge">{layerName('account')}</span>}
+                  {(skill.source === 'account' || shadowed) && <span className="cbadge">{layerName('account')}</span>}
                 </span>
                 <span className="p">{sub}</span>
               </span>
             </span>
-            <WholeSwitch state={skill.on ? 'true' : 'false'} next={skill.on ? 'off' : 'on'} name={skill.name} onToggle={() => toggle(skill)} />
+            {shadowed ? <span className="cx-sw0" aria-hidden="true" />
+              : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'} name={skill.name} onToggle={() => toggle(skill)} />}
           </div>
           {open && <div className="cx-peek">
             <div className="fm facts">
-              <span className="k">{t('settings.plugins.skillLayerLabel')}</span><span className="v">{layerName(skill.source)}</span>
-              <span className="k">{t('settings.plugins.skillPlacesLabel')}</span><span className="v">{skill.places === 'all' ? t('settings.plugins.skillPlacesAll') : (skill.places.folders ?? []).join(', ')}</span>
+              <span className="k">{t('settings.plugins.skillLayerLabel')}</span><span className="v">{layerName(shadowed ? 'account' : skill.source)}</span>
+              {!shadowed && <>
+                <span className="k">{t('settings.plugins.skillPlacesLabel')}</span><span className="v">{skill.places === 'all' ? t('settings.plugins.skillPlacesAll') : (skill.places.folders ?? []).join(', ')}</span>
+              </>}
             </div>
-            {skill.source === 'account' && <p className="cx-sub">{t('settings.plugins.accountReach')}</p>}
+            {(skill.source === 'account' || shadowed) && <p className="cx-sub">{t('settings.plugins.accountReach')}</p>}
             <div className="acts">
               {canEdit && <Button className="btn" onClick={() => void edit(skill)}>{t('settings.plugins.skillEdit')}</Button>}
               {canEdit && <Button className="btn" onClick={() => askDelete(skill)}>{armed === skill.name ? t('settings.plugins.skillDeleteConfirm') : t('settings.plugins.skillDelete')}</Button>}
