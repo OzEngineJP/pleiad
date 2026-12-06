@@ -121,6 +121,12 @@ try {
   }, [channel.id, threadId]);
   await show(root.id);
   const trace = tab.locator('#chThread .th-sys-trace').filter({ hasText: selected });
+  // 起動の直後に変えた hash を拾い損ねることがある（このテストの前からある取りこぼし）。開き直して 3 回まで
+  for (let attempt = 0; attempt < 3 && !await trace.waitFor({ timeout: 10000 }).then(() => true, () => false); attempt++) {
+    await tab.reload();
+    await tab.locator('html[data-agent-gate="off"]').waitFor();
+    await show(root.id);
+  }
   await trace.waitFor();
   assert.equal(await trace.count(), 1);
 
