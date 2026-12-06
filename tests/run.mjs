@@ -126,6 +126,12 @@ const SUITES = [
   './unit/refresh-batch.mjs',
   './unit/command-reply.mjs',
   './unit/plus-host-transport.mjs',
+  // ホストごとの口（web/host-connection.mjs）: 8 分類・失敗の形・手元／土台のクラウド／PC／口なし
+  './unit/host-connection.mjs',
+  // 入力欄の作業場所ポップのホスト一覧・メイン変更の 3 点の連動（web/workspace-hosts.mjs）
+  './unit/workspace-hosts.mjs',
+  // 本物の hostCapabilities 経由の childHosts 往復・古いホスト表示・新規 0 台・会話ごとの状態分離（web/workspace-place.mjs）
+  './unit/workspace-place-roundtrip.mjs',
   // 動かせるウィンドウの状態（web/window-model.mjs。Plus のブラウザーで PC のホストを窓のように浮かべる）
   './unit/window-model.mjs',
   // PC の窓の描画（帯・最小化・最大化・ドラッグ・膜・狭い画面のシート）・窓の案内・脇の行と PC の一覧（jsdom）
@@ -1130,6 +1136,8 @@ const SUITES = [
   './unit/session-search-index.mjs',
   // 読み込み元（core/session-search-host.mjs）: 保存分は直接・それ以外は getMessages・完了通知とコマンドの行とツールの出力は写さない
   './unit/session-search-host.mjs',
+  // ホストをまたぐ検索のまとめ（web/session-search-merge.mjs）: 並び・2 回出さない/飛ばさない・同じ sessionId が 2 台・届かなかったホスト・打ち切り
+  './unit/session-search-merge.mjs',
   // 脇の検索の手元の照合（web/session-find.mjs）: core と同じ規則・並び・期間・最近の検索・近道
   './unit/session-find.mjs',
   // codex バックエンド。app-server の身代わり（tests/lib/fake-codex.mjs）と話すだけで、

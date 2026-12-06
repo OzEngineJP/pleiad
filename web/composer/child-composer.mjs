@@ -63,6 +63,7 @@ export function createChildComposer(ports) {
     },
     controls: workControls,
     mountAgentCard: ports.mountAgentCard,
+    mountWorkspacePlace: ports.mountWorkspacePlace,
     outbox: {
       schedules: ports.schedules.forSession,
       cancelSchedule: ports.schedules.cancel,

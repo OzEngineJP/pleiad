@@ -1,0 +1,138 @@
+// ホストごとの口 hostConnection(hostId)（web/host-connection.mjs。決定 docs/decisions/single-screen-multi-host.md）の試験。
+//   - classifyHostState: 元の状態の名前 → 8 分類（知らない名前は error）
+//   - failureOf: { hostId, state, code?, message? } の失敗の形
+//   - 手元・土台のクラウド・ほかの PC・口を張れないホストの 4 通りの口の状態と request
+import { classifyHostState, failureOf, createHostConnections, HOST_STATES, HOST_READY } from '../../web/host-connection.mjs';
+
+export const name = 'host-connection';
+export const title = 'ホストごとの口（8 分類・失敗の形・手元／土台／PC／口なしの状態と request）';
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function fakeLink(extra = {}) {
+  const sent = [];
+  return {
+    sent,
+    request(command, args) {
+      sent.push({ command, args });
+      if (command === 'hostCapabilities') return Promise.resolve({ features: { childHosts: true } });
+      return Promise.resolve({ ok: true, echo: args });
+    },
+    subscribe: () => () => {},
+    ...extra,
+  };
+}
+
+export default async function (t) {
+  // ---- 分類の表
+  {
+    const cases = [
+      ['plus', 'connecting', 'connecting'], ['plus', 'reconnecting', 'connecting'], ['plus', 'host-offline', 'offline'],
+      ['plus', 'cloud-stopped', 'cloud-stopped'], ['plus', 'approval-required', 'approval-required'],
+      ['plus', 'sign-in-required', 'sign-in-required'], ['plus', 'access-denied', 'no-access'],
+      ['plus', 'update-required', 'update-required'], ['plus', 'version-mismatch', 'update-required'], ['plus', 'ready', HOST_READY],
+      ['device', 'revoked', 'no-access'], ['device', 'paused', 'offline'],
+      ['delegation', 'HOST_OFFLINE', 'offline'], ['delegation', 'HOST_NOT_ALLOWED', 'no-access'],
+      ['view', 'denied', 'no-access'], ['view', 'unsupported', 'update-required'], ['code', 'reauth_required', 'sign-in-required'],
+    ];
+    for (const [source, value, expected] of cases) t.ok(`${source}/${value} → ${expected}`, classifyHostState(source, value) === expected);
+    t.ok('知らない名前は error', classifyHostState('plus', 'weird') === 'error' && classifyHostState('nope', 'ready') === 'error');
+    t.ok('Object のもとの名前（toString など）を状態にしない', classifyHostState('plus', 'toString') === 'error' && classifyHostState('plus', '__proto__') === 'error');
+    t.ok('8 分類は 8 つ', HOST_STATES.length === 8 && new Set(HOST_STATES).size === 8);
+  }
+
+  // ---- 失敗の形
+  {
+    const e = failureOf('h1', 'offline', { code: 'OFFLINE', message: 'gone' });
+    t.ok('失敗の形に hostId・state・code・message', e instanceof Error && e.hostId === 'h1' && e.state === 'offline' && e.code === 'OFFLINE' && e.message === 'gone');
+    t.ok('code が無ければ持たない', !('code' in failureOf('h1', 'error')));
+  }
+
+  // ---- 手元
+  {
+    const local = fakeLink({ connected: true, ready: { protocolVersion: 3 }, subscribeStatus: () => () => {} });
+    const hosts = createHostConnections({ localHostId: 'relay-local', local });
+    const a = hosts.hostConnection('local');
+    t.ok('手元は同じ口（local でも手元の ID でも）', a === hosts.hostConnection('relay-local'));
+    t.ok('つながっていれば ready・protocolVersion を持つ', a.state === HOST_READY && a.protocolVersion === 3);
+    await settle();
+    t.ok('ready になると hostCapabilities を読む', a.capabilities?.features?.childHosts === true);
+    const r = await a.request('sessions.childHosts', { sessionId: 's1' });
+    t.ok('request は invoke に包んで送る', local.sent.at(-1).command === 'invoke' && local.sent.at(-1).args.op === 'sessions.childHosts' && r.ok);
+    hosts.closeAll();
+  }
+  {
+    const local = fakeLink({ connected: false });
+    const hosts = createHostConnections({ local });
+    const rejected = await hosts.hostConnection('local').request('x').then(() => null, (e) => e);
+    t.ok('つながる前の request は connecting の失敗の形', rejected?.state === 'connecting' && rejected.hostId === 'local');
+    t.ok('送っていない', local.sent.length === 0);
+  }
+
+  // ---- 土台のクラウド
+  {
+    let listener = null;
+    const plus = fakeLink({
+      status: { state: 'cloud-stopped', host: { id: 'cloud1' } },
+      hosts: [{ id: 'cloud1', kind: 'cloud' }],
+      subscribeStatus(fn) { listener = fn; return () => { listener = null; }; },
+      wakeCloud() { plus.woke = (plus.woke ?? 0) + 1; return Promise.resolve(); },
+      retry() { plus.retried = true; },
+      approve() {},
+    });
+    const hosts = createHostConnections({ local: fakeLink({ connected: true }), plus });
+    const cloud = hosts.hostConnection('cloud1');
+    t.ok('止まっているクラウドは cloud-stopped', cloud.state === 'cloud-stopped');
+    const seen = [];
+    cloud.onState((s) => seen.push(s));
+    await cloud.wake();
+    t.ok('wake は土台の wakeCloud を呼ぶ', plus.woke === 1);
+    plus.status = { state: 'ready', host: { id: 'cloud1' } };
+    listener(plus.status);
+    t.ok('土台の状態が変わると口の状態と購読が追う', cloud.state === HOST_READY && seen.includes(HOST_READY));
+    await cloud.wake();
+    t.ok('ready のときの wake は何もしない', plus.woke === 1);
+    cloud.close();
+    t.ok('閉じると購読を外す', listener === null);
+  }
+
+  // ---- ほかの PC（plus.openConnection）
+  {
+    let onState = null;
+    const peer = fakeLink({ ready: { protocolVersion: 3 }, close() { peer.closed = true; } });
+    const plus = fakeLink({
+      status: { state: 'ready', host: { id: 'cloud1' } },
+      hosts: [{ id: 'cloud1', kind: 'cloud' }, { id: 'pc1', kind: 'pc' }],
+      subscribeStatus: () => () => {},
+      openConnection(hostId, opts) { onState = opts.onState; return hostId === 'pc-nosession' ? null : peer; },
+    });
+    const hosts = createHostConnections({ local: fakeLink({ connected: true }), plus });
+    const pc = hosts.hostConnection('pc1');
+    t.ok('PC の口は最初は connecting', pc.state === 'connecting');
+    onState({ state: 'ready' });
+    await settle();
+    t.ok('PC が ready になると state と capabilities が揃う', pc.state === HOST_READY && pc.capabilities?.features?.childHosts === true);
+    await pc.request('sessions.setChildHosts', { sessionId: 's', hosts: [] });
+    t.ok('PC の request は PC の口に送る（土台には送らない）', peer.sent.some((s) => s.command === 'invoke') && !plus.sent.some((s) => s.command === 'invoke'));
+    onState({ state: 'host-offline' });
+    const down = await pc.request('x').then(() => null, (e) => e);
+    t.ok('オフラインになると request は offline の失敗の形', down?.state === 'offline' && down.hostId === 'pc1');
+    t.ok('状態を戻すと口に capabilities を持たせ直す準備（offline で空）', pc.capabilities === null);
+    const none = hosts.hostConnection('pc-nosession');
+    t.ok('セッションが無ければ sign-in-required', none.state === 'sign-in-required');
+    hosts.closeHost('pc1');
+    t.ok('閉じると PC の口を閉じる', peer.closed === true);
+    t.ok('閉じたあとに呼ぶと新しい口を張る', hosts.hostConnection('pc1') !== pc);
+    hosts.closeAll();
+  }
+
+  // ---- 口を張れないホスト（デスクトップの手元以外）
+  {
+    const hosts = createHostConnections({ local: fakeLink({ connected: true }) });
+    const far = hosts.hostConnection('far-host');
+    t.ok('口の無いホストは error', far.state === 'error');
+    const e = await far.request('x').then(() => null, (err) => err);
+    t.ok('request は no-transport の失敗の形', e?.state === 'error' && e.code === 'no-transport' && e.hostId === 'far-host');
+    t.ok('wake は何もしない', (await far.wake()) === undefined);
+  }
+}
