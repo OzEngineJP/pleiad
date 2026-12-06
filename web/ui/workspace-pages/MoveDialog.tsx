@@ -21,7 +21,9 @@ type ShareGrants = { grants?: { name?: string | null; principal?: string; access
 type ShareInfo = { page: string; settings?: ShareSettings; grants?: ShareGrants };
 type PendingMove = { requestId: string; to: Place; pageIds: string[]; state: string };
 type MoveStatus = {
-  running?: { requestId: string; to: Place; done: number; total: number; stopping?: boolean; stoppable?: boolean } | null;
+  running?: { requestId: string; to: Place; pageIds?: string[]; done: number; total: number; stopping?: boolean; stoppable?: boolean } | null;
+  /** The last move that ended with its result: what a dialog opened while that move ran shows when it ends */
+  finished?: { requestId: string; to: Place; result: Result } | null;
   pending?: PendingMove[]; kept?: unknown[];
 };
 
@@ -151,14 +153,16 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
   const [notice, setNotice] = useState('');
   const [abandoning, setAbandoning] = useState(false);
   // The move that ran (or runs) here: a move that stopped earlier can be continued from any dialog, in its own direction
-  const [moved, setMoved] = useState<{ place: Place; own: boolean }>();
+  const [moved, setMoved] = useState<{ place: Place; own: boolean; count: number }>();
   const request = useRef('');
+  // True while this dialog only watches a move that was started before it opened (another dialog or a reloaded screen started it)
+  const following = useRef(false);
   const download = useRef<HTMLAnchorElement>(null);
   const client = store.client.places ? withPlace(store.client, 'plus') : store.client;
 
   useEffect(() => {
     const controller = new AbortController();
-    void refreshInterrupted();
+    void refreshInterrupted(true);
     store.client.request<Plan>('movePlan', { pageIds: roots, to }, { signal: controller.signal }).then(setPlan, failed => {
       if (!controller.signal.aborted) setError((failed as Error).message || t('workspacePages.move.failed'));
     });
@@ -181,6 +185,8 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
     const timer = window.setInterval(() => {
       void store.client.request<MoveStatus>('moveStatus', {}).then(status => {
         const now = status.running;
+        // A watched move ends when the host no longer runs it; this dialog did not start it, so no request of its own brings the end
+        if (following.current && now?.requestId !== request.current) { settle(status); return; }
         if (!now) return;
         setRunning(current => current ? { ...current, done: now.done, total: now.total } : current);
         if (now.stoppable === false) setUnstoppable(true);
@@ -189,9 +195,38 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
     return () => window.clearInterval(timer);
   }, [Boolean(running), Boolean(result), store]);
 
-  /** A move that stopped half way is still on the host: the same request ID finishes it, giving up puts the pages back */
-  async function refreshInterrupted() {
+  /** The watched move ended: its result if the host kept one, else the move that stopped half way, else the pages stayed where they were */
+  function settle(status: MoveStatus) {
+    const id = request.current;
+    following.current = false;
+    setRunning(undefined);
+    const ended = status.finished?.requestId === id ? status.finished : undefined;
+    if (ended) {
+      setResult(ended.result);
+      setInterrupted(undefined);
+      request.current = '';
+    } else {
+      const pending = status.pending?.find(move => move.requestId === id);
+      setInterrupted(pending);
+      if (pending) setError(t('workspacePages.move.failed'));
+      else { request.current = ''; setError(t('workspacePages.move.stopped')); }
+    }
+    store.retry('tree');
+  }
+
+  /** A move that stopped half way is still on the host: the same request ID finishes it, giving up puts the pages back. A move that still runs is watched from here (follow) */
+  async function refreshInterrupted(follow = false) {
     const status = await store.client.request<MoveStatus>('moveStatus', {}).catch(() => undefined);
+    const now = status?.running;
+    if (follow && now?.requestId && !request.current) {
+      const ids = now.pageIds ?? roots;
+      request.current = now.requestId;
+      following.current = true;
+      setMoved({ place: now.to, own: now.to === to && ids.length === roots.length && ids.every(id => roots.includes(id)), count: ids.length });
+      setUnstoppable(now.stoppable === false);
+      setRunning({ requestId: now.requestId, done: now.done, total: now.total });
+      return undefined;
+    }
     const pending = status?.pending?.find(move => move.requestId === request.current) ?? status?.pending?.[0];
     setInterrupted(pending);
     if (pending) request.current = pending.requestId;
@@ -200,11 +235,12 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
 
   async function run(requestId: string, ids: string[], place: Place, total: number) {
     request.current = requestId;
+    following.current = false;
     setError('');
     setNotice('');
     setStopState(undefined);
     setUnstoppable(false);
-    setMoved({ place, own: place === to && ids.length === roots.length && ids.every(id => roots.includes(id)) });
+    setMoved({ place, own: place === to && ids.length === roots.length && ids.every(id => roots.includes(id)), count: ids.length });
     setRunning({ requestId, done: 0, total });
     try {
       const finished = await store.client.request<Result>('movePages', { pageIds: ids, to: place, requestId });
@@ -293,11 +329,14 @@ export function MoveDialog({ store, pages, to, onClose, onOpen, openPlan }: {
   const movingTitle = result ? t(direction === 'pc' ? 'workspacePages.move.donePc' : 'workspacePages.move.donePlus')
     : running ? t(direction === 'pc' ? 'workspacePages.move.movingPc' : 'workspacePages.move.movingPlus')
       : moveTo(to);
+  // A move of other pages (watched or continued) is named by its count; this dialog's page title is not about it
+  const subtitleCount = own ? pages.length : moved?.count ?? pages.length;
+  const subtitle = subtitleCount > 1 ? t('workspacePages.move.pageCount', { count: subtitleCount }) : own ? title : '';
   const close = running ? undefined : onClose;
   return <Dialog label={movingTitle} onClose={close} dismissOutside={!running} className="wp-sharing wp-move-dialog">
     <a ref={download} className="wp-sr-only" aria-hidden="true" />
     <header className="wp-sharing-head">
-      <div><h2>{movingTitle}</h2><p className="wp-sharing-sub">{pages.length > 1 ? t('workspacePages.move.pageCount', { count: pages.length }) : title}</p></div>
+      <div><h2>{movingTitle}</h2><p className="wp-sharing-sub">{subtitle}</p></div>
       {!running && <DialogClose onClose={onClose} />}
     </header>
     {error && <p className="wp-sharing-alert" role="alert">{error}</p>}
