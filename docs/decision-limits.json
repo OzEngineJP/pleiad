@@ -3,7 +3,7 @@
   "web": { "decisions": 9, "specBytes": 13304 },
   "desktop": { "decisions": 1, "specBytes": 3967 },
   "mobile": { "decisions": 0, "specBytes": 1696 },
-  "remote-relay": { "decisions": 5, "specBytes": 5993 },
+  "remote-relay": { "decisions": 5, "specBytes": 6300 },
   "command-line": { "decisions": 0, "specBytes": 500 },
   "design-tokens": { "decisions": 0, "specBytes": 1181 },
   "public-site": { "decisions": 0, "specBytes": 497 },

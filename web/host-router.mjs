@@ -71,6 +71,12 @@ export function createHostRouter({
     return 'local';
   }
 
+  /** 会話のホスト。ルーターがまだ知らない会話は null（hostOfSession は知らない会話を 'local' とみなす） */
+  function knownHostOfSession(sessionId) {
+    if (sessionId && sessionId === currentSessionId) return currentHostId;
+    return sessionId && sessionHosts.has(sessionId) ? sessionHosts.get(sessionId) : null;
+  }
+
   function hostForRequest(command, args = {}) {
     if (typeof args?.hostId === 'string' && args.hostId) return normalizeHost(args.hostId);
     if (command === 'resolvePermission') {
@@ -177,6 +183,7 @@ export function createHostRouter({
     noteSessionHost,
     setCurrent,
     hostOfSession,
+    knownHostOfSession,
     hostForRequest,
     requestHost,
     recordEvent,

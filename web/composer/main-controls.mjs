@@ -261,16 +261,22 @@ export function createMainControls(ports) {
     // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
     localHost: () => ({
       id: baseHost()?.id || 'local',
-      name: remoteInfo(window.plyRemote)?.host ?? baseHost()?.name ?? ports.runtime.hostCaps?.hostName ?? '',
+      name: remoteInfo(globalThis.window?.plyRemote)?.host ?? baseHost()?.name ?? ports.runtime.hostCaps?.hostName ?? '',
     }),
-    // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）
-    mainFixed: () => ports.current != null && ports.current !== '' && ports.sessions.some(s => s.id === ports.current),
+    // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。
+    // 会話がどのホストにあっても固定する（別のホストの会話は手元の一覧に無いので、ルーターが知っている会話も数える）
+    mainFixed: () => ports.current != null && ports.current !== ''
+      && (ports.sessions.some(s => s.id === ports.current) || ports.sessionHost?.(ports.current) != null),
+    // 既にある会話のメインは、その会話を持つホストから毎回求める（別のホストの会話を開いても手元へ戻らない）
+    sessionHost: (id) => ports.sessionHost?.(id) ?? null,
     remoteHosts: () => ports.remoteHosts,
     plusHosts: () => ports.plusHost?.status?.hosts ?? null,
     getCwd: () => ports.cwd,
     setCwd: (path) => ports.applyCwd(path),
     recent: () => ports.cwdOptions(),
     sessionId: () => ports.current ?? '',
+    getDraftChildHosts: () => ports.draft?.childHosts ?? [],
+    setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
     repaint: () => controls?.paint(),
   });
 
@@ -400,7 +406,8 @@ export function createMainControls(ports) {
   return {
     chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
     mainHostId: () => place.mainHostId,
-    setMainHost: (hostId) => place.setMainHost(hostId),
     warmHosts: () => place.warmHosts(),
+    applyNewChildHosts: (sessionId, hosts) => place.applyNewSession(sessionId, hosts),
+    settleChildHosts: (sessionId) => place.settle(sessionId),
   };
 }

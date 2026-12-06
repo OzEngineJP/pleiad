@@ -364,7 +364,8 @@ export default async function (t) {
     {
       const cloud = { id: 'cloud1', name: 'Cloud', kind: 'cloud', status: 'ready' };
       const pc = { id: 'pc1', name: 'PC One', kind: 'pc', status: 'online', approved: true };
-      let started = false;
+      let current = '';
+      const hostOf = new Map();   // 会話 ID -> ホスト（ルーターが知っている出所。手元は 'local'）
       const conn = { state: 'ready', capabilities: {}, request: async () => ({}), onState() { return () => {}; } };
       const connections = {
         hasTransport: () => true,
@@ -376,7 +377,9 @@ export default async function (t) {
         connections,
         localHost: () => ({ id: cloud.id, name: cloud.name }),
         plusHosts: () => [cloud, pc],
-        mainFixed: () => started,
+        sessionId: () => current,
+        sessionHost: id => hostOf.get(id) ?? null,
+        mainFixed: () => current !== '' && hostOf.has(current),
         getCwd: () => cwd,
         setCwd: next => { cwd = next; },
         repaint: () => {},
@@ -389,12 +392,23 @@ export default async function (t) {
       t.ok('最初の実行まではメインを選べる', shown.mainFixed === false);
       place.selectMain('pc1');
       t.ok('始まる前なら別のホストをメインに変えられる', place.mainHostId === 'pc1');
-      started = true;
-      t.ok('会話が始まると mainFixed が立つ', place.place().mainFixed === true);
+      // 別の PC（pc1）にある会話を開く。手元の一覧に無くても、ルーターが知っていれば固定する
+      hostOf.set('s-remote', 'pc1');
+      hostOf.set('s-local', 'local');
+      current = 's-remote';
+      t.ok('別の PC の会話を開くと、メインはその PC（エラーにならない）', place.mainHostId === 'pc1' && place.place().mainHostId === 'pc1');
+      t.ok('別の PC の会話は mainFixed が立つ', place.place().mainFixed === true);
       place.selectMain('cloud1');
-      t.ok('始まったあとは selectMain を断る', place.mainHostId === 'pc1');
-      place.setMainHost('cloud1');
-      t.ok('別の会話を開くとその会話のホストへ合わせる（固定でも）', place.mainHostId === 'local');
+      t.ok('別の PC の会話でメインを手元へ変えようとしても断る', place.mainHostId === 'pc1' && cwd === '/srv/work');
+      current = 's-local';
+      t.ok('手元の会話へ移ると、メインは手元（local）', place.mainHostId === 'local' && place.place().mainHostId === 'cloud1');
+      current = 's-remote';
+      t.ok('別の PC の会話へ戻っても、メインはその PC のまま（保存した値が捨てられて手元へ戻らない）', place.mainHostId === 'pc1');
+      t.ok('メインが別の PC のとき、チップは PC の名前', place.chipText().startsWith('PC One'), place.chipText());
+      current = 's-local';
+      t.ok('メインが手元のとき、チップは「この PC」（土台の実 ID の名前ではない）', place.chipText().startsWith('この PC') && !place.chipText().includes('Cloud'), place.chipText());
+      current = '';
+      t.ok('新しい会話の欄（会話なし）に戻ると、また選べる（メインは手元から始め直す）', place.place().mainFixed === false && place.mainHostId === 'local');
 
       // 口の入れ物: 土台の実 ID と local は 1 つの口
       const status = { state: 'ready', host: { id: 'cloud1' } };

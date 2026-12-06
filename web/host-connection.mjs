@@ -146,6 +146,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     const listeners = new Set();
     let state = 'connecting';
     let capabilities = null;
+    let capabilitiesPromise = null;
     let protocolVersion = null;
     let peer = null;          // plusHost.openConnection または desktop.create の返り値
     let disposers = [];
@@ -155,12 +156,26 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     const set = (next, details = {}) => {
       if (next === state && !details.force) return;
       state = next;
-      if (next !== HOST_READY) { capabilities = null; }
+      if (next !== HOST_READY) { capabilities = null; capabilitiesPromise = null; }
       emit();
     };
     // ready になったら、そのホストの hostCapabilities を読む（ホストごとに持つ。名乗らない機能はそのホストの会話で出さない）
     function loadCapabilities(read) {
-      Promise.resolve(read('hostCapabilities', {})).then((value) => { capabilities = value ?? {}; emit(); }, () => {});
+      if (capabilities !== null) return Promise.resolve(capabilities);
+      if (capabilitiesPromise) return capabilitiesPromise;
+      const promise = Promise.resolve(read('hostCapabilities', {})).then((value) => {
+        if (capabilitiesPromise === promise && state === HOST_READY) {
+          capabilities = value ?? {};
+          capabilitiesPromise = null;
+          emit();
+        }
+        return capabilities;
+      }, () => {
+        if (capabilitiesPromise === promise) capabilitiesPromise = null;
+        return null;
+      });
+      capabilitiesPromise = promise;
+      return promise;
     }
     const isBaseLink = () => kind === 'base' || (kind === 'local' && screenIsBase);
     const source = () =>(kind === 'peer' || kind === 'desktop' ? peer : kind === 'base' ? plus : kind === 'local' ? local : null);
@@ -227,6 +242,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       get protocolVersion() { return protocolVersion; },
       get ready() { return source()?.ready ?? null; },
       get generation() { return source()?.generation ?? 0; },
+      /** hostCapabilities がまだ取れていなければ読み込み、結果（未接続・失敗なら null）を返す */
+      readCapabilities() {
+        if (state !== HOST_READY) return Promise.resolve(null);
+        if (capabilities !== null) return Promise.resolve(capabilities);
+        return loadCapabilities(rawRequest);
+      },
       /** op を呼ぶ。つながっていなければ、状態に応じた失敗の形（contract §5）で reject する */
       request(op, args = {}) {
         if (state !== HOST_READY) {
