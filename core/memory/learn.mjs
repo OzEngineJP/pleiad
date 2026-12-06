@@ -137,6 +137,14 @@ const refusalCodeOf = (error) => {
 /** 学びの回と振り分けで断り・通った記録・カーソルを分け合う鍵（払い先と接続先の両方。別の接続先への呼び出しを止めず、別接続先の成功で Plus の飛ばし記録を消さない） */
 const refusalKey = (payerKey, backendId) => `${payerKey}\0${backendId ?? ''}`;
 const payerOfRefusalKey = (key) => { const sep = key.indexOf('\0'); return sep >= 0 ? key.slice(0, sep) : key; };
+/**
+ * 払い先×接続先の鍵を memory_state の kind・id へ書くときの形。鍵の区切りの NUL（\0）は、そのままでは書けない:
+ * Node 22.16 の node:sqlite は、文字列を読み戻すとき最初の NUL で切る（Node 24 は切らない）。切られると、再起動のたびに
+ * 払い先×接続先ごとのカーソルが全部消え、済んだ発言をもう一度モデルへ送って二重に払う。
+ * NUL と `%` だけを `%00` `%25` に置き換える（ほかの文字・NUL の無い旧版の鍵は、そのまま同じ文字列）。
+ */
+const encodeRowKey = (key) => key.replace(/[%\0]/g, (c) => (c === '%' ? '%25' : '%00'));
+const decodeRowKey = (key) => key.replace(/%(?:00|25)/g, (m) => (m === '%25' ? '%' : '\0'));
 /** 旧版の billingSkips（接続先なし `<払い先>`）は、断るのが Plus だけなので `<払い先>\0pleiad-agent` と同じものとして読む */
 const normalizeRefusalKey = (key) => (key.includes('\0') ? key : refusalKey(key, PLUS_BACKEND_ID));
 function normalizeBillingSkips(raw) {
@@ -240,8 +248,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   const rowsOf = (s) => [
     ...Object.entries(s.cursor ?? {}).flatMap(([group, map]) => Object.entries(map ?? {}).map(([id, value]) => [`cursor.${group}`, id, value])),
     ...Object.entries(s.payerCursors ?? {}).flatMap(([payerKey, cursor]) => [
-      ['payer.init', payerKey, true],
-      ...Object.entries(cursor ?? {}).flatMap(([group, map]) => Object.entries(map ?? {}).map(([id, value]) => [`payer.${payerKey}.${group}`, id, value])),
+      ['payer.init', encodeRowKey(payerKey), true],
+      ...Object.entries(cursor ?? {}).flatMap(([group, map]) => Object.entries(map ?? {}).map(([id, value]) => [`payer.${encodeRowKey(payerKey)}.${group}`, id, value])),
     ]),
     ['meta', 'lastRunAt', s.lastRunAt],
     ['meta', 'status', s.status],
@@ -291,7 +299,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   async function load() {
     const rows = open().loadAll();
     const loaded = emptyState();
-    for (const [kind, map] of Object.entries(rows)) {
+    // この分け方の途中の版は、NUL を生のまま kind・id へ書いた。読めた行（Node 24）は先に読み（同じ組の逃がした行が後から上書きする）、
+    // 次の保存で消して書き直す（Node 22 は切れて読めない。その行は上の `payer.<払い先>.<種類>` の形にならず、無視される）
+    const stale = [];
+    const ordered = Object.entries(rows).sort(([a], [b]) => Number(b.includes('\0')) - Number(a.includes('\0')));
+    for (const [kind, map] of ordered) {
+      if (kind.startsWith('payer.')) for (const id of Object.keys(map)) if (kind.includes('\0') || id.includes('\0')) stale.push([kind, id]);
       if (kind === 'meta') {
         if (Number.isFinite(map.lastRunAt)) loaded.lastRunAt = map.lastRunAt;
         if (map.status && typeof map.status === 'object') {
@@ -301,13 +314,13 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         }
       }
       else if (kind === 'payer.init') {
-        for (const payerKey of Object.keys(map)) loaded.payerCursors[payerKey] ??= emptyCursor();
+        for (const id of Object.keys(map)) loaded.payerCursors[decodeRowKey(id)] ??= emptyCursor();
       }
       else if (kind.startsWith('payer.')) {
         const rest = kind.slice('payer.'.length);
         const dot = rest.lastIndexOf('.');
         if (dot > 0) {
-          const payerKey = rest.slice(0, dot);
+          const payerKey = decodeRowKey(rest.slice(0, dot));
           const group = rest.slice(dot + 1);
           if (CURSOR_GROUPS.includes(group)) {
             loaded.payerCursors[payerKey] ??= emptyCursor();
@@ -319,6 +332,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     }
     state = loaded;
     saved = new Map(rowsOf(state).map(([kind, id, value]) => [rowKey(kind, id), { kind, id, json: JSON.stringify(value) }]));
+    if (stale.length) saved = new Map(stale.map(([kind, id]) => [rowKey(kind, id), { kind, id, json: null }]));   // 次の保存で全部書き直し、生の NUL の行を消す
   }
 
   async function sessionRows() {

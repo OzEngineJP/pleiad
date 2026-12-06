@@ -148,6 +148,7 @@ export default async function (t) {
   await learnSplitsPersonalBotsByBackend(t);
   await learnSplitsOrgBotsByBackend(t);
   await legacyPayerCursorsAndBillingSkips(t);
+  await groupCursorsAreStoredWithoutNul(t);
   await sortStatusCountsOnlyActiveLearnBots(t);
   await episodeSummaryUsesEachBotBackend(t);
   await sortReloadsPrefsBeforeSorting(t);
@@ -1509,6 +1510,106 @@ async function legacyPayerCursorsAndBillingSkips(t) {
     assert.equal((await learner.status()).billingSkipped, null, 'Plus が通ったら旧版から引き継いだ billingSkipped を消す');
   });
   t.ok('旧版の payerCursors と billingSkips を引き継ぎ、他接続先の成功で消さず過去の発言も再送しない', true);
+}
+
+/** この Node が、NUL（\0）を含む kind・id を memory_state から読み戻せるか（Node 22.16 の node:sqlite は最初の NUL で切る。Node 24 は切らない） */
+async function nulRoundTrips() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-billing-nul-'));
+  const handle = openData(dir);
+  try {
+    const table = memoryStateTable(handle.db);
+    table.save([['k\0a', 'i\0b', 1]]);
+    return Object.keys(table.loadAll()).includes('k\0a');
+  } finally {
+    handle.release();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+  }
+}
+
+/**
+ * 払い先×接続先のカーソルは、鍵の区切りの NUL を含まない kind・id で memory_state に書き、再起動で全部戻す。
+ * NUL のまま書くと、Node 22.16 の node:sqlite は読み戻すとき最初の NUL で切るので、再起動のたびにカーソルが消え、
+ * 済んだ発言をもう一度モデルへ送って二重に払う（PR #488 の CI の Node 22.16 で落ちた）。
+ * - 書いた行に NUL のバイトが無いこと（Node の版によらず確かめられる）
+ * - 再起動してもモデルを呼び直さないこと（落ちるのは Node 22.16 だけ）
+ * - NUL を生のまま書いた途中の版の行は（読める Node で）復元し、次の保存で NUL の無い行に書き直して消すこと
+ */
+async function groupCursorsAreStoredWithoutNul(t) {
+  const plusBackend = { ...fake, id: 'pleiad-agent' };
+  const claudeBackend = { ...fake, id: 'claude' };
+  const rows = [
+    { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'pleiad-agent' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  const queryRows = (dir, sql) => {
+    const handle = openData(dir);
+    try { return handle.db.prepare(sql).all(); } finally { handle.release(); }
+  };
+  const nulRows = (dir) => queryRows(dir, "SELECT kind, id FROM memory_state WHERE instr(CAST(kind AS BLOB), x'00') > 0 OR instr(CAST(id AS BLOB), x'00') > 0");
+  const groupRows = (dir) => queryRows(dir, "SELECT kind, id FROM memory_state WHERE kind LIKE 'payer.%'");
+
+  await withLearner(rows, { defaultBackend: 'claude', backends: [plusBackend, claudeBackend] }, async ({ dir, calls, learner, channels, memory, side, bots, host }) => {
+    const orgRoom = await channels.create({ name: 'org-nul', members: [OWL], workspaceId: W_ORG }, { kind: 'human' });
+    const mineRoom = await channels.create({ name: 'mine-nul', members: [FOX, BEAR] }, { kind: 'human' });
+    await channels.post({ channelId: orgRoom.id, text: '覚えて: 組織の NUL の約束事です。', mentions: [OWL] }, { kind: 'human' });
+    await channels.post({ channelId: mineRoom.id, text: '覚えて: FOX の NUL の約束事です。', mentions: [FOX] }, { kind: 'human' });
+    await channels.post({ channelId: mineRoom.id, text: '覚えて: BEAR の NUL の約束事です。', mentions: [BEAR] }, { kind: 'human' });
+    const chat = `fake-${crypto.randomUUID()}`;
+    for (const prompt of ['はじめまして。', '覚えて: FOX の DM の NUL の約束事です。']) {
+      await fake.runTurn({ sessionId: chat, prompt, cwd: dir, mode: 'default', model: '',
+        emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
+    }
+    side.set(chat, { backend: 'fake', lastModified: Date.now(), bot: { botId: FOX, kind: 'dm' } });
+    const learnerCalls = () => calls.filter((c) => c.kind === 'learner');
+    const reopen = () => createMemoryLearner({ dataDir: dir, channels, bots, memory, host, clock,
+      readMessages: async (id) => fake.getMessages(id), listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })) });
+
+    await learner.start();
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 3, '組織の Plus・個人の Plus・個人の Claude の 3 組が 1 回ずつ呼ばれる');
+    assert.ok(groupRows(dir).length > 0, '払い先×接続先ごとのカーソルの行が書かれる（この検査が空振りにならない）');
+    assert.deepEqual(nulRows(dir), [], '払い先×接続先ごとのカーソルの行の kind・id に NUL のバイトを書かない');
+
+    // 再起動: 3 組のカーソルがすべて戻り、済んだ発言をもう一度モデルへ送らない
+    learner.close();
+    const restarted = reopen();
+    await restarted.start();
+    await restarted.runNow();
+    assert.equal(learnerCalls().length, 3, '再起動後も済んだ発言をもう一度モデルへ送らない（二重に払わない）');
+    restarted.close();
+    assert.deepEqual(nulRows(dir), [], '再起動して書き直しても NUL のバイトを書かない');
+
+    // NUL を生のまま書いた途中の版の行（NUL を読み戻せる Node でだけ読める）からも戻し、次の保存で NUL の無い行へ書き直す
+    if (await nulRoundTrips()) {
+      const handle = openData(dir);
+      try {
+        const table = memoryStateTable(handle.db);
+        const stored = handle.db.prepare("SELECT kind, id, value FROM memory_state WHERE kind LIKE 'payer.%'").all();
+        const rawOf = (key) => key.replaceAll('%00', '\0');
+        table.save([
+          ...stored.map((row) => [row.kind, row.id, undefined]),
+          ...stored.map((row) => [rawOf(row.kind), rawOf(row.id), JSON.parse(row.value)]),
+        ]);
+      } finally {
+        handle.release();
+      }
+      assert.ok(nulRows(dir).length > 0, '途中の版の形（NUL を生のまま書いた行）を用意できた');
+      const migrated = reopen();
+      await migrated.start();
+      await migrated.runNow();
+      assert.equal(learnerCalls().length, 3, 'NUL を生のまま書いた行からも 3 組のカーソルを戻し、再送しない');
+      migrated.close();
+      assert.deepEqual(nulRows(dir), [], '次の保存で NUL を生のまま書いた行を消す');
+      assert.ok(groupRows(dir).length > 0, '消したあとも払い先×接続先のカーソルは NUL の無い行で残る');
+      const again = reopen();
+      await again.start();
+      await again.runNow();
+      assert.equal(learnerCalls().length, 3, '書き直した行からも再送しない');
+      again.close();
+    }
+  });
+  t.ok('払い先×接続先のカーソルは NUL の無い行で書き、再起動しても二重に呼ばない', true);
 }
 
 /**
