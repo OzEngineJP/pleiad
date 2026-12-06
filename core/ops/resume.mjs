@@ -15,7 +15,9 @@ export const resumeOps = [
     riskReason: 'Resuming sends only what the conversation already queued, or the fixed "continue" text, and the turn runs under that conversation\'s own approval mode, which this call cannot change. A human can resume any conversation, so an agent is treated the same',
     legacyCommand: 'resume', input: z.object({ sessionId: id.describe('agent:ops.sessions.resume.sessionId') }), output: z.object({ sent: z.enum(['outbox', 'text']), count: z.number() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'resume'], positional: ['sessionId'] } },
-    handler: (ctx, args) => fromHost(() => ctx.limitResume.resume(args.sessionId)) }),
+    handler: (ctx, args) => fromHost(() => ctx.principal?.by === 'agent'
+      ? ctx.limitResume.resume(args.sessionId, { callerSessionId: ctx.principal.sessionId })
+      : ctx.limitResume.resume(args.sessionId)) }),
   defineOp({ id: 'sessions.schedules', summary: 'agent:ops.sessions.schedules.summary', risk: 'read',
     input: z.object({ sessionId: id.optional().describe('agent:ops.sessions.schedules.sessionId') }), output: z.array(z.any()),
     surfaces: uiCli(['sessions', 'schedules']), handler: (ctx, args) => ctx.limitResume.schedules(args.sessionId) }),

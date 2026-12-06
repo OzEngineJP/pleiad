@@ -7,7 +7,8 @@
 //
 // 取り方（issueTicket）: POST /v1/tickets/challenge { purpose, publicKey, hostId }
 //   → proof = b64u(HMAC-SHA256(HKDF(X25519(自分の秘密鍵, serverPublicKey), "pleiad host proof v1"), nonce ‖ utf8(hostId) ‖ utf8(purpose)))
-//   → POST /v1/tickets { challengeId, proof } → host: { relay } / device: { relay, admission }
+//   → POST /v1/tickets { challengeId, proof, capabilities? } → host: { relay } / device: { relay, admission }
+//   capabilities（{ sharedHost: true }）は host の券だけに載せる。共有ホストの宣言（core/remote/shared-host.mjs）
 //   challenge の口が 404 の api（券の無い前の版）なら、createTicketIssuer は null を返す（呼ぶ側は ID トークンの道へ戻る）。
 //   同期の券（purpose 'sync' → { sync }。core/plus/sync/ticket.mjs）も同じ手で取る。
 //
@@ -50,7 +51,7 @@ export function proofFor({ privateKey, hostId, nonce, serverPublicKey, purpose }
  * PlusError（status・code）で投げる手（Electron の主プロセスからは worker 越しの手を渡す）。
  * @param {{ request: Function, purpose: 'host' | 'device', keyPair: { publicKey: Buffer, privateKey: Buffer }, hostId: string }} o
  */
-export async function issueTicket({ request, purpose, keyPair, hostId }) {
+export async function issueTicket({ request, purpose, keyPair, hostId, capabilities }) {
   let ch;
   try { ch = await request('POST', '/v1/tickets/challenge', { purpose, publicKey: b64url(keyPair.publicKey), hostId }); }
   catch (e) {
@@ -58,7 +59,9 @@ export async function issueTicket({ request, purpose, keyPair, hostId }) {
     throw e;
   }
   const proof = proofFor({ privateKey: keyPair.privateKey, hostId, nonce: ch?.nonce, serverPublicKey: ch?.serverPublicKey, purpose });
-  return request('POST', '/v1/tickets', { challengeId: ch?.challengeId, proof });
+  // 共有ホストの受け入れの宣言（capabilities.sharedHost）は host の券でだけ、毎回載せる。載せなければ「何もできない」と扱われ、非オーナーは通らない
+  const caps = purpose === 'host' && capabilities && Object.keys(capabilities).length ? { capabilities } : {};
+  return request('POST', '/v1/tickets', { challengeId: ch?.challengeId, proof, ...caps });
 }
 
 /**
@@ -74,10 +77,10 @@ export function createTicketIssuer({ request, admission = () => null, now = Date
      * force: 券の口が無いと覚えていても確かめ直す（券を付けない要求が断られたとき）
      * @returns {Promise<{ relay: string, admission?: string } | { sync: string } | null>}
      */
-    async issue({ purpose, keyPair, hostId, force = false }) {
+    async issue({ purpose, keyPair, hostId, force = false, capabilities }) {
       if (!force && now() < unsupportedUntil && await admission() == null) return null;
       try {
-        const out = await issueTicket({ request, purpose, keyPair, hostId });
+        const out = await issueTicket({ request, purpose, keyPair, hostId, capabilities });
         unsupportedUntil = 0;
         return out;
       } catch (e) {

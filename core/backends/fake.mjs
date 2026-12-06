@@ -648,6 +648,11 @@ export const backend = {
       if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.updateSecrets = null; }
       return { sessionId: id };
     }
+    if (holdTurn && signal?.signal?.aborted) {
+      if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.updateSecrets = null; }
+      emit({ type: "turnResult", outcome: "aborted" });
+      return { sessionId: id };
+    }
     // 発言の id は先に決めておき、text.end に載せる（履歴と同じ id で分岐の起点になる）
     const out = { uuid: crypto.randomUUID(), role: "assistant", text: "", toolCalls: null };
     // 台本 "fail-auth" の失敗（turnResult に kind: 'auth' と pristine を付ける）

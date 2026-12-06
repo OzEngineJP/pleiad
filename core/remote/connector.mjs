@@ -88,6 +88,8 @@ function publicDevice(d, connections = 0, registered = false, agentStats = null,
     ...(needsReapproval(d) ? { reapprove: true } : {}),
     connected: connections > 0, connections, notify: publicNotify(d, registered), agent: publicAgent(d, agentStats),
     ...(d.invite ? { invite: true } : {}),
+    // 共有ホストで来たワークスペースのメンバーの端末（core/remote/shared-host.mjs）。オーナーの画面で見分けて取り消せる
+    ...(d.shared === true ? { shared: true } : {}),
   };
 }
 
@@ -548,8 +550,8 @@ export function createRemoteHost({
         return { device, token: raw.toString('base64url') };
       },
       /** ブラウザーの端末を登録する。ブラウザーは今の接続をそのまま使い、中継用トークンで入り直さないので allow は送らない。 */
-      async admitBrowser({ name, platform, app, publicKey, plusUid }) {
-        const { device } = issueDevice({ name, platform, app, publicKey }, { via: link.name, plusUid, approvedBy: 'host' });
+      async admitBrowser({ name, platform, app, publicKey, plusUid, shared = false, hostUid }) {
+        const { device } = issueDevice({ name, platform, app, publicKey }, { via: link.name, plusUid, approvedBy: 'host', shared, hostUid });
         await store.addDevice(device);
         deviceCache.set(device.id, device);
         queueStatus();
@@ -878,7 +880,7 @@ export function createRemoteHost({
   // ── 端末の登録・取り消し ──────────────────────────────────────
 
   /** 端末の記録と中継用トークンを作る（承認・招待・link の admit で共通）。via は受け入れた link（'own' | 'plus'）、plusUid は plus のアカウントの uid、invite は審査の招待の印。 */
-  function issueDevice({ name, platform, app, publicKey }, { via = 'own', plusUid, invite, approvedBy } = {}) {
+  function issueDevice({ name, platform, app, publicKey }, { via = 'own', plusUid, invite, approvedBy, shared = false, hostUid } = {}) {
     const raw = crypto.randomBytes(32);
     const at = new Date(now()).toISOString();
     const device = {
@@ -892,6 +894,8 @@ export function createRemoteHost({
       ...(via === 'plus' && plusUid ? { plusUid } : {}),
       ...(approvedBy ? { approvedBy, approvedAt: at } : {}),
       ...(invite ? { invite } : {}),
+      // 共有ホストのメンバーの端末。plusUid はメンバー本人、hostUid はこのホストのアカウント（plus-link の owns が見る）
+      ...(via === 'plus' && shared && hostUid ? { shared: true, hostUid } : {}),
     };
     return { device, raw };
   }
@@ -982,7 +986,9 @@ export function createRemoteHost({
         connect: cfg.plusConnect,
         link: linkStatus(links.plus),
         host: plusHostState,
-        devices: [...deviceCache.values()].filter(d => d.via === 'plus').length,
+        devices: [...deviceCache.values()].filter(d => d.via === 'plus' && d.shared !== true).length,
+        // 共有ホストで来たメンバーの端末の数（オーナー自身の台数の上限・台帳の deviceCount には数えない）
+        sharedDevices: [...deviceCache.values()].filter(d => d.via === 'plus' && d.shared === true).length,
         // 続けて断ったので、公式の中継からの申し込みを止めている間 { until }（ISO 時刻）。止めていなければ null
         paused: plusPausedStatus(),
       },
