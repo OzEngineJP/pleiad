@@ -399,29 +399,29 @@ export default async function (t) {
       const mk = (file, content = 'x') => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content); };
       mk(lib('Caches', 'jp.ply.desktop.ShipIt', 'a')); mk(lib('Caches', 'jp.ply.desktop', 'b')); mk(lib('Caches', 'agent-host-updater', 'c')); mk(lib('Preferences', 'jp.ply.desktop.plist')); // legacy-name-ok
       mk(lib('Caches', 'dev.pleiad.desktop', 'keep')); mk(lib('Preferences', 'dev.pleiad.desktop.plist')); mk(lib('Caches', 'Pleiad-updater', 'keep'));
-      const tcc = [];
-      const runTcc = async (command, args) => { tcc.push([command, ...args].join(' ')); return { exitCode: 0, stdout: '' }; };
-      const base = { userData, home, run: runTcc, platform: 'darwin', currentUpdaterCache: 'Pleiad-updater', now: () => 1700000000000, log: () => {} };
+      const runCalls = [];
+      const runSpy = async (command, args) => { runCalls.push([command, ...args].join(' ')); return { exitCode: 0, stdout: '' }; };
+      const base = { userData, home, run: runSpy, platform: 'darwin', currentUpdaterCache: 'Pleiad-updater', now: () => 1700000000000, log: () => {} };
       const cleanup = await mig.cleanupOldIdentity(base);
       t.ok('旧い id の Caches・ShipIt・Preferences・旧い更新の保存先を消す', cleanup.ran && cleanup.removed.sort().join() === 'agent-host-updater,jp.ply.desktop,jp.ply.desktop.ShipIt,jp.ply.desktop.plist' // legacy-name-ok
         && !fs.existsSync(lib('Caches', 'jp.ply.desktop')) && !fs.existsSync(lib('Caches', 'jp.ply.desktop.ShipIt')) && !fs.existsSync(lib('Preferences', 'jp.ply.desktop.plist')) && !fs.existsSync(lib('Caches', 'agent-host-updater'))); // legacy-name-ok
       t.ok('新しい id の Caches・Preferences・今の更新の保存先は消さない', fs.existsSync(lib('Caches', 'dev.pleiad.desktop', 'keep')) && fs.existsSync(lib('Preferences', 'dev.pleiad.desktop.plist')) && fs.existsSync(lib('Caches', 'Pleiad-updater', 'keep')));
-      t.ok('tccutil reset を画面収録・アクセシビリティ・マイクの 3 つで旧い id へ', tcc.join('|') === ['ScreenCapture', 'Accessibility', 'Microphone'].map(s => `/usr/bin/tccutil reset ${s} jp.ply.desktop`).join('|') && cleanup.tcc.length === 3); // legacy-name-ok
+      t.ok('tccutil を呼ばない（旧い app は片付けの時には無く、reset は必ず失敗する。run の身代わりは一度も呼ばれない）', runCalls.length === 0 && !('tcc' in cleanup) && !('tcc' in readJson(path.join(userData, mig.CLEANUP_MARKER_FILE))));
       t.ok('印: 2 回目は何もしない（ran: false・tccutil も呼ばない）', readJson(path.join(userData, mig.CLEANUP_MARKER_FILE)).done === true && (await mig.cleanupOldIdentity({ ...base, run: async () => { throw new Error('must not run'); } })).ran === false);
       t.ok('案内は片付けが走った起動だけ', mig.shouldGuideRegrant(cleanup) === true && mig.shouldGuideRegrant({ ran: false }) === false && mig.shouldGuideRegrant(null) === false);
       t.ok('案内で開く画面は画面収録・アクセシビリティ・マイクの設定', mig.PERMISSION_PANES.length === 3 && mig.PERMISSION_PANES[0].endsWith('Privacy_ScreenCapture') && mig.PERMISSION_PANES.every(url => url.startsWith('x-apple.systempreferences:')));
     }
     {
-      // 今の更新の保存先が旧い名前のままなら消さない・tccutil の失敗は無視・消せない物があっても止まらない
+      // 今の更新の保存先が旧い名前のままなら消さない・消せない物があっても止まらない
       const home = path.join(tmp, `home-${n++}`); const userData = path.join(tmp, `cleanup-userdata-${n++}`); fs.mkdirSync(userData, { recursive: true });
       fs.mkdirSync(path.join(home, 'Library', 'Caches', 'agent-host-updater'), { recursive: true }); // legacy-name-ok
       fs.mkdirSync(path.join(home, 'Library', 'Caches', 'jp.ply.desktop'), { recursive: true }); // legacy-name-ok
       const logs = [];
       const failingFs = { ...fs, rmSync(target, options) { if (String(target).endsWith('jp.ply.desktop')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return fs.rmSync(target, options); } }; // legacy-name-ok
       const result = await mig.cleanupOldIdentity({ userData, home, fs: failingFs, platform: 'darwin', currentUpdaterCache: 'agent-host-updater', log: line => logs.push(line), // legacy-name-ok
-        run: async (command, args) => { if (args[1] === 'Accessibility') throw new Error('boom'); return { exitCode: 1, stdout: '' }; } });
+        run: async () => { throw new Error('must not run'); } });
       t.ok('今の更新の保存先が旧い名前のままなら残す', fs.existsSync(path.join(home, 'Library', 'Caches', 'agent-host-updater')) && !result.removed.includes('agent-host-updater')); // legacy-name-ok
-      t.ok('消せない物・tccutil の失敗（非 0・例外）は無視して最後まで進み、印を付ける', result.ran && result.tcc.every(item => item.ok === false) && result.tcc.length === 3 && logs.some(line => /cleanup failed/.test(line)) && readJson(path.join(userData, mig.CLEANUP_MARKER_FILE)).done === true);
+      t.ok('消せない物は無視して最後まで進み、印を付ける', result.ran && logs.some(line => /cleanup failed/.test(line)) && readJson(path.join(userData, mig.CLEANUP_MARKER_FILE)).done === true);
       const other = await mig.cleanupOldIdentity({ userData: path.join(tmp, 'nowhere'), home, platform: 'win32', run: async () => { throw new Error('must not run'); } });
       t.ok('mac 以外では何もしない', other.ran === false && other.removed.length === 0);
     }
