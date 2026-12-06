@@ -2,6 +2,7 @@
 // 実際の操作の一覧の中身（snapshot・辞書・主体ごとの見え方）は ops-surface.mjs。
 import { z } from 'zod';
 import { createRegistry, defineOp, defineSetting, inputJsonSchema, maskOutput, OpError, MASK } from '../../core/ops/registry.mjs';
+import { createOpsNarrow, namedSessions, SESSION_ARG_KEYS } from '../../core/ops/workspace-scope.mjs';
 import { backend as claude } from '../../core/backends/claude.mjs';
 import { backend as codex } from '../../core/backends/codex.mjs';
 
@@ -164,4 +165,43 @@ export default async function (t) {
   t.ok('説明は辞書キーのまま取れる', schema.properties.n.description === 'agent:ops.errors.NOT_FOUND');
   t.ok('locale を渡すと説明を言語で引く', inputJsonSchema(reg.get('t.read'), 'en').properties.n.description.includes('No such operation') && inputJsonSchema(reg.get('t.read'), 'ja').properties.n.description.includes('ありません'));
   t.ok('変換できない入力は投げる', throws(() => inputJsonSchema(defineOp(base('t.date', { input: z.object({ at: z.date() }) })))) !== null);
+
+  // ---- 主体のワークスペースへ狭める（core/ops/workspace-scope.mjs と invoke の deps.narrow）
+  t.ok('namedSessions: 最上位の sessionId・parentSessionId・sourceSessionId・sessionIds を重なりなしで拾う（空・文字列でないものは拾わない）',
+    JSON.stringify(namedSessions({ sessionId: 'a', parentSessionId: 'b', sourceSessionId: 'a', sessionIds: ['c', '', 3, 'b'], other: 'x' })) === JSON.stringify(['a', 'b', 'c'])
+    && namedSessions(null).length === 0 && namedSessions({ schedule: { scope: { sessionIds: ['nested'] } } }).length === 0 && SESSION_ARG_KEYS.length === 3);
+  // 会話の持ち主: s-team は tenant-a、s-me・s-agent は個人（null）
+  const owner = { 's-team': 'tenant-a', 's-team2': 'tenant-a', 's-me': null, 's-agent': null };
+  const seen = [];
+  const narrow = createOpsNarrow({
+    locale: 'ja',
+    workspaceOfActor: async (actor) => (actor.sessionId ? owner[actor.sessionId] ?? null : 'tenant-a'),   // 人・束縛されない CLI はデスクトップの選び（ここでは tenant-a）
+    access: async (ws) => (id) => Object.hasOwn(owner, id) && owner[id] === ws,
+    sessionsFor: (ws) => ({ list: () => Object.keys(owner).filter((id) => owner[id] === ws) }),
+    appFor: (ws) => ({ workspace: ws }),
+  });
+  const scopeReg = createRegistry({ ops: [
+    defineOp(base('t.see', { input: z.object({ sessionId: z.string().optional(), sessionIds: z.array(z.string()).optional() }), output: z.object({}).passthrough(),
+      handler: (ctx) => { seen.push(ctx); return { ws: ctx.actorWorkspaceId, ids: ctx.sessions.list(), app: ctx.app.workspace }; } })),
+  ] });
+  const scoped = (p, args) => scopeReg.invoke(p, 't.see', args, { locale: 'ja', modeOf, narrow, sessions: { list: () => Object.keys(owner) }, app: { workspace: 'all' } });
+  const inTeam = await scoped(mcp('s-team'), {});
+  t.ok('束縛された AI は、その会話のワークスペースの一覧・app と actorWorkspaceId を受け取る（deps の全部の一覧を差し替える）',
+    inTeam.ok && inTeam.result.ws === 'tenant-a' && JSON.stringify(inTeam.result.ids) === JSON.stringify(['s-team', 's-team2']) && inTeam.result.app === 'tenant-a');
+  const inMe = await scoped(mcp('s-agent'), {});
+  t.ok('個人の会話の AI は actorWorkspaceId が null で、個人の会話だけを見る', inMe.ok && inMe.result.ws === null && JSON.stringify(inMe.result.ids) === JSON.stringify(['s-me', 's-agent']));
+  t.ok('同じワークスペースの会話・自分の会話は名指せる', (await scoped(mcp('s-team'), { sessionId: 's-team2' })).ok && (await scoped(mcp('s-agent'), { sessionId: 's-agent' })).ok);
+  const ranBefore = seen.length;
+  const outside = await scoped(mcp('s-agent'), { sessionId: 's-team' });
+  const missing = await scoped(mcp('s-agent'), { sessionId: 's-none' });
+  t.ok('AI がほかのワークスペースの会話を名指すと、無い会話と同じ SESSION_NOT_FOUND（handler は走らない・在ることを明かさない）',
+    !outside.ok && outside.code === 'SESSION_NOT_FOUND' && !missing.ok && missing.code === 'SESSION_NOT_FOUND'
+    && outside.error.replace('s-team', 'X') === missing.error.replace('s-none', 'X') && seen.length === ranBefore, JSON.stringify([outside, missing]));
+  t.ok('sessionIds の中に 1 つでもほかのワークスペースの会話があれば断る', (await scoped(mcp('s-team'), { sessionIds: ['s-team2', 's-me'] })).code === 'SESSION_NOT_FOUND');
+  const humanSees = await scoped(human, { sessionId: 's-me' });
+  t.ok('人は断らない（画面は今のワークスペースの会話しか並べない）。一覧は人の選び（tenant-a）に狭める',
+    humanSees.ok && humanSees.result.ws === 'tenant-a' && JSON.stringify(humanSees.result.ids) === JSON.stringify(['s-team', 's-team2']));
+  t.ok('ctx には actor・principal・op が残る（narrow の欄で上書きしない）', seen.at(-1).actor.by === 'human' && seen.at(-1).op.id === 't.see' && seen.at(-1).registry === scopeReg);
+  const plain = await scopeReg.invoke(human, 't.see', {}, { locale: 'ja', sessions: { list: () => Object.keys(owner) }, app: { workspace: 'all' } });
+  t.ok('narrow を渡さなければ今までどおり全部を見る', plain.ok && plain.result.ids.length === 4 && plain.result.app === 'all' && plain.result.ws === undefined);
 }

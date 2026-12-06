@@ -162,7 +162,8 @@ export const conversationOps = [
     legacyCommand: 'newSession',
     handler: async (ctx, args) => {
       humanOnlyFields(ctx, args, ['mode', 'endpoint', 'autoPick']);
-      return fromHost(() => ctx.conversations.create(args, { actor: ctx.actor }));
+      // 作る会話のワークスペースは、呼んだ主体のワークスペース（AI はその会話の。core/ops/workspace-scope.mjs）
+      return fromHost(() => ctx.conversations.create(args, { actor: ctx.actor, ...(ctx.actorWorkspaceId !== undefined ? { workspaceId: ctx.actorWorkspaceId } : {}) }));
     },
   }),
 
