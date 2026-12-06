@@ -102,25 +102,25 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   const bandActions = context ? ({ scope, folder }: { scope: string; folder?: string }) => scope === 'folder' && folder
     ? <Suspense fallback={null}><PlaceStatus source={context} folder={folder} /></Suspense> : null : undefined;
   if (context) entries.push({
-    id: 'instructions', group: 'application', get label() { return t('settings.nav.instructions'); }, scopes: ['host', 'folder'], bandActions,
+    id: 'instructions', group: 'application', get label() { return t('settings.nav.instructions'); }, scopes: ['account', 'host', 'folder'], bandActions,
     loadBody: async () => {
       const { InstructionsSettings } = await import('./settings/plugins/InstructionsSettings');
       return () => <InstructionsSettings source={context} />;
     },
   }, {
-    id: 'skills', group: 'application', get label() { return t('settings.nav.skills'); }, scopes: ['host', 'folder'], bandActions,
+    id: 'skills', group: 'application', get label() { return t('settings.nav.skills'); }, scopes: ['account', 'host', 'folder'], bandActions,
     loadBody: async () => {
       const { SkillsSettings } = await import('./settings/plugins/SkillsSettings');
       return () => <SkillsSettings source={context} />;
     },
   }, {
-    id: 'mcp', group: 'application', get label() { return t('settings.nav.mcp'); }, scopes: ['host', 'folder'], bandActions,
+    id: 'mcp', group: 'application', get label() { return t('settings.nav.mcp'); }, scopes: ['account', 'host', 'folder'], bandActions,
     loadBody: async () => {
       const { McpSettings } = await import('./settings/plugins/McpSettings');
       return () => <McpSettings source={context} />;
     },
   }, {
-    id: 'hooks', group: 'application', get label() { return t('settings.nav.hooks'); }, scopes: ['host', 'folder'], bandActions,
+    id: 'hooks', group: 'application', get label() { return t('settings.nav.hooks'); }, scopes: ['account', 'host', 'folder'], bandActions,
     loadBody: async () => {
       const { HooksSettings } = await import('./settings/plugins/HooksSettings');
       return () => <HooksSettings source={context} />;
