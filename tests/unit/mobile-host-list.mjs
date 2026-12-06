@@ -1,12 +1,12 @@
-// U-5-3: 携帯の束ね画面は起動時のホスト一覧ではなく、最初の使えるホストへ進む起動役。
-// 画面のDOMとネイティブの口の約束を、Android/iOS のビルド無しに確かめる。
+// モバイルの起動（mobile/www）: 起動画面にホスト一覧は無く、最初の使えるホストへ進む。
+// 未ログイン時は「ログイン」「自分の中継サーバーにつなぐ」、QR・貼り付け・ペアリンク確認、再認証・非重複 boot() を確かめる。
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 export const name = 'mobile-host-list';
-export const title = 'モバイルの起動: 一覧を出さず最初の使えるホストへ進む';
+export const title = 'モバイルの起動: 一覧なし・二重起動しない・未ログイン導線・再認証・QR とペアリンク';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -15,9 +15,8 @@ const HTML = read('mobile/www/index.html');
 
 function element(tag = 'div') {
   return {
-    tagName: tag.toUpperCase(), children: [], style: {}, dataset: {}, classList: {
-      add() {}, remove() {}, toggle() {},
-    },
+    tagName: tag.toUpperCase(), children: [], style: {}, dataset: {}, value: '',
+    classList: { add() {}, remove() {}, toggle() {} },
     hidden: false, textContent: '', innerHTML: '', disabled: false,
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = [...nodes]; },
@@ -26,8 +25,11 @@ function element(tag = 'div') {
   };
 }
 
-async function runShell({ bootResults = [], plusState = null } = {}) {
+async function runShell({ bootResults = [], plusState = null, pairLink = null } = {}) {
   const nodes = new Map();
+  const docListeners = new Map();
+  const plusListeners = new Map();
+  const remoteListeners = new Map();
   const document = {
     hidden: false,
     documentElement: element('html'),
@@ -38,7 +40,8 @@ async function runShell({ bootResults = [], plusState = null } = {}) {
     },
     createElement: element,
     createTextNode: text => ({ textContent: text }),
-    addEventListener() {}, querySelectorAll: () => [],
+    addEventListener(ev, fn) { (docListeners.get(ev) ?? docListeners.set(ev, []).get(ev)).push(fn); },
+    querySelectorAll: () => [],
   };
   const calls = [];
   const Remote = {
@@ -46,11 +49,21 @@ async function runShell({ bootResults = [], plusState = null } = {}) {
       calls.push(['boot']);
       return bootResults.length ? bootResults.shift() : { status: 'opened' };
     },
-    addListener() {}, info: async () => ({ encrypted: true }), notifyState: async () => ({}),
+    takePairLink: async () => ({ payload: pairLink }),
+    takeOpenPair: async () => ({ open: false }),
+    parse: async ({ payload }) => ({ hostId: 'host1234567890abcdef123456', hostName: 'DeskPC', relayUrl: 'https://relay.example', known: false, payload }),
+    pair: async ({ payload }) => { calls.push(['pair', payload]); return { host: { hostId: 'host1234567890abcdef123456', via: 'own' } }; },
+    open: async opts => { calls.push(['open', opts]); },
+    cancelPair: async () => { calls.push(['cancelPair']); },
+    addListener(ev, fn) { (remoteListeners.get(ev) ?? remoteListeners.set(ev, []).get(ev)).push(fn); },
+    info: async () => ({ encrypted: true }),
+    notifyState: async () => ({}),
   };
+  let curPlus = plusState ?? { plus: 'on', login: 'in', status: 'plus' };
   const Plus = {
-    state: async () => plusState ?? { plus: 'on', login: 'in', status: 'plus' },
-    addListener() {},
+    state: async () => curPlus,
+    login: async () => { calls.push(['login']); },
+    addListener(ev, fn) { (plusListeners.get(ev) ?? plusListeners.set(ev, []).get(ev)).push(fn); },
   };
   const window = {
     shellI18n: { t: key => key, apply() {}, ago: () => '', lang: 'ja' },
@@ -61,31 +74,51 @@ async function runShell({ bootResults = [], plusState = null } = {}) {
     window, document, console, Date, Map, Promise,
     setTimeout: fn => { fn(); return 1; }, clearTimeout() {},
   });
-  for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r));
-  return { nodes, calls, Remote, Plus };
+  const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
+  await flush();
+  return {
+    nodes, calls, document,
+    emitPlus: s => { curPlus = s; for (const fn of plusListeners.get('state') ?? []) fn(s); return flush(); },
+    emitVisibility: hidden => { document.hidden = hidden; for (const fn of docListeners.get('visibilitychange') ?? []) fn(); return flush(); },
+  };
 }
 
 export default async function (t) {
-  t.ok('起動画面の HTML にホスト一覧・追加・QR・貼り付け・確認の要素が無い',
-    !/(id="hosts"|id="add"|id="scan"|id="code"|id="usePaste"|id="pairConfirm"|id="pairStart")/.test(HTML));
-  t.ok('起動画面の HTML にペア画面そのものが無い（承認待ちは起動状況の 1 表示）', !/id="pair"/.test(HTML));
-  t.ok('起動画面は boot の入れ物・起動状況・やり直しを持つ', /id="boot"/.test(HTML) && /id="bootStatus"/.test(HTML) && /id="bootRetry"/.test(HTML));
+  t.ok('起動画面の HTML にホスト一覧（#hosts / #add）は戻さない', !/(id="hosts"|id="list"|id="add")/.test(HTML));
+  t.ok('起動画面の HTML は #boot・#bootSignIn・#bootOwnRelay・#bootCancel・#pair（QR・貼付・確認）を持つ',
+    ['id="boot"', 'id="bootStatus"', 'id="bootRetry"', 'id="bootCancel"', 'id="bootSignIn"', 'id="bootOwnRelay"', 'id="pair"', 'id="pairConfirm"', 'id="scan"', 'id="usePaste"']
+      .every(id => HTML.includes(id)));
+  t.ok('app.js は一覧画面の描画・一覧操作（list/rename/remove）を持たない',
+    !/function render\(|function openHost\(|hostMenu\(|Remote\.(?:list|rename|remove)\b/.test(APP));
 
-  t.ok('app.js は QR スキャナとペアリンクを読まない', !/BarcodeScanner|takePairLink|pairLink|confirmThenPair|startPair/.test(APP));
-  t.ok('app.js は pairing API（parse/pair/admit/cancelPair）を直接使わない（端末の承認は boot の内側）',
-    !/Remote\.(?:parse|pair|admit|cancelPair)\b/.test(APP));
-  t.ok('app.js はホスト一覧の描画・選択・名前変更・削除を持たない',
-    !/function render\(|function openHost\(|hostMenu\(|Remote\.(?:rename|remove)\b/.test(APP));
-  t.ok('app.js は起動時に PleiadRemote.boot を呼び、Plus の状態が変わったらやり直す',
-    /Remote\.boot\(\)/.test(APP) && /Plus\.addListener\('state'/.test(APP));
-
+  // 1. すでにチャットを開いている間は Plus 状態通知・visibilitychange で boot() を繰り返さない（2.1）
   let r = await runShell();
-  t.ok('画面の初期化でネイティブの boot を 1 回呼ぶ', r.calls.filter(c => c[0] === 'boot').length === 1, JSON.stringify(r.calls));
-  t.ok('開けたときは失敗の文を出さない', r.nodes.get('bootError')?.hidden !== false);
+  t.ok('画面の初期化で boot を 1 回だけ呼ぶ', r.calls.filter(c => c[0] === 'boot').length === 1, JSON.stringify(r.calls));
+  await r.emitPlus({ plus: 'on', login: 'in', status: 'plus', tick: 1 });
+  await r.emitVisibility(false);
+  t.ok('chat opened 後は Plus state 更新や visibilitychange で boot() を再実行しない',
+    r.calls.filter(c => c[0] === 'boot').length === 1, JSON.stringify(r.calls));
 
-  r = await runShell({ bootResults: [{ status: 'cloud-starting' }, { status: 'opened' }] });
-  t.ok('クラウドの起動待ちは状況として表示する', r.nodes.get('bootStatus')?.textContent === 'boot.cloudStarting', r.nodes.get('bootStatus')?.textContent);
+  // 2. 未ログイン + plus === "off" でも「ログイン」と「自分の中継サーバーにつなぐ」の 2 ボタンが出る（判断3・2.6a）
+  r = await runShell({ bootResults: [{ status: 'signed-out' }], plusState: { plus: 'off', login: 'out' } });
+  t.ok('signed-out（plus: off を含む）ではログイン・自前中継の 2 つのボタンを出す',
+    r.nodes.get('bootStatus')?.textContent === 'boot.signIn'
+      && r.nodes.get('bootSignIn')?.hidden === false
+      && r.nodes.get('bootOwnRelay')?.hidden === false);
 
-  r = await runShell({ bootResults: [{ status: 'signed-out' }] });
-  t.ok('未ログインではやり直しではなく Plus のログインを案内する', r.nodes.get('bootStatus')?.textContent === 'boot.signIn', r.nodes.get('bootStatus')?.textContent);
+  // 3. reauth-required のとき再ログイン導線を出し、再ログイン完了で boot() を 1 度だけやり直す（判断1）
+  r = await runShell({ bootResults: [{ status: 'reauth-required' }, { status: 'opened' }] });
+  t.ok('reauth-required では案内とログインボタンを出す',
+    r.nodes.get('bootStatus')?.textContent === 'boot.reauth' && r.nodes.get('bootSignIn')?.hidden === false);
+  await r.emitPlus({ plus: 'on', login: 'pending' });
+  await r.emitPlus({ plus: 'on', login: 'in', status: 'plus' });
+  await r.emitPlus({ plus: 'on', login: 'in', status: 'plus', tick: 2 });
+  t.ok('reauth 完了後は boot() を 1 度だけやり直して開く',
+    r.calls.filter(c => c[0] === 'boot').length === 2, JSON.stringify(r.calls));
+
+  // 4. pleiad://pair?... で起動したら確認画面 #pairConfirm に着地する（判断4）
+  r = await runShell({ pairLink: 'pleiad://pair?v=1' });
+  t.ok('ペアリンクでは確認画面 #pairConfirm を開き、勝手につなぎ始めない',
+    r.nodes.get('pair')?.hidden === false && r.nodes.get('pairConfirm')?.hidden === false
+      && r.calls.filter(c => c[0] === 'pair').length === 0);
 }

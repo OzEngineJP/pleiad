@@ -114,7 +114,9 @@ class HostActivity : ComponentActivity() {
         notifyPermissionCallback?.invoke(granted)
         notifyPermissionCallback = null
     }
+    private val plus get() = (application as PleiadApp).plus
     private val statusListener: (String, LinkStatus) -> Unit = { id, s -> if (id == hostId) runOnUiThread { pushStatus(s) } }
+    private val plusListener: () -> Unit = { runOnUiThread { pushAccount() } }
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         fileCallback?.onReceiveValue(pickedUris(r.resultCode, r.data)?.toTypedArray())
@@ -134,6 +136,12 @@ class HostActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hostId = intent.getStringExtra(EXTRA_HOST_ID) ?: return finish()
+        val app = application as PleiadApp
+        app.hostWindowOpen = true
+        val initialRoute = intent.getStringExtra(EXTRA_VIA) ?: device.routeFor(hostId) ?: "own"
+        app.lastOpenedHost = hostId to initialRoute
+        plus.start()
+        plus.addChangedListener(plusListener)
         pendingOpen = intent.getStringExtra(EXTRA_OPEN_SESSION)
         NotifyService.sync(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -445,26 +453,81 @@ class HostActivity : ComponentActivity() {
             .put("device", (application as PleiadApp).deviceName())
         WebViewCompat.addWebMessageListener(w, BRIDGE, setOf(origin)) { _, message, sourceOrigin, isMainFrame, replyProxy ->
             if (!isMainFrame || sourceOrigin.toString() != origin) return@addWebMessageListener
-            val type = try { JSONObject(message.data ?: "").optString("type") } catch (_: Exception) { "" }
+            val msg = try { JSONObject(message.data ?: "") } catch (_: Exception) { null }
+            val type = msg?.optString("type").orEmpty()
+            val reqId = msg?.optInt("id") ?: 0
             when (type) {
-                "hello" -> { reply = replyProxy; pushStatus(px.link.status); pushGestureInsets() }
+                "hello" -> { reply = replyProxy; pushStatus(px.link.status); pushAccount(); pushGestureInsets() }
                 "retry" -> px.retryNow()
                 "theme" -> applyTheme(message.data)
                 "back" -> backToList()
-                // The notification band (web/mobile-notify.mjs)
-                "notify.state" -> replyTo(idOf(message.data), NotifyControl.state(this))
+                // The notification band & settings (web/mobile-notify.mjs & AccountMenu.tsx)
+                "notify.state" -> replyTo(reqId, NotifyControl.state(this))
                 "notify.enable" -> {
-                    val id = idOf(message.data)
                     NotifyControl.enable(this, ask = { cb -> notifyPermissionCallback = cb; askNotifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
-                        done = { result -> replyTo(id, result) })
+                        done = { result -> replyTo(reqId, result) })
                 }
+                "notify.update" -> {
+                    val patch = msg?.optJSONObject("patch") ?: JSONObject()
+                    patch.remove("enabled")?.let { if (it == false) patch.put("enabled", false) }
+                    worker.execute { replyTo(reqId, NotifyControl.update(this, patch)) }
+                }
+                "notify.openSettings" -> NotifyControl.openSystemSettings(this)
                 "notify.dismiss" -> NotifyControl.dismissBand(this)
+                // Phone Plus account, Play billing, and host pairing bridge (AccountMenu.tsx & Settings)
+                "account.state" -> replyTo(reqId, plus.stateJson())
+                "account.login" -> worker.execute {
+                    val lang = resources.configuration.locales[0]?.language ?: "en"
+                    val url = plus.login(lang)
+                    if (url == null) replyTo(reqId, JSONObject().put("error", "unavailable"))
+                    else PlusStoreBilling.openTab(this, url) { r ->
+                        replyTo(reqId, if (r.isSuccess) JSONObject().put("ok", true) else JSONObject().put("error", "unreachable"))
+                    }
+                }
+                "account.logout" -> worker.execute {
+                    plus.logout()
+                    replyTo(reqId, JSONObject().put("ok", true))
+                }
+                "account.open" -> worker.execute {
+                    val url = plus.profileUrl()
+                    if (url == null) replyTo(reqId, JSONObject().put("error", "unavailable"))
+                    else PlusStoreBilling.openTab(this, url) { r ->
+                        replyTo(reqId, if (r.isSuccess) JSONObject().put("ok", true) else JSONObject().put("error", "unreachable"))
+                    }
+                }
+                "account.billingAction" -> {
+                    val action = msg?.optString("action")
+                    val uid = plus.currentUid()
+                    if (uid == null) replyTo(reqId, JSONObject().put("result", "failed"))
+                    else PlusStoreBilling.runAction(this, plus, uid, action) { r ->
+                        replyTo(reqId, JSONObject().put("result", r.getOrNull() ?: "failed"))
+                    }
+                }
+                "account.openBilling" -> {
+                    val uid = plus.currentUid()
+                    val index = if (msg?.has("index") == true && !msg.isNull("index")) msg.optInt("index") else null
+                    val url = if (uid != null) plus.billingLink(index) else null
+                    if (url == null) replyTo(reqId, JSONObject().put("error", "unavailable"))
+                    else PlusStoreBilling.openTab(this, url) { r ->
+                        replyTo(reqId, if (r.isSuccess) JSONObject().put("ok", true) else JSONObject().put("error", "unreachable"))
+                    }
+                }
+                "pair.open" -> runOnUiThread {
+                    startActivity(
+                        Intent(this, MainActivity::class.java)
+                            .putExtra(MainActivity.EXTRA_OPEN_PAIR, true)
+                            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    )
+                }
             }
         }
         WebViewCompat.addDocumentStartJavaScript(w, remoteScript(info), setOf(origin))
     }
 
-    private fun idOf(data: String?) = try { JSONObject(data ?: "").optInt("id") } catch (_: Exception) { 0 }
+    private fun pushAccount() {
+        val r = reply ?: return
+        try { r.postMessage(JSONObject().put("type", "account").put("state", plus.stateJson()).toString()) } catch (_: Exception) {}
+    }
 
     private fun remoteScript(info: JSONObject) = """
 (() => {
@@ -474,28 +537,42 @@ class HostActivity : ComponentActivity() {
   try { delete window.$BRIDGE; } catch (e) {}
   const info = $info;
   const listeners = new Set();
+  const accountListeners = new Set();
   let last = null;
+  let lastAccount = null;
   let gestureInsets = null;
   const waiting = new Map();
   let nextId = 0;
   bridge.onmessage = (e) => {
     let m; try { m = JSON.parse(e.data); } catch (_) { return; }
     if (m && m.type === 'status') { last = m.status; for (const fn of listeners) { try { fn(last); } catch (_) {} } }
+    else if (m && m.type === 'account') { lastAccount = m.state; for (const fn of accountListeners) { try { fn(lastAccount); } catch (_) {} } }
     else if (m && m.type === 'gesture-insets') gestureInsets = m;
     else if (m && m.type === 'reply' && waiting.has(m.id)) { const done = waiting.get(m.id); waiting.delete(m.id); done(m.result); }
   };
   const post = (type, extra) => bridge.postMessage(JSON.stringify(Object.assign({ type }, extra || {})));
-  const ask = (type) => new Promise((resolve) => {
+  const ask = (type, extra) => new Promise((resolve) => {
     const id = ++nextId;
     waiting.set(id, resolve);
-    post(type, { id });
+    post(type, Object.assign({ id }, extra || {}));
     setTimeout(() => { if (waiting.delete(id)) resolve(null); }, 120000);
   });
-  // Notifications while away: the page shows the band and asks the shell to turn them on
+  // Notifications while away: the page shows the band and asks the shell to turn them on / configure them
   const notify = Object.freeze({
     state: () => ask('notify.state'),
     enable: () => ask('notify.enable'),
+    update: (patch) => ask('notify.update', { patch: patch || {} }),
+    openSettings: () => post('notify.openSettings'),
     dismiss: () => post('notify.dismiss'),
+  });
+  const account = Object.freeze({
+    state: () => lastAccount ? Promise.resolve(lastAccount) : ask('account.state'),
+    onState: (fn) => { accountListeners.add(fn); if (lastAccount) { try { fn(lastAccount); } catch (_) {} } return () => accountListeners.delete(fn); },
+    login: () => ask('account.login'),
+    logout: () => ask('account.logout'),
+    openAccount: () => ask('account.open'),
+    billingAction: (action) => ask('account.billingAction', { action }),
+    openBilling: (index) => ask('account.openBilling', index === undefined ? {} : { index }),
   });
   const api = Object.freeze({
     hostId: info.hostId, hostName: info.hostName, relay: info.relay, device: info.device, shell: 'mobile',
@@ -511,6 +588,8 @@ class HostActivity : ComponentActivity() {
     closeWindow: () => post('back'),
     setTheme: (dark, colors) => post('theme', { dark: dark === true, top: String((colors && colors.top) || ''), bottom: String((colors && colors.bottom) || '') }),
     notify,
+    account,
+    openPair: () => { post('pair.open'); return Promise.resolve(); },
   });
   Object.defineProperty(window, 'plyRemote', { value: api, writable: false, configurable: false, enumerable: false });
   Object.defineProperty(window, 'backToHosts', { value: api.backToHosts, writable: false, configurable: false, enumerable: false });
@@ -555,6 +634,8 @@ class HostActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        (application as PleiadApp).hostWindowOpen = false
+        plus.removeChangedListener(plusListener)
         device.offStatus(statusListener)
         closePopup()
         web?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }

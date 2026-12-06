@@ -184,7 +184,7 @@ const BACK = 'M15 6l-6 6 6 6';
  * ホスト名を 2 か所に置き、見せる方は画面の幅で CSS が決める（style.css の「モバイル版の殻」）:
  *   - 701px 以上: 上端の帯（脇と同じ面）の左に「‹ ⇄ ホスト名」の pill（.host-bar の .remote-badge）
  *   - 700px 以下: タイトルの下に差しの青の添え字「⇄ ホスト名」（.title-col の .host-sub）
- * どちらも押すとホスト一覧へ戻る（殻の backToHosts）。面（接続の情報・この窓を閉じる）は出さない。帯は safe-area の内側に置く
+ * どちらも押すと戻る（backToHosts）。面（接続の情報・この窓を閉じる）は出さない。帯は safe-area の内側に置く
  *   back: 戻る関数（既定は押したときの window.backToHosts。plyRemote.backToHosts があればそちら）
  */
 function setupHostBar({ info, remote, doc, back }) {

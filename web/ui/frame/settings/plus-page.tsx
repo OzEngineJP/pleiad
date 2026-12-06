@@ -1,6 +1,9 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 import { plusSectionVisible } from '../../../frame-settings.mjs';
+import { inMobileShell } from '../../../remote-badge.mjs';
 import { Button } from '../../components/Button';
+import { Dialog, DialogClose } from '../../components/Dialog';
+import { SettingRow } from '../../patterns/SettingRow';
 import type { WorkspaceItem } from '../../workspace-pages/workspaces';
 import type { FrameState, Translate } from '../types';
 
@@ -119,6 +122,10 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
   const page = useContext(PlusPageContext);
   if (!page || !page.plus.connected) return null;
   const { plus, plusSections, workspace, onExternal } = page;
+  const [addOpen, setAddOpen] = useState(false);
+  const addTitleId = useId();
+  const mobilePair = typeof window !== 'undefined' && inMobileShell((window as Window & { plyRemote?: any }).plyRemote)
+    ? (window as Window & { plyRemote?: { openPair?: () => void } }).plyRemote?.openPair : undefined;
   const { personal, manages, groups } = workspaceGroupsFor(workspace, plus);
   const tenantId = workspace?.id;
   const workspaceName = workspace?.name || (personal ? (plus.displayName || plus.email) : plus.settings?.organizationName) || '';
@@ -153,10 +160,25 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
     {groups.includes('hosts') && <section className="rm-group" id="plusWorkspaceHosts" data-workspace-group="hosts">
       <div className="rm-gh">{t('settings.workspace.hosts')}</div>
       {personal && <p className="rm-weak">{t('settings.workspace.personalHosts')}</p>}
+      {typeof mobilePair === 'function' && (
+        <Button className="btn" data-fk="addHost" onClick={() => setAddOpen(true)}>+ {t('settings.workspace.addHost')}</Button>
+      )}
       {showRemoteLink && <PlusRemoteLink t={t} />}
       {!personal && manages && plusSectionVisible('organization', plus) && <EntryRow entry={{
         id: 'hosts', label: t('settings.workspace.openInPlus'), open: openOrg,
       }} t={t} />}
+      {addOpen && typeof mobilePair === 'function' && <Dialog className="confirm-dialog" label={t('settings.workspace.addHost')} labelledBy={addTitleId}
+        onClose={() => setAddOpen(false)}>
+        <header className="hs-dialog-head"><h2 id={addTitleId}>{t('settings.workspace.addHost')}</h2><DialogClose onClose={() => setAddOpen(false)} /></header>
+        <div className="hs-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <SettingRow label={t('settings.remote.groups.plus')} description={t('settings.remote.plusHosts.addHint')} />
+          <SettingRow label={t('settings.workspace.addOwnRelay')} description={t('settings.workspace.addOwnRelayHint')}>
+            <Button className="btn btn-primary" data-fk="addOwnRelay" onClick={() => { setAddOpen(false); mobilePair(); }}>
+              {t('settings.remote.relays.addAction')}
+            </Button>
+          </SettingRow>
+        </div>
+      </Dialog>}
     </section>}
     {groups.includes('policy') && <section className="rm-group" id="plusWorkspacePolicy" data-workspace-group="policy">
       <div className="rm-gh">{t('settings.workspace.policy')}</div>

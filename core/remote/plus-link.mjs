@@ -90,7 +90,7 @@ export class AdmissionError extends Error {
  * @param {Record<string, boolean>} [o.capabilities]  host の券に載せる共有ホストの宣言（既定は sharedHost に連動）
  */
 export function createPlusLink({ session, verifier, issuer = null, ticketVerifier = null, remote, verifyAdmission = null, browserOrigin = 'https://app.pleiad.dev', onAdmitted = () => {}, onHostLost = () => {}, log = () => {},
-  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = sharedHost ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({}) } = {}) {
+  now = Date.now, admitLimit = 20, admitWindowMs = 60 * 60_000, sharedHost = SHARED_HOST_DECLARED, capabilities = sharedHost ? SHARED_HOST_CAPABILITIES_ON : Object.freeze({}), cloud = null } = {}) {
   const origin = URL.canParse(browserOrigin) ? new URL(browserOrigin) : null;
   const allowedBrowserOrigin = origin?.origin === browserOrigin && (
     origin.protocol === 'https:' || (origin.protocol === 'http:' &&
@@ -154,8 +154,18 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       // 'phone' はスマホからクラウドのホストへつなぐ券。この確かめを知らない古いホストは未知の deviceKind として断るので、
       // 券を出す側が確認を足したつもりでも、古いホストでは確認なしに端末が結ばれない
       const phone = p.deviceKind === 'phone';
-      if ((p.deviceKind !== undefined && !browser && !phone) || browser !== (cleanLabel(hello.platform, 32) === 'browser') || (phone &&
-        (!Number.isInteger(p.iat) || !Number.isInteger(p.exp) || p.exp <= p.iat || p.exp - p.iat > 60 || p.exp <= Math.floor(now() / 1000))) || (browser &&
+      const uuidOk = v => typeof v === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
+      const genOk = v => Number.isInteger(v) && v >= 0;
+      const phoneBadCloud = phone && (
+        !Number.isInteger(p.iat) || !Number.isInteger(p.exp) || p.exp <= p.iat || p.exp - p.iat > 60 || p.exp <= Math.floor(now() / 1000) ||
+        (p.tenantId !== undefined && !uuidOk(p.tenantId)) ||
+        (p.cloudGeneration !== undefined && !genOk(p.cloudGeneration)) ||
+        (cloud ? (
+          !uuidOk(cloud.tenantId) || !uuidOk(p.tenantId) || p.tenantId.toLowerCase() !== cloud.tenantId.toLowerCase() ||
+          !genOk(cloud.generation) || p.cloudGeneration !== cloud.generation
+        ) : p.cloudGeneration !== undefined)
+      );
+      if ((p.deviceKind !== undefined && !browser && !phone) || browser !== (cleanLabel(hello.platform, 32) === 'browser') || phoneBadCloud || (browser &&
         (hello.platform !== 'browser' || !allowedBrowserOrigin || p.origin !== allowedBrowserOrigin || hello.plus.origin !== p.origin ||
           !Number.isInteger(p.iat) || !Number.isInteger(p.exp) || p.exp <= p.iat || p.exp - p.iat > 60 ||
           typeof p.tenantId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.tenantId) ||

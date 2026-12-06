@@ -1292,6 +1292,7 @@ let plusDevicesNow = 0;
 const plusLink = createPlusLink({
   session: plusSession, verifier: plusVerifier, issuer: plusTickets, ticketVerifier: plusTicketVerifier, remote,
   browserOrigin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN,
+  ...(BOOT_ENV.PLEIAD_KIND === 'cloud' ? { cloud: { tenantId: cloudRuntime.tenantId ?? null, generation: cloudRuntime.generation } } : {}),
   // 試験専用の緩め: PLEIAD_KIND が未設定で、有効なバックエンドが fake だけのときに限り、PLEIAD_TEST_SHARED_HOST=1 で共有ホストの受け入れを ON にできる
   ...(testSharedHostAllowed({ flag: process.env.PLEIAD_TEST_SHARED_HOST, kind: BOOT_ENV.PLEIAD_KIND, backendIds: listBackends().map(b => b.id) }) ? { sharedHost: true } : {}),
   onAdmitted: () => { void plusHost.syncDeviceCount(); },

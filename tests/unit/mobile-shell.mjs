@@ -46,25 +46,40 @@ export default async function (t) {
       && /"back" -> backToList\(\)/.test(host) && /private fun backToList\(\) \{\s+runOnUiThread \{ moveTaskToBack\(true\) \}/.test(host)
       && /val w = web \?: return backToList\(\)/.test(host) && /if \(result != "true"\) moveTaskToBack\(true\)/.test(host));
   const ini = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/InitialHost.kt');
-  t.ok('Android の boot: 最初の使える PC（Plus → 自前の中継）→ 無ければ個人ワークスペースのクラウドホストを 確認・起こす・待つ。待つ間は cloud-starting を返す',
+  t.ok('Android の boot: 最初の使える PC（Plus → 自前の中継）→ 無ければ個人ワークスペースのクラウドホスト（cloudPhoneTickets 時のみ）を確認・起こす・待つ',
     /fun boot\(call: PluginCall\)/.test(plugin) && /InitialHost\.choose\(/.test(plugin) && /InitialHost\.cloudAction\(/.test(plugin)
-      && /cloudInspect\(/.test(plugin) && /cloudWake\(/.test(plugin) && /"cloud-starting"/.test(plugin) && /"signed-out"/.test(plugin) && /"no-host"/.test(plugin)
+      && /cloudPhoneTicketsEnabled/.test(plugin) && /cloudInspect\(/.test(plugin) && /cloudWake\(/.test(plugin)
+      && ['"cloud-starting"', '"signed-out"', '"no-host"', '"reauth-required"'].every(s => plugin.includes(s))
       && /fun choose\(/.test(ini) && /fun cloudAction\(/.test(ini));
   const iosPlugin = read('mobile/ios/App/App/PleiadRemotePlugin.swift');
   const iosInit = read('mobile/ios/remote-core/Sources/PleiadRemote/InitialHost.swift');
-  t.ok('iOS の boot も同じ形（InitialHost.choose → クラウドの確認・起こす・待つ）で、状態の名前は Android と同じ',
+  t.ok('iOS の boot も同じ形（InitialHost.choose → クラウドの確認・起こす・待つ）で opened を返し、再認証と状態名が Android と一致',
     /CAPPluginMethod\(name: "boot"/.test(iosPlugin) && /InitialHost\.choose\(/.test(iosPlugin) && /InitialHost\.cloudAction\(/.test(iosPlugin)
-      && ['"cloud-starting"', '"signed-out"', '"no-host"'].every(s => iosPlugin.includes(s)) && /func choose\(/.test(iosInit) && /func cloudAction\(/.test(iosInit));
-  t.ok('ペアリンクと QR は無い: Android の pair intent-filter・CAMERA・barcode、iOS の QRScannerPlugin・ResumeStore・カメラの文言・pairLink',
+      && /cloudPhoneTicketsEnabled/.test(iosPlugin)
+      && ['"opened"', '"cloud-starting"', '"signed-out"', '"no-host"', '"reauth-required"'].every(s => iosPlugin.includes(s))
+      && /func choose\(/.test(iosInit) && /func cloudAction\(/.test(iosInit));
+  t.ok('ペアリンクと QR が戻り、AuthCallbackActivity・pairLink・CAMERA・QRScannerPlugin がある',
     (() => {
       const man = read(`${APP}/AndroidManifest.xml`);
-      const ios = read('mobile/ios/App/App/PleiadBridgeViewController.swift') + iosPlugin + read('mobile/ios/App/App/SceneDelegate.swift') + read('mobile/ios/App/App/HostViewController.swift');
+      const bridge = read('mobile/ios/App/App/PleiadBridgeViewController.swift');
       const mobilePkg = read('mobile/package.json');
-      return !/android:host="pair"/.test(man) && !/CAMERA|barcode/i.test(man) && !/takePairLink|pairLink|offerLink\(.*pair/i.test(plugin + iosPlugin)
-        && !fs.existsSync(path.join(ROOT, 'mobile/ios/App/App/QRScannerPlugin.swift')) && !fs.existsSync(path.join(ROOT, 'mobile/ios/App/App/ResumeStore.swift'))
-        && !/ResumeStore|QRScannerPlugin|resumeOnLaunch/.test(ios) && !/NSCameraUsageDescription/.test(read('mobile/ios/App/App/Info.plist'))
-        && !/barcode/i.test(mobilePkg + read('mobile/android/capacitor.settings.gradle') + read('mobile/android/app/capacitor.build.gradle'));
+      return /android:host="pair"/.test(man) && /CAMERA/.test(man) && /barcode_ui/.test(man)
+        && /takePairLink/.test(plugin) && /takePairLink/.test(iosPlugin) && /isPairLink/.test(bridge)
+        && fs.existsSync(path.join(ROOT, 'mobile/ios/App/App/QRScannerPlugin.swift'))
+        && /NSCameraUsageDescription/.test(read('mobile/ios/App/App/Info.plist'))
+        && /@capacitor-mlkit\/barcode-scanning/.test(mobilePkg)
+        && /capacitor-mlkit-barcode-scanning/.test(read('mobile/android/capacitor.settings.gradle') + read('mobile/android/app/capacitor.build.gradle'));
     })());
+  t.ok('Android の auth 戻り道は透過な AuthCallbackActivity（HostActivity を壊さず認証完了できる）',
+    /AuthCallbackActivity/.test(read(`${APP}/AndroidManifest.xml`)) && fs.existsSync(path.join(ROOT, `${APP}/kotlin/dev/pleiad/app/AuthCallbackActivity.kt`)));
+  t.ok('plyRemote は Android/iOS で account（ログイン・ログアウト・管理・プラン）・openPair を渡し、Android には notify.update/openSettings も渡す',
+    ['account', 'openPair'].every(k => script.includes(k))
+      && ['update:', 'openSettings:'].every(k => script.includes(k)));
+  t.ok('クラウドの切符では deviceKind=phone と deviceId を送り、401/403 reauth_required を飲み込まない',
+    read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`).includes('"deviceKind", "phone"')
+      && read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`).includes('e.code == "reauth_required"')
+      && read('mobile/ios/App/App/PlusManager.swift').includes('"deviceKind": .string("phone")')
+      && read('mobile/ios/App/App/PlusManager.swift').includes('e.code != "reauth_required"'));
   // ログインの直後に一覧が空のまま（2026-11-17）: 最初のページの bridge.reset が、一覧の付けた state などの listener を後から消していた
   t.ok('殻の最初のページでは Capacitor の bridge.reset（全プラグインの listener を消す）を飛ばす。2 回目からの読み込みは今までどおり',
     main.indexOf('keepFirstPageListeners()') > main.indexOf('super.onCreate(savedInstanceState)')
@@ -74,14 +89,15 @@ export default async function (t) {
   // 新しいタスクだけ殻へ渡す。殻は singleTask のままなのでリンクの intent の届け方は変わらない
   const launcherKt = read(`${APP}/kotlin/dev/pleiad/app/LauncherActivity.kt`);
   const manifestForLaunch = read(`${APP}/AndroidManifest.xml`);
-  t.ok('ランチャーの入口は透過のトランポリン LauncherActivity（殻は singleTask。リンクはログインの戻り道 pleiad://auth だけ）',
+  t.ok('ランチャーの入口は透過のトランポリン LauncherActivity（殻は singleTask、認証戻りは AuthCallbackActivity）',
     /ResumePolicy\.launcherRoute\(isTaskRoot\)/.test(launcherKt) && /startActivity\(i\)/.test(launcherKt) && /finish\(\)/.test(launcherKt)
       && /android:name="\.LauncherActivity"[\s\S]*?android\.intent\.action\.MAIN[\s\S]*?android\.intent\.category\.LAUNCHER/.test(manifestForLaunch)
       && /android:name="\.MainActivity"[\s\S]*?launchMode="singleTask"/.test(manifestForLaunch)
-      && /android:name="\.MainActivity"[\s\S]*?android:scheme="pleiad" android:host="auth"/.test(manifestForLaunch));
+      && /android:name="\.AuthCallbackActivity"[\s\S]*?android:scheme="pleiad" android:host="auth"/.test(manifestForLaunch));
   const proxyKt = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/remote/DeviceProxy.kt');
-  t.ok('オフライン・取り消しの案内に「ホスト一覧に戻る」（window.backToHosts があるときだけ出す）',
-    /id="back-to-hosts" hidden/.test(proxyKt) && /typeof window\.backToHosts==='function'/.test(proxyKt) && /fun backToHosts\(\): String/.test(proxyKt));
+  t.ok('オフライン・取り消しの案内に戻るボタン（window.backToHosts があるときだけ出し、「ホスト一覧」と言わない）',
+    /id="back-to-hosts" hidden/.test(proxyKt) && /typeof window\.backToHosts==='function'/.test(proxyKt) && /fun backToHosts\(\): String/.test(proxyKt)
+      && !proxyKt.includes('Back to hosts'));
   // 開き直しのポート: TIME_WAIT の上にも bind でき（iOS の Socket.swift と同じ reuseAddress）、塞がっていたら少し待って数回試し、それでも駄目なら任意のポート
   const bind = proxyKt.slice(proxyKt.indexOf('private fun bindListener('), proxyKt.indexOf('private fun acceptLoop('));
   t.ok('DeviceProxy: 前のポートへ reuseAddress で bind し、塞がっていたら少し待って数回やり直してから任意のポートへ',
@@ -89,10 +105,11 @@ export default async function (t) {
       && bind.indexOf('BIND_ATTEMPTS') < bind.lastIndexOf('InetSocketAddress(lo, 0)')
       && /private const val BIND_ATTEMPTS = \d+/.test(proxyKt) && /private const val BIND_RETRY_MS = \d+L/.test(proxyKt));
   const xml = l => read(`${APP}/res/${l === 'ja' ? 'values-ja' : 'values'}/strings.xml`);
-  t.ok('案内の「ホスト一覧に戻る」は画面の辞書（ui.json の remote.backToHosts）と同じ文言（ja・en）',
+  t.ok('案内の戻る文言は画面の辞書（ui.json の remote.backToHosts = 戻る/Back）と同じで、ホスト一覧という表現を残さない',
     ['ja', 'en'].every(l => {
       const m = xml(l).match(/<string name="remote_back_to_hosts">([^<]*)<\/string>/)?.[1];
-      return m && m === JSON.parse(read(`web/locales/${l}/ui.json`)).remote?.backToHosts;
+      const ui = JSON.parse(read(`web/locales/${l}/ui.json`)).remote?.backToHosts;
+      return m && m === ui && !/一覧|hosts/i.test(m);
     }));
   const client = readClient();
   t.ok('web/ は殻の戻るで開いている面を閉じ、殻へ上端・下端の地の色を送る',
@@ -149,14 +166,16 @@ export default async function (t) {
   t.ok('殻の文言の差し込み', tr('err.internal', { detail: 'x' }) === 'うまくいきませんでした: x');
   t.ok('起動画面の文言（接続中・クラウド起動中・承認・ログイン・ホスト無し・再試行）は ja・en にある',
     ['connecting', 'cloudStarting', 'approval', 'signIn', 'noHost', 'retry'].every(k => dict.ja[`boot.${k}`] && dict.en[`boot.${k}`]));
-  t.ok('捨てたペアリング・一覧の文言（pair.* state.* hosts の一覧操作・コードの読み取りエラー）は辞書に残らない',
-    !Object.keys(dict.ja).some(k => /^(pair\.|state\.|err\.payload|err\.relay-url|hosts\.(add|empty|more|rename|remove|lastUsed|neverUsed|route|plusEmpty))/.test(k)));
+  t.ok('捨てた一覧の文言（state.* や hosts の一覧操作）は辞書に残らず、ペアリング文言（pair.*・err.payload）は戻る',
+    !Object.keys(dict.ja).some(k => /^(state\.|hosts\.(add|empty|more|rename|remove|lastUsed|neverUsed|route|plusEmpty))/.test(k))
+      && ['pair.title', 'pair.scan', 'pair.add', 'err.payload', 'err.relay-url'].every(k => k in dict.ja && k in dict.en));
 
   // ---- 起動画面（boot）: native の boot() の結果を画面の状態にする
   const bootSrc = read('mobile/www/app.js');
-  t.ok('起動画面は boot() の 5 つの結果（opened・cloud-starting・approval・signed-out・no-host）と失敗を分けて出す',
-    ['opened', 'cloud-starting', 'approval', 'signed-out', 'no-host'].every(s => bootSrc.includes(`'${s}'`)) && /Remote\.boot\(\)/.test(bootSrc)
-      && !/Remote\.(list|pair|admit|scan|takePairLink)\b|BarcodeScanner/.test(bootSrc));
+  t.ok('起動画面は boot() の結果（opened・cloud-starting・approval・signed-out・reauth-required・no-host）を出し、一覧 API は持たない',
+    ['opened', 'cloud-starting', 'approval', 'signed-out', 'reauth-required', 'no-host'].every(s => bootSrc.includes(`'${s}'`))
+      && /Remote\.boot\(\)/.test(bootSrc) && /Remote\.pair\(/.test(bootSrc) && /takePairLink/.test(bootSrc) && /BarcodeScanner/.test(bootSrc)
+      && !/Remote\.(list|admit|rename|remove)\b/.test(bootSrc));
 
   // ---- プライバシーポリシーへのリンク（Google Play はアプリの中にも求める。docs/android-releases.md「Google Play」）
   const page = (url) => url.match(/^https:\/\/pleiad\.dev\/(.*)$/)?.[1];

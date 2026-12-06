@@ -253,7 +253,7 @@ export default async function (t) {
     const mobile = setupRemoteBadge({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'mobile' }, doc: mdoc, back: () => { backs++; } });
     t.ok('モバイル: html に .remote と .remote-mobile', mdoc.documentElement.classList.contains('remote') && mdoc.documentElement.classList.contains('remote-mobile'));
     t.ok('モバイル: 帯は body の先頭、面は作らない', mdoc.body.children[0] === mobile.bar && mobile.pop === null && mobile.bar.children[0] === mobile.badge);
-    t.ok('モバイル: 帯にホスト名、読み上げは「ホスト一覧に戻る」', mobile.badge.textContent.startsWith('desktop-home') && String(mobile.badge.attrs['aria-label']).startsWith('ホスト一覧に戻る'), mobile.badge.textContent);
+    t.ok('モバイル: 帯にホスト名、読み上げは「戻る」', mobile.badge.textContent.startsWith('desktop-home') && String(mobile.badge.attrs['aria-label']).startsWith('戻る'), mobile.badge.textContent);
     t.ok('モバイル: 状態が届くまでは「接続しています…」', mobile.badge.textContent === 'desktop-home· 接続しています…', mobile.badge.textContent);
     mobile.paint({ state: 'connected' });
     t.ok('モバイル: つながったら状態を書かない', mobile.badge.textContent === 'desktop-home', mobile.badge.textContent);
@@ -274,10 +274,10 @@ export default async function (t) {
     const withSub = setupRemoteBadge({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'mobile', status: () => Promise.resolve({ state: 'host-offline' }) }, doc: tdoc, back: () => { subBacks++; } });
     await new Promise(r => setTimeout(r, 0));
     t.ok('モバイル: タイトルの列の中に添え字（ホスト名と状態）', withSub.sub && col.children.includes(withSub.sub) && withSub.sub.textContent.includes('desktop-home') && withSub.sub.textContent.includes('ホストがオフライン'), withSub.sub?.textContent);
-    t.ok('モバイル: 添え字の読み上げは帯のバッジと同じ「ホスト一覧に戻る: …」', String(withSub.sub.attrs['aria-label']).startsWith('ホスト一覧に戻る') && withSub.sub.attrs['aria-label'] === withSub.badge.attrs['aria-label']);
+    t.ok('モバイル: 添え字の読み上げは帯のバッジと同じ「戻る: …」', String(withSub.sub.attrs['aria-label']).startsWith('戻る') && withSub.sub.attrs['aria-label'] === withSub.badge.attrs['aria-label']);
     withSub.sub.onclick();
     await new Promise(r => setTimeout(r, 0));
-    t.ok('モバイル: 添え字を押してもホスト一覧へ', subBacks === 1);
+    t.ok('モバイル: 添え字を押しても戻る', subBacks === 1);
     t.ok('モバイル: タイトルの列が無ければ添え字は作らない', mobile.sub === null);
   }
 

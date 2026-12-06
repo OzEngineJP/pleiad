@@ -43,8 +43,20 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
     @Volatile private var lastAccountAt = 0L
     @Volatile private var flowError: String? = null
     @Volatile private var hosts: List<PlusHost> = emptyList()
+    @Volatile var deviceIdProvider: () -> String? = { null }
+
+    fun cloudPhoneTicketsEnabled(): Boolean = config?.cloudPhoneTickets == true
     @Volatile private var hostsError: String? = null
     @Volatile var onChanged: (() -> Unit)? = null
+    private val changedListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    fun addChangedListener(fn: () -> Unit) {
+        changedListeners.addIfAbsent(fn)
+    }
+
+    fun removeChangedListener(fn: () -> Unit) {
+        changedListeners.remove(fn)
+    }
 
     /** Called when the plugin loads (the shell page exists by then); the WebView can reload, so it's idempotent. */
     fun start() {
@@ -258,7 +270,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
             val first = session.idToken(config?.refreshUrl) ?: throw PairError("plus-signed-out")
             try { PlusApi.postAuthed(Http.client, apiBase, first, clientTag, path, body) }
             catch (e: PlusApiError) {
-                if (e.status != 401) throw e
+                if (e.status != 401 || e.code == "reauth_required") throw e
                 val again = currentIdToken() ?: throw PairError("plus-signed-out")
                 PlusApi.postAuthed(Http.client, apiBase, again, clientTag, path, body)
             }
@@ -284,7 +296,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         val first = idToken() ?: throw PairError("plus-signed-out")
         return try { PlusApi.getAuthed(Http.client, apiBase, first, clientTag, path) }
         catch (e: PlusApiError) {
-            if (e.status != 401) throw e
+            if (e.status != 401 || e.code == "reauth_required") throw e
             val again = currentIdToken() ?: throw PairError("plus-signed-out")
             PlusApi.getAuthed(Http.client, apiBase, again, clientTag, path)
         }
@@ -295,7 +307,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         val first = idToken() ?: throw PairError("plus-signed-out")
         return try { PlusApi.postAuthed(Http.client, apiBase, first, clientTag, path, body) }
         catch (e: PlusApiError) {
-            if (e.status != 401) throw e
+            if (e.status != 401 || e.code == "reauth_required") throw e
             val again = currentIdToken() ?: throw PairError("plus-signed-out")
             PlusApi.postAuthed(Http.client, apiBase, again, clientTag, path, body)
         }
@@ -315,15 +327,32 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
 
     fun cloudWake(tenantId: String): JSONObject = postPlus("/v1/tenants/$tenantId/cloud-host/wake", JSONObject())
 
-    /** The cloud-host ticket for a phone. Plus may answer 403 cloud_phone_unsupported until the route is opened. */
-    fun cloudTicket(tenantId: String, hostId: String, keyPair: KeyPair): PlusTicket {
-        val base = "/v1/tenants/$tenantId/hosts/$hostId/cloud-ticket"
+    private fun cloudTicketExchange(path: String, hostId: String, keyPair: KeyPair, sendKindInExchange: Boolean): JSONObject {
         val publicKey = PairingCodec.b64urlEncode(keyPair.publicKey)
-        val ch = postPlus("$base/challenge", JSONObject().put("publicKey", publicKey))
+        val deviceId = deviceIdProvider()?.takeIf { it.isNotEmpty() }
+        val req = JSONObject().put("publicKey", publicKey).put("deviceKind", "phone")
+        if (deviceId != null) req.put("deviceId", deviceId)
+        val ch = postPlus("$path/challenge", req)
         val proof = PlusTickets.proof(keyPair.privateKey, hostId, ch.optString("nonce"), ch.optString("serverPublicKey"), PlusTickets.PURPOSE_DEVICE)
-        val o = postPlus(base, JSONObject().put("challengeId", ch.optString("challengeId")).put("proof", proof))
+        val ex = JSONObject().put("challengeId", ch.optString("challengeId")).put("proof", proof)
+        if (sendKindInExchange) {
+            ex.put("deviceKind", "phone")
+            if (deviceId != null) ex.put("deviceId", deviceId)
+        }
+        return postPlus(path, ex)
+    }
+
+    /** The cloud-host pairing ticket for a phone. Sends deviceKind=phone and deviceId. */
+    fun cloudTicket(tenantId: String, hostId: String, keyPair: KeyPair): PlusTicket {
+        val o = cloudTicketExchange("/v1/tenants/$tenantId/hosts/$hostId/cloud-ticket", hostId, keyPair, sendKindInExchange = true)
         val relay = o.optString("relay").ifEmpty { throw PlusApiError(502, "bad_response") }
         return PlusTicket(relay, o.optString("admission").ifEmpty { null })
+    }
+
+    /** Relay-only ticket for subsequent connections to an already-paired cloud host. */
+    fun cloudRelayTicket(tenantId: String, hostId: String, keyPair: KeyPair): String {
+        val o = cloudTicketExchange("/v1/tenants/$tenantId/hosts/$hostId/cloud-relay-ticket", hostId, keyPair, sendKindInExchange = false)
+        return o.optString("relay").ifEmpty { throw PlusApiError(502, "bad_response") }
     }
 
     /** [read]: [hosts] is the ledger read just now, not the last known list (PlusHostList.combine's ledgerRead). */
@@ -411,6 +440,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
             .put("price", cfg?.billing?.optJSONObject("plan")?.optJSONObject("price") ?: JSONObject.NULL)
             .put("storeConfigured", storeBilling() != null)
             .put("billingSupport", billingLink(null) != null)
+            .put("profileAvailable", profileUrl() != null)
             .put("status", account?.status ?: JSONObject.NULL)
             .put("email", account?.email ?: session.record()?.email ?: JSONObject.NULL)
             .put("provider", account?.provider ?: JSONObject.NULL)
@@ -419,6 +449,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
 
     private fun emit() {
         onChanged?.invoke()
+        for (fn in changedListeners) try { fn() } catch (_: Exception) {}
     }
 
     private fun now() = System.currentTimeMillis()

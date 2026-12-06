@@ -18,8 +18,8 @@ enum ShellTexts {
     static var plusRemoved: String { pick("This PC was removed from the Plus account", "この PC は Plus のアカウントから外されています") }
     static var pageRevoked: String { pick("Pair this device again.", "もう一度ペアリングしてください。") }
     static var pageReapprove: String {
-        pick("Select this PC in the host list and get it allowed on the host's screen.",
-             "ホストの一覧でこの PC を押し、ホストの画面で許可を受けてください。")
+        pick("Allow this device on the host's screen, then reopen the app.",
+             "ホストの画面でこの端末を許可してから、アプリを開き直してください。")
     }
     static var pagePlusBlocked: String { pick("This account can't use the official relay.", "このアカウントでは公式の中継を使えません。") }
     static var pagePlusLimit: String { pick("This account has reached its limit.", "このアカウントの上限に達しています。") }

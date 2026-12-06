@@ -10,6 +10,7 @@ import dev.pleiad.app.remote.ProxyTexts
 import dev.pleiad.app.remote.RemoteDevice
 import dev.pleiad.app.plus.PlusAdmission
 import dev.pleiad.app.plus.PlusApiError
+import dev.pleiad.app.plus.PlusHost
 import dev.pleiad.app.remote.KeyPair
 import dev.pleiad.app.remote.PairError
 import java.io.File
@@ -18,6 +19,10 @@ import java.io.File
 class PleiadApp : Application() {
     lateinit var device: RemoteDevice
         private set
+
+    /** Tracks live HostActivity windows so boot() and auth callbacks know if chat is already open. */
+    @Volatile var hostWindowOpen = false
+    @Volatile var lastOpenedHost: Pair<String, String>? = null
 
     /** Pleiad Plus sign-in. */
     val plus: PlusManager by lazy { PlusManager(this, log = { Log.i("Pleiad", it) }) }
@@ -71,17 +76,25 @@ class PleiadApp : Application() {
         )
         device.plusIdToken = { plus.currentIdToken() }
         device.plusTicket = ::relayTicket
+        plus.deviceIdProvider = { device.store.deviceId() }
         device.onStatus { _, status ->
             if (status.state == "blocked" && status.closeCode == 4401) plus.refreshAccount()
         }
         device.plusReadmit = { hostId ->
-            val host = plus.cachedHosts().hosts.firstOrNull { it.hostId == hostId } ?: throw PairError("couldnt-connect")
+            val saved = device.store.host(hostId, "plus")
+            val tenantId = saved?.cloudTenantId
+            val host = if (tenantId != null && saved != null) {
+                PlusHost(hostId, saved.hostPublicKey, saved.hostName.ifEmpty { "クラウド" }, "cloud", true, null, null)
+            } else {
+                plus.cachedHosts().hosts.firstOrNull { it.hostId == hostId } ?: throw PairError("couldnt-connect")
+            }
             val token = plus.currentIdToken() ?: throw PairError("plus-signed-out")
-            val relay = plus.currentRelayUrl() ?: throw PairError("unreachable")
+            val relay = plus.currentRelayUrl() ?: saved?.relayUrl?.ifEmpty { null } ?: throw PairError("unreachable")
             // reconnecting in the background: only a key the host already allowed gets back in (no approval window)
             device.admitPlus(hostId, PlusAdmission.MODE_ADMIT, plus.currentUid()) { kp ->
                 PlusAdmission.admit(host, relay, token, kp, deviceName(), BuildConfig.VERSION_NAME,
-                    ticket = { plus.deviceTicket(hostId, kp) }).copy(uid = plus.currentUid())
+                    ticket = { if (tenantId != null) plus.cloudTicket(tenantId, hostId, kp) else plus.deviceTicket(hostId, kp) })
+                    .copy(uid = plus.currentUid(), cloudTenantId = tenantId)
             }
             device.store.credentials(hostId, "plus")
         }
@@ -102,8 +115,13 @@ class PleiadApp : Application() {
     }
 
     /** The relay ticket (role device) for one connection; null when the api has no tickets yet. Blocking. */
-    private fun relayTicket(hostId: String, keyPair: KeyPair): String? =
-        try { plus.deviceTicket(hostId, keyPair)?.relay } catch (e: PlusApiError) { throw PlusAdmission.ticketError(e) }
+    private fun relayTicket(hostId: String, keyPair: KeyPair): String? = try {
+        val tenantId = device.store.host(hostId, "plus")?.cloudTenantId
+        if (tenantId != null) plus.cloudRelayTicket(tenantId, hostId, keyPair)
+        else plus.deviceTicket(hostId, keyPair)?.relay
+    } catch (e: PlusApiError) {
+        throw PlusAdmission.ticketError(e)
+    }
 
     fun deviceName(): String =
         Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }

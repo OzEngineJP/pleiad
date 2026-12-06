@@ -6,10 +6,12 @@ import PleiadRemote
 /// 同梱の起動画面だけに Capacitor を渡す。ホストのページは別の WKWebView で開く。
 final class PleiadBridgeViewController: CAPBridgeViewController {
     private(set) var hostWindow: HostViewController?
+    private(set) var lastOpenedHost: (hostId: String, via: String)?
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(PleiadRemotePlugin())
         bridge?.registerPluginInstance(PleiadPlusPlugin())
+        bridge?.registerPluginInstance(QRScannerPlugin())
         // 通知は iOS の対象外。共通の www を変えずに入口を隠す。
         let script = "document.getElementById('notifyOpen')?.setAttribute('hidden', '');"
         webView?.configuration.userContentController.addUserScript(
@@ -24,10 +26,14 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
     @discardableResult
     func openHost(_ hostId: String, via: String) -> Bool {
         guard let device = PleiadShell.device, hostWindow == nil, presentedViewController == nil, view.window != nil else { return false }
+        lastOpenedHost = (hostId, via)
         let host = HostViewController(hostId: hostId, via: via, device: device)
         hostWindow = host
-        host.onLeave = { [weak self, weak host] in
-            host?.dismiss(animated: true) { self?.hostWindow = nil }
+        host.onOpenPair = { [weak self, weak host] in
+            host?.dismiss(animated: true) {
+                self?.hostWindow = nil
+                PleiadRemotePlugin.offerOpenPair()
+            }
         }
         present(host, animated: true)
         return true
@@ -38,6 +44,19 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
         // state の検証は PlusManager の中で行う。
         if ShellBridge.isAuthLink(scheme: url.scheme, host: url.host) {
             PleiadShell.plus?.onAuthLink(url.absoluteString)
+            return
+        }
+        // OS のカメラなどから開かれた pleiad://pair?... は登録確認画面へ着地する。
+        if ShellBridge.isPairLink(scheme: url.scheme, host: url.host) {
+            let raw = url.absoluteString
+            if let host = hostWindow {
+                host.dismiss(animated: true) { [weak self] in
+                    self?.hostWindow = nil
+                    PleiadRemotePlugin.offerLink(raw)
+                }
+            } else {
+                PleiadRemotePlugin.offerLink(raw)
+            }
             return
         }
         // pleiad://plus/enable|disable: この端末の入口の印

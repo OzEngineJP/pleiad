@@ -34,4 +34,33 @@ class InitialHostTest {
         assertEquals("wait", InitialHost.cloudAction(MobileCloudHost("starting")))
         assertEquals("fail", InitialHost.cloudAction(MobileCloudHost("unknown")))
     }
+
+    @Test fun cloudErrorsMapPendingCapacityAndRetryAt() {
+        val pending = InitialHost.cloudFromApi(403, JSONObject("""{"error":{"code":"cloud_hosts_pending"}}"""))
+        assertEquals(true, pending.pending)
+        assertEquals("hide", InitialHost.cloudAction(pending))
+
+        val capacity = InitialHost.cloudFromApi(429, JSONObject("""{"state":"unknown","reason":"capacity"}"""))
+        assertEquals("capacity", capacity.reason)
+        assertEquals("fail", InitialHost.cloudAction(capacity))
+
+        val runnerDown = InitialHost.cloudFromApi(503, JSONObject("""{"state":"unknown","reason":"runner_unavailable","retryAt":"2026-12-06T00:00:15Z"}"""))
+        assertEquals("runner_unavailable", runnerDown.reason)
+        assertEquals("2026-12-06T00:00:15Z", runnerDown.retryAt)
+        assertEquals(PlusAdmission.ticketError(PlusApiError(401, "reauth_required")).code, "reauth-required")
+        assertEquals(PlusAdmission.ticketError(PlusApiError(403, "reauth_required")).code, "reauth-required")
+        assertEquals(true, PlusConfig.fromJson(JSONObject("""{"cloudPhoneTickets":true}""")).cloudPhoneTickets)
+        assertEquals(false, PlusConfig.fromJson(JSONObject("{}")).cloudPhoneTickets)
+        assertEquals(null, InitialHost.choose(listOf(saved("o")), emptyList(), skip = setOf("o")))
+
+        val b64 = java.util.Base64.getUrlEncoder().withoutPadding()
+        fun jwt(authTime: Long?) = "eyJhbGciOiJSUzI1NiJ9.${b64.encodeToString((if (authTime != null) """{"auth_time":$authTime}""" else "{}").toByteArray())}.sig"
+        assertEquals(true, InitialHost.canWakeUnpaired(jwt(1000), nowSec = 1100))
+        assertEquals(false, InitialHost.canWakeUnpaired(jwt(1000), nowSec = 1240))
+        assertEquals(false, InitialHost.canWakeUnpaired(jwt(null), nowSec = 1100))
+        assertEquals(false, InitialHost.canWakeUnpaired(null, nowSec = 1100))
+        val rec = HostRecord.fromJson(HostRecord("h", "n", "", "https://r", "k", "d", 0, null, null, null, "plus", "u", null, "tenant-1").toJson())
+        assertEquals("tenant-1", rec.cloudTenantId)
+        assertEquals(false, rec.toPublicJson().has("cloudTenantId"))
+    }
 }

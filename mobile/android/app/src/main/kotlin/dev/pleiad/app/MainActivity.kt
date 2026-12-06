@@ -12,12 +12,18 @@ import com.getcapacitor.BridgeWebViewClient
  * host pages open in HostActivity's plain WebView (docs/specs/remote-relay.md).
  */
 class MainActivity : BridgeActivity() {
+    companion object {
+        const val EXTRA_OPEN_PAIR = "openPair"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(PleiadRemotePlugin::class.java)
         registerPlugin(PleiadPlusPlugin::class.java)
         super.onCreate(savedInstanceState)
         keepFirstPageListeners()
         takeOpenLink(intent)
+        takePairLink(intent)
+        takeOpenPair(intent)
         takeAuthLink(intent)
         takePlusLink(intent)
         NotifyService.sync(this)
@@ -54,8 +60,26 @@ class MainActivity : BridgeActivity() {
         // reopen the host the user was in (a system restore comes with FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY).
         if (intent === getIntent()) return
         takeOpenLink(intent)
+        takePairLink(intent)
+        takeOpenPair(intent)
         takeAuthLink(intent)
         takePlusLink(intent)
+    }
+
+    /** pleiad://pair?... from the OS camera / browser: offer the confirmation flow in the shell. */
+    private fun takePairLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme?.lowercase() == "pleiad" && data.host?.lowercase() == "pair") {
+            val raw = data.toString()
+            intent.data = null
+            PleiadRemotePlugin.offerLink(raw)
+        }
+    }
+
+    private fun takeOpenPair(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_PAIR, false) != true) return
+        intent.removeExtra(EXTRA_OPEN_PAIR)
+        PleiadRemotePlugin.offerOpenPair()
     }
 
     /**

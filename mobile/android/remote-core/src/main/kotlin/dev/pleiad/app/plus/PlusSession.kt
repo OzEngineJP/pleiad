@@ -73,8 +73,8 @@ data class TokenBundle(
     val apiKey: String,
 )
 
-/** An HTTP error from the api (or the token refresh endpoint); `error.message`/`error.code` from the body when present. */
-class PlusApiError(val status: Int, val code: String, val detail: String = "") : Exception("http $status $code")
+/** An HTTP error from the api (or the token refresh endpoint); `error.message`/`error.code` and parsed body when present. */
+class PlusApiError(val status: Int, val code: String, val detail: String = "", val body: JSONObject? = null) : Exception("http $status $code")
 
 enum class PlusStorePending {
     UNCHANGED, REPORTED, CLEARED;
@@ -98,9 +98,9 @@ object PlusApi {
 
     private fun errorFrom(r: okhttp3.Response): PlusApiError {
         val text = r.body?.string().orEmpty()
-        val o = try { JSONObject(text) } catch (_: Exception) { JSONObject() }
-        val e = o.optJSONObject("error")
-        return PlusApiError(r.code, e?.optString("code") ?: "", e?.optString("message") ?: "")
+        val o = try { if (text.isEmpty()) null else JSONObject(text) } catch (_: Exception) { null }
+        val e = o?.optJSONObject("error")
+        return PlusApiError(r.code, e?.optString("code") ?: "", e?.optString("message") ?: "", o)
     }
 
     private fun getJson(client: OkHttpClient, url: String, headers: Map<String, String> = emptyMap()): JSONObject {

@@ -28,7 +28,7 @@
             </intent-filter>
         </activity>
 
-        <!-- The shell (Capacitor): boot -->
+        <!-- The shell (Capacitor): boot and pairing (QR / paste / pair-link) -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
@@ -36,6 +36,14 @@
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
             android:exported="true">
+
+            <!-- pleiad://pair?... (the host's pairing QR opened by the system camera). Pairing always asks first. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pleiad" android:host="pair" />
+            </intent-filter>
 
             <!-- pleiad://open?h=<hostId>&s=<sessionId>: a notification opening that conversation. It only opens the
                  host's window on a host already paired here; nothing is read or changed by the link. -->
@@ -45,6 +53,23 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="pleiad" android:host="open" />
             </intent-filter>
+
+            <!-- pleiad://plus/enable|disable: the Plus entrance mark on this device.
+                 Other pleiad://plus/… paths land here too and are ignored in MainActivity. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pleiad" android:host="plus" />
+            </intent-filter>
+        </activity>
+
+        <!-- Auth return trampoline: finishes without clearing HostActivity when opened from chat. -->
+        <activity
+            android:name=".AuthCallbackActivity"
+            android:theme="@style/AppTheme.Trampoline"
+            android:noHistory="true"
+            android:exported="true">
 
             <!-- Pleiad Plus sign-in: the page returns through this verified App Link. -->
             <intent-filter android:autoVerify="true">
@@ -61,15 +86,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="pleiad" android:host="auth" />
-            </intent-filter>
-
-            <!-- pleiad://plus/enable|disable: the Plus entrance mark on this device.
-                 Other pleiad://plus/… paths land here too and are ignored in MainActivity. -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="pleiad" android:host="plus" />
             </intent-filter>
         </activity>
 
@@ -106,13 +122,18 @@
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
 
+        <!-- ML Kit barcode UI module (QR scanning of the pairing code) -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
+
     </application>
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <!-- 通話モード（docs/specs/web.md）のマイク。いまは中継越しの画面には通話を出さない（ホストが対応を伝えない）ので、実機の確認はしていない -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 </manifest>

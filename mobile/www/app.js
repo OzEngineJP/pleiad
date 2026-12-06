@@ -1,11 +1,12 @@
-// The shell's boot screen (U-5-3): no host list, QR pairing, pasted registration codes or pair links.
-// It asks the native shell for the first usable host (a PC first, otherwise the workspace cloud host) and stays
-// only as the sign-in / wait / error surface while that host's chat opens in the host WebView.
+// The shell's boot & own-relay pairing screen (mobile/www).
+// The start screen picks the first usable host via PleiadRemote.boot() and opens its chat directly;
+// QR / pasted pairing and pleiad://pair link confirmations also live here when opened from boot or Settings.
 (function () {
-  const { t, apply, ago, lang } = window.shellI18n;
+  const { t, apply, lang } = window.shellI18n;
   const $ = id => document.getElementById(id);
   const Plugins = window.Capacitor?.Plugins ?? {};
   const Remote = Plugins.PleiadRemote;
+  const Scanner = Plugins.BarcodeScanner;
   const Plus = Plugins.PleiadPlus;
 
   apply(document);
@@ -13,6 +14,7 @@
 
   function show(view) {
     $('boot').hidden = view !== 'boot';
+    $('pair').hidden = view !== 'pair';
     $('notify').hidden = view !== 'notify';
     $('plusPlan').hidden = view !== 'plusPlan';
   }
@@ -27,6 +29,8 @@
 
   function errorText(e) {
     const code = e?.code || 'internal';
+    if (code === 'payload' && e?.data?.detail === 'installLink') return t('err.payload.installLink');
+    if (code === 'payload' && e?.data?.detail === 'unsupportedVersion') return t('err.payload.unsupportedVersion');
     return t(`err.${code}`, { detail: e?.message ?? '' }) || t('err.internal', { detail: e?.message ?? code });
   }
 
@@ -34,38 +38,81 @@
 
   let booting = false;
   let bootAgain = false;
+  let lastBootStatus = null;
+  let reauthNeeded = false;
+  let reauthRetried = false;
+  let bootWaitingApproval = false;
 
-  function bootText(key, { error = false, retry = false, code = '' } = {}) {
-    $('bootStatus').textContent = key ? t(key) : '';
-    $('bootStatus').hidden = !key;
-    $('bootError').textContent = error || '';
-    $('bootError').hidden = !error;
-    $('bootRetry').hidden = !retry;
+  function bootText(key, { code = '', error = '', retry = false, cancel = false, signIn = false, signInKey = 'plus.signin', ownRelay = false } = {}) {
+    const status = $('bootStatus');
+    status.textContent = key ? t(key) : '';
+    status.hidden = !key;
     $('bootCode').textContent = code;
     $('bootCode').hidden = !code;
+    $('bootError').textContent = error;
+    $('bootError').hidden = !error;
+    $('bootCancel').hidden = !cancel;
+    $('bootRetry').hidden = !retry;
+    $('bootSignIn').textContent = t(signInKey);
+    $('bootSignIn').hidden = !signIn;
+    $('bootOwnRelay').hidden = !ownRelay;
+    $('bootActions').hidden = !signIn && !ownRelay;
+  }
+
+  function paintBootControls() {
+    if ($('bootActions').hidden) return;
+    const s = pstate;
+    const blocked = !Plus?.login || s?.plus === 'maintenance' || s?.plus === 'update';
+    $('bootSignIn').disabled = blocked;
   }
 
   async function boot() {
     if (!Remote?.boot) return;
+    if (!$('pair').hidden) return;
     if (booting) { bootAgain = true; return; }
     booting = true;
     bootAgain = false;
+    bootWaitingApproval = false;
     bootText('boot.connecting');
     try {
       const result = await Remote.boot();
       const status = result?.status ?? 'unavailable';
-      if (status === 'opened') bootText('boot.connecting', { retry: true });   // behind the chat window; shown again if the user leaves it
-      else if (status === 'cloud-starting') bootText('boot.cloudStarting', { retry: true });
-      else if (status === 'approval') bootText('boot.approval', { code: formatCode(result?.code) });
-      else if (status === 'signed-out') bootText('boot.signIn');
-      else if (status === 'no-host') bootText('boot.noHost', { retry: true });
-      else bootText('', { error: errorText({ code: t(`err.${result?.code}`) ? result.code : 'unavailable' }), retry: true });
+      lastBootStatus = status;
+      bootWaitingApproval = false;
+      if (status === 'opened') {
+        reauthNeeded = false;
+        reauthRetried = false;
+        bootText('boot.connecting', { retry: true });
+      } else if (status === 'cloud-starting') {
+        bootText('boot.cloudStarting', { retry: true });
+      } else if (status === 'approval') {
+        bootWaitingApproval = true;
+        bootText('boot.approval', { code: formatCode(result?.code), cancel: true });
+      } else if (status === 'signed-out') {
+        reauthNeeded = false;
+        bootText('boot.signIn', { signIn: true, ownRelay: true });
+        paintBootControls();
+      } else if (status === 'reauth-required') {
+        reauthNeeded = true;
+        bootText('boot.reauth', { signIn: true, signInKey: 'plus.reauth', retry: true });
+        paintBootControls();
+      } else if (status === 'no-host') {
+        bootText('boot.noHost', { retry: true, ownRelay: true });
+      } else {
+        const code = t(`err.${result?.code}`) ? result.code : 'unavailable';
+        bootText('', { error: errorText({ code }), retry: true });
+      }
     } catch (e) {
-      if (e?.code === 'plus-signed-out') bootText('boot.signIn');
-      else bootText('', { error: errorText(e), retry: true });
+      lastBootStatus = 'error';
+      bootWaitingApproval = false;
+      if (e?.code === 'aborted') {
+        bootText('err.aborted', { retry: true, ownRelay: true });
+      } else {
+        bootText('', { error: errorText(e), retry: true });
+      }
     } finally {
       booting = false;
-      if (bootAgain) boot();
+      if (bootAgain && $('pair').hidden && lastBootStatus !== 'opened') boot();
     }
   }
 
@@ -74,10 +121,171 @@
   }
 
   $('bootRetry').onclick = boot;
+  $('bootCancel').onclick = async () => {
+    try { await Remote.cancelPair?.(); } catch {}
+    bootWaitingApproval = false;
+    bootText('err.aborted', { retry: true });
+  };
+  $('bootSignIn').onclick = () => {
+    reauthRetried = false;
+    Plus?.login?.().catch(e => toast(errorText(e)));
+  };
+  $('bootOwnRelay').onclick = () => startPair();
+
+  // ── pairing (QR / paste / OS pleiad://pair link) ──
+
+  let pairingActive = false;
+  let pairHostName = '';
+  let pairFromChat = false;
+
+  function pairStep(step) {
+    $('pairStart').hidden = step !== 'start';
+    $('pairConfirm').hidden = step !== 'confirm';
+    $('pairWait').hidden = step !== 'wait';
+  }
+
+  function pairError(text) {
+    const el = $('pairError');
+    el.textContent = text || '';
+    el.hidden = !text;
+  }
+
+  function startPair({ fromChat = false } = {}) {
+    pairFromChat = fromChat;
+    pairError('');
+    $('code').value = '';
+    $('scanNote').hidden = true;
+    pairStep('start');
+    show('pair');
+  }
+
+  async function leavePair() {
+    if (pairingActive) {
+      try { await Remote.cancelPair?.(); } catch {}
+      pairingActive = false;
+    }
+    if (pairFromChat || lastBootStatus === 'opened') {
+      try {
+        const res = await Remote.restoreLastHost?.();
+        if (res?.opened) return;
+      } catch {}
+    }
+    show('boot');
+    if (lastBootStatus !== 'opened') boot();
+  }
+
+  async function scan() {
+    pairError('');
+    $('scanNote').hidden = true;
+    if (!Scanner) { pairError(t('pair.scanFailed')); return; }
+    try {
+      const perm = await Scanner.requestPermissions();
+      if (perm?.camera && perm.camera !== 'granted' && perm.camera !== 'limited') { pairError(t('pair.cameraDenied')); return; }
+      const avail = await Scanner.isGoogleBarcodeScannerModuleAvailable().catch(() => ({ available: true }));
+      if (!avail.available) {
+        Scanner.installGoogleBarcodeScannerModule().catch(() => {});
+        $('scanNote').textContent = t('pair.scanUnavailable');
+        $('scanNote').hidden = false;
+        return;
+      }
+      const { barcodes } = await Scanner.scan({ formats: ['QR_CODE'] });
+      const text = barcodes?.[0]?.rawValue ?? barcodes?.[0]?.displayValue ?? '';
+      if (!text) return;
+      await confirmThenPair(text, { ask: false });
+    } catch (e) {
+      const msg = String(e?.message ?? '');
+      if (/cancel/i.test(msg)) return;
+      pairError(/module/i.test(msg) ? t('pair.scanUnavailable') : t('pair.scanFailed'));
+    }
+  }
+
+  async function confirmThenPair(payload, { ask }) {
+    pairError('');
+    let info;
+    try { info = await Remote.parse({ payload }); }
+    catch (e) { pairStep('start'); show('pair'); pairError(errorText(e)); return; }
+    pairHostName = info.hostName || info.hostId.slice(0, 8);
+    if (!ask && !info.known) return pair(payload);
+    $('confirmName').textContent = pairHostName;
+    $('confirmRelay').textContent = info.relayUrl;
+    $('confirmKnown').hidden = !info.known;
+    $('confirmYes').onclick = () => pair(payload);
+    pairStep('confirm');
+    show('pair');
+  }
+
+  async function pair(payload) {
+    if (pairingActive || !Remote?.pair) return;
+    pairingActive = true;
+    pairError('');
+    $('waitLead').textContent = t('pair.connecting');
+    $('waitCode').textContent = '';
+    $('waitNote').textContent = '';
+    pairStep('wait');
+    show('pair');
+    try {
+      const { host } = await Remote.pair({ payload });
+      pairingActive = false;
+      lastBootStatus = 'opened';
+      show('boot');
+      bootText('boot.connecting', { retry: true });
+      await Remote.open({ hostId: host.hostId, via: host.via || 'own' });
+    } catch (e) {
+      pairingActive = false;
+      pairStep('start');
+      if (e?.code !== 'aborted') pairError(errorText(e));
+    }
+  }
+
+  function onPairCode({ code }) {
+    const formatted = formatCode(code);
+    if (!formatted) return;
+    if (!$('pair').hidden && pairingActive) {
+      $('waitLead').textContent = t('pair.approveOn', { host: pairHostName });
+      $('waitCode').textContent = formatted;
+      $('waitNote').textContent = t('pair.codeNote');
+    } else if (!$('boot').hidden) {
+      bootWaitingApproval = true;
+      bootText('boot.approval', { code: formatted, cancel: true });
+    }
+  }
+
+  async function takeLink() {
+    if (!Remote?.takePairLink) return false;
+    try {
+      const { payload } = await Remote.takePairLink();
+      if (payload) {
+        await confirmThenPair(payload, { ask: true });
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  async function takeOpenPairAsk() {
+    if (!Remote?.takeOpenPair) return false;
+    try {
+      const { open } = await Remote.takeOpenPair();
+      if (open) {
+        startPair({ fromChat: true });
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  $('pairBack').onclick = leavePair;
+  $('confirmNo').onclick = leavePair;
+  $('pairCancel').onclick = async () => {
+    if (pairingActive) { try { await Remote.cancelPair?.(); } catch {} }
+  };
+  $('scan').onclick = scan;
+  $('usePaste').onclick = () => {
+    const value = $('code').value.trim();
+    if (value) confirmThenPair(value, { ask: false });
+  };
 
   // ── notifications while away ──
-  // Settings are per device and live natively (the notification service reads them); the host is told by the service.
-  // Turning on asks for the notification permission then (never at install) and starts the service.
 
   let nstate = null;
   let deniedOnce = false;
@@ -121,11 +329,10 @@
   $('notifyBack').onclick = () => show('boot');
   $('notifySystem').onclick = () => Remote.notifyOpenSystemSettings?.();
 
-
   // ── Pleiad Plus ──
-  // The native PleiadPlus plugin owns the session; the page paints state() / the `state` event.
 
   let pstate = null;
+  let bootedOnce = false;
 
   const platform = window.Capacitor?.getPlatform?.() === 'ios' ? 'ios' : 'android';
   const contractStates = ['active', 'canceling', 'past_due'];
@@ -139,6 +346,7 @@
   }
 
   function setPlusState(next) {
+    const prevLogin = pstate?.login;
     if (pstate?.uid !== next.uid || next.login !== 'in') {
       billingFeedback = null;
       billingWaiting = false;
@@ -149,9 +357,20 @@
     pstate = next;
     if (next.billing?.state === 'pending' || contractStates.includes(next.billing?.state)) billingWaiting = false;
     paintPlus();
+    paintBootControls();
     if (!$('acctSheet').hidden) acctSheet(true);
     paintPlan();
-    boot();
+    if (!bootedOnce) {
+      bootedOnce = true;
+      boot();
+    } else if (lastBootStatus !== 'opened' && $('pair').hidden) {
+      if (reauthNeeded && !reauthRetried && prevLogin === 'pending' && next.login === 'in') {
+        reauthRetried = true;
+        boot();
+      } else if (!reauthNeeded && lastBootStatus === 'signed-out' && next.login === 'in') {
+        boot();
+      }
+    }
   }
 
   function descriptionList(list, rows) {
@@ -315,11 +534,7 @@
     };
     const signIn = () => { Plus?.login().catch(e => toast(errorText(e))); };
     box.hidden = false;
-    if (s.plus === 'unknown') {
-      msg('plus.offline', 'weak');
-      btn('plus.signin', 'add', signIn, true);
-      return;
-    }
+    if (s.plus === 'unknown') { msg('plus.offline', 'weak'); return; }
     if (s.plus === 'maintenance') { msg('plus.maintenance', 'weak'); return; }
     if (s.plus === 'update') { msg('plus.update', 'weak'); return; }
     if (s.error === 'failed' || s.error === 'relogin') {
@@ -328,9 +543,8 @@
       return;
     }
     if (s.error === 'unreachable') msg('plus.unreachable', 'error');
-    if (s.login === 'out') btn('plus.signin', 'add', signIn);
-    else if (s.login === 'pending') msg('plus.signingIn', 'weak');
-    else if ((s.status === 'free' && s.billing?.state !== 'pending') || s.status === 'disabled') {
+    if (s.login === 'pending') msg('plus.signingIn', 'weak');
+    else if (s.login === 'in' && ((s.status === 'free' && s.billing?.state !== 'pending') || s.status === 'disabled')) {
       msg('plus.noRelay', 'weak');
       btn('plus.manage', 'btn', () => { Plus?.openAccount().catch(() => {}); });
     }
@@ -351,7 +565,6 @@
     $('acctSheet').hidden = !open;
   }
 
-
   // ── wiring ──
 
   $('plusAccount').onclick = () => acctSheet(true);
@@ -361,28 +574,45 @@
   $('acctManage').onclick = () => { acctSheet(false); Plus?.openAccount().catch(() => {}); };
   $('acctLogout').onclick = () => { acctSheet(false); Plus?.logout().catch(() => {}); };
 
-  // Android back: close sheets and settings first, then let the app go to the background
   Plugins.App?.addListener?.('backButton', () => {
     if (!$('acctSheet').hidden) acctSheet(false);
     else if (!$('plusPlan').hidden) $('plusPlanBack').click();
     else if (!$('notify').hidden) show('boot');
+    else if (!$('pair').hidden) leavePair();
     else Plugins.App.minimizeApp?.();
   });
 
   if (Remote) {
-    Remote.addListener('pairCode', ({ code }) => {
-      const formatted = formatCode(code);
-      if (formatted) bootText('boot.approval', { code: formatted });
-    });
+    Remote.addListener('pairCode', onPairCode);
+    Remote.addListener('pairLink', () => { takeLink(); });
+    Remote.addListener('openPair', () => { takeOpenPairAsk(); });
     Remote.info().then(i => { $('plain').hidden = i.encrypted !== false; }).catch(() => {});
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) { boot(); if (!$('notify').hidden) loadNotify(); }
+      if (document.hidden) return;
+      if (!$('notify').hidden) loadNotify();
+      takeLink().then(linked => {
+        if (linked) return;
+        return takeOpenPairAsk();
+      }).then(handled => {
+        if (!handled && !$('boot').hidden && lastBootStatus !== 'opened' && !booting && !bootWaitingApproval) boot();
+      }).catch(() => {});
     });
   }
-  if (Plus) {
-    let sawEvent = false;
-    Plus.addListener('state', s => { sawEvent = true; setPlusState(s); });
-    Plus.state().then(s => { if (!sawEvent) setPlusState(s); }).catch(() => {});
-  } else boot();
-  show('boot');
+
+  async function init() {
+    show('boot');
+    const linked = await takeLink();
+    if (linked) return;
+    const openPair = await takeOpenPairAsk();
+    if (openPair) return;
+    if (Plus) {
+      let sawEvent = false;
+      Plus.addListener('state', s => { sawEvent = true; setPlusState(s); });
+      Plus.state().then(s => { if (!sawEvent) setPlusState(s); }).catch(() => { if (!bootedOnce) { bootedOnce = true; boot(); } });
+    } else {
+      bootedOnce = true;
+      boot();
+    }
+  }
+  init();
 })();

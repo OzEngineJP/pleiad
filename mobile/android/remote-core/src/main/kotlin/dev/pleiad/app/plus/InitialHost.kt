@@ -1,6 +1,7 @@
 package dev.pleiad.app.plus
 
 import dev.pleiad.app.remote.HostRecord
+import dev.pleiad.app.remote.PairingCodec
 import org.json.JSONObject
 
 /** The host a phone boots into. A usable PC comes first; only when none is usable does the shell wake the cloud host. */
@@ -14,40 +15,48 @@ data class MobileCloudHost(
     val relayHostId: String? = null,
     val relayHostKey: String? = null,
     val relayUrl: String? = null,
+    val pending: Boolean = false,
 )
 
 object InitialHost {
     /**
      * The first usable PC in the account ledger's order. A Plus-online PC is usable without measuring it first;
-     * a legacy own-relay pairing is the next candidate because Plus does not know whether that relay reaches it.
+     * a legacy own-relay pairing is the next candidate unless already skipped.
      * Offline ledger PCs are not usable, so they do not keep the cloud host asleep.
      */
-    fun choose(saved: List<HostRecord>, listed: List<PlusHost>): InitialTarget? {
-        val online = listed.firstOrNull { it.online && it.publicKey.isNotEmpty() }
+    fun choose(saved: List<HostRecord>, listed: List<PlusHost>, skip: Set<String> = emptySet()): InitialTarget? {
+        val online = listed.firstOrNull { it.online && it.publicKey.isNotEmpty() && it.hostId !in skip }
         if (online != null) return InitialTarget(online.hostId, "plus")
-        val own = saved.firstOrNull { it.via == "own" && it.revokedAt == null }
+        val own = saved.firstOrNull { it.via == "own" && it.revokedAt == null && it.hostId !in skip }
         return own?.let { InitialTarget(it.hostId, "own") }
     }
 
-    /** Mirrors core/plus/cloud-desktop.mjs: 404 means the row does not exist yet, so the first wake creates it. */
+    /** Mirrors core/plus/cloud-desktop.mjs: 404 means the row does not exist yet; 403 cloud_hosts_pending means hidden/no-host. */
     fun cloudFromApi(status: Int, body: JSONObject?): MobileCloudHost {
+        val reason = body?.optString("reason")?.ifEmpty { null }
+        val errCode = body?.optJSONObject("error")?.optString("code")?.ifEmpty { null }
+        val retryAt = body?.optString("retryAt")?.ifEmpty { null }
+        val isPending = (status == 403 && (errCode == "cloud_hosts_pending" || reason == "cloud_hosts_pending")) ||
+            errCode == "cloud_hosts_pending" || reason == "cloud_hosts_pending"
+        if (isPending) return MobileCloudHost("unknown", reason = "cloud_hosts_pending", pending = true)
         val state = body?.optString("state")?.takeIf { it in setOf("stopped", "starting", "stopping", "running", "unknown") }
         if (state != null) {
             return MobileCloudHost(
                 state,
-                body?.optString("reason")?.ifEmpty { null },
-                body?.optString("retryAt")?.ifEmpty { null },
-                body?.optString("relayHostId")?.ifEmpty { null },
-                body?.optString("relayHostKey")?.ifEmpty { null },
-                body?.optString("relayUrl")?.ifEmpty { null },
+                reason,
+                retryAt,
+                body.optString("relayHostId").ifEmpty { null },
+                body.optString("relayHostKey").ifEmpty { null },
+                body.optString("relayUrl").ifEmpty { null },
             )
         }
-        if (status == 404) return MobileCloudHost("stopped")
-        return MobileCloudHost("unknown", body?.optJSONObject("error")?.optString("code")?.ifEmpty { null } ?: "unavailable")
+        if (status == 404 || errCode == "not_found") return MobileCloudHost("stopped")
+        return MobileCloudHost("unknown", reason ?: errCode ?: "unavailable", retryAt)
     }
 
-    /** open / wake / wait / fail. Unknown is never woken just to look at it. */
+    /** open / wake / wait / hide / fail. Unknown is never woken just to look at it. */
     fun cloudAction(cloud: MobileCloudHost, wakes: Int = 0): String {
+        if (cloud.pending) return "hide"
         if (cloud.state == "running" && cloud.reason == null && !cloud.relayHostId.isNullOrEmpty()
             && !cloud.relayHostKey.isNullOrEmpty() && !cloud.relayUrl.isNullOrEmpty()) return "open"
         if (cloud.state == "starting" || cloud.state == "stopping") return "wait"
@@ -59,5 +68,28 @@ object InitialHost {
     fun cloudDelayMs(retryAt: String?, now: Long = System.currentTimeMillis()): Long {
         val at = try { java.time.Instant.parse(retryAt ?: return 1500).toEpochMilli() } catch (_: Exception) { return 1500 }
         return (at - now).coerceIn(1000, 10_000)
+    }
+
+    /** Extracts `auth_time` (epoch seconds) from a Firebase ID token JWT payload without verifying signatures. */
+    fun jwtAuthTime(token: String?): Long? {
+        val parts = token?.split('.') ?: return null
+        if (parts.size != 3 || parts[1].isEmpty()) return null
+        return try {
+            val raw = String(PairingCodec.b64urlDecode(parts[1]), Charsets.UTF_8)
+            val o = JSONObject(raw)
+            val v = o.opt("auth_time")
+            if (v is Number) v.toLong() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * True when the ID token's login (`auth_time`) has enough headroom before Plus's 300 s recent-login window
+     * that waking and waiting for an unpaired sleeping cloud host can finish in time to take cloud-ticket.
+     */
+    fun canWakeUnpaired(idToken: String?, nowSec: Long = System.currentTimeMillis() / 1000, maxAgeSec: Long = 180): Boolean {
+        val authTime = jwtAuthTime(idToken) ?: return false
+        return authTime <= nowSec + 60 && nowSec - authTime <= maxAgeSec
     }
 }

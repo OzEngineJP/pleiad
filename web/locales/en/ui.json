@@ -228,6 +228,9 @@
       "overview": "General",
       "members": "Members",
       "hosts": "Hosts & integrations",
+      "addHost": "Add host",
+      "addOwnRelay": "Connect your own relay PC (QR / paste)",
+      "addOwnRelayHint": "Connect using the QR or registration code shown under Add device on your host PC.",
       "policy": "Sharing policy",
       "usage": "Usage",
       "storage": "Storage",
@@ -466,6 +469,7 @@
         "signInFailed": "Couldn't sign in",
         "tryAgain": "Try again",
         "providerGoogle": "Signed in with Google",
+        "providerApple": "Signed in with Apple",
         "plan": "Plan",
         "free": "Free",
         "loading": "Loading",
@@ -501,7 +505,19 @@
           "paymentWeb": "Update payment method",
           "paymentStore": "Check payment in {{store}}",
           "manageStore": "Manage in {{store}}",
+          "manageWeb": "Manage web subscription",
+          "buyStore": "Buy in {{store}}",
+          "restore": "Restore purchases",
+          "restoring": "Restoring purchases",
+          "restored": "Purchase restored",
+          "noPurchase": "No purchases to restore",
+          "other": "This purchase is registered to another Pleiad Plus account",
+          "otherHint": "Sign in with the Pleiad Plus account you used for the purchase.",
+          "renewal": "Renews monthly. Cancel renewal in {{store}}.",
+          "limits": "Usage limits",
+          "support": "Contact support",
           "failed": "Could not check purchase status. Try again.",
+          "free": "Free",
           "invitedPlan": "Pleiad Plus (invited)"
         },
         "getPlus": "Get Pleiad Plus",
@@ -4113,7 +4129,18 @@
     "mobile": {
       "band": "Get notified when you're away?",
       "enable": "Turn on",
-      "later": "Later"
+      "later": "Later",
+      "title": "Notifications",
+      "master": "Notify this device",
+      "reply": "When a reply is needed (approval or question)",
+      "failed": "When a task fails",
+      "done": "When a task finishes",
+      "doneSub": "Work under 30 seconds isn't notified",
+      "lockNames": "Show conversation names on the lock screen",
+      "skipPc": "Don't notify about conversations open on the PC",
+      "denied": "Notifications are blocked for Pleiad.",
+      "openSettings": "Open system settings",
+      "foot": "Notifications carry only the conversation name. The host sends them encrypted through the relay."
     },
     "deviceWaiting": "◆ Waiting for your approval",
     "deviceBody": "Device \"{{name}}\" is waiting to be allowed"
@@ -4149,8 +4176,8 @@
     "loginOnHost": "Sign in on the host PC. The sign-in returns to the host PC, so it can't be completed from this device.",
     "updateStatus": "Version of Pleiad running on the host",
     "updateOnHost": "Update the host's Pleiad on the host.",
-    "backToHosts": "Back to hosts",
-    "backToHostsTitle": "Leave {{host}} and go back to the host list"
+    "backToHosts": "Back",
+    "backToHostsTitle": "Step back from {{host}}"
   },
   "upload": {
     "menu": {

@@ -18,4 +18,37 @@ final class InitialHostTests: XCTestCase {
         XCTAssertEqual(InitialHost.cloudAction(MobileCloudHost(state: "stopped"), wakes: 2), "fail")
         XCTAssertEqual(InitialHost.cloudAction(MobileCloudHost(state: "starting")), "wait")
     }
+
+    func testCloudErrorsAndPhoneConfig() {
+        let pending = InitialHost.cloudFromApi(status: 403, body: ["error": ["code": "cloud_hosts_pending"]])
+        XCTAssertTrue(pending.pending)
+        XCTAssertEqual(InitialHost.cloudAction(pending), "hide")
+
+        let capacity = InitialHost.cloudFromApi(status: 429, body: ["state": "unknown", "reason": "capacity"])
+        XCTAssertEqual(capacity.reason, "capacity")
+        XCTAssertEqual(InitialHost.cloudAction(capacity), "fail")
+
+        let runnerDown = InitialHost.cloudFromApi(status: 503, body: ["state": "unknown", "reason": "runner_unavailable", "retryAt": "2026-12-06T00:00:15Z"])
+        XCTAssertEqual(runnerDown.reason, "runner_unavailable")
+        XCTAssertEqual(runnerDown.retryAt, "2026-12-06T00:00:15Z")
+
+        XCTAssertEqual(PlusAdmission.ticketError(PlusApiError(401, "reauth_required")).code, "reauth-required")
+        XCTAssertEqual(PlusAdmission.ticketError(PlusApiError(403, "reauth_required")).code, "reauth-required")
+        XCTAssertTrue(PlusConfig.from(["cloudPhoneTickets": true]).cloudPhoneTickets)
+        XCTAssertFalse(PlusConfig.from([:]).cloudPhoneTickets)
+
+        func jwt(_ authTime: Int64?) -> String {
+            let body = authTime.map { "{\"auth_time\":\($0)}" } ?? "{}"
+            return "eyJhbGciOiJSUzI1NiJ9.\(Base64URL.encode(Bytes(body.utf8))).sig"
+        }
+        XCTAssertTrue(InitialHost.canWakeUnpaired(jwt(1000), nowSec: 1100))
+        XCTAssertFalse(InitialHost.canWakeUnpaired(jwt(1000), nowSec: 1240))
+        XCTAssertFalse(InitialHost.canWakeUnpaired(jwt(nil), nowSec: 1100))
+        XCTAssertFalse(InitialHost.canWakeUnpaired(nil, nowSec: 1100))
+        let r = HostRecord(hostId: "aaaaaaaaaaaaaaaaaaaaaaaaaa", hostName: "n", label: "", relayUrl: "https://r",
+                           hostPublicKey: "k", deviceId: "d", port: 0, pairedAt: nil, lastConnectedAt: nil,
+                           revokedAt: nil, via: "plus", uid: "u", cloudTenantId: "tenant-1")
+        XCTAssertEqual(try HostRecord.from(r.json).cloudTenantId, "tenant-1")
+        XCTAssertNil(r.publicJson["cloudTenantId"])
+    }
 }
