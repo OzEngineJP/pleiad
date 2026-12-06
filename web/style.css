@@ -36,8 +36,6 @@
 .onboarding-browse .clistbox{display:flex;flex-direction:column;gap:1px}
 .onboarding-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:24px}
 #agentControls .head{margin-top:20px}
-#agentControls .auth-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 0}
-#agentControls .auth-row .st{flex:1;min-width:120px}
 #agentControls .auth-note{padding:0 0 12px;margin-top:-6px}
 #agentControls .auth-url{overflow-wrap:anywhere}
 #setupError,#onboardingError{font-size:var(--fs-s)}
@@ -443,14 +441,6 @@ button.conn-lost:hover{color:var(--ink)}
    ログインを待っている間の開く・写す入口と、時間切れ・失敗の一文もカードの中（docs/design-system.md「ログインを待っている間」） */
 .agent-list{display:flex;flex-direction:column;gap:8px;background:var(--surface-1);border-radius:var(--r-l);padding:10px}
 .agent-card{min-width:0;background:var(--surface-paper);border-radius:var(--r-m);padding:14px 16px}
-.agent-head{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
-.agent-head .row-be{width:20px;height:20px}
-.agent-head .row-be svg,.agent-head .row-be img{width:18px;height:18px}
-.agent-name{font-weight:600;white-space:nowrap}
-.agent-actions{display:flex;align-items:center;gap:4px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
-.agent-actions .btn{font-size:var(--fs-s);padding:4px 10px}
-.agent-actions .connect .t{white-space:nowrap}
-.agent-actions .connect svg{width:12px;height:12px;transition:transform var(--dur) var(--ease-out)}
 .agent-card.open .connect svg{transform:rotate(180deg)}
 .agent-meta{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin:3px 0 0 28px;font-size:var(--fs-s);min-width:0}
 .agent-meta .acct{overflow-wrap:anywhere}
@@ -472,12 +462,6 @@ button.conn-lost:hover{color:var(--ink)}
 .auth-url a{display:block}
 .auth-paste{display:flex;gap:4px;padding:0 8px 6px}
 .auth-paste input{flex:1;min-width:0;background:var(--surface-2);border-radius:var(--r-pill);padding:5px 10px}
-/* Claude Agent SDK の取得の案内（取り終えるまで Claude の行の下）。案内・規約・進み・失敗・ボタンを縦に */
-.auth-sdk{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:2px 8px 8px;font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
-.auth-sdk p{margin:0}
-.auth-sdk .err{color:var(--ink-strong)}
-.auth-sdk progress{width:100%}
-.auth-sdk .btn{padding:2px 10px;font-size:var(--fs-xs)}
 
 /* ==================== 設定の画面（web/onboarding.mjs） ====================
    歯車を押すと、脇のセッション一覧が設定メニューに、会話が選んだページに入れ替わる。
@@ -614,8 +598,6 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 .remote-badge .state{font-weight:400;flex:none}
 /* ホストで済ませるログインの一文（設定 › エージェント設定・初期設定・外部 MCP） */
 .remote-login-note{color:var(--ink-weak);font-size:var(--fs-s);flex-basis:100%}
-/* カードの短い形（長い一文は title） */
-.remote-short{color:var(--ink-weak);font-size:var(--fs-s)}
 
 /* ==================== 走っている印（web/arc.mjs） ====================
    短い固定の弧と衛星を SVG ごと回す。線や点は毎フレーム描き直さない。 */
@@ -822,9 +804,6 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .m.user .body.fold.expanded{padding-bottom:30px}
 .m.user .body.fold.fold-fit{overflow:visible;padding-bottom:9px}
 .m.user .body.fold>.fold-controls>.fold-fade{background:linear-gradient(to bottom,transparent,var(--surface-2)) center bottom/100% 50% no-repeat,linear-gradient(to bottom,transparent,var(--surface-2))}
-.bg-request>.fold-rest{max-height:calc(4lh + 28px)}
-.bg-request.fold-fit>.fold-rest{max-height:none}
-.bg-request-text{display:block}
 .rt-request.fold{padding-bottom:0;transition:padding-bottom var(--dur) var(--ease-out);--fold-x:5px}
 .rt-request.fold.expanded{padding-bottom:26px}
 .rt-request.fold.fold-fit{padding-bottom:0}
@@ -902,18 +881,11 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
   .att-list-handle{display:block;width:32px;height:4px;margin:0 auto 14px;background:var(--surface-3);border-radius:var(--r-pill)}
 }
 /* 変更の記録の面（web/change-log.mjs）。作りは添付の一覧と同じ（白い面・角丸・影・背後は覆い）。700px 以下は下からのシート */
-.cl-dialog,.conn-dialog{position:fixed;margin:auto;padding:0;border:0;background:var(--surface-paper);color:var(--ink);border-radius:var(--r-m);
+.cl-dialog{position:fixed;margin:auto;padding:0;border:0;background:var(--surface-paper);color:var(--ink);border-radius:var(--r-m);
   width:min(560px,calc(100vw - 24px));max-height:min(70vh,640px);overflow:auto;box-shadow:0 8px 32px var(--shadow)}
-.cl-dialog::backdrop,.conn-dialog::backdrop{background:var(--surface-veil)}
+.cl-dialog::backdrop{background:var(--surface-veil)}
 .cl-in{padding:16px}
 .cl-handle{display:none}
-/* クラウドのホストの確認（web/ui/conversation-support/ConnectionNotice.tsx）。面は変更の記録と同じ、中身は見出し・説明・押す 2 つ */
-.conn-dialog{width:min(440px,calc(100vw - 24px))}
-.conn-dialog-in{padding:16px}
-.conn-dialog-in h3{margin:0 0 8px;font-size:var(--fs-l);font-weight:600}
-.conn-dialog-in p{margin:0;font-size:var(--fs-s);color:var(--ink);overflow-wrap:anywhere}
-.conn-dialog-in .conn-dialog-error{margin-top:10px;color:var(--ink-strong);font-weight:600}
-.conn-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .cl-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
 .cl-titles{min-width:0}
 .cl-head h3{margin:0;font-size:var(--fs-l);font-weight:600}
@@ -931,7 +903,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .cl-arrow{color:var(--ink-weak);flex:none}
 .cl-reason{margin-top:2px;font-size:var(--fs-xs);color:var(--ink-weak)}
 @media (max-width:700px){
-  .cl-dialog,.conn-dialog{left:0;right:0;top:auto;bottom:0;width:100%;max-width:none;max-height:85dvh;border-radius:var(--r-l) var(--r-l) 0 0}
+  .cl-dialog{left:0;right:0;top:auto;bottom:0;width:100%;max-width:none;max-height:85dvh;border-radius:var(--r-l) var(--r-l) 0 0}
   .cl-handle{display:block;width:32px;height:4px;margin:0 auto 14px;background:var(--surface-3);border-radius:var(--r-pill)}
 }
 /* 送り直すと消える範囲は薄く見せ、畳むときは高さと不透明度を 240ms で */
@@ -1790,8 +1762,6 @@ button.prow:hover{background:var(--surface-hover)}
 .copt.cmono .sub{font-family:var(--font-mono)}
 /* 「既定」の札は弱い字だけ（面も色も付けない） */
 .copt .tag.rec{color:var(--ink-blue);font-weight:600}
-.copt.copt-note{align-items:flex-start}
-.copt.copt-note .sub{white-space:normal;line-height:1.5}
 .copt .tag,.copt .r{flex:none;font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap}
 .copt .r{margin-left:auto}
 .copt.danger .main{color:var(--ink-strong);font-weight:600}
@@ -2202,8 +2172,6 @@ main.dropping #log{background:var(--surface-1)}
 @media (max-width:700px){
   /* 脇は会話の上に重ねる引き出し（下の「狭い画面・タッチ」）。幅は画面の 86% まで */
   body{--side-w:min(344px,calc(100vw - 16px))}
-  main > .top:has(:is(#agentTasksEntry,#backgroundEntry):not([hidden])){flex-wrap:wrap}
-  main > .top:has(:is(#agentTasksEntry,#backgroundEntry):not([hidden])) .title-field{flex-basis:calc(100% - 40px)}
   .composer,#composer{--cpad-l:4px;--cpad-r:4px}
   :is(#skillList,#thSkillList,#wkSkillList){max-height:240px}
   /* 「保存済み」は出さない（下書きがあることは脇の行の「未送信」で分かる）。保存の失敗は行の隙間では文が途中で切れるので、

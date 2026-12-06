@@ -19,10 +19,10 @@ import {
 export const name = 'static-bundle-omit';
 export const title = '静的な束の大きさを守る: 束ねた元ファイル・画面が読まない辞書を外す規則と、本物の束に「読まれないファイル」が増えないこと';
 
-/** 誰も読まないまま配っている .mjs の gzip の合計の上限（B）。今は 25,009 B で、使っていない古い画面 5 本（git-diff・updates・browser-settings・plus-settings・pages/activity。
- *  それぞれ単体の試験が読む）とその部品（git-diff-model・release-notes・versions）だけ。
+/** 誰も読まないまま配っている .mjs の gzip の合計の上限（B）。未使用の旧画面（git-diff・updates・browser-settings・plus-settings・pages/activity・dom-patch・effort-select）は撤去済みで、
+ *  残りは素の JS チェックボックス入口（controls/checkbox.mjs）のみ。
  *  増えるなら、画面から読まれるようにするか、使っていない画面を消す（この数を上げて済ませない） */
-const UNREAD_SERVED_GZIP_BUDGET = 30_000;
+const UNREAD_SERVED_GZIP_BUDGET = 2_000;
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' };
 const NAME_RE = /^[A-Za-z0-9._-]+$/;

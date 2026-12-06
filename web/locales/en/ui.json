@@ -4678,7 +4678,6 @@
       }
     },
     "effort": {
-      "label": "Effort",
       "conversation": "Conversation default",
       "unset": "not set",
       "tierDefault": "Level default",

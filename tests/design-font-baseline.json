@@ -7,12 +7,9 @@
   "web/channels-feed.css | .cs-pop>button code | font-family: var(--font-mono)",
   "web/channels-feed.css | .where-row code | font-family: var(--font-mono)",
   "web/computer-settings.css | .cu-app-path | font-family: var(--font-mono)",
-  "web/context.css | .cx-addbox .cands .cx-opt2 | font-family: var(--font-mono)",
-  "web/context.css | .cx-addbox input | font-family: var(--font-mono)",
   "web/context.css | .cx-inline>.combo input | font-family: var(--font-mono)",
   "web/context.css | .cx-mono | font-family: var(--font-mono)",
   "web/context.css | .cx-path | font-family: var(--font-mono)",
-  "web/context.css | .cx-row.hk-root .nm | font-family: var(--font-mono)",
   "web/context.css | .mcp-field .cx-fold input | font-family: var(--font-mono)",
   "web/context.css | .mcp-field .mono,.mcp-field .mono input | font-family: var(--font-mono)",
   "web/context.css | .mcp-pair input | font-family: var(--font-mono)",
@@ -78,6 +75,5 @@
   "web/tools.css | .tc-errline | font-family: var(--font-mono)",
   "web/tools.css | .tc-files .tc-main | font-family: var(--font-mono)",
   "web/tools.css | .tc-files | font: var(--fs-s)/1.7 var(--font-mono)",
-  "web/tools.css | .tc-kv .v | font-family: var(--font-mono)",
-  "web/worktree.css | .wt-files | font: var(--fs-xs)/1.7 var(--font-mono)"
+  "web/tools.css | .tc-kv .v | font-family: var(--font-mono)"
 ]

@@ -63,11 +63,7 @@
 @media(max-width:520px) { .mp-grid { grid-template-columns:1fr; } .mp-panel { padding:14px; } .mp-presets { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 /* 設定 › 委譲（web/ui/frame/settings/DelegationSettings.tsx）。種類ごとの自動選択・キー・段ごとの候補・種類 × 難しさ・使用量の方針 */
 #delegationPanel .rm-state:empty,#delegationPanel [hidden]{display:none}
-.rt-judge-list{display:flex;flex-direction:column;gap:6px}
 .rt-judge-row{display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap}
-.rt-judge-kind{min-width:0}
-.rt-seg{flex:0 1 300px;background:var(--surface-2)}
-.rt-seg button{padding:4px 10px;white-space:nowrap}
 /* スイッチの直下: 自動で選ぶのに効いていない理由（⚠ と強い字。警告色は使わない）と、直す場所への文字だけのボタン */
 .rt-eff{margin:6px 0 0;display:flex;flex-direction:column;gap:2px}
 .rt-eff p{margin:0;font-size:var(--fs-s);color:var(--ink-strong);font-weight:600;overflow-wrap:anywhere}
@@ -105,14 +101,6 @@
 .rt-cand-info small{display:block;font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
 .rt-cand-info small .btn.link{font-weight:400;font-size:var(--fs-xs);color:var(--ink-blue);padding:0 2px;margin-left:2px}
 .rt-cand-info small .btn.link:hover{text-decoration:underline}
-/* 段の上の「Claude 使う … 使わない …」。段の中身から出す表示で、押せる部品は無い */
-.rt-acct-use{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;margin:10px 0 0;font-size:var(--fs-s)}
-.rt-acct-agent{display:inline-flex;align-items:center;gap:6px;font-weight:600;align-self:center}
-.rt-acct-g{display:inline-flex;flex-wrap:wrap;gap:0 6px;align-items:baseline;min-width:0}
-.rt-acct-g .k{color:var(--ink-weak)}
-.rt-acct-g .sep{color:var(--ink-weak)}
-.rt-acct-g.unused .v{color:var(--ink-weak)}
-.rt-acct-g .v.na{color:var(--ink-weak)}
 .rt-cand-info small.rt-strong{color:var(--ink-strong);font-weight:600}
 .rt-cand-actions{grid-area:actions;display:flex}
 /* 思考の強さの選択（設定 › API キーの「使うキー」と同じ pill + リストボックス）。既定から外した値は青い字 */
@@ -132,16 +120,11 @@
 .mp-confirm .acts{display:flex;gap:4px;margin-left:auto}
 .rt-tier .mp-confirm{margin:0 0 6px}
 .ef-btn:hover,.ef-btn[aria-expanded=true]{background:var(--surface-2)}
-.ef-l{color:var(--ink-weak)}
 .ef-v{font-weight:600}
-.ef-s{color:var(--ink-weak);font-size:var(--fs-xs)}
 .ef-btn.changed .ef-v{color:var(--ink-blue)}
 .ef-chev{display:inline-flex;color:var(--ink-weak);transition:transform var(--dur-fast) var(--ease-out)}
 .ef-chev svg{width:12px;height:12px}
 .ef-btn[aria-expanded=true] .ef-chev{transform:rotate(180deg)}
-.ef-fixed{display:inline-flex;flex-wrap:wrap;gap:0 6px;align-items:baseline;padding:4px 4px;font-size:var(--fs-s);color:var(--ink-weak)}
-.ef-fixed b{font-weight:600;color:var(--ink)}
-.ef-fixed small{font-size:var(--fs-xs)}
 .ef-pop{top:calc(100% + 4px);right:0;min-width:250px;width:max-content;max-width:min(340px,86vw);animation:ef-pop-in var(--dur) var(--ease-out)}
 .ef-pop .li .lbl{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}
 .ef-pop .li .hint{overflow:visible;text-overflow:clip;white-space:normal;font-family:inherit}
@@ -191,24 +174,11 @@
 .rm-switch-label { font-weight:600; cursor:pointer; }
 .settings-content .rm-state { margin:6px 0 0; color:var(--ink-weak); font-size:var(--fs-s); overflow-wrap:anywhere; }
 .settings-content .rm-state.rm-strong { color:var(--ink-strong); font-weight:600; }
-.rm-tabrow { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-.rm-tabrow .rm-add { margin-left:auto; }
-.rm-seg { display:inline-flex; flex:none; padding:3px; }
-.rm-seg button { flex:none; padding:4px 16px; white-space:nowrap; }
-.rm-seg button.on { font-weight:600; }
 .rm-mrow { display:flex; align-items:center; gap:16px; min-height:44px; padding:0 8px; }
-.rm-tabrow + .rm-mrow { margin-top:16px; }
 .rm-lbl { flex:1; min-width:0; font-weight:600; color:var(--ink-strong); }
-.rm-wrap { flex-wrap:wrap; row-gap:6px; }
 .rm-group { margin-top:24px; }
 .rm-gh { display:flex; align-items:center; gap:8px; min-height:32px; padding:0 8px; font-size:var(--fs-s); font-weight:600; color:var(--ink-weak); letter-spacing:.04em; }
 .rm-gt { margin-left:auto; display:flex; align-items:center; gap:12px; font-weight:400; letter-spacing:0; }
-/* まとまりの見出しの右の小さな文字のボタン（自分の中継サーバー の「編集」） */
-.rm-gh-btn { margin-left:auto; padding:4px 8px; border-radius:var(--r-pill); background:none; color:var(--ink-weak); cursor:pointer;
-  font:inherit; font-weight:400; letter-spacing:0; }
-.rm-gh-btn:hover { background:var(--surface-hover); color:var(--ink); }
-.rm-gh-btn:disabled { cursor:default; opacity:.5; }
-.rm-gh-switch { margin-left:auto; flex:none; }
 .rm-row { display:flex; align-items:center; gap:12px; width:100%; min-height:44px; padding:6px 8px; border-radius:var(--r-s);
   background:none; text-align:left; color:var(--ink); font:inherit; }
 button.rm-row { cursor:pointer; }
@@ -225,8 +195,6 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-end { display:flex; color:var(--ink-weak); }
 .rm-end.rm-ok { color:var(--ink-blue); }
 .settings-content .rm-warn { margin:0; padding:2px 8px 6px; font-weight:600; color:var(--ink-strong); line-height:var(--lh); }
-/* 警告の一行の右に、解除のボタンを添える形（公式の中継からの申し込みを止めている間） */
-.settings-content .rm-warn-acts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:space-between; }
 .settings-content .rm-err { margin:8px 8px 0; color:var(--ink-strong); font-weight:600; font-size:var(--fs-s); overflow-wrap:anywhere; }
 .rm-back { display:inline-flex; align-items:center; gap:4px; margin-left:2px; padding:4px 8px 4px 4px; border-radius:var(--r-pill);
   background:none; color:var(--ink-weak); cursor:pointer; font:inherit; }
@@ -242,10 +210,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-confirm { margin:20px 8px 0; display:flex; flex-direction:column; gap:12px; max-width:560px; }
 .settings-content .rm-confirm p { margin:0; line-height:var(--lh); }
 .rm-confirm .rm-acts, .rm-wiz .rm-acts { margin:0; }
-.rm-confirm.rm-relay-edit { margin:8px 8px 20px; }
-.rm-relay-remove { margin-left:auto; }
 .settings-content .rm-weak { margin:16px 8px 0; color:var(--ink-weak); font-size:var(--fs-s); line-height:var(--lh); }
-.settings-content .rm-note-row { margin:-4px 8px 0; }
 .settings-content .rm-agent { margin:12px 8px 0; }
 .rm-kv + .rm-mrow { margin-top:12px; }
 .rm-wiz .rm-weak { margin:0; color:var(--ink-weak); }
@@ -287,13 +252,10 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-stp .done { color:var(--ink); }
 .rm-stp .done .rm-n { color:var(--ink-blue); }
 .rm-wiz-b { flex:1; display:flex; flex-direction:column; gap:16px; margin-top:28px; min-width:0; }
-.rm-wiz-b .rm-seg { align-self:flex-start; }
 .rm-wiz-f { display:flex; align-items:center; gap:8px; margin-top:24px; }
 .rm-sp { flex:1; }
 .rm-hide { visibility:hidden; }
 .rm-inst { display:flex; align-items:center; gap:24px; }
-.rm-pc-guide { display:flex; flex-direction:column; gap:12px; margin:4px 0 8px; padding:16px; border-radius:var(--r-m); background:var(--surface-1); }
-.rm-pc-guide .rm-weak { margin:0; }
 .rm-stack { display:flex; flex-direction:column; gap:6px; min-width:0; }
 .rm-lead { font-size:var(--fs-l); font-weight:600; color:var(--ink-strong); overflow-wrap:anywhere; }
 .rm-big-ic { display:grid; place-items:center; flex:none; width:72px; height:72px; border-radius:var(--r-m); background:var(--surface-1); color:var(--ink-weak); }
@@ -314,9 +276,6 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-done { display:flex; flex-direction:column; align-items:flex-start; gap:12px; padding-top:8px; }
 .rm-ck { display:grid; place-items:center; width:40px; height:40px; border-radius:50%; background:var(--surface-2); color:var(--ink-blue); } /* allow-blue: 済んだ印 */
 .rm-ck svg.i { width:20px; height:20px; stroke-width:2; }
-/* まとまりの見出しのすぐ下の状態の一行（塗りの点=つながっている・中抜きの点=オフ／未設定・回る印=接続中）。失敗は .rm-warn（承認 2026-10-21） */
-.settings-content .rm-st { display:flex; align-items:center; gap:6px; margin:0; padding:2px 8px 6px; font-size:var(--fs-s); color:var(--ink-weak); overflow-wrap:anywhere; }
-.rm-st > span:last-child { min-width:0; }
 .rm-dot { flex:none; width:7px; height:7px; border-radius:50%; }
 .rm-dot-ok { background:var(--fill-primary); color:var(--on-fill); }
 .rm-dot-off { box-shadow:inset 0 0 0 1.5px var(--line-strong); }
@@ -328,8 +287,6 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-todo li.done .rm-n { background:var(--fill-primary); color:var(--on-fill); }
 .rm-todo .rm-sub { overflow-wrap:anywhere; }
 .rm-live { display:flex; align-items:center; gap:var(--sp-3); min-height:44px; margin-top:var(--sp-2); padding:0 2px; color:var(--ink-weak); }
-.rm-live-ic { display:grid; place-items:center; flex:none; width:22px; height:22px; }
-.rm-live-ic svg.i { width:16px; height:16px; stroke-width:2; color:var(--ink-blue); }
 .rm-live-ok { color:var(--ink-strong); font-weight:600; }
 /* 読み込み中の値の場所取り（設定 › Pleiad Plus のプラン）。読めるまで「無料」などの仮の値を出さない */
 .rm-skel { display:inline-block; width:110px; height:12px; border-radius:6px; vertical-align:middle;
@@ -340,12 +297,10 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-opt { align-items:flex-start; padding:10px 8px; cursor:default; }
 .rm-rd { flex:none; width:18px; height:18px; margin-top:2px; border-radius:50%; box-shadow:inset 0 0 0 1.6px var(--line-strong); transition:box-shadow var(--dur-fast); }
 [aria-checked=true] > .rm-rd { box-shadow:inset 0 0 0 5px var(--fill-primary); }
-.rm-fields { display:flex; flex-direction:column; gap:14px; }
 .rm-field { display:block; }
 .rm-flabel { display:block; margin-bottom:6px; font-size:var(--fs-s); font-weight:600; color:var(--ink-weak); }
 .rm-inp { width:100%; padding:8px 12px; border:0; border-radius:var(--r-s); background:var(--surface-1); color:var(--ink); font:inherit; }
 .rm-inp.rm-mono { font-family:var(--font-mono); font-size:13px; }
-.rm-note { display:block; margin-top:4px; font-size:var(--fs-s); color:var(--ink-weak); }
 .rm-err { color:var(--ink-strong); font-weight:600; font-size:var(--fs-s); overflow-wrap:anywhere; }
 .rm-wiz .rm-strong, .rm-wiz .rm-warn { font-size:var(--fs-s); line-height:1.6; }
 /* 承認のダイアログ（どの画面にいても出る。#remotePairDialog） */
@@ -362,24 +317,17 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-dialog .mp-state { margin-top:10px; color:var(--ink-strong); overflow-wrap:anywhere; }
 .rm-dialog .mp-state:empty { display:none; }
 .rm-dialog-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; }
-@media (prefers-color-scheme:dark) { :root:not([data-theme="light"]) .rm-seg { background:var(--surface-2); } :root:not([data-theme="light"]) .rm-seg button.on { background:var(--surface-3); } }
-:root[data-theme="dark"] .rm-seg { background:var(--surface-2); }
-:root[data-theme="dark"] .rm-seg button.on { background:var(--surface-3); }
 @media (max-width:520px) {
   .rm-wiz, .rm-dialog { padding:18px; }
   .rm-inst { flex-direction:column; align-items:flex-start; gap:16px; }
   .rm-kv { grid-template-columns:1fr; gap:2px; }
   .rm-kv dd + dt { margin-top:8px; }
   .rm-stp li + li::before { margin:0 6px; }
-  .rm-tabrow .rm-add { margin-left:0; }
 }
 @media (prefers-reduced-motion:reduce) { .rm-spin, .rm-skel { animation:none; } .rm-todo .rm-n { transition:none; } }
 
-/* 設定 › bot（web/memory-settings.mjs）。毎晩の整理が OFF の間は、従う行（時刻・引き継ぎ。.learn-dep）を薄くして押せなくする（.off-part は compaction.css）。
-   状態は太字の見出し＋注記を 2 かたまり（前回の整理・渡す場面が決まっていない記憶）と、操作（今すぐ整理・決めた分を取り消す・もう一度・ログイン・接続を確認）。
+/* 設定 › bot（web/ui/frame/settings/MemorySettings.tsx）。状態は太字の見出し＋注記を 2 かたまり（前回の整理・渡す場面が決まっていない記憶）と、操作（今すぐ整理・決めた分を取り消す・もう一度・ログイン・接続を確認）。
    その下に、記憶を持つ bot ごとの入口。生のエラー文・記憶の本文は出さない */
-.learn-dep{transition:opacity var(--dur-fast) var(--ease-out)}
-.mem-time{max-width:125px;min-height:36px;background:var(--surface-1);border:0;border-radius:var(--r-s);padding:4px 8px;font:400 13px/1 var(--font);color:var(--ink)}
 .mem-status{display:flex;flex-direction:column;gap:6px;margin-top:14px}
 .mem-status:empty{display:none}
 .mem-status strong:not(:first-child){margin-top:8px}
@@ -389,7 +337,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 .mem-bots{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:var(--fs-s);color:var(--ink-weak)}
 .mem-bots[hidden]{display:none}
 #memoryHeading{margin-top:24px}
-#memoryOptions[hidden],#botEnableSaved:empty,#botEnableError:empty{display:none}
+#memoryOptions[hidden],#botEnableError:empty{display:none}
 .bot-enable-dialog{width:min(322px,calc(100vw - 32px));padding:var(--sp-5);border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink)}
 .bot-enable-dialog::backdrop{background:var(--surface-veil)}
 .bot-enable-dialog h2{margin:0;font-size:var(--fs-l)}
@@ -462,14 +410,11 @@ button.rm-row:hover { background:var(--surface-hover); }
 .mp-acct .mp-state[role=alert]{color:var(--ink-danger);font-size:var(--fs-s)}
 .mp-sum{display:flex;flex-wrap:wrap;align-items:center}
 .mp-sum>small{flex:1 1 220px;min-width:0}
-/* 持ち主の食い違いの知らせ: 地を敷かず、カードの内側の端に［トークンを発行し直す］の右端を揃える */
-.mp-acct .mp-own .mp-confirm{margin-top:6px;padding:0;background:none}
 .mp-acct .mp-cred{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;margin:4px -10px 0;padding:6px 10px;border-radius:var(--r-s)}
 .mp-cred-info{flex:1 1 180px;min-width:0}
 .mp-cred-info>span{display:block}
 .mp-cred>.mp-fold{margin-left:auto}
-.mp-cred>.mp-tw,.mp-cred>.mp-flow{flex:1 0 calc(100% + 8px)}
-.mp-acct .mp-tw .mp-warn{margin:8px 0 0;font-size:var(--fs-s)}
+.mp-cred>.mp-flow{flex:1 0 calc(100% + 8px)}
 .mp-stage{margin-top:8px;padding:12px 14px;background:var(--surface-1);border-radius:var(--r-m)}
 .mp-acct .mp-stage p{margin:0 0 6px}
 .mp-acct .mp-stage .mp-field{margin-top:8px}

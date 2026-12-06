@@ -366,7 +366,7 @@ export default async function (t) {
     t.ok('原本は 32 MiB を超えて読まない', rawLimit.status === 400);
     const network = await get('api/preview', { path:'//host/share/file' });
     t.ok('UNC を解決する前に断る', network.body.error.code === 'network-path');
-    for (const asset of ['pages/app.mjs', 'pages/pages.css', 'file-preview-content.mjs', 'git-diff.mjs', 'locales/ja/pages.json']) {
+    for (const asset of ['pages/app.mjs', 'pages/pages.css', 'file-preview-content.mjs', 'git-diff-model.mjs', 'locales/ja/pages.json']) {
       const result = await fetch(`${f.origin}/_pleiad/assets/${asset}`); assert.equal(result.status, 200);
     }
     const module = await fetch(`${f.origin}/_pleiad/assets/i18n.mjs`);

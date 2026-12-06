@@ -170,7 +170,7 @@ try {
   await sleep(300);
   evaluate(() => [...document.querySelectorAll('.notion-filter-pop .notion-filter-kind-row')].find(n => /含める/.test(n.textContent))?.click());
   await sleep(300);
-  evaluate(() => { const li = [...document.querySelectorAll('.notion-filter-pop .notion-filter-check-row')].find(n => /委譲した会話/.test(n.textContent)); li?.querySelector('input')?.click(); });
+  evaluate(() => { const li = [...document.querySelectorAll('.notion-filter-pop .notion-filter-check-row')].find(n => /委譲の子と bot の会話/.test(n.textContent)); li?.querySelector('input')?.click(); });
   await wait(() => evaluate(() => !!document.querySelector('#groups .row.res[data-session]')), 'a search result row');
   // 依頼元の子の会話にも孫への依頼文（GRANDMARK）が残るので、結果は複数。孫の行を選ぶ
   const ids = evaluate(() => [...document.querySelectorAll('#groups .row.res[data-session]')].map((n) => n.dataset.session));
@@ -262,7 +262,7 @@ try {
   const bellRows = () => evaluate(() => [...document.querySelectorAll('#notifPanel .nrow')].map((n) => n.textContent.replace(/\s+/g, ' ').trim()));
   const openBell = async () => {
     if ((await modal()).open) { ab('press', 'Escape'); await wait(async () => !(await modal()).open, 'close modal before the bell'); }
-    evaluate(() => { const b = document.getElementById('notifBell'); if (document.getElementById('notifPanel').hidden) b.click(); });
+    evaluate(() => { const b = document.getElementById('notifBell'); const p = document.getElementById('notifPanel'); if (!p || p.hidden) b.click(); });
     await wait(async () => (await bellRows()).length > 0, 'the bell lists notifications');
   };
   const pressApprovalRow = (index) => evaluate((i) => { const rows = [...document.querySelectorAll('#notifPanel .nrow')].filter((n) => n.textContent.includes('承認を待っています')); rows[i]?.click(); return rows.length; }, index);
@@ -309,7 +309,7 @@ try {
         await sleep(300);
         evaluate(() => [...document.querySelectorAll('.notion-filter-pop .notion-filter-kind-row')].find(n => /含める/.test(n.textContent))?.click());
         await sleep(300);
-        evaluate(() => { const input = [...document.querySelectorAll('.notion-filter-pop .notion-filter-check-row')].find(n => /委譲した会話/.test(n.textContent))?.querySelector('input'); if (input && !input.checked) input.click(); });
+        evaluate(() => { const input = [...document.querySelectorAll('.notion-filter-pop .notion-filter-check-row')].find(n => /委譲の子と bot の会話/.test(n.textContent))?.querySelector('input'); if (input && !input.checked) input.click(); });
         await sleep(300);
         ab('press', 'Escape');
         await sleep(300);

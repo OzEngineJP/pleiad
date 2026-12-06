@@ -92,7 +92,7 @@
 .tc-when-pop{display:none;position:fixed;z-index:10;background:var(--surface-paper);
   box-shadow:0 4px 16px var(--shadow);border-radius:var(--r-s);padding:6px 12px;font-size:var(--fs-xs);color:var(--ink-weak);
   white-space:nowrap;gap:4px 14px}
-.tc.show-when>.tc-when-pop,.tc-when-pop.tc-when-visible{display:flex}
+.tc-when-pop.tc-when-visible{display:flex}
 
 /* ---- 開いた中身のタブ（共通部品 .seg の pill 型。主面 ⇄ 入力 の 2 枚まで） ---- */
 .tc-tabs.seg{display:inline-flex;margin:0 0 6px}
@@ -248,7 +248,6 @@
 .tc-appr .acts .res.fail{color:var(--ink-strong);font-weight:600}
 .tc-appr.sending .acts .btn{pointer-events:none;opacity:.55}
 .tc-wait{color:var(--ink-mark)}
-.tc-approval-note{margin:2px 0 4px;font-size:var(--fs-xs);color:var(--ink-weak)}
 @media (max-width:560px){.tc-appr .acts{padding-left:0}}
 
 /* ---- 委譲カード（まとまりの外）。閉じたら 1 行「委譲・ロゴ・題 …… 状態の印・経過 ⌄」。行き先と理由は開いた中----
