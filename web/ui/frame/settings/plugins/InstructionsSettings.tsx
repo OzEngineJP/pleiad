@@ -20,7 +20,7 @@ type Target = typeof TARGETS[number];
 
 type Item = {
   id: string; name: string; body: string; target: Target; on: boolean; tag: 'default' | 'linked' | 'custom';
-  modified?: boolean; agents: string[]; layer?: { account?: boolean; host?: boolean; from?: Record<string, string> };
+  modified?: boolean; agents: string[]; layer?: { account?: boolean; host?: boolean; accountOn?: boolean | null; from?: Record<string, string> };
 };
 type State = { items: Item[]; agents: { id: string; label: string }[]; routing?: boolean; total: number; heading?: string };
 type Draft = { id: string | null; name: string; body: string; target: Target; agents: string[] };
@@ -56,9 +56,9 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   const visibleItems = data?.items.filter(i => place.scope !== 'account' || i.tag !== 'custom' || i.layer?.account) ?? [];
   const accountView = place.scope === 'account';
   // アカウントの範囲では、この PC の上書き（from.on が host）を除いたアカウントの層の値を見せる。
-  // 上書きは「入れる向き」か「切る向き」の一方だけなので、アカウントの層の値は重ねた値の逆とみなす
+  // アカウントの層の値は API の layer.accountOn（アカウントに行が無い・古いサーバーのときは重ねた値）
   const hostOverride = (i: Item) => accountView && Boolean(i.layer?.account) && i.layer?.from?.on === 'host';
-  const accountOn = (i: Item) => (hostOverride(i) ? !i.on : i.on);
+  const accountOn = (i: Item) => (accountView && typeof i.layer?.accountOn === 'boolean' ? i.layer.accountOn : i.on);
   // アカウントの範囲では、アカウントの層が内容を書き換えた既定の行だけ「編集済み」「既定に戻す」を出す
   const modifiedHere = (i: Item) => Boolean(i.modified) && (!accountView
     || ['name', 'body', 'target', 'agents'].some(f => i.layer?.from?.[f] === 'account'));

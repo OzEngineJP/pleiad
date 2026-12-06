@@ -167,9 +167,11 @@ test('指示: アカウントの範囲では、この PC の上書きを除い�
   const base = { ...plyState.items[0], tag: 'default', modified: true };
   const state = { ...plyState, items: [
     // この PC で切に上書き（アカウントの層は入）
-    { ...base, id: 'o', name: '上書きされた決まり', on: false, layer: { account: true, host: true, from: { on: 'host' } } },
+    { ...base, id: 'o', name: '上書きされた決まり', on: false, layer: { account: true, host: true, accountOn: true, from: { on: 'host' } } },
+    // アカウントも切で、この PC も切（アカウントの層の値は切。重ねた値の逆ではない）
+    { ...base, id: 'p', name: '両方切の決まり', on: false, layer: { account: true, host: true, accountOn: false, from: { on: 'host' } } },
     // この PC で本文を直した既定（アカウントの層は触っていない）
-    { ...base, id: 'm', name: 'この PC で直した既定', on: true, layer: { account: false, host: true, from: { on: 'default', body: 'host' } } },
+    { ...base, id: 'm', name: 'この PC で直した既定', on: true, layer: { account: false, host: true, accountOn: null, from: { on: 'default', body: 'host' } } },
     // アカウントの層が本文を直した既定
     { ...base, id: 'u', name: 'アカウントで直した既定', on: true, layer: { account: true, host: false, from: { on: 'default', body: 'account' } } },
   ] };
@@ -181,6 +183,10 @@ test('指示: アカウントの範囲では、この PC の上書きを除い�
   expect(over.textContent).toContain('settings.plugins.hostOverrideOff');
   fireEvent.click(over.querySelector('.cx-sw') as HTMLElement);
   await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'o', on: false, scope: 'account' }));
+  const both = container.querySelector('[data-id="p"]') as HTMLElement;
+  expect(both.className).toContain('off');
+  fireEvent.click(both.querySelector('.cx-sw') as HTMLElement);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'p', on: true, scope: 'account' }));
   for (const id of ['m', 'u']) fireEvent.click(container.querySelector(`[data-id="${id}"] .cx-open`) as HTMLElement);
   const resets = [...container.querySelectorAll('.cx-peek .btn')].filter(b => b.textContent === 'context.ply.reset');
   expect(resets).toHaveLength(1);
