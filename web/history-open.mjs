@@ -39,7 +39,7 @@ const IDLE = Object.freeze({ load() {}, build() {}, shown() {}, cancel() {}, old
 
 /**
  * 開く 1 回分の印を始める。
- * record: slowClient.recordHistoryOpen。pane: child | main | subagent。sessionId（サブエージェントは親の会話）・agentId。
+ * record: slowClient.recordHistoryOpen。pane: child | task | host | main | subagent。sessionId（サブエージェントは親の会話、ホストの子は taskId）・agentId。
  * from: 入口（card | list | thread | tool | other）。at: 押した時刻（performance.now）。log: 行を描く欄（古い行が先に見えたかを見る）。
  * alive: 開いた画面がまだ同じか（閉じた・替わったら、見えないまま終わった印で出す）。
  * phase: open（開いた）| reread（走っているサブエージェントの読み直し。作り直しの時間 buildMs が 1 秒以上のときだけ出す）
@@ -60,7 +60,9 @@ export function startHistoryOpen({
   // 返事の待ち時間と大きさ。最初に返った同じ会話の読み込みだけ（手前の読み足し・枝の要約は除く）
   const matches = pane === 'subagent'
     ? (r) => r.command === 'loadSubagent' && r.args?.sessionId === sessionId && r.args?.agentId === agentId
-    : (r) => r.command === 'loadSession' && r.args?.sessionId === sessionId && !r.args?.older && !r.args?.outline;
+    : pane === 'host'
+      ? (r) => r.command === 'invoke' && r.args?.op === 'delegation.hostView' && r.args?.args?.taskId === sessionId
+      : (r) => r.command === 'loadSession' && r.args?.sessionId === sessionId && !r.args?.older && !r.args?.outline;
   const onReply = (r) => { if (!reply && matches(r)) reply = { ms: r.ms, bytes: r.bytes }; };
   replyWatch.listeners.add(onReply);
 

@@ -26,12 +26,12 @@ import { renderToolCall, applyToolResult, showDelegateCard } from "./render.mjs"
 import { bundleOf, markRunning } from "./tool-bundle.mjs";
 import { toolStartedAt } from "./server-clock.mjs";
 import { isComputerTool } from "./computer-use.mjs";
-import { attachmentMessageIndex, normalizeAttachmentPath } from "./timeline.mjs";
+import { attachmentMessageIndex, buildItems, normalizeAttachmentPath } from "./timeline.mjs";
 import { runMark, satMark } from "./arc.mjs";
 import { CHILD_MENU } from "./message-actions.mjs";
 import { waitsForNextTurn, injectTaskInstructions } from "./task-instructions.mjs";
 import { revealFold } from "./fold.mjs";
-import { readHistoryUpdate } from "./history-sync.mjs";
+import { readHistoryUpdate, retainPlan } from "./history-sync.mjs";
 
 /**
  * 役ごとの設定。主は今の動きのまま（読むのは child の仕事だけ。主の行は client.mjs の既存の経路が描く）。
@@ -275,6 +275,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   // 会話を開いている最中の読み込みと、開いた直後に送った発言の id（履歴の描き方・出来事の流し直しが読む）
   let displayLoad = null;
   let initialMessageId;
+  let compactions = [];     // 今描いてある履歴の圧縮の印（静かな読み直しで残す境目を決める）
   const isCurrent = (id, load) => here() === id && displayLoad === load;
 
   /** 手前を足している最中の会話を描き替えるとき: 残す行（位置を保つ描き替え・枝の切り替え）は手前まで描き終えてから、そうでなければやめる */
@@ -291,6 +292,22 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     historyPane.presents = data?.presents ?? [];
     historyPane.presentBase = data?.presentBase ?? 0;
     historyPane.olderFail = null;
+    compactions = data?.compactions ?? [];
+  }
+
+  /**
+   * 静かな読み直し（ターンの終わりの描き直し）で、今の画面の行を先頭から何項目まで残せるか（web/history-sync.mjs の retainPlan）。
+   * 子の会話は、追加の指示・依頼の行を足した並びで比べる（buildItems だけだと描く行の添字がずれ、残す境目を決められない）
+   */
+  function planFor(next) {
+    const build = role === "child"
+      ? (messages, presents, base, presentBase) => childItems(buildItems(messages, presents, base, presentBase), messages, base)
+      : buildItems;
+    return retainPlan(
+      { messages: historyPane.messages, presents: historyPane.presents, compactions, base: historyPane.base, presentBase: historyPane.presentBase },
+      { messages: next?.messages, presents: next?.presents, compactions: next?.compactions, base: next?.base, presentBase: next?.presentBase },
+      build,
+    );
   }
 
   /** A live assistant row can represent several persisted tool/thinking entries. */
@@ -1065,7 +1082,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     get initialMessageId() { return initialMessageId; },
     set initialMessageId(id) { initialMessageId = id; },
     nextSeq: () => ++seq,
-    prepare, adopt, paint, finish, branchAnchor, jumpTo, summary, syncSavedHistory,
+    prepare, adopt, paint, finish, planFor, branchAnchor, jumpTo, summary, syncSavedHistory,
     historyBodies: hooks.historyBodies,
     apply, messageRow, markDelivery, ensureMessageRow, paintUnsentRow, syncOutboxRows, settleSending, clearDeliveryTimer,
     userWord, historyRowOptions, skipsPresent, instructionRow, activityRow,

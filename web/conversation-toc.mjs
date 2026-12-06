@@ -157,6 +157,11 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   /** 項目の中で探す・印を付ける対象の要素 */
   const targets = (entry) => (entry.bodies && entry.kind !== 'tool' ? entry.bodies : entry.kind === 'user' ? [entry.el.querySelector(':scope > .body')].filter(Boolean)
     : entry.kind === 'answer' ? entry.bodies : [...entry.el.querySelectorAll('.tc-output')]);
+  /** ツールの結果の文字。閉じた中身を開くまで描かないカード（render.mjs の deferInput）は、行が覚えている結果の文で代わりに探す */
+  const toolResultText = (entry) => {
+    const nodes = targets(entry);
+    return nodes.length ? nodes.map(node => node.textContent).join('\n') : String(entry.el.toolResultText ?? '');
+  };
   const textNodes = (target) => {
     const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
     const nodes = [];
@@ -178,7 +183,11 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   }
   function markEntry(entry) {
     if (!query || entry.marks.length || !entry.hits) return;
-    for (const target of targets(entry)) {
+    // 閉じた中身を開くまで描かないカード（render.mjs の deferInput）は、印を付ける先を作る。
+    // 折りたたみは開かない（中身は閉じたまま描かれるだけ。件数は行の文で数えてある）
+    let found = targets(entry);
+    if (entry.kind === 'tool' && !found.length) { entry.el.paintDeferredBody?.(); found = targets(entry); }
+    for (const target of found) {
       for (const node of textNodes(target)) {
         const ranges = matchRanges(node.nodeValue, query);
         if (!ranges.length) continue;
@@ -221,7 +230,9 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     for (const entry of entries) {
       entry.hits = 0;
       if (!q) continue;
-      for (const target of targets(entry)) for (const node of textNodes(target)) entry.hits += countMatches(node.nodeValue, q);
+      const found = entry.kind === 'tool' ? targets(entry) : null;
+      if (found && !found.length) entry.hits = countMatches(toolResultText(entry), q);
+      else for (const target of found ?? targets(entry)) for (const node of textNodes(target)) entry.hits += countMatches(node.nodeValue, q);
     }
     total = q ? assignHits(entries, scope) : 0;
     const previous = hitIndex;
@@ -296,9 +307,15 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
       const label = entry.el.querySelector('.tc-label')?.textContent ?? '';
       parts.push({ className: 'toc-verb', text: label }, ' ');
       if (searching) {
-        const line = [...entry.el.querySelectorAll('.tc-output')].flatMap((x) => x.textContent.split(/\r?\n/)).find((l) => matchRanges(l, query).length);
+        const painted = [...entry.el.querySelectorAll('.tc-output')];
+        const line = (painted.length ? painted.flatMap((x) => x.textContent.split(/\r?\n/)) : toolResultText(entry).split(/\r?\n/))
+          .find((l) => matchRanges(l, query).length);
         parts.push(...windowParts(line ?? '', 8));
-      } else parts.push(toolTarget(entry.el.querySelector('.tc-input')?.textContent ?? '') || collapse(entry.el.querySelector('.tc-head')?.textContent).replace(label, '').trim());
+      } else {
+        // 子の会話のモーダルは畳んだカードの入力の中身を開くまで描かない（render.mjs の deferInput）。行が持つ入力から要約する
+        parts.push(toolTarget(entry.el.querySelector('.tc-input')?.textContent ?? (entry.el.toolInput != null ? JSON.stringify(entry.el.toolInput) : ''))
+          || collapse(entry.el.querySelector('.tc-head')?.textContent).replace(label, '').trim());
+      }
       return parts;
     }
     if (entry.pending) parts.push({ className: 'toc-pending', text: '◆' }, ' ');

@@ -523,6 +523,7 @@ function updateWhen(card) {
  *        at・startedAt: 始まりの時刻（サーバーの時計か ISO）/ endAt: 終わりの時刻
  *        lazyInput: input が頭だけのときの { sessionId, id, sig, size?, change? }（web/tool-input-lazy.mjs の lazyInputOf）。
  *          行は頭だけの input で描き、開かれたら全文を取って開いた中身を描き直す。change は行の右端の量をサーバーが全文から数えたもの
+ *        deferInput: 閉じたカードの中身（入力の面・差分/コマンドの詳細・端末）を、行を開くまで描かない（子の会話のモーダル。見た目は変わらない）
  * @returns {HTMLElement}
  */
 export function renderToolCall(name, input, opts) {
@@ -617,25 +618,57 @@ function buildToolCall(name, input, opts) {
   paneInput.append(inputSlot);
   card.toolRawOutput = el("div");
   card.toolRawOutput.style.display = "contents";
-  const paintInput = projection.toolInput(inputSlot, card.toolRawOutput,
-    isDelegateToolName(raw), Boolean(face.tab), o.deferred);
   const detailSlot = toolSlot();
   const detailPane = draw === drawShell || draw === drawTask ? paneInput : paneMain;
   detailPane.append(detailSlot);
-  const paintDetail = projection.toolDetails(detailSlot, o.deferred);
+  // 閉じたカードがたくさん並ぶ筋（o.deferInput。子の会話のモーダル）は、カードの中身（入力の面・差分/コマンドの詳細・端末）を開いたときに描く。
+  // 入力の JSON とコマンドの色分け（codeBlock）は、150 件のツール行では開く時間の 3 割ほどを占める。閉じた中身は見えないので、
+  // 閉じている間に渡されたものは最後の 1 つだけ覚え、開いたらその内容で 1 度だけ描く（見た目・中身は今までと同じ）
+  let paintInputNow = null, paintDetailNow = null, paintTerminalNow = null;
+  let heldInput, heldDetail, heldTerminal;
+  let bodyDrawn = !(o.deferInput && !o.open);
+  let drawTerminal = () => {};
+  const drawInput = (value) => {
+    if (!bodyDrawn) { heldInput = value; return; }
+    (paintInputNow ??= projection.toolInput(inputSlot, card.toolRawOutput,
+      isDelegateToolName(raw), Boolean(face.tab), o.deferred))(value);
+  };
+  const drawDetail = (detail) => {
+    if (!bodyDrawn) { heldDetail = detail; return; }
+    (paintDetailNow ??= projection.toolDetails(detailSlot, o.deferred))(detail);
+  };
+  const revealBody = () => {
+    if (bodyDrawn) return;
+    bodyDrawn = true;
+    let drew = false;
+    if (heldDetail !== undefined) { const value = heldDetail; heldDetail = undefined; drawDetail(value); drew = true; }
+    if (heldInput !== undefined) { const value = heldInput; heldInput = undefined; drawInput(value); drew = true; }
+    if (heldTerminal !== undefined) { const value = heldTerminal; heldTerminal = undefined; drawTerminal(value); drew = true; }
+    // 取り置いた描きは pending に積まれる（deferred）。開いた時点で流す（次の描き直しまで待たない）
+    if (drew) projection.commit?.();
+  };
+  if (!bodyDrawn) {
+    details.addEventListener("toggle", () => { if (details.open) revealBody(); });
+    // 会話内検索が、まだ開いていないカードの中の結果を印すとき（conversation-toc）。開かずに中身だけ描く
+    card.paintDeferredBody = revealBody;
+  }
   if (draw === drawShell) {
     const terminal = terminalView();
     terminal.classList.add("tc-res-view");
     paneMain.append(terminal);
-    card.paintTerminal = projection.terminal(terminal, o.deferred);
+    drawTerminal = (props) => (paintTerminalNow ??= projection.terminal(terminal, o.deferred))(props);
+    card.paintTerminal = (props) => {
+      if (!bodyDrawn) { heldTerminal = props; return; }
+      drawTerminal(props);
+    };
     card.shellPrompt = raw === "PowerShell" ? "PS> " : "$ ";
   }
   const fillBody = source => {
     const input = drawInputOf(source);
     card.toolInput = input;
     const detail = toolInputDetail(draw, input);
-    paintDetail(detail);
-    paintInput(computer ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== "title")) : input);
+    drawDetail(detail);
+    drawInput(computer ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== "title")) : input);
     card.toolChange = toolChange(raw, input);
     card.toolHasInputContent = detail?.kind === "diff" || detail?.kind === "todos";
     if (card.paintTerminal) {

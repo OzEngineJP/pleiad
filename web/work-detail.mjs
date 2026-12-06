@@ -425,16 +425,21 @@ export function createClientWorkDetail(dependencies) {
   const subagentItem = (item) => item.source !== 'task' && item.group !== 'command' && Boolean(item.parentId) && Boolean(item.agentId);
 
   /**
-   * 開いて最新が見えるまでの印（web/history-open.mjs）。委譲した子（実例で開く）とサブエージェントだけ。
-   * ホストの子・台帳だけの子・コマンドは、読み方が違うので測らない
+   * 開いて最新が見えるまでの印（web/history-open.mjs）。委譲した子（実例で開く・診断の読み直し）とサブエージェント、
+   * ホストの子・台帳の筋で読むタスク。コマンドと台帳だけの子は、読み方が違うので測らない。
+   * ターンの終わりの描き直し（syncModalChildHistory）は phase: 'reread' で、作り直しが 1 秒以上かかった回だけ残す
    */
   function openProbe(view, press, phase = 'open') {
     const item = view.item;
-    const pane = phase === 'open' && liveChildEligible(item) ? 'child' : subagentItem(item) ? 'subagent' : null;
+    const task = item?.source === 'task' && item.group !== 'command';
+    const pane = phase === 'open'
+      ? liveChildEligible(item) ? 'child' : task && item.host && item.taskId ? 'host' : task && item.childId ? 'task' : subagentItem(item) ? 'subagent' : null
+      : item?.childId ? 'child' : null;
     if (!pane) return null;
     return startHistoryOpen({
       record: dependencies.recordHistoryOpen, pane, phase,
-      sessionId: pane === 'child' ? item.childId : item.parentId, agentId: pane === 'subagent' ? item.agentId : null,
+      sessionId: pane === 'child' || pane === 'task' ? item.childId : pane === 'host' ? item.taskId : item.parentId,
+      agentId: pane === 'subagent' ? item.agentId : null,
       ...(phase === 'open' ? { from: press?.from ?? 'other', at: press?.at } : {}),
       running: item.live, backend: item.backend, log: dependencies.$('workBody'),
       alive: () => dependencies.bg.view === view && dependencies.$('workDialog').open,
@@ -550,7 +555,7 @@ export function createClientWorkDetail(dependencies) {
       const item = view.item;
       if (item.group === 'command') await paintCommandDetail(view);
       else {
-        const content = item.source === 'task' ? await taskThread(item) : await subagentThread(item, probe, marks);
+        const content = item.source === 'task' ? await taskThread(item, probe, marks) : await subagentThread(item, probe, marks);
         if (dependencies.bg.view !== view) { if (!first) probe?.cancel(); return; }
         // 読み込みの間に読む位置を上げていたら、底へ引き戻さない。本文の筋へ行を当てた回（paintSub）は、当てる直前に底にいたか（marks.bottom）
         stick = first || (stick && (marks.bottom ?? nearBottom()));
@@ -734,7 +739,7 @@ export function createClientWorkDetail(dependencies) {
    * 終わったタスクは 1 回読んで止まる。読めないホスト（古い版・許可が無い）や読めなかったときも同じ筋で、端末の台帳にある分（依頼と、
    * 便りで写した結果）だけを描いて、理由やオフラインはシステムの行・活動の行で添える
    */
-  async function hostTaskThread(item) {
+  async function hostTaskThread(item, probe = null, marks = {}) {
     const view = dependencies.bg.view;
     const held = view.host ??= { base: 0, messages: [], sigs: [], total: 0, userCount: null, instructions: [], descendantsOmitted: 0, ok: false, lastOk: 0 };
     // 読み出しを知らない古いホストは、ready の view で先に分かる（読み出しの往復を待たずに、台帳の分だけの筋）
@@ -743,6 +748,8 @@ export function createClientWorkDetail(dependencies) {
     const args = { taskId: item.taskId, hostId: item.host.hostId };
     const cursor = held.ok ? hostViewCursor(held) : null;
     const r = await dependencies.conversationSupport.hostTaskView(args, cursor).catch(() => ({ state: 'failed' }));
+    probe?.load(held);
+    marks.readAt = performance.now();
     const rootId = item.hostDescendant ? item.rootTaskId : item.taskId;
     if (r.state === 'ok') {
       Object.assign(held, joinHostView(held, r), { ok: true, instructions: r.instructions ?? [], lastOk: Date.now(),
@@ -1051,25 +1058,32 @@ export function createClientWorkDetail(dependencies) {
     mc.syncing = true;
     const id = mc.id;
     const alive = () => dependencies.modalChild === mc && dependencies.bg.view === mc.owner && dependencies.$('workDialog').open;
+    // ターンの終わりの描き直しの重さ（作り直しが 1 秒以上かかった回だけ slow-commands.log に残す）
+    const probe = openProbe(view, null, 'reread');
     try {
       const load = view.loads.begin(id);
       view.displayLoad = load;
       // 主の静かな読み直し（loadAndPaint）と同じ読み方: 今持っている窓の続きだけを頼み（差分）、大きい返事は WS の外で受ける（bulk）。
       // 返事は出来事より後に届くが、読み込み（load）を頼む前に始めてあるので、その間の出来事は取り置かれ、streamSeq で流し直される（順序は保たれる）。
-      // 描く行は残さず全部描き直す（retainPlan の items は子の項目＝追加の指示・依頼を含まない並びなので、子の筋の添字と合わない）
+      // 今の画面と同じ先頭の行は残し、変わった行と足した行だけ描き直す（子の筋も、追加の指示・依頼の行を含めた並びで境目を決める。view.planFor）
       const pane = view.historyPane;
       const prev = pane.messages.length ? { messages: pane.messages, presents: pane.presents, base: pane.base, presentBase: pane.presentBase } : null;
       const data = await dependencies.loadHistory({ sessionId: id, live: true }, prev, { window: true, bulk: true });
-      if (!alive() || view.displayLoad !== load) return;
+      if (!alive() || view.displayLoad !== load) { probe?.cancel(); return; }
+      probe?.load(data);
+      const plan = view.planFor(data);   // adopt の前（今描いてある側と読み直した側を比べる）
       view.adopt(data);
-      const res = await view.paint(data, { id, load, quiet: true });
-      if (!res || !alive()) return;
+      const readAt = performance.now();
+      const res = await view.paint(data, { id, load, quiet: true, plan });
+      if (!res || !alive()) { probe?.cancel(); return; }
+      probe?.build(performance.now() - readAt);
       view.finish(res, { quiet: true });
+      probe?.shown();
       dependencies.noteShown(id, data?.shownAt);
       settleModalChild(mc, data);
       if (load.syncHistory) mc.syncAgain = true;   // 流し直しの間にターンが終わった（主の loadAndPaint の後と同じ。下の finally がもう 1 回読む）
       dependencies.modalToc.refresh();   // 筋が作り直されたので、会話内検索の印を待たずに付け直す（開いていれば。debounce の間だけ印が消えるのを避ける）
-    } catch { /* 読み直しが切れただけなら今の表示を残す */ }
+    } catch { probe?.cancel(); /* 読み直しが切れただけなら今の表示を残す */ }
     finally {
       mc.syncing = false;
       const syncForce = mc.syncForce === true;
@@ -1154,27 +1168,113 @@ export function createClientWorkDetail(dependencies) {
     }
   }
 
-  async function taskThread(item) {
-    if (item.host) return hostTaskThread(item);
+  /**
+   * 完了した Pleiad タスクの子の会話。末尾の窓だけを読み、2 回目からは持っている分の続きだけを頼む（会話の欄・サブエージェントと同じ。web/history-sync.mjs）。
+   * 筋は前に描いたものへ同じ発言の行を残したまま足した・変わった行だけを当てる（paintTask）。上へ巻いたら手前を足す（loadTaskOlder）。
+   * ?childThread=reread の診断のときだけ、これまでどおり全量を読んで作り直す
+   */
+  async function taskThread(item, probe = null, marks = {}) {
+    if (item.host) return hostTaskThread(item, probe, marks);
     const view = dependencies.bg.view;
+    const body = dependencies.$('workBody');
     // 出来事の見張りは読み込みより先に送る（同じ WebSocket なので順に届く）。読み込みの間に子が出した出来事を落とさず、読み込みの後に追いかけられる
-    dependencies.$('workBody').dataset.sessionId = item.childId;
-    dependencies.$('workBody').dataset.paneKind = 'task';
+    body.dataset.sessionId = item.childId;
+    body.dataset.paneKind = 'task';
     syncModalWatch();
+    const full = childThreadRenderer() === 'reread';
+    const held = !full && view?.task?.childId === item.childId && view.taskThread?.parentNode === body ? view.task : null;
+    const prev = held ? { messages: held.saved, presents: held.savedPresents, base: held.base, presentBase: held.presentBase } : null;
     const [data, instructionData] = await Promise.all([
-      dependencies.conversationSupport.childTimeline(item.childId), dependencies.conversationSupport.instructions(item.taskId),
+      full ? dependencies.conversationSupport.childTimeline(item.childId)
+        : dependencies.loadHistory({ sessionId: item.childId, live: true }, prev, { window: true, bulk: true }),
+      dependencies.conversationSupport.instructions(item.taskId),
     ]);
+    probe?.load(data);
+    marks.readAt = performance.now();
     dependencies.workComposer?.offerDraft(item.childId, data.draft);
     if (data.contextWindow) { childContext.set(item.childId, data.contextWindow); syncWorkContext(); }
     const live = streamMessages(data.stream?.events, { backend: item.backend, model: item.model, initialMessageId: data.initialMessageId });
-    const messages = [...(data.messages ?? []), ...live.messages];
-    const th = dependencies.readonlyThread(messages, { presents: [...(data.presents ?? []), ...live.presents], backend: item.backend, prompt: item.request, live: item.live, item,
-      sessionId: item.childId, instructions: instructionData.instructions ?? [] });
+    const saved = data.messages ?? [];
+    const savedPresents = data.presents ?? [];
+    const base = Number.isInteger(data.base) ? data.base : 0;
+    const next = {
+      childId: item.childId, saved, savedPresents, base, presentBase: Number.isInteger(data.presentBase) ? data.presentBase : 0,
+      messages: [...saved, ...live.messages], presents: [...savedPresents, ...live.presents],
+      // 手前を足した境目（loadTaskOlder）は、窓の中に残る分だけ持ち越す（前からある行のまとまりと鍵を変えない）
+      splits: (held?.splits ?? []).filter(at => at > base), instructions: instructionData.instructions ?? [],
+    };
+    const th = paintTask(view, item, next, marks, { reuse: !full });
     // 子が承認を待っていれば、ここで答えられる（子の会話へ移らなくてよい）。同じ承認は依頼元の会話にも中継されている
     if (view === dependencies.bg.view) paintDetailWaitingCards(th, item, view);
     if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
     if (item.notification === 'unknown') th.append(dependencies.wrap(el('div', 'm sys', t('dialog.tasks.notificationUnknown'))));
     return th;
+  }
+
+  /**
+   * タスクの子の筋を描く。前に描いた筋が本文にあれば、それへ同じ発言の行を残したまま足した・変わった行だけを当てて返す
+   * （readonlyThread の into）。無ければ新しい筋を返す（呼ぶ側が本文に置く）
+   */
+  function paintTask(view, item, next, marks = {}, { reuse = true } = {}) {
+    const body = dependencies.$('workBody');
+    const into = reuse && view?.taskThread?.parentNode === body ? view.taskThread : null;
+    const focus = into ? markFocus(body, document.activeElement) : null;
+    if (into) marks.bottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    const th = dependencies.readonlyThread(next.messages, { presents: next.presents, backend: item.backend,
+      prompt: next.base ? null : item.request, live: item.live, item, sessionId: item.childId,
+      instructions: next.instructions, base: next.base, reuse: true, into, splits: next.splits });
+    if (view) Object.assign(view, { task: next, taskThread: th });
+    // 変わった行にフォーカスがあったときだけ、作り直した行の同じ場所へ戻す（残った行のフォーカスはそのまま）
+    if (focus && !body.contains(document.activeElement)) restoreFocus(body, focus);
+    taskPull ??= watchPullUp(body, { check: maybeTaskOlder, atBottom: () => body.scrollHeight - body.scrollTop - body.clientHeight < 40 });
+    return th;
+  }
+
+  // タスクの子の筋の手前も、人が上へ巻いたときだけ読む（web/pull-up.mjs。会話の欄・サブエージェントと同じ）。本文（workBody）は閉じても残るので、見張りは 1 つ
+  let taskPull = null;
+  /** 先頭からこの距離（px）より上にいるときに手前を読む（会話の欄の OLDER_REACH と同じ考え） */
+  const TASK_OLDER_REACH = 900;
+
+  function maybeTaskOlder() {
+    const view = dependencies.bg.view, body = dependencies.$('workBody');
+    if (!taskPull?.pulled || !view?.task || view.task.base <= 0 || view.busy || view.taskOlderFail === view.task.base) return;
+    if (!dependencies.$('workDialog').open || view.taskThread?.parentNode !== body || body.scrollTop > TASK_OLDER_REACH) return;
+    loadTaskOlder(view);
+  }
+
+  /** 窓の手前を 1 まとまり読んで筋の上に足す。見ていた行の画面上の位置は保つ。読み直し（refreshDetail）とは view.busy で重ねない */
+  async function loadTaskOlder(view) {
+    const body = dependencies.$('workBody');
+    const held = view.task, item = view.item;
+    const older = { before: held.base, presentBefore: held.presentBase ?? 0, count: WINDOW_MESSAGES, bytes: WINDOW_BYTES, check: anchorSig(held.saved[0]) };
+    view.busy = true;
+    try {
+      const data = await dependencies.conversationSupport.childTimeline(item.childId, { older, bulk: true });
+      if (dependencies.bg.view !== view || view.task !== held || view.taskThread?.parentNode !== body) return;
+      const joined = joinOlder({ messages: held.saved, presents: held.savedPresents, base: held.base, presentBase: held.presentBase }, data, older);
+      // 手前が書き換わった（つながらない）: 読み直す。同じ位置からは、人が巻き直しても続けて頼まない
+      if (!joined) { view.taskOlderFail = held.base; view.pendingRefresh = true; return; }
+      const restore = holdRows(body, view.taskThread);
+      paintTask(view, item, { ...held, saved: joined.messages, savedPresents: joined.presents, base: joined.base, presentBase: joined.presentBase,
+        messages: [...joined.messages, ...held.messages.slice(held.saved.length)],
+        presents: [...joined.presents, ...held.presents.slice(held.savedPresents.length)],
+        // 前の窓の先頭から新しいまとまりにする。手前とまとめ直すと境目がずれ、前からある行が全部作り直しになる（見ていた行も消える）
+        splits: [...(held.splits ?? []), held.base] }, {}, { reuse: true });
+      restore();
+      // 筋へ当て直すと承認のカードの行が外れるので、同じカードを移し直す（paintDetailWaitingCards）
+      if (view === dependencies.bg.view) paintDetailWaitingCards(view.taskThread, item, view);
+    } catch {
+      view.taskOlderFail = held.base;
+    } finally {
+      view.busy = false;
+      if (dependencies.bg.view === view && view.pendingRefresh) {
+        view.pendingRefresh = false;
+        queueMicrotask(() => refreshDetail({ force: true }));
+      } else {
+        flushDetailSettled(view);
+        if (dependencies.bg.view === view) requestAnimationFrame(() => maybeTaskOlder());
+      }
+    }
   }
 
   function initializeDetail() {

@@ -25,7 +25,7 @@ const ALLOWED_KINDS = new Set([
   'history-open',
 ]);
 // 会話を開いて最新が見えるまで（history-open）の欄。押した所・窓・道（中継か）と、時間の内訳
-const HISTORY_PANES = new Set(['child', 'main', 'subagent']);
+const HISTORY_PANES = new Set(['child', 'task', 'host', 'main', 'subagent']);
 const HISTORY_ENTRIES = new Set(['card', 'list', 'thread', 'tool', 'other']);
 const HISTORY_PHASES = new Set(['open', 'reread']);
 const HISTORY_MS_KEYS = ['serverMs', 'replyMs', 'buildMs', 'longTaskMs', 'longTaskMaxMs'];
