@@ -346,6 +346,23 @@ test('the registered list and body share the route and the list can close the na
   expect(props.onListChange).toHaveBeenCalledWith(false);
 });
 
+test('a list row can pass the destination host to the route change, and omits it otherwise', () => {
+  const { props } = renderFrame({
+    route: { area: 'chats', path: [] },
+    areas: [{ id: 'chats', label: 'Chats', icon: null,
+      List: ({ navigate }: FrameSectionProps) => <>
+        <button onClick={() => navigate(['s_dup'], { hostId: 'local' })}>Open local</button>
+        <button onClick={() => navigate(['s_plain'])}>Open plain</button>
+      </>,
+      Body: ({ path }: FrameSectionProps) => <p>{path[0]}</p>,
+    }],
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Open local' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_dup'] }, { hostId: 'local' });
+  fireEvent.click(screen.getByRole('button', { name: 'Open plain' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'chats', path: ['s_plain'] });
+});
+
 // 見出しのアイコンのボタン（ベル・一覧を閉じる）は、印の svg をボタンの直下に置く。span で包むと字の行の下の線に乗り、
 // 題の字より 2〜3px 上に見える（React へ移したときに一度戻った。12-02 のオーナーの報告）
 test('the list header icon buttons hold their icons directly, so they line up with the title', () => {
