@@ -10605,7 +10605,7 @@ function makeBotHost() {
     // bot のアカウントを、送った会話（Codex・OpenCode）では次のターンの予約にする。人の既定には覚えない
     reserveAccount: (sessionId, account) => reserveTurnSettings({ sessionId, account, keepPrefs: true }),
     // 入力欄で選んだ作業場所を、いる会話へ効かせる（次のターンの予約と「子にも許可」。channels.setThreadPlace。フォルダーは dispatch が先に通している）
-    reserveCwd: (sessionId, cwd) => reserveTurnSettings({ sessionId, cwd }),
+    reserveCwd: (sessionId, cwd) => reserveTurnSettings({ sessionId, cwd, keepPrefs: true }),
     setChildHosts: (sessionId, hosts) => changeChildHosts(sessionId, hosts, { via: 'ui' }),
   });
 }
@@ -10753,7 +10753,19 @@ async function prepareTurn(args, hooks, compactionRevision) {
   // 予約しておいた承認モードが、自動で選んだエージェントの語彙に無ければ使わない（下で前のモードの強さから選び直す）。
   // 自動で選ぶ会話では、送信が運ぶ承認モード（args.mode）も使わない（人が選ぶのは予約か会話の保存値）
   const autoVocab = auto ? getBackend(auto.target.backend)?.modes() : null;
-  const reserved = auto ? { ...userReserved, ...auto.target, ...(userReserved?.mode && autoVocab && !autoVocab[userReserved.mode] ? { mode: undefined } : {}) } : userReserved;
+  let reserved = auto ? { ...userReserved, ...auto.target, ...(userReserved?.mode && autoVocab && !autoVocab[userReserved.mode] ? { mode: undefined } : {}) } : userReserved;
+  // bot の会話に予約された作業場所は、ターンの始まりに実パスで確かめ直す（選んだ後に bot のフォルダーから外れていたら予約を打ち消し、今のフォルダーのまま動かす）
+  if (sessionId && reserved?.cwd && botHost && (await store.get(sessionId).catch(() => null))?.bot) {
+    if (!(await botHost.reservedCwdAllowed(sessionId, reserved))) {
+      const { cwd: _drop, ...rest } = reserved;
+      reserved = rest;
+      if (userReserved?.cwd && !args?.settings) {
+        const next = Object.keys(rest).length ? rest : null;
+        await store.setSessionData(sessionId, 'nextSettings', next, { durable: true }).catch(() => {});
+        emitGlobal({ type: 'nextSettings', sessionId, nextSettings: next });
+      }
+    }
+  }
   const priorMode = auto && sessionId ? (await store.get(sessionId)).mode : null;   // エージェントを替える前の会話の承認モード
   assertBackendAllowed(reserved?.backend);
   if (args?.settings && !getBackend(reserved.backend)) throw new Error(t('turn.reservedInvalid'));

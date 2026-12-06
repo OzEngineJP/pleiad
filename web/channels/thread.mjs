@@ -104,9 +104,18 @@ export function createThread(host) {
     // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
     kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts },
     place: {
+      onOpen: () => {
+        const sid = receiverSession()?.sessionId;
+        if (sid) ensureChildHosts(sid, { force: true });
+      },
       onCwd: (path) => savePlace({ cwd: path }),
       onChildHost: (hostId, allowed) => {
-        const next = new Set(childHostIds());
+        const bot = receiver();
+        const session = bot ? receiverSession() : null;
+        if (!bot || !session || bot.plain) return;
+        const view = childHostsView(bot, session, placeHosts());
+        if (view.childDisabled) return;
+        const next = new Set(view.childHostIds);
         if (allowed) next.add(hostId); else next.delete(hostId);
         savePlace({ childHosts: [...next] });
       },
@@ -133,6 +142,27 @@ export function createThread(host) {
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
   });
 
+  /** 会話ごとの「子にも許可」の読み込み結果（sessionId → { status, hosts, seq }。null は一覧未設定 = 制限なし） */
+  const childHostsCache = new Map();
+  let childHostsSeq = 0;
+
+  function ensureChildHosts(sessionId, { force = false } = {}) {
+    if (!sessionId || typeof host.invoke !== 'function') return;
+    const current = childHostsCache.get(sessionId);
+    if (!force && current && (current.status === 'loading' || current.status === 'loaded')) return;
+    const seq = ++childHostsSeq;
+    childHostsCache.set(sessionId, { status: 'loading', hosts: current?.hosts, seq });
+    host.invoke('sessions.childHosts', { sessionId }).then((got) => {
+      if (childHostsCache.get(sessionId)?.seq !== seq) return;
+      childHostsCache.set(sessionId, { status: 'loaded', hosts: Array.isArray(got?.hosts) ? got.hosts : null, seq });
+      if (S.ready && S.threadId) composer.refresh();
+    }, () => {
+      if (childHostsCache.get(sessionId)?.seq !== seq) return;
+      childHostsCache.set(sessionId, { status: 'error', hosts: current?.hosts, seq });
+      if (S.ready && S.threadId) composer.refresh();
+    });
+  }
+
   /**
    * 入力欄の作業場所ボタン（承認済み 2026-12-06）。メインは「この PC」に固定（data-locked）、出すのは受ける bot が触れてよいフォルダーだけ。
    * 承認モードが Bypass（範囲を限れない）なら「すべてのフォルダー」を選んだ形にして、登録済みの行は薄字で残す
@@ -144,22 +174,71 @@ export function createThread(host) {
     places.warm([bot]);   // 会話があると receiverSession は取りに行かない。Bypass かどうかはモードの一覧が要る（取れたら onReady で描き直す）
     const hosts = placeHosts();
     const choice = S.thread?.placeChoice?.[bot.id];
+    const child = childHostsView(bot, session, hosts);
     return {
       hostName: hosts[0]?.name ?? '',
       cwd: choice?.cwd ?? session.cwd,   // 選んだフォルダーは次のターンから使われる（保存は channels.setThreadPlace）
       allowedFolders: (bot.folders ?? []).map((f) => ({ path: f.path, accessLabel: f.access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro') })),
       unlimitedFolders: places.isUnlimited(bot),
-      place: { hosts, mainHostId: hosts[0]?.id ?? 'local', childHostIds: childHostIds(), mainLocked: true, childDisabled: hosts.length < 2 || !S.threadId },
+      place: {
+        hosts,
+        mainHostId: hosts[0]?.id ?? 'local',
+        childHostIds: child.childHostIds,
+        mainLocked: true,
+        childDisabled: child.childDisabled,
+        ...(child.summaryNote ? { summaryNote: child.summaryNote } : {}),
+        ...(child.explanation ? { explanation: child.explanation } : {}),
+      },
     };
   }
 
   const placeHosts = () => pickerHosts({ local: host.localHost?.() ?? { id: 'local', name: '' }, remoteHosts: host.remoteHosts?.() ?? null, plusHosts: host.plusHosts?.() ?? null });
 
-  /** 「子にも許可」のホスト。選んでいなければ制限なし（bot の会話はふだん一覧を持たない）なので、メイン以外の全部が許可の形 */
-  function childHostIds() {
-    const bot = receiver();
-    const saved = bot ? S.thread?.placeChoice?.[bot.id]?.childHosts : null;
-    return saved ?? placeHosts().slice(1).map((h) => h.id);
+  /**
+   * 「子にも許可」の画面の状態。
+   * 会話が無い新しいスレッドは未選択なら []（0 台）。既存の会話は sessions.childHosts を読み、一覧が無い（null）ときは全ホストに展開せず「子への制限なし」で表示する
+   */
+  function childHostsView(bot, session, hosts) {
+    const mainHostId = hosts[0]?.id ?? 'local';
+    const noOtherHosts = hosts.length < 2 || !S.threadId;
+    if (!session.sessionId) {
+      const saved = S.thread?.placeChoice?.[bot.id]?.childHosts;
+      return {
+        childHostIds: Array.isArray(saved) ? saved.filter((id) => id !== mainHostId) : [],
+        childDisabled: noOtherHosts,
+      };
+    }
+    const entry = childHostsCache.get(session.sessionId);
+    if (!entry) ensureChildHosts(session.sessionId);
+    const latest = childHostsCache.get(session.sessionId);
+    if (latest?.hosts !== undefined) {
+      if (latest.hosts === null) {
+        return {
+          childHostIds: [],
+          childDisabled: noOtherHosts,
+          summaryNote: t('ui:composer.place.childUnrestricted'),
+          explanation: t('ui:composer.place.childUnrestrictedNote'),
+        };
+      }
+      return {
+        childHostIds: latest.hosts.filter((id) => id !== mainHostId),
+        childDisabled: noOtherHosts,
+      };
+    }
+    if (latest?.status === 'error') {
+      return {
+        childHostIds: [],
+        childDisabled: true,
+        summaryNote: t('ui:composer.place.childLoadFailedSummary'),
+        explanation: t('ui:composer.place.childLoadFailed'),
+      };
+    }
+    return {
+      childHostIds: [],
+      childDisabled: true,
+      summaryNote: t('ui:composer.place.childLoadingSummary'),
+      explanation: t('ui:composer.place.childLoading'),
+    };
   }
 
   /** 入力欄の作業場所の選びを保存する（フォルダー・子にも許可）。断られたら入力欄の下に出し、画面は保存済みの形へ戻す */
@@ -167,6 +246,11 @@ export function createThread(host) {
     const bot = receiver();
     if (!bot || !S.threadId) return Promise.resolve();
     return host.invoke('channels.setThreadPlace', { channelId: S.channelId, threadId: S.threadId, botId: bot.id, ...choice })
+      .then((res) => {
+        if (choice.childHosts !== undefined && res?.sessionId) {
+          childHostsCache.set(res.sessionId, { status: 'loaded', hosts: Array.isArray(res.childHosts) ? res.childHosts : null, seq: ++childHostsSeq });
+        }
+      })
       .catch((err) => composer.say(t('channels:thread.place.saveFailed', { error: err?.message ?? String(err) }), true))
       .finally(() => composer.refresh());
   }
@@ -794,7 +878,7 @@ export function createThread(host) {
   function reset() {
     Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map() });
     answerTarget = null; answerOpener = null; paintAnswerTarget();
-    toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
+    toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHostsCache.clear();
     perms.replaceChildren();
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
@@ -1307,7 +1391,12 @@ export function createThread(host) {
       if (!S.ready) { S.queue.push(ev); return; }
       const idle = S.thread?.state !== 'idle' && ev.thread.state === 'idle';
       const retitled = (S.thread?.title ?? '') !== (ev.thread.title ?? '');
+      const placeChanged = JSON.stringify(S.thread?.placeChoice ?? null) !== JSON.stringify(ev.thread.placeChoice ?? null);
       S.thread = { autoTitle: S.thread?.autoTitle, ...ev.thread };
+      if (placeChanged) {
+        const sid = receiverSession()?.sessionId;
+        if (sid) ensureChildHosts(sid, { force: true });
+      }
       paintRdiv();
       if (threadReadOnly()) composer.edit.end({ restore: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));

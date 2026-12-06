@@ -66,6 +66,7 @@ try {
   assert.equal(page.posts.filter(row => row.turn?.botId === owl.id).length, 1);
   const owlSession = (await sessions(root.id))[0];
   assert.equal(owlSession.cwd, selected);
+  assert.deepEqual((await call('sessions.childHosts', { sessionId: owlSession.id })).hosts, [], 'a new bot thread conversation started by a human post begins with 0 child hosts');
   const history = (await client.cmd('loadSession', { sessionId: owlSession.id })).messages;
   assert.equal(history.filter(row => row.kind === 'channelEvent' && row.postId === root.id && !row.snapshot).length, 1);
 
@@ -209,6 +210,35 @@ try {
   await until(async () => (await read(early.id)).threads[0].placeChoice?.[owl.id]?.cwd === registered, 'the folder picked in the composer is saved');
   await tab.locator('[id$="CwdChip"]:visible').filter({ hasText: 'registered' }).waitFor();
   await place(early.id, owl.id, { cwd: null });
+
+  // U-3-3b B: 画面での「子にも許可」表示（0 台の会話は「子への制限なし」を出さず、一覧未設定 null の会話はチャットと同じ「子への制限なし」を出す）
+  await call('sessions.setChildHosts', { sessionId: earlySession.id, hosts: [] });
+  await chip.click();
+  const hostSummary = tab.locator('#thCwdPop .host-picker-summary');
+  await hostSummary.waitFor();
+  await until(async () => !(await hostSummary.textContent())?.includes('読み込み中'), 'child hosts loaded for 0-host session');
+  assert.equal((await hostSummary.textContent())?.includes('子への制限なし'), false, '0-host bot session does not show unrestricted label');
+  await tab.keyboard.press('Escape');
+  await call('sessions.setChildHosts', { sessionId: earlySession.id, hosts: null });
+  await chip.click();
+  await hostSummary.filter({ hasText: '子への制限なし' }).waitFor();
+  await hostSummary.click();
+  await tab.locator('#thCwdPop .host-picker-note').filter({ hasText: '一覧が未設定のため' }).waitFor();
+  await tab.keyboard.press('Escape');
+  await tab.keyboard.press('Escape');
+
+  // U-3-3b A: 会話があるスレッドでフォルダー X を選ぶ → bot のフォルダーから X を外す → 次のターンは X で動かず、予約は打ち消されて今のフォルダーのまま
+  const removableDir = await fs.mkdir(path.join(scratch, 'removable'), { recursive: true }).then(fs.realpath);
+  await call('bots.update', { botId: owl.id, folders: [{ path: registered, access: 'rw' }, { path: removableDir, access: 'rw' }] });
+  await place(early.id, owl.id, { cwd: removableDir });
+  assert.equal((await sessions(early.id))[0].nextSettings?.cwd, removableDir, 'folder X is reserved for the next turn');
+  await call('bots.update', { botId: owl.id, folders: [{ path: registered, access: 'rw' }] });
+  await post('@Owl echo:after folder X removed', { threadId: early.id });
+  await finished(early.id, 3);
+  const afterRemoved = (await sessions(early.id))[0];
+  assert.equal(afterRemoved.cwd, otherDir, 'next turn does not run in removed folder X');
+  assert.equal(afterRemoved.nextSettings ?? null, null, 'disallowed reserved cwd is cancelled');
+  assert.equal((await read(early.id)).threads[0].placeChoice?.[owl.id]?.cwd, undefined, 'stale placeChoice.cwd is cleared');
 
   // 選んだ後に bot の触れてよいフォルダーが変わって外れたら、その選びは使わない（使うときにも実パスで確かめる）。AI の推測の道に戻る
   const elsewhere = await fs.mkdir(path.join(scratch, 'elsewhere'), { recursive: true }).then(fs.realpath);
