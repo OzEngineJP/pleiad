@@ -362,7 +362,9 @@ jobs:
           done < <(find dist-desktop -maxdepth 2 -name '*.app' -print0)
           [ "$count" -eq 1 ] || { echo "Expected one $PLY_MAC_ARCH app, found $count"; exit 1; }
           [ "$(lipo -archs "$app/Contents/MacOS/Pleiad")" = "${PLY_MAC_ARCH/x64/x86_64}" ] || { echo "Pleiad.app is not $PLY_MAC_ARCH"; exit 1; }
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = dev.pleiad.desktop ] || { echo 'Unexpected bundle id'; exit 1; }
           # mac のフィードの名前は版の種類で決まる（β・安定版は latest-mac.yml、α は alpha-mac.yml。desktop/release-channel.cjs）。名前の照合は publish の release-mac-merge.mjs がする
+          # （新しい id の pleiad-mac.yml・pleiad-alpha-mac.yml は CPU ごとのビルドでは作らず、publish がまとめるときに置く）
           compgen -G 'dist-desktop/*-mac.yml' > /dev/null || { echo 'Missing the mac update feed (*-mac.yml)'; exit 1; }
       - name: Remove notarization key
         if: always()
@@ -578,9 +580,13 @@ jobs:
           foreach ($mark in $marks) {
             if (!(Test-Path -LiteralPath $mark) -or (Get-Content -LiteralPath $mark -Raw).Trim() -cne $env:SOURCE_SHA) { throw "Build commit does not match the release commit: $mark" }
           }
-      # CPU ごとの mac のフィード（β・安定版は latest-mac.yml、α は alpha-mac.yml）を 1 つにまとめる（scripts/release-mac-merge.mjs。両 CPU がそろわなければ止まる）
+      # CPU ごとの mac のフィード（β・安定版は latest-mac.yml、α は alpha-mac.yml）を 1 つにまとめる（scripts/release-mac-merge.mjs。両 CPU がそろわなければ止まる）。
+      # 橋の版 N より後なら、まとめた feed は新しい id 用（pleiad-mac.yml・α は pleiad-alpha-mac.yml）で置き、N の zip を前の Release から添え直して旧い id 用の feed（latest-mac.yml・alpha-mac.yml）は N のまま（scripts/mac-bridge-release.mjs）
       - name: Merge macOS builds
         if: needs.mac.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $builds = Join-Path $env:RUNNER_TEMP 'mac-builds'
           $version = $env:RELEASE_TAG -creplace '^(alpha-)?v', ''

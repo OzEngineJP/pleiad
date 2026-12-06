@@ -114,13 +114,15 @@ export default async function test(t) {
     t.ok('onResponse は成功した応答を { method, params, result } で順に見る（initialize が先・途中送信の応答も見る）',
       responses[0] === 'initialize' && responses[1] === 'session/new' && responses.includes('session/prompt'), JSON.stringify(responses));
 
-    // ---- エラー: 断られた依頼は文面を固定にし、decorateError が印だけを足す
+    // ---- エラー: 断られた依頼は、番号と伏せて切った文面（種類に当たれば固定の文言）にし、decorateError が印だけを足す
     const seen = [];
+    // 言語に依らない期待値（番号つきの文面は acp.errors.failed の訳文）
+    const expectedFailed = acpRequestFailure({ code: -32000, message: 'fake devin failure' }, 'Fake', 'x').message;
     const decorated = await open({ decorateError: (reject, info) => { seen.push(info); reject.marked = info.method; } });
     const decoratedSession = (await decorated.call('session/new', { cwd: process.cwd(), mcpServers: [] })).sessionId;
     const failed = await settle(decorated.call('session/prompt', textPrompt(decoratedSession, '[fail]')));
-    t.ok('断られた依頼は固定の文面・wire の code・SAFE_ERROR だけで、wire の message を出さない',
-      failed.error?.message === 'Fake ACP request failed' && failed.error.code === -32000 && failed.error[SAFE_ERROR] === true && !JSON.stringify(failed.error).includes('fake devin failure'),
+    t.ok('断られた依頼は wire の code・SAFE_ERROR と、番号つきの文面（届いた message を伏せて切ったもの）を持ち、data は載せない',
+      failed.error?.message === expectedFailed && failed.error?.message.includes('fake devin failure') && failed.error.code === -32000 && failed.error[SAFE_ERROR] === true && !Object.hasOwn(failed.error, 'data'),
       JSON.stringify({ code: failed.error?.code, message: failed.error?.message }));
     t.ok('decorateError は { error, method, params } を受け、載せた印が断りのエラーに付く',
       failed.error?.marked === 'session/prompt' && seen.length === 1 && seen[0].error.message === 'fake devin failure' && seen[0].params.sessionId === decoratedSession,
@@ -129,7 +131,7 @@ export default async function test(t) {
     const brokenSession = (await brokenDecorate.call('session/new', { cwd: process.cwd(), mcpServers: [] })).sessionId;
     const brokenFailed = await settle(brokenDecorate.call('session/prompt', textPrompt(brokenSession, '[fail]')));
     t.ok('decorateError が投げても断りは安全なエラーのまま返り、接続は続く（投げた中身は出さない）',
-      brokenFailed.error?.message === 'Fake ACP request failed' && !brokenFailed.error.message.includes('boom') && brokenDecorate.alive === true);
+      brokenFailed.error?.message === expectedFailed && !brokenFailed.error.message.includes('boom') && brokenDecorate.alive === true);
 
     // ---- vendorKinds（プロバイダ固有の構造化種別）。文面の判定は共通
     const vendorKinds = { 'vendor/kind': { out_of_credit: 'usageExhausted' } };
@@ -144,15 +146,15 @@ export default async function test(t) {
     const kinded = await reply(quota, { code: -32000, message: 'wire', data: { 'vendor/kind': 'out_of_credit' } });
     const unkinded = await reply(plain, { code: -32000, message: 'wire', data: { 'vendor/kind': 'out_of_credit' } });
     t.ok('vendorKinds を渡した口だけが、固有の構造化種別を使い切りの文面にする（渡さない口は固定の文面のまま）',
-      expectedExhausted !== 'fallback' && kinded?.message === expectedExhausted && unkinded?.message === 'Fake ACP request failed',
+      expectedExhausted !== 'fallback' && kinded?.message === expectedExhausted && unkinded?.message === acpRequestFailure({ code: -32000, message: 'wire' }, 'Fake', 'x').message && unkinded.message.includes('wire'),
       JSON.stringify({ kinded: kinded?.message, unkinded: unkinded?.message }));
     const limited = await reply(plain, { code: 429, message: 'Too Many Requests' });
     t.ok('429・402・quota の文面の判定はどの口にも共通（固有の設定が要らない）',
-      limited?.message !== 'Fake ACP request failed' && limited.message === acpRequestFailure({ code: 429, message: 'Too Many Requests' }, 'Fake', 'x').message, limited?.message);
+      !limited?.message.includes('Too Many Requests') && limited.message === acpRequestFailure({ code: 429, message: 'Too Many Requests' }, 'Fake', 'x').message, limited?.message);
     const devinKind = new DevinAcp({ command: [process.execPath, fake] });
     t.ok('Devin の vendorKinds は cognition.ai/errorKind の resource_exhausted を使い切りにする',
       acpRequestFailure({ code: -32000, message: 'x', data: { 'cognition.ai/errorKind': 'resource_exhausted' } }, 'Devin', 'f', { vendorKinds: devinKind.vendorKinds }).message !== 'f'
-        && acpRequestFailure({ code: -32000, message: 'x', data: { 'cognition.ai/errorKind': 'resource_exhausted' } }, 'Devin', 'f').message === 'f');
+        && acpRequestFailure({ code: -32000, message: 'x', data: { 'cognition.ai/errorKind': 'resource_exhausted' } }, 'Devin', 'f').message !== acpRequestFailure({ code: -32000, message: 'x', data: { 'cognition.ai/errorKind': 'resource_exhausted' } }, 'Devin', 'f', { vendorKinds: devinKind.vendorKinds }).message);
     await devinKind.close();
 
     // ---- 通知の処理が投げたとき・既定の依頼の処理

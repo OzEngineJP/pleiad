@@ -12,7 +12,9 @@
     "errors": {
       "usageExhausted": "{{agent}} から利用残高または利用枠が不足しているとの応答がありました。現在の使用状況を確認し、時間を置いてから再送してください。",
       "paymentRequired": "{{agent}} から支払いが必要との応答がありました（HTTP 402）。請求と利用残高を確認してから、もう一度送信してください。",
-      "rateLimited": "{{agent}} のリクエスト制限に達しました。時間を置いてから、もう一度送信してください。"
+      "rateLimited": "{{agent}} のリクエスト制限に達しました。時間を置いてから、もう一度送信してください。",
+      "failed": "{{agent}} の ACP リクエストが失敗しました（エラー番号 {{code}}）: {{detail}}",
+      "failedWithId": "{{agent}} の ACP リクエストが失敗しました（エラー番号 {{code}}、{{idName}} {{id}}）: {{detail}}"
     }
   },
   "claudeSdk": {

@@ -47,7 +47,9 @@ if ($BuildOnly) {
 }
 $platforms = 'windows'
 if ($MacAssets) {
-  $macFiles = @(Get-ChildItem -LiteralPath $MacAssets -File | Where-Object { $_.Name -match '\.(dmg|zip|blockmap)$' -or $_.Name -eq $macFeed })
+  # every *-mac.yml (feed names come only from desktop/mac-feeds.cjs via desktop/release-channel.cjs; scripts/release-artifacts.mjs validates each and rejects another kind's feeds).
+  # $macFeed is the old bundle id's feed of this kind (latest-mac.yml / alpha-mac.yml); the new bundle id's feed (pleiad-mac.yml / pleiad-alpha-mac.yml) is separate and the old id's feed then stays on the bridge version, whose zips are re-attached (scripts/mac-bridge-release.mjs)
+  $macFiles = @(Get-ChildItem -LiteralPath $MacAssets -File | Where-Object { $_.Name -match '\.(dmg|zip|blockmap)$' -or $_.Name -like '*-mac.yml' })
   if (!($macFiles | Where-Object Name -eq $macFeed)) { throw "macOS assets are missing $macFeed." }
   foreach ($file in $macFiles) {
     $destination = Join-Path release-assets $file.Name
