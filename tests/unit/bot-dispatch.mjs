@@ -367,6 +367,30 @@ export default async function (t) {
           && removedSessions.length === 1 && Boolean(failNotice) && failNotice.text.includes('disk full'),
           JSON.stringify({ startedDiff: w.started.length - startedBeforeD, th: w.threads['c_1/p_d_fail'], removedSessions, failNotice }));
       }
+      // U-3-3b 直し 1: 置き換え（上限で候補が替わる）は元の会話の「子にも許可」をそのまま引き継ぐ。placeChoice で広げ直さない（null も null のまま）
+      for (const narrowed of [true, false]) {
+        const w = world('none', { realStart: true });
+        const bot = await w.d.bots.get({ botId: 'b_1' });
+        bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
+        w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+        w.d.bots.createSession = async () => { w.sessions.s2 = { bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } }; return { sessionId: 's2' }; };
+        const calls = [];
+        w.host.setChildHosts = async (sid, hosts) => { calls.push({ sid, hosts }); w.sessions[sid].childHosts = hosts === null ? null : { hosts }; };
+        // 人が子 3 台を許可（placeChoice）→ AI が 1 台に絞った（narrowed）／一覧が無いまま（null）
+        w.threads['c_1/p_root'].placeChoice = { b_1: { childHosts: ['a', 'b', 'c'] } };
+        if (narrowed) w.sessions.s1.childHosts = { hosts: ['a'] };
+        w.turns.delete('s1');
+        await w.d.onPosted(w.posts[0], w.channel);
+        await until(() => w.d.activeCount() === 1, { label: '置き換えの試験で bot が応答を始める' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit' } });
+        await tick();
+        t.ok(narrowed ? 'U-3-3b 直し 1: 絞った後の置き換えで「子にも許可」が広がらない（元の会話の 1 台のまま）'
+          : 'U-3-3b 直し 1: 一覧が無い（null）会話の置き換えは placeChoice へ落ちず、一覧を設定しない（null のまま）',
+        w.threads['c_1/p_root'].sessions.b_1 === 's2'
+          && (narrowed ? calls.length === 1 && JSON.stringify(calls[0]) === JSON.stringify({ sid: 's2', hosts: ['a'] })
+            : calls.length === 0 && w.sessions.s2.childHosts === undefined),
+        JSON.stringify({ calls, sessions: w.threads['c_1/p_root'].sessions }));
+      }
       // チャンネルの「ここでの決まり」（memo）: 受け取っていない・変わった・取り直し（圧縮）のときだけ、末尾の文脈の包みで渡す。指示ではなく材料として包む
       {
         const w = world('none', { memoryNotes: ['<pleiad-memory-core>核</pleiad-memory-core>', '<pleiad-turn-context>末尾</pleiad-turn-context>'] });

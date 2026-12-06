@@ -974,13 +974,14 @@ ${text}`;
       if (closed || controller.signal.aborted || (post && (!await allowed() || await threadStopped(channel.id, threadId)))) return;
       const rootText = threadId === post?.id ? post.text : (await channels.getPost({ channelId: channel.id, postId: threadId }).catch(() => null))?.text ?? '';
       const made = await bots.createSession({ botId: bot.id, channel, threadId, kind, ...(routineId ? { routineId } : {}), rootText, selection, ...(backend ? { backend } : {}), ...(cwd ? { cwd } : {}) });
-      // 「子にも許可」の初期値: 先に人が選んだ一覧があればそれ、置き換えなら元の会話の一覧、人が画面から投稿して始まる新しいスレッド会話は []（0 台）。
+      // 「子にも許可」の初期値: 置き換え（existing）なら元の会話の一覧をそのまま（null も含む。あとから絞った許可を placeChoice で広げ直さない）。
+      // 最初の会話なら、先に人が選んだ一覧があればそれ、人が画面から投稿して始まる新しいスレッド会話は []（0 台）。
       // ルーティン・AI・CLI が始める会話は null（制限なし）のまま。反映に失敗したら開く側に倒さず、最初のターンを始めずに理由をスレッドへ出す
       const savedChildHosts = th?.placeChoice?.[bot.id]?.childHosts;
-      const existingChildHosts = existing ? (await host.store?.get?.(existing).catch(() => null))?.childHosts?.hosts : null;
-      const initialChildHosts = Array.isArray(savedChildHosts) ? savedChildHosts
-        : Array.isArray(existingChildHosts) ? existingChildHosts
-        : (!existing && kind === 'thread' && post?.author?.kind === 'human' ? [] : null);
+      const existingHosts = existing ? (await host.store?.get?.(existing).catch(() => null))?.childHosts?.hosts : null;
+      const initialChildHosts = existing ? (Array.isArray(existingHosts) ? existingHosts : null)
+        : Array.isArray(savedChildHosts) ? savedChildHosts
+        : (kind === 'thread' && post?.author?.kind === 'human' ? [] : null);
       if (initialChildHosts !== null && host.setChildHosts) {
         try {
           await host.setChildHosts(made.sessionId, initialChildHosts);
