@@ -17,7 +17,8 @@
 //   同じ文・忘れた記憶かどうかは、渡した分ではなく全件（保存だけ・忘れた記憶を含む）を見る memory.write がコードで調べる。付け直しは変更記録に migration（nightly:<日付>）と理由が残る。
 //
 // 夜の整理で使う渡し場面の振り分け（core/memory/sort.mjs）:
-//   夜の整理（予定の回と「今すぐ整理」。会話ごとの scoped の回は除く）の最後に、段の無い記憶を 1 回につき 10 束（500 件）まで内部呼出し（kind = sort）へ渡す。
+//   夜の整理（予定の回と「今すぐ整理」。会話ごとの scoped の回は除く）の最後に、自動で整理している bot の段の無い記憶だけを、
+//   その記憶を持つ bot の払い先と接続先ごとに分けて 1 回につき 10 束（500 件）まで内部呼出し（kind = sort）へ渡す（学びを切った・止めた bot の記憶は触らない）。
 //   止め方は夜の整理のスイッチ 1 つ（OFF・世代替わりで次の束へ進まない）。人が始める口・止める口は無い。夜の整理の停止（halted）・失敗の数には数えない
 //   （振り分けの失敗は、その晩の振り分けを打ち切るだけ。次の晩に続きから）。
 //   1 束は 50 件・約 8000 トークン。最初に既存の約束を保存だけにする移行（memory.archiveLegacyPromises。何度でも同じ）を行う。
@@ -36,6 +37,7 @@ import { prepareMessages } from '../history.mjs';
 import { agentT } from '../i18n.mjs';
 import { canonicalWorkspace } from '../git-root.mjs';
 import { MemoryError } from './guard.mjs';
+import { isLayer } from './store.mjs';
 import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 import { SORT_BATCH_ITEMS, sortItemOf, sortBatchOf, sortPrompt, parseSortAnswer, workspaceOfSources, decideTier } from './sort.mjs';
 import { NIGHTLY_TIER_CHANGES, nightlyItemOf, nightlyMemoryBudget, selectNightlyCandidates, parseTierChanges, decideNightlyTier } from './nightly.mjs';
@@ -163,8 +165,8 @@ const clip = (text) => { const a = [...String(text ?? '')]; return a.length > ST
 const timeOf = (value) => { const n = typeof value === 'number' ? value : Date.parse(value ?? ''); return Number.isFinite(n) ? n : 0; };
 // status: 最後の結果 lastResult { at, read, changed, retiered（段を付け直した数）, deferred, scoped? }・その日の予定を飛ばした印 skip { due, reason, count, at }
 // （count は予定の回の数。同じ回を毎分数えない）・失敗 failure { at, message, count, retryAt }。成功で skip と failure を消す。
-// billingSkips は、払い先が理由で飛ばしている群の記録 { <払い先の鍵>: { kind: 'personal'|'org', code, since } }（status() には鍵を出さず、
-// 種類ごとの数・断りのコード・飛ばし始めた時刻だけを billingSkipped として返す。投稿の本文・秘密は持たない）
+// billingSkips は、払い先が理由で飛ばしている群の記録 { '<払い先の鍵>\0<接続先 id>': { kind: 'personal'|'org', code, since } }（旧版の '<払い先の鍵>' も読む。
+// status() には鍵を出さず、種類ごとの数・断りのコード・飛ばし始めた時刻だけを billingSkipped として返す。投稿の本文・秘密は持たない）
 const emptyStatus = () => ({ lastResult: null, skip: null, failure: null, halted: null, billingSkips: null });
 const emptyState = () => ({ version: 1, cursor: { sessions: {}, posts: {} }, payerCursors: {}, lastRunAt: 0, status: emptyStatus() });
 const cleanTime = (value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value ?? '') ? value : DEFAULT_LEARN_AT;
@@ -242,7 +244,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     return { ...prefs,
       memoryAutoLearn: rows.length > 0, memoryLearnPaused: rows.length > 0 && live.length === 0,
       memoryLearnAt: [...live, ...rows].map((bot) => bot.memory.at).sort()[0] ?? DEFAULT_LEARN_AT,
-      memoryLearnBackend: live.map((bot) => bot.memory.backend).find(Boolean) ?? '',
+      memoryLearnBackend: '',
       memoryLearnFrom: sinces.length ? Math.max(...sinces) : 0, memoryLearnFloor: sinces.length ? Math.min(...sinces) : 0,
       learnBots: new Map(live.map((bot) => [bot.id, { ...bot.memory, workspaceId: bot.workspaceId ?? null,
         ...(bot.workspaceUnavailable === true ? { workspaceUnavailable: true } : {}) }])) };
@@ -340,8 +342,17 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   }
 
   // 記憶の整理の AI の料金は、整理する bot のワークスペースが払う（pulse・threadCwd と同じ形）。
-  // 払い先の違う bot を 1 回の呼び出しに混ぜられないので、夜の整理・振り分けは払い先ごとに分ける。
+  // 払い先・接続先の違う bot を 1 回の呼び出しに混ぜられないので、夜の整理は払い先ごとに、振り分けは払い先と接続先ごとに分ける。
   const billingKey = (billing) => billing.unavailable === true ? 'unavailable' : billing.tenantId ?? 'personal';
+  const defaultBackendId = (prefs) => prefs.backend || host.listBackends()[0]?.id || '';
+  const backendOfBot = (prefs, botId = null) => (prefs.learnBots ? (botId ? prefs.learnBots.get(botId)?.backend : '') || '' : prefs.memoryLearnBackend || '');
+  const backendIdOf = (prefs, botId = null) => backendOfBot(prefs, botId) || defaultBackendId(prefs);
+  const groupBackendOf = (items, basePrefs, learnBots) => (!learnBots ? basePrefs.memoryLearnBackend || ''
+    : items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).map((id) => learnBots.get(id)?.backend).find(Boolean) || '');
+  const groupBackendId = (items, basePrefs, learnBots) => groupBackendOf(items, basePrefs, learnBots) || defaultBackendId(basePrefs);
+  /** 学びの回と振り分けで断り・通った記録を分け合う鍵（払い先と接続先の両方。別の接続先への呼び出しを止めず、別接続先の成功で Plus の飛ばし記録を消さない） */
+  const refusalKey = (payerKey, backendId) => `${payerKey}\0${backendId ?? ''}`;
+  const payerOfRefusalKey = (key) => { const sep = key.indexOf('\0'); return sep >= 0 ? key.slice(0, sep) : key; };
 
   async function botBilling(botId, learnBots = null, cache = new Map()) {
     if (!cache.has(botId)) {
@@ -382,30 +393,35 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     return [...groups.values()];
   }
 
-  /** 振り分ける記憶を、その記憶を持つ bot の払い先ごとに分ける */
-  async function splitMemoriesByBilling(entries, cache = new Map()) {
+  /** 振り分ける記憶を、その記憶を持つ bot の払い先と接続先ごとに分ける */
+  async function splitMemoriesByBilling(entries, prefs, cache = new Map()) {
+    const learnBots = prefs.learnBots ?? null;
     const groups = new Map();
     for (const entry of entries) {
-      const billing = await botBilling(entry.layer, null, cache);
-      const key = billingKey(billing);
-      if (!groups.has(key)) groups.set(key, { billing, entries: [] });
+      const billing = await botBilling(entry.layer, learnBots, cache);
+      const backend = backendOfBot(prefs, entry.layer);
+      const backendId = backend || defaultBackendId(prefs);
+      const key = refusalKey(billingKey(billing), backendId);
+      if (!groups.has(key)) groups.set(key, { key, billing, backend, backendId, entries: [] });
       groups.get(key).entries.push(entry);
     }
     return [...groups.values()];
   }
 
-  async function resolvePayers(learnBots) {
+  async function resolvePayers(learnBots, prefs) {
     if (!learnBots) return null;
     const cache = new Map();
     const payers = new Map();
+    const payerBackends = new Set();
     const botPayer = new Map();
     for (const botId of learnBots.keys()) {
       const billing = await botBilling(botId, learnBots, cache);
       const key = billingKey(billing);
       botPayer.set(botId, key);
       if (!payers.has(key)) payers.set(key, { key, billing });
+      payerBackends.add(refusalKey(key, backendIdOf(prefs, botId)));
     }
-    return { payers, botPayer };
+    return { payers, payerBackends, botPayer };
   }
 
   async function collect(scope = null, { cursor = state.cursor, payerKey = null, botPayer = null, sessionsList = null, channelList = null } = {}) {
@@ -665,7 +681,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const skipped = new Map();
     const failedSources = new Set();
     for (const { group, error } of billingErrors) {
-      skipped.set(billingKey(group.billing), refusalCodeOf(error));
+      skipped.set(refusalKey(billingKey(group.billing), groupBackendId(group.items, basePrefs, learnBots)), refusalCodeOf(error));
       for (const item of group.items) {
         const source = itemSource(item);
         if (source) failedSources.add(source);
@@ -675,8 +691,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   }
 
   async function processGroup(items, basePrefs, mayWrite, tierBudget, runId, learnBots, billing) {
-    const backendOf = learnBots ? items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).map((id) => learnBots.get(id)?.backend).find(Boolean) : null;
-    const prefs = backendOf ? { ...basePrefs, memoryLearnBackend: backendOf } : basePrefs;
+    const prefs = learnBots ? { ...basePrefs, memoryLearnBackend: groupBackendOf(items, basePrefs, learnBots) } : basePrefs;
     const resolver = placeResolver();
     const workspaces = [];
     for (const id of new Set(items.map((item) => item.sessionId).filter(Boolean))) {
@@ -747,7 +762,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     let result, response;
     try {
       if (!(await mayWriteSummary(gen))) return null;   // ask 直前にも確かめる（memory.list 等の await 中に OFF/停止され得る）
-      response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, () => mayWriteSummary(gen), 'episode', billing);
+      const epPrefs = prefs.learnBots ? { ...prefs, memoryLearnBackend: backendOfBot(prefs, botId) } : prefs;
+      response = ask ? await ask(prompt, epPrefs) : await askBackend(prompt, epPrefs, () => mayWriteSummary(gen), 'episode', billing);
       result = parseLearnerJson(String(typeof response === 'string' ? response : response.text).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
       if (typeof result.summary !== 'string' || !result.summary.trim()) throw new Error('learner returned no episode summary');
     } catch (e) {
@@ -810,14 +826,20 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   function nextBillingSkips({ refused, visited, resolved, scope, stopped, more }) {
     const previous = state.status.billingSkips ?? {};
     const next = {};
+    const visitedPayers = new Set([...visited].map(payerOfRefusalKey));
+    const refusedPayers = new Set([...refused.keys()].map(payerOfRefusalKey));
     for (const [key, entry] of Object.entries(previous)) {
-      if (refused.has(key)) continue;
-      if (resolved ? !resolved.payers.has(key) || (!scope && visited.has(key)) : (!scope && !stopped && !more)) continue;
+      const legacy = !key.includes('\0');
+      const payer = payerOfRefusalKey(key);
+      if (legacy ? refusedPayers.has(payer) : refused.has(key)) continue;
+      const active = resolved ? (legacy ? resolved.payers.has(payer) : resolved.payerBackends.has(key)) : true;
+      if (resolved ? !active || (!scope && (legacy ? visitedPayers.has(payer) : visited.has(key))) : (!scope && !stopped && !more)) continue;
       next[key] = entry;
     }
     for (const [key, code] of refused) {
-      if (resolved && !resolved.payers.has(key)) continue;
-      next[key] = { kind: key === 'personal' ? 'personal' : 'org', code, since: previous[key]?.since ?? now() };
+      if (resolved && !resolved.payerBackends.has(key)) continue;
+      const payer = payerOfRefusalKey(key);
+      next[key] = { kind: payer === 'personal' ? 'personal' : 'org', code, since: previous[key]?.since ?? previous[payer]?.since ?? now() };
     }
     return Object.keys(next).length ? next : null;
   }
@@ -835,10 +857,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const runId = crypto.randomUUID();
       let read = 0, changed = 0, retiered = 0, sorted = 0, calls = 0, more = false, stopped = false, deferBilling = false;
       const deferred = new Set();
-      const refused = new Map();      // この実行で払い先が断った群: 払い先の鍵 → 断りのコード
-      const visited = new Set();      // この実行で実際に問い合わせて通った払い先の鍵（飛ばした記録から外す）
+      const refused = new Map();      // この実行で払い先が断った群: 払い先×接続先の鍵 → 断りのコード
+      const visited = new Set();      // この実行で実際に問い合わせて通った払い先×接続先の鍵（飛ばした記録から外す）
       const tierBudget = { left: NIGHTLY_TIER_CHANGES };   // 段の付け直しは 1 回の実行（束をまたいで）20 件まで
-      const resolved = await resolvePayers(prefs.learnBots ?? null);
+      const resolved = await resolvePayers(prefs.learnBots ?? null, prefs);
       try {
         if (resolved) {
           let cachedSessions = null;
@@ -898,6 +920,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
               if (batch.items.length) {
                 payer.hadItems = true;
                 if (!(await mayWrite(gen))) { stopped = true; break; }
+                const key = refusalKey(payer.key, groupBackendId(batch.items, prefs, prefs.learnBots));
                 try {
                   const done = await processGroup(batch.items, prefs, () => mayWrite(gen), tierBudget, runId, prefs.learnBots, payer.billing);
                   changed += done.changed;
@@ -906,12 +929,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
                   commitCursor();
                   await save();
                   calls++;
-                  visited.add(payer.key);
+                  visited.add(key);
                   if (!batch.full) payer.done = true;
                 } catch (e) {
                   // 払い先が理由の止まり方だけ、この払い先を今回の実行から外し、カーソルを進めずほかの払い先を続ける
                   if (e?.stopped || !isBillingStop(e)) throw e;
-                  refused.set(payer.key, refusalCodeOf(e));
+                  refused.set(key, refusalCodeOf(e));
                   payer.done = true;
                   read += batch.items.length;
                   firstBillingError ??= e;
@@ -969,15 +992,18 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       }
       // 最後に、渡す場面の振り分け（会話ごとの scoped の回は除く）。失敗は sortNight が握るので、夜の整理の失敗・停止にはならない
       if (!scope && !stopped && await mayWrite(gen)) {
-        sorted = await sortNight(gen, prefs, runId, { refused, visited });
+        const sortPrefs = await readPrefs();
+        if (genOf(sortPrefs) === gen) sorted = await sortNight(gen, sortPrefs, runId, { refused, visited });
       }
       const result = { at: now(), read, changed, retiered, sorted, deferred: deferred.size, ...(more ? { more: true } : {}), ...(stopped ? { stopped: state.status.halted ? 'halted' : 'off' } : {}), ...(scope ? { scoped: true } : {}) };
       if (!scope) state.lastRunAt = startedAt;
+      const latestPrefs = resolved ? await readPrefs() : null;
+      const latestResolved = latestPrefs ? await resolvePayers(latestPrefs.learnBots ?? null, latestPrefs) : null;
       // halted はラッチ（明示解除まで戻さない）。実行中にエピソード側が記録した停止・失敗（一時エラーの回数・retryAt）を、この成功で消さない
       state.status = { lastResult: result, runId, skip: scope ? state.status.skip : null,
         failure: state.status.failure === failureAtStart ? null : state.status.failure,
         halted: state.status.halted ?? null,
-        billingSkips: nextBillingSkips({ refused, visited, resolved, scope, stopped, more }) };
+        billingSkips: nextBillingSkips({ refused, visited, resolved: latestResolved, scope, stopped, more }) };
       await save();
       return { read, changed, retiered, sorted, deferred: deferred.size, ...(more ? { more: true } : {}) };
     })().finally(() => { running = null; });
@@ -1090,13 +1116,24 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    * （ワークスペースの ID・投稿の本文・秘密は持たない）。nearLookback は、飛ばし始めて読む範囲（14 日）に迫った・過ぎたとき true
    */
   function billingSkippedView(at) {
-    const entries = Object.values(state.status.billingSkips ?? {});
-    if (!entries.length) return null;
+    const raw = Object.entries(state.status.billingSkips ?? {});
+    if (!raw.length) return null;
+    const byPayer = new Map();
+    for (const [key, entry] of raw) {
+      const payer = payerOfRefusalKey(key);
+      const current = byPayer.get(payer);
+      if (!current) byPayer.set(payer, { kind: entry.kind, since: entry.since, codes: [entry.code] });
+      else {
+        current.since = Math.min(current.since, entry.since);
+        current.codes.push(entry.code);
+      }
+    }
+    const entries = [...byPayer.values()];
     const since = Math.min(...entries.map((entry) => entry.since));
     const personal = entries.filter((entry) => entry.kind === 'personal').length;
     return {
       count: entries.length, personal, org: entries.length - personal,
-      codes: [...new Set(entries.map((entry) => entry.code))].sort(),
+      codes: [...new Set(entries.flatMap((entry) => entry.codes))].sort(),
       since, nearLookback: at - since >= LOOKBACK_MS - NEAR_LOOKBACK_MS,
     };
   }
@@ -1161,25 +1198,28 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const attempted = new Set();      // この晩に問い合わせた id（答えが無かった・失敗した記憶を、同じ晩に何度も送らない）
     const workspaceFor = placeResolver().ofEntry;
     const billingCache = new Map();
-    const refusedPayers = new Set(refused?.keys() ?? []);  // この晩に Plus が断った払い先の鍵。その払い先の記憶は、この晩はもう送らない
+    const learnBots = prefs.learnBots ?? null;
+    const isSortable = (entry) => !entry.tier && isLayer(entry.layer) && (!learnBots || learnBots.has(entry.layer));
+    const entryKey = async (entry) => refusalKey(billingKey(await botBilling(entry.layer, learnBots, billingCache)), backendIdOf(prefs, entry.layer));
+    const refusedPayers = new Set(refused?.keys() ?? []);  // この晩に Plus が断った払い先×接続先の鍵。その組の記憶は、この晩はもう送らない
     let streak = 0, placed = 0;
     try {
       await memory.archiveLegacyPromises();   // 先に既存の約束の保存段を整理する（何度行っても同じ）
       for (let bundle = 0; bundle < SORT_NIGHT_BATCHES; bundle++) {
         if (!(await mayContinue())) break;
-        const allUntiered = (await memory.list()).filter((e) => !e.tier);
+        const allUntiered = (await memory.list()).filter(isSortable);
         const untiered = allUntiered.filter((e) => !attempted.has(e.id));
         const open = [];
         for (const entry of untiered) {
-          if (!refusedPayers.size || !refusedPayers.has(billingKey(await botBilling(entry.layer, null, billingCache)))) open.push(entry);
+          if (!refusedPayers.size || !refusedPayers.has(await entryKey(entry))) open.push(entry);
         }
         const chunk = open.sort(sortOrder).slice(0, SORT_BATCH_ITEMS);
         if (!chunk.length) {
-          // 断られた払い先の記憶（この晩に試した分も含む）が段なしのまま残っているときは、決めきった（done）にしない。次の晩に続きから
+          // 断られた払い先×接続先の記憶（この晩に試した分も含む）が段なしのまま残っているときは、決めきった（done）にしない。次の晩に続きから
           let refusedLeft = false;
           if (refusedPayers.size) {
             for (const entry of allUntiered) {
-              if (refusedPayers.has(billingKey(await botBilling(entry.layer, null, billingCache)))) { refusedLeft = true; break; }
+              if (refusedPayers.has(await entryKey(entry))) { refusedLeft = true; break; }
             }
           }
           if (refusedLeft) {
@@ -1194,24 +1234,24 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         const migration = `sort:${record.runId}`;
         const places = new Map();
         for (const entry of chunk) places.set(entry.id, await workspaceFor(entry));
-        // 払い先（記憶を持つ bot のワークスペース）ごとに分ける。混ざっていたら先頭の払い先だけをこの束で送り、残りは次の束へ回す
-        const [group] = await splitMemoriesByBilling(chunk, billingCache);
+        // 払い先（記憶を持つ bot のワークスペース）と接続先ごとに分ける。混ざっていたら先頭の組だけをこの束で送り、残りは次の束へ回す
+        const [group] = await splitMemoriesByBilling(chunk, prefs, billingCache);
+        const groupPrefs = learnBots ? { ...prefs, memoryLearnBackend: group.backend } : prefs;
         const batch = sortBatchOf(group.entries.map((entry) => sortItemOf(entry, places.get(entry.id))));
         const entries = new Map(chunk.map((entry) => [entry.id, entry]));
         for (const item of batch) attempted.add(item.id);
         let answers;
-        try { answers = await askSort(batch, prefs, mayContinue, group.billing); }
+        try { answers = await askSort(batch, groupPrefs, mayContinue, group.billing); }
         catch (e) {
           if (e?.stopped) break;
           if (isBillingStop(e)) {
             // 払い先が理由の断り（Plus が払えないと答えた）。呼び出しは支払われておらず、段も付けない。
-            // 連続失敗には数えず、この払い先の記憶は今夜の対象から外して、次の払い先の束へ進む
-            const key = billingKey(group.billing);
+            // 連続失敗には数えず、この払い先×接続先の記憶は今夜の対象から外して、次の組の束へ進む
             const code = refusalCodeOf(e);
             log('sort batch skipped, the payer was refused:', code);
-            refusedPayers.add(key);
-            refused?.set(key, code);
-            bundle--;   // 断られた束は数えない（払い先は有限で、断られた払い先は 1 晩に 1 回だけ呼ぶ）
+            refusedPayers.add(group.key);
+            refused?.set(group.key, code);
+            bundle--;   // 断られた束は数えない（払い先×接続先は有限で、断られた組は 1 晩に 1 回だけ呼ぶ）
             continue;
           }
           log('sort batch failed:', String(e?.message ?? e).slice(0, ERROR_MAX));
@@ -1221,7 +1261,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           bundle--;   // 失敗した束は数えない（上限は決められた束の数）
           continue;
         }
-        visited?.add(billingKey(group.billing));
+        visited?.add(group.key);
         streak = 0;
         if (!(await mayContinue())) break;   // 返りを待つ間に OFF・世代替わりがあれば書かない（止め方は夜の整理のスイッチ 1 つ）
         const tiers = { ...record.tiers };
