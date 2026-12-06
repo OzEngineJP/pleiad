@@ -148,7 +148,8 @@ import { createWorkspaceOperations } from './plus/workspace.mjs';
 import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
-import { createOpsNarrow, createFixedScopeNarrow } from './ops/workspace-scope.mjs';
+import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
+import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, isNonOwnerScope, plusDeviceBelongsTo, HOST_REMOVED_REASON } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -1244,10 +1245,16 @@ const plusAdmission = () => plusConfig.get().then(c => c?.admission ?? null, () 
 const plusTicketRequest = (method, p, body) => plusSession.client.request(method, p, { body });
 const plusTickets = createTicketIssuer({ request: plusTicketRequest, admission: plusAdmission });
 const plusTicketVerifier = createTicketVerifier({ keysUrl: () => `${plusConfig.apiBase}/.well-known/pleiad-keys` });
+// 共有ホスト（core/remote/shared-host.mjs）: 非オーナーが始めた会話の記録と、ホストが組織から外されたときの停止
+const sharedTurns = createSharedTurnLedger();
+const sharedRecheck = createSharedRecheck({ ledger: sharedTurns, recheck: () => plusHost.recheck() });
+const stopSharedTurns = removed => stopRemovedSharedTurns({ ledger: sharedTurns, removed, running: id => runtime.turns.has(id),
+  abort: o => abortSessions({ ...o, internal: true }) }).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION,
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
   plusDevices: () => plusDevicesNow,
+  onWorkspacesRemoved: removed => { void stopSharedTurns(removed); },
   // 登録中・登録済みの状態変化は中継リンクの条件へ反映する。ここから再登録を始めると onHostState と循環する。
   onHostState: s => { remote.setPlusHostState(s); syncPlusLink({ registerHost: false }); },
   syncPublicKey: () => plusSync ? plusSync.publicKey() : Promise.resolve(null),
@@ -1304,7 +1311,7 @@ async function syncPlusLink({ registerHost = true, signedInAgain = false } = {})
   if ((sawSignedIn && !snap.signedIn) || (uid && uid !== lastPlusUid)) {
     const raw = await remote.store.devices().catch(() => []);
     // 端末の鍵を疑う理由は無いので、取り消した鍵には書かない（同じアカウントで入り直せば、もう一度の許可で戻れる）
-    for (const d of raw.filter(d => d.via === 'plus' && d.plusUid !== uid)) await remote.revoke(d.id, { record: false }).catch(() => {});
+    for (const d of raw.filter(d => d.via === 'plus' && !plusDeviceBelongsTo(d, uid))) await remote.revoke(d.id, { record: false }).catch(() => {});
   }
   if (snap.signedIn) lastPlusUid = uid ?? lastPlusUid; else lastPlusUid = null;
   const st = await remote.status().catch(() => null);
@@ -3713,7 +3720,8 @@ const toMs = (v) => (Number.isFinite(v) ? v : (v ? Date.parse(v) || null : null)
 // restart = Pleiad が落ちた・強制終了で終わりが記録されていないターン（起動時に store.recoverInterruptedTurns が付ける）、
 // timeout = ルーティンの承認待ちが期限（approvalTimeoutMin）を過ぎて止めた、
 // auth = ログインが切れて（401・トークンの失効）ターンが止まった（Issue #232。どのアカウントかを auth に添える）
-const INTERRUPT_REASONS = new Set(["user", "update", "quit", "hostAway", "restart", "limit", "timeout", "settings", "auth"]);
+// hostRemoved = 共有ホストが組織から外されて、その組織のメンバーが始めた会話が止まった（core/remote/shared-host.mjs。内部だけの理由）
+const INTERRUPT_REASONS = new Set(["user", "update", "quit", "hostAway", "restart", "limit", "timeout", "settings", "auth", HOST_REMOVED_REASON]);
 /** ログイン切れの中断に添える、何が切れたか（turnResult の auth と同じ形。mode: cli | account | connectorsLogin。token は より前に保存された中断だけ） */
 const authOfInterrupt = (auth) => auth && typeof auth === "object" ? { mode: String(auth.mode ?? ""), accountId: auth.accountId ?? null,
   name: auth.name ?? null, email: auth.email ?? null } : null;
@@ -8323,7 +8331,7 @@ function opsDelegation() {
  * 操作の一覧（registry.invoke）へ渡す依存。locale は呼び出し元の言語（会話の言語・PC の言語）。
  * modeOf は束縛された会話の承認モード（引けなければ undefined。policy は弱い側に倒す）。audit は書く操作の記録（by: 'agent'・via・sessionId）
  */
-function opsDeps(lng = currentLocale(), { workspaceId } = {}) {
+function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false } = {}) {
   // ワークスペースの範囲。画面の呼び出しは workspaceId を渡す（ブラウザー版はその窓の、デスクトップは選んでいる所）。
   // 渡さない呼び出し（AI・CLI・HTTP の口）は、関所が主体ごとに決める（core/ops/workspace-scope.mjs の narrow）。
   // 画面は withDeps で sessions・app を上書きするので、先に狭めた値を渡す（関所で重ねると上書きが消える）
@@ -8337,7 +8345,8 @@ function opsDeps(lng = currentLocale(), { workspaceId } = {}) {
     app: fixed ? opsAppIn(workspaceId) : opsApp,
     sessions: fixed ? opsSessionsFor(workspaceId) : opsSessions,
     ...(fixed ? { actorWorkspaceId: workspaceId,
-      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess }) } : {
+      // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
+      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, nonOwner, locale: lng }) } : {
       narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn,
         delegation, workspaceOfActor: opsActorWorkspace }),
     }),
@@ -12124,6 +12133,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
   // Retain turnEnd in snapshots already being read, then release the turn.
   emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
   runtime.turns.delete(turn.key);
+  sharedTurns.clear(turn.key);
   syncWaitingBlocking();
   // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
   for (const [id, notice] of [...liveNotices]) {
@@ -12518,8 +12528,9 @@ async function recordTaskStops(list, reason, { restart = false } = {}) {
  * 止めたターンは会話に中断（interrupted { at, reason }）として残る（endTurn）。
  * 委譲の子の会話も独立した会話なので、同じ理由で中断として残り、個別に再開できる。委譲タスクそのものは取り消す。
  */
-async function abortSessions({ sessionId = null, reason } = {}) {
-  const why = abortReason(reason);
+async function abortSessions({ sessionId = null, reason, internal = false } = {}) {
+  // hostRemoved は内部の呼び出し（共有ホストが外されたとき）だけが渡せる。画面・操作の abort からは user になる
+  const why = internal && reason === HOST_REMOVED_REASON ? HOST_REMOVED_REASON : abortReason(reason);
   const paused = sessionId ? [sessionId] : [...runtime.turns.keys()];
   // 実際の中断を**最初に同期的に**行う。以前は Pleiad タスクの停止と送信待ちの保留（どちらもディスクへの
   // 書き込み）を待ってから中断していたので、タスクを多く作った会話ほど止まるのが遅れ、その間は途中送信も
@@ -12927,6 +12938,8 @@ wss.on("connection", (ws, req) => {
     // 見ていた Chrome の窓の映像は、見る端末がいなくなれば止める
     const viewer = screencastClients.get(ws);
     if (viewer) chromeScreencastHub?.forget(viewer);
+    // 共有ホストのメンバーの接続が切れた: Plus が外したときの切断（4401 'account'）かもしれないので、ホストの共有先を見直す
+    if (isNonOwnerScope(browserScope)) sharedRecheck.nudge();
   });
 
   ws.on("message", async (raw) => {
@@ -12988,7 +13001,7 @@ wss.on("connection", (ws, req) => {
     // 画面の操作は、その画面のワークスペースに固定して呼ぶ（ブラウザー版はその窓の、デスクトップは選んでいる所）。
     // デスクトップは今の値をすぐ使い、起動の直後の種類の覚え直しを待つのは会話を作る op だけ
     const uiOpsScope = async (id) => ({ workspaceId: browserScope ? browserWorkspaceKey(browserScope)
-      : await desktopWorkspaceId({ wait: id === 'sessions.new' }) });
+      : await desktopWorkspaceId({ wait: id === 'sessions.new' }), nonOwner: isNonOwnerScope(browserScope) });
     const known = (id, raw) => {
       const shape = opsRegistry.get(id)?.input?.shape;
       if (!shape || !raw || typeof raw !== 'object' || Array.isArray(raw)) return raw ?? {};
@@ -13022,6 +13035,10 @@ wss.on("connection", (ws, req) => {
         if (target !== null && !(await browserCanUseSession(browserScope, target))) {
           return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
         }
+        // 共有ホストのメンバー: 命令の対象のほかに入力が名指す会話（parentSessionId など）も、入っていないワークスペースなら断る。
+        if (isNonOwnerScope(browserScope) && await firstOutsideSession(args, id => browserCanUseSession(browserScope, id).catch(() => false))) {
+          return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
+        }
         if (['attachFile', 'attachStart'].includes(msg.command) && !await resolveBackendForSession(target)) {
           return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
         }
@@ -13029,6 +13046,12 @@ wss.on("connection", (ws, req) => {
             (await Promise.all(args.attachments.map(file => browserAttachment(target, file?.path)))).some(file => !file)) {
           return reply(false, t('send.invalidAttachments'));
         }
+      }
+      // 送る・再開する人がメンバーなら、その会話の始めた人として記録する（ホストが外されたときに、メンバーが始めた動く会話だけを止める）。
+      // オーナー（この PC の画面・オーナーのブラウザー）が送る・再開するときは記録を消す
+      if ((msg.command === 'sendMessage' || msg.command === 'resume') && typeof args?.sessionId === 'string' && args.sessionId) {
+        sharedTurns.note(args.sessionId, isNonOwnerScope(browserScope) ? browserWorkspaceKey(browserScope) : null);
+        if (isNonOwnerScope(browserScope)) sharedRecheck.watch();
       }
       const operation = msg.command === 'invoke' ? opsRegistry.get(msg.args?.op) : opsRegistry.getLegacy(msg.command);
       // Only definitions guaranteed to remain reads can be abandoned during

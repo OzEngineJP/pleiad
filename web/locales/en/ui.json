@@ -4799,7 +4799,8 @@
       "restart": "Stopped by restart",
       "hostAway": "Stopped on disconnect",
       "limit": "Stopped at usage limit",
-      "auth": "Login expired"
+      "auth": "Login expired",
+      "hostRemoved": "Stopped: host removed"
     },
     "line": {
       "user": "Stopped",
@@ -4808,7 +4809,8 @@
       "restart": "Stopped because Pleiad restarted",
       "hostAway": "Stopped because the connection was lost",
       "limit": "Stopped at the usage limit",
-      "auth": "Stopped because the login expired"
+      "auth": "Stopped because the login expired",
+      "hostRemoved": "Stopped because the host was removed"
     },
     "resume": "Resume",
     "limitResetAt": "Resets at {{time}}",

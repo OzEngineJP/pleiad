@@ -11,6 +11,8 @@
 //   - AI が最上位の入力の欄（sessionId・parentSessionId・sourceSessionId・sessionIds）でほかのワークスペースの会話を名指したら、
 //     無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。人は断らない（画面は今のワークスペースの会話しか並べない）。
 //     入れ子の欄（routines の schedule.scope.sessionIds など）はここでは見ない
+//   - 共有ホストのメンバー（ホストのオーナーではない人。createFixedScopeNarrow の nonOwner）は、人でも同じ欄で断る（firstOutsideSession）。
+//     オーナーは断らない（画面が今のワークスペースの会話しか並べないので、自分の別のワークスペースの会話は名指さない）
 //   - ctx.sessionInWorkspace(id)（AI だけ）… op が入力の欄の外で選んだ会話（sessions.send の転送先）が同じ所かを、op の中で確かめる
 //   - ctx.delegation（委譲のタスク。delegation.* の op のときだけ）… 一覧は、依頼元の会話がそのワークスペースのタスクだけ。
 //     AI の get・instructions は、依頼元が外のタスクを無いタスク（TASK_NOT_FOUND）にする。
@@ -27,6 +29,19 @@ export function namedSessions(args) {
   const ids = SESSION_ARG_KEYS.map((key) => args[key]);
   if (Array.isArray(args.sessionIds)) ids.push(...args.sessionIds);
   return [...new Set(ids.filter((id) => typeof id === 'string' && id))];
+}
+
+/**
+ * 名指された会話のうち、そのワークスペースの外のものの最初の id（無ければ null）。
+ * 画面の経路（WS の命令・HTTP）と操作の関所（共有ホストのメンバーの人の呼び出し）で同じ検査を使う。
+ * @param {object} args 命令・操作の入力
+ * @param {(id: string) => boolean | Promise<boolean>} inside そのワークスペースの会話か
+ * @param {string[]} [extra] 入力の外で名指された会話（命令ごとの絞り込みの 1 件）
+ */
+export async function firstOutsideSession(args, inside, extra = []) {
+  const ids = [...new Set([...extra.filter((id) => typeof id === 'string' && id), ...namedSessions(args)])];
+  for (const id of ids) if (!(await inside(id))) return id;
+  return null;
 }
 
 /** ctx.delegation を狭める op か（委譲のタスクを読む op は delegation.* にまとまっている） */
@@ -62,8 +77,14 @@ export function narrowDelegation(delegation, allowed, { workspaceId, agent }) {
  * @param {object} o.delegation 元の ctx.delegation
  * @param {(workspaceId: string|null) => Promise<(id: string) => boolean>} o.access
  */
-export function createFixedScopeNarrow({ workspaceId, delegation, access }) {
+export function createFixedScopeNarrow({ workspaceId, delegation, access, nonOwner = false, locale }) {
   return async (actor, args, op) => {
+    // 共有ホストのメンバー（ホストのオーナーではない人）が、入っていないワークスペースの会話を id で名指したら、
+    // 無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。オーナーは断らない（次の行へ進む）
+    if (nonOwner) {
+      const outside = await firstOutsideSession(args, await access(workspaceId));
+      if (outside) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id: outside }));
+    }
     if (!readsDelegation(op) || args?.parentSessionId || args?.taskIds) return null;
     return { delegation: narrowDelegation(delegation, await access(workspaceId), { workspaceId, agent: false }) };
   };

@@ -17,7 +17,7 @@
 //   readAt          … 確認済みの完了時刻（completedAt のうち人が見たもの）。ホストに 1 つで、どの端末・窓から見ても同じ
 //                     （markRead。大きい方だけを採り、completedAt を超えない。docs/design.md「完了・未確認」）
 //   routing         … 委譲の子の会話が、どう選ばれたか（pleiad_delegate の返り値の routing と同じ形。core/delegation-routing.mjs）
-//   interrupted     … 中断したまま次のターンが始まっていない印 { at, reason }（reason: user|update|quit|hostAway|restart）。
+//   interrupted     … 中断したまま次のターンが始まっていない印 { at, reason }（reason: user|update|quit|hostAway|restart|hostRemoved）。
 //                     ターンが中断で終わったら書き、次のターンの開始で null にする（core/server.mjs。docs/design.md「中断と再開」）
 //   stops           … 中断（と再起動）で Pleiad が止めたもののうち、まだエージェントに伝えていないもの
 //                     { tasks: [{ key, taskId, title, status, unread, restart? }], background: [{ key, id, kind, label }],

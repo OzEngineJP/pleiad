@@ -11,8 +11,9 @@ import { whenText } from "./schedule-times.mjs";
 // i18n-dynamic: interrupt.label.
 // i18n-dynamic: interrupt.line.
 /** 理由。user = 中断ボタン、update = 更新のため、quit = 終了のため、restart = 落ちた・強制終了、hostAway = ホスト不在の猶予切れ、
- * limit = 使用量の上限、auth = ログイン切れ（Issue #232。backend と auth { mode, accountId, name, email } が添えられる） */
-export const REASONS = ["user", "update", "quit", "restart", "hostAway", "limit", "auth"];
+ * limit = 使用量の上限、auth = ログイン切れ（Issue #232。backend と auth { mode, accountId, name, email } が添えられる）、
+ * hostRemoved = 共有ホストがそのワークスペースから外されたため、メンバーが始めた会話を止めた（core/remote/shared-host.mjs） */
+export const REASONS = ["user", "update", "quit", "restart", "hostAway", "limit", "auth", "hostRemoved"];
 /** 行の 2 行目に理由の字も出す理由（自分で押した中断ではないもの。モックの場面 5） */
 const META_REASONS = new Set(["update", "quit", "restart", "auth"]);
 

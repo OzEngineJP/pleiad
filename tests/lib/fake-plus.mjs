@@ -306,7 +306,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
       if (!uid) return json(res, 401, { error: { code: 'unauthenticated', message: 'no token' } });
       if (accountOf(uid).status !== 'plus') return json(res, 403, { error: { code: 'not_plus', message: 'not plus' } });
       const hostPath = /^\/v1\/hosts\/([a-z2-7]{26})$/.exec(url.pathname)?.[1] ?? null;
-      const publicHost = h => h && ({ hostId: h.hostId, publicKey: h.publicKey, name: h.name, platform: h.platform, online: h.online, lastSeenAt: h.lastSeenAt, syncPublicKey: h.syncPublicKey, createdAt: h.createdAt, deviceCount: h.deviceCount, appVersion: h.appVersion ?? null });
+      const publicHost = h => h && ({ hostId: h.hostId, publicKey: h.publicKey, name: h.name, platform: h.platform, online: h.online, lastSeenAt: h.lastSeenAt, syncPublicKey: h.syncPublicKey, createdAt: h.createdAt, deviceCount: h.deviceCount, appVersion: h.appVersion ?? null, ...(h.workspaces ? { workspaces: h.workspaces } : {}) });
       const marked = !oldApi() && req.headers['x-pleiad-admission'] === '2';
 
       if (url.pathname === '/v1/hosts' && req.method === 'GET') {
@@ -357,6 +357,8 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
           createdAt: existing?.createdAt ?? syncIso(),
           deviceCount: existing?.deviceCount ?? 0, uid,
           appVersion: typeof body.appVersion === 'string' && body.appVersion ? body.appVersion : (existing?.appVersion ?? null),
+          // 共有ホストの宣言（capabilities.sharedHost）と共有先（試験が workspaces を足す）。ホストが送った宣言をそのまま残す
+          capabilities: body.capabilities ?? null, workspaces: existing?.workspaces,
         };
         if (state.noTickets && !state.legacySync) {
           const k = state.sync[uid]?.keys[hostPath];
@@ -1004,7 +1006,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     const sub = hostIdFor(ch.publicKey);
     const out = { relay: signTicket(ticketClaims('relay', uid, { role: purpose, sub, hostId, lim })), expiresAt };
     if (purpose === 'device') out.admission = signTicket(ticketClaims('pleiad-host', uid, { hostId, devicePub: b64url(ch.publicKey) }));
-    state.tickets.push({ purpose, hostId, uid, ...out });
+    state.tickets.push({ purpose, hostId, uid, ...(body.capabilities ? { capabilities: body.capabilities } : {}), ...out });
     return json(res, 200, out);
   }
 
