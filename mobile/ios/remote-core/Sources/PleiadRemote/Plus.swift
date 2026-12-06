@@ -105,9 +105,10 @@ public struct PlusConfig {
     /// 受け入れの版（1 | 2）。数なら券を出す api。欄が無ければ券の口が無い前の版の api
     public var admission: Int?
     public var billing: JSON?
+    public var cloudPhoneTickets: Bool
 
     public init(state: String, visibility: String, tokenProjectId: String?, tokenApiKey: String?, loginUrl: String,
-                accountUrl: String, profileUrl: String, relayUrl: String, refreshUrl: String, minClientIOS: String?, admission: Int? = nil, billing: JSON? = nil) {
+                accountUrl: String, profileUrl: String, relayUrl: String, refreshUrl: String, minClientIOS: String?, admission: Int? = nil, billing: JSON? = nil, cloudPhoneTickets: Bool = false) {
         self.state = state
         self.visibility = visibility
         self.tokenProjectId = tokenProjectId
@@ -120,6 +121,7 @@ public struct PlusConfig {
         self.minClientIOS = minClientIOS
         self.admission = admission
         self.billing = billing
+        self.cloudPhoneTickets = cloudPhoneTickets
     }
 
     public var json: JSON {
@@ -131,6 +133,7 @@ public struct PlusConfig {
             "urls": .object(["login": .string(loginUrl), "account": .string(accountUrl), "profile": .string(profileUrl),
                              "relay": .string(relayUrl), "refresh": .string(refreshUrl)]),
             "minClient": .object(["ios": minClientIOS.map { .string($0) } ?? .null]),
+            "cloudPhoneTickets": .bool(cloudPhoneTickets),
         ]
         if let billing { o.set("billing", billing) }
         if let admission { o.set("admission", .int(Int64(admission))) }
@@ -154,7 +157,8 @@ public struct PlusConfig {
             relayUrl: s(urls["relay"]),
             refreshUrl: s(urls["refresh"]),
             minClientIOS: ns(minClient["ios"]),
-            admission: o["admission"]?.int.map { Int($0) }, billing: o["billing"])
+            admission: o["admission"]?.int.map { Int($0) }, billing: o["billing"],
+            cloudPhoneTickets: o["cloudPhoneTickets"]?.bool ?? false)
     }
 
     public static func parse(_ text: String) -> PlusConfig? {
@@ -239,15 +243,17 @@ public struct TokenBundle {
     public var apiKey: String
 }
 
-/// An HTTP error from the api (or the token refresh endpoint); error.code/error.message from the body when present.
+/// An HTTP error from the api (or the token refresh endpoint); error.code/error.message and parsed body when present.
 public struct PlusApiError: Error, CustomStringConvertible {
     public let status: Int
     public let code: String
     public let detail: String
-    public init(_ status: Int, _ code: String, _ detail: String = "") {
+    public let body: JSON?
+    public init(_ status: Int, _ code: String, _ detail: String = "", body: JSON? = nil) {
         self.status = status
         self.code = code
         self.detail = detail
+        self.body = body
     }
     public var description: String { "http \(status) \(code)".trimmingCharacters(in: .whitespaces) }
 }
@@ -283,11 +289,12 @@ public enum PlusHttp {
         let body = out.0 ?? Data()
         guard (200...299).contains(status) else {
             var code = "", detail = ""
-            if let o = try? JSON.parse(Bytes(body)), let e = o["error"]?.object {
+            let parsed = body.isEmpty ? nil : (try? JSON.parse(Bytes(body)))
+            if let o = parsed, let e = o["error"]?.object {
                 code = e["code"]?.string ?? ""
                 detail = e["message"]?.string ?? ""
             }
-            throw PlusApiError(status, code, detail)
+            throw PlusApiError(status, code, detail, body: parsed)
         }
         // Only an empty body is {}. A 200 that is not JSON (a proxy's HTML page) throws, as JSONObject(text) does on
         // Android: read as {}, the host list would look read and empty and the Plus pairings would be forgotten.
@@ -364,6 +371,11 @@ public enum PlusApi {
     /// POST <apiBase><path> with the ID token (the ticket calls). Throws PlusApiError.
     public static func postAuthed(_ apiBase: String, idToken: String, clientTag: String, path: String, payload: JSON) throws -> JSON {
         try PlusHttp.request("POST", "\(apiBase)\(path)", headers: apiHeaders(clientTag, ["Authorization": "Bearer \(idToken)"]), json: payload)
+    }
+
+    /// GET <apiBase><path> with the ID token (workspace and cloud-host calls). Throws PlusApiError.
+    public static func getAuthed(_ apiBase: String, idToken: String, clientTag: String, path: String) throws -> JSON {
+        try PlusHttp.request("GET", "\(apiBase)\(path)", headers: apiHeaders(clientTag, ["Authorization": "Bearer \(idToken)"]))
     }
 
     /// GET /v1/hosts with the current account token.
@@ -566,6 +578,11 @@ public final class PlusSession {
 public struct PlusTicket {
     public var relay: String
     public var admission: String?
+
+    public init(relay: String, admission: String? = nil) {
+        self.relay = relay
+        self.admission = admission
+    }
 }
 
 public enum PlusTickets {
@@ -658,6 +675,17 @@ public struct PlusHost {
     public var online: Bool
     public var lastSeenAt: Int64?
     public var createdAt: Int64?
+
+    public init(hostId: String, publicKey: String, name: String, platform: String, online: Bool,
+                lastSeenAt: Int64? = nil, createdAt: Int64? = nil) {
+        self.hostId = hostId
+        self.publicKey = publicKey
+        self.name = name
+        self.platform = platform
+        self.online = online
+        self.lastSeenAt = lastSeenAt
+        self.createdAt = createdAt
+    }
 }
 
 /// One row of the host list. via is the route a tap opens it with (HostRoute); both says the device is paired with the
@@ -755,6 +783,7 @@ public enum PlusAdmission {
      * (4401 'account'); 503 → Plus is paused (4401 'plus unavailable'); else unreachable.
      */
     public static func ticketError(_ e: PlusApiError) -> PairError {
+        if (e.status == 401 || e.status == 403) && e.code == "reauth_required" { return PairError("reauth-required", e.code) }
         if e.status == 426 { return PairError("plus-update", e.code) }
         if e.status == 404 || (e.status == 403 && e.code == "host_removed") { return PairError("unknown-host", e.code) }
         if e.status == 403 && (e.code == "account_disabled" || e.code == "not_plus") { return PairError("plus-no-relay", e.code) }

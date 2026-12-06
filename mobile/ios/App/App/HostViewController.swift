@@ -9,8 +9,9 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     let hostId: String
     let via: String
-    var onLeave: (() -> Void)?
+    var onOpenPair: (() -> Void)?
     private let device: RemoteDevice
+    private var plusToken: Int?
     private var proxy: DeviceProxy?
     private var web: WKWebView?
     private var origin = ""
@@ -43,7 +44,6 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        ResumeStore.remember(hostId, via: via)
         let isDark = traitCollection.userInterfaceStyle == .dark
         let paper = isDark ? HostViewController.darkPaper : .white
         applyBars(isDark, paper, paper)
@@ -73,6 +73,12 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             guard hid == id else { return }
             DispatchQueue.main.async { self?.pushStatus(s) }
         }
+        if let plus = PleiadShell.plus {
+            plus.start()
+            plusToken = plus.addChangedListener { [weak self] in
+                DispatchQueue.main.async { self?.pushAccount() }
+            }
+        }
         HostViewController.worker.async { [weak self, device, via] in
             do {
                 let px = try device.open(id, via: via)
@@ -86,16 +92,16 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     func leave(forget: Bool) {
         if left { return }
         left = true
-        if forget { ResumeStore.forget(hostId) }
         teardown()
         let id = hostId
         HostViewController.worker.async { [device] in device.close(id) }
-        onLeave?()
     }
 
     private func teardown() {
         if let statusToken { device.offStatus(statusToken) }
         statusToken = nil
+        if let plusToken { PleiadShell.plus?.removeChangedListener(plusToken) }
+        plusToken = nil
         closePopup()
         for task in downloadTasks.values {
             task.delegate = nil
@@ -113,6 +119,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     deinit {
         if let statusToken { device.offStatus(statusToken) }
+        if let plusToken { PleiadShell.plus?.removeChangedListener(plusToken) }
     }
 
     private func showError(_ text: String) {
@@ -123,10 +130,11 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         label.text = text
         label.numberOfLines = 0
         label.textColor = dark ? .white : .label
-        let back = UIButton(configuration: .plain(), primaryAction: UIAction(title: ShellTexts.backToHosts) { [weak self] _ in
-            self?.leave(forget: true)
+        let retry = UIButton(configuration: .plain(), primaryAction: UIAction(title: ShellTexts.backToHosts) { [weak self] _ in
+            guard let self else { return }
+            if let px = self.proxy { self.load(px) }
         })
-        let panel = UIStackView(arrangedSubviews: [label, back])
+        let panel = UIStackView(arrangedSubviews: [label, retry])
         panel.axis = .vertical
         panel.spacing = 12
         panel.backgroundColor = view.backgroundColor
@@ -197,6 +205,16 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         guard hello, let w = web else { return }
         w.evaluateJavaScript(ShellBridge.deliver(receiver: receiver, message: ["type": .string("status"), "status": s.json]))
     }
+
+    private func pushAccount() {
+        guard hello, let w = web, let plus = PleiadShell.plus else { return }
+        w.evaluateJavaScript(ShellBridge.deliver(receiver: receiver, message: ["type": .string("account"), "state": plus.stateJson()]))
+    }
+
+    private func replyTo(_ id: Int?, _ result: JSON) {
+        guard let id, let w = web else { return }
+        w.evaluateJavaScript(ShellBridge.deliver(receiver: receiver, message: ["type": .int(Int64(id)), "kind": .string("reply"), "result": result]))
+    }
     func enterBackground() {
         web?.evaluateJavaScript("window.dispatchEvent(new Event('plyremote:stop'))")
     }
@@ -221,13 +239,57 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         let o = message.frameInfo.securityOrigin
         guard "\(o.protocol)://\(o.host):\(o.port)" == origin, let text = message.body as? String,
               let data = text.data(using: .utf8), let m = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        let reqId = m["id"] as? Int
         switch m["type"] as? String {
         case "hello":
             hello = true
             if let px = proxy { pushStatus(px.link.status) }
+            pushAccount()
         case "retry": proxy?.retryNow()
         case "theme": applyTheme(m)
-        case "back": leave(forget: true)
+        case "back": break
+        case "account.state":
+            replyTo(reqId, PleiadShell.plus?.stateJson() ?? .object([:]))
+        case "account.login":
+            guard let plus = PleiadShell.plus else { return replyTo(reqId, ["error": .string("unavailable")]) }
+            Task { @MainActor [weak self] in
+                let anchor = self?.view.window ?? UIWindow()
+                PlusBillingCoordinator.startAuth(plus, anchor: anchor) { ok in
+                    self?.replyTo(reqId, ok ? ["ok": .bool(true)] : ["error": .string("unreachable")])
+                }
+            }
+        case "account.logout":
+            PleiadShell.plus?.logout()
+            replyTo(reqId, ["ok": .bool(true)])
+        case "account.open":
+            guard let urlString = PleiadShell.plus?.profileUrl(), let url = URL(string: urlString) else {
+                return replyTo(reqId, ["error": .string("unavailable")])
+            }
+            UIApplication.shared.open(url) { [weak self] ok in
+                self?.replyTo(reqId, ok ? ["ok": .bool(true)] : ["error": .string("unreachable")])
+            }
+        case "account.billingAction":
+            guard let plus = PleiadShell.plus, let uid = plus.currentUid(), let action = m["action"] as? String else {
+                return replyTo(reqId, ["result": .string("failed")])
+            }
+            Task { @MainActor [weak self] in
+                do {
+                    let result = try await PlusBillingCoordinator.runAction(plus, uid: uid, action: action)
+                    self?.replyTo(reqId, ["result": .string(result)])
+                } catch {
+                    self?.replyTo(reqId, ["result": .string("failed")])
+                }
+            }
+        case "account.openBilling":
+            let index = m["index"] as? Int
+            guard let plus = PleiadShell.plus, let uid = plus.currentUid(), let url = plus.billingLink(index) else {
+                return replyTo(reqId, ["error": .string("unavailable")])
+            }
+            UIApplication.shared.open(url) { [weak self] ok in
+                self?.replyTo(reqId, ok ? ["ok": .bool(true)] : ["error": .string("unreachable")])
+            }
+        case "pair.open":
+            onOpenPair?()
         default: break
         }
     }

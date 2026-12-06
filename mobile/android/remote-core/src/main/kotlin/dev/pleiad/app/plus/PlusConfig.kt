@@ -19,6 +19,7 @@ data class PlusConfig(
     // 受け入れの版（1 | 2）。数なら券を出す api。欄が無ければ券の口が無い前の版の api
     val admission: Int? = null,
     val billing: JSONObject? = null,
+    val cloudPhoneTickets: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("state", state)
@@ -35,6 +36,7 @@ data class PlusConfig(
         )
         .put("minClient", JSONObject().put("android", minClientAndroid))
         .put("billing", billing)
+        .put("cloudPhoneTickets", cloudPhoneTickets)
         .apply { if (admission != null) put("admission", admission) }
 
     companion object {
@@ -55,6 +57,7 @@ data class PlusConfig(
                 minClientAndroid = minClient.optString("android").ifEmpty { null },
                 billing = o.optJSONObject("billing"),
                 admission = (o.opt("admission") as? Number)?.toInt(),
+                cloudPhoneTickets = o.optBoolean("cloudPhoneTickets", false),
             )
         }
 

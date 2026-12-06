@@ -41,9 +41,10 @@ public struct HostCreds: Equatable {
     public let hostName: String
     public let via: String
     public let uid: String?
+    public let cloudTenantId: String?
 
     public init(hostId: String, hostPublicKey: Bytes, relayUrl: String, deviceId: String, token: String, hostName: String,
-                via: String = "own", uid: String? = nil) {
+                via: String = "own", uid: String? = nil, cloudTenantId: String? = nil) {
         self.hostId = hostId
         self.hostPublicKey = hostPublicKey
         self.relayUrl = relayUrl
@@ -52,11 +53,12 @@ public struct HostCreds: Equatable {
         self.hostName = hostName
         self.via = via
         self.uid = uid
+        self.cloudTenantId = cloudTenantId
     }
 
-    public func with(uid: String?) -> HostCreds {
+    public func with(uid: String?, cloudTenantId: String? = nil) -> HostCreds {
         HostCreds(hostId: hostId, hostPublicKey: hostPublicKey, relayUrl: relayUrl, deviceId: deviceId, token: token,
-                  hostName: hostName, via: via, uid: uid)
+                  hostName: hostName, via: via, uid: uid, cloudTenantId: cloudTenantId ?? self.cloudTenantId)
     }
 }
 

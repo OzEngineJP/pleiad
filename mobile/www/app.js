@@ -1,23 +1,19 @@
-// The shell's host list and pairing (docs/specs/remote-relay.md). Talks only to the native PleiadRemote plugin
-// (mobile/android/.../PleiadRemotePlugin.kt) and the ML Kit barcode plugin. Plugins come from Capacitor's global proxy
-// (no bundler): window.Capacitor.Plugins.X.
+// The shell's boot & own-relay pairing screen (mobile/www).
+// The start screen picks the first usable host via PleiadRemote.boot() and opens its chat directly;
+// QR / pasted pairing and pleiad://pair link confirmations also live here when opened from boot or Settings.
 (function () {
-  const { t, apply, ago, lang } = window.shellI18n;
+  const { t, apply, lang } = window.shellI18n;
   const $ = id => document.getElementById(id);
   const Plugins = window.Capacitor?.Plugins ?? {};
   const Remote = Plugins.PleiadRemote;
   const Scanner = Plugins.BarcodeScanner;
   const Plus = Plugins.PleiadPlus;
-  const hosts = new Map();      // hostId -> record (+ state)
-  let pairingActive = false;
-  let pairHostName = '';
-  const notes = new Map();      // hostId -> note on the row until the next try (a Plus host declined this device)
 
   apply(document);
   $('privacy').href = t('hosts.privacyUrl');
 
   function show(view) {
-    $('list').hidden = view !== 'list';
+    $('boot').hidden = view !== 'boot';
     $('pair').hidden = view !== 'pair';
     $('notify').hidden = view !== 'notify';
     $('plusPlan').hidden = view !== 'plusPlan';
@@ -33,184 +29,114 @@
 
   function errorText(e) {
     const code = e?.code || 'internal';
-    // 読めないコードの訳（e.data.detail は PairingCodec.parse の sub）。アプリの入れ方の QR はデスクトップでペアリングの QR と並ぶので言い分ける
     if (code === 'payload' && e?.data?.detail === 'installLink') return t('err.payload.installLink');
     if (code === 'payload' && e?.data?.detail === 'unsupportedVersion') return t('err.payload.unsupportedVersion');
     return t(`err.${code}`, { detail: e?.message ?? '' }) || t('err.internal', { detail: e?.message ?? code });
   }
 
-  // ── host list ──
+  // ── boot ──
 
-  function label(h) { return h.label || h.hostName || h.hostId.slice(0, 8); }
+  let booting = false;
+  let bootAgain = false;
+  let lastBootStatus = null;
+  let reauthNeeded = false;
+  let reauthRetried = false;
+  let bootWaitingApproval = false;
 
-  // A host paired both ways is one row (`both`); `via` is the route a tap opens it with. Its state names that route.
-  function stateLine(h) {
-    const s = routeState(h);
-    if (!h.both || !s.st) return s;
-    return { st: `${s.st} · ${t(h.via === 'plus' ? 'hosts.route.plus' : 'hosts.route.own')}`, when: s.on ? '' : s.when, on: s.on };
+  function bootText(key, { code = '', error = '', retry = false, cancel = false, signIn = false, signInKey = 'plus.signin', ownRelay = false } = {}) {
+    const status = $('bootStatus');
+    status.textContent = key ? t(key) : '';
+    status.hidden = !key;
+    $('bootCode').textContent = code;
+    $('bootCode').hidden = !code;
+    $('bootError').textContent = error;
+    $('bootError').hidden = !error;
+    $('bootCancel').hidden = !cancel;
+    $('bootRetry').hidden = !retry;
+    $('bootSignIn').textContent = t(signInKey);
+    $('bootSignIn').hidden = !signIn;
+    $('bootOwnRelay').hidden = !ownRelay;
+    $('bootActions').hidden = !signIn && !ownRelay;
   }
 
-  function routeState(h) {
-    if (h.via === 'plus') {
-      const st = h.state === 'signed-out' ? t('plus.notSignedIn')
-        : h.state === 'blocked' ? t('plus.noRelay')
-        : h.state === 'limit' ? t('plus.limit')
-        : h.state === 'update' ? t('plus.update')
-        : h.state === 'removed' ? t('plus.removed')
-        : h.state === 'paused' ? (pstate?.plus === 'maintenance' ? t('plus.maintenance') : t('plus.temporarilyUnavailable'))
-        : h.state === 'reapprove' ? t('plus.reapprove')
-        : h.state === 'revoked' ? t('plus.revoked')
-        : h.state === 'readmit' || h.state === 'connecting' ? t('plus.connecting')
-        : h.state === 'offline' ? t('plus.unreachable') : t(h.online ? 'plus.online' : 'plus.offlineHost');
-      const when = h.lastConnectedAt ? t('hosts.lastUsed', { when: ago(h.lastConnectedAt) }) : t('hosts.neverUsed');
-      return { st, when, on: !!h.online };
-    }
-    const st = h.state && h.state !== 'closed' && h.state !== 'stopped' ? t(`state.${h.state}`) : '';
-    const when = h.lastConnectedAt ? t('hosts.lastUsed', { when: ago(h.lastConnectedAt) }) : t('hosts.neverUsed');
-    return { st, when, on: h.state === 'connected' };
+  function paintBootControls() {
+    if ($('bootActions').hidden) return;
+    const s = pstate;
+    const blocked = !Plus?.login || s?.plus === 'maintenance' || s?.plus === 'update';
+    $('bootSignIn').disabled = blocked;
   }
 
-  const DOTS = '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>';
-
-  function render() {
-    const box = $('hosts');
-    box.replaceChildren();
-    const list = [...hosts.values()].sort((a, b) => {
-      if (a.lastConnectedAt || b.lastConnectedAt) return (b.lastConnectedAt ?? 0) - (a.lastConnectedAt ?? 0);
-      const ap = a.via === 'plus', bp = b.via === 'plus';
-      if (ap !== bp) return ap ? 1 : -1;
-      return ap ? 0 : (b.pairedAt ?? 0) - (a.pairedAt ?? 0);
-    });
-    $('empty').hidden = list.length > 0;
-    box.hidden = list.length === 0;
-    for (const h of list) {
-      const row = document.createElement('div');
-      row.className = 'host';
-      row.setAttribute('role', 'listitem');
-      const open = document.createElement('button');
-      open.type = 'button';
-      open.className = 'open';
-      const nm = document.createElement('div');
-      nm.className = 'nm';
-      nm.textContent = label(h);
-      const { st, when, on } = stateLine(h);
-      const line = document.createElement('div');
-      line.className = 'st';
-      const dot = document.createElement('span');
-      dot.className = `dot${on ? ' on' : ''}`;
-      dot.hidden = !st;
-      const note = notes.get(h.hostId);
-      line.append(dot, document.createTextNode(note ?? [st, when].filter(Boolean).join(' · ')));
-      if (note || h.state === 'revoked' || h.state === 'reapprove' || h.state === 'removed') line.classList.add('warn');
-      open.append(nm, line);
-      open.onclick = () => openHost(h);
-      const more = document.createElement('button');
-      more.type = 'button';
-      more.className = 'ib more';
-      more.innerHTML = DOTS;
-      more.setAttribute('aria-label', t('hosts.more', { host: label(h) }));
-      more.onclick = e => { e.stopPropagation(); hostMenu(h, more); };
-      row.append(open, more);
-      box.append(row);
-    }
-  }
-
-  // list() reads run side by side (iOS reads on a concurrent queue): one that started before sign-in finished (no Plus hosts)
-  // can return after a newer one, so a read older than the list on screen is dropped
-  let listSeq = 0, shownSeq = 0;
-  async function refresh() {
-    if (!Remote) return;
-    const seq = ++listSeq;
+  async function boot() {
+    if (!Remote?.boot) return;
+    if (!$('pair').hidden) return;
+    if (booting) { bootAgain = true; return; }
+    booting = true;
+    bootAgain = false;
+    bootWaitingApproval = false;
+    bootText('boot.connecting');
     try {
-      const { hosts: list, plusError } = await Remote.list();
-      if (seq < shownSeq) return;
-      shownSeq = seq;
-      hosts.clear();
-      for (const h of list) hosts.set(h.hostId, h);
-      const banner = $('hostBanner');
-      banner.textContent = plusError === 'no-relay' ? t('plus.noRelay') : plusError ? t('plus.unreachable') : '';
-      banner.hidden = !banner.textContent;
-      $('empty').textContent = pstate?.login === 'in' && pstate?.status === 'plus' && list.length === 0 ? t('hosts.plusEmpty') : t('hosts.empty');
-      render();
-    } catch (e) { toast(errorText(e)); }
-  }
-
-  // A Plus host this device is not allowed on yet (or must be allowed on again, or that revoked it) is asked on its screen first.
-  const ASK_PLUS = new Set(['unpaired', 'reapprove', 'revoked']);
-
-  async function openHost(h) {
-    if (h.via === 'plus' && ASK_PLUS.has(h.state)) { await askPlus(h); return; }
-    if (h.state === 'revoked') { startPair(); return; }
-    try { await Remote.open({ hostId: h.hostId, via: h.via }); } catch (e) {
-      if (h.via === 'plus' && (e?.code === 'plus-unpaired' || e?.code === 'plus-reapprove')) { await askPlus(h); return; }
-      toast(errorText(e));
-    }
-  }
-
-  /** The QR pairing's wait screen for a Plus host: the host shows the same code in its approval window. */
-  async function askPlus(h) {
-    if (pairingActive) return;
-    pairingActive = true;
-    pairHostName = label(h);
-    notes.delete(h.hostId);
-    pairError('');
-    $('waitLead').textContent = t('pair.connecting');
-    $('waitCode').textContent = '';
-    $('waitNote').textContent = '';
-    pairStep('wait');
-    show('pair');
-    try {
-      await Remote.admit({ hostId: h.hostId });
-      pairingActive = false;
-      show('list');
-      await refresh();
-      await Remote.open({ hostId: h.hostId, via: 'plus' });
+      const result = await Remote.boot();
+      const status = result?.status ?? 'unavailable';
+      lastBootStatus = status;
+      bootWaitingApproval = false;
+      if (status === 'opened') {
+        reauthNeeded = false;
+        reauthRetried = false;
+        bootText('boot.connecting', { retry: true });
+      } else if (status === 'cloud-starting') {
+        bootText('boot.cloudStarting', { retry: true });
+      } else if (status === 'approval') {
+        bootWaitingApproval = true;
+        bootText('boot.approval', { code: formatCode(result?.code), cancel: true });
+      } else if (status === 'signed-out') {
+        reauthNeeded = false;
+        bootText('boot.signIn', { signIn: true, ownRelay: true });
+        paintBootControls();
+      } else if (status === 'reauth-required') {
+        reauthNeeded = true;
+        bootText('boot.reauth', { signIn: true, signInKey: 'plus.reauth', retry: true });
+        paintBootControls();
+      } else if (status === 'no-host') {
+        bootText('boot.noHost', { retry: true, ownRelay: true });
+      } else {
+        const code = t(`err.${result?.code}`) ? result.code : 'unavailable';
+        bootText('', { error: errorText({ code }), retry: true });
+      }
     } catch (e) {
-      pairingActive = false;
-      show('list');
-      // a declined key is kept out for an hour on the host; a Plus request is made again from this list, not with a new code
-      if (e?.code === 'denied') notes.set(h.hostId, t('err.plus-denied'));
-      else if (e?.code === 'expired' || e?.code === 'timeout') notes.set(h.hostId, t('err.plus-expired'));
-      else if (e?.code === 'unknown-host') notes.set(h.hostId, t('err.plus-removed'));
-      else if (e?.code !== 'aborted') toast(errorText(e));
-      render(); // show the reason now: the list read below can take a while
-      await refresh();
+      lastBootStatus = 'error';
+      bootWaitingApproval = false;
+      if (e?.code === 'aborted') {
+        bootText('err.aborted', { retry: true, ownRelay: true });
+      } else {
+        bootText('', { error: errorText(e), retry: true });
+      }
+    } finally {
+      booting = false;
+      if (bootAgain && $('pair').hidden && lastBootStatus !== 'opened') boot();
     }
   }
 
-  function closeMenus() { document.querySelectorAll('.menu').forEach(m => m.remove()); }
-
-  function hostMenu(h, anchor) {
-    closeMenus();
-    const menu = document.createElement('div');
-    menu.className = 'menu';
-    menu.setAttribute('role', 'menu');
-    const item = (text, fn) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.setAttribute('role', 'menuitem');
-      b.textContent = text;
-      b.onclick = () => { closeMenus(); fn(); };
-      menu.append(b);
-    };
-    item(t('hosts.rename'), async () => {
-      const v = window.prompt(t('hosts.renamePrompt'), label(h));
-      if (v == null) return;
-      try { await Remote.rename({ hostId: h.hostId, label: v, via: h.both ? 'both' : h.via }); await refresh(); } catch (e) { toast(errorText(e)); }
-    });
-    if (h.via === 'own' || h.both) item(t('hosts.remove'), async () => {
-      if (!window.confirm(t('hosts.removeConfirm', { host: label(h) }))) return;
-      try { await Remote.remove({ hostId: h.hostId, via: 'own' }); await refresh(); } catch (e) { toast(errorText(e)); }
-    });
-    const r = anchor.getBoundingClientRect();
-    menu.style.top = `${r.bottom + window.scrollY + 4}px`;
-    menu.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
-    document.body.append(menu);
-    menu.querySelector('button')?.focus();
+  function formatCode(code) {
+    return /^\d{6}$/.test(code ?? '') ? `${code.slice(0, 3)} ${code.slice(3)}` : '';
   }
-  document.addEventListener('click', e => { if (!e.target.closest?.('.menu')) closeMenus(); });
 
-  // ── pairing ──
+  $('bootRetry').onclick = boot;
+  $('bootCancel').onclick = async () => {
+    try { await Remote.cancelPair?.(); } catch {}
+    bootWaitingApproval = false;
+    bootText('err.aborted', { retry: true });
+  };
+  $('bootSignIn').onclick = () => {
+    reauthRetried = false;
+    Plus?.login?.().catch(e => toast(errorText(e)));
+  };
+  $('bootOwnRelay').onclick = () => startPair();
+
+  // ── pairing (QR / paste / OS pleiad://pair link) ──
+
+  let pairingActive = false;
+  let pairHostName = '';
+  let pairFromChat = false;
 
   function pairStep(step) {
     $('pairStart').hidden = step !== 'start';
@@ -224,12 +150,28 @@
     el.hidden = !text;
   }
 
-  function startPair() {
+  function startPair({ fromChat = false } = {}) {
+    pairFromChat = fromChat;
     pairError('');
     $('code').value = '';
     $('scanNote').hidden = true;
     pairStep('start');
     show('pair');
+  }
+
+  async function leavePair() {
+    if (pairingActive) {
+      try { await Remote.cancelPair?.(); } catch {}
+      pairingActive = false;
+    }
+    if (pairFromChat || lastBootStatus === 'opened') {
+      try {
+        const res = await Remote.restoreLastHost?.();
+        if (res?.opened) return;
+      } catch {}
+    }
+    show('boot');
+    if (lastBootStatus !== 'opened') boot();
   }
 
   async function scan() {
@@ -248,7 +190,7 @@
       }
       const { barcodes } = await Scanner.scan({ formats: ['QR_CODE'] });
       const text = barcodes?.[0]?.rawValue ?? barcodes?.[0]?.displayValue ?? '';
-      if (!text) return;   // closed the scanner
+      if (!text) return;
       await confirmThenPair(text, { ask: false });
     } catch (e) {
       const msg = String(e?.message ?? '');
@@ -257,11 +199,11 @@
     }
   }
 
-  /** Check the payload; ask first when it came from outside the app (a link), then pair. */
   async function confirmThenPair(payload, { ask }) {
     pairError('');
     let info;
-    try { info = await Remote.parse({ payload }); } catch (e) { pairStep('start'); show('pair'); pairError(errorText(e)); return; }
+    try { info = await Remote.parse({ payload }); }
+    catch (e) { pairStep('start'); show('pair'); pairError(errorText(e)); return; }
     pairHostName = info.hostName || info.hostId.slice(0, 8);
     if (!ask && !info.known) return pair(payload);
     $('confirmName').textContent = pairHostName;
@@ -273,7 +215,7 @@
   }
 
   async function pair(payload) {
-    if (pairingActive) return;
+    if (pairingActive || !Remote?.pair) return;
     pairingActive = true;
     pairError('');
     $('waitLead').textContent = t('pair.connecting');
@@ -284,9 +226,10 @@
     try {
       const { host } = await Remote.pair({ payload });
       pairingActive = false;
-      toast(t('pair.done', { host: host.label || host.hostName || pairHostName }));
-      await refresh();
-      show('list');
+      lastBootStatus = 'opened';
+      show('boot');
+      bootText('boot.connecting', { retry: true });
+      await Remote.open({ hostId: host.hostId, via: host.via || 'own' });
     } catch (e) {
       pairingActive = false;
       pairStep('start');
@@ -295,26 +238,54 @@
   }
 
   function onPairCode({ code }) {
-    if (!pairingActive || !/^\d{6}$/.test(code ?? '')) return;
-    $('waitLead').textContent = t('pair.approveOn', { host: pairHostName });
-    $('waitCode').textContent = `${code.slice(0, 3)} ${code.slice(3)}`;
-    $('waitNote').textContent = t('pair.codeNote');
-  }
-
-  async function cancelPair() {
-    if (pairingActive) { try { await Remote.cancelPair(); } catch {} }
+    const formatted = formatCode(code);
+    if (!formatted) return;
+    if (!$('pair').hidden && pairingActive) {
+      $('waitLead').textContent = t('pair.approveOn', { host: pairHostName });
+      $('waitCode').textContent = formatted;
+      $('waitNote').textContent = t('pair.codeNote');
+    } else if (!$('boot').hidden) {
+      bootWaitingApproval = true;
+      bootText('boot.approval', { code: formatted, cancel: true });
+    }
   }
 
   async function takeLink() {
+    if (!Remote?.takePairLink) return false;
     try {
       const { payload } = await Remote.takePairLink();
-      if (payload) await confirmThenPair(payload, { ask: true });
+      if (payload) {
+        await confirmThenPair(payload, { ask: true });
+        return true;
+      }
     } catch {}
+    return false;
   }
 
+  async function takeOpenPairAsk() {
+    if (!Remote?.takeOpenPair) return false;
+    try {
+      const { open } = await Remote.takeOpenPair();
+      if (open) {
+        startPair({ fromChat: true });
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  $('pairBack').onclick = leavePair;
+  $('confirmNo').onclick = leavePair;
+  $('pairCancel').onclick = async () => {
+    if (pairingActive) { try { await Remote.cancelPair?.(); } catch {} }
+  };
+  $('scan').onclick = scan;
+  $('usePaste').onclick = () => {
+    const value = $('code').value.trim();
+    if (value) confirmThenPair(value, { ask: false });
+  };
+
   // ── notifications while away ──
-  // Settings are per device and live natively (the notification service reads them); the host is told by the service.
-  // Turning on asks for the notification permission then (never at install) and starts the service.
 
   let nstate = null;
   let deniedOnce = false;
@@ -355,13 +326,13 @@
     row.onclick = e => { if (e.target.closest('.link')) return; toggleNotify(row.dataset.row); };
   });
   $('notifyOpen').onclick = () => { show('notify'); loadNotify(); };
-  $('notifyBack').onclick = () => show('list');
+  $('notifyBack').onclick = () => show('boot');
   $('notifySystem').onclick = () => Remote.notifyOpenSystemSettings?.();
 
   // ── Pleiad Plus ──
-  // The native PleiadPlus plugin owns the session; the page paints state() / the `state` event.
 
   let pstate = null;
+  let bootedOnce = false;
 
   const platform = window.Capacitor?.getPlatform?.() === 'ios' ? 'ios' : 'android';
   const contractStates = ['active', 'canceling', 'past_due'];
@@ -375,19 +346,31 @@
   }
 
   function setPlusState(next) {
+    const prevLogin = pstate?.login;
     if (pstate?.uid !== next.uid || next.login !== 'in') {
       billingFeedback = null;
       billingWaiting = false;
       billingRequest = null;
       acctSheet(false);
-      if (!$('plusPlan').hidden) show('list');
+      if (!$('plusPlan').hidden) show('boot');
     }
     pstate = next;
     if (next.billing?.state === 'pending' || contractStates.includes(next.billing?.state)) billingWaiting = false;
     paintPlus();
+    paintBootControls();
     if (!$('acctSheet').hidden) acctSheet(true);
     paintPlan();
-    refresh();
+    if (!bootedOnce) {
+      bootedOnce = true;
+      boot();
+    } else if (lastBootStatus !== 'opened' && $('pair').hidden) {
+      if (reauthNeeded && !reauthRetried && prevLogin === 'pending' && next.login === 'in') {
+        reauthRetried = true;
+        boot();
+      } else if (!reauthNeeded && lastBootStatus === 'signed-out' && next.login === 'in') {
+        boot();
+      }
+    }
   }
 
   function descriptionList(list, rows) {
@@ -404,7 +387,7 @@
   function paintPlan() {
     if ($('plusPlan').hidden) return;
     const s = pstate;
-    if (s?.login !== 'in' || !hasPlan(s)) { show('list'); return; }
+    if (s?.login !== 'in' || !hasPlan(s)) { show('boot'); return; }
     const card = $('plusPlanCard');
     card.replaceChildren();
     const billing = s.billing;
@@ -551,11 +534,7 @@
     };
     const signIn = () => { Plus?.login().catch(e => toast(errorText(e))); };
     box.hidden = false;
-    if (s.plus === 'unknown') {
-      msg('plus.offline', 'weak');
-      btn('plus.signin', 'add', signIn, true);
-      return;
-    }
+    if (s.plus === 'unknown') { msg('plus.offline', 'weak'); return; }
     if (s.plus === 'maintenance') { msg('plus.maintenance', 'weak'); return; }
     if (s.plus === 'update') { msg('plus.update', 'weak'); return; }
     if (s.error === 'failed' || s.error === 'relogin') {
@@ -564,9 +543,8 @@
       return;
     }
     if (s.error === 'unreachable') msg('plus.unreachable', 'error');
-    if (s.login === 'out') btn('plus.signin', 'add', signIn);
-    else if (s.login === 'pending') msg('plus.signingIn', 'weak');
-    else if ((s.status === 'free' && s.billing?.state !== 'pending') || s.status === 'disabled') {
+    if (s.login === 'pending') msg('plus.signingIn', 'weak');
+    else if (s.login === 'in' && ((s.status === 'free' && s.billing?.state !== 'pending') || s.status === 'disabled')) {
       msg('plus.noRelay', 'weak');
       btn('plus.manage', 'btn', () => { Plus?.openAccount().catch(() => {}); });
     }
@@ -592,53 +570,49 @@
   $('plusAccount').onclick = () => acctSheet(true);
   $('acctBack').onclick = () => acctSheet(false);
   $('acctPlus').onclick = () => { acctSheet(false); show('plusPlan'); paintPlan(); };
-  $('plusPlanBack').onclick = () => { show('list'); acctSheet(true); };
+  $('plusPlanBack').onclick = () => { show('boot'); acctSheet(true); };
   $('acctManage').onclick = () => { acctSheet(false); Plus?.openAccount().catch(() => {}); };
   $('acctLogout').onclick = () => { acctSheet(false); Plus?.logout().catch(() => {}); };
 
-  $('add').onclick = startPair;
-  $('scan').onclick = scan;
-  $('usePaste').onclick = () => { const v = $('code').value.trim(); if (v) confirmThenPair(v, { ask: false }); };
-  $('confirmNo').onclick = () => { pairStep('start'); show('list'); };
-  $('pairCancel').onclick = cancelPair;
-  $('pairBack').onclick = async () => { await cancelPair(); show('list'); };
-
-  // Android back: close the pairing screen first, then let the app go to the background
   Plugins.App?.addListener?.('backButton', () => {
     if (!$('acctSheet').hidden) acctSheet(false);
-    else if (!$('pair').hidden) { cancelPair(); show('list'); }
     else if (!$('plusPlan').hidden) $('plusPlanBack').click();
-    else if (!$('notify').hidden) show('list');
+    else if (!$('notify').hidden) show('boot');
+    else if (!$('pair').hidden) leavePair();
     else Plugins.App.minimizeApp?.();
   });
 
   if (Remote) {
-    Remote.addListener('status', s => {
-      const h = hosts.get(s.hostId);
-      // 'stopped' = the host window was left: reload so a stored revoked state (revokedAt) shows again
-      if (!h || s.state === 'stopped') return refresh();
-      h.state = s.state;
-      if (s.state === 'connected') h.lastConnectedAt = Date.now();
-      render();
-    });
     Remote.addListener('pairCode', onPairCode);
-    Remote.addListener('pairLink', takeLink);
+    Remote.addListener('pairLink', () => { takeLink(); });
+    Remote.addListener('openPair', () => { takeOpenPairAsk(); });
     Remote.info().then(i => { $('plain').hidden = i.encrypted !== false; }).catch(() => {});
-    // Coming back (from the system's notification settings, say): re-read what the system says
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); if (!$('notify').hidden) loadNotify(); } });
-    let pullY = null;
-    $('list').addEventListener('touchstart', e => { pullY = window.scrollY === 0 ? e.touches[0]?.clientY ?? null : null; }, { passive: true });
-    $('list').addEventListener('touchend', e => {
-      const endY = e.changedTouches[0]?.clientY;
-      if (pullY != null && endY != null && endY - pullY > 72) refresh();
-      pullY = null;
-    }, { passive: true });
-    refresh().then(takeLink);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      if (!$('notify').hidden) loadNotify();
+      takeLink().then(linked => {
+        if (linked) return;
+        return takeOpenPairAsk();
+      }).then(handled => {
+        if (!handled && !$('boot').hidden && lastBootStatus !== 'opened' && !booting && !bootWaitingApproval) boot();
+      }).catch(() => {});
+    });
   }
-  if (Plus) {
-    let sawEvent = false;
-    Plus.addListener('state', s => { sawEvent = true; setPlusState(s); });
-    Plus.state().then(s => { if (!sawEvent) setPlusState(s); }).catch(() => {});
+
+  async function init() {
+    show('boot');
+    const linked = await takeLink();
+    if (linked) return;
+    const openPair = await takeOpenPairAsk();
+    if (openPair) return;
+    if (Plus) {
+      let sawEvent = false;
+      Plus.addListener('state', s => { sawEvent = true; setPlusState(s); });
+      Plus.state().then(s => { if (!sawEvent) setPlusState(s); }).catch(() => { if (!bootedOnce) { bootedOnce = true; boot(); } });
+    } else {
+      bootedOnce = true;
+      boot();
+    }
   }
-  show('list');
+  init();
 })();

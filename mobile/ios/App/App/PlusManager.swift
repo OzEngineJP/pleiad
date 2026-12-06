@@ -36,6 +36,22 @@ final class PlusManager {
     private var hosts: [PlusHost] = []
     private var hostsError: String?
     var onChanged: (() -> Void)?
+    private var changedListeners: [Int: () -> Void] = [:]
+    private var nextListenerToken = 0
+    var deviceIdProvider: (() throws -> String)?
+
+    func addChangedListener(_ fn: @escaping () -> Void) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        nextListenerToken += 1
+        changedListeners[nextListenerToken] = fn
+        return nextListenerToken
+    }
+
+    func removeChangedListener(_ token: Int) {
+        lock.lock(); defer { lock.unlock() }
+        changedListeners.removeValue(forKey: token)
+    }
+    var cloudPhoneTicketsEnabled: Bool { config?.cloudPhoneTickets == true }
 
     init(apiBase: String = "https://api.pleiad.dev", log: @escaping (String) -> Void = { _ in }) {
         self.apiBase = apiBase
@@ -259,7 +275,7 @@ final class PlusManager {
             do {
                 return try PlusApi.postAuthed(apiBase, idToken: first, clientTag: clientTag, path: path, payload: body)
             } catch let e as PlusApiError {
-                guard e.status == 401 else { throw e }
+                guard e.status == 401 && e.code != "reauth_required" else { throw e }
                 guard let again = currentIdToken() else { throw PairError("plus-signed-out") }
                 return try PlusApi.postAuthed(apiBase, idToken: again, clientTag: clientTag, path: path, payload: body)
             }
@@ -275,6 +291,78 @@ final class PlusManager {
             if error.status == 403 && ["not_plus", "account_disabled"].contains(error.code) { refreshAccount() }
             throw error
         }
+    }
+
+
+    /// GET an authenticated Plus api path, refreshing the ID token once on a 401. Blocking: call from a worker.
+    private func getPlus(_ path: String) throws -> JSON {
+        guard let first = idToken() else { throw PairError("plus-signed-out") }
+        do { return try PlusApi.getAuthed(apiBase, idToken: first, clientTag: clientTag, path: path) }
+        catch let e as PlusApiError {
+            guard e.status == 401 && e.code != "reauth_required" else { throw e }
+            guard let again = currentIdToken() else { throw PairError("plus-signed-out") }
+            return try PlusApi.getAuthed(apiBase, idToken: again, clientTag: clientTag, path: path)
+        }
+    }
+
+    /// POST an authenticated Plus api path, refreshing the ID token once on a 401. Blocking: call from a worker.
+    private func postPlus(_ path: String, _ body: JSON) throws -> JSON {
+        guard let first = idToken() else { throw PairError("plus-signed-out") }
+        do { return try PlusApi.postAuthed(apiBase, idToken: first, clientTag: clientTag, path: path, payload: body) }
+        catch let e as PlusApiError {
+            guard e.status == 401 && e.code != "reauth_required" else { throw e }
+            guard let again = currentIdToken() else { throw PairError("plus-signed-out") }
+            return try PlusApi.postAuthed(apiBase, idToken: again, clientTag: clientTag, path: path, payload: body)
+        }
+    }
+
+    /// The caller's own personal workspace (the cloud host a phone boots into lives there).
+    func personalTenantId() throws -> String? {
+        for row in try getPlus("/v1/tenants")["tenants"]?.array ?? [] {
+            if row["kind"]?.string == "personal" { return row["id"]?.string }
+        }
+        return nil
+    }
+
+    func cloudInspect(_ tenantId: String) throws -> JSON {
+        try getPlus("/v1/tenants/\(tenantId)/cloud-host")
+    }
+
+    func cloudWake(_ tenantId: String) throws -> JSON {
+        try postPlus("/v1/tenants/\(tenantId)/cloud-host/wake", [:])
+    }
+
+    private func cloudTicketExchange(_ path: String, _ hostId: String, keyPair: KeyPair, sendKindInExchange: Bool) throws -> JSON {
+        let publicKey = PairingCodec.b64urlEncode(keyPair.publicKey)
+        let deviceId = (try? deviceIdProvider?()).flatMap { $0.isEmpty ? nil : $0 }
+        var req: [String: JSON] = ["publicKey": .string(publicKey), "deviceKind": .string("phone")]
+        if let deviceId { req["deviceId"] = .string(deviceId) }
+        let ch = try postPlus("\(path)/challenge", .object(req))
+        guard let nonce = ch["nonce"]?.string, let server = ch["serverPublicKey"]?.string, let challengeId = ch["challengeId"]?.string else {
+            throw PlusApiError(502, "bad_response")
+        }
+        let proof = try PlusTickets.proof(privateKey: keyPair.privateKey, hostId: hostId, nonce: nonce,
+                                          serverPublicKey: server, purpose: PlusTickets.PURPOSE_DEVICE)
+        var ex: [String: JSON] = ["challengeId": .string(challengeId), "proof": .string(proof)]
+        if sendKindInExchange {
+            ex["deviceKind"] = .string("phone")
+            if let deviceId { ex["deviceId"] = .string(deviceId) }
+        }
+        return try postPlus(path, .object(ex))
+    }
+
+    /// The cloud-host pairing ticket for a phone. Sends deviceKind=phone and deviceId.
+    func cloudTicket(_ tenantId: String, _ hostId: String, keyPair: KeyPair) throws -> PlusTicket {
+        let o = try cloudTicketExchange("/v1/tenants/\(tenantId)/hosts/\(hostId)/cloud-ticket", hostId, keyPair: keyPair, sendKindInExchange: true)
+        guard let relay = o["relay"]?.string, !relay.isEmpty else { throw PlusApiError(502, "bad_response") }
+        return PlusTicket(relay: relay, admission: o["admission"]?.string)
+    }
+
+    /// Relay-only ticket for subsequent connections to an already-paired cloud host.
+    func cloudRelayTicket(_ tenantId: String, _ hostId: String, keyPair: KeyPair) throws -> String {
+        let o = try cloudTicketExchange("/v1/tenants/\(tenantId)/hosts/\(hostId)/cloud-relay-ticket", hostId, keyPair: keyPair, sendKindInExchange: false)
+        guard let relay = o["relay"]?.string, !relay.isEmpty else { throw PlusApiError(502, "bad_response") }
+        return relay
     }
 
     /// [read]: [hosts] はいま読んだ台帳（PlusHostList.combine の ledgerRead）。失敗時は最後に取れた一覧。
@@ -376,6 +464,7 @@ final class PlusManager {
             "price": config?.billing?["plan"]?["price"] ?? .null,
             "storeConfigured": .bool(storeBilling() != nil),
             "billingSupport": .bool(billingLink(nil) != nil),
+            "profileAvailable": .bool(profileUrl() != nil),
             "status": account?.status.map { .string($0) } ?? .null,
             "email": (account?.email).map { .string($0) } ?? session.record().map { .string($0.email) } ?? .null,
             "provider": (account?.provider).map { .string($0) } ?? .null,
@@ -389,6 +478,12 @@ final class PlusManager {
         return s["plus"]?.string == "on" && s["login"]?.string == "in" && s["status"]?.string == "plus"
     }
 
-    private func emit() { onChanged?() }
+    private func emit() {
+        onChanged?()
+        lock.lock()
+        let list = Array(changedListeners.values)
+        lock.unlock()
+        for fn in list { fn() }
+    }
     private func now() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded()) }
 }

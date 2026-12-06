@@ -1339,6 +1339,7 @@ let plusDevicesNow = 0;
 const plusLink = createPlusLink({
   session: plusSession, verifier: plusVerifier, issuer: plusTickets, ticketVerifier: plusTicketVerifier, remote,
   browserOrigin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN,
+  ...(BOOT_ENV.PLEIAD_KIND === 'cloud' ? { cloud: { tenantId: cloudRuntime.tenantId ?? null, generation: cloudRuntime.generation } } : {}),
   ...(testSharedHost ? { sharedHost: true } : {}),
   checkSharedWorkspace: async tenantId => {
     if (!sharedTurns.isRemoved(tenantId)) return true;

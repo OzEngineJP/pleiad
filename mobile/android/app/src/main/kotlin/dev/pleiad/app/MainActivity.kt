@@ -6,22 +6,24 @@ import android.os.Bundle
 import android.webkit.WebView
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.BridgeWebViewClient
-import dev.pleiad.app.remote.ResumePolicy
 
 /**
  * The shell: the bundled host list (mobile/www) in Capacitor's WebView. Only this WebView has the Capacitor bridge;
  * host pages open in HostActivity's plain WebView (docs/specs/remote-relay.md).
  */
 class MainActivity : BridgeActivity() {
+    companion object {
+        const val EXTRA_OPEN_PAIR = "openPair"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Before Capacitor builds its WebView, so the host window is already queued when the list would first draw
-        resumeLastHost(intent, freshStart = savedInstanceState == null)
         registerPlugin(PleiadRemotePlugin::class.java)
         registerPlugin(PleiadPlusPlugin::class.java)
         super.onCreate(savedInstanceState)
         keepFirstPageListeners()
-        takePairLink(intent)
         takeOpenLink(intent)
+        takePairLink(intent)
+        takeOpenPair(intent)
         takeAuthLink(intent)
         takePlusLink(intent)
         NotifyService.sync(this)
@@ -49,21 +51,6 @@ class MainActivity : BridgeActivity() {
         })
     }
 
-    /**
-     * A launcher start opens the host the user was in last (HostActivity on top; the list stays underneath). Not on a restore
-     * (savedInstanceState) and not for a pleiad://pair link. ResumePolicy decides; the user's way back to the list is the
-     * host window's "back to hosts", which forgets the host (ResumeStore).
-     */
-    private fun resumeLastHost(startIntent: Intent?, freshStart: Boolean) {
-        val store = ResumeStore(this)
-        val saved = store.hostId() ?: return
-        val device = (application as PleiadApp).device
-        val fromHistory = startIntent != null && startIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        val d = ResumePolicy.decide(saved, device.store.hosts(), freshStart, ResumePolicy.isLauncherStart(startIntent?.action, fromHistory), store.via())
-        if (d.forget) store.forget()
-        d.hostId?.let { startActivity(Intent(this, HostActivity::class.java).putExtra(HostActivity.EXTRA_HOST_ID, it).putExtra(HostActivity.EXTRA_VIA, d.via)) }
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // BridgeActivity's onCreate replays the launch intent through onNewIntent — onCreate already handled it, and
@@ -72,11 +59,27 @@ class MainActivity : BridgeActivity() {
         // counts; by then the system has already finished whatever was on top, so treat it as a launcher start and
         // reopen the host the user was in (a system restore comes with FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY).
         if (intent === getIntent()) return
-        resumeLastHost(intent, freshStart = true)
-        takePairLink(intent)
         takeOpenLink(intent)
+        takePairLink(intent)
+        takeOpenPair(intent)
         takeAuthLink(intent)
         takePlusLink(intent)
+    }
+
+    /** pleiad://pair?... from the OS camera / browser: offer the confirmation flow in the shell. */
+    private fun takePairLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme?.lowercase() == "pleiad" && data.host?.lowercase() == "pair") {
+            val raw = data.toString()
+            intent.data = null
+            PleiadRemotePlugin.offerLink(raw)
+        }
+    }
+
+    private fun takeOpenPair(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_PAIR, false) != true) return
+        intent.removeExtra(EXTRA_OPEN_PAIR)
+        PleiadRemotePlugin.offerOpenPair()
     }
 
     /**
@@ -105,12 +108,6 @@ class MainActivity : BridgeActivity() {
                 .apply { if (session.isNotEmpty()) putExtra(HostActivity.EXTRA_OPEN_SESSION, session) }
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         )
-    }
-
-    /** pleiad://pair?... opened from the system camera or another app: hand it to the host list (it asks before pairing). */
-    private fun takePairLink(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme == "pleiad" && data.host == "pair") PleiadRemotePlugin.offerLink(data.toString())
     }
 
     /**

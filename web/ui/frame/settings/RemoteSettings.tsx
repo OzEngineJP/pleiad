@@ -278,6 +278,17 @@ function HostRemote({ source, t }: { source: RemoteSettingsSource; t: Translate 
       </>}
     </div>}
     {source.hasOtherPcs && <OtherPcs source={source} t={t} focus={state.otherFocus} />}
+    {inMobileShell() && typeof (window as Window & { plyRemote?: { openPair?: () => void } }).plyRemote?.openPair === 'function' && (
+      <div className="hs-sub" id="hs-other-pcs">
+        <div className="hs-sub-head">
+          <h4>{t('settings.workspace.addOwnRelay')}</h4>
+          <Button className="btn" data-fk="add" onClick={() => void (window as Window & { plyRemote?: { openPair?: () => void } }).plyRemote?.openPair?.()}>
+            {t('settings.remote.relays.addAction')}
+          </Button>
+        </div>
+        <p className="hs-empty">{t('settings.workspace.addOwnRelayHint')}</p>
+      </div>
+    )}
 
     {adding && !ownForm && <AddRelay source={source} state={state} t={t} plusAdded={plusAdded} ownAdded={ownAdded}
       onOwn={() => setOwnForm(true)} onClose={closeAll} />}

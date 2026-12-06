@@ -3,11 +3,10 @@ import Capacitor
 import WebKit
 import PleiadRemote
 
-/// 同梱のホスト一覧だけに Capacitor を渡す。ホストのページは別の WKWebView で開く。
+/// 同梱の起動画面だけに Capacitor を渡す。ホストのページは別の WKWebView で開く。
 final class PleiadBridgeViewController: CAPBridgeViewController {
-    var resumeOnLaunch = false
     private(set) var hostWindow: HostViewController?
-    private var firstAppearance = true
+    private(set) var lastOpenedHost: (hostId: String, via: String)?
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(PleiadRemotePlugin())
@@ -21,26 +20,20 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard firstAppearance else { return }
-        firstAppearance = false
-        guard resumeOnLaunch else { return }
-        do {
-            let d = ResumePolicy.decide(saved: ResumeStore.hostId(), hosts: try PleiadShell.requireDevice().store.hosts(),
-                                      freshStart: true, launcherStart: true, savedVia: ResumeStore.via())
-            if d.forget { ResumeStore.forget() }
-            if let id = d.hostId { openHost(id, via: d.via ?? "own") }
-        } catch {
-            // 保管を読めないときは一覧に残り、list() の失敗を共通画面に表示する。
-        }
+        // 最初のチャットは起動画面（www）が PleiadRemote.boot() で開く。ここでは何も復元しない。
     }
 
     @discardableResult
     func openHost(_ hostId: String, via: String) -> Bool {
         guard let device = PleiadShell.device, hostWindow == nil, presentedViewController == nil, view.window != nil else { return false }
+        lastOpenedHost = (hostId, via)
         let host = HostViewController(hostId: hostId, via: via, device: device)
         hostWindow = host
-        host.onLeave = { [weak self, weak host] in
-            host?.dismiss(animated: true) { self?.hostWindow = nil }
+        host.onOpenPair = { [weak self, weak host] in
+            host?.dismiss(animated: true) {
+                self?.hostWindow = nil
+                PleiadRemotePlugin.offerOpenPair()
+            }
         }
         present(host, animated: true)
         return true
@@ -50,8 +43,20 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
         // Pleiad Plus ログインの戻り道（ASWebAuthenticationSession が届かないときのフォールバックでもある）。
         // state の検証は PlusManager の中で行う。
         if ShellBridge.isAuthLink(scheme: url.scheme, host: url.host) {
-            resumeOnLaunch = false
             PleiadShell.plus?.onAuthLink(url.absoluteString)
+            return
+        }
+        // OS のカメラなどから開かれた pleiad://pair?... は登録確認画面へ着地する。
+        if ShellBridge.isPairLink(scheme: url.scheme, host: url.host) {
+            let raw = url.absoluteString
+            if let host = hostWindow {
+                host.dismiss(animated: true) { [weak self] in
+                    self?.hostWindow = nil
+                    PleiadRemotePlugin.offerLink(raw)
+                }
+            } else {
+                PleiadRemotePlugin.offerLink(raw)
+            }
             return
         }
         // pleiad://plus/enable|disable: この端末の入口の印
@@ -63,9 +68,5 @@ final class PleiadBridgeViewController: CAPBridgeViewController {
             }
             return
         }
-        guard ShellBridge.isPairLink(scheme: url.scheme, host: url.host) else { return }
-        resumeOnLaunch = false
-        hostWindow?.leave(forget: false)
-        PleiadRemotePlugin.offerLink(url.absoluteString)
     }
 }

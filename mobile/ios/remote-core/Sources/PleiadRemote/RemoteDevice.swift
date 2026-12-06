@@ -46,10 +46,12 @@ public struct HostRecord: Hashable {
     public var uid: String?
     /// When the host said this device must be allowed again on its screen (cleared on the next connection).
     public var reapproveAt: Int64?
+    /// Workspace id when this host is a Pleiad Cloud host (nil for PC hosts).
+    public var cloudTenantId: String?
 
     public init(hostId: String, hostName: String, label: String, relayUrl: String, hostPublicKey: String, deviceId: String,
                 port: Int, pairedAt: Int64?, lastConnectedAt: Int64?, revokedAt: Int64?, via: String = "own",
-                uid: String? = nil, reapproveAt: Int64? = nil) {
+                uid: String? = nil, reapproveAt: Int64? = nil, cloudTenantId: String? = nil) {
         self.hostId = hostId
         self.hostName = hostName
         self.label = label
@@ -63,6 +65,7 @@ public struct HostRecord: Hashable {
         self.via = via
         self.uid = uid
         self.reapproveAt = reapproveAt
+        self.cloudTenantId = cloudTenantId
     }
 
     private static func time(_ v: Int64?) -> JSON { v.map { .int($0) } ?? .null }
@@ -73,6 +76,7 @@ public struct HostRecord: Hashable {
          "pairedAt": HostRecord.time(pairedAt), "lastConnectedAt": HostRecord.time(lastConnectedAt), "revokedAt": HostRecord.time(revokedAt),
          "via": .string(via), "uid": uid.map { .string($0) } ?? .null]
         if let reapproveAt { o.set("reapproveAt", .int(reapproveAt)) }
+        if let cloudTenantId { o.set("cloudTenantId", .string(cloudTenantId)) }
         return o
     }
 
@@ -81,6 +85,7 @@ public struct HostRecord: Hashable {
         var o = json
         o.set("hostPublicKey", nil)
         o.set("uid", nil)
+        o.set("cloudTenantId", nil)
         return o
     }
 
@@ -107,7 +112,8 @@ public struct HostRecord: Hashable {
                           hostPublicKey: key, deviceId: deviceId, port: Int(o["port"]?.int ?? 0),
                           pairedAt: readTime(o["pairedAt"]), lastConnectedAt: readTime(o["lastConnectedAt"]), revokedAt: readTime(o["revokedAt"]),
                           via: (o["via"]?.string).flatMap { $0.isEmpty ? nil : $0 } ?? "own",
-                          uid: (o["uid"]?.string).flatMap { $0.isEmpty ? nil : $0 }, reapproveAt: readTime(o["reapproveAt"]))
+                          uid: (o["uid"]?.string).flatMap { $0.isEmpty ? nil : $0 }, reapproveAt: readTime(o["reapproveAt"]),
+                          cloudTenantId: (o["cloudTenantId"]?.string).flatMap { $0.isEmpty ? nil : $0 })
     }
 }
 
@@ -163,6 +169,17 @@ public final class DeviceStore {
         return kp
     }
 
+    /// Stable UUID identifying this phone to Plus ticket endpoints. Created once and persisted sealed.
+    public func deviceId() throws -> String {
+        lock.lock(); defer { lock.unlock() }
+        var secrets = try readSecrets()
+        if let id = secrets["deviceId"]?.string, !id.isEmpty { return id }
+        let id = UUID().uuidString.lowercased()
+        secrets["deviceId"] = .string(id)
+        try writeSecrets(secrets)
+        return id
+    }
+
     public func hosts() throws -> [HostRecord] {
         lock.lock(); defer { lock.unlock() }
         return try readHosts()
@@ -199,7 +216,7 @@ public final class DeviceStore {
               let token = try readSecrets()[secretKeyOf(hostId, via)]?["token"]?.string, !token.isEmpty,
               let key = Base64URL.decode(h.hostPublicKey) else { return nil }
         return HostCreds(hostId: h.hostId, hostPublicKey: key, relayUrl: h.relayUrl, deviceId: h.deviceId, token: token,
-                         hostName: h.hostName, via: via, uid: h.uid)
+                         hostName: h.hostName, via: via, uid: h.uid, cloudTenantId: h.cloudTenantId)
     }
 
     /// The device key used for that host's record (deviceKey when the record has none). Nil when there is no record.
@@ -229,7 +246,8 @@ public final class DeviceStore {
         let prev = list.first { $0.hostId == c.hostId && $0.via == v }
         let rec = HostRecord(hostId: c.hostId, hostName: PairingCodec.cleanLabel(c.hostName), label: prev?.label ?? "", relayUrl: c.relayUrl,
                              hostPublicKey: Base64URL.encode(c.hostPublicKey), deviceId: c.deviceId, port: prev?.port ?? 0,
-                             pairedAt: nowMs(), lastConnectedAt: nil, revokedAt: nil, via: v, uid: u)
+                             pairedAt: nowMs(), lastConnectedAt: nil, revokedAt: nil, via: v, uid: u, reapproveAt: nil,
+                             cloudTenantId: c.cloudTenantId ?? prev?.cloudTenantId)
         try writeHosts(list.filter { !($0.hostId == c.hostId && $0.via == v) } + [rec])
         return rec
     }

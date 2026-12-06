@@ -7,18 +7,27 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<!-- The shell's own screen (docs/specs/remote-relay.md). Bundled in the app;
-     no host ever serves it. Host UIs open in a separate WebView without this bridge. -->
-<main id="list" class="shell">
-  <header class="top"><i class="logo"></i><b data-t="hosts.title"></b>
+<!-- The shell's boot screen. Bundled in the app; no host ever serves it.
+     It is not a host list: the native shell picks the first usable host and opens its chat.
+     Signed-out users with no openable host see both Sign In and Connect Your Own Relay here. -->
+<main id="boot" class="shell">
+  <header class="top"><i class="logo"></i><b>Pleiad</b>
     <button id="notifyOpen" class="ib push" type="button" data-t-label="notify.open"><svg viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4"/></svg></button>
     <!-- Pleiad Plus: the signed-in account's initial; opens the account sheet -->
     <button id="plusAccount" class="acct" type="button" hidden></button></header>
-  <p id="hostBanner" class="weak" role="status" hidden></p>
-  <div id="hosts" class="card list" role="list"></div>
-  <p id="empty" class="weak" hidden data-t="hosts.empty"></p>
-  <button id="add" class="add" type="button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span data-t="hosts.add"></span></button>
-  <!-- Pleiad Plus の入口（ログイン・状態の知らせ） -->
+  <section class="card boot-card" aria-live="polite">
+    <div class="boot-mark"><i class="logo biglogo"></i></div>
+    <p id="bootStatus" class="boot-status" data-t="boot.connecting"></p>
+    <div id="bootCode" class="code" hidden></div>
+    <p id="bootError" class="error" role="alert" hidden></p>
+    <button id="bootCancel" class="btn" type="button" hidden data-t="common.cancel"></button>
+    <button id="bootRetry" class="btn fill" type="button" hidden data-t="boot.retry"></button>
+    <div id="bootActions" class="boot-actions" hidden>
+      <button id="bootSignIn" class="btn fill" type="button" data-t="plus.signin"></button>
+      <button id="bootOwnRelay" class="btn" type="button" data-t="boot.ownRelay"></button>
+    </div>
+  </section>
+  <!-- Pleiad Plus の状態案内（メンテナンス・更新など） -->
   <div id="plus" class="plus" hidden></div>
   <p class="foot weak" data-t="hosts.foot"></p>
   <p id="plain" class="foot warn" hidden data-t="hosts.notEncrypted"></p>
@@ -26,6 +35,7 @@
   <p class="weak legal"><a id="privacy" class="link" data-t="hosts.privacy" href="https://pleiad.dev/privacy/"></a></p>
 </main>
 
+<!-- Pair with an own-relay PC (QR / paste / OS pleiad://pair link landing) -->
 <main id="pair" class="shell" hidden>
   <header class="top"><button id="pairBack" class="ib" type="button" data-t-label="common.back"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><b data-t="pair.title"></b></header>
   <section id="pairStart" class="card">

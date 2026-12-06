@@ -91,7 +91,7 @@ public protocol ProxyTexts {
     func body(_ state: String) -> String
     func tokenRequired() -> String
     func lost() -> String
-    /// The notice page's button back to the host list (shown only where the app provides window.backToHosts).
+    /// The notice page's back button (shown only where the app provides window.backToHosts).
     func backToHosts() -> String
 }
 
@@ -111,7 +111,7 @@ public struct DefaultTexts: ProxyTexts {
     }
     public func tokenRequired() -> String { "A token is required (open this from the app)" }
     public func lost() -> String { "Lost the connection to the host" }
-    public func backToHosts() -> String { "Back to hosts" }
+    public func backToHosts() -> String { "Back" }
 }
 
 /// Writes to a socket through a buffer (BufferedOutputStream in the Kotlin port).

@@ -1,0 +1,102 @@
+import Foundation
+
+/// The host a phone boots into. A usable PC comes first; only when none is usable does the shell wake the cloud host.
+public struct InitialTarget: Equatable {
+    public var hostId: String
+    public var via: String
+}
+
+/// The cloud host state the Plus api answers with, reduced to what booting needs.
+public struct MobileCloudHost: Equatable {
+    public var state: String
+    public var reason: String?
+    public var retryAt: String?
+    public var relayHostId: String?
+    public var relayHostKey: String?
+    public var relayUrl: String?
+    public var pending: Bool
+
+    public init(state: String, reason: String? = nil, retryAt: String? = nil,
+                relayHostId: String? = nil, relayHostKey: String? = nil, relayUrl: String? = nil,
+                pending: Bool = false) {
+        self.state = state
+        self.reason = reason
+        self.retryAt = retryAt
+        self.relayHostId = relayHostId
+        self.relayHostKey = relayHostKey
+        self.relayUrl = relayUrl
+        self.pending = pending
+    }
+}
+
+public enum InitialHost {
+    /// The first usable PC in the account ledger's order. Offline ledger PCs do not keep the cloud host asleep.
+    public static func choose(_ saved: [HostRecord], _ listed: [PlusHost], skip: Set<String> = []) -> InitialTarget? {
+        if let online = listed.first(where: { $0.online && !$0.publicKey.isEmpty && !skip.contains($0.hostId) }) {
+            return InitialTarget(hostId: online.hostId, via: "plus")
+        }
+        if let own = saved.first(where: { $0.via == "own" && $0.revokedAt == nil && !skip.contains($0.hostId) }) {
+            return InitialTarget(hostId: own.hostId, via: "own")
+        }
+        return nil
+    }
+
+    /// Mirrors core/plus/cloud-desktop.mjs: 404 means the row does not exist yet; 403 cloud_hosts_pending means hidden/no-host.
+    public static func cloudFromApi(status: Int, body: JSON?) -> MobileCloudHost {
+        let reason = body?["reason"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        let errCode = body?["error"]?["code"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        let retryAt = body?["retryAt"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        let isPending = (status == 403 && (errCode == "cloud_hosts_pending" || reason == "cloud_hosts_pending")) ||
+            errCode == "cloud_hosts_pending" || reason == "cloud_hosts_pending"
+        if isPending { return MobileCloudHost(state: "unknown", reason: "cloud_hosts_pending", pending: true) }
+        if let state = body?["state"]?.string, ["stopped", "starting", "stopping", "running", "unknown"].contains(state) {
+            return MobileCloudHost(
+                state: state,
+                reason: reason,
+                retryAt: retryAt,
+                relayHostId: body?["relayHostId"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+                relayHostKey: body?["relayHostKey"]?.string.flatMap { $0.isEmpty ? nil : $0 },
+                relayUrl: body?["relayUrl"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+            )
+        }
+        if status == 404 || errCode == "not_found" { return MobileCloudHost(state: "stopped") }
+        return MobileCloudHost(state: "unknown", reason: reason ?? errCode ?? "unavailable", retryAt: retryAt)
+    }
+
+    /// open / wake / wait / hide / fail. Unknown is never woken just to look at it.
+    public static func cloudAction(_ cloud: MobileCloudHost, wakes: Int = 0) -> String {
+        if cloud.pending { return "hide" }
+        if cloud.state == "running" && cloud.reason == nil && !(cloud.relayHostId ?? "").isEmpty &&
+           !(cloud.relayHostKey ?? "").isEmpty && !(cloud.relayUrl ?? "").isEmpty { return "open" }
+        if cloud.state == "starting" || cloud.state == "stopping" { return "wait" }
+        if cloud.state == "stopped" && cloud.reason == nil { return wakes < 2 ? "wake" : "fail" }
+        return "fail"
+    }
+
+    /// The next inspect delay in milliseconds, bounded like the desktop's cloud opening loop.
+    public static func cloudDelayMs(_ retryAt: String?, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Int64 {
+        guard let retryAt else { return 1500 }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let at = f.date(from: retryAt) ?? ISO8601DateFormatter().date(from: retryAt) else { return 1500 }
+        let wait = Int64(at.timeIntervalSince1970 * 1000) - now
+        return min(10_000, max(1000, wait))
+    }
+
+    /// Extracts `auth_time` (epoch seconds) from a Firebase ID token JWT payload without verifying signatures.
+    public static func jwtAuthTime(_ token: String?) -> Int64? {
+        guard let token else { return nil }
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, !parts[1].isEmpty,
+              let payload = Base64URL.decode(String(parts[1])),
+              let json = try? JSON.parse(payload) else { return nil }
+        return json["auth_time"]?.int
+    }
+
+    /// True when the ID token's login (`auth_time`) has enough headroom before Plus's 300 s recent-login window
+    /// that waking and waiting for an unpaired sleeping cloud host can finish in time to take cloud-ticket.
+    public static func canWakeUnpaired(_ idToken: String?, nowSec: Int64 = Int64(Date().timeIntervalSince1970), maxAgeSec: Int64 = 180) -> Bool {
+        guard let authTime = jwtAuthTime(idToken) else { return false }
+        return authTime <= nowSec + 60 && nowSec - authTime <= maxAgeSec
+    }
+}
