@@ -825,14 +825,14 @@ ${text}`;
   }
 
   /** 保存した選択のフォルダーが、今も使えるか（実パスのまま存在し、bot の今の触れてよいフォルダーの中か）。使えれば実パス、使えなければ null */
-  async function usablePlaceCwd(botId, saved, backend, targetMode = null) {
+  async function usablePlaceCwd(botId, saved, backend, targetMode = null, sessionMode = null) {
     const current = saved && await getBot(botId);
     if (!current || !backend) return null;
     const real = await realDirectory(saved);
     if (!real) return null;
     const modes = backend.modes();
-    // モードは bot の保存値を読む所と同じ規則で引く（別名は今のモードへ直し、知らない名前は控えめなものへ。空なら bot のモード）。生の名前で引いて外れると、制限なしモードの別名でも不必要に落ちる
-    return await threadCwdAllowed(current, real, modes[modeFor(modes, targetMode || current.mode)]) ? real : null;
+    // モードは bot の保存値を読む所と同じ規則で引く（別名は今のモードへ直し、知らない名前は控えめなものへ。空なら会話に保存したモード、無ければ bot のモード）。生の名前で引いて外れると、制限なしモードの別名でも不必要に落ちる
+    return await threadCwdAllowed(current, real, modes[modeFor(modes, targetMode || sessionMode || current.mode)]) ? real : null;
   }
 
   /** 次に作る会話の作業フォルダー: 入力欄で選んで保存したもの（channels.setThreadPlace）。無い・今は許されないなら null */
@@ -857,7 +857,7 @@ ${text}`;
     if (!bot) return null;
     if (bot.plain) return cwd;
     const selected = host.getBackend?.(backend ?? meta.backend ?? bot.backend);
-    return await usablePlaceCwd(botId, cwd, selected, mode ?? meta.mode ?? null);
+    return await usablePlaceCwd(botId, cwd, selected, mode, meta.mode ?? null);
   }
 
   /** 予約された作業場所だけを打ち消す（今のフォルダーを予約し直す。できなければ nextSettings から cwd を外す）。ほかの予約（モデル・モードなど）は残す */
@@ -884,14 +884,14 @@ ${text}`;
     const bot = await getBot(sb.botId);
     if (!bot || bot.plain) return;
     const backend = host.getBackend?.(reserved.backend ?? meta.backend ?? bot.backend);
-    const mode = reserved.mode ?? meta.mode ?? null;
-    if (await usablePlaceCwd(bot.id, reserved.cwd, backend, mode)) return;
+    const mode = reserved.mode || meta.mode || null;
+    if (await usablePlaceCwd(bot.id, reserved.cwd, backend, mode, meta.mode ?? null)) return;
     await dropReservedCwd(sessionId, meta);
     // スレッドに保存した選択にも使えないフォルダーが残っていれば外す（入力欄の表示と実態をそろえる）
     if (sb.channelId && threadId) {
       const th = await channels.threads.get(sb.channelId, threadId).catch(() => null);
       const saved = th?.placeChoice?.[bot.id]?.cwd;
-      if (saved && !(await usablePlaceCwd(bot.id, saved, backend, mode))) {
+      if (saved && !(await usablePlaceCwd(bot.id, saved, backend, mode, meta.mode ?? null))) {
         await channels.threads.update(sb.channelId, threadId, { placeChoice: { [bot.id]: { cwd: null } } }).catch(() => {});
       }
     }

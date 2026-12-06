@@ -659,6 +659,22 @@ export default async function (t) {
           t.ok(`U-3-3b 後続 6: ${label}`, w.started.length === 1 && (w.sessions.s1.nextSettings?.cwd === outside) === kept,
             JSON.stringify({ started: w.started.length, next: w.sessions.s1.nextSettings }));
         }
+        // 6 追補: 制限なしの bot でも会話に保存したモードがそれより弱く、予約のモードが空（''）なら、会話のモードで確かめて外のフォルダーを通さない
+        {
+          const w = fresh();
+          const origGet = w.d.bots.get;
+          w.d.bots.get = async ({ botId }) => (botId === 'b_1' ? { ...botDef('b_1', 'Owl'), mode: 'bypass' } : origGet({ botId }));
+          w.sessions.s1.mode = 'default';
+          w.sessions.s1.nextSettings = { backend: 'fake', cwd: outside, mode: '' };
+          const checkedDirect = await w.d.reservedCwdFor('s1', { cwd: outside, backend: 'fake', mode: '' });
+          const post = human('p_6_empty_weaker_session', 'p_root', '@Owl 続き');
+          w.posts.push(post);
+          await w.d.onPosted(post, w.channel);
+          await tick();
+          t.ok('U-3-3b 後続 6: 制限なしの bot で会話のモードがそれより弱く予約のモードが空のとき、外のフォルダーが通らない',
+            checkedDirect === null && w.started.length === 1 && w.sessions.s1.nextSettings?.cwd !== outside,
+            JSON.stringify({ checkedDirect, started: w.started.length, next: w.sessions.s1.nextSettings }));
+        }
 
         // 4: 予約の確かめ直し（reservedCwdFor）は、通ったら検査に使った実パスを返す（junction・symlink の名前のままでなく）。外へ出るもの・知らない bot は null。bot でない会話は渡された cwd のまま
         {
