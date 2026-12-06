@@ -16,6 +16,7 @@ import { createSender } from '../../composer/sender.mjs';
 import { childRoute } from '../../child-route.mjs';
 import { startHistoryOpen } from '../../history-open.mjs';
 import { t } from '../../i18n.mjs';
+import { streamSkills } from './skill-stream.mjs';
 
 const timeout = { timeoutMs: 15_000 };
 const receiptStorageKey = 'pleiad-message-receipts';
@@ -107,7 +108,8 @@ export function createConversationRequests(request) {
     applyTurnSettingsNow: args => request('applyTurnSettingsNow', args),
     runShell: args => request('runShell', args),
     backends: () => request('backends'),
-    slashSkills: (cwd, backend) => request('slashSkills', { cwd: cwd || undefined, ...(backend ? { backend } : {}) }),
+    // 入力欄の「/」の候補。読めたものから順に届く（イテレーター。web/slash-skills.mjs が受ける）
+    slashSkills: (cwd, backend) => streamSkills(request, { cwd, backend }),
     abort: sessionId => request('abort', { sessionId }),
     draftReview: args => request('newSession', args),
   };

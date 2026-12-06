@@ -678,6 +678,7 @@ const SUITES = [
   './unit/claude-connectors-auth.mjs',
   './unit/claude-own-dir.mjs',
   './unit/context-scan.mjs',
+  './unit/skills-progressive.mjs',
   './unit/context-claude-json-size.mjs',
   // コンテキストの設定の形式 2 と、形式 1 からの移行（意味が変わらないこと）
   './unit/context-settings.mjs',
