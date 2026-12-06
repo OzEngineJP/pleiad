@@ -1,7 +1,7 @@
 // チャンネルの流れの入力欄の「/」候補の「だれの・どこの」スキル（web/channels/feed-skills.mjs）。
 // 宛先の決め方（@ した bot → いなければ呼べるメンバー）・動く場所ごとの束ね・名前でのまとめ・見出しと行頭の顔・取り直しの印の安定。
 // core の slashSkills・本物のモードの表は呼ばない（host は偽物）。
-import { skillBots, skillPlan, parsePlan, mergeSkills, scanSkills, createFeedSkills, firstMentioned } from '../../web/channels/feed-skills.mjs';
+import { skillBots, skillPlan, parsePlan, mergeSkills, scanSkills, createFeedSkills, firstMentioned, compactCommand } from '../../web/channels/feed-skills.mjs';
 import { createWorkPlaces } from '../../web/channels/work-places.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 
@@ -205,20 +205,44 @@ export default async function (t) {
     && gotAgents.find((s) => s.name === 'codex-skill')?.botIds.join() === 'b-codex',
     JSON.stringify({ agentCalls, gotAgents }));
 
-  // --- スレッドの入力欄: 本文の @ の先頭の 1 体（/compact・`!` の宛先）と、会話を持つ bot の場所 ---
+  // --- スレッドの入力欄: 本文の @ の先頭の 1 体（/compact の宛先）・/compact 判定・会話を持つ bot の場所 ---
   t.ok('最初に @ した bot（書いた順。複数でも先頭の 1 体）', firstMentioned('@Fox と @Owl へ', ALL)?.id === 'b-fox' && firstMentioned('見て @Owl @Fox', ALL)?.id === 'b-owl');
   t.ok('@ が無い・素の bot だけ・bot がいなければ null（受ける bot のまま）', firstMentioned('調べて', ALL) === null && firstMentioned('@Plain どう', ALL) === null && firstMentioned('@Owl', []) === null && firstMentioned(undefined) === null);
   t.ok('素の bot の後に @ した bot があればその bot', firstMentioned('@Plain と @Fox', ALL)?.id === 'b-fox');
+  t.ok('@ の書きかけ（@Ow）・bot でない名前（@unknown・@here）は null で、受ける bot に戻る',
+    firstMentioned('@Ow', ALL) === null && firstMentioned('@unknown 見て', ALL) === null && firstMentioned('@here 見て', ALL) === null
+    && ids(skillBots('@Ow 見て', { bots: ALL, fallback: [fox] })) === 'b-fox' && skillBots('@Ow 見て', { bots: ALL, fallback: [fox] }).from === 'members'
+    && ids(skillBots('@unknown 見て', { bots: ALL, fallback: [fox] })) === 'b-fox' && skillBots('@unknown 見て', { bots: ALL, fallback: [fox] }).from === 'members'
+    && ids(skillBots('@here 見て', { bots: ALL, fallback: [fox] })) === 'b-fox' && skillBots('@here 見て', { bots: ALL, fallback: [fox] }).from === 'members');
 
-  // 会話を持つ bot は、会話の作業場所・エージェントで引く（持たない bot は places.of の判定。流れの欄と同じ）
+  // /compact 判定: bot への @ の塊と空白を除いた残りが /compact ちょうど
+  t.ok('/compact だけ・前後空白・bot への @ 付きは圧縮コマンド',
+    compactCommand('/compact', ALL) && compactCommand('  /compact  ', ALL) && compactCommand('@Fox /compact', ALL)
+    && compactCommand('@Fox\n/compact', ALL) && compactCommand('@fox /compact', ALL) && compactCommand('@Fox @Owl /compact', ALL)
+    && compactCommand('/compact', []));
+  t.ok('人の名前・@here・@unknown・素の bot が混じるときは圧縮にしない',
+    !compactCommand('@Alice /compact', ALL) && !compactCommand('@Fox @Alice /compact', ALL)
+    && !compactCommand('@here /compact', ALL) && !compactCommand('@Fox @here /compact', ALL)
+    && !compactCommand('@unknown /compact', ALL) && !compactCommand('@Plain /compact', ALL)
+    && !compactCommand('@Fox /compact', []));
+  t.ok('/compact の前後に文がある・別のコマンド・空のときは圧縮にしない',
+    !compactCommand('/compact して', ALL) && !compactCommand('@Fox /compact して', ALL)
+    && !compactCommand('先に @Fox /compact', ALL) && !compactCommand('@Fox /compact2', ALL)
+    && !compactCommand('/comp @Fox act', ALL) && !compactCommand('@Fox', ALL)
+    && !compactCommand('', ALL) && !compactCommand(undefined, ALL));
+
+  // 会話を持つ bot は、会話の作業場所・エージェントで引く（持たない bot は null を返して places.ensure / of に任せる）
   const threadHost = fakeHost();
+  const sharedPlaces = createWorkPlaces({ host: threadHost });
   const sessions = { 'b-owl': { cwd: '/work/shared', backend: 'codex' } };   // Owl はこのスレッドの会話が別の場所・エージェントで動いている
   const threadSkills = createFeedSkills({
-    host: threadHost, allBots: () => ALL, fallback: () => [fox], channelCwd: () => null,
+    host: threadHost, places: sharedPlaces, allBots: () => ALL, fallback: () => [fox], channelCwd: () => '/work/shared',
     placeOf: (bot) => sessions[bot.id] ?? null,
   });
   const kNoMention = threadSkills.key('調べて');
   t.ok('@ が無ければ受ける bot（fallback）の場所で引く', parsePlan(kNoMention).from === 'members' && parsePlan(kNoMention).groups.map((g) => `${g.cwd}:${g.backend}:${g.botIds}`).join() === '/work/fox:claude:b-fox', kNoMention);
+  t.ok('@ の書きかけ・bot でない名前（@Ow・@unknown・@here）はスレッドでも受ける bot に戻る',
+    threadSkills.key('@Ow /') === kNoMention && threadSkills.key('@unknown /') === kNoMention && threadSkills.key('@here /') === kNoMention);
   const kOwl = threadSkills.key('@Owl お願い');
   t.ok('@ した bot が会話を持っていれば、その会話の作業場所・エージェントで引く', parsePlan(kOwl).from === 'mention'
     && parsePlan(kOwl).groups.map((g) => `${g.cwd}:${g.backend}:${g.botIds}`).join() === '/work/shared:codex:b-owl', kOwl);
@@ -227,5 +251,19 @@ export default async function (t) {
   const gotThread = await threadSkills.load(kBoth);
   t.ok('合わせた候補を返し、同じ名前は 1 行にまとめる', gotThread.find((s) => s.name === 'review')?.botIds.join() === 'b-owl,b-fox' || gotThread.find((s) => s.name === 'review')?.botIds.length === 2,
     JSON.stringify(gotThread.map((s) => [s.name, s.botIds])));
+  // 会話を持たない open モードの bot（Ant）: placeOf が null を返すので places.ensure が効き、共有した places にもモードが載る
+  const antHost = fakeHost();
+  const antPlaces = createWorkPlaces({ host: antHost });
+  const antThreadSkills = createFeedSkills({
+    host: antHost, places: antPlaces, allBots: () => ALL, fallback: () => [fox], channelCwd: () => '/work/shared',
+    placeOf: (bot) => sessions[bot.id] ?? null,
+  });
+  const kAntBefore = antThreadSkills.key('@Ant /');
+  await antThreadSkills.load(kAntBefore);
+  const kAntAfter = antThreadSkills.key('@Ant /');
+  t.ok('会話を持たない bot は placeOf が null になり、places.ensure の結果が効き、共有 places にも反映される',
+    parsePlan(kAntBefore).groups[0].cwd === '/work/ant' && parsePlan(kAntAfter).groups[0].cwd === '/work/shared'
+    && antPlaces.loaded('claude') && antPlaces.of(ant, '/work/shared').cwd === '/work/shared',
+    `${kAntBefore} → ${kAntAfter}`);
   t.ok('placeOf が無ければ今までどおり（backend は bot の定義）', parsePlan(skillPlan([owl], null, places, 'mention').key).groups[0].backend === 'claude');
 }

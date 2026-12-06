@@ -181,9 +181,71 @@ export default async function (t) {
     await sleep(200);
     t.ok('@ があって引用が当たらなければ、@ の相手だけが受ける（ほかの bot には届けない）', started.slice(mark).every((r) => r.sessionId === taro7.sessionId), JSON.stringify(started.slice(mark).map((r) => r.sessionId)));
 
+    // ---- 人の投稿の引用（`>`・answerTo）では誰にも余計に届かない
+    mark = started.length;
+    await channels.post({ channelId: channel.id, threadId: root.id, text: '> リリースの段取りを決めたい\n@Taro 進捗どうですか' }, human);
+    const taro8 = await runOf('b_taro', mark, '@ の Taro');
+    await finish(taro8, []);
+    await sleep(200);
+    t.ok('人の投稿を `>` で引用しても、@ の相手以外の bot には余計に届かない', !taro8.prompt.includes('heard="true"') && started.slice(mark).every((r) => r.sessionId === taro8.sessionId), JSON.stringify(started.slice(mark).map((r) => r.sessionId)));
+
+    mark = started.length;
+    await channels.post({ channelId: channel.id, threadId: root.id, text: '@Taro こちらも見てください', answerTo: root.id }, human);
+    const taro8b = await runOf('b_taro', mark, '@ の Taro');
+    await finish(taro8b, []);
+    await sleep(200);
+    t.ok('人の投稿への返信（answerTo）で @ しても、@ の相手以外の bot には届かない', !taro8b.prompt.includes('heard="true"') && started.slice(mark).every((r) => r.sessionId === taro8b.sessionId), JSON.stringify(started.slice(mark).map((r) => r.sessionId)));
+
+    // ---- bot の投稿への返信（answerTo）で別の bot を @: 返信先の bot にも聞こえた投稿としてすぐ届く
+    const mikePost = thread.find((p) => p.author.botId === 'b_mike');
+    mark = started.length;
+    await channels.post({ channelId: channel.id, threadId: root.id, text: '@Taro 返信先の件も合わせて確認してください', answerTo: mikePost.id }, human);
+    const taro9 = await runOf('b_taro', mark, '@ の Taro');
+    const mike9 = await runOf('b_mike', mark, '返信先の Michael');
+    t.ok('bot の投稿への返信（answerTo）で別の bot を @ したときも、返信先の bot に to 無しの聞こえた投稿ですぐ届く',
+      /<pleiad-channel [^>]*heard="true"/.test(mike9.prompt) && toAttr(mike9.prompt) === null && !/<pleiad-channel [^>]* to="/.test(mike9.prompt), mike9.prompt);
+    await finish(taro9, []);
+    await finish(mike9, []);
+    await sleep(200);
+    t.ok('answerTo の返信先以外の bot（Hanako）には届かない', started.slice(mark).every((r) => r.sessionId === taro9.sessionId || r.sessionId === mike9.sessionId), JSON.stringify(started.slice(mark).map((r) => r.sessionId)));
+
+    // ---- 別スレッドの投稿の引用は届かない
+    mark = started.length;
+    const otherRoot = await channels.post({ channelId: channel.id, text: '@Michael 別スレッドの相談です' }, human);
+    const otherMike = await until(() => started.slice(mark).find((s) => s.sessionId === `s_b_mike_${otherRoot.id}`), { label: '別スレッドの Michael' });
+    const otherSaid = '別スレッドだけの特別な方針メモです。';
+    await finish(otherMike, [otherSaid]);
+    mark = started.length;
+    await channels.post({ channelId: channel.id, threadId: root.id, text: `> ${otherSaid}\n@Taro 別スレッドの文を引きました` }, human);
+    const taro10 = await runOf('b_taro', mark, '@ の Taro');
+    await finish(taro10, []);
+    await sleep(200);
+    t.ok('別スレッドの bot の投稿を引用しても、その bot には届かない', started.slice(mark).every((r) => r.sessionId === taro10.sessionId), JSON.stringify(started.slice(mark).map((r) => r.sessionId)));
+
+    // ---- 引用元の bot がターン中でも 1 回だけ届く
+    mark = started.length;
+    await channels.post({ channelId: channel.id, threadId: root.id, text: '@Michael 長い作業を始めてください' }, human);
+    const mikeBusy = await runOf('b_mike', mark, '作業中の Michael');
+    const mark2 = started.length;
+    const busyQuoted = await channels.post({ channelId: channel.id, threadId: root.id, text: `> ${said.b_mike}\n@Taro こちらもお願いします` }, human);
+    const taro11 = await runOf('b_taro', mark2, '@ の Taro');
+    await finish(taro11, []);   // Michael のターン中に Taro のターンが先に終わっても、二重に届かない
+    await finish(mikeBusy, ['作業が終わりました。']);
+    const mikeAfter = await runOf('b_mike', mark2, 'ターン後の Michael');
+    await finish(mikeAfter, []);
+    await sleep(200);
+    const mikeRuns = started.slice(mark2).filter((r) => r.sessionId === mikeBusy.sessionId);
+    const mikeItems = (await d.inbox.list({})).filter((i) => i.postId === busyQuoted.id && i.botId === 'b_mike');
+    t.ok('引用元の bot がターン中でも、聞こえた投稿は 1 回だけ届く（to なし）',
+      mikeRuns.length === 1 && mikeItems.length === 1 && /<pleiad-channel [^>]*heard="true"/.test(mikeAfter.prompt)
+        && mikeAfter.prompt.includes('こちらもお願いします') && toAttr(mikeAfter.prompt) === null
+        && started.slice(mark2).every((r) => r.sessionId === taro11.sessionId || r.sessionId === mikeBusy.sessionId),
+      JSON.stringify({ runs: mikeRuns.length, items: mikeItems.length, sessions: started.slice(mark2).map((r) => r.sessionId) }));
+
     const items = await d.inbox.list({});
     t.ok('出来事の heardTo は聞こえた投稿にだけ残り、受け取る bot 自身の id は残さない', items.filter((i) => i.heardTo).every((i) => i.heard && i.heardTo !== i.botId)
-      && items.some((i) => i.botId === 'b_hana' && i.heardTo === 'b_mike') && !items.some((i) => !i.heard && i.heardTo), JSON.stringify(items.map((i) => [i.botId, i.heard ?? false, i.heardTo ?? null])));  } finally {
+      && items.some((i) => i.botId === 'b_hana' && i.heardTo === 'b_mike') && !items.some((i) => !i.heard && i.heardTo), JSON.stringify(items.map((i) => [i.botId, i.heard ?? false, i.heardTo ?? null])));
+  } finally {
     d.stop();
     await channels.close();
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
