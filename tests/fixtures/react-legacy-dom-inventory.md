@@ -49,7 +49,6 @@
 - `web/sidebar-drawer.mjs`
 - `web/sidebar-menus.mjs`
 - `web/sidebar-writes.mjs`
-- `web/tab-count-badge.mjs`
 - `web/tab-strip.mjs`
 - `web/tree.mjs`
 
@@ -93,7 +92,6 @@
 - `web/composer/recall.mjs`
 - `web/composer/suggestion.mjs`
 - `web/composer/work-composer.mjs`
-- `web/effort-select.mjs`
 - `web/folder-upload.mjs`
 - `web/model-switch.mjs`
 - `web/paste-images.mjs`
@@ -119,7 +117,6 @@
 - `web/conversation-toc.mjs`
 - `web/conversation-usage.mjs`
 - `web/conversation-view.mjs`
-- `web/dom-patch.mjs`
 - `web/fold.mjs`
 - `web/history-approval-cards.mjs`
 - `web/history-approvals.mjs`
@@ -222,11 +219,9 @@
 - `web/notification-inbox.mjs`
 - `web/onboarding.mjs`
 - `web/plus-approval.mjs`
-- `web/plus-inbox.mjs`
 - `web/plus-sync.mjs`
 - `web/release-notes.mjs`
 - `web/session-context.mjs`
 - `web/session-todo-tabs.mjs`
 - `web/session-todo.mjs`
-- `web/updates.mjs`
 - `web/usage.mjs`
