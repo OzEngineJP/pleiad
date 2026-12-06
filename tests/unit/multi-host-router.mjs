@@ -403,6 +403,35 @@ export default async function (t) {
       t.ok('Plus のブラウザーでは土台の実 ID と local が同じ口', hosts.hostConnection('local') === hosts.hostConnection('cloud1') && hosts.openHosts().length === 1);
       hosts.closeAll();
     }
+
+    // ---------------------------------------------------------------- 8. ほかのホストのホスト全体のイベントは手元の画面へ渡さない
+    {
+      const { onRemoteHostMessage } = await import('../../web/client-wire/hosts.mjs');
+      const { app } = await import('../../web/client-app.mjs');
+      const seen = [];
+      const recorded = [];
+      const prevApp = { ...app };
+      Object.assign(app, {
+        onEvent: (ev, replay, host) => { seen.push({ type: ev.type, sessionId: ev.sessionId, host }); },
+        hostRouter: { recordEvent: (host, ev) => recorded.push({ host, type: ev.type }), currentHostId: 'local' },
+        approvals: { apply: () => false },
+        state: { current: null, runningIds: new Set() },
+        sys: () => {},
+      });
+      try {
+        const hostWide = ['prefs', 'remoteStatus', 'remotePairing', 'plusStatus', 'usageChanged', 'apiKeysChanged', 'settingsChanged', 'voiceChanged', 'mcpAuth', 'claudeLogin', 'inbox'];
+        for (const type of hostWide) onRemoteHostMessage('pc-b', { kind: 'event', event: { type, locale: 'en', model: 'x' } });
+        t.ok('ほかのホストの会話 ID の無いイベント（prefs・remotePairing・plusStatus・usageChanged ほか）は手元の onEvent へ渡さない', seen.length === 0, JSON.stringify(seen));
+        t.ok('渡さなくても、出所の記録（recordEvent）は全部のイベントで取る', recorded.length === hostWide.length);
+        onRemoteHostMessage('pc-b', { kind: 'event', event: { type: 'text.delta', sessionId: 's1', text: 'hi' } });
+        t.ok('会話のイベント（sessionId あり）は届いたホストの出所を付けて渡す', seen.length === 1 && seen[0].type === 'text.delta' && seen[0].host === 'pc-b', JSON.stringify(seen));
+        onRemoteHostMessage('pc-b', { kind: 'event', event: { type: 'sessionsChanged', sessionId: 's1' } });
+        t.ok('sessionsChanged は会話 ID があっても渡さない（手元の一覧を上書きしない）', seen.length === 1);
+      } finally {
+        for (const key of Object.keys(app)) delete app[key];
+        Object.assign(app, prevApp);
+      }
+    }
   } finally {
     globalThis.WebSocket = prevWS;
   }
