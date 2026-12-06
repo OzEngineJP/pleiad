@@ -574,3 +574,25 @@ scenario('host memory keeps approved PCs, the last PC and the open windows per a
   unsaved.used('a', 't', pc);
   assert.deepEqual(unsaved.read('a', 't').approved, [pc.id], 'without storage it remembers while the page is open');
 });
+
+scenario('a shared PC removed while open turns its 404 ticket failure into access-denied with host_removed', async t => {
+  let removed = false;
+  const { transport, mounts } = fixture(t, {
+    hosts: [cloud, pc],
+    send({ path }) {
+      if (removed && path.endsWith('/challenge')) return json({ error: { code: 'not_found' } }, 404);
+    },
+  });
+  await transport.connect();
+  await open(mounts[0]);
+  const win = openPcWindow(transport, pc.id);
+  await until(() => mounts.length === 2);
+  mounts[1].report({ state: 'ready' });
+  await until(() => win.last()?.state === 'ready');
+  removed = true;
+  await mounts[1].tickets();
+  mounts[1].report({ state: 'stopped', reason: 'ticket' });
+  await until(() => win.last()?.state === 'access-denied');
+  assert.equal(win.last().reason, 'host_removed');
+  assert.equal(win.last().httpStatus, 404);
+});

@@ -57,7 +57,11 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
     case 'host-offline': return { id: 'hostOffline', action: 'retry', poll: true };
     case 'error': return { id: 'error', action: 'retry' };
     case 'stopped': return { id: 'closed', action: 'retry' };
-    case 'access-denied': return reason === 'cloud_hosts_pending' ? { id: 'cloudPending', action: 'retry' } : null;
+    case 'access-denied':
+      if (reason === 'cloud_hosts_pending') return { id: 'cloudPending', action: 'retry' };
+      // ワークスペースから外された共有ホスト。つなぎ直しても戻らないので、やり直しのボタンは付けない
+      if (reason === 'host_removed') return { id: 'hostRemoved' };
+      return null;
     default: return null;
   }
 }

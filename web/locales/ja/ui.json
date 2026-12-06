@@ -3053,7 +3053,8 @@
       "approving": { "title": "PC「{{host}}」の画面で、許可を待っています", "body": "PC の窓の確認コードが {{code}} なら、「許可する」を押してください。許可されると自動でつながります。" },
       "error": { "title": "つなげませんでした", "body": "ネットワークか Pleiad Plus の状態を確かめて、もう一度つないでください。", "action": "もう一度つなぐ" },
       "closed": { "title": "接続が止まりました", "body": "もう一度つなぐと、続きから使えます。", "action": "もう一度つなぐ" },
-      "updatePc": { "title": "PC「{{host}}」の Pleiad を更新してください", "body": "この PC の Pleiad は古い版のため、ブラウザーから開けません。PC で Pleiad を最新の版に更新すると、ここからつながります。", "action": "もう一度確かめる" }
+      "updatePc": { "title": "PC「{{host}}」の Pleiad を更新してください", "body": "この PC の Pleiad は古い版のため、ブラウザーから開けません。PC で Pleiad を最新の版に更新すると、ここからつながります。", "action": "もう一度確かめる" },
+      "hostRemoved": { "title": "このホストはワークスペースから外されました", "body": "実行中の作業は止まりました。続きが要るときは、ワークスペースの管理者に確かめてください。" }
     },
     "openSidebarTitle": "サイドバーを開く（{{key}}）",
     "openSidebar": "サイドバーを開く",
