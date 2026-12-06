@@ -3495,6 +3495,38 @@
       "chipAria": "作業ディレクトリ: {{cwd}}",
       "unset": "未指定"
     },
+    "place": {
+      "chipAria": "作業場所: {{place}}",
+      "chipTitle": "{{place}}（変更は次のターンから適用）",
+      "localName": "この PC",
+      "folderUnavailable": "このホストのフォルダーは、ここではまだ選べません",
+      "mainFixed": "メインのホストは、会話を始めたあとは変えられません",
+      "mainLocked": "ボットのスレッドは、この PC で動きます",
+      "cloudStopped": "クラウドのホストは止まっています。送ると起動します",
+      "wake": "クラウドを起こす",
+      "childUnrestricted": "子への制限なし",
+      "childUnrestrictedNote": "この会話は「子にも許可」の一覧が未設定のため、制限なく子を任せられます。チェックを入れると選んだホストだけに絞れます",
+      "childUnsupportedSummary": "子の許可は非対応",
+      "childUnsupported": "このホストは古い版のため、「子にも許可」を保存できません。ホストを更新してください",
+      "childLoadingSummary": "読み込み中…",
+      "childLoading": "許可の一覧を読み込んでいます…",
+      "childLoadFailedSummary": "読み込みに失敗",
+      "childLoadFailed": "「子にも許可」の一覧を読み込めませんでした。もう一度開いて確かめてください",
+      "childSaveFailed": "「子にも許可」を保存できませんでした",
+      "status": {
+        "ready": "オンライン",
+        "local": "オンライン",
+        "connecting": "つないでいます…",
+        "offline": "オフライン",
+        "cloudStopped": "停止中",
+        "approvalRequired": "承認待ち",
+        "signInRequired": "ログインが必要です",
+        "noAccess": "利用権なし",
+        "updateRequired": "アップデートが必要です",
+        "error": "つながりません",
+        "noTransport": "ここからはまだ使えません"
+      }
+    },
     "agent": "エージェント",
     "usage": "使用量",
     "pleiadAgent": {

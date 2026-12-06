@@ -71,6 +71,7 @@ export default async function (t) {
     /\.crow\.fit-short \.chip\.mode \.v \.short\{display:inline\}/.test(css) && /\.crow\.fit-noef \.chip \.v \.ef\{display:none\}/.test(css)
       && /\.crow\.measuring > \*\{flex-shrink:0\}/.test(css) && /\.chip\.model\{flex-shrink:20\}/.test(css) && /\.chip\.folder\{flex-shrink:1\}/.test(css) && /\.chip\.mode\{flex-shrink:0\}/.test(css));
   const controlsSrc = fs.readFileSync(new URL('../../web/composer-controls.mjs', import.meta.url), 'utf8');
+  const placeSrc = fs.readFileSync(new URL('../../web/ui/composer/WorkspacePlacePop.tsx', import.meta.url), 'utf8');
   t.ok('名前の最小の幅は作業ディレクトリ 9 → 7 字・宛先とモデル 6 字（bot なしのモデル名は 4 字）まで。それより削らず、作業ディレクトリ → 承認モード → 宛先とモデルの順にアイコンだけ',
     /\[\[9, 6\], \[7, bot \? 6 : 4\]\]/.test(controlsSrc) && /fit-short/.test(controlsSrc) && /fit-noef/.test(controlsSrc) && /fit-nomodel/.test(controlsSrc)
       && /\["fit-cwd-icon", "fit-mode-icon", "fit-model-icon"\]/.test(controlsSrc));
@@ -85,8 +86,9 @@ export default async function (t) {
   t.ok('面を閉じたら（Esc・面の外・チップのどれでも hide を通る）onHide を呼ぶ。モデルの面の 2 段目の Esc は閉じずに 1 段目へ戻る', /onHide\?\.\(\);/.test(hideFn)
     && /export function panel\(chip, pop, \{[^}]*onHide[^}]*\}\)/.test(controlsSrc) && /if \(e\.key === "Escape"\) \{[\s\S]{0,800}?if \(v && v\.view !== "top"\) \{[\s\S]{0,400}?return;\s*\}\s*self\.hide\(\);/.test(controlsSrc) && /openPanel\.hide\(false\)/.test(controlsSrc));
   t.ok('作業ディレクトリの面を閉じたら確かめている途中のパスを取り消す（閉じた後に通って変わっていた）',
-    /const folder = panel\(chips\.cwd, pops\.cwd, \{[^\n]*onHide: \(\) => \{ checkSeq\+\+; \}/.test(controlsSrc)
-      && /found = await listFolders\(value\);[\s\S]*?if \(seq !== checkSeq\) return;\s*done\(\);\s*msg\.replaceChildren\(\);[\s\S]*?commitCwd\(/.test(controlsSrc));
+    /const folder = panel\(chips\.cwd, pops\.cwd, \{[\s\S]{0,300}?onHide: \(\) => reactPlace\.cancel\(\)/.test(controlsSrc)
+      && /cancel\(\) \{ state\.seq\+\+; \}/.test(placeSrc)
+      && /found = await state\.listFolders\(value\);[\s\S]*?if \(mine !== state\.seq\) return;\s*settle\(\);\s*setCheck\(null\);[\s\S]*?commit\(/.test(placeSrc));
   t.ok('タッチではチップも 36px', /@media \(pointer:coarse\)\{[^@]*\.chip\{height:36px\}/s.test(css));
   t.ok('480px 以下は ▾ を省く', /@media \(max-width:480px\)\{[^@]*\.chip svg\.caret\{display:none\}/s.test(css));
   // 中断は全幅で同じ形（塗りの四角・送信と同じ高さの面・字なし）。480px 以下で別の形にしない
