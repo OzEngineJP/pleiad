@@ -62,6 +62,12 @@ class PleiadApp : Application() {
                     else -> R.string.remote_page_offline
                 },
             )
+            override fun title(state: String, cloud: Boolean) =
+                if (cloud && state == "host-offline") getString(R.string.remote_cloud_host_offline)
+                else title(state)
+            override fun body(state: String, cloud: Boolean) =
+                if (cloud && state == "host-offline") getString(R.string.remote_page_cloud_host_offline)
+                else body(state)
             override fun tokenRequired() = getString(R.string.remote_token_required)
             override fun lost() = getString(R.string.remote_lost)
             override fun backToHosts() = getString(R.string.remote_back_to_hosts)

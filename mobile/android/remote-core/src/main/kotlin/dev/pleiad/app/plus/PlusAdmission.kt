@@ -79,7 +79,9 @@ object PlusAdmission {
             when {
                 ie.status == 404 -> PairError("unknown-host", e.code)
                 ie.status == 403 && (ie.code == "cloud_hosts_pending" || ie.code == "host_removed") -> PairError("unknown-host", e.code)
-                ie.status == 403 && (ie.code == "account_disabled" || ie.code == "not_plus") -> PairError("plus-no-relay", ie.code)
+                ie.status == 403 && (ie.code == "reauth_required" || ie.code == "sso_required" ||
+                    (ie.code == "forbidden" && ie.detail == "sso_proof")) -> PairError("host-offline", e.code)
+                ie.status == 403 && ie.code.isNotEmpty() -> PairError("plus-no-relay", ie.code)
                 else -> PairError("host-offline", e.code)
             }
         } catch (pe: PairError) {

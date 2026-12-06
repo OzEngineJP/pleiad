@@ -457,6 +457,7 @@ class PleiadRemotePlugin : Plugin() {
                             }
                         } catch (e: PairError) {
                             if (e.code == "reauth-required") return JSObject().put("status", "reauth-required")
+                            if (e.code == "host-offline") return JSObject().put("status", "unavailable").put("code", "cloud-offline")
                             throw e
                         } finally {
                             if (pairing === handle) pairing = null
@@ -466,7 +467,7 @@ class PleiadRemotePlugin : Plugin() {
                     }
                     if (device.store.credentials(host.hostId, "plus") == null) throw IllegalArgumentException("unknown-host")
                     val px = device.open(host.hostId, "plus")
-                    if (px.link.state in setOf("removed", "offline", "host-offline")) px.retryNow()
+                    if (px.link.state in setOf("removed", "blocked", "offline", "host-offline")) px.retryNow()
                     startHost(host.hostId, "plus")
                     return JSObject().put("status", "opened")
                 }

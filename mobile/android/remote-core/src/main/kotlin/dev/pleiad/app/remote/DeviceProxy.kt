@@ -41,6 +41,8 @@ interface ProxyTexts {
     fun locale(): String = "en"
     fun title(state: String): String
     fun body(state: String): String
+    fun title(state: String, cloud: Boolean): String = title(state)
+    fun body(state: String, cloud: Boolean): String = body(state)
     fun tokenRequired(): String
     fun lost(): String
     /** The notice page's back button (shown only where the app provides window.backToHosts). */
@@ -71,6 +73,12 @@ object DefaultTexts : ProxyTexts {
         "removed" -> "On that PC, select \"Register this PC again\" under Settings › Pleiad Plus to connect again."
         else -> "Can't reach the relay. Check your network. This page opens automatically once connected."
     }
+    override fun title(state: String, cloud: Boolean) =
+        if (cloud && state == "host-offline") "The cloud host is stopped"
+        else title(state)
+    override fun body(state: String, cloud: Boolean) =
+        if (cloud && state == "host-offline") "Go back and tap \"Try again\" to start it."
+        else body(state)
     override fun tokenRequired() = "A token is required (open this from the app)"
     override fun lost() = "Lost the connection to the host"
     override fun backToHosts() = "Back"
@@ -367,8 +375,9 @@ class DeviceProxy(
         // no automatic reload while the host refuses this device (revoked, or waiting to be allowed again), or the PC
         // was removed from the Plus account
         val revoked = state == "revoked" || state == "reapprove" || state == "removed"
-        val title = texts.title(state)
-        val body = texts.body(state)
+        val cloud = creds.cloudTenantId != null
+        val title = texts.title(state, cloud)
+        val body = texts.body(state, cloud)
         val hostName = creds.hostName
         return """<!doctype html>
 <html lang="${escapeHtml(texts.locale())}"><head><meta charset="utf-8">${if (revoked) "" else "<meta http-equiv=\"refresh\" content=\"5\">"}
@@ -387,7 +396,7 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
         val wantsHtml = req.method == "GET" && (req.headers["accept"] ?: "").contains("text/html")
         val extra = mapOf("Cache-Control" to "no-store", "X-Pleiad-Remote-State" to state)
         if (wantsHtml) writeSimple(out, 503, "text/html; charset=utf-8", unavailablePage(state).toByteArray(Charsets.UTF_8), extra)
-        else writeSimple(out, 502, "text/plain; charset=utf-8", (message ?: texts.title("host-offline")).toByteArray(Charsets.UTF_8), extra)
+        else writeSimple(out, 502, "text/plain; charset=utf-8", (message ?: texts.title("host-offline", creds.cloudTenantId != null)).toByteArray(Charsets.UTF_8), extra)
     }
 
     // ── connection ──

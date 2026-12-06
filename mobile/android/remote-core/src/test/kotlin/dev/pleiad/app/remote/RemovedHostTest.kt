@@ -173,6 +173,76 @@ class RemovedHostTest {
         }
     }
 
+    @Test fun theCloudHostStopsRetryingWhenInspectReturns403Forbidden() {
+        val cloudCreds = creds.copy(cloudTenantId = "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        val loop = Loop("test-loop")
+        val asked = AtomicInteger()
+        val link = DeviceLink(loop, cloudCreds, KeyPair.generate(), backoff = Backoff(10, 10, 10),
+            plusTicket = { _, _ ->
+                asked.incrementAndGet()
+                throw dev.pleiad.app.plus.PlusAdmission.cloudTicketError(
+                    dev.pleiad.app.plus.PlusApiError(404, "not_found"), hostId,
+                ) { throw dev.pleiad.app.plus.PlusApiError(403, "forbidden") }
+            })
+        try {
+            link.start()
+            waitFor { link.state == "blocked" }
+            Thread.sleep(200)
+            assertEquals("blocked", link.state)
+            assertEquals("no retries after 403 forbidden", 1, asked.get())
+        } finally {
+            link.stop()
+            loop.shutdown()
+        }
+    }
+
+    @Test fun theNotifyLineStopsRetryingWhenCloudInspectReturns403Forbidden() {
+        val cloudCreds = creds.copy(cloudTenantId = "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        val asked = AtomicInteger()
+        val line = NotifyLine(cloudCreds, key, onNotice = {}, backoff = Backoff(10, 10, 10),
+            plusTicket = {
+                asked.incrementAndGet()
+                throw dev.pleiad.app.plus.PlusAdmission.cloudTicketError(
+                    dev.pleiad.app.plus.PlusApiError(404, "not_found"), hostId,
+                ) { throw dev.pleiad.app.plus.PlusApiError(403, "forbidden") }
+            })
+        try {
+            line.start()
+            waitFor { line.state == "blocked" }
+            Thread.sleep(200)
+            assertEquals("blocked", line.state)
+            assertEquals("no retries after 403 forbidden", 1, asked.get())
+        } finally {
+            line.stop()
+        }
+    }
+
+    @Test fun theCloudHostKeepsRetryingWhenInspectReturns403SsoOrReauth() {
+        val cloudCreds = creds.copy(cloudTenantId = "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        for (code in listOf("reauth_required", "sso_required")) {
+            val loop = Loop("test-loop")
+            val asked = AtomicInteger()
+            val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+            val link = DeviceLink(loop, cloudCreds, KeyPair.generate(), backoff = Backoff(10, 10, 10),
+                plusTicket = { _, _ ->
+                    asked.incrementAndGet()
+                    throw dev.pleiad.app.plus.PlusAdmission.cloudTicketError(
+                        dev.pleiad.app.plus.PlusApiError(404, "not_found"), hostId,
+                    ) { throw dev.pleiad.app.plus.PlusApiError(403, code) }
+                })
+            link.onStatus { seen.add(it.state) }
+            try {
+                link.start()
+                waitFor { asked.get() >= 3 }
+                assertEquals("$code: never blocked", false, "blocked" in seen)
+                assertEquals("$code: reports host-offline", true, "host-offline" in seen)
+            } finally {
+                link.stop()
+                loop.shutdown()
+            }
+        }
+    }
+
     @Test fun theNotifyLineTellsAnUpdateFromARevocation() {
         assertEquals("update", NotifyLine.classifyClose(4401, "update required", "plus"))
         assertEquals("revoked", NotifyLine.classifyClose(4401, "", "plus"))

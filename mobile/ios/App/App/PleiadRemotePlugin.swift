@@ -505,6 +505,8 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                         }
                     } catch let e as PairError where e.code == "reauth-required" {
                         return ["status": "reauth-required"]
+                    } catch let e as PairError where e.code == "host-offline" {
+                        return ["status": "unavailable", "code": "cloud-offline"]
                     }
                 } else if rec?.cloudTenantId != tenantId {
                     _ = try device.store.updateHost(hostId, via: "plus") { $0.cloudTenantId = tenantId }
@@ -513,7 +515,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 if readyCreds == nil { throw UnknownHost() }
                 let px = try device.open(hostId, via: "plus")
                 let st = px.link.state
-                if st == "removed" || st == "offline" || st == "host-offline" { px.retryNow() }
+                if st == "removed" || st == "blocked" || st == "offline" || st == "host-offline" { px.retryNow() }
                 presentHost(hostId, via: "plus", call: call, result: ["status": "opened"])
                 return ["status": "opened"]
             case "wake":

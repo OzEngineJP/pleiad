@@ -66,6 +66,39 @@ class PlusAdmissionTest {
         assertEquals("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
             throw PlusApiError(404, "not_found")
         }.code)
+        // Cloud host 404 -> cloudInspect 403 stops retrying as plus-no-relay (blocked), except temporary / user-recoverable 403s
+        assertEquals("plus-no-relay", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "forbidden")
+        }.code)
+        assertEquals("plus-no-relay", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "account_disabled")
+        }.code)
+        assertEquals("plus-no-relay", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "not_plus")
+        }.code)
+        assertEquals("plus-no-relay", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "not_member")
+        }.code)
+        assertEquals("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "cloud_hosts_pending")
+        }.code)
+        assertEquals("unknown-host", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "host_removed")
+        }.code)
+        assertEquals("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "reauth_required")
+        }.code)
+        assertEquals("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "sso_required")
+        }.code)
+        assertEquals("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "forbidden", "sso_proof")
+        }.code)
+        assertEquals("host-offline", PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), "h1") {
+            throw PlusApiError(403, "")
+        }.code)
+        // PC hosts keep 403 forbidden as unreachable (unchanged)
+        assertEquals("unreachable", PlusAdmission.ticketError(PlusApiError(403, "forbidden")).code)
         val other = PlusAdmission.ticketError(PlusApiError(500, "internal"))
         assertEquals("unreachable", other.code)
         assertEquals("ticket-500", other.detail)

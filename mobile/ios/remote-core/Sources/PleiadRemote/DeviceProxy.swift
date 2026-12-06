@@ -89,6 +89,8 @@ public protocol ProxyTexts {
     func locale() -> String
     func title(_ state: String) -> String
     func body(_ state: String) -> String
+    func title(_ state: String, cloud: Bool) -> String
+    func body(_ state: String, cloud: Bool) -> String
     func tokenRequired() -> String
     func lost() -> String
     /// The notice page's back button (shown only where the app provides window.backToHosts).
@@ -97,6 +99,8 @@ public protocol ProxyTexts {
 
 extension ProxyTexts {
     public func locale() -> String { "en" }
+    public func title(_ state: String, cloud: Bool) -> String { title(state) }
+    public func body(_ state: String, cloud: Bool) -> String { body(state) }
 }
 
 public struct DefaultTexts: ProxyTexts {
@@ -108,6 +112,14 @@ public struct DefaultTexts: ProxyTexts {
         case "host-offline": return "Make sure Pleiad is running on the host. This page opens automatically once connected."
         default: return "Can't reach the relay. Check your network. This page opens automatically once connected."
         }
+    }
+    public func title(_ state: String, cloud: Bool) -> String {
+        if cloud && state == "host-offline" { return "The cloud host is stopped" }
+        return title(state)
+    }
+    public func body(_ state: String, cloud: Bool) -> String {
+        if cloud && state == "host-offline" { return "Go back and tap \"Try again\" to start it." }
+        return body(state)
     }
     public func tokenRequired() -> String { "A token is required (open this from the app)" }
     public func lost() -> String { "Lost the connection to the host" }
@@ -420,8 +432,9 @@ public final class DeviceProxy {
         // no automatic reload while the host refuses this device (revoked, or waiting to be allowed again), or the PC
         // was removed from the Plus account
         let revoked = state == "revoked" || state == "reapprove" || state == "removed"
-        let title = texts.title(state)
-        let body = texts.body(state)
+        let cloud = creds.cloudTenantId != nil
+        let title = texts.title(state, cloud: cloud)
+        let body = texts.body(state, cloud: cloud)
         let hostName = creds.hostName
         let esc = DeviceProxy.escapeHtml
         return """
@@ -445,7 +458,7 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
         if wantsHtml {
             writeSimple(out, 503, "text/html; charset=utf-8", Bytes(unavailablePage(state).utf8), extra)
         } else {
-            writeSimple(out, 502, "text/plain; charset=utf-8", Bytes((message ?? texts.title("host-offline")).utf8), extra)
+            writeSimple(out, 502, "text/plain; charset=utf-8", Bytes((message ?? texts.title("host-offline", cloud: creds.cloudTenantId != nil)).utf8), extra)
         }
     }
 

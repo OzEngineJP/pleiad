@@ -48,9 +48,16 @@ export default async function (t) {
       && /private fun backToList\(\) \{[\s\S]*?PleiadRemotePlugin\.notifyHostClosed\(\)[\s\S]*?finish\(\)/.test(host)
       && plugin.includes('notifyListeners("hostClosed"')
       && /val w = web \?: return backToList\(\)/.test(host) && /if \(result != "true"\) moveTaskToBack\(true\)/.test(host));
-  t.ok('Android のクラウドホストは cloudTicketError + cloudInspect を使い、bootCloud open で removed/offline/host-offline なら retryNow する',
+  t.ok('Android のクラウドホストは cloudTicketError + cloudInspect を使い、bootCloud open で removed/blocked/offline/host-offline なら retryNow する',
     pleiadApp.includes('PlusAdmission.cloudTicketError(') && pleiadApp.includes('plus.cloudInspect(')
-      && /val px = device\.open\(host\.hostId, "plus"\)[\s\S]*px\.retryNow\(\)/.test(plugin));
+      && /val px = device\.open\(host\.hostId, "plus"\)[\s\S]*?"blocked"[\s\S]*?px\.retryNow\(\)/.test(plugin)
+      && /e\.code == "host-offline"[\s\S]*?"cloud-offline"/.test(plugin));
+  const admissionKt = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/PlusAdmission.kt');
+  const cloudTicketFn = admissionKt.slice(admissionKt.indexOf('fun cloudTicketError('), admissionKt.indexOf('internal fun handshakeClosed('));
+  t.ok('Android cloudTicketError は cloudInspect の 403（reauth_required・sso_required・sso_proof を除く）を plus-no-relay（blocked）にして再試行を止める',
+    cloudTicketFn.includes('ie.code == "reauth_required"') && cloudTicketFn.includes('ie.code == "sso_required"')
+      && cloudTicketFn.includes('ie.detail == "sso_proof"')
+      && /ie\.status == 403 && ie\.code\.isNotEmpty\(\)\s*->\s*PairError\("plus-no-relay",\s*ie\.code\)/.test(cloudTicketFn));
   const ini = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/InitialHost.kt');
   t.ok('Android の boot: 最初の使える PC（Plus → 自前の中継）→ 無ければ個人ワークスペースのクラウドホスト（cloudPhoneTickets 時のみ）を確認・起こす・待つ',
     /fun boot\(call: PluginCall\)/.test(plugin) && /InitialHost\.choose\(/.test(plugin) && /InitialHost\.cloudAction\(/.test(plugin)
@@ -117,6 +124,18 @@ export default async function (t) {
       const ui = JSON.parse(read(`web/locales/${l}/ui.json`)).remote?.backToHosts;
       return m && m === ui && !/一覧|hosts/i.test(m);
     }));
+  t.ok('Android 止まったクラウドホストの窓の案内は PC 向けと分け、内部名を出さない',
+    /fun title\(state: String, cloud: Boolean\)/.test(proxyKt) && /fun body\(state: String, cloud: Boolean\)/.test(proxyKt)
+      && /texts\.title\(state,\s*cloud\)/.test(proxyKt) && /texts\.body\(state,\s*cloud\)/.test(proxyKt)
+      && pleiadApp.includes('remote_cloud_host_offline') && pleiadApp.includes('remote_page_cloud_host_offline')
+      && ['ja', 'en'].every(l => {
+        const s = xml(l);
+        const title = s.match(/<string name="remote_cloud_host_offline">([^<]*)<\/string>/)?.[1] ?? '';
+        const body = s.match(/<string name="remote_page_cloud_host_offline">([^<]*)<\/string>/)?.[1] ?? '';
+        const pcBody = s.match(/<string name="remote_page_host_offline">([^<]*)<\/string>/)?.[1] ?? '';
+        return title.length > 0 && body.length > 0 && body !== pcBody
+          && !/host-offline/i.test(title + body) && !/Pleiad/.test(body);
+      }));
   const client = readClient();
   t.ok('web/ は殻の戻るで開いている面を閉じ、殻へ上端・下端の地の色を送る',
     /addEventListener\("plyremote:back"/.test(read('web/client-keyboard.mjs')) && /watchShellBack\(\{/.test(client)
@@ -167,8 +186,11 @@ export default async function (t) {
   const app = read('mobile/www/app.js') + read('mobile/www/index.html');
   const used = [...app.matchAll(/(?:t\(|data-t(?:-label|-placeholder)?=)['"`]([a-z-]+\.[\w.-]+)['"`]/g)].map(m => m[1]);
   t.ok('殻の画面が使うキーは辞書にある', used.length > 10 && used.every(k => k in dict.en), used.filter(k => !(k in dict.en)).join(', '));
-  const codes = ['denied', 'expired', 'ticket', 'rate', 'host-offline', 'offline', 'cancelled', 'aborted', 'timeout', 'handshake', 'bad-response', 'storage', 'unknown-host', 'unavailable', 'plus-signed-out', 'plus-no-relay', 'plus-reapprove', 'internal'];
+  const codes = ['denied', 'expired', 'ticket', 'rate', 'host-offline', 'cloud-offline', 'offline', 'cancelled', 'aborted', 'timeout', 'handshake', 'bad-response', 'storage', 'unknown-host', 'unavailable', 'plus-signed-out', 'plus-no-relay', 'plus-reapprove', 'internal'];
   t.ok('ネイティブが boot / 承認で返す失敗のコードはどれも殻で訳せる', codes.every(c => `err.${c}` in dict.en && `err.${c}` in dict.ja));
+  t.ok('殻の err.cloud-offline は PC 向け err.host-offline と別文言で内部名を含まない',
+    ['ja', 'en'].every(l => dict[l]['err.cloud-offline'] && dict[l]['err.cloud-offline'] !== dict[l]['err.host-offline']
+      && !/host-offline/i.test(dict[l]['err.cloud-offline'])));
   t.ok('殻の文言の差し込み', tr('err.internal', { detail: 'x' }) === 'うまくいきませんでした: x');
   t.ok('起動画面の文言（接続中・クラウド起動中・承認・ログイン・ホスト無し・再試行）は ja・en にある',
     ['connecting', 'cloudStarting', 'approval', 'signIn', 'noHost', 'retry'].every(k => dict.ja[`boot.${k}`] && dict.en[`boot.${k}`]));
