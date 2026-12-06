@@ -77,7 +77,7 @@ export function createInternalCalls({ dataDir, usageStore, accountResolve, backe
    * @param {{ kind: string, backend: object, prompt: string, model?: string, effort?: string, mode?: string,
    *   signal?: AbortSignal, locale?: string, cwd?: string, accountId?: string, endpoint?: object, timeoutMs?: number, botId?: string }} o
    */
-  async function runCall({ kind, backend, prompt, model, effort, mode, signal, locale, cwd, accountId, endpoint, timeoutMs, botId }) {
+  async function runCall({ kind, backend, prompt, model, effort, mode, signal, locale, cwd, accountId, endpoint, timeoutMs, botId, billing }) {
     const cap = capabilityValue(backend?.capabilities?.internalCall);
     if (!cap || typeof backend?.internalTurn !== 'function') throw internalUnavailableError(backend, locale);
     if (signal?.aborted) return abortedResult(null, null, null, 'signal');
@@ -124,8 +124,9 @@ export function createInternalCalls({ dataDir, usageStore, accountResolve, backe
       if (ac.signal.aborted) return resolve(ABORTED);
       ac.signal.addEventListener('abort', () => resolve(ABORTED), { once: true });
     });
+    // billing: 払うワークスペースと使った人（core/plus/turn-billing.mjs。Plus に繋ぐバックエンドだけが読む）。無ければ個人
     const turned = Promise.resolve().then(() => scoped.internalTurn({ kind, prompt, model, effort, mode, signal: ac.signal, locale, cwd, endpoint,
-      account: account ?? null })).then((value) => ({ value }), (error) => ({ error }));
+      account: account ?? null, ...(billing ? { billing } : {}) })).then((value) => ({ value }), (error) => ({ error }));
     const first = await Promise.race([turned, aborted]);
     let latePending = false;
     if (first === ABORTED) {

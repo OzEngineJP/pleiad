@@ -134,6 +134,7 @@ import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection } from './plus/model-connection.mjs';
+import { conversationBilling } from './plus/turn-billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
@@ -623,7 +624,7 @@ import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, i
 import { textForTitleModel } from './prompt-title.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
-import { nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId } from './conversations.mjs';
+import { nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup } from './conversations.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { startBrowserUnifyListeners } from './browser-unify-listeners.mjs';
 import { createBrowserUnifyWs, isBrowserUnifyCommand } from './browser-unify-ws.mjs';
@@ -6381,7 +6382,8 @@ async function suggestWritableTitleOf(args) {
     // 共通の内部呼出し（Issue #180。usage は internalTask 欄付きで記録。kind 'title'）。外側の返りは従来どおり文字列
     const out = await internalCalls.call({ kind: 'title', backend, prompt: prompt + NL + NL + gist, locale: lng,
       ...backend.internalCallSettings?.(saved),
-      endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? '') });
+      endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''),
+      billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { bot: Boolean(saved.bot), internal: true, purpose: 'title' }) });
     if (out?.aborted) throw new Error('aborted');
     title = String(out?.text ?? "");
   } catch (err) {
@@ -10577,8 +10579,10 @@ function makeBotHost() {
 // codex（バックグラウンド端末）が使う
 const pleiadAgentPlus = createPlusModelConnection({
   apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
-  runtime: cloudRuntime,
+  runtime: cloudRuntime, identity: () => remote.store.peekIdentity(),
 });
+// 別のアカウントの券・ワークスペースの一覧・PC の証明を持ち越さない
+plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') pleiadAgentPlus.forget(); });
 for (const b of listBackends()) {
   b.attachHost?.({
     pleiadAgentPlus,
@@ -11230,6 +11234,10 @@ async function beginTurn(ctx) {
     mode: permissionMode,
     model: model || undefined,
     effort,
+    // AI の料金を払うワークスペース（会話の属する所）と使った人（core/plus/turn-billing.mjs）
+    // 圧縮のターンは purpose compaction（Plus の使用量の内訳で会話本体と分ける）。会話の記録が読めなければ個人へ寄せず止める（unavailable）
+    billing: await conversationBilling(conversationWorkspaceLookup, sessionId, { actorUid: args.actorUid, bot: Boolean(sessionMeta?.bot), routine: Boolean(sessionMeta?.bot?.routineId),
+      internal: Boolean(hooks.internal), ...(hooks.compact ? { purpose: 'compaction' } : {}) }),
     // 渡った合図（onPromptDelivered）を呼ばないバックエンド（antigravity）もある。返答の中身が届いたら渡ったとみなす
     // 試験のサーバー（PLEIAD_BACKEND_CONTRACT=strict）では、バックエンドが出したイベントを契約（core/backends/contract.mjs）に照らす
     emit: contractEmit((event, opts) => { if (ANSWER_EVENTS.has(event?.type)) ctx.onPromptDelivered(); return emit(event, opts); }, backend.id),
@@ -12248,7 +12256,8 @@ async function runPromptSuggestion(turn, gist, signal, options) {
   if ((saved.compatEndpoint && !endpoint) || signal.aborted) return null;
   const out = await internalCalls.call({ kind: 'suggest', backend, prompt: suggestionPrompt(gist, options), signal,
     ...backend.internalCallSettings?.(saved),
-    endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''), locale: await ensureAgentLocale(id) });
+    endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''), locale: await ensureAgentLocale(id),
+    billing: await conversationBilling(conversationWorkspaceLookup, id, { internal: true, purpose: 'suggestions' }) });
   return out?.aborted ? null : (out?.text ?? null);
 }
 
