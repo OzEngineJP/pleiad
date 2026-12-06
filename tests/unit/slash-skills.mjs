@@ -173,6 +173,30 @@ export default async function (t) {
   await delayed.settle();
   t.ok("読み込み中に閉じた候補を再表示しない", !delayed.slash.isOpen());
 
+  // 読み込み中に / を消して打ち直す: 読み込み中の一覧を出し直し（取り直さない）、読み終わったら候補を描く
+  let finishRetype;
+  const retype = mount({ load: () => new Promise(resolve => { finishRetype = resolve; }) });
+  retype.type("/");
+  retype.type("");
+  t.ok("読み込み中に / を消すと一覧は閉じる", !retype.slash.isOpen());
+  retype.type("/");
+  t.ok("読み込み中に / を打ち直すと「読み込み中」の一覧を出し直す", retype.slash.isOpen() && retype.list.querySelector(".none") !== null);
+  t.ok("打ち直しでは読み込みを重ねない", retype.calls.length === 1, retype.calls.join());
+  finishRetype(SKILLS);
+  await retype.settle();
+  t.ok("読み終わったら、入力に / の語があれば候補を描く", retype.slash.isOpen() && retype.options().length === 4, String(retype.options().length));
+
+  // 打ち直したあと、読み終わる前に / を消したら、読み終わっても開かない
+  let finishGone;
+  const gone = mount({ load: () => new Promise(resolve => { finishGone = resolve; }) });
+  gone.type("/");
+  gone.type("");
+  gone.type("/");
+  gone.type("");
+  finishGone(SKILLS);
+  await gone.settle();
+  t.ok("読み終わったときに入力に / の語が無ければ開かない", !gone.slash.isOpen());
+
   // ---- 使い回しと取り直し
   let clock = 1000;
   const m3 = mount({ now: () => clock });

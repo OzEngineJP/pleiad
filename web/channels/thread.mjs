@@ -14,6 +14,7 @@ import { withReaction } from './reactions.mjs';
 import { createThreadComposer } from './thread-composer.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
+import { createFeedSkills } from './feed-skills.mjs';
 import { notify } from '../file-actions.mjs';
 import { threadDraftKey } from './ch-attach-model.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
@@ -96,6 +97,14 @@ export function createThread(host) {
   // 押すと bot ごとに子を並べる一覧が開く（Chats と同じ部品。docs/design-system.md「バックグラウンド」）
   // 入力欄は Chats の会話と同じ部品（web/channels/thread-composer.mjs）。宛先は本文の @ だけ
   let voiceView = null;
+  // 「/」のスキル候補: 本文で @ した bot（居なければ受ける bot）の動く場所のスキル。場所は会話を持つ bot なら会話の作業場所（web/channels/feed-skills.mjs）
+  const threadSkills = createFeedSkills({
+    host,
+    allBots: () => (S.channel?.kind === 'channel' ? allBots() : []),
+    fallback: () => [receiver()].filter(Boolean),
+    channelCwd: () => S.channel?.cwd ?? null,
+    placeOf: (bot) => { const s = sessionOf(bot); return s ? { cwd: s.cwd, backend: s.backend } : null; },
+  });
   const composer = createThreadComposer({
     host,
     bucket: () => S.channelId,
@@ -112,6 +121,8 @@ export function createThread(host) {
     onStop: () => stopThread(),
     receiver: () => receiver(),
     session: () => receiverSession(),
+    sessionOf: (bot) => sessionOf(bot),
+    skills: threadSkills,
     schedules: () => (host.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.channelId && r.threadId === S.threadId).sort((a, b) => a.at - b.at),
     pending: () => S.pending.map((x) => ({ id: x.postId, text: S.index.get(x.postId)?.text ?? '' })).filter((x) => x.text),
     withdrawPending: (postId) => host.invoke('channels.withdrawPending', { channelId: S.channelId, postId }).then(() => refreshPending()),
@@ -499,7 +510,10 @@ export function createThread(host) {
    * 会話がまだ無いときの作業場所は、サーバーが会話を作るときの決め方（pickCwd）と同じ判定で推す: チャンネルの cwd は bot のフォルダーの中のときだけ使う
    */
   function receiverSession() {
-    const bot = receiver();
+    return sessionOf(receiver());
+  }
+  /** 本文で @ した bot にも同じ形で引く（会話がまだ無い bot は、作業場所を receiver と同じ判定で推す。流れの欄と同じ考え方） */
+  function sessionOf(bot) {
     if (!bot) return null;
     const sessionId = S.thread?.sessions?.[bot.id] ?? null;
     const row = sessionId ? host.state?.sessions?.find((x) => x.id === sessionId) : null;

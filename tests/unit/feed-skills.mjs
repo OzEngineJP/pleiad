@@ -1,7 +1,7 @@
 // チャンネルの流れの入力欄の「/」候補の「だれの・どこの」スキル（web/channels/feed-skills.mjs）。
 // 宛先の決め方（@ した bot → いなければ呼べるメンバー）・動く場所ごとの束ね・名前でのまとめ・見出しと行頭の顔・取り直しの印の安定。
 // core の slashSkills・本物のモードの表は呼ばない（host は偽物）。
-import { skillBots, skillPlan, parsePlan, mergeSkills, scanSkills, createFeedSkills } from '../../web/channels/feed-skills.mjs';
+import { skillBots, skillPlan, parsePlan, mergeSkills, scanSkills, createFeedSkills, firstMentioned } from '../../web/channels/feed-skills.mjs';
 import { createWorkPlaces } from '../../web/channels/work-places.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 
@@ -204,4 +204,28 @@ export default async function (t) {
     && gotAgents.find((s) => s.name === 'claude-skill')?.botIds.join() === 'b-ant'
     && gotAgents.find((s) => s.name === 'codex-skill')?.botIds.join() === 'b-codex',
     JSON.stringify({ agentCalls, gotAgents }));
+
+  // --- スレッドの入力欄: 本文の @ の先頭の 1 体（/compact・`!` の宛先）と、会話を持つ bot の場所 ---
+  t.ok('最初に @ した bot（書いた順。複数でも先頭の 1 体）', firstMentioned('@Fox と @Owl へ', ALL)?.id === 'b-fox' && firstMentioned('見て @Owl @Fox', ALL)?.id === 'b-owl');
+  t.ok('@ が無い・素の bot だけ・bot がいなければ null（受ける bot のまま）', firstMentioned('調べて', ALL) === null && firstMentioned('@Plain どう', ALL) === null && firstMentioned('@Owl', []) === null && firstMentioned(undefined) === null);
+  t.ok('素の bot の後に @ した bot があればその bot', firstMentioned('@Plain と @Fox', ALL)?.id === 'b-fox');
+
+  // 会話を持つ bot は、会話の作業場所・エージェントで引く（持たない bot は places.of の判定。流れの欄と同じ）
+  const threadHost = fakeHost();
+  const sessions = { 'b-owl': { cwd: '/work/shared', backend: 'codex' } };   // Owl はこのスレッドの会話が別の場所・エージェントで動いている
+  const threadSkills = createFeedSkills({
+    host: threadHost, allBots: () => ALL, fallback: () => [fox], channelCwd: () => null,
+    placeOf: (bot) => sessions[bot.id] ?? null,
+  });
+  const kNoMention = threadSkills.key('調べて');
+  t.ok('@ が無ければ受ける bot（fallback）の場所で引く', parsePlan(kNoMention).from === 'members' && parsePlan(kNoMention).groups.map((g) => `${g.cwd}:${g.backend}:${g.botIds}`).join() === '/work/fox:claude:b-fox', kNoMention);
+  const kOwl = threadSkills.key('@Owl お願い');
+  t.ok('@ した bot が会話を持っていれば、その会話の作業場所・エージェントで引く', parsePlan(kOwl).from === 'mention'
+    && parsePlan(kOwl).groups.map((g) => `${g.cwd}:${g.backend}:${g.botIds}`).join() === '/work/shared:codex:b-owl', kOwl);
+  const kBoth = threadSkills.key('@Owl @Fox お願い');
+  t.ok('複数 @ なら、それぞれの場所の分を合わせる（会話を持たない Fox は places.of の判定）', parsePlan(kBoth).groups.map((g) => `${g.cwd}:${g.botIds}`).join() === '/work/fox:b-fox,/work/shared:b-owl', kBoth);
+  const gotThread = await threadSkills.load(kBoth);
+  t.ok('合わせた候補を返し、同じ名前は 1 行にまとめる', gotThread.find((s) => s.name === 'review')?.botIds.join() === 'b-owl,b-fox' || gotThread.find((s) => s.name === 'review')?.botIds.length === 2,
+    JSON.stringify(gotThread.map((s) => [s.name, s.botIds])));
+  t.ok('placeOf が無ければ今までどおり（backend は bot の定義）', parsePlan(skillPlan([owl], null, places, 'mention').key).groups[0].backend === 'claude');
 }
