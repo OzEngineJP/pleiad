@@ -21,6 +21,7 @@ import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { announce } from '../message-actions.mjs';
 import { createNextActions } from './next-actions.mjs';
+import { compactCommand, firstMentioned, parsePlan, scanSkills } from './feed-skills.mjs';
 
 const PREFIX = 'th';
 const SAVE_WAIT_MS = 400;
@@ -41,6 +42,8 @@ const UNUSED = ['armedChip', 'draftSaved', 'resume', 'nextSettings',
  * @param {(post: { text: string, attachments: object[], answerTo?: string, confirmedWake?: string[] }) => Promise<void>} o.onSend
  * @param {() => object|null} [o.receiver] @ の無い文を受ける bot（前に答えた bot。DM ならその bot）。いなければ null（誰も起きない）
  * @param {() => ({ sessionId: string|null, cwd: string }|null)} [o.session] 受ける bot の、このスレッドの会話（「/」の候補・`!`・/compact が使う）
+ * @param {(bot: object) => ({ sessionId: string|null, cwd: string, backend?: string }|null)} [o.sessionOf] 本文で @ した bot の、このスレッドの会話（無ければ作業場所だけ）。/compact の宛先になる
+ * @param {object} [o.skills] 「/」の候補の引き先（createFeedSkills。本文の @ の bot の分を合わせる）。無ければ session の cwd・backend だけで引く
  * @param {() => object[]} [o.schedules] このスレッドへの返信の予定（schedule.json の kind post。時刻順）
  * @param {(sessionId: string) => Promise<void>} [o.compact] 宛先の bot の会話を圧縮する（/compact）
  * @param {() => { id: string, text: string }[]} [o.pending] bot へ届く前のあなたの投稿（送信待ちの行。投稿の順）
@@ -48,7 +51,7 @@ const UNUSED = ['armedChip', 'draftSaved', 'resume', 'nextSettings',
  * @param {() => void} [o.onStop] 送信の横の ■（作業中の返事を止める。通常の会話の中断と同じ形。出し入れは setStop）
  * @param {object} [o.edit] 「編集して再送信」の持ち分（web/composer/edit-mode.mjs の host）: target(id) → { time, tail } か null、send(ctx)、branch(ctx)、decorate(id, on, tail)、locate(id)
  */
-export function createThreadComposer({ host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview, replyTo = () => null, onSend, receiver = () => null, session = () => null, onStop = () => {},
+export function createThreadComposer({ host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview, replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
   schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {}, edit: editHost = {}, nextActionScope, botOf }) {
   const form = buildComposer(PREFIX);
   form.classList.add('th-composer');
@@ -170,26 +173,37 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
       change: () => saveDraftSoon(),
     },
   });
-  // 欄の「/」のスキル候補。候補は受ける bot の会話の作業フォルダーから（/compact は受ける bot の会話を圧縮する）
-  const destSession = () => session();
-  c.useSlash({
+  // 欄の「/」のスキル候補と /compact。宛先は本文の @ が先（先頭の 1 体）。@ が無ければ受ける bot（前に答えた bot）
+  const destSession = () => {
+    const bot = sessionOf ? firstMentioned(input.value ?? '', blockBots()) : null;
+    return (bot ? sessionOf(bot) : null) ?? session();
+  };
+  // 「/」の候補は、本文で @ した bot それぞれの動く場所の分を合わせる（流れの欄と同じ web/channels/feed-skills.mjs）。@ が無ければ受ける bot のもの
+  c.useSlash(skills ? {
+    cwd: () => skills.key(input.value ?? ''),
+    // 引く bot が 1 体もいないとき（受ける bot もいない）は、既定の場所の候補を出す
+    load: (key) => (parsePlan(key).groups.length ? skills.load(key) : scanSkills(host, '')),
+    headLabel: skills.headLabel, badge: skills.badge,
+    canCompact: () => Boolean(destSession()?.sessionId),
+    off: () => c.editor.inCode(),
+  } : {
     cwd: () => destSession()?.cwd ?? '',
     backend: () => destSession()?.backend ?? '',
     canCompact: () => Boolean(destSession()?.sessionId),
     load: host.loadSkills,
     off: () => c.editor.inCode(),
   });
-  // 欄の `!`: 宛先の bot の、このスレッドの会話の作業場所で走らせる（結果は次の配達に付く）
+  // 欄の `!`: 受ける bot の、このスレッドの会話の作業場所で走らせる（結果は次の配達に付く。コマンド内の @ では宛先を替えない）
   c.useShell({
-    availability: () => (destSession()?.sessionId ? { ok: true } : { ok: false, text: t('channels:thread.shellNoSession') }),
-    where: () => ({ cwd: destSession()?.cwd ?? '' }),
+    availability: () => (session()?.sessionId ? { ok: true } : { ok: false, text: t('channels:thread.shellNoSession') }),
+    where: () => ({ cwd: session()?.cwd ?? '' }),
     touch: () => matchMedia('(pointer:coarse)').matches,
     onAsText: () => submit(),
     onChange: () => c.fit(),
   });
   async function runShell() {
     const command = input.value;
-    const s = destSession();
+    const s = session();
     if (!command.trim() || !s?.sessionId) return;
     input.value = '';
     c.shell.exit();
@@ -315,13 +329,14 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     if (!body.text.trim() && !body.attachments.length) return;
     const block = att.blockReason();
     if (block) { say(block); att.flash(); return; }
-    // /compact: 受ける bot の、このスレッドの会話を圧縮する（投稿にはしない）
-    if (body.text.trim() === '/compact' && !body.attachments.length) {
+    // /compact: 宛先の bot の、このスレッドの会話を圧縮する（投稿にはしない）
+    if (!body.attachments.length && compactCommand(body.text, blockBots())) {
       const s = destSession();
       if (!s?.sessionId) { say(t('channels:thread.compactNoSession')); return; }
       const owner = draftKey ?? '';
+      const sent = input.value;
       sending.add(owner); syncSend();
-      try { await compact(s.sessionId); if (owner === (draftKey ?? '') && input.value.trim() === '/compact') { input.value = ''; saveDraft(); } }
+      try { await compact(s.sessionId); if (owner === (draftKey ?? '') && input.value === sent) { input.value = ''; saveDraft(); paintHint(); c.fit(); } }
       catch (err) { if (owner === (draftKey ?? '')) say(t('channels:feed.composer.failed', { error: err?.message ?? String(err) }), true); }
       finally { sending.delete(owner); syncSend(); }
       return;
