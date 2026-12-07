@@ -76,6 +76,9 @@
 /* 画面の外の投稿の行は、見えるまでレイアウトしない（会話の .mw と同じ扱い。web/style.css）。
    遡って 50 件足すときも、足した行のうち画面に入る分だけを並べる。auto は一度描いた行の高さを覚える（#468） */
 #chThread .th-log .post{content-visibility:auto;contain-intrinsic-size:auto 96px}
+/* 触れている・焦点がある投稿は省かずに描く。帯（.post-tools）は投稿の上端から 12px はみ出すので、
+   content-visibility:auto の描画の閉じ込めのままだと上の投稿の下に隠れて押せない */
+#chThread .th-log .post:is(:hover,:focus-within){content-visibility:visible}
 /* 列（Chats と同じ入れ物 .col-lane。style.css の「列」）: 投稿・返事・承認・`!` の行（.th-root・.th-rdiv・.th-replies・.th-perms・.th-shells）と入力欄を、
    欄の真ん中の同じ列に置く。投稿はアバター（32px と間の 10px）と左右の余白（10px ずつ）の分だけ本文より広いので、列の幅は --col + 62px にして
    本文の幅を Chats と同じにする。欄の左の余白（10px）は列の入れ物に移し、［広げる］が欄の左端から 4px まで届くようにする。
