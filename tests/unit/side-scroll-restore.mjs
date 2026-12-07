@@ -86,6 +86,7 @@ export default async function (t) {
     // ---- 1: 面を離れている間に一覧が短くなった（下端が 800 になった）
     state.max = 800;
     side.setFace('channels');
+    side.render(rows.slice(0, 10), { statuses: [], threads: [], currentId: 's20', currentHostId: 'local' });
     side.setFace('chats');
     t.ok('下端を超える保存位置は、virtualizer の全体の高さで詰めてから渡す', root.scrollTop === 800 && state.syncs.at(-1) === 800,
       `scrollTop=${root.scrollTop} sync=${state.syncs.at(-1)}`);
@@ -103,6 +104,15 @@ export default async function (t) {
     side.setFace('channels');
     side.setFace('chats');
     t.ok('reveal の位置が次の保存に使われる', state.syncs.at(-1) === 2400, String(state.syncs.at(-1)));
+
+    // ---- 3: an unchanged list keeps a position beyond the estimate limit
+    state.max = 800;
+    root.scrollTop = 1000;
+    root.dispatchEvent({ type: 'scroll' });
+    side.setFace('channels');
+    side.setFace('chats');
+    t.ok('an unchanged list keeps a position beyond the estimate limit', root.scrollTop === 1000 && state.syncs.at(-1) === 1000,
+      'scrollTop=' + root.scrollTop + ' sync=' + state.syncs.at(-1));
   } finally {
     env.restore();
   }

@@ -61,7 +61,21 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   let reveal: (index: number) => number | undefined;
   let revealFrame = 0;
   let syncScroll: ((top?: number) => void) | undefined;
-  let maxScroll: (() => number) | undefined;
+  let maxScroll: ((height?: number) => number) | undefined;
+  let viewportHeight: (() => number) | undefined;
+
+  // The browser scroll limit (scrollHeight - clientHeight) includes the vertical
+  // padding of #groups, but the virtualizer total does not. Read the padding once
+  // (never in the switch path) and keep it: it does not change between faces.
+  let padding: { start: number; end: number } | undefined;
+  const scrollPadding = () => {
+    if (!padding) {
+      const style = getComputedStyle(scroll);
+      padding = { start: parseFloat(style.paddingTop) || 0, end: parseFloat(style.paddingBottom) || 0 };
+    }
+    return padding;
+  };
+  scrollPadding();
 
   function Viewport() {
     const [layout, setLayout] = useState<Layout>();
@@ -75,13 +89,17 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
         // Moving the list between faces can reset scrollTop without a scroll event.
         // 一覧が短くなった後は、保存していた位置が下端を超える。ブラウザーに詰められた結果と
         // 写しがずれないよう、virtualizer が持っている全体の高さと窓の高さで詰めてから渡す。
-        const limit = () => {
-          const height = instance.scrollRect?.height ?? 0;
-          return height > 0 ? Math.max(0, instance.getTotalSize() + instance.options.scrollMargin - height) : Infinity;
+        // The height saved with the offset is passed in: ResizeObserver may not
+        // have caught up yet, and clamping with a stale height moves the position.
+        const limit = (height = instance.scrollRect?.height ?? 0) => {
+          if (!(height > 0)) return Infinity;
+          const pad = scrollPadding();
+          return Math.max(0, instance.getTotalSize() + instance.options.scrollMargin - height + pad.start + pad.end);
         };
         maxScroll = limit;
-        syncScroll = (top) => callback(Math.min(Math.max(0, top ?? scroll.scrollTop), limit()), false);
-        return () => { syncScroll = undefined; maxScroll = undefined; stop?.(); };
+        viewportHeight = () => instance.scrollRect?.height ?? 0;
+        syncScroll = (top) => callback(Math.max(0, top ?? scroll.scrollTop), false);
+        return () => { syncScroll = undefined; maxScroll = undefined; viewportHeight = undefined; stop?.(); };
       },
       getItemKey: useCallback((index: number) => entries?.[index]?.key ?? index, [entries]),
       estimateSize: useCallback((index: number) => entries?.[index]?.size ?? 40, [entries]),
@@ -157,7 +175,8 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
     update: (layout: Layout) => flushSync(() => update(layout)),
     reveal: (index: number) => reveal(index),
     syncScroll: (top?: number) => syncScroll?.(top),
-    maxScroll: () => maxScroll?.() ?? Infinity,
+    maxScroll: (height?: number) => maxScroll?.(height) ?? Infinity,
+    height: () => viewportHeight?.() ?? 0,
     destroy: () => root.unmount(),
     createLists: (connect: Parameters<typeof createSidebarListSections>[1], scrollTop?: () => number) => createSidebarListSections(scroll, connect, scrollTop),
   };

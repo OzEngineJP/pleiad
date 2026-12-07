@@ -2369,7 +2369,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
       if (next === face) return;
-      offsets.set(face, { scrollTop: scrollTopNow, activeKey });
+      offsets.set(face, { scrollTop: scrollTopNow, activeKey, height: viewport.height?.(), count: logicalItems.length });
       face = next;
       if ($("newSession")) $("newSession").hidden = face === "channels";
       const saved = offsets.get(face);
@@ -2378,11 +2378,19 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       renderedRows.clear();
       // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
       // repaint は、いま持っている一覧（last）でこの面を描いてよいなら false を返す（選んでいる行が変わっていないとき）
-      if (!repaint || repaint(skeletal ? undefined : last.currentId) === false) render();
+      const drew = !repaint || repaint(skeletal ? undefined : last.currentId) === false;
+      if (drew) render();
       // 面を離れている間に一覧が短くなっていると、ブラウザーは保存位置を下端に詰める。
       // 詰めた後の値を写しにも入れる（virtualizer へ詰める前の値を渡さない）。
       // 詰めた後の値を写しにも入れ、virtualizer にも先に知らせる（reveal が古い位置を元に動かないように）。
-      if (saved) { const top = Math.min(saved.scrollTop, viewport.maxScroll?.() ?? saved.scrollTop); root.scrollTop = top; scrollTopNow = top; viewport.syncScroll?.(top); }
+      if (saved) {
+        // Clamp only when the list really shrank and this face's list was just rendered.
+        // The virtualizer total underestimates the browser content (group chrome is not a
+        // virtual item), so clamping an unchanged list pulls a real bottom position up.
+        const shrunk = drew && logicalItems.length < (saved.count ?? Infinity);
+        const top = shrunk ? Math.min(saved.scrollTop, viewport.maxScroll?.(saved.height) ?? saved.scrollTop) : saved.scrollTop;
+        root.scrollTop = top; scrollTopNow = top; viewport.syncScroll?.(top);
+      }
       // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
       let revealed;
       if (saved && repaint && !dirty) {
