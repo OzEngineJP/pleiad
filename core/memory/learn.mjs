@@ -767,7 +767,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         ...(isWeight(candidate.weight) ? { weight: candidate.weight } : {}),
         ...(isMemoryStatus(candidate.status) ? { status: candidate.status } : {}),
       };
-      if (!(await mayWrite())) { stopped = true; break; }
+      if (!(await mayWrite(layer))) { stopped = true; break; }
       try {
         const old = existing.find((e) => e.id === candidate.id);
         const humanWritten = old?.by?.kind === 'human' || old?.origBy?.kind === 'human';
@@ -778,7 +778,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           const added = await memory.write({ layer, text: candidate.text, why: candidate.why, sources, ...tags }, author, ctx);
           if (old && old.layer === layer) {
             // replace の印の edit も同じ世代でだけ行う（memory.write と edit の間にも OFF・停止・世代替わりがあり得る）
-            if (!(await mayWrite())) { changed++; stopped = true; break; }
+            if (!(await mayWrite(layer))) { changed++; stopped = true; break; }
             await memory.edit({ id: old.id, why: agentT(locale(), 'memory.learn.replaced', { id: added.id }) }, author, ctx);
           }
         }
@@ -799,13 +799,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   async function applyTierChanges(raw, sent, budget, mayWrite, resolver, runId) {
     const by = { kind: 'bot', botId: LEARNER_ID };
     let retiered = 0;
+    let stopped = false;
     for (const change of parseTierChanges(raw, sent.map((e) => e.id))) {
       if (budget.left <= 0) break;
       const entry = sent.find((e) => e.id === change.id);
       const workspace = change.tier === 'workspace' && !entry.workspace ? await resolver.ofEntry(entry) : null;
       const decided = decideNightlyTier(change, entry, workspace);
       if (decided.skip) continue;
-      if (!(await mayWrite())) break;
+      if (!(await mayWrite())) { stopped = true; break; }
       try {
         const done = await memory.place({ id: entry.id, tier: decided.tier, workspace: decided.workspace, reason: decided.reason, migration: nightlyMigration(now()), runId, by,
           unlessHumanPlaced: true, expect: { tier: entry.tier ?? null, workspace: entry.workspace ?? null } });
@@ -815,14 +816,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         log('tier change rejected:', e.code ?? e.message);
       }
     }
-    return retiered;
+    return { retiered, stopped };
   }
 
   /**
    * 夜の整理の 1 束（選び方は core/memory/nightly.mjs）。既存の記憶は全件ではなく、選んだ分だけを AI へ渡す
    * （保存だけ・約束は渡さない。「いつも」と、読む会話の作業場所の記憶・段の無い記憶。1 回の入力が約 40,000 トークンに収まる分）。
    * 返りの memories は新しい記憶・書き換え（従来どおり）、tiers は渡した記憶の段の付け直し。同じ文・忘れた記憶かどうかは全件を見る memory.write が調べる。
-   * 返りは { changed（書いた記憶の数）, retiered（段を付け直した数） }
+   * 返りは { changed（書いた記憶の数）, retiered（段を付け直した数）, stopped（途中で止めた） }
    */
   async function process(allItems, basePrefs, mayWrite, tierBudget = { left: NIGHTLY_TIER_CHANGES }, runId) {
     // bot ごとの設定のとき: 自動で整理している bot に向けた発言だけを読み（それ以外は読み飛ばす）、整理の AI は読む bot の設定の接続先を使う
@@ -830,13 +831,16 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const items = learnBots ? allItems.filter((item) => [item.botId, ...(item.botIds ?? [])].some((id) => id && learnBots.has(id))) : allItems;
     const groups = await splitStatementsByBilling(items, basePrefs);
     const total = { changed: 0, retiered: 0 };
+    let stopped = false;
     const billingErrors = [];
     for (const group of groups) {
-      if (!(await mayWrite())) break;
+      if (!(await mayWrite())) { stopped = true; break; }
       try {
         const done = await processGroup(group.items, basePrefs, mayWrite, tierBudget, runId, learnBots, group.billing, group.backend);
         total.changed += done.changed;
         total.retiered += done.retiered;
+        // 途中で止めた束は位置を進めない（次の晩にもう一度扱う）
+        if (done.stopped) { stopped = true; break; }
       } catch (e) {
         // 払い先が理由の止まり方だけ、その群を飛ばしてほかの群を続ける。それ以外は今までどおり実行全体へ戻す
         if (e?.stopped || !isBillingStop(e)) throw e;
@@ -855,7 +859,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         if (source) failedSources.add(source);
       }
     }
-    return { ...total, skipped, failedSources };
+    return { ...total, stopped, skipped, failedSources };
   }
 
   async function processGroup(items, basePrefs, mayWrite, tierBudget, runId, learnBots, billing, backend = null) {
@@ -890,9 +894,10 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayWrite, 'learner', billing);
     const answer = parseAnswer(typeof response === 'string' ? response : response.text);
     const written = await writeCandidates(answer.memories, items, response, picked.entries, null, mayWrite, runId, learnBots);
-    const changed = written.changed;
+    let changed = written.changed;
     // 書く途中で OFF・停止・世代替わりになった: 位置を進めず、次の晩にこの束をもう一度扱う
     if (written.stopped) return { changed, retiered: 0, stopped: true };
+    let concernStopped = false;
     for (const change of (Array.isArray(answer.concerns) ? answer.concerns : []).slice(0, concerns.length)) {
       if (!['resolved', 'dropped'].includes(change?.status) || !Array.isArray(change.sourceIndexes)) continue;
       const loop = concerns.find((l) => l.id === change.id && l.botId === change.botId);
@@ -903,12 +908,15 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           || loop.sources?.some((source) => source.sessionId && source.sessionId === item.sessionId
             || source.channelId && source.channelId === item.channelId && source.threadId === item.threadId));
       })) continue;
-      if (!(await mayWrite())) break;
+      if (!(await mayWrite())) { concernStopped = true; break; }
       const op = change.status === 'resolved' ? 'resolve' : 'drop';
       changed += brain.applyLoops(loop.botId, [{ op, id: loop.id, expect: loop }], { runId }).applied.length;
     }
-    const retiered = tierBudget.left > 0 && picked.entries.length ? await applyTierChanges(answer.tiers, picked.entries, tierBudget, mayWrite, resolver, runId) : 0;
-    return { changed, retiered };
+    // 途中で OFF・停止・世代替わりになった: 位置を進めず、次の晩にこの束をもう一度扱う（concern・段の残りを取りこぼさない）
+    if (concernStopped) return { changed, retiered: 0, stopped: true };
+    const tiered = tierBudget.left > 0 && picked.entries.length ? await applyTierChanges(answer.tiers, picked.entries, tierBudget, mayWrite, resolver, runId) : { retiered: 0, stopped: false };
+    if (tiered.stopped) return { changed, retiered: tiered.retiered, stopped: true };
+    return { changed, retiered: tiered.retiered };
   }
 
   /** 静かになったスレッド: 要約と、その bot に長く残す記憶を同じ安いモデルの 1 ターンで作る。 */
@@ -1122,12 +1130,23 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
               if (batch.items.length) {
                 group.hadItems = true;
                 if (!(await mayWrite(gen))) { stopped = true; break; }
+                // 同じ since の bot が片方だけ止まっても世代は変わらないので、書き込みの直前にその層の bot が今も動いているかも確かめる
+                const batchMayWrite = async (layer) => {
+                  if (!(await mayWrite(gen))) return false;
+                  if (typeof layer !== 'string' || !prefs.learnBots) return true;
+                  return (await readPrefs()).learnBots?.has(layer) ?? true;
+                };
                 try {
-                  const done = await processGroup(batch.items, prefs, () => mayWrite(gen), tierBudget, runId, prefs.learnBots, group.billing, group.backend);
+                  const done = await processGroup(batch.items, prefs, batchMayWrite, tierBudget, runId, prefs.learnBots, group.billing, group.backend);
                   changed += done.changed;
                   retiered += done.retiered;
-                  // 途中で止めた束は位置を進めない（次の晩にもう一度扱う）。進めると学びを取りこぼす
-                  if (done.stopped) { stopped = true; break; }
+                  // 途中で止めた束は位置を進めない（次の晩にもう一度扱う）。進めると学びを取りこぼす。
+                  // この組だけ今夜は打ち切り、ほかの組と振り分けは続ける。OFF・停止・世代替わりなら今までどおり実行を止める
+                  if (done.stopped) {
+                    group.done = true;
+                    if (!(await mayWrite(gen))) { stopped = true; break; }
+                    continue;
+                  }
                   read += batch.items.length;
                   commitCursor();
                   await save();
@@ -1166,6 +1185,8 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
               const done = await process(batch.items, prefs, () => mayWrite(gen), tierBudget, runId);
               changed += done.changed;
               retiered += done.retiered;
+              // 途中で止めた束はカーソルを進めない（次の晩にもう一度扱う）
+              if (done.stopped) { stopped = true; break; }
               // 済んだ群のカーソルは進めたまま、落ちた群の会話・チャンネルだけ戻す（次の回にその群だけを回す。同じ実行ではやり直さない）
               if (done.skipped?.size) {
                 for (const [key, code] of done.skipped) refused.set(key, code);
