@@ -718,6 +718,42 @@ scenario('with a PC the never-started cloud is still the base: stopped, and the 
   assert.equal(mounts.length, 0);
 });
 
+// A stopped cloud with no reason: an approved online PC is the base, and opening never wakes the cloud
+scenario('a stopped cloud without a reason uses an approved online PC and does not wake it', async t => {
+  const onlinePc = { ...pc, status: 'online' };
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, team.id, onlinePc);
+  const { transport, mounts, requests } = fixture(t, { hostMemory, hosts: [cloud, onlinePc],
+    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped' }); } });
+  await transport.connect();
+  await until(() => mounts.length === 1);
+  assert.equal(mounts[0].options.hostId, onlinePc.id);
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
+});
+
+// A stopped cloud with no reason and no usable PC stays stopped, and is not woken
+scenario('a stopped cloud without a reason and no usable PC stays stopped and is not woken', async t => {
+  const { transport, mounts, requests } = fixture(t, { hosts: [cloud],
+    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped' }); } });
+  await transport.connect();
+  assert.equal(transport.status.state, 'cloud-stopped');
+  assert.equal(mounts.length, 0);
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
+});
+
+// A never-started cloud: with an approved online PC, the PC is the base and the cloud is not created
+scenario('a never-started cloud with an approved online PC uses the PC and creates no cloud', async t => {
+  const onlinePc = { ...pc, status: 'online' };
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, team.id, onlinePc);
+  const { transport, mounts, requests } = fixture(t, { hostMemory, account: { ...basicAccount, cloudEnabled: true }, hosts: [onlinePc],
+    send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [onlinePc] }); } });
+  await transport.connect();
+  await until(() => mounts.length === 1);
+  assert.equal(mounts[0].options.hostId, onlinePc.id);
+  assert.equal(requests.some(request => request.path.endsWith('/wake')), false, 'opening the page never wakes the cloud');
+  assert.equal(requests.some(request => request.path === '/session/cloud-host/team'), false, 'opening the page never creates the cloud');
+});
 scenario('an account that cannot use the cloud keeps the screen shape: PCs are reachable through a notice state, no host is mounted', async t => {
   const empty = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [] }); } });
   await empty.transport.connect();

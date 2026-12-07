@@ -10,6 +10,7 @@ import { currentFrameRoute, nativeViewForRoute, readFrameRoute } from '../../web
 import { setupMobileNotify } from '../../web/mobile-notify.mjs';
 import { createNotificationNavigation } from '../../web/notifications.mjs';
 import { restoreConversationAtStartup } from '../../web/conversation-startup.mjs';
+import { createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
 
 export const name = 'u51-restore-and-links';
 export const title = 'U-5-1: 自分の中継の守り・ワークスペース/会話復元・古い会話リンク解決';
@@ -198,6 +199,44 @@ export default async function (t) {
       start >= 0 && end > start && !src.slice(start, end).includes('.wake('));
   }
 
+  // ---- 4c. Opening a stopped-cloud conversation from a link neither wakes nor opens it; the notice button wakes once
+  {
+    const messages = [];
+    const buttons = [];
+    const wakes = [];
+    const hadDocument = 'document' in globalThis;
+    const previousDocument = globalThis.document;
+    globalThis.document = { createElement: () => {
+      const el = { textContent: '', className: '', type: '', disabled: false, onclick: null, children: [],
+        append(...parts) { el.children.push(...parts); } };
+      buttons.push(el);
+      return el;
+    } };
+    try {
+      const selection = createMainConversationSelection({
+        state: { current: null, sessions: [], busy: false, loadingSession: null },
+        html: { t: key => key },
+        sys(text) { const m = { text, children: [], append(...parts) { m.children.push(...parts); } }; messages.push(m); return m; },
+        resolveConversationTarget: () => ({ kind: 'unavailable', state: 'cloud-stopped', hostId: 'cloud-x' }),
+        hostStatusMessage: state => state,
+        wakeHost: hostId => { wakes.push(hostId); return Promise.resolve(); },
+        $: () => ({ open: false, close() {} }),
+        currentHostId: () => 'cloud-x',
+      });
+      const opened = await selection.openConversation('s-cloud', { hostId: 'cloud-x' });
+      t.ok('a link to a stopped-cloud conversation shows "sending starts it" and does not wake',
+        opened === false && messages.length === 1 && messages[0].text === 'composer.place.cloudStopped' && wakes.length === 0);
+      const button = buttons[0];
+      t.ok('the notice has one "start" button',
+        buttons.length === 1 && button.textContent === 'hostNotice.stopped.action' && button.disabled === false);
+      button.onclick();
+      t.ok('only pressing "start" wakes that cloud once, and the button is disabled',
+        wakes.length === 1 && wakes[0] === 'cloud-x' && button.disabled === true);
+    } finally {
+      if (hadDocument) globalThis.document = previousDocument;
+      else delete globalThis.document;
+    }
+  }
   // ---- 5. 古い会話リンクの解決（?open=&host=・#pleiad/hosts/...・通知・届かない時）
   {
     const linkHost = {

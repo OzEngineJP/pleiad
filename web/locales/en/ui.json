@@ -2855,6 +2855,7 @@
       "placeholderTouch": "Write a message",
       "editorLabel": "Message",
       "connecting": "Connecting…",
+      "starting": "Starting…",
       "historyNotLoaded": "The history isn't loaded yet, so this can't be sent.",
       "historyRetry": "Load again"
     },

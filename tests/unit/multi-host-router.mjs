@@ -570,6 +570,47 @@ export default async function (t) {
       t.ok('wake() で直ちに ready になるときは、待たずに送る', quick.sessionId === 'cloud-new' && ready.listeners.size === 0);
     }
 
+    // ---------------------------------------------------------------- 11b. a wake that takes 31 seconds still delivers (fake clock)
+    {
+      function slowCloud(limit) {
+        const listeners = new Set();
+        const sent = [];
+        const timers = [];
+        const c = { state: 'cloud-stopped', wakes: 0,
+          onState(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+          async wake() { c.wakes += 1; },
+          command: async (command, args) => { sent.push({ command, args }); return { sessionId: 'cloud-new' }; } };
+        const setTimer = (fn, ms) => { const entry = { fn, ms, cleared: false }; timers.push(entry); return entry; };
+        const clearTimer = entry => { if (entry) entry.cleared = true; };
+        const router = limit === undefined
+          ? createHostRouter({ localRequestHost: async () => ({}), hostConnections: { hostConnection: () => c }, setTimer, clearTimer })
+          : createHostRouter({ localRequestHost: async () => ({}), hostConnections: { hostConnection: () => c }, wakeReadyLimitMs: limit, setTimer, clearTimer });
+        return { c, sent, timers, router,
+          readyAfter() { c.state = 'ready'; for (const fn of [...listeners]) fn('ready'); },
+          expire() { for (const entry of timers) if (!entry.cleared) entry.fn(); } };
+      }
+      const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+      const long = slowCloud();
+      const pending = long.router.requestHost('newSession', { hostId: 'cloud-x', cwd: '/c' });
+      await tick();
+      const timer = long.timers.find(entry => !entry.cleared);
+      t.ok('the wake wait is 120 seconds (longer than the desktop main process 90 seconds)', timer?.ms === 120000);
+      long.readyAfter();
+      const made = await pending;
+      t.ok('a wake that takes 31 seconds still delivers the message after the host is ready',
+        made.sessionId === 'cloud-new' && long.c.wakes === 1 && long.sent.length === 1);
+
+      // The old 30 second limit gives up before a 31 second wake, which is what this change fixes
+      const short = slowCloud(30000);
+      const failing = short.router.requestHost('newSession', { hostId: 'cloud-x', cwd: '/c' }).then(() => null, e => e);
+      await tick();
+      short.expire();
+      const error = await failing;
+      short.readyAfter();
+      t.ok('with the old 30 second limit a 31 second wake fails and the message is not sent',
+        error?.hostId === 'cloud-x' && short.sent.length === 0);
+    }
     // ---------------------------------------------------------------- 12. 子のホストの ID の名前空間（デスクトップの 'local' ↔ 実 ID ownHostId）
     {
       const savedByHost = new Map();

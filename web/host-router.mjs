@@ -21,20 +21,21 @@ function makeResponse(reply) {
   };
 }
 
-// 起こしたあと ready を待つ上限。これを過ぎたら、その時点の状態で失敗にする（待ち続けて画面を固めない）
-export const WAKE_READY_LIMIT_MS = 30_000;
+// 起こしたあと ready を待つ上限。これを過ぎたら、その時点の状態で失敗にする（待ち続けて画面を固めない）。
+// デスクトップ main が 90 秒まで待つ（desktop/remote-hosts.cjs の CLOUD_OPEN_LIMIT_MS）ので、それより長くする
+export const WAKE_READY_LIMIT_MS = 120_000;
 // 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
 const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
 
 /** 口が ready になる（または起動の途中をやめる）まで、上限つきで待つ。先に今の状態を見る */
-function awaitReady(connection, limitMs) {
+function awaitReady(connection, limitMs, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   const settled = () => connection.state === HOST_READY || !STARTING_STATES.has(connection.state);
   if (settled() || typeof connection.onState !== 'function') return Promise.resolve();
   return new Promise((resolve) => {
     let off = () => {};
     let timer = null;
-    const done = () => { clearTimeout(timer); off(); resolve(); };
-    timer = setTimeout(done, limitMs);
+    const done = () => { clearTimer(timer); off(); resolve(); };
+    timer = setTimer(done, limitMs);
     off = connection.onState(() => { if (settled()) done(); }) ?? off;
     if (settled()) done();
   });
@@ -70,6 +71,9 @@ function unknownId(kind) {
  * @param {typeof fetch} [o.fetch]
  * @param {(state: string) => string} [o.statusMessage]
  * @param {number} [o.wakeReadyLimitMs]
+ * @param {(phase: 'starting'|'ready') => void} [o.onWake] 起こして待つ間の表示（起動しています…）を切り替える
+ * @param {typeof setTimeout} [o.setTimer]
+ * @param {typeof clearTimeout} [o.clearTimer]
  */
 export function createHostRouter({
   localHostId = () => '',
@@ -79,6 +83,9 @@ export function createHostRouter({
   fetch: send = globalThis.fetch?.bind(globalThis),
   statusMessage = (state) => hostStatusText(state),
   wakeReadyLimitMs = WAKE_READY_LIMIT_MS,
+  onWake = () => {},
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
 }) {
   let currentHostId = 'local';
   let currentSessionId = null;
@@ -164,9 +171,15 @@ export function createHostRouter({
     if (targetHost === 'local') return localRequestHost(command, payload, options);
     const connection = hostConnections.hostConnection(targetHost);
     if (command === 'newSession' && connection.state === 'cloud-stopped') {
-      await connection.wake().catch(() => {});
-      // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
-      await awaitReady(connection, wakeReadyLimitMs);
+      // 起動には 30 秒より長くかかることがある。起動の終わりまで待ち、送る文は起動の後に届ける
+      onWake('starting');
+      try {
+        await connection.wake().catch(() => {});
+        // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
+        await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
+      } finally {
+        onWake('ready');
+      }
     }
     if (connection.state !== HOST_READY) {
       const message = statusMessage(connection.state);

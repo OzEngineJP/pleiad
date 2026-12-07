@@ -2796,6 +2796,7 @@
       "placeholderTouch": "メッセージを書く",
       "editorLabel": "メッセージ",
       "connecting": "接続しています…",
+      "starting": "起動しています…",
       "historyNotLoaded": "履歴を読み込めていないため、まだ送れません。",
       "historyRetry": "もう一度読む"
     },

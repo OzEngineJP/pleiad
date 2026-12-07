@@ -85,7 +85,6 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
   pollMs = 10_000, retryGapMs = 3000 }) {
   let phase = 'up';         // up（つながっている・まだ失敗していない）| notice（待っている・止まっている）| lost（切れた・止まった）
   let mismatched = false;
-  let autoWoken = false;    // 開いてから、止まっているクラウドを自動で起こしたか（起こすのは 1 回だけ。続きは「起動する」の操作）
   let pending = false;      // 状態の変化を待たずに出した待ちの案内が出ている
   let lastRetry = -Infinity;
   let pollTimer = null;
@@ -111,7 +110,7 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
   function apply(status) {
     const { state } = status;
     if (state === 'ready') {
-      phase = 'up'; mismatched = false; autoWoken = false; pending = false;
+      phase = 'up'; mismatched = false; pending = false;
       clearTimer(pollTimer); pollTimer = null;
       connStatus.setHostNotice(null);
       connStatus.setRemoteState(null);
@@ -125,14 +124,6 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
     const notice = noticeOf(status);
     if (notice) {
       connStatus.setRemoteState(null);
-      // 使える PC が無く、クラウドのホストが止まっている: 押されるのを待たずに起こす。「止まっています」を読み上げずに、最初から待ちの案内を出す
-      if (state === 'cloud-stopped' && notice.action === 'start' && !status.reason && !autoWoken) {
-        autoWoken = true;
-        wait('starting');
-        // publish の途中で次の状態を publish しない
-        queueMicrotask(() => void run(() => plusHost.wakeCloud()));
-        return;
-      }
       enterPhase('notice');
       show(notice);
       // 案内は替えずに見に行く（待ちの案内に替えると、10 秒ごとに点滅する）

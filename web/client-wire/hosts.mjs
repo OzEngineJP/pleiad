@@ -50,6 +50,11 @@ export function wireHosts({ protocolVersion }) {
     hostConnections: app.hostConnections,
     localGeneration: () => app.transport.generation,
     statusMessage: state => hostStatusText(state),
+    // クラウドを起こして待つ間は「起動しています…」を出す。送った文は起動の後に届く
+    onWake(phase) {
+      if (phase === 'starting') app.composerWait?.busy('starting');
+      else if (app.composerWait?.mode === 'starting') app.composerWait?.idle();
+    },
   });
   app.noteSessionHost = app.hostRouter.noteSessionHost;
   app.hostStatusMessage = state => hostStatusText(state);
@@ -65,7 +70,7 @@ export function wireHosts({ protocolVersion }) {
       stateOf: id => (id === 'local' ? (app.transport.connected ? 'ready' : 'connecting') : app.hostConnections.hostConnection(id).state),
     });
   };
-  /** リモートホストへの口を開き、connecting / cloud-stopped が落ち着くまで待つ（解決・復元時に呼ぶ） */
+  /** リモートホストへの口を開き、connecting が落ち着くまで待つ（解決・復元時に呼ぶ）。止まったクラウドは待たない（起こさない） */
   const HOST_POLL_MS = 50;
   const HOST_DIRECTORY_WAIT_MS = 3000;
   app.prepareHost = async (hostId, { waitMs = 10_000 } = {}) => {
@@ -81,11 +86,11 @@ export function wireHosts({ protocolVersion }) {
       if (!hasDirectory()) return;
     }
     const connection = app.hostConnections.hostConnection(hostId);
-    if (connection.state !== 'connecting' && connection.state !== 'cloud-stopped') return;
+    if (connection.state !== 'connecting') return;
     await new Promise(resolve => {
       let timer = 0;
       const off = connection.onState(next => {
-        if (next === 'connecting' || next === 'cloud-stopped') return;
+        if (next === 'connecting') return;
         clearTimeout(timer);
         off();
         resolve();
@@ -94,6 +99,8 @@ export function wireHosts({ protocolVersion }) {
     });
   };
   app.requestHost = app.hostRouter.requestHost;
+  /** 止まっているクラウドを起こす（人が「起動する」を押したときだけ） */
+  app.wakeHost = hostId => app.hostConnections.hostConnection(hostId).wake();
   app.hostTransport = {
     request: (command, args, options) => app.requestHost(command, args, options),
     get generation() { return app.hostRouter.generationFor(); },

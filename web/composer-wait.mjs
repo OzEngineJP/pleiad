@@ -27,14 +27,14 @@
  */
 export function createComposerWait({ box, prompt, send, note, busyLine, busyText, t, runMark, onChange = () => {},
   delay = 150, setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let mode = null;          // null | 'access' | 'connect' | 'failed'
+  let mode = null;          // null | 'access' | 'connect' | 'starting' | 'failed'
   let lockedFailure = false;
   let busyTimer = null;
   let sendTitle = null;     // failed の間に差し替える前の title
   let held = null;          // hold() の { text, actions }。読み込みの失敗の一行が優先し、それが消えたら出し直す
   let heldTitle = null;     // hold の間に差し替える前の送信の title
 
-  const syncReadOnly = () => { prompt.readOnly = mode === 'access' || mode === 'connect' || mode === 'failed' && lockedFailure; };
+  const syncReadOnly = () => { prompt.readOnly = mode === 'access' || mode === 'connect' || mode === 'starting' || mode === 'failed' && lockedFailure; };
 
   function clearBusy() {
     clearTimer(busyTimer); busyTimer = null;
@@ -74,7 +74,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     return b;
   }
 
-  /** 書いても保てない間。access は会話へのアクセス確認、connect は初回の接続待ち */
+  /** 書いても保てない間。access は会話へのアクセス確認、connect は初回の接続待ち、starting はクラウドの起動待ち */
   function busy(kind) {
     clearFailed();
     clearBusy();
@@ -82,7 +82,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     syncReadOnly();
     box.setAttribute('aria-busy', 'true');
     if (kind === 'access') { onChange(); return; }
-    busyText.textContent = t('chat.composer.connecting');
+    busyText.textContent = t(kind === 'starting' ? 'chat.composer.starting' : 'chat.composer.connecting');
     // 読み上げは箱の aria-busy と、欄の説明（待機文言）で伝える
     prompt.setAttribute('aria-describedby', busyText.id);
     busyTimer = setTimer(() => {
