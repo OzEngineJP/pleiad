@@ -299,6 +299,8 @@ const SUITES = [
   './unit/worktrees.mjs',
   // worktree の片付け（後半。上の worktrees の続き・同じ準備 tests/lib/worktrees-env.mjs）: 掴まれて消せない・半分消えた・フォルダーだけ残った・登録だけ外れた形・消す直前に畳む・台帳の形が違えば触らない・退避の隠し ref・片付けの範囲・退避の掃除の起こし方・やり直しの間隔（一時リポジトリ。git を直列に起こす数が多いので前半と分けて別の worker に並べる）
   './unit/worktrees-remove.mjs',
+  // scripts/worktree-remove.mjs: Pleiad の外で作った worktree を、中のリンクを外してから消す（リンク先が残る・外せなければ消さない・本体と通常のフォルダーには触れない。一時リポジトリ）
+  './unit/worktree-remove-script.mjs',
   // worktree の片付けの改修: cherry-pick・rebase の取り込み判定・無視された生成物を残す・リンクを外せなければ消さない（一時リポジトリ）
   './unit/worktrees-cleanup.mjs',
   // worktree の自動の片付けが起こす git を減らした分: 束ねた判定が昔の判定（1 つずつ）と同じ・変わっていなければ 0 本（index の書き換えでも外れない）・取り込めば消える・カウンターと記録・only は指した場所だけ（一時リポジトリ）
