@@ -176,39 +176,51 @@ export function createHostRouter({
       : clean;
     // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
     // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
-    async function settleForSend(connection) {
-      if (!SENDING.has(command)) return;
+    function settleForSend(connection) {
+      if (!SENDING.has(command)) return null;
       if (connection.state === 'cloud-stopped') {
-        onWake('starting');
-        try {
-          // 1 回の送りで起こすのは 1 回まで
-          await connection.wake().catch(() => {});
-          // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
-          await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
-        } finally {
-          onWake('ready');
-        }
-      } else if (connection.state === 'connecting' && connection.cloud) {
-        onWake('starting');
-        try {
-          // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
-          await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
-        } finally {
-          onWake('ready');
-        }
+        return (async () => {
+          onWake('starting');
+          try {
+            // 1 回の送りで起こすのは 1 回まで
+            await connection.wake().catch(() => {});
+            // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
+            await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
+          } finally {
+            onWake('ready');
+          }
+        })();
       }
+      if (connection.state === 'connecting' && connection.cloud) {
+        return (async () => {
+          onWake('starting');
+          try {
+            // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
+            await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
+          } finally {
+            onWake('ready');
+          }
+        })();
+      }
+      return null;
     }
     if (targetHost === 'local') {
-      // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける（PC の土台なら起こさない）
-      const local = hostConnections.hostConnection(localIdNow() || 'local');
-      await settleForSend(local);
-      if (local.cloud && local.state !== HOST_READY) {
-        throw failureOf('local', local.state, { message: statusMessage(local.state) });
+      if (SENDING.has(command)) {
+        // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける（PC の土台なら起こさない）
+        const local = hostConnections.hostConnection(localIdNow() || 'local');
+        const waiting = settleForSend(local);
+        if (waiting) {
+          await waiting;
+          if (local.cloud && local.state !== HOST_READY) {
+            throw failureOf('local', local.state, { message: statusMessage(local.state) });
+          }
+        }
       }
       return localRequestHost(command, payload, options);
     }
     const connection = hostConnections.hostConnection(targetHost);
-    await settleForSend(connection);
+    const waiting = settleForSend(connection);
+    if (waiting) await waiting;
     if (connection.state !== HOST_READY) {
       const message = statusMessage(connection.state);
       throw failureOf(targetHost, connection.state, {
