@@ -561,7 +561,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (remoteRows.some((s) => statusKey(s) === g)) return true;
       if (g == null) return hostPass('local');
       const h = directory.statusHeadings.find((x) => x.name === g);
-      return !h || Object.keys(h.hosts ?? {}).some((id) => hostPass(id));
+      return !h || (h.hosts ?? []).some((id) => hostPass(id));
     });
 
     // グループ（根とその子孫）にまとめる。器は根の状態の見出しの下に入り、枝は器の中だけに出る。
