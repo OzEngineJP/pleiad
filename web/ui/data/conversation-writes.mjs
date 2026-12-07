@@ -795,16 +795,10 @@ export function createMainConversationSelection(ports) {
 
   /** 止まっているクラウドの会話を開けなかった。送れば起動することを伝え、「起動する」を出す（開いただけでは起こさない） */
   function sysCloudStopped(hostId) {
-    const m = sys(html.t('composer.place.cloudStopped'));
-    if (hostId && ports.wakeHost) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn';
-      b.textContent = t('hostNotice.stopped.action');
-      b.onclick = () => { b.disabled = true; Promise.resolve(ports.wakeHost(hostId)).catch(() => {}); };
-      m.append(' ', b);
-    }
-    return m;
+    const action = hostId && ports.wakeHost
+      ? { label: t('app.hostNotice.stopped.action'), onStart: () => ports.wakeHost(hostId) }
+      : null;
+    return sys(html.t('composer.place.cloudStopped'), action ? { action } : {});
   }
 
   /**

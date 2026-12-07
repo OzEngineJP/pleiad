@@ -82,6 +82,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     syncReadOnly();
     box.setAttribute('aria-busy', 'true');
     if (kind === 'access') { onChange(); return; }
+    // i18n-dynamic: chat.composer.
     busyText.textContent = t(kind === 'starting' ? 'chat.composer.starting' : 'chat.composer.connecting');
     // 読み上げは箱の aria-busy と、欄の説明（待機文言）で伝える
     prompt.setAttribute('aria-describedby', busyText.id);
