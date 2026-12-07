@@ -97,6 +97,16 @@ export default async function (t) {
       { search: '' }, fakeFetch, { workspaceStorage: () => wsStorage });
     const loaded3 = await otherUser.loadSession();
     t.ok('別ユーザーになった場合は前ユーザーの記憶を使わず preferredTenant に戻る', loaded3.tenant.id === 'personal');
+
+    account.uid = 'u-1';
+    account.accountId = 'u-1';
+    wsStorage.setItem(PLUS_WORKSPACE_KEY, JSON.stringify({ uid: 'u-1', tenantId: 'team-a' }));
+    const missing = createPlusBrowserTransport(`/_app/releases/${'a'.repeat(64)}/startup.json`,
+      { search: '?workspace=missing-team' }, fakeFetch, { workspaceStorage: () => wsStorage });
+    let missingError = null;
+    try { await missing.loadSession(); } catch (error) { missingError = error; }
+    t.ok('?workspace= が一致しないときは止め、保存したワークスペースを上書きしない',
+      missingError?.reason === 'workspace_not_found' && JSON.parse(wsStorage.getItem(PLUS_WORKSPACE_KEY)).tenantId === 'team-a');
   }
 
   // ---- 4. 前回の会話復元（デスクトップ・Plus ブラウザー・リモートホストの会話・ワークスペース分離）
@@ -177,6 +187,15 @@ export default async function (t) {
     t.ok('起動復元はリモートホスト会話を hostId 付きで開き、届かない時も別のローカル会話に上書きしない',
       openedRemote.length === 1 && openedRemote[0][0] === 'rem-s2' && openedRemote[0][1]?.hostId === 'host-mac'
       && fallbackCount === 0);
+  }
+
+  // ---- 4b. prepareHost は止まっているクラウドを自動で起こさない（人の送信は host-router が起こす）
+  {
+    const src = fs.readFileSync(path.join(ROOT, 'web', 'client-wire', 'hosts.mjs'), 'utf8');
+    const start = src.indexOf('app.prepareHost = async');
+    const end = src.indexOf('app.requestHost = app.hostRouter.requestHost;', start);
+    t.ok('起動時の復元・リンク解決の prepareHost は cloud-stopped のホストを勝手に起こさない',
+      start >= 0 && end > start && !src.slice(start, end).includes('.wake('));
   }
 
   // ---- 5. 古い会話リンクの解決（?open=&host=・#pleiad/hosts/...・通知・届かない時）

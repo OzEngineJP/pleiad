@@ -8728,6 +8728,7 @@ function remoteHostsNow() {
     const online = h.state === 'ready' && h.allowed === true;
     // since: 線が使えなくなった時刻（画面の「オフライン · HH:MM までの分」）。分からなければ付けない
     out[h.hostId] = { name: h.name, online, view: h.view === true,
+      ...(h.cloud === true ? { cloud: true } : {}),
       features: { instructionAnchor: h.features?.instructionAnchor === true, instructionSteer: h.features?.instructionSteer === true, childHosts: h.features?.childHosts === true },
       ...(!online && remoteDelegation?.offlineSince(h.hostId) ? { since: remoteDelegation.offlineSince(h.hostId) } : {}) };
   }

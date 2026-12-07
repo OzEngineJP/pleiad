@@ -81,9 +81,6 @@ export function wireHosts({ protocolVersion }) {
       if (!hasDirectory()) return;
     }
     const connection = app.hostConnections.hostConnection(hostId);
-    if (connection.state === 'cloud-stopped' && typeof connection.wake === 'function') {
-      connection.wake().catch(() => {});
-    }
     if (connection.state !== 'connecting' && connection.state !== 'cloud-stopped') return;
     await new Promise(resolve => {
       let timer = 0;

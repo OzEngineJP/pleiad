@@ -144,7 +144,7 @@ export function createClientSettings(dependencies) {
 
   function reconnectSettings() {
     // 開く前から承認待ちがあれば、ここでダイアログに出す
-    remoteSettings.refresh();
+    if (!plusBrowser) remoteSettings.refresh();
     // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
     void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.ownsSettingBody('plus') && $('plusTab').getAttribute('aria-pressed') === 'true' }).then(status => {
       if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
@@ -306,7 +306,7 @@ export function createClientSettings(dependencies) {
       input: inputSettings, notifications: notifySettings, usage: usageSettings,
       apiKeys: apiKeysSettings, context: contextSettings,
       // ブラウザー版（Plus が配る画面）には、この PC の Plus の設定（plusSettings）が無い。枠が組み立てるページを出す
-      plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: remoteSettings,
+      plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: plusBrowser ? undefined : remoteSettings,
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
       // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
       scope: {

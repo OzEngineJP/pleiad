@@ -48,7 +48,7 @@ import java.util.concurrent.Executors
  * One host's window: a plain WebView (no Capacitor bridge) on the in-app loopback proxy, http://127.0.0.1:<p>/?token=…
  * (docs/specs/remote-relay.md, §8.3 option A). Into the host page we inject only `window.plyRemote`
  * ({ hostId, hostName, shell: 'mobile', status, onStatus, retry, backToHosts, closeWindow, setTheme }), and only for the proxy's
- * origin and main frame (plus `window.backToHosts`, the same function, which web/remote-badge.mjs also looks for):
+ * origin and main frame (plus `window.backToHosts`, the same function under a global name):
  * a document-start script plus a WebMessageListener whose messages are accepted only from the
  * main frame of that origin.
  *

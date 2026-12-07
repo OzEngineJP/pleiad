@@ -32,13 +32,14 @@ function canWake(status, nowMs) {
  * 今の状態を、入口に出す案内（待ち・次の一手）に直す。案内が要らない状態は null
  * @returns {null | { id: string, wait?: boolean, action?: 'start'|'retry'|'confirm'|'approve', dialog?: boolean, poll?: boolean, params?: object }}
  */
-export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
+export function noticeOf({ state, reason, cloudEnabled, host, code, name, pcs }) {
   switch (state) {
     // 選んだ PC の Pleiad が古く、ブラウザーから開けない（PC で更新すれば、やり直しでつながる）
     case 'update-required': return { id: 'updatePc', action: 'retry', params: { host: host?.name || name || host?.id || '' } };
     case 'approval-required': return { id: 'approve', action: 'approve', params: { host: host?.name || host?.id || '' } };
     case 'approval-waiting': return { id: 'approving', params: { host: host?.name || host?.id || '', code: code ?? '' } };
     case 'cloud-starting': return { id: 'starting', wait: true };
+    case 'choose-pc': return { id: 'pickPc', choices: pcs ?? [] };
     case 'cloud-stopped':
     case 'cloud-unavailable': {
       // 名簿の外・空きが無い・クレジット切れ・台数上限は、そのままでは起こせない案内
@@ -59,6 +60,8 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
     case 'stopped': return { id: 'closed', action: 'retry' };
     case 'access-denied':
       if (reason === 'cloud_hosts_pending') return { id: 'cloudPending', action: 'retry' };
+      // URL の ?workspace= がこのアカウントに無い（別のワークスペースは自動で開かない）
+      if (reason === 'workspace_not_found') return { id: 'workspaceMissing' };
       // ワークスペースから外された共有ホスト。つなぎ直しても戻らないので、やり直しのボタンは付けない
       if (reason === 'host_removed') return { id: 'hostRemoved' };
       if (reason === 'host_unavailable') return { id: 'hostUnavailable', action: 'retry' };
@@ -152,6 +155,10 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
   }
 
   function act(action) {
+    if (action.startsWith('pc:')) return run(() => {
+      wait('connecting');
+      if (!plusHost.choosePc?.(action.slice(3))) throw new Error('PC host unavailable');
+    });
     if (action === 'start') {
       const { status } = plusHost;
       if (status.state === 'cloud-stopped' && status.reason && !COULD_NOT_START[status.reason] && !canWake(status, now())) {

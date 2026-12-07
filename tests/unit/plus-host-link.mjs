@@ -74,6 +74,14 @@ export default async function (t) {
       n('access-denied', 'host_removed').id === 'hostRemoved' && !n('access-denied', 'host_removed').action);
     t.ok('一覧に残っているホストの 404 は外されたと言わず、持ち主・管理者に確かめたあとやり直せる案内',
       n('access-denied', 'host_unavailable').id === 'hostUnavailable' && n('access-denied', 'host_unavailable').action === 'retry');
+    t.ok('URL のワークスペースが見つからない → 案内だけ（別のワークスペースへ黙って移らない）',
+      n('access-denied', 'workspace_not_found')?.id === 'workspaceMissing' && !n('access-denied', 'workspace_not_found')?.action);
+    {
+      const pcs = [{ id: 'pc1', name: 'office-pc' }, { id: 'pc2', name: 'home-pc' }];
+      const choice = noticeOf({ state: 'choose-pc', pcs });
+      t.ok('クラウドを使えず PC が複数 → PC を選ぶ案内と、PC ごとのボタン',
+        choice?.id === 'pickPc' && choice.choices?.length === 2 && choice.choices[1].id === 'pc2');
+    }
     t.ok('つなぐ途中・つながった・切れた（reconnecting）は案内にしない', ['idle', 'loading-hosts', 'connecting', 'ready', 'reconnecting', 'sign-in-required', 'version-mismatch']
       .every((s) => n(s) === null));
     const pc = { id: 'pc1', name: 'office-pc', kind: 'pc', status: 'ready' };
