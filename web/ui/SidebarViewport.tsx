@@ -75,11 +75,12 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
         // Moving the list between faces can reset scrollTop without a scroll event.
         // 一覧が短くなった後は、保存していた位置が下端を超える。ブラウザーに詰められた結果と
         // 写しがずれないよう、virtualizer が持っている全体の高さと窓の高さで詰めてから渡す。
-        maxScroll = () => {
+        const limit = () => {
           const height = instance.scrollRect?.height ?? 0;
           return height > 0 ? Math.max(0, instance.getTotalSize() + instance.options.scrollMargin - height) : Infinity;
         };
-        syncScroll = (top) => callback(Math.min(Math.max(0, top ?? scroll.scrollTop), maxScroll()), false);
+        maxScroll = limit;
+        syncScroll = (top) => callback(Math.min(Math.max(0, top ?? scroll.scrollTop), limit()), false);
         return () => { syncScroll = undefined; maxScroll = undefined; stop?.(); };
       },
       getItemKey: useCallback((index: number) => entries?.[index]?.key ?? index, [entries]),

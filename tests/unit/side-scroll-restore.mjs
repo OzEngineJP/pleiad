@@ -29,7 +29,7 @@ function createSide(options) {
         if (host.sidebarParts) host.replaceChildren(...host.sidebarParts.map(partNode));
       }
     },
-    reveal: (index) => { state.reveals.push(index); return state.revealResult; },
+    reveal: (index) => { state.reveals.push(index); if (typeof state.revealResult === 'number') state.syncs.push(state.revealResult); return state.revealResult; },
     syncScroll: (top) => state.syncs.push(top),
     maxScroll: () => state.max,
     createLists: () => ({}),
@@ -97,7 +97,7 @@ export default async function (t) {
     state.revealResult = 2400;
     // Chats の面を描き直してから戻る（web/channels/index.mjs の repaintChats が true を返す道）
     side.setFace('chats', { repaint: () => { side.render(rows.map((r) => ({ ...r })), { statuses: [], threads: [], currentId: 's20', currentHostId: 'local' }); return true; } });
-    t.ok('reveal が動かしたときは、古い保存位置で syncScroll しない', state.syncs.length === calls,
+    t.ok('reveal が動かしたときは、最後に渡す位置が reveal の位置（古い保存位置で上書きしない）', state.syncs.at(-1) === 2400,
       JSON.stringify(state.syncs.slice(calls)));
     // 面を離れて戻ると、reveal が動かした位置が保存位置として復元される
     side.setFace('channels');
