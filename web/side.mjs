@@ -268,7 +268,7 @@ function sameInput(snap, v) {
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
-                             onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null }) {
+                             onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const viewport = createViewport(root);
@@ -329,8 +329,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function rowContents(node, parts) {
     node.sidebarParts = parts;
   }
-  const describe = (s, level, size, create) => deferred(`s:${s.id ?? ""}`, size, create, {
-    key: `s:${s.id ?? ""}`, title: titleOf(s), level, selected: s.id === last.currentId, row: true,
+  // ほかのホストの行（U-5-1）は、同じ id がこの PC や別のホストにもありうるので、鍵にホストを付ける。この PC の行の鍵は今までどおり
+  const itemKey = (s) => `s:${isRemoteRow(s) ? dirKey(s.hostId, s.id) : (s.id ?? "")}`;
+  const describe = (s, level, size, create) => deferred(itemKey(s), size, create, {
+    key: itemKey(s), title: titleOf(s), level, selected: isCurrentRow(s), row: true,
   });
 
   function paintWindow(items, total) {
@@ -395,7 +397,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const chCollapsed = prefs.chCollapsed;        // 畳んだ置き場所（"bot:<id>" かチャンネルの id）
   const decided = new Set();                    // 人が開閉を決めた家族。決めるまで、今いる会話の器は開いたまま
   const made = new Set();                       // この画面で作った（まだ誰も付いていない）仮の状態
-  let last = { sessions: [], statuses: [], currentId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [], dmRows: [] };
+  let last = { sessions: [], statuses: [], currentId: null, currentHostId: 'local', runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [], dmRows: [] };
   // エージェントの表示名。backendLabels は 2 つ以上あるときだけ届くので、無ければエージェントの記述の名前（内部の id は出さない）
   const agentTitle = (id) => last.backendLabels?.[id] ?? agentLabel(id) ?? agentName(id);
   // Channels（web/channels/sidebar.mjs）から借りるもの。bot の会話の行の印（アイコン・#チャンネル）と、検索の横断
@@ -411,6 +413,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     node.dataset.sideKey = key;
     return node;
   };
+  // 会話の行の外枠（この PC の行・ほかのホストの行で同じ作り）
+  const rowShell = (className, key) => keyed(el("div", className), key);
 
   const save = () => {
     try {
@@ -484,6 +488,21 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const channelOf = (hostId, id) => directory.channels.get(dirKey(hostId, id));
   const botOf = (hostId, id) => directory.bots.get(dirKey(hostId, id));
 
+  // ---- ほかのホストの会話の行（U-5-1）-----------------------------------------
+  // この PC の一覧（last.sessions）には混ぜず、ホスト別の入れ物に持つ。取るのは web/remote-session-lists.mjs。
+  // β では印（未読・実行中・待ち）・書き込みのメニュー・ドラッグは付けない。会話の id はホストをまたいで一意でないので、鍵は dirKey（ホスト付き）
+  const remoteStore = new Map();   // hostId -> 行（hostId 付き）
+  const isRemoteRow = (s) => Boolean(s?.hostId) && s.hostId !== "local";
+  const remoteHasRow = (hostId, id) => (remoteStore.get(hostId) ?? []).some((r) => r.id === id);
+  /** 今開いている会話が、ほかのホストの行か。その行が一覧にあるときだけ（currentHostId が古いままでも、この PC の行の選択を奪わない） */
+  const currentIsRemote = () => last.currentId != null && (last.currentHostId ?? "local") !== "local" && remoteHasRow(last.currentHostId, last.currentId);
+  /** 選ばれている行か。ほかのホストの行は id とホストの両方が合うとき、この PC の行はほかのホストの行が選ばれていないとき */
+  function isCurrentRow(s) {
+    if (s.id == null || s.id !== last.currentId) return false;
+    return isRemoteRow(s) ? s.hostId === last.currentHostId : !currentIsRemote();
+  }
+  const remoteHomeRows = () => (remoteStore.size ? [...remoteStore.values()].flat().filter((s) => !s.bot && matchesFilter(s)).sort(newest) : []);
+
   // ---- 描画 --------------------------------------------------------------
 
   // 骨組みを置いている間 true。本物の一覧が渡された（render が呼ばれた）時点で false（隠れた引き出しで呼ばれても、開いたときの redraw が描く）
@@ -496,13 +515,22 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let skeletal = false;
   /** 最後に一覧を組み直したときの入力の写し（同じ入力の呼び出しを飛ばす） */
   let painted = null;
+  let shownPending = true;   // 隠れていた・検索中だった一覧が、次に描かれたとき（または最初の描画）に onShown を呼ぶ
+  let hostsSig = null;
+  /** 取得の条件（ホストの一覧・ホストの絞り込み）が変わったら知らせる（web/remote-session-lists.mjs の再取得の契機） */
+  function noteHosts() {
+    const sig = JSON.stringify([hostFilter(), hostsNow().map((h) => [h.id, h.state, h.askable])]);
+    if (sig === hostsSig) return;
+    hostsSig = sig;
+    onHostsChanged?.();
+  }
   function render() {
     if (skeletal) return;
-    if (!isVisible() || frame?.active === false) { dirty = true; return; }
+    if (!isVisible() || frame?.active === false) { dirty = true; shownPending = true; return; }
     if (root.dataset.loading) { delete root.dataset.loading; root.removeAttribute("aria-busy"); }
     const q = $("q").value.trim();
     syncSearchBar(q);
-    if (q) { dirty = true; return renderResults(q); }
+    if (q) { dirty = true; shownPending = true; return renderResults(q); }
     resetRemote();
     const activeGroup = logicalByKey.get(activeKey)?.path?.at(-1)?.dataset.sideKey;
     wait = null;
@@ -522,14 +550,17 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
     renderChips();
     paintActive();
+    noteHosts();
+    if (shownPending) { shownPending = false; onShown?.(); }
   }
 
-  /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。 */
-  function buildHomeStatuses(wanted, homeRows) {
-    const groups = groupOrder(homeRows);
+  /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。remoteRows はほかのホストの行（根として出す。ドラッグ・印の対象にしない） */
+  function buildHomeStatuses(wanted, homeRows, remoteRows = []) {
+    const groups = groupOrder(remoteRows.length ? [...homeRows, ...remoteRows] : homeRows);
     let visibleGroups = filter.status === undefined ? groups : groups.filter((g) => g === filter.status);
     // ホストで絞っているときは、そのホストに状態のある見出しだけ残す（状態の見出しは名前ごとに全ホストぶんをまとめている）
     if (hostFiltered() && directory.statusHeadings?.length) visibleGroups = visibleGroups.filter((g) => {
+      if (remoteRows.some((s) => statusKey(s) === g)) return true;
       if (g == null) return hostPass('local');
       const h = directory.statusHeadings.find((x) => x.name === g);
       return !h || Object.keys(h.hosts ?? {}).some((id) => hostPass(id));
@@ -545,6 +576,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       byGroup.get(k).push(fam);
       if (fam.kin.length) for (const s of members(fam)) inFamily.add(s.id);
     }
+    // ほかのホストの行は、家族を組まず 1 行ずつの根として入れる（親子の引き当ては、この PC の行（last.sessions）だけ）
+    for (const s of remoteRows) {
+      const k = statusKey(s);
+      if (!byGroup.has(k)) byGroup.set(k, []);
+      byGroup.get(k).push({ root: s, kin: [] });
+    }
     for (const st of visibleGroups) {
       // 新しい順。家族は中で一番新しい行で並ぶ（枝が動けば器ごと上に来る）
       const fams = (byGroup.get(st) ?? []).sort((a, b) => famWhen(b) - famWhen(a));
@@ -556,7 +593,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       sec.setAttribute("role", "none");
       const isCollapsed = collapsed.has(st ?? "");
       // 動いている行（main が作業中）と、main は返答済みで裏だけを待っている行を分ける
-      const groupState = groupMarkState(rows, last);
+      const groupState = groupMarkState(remoteRows.length ? rows.filter((s) => !isRemoteRow(s)) : rows, last);
       if (isCollapsed) sec.classList.add("collapsed");
 
       const head = el("div", "grp-head status-head");
@@ -1074,7 +1111,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       addTo(wanted, line);
     }
     if (face !== "channels") {
-      buildHomeStatuses(wanted, homeRowsOf(matchesFilter));
+      buildHomeStatuses(wanted, homeRowsOf(matchesFilter), remoteHomeRows());
       return;
     }
     const filtered = filtering();
@@ -1403,7 +1440,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const list = members(fam);
     const branches = list.slice(1);
     const id = fam.root.id;
-    const here = branches.some((s) => s.id === last.currentId);
+    const here = branches.some((s) => isCurrentRow(s));
     const open = expanded.has(id) || (!decided.has(id) && here);
     const box = keyed(el("div", "fam" + (here && !open ? " here" : "")), 'family:' + id, true);
     box.sideFamily = fam;
@@ -1457,9 +1494,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   function row(s, level, { disclosure, branch = false } = {}) {
+    if (isRemoteRow(s)) return remoteRow(s, level);
     const key = `session:${level}:${s.id ?? ''}`;
     const signature = JSON.stringify([s, level, branch,
-      disclosure && [disclosure.open, disclosure.here, disclosure.list.map(s => s.id), disclosure.summary?.innerHTML], s.id === last.currentId, last.runningIds.has(s.id), last.waitingIds.has(s.id), last.chromeWaitIds.has(s.id), last.answerWaitIds.has(s.id),
+      disclosure && [disclosure.open, disclosure.here, disclosure.list.map(s => s.id), disclosure.summary?.innerHTML], isCurrentRow(s), last.runningIds.has(s.id), last.waitingIds.has(s.id), last.chromeWaitIds.has(s.id), last.answerWaitIds.has(s.id),
       last.bgWaiting.get(s.id), last.unreadIds.has(s.id), last.interrupted.get(s.id), last.schedules.get(s.id),
       last.pendingRows.get(s.id), last.backendLabels, document.documentElement.lang, Math.floor(Date.now() / 60000),
       s.bot ? [directory.bots.get(s.bot.botId), s.bot.channelId ? directory.channels.get(s.bot.channelId) : null] : null]);
@@ -1468,8 +1506,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       nextRows.set(key, cached);
       return cached.node;
     }
-    const open = s.id === last.currentId;
-    const r = keyed(el("div", "row side-chat-row" + (open ? " sel" : "") + (disclosure ? " fam-root" : branch ? " fam-branch" : "")), key);
+    const open = isCurrentRow(s);
+    const r = rowShell("row side-chat-row" + (open ? " sel" : "") + (disclosure ? " fam-root" : branch ? " fam-branch" : ""), key);
     nextRows.set(key, { signature, node: r });
     const pendingRow = last.pendingRows.get(s.id);
     const interactive = s.id != null && pendingRow?.kind !== 'new';
@@ -1579,6 +1617,49 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       r.classList.remove("dragging");
       for (const g of root.querySelectorAll(".over")) g.classList.remove("over");
     });
+    return r;
+  }
+
+  /**
+   * ほかのホストの会話の行（U-5-1 β）。印（未読・実行中・待ち）・書き込みのメニュー・ドラッグは付けない。
+   * 開くのは検索の結果と同じ道（onOpen → openFromSearch の hostId）。data-session は付けない（この PC の行を引く DOM の検索に混ざらないように）。
+   * ホスト名の接尾辞は hostSuffix（2 つ以上のホストで、絞っていないとき）
+   */
+  function remoteRow(s, level) {
+    const key = `session:${level}:${dirKey(s.hostId, s.id)}`;
+    const open = isCurrentRow(s);
+    const suffix = hostSuffix(s.hostId);
+    // 描く字（相対時刻・言語で変わる文言）を鍵に含める。時間や言語が変われば描き直す
+    const when = relTime(s.lastModified);
+    const dir = shortDir(s.worktree?.origin ?? s.cwd);
+    const agent = last.backendLabels && s.backend ? agentTitle(s.backend) : "";
+    const label = titleOf(s) || t("session.untitled");
+    const signature = JSON.stringify([s, level, open, suffix, agent, when, dir, label, t("session.rowMore", { title: label })]);
+    const cached = renderedRows.get(key);
+    if (cached?.signature === signature && cached.node.isConnected) {
+      nextRows.set(key, cached);
+      return cached.node;
+    }
+    const r = rowShell("row side-chat-row" + (open ? " sel" : ""), key);
+    nextRows.set(key, { signature, node: r });
+    const openConversation = () => { if (!open) openRow(s.id, null, s.hostId); };
+    const menu = onRemoteContext && ((x, y) => onRemoteContext(s, x, y));
+    treeItem(r, itemKey(s), level, { open: openConversation, menu });
+    r.setAttribute("aria-selected", String(open));
+    if (open) r.setAttribute("aria-current", "page");
+    r.dataset.remoteSession = s.id;
+    r.dataset.host = s.hostId;
+    const title = [rowPart("span", "row-t", titleOf(s))];
+    if (menu) title.push(rowMenuPart(t("session.rowMore", { title: label }), menu));
+    const meta = [];
+    if (suffix) meta.push(rowPart("span", "row-src", suffix));
+    meta.push(rowPart("span", "row-when", when));
+    if (agent) meta.push(backendLogo(s.backend, agent));
+    meta.push(rowPart("span", "row-cwd", dir));
+    r.setAttribute("aria-label", [label, suffix, when, agent, dir].filter(Boolean).join(", "));
+    rowContents(r, [rowPart("div", "row-title", ...title), rowPart("div", "row-meta", ...meta)]);
+    r.onclick = event => { if (!event?.target?.closest?.('button')) openConversation(); };
+    r.oncontextmenu = (e) => { if (!menu) return; e.preventDefault(); menu(e.clientX, e.clientY); };
     return r;
   }
 
@@ -2183,6 +2264,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         sessions: sessions ?? [],
         statuses: o.statuses ?? [],
         currentId: o.currentId ?? null,
+        currentHostId: o.currentHostId ?? 'local',
         runningIds: o.runningIds ?? new Set(),
         waitingIds: o.waitingIds ?? new Set(),
         chromeWaitIds: o.chromeWaitIds ?? new Set(),
@@ -2210,7 +2292,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       for (const fn of rendered) fn();
     },
     /** 持っている一覧のまま、選んでいる会話だけ替える（Channels の面から Chats の面へ戻るとき、一覧を組み直さずに済む） */
-    selectCurrent(id) { last.currentId = id ?? null; },
+    selectCurrent(id, hostId) {
+      last.currentId = id ?? null;
+      if (hostId !== undefined) last.currentHostId = hostId ?? 'local';
+    },
     clearThreadIndexWait() {
       last.threadsPending = false;
       if (!skeletal) render();
@@ -2248,6 +2333,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (remote) remote.sig = null;   // 検索中ならチャンネルの当たりも取り直す
       render();
       if (before?.size) animateThreadPositions(before);
+      noteHosts();
     },
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
@@ -2257,7 +2343,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if ($("newSession")) $("newSession").hidden = face === "channels";
       const saved = offsets.get(face);
       activeKey = saved?.activeKey ?? null;
-      lastSelection = saved ? last.currentId && `s:${last.currentId}` : null;
+      lastSelection = saved ? last.currentId && (currentIsRemote() ? `s:${dirKey(last.currentHostId, last.currentId)}` : `s:${last.currentId}`) : null;
       renderedRows.clear();
       // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
       // repaint は、いま持っている一覧（last）でこの面を描いてよいなら false を返す（選んでいる行が変わっていないとき）
@@ -2269,8 +2355,33 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         if (selection) reveal(selection);
       }
       viewport.syncScroll?.();
+      if (face === "chats") onShown?.();
     },
     get face() { return face; },
+    /**
+     * ほかのホストの会話の行を、ホスト別に差し替える（null・空で消す。web/remote-session-lists.mjs が渡す）。
+     * この PC の行（render の sessions）とは別の入れ物。this PC の hostId（'local'）は受けない
+     */
+    setRemoteRows(hostId, rows) {
+      if (!hostId || hostId === "local") return;
+      const next = (rows ?? []).filter((s) => s && s.id != null && !s.bot).map((s) => ({ ...s, hostId }));
+      const prev = remoteStore.get(hostId) ?? [];
+      if (prev.length === next.length && JSON.stringify(prev) === JSON.stringify(next)) return;
+      if (next.length) remoteStore.set(hostId, next); else remoteStore.delete(hostId);
+      if (skeletal) return;
+      if ($("q")?.value.trim()) { dirty = true; return; }   // 検索中は結果の一覧を描き直さない（終わったときに描く）
+      render();
+    },
+    /** ほかのホストの会話を取ってよいかの材料（web/remote-session-lists.mjs の門）。一覧が見えていて検索中でないか・ホストの一覧・絞り込み */
+    listView() {
+      return {
+        face,
+        visible: !skeletal && isVisible() && frame?.active !== false,
+        searching: Boolean($("q")?.value.trim()),
+        hosts: hostsNow(),
+        hostPass,
+      };
+    },
     /**
      * 検索をチャンネルへ広げる口（web/channels/sidebar.mjs）:
      *   matchNames(terms) → 行（名前の一致。手元で即座に）、searchPosts(q) → Promise<行>（channels.search）、open(行)、

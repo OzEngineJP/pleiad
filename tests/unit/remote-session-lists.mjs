@@ -1,0 +1,314 @@
+// 脇のチャット一覧に足す、この PC 以外のホストの会話の取得（U-5-1。web/remote-session-lists.mjs）。
+// 偽の口・偽の時計・手で回す idle で、取りに行く条件・起こさないこと・下限の間隔・取り直しの契機を確かめる。
+import {
+  createRemoteSessionLists, remoteListTargets, remoteRowsOf,
+  REMOTE_LIST_ROWS, REMOTE_LIST_MIN_INTERVAL_MS,
+} from '../../web/remote-session-lists.mjs';
+import { createSessionListSync } from '../../web/session-list-sync.mjs';
+
+export const name = 'remote-session-lists';
+export const title = '脇の一覧: ほかのホストの会話の取得（既定では 0 回・止まったクラウドは起こさない・60 秒の下限・50 行）';
+
+const LOCAL = { id: 'local', name: 'この PC', state: 'ready', askable: true };
+const STUDIO = { id: 'studio', name: 'Studio', state: 'ready', askable: true };
+const MAC = { id: 'mac', name: 'MacBook', state: 'ready', askable: true };
+const CLOUD = { id: 'cloud', name: 'Cloud box', state: 'cloud-stopped', askable: false };
+const CHATS = { face: 'chats', visible: true, searching: false };
+
+const rowsOf = (n, prefix = 's') => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, title: `t${i}`, lastModified: 1000 + i }));
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** listSessions に答える偽の口。state を変えると onState の聞き手へ知らせる。wake は数える（呼ばれてはいけない） */
+function fakeConnection(state = 'ready', replies = []) {
+  const listeners = new Set();
+  const c = {
+    state, calls: [], wakes: 0, replies,
+    async command(name, args, options) {
+      c.calls.push({ name, args, options });
+      const next = c.replies.length > 1 ? c.replies.shift() : c.replies[0];
+      if (next instanceof Error) throw next;
+      return typeof next === 'function' ? next(args) : next;
+    },
+    onState(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    wake() { c.wakes++; },
+    listenerCount: () => listeners.size,
+    set(next) { c.state = next; for (const l of [...listeners]) l(next); },
+  };
+  return c;
+}
+
+/** 係と、それを回す道具一式。schedule は手で流す（最初の描画の後に回すことの確認）・時計と待ち時計も偽 */
+function harness({ hosts, hostPass = () => true, view = CHATS, connections = {}, rowLimit } = {}) {
+  const env = {
+    hosts, hostPass, view,
+    clock: 0, queue: [], timers: [], published: new Map(), publishLog: [], opened: [], listeners: new Map(),
+  };
+  const doc = { visibilityState: 'visible', addEventListener: (type, fn) => env.listeners.set(`doc:${type}`, fn) };
+  const win = { addEventListener: (type, fn) => env.listeners.set(`win:${type}`, fn) };
+  env.lists = createRemoteSessionLists({
+    view: () => ({ ...env.view, hosts: env.hosts, hostPass: env.hostPass }),
+    connectionOf: (hostId) => { env.opened.push(hostId); return connections[hostId] ?? (connections[hostId] = fakeConnection('ready', [rowsOf(3, hostId)])); },
+    createSync: createSessionListSync,
+    publish: (hostId, rows) => { env.publishLog.push([hostId, rows]); if (rows) env.published.set(hostId, rows); else env.published.delete(hostId); },
+    schedule: (fn) => { env.queue.push(fn); return () => {}; },
+    now: () => env.clock,
+    setTimer: (fn, delay) => { const timer = { fn, delay, at: env.clock + delay }; env.timers.push(timer); return timer; },
+    clearTimer: (timer) => { const i = env.timers.indexOf(timer); if (i >= 0) env.timers.splice(i, 1); },
+    doc, win, ...(rowLimit ? { rowLimit } : {}),
+  });
+  /** 回してある取得（idle）を流し、返事が反映されるまで待つ */
+  env.flush = async () => {
+    const run = env.queue.splice(0);
+    for (const fn of run) fn();
+    await tick();
+    await tick();
+  };
+  env.advance = (ms) => { env.clock += ms; };
+  env.connections = connections;
+  return env;
+}
+
+const commandsOf = (c) => c.calls.filter((x) => x.name === 'listSessions');
+
+export default async function (t) {
+  // ---- 門（remoteListTargets）
+  const open = { ...CHATS };
+  t.ok('門: すべて満たすホストだけ通る（local は外れる）',
+    JSON.stringify(remoteListTargets({ hosts: [LOCAL, STUDIO, MAC], view: open }).map((h) => h.id)) === '["studio","mac"]');
+  t.ok('門: ホストが 1 つなら通さない', remoteListTargets({ hosts: [LOCAL], view: open }).length === 0);
+  t.ok('門: 絞り込みに入らないホストは通さない（デスクトップの既定＝この PC だけ）',
+    remoteListTargets({ hosts: [LOCAL, STUDIO], hostPass: (id) => id === 'local', view: open }).length === 0);
+  t.ok('門: 止まっているクラウド（askable でない）は通さない', remoteListTargets({ hosts: [LOCAL, CLOUD], view: open }).length === 0);
+  t.ok('門: チャットの面でなければ通さない', remoteListTargets({ hosts: [LOCAL, STUDIO], view: { ...open, face: 'channels' } }).length === 0);
+  t.ok('門: 見えていなければ通さない', remoteListTargets({ hosts: [LOCAL, STUDIO], view: { ...open, visible: false } }).length === 0);
+  t.ok('門: 検索中は通さない', remoteListTargets({ hosts: [LOCAL, STUDIO], view: { ...open, searching: true } }).length === 0);
+  t.ok('門: 様子が取れなければ通さない', remoteListTargets({ hosts: [LOCAL, STUDIO], view: null }).length === 0);
+
+  // ---- 行の整え方（remoteRowsOf）
+  const messy = [
+    { id: 'a', lastModified: 10 }, { id: 'b', lastModified: 30 }, { id: 'c', lastModified: 20, bot: { botId: 'x' } },
+    { id: 'd', lastModified: 25, unsent: true }, { id: 'p', lastModified: 5 }, { id: 'k', lastModified: 40, delegation: { parentSessionId: 'p' } },
+    { id: 'm', lastModified: 15, delegation: { parentSessionId: 'zzz' } },
+  ];
+  t.ok('行: bot・送っていない行・依頼元が同じ一覧にある委譲の子は外し、新しい順に並べる',
+    JSON.stringify(remoteRowsOf(messy).map((s) => s.id)) === '["b","m","a","p"]', JSON.stringify(remoteRowsOf(messy).map((s) => s.id)));
+  t.ok('行: 先頭の limit 行だけ残す', remoteRowsOf(rowsOf(80)).length === REMOTE_LIST_ROWS && remoteRowsOf(rowsOf(80))[0].id === 's79');
+
+  // ---- デスクトップの既定（この PC だけを見ている）: 問い合わせも口を張ることも 0 回
+  {
+    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'local' });
+    h.lists.onShown();
+    h.lists.onHostsChanged();
+    h.listeners.get('doc:visibilitychange')?.();
+    h.listeners.get('win:focus')?.();
+    await h.flush();
+    await h.lists.refresh({ force: true });
+    t.ok('既定のこの PC では、ほかのホストの口を張らない（0 回）', h.opened.length === 0, JSON.stringify(h.opened));
+    t.ok('既定のこの PC では、ほかのホストの行を出さない', h.publishLog.length === 0 && h.lists.size === 0);
+  }
+  // ホストが 1 つだけ
+  {
+    const h = harness({ hosts: [LOCAL] });
+    h.lists.onShown();
+    await h.flush();
+    t.ok('ホストが 1 つなら、口を張らない', h.opened.length === 0);
+  }
+
+  // ---- 止まっているクラウドは起こさない
+  {
+    const cloudConn = fakeConnection('cloud-stopped', [[]]);
+    const h = harness({ hosts: [LOCAL, CLOUD], connections: { cloud: cloudConn } });
+    h.lists.onShown();
+    await h.flush();
+    await h.lists.refresh({ force: true });
+    t.ok('止まっているクラウド（askable でない）には口も張らず、起こしもしない', h.opened.length === 0 && cloudConn.wakes === 0 && cloudConn.calls.length === 0);
+  }
+  // askable でも、口が ready でなければ送らず・起こさない（つながり直しを待つ）
+  {
+    const conn = fakeConnection('cloud-stopped', [rowsOf(2)]);
+    const h = harness({ hosts: [LOCAL, { ...STUDIO, askable: true, state: 'ready' }], connections: { studio: conn } });
+    h.lists.onShown();
+    await h.flush();
+    await h.lists.refresh({ force: true });
+    t.ok('口が止まっていれば（ready でなければ）何も送らず、起こさない', conn.calls.length === 0 && conn.wakes === 0 && h.published.size === 0);
+    conn.set('ready');
+    await h.flush();
+    t.ok('ready になったら取りに行く（起こしたのではなく、つながったのを見て）', commandsOf(conn).length === 1 && conn.wakes === 0 && h.published.get('studio')?.length === 2);
+  }
+
+  // ---- 取得の中身と時機
+  {
+    const conn = fakeConnection('ready', [rowsOf(80)]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    h.lists.onShown();
+    t.ok('最初の描画の後に回す（契機の同じ手番では送らない）', conn.calls.length === 0 && h.queue.length === 1);
+    h.lists.onShown();
+    h.lists.onHostsChanged();
+    t.ok('続けて来た契機は 1 回にまとめる', h.queue.length === 1);
+    await h.flush();
+    const [call] = commandsOf(conn);
+    t.ok('listSessions を差分つきで 1 回だけ送る（bulk・期限つき）',
+      commandsOf(conn).length === 1 && call.args.delta === true && !('since' in call.args) && call.options.bulk === true && call.options.timeoutMs > 0,
+      JSON.stringify(call));
+    t.ok('出す行はホストごとに先頭 50 行・新しい順', h.published.get('studio')?.length === 50 && h.published.get('studio')[0].id === 's79' && h.published.get('studio')[49].id === 's30');
+    t.ok('ほかのホストの口へ wake を呼ばない', conn.wakes === 0);
+  }
+
+  // ---- 下限の間隔（60 秒）・手動の更新・取っている最中は重ねない
+  {
+    const conn = fakeConnection('ready', [{ full: true, seq: 'v1', rows: rowsOf(3) }, { full: false, seq: 'v2', base: 'v1', rows: [{ id: 'new', title: 'n', lastModified: 5000 }], front: ['new'] },
+      { full: false, seq: 'v3', base: 'v2', rows: [], removed: [] }]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    h.lists.onShown();
+    await h.flush();
+    t.ok('1 回目は全部から', commandsOf(conn).length === 1 && h.published.get('studio').length === 3);
+    h.advance(REMOTE_LIST_MIN_INTERVAL_MS - 1);
+    h.lists.onShown();
+    h.lists.onHostsChanged();
+    await h.flush();
+    t.ok('60 秒たたないうちは取り直さない', commandsOf(conn).length === 1);
+    h.advance(1);
+    h.lists.onShown();
+    await h.flush();
+    t.ok('60 秒たてば取り直し、差分（since）で頼む', commandsOf(conn).length === 2 && commandsOf(conn)[1].args.since === 'v1', JSON.stringify(commandsOf(conn)[1]?.args));
+    t.ok('差分が行に当たる（新しい行が先頭に増える）', h.published.get('studio').length === 4 && h.published.get('studio')[0].id === 'new');
+    await h.lists.refresh({ force: true });
+    t.ok('手動の更新は下限を無視する', commandsOf(conn).length === 3);
+  }
+  {
+    let release;
+    const conn = fakeConnection('ready', [() => new Promise((resolve) => { release = () => resolve(rowsOf(2)); })]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    const first = h.lists.refresh({ force: true });
+    const second = h.lists.refresh({ force: true });
+    await tick();
+    t.ok('取っている最中の同じホストへは重ねて送らない', commandsOf(conn).length === 1);
+    release();
+    await Promise.all([first, second]);
+    t.ok('返事が来たら行を出す', h.published.get('studio')?.length === 2);
+  }
+
+  // ---- 差分が組めなかったら、全部から 1 回だけ取り直す
+  {
+    const conn = fakeConnection('ready', [{ rows: 'broken' }, rowsOf(4)]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    await h.lists.refresh({ force: true });
+    t.ok('差分を組めなかったら取り直す（全部から 1 回）', commandsOf(conn).length === 2 && !('since' in commandsOf(conn)[1].args) && h.published.get('studio')?.length === 4);
+  }
+  // 取れなかったら前の行のまま（落とさない）
+  {
+    const conn = fakeConnection('ready', [rowsOf(3), new Error('timeout')]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    await h.lists.refresh({ force: true });
+    await h.lists.refresh({ force: true });
+    t.ok('取れなかったときは前の行を残す', commandsOf(conn).length === 2 && h.published.get('studio')?.length === 3);
+  }
+
+  // ---- つながりの変化: ready・同じ ready の繰り返し・切れた
+  {
+    const conn = fakeConnection('connecting', [rowsOf(3)]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    h.lists.onShown();
+    await h.flush();
+    t.ok('つながり中は送らない', conn.calls.length === 0 && conn.listenerCount() === 1);
+    conn.set('ready');
+    await h.flush();
+    t.ok('ready になったら取りに行く', commandsOf(conn).length === 1 && h.published.get('studio')?.length === 3);
+    conn.set('ready');
+    h.advance(REMOTE_LIST_MIN_INTERVAL_MS * 2);
+    await h.flush();
+    t.ok('同じ ready の繰り返し（能力の読み込みなど）は取り直しにならない', commandsOf(conn).length === 1 && h.queue.length === 0);
+    conn.set('offline');
+    t.ok('切れたら、そのホストの行を消す', !h.published.has('studio') && h.publishLog.at(-1)[0] === 'studio' && h.publishLog.at(-1)[1] === null);
+    conn.set('ready');
+    await h.flush();
+    t.ok('つなぎ直したら、全部から取り直す', commandsOf(conn).length === 2 && !('since' in commandsOf(conn)[1].args) && h.published.get('studio')?.length === 3);
+  }
+
+  // ---- ホストの一覧が変わる: 問い合わせてはいけなくなったホストは行ごと忘れる
+  {
+    const h = harness({ hosts: [LOCAL, STUDIO, MAC] });
+    await h.lists.refresh({ force: true });
+    t.ok('2 つのホストを取る', h.published.size === 2 && h.lists.size === 2);
+    h.hosts = [LOCAL, STUDIO, { ...MAC, askable: false, state: 'offline' }];
+    h.lists.onHostsChanged();
+    await h.flush();
+    t.ok('届かなくなったホストの行を消し、口の聞き手も外す', !h.published.has('mac') && h.published.has('studio') && h.connections.mac.listenerCount() === 0 && !h.lists.has('mac'));
+    h.hosts = [LOCAL];
+    h.lists.onHostsChanged();
+    await h.flush();
+    t.ok('ホストが 1 つになったら全部忘れる', h.published.size === 0 && h.lists.size === 0);
+  }
+  // ホストの絞り込みがこの PC だけになったら（デスクトップで「この PC」に戻す）、行を忘れて新しい問い合わせもしない
+  {
+    const h = harness({ hosts: [LOCAL, STUDIO] });
+    await h.lists.refresh({ force: true });
+    h.hostPass = (id) => id === 'local';
+    h.lists.onHostsChanged();
+    await h.flush();
+    const sent = commandsOf(h.connections.studio).length;
+    h.advance(REMOTE_LIST_MIN_INTERVAL_MS * 3);
+    h.lists.onShown();
+    await h.flush();
+    t.ok('絞り込みの外になったホストへは、もう問い合わせない', commandsOf(h.connections.studio).length === sent);
+  }
+
+  // ---- 見えていない・検索中・チャット以外の面では取らない（契機が来ても）
+  for (const [label, view] of [['チャット以外の面', { ...CHATS, face: 'channels' }], ['見えていないとき', { ...CHATS, visible: false }], ['検索中', { ...CHATS, searching: true }]]) {
+    const h = harness({ hosts: [LOCAL, STUDIO], view });
+    h.lists.onShown();
+    await h.flush();
+    await h.lists.refresh({ force: true });
+    t.ok(`${label}は取らない（口も張らない）`, h.opened.length === 0 && h.published.size === 0);
+  }
+
+  // ---- 窓が見えた・フォーカスが戻った
+  {
+    const h = harness({ hosts: [LOCAL, STUDIO] });
+    h.lists.onShown();
+    await h.flush();
+    const before = commandsOf(h.connections.studio).length;
+    h.advance(REMOTE_LIST_MIN_INTERVAL_MS);
+    h.listeners.get('doc:visibilitychange')?.();
+    await h.flush();
+    t.ok('窓が見えたら取り直す（下限の後）', commandsOf(h.connections.studio).length === before + 1);
+    h.advance(REMOTE_LIST_MIN_INTERVAL_MS);
+    h.listeners.get('win:focus')?.();
+    await h.flush();
+    t.ok('フォーカスが戻ったら取り直す（下限の後）', commandsOf(h.connections.studio).length === before + 2);
+  }
+
+  // ---- ターンの終わり: 下限が明けた後に 1 回だけ取り直す
+  {
+    const h = harness({ hosts: [LOCAL, STUDIO] });
+    await h.lists.refresh({ force: true });
+    const conn = h.connections.studio;
+    h.advance(10_000);
+    h.lists.onTurnEnd('studio');
+    h.lists.onTurnEnd('studio');
+    t.ok('ターンの終わりは、下限が明けるまで待つ（その分の待ち時計を 1 つだけ置く）',
+      h.timers.length === 1 && h.timers[0].delay === REMOTE_LIST_MIN_INTERVAL_MS - 10_000, JSON.stringify(h.timers.map((x) => x.delay)));
+    t.ok('待っている間は送らない', commandsOf(conn).length === 1);
+    h.advance(REMOTE_LIST_MIN_INTERVAL_MS - 10_000);
+    const timer = h.timers.shift();
+    timer.fn();
+    await h.flush();
+    t.ok('待ち時計が鳴ったら取り直す', commandsOf(conn).length === 2);
+    h.lists.onTurnEnd('nowhere');
+    t.ok('取っていないホストのターンの終わりは無視する', h.timers.length === 0);
+  }
+
+  // ---- 後始末
+  {
+    const h = harness({ hosts: [LOCAL, STUDIO] });
+    await h.lists.refresh({ force: true });
+    const conn = h.connections.studio;
+    h.lists.dispose();
+    t.ok('dispose で口の聞き手を外し、何も残さない', conn.listenerCount() === 0 && h.lists.size === 0);
+    const sent = conn.calls.length;
+    h.lists.onShown();
+    await h.flush();
+    await h.lists.refresh({ force: true });
+    t.ok('dispose の後は送らない', conn.calls.length === sent);
+  }
+}
