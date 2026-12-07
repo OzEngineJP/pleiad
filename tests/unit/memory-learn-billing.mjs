@@ -63,6 +63,8 @@ async function runCaseWithTimeout(label, fn, ms = CASE_TIMEOUT_MS) {
 const memoryOf = (extra = {}) => ({ autoLearn: true, paused: false, at: '02:00', backend: '', since: 1000, ...extra });
 const statementsOf = (prompt) => JSON.parse(prompt.split('\n').find((line) => line.startsWith('Human statements: ')).slice('Human statements: '.length));
 const sortItemsOf = (prompt) => JSON.parse(prompt.split('\n').find((line) => line.startsWith('Memories: ')).slice('Memories: '.length));
+const learnerItems = (calls) => calls.filter((call) => call.kind === 'learner').flatMap((call) => statementsOf(call.prompt));
+const countText = (items, text) => items.filter((item) => item.text.includes(text)).length;
 
 export default async function (t) {
   await runCaseWithTimeout('basicBillingSplit', async () => {
@@ -193,6 +195,9 @@ export default async function (t) {
     botBackendSwitchedAndReturned,
     refusedBotMovedToAdvancedGroup,
     botMovedAcrossWorkspaces,
+    unavailablePayerSuccessThenPersonal,
+    unavailablePayerRefusedThenPersonal,
+    personalUnavailablePersonalSendsEachOnce,
     legacyPr488GroupCursorsMigration,
     pausedBotResumedKeepsItsCursor,
   ];
@@ -2083,6 +2088,129 @@ async function botMovedAcrossWorkspaces(t) {
     assert.ok(!texts.includes('個人時代の DM') && !texts.includes('個人時代の投稿'));
   });
   t.ok('bot をほかのワークスペース（個人 → 組織）へ移しても送り直さない', true);
+}
+
+/**
+ * 場面 U1: bot の払い先の控えが読めない晩（unavailable）の呼び出しが通るとき。
+ * 1 晩目に読んだ会話・チャンネルの発言を、控えが戻って個人になった 2 晩目に送り直さない
+ */
+async function unavailablePayerSuccessThenPersonal(t) {
+  const rows = [{ id: OWL, name: 'owl', plain: false, workspaceUnavailable: true, memory: memoryOf() }];
+  await withLearner(rows, {}, async ({ dir, calls, learner, channels, side }) => {
+    const learnerCalls = () => calls.filter((call) => call.kind === 'learner');
+    const chat = await createBotDm(dir, side, OWL, ['覚えて: U1 の DM1 は短く書いてください。'], 'fake');
+    const room = await channels.create({ name: 'u1-room', members: [OWL] }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: U1 の POST1 は表で出してください。', mentions: [OWL] }, { kind: 'human' });
+
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 1, '1 晩目は unavailable の群を 1 回呼ぶ');
+    assert.equal(learnerCalls()[0].billing?.unavailable, true, '1 晩目は unavailable の払い先で呼ぶ');
+
+    // 2 晩目: 控えが戻り、bot は個人。新しい発言を 1 つ足す
+    rows[0].workspaceUnavailable = false;
+    rows[0].workspaceId = null;
+    await appendBotDm(dir, side, chat, ['覚えて: U1 の DM2 は結論を先に書いてください。']);
+    await learner.runNow();
+
+    const night2 = learnerCalls().slice(1);
+    assert.equal(night2.length, 1, '2 晩目は新しい発言の分だけ 1 回呼ぶ');
+    assert.equal(night2[0].billing?.tenantId, null, '2 晩目は個人の払い先で呼ぶ');
+    assert.notEqual(night2[0].billing?.unavailable, true, '2 晩目は unavailable の払い先にしない');
+    const night2Texts = statementsOf(night2[0].prompt).map((item) => item.text).join('\n');
+    assert.ok(night2Texts.includes('U1 の DM2'), '2 晩目は新しい発言を送る');
+    assert.ok(!night2Texts.includes('U1 の DM1') && !night2Texts.includes('U1 の POST1'), '1 晩目に読んだ発言を送り直さない');
+
+    const all = learnerItems(calls);
+    for (const text of ['U1 の DM1', 'U1 の POST1', 'U1 の DM2']) {
+      assert.equal(countText(all, text), 1, `${text} は 2 晩を通して AI へ 1 回だけ`);
+    }
+  });
+  t.ok('場面 U1: 払い先の控えが読めない晩の呼び出しが通れば、控えが戻っても送り直さない', true);
+}
+
+/**
+ * 場面 U2: unavailable の払い先が Plus に断られる（isBillingStop に当たる断り）。
+ * 1 晩目は位置を進めず、2 晩目に控えが戻って個人になったら、その発言を個人の払い先で 1 回だけ送る
+ */
+async function unavailablePayerRefusedThenPersonal(t) {
+  const rows = [
+    { id: OWL, name: 'owl', plain: false, workspaceUnavailable: true, memory: memoryOf() },
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
+  ];
+  const attempts = [];
+  const sent = [];
+  await withLearner(rows, {
+    internalCall: async (req) => {
+      attempts.push(req);
+      if (req.billing?.unavailable === true) throw new PlusModelError('workspace_unavailable', 'workspace unavailable');
+      sent.push(req);
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${attempts.length}` };
+    },
+  }, async ({ dir, learner, channels, side }) => {
+    await createBotDm(dir, side, OWL, ['覚えて: U2 の DM1 は箇条書きにしてください。'], 'fake');
+    const room = await channels.create({ name: 'u2-room', members: [OWL] }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: U2 の POST1 は丁寧語にしてください。', mentions: [OWL] }, { kind: 'human' });
+    await createBotDm(dir, side, FOX, ['覚えて: U2 の個人の DM は結論を先に書いてください。'], 'fake');
+
+    // 1 晩目: unavailable の群は断られる。個人の群は通るので、夜の整理は落ちない
+    await learner.runNow();
+    assert.equal(attempts.filter((call) => call.kind === 'learner' && call.billing?.unavailable === true).length, 1,
+      '1 晩目に unavailable の群を 1 回試す');
+    assert.equal(sent.filter((call) => call.kind === 'learner' && call.billing?.unavailable === true).length, 0,
+      '1 晩目の unavailable の呼び出しは断られる');
+
+    // 2 晩目: 控えが戻り個人
+    rows[0].workspaceUnavailable = false;
+    rows[0].workspaceId = null;
+    await learner.runNow();
+
+    const learned = sent.filter((call) => call.kind === 'learner');
+    const items = learned.flatMap((call) => statementsOf(call.prompt));
+    for (const text of ['U2 の DM1', 'U2 の POST1']) {
+      assert.equal(countText(items, text), 1, `${text} は通った呼び出しで 1 回だけ（2 回にしない）`);
+    }
+    const personalTexts = learned
+      .filter((call) => call.billing && call.billing.tenantId === null && call.billing.unavailable !== true)
+      .flatMap((call) => statementsOf(call.prompt)).map((item) => item.text).join('\n');
+    assert.ok(personalTexts.includes('U2 の DM1') && personalTexts.includes('U2 の POST1'),
+      '1 晩目に断られた発言は 2 晩目に個人の払い先で送る');
+  });
+  t.ok('場面 U2: unavailable の払い先が断られても位置を進めず、控えが戻った次の晩に個人で 1 回だけ送る', true);
+}
+
+/**
+ * 場面 U3（逆向き）: 個人 → 控えが読めない → 個人、の 3 晩。
+ * 読めない晩に足した発言も含め、どの発言も通して 1 回ずつしか AI へ送らない
+ */
+async function personalUnavailablePersonalSendsEachOnce(t) {
+  const rows = [{ id: OWL, name: 'owl', plain: false, memory: memoryOf() }];
+  await withLearner(rows, {}, async ({ dir, calls, learner, channels, side }) => {
+    const chat = await createBotDm(dir, side, OWL, ['覚えて: U3 の DM1 は短く書いてください。'], 'fake');
+    const room = await channels.create({ name: 'u3-room', members: [OWL] }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: U3 の POST1 は表で出してください。', mentions: [OWL] }, { kind: 'human' });
+    await learner.runNow();
+
+    // 2 晩目: 控えが読めない間に新しい発言を足す（unavailable の呼び出しは通る）
+    rows[0].workspaceUnavailable = true;
+    await appendBotDm(dir, side, chat, ['覚えて: U3 の DM2 は結論を先に書いてください。']);
+    await channels.post({ channelId: room.id, text: '覚えて: U3 の POST2 は丁寧語にしてください。', mentions: [OWL] }, { kind: 'human' });
+    await learner.runNow();
+
+    // 3 晩目: 控えが戻り個人
+    rows[0].workspaceUnavailable = false;
+    await learner.runNow();
+
+    const learnerCalls = calls.filter((call) => call.kind === 'learner');
+    assert.equal(learnerCalls.length, 2, '3 晩目は新しい発言がないので呼ばない');
+    assert.equal(learnerCalls[0].billing?.tenantId, null, '1 晩目は個人の払い先');
+    assert.equal(learnerCalls[1].billing?.unavailable, true, '2 晩目だけ unavailable の払い先');
+    const items = learnerItems(calls);
+    for (const text of ['U3 の DM1', 'U3 の POST1', 'U3 の DM2', 'U3 の POST2']) {
+      assert.equal(countText(items, text), 1, `${text} は 3 晩を通して AI へ 1 回だけ`);
+    }
+  });
+  t.ok('場面 U3: 個人 → 控えが読めない → 個人と戻っても、発言は通して 1 回ずつ', true);
 }
 
 /**
