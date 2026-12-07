@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createConversation, conversation, wrapBackend } from '../../core/conversations.mjs';
 import { t as translate } from '../../core/i18n.mjs';
+import { WORK_NOTES_VERSION } from '../../core/brain/inner.mjs';
 export const name = "conversations";
 export const title = "統合履歴は圧縮と繰り返し発言で欠落しない";
 export default async function(t) {
@@ -499,6 +500,7 @@ export async function abandonedSessionContracts() {
   const native = { id: 'claude', capabilities: {},
     async getMessages(id) { return structuredClone(sessions.get(id) ?? []); },
     async getSession(id) { return sessions.has(id) ? { sessionId: id } : null; },
+    async transcriptFileMissing(id) { return !sessions.has(id); },
     async runTurn(args) {
       calls.push({ sessionId: args.sessionId, prompt: args.prompt });
       if (args.sessionId && !sessions.has(args.sessionId)) throw new Error(`Claude Code returned an error result: No conversation found with session ID: ${args.sessionId}`);
@@ -593,14 +595,30 @@ export async function abandonedSessionContracts() {
   assert.equal(rewoundRecord.nativeId, null);
   assert.ok(rewoundRecord.messages.some(m => m.text === 'kept'));
   assert.ok(!rewoundRecord.messages.some(m => m.text === 'continue-after-loss'));
-  // transcript を読めなかった（例外）ときは、本文があっても外さない
-  let reads = 0;
-  const unknown = wrapBackend({ ...native, async getMessages() { if (!reads++) throw new Error('disk'); return []; } });
-  const unknownId = await createConversation(native, {});
-  Object.assign(await conversation(unknownId), { nativeId: 'ghost-4', segments: [{ backend: 'claude', nativeId: 'ghost-4' }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
-  calls.length = 0;
-  await assert.rejects(unknown.runTurn({ ...base, sessionId: unknownId, prompt: 'x' }), /ghost-4/);
-  assert.equal((await conversation(unknownId)).nativeId, 'ghost-4');
+  // transcript のファイルが無いと言い切れない（EBUSY・EACCES・解析の失敗）ときは、本文があっても外さない
+  for (const [label, fileMissing] of [['EBUSY', null], ['EACCES', null], ['parse-failure', false]]) {
+    const guarded = wrapBackend({ ...native, async transcriptFileMissing() { return fileMissing; } });
+    const ghost = `ghost-${label}`;
+    const guardedId = await createConversation(native, {});
+    Object.assign(await conversation(guardedId), { nativeId: ghost, segments: [{ backend: 'claude', nativeId: ghost }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
+    calls.length = 0;
+    await assert.rejects(guarded.runTurn({ ...base, sessionId: guardedId, prompt: 'x' }), new RegExp(ghost));
+    assert.equal((await conversation(guardedId)).nativeId, ghost, `${label} では nativeId を外さない`);
+  }
+
+  // bot の会話を組み立て直したときは、核の記憶と差分の文脈を次のターンで取り直す
+  const store = await import('../../core/store.mjs');
+  const botFull = await createConversation(native, {});
+  Object.assign(await conversation(botFull), { nativeId: 'ghost-bot', segments: [{ backend: 'claude', nativeId: 'ghost-bot' }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
+  await store.setSessionData(botFull, 'bot', { botId: 'b_rescue', kind: 'dm', channelId: 'c_rescue', threadId: 'p_rescue', postCursor: 'p_rescue',
+    workNotesVersion: WORK_NOTES_VERSION, snapshotDue: false, delivered: ['memo'], todoVersions: { todo: 1 }, botTodoVersions: { botTodo: 1 }, otherThreadsVersions: { other: 1 } }, { durable: true });
+  await wrapped.runTurn({ ...base, sessionId: botFull, prompt: 'continue-bot' });
+  const rescuedBot = (await store.get(botFull)).bot;
+  assert.equal(rescuedBot.snapshotDue, true);
+  assert.deepEqual(rescuedBot.delivered, []);
+  assert.deepEqual(rescuedBot.todoVersions, {});
+  assert.deepEqual(rescuedBot.botTodoVersions, {});
+  assert.deepEqual(rescuedBot.otherThreadsVersions, {});
 }
 
 // transcript の無い nativeId を持つ会話の、題・状態の変更と削除（core/conversations.mjs の nativeSessionMissing）。
