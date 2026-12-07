@@ -930,6 +930,8 @@ const SUITES = [
   './unit/session-stream.mjs',
   // 長い履歴の実寸の確定: 見えている所の近くだけ（数は会話の長さによらない・issue #37）。確定してもスクロールの位置は動かない（末尾なら末尾に、読み返し中ならその位置に。列より広い窓でも）
   './unit/history-heights.mjs',
+  // 末尾への追従（web/scroll-follow.mjs）: followBottom の直後の stop で落ちず、止めた後は scrollTop を書かない
+  './unit/scroll-follow.mjs',
   // 会話の移動（web/conversation-nav.mjs）: 発言の抜粋（畳み・コード・添付）と件数の札
   './unit/conversation-nav.mjs',
   // 履歴を描く間、1 行ごとに筋を探し回らない（稼働表示の行は activity.el。issue #37）

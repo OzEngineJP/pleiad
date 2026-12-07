@@ -65,7 +65,7 @@ export function createScrollFollow(log, { atBottom = () => log.scrollHeight - lo
     requestAnimationFrame(tick);
   }
 
-  function stop() { following?.abort(); settling?.abort(); }
+  function stop() { following?.run.abort(); settling?.abort(); }
 
   return { followBottom, scrollToEnd, stop };
 }
