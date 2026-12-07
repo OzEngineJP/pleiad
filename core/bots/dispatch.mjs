@@ -2221,8 +2221,9 @@ ${text}`;
     // 開いているスレッドで今走っているターン（botId → 開始時刻）
     const here = new Map([...running, ...beginning].filter((x) => x.threadId === threadId && x.botId).map((x) => [x.botId, x.startedAt]));
     const marked = Object.entries(turns ?? {});
-    // 開いた時のターンはどれも終わっていて、別のターンが走っている: 確かめていない新しい応答は止めない
-    if (marked.length && here.size && !marked.some(([botId, at]) => here.get(botId) === at)) return false;
+    // 開いた時のターンのどれかが終わって別のターンが走っている、または開いた時の印に無い bot の応答が走っている:
+    // 確かめていない新しい応答は止めない（一部だけ印が一致しても、残りを巻き込まない）
+    if (marked.length && here.size && [...here].some(([botId, at]) => !marked.some(([markedBotId, markedAt]) => markedBotId === botId && markedAt === at))) return false;
     if (running.length || beginning.length) return true;
     for (const id of scope) if ((await inbox.list({ channelId, threadId: id, status: 'pending' })).length) return true;
     // ターンが終わっていても、委譲の子が走り続けているなら止められる（stopOne と同じ会話の集まり）

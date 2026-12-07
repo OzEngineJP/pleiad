@@ -140,6 +140,7 @@ export function wireConversation() {
     mountResumeStrip,
     get outboxes() { return app.outboxes; },
     get promptPlaceholder() { return app.promptPlaceholder; },
+    readRunning: (sessionId) => app.readRunning(sessionId),
     renderSessions: app.renderSessions,
     get retiredHere() { return app.retiredHere; },
     get runtime() { return app.runtime; },

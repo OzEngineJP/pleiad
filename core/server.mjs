@@ -617,7 +617,7 @@ import { createHostSessionSearch } from './session-search-host.mjs';
 import { INDEX_FILE as SEARCH_INDEX_FILE } from './session-search-index.mjs';
 import { taskStop, toolStop, backgroundStop, approvalStop, waitStop, interruptionNote, heldNoticeNote, settingsResumePrompt } from './interrupt-stops.mjs';
 import { splitLeadingNotes, stripMetaLeadingNotes } from './system-messages.mjs';
-import { stoppedDescendants as stoppedDescendantsOf, hasLiveChildren as hasLiveChildrenOf } from './task-stop-scope.mjs';
+import { stoppedDescendants as stoppedDescendantsOf, hasLiveChildren as hasLiveChildrenOf, taskRowsUnder, LIVE_TASK } from './task-stop-scope.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
 import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, isInternalConversationMeta } from './channels/types.mjs';
@@ -12444,7 +12444,11 @@ async function recordTaskStops(list, reason, { restart = false } = {}) {
 async function abortSessions({ sessionId = null, reason, turn: markedTurn = null } = {}) {
   const why = abortReason(reason);
   // 確かめの間に入れ替わったターンを止めない。次のターンの送信待ちを止める（outbox.pause）ことも、その子を取り消すこともしない
-  if (markedTurn && sessionId && runtime.turns.get(sessionId)?.info?.startedAt !== markedTurn) return { aborted: 0, reason: why, stale: true };
+  if (markedTurn && sessionId && runtime.turns.get(sessionId)?.info?.startedAt !== markedTurn) return { aborted: 0, reason: why, stale: true, tasks: 0, pausedMessages: 0 };
+  const taskRowsBefore = agentTasks.list();
+  const ownBefore = sessionId ? taskRowsBefore.find(r => r.sessionId === sessionId) : null;
+  const taskCount = new Set((sessionId ? [...taskRowsUnder(owner => taskRowsBefore.filter(r => r.parentSessionId === owner), sessionId), ...(ownBefore ? [ownBefore] : [])] : taskRowsBefore)
+    .filter(r => r && LIVE_TASK.has(r.status)).map(r => r.taskId)).size;
   const paused = sessionId ? [sessionId] : [...runtime.turns.keys()];
   // 実際の中断を**最初に同期的に**行う。以前は Pleiad タスクの停止と送信待ちの保留（どちらもディスクへの
   // 書き込み）を待ってから中断していたので、タスクを多く作った会話ほど止まるのが遅れ、その間は途中送信も
@@ -12484,8 +12488,9 @@ async function abortSessions({ sessionId = null, reason, turn: markedTurn = null
   const own = ownTask ? await agentTasks.cancel(ownTask.taskId, { by: 'human' }) : null;
   // 決まりの外（ホストに任せた子・すべて止める）の取り消しと届いていなかった結果を、依頼元の会話ごとに残す（次のターンで伝える）
   await recordTaskStops([...cancelled, ...(own ? [own] : [])], why);
-  for (const id of paused) await outbox.pause(id);
-  return { aborted: targets.length, reason: why };
+  let pausedMessages = 0;
+  for (const id of paused) pausedMessages += await outbox.pause(id) || 0;
+  return { aborted: targets.length, reason: why, tasks: taskCount, pausedMessages };
 }
 
 /** 送信待ちの ids がどれも queued / sending でなくなるまで待つ（始まった・失敗した・取り消した）。ms で諦める */

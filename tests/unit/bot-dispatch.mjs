@@ -1145,6 +1145,20 @@ export default async function (t) {
         t.ok('止める対象: 応答は終わっても、保留の出来事が残っていれば止められる（取り消す）', await w.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: { b_1: A } }) === true);
       }
       {
+        // 複数の bot が同じスレッドで走っているとき: 一部だけ印が一致しても、確かめに無かった応答が 1 つでも残るなら止めない
+        const A = 1_111, B = 2_222;
+        const x = world('plain', { more: true });
+        x.turn.startedAtMs = A;
+        await x.d.turnExtras(x.turn);
+        x.threads['c_1/p_root'].sessions.b_2 = 's2';
+        x.sessions.s2 = { bot: { botId: 'b_2', kind: 'thread', channelId: 'c_1', threadId: 'p_root', memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+        await x.d.turnExtras({ info: { sessionId: 's2' }, startedAtMs: B, agentLocale: 'ja', stream: {}, control: {}, ac: { signal: { aborted: false } }, outcome: null, usage: {} });
+        t.ok('止める対象: 複数 bot の一部だけ入れ替わっていたら止めない（b_1 は同じでも b_2 の応答は確かめていない）',
+          await x.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: { b_1: A, b_2: 999 } }) === false);
+        t.ok('止める対象: 確かめを開いた時の印に無い bot の応答が走っていても止めない',
+          await x.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: { b_1: A } }) === false);
+      }
+      {
         // 派生のスレッドだけで応答が走っているとき・その子だけが生きているときも、止める範囲（stopThread と同じ）に入る
         const x = world('plain', { more: true });
         x.threads['c_1/p_t2'] = { channelId: 'c_1', threadId: 'p_t2', sessions: { b_2: 's2' }, state: 'working', calls: 1, stopped: null, origin: { channelId: 'c_1', threadId: 'p_root' } };

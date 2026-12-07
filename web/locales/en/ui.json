@@ -4836,7 +4836,8 @@
       "children_other": "{{count}} running children will also stop.",
       "yes": "Stop",
       "stale": "The response was replaced. Press again to stop the current one.",
-      "ended": "The response had already finished."
+      "ended": "The response had already finished.",
+      "failed": "Could not confirm the stop request. Press again to retry."
     },
     "resumeAllFailed_one": "Couldn't resume {{count}} conversation: {{error}}",
     "resumeAllFailed_other": "Couldn't resume {{count}} conversations: {{error}}"
