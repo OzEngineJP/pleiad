@@ -471,7 +471,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
   const hostFiltered = () => hostFilter() !== null;
   const hostPass = (hostId) => { const only = hostFilter(); return only == null || (hostId ?? "local") === only; };
-  const hostName = (hostId) => (hostId === "local" ? t("sidebar.filter.thisPc") : hostsNow().find((h) => h.id === hostId)?.name ?? hostId);
+  const hostName = (hostId) => {
+    const known = hostsNow().find((h) => h.id === hostId)?.name;
+    if (known && known !== hostId) return known;
+    return hostId === "local" ? t("sidebar.filter.thisPc") : hostId;
+  };
   /** 行の名前に添えるホスト名。2 つ以上のホストで、絞っていないときだけ。この端末のホスト（local）の行には付けない */
   function hostSuffix(hostId) {
     const id = hostId ?? "local";
@@ -722,7 +726,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       }), { insert: true, self: s.thread.threadId });
     }
     const threadWork = {
-      folderLabel, when: when.textContent, folderIcon: s.cwd ? FOLDER : null,
+      folderLabel, folderIcon: s.cwd ? FOLDER : null,
       paths: s.workFolders?.join("\n") ?? (s.worktree ? `${s.worktree.origin} · ${s.cwd}` : s.cwd),
       worktree: Boolean(s.worktree && !s.workFolders),
     };
@@ -2176,7 +2180,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     });
   }
 
-  $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; save(); render(); };
+  $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.host = null; save(); render(); };
   // ワークスペースを切り替えたら絞り込みを全部外す（前のワークスペースの条件で新しい一覧を隠さない。検索の追加条件も戻す）
   document.addEventListener("pleiad:workspace-switched", () => {
     filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.host = undefined;

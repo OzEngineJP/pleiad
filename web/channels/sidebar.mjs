@@ -347,8 +347,8 @@ export function createSidebar(host, getTabs) {
     paintCreate();
     channelForm.querySelector('.cs-new input')?.focus();
   }
-  const createHostLabel = (id) => (id === 'local' ? t('sidebar.filter.thisPc') : hostName(id));
-  /** 名前の欄の右の「この PC ▾」。押すとホストの一覧を開き、作るホストを選ぶ（2 つ以上のときだけ） */
+  const createHostLabel = (id) => hostName(id) || t('sidebar.filter.thisPc');
+  /** 名前の欄の右の「ホスト名 ▾」。押すとホストの一覧を開き、作るホストを選ぶ（2 つ以上のときだけ） */
   function createHostButton(input) {
     const title = () => t('sidebar.filter.hostCreate', { host: createHostLabel(S.createHost) });
     const button = sideButton('cs-new-host', {
@@ -409,7 +409,7 @@ export function createSidebar(host, getTabs) {
     input.value = S.createDraft ?? '';
     input.addEventListener('input', () => { S.createDraft = input.value; });
     line.append(hash, input);
-    // ホストが 2 つ以上のときだけ、作るホストを選ぶ（既定はこの PC）
+    // ホストが 2 つ以上のときだけ、作るホストを選ぶ（既定は local）
     if (S.hosts.length >= 2) line.append(createHostButton(input));
     wrap.append(line);
     if (S.createError) {

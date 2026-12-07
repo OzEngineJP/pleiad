@@ -20,7 +20,7 @@ function createSide(options) {
     if ('folderLabel' in part) {
       const node = new N('span');
       node.className = 'thread-work';
-      node.textContent = [part.folderLabel, part.when].filter(Boolean).join(' ');
+      node.textContent = part.folderLabel;
       return node;
     }
     const node = new N(part.tag ?? 'button');
@@ -164,8 +164,28 @@ export default async function (t) {
     t.ok('ほかの条件を変えても、選んだホストは残る', side.filter.host === 'studio');
     onChange([{ kind: 'status', values: ['A'] }]);
     t.ok('ホストの条件を外すと、すべてに戻る', side.filter.host === null && side.hostPass('local') && side.hostPass('studio'));
+    onChange([{ kind: 'host', values: ['studio'] }]);
+    desktop.els.get('clearFilterOutside').onclick();
+    t.ok('「絞り込みを解除」でホストの絞り込みも外れる', side.filter.host === null && side.hostPass('local') && side.hostPass('studio'), String(side.filter.host));
   } finally {
     desktop.restore();
+  }
+
+  // ---- ホストの札: local も一覧のホスト名で出す（Plus のブラウザーでは土台はクラウドのホスト）
+  const named = installDom();
+  try {
+    const seen = {};
+    const side = createSide({ mountSidebarFilter: mountFilter(seen) });
+    side.setDirectory({
+      hosts: [{ id: 'local', name: 'Cloud box', state: 'ready', askable: true },
+        { id: 'studio', name: 'Studio', state: 'ready', askable: true }],
+      channels: [], bots: [],
+    });
+    const hostKind = seen.value.kinds.find((k) => k.id === 'host');
+    const localOption = hostKind?.options.find((o) => o.value === 'local');
+    t.ok('local の札も、一覧のホスト名（固定の「この PC」ではない）で出す', localOption?.label === 'Cloud box', localOption?.label);
+  } finally {
+    named.restore();
   }
 
   // ---- 前の回に選んだホストを覚えている（ブラウザーでも、保存した値が既定より優先）
@@ -483,4 +503,36 @@ export default async function (t) {
   } finally {
     statusesEnv.restore();
   }
+  // ---- チャンネルを作るときのホスト選択: local も名前で出す
+  const createEnv = installDom();
+  try {
+    const secCh = new N('div');
+    const secRt = new N('div');
+    const panel = new N('div');
+    panel.querySelector = (sel) => (sel.includes('channels') ? secCh : sel.includes('routines') ? secRt : null);
+    createEnv.els.set('channelsSide', panel);
+    const prevNavigator = globalThis.navigator;
+    if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
+    const sidebarHost = {
+      side: { setDirectory() {}, setFace() {}, refreshChannelExtras() {}, connectChannels() { return () => {}; }, onRender() { return () => {}; } },
+      navigate() {}, openRoutine() {}, showMenu() {},
+      localHost: () => ({ id: 'local', name: 'Cloud box' }),
+      remoteHosts: () => ({ studio: { name: 'Studio', online: true } }),
+      hostStateOf: () => 'ready',
+      invokeBase: async () => ({}), invokeOn: async () => ({}), invoke: async () => ({}),
+      hostConnections: { hostConnection: () => ({ request: async () => ({}) }) },
+      t: translate,
+    };
+    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
+    await new Promise((r) => setTimeout(r, 20));
+    const anchor = new N('div'); anchor.id = 'newChannel';
+    await secCh.startCreate(anchor, () => {});
+    const hostButton = find(secCh, (n) => n.classList.contains('cs-new-host'));
+    t.ok('チャンネル作成のホスト選択でも、local は固定の「この PC」でなく名前で出す', hostButton?.textContent === 'Cloud box', hostButton?.textContent);
+    chSide.dispose();
+    if (!prevNavigator) delete globalThis.navigator;
+  } finally {
+    createEnv.restore();
+  }
 }
+

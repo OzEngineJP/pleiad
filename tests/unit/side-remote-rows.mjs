@@ -202,7 +202,7 @@ export default async function (t) {
     // ---- 取りに行く条件の材料（listView）と契機の知らせ
     const view = side.listView();
     t.ok('listView: チャットの面・見えている・検索中でない', view.face === 'chats' && view.searching === false && typeof view.visible === 'boolean');
-    t.ok('listView: ブラウザーの既定ではどのホストも通す', view.hostPass('studio') && view.hostPass('mac') && view.hosts.length === 3);
+    t.ok('listView: 絞り込みを外したのでどのホストも通す', view.hostPass('studio') && view.hostPass('mac') && view.hosts.length === 3);
     t.ok('ホストの一覧が最初に渡されたときに知らせる', events.hosts >= 1, String(events.hosts));
     const hostsBefore = events.hosts;
     side.setDirectory({ hosts: HOSTS });
@@ -220,7 +220,7 @@ export default async function (t) {
     env.restore();
   }
 
-  // ---- デスクトップの既定（この PC だけ）: ほかのホストの行は出ず、取りに行く門も閉じている
+  // ---- 既定（この端末のホスト = local だけ）: ほかのホストの行は出ず、取りに行く門も閉じている
   const desktop = installDom({ desktop: true });
   try {
     const side = createSide({ onOpen() {} });
@@ -229,12 +229,12 @@ export default async function (t) {
     side.setFace('chats');
     side.setRemoteRows('studio', STUDIO_ROWS);
     side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId: 's1', currentHostId: 'local' });
-    t.ok('デスクトップの既定では、ほかのホストの行を出さない', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.remoteSession === undefined));
-    t.ok('デスクトップの既定では、この PC の行にホスト名を添えない', findAll(root, (n) => n.classList.contains('row-src')).length === 0);
+    t.ok('既定では、ほかのホストの行を出さない', chatRows(root).length === 2 && chatRows(root).every((r) => r.dataset.remoteSession === undefined));
+    t.ok('既定では、この PC の行にホスト名を添えない', findAll(root, (n) => n.classList.contains('row-src')).length === 0);
     const view = side.listView();
-    t.ok('デスクトップの既定では、取りに行く門が閉じている（問い合わせ 0）',
+    t.ok('既定では、取りに行く門が閉じている（問い合わせ 0）',
       !view.hostPass('studio') && remoteListTargets({ hosts: view.hosts, hostPass: view.hostPass, view }).length === 0);
-    t.ok('（同じ状態で、ブラウザーなら門が開く）', remoteListTargets({ hosts: HOSTS, hostPass: () => true, view }).length === 2);
+    t.ok('（同じ状態で、絞り込みを外せば門が開く）', remoteListTargets({ hosts: HOSTS, hostPass: () => true, view }).length === 2);
   } finally {
     desktop.restore();
   }

@@ -241,7 +241,6 @@
 #groups .thread-channel .channel-thread-row .thread-work .wt-ic{display:inline-flex;flex:none}
 #groups .thread-channel .channel-thread-row .thread-work .wt-ic svg.i{width:11px;height:11px}
 #groups .thread-channel .channel-thread-row .thread-work-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#groups .thread-channel .channel-thread-row .thread-work-when{display:none;margin-left:auto;flex:none;white-space:nowrap}
 #groups .thread-channel .channel-thread-row:not(.has-work) .thread-work{display:none}
 #groups .channel-thread-face .grp-name{font:inherit;padding:0}
 #groups .channel-folder-icon{justify-self:center}
