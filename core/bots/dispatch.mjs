@@ -72,7 +72,7 @@ import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
 import { todoScopeOf } from './todo-scope.mjs';
 import { createInboxStore } from './inbox.mjs';
-import { strongerMode } from './approval.mjs';
+import { strongerMode, wakeHoldReason, formatChildHosts } from './approval.mjs';
 import { createResting } from './resting.mjs';
 import { botCandidates, botRoutingSettings } from './routing.mjs';
 import { currentSessionOf, supersededByOf } from './supersede.mjs';
@@ -84,7 +84,7 @@ import { isNextActionTarget, nextActionRequest } from './next-actions.mjs';
 import { modeFor, realDirectory, threadCwdAllowed } from './sessions.mjs';
 import { suggestThreadCwd } from './thread-cwd.mjs';
 import { antigravityRefusal } from '../backends/antigravity-limit.mjs';
-import { readEffectiveChildHosts as readChildHosts, widerChildHosts } from '../remote/agent-protocol.mjs';
+import { readEffectiveChildHosts as readChildHosts } from '../remote/agent-protocol.mjs';
 
 /** ターンの投稿の本文を書き換える間隔の下限（ms）。全接続へ配る間隔と同じ */
 export const PROGRESS_INTERVAL_MS = 1000;
@@ -402,8 +402,13 @@ ${text}`;
     const rec = post?.author?.kind === 'bot' ? [...active.values()].find((r) => r.spoke && !r.ended && r.botId === post.author.botId && r.channelId === post.channelId
       && (r.threadId ?? null) === (post.threadId ?? null) && (!extra?.bySession || r.sessionId === extra.bySession)
       && (!post.turn?.sessionId || r.sessionId === post.turn.sessionId)) : null;
-    if (rec) { if (!post.turn) rec.explicit = post; for (const m of post.mentions ?? []) rec.explicitMentions.add(m); }
-    return route(post, channel, extra);
+    if (rec && !post.turn) rec.explicit = post;
+    const routedExtra = rec?.callers.size ? { ...extra, returnCallers: new Set(rec.callers.keys()) } : extra;
+    return route(post, channel, routedExtra).then((res) => {
+      // 実際に @ で起きた相手だけを explicitMentions に残す（止められた呼び出し元へは returnReply が返事の包みで 1 回だけ届ける）
+      if (rec) for (const m of res?.woken ?? []) rec.explicitMentions.add(m);
+      return res;
+    });
   }
 
   /**
@@ -487,21 +492,22 @@ ${text}`;
 
   /**
    * @ の宛先を決めて起こす。ターンの終わりに確定した返事も、同じ規則でここを通る。
-   * extra: ops の channels.post が渡す。hold = 起こさない bot（承認の channels.wake に回した）・checked = 強さの確認は済み・origin = 起こして新しくできるスレッドの元
+   * extra: ops の channels.post が渡す。hold = 起こさない bot（承認の channels.wake に回した）・checked = 強さの確認は済み・origin = 起こして新しくできるスレッドの元・returnCallers = 今のターンの呼び出し元（止められたら returnReply に任せる）
    */
   function route(post, channel, extra) {
-    return untilApproval(onApproval => routePost(post, channel, extra, onApproval));
+    const woken = new Set();
+    return untilApproval(onApproval => routePost(post, channel, extra, onApproval, woken)).then((res) => res ?? { woken });
   }
 
-  async function routePost(post, channel, extra = {}, onApproval) {
-    if (!await allowed()) return;
+  async function routePost(post, channel, extra = {}, onApproval, woken = new Set()) {
+    if (!await allowed()) return { woken };
     try {
-      if (closed || !post || post.deletedAt || !channel) return;
+      if (closed || !post || post.deletedAt || !channel) return { woken };
       const kind = post.author?.kind;
-      if (kind !== 'human' && kind !== 'bot' && kind !== 'agent') return;
+      if (kind !== 'human' && kind !== 'bot' && kind !== 'agent') return { woken };
       const key = threadKeyOf(channel.id, post.threadId);
       if (kind === 'human' && key) stoppedKeys.delete(key);   // 人が書いた（service が ThreadState.stopped を外している）
-      if (channel.archivedAt) return;
+      if (channel.archivedAt) return { woken };
       const ownBot = kind === 'bot' ? post.author.botId : null;
       let threadId = post.threadId;
       let targets = [];
@@ -546,27 +552,44 @@ ${text}`;
       }
       const unique = [...new Set(targets)];
       const held = new Set(extra.hold ?? []);
+      const bySession = extra.bySession ?? (kind === 'bot' ? post.turn?.sessionId ?? null : kind === 'agent' ? post.author?.sessionId ?? null : null);
+      const returnCallers = extra.returnCallers instanceof Set ? extra.returnCallers : null;
       // 確認を通っていない bot の投稿（返事の @）は、動くモードが自分より強い bot を起こさない。起こさなかったことを知らせる
       if (ownBot && !extra.checked) {
+        let callerHostsPromise = null;
+        const callerHostsOf = () => (callerHostsPromise ??= readEffectiveChildHosts(bySession));
+        let threadPromise = null;
+        const threadOf = () => (threadPromise ??= threadId ? channels.threads.get(channel.id, threadId).catch(() => null) : Promise.resolve(null));
         for (const botId of unique) {
-          if (!(await strongerThan(botId, ownBot))) continue;
+          if (held.has(botId) || !(await strongerThan(botId, ownBot))) continue;
           held.add(botId);
-          await announceHeld(channel, post, botId, ownBot);
+          // 今のターンの呼び出し元への返事なら、知らせを出さず returnReply に任せる
+          if (returnCallers?.has(botId)) continue;
+          const callerHosts = await callerHostsOf();
+          let targetHosts = callerHosts;
+          if (Array.isArray(callerHosts) && threadId) {
+            const th = await threadOf();
+            const existingSid = th?.sessions?.[botId] ?? null;
+            if (existingSid) targetHosts = await readEffectiveChildHosts(existingSid);
+            else if (Array.isArray(th?.placeChoice?.[botId]?.childHosts)) targetHosts = th.placeChoice[botId].childHosts;
+          }
+          await announceHeld(channel, post, botId, ownBot, wakeHoldReason(true, targetHosts, callerHosts));
         }
       }
       if (origin && unique.length) await channels.threads.update(channel.id, threadId, { origin }).catch((e) => log('could not write the thread origin:', errText(e)));
-      const bySession = extra.bySession ?? (kind === 'bot' ? post.turn?.sessionId ?? null : kind === 'agent' ? post.author?.sessionId ?? null : null);
       let addressed = null;
       for (const botId of unique) {
         if (held.has(botId)) continue;
         const nextAction = isNextActionTarget(post, channel, botId);
-        const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, nextAction, onApproval: signalApproval })
+        const deliver = signalApproval => wake({ botId, channel, threadId, post, bySession, returnCallers, nextAction, onApproval: signalApproval })
           .catch((e) => { log(`${botId} could not be woken:`, errText(e)); return null; });
-        const woken = unique.length > 1 ? await untilApproval(deliver, onApproval) : await deliver(onApproval);
-        if (heard.length) addressed = woken;
+        const wokenItem = unique.length > 1 ? await untilApproval(deliver, onApproval) : await deliver(onApproval);
+        if (wokenItem) woken.add(botId);
+        if (heard.length) addressed = wokenItem;
       }
       if (heard.length) await overhear({ addressed, heard, channel, threadId, post, talkingTo: heardNow ? null : targets[0] ?? null, immediate: heardNow });
-    } catch (e) { log('failed to handle a post:', errText(e)); }
+      return { woken };
+    } catch (e) { log('failed to handle a post:', errText(e)); return { woken }; }
   }
 
   /** スレッドにいる bot（そのスレッドの会話を持つ bot。ThreadState.sessions の鍵）。消えた bot は wake が飛ばす */
@@ -600,12 +623,22 @@ ${text}`;
   }
 
   /** 強いモードや広い「子にも許可」の bot を、返事の @ では起こさなかったことをそのスレッドの投稿で知らせる（人が @ すれば起きる） */
-  async function announceHeld(channel, post, targetId, subjectId) {
+  async function announceHeld(channel, post, targetId, subjectId, hold = { reason: 'mode' }) {
     const target = (await bots.approvalOf?.({ botId: targetId })) ?? (await getBot(targetId));
     const subject = subjectId ? ((await bots.approvalOf?.({ botId: subjectId })) ?? (await getBot(subjectId))) : null;
     const label = (b) => `${b?.icon ?? ''} ${b?.name ?? ''}`.trim();
-    const from = label(subject) || agentT(locale(), 'channel.envelope.from.agent');
-    await systemPost(channel.id, post.threadId ?? null, agentT(locale(), 'channel.heldWake', { bot: label(target), mode: target?.label ?? '', from }));
+    const lng = locale();
+    const from = label(subject) || agentT(lng, 'channel.envelope.from.agent');
+    const reason = hold?.reason ?? 'mode';
+    const hosts = reason !== 'mode' ? formatChildHosts(hold.targetHosts, lng, host.hostNameOf) : '';
+    const callerHosts = reason !== 'mode' ? formatChildHosts(hold.callerHosts, lng, host.hostNameOf) : '';
+    const text = reason === 'both'
+      ? agentT(lng, 'channel.heldWakeBoth', { bot: label(target), mode: target?.label ?? '', hosts, callerHosts, from })
+      : reason === 'childHosts'
+        ? agentT(lng, 'channel.heldWakeHosts', { bot: label(target), hosts, callerHosts, from })
+        : agentT(lng, 'channel.heldWake', { bot: label(target), mode: target?.label ?? '', from });
+    await systemPost(channel.id, post.threadId ?? null, text);
+    return reason === 'mode' ? { reason } : { reason, targetHosts: hold.targetHosts, callerHosts: hold.callerHosts };
   }
 
   /**
@@ -1092,13 +1125,13 @@ ${text}`;
    * heard: @ の無い人の投稿を、宛先でない bot に聞こえた投稿として届ける。休憩中なら知らせずに配らない。
    * talkingTo: 聞こえた投稿が誰との話の続きか（bot の id。自分なら残さない）
    */
-  async function wake({ botId, channel, threadId, post, bySession = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, onApproval, onSession = null }) {
-    const args = { botId, channel, threadId, post, bySession, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession };
+  async function wake({ botId, channel, threadId, post, bySession = null, returnCallers = null, approved = false, heard = false, talkingTo = null, nextAction = false, mode = null, kind = null, routineId = null, onApproval, onSession = null }) {
+    const args = { botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession };
     if (bots.withActivity) return bots.withActivity(botId, () => wakeOwned(args));
     return wakeOwned(args);
   }
 
-  async function wakeOwned({ botId, channel, threadId, post, bySession, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession }) {
+  async function wakeOwned({ botId, channel, threadId, post, bySession, returnCallers, approved, heard, talkingTo, nextAction, mode, kind, routineId, onApproval, onSession }) {
     if (closed || !await allowed() || await threadStopped(channel.id, threadId)) return null;
     const bot = await getBot(botId);
     if (!bot) return null;
@@ -1122,8 +1155,11 @@ ${text}`;
         readEffectiveChildHosts(sessionId),
         readEffectiveChildHosts(callerSessionId),
       ]);
-      if (widerChildHosts(targetHosts, callerHosts)) {
-        await announceHeld(channel, post, botId, authorKind === 'bot' ? post.author.botId : null);
+      const hold = wakeHoldReason(false, targetHosts, callerHosts);
+      if (hold) {
+        if (!returnCallers?.has(botId)) {
+          await announceHeld(channel, post, botId, authorKind === 'bot' ? post.author.botId : null, hold);
+        }
         return null;
       }
     }
@@ -1224,7 +1260,10 @@ ${text}`;
       if (manual && rec.threadId && rec.channelId === channel.id && (rec.threadId ?? null) === (group[0].threadId ?? null)) {
         const woke = await splitPost(rec).catch((e) => { log('could not split the turn post:', errText(e)); return null; });
         // 待たずに起こす（呼び合いが同時に起きても、この会話の配りが相手の配りを待って止まらない）
-        if (woke) Promise.resolve().then(() => route(woke, channel, { bySession: rec.sessionId })).catch((e) => log('could not handle an @ in a reply:', errText(e)));
+        if (woke) Promise.resolve().then(async () => {
+          const res = await route(woke, channel, { bySession: rec.sessionId, ...(rec.callers.size ? { returnCallers: new Set(rec.callers.keys()) } : {}) });
+          for (const m of res?.woken ?? []) rec.explicitMentions.add(m);
+        }).catch((e) => log('could not handle an @ in a reply:', errText(e)));
       }
       let accepted = false;
       try {
@@ -1950,10 +1989,9 @@ ${text}`;
       log('could not finalize the turn post:', errText(e));
       await channels.edit({ channelId: old.channelId, postId: old.postId, state: 'done' }, botAuthor(old.botId)).catch(() => {});
     }
-    // 呼んだ bot へ返す返事は最後の投稿。最後の投稿に返事が無ければ、この投稿のもの（onTurnEnd）。返事の @ で起きる bot は、返事を返す先から外す
+    // 呼んだ bot へ返す返事は最後の投稿。最後の投稿に返事が無ければ、この投稿のもの（onTurnEnd）
     if (done.reply) rec.priorReply = done.reply;
     if (done.post) rec.priorPost = done.post;
-    for (const m of done.woke?.mentions ?? []) rec.explicitMentions.add(m);
     // 承認待ちのまま分けたなら、待ちの印は新しい投稿に付ける（見せるものが何も無く作業中のままなら、投稿は作らない）
     progress(rec, { immediate: true });
     return done.woke;
@@ -2102,14 +2140,16 @@ ${text}`;
       if (bot) resting.clear(bot);
     }
     // 返事の中の @ で、次の bot を起こす（止められたスレッドは起こさない）
+    let wokenByReply = null;
     if (woke) {
       try {
         const channel = await channels.get({ channelId: rec.channelId });
-        await route(woke, channel, { bySession: rec.sessionId });
+        const res = await route(woke, channel, { bySession: rec.sessionId, ...(rec.callers.size ? { returnCallers: new Set(rec.callers.keys()) } : {}) });
+        wokenByReply = res?.woken ?? null;
       } catch (e) { log('could not handle an @ in a reply:', errText(e)); }
     }
     // 呼ばれて答えたなら、返事を呼んだ bot の会話へ返す（暗黙のメンションではなく「呼んだ相手が答えた」こと）
-    if (reply && rec.callers.size) await returnReply(rec, reply, woke).catch((e) => log('could not return a reply to the caller:', errText(e)));
+    if (reply && rec.callers.size) await returnReply(rec, reply, wokenByReply).catch((e) => log('could not return a reply to the caller:', errText(e)));
     // このターンの返事を待っていた、ほかの bot への聞こえた投稿を届ける
     await releaseFollowers(sessionId).catch((e) => log('could not deliver a heard post:', errText(e)));
     // 終わるまでにたまった出来事をまとめて渡す
@@ -2210,14 +2250,14 @@ ${text}`;
    * 人が直接 @B で起こしたときは返さない。A（と A のスレッド）が止められているときも返さない。B の返事が A への @ を含むときは、その @ で起こるので重ねない。
    * 回数・使用量の上限は置かない
    */
-  async function returnReply(rec, reply, woke) {
+  async function returnReply(rec, reply, wokenByReply) {
     if (!await allowed()) return;
     if (closed || rec.stopped || !reply?.text?.trim()) return;
     const channel = await channels.get({ channelId: rec.channelId }).catch(() => null);
     if (!channel || channel.archivedAt) return;
     for (const caller of rec.callers.values()) {
-      // 返事（2 件目からの投稿を含む）が呼んだ bot への @ を含むなら、その @ で起きる
-      if (caller.botId === rec.botId || woke?.mentions?.includes(caller.botId) || rec.explicitMentions.has(caller.botId)) continue;
+      // 返事（2 件目からの投稿を含む）の @ で実際に起きた相手だけ飛ばし、止められた呼び出し元へは返事の包みで 1 回だけ届ける
+      if (caller.botId === rec.botId || wokenByReply?.has(caller.botId) || rec.explicitMentions.has(caller.botId)) continue;
       const target = await callerSession(rec, caller.botId);
       if (!target || !(await getBot(caller.botId))) continue;
       if ((await threadStopped(rec.channelId, rec.threadId)) || (await threadStopped(target.channelId, target.threadId))) continue;

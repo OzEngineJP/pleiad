@@ -243,6 +243,12 @@ export function createBotHost(deps) {
       botNextActions: async (args) => await suggestionsEnabled()
         ? nextActions.read(args, args.consumeId) : { suggestions: [], consumed: false },
       wake: guard('wake', (args) => dispatch.wakePost(args), { woken: false, reason: 'failed' }),
+      // 今のターンを呼んだ bot の id（同じスレッドへの返事の @ を returnReply に任せる判断）
+      turnCallersOf: (sessionId, { channelId, threadId } = {}) => {
+        const th = dispatch.threadOfSession(sessionId);
+        if (!th || th.channelId !== channelId || (th.threadId ?? null) !== (threadId ?? null)) return [];
+        return dispatch.callersFor(sessionId).map((c) => c.botId);
+      },
       // スレッドを投稿のところで分ける（channels.branchThread）。失敗は呼び出し側へ返す（画面が一行で知らせる）
       branchThread: async (args) => {
         await enablement.requireEnabled();
