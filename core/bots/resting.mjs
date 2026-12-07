@@ -10,8 +10,9 @@
 //     setUntil(bot, ms): number|null          … 解除の時刻を決め直す（候補から求めた一番早い時刻）。過ぎていれば休みを解く
 //     until(bot): number|null                 … 休んでいれば解除の時刻
 //     placesOf(bot): string[]                 … この休みで知らせを出した場所（`channelId/threadId`）
+//     endedPlaces(bot): string[]              … 休みが明けた場所（1 回だけ。「再開しました」を出す）
 //     noticeOnce(bot, place): boolean         … 休憩中の @ を、その場所（スレッド・DM）で知らせるのは休憩 1 回につき 1 回。初めてなら true
-//     clear(bot): boolean                    … 休みを解く
+//     clear(bot, { announce }): boolean      … 休みを解く（announce: false なら「再開しました」を出さない）
 //     entries(): { botId, until }[]          … 休んでいる bot（起動のときの見直しに使う）
 //     queue({ botId, channelId, threadId, postId }): Waiting   … 休み中に届いた @ を送信待ちにする（同じ投稿は 1 つ）
 //     waiting({ botId?, channelId?, threadId? }): Waiting[]    … 送信待ち（保存順）
@@ -36,6 +37,8 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
   /** [{ id, botId, channelId, threadId, postId, at }] */
   let waiting = [];
   const timers = new Map();
+  /** botId -> Set<place>: 休みが明けたときに「再開しました」を出す場所（endedPlaces で読んで消す） */
+  const ended = new Map();
   let seq = 0;
   let stopped = false;
 
@@ -54,8 +57,7 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
         if (Number.isFinite(until) && until > now()) bots.set(botId, { until, places: new Set(Array.isArray(r?.places) ? r.places.filter((p) => typeof p === 'string') : []) });
       }
       waiting = (Array.isArray(data.waiting) ? data.waiting : []).filter((w) => w && typeof w.botId === 'string' && typeof w.postId === 'string'
-        && typeof w.channelId === 'string').map((w) => ({ id: String(w.id ?? ''), botId: w.botId, channelId: w.channelId,
-        threadId: w.threadId ?? null, postId: w.postId, at: Number(w.at) || 0 }));
+        && typeof w.channelId === 'string').map((w) => ({ ...w, id: String(w.id ?? ''), threadId: w.threadId ?? null, at: Number(w.at) || 0 }));
     } catch (e) { console.error('  resting: could not read', file, String(e?.message ?? e)); }
   }
 
@@ -77,6 +79,18 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
   load();
   for (const id of bots.keys()) arm(id, bots.get(id).until);
 
+  /** 休みを終える（時刻が来た・解いた）。知らせた場所を ended に残す */
+  function endRest(botId, announce = true) {
+    const rec = bots.get(botId);
+    if (!rec) return;
+    if (announce && rec.places.size) {
+      const set = ended.get(botId) ?? new Set();
+      for (const place of rec.places) set.add(place);
+      ended.set(botId, set);
+    }
+    bots.delete(botId);
+  }
+
   function arm(botId, until) {
     clearTimeout(timers.get(botId));
     timers.delete(botId);
@@ -84,7 +98,7 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
     const timer = setTimeout(() => {
       timers.delete(botId);
       const rec = bots.get(botId);
-      if (rec && rec.until <= now()) { bots.delete(botId); save(); onChange(botId); }
+      if (rec && rec.until <= now()) { endRest(botId); save(); onChange(botId); }
     }, Math.min(Math.max(until - now(), 0), 2 ** 31 - 1));
     timer.unref?.();
     timers.set(botId, timer);
@@ -100,6 +114,7 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
     }
     if (current === until) return until;
     const rec = bots.get(id) ?? { until, places: new Set() };
+    ended.delete(id);
     rec.until = until;
     bots.set(id, rec);
     arm(id, until);
@@ -118,10 +133,18 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
       const id = restKey(bot);
       const rec = id ? bots.get(id) : null;
       if (!rec) return null;
-      if (rec.until <= now()) { bots.delete(id); save(); return null; }
+      if (rec.until <= now()) { endRest(id); save(); return null; }
       return rec.until;
     },
     placesOf(bot) { const rec = bots.get(restKey(bot)); return rec ? [...rec.places] : []; },
+    /** 休みが明けた場所（`channelId/threadId`。知らせを出した所）を 1 回だけ返す */
+    endedPlaces(bot) {
+      const id = restKey(bot);
+      const set = ended.get(id);
+      if (!set) return [];
+      ended.delete(id);
+      return [...set];
+    },
     noticeOnce(bot, place) {
       if (!self.until(bot)) return false;
       const rec = bots.get(restKey(bot));
@@ -130,10 +153,10 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
       save();
       return true;
     },
-    clear(bot) {
+    clear(bot, { announce = true } = {}) {
       const id = restKey(bot);
       if (!bots.has(id)) return false;
-      bots.delete(id);
+      endRest(id, announce);
       clearTimeout(timers.get(id));
       timers.delete(id);
       save();
@@ -142,15 +165,19 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
     },
     entries() {
       const at = now(), out = [];
-      for (const [botId, rec] of [...bots]) if (rec.until > at) out.push({ botId, until: rec.until }); else bots.delete(botId);
-      if (out.length !== bots.size) save();
+      let dropped = false;
+      for (const [botId, rec] of [...bots]) {
+        if (rec.until > at) out.push({ botId, until: rec.until });
+        else { endRest(botId); dropped = true; }
+      }
+      if (dropped) save();
       return out;
     },
-    queue({ botId, channelId, threadId = null, postId }) {
+    queue({ botId, channelId, threadId = null, postId, ...extra }) {
       const found = waiting.find((w) => w.botId === botId && w.postId === postId);
       if (found) return { ...found };
       const at = now();
-      const item = { id: `rq_${at.toString(36)}_${++seq}`, botId, channelId, threadId, postId, at };
+      const item = { id: `rq_${at.toString(36)}_${++seq}`, botId, channelId, threadId, postId, at, ...extra };
       waiting.push(item);
       if (waiting.length > KEEP_WAITING) waiting = waiting.slice(-KEEP_WAITING);
       save();
