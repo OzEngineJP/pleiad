@@ -13,7 +13,8 @@ export interface SettingsScopeSource {
 }
 
 /** item は、項目ごとに層へ置く設定（自動圧縮の入切）で、その層から外す 1 項目（reset のときだけ） */
-type WriteOptions = { backend?: string; reason?: string; item?: string };
+/** version: 先に読んだ設定の版（委譲の設定）。その間に変わっていればサーバーが STALE_SETTINGS で断る */
+type WriteOptions = { backend?: string; reason?: string; item?: string; version?: string };
 
 export interface SettingScopeValue {
   scope: SettingScope;

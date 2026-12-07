@@ -23,8 +23,10 @@ type Kind = { id: string; name?: string; desc?: string };
 type MenuItem = { label: string; hint?: string; checked?: boolean; onClick: () => void } | { sep: true };
 
 export interface DelegationSettingsSource extends Pick<LevelOptions, 'labelOf' | 'modelName'
-  | 'agents' | 'recheckEndpoint' | 'loadEfforts' | 'workingDirectory'> {
+  | 'agents' | 'reloadAgents' | 'recheckEndpoint' | 'loadEfforts' | 'workingDirectory'> {
   operations: Operations;
+  /** 古い画面からの保存を断られたときの知らせ（最新の設定に読み直したあと） */
+  notify: (text: string) => void;
   openPage: Parameters<typeof manageLink>[0];
   showMenu: (x: number, y: number, items: MenuItem[], title: string, options?: { onClose: () => void }) => unknown;
   modelsOf: (agent: string, account?: string) => Promise<unknown>;
@@ -146,6 +148,7 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision }: {
       modelsOf={source.modelsOf as RoutingLevelsProps['modelsOf']}
       modelName={source.modelName}
       agents={source.agents}
+      reloadAgents={source.reloadAgents}
       openConns={source.openConns}
       openAccount={source.openAccount}
       recheckEndpoint={source.recheckEndpoint}
@@ -320,8 +323,8 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   }, [t]);
   const save = useCallback((patch: Patch) => {
     setError('');
-    void editor.update(patch).catch(saveFailed);
-  }, [editor, saveFailed]);
+    void editor.update(patch).then(result => { if (result?.stale) source.notify(result.stale); }).catch(saveFailed);
+  }, [editor, saveFailed, source]);
   const readUsage = useCallback(() => refresh(true), [refresh]);
   useEffect(() => {
     if (folderMissing) return;
@@ -347,7 +350,10 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const candidates = data?.candidates ?? [];
   // 判定に使うキーは、使う PC ごとの割り当て（この PC の範囲だけで選ぶ）。アカウント・フォルダーの範囲では選ばせず、警告も出さない
   const lacksKey = hostScope && settings?.judge !== 'none' && !data?.key?.hasKey;
-  const lacksCandidates = !candidates.some((candidate: { usable: boolean }) => candidate.usable);
+  // 使用量・インストール・アカウントをまだ読んでいない間（起動の直後）は、候補は「使えない」のではなく「未確認」。
+  // 「使える候補がありません」を出さず、場所取りの骨組みで待つ（docs/design-system.md「待ちの文言を出さない」）
+  const usageUnread = Boolean(settings?.enabled) && data?.usageRead === false;
+  const lacksCandidates = !usageUnread && !candidates.some((candidate: { usable: boolean }) => candidate.usable);
   const checkedAt = candidates.map((candidate: { checkedAt?: string }) => candidate.checkedAt).filter(Boolean).sort()[0];
   const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
   if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
@@ -393,9 +399,11 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
       <div className="rt-advanced">
         <div>
           <div className="rt-sub-head"><h3 ref={levelsHeading} tabIndex={-1}>{t('routing.settings.levelsTitle')}</h3></div>
-          <div className="rt-usage-at"><small>{checkedAt ? t('routing.settings.usageAt', {
-            time: fmt.time(checkedAt, timeStyle),
-          }) : t('routing.settings.usageNever')}</small>
+          <div className="rt-usage-at">{usageUnread
+            ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>
+            : <small>{checkedAt ? t('routing.settings.usageAt', {
+              time: fmt.time(checkedAt, timeStyle),
+            }) : t('routing.settings.usageNever')}</small>}
             <Button className="btn rt-refresh" disabled={refreshing || !settings.enabled} onClick={async () => {
               setRefreshing(true);
               try { await refresh(false, true); } finally { setRefreshing(false); }

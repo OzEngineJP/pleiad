@@ -1689,6 +1689,9 @@ button.prow:hover{background:var(--surface-hover)}
 .prow .end.ok{color:var(--ink-blue)}
 .prow.danger .val .nm{color:var(--ink-strong);font-weight:600}
 .prow[aria-disabled=true]{cursor:default}
+/* 選べない行（未インストール・同じ候補がある・読み込み中）は、消さずに薄い字で残す */
+.prow:disabled{color:var(--ink-weak)}
+button.prow:disabled:hover{background:transparent}
 .prow.backhead .val{font-weight:600}
 .prow.backhead .ic{color:var(--ink)}
 /* 自動で選ぶスイッチ（U-3-1）。字は読むだけの行と揃え、スイッチは右端 */
@@ -1719,6 +1722,8 @@ button.prow:hover{background:var(--surface-hover)}
 .eslider:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
 .prow .evalue{flex:none;width:50px;font-size:var(--fs);color:var(--ink);white-space:nowrap}
 .prow .evalue.none{width:auto;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink-weak);font-size:var(--fs-s)}
+/* 待ちの一言を出さない面のエフォートの行: 値の欄は文字でなく場所取りの棒（.rm-skel）。棒の後ろを空けて、右端の印を右に寄せる */
+.prow .evalue.none.rm-skel{flex:none;width:min(9em,60%);height:10px;margin-right:auto}
 .ebars{display:flex;align-items:center;gap:3px;padding:0 2px;max-width:220px}
 .ebars i{flex:1 1 0;position:relative;height:22px;display:flex;align-items:flex-end}
 .ebars i::before{content:"";width:100%;height:var(--h);border-radius:2px;background:var(--surface-3);transition:background-color var(--dur-fast) var(--ease-out)}

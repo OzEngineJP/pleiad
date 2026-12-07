@@ -31,6 +31,7 @@ import { DEFAULT_CHROME_IDLE_CLOSE_MINUTES, MIN_CHROME_IDLE_CLOSE_MINUTES, MAX_C
 import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
 import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
 import { ACCOUNT, DEFAULT, FIELD_KEYS, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, fieldSources, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
+import { routingVersion } from '../routing-history.mjs';
 import { defineOp, defineSetting, OpError, stableStringify } from './registry.mjs';
 import { maxRisk } from './policy.mjs';
 
@@ -384,7 +385,8 @@ export const settings = [
       try { return { after: normalizeRoutingSettings(raw, { strict: true }), arg: { patch } }; }
       catch (e) { const why = e instanceof RoutingSettingsError ? t(`routing.settings.${e.code}`, e.detail) : String(e?.message ?? e); throw invalid(ctx, why, why); }
     },
-    write: (ctx, arg) => ctx.writes.routing(arg.patch) }),
+    // version: 画面が読んだ版（readAt が返す）。今の層の版と違えば保存せず STALE_SETTINGS で断る（core/server.mjs の applyRoutingSettings）
+    write: (ctx, arg, { version } = {}) => ctx.writes.routing(arg.patch, undefined, { actor: ctx.actor, version }) }),
   // action は save / toggle / delete / reset / order（core/pleiad-instructions.mjs の changePlyInstructions）。読むのは項目の一覧
   defineSetting({ key: 'plyInstructions', sync: false, reset: false, summary: S('plyInstructions'), risk: 'guarded', schema: loose, writeSchema: z.object({ action: z.enum(['save', 'toggle', 'delete', 'reset', 'order']) }).passthrough(),
     default: [], read: (ctx) => ctx.plyInstructions?.(),
@@ -502,7 +504,7 @@ function scopedCtx(ctx, s, where) {
         return scopedWrites.pref(where, key, value, id);
       },
       compaction: (value, patch) => scopedWrites.compaction(where, value, patch),
-      routing: (patch) => scopedWrites.routing(where, patch),
+      routing: (patch, _where, options) => scopedWrites.routing(where, patch, { actor: ctx.actor, ...options }),
     },
   };
 }
@@ -525,7 +527,9 @@ async function readAt(ctx, s, where) {
   // 項目ごとに層を重ねる設定（FIELD_KEYS）は、項目ごとの出どころも返す（settings.reset の item に渡せる名前）
   const fieldKey = s.prefKeys.find((k) => FIELD_KEYS.includes(k) && SCOPE_TABLE[k].includes(where.scope));
   const items = fieldKey && scoped(all) ? { items: fieldSources(all, fieldKey, where) } : {};
-  return { value: await valueOf(scopedCtx(ctx, s, where), s), source: sourceAt(all, s, where), ...items };
+  // 委譲の設定は、層の版も返す。画面は読んだ版を保存に付け、別の窓・AI の変更を黙って上書きしない（core/routing-history.mjs）
+  const version = s.key === 'delegationRouting' ? { version: routingVersion(all, where) } : {};
+  return { value: await valueOf(scopedCtx(ctx, s, where), s), source: sourceAt(all, s, where), ...items, ...version };
 }
 
 const ROWS_MAX = 8;
@@ -646,7 +650,7 @@ export const settingOps = [
     summary: 'agent:ops.settings.get.summary',
     risk: 'read',
     input: z.object({ key: z.string().min(1).max(100).describe(D('get', 'key')), scope: scopeArg('get'), folder: folderArg('get') }),
-    output: settingAbout.extend({ value: z.unknown(), source: z.enum(SOURCES), items: z.record(z.string(), z.enum(SOURCES)).optional(), default: z.unknown() }),
+    output: settingAbout.extend({ value: z.unknown(), source: z.enum(SOURCES), items: z.record(z.string(), z.enum(SOURCES)).optional(), version: z.string().optional(), default: z.unknown() }),
     surfaces: { ui: true, mcp: 'direct', cli: { path: ['settings', 'get'], positional: ['key'] } },
     // 直に出す get_setting・set_setting は毎ターン載る（ops-surface の T4 の上限）ので、範囲の引数は call_op の settings.get・settings.set で渡す
     directOmit: ['scope', 'folder'],
@@ -689,16 +693,17 @@ export const settingOps = [
       backend: z.string().max(40).optional().describe(D('set', 'backend')),
       scope: scopeArg('set'),
       folder: folderArg('set'),
+      version: z.string().max(64).optional().describe(D('set', 'version')),
     }),
     riskOf: async (ctx, args) => (await prepare(ctx, args)).risk,
     approvalWords: 'setting',
     confirm: async (ctx, args) => (await prepare(ctx, args)).change,
     surfaces: { ui: true, mcp: 'direct', cli: { path: ['settings', 'set'], positional: ['key', 'value'] } },
-    directOmit: ['scope', 'folder'],
+    directOmit: ['scope', 'folder', 'version'],
     handler: async (ctx, args) => {
       const p = await prepare(ctx, args);
       // 変わらない値でも保存は通す（エージェントごとに覚える値・画面の言語の反映など、書く側に副作用があるため。同じ値なので承認は要らない）。記録と配信は変わったときだけ
-      await p.setting.write(p.sctx, p.arg, { before: p.before, backend: p.backend, input: p.input });
+      await p.setting.write(p.sctx, p.arg, { before: p.before, backend: p.backend, input: p.input, version: args.version });
       if (p.changed) await ctx.recordSetting?.({ key: args.key, before: p.before, after: p.after, reason: args.reason ?? null, actor: ctx.actor, risk: p.risk });
       return { key: args.key, changed: p.changed, ...(await readAt(ctx, p.setting, p.where)) };
     },

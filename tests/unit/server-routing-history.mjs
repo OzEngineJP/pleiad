@@ -1,0 +1,122 @@
+// 委譲の設定の保存: 画面が読んだ版を付けた保存は、その間に別の窓・AI が変えていれば断る。書いた・断ったことは dataDir の履歴に残す。
+// fake だけのサーバー全体で通す（LLM・自動選択のサービスは呼ばない）
+//   - 読んだ版（version）は保存のたびに変わる。同じ版からの 2 度目の保存は STALE_SETTINGS で断り、設定を変えない
+//   - 版を付けない保存（AI の操作・古い画面）は従来どおり通る
+//   - 履歴（routing-history.jsonl）: いつ・どの層に・どの項目を（前後）・誰が・どの口から。断った保存も残す。秘密の値は載らない
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer } from '../lib/server.mjs';
+import { open } from '../lib/ws-client.mjs';
+import { ROUTING_HISTORY_FILENAME, STALE_SETTINGS, createRoutingHistory, routingChanges } from '../../core/routing-history.mjs';
+
+export const name = 'server-routing-history';
+export const title = '委譲の設定の保存: 古い版の画面からの保存を断る・保存と断りを履歴に残す・履歴は上限で古い側を捨てる';
+
+export default async function (t) {
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-routing-history-'));
+  const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'on' } });
+  const c = await open({ port: server.port, token: server.token });
+  const historyFile = path.join(scratch, ROUTING_HISTORY_FILENAME);
+  const readHistory = async () => (await fs.readFile(historyFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(row => JSON.parse(row));
+  const rejection = promise => promise.then(() => null, error => error);
+  try {
+    const first = await c.cmd('delegationRouting');
+    t.ok('読んだ設定に版（version）と、使用量を読めたか（usageRead）が付く', typeof first.version === 'string' && first.version.length > 0 && typeof first.usageRead === 'boolean',
+      JSON.stringify({ version: first.version, usageRead: first.usageRead }));
+
+    // ---- 版を付けた保存は通り、版が進む
+    const saved = await c.cmd('setDelegationRouting', { settings: { avoidPercent: 61 }, version: first.version });
+    t.ok('読んだ版を付けた保存は通る', saved.settings.avoidPercent === 61, String(saved.settings.avoidPercent));
+    t.ok('保存すると版が変わる（返事に新しい版）', typeof saved.version === 'string' && saved.version !== first.version, `${first.version} → ${saved.version}`);
+
+    // ---- 同じ古い版からの 2 度目は断る（別の窓が先に変えた場面）
+    const stale = await rejection(c.cmd('setDelegationRouting', { settings: { avoidPercent: 62 }, version: first.version }));
+    t.ok('古い版からの保存は STALE_SETTINGS で断る', stale?.code === STALE_SETTINGS, String(stale?.code ?? stale?.message));
+    t.ok('断った理由は画面の言語の文（コードそのままではない）', Boolean(stale?.message) && stale.message !== STALE_SETTINGS && /画面|screen/i.test(stale.message), String(stale?.message));
+    const afterStale = await c.cmd('delegationRouting');
+    t.ok('断った保存は設定を変えず、版も進まない', afterStale.settings.avoidPercent === 61 && afterStale.version === saved.version, `${afterStale.settings.avoidPercent} ${afterStale.version}`);
+
+    // ---- 最新の版で読み直せば通る
+    const retried = await c.cmd('setDelegationRouting', { settings: { avoidPercent: 62 }, version: afterStale.version });
+    t.ok('読み直した最新の版なら通る', retried.settings.avoidPercent === 62);
+
+    // ---- 版を付けない保存（AI の操作・古い画面）は通り、履歴に残る
+    const unversioned = await c.cmd('setDelegationRouting', { settings: { avoidPercent: 63 } });
+    t.ok('版を付けない保存は従来どおり通る', unversioned.settings.avoidPercent === 63 && unversioned.version !== retried.version);
+    // 版が空の文字・知らない形でも、付けない扱い（読めない値で全部断らない）
+    const odd = await c.cmd('setDelegationRouting', { settings: { avoidPercent: 64 }, version: 12345 });
+    t.ok('文字列でない版は付けない扱い', odd.settings.avoidPercent === 64);
+
+    // ---- AI の操作（settings.set）も同じ口を通り、履歴に actor が残る
+    await c.cmd('invoke', { op: 'settings.set', args: { key: 'delegationRouting', value: { paceLimit: 1.5 } } });
+    const viaOp = await c.cmd('delegationRouting');
+    t.ok('操作（settings.set）での変更も反映され、版が進む', viaOp.settings.paceLimit === 1.5 && viaOp.version !== odd.version, String(viaOp.settings.paceLimit));
+
+    // ---- 履歴
+    const history = await readHistory();
+    const outcomes = history.map(row => row.outcome);
+    t.ok('履歴は保存 5 件・断り 1 件（古い順）', outcomes.join() === 'saved,rejected,saved,saved,saved,saved', outcomes.join());
+    const rejected = history.find(row => row.outcome === 'rejected');
+    t.ok('断りの記録に、読んだ版・今の版・保存しようとした項目が残る', rejected?.baseVersion === first.version && rejected?.versionBefore === saved.version
+      && rejected.changes?.avoidPercent?.after === 62, JSON.stringify(rejected));
+    const firstSaved = history[0];
+    t.ok('保存の記録に、いつ・どの層・どの項目の前後・版の前後が残る', typeof firstSaved.at === 'string' && !Number.isNaN(Date.parse(firstSaved.at)) && firstSaved.scope === 'host'
+      && firstSaved.changes?.avoidPercent?.after === 61 && firstSaved.versionBefore === first.version && firstSaved.versionAfter === saved.version, JSON.stringify(firstSaved));
+    t.ok('画面からの保存の記録は by: human', firstSaved.by === 'human', String(firstSaved.by));
+    const last = history.at(-1);
+    t.ok('操作（settings.set）の記録は paceLimit の前後と、どの口かが分かる', last.changes?.paceLimit?.after === 1.5 && Boolean(last.by), JSON.stringify(last));
+    t.ok('履歴に秘密・トークンらしい値を載せない', !/sk-|token|secret|password/i.test(JSON.stringify(history)));
+
+    // ---- 変わらない保存は履歴に積まない
+    const before = (await readHistory()).length;
+    const again = await c.cmd('delegationRouting');
+    await c.cmd('setDelegationRouting', { settings: { avoidPercent: 64 }, version: again.version });
+    t.ok('値が変わらない保存は履歴に積まない', (await readHistory()).length === before, `${before} → ${(await readHistory()).length}`);
+
+    // ---- 設定の画面（範囲を選べる口）: settings.get が返した版を settings.set に付けて保存する。古ければ断り、履歴にも残す
+    const layer = await c.cmd('invoke', { op: 'settings.get', args: { key: 'delegationRouting', scope: 'host' } });
+    t.ok('settings.get（範囲つき）の返事に、その層の版が付く', typeof layer.version === 'string' && layer.version.length > 0, String(layer.version));
+    const scopedSaved = await c.cmd('invoke', { op: 'settings.set', args: { key: 'delegationRouting', value: { avoidPercent: 66 }, scope: 'host', version: layer.version } });
+    t.ok('範囲つきの保存も、読んだ版を付ければ通り、返事に新しい版が付く', scopedSaved.value?.avoidPercent === 66 && typeof scopedSaved.version === 'string' && scopedSaved.version !== layer.version,
+      `${layer.version} → ${scopedSaved.version}`);
+    const scopedStale = await rejection(c.cmd('invoke', { op: 'settings.set', args: { key: 'delegationRouting', value: { avoidPercent: 67 }, scope: 'host', version: layer.version } }));
+    t.ok('範囲つきの保存でも、古い版からは STALE_SETTINGS で断る', scopedStale?.code === STALE_SETTINGS, String(scopedStale?.code ?? scopedStale?.message));
+    const afterScopedStale = await c.cmd('invoke', { op: 'settings.get', args: { key: 'delegationRouting', scope: 'host' } });
+    t.ok('断った保存は設定も版も変えない', afterScopedStale.value?.avoidPercent === 66 && afterScopedStale.version === scopedSaved.version, `${afterScopedStale.value?.avoidPercent} ${afterScopedStale.version}`);
+    const scopedFresh = await c.cmd('invoke', { op: 'settings.set', args: { key: 'delegationRouting', value: { avoidPercent: 67 }, scope: 'host', version: afterScopedStale.version } });
+    t.ok('読み直した版なら通る', scopedFresh.value?.avoidPercent === 67);
+    const scopedHistory = (await readHistory()).slice(before);
+    t.ok('範囲つきの保存・断りも履歴に残る（保存 2・断り 1）', scopedHistory.map(row => row.outcome).join() === 'saved,rejected,saved', scopedHistory.map(row => row.outcome).join());
+  } finally { c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true }); }
+
+  // ---- 履歴の部品: 上限で古い側を捨てる・長い値は切る・読めない行は飛ばす・書けなくても止めない
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-routing-history-unit-'));
+  try {
+    const history = createRoutingHistory({ dataDir: dir, maxBytes: 2048, now: () => 0 });
+    for (let i = 0; i < 60; i++) history.record({ outcome: 'saved', layer: { scope: 'host' }, changes: { avoidPercent: { before: i, after: i + 1 } }, versionBefore: `v${i}`, versionAfter: `v${i + 1}` });
+    await history.flush();
+    const size = (await fs.stat(history.filePath)).size;
+    const rows = await history.read(1000);
+    t.ok('履歴は上限（バイト）を超えず、新しい側を残す', size <= 2048 && rows.length > 0 && rows.length < 60 && rows[0].versionAfter === 'v60', `${size} bytes ${rows.length} rows`);
+    t.ok('読み出しは新しい順', rows.every((row, i) => i === 0 || Number(row.versionAfter.slice(1)) < Number(rows[i - 1].versionAfter.slice(1))));
+    history.record({ outcome: 'unknown-outcome', layer: { scope: 'host' }, changes: {} });
+    history.record({ outcome: 'saved', layer: { scope: 'host/../bad scope' }, actor: { by: 'a b', via: 'x'.repeat(200) }, changes: {} });
+    await history.flush();
+    const tail = (await history.read(1))[0];
+    t.ok('知らない結果は載せず、安全でない文字の識別子は捨てる', tail.scope === 'host' && tail.by === 'human' && !('via' in tail), JSON.stringify(tail));
+    history.record({ outcome: 'saved', layer: { scope: 'folder', folder: '/work/x' }, actor: { by: 'agent', via: 'mcp', sessionId: 'abc-123' }, changes: {} });
+    await history.flush();
+    const byAgent = (await history.read(1))[0];
+    t.ok('AI の操作は by・via・会話の ID・層（フォルダー）が残る', byAgent.by === 'agent' && byAgent.via === 'mcp' && byAgent.sessionId === 'abc-123'
+      && byAgent.scope === 'folder' && byAgent.folder === '/work/x', JSON.stringify(byAgent));
+    await fs.appendFile(history.filePath, 'not json\n');
+    t.ok('壊れた行は読み飛ばす', (await history.read(5)).length === 5 && (await history.read(1))[0].by === 'agent');
+    const big = routingChanges({}, { tiers: { t1: ['x'.repeat(5000)] } });
+    t.ok('長い値は切って載せる', big.tiers.after.clipped?.length > 0 && big.tiers.after.clipped.length < 2000);
+    const broken = createRoutingHistory({ dataDir: path.join(dir, 'missing', 'deeper', 'x'.repeat(10)), maxBytes: 2048 });
+    await fs.writeFile(path.join(dir, 'missing'), 'a file, not a directory');
+    broken.record({ outcome: 'saved', layer: { scope: 'host' }, changes: {} });
+    await broken.flush().then(() => t.ok('履歴を書けなくても例外にしない', true), () => t.ok('履歴を書けなくても例外にしない', false));
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}

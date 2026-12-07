@@ -28,6 +28,8 @@ export type RoutingLevelsProps = {
   modelsOf: (backend: string, account?: string) => Promise<Loose>;
   modelName: (backend: string, model: string, account?: string) => string | undefined;
   agents?: () => string[];
+  /** 候補の面を開くたびに、エージェントの一覧を読み直す（失敗・空でも、見たことのあるエージェントは消えない） */
+  reloadAgents?: () => Promise<unknown> | unknown;
   openConns?: ((backend: string) => void) | null;
   openAccount?: (backend: string, account: string) => void;
   recheckEndpoint?: (id: string) => Promise<Loose>;
@@ -101,17 +103,20 @@ function NavRow({ k, icon, label, value, note, two, warn, meta, onClick }: {
 
 function OptRow({ k, sel, icon, name, note, two, warn, tag, meta, badge, title, onPick, disabledReason }: {
   k: string; sel?: boolean; icon?: ReactNode; name: ReactNode; note?: ReactNode; two?: boolean; warn?: boolean; tag?: string; meta?: ReactNode;
-  badge?: { text: string; title?: string }; title?: string; onPick: () => void; disabledReason?: ReactNode | null;
+  badge?: { text: string; title?: string }; title?: string; onPick: () => void;
+  /** 選べない理由。true は理由の文言なし（読み込み中。行を薄くして選べなくするだけ） */
+  disabledReason?: ReactNode | null;
 }) {
   const disabled = Boolean(disabledReason);
+  const reasonText = disabledReason !== true && disabledReason;
   return <Button type="button" className="prow popt" data-key={k} role="option" aria-selected={sel ? 'true' : 'false'}
     title={title} disabled={disabled} aria-disabled={disabled ? 'true' : undefined} onClick={disabled ? undefined : onPick}>
     <span className="ic">{icon}</span>
-    <span className={`val${two || disabled ? ' two' : ''}`}>
+    <span className={`val${two || reasonText ? ' two' : ''}`}>
       <span className="nm">{name}</span>
       {badge && <span className="cbadge" title={badge.title}>{badge.text}</span>}
       {note && <span className={`nt${warn ? ' warn' : ''}`}>{note}</span>}
-      {disabledReason && <span className="nt">{disabledReason}</span>}
+      {reasonText && <span className="nt">{reasonText}</span>}
     </span>
     {tag && <span className="tag">{tag}</span>}
     {meta}
@@ -182,6 +187,9 @@ function LevelEffortSelect({ lv, name, list, data, saveEfforts, portalContainer 
   </span>;
 }
 
+/** 候補の面を開き直しても残すもの。見たことのあるエージェントと、読めたモデルの一覧（読み直しの失敗で消さない） */
+type PickerStore = { backends: Set<string>; catalog: Map<string, Loose> };
+
 type PickerProps = {
   tier: string;
   tierName: string;
@@ -193,6 +201,8 @@ type PickerProps = {
   modelsOf: (backend: string, account?: string) => Promise<Loose>;
   modelName: (backend: string, model: string, account?: string) => string | undefined;
   agents: () => string[];
+  reloadAgents: () => Promise<unknown> | unknown;
+  store: PickerStore;
   openConns?: ((backend: string) => void) | null;
   loadEfforts: (args: Loose) => Promise<Loose>;
   workingDirectory: () => string;
@@ -207,7 +217,7 @@ type PickerProps = {
 type PickerView = 'top' | 'agent' | 'conn' | 'model';
 
 function CandidatePickerPopover({
-  tier, candidate: initialCandidate, position, opener, data, labelOf, modelsOf, modelName, agents, openConns,
+  tier, candidate: initialCandidate, position, opener, data, labelOf, modelsOf, modelName, agents, reloadAgents, store, openConns,
   loadEfforts, workingDirectory, allowDefault, portalContainer, saveCandidate, selectEffort, onCandidateChanged, onClose,
 }: PickerProps) {
   const adding = initialCandidate === null;
@@ -216,14 +226,14 @@ function CandidatePickerPopover({
   const [q, setQ] = useState('');
   const [draft, setDraft] = useState('');
   const [draftEffort, setDraftEffort] = useState<string | undefined>(undefined);
-  const [catalog, setCatalog] = useState<Map<string, Loose>>(() => new Map());
+  const [catalog, setCatalog] = useState<Map<string, Loose>>(() => new Map(store.catalog));
   const [catalogFailed, setCatalogFailed] = useState<Set<string>>(() => new Set());
-  const [loading, setLoading] = useState(true);
   const [effortPending, setEffortPending] = useState(false);
   const [effortFailed, setEffortFailed] = useState(false);
   const [effortOptions, setEffortOptions] = useState<Loose | null | undefined>(undefined);
   const [resolvedCapability, setResolvedCapability] = useState<{ id: string; value: { levels: string[]; fixed: string | null } } | null>(null);
   const requestRef = useRef(0);
+  const mountedRef = useRef(true);
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const dataRef = useRef(data);
@@ -243,8 +253,18 @@ function CandidatePickerPopover({
   const endpointCandidate = (backend: string, model: string, endpoint: string) => `${backend}@${endpoint}:${model}`;
   const scopedOf = ({ backend, account }: { backend: string; account?: string | null }) => Boolean(accountsOf(backend)) || account != null;
   const keyOf = (backend: string, account: string) => JSON.stringify([backend, account]);
-  const backendIds = () => [...new Set([...agents(), ...(dataRef.current.candidates ?? []).map((c: Loose) => c.backend)].filter(Boolean))];
+  // 選べるエージェント。今の一覧に無くても、これまでに見たもの・保存した候補にあるものは消さない（選べない理由を添えて残す）
+  const backendIds = () => {
+    for (const id of agents()) store.backends.add(id);
+    return [...new Set([...store.backends, ...(dataRef.current.candidates ?? []).map((c: Loose) => c.backend)].filter(Boolean))] as string[];
+  };
   const accountRows = (backend: string) => (accountsOf(backend) ?? [{ account: '' }]) as Loose[];
+  /** そのエージェント・アカウントのモデルの一覧を、もう読めているか（読めていれば読み直しの間も出し続ける） */
+  const catalogKnown = (backend: string, account: string) => catalogRef.current.has(keyOf(backend, account));
+  /** 見えているエージェント・アカウントの組すべてで、モデルの一覧をもう読めているか */
+  const allKnown = () => backendIds().every(b => accountRows(b).every(a => catalogKnown(b, a.account)));
+  // 一覧がまだ無いとき（初めて開く）だけ操作を止めて骨組みを出す。2 回目からは前の一覧のまま操作でき、読み直しは裏で進める
+  const [loading, setLoading] = useState(() => !allKnown());
   const modelsFor = (backend: string, account: string, cat = catalogRef.current) => (cat.get(keyOf(backend, account)) ?? {}) as Loose;
   const modelIds = (models: Loose) => Object.keys(models).filter(id => id || allowDefault);
   const duplicate = (id: string) => id !== (adding ? null : currentRef.current) && list().includes(id);
@@ -319,25 +339,33 @@ function CandidatePickerPopover({
   }, [adding, allowDefault, capabilityOf, loadEfforts, loading, onCandidateChanged, position, saveCandidate, tier, workingDirectory]);
 
   useEffect(() => {
+    mountedRef.current = true;
     const serial = ++requestRef.current;
-    setLoading(true);
+    backendIds();
+    setLoading(!allKnown());
     if (adding) {
       const firstBackend = backendIds()[0];
       setDraft(firstBackend ? candidateOf(firstBackend, '', '') : '');
       setDraftEffort(undefined);
     }
-    const nextCat = new Map<string, Loose>();
     const nextFailed = new Set<string>();
-    void Promise.all(backendIds().flatMap(backend => accountRows(backend).map(async ({ account }) => {
-      const models = await modelsOf(backend, account).catch(() => null);
+    void (async () => {
+      // 開くたびにエージェントの一覧も読み直す。失敗・空でも、見たことのあるエージェントは消えない（store.backends）
+      await Promise.resolve().then(reloadAgents).catch(() => null);
       if (serial !== requestRef.current) return;
-      if (models == null) nextFailed.add(keyOf(backend, account));
-      else nextCat.set(keyOf(backend, account), models);
-    }))).then(() => {
-      if (serial !== requestRef.current) return;
+      if (!allKnown()) setLoading(true);
+      await Promise.all(backendIds().flatMap(backend => accountRows(backend).map(async ({ account }) => {
+        const models = await modelsOf(backend, account).catch(() => null);
+        // 読み直しに失敗した（null）ときは、取れていた一覧を残す（空で上書きしない）。面の操作で読み直しが打ち切られても、取れた一覧は残す
+        if (models == null) { nextFailed.add(keyOf(backend, account)); return; }
+        store.catalog.set(keyOf(backend, account), models);
+      })));
+      if (!mountedRef.current) return;
+      const nextCat = new Map(store.catalog);
       catalogRef.current = nextCat;
       setCatalog(nextCat);
       setCatalogFailed(nextFailed);
+      if (serial !== requestRef.current) return;
       setLoading(false);
       if (adding) {
         const first = backendIds().flatMap(b => alternatives(b, nextCat))[0];
@@ -345,14 +373,16 @@ function CandidatePickerPopover({
       } else if (currentRef.current) {
         void change(currentRef.current, nextCat, true);
       }
-    });
-    return () => { requestRef.current++; };
+    })();
+    return () => { mountedRef.current = false; requestRef.current++; };
   }, []);
 
   const id = adding ? draft : currentCandidate;
   const { backend, account: rawAccount, model, endpoint = null } = splitCandidate(id || '');
   const account = rawAccount ?? '';
   const models = modelsFor(backend, account);
+  /** このエージェント・アカウントのモデルの一覧がまだ無い間だけ、モデル・強さの欄を骨組みにする */
+  const catalogPending = loading && !catalogKnown(backend, account);
   const currentModels: Loose = Object.fromEntries(Object.entries(models).map(([modelId, entry]) => [
     modelId, entry?.family && entry.level
       ? { ...entry, label: [entry.label ?? modelId, entry.level].join(t('routing.line.join')) } : entry,
@@ -385,9 +415,13 @@ function CandidatePickerPopover({
     return Number.isFinite(week?.usedPercent) ? { used: week.usedPercent, high: week.usedPercent >= data.settings.avoidPercent } : null;
   };
 
-  const blocked = (kind: 'agent' | 'endpoint' | 'account' | 'model', value: string): string | null => {
-    if (loading) return t('composer.model.loading');
+  const present = new Set(agents());
+  const blocked = (kind: 'agent' | 'endpoint' | 'account' | 'model', value: string): string | true | null => {
+    // 読み込み中は待ちの文言を出さず、行を薄くして選べなくするだけ（骨組みがモデルの欄に出る）
+    if (loading) return true;
     if (kind === 'agent') {
+      // 一覧に今は無いが、前に見た・保存してある候補のエージェント: 消さずに、選べない行として残す
+      if (present.size && !present.has(value)) return t('routing.unavailable.not_installed');
       if (alternatives(value).length) return null;
       return accountRows(value).some(a => Object.keys(modelsFor(value, a.account)).some(Boolean))
         ? duplicateText() : t('routing.settings.noModels');
@@ -462,7 +496,16 @@ function CandidatePickerPopover({
 
   function renderEffortRow() {
     if (!stops.length || effortDisabled) {
-      const why = effortPending || (loading && !catalogCap) ? t('composer.effort.loading') : finalEfforts?.['']?.reason ?? t('composer.effort.none');
+      // 待ちの一言は画面に出さず、場所取りの骨組みにする（一言は読み上げの名前にだけ残す）
+      if (effortPending || (catalogPending && !catalogCap)) {
+        return <div className="prow erow" data-key="nav:effort" aria-disabled="true">
+          <span className="ic"><Glyph paths={GAUGE} /></span>
+          <span className="lb">{t('composer.effort.label')}</span>
+          <span className="evalue none rm-skel" role="status" aria-label={t('composer.effort.loading')} />
+          <span className="end" aria-hidden="true" />
+        </div>;
+      }
+      const why = finalEfforts?.['']?.reason ?? t('composer.effort.none');
       return <NavRow k="nav:effort" icon={<Glyph paths={GAUGE} />} label={t('composer.effort.label')} value={why} onClick={null} />;
     }
     const n = stops.length;
@@ -497,10 +540,12 @@ function CandidatePickerPopover({
   }
 
   function renderModelView() {
-    if (loading && !epRow) {
+    if (catalogPending && !epRow) {
       return <div className="view-in">
         <BackHead title={t('composer.model.title')} back={() => { setView('top'); setQ(''); }} />
-        <p className="pnote">{t('composer.model.loading')}</p>
+        <div className="cskel" role="status" aria-busy="true" aria-label={t('composer.model.loading')}>
+          {[0, 1, 2].map(i => <span key={i} className="cskel-row" aria-hidden="true" />)}
+        </div>
       </div>;
     }
     const chooseModel = (m: string) => {
@@ -582,7 +627,7 @@ function CandidatePickerPopover({
 
   const modelValue = epRow
     ? compatModelLabel(model || epRow.roles?.main || '').text || t('conn.endpointDefault')
-    : loading ? '…'
+    : catalogPending ? <span className="rm-skel" role="status" aria-label={t('composer.model.loading')} />
       : model ? (modelName(backend, model, account) || currentModels[model]?.label || model)
         : t('chat.next.useDefault');
   const curConn = connItems.find(o => o.key === connSelKey);
@@ -648,7 +693,7 @@ function CandidatePickerPopover({
 
 export function RoutingLevels({
   data, save, showMenu, labelOf, modelsOf, modelName,
-  agents = () => [], openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint,
+  agents = () => [], reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint,
   loadEfforts, announceOrder = () => {}, refreshUsage = async () => {}, workingDirectory = () => '',
   allowDefault = false, minCandidates = 0, portalContainer,
 }: RoutingLevelsProps) {
@@ -666,6 +711,8 @@ export function RoutingLevels({
   const focusRefs = useRef(new Map<string, HTMLElement | null>());
   const renameInputRef = useRef<HTMLInputElement>(null);
   const renameDoneRef = useRef(false);
+  // 候補の面を開き直しても残す（見たことのあるエージェント・読めたモデルの一覧）
+  const pickerStore = useRef<PickerStore>({ backends: new Set(), catalog: new Map() });
 
   const registerFocus = (key: string) => (node: HTMLElement | null) => {
     if (node) focusRefs.current.set(key, node);
@@ -745,7 +792,12 @@ export function RoutingLevels({
     await refreshUsage();
   }
 
+  /** 使用量・インストール・アカウントをまだ読んでいない間（起動の直後。サーバーの usageRead が false）。候補は「使えない」のではなく「未確認」 */
+  const unread = data?.usageRead === false && data?.settings?.enabled !== false;
+
   function candidateUsageLines(candidate: string): { st: Loose | null; lines: RoutingUsageLine[] } {
+    // まだ読んでいない間は、使えない・アカウントなしなどの判定を出さず、骨組みの 1 行だけ（読めたら描き直す）
+    if (unread) return { st: null, lines: [{ pending: true, text: t('routing.settings.loading') }] };
     const st = stateOf(candidate);
     const parsed = splitCandidate(candidate);
     const join = t('routing.line.join');
@@ -757,6 +809,7 @@ export function RoutingLevels({
         st,
         lines: [{
           text: sub.join(join),
+          off: Boolean(st && !st.usable),
           ...(epId ? {
             check: {
               label: rechecking === epId ? t('compat.checking') : t('routing.settings.recheck'),
@@ -783,6 +836,7 @@ export function RoutingLevels({
       lines: [{
         text: (st?.modelNotListed ? '⚠ ' : '') + sub.join(join),
         strong: Boolean(st?.modelNotListed),
+        off: Boolean(st && !st.usable),
         ...(relogin ? {
           login: {
             label: t('routing.settings.relogin'),
@@ -1110,6 +1164,8 @@ export function RoutingLevels({
       modelsOf={modelsOf}
       modelName={modelName}
       agents={agents}
+      reloadAgents={reloadAgents}
+      store={pickerStore.current}
       openConns={openConns}
       loadEfforts={loadEfforts}
       workingDirectory={workingDirectory}

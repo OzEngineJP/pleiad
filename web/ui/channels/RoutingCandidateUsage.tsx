@@ -14,6 +14,10 @@ export type RoutingUsageLine = {
   strong?: boolean;
   login?: RoutingUsageAction;
   check?: RoutingUsageAction;
+  /** まだ読んでいない（起動の直後）。文字の代わりに場所取りの骨組みを出し、text は読み上げの名前にだけ使う */
+  pending?: boolean;
+  /** 使えない候補。薄い字に印の絵を添え、理由（text）はホバーと読み上げで伝える */
+  off?: boolean;
 };
 
 function RoutingAction({ action, recheck = false }: { action: RoutingUsageAction; recheck?: boolean }) {
@@ -23,10 +27,17 @@ function RoutingAction({ action, recheck = false }: { action: RoutingUsageAction
   </Button>;
 }
 
+/** 使えない候補の印（丸に斜線。色は字に合わせる） */
+function OffMark() {
+  return <svg className="i rt-off-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M5.6 5.6l12.8 12.8" /></svg>;
+}
+
 export function RoutingCandidateUsageLines({ lines, separator }: { lines: RoutingUsageLine[]; separator: string }) {
-  return <>{lines.map(({ text, strong, login, check }, index) =>
-    <small className={strong ? 'rt-strong' : undefined} key={index}>
-      {text}{login && <>{separator}<RoutingAction action={login} /></>}
+  return <>{lines.map(({ text, strong, login, check, pending, off }, index) => pending
+    ? <small className="rt-pending" key={index}><span className="rm-skel" role="img" aria-label={text} /></small>
+    : <small className={[strong && 'rt-strong', off && 'rt-off'].filter(Boolean).join(' ') || undefined}
+      title={off ? text : undefined} key={index}>
+      {off && <OffMark />}{text}{login && <>{separator}<RoutingAction action={login} /></>}
       {check && <>{separator}<RoutingAction action={check} recheck /></>}
     </small>,
   )}</>;

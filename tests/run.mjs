@@ -508,6 +508,8 @@ const SUITES = [
   './unit/server-delegation-retry.mjs',
   // 依頼元が子のエージェント・モデル・思考の強さを pleiad_task_send で替える（走っている子・走っていない子・断る場合・記録）
   './unit/server-delegation-settings.mjs',
+  // 委譲の設定の保存: 古い版の画面からの保存を断る・保存と断りを履歴（routing-history.jsonl）に残す・履歴は上限で古い側を捨てる
+  './unit/server-routing-history.mjs',
   './unit/server-delegation-model-name.mjs',
   // 依頼元が子の Claude のアカウントを pleiad_delegate・pleiad_task_send の account で選ぶ（pleiad_usage の名前・断る場合・次のターンから・記録）
   './unit/server-delegate-account.mjs',

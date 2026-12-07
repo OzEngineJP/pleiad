@@ -1512,7 +1512,8 @@
         "reason": "変える理由（承認カードと記録に出る）。",
         "backend": "model・effort・mode をエージェントごとに覚えるときの id。",
         "scope": "書く範囲（account: どの PC でも・host: この PC・folder: そのフォルダー）。省くとこの PC（アカウントにしか置けない設定はアカウント）。置ける範囲は settings.get の scopes。",
-        "folder": "scope が folder のときのフォルダー（絶対パス）。"
+        "folder": "scope が folder のときのフォルダー（絶対パス）。",
+        "version": "先に読んだ設定を保存する画面だけが使う（delegationRouting）。settings.get が返した版。その間に設定が変わっていれば、保存せず STALE_SETTINGS で断る。"
       },
       "reset": {
         "summary": "1 つの範囲に置いた設定の値を消し、広い範囲の値（無ければ既定）に戻す。危険度はその設定の settings.set と同じ。",
