@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { tierText, skipText, usageSummary, splitCandidate, kindText } from '../../delegation-routing-view.mjs';
+import { shortTime } from '../../channels/bot-model.mjs';
 import { EFFORT_LEVELS, candidateEffort, tierEffort, withEffort } from '../../delegation-effort.mjs';
 import { moveItem } from '../../reorder.mjs';
 import { ROLES_BY_AGENT, KIND, KIND_LABEL } from '../../compat-presets.mjs';
@@ -772,7 +773,8 @@ export function RoutingLevels({
     if (st?.usable) {
       if (st.deferred) sub.push(t('routing.settings.lowHeadroom', { reason: skipText(st.reason) }));
       const u = usageSummary(st); if (u) sub.push(u);
-    } else if (st) sub.push(skipText(st.reason, st.detail));
+    // 上限で止まっているなら、理由の代わりにいつ解けるかを出す（使用量の札と同じ「… まで上限」）
+    } else if (st) sub.push(st.until ? t('usage.header.limitUntil', { time: shortTime(Date.parse(st.until)) }) : skipText(st.reason, st.detail));
     if (st?.modelNotListed) sub.push(skipText('model_unknown'));
     if (!sub.length) return { st, lines: [] };
     const relogin = scoped && parsed.account && st?.detail === 'no_token' ? parsed.account : '';

@@ -2208,6 +2208,11 @@ main.dropping #log{background:var(--surface-1)}
 .outbox-status-failed b { color: var(--ink-strong); }
 .outbox-status-failed button { font-size: 12px; padding: 1px 10px; }
 .outbox-status .hint { flex-basis: 100%; }
+/* 休みの送信待ちは、狭い画面で文を折り返して［いま送る］［取り消す］を両方見せる（広い画面の見た目は変えない） */
+@media (max-width:700px){
+  .outbox-status-resting { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .outbox-status-resting .btn { flex: none; }
+}
 /* まだ渡っていない発言（送信待ち・保留）。末尾に置き、一段明るい面にする（音声の送信待ち .vc-queued と同じ見た目） */
 .mw.notyet .m.user .body { background: var(--surface-1); }
 /* 送信予定（web/outbox.mjs の scheduleRow）。1 行に畳む。時刻が先で強い字、「あと 7 時間」と本文は弱い字。狭ければ操作は ⋯ にまとめる */

@@ -1,6 +1,6 @@
 // bot のページの決まりごと（web/channels/bot-model.mjs。DOM に触れない）: どのモードでフォルダーを限れないか（計画 §7.2-2）・
 // 承認モードの選び直し・使用量の字・記憶の出どころの行き先・フォルダーの足し引き。
-import { foldersUnlimited, validMode, onlyMode, sourceView, shortDate, shortTime, learnStatusView, newDraft, nextColor, toggleAccess, addFolder, removeFolder } from '../../web/channels/bot-model.mjs';
+import { foldersUnlimited, validMode, onlyMode, sourceView, shortDate, shortTime, restTime, learnStatusView, newDraft, nextColor, toggleAccess, addFolder, removeFolder } from '../../web/channels/bot-model.mjs';
 
 export const name = 'bot-page-model';
 export const title = 'bot のページ: 全部自動でフォルダーを限れないのは範囲 full だけ・承認モードの選び直し・使用量・出どころの行き先';
@@ -27,6 +27,7 @@ export default async function (t) {
 
   // 夜の記憶の整理の 1 行
   t.ok('時刻: 今日は HH:MM、ほかの日は M/D HH:MM', shortTime(new Date(2026, 9, 3, 2, 5).getTime(), now) === '02:05' && shortTime(new Date(2026, 9, 2, 23, 0).getTime(), now) === '10/2 23:00');
+  t.ok('休みの時刻: 今日は HH:MM、ほかの日は M/D、空なら空', restTime(new Date(2026, 9, 3, 13, 5).getTime(), now) === '13:05' && restTime(new Date(2026, 9, 13, 0, 0).getTime(), now) === '10/13' && restTime(null, now) === '' && restTime(0, now) === '');
   const keys = (v) => v.parts.map((p) => p.key).join();
   t.ok('整理: まだ走っていない・次の予定', keys(learnStatusView({ lastRunAt: null, lastResult: null, nextAt: now + 3600000, paused: false }, now)) === 'never,next');
   const ran = learnStatusView({ lastRunAt: now - 3600000, lastResult: { at: now - 3600000, read: 4, changed: 3, deferred: 1 }, nextAt: now + 86400000, paused: false }, now);

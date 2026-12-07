@@ -302,7 +302,8 @@ export const channelOps = [
     // bot へ届く前の人の投稿（送信待ちの行）。画面の道具
     id: 'channels.pending', summary: D('pending', 'summary'), risk: 'read',
     input: z.object({ channelId: channelId('pending'), threadId: postId('pending', 'threadId') }),
-    output: z.object({ items: z.array(z.object({ postId: z.string(), botIds: z.array(z.string()) })) }),
+    output: z.object({ items: z.array(z.object({ postId: z.string(), botIds: z.array(z.string()),
+      resting: z.boolean().optional(), until: z.number().nullable().optional() })) }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: async (ctx, args) => (ctx.pendingPosts ? ctx.pendingPosts(args) : { items: [] }),
   }),

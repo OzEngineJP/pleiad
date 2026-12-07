@@ -119,6 +119,10 @@
   grid-column:3 / 5;grid-row:1;text-align:right;font:400 var(--side-detail) var(--font);color:var(--ink-weak);
 }
 #groups .botsec-head > .row-more{grid-column:5;grid-row:1;width:100%;height:100%;margin:0}
+/* bot の行の時刻の札は 1 行に収める。足りないときは名前の方を「…」で切る（⋮ のある行・ない行・今日でない日付も同じ） */
+#groups .botsec-head{grid-template-columns:20px minmax(0,1fr) 18px minmax(36px,max-content) var(--side-action)}
+#groups .botsec-head .grp-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#groups .botsec-head > .sidebar-mark-mount > .row-when{white-space:nowrap}
 #groups .side-add-row > svg.i{width:14px;height:14px;justify-self:center;color:var(--ink-weak)}
 .side-disclosure{display:grid;place-items:center;color:var(--ink-weak);width:20px}
 .side-disclosure > *{grid-area:1/1;transition:opacity var(--dur-fast) var(--ease-out)}

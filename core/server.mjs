@@ -2371,7 +2371,11 @@ const routingUsage = createUsageMonitor({
   // ほかのエージェントはこれまでどおり、ログインの確認（agy はこれで一覧を覚える）だけ。方針は createUsageWarm（core/delegation-usage.mjs）
   warm: createUsageWarm({ warmModels: b => warmBackendModels(b, os.homedir()) }),
   claudeIdentities: () => claudeAccounts.identities(),
-  onChange: () => emitGlobal({ type: 'delegationRoutingChanged', change: 'usage', sessionId: null }),
+  onChange: () => {
+    emitGlobal({ type: 'delegationRoutingChanged', change: 'usage', sessionId: null });
+    // 使用量を読み直したら、休憩中の bot の候補も見直す（1 つでも使えれば休みを解く）
+    void botHost?.recheckResting?.({});
+  },
 });
 // 取り始めるのは待ち受けてから（announce）。onChange が画面へ配るので、runtime ができる前に呼ばない。
 // PLEIAD_ROUTING_USAGE=off なら定期的には取らない（テストの既定。agy などの子プロセスを勝手に起こさない）
@@ -2630,7 +2634,9 @@ const botSlots = {
       accept: async ({ candidate, backend, model, account, endpoint }) => ({ candidate, backend: backend.id, model: model || null, account, endpoint }) });
     if (picked) return { target: picked };
     const untils = skipped.map(row => Date.parse(row.until)).filter(Number.isFinite);
-    return { target: null, until: untils.length ? Math.min(...untils) : null };
+    // 使用量を読めない候補（互換の接続先など）が残っていれば、［再開］で 1 回だけ試せる
+    const unknown = skipped.some(row => !row.until && (row.reason === 'usage_unknown' || row.reason === 'usage_stale' || row.endpoint));
+    return { target: null, until: untils.length ? Math.min(...untils) : null, ...(unknown ? { unknown: true } : {}) };
   },
   held: slot => {
     const { backend, model, account } = botSlotOf(slot);
@@ -10712,7 +10718,7 @@ function makeBotHost() {
     getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
     routeBotSession, botSlots,
     botRoutingView: bot => delegationRoutingState(bot),
-    refreshBotRouting: () => { if (ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {}); },
+    refreshBotRouting: () => (ROUTING_USAGE_AUTO ? routingUsage.refresh() : Promise.resolve()),
     // bot のアカウントを検査する側（checkModelEffort）は、引けないアカウントを投げて断る。会話・心拍の側は、投げずに使えないバックエンドを受ける
     // （ログイン中の一覧へ黙って落とさない。保存済みの会話は読める）
     backendForAccount: async (backend, accountId) => !backend || !accountId || !accountKind(backend)
