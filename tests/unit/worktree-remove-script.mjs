@@ -21,7 +21,8 @@ export default async function (t) {
     await fs.writeFile(`${shared}/marker.txt`, 'keep me');
     await fs.writeFile(`${shared}/pkg/index.js`, 'module.exports = 1');
     const intact = async () => (await fs.readFile(`${shared}/marker.txt`, 'utf8').catch(() => null)) === 'keep me' && (await exists(`${shared}/pkg/index.js`));
-    const listed = (dir) => sh(repo, 'worktree', 'list', '--porcelain').includes(dir);
+    // 登録の有無は、最後の名前（wt-<id>）で見る。Windows の CI では一時フォルダーが短い名前（RUNNER~1）で、git は長い名前で返すため、パスの全体では当たらない
+    const listed = (dir) => sh(repo, 'worktree', 'list', '--porcelain').split(/\r?\n/).some((line) => line.startsWith('worktree ') && line.replace(/[\\/]+$/, '').split(/[\\/]/).pop() === dir.split(/[\\/]/).pop());
     // リンクを置いた worktree（直下の node_modules と、入れ子の mobile/node_modules）
     const make = async (id, { dirty = false } = {}) => {
       const dir = `${scratch}/wt-${id}`;
