@@ -149,6 +149,7 @@ const SUITES = [
   './unit/history-open.mjs',
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
+  './unit/workspace-switch.mjs',
   './unit/server-session-list-delta.mjs',
   // 組織を選んだデスクトップ: 種類の覚え直しを一覧が待たない・作る会話に所が付き、一覧と検索が狭まる（偽の Plus）
   './unit/desktop-workspace-kind.mjs',

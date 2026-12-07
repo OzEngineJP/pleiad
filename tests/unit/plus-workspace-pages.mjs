@@ -55,7 +55,10 @@ async function workspaceSwitchTests(t) {
   // ワークスペースごとの前の会話。起こし直しは、ファイルから読み直す新しい保管で確かめる
   const lastFile = path.join(root, 'workspace-last.json');
   let last = createLastConversations({ file: lastFile });
-  const relay = () => createPlusWorkspacePages({ session, selection: createWorkspaceSelection({ file }), lastConversation: id => last.get(id) });
+  // 切り替えの後にホストが受け取る知らせ（画面の一覧の取り直しの合図）
+  const switches = [];
+  const relay = () => createPlusWorkspacePages({ session, selection: createWorkspaceSelection({ file }), lastConversation: id => last.get(id),
+    onSwitch: switched => switches.push(switched) });
   const code = async promise => promise.then(() => undefined, error => relayErrorOf(error).code);
   try {
     let pages = relay();
@@ -98,7 +101,12 @@ async function workspaceSwitchTests(t) {
     fake.withStore(store => store.createPage({ parentId: null, title: 'Acme の資料', position: 0, requestId: randomUUID() }), acme);
     const selected = await pages.run('selectWorkspace', { id: acme.tenantId });
     t.ok('組織を選ぶと current が変わり、key も変わる（画面はこれで今の所が変わったと知る）',
-      selected.current === acme.tenantId && selected.key === 'user-1:' + acme.tenantId && (await pages.run('workspaces', {})).current === acme.tenantId);
+      selected.current === acme.tenantId && selected.key === 'user-1:' + acme.tenantId && typeof selected.switchId === 'number'
+      && (await pages.run('workspaces', {})).current === acme.tenantId);
+    t.ok('切り替えが通った後、選んだ所・種類・前の会話（まだ無ければ null）をホストに知らせる（画面が一覧を読み直す合図）',
+      switches.at(-1)?.tenantId === acme.tenantId && switches.at(-1)?.kind === 'organization'
+      && Object.hasOwn(switches.at(-1) ?? {}, 'lastSessionId') && switches.at(-1)?.lastSessionId === null
+      && switches.at(-1)?.switchId === selected.switchId);
     const acmeTree = await pages.run('listPages', { all: true });
     t.ok('選んだ組織のページだけが一覧に出る（個人のページは出ない）', acmeTree.map(page => page.title).join() === 'Acme の資料');
     const orgPage = await pages.run('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '組織で作った' });
@@ -206,7 +214,53 @@ async function workspaceSwitchTests(t) {
     t.ok('個人に切り替えると個人の前の会話が載り、会話に付けるワークスペースは個人（null）になる',
       toPersonal.lastSessionId === 'conv-personal' && JSON.parse(fs.readFileSync(file, 'utf8')).kind === 'personal'
       && createWorkspaceSelection({ file }).conversationWorkspace('user-1') === null);
+    t.ok('切り替えの知らせにも、その所で前に開いていた会話が載る（画面が開き直せる）',
+      switches.at(-1)?.tenantId === fake.state.tenantId && switches.at(-1)?.kind === 'personal' && switches.at(-1)?.lastSessionId === 'conv-personal');
     t.ok('組織に戻すと組織の前の会話が載る', (await pages.run('selectWorkspace', { id: acme.tenantId })).lastSessionId === 'conv-acme');
+
+    // 素早く 2 回: 先の切り替えの範囲の読み込みを遅らせ、後の切り替えが先に終わっても、知らせは最後の 1 回だけ
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let held = false;
+    const slowSession = { status: session.status, client: { request: async (method, requestPath, options) => {
+      if (!held && requestPath === `/v1/tenants/${acme.tenantId}/workspace`) { held = true; await gate; }
+      return session.client.request(method, requestPath, options);
+    } } };
+    const raced = [];
+    const racePages = createPlusWorkspacePages({ session: slowSession, selection: createWorkspaceSelection({ file }),
+      lastConversation: id => last.get(id), onSwitch: switched => raced.push(switched) });
+    const first = racePages.run('selectWorkspace', { id: acme.tenantId });
+    const second = racePages.run('selectWorkspace', { id: beta.tenantId });
+    await second;
+    release();
+    await first;
+    t.ok('素早く 2 回切り替えたら、先の切り替えが後から返っても知らせは最後の 1 回だけ（古い答えで上書きしない）',
+      raced.length === 1 && raced[0].tenantId === beta.tenantId && typeof raced[0].switchId === 'number'
+      && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === beta.tenantId);
+
+    // 一覧（GET /v1/tenants）の答えの順を入れ替える: 先の切り替えの一覧を遅らせ、後の切り替えが先に終わってから古い答えを返す。
+    // 古い答えは選び（plus-workspace.json）も範囲（/workspace を開く呼び出し）も変えない
+    let releaseTenants;
+    const tenantsGate = new Promise(resolve => { releaseTenants = resolve; });
+    let heldTenants = false;
+    const opened = [];
+    const slowTenantsSession = { status: session.status, client: { request: async (method, requestPath, options) => {
+      if (!heldTenants && requestPath === '/v1/tenants') { heldTenants = true; await tenantsGate; }
+      if (requestPath.endsWith('/workspace')) opened.push(requestPath);
+      return session.client.request(method, requestPath, options);
+    } } };
+    const racedTenants = [];
+    const raceTenantPages = createPlusWorkspacePages({ session: slowTenantsSession, selection: createWorkspaceSelection({ file }),
+      lastConversation: id => last.get(id), onSwitch: switched => racedTenants.push(switched) });
+    const staleSwitch = raceTenantPages.run('selectWorkspace', { id: acme.tenantId });
+    const latestSwitch = raceTenantPages.run('selectWorkspace', { id: beta.tenantId });
+    await latestSwitch;
+    releaseTenants();
+    await staleSwitch;
+    t.ok('一覧の答えが後から届いても、古い切り替えは選びも範囲も上書きしない（最後の切り替えが勝つ）',
+      JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === beta.tenantId
+      && racedTenants.length === 1 && racedTenants[0].tenantId === beta.tenantId
+      && opened.length === 1 && opened[0].includes(beta.tenantId));
 
     // 役割: ゲストは読むだけ。画面に作る・消す・動かす入口を出さない印を返す
     const memberCaps = await pages.run('capabilities', {});

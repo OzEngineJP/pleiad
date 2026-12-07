@@ -4,6 +4,8 @@ import { t } from './i18n.mjs';
 import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
 import { childRoute } from './child-route.mjs';
+import { desktopHost } from './link-open.mjs';
+import { workspaceSwitchDetail } from './workspace-switch.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
 
@@ -411,6 +413,14 @@ export function createClientSessionList(ports) {
   }
 
   function receiveSessionsChanged(event) {
+    if (event.workspaceSwitch) {
+      // 同じ PC のほかの窓にも届く。切り替えた窓と同じ開き直しの道へ流す（ブラウザー版・リモートの窓は自分の所の鍵が
+      // 違うので流さない。切り替えた窓自身は switchId で重複を捨てる）
+      const detail = workspaceSwitchDetail(event.workspaceSwitch);
+      if (detail && desktopHost() && typeof document !== 'undefined') {
+        document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail }));
+      }
+    }
     if (event.places) {
       if (applySessionListDelta({ rows: event.places, existingOnly: true })) renderSessions();
       return;

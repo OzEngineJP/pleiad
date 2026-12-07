@@ -2101,6 +2101,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; save(); render(); };
+  // ワークスペースを切り替えたら絞り込みを全部外す（前のワークスペースの条件で新しい一覧を隠さない。検索の追加条件も戻す）
+  document.addEventListener("pleiad:workspace-switched", () => {
+    filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.host = undefined;
+    scope.speaker = "any"; scope.delegated = false; scope.tools = false;
+    save(); render();
+  }, listen);
   if ($("newSession")) $("newSession").onclick = newChat;
   // 一覧の空白の右クリック（行や見出しの上は各自のメニュー）
   root.oncontextmenu = (e) => {
