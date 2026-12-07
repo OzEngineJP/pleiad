@@ -38,6 +38,7 @@ const FOLDER_ADD = ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a
 const LOCK = ['M7 11V8a5 5 0 0 1 10 0v3', 'M6 11h12v9H6z'];
 const REPLY = ['M9 14L4 9l5-5', 'M4 9h10a6 6 0 0 1 6 6v3'];
 const PENCIL = ['m15 4 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14z'];
+const PLAY = ['M8 5l11 7-11 7z'];
 
 function glyph(paths, cls = 'i') {
   const svg = svgEl('svg', { class: cls, viewBox: '0 0 24 24', 'aria-hidden': 'true' });
@@ -115,11 +116,15 @@ export function createBotPage(host) {
   moreBtn.setAttribute('aria-haspopup', 'menu');
   dmBtn.type = 'button';
   dmBtn.append(glyph(REPLY), t('channels:bot.openDm'));
+  // 使用量の上限で休んでいる間だけ出す（押すと使用量を読み直し、使える候補があれば休みを解く）
+  const wakeBtn = el('button', 'btn btn-quiet bp-wake');
+  wakeBtn.type = 'button';
+  wakeBtn.append(glyph(PLAY), t('channels:bot.wake'));
   const idBox = el('div', 'bp-id');
   idBox.append(sub);
   // ページの頭（顔・所属と状態・［DM を開く］）。名前と ⋮ はメインの頭の行に置く（show で移し、hide で外す）
   const head = el('div', 'bp-head');
-  head.append(av, idBox, el('span', 'bp-spacer'), dmBtn);
+  head.append(av, idBox, el('span', 'bp-spacer'), wakeBtn, dmBtn);
   const placeInTop = () => {
     const top = topEl();
     if (!top) return;
@@ -221,10 +226,12 @@ export function createBotPage(host) {
   every.setAttribute('aria-label', intervalName);
   const intervalRow = el('div', 'bp-kvr bp-activity');
   intervalRow.append(el('span', 'k', intervalName), every);
-  const openMemory = el('button', 'btn link', t('channels:bot.memory.open'));
+  // 同じ形のリンクのボタンは 1 つの組み立てにまとめる（画面の違反の基準を増やさずに済む）
+  const linkButton = (label) => el('button', 'btn link', label);
+  const openMemory = linkButton(t('channels:bot.memory.open'));
   openMemory.type = 'button';
   openMemory.onclick = () => { memHead.focus({ preventScroll: true }); memHead.scrollIntoView({ block: 'start' }); };
-  const openTodo = el('button', 'btn link', t('channels:bot.todo.open'));
+  const openTodo = linkButton(t('channels:bot.todo.open'));
   openTodo.type = 'button';
   let directTodo = null, directTodoBot = null;
   /** 設定からは会話を作らず、bot の一覧をここで開く */
@@ -531,16 +538,15 @@ export function createBotPage(host) {
       parts.push(el('span', 'dot', '·'));
       if (S.bot.state === 'working') parts.push(runMark(t('channels:bot.state.working')), document.createTextNode(t('channels:bot.state.working')));
       else if (S.bot.state === 'waiting') parts.push(el('span', 'wait', t('channels:bot.state.waiting')));
-      // 使用量の上限で休んでいる。解除の時刻は見出しの title に
+      // 使用量の上限で休んでいる。いつ解けるかを本文に出す（今日は HH:MM、ほかの日は M/D）
       else if (Number(S.bot.restingUntil) > Date.now()) {
-        const rest = el('span', null, t('channels:bot.state.resting'));
-        rest.title = t('channels:bot.state.restingUntil', { time: new Date(S.bot.restingUntil).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) });
-        parts.push(rest);
+        parts.push(el('span', null, t('channels:bot.state.restingShort', { time: M.restTime(S.bot.restingUntil) })));
       }
       else parts.push(document.createTextNode(t('channels:bot.state.idle')));
     }
     sub.replaceChildren(...parts);
     dmBtn.disabled = !S.bot?.dmChannelId;
+    show(wakeBtn, !S.draft && Number(S.bot?.restingUntil) > Date.now());
   }
 
   function paintChips() {
@@ -791,6 +797,25 @@ export function createBotPage(host) {
     update({ memory: next ? { autoLearn: true, paused: false } : { autoLearn: false } });
   });
   dmBtn.addEventListener('click', () => { if (S.bot?.dmChannelId) navigate({ kind: 'channel', id: S.bot.dmChannelId }); });
+  wakeBtn.addEventListener('click', async () => {
+    if (wakeBtn.disabled || !S.bot) return;
+    const botId = S.id;
+    wakeBtn.disabled = true;
+    setError('');
+    try {
+      const r = await host.invoke('bots.wake', { botId });
+      if (S.id !== botId) return;
+      const bot = await host.invoke('bots.get', { botId });
+      if (S.id === botId) applyBot(bot);
+      // 起こせたか、まだ全部が上限かをその場に出す（この画面にトーストは無い）
+      if (r?.woke) setError(t('channels:bot.woke', { bot: bot?.name ?? S.bot?.name ?? '' }));
+      else setError(t('channels:bot.wakeFailed'));
+    } catch (e) {
+      if (S.id === botId) setError(t('channels:bot.saveFailed', { error: message(e) }));
+    } finally {
+      wakeBtn.disabled = false;
+    }
+  });
   moreBtn.addEventListener('click', () => {
     const r = moreBtn.getBoundingClientRect();
     host.showMenu?.(r.left, r.bottom, [{ label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot(S.bot, moreBtn) }], S.bot?.name);

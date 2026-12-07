@@ -383,6 +383,9 @@ export const DATA_WRITES = [
     { name: 'bots.json', limit: 'bot の定義。人が 1 件ずつ作る（1 件の大きさは NAME_MAX=32 字・PERSONA_MAX_CHARS=6000 字・FOLDERS_MAX=20・SEND_TARGETS_MAX=100。件数の上限はコードに無いが、通常は数個から数十）', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },
     { name: 'bots.memory-seeded（bots.json の隣の印）', limit: '固定の小ささ（写し終えた時刻の 1 行）。1 つの置き場に 1 ファイルで、1 回だけ書く', reason: '全体の記憶の設定を bot ごとへ写し終えた印。旧版が bots.json を書き直しても、止めた bot が全体の設定から ON に戻らないようにする' },
   ] },
+  { file: 'core/bots/resting.mjs', sites: 1, targets: [
+    { name: 'channels/resting.json', limit: '休んでいる bot（bot ごとに 1 件・知らせた場所）と送信待ち（KEEP_WAITING=200 件まで）', reason: '休憩中と、休みの間に届いた @ の送信待ちを、開き直しても残すための記録。変更のたびに丸ごと書くが、大きさは bot の数と 200 件に収まる' },
+  ] },
   { file: 'core/bots/service.mjs', sites: 1, targets: [
     { name: 'uploads/bot-icons/<botId>-<random>.(png|jpg|webp)', limit: 'マジックバイトを確かめた PNG・JPEG・WebP を ICON_INPUT_MAX=1MiB まで写す。画面からの画像は送信前に 256×256 WebP に縮小する。bot ごとに現行の 1 枚だけ保持する', reason: 'bot の画像アイコンの写し。保存成功後に古い写しを消す' },
   ] },

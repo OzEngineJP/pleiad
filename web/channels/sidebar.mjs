@@ -148,7 +148,10 @@ export function createSidebar(host, getTabs) {
 
   function botMenu(b, x, y, opener, options) {
     const dm = S.channels.find(channel => channel.id === b.dmChannelId);
+    // 休んでいる間だけ、先頭に「再開する」（使用量を読み直し、使える候補があれば休みを解く）
+    const resting = botState(b, live()) === 'resting';
     (host.showSidebarMenu ?? host.showMenu)?.(x, y, [
+      ...(resting ? [{ label: t('channels:side.wakeBot'), onClick: () => host.invoke('bots.wake', { botId: b.id }) }, { sep: true }] : []),
       ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), onClick: () => navigate({ kind: 'channel', id: b.dmChannelId }) }] : []),
       ...(dm ? [{ label: t('channels:side.dmSettings'), onClick: () => host.openChannelSettings(dm, opener) }] : []),
       { label: t('channels:side.openBot'), onClick: () => navigate({ kind: 'bot', id: b.id }) },

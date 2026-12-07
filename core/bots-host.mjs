@@ -182,6 +182,8 @@ export function createBotHost(deps) {
   };
   // bots.overview の restingUntil（使用量の上限で休憩中）は dispatch が持つ
   host.restingUntil = (bot) => dispatch.restingUntil(bot);
+  // bots.wake（［再開］）は service → ここ → dispatch の順に届く。service は host だけを見るので、dispatch を作った後で渡す
+  host.wakeBot = (botId) => dispatch.wakeBot(botId);
   // ---- routines（R1）
   const routines = createRoutineService({ dataDir, channels, bots, dispatch, host, emit, clock: routinesClock });
   // ---- memory learner（L1。利用者のルーティン一覧には置かない）
@@ -256,7 +258,9 @@ export function createBotHost(deps) {
       },
       // 送信待ちの投稿（channels.pending・channels.withdrawPending）
       pendingPosts: (args) => dispatch.pendingPosts(args),
-      withdrawPending: (args) => dispatch.withdrawPending(args) }),
+      withdrawPending: (args) => dispatch.withdrawPending(args),
+      wakeBot: (botId) => dispatch.wakeBot(botId),
+      restingRecheck: (options) => dispatch.recheckResting(options) }),
     // 人格とフォルダーは bots（S2）、末尾の notes は dispatch（S4。記憶の差分など）。bot の会話でなければどちらも空
     turnExtras: guard('turnExtras', async (turn) => {
       const setup = await bots.turnSetup(turn);
@@ -281,6 +285,9 @@ export function createBotHost(deps) {
     }, []),
     // bot の会話が、使用量の上限で休んでいる枠に乗っていれば解除の時刻（ms）。壊れても「休んでいない」にする（通知を止めっぱなしにしない）
     restingSession: guard('restingSession', (sessionId) => dispatch.restingSession(sessionId), null),
+    // 休みが解けたか・使用量の読み直しの後に休み中の bot を見直す（core/server.mjs の routingUsage・restingChanged）
+    wakeBot: (botId) => dispatch.wakeBot(botId),
+    restingRecheck: (options) => dispatch.recheckResting(options),
     onTurnEvent: guard('onTurnEvent', (turn, event, options) => dispatch.onTurnEvent(turn, event, options)),
     onTurnReplayEnd: guard('onTurnReplayEnd', (turn) => dispatch.onTurnReplayEnd(turn)),
     // ターンの投稿を確定した後で、ルーティンの実行なら根の投稿の状態（終了・要確認・失敗・止めた）を決める

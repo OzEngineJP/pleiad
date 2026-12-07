@@ -7,6 +7,7 @@
 // 部品の口（web/channels/index.mjs）: openThread(channelId, threadId)・show(view)・hide()・onEvent(ev)・contextForPanel(anchor)。
 import { el } from '../dom.mjs';
 import { botIcon } from './bot-icon.mjs';
+import { restTime } from './bot-model.mjs';
 import { t } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
@@ -129,6 +130,7 @@ export function createThread(host) {
     schedules: () => (host.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.channelId && r.threadId === S.threadId).sort((a, b) => a.at - b.at),
     pending: () => S.pending.map((x) => ({ id: x.postId, text: S.index.get(x.postId)?.text ?? '' })).filter((x) => x.text),
     withdrawPending: (postId) => host.invoke('channels.withdrawPending', { channelId: S.channelId, postId }).then(() => refreshPending()),
+    sendPending: (postId) => sendPending(postId),
     edit: { target: (id) => resendTarget(id), send: (ctx) => resendSend(ctx), branch: (ctx) => resendBranch(ctx), decorate: (id, on, tail) => resendDecorate(id, on, tail), locate: (id) => resendLocate(id) },
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
   });
@@ -455,9 +457,11 @@ export function createThread(host) {
     // 送信の近道は、指で使う画面には出さない（Chats の入力欄と同じ）
     const keys = window.matchMedia?.('(pointer:coarse)').matches ? '' : ` · ${t('channels:feed.composer.sendKeys')}`;
     // 受ける bot に追従する: その bot が作業中なら「作業中でも届きます」、そうでなければ「〜に届きます」
-    const text = to && live.some((b) => b.id === to.id) ? t('channels:thread.composer.working', { name: to.name })
+    // 休んでいる bot に届くなら、いつ休みが明けるかを出す
+    const rest = to && Number(to.restingUntil) > Date.now() ? t('channels:thread.composer.resting', { name: to.name, time: restTime(to.restingUntil) }) : null;
+    const text = rest ?? (to && live.some((b) => b.id === to.id) ? t('channels:thread.composer.working', { name: to.name })
       : to ? t('channels:thread.composer.to', { name: to.name })
-        : live.length === 1 ? t('channels:thread.composer.working', { name: live[0].name }) : t('channels:thread.composer.placeholder');
+        : live.length === 1 ? t('channels:thread.composer.working', { name: live[0].name }) : t('channels:thread.composer.placeholder'));
     composer.setPlaceholder(text + keys);
     composer.refresh();
   }
@@ -681,9 +685,13 @@ export function createThread(host) {
     const bodyEl = main.querySelector('.post-body');
     let below = bodyEl;
     // bot へ届く前のあなたの投稿: 本文の下の 1 行（送信中 ＋［編集］［取り消す］。Chats の送信待ちの吹き出しと同じ。入力欄の上のカードは無い）
-    if (S.pending.some((x) => x.postId === p.id)) {
-      const line = el('div', 'outbox-status');
-      host.projectTool.unsentMessage(line, { kind: 'queued', act: { edit: () => composer.pendingAction(p.id, 'edit'), cancel: () => composer.pendingAction(p.id, 'cancel') } });
+    const held = S.pending.find((x) => x.postId === p.id);
+    if (held) {
+      const line = el('div', held.resting ? 'outbox-status outbox-status-resting' : 'outbox-status');
+      // 休みの送信待ちは、明ける時刻と［いま送る］［取り消す］。それ以外は今までどおり［編集］［取り消す］
+      host.projectTool.unsentMessage(line, held.resting
+        ? { kind: 'queued', waiting: { reason: 'resting', ...(Number(held.until) > 0 ? { detail: restTime(held.until) } : {}) }, act: { retry: () => composer.pendingAction(p.id, 'send'), cancel: () => composer.pendingAction(p.id, 'cancel') } }
+        : { kind: 'queued', act: { edit: () => composer.pendingAction(p.id, 'edit'), cancel: () => composer.pendingAction(p.id, 'cancel') } });
       bodyEl.after(line);
       below = line;
     }
@@ -1062,6 +1070,14 @@ export function createThread(host) {
     composer.paintSchedules();
   }
   const refreshPendingSoon = () => { clearTimeout(pendingTimer); pendingTimer = setTimeout(refreshPending, 250); };
+  /** 休みの送信待ちの［いま送る］: 宛先の bot を起こして、待ちを読み直す（使えなければ待ちのまま残る） */
+  async function sendPending(postId) {
+    const item = S.pending.find((x) => x.postId === postId);
+    for (const botId of item?.botIds ?? []) {
+      try { await host.invoke('bots.wake', { botId }); } catch { /* 起こせなくても待ちは残る */ }
+    }
+    await refreshPending();
+  }
 
   // ---------------------------------------------------------------- `!` の行（宛先の bot の会話のシェル。Chats と同じ行の部品）
   const shells = el('div', 'th-shells col-lane');
@@ -1324,6 +1340,8 @@ export function createThread(host) {
       if (ev.removed) S.bots.delete(ev.removed);
       if (ev.bot) S.bots.set(ev.bot.id, shownBot(ev.bot, t));
       if (!S.threadId || !S.ready) return;
+      // 休みが解けた・入ったかもしれないので、送信待ちの行も読み直す
+      refreshPendingSoon();
       for (const p of S.posts) repaint(p.id);
       paintStop();
       paintPlaceholder();

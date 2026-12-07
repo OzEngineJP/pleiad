@@ -233,6 +233,18 @@ export const botOps = [
     }),
   }),
 
+  // 休憩中（使用量の上限）の bot を起こす。使用量を読み直し、使える候補があれば休みを解いて送信待ちを送る。
+  // 状態を変える操作なので人だけ（エージェントが上限の枠を勝手に使い始めないため）
+  defineOp({
+    id: 'bots.wake',
+    summary: 'agent:ops.bots.wake.summary',
+    risk: 'human-only',
+    input: z.object({ botId: z.string().min(1).max(100).describe(D('wake', 'botId')) }),
+    output: z.object({ woke: z.boolean(), restingUntil: z.number().nullable() }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: guarded(async (ctx, { botId }) => ctx.bots.wake({ botId })),
+  }),
+
   defineOp({
     id: 'bots.delete',
     summary: 'agent:ops.bots.delete.summary',

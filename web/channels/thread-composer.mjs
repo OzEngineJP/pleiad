@@ -52,7 +52,7 @@ const UNUSED = ['armedChip', 'draftSaved', 'resume', 'nextSettings',
  * @param {object} [o.edit] 「編集して再送信」の持ち分（web/composer/edit-mode.mjs の host）: target(id) → { time, tail } か null、send(ctx)、branch(ctx)、decorate(id, on, tail)、locate(id)
  */
 export function createThreadComposer({ host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview, replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
-  schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {}, edit: editHost = {}, nextActionScope, botOf }) {
+  schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {}, edit: editHost = {}, nextActionScope, botOf }) {
   const form = buildComposer(PREFIX);
   form.classList.add('th-composer');
   form.noValidate = true;
@@ -231,6 +231,8 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   // 送信待ち（bot へ届く前のあなたの投稿）は、その投稿の下の 1 行（web/channels/thread.mjs の decorate）。
   // ［編集］は取り下げて本文を入力欄へ戻す、［取り消す］は取り下げる
   const pendingAction = async (postId, name) => {
+    // ［いま送る］は取り下げずに、宛先を起こして送り直す（web/channels/thread.mjs の sendPending）
+    if (name === 'send') { await sendPending(postId); return; }
     const row = pending().find((p) => p.id === postId);
     await withdrawPending(postId);
     if (name === 'edit' && row) restoreOutboxText(row.text);

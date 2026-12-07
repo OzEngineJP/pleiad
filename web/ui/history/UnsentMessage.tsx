@@ -15,7 +15,7 @@ export type UnsentMessageProps = {
 function queuedLabel(wait?: Waiting | null) {
   if (wait?.reason === 'turn') return wait.detail === 'reserved' ? t('outbox.waitReply') : t('outbox.waitTurn');
   if (wait?.reason === 'order') return t('outbox.waitOrder');
-  if (wait?.reason === 'resting') return t('outbox.waitResting');
+  if (wait?.reason === 'resting') return wait.detail ? t('outbox.waitRestingAt', { time: wait.detail }) : t('outbox.waitResting');
   if (wait?.reason === 'preparing') return t('outbox.preparing');
   return t('chat.delivery.sending');
 }
@@ -24,8 +24,10 @@ export function UnsentMessage({ kind, waiting, error, act }: UnsentMessageProps)
   const pending = useRef(new Set<Operation>());
   const [busy, setBusy] = useState<Operation[]>([]);
   const [actionError, setActionError] = useState('');
-  const operations: Operation[] = [kind === 'queued' ? 'edit' : 'retry', 'cancel'];
-  const labels = { retry: t('outbox.retry'), edit: t('schedule.rowEdit'), cancel: t('outbox.cancel') };
+  // 休みの送信待ちは［いま送る］（retry）に出し、押すと宛先を起こして送り直す
+  const resting = kind === 'queued' && waiting?.reason === 'resting';
+  const operations: Operation[] = [resting ? 'retry' : kind === 'queued' ? 'edit' : 'retry', 'cancel'];
+  const labels = { retry: resting ? t('outbox.sendNow') : t('outbox.retry'), edit: t('schedule.rowEdit'), cancel: t('outbox.cancel') };
 
   async function run(operation: Operation, action: () => Promise<unknown>) {
     if (pending.current.has(operation)) return;

@@ -34,6 +34,12 @@ export function shortTime(at, now = Date.now()) {
   return date ? `${date} ${hm}` : hm;
 }
 
+/** 休みや上限が解ける時刻: 今日は「HH:MM」、ほかの日は「M/D」 */
+export function restTime(at, now = Date.now()) {
+  if (!(Number(at) > 0)) return '';
+  return shortDate(at, now) ?? shortTime(at, now);
+}
+
 /**
  * 夜の記憶の整理の様子（memory.learnStatus の返り）を、記憶の見出しの下の 1 行の材料にする。
  * 返りは辞書の部品の並び [{ key, params }]（channels:memory.learn.<key>）と、目立たせるか（warn: 失敗・飛ばした）。null は出さない

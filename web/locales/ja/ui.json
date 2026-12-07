@@ -3815,9 +3815,11 @@
     "waitReply": "送信待ち — 今の返答が終わると自動で送信",
     "waitOrder": "送信待ち — 前のメッセージが送られてから送信",
     "waitResting": "送信待ち — 使用量の上限の休みが明けると自動で送信",
+    "waitRestingAt": "送信待ち — {{time}} ごろ休みが明けると自動で送信",
     "preparing": "送信準備中",
     "unknownHint": "会話を確認してください。再送すると同じ指示が2回届くことがあります。",
     "retry": "再送する",
+    "sendNow": "いま送る",
     "cancel": "取り消す"
   },
   "onboarding": {

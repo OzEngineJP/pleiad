@@ -648,13 +648,18 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       return withActivity(botId, () => sessions.create({ bot: getBot(botId), channel, threadId, kind, routineId, rootText, backend, cwd, selection }));
     },
 
+    /** 休憩中の bot を起こす（［再開］）。使用量を読み直し、使えれば休みを解く */
+    async wake({ botId }) {
+      return host?.wakeBot ? host.wakeBot(botId) : { woke: false, restingUntil: null };
+    },
+
     async turnSetup(turn) {
       if (!host) return null;
       return botTurnSetup({ host, bots: service, turn });
     },
     instructions: botInstructions,
   };
-  for (const name of ['update', 'setMode', 'setAccount', 'setRouting']) {
+  for (const name of ['update', 'setMode', 'setAccount', 'setRouting', 'wake']) {
     if (!service[name]) continue;
     const fn = service[name];
     service[name] = (args, ...rest) => withActivity(args.botId, () => fn(args, ...rest));
