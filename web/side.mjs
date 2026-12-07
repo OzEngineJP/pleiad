@@ -1269,15 +1269,20 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** 今見えている項目（畳んだ状態の中の行は除く）。上から順 */
   const treeItems = () => logicalItems;
+  /**
+   * 指している項目へ送る。動かした位置を返す（分からなければ undefined、送った・送る予定なら null）。
+   * setFace は、これを古い保存位置で virtualizer へ上書きしないための判断に使う。
+   */
   function reveal(entry) {
     if (entry.item.external) {
       const current = activeNodes.get(entry.item.key);
-      if (current) return current.scrollIntoView({ block: "nearest" });
+      if (current) { current.scrollIntoView({ block: "nearest" }); return null; }
       requestAnimationFrame(() => {
         if (activeKey === entry.item.key) activeNodes.get(activeKey)?.scrollIntoView({ block: "nearest" });
       });
+      return viewport.reveal(entry.index) ?? null;
     }
-    viewport.reveal(entry.index);
+    return viewport.reveal(entry.index);
   }
 
   /** 一覧に入ったときに指す項目。開いている会話の行、見えなければ先頭の行 */
@@ -2374,13 +2379,20 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
       // repaint は、いま持っている一覧（last）でこの面を描いてよいなら false を返す（選んでいる行が変わっていないとき）
       if (!repaint || repaint(skeletal ? undefined : last.currentId) === false) render();
-      if (saved) { root.scrollTop = saved.scrollTop; scrollTopNow = saved.scrollTop; }
+      // 面を離れている間に一覧が短くなっていると、ブラウザーは保存位置を下端に詰める。
+      // 詰めた後の値を写しにも入れる（virtualizer へ詰める前の値を渡さない）。
+      if (saved) { const top = Math.min(saved.scrollTop, viewport.maxScroll?.() ?? saved.scrollTop); root.scrollTop = top; scrollTopNow = top; }
       // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
+      let revealed;
       if (saved && repaint && !dirty) {
         const selection = logicalItems.find(entry => entry.item.selected);
-        if (selection) reveal(selection);
+        if (selection) revealed = reveal(selection);
       }
-      viewport.syncScroll?.(scrollTopNow); if (face === "chats") onShown?.();
+      // reveal が動かしたときは、その位置を写しにして古い保存位置で上書きしない。
+      // 動かした位置が分からない（外部の行）ときも、古い値は渡さない。
+      if (typeof revealed === "number") scrollTopNow = revealed;
+      else if (revealed !== null) viewport.syncScroll?.(scrollTopNow);
+      if (face === "chats") onShown?.();
     },
     get face() { return face; },
     /**

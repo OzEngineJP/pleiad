@@ -58,9 +58,10 @@ const skeletonWidths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 2
 
 export function createSidebarViewport(root: { render(node: ReactNode): void; unmount(): void }, scroll: HTMLElement, store?: ReturnType<typeof createUiStore>) {
   let update: (layout: Layout) => void;
-  let reveal: (index: number) => void;
+  let reveal: (index: number) => number | undefined;
   let revealFrame = 0;
   let syncScroll: ((top?: number) => void) | undefined;
+  let maxScroll: (() => number) | undefined;
 
   function Viewport() {
     const [layout, setLayout] = useState<Layout>();
@@ -72,8 +73,14 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
       observeElementOffset(instance, callback) {
         const stop = observeElementOffset(instance, callback);
         // Moving the list between faces can reset scrollTop without a scroll event.
-        syncScroll = (top) => callback(top ?? scroll.scrollTop, false);
-        return () => { syncScroll = undefined; stop?.(); };
+        // 一覧が短くなった後は、保存していた位置が下端を超える。ブラウザーに詰められた結果と
+        // 写しがずれないよう、virtualizer が持っている全体の高さと窓の高さで詰めてから渡す。
+        maxScroll = () => {
+          const height = instance.scrollRect?.height ?? 0;
+          return height > 0 ? Math.max(0, instance.getTotalSize() + instance.options.scrollMargin - height) : Infinity;
+        };
+        syncScroll = (top) => callback(Math.min(Math.max(0, top ?? scroll.scrollTop), maxScroll()), false);
+        return () => { syncScroll = undefined; maxScroll = undefined; stop?.(); };
       },
       getItemKey: useCallback((index: number) => entries?.[index]?.key ?? index, [entries]),
       estimateSize: useCallback((index: number) => entries?.[index]?.size ?? 40, [entries]),
@@ -94,13 +101,21 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
         cancelAnimationFrame(revealFrame);
         const key = entries?.[index]?.key;
         if (key === undefined) return;
+        // 動かした位置を返す。呼び出し元（web/side.mjs の setFace）が、古い保存位置で
+        // virtualizer を上書きしないために使う。プログラムから動かした分は写しも更新する。
+        let moved: number | undefined;
         function move(attempt: number) {
           const position = virtual.getOffsetForIndex(index, 'auto');
           if (!position || virtual.options.getItemKey(index) !== key) return;
-          if (position[1] !== 'auto' && Math.abs(scroll.scrollTop - position[0]) > 1) virtual.scrollToOffset(position[0]);
+          if (position[1] !== 'auto' && Math.abs(scroll.scrollTop - position[0]) > 1) {
+            virtual.scrollToOffset(position[0]);
+            syncScroll?.(position[0]);
+            moved = position[0];
+          }
           if (attempt < 3) revealFrame = requestAnimationFrame(() => move(attempt + 1));
         }
         move(0);
+        return moved;
       };
     }, [entries, virtual]);
     useLayoutEffect(() => () => cancelAnimationFrame(revealFrame), []);
@@ -141,6 +156,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
     update: (layout: Layout) => flushSync(() => update(layout)),
     reveal: (index: number) => reveal(index),
     syncScroll: (top?: number) => syncScroll?.(top),
+    maxScroll: () => maxScroll?.() ?? Infinity,
     destroy: () => root.unmount(),
     createLists: (connect: Parameters<typeof createSidebarListSections>[1], scrollTop?: () => number) => createSidebarListSections(scroll, connect, scrollTop),
   };

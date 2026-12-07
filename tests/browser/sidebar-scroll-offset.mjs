@@ -16,6 +16,18 @@ try {
   const channels = page.locator('#faceChannels');
   const firstChatIndex = await groups.locator('.side-chat-row').first().getAttribute('data-index');
   assert.ok(firstChatIndex);
+  const selectedIndex = await groups.locator('.side-chat-row.sel').first().getAttribute('data-index');
+  assert.ok(selectedIndex, 'the current chat row is painted at the top');
+  // スクロールの知らせを止める（面の切り替えでブラウザーが位置を変えても virtualizer に届かない、を再現する）
+  const holdScrollEvents = () => groups.evaluate(node => {
+    window.__holdSideScroll = event => { if (event.target === node) event.stopImmediatePropagation(); };
+    document.addEventListener('scroll', window.__holdSideScroll, { capture: true });
+  });
+  const releaseScrollEvents = () => groups.evaluate(() => {
+    document.removeEventListener('scroll', window.__holdSideScroll, { capture: true });
+  });
+
+  // ---- 1: 保存位置 0 へ戻る
   await channels.click();
   await groups.locator('.chsec-head[data-key^="c:"]').first().waitFor();
   await groups.evaluate(node => { node.scrollTop = node.scrollHeight; });
@@ -23,12 +35,7 @@ try {
     const node = document.querySelector('#groups');
     return node.scrollTop > 600 && node.firstElementChild.matches('.side-window-spacer');
   });
-  // Reproduce a face switch that resets the browser's offset without informing the virtualizer.
-  await groups.evaluate(node => {
-    document.addEventListener('scroll', event => {
-      if (event.target === node) event.stopImmediatePropagation();
-    }, { capture: true });
-  });
+  await holdScrollEvents();
   await chats.click();
   await page.locator('#faceChats[aria-pressed="true"]').waitFor();
   await page.waitForFunction(index => {
@@ -36,8 +43,28 @@ try {
     const first = node.querySelector('.side-chat-row');
     return node.scrollTop === 0 && first?.dataset.index === index && !node.firstElementChild.matches('.side-window-spacer');
   }, firstChatIndex, { timeout: 5000 });
+  await releaseScrollEvents();
+
+  // ---- 2: 戻ったときに reveal が選択行まで動かした位置を、古い保存位置で上書きしない
+  await groups.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await page.waitForFunction(() => {
+    const node = document.querySelector('#groups');
+    const first = node.querySelector('.side-chat-row');
+    return node.scrollTop > 600 && first && Number(first.dataset.index) > 10;
+  });
+  assert.equal(await groups.locator(`.side-chat-row[data-index="${selectedIndex}"]`).count(), 0,
+    'the selected row is out of the window before switching');
+  // reveal が DOM を動かしても virtualizer には知らせない
+  await holdScrollEvents();
+  await channels.click();
+  await groups.locator('.chsec-head[data-key^="c:"]').first().waitFor();
+  await chats.click();
+  await page.locator('#faceChats[aria-pressed="true"]').waitFor();
+  await page.waitForFunction(index => !!document.querySelector(`#groups .side-chat-row[data-index="${index}"]`),
+    selectedIndex, { timeout: 5000 });
+  await releaseScrollEvents();
   assert.deepEqual(rig.pageErrors, []);
-  console.log('Returning to Chats restores the first row without a leading spacer.');
+  console.log('Returning to Chats restores the first row without a leading spacer, and reveal is not overwritten by the saved offset.');
 } finally {
   await rig.close();
   console.log(`Test server stopped (port ${rig.server.port}).`);
