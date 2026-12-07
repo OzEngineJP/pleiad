@@ -39,7 +39,7 @@ export default async function(t) {
   t.ok('旧プロンプトの bot 会話は履歴を保持して文脈を切り替え、以後の引継ぎにも旧メモを混ぜない', child.stdout.includes('bot context contracts passed'), child.stdout + child.stderr);
   t.ok('記録から組み立て直す機能は、記憶の受け渡しに頼らずふつうの会話で動く（ON なら記録から組み立てた引き継ぎ・OFF なら JSON の写し）', child.stdout.includes('rebuild contracts passed'), child.stdout + child.stderr);
   t.ok('隠れた会話の片付けは、ネイティブの会話を消せるときだけ記録ごと消す（一覧に戻ってこない）', child.stdout.includes('hidden delete contracts passed'), child.stdout + child.stderr);
-  t.ok('プロンプトを渡す前に終わったターンの session id は採用を戻し、transcript の無い id の空の会話は新しく始める（本文のある会話は外さない）', child.stdout.includes('abandoned session contracts passed'), child.stdout + child.stderr);
+  t.ok('プロンプトを渡す前に終わったターンの session id は採用を戻し、transcript の無い id の会話は記録から組み立て直して新しく始める（不明なら外さない）', child.stdout.includes('abandoned session contracts passed'), child.stdout + child.stderr);
   t.ok('transcript の無い nativeId の会話は、題・状態の変更と削除を Pleiad の記録だけで通す（別の失敗は隠さない）', child.stdout.includes('missing transcript contracts passed'), child.stdout + child.stderr);
   t.ok('送った会話の削除は Pleiad の記録だけを消し、ネイティブの会話は残したまま一覧に戻さない（再起動の後も。ネイティブだけの行も消せる）', child.stdout.includes('delete contracts passed'), child.stdout + child.stderr);
   t.ok('分岐した会話は、閉じた Chrome の窓の静止画を自分の置き場へ複製して指す（元の会話の置き場が消えても残る）', child.stdout.includes('window shot fork contracts passed'), child.stdout + child.stderr);
@@ -495,7 +495,7 @@ export async function deleteContracts() {
 // 採用した id を残すと、次のターンが `No conversation found with session ID` で毎回落ちる。身代わりは transcript の有無だけを持つ
 export async function abandonedSessionContracts() {
   const sessions = new Map(), calls = [];
-  let seq = 0;
+  let seq = 0, rowSeq = 0;
   const native = { id: 'claude', capabilities: {},
     async getMessages(id) { return structuredClone(sessions.get(id) ?? []); },
     async getSession(id) { return sessions.has(id) ? { sessionId: id } : null; },
@@ -506,7 +506,7 @@ export async function abandonedSessionContracts() {
       if (!args.sessionId) args.emit({ type: 'session', sessionId: id, first: true });
       if (args.abandon) return { sessionId: id };       // プロンプトを渡す前に中断。transcript は作られない
       const rows = sessions.get(id) ?? [];
-      rows.push({ role: 'user', uuid: `u${calls.length}`, text: args.prompt }, { role: 'assistant', uuid: `a${calls.length}`, text: 'done' });
+      rows.push({ role: 'user', uuid: `u${++rowSeq}`, text: args.prompt }, { role: 'assistant', uuid: `a${rowSeq}`, text: 'done' });
       sessions.set(id, rows);
       return { sessionId: id };
     },
@@ -561,18 +561,43 @@ export async function abandonedSessionContracts() {
   assert.equal(calls.length, 1);
   assert.equal((await conversation(stuck)).nativeId, null);
 
-  // (c) 本文のある会話の nativeId は外さない（履歴が消えたように見えるので、失敗をそのまま見せる）
+  // (c) 本文のある会話でも、消えた transcript は Pleiad の記録から組み立て直して続ける
   const full = await createConversation(native, {});
   Object.assign(await conversation(full), { nativeId: 'ghost-3', segments: [{ backend: 'claude', nativeId: 'ghost-3' }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
   calls.length = 0;
-  await assert.rejects(wrapped.runTurn({ ...base, sessionId: full, prompt: 'x' }), /No conversation found with session ID: ghost-3/);
-  assert.deepEqual(calls.map(c => c.sessionId), ['ghost-3']);
-  assert.equal((await conversation(full)).nativeId, 'ghost-3');
-  // transcript を読めなかった（例外）ときも外さない
+  await wrapped.runTurn({ ...base, sessionId: full, prompt: 'continue-after-loss' });
+  assert.deepEqual(calls.map(c => c.sessionId), [null], '消えた transcript は resume せず新しい session で始める');
+  assert.match(calls[0].prompt, /HISTORY[\s\S]*kept[\s\S]*continue-after-loss/, '記録からの引き継ぎをプロンプトに載せる');
+  const rescuedFull = await conversation(full);
+  assert.notEqual(rescuedFull.nativeId, 'ghost-3');
+  assert.ok(rescuedFull.nativeId?.startsWith('claude-native-'), '新しい nativeId を採用する');
+  assert.deepEqual(rescuedFull.segments.map(s => s.nativeId), [rescuedFull.nativeId], '消えた nativeId は段から外す');
+  assert.ok(rescuedFull.messages.some(m => m.text === 'kept'), 'Pleiad 側の記録は消えない');
+  const notices = rescuedFull.messages.filter(m => m.kind === 'contextNote' && m.tag === 'transcript-rescue');
+  assert.equal(notices.length, 1, '人が分かる知らせは 1 回だけ残る');
+  assert.equal(notices[0].body, translate('conversations.transcriptRescued'));
+  const firstNewUser = rescuedFull.messages.findIndex(m => m.text === 'continue-after-loss');
+  assert.equal(rescuedFull.base, firstNewUser, '組み立てた部分と新しいターンの境を base に残す');
+  // 次のターンは新しい nativeId を再開し、知らせを増やさない
+  calls.length = 0;
+  await wrapped.runTurn({ ...base, sessionId: full, prompt: 'next-after-loss' });
+  assert.deepEqual(calls.map(c => c.sessionId), [rescuedFull.nativeId]);
+  const afterNext = await conversation(full);
+  assert.equal(afterNext.messages.filter(m => m.kind === 'contextNote' && m.tag === 'transcript-rescue').length, 1);
+  // 新しい区間の発言から巻き戻せる（古い nativeId を外しても uuid の解釈で例外にならない）
+  const rewindTarget = afterNext.messages.find(m => m.text === 'continue-after-loss')?.uuid;
+  assert.ok(rewindTarget?.startsWith(`claude:${rescuedFull.nativeId}:`), '新しい区間の発言は新しい nativeId の uuid を持つ');
+  const rewound = await wrapped.rewind(full, { beforeMessageId: rewindTarget });
+  assert.equal(rewound.mode, 'host');
+  const rewoundRecord = await conversation(full);
+  assert.equal(rewoundRecord.nativeId, null);
+  assert.ok(rewoundRecord.messages.some(m => m.text === 'kept'));
+  assert.ok(!rewoundRecord.messages.some(m => m.text === 'continue-after-loss'));
+  // transcript を読めなかった（例外）ときは、本文があっても外さない
   let reads = 0;
   const unknown = wrapBackend({ ...native, async getMessages() { if (!reads++) throw new Error('disk'); return []; } });
   const unknownId = await createConversation(native, {});
-  Object.assign(await conversation(unknownId), { nativeId: 'ghost-4', segments: [{ backend: 'claude', nativeId: 'ghost-4' }] });
+  Object.assign(await conversation(unknownId), { nativeId: 'ghost-4', segments: [{ backend: 'claude', nativeId: 'ghost-4' }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
   calls.length = 0;
   await assert.rejects(unknown.runTurn({ ...base, sessionId: unknownId, prompt: 'x' }), /ghost-4/);
   assert.equal((await conversation(unknownId)).nativeId, 'ghost-4');
