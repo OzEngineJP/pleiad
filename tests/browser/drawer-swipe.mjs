@@ -100,8 +100,12 @@ try {
   await page.keyboard.press('Escape'); await wait(300);
   check(!await isOpen(), 'Escで閉じる');
   await swipe(65, y, 245, y, { pause: 120 });
-  await page.locator('#sideVeil').tap({ position: { x: 355, y: 250 } }); await wait(300);
-  check(!await isOpen(), '外側のタップで閉じる');
+  // 引き出しは画面の横幅いっぱい（2026-12-07）。外側（背景）が無いので、背景のタップでは閉じない。
+  // 右端のタップも引き出しの中身に当たる。閉じるのは ✕・Esc・戻る・行の選択・左へのスワイプ。
+  const edge = await page.evaluate(() => ({ inside: !!document.elementFromPoint(355, 250)?.closest('#sidebar'), width: document.getElementById('sidebar').getBoundingClientRect().width, inner: innerWidth }));
+  check(edge.inside && edge.width === edge.inner, '引き出しは横幅いっぱいで、右端の外側（背景）が残らない', edge);
+  const backConsumed = await page.evaluate(() => !window.dispatchEvent(new CustomEvent('plyremote:back', { cancelable: true }))); await wait(300);
+  check(backConsumed && !await isOpen(), '戻るで閉じる');
   await swipe(65, y, 245, y, { pause: 120 });
   await row.click(); await wait(300);
   check(!await isOpen(), '会話の選択で閉じる');

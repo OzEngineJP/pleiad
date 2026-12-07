@@ -305,7 +305,8 @@ try {
     assert.equal(await focused(page), 'closeSidebar');
     const bounds = await page.locator('#sidebar').boundingBox();
     assert.equal(bounds.x, 0);
-    assert.ok(bounds.width < 360);
+    // 引き出しは画面の横幅いっぱい（2026-12-07。以前は 344px・画面より狭く、右に背景が残った）
+    assert.equal(bounds.width, 360);
     await page.locator('#facePages').click();
     await page.locator('#pagesList').waitFor();
     // 動きを減らす設定では、ページのアイコンも動かない（チャット・ボットと同じ）
@@ -333,9 +334,11 @@ try {
     assert.equal(await selected(page), 'pages');
     await openDrawer(page, 'appAreaOpener');
     await drawer(page, true);
-    await page.locator('#sideVeil').click({ position: { x: 355, y: 200 } });
+    // 引き出しは画面の横幅いっぱい（2026-12-07）。右端も引き出しの中身で、背景のタップでは閉じない。✕で閉じる
+    assert.equal(await page.evaluate(() => !!document.elementFromPoint(355, 200)?.closest('#sidebar')), true);
+    await page.locator('#closeSidebar').click();
     await drawer(page, false);
-    console.log('OK 360: drawer, focus, background, escape, settings, reduced motion');
+    console.log('OK 360: drawer, focus, full width, escape, settings, reduced motion');
   });
 
   const offline = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' });
