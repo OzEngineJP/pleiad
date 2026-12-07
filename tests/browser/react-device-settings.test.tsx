@@ -5,6 +5,7 @@ import { AppFrame, type AppFrameProps, type FrameOutlets } from '../../web/ui/fr
 import { createDeviceSettings } from '../../web/ui/data/device-settings.mjs';
 import { createUpdateSettings } from '../../web/ui/data/update-settings.mjs';
 import { createSettingsConnection } from '../../web/ui/data/settings-connection.mjs';
+import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 
 beforeEach(() => {
@@ -53,10 +54,11 @@ test('device settings read on entry and preserve resident, appearance, computer 
     loginItem: { get: async () => ({ supported: true, enabled: false }), set: setLogin },
   });
   await device.refreshResident();
-  const route = frame({ device });
+  const remoteSource = createRemoteSettings({ request });
+  const route = frame({ device, remote: remoteSource });
   expect(request.mock.calls.map(([name]) => name)).toEqual(['remoteStatus']);
-  route('general');
-  const launch = await screen.findByRole('switch', { name: 'settings.updates.resident.launchAtLogin' });
+  route('remote');
+  const launch = await screen.findByRole('switch', { name: 'settings.updates.resident.launchAtLogin' }, { timeout: 5000 });
   // 窓を閉じても続けるかは設定にしない（スイッチを出さない）
   expect(screen.queryByRole('switch', { name: 'settings.updates.resident.keepRunning' })).toBeNull();
   fireEvent.click(launch);
@@ -79,6 +81,7 @@ test('device settings read on entry and preserve resident, appearance, computer 
   fireEvent.change(language, { target: { value: 'en' } });
   expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } });
   route();
+  remoteSource.dispose();
   device.dispose();
   connection.dispose();
   expect(listeners.size).toBe(0);

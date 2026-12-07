@@ -6,12 +6,12 @@ import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
 import './remote-settings.css';
 
-/** 設定 › ホストと端末 › この PC。スリープ・ログイン時の起動はデスクトップ版だけ（常駐できるとき）、bot を使うかはどの画面にも出す */
+/** 設定 › ホストと端末 › この PC。スリープ・ログイン時の起動はデスクトップ版だけ（常駐できるとき）。bot の電源は「bot」の行に置く */
 export function GeneralSettings({ source, t }: { source: ReturnType<typeof createDeviceSettings>['general']; t: Translate }) {
-  const { resident, login, botEnabled } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const { resident, login } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { void source.refreshLogin(); void source.refreshBot(); }, [source]);
+  useEffect(() => { void source.refreshLogin(); }, [source]);
   const view = loginItemView(login);
 
   async function change(save: () => Promise<void>) {
@@ -23,7 +23,7 @@ export function GeneralSettings({ source, t }: { source: ReturnType<typeof creat
   }
   const launch = t('settings.updates.resident.launchAtLogin');
   const sleep = t('settings.updates.resident.sleep');
-  const bots = t('settings.memory.botEnabled');
+  if (!resident?.available) return null;
   return <section className="hs-section">
     {resident?.available && <SettingRow label={sleep}>
       <div className="seg sec" role="group" aria-label={sleep}>
@@ -39,8 +39,6 @@ export function GeneralSettings({ source, t }: { source: ReturnType<typeof creat
         ? (source.platform === 'darwin' ? t('settings.updates.resident.launchAtLoginBlockedMac') : t('settings.updates.resident.launchAtLoginBlockedWin'))
         : t('settings.updates.resident.launchAtLoginNote')}
       toggle={{ checked: view.checked, disabled: busy, onChange: () => void change(() => source.setLogin(!view.checked)) }} />}
-    <SettingRow label={bots}
-      toggle={{ checked: botEnabled === true, disabled: busy || typeof botEnabled !== 'boolean', onChange: () => void change(() => source.setBot(botEnabled !== true)) }} />
     {error && <p className="mp-state" role="alert">{error}</p>}
   </section>;
 }

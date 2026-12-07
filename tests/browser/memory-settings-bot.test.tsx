@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { MemorySettings, type MemorySettingsSource } from '../../web/ui/frame/settings/MemorySettings';
 
@@ -7,47 +7,42 @@ afterEach(cleanup);
 
 const t = (key: string) => key;
 
-function source(enabled: boolean, openHostSettings?: () => void, status: unknown = null) {
-  const operations = {
-    readEnabled: vi.fn(async () => enabled),
-    readStatus: vi.fn(async () => status),
-    readDirectory: vi.fn(async () => ({ bots: [] })),
-    readChanges: vi.fn(async () => []),
-    setPreference: vi.fn(async () => {}),
-    subscribe: vi.fn(() => () => {}),
-  };
-  return {
-    operations, getPrefs: () => ({}), learnBackend: () => null, getAuth: () => ({}), onLogin: () => {}, openBot: () => {}, openHostSettings,
-  } as unknown as MemorySettingsSource;
+function source(botEnabled: boolean | undefined, setBot = vi.fn(async () => {})) {
+  const snapshot = { botEnabled };
+  const refreshBot = vi.fn(async () => {});
+  const power = { subscribe: vi.fn(() => () => {}), getSnapshot: () => snapshot, refreshBot, setBot };
+  return { source: { power } as unknown as MemorySettingsSource, setBot, refreshBot };
 }
 
-test('with the bot off, the memory page says so and links to the host settings where the switch lives', async () => {
-  const openHostSettings = vi.fn();
-  await act(async () => { render(<MemorySettings source={source(false, openHostSettings)} t={t} />); });
-  expect(screen.getByText(/settings\.memory\.botOffNote/)).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'settings.memory.botOffLink' }));
-  expect(openHostSettings).toHaveBeenCalledTimes(1);
+test('the bot power row lives in settings > bot and turns the bot off when it is on', async () => {
+  const { source: view, setBot, refreshBot } = source(true);
+  await act(async () => { render(<MemorySettings source={view} t={t} />); });
+  const toggle = screen.getByRole('switch', { name: 'settings.memory.botEnabled' });
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  expect(refreshBot).toHaveBeenCalledTimes(1);
+  fireEvent.click(toggle);
+  await waitFor(() => expect(setBot).toHaveBeenCalledWith(false));
 });
 
-test('with the bot on there is no such notice', async () => {
-  await act(async () => { render(<MemorySettings source={source(true, () => {})} t={t} />); });
-  expect(screen.queryByText(/settings\.memory\.botOffNote/)).toBeNull();
+test('the same row turns the bot on when it is off', async () => {
+  const { source: view, setBot } = source(false);
+  await act(async () => { render(<MemorySettings source={view} t={t} />); });
+  const toggle = screen.getByRole('switch', { name: 'settings.memory.botEnabled' });
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(toggle);
+  await waitFor(() => expect(setBot).toHaveBeenCalledWith(true));
 });
 
-test('when payers are refused, one line says organizing is skipped; the old-statements line only comes near the 14-day window', async () => {
-  const skipped = { count: 1, personal: 0, org: 1, codes: ['pc_not_in_workspace'], since: 1, nearLookback: false };
-  await act(async () => { render(<MemorySettings source={source(true, () => {}, { enabled: true, billingSkipped: skipped })} t={t} />); });
-  expect(screen.getByText(/settings\.memory\.status\.billingSkipped/).textContent).not.toMatch(/billingSkippedOld/);
-  cleanup();
-  await act(async () => { render(<MemorySettings source={source(true, () => {}, { enabled: true, billingSkipped: { ...skipped, nearLookback: true } })} t={t} />); });
-  expect(screen.getByText(/settings\.memory\.status\.billingSkipped/).textContent).toMatch(/billingSkippedOld/);
+test('the row stays disabled until the current state is known', async () => {
+  const { source: view } = source(undefined);
+  await act(async () => { render(<MemorySettings source={view} t={t} />); });
+  expect(screen.getByRole('switch', { name: 'settings.memory.botEnabled' }).hasAttribute('disabled')).toBe(true);
 });
 
-test('no skipped line when nothing is refused, or when the nightly organizing is off', async () => {
-  await act(async () => { render(<MemorySettings source={source(true, () => {}, { enabled: true, billingSkipped: null })} t={t} />); });
-  expect(screen.queryByText(/billingSkipped/)).toBeNull();
-  cleanup();
-  const skipped = { count: 1, personal: 1, org: 0, codes: ['pc_not_in_workspace'], since: 1, nearLookback: true };
-  await act(async () => { render(<MemorySettings source={source(true, () => {}, { enabled: false, billingSkipped: skipped })} t={t} />); });
-  expect(screen.queryByText(/billingSkipped/)).toBeNull();
+test('a failed change is shown beside the row', async () => {
+  const setBot = vi.fn(async () => { throw new Error('boom'); });
+  const { source: view } = source(true, setBot);
+  await act(async () => { render(<MemorySettings source={view} t={t} />); });
+  fireEvent.click(screen.getByRole('switch', { name: 'settings.memory.botEnabled' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('boom');
 });

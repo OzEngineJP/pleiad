@@ -821,7 +821,7 @@ test('settings with a legacy Plus contract sort account vs workspace items, show
   expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account']);
   expect(categoryLinks(menu, 'workspace')).toEqual(['frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
   expect(categoryLinks(menu, 'operator')).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
-  expect(within(menu).getByRole('button', { name: 'General' }).id).toBe('generalTab');
+  expect(within(menu).getByRole('button', { name: 'General' }).id).toBe('frame-setting-general');
   const visible = (category: string) => categoryLinks(menu, category).filter(id =>
     !menu.querySelector(`#${id}`)!.classList.contains('setting-mismatch') && !menu.querySelector(`#settings-category-${category}`)!.parentElement!.hidden);
   // 固定の「Pleiad Plus」の行は隠れる。本文は枠の 1 か所（#frameSettingBody）で、Plus の入口のページ（#plusPanel）は出ない
