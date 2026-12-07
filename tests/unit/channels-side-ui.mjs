@@ -285,6 +285,10 @@ export default async function (t) {
   t.ok('受ける出来事', ['channelsChanged', 'channelPost', 'channelRead', 'channelThread', 'botsChanged'].every((e) => sidebar.includes(`'${e}'`)));
   t.ok('チャンネル・DM・bot の作成は Channels の移動口を使う', /host\.navigate\(detail\)/.test(sidebar) && /kind: 'bot', id: 'new'/.test(sidebar) && /b\.dmChannelId/.test(sidebar));
   t.ok('web/client.mjs・core/server.mjs には依存を足していない', !/client\.mjs|server\.mjs/.test(sidebar + read('web/channels/side-model.mjs')));
+  t.ok('切り替えの後は、読み込み中の古い一覧で判断せず、新しい一覧を読み終えてからスレッドを閉じる（読めなければ閉じない）',
+    /async loadFresh\(\)[\s\S]*?await load\(\)[\s\S]*?S\.stale/.test(sidebar)
+    && /const fresh = sidebar\.loadFresh \? await sidebar\.loadFresh\(\)/.test(index)
+    && /if \(fresh === false\) return;[\s\S]*?inWorkspace\?\.\(view\)/.test(index));
   const side = read('web/side.mjs');
   t.ok('脇は置き場所の木だけ。待ち専用の区画は作らない', /buildPlaces\(wanted\)/.test(side) && /buildHomeStatuses/.test(side) && !/bot-waits|last\.order/.test(side));
   t.ok('bot の会話の印: 一覧が無くても会話の題からチャンネル名を取り、id は出さない', /botTitleParts\(s\)\.channel/.test(side) && !/s\.bot\.channelId \?\? |#\$\{s\.bot\.channelId/.test(side));

@@ -2401,6 +2401,7 @@
     },
     "browserHandoff": {
       "headingMark": "Chrome の操作待ち",
+      "unknownHost": "このカードの持ち主のホストが分からないため、送りませんでした。",
       "askedLead": "{{agent}} からの依頼 · {{reason}}",
       "reason": {
         "login": "ログイン",
@@ -2416,6 +2417,7 @@
         "blocking": "許可しないと、このターンは止まったまま",
         "allowing": "Chrome につないでいます…",
         "allowFailedNote": "Chrome の画面で「許可する」を押してください。",
+        "hostScreenOnly": "この操作は、そのホストの PC の画面で行ってください。",
         "enableQuestion": "Chrome のリモート デバッグをオンにしますか？",
         "enableExplain": "Pleiad が Chrome の設定の画面を開き、「Allow remote debugging for this browser instance」をオンにして、そのままつなぎます。オンは Chrome を起動し直しても残ります。",
         "enableAllow": "オンにしてつなぐ",

@@ -200,6 +200,17 @@ export default async function (t) {
     personalUnavailablePersonalSendsEachOnce,
     legacyPr488GroupCursorsMigration,
     pausedBotResumedKeepsItsCursor,
+    laggingBotDoesNotRewindAdvancedBot,
+    stoppedBeforeCallKeepsCursor,
+    stoppedAfterCallKeepsCursor,
+    pausedSameSinceBotDuringCallKeepsCursor,
+    pausedSameSinceBotDuringCallWritesLiveCandidates,
+    pausedSameSinceBotDuringWriteKeepsCursor,
+    stoppedDuringConcernKeepsCursor,
+    pausedSameSinceBotDuringCallSkipsOnlyItsConcern,
+    stoppedDuringTierKeepsCursor,
+    pausedSameSinceBotDuringCallSkipsOnlyItsTier,
+    legacyPathStopKeepsCursor,
   ];
   for (const fn of cases) {
     try {
@@ -665,7 +676,7 @@ async function pleiadAgentManagedFailures(t) {
   }
 }
 
-async function learnerOf(dir, rows, { brain = null, internalCall = null, now, defaultBackend = 'fake', backends = null } = {}) {
+async function learnerOf(dir, rows, { brain = null, internalCall = null, now, defaultBackend = 'fake', backends = null, readPrefs = null } = {}) {
   const signal = currentCaseSignal;
   const prefs = { backend: defaultBackend, memoryEpisodeSummary: true };
   const bots = {
@@ -700,7 +711,7 @@ async function learnerOf(dir, rows, { brain = null, internalCall = null, now, de
     }),
   };
   const learner = createMemoryLearner({
-    dataDir: dir, channels, bots, memory, brain, host, clock, ...(now ? { now } : {}),
+    dataDir: dir, channels, bots, memory, brain, host, clock, ...(now ? { now } : {}), ...(readPrefs ? { readPrefs } : {}),
     readMessages: async (id) => fake.getMessages(id),
     listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })),
   });
@@ -2364,4 +2375,402 @@ function refusingCall(calls, isRefused, refuse) {
     const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
     return { ...out, callId: `call-${calls.length}` };
   };
+}
+
+/**
+ * 後でよい 1: 同じ組に、遅れた bot（止めていた）と先に進んだ bot がいる。
+ * 遅れた bot の未読だけで 1 束が埋まっても、先の bot の位置を reached まで戻さない
+ * （戻すと、先の bot 宛ての投稿を翌晩にもう一度送り、同じ払い先が 2 回払う）
+ */
+async function laggingBotDoesNotRewindAdvancedBot(t) {
+  const rows = [
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  await withLearner(rows, { defaultBackend: 'claude', backends: multiBackends() }, async ({ calls, learner, channels }) => {
+    const room = await channels.create({ name: 'lag-room', members: [FOX, BEAR] }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: BEAR-POST0 は最初の投稿。', mentions: [BEAR] }, { kind: 'human' });
+    await learner.runNow();
+
+    // FOX を止め、その間に FOX 宛ての未読を 41 件と、先に進んでいる BEAR 宛ての投稿を 1 件置く
+    rows[0].memory.paused = true;
+    for (let i = 1; i <= 41; i++) {
+      await channels.post({ channelId: room.id, text: `覚えて: FOX-POST${i} は箇条書きにしてください。`, mentions: [FOX] }, { kind: 'human' });
+    }
+    await channels.post({ channelId: room.id, text: '覚えて: BEAR-POST1 は結論を先に。', mentions: [BEAR] }, { kind: 'human' });
+    await learner.runNow();   // BEAR だけが全部読み進む
+
+    rows[0].memory.paused = false;
+    await learner.runNow();   // FOX は 40 件で 1 束が埋まる（BEAR の位置より手前）
+    await learner.runNow();   // 翌晩
+
+    const bearSent = learnerItems(calls).filter((item) => item.text.includes('BEAR-POST1'));
+    assert.equal(bearSent.length, 1, '先の bot 宛ての投稿は 1 回だけ送る（位置を戻すと 2 回になる）');
+    const foxSent = learnerItems(calls).filter((item) => /FOX-POST\d+ は/.test(item.text));
+    assert.equal(foxSent.length, 41, '遅れた bot の発言は 41 件とも 1 回ずつ送る');
+  });
+  t.ok('遅れた bot の束が埋まっても、先に進んだ bot の位置を戻さず同じ投稿を送り直さない', true);
+}
+
+/**
+ * 後でよい 2（呼ぶ前）: 束の memory.list の後、ask の直前に OFF にされた。
+ * 位置を進めず、翌晩に同じ束を扱う
+ */
+async function stoppedBeforeCallKeepsCursor(t) {
+  const rows = [{ id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) }];
+  await withLearner(rows, { defaultBackend: 'claude', backends: multiBackends() }, async ({ dir, calls, learner, memory, side }) => {
+    const learnerCalls = () => calls.filter((call) => call.kind === 'learner');
+    await createBotDm(dir, side, FOX, ['覚えて: STOP-BEFORE は一度だけ。']);
+    const originalList = memory.list.bind(memory);
+    let armed = true;
+    memory.list = async (...args) => {
+      const result = await originalList(...args);
+      if (armed) { armed = false; rows[0].memory.paused = true; }
+      return result;
+    };
+
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 0, '呼ぶ前に止まったら AI を呼ばない');
+
+    rows[0].memory.paused = false;
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 1, '翌晩に同じ束を扱う');
+    assert.ok(statementsOf(learnerCalls()[0].prompt).some((item) => item.text.includes('STOP-BEFORE')));
+  });
+  t.ok('呼ぶ前に止まった束は位置を進めず、翌晩に扱う', true);
+}
+
+/**
+ * 後でよい 2（呼んだ後）: 1 回払った後・書く前に OFF にされた。
+ * OFF の後は書かないので、位置も進めず翌晩に払い直す（払った結果は捨てる）
+ */
+async function stoppedAfterCallKeepsCursor(t) {
+  const rows = [{ id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) }];
+  const calls = [];
+  let pauseOnCall = true;
+  await withLearner(rows, {
+    defaultBackend: 'claude',
+    backends: multiBackends(),
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.kind === 'learner' && pauseOnCall) { pauseOnCall = false; rows[0].memory.paused = true; }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${calls.length}` };
+    },
+  }, async ({ dir, learner, side }) => {
+    const learnerCalls = () => calls.filter((call) => call.kind === 'learner');
+    await createBotDm(dir, side, FOX, ['覚えて: STOP-AFTER は一度だけ。']);
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 1, '1 晩目は 1 回払う');
+
+    rows[0].memory.paused = false;
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 2, '翌晩に同じ束をもう一度払う');
+    assert.ok(statementsOf(learnerCalls()[1].prompt).some((item) => item.text.includes('STOP-AFTER')));
+  });
+  t.ok('呼んだ後に止まった束は位置を進めず、翌晩に払い直して扱う', true);
+}
+
+/**
+ * PR #500 のレビュー 1（AI の呼び出し中）: 同じ since の bot が 2 つ。片方を呼び出し中に止めても世代は変わらない。
+ * 止めた bot の層へは書かず、束の位置も進めない（翌晩に止めた bot の発言をもう一度だけ送る）
+ */
+async function pausedSameSinceBotDuringCallKeepsCursor(t) {
+  const rows = [
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  const calls = [];
+  let pauseOnCall = true;
+  await withLearner(rows, {
+    defaultBackend: 'claude',
+    backends: multiBackends(),
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.kind === 'learner' && pauseOnCall) { pauseOnCall = false; rows[1].memory.paused = true; }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${calls.length}` };
+    },
+  }, async ({ dir, learner, side, memory }) => {
+    const learnerCalls = () => calls.filter((call) => call.kind === 'learner');
+    await createBotDm(dir, side, FOX, ['覚えて: FOX-CALL は短く書いてください。']);
+    await pause(20);
+    await createBotDm(dir, side, BEAR, ['覚えて: BEAR-CALL は丁寧に書いてください。']);
+
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 1, '1 晩目は 1 回呼ぶ');
+    assert.ok((await memory.list({ layer: FOX })).some((entry) => entry.text.includes('FOX-CALL')), '動いている bot の層には書く');
+    assert.ok(!(await memory.list({ layer: BEAR })).some((entry) => entry.text.includes('BEAR-CALL')), '止めた bot の層には書かない');
+
+    rows[1].memory.paused = false;
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 2, '止めた bot の発言は翌晩にもう一度送る（束の位置を進めない）');
+    assert.ok(statementsOf(learnerCalls()[1].prompt).some((item) => item.text.includes('BEAR-CALL')), '翌晩は止めた bot の発言を含む');
+    assert.ok(!statementsOf(learnerCalls()[1].prompt).some((item) => item.text.includes('FOX-CALL')), '翌晩は動いていた bot の発言を送り直さない');
+  });
+  t.ok('同じ since の bot を呼び出し中に止めると、その層へ書かず束の位置も進めない', true);
+}
+
+async function pausedSameSinceBotDuringCallWritesLiveCandidates(t) {
+  const rows = [
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  const calls = [];
+  let pauseOnCall = true;
+  await withLearner(rows, {
+    defaultBackend: 'claude', backends: multiBackends(),
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.kind === 'learner' && pauseOnCall) { pauseOnCall = false; rows[1].memory.paused = true; }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      if (req.kind !== 'learner') return { ...out, callId: 'call-' + calls.length };
+      const body = JSON.parse(out.text);
+      body.memories = [
+        { action: 'add', layer: BEAR, text: 'BEAR-STOPPED は書かない。', sourceIndexes: [1] },
+        { action: 'add', layer: FOX, text: 'FOX-AFTER-STOP は書く。', sourceIndexes: [0] },
+      ];
+      return { text: JSON.stringify(body), callId: 'call-' + calls.length };
+    },
+  }, async ({ dir, learner, side, memory }) => {
+    await createBotDm(dir, side, FOX, ['覚えて: FOX-CANDIDATE は短く。']);
+    await pause(20);
+    await createBotDm(dir, side, BEAR, ['覚えて: BEAR-CANDIDATE は丁寧に。']);
+    await learner.runNow();
+    assert.ok(!(await memory.list({ layer: BEAR })).some((entry) => entry.text.includes('BEAR-STOPPED')), '止めた bot の候補は書かない');
+    assert.ok((await memory.list({ layer: FOX })).some((entry) => entry.text.includes('FOX-AFTER-STOP')), '後ろの動いている bot の候補まで書く');
+  });
+  t.ok('候補の途中で片方の bot を止めても、動いている bot の候補は最後まで書く', true);
+}
+
+/**
+ * PR #500 のレビュー 1（書き込み中）: 同じ since の 2 つの bot。片方の層へ書いた直後に片方を止めると、
+ * 止めた bot の残りへは書かず、束の位置も進めない
+ */
+async function pausedSameSinceBotDuringWriteKeepsCursor(t) {
+  const rows = [
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  await withLearner(rows, { defaultBackend: 'claude', backends: multiBackends() }, async ({ dir, calls, learner, side, memory }) => {
+    const learnerCalls = () => calls.filter((call) => call.kind === 'learner');
+    await createBotDm(dir, side, FOX, ['覚えて: FOX-WRITE は短く書いてください。']);
+    await pause(20);
+    await createBotDm(dir, side, BEAR, ['覚えて: BEAR-WRITE は丁寧に書いてください。']);
+    const originalWrite = memory.write.bind(memory);
+    let armed = true;
+    memory.write = async (...args) => {
+      const result = await originalWrite(...args);
+      if (armed && args[0]?.layer === FOX) { armed = false; rows[1].memory.paused = true; }
+      return result;
+    };
+
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 1, '1 晩目は 1 回呼ぶ');
+    assert.ok((await memory.list({ layer: FOX })).some((entry) => entry.text.includes('FOX-WRITE')), '先の bot の層には書く');
+    assert.ok(!(await memory.list({ layer: BEAR })).some((entry) => entry.text.includes('BEAR-WRITE')), '止めた bot の層には書かない');
+
+    rows[1].memory.paused = false;
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 2, '翌晩にもう一度送る（束の位置を進めない）');
+  });
+  t.ok('同じ since の bot を書き込み中に止めても、その層へ書き続けず束の位置も進めない', true);
+}
+
+/**
+ * PR #500 のレビュー 2（気がかりの途中）: 1 つ目の気がかりを適用した後に止めると、
+ * 残りを取りこぼさず、束の位置を進めない
+ */
+async function stoppedDuringConcernKeepsCursor(t) {
+  const rows = [{ id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) }];
+  const applied = [];
+  const brain = {
+    loops: (botId) => botId === FOX ? [
+      { id: 'c1', text: '気がかり 1', taint: null },
+      { id: 'c2', text: '気がかり 2', taint: null },
+    ] : [],
+    applyLoops: (botId, ops) => {
+      applied.push(...ops.map((op) => op.id));
+      if (applied.length === 1) rows[0].memory.paused = true;
+      return { applied: ops };
+    },
+  };
+  const calls = [];
+  await withLearner(rows, {
+    defaultBackend: 'claude', backends: multiBackends(), brain,
+    internalCall: async (req) => {
+      calls.push(req);
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      if (req.kind !== 'learner') return { ...out, callId: `call-${calls.length}` };
+      const body = JSON.parse(out.text);
+      body.concerns = [
+        { botId: FOX, id: 'c1', status: 'resolved', sourceIndexes: [0] },
+        { botId: FOX, id: 'c2', status: 'resolved', sourceIndexes: [0] },
+      ];
+      return { text: JSON.stringify(body), callId: `call-${calls.length}` };
+    },
+  }, async ({ dir, learner, side }) => {
+    await createBotDm(dir, side, FOX, ['覚えて: CONCERN は一度だけ。']);
+    await learner.runNow();
+    assert.deepEqual(applied, ['c1'], '1 晩目は 1 つ目の気がかりまで');
+
+    rows[0].memory.paused = false;
+    await learner.runNow();
+    assert.deepEqual(applied, ['c1', 'c1', 'c2'], '翌晩に残りの気がかりを適用する');
+  });
+  t.ok('気がかりの途中で止まった束は位置を進めず、翌晩に残りを適用する', true);
+}
+
+async function pausedSameSinceBotDuringCallSkipsOnlyItsConcern(t) {
+  const rows = [
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  const applied = [];
+  const brain = {
+    loops: (botId) => botId === FOX ? [{ id: 'cf', text: 'FOX の気がかり', taint: null }]
+      : botId === BEAR ? [{ id: 'cb', text: 'BEAR の気がかり', taint: null }] : [],
+    applyLoops: (botId, ops) => { applied.push(...ops.map((op) => op.id)); return { applied: ops }; },
+  };
+  const calls = [];
+  let pauseOnCall = true;
+  await withLearner(rows, {
+    defaultBackend: 'claude', backends: multiBackends(), brain,
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.kind === 'learner' && pauseOnCall) { pauseOnCall = false; rows[1].memory.paused = true; }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      if (req.kind !== 'learner') return { ...out, callId: 'call-' + calls.length };
+      const body = JSON.parse(out.text);
+      body.memories = [];
+      body.concerns = [
+        { botId: FOX, id: 'cf', status: 'resolved', sourceIndexes: [0] },
+        { botId: BEAR, id: 'cb', status: 'resolved', sourceIndexes: [1] },
+      ];
+      return { text: JSON.stringify(body), callId: 'call-' + calls.length };
+    },
+  }, async ({ dir, learner, side }) => {
+    await createBotDm(dir, side, FOX, ['覚えて: FOX-CONCERN は一度。']);
+    await pause(20);
+    await createBotDm(dir, side, BEAR, ['覚えて: BEAR-CONCERN は一度。']);
+    await learner.runNow();
+    assert.deepEqual(applied, ['cf'], '動いている bot の concern だけ適用する');
+  });
+  t.ok('同じ since の片方の bot を止めると、その bot の concern は適用しない', true);
+}
+
+/**
+ * PR #500 のレビュー 2（段の付け直しの途中）: 1 件目の段を付けた後に止めると、
+ * 残りを取りこぼさず、束の位置を進めない
+ */
+async function stoppedDuringTierKeepsCursor(t) {
+  const rows = [{ id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) }];
+  const calls = [];
+  let firstId = '';
+  let secondId = '';
+  await withLearner(rows, {
+    defaultBackend: 'claude', backends: multiBackends(),
+    internalCall: async (req) => {
+      calls.push(req);
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      if (req.kind !== 'learner') return { ...out, callId: `call-${calls.length}` };
+      const body = JSON.parse(out.text);
+      body.tiers = [
+        { id: firstId, tier: 'archive', reason: '古い' },
+        { id: secondId, tier: 'archive', reason: '古い' },
+      ];
+      return { text: JSON.stringify(body), callId: `call-${calls.length}` };
+    },
+  }, async ({ dir, learner, side, memory }) => {
+    await createBotDm(dir, side, FOX, ['覚えて: TIER は一度だけ。']);
+    firstId = (await memory.store.add({ layer: FOX, text: '段の無い AI の記憶 1', by: { kind: 'bot', botId: 'b_learner' } })).entry.id;
+    secondId = (await memory.store.add({ layer: FOX, text: '段の無い AI の記憶 2', by: { kind: 'bot', botId: 'b_learner' } })).entry.id;
+    const originalPlace = memory.place.bind(memory);
+    let armed = true;
+    memory.place = async (...args) => {
+      const result = await originalPlace(...args);
+      if (armed) { armed = false; rows[0].memory.paused = true; }
+      return result;
+    };
+
+    await learner.runNow();
+    const firstNight = await memory.list({ layer: FOX });
+    assert.equal(firstNight.find((entry) => entry.id === firstId)?.tier, 'archive', '1 件目は付け直す');
+    assert.equal(firstNight.find((entry) => entry.id === secondId)?.tier, undefined, '止めた後の 2 件目は付け直さない');
+
+    rows[0].memory.paused = false;
+    await learner.runNow();
+    const secondNight = await memory.list({ layer: FOX });
+    assert.equal(secondNight.find((entry) => entry.id === secondId)?.tier, 'archive', '翌晩に残りを付け直す');
+  });
+  t.ok('段の付け直しの途中で止まった束は位置を進めず、翌晩に残りを付ける', true);
+}
+
+async function pausedSameSinceBotDuringCallSkipsOnlyItsTier(t) {
+  const rows = [
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  const calls = [];
+  let pauseOnCall = true;
+  let foxId = '';
+  let bearId = '';
+  await withLearner(rows, {
+    defaultBackend: 'claude', backends: multiBackends(),
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.kind === 'learner' && pauseOnCall) { pauseOnCall = false; rows[1].memory.paused = true; }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      if (req.kind !== 'learner') return { ...out, callId: 'call-' + calls.length };
+      const body = JSON.parse(out.text);
+      body.memories = [];
+      body.tiers = [
+        { id: bearId, tier: 'archive', reason: '古い' },
+        { id: foxId, tier: 'archive', reason: '古い' },
+      ];
+      return { text: JSON.stringify(body), callId: 'call-' + calls.length };
+    },
+  }, async ({ dir, learner, side, memory }) => {
+    await createBotDm(dir, side, FOX, ['覚えて: FOX-TIER は一度。']);
+    await pause(20);
+    await createBotDm(dir, side, BEAR, ['覚えて: BEAR-TIER は一度。']);
+    foxId = (await memory.store.add({ layer: FOX, text: 'FOX の段なし記憶', by: { kind: 'bot', botId: 'b_learner' } })).entry.id;
+    bearId = (await memory.store.add({ layer: BEAR, text: 'BEAR の段なし記憶', by: { kind: 'bot', botId: 'b_learner' } })).entry.id;
+    await learner.runNow();
+    const fox = (await memory.list({ layer: FOX })).find((entry) => entry.id === foxId);
+    const bear = (await memory.list({ layer: BEAR })).find((entry) => entry.id === bearId);
+    assert.equal(fox?.tier, 'archive', '動いている bot の段は付け直す');
+    assert.equal(bear?.tier, undefined, '止めた bot の段は付け直さない');
+  });
+  t.ok('同じ since の片方の bot を止めると、その bot の段は付け直さない', true);
+}
+
+/**
+ * PR #500 のレビュー 3: 旧経路（learnBots の無い readPrefs）でも、途中で止まったらカーソルを進めない
+ */
+async function legacyPathStopKeepsCursor(t) {
+  const rows = [{ id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) }];
+  const prefs = { backend: 'fake', memoryAutoLearn: true, memoryEpisodeSummary: true, memoryLearnFrom: 1000 };
+  const calls = [];
+  await withLearner(rows, {
+    readPrefs: async () => ({ ...prefs }),
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.kind === 'learner') prefs.memoryAutoLearn = false;
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${calls.length}` };
+    },
+  }, async ({ dir, learner, side, memory }) => {
+    const learnerCalls = () => calls.filter((call) => call.kind === 'learner');
+    await createBotDm(dir, side, FOX, ['覚えて: LEGACY-STOP は一度だけ。']);
+
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 1, '1 晩目は 1 回呼ぶ');
+    assert.ok(!(await memory.list({ layer: FOX })).some((entry) => entry.text.includes('LEGACY-STOP')), 'OFF の後は書かない');
+
+    prefs.memoryAutoLearn = true;
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 2, '翌晩に同じ発言をもう一度送る（カーソルを進めない）');
+  });
+  t.ok('旧経路でも途中で止まった束はカーソルを進めず、翌晩に扱う', true);
 }
