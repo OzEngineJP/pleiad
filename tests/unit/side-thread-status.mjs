@@ -15,6 +15,10 @@ import { sessionTitle } from '../../core/bots/sessions.mjs';
 export const name = 'side-thread-status';
 export const title = '脇の木: 会話のドラッグ・スレッドのメニュー・畳み・待ち・フィルター';
 
+// 作った side は、その場の installDom の restore で dispose する。
+// web/side.mjs は onCurrentWorkspace の listener を登録するので、残すと同じ worker の後続の suite で動いてしまう。
+const liveSides = [];
+
 function createSide(options) {
   function partNode(part) {
     if (typeof part === 'string' || part instanceof N) return part;
@@ -30,7 +34,7 @@ function createSide(options) {
     else node.append(...part.children.map(partNode));
     return node;
   }
-  return createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
+  const side = createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
     update: ({ entries, paint }) => {
       for (const row of paint(entries, 0)) {
         const host = row.sidebarContent ?? row;
@@ -38,8 +42,11 @@ function createSide(options) {
       }
     },
     reveal: () => {},
+    destroy: () => {},
     createLists: () => ({}),
   }) });
+  liveSides.push(side);
+  return side;
 }
 
 // createSide が触る要素の id（web/index.html の脇）。無いと getElementById が null を返して落ちるので全部置く
@@ -49,6 +56,7 @@ const IDS = ['groups', 'q', 'filterMount', 'filterOutside', 'keyHint', 'clearFil
 
 /** dom-stub（document.createElement だけ）に、createSide が要る面を足す。終わったら元に戻す（同じ worker の後の suite へ残さない） */
 function installDom(prefs = {}) {
+  const firstSide = liveSides.length;
   const els = new Map(IDS.map((id) => [id, new N(id === 'q' ? 'input' : 'div')]));
   els.get('q').value = '';
   const saved = {
@@ -71,6 +79,7 @@ function installDom(prefs = {}) {
   return {
     els,
     restore() {
+      while (liveSides.length > firstSide) liveSides.pop().dispose();
       for (const key of ['getElementById', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener']) {
         if (saved[key] === undefined) delete document[key]; else document[key] = saved[key];
       }
