@@ -1221,6 +1221,8 @@ const SUITES = [
   // 端末の AI からホストへ任せる往復（端末のローカルのサーバー → main の橋の身代わり → 中継 → ホスト）: 委譲・完了通知・承認の中継と答え・オフライン・追いつき・取り消し
   './unit/remote-agent-e2e.mjs',
   './unit/remote-agent-plus.mjs',
+  // 別の PC への委譲の account（ホストの手元と同じ規則で確かめる）と pleiad_usage の host（ホストの使用枠）。古いホストは更新を求めて断る
+  './unit/remote-host-accounts.mjs',
   // ホストに任せたタスクの写し（agent-tasks の host の行）の台帳の規則: adopt の検査・mirror・止める予定・並列の中断・追えなくなった行の復帰・子孫
   './unit/agent-tasks-remote.mjs',
   './unit/agent-tasks-remote-notices.mjs',
