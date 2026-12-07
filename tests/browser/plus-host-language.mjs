@@ -35,10 +35,13 @@ try {
         accountId: 'fixture', csrf: 'fixture', appApi: { browser: 1 }, tenants: [tenant], cloudEnabled: true,
       } }));
       await page.route('**/session/hosts?*', route => route.fulfill({ json: { hosts: [] } }));
-      // Hold the wake response so the browser remains on the pre-connection notice.
+      // Hold the wake response so the browser remains on the starting notice.
       await page.route('**/session/cloud-host/*/wake', () => {});
       await page.goto(`http://127.0.0.1:${host.port}/?token=${host.token}`);
       assert.equal(await page.evaluate(() => navigator.language), locale);
+      // Opening no longer wakes the cloud: the stopped notice comes first, and only its button starts it.
+      await page.locator('#connNote[data-kind="host"]').waitFor({ timeout: 10_000 });
+      await page.locator('#connNote button').first().click();
       const notice = page.locator('#connNote[data-kind="wait"]');
       await notice.waitFor({ timeout: 10_000 });
       assert.equal((await notice.innerText()).trim(), expected, `browser locale ${locale}, saved language ${saved ?? 'unset'}`);
