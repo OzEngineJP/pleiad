@@ -7,12 +7,14 @@
     <!-- The in-app proxy's notice page (same texts as remote.device.* in web/locales/en/server.json) -->
     <string name="remote_revoked">This device was revoked on the host</string>
     <string name="remote_host_offline">Can\'t reach the host</string>
-    <string name="remote_cloud_host_offline">The cloud host is stopped</string>
+    <string name="remote_cloud_host_offline">The cloud host is stopped or starting</string>
+    <string name="remote_cloud_plus_blocked">This account can\'t use the cloud host</string>
     <string name="remote_page_revoked">Pair this device again.</string>
     <string name="remote_reapprove">This device needs to be allowed again on the host</string>
     <string name="remote_page_reapprove">Allow this device on the host\'s screen, then reopen the app.</string>
     <string name="remote_page_host_offline">Make sure Pleiad is running on the host. This page opens automatically once connected.</string>
-    <string name="remote_page_cloud_host_offline">Go back and tap \"Try again\" to start it.</string>
+    <string name="remote_page_cloud_host_offline">It will open automatically once connected. If it stays stopped, go back and tap \"Try again\".</string>
+    <string name="remote_page_cloud_plus_blocked">Check your subscription, then go back and tap \"Try again\".</string>
     <string name="remote_page_offline">Can\'t reach the relay. Check your network. This page opens automatically once connected.</string>
     <string name="remote_plus_blocked">This account can\'t use the official relay</string>
     <string name="remote_page_plus_blocked">This account can\'t use the official relay.</string>

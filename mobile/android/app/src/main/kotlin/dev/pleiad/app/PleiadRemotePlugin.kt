@@ -427,6 +427,9 @@ class PleiadRemotePlugin : Plugin() {
                 }
                 val mapped = InitialHost.cloudFromApi(e.status, e.body)
                 if (mapped.pending) return JSObject().put("status", "no-host")
+                if (e.status == 403 && e.code.isNotEmpty()) {
+                    return JSObject().put("status", "unavailable").put("code", "plus-no-relay")
+                }
                 if (e.status == 503 && mapped.retryAt != null && System.currentTimeMillis() < deadline) {
                     Thread.sleep(InitialHost.cloudDelayMs(mapped.retryAt))
                     continue

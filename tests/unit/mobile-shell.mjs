@@ -48,16 +48,13 @@ export default async function (t) {
       && /private fun backToList\(\) \{[\s\S]*?PleiadRemotePlugin\.notifyHostClosed\(\)[\s\S]*?finish\(\)/.test(host)
       && plugin.includes('notifyListeners("hostClosed"')
       && /val w = web \?: return backToList\(\)/.test(host) && /if \(result != "true"\) moveTaskToBack\(true\)/.test(host));
-  t.ok('Android のクラウドホストは cloudTicketError + cloudInspect を使い、bootCloud open で removed/blocked/offline/host-offline なら retryNow する',
-    pleiadApp.includes('PlusAdmission.cloudTicketError(') && pleiadApp.includes('plus.cloudInspect(')
-      && /val px = device\.open\(host\.hostId, "plus"\)[\s\S]*?"blocked"[\s\S]*?px\.retryNow\(\)/.test(plugin)
-      && /e\.code == "host-offline"[\s\S]*?"cloud-offline"/.test(plugin));
-  const admissionKt = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/PlusAdmission.kt');
-  const cloudTicketFn = admissionKt.slice(admissionKt.indexOf('fun cloudTicketError('), admissionKt.indexOf('internal fun handshakeClosed('));
-  t.ok('Android cloudTicketError は cloudInspect の 403（reauth_required・sso_required・sso_proof を除く）を plus-no-relay（blocked）にして再試行を止める',
-    cloudTicketFn.includes('ie.code == "reauth_required"') && cloudTicketFn.includes('ie.code == "sso_required"')
-      && cloudTicketFn.includes('ie.detail == "sso_proof"')
-      && /ie\.status == 403 && ie\.code\.isNotEmpty\(\)\s*->\s*PairError\("plus-no-relay",\s*ie\.code\)/.test(cloudTicketFn));
+  // cloudInspect の 403 と接続の再試行は、remote-core の JVM 試験（PlusAdmissionTest・RemovedHostTest）で実際に動かして確かめる。
+  // ここではアプリ側の boot が remote-core の決定を正しい画面状態へ渡すことだけを見る。
+  t.ok('Android のクラウドホストは bootCloud open で removed/blocked/offline/host-offline なら retryNow し、inspect の恒久的な 403 は err.plus-no-relay になる',
+    /val px = device\.open\(host\.hostId, "plus"\)[\s\S]*?"blocked"[\s\S]*?px\.retryNow\(\)/.test(plugin)
+      && /e\.code == "host-offline"[\s\S]*?"cloud-offline"/.test(plugin)
+      && /e\.status == 403 && e\.code\.isNotEmpty\(\)[\s\S]*?"plus-no-relay"/.test(plugin)
+      && /if \(mapped\.pending\)[\s\S]*?e\.status == 403 && e\.code\.isNotEmpty\(\)/.test(plugin));
   const ini = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/InitialHost.kt');
   t.ok('Android の boot: 最初の使える PC（Plus → 自前の中継）→ 無ければ個人ワークスペースのクラウドホスト（cloudPhoneTickets 時のみ）を確認・起こす・待つ',
     /fun boot\(call: PluginCall\)/.test(plugin) && /InitialHost\.choose\(/.test(plugin) && /InitialHost\.cloudAction\(/.test(plugin)

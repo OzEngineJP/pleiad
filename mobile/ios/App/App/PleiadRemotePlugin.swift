@@ -460,6 +460,9 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 let mapped = InitialHost.cloudFromApi(status: e.status, body: e.body)
                 if mapped.pending { return ["status": "no-host"] }
+                if e.status == 403 && !e.code.isEmpty {
+                    return ["status": "unavailable", "code": "plus-no-relay"]
+                }
                 if e.status == 503 && mapped.retryAt != nil && Date() < deadline {
                     Thread.sleep(forTimeInterval: Double(InitialHost.cloudDelayMs(mapped.retryAt)) / 1000)
                     continue

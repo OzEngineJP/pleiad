@@ -41,6 +41,7 @@
 //   券: 本物の api の順で確かめて、中継の券・受け入れの券・同期の券を出す（iss は pleiad-tickets）
 //     state.ticketKeysDown = true の間は /.well-known/pleiad-keys が 503
 //     state.ticketFail  券の口への誤りの差し込み [{ purpose?, path?, status, code, message?, extra?, count? }]（count 回まで）
+//     state.inspectFail クラウドの状態確認への誤りの差し込み [{ status, code, message?, extra?, count? }]（count 回まで）
 //     state.tickets     出した券 [{ purpose, hostId, uid, relay?, admission?, sync?, expiresAt }]
 //     signTicket(payload, { kid?, privateKey?, header? }) で試験が任意の券を作れる（payload をそのまま載せる）
 //   印 X-Pleiad-Admission: 2 はどの口でも受ける。印つきの PUT・PATCH に syncPublicKey があれば 400。
@@ -110,6 +111,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     syncFail: [],
     ticketKeysDown: false,    // 真の間は /.well-known/pleiad-keys が 503
     ticketFail: [],           // 券の口への誤りの差し込み（上の説明）
+    inspectFail: [],          // クラウドの状態確認への誤りの差し込み（上の説明）
     modelTickets: false,      // 真なら PC の証明（purpose model → { pcProof, expiresAt }）を出す。偽なら切り替え前の Plus（purpose model は 400）
     cloudPhoneTickets: false, // 真なら /v1/auth/config に cloudPhoneTickets: true を載せ、cloud-ticket / cloud-relay-ticket を受ける
     cloudHosts: {},           // tenantId -> { relay_public_key, relay_host_id?, uid, state?, reason?, revoked?, generation?, workspaceKind? }（クラウドのホストの名簿）
@@ -314,15 +316,30 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
       const uid = uidOf(req);
       if (!uid) return err(res, 401, 'unauthenticated', 'no token');
       if (accountOf(uid).status !== 'plus') return err(res, 403, 'not_plus', 'not plus');
+      const fail = state.inspectFail.find(f => (f.count ?? 1) > 0);
+      if (fail) {
+        fail.count = (fail.count ?? 1) - 1;
+        return err(res, fail.status, fail.code, fail.message ?? fail.code, fail.extra ?? {}, fail.headers ?? {});
+      }
       const cloud = state.cloudHosts[cloudInspectMatch[1]];
       if (!cloud || cloud.revoked || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
       const st = cloud.state ?? 'running';
-      const relayHostId = cloud.relay_host_id ?? cloud.hostId ?? null;
-      return json(res, 200, {
+      // 本物は停止・起動中で relay_host_id を NULL にする。試験が null と明示したら hostId に戻さない
+      const relayHostId = ('relay_host_id' in cloud ? cloud.relay_host_id : cloud.hostId) ?? null;
+      const relayHostKey = cloud.relay_host_key ?? cloud.relay_public_key ?? null;
+      const body = {
         state: st,
         ...(cloud.reason ? { reason: cloud.reason } : {}),
-        ...(st === 'running' && !cloud.reason && relayHostId ? { relayHostId, relayUrl } : {}),
-      });
+        ...(cloud.retryAt ? { retryAt: cloud.retryAt } : {}),
+        ...(st === 'running' && !cloud.reason && relayHostId && relayHostKey ? { relayHostId, relayHostKey, relayUrl } : {}),
+      };
+      // 本物の cloud-hosts.mjs response(): unknown は 503、容量系は 429、starting・stopping は 202
+      const status = st === 'unknown' ? 503
+        : ['capacity', 'tenant_credit_exhausted', 'tenant_host_limit'].includes(cloud.reason) ? 429
+          : st === 'starting' || st === 'stopping' ? 202 : 200;
+      const headers = {};
+      if (cloud.retryAt) headers['retry-after'] = String(Math.max(1, Math.ceil((Date.parse(cloud.retryAt) - Date.now()) / 1000)));
+      return json(res, status, body, headers);
     }
     // クラウドのホストのスマホ切符（POST /v1/tenants/{t}/hosts/{h}/cloud-ticket{/challenge}・cloud-relay-ticket{/challenge}）
     const cloudTicketMatch = !oldApi() && req.method === 'POST'
@@ -1052,8 +1069,9 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     const uid = uidOf(req);
     if (!uid) return err(res, 401, 'unauthenticated', 'no token');
     if (accountOf(uid).status !== 'plus') return err(res, 403, 'not_plus', 'not plus');
-    if (!state.cloudPhoneTickets) return err(res, 403, 'cloud_phone_unsupported', 'cloud phone tickets unsupported');
-    if (kind === 'cloud-ticket' && !recentLogin(req)) {
+    if (!state.cloudPhoneTickets) return err(res, 426, 'update_required', 'update required', { feature: 'cloud_phone_tickets' });
+    // パスワードで入ったアカウントでは、どちらの券でも最近のログインが要る（本物の cloud-tickets.mjs と同じ）
+    if (!recentLogin(req)) {
       return err(res, 403, 'reauth_required', 'reauth required', { maxAgeSeconds: REAUTH_SECONDS });
     }
     let body = {};
@@ -1063,9 +1081,21 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     // （ランナーの change() は停止時に relay_host_id を NULL にするが、relay_public_key は残る）。
     const cloudPub = cloud?.relay_public_key ? b64urlToBuf(cloud.relay_public_key) : null;
     const cloudHostId = cloudPub?.length === 32 ? hostIdFor(cloudPub) : null;
-    if (!cloud || cloud.revoked || cloudHostId !== hostId || cloud.uid !== uid) return err(res, 404, 'not_found', 'not found');
+    if (!cloud || cloud.revoked || cloudHostId !== hostId || cloud.uid !== uid) {
+      // 本物は unknown host の 404 にエラーの本文を載せない
+      res.writeHead(404); return res.end();
+    }
     if ((cloud.state ?? 'running') !== 'running' || cloud.reason) {
       return err(res, 503, 'cloud_host_not_running', 'cloud host not running', {}, { 'retry-after': '5' });
+    }
+    // 組織ではメンバーシップと役割を見る。ゲストとメンバーではスマホの新しい券を出せない（役割だけの制限）
+    if (cloud.workspaceKind === 'org' || cloud.workspaceKind === 'team') {
+      const membership = cloud.members?.[uid];
+      if (!membership || membership.status !== 'active') return err(res, 403, 'not_member', 'not member');
+      if (membership.role === 'guest') return err(res, 403, 'forbidden', 'cloud_host_role');
+    }
+    if ((cloud.workspaceKind ?? 'personal') === 'personal' || cloud.members?.[uid]?.role === 'member') {
+      if (kind === 'cloud-relay-ticket') return err(res, 403, 'forbidden', 'cloud_phone_unsupported');
     }
     const generation = Number.isInteger(cloud.generation) && cloud.generation >= 0 ? cloud.generation : 1;
     if (isChallenge) {

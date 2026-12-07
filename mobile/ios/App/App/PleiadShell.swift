@@ -6,6 +6,8 @@ enum PleiadShell {
     private(set) static var plus: PlusManager?
     private static var startError: Error?
     private(set) static var deviceName = ""
+    private static let blockedLock = NSLock()
+    private static var blockedHosts = Set<String>()
 
     @MainActor
     static func start() {
@@ -18,8 +20,16 @@ enum PleiadShell {
                                       log: { NSLog("Pleiad: %@", $0) })
             device.plusIdToken = { plus.currentIdToken() }
             plus.deviceIdProvider = { try device.store.deviceId() }
-            _ = device.onStatus { _, status in
-                if status.state == "blocked" && status.closeCode == 4401 { plus.refreshAccount() }
+            _ = device.onStatus { hostId, status in
+                blockedLock.lock()
+                if status.state == "blocked" {
+                    let entered = blockedHosts.insert(hostId).inserted
+                    blockedLock.unlock()
+                    if entered { plus.refreshAccount() }
+                } else {
+                    blockedHosts.remove(hostId)
+                    blockedLock.unlock()
+                }
             }
             device.plusTicket = { hostId, keyPair in
                 let tenantId = try device.store.host(hostId, via: "plus")?.cloudTenantId

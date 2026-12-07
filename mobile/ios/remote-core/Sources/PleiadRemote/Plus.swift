@@ -786,6 +786,12 @@ public enum PlusAdmission {
     public static func ticketError(_ e: PlusApiError, cloud: Bool = false) -> PairError {
         if (e.status == 401 || e.status == 403) && e.code == "reauth_required" { return PairError("reauth-required", e.code) }
         if e.status == 426 { return PairError("plus-update", e.code) }
+        if cloud && e.status == 403 && (e.code == "cloud_phone_unsupported" || e.detail == "cloud_phone_unsupported") {
+            return PairError("plus-update", e.code)
+        }
+        if cloud && e.status == 403 && (e.code == "cloud_host_role" || e.detail == "cloud_host_role") {
+            return PairError("plus-no-relay", e.code)
+        }
         if e.status == 404 || (e.status == 403 && e.code == "host_removed") { return PairError("unknown-host", e.code) }
         if e.status == 403 && (e.code == "account_disabled" || e.code == "not_plus") { return PairError("plus-no-relay", e.code) }
         if e.status == 503 && (cloud || e.code == "cloud_host_not_running") { return PairError("host-offline", e.code) }

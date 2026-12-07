@@ -143,9 +143,16 @@ final class UnavailablePageTests: XCTestCase {
                                    deviceId: "d", token: "t", hostName: "クラウド", via: "plus", uid: "u",
                                    cloudTenantId: "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
         let cloudHtml = DeviceProxy(loop: loop, creds: cloudCreds, keyPair: KeyPair.generate(), texts: DefaultTexts()).unavailablePage("host-offline")
-        XCTAssertTrue(cloudHtml.contains("<h1>The cloud host is stopped</h1>"))
-        XCTAssertTrue(cloudHtml.contains("Go back and tap &quot;Try again&quot; to start it."))
+        XCTAssertTrue(cloudHtml.contains("<h1>The cloud host is stopped or starting</h1>"))
+        XCTAssertTrue(cloudHtml.contains("It will open automatically once connected."))
+        XCTAssertTrue(cloudHtml.contains("tap &quot;Try again&quot;"))
         XCTAssertFalse(cloudHtml.contains("Make sure Pleiad is running on the host."))
+
+        let blockedHtml = DeviceProxy(loop: loop, creds: cloudCreds, keyPair: KeyPair.generate(), texts: DefaultTexts()).unavailablePage("blocked")
+        XCTAssertTrue(blockedHtml.contains("<h1>This account can&#39;t use the cloud host</h1>"))
+        XCTAssertTrue(blockedHtml.contains("Check your subscription"))
+        XCTAssertTrue(blockedHtml.contains("tap &quot;Try again&quot;"))
+        XCTAssertFalse(blockedHtml.contains("official relay"))
     }
 }
 

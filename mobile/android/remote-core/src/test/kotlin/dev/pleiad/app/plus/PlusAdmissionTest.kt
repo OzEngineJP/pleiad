@@ -1,6 +1,10 @@
 package dev.pleiad.app.plus
 
+import dev.pleiad.app.remote.Backoff
+import dev.pleiad.app.remote.DeviceLink
+import dev.pleiad.app.remote.HostCreds
 import dev.pleiad.app.remote.KeyPair
+import dev.pleiad.app.remote.Loop
 import dev.pleiad.app.remote.PairError
 import dev.pleiad.app.remote.PairingCodec
 import dev.pleiad.app.remote.Pleiad
@@ -41,6 +45,11 @@ class PlusAdmissionTest {
         assertEquals("plus-no-relay", PlusAdmission.ticketError(PlusApiError(403, "not_plus")).code)
         // Plus is paused: like the relay's 4401 'plus unavailable'
         assertEquals("plus-paused", PlusAdmission.ticketError(PlusApiError(503, "unavailable")).code)
+        // Cloud hosts: a phone that only has the old update_required ticket flow is told to update;
+        // a cloud-host-role account is blocked instead of retrying forever
+        assertEquals("plus-update", PlusAdmission.ticketError(PlusApiError(403, "forbidden", "cloud_phone_unsupported"), cloud = true).code)
+        assertEquals("plus-no-relay", PlusAdmission.ticketError(PlusApiError(403, "forbidden", "cloud_host_role"), cloud = true).code)
+        assertEquals("unreachable", PlusAdmission.ticketError(PlusApiError(403, "forbidden", "cloud_phone_unsupported")).code)
         // Cloud hosts: 503 (or cloud_host_not_running) retries as host-offline; PC hosts keep 404 -> unknown-host and 503 -> plus-paused
         assertEquals("host-offline", PlusAdmission.ticketError(PlusApiError(503, "cloud_host_not_running")).code)
         assertEquals("host-offline", PlusAdmission.ticketError(PlusApiError(503, "unavailable"), cloud = true).code)
@@ -104,6 +113,53 @@ class PlusAdmissionTest {
         assertEquals("ticket-500", other.detail)
         assertEquals("plus-update", PlusAdmission.handshakeClosed(4401, "update required").code)
         assertEquals("couldnt-connect", PlusAdmission.handshakeClosed(4401, "ticket").code)
+    }
+
+    @Test fun cloudHostStopsRetryingOnInspect403AndKeepsRetryingOnSso() {
+        val hostId = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val creds = HostCreds(hostId, ByteArray(32) { 1 }, "http://127.0.0.1:9", "d", "t", "cloud", "plus", "u",
+            cloudTenantId = "07e2684e-5f8e-4a90-831a-2f63cc0d9823")
+        run link@{
+            val loop = Loop("cloud-403-stop-test")
+            var asked = 0
+            val link = DeviceLink(loop, creds, KeyPair.generate(), backoff = Backoff(10, 10, 10),
+                plusTicket = { _, _ ->
+                    asked += 1
+                    throw PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId) {
+                        throw PlusApiError(403, "forbidden")
+                    }
+                })
+            try {
+                link.start()
+                val end = System.currentTimeMillis() + 3_000
+                while (link.state != "blocked" && System.currentTimeMillis() < end) Thread.sleep(20)
+                Thread.sleep(200)
+                assertEquals("blocked", link.state)
+                assertEquals("inspect 403 stops retrying", 1, asked)
+            } finally {
+                link.stop()
+                loop.shutdown()
+            }
+        }
+        val loop = Loop("cloud-403-sso-test")
+        var asked = 0
+        val link = DeviceLink(loop, creds, KeyPair.generate(), backoff = Backoff(10, 10, 10),
+            plusTicket = { _, _ ->
+                asked += 1
+                throw PlusAdmission.cloudTicketError(PlusApiError(404, "not_found"), hostId) {
+                    throw PlusApiError(403, "sso_required")
+                }
+            })
+        try {
+            link.start()
+            val end = System.currentTimeMillis() + 3_000
+            while (asked < 3 && System.currentTimeMillis() < end) Thread.sleep(20)
+            assertEquals("sso_required keeps retrying as host-offline", true, asked >= 3)
+            assertEquals("host-offline", link.state)
+        } finally {
+            link.stop()
+            loop.shutdown()
+        }
     }
 
     @Test fun proofMatchesTheDesktop() {

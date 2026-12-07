@@ -23,6 +23,8 @@ class PleiadApp : Application() {
     /** Tracks live HostActivity windows so boot() and auth callbacks know if chat is already open. */
     @Volatile var hostWindowOpen = false
     @Volatile var lastOpenedHost: Pair<String, String>? = null
+    private val blockedHosts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var plusWasUsable = false
 
     /** Pleiad Plus sign-in. */
     val plus: PlusManager by lazy { PlusManager(this, log = { Log.i("Pleiad", it) }) }
@@ -62,12 +64,16 @@ class PleiadApp : Application() {
                     else -> R.string.remote_page_offline
                 },
             )
-            override fun title(state: String, cloud: Boolean) =
-                if (cloud && state == "host-offline") getString(R.string.remote_cloud_host_offline)
-                else title(state)
-            override fun body(state: String, cloud: Boolean) =
-                if (cloud && state == "host-offline") getString(R.string.remote_page_cloud_host_offline)
-                else body(state)
+            override fun title(state: String, cloud: Boolean) = when {
+                cloud && state == "host-offline" -> getString(R.string.remote_cloud_host_offline)
+                cloud && state == "blocked" -> getString(R.string.remote_cloud_plus_blocked)
+                else -> title(state)
+            }
+            override fun body(state: String, cloud: Boolean) = when {
+                cloud && state == "host-offline" -> getString(R.string.remote_page_cloud_host_offline)
+                cloud && state == "blocked" -> getString(R.string.remote_page_cloud_plus_blocked)
+                else -> body(state)
+            }
             override fun tokenRequired() = getString(R.string.remote_token_required)
             override fun lost() = getString(R.string.remote_lost)
             override fun backToHosts() = getString(R.string.remote_back_to_hosts)
@@ -83,8 +89,18 @@ class PleiadApp : Application() {
         device.plusIdToken = { plus.currentIdToken() }
         device.plusTicket = ::relayTicket
         plus.deviceIdProvider = { device.store.deviceId() }
-        device.onStatus { _, status ->
-            if (status.state == "blocked" && status.closeCode == 4401) plus.refreshAccount()
+        plusWasUsable = plusUsable()
+        plus.addChangedListener {
+            val usable = plusUsable()
+            if (usable && !plusWasUsable) notifyHub.hostsChanged()
+            plusWasUsable = usable
+        }
+        device.onStatus { hostId, status ->
+            if (status.state == "blocked") {
+                if (blockedHosts.add(hostId)) plus.refreshAccount()
+            } else {
+                blockedHosts.remove(hostId)
+            }
         }
         device.plusReadmit = { hostId ->
             val saved = device.store.host(hostId, "plus")
@@ -118,6 +134,11 @@ class PleiadApp : Application() {
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
             override fun onActivityDestroyed(activity: android.app.Activity) {}
         })
+    }
+
+    private fun plusUsable(): Boolean {
+        val state = plus.stateJson()
+        return state.optString("plus") == "on" && state.optString("login") == "in" && state.optString("status") == "plus"
     }
 
     /** The relay ticket (role device) for one connection; null when the api has no tickets yet. Blocking. */
