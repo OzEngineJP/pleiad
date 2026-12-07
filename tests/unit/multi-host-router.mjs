@@ -14,6 +14,7 @@ import { createHostRouter } from '../../web/host-router.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { keepsSourceSession } from '../../web/workspace-hosts.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
+import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { registry as opsRegistry } from '../../core/ops/index.mjs';
 
 export const name = 'multi-host-router';
@@ -768,6 +769,70 @@ export default async function (t) {
         && remoteCalls.length === 1 && remoteCalls[0].hostId === 'host-a' && remoteCalls[0].command === 'stopShell' && !('hostId' in remoteCalls[0].args)
         && dupPermWrong?.code === 'ambiguous-id' && dupSecWrong?.code === 'ambiguous-id',
         JSON.stringify({ localCalls, remoteCalls, dupPermWrong: dupPermWrong?.code, dupSecWrong: dupSecWrong?.code }));
+
+      // 報告の 6:
+      // 1) 今のホストがほかのホスト（host-b）で、記録の無い承認・秘密の id は送らずに失敗にする（手元にも送らない）
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+      router.setCurrent('host-b', 's-b');
+      const unknownPermLocalHost = await router.requestHost('resolvePermission', { id: 'unknown-perm-remote', allow: true, hostId: 'local' }).then(() => null, (e) => e);
+      const unknownPermNoHost = await router.requestHost('resolvePermission', { id: 'unknown-perm-remote', allow: true }).then(() => null, (e) => e);
+      const unknownSecNoHost = await router.requestHost('invoke', { op: 'secrets.answerRequest', args: { requestId: 'unknown-sec-remote', value: 'top-secret' } }).then(() => null, (e) => e);
+      const unknownSecLocalHost = await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: 'local', args: { requestId: 'unknown-sec-remote', value: 'top-secret' } }).then(() => null, (e) => e);
+      t.ok('今のホストがほかのホスト（host-b）のとき、記録の無い承認・秘密の id は送らずに unknown-id で失敗する',
+        unknownPermLocalHost?.code === 'unknown-id'
+        && unknownPermNoHost?.code === 'unknown-id'
+        && unknownSecNoHost?.code === 'unknown-id'
+        && unknownSecLocalHost?.code === 'unknown-id'
+        && localCalls.length === 0 && remoteCalls.length === 0,
+        JSON.stringify({ unknownPermLocalHost: unknownPermLocalHost?.code, unknownSecNoHost: unknownSecNoHost?.code, localCalls, remoteCalls }));
+
+      // 2) 持ち主が 2 つあり、明示の hostId がその片方のときはそちらへ送る
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+      await router.requestHost('resolvePermission', { id: 'dup-perm-2', allow: true, hostId: 'host-a' });
+      await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: 'host-a', args: { requestId: 'dup-sec-2', value: 'secret-a' } });
+      await router.requestHost('resolvePermission', { id: 'dup-perm-2', allow: false, hostId: 'local' });
+      t.ok('持ち主が 2 つある id でも、明示の hostId がその片方ならそのホストへ送り hostId は外す',
+        remoteCalls.length === 2
+        && remoteCalls[0].hostId === 'host-a' && remoteCalls[0].command === 'resolvePermission' && !('hostId' in remoteCalls[0].args)
+        && remoteCalls[1].hostId === 'host-a' && remoteCalls[1].command === 'invoke' && remoteCalls[1].args.op === 'secrets.answerRequest' && !('hostId' in remoteCalls[1].args)
+        && localCalls.length === 1 && localCalls[0].command === 'resolvePermission' && !('hostId' in localCalls[0].args),
+        JSON.stringify({ localCalls, remoteCalls }));
+
+      // 3) 承認・秘密の要求の sessionId が別ホスト（手元）の会話でも、持ち主のホスト（host-b）へ送る
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+      router.noteSessionHost('s-local', 'local');
+      router.setCurrent('local', 's-local');
+      router.recordEvent('host-b', {
+        type: 'waitingCards',
+        cards: [{ id: 'perm-on-b', sessionId: 's-b', secretRequest: { requestId: 'sec-on-b' } }],
+      });
+      await router.requestHost('resolvePermission', { id: 'perm-on-b', allow: true, hostId: 'local', sessionId: 's-local' });
+      await router.requestHost('invoke', { op: 'secrets.answerRequest', hostId: 'local', sessionId: 's-local', args: { requestId: 'sec-on-b', sessionId: 's-local', value: 'secret-b' } });
+      t.ok('承認・秘密の要求に別ホストの sessionId や hostId が付いていても、持ち主の host-b へ送る',
+        localCalls.length === 0
+        && remoteCalls.length === 2
+        && remoteCalls[0].hostId === 'host-b' && remoteCalls[0].command === 'resolvePermission' && !('hostId' in remoteCalls[0].args)
+        && remoteCalls[1].hostId === 'host-b' && remoteCalls[1].command === 'invoke' && remoteCalls[1].args.op === 'secrets.answerRequest' && !('hostId' in remoteCalls[1].args),
+        JSON.stringify({ localCalls, remoteCalls }));
+
+      // remotePcWorkspaces はルーターを通しても pcHostId を失わず、host-b へ宛先を取り違えられない（修正 1）
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+      const remoteSettings = createRemoteSettings({ request: router.requestHost });
+      remoteSettings.event({ type: 'plusStatus', status: { signedIn: true, uid: 'u1' } });
+      await remoteSettings.loadPcWorkspaces('host-b');
+      await remoteSettings.setPcWorkspace('host-b', '11111111-1111-4111-8111-111111111111', true);
+      remoteSettings.dispose();
+      t.ok('remotePcWorkspaces はルーターを通しても手元へ届き、pcHostId を保って hostId を混ぜない',
+        remoteCalls.length === 0
+        && localCalls.length === 2
+        && localCalls[0].command === 'remotePcWorkspaces' && localCalls[0].args.pcHostId === 'host-b' && !('hostId' in localCalls[0].args)
+        && localCalls[1].command === 'remotePcWorkspaces' && localCalls[1].args.pcHostId === 'host-b'
+        && localCalls[1].args.tenantId === '11111111-1111-4111-8111-111111111111' && localCalls[1].args.enabled === true && !('hostId' in localCalls[1].args),
+        JSON.stringify({ localCalls, remoteCalls }));
     }
   } finally {
     globalThis.WebSocket = prevWS;
