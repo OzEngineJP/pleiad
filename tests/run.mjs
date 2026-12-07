@@ -764,6 +764,8 @@ const SUITES = [
   './unit/remote-session-lists.mjs',
   // ほかのホストの会話の行（web/side.mjs・U-5-1）: 同じ id が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・印も書き込みも付けない
   './unit/side-remote-rows.mjs',
+  // 脇の一覧: 面を戻したときのスクロール位置（web/side.mjs）: 下端を超える保存位置は詰めて渡す・reveal が動かした位置を古い保存位置で上書きしない
+  './unit/side-scroll-restore.mjs',
   // 入力欄のモデル・エフォートの一覧（web/composer-vocab.mjs）: 切り替えた直後は前の一覧を出さない・同じ鍵の取得は 1 本・古い取得は混ざらない
   './unit/composer-vocab.mjs',
   // 入力欄の下の帯（git のブランチ・書き込み中）の補足情報（web/composer-aux.mjs）: 確認中・失敗を安全と扱わない・作業場所が同じなら id の変更で消さない

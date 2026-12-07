@@ -372,6 +372,7 @@ export function AppFrame(props: AppFrameProps) {
   }
   const section: FrameSectionProps = {
     path: route.path, active: true,
+    face: route.area === 'chats' || route.area === 'channels' ? route.area : undefined,
     navigate: (path, target) => target ? onNavigate({ area: route.area, path }, target) : onNavigate({ area: route.area, path }),
     closeList: () => { if (narrow) onListChange(false); },
   };
