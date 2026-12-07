@@ -1066,9 +1066,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   function buildPlaces(wanted) {
-    // 届かないホストの 1 行（"MacBook · オフライン"）。持ち物は一覧から外しているので、一覧の上で在りかを示す（U-4-3・§1.10.5）。
+    // 届かないホストの 1 行（ホスト名 · 状態）。持ち物は一覧から外しているので、一覧の上で在りかを示す（U-4-3・§1.10.5）。
+    // オフラインは出さない（どのホストがあるかは、ホストの絞り込みと新規作成のホストの選択で分かる）。
     // 絞っているときは、絞り込みに入っている届かないホストだけ出す。ただし止まっているクラウドホストは、絞り込みの外でも常に知らせる（【推】）
-    for (const u of (directory.unreached ?? []).filter((u) => hostPass(u.hostId) || u.state === "cloud-stopped")) {
+    for (const u of (directory.unreached ?? []).filter((u) => u.state !== "offline" && (hostPass(u.hostId) || u.state === "cloud-stopped"))) {
       const line = sideAddRow(`host:${u.hostId}`, `${hostName(u.hostId)} · ${hostStateWord(u.state)}`, null, { plain: true });
       line.dataset.host = u.hostId;
       addTo(wanted, line);
