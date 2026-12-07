@@ -512,7 +512,9 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     connection.signal.throwIfAborted();
     if (cloud.state !== 'running' || cloud.reason || !cloud.relayHostId || !cloud.relayHostKey || !cloud.origin || !cloud.relayUrl) {
       const reason = cloud.reason ?? (cloud.state === 'unavailable' ? 'unavailable' : null);
-      if (reason && pcFallbackReasons.has(reason) && usePcFallback(connection, reason)) return;
+      // 止まっているクラウドは、理由の有無にかかわらず、許可済みでオンラインの PC があれば PC につなぐ（クラウドは起こさない）
+      const usePc = cloud.state === 'stopped' || (reason && pcFallbackReasons.has(reason));
+      if (usePc && usePcFallback(connection, reason ?? 'cloud_stopped')) return;
       publish(cloud.state === 'stopped' ? 'cloud-stopped' : 'cloud-unavailable',
         { cloudState: cloud.state, reason: cloud.reason, retryAt: cloud.retryAt });
       return;
@@ -551,8 +553,11 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         return stale ? publish('update-required', { name: stale }) : publish('no-host');
       }
       // まだ作っていないクラウドのホストは、問い合わせると 404 になる。止まっているものとして扱い、起動で作る
-      if (host.id === NEW_CLOUD.id) publish('cloud-stopped', { cloudState: 'stopped' });
-      else mountCloud(connection, await awaitCloud(connection, await inspectCloud(connection)));
+      if (host.id === NEW_CLOUD.id) {
+        // 開いただけではクラウドを作らない。使える PC があれば PC につなぎ、無ければ「止まっています」と案内するだけ
+        if (usePcFallback(connection, 'cloud_stopped')) return;
+        publish('cloud-stopped', { cloudState: 'stopped' });
+      } else mountCloud(connection, await awaitCloud(connection, await inspectCloud(connection)));
     } catch (error) { failure(connection, error); }
   }
 

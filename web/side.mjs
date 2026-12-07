@@ -184,19 +184,16 @@ export function sideDisclosure(glyph) {
   return slot;
 }
 
-export function sideAddRow(key, label, action, { plain = false } = {}) {
-  const row = el("div", plain ? "side-add-row side-host-line" : "side-add-row");
+export function sideAddRow(key, label, action) {
+  const row = el("div", "side-add-row");
   row.tabIndex = -1;
-  if (!plain) {
-    row.id = `side-add-${key}`;
-    row.dataset.key = `add:${key}`;
-    row.setAttribute("role", "treeitem");
-    row.setAttribute("aria-level", "2");
-    row.treeOpen = () => action(row);
-    row.onclick = row.treeOpen;
-  }
-  // 届かないホストの行（plain）は押せない字だけ。＋の印は付けない（U-4-3）
-  row.append(...(plain ? [] : [icon(PLUS)]), el("span", "row-t", label));
+  row.id = `side-add-${key}`;
+  row.dataset.key = `add:${key}`;
+  row.setAttribute("role", "treeitem");
+  row.setAttribute("aria-level", "2");
+  row.treeOpen = () => action(row);
+  row.onclick = row.treeOpen;
+  row.append(icon(PLUS), el("span", "row-t", label));
   return row;
 }
 
@@ -1129,14 +1126,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   function buildPlaces(wanted) {
-    // 届かないホストの 1 行（ホスト名 · 状態）。持ち物は一覧から外しているので、一覧の上で在りかを示す（U-4-3・§1.10.5）。
-    // オフラインは出さない（どのホストがあるかは、ホストの絞り込みと新規作成のホストの選択で分かる）。
-    // 絞っているときは、絞り込みに入っている届かないホストだけ出す。ただし止まっているクラウドホストは、絞り込みの外でも常に知らせる（【推】）
-    for (const u of (directory.unreached ?? []).filter((u) => u.state !== "offline" && (hostPass(u.hostId) || u.state === "cloud-stopped"))) {
-      const line = sideAddRow(`host:${u.hostId}`, `${hostName(u.hostId)} · ${hostStateWord(u.state)}`, null, { plain: true });
-      line.dataset.host = u.hostId;
-      addTo(wanted, line);
-    }
     if (face !== "channels") {
       buildHomeStatuses(wanted, homeRowsOf(matchesFilter), remoteHomeRows());
       return;

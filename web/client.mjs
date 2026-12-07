@@ -49,7 +49,7 @@ addEventListener('pagehide', event => {
   app.resumeStrip.dispose(); app.resume.dispose(); app.childSubagents.dispose();
   app.hostTree.dispose(); app.notificationNavigation.dispose();
   app.unregisterPlusBrowserSettings?.();
-  unsubscribeHost(); plusLink?.dispose();
+  unsubscribeHost(); app.composerWait.unwatchConnect(); plusLink?.dispose();
 });
 wireLists();
 
@@ -65,7 +65,7 @@ const unsubscribeHost = app.transport.subscribe(onHostMessage);
 wireSettings();
 wireStartup();
 // 初めて接続して会話を開く（または新しい会話を始める）までは書けない。書いても開いた会話の下書きで上書きされる
-app.composerWait.busy("connect");
+app.composerWait.busy("connect"); app.composerWait.watchConnect(app.plusHost);
 app.bootHold = app.inMobileShell() ? app.readBootTitle() : null;
 if (app.bootHold) {
   app.syncTitleControls();

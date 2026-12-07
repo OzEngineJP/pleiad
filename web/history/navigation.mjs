@@ -44,9 +44,11 @@ export function createHistoryNavigation(dependencies) {
   function append(node, key) { return mainView.append(node, key); }
 
   /** 出来事の一行。筋の節は持たない。html はこちらで組み立てた文字列だけ（中身は escText 済み） */
-  function sys(html, { mount = true } = {}) {
+  function sys(html, { mount = true, action = null } = {}) {
     const m = el("div", "m sys");
     m.innerHTML = html;
+    // 一言に付ける操作（ボタン）は UI の層で描く（data の層は DOM の部品を作らない）
+    if (action) mainView.historyBodies?.cloudStopped(m, action);
     if (mount) append(m);
     return m;
   }

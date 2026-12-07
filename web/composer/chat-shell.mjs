@@ -41,7 +41,8 @@ export function createChatShell(ports) {
 
   /** シェルの形の欄で Ctrl+Enter / ▶。欄はすぐ空に戻し、行は shell.start で会話に積む。送信待ちにも送り直しの控えにも積まない */
   async function runShellFromComposer() {
-    if (ports.connStatus.blocksSend() || ports.retiredHere()) return;
+    // シェルはクラウドを起こさない。送れば起動する案内のときも、ここでは押せないままにする
+    if (ports.connStatus.blocksSend({ wake: false }) || ports.retiredHere()) return;
     const command = ports.$('prompt').value;
     if (!command.trim()) return;
     if (!ports.current) {

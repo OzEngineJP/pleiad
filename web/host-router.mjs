@@ -21,20 +21,25 @@ function makeResponse(reply) {
   };
 }
 
-// 起こしたあと ready を待つ上限。これを過ぎたら、その時点の状態で失敗にする（待ち続けて画面を固めない）
-export const WAKE_READY_LIMIT_MS = 30_000;
+// 起こしたあと ready を待つ上限。これを過ぎたら、その時点の状態で失敗にする（待ち続けて画面を固めない）。
+// デスクトップ main が 90 秒まで待つ（desktop/remote-hosts.cjs の CLOUD_OPEN_LIMIT_MS）ので、それより長くする
+export const WAKE_READY_LIMIT_MS = 120_000;
 // 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
 const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
+// 送る命令（会話を始める・続きを送る）。これらは止まったクラウドを起こして待ってから届ける
+const SENDING = new Set(['newSession', 'sendMessage']);
+// connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
+const CONNECTING_WAIT = new Set(['connecting']);
 
 /** 口が ready になる（または起動の途中をやめる）まで、上限つきで待つ。先に今の状態を見る */
-function awaitReady(connection, limitMs) {
-  const settled = () => connection.state === HOST_READY || !STARTING_STATES.has(connection.state);
+function awaitReady(connection, limitMs, { setTimer = setTimeout, clearTimer = clearTimeout, waiting = STARTING_STATES } = {}) {
+  const settled = () => connection.state === HOST_READY || !waiting.has(connection.state);
   if (settled() || typeof connection.onState !== 'function') return Promise.resolve();
   return new Promise((resolve) => {
     let off = () => {};
     let timer = null;
-    const done = () => { clearTimeout(timer); off(); resolve(); };
-    timer = setTimeout(done, limitMs);
+    const done = () => { clearTimer(timer); off(); resolve(); };
+    timer = setTimer(done, limitMs);
     off = connection.onState(() => { if (settled()) done(); }) ?? off;
     if (settled()) done();
   });
@@ -70,6 +75,9 @@ function unknownId(kind) {
  * @param {typeof fetch} [o.fetch]
  * @param {(state: string) => string} [o.statusMessage]
  * @param {number} [o.wakeReadyLimitMs]
+ * @param {(phase: 'starting'|'ready') => void} [o.onWake] 起こして待つ間の表示（起動しています…）を切り替える
+ * @param {typeof setTimeout} [o.setTimer]
+ * @param {typeof clearTimeout} [o.clearTimer]
  */
 export function createHostRouter({
   localHostId = () => '',
@@ -79,6 +87,9 @@ export function createHostRouter({
   fetch: send = globalThis.fetch?.bind(globalThis),
   statusMessage = (state) => hostStatusText(state),
   wakeReadyLimitMs = WAKE_READY_LIMIT_MS,
+  onWake = () => {},
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
 }) {
   let currentHostId = 'local';
   let currentSessionId = null;
@@ -87,9 +98,11 @@ export function createHostRouter({
   const secretRequestHosts = createHolders(); // secrets.answerRequest の requestId -> (hostId)
   const shellRunHosts = createHolders();      // shell runId -> (hostId)
 
+  // localHostId は関数でも文字列でも受ける（host-connection.mjs と同じ形）
+  const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
   const normalizeHost = (hostId) => {
     if (!hostId || hostId === 'local') return 'local';
-    const localId = localHostId?.() ?? '';
+    const localId = localIdNow();
     return localId && hostId === localId ? 'local' : hostId;
   };
 
@@ -161,13 +174,53 @@ export function createHostRouter({
       && !keepsSourceSession(clean.sourceSessionId, targetHost, { sessionHost: knownHostOfSession })
       ? { ...clean, sourceSessionId: null }
       : clean;
-    if (targetHost === 'local') return localRequestHost(command, payload, options);
-    const connection = hostConnections.hostConnection(targetHost);
-    if (command === 'newSession' && connection.state === 'cloud-stopped') {
-      await connection.wake().catch(() => {});
-      // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
-      await awaitReady(connection, wakeReadyLimitMs);
+    // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
+    // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
+    function settleForSend(connection) {
+      if (!SENDING.has(command)) return null;
+      if (connection.state === 'cloud-stopped') {
+        return (async () => {
+          onWake('starting');
+          try {
+            // 1 回の送りで起こすのは 1 回まで
+            await connection.wake().catch(() => {});
+            // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
+            await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
+          } finally {
+            onWake('ready');
+          }
+        })();
+      }
+      if (connection.state === 'connecting' && connection.cloud) {
+        return (async () => {
+          onWake('starting');
+          try {
+            // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
+            await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
+          } finally {
+            onWake('ready');
+          }
+        })();
+      }
+      return null;
     }
+    if (targetHost === 'local') {
+      if (SENDING.has(command)) {
+        // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける（PC の土台なら起こさない）
+        const local = hostConnections.hostConnection(localIdNow() || 'local');
+        const waiting = settleForSend(local);
+        if (waiting) {
+          await waiting;
+          if (local.cloud && local.state !== HOST_READY) {
+            throw failureOf('local', local.state, { message: statusMessage(local.state) });
+          }
+        }
+      }
+      return localRequestHost(command, payload, options);
+    }
+    const connection = hostConnections.hostConnection(targetHost);
+    const waiting = settleForSend(connection);
+    if (waiting) await waiting;
     if (connection.state !== HOST_READY) {
       const message = statusMessage(connection.state);
       throw failureOf(targetHost, connection.state, {

@@ -490,6 +490,29 @@ ${emitSource}`, context);
       } finally { h.cleanup(); }
     }
 
+    // 1a-2. Even when cloudHostId was never saved, the cloud row in the Plus list makes a stopped cloud selectable
+    {
+      const calls = [];
+      const h = setupHarness({ workerRequest: async (kind, args) => {
+        calls.push([kind, args?.op]);
+        if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId1, kind: 'cloud', online: false }] };
+        if (kind === 'plus-cloud') return { cloud: args?.op === 'wake'
+          ? { visible: true, state: 'running', relayHostId: hostId1, relayHostKey: 'K'.repeat(43), relayUrl: 'https://relay.example.net' }
+          : { visible: true, state: 'stopped', reason: null } };
+        if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+        return null;
+      } });
+      try {
+        const noWake = await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1);
+        t.ok('a cloud whose id was never saved is still known from the list, and opening it without wake stops as cloud-stopped',
+          noWake?.ok === false && noWake?.code === 'cloud-stopped' && !calls.some(([kind, op]) => kind === 'plus-cloud' && op === 'wake'),
+          JSON.stringify(noWake));
+        const woken = await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1, { wake: true });
+        t.ok('sending (wake) wakes the cloud learned from the list and admits it',
+          woken?.ok === true && calls.some(([kind, op]) => kind === 'plus-cloud' && op === 'wake')
+          && h.admitted.some(input => input.hostId === hostId1), JSON.stringify(woken));
+      } finally { h.cleanup(); }
+    }
     // 1b. 一覧の push は、開いている窓のホストを windowOpen 付きで送る（後でよいもの 3）
     {
       const sent = [];
