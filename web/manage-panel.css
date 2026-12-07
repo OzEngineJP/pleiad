@@ -326,7 +326,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-wait { display:flex; align-items:center; gap:10px; color:var(--ink-weak); }
 .rm-spin { flex:none; width:14px; height:14px; fill:none; stroke-width:2; animation:rm-spin 1s linear infinite; }
 .rt-refresh.spinning { min-width:44px; }
-.rt-refresh.spinning::before { content:""; display:inline-block; width:12px; height:12px; border:2px solid var(--surface-3); border-top-color:var(--ink-blue); border-radius:50%; vertical-align:-2px; animation:rm-spin 1s linear infinite; }
+.rt-refresh.spinning::before { content:""; display:inline-block; width:12px; height:12px; border-radius:50%; vertical-align:-2px; color:var(--ink-blue); background:conic-gradient(currentColor 90deg, var(--surface-3) 0); -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 1px)); mask:radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 1px)); animation:rm-spin 1s linear infinite; }
 .rm-spin-track { stroke:var(--surface-3); }
 .rm-spin-arc { stroke:var(--ink-blue); stroke-linecap:round; }
 @keyframes rm-spin { to { transform:rotate(360deg); } }
