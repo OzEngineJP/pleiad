@@ -2,6 +2,9 @@
 // workspace-pages の切り替えが読めたときに写し、脇の複数ホストへの fanout と状態の好みが使う。
 let current = null;
 let ready = false;
+// ワークスペースの切り替えを登録したか。登録の無い画面（scope を持つ埋め込みなど）は、待つ一覧が無いので従来どおり送ってよい。
+// scope がある接続は、受け側が scope でワークスペースを決める。
+let watched = false;
 const listeners = new Set();
 
 function read(workspaces) {
@@ -12,6 +15,7 @@ function read(workspaces) {
 
 /** workspace-pages の切り替えを登録する。client ごとに 1 回呼ばれる。戻り値で登録を外せる */
 export function watchCurrentWorkspace(workspaces) {
+  watched = true;
   const update = () => {
     // 一覧を読み終えるまで（loading）は「個人」と決めつけない。答えられなかった（unavailable）ときも、
     // 個人か組織か分からないので ready にしない（workspaceClaim は {} のまま、ほかのホストへは送らない）
@@ -44,7 +48,7 @@ export function workspaceClaim() {
 
 /** ワークスペースの切り替えが一度でも読めたか */
 export function currentWorkspaceReady() {
-  return ready;
+  return !watched || ready;
 }
 
 export function onCurrentWorkspace(listener) {
