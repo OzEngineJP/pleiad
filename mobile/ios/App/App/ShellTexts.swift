@@ -18,6 +18,9 @@ enum ShellTexts {
     static var plusSignedOut: String { pick("Not signed in", "ログインしていません") }
     static var plusUpdate: String { pick("Please update Pleiad", "Pleiad を更新してください") }
     static var plusRemoved: String { pick("This PC was removed from the Plus account", "この PC は Plus のアカウントから外されています") }
+    static var plusHostLogoutConfirm: String { pick("Sign out of Plus from this host's screen?", "このホストの画面から Plus をログアウトしますか？") }
+    static var plusHostBillingConfirm: String { pick("Make a Plus billing change from this host's screen?", "このホストの画面から Plus の課金の操作をしますか？") }
+    static var plusHostOpenBillingConfirm: String { pick("Open Plus billing from this host's screen?", "このホストの画面から Plus の支払いの画面を開きますか？") }
     static var pageRevoked: String { pick("Pair this device again.", "もう一度ペアリングしてください。") }
     static var pageReapprove: String {
         pick("Allow this device on the host's screen, then reopen the app.",
