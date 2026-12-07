@@ -77,7 +77,7 @@ export default async function (t) {
   try {
     const calls = [];
     const request = (command, args) => { calls.push({ command, args }); return Promise.resolve({}); };
-    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'tenant-a' }] }]);
+    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'tenant-a' }, { tenantId: 'tenant-b' }] }]);
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
 
     await actions.renameStatus('旧', '新');
@@ -143,9 +143,16 @@ export default async function (t) {
     const calls = [];
     // 手元の直接コマンドが返す「実際に書いたワークスペース」。サーバーは viaOp の返り値に workspaceId を付ける
     let applied = { workspaceId: null };
-    const request = (command, args) => { calls.push({ command, args }); return Promise.resolve(applied); };
+    // 次の呼び出しだけ別の答え（拒否・workspaceId の無い成功）にしたいときに使う
+    const queuedResults = [];
+    const request = (command, args) => {
+      calls.push({ command, args });
+      const next = queuedResults.shift();
+      if (next instanceof Error) return Promise.reject(next);
+      return Promise.resolve(next === undefined ? applied : next);
+    };
     const tick = () => new Promise((done) => setTimeout(done, 0));
-    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'tenant-a' }] }]);
+    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'tenant-a' }, { tenantId: 'tenant-b' }] }]);
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
 
     t.ok('loading の間は workspaceClaim が個人（workspaceId: null）を返さない', !Object.hasOwn(workspaceClaim(), 'workspaceId') && currentWorkspaceReady() === false);
@@ -197,6 +204,33 @@ export default async function (t) {
     t.ok('ready の前に書いた後で別の窓がワークスペースを切り替えても、fanout は手元に書いた A へ送る',
       lastOf('createStatus', 'peer')?.workspaceId === 'tenant-a', JSON.stringify(calls));
 
+    // 待たせている間に 2 件書く。1 件目は手元の書き込みが拒否され、2 件目は成功して workspaceId を返す
+    loadingState.status = 'loading';
+    fire();
+    calls.length = 0;
+    queuedResults.push(new Error('手元の書き込みが拒否された'), { workspaceId: 'tenant-a' });
+    actions.createStatus('拒否される器').catch(() => {});
+    await actions.setIcon('進行中', '◎');
+    loadingState.status = 'ready';
+    loadingState.current = 'tenant-b';
+    fire();
+    for (let i = 0; i < 5; i++) await tick();
+    t.ok('待たせた fanout: 手元で拒否された 1 件目はどのホストにも送らず、成功した 2 件目は返り値の workspaceId で送る',
+      calls.filter((x) => x.args.hostId).map((x) => x.command).join(',') === 'setStatusIcon'
+      && calls.filter((x) => x.args.hostId).every((x) => x.args.workspaceId === 'tenant-a' && x.args.hostId === 'peer'), JSON.stringify(calls));
+
+    // 成功しても workspaceId の欄が無い返り値は、書いた場所が分からないので送らない（null は個人として有効な値なので送る）
+    loadingState.status = 'loading';
+    fire();
+    calls.length = 0;
+    queuedResults.push({ status: '器3' });
+    await actions.createStatus('器3');
+    loadingState.status = 'ready';
+    fire();
+    for (let i = 0; i < 5; i++) await tick();
+    t.ok('待たせた fanout: 成功しても workspaceId の欄が無い返り値は送らない',
+      !calls.some((x) => x.args.hostId), JSON.stringify(calls));
+
     // Plus に届かないローカルの答え（fallback: 'unreachable'）は ready と見なさない。サインイン無し・契約無し（offline）のローカルは個人でよい
     loadingState.local = true;
     loadingState.fallback = 'unreachable';
@@ -228,7 +262,8 @@ export default async function (t) {
     t.ok('配線: fanout は手元の書き込みの答え（ワークスペース）と一緒に順番どおり貯め、ready になったらその値で送る（sidebar-actions）',
       /waitingFanout\.push\(\{ command, args, written \}\)/.test(actionsSrc)
       && /const \{ command, args, written \} = waitingFanout\[0\]/.test(actionsSrc)
-      && /sendFanout\(command, args, result\?\.workspaceId\)/.test(actionsSrc));
+      && /Object\.hasOwn\(settled\.value, 'workspaceId'\)/.test(actionsSrc)
+      && /sendFanout\(command, args, settled\.value\.workspaceId\)/.test(actionsSrc));
     t.ok('配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す（進行中の読みは終わってから）',
       /h\.id === 'local' \|\| currentWorkspaceReady\(\)/.test(sidebarSrc)
       && /if \(!targets\?\.size\) return;\s*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;/.test(sidebarSrc)

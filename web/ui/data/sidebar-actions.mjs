@@ -28,10 +28,15 @@ export function createSidebarActions(request, hostTargets = () => []) {
       while (waitingFanout.length) {
         if (!currentWorkspaceReady()) return;
         const { command, args, written } = waitingFanout[0];
-        const result = await written.then((value) => value, () => undefined);
+        const settled = await written.then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }));
         if (!currentWorkspaceReady()) return;
         waitingFanout.shift();
-        sendFanout(command, args, result?.workspaceId);
+        // 手元で失敗した・書いた場所が答えに無い操作は、別のワークスペースへ送らない（送り先が分からないため捨てる）
+        if (!settled.ok || settled.value === null || typeof settled.value !== 'object' || !Object.hasOwn(settled.value, 'workspaceId')) {
+          console.warn('状態の見出しの fanout を捨てた: 手元の書き込みの結果に workspaceId が無い', command, settled.ok ? settled.value : settled.error);
+          continue;
+        }
+        sendFanout(command, args, settled.value.workspaceId);
       }
     } finally {
       flushing = false;
