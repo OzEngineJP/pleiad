@@ -48,10 +48,14 @@ const UNUSED = ['armedChip', 'draftSaved', 'resume', 'nextSettings',
  * @param {(sessionId: string) => Promise<void>} [o.compact] 宛先の bot の会話を圧縮する（/compact）
  * @param {() => { id: string, text: string }[]} [o.pending] bot へ届く前のあなたの投稿（送信待ちの行。投稿の順）
  * @param {(postId: string) => Promise<void>} [o.withdrawPending] 送信待ちの投稿を取り下げる（［取り消し］・［編集］）
- * @param {() => void} [o.onStop] 送信の横の ■（作業中の返事を止める。通常の会話の中断と同じ形。出し入れは setStop）
- * @param {object} [o.edit] 「編集して再送信」の持ち分（web/composer/edit-mode.mjs の host）: target(id) → { time, tail } か null、send(ctx)、branch(ctx)、decorate(id, on, tail)、locate(id)
+ * @param {(mark?: object) => void} [o.onStop] 送信の横の ■（作業中の返事を止める。通常の会話の中断と同じ形。出し入れは setStop）。mark = 確かめを開いた時の stopMark()（確かめを通らない呼び出しは無し）
+ * @param {() => object} [o.stopMark] 確かめを開いた時に走っていた応答の印（botId → 開始時刻 ms）。止める時に onStop へ渡し、応答が替わったら確かめを閉じる
+ * @param {() => Promise<object>|null} [o.readStopMark] 確かめを開いた時に、走っている応答の印をその場で読み直す（ほかのホストのスレッドは画面の状態が古くなるため）。読み直さない（手元のスレッド）なら null を返す。resolve した印で止め、reject したら印なしで今の応答を止める（今までの動き）。stopMark() が読み直した印を返すようになってから resolve する
+ * @param {() => number} [o.liveChildren] 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（開いている間は描くたびに呼ぶ）
+ * @param {(changed: () => void) => () => void} [o.watchChildren] 確かめを開いている間の子の増減の合図（戻り値で見張りを止める）
  */
 export function createThreadComposer({ host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview, replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
+  stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren,
   schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {}, edit: editHost = {}, nextActionScope, botOf }) {
   const form = buildComposer(PREFIX);
   form.classList.add('th-composer');
@@ -66,7 +70,39 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   // 読むだけの札: bot が決まるまでは隠しておく（thread.mjs の syncRunChip が描く）
   els.modelChip.hidden = true;
   els.abort.hidden = true;
-  els.abort.onclick = () => onStop();
+  // 「中断」は押してすぐ止めず、確かめてから止める（押し間違いで止めない）。チャットの入力欄と同じ部品
+  const abortConfirm = host.createAbortConfirmation();
+  // 確かめを開いた時に走っていた応答の印。確かめている間に応答が替わったら閉じ、押したときはこの印で止める（新しい応答を止めない）
+  // null = 印が取れなかった（読み直しが失敗した）。確かめは閉じず、止めるときは印なしで今の応答を止める（黙って何もしないよりよい）
+  let askedMark = {};
+  let askTicket = 0;                           // 前の確かめの読み直しの結果が、今の確かめの印を書き換えないように
+  const markReplaced = () => {
+    if (!askedMark) return false;
+    const asked = Object.entries(askedMark);
+    const now = stopMark();
+    return asked.length ? !asked.some(([botId, at]) => now[botId] === at) : Object.keys(now).length > 0;
+  };
+  els.abort.onclick = () => {
+    const ticket = ++askTicket;
+    askedMark = stopMark();
+    const reading = readStopMark();
+    const fresh = reading
+      ? reading.then(
+        (mark) => { if (ticket === askTicket) askedMark = mark; },
+        () => { if (ticket === askTicket) askedMark = null; },
+      )
+      : null;
+    abortConfirm.ask({
+      opener: els.abort,
+      children: liveChildren,
+      watch: watchChildren,
+      // 読み直しの途中で押されたら、その結果（新しい印・取れなければ印なし）を待ってから止める
+      confirm: () => {
+        const stop = () => onStop(askedMark ?? undefined);
+        if (fresh) void fresh.then(stop); else stop();   // 読み直さない（手元のスレッド）なら、今までどおりすぐ止める
+      },
+    });
+  };
 
   // ---- スレッドの持ち物（提案・集団宛ての確認・@ の候補）。入力の箱の上に置く
   const notices = host.createComposerNotices(t, {
@@ -494,6 +530,8 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     refresh() { blocks.decorate(); paintHint(); paintSchedules(); c.fit(); },
     /** 送信の横の ■ を出し入れする。disabled は止めている最中 */
     setStop({ show = false, disabled = false } = {}) {
+      // 応答が自然に終わった・次の応答に替わったら確かめも閉じる（止めるものが無い・開いた時と別の応答なのに「中断する」を押せる状態を残さない）
+      if (!show || (abortConfirm.open && markReplaced())) abortConfirm.close();
       els.abort.hidden = !show;
       els.abort.disabled = disabled;
       c.fit();
@@ -507,6 +545,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     mention,
     setDraftKey(key) {
       if (key === draftKey) return;
+      abortConfirm.close();
       dismissWake();
       saveDraft();
       edit.reset();
@@ -546,6 +585,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     voiceSlot: () => c.voiceSlot(),
     destroy() {
       saveDraft();
+      abortConfirm.dispose();
       stripWatch?.disconnect();
       stripPhone.removeEventListener('change', onStripPhoneChange);
       document.removeEventListener('visibilitychange', onHidden);

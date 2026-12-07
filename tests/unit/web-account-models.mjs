@@ -589,6 +589,8 @@ export default async function (t) {
             wakeText: document.createElement('span'), wakeButton: document.createElement('button'),
             showHint() {}, destroy() {} };
         },
+        // 「中断」の確かめ（web/interrupt.mjs・スレッドの入力欄が使う部品）。この試験は中断を押さない
+        createAbortConfirmation() { return { ask() {}, close() {}, open: false, dispose() {} }; },
         showMenu() {},
       };
       const bot = { id: 'b1', name: 'B1', backend: 'claude', color: 'blue' };

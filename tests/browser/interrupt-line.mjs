@@ -68,6 +68,8 @@ try {
   const abortMark = markOf('#abort svg');
   console.log('abort', JSON.stringify(abortMark));
   evaluate(() => document.getElementById('abort').click());
+  await wait(() => evaluate(() => !!document.querySelector('dialog.abort-confirm[open]')), 'confirm dialog');   // 中断は、中断していいか確かめてから止まる
+  evaluate(() => document.querySelector('dialog.abort-confirm button.danger').click());
   await wait(() => evaluate(() => !!document.querySelector('#thread .m.sys.interrupted, .m.sys.interrupted')), 'interrupt line');
   const line = evaluate(() => {
     const m = [...document.querySelectorAll('.m.sys.interrupted')].at(-1);

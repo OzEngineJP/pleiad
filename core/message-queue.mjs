@@ -174,9 +174,11 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
   }
   const pause = id => serial(id, async () => {
     const items = await list(id);
-    if (!items.some(item => item.status === 'queued')) return;
+    const count = items.filter(item => item.status === 'queued').length;
+    if (!count) return 0;
     for (const item of items) if (item.status === 'queued') item.status = 'paused';
     await save(id, items);
+    return count;
   });
   // 保留（paused）を全部、並びのまま送信待ちへ戻す。1 件ずつの「再送する」（action の retry）と同じ書き換えを、
   // 中断した会話の「再開」と、中断した会話への新しい送信でまとめて行う（core/server.mjs の resumeSession・sendMessage）。

@@ -14,6 +14,7 @@ async page => {
   };
   const stop = async () => {
     await page.locator('#abort').click();
+    await page.locator('dialog.abort-confirm button.danger').click();   // 中断は、中断していいか確かめてから止まる
     await page.locator('#thread .mw.activity').waitFor({ state: 'detached' });
     await page.locator('#abort').waitFor({ state: 'hidden' });
   };

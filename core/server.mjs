@@ -621,6 +621,7 @@ import { createHostSessionSearch } from './session-search-host.mjs';
 import { INDEX_FILE as SEARCH_INDEX_FILE } from './session-search-index.mjs';
 import { taskStop, toolStop, backgroundStop, approvalStop, waitStop, interruptionNote, heldNoticeNote, settingsResumePrompt } from './interrupt-stops.mjs';
 import { splitLeadingNotes, stripMetaLeadingNotes } from './system-messages.mjs';
+import { stoppedDescendants as stoppedDescendantsOf, hasLiveChildren as hasLiveChildrenOf, taskRowsUnder, LIVE_TASK } from './task-stop-scope.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
 import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, isInternalConversationMeta } from './channels/types.mjs';
@@ -6504,9 +6505,10 @@ const opsConversations = {
   canDelete: (sessionId) => refuseDelete(sessionId),
   delete: (sessionId) => deleteSessionOf(sessionId),
   // 止めた会話の変更の記録に、誰が・どこから・なぜを残す（AI の呼び出しだけ。画面の「止める」は今までどおり記録しない）
-  abort: async ({ sessionId, kind, note, actor }) => {
-    const result = await abortSessions({ sessionId, reason: kind });
-    if (note && sessionId) await store.recordChange(sessionId, { ...changeBy(actor), field: 'abort', to: result.reason, reason: note });
+  abort: async ({ sessionId, kind, note, actor, turn }) => {
+    const result = await abortSessions({ sessionId, reason: kind, turn });
+    // 止めるものが無かった（印のターンはもう終わっている）呼び出しは、止めた記録を残さない
+    if (note && sessionId && !result.stale) await store.recordChange(sessionId, { ...changeBy(actor), field: 'abort', to: result.reason, reason: note });
     return result;
   },
   compact: (sessionId) => requestCompaction({ sessionId }),
@@ -10437,6 +10439,9 @@ function makeBotHost() {
   return createBotHost({
     store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos,
     createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
+    // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）。
+    // ほかのホストに任せた子（会話の id の無い行）も、取り消し（agentTasks.cancelOwner）が止めるので数える
+    hasLiveChildren: (sessionId) => hasLiveChildrenOf(owner => agentTasks.list(owner), sessionId),
     // 使用量の上限の休みが始まった・明けた。明けたら、休みで待たせていた完了通知・sessions.send を配り直す
     restingChanged: () => {
       // 休みの始まり・明けは、会話の「空いた」出来事ではないので、待っている知らせ（ジョブの終わり・完了通知・設定の承認の結果）を個別に起こす（Issue #329）
@@ -12422,25 +12427,8 @@ function emitOutsideTurn(sessionId, event) {
   emitGlobal({ ...event, sessionId });
 }
 
-// Pleiad タスクがまだ終わっていない（取り消せば子のターンが止まる）状態。agentTasks.list は承認待ちを waiting と見せる
-const LIVE_TASK = new Set(['queued', 'running', 'cancelling', 'waiting']);
-/**
- * 会話を止めると取り消しで止まる、委譲の子孫の会話（孫以下も）。agentTasks.cancelOwner と同じく終わったタスクの先も辿るが、
- * 返すのはタスクがまだ終わっていない子だけ（終わったタスクの子の会話を人が直接動かしているターンは止まらない）
- */
-function stoppedDescendants(sessionId) {
-  const out = new Set(), seen = new Set([sessionId]);
-  const queue = [sessionId];
-  for (let i = 0; i < queue.length && seen.size < 1000; i++) {
-    for (const r of agentTasks.list(queue[i])) {
-      if (!r.sessionId || seen.has(r.sessionId)) continue;
-      seen.add(r.sessionId);
-      if (LIVE_TASK.has(r.status)) out.add(r.sessionId);
-      queue.push(r.sessionId);
-    }
-  }
-  return out;
-}
+/** 会話を止めると取り消しで止まる、手元の委譲の子孫の会話（孫以下も）。範囲の決め方は core/task-stop-scope.mjs */
+const stoppedDescendants = sessionId => stoppedDescendantsOf(owner => agentTasks.list(owner), sessionId);
 
 /**
  * 止めた瞬間にターンが抱えていたもの（stops の background / approvals）。
@@ -12478,9 +12466,17 @@ async function recordTaskStops(list, reason, { restart = false } = {}) {
  * 会話を止める（WS の abort と、デスクトップの「中断して終了」）。sessionId を省略したら全部。
  * 止めたターンは会話に中断（interrupted { at, reason }）として残る（endTurn）。
  * 委譲の子の会話も独立した会話なので、同じ理由で中断として残り、個別に再開できる。委譲タスクそのものは取り消す。
+ * turn = 止めるつもりのターンの印（info.startedAt。画面の「中断」の確かめを開いた時のもの）。今走っているターンの印と違えば
+ * （確かめている間に終わった・次のターンに替わった）、何も止めず・何も保留せず stale を返す。無ければ今のターンを止める（今までどおり）
  */
-async function abortSessions({ sessionId = null, reason } = {}) {
+async function abortSessions({ sessionId = null, reason, turn: markedTurn = null } = {}) {
   const why = abortReason(reason);
+  // 確かめの間に入れ替わったターンを止めない。次のターンの送信待ちを止める（outbox.pause）ことも、その子を取り消すこともしない
+  if (markedTurn && sessionId && runtime.turns.get(sessionId)?.info?.startedAt !== markedTurn) return { aborted: 0, reason: why, stale: true, tasks: 0, pausedMessages: 0 };
+  const taskRowsBefore = agentTasks.list();
+  const ownBefore = sessionId ? taskRowsBefore.find(r => r.sessionId === sessionId) : null;
+  const taskCount = new Set((sessionId ? [...taskRowsUnder(owner => taskRowsBefore.filter(r => r.parentSessionId === owner), sessionId), ...(ownBefore ? [ownBefore] : [])] : taskRowsBefore)
+    .filter(r => r && LIVE_TASK.has(r.status)).map(r => r.taskId)).size;
   const paused = sessionId ? [sessionId] : [...runtime.turns.keys()];
   // 実際の中断を**最初に同期的に**行う。以前は Pleiad タスクの停止と送信待ちの保留（どちらもディスクへの
   // 書き込み）を待ってから中断していたので、タスクを多く作った会話ほど止まるのが遅れ、その間は途中送信も
@@ -12520,8 +12516,9 @@ async function abortSessions({ sessionId = null, reason } = {}) {
   const own = ownTask ? await agentTasks.cancel(ownTask.taskId, { by: 'human' }) : null;
   // 決まりの外（ホストに任せた子・すべて止める）の取り消しと届いていなかった結果を、依頼元の会話ごとに残す（次のターンで伝える）
   await recordTaskStops([...cancelled, ...(own ? [own] : [])], why);
-  for (const id of paused) await outbox.pause(id);
-  return { aborted: targets.length, reason: why };
+  let pausedMessages = 0;
+  for (const id of paused) pausedMessages += await outbox.pause(id) || 0;
+  return { aborted: targets.length, reason: why, tasks: taskCount, pausedMessages };
 }
 
 /** 送信待ちの ids がどれも queued / sending でなくなるまで待つ（始まった・失敗した・取り消した）。ms で諦める */
@@ -13435,9 +13432,11 @@ wss.on("connection", (ws, req) => {
         case 'listMessages':
           return await viaOp('sessions.listMessages', args);
 
-        // { sessionId?, reason? }。sessionId を省略したら全部止める。reason は user|update|quit（ほかは user）。操作では reason は理由の文で、この種類は kind
+        // { sessionId?, reason?, turn? }。sessionId を省略したら全部止める。reason は user|update|quit（ほかは user）。操作では reason は理由の文で、この種類は kind。
+        // turn は止めるつもりのターンの印（画面の確かめを開いた時の開始時刻）。今走っているターンと違えば何もせず { aborted: 0, stale: true } を返す
         case "abort":
-          return await viaOp('sessions.abort', { sessionId: args?.sessionId, kind: ['user', 'update', 'quit'].includes(args?.reason) ? args.reason : undefined });
+          return await viaOp('sessions.abort', { sessionId: args?.sessionId, kind: ['user', 'update', 'quit'].includes(args?.reason) ? args.reason : undefined,
+            ...(typeof args?.turn === 'string' && args.turn.trim() ? { turn: args.turn } : {}) });
 
         // 中断した会話を続ける（docs/design.md「中断と再開」）。{ sessionId } -> { sent: "outbox"|"text", count }
         case "resume":

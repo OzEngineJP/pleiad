@@ -110,7 +110,8 @@ export function createConversationRequests(request) {
     backends: () => request('backends'),
     // 入力欄の「/」の候補。読めたものから順に届く（イテレーター。web/slash-skills.mjs が受ける）
     slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, current: options?.current }),
-    abort: sessionId => request('abort', { sessionId }),
+    // turn = 止めるつもりのターンの印。今走っているターンが違えばサーバーは止めない（確かめの間の入れ替わり）。省くと今のターンを止める
+    abort: (sessionId, turn) => request('abort', turn ? { sessionId, turn } : { sessionId }),
     draftReview: args => request('newSession', args),
   };
 }

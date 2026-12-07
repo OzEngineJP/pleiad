@@ -15,6 +15,7 @@ import { ContextInstructions } from './side-tools/ContextInstructions';
 import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
+import { createAbortConfirmation as mountAbortConfirmation } from './patterns/AbortConfirm';
 import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
 import { createBotIdentity as mountIdentity } from './channels/BotIdentity';
 import { createBotFolders as mountFolders } from './channels/BotFolders';
@@ -210,6 +211,8 @@ export type MountRoot = typeof createRoot;
 export const createChannelPosts = mountPosts.bind(null, createRoot);
 export const createChannelComposer = mountComposer.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
+// 入力欄の「中断」の確かめ。チャット（web/interrupt.mjs）とスレッド（ChannelComposer）で同じ部品を使う
+export const createAbortConfirmation = mountAbortConfirmation.bind(null, createRoot);
 export const createBotOnboarding = mountOnboarding.bind(null, createRoot);
 export const createBotIdentity = mountIdentity.bind(null, createRoot);
 export const createBotFolders = mountFolders.bind(null, createRoot);
