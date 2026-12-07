@@ -1259,11 +1259,16 @@ ${text}`;
       const manual = humanPostIn(group, built.triggers);
       if (manual && rec.threadId && rec.channelId === channel.id && (rec.threadId ?? null) === (group[0].threadId ?? null)) {
         const woke = await splitPost(rec).catch((e) => { log('could not split the turn post:', errText(e)); return null; });
-        // 待たずに起こす（呼び合いが同時に起きても、この会話の配りが相手の配りを待って止まらない）
-        if (woke) Promise.resolve().then(async () => {
-          const res = await route(woke, channel, { bySession: rec.sessionId, ...(rec.callers.size ? { returnCallers: new Set(rec.callers.keys()) } : {}) });
-          for (const m of res?.woken ?? []) rec.explicitMentions.add(m);
-        }).catch((e) => log('could not handle an @ in a reply:', errText(e)));
+        // 待たずに起こす（呼び合いが同時に起きても、この会話の配りが相手の配りを待って止まらない）。
+        // 流した配りは rec に持ち、ターンの終わりの returnReply が、まだ空の explicitMentions で判断しないようにする（onTurnEnd）
+        if (woke) {
+          const routed = Promise.resolve().then(async () => {
+            const res = await route(woke, channel, { bySession: rec.sessionId, ...(rec.callers.size ? { returnCallers: new Set(rec.callers.keys()) } : {}) });
+            for (const m of res?.woken ?? []) rec.explicitMentions.add(m);
+          }).catch((e) => log('could not handle an @ in a reply:', errText(e)));
+          (rec.pendingRoutes ??= new Set()).add(routed);
+          routed.then(() => rec.pendingRoutes.delete(routed));
+        }
       }
       let accepted = false;
       try {
@@ -2148,6 +2153,9 @@ ${text}`;
         wokenByReply = res?.woken ?? null;
       } catch (e) { log('could not handle an @ in a reply:', errText(e)); }
     }
+    // 途中送信で分けた投稿の @ を流している途中なら、その判断（起こす・止める）が出るまで待つ。
+    // route は承認の要求で先に返る（untilApproval）ので、人の承認は待たない。待つのはこの会話の配りではなく、相手の配り（下の route と同じ形）
+    if (rec.pendingRoutes?.size) await Promise.allSettled([...rec.pendingRoutes]);
     // 呼ばれて答えたなら、返事を呼んだ bot の会話へ返す（暗黙のメンションではなく「呼んだ相手が答えた」こと）
     if (reply && rec.callers.size) await returnReply(rec, reply, wokenByReply).catch((e) => log('could not return a reply to the caller:', errText(e)));
     // このターンの返事を待っていた、ほかの bot への聞こえた投稿を届ける
