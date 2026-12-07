@@ -155,6 +155,7 @@ export default async function (t) {
       'openRoutingRetry', 'mountOpenDelegate', 'createMenuPresentation', 'createMessageOverlays',
       'mountResendBand', 'mountContextStripMeter', 'mountContextStripStatus', 'renderOutbox',
       'mountContextMeterMenu',
+      'createMemoryPageOperations',
     ];
     const stubCode = stubNames.map(n => `export const ${n} = () => ({});`).join('\n');
     const bundled = await build({

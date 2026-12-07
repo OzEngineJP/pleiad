@@ -21,6 +21,7 @@ import { BackendMark } from '../composer/AgentCard';
 import { BotFolders, FolderPicker } from './BotFolders';
 import { BotColorPicker, BotOnboarding } from './BotOnboarding';
 import { RoutingLevels } from './RoutingLevels';
+import { MemoryOrganizer } from './MemoryOrganizer';
 import { MORE_PATH } from '../../icons.mjs';
 
 type Loose = Record<string, any>;
@@ -1020,6 +1021,7 @@ function BotPageInner({ host, mountPoints, bind }: {
           <div className="bp-blk bp-memory">
             <h4 ref={memHeadRef} tabIndex={-1}>{t('channels:bot.memory.title')}</h4>
             <div ref={memorySlotRef} />
+            {visible && !remote && <MemoryOrganizer host={host} t={t} />}
             <div className="bp-memory-settings">
               <div className="bp-kvr bp-learn">
                 <span className="k">{t('channels:bot.memory.autoLearn')}</span>

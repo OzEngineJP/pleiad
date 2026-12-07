@@ -58,7 +58,12 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     id: 'remote', group: 'application', get label() { return t('settings.nav.remote'); },
     loadBody: async () => {
       const { RemoteSettings } = await import('./settings/RemoteSettings');
-      return () => <RemoteSettings source={remote} t={t} />;
+      const { GeneralSettings } = await import('./settings/GeneralSettings');
+      const deviceSource = sources.device;
+      return () => <>
+        <RemoteSettings source={remote} t={t} />
+        {deviceSource && <GeneralSettings source={deviceSource.general} t={t} />}
+      </>;
     },
   });
   if (notifications) entries.push({
@@ -145,12 +150,6 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     },
   });
   if (device) entries.push({
-    id: 'general', group: 'application', get label() { return t('settings.nav.general'); },
-    loadBody: async () => {
-      const { GeneralSettings } = await import('./settings/GeneralSettings');
-      return () => <GeneralSettings source={device.general} t={t} />;
-    },
-  }, {
     id: 'appearance', group: 'application', get label() { return t('settings.nav.appearance'); },
     loadBody: async () => {
       const { AppearanceSettings } = await import('./settings/AppearanceSettings');

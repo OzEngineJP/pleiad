@@ -31,12 +31,13 @@ export default function (t) {
     ['#pleiad/account/integrations', ['settings', 'integrations']],
     ['#pleiad/settings/profile', ['settings', 'plus']],
     ['#pleiad/settings/billing', ['settings', 'plus']],
-    ['#pleiad/settings/general', ['settings', 'general']],
     ['#pleiad/settings/plus', ['settings', 'plus']],
   ]) {
     t.ok(`なくなったアカウントの入口の住所は Pleiad Plus のページへ読み替える: ${old}`,
       isDeepStrictEqual(readFrameRoute(old), { area: current[0], path: current.slice(1) }));
   }
+  t.ok('設定 › この PC の古い住所は、ホストと端末の「この PC への接続」へ読み替える',
+    isDeepStrictEqual(readFrameRoute('#pleiad/settings/general'), { area: 'settings', path: ['remote'] }));
   t.ok('設定の左の「使用量」の古い住所は、設定 › エージェントの使用量へ読み替える',
     isDeepStrictEqual(readFrameRoute('#pleiad/settings/usage'), { area: 'settings', path: ['setup', 'usage'] }));
   t.ok('読み替えた先の住所はそのまま読める', isDeepStrictEqual(readFrameRoute('#pleiad/settings/setup/usage'), { area: 'settings', path: ['setup', 'usage'] }));
