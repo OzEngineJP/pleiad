@@ -356,9 +356,10 @@ function CandidatePickerPopover({
       if (!allKnown()) setLoading(true);
       await Promise.all(backendIds().flatMap(backend => accountRows(backend).map(async ({ account }) => {
         const models = await modelsOf(backend, account, { refresh: true }).catch(() => null);
-        // 読み直しに失敗した（null）ときは、取れていた一覧を残す（空で上書きしない）。面の操作で読み直しが打ち切られても、取れた一覧は残す
-        if (models == null) { nextFailed.add(keyOf(backend, account)); return; }
-        store.catalog.set(keyOf(backend, account), models);
+        // 読み直しに失敗した（null）ときは、取れていた一覧を残す。空の一覧も失敗と同じに扱う（再接続で query cache だけ消えたときに、一時的な空で前の一覧を消さない）
+        const key = keyOf(backend, account);
+        if (models == null || (!Object.keys(models).length && store.catalog.has(key))) { nextFailed.add(key); return; }
+        store.catalog.set(key, models);
       })));
       if (!mountedRef.current) return;
       const nextCat = new Map(store.catalog);

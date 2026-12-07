@@ -51,7 +51,7 @@ const noAccount = () => tr('routing.unavailable.no_account');
 /** 画面 1 つ分。エージェントの一覧・モデルの一覧の読み直しは、ここの状態で揺らせる */
 function mount() {
   const state = {
-    installed: ['claude', 'codex', 'fake'], listCalls: 0, failModels: false,
+    installed: ['claude', 'codex', 'fake'], listCalls: 0, failModels: false, emptyModels: false,
     reloadMode: 'ok' as 'ok' | 'throw' | 'empty' | 'none', modelsHold: null as Promise<void> | null,
     modelCalls: [] as { backend: string; account: string; options?: { refresh?: boolean } }[],
   };
@@ -66,6 +66,7 @@ function mount() {
       state.modelCalls.push({ backend: b, account, options });
       if (state.modelsHold) await state.modelsHold;
       if (state.failModels) throw new Error('models unavailable');
+      if (state.emptyModels) return {};
       return structuredClone(catalogs[b] ?? {});
     }}
     agents={() => state.installed}
@@ -219,6 +220,20 @@ test('a failed re-read of the model list keeps the models already read', async (
   expect(h.item('model:gpt-6-sol')).not.toBeNull();
   h.toggle(chip);
   h.state.failModels = true;
+  await h.open(chip);
+  fireEvent.click(h.item('nav:model')!);
+  expect(h.item('model:gpt-6-sol')).not.toBeNull();
+});
+
+test('an empty re-read of the model list keeps the models already read', async () => {
+  const h = mount();
+  h.show({ usageRead: true }, ALL);
+  const chip = h.chipOf(h.rows()[1]);
+  await h.open(chip);
+  fireEvent.click(h.item('nav:model')!);
+  expect(h.item('model:gpt-6-sol')).not.toBeNull();
+  h.toggle(chip);
+  h.state.emptyModels = true;
   await h.open(chip);
   fireEvent.click(h.item('nav:model')!);
   expect(h.item('model:gpt-6-sol')).not.toBeNull();
