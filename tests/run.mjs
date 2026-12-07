@@ -775,6 +775,8 @@ const SUITES = [
   './unit/composer-recall.mjs',
   // 承認カード: 受け取られるまで送信中・失敗はカードの中・決着後の一行に対象と開閉
   './unit/approval-card.mjs',
+  // Chrome の接続のカード: ほかのホストのカードは持ち主へ送り、ホスト専用のボタンは出さない
+  './unit/chrome-card-host.mjs',
   // 決着の便りが応答より先に届いたカード: 応答が戻った所で、通知のときと同じ一行に畳む（Chrome の操作待ち・端末の Chrome の待ち）
   './unit/waiting-card-responded-fold.mjs',
   // コンピューターの操作の表示: 行（題・動詞・サムネイル・止めた理由）・終わった塊の 3 行と「ほか N 件」・承認の中身・通知の見出し
