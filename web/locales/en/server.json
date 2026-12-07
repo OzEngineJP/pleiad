@@ -1193,7 +1193,8 @@
     "presentNoTime": "Cannot determine the branch point because the presented output has no timestamp. Branch from the end.",
     "toolRunning": "A tool is still running in the selected range. Branch from a completed message.",
     "backendMismatch": "The conversation's backend does not match.",
-    "historyUnreadable": "Could not read the history after the run. Check the native history."
+    "historyUnreadable": "Could not read the history after the run. Check the native history.",
+    "transcriptRescued": "Claude Code's conversation transcript was not found (Claude Code deletes transcripts after 30 days), so Pleiad rebuilt the conversation from its own history and continued."
   },
   "tasks": {
     "interruptedByRestart": "Stopped because Pleiad restarted. Check the actual changes before sending more instructions."
