@@ -52,6 +52,9 @@ import { createRoutineSheet } from './routine-sheet.mjs';
 
 export function setupChannels(services, { legacyEvents = true } = {}) {
   const host = { ...services };
+  // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う。
+  // 複数ホストはまだ無いので常に null（stage2 では面の移動に合わせて変わる）
+  host.viewHostId = () => null;
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;

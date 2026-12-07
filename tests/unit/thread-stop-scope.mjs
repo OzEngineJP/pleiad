@@ -64,8 +64,10 @@ export default async function(t) {
     && /S\.thread\.liveSince = liveSince;/.test(thread) && !/S\.thread = \{[^}]*\.\.\.fresh/.test(thread));
   t.ok('thread.mjs: 止めても何も止まらなかった（stale）なら、黙って閉じず知らせを出す', /if \(out\?\.stale\) composer\.say\(t\(staleNoticeKey\(out, isWorking\(\)\)\)\)/.test(thread));
   const index = read('web/channels/index.mjs');
-  t.ok('index.mjs: 部品へ「今見ている面がほかのホストか」を渡す（host.viewHostId）', /host\.viewHostId = \(\) => viewHostId;/.test(index));
-  const composer = read('web/ui/channels/ChannelComposer.tsx');
+  // main には複数ホストが無いので、口は常に null を返す（stage2 は面の移動で変わる host.viewHostId = () => viewHostId）
+  t.ok('index.mjs: 部品へ「今見ている面がほかのホストか」を渡す（host.viewHostId）', /host\.viewHostId = \(\) => null;/.test(index));
+  // main のスレッドの入力欄は JS（web/channels/thread-composer.mjs。stage2 の React の ChannelComposer.tsx は無い）
+  const composer = read('web/channels/thread-composer.mjs');
   t.ok('入力欄: 読み直しの結果（印・取れなければ印なし）を待ってから止める。取れなければ印なしで止める（何も止めずに閉じない）',
     /readStopMark = \(\) => null/.test(composer) && /\(\) => \{ if \(ticket === askTicket\) askedMark = null; \}/.test(composer) && /onStop\(askedMark \?\? undefined\)/.test(composer));
 
