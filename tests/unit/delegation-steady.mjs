@@ -51,7 +51,7 @@ export default async function (t) {
   const unusable = (candidate, extra) => ({ ...usable(candidate), usable: false, reason: 'unavailable', ...extra });
   const catalogs = { claude: { sonnet: { label: 'Sonnet' }, opus: { label: 'Opus' } }, codex: { 'gpt-6-sol': { label: 'gpt-6-sol' } }, fake: { a: { label: 'A' } } };
 
-  let data, installed = ['claude', 'codex', 'fake'], listCalls = 0, failModels = false, reloadMode = 'ok', modelsHold = null;
+  let data, installed = ['claude', 'codex', 'fake'], listCalls = 0, failModels = false, emptyModels = false, reloadMode = 'ok', modelsHold = null;
   const saved = { activeElement: document.activeElement, focus: N.prototype.focus };
   N.prototype.focus = function () { if (!this.disabled) document.activeElement = this; };
   const restoreGeometry = stubPickerGeometry();
@@ -70,7 +70,7 @@ export default async function (t) {
       item: key => view.shown()?.querySelectorAll('.prow').find(b => b.dataset.key === key) };
     view.levels = createRoutingLevels({ root, advancedBody, getData: () => data, paintAdvanced: view.paint, save: async () => {}, showMenu() {},
       labelOf: id => ({ claude: 'Claude', codex: 'Codex' })[id] ?? id, modelName: (b, m) => catalogs[b]?.[m]?.label ?? m,
-      modelsOf: overrides.modelsOf ?? (async b => { if (modelsHold) await modelsHold; if (failModels) throw new Error('models unavailable'); return structuredClone(catalogs[b] ?? {}); }),
+      modelsOf: overrides.modelsOf ?? (async b => { if (modelsHold) await modelsHold; if (failModels) throw new Error('models unavailable'); if (emptyModels) return {}; return structuredClone(catalogs[b] ?? {}); }),
       agents: () => installed,
       reloadAgents: async () => {
         listCalls++;
@@ -157,7 +157,13 @@ export default async function (t) {
     item('nav:model').onclick();
     t.ok('モデルの一覧の読み直しが失敗しても、取れていた一覧を出し続ける', Boolean(item('model:gpt-6-sol')), shown().textContent);
     toggle(chip);
-    failModels = false;
+    failModels = false; emptyModels = true;
+    toggle(chip);
+    await wait();
+    item('nav:model').onclick();
+    t.ok('モデルの一覧の読み直しが空でも、取れていた一覧を出し続ける', Boolean(item('model:gpt-6-sol')), shown().textContent);
+    toggle(chip);
+    emptyModels = false;
 
     // ---- 初めて開く（モデルの一覧がまだ無い）: 待つ間は文字でなく骨組み。操作は止め、読めたら選べる
     const fresh = mount();
@@ -171,7 +177,7 @@ export default async function (t) {
     fresh.item('nav:model')?.onclick();
     t.ok('読めたら骨組みは消えてモデルが選べる', !fresh.shown().querySelector('.rm-skel') && Boolean(fresh.item('model:gpt-6-sol')), fresh.shown().textContent);
 
-    // ---- 開き直しは語彙のキャッシュを通さず、サーバーの models を読み直す（読み直しの失敗・空で前の一覧を消さない仕組みは session-store が守る）
+    // ---- 開き直しは語彙のキャッシュを通さず、サーバーの models を読み直す（読み直しの失敗・空で前の一覧を消さない仕組みは session-store と選択パネルが守る）
     const modelReads = [];
     const store = createSessionStore({ cmd: async (command, args) => {
       if (command === 'models') { modelReads.push(args); return structuredClone(catalogs[args.backend] ?? {}); }
