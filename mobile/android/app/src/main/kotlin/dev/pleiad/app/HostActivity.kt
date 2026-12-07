@@ -541,9 +541,9 @@ class HostActivity : ComponentActivity() {
 
     /**
      * The Plus state the page may see. A host that is not connected via Plus (an own relay, which may be someone
-     * else's PC) never gets the uid; the email and plan stay because the side menu shows them.
+     * else's PC) never gets the uid or the email; the plan stays because the side menu shows it.
      */
-    private fun accountState(): JSONObject = plus.stateJson().apply { if (route != "plus") remove("uid") }
+    private fun accountState(): JSONObject = plus.stateJson().apply { if (route != "plus") { remove("uid"); remove("email") } }
 
     /**
      * Ask before a Plus account action from a host that is not connected via Plus: such a host may be another
@@ -556,6 +556,7 @@ class HostActivity : ComponentActivity() {
                 .setMessage(message)
                 .setPositiveButton(android.R.string.ok) { _, _ -> action() }
                 .setNegativeButton(android.R.string.cancel) { _, _ -> replyTo(reqId, declined) }
+                .setOnCancelListener { replyTo(reqId, declined) }
                 .show()
         }
     }

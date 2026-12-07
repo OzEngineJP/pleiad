@@ -237,10 +237,10 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     /// The Plus state the page may see. A host that is not connected via Plus (an own relay, which may be someone
-    /// else's PC) never gets the uid; the email and plan stay because the side menu shows them.
+    /// else's PC) never gets the uid or the email; the plan stays because the side menu shows it.
     private func accountState() -> JSON {
         let state = PleiadShell.plus?.stateJson() ?? .object([:])
-        return via == "plus" ? state : state.with("uid", nil)
+        return via == "plus" ? state : state.with("uid", nil).with("email", nil)
     }
 
     /// Ask before a Plus account action from a host that is not connected via Plus: such a host may be another
