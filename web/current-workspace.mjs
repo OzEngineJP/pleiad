@@ -13,10 +13,15 @@ function read(workspaces) {
 /** workspace-pages の切り替えを登録する。client ごとに 1 回呼ばれる。戻り値で登録を外せる */
 export function watchCurrentWorkspace(workspaces) {
   const update = () => {
-    const next = read(workspaces);
-    ready = true;
-    if (next === current) return;
+    // 一覧を読み終えるまで（loading）は「個人」と決めつけない。答えられなかった（unavailable）ときも、
+    // 個人か組織か分からないので ready にしない（workspaceClaim は {} のまま、ほかのホストへは送らない）
+    const nextReady = workspaces?.getState?.()?.status === 'ready';
+    const next = nextReady ? read(workspaces) : null;
+    // current が null から null のままでも、ready になったことは知らせる（送らなかった読みと修復をやり直すため）
+    const changed = next !== current || nextReady !== ready;
+    ready = nextReady;
     current = next;
+    if (!changed) return;
     for (const listener of [...listeners]) listener(current);
   };
   update();

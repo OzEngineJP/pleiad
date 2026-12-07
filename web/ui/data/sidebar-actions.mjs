@@ -1,4 +1,4 @@
-import { currentWorkspaceId, hostInWorkspace, workspaceClaim } from '../../current-workspace.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, hostInWorkspace, workspaceClaim } from '../../current-workspace.mjs';
 
 /**
  * @param {(command: string, args: object, options?: object) => Promise<any>} request
@@ -10,6 +10,9 @@ export function createSidebarActions(request, hostTargets = () => []) {
   // 送る操作には、いま見ているワークスペース（workspaceId。個人は null）をはっきり添える: scope の無い PC 同士の接続は、
   // 受け側が今選んでいるワークスペースではなく、この値に従って書く（受け側が別のワークスペースを選んでいても混ざらない）
   const fanout = (command, args) => {
+    // ワークスペースの一覧を読み終えるまでは、どれが個人か組織か分からないので、ほかのホストへは送らない
+    // （送ると scope の無い相手は未指定を個人として扱う）。ready になったら脇の一覧が読み直す
+    if (!currentWorkspaceReady()) return;
     const workspaceId = currentWorkspaceId();
     for (const target of hostTargets() ?? []) {
       if (!target?.id || target.id === 'local' || target.askable === false || !hostInWorkspace(target, workspaceId)) continue;

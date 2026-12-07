@@ -175,6 +175,17 @@ export default async function (t) {
       await device.cmd('setStatusIcon', { status: 'Aの状態', icon: '触', workspaceId: null });
       t.ok('個人を渡したアイコンの変更は A の同じ名前のアイコンを変えない', aIconBefore === 'A' && (await deviceRow(TEAM_A, 'Aの状態'))?.icon === 'A' && (await deviceRow(null, 'Aの状態'))?.icon === '触');
 
+      // 直接の listStatuses（脇の一覧が呼ぶ形）も、組織の workspaceId を付けても INVALID にならず、その組織の表だけを返す
+      const directList = await device.cmd('listStatuses', { workspaceId: TEAM_A }).then(
+        (value) => ({ ok: true, names: rowsOf(value).map((x) => x.status) }),
+        (error) => ({ ok: false, code: error?.code, message: error?.message }));
+      t.ok('直接の listStatuses に組織の workspaceId を付けても INVALID にならず、その組織の表だけを返す',
+        directList.ok === true && directList.names.includes('Aの状態') && directList.names.includes('Aだけ')
+        && !directList.names.includes('Bだけ') && !directList.names.includes('個人だけ'), JSON.stringify(directList));
+      const directPersonalList = await device.cmd('listStatuses', { workspaceId: null }).then((value) => rowsOf(value).map((x) => x.status), () => []);
+      t.ok('直接の listStatuses に個人を渡すと個人の表を返す',
+        directPersonalList.includes('個人だけ') && !directPersonalList.includes('Aだけ'), JSON.stringify(directPersonalList));
+
       // 修復（repair: true の改名）も、渡した範囲だけを直す。受け側が選んでいる A の会話は動かない
       const repaired = await asDevice('statuses.rename', { from: '共有状態', to: '個人の修復後', repair: true }, null);
       t.ok('個人を渡した修復は個人の会話だけを移す', repaired.moved === 1 && !repaired.failed, JSON.stringify(repaired));

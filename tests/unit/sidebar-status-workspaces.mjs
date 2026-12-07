@@ -8,7 +8,7 @@ export const name = 'sidebar-status-workspaces';
 export const title = '脇の状態のワークスペース: fanout は同じ組織のホストだけ・絞り込みと畳みはワークスペースごと';
 
 export default async function (t) {
-  const state = { current: 'tenant-a', items: [{ id: 'tenant-a', kind: 'organization' }, { id: 'personal', kind: 'personal' }] };
+  const state = { status: 'ready', current: 'tenant-a', items: [{ id: 'tenant-a', kind: 'organization' }, { id: 'personal', kind: 'personal' }] };
   const listeners = new Set();
   const stop = watchCurrentWorkspace({
     getState: () => state,

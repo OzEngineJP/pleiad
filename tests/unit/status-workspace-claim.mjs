@@ -4,7 +4,7 @@
 import fs from 'node:fs/promises';
 import { STATUS_WORKSPACE_OPS, WORKSPACE_MISMATCH, claimedWorkspace, resolveStatusWorkspace } from '../../core/remote/browser-workspace.mjs';
 import { statusOps } from '../../core/ops/statuses.mjs';
-import { watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
+import { currentWorkspaceReady, onCurrentWorkspace, watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 
@@ -70,7 +70,7 @@ export default async function (t) {
     && /case 'invoke': \{\s*\r?\n\s*const r = await opsRegistry\.invoke\([^\n]*await uiOpsScope\(msg\.args\?\.op\)/.test(src));
 
   // ---- 3) 送り側（web）は、いま見ているワークスペースをはっきり添える
-  const state = { current: 'tenant-a', items: [{ id: 'tenant-a', kind: 'organization' }, { id: 'personal', kind: 'personal' }] };
+  const state = { status: 'ready', current: 'tenant-a', items: [{ id: 'tenant-a', kind: 'organization' }, { id: 'personal', kind: 'personal' }] };
   const listeners = new Set();
   const stop = watchCurrentWorkspace({ getState: () => state, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } });
   const switchTo = (id) => { state.current = id; for (const fn of [...listeners]) fn(); };
@@ -109,11 +109,79 @@ export default async function (t) {
       && same(sent[2], { command: 'invoke', args: { op: 'channels.list', args: {}, hostId: 'peer' } }), JSON.stringify(sent));
     const sidebarSrc = await fs.readFile(new URL('../../web/channels/sidebar.mjs', import.meta.url), 'utf8');
     t.ok('配線: 脇の一覧の状態の読み（statuses.list・statuses.renames）と修復の statuses.rename は workspaceId を添える',
-      /invokeAt\(h\.id, 'statuses\.list', \{\}, workspaceClaim\(\)\)/.test(sidebarSrc) && /invokeAt\(h\.id, 'statuses\.renames', \{\}, workspaceClaim\(\)\)/.test(sidebarSrc)
+      /const claim = h\.id === 'local' \|\| currentWorkspaceReady\(\) \? workspaceClaim\(\) : null/.test(sidebarSrc)
+      && /invokeAt\(h\.id, 'statuses\.list', \{\}, claim\)/.test(sidebarSrc) && /invokeAt\(h\.id, 'statuses\.renames', \{\}, claim\)/.test(sidebarSrc)
       && /invokeAt\(act\.hostId, 'statuses\.rename', \{[^}]*repair: true \}, claim\)/.test(sidebarSrc) && /const claim = workspaceClaim\(\)/.test(sidebarSrc));
   } finally {
     // このモジュールは画面全体で 1 つの状態を持つ。ほかの suite を個人のワークスペースに戻しておく
     switchTo('personal');
     stop();
+  }
+
+  // ---- 4) ワークスペースの一覧を読み終える前（loading）と、答えられない（unavailable）ときは「個人」と決めつけない
+  const loadingState = { status: 'loading', items: [] };
+  const loadingListeners = new Set();
+  const heard = [];
+  const offHeard = onCurrentWorkspace((id) => heard.push(id));
+  const stopLoading = watchCurrentWorkspace({
+    getState: () => loadingState,
+    subscribe: (fn) => { loadingListeners.add(fn); return () => loadingListeners.delete(fn); },
+  });
+  const fire = () => { for (const fn of [...loadingListeners]) fn(); };
+  try {
+    const calls = [];
+    const request = (command, args) => { calls.push({ command, args }); return Promise.resolve({}); };
+    const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'tenant-a' }] }]);
+    const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
+
+    t.ok('loading の間は workspaceClaim が個人（workspaceId: null）を返さない', !Object.hasOwn(workspaceClaim(), 'workspaceId') && currentWorkspaceReady() === false);
+    await actions.renameStatus('旧', '新');
+    await actions.setIcon('進行中', '◎');
+    t.ok('loading の間はほかのホストへ fanout を送らず、手元の操作にも workspaceId を添えない',
+      !calls.some((x) => x.args.hostId) && !Object.hasOwn(lastOf('renameStatus') ?? {}, 'workspaceId')
+      && !Object.hasOwn(lastOf('setStatusIcon') ?? {}, 'workspaceId'), JSON.stringify(calls));
+
+    // 同じ loading のままの知らせでは listeners を呼ばない
+    heard.length = 0;
+    fire();
+    t.ok('状態が変わらなければ listeners を呼ばない', heard.length === 0, JSON.stringify(heard));
+
+    // 一覧を読み終えた（current は null のまま: 個人）。current が null から null でも ready になったことは知らせる
+    loadingState.status = 'ready';
+    heard.length = 0;
+    fire();
+    t.ok('loading から ready になったら（current が null のままでも）listeners へ知らせる（読みと修復をやり直すため）',
+      heard.length === 1 && heard[0] === null, JSON.stringify(heard));
+    t.ok('ready になったら workspaceClaim は個人を返す', same(workspaceClaim(), { workspaceId: null }));
+
+    calls.length = 0;
+    await actions.renameStatus('旧', '新');
+    t.ok('ready になったら fanout を送り、個人の workspaceId（null）を添える',
+      lastOf('renameStatus', 'peer')?.workspaceId === null && lastOf('renameStatus')?.workspaceId === null, JSON.stringify(calls));
+
+    // 答えられなかった（unavailable）ときも、個人か組織か分からないので送らない側にする
+    loadingState.status = 'unavailable';
+    fire();
+    t.ok('unavailable の間も workspaceClaim は個人を返さない', !Object.hasOwn(workspaceClaim(), 'workspaceId') && currentWorkspaceReady() === false);
+    calls.length = 0;
+    await actions.createStatus('器');
+    t.ok('unavailable の間は fanout を送らない', !calls.some((x) => x.args.hostId), JSON.stringify(calls));
+
+    // 配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す
+    const sidebarSrc = await fs.readFile(new URL('../../web/channels/sidebar.mjs', import.meta.url), 'utf8');
+    const actionsSrc = await fs.readFile(new URL('../../web/ui/data/sidebar-actions.mjs', import.meta.url), 'utf8');
+    t.ok('配線: fanout は ready まで送らない（sidebar-actions）',
+      /const fanout = \(command, args\) => \{\s*\r?\n\s*\/\/[^\n]*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;/.test(actionsSrc));
+    t.ok('配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す',
+      /h\.id === 'local' \|\| currentWorkspaceReady\(\)/.test(sidebarSrc)
+      && /if \(!targets\?\.size\) return;\s*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;/.test(sidebarSrc)
+      && /onCurrentWorkspace\(\(\) => \{\s*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;\s*\r?\n\s*S\.stale = true;\s*\r?\n\s*load\(\);/.test(sidebarSrc));
+  } finally {
+    loadingState.status = 'ready';
+    loadingState.current = 'personal';
+    loadingState.items = [{ id: 'personal', kind: 'personal' }];
+    fire();
+    stopLoading();
+    offHeard();
   }
 }

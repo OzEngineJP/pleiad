@@ -14101,7 +14101,7 @@ wss.on("connection", (ws, req) => {
 
         // 既出の状態一覧。事前定義ではなく補完候補（設計メモ §6）。
         case "listStatuses":
-          return await viaOp('statuses.list', args);
+          return await viaOp('statuses.list');
 
         case "modes":
           return await viaOp('agents.modes', args);
