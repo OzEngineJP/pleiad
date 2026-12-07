@@ -216,7 +216,7 @@
 #groups .cs-row .row-t{grid-column:2;grid-row:1}
 
 /* チャンネルの全行で面と右の列を共有する。 */
-#groups .thread-channel{--thread-height:var(--side-row-height);--thread-menu:var(--side-action);--thread-time:36px;--thread-mark:18px}
+#groups .thread-channel{--thread-height:var(--side-row-height);--thread-menu:var(--side-action);--thread-time:minmax(36px,max-content);--thread-mark:18px}
 #groups .thread-channel > .rows,#groups .channel-thread-folder > .rows{padding:0;gap:2px}
 #groups .thread-channel:not(.collapsed){margin-bottom:8px}
 #groups .thread-channel > .rows,#groups .channel-thread-folder:not(.collapsed) > .rows{margin-top:2px}

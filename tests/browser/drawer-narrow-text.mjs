@@ -148,6 +148,7 @@ const measure = (page) => page.evaluate(() => {
     return {
       title: box(n.querySelector('.row-t')), titleLines: lineCount(n.querySelector('.row-t')),
       work: box(n.querySelector('.thread-work')), when: box(n.querySelector('.row-when')), mark: box(mark),
+      whenText: (() => { const w = n.querySelector('.row-when'); return w ? { scroll: w.scrollWidth, client: w.clientWidth, font: getComputedStyle(w).fontSize } : null; })(),
       markEmpty: mark ? mark.childNodes.length === 0 : null,
       more: box(n.querySelector('.row-more')), row: box(n),
     };
@@ -255,6 +256,10 @@ try {
     check(slim.length === 0, `名前に最低限の幅が残る${at}`, slim);
     const emptyMarks = m.columns.filter((c) => c.markEmpty);
     check(emptyMarks.length > 0 && emptyMarks.every((c) => c.mark.width === 0), `空の印の列は 0 幅${at}`, emptyMarks.map((c) => c.mark?.width));
+    const whenClipped = m.columns.filter((c) => c.whenText && c.whenText.scroll > c.whenText.client + 1);
+    check(whenClipped.length === 0, `時刻は切れない${at}`, whenClipped.map((c) => ({ text: c.whenText, when: c.when, more: c.more })));
+    const whenOnMenu = m.columns.filter((c) => c.when && c.more && c.when.right > c.more.left + 1);
+    check(whenOnMenu.length === 0, `時刻はメニューと重ならない${at}`, whenOnMenu.map((c) => ({ when: c.when, more: c.more })));
     if (phone) {
       const row = m.columns[0];
       check(Boolean(row) && row.titleLines === 1, `スレッドの題は 1 行${at}`, row?.titleLines);
@@ -306,6 +311,7 @@ try {
   await scene({ width: 360, zoom: 1.3 });
   await scene({ width: 412, zoom: 1, shot: '412-x1.0-light' });
   await scene({ width: 1280, height: 900, shot: '1280-light' });
+  await scene({ width: 1280, height: 900, zoom: 1.3 });
 
   console.log(results.map(r => `  OK  ${r}`).join('\n'));
   if (failures.length) {
