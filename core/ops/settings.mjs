@@ -713,7 +713,7 @@ export const settingOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['settings', 'reset'], positional: ['key'] } },
     handler: async (ctx, args) => {
       const p = await prepareReset(ctx, args);
-      await ctx.writes.reset(p.where, p.setting.prefKeys, p.backend);
+      await ctx.writes.reset(p.where, p.setting.prefKeys, p.backend, { actor: ctx.actor });
       if (p.changed) await ctx.recordSetting?.({ key: args.key, before: p.before, after: p.after, reason: args.reason ?? null, actor: ctx.actor, risk: p.risk });
       return { key: args.key, changed: p.changed, ...(await readAt(ctx, p.setting, p.where)) };
     },

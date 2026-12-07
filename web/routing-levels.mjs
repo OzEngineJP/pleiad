@@ -172,7 +172,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     }
     if (line.recheck) {
       const name = endpointInfo(line.recheck)?.name ?? line.recheck;
-      view.check = { label: rechecking === line.recheck ? t('compat.checking') : t('routing.settings.recheck'),
+      view.check = { label: t('routing.settings.recheck'),
         checking: rechecking === line.recheck, run: () => recheckEndpoint(line.recheck, name),
         accessibleName: t('routing.settings.recheckLabel', { name }) };
     }
@@ -494,7 +494,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       await Promise.resolve().then(reloadAgents).catch(() => null);
       if (serial === request && !loading && !allKnown()) { loading = true; render(); }
       await Promise.all(backendIds().flatMap(backend => accountRows(backend).map(async ({ account }) => {
-        const models = await modelsOf(backend, account).catch(() => null);
+        const models = await modelsOf(backend, account, { refresh: true }).catch(() => null);
         // 読み直しに失敗した（null）ときは、取れていた一覧を残す（空で上書きしない）。面の操作で読み直しが打ち切られても、取れた一覧は残す
         if (models == null) { catalogFailed.add(keyOf(backend, account)); return; }
         catalogFailed.delete(keyOf(backend, account));

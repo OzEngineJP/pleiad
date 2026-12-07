@@ -39,6 +39,11 @@ export function createComposerUsage({ $, source, getBackends, claudeAccounts, ac
   return { setupComposerUsage, usageLogin };
 }
 
+export function createRoutingModelsOf({ backends, cwd, loadVocab, refreshVocab }) {
+  return async (id, account = '', { refresh = false } = {}) => (backends().includes(id)
+    ? (refresh ? await refreshVocab(id, account, cwd()) : await loadVocab(id, account, cwd())).models : null);
+}
+
 export function createClientSettings(dependencies) {
   const {
     state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
@@ -253,7 +258,7 @@ export function createClientSettings(dependencies) {
     const delegationSettings = {
       operations: createDelegationPageOperations(settingsTransport),
       ...channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, showMenu, labelOf: routingNames.backend,
-      modelsOf: async (id, account = '') => (state.backends.some((b) => b.id === id) ? (await loadVocab(id, account, state.cwd || '')).models : null),
+      modelsOf: createRoutingModelsOf({ backends: () => state.backends.map((b) => b.id), cwd: () => state.cwd || '', loadVocab, refreshVocab: (...args) => sessionStore.refreshVocab(...args) }),
       modelName: (backend, model, account = '') => routingNames.model(backend, model, account),
       openPage: name => settingsConnection.openSettings(name),
       workingDirectory: () => state.cwd || '',

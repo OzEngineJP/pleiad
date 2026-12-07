@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
-import { ROUTING_HISTORY_FILENAME, STALE_SETTINGS, createRoutingHistory, routingChanges } from '../../core/routing-history.mjs';
+import { ROUTING_HISTORY_FILENAME, STALE_SETTINGS, createRoutingHistory, routingChanges, routingAttempt } from '../../core/routing-history.mjs';
 
 const HISTORY_POLL_MS = 50;
 const HISTORY_POLLS = 200;
@@ -83,6 +83,36 @@ export default async function (t) {
     const again = await c.cmd('delegationRouting');
     await c.cmd('setDelegationRouting', { settings: { avoidPercent: 64 }, version: again.version });
     t.ok('値が変わらない保存は履歴に積まない', (await readHistory()).length === before, `${before} → ${(await readHistory()).length}`);
+
+    // ---- settings.reset で delegationRouting の層の値を外したときも履歴に残す
+    const resetRows = (await readHistory()).length;
+    await c.cmd('invoke', { op: 'settings.reset', args: { key: 'delegationRouting' } });
+    const resetHistory = await readHistory(resetRows + 1);
+    const reset = resetHistory.at(-1);
+    t.ok('settings.reset で外した delegationRouting も履歴に残る', reset?.outcome === 'saved' && reset?.scope === 'host'
+      && Object.values(reset?.changes ?? {}).some(change => change.after === null), JSON.stringify(reset));
+
+    // ---- bot の候補の保存も版を持ち、古い版を断って履歴に残す
+    await c.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    const bot = await c.cmd('invoke', { op: 'bots.create', args: { name: 'RouteBot', backend: 'fake', model: 'smart' } });
+    const botView = await c.cmd('invoke', { op: 'bots.routing', args: { botId: bot.id } });
+    t.ok('bot の委譲の状態に版が付く', typeof botView.version === 'string' && botView.version.length > 0, JSON.stringify({ version: botView.version }));
+    const botSettings = { levels: [{ id: 't1', name: '' }], tiers: { t1: ['fake:smart'] }, efforts: {} };
+    const botRows = (await readHistory()).length;
+    const botSaved = await c.cmd('invoke', { op: 'bots.setRouting', args: { botId: bot.id, settings: botSettings, version: botView.version } });
+    t.ok('bot の保存は新しい版を返し、続けて保存できる', typeof botSaved.routingVersion === 'string' && botSaved.routingVersion !== botView.version,
+      `${botView.version} → ${botSaved.routingVersion}`);
+    const botSecond = await c.cmd('invoke', { op: 'bots.setRouting', args: { botId: bot.id, settings: botSettings, version: botSaved.routingVersion } });
+    t.ok('返ってきた版で 2 回目の保存が通る', typeof botSecond.routingVersion === 'string' && botSecond.routingVersion !== botSaved.routingVersion,
+      `${botSaved.routingVersion} → ${botSecond.routingVersion}`);
+    const botStale = await rejection(c.cmd('invoke', { op: 'bots.setRouting', args: { botId: bot.id, settings: botSettings, version: botView.version } }));
+    t.ok('bot の古い版からの保存は STALE_SETTINGS で断る', botStale?.code === STALE_SETTINGS, String(botStale?.code ?? botStale?.message));
+    const botUnversioned = await c.cmd('invoke', { op: 'bots.setRouting', args: { botId: bot.id, settings: botSettings } });
+    t.ok('bot の版を付けない保存は従来どおり通る', typeof botUnversioned.routingVersion === 'string');
+    const botHistory = await readHistory(botRows + 4);
+    const botEntries = botHistory.slice(botRows);
+    t.ok('bot の保存 3 件と断り 1 件が bot の identity つきで履歴に残る', botEntries.map(row => row.outcome).join() === 'saved,saved,rejected,saved'
+      && botEntries.every(row => row.scope === 'bot' && row.folder === bot.id), JSON.stringify(botEntries));
   } finally { c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true }); }
 
   // ---- 履歴の部品: 上限で古い側を捨てる・長い値は切る・読めない行は飛ばす・書けなくても止めない
@@ -109,6 +139,20 @@ export default async function (t) {
     t.ok('壊れた行は読み飛ばす', (await history.read(5)).length === 5 && (await history.read(1))[0].by === 'agent');
     const big = routingChanges({}, { tiers: { t1: ['x'.repeat(5000)] } });
     t.ok('長い値は切って載せる', big.tiers.after.clipped?.length > 0 && big.tiers.after.clipped.length < 2000);
+    const secretDesc = '説明に書いた自由文';
+    const kinds = routingChanges({}, { kinds: [{ id: 'implement', name: '', desc: secretDesc }] });
+    t.ok('作業の種類の説明の本文は履歴に載せず、どの種類が変わったかだけ残る', !JSON.stringify(kinds).includes(secretDesc)
+      && kinds.kinds.descChanged?.includes('implement'), JSON.stringify(kinds));
+    const attempt = routingAttempt({ paceLimit: 1.4, unexpected: '説明に書いた自由文', nested: { text: '説明に書いた自由文' } });
+    t.ok('断った保存の履歴は委譲の設定の項目だけに絞り、知らないキーは名前も残さない', Object.keys(attempt).join() === 'paceLimit'
+      && !JSON.stringify(attempt).includes('説明に書いた自由文'), JSON.stringify(attempt));
+    const multi = createRoutingHistory({ dataDir: path.join(dir, 'multi'), maxBytes: 2048, now: () => 0 });
+    for (let i = 0; i < 20; i++) multi.record({ outcome: 'saved', layer: { scope: 'host' }, changes: { levels: { before: null, after: `あいうえお${i}`.repeat(30) } }, versionBefore: `v${i}`, versionAfter: `v${i + 1}` });
+    await multi.flush();
+    const multiBytes = await fs.readFile(multi.filePath);
+    t.ok('履歴の上限は UTF-8 のバイト数で守る（日本語で超えない）', multiBytes.length <= 2048 && multiBytes.length > 0
+      && multiBytes.every((byte, index) => index === 0 || byte !== 0xef || multiBytes[index - 1] !== 0xbf) && (await multi.read(100)).length > 0,
+      `${multiBytes.length} bytes`);
     const broken = createRoutingHistory({ dataDir: path.join(dir, 'missing', 'deeper', 'x'.repeat(10)), maxBytes: 2048 });
     await fs.writeFile(path.join(dir, 'missing'), 'a file, not a directory');
     broken.record({ outcome: 'saved', layer: { scope: 'host' }, changes: {} });

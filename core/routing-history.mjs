@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { appendBounded } from './bounded-log.mjs';
 import { stableStringify } from './ops/registry.mjs';
 import { ownFields, ownMarks } from './settings-scope.mjs';
+import { DEFAULTS } from './delegation-routing.mjs';
 
 // 委譲の設定（prefs.json の delegationRouting）の保存の履歴と、保存の版の照合。
 // 履歴は dataDir の routing-history.jsonl（1 行 1 件・追記だけ・上限を超えたら古い側を捨てる）。
@@ -36,18 +37,36 @@ const clip = value => {
 };
 const token = value => (typeof value === 'string' && SAFE_TOKEN_RE.test(value) ? value : undefined);
 
+const ROUTING_KEYS = new Set(Object.keys(DEFAULTS));
+/** kinds の desc は利用者の自由文なので履歴に値を載せない。どの id の説明が変わったかは descChanged に残す */
+const maskKinds = value => Array.isArray(value)
+  ? value.map(kind => kind && typeof kind === 'object' && Object.hasOwn(kind, 'desc') ? { ...kind, desc: Boolean(kind.desc) } : kind)
+  : value;
+const maskValue = (key, value) => key === 'kinds' ? maskKinds(value) : value;
+const descChanged = (before, after) => {
+  const b = new Map((Array.isArray(before) ? before : []).map(kind => [kind?.id, kind?.desc ?? '']));
+  const a = new Map((Array.isArray(after) ? after : []).map(kind => [kind?.id, kind?.desc ?? '']));
+  return [...new Set([...b.keys(), ...a.keys()])].filter(id => id && b.get(id) !== a.get(id));
+};
+
 /** 変える前と後の層の項目から、変わった項目だけを { 項目: { before, after } } にする（変わらなければ空） */
 export function routingChanges(before, after) {
   const out = {};
   for (const key of new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])) {
     if (stableStringify(before?.[key]) === stableStringify(after?.[key])) continue;
-    out[key] = { before: clip(before?.[key]), after: clip(after?.[key]) };
+    out[key] = { before: clip(maskValue(key, before?.[key])), after: clip(maskValue(key, after?.[key])) };
+    if (key === 'kinds') {
+      const changed = descChanged(before?.[key], after?.[key]);
+      if (changed.length) out[key].descChanged = changed;
+    }
   }
   return out;
 }
 
 /** 断った保存の履歴に載せる、保存しようとした項目（null は「その項目を外す」の印のまま） */
-export const routingAttempt = patch => Object.fromEntries(Object.entries(patch ?? {}).map(([key, value]) => [key, { before: null, after: value === null ? null : clip(value) }]));
+export const routingAttempt = patch => Object.fromEntries(Object.entries(patch ?? {})
+  .filter(([key]) => ROUTING_KEYS.has(key))
+  .map(([key, value]) => [key, { before: null, after: value === null ? null : clip(maskValue(key, value)) }]));
 
 /** 古い版の画面からの保存を断る印（画面は最新を読み直して知らせる） */
 export const STALE_SETTINGS = 'STALE_SETTINGS';

@@ -379,8 +379,8 @@ export function createBotPage(host) {
     if (!routing.busy) routing.replace(routingData ? [routing.block()] : []);
   }
 
-  async function routingModels(backend, account = '') {
-    return (await vocabOf(backend, '', botCwd(vm()), account)).models;
+  async function routingModels(backend, account = '', { refresh = false } = {}) {
+    return (await vocabOf(backend, '', botCwd(vm()), account, '', { refresh })).models;
   }
 
   async function refreshRouting() {
@@ -411,9 +411,20 @@ export function createBotPage(host) {
     return queue(async () => {
       try {
         const { levels, tiers, efforts } = next;
-        const bot = await host.invoke('bots.setRouting', { botId, settings: { levels, tiers, efforts } });
+        const version = routingData?.version;
+        const result = await host.invoke('bots.setRouting', { botId, settings: { levels, tiers, efforts }, ...(version ? { version } : {}) });
+        const { routingVersion, ...bot } = result;
+        if (routingVersion && S.id === botId) routingData = { ...routingData, version: routingVersion };
         if (S.id === botId) applyBot(bot);
       } catch (e) {
+        if (e?.code === 'STALE_SETTINGS') {
+          if (serial === routingSerial && S.id === botId) await refreshRouting();
+          if (S.id === botId) {
+            if (host.notify) host.notify(message(e));
+            else setError(message(e));
+          }
+          return;
+        }
         if (S.id === botId) setError(t('channels:bot.saveFailed', { error: message(e) }));
       }
       if (serial === routingSerial && S.id === botId) await refreshRouting();
@@ -423,17 +434,20 @@ export function createBotPage(host) {
   // ---------------------------------------------------------------- 語彙（バックエンドごとの承認モード・モデル・エフォート）
   /** bot が走る作業場所（最初のフォルダー。core/bots/sessions.mjs の pickCwd）。モデルの一覧・段はその場所のプロジェクト設定で変わる */
   const botCwd = (b) => b?.folders?.[0]?.path ?? '';
-  async function vocabOf(backend, model = '', cwd = '', account = '', endpoint = '') {
+  async function vocabOf(backend, model = '', cwd = '', account = '', endpoint = '', { refresh = false } = {}) {
     // 互換の接続先で動く bot はアカウントを使わない（サーバーは接続先を先に見る）。モデルの一覧は接続先の行（面の compatModelView）が持つので取らない。段は接続先の段
     const acct = endpoint ? '' : account;
     const key = JSON.stringify([backend, acct, cwd, endpoint]);
-    let v = S.vocab.get(key);
+    const cached = S.vocab.get(key);
+    let v = refresh ? null : cached;
     if (!v) {
       const [modes, models] = await Promise.all([
-        host.loadModes(backend).catch(() => ({})),
-        endpoint ? {} : host.loadModels({ backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => ({})),
+        cached?.modes ? Promise.resolve(cached.modes) : host.loadModes(backend).catch(() => ({})),
+        endpoint ? {} : host.loadModels({ backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => null),
       ]);
-      v = { modes: modes ?? {}, models: models ?? {}, efforts: new Map() };
+      // 開き直しの読み直し（refresh）が失敗したときは、取れていた一覧を残す。空の一覧は serverside の語彙の accept と同じく前の一覧を消さない
+      const keep = cached?.models && (models == null || !Object.keys(models).length);
+      v = { modes: modes ?? cached?.modes ?? {}, models: keep ? cached.models : models ?? {}, efforts: cached?.efforts ?? new Map() };
       if (Object.keys(v.modes).length && (endpoint || Object.keys(v.models).length)) S.vocab.set(key, v);
     }
     if (!v.efforts.has(model)) {

@@ -20,10 +20,17 @@ type Line = {
   off?: boolean;
 };
 
+function Spin() {
+  return <svg className="rm-spin" viewBox="0 0 16 16" aria-hidden="true">
+    <circle className="rm-spin-track" cx="8" cy="8" r="6" />
+    <path className="rm-spin-arc" d="M8 2a6 6 0 0 1 6 6" />
+  </svg>;
+}
+
 function RoutingAction({ action, recheck = false }: { action: Action; recheck?: boolean }) {
   return <Button className={recheck ? 'btn link rt-relogin rt-recheck' : 'btn link rt-relogin'}
-    aria-label={action.accessibleName} aria-disabled={action.checking || undefined} onClick={action.run}>
-    {action.label}
+    aria-label={action.accessibleName} aria-disabled={action.checking || undefined} aria-busy={action.checking || undefined} onClick={action.run}>
+    {action.checking ? <Spin /> : action.label}
   </Button>;
 }
 

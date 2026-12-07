@@ -43,6 +43,13 @@ function openMenu(event: MouseEvent<HTMLButtonElement>, source: DelegationSettin
   button.setAttribute('aria-expanded', 'true');
 }
 
+function Spin() {
+  return <svg className="rm-spin" viewBox="0 0 16 16" aria-hidden="true">
+    <circle className="rm-spin-track" cx="8" cy="8" r="6" />
+    <path className="rm-spin-arc" d="M8 2a6 6 0 0 1 6 6" />
+  </svg>;
+}
+
 function KeyChoices({ data, keyList, source, changed, failed, selectControl, t }: {
   data: RoutingData;
   keyList: Awaited<ReturnType<Operations['readKeys']>> | null;
@@ -388,13 +395,14 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
           <div className="rt-sub-head"><h3>{t('routing.settings.levelsTitle')}</h3></div>
           <div className="rt-usage-at">{usageUnread
             ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>
-            : <small>{checkedAt ? t('routing.settings.usageAt', {
+            : checkedAt ? <small>{t('routing.settings.usageAt', {
               time: fmt.time(checkedAt, timeStyle),
-            }) : t('routing.settings.usageNever')}</small>}
-            <Button className="btn rt-refresh" disabled={refreshing || !settings.enabled} onClick={async () => {
-              setRefreshing(true);
-              try { await refresh(false, true); } finally { setRefreshing(false); }
-            }}>{t(refreshing ? 'routing.settings.refreshing' : 'routing.settings.refresh')}</Button>
+            })}</small> : null}
+            <Button className="btn rt-refresh" aria-label={t('routing.settings.refresh')} aria-busy={refreshing || undefined}
+              disabled={refreshing || !settings.enabled} onClick={async () => {
+                setRefreshing(true);
+                try { await refresh(false, true); } finally { setRefreshing(false); }
+              }}>{refreshing ? <Spin /> : t('routing.settings.refresh')}</Button>
           </div>
           <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} />
           <h3 className="rt-sub-title">{t('routing.settings.tableTitle')}</h3>

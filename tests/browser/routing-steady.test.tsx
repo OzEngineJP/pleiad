@@ -39,6 +39,19 @@ test('an unusable candidate keeps its row, fades with a mark, and gives the reas
   usage.unmount();
 });
 
+
+test('a recheck in progress keeps the action name and shows a spinner instead of waiting text', () => {
+  const { slot, usage } = mountUsage();
+  usage.paint([{ text: 'check failed', check: { label: 'Check again', accessibleName: 'Check again for endpoint', checking: true, run: () => {} } }], ' · ');
+  const action = slot.querySelector('button')!;
+  expect(action.getAttribute('aria-label')).toBe('Check again for endpoint');
+  expect(action.getAttribute('aria-busy')).toBe('true');
+  expect(action.querySelector('svg.rm-spin')).not.toBeNull();
+  expect(slot.textContent).toBe('check failed · ');
+  expect(slot.textContent).not.toContain('Checking');
+  usage.unmount();
+});
+
 const defaults = {
   enabled: true, judge: 'x', avoidPercent: 80, paceLimit: 1.2,
   levels: [{ id: 't1', name: '' }], kinds: [{ id: 'trivial', name: '', desc: '' }],

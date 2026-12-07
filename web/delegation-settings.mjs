@@ -16,13 +16,19 @@
 // 変えたらすぐ setDelegationRouting で保存する（保存ボタンは置かない）。既定と同じ項目は送らない（既定値を凍らせない）。
 // 面と部品は設定の管理の面（web/manage-panel.css の .mp-*）・コンテキストのスイッチ（.cx-sw）・区切りボタン（.seg）・
 // 使用量の行（web/usage.css の .usage-rows）・表（.table-wrap）を使う。
-import { el } from './dom.mjs';
+import { el, svgEl } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
 import { kindText, difficultyText } from './delegation-routing-view.mjs';
 import { apiKeyList, keySelect, registerForm, statusLine, manageLink } from './api-key-ui.mjs';
 import { keyRadioRow, keyRadioGroup, plusKeyRow, plusRowVisible } from './plus-key-row.mjs';
 import { createRoutingLevels, diffFromDefaults } from './routing-levels.mjs';
 export { diffFromDefaults } from './routing-levels.mjs';
+
+const spin = () => {
+  const svg = svgEl('svg', { class: 'rm-spin', viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+  svg.append(svgEl('circle', { class: 'rm-spin-track', cx: 8, cy: 8, r: 6 }), svgEl('path', { class: 'rm-spin-arc', d: 'M8 2a6 6 0 0 1 6 6' }));
+  return svg;
+};
 
 const SERVICE = 'openrouter';
 /** 判定に使うキーの割り当て（API キーの uses の judge:routing） */
@@ -334,12 +340,15 @@ export function setupDelegationSettings({ cmd, request = cmd, routingOperations,
     out.push(tiersHead);
     const at = data.candidates.map(c => c.checkedAt).filter(Boolean).sort()[0];
     const usageLine = el('div', 'rt-usage-at');
-    usageLine.append(el('small', null, at ? t('routing.settings.usageAt', { time: fmt.time(at, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }) : t('routing.settings.usageNever')));
-    const again = button(refreshing ? t('routing.settings.refreshing') : t('routing.settings.refresh'), async () => {
+    if (at) usageLine.append(el('small', null, t('routing.settings.usageAt', { time: fmt.time(at, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) })));
+    const again = button('', async () => {
       refreshing = true; paintAdvanced();
       await refresh({ refresh: true });
       refreshing = false; paintAdvanced();
     }, 'btn rt-refresh');
+    again.replaceChildren(refreshing ? spin() : t('routing.settings.refresh'));
+    again.setAttribute('aria-label', t('routing.settings.refresh'));
+    if (refreshing) again.setAttribute('aria-busy', 'true');
     again.disabled = refreshing || !s.enabled;
     usageLine.append(again);
     out.push(usageLine);
@@ -361,7 +370,7 @@ export function setupDelegationSettings({ cmd, request = cmd, routingOperations,
     paintEffective();
     const at = data.candidates.map(c => c.checkedAt).filter(Boolean).sort()[0];
     const stamp = advancedBody.querySelector('.rt-usage-at')?.querySelector('small');
-    if (stamp) stamp.textContent = at ? t('routing.settings.usageAt', { time: fmt.time(at, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }) : t('routing.settings.usageNever');
+    if (stamp) stamp.textContent = at ? t('routing.settings.usageAt', { time: fmt.time(at, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }) : '';
     routingLevels.paintUsage();
   }
 

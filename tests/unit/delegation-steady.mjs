@@ -5,6 +5,9 @@
 //   - 候補の選択パネル: 開くたびにエージェントの一覧を読み直す。読み直しで一覧から消えても、前に見たエージェントは選べない行として残す。
 //     モデルの一覧の読み直しが失敗しても、取れていた一覧を残す。読み込み中に待ちの文言を出さない
 import { createRoutingLevels } from '../../web/routing-levels.mjs';
+import { createRoutingModelsOf } from '../../web/ui/data/client-settings.mjs';
+import { createSessionStore } from '../../web/session-store.mjs';
+import { vocabKey } from '../../web/composer-vocab.mjs';
 import { normalizeSettings } from '../../core/delegation-routing.mjs';
 import { lang, setLanguage, t as tr } from '../../web/i18n.mjs';
 import { el } from '../../web/dom.mjs';
@@ -57,7 +60,7 @@ export default async function (t) {
   const usageOf = row => row.querySelector('.rt-cand-usage');
 
   // 画面 1 つ分（root・候補の面・読み直しの口）。data は共有（set で差し替えて描き直す）
-  function mount() {
+  function mount(overrides = {}) {
     const root = el('div'), advancedBody = el('div');
     root.append(advancedBody);
     const view = { root, advancedBody, levels: null,
@@ -67,7 +70,7 @@ export default async function (t) {
       item: key => view.shown()?.querySelectorAll('.prow').find(b => b.dataset.key === key) };
     view.levels = createRoutingLevels({ root, advancedBody, getData: () => data, paintAdvanced: view.paint, save: async () => {}, showMenu() {},
       labelOf: id => ({ claude: 'Claude', codex: 'Codex' })[id] ?? id, modelName: (b, m) => catalogs[b]?.[m]?.label ?? m,
-      modelsOf: async b => { if (modelsHold) await modelsHold; if (failModels) throw new Error('models unavailable'); return structuredClone(catalogs[b] ?? {}); },
+      modelsOf: overrides.modelsOf ?? (async b => { if (modelsHold) await modelsHold; if (failModels) throw new Error('models unavailable'); return structuredClone(catalogs[b] ?? {}); }),
       agents: () => installed,
       reloadAgents: async () => {
         listCalls++;
@@ -167,6 +170,30 @@ export default async function (t) {
     await wait(); await wait();
     fresh.item('nav:model')?.onclick();
     t.ok('読めたら骨組みは消えてモデルが選べる', !fresh.shown().querySelector('.rm-skel') && Boolean(fresh.item('model:gpt-6-sol')), fresh.shown().textContent);
+
+    // ---- 開き直しは語彙のキャッシュを通さず、サーバーの models を読み直す（読み直しの失敗・空で前の一覧を消さない仕組みは session-store が守る）
+    const modelReads = [];
+    const store = createSessionStore({ cmd: async (command, args) => {
+      if (command === 'models') { modelReads.push(args); return structuredClone(catalogs[args.backend] ?? {}); }
+      if (command === 'modes') return {};
+      throw new Error(command);
+    } });
+    const wiredModelsOf = createRoutingModelsOf({
+      backends: () => installed, cwd: () => '',
+      loadVocab: (backend, account, cwd) => store.vocab.get(vocabKey({ backend, account, cwd })),
+      refreshVocab: (backend, account, cwd) => store.refreshVocab(backend, account, cwd),
+    });
+    const wired = mount({ modelsOf: wiredModelsOf });
+    set(wired, { usageRead: true }, ['claude:sonnet', 'codex:gpt-6-sol', 'fake:a'].map(usable));
+    toggle(wired.rows()[1].querySelector('.rt-picker-chip'));
+    await wait(); await wait(); await wait();
+    const firstReads = modelReads.length;
+    toggle(wired.rows()[1].querySelector('.rt-picker-chip'));
+    await wait();
+    toggle(wired.rows()[1].querySelector('.rt-picker-chip'));
+    await wait(); await wait(); await wait();
+    t.ok('2 回目に開いたときもキャッシュでなくサーバーの models を読む', firstReads > 0 && modelReads.length > firstReads,
+      `${firstReads} → ${modelReads.length}: ${JSON.stringify(modelReads)}`);
   } finally {
     restoreGeometry();
     N.prototype.focus = saved.focus; document.activeElement = saved.activeElement;
