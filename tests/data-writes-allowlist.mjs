@@ -391,6 +391,9 @@ export const DATA_WRITES = [
     { name: 'bots.memory-seeded（bots.json の隣の印）', limit: '固定の小ささ（写し終えた時刻の 1 行）。1 つの置き場に 1 ファイルで、1 回だけ書く', reason: '全体の記憶の設定を bot ごとへ写し終えた印。旧版が bots.json を書き直しても、止めた bot が全体の設定から ON に戻らないようにする' },
     { name: 'bots.workspaces.json（bots.json の隣の控え）', limit: '組織の bot 1 件につき 1 行（bot の id と tenant の id）。組織の bot が無ければファイルごと消す', reason: 'bot のワークスペースの控え。旧版が bots.json を書き直して欄が消えても、読むときに戻す。bots.json と同じく利用者の操作に比例する' },
   ] },
+  { file: 'core/bots/resting.mjs', sites: 1, targets: [
+    { name: 'channels/resting.json', limit: '休んでいる bot（bot ごとに 1 件・知らせた場所）と送信待ち（KEEP_WAITING=200 件まで）', reason: '休憩中と、休みの間に届いた @ の送信待ちを、開き直しても残すための記録。変更のたびに丸ごと書くが、大きさは bot の数と 200 件に収まる' },
+  ] },
   { file: 'core/bots/service.mjs', sites: 1, targets: [
     { name: 'uploads/bot-icons/<botId>-<random>.(png|jpg|webp)', limit: 'マジックバイトを確かめた PNG・JPEG・WebP を ICON_INPUT_MAX=1MiB まで写す。画面からの画像は送信前に 256×256 WebP に縮小する。bot ごとに現行の 1 枚だけ保持する', reason: 'bot の画像アイコンの写し。保存成功後に古い写しを消す' },
   ] },

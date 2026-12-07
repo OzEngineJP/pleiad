@@ -2170,8 +2170,9 @@ main.dropping #log{background:var(--surface-1)}
 .row-unsent{font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap;flex:none}
 .next-settings,.settings-error{overflow-wrap:anywhere}
 @media (max-width:700px){
-  /* 脇は会話の上に重ねる引き出し（下の「狭い画面・タッチ」）。幅は画面の 86% まで */
-  body{--side-w:min(344px,calc(100vw - 16px))}
+  /* 脇は会話の上に重ねる引き出し（下の「狭い画面・タッチ」）。幅は画面の横幅いっぱい
+     （大きな文字・狭い画面でも、名前の列に幅を残す。背景の暗幕は全部が引き出しの下になるので、外を押して閉じる動きは無い。✕・Esc・戻る・行を開く・スワイプで閉じる） */
+  body{--side-w:100vw}
   .composer,#composer{--cpad-l:4px;--cpad-r:4px}
   :is(#skillList,#thSkillList,#wkSkillList){max-height:240px}
   /* 「保存済み」は出さない（下書きがあることは脇の行の「未送信」で分かる）。保存の失敗は行の隙間では文が途中で切れるので、
@@ -2208,6 +2209,11 @@ main.dropping #log{background:var(--surface-1)}
 .outbox-status-failed b { color: var(--ink-strong); }
 .outbox-status-failed button { font-size: 12px; padding: 1px 10px; }
 .outbox-status .hint { flex-basis: 100%; }
+/* 休みの送信待ちは、狭い画面で文を折り返して［いま送る］［取り消す］を両方見せる（広い画面の見た目は変えない） */
+@media (max-width:700px){
+  .outbox-status-resting { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .outbox-status-resting .btn { flex: none; }
+}
 /* まだ渡っていない発言（送信待ち・保留）。末尾に置き、一段明るい面にする（音声の送信待ち .vc-queued と同じ見た目） */
 .mw.notyet .m.user .body { background: var(--surface-1); }
 /* 送信予定（web/outbox.mjs の scheduleRow）。1 行に畳む。時刻が先で強い字、「あと 7 時間」と本文は弱い字。狭ければ操作は ⋯ にまとめる */
@@ -2347,7 +2353,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   body{--side-col:0px}
   body > main{grid-column:2}
   body > #sidebar{position:fixed;left:0;top:var(--top-inset);bottom:0;z-index:41;visibility:hidden;transform:translateX(-102%);
-    padding-left:calc(var(--rail-w) + env(safe-area-inset-left,0px));padding-bottom:env(safe-area-inset-bottom,0px);border-radius:0 var(--r-l) var(--r-l) 0;
+    padding-left:calc(var(--rail-w) + env(safe-area-inset-left,0px));padding-bottom:env(safe-area-inset-bottom,0px);border-radius:0;
     transition:transform var(--dur) var(--ease-out),visibility var(--dur)}
   :root.side-open body > #sidebar{visibility:visible;transform:none;box-shadow:0 8px 28px var(--shadow)}
   /* 開くときは visibility を遷移させず、すぐ見える状態にする（開いた瞬間に閉じるボタンへフォーカスを置けるように。client.mjs の setDrawer）。

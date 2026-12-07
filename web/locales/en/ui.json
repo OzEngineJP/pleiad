@@ -248,7 +248,6 @@
     "nav": {
       "chatDefaults": "Chat defaults",
       "connections": "Connections",
-      "general": "This PC",
       "apiKeys": "Secrets and variables",
       "apiKeysUnencrypted": "Secrets and variables (stored unencrypted)",
       "usage": "Usage",
@@ -311,14 +310,13 @@
     "memory": {
       "botEnabled": "Turn on bots",
       "botOffNote": "Bots are off, so memory is unavailable.",
-      "botOffLink": "Turn bots on in Settings › Hosts and devices",
+      "botOffLink": "Turn bots on in Settings › Hosts and devices › Bots",
       "enableTitle": "Turn on bots?",
       "enable": "Turn on",
       "cancel": "Cancel",
-      "title": "Memory",
-      "movedToBots": "The nightly memory organization is now set for each bot. Open a bot below and use \"Organize memories every night\" (new bots start with it on).",
       "changes": {
         "title": "Last organization",
+        "scope": "These are the organization changes for this whole PC.",
         "absent": "No entry",
         "before": "Before · {{text}}",
         "after": "After · {{text}}",
@@ -352,8 +350,7 @@
         "retry": "Retry",
         "login": "Sign in",
         "saveFailed": "Couldn't save"
-      },
-      "bots": "See memories"
+      }
     },
     "agents": {
       "recheck": "Recheck status",
@@ -3958,9 +3955,11 @@
     "waitReply": "Waiting to be sent — sends automatically when the current reply finishes",
     "waitOrder": "Waiting to be sent — sends after the previous message is sent",
     "waitResting": "Waiting to be sent — sends automatically when the usage-limit rest ends",
+    "waitRestingAt": "Waiting to be sent — sends automatically when the rest ends around {{time}}",
     "preparing": "Preparing to send",
     "unknownHint": "Check the conversation. Resending may deliver the same instruction twice.",
     "retry": "Resend",
+    "sendNow": "Send now",
     "cancel": "Cancel"
   },
   "onboarding": {

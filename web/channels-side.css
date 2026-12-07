@@ -119,6 +119,10 @@
   grid-column:3 / 5;grid-row:1;text-align:right;font:400 var(--side-detail) var(--font);color:var(--ink-weak);
 }
 #groups .botsec-head > .row-more{grid-column:5;grid-row:1;width:100%;height:100%;margin:0}
+/* bot の行の時刻の札は 1 行に収める。足りないときは名前の方を「…」で切る（⋮ のある行・ない行・今日でない日付も同じ） */
+#groups .botsec-head{grid-template-columns:20px minmax(0,1fr) 18px minmax(36px,max-content) var(--side-action)}
+#groups .botsec-head .grp-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#groups .botsec-head > .sidebar-mark-mount > .row-when{white-space:nowrap}
 #groups .side-add-row > svg.i{width:14px;height:14px;justify-self:center;color:var(--ink-weak)}
 .side-disclosure{display:grid;place-items:center;color:var(--ink-weak);width:20px}
 .side-disclosure > *{grid-area:1/1;transition:opacity var(--dur-fast) var(--ease-out)}
@@ -351,10 +355,20 @@ body.channels:not(.settings,.app-area-open) .channels-view{display:flex;flex-dir
 /* 複数のホストの持ち物を混ぜた一覧（U-4-3）。行の名前の横に弱くホスト名、届かないホストは 1 行でその状態 */
 #groups .host-suffix{margin-left:6px;font-weight:400;font-size:var(--side-detail);color:var(--ink-weak);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:50%}
 #groups .grp-name[data-host]::after{content:attr(data-host);margin-left:6px;font-weight:400;font-size:var(--side-detail);color:var(--ink-weak)}
-/* 狭い画面ではホスト名を 2 行目へ（行の高さは中身に合わせる） */
+/* 狭い画面ではホスト名を 2 行目へ（行の高さは中身に合わせる）。
+   名前そのものは 1 行のまま「…」で切る（折り返すと、幅の狭い列で 1 文字ずつ折れて行が縦に伸びる）。
+   高さの規則は、チャンネルの見出しの固定の高さ（上の「#groups .thread-channel :is(.channel-thread-face,…)」）より強く書く。
+   同じ強さだと負けて、行は固定の高さのまま中身だけが次の行へはみ出していた */
 @media (max-width:420px){
   #groups .host-suffix{display:block;margin-left:0;max-width:100%}
-  #groups .grp-name[data-host]{white-space:normal;overflow:visible;text-overflow:clip}
+  #groups .grp-name[data-host]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #groups .grp-name[data-host]::after{display:block;margin-left:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #groups :is(.botsec-head,.channel-thread-face):has(.host-suffix,.grp-name[data-host]){height:auto;min-height:var(--side-row-height);padding-block:3px}
+  #groups .botsec-head:has(.host-suffix),
+  #groups .thread-channel .channel-thread-face:has(.grp-name[data-host]){height:auto;min-height:var(--side-row-height);padding-block:3px}
+}
+/* 引き出し（700px 以下）の右の列: 空の印・時刻の列に幅を取らせず、名前に幅を回す。
+   文字を大きくしても、右の部品は上限（印 32px・時刻 56px）より広がらない */
+@media (max-width:700px){
+  #groups .thread-channel .channel-thread-face{--thread-mark:fit-content(32px);--thread-time:fit-content(56px);column-gap:4px}
+  #groups .botsec-head{grid-template-columns:20px minmax(0,1fr) fit-content(32px) minmax(0,max-content) var(--side-action);column-gap:4px}
 }

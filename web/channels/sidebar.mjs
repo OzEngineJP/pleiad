@@ -279,7 +279,10 @@ export function createSidebar(host, getTabs) {
   function botMenu(b, x, y, opener, options) {
     const dm = S.channels.find(channel => channel.id === b.dmChannelId && (channel.hostId ?? 'local') === (b.hostId ?? 'local'));
     const remote = rowHost(b);
+    // 休んでいる間だけ、先頭に「再開する」（使用量を読み直し、使える候補があれば休みを解く）
+    const resting = botState(b, remote ? {} : live()) === 'resting';
     (host.showSidebarMenu ?? host.showMenu)?.(x, y, [
+      ...(resting ? [{ label: t('channels:side.wakeBot'), onClick: () => host.invoke('bots.wake', { botId: b.id }) }, { sep: true }] : []),
       ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), onClick: () => navigate(viewAt(b, { kind: 'channel', id: b.dmChannelId })) }] : []),
       // 設定・削除はそのホストの部品が開く。いまは今のホストの分だけ（ほかのホストの bot は開くだけ）
       ...(!remote && dm ? [{ label: t('channels:side.dmSettings'), onClick: () => host.openChannelSettings(dm, opener) }] : []),

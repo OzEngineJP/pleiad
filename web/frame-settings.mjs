@@ -39,7 +39,6 @@ export const settingsGroups = [
     ['apiKeys', 'apiKeysTab', 'apiKeysPanel', 'settings.nav.apiKeys'],
   ]],
   ['hosts', 'settings.category.hosts', [
-    ['general', 'generalTab', 'generalPanel', 'settings.nav.general'],
     ['remote', 'remoteTab', 'remotePanel', 'settings.nav.remote'],
     ['memory', 'memoryTab', 'memoryPanel', 'settings.nav.memory'],
   ]],

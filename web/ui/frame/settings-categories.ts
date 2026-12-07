@@ -47,7 +47,7 @@ export function rowHidden(id: string, settings: readonly SettingsEntry[], plus: 
   if ((id === 'plus' || id === 'workspace') && hasContract(settings)) return true;
   if (extension) return Boolean(extension.loadBody && (id === 'plus' || id === 'workspace') && !plus.available) || extension.visible === false
     || Boolean(extension.requiresPlus && !plus.connected);
-  return id === 'plus' || id === 'workspace' ? !plus.connected : ['general', 'browser'].includes(id);
+  return id === 'plus' || id === 'workspace' ? !plus.connected : id === 'browser';
 }
 
 /** 分類の中に、左の列に出す項目があるか（無い分類は 1 段目ごと出さない） */

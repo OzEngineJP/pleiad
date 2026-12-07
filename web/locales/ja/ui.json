@@ -245,7 +245,6 @@
     "nav": {
       "chatDefaults": "チャットの既定値",
       "connections": "接続先",
-      "general": "この PC",
       "apiKeys": "秘密情報と変数",
       "apiKeysUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
       "usage": "使用量",
@@ -308,14 +307,13 @@
     "memory": {
       "botEnabled": "bot をオンにする",
       "botOffNote": "bot がオフなので、記憶は使えません。",
-      "botOffLink": "設定 › ホストと端末で bot をオンにする",
+      "botOffLink": "設定 › ホストと端末 › bot で bot をオンにする",
       "enableTitle": "bot をオンにしますか？",
       "enable": "オンにする",
       "cancel": "キャンセル",
-      "title": "記憶",
-      "movedToBots": "毎晩の記憶の整理は、bot ごとの設定に移りました。下の bot を開き、「毎晩、記憶を整理する」で切り替えます（新しい bot は最初からオンです）。",
       "changes": {
         "title": "前回の整理",
+        "scope": "この PC 全体の整理の記録です。",
         "absent": "項目なし",
         "before": "変更前　{{text}}",
         "after": "変更後　{{text}}",
@@ -349,8 +347,7 @@
         "retry": "再試行",
         "login": "ログイン",
         "saveFailed": "保存できませんでした"
-      },
-      "bots": "記憶を見る"
+      }
     },
     "agents": {
       "recheck": "状態を再確認",
@@ -3858,9 +3855,11 @@
     "waitReply": "送信待ち — 今の返答が終わると自動で送信",
     "waitOrder": "送信待ち — 前のメッセージが送られてから送信",
     "waitResting": "送信待ち — 使用量の上限の休みが明けると自動で送信",
+    "waitRestingAt": "送信待ち — {{time}} ごろ休みが明けると自動で送信",
     "preparing": "送信準備中",
     "unknownHint": "会話を確認してください。再送すると同じ指示が2回届くことがあります。",
     "retry": "再送する",
+    "sendNow": "いま送る",
     "cancel": "取り消す"
   },
   "onboarding": {

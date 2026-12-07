@@ -191,6 +191,7 @@ export type ThreadComposerOptions = {
   compact?: (sessionId: string) => Promise<void>;
   pending?: () => { id: string; text: string }[];
   withdrawPending?: (postId: string) => Promise<void>;
+  sendPending?: (postId: string) => Promise<void>;
   edit?: Loose;
   nextActionScope?: () => Loose | null;
   botOf?: (id: string) => Loose | undefined;
@@ -206,7 +207,7 @@ export type ThreadComposerOptions = {
 export function createThreadComposer(createRoot: MountRoot, {
   host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview,
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
-  schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {},
+  schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
 }: ThreadComposerOptions) {
   const t = i18nT;
@@ -450,6 +451,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     },
   };
   const pendingAction = async (postId: string, name: string) => {
+    // ［いま送る］は取り下げずに、宛先を起こして送り直す（web/channels/thread.mjs の sendPending）
+    if (name === 'send') { await sendPending(postId); return; }
     const row = pending().find(p => p.id === postId);
     await withdrawPending(postId);
     if (name === 'edit' && row) restoreOutboxText(row.text);
@@ -602,7 +605,16 @@ export function createThreadComposer(createRoot: MountRoot, {
     const prev = els.contextStrip.hidden;
     els.contextStrip.hidden = els.workEntry.hidden && els.usageChip.hidden && !contextShown;
     els.contextStrip.classList.toggle('compact', stripIsNarrow());
-    if (prev && !els.contextStrip.hidden) fitStrip();
+    if (prev && !els.contextStrip.hidden) fitStripSoon();
+  }
+  // 幅の測定は、たまった描画の変更を同期で確定させる。切り替えの同期処理からは外し、次のフレームで測る。
+  let fitFrame = 0;
+  function fitStripSoon() {
+    if (fitFrame) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      if (els.contextStrip?.isConnected) fitStrip();
+    });
   }
   function fitStrip() {
     const strip = els.contextStrip;
@@ -657,9 +669,12 @@ export function createThreadComposer(createRoot: MountRoot, {
     syncStripVisible();
   }
   function setContext(next: Loose | null) {
-    contextData = next ?? null;
+    const value = next ?? null;
+    // 帯が元から出ていない（null → null）なら、描き直しも測定も要らない
+    if (!value && !contextData) return;
+    contextData = value;
     paintContextNow();
-    fitStrip();
+    fitStripSoon();
   }
   const stripWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fitStrip()) : null;
   if (stripWatch) {

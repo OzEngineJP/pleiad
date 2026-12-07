@@ -26,8 +26,9 @@ import { rowMarkState, groupMarkState } from "./sidebar-marks.mjs";
 import { timeText } from "./schedule-times.mjs";
 import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
+import { restTime } from './channels/bot-model.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER, threadGroups } from './channels/thread-folders.mjs';
-import { fmt, t } from "./i18n.mjs";
+import { fmt, lang, t } from "./i18n.mjs";
 import { familiesOf } from "./family.mjs";
 import { warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
 import { branchIcon } from "./icons.mjs";
@@ -270,6 +271,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const viewport = createViewport(root);
   const listeners = new AbortController();
   const listen = { signal: listeners.signal };
+  // 面の切り替えで位置を保存するとき、root.scrollTop をその場で読むと、たまった描画の変更を
+  // 同期で確定させてしまう（切り替えのたびに一覧全体のレイアウト）。スクロールの知らせで写しを保つ。
+  let scrollTopNow = root.scrollTop;
+  root.addEventListener("scroll", () => { scrollTopNow = root.scrollTop; }, { ...listen, passive: true });
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
   let statusWorkspace = currentWorkspaceId();
   const prefs = loadPrefs(statusWorkspace);
@@ -306,6 +311,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let activeNodes = new Map();
   let lastSelection = null;
   const offsets = new Map();
+  // channelExtras の節の高さ。offsetHeight をその場で読むと、たまった描画の変更を同期で確定させる
+  // （面の切り替えのたびに一覧全体のレイアウト）。ResizeObserver で写しを保ち、初回だけ仮の値を使う。
+  const extraHeights = new WeakMap();
+  const extraSizes = typeof ResizeObserver === "function" ? new ResizeObserver((entries) => {
+    for (const e of entries) extraHeights.set(e.target, Math.max(32, e.contentRect.height || 32));
+  }) : null;
   const spacer = () => {
     const node = el("div", "side-window-spacer");
     node.setAttribute("aria-hidden", "true");
@@ -487,12 +498,20 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // 複数のホストの持ち物を 1 つの一覧に混ぜて出す。絞り込みの値は端末ごとに覚える。
   // filter.host: undefined = 人がまだ選んでいない（デスクトップはこの PC、ブラウザー・携帯はすべて）・null = すべて・文字列 = そのホスト
   const hostsNow = () => directory.hosts ?? [];
+  // hostPass は一覧の行ごとに呼ばれる（6933 行のフィクスチャーでは数万回）。hosts は setDirectory で
+  // 差し替わるので、その世代と絞り込みの値が同じ間は前の答えを使う。
+  let directoryGen = 0;
+  let hostFilterCache = { gen: -1, wanted: undefined, desktop: false, value: null };
   function hostFilter() {
     const hosts = hostsNow();
     if (hosts.length < 2) return null;      // ホストが 1 つなら絞っても見た目が変わらない
     const wanted = filter.host === undefined ? (globalThis.plyDesktop ? "local" : null) : filter.host;
-    if (wanted == null) return null;
-    return hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
+    const desktop = Boolean(globalThis.plyDesktop);
+    const cache = hostFilterCache;
+    if (cache.gen === directoryGen && cache.wanted === wanted && cache.desktop === desktop) return cache.value;
+    const value = wanted == null ? null : hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
+    hostFilterCache = { gen: directoryGen, wanted, desktop, value };
+    return value;
   }
   const hostFiltered = () => hostFilter() !== null;
   const hostPass = (hostId) => { const only = hostFilter(); return only == null || (hostId ?? "local") === only; };
@@ -586,7 +605,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (remoteRows.some((s) => statusKey(s) === g)) return true;
       if (g == null) return hostPass('local');
       const h = directory.statusHeadings.find((x) => x.name === g);
-      return !h || Object.keys(h.hosts ?? {}).some((id) => hostPass(id));
+      return !h || (h.hosts ?? []).some((id) => hostPass(id));
     });
 
     // グループ（根とその子孫）にまとめる。器は根の状態の見出しの下に入り、枝は器の中だけに出る。
@@ -1096,7 +1115,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // i18n-dynamic: channels:side.botState.
     const botMark = markNode(groupState, { runningLabel: t("channels:side.botState.working"), stoppedLabel: interruptLabel(null) });
     if (botMark) marks.push(botMark);
-    else if (state === "resting") marks.push(el("span", "row-when", t("channels:side.botState.resting")));
+    else if (state === "resting") {
+      // いつ解けるかを出す（今日は HH:MM、ほかの日は M/D）。時刻が無ければ今までどおり「休憩中」
+      const at = restTime(b.restingUntil);
+      marks.push(el("span", "row-when", at ? t("channels:side.botState.restingShort", { time: at }) : t("channels:side.botState.resting")));
+    }
     head.setAttribute("aria-label", [b.name, spoken(marks)].filter(Boolean).join(", "));
     head.onclick = event => { if (!event?.target?.closest?.('button')) go(); };
     const parts = [av, label, ...marks];
@@ -1218,7 +1241,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const node = channelExtras().find((n) => n?.dataset.sec === sec);
     if (!node) return;
     node.dataset.sideKey ??= `extra:${sec}`;
-    const entry = deferred(node.dataset.sideKey, Math.max(32, node.offsetHeight || 32), () => node);
+    if (!extraHeights.has(node)) { extraHeights.set(node, 32); extraSizes?.observe(node); }
+    const entry = deferred(node.dataset.sideKey, extraHeights.get(node), () => node);
     entry.items = [...node.querySelectorAll('[data-key]')]
       .filter(child => {
         const hidden = child.closest('[hidden]');
@@ -1276,15 +1300,20 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** 今見えている項目（畳んだ状態の中の行は除く）。上から順 */
   const treeItems = () => logicalItems;
+  /**
+   * 指している項目へ送る。動かした位置を返す（分からなければ undefined、送った・送る予定なら null）。
+   * setFace は、これを古い保存位置で virtualizer へ上書きしないための判断に使う。
+   */
   function reveal(entry) {
     if (entry.item.external) {
       const current = activeNodes.get(entry.item.key);
-      if (current) return current.scrollIntoView({ block: "nearest" });
+      if (current) { current.scrollIntoView({ block: "nearest" }); return null; }
       requestAnimationFrame(() => {
         if (activeKey === entry.item.key) activeNodes.get(activeKey)?.scrollIntoView({ block: "nearest" });
       });
+      return viewport.reveal(entry.index) ?? null;
     }
-    viewport.reveal(entry.index);
+    return viewport.reveal(entry.index);
   }
 
   /** 一覧に入ったときに指す項目。開いている会話の行、見えなければ先頭の行 */
@@ -1725,14 +1754,21 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     render();
   }
 
+  // 絞り込みの候補は、一覧のデータが変わらない間（面の切り替えなど）は同じ。行ごとに数え直さない。
+  let filterKindsCache = null;
   function filterKinds() {
+    const cache = filterKindsCache;
+    const hosts = hostsNow();
+    if (cache && cache.sessions === last.sessions && cache.threads === last.threads && cache.statuses === last.statuses
+      && cache.labels === last.backendLabels && cache.hosts === hosts && cache.host === filter.host
+      && cache.desktop === Boolean(globalThis.plyDesktop) && cache.lang === lang) return cache.value;
     const dirs = new Map();
     for (const s of last.sessions) { const dir = s.worktree?.origin ?? s.cwd; if (dir) dirs.set(dir, (dirs.get(dir) ?? 0) + 1); }
     const counts = new Map();
     for (const s of [...last.sessions.filter((s) => !s.bot), ...last.threads]) { const k = statusKey(s); counts.set(k, (counts.get(k) ?? 0) + 1); }
     const agents = new Map(Object.entries(last.backendLabels ?? {}));
     for (const s of last.sessions) if (s.backend && !agents.has(s.backend)) agents.set(s.backend, agentTitle(s.backend));
-    return [
+    const value = [
       { id: "agent", label: t("sidebar.filter.agent"), multi: true, options: [...agents].map(([id, label]) => ({ value: id, label, hint: String(last.sessions.filter(s => s.backend === id).length) })) },
       { id: "folder", label: t("chat.composer.cwd"), allLabel: t("sidebar.filter.all"), options: [...dirs].sort((a, b) => b[1] - a[1]).map(([dir, count]) => ({ value: dir, label: shortDir(dir) || dir, title: dir, hint: String(count) })) },
       { id: "status", label: t("sidebar.filter.status"), allLabel: t("sidebar.filter.all"), options: groupOrder().map((st) => ({ value: st ?? NONE_STATUS_VALUE, label: st ?? t("session.status.none"), hint: String(counts.get(st) ?? 0) })) },
@@ -1749,6 +1785,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         { value: "tools", label: t("sidebar.filter.includeTools") },
       ] },
     ];
+    filterKindsCache = { sessions: last.sessions, threads: last.threads, statuses: last.statuses, labels: last.backendLabels,
+      hosts, host: filter.host, desktop: Boolean(globalThis.plyDesktop), lang, value };
+    return value;
   }
 
   function renderChips() {
@@ -2227,7 +2266,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const side = {
     refreshChannelExtras() { if (face === 'channels' && !skeletal) render(); },
     connectFrameList,
-    frameLists: viewport.createLists(connectFrameList),
+    frameLists: viewport.createLists(connectFrameList, () => scrollTopNow),
     // 骨組みの間は描き直さない（古い空の一覧で骨組みを消さない）。次の render が置き換える
     redraw() { if (dirty && isVisible() && !skeletal) render(); },
     /**
@@ -2352,6 +2391,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       directory = { channels: new Map(channels.map((c) => [dirKey(c.hostId, c.id), c.home ? { ...c, name: t("channels:side.home") } : c])),
         bots: new Map(bots.map((b) => [dirKey(b.hostId, b.id), b])),
         hosts, statusHeadings, unreached, stateOf, botMenu, selected: selected ?? null };
+      directoryGen += 1;
       if (remote) remote.sig = null;   // 検索中ならチャンネルの当たりも取り直す
       render();
       if (before?.size) animateThreadPositions(before);
@@ -2360,7 +2400,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
       if (next === face) return;
-      offsets.set(face, { scrollTop: root.scrollTop, activeKey });
+      offsets.set(face, { scrollTop: scrollTopNow, activeKey, height: viewport.height?.(), count: logicalItems.length });
       face = next;
       if ($("newSession")) $("newSession").hidden = face === "channels";
       const saved = offsets.get(face);
@@ -2369,14 +2409,29 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       renderedRows.clear();
       // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
       // repaint は、いま持っている一覧（last）でこの面を描いてよいなら false を返す（選んでいる行が変わっていないとき）
-      if (!repaint || repaint(skeletal ? undefined : last.currentId) === false) render();
-      if (saved) root.scrollTop = saved.scrollTop;
+      const drew = !repaint || repaint(skeletal ? undefined : last.currentId) === false;
+      if (drew) render();
+      // 面を離れている間に一覧が短くなっていると、ブラウザーは保存位置を下端に詰める。
+      // 詰めた後の値を写しにも入れる（virtualizer へ詰める前の値を渡さない）。
+      // 詰めた後の値を写しにも入れ、virtualizer にも先に知らせる（reveal が古い位置を元に動かないように）。
+      if (saved) {
+        // Clamp only when the list really shrank and this face's list was just rendered.
+        // The virtualizer total underestimates the browser content (group chrome is not a
+        // virtual item), so clamping an unchanged list pulls a real bottom position up.
+        const shrunk = drew && logicalItems.length < (saved.count ?? Infinity);
+        const top = shrunk ? Math.min(saved.scrollTop, viewport.maxScroll?.(saved.height) ?? saved.scrollTop) : saved.scrollTop;
+        root.scrollTop = top; scrollTopNow = top; viewport.syncScroll?.(top);
+      }
       // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
+      let revealed;
       if (saved && repaint && !dirty) {
         const selection = logicalItems.find(entry => entry.item.selected);
-        if (selection) reveal(selection);
+        if (selection) revealed = reveal(selection);
       }
-      viewport.syncScroll?.();
+      // reveal が動かしたときは、その位置を写しにする。動かした位置が分からない（外部の行）ときも、
+      // 古い保存位置は渡さない。保存位置が無い面は、今の写しを渡す。
+      if (typeof revealed === "number") scrollTopNow = revealed;
+      else if (!saved) viewport.syncScroll?.(scrollTopNow);
       if (face === "chats") onShown?.();
     },
     get face() { return face; },

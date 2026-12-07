@@ -4,7 +4,6 @@ import { useMemo } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ScopedSection } from '../../web/ui/frame/settings-scope';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
-import { createMemoryPageOperations } from '../../web/ui/data/memory-page-settings.mjs';
 import { createDelegationPageOperations } from '../../web/ui/data/delegation-page-settings.mjs';
 
 afterEach(cleanup);
@@ -46,25 +45,22 @@ test('delegation loads on opening and restores the confirmed switch on rejection
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
-test('memory reads on opening and removes its transport subscription on leaving', async () => {
+test('memory power reads on opening and removes its store subscription on leaving', async () => {
   const unsubscribe = vi.fn();
-  const request = vi.fn(async (_command, { op }) => {
-    if (op === 'bots.list') return { bots: [] };
-    if (op === 'memory.list') return [];
-    if (op === 'memory.learnStatus') return { enabled: true, failure: 'failed' };
-    throw new Error(op);
-  });
-  const read = vi.fn(async () => true);
-  const operations = createMemoryPageOperations({ request, subscribe: () => unsubscribe }, { read, write: vi.fn() });
-  const entry = desktopSettingsEntries({ memory: {
-    operations, getPrefs: () => ({ memoryAutoLearn: true }), learnBackend: () => null, getAuth: vi.fn(),
-    onLogin: vi.fn(), openBot: vi.fn(),
-  } }, t).find(item => item.id === 'memory');
-  expect(request).not.toHaveBeenCalled();
+  const refreshBot = vi.fn(async () => {});
+  const setBot = vi.fn(async () => {});
+  const snapshot = { botEnabled: true };
+  const power = {
+    subscribe: () => unsubscribe,
+    getSnapshot: () => snapshot,
+    refreshBot, setBot,
+  };
+  const entry = desktopSettingsEntries({ memory: { power } }, t).find(item => item.id === 'memory');
+  expect(refreshBot).not.toHaveBeenCalled();
   const Body = await entry!.loadBody!();
   const view = render(<Body {...section} />);
-  await screen.findByRole('button', { name: 'settings.memory.act.retry' });
-  expect(read).toHaveBeenCalledOnce();
+  await screen.findByRole('switch', { name: 'settings.memory.botEnabled' });
+  expect(refreshBot).toHaveBeenCalledOnce();
   view.unmount();
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
