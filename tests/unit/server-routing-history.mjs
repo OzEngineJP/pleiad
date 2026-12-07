@@ -33,7 +33,7 @@ export default async function (t) {
     // ---- 同じ古い版からの 2 度目は断る（別の窓が先に変えた場面）
     const stale = await rejection(c.cmd('setDelegationRouting', { settings: { avoidPercent: 62 }, version: first.version }));
     t.ok('古い版からの保存は STALE_SETTINGS で断る', stale?.code === STALE_SETTINGS, String(stale?.code ?? stale?.message));
-    t.ok('断った理由は画面の言語の文（コードそのままではない）', Boolean(stale?.message) && stale.message !== STALE_SETTINGS && /委譲|delegation/i.test(stale.message), String(stale?.message));
+    t.ok('断った理由は画面の言語の文（コードそのままではない）', Boolean(stale?.message) && stale.message !== STALE_SETTINGS && /画面|screen/i.test(stale.message), String(stale?.message));
     const afterStale = await c.cmd('delegationRouting');
     t.ok('断った保存は設定を変えず、版も進まない', afterStale.settings.avoidPercent === 61 && afterStale.version === saved.version, `${afterStale.settings.avoidPercent} ${afterStale.version}`);
 

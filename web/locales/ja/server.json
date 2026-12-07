@@ -1402,7 +1402,7 @@
       "badEfforts": "「{{level}}」の思考の強さの形が不正です",
       "badEffortKey": "「{{level}}」の思考の強さの対象が不正です（行の既定は *、あとは backend:model）: {{key}}",
       "badEffort": "「{{level}}」の思考の強さが不正です（low・medium・high・xhigh・max、会話の既定に従うなら空）: {{value}}",
-      "stale": "ほかの画面で委譲の設定が変わっていたため、保存しませんでした。最新の内容を読み直しました"
+      "stale": "別の画面で変更済みのため、保存しませんでした"
     },
     "key": {
       "unknownService": "委譲先の自動選択で知らないサービスです: {{service}}",
