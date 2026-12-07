@@ -447,8 +447,15 @@ export function createHistoryApprovalCards({
     const project = historyBodies.browserHandoff(card);
     let handoff = ev.browserHandoff, settled, busy = false, copied = false, copyTimer, status;
     const target = () => handoff.targetSessionId ?? ev.targetSessionId ?? ev.sessionId;
+    // カードの持ち主のホスト（approvals の記録）。分からないときは手元へ送らずに失敗させる（安全な側に倒す）
+    const cardHost = () => approvals.hostOf?.(ev.id) ?? null;
+    const cardHostOrFail = () => {
+      const host = cardHost();
+      if (!host) throw Object.assign(new Error(t('chat.browserHandoff.unknownHost')), { code: 'unknown-id' });
+      return host;
+    };
     const paint = () => project({ handoff, settled, busy, copied, status, remote: Boolean(window.plyRemote),
-      canOpenScreen: true, agent: handoff.agent || chromeAgentName(target()), choose, copy });
+      canOpenScreen: true, onHostScreen: cardHost() === 'local', agent: handoff.agent || chromeAgentName(target()), choose, copy });
     async function choose(action) {
       if (busy || settled) return;
       const id = target();
@@ -459,11 +466,11 @@ export function createHistoryApprovalCards({
       try {
         switch (action) {
           case 'decline': await handoffActions.decide(ev.id, { allow: false }); break;
-          case 'resume': await historyBrowser.resume({ sessionId: id }); break;
-          case 'takeOver': await historyBrowser.takeOver({ sessionId: id }); break;
+          case 'resume': await historyBrowser.resume({ sessionId: id, hostId: cardHostOrFail() }); break;
+          case 'takeOver': await historyBrowser.takeOver({ sessionId: id, hostId: cardHostOrFail() }); break;
           case 'operateHere': await takeOverOnDevice(id, handoff.tabId); break;
-          case 'enable': await handoffActions.enableChrome(); break;
-          case 'consent': await handoffActions.consentChrome(); break;
+          case 'enable': await handoffActions.enableChrome(cardHostOrFail()); break;
+          case 'consent': await handoffActions.consentChrome(cardHostOrFail()); break;
           case 'connect': await handoffActions.connectChrome(); break;
           case 'raiseDialog': await handoffActions.raiseChromeDialog(); break;
         }
