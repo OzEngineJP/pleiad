@@ -687,7 +687,7 @@ export function createThread(host) {
     // bot へ届く前のあなたの投稿: 本文の下の 1 行（送信中 ＋［編集］［取り消す］。Chats の送信待ちの吹き出しと同じ。入力欄の上のカードは無い）
     const held = S.pending.find((x) => x.postId === p.id);
     if (held) {
-      const line = el('div', 'outbox-status');
+      const line = el('div', held.resting ? 'outbox-status outbox-status-resting' : 'outbox-status');
       // 休みの送信待ちは、明ける時刻と［いま送る］［取り消す］。それ以外は今までどおり［編集］［取り消す］
       host.projectTool.unsentMessage(line, held.resting
         ? { kind: 'queued', waiting: { reason: 'resting', ...(Number(held.until) > 0 ? { detail: restTime(held.until) } : {}) }, act: { retry: () => composer.pendingAction(p.id, 'send'), cancel: () => composer.pendingAction(p.id, 'cancel') } }
