@@ -55,6 +55,8 @@ async function boot(label) {
     PLEIAD_BACKENDS: 'claude,fake', ...cli.env, ...QUIET_ENV,
     CLAUDE_CONFIG_DIR: claudeConfig,
     FAKE_CLAUDE_VERSION: VERIFIED_VERSIONS[0].cli, FAKE_CLAUDE_MODELS_FILE: modelsFile, FAKE_CLAUDE_ENV_LOG: envLog, FAKE_CLAUDE_PROBE_LOG: probeLog,
+    // 読み取りは、コネクターが埋まる（pending が無くなる）まで待つ。空の答えのままだと保険の時間まで問い合わせ続けるので、埋まった形を返す
+    FAKE_CLAUDE_CONNECTORS: 'claude.ai Fake',
   };
   let server = await startServer({ dataDir: data, env: serverEnv });
   let c = await open({ port: server.port, token: server.token, autoAllow: true });
