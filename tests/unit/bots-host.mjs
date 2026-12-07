@@ -40,6 +40,14 @@ export default async function (t) {
     t.ok('空のままでは何も配らない', events.length === 0);
     t.ok('空の一覧・検索を返す（落ちない）', (await host.opsDeps().channels.list()).length === 0 && (await host.opsDeps().bots.list()).length === 0
       && (await host.opsDeps().memory.search()).length === 0 && (await host.opsDeps().routines.list()).length === 0);
+    // ---- bots.wake（［再開］）が service から dispatch まで届く。host に wakeBot を渡し忘れると、黙って { woke: false } になる
+    const wakeDir = path.join(dir, 'wake');
+    await fs.mkdir(wakeDir);
+    await fs.writeFile(path.join(wakeDir, 'bots.json'), JSON.stringify({ version: 1, bots: [{ id: 'b_wake', name: 'Wake' }] }));
+    const wakeHost = createBotHost({ store: { get: async () => ({}) }, dataDir: wakeDir, emitGlobal: () => {} });
+    hosts.push(wakeHost);
+    await wakeHost.loadBots();
+    t.ok('bots.wake は dispatch の wakeBot まで届く（休んでいなければ woke: true）', (await wakeHost.opsDeps().bots.wake({ botId: 'b_wake' })).woke === true);
 
     // ---- つなぎ目は bot の側の失敗でターンを巻き込まない
     const broken = createBotHost({ store: { get: async () => { throw new Error('store down'); } }, dataDir: dir, emitGlobal: () => {} });

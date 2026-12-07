@@ -86,6 +86,7 @@ export default async function (t) {
     t.ok('危険度: list・get は read、create・update は write、delete は guarded、setMode・setAccount は human-only',
       ['bots.list:read', 'bots.get:read', 'bots.create:write', 'bots.update:write', 'bots.delete:guarded', 'bots.setMode:human-only', 'bots.setAccount:human-only'].every((s) => registry.get(s.split(':')[0]).risk === s.split(':')[1]));
     t.ok('setAccount は画面（人）にだけ出る（MCP・CLI の口を持たない）', ids(human).includes('bots.setAccount') && registry.get('bots.setAccount').surfaces.mcp === false && registry.get('bots.setAccount').surfaces.cli === false);
+    t.ok('wake は画面（人）にだけ出る（MCP・CLI の口を持たない。人だけ）', registry.get('bots.wake')?.risk === 'human-only' && registry.get('bots.wake').surfaces.ui === true && registry.get('bots.wake').surfaces.mcp === false && registry.get('bots.wake').surfaces.cli === false);
 
     const f = fake(dir);
     await f.service.start();
