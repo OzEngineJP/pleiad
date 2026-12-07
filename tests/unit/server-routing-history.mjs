@@ -7,8 +7,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../lib/server.mjs';
-import { open } from '../lib/ws-client.mjs';
+import { open, sleep } from '../lib/ws-client.mjs';
 import { ROUTING_HISTORY_FILENAME, STALE_SETTINGS, createRoutingHistory, routingChanges } from '../../core/routing-history.mjs';
+
+const HISTORY_POLL_MS = 50;
+const HISTORY_POLLS = 200;
 
 export const name = 'server-routing-history';
 export const title = '委譲の設定の保存: 古い版の画面からの保存を断る・保存と断りを履歴に残す・履歴は上限で古い側を捨てる';
@@ -18,7 +21,14 @@ export default async function (t) {
   const server = await startServer({ dataDir: scratch, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_ROUTING_USAGE: 'on' } });
   const c = await open({ port: server.port, token: server.token });
   const historyFile = path.join(scratch, ROUTING_HISTORY_FILENAME);
-  const readHistory = async () => (await fs.readFile(historyFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(row => JSON.parse(row));
+  // 履歴は保存の返事のあとに裏の列で書かれる。読む側は、期待する行数（rows）になるまで待つ（遅い CI で書き込みの前に読まない）
+  const readHistory = async (rows = 0) => {
+    for (let poll = 0; ; poll += 1) {
+      const list = (await fs.readFile(historyFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(row => JSON.parse(row));
+      if (list.length >= rows || poll >= HISTORY_POLLS) return list;
+      await sleep(HISTORY_POLL_MS);
+    }
+  };
   const rejection = promise => promise.then(() => null, error => error);
   try {
     const first = await c.cmd('delegationRouting');
@@ -54,7 +64,7 @@ export default async function (t) {
     t.ok('操作（settings.set）での変更も反映され、版が進む', viaOp.settings.paceLimit === 1.5 && viaOp.version !== odd.version, String(viaOp.settings.paceLimit));
 
     // ---- 履歴
-    const history = await readHistory();
+    const history = await readHistory(6);
     const outcomes = history.map(row => row.outcome);
     t.ok('履歴は保存 5 件・断り 1 件（古い順）', outcomes.join() === 'saved,rejected,saved,saved,saved,saved', outcomes.join());
     const rejected = history.find(row => row.outcome === 'rejected');
@@ -69,7 +79,7 @@ export default async function (t) {
     t.ok('履歴に秘密・トークンらしい値を載せない', !/sk-|token|secret|password/i.test(JSON.stringify(history)));
 
     // ---- 変わらない保存は履歴に積まない
-    const before = (await readHistory()).length;
+    const before = (await readHistory(6)).length;
     const again = await c.cmd('delegationRouting');
     await c.cmd('setDelegationRouting', { settings: { avoidPercent: 64 }, version: again.version });
     t.ok('値が変わらない保存は履歴に積まない', (await readHistory()).length === before, `${before} → ${(await readHistory()).length}`);
