@@ -68,6 +68,15 @@ export default async function (t) {
       && /func closeHostWindow\([\s\S]*host\.leave\(forget: false\)[\s\S]*host\.dismiss\(animated: true\)/.test(bridgeSrc)
       && bridgeSrc.includes('PleiadRemotePlugin.notifyHostClosed()')
       && plugin.includes('notifyListeners("hostClosed"'));
+  // 自分の中継のホスト（Plus を通さない。他人の PC のこともある）への account の橋を絞る（U-5-3）
+  t.ok('Plus を通さないホスト（via != plus）では state から uid を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
+    /return via == "plus" \? state : state\.with\("uid", nil\)/.test(host)
+      && /replyTo\(reqId, accountState\(\)\)/.test(host)
+      && /"state": accountState\(\)/.test(host)
+      && (host.match(/if via == "plus" \{ run\(\) \} else \{ confirmPlusAction/g) || []).length >= 3
+      && (host.match(/confirmPlusAction\(reqId/g) || []).length >= 3
+      && host.includes('UIAlertController')
+      && ['plusHostLogoutConfirm', 'plusHostBillingConfirm', 'plusHostOpenBillingConfirm'].every(k => host.includes(`ShellTexts.${k}`) && read(`${APP}/ShellTexts.swift`).includes(k)));
   // cloudInspect の 403 と接続の再試行は、remote-core の XCTest（PlusTests）で実際に動かして確かめる。
   t.ok('iOS のクラウドホストは bootCloud open で removed/blocked/offline/host-offline なら retryNow し、inspect の恒久的な 403 は err.plus-no-relay になる',
     /let px = try device\.open\(hostId, via: "plus"\)[\s\S]*?"blocked"[\s\S]*?px\.retryNow\(\)/.test(plugin)

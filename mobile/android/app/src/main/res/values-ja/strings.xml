@@ -65,4 +65,8 @@
     <string name="notify_battery_message">電池の最適化の対象だと、画面を消している間に通知が遅れることがあります。Pleiad を対象から外す設定を開きますか？</string>
     <string name="notify_battery_open">設定を開く</string>
     <string name="notify_battery_later">あとで</string>
+    <!-- 自分の中継のホスト（他人の PC かもしれない）から Plus の操作をする前の確認 -->
+    <string name="plus_host_logout_confirm">このホストの画面から Plus をログアウトしますか？</string>
+    <string name="plus_host_billing_confirm">このホストの画面から Plus の課金の操作をしますか？</string>
+    <string name="plus_host_open_billing_confirm">このホストの画面から Plus の支払いの画面を開きますか？</string>
 </resources>
