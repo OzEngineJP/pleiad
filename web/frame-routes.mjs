@@ -10,7 +10,7 @@ export function frameHash({ area, path }) {
 const retiredSettings = new Set(['profile', 'local-account', 'billing', 'organization', 'organization-billing', 'operator']);
 
 // 設定の左の「使用量」の項目は、設定 › エージェント（setup）の中の使用量（setup/usage）に組み込んだ。古い住所はそこへ読み替える。
-const movedSettings = new Map([['usage', ['setup', 'usage']]]);
+const movedSettings = new Map([['usage', ['setup', 'usage']], ['general', ['remote']]]);
 
 export function currentFrameRoute({ area, path }) {
   if (area === 'hosts') {

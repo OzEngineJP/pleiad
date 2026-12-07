@@ -59,6 +59,14 @@ function fakeHost(current: Loose) {
     listFolders: vi.fn(async () => ({ entries: [] })), loadModes: vi.fn(async () => ({ default: { label: 'Default', scope: 'folders' }, bypass: { label: 'Bypass', scope: 'full' } })), loadModels: vi.fn(async () => ({})),
     routing: { loadEfforts: vi.fn(async () => ({})) }, conn: { load: vi.fn(async () => {}), accounts: () => [], endpointView: () => null },
     botEnablement: null, background: null, todo: null, showMenu: vi.fn(), openRoutine: vi.fn(), openSession: vi.fn(),
+    memoryOps: {
+      readEnabled: vi.fn(async () => true),
+      readStatus: vi.fn(async () => current.memoryStatus ?? { enabled: false }),
+      readChanges: vi.fn(async () => []),
+      retry: vi.fn(async () => {}),
+      undo: vi.fn(async () => ({})),
+      subscribe: vi.fn(() => () => {}),
+    },
   };
   return { host, calls };
 }
@@ -80,6 +88,54 @@ test('the bot page mounts into the body and hides again', async () => {
   const { page } = await opened(bot());
   expect(body.querySelector('#botView')).not.toBeNull();
   page.hide();
+  page.dispose();
+});
+
+test('a failed PC-wide organization shows its line and the retry button under the memory list', async () => {
+  const { host, page } = await opened(bot({ memoryStatus: { enabled: true, failure: 'organizer' } }));
+  await vi.waitFor(() => expect(body.querySelector('.mem-status')?.textContent).toContain('settings.memory.status.organizeFailed'));
+  const retry = Array.from(body.querySelectorAll<HTMLButtonElement>('.mem-actions button')).find(button => button.textContent === 'settings.memory.act.retry');
+  expect(retry).toBeDefined();
+  retry!.click();
+  await vi.waitFor(() => expect((host.memoryOps as Loose).retry).toHaveBeenCalledTimes(1));
+  page.dispose();
+});
+
+test('a remote bot page does not mount the PC-wide memory organizer or call the local one', async () => {
+  const { host } = fakeHost(bot({ id: 'b_remote', name: 'Fox', memoryStatus: { enabled: true, failure: 'organizer' } }));
+  const page = createBotPage(createRoot, host, {
+    body,
+    getTop: () => view.querySelector<HTMLElement>('.top'),
+    getChannelsView: () => view,
+  });
+  page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Fox'));
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(body.querySelector('.mem-status')).toBeNull();
+  expect(body.querySelector('.mem-actions')).toBeNull();
+  const ops = host.memoryOps as Loose;
+  expect(ops.readEnabled).not.toHaveBeenCalled();
+  expect(ops.readStatus).not.toHaveBeenCalled();
+  expect(ops.retry).not.toHaveBeenCalled();
+  expect(ops.undo).not.toHaveBeenCalled();
+  page.dispose();
+});
+
+test('the login button in the memory organizer starts the login for its backend', async () => {
+  const { host } = fakeHost(bot({ memoryStatus: { enabled: true, failure: 'organizer' } }));
+  host.state.auth = new Map([['fake', { supported: true, installed: true, loggedIn: false }]]);
+  host.loginMemory = vi.fn();
+  const page = createBotPage(createRoot, host, {
+    body,
+    getTop: () => view.querySelector<HTMLElement>('.top'),
+    getChannelsView: () => view,
+  });
+  page.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(body.querySelector('.mem-actions')).not.toBeNull());
+  const login = Array.from(body.querySelectorAll<HTMLButtonElement>('.mem-actions button')).find(button => button.textContent === 'settings.memory.act.login');
+  expect(login).toBeDefined();
+  login!.click();
+  expect(host.loginMemory).toHaveBeenCalledWith(expect.objectContaining({ id: 'fake' }));
   page.dispose();
 });
 

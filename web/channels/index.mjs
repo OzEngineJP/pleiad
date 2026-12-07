@@ -41,7 +41,7 @@ import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
 import { openChannelSettings } from './feed-settings.mjs';
 import { remoteInfo } from '../remote-shell.mjs';
-import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation } from '../generated/react.mjs';
+import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, createMemoryPageOperations } from '../generated/react.mjs';
 
 /** WS の出来事のうち、この画面が受けるもの（core/protocol.mjs の EVENTS）。ほかの出来事も部品の onEvent には全部届く（permission など） */
 export const CHANNEL_EVENTS = new Set([
@@ -346,7 +346,7 @@ export function mountClientChannels(ports) {
     filePreview, side, whenOnline, traceWaitingDraw, questionCard,
     permissionCard, watchingNow, noteNativeAddress, renderSessions, usageSource,
     agentRows, rowAgent, cwdOptions, openMemorySettings, runtime, plusHost,
-    connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns,
+    connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns, loginMemory,
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, showChannelMenu, showMessageSource, historyPresent,
@@ -399,12 +399,16 @@ export function mountClientChannels(ports) {
     openUsage: () => { void ports.settingsConnection.openSettings('setup', ['usage']); },
     // bot の記憶欄の「自動整理: …」から、全 bot 共通の 設定 › bot へ
     openMemory: () => openMemorySettings(),
+    // bot のページの記憶の欄（この PC 全体の整理）。リモートの bot を開いていても、PC 全体の記憶はローカルへ
+    memoryOps: createMemoryPageOperations({ request: (op, args) => transport.request(op, args), subscribe: transport.subscribe }, botEnablement),
     scheduleEnvironment: () => channelActions.scheduleEnvironment(runtime.hostTimeZone),
     // bot のページの接続先の行（入力欄と同じ部品。登録が変わったら connChanged で知らせる）
     conn: connChoices,
     openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
       : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
     openRoutingConnections: (backend) => openAgentConns(backend),
+    // bot のページの記憶の整理の［ログイン］。元の MemorySettings と同じくログインを始め、設定の案内を開く（remote の窓では authLogin が始めない）
+    loginMemory: (backend) => loginMemory?.(backend),
     // Chats の面へ切り替えるとき、side.setFace が render の代わりに呼ぶ（一覧を 1 回だけ描く）
     // 一覧のデータは Channels の面にいる間も side.render が受けている。違うのは選んでいる行だけなので、
     // 一覧を組み直す（renderSessions）代わりに選んでいる会話だけ替えて、今の一覧をこの面に出す

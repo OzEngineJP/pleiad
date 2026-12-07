@@ -92,6 +92,10 @@
 }
 /* 広げた可視化は、投稿の中の提示の幅（100%・margin 0）を外して左右へ伸ばす（style.css の .visualize-widened と同じ値） */
 .post-presents .present-visualization.visualize-widened{width:auto;max-width:none;margin-left:var(--widen-l,-4px);margin-right:var(--widen-r,-4px)}
+/* 広げた可視化は投稿の箱の外（左のアバターの上・右の余白）まで伸び、右上の道具列（狭くするボタン）もその右端に付く。
+   投稿の content-visibility:auto は描画を投稿の箱に閉じ込めるので、そのままだと広げた分が左右で切れ、道具列ごと隠れて元に戻せない。
+   広げた投稿だけ省かずに描く（画面の外の行を省く本来の目的には影響しない） */
+#chThread .th-log .post:has(.visualize-widened){content-visibility:visible}
 .th-rdiv{display:flex;align-items:center;gap:8px;margin:2px 10px 0;font-size:var(--fs-meta);color:var(--ink-weak)}
 .th-rdiv:empty{display:none}
 /* 読み込みの帯は投稿と同じ行の位置に置く。文字は出さず、読み上げ名は DelayedWait の role=status が持つ */
