@@ -9,11 +9,11 @@ enforced_by:
 
 ## 決定
 
-取り込み後に worktree とブランチを git worktree remove と git branch -d（強制しない）で片付ける前に、残作業と使用中のプロセスを確認する。
+取り込み後に worktree とブランチを片付ける（worktree は Pleiad の片付けか scripts/worktree-remove.mjs、ブランチは git branch -d。強制しない）前に、残作業と使用中のプロセスを確認する。素の git worktree remove・Remove-Item -Recurse・rm -rf で worktree を消さない。
 
 ## 理由
 
-並行する作業や検証の結果を失わずに、作業場所を再利用できる。
+並行する作業や検証の結果を失わずに、作業場所を再利用できる。中にリンクが残ったまま消すと、Windows の Git はリンク先（本体の node_modules）の中身まで消す。
 
 ## 守り方
 
