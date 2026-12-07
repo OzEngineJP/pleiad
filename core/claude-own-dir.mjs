@@ -120,7 +120,7 @@ export async function ensureClaudeOwnDirLinks(dir, shared) {
 }
 
 /** 退避した項目を残す日数。過ぎたものは sweepClaudeOwnDirArchives が消す */
-export const ARCHIVE_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+export const OWN_DIR_ARCHIVE_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const ARCHIVE_NAME = /\.pleiad-moved-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
@@ -128,7 +128,7 @@ const ARCHIVE_NAME = /\.pleiad-moved-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})
  * 退避から keepMs を過ぎたものを消す。名前から日時を読めないもの・まだ新しいものは触らない。リンクはたどらず、リンクそのものだけを消す。
  * 消せなかったものは次の回に回す。消した数を返す
  */
-export async function sweepClaudeOwnDirArchives(root, { now = Date.now(), keepMs = ARCHIVE_KEEP_MS } = {}) {
+export async function sweepClaudeOwnDirArchives(root, { now = Date.now(), keepMs = OWN_DIR_ARCHIVE_KEEP_MS } = {}) {
   let names;
   try { names = await fs.readdir(root); } catch { return 0; }
   let removed = 0;

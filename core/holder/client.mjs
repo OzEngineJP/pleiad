@@ -16,7 +16,7 @@ import { HOLDER_RANGE, HOLDER_PROTOCOL, HOLDER_FILE_VERSION, DEFAULT_MAX_FRAME_B
 import { stripSecretsEnv } from '../legacy-names.mjs';
 
 export const HOLDER_MAIN = fileURLToPath(new URL('./main.mjs', import.meta.url));
-const START_TIMEOUT_MS = 15_000;
+const HOLDER_START_TIMEOUT_MS = 15_000;
 /** attach・detach・replay の答えを待つ上限 */
 const REQUEST_TIMEOUT_MS = 10_000;
 const POLL_MS = 50;
@@ -373,7 +373,7 @@ export async function launchHolder({ dataDir, root, key = '', appVersion = '', n
  * つなげる保持役が居ればつなぐ。居なければ起こして、つなげるまで待つ（上限 timeoutMs）。戻り値 { client, started, pid }
  * 同時に 2 つ起こされても、パイプを作れるのは最初の 1 つだけ（負けた方は何も書かずに終わる）。待つ側は、誰かが書いたファイルにつなげれば足りる
  */
-export async function ensureHolder({ dataDir, root, key = '', appVersion = '', timeoutMs = START_TIMEOUT_MS, pollMs = POLL_MS, log = () => {}, launch = launchHolder, ...options } = {}) {
+export async function ensureHolder({ dataDir, root, key = '', appVersion = '', timeoutMs = HOLDER_START_TIMEOUT_MS, pollMs = POLL_MS, log = () => {}, launch = launchHolder, ...options } = {}) {
   const connectOptions = { dataDir, root, appVersion, log, ...(options.client ?? {}) };
   try { const client = await connectHolder(connectOptions); return { client, started: false, pid: client.pid }; }
   catch (error) { if (error.code !== 'HOLDER_NONE') throw error; }

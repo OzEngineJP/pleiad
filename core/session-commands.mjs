@@ -18,7 +18,7 @@ export const SESSION_COMMAND_MINUTES = 5;
 /** 知らせを渡そうとしてから、受け取られないまま人へ知らせるまで */
 export const FALLBACK_MS = 3 * 60_000;
 const NOTICED_MAX = 50;
-const TICK_MS = 15_000;
+const SESSION_COMMAND_TICK_MS = 15_000;
 
 /**
  * @param {{
@@ -36,7 +36,7 @@ export function createSessionCommands({ minutes = Number(process.env.PLEIAD_SESS
   delegated, waiting, deliver, shellProcess = async () => null, raise = () => {}, settle = () => {} }) {
   const limitMs = Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0;
   // 見回りの間隔は、上限の 5 分の 1（試験で上限を短くしたとき用）と 15 秒の小さい方。0 は見回らない（tick を呼ぶ側が回す）
-  tickMs ??= Math.min(TICK_MS, Math.max(100, limitMs / 5));
+  tickMs ??= Math.min(SESSION_COMMAND_TICK_MS, Math.max(100, limitMs / 5));
   const commands = new Map();   // `${sessionId}\n${id}` -> 控え
   const noticed = new Map();    // sessionId -> 知らせたコマンドの commandKey（古い順）
   const key = (sessionId, id) => `${sessionId}\n${id}`;

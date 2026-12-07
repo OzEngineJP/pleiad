@@ -13,6 +13,7 @@
 import crypto from 'node:crypto';
 import { bootEnv } from '../boot-env.mjs';
 import { holderLink } from '../holder/link.mjs';
+import { KEEP_MS } from '../process.mjs';
 import { LABEL_MAX_BYTES } from '../holder/protocol.mjs';
 import { ADOPT_TURN_MARK, holderSource, registerChildExpander } from '../adopt.mjs';
 import { cliCommand, directCommand } from '../cli-installation.mjs';
@@ -23,8 +24,6 @@ export const CODEX_CHILD = 'codex-app-server';
 export const CODEX_LABEL_KIND = 'codex-app-server';
 /** ターン専用の app-server（Pleiad がコンテキストを持つ会話。1 ターン 1 本）の子の id の頭 */
 export const CODEX_TURN_PREFIX = 'codex-turn-';
-/** 親が居ない状態が続いたとき、保持役が app-server を止めるまで。引き継ぎ・落ちた後の起こし直しの数秒〜数十秒よりずっと長く、Pleiad を閉じた後に残り続けない長さ */
-const KEEP_MS = 10 * 60_000;
 
 const markName = threadId => `turn:${threadId}`;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

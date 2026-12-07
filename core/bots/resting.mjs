@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { writeAtomic } from '../atomic-file.mjs';
+import { MAX_TIMER_MS } from '../timer-limit.mjs';
 
 const VERSION = 1;
 const KEEP_WAITING = 200;
@@ -99,7 +100,7 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
       timers.delete(botId);
       const rec = bots.get(botId);
       if (rec && rec.until <= now()) { endRest(botId); save(); onChange(botId); }
-    }, Math.min(Math.max(until - now(), 0), 2 ** 31 - 1));
+    }, Math.min(Math.max(until - now(), 0), MAX_TIMER_MS));
     timer.unref?.();
     timers.set(botId, timer);
   }

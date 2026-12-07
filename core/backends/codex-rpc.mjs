@@ -34,7 +34,7 @@ const NL = String.fromCharCode(10);
 const CLIENT_INFO = { name: "agent-host", title: "agent-host", version: "0.0.0" };
 
 /** 立ち上がりを待つ上限。codex.exe は 300MB あるので初回は遅い。 */
-const START_TIMEOUT_MS = Number(process.env.PLEIAD_CODEX_START_MS ?? 60_000);
+const CODEX_START_TIMEOUT_MS = Number(process.env.PLEIAD_CODEX_START_MS ?? 60_000);
 
 /** stop() がプロセスの終わりを待つ上限。kill の後はふつう数十ミリ秒で終わる */
 const STOP_WAIT_MS = 3_000;
@@ -320,7 +320,7 @@ export class CodexRpc {
       const info = await this.#request("initialize", {
         clientInfo: CLIENT_INFO,
         capabilities: { experimentalApi: true },
-      }, START_TIMEOUT_MS);
+      }, CODEX_START_TIMEOUT_MS);
       this.#send({ jsonrpc: "2.0", method: "initialized" });
       return info;
     })();
