@@ -368,8 +368,11 @@ ${emitSource}`, context);
       trust.register(localWin, { kind: 'local', origin: 'http://127.0.0.1:7420' });
 
       const closedHosts = [];
+      const admitted = [];
       const deviceEmitter = new EventEmitter();
       const fakeDevice = {
+        store: { credentials: async () => null },
+        async admit(input) { admitted.push(input); const rec = records.find(r => r.hostId === input.hostId); if (rec) rec.via = 'plus'; },
         on: (ev, fn) => deviceEmitter.on(ev, fn),
         async list() { return records.filter(r => !removed.has(r.hostId)); },
         async open(id) {
@@ -421,7 +424,7 @@ ${emitSource}`, context);
 
       return {
         dir, localWin, createdWindows, timeline, rwInstance, invokeIpc, sendIpc, retries,
-        ipcHandles, trust, closedHosts, deviceEmitter,
+        ipcHandles, trust, closedHosts, deviceEmitter, admitted,
         deferLoads: () => { loadQueue = []; return () => { const q = loadQueue; loadQueue = null; q.forEach(fn => fn()); }; },
         cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
       };
@@ -452,7 +455,7 @@ ${emitSource}`, context);
       ] } : null });
       try {
         const { hosts } = await h.invokeIpc('pleiad:hosts-list', h.localWin);
-        t.ok('クラウドのホストは Plus の PC の一覧に出さない', hosts.every(row => row.hostId !== hostId1) && hosts.some(row => row.hostId === hostId2), JSON.stringify(hosts));
+        t.ok('クラウドのホストも Plus のホストの一覧に出す（1 画面から選べる）', hosts.some(row => row.hostId === hostId1) && hosts.some(row => row.hostId === hostId2), JSON.stringify(hosts));
         t.ok('クラウド窓開く・Jump/Dock IPC は登録しない',
           !h.ipcHandles.has('pleiad:hosts-open-cloud') && !h.ipcHandles.has('pleiad:open-remote-hosts') && !h.ipcHandles.has('pleiad:open-remote-session'));
         const plusDeny = await h.invokeIpc('pleiad:hosts-open', h.localWin, 'zzzzzzzzzzzzzzzzzzzzzzzzzz');
@@ -460,6 +463,47 @@ ${emitSource}`, context);
         await h.invokeIpc('pleiad:hosts-set-plus-use', h.localWin, false);
         const saved = JSON.parse(fs.readFileSync(path.join(h.dir, 'remote-hosts-dev', 'settings.json'), 'utf8'));
         t.ok('公式の中継のスイッチを変えてもクラウドのホストの id は残る', saved.cloudHostId === hostId1 && saved.plus.use === false, JSON.stringify(saved));
+      } finally { h.cleanup(); }
+    }
+
+    // 1a. 止まっているクラウドのホストは、人が開いたときだけ起こす（お金）
+    {
+      const calls = [];
+      const h = setupHarness({ cloudHostId: hostId1, workerRequest: async (kind, args) => {
+        calls.push([kind, args?.op]);
+        if (kind === 'plus-hosts') return { ok: true, hosts: [] };
+        if (kind === 'plus-cloud') return { cloud: args?.op === 'wake'
+          ? { visible: true, state: 'running', relayHostId: hostId1, relayHostKey: 'K'.repeat(43), relayUrl: 'https://relay.example.net' }
+          : { visible: true, state: 'stopped', reason: null } };
+        if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+        return null;
+      } });
+      try {
+        const noWake = await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1);
+        t.ok('止まっているクラウドは、起こさずに開こうとすると止まる（お金を使わない）',
+          noWake?.ok === false && noWake?.code === 'cloud-stopped' && !calls.some(([kind, op]) => kind === 'plus-cloud' && op === 'wake'),
+          JSON.stringify(noWake));
+        const woken = await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1, { wake: true });
+        t.ok('人が開いたときはクラウドを起こして、許可を済ませてからつなぐ',
+          woken?.ok === true && calls.some(([kind, op]) => kind === 'plus-cloud' && op === 'wake')
+          && h.admitted.some(input => input.hostId === hostId1), JSON.stringify(woken));
+      } finally { h.cleanup(); }
+    }
+
+    // 1b. 一覧の push は、開いている窓のホストを windowOpen 付きで送る（後でよいもの 3）
+    {
+      const sent = [];
+      const h = setupHarness();
+      h.localWin.webContents.send = (channel, payload) => sent.push({ channel, payload });
+      try {
+        await h.rwInstance.openHost(hostId1);
+        h.deviceEmitter.emit('agent-state');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const changed = sent.filter(item => item.channel === 'pleiad:hosts-changed').at(-1)?.payload;
+        const opened = changed?.hosts.find(row => row.hostId === hostId1);
+        const closed = changed?.hosts.find(row => row.hostId === hostId2);
+        t.ok('一覧の push は、開いている窓のホストを windowOpen: true で送る', opened?.windowOpen === true && closed?.windowOpen === false,
+          JSON.stringify(changed?.hosts));
       } finally { h.cleanup(); }
     }
 

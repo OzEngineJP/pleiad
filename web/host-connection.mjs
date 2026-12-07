@@ -284,7 +284,9 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       onState(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       /** cloud-stopped のときだけ。クラウドのホストを起こす（送る前に呼ぶ） */
       async wake() {
-        if (state !== 'cloud-stopped' || !isBaseLink()) return;
+        if (state !== 'cloud-stopped') return;
+        if (kind === 'desktop') return peer.wake?.();
+        if (!isBaseLink()) return;
         await plus.wakeCloud();
       },
       /** つなぎ直す（承認のあとや error の再試行） */

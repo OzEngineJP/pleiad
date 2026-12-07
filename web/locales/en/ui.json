@@ -3097,8 +3097,9 @@
       "capacity": { "title": "Can't start the cloud host right now", "body": "There's no room for another one. Try starting it again in a little while.", "action": "Start it again" },
       "credit": { "title": "Can't start the cloud host", "body": "This organization is out of credits. Ask an organization admin to add more.", "action": "Start it again" },
       "hostLimit": { "title": "Can't start the cloud host", "body": "This organization is already using as many hosts as it can at once. Stop a host you no longer use, then start it again.", "action": "Start it again" },
-      "cloudOff": { "title": "The cloud host is stopped", "body": "This account can't start a cloud host. Use a PC host instead." },
-      "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "Use a PC host, or wait until cloud hosts are available to you.", "action": "Check again" },
+      "cloudOff": { "title": "The cloud host is stopped", "body": "This account can't start a cloud host. No permitted PC was found. Open Pleiad on a PC and sign in to this account." },
+      "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "No permitted PC was found. Open Pleiad on a PC and sign in to this account, or wait until cloud hosts are available to you.", "action": "Check again" },
+      "pickPc": { "title": "Choose a PC to use", "body": "Cloud hosts are unavailable, so Pleiad will open on a permitted PC instead." },
       "unavailable": { "title": "Can't reach the cloud host", "body": "It isn't ready to start yet. Try connecting again in a little while.", "action": "Connect again" },
       "noHost": { "title": "No host is available", "body": "Sign in to this account in Pleiad on a PC and turn on \"Allow other devices to control this PC\" under Settings › Remote. Then you can use it from here.", "action": "Check again" },
       "hostOffline": { "title": "Pleiad isn't running on that PC", "body": "It connects by itself once you open Pleiad on the PC.", "action": "Check now" },
@@ -3108,7 +3109,8 @@
       "closed": { "title": "The connection stopped", "body": "Connect again to pick up where you left off.", "action": "Connect again" },
       "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.", "action": "Check again" },
       "hostRemoved": { "title": "This host was removed from the workspace", "body": "Running work was stopped. If you need to continue, check with a workspace admin." },
-      "hostUnavailable": { "title": "This host isn't available right now", "body": "It is still in the workspace. Ask its owner or a workspace admin to check the host's version, sharing settings, and access. Running work was stopped.", "action": "Check again" }
+      "hostUnavailable": { "title": "This host isn't available right now", "body": "It is still in the workspace. Ask its owner or a workspace admin to check the host's version, sharing settings, and access. Running work was stopped.", "action": "Check again" },
+      "workspaceMissing": { "title": "That workspace isn't available", "body": "The workspace in the URL isn't in this account. Remove ?workspace= from the URL, or use the name of a workspace you can use." }
     },
     "openSidebarTitle": "Open sidebar ({{key}})",
     "openSidebar": "Open sidebar",

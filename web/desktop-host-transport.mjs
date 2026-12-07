@@ -135,23 +135,28 @@ export function createDesktopHostConnection(hostId, {
     }
   }) ?? null;
 
-  async function start({ reset = false } = {}) {
+  let wakeNext = false;
+
+  async function start({ reset = false, wake = false } = {}) {
     if (closed) return;
     if (reset) {
       terminal = false;
       retryAttempt = 0;
     }
+    if (wake) wakeNext = true;
     const mine = ++run;
     clearTimeout(retryTimer);
     ready = null;
     setState('connecting');
     try {
-      const opened = await bridge.open(hostId);
+      const opened = await bridge.open(hostId, { wake: wakeNext });
+      wakeNext = false;
       if (closed || mine !== run) return;
       if (!opened?.ok || !opened.url) {
         const mapped = opened?.code === 'unknown-host' ? 'no-access'
+          : opened?.code === 'cloud-stopped' ? 'cloud-stopped'
           : opened?.code === 'update' ? 'update-required' : 'offline';
-        if (mapped === 'no-access' || mapped === 'update-required') terminal = true;
+        if (mapped === 'no-access' || mapped === 'update-required' || mapped === 'cloud-stopped') terminal = true;
         setState(mapped);
         if (!terminal) scheduleRetry(mine);
         return;
@@ -194,6 +199,7 @@ export function createDesktopHostConnection(hostId, {
     },
     http,
     retry: () => start({ reset: true }),
+    wake: () => start({ reset: true, wake: true }),
     close() {
       if (closed) return;
       closed = true;

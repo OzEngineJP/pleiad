@@ -147,7 +147,7 @@ function createRemoteWindows(deps) {
    * Pleiad Plus / クラウドのホストの別窓は撤去済みのため、via === 'own' 以外は拒否する。
    */
   async function openHost(hostId, opts = {}) {
-    const sessionId = typeof opts?.sessionId === 'string' && opts.sessionId ? opts.sessionId : null;
+    const sessionId = typeof opts?.sessionId === 'string' && opts.sessionId && opts.sessionId.length <= 200 ? opts.sessionId : null;
     if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
     const existing = windows.get(hostId);
     if (existing && !existing.win.isDestroyed()) {
@@ -254,6 +254,8 @@ function createRemoteWindows(deps) {
   }
 
   function attach() {
+    // U-5-1 でホストごとの窓の入口を撤去した。以前の版が残したジャンプリストは一度空にする
+    if (platform === 'win32') { try { deps.app?.setUserTasks?.([]); } catch {} }
     hosts.attach({ isWindowOpen: hostId => windows.has(hostId) });
 
     ipcMain.on('pleiad:remote-title-bar', (event, colors) => {

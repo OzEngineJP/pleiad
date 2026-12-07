@@ -270,10 +270,13 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
 
   function failure(connection, error) {
     if (connection.signal.aborted) return;
-    const state = error.status === 401 || error.code === 'stale_session' ? 'sign-in-required'
+    // URL のワークスペースが無い: 別のワークスペースへ黙って移らないので、理由を保ったまま止める
+    const missingWorkspace = error.reason === 'workspace_not_found';
+    const state = missingWorkspace ? 'access-denied'
+      : error.status === 401 || error.code === 'stale_session' ? 'sign-in-required'
       : error.status === 403 || error.status === 404 ? 'access-denied' : 'error';
     closeRemote(connection);
-    emit(connection, state, { reason: error.code, httpStatus: error.status });
+    emit(connection, state, { reason: missingWorkspace ? error.reason : error.code, httpStatus: error.status });
   }
 
   async function confirmTicket404(connection, target, remoteRun) {
@@ -487,9 +490,28 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     emit(connection, 'connecting');
   }
 
+  const pcFallbackReasons = new Set(['cloud_hosts_pending', 'cloudOff', 'cloud_off', 'credit', 'tenant_credit_exhausted', 'capacity', 'unavailable', 'runner_unavailable']);
+  const pcCandidates = connection => (connection.hosts ?? []).filter(host => host.kind === 'pc' && host.approved === true
+    && host.status !== 'offline' && !host.updateRequired);
+
+  /** クラウドを使えない理由のとき、許可済みでオンラインの PC を土台にする。1 台なら開き、複数なら選ばせる */
+  function usePcFallback(connection, reason) {
+    const candidates = pcCandidates(connection);
+    if (!candidates.length) return false;
+    if (candidates.length > 1) {
+      publish('choose-pc', { reason, pcs: candidates.map(hostSummary) });
+      return true;
+    }
+    connection.host = candidates[0];
+    mount(connection, candidates[0]);
+    return true;
+  }
+
   function mountCloud(connection, cloud) {
     connection.signal.throwIfAborted();
     if (cloud.state !== 'running' || cloud.reason || !cloud.relayHostId || !cloud.relayHostKey || !cloud.origin || !cloud.relayUrl) {
+      const reason = cloud.reason ?? (cloud.state === 'unavailable' ? 'unavailable' : null);
+      if (reason && pcFallbackReasons.has(reason) && usePcFallback(connection, reason)) return;
       publish(cloud.state === 'stopped' ? 'cloud-stopped' : 'cloud-unavailable',
         { cloudState: cloud.state, reason: cloud.reason, retryAt: cloud.retryAt });
       return;
@@ -520,7 +542,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       const host = connection.host = await catalog(connection);
       connection.signal.throwIfAborted();
       if (!host) {
-        // クラウドのホストを使えない（一覧に無く、起動もできない）アカウント。PC があれば、その窓で使える
+        // クラウドのホストを使えない（一覧に無く、起動もできない）アカウント。許可済みでオンラインの PC があれば土台にする
+        if (usePcFallback(connection, 'cloud_hosts_pending')) return;
         if (connection.hosts.some(item => item.kind === 'pc')) return publish('access-denied', { reason: 'cloud_hosts_pending', httpStatus: 403 });
         // 組織の古い版の PC は一覧から外れて、名前だけが届く。ほかにホストが無ければ、その PC の更新を案内する
         const [stale] = connection.updatesRequired;
@@ -632,6 +655,16 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     },
     connect,
     retry() { return connect({ tenantId: active?.tenant?.id ?? active?.tenantId }); },
+    /** 複数の PC から 1 台を選んだ（クラウドを使えないときの土台） */
+    choosePc(hostId) {
+      const connection = active;
+      if (!connection || status.state !== 'choose-pc') return false;
+      const host = pcCandidates(connection).find(item => item.id === hostId);
+      if (!host) return false;
+      connection.host = host;
+      mount(connection, host);
+      return true;
+    },
     openWindow,
     openConnection,
     /** 覚えていること（許可済みの PC・最後に使った PC。web/plus-host-memory.mjs） */

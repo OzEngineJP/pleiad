@@ -847,6 +847,8 @@ const SUITES = [
   './unit/paste-images.mjs',
   // 入力欄と上端の見直し: 字の欄の上限・チップの字・添付の出どころ・パンくず・規則
   './unit/composer-layout.mjs',
+  // 担当の一覧の Pleiad Agent の行の描画（web/composer-controls.mjs）: 試験提供オフは出さない・オンはロゴ付き（◇ にしない）・PC の窓の案内行
+  './unit/composer-controls.mjs',
   './unit/unread.mjs',
   // 中断と再開の画面（web/interrupt.mjs）: 三角の未読・理由の文言・再開ボタン・更新で止めた会話・更新の確認の作業一覧と進み
   './unit/web-interrupt.mjs',

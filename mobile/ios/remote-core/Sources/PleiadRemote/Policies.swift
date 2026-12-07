@@ -1,6 +1,6 @@
 // Where a link pressed in the host window goes on this device (docs/specs/remote-relay.md), and whether a launch opens the
 // last host (§8.2). Pure, so the rules are unit-tested; the same rules as LinkPolicy.kt / ResumePolicy.kt,
-// desktop/remote-windows.cjs (linkTarget) and web/host-only-links.mjs (isHostOnlyUrl).
+// desktop/remote-windows.cjs (linkTarget).
 
 public enum LinkTarget: Equatable {
     /// A web page: the device's default browser
