@@ -59,7 +59,7 @@ export function relayErrorOf(error) {
  *   選んでいるワークスペース（tenant の id と種類）の保管（core/plus/workspace-selection.mjs）。無ければ、この起動の間だけ覚える
  * @param {(workspaceId: string | null) => string | null} [o.lastConversation]
  *   そのワークスペースで前に開いていた会話の id（会話の workspaceId で引く。個人は null）。切り替えの答えに lastSessionId として載せる
- * @param {(switched: { tenantId: string, kind: string, lastSessionId: string | null }) => void} [o.onSwitch]
+ * @param {(switched: { tenantId: string, kind: string, lastSessionId: string | null, switchId: number }) => void} [o.onSwitch]
  *   切り替えが通った後に 1 回呼ぶ（ホストが一覧の取り直しの知らせを出す）。素早く 2 回切り替えたときは、最後の切り替えだけ
  *   （古い切り替えの読み直しが後から返っても、新しい選択を古い答えで上書きしない）
  */
@@ -135,14 +135,20 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     const tenants = await listTenants();
     const tenant = tenants.find(item => item.id === id);
     if (!tenant) throw new WorkspaceRelayError('NOT_FOUND', 'Workspace not found');
+    // 後の切り替えに追い越されていたら、選びも範囲も変えない（答えの順が入れ替わっても、最後の切り替えだけが効く）。答えは今までどおり返す
+    if (mine !== switchSeq) return { key: workspaceKey(uid, id), current: id, switchId: mine, ...lastOf(tenant) };
     const previous = selection?.get(uid);
     const previousTenant = previous ? tenants.find(item => item.id === previous) : undefined;
     selection?.set(uid, id, tenantKind(tenant));
     try { await loadScope(); }
-    catch (error) { selection?.set(uid, previous, previousTenant ? tenantKind(previousTenant) : undefined); throw error; }
+    catch (error) {
+      // 読み込みの間に始まった切り替えがあれば、その選びを古い答えで戻さない
+      if (mine === switchSeq) selection?.set(uid, previous, previousTenant ? tenantKind(previousTenant) : undefined);
+      throw error;
+    }
     // 選びが済んだ所を、後の切り替えに追い越されていないときだけ知らせる（答え自体は今までどおり返す）
-    if (mine === switchSeq) onSwitch?.({ tenantId: tenant.id, kind: tenantKind(tenant), lastSessionId: lastConversation?.(conversationWorkspaceOfTenant(tenant)) ?? null });
-    return { key: workspaceKey(uid, id), current: id, ...lastOf(tenant) };
+    if (mine === switchSeq) onSwitch?.({ tenantId: tenant.id, kind: tenantKind(tenant), lastSessionId: lastConversation?.(conversationWorkspaceOfTenant(tenant)) ?? null, switchId: mine });
+    return { key: workspaceKey(uid, id), current: id, switchId: mine, ...lastOf(tenant) };
   }
 
   /**

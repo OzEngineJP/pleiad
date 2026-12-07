@@ -321,8 +321,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   document.addEventListener?.('pleiad:workspace-switched', async () => {
     const view = host.currentView();
     if (!view) return;
-    await sidebar.load?.();
+    // 読み込み中なら load() は前のワークスペースの一覧を返す。新しい一覧を読み終えてから、開いているスレッドを判断する
+    const fresh = sidebar.loadFresh ? await sidebar.loadFresh() : await sidebar.load?.();
     if (signal.aborted) return;
+    // 一覧を読めなかったときは、古い一覧で閉じない（次の一覧の知らせで読み直す）
+    if (fresh === false) return;
     if (!sidebar.inWorkspace?.(view) || !await sidebar.validView(view)) api.hide();
   }, { signal });
   return api;

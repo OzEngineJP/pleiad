@@ -65,7 +65,7 @@ const unpaid = (error: unknown) => (error as { code?: unknown } | null)?.code ==
 /** Plus does not know the person (signed out, no contract) or cannot be reached: the cases where this PC's pages still show. */
 const offline = (error: unknown) => ['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'].includes((error as { code?: string } | null)?.code ?? '');
 
-type Switched = { key?: unknown; current?: unknown; reload?: unknown; lastSessionId?: unknown } | null | undefined;
+type Switched = { key?: unknown; current?: unknown; reload?: unknown; lastSessionId?: unknown; switchId?: unknown } | null | undefined;
 type Answer ={ key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
 const groups = new Set<unknown>(['personal', 'organization', 'shared']);
 
@@ -73,9 +73,9 @@ const groups = new Set<unknown>(['personal', 'organization', 'shared']);
  * The screen's lists and the open conversation hear that the workspace really changed (not the browser's reload: the page is
  * loaded again there). `lastSessionId` is the conversation the person had open in the new workspace, when the host knows one.
  */
-function announceSwitch(workspaceId: string, lastSessionId: string | null) {
+function announceSwitch(workspaceId: string, lastSessionId: string | null, switchId?: number) {
   if (typeof document === 'undefined') return;
-  document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: { workspaceId, lastSessionId } }));
+  document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: { workspaceId, lastSessionId, ...(switchId !== undefined && { switchId }) } }));
 }
 
 function parse(value: unknown): Answer | undefined {
@@ -152,10 +152,12 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     if (typeof answer?.key === 'string') key = answer.key;
     const current = typeof answer?.current === 'string' ? answer.current : fallback;
     const lastSessionId = typeof answer?.lastSessionId === 'string' && answer.lastSessionId ? answer.lastSessionId : null;
+    // 同じ切り替えを、この窓の答えとサーバーから全員へ届く知らせの両方で動かさないための番号
+    const switchId = typeof answer?.switchId === 'number' ? answer.switchId : undefined;
     const items = made && !state.items.some(item => item.id === current) ? [...state.items, { ...made, id: current }] : state.items;
     set({ current, items });
     advance();
-    announceSwitch(current, lastSessionId);
+    announceSwitch(current, lastSessionId, switchId);
     await pending; // a read started before the switch answers the old list
     void refresh();
   }

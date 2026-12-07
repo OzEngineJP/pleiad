@@ -567,6 +567,19 @@ export function createSidebar(host, getTabs) {
       return true;
     },
     load,
+    /**
+     * The lists of the workspace selected now. A load already under way answers the old workspace (load() returns it and marks
+     * the answer stale), so wait for it and read again while the answer was stale. false when the lists could not be read.
+     */
+    async loadFresh() {
+      for (let tries = 0; tries < 3; tries += 1) {
+        await load();
+        if (disposed) return false;
+        if (!S.stale) return true;
+        S.stale = false;
+      }
+      return false;
+    },
     /** ルーティンの見出しを開く（閉じたレールの時計から。中身は次の描き直しで出る） */
     openRoutines() { setRoutinesOpen(true); },
     dispose() {

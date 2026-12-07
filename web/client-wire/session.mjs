@@ -238,7 +238,15 @@ export function wireSession() {
   // 開いていた会話（lastSessionId）を開く。無い・消えているときは今の会話を閉じて空の状態へ。素早く 2 回切り替えたときは、
   // 後から届いた古い答えで上書きしない（番号の大きい、最後の切り替えだけが画面を動かす）
   let workspaceSwitchRun = 0;
+  let lastWorkspaceSwitchId = 0;
   document.addEventListener('pleiad:workspace-switched', event => {
+    // 切り替えた窓には、自分の答えと、サーバーが全員へ送る同じ切り替えの知らせの両方が届く。番号で 2 回目を捨てる
+    // （古い番号の知らせも捨てる。順が入れ替わっても最後の切り替えだけが画面を動かす）
+    const switchId = event.detail?.switchId;
+    if (typeof switchId === 'number') {
+      if (switchId <= lastWorkspaceSwitchId) return;
+      lastWorkspaceSwitchId = switchId;
+    }
     const mine = ++workspaceSwitchRun;
     void (async () => {
       await app.clientSessionList.refresh();

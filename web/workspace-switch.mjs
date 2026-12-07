@@ -10,3 +10,15 @@ export function reopenAfterWorkspaceSwitch(sessions, lastSessionId) {
   return sessions.some(row => row?.id === lastSessionId) ? lastSessionId : null;
 }
 
+/**
+ * The detail for pleiad:workspace-switched when a list event says the workspace was switched (the host's marker, sent to
+ * every window of this PC). null when it is not a switch this screen can follow. switchId tells the windows apart from the
+ * answer the switching window already handled: the same switch must not run twice.
+ */
+export function workspaceSwitchDetail(change) {
+  if (!change || typeof change.workspaceId !== 'string' || !change.workspaceId) return null;
+  const lastSessionId = typeof change.lastSessionId === 'string' && change.lastSessionId ? change.lastSessionId : null;
+  return { workspaceId: change.workspaceId, lastSessionId,
+    ...(typeof change.switchId === 'number' ? { switchId: change.switchId } : {}) };
+}
+

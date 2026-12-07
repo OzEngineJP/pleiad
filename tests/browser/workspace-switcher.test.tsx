@@ -21,7 +21,7 @@ const shared: WorkspaceItem = { id: 'ext', name: 'Partner', kind: 'organization'
  * organization, which then does not open (Plus with the organization's payment taken after it is made).
  */
 function host(items: WorkspaceItem[], options: { current?: string; account?: string; reload?: boolean; failSelect?: boolean; failCreate?: boolean;
-  payment?: 'refuse' | 'unpaid'; lastSessionId?: string } = {}) {
+  payment?: 'refuse' | 'unpaid'; lastSessionId?: string; switchId?: number } = {}) {
   const state = { current: options.current ?? items[0]?.id ?? '', account: options.account ?? 'user-1' };
   const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
     if (operation === 'workspaces') return { key: `${state.account}:${state.current}`, current: state.current, email: 'user@example.com', items };
@@ -29,7 +29,8 @@ function host(items: WorkspaceItem[], options: { current?: string; account?: str
       if (options.failSelect) throw Object.assign(new Error('nope'), { code: 'FORBIDDEN' });
       if (options.reload) return { key: `${state.account}:${String(input.id)}`, current: String(input.id), reload: true };
       state.current = String(input.id);
-      return { key: `${state.account}:${state.current}`, current: state.current, ...(options.lastSessionId ? { lastSessionId: options.lastSessionId } : {}) };
+      return { key: `${state.account}:${state.current}`, current: state.current, ...(options.lastSessionId ? { lastSessionId: options.lastSessionId } : {}),
+        ...(options.switchId !== undefined ? { switchId: options.switchId } : {}) };
     }
     if (operation === 'createWorkspace') {
       if (options.failCreate) throw Object.assign(new Error('nope'), { code: 'FORBIDDEN' });
@@ -90,15 +91,15 @@ test('a failed switch keeps the workspace and says so; the browser (reload) leav
 });
 
 test('a real switch announces the workspace and the conversation to reopen; the browser reload and a stale answer do not', async () => {
-  const heard: Array<{ workspaceId: string; lastSessionId: string | null }> = [];
+  const heard: Array<{ workspaceId: string; lastSessionId: string | null; switchId?: number }> = [];
   const listen = (event: Event) => heard.push((event as CustomEvent).detail);
   document.addEventListener('pleiad:workspace-switched', listen);
   try {
     // The desktop relay answers with the conversation to reopen; the screen hears it once, after the switch
-    const switched = createWorkspaceSwitcher(host([personal, acme], { lastSessionId: 'conv-acme' }).transport);
+    const switched = createWorkspaceSwitcher(host([personal, acme], { lastSessionId: 'conv-acme', switchId: 7 }).transport);
     await switched.refresh();
     await switched.select('acme');
-    expect(heard).toEqual([{ workspaceId: 'acme', lastSessionId: 'conv-acme' }]);
+    expect(heard).toEqual([{ workspaceId: 'acme', lastSessionId: 'conv-acme', switchId: 7 }]);
 
     // The browser version loads the page again there: the screen is not told to drop anything in place
     heard.length = 0;

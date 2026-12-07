@@ -3470,8 +3470,10 @@ const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession,
   // ワークスペースを切り替えたら、画面の一覧（会話・bot・チャンネル）に取り直しの知らせを出す。既存の受け口
   // （web/session-list-sync.mjs・web/channels/sidebar.mjs・web/ui/channels/BotPage.tsx）がそのまま読み直す。
   // 古い版が種類を落としていれば、覚え直しも走らせる（種類が分かっていれば何もしない）
-  onSwitch: () => {
-    emitGlobal({ type: 'sessionsChanged', sessionId: null });
+  onSwitch: ({ tenantId, lastSessionId, switchId }) => {
+    // どの窓が切り替えたかは分からないので、全員へ「ワークスペースの切り替えによるもの」の印付きで送る。受け取った窓も
+    // 切り替えた窓と同じ開き直しの道へ流れ、同じ切り替えを 2 回動かさないように switchId で重複を捨てる
+    emitGlobal({ type: 'sessionsChanged', sessionId: null, workspaceSwitch: { workspaceId: tenantId, lastSessionId, switchId } });
     emitGlobal({ type: 'botsChanged' });
     emitGlobal({ type: 'channelsChanged' });
     relearnWorkspaceKind();
