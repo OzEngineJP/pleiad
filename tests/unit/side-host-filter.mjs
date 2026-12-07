@@ -203,6 +203,28 @@ export default async function (t) {
     unreached.restore();
   }
 
+  // ---- 届かないホストの 1 行: ブラウザー（すべてのホスト）でも、オフラインは一覧に出さない ----
+  const offlineLine = installDom({});
+  try {
+    const side = createSide({});
+    side.setDirectory({
+      hosts: [HOSTS[0], { id: 'lap', name: 'Lap desk', state: 'offline', askable: false },
+        { id: 'cloud', name: 'Cloud box', state: 'cloud-stopped', askable: false },
+        { id: 'err', name: 'Err box', state: 'error', askable: false }],
+      channels: [], bots: [],
+      unreached: [{ hostId: 'lap', state: 'offline' }, { hostId: 'cloud', state: 'cloud-stopped' }, { hostId: 'err', state: 'error' }],
+    });
+    side.setFace('chats');
+    side.render([], { statuses: [], threads: [] });
+    const root = offlineLine.els.get('groups');
+    const lineOf = (hostId) => find(root, (n) => n.dataset.host === hostId);
+    t.ok('オフラインのホストは、一覧に 1 行を出さない', !lineOf('lap'));
+    t.ok('止まっているクラウドホストは、一覧に 1 行を出す', Boolean(lineOf('cloud')));
+    t.ok('つながらない（エラー）ホストは、一覧に 1 行を出す', Boolean(lineOf('err')));
+  } finally {
+    offlineLine.restore();
+  }
+
   // ---- 行のメニュー・操作の送信先（U-4-3 修正 2）: ほかのホストの見出しメニューは「開く」だけ・行のホストへ送る・ルーティンと検索は手元へ送る
   const menuEnv = installDom();
   try {
