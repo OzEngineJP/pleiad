@@ -183,46 +183,50 @@ export default async function (t) {
     single.restore();
   }
 
-  // ---- 届かないホスト: 絞り込みの外は出さない。ただし止まっているクラウドホストは常に知らせる
+  // ---- 届かないホスト: どの状態でも 1 行を出さない（デスクトップ = この PC の絞り込みあり）----
   const unreached = installDom({}, { desktop: true });
   try {
     const side = createSide({});
     side.setDirectory({
       hosts: [HOSTS[0], { id: 'mac', name: 'MacBook', state: 'offline', askable: false },
-        { id: 'cloud', name: 'Cloud box', state: 'cloud-stopped', askable: false }],
+        { id: 'cloud', name: 'Cloud box', state: 'cloud-stopped', askable: false },
+        { id: 'err', name: 'Err box', state: 'error', askable: false },
+        { id: 'signin', name: 'Sign-in box', state: 'sign-in-required', askable: false }],
       channels: [], bots: [],
-      unreached: [{ hostId: 'mac', state: 'offline' }, { hostId: 'cloud', state: 'cloud-stopped' }],
+      unreached: [{ hostId: 'mac', state: 'offline' }, { hostId: 'cloud', state: 'cloud-stopped' },
+        { hostId: 'err', state: 'error' }, { hostId: 'signin', state: 'sign-in-required' }],
     });
     side.setFace('chats');
     side.render([], { statuses: [], threads: [] });
     const root = unreached.els.get('groups');
     const lineOf = (hostId) => find(root, (n) => n.dataset.host === hostId);
-    t.ok('絞り込みの外の、届かないホストは 1 行に出さない', !lineOf('mac'));
-    t.ok('止まっているクラウドホストは、絞り込みの外でも常に知らせる', Boolean(lineOf('cloud')) && lineOf('cloud').textContent.includes('Cloud box'));
+    t.ok('絞り込みあり: どの状態の届かないホストも 1 行を出さない', ['mac', 'cloud', 'err', 'signin'].every((id) => !lineOf(id)));
   } finally {
     unreached.restore();
   }
 
-  // ---- 届かないホストの 1 行: ブラウザー（すべてのホスト）でも、オフラインは一覧に出さない ----
-  const offlineLine = installDom({});
+  // ---- 届かないホスト: どの状態でも 1 行を出さない（ブラウザー = すべてのホスト）----
+  const noHostLines = installDom({});
   try {
     const side = createSide({});
     side.setDirectory({
       hosts: [HOSTS[0], { id: 'lap', name: 'Lap desk', state: 'offline', askable: false },
         { id: 'cloud', name: 'Cloud box', state: 'cloud-stopped', askable: false },
-        { id: 'err', name: 'Err box', state: 'error', askable: false }],
+        { id: 'err', name: 'Err box', state: 'error', askable: false },
+        { id: 'update', name: 'Update box', state: 'update-required', askable: false },
+        { id: 'noaccess', name: 'No-access box', state: 'no-access', askable: false }],
       channels: [], bots: [],
-      unreached: [{ hostId: 'lap', state: 'offline' }, { hostId: 'cloud', state: 'cloud-stopped' }, { hostId: 'err', state: 'error' }],
+      unreached: [{ hostId: 'lap', state: 'offline' }, { hostId: 'cloud', state: 'cloud-stopped' },
+        { hostId: 'err', state: 'error' }, { hostId: 'update', state: 'update-required' },
+        { hostId: 'noaccess', state: 'no-access' }],
     });
     side.setFace('chats');
     side.render([], { statuses: [], threads: [] });
-    const root = offlineLine.els.get('groups');
+    const root = noHostLines.els.get('groups');
     const lineOf = (hostId) => find(root, (n) => n.dataset.host === hostId);
-    t.ok('オフラインのホストは、一覧に 1 行を出さない', !lineOf('lap'));
-    t.ok('止まっているクラウドホストは、一覧に 1 行を出す', Boolean(lineOf('cloud')));
-    t.ok('つながらない（エラー）ホストは、一覧に 1 行を出す', Boolean(lineOf('err')));
+    t.ok('すべてのホスト: どの状態の届かないホストも 1 行を出さない', ['lap', 'cloud', 'err', 'update', 'noaccess'].every((id) => !lineOf(id)));
   } finally {
-    offlineLine.restore();
+    noHostLines.restore();
   }
 
   // ---- 行のメニュー・操作の送信先（U-4-3 修正 2）: ほかのホストの見出しメニューは「開く」だけ・行のホストへ送る・ルーティンと検索は手元へ送る
