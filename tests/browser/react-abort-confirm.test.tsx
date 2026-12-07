@@ -207,7 +207,7 @@ test('a children signal that arrives after the dialog was replaced by a new ask 
 
 // ---------------------------------------------------------------- チャットの入力欄（web/interrupt.mjs）
 
-function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null as string | null, remoteMark = null as string | null, result = undefined as Loose | undefined } = {}) {
+function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null as string | null, remoteMark = null as string | null, result = undefined as Loose | undefined, error = null as Error | null, readRunning = null as ((sessionId: string) => Promise<Loose>) | null } = {}) {
   const els: Record<string, HTMLElement & Loose> = {};
   for (const id of ['abort', 'resume', 'resumeLabel', 'resumeNote', 'prompt', 'settingsError']) {
     els[id] = document.createElement(id === 'prompt' ? 'textarea' : 'button') as HTMLElement & Loose;
@@ -223,7 +223,7 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
   };
   const aborted: (string | null)[] = [];
   const marks: (string | null | undefined)[] = [];
-  const request = vi.fn(async (id: string | null, turn?: string | null) => { aborted.push(id); marks.push(turn); return result; });
+  const request = vi.fn(async (id: string | null, turn?: string | null) => { aborted.push(id); marks.push(turn); if (error) throw error; return result; });
   // 背景の動き（子の増減）の合図。開いている確かめが本文を描き直すために購読する
   const listeners = new Set<() => void>();
   const watchBackground = vi.fn((changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed); }; });
@@ -234,7 +234,7 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
     retiredHere: () => null, freshSessionId: null, submittingMessages: new Set(), uploadsHere: () => [], outboxes: new Map(),
     controls: { fit: vi.fn() }, promptPlaceholder: () => '', conversationRequests: { abort: request },
     conversationSupport: { resume: vi.fn() }, completionNotifications: { requestPermission: vi.fn() },
-    backgroundItems: () => items, watchBackground,
+    backgroundItems: () => items, watchBackground, readRunning,
     createAbortConfirmation: () => createAbortConfirmation(createRoot),
   });
   interrupt.bindResume();
@@ -345,6 +345,59 @@ test('chat: when the server did not stop anything (stale), the stopping look is 
   fireEvent.click(confirmButton());
   expect(m.state.stopping.has('s1')).toBe(true);
   await vi.waitFor(() => expect(m.state.stopping.has('s1')).toBe(false));
+});
+
+test('chat: when the stop request itself fails, running is reread and the failure is shown (not silent)', async () => {
+  const readRunning = vi.fn(async () => ({ turns: [{ sessionId: 's1', startedAt: 'T1' }] }));
+  const m = mountChat({ turnStartedAt: 'T1', error: new Error('offline'), readRunning });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  await vi.waitFor(() => expect(m.note().textContent).toBe(t('interrupt.confirm.failed')));
+  expect(readRunning).toHaveBeenCalledWith('s1');
+  expect(m.state.stopping.has('s1')).toBe(false);
+  expect(m.activity.show).toHaveBeenLastCalledWith(ACTIVITY_LABEL.running);
+});
+
+test('chat: when running cannot be reread after a failed stop request, it does not assume the response is running', async () => {
+  const readRunning = vi.fn(async () => { throw new Error('unreachable'); });
+  const m = mountChat({ turnStartedAt: 'T1', error: new Error('offline'), readRunning });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  await vi.waitFor(() => expect(m.note().textContent).toBe(t('interrupt.confirm.failed')));
+  expect(m.state.stopping.has('s1')).toBe(false);
+  expect(m.activity.show).not.toHaveBeenLastCalledWith(ACTIVITY_LABEL.running);
+});
+
+test('chat: when the stop request fails but the reread shows it is stopping, the stopping look stays', async () => {
+  const readRunning = vi.fn(async () => ({ turns: [{ sessionId: 's1', startedAt: 'T1', stopping: true }] }));
+  const m = mountChat({ turnStartedAt: 'T1', error: new Error('offline'), readRunning });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  await vi.waitFor(() => expect(readRunning).toHaveBeenCalledWith('s1'));
+  await Promise.resolve();
+  expect(m.state.stopping.has('s1')).toBe(true);
+  expect(m.note().textContent).not.toBe(t('interrupt.confirm.failed'));
+});
+
+test('chat: when the server stopped nothing without stale, running is reread and the end is shown (not left stopping)', async () => {
+  let m: ReturnType<typeof mountChat>;
+  const readRunning = vi.fn(async () => { m.state.runningIds.delete('s1'); return { turns: [] }; });
+  m = mountChat({ turnStartedAt: 'T1', result: { aborted: 0, reason: 'user', tasks: 0, pausedMessages: 0 }, readRunning });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  await vi.waitFor(() => expect(m.note().textContent).toBe(t('interrupt.confirm.ended')));
+  expect(readRunning).toHaveBeenCalledWith('s1');
+  expect(m.state.stopping.has('s1')).toBe(false);
+});
+
+test('chat: when only delegated children or held messages were stopped, it is not reported as nothing stopped', async () => {
+  const readRunning = vi.fn(async () => ({ turns: [] }));
+  const m = mountChat({ turnStartedAt: 'T1', result: { aborted: 0, reason: 'user', tasks: 1, pausedMessages: 0 }, readRunning });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  await vi.waitFor(() => expect(readRunning).toHaveBeenCalledWith('s1'));
+  await vi.waitFor(() => expect(m.state.stopping.has('s1')).toBe(false));
+  expect(m.note().textContent).toBe('');
 });
 
 // ---- 2 回目の確かめの指摘（ほかのホストのチャット・入れ替わりの知らせ）

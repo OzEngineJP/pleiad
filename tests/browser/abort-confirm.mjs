@@ -26,10 +26,21 @@ const { page } = rig;
 // 止めている間に応答が入れ替われば、画面はまだ古い応答が走っていると思ったまま「中断する」を押す（画面とサーバーの食い違いの再現）
 const held = [];
 let hold = false;
+let failNextAbort = false;
 let pageSocket = null;
 await page.routeWebSocket((url) => url.pathname === '/ws', (browserSocket) => {
   pageSocket = browserSocket;
   const serverSocket = browserSocket.connectToServer();
+  browserSocket.onMessage((raw) => {
+    const frame = JSON.parse(String(raw));
+    // 中断の要求だけをサーバーへ届けず、返事が失敗したことにする（server には届かないので、止まらない失敗を再現できる）
+    if (failNextAbort && frame.kind === 'command' && frame.command === 'abort') {
+      failNextAbort = false;
+      browserSocket.send(JSON.stringify({ kind: 'response', id: frame.id, ok: false, error: 'abort request failed for test' }));
+      return;
+    }
+    serverSocket.send(raw);
+  });
   serverSocket.onMessage((raw) => {
     if (hold && JSON.parse(String(raw)).kind === 'event') { held.push(raw); return; }
     browserSocket.send(raw);
@@ -193,7 +204,7 @@ try {
     };
   }, selector);
   // 1280・360・ダークの 1280・ダークの 360 の順に、知らせの出ている画面を撮る（ライトの 1280・360 が先）
-  const shootNote = async (name, selector, since) => {
+  const shootNote = async (name, selector, since, expected = NOTE) => {
     const steps = [
       { label: '1280', file: `${name}-1280`, size: { width: 1280, height: 800 }, dark: false },
       { label: '360', file: `${name}-360`, size: { width: 360, height: 740 }, dark: false },
@@ -213,7 +224,7 @@ try {
       }
       await shot(step.file);                     // 崩れていたら、落ちる前の画面を残す
       assert.ok(s?.shown, `${name} ${step.label}: the notice is on screen ${JSON.stringify(s)}`);
-      assert.equal(s.text, NOTE, `${name} ${step.label}: the notice text`);
+      assert.equal(s.text, expected, `${name} ${step.label}: the notice text`);
       assert.equal(s.cut, false, `${name} ${step.label}: the notice is not cut off ${JSON.stringify(s)}`);
       assert.ok(s.inWindow, `${name} ${step.label}: the notice sits inside the window ${JSON.stringify(s)}`);
       console.log(`  ${name} ${step.label}: notice ${s.w}x${s.h} at x ${s.left}..${s.right} (${s.fontSize}) form ${JSON.stringify(s.form)} pane ${JSON.stringify(s.pane)} doc ${s.docWidth}/${s.winWidth}`);
@@ -258,9 +269,29 @@ try {
   await waitUntil(() => turnEnds(swapped, swapMark).length === 2, 'pressing again stops the current response', 20_000);
   console.log('PASS: chat — pressing again after the notice stops the current response');
 
+  // ---------------- 2d. チャット: 中断の要求そのものが失敗 → 黙らず、running を読み直して失敗を知らせる（実際には止まっていない）
+  const FAILED_NOTE = '中断を確かめられませんでした。もう一度押すとやり直します';
+  const failedSession = await makeRoot(rig, 'echo:E');
+  await openMain(rig, failedSession);
+  await rig.client.cmd('runTurn', { sessionId: failedSession, prompt: 'slow' });
+  await page.waitForFunction(() => { const a = document.getElementById('abort'); return a && !a.hidden && a.offsetParent !== null; }, null, { timeout: 20_000 });
+  await page.click('#abort');
+  await dialogOpen('chat dialog before the failed abort request');
+  const failedMark = rig.client.mark();
+  failNextAbort = true;
+  const failedNoticeAt = Date.now();
+  await page.click(`${DIALOG} button.danger`);
+  await waitUntil(async () => (await lookNote('#settingsError'))?.text === FAILED_NOTE, 'the page says the stop request failed', 8_000, 50);
+  assert.equal(turnEnds(failedSession, failedMark).length, 0, 'the response is still running (the request did not reach the server)');
+  assert.ok(await page.evaluate(() => { const a = document.getElementById('abort'); return a && !a.hidden && !a.disabled; }), 'the stop button is back as running, not stuck on stopping');
+  await shootNote('chat-failed-notice', '#settingsError', failedNoticeAt, FAILED_NOTE);
+  console.log('PASS: chat — a failed stop request rereads running and says so (not silent, not assumed running)');
+  await rig.client.cmd('abort', { sessionId: failedSession });
+
   // ---------------- 3. スレッド（bot）
   const owl = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' });
-  const channel = await invoke('channels.create', { name: 'abort-confirm', members: [owl.id] });
+  const lynx = await invoke('bots.create', { name: 'Lynx', icon: '🐺', backend: 'fake', persona: '確認が得意' });
+  const channel = await invoke('channels.create', { name: 'abort-confirm', members: [owl.id, lynx.id] });
   const root = await invoke('channels.post', { channelId: channel.id, text: '@Owl slow' });
   await page.goto(`${rig.url}#pleiad/channels/channel/${encodeURIComponent(channel.id)}/${encodeURIComponent(root.id)}`);
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
@@ -317,6 +348,38 @@ try {
   await page.click(`${DIALOG} button.danger`);
   await waitUntil(async () => (await threadRow()).state !== 'working', 'pressing again stops the current thread response', 20_000);
   console.log('PASS: thread — pressing again after the notice stops the current response');
+
+  // ---------------- 3c. スレッド: 複数 bot の一部だけ入れ替わった → 一致したほうが残っていても止めない
+  const root3 = await invoke('channels.post', { channelId: channel.id, text: '@Owl slow @Lynx slow' });
+  const threadRow3 = async () => (await invoke('channels.read', { channelId: channel.id, threadId: root3.id })).threads.find((th) => th.threadId === root3.id);
+  await page.goto(`${rig.url}#pleiad/channels/channel/${encodeURIComponent(channel.id)}/${encodeURIComponent(root3.id)}`);
+  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await page.waitForFunction(() => { const b = document.getElementById('thAbort'); return b && !b.hidden && b.offsetParent !== null; }, null, { timeout: 30_000 });
+  await waitUntil(async () => { const row = await threadRow3(); return row?.liveSince?.[owl.id] && row?.liveSince?.[lynx.id]; }, 'both bots are running in the thread', 20_000, 100);
+  const firstBoth = JSON.stringify((await threadRow3()).liveSince);
+  await page.click('#thAbort');
+  await dialogOpen('thread dialog before a partial replacement');
+  hold = true;
+  const deliveries = await waitUntil(async () => {
+    const rows = (await invoke('channels.deliveries', { channelId: channel.id, postId: root3.id })).deliveries;
+    return rows.some((x) => x.botId === owl.id) && rows.some((x) => x.botId === lynx.id) ? rows : null;
+  }, 'both bot conversations received the root post', 20_000, 100);
+  const owlSession = deliveries.find((x) => x.botId === owl.id).sessionId;
+  const owlMark = rig.client.mark();
+  await rig.client.cmd('abort', { sessionId: owlSession });
+  await waitUntil(() => rig.client.since(owlMark).some((e) => e.type === 'turnEnd' && e.sessionId === owlSession), 'only Owl stopped behind the dialog', 20_000);
+  await invoke('channels.post', { channelId: channel.id, threadId: root3.id, text: '@Owl slow' });
+  await waitUntil(async () => { const row = await threadRow3(); return row?.state === 'working' && JSON.stringify(row.liveSince) !== firstBoth; }, 'Owl was replaced while Lynx still runs', 20_000, 100);
+  assert.ok(await look(), 'the thread dialog is still open (the page does not know about the partial replacement)');
+  const partialNoticeAt = Date.now();
+  await page.click(`${DIALOG} button.danger`);
+  await waitUntil(async () => (await lookNote('#thSettingsError'))?.text === NOTE, 'the thread says the response was replaced after a partial replacement', 8_000, 50);
+  await dialogGone('the thread dialog closes after the partial replacement');
+  assert.equal((await threadRow3()).state, 'working', 'neither the matched bot nor the replaced bot was stopped');
+  await shootNote('thread-partial-swapped-notice', '#thSettingsError', partialNoticeAt);
+  console.log('PASS: thread — a partial replacement stops nothing and says so');
+  releaseHeld();
+  await invoke('channels.stopThread', { channelId: channel.id, threadId: root3.id });
 
   assert.deepEqual(rig.pageErrors, [], 'no page errors');
   console.log('PASS');

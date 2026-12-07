@@ -87,6 +87,22 @@ export default async function (t) {
     // 走っているものが無い会話への印付きの abort は、何も起こさず成功を返す（確かめている間に終わっていた）
     const idle = await c.cmd('abort', { sessionId, turn: markNew }).catch((e) => ({ error: String(e?.message ?? e) }));
     t.ok('止めるものが無い会話への印付きの abort も成功（aborted 0）で、エラーにならない', idle.aborted === 0 && !idle.error, JSON.stringify(idle));
+    t.ok('何も止まらなかった返事は、ターン・委譲の子・保留の数が全部 0 と分かる', idle.aborted === 0 && idle.tasks === 0 && idle.pausedMessages === 0, JSON.stringify(idle));
+
+    // ターンは終わっていて委譲の子だけが残っている会話: aborted は 0 でも、返事で子を止めたことが分かる
+    const delegatePrompt = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', task: 'slow', title: 'child only' } });
+    await c.runTurn({ sessionId, prompt: delegatePrompt });
+    const childRow = await (async () => {
+      for (let i = 0; i < 200; i++) {
+        const row = (await c.cmd('agentTasks')).find((x) => x.parentSessionId === sessionId && ['queued', 'running', 'cancelling', 'waiting'].includes(x.status));
+        if (row) return row;
+        await sleep(50);
+      }
+      return null;
+    })();
+    t.ok('委譲の子が残っている前提', Boolean(childRow), JSON.stringify(childRow));
+    const childOnly = await c.cmd('abort', { sessionId }).catch((e) => ({ error: String(e?.message ?? e) }));
+    t.ok('ターン 0 でも委譲の子を止めた返事は tasks で区別できる（何も止まらなかった扱いにしない）', childOnly.aborted === 0 && childOnly.tasks === 1 && !childOnly.error, JSON.stringify(childOnly));
   } finally {
     c.close(); await server.stop();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
