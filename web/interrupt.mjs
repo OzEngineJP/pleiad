@@ -483,14 +483,18 @@ export function createClientInterrupt(dependencies) {
       if (fresh?.fresh && fresh.turn?.stopping) return;
       const stillRunning = fresh?.fresh ? Boolean(fresh.turn) : null;
       release({ restoreRunning: stillRunning === true });
+      // 読み直せなかった。走っていると決めつけて戻さないが、出した「中断している」もそのまま残さない
+      if (stillRunning === null && dependencies.state.current === sessionId && dependencies.activity.text === ACTIVITY_LABEL.stopping) dependencies.activity.hide();
       if (failed) noteStopFailed(sessionId);
       else if (nothingStopped) noteNothingStopped(sessionId);
     };
     dependencies.conversationRequests.abort(sessionId, turn).then(async (result) => {
-      if (!result?.stale) {
+      // 返事が壊れている（空・aborted が数でない）。成功とは見なさず、届かなかったときと同じく読み直して失敗を知らせる
+      if (!result || typeof result.aborted !== 'number') { await settleAfterReread({ failed: true }); return; }
+      if (!result.stale) {
         // 応答のターンは無いが委譲の子や保留だけを止めたときは、何も止まらなかったとは言わない。
         // それも無ければ「中断している」を残さず、読み直した running で終わり・入れ替わりを知らせる
-        if (!result || typeof result.aborted !== 'number' || result.aborted > 0) return;
+        if (result.aborted > 0) return;
         const stoppedOther = (result.tasks ?? 0) + (result.pausedMessages ?? 0) > 0;
         await settleAfterReread({ nothingStopped: !stoppedOther });
         return;
