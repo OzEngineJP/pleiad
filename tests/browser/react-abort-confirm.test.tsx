@@ -8,7 +8,7 @@ import ja from '../../web/locales/ja/ui.json';
 import { liveDelegatedCount } from '../../web/background-model.mjs';
 import { t } from '../../web/i18n.mjs';
 import { createClientInterrupt } from '../../web/interrupt.mjs';
-import { ACTIVITY_LABEL } from '../../web/live-turn.mjs';
+import { ACTIVITY_LABEL, createLiveTurn } from '../../web/live-turn.mjs';
 import { createAbortConfirmation } from '../../web/ui/patterns/AbortConfirm';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
@@ -207,7 +207,7 @@ test('a children signal that arrives after the dialog was replaced by a new ask 
 
 // ---------------------------------------------------------------- チャットの入力欄（web/interrupt.mjs）
 
-function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null as string | null, remoteMark = null as string | null, result = undefined as Loose | undefined, error = null as Error | null, readRunning = null as ((sessionId: string) => Promise<Loose>) | null } = {}) {
+function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null as string | null, remoteMark = null as string | null, result = undefined as Loose | undefined, error = null as Error | null, readRunning = null as ((sessionId: string) => Promise<Loose>) | null, liveActivity = false as boolean } = {}) {
   const els: Record<string, HTMLElement & Loose> = {};
   for (const id of ['abort', 'resume', 'resumeLabel', 'resumeNote', 'prompt', 'settingsError']) {
     els[id] = document.createElement(id === 'prompt' ? 'textarea' : 'button') as HTMLElement & Loose;
@@ -227,7 +227,26 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
   // 背景の動き（子の増減）の合図。開いている確かめが本文を描き直すために購読する
   const listeners = new Set<() => void>();
   const watchBackground = vi.fn((changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed); }; });
-  const activity = { show: vi.fn() };
+  // liveActivity のときは実物の稼働表示（web/live-turn.mjs）を筋へ描かせる。模造では「中断している」の文字が残るか見えない
+  let thread: HTMLElement | null = null;
+  let activity: Loose = { show: vi.fn(), hide: vi.fn(), text: '' };
+  if (liveActivity) {
+    thread = document.createElement('div');
+    const log = document.createElement('div');
+    log.append(thread);
+    document.body.append(log);
+    activity = createLiveTurn({
+      thread, log,
+      isRunning: () => state.runningIds.has(state.current),
+      stopping: () => state.stopping.has(state.current),
+      behind: () => null, backgroundCounts: () => ({ live: 0 }),
+      turnStart: () => null,
+      aiMsg: () => document.createElement('div'),
+      placeRow: (node: HTMLElement) => { const wrap = document.createElement('div'); wrap.className = 'mw'; wrap.append(node); thread!.append(wrap); },
+      atBottom: () => true, followBottom: () => {}, relayout: () => {}, onActivity: () => {},
+      replaying: () => false, painting: () => false, nextSeq: () => 1,
+    }).activity;
+  }
   const interrupt = createClientInterrupt({
     $: (id: string) => els[id], state, belongsHere: () => true,
     activity, syncRunState: vi.fn(), syncWorkStop: vi.fn(), syncSendMore: vi.fn(),
@@ -242,7 +261,7 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
   interrupt.syncStopAndResume();
   const notify = () => [...listeners].forEach((listener) => listener());
   const note = () => els.settingsError;
-  return { interrupt, state, abort: els.abort, request, aborted, marks, items, listeners, notify, watchBackground, note, activity };
+  return { interrupt, state, abort: els.abort, request, aborted, marks, items, listeners, notify, watchBackground, note, activity, thread };
 }
 
 test('chat: pressing 中断 shows the dialog and does not stop yet', () => {
@@ -366,6 +385,33 @@ test('chat: when running cannot be reread after a failed stop request, it does n
   await vi.waitFor(() => expect(m.note().textContent).toBe(t('interrupt.confirm.failed')));
   expect(m.state.stopping.has('s1')).toBe(false);
   expect(m.activity.show).not.toHaveBeenLastCalledWith(ACTIVITY_LABEL.running);
+});
+
+test('chat: when running cannot be reread, the 「中断している」 line does not stay at the end of the thread', async () => {
+  const readRunning = vi.fn(async () => { throw new Error('unreachable'); });
+  const m = mountChat({ turnStartedAt: 'T1', error: new Error('offline'), readRunning, liveActivity: true });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  expect(m.thread!.querySelector('.m.activity .txt')?.textContent).toBe(ACTIVITY_LABEL.stopping);
+  await vi.waitFor(() => expect(m.note().textContent).toBe(t('interrupt.confirm.failed')));
+  await vi.waitFor(() => expect(m.thread!.querySelector('.m.activity')).toBeNull());
+  expect(m.state.stopping.has('s1')).toBe(false);
+  expect(m.thread!.textContent).not.toContain(ACTIVITY_LABEL.stopping);
+});
+
+test.each([
+  { shape: 'empty', result: null as Loose | null },
+  { shape: 'no aborted number', result: { reason: 'user' } as Loose | null },
+])('chat: a malformed stop reply ($shape) is treated like a failure, not a success', async ({ result }) => {
+  const readRunning = vi.fn(async () => ({ turns: [{ sessionId: 's1', startedAt: 'T1' }] }));
+  const m = mountChat({ turnStartedAt: 'T1', result, readRunning });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  await vi.waitFor(() => expect(m.note().textContent).toBe(t('interrupt.confirm.failed')));
+  expect(readRunning).toHaveBeenCalledWith('s1');
+  expect(m.state.stopping.has('s1')).toBe(false);
+  m.interrupt.syncStopAndResume();
+  expect(m.abort.disabled).toBe(false);
 });
 
 test('chat: when the stop request fails but the reread shows it is stopping, the stopping look stays', async () => {
