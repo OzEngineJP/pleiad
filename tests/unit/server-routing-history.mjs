@@ -96,7 +96,7 @@ export default async function (t) {
     t.ok('断った保存は設定も版も変えない', afterScopedStale.value?.avoidPercent === 66 && afterScopedStale.version === scopedSaved.version, `${afterScopedStale.value?.avoidPercent} ${afterScopedStale.version}`);
     const scopedFresh = await c.cmd('invoke', { op: 'settings.set', args: { key: 'delegationRouting', value: { avoidPercent: 67 }, scope: 'host', version: afterScopedStale.version } });
     t.ok('読み直した版なら通る', scopedFresh.value?.avoidPercent === 67);
-    const scopedHistory = (await readHistory()).slice(before);
+    const scopedHistory = (await readHistory(before + 3)).slice(before);
     t.ok('範囲つきの保存・断りも履歴に残る（保存 2・断り 1）', scopedHistory.map(row => row.outcome).join() === 'saved,rejected,saved', scopedHistory.map(row => row.outcome).join());
   } finally { c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true }); }
 
