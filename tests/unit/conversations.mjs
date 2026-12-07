@@ -612,6 +612,10 @@ export async function abandonedSessionContracts() {
   Object.assign(await conversation(botFull), { nativeId: 'ghost-bot', segments: [{ backend: 'claude', nativeId: 'ghost-bot' }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
   await store.setSessionData(botFull, 'bot', { botId: 'b_rescue', kind: 'dm', channelId: 'c_rescue', threadId: 'p_rescue', postCursor: 'p_rescue',
     workNotesVersion: WORK_NOTES_VERSION, snapshotDue: false, delivered: ['memo'], todoVersions: { todo: 1 }, botTodoVersions: { botTodo: 1 }, otherThreadsVersions: { other: 1 } }, { durable: true });
+  await wrapped.prepareTurn(botFull);
+  const preparedBot = (await store.get(botFull)).bot;
+  assert.equal(preparedBot.snapshotDue, true, 'server が notes を組み立てる前の prepareTurn で取り直しを立てる');
+  assert.equal((await conversation(botFull)).nativeId, null, 'prepareTurn で消えた nativeId を外す');
   await wrapped.runTurn({ ...base, sessionId: botFull, prompt: 'continue-bot' });
   const rescuedBot = (await store.get(botFull)).bot;
   assert.equal(rescuedBot.snapshotDue, true);

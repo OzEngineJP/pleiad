@@ -801,6 +801,13 @@ const transcriptSource = {
   }),
 };
 const reportTranscriptUnreadable = () => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-unreadable', detectedVersion: null });
+// resume の前の有無の確認は毎ターン走るので、見つかった transcript の場所だけ覚える（本文は読まない。無いときは毎回探す）
+const transcriptFileCache = new Map();
+const rememberTranscriptFile = (key, file) => {
+  transcriptFileCache.delete(key);
+  transcriptFileCache.set(key, file);
+  if (transcriptFileCache.size > 128) transcriptFileCache.delete(transcriptFileCache.keys().next().value);
+};
 const readSessionTranscript = createTranscriptReader({
   ...transcriptSource,
   onUnreadable: reportTranscriptUnreadable,
@@ -1695,9 +1702,28 @@ export const backend = {
   },
 
   async transcriptFileMissing(sessionId) {
-    const result = await statTranscriptFile(transcriptSource.projects(), sessionId, { onUnreadable: reportTranscriptUnreadable }).catch(() => ({ state: 'unknown' }));
+    const root = transcriptSource.projects();
+    const key = JSON.stringify([root, sessionId]);
+    const known = transcriptFileCache.get(key);
+    if (known) {
+      try {
+        await fs.stat(known);
+        rememberTranscriptFile(key, known);
+        return false;
+      } catch (error) {
+        if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+          await reportTranscriptUnreadable();
+          return null;
+        }
+        transcriptFileCache.delete(key);
+      }
+    }
+    const result = await statTranscriptFile(root, sessionId, { onUnreadable: reportTranscriptUnreadable }).catch(() => ({ state: 'unknown' }));
     if (result.state === 'missing') return true;
-    if (result.state === 'present') return false;
+    if (result.state === 'present') {
+      rememberTranscriptFile(key, result.file);
+      return false;
+    }
     return null;
   },
 

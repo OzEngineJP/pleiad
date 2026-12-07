@@ -1280,6 +1280,31 @@ export function wrapBackend(native) {
           await store.setSessionData(id, 'bot', { ...bot, workNotesVersion: WORK_NOTES_VERSION }, { durable: true });
         }
       }
+      // 存在しない nativeId を resume し続ける会話の救済。Claude Code は transcript の無い id の resume を `No conversation found with session ID` で断り、
+      // 戻る道が無いまま毎回失敗する（runOnce の finally が採用を戻すようになる前に作られた会話。2026-10-06）。transcript は cleanupPeriodDays（既定 30 日）で消える。
+      // 失敗の文面には頼らず、resume の前に transcript があるか確かめる。Pleiad 側の記録に本文が残る会話も nativeId を外し、既存の引き継ぎ（下の !r.nativeId）で続ける。
+      // 読めなかった・無いと言い切れないときは外さない。外した後に採用される id は新しいので、送り直しは 1 度で済む（また空なら finally が戻す）
+      // backend-allow: transcript の無い id の resume を断るのは Claude Code だけの事情で、古い会話の救済（能力の印にする意味が無い）
+      if (r.nativeId && native.id === "claude" && await nativeTranscriptMissing(r.nativeId)) {
+        // i18n-ignore: サーバーのログ
+        console.error("  conversations: transcript の無い nativeId を外して新しく始める:", r.nativeId);
+        const missingNativeId = r.nativeId;
+        r.segments = (r.segments ?? []).filter(seg => seg.nativeId !== missingNativeId);
+        r.nativeId = null;
+        if (r.messages.length) {
+          if (!r.messages.some(m => m.kind === 'contextNote' && m.tag === 'transcript-rescue')) {
+            r.messages.push({ role: 'system', kind: 'contextNote', tag: 'transcript-rescue',
+              body: t('conversations.transcriptRescued'), at: new Date().toISOString() });
+          }
+          // 切り替え・巻き戻しでホスト管理へ変えるとき（becomeHostManaged）と同じく、記録から組み立てた部分の終わりを新しいネイティブの区間の境にする。
+          // 巻き戻し・圧縮の切り口は base より後ろ（新しい nativeId の発言）だけをネイティブの uuid と見なす
+          r.base = r.messages.length;
+        }
+        r._dirty = true;
+        await save();
+        const bot = (await store.get(id).catch(() => null))?.bot;
+        if (bot) await store.setSessionData(id, 'bot', { ...bot, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {} }, { durable: true });
+      }
     }
   };
   // resume の前に、nativeId の transcript のファイルが無いと言い切れるか。読めなかった・不明なときは「ある」側に倒す（外すと履歴が消えたように見える）
@@ -1300,31 +1325,6 @@ export function wrapBackend(native) {
     if (!r) return native.runTurn({ ...args, ...(rewind ? { rewind } : {}),
       ...(args.emit ? { emit: (ev, ...rest) => args.emit(ev && typeof ev.liveUuid === "string" ? nativeEvent(ev) : ev, ...rest) } : {}) });
     if (r.backend !== native.id) throw new Error(t("conversations.backendMismatch"));
-    // 存在しない nativeId を resume し続ける会話の救済。Claude Code は transcript の無い id の resume を `No conversation found with session ID` で断り、
-    // 戻る道が無いまま毎回失敗する（下の finally が採用を戻すようになる前に作られた会話。2026-10-06）。transcript は cleanupPeriodDays（既定 30 日）で消える。
-    // 失敗の文面には頼らず、resume の前に transcript があるか確かめる。Pleiad 側の記録に本文が残る会話も nativeId を外し、既存の引き継ぎ（下の !r.nativeId）で続ける。
-    // 読めなかった・無いと言い切れないときは外さない。外した後に採用される id は新しいので、送り直しは 1 度で済む（また空なら finally が戻す）
-    // backend-allow: transcript の無い id の resume を断るのは Claude Code だけの事情で、古い会話の救済（能力の印にする意味が無い）
-    if (r.nativeId && native.id === "claude" && await nativeTranscriptMissing(r.nativeId)) {
-      // i18n-ignore: サーバーのログ
-      console.error("  conversations: transcript の無い nativeId を外して新しく始める:", r.nativeId);
-      const missingNativeId = r.nativeId;
-      r.segments = (r.segments ?? []).filter(seg => seg.nativeId !== missingNativeId);
-      r.nativeId = null;
-      if (r.messages.length) {
-        if (!r.messages.some(m => m.kind === 'contextNote' && m.tag === 'transcript-rescue')) {
-          r.messages.push({ role: 'system', kind: 'contextNote', tag: 'transcript-rescue',
-            body: t('conversations.transcriptRescued'), at: new Date().toISOString() });
-        }
-        // 切り替え・巻き戻しでホスト管理へ変えるとき（becomeHostManaged）と同じく、記録から組み立てた部分の終わりを新しいネイティブの区間の境にする。
-        // 巻き戻し・圧縮の切り口は base より後ろ（新しい nativeId の発言）だけをネイティブの uuid と見なす
-        r.base = r.messages.length;
-      }
-      r._dirty = true;
-      await save();
-      const bot = (await store.get(id).catch(() => null))?.bot;
-      if (bot) await store.setSessionData(id, 'bot', { ...bot, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {} }, { durable: true });
-    }
     let prompt = args.prompt;
     if (!r.nativeId && r.contextStart) {
       const recent = classifySystemMessages(r.messages.slice(0, r.contextStart))

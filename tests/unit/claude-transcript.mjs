@@ -64,6 +64,12 @@ export default async function (t) {
     assert.equal(await backend.transcriptFileMissing(missingId), true);
     assert.equal(await backend.transcriptFileMissing(ID), false);
     assert.equal(await backend.transcriptFileMissing(brokenId), false);
+    const cachedId = '00000000-1111-4111-8111-000000000097';
+    const cachedFile = path.join(project, `${cachedId}.jsonl`);
+    await fs.writeFile(cachedFile, '{}\n');
+    assert.equal(await backend.transcriptFileMissing(cachedId), false);
+    await fs.rm(cachedFile);
+    assert.equal(await backend.transcriptFileMissing(cachedId), true);
     const deniedStat = code => ({ ...fs, stat: async (target) => {
       if (String(target).endsWith(`${brokenId}.jsonl`)) throw Object.assign(new Error(code), { code });
       return fs.stat(target);
