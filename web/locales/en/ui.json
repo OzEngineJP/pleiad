@@ -4829,6 +4829,13 @@
     "strip_other": "{{count}} conversations were stopped for the update",
     "resumeAll": "Resume all",
     "stripClose": "Close",
+    "confirm": {
+      "title": "Stop now?",
+      "body": "This stops the AI's response.",
+      "children_one": "{{count}} running child will also stop.",
+      "children_other": "{{count}} running children will also stop.",
+      "yes": "Stop"
+    },
     "resumeAllFailed_one": "Couldn't resume {{count}} conversation: {{error}}",
     "resumeAllFailed_other": "Couldn't resume {{count}} conversations: {{error}}"
   },

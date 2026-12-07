@@ -3,7 +3,7 @@
 import { createHistoryRequests, createHistoryHeader, createMainHistory } from '../conversation-presentation.mjs';
 import { createHistoryBoundaries } from '../history/boundaries.mjs';
 import { createHistoryNavigation } from '../history/navigation.mjs';
-import { mountResumeStrip } from '../generated/react.mjs';
+import { createAbortConfirmation, mountResumeStrip } from '../generated/react.mjs';
 import { createClientWorkStatus } from '../work-status.mjs';
 import { createClientInterrupt } from '../interrupt.mjs';
 import { createSessionAccess, createSessionStore } from '../session-store.mjs';
@@ -124,12 +124,14 @@ export function wireConversation() {
     get activity() { return app.activity; },
     get append() { return app.append; },
     authFailureRow: app.authFailureRow,
+    get backgroundItems() { return app.backgroundItems; },
     get belongsHere() { return app.belongsHere; },
     get capsOf() { return app.capsOf; },
     get completionNotifications() { return app.completionNotifications; },
     get controls() { return app.controls; },
     get conversationRequests() { return app.conversationRequests; },
     get conversationSupport() { return app.conversationSupport; },
+    createAbortConfirmation,
     get freshSessionId() { return app.freshSessionId; },
     historyBodies: app.historyBodies,
     mountResumeStrip,

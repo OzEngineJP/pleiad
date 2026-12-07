@@ -1,4 +1,5 @@
 import { ACTIVITY_LABEL } from "./live-turn.mjs";
+import { liveDelegatedCount } from "./background-model.mjs";
 import { el } from "./dom.mjs";
 import { hhmm } from "./client-format.mjs";
 // 中断した会話の見せ方（docs/design-system.md「中断と再開」）。
@@ -397,30 +398,48 @@ export function createClientInterrupt(dependencies) {
     return Boolean(dependencies.state.current) && dependencies.state.stopping.has(dependencies.state.current);
   }
 
+  // 中断の確かめ（bindStop で作る）。開いた時の会話を覚え、会話が替わった・止めるものが無くなったら閉じる
+  let abortConfirm = null;
+  let askedSession = null;
+
   function syncStopAndResume() {
     const running = isRunningHere();
-    dependencies.$("abort").hidden = !(running || isWaitingHere());
+    const stoppable = running || isWaitingHere();
+    dependencies.$("abort").hidden = !stoppable;
+    // 応答が自然に終わった・別の会話に替わったら確かめも閉じる（止めるものが無いのに「中断する」を押せる状態を残さない）
+    if (abortConfirm?.open && (!stoppable || dependencies.state.current !== askedSession)) abortConfirm.close();
     // 受け付けた中断は、止まり終えるまで押し直せない。
     dependencies.$("abort").disabled = running && stoppingHere();
     dependencies.syncWorkStop();
     syncResume();
   }
 
+  /** 止めるのは今見ているセッションだけ。他のセッションは走らせたままにする */
+  function stopSession(sessionId) {
+    // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（サーバの running が追って確かめる）。
+    // 承認を待っているだけ（ターンの外）なら止まり終える待ちは無いので印を立てない
+    const running = isRunningHere();
+    if (sessionId && running) {
+      dependencies.state.stopping.add(sessionId);
+      dependencies.syncRunState();
+      dependencies.activity.show(ACTIVITY_LABEL.stopping);
+    }
+    dependencies.conversationRequests.abort(sessionId).catch(() => {
+      if (sessionId) dependencies.state.stopping.delete(sessionId);
+      dependencies.syncRunState();
+    });
+  }
+
   function bindStop() {
-    // 止めるのは今見ているセッションだけ。他のセッションは走らせたままにする
+    // 押してすぐ止めず、確かめてから止める（押し間違い。スレッドの入力欄と同じ部品）
+    abortConfirm = dependencies.createAbortConfirmation();
     dependencies.$("abort").onclick = () => {
       const sessionId = dependencies.state.current;
-      // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（サーバの running が追って確かめる）。
-      // 承認を待っているだけ（ターンの外）なら止まり終える待ちは無いので印を立てない
-      const running = isRunningHere();
-      if (sessionId && running) {
-        dependencies.state.stopping.add(sessionId);
-        dependencies.syncRunState();
-        dependencies.activity.show(ACTIVITY_LABEL.stopping);
-      }
-      dependencies.conversationRequests.abort(sessionId).catch(() => {
-        if (sessionId) dependencies.state.stopping.delete(sessionId);
-        dependencies.syncRunState();
+      askedSession = sessionId;
+      abortConfirm.ask({
+        opener: dependencies.$("abort"),
+        children: liveDelegatedCount(dependencies.backgroundItems()),
+        confirm: () => stopSession(sessionId),
       });
     };
   }

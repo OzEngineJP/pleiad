@@ -33,6 +33,7 @@ import { createConversationRail } from '../conversation-rail.mjs';
 import { createRailTipPresentation } from '../generated/react.mjs';
 import { createConversationToc } from '../conversation-toc.mjs';
 import { createBackgroundChip } from '../background-chip.mjs';
+import { liveDelegatedCount } from '../background-model.mjs';
 import { createToolSource, turnWindows, logInWindow, signatureOf, toolNodes } from './thread-tools.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadStream } from './thread-stream.mjs';
@@ -123,6 +124,8 @@ export function createThread(host) {
     replyTo: () => answerTarget,
     onSend: (draft) => send(draft),
     onStop: () => stopThread(),
+    // 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（このスレッドの bot の会話から委譲した子）
+    liveChildren: () => liveDelegatedCount(S.threadId && host.background ? host.background.items(scope) : []),
     receiver: () => receiver(),
     session: () => receiverSession(),
     sessionOf: (bot) => sessionOf(bot),
