@@ -6,6 +6,10 @@ import { createSide as createSidebar } from '../../web/side.mjs';
 export const name = 'side-scroll-restore';
 export const title = '脇の一覧: 面を戻したときのスクロール位置（下端を超える保存位置を詰める・reveal を古い位置で上書きしない）';
 
+// 作った side は、その場の installDom の restore で dispose する。
+// web/side.mjs は onCurrentWorkspace の listener を登録するので、残すと同じ worker の後続の suite で動いてしまう。
+const liveSides = [];
+
 function createSide(options) {
   function partNode(part) {
     if (typeof part === 'string' || part instanceof N) return part;
@@ -22,7 +26,7 @@ function createSide(options) {
     return node;
   }
   const state = options.state;
-  return createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
+  const side = createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
     update: ({ entries, paint }) => {
       for (const row of paint(entries, 0)) {
         const host = row.sidebarContent ?? row;
@@ -33,7 +37,10 @@ function createSide(options) {
     syncScroll: (top) => state.syncs.push(top),
     maxScroll: () => state.max,
     createLists: () => ({}),
+    destroy: () => {},
   }) });
+  liveSides.push(side);
+  return side;
 }
 
 const IDS = ['groups', 'q', 'filterMount', 'filterOutside', 'keyHint', 'clearFilterOutside', 'newSession',
@@ -41,6 +48,7 @@ const IDS = ['groups', 'q', 'filterMount', 'filterOutside', 'keyHint', 'clearFil
   'searchHint', 'sideUndo'];
 
 function installDom() {
+  const firstSide = liveSides.length;
   const els = new Map(IDS.map((id) => [id, new N(id === 'q' ? 'input' : 'div')]));
   els.get('q').value = '';
   els.get('groups').scrollTop = 0;
@@ -60,6 +68,7 @@ function installDom() {
   return {
     els,
     restore() {
+      while (liveSides.length > firstSide) liveSides.pop().dispose();
       for (const key of ['getElementById', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener']) {
         if (saved[key] === undefined) delete document[key]; else document[key] = saved[key];
       }

@@ -29,6 +29,12 @@ export type WorkspaceSwitcherState = {
    * workspace named after this PC's user. There is nothing to add or choose from.
    */
   local?: boolean;
+  /**
+   * Why the list is this PC's own answer: 'offline' when Plus could not be used (signed out, no contract), 'unreachable' when
+   * Plus could not be reached (the network). The pages screen shows this PC's pages in both, but the workspace of the
+   * conversations and statuses is not known in the 'unreachable' case (web/current-workspace.mjs does not treat it as ready).
+   */
+  fallback?: 'offline' | 'unreachable';
 };
 export interface WorkspaceSwitcher {
   getState(): WorkspaceSwitcherState;
@@ -116,6 +122,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     pending ??= (async () => {
       const before = chosen;
       let local = false;
+      let fallback: WorkspaceSwitcherState['fallback'];
       try {
         let answer: Answer | undefined;
         let failure: unknown;
@@ -125,20 +132,22 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
           try {
             answer = parse(await transport.requestWorkspace('workspaces', { place: 'pc' }));
             local = answer !== undefined;
+            // Keep the PC's pages on screen in both cases, but say which one it was: only the offline answer is surely personal
+            if (local) fallback = failure !== undefined && !offline(failure) ? 'unreachable' : 'offline';
           } catch { /* the host keeps nothing on this PC either */ }
         }
         if (before !== chosen) return; // a switch finished while asking: its answer is newer
         if (!answer) {
           if (failure !== undefined && state.status === 'ready') return;
-          set({ status: 'unavailable', items: [], current: undefined, local: undefined });
+          set({ status: 'unavailable', items: [], current: undefined, local: undefined, fallback: undefined });
           return;
         }
         const changed = key !== undefined && key !== answer.key;
         key = answer.key;
-        set({ status: 'ready', current: answer.current, email: answer.email, displayName: answer.displayName, items: answer.items, local });
+        set({ status: 'ready', current: answer.current, email: answer.email, displayName: answer.displayName, items: answer.items, local, fallback: local ? fallback : undefined });
         if (changed) advance();
       } catch {
-        if (before === chosen && state.status !== 'ready') set({ status: 'unavailable', items: [], current: undefined });
+        if (before === chosen && state.status !== 'ready') set({ status: 'unavailable', items: [], current: undefined, fallback: undefined });
       } finally {
         pending = undefined;
       }

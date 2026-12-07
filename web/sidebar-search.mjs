@@ -27,15 +27,15 @@ export function plusHostState(host) {
 export function searchHostList({ local, ownHostId = '', plusHosts = [], remoteHosts = {}, stateOf = () => undefined }) {
   const out = [];
   const seen = new Set();
-  const add = (id, name, state) => {
+  const add = (id, name, state, extra = {}) => {
     if (!id || seen.has(id)) return;
     seen.add(id);
-    out.push({ id, name: name || id, state, askable: ASKABLE.has(state) });
+    out.push({ id, name: name || id, state, askable: ASKABLE.has(state), ...extra });
   };
   add(local.id, local.name, local.state);
   for (const host of plusHosts ?? []) {
     if (!host?.id || host.id === ownHostId) continue;
-    add(host.id, host.name, stateOf(host.id) ?? plusHostState(host));
+    add(host.id, host.name, stateOf(host.id) ?? plusHostState(host), Array.isArray(host.workspaces) ? { workspaces: host.workspaces } : {});
   }
   for (const [id, host] of Object.entries(remoteHosts ?? {})) {
     if (id === ownHostId) continue;

@@ -37,6 +37,8 @@ import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
 import { brandLogoUrl, ensureBrandMark } from "./brand-marks.mjs";
 import { searchAcrossHosts, unreachedLine } from './sidebar-search.mjs';
 import { hostStatusText } from './workspace-hosts.mjs';
+import { currentWorkspaceId, onCurrentWorkspace } from './current-workspace.mjs';
+import { readSidePrefs, statusPrefsOf, withStatusPrefs, onStatusPrefsChanged, SIDE_STORE_KEY } from './side-status-prefs.mjs';
 
 /**
  * エージェントのロゴ（14px）。一覧の行とバックグラウンドのダイアログで使う。ロゴはエージェントの記述の brand（web/agent-brands.mjs）。
@@ -199,23 +201,20 @@ export function sideAddRow(key, label, action) {
 /** 作業ディレクトリの末尾。一覧で場所を見分けるのに足りる最小 */
 const shortDir = (d) => String(d ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() ?? "";
 
-function loadPrefs() {
-  try {
-    const p = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}");
-    return {
-      filter: { backends: Array.isArray(p.filter?.backends) ? p.filter.backends.filter(x => typeof x === "string") : [], dir: p.filter?.dir ?? null, status: "status" in (p.filter ?? {}) ? p.filter.status : undefined,
-        period: PERIODS.includes(p.filter?.period) ? p.filter.period : 0,
-        // ホストの絞り込み（U-4-3）。無ければ端末の既定（undefined）・null はすべて・文字列はそのホスト
-        host: "host" in (p.filter ?? {}) ? (p.filter.host === null ? null : typeof p.filter.host === "string" && p.filter.host ? p.filter.host : undefined) : undefined },
-      collapsed: new Set(Array.isArray(p.collapsed) ? p.collapsed : []),
-      expanded: new Set(Array.isArray(p.expanded) ? p.expanded : []),
-      sort: p.sort === "recent" ? "recent" : "relevance",
-      // 前の版の "home"（チャット見出しの畳み）と chMore・statusMore は読まない。次の保存で消える
-      chCollapsed: new Set((Array.isArray(p.chCollapsed) ? p.chCollapsed : []).filter((k) => k !== "home")),
-    };
-  } catch {
-    return { filter: { backends: [], dir: null, status: undefined, period: 0, host: undefined }, collapsed: new Set(), expanded: new Set(), sort: "relevance", chCollapsed: new Set() };
-  }
+function loadPrefs(workspaceId = null) {
+  const p = readSidePrefs();
+  const scopedStatus = statusPrefsOf(p, workspaceId);
+  return {
+    filter: { backends: Array.isArray(p.filter?.backends) ? p.filter.backends.filter(x => typeof x === "string") : [], dir: p.filter?.dir ?? null, status: scopedStatus.status,
+      period: PERIODS.includes(p.filter?.period) ? p.filter.period : 0,
+      // ホストの絞り込み（U-4-3）。無ければ端末の既定（undefined）・null はすべて・文字列はそのホスト
+      host: "host" in (p.filter ?? {}) ? (p.filter.host === null ? null : typeof p.filter.host === "string" && p.filter.host ? p.filter.host : undefined) : undefined },
+    collapsed: new Set(scopedStatus.collapsed),
+    expanded: new Set(Array.isArray(p.expanded) ? p.expanded : []),
+    sort: p.sort === "recent" ? "recent" : "relevance",
+    // 前の版の "home"（チャット見出しの畳み）と chMore・statusMore は読まない。次の保存で消える
+    chCollapsed: new Set((Array.isArray(p.chCollapsed) ? p.chCollapsed : []).filter((k) => k !== "home")),
+  };
 }
 
 function loadRecentSearches() {
@@ -277,7 +276,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let scrollTopNow = root.scrollTop;
   root.addEventListener("scroll", () => { scrollTopNow = root.scrollTop; }, { ...listen, passive: true });
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
-  const prefs = loadPrefs();
+  let statusWorkspace = currentWorkspaceId();
+  const prefs = loadPrefs(statusWorkspace);
   let frame = null;
   let wait = null;
   const openRow = (id, jump, hostId = null) => {
@@ -417,6 +417,23 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let nextRows = new Map();
   let dirty = true;
 
+  const applyStatusWorkspace = (workspaceId) => {
+    statusWorkspace = workspaceId ?? null;
+    const scoped = statusPrefsOf(readSidePrefs(), statusWorkspace);
+    if (scoped.status === undefined) delete filter.status;
+    else filter.status = scoped.status;
+    collapsed.clear();
+    for (const name of scoped.collapsed) collapsed.add(name);
+    dirty = true;
+    render();
+  };
+  const offCurrentWorkspace = onCurrentWorkspace((workspaceId) => {
+    if ((workspaceId ?? null) !== (statusWorkspace ?? null)) applyStatusWorkspace(workspaceId);
+  });
+  const offStatusPrefsChanged = onStatusPrefsChanged((workspaceId) => {
+    if ((workspaceId ?? null) === (statusWorkspace ?? null)) applyStatusWorkspace(workspaceId);
+  });
+
   const keyed = (node, key) => {
     node.dataset.sideKey = key;
     return node;
@@ -426,15 +443,24 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   const save = () => {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({
-        filter: { backends: filter.backends, dir: filter.dir, ...(filter.status === undefined ? {} : { status: filter.status }), ...(filter.period ? { period: filter.period } : {}),
-          ...(filter.host === undefined ? {} : { host: filter.host }) },
+      const existing = readSidePrefs();
+      const personal = statusPrefsOf(existing, null);
+      const inPersonal = (statusWorkspace ?? null) === null;
+      const filterOut = { backends: filter.backends, dir: filter.dir, ...(filter.period ? { period: filter.period } : {}),
+        ...(filter.host === undefined ? {} : { host: filter.host }) };
+      const statusForLegacy = inPersonal ? filter.status : personal.status;
+      if (statusForLegacy !== undefined) filterOut.status = statusForLegacy;
+      // 前の版の chMore・statusMore などは引き継がない（次の保存で消える）。残すのは他のワークスペースの状態の分だけ
+      const out = withStatusPrefs({
+        ...(existing.workspaces ? { workspaces: existing.workspaces } : {}),
+        filter: filterOut,
         sort: sortMode,
-        collapsed: [...collapsed],
+        collapsed: inPersonal ? [...collapsed] : personal.collapsed,
         chCollapsed: [...chCollapsed],
         // 消えたセッションの id は溜めない（一覧を受け取る前は間引かない）
         expanded: last.sessions.length ? [...expanded].filter((id) => last.sessions.some((s) => s.id === id)) : [...expanded],
-      }));
+      }, statusWorkspace, { status: filter.status, collapsed: [...collapsed] });
+      localStorage.setItem(SIDE_STORE_KEY, JSON.stringify(out));
     } catch { /* 保存できなくても動く */ }
   };
 
@@ -2505,6 +2531,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     closePops,
     dispose() {
       listeners.abort();
+      offCurrentWorkspace();
+      offStatusPrefsChanged();
       remoteSeq++;
       clearTimeout(remoteTimer);
       clearTimeout(partialTimer);

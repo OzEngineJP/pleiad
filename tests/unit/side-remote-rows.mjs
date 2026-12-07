@@ -8,6 +8,10 @@ import { remoteListTargets } from '../../web/remote-session-lists.mjs';
 export const name = 'side-remote-rows';
 export const title = '脇の一覧: ほかのホストの会話の行（同じ id でも選ばれるのは 1 行・行のホストで開く・ホスト付きの鍵・印と書き込みなし）';
 
+// 作った side は、その場の installDom の restore で dispose する。
+// web/side.mjs は onCurrentWorkspace の listener を登録するので、残すと同じ worker の後続の suite で動いてしまう。
+const liveSides = [];
+
 function createSide(options) {
   function partNode(part) {
     if (typeof part === 'string' || part instanceof N) return part;
@@ -23,7 +27,7 @@ function createSide(options) {
     else node.append(...part.children.map(partNode));
     return node;
   }
-  return createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
+  const side = createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
     update: ({ entries, paint }) => {
       for (const row of paint(entries, 0)) {
         const host = row.sidebarContent ?? row;
@@ -31,8 +35,11 @@ function createSide(options) {
       }
     },
     reveal: () => {},
+    destroy: () => {},
     createLists: () => ({}),
   }) });
+  liveSides.push(side);
+  return side;
 }
 
 const IDS = ['groups', 'q', 'filterMount', 'filterOutside', 'keyHint', 'clearFilterOutside', 'newSession',
@@ -40,6 +47,7 @@ const IDS = ['groups', 'q', 'filterMount', 'filterOutside', 'keyHint', 'clearFil
   'searchHint', 'sideUndo'];
 
 function installDom({ desktop = false } = {}) {
+  const firstSide = liveSides.length;
   const els = new Map(IDS.map((id) => [id, new N(id === 'q' ? 'input' : 'div')]));
   els.get('q').value = '';
   const saved = {
@@ -60,6 +68,7 @@ function installDom({ desktop = false } = {}) {
   return {
     els,
     restore() {
+      while (liveSides.length > firstSide) liveSides.pop().dispose();
       for (const key of ['getElementById', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener']) {
         if (saved[key] === undefined) delete document[key]; else document[key] = saved[key];
       }

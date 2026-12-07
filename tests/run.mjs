@@ -331,6 +331,9 @@ const SUITES = [
   './unit/host-scoped-merge.mjs',
   './unit/status-rename-repair.mjs',
   './unit/status-renames.mjs',
+  './unit/statuses-workspaces.mjs',
+  './unit/sidebar-status-workspaces.mjs',
+  './unit/status-workspace-claim.mjs',
   './unit/ops-coverage.mjs',
   // バックエンドの契約: 能力の印の明示・記述・性質ごとの契約の試験・runArgs の絞り込み・配達物の証拠の照らし方・対応表（静的）
   // （全エージェントに共通の試験 backend-common は下: 基本の流れ・中断・エラー・再起動の後の続きと、配達物が届くこと）
@@ -1052,6 +1055,7 @@ const SUITES = [
   './unit/server-fake.mjs',
   // 状態のグループの名前替え・削除が、500 件より古い会話の会話の側の tag にも届く（fake に記録の無いネイティブの会話を 600 件置く）
   './unit/server-status-rename-all.mjs',
+  './unit/server-status-workspaces.mjs',
   // 本物のサーバー 2 台と sidebar.mjs で状態の自動修復（改名後・付け直し・削除後・オフライン復帰）を確かめる
   './unit/server-status-repair.mjs',
   // 中断の順序（実際の中断が先、Pleiad タスクの後始末は後）と「中断している」の知らせ。fake バックエンドだけ
