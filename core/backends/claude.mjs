@@ -35,7 +35,7 @@ import { recordBackendShapeMismatch } from '../backend-shape-diagnostics.mjs';
 import { buildClaudeModels, catalogIsComplete, FALLBACK_MODELS, matchClaudeModel } from "./claude-models.mjs";
 import { ZERO_COST, readCostState, decideCostBase } from "./claude-cost-state.mjs";
 import { normalizeSdkMessage, isClaudeAuthError, isClaudeModelError, createClaudeCompactDiagnostic, claudeCompactionsFromHistory, transcriptToMessages, mergeQueuedCommands, createSubagentParser } from "./claude-normalize.mjs";
-import { createTranscriptReader, readAppendedText, trackTail, trackHead, trackTailAfterAppend, feedAppended, feedBufferLines, hydrateSlim, slimLeak } from "./claude-transcript.mjs";
+import { createTranscriptReader, statTranscriptFile, readAppendedText, trackTail, trackHead, trackTailAfterAppend, feedAppended, feedBufferLines, hydrateSlim, slimLeak } from "./claude-transcript.mjs";
 import { classifySystemMessages } from "../system-messages.mjs";
 import { promptTitle } from "../prompt-title.mjs";
 import { createTurnTracker, createInputQueue, createInputCloser, createHostCalls, createStderrLog, RESUME_GRACE_MS } from "./claude-background.mjs";
@@ -800,9 +800,17 @@ const transcriptSource = {
     sessionStore: { load: async () => entries, append: async () => { throw new Error('Read-only transcript'); } },
   }),
 };
+const reportTranscriptUnreadable = () => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-unreadable', detectedVersion: null });
+// resume の前の有無の確認は毎ターン走るので、見つかった transcript の場所だけ覚える（本文は読まない。無いときは毎回探す）
+const transcriptFileCache = new Map();
+const rememberTranscriptFile = (key, file) => {
+  transcriptFileCache.delete(key);
+  transcriptFileCache.set(key, file);
+  if (transcriptFileCache.size > 128) transcriptFileCache.delete(transcriptFileCache.keys().next().value);
+};
 const readSessionTranscript = createTranscriptReader({
   ...transcriptSource,
-  onUnreadable: () => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-unreadable', detectedVersion: null }),
+  onUnreadable: reportTranscriptUnreadable,
   onSlimLeak: (version) => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-slim-leak', detectedVersion: version }),
 });
 
@@ -1691,6 +1699,32 @@ export const backend = {
     } catch {
       return null;
     }
+  },
+
+  async transcriptFileMissing(sessionId) {
+    const root = transcriptSource.projects();
+    const key = JSON.stringify([root, sessionId]);
+    const known = transcriptFileCache.get(key);
+    if (known) {
+      try {
+        await fs.stat(known);
+        rememberTranscriptFile(key, known);
+        return false;
+      } catch (error) {
+        if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+          await reportTranscriptUnreadable();
+          return null;
+        }
+        transcriptFileCache.delete(key);
+      }
+    }
+    const result = await statTranscriptFile(root, sessionId, { onUnreadable: reportTranscriptUnreadable }).catch(() => ({ state: 'unknown' }));
+    if (result.state === 'missing') return true;
+    if (result.state === 'present') {
+      rememberTranscriptFile(key, result.file);
+      return false;
+    }
+    return null;
   },
 
   searchTranscript: 'claude',

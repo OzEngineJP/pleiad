@@ -150,6 +150,9 @@ export function wireSession() {
     mountSidebarFilter, searchHosts: sidebarSearchHosts,
     // 状態の見出しの作成・改名・アイコンを届くほかのホストにも送る（U-4-3）
     hostTargets: () => sidebarSearchHosts.hosts().filter((h) => h.id !== 'local' && h.askable),
+    // ほかのホストの会話の一覧の取得（U-5-1）。口は取りに行く条件を通ったホストにだけ張る（web/remote-session-lists.mjs）
+    remoteConnection: (hostId) => app.hostConnections.hostConnection(hostId),
+    currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
     get channelsUi() { return app.channelsUi; }, get nativeNavigation() { return app.nativeNavigation; },
     get startNew() { return app.startNew; }, get openFromSearch() { return app.openFromSearch; },
     get botEnablement() { return app.botEnablement; }, get settleDrawer() { return app.settleDrawer; },
@@ -165,6 +168,7 @@ export function wireSession() {
     get pendingStatuses() { return app.pendingStatuses; }, get schedules() { return app.schedules; },
     get syncResumeStrip() { return app.syncResumeStrip; }, get syncResume() { return app.syncResume; },
   });
+  app.remoteSessionLists = app.sessionSidebar.remoteLists;
   ({ sidebarActions: app.sidebarActions, channelActions: app.channelActions, side: app.side, listLoaded: app.listLoaded, threadIndex: app.threadIndex, loadThreadIndex: app.loadThreadIndex } = app.sessionSidebar);
   ({ contextMenu: app.contextMenu, showMessageSource: app.showMessageSource, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
 
