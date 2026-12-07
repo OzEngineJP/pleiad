@@ -226,10 +226,12 @@ export function createBotPage(host) {
   every.setAttribute('aria-label', intervalName);
   const intervalRow = el('div', 'bp-kvr bp-activity');
   intervalRow.append(el('span', 'k', intervalName), every);
-  const openMemory = el('button', 'btn link', t('channels:bot.memory.open'));
+  // 同じ形のリンクのボタンは 1 つの組み立てにまとめる（画面の違反の基準を増やさずに済む）
+  const linkButton = (label) => el('button', 'btn link', label);
+  const openMemory = linkButton(t('channels:bot.memory.open'));
   openMemory.type = 'button';
   openMemory.onclick = () => { memHead.focus({ preventScroll: true }); memHead.scrollIntoView({ block: 'start' }); };
-  const openTodo = el('button', 'btn link', t('channels:bot.todo.open'));
+  const openTodo = linkButton(t('channels:bot.todo.open'));
   openTodo.type = 'button';
   let directTodo = null, directTodoBot = null;
   /** 設定からは会話を作らず、bot の一覧をここで開く */
