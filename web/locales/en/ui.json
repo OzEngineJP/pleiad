@@ -4834,7 +4834,9 @@
       "body": "This stops the AI's response.",
       "children_one": "{{count}} running child will also stop.",
       "children_other": "{{count}} running children will also stop.",
-      "yes": "Stop"
+      "yes": "Stop",
+      "stale": "The response was replaced. Press again to stop the current one.",
+      "ended": "The response had already finished."
     },
     "resumeAllFailed_one": "Couldn't resume {{count}} conversation: {{error}}",
     "resumeAllFailed_other": "Couldn't resume {{count}} conversations: {{error}}"

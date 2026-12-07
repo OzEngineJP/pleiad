@@ -5,6 +5,10 @@
 //      確かめを開いている間に子が先に止まったら、同じダイアログから「動いている子」の行が消える（閉じて開き直さない）
 //   3. スレッド（bot）: 同じ（✖ で続ける・「中断する」で止まり、スレッドに「中断しました」の行が出る）
 //   4. 文が切れない・ボタンが押せる大きさ（高さ 32px 以上）。1280・360 の幅
+//   5. 確かめを開いている間に応答が入れ替わり、画面がまだそれを知らないまま「中断する」を押した（チャット・スレッド）:
+//      サーバーは何も止めない。黙って閉じず、入力欄の上に「応答が入れ替わりました。もう一度押すと今の応答を止めます」を出す。
+//      知らせの後でもう一度押せば、今の応答が止まる。知らせは 1280・360・ライト・ダークで、切れず窓の中に収まる
+//      （画面へ届く出来事だけを止めておく道を挟み、入れ替わりを画面が知る前に起こす）
 // 実行: node tests/browser/abort-confirm.mjs   （ABORT_CONFIRM_SHOTS=<dir> で、1280・360・ダークの画面も撮る）
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・別ポート）だけと話す。実データには触れない。
 import assert from 'node:assert/strict';
@@ -18,6 +22,20 @@ const DIALOG = 'dialog.abort-confirm[open]';
 
 const rig = await startRig({ tag: 'abort-confirm' });
 const { page } = rig;
+// 画面へ届く「出来事」（kind: 'event'）だけを止めておける道。応答（kind: 'response'）は止めない。
+// 止めている間に応答が入れ替われば、画面はまだ古い応答が走っていると思ったまま「中断する」を押す（画面とサーバーの食い違いの再現）
+const held = [];
+let hold = false;
+let pageSocket = null;
+await page.routeWebSocket((url) => url.pathname === '/ws', (browserSocket) => {
+  pageSocket = browserSocket;
+  const serverSocket = browserSocket.connectToServer();
+  serverSocket.onMessage((raw) => {
+    if (hold && JSON.parse(String(raw)).kind === 'event') { held.push(raw); return; }
+    browserSocket.send(raw);
+  });
+});
+const releaseHeld = () => { hold = false; for (const raw of held.splice(0)) pageSocket.send(raw); };
 try {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
 
@@ -154,6 +172,92 @@ try {
   await dialogGone('Esc closes the dialog after the line left');
   console.log('PASS: chat — the child line leaves the open dialog when the child stops on its own');
 
+  // ---------------- 2c. チャット: 確かめを開いている間に応答が入れ替わり、画面はまだ知らない → 押しても何も止まらない。黙って閉じず知らせる
+  const NOTE = '応答が入れ替わりました。もう一度押すと今の応答を止めます';
+  const NOTE_VISIBLE_MS = 5_500;   // 知らせは 6 秒で消える（入力欄の上の一行）。撮りきれない遅さなら、ここで落として知らせる
+  // 入力欄の上の知らせの一行（字・大きさ・切れ・窓に収まるか）
+  const lookNote = (selector) => page.evaluate((sel) => {
+    const n = document.querySelector(sel);
+    if (!n) return null;
+    const r = n.getBoundingClientRect();
+    const cs = getComputedStyle(n);
+    return {
+      text: n.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.left), right: Math.round(r.right),
+      cut: n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1,
+      inWindow: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight,
+      shown: cs.display !== 'none' && cs.visibility !== 'hidden' && r.height > 0, fontSize: cs.fontSize,
+      // 切り分け用: 入力欄の枠・スレッドの面・文書の幅（知らせの一行ではなく、面ごと窓からはみ出していないか）
+      form: (() => { const f = n.closest('form')?.getBoundingClientRect(); return f && { left: Math.round(f.left), right: Math.round(f.right) }; })(),
+      pane: (() => { const p = n.closest('#chThread')?.getBoundingClientRect(); return p && { left: Math.round(p.left), right: Math.round(p.right) }; })(),
+      docWidth: document.documentElement.scrollWidth, winWidth: innerWidth,
+    };
+  }, selector);
+  // 1280・360・ダークの 1280・ダークの 360 の順に、知らせの出ている画面を撮る（ライトの 1280・360 が先）
+  const shootNote = async (name, selector, since) => {
+    const steps = [
+      { label: '1280', file: `${name}-1280`, size: { width: 1280, height: 800 }, dark: false },
+      { label: '360', file: `${name}-360`, size: { width: 360, height: 740 }, dark: false },
+      { label: 'dark 360', file: `${name}-dark-360`, size: { width: 360, height: 740 }, dark: true },
+      { label: 'dark 1280', file: `${name}-dark-1280`, size: { width: 1280, height: 800 }, dark: true },
+    ];
+    for (const step of steps) {
+      await page.emulateMedia({ colorScheme: step.dark ? 'dark' : 'light' });
+      await page.setViewportSize(step.size);
+      // 幅を変えた直後は、スレッドの面が動いている途中（滑り込み）。位置が落ち着くまで待ってから測って撮る
+      let s = null;
+      for (let i = 0; i < 20; i++) {
+        await sleep(100);
+        const next = await lookNote(selector);
+        if (s && next && s.left === next.left && s.right === next.right && s.w === next.w) { s = next; break; }
+        s = next;
+      }
+      await shot(step.file);                     // 崩れていたら、落ちる前の画面を残す
+      assert.ok(s?.shown, `${name} ${step.label}: the notice is on screen ${JSON.stringify(s)}`);
+      assert.equal(s.text, NOTE, `${name} ${step.label}: the notice text`);
+      assert.equal(s.cut, false, `${name} ${step.label}: the notice is not cut off ${JSON.stringify(s)}`);
+      assert.ok(s.inWindow, `${name} ${step.label}: the notice sits inside the window ${JSON.stringify(s)}`);
+      console.log(`  ${name} ${step.label}: notice ${s.w}x${s.h} at x ${s.left}..${s.right} (${s.fontSize}) form ${JSON.stringify(s.form)} pane ${JSON.stringify(s.pane)} doc ${s.docWidth}/${s.winWidth}`);
+    }
+    assert.ok(Date.now() - since < NOTE_VISIBLE_MS, `the shots were taken while the notice was still shown (${Date.now() - since}ms)`);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+  };
+  const startSlowTurn = async (sessionId) => {
+    for (let tries = 0; ; tries++) {
+      try { await rig.client.cmd('runTurn', { sessionId, prompt: 'slow' }); return; }
+      catch (error) { if (tries >= 80) throw error; await sleep(250); }
+    }
+  };
+
+  const swapped = await makeRoot(rig, 'echo:D');
+  await openMain(rig, swapped);
+  await page.waitForSelector('.m.user');
+  await rig.client.cmd('runTurn', { sessionId: swapped, prompt: 'slow' });
+  await page.waitForFunction(() => { const a = document.getElementById('abort'); return a && !a.hidden && a.offsetParent !== null; }, null, { timeout: 20_000 });
+  await page.click('#abort');
+  await dialogOpen('chat dialog before the response is replaced');
+  hold = true;                                   // ここから画面へ出来事が届かない（開いた応答が走っていると思ったまま）
+  const swapMark = rig.client.mark();
+  await rig.client.cmd('abort', { sessionId: swapped });
+  await waitUntil(() => turnEnds(swapped, swapMark).length === 1, 'the first response ended behind the dialog', 20_000);
+  await startSlowTurn(swapped);                  // 次の応答（別のターン）が走り始める
+  await sleep(400);
+  assert.ok(await look(), 'the dialog is still open (the page does not know about the new response)');
+  const noticeAt = Date.now();
+  await page.click(`${DIALOG} button.danger`);
+  await waitUntil(async () => (await lookNote('#settingsError'))?.text === NOTE, 'the page says the response was replaced', 8_000, 50);
+  await dialogGone('the dialog closes after 「中断する」');
+  assert.equal(turnEnds(swapped, swapMark).length, 1, 'the new response was NOT stopped by the stale mark');
+  await shootNote('chat-swapped-notice', '#settingsError', noticeAt);
+  console.log('PASS: chat — pressing 「中断する」 on a replaced response stops nothing and says so (not silent)');
+  releaseHeld();                                 // 画面が入れ替わりを知る
+  await waitUntil(() => page.evaluate(() => { const a = document.getElementById('abort'); return a && !a.hidden && !a.disabled; }), 'the stop button is back', 8_000, 100);
+  await page.click('#abort');
+  await dialogOpen('chat dialog again after the notice');
+  await page.click(`${DIALOG} button.danger`);
+  await waitUntil(() => turnEnds(swapped, swapMark).length === 2, 'pressing again stops the current response', 20_000);
+  console.log('PASS: chat — pressing again after the notice stops the current response');
+
   // ---------------- 3. スレッド（bot）
   const owl = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' });
   const channel = await invoke('channels.create', { name: 'abort-confirm', members: [owl.id] });
@@ -183,6 +287,36 @@ try {
   const read = await invoke('channels.read', { channelId: channel.id, threadId: root.id });
   assert.equal(read.threads[0].stopped?.by.kind, 'human', 'the thread is recorded as stopped by a person');
   console.log('PASS: thread — ✖ keeps it running; 「中断する」 stops it');
+
+  // ---------------- 3b. スレッド: 同じ（入れ替わりを画面が知る前に押す）
+  const root2 = await invoke('channels.post', { channelId: channel.id, text: '@Owl slow' });
+  const threadRow = async () => (await invoke('channels.read', { channelId: channel.id, threadId: root2.id })).threads.find((th) => th.threadId === root2.id);
+  await page.goto(`${rig.url}#pleiad/channels/channel/${encodeURIComponent(channel.id)}/${encodeURIComponent(root2.id)}`);
+  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await page.waitForFunction(() => { const b = document.getElementById('thAbort'); return b && !b.hidden && b.offsetParent !== null; }, null, { timeout: 30_000 });
+  const firstMark = JSON.stringify((await threadRow()).liveSince);
+  await page.click('#thAbort');
+  await dialogOpen('thread dialog before the response is replaced');
+  hold = true;
+  await invoke('channels.stopThread', { channelId: channel.id, threadId: root2.id });
+  await waitUntil(async () => (await threadRow()).state !== 'working', 'the first thread response stopped behind the dialog', 20_000);
+  await invoke('channels.post', { channelId: channel.id, threadId: root2.id, text: '@Owl slow' });   // 次の応答が始まる
+  await waitUntil(async () => { const row = await threadRow(); return row.state === 'working' && JSON.stringify(row.liveSince) !== firstMark; }, 'a new thread response is running', 20_000);
+  assert.ok(await look(), 'the thread dialog is still open (the page does not know about the new response)');
+  const threadNoticeAt = Date.now();
+  await page.click(`${DIALOG} button.danger`);
+  await waitUntil(async () => (await lookNote('#thSettingsError'))?.text === NOTE, 'the thread says the response was replaced', 8_000, 50);
+  await dialogGone('the thread dialog closes after 「中断する」');
+  assert.equal((await threadRow()).state, 'working', 'the new thread response was NOT stopped by the stale mark');
+  await shootNote('thread-swapped-notice', '#thSettingsError', threadNoticeAt);
+  console.log('PASS: thread — pressing 「中断する」 on a replaced response stops nothing and says so (not silent)');
+  releaseHeld();
+  await waitUntil(() => page.evaluate(() => { const b = document.getElementById('thAbort'); return b && !b.hidden; }), 'the thread stop button is shown', 8_000, 100);
+  await page.click('#thAbort');
+  await dialogOpen('thread dialog again after the notice');
+  await page.click(`${DIALOG} button.danger`);
+  await waitUntil(async () => (await threadRow()).state !== 'working', 'pressing again stops the current thread response', 20_000);
+  console.log('PASS: thread — pressing again after the notice stops the current response');
 
   assert.deepEqual(rig.pageErrors, [], 'no page errors');
   console.log('PASS');

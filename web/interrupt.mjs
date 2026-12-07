@@ -16,6 +16,8 @@ import { whenText } from "./schedule-times.mjs";
 export const REASONS = ["user", "update", "quit", "restart", "hostAway", "limit", "auth"];
 /** 行の 2 行目に理由の字も出す理由（自分で押した中断ではないもの。モックの場面 5） */
 const META_REASONS = new Set(["update", "quit", "restart", "auth"]);
+/** 中断が入れ替わりで何も止めなかったときの一行（入力欄の上）を出しておく時間 */
+const STOP_NOTE_MS = 6000;
 
 /** 知らない理由・欠けた理由は user と読む（サーバーの abort と同じ） */
 export const reasonOf = (interrupted) => (REASONS.includes(interrupted?.reason) ? interrupted.reason : "user");
@@ -405,7 +407,22 @@ export function createClientInterrupt(dependencies) {
   let askedTurn = null;
 
   /** いま見ている会話の、走っているターンの印（サーバーの running のターンの開始時刻。ターンごとに違う）。走っていなければ null */
-  const turnMarkHere = () => (dependencies.state.work?.turns ?? []).find(dependencies.belongsHere)?.startedAt ?? null;
+  const turnMarkHere = () => {
+    const here = (dependencies.state.work?.turns ?? []).find(dependencies.belongsHere)?.startedAt;
+    // 手元以外のホストの会話は手元の稼働（state.work.turns）に載らない。そのホストの running から覚えた印を使う（web/client-wire/hosts.mjs）。
+    // 無ければ印なし（今までどおり今の応答を止める）
+    return here ?? dependencies.state.remoteTurnMarks?.get(dependencies.state.current)?.startedAt ?? null;
+  };
+
+  /** 入れ替わっていて何も止めなかったことを、入力欄の上の一行で知らせる（黙って閉じない）。まだ応答が走っているなら「もう一度押すと今の応答を止める」、もう無いなら「すでに終わっていた」 */
+  function noteNothingStopped(sessionId) {
+    if (dependencies.state.current !== sessionId) return;
+    const note = dependencies.$("settingsError");
+    if (!note) return;
+    const text = isRunningHere() ? t("interrupt.confirm.stale") : t("interrupt.confirm.ended");
+    note.textContent = text;
+    setTimeout(() => { if (note.textContent === text) note.textContent = ""; }, STOP_NOTE_MS);
+  }
 
   function syncStopAndResume() {
     const running = isRunningHere();
@@ -425,8 +442,8 @@ export function createClientInterrupt(dependencies) {
    * 終わった・次の応答に替わった）何も止めない。印が無い（走っていない・承認を待っているだけ）ときは今までどおり止める
    */
   function stopSession(sessionId, turn = null) {
-    // 画面がもう入れ替わりを知っているなら、頼まない（新しい応答を止めない）
-    if (turn && turnMarkHere() !== turn) return;
+    // 画面がもう入れ替わりを知っているなら、頼まない（新しい応答を止めない）。黙って終えず知らせる
+    if (turn && turnMarkHere() !== turn) { noteNothingStopped(sessionId); return; }
     // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（サーバの running が追って確かめる）。
     // 承認を待っているだけ（ターンの外）なら止まり終える待ちは無いので印を立てない
     const running = isRunningHere();
@@ -438,10 +455,17 @@ export function createClientInterrupt(dependencies) {
     const release = () => {
       if (sessionId) dependencies.state.stopping.delete(sessionId);
       dependencies.syncRunState();
+      // 何も止まらなかった（入れ替わり・頼みの失敗）。出した「中断している」を、走っている表示に戻す（止める途中に見えたまま残さない）
+      if (running && dependencies.state.current === sessionId && isRunningHere()) dependencies.activity.show(ACTIVITY_LABEL.running);
     };
     dependencies.conversationRequests.abort(sessionId, turn).then((result) => {
-      // 画面が知るより先に入れ替わっていた（サーバーは何も止めなかった）。受け付けた見た目を戻す
-      if (result?.stale) release();
+      if (!result?.stale) return;
+      // 画面が知るより先に入れ替わっていた（サーバーは何も止めなかった）。受け付けた見た目を戻し、黙って終えず知らせる。
+      // ほかのホストの会話に覚えた古い印は捨てる（次の押しは印なし = 今の応答を止める。印のせいで何度押しても止まらない、にしない）
+      const marks = dependencies.state.remoteTurnMarks;
+      if (turn && marks?.get(sessionId)?.startedAt === turn) marks.delete(sessionId);
+      release();
+      noteNothingStopped(sessionId);
     }).catch(release);
   }
 

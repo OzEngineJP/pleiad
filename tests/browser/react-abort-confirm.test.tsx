@@ -8,6 +8,7 @@ import ja from '../../web/locales/ja/ui.json';
 import { liveDelegatedCount } from '../../web/background-model.mjs';
 import { t } from '../../web/i18n.mjs';
 import { createClientInterrupt } from '../../web/interrupt.mjs';
+import { ACTIVITY_LABEL } from '../../web/live-turn.mjs';
 import { createAbortConfirmation } from '../../web/ui/patterns/AbortConfirm';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
@@ -206,7 +207,7 @@ test('a children signal that arrives after the dialog was replaced by a new ask 
 
 // ---------------------------------------------------------------- チャットの入力欄（web/interrupt.mjs）
 
-function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null as string | null, result = undefined as Loose | undefined } = {}) {
+function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null as string | null, remoteMark = null as string | null, result = undefined as Loose | undefined } = {}) {
   const els: Record<string, HTMLElement & Loose> = {};
   for (const id of ['abort', 'resume', 'resumeLabel', 'resumeNote', 'prompt', 'settingsError']) {
     els[id] = document.createElement(id === 'prompt' ? 'textarea' : 'button') as HTMLElement & Loose;
@@ -217,6 +218,8 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
     stopping: new Set(), submitting: false, attached: [],
     // サーバーの running のターン行（startedAt はターンごとに違う）
     work: { turns: turnStartedAt ? [{ sessionId: 's1', startedAt: turnStartedAt }] : [] },
+    // 手元以外のホストの会話の印（そのホストの running から。web/client-wire/hosts.mjs）。手元の稼働（work.turns）には載らない
+    remoteTurnMarks: new Map(remoteMark ? [['s1', { hostId: 'pc-b', startedAt: remoteMark }]] : []),
   };
   const aborted: (string | null)[] = [];
   const marks: (string | null | undefined)[] = [];
@@ -224,9 +227,10 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
   // 背景の動き（子の増減）の合図。開いている確かめが本文を描き直すために購読する
   const listeners = new Set<() => void>();
   const watchBackground = vi.fn((changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed); }; });
+  const activity = { show: vi.fn() };
   const interrupt = createClientInterrupt({
     $: (id: string) => els[id], state, belongsHere: () => true,
-    activity: { show: vi.fn() }, syncRunState: vi.fn(), syncWorkStop: vi.fn(), syncSendMore: vi.fn(),
+    activity, syncRunState: vi.fn(), syncWorkStop: vi.fn(), syncSendMore: vi.fn(),
     retiredHere: () => null, freshSessionId: null, submittingMessages: new Set(), uploadsHere: () => [], outboxes: new Map(),
     controls: { fit: vi.fn() }, promptPlaceholder: () => '', conversationRequests: { abort: request },
     conversationSupport: { resume: vi.fn() }, completionNotifications: { requestPermission: vi.fn() },
@@ -237,7 +241,8 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
   interrupt.bindStop();
   interrupt.syncStopAndResume();
   const notify = () => [...listeners].forEach((listener) => listener());
-  return { interrupt, state, abort: els.abort, request, aborted, marks, items, listeners, notify, watchBackground };
+  const note = () => els.settingsError;
+  return { interrupt, state, abort: els.abort, request, aborted, marks, items, listeners, notify, watchBackground, note, activity };
 }
 
 test('chat: pressing 中断 shows the dialog and does not stop yet', () => {
@@ -342,6 +347,80 @@ test('chat: when the server did not stop anything (stale), the stopping look is 
   await vi.waitFor(() => expect(m.state.stopping.has('s1')).toBe(false));
 });
 
+// ---- 2 回目の確かめの指摘（ほかのホストのチャット・入れ替わりの知らせ）
+
+test('chat on another host: 中断する sends the mark taken from that host\'s running, although state.work.turns has none', () => {
+  const m = mountChat({ remoteMark: '2026-01-01T00:00:00.000Z' });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  expect(m.aborted).toEqual(['s1']);
+  expect(m.marks).toEqual(['2026-01-01T00:00:00.000Z']);
+});
+
+test('chat on another host: the dialog closes without stopping when that host\'s next response replaced the one it was opened on', () => {
+  const m = mountChat({ remoteMark: 'R1' });
+  fireEvent.click(m.abort);
+  expect(dialog()).toBeTruthy();
+  m.state.remoteTurnMarks.set('s1', { hostId: 'pc-b', startedAt: 'R2' });
+  m.interrupt.syncStopAndResume();
+  expect(m.abort.hidden).toBe(false);
+  expect(dialog()).toBeNull();
+  expect(m.request).not.toHaveBeenCalled();
+});
+
+test('chat on another host: with no mark known it stops as before (no mark sent)', () => {
+  const m = mountChat();
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  expect(m.aborted).toEqual(['s1']);
+  expect(m.marks).toEqual([null]);
+});
+
+test('chat: when the server says stale while another response runs, a notice says so (not silent)', async () => {
+  const m = mountChat({ turnStartedAt: 'T1', result: { aborted: 0, reason: 'user', stale: true } });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  await vi.waitFor(() => expect(m.state.stopping.has('s1')).toBe(false));
+  expect(m.note().textContent).toBe(t('interrupt.confirm.stale'));
+});
+
+test('chat: when the server says stale and nothing runs any more, the notice says it had already finished', async () => {
+  const m = mountChat({ turnStartedAt: 'T1', result: { aborted: 0, reason: 'user', stale: true } });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  m.state.runningIds.delete('s1');
+  await vi.waitFor(() => expect(m.note().textContent).toBe(t('interrupt.confirm.ended')));
+});
+
+test('chat: 中断する pressed after the screen already knew about the replacement shows the notice instead of doing nothing', () => {
+  const m = mountChat({ turnStartedAt: 'T1' });
+  fireEvent.click(m.abort);
+  m.state.work = { turns: [{ sessionId: 's1', startedAt: 'T2' }] };
+  fireEvent.click(confirmButton());
+  expect(m.request).not.toHaveBeenCalled();
+  expect(m.note().textContent).toBe(t('interrupt.confirm.stale'));
+});
+
+test('chat on another host: after a stale answer the old mark is dropped, so pressing again stops the current response', async () => {
+  const m = mountChat({ remoteMark: 'R1', result: { aborted: 0, reason: 'user', stale: true } });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  await vi.waitFor(() => expect(m.note().textContent).toBe(t('interrupt.confirm.stale')));
+  expect(m.state.remoteTurnMarks.has('s1')).toBe(false);
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  expect(m.marks).toEqual(['R1', null]);
+});
+
+test('chat: after a stale answer the 「中断している」 line goes back to the running look (nothing is being stopped)', async () => {
+  const m = mountChat({ turnStartedAt: 'T1', result: { aborted: 0, reason: 'user', stale: true } });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  expect(m.activity.show).toHaveBeenLastCalledWith(ACTIVITY_LABEL.stopping);
+  await vi.waitFor(() => expect(m.state.stopping.has('s1')).toBe(false));
+  expect(m.activity.show).toHaveBeenLastCalledWith(ACTIVITY_LABEL.running);
+});
+
 test('chat: when the server stopped it, the stopping look stays until the server says it ended', async () => {
   const m = mountChat({ turnStartedAt: 'T1', result: { aborted: 1, reason: 'user' } });
   fireEvent.click(m.abort);
@@ -349,6 +428,7 @@ test('chat: when the server stopped it, the stopping look stays until the server
   await Promise.resolve();
   await Promise.resolve();
   expect(m.state.stopping.has('s1')).toBe(true);
+  expect(m.activity.show).toHaveBeenLastCalledWith(ACTIVITY_LABEL.stopping);
 });
 
 test('chat: without a mark (waiting only for an approval) it stops as before and sends no mark', () => {

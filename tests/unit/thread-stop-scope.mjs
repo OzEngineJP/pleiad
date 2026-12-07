@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { derivedThreadRows, derivedSessionIds } from '../../web/channels/stop-scope.mjs';
 import { liveDelegatedCount, workItems } from '../../web/background-model.mjs';
+import { readRemoteStop, staleNoticeKey } from '../../web/channels/stop-read.mjs';
 
 export const name = 'thread-stop-scope';
 export const title = 'スレッドの中断の確かめが数える子の範囲: 派生のスレッド（孫も）の bot の会話を含め、止める側の範囲と揃える';
@@ -47,7 +48,55 @@ export default async function(t) {
   const thread = read('web/channels/thread.mjs');
   t.ok('thread.mjs: liveChildren は stopScope（派生を足した範囲）で数え、stopScope は stop-scope.mjs の derivedSessionIds を使う',
     /import \{ derivedSessionIds \} from '\.\/stop-scope\.mjs'/.test(thread)
-    && /const stopScope = \{[\s\S]*?derivedSessionIds\(host\.state\?\.threadIndex\?\.threads \?\? \[\], S\.channelId, S\.threadId\)[\s\S]*?\}/.test(thread)
-    && /liveChildren: \(\) => liveDelegatedCount\([^)]*host\.background\.items\(stopScope\)/.test(thread)
-    && !/liveChildren: \(\) => liveDelegatedCount\([^)]*host\.background\.items\(scope\)/.test(thread));
+    && /const stopScope = \{[\s\S]*?derivedSessionIds\(viewsRemoteHost\(\) \? remoteRows\(\) \?\? \[\] : host\.state\?\.threadIndex\?\.threads \?\? \[\], S\.channelId, S\.threadId\)[\s\S]*?\}/.test(thread)
+    && /liveChildren: \(\) => \(viewsRemoteHost\(\) && !remoteRows\(\) \? 0 : liveDelegatedCount\([^)]*host\.background\.items\(stopScope\)/.test(thread)
+    && !/liveChildren: \(\) => .*host\.background\.items\(scope\)/.test(thread));
+
+  // ほかのホストのスレッド: 手元の索引にそのスレッドは無いので、派生のスレッドはそのホストの索引から辿る。読めなければ子の数は出さない（0）
+  t.ok('thread.mjs: ほかのホストを見ているときの範囲は、そのホストの索引（readStopMark が読む remoteIndex）から。読めていなければ 0（一文を出さない）',
+    /const viewsRemoteHost = \(\) => Boolean\(host\.viewHostId\?\.\(\)\)/.test(thread)
+    && /remoteIndex\?\.hostId === hostId && remoteIndex\.channelId === S\.channelId \? remoteIndex\.threads : null/.test(thread)
+    && /remoteIndex = index \? \{ hostId, channelId, threads: index \} : null/.test(thread)
+    && /remoteIndex = null; composer\.setStop\(\)/.test(thread));
+  t.ok('thread.mjs: 確かめを開いたとき（入力欄の readStopMark）ほかのホストなら読み直し、印（liveSince）だけを新しくする。手元のスレッドは読み直さない（null）',
+    /readStopMark: \(\) => readStopMark\(\)/.test(thread)
+    && /const hostId = host\.viewHostId\?\.\(\);\s*if \(!hostId \|\| !S\.threadId \|\| !S\.thread\) return null;/.test(thread)
+    && /S\.thread\.liveSince = liveSince;/.test(thread) && !/S\.thread = \{[^}]*\.\.\.fresh/.test(thread));
+  t.ok('thread.mjs: 止めても何も止まらなかった（stale）なら、黙って閉じず知らせを出す', /if \(out\?\.stale\) composer\.say\(t\(staleNoticeKey\(out, isWorking\(\)\)\)\)/.test(thread));
+  const index = read('web/channels/index.mjs');
+  t.ok('index.mjs: 部品へ「今見ている面がほかのホストか」を渡す（host.viewHostId）', /host\.viewHostId = \(\) => viewHostId;/.test(index));
+  const composer = read('web/ui/channels/ChannelComposer.tsx');
+  t.ok('入力欄: 読み直しの結果（印・取れなければ印なし）を待ってから止める。取れなければ印なしで止める（何も止めずに閉じない）',
+    /readStopMark = \(\) => null/.test(composer) && /\(\) => \{ if \(ticket === askTicket\) askedMark = null; \}/.test(composer) && /onStop\(askedMark \?\? undefined\)/.test(composer));
+
+  // 読み直し（web/channels/stop-read.mjs）。印は開いたときの画面の状態ではなく、そのホストの今のスレッドから
+  const calls = [];
+  const hostWith = (handlers) => (hostId, op, args) => { calls.push([hostId, op, args]); return handlers[op]?.(args) ?? Promise.reject(new Error(`no ${op}`)); };
+  const run = (invokeOn, timeoutMs = 1000) => readRemoteStop({ invokeOn, hostId: 'pc-b', channelId: 'c1', threadId: 'P', timeoutMs });
+  const fresh = await run(hostWith({
+    'channels.read': async () => ({ posts: [], threads: [{ threadId: 'Q', liveSince: { owl: 1 } }, { threadId: 'P', state: 'working', liveSince: { owl: 222 } }] }),
+    'channels.threads': async () => ({ threads: rows, totals: {} }),
+  }));
+  t.ok('そのホストの今の印と索引を読む（そのホストへ、チャンネルとスレッドを指して）',
+    fresh.liveSince.owl === 222 && fresh.index === rows
+    && calls.every(([hostId]) => hostId === 'pc-b') && calls.some(([, op, a]) => op === 'channels.read' && a.channelId === 'c1' && a.threadId === 'P')
+    && calls.some(([, op, a]) => op === 'channels.threads' && a.channelId === 'c1' && a.all === true));
+  const noIndex = await run(hostWith({ 'channels.read': async () => ({ threads: [{ threadId: 'P', liveSince: { owl: 5 } }] }), 'channels.threads': () => Promise.reject(new Error('boom')) }));
+  t.ok('索引だけ読めなければ index: null（印は取れる。子の数は数えられないので出さない）', noIndex.liveSince.owl === 5 && noIndex.index === null);
+  const idle = await run(hostWith({ 'channels.read': async () => ({ threads: [{ threadId: 'P', state: 'idle' }] }), 'channels.threads': async () => ({ threads: [] }) }));
+  t.ok('走っていなければ印は空', Object.keys(idle.liveSince).length === 0);
+  const fails = async (invokeOn, timeoutMs) => run(invokeOn, timeoutMs).then(() => 'resolved', (e) => e.message);
+  t.ok('スレッドの行が無ければ reject（呼び手は印なしで止める）', (await fails(hostWith({ 'channels.read': async () => ({ threads: [] }), 'channels.threads': async () => ({ threads: [] }) }))) === 'thread not found');
+  t.ok('読めなければ reject', (await fails(hostWith({ 'channels.read': () => Promise.reject(new Error('unreachable')), 'channels.threads': async () => ({ threads: [] }) }))) === 'unreachable');
+  t.ok('つなぐ口が無く同期で投げても reject（押した操作を壊さない）', (await fails(() => { throw new Error('No remote transport'); })) === 'No remote transport');
+  t.ok('遅いホストは待ち続けず、上限を過ぎたら reject', (await fails(hostWith({ 'channels.read': () => new Promise(() => {}), 'channels.threads': () => new Promise(() => {}) }), 20)) === 'timeout');
+
+  // stale の知らせ: 応答が替わった（今も working）か、すでに終わっていたか
+  t.ok('stale の知らせ: 今も working なら「入れ替わった」、そうでなければ「すでに終わっていた」',
+    staleNoticeKey({ state: 'working' }, false) === 'ui:interrupt.confirm.stale' && staleNoticeKey({ state: 'idle' }, true) === 'ui:interrupt.confirm.ended'
+    && staleNoticeKey({}, true) === 'ui:interrupt.confirm.stale' && staleNoticeKey(undefined, false) === 'ui:interrupt.confirm.ended');
+  const ui = JSON.parse(read('web/locales/ja/ui.json'));
+  const en = JSON.parse(read('web/locales/en/ui.json'));
+  const dig = (o, key) => key.split('.').reduce((v, k) => v?.[k], o) ?? o[key];
+  t.ok('知らせの文言が日本語・英語にある', ['interrupt.confirm.stale', 'interrupt.confirm.ended'].every((k) => typeof dig(ui, k) === 'string' && typeof dig(en, k) === 'string' && dig(ui, k) && dig(en, k)));
 }

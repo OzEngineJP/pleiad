@@ -85,6 +85,7 @@ export function wireConversation() {
     work: { count: 0, turns: [], subagents: [], background: [] },
     runningIds: new Set(),   // いま走っているセッション（サーバの running が正）
     stopping: new Set(),     // 中断を頼んだが、まだ止まり終えていないセッション（押した瞬間と、サーバの running の stopping）
+    remoteTurnMarks: new Map(),   // 手元以外のホストで走っているターンの印（会話 id -> { hostId, startedAt }。そのホストの running から。中断の確かめが、開いた時の応答を覚えるのに使う）
     bgWaiting: new Map(),    // 裏を待っているセッション -> 待っている本数（running のターン行の phase と background が正）
     waitingIds: new Set(),   // 承認・回答を待っているセッション
     chromeWaitIds: new Set(),

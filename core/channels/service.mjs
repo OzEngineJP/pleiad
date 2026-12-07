@@ -842,8 +842,11 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const root = (await store.snapshot(channelId)).find((p) => p.id === threadId && p.threadId === null);
       if (!root) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
       // turns（確かめを開いた時に走っていたターン）を添えた呼び出しは、確かめている間に止めるものが無くなった・別の応答に替わったなら
-      // 何もしない（stopped も「中断しました」も残さず、bot も止めたままにしない）。添えない呼び出しは今までどおり止める
-      if (turns && hooks.stopTargets && !(await hooks.stopTargets({ channelId, threadId, turns: clone(turns) }))) return (await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now());
+      // 何もしない（stopped も「中断しました」も残さず、bot も止めたままにしない）。添えない呼び出しは今までどおり止める。
+      // 何も止めなかったことは stale: true で返す（呼んだ画面が「黙って閉じる」のでなく、応答が替わった・終わったことを知らせられる）
+      if (turns && hooks.stopTargets && !(await hooks.stopTargets({ channelId, threadId, turns: clone(turns) }))) {
+        return { ...((await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now())), stale: true };
+      }
       emitThread(await threadStore.update(channelId, threadId, { stopped: { by: clone(author), at: now() } }));
       await hooks.stopThread?.({ channelId, threadId }, clone(author));
       return (await threadStore.get(channelId, threadId));

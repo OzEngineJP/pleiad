@@ -1466,6 +1466,8 @@ const SUITES = [
   // スレッドの作業ログの読み（web/channels/thread-tools.mjs）: 走っている bot の会話は続き・末尾の窓だけを読み、古いターン・窓より長いターンの道具の行は全部読んだときと同じ
   './unit/thread-tool-reads.mjs',
   './unit/thread-stop-scope.mjs',
+  // 会話を止めたとき取り消しで止まる委譲の範囲（core/task-stop-scope.mjs）: ほかのホストに任せた子（会話の id の無い行）だけが残っても、スレッドの［止める］の確かめは止めるものがあると数える
+  './unit/task-stop-scope.mjs',
   // --- routines (R1・R2・W5、P2) ---
   // ルーティンの式 (R1): 5 欄の cron の解析と次の時刻・毎日/毎週/間隔（時間帯つき）の次の発火・トリガの検査・頻度の目安・イベントの選び方
   './unit/routines-cron.mjs',
