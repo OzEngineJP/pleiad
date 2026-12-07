@@ -274,6 +274,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const viewport = createViewport(root);
   const listeners = new AbortController();
   const listen = { signal: listeners.signal };
+  // 面の切り替えで位置を保存するとき、root.scrollTop をその場で読むと、たまった描画の変更を
+  // 同期で確定させてしまう（切り替えのたびに一覧全体のレイアウト）。スクロールの知らせで写しを保つ。
+  let scrollTopNow = root.scrollTop;
+  root.addEventListener("scroll", () => { scrollTopNow = root.scrollTop; }, { ...listen, passive: true });
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
   const prefs = loadPrefs();
   let frame = null;
@@ -309,6 +313,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let activeNodes = new Map();
   let lastSelection = null;
   const offsets = new Map();
+  // channelExtras の節の高さ。offsetHeight をその場で読むと、たまった描画の変更を同期で確定させる
+  // （面の切り替えのたびに一覧全体のレイアウト）。ResizeObserver で写しを保ち、初回だけ仮の値を使う。
+  const extraHeights = new WeakMap();
+  const extraSizes = typeof ResizeObserver === "function" ? new ResizeObserver((entries) => {
+    for (const e of entries) extraHeights.set(e.target, Math.max(32, e.contentRect.height || 32));
+  }) : null;
   const spacer = () => {
     const node = el("div", "side-window-spacer");
     node.setAttribute("aria-hidden", "true");
@@ -1165,7 +1175,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const node = channelExtras().find((n) => n?.dataset.sec === sec);
     if (!node) return;
     node.dataset.sideKey ??= `extra:${sec}`;
-    const entry = deferred(node.dataset.sideKey, Math.max(32, node.offsetHeight || 32), () => node);
+    if (!extraHeights.has(node)) { extraHeights.set(node, 32); extraSizes?.observe(node); }
+    const entry = deferred(node.dataset.sideKey, extraHeights.get(node), () => node);
     entry.items = [...node.querySelectorAll('[data-key]')]
       .filter(child => {
         const hidden = child.closest('[hidden]');
@@ -2252,7 +2263,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
       if (next === face) return;
-      offsets.set(face, { scrollTop: root.scrollTop, activeKey });
+      offsets.set(face, { scrollTop: scrollTopNow, activeKey });
       face = next;
       if ($("newSession")) $("newSession").hidden = face === "channels";
       const saved = offsets.get(face);
@@ -2262,7 +2273,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
       // repaint は、いま持っている一覧（last）でこの面を描いてよいなら false を返す（選んでいる行が変わっていないとき）
       if (!repaint || repaint(skeletal ? undefined : last.currentId) === false) render();
-      if (saved) root.scrollTop = saved.scrollTop;
+      if (saved) { root.scrollTop = saved.scrollTop; scrollTopNow = saved.scrollTop; }
       // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
       if (saved && repaint && !dirty) {
         const selection = logicalItems.find(entry => entry.item.selected);

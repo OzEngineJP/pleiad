@@ -74,6 +74,9 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
     });
     const items = virtual.getVirtualItems();
     const total = virtual.getTotalSize();
+    // items は毎回新しい配列なので、依存にすると 2 回目の描画（mountedRows の更新）でもう一度
+    // paint してしまう。同じ layout と同じ窓のときは描き直さない。
+    const painted = useRef<{ layout?: Layout; signature: string }>({ signature: '' });
     useLayoutEffect(() => {
       update = setLayout;
       reveal = index => {
@@ -92,6 +95,9 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
     useLayoutEffect(() => () => cancelAnimationFrame(revealFrame), []);
     useLayoutEffect(() => {
       if (!layout) return;
+      const signature = `${total}|${items.map(item => `${item.index}:${item.start}:${item.size}`).join(',')}`;
+      if (painted.current.layout === layout && painted.current.signature === signature) return;
+      painted.current = { layout, signature };
       const rows = layout.paint(items, total);
       setMountedRows(previous => previous.length === rows.length && previous.every((row, index) => row === rows[index])
         ? previous : rows);
