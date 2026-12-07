@@ -34,6 +34,7 @@ import { createRailTipPresentation } from '../generated/react.mjs';
 import { createConversationToc } from '../conversation-toc.mjs';
 import { createBackgroundChip } from '../background-chip.mjs';
 import { liveDelegatedCount } from '../background-model.mjs';
+import { derivedSessionIds } from './stop-scope.mjs';
 import { createToolSource, turnWindows, logInWindow, signatureOf, toolNodes } from './thread-tools.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadStream } from './thread-stream.mjs';
@@ -123,9 +124,15 @@ export function createThread(host) {
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     replyTo: () => answerTarget,
     onSend: (draft) => send(draft),
-    onStop: () => stopThread(),
-    // 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（このスレッドの bot の会話から委譲した子）
-    liveChildren: () => liveDelegatedCount(S.threadId && host.background ? host.background.items(scope) : []),
+    onStop: (mark) => stopThread(mark),
+    // 確かめを開いた時に走っていた応答の印（開始時刻。ThreadState.liveSince）。止めるときにサーバーへ付け、替わっていたら止めない
+    stopMark: () => ({ ...(S.thread?.liveSince ?? {}) }),
+    // 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（止める範囲 = このスレッドと派生のスレッドの bot の会話から委譲した子）。開いている間は最新の数に描き直す
+    liveChildren: () => liveDelegatedCount(S.threadId && host.background ? host.background.items(stopScope) : []),
+    watchChildren: (changed) => {
+      syncSubs();   // 派生のスレッドの会話の子も見張りに入れる（取れたら下の合図で数え直す）
+      return host.background?.subscribe(changed) ?? (() => {});
+    },
     receiver: () => receiver(),
     session: () => receiverSession(),
     sessionOf: (bot) => sessionOf(bot),
@@ -560,6 +567,14 @@ export function createThread(host) {
       return { name: bot?.name ?? t('channels:feed.unknownBot'), icon: () => botIcon(bot, 'th-band-icon') };
     },
   };
+  /**
+   * 中断の確かめが数える範囲: このスレッドと、派生のスレッド（origin で辿れるもの。channels.threads の索引から。
+   * core/bots/dispatch.mjs の derivedThreads と同じ辿り方。web/channels/stop-scope.mjs）の bot の会話（channels.stopThread が止める範囲）
+   */
+  const stopScope = {
+    sessions: () => new Set([...sessionIds(), ...derivedSessionIds(host.state?.threadIndex?.threads ?? [], S.channelId, S.threadId)]),
+    group: scope.group,
+  };
   host.background?.mount(log, scope);
   subsButton.onclick = () => host.background?.open(scope);
   function paintSubs() {
@@ -570,7 +585,7 @@ export function createThread(host) {
   }
   host.background?.subscribe(paintSubs);
   /** このスレッドの bot の会話が変わった（委譲の子の行を読む範囲）。変わっていなければ何もしない */
-  const syncSubs = () => { host.background?.watch(S.threadId && S.ready ? [...sessionIds()] : []); paintSubs(); };
+  const syncSubs = () => { host.background?.watch(S.threadId && S.ready ? [...stopScope.sessions()] : []); paintSubs(); };
   /** 作業ログの委譲カードを、Chats と同じ形（状態の印・経過・子の会話への矢印）に仕上げさせる。カードが DOM に入ってから 1 回にまとめる */
   let delegatesQueued = false;
   function paintDelegates() {
@@ -598,12 +613,16 @@ export function createThread(host) {
       || S.posts.some(post => post.turn?.botId && post.state === 'working' && !post.deletedAt);
     composer.setStop({ show: working || stopBusy, disabled: stopBusy });
   }
-  async function stopThread() {
+  /**
+   * mark = 確かめを開いた時に走っていた応答の印（開始時刻）。付けて送ると、確かめている間に応答が替わっていたら、
+   * サーバーは新しい応答を止めない（止めるものが無ければ何も残さず、成功で返す）。無ければ（確かめを通らない呼び出し）今のものを止める
+   */
+  async function stopThread(mark = null) {
     if (stopBusy || !S.threadId) return;
     stopBusy = true;
     paintStop();
     try {
-      await host.invoke('channels.stopThread', { channelId: S.channelId, threadId: S.threadId });
+      await host.invoke('channels.stopThread', { channelId: S.channelId, threadId: S.threadId, ...(mark ? { turns: mark } : {}) });
     } catch (err) {
       composer.say(t('channels:thread.stopFailed', { error: err?.message ?? String(err) }));
     } finally {

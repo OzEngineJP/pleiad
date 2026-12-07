@@ -2,6 +2,7 @@
 //   1. チャット: 走っているターンで中断を押すとダイアログが出て、まだ止まらない。✖（Esc も同じ）で続けると走ったまま。
 //      もう一度押して「中断する」で止まり、会話の末尾に「中断しました」が出る
 //   2. 子が走っているチャット: 本文に「動いている子 1 件も止まります。」が出て、「中断する」で子も止まる（cancelled）
+//      確かめを開いている間に子が先に止まったら、同じダイアログから「動いている子」の行が消える（閉じて開き直さない）
 //   3. スレッド（bot）: 同じ（✖ で続ける・「中断する」で止まり、スレッドに「中断しました」の行が出る）
 //   4. 文が切れない・ボタンが押せる大きさ（高さ 32px 以上）。1280・360 の幅
 // 実行: node tests/browser/abort-confirm.mjs   （ABORT_CONFIRM_SHOTS=<dir> で、1280・360・ダークの画面も撮る）
@@ -128,6 +129,30 @@ try {
   await page.click(`${DIALOG} button.danger`);
   await waitUntil(async () => (await taskRow(rig, child.taskId))?.status === 'cancelled', 'the child is cancelled with the stop', 20_000);
   console.log('PASS: chat with a running child — the dialog says so, and 「中断する」 stops the child too');
+
+  // ---------------- 2b. 確かめを開いている間に、子が先に止まる → 同じダイアログの「動いている子」の行が消える（閉じて開き直さない）
+  const busy2 = await makeRoot(rig, 'echo:C');
+  const child2 = await delegateChild(rig, busy2, { title: '先に止まる調べもの', task: 'slow' });
+  await waitUntil(async () => (await taskRow(rig, child2.taskId))?.status === 'running', 'the second child is running', 20_000);
+  for (let tries = 0; ; tries++) {
+    try { await rig.client.cmd('runTurn', { sessionId: busy2, prompt: 'slow' }); break; }
+    catch (error) { if (tries >= 80) throw error; await sleep(250); }
+  }
+  const mark2 = rig.client.mark();
+  await openMain(rig, busy2);
+  await page.waitForFunction(() => { const a = document.getElementById('abort'); return a && !a.hidden && a.offsetParent !== null; }, null, { timeout: 20_000 });
+  await waitUntil(async () => { await page.click('#abort'); const s = await look(); if (s?.message.includes('動いている子')) return true; await page.keyboard.press('Escape'); await sleep(300); return false; }, 'the dialog counts the second child', 20_000, 200);
+  await page.evaluate((sel) => { document.querySelector(sel).dataset.probe = 'same-dialog'; }, DIALOG);
+  await shot('chat-children-before');
+  await rig.client.cmd('cancelAgentTask', { taskId: child2.taskId });
+  await waitUntil(async () => (await taskRow(rig, child2.taskId))?.status === 'cancelled', 'the second child is cancelled behind the dialog', 20_000);
+  await waitUntil(async () => { const s = await look(); return s && !s.message.includes('動いている子'); }, 'the child line leaves the open dialog', 8_000, 50);
+  assert.equal(await page.evaluate((sel) => document.querySelector(sel)?.dataset.probe, DIALOG), 'same-dialog', 'it is the same dialog (not closed and re-opened)');
+  assert.equal(turnEnds(busy2, mark2).length, 0, 'the turn itself is still running');
+  await shootAll('chat-children-gone', { children: false });
+  await page.keyboard.press('Escape');
+  await dialogGone('Esc closes the dialog after the line left');
+  console.log('PASS: chat — the child line leaves the open dialog when the child stops on its own');
 
   // ---------------- 3. スレッド（bot）
   const owl = await invoke('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' });

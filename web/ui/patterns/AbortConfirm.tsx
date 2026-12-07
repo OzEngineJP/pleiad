@@ -13,8 +13,16 @@ import { ConfirmDialog } from './ConfirmDialog';
 export type AbortRequest = {
   /** 押された「中断」ボタン（閉じたときにフォーカスを返す先）。 */
   opener: HTMLElement | null;
-  /** 一緒に止まる、動いている委譲の子の数。0 なら一文を出さない。 */
-  children?: number;
+  /**
+   * 一緒に止まる、動いている委譲の子の数。0 なら一文を出さない。
+   * 関数なら描くたびに呼び、最新の数にする（開いている間に子が増減しても、止まる子と本文が食い違わない）。
+   */
+  children?: number | (() => number);
+  /**
+   * 子の数が変わりうる合図の購読（解除する関数を返す）。合図が来たら、開いたまま（作り直さず・フォーカスも動かさず）本文だけ描き直す。
+   * 閉じた・捨てたときに解除する。
+   */
+  watch?: (changed: () => void) => () => void;
   /** 「中断する」を押したとき（ダイアログを閉じてから呼ぶ）。 */
   confirm: () => void;
 };
@@ -38,7 +46,7 @@ function AbortConfirmDialog({ request, close, confirm }: { request: AbortRequest
     },
     set current(_node: HTMLElement | null) {},
   }), []);
-  const children = request.children ?? 0;
+  const children = typeof request.children === 'function' ? request.children() : request.children ?? 0;
   return <ConfirmDialog
     className="abort-confirm"
     title={t('interrupt.confirm.title')}
@@ -59,6 +67,7 @@ function AbortConfirmDialog({ request, close, confirm }: { request: AbortRequest
 export function createAbortConfirmation(createRoot: MountRoot): AbortConfirmation {
   let root: ReturnType<MountRoot> | null = null;
   let current: AbortRequest | null = null;
+  let unwatch: (() => void) | null = null;
   const paint = () => {
     if (!root) return;
     const request = current;
@@ -66,9 +75,15 @@ export function createAbortConfirmation(createRoot: MountRoot): AbortConfirmatio
       ? <AbortConfirmDialog request={request} close={close} confirm={confirm} />
       : null));
   };
+  function stopWatching() {
+    const release = unwatch;
+    unwatch = null;
+    release?.();
+  }
   function close() {
     if (!current) return;
     current = null;
+    stopWatching();
     paint();
   }
   function confirm() {
@@ -82,11 +97,14 @@ export function createAbortConfirmation(createRoot: MountRoot): AbortConfirmatio
       current = request;
       root ??= createRoot(new DocumentFragment());
       paint();
+      // 開いている間の子の増減に合わせて本文だけ描き直す（同じ <dialog> のまま。閉じて開き直さない）
+      unwatch = request.watch?.(() => { if (current === request) paint(); }) ?? null;
     },
     close,
     get open() { return Boolean(current); },
     dispose() {
       current = null;
+      stopWatching();
       root?.unmount();
       root = null;
     },

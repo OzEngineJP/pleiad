@@ -1123,6 +1123,42 @@ export default async function (t) {
         t.ok('E1-5: 走っている会話は 1 回だけ止める（二重に止めない）', running.aborted.filter((a) => a.sessionId === 's1').length === 1, JSON.stringify(running.aborted));
       }
 
+      // ［止める］の確かめの隙間（stopTargets）: 確かめている間に応答が終わった・次の応答に替わったとき、止めるものがあるかを返す。
+      // false のときは ChannelService が stopped も「中断しました」も残さず、新しい応答も止めない
+      {
+        const A = 1_111, B = 2_222;
+        const turnA = (w) => { w.turn.startedAtMs = A; return w.d.turnExtras(w.turn); };
+        const w = world('plain');
+        await turnA(w);
+        t.ok('止める対象: 開いた時の応答（印が一致）が走っていれば止める', await w.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: { b_1: A } }) === true);
+        t.ok('止める対象: 印の無い呼び出し（確かめを通らない）は、走っているものを止める', await w.d.stopTargets({ channelId: 'c_1', threadId: 'p_root' }) === true);
+        t.ok('止める対象: 開いた時の応答が終わって別の応答に替わっていたら止めない（新しい応答を巻き込まない）', await w.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: { b_1: B } }) === false);
+        // 終わった（走っているものは無い）: 子も保留も無ければ止めるものは無い
+        w.turns.delete('s1');
+        await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
+        t.ok('止める対象: 応答が終わり、子も保留も無ければ止めるものは無い', await w.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: { b_1: A } }) === false);
+        t.ok('止める対象: 印が空でも、止めるものが無ければ無い', await w.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: {} }) === false);
+        w.host.hasLiveChildren = (sessionId) => sessionId === 's1';
+        t.ok('止める対象: 応答は終わっても、委譲の子が走り続けていれば止められる（中断で子が止まる）', await w.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: { b_1: A } }) === true);
+        w.host.hasLiveChildren = () => false;
+        await w.d.inbox.add({ sessionId: 's1', botId: 'b_1', channelId: 'c_1', threadId: 'p_root', postId: 'p_2' });
+        t.ok('止める対象: 応答は終わっても、保留の出来事が残っていれば止められる（取り消す）', await w.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: { b_1: A } }) === true);
+      }
+      {
+        // 派生のスレッドだけで応答が走っているとき・その子だけが生きているときも、止める範囲（stopThread と同じ）に入る
+        const x = world('plain', { more: true });
+        x.threads['c_1/p_t2'] = { channelId: 'c_1', threadId: 'p_t2', sessions: { b_2: 's2' }, state: 'working', calls: 1, stopped: null, origin: { channelId: 'c_1', threadId: 'p_root' } };
+        x.sessions.s2 = { bot: { botId: 'b_2', kind: 'thread', channelId: 'c_1', threadId: 'p_t2', memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+        x.posts.push({ id: 'p_t2', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '根', mentions: [], at: 100, reactions: {} });
+        x.turns.delete('s1');
+        t.ok('止める対象: 何も走っていなければ、派生のスレッドがあっても止めるものは無い', await x.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: {} }) === false);
+        x.host.hasLiveChildren = (sessionId) => sessionId === 's2';
+        t.ok('止める対象: 派生のスレッドの bot の会話から委譲した子が生きていれば止められる', await x.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: {} }) === true);
+        x.host.hasLiveChildren = () => false;
+        await x.d.turnExtras({ info: { sessionId: 's2' }, agentLocale: 'ja', stream: {}, control: {}, ac: { signal: { aborted: false } }, outcome: null, usage: {} });
+        t.ok('止める対象: 派生のスレッドの応答が走っていれば止められる（開いているスレッドの印が空でも）', await x.d.stopTargets({ channelId: 'c_1', threadId: 'p_root', turns: {} }) === true);
+      }
+
       // 使用量の上限: 何も書けずに上限で終わったターンは作業中の投稿を消し、Pleiad のお知らせを出して休憩中にする。休憩中の @ は配らず、場所ごとに 1 回だけ知らせる
       {
         const lines = [];
@@ -1666,6 +1702,39 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     const resumed = await until(async () => { const r = await read(dev.id, rootB.id); return botPost(r, owl, 'done').length === 2 ? r : null; }, { label: '人が書いて再開' });
     t.ok('人が次に書くと止めた印が外れ、起こせる', resumed.threads[0].stopped === null && botPost(resumed, owl, 'done').at(-1).text === '再開');
     await settled(rootB);
+
+    // ---- B2: 中断の確かめを開いている間に状況が変わった［止める］（turns = 確かめを開いた時に走っていたターンの印を添える）
+    {
+      const rootE = await call('channels.post', { channelId: dev.id, text: '@Owl slow' });
+      const e1 = await until(async () => { const r = await read(dev.id, rootE.id); return botPost(r, owl, 'working').length ? r : null; }, { label: 'B2: Owl が作業中' });
+      const since = e1.threads[0].liveSince?.[owl.id];
+      t.ok('作業中のスレッドは、動いている bot の開始時刻（liveSince）を持つ', Number.isFinite(since), JSON.stringify(e1.threads[0].liveSince));
+      const sysOf = (r) => r.posts.filter((p) => p.author.kind === 'system' && p.text === '中断しました');
+      // 別の応答に替わっている印（開始時刻が違う）: 止めない。stopped も「中断しました」も残さず、新しい応答は動き続ける
+      const mReplaced = c.mark();
+      const replaced = await call('channels.stopThread', { channelId: dev.id, threadId: rootE.id, turns: { [owl.id]: since - 1 } });
+      await sleep(300);
+      const afterReplaced = await read(dev.id, rootE.id);
+      t.ok('印が今の応答と違う［止める］は、何も止めない（止めた印も「中断しました」の投稿も残さない）', replaced.stopped == null && afterReplaced.threads[0].stopped == null && sysOf(afterReplaced).length === 0
+        && botPost(afterReplaced, owl, 'working').length === 1 && afterReplaced.threads[0].state === 'working' && turnEnds(e1.threads[0].sessions[owl.id], mReplaced).length === 0, JSON.stringify([replaced.stopped, afterReplaced.threads[0].state, sysOf(afterReplaced).length]));
+      // 印が今の応答と合う［止める］は止める（印を付けない呼び出しが今までどおり止めることは、上の B で確かめている）
+      const mMatch = c.mark();
+      const matched = await call('channels.stopThread', { channelId: dev.id, threadId: rootE.id, turns: { [owl.id]: since } });
+      t.ok('印が今の応答と合う［止める］は止める（止めた主体を残す）', matched.stopped?.by?.kind === 'human', JSON.stringify(matched.stopped));
+      const e2 = await until(async () => { const r = await read(dev.id, rootE.id); return botPost(r, owl, 'stopped').length && r.threads[0].state === 'idle' ? r : null; }, { label: 'B2: Owl が止まる' });
+      t.ok('合う印で止めると、ターンが終わり「中断しました」が 1 つだけ残る', turnEnds(e2.threads[0].sessions[owl.id], mMatch).length === 1 && sysOf(e2).length === 1, JSON.stringify(sysOf(e2)));
+      // 確かめている間に応答が終わっていた（止めるものが無い）: 印を付けた［止める］は何も残さない
+      const stoppedBefore = e2.threads[0].stopped;
+      const nothing = await call('channels.stopThread', { channelId: dev.id, threadId: rootE.id, turns: { [owl.id]: since } });
+      await sleep(200);
+      const afterNothing = await read(dev.id, rootE.id);
+      t.ok('止めるものが無いのに印を付けて［止める］を押しても、止めた印は書き換わらず「中断しました」も増えない', nothing.stopped?.at === stoppedBefore.at && afterNothing.threads[0].stopped?.at === stoppedBefore.at && sysOf(afterNothing).length === 1, JSON.stringify([nothing.stopped, sysOf(afterNothing).length]));
+      // 印を付けた［止める］で止めた直後でも、人が次に書けばまた起こせる（止めた印を残さない確かめが、起こす道を塞がない）
+      await call('channels.post', { channelId: dev.id, threadId: rootE.id, text: '@Owl echo:B2 の再開' });
+      const e3 = await until(async () => { const r = await read(dev.id, rootE.id); return botPost(r, owl, 'done').length === 1 ? r : null; }, { label: 'B2: 再開' });
+      t.ok('止めた後に人が書くと、また起こせる', e3.threads[0].stopped === null && botPost(e3, owl, 'done')[0].text === 'B2 の再開');
+      await settled(rootE);
+    }
 
     // ---- C: 同じ投稿で 2 体を起こし、［止める］で両方止まる
     const rootC = await call('channels.post', { channelId: dev.id, text: '@Owl @Lynx slow' });

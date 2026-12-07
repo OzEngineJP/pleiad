@@ -398,24 +398,35 @@ export function createClientInterrupt(dependencies) {
     return Boolean(dependencies.state.current) && dependencies.state.stopping.has(dependencies.state.current);
   }
 
-  // 中断の確かめ（bindStop で作る）。開いた時の会話を覚え、会話が替わった・止めるものが無くなったら閉じる
+  // 中断の確かめ（bindStop で作る）。開いた時の会話と、そのとき走っていた応答の印を覚える。
+  // 会話が替わった・止めるものが無くなった・応答が入れ替わったら閉じる
   let abortConfirm = null;
   let askedSession = null;
+  let askedTurn = null;
+
+  /** いま見ている会話の、走っているターンの印（サーバーの running のターンの開始時刻。ターンごとに違う）。走っていなければ null */
+  const turnMarkHere = () => (dependencies.state.work?.turns ?? []).find(dependencies.belongsHere)?.startedAt ?? null;
 
   function syncStopAndResume() {
     const running = isRunningHere();
     const stoppable = running || isWaitingHere();
     dependencies.$("abort").hidden = !stoppable;
-    // 応答が自然に終わった・別の会話に替わったら確かめも閉じる（止めるものが無いのに「中断する」を押せる状態を残さない）
-    if (abortConfirm?.open && (!stoppable || dependencies.state.current !== askedSession)) abortConfirm.close();
+    // 応答が自然に終わった・別の会話に替わった・次の応答に入れ替わったら確かめも閉じる（止めるものが無い・開いた時のものと違うのに「中断する」を押せる状態を残さない）
+    if (abortConfirm?.open && (!stoppable || dependencies.state.current !== askedSession || (askedTurn && turnMarkHere() !== askedTurn))) abortConfirm.close();
     // 受け付けた中断は、止まり終えるまで押し直せない。
     dependencies.$("abort").disabled = running && stoppingHere();
     dependencies.syncWorkStop();
     syncResume();
   }
 
-  /** 止めるのは今見ているセッションだけ。他のセッションは走らせたままにする */
-  function stopSession(sessionId) {
+  /**
+   * 止めるのは今見ているセッションだけ。他のセッションは走らせたままにする。
+   * turn = 確かめを開いた時に走っていたターンの印。サーバーは今走っているターンがこれと違えば（確かめている間に
+   * 終わった・次の応答に替わった）何も止めない。印が無い（走っていない・承認を待っているだけ）ときは今までどおり止める
+   */
+  function stopSession(sessionId, turn = null) {
+    // 画面がもう入れ替わりを知っているなら、頼まない（新しい応答を止めない）
+    if (turn && turnMarkHere() !== turn) return;
     // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（サーバの running が追って確かめる）。
     // 承認を待っているだけ（ターンの外）なら止まり終える待ちは無いので印を立てない
     const running = isRunningHere();
@@ -424,10 +435,14 @@ export function createClientInterrupt(dependencies) {
       dependencies.syncRunState();
       dependencies.activity.show(ACTIVITY_LABEL.stopping);
     }
-    dependencies.conversationRequests.abort(sessionId).catch(() => {
+    const release = () => {
       if (sessionId) dependencies.state.stopping.delete(sessionId);
       dependencies.syncRunState();
-    });
+    };
+    dependencies.conversationRequests.abort(sessionId, turn).then((result) => {
+      // 画面が知るより先に入れ替わっていた（サーバーは何も止めなかった）。受け付けた見た目を戻す
+      if (result?.stale) release();
+    }).catch(release);
   }
 
   function bindStop() {
@@ -436,10 +451,14 @@ export function createClientInterrupt(dependencies) {
     dependencies.$("abort").onclick = () => {
       const sessionId = dependencies.state.current;
       askedSession = sessionId;
+      const turn = sessionId ? turnMarkHere() : null;
+      askedTurn = turn;
       abortConfirm.ask({
         opener: dependencies.$("abort"),
-        children: liveDelegatedCount(dependencies.backgroundItems()),
-        confirm: () => stopSession(sessionId),
+        // 開いている間に子が増減しても、止まる子と本文の数が食い違わない
+        children: () => liveDelegatedCount(dependencies.backgroundItems()),
+        watch: dependencies.watchBackground,
+        confirm: () => stopSession(sessionId, turn),
       });
     };
   }

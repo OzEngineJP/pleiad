@@ -233,16 +233,18 @@ export const conversationOps = [
       sessionId: optionalSessionId('abort'),
       kind: z.enum(['user', 'update', 'quit']).optional().describe(D('abort', 'kind')),
       reason: z.string().trim().min(1).max(500).optional().describe(D('abort', 'reason')),
+      // 止めるつもりだったターンの印（そのターンの開始時刻 = 会話の running の startedAt）。今走っているターンが違えば何もしない
+      turn: z.string().trim().min(1).max(100).optional().describe(D('abort', 'turn')),
     }),
-    output: z.object({ aborted: z.number().int(), reason: z.string() }),
+    output: z.object({ aborted: z.number().int(), reason: z.string(), stale: z.boolean().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'abort'], positional: ['sessionId'] } },
     legacyCommand: 'abort',
-    handler: async (ctx, { sessionId: given, kind, reason }) => {
-      if (ctx.principal.by === 'human') return fromHost(() => ctx.conversations.abort({ sessionId: given, kind }));
+    handler: async (ctx, { sessionId: given, kind, reason, turn }) => {
+      if (ctx.principal.by === 'human') return fromHost(() => ctx.conversations.abort({ sessionId: given, kind, turn }));
       const id = targetOf(ctx, given);
       if (!reason) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'reason: required' }));
       await mustExist(ctx, id);
-      return fromHost(() => ctx.conversations.abort({ sessionId: id, kind: 'user', note: reason, actor: ctx.actor }));
+      return fromHost(() => ctx.conversations.abort({ sessionId: id, kind: 'user', note: reason, actor: ctx.actor, turn }));
     },
   }),
 
