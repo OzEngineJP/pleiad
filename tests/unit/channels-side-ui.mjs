@@ -1,9 +1,13 @@
 // 脇の Channels 側（web/channels/side-model.mjs・sidebar.mjs、web/side.mjs の bot の会話の行と検索の横断）の、画面を持たない判定と配線。
 // 描画・キー操作は tests/browser/session-list-keys.cjs（Chats の一覧）と目視（temporary/screenshots/bots-w1-side-*）。
 import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 import { sideChannels, botState, tabDots, channelNameRows, postRows, showDetail, selectedRow } from '../../web/channels/side-model.mjs';
 import { createSideTabs } from '../../web/channels/side-tabs.mjs';
 import { createThreadIndex } from '../../web/channels/thread-index.mjs';
+import { createHostRouter } from '../../web/host-router.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { setReducedMotion } from '../../web/motion.mjs';
 import { parseTerms } from '../../web/session-find.mjs';
 import { sidebarRows } from '../../web/sidebar-rows.mjs';
@@ -136,16 +140,144 @@ export default async function (t) {
     selectedRow({ kind: 'channel', id: 'c_1' }, bots)?.id === 'c_1' && JSON.stringify(selectedRow({ kind: 'channel', id: 'c_d' }, bots)) === '{"kind":"bot","id":"b_owl"}'
     && selectedRow({ kind: 'bot', id: 'b_owl' }, bots)?.kind === 'bot' && selectedRow({ kind: 'bot', id: 'new' }, bots) === null && selectedRow(null, bots) === null);
 
-  // ---- 配線（文字列で）
+  // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）
   const index = read('web/channels/index.mjs');
   t.ok('部品の一覧に脇が入っている（タブは関数で渡す。一覧の後で作られるため）', /const sidebar = createSidebar\(host, \(\) => tabs\);\s*parts\.push\(sidebar\)/.test(index) && /from '\.\/sidebar\.mjs'/.test(index));
   t.ok('チャンネルの設定とアーカイブは行の hostId で host.invokeOn へ送る',
     /host\.invokeOn\(channel\?\.hostId,\s*'bots\.list'/.test(index)
     && /host\.invokeOn\(channel\?\.hostId,\s*'channels\.archive'/.test(index));
-  t.ok('setupChannels は渡された invokeOn を使い、invoke の内側 args に hostId を混ぜない',
-    /invokeOnBase\(hostId,\s*op,\s*args\)/.test(index)
-    && /host\.invokeOn\(viewHostId,\s*op,\s*args\)/.test(index)
-    && !/invokeBase\(op,\s*\{\s*\.\.\.args,\s*hostId/.test(index));
+  {
+    const stubNames = [
+      'createBotPage', 'createDeleteConfirmation', 'createThreadComposer', 'createRailTipPresentation',
+      'createSideToolOperations', 'createThreadPresentation', 'mountConversation', 'createMarkdownToolbar',
+      'mountLatestButton', 'openTocSheet', 'createTocRowsPresentation', 'showRoutingCandidates',
+      'mountRetryEntry', 'mountRoutingFailure', 'showRetriedTasks', 'createTaskChromePresentation',
+      'openRoutingRetry', 'mountOpenDelegate', 'createMenuPresentation', 'createMessageOverlays',
+      'mountResendBand', 'mountContextStripMeter', 'mountContextStripStatus', 'renderOutbox',
+      'mountContextMeterMenu',
+    ];
+    const stubCode = stubNames.map(n => `export const ${n} = () => ({});`).join('\n');
+    const bundled = await build({
+      entryPoints: [fileURLToPath(new URL('../../web/channels/index.mjs', import.meta.url))],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      write: false,
+      plugins: [{
+        name: 'stub-react-entry',
+        setup(b) {
+          b.onResolve({ filter: /generated\/react\.mjs$/ }, () => ({ path: 'react-stub', namespace: 'stub' }));
+          b.onResolve({ filter: /i18n\.mjs$/ }, (args) => ({
+            path: new URL(args.path, pathToFileURL(args.importer)).href,
+            external: true,
+          }));
+          b.onResolve({ filter: /^\// }, (args) => (args.kind === 'entry-point' ? null : { path: args.path, external: true }));
+          b.onLoad({ filter: /react-stub/, namespace: 'stub' }, () => ({ contents: stubCode }));
+        },
+      }],
+    });
+    const { setupChannels } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
+    const prevDoc = globalThis.document;
+    const prevLoc = globalThis.location;
+    const prevStorage = globalThis.localStorage;
+    const prevCustomEvent = globalThis.CustomEvent;
+    try {
+      installDomStub();
+      globalThis.localStorage = { getItem: () => null, setItem() {} };
+      globalThis.CustomEvent = class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } };
+      const mk = (tag, id, cls = '') => { const n = new N(tag); if (id) n.id = id; if (cls) n.className = cls; return n; };
+      const bodyEl = mk('div', 'channelsBody');
+      const faceGroup = mk('div', 'sideFace', 'side-face');
+      const faceChats = mk('button', 'faceChats'); faceChats.dataset.face = 'chats';
+      const chatWrap = mk('span', 'faceChatsWrap', 'side-face-ico-wrap');
+      chatWrap.append(mk('svg', '', 'side-face-ico side-face-chat'));
+      faceChats.append(chatWrap);
+      const faceChannels = mk('button', 'faceChannels'); faceChannels.dataset.face = 'channels';
+      const botWrap = mk('span', 'faceChannelsWrap', 'side-face-ico-wrap');
+      botWrap.append(mk('svg', '', 'side-face-ico side-face-bot'));
+      faceChannels.append(botWrap);
+      faceGroup.append(faceChats, faceChannels);
+      faceGroup.querySelectorAll = (sel) => (sel === '[data-face]' ? [faceChats, faceChannels] : N.prototype.querySelectorAll.call(faceGroup, sel));
+      const byId = new Map([
+        ['channelsBody', bodyEl], ['sideFace', faceGroup],
+        ['faceChats', faceChats], ['faceChatsWrap', chatWrap],
+        ['faceChannels', faceChannels], ['faceChannelsWrap', botWrap],
+      ]);
+      document.documentElement = mk('html');
+      document.body = mk('body');
+      document.querySelector = () => null;
+      document.getElementById = (id) => byId.get(id) ?? null;
+
+      const localCalls = [];
+      const remoteCalls = [];
+      const router = createHostRouter({
+        localHostId: () => 'host-local',
+        localRequestHost: async (command, args) => { localCalls.push({ command, args }); return { ok: true }; },
+        hostConnections: {
+          hostConnection: (id) => ({
+            hostId: id, kind: 'desktop', state: 'ready', generation: 1,
+            command: async (command, args) => { remoteCalls.push({ hostId: id, command, args }); return { ok: true }; },
+          }),
+        },
+      });
+      const actions = createChannelActions(router.requestHost);
+      let channelsHost = null;
+      const ui = setupChannels({
+        ...actions,
+        createDeleteConfirmation: (h) => { channelsHost = h; return {}; },
+        createBotPage: () => ({}),
+        noteView() {},
+        onOpenView() {},
+        openSidebar() {},
+        navigate() {},
+        side: {},
+        state: { sessions: [], backends: [] },
+      }, { legacyEvents: false });
+      localCalls.length = 0;
+      remoteCalls.length = 0;
+
+      await ui.show({ kind: 'channel', id: 'c-b', hostId: 'host-b' });
+      await channelsHost.invoke('channels.read', { channelId: 'c-b' });
+      await channelsHost.invoke('delegation.hostView', { taskId: 'ply-1', hostId: 'host-local' });
+      await ui.toggleArchiveChannel({ id: 'c-b', hostId: 'host-b', archivedAt: null });
+      await ui.show({ kind: 'channel', id: 'c-local' });
+      await channelsHost.invoke('channels.read', { channelId: 'c-local' });
+      ui.dispose();
+
+      t.ok('setupChannels は viewHostId がほかのホストのとき host.invoke をルーター経由でそのホストへ送り、内側の args に外側の hostId を混ぜない',
+        remoteCalls.length === 3
+        && remoteCalls[0].hostId === 'host-b' && remoteCalls[0].args.op === 'channels.read' && !('hostId' in remoteCalls[0].args.args)
+        && remoteCalls[1].hostId === 'host-b' && remoteCalls[1].args.op === 'delegation.hostView' && remoteCalls[1].args.args.hostId === 'host-local'
+        && remoteCalls[2].hostId === 'host-b' && remoteCalls[2].args.op === 'channels.archive' && remoteCalls[2].args.args.on === true
+        && localCalls.length === 1 && localCalls[0].args.op === 'channels.read' && localCalls[0].args.args.channelId === 'c-local',
+        JSON.stringify({ localCalls, remoteCalls }));
+
+      let fallbackHost = null;
+      const fallbackBase = [];
+      const uiNoRemote = setupChannels({
+        invoke: async (op, args) => { fallbackBase.push({ op, args }); return {}; },
+        createDeleteConfirmation: (h) => { fallbackHost = h; return {}; },
+        createBotPage: () => ({}),
+        noteView() {},
+        onOpenView() {},
+        openSidebar() {},
+        navigate() {},
+        side: {},
+        state: { sessions: [], backends: [] },
+      }, { legacyEvents: false });
+      fallbackBase.length = 0;
+      const noRemoteErr = await Promise.resolve().then(() => fallbackHost.invokeOn('host-b', 'channels.archive', { channelId: 'c-b' })).then(() => null, (e) => e);
+      uiNoRemote.dispose();
+      t.ok('setupChannels に invokeOn も hostConnections も無いとき、ほかのホスト宛てを手元へ流さず throw する',
+        noRemoteErr instanceof Error && fallbackBase.length === 0,
+        JSON.stringify({ err: noRemoteErr?.message, fallbackBase }));
+    } finally {
+      globalThis.document = prevDoc;
+      if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
+      if (prevStorage === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevStorage;
+      if (prevCustomEvent === undefined) delete globalThis.CustomEvent; else globalThis.CustomEvent = prevCustomEvent;
+    }
+  }
   const sidebar = read('web/channels/sidebar.mjs');
   t.ok('読むのは channels.list・bots.list・channels.search、作るのは channels.create（invoke だけ。新しい WS コマンドは足さない）',
     // ホストごとに読む（U-4-3）ので invokeAt(ホスト, …) / invokeBase(…) でもよい。どちらも invoke の道を通る

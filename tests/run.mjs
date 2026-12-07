@@ -1514,6 +1514,8 @@ const SUITES = [
   './unit/main-guard-hook.mjs',
   // push 前のフック（.githooks/pre-push）: global の core.hooksPath の pre-push があれば引数・標準入力ごと引き継いで終了コードを返し、往復せず、無ければ通す（一時の git リポジトリ・bare の push 先・偽の global pre-push）
   './unit/pre-push-hook.mjs',
+  // PR の Android ワークフロー: remote-core の JVM 試験と debug ビルドを署名の秘密なしに回す
+  './unit/android-pr-workflow.mjs',
   // Google Play へ上げるワークフロー: APK の流れと同じ版・同じ鍵、入力と Secrets の確かめ（docs/android-releases.md「Google Play」）
   './unit/android-play-workflow.mjs',
   // TestFlight へ上げるワークフロー: main の iOS の変更と手動で動き、試験の後に Android と同じ版の決め方で上げる（docs/ios.md「TestFlight への自動の配布」）

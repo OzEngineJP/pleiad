@@ -628,6 +628,363 @@ export default async function (t) {
               wr.threads['c_1/p_root'].sessions.b_1 === 's2' && JSON.stringify(wr.sessions.s2?.childHosts?.hosts) === '[]',
               JSON.stringify({ sessions: wr.threads['c_1/p_root'].sessions, s2Hosts: wr.sessions.s2?.childHosts }));
           }
+
+          // 後続 10（fix10）: すでにある広い会話を起こすとき・同時作成・AI から DM・channels.wake 承認・bySession の運び（steerAll / onTurnEnd）
+          {
+            const wakeTargets = (w) => w.posts.filter((p) => p.author?.kind === 'system' && /起こしていません/.test(p.text));
+            const setupExisting = async (label, prepare) => {
+              const w = fresh();
+              const root = { id: `p_10_${label}_root`, channelId: 'c_1', threadId: null, author: { kind: 'system' }, text: '定時', mentions: [], at: 9300, reactions: {} };
+              w.posts.push(root);
+              w.threads[`c_1/${root.id}`] = { channelId: 'c_1', threadId: root.id, sessions: {}, state: 'idle', calls: 0, stopped: null };
+              await prepare(w, root);
+              w.sessions.s_a_empty = { backend: 'fake', mode: 'default', childHosts: { hosts: [] } };
+              w.sessions.s_a_host_a = { backend: 'fake', mode: 'default', childHosts: { hosts: ['host-a'] } };
+              w.sessions.s_a_unlimited = { backend: 'fake', mode: 'default' };
+              return { w, root };
+            };
+
+            // 1a: ルーティンのスレッドに B の null の会話がある / 1b: #475 より前の null の会話 / 1c: 人が広げた会話
+            for (const [label, desc, prepare] of [
+              ['routine', 'ルーティンのスレッドの null 会話', async (w, root) => {
+                w.sessions.s_b_routine = { cwd: dirA, backend: 'fake', mode: 'default', bot: { botId: 'b_2', kind: 'thread', channelId: 'c_1', threadId: root.id, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+                w.threads[`c_1/${root.id}`].sessions.b_2 = 's_b_routine';
+              }],
+              ['legacy', '#475 より前の null 会話', async (w, root) => {
+                root.author = { kind: 'human' };
+                w.sessions.s_b_legacy = { cwd: dirA, backend: 'fake', mode: 'default', bot: { botId: 'b_2', kind: 'thread', channelId: 'c_1', threadId: root.id, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+                w.threads[`c_1/${root.id}`].sessions.b_2 = 's_b_legacy';
+              }],
+              ['widened', '人が広げた会話', async (w, root) => {
+                root.author = { kind: 'human' };
+                w.sessions.s_b_widened = { cwd: dirA, backend: 'fake', mode: 'default', childHosts: { hosts: ['host-a'] }, bot: { botId: 'b_2', kind: 'thread', channelId: 'c_1', threadId: root.id, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+                w.threads[`c_1/${root.id}`].sessions.b_2 = 's_b_widened';
+                await w.d.setThreadPlace({ channelId: 'c_1', threadId: root.id, botId: 'b_2', childHosts: null });
+              }],
+            ]) {
+              const { w, root } = await setupExisting(label, prepare);
+              const callPost = { id: `p_10_${label}_call`, channelId: 'c_1', threadId: root.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 9310, reactions: {} };
+              w.posts.push(callPost);
+              await w.d.onPosted(callPost, w.channel, { checked: true, bySession: 's_a_empty' });
+              await tick();
+              const targetSid = w.threads[`c_1/${root.id}`].sessions.b_2;
+              const heldNotices = wakeTargets(w);
+              t.ok(`U-3-3b 後続 10: [] の bot A が既存の「${desc}」を @ で呼ぶと、起きずに承認待ち（announceHeld）になる`,
+                (await w.d.inbox.list({ sessionId: targetSid })).length === 0 && w.started.length === 0 && heldNotices.length === 1 && heldNotices[0].text.includes('Lynx'),
+                JSON.stringify({ inbox: await w.d.inbox.list({ sessionId: targetSid }), started: w.started.length, notices: heldNotices.map((p) => p.text) }));
+
+              if (label === 'routine') {
+                // 承認待ちで止まった後、channels.wake の本体（wakePost）で起こすと起きる
+                const woken = await w.d.wakePost({ channelId: 'c_1', postId: callPost.id, botId: 'b_2' });
+                await tick();
+                t.ok('U-3-3b 後続 10: 承認待ちで止まった後、channels.wake（wakePost）で起こすと起きる',
+                  woken.woken === true && w.started.length === 1 && (await w.d.inbox.list({ sessionId: targetSid })).some((i) => i.postId === callPost.id),
+                  JSON.stringify({ woken, started: w.started.length, inbox: await w.d.inbox.list({ sessionId: targetSid }) }));
+
+                // 対照: 制限なしの A なら起きる
+                const ctrl = await setupExisting(`${label}_ctrl`, prepare);
+                const ctrlPost = { id: `p_10_${label}_ctrl_call`, channelId: 'c_1', threadId: ctrl.root.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 対照', mentions: ['b_2'], at: 9320, reactions: {} };
+                ctrl.w.posts.push(ctrlPost);
+                await ctrl.w.d.onPosted(ctrlPost, ctrl.w.channel, { checked: true, bySession: 's_a_unlimited' });
+                await tick();
+                t.ok('U-3-3b 後続 10: 対照: 制限なしの A なら既存の null 会話を持つ B は起きる',
+                  ctrl.w.started.length === 1 && wakeTargets(ctrl.w).length === 0,
+                  JSON.stringify({ started: ctrl.w.started.length, notices: wakeTargets(ctrl.w) }));
+              }
+            }
+
+            // 1d / 後でよいもの 5: ['host-a'] の呼び出し元が ['host-a', 'host-b'] の既存会話を呼ぶと止まり、部分集合 ['host-a'] なら起きる
+            {
+              const { w, root } = await setupExisting('subset', async (ww, r) => {
+                ww.sessions.s_b_ab = { cwd: dirA, backend: 'fake', mode: 'default', childHosts: { hosts: ['host-a', 'host-b'] }, bot: { botId: 'b_2', kind: 'thread', channelId: 'c_1', threadId: r.id, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+                ww.threads[`c_1/${r.id}`].sessions.b_2 = 's_b_ab';
+              });
+              const wideCall = { id: 'p_10_wide_ab', channelId: 'c_1', threadId: root.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 広すぎる', mentions: ['b_2'], at: 9330, reactions: {} };
+              w.posts.push(wideCall);
+              await w.d.onPosted(wideCall, w.channel, { checked: true, bySession: 's_a_host_a' });
+              await tick();
+              t.ok('U-3-3b 後続 10: ["host-a"] の A が ["host-a","host-b"] の既存 B を呼ぶと止まり承認待ちになる',
+                (await w.d.inbox.list({ sessionId: 's_b_ab' })).length === 0 && w.started.length === 0 && wakeTargets(w).length === 1);
+
+              w.sessions.s_b_ab.childHosts = { hosts: ['host-a'] };
+              const subCall = { id: 'p_10_sub_a', channelId: 'c_1', threadId: root.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 部分集合', mentions: ['b_2'], at: 9335, reactions: {} };
+              w.posts.push(subCall);
+              await w.d.onPosted(subCall, w.channel, { checked: true, bySession: 's_a_host_a' });
+              await tick();
+              t.ok('U-3-3b 後続 10: ["host-a"] の A が部分集合 ["host-a"] の既存 B を呼ぶと起きる',
+                w.started.length === 1 && (await w.d.inbox.list({ sessionId: 's_b_ab' })).some((i) => i.postId === subCall.id));
+            }
+
+            // 1e: 同時の 2 つの呼び出しで、制限なしの会話を共有しない
+            {
+              const w = fresh();
+              const root = { id: 'p_10_race_root', channelId: 'c_1', threadId: null, author: { kind: 'system' }, text: '定時', mentions: [], at: 9340, reactions: {} };
+              w.posts.push(root);
+              w.sessions.s_unlimited = { backend: 'fake', mode: 'default' };
+              w.sessions.s_a_empty = { backend: 'fake', mode: 'default', childHosts: { hosts: [] } };
+              let releaseCreate;
+              const creatingWait = new Promise((resolve) => { releaseCreate = resolve; });
+              const origCreate = w.d.bots.createSession;
+              w.d.bots.createSession = async (args) => {
+                await creatingWait;
+                return origCreate(args);
+              };
+              const p1 = { id: 'p_10_race_1', channelId: 'c_1', threadId: root.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 制限なし', mentions: ['b_2'], at: 9341, reactions: {} };
+              const p2 = { id: 'p_10_race_2', channelId: 'c_1', threadId: root.id, author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 制限あり', mentions: ['b_2'], at: 9342, reactions: {} };
+              w.posts.push(p1, p2);
+              const firstCall = w.d.onPosted(p1, w.channel, { checked: true, bySession: 's_unlimited' });
+              await tick();
+              const secondCall = w.d.onPosted(p2, w.channel, { checked: true, bySession: 's_a_empty' });
+              releaseCreate();
+              await Promise.all([firstCall, secondCall]);
+              await tick();
+              const sharedSid = w.threads[`c_1/${root.id}`]?.sessions?.b_2;
+              const items = await w.d.inbox.list({ sessionId: sharedSid });
+              t.ok('U-3-3b 後続 10: 同時の 2 つの呼び出しで、後の [] の呼び出しが先の制限なし会話を共有して起きない',
+                Boolean(sharedSid) && w.sessions[sharedSid]?.childHosts === undefined
+                && items.length === 1 && items[0].postId === p1.id && wakeTargets(w).length === 1,
+                JSON.stringify({ sharedSid, items, notices: wakeTargets(w).map((p) => p.text) }));
+            }
+
+            // 2: [] の AI の会話が DM の流れへ書くと、B は起きず承認待ちになる。対照: 制限なしの AI なら起きる
+            for (const restricted of [true, false]) {
+              const w = fresh();
+              const dmChannel = { id: 'c_dm_2', kind: 'dm', name: 'Lynx', botId: 'b_2' };
+              const origGetChannel = w.channels.get;
+              w.channels.get = async ({ channelId } = {}) => (channelId === 'c_dm_2' ? dmChannel : origGetChannel({ channelId }));
+              w.channels.setDmActivity = async () => {};
+              w.sessions.s_b2_dm = { cwd: dirA, backend: 'fake', mode: 'default', bot: { botId: 'b_2', kind: 'dm', channelId: 'c_dm_2', threadId: null, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+              w.d.bots.get = async ({ botId }) => (botId === 'b_1' ? botDef('b_1', 'Owl') : botId === 'b_2' ? { ...botDef('b_2', 'Lynx'), dmChannelId: 'c_dm_2', dmSessionId: 's_b2_dm' } : null);
+              w.d.bots.ensureDmSession = async ({ botId }) => ({ sessionId: botId === 'b_2' ? 's_b2_dm' : 's1', created: false });
+              w.sessions.s_ai_caller = restricted ? { backend: 'fake', childHosts: { hosts: [] } } : { backend: 'fake' };
+              const aiDmPost = { id: `p_10_dm_${restricted ? 'cap' : 'free'}`, channelId: 'c_dm_2', threadId: null, author: { kind: 'agent', sessionId: 's_ai_caller' }, text: 'DM への連絡', mentions: [], at: 9350, reactions: {} };
+              w.posts.push(aiDmPost);
+              await w.d.onPosted(aiDmPost, dmChannel, { checked: true });
+              await tick();
+              const dmItems = await w.d.inbox.list({ sessionId: 's_b2_dm' });
+              t.ok(restricted
+                ? 'U-3-3b 後続 10: [] の AI の会話が DM の流れへ書くと、B は起きず承認待ち（announceHeld）になる'
+                : 'U-3-3b 後続 10: 対照: 制限なしの AI なら DM の流れで B が起きる',
+              restricted
+                ? (dmItems.length === 0 && w.started.length === 0 && wakeTargets(w).length === 1)
+                : (dmItems.length === 1 && w.started.length === 1 && wakeTargets(w).length === 0),
+              JSON.stringify({ restricted, dmItems, started: w.started.length, notices: wakeTargets(w).map((p) => p.text) }));
+            }
+
+            // 後でよいもの 5: steerAll（途中送信での投稿分割）と onTurnEnd（ターン終了時の確定）で、呼び出し元の ['host-a'] が bySession 経由で運ばれる
+            for (const routeVia of ['steerAll', 'onTurnEnd']) {
+              const w = world('plain', { more: true, modes: { b_1: { id: 'default', label: '通常' }, b_2: { id: 'default', label: '通常' } } });
+              w.host.setChildHosts = async (sid, hosts) => { w.sessions[sid].childHosts = hosts === null ? null : { hosts }; };
+              let seq = 0;
+              w.d.bots.createSession = async ({ botId, threadId }) => {
+                const sessionId = `s_route_${routeVia}_${++seq}`;
+                w.sessions[sessionId] = { cwd: dirA, backend: 'fake', mode: 'default', bot: { botId, kind: 'thread', channelId: 'c_1', threadId, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
+                return { sessionId };
+              };
+              const root = { id: `p_10_r_${routeVia}`, channelId: 'c_1', threadId: null, author: { kind: 'system' }, text: '定時', mentions: [], at: 9360, reactions: {} };
+              w.posts.push(root);
+              w.threads[`c_1/${root.id}`] = { channelId: 'c_1', threadId: root.id, sessions: { b_1: 's1' }, state: 'idle', calls: 0, stopped: null };
+              w.sessions.s1.bot.threadId = root.id;
+              w.sessions.s1.childHosts = { hosts: ['host-a'] };
+              // channels.edit が @Lynx を mentions: ['b_2'] として解決する（実サーバーと同じ）
+              const origEdit = w.channels.edit;
+              w.channels.edit = async (a) => {
+                const res = await origEdit(a);
+                const post = w.posts.find((x) => x.id === a.postId);
+                if (post && typeof a.text === 'string' && /@Lynx/.test(a.text)) { post.mentions = ['b_2']; res.mentions = ['b_2']; }
+                return res;
+              };
+              await w.d.turnExtras(w.turn);
+              w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '@Lynx このスレッドでお願いします。引き続き作業を進めます。' });
+              w.d.onTurnEvent(w.turn, { type: 'text.end' });
+              if (routeVia === 'steerAll') {
+                const steerPost = { id: 'p_10_steer_h', channelId: 'c_1', threadId: root.id, author: { kind: 'human' }, text: '追記', mentions: ['b_1'], at: 9365, reactions: {} };
+                w.posts.push(steerPost);
+                await w.d.onPosted(steerPost, w.channel);
+                await tick();
+              } else {
+                w.turns.delete('s1');
+                await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
+                await tick();
+              }
+              const lynxSid = w.threads[`c_1/${root.id}`]?.sessions?.b_2;
+              t.ok(`U-3-3b 後続 5（${routeVia}）: 呼び出し元が ["host-a"] のとき、${routeVia} 経由の @Lynx で作られる会話も ["host-a"] になる`,
+                Boolean(lynxSid) && JSON.stringify(w.sessions[lynxSid]?.childHosts?.hosts) === '["host-a"]',
+                JSON.stringify({ lynxSid, childHosts: w.sessions[lynxSid]?.childHosts }));
+            }
+          }
+
+          // 後続 11（fix11）: 呼んだ bot への返事に @ があっても返事が 1 回だけ届き知らせが出ない / 非呼び出し元の広い @ は止まる / 止めた理由ごとの知らせ文
+          {
+            const AT_MODES = {
+              b_1: { id: 'default', label: '通常', scope: 'workspace', autonomy: 'ask' },
+              b_2: { id: 'default', label: '通常', scope: 'workspace', autonomy: 'ask' },
+              b_3: { id: 'default', label: '通常', scope: 'workspace', autonomy: 'ask' },
+            };
+            const replyWorld = ({ aHosts, bHosts, cHosts, modes = AT_MODES, hostNameOf = null }) => {
+              const w = world('plain', { more: true, realStart: true, modes });
+              w.turns.clear();
+              w.started.length = 0;
+              w.posts.splice(0, w.posts.length, { id: 'p_root', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '根', mentions: ['b_1'], at: 1000, reactions: {} });
+              w.threads['c_1/p_root'] = { channelId: 'c_1', threadId: 'p_root', sessions: { b_1: 's1', b_2: 's_b', ...(cHosts !== 'none' ? { b_3: 's_c' } : {}) }, state: 'idle', calls: 0, stopped: null };
+              const side = (botId) => ({ botId, kind: 'thread', channelId: 'c_1', threadId: 'p_root', memRev: 0, snapshotDue: false, delivered: [], postCursor: 'p_root' });
+              w.sessions.s1 = { cwd: dirA, backend: 'fake', mode: modes.b_1.id, ...(aHosts === undefined ? {} : { childHosts: { hosts: aHosts } }), bot: side('b_1') };
+              w.sessions.s_b = { cwd: dirA, backend: 'fake', mode: modes.b_2.id, ...(bHosts === undefined ? {} : { childHosts: { hosts: bHosts } }), bot: side('b_2') };
+              if (cHosts !== 'none') w.sessions.s_c = { cwd: dirA, backend: 'fake', mode: modes.b_3.id, ...(cHosts === undefined ? {} : { childHosts: { hosts: cHosts } }), bot: side('b_3') };
+              w.host.getBackend = () => ({ id: 'fake', modes: () => ({ default: { id: 'default', scope: 'workspace', autonomy: 'ask' }, bypass: { id: 'bypass', scope: 'full', autonomy: 'never' } }) });
+              w.host.setChildHosts = async (sid, hosts) => { w.sessions[sid].childHosts = hosts === null ? null : { hosts }; };
+              if (hostNameOf) w.host.hostNameOf = hostNameOf;
+              const origPost = w.channels.post;
+              w.channels.post = async (a, by) => {
+                const post = await origPost(a, by);
+                if (by?.kind !== 'system') post.author = { kind: 'bot', botId: a.turn?.botId ?? by?.botId ?? 'b_1' };
+                return post;
+              };
+              const origEdit = w.channels.edit;
+              w.channels.edit = async (a) => {
+                const res = await origEdit(a);
+                const post = w.posts.find((x) => x.id === a.postId);
+                if (post && typeof a.text === 'string') {
+                  post.mentions = [/@Owl/.test(a.text) && 'b_1', /@Lynx/.test(a.text) && 'b_2', /@Fox/.test(a.text) && 'b_3'].filter(Boolean);
+                  res.mentions = [...post.mentions];
+                }
+                return res;
+              };
+              w.channels.threads.update = async (c, th, patch) => {
+                const cur = (w.threads[`${c}/${th}`] ??= { channelId: c, threadId: th, sessions: {}, state: 'idle', calls: 0, stopped: null });
+                if (typeof patch === 'function') Object.assign(cur, patch(structuredClone(cur)));
+                else Object.assign(cur, { ...patch, ...(patch.sessions ? { sessions: { ...cur.sessions, ...patch.sessions } } : {}) });
+                return structuredClone(cur);
+              };
+              return w;
+            };
+
+            // 1 行目（A ['host-a'] / B [] / '@Owl 結果'）と 4 行目（A null / B [] / '@Owl 結果'）: onTurnEnd 経路
+            for (const [label, aHosts, bHosts, replyText] of [
+              ['1 行目（A [host-a] / B [] / @Owl）', ['host-a'], [], '@Owl 結果です'],
+              ['4 行目（A null / B [] / @Owl）', undefined, [], '@Owl 結果です'],
+              ['対照（A [host-a] / B [host-a] / @Owl）', ['host-a'], ['host-a'], '@Owl 結果です'],
+            ]) {
+              const w = replyWorld({ aHosts, bHosts, cHosts: 'none' });
+              const ask = { id: 'p_ask', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 調べて', mentions: ['b_2'], at: 2000, reactions: {} };
+              w.posts.push(ask);
+              await w.d.onPosted(ask, w.channel, { checked: true, bySession: 's1' });
+              await tick();
+              const turnB = { info: { sessionId: 's_b' }, control: {}, ac: { signal: { aborted: false } }, outcome: null, usage: {}, agentLocale: 'ja' };
+              w.host.lastReply = async () => replyText;
+              w.d.onTurnEvent(turnB, { type: 'text.delta', text: replyText });
+              w.d.onTurnEvent(turnB, { type: 'text.end' });
+              const before = w.started.length;
+              await w.d.onTurnEnd(turnB, { outcome: 'ok' });
+              await tick();
+              const aStarts = w.started.slice(before).filter((x) => x.args.sessionId === 's1');
+              const replyPost = w.posts.find((p) => p.turn?.botId === 'b_2');
+              const aInbox = (await w.d.inbox.list({ sessionId: 's1' })).filter((i) => i.postId === replyPost?.id);
+              const notices = w.posts.filter((p) => p.author?.kind === 'system' && /起こしていません/.test(p.text)).map((p) => p.text);
+              t.ok(`U-3-3b fix11（onTurnEnd）: ${label} は A に 1 回だけ届き、止めた知らせが出ない`,
+                aStarts.length === 1 && aInbox.length === 1 && notices.length === 0,
+                JSON.stringify({ aStarts: aStarts.length, aInbox, notices }));
+            }
+
+            // channels.post 経路（dispatch 側: claimPost + onPosted(filled, hold) -> onTurnEnd）でも 1 行目・4 行目で A に 1 回だけ届き、止めた知らせが出ない
+            for (const [label, aHosts] of [['1 行目（A [host-a] / B []）', ['host-a']], ['4 行目（A null / B []）', undefined]]) {
+              const w = replyWorld({ aHosts, bHosts: [], cHosts: 'none' });
+              const ask = { id: 'p_ask_cp', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 調べて', mentions: ['b_2'], at: 2000, reactions: {} };
+              w.posts.push(ask);
+              await w.d.onPosted(ask, w.channel, { checked: true, bySession: 's1' });
+              await tick();
+              const claimed = w.d.claimPost({ channelId: 'c_1', threadId: 'p_root', botId: 'b_2', sessionId: 's_b' });
+              const edited = await w.channels.edit({ channelId: 'c_1', postId: claimed.postId, text: '@Owl 結果です' });
+              await w.d.onPosted(edited, w.channel, { filled: true, hold: ['b_1'], checked: true, bySession: 's_b' });
+              await tick();
+              const turnB = { info: { sessionId: 's_b' }, control: {}, ac: { signal: { aborted: false } }, outcome: null, usage: {}, agentLocale: 'ja' };
+              w.host.lastReply = async () => '';
+              const before = w.started.length;
+              await w.d.onTurnEnd(turnB, { outcome: 'ok' });
+              await tick();
+              const aStarts = w.started.slice(before).filter((x) => x.args.sessionId === 's1');
+              const aInbox = (await w.d.inbox.list({ sessionId: 's1' })).filter((i) => i.postId === claimed.postId);
+              const notices = w.posts.filter((p) => p.author?.kind === 'system' && /起こしていません/.test(p.text)).map((p) => p.text);
+              t.ok(`U-3-3b fix11（channels.post 経路）: ${label} で @Owl を書いても A に 1 回だけ届き、止めた知らせが出ない`,
+                aStarts.length === 1 && aInbox.length === 1 && aInbox[0].reply === 'b_2' && notices.length === 0,
+                JSON.stringify({ aStarts: aStarts.length, aInbox, notices }));
+            }
+
+            // 対照: B が呼び出し元 A と呼び出し元でない広い C（Fox）を同時に @ すると、A にだけ 1 回届き、C は止まって PC 名つきの知らせが出る
+            {
+              const w = replyWorld({ aHosts: ['host-a'], bHosts: [], cHosts: ['host-b'] });
+              const ask = { id: 'p_ask_c', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx 調べて', mentions: ['b_2'], at: 2000, reactions: {} };
+              w.posts.push(ask);
+              await w.d.onPosted(ask, w.channel, { checked: true, bySession: 's1' });
+              await tick();
+              const turnB = { info: { sessionId: 's_b' }, control: {}, ac: { signal: { aborted: false } }, outcome: null, usage: {}, agentLocale: 'ja' };
+              w.host.lastReply = async () => '@Owl @Fox 結果です';
+              w.d.onTurnEvent(turnB, { type: 'text.delta', text: '@Owl @Fox 結果です' });
+              w.d.onTurnEvent(turnB, { type: 'text.end' });
+              const before = w.started.length;
+              await w.d.onTurnEnd(turnB, { outcome: 'ok' });
+              await tick();
+              const aStarts = w.started.slice(before).filter((x) => x.args.sessionId === 's1');
+              const cStarts = w.started.slice(before).filter((x) => x.args.sessionId === 's_c');
+              const notices = w.posts.filter((p) => p.author?.kind === 'system' && /起こしていません/.test(p.text)).map((p) => p.text);
+              t.ok('U-3-3b fix11: 対照: B が呼び出し元でない広い C（Fox）を @Fox すると C は止まり、呼び出し元 A にだけ 1 回届く',
+                aStarts.length === 1 && cStarts.length === 0 && (await w.d.inbox.list({ sessionId: 's_c' })).length === 0
+                && notices.length === 1 && notices[0].includes('Fox') && notices[0].includes('host-b') && !notices[0].includes('通常') && !notices[0].includes('で動くので') && !notices[0].includes('childHosts'),
+                JSON.stringify({ aStarts: aStarts.length, cStarts: cStarts.length, notices }));
+            }
+
+            // 止めた理由ごとの知らせ文（PC のみ・PC 無制限・モードのみ・両方）
+            {
+              // PC のみ（['host-a'] vs ['host-a', 'host-b']）
+              const wPc = replyWorld({ aHosts: ['host-a'], bHosts: ['host-a', 'host-b'], cHosts: 'none' });
+              const pPc = { id: 'p_msg_pc', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 2100, reactions: {} };
+              wPc.posts.push(pPc);
+              await wPc.d.onPosted(pPc, wPc.channel, { bySession: 's1' });
+              await tick();
+              const nPc = wPc.posts.filter((p) => p.author?.kind === 'system').map((p) => p.text);
+              t.ok('U-3-3b fix11: PC の違いだけで止めた知らせに相手・呼び出し元の PC が出て、モードの文が出ない',
+                nPc.length === 1 && nPc[0].includes('host-b') && nPc[0].includes('host-a') && !nPc[0].includes('通常') && !nPc[0].includes('で動くので') && !nPc[0].includes('childHosts'),
+                JSON.stringify(nPc));
+
+              // PC 無制限（[] vs null）
+              const wAll = replyWorld({ aHosts: [], bHosts: undefined, cHosts: 'none' });
+              const pAll = { id: 'p_msg_all', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 2100, reactions: {} };
+              wAll.posts.push(pAll);
+              await wAll.d.onPosted(pAll, wAll.channel, { bySession: 's1' });
+              await tick();
+              const nAll = wAll.posts.filter((p) => p.author?.kind === 'system').map((p) => p.text);
+              t.ok('U-3-3b fix11: 相手が null の PC 違いで止めた知らせに「すべての PC」と「なし」が出て、モードの文が出ない',
+                nAll.length === 1 && nAll[0].includes('すべての PC') && nAll[0].includes('なし') && !nAll[0].includes('通常') && !nAll[0].includes('で動くので') && !nAll[0].includes('childHosts'),
+                JSON.stringify(nAll));
+
+              // モードのみ（default vs bypass、childHosts は同じ）
+              const modesDiff = {
+                b_1: { id: 'default', label: '通常', scope: 'workspace', autonomy: 'ask' },
+                b_2: { id: 'bypass', label: '全部自動', scope: 'full', autonomy: 'never' },
+                b_3: { id: 'default', label: '通常', scope: 'workspace', autonomy: 'ask' },
+              };
+              const wMode = replyWorld({ aHosts: ['host-a'], bHosts: ['host-a'], cHosts: 'none', modes: modesDiff });
+              const pMode = { id: 'p_msg_mode', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 2100, reactions: {} };
+              wMode.posts.push(pMode);
+              await wMode.d.onPosted(pMode, wMode.channel, { bySession: 's1' });
+              await tick();
+              const nMode = wMode.posts.filter((p) => p.author?.kind === 'system').map((p) => p.text);
+              t.ok('U-3-3b fix11: モードだけの違いで止めた知らせは今の文のまま',
+                nMode.length === 1 && nMode[0] === '🐺 Lynx は 全部自動 で動くので、🦉 Owl の返事からは起こしていません。人が @ すると起きます。',
+                JSON.stringify(nMode));
+
+              // 両方（default + ['host-a'] vs bypass + ['host-a', 'host-b']）
+              const wBoth = replyWorld({ aHosts: ['host-a'], bHosts: ['host-a', 'host-b'], cHosts: 'none', modes: modesDiff });
+              const pBoth = { id: 'p_msg_both', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '@Lynx お願い', mentions: ['b_2'], at: 2100, reactions: {} };
+              wBoth.posts.push(pBoth);
+              await wBoth.d.onPosted(pBoth, wBoth.channel, { bySession: 's1' });
+              await tick();
+              const nBoth = wBoth.posts.filter((p) => p.author?.kind === 'system').map((p) => p.text);
+              t.ok('U-3-3b fix11: モードと PC の両方で止めた知らせにモードと PC の両方が出る',
+                nBoth.length === 1 && nBoth[0].includes('全部自動') && nBoth[0].includes('host-b') && nBoth[0].includes('host-a') && !nBoth[0].includes('childHosts'),
+                JSON.stringify(nBoth));
+            }
+          }
         }
 
         // 5: 予約の掃除（sanitizeReservedCwd）が投げても、ターンは止めない。ログに出し、予約は使わず、今のフォルダーのまま続ける
@@ -975,7 +1332,7 @@ export default async function (t) {
         t.ok('S-2: bot の返事が全部自動の bot を @ しても起こさない（出来事も作らない）。スレッドに「起こしていません」の知らせが残る', (await w.d.inbox.list({})).length === 0 && !startedFor(w, 's_new_b_2') && sysTexts(w).length === 1
           && sysTexts(w)[0].text.includes('Lynx') && sysTexts(w)[0].text.includes('全部自動') && sysTexts(w)[0].text.includes('Owl') && sysTexts(w)[0].text.includes('人が @ すると'), JSON.stringify(w.posts.map((p) => p.text)));
         w.posts.push(botPost('p_r2', ['b_3'], { text: '@Fox やって' }));
-        await w.d.onPosted(w.posts.at(-1), w.channel);
+        await w.d.onPosted(w.posts.at(-1), w.channel, { bySession: 's1' });
         await tick();
         t.ok('S-2: 同じ強さの bot への @ は、これまでどおり起こす（呼び合いに上限は置かない）', startedFor(w, 's_new_b_3') && (await w.d.inbox.list({})).some((i) => i.botId === 'b_3' && i.postId === 'p_r2'));
         const human = world('plain', { more: true, modes: { b_1: ASK, b_2: FULL } });
@@ -993,7 +1350,7 @@ export default async function (t) {
         const passed = world('plain', { more: true, modes: { b_1: ASK, b_2: FULL } });
         passed.turns.delete('s1');
         passed.posts.push(botPost('p_c2', ['b_2']));
-        await passed.d.onPosted(passed.posts.at(-1), passed.channel, { hold: [], checked: true });
+        await passed.d.onPosted(passed.posts.at(-1), passed.channel, { hold: [], checked: true, bySession: 's1' });
         await tick();
         t.ok('S-2: ops が確認済みで hold が空なら（強さは確かめた）、そのまま起こす', startedFor(passed, 's_new_b_2'));
       }
@@ -1017,7 +1374,7 @@ export default async function (t) {
         w.turns.delete('s1');
         const flow = botPost('p_flow', ['b_2'], { threadId: null, text: '@Lynx 流れへ' });
         w.posts.push(flow);
-        await w.d.onPosted(flow, w.channel, { checked: true, hold: [], origin: { channelId: 'c_1', threadId: 'p_root' } });
+        await w.d.onPosted(flow, w.channel, { checked: true, hold: [], bySession: 's1', origin: { channelId: 'c_1', threadId: 'p_root' } });
         await tick();
         t.ok('S-3(b): bot が自分のスレッドから流れへ書いた @ で新しくできたスレッドに、起こした元（origin）が残る', w.threads['c_1/p_flow']?.origin?.threadId === 'p_root' && w.threads['c_1/p_flow'].origin.channelId === 'c_1' && w.threads['c_1/p_flow'].sessions.b_2 === 's_new_b_2', JSON.stringify(w.threads['c_1/p_flow']));
         const plainFlow = botPost('p_flow2', ['b_2'], { threadId: null, author: { kind: 'human' }, text: '@Lynx 人が流れへ' });
@@ -1380,7 +1737,7 @@ export default async function (t) {
           await w.d.onTurnEnd(turn, { outcome });
           await tick();
         };
-        const callOwl = (w, text = '@Lynx 調べて') => { const p = botPost('p_a1', ['b_2'], { text }); w.posts.push(p); return w.d.onPosted(p, w.channel); };
+        const callOwl = (w, text = '@Lynx 調べて') => { const p = botPost('p_a1', ['b_2'], { text }); w.posts.push(p); return w.d.onPosted(p, w.channel, { bySession: 's1' }); };
         const itemsOf = async (w, sessionId) => (await w.d.inbox.list({ sessionId }));
 
         // Owl の返事の @Lynx で Lynx が起き、Lynx のターンが ok で終わると、その返事が Owl の会話へ reply の包みで届いて Owl が起きる
@@ -2411,6 +2768,54 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       t.ok('S-2: 人が許可すると、その投稿の @ で Wolf が起きる（Wolf の会話が作業中になる）', botPost(w2, wolf, 'working').length === 1 && w2.threads[0].sessions[wolf.id] !== undefined);
       await call('channels.stopThread', { channelId: dev.id, threadId: rootW.id });
       await settled(rootW);
+
+      // 実サーバー越し（effectiveChildHostsOf の配線）: 同じモードでも相手の既存スレッド会話の childHosts が広ければ（[] vs null）、承認カード（channels.wake）が出て許可後に起きる
+      const rootBroad = await call('channels.post', { channelId: dev.id, text: '@Lynx echo:準備' });
+      await until(async () => botPost(await read(dev.id, rootBroad.id), lynx, 'done').length === 1, { label: 'Broad Lynx 初回完了' });
+      await settled(rootBroad);
+      await call('channels.setThreadPlace', { channelId: dev.id, threadId: rootBroad.id, botId: lynx.id, childHosts: null });
+      const mBroad = c.mark();
+      const rootNarrow = await call('channels.post', { channelId: dev.id, text: `@Owl ${viaBot({ channelId: dev.id, threadId: rootBroad.id, text: '@Lynx slow' })}` });
+      const broadCard = await c.waitFor((e) => e.type === 'permission' && e.settingChange?.op === 'channels.wake', { from: mBroad, ms: 20_000 });
+      await settled(rootNarrow);
+      const broadRead = await read(dev.id, rootBroad.id);
+      t.ok('実サーバー: [] の Owl が同じモードで制限なし（null）の既存 Lynx 会話を channels.post で @ すると、Lynx は起きず承認カード（channels.wake）が出る',
+        botPost(broadRead, lynx).length === 1 && broadRead.posts.some((p) => p.text.startsWith('@Lynx slow') && p.author.botId === owl.id),
+        JSON.stringify(broadRead.posts.map((p) => [p.author.kind, p.state, p.text.slice(0, 30)])));
+      t.ok('実サーバー（fix11）: PC の違いだけで止めた承認カードに「すべての PC」「なし」が出て、モードの文や内部語が出ない',
+        broadCard.settingChange.note.includes('すべての PC') && broadCard.settingChange.note.includes('なし')
+        && !broadCard.settingChange.note.includes('で動きます') && !broadCard.settingChange.note.includes('childHosts')
+        && broadCard.settingChange.rows.some((r) => r.path === 'hosts' && r.before === 'なし' && r.after === 'すべての PC')
+        && !broadCard.settingChange.rows.some((r) => r.path === 'mode'),
+        JSON.stringify(broadCard.settingChange));
+      await c.cmd('resolvePermission', { id: broadCard.id, allow: true, receipt: broadCard.settingChange.receipt });
+      const broadWoken = await until(async () => { const r = await read(dev.id, rootBroad.id); return botPost(r, lynx, 'working').length ? r : null; }, { label: 'Broad 許可後に Lynx が起きる' });
+      t.ok('実サーバー: 承認カードを許可すると、その投稿で Lynx が起きる', botPost(broadWoken, lynx, 'working').length === 1);
+      await call('channels.stopThread', { channelId: dev.id, threadId: rootBroad.id });
+      await settled(rootBroad);
+
+      // 実サーバー越し（fix11）: 制限なし（null）の Owl が [] の Lynx を呼び、Lynx が channels.post で @Owl を書いて返しても承認カードが出ず Owl に 1 回だけ届く
+      {
+        const AT6 = String.fromCharCode(92) + 'u0040';
+        const atJson = (obj) => JSON.stringify(obj).replace(/@/g, AT6);
+        const rootReply = await call('channels.post', { channelId: dev.id, text: '@Owl echo:準備' });
+        await until(async () => botPost(await read(dev.id, rootReply.id), owl, 'done').length === 1, { label: 'fix11 Owl 初回完了' });
+        await settled(rootReply);
+        await call('channels.setThreadPlace', { channelId: dev.id, threadId: rootReply.id, botId: owl.id, childHosts: null });
+        const mReply = c.mark();
+        const lynxPostCmd = viaBot({ channelId: dev.id, text: '@Owl 結果です' });
+        await call('channels.post', { channelId: dev.id, threadId: rootReply.id, text: `@Owl steps:${atJson({ steps: [{ text: `@Lynx ${lynxPostCmd}` }] })}` });
+        const rDone = await until(async () => {
+          const r = await read(dev.id, rootReply.id);
+          return botPost(r, lynx, 'done').length === 1 && botPost(r, owl, 'done').length === 3 ? r : null;
+        }, { label: 'fix11 Lynx が channels.post で @Owl を書いて Owl に返る' });
+        await settled(rootReply);
+        const wakeCards = c.since(mReply).filter((e) => e.type === 'permission' && e.settingChange?.op === 'channels.wake');
+        const heldSys = rDone.posts.filter((p) => p.author.kind === 'system' && /起こしていません/.test(p.text));
+        t.ok('実サーバー（fix11）: null の Owl が呼んだ [] の Lynx が channels.post で @Owl を書いて返しても、承認カードも知らせも出ず Owl に 1 回だけ届く',
+          wakeCards.length === 0 && heldSys.length === 0 && botPost(rDone, owl, 'done').length === 3,
+          JSON.stringify({ wakeCards: wakeCards.length, heldSys, owlDone: botPost(rDone, owl, 'done').map((p) => p.text.slice(0, 30)) }));
+      }
     }
 
     // ---- L: 呼ばれて答えたら返事が返る（E1-4）。人が直接呼んだときは返らない。呼び合いは回数の上限なしに続くが［止める］で止まる。止めると委譲の子も止まる（E1-5）

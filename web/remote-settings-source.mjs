@@ -126,7 +126,7 @@ export function createRemoteSettings(options) {
     });
     patch({ busy: true });
     try {
-      const { workspaces } = await request('remotePcWorkspaces', { hostId, ...change });
+      const { workspaces } = await request('remotePcWorkspaces', { pcHostId: hostId, ...change });
       if (!disposed && pcAccount() === account) patch({ busy: false, rows: workspaces });
     } catch {
       if (!disposed && pcAccount() === account) patch({ busy: false, error: true });

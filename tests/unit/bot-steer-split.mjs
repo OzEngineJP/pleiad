@@ -171,10 +171,11 @@ export default async function (t) {
     };
     await noSplit('bot の @', async (w) => {
       w.posts.push(lynxAt('p_lynx', '@Owl 確認して'));
-      await w.d.onPosted(w.posts.at(-1), w.channel);
+      await w.d.onPosted(w.posts.at(-1), w.channel, { bySession: 's2' });
     }, { lynx: true });
     await noSplit('Chats の AI（agent）の @', async (w) => {
-      w.posts.push({ id: 'p_ai', channelId: 'c_1', threadId: 'p_root', author: { kind: 'agent' }, text: '@Owl 確認して', mentions: ['b_1'], at: 2500, reactions: {} });
+      w.sessions.s_ai = { backend: 'fake' };
+      w.posts.push({ id: 'p_ai', channelId: 'c_1', threadId: 'p_root', author: { kind: 'agent', sessionId: 's_ai' }, text: '@Owl 確認して', mentions: ['b_1'], at: 2500, reactions: {} });
       await w.d.onPosted(w.posts.at(-1), w.channel);
     });
     await noSplit('聞こえた投稿', async (w) => {
@@ -290,7 +291,7 @@ export default async function (t) {
         const first = turnPosts(w)[0];
         say(w, BODY_A);
         w.posts.push(lynxAt('p_lynx', '@Owl 確認して'));
-        await w.d.onPosted(w.posts.at(-1), w.channel);   // Lynx が呼んだ
+        await w.d.onPosted(w.posts.at(-1), w.channel, { bySession: 's2' });   // Lynx が呼んだ
         await w.d.onPosted(w.human, w.channel);          // 人の途中送信で分かれる
         if (writeLast) w.d.onTurnEvent(w.turn, { type: 'text.delta', text: BODY_B });
         await tick();

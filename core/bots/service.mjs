@@ -50,6 +50,7 @@ import { botCandidates, botRoutingSettings, resolveBotRoutingMode, updateBotRout
 import { createBotStore, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
 import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions } from './sessions.mjs';
 import { looserThanDefault } from './approval.mjs';
+import { inheritChildHosts } from '../remote/agent-protocol.mjs';
 import { agentT } from '../i18n.mjs';
 
 const DEFAULT_ICON = '';
@@ -629,18 +630,29 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       if (!sessions) throw new Error('bots: ensureDmSession needs the host');
       return withActivity(botId, () => once(`dmsession:${botId}`, async () => {
         let bot = await ensureDm({ botId });
-        if (bot.dmSessionId) {
-          const meta = await host.store.get(bot.dmSessionId).catch(() => null);
+        const previousSessionId = bot.dmSessionId ?? null;
+        if (previousSessionId) {
+          const meta = await host.store.get(previousSessionId).catch(() => null);
           if (selection?.retarget && meta?.bot?.botId === bot.id) {
-            await sessions.retarget(bot.dmSessionId, selection);
-            return { sessionId: bot.dmSessionId, created: false };
+            await sessions.retarget(previousSessionId, selection);
+            return { sessionId: previousSessionId, created: false };
           }
-          if ((selection?.keep || (!selection && meta?.backend === bot.backend)) && meta?.bot?.botId === bot.id) return { sessionId: bot.dmSessionId, created: false };
+          if ((selection?.keep || (!selection && meta?.backend === bot.backend)) && meta?.bot?.botId === bot.id) return { sessionId: previousSessionId, created: false };
         }
         let channel = null;
         if (bot.dmChannelId && typeof channels?.get === 'function') channel = await channels.get({ channelId: bot.dmChannelId }).catch(() => null);
         channel ??= { id: bot.dmChannelId || null, kind: 'dm', name: bot.name, cwd: null };
         const made = await sessions.create({ bot, channel, threadId: null, kind: 'dm', selection });
+        if (previousSessionId) {
+          try {
+            await inheritChildHosts({ store: host.store, fromId: previousSessionId, toId: made.sessionId, via: 'dm' });
+          } catch (e) {
+            const dropUnsent = host.deleteUnsent ?? (await import('../conversations.mjs')).deleteUnsentConversation;
+            await dropUnsent(made.sessionId).catch(() => {});
+            await host.store.removeSession?.(made.sessionId).catch(() => {});
+            throw e;
+          }
+        }
         bot = await store.update(botId, (b) => ({ ...b, dmSessionId: made.sessionId, updatedAt: now() }));
         send({ type: 'botsChanged', bot });
         return { sessionId: made.sessionId, created: true };

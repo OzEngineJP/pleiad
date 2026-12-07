@@ -260,7 +260,8 @@ export default async function (t) {
         relay_public_key: b64url(h.identity.publicKey),
         uid: UID,
         generation: 1,
-        workspaceKind: 'personal',
+        workspaceKind: 'org',
+        members: { [UID]: { status: 'active', role: 'owner' } },
         state: 'running',
       };
       const postCloud = async (idToken, endpoint, body) => {
@@ -306,18 +307,35 @@ export default async function (t) {
       t.ok('cloud-relay-ticket で 1 回目の接続が通る', Boolean(d1?.hello), JSON.stringify(d1?.hello));
       d1.close();
 
-      // 6 分後（auth_time が 360 秒前）: cloud-ticket は reauth_required だが cloud-relay-ticket でつなぎ直せる
+      // 6 分後（auth_time が 360 秒前）: 本物と同じく、どちらの券でも最近のログインが要る
       const oldToken = h.plus.issueIdToken(UID, { auth_time: Math.floor(Date.now() / 1000) - 360 });
       const blockedPair = await takeCloudTicket(oldToken, 'cloud-ticket', kp);
-      t.ok('6 分後の cloud-ticket は 403 reauth_required で止まる',
-        blockedPair.status === 403 && blockedPair.body?.error?.code === 'reauth_required', JSON.stringify(blockedPair));
+      const blockedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      t.ok('6 分後の cloud-ticket / cloud-relay-ticket はどちらも 403 reauth_required で止まる',
+        blockedPair.status === 403 && blockedPair.body?.error?.code === 'reauth_required'
+          && blockedRelay.status === 403 && blockedRelay.body?.error?.code === 'reauth_required',
+        JSON.stringify({ pair: blockedPair, relay: blockedRelay }));
 
-      const reconnectRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
-      t.ok('6 分後の cloud-relay-ticket は 200 で relay が出る（admission は無い）',
-        reconnectRelay.status === 200 && Boolean(reconnectRelay.body?.relay) && reconnectRelay.body.admission === undefined, JSON.stringify(reconnectRelay));
-      const d2 = await within(connectDevice(creds, { extraHeaders: { 'x-pleiad-ticket': reconnectRelay.body.relay } }), 15_000, '6 分後の再接続');
-      t.ok('6 分後に cloud-relay-ticket でクラウドのホストへつなぎ直せる', Boolean(d2?.hello), JSON.stringify(d2?.hello));
+      const reconnectRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', kp);
+      const d2 = await within(connectDevice(creds, { extraHeaders: { 'x-pleiad-ticket': reconnectRelay.body.relay } }), 15_000, '再認証後の再接続');
+      t.ok('最近のログインなら cloud-relay-ticket でクラウドのホストへつなぎ直せる', Boolean(d2?.hello), JSON.stringify(d2?.hello));
       d2.close();
+
+      // 個人ワークスペースと組織のメンバーは cloud-relay-ticket を使えず、切り替え前のアプリに update を促す材料になる
+      const personalCloud = { ...h.plus.state.cloudHosts[TENANT], workspaceKind: 'personal', members: undefined };
+      h.plus.state.cloudHosts[TENANT] = personalCloud;
+      const personalRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', kp);
+      h.plus.state.cloudHosts[TENANT] = { ...personalCloud, workspaceKind: 'org', members: { [UID]: { status: 'active', role: 'member' } } };
+      const memberRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', kp);
+      t.ok('個人ワークスペースと組織のメンバーの cloud-relay-ticket は 403 cloud_phone_unsupported',
+        personalRelay.status === 403 && personalRelay.body?.error?.message === 'cloud_phone_unsupported'
+          && memberRelay.status === 403 && memberRelay.body?.error?.message === 'cloud_phone_unsupported',
+        JSON.stringify({ personalRelay, memberRelay }));
+      h.plus.state.cloudHosts[TENANT] = { ...personalCloud, workspaceKind: 'org', members: { [UID]: { status: 'active', role: 'guest' } } };
+      const guestRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', kp);
+      t.ok('組織のゲストは 403 cloud_host_role で断られる',
+        guestRelay.status === 403 && guestRelay.body?.error?.message === 'cloud_host_role', JSON.stringify(guestRelay));
+      h.plus.state.cloudHosts[TENANT] = { ...personalCloud, workspaceKind: 'org', members: { [UID]: { status: 'active', role: 'owner' } } };
 
       // 止まったクラウドのホストへのつなぎ直し: 本物の Plus（ランナーの change()）と同じく停止時は relay_host_id を消す（relay_public_key は残る）。
       // それでも relay_public_key から引いて 404（removed）ではなく 503 cloud_host_not_running + Retry-After を返し、起動後は再接続できる
@@ -328,23 +346,29 @@ export default async function (t) {
       t.ok('止まったクラウドのホストの inspect は 200 stopped で relayHostId を載せない',
         stoppedInspect.status === 200 && stoppedInspect.body?.state === 'stopped' && stoppedInspect.body?.relayHostId === undefined,
         JSON.stringify(stoppedInspect));
-      const stoppedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      const stoppedRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', kp);
       t.ok('止まったクラウドのホスト（relay_host_id なし）の cloud-relay-ticket は 404 ではなく 503 cloud_host_not_running（Retry-After 付き）',
         stoppedRelay.status === 503 && stoppedRelay.body?.error?.code === 'cloud_host_not_running'
           && Boolean(stoppedRelay.headers.get('retry-after')), JSON.stringify({ status: stoppedRelay.status, body: stoppedRelay.body }));
       Object.assign(h.plus.state.cloudHosts[TENANT], { state: 'starting', relay_host_id: null, hostId: null });
-      const startingRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      const startingInspect = await fetch(`${h.plus.url}/v1/tenants/${TENANT}/cloud-host`, {
+        headers: { authorization: `Bearer ${oldToken}` },
+      }).then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
+      t.ok('起動中のクラウドのホストの inspect は本物と同じ 202 starting で relayHostId を載せない',
+        startingInspect.status === 202 && startingInspect.body?.state === 'starting' && startingInspect.body?.relayHostId === undefined,
+        JSON.stringify(startingInspect));
+      const startingRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', kp);
       t.ok('起動中のクラウドのホスト（relay_host_id なし）も 503 cloud_host_not_running を返す',
         startingRelay.status === 503 && startingRelay.body?.error?.code === 'cloud_host_not_running',
         JSON.stringify({ status: startingRelay.status, body: startingRelay.body }));
       h.plus.state.cloudHosts[TENANT].revoked = true;
-      const revokedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
-      t.ok('失効したクラウドのホストは 503 ではなく 404 not_found を返す',
-        revokedRelay.status === 404 && revokedRelay.body?.error?.code === 'not_found',
+      const revokedRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', kp);
+      t.ok('失効したクラウドのホストは 503 ではなく本文の無い 404 を返す（unknown host）',
+        revokedRelay.status === 404 && revokedRelay.body === null,
         JSON.stringify({ status: revokedRelay.status, body: revokedRelay.body }));
       h.plus.state.cloudHosts[TENANT].revoked = false;
       Object.assign(h.plus.state.cloudHosts[TENANT], { state: 'running', relay_host_id: h.identity.hostId, hostId: h.identity.hostId });
-      const resumedRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', kp);
+      const resumedRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', kp);
       const d3 = await within(connectDevice(creds, { extraHeaders: { 'x-pleiad-ticket': resumedRelay.body.relay } }), 15_000, '停止後の再起動で再接続');
       t.ok('クラウドのホストが再び running になれば cloud-relay-ticket でつなぎ直せる', Boolean(d3?.hello), JSON.stringify(d3?.hello));
       d3.close();
@@ -352,7 +376,7 @@ export default async function (t) {
       // 鍵を知らないスマホが、受け入れの切符なし（中継の切符だけ）で hello を送ると update_required で断られる（plus-link.mjs）
       const beforeRows = (await h.rows()).length;
       const strangerKp = generateKeyPair();
-      const strangerRelay = await takeCloudTicket(oldToken, 'cloud-relay-ticket', strangerKp);
+      const strangerRelay = await takeCloudTicket(freshToken, 'cloud-relay-ticket', strangerKp);
       t.ok('知らない鍵でも中継の切符だけは取れる（admission は無い）',
         strangerRelay.status === 200 && Boolean(strangerRelay.body?.relay) && strangerRelay.body.admission === undefined, JSON.stringify(strangerRelay));
       const noAdmission = await within(admitDevice({

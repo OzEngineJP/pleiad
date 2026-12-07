@@ -8,7 +8,8 @@ enum ShellTexts {
 
     static var revoked: String { pick("This device was revoked on the host", "この端末はホストで取り消されました") }
     static var hostOffline: String { pick("Can't reach the host", "ホストにつながりません") }
-    static var cloudHostOffline: String { pick("The cloud host is stopped", "クラウドのホストは止まっています") }
+    static var cloudHostOffline: String { pick("The cloud host is stopped or starting", "クラウドのホストは止まっているか、起動中です") }
+    static var cloudPlusBlocked: String { pick("This account can't use the cloud host", "このアカウントではクラウドのホストを使えません") }
     static var reapprove: String { pick("This device needs to be allowed again on the host", "この端末はホストでもう一度の許可が要ります") }
     static var plusBlocked: String { pick("This account can't use the official relay", "このアカウントでは公式の中継を使えません") }
     static var plusLimit: String { pick("This account has reached its limit", "このアカウントの上限に達しています") }
@@ -48,8 +49,12 @@ enum ShellTexts {
              "ホストの Pleiad が起動しているか確かめてください。つながり次第、自動で開きます。")
     }
     static var pageCloudHostOffline: String {
-        pick("Go back and tap \"Try again\" to start it.",
-             "戻って「もう一度」を押すと起こします。")
+        pick("It will open automatically once connected. If it stays stopped, go back and tap \"Try again\".",
+             "つながり次第、自動で開きます。止まったままなら、戻って「もう一度」を押してください。")
+    }
+    static var pageCloudPlusBlocked: String {
+        pick("Check your subscription, then go back and tap \"Try again\".",
+             "契約を確かめてから、戻って「もう一度」を押してください。")
     }
     static var pageOffline: String {
         pick("Can't reach the relay. Check your network. This page opens automatically once connected.",
@@ -98,10 +103,12 @@ struct ProxyWords: ProxyTexts {
     }
     func title(_ state: String, cloud: Bool) -> String {
         if cloud && state == "host-offline" { return ShellTexts.cloudHostOffline }
+        if cloud && state == "blocked" { return ShellTexts.cloudPlusBlocked }
         return title(state)
     }
     func body(_ state: String, cloud: Bool) -> String {
         if cloud && state == "host-offline" { return ShellTexts.pageCloudHostOffline }
+        if cloud && state == "blocked" { return ShellTexts.pageCloudPlusBlocked }
         return body(state)
     }
     func tokenRequired() -> String { ShellTexts.tokenRequired }

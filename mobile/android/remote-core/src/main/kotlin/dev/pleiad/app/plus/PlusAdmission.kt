@@ -55,6 +55,8 @@ object PlusAdmission {
     fun ticketError(e: PlusApiError, cloud: Boolean = false): PairError = when {
         (e.status == 401 || e.status == 403) && e.code == "reauth_required" -> PairError("reauth-required", e.code)
         e.status == 426 -> PairError("plus-update", e.code)
+        cloud && e.status == 403 && (e.code == "cloud_phone_unsupported" || e.detail == "cloud_phone_unsupported") -> PairError("plus-update", e.code)
+        cloud && e.status == 403 && (e.code == "cloud_host_role" || e.detail == "cloud_host_role") -> PairError("plus-no-relay", e.code)
         e.status == 404 || (e.status == 403 && e.code == "host_removed") -> PairError("unknown-host", e.code)
         e.status == 403 && (e.code == "account_disabled" || e.code == "not_plus") -> PairError("plus-no-relay", e.code)
         e.status == 503 && (cloud || e.code == "cloud_host_not_running") -> PairError("host-offline", e.code)

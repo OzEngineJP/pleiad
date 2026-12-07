@@ -471,8 +471,8 @@ export function createHistoryApprovalCards({
         if (error?.code !== 'ALREADY_RESOLVED') status = { error: `✕ ${t('chat.browserHandoff.failed', { error: error?.message ?? String(error) })}` };
       } finally {
         busy = false;
-        // 応答を待つ間に一覧から消えていたら（決着の便りが先に届いた）、通知のときと同じ決着で畳む。残っていれば描き直す
-        if (!settled && !foldIfResolved(ev.id) && m.isConnected) paint();
+        // 応答を待つ間に一覧から消えていたら（決着の便りが先に届いた）、通知のときと同じ決着で畳む。失敗を表示中は畳まない
+        if (!settled && (status?.error || !foldIfResolved(ev.id)) && m.isConnected) paint();
       }
     }
     async function copy(address) {
@@ -529,8 +529,8 @@ export function createHistoryApprovalCards({
         else status = { error: `✕ ${t('chat.chromeWait.skipFailed', { error: error?.message ?? String(error) })}` };
       } finally {
         busy = false;
-        // 応答を待つ間に一覧から消えていたら（決着の便りが先に届いた）、通知のときと同じ決着で畳む。残っていれば描き直す
-        if (!settled && !foldIfResolved(ev.id) && m.isConnected) paint();
+        // 応答を待つ間に一覧から消えていたら（決着の便りが先に届いた）、通知のときと同じ決着で畳む。失敗を表示中は畳まない
+        if (!settled && (status?.error || !foldIfResolved(ev.id)) && m.isConnected) paint();
       }
     }
     const timer = setInterval(() => { if (!m.isConnected || settled) clearInterval(timer); else paint(); }, 30_000);
@@ -660,7 +660,8 @@ export function createHistoryApprovalCards({
   // 端末の会話のカード（ev.remote）はホストのオフラインでボタンを止め、ホストで先に答えられたら 1 行に畳む。
   // ホストの側の子のカード（ev.remoteOrigin）は、端末で答えられたら 1 行に畳む（docs/specs/remote-relay.md）。
   const openCards = approvals.open;
-  const alreadyResolved = (err, id) => err?.code === 'ALREADY_RESOLVED' || !approvals.cards.has(id);
+  const isRouterError = err => err?.code === 'unknown-id' || err?.code === 'ambiguous-id' || err?.code === 'no-transport' || Boolean(err?.hostId);
+  const alreadyResolved = (err, id) => err?.code === 'ALREADY_RESOLVED' || (!isRouterError(err) && !approvals.cards.has(id));
   const foldElsewhere = id => openCards.fold(id, { by: 'elsewhere' });
   /**
    * 応答を待つ間に一覧から消えたカードを、通知のときと同じ決着で畳む（web/history-approvals.mjs の takeDeferredFold）。
