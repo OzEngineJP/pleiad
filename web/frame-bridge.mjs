@@ -418,29 +418,33 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (!plusBrowser) frameApi.plus(status);
     },
     startLocal() {
-      if (plusBrowser || !initial || nativeArea(initial.area)) return;
-      if (settingsArea(initial.area)) {
-        if (!visibleSettings(initial.path[0] ?? 'setup')) return;
-      } else if (initial.area !== 'pages' && !frame().areas.some(area => area.id === initial.area)) return;
+      // 画面の下ごしらえの後に URL の # が変わっていることがある（ほかの入口から直接開いたとき）。
+      // 最初に読んだ行き先ではなく、今の # を開く（でないと下の start が古い行き先で # を上書きする）。
+      const route = readFrameRoute(location.hash) ?? initial;
+      if (plusBrowser || !route || nativeArea(route.area)) return;
+      if (settingsArea(route.area)) {
+        if (!visibleSettings(route.path[0] ?? 'setup')) return;
+      } else if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return;
       started = true;
-      void restore(initial).catch(console.error);
+      void restore(route).catch(console.error);
     },
     start({ nativeAlreadyRestored = false } = {}) {
       nativeReady = true;
       if (started) return;
       started = true;
       // Pages・設定から始めても、土台のホストへはつなぐ（PC の窓を戻すには、接続の元のセッションが要る。Bot・Pages・設定もこのホストに働く）
-      if (plusBrowser && initial && !nativeArea(initial.area)) enterHost?.();
+      const route = readFrameRoute(location.hash) ?? initial;
+      if (plusBrowser && route && !nativeArea(route.area)) enterHost?.();
       if (getNativeNavigation?.()) {
-        if (nativeAlreadyRestored && (!initial || nativeArea(initial.area))) {
+        if (nativeAlreadyRestored && (!route || nativeArea(route.area))) {
           commit(selectedNative, { replace: true });
           return;
         }
-        const route = initial ?? (location.hash ? selectedNative : readLegacyFrameRoute(localStorage));
-        void restore(route, { replace: true }).catch(console.error);
+        const next = route ?? (location.hash ? selectedNative : readLegacyFrameRoute(localStorage));
+        void restore(next, { replace: true }).catch(console.error);
         return;
       }
-      if (initial && !(nativeAlreadyRestored && nativeArea(initial.area))) void restore(initial).catch(console.error);
+      if (route && !(nativeAlreadyRestored && nativeArea(route.area))) void restore(route).catch(console.error);
       else commit(selectedNative, { replace: true });
     },
   };
