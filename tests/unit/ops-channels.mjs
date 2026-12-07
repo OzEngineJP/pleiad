@@ -161,6 +161,10 @@ export default async function (t) {
     t.ok('markRead: 画面から。進める向きだけ・at を省けば今', mr.ok && mr.result.readAt === 123456 && (await run(HUMAN, 'channels.markRead', { channelId: cid, at: 5 })).result.readAt === 123456 && (await run(HUMAN, 'channels.markRead', { channelId: cid })).result.readAt > 123456);
     const stop = await run(HUMAN, 'channels.stopThread', { channelId: cid, threadId: byHuman.result.id });
     t.ok('stopThread: 止めた主体（human）が stopped.by に残る', stop.ok && stop.result.stopped.by.kind === 'human');
+    t.ok('stopThread: turns（確かめを開いた時の bot → 開始時刻 ms）を受け取り、数でない・負の値は INVALID',
+      (await run(HUMAN, 'channels.stopThread', { channelId: cid, threadId: byHuman.result.id, turns: { b_owl: 1000 } })).ok
+      && (await run(HUMAN, 'channels.stopThread', { channelId: cid, threadId: byHuman.result.id, turns: { b_owl: 'いつか' } })).code === 'INVALID'
+      && (await run(HUMAN, 'channels.stopThread', { channelId: cid, threadId: byHuman.result.id, turns: { b_owl: -1 } })).code === 'INVALID');
     const stopBot = await run(agent('s_bot'), 'channels.stopThread', { channelId: cid, threadId: byHuman.result.id });
     t.ok('stopThread: bot が止めると bot が残る', stopBot.ok && stopBot.result.stopped.by.botId === 'b_owl');
 

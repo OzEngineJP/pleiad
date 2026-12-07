@@ -272,6 +272,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   const ck = await page.evaluate(() => ({ items: [...document.querySelectorAll('#chThread ul.ck li')].map((li) => li.className), run: document.querySelectorAll('#chThread ul.ck li.cur .run').length, text: document.querySelector('#chThread ul.ck li').textContent }));
   check(ck.items.join() === 'done,done,cur,todo' && ck.run === 1 && ck.text.trim() === 'cart サービスの呼び出しを数える', 'the progress checklist is drawn with ✓ for done, the arc for the current step and rings for the rest');
   await page.locator('#thAbort').click();
+  await page.locator('dialog.abort-confirm button.danger').click();   // 中断は、中断していいか確かめてから止まる
   await page.waitForFunction(() => document.querySelector('#chThread .th-sys-sq'));
   const stopped = await readThread(C.id);
   check(stopped.threads[0].stopped?.by.kind === 'human' && stopped.posts.some((p) => p.author.kind === 'system' && p.state === 'stopped'), 'the ■ stops the thread through channels.stopThread and leaves a system line');

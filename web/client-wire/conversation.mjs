@@ -3,7 +3,7 @@
 import { createHistoryRequests, createHistoryHeader, createMainHistory } from '../conversation-presentation.mjs';
 import { createHistoryBoundaries } from '../history/boundaries.mjs';
 import { createHistoryNavigation } from '../history/navigation.mjs';
-import { mountResumeStrip } from '../generated/react.mjs';
+import { createAbortConfirmation, mountResumeStrip } from '../generated/react.mjs';
 import { createClientWorkStatus } from '../work-status.mjs';
 import { createClientInterrupt } from '../interrupt.mjs';
 import { createSessionAccess, createSessionStore } from '../session-store.mjs';
@@ -85,6 +85,7 @@ export function wireConversation() {
     work: { count: 0, turns: [], subagents: [], background: [] },
     runningIds: new Set(),   // いま走っているセッション（サーバの running が正）
     stopping: new Set(),     // 中断を頼んだが、まだ止まり終えていないセッション（押した瞬間と、サーバの running の stopping）
+    remoteTurnMarks: new Map(),   // 手元以外のホストで走っているターンの印（会話 id -> { hostId, startedAt }。そのホストの running から。中断の確かめが、開いた時の応答を覚えるのに使う）
     bgWaiting: new Map(),    // 裏を待っているセッション -> 待っている本数（running のターン行の phase と background が正）
     waitingIds: new Set(),   // 承認・回答を待っているセッション
     chromeWaitIds: new Set(),
@@ -124,17 +125,22 @@ export function wireConversation() {
     get activity() { return app.activity; },
     get append() { return app.append; },
     authFailureRow: app.authFailureRow,
+    get backgroundItems() { return app.backgroundItems; },
     get belongsHere() { return app.belongsHere; },
     get capsOf() { return app.capsOf; },
     get completionNotifications() { return app.completionNotifications; },
     get controls() { return app.controls; },
     get conversationRequests() { return app.conversationRequests; },
     get conversationSupport() { return app.conversationSupport; },
+    createAbortConfirmation,
+    // 動いている委譲の子の増減の合図（中断の確かめを開いている間、本文の子の数を描き直す）。解除する関数を返す
+    watchBackground: (listener) => { app.channelTaskListeners.add(listener); return () => app.channelTaskListeners.delete(listener); },
     get freshSessionId() { return app.freshSessionId; },
     historyBodies: app.historyBodies,
     mountResumeStrip,
     get outboxes() { return app.outboxes; },
     get promptPlaceholder() { return app.promptPlaceholder; },
+    readRunning: (sessionId) => app.readRunning(sessionId),
     renderSessions: app.renderSessions,
     get retiredHere() { return app.retiredHere; },
     get runtime() { return app.runtime; },
@@ -175,6 +181,14 @@ export function wireConversation() {
   ({
     behindHere: app.behindHere, turnStartHere: app.turnStartHere, syncWaitingStatus: app.syncWaitingStatus, applyRunning: app.applyRunning,
   } = app.status);
+
+  // 中断の返事が無かった後に running を読み直す（返事だけが失われていることがある。web/interrupt.mjs の rereadTurn）
+  const RUNNING_REREAD_TIMEOUT_MS = 10_000;
+  app.readRunning = async (sessionId) => {
+    const work = await app.requestHost('running', {}, { timeoutMs: RUNNING_REREAD_TIMEOUT_MS });
+    app.applyRunning?.(work);
+    return work;
+  };
 
   ({ voiceDelivery: app.voiceDelivery } = app.chatVoice.initVoiceDelivery());
   // 送った直後の仮の添付（messageId -> 添付）。本物の添付が届くまで、吹き出しにその場で出す

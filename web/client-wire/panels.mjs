@@ -8,7 +8,7 @@ import { mountMainConversationDrafts } from '../generated/client-conversation.mj
 import { createClientNativeRoutes } from '../view-address.mjs';
 import { mountClientChannels } from '../channels/index.mjs';
 import { mountClientNotificationInbox } from '../notification-inbox.mjs';
-import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from '../generated/react.mjs';
+import { createAbortConfirmation, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from '../generated/react.mjs';
 import { randomId } from '../dom.mjs';
 import { createClientFramePresentation } from '../ui/data/frame-presentation.mjs';
 import { createConversationPanels } from '../ui/side-tools/conversation-panels.mjs';
@@ -81,6 +81,7 @@ export function wirePanels() {
   ({ botEnablement: app.botEnablement, channelsUi: app.channelsUi } = mountClientChannels({
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
     createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
+    createAbortConfirmation,
     createRoutingCandidateUsage, openRoutineDialog, mountTodoControls, mountTodoRow,
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
     mountTodoMap, mountTodoStack,
