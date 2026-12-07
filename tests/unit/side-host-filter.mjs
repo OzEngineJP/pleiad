@@ -460,4 +460,27 @@ export default async function (t) {
   } finally {
     delEnv.restore();
   }
+
+  // ---- 状態の見出しもホストで絞る（12/7 の不具合）: statusHeadings の hosts は hostId の配列
+  const statusesEnv = installDom({}, { desktop: true });
+  try {
+    const side = createSide({});
+    const merged = mergeHostScoped([
+      { hostId: 'local', statuses: [{ status: '作業中', count: 1, currentCount: 1 }] },
+      { hostId: 'studio', statuses: [{ status: 'レビュー待ち', count: 1, currentCount: 1 }] },
+    ]);
+    side.setDirectory({ hosts: HOSTS, channels: [], bots: [], statusHeadings: merged.statusHeadings });
+    side.setFace('chats');
+    side.render([
+      { id: 's1', status: '作業中', hostId: 'local', lastModified: 2 },
+      { id: 's2', status: 'レビュー待ち', hostId: 'studio', lastModified: 1 },
+    ], { statuses: [{ status: '作業中' }, { status: 'レビュー待ち', kept: true }], threads: [] });
+    const root = statusesEnv.els.get('groups');
+    const names = [];
+    walk(root, (n) => { if (n.classList.contains('grp-name')) names.push(n.textContent); });
+    t.ok('ホストをこの PC に絞っても、この PC に会話がある状態の見出しは残る', names.includes('作業中'), JSON.stringify(names));
+    t.ok('ほかのホストにしか無い状態の見出しは出ない', !names.includes('レビュー待ち'), JSON.stringify(names));
+  } finally {
+    statusesEnv.restore();
+  }
 }
