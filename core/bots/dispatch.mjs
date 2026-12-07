@@ -1295,7 +1295,7 @@ ${text}`;
    * 使える候補があれば休みを解いて true（keep なら解かずに残す）。使用量を読めない候補しか無く tryUnreadable なら、そこで 1 回試すために解く
    */
   async function recheckRest(bot, { tryUnreadable = false, refresh = false, keep = false } = {}) {
-    if (refresh && host?.refreshRouting) { try { await host.refreshRouting(); } catch {} }
+    if (refresh && host?.refreshBotRouting) { try { await host.refreshBotRouting(); } catch {} }
     const next = host?.botSlots?.next ? await host.botSlots.next(bot).catch(() => null) : null;
     if (!next) return false;
     if (next.target) {

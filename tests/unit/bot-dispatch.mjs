@@ -1210,11 +1210,12 @@ export default async function (t) {
         await w.d.onPosted(pWait, w.channel);
         await tick();
         const stopped = w.started.length;
-        w.host.refreshRouting = async () => {};
+        let refreshed = 0;
+        w.host.refreshBotRouting = async () => { refreshed++; };
         w.host.botSlots = { next: async () => ({ target: null, until: resetsAt + 1000 }) };
         const still = await w.d.wakeBot('b_1');
-        t.ok('［再開］: 全部上限なら休んだまま、時刻は候補の記録から求め直す',
-          still.woke === false && still.restingUntil === resetsAt + 1000 && w.started.length === stopped
+        t.ok('［再開］: 全部上限なら休んだまま、時刻は候補の記録から求め直す（使用量も読み直す）',
+          still.woke === false && still.restingUntil === resetsAt + 1000 && w.started.length === stopped && refreshed === 1
           && (await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_wait'), JSON.stringify(still));
         w.host.botSlots = { next: async () => ({ target: { backend: 'fake', model: '' } }) };
         const woke = await w.d.wakeBot('b_1');
@@ -1235,11 +1236,35 @@ export default async function (t) {
         await w.d.onPosted(pTry, w.channel);
         await tick();
         const stopped = w.started.length;
-        w.host.refreshRouting = async () => {};
+        let refreshed = 0;
+        w.host.refreshBotRouting = async () => { refreshed++; };
         w.host.botSlots = { next: async () => ({ target: null, until: null, unknown: true }) };
         const res = await w.d.wakeBot('b_1');
         await until(() => w.started.length > stopped, { label: '読めない候補で 1 回試す' });
-        t.ok('［再開］: 使用量を読めない候補しか無ければ、そこで 1 回だけ試す', res.woke === true && res.restingUntil === null, JSON.stringify(res));
+        t.ok('［再開］: 使用量を読めない候補しか無ければ、そこで 1 回だけ試す（使用量も読み直す）', res.woke === true && res.restingUntil === null && refreshed === 1, JSON.stringify(res));
+      }
+      // 二重送り: ［再開］と使用量の読み直しが同時に来ても、同じ送信待ちは 1 回だけ送る
+      {
+        const w = world('plain');
+        await w.d.turnExtras(w.turn);
+        w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3 * 3600_000 } });
+        await tick();
+        w.turns.delete('s1');
+        const pWait = { ...w.posts[1], id: 'p_wait', text: '@Owl もう一度', mentions: ['b_1'] };
+        w.posts.push(pWait);
+        await w.d.onPosted(pWait, w.channel);
+        await tick();
+        const stopped = w.started.length;
+        // 候補の読みを少し遅らせ、3 つの入口が同じ休みの解ける瞬間に重なるようにする
+        w.host.botSlots = { next: async () => { await sleep(20); return { target: { backend: 'fake', model: '' } }; } };
+        await Promise.all([w.d.wakeBot('b_1'), w.d.wakeBot('b_1'), w.d.recheckResting({ refresh: true })]);
+        await until(() => w.started.length > stopped, { label: '送信待ちを 1 回送る' });
+        await tick();
+        t.ok('二重送り: ［再開］と使用量の読み直しが同時に来ても、同じ送信待ちは 1 回だけ送る',
+          w.started.length === stopped + 1
+          && !(await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_wait'),
+          JSON.stringify(w.started.slice(stopped)));
       }
       // 使用量を読み直したら、休憩中の bot の候補も見直す（古い読みで休んだままにしない）
       {
