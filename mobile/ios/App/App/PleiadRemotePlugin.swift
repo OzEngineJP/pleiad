@@ -458,11 +458,11 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 if (e.status == 401 || e.status == 403) && e.code == "reauth_required" {
                     return ["status": "reauth-required"]
                 }
+                let mapped = InitialHost.cloudFromApi(status: e.status, body: e.body)
+                if mapped.pending { return ["status": "no-host"] }
                 if e.status == 403 && !e.code.isEmpty {
                     return ["status": "unavailable", "code": "plus-no-relay"]
                 }
-                let mapped = InitialHost.cloudFromApi(status: e.status, body: e.body)
-                if mapped.pending { return ["status": "no-host"] }
                 if e.status == 503 && mapped.retryAt != nil && Date() < deadline {
                     Thread.sleep(forTimeInterval: Double(InitialHost.cloudDelayMs(mapped.retryAt)) / 1000)
                     continue

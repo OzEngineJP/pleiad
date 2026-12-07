@@ -72,7 +72,8 @@ export default async function (t) {
   t.ok('iOS のクラウドホストは bootCloud open で removed/blocked/offline/host-offline なら retryNow し、inspect の恒久的な 403 は err.plus-no-relay になる',
     /let px = try device\.open\(hostId, via: "plus"\)[\s\S]*?"blocked"[\s\S]*?px\.retryNow\(\)/.test(plugin)
       && /e\.code == "host-offline"[\s\S]*?"cloud-offline"/.test(plugin)
-      && /e\.status == 403 && !e\.code\.isEmpty[\s\S]*?"plus-no-relay"/.test(plugin));
+      && /e\.status == 403 && !e\.code\.isEmpty[\s\S]*?"plus-no-relay"/.test(plugin)
+      && /if mapped\.pending[\s\S]*?e\.status == 403 && !e\.code\.isEmpty/.test(plugin));
   const proxySwift = read('mobile/ios/remote-core/Sources/PleiadRemote/DeviceProxy.swift');
   const shellTextsSwift = read(`${APP}/ShellTexts.swift`);
   t.ok('iOS 止まったクラウドホストの窓の案内は PC 向けと分け、Android と同じ文言で内部名を出さない',

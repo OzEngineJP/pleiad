@@ -53,7 +53,8 @@ export default async function (t) {
   t.ok('Android のクラウドホストは bootCloud open で removed/blocked/offline/host-offline なら retryNow し、inspect の恒久的な 403 は err.plus-no-relay になる',
     /val px = device\.open\(host\.hostId, "plus"\)[\s\S]*?"blocked"[\s\S]*?px\.retryNow\(\)/.test(plugin)
       && /e\.code == "host-offline"[\s\S]*?"cloud-offline"/.test(plugin)
-      && /e\.status == 403 && e\.code\.isNotEmpty\(\)[\s\S]*?"plus-no-relay"/.test(plugin));
+      && /e\.status == 403 && e\.code\.isNotEmpty\(\)[\s\S]*?"plus-no-relay"/.test(plugin)
+      && /if \(mapped\.pending\)[\s\S]*?e\.status == 403 && e\.code\.isNotEmpty\(\)/.test(plugin));
   const ini = read('mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/plus/InitialHost.kt');
   t.ok('Android の boot: 最初の使える PC（Plus → 自前の中継）→ 無ければ個人ワークスペースのクラウドホスト（cloudPhoneTickets 時のみ）を確認・起こす・待つ',
     /fun boot\(call: PluginCall\)/.test(plugin) && /InitialHost\.choose\(/.test(plugin) && /InitialHost\.cloudAction\(/.test(plugin)
