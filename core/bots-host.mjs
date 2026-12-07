@@ -182,6 +182,8 @@ export function createBotHost(deps) {
   };
   // bots.overview の restingUntil（使用量の上限で休憩中）は dispatch が持つ
   host.restingUntil = (bot) => dispatch.restingUntil(bot);
+  // bots.wake（［再開］）は service → ここ → dispatch の順に届く。service は host だけを見るので、dispatch を作った後で渡す
+  host.wakeBot = (botId) => dispatch.wakeBot(botId);
   // ---- routines（R1）
   const routines = createRoutineService({ dataDir, channels, bots, dispatch, host, emit, clock: routinesClock });
   // ---- memory learner（L1。利用者のルーティン一覧には置かない）
