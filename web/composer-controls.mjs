@@ -486,8 +486,11 @@ function optRow({ key, sel, ic, name, note, two, warn, tag, meta, badge, danger,
   if (disabledReason) {
     r.disabled = true;
     r.setAttribute("aria-disabled", "true");
-    val.append(el("span", "nt", disabledReason));
-    val.classList.add("two");
+    // true は「今は選べない」だけを伝える（理由の文は出さない。待ちの一言を出さない面の読み込み中）
+    if (disabledReason !== true) {
+      val.append(el("span", "nt", disabledReason));
+      val.classList.add("two");
+    }
   } else r.onclick = onPick;
   return r;
 }
@@ -510,12 +513,14 @@ function plist(rows, label) {
 }
 const pnote = (text) => el("p", "pnote", text);
 const inHead = (text) => el("div", "chead inlist", text);
-function skeleton(n, text) {
+/** 読み込み中の骨組み。quiet なら一言を画面に出さず、読み上げの名前（aria-label）にだけ残す（docs/design-system.md「待ちの文言を出さない」） */
+function skeleton(n, text, quiet = false) {
   const box = el("div", "cskel");
   box.setAttribute("role", "status");
   box.setAttribute("aria-busy", "true");
   for (let i = 0; i < n; i++) { const bar = el("span", "cskel-row"); bar.setAttribute("aria-hidden", "true"); box.append(bar); }
-  if (text) box.append(pnote(text));
+  if (text && quiet) box.setAttribute("aria-label", text);
+  else if (text) box.append(pnote(text));
   return box;
 }
 
@@ -760,7 +765,7 @@ function searchBox(ctx, { placeholder, list, commit }) {
 function officialModelView(ctx) {
   const { d } = ctx;
   // 取っている間は、前のエージェントの一覧の代わりに骨組みと一言
-  if (d.modelsPending) return [skeleton(3, t("composer.model.loading"))];
+  if (d.modelsPending) return [skeleton(3, t("composer.model.loading"), Boolean(ctx.quietWait))];
   const models = d.models ?? {};
   const { id: resolved, entry: current } = resolvedModel(models, d.model);
   const selected = ctx.explicitModels ? d.model : resolved;
@@ -865,8 +870,10 @@ function effortRow(d, onPick, control) {
   if (!stops.length || d.effortDisabled) {
     r.setAttribute("aria-disabled", "true");
     const why = d.effortsPending ? t("composer.effort.loading") : d.efforts?.[""]?.reason ?? t("composer.effort.none");
-    const v = el("span", "evalue none", why);
-    v.title = why;
+    // 待ちの一言を出さない面（設定 › 委譲の候補の面）は、場所取りの骨組みを出し、一言は読み上げの名前にだけ残す
+    const quiet = d.effortsPending && control?.quiet;
+    const v = el("span", quiet ? "evalue none rm-skel" : "evalue none", quiet ? "" : why);
+    if (quiet) { v.setAttribute("role", "status"); v.setAttribute("aria-label", why); } else v.title = why;
     r.append(v, endMark(""));
     return r;
   }

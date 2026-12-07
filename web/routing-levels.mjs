@@ -32,11 +32,18 @@ const newId = prefix => `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
 
 
 export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced, save, showMenu, labelOf, modelsOf, modelName,
-  agents = () => [], openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint, loadEfforts, createCandidateUsage, announceOrder = () => {}, refreshUsage = async () => {},
+  agents = () => [], reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint, loadEfforts, createCandidateUsage, announceOrder = () => {}, refreshUsage = async () => {},
   workingDirectory = () => '', allowDefault = false, minCandidates = 0, needsRepaint = () => false }) {
   const ui = { selLv: null, renLv: false, delLv: null, delTo: null };
   let levelMenu = null, activePicker = null, rechecking = '', orderFocus = '';
   const usageByRow = new Map();
+  // 候補の面が一度でも見たものは、あとで一覧から消えても（読み直しの失敗・インストールの確認の揺れ）消さない。
+  // モデルの一覧も面ごとではなくここで持ち、読み直しが失敗しても取れていた一覧を残す
+  const knownBackends = new Set();
+  const catalog = new Map(), catalogFailed = new Set();
+  const keyOf = (backend, account) => JSON.stringify([backend, account]);
+  /** 使用量・インストール・アカウントをまだ読んでいない間（起動の直後。サーバーの usageRead が false）。候補は「使えない」のではなく「未確認」 */
+  const unread = () => getData()?.usageRead === false && getData()?.settings?.enabled !== false;
   const kinds = () => getData()?.settings.kinds ?? [];
   const names = { backend: id => labelOf(id), model: (backend, model, account = '') => model ? modelName(backend, model, account) || model : t('chat.next.useDefault') };
 
@@ -131,13 +138,15 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
    * 登録したアカウントのトークンが無ければ「使えない（認証情報なし） · ログインし直す」
    */
   function candidateUsage(candidate) {
+    // まだ読んでいない間は、使えない・アカウントなしなどの判定を出さず、骨組みの 1 行だけ（読めたら描き直す）
+    if (unread()) return { st: null, lines: [{ pending: true }] };
     const st = stateOf(candidate);
     const parsed = splitCandidate(candidate);
     const join = t('routing.line.join');
     // 互換の接続先は「エージェント · 使用量は読めない」。使えなければ理由と、確認に失敗なら「確認し直す」
     if (parsed.endpoint) {
       const sub = [labelOf(parsed.backend), st && !st.usable ? skipText(st.reason, st.detail) : t('routing.settings.endpointNoUsage')];
-      return { st, lines: [{ text: sub.join(join), recheck: st?.detail === 'check_failed' ? parsed.endpoint : '' }] };
+      return { st, lines: [{ text: sub.join(join), off: Boolean(st && !st.usable), recheck: st?.detail === 'check_failed' ? parsed.endpoint : '' }] };
     }
     const scoped = scopedOf(parsed);
     const sub = scoped ? [] : [labelOf(parsed.backend)];
@@ -151,10 +160,11 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     if (st?.modelNotListed) sub.push(skipText('model_unknown'));
     if (!sub.length) return { st, lines: [] };
     const relogin = scoped && parsed.account && st?.detail === 'no_token' ? parsed.account : '';
-    return { st, lines: [{ text: (st?.modelNotListed ? '⚠ ' : '') + sub.join(join), strong: Boolean(st?.modelNotListed), relogin }] };
+    return { st, lines: [{ text: (st?.modelNotListed ? '⚠ ' : '') + sub.join(join), strong: Boolean(st?.modelNotListed), off: Boolean(st && !st.usable), relogin }] };
   }
   const usageLines = (candidate, lines) => lines.map(line => {
-    const view = { text: line.text, strong: line.strong };
+    if (line.pending) return { pending: true, text: t('routing.settings.loading') };
+    const view = { text: line.text, strong: line.strong, off: line.off };
     if (line.relogin) {
       const { backend } = splitCandidate(candidate);
       view.login = { label: t('routing.settings.relogin'), run: () => openAccount(backend, line.relogin),
@@ -242,7 +252,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     const rows = el('ol', 'rt-cand-list');
     if (lv) rows.setAttribute('aria-label', t('routing.settings.levelCandidates', { name: levelName(lv) }));
     list.forEach((candidate, j) => {
-      const st = stateOf(candidate);
+      const { st, lines } = candidateUsage(candidate);
       const name = candidateName(candidate);
       const row = el('li', 'rt-cand-row' + (st && !st.usable ? ' off' : ''));
       row.dataset.candidate = candidate;
@@ -251,7 +261,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       title.append(el('span', 'rt-n', `${j + 1}.`), candidatePicker(lv, candidate, j));
       const slot = el('div', 'rt-cand-usage');
       const usage = createCandidateUsage(slot);
-      usage.paint(usageLines(candidate, candidateUsage(candidate).lines), t('routing.line.join'));
+      usage.paint(usageLines(candidate, lines), t('routing.line.join'));
       usageByRow.set(row, { slot, ...usage });
       info.append(title, slot);
       const actions = el('div', 'rt-cand-actions');
@@ -412,8 +422,6 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     const list = () => getData().settings.tiers[tier] ?? [];
     const duplicate = id => id !== picker.candidate && list().includes(id);
     const duplicateText = () => t('routing.settings.candidateDuplicate');
-    const catalog = new Map(), catalogFailed = new Set();
-    const keyOf = (backend, account) => JSON.stringify([backend, account]);
     let draft = '', draftEffort, resolvedCapability, effortOptions, effortPending = false, effortFailed = false, loading = false, request = 0;
     const capabilityOf = id => {
       const { backend, account, model, endpoint } = splitCandidate(id);
@@ -432,7 +440,13 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       const { backend, account, model } = splitCandidate(id);
       return [backend, account ?? '', model];
     };
-    const backendIds = () => [...new Set([...agents(), ...getData().candidates.map(c => c.backend)].filter(Boolean))];
+    // 選べるエージェント。今の一覧に無くても、これまでに見たもの・保存した候補にあるものは消さない（選べない理由を添えて残す）
+    const backendIds = () => {
+      for (const id of agents()) knownBackends.add(id);
+      return [...new Set([...knownBackends, ...getData().candidates.map(c => c.backend)].filter(Boolean))];
+    };
+    /** そのエージェント・アカウントのモデルの一覧を、もう読めているか（読めていれば読み直しの間も出し続ける） */
+    const catalogKnown = (backend, account) => catalog.has(keyOf(backend, account ?? ''));
     const accountRows = backend => accountsOf(backend) ?? [{ account: '' }];
     const modelsFor = (backend, account) => catalog.get(keyOf(backend, account)) ?? {};
     const modelIds = models => Object.keys(models).filter(id => id || allowDefault);
@@ -464,21 +478,27 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       return [...new Set([models['']?.resolvesTo, ...modelIds(models)].filter(Boolean))]
         .map(m => candidateOf(backend, m, account)).find(id => !duplicate(id)) ?? null;
     };
+    /** 見えているエージェント・アカウントの組すべてで、モデルの一覧をもう読めているか */
+    const allKnown = () => backendIds().every(backend => accountRows(backend).every(a => catalogKnown(backend, a.account)));
     async function loadCatalog() {
       const serial = ++request;
-      loading = true;
+      for (const id of backendIds()) knownBackends.add(id);
+      // 一覧がまだ無いとき（初めて開く）だけ操作を止めて骨組みを出す。2 回目からは前の一覧のまま操作でき、読み直しは裏で進める
+      loading = !allKnown();
       if (adding) {
         draft = backendIds()[0] ? candidateOf(backendIds()[0], '', '') : '';
         draftEffort = undefined;
       }
       render();
+      // 開くたびにエージェントの一覧も読み直す。失敗・空でも、見たことのあるエージェントは消えない（knownBackends）
+      await Promise.resolve().then(reloadAgents).catch(() => null);
+      if (serial === request && !loading && !allKnown()) { loading = true; render(); }
       await Promise.all(backendIds().flatMap(backend => accountRows(backend).map(async ({ account }) => {
         const models = await modelsOf(backend, account).catch(() => null);
-        if (serial === request) {
-          if (models == null) catalogFailed.add(keyOf(backend, account));
-          else catalogFailed.delete(keyOf(backend, account));
-        }
-        if (serial === request) catalog.set(keyOf(backend, account), models);
+        // 読み直しに失敗した（null）ときは、取れていた一覧を残す（空で上書きしない）。面の操作で読み直しが打ち切られても、取れた一覧は残す
+        if (models == null) { catalogFailed.add(keyOf(backend, account)); return; }
+        catalogFailed.delete(keyOf(backend, account));
+        catalog.set(keyOf(backend, account), models);
       })));
       if (serial !== request) return;
       loading = false;
@@ -580,9 +600,13 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
         : effortOptions ?? {};
       const from = document.activeElement;
       const focusKey = pop.contains(from) ? from.dataset.key : '';
+      const present = new Set(agents());
       const blocked = (kind, value) => {
-        if (loading) return t('composer.model.loading');
+        // 読み込み中は待ちの文言を出さず、行を薄くして選べなくするだけ（骨組みがモデルの欄に出る）
+        if (loading) return true;
         if (kind === 'agent') {
+          // 一覧に今は無いが、前に見た・保存してある候補のエージェント: 消さずに、選べない行として残す
+          if (present.size && !present.has(value)) return t('routing.unavailable.not_installed');
           if (alternatives(value).length) return null;
           return accountRows(value).some(a => Object.keys(modelsFor(value, a.account)).some(Boolean))
             ? duplicateText() : t('routing.settings.noModels');
@@ -622,10 +646,11 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
         if (!model && adding && !loading) { draft = candidateOf(backend, '', a); update(); }
         else change(candidateOf(backend, model, a));
       };
-      renderModel({ pop, explicitModels: true, allowDefault, blocked,
+      const catalogPending = loading && !catalogKnown(backend, account);
+      renderModel({ pop, explicitModels: true, allowDefault, blocked, quietWait: true,
         target: { backend, backendSwitchable: true, backends: backendIds().map(b => ({ id: b, label: labelOf(b) })),
           backendUsage: b => usage(b, undefined, model), backendHasAccounts: b => Boolean(accountsOf(b)),
-          account, model, models: current, modelsPending: loading, endpoint: endpointView,
+          account, model, models: current, modelsPending: catalogPending, endpoint: endpointView,
           accounts: scopedOf({ backend, account: rawAccount }) ? [...new Set([...accountRows(backend).map(a => a.account), account])].filter(value => {
             const available = modelsFor(backend, value);
             return endpoint || value === account || duplicate(candidateOf(backend, model, value))
@@ -636,10 +661,10 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
             return { value, label: accountText(backend, value), usage: usage(backend, value, model),
               conn: ready === false || ready === undefined ? { text: t('routing.unavailable.no_token'), warn: true } : null };
           }) : null,
-          effort: effort.value ?? '', efforts: shownEfforts, effortsPending: effortPending || (loading && !catalogCapability),
+          effort: effort.value ?? '', efforts: shownEfforts, effortsPending: effortPending || (catalogPending && !catalogCapability),
           effortDisabled: !catalogCapability && !effortOptions && !effortPending,
           ...((effortFailed || catalogError) && !catalogCapability ? { efforts: { '': { reason: t('composer.effort.failed') } } } : {}) },
-        effortControl: { label: t('routing.effort.candidateSlider'), follow: adjustable ? { label: t('routing.effort.followConversation'), selected: effort.own === '',
+        effortControl: { label: t('routing.effort.candidateSlider'), quiet: true, follow: adjustable ? { label: t('routing.effort.followConversation'), selected: effort.own === '',
           pick: () => selectEffort('') } : null },
         footer: adding ? () => {
           const b = button(t('routing.settings.candidateConfirm'), () => saveCandidate(id, draftEffort), 'prow rt-picker-confirm');

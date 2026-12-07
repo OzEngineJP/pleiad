@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { appendBounded } from './bounded-log.mjs';
 
 /** @type {Readonly<{ clientMs: number, serverMs: number, loopMs: number, loopWindowMs: number, submitMs: number }>} */
 export const DEFAULT_SLOW_THRESHOLDS = Object.freeze({
@@ -248,7 +248,6 @@ export function createSlowLog({
   const effectiveMaxBytes = Math.max(1024, Math.floor(maxBytes));
 
   let queue = Promise.resolve();
-  let dirReady = false;
   let closed = false;
   let loopMonitor = null;
   let loopTimer = null;
@@ -257,24 +256,7 @@ export function createSlowLog({
   let loopInFlight = null;
   const background = new Map(); // 命令 → { since, repeats, maxMs }（BACKGROUND_COMMANDS のまとめ）
 
-  async function writeBlock(block) {
-    if (!dirReady) {
-      await fs.promises.mkdir(dataDir, { recursive: true });
-      dirReady = true;
-    }
-    const stat = await fs.promises.stat(logPath).catch(() => null);
-    const blockBytes = Buffer.byteLength(block, 'utf8');
-    if (!stat || stat.size + blockBytes <= effectiveMaxBytes) {
-      await fs.promises.appendFile(logPath, block, 'utf8');
-      return;
-    }
-    const prev = await fs.promises.readFile(logPath, 'utf8').catch(() => '');
-    const combined = prev + block;
-    const keepFrom = Math.max(0, combined.length - Math.floor(effectiveMaxBytes / 2));
-    const nl = keepFrom > 0 ? combined.indexOf('\n', keepFrom) : -1;
-    const trimmed = nl >= 0 ? combined.slice(nl + 1) : combined.slice(keepFrom);
-    await fs.promises.writeFile(logPath, trimmed, 'utf8');
-  }
+  const writeBlock = block => appendBounded(logPath, block, effectiveMaxBytes);
 
   function enqueueLines(entries, defaultSource) {
     if (closed || !Array.isArray(entries) || entries.length === 0) return 0;

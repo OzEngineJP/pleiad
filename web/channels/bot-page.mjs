@@ -369,6 +369,7 @@ export function createBotPage(host) {
     labelOf: id => backendLabel(id), modelsOf: (backend, account) => routingModels(backend, account),
     modelName: (backend, model, account) => S.vocab.get(JSON.stringify([backend, account ?? '', botCwd(vm()), '']))?.models?.[model]?.label,
     agents: () => backends().map(b => b.id).filter(id => id !== 'fake'),
+    reloadAgents: () => host.reloadRoutingAgents?.(),
     openAccount: host.openRoutingAccount, openConns: host.openRoutingConnections,
     ...host.routing, createCandidateUsage: host.createRoutingCandidateUsage, workingDirectory: () => botCwd(vm()), announceOrder: msg => { routingStatus.textContent = msg; },
     refreshUsage: refreshRouting, allowDefault: true, minCandidates: 1,

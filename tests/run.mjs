@@ -497,6 +497,8 @@ const SUITES = [
   './unit/server-delegation-retry.mjs',
   // 依頼元が子のエージェント・モデル・思考の強さを pleiad_task_send で替える（走っている子・走っていない子・断る場合・記録）
   './unit/server-delegation-settings.mjs',
+  // 委譲の設定の保存: 古い版の画面からの保存を断る・保存と断りを履歴（routing-history.jsonl）に残す・履歴は上限で古い側を捨てる
+  './unit/server-routing-history.mjs',
   './unit/server-delegation-model-name.mjs',
   // 依頼元が子の Claude のアカウントを pleiad_delegate・pleiad_task_send の account で選ぶ（pleiad_usage の名前・断る場合・次のターンから・記録）
   './unit/server-delegate-account.mjs',
@@ -528,6 +530,8 @@ const SUITES = [
   './unit/delegation-order.mjs',
   // 設定 › 委譲の読み込み: 未読込は偽の OFF でなく場所取り・初回の失敗は再試行・取り直しは前の値のまま
   './unit/delegation-loading.mjs',
+  // 設定 › 委譲の候補: 読む前は場所取り・使えない候補は消さず薄く理由つき・選択パネルは開くたびに読み直しても候補が消えない
+  './unit/delegation-steady.mjs',
   // 設定 › 委譲「委譲先の自動選択に使うキー」: 登録欄を開いたまま別の行を選ぶと畳んで印が動く
   './unit/delegation-key-choice.mjs',
   // Pleiad の指示: 担当によらず届く・依頼元と子で違う・足した指示・既定の編集・前の版のスイッチ・Codex のロード済みスレッド

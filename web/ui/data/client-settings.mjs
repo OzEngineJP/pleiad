@@ -12,6 +12,7 @@ import { createPlusSettings } from '../../plus-settings-source.mjs';
 import { mountHeaderUsage, mountOnboardingCwd, mountPlusApproval } from '../../generated/react.mjs';
 import { authLinks } from '../../auth-links.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
+import { notify } from '../../file-actions.mjs';
 
 export function bindAuthenticationSettingsButton(element, closePops, openSettings) {
   element.onclick = event => {
@@ -50,7 +51,7 @@ export function createClientSettings(dependencies) {
     loadVocab, authListeners, rowAgent, askConnLists, connCounts, checkAuthNow, askLogout,
     toggleAgentConn, connPanel, parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns,
     revealAgentConns,
-    labelOf, plusBrowser, plusHosts
+    labelOf, plusBrowser, plusHosts, reloadBackends
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
     headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
@@ -261,6 +262,10 @@ export function createClientSettings(dependencies) {
         : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
       // 候補に足せるのは有効なエージェント（試験用の fake は出さない）
       agents: () => state.backends.map((b) => b.id).filter((id) => id !== 'fake'),
+      // 候補の面を開くたびにエージェントの一覧を取り直す（最初の 1 回だけだと、後から入れたエージェントが出てこない）
+      reloadAgents: () => reloadBackends?.() ?? null,
+      // 保存を古い画面から断られたときの知らせ（ほかの窓・AI が先に変えていた）
+      notify: text => notify(text),
       // 候補の面の「接続先を管理…」: エージェント設定のそのエージェントの接続先の一覧
       openConns: openAgentConns,
     };

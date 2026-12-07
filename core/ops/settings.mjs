@@ -378,7 +378,7 @@ export const settings = [
       try { return { after: normalizeRoutingSettings(raw, { strict: true }), arg: { patch } }; }
       catch (e) { const why = e instanceof RoutingSettingsError ? t(`routing.settings.${e.code}`, e.detail) : String(e?.message ?? e); throw invalid(ctx, why, why); }
     },
-    write: (ctx, arg) => ctx.writes.routing(arg.patch) }),
+    write: (ctx, arg) => ctx.writes.routing(arg.patch, undefined, { actor: ctx.actor }) }),
   // action は save / toggle / delete / reset / order（core/pleiad-instructions.mjs の changePlyInstructions）。読むのは項目の一覧
   defineSetting({ key: 'plyInstructions', sync: false, reset: false, summary: S('plyInstructions'), risk: 'guarded', schema: loose, writeSchema: z.object({ action: z.enum(['save', 'toggle', 'delete', 'reset', 'order']) }).passthrough(),
     default: [], read: (ctx) => ctx.plyInstructions?.(),
@@ -495,7 +495,7 @@ function scopedCtx(ctx, s, where) {
         return scopedWrites.pref(where, key, value, id);
       },
       compaction: (value) => scopedWrites.compaction(where, value),
-      routing: (patch) => scopedWrites.routing(where, patch),
+      routing: (patch) => scopedWrites.routing(where, patch, { actor: ctx.actor }),
     },
   };
 }
