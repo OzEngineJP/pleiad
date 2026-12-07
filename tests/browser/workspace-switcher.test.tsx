@@ -5,6 +5,8 @@ import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs'
 import { WorkspaceRail } from '../../web/ui/frame/WorkspaceRail';
 import { createWorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
 import { createWorkspaceSwitcher, type WorkspaceItem, type WorkspaceSwitcher } from '../../web/ui/workspace-pages/workspaces';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 
 // The dictionaries are read from disk by the browser build; here the key stands for its text
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
@@ -60,6 +62,24 @@ test('the store reads the host once per ask, and a host without workspaces (the 
   expect(request).toHaveBeenCalledTimes(1);
   expect(store.getState()).toMatchObject({ status: 'ready', current: 'me', email: 'user@example.com' });
   expect(store.scope.getSnapshot()).toBe(0);
+});
+
+test('a local answer because Plus was unreachable is marked unreachable; one because Plus cannot be used is marked offline', async () => {
+  const localAnswer = { key: 'local', current: 'me', items: [personal] };
+  const store = (code: string) => createWorkspaceSwitcher({
+    places: true,
+    requestWorkspace: async (operation: string, input: Record<string, unknown> = {}) => {
+      if (input.place === 'pc') return localAnswer;
+      throw Object.assign(new Error(code), { code });
+    },
+  });
+  const unreachable = store('UNAVAILABLE');
+  await unreachable.refresh();
+  expect(unreachable.getState()).toMatchObject({ status: 'ready', local: true, fallback: 'unreachable', current: 'me' });
+  expect(unreachable.getState().items).toEqual([personal]);
+  const offline = store('UNAUTHORIZED');
+  await offline.refresh();
+  expect(offline.getState()).toMatchObject({ status: 'ready', local: true, fallback: 'offline', current: 'me' });
 });
 
 test('choosing a workspace tells the host and advances the scope so the screen drops what it loaded', async () => {
@@ -538,6 +558,49 @@ test('the rail stops listening to the window when it goes away', async () => {
   view.unmount();
   await act(async () => { fireEvent.focus(window); document.dispatchEvent(new Event('visibilitychange')); });
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+test('a rail that started while Plus was unreachable tries again when the network comes back (no window focus), and the fanout held meanwhile goes to the workspace written locally', async () => {
+  const localAnswer = { key: 'local', current: 'me', items: [personal] };
+  let reachable = false;
+  const transport = {
+    places: true,
+    requestWorkspace: vi.fn(async (_operation: string, input: Record<string, unknown> = {}) => {
+      if (input.place === 'pc') return localAnswer;
+      if (!reachable) throw Object.assign(new Error('unreachable'), { code: 'UNAVAILABLE' });
+      return { key: 'user-1:acme', current: 'acme', email: 'user@example.com', items: [personal, acme] };
+    }),
+  };
+  const store = createWorkspaceSwitcher(transport);
+  const stop = watchCurrentWorkspace(store);
+  try {
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    const actions = createSidebarActions((command: string, args: Record<string, unknown>) => {
+      calls.push({ command, args });
+      // 手元の直接コマンドは、実際に書いたワークスペースを返す（この場面では個人）
+      return Promise.resolve(args.hostId ? {} : { workspaceId: null });
+    }, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'acme' }] }]);
+    const view = rail(store);
+    await act(async () => { await store.ready(); });
+    expect(store.getState()).toMatchObject({ fallback: 'unreachable', current: 'me' });
+    await act(async () => { await actions.createStatus('器'); });
+    const localCall = calls.find(call => call.command === 'createStatus' && !call.args.hostId);
+    expect(localCall?.args).not.toHaveProperty('workspaceId');
+    expect(calls.some(call => call.args.hostId)).toBe(false);
+
+    // 窓の focus ではなく、ネットワークの復帰だけで読み直して ready に戻る
+    reachable = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(store.getState()).toMatchObject({ current: 'acme', fallback: undefined }));
+    });
+    // 貯めた fanout は、手元に書いたワークスペース（個人の null）へ送る
+    await vi.waitFor(() => expect(calls.filter(call => call.args.hostId).map(call => [call.command, call.args.workspaceId, call.args.hostId]))
+      .toEqual([['createStatus', null, 'peer']]));
+    view.unmount();
+  } finally {
+    stop();
+  }
 });
 
 function reader(tenants: unknown[], current: string, href = 'https://plus.example/app?tenant=old&page=p1&view=v1&keep=1#pleiad/pages/p1',

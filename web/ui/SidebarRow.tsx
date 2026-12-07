@@ -12,7 +12,6 @@ export type RowPart = HTMLElement | SVGElement | {
   open: (button: HTMLButtonElement) => void;
 } | {
   folderLabel: string;
-  when: string;
   folderIcon: string | null;
   paths?: string;
   worktree: boolean;
@@ -39,7 +38,6 @@ function renderPart(part: RowPart | string, index: number): ReactNode {
       </svg></span>}
       <span className="thread-work-name">{part.folderLabel}</span>
     </>}
-    <span className="thread-work-when">{part.when}</span>
   </span>;
   if ('menu' in part) return <Button key={index} className="btn btn-icon more-btn row-more" tabIndex={-1}
     title={part.title} aria-label={part.menu} aria-haspopup="menu" draggable={false}

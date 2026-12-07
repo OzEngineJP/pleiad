@@ -35,6 +35,9 @@ export const SHARED_BROWSER_MODULES = [
   // エージェントのロゴと名前の表（client.mjs の loadBackends が setAgentBrands で入れる）と、mark 型ロゴの文書内シンボル。
   // 束ねると React の画面（設定の委譲の候補・文脈の表・作業の一覧など）が空の表を引き、ロゴが全部 ◇、名前が「いずれかのエージェント」になる
   'agent-brands.mjs', 'brand-marks.mjs',
+  // 画面が今選んでいるワークスペース（workspace-client が写し、client.mjs 側の脇の fanout・状態の好みが読む）。
+  // 束ねると束の中に別の写しができ、写した値が client.mjs から見えない
+  'current-workspace.mjs',
 ];
 
 const served = new Set(SERVED_UI_MODULES);

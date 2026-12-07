@@ -331,6 +331,9 @@ const SUITES = [
   './unit/host-scoped-merge.mjs',
   './unit/status-rename-repair.mjs',
   './unit/status-renames.mjs',
+  './unit/statuses-workspaces.mjs',
+  './unit/sidebar-status-workspaces.mjs',
+  './unit/status-workspace-claim.mjs',
   './unit/ops-coverage.mjs',
   // バックエンドの契約: 能力の印の明示・記述・性質ごとの契約の試験・runArgs の絞り込み・配達物の証拠の照らし方・対応表（静的）
   // （全エージェントに共通の試験 backend-common は下: 基本の流れ・中断・エラー・再起動の後の続きと、配達物が届くこと）
@@ -766,6 +769,8 @@ const SUITES = [
   './unit/remote-session-lists.mjs',
   // ほかのホストの会話の行（web/side.mjs・U-5-1）: 同じ id が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・印も書き込みも付けない
   './unit/side-remote-rows.mjs',
+  // 脇の一覧: 面を戻したときのスクロール位置（web/side.mjs）: 下端を超える保存位置は詰めて渡す・reveal が動かした位置を古い保存位置で上書きしない
+  './unit/side-scroll-restore.mjs',
   // 入力欄のモデル・エフォートの一覧（web/composer-vocab.mjs）: 切り替えた直後は前の一覧を出さない・同じ鍵の取得は 1 本・古い取得は混ざらない
   './unit/composer-vocab.mjs',
   // 入力欄の下の帯（git のブランチ・書き込み中）の補足情報（web/composer-aux.mjs）: 確認中・失敗を安全と扱わない・作業場所が同じなら id の変更で消さない
@@ -1052,6 +1057,7 @@ const SUITES = [
   './unit/server-fake.mjs',
   // 状態のグループの名前替え・削除が、500 件より古い会話の会話の側の tag にも届く（fake に記録の無いネイティブの会話を 600 件置く）
   './unit/server-status-rename-all.mjs',
+  './unit/server-status-workspaces.mjs',
   // 本物のサーバー 2 台と sidebar.mjs で状態の自動修復（改名後・付け直し・削除後・オフライン復帰）を確かめる
   './unit/server-status-repair.mjs',
   // 中断の順序（実際の中断が先、Pleiad タスクの後始末は後）と「中断している」の知らせ。fake バックエンドだけ
@@ -1493,6 +1499,10 @@ const SUITES = [
   './unit/thread-tool-reads.mjs',
   // スレッドの入力欄の「子にも許可」（web/channels/child-hosts.mjs）: 描画から取得を始めない・強制の取り直しが失敗したら前の一覧でなく「読めませんでした」・古い返事は捨てる・配線（U-3-3b 後続 11）
   './unit/thread-child-hosts.mjs',
+  // スレッドの「中断」の確かめが数える子の範囲（web/channels/stop-scope.mjs）: このスレッドと派生のスレッド（孫も）の bot の会話。止める側（dispatch の derivedThreads）と揃える
+  './unit/thread-stop-scope.mjs',
+  // 会話を止めたとき取り消しで止まる委譲の範囲（core/task-stop-scope.mjs）: ほかのホストに任せた子（会話の id の無い行）だけが残っても、スレッドの［止める］の確かめは止めるものがあると数える
+  './unit/task-stop-scope.mjs',
   // --- routines (R1・R2・W5、P2) ---
   // ルーティンの式 (R1): 5 欄の cron の解析と次の時刻・毎日/毎週/間隔（時間帯つき）の次の発火・トリガの検査・頻度の目安・イベントの選び方
   './unit/routines-cron.mjs',

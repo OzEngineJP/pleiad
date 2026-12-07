@@ -45,8 +45,10 @@
 //   remove({ channelId, postId }, author): Promise<void>
 //   react({ channelId, postId, emoji, on }, author): Promise<{ reactions: Post['reactions'] }>   … bot の投稿なら hooks.reacted へ渡す
 //   markRead({ channelId, threadId?, at }): Promise<{ readAt: number }> … 指定したスレッド、または投稿一覧の既読を進める
-//   stopThread({ channelId, threadId }, author): Promise<ThreadState>
-//        … stopped: { by, at } を残して channelThread を出し、hooks.stopThread へ渡す（ターンを止める・システムの投稿は S4）
+//   stopThread({ channelId, threadId, turns? }, author): Promise<ThreadState>
+//        … stopped: { by, at } を残して channelThread を出し、hooks.stopThread へ渡す（ターンを止める・システムの投稿は S4）。
+//          turns（botId → 開始時刻 ms。確かめを開いた時に走っていたターン）を添えると、先に hooks.stopTargets で止めるものがまだあるかを確かめ、
+//          無ければ（終わった・別の応答に替わった）何も残さず今の ThreadState を返す
 //   mentionsOf(text, author?): Promise<string[]>                          … text の @ を解いた bot の id（'you' も入る）。post の mentions と同じ解き方
 //   threads: { get(channelId, threadId): Promise<ThreadState|null>, list(channelId?): Promise<ThreadState[]>, update(channelId, threadId, patch | fn): Promise<ThreadState> }
 //        … update は threads.mjs と同じ。channelThread を出す
@@ -864,11 +866,17 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return { readAt: state.readAt };
     },
 
-    async stopThread({ channelId, threadId }, author) {
+    async stopThread({ channelId, threadId, turns }, author) {
       if (!isAuthor(author)) throw invalid('author is invalid');
       await need(channelId);
       const root = (await store.snapshot(channelId)).find((p) => p.id === threadId && p.threadId === null);
       if (!root) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
+      // turns（確かめを開いた時に走っていたターン）を添えた呼び出しは、確かめている間に止めるものが無くなった・別の応答に替わったなら
+      // 何もしない（stopped も「中断しました」も残さず、bot も止めたままにしない）。添えない呼び出しは今までどおり止める。
+      // 何も止めなかったことは stale: true で返す（呼んだ画面が「黙って閉じる」のでなく、応答が替わった・終わったことを知らせられる）
+      if (turns && hooks.stopTargets && !(await hooks.stopTargets({ channelId, threadId, turns: clone(turns) }))) {
+        return { ...((await threadStore.get(channelId, threadId)) ?? emptyThread(channelId, threadId, now())), stale: true };
+      }
       emitThread(await threadStore.update(channelId, threadId, { stopped: { by: clone(author), at: now() } }));
       await hooks.stopThread?.({ channelId, threadId }, clone(author));
       return (await threadStore.get(channelId, threadId));

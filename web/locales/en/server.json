@@ -275,7 +275,8 @@
   "statuses": {
     "renameFromRequired": "Specify the status to rename.",
     "statusRequired": "A status is required.",
-    "groupNameRequired": "A group name is required."
+    "groupNameRequired": "A group name is required.",
+    "workspaceMismatch": "Statuses of a workspace other than this connection's cannot be used."
   },
   "background": {
     "idsRequired": "sessionId and taskId are required.",

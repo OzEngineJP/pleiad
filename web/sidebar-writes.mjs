@@ -3,6 +3,8 @@ import { createSidebarMenus } from './sidebar-menus.mjs';
 import { createMoveLanes, settleAll } from './sidebar-moves.mjs';
 import { familiesOf } from './family.mjs';
 import { currentRows, overlaySessions } from './pending-sidebar.mjs';
+import { migrateStatusPrefs } from './side-status-prefs.mjs';
+import { currentWorkspaceId } from './current-workspace.mjs';
 
 /** Keep sidebar writes, their visible overlays and undo in one controller. */
 export function createSidebarWrites({
@@ -82,7 +84,8 @@ export function createSidebarWrites({
     paint();
     const cancel = pendingAfterDelay(progress);
     try {
-      await actions.renameStatus(from, next);
+      const renamed = await actions.renameStatus(from, next);
+      if (!renamed?.failed) migrateStatusPrefs(from, next, currentWorkspaceId());
       if (disposed) return;
       patch({ rows: sessions().filter(row => row.status === from).map(row => ({ id: row.id, status: next })), existingOnly: true });
       publishStatuses(deleting ? statuses().filter(row => row.status !== from)

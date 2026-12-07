@@ -146,7 +146,7 @@ export function createBotHost(deps) {
         if (!await enablement.allowed()) return;
         noteBrain(args[0], args[1]); return dispatch.onPosted(...args);
       }),
-      reacted: lazy(() => dispatch.onReacted), stopThread: lazy(() => dispatch.stopThread), botPost: lazy(() => dispatch.claimPost),
+      reacted: lazy(() => dispatch.onReacted), stopThread: lazy(() => dispatch.stopThread), stopTargets: lazy(() => dispatch.stopTargets), botPost: lazy(() => dispatch.claimPost),
       async deletingChannel(channelId) {
         await host.deleteChannelSessions(channelId);
         for (const routine of await routines.list()) {

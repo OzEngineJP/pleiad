@@ -25,23 +25,26 @@ const timeOf = (v) => {
   return Number.isFinite(t) ? t : null;
 };
 
-function cleanHostRenames(renames) {
+const workspaceOf = (value, fallback = null) => typeof value === 'string' && value ? value : fallback;
+
+function cleanHostRenames(renames, hostWorkspaceId = null) {
   const out = [];
   for (const r of renames ?? []) {
     const at = timeOf(r?.at);
     if (typeof r?.from !== 'string' || !r.from || at === null || (r.by && r.by !== 'human')) continue;
     const to = typeof r.to === 'string' && r.to ? r.to : null;
-    out.push({ from: r.from, to, at });
+    out.push({ from: r.from, to, at, workspaceId: workspaceOf(r.workspaceId, hostWorkspaceId) });
   }
   return out;
 }
 
-function cleanRecords(hosts) {
+function cleanRecords(hosts, workspaceId) {
   const seen = new Set();
   const out = [];
   for (const host of hosts) {
-    for (const r of cleanHostRenames(host.renames)) {
-      const key = `${r.from}\0${r.to}\0${r.at}`;
+    for (const r of cleanHostRenames(host.renames, host.workspaceId ?? null)) {
+      if (r.workspaceId !== workspaceId) continue;
+      const key = `${r.workspaceId}\0${r.from}\0${r.to}\0${r.at}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(r);
@@ -96,7 +99,8 @@ function hostAlreadyRecorded(ownRenames, from, found) {
     && r.at >= found.at - RECORD_MATCH_SKEW_MS);
 }
 
-export function planStatusRepair(hosts, { targets = null } = {}) {
+export function planStatusRepair(hosts, { targets = null, workspaceId = null } = {}) {
+  const wantedWorkspace = typeof workspaceId === 'string' && workspaceId ? workspaceId : null;
   const list = (Array.isArray(hosts) ? hosts : []).filter((h) => typeof h?.hostId === 'string' && h.hostId);
   const targetSet = targets ? new Set(targets) : null;
   const skipped = [];
@@ -105,12 +109,12 @@ export function planStatusRepair(hosts, { targets = null } = {}) {
     if (host.unreached) skipped.push({ hostId: host.hostId, state: String(host.unreached.state ?? 'error') });
     else usable.push(host);
   }
-  const records = cleanRecords(usable);
+  const records = cleanRecords(usable, wantedWorkspace);
   const actions = [];
   for (const host of usable) {
     if (host.hostId === 'local') continue;
     if (targetSet && !targetSet.has(host.hostId)) continue;
-    const own = cleanHostRenames(host.renames);
+    const own = cleanHostRenames(host.renames, host.workspaceId ?? null).filter((r) => r.workspaceId === wantedWorkspace);
     for (const row of host.statuses ?? []) {
       if (!isPresent(row)) continue;
       const name = typeof row === 'string' ? row : row.status;
@@ -120,7 +124,7 @@ export function planStatusRepair(hosts, { targets = null } = {}) {
       // 記録より後に付け直された・作り直された同じ名前は直さない
       const latest = latestActiveTime(row);
       if (latest !== null && latest > found.at) continue;
-      actions.push({ hostId: host.hostId, from: name, to: found.to });
+      actions.push({ hostId: host.hostId, from: name, to: found.to, workspaceId: wantedWorkspace });
     }
   }
   actions.sort((a, b) => (a.hostId < b.hostId ? -1 : a.hostId > b.hostId ? 1 : a.from < b.from ? -1 : a.from > b.from ? 1 : 0));

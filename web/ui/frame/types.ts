@@ -10,6 +10,8 @@ export interface AppRoute {
 export interface FrameSectionProps {
   path: readonly string[];
   active: boolean;
+  /** 左の一覧の面（'chats' か 'channels'）。一覧の部品を面の間で共有するため、どちらの面かを渡す */
+  face?: 'chats' | 'channels';
   /** target.hostId は、会話の行を開くとき持ち主のホストを決めて渡す（無ければ会話の持ち主の表で決まる） */
   navigate: (path: readonly string[], target?: { hostId?: string }) => void;
   closeList: () => void;

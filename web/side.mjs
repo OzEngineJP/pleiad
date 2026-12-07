@@ -28,7 +28,7 @@ import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
 import { restTime } from './channels/bot-model.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER, threadGroups } from './channels/thread-folders.mjs';
-import { fmt, t } from "./i18n.mjs";
+import { fmt, lang, t } from "./i18n.mjs";
 import { familiesOf } from "./family.mjs";
 import { warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
 import { branchIcon } from "./icons.mjs";
@@ -37,6 +37,8 @@ import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
 import { brandLogoUrl, ensureBrandMark } from "./brand-marks.mjs";
 import { searchAcrossHosts, unreachedLine } from './sidebar-search.mjs';
 import { hostStatusText } from './workspace-hosts.mjs';
+import { currentWorkspaceId, onCurrentWorkspace } from './current-workspace.mjs';
+import { readSidePrefs, statusPrefsOf, withStatusPrefs, onStatusPrefsChanged, SIDE_STORE_KEY } from './side-status-prefs.mjs';
 
 /**
  * エージェントのロゴ（14px）。一覧の行とバックグラウンドのダイアログで使う。ロゴはエージェントの記述の brand（web/agent-brands.mjs）。
@@ -199,23 +201,20 @@ export function sideAddRow(key, label, action) {
 /** 作業ディレクトリの末尾。一覧で場所を見分けるのに足りる最小 */
 const shortDir = (d) => String(d ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() ?? "";
 
-function loadPrefs() {
-  try {
-    const p = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}");
-    return {
-      filter: { backends: Array.isArray(p.filter?.backends) ? p.filter.backends.filter(x => typeof x === "string") : [], dir: p.filter?.dir ?? null, status: "status" in (p.filter ?? {}) ? p.filter.status : undefined,
-        period: PERIODS.includes(p.filter?.period) ? p.filter.period : 0,
-        // ホストの絞り込み（U-4-3）。無ければ端末の既定（undefined）・null はすべて・文字列はそのホスト
-        host: "host" in (p.filter ?? {}) ? (p.filter.host === null ? null : typeof p.filter.host === "string" && p.filter.host ? p.filter.host : undefined) : undefined },
-      collapsed: new Set(Array.isArray(p.collapsed) ? p.collapsed : []),
-      expanded: new Set(Array.isArray(p.expanded) ? p.expanded : []),
-      sort: p.sort === "recent" ? "recent" : "relevance",
-      // 前の版の "home"（チャット見出しの畳み）と chMore・statusMore は読まない。次の保存で消える
-      chCollapsed: new Set((Array.isArray(p.chCollapsed) ? p.chCollapsed : []).filter((k) => k !== "home")),
-    };
-  } catch {
-    return { filter: { backends: [], dir: null, status: undefined, period: 0, host: undefined }, collapsed: new Set(), expanded: new Set(), sort: "relevance", chCollapsed: new Set() };
-  }
+function loadPrefs(workspaceId = null) {
+  const p = readSidePrefs();
+  const scopedStatus = statusPrefsOf(p, workspaceId);
+  return {
+    filter: { backends: Array.isArray(p.filter?.backends) ? p.filter.backends.filter(x => typeof x === "string") : [], dir: p.filter?.dir ?? null, status: scopedStatus.status,
+      period: PERIODS.includes(p.filter?.period) ? p.filter.period : 0,
+      // ホストの絞り込み（U-4-3）。無ければ端末の既定（undefined）・null はすべて・文字列はそのホスト
+      host: "host" in (p.filter ?? {}) ? (p.filter.host === null ? null : typeof p.filter.host === "string" && p.filter.host ? p.filter.host : undefined) : undefined },
+    collapsed: new Set(scopedStatus.collapsed),
+    expanded: new Set(Array.isArray(p.expanded) ? p.expanded : []),
+    sort: p.sort === "recent" ? "recent" : "relevance",
+    // 前の版の "home"（チャット見出しの畳み）と chMore・statusMore は読まない。次の保存で消える
+    chCollapsed: new Set((Array.isArray(p.chCollapsed) ? p.chCollapsed : []).filter((k) => k !== "home")),
+  };
 }
 
 function loadRecentSearches() {
@@ -272,8 +271,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const viewport = createViewport(root);
   const listeners = new AbortController();
   const listen = { signal: listeners.signal };
+  // 面の切り替えで位置を保存するとき、root.scrollTop をその場で読むと、たまった描画の変更を
+  // 同期で確定させてしまう（切り替えのたびに一覧全体のレイアウト）。スクロールの知らせで写しを保つ。
+  let scrollTopNow = root.scrollTop;
+  root.addEventListener("scroll", () => { scrollTopNow = root.scrollTop; }, { ...listen, passive: true });
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
-  const prefs = loadPrefs();
+  let statusWorkspace = currentWorkspaceId();
+  const prefs = loadPrefs(statusWorkspace);
   let frame = null;
   let wait = null;
   const openRow = (id, jump, hostId = null) => {
@@ -307,6 +311,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let activeNodes = new Map();
   let lastSelection = null;
   const offsets = new Map();
+  // channelExtras の節の高さ。offsetHeight をその場で読むと、たまった描画の変更を同期で確定させる
+  // （面の切り替えのたびに一覧全体のレイアウト）。ResizeObserver で写しを保ち、初回だけ仮の値を使う。
+  const extraHeights = new WeakMap();
+  const extraSizes = typeof ResizeObserver === "function" ? new ResizeObserver((entries) => {
+    for (const e of entries) extraHeights.set(e.target, Math.max(32, e.contentRect.height || 32));
+  }) : null;
   const spacer = () => {
     const node = el("div", "side-window-spacer");
     node.setAttribute("aria-hidden", "true");
@@ -407,6 +417,23 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let nextRows = new Map();
   let dirty = true;
 
+  const applyStatusWorkspace = (workspaceId) => {
+    statusWorkspace = workspaceId ?? null;
+    const scoped = statusPrefsOf(readSidePrefs(), statusWorkspace);
+    if (scoped.status === undefined) delete filter.status;
+    else filter.status = scoped.status;
+    collapsed.clear();
+    for (const name of scoped.collapsed) collapsed.add(name);
+    dirty = true;
+    render();
+  };
+  const offCurrentWorkspace = onCurrentWorkspace((workspaceId) => {
+    if ((workspaceId ?? null) !== (statusWorkspace ?? null)) applyStatusWorkspace(workspaceId);
+  });
+  const offStatusPrefsChanged = onStatusPrefsChanged((workspaceId) => {
+    if ((workspaceId ?? null) === (statusWorkspace ?? null)) applyStatusWorkspace(workspaceId);
+  });
+
   const keyed = (node, key) => {
     node.dataset.sideKey = key;
     return node;
@@ -416,15 +443,24 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   const save = () => {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({
-        filter: { backends: filter.backends, dir: filter.dir, ...(filter.status === undefined ? {} : { status: filter.status }), ...(filter.period ? { period: filter.period } : {}),
-          ...(filter.host === undefined ? {} : { host: filter.host }) },
+      const existing = readSidePrefs();
+      const personal = statusPrefsOf(existing, null);
+      const inPersonal = (statusWorkspace ?? null) === null;
+      const filterOut = { backends: filter.backends, dir: filter.dir, ...(filter.period ? { period: filter.period } : {}),
+        ...(filter.host === undefined ? {} : { host: filter.host }) };
+      const statusForLegacy = inPersonal ? filter.status : personal.status;
+      if (statusForLegacy !== undefined) filterOut.status = statusForLegacy;
+      // 前の版の chMore・statusMore などは引き継がない（次の保存で消える）。残すのは他のワークスペースの状態の分だけ
+      const out = withStatusPrefs({
+        ...(existing.workspaces ? { workspaces: existing.workspaces } : {}),
+        filter: filterOut,
         sort: sortMode,
-        collapsed: [...collapsed],
+        collapsed: inPersonal ? [...collapsed] : personal.collapsed,
         chCollapsed: [...chCollapsed],
         // 消えたセッションの id は溜めない（一覧を受け取る前は間引かない）
         expanded: last.sessions.length ? [...expanded].filter((id) => last.sessions.some((s) => s.id === id)) : [...expanded],
-      }));
+      }, statusWorkspace, { status: filter.status, collapsed: [...collapsed] });
+      localStorage.setItem(SIDE_STORE_KEY, JSON.stringify(out));
     } catch { /* 保存できなくても動く */ }
   };
 
@@ -460,23 +496,34 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // ---- ホスト（U-4-3）-----------------------------------------------------
   // 複数のホストの持ち物を 1 つの一覧に混ぜて出す。絞り込みの値は端末ごとに覚える。
-  // filter.host: undefined = 人がまだ選んでいない（デスクトップはこの PC、ブラウザー・携帯はすべて）・null = すべて・文字列 = そのホスト
+  // filter.host: undefined = 人がまだ選んでいない（既定はこの端末のホスト "local"。一覧に無ければすべて）・null = すべて・文字列 = そのホスト
   const hostsNow = () => directory.hosts ?? [];
+  // hostPass は一覧の行ごとに呼ばれる（6933 行のフィクスチャーでは数万回）。hosts は setDirectory で
+  // 差し替わるので、その世代と絞り込みの値が同じ間は前の答えを使う。
+  let directoryGen = 0;
+  let hostFilterCache = { gen: -1, wanted: undefined, value: null };
   function hostFilter() {
     const hosts = hostsNow();
     if (hosts.length < 2) return null;      // ホストが 1 つなら絞っても見た目が変わらない
-    const wanted = filter.host === undefined ? (globalThis.plyDesktop ? "local" : null) : filter.host;
-    if (wanted == null) return null;
-    return hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
+    const wanted = filter.host === undefined ? "local" : filter.host;
+    const cache = hostFilterCache;
+    if (cache.gen === directoryGen && cache.wanted === wanted) return cache.value;
+    const value = wanted == null ? null : hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
+    hostFilterCache = { gen: directoryGen, wanted, value };
+    return value;
   }
   const hostFiltered = () => hostFilter() !== null;
   const hostPass = (hostId) => { const only = hostFilter(); return only == null || (hostId ?? "local") === only; };
-  const hostName = (hostId) => (hostId === "local" ? t("sidebar.filter.thisPc") : hostsNow().find((h) => h.id === hostId)?.name ?? hostId);
-  /** 行の名前に添えるホスト名。2 つ以上のホストで、絞っていないときだけ。デスクトップではこの PC の行には付けない */
+  const hostName = (hostId) => {
+    const known = hostsNow().find((h) => h.id === hostId)?.name;
+    if (known && known !== hostId) return known;
+    return hostId === "local" ? t("sidebar.filter.thisPc") : hostId;
+  };
+  /** 行の名前に添えるホスト名。2 つ以上のホストで、絞っていないときだけ。この端末のホスト（local）の行には付けない */
   function hostSuffix(hostId) {
     const id = hostId ?? "local";
     if (hostsNow().length < 2 || hostFiltered()) return null;
-    if (globalThis.plyDesktop && id === "local") return null;
+    if (id === "local") return null;
     return hostName(id);
   }
   /** 届かないホストの状態の言葉（"MacBook · オフライン"） */
@@ -722,7 +769,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       }), { insert: true, self: s.thread.threadId });
     }
     const threadWork = {
-      folderLabel, when: when.textContent, folderIcon: s.cwd ? FOLDER : null,
+      folderLabel, folderIcon: s.cwd ? FOLDER : null,
       paths: s.workFolders?.join("\n") ?? (s.worktree ? `${s.worktree.origin} · ${s.cwd}` : s.cwd),
       worktree: Boolean(s.worktree && !s.workFolders),
     };
@@ -1197,7 +1244,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const node = channelExtras().find((n) => n?.dataset.sec === sec);
     if (!node) return;
     node.dataset.sideKey ??= `extra:${sec}`;
-    const entry = deferred(node.dataset.sideKey, Math.max(32, node.offsetHeight || 32), () => node);
+    if (!extraHeights.has(node)) { extraHeights.set(node, 32); extraSizes?.observe(node); }
+    const entry = deferred(node.dataset.sideKey, extraHeights.get(node), () => node);
     entry.items = [...node.querySelectorAll('[data-key]')]
       .filter(child => {
         const hidden = child.closest('[hidden]');
@@ -1255,15 +1303,20 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** 今見えている項目（畳んだ状態の中の行は除く）。上から順 */
   const treeItems = () => logicalItems;
+  /**
+   * 指している項目へ送る。動かした位置を返す（分からなければ undefined、送った・送る予定なら null）。
+   * setFace は、これを古い保存位置で virtualizer へ上書きしないための判断に使う。
+   */
   function reveal(entry) {
     if (entry.item.external) {
       const current = activeNodes.get(entry.item.key);
-      if (current) return current.scrollIntoView({ block: "nearest" });
+      if (current) { current.scrollIntoView({ block: "nearest" }); return null; }
       requestAnimationFrame(() => {
         if (activeKey === entry.item.key) activeNodes.get(activeKey)?.scrollIntoView({ block: "nearest" });
       });
+      return viewport.reveal(entry.index) ?? null;
     }
-    viewport.reveal(entry.index);
+    return viewport.reveal(entry.index);
   }
 
   /** 一覧に入ったときに指す項目。開いている会話の行、見えなければ先頭の行 */
@@ -1704,14 +1757,21 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     render();
   }
 
+  // 絞り込みの候補は、一覧のデータが変わらない間（面の切り替えなど）は同じ。行ごとに数え直さない。
+  let filterKindsCache = null;
   function filterKinds() {
+    const cache = filterKindsCache;
+    const hosts = hostsNow();
+    if (cache && cache.sessions === last.sessions && cache.threads === last.threads && cache.statuses === last.statuses
+      && cache.labels === last.backendLabels && cache.hosts === hosts && cache.host === filter.host
+      && cache.desktop === Boolean(globalThis.plyDesktop) && cache.lang === lang) return cache.value;
     const dirs = new Map();
     for (const s of last.sessions) { const dir = s.worktree?.origin ?? s.cwd; if (dir) dirs.set(dir, (dirs.get(dir) ?? 0) + 1); }
     const counts = new Map();
     for (const s of [...last.sessions.filter((s) => !s.bot), ...last.threads]) { const k = statusKey(s); counts.set(k, (counts.get(k) ?? 0) + 1); }
     const agents = new Map(Object.entries(last.backendLabels ?? {}));
     for (const s of last.sessions) if (s.backend && !agents.has(s.backend)) agents.set(s.backend, agentTitle(s.backend));
-    return [
+    const value = [
       { id: "agent", label: t("sidebar.filter.agent"), multi: true, options: [...agents].map(([id, label]) => ({ value: id, label, hint: String(last.sessions.filter(s => s.backend === id).length) })) },
       { id: "folder", label: t("chat.composer.cwd"), allLabel: t("sidebar.filter.all"), options: [...dirs].sort((a, b) => b[1] - a[1]).map(([dir, count]) => ({ value: dir, label: shortDir(dir) || dir, title: dir, hint: String(count) })) },
       { id: "status", label: t("sidebar.filter.status"), allLabel: t("sidebar.filter.all"), options: groupOrder().map((st) => ({ value: st ?? NONE_STATUS_VALUE, label: st ?? t("session.status.none"), hint: String(counts.get(st) ?? 0) })) },
@@ -1728,6 +1788,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         { value: "tools", label: t("sidebar.filter.includeTools") },
       ] },
     ];
+    filterKindsCache = { sessions: last.sessions, threads: last.threads, statuses: last.statuses, labels: last.backendLabels,
+      hosts, host: filter.host, desktop: Boolean(globalThis.plyDesktop), lang, value };
+    return value;
   }
 
   function renderChips() {
@@ -2176,7 +2239,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     });
   }
 
-  $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; save(); render(); };
+  $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.host = null; save(); render(); };
   // ワークスペースを切り替えたら絞り込みを全部外す（前のワークスペースの条件で新しい一覧を隠さない。検索の追加条件も戻す）
   document.addEventListener("pleiad:workspace-switched", () => {
     filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.host = undefined;
@@ -2206,7 +2269,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const side = {
     refreshChannelExtras() { if (face === 'channels' && !skeletal) render(); },
     connectFrameList,
-    frameLists: viewport.createLists(connectFrameList),
+    frameLists: viewport.createLists(connectFrameList, () => scrollTopNow),
     // 骨組みの間は描き直さない（古い空の一覧で骨組みを消さない）。次の render が置き換える
     redraw() { if (dirty && isVisible() && !skeletal) render(); },
     /**
@@ -2331,6 +2394,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       directory = { channels: new Map(channels.map((c) => [dirKey(c.hostId, c.id), c.home ? { ...c, name: t("channels:side.home") } : c])),
         bots: new Map(bots.map((b) => [dirKey(b.hostId, b.id), b])),
         hosts, statusHeadings, unreached, stateOf, botMenu, selected: selected ?? null };
+      directoryGen += 1;
       if (remote) remote.sig = null;   // 検索中ならチャンネルの当たりも取り直す
       render();
       if (before?.size) animateThreadPositions(before);
@@ -2339,7 +2403,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next, { repaint } = {}) {
       if (next === face) return;
-      offsets.set(face, { scrollTop: root.scrollTop, activeKey });
+      offsets.set(face, { scrollTop: scrollTopNow, activeKey, height: viewport.height?.(), count: logicalItems.length });
       face = next;
       if ($("newSession")) $("newSession").hidden = face === "channels";
       const saved = offsets.get(face);
@@ -2348,14 +2412,29 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       renderedRows.clear();
       // 面の切り替えで一覧を 1 回だけ描く。repaint があれば render の代わりに呼ぶ（続けて render すると 2 回描く）
       // repaint は、いま持っている一覧（last）でこの面を描いてよいなら false を返す（選んでいる行が変わっていないとき）
-      if (!repaint || repaint(skeletal ? undefined : last.currentId) === false) render();
-      if (saved) root.scrollTop = saved.scrollTop;
+      const drew = !repaint || repaint(skeletal ? undefined : last.currentId) === false;
+      if (drew) render();
+      // 面を離れている間に一覧が短くなっていると、ブラウザーは保存位置を下端に詰める。
+      // 詰めた後の値を写しにも入れる（virtualizer へ詰める前の値を渡さない）。
+      // 詰めた後の値を写しにも入れ、virtualizer にも先に知らせる（reveal が古い位置を元に動かないように）。
+      if (saved) {
+        // Clamp only when the list really shrank and this face's list was just rendered.
+        // The virtualizer total underestimates the browser content (group chrome is not a
+        // virtual item), so clamping an unchanged list pulls a real bottom position up.
+        const shrunk = drew && logicalItems.length < (saved.count ?? Infinity);
+        const top = shrunk ? Math.min(saved.scrollTop, viewport.maxScroll?.(saved.height) ?? saved.scrollTop) : saved.scrollTop;
+        root.scrollTop = top; scrollTopNow = top; viewport.syncScroll?.(top);
+      }
       // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
+      let revealed;
       if (saved && repaint && !dirty) {
         const selection = logicalItems.find(entry => entry.item.selected);
-        if (selection) reveal(selection);
+        if (selection) revealed = reveal(selection);
       }
-      viewport.syncScroll?.();
+      // reveal が動かしたときは、その位置を写しにする。動かした位置が分からない（外部の行）ときも、
+      // 古い保存位置は渡さない。保存位置が無い面は、今の写しを渡す。
+      if (typeof revealed === "number") scrollTopNow = revealed;
+      else if (!saved) viewport.syncScroll?.(scrollTopNow);
       if (face === "chats") onShown?.();
     },
     get face() { return face; },
@@ -2455,6 +2534,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     closePops,
     dispose() {
       listeners.abort();
+      offCurrentWorkspace();
+      offStatusPrefsChanged();
       remoteSeq++;
       clearTimeout(remoteTimer);
       clearTimeout(partialTimer);

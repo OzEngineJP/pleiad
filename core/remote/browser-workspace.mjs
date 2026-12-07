@@ -22,6 +22,37 @@ export function browserWorkspaceKey(scope) {
   return scope.workspaceKind === 'personal' ? null : scope.tenantId;
 }
 
+// 状態のグループ（statuses.*）は、画面の操作のうち「どのワークスペースの表か」を呼び出しごとに決める。
+// ブラウザー版の接続はその窓のワークスペースで決まる（scope）。scope の無い接続（PC 同士・中継越しの端末）は、
+// すでに全ワークスペースを触れる持ち主の接続なので、送り側が workspaceId（null = 個人・文字列 = 組織）をはっきり渡し、受け側はそれに従う。
+// 受け側が今選んでいるワークスペースに、別の PC の操作が混ざらないようにするため。
+export const STATUS_WORKSPACE_OPS = new Set(['statuses.list', 'statuses.renames', 'statuses.setIcon', 'statuses.create', 'statuses.rename']);
+export const WORKSPACE_MISMATCH = 'WORKSPACE_MISMATCH';
+
+/** 引数の workspaceId（無ければ undefined）。null は個人。型の違う値は resolveStatusWorkspace が断る */
+export function claimedWorkspace(args) {
+  return args && typeof args === 'object' && Object.hasOwn(args, 'workspaceId') ? args.workspaceId : undefined;
+}
+
+/**
+ * 状態の操作が読み書くワークスペースを決める。
+ *   scope    ブラウザー版の接続の scope（無ければ null）。あれば scope で決め、引数の workspaceId が違えば断る
+ *   claimed  送り側が渡した workspaceId（claimedWorkspace の値）
+ *   local    ホストの PC の画面の接続か
+ * scope が無く claimed も無いとき: 画面（local）は今選んでいるワークスペース（返り値の workspaceId が undefined）。
+ * 画面以外の接続（workspaceId を渡さない古い版の端末）は個人として扱い、受け側の選択には従わせない。
+ * 返り値 { ok: true, workspaceId } は null = 個人・文字列 = 組織・undefined = 受け側が選んでいる所。{ ok: false, code } は断る。
+ */
+export function resolveStatusWorkspace({ scope = null, claimed, local = false }) {
+  if (scope) {
+    const key = browserWorkspaceKey(scope);
+    return claimed !== undefined && claimed !== key ? { ok: false, code: WORKSPACE_MISMATCH } : { ok: true, workspaceId: key };
+  }
+  if (claimed === undefined) return { ok: true, workspaceId: local ? undefined : null };
+  if (claimed === null || (typeof claimed === 'string' && claimed)) return { ok: true, workspaceId: claimed };
+  return { ok: false, code: WORKSPACE_MISMATCH };
+}
+
 export function browserPartition(scope) {
   return scope ? JSON.stringify([scope.uid, scope.tenantId]) : null;
 }

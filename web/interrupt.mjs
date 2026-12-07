@@ -1,4 +1,5 @@
 import { ACTIVITY_LABEL } from "./live-turn.mjs";
+import { liveDelegatedCount } from "./background-model.mjs";
 import { el } from "./dom.mjs";
 import { hhmm } from "./client-format.mjs";
 // 中断した会話の見せ方（docs/design-system.md「中断と再開」）。
@@ -16,6 +17,8 @@ import { whenText } from "./schedule-times.mjs";
 export const REASONS = ["user", "update", "quit", "restart", "hostAway", "limit", "auth", "hostRemoved"];
 /** 行の 2 行目に理由の字も出す理由（自分で押した中断ではないもの。モックの場面 5） */
 const META_REASONS = new Set(["update", "quit", "restart", "auth"]);
+/** 中断が入れ替わりで何も止めなかったときの一行（入力欄の上）を出しておく時間 */
+const STOP_NOTE_MS = 6000;
 
 /** 知らない理由・欠けた理由は user と読む（サーバーの abort と同じ） */
 export const reasonOf = (interrupted) => (REASONS.includes(interrupted?.reason) ? interrupted.reason : "user");
@@ -398,30 +401,128 @@ export function createClientInterrupt(dependencies) {
     return Boolean(dependencies.state.current) && dependencies.state.stopping.has(dependencies.state.current);
   }
 
+  // 中断の確かめ（bindStop で作る）。開いた時の会話と、そのとき走っていた応答の印を覚える。
+  // 会話が替わった・止めるものが無くなった・応答が入れ替わったら閉じる
+  let abortConfirm = null;
+  let askedSession = null;
+  let askedTurn = null;
+
+  /** いま見ている会話の、走っているターンの印（サーバーの running のターンの開始時刻。ターンごとに違う）。走っていなければ null */
+  const turnMarkHere = () => {
+    const here = (dependencies.state.work?.turns ?? []).find(dependencies.belongsHere)?.startedAt;
+    // 手元以外のホストの会話は手元の稼働（state.work.turns）に載らない。そのホストの running から覚えた印を使う（web/client-wire/hosts.mjs）。
+    // 無ければ印なし（今までどおり今の応答を止める）
+    return here ?? dependencies.state.remoteTurnMarks?.get(dependencies.state.current)?.startedAt ?? null;
+  };
+
+  function noteFor(sessionId, text) {
+    if (dependencies.state.current !== sessionId) return;
+    const note = dependencies.$("settingsError");
+    if (!note) return;
+    note.textContent = text;
+    setTimeout(() => { if (note.textContent === text) note.textContent = ""; }, STOP_NOTE_MS);
+  }
+
+  /** 入れ替わっていて何も止めなかったことを、入力欄の上の一行で知らせる（黙って閉じない）。まだ応答が走っているなら「もう一度押すと今の応答を止める」、もう無いなら「すでに終わっていた」 */
+  function noteNothingStopped(sessionId) {
+    noteFor(sessionId, isRunningHere() ? t("interrupt.confirm.stale") : t("interrupt.confirm.ended"));
+  }
+
+  /** 中断の要求の返事が無かったとき。返事だけが失われていることがあるので、動いていると決めつけずに読み直した後で出す */
+  function noteStopFailed(sessionId) {
+    noteFor(sessionId, t("interrupt.confirm.failed"));
+  }
+
+  /** 中断の要求の後に running を読み直す。読み直せなければ fresh: false（古い画面の状態で走っていると決めつけない） */
+  async function rereadTurn(sessionId) {
+    if (!dependencies.readRunning) return undefined;
+    try {
+      const work = await dependencies.readRunning(sessionId);
+      return { fresh: true, turn: (work?.turns ?? []).find((turn) => turn?.sessionId === sessionId) ?? null };
+    } catch {
+      return { fresh: false, turn: null };
+    }
+  }
+
   function syncStopAndResume() {
     const running = isRunningHere();
-    dependencies.$("abort").hidden = !(running || isWaitingHere());
+    const stoppable = running || isWaitingHere();
+    dependencies.$("abort").hidden = !stoppable;
+    // 応答が自然に終わった・別の会話に替わった・次の応答に入れ替わったら確かめも閉じる（止めるものが無い・開いた時のものと違うのに「中断する」を押せる状態を残さない）
+    if (abortConfirm?.open && (!stoppable || dependencies.state.current !== askedSession || (askedTurn && turnMarkHere() !== askedTurn))) abortConfirm.close();
     // 受け付けた中断は、止まり終えるまで押し直せない。
     dependencies.$("abort").disabled = running && stoppingHere();
     dependencies.syncWorkStop();
     syncResume();
   }
 
+  /**
+   * 止めるのは今見ているセッションだけ。他のセッションは走らせたままにする。
+   * turn = 確かめを開いた時に走っていたターンの印。サーバーは今走っているターンがこれと違えば（確かめている間に
+   * 終わった・次の応答に替わった）何も止めない。印が無い（走っていない・承認を待っているだけ）ときは今までどおり止める
+   */
+  function stopSession(sessionId, turn = null) {
+    // 画面がもう入れ替わりを知っているなら、頼まない（新しい応答を止めない）。黙って終えず知らせる
+    if (turn && turnMarkHere() !== turn) { noteNothingStopped(sessionId); return; }
+    // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（サーバの running が追って確かめる）。
+    // 承認を待っているだけ（ターンの外）なら止まり終える待ちは無いので印を立てない
+    const running = isRunningHere();
+    if (sessionId && running) {
+      dependencies.state.stopping.add(sessionId);
+      dependencies.syncRunState();
+      dependencies.activity.show(ACTIVITY_LABEL.stopping);
+    }
+    const release = ({ restoreRunning = true } = {}) => {
+      if (sessionId) dependencies.state.stopping.delete(sessionId);
+      dependencies.syncRunState();
+      // 何も止まらなかった（入れ替わり・頼みの失敗）。出した「中断している」を、読み直して走っていると分かったときだけ走っている表示に戻す
+      if (restoreRunning && running && dependencies.state.current === sessionId && isRunningHere()) dependencies.activity.show(ACTIVITY_LABEL.running);
+    };
+    const settleAfterReread = async ({ failed = false, nothingStopped = false } = {}) => {
+      const fresh = await rereadTurn(sessionId);
+      // 返事だけが失われ、サーバーでは中断を受け付けていた: 中断している表示のまま待つ（失敗とは言わない）
+      if (fresh?.fresh && fresh.turn?.stopping) return;
+      const stillRunning = fresh?.fresh ? Boolean(fresh.turn) : null;
+      release({ restoreRunning: stillRunning === true });
+      // 読み直せなかった。走っていると決めつけて戻さないが、出した「中断している」もそのまま残さない
+      if (stillRunning === null && dependencies.state.current === sessionId && dependencies.activity.text === ACTIVITY_LABEL.stopping) dependencies.activity.hide();
+      if (failed) noteStopFailed(sessionId);
+      else if (nothingStopped) noteNothingStopped(sessionId);
+    };
+    dependencies.conversationRequests.abort(sessionId, turn).then(async (result) => {
+      // 返事が壊れている（空・aborted が数でない）。成功とは見なさず、届かなかったときと同じく読み直して失敗を知らせる
+      if (!result || typeof result.aborted !== 'number') { await settleAfterReread({ failed: true }); return; }
+      if (!result.stale) {
+        // 応答のターンは無いが委譲の子や保留だけを止めたときは、何も止まらなかったとは言わない。
+        // それも無ければ「中断している」を残さず、読み直した running で終わり・入れ替わりを知らせる
+        if (result.aborted > 0) return;
+        const stoppedOther = (result.tasks ?? 0) + (result.pausedMessages ?? 0) > 0;
+        await settleAfterReread({ nothingStopped: !stoppedOther });
+        return;
+      }
+      // 画面が知るより先に入れ替わっていた（サーバーは何も止めなかった）。受け付けた見た目を戻し、黙って終えず知らせる。
+      // ほかのホストの会話に覚えた古い印は捨てる（次の押しは印なし = 今の応答を止める。印のせいで何度押しても止まらない、にしない）
+      const marks = dependencies.state.remoteTurnMarks;
+      if (turn && marks?.get(sessionId)?.startedAt === turn) marks.delete(sessionId);
+      release();
+      noteNothingStopped(sessionId);
+    }).catch(() => { settleAfterReread({ failed: true }).catch(() => {}); });
+  }
+
   function bindStop() {
-    // 止めるのは今見ているセッションだけ。他のセッションは走らせたままにする
+    // 押してすぐ止めず、確かめてから止める（押し間違い。スレッドの入力欄と同じ部品）
+    abortConfirm = dependencies.createAbortConfirmation();
     dependencies.$("abort").onclick = () => {
       const sessionId = dependencies.state.current;
-      // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（サーバの running が追って確かめる）。
-      // 承認を待っているだけ（ターンの外）なら止まり終える待ちは無いので印を立てない
-      const running = isRunningHere();
-      if (sessionId && running) {
-        dependencies.state.stopping.add(sessionId);
-        dependencies.syncRunState();
-        dependencies.activity.show(ACTIVITY_LABEL.stopping);
-      }
-      dependencies.conversationRequests.abort(sessionId).catch(() => {
-        if (sessionId) dependencies.state.stopping.delete(sessionId);
-        dependencies.syncRunState();
+      askedSession = sessionId;
+      const turn = sessionId ? turnMarkHere() : null;
+      askedTurn = turn;
+      abortConfirm.ask({
+        opener: dependencies.$("abort"),
+        // 開いている間に子が増減しても、止まる子と本文の数が食い違わない
+        children: () => liveDelegatedCount(dependencies.backgroundItems()),
+        watch: dependencies.watchBackground,
+        confirm: () => stopSession(sessionId, turn),
       });
     };
   }

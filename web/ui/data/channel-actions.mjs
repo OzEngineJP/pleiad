@@ -1,10 +1,11 @@
 /** Create the operations shared by the Channels body and sidebar. */
 export function createChannelActions(request) {
-  const invoke = (op, args = {}) => request('invoke', { op, args });
+  // extra: 操作の入力ではなく、送り先の接続に渡す外側の欄（状態の操作の workspaceId。core/remote/browser-workspace.mjs の resolveStatusWorkspace）
+  const invoke = (op, args = {}, extra = {}) => request('invoke', { ...extra, op, args });
   // ほかのホストの操作（U-4-3）。ルーターが外側の hostId で振り分け、送る前に外す（web/host-router.mjs）。'local' は今の口
-  const invokeOn = (hostId, op, args = {}) => (hostId && hostId !== 'local'
-    ? request('invoke', { op, args, hostId })
-    : request('invoke', { op, args }));
+  const invokeOn = (hostId, op, args = {}, extra = {}) => (hostId && hostId !== 'local'
+    ? request('invoke', { ...extra, op, args, hostId })
+    : request('invoke', { ...extra, op, args }));
   const routing = {
     recheckEndpoint: id => request('compatEndpointRecheck', { id }),
     loadEfforts: args => request('efforts', args),

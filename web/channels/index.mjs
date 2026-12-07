@@ -58,15 +58,18 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const invokeOnBase = typeof host.invokeOn === 'function' ? host.invokeOn : null;
   let viewHostId = null;
   host.invokeBase = invokeBase;
-  host.invokeOn = (hostId, op, args = {}) => {
-    if (!hostId || hostId === 'local') return invokeBase(op, args);
-    if (invokeOnBase) return invokeOnBase(hostId, op, args);
+  // extra: 送り先の接続に渡す外側の欄（状態の操作の workspaceId）。host の口が受けない形（hostConnections の request）には載せない
+  host.invokeOn = (hostId, op, args = {}, extra = {}) => {
+    if (!hostId || hostId === 'local') return invokeBase(op, args, extra);
+    if (invokeOnBase) return invokeOnBase(hostId, op, args, extra);
     if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args);
     throw new Error(`No remote transport for host "${hostId}"`);
   };
   host.invoke = (op, args = {}) => (viewHostId && viewHostId !== 'local'
     ? host.invokeOn(viewHostId, op, args)
     : invokeBase(op, args));
+  // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
+  host.viewHostId = () => viewHostId;
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;

@@ -703,7 +703,11 @@ export const channelOps = [
   defineOp({
     id: 'channels.stopThread', summary: D('stopThread', 'summary'), risk: 'write', modeGate: false,
     riskReason: 'Stopping only narrows what runs: it aborts the bots\' running turns in the thread and keeps them from being woken until a human writes again. It is allowed from a read-only or plan-mode bot',
-    input: z.object({ channelId: channelId('stopThread'), threadId: postId('stopThread', 'threadId') }),
+    input: z.object({
+      channelId: channelId('stopThread'), threadId: postId('stopThread', 'threadId'),
+      // 止めるつもりのターン（確かめを開いた時にスレッドで走っていた bot → 開始時刻 ms。ThreadState.liveSince）。止めるものが無ければ何もしない
+      turns: z.record(z.string().max(200), z.number().int().nonnegative()).optional().describe(D('stopThread', 'turns')),
+    }),
     output: z.unknown(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'stop-thread'], positional: ['channelId', 'threadId'] } },
     handler: async (ctx, args) => run(ctx, async () => ctx.channels.stopThread(args, await authorOf(ctx))),

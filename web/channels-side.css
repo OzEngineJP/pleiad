@@ -138,8 +138,6 @@
   .grp-head:hover > .side-disclosure .side-disclosure-glyph{opacity:0}
 }
 @media (hover:none){
-  .side-disclosure .fam-chev{opacity:1}
-  .side-disclosure .side-disclosure-glyph{opacity:0}
   #groups .status-head :is(.grp-add,.grp-more){visibility:visible;opacity:1}
 }
 @media (prefers-reduced-motion:reduce){.side-disclosure > *{transition:none}}
@@ -218,7 +216,7 @@
 #groups .cs-row .row-t{grid-column:2;grid-row:1}
 
 /* チャンネルの全行で面と右の列を共有する。 */
-#groups .thread-channel{--thread-height:var(--side-row-height);--thread-menu:var(--side-action);--thread-time:36px;--thread-mark:18px}
+#groups .thread-channel{--thread-height:var(--side-row-height);--thread-menu:var(--side-action);--thread-time:minmax(36px,max-content);--thread-mark:18px}
 #groups .thread-channel > .rows,#groups .channel-thread-folder > .rows{padding:0;gap:2px}
 #groups .thread-channel:not(.collapsed){margin-bottom:8px}
 #groups .thread-channel > .rows,#groups .channel-thread-folder:not(.collapsed) > .rows{margin-top:2px}
@@ -243,8 +241,7 @@
 #groups .thread-channel .channel-thread-row .thread-work .wt-ic{display:inline-flex;flex:none}
 #groups .thread-channel .channel-thread-row .thread-work .wt-ic svg.i{width:11px;height:11px}
 #groups .thread-channel .channel-thread-row .thread-work-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#groups .thread-channel .channel-thread-row .thread-work-when{display:none;margin-left:auto;flex:none;white-space:nowrap}
-@media (width > 700px){#groups .thread-channel .channel-thread-row:not(.has-work) .thread-work{display:none}}
+#groups .thread-channel .channel-thread-row:not(.has-work) .thread-work{display:none}
 #groups .channel-thread-face .grp-name{font:inherit;padding:0}
 #groups .channel-folder-icon{justify-self:center}
 #groups .thread-channel .channel-archive-head .grp-name{color:var(--ink-weak)}
@@ -285,17 +282,9 @@
 .thread-channel [data-thread-drop="after"]::after{bottom:0}
 @keyframes thread-insert{from{transform:scaleX(.2)}}
 @media (hover:none){
-  .chsec-head .chsec-chev .fam-chev{opacity:1}
-  .chsec-head .chsec-chev .chsec-ic{opacity:0}
   #groups .thread-channel .row-more{visibility:visible}
 }
-@media (max-width:700px){
-  /* 360 幅の引き出しでは題を 2 行まで見せ、その下にフォルダー名を置く */
-  #groups .thread-channel .row.one.channel-thread-row{--thread-height:48px;--thread-time:0px;height:auto;min-height:48px;padding-block:3px}
-  #groups .thread-channel .channel-thread-row > .thread-text > .row-t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
-  #groups .thread-channel .channel-thread-row .thread-work-when{display:inline}
-  #groups .thread-channel .channel-thread-row > .sidebar-mark-mount:has(> .row-when){visibility:hidden}
-}
+
 @media (prefers-reduced-motion:reduce){
   #groups .thread-channel :is(.channel-thread-face,.channel-thread-row,.channel-folder-icon *, .chsec-chev > *){transition:none}
   #groups .thread-channel [data-thread-drop]::after{animation:none}
@@ -355,20 +344,3 @@ body.channels:not(.settings,.app-area-open) .channels-view{display:flex;flex-dir
 /* 複数のホストの持ち物を混ぜた一覧（U-4-3）。行の名前の横に弱くホスト名、届かないホストは 1 行でその状態 */
 #groups .host-suffix{margin-left:6px;font-weight:400;font-size:var(--side-detail);color:var(--ink-weak);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:50%}
 #groups .grp-name[data-host]::after{content:attr(data-host);margin-left:6px;font-weight:400;font-size:var(--side-detail);color:var(--ink-weak)}
-/* 狭い画面ではホスト名を 2 行目へ（行の高さは中身に合わせる）。
-   名前そのものは 1 行のまま「…」で切る（折り返すと、幅の狭い列で 1 文字ずつ折れて行が縦に伸びる）。
-   高さの規則は、チャンネルの見出しの固定の高さ（上の「#groups .thread-channel :is(.channel-thread-face,…)」）より強く書く。
-   同じ強さだと負けて、行は固定の高さのまま中身だけが次の行へはみ出していた */
-@media (max-width:420px){
-  #groups .host-suffix{display:block;margin-left:0;max-width:100%}
-  #groups .grp-name[data-host]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #groups .grp-name[data-host]::after{display:block;margin-left:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #groups .botsec-head:has(.host-suffix),
-  #groups .thread-channel .channel-thread-face:has(.grp-name[data-host]){height:auto;min-height:var(--side-row-height);padding-block:3px}
-}
-/* 引き出し（700px 以下）の右の列: 空の印・時刻の列に幅を取らせず、名前に幅を回す。
-   文字を大きくしても、右の部品は上限（印 32px・時刻 56px）より広がらない */
-@media (max-width:700px){
-  #groups .thread-channel .channel-thread-face{--thread-mark:fit-content(32px);--thread-time:fit-content(56px);column-gap:4px}
-  #groups .botsec-head{grid-template-columns:20px minmax(0,1fr) fit-content(32px) minmax(0,max-content) var(--side-action);column-gap:4px}
-}

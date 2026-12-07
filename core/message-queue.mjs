@@ -178,9 +178,11 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
   }
   const pause = id => serial(id, async () => {
     const items = await list(id);
-    if (!items.some(item => item.status === 'queued')) return;
+    const count = items.filter(item => item.status === 'queued').length;
+    if (!count) return 0;
     for (const item of items) if (item.status === 'queued') item.status = 'paused';
     await save(id, items);
+    return count;
   });
   /** 条件に合う送信待ち（queued）の項目だけを保留（paused）にする。args（actorUid 等）は変えない */
   const pauseMatching = async match => {

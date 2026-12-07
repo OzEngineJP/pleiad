@@ -247,6 +247,7 @@ async page => {
   await prompt.fill('slow'); await page.locator('#send').click();
   await page.waitForFunction(() => document.querySelector('#abort') && !document.querySelector('#abort').hidden);
   await page.locator('#abort').click();
+  await page.locator('dialog.abort-confirm button.danger').click();   // 中断は、中断していいか確かめてから止まる
   await ready();
   await history(source, d => d.messages.length === 5 && d.messages.at(-1)?.role === 'user');
   const last = page.locator('.m.user').last();

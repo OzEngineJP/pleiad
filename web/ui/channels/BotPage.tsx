@@ -682,7 +682,8 @@ function BotPageInner({ host, mountPoints, bind }: {
     remoteHosts: host.remoteHosts?.() ?? {},
     stateOf: (id: string) => host.hostStateOf?.(id),
   });
-  const createHostLabel = (item: { id: string; name: string }) => item.id === 'local' ? t('sidebar.filter.thisPc') : item.name;
+  // local の名前は生の値を見る（searchHostList の行は名無しだと name に id が入り、item.name では空が取れない）
+  const createHostLabel = (item: { id: string; name: string }) => (item.id === 'local' ? host.localHost?.()?.name : item.name) || t('sidebar.filter.thisPc');
 
   // 作成フロー（3 段）
   const goStep = (step: number) => {

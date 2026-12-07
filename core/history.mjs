@@ -379,14 +379,18 @@ export async function forgetPresents(sessionId) {
  *                              （ネイティブに tag を持てるバックエンドだけ）
  * list はネイティブ一覧の読み方。サーバーは照合済みの一覧（core/session-list.mjs の statusRows）を渡す
  */
-export async function listStatuses(backends = [], { list = (b, limit) => b.listSessions({ limit }), extra = [] } = {}) {
-  const [side, entries, ...lists] = await Promise.all([
+export async function listStatuses(backends = [], { list = (b, limit) => b.listSessions({ limit }), extra = [], workspaceId, workspaceOf = () => null } = {}) {
+  const scoped = workspaceId !== undefined;
+  const wanted = workspaceId ?? null;
+  const inScope = (id) => !scoped || (workspaceOf(id) ?? null) === wanted;
+  const [sideAll, entries, ...lists] = await Promise.all([
     store.getAll().catch(() => ({})),
-    store.getStatusEntries().catch(() => ({})),
+    store.getStatusEntries(scoped ? wanted : null).catch(() => ({})),
     ...backends.map((b) =>
       b.capabilities?.tag ? Promise.resolve().then(() => list(b, 500)).catch(() => []) : Promise.resolve([]),
     ),
   ]);
+  const side = Object.fromEntries(Object.entries(sideAll).filter(([id]) => inScope(id)));
 
   const seen = new Map(); // status -> { status, count, currentCount, firstUsedAt, lastUsedAt, activeAt }
 
@@ -437,7 +441,7 @@ export async function listStatuses(backends = [], { list = (b, limit) => b.listS
   // 2) バックエンドの tag。history に無い分だけ足す（同じ変更を二重に数えない）。今の件数は sidecar が上書きしていない分だけ
   for (const sessions of lists) {
     for (const s of sessions) {
-      if (!s.tag) continue;
+      if (!s.tag || !inScope(s.sessionId ?? s.id)) continue;
       const at = side[s.sessionId]?.statusChangedAt ?? isoOrNull(s.lastModified);
       if (!recorded.get(s.sessionId)?.has(s.tag)) bump(s.tag, at);
       if (!sideHasCurrent.has(s.sessionId)) bumpCurrent(s.tag, at);
