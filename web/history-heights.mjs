@@ -32,6 +32,8 @@ const UNSETTLED = ":scope > .mw:not(.activity):not(.height-ready)";
  */
 export function createHeightSettler({
   log, thread, atBottom, anchorRow,
+  // 行の選び方と、実寸にした印。Chats の会話は .mw、チャンネルのスレッドは .post（web/channels-thread.css）
+  rowSelector = UNSETTLED, readyClass = READY, allSelector = ":scope > .mw",
   requestAnimationFrame: raf = cb => globalThis.requestAnimationFrame(cb),
   idle = idleWhenFree(),
   tailScreens = TAIL_SCREENS, tailMaxRows = TAIL_MAX_ROWS, batch = BATCH, idleBatch = IDLE_BATCH,
@@ -45,14 +47,14 @@ export function createHeightSettler({
   // scrollTop は画面の 1px に丸められる。補正のたびに丸めた分（端数）が積もって位置がずれないよう、丸めきれなかった分は次の補正に足す
   let carry = 0;
 
-  const isSettled = row => row.classList.contains(READY);
+  const isSettled = row => row.classList.contains(readyClass);
 
   /** 全部の発言の行（上から順）。増えたときと外れたときだけ取り直す */
   let allCache = null, allCount = -1;
   function allRows() {
     const count = thread.childElementCount;
     if (!allCache || count !== allCount || !allCache.at(-1)?.isConnected || !allCache[0]?.isConnected) {
-      allCache = [...thread.querySelectorAll(":scope > .mw")];
+      allCache = [...thread.querySelectorAll(allSelector)];
       allCount = count;
     }
     return allCache;
@@ -65,7 +67,7 @@ export function createHeightSettler({
     const pinEnd = atBottom();
     const anchor = pinEnd ? null : anchorRow(allRows());
     const anchorTop = anchor?.getBoundingClientRect().top;
-    for (const row of rows) row.classList.add(READY);
+    for (const row of rows) row.classList.add(readyClass);
     void rows.at(-1).offsetHeight;
     if (pinEnd) { log.scrollTop = log.scrollHeight; carry = 0; }
     else if (anchor?.isConnected) {
@@ -173,7 +175,7 @@ export function createHeightSettler({
       carry = 0;
       active = true;
       allCache = null;
-      const rows = [...thread.querySelectorAll(UNSETTLED)];
+      const rows = [...thread.querySelectorAll(rowSelector)];
       if (!rows.length) return;
       settleTail(rows);
       if (sync) frameWork();

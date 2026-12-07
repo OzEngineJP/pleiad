@@ -1478,6 +1478,8 @@ const SUITES = [
   './unit/thread-deck.mjs',
   // スレッドの投稿の帯（web/channels-thread.css）: 触れている・焦点がある投稿だけ content-visibility を外し、上端からはみ出す帯が上の投稿に隠れない。画面の当たり判定は tests/browser/post-hover-bar.mjs
   './unit/post-hover-bar.mjs',
+  // スレッドを開いた直後の位置（web/scroll-follow.mjs・web/history-heights.mjs）: 本物の画面で一番下（最新の投稿）から始まることを確かめる。B1_BROWSER_TEST=1（tests/browser/thread-open-latest.mjs）
+  './unit/thread-open-latest.mjs',
   // スレッドの作業ログの読み（web/channels/thread-tools.mjs）: 走っている bot の会話は続き・末尾の窓だけを読み、古いターン・窓より長いターンの道具の行は全部読んだときと同じ
   './unit/thread-tool-reads.mjs',
   // スレッドの入力欄の「子にも許可」（web/channels/child-hosts.mjs）: 描画から取得を始めない・強制の取り直しが失敗したら前の一覧でなく「読めませんでした」・古い返事は捨てる・配線（U-3-3b 後続 11）
