@@ -200,6 +200,9 @@ export default async function (t) {
     personalUnavailablePersonalSendsEachOnce,
     legacyPr488GroupCursorsMigration,
     pausedBotResumedKeepsItsCursor,
+    laggingBotDoesNotRewindAdvancedBot,
+    stoppedBeforeCallKeepsCursor,
+    stoppedAfterCallKeepsCursor,
   ];
   for (const fn of cases) {
     try {
@@ -2364,4 +2367,98 @@ function refusingCall(calls, isRefused, refuse) {
     const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
     return { ...out, callId: `call-${calls.length}` };
   };
+}
+
+/**
+ * 後でよい 1: 同じ組に、遅れた bot（止めていた）と先に進んだ bot がいる。
+ * 遅れた bot の未読だけで 1 束が埋まっても、先の bot の位置を reached まで戻さない
+ * （戻すと、先の bot 宛ての投稿を翌晩にもう一度送り、同じ払い先が 2 回払う）
+ */
+async function laggingBotDoesNotRewindAdvancedBot(t) {
+  const rows = [
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  await withLearner(rows, { defaultBackend: 'claude', backends: multiBackends() }, async ({ calls, learner, channels }) => {
+    const room = await channels.create({ name: 'lag-room', members: [FOX, BEAR] }, { kind: 'human' });
+    await channels.post({ channelId: room.id, text: '覚えて: BEAR-POST0 は最初の投稿。', mentions: [BEAR] }, { kind: 'human' });
+    await learner.runNow();
+
+    // FOX を止め、その間に FOX 宛ての未読を 41 件と、先に進んでいる BEAR 宛ての投稿を 1 件置く
+    rows[0].memory.paused = true;
+    for (let i = 1; i <= 41; i++) {
+      await channels.post({ channelId: room.id, text: `覚えて: FOX-POST${i} は箇条書きにしてください。`, mentions: [FOX] }, { kind: 'human' });
+    }
+    await channels.post({ channelId: room.id, text: '覚えて: BEAR-POST1 は結論を先に。', mentions: [BEAR] }, { kind: 'human' });
+    await learner.runNow();   // BEAR だけが全部読み進む
+
+    rows[0].memory.paused = false;
+    await learner.runNow();   // FOX は 40 件で 1 束が埋まる（BEAR の位置より手前）
+    await learner.runNow();   // 翌晩
+
+    const bearSent = learnerItems(calls).filter((item) => item.text.includes('BEAR-POST1'));
+    assert.equal(bearSent.length, 1, '先の bot 宛ての投稿は 1 回だけ送る（位置を戻すと 2 回になる）');
+    const foxSent = learnerItems(calls).filter((item) => /FOX-POST\d+ は/.test(item.text));
+    assert.equal(foxSent.length, 41, '遅れた bot の発言は 41 件とも 1 回ずつ送る');
+  });
+  t.ok('遅れた bot の束が埋まっても、先に進んだ bot の位置を戻さず同じ投稿を送り直さない', true);
+}
+
+/**
+ * 後でよい 2（呼ぶ前）: 束の memory.list の後、ask の直前に OFF にされた。
+ * 位置を進めず、翌晩に同じ束を扱う
+ */
+async function stoppedBeforeCallKeepsCursor(t) {
+  const rows = [{ id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) }];
+  await withLearner(rows, { defaultBackend: 'claude', backends: multiBackends() }, async ({ dir, calls, learner, memory, side }) => {
+    const learnerCalls = () => calls.filter((call) => call.kind === 'learner');
+    await createBotDm(dir, side, FOX, ['覚えて: STOP-BEFORE は一度だけ。']);
+    const originalList = memory.list.bind(memory);
+    let armed = true;
+    memory.list = async (...args) => {
+      const result = await originalList(...args);
+      if (armed) { armed = false; rows[0].memory.paused = true; }
+      return result;
+    };
+
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 0, '呼ぶ前に止まったら AI を呼ばない');
+
+    rows[0].memory.paused = false;
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 1, '翌晩に同じ束を扱う');
+    assert.ok(statementsOf(learnerCalls()[0].prompt).some((item) => item.text.includes('STOP-BEFORE')));
+  });
+  t.ok('呼ぶ前に止まった束は位置を進めず、翌晩に扱う', true);
+}
+
+/**
+ * 後でよい 2（呼んだ後）: 1 回払った後・書く前に OFF にされた。
+ * OFF の後は書かないので、位置も進めず翌晩に払い直す（払った結果は捨てる）
+ */
+async function stoppedAfterCallKeepsCursor(t) {
+  const rows = [{ id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) }];
+  const calls = [];
+  let pauseOnCall = true;
+  await withLearner(rows, {
+    defaultBackend: 'claude',
+    backends: multiBackends(),
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.kind === 'learner' && pauseOnCall) { pauseOnCall = false; rows[0].memory.paused = true; }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: `call-${calls.length}` };
+    },
+  }, async ({ dir, learner, side }) => {
+    const learnerCalls = () => calls.filter((call) => call.kind === 'learner');
+    await createBotDm(dir, side, FOX, ['覚えて: STOP-AFTER は一度だけ。']);
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 1, '1 晩目は 1 回払う');
+
+    rows[0].memory.paused = false;
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 2, '翌晩に同じ束をもう一度払う');
+    assert.ok(statementsOf(learnerCalls()[1].prompt).some((item) => item.text.includes('STOP-AFTER')));
+  });
+  t.ok('呼んだ後に止まった束は位置を進めず、翌晩に払い直して扱う', true);
 }
