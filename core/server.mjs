@@ -13455,7 +13455,7 @@ wss.on("connection", (ws, req) => {
         // 付けない呼び出し（AI の操作・古い画面）は従来どおり通り、履歴に残る
         case 'setDelegationRouting':
           return await routingWrites.exclusive(
-            () => viaOp('settings.set', { key: 'delegationRouting', value: args?.settings }, { shape: () => delegationRoutingState() }),
+            async () => await viaOp('settings.set', { key: 'delegationRouting', value: args?.settings }, { shape: () => delegationRoutingState() }),
             { version: typeof args?.version === 'string' ? args.version : undefined });
         // API キー（設定 › API キー）。値は返さない。入れる・消す・割り当てるのは人だけ（HUMAN_ONLY の秘密の値）。
         // 登録しただけでは送らない。送り始めるのは、通話・自動選択・wait_until の問いに使うキーを選んだとき（setApiKeyUse）と、接続先で選んだとき（compatEndpointSave の keyRef）
