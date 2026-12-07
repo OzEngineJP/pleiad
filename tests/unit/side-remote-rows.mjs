@@ -100,7 +100,9 @@ export default async function (t) {
     const opened = [];
     const events = { hosts: 0, shown: 0 };
     const menus = [];
+    const seen = {};
     const side = createSide({
+      mountSidebarFilter: () => (props) => { seen.value = props; },
       onOpen: (id, jump, hostId) => opened.push({ id, jump, hostId }),
       onHostsChanged: () => { events.hosts++; },
       onShown: () => { events.shown++; },
@@ -110,6 +112,7 @@ export default async function (t) {
     side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
     side.setFace('chats');
     const paint = (currentId, currentHostId) => side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId, currentHostId });
+    seen.value.onChange([]);   // 既定はこの端末のホスト。ほかのホストの行を確かめるため絞り込みを外す
 
     // ---- ほかのホストの行を足す前: この PC の行だけ・今までと同じ
     paint('s1', 'local');
@@ -239,10 +242,12 @@ export default async function (t) {
   // ---- 検索中は一覧を描き直さない（行の入れ替えを後に回す）・ホストが 1 つだけなら出さない
   const searching = installDom();
   try {
-    const side = createSide({ onOpen() {} });
+    const seen = {};
+    const side = createSide({ mountSidebarFilter: () => (props) => { seen.value = props; }, onOpen() {} });
     const root = searching.els.get('groups');
     side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
     side.setFace('chats');
+    seen.value.onChange([]);   // 既定はこの端末のホスト。ほかのホストの行を確かめるため絞り込みを外す
     side.render(LOCAL_ROWS, { statuses: [], threads: [], currentId: 's1' });
     side.setRemoteRows('studio', STUDIO_ROWS);
     t.ok('（準備）検索していなければ、ほかのホストの行が出る', chatRows(root).length === 4);
