@@ -26,10 +26,14 @@ function makeResponse(reply) {
 export const WAKE_READY_LIMIT_MS = 120_000;
 // 起動の途中とみなす状態（cloud-starting は cloud-stopped に畳まれて見える）。これ以外は待たずに結果が出たとみなす
 const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
+// 送る命令（会話を始める・続きを送る）。これらは止まったクラウドを起こして待ってから届ける
+const SENDING = new Set(['newSession', 'sendMessage']);
+// connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
+const CONNECTING_WAIT = new Set(['connecting']);
 
 /** 口が ready になる（または起動の途中をやめる）まで、上限つきで待つ。先に今の状態を見る */
-function awaitReady(connection, limitMs, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-  const settled = () => connection.state === HOST_READY || !STARTING_STATES.has(connection.state);
+function awaitReady(connection, limitMs, { setTimer = setTimeout, clearTimer = clearTimeout, waiting = STARTING_STATES } = {}) {
+  const settled = () => connection.state === HOST_READY || !waiting.has(connection.state);
   if (settled() || typeof connection.onState !== 'function') return Promise.resolve();
   return new Promise((resolve) => {
     let off = () => {};
@@ -94,9 +98,11 @@ export function createHostRouter({
   const secretRequestHosts = createHolders(); // secrets.answerRequest の requestId -> (hostId)
   const shellRunHosts = createHolders();      // shell runId -> (hostId)
 
+  // localHostId ??????????????????????????????????host-connection.mjs ??????
+  const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
   const normalizeHost = (hostId) => {
     if (!hostId || hostId === 'local') return 'local';
-    const localId = localHostId?.() ?? '';
+    const localId = localIdNow();
     return localId && hostId === localId ? 'local' : hostId;
   };
 
@@ -168,19 +174,41 @@ export function createHostRouter({
       && !keepsSourceSession(clean.sourceSessionId, targetHost, { sessionHost: knownHostOfSession })
       ? { ...clean, sourceSessionId: null }
       : clean;
-    if (targetHost === 'local') return localRequestHost(command, payload, options);
-    const connection = hostConnections.hostConnection(targetHost);
-    if (command === 'newSession' && connection.state === 'cloud-stopped') {
-      // 起動には 30 秒より長くかかることがある。起動の終わりまで待ち、送る文は起動の後に届ける
-      onWake('starting');
-      try {
-        await connection.wake().catch(() => {});
-        // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
-        await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
-      } finally {
-        onWake('ready');
+    // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
+    // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
+    async function settleForSend(connection) {
+      if (!SENDING.has(command)) return;
+      if (connection.state === 'cloud-stopped') {
+        onWake('starting');
+        try {
+          // 1 回の送りで起こすのは 1 回まで
+          await connection.wake().catch(() => {});
+          // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
+          await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
+        } finally {
+          onWake('ready');
+        }
+      } else if (connection.state === 'connecting' && connection.cloud) {
+        onWake('starting');
+        try {
+          // connecting が終わるまで待つ（cloud-stopped に落ちたら待ちをやめ、その状態の失敗にする）
+          await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer, waiting: CONNECTING_WAIT });
+        } finally {
+          onWake('ready');
+        }
       }
     }
+    if (targetHost === 'local') {
+      // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける（PC の土台なら起こさない）
+      const local = hostConnections.hostConnection(localIdNow() || 'local');
+      await settleForSend(local);
+      if (local.cloud && local.state !== HOST_READY) {
+        throw failureOf('local', local.state, { message: statusMessage(local.state) });
+      }
+      return localRequestHost(command, payload, options);
+    }
+    const connection = hostConnections.hostConnection(targetHost);
+    await settleForSend(connection);
     if (connection.state !== HOST_READY) {
       const message = statusMessage(connection.state);
       throw failureOf(targetHost, connection.state, {

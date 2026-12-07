@@ -26,6 +26,8 @@ export function wireHosts({ protocolVersion }) {
   app.ownHostId = ownHostId;
   app.hostConnections = createHostConnections({
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
+    // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
+    isCloudHost: hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true,
     onOpen(hostId, connection) {
       if (connection.kind === 'local' || connection.kind === 'base') return;
       let prevState = null;

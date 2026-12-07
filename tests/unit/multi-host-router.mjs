@@ -875,6 +875,215 @@ export default async function (t) {
         && localCalls[1].args.tenantId === '11111111-1111-4111-8111-111111111111' && localCalls[1].args.enabled === true && !('hostId' in localCalls[1].args),
         JSON.stringify({ localCalls, remoteCalls }));
     }
+
+    // ---------------------------------------------------------------- 15. 送るときの起こしと待ち（確かめの直すもの 1〜3）
+    {
+      const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+      const later = (fn, ms = 10) => setTimeout(fn, ms);
+
+      // 15a. ブラウザーの土台が止まったクラウド: 送ると wakeCloud が 1 回だけ走り、ready の後に 1 回だけ届く
+      {
+        const listeners = new Set();
+        const requests = [];
+        const plus = {
+          status: { state: 'cloud-stopped', host: { id: 'cloud1', kind: 'cloud' } },
+          hosts: [{ id: 'cloud1', kind: 'cloud', status: 'offline' }],
+          ready: null, connected: false, wakes: 0,
+          subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+          async wakeCloud() {
+            plus.wakes += 1;
+            plus.status = { ...plus.status, state: 'cloud-starting' };
+            for (const fn of [...listeners]) fn(plus.status);
+            later(() => {
+              plus.status = { ...plus.status, state: 'ready' };
+              plus.hosts = [{ id: 'cloud1', kind: 'cloud', status: 'ready' }];
+              for (const fn of [...listeners]) fn(plus.status);
+            });
+          },
+          async request(command, args) { requests.push({ command, args }); return { sessionId: 'cloud-session' }; },
+        };
+        const connections = createHostConnections({ localHostId: () => 'cloud1', local: plus, plus });
+        const phases = [];
+        const delivered = [];
+        const router = createHostRouter({
+          localHostId: () => 'cloud1',
+          localRequestHost: async (command, args) => {
+            delivered.push({ command, args, state: connections.hostConnection('cloud1').state });
+            return { sessionId: 'cloud-session' };
+          },
+          hostConnections: connections,
+          onWake: phase => phases.push(phase),
+        });
+        const base = connections.hostConnection('cloud1');
+        t.ok('ブラウザーの土台が止まったクラウドの口は cloud-stopped で、クラウドと分かる',
+          base.state === 'cloud-stopped' && base.cloud === true, base.state);
+        const made = await router.requestHost('newSession', { cwd: '/c' });
+        t.ok('ブラウザーで止まったクラウドへ送ると、wakeCloud は 1 回だけで、ready の後に 1 回だけ届く',
+          plus.wakes === 1 && delivered.length === 1 && delivered[0].state === 'ready' && made.sessionId === 'cloud-session',
+          JSON.stringify({ wakes: plus.wakes, delivered: delivered.map(d => d.state) }));
+        t.ok('起こして待つ間は starting → ready の順に知らせる', phases.join(',') === 'starting,ready', phases.join(','));
+        connections.closeAll();
+      }
+
+      // 15b. PC が土台のとき、クラウドの行へ送ると PC ではなくクラウドを起こして届く
+      {
+        const listeners = new Set();
+        const requests = [];
+        const plus = {
+          status: { state: 'ready', host: { id: 'pc1', kind: 'pc' } },
+          hosts: [{ id: 'pc1', kind: 'pc', status: 'online' }, { id: 'cloud1', kind: 'cloud', status: 'offline' }],
+          ready: null, connected: true, wakes: 0,
+          subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+          async wakeCloud() {
+            plus.wakes += 1;
+            plus.status = { ...plus.status, state: 'cloud-starting', host: { id: 'cloud1', kind: 'cloud' } };
+            for (const fn of [...listeners]) fn(plus.status);
+            later(() => {
+              plus.status = { ...plus.status, state: 'ready' };
+              plus.hosts = [{ id: 'pc1', kind: 'pc', status: 'online' }, { id: 'cloud1', kind: 'cloud', status: 'ready' }];
+              for (const fn of [...listeners]) fn(plus.status);
+            });
+          },
+          async request(command, args) { requests.push({ command, args, host: plus.status.host?.id }); return { sessionId: 'cloud-session' }; },
+        };
+        const connections = createHostConnections({ localHostId: () => 'pc1', local: plus, plus });
+        const pc = connections.hostConnection('pc1');
+        const cloud = connections.hostConnection('cloud1');
+        t.ok('PC が土台のとき、PC の口は ready でクラウドではない', pc.state === 'ready' && pc.cloud === false, pc.state);
+        t.ok('PC が土台のとき、クラウドの行は止まったクラウドの口（cloud-stopped・cloud）', cloud.state === 'cloud-stopped' && cloud.cloud === true, cloud.state);
+        const router = createHostRouter({
+          localHostId: () => 'pc1',
+          localRequestHost: async () => { throw new Error('PC の土台へ送ってはいけない'); },
+          hostConnections: connections,
+        });
+        const made = await router.requestHost('newSession', { hostId: 'cloud1', cwd: '/c' });
+        t.ok('PC が土台でも、クラウドの行へ送れば PC ではなくクラウドを起こして届ける',
+          plus.wakes === 1 && requests.filter(r => r.command === 'newSession').length === 1 && requests.find(r => r.command === 'newSession').host === 'cloud1' && made.sessionId === 'cloud-session',
+          JSON.stringify({ wakes: plus.wakes, requests: requests.map(r => r.host) }));
+        connections.closeAll();
+      }
+
+      // 15c. 起動の途中（connecting）のクラウドの口へ続きを送る: 起こさず、ready の後に 1 回だけ届く
+      {
+        const listeners = new Set();
+        const sent = [];
+        let wakes = 0;
+        const conn = {
+          hostId: 'cloud-x', kind: 'base', cloud: true, state: 'connecting',
+          onState(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+          async wake() { wakes += 1; },
+          async command(command, args) { sent.push({ command, args, state: conn.state }); return { ok: true }; },
+        };
+        const phases = [];
+        const router = createHostRouter({
+          localRequestHost: async () => ({ ok: true }),
+          hostConnections: { hostConnection: () => conn },
+          onWake: phase => phases.push(phase),
+        });
+        const pending = router.requestHost('sendMessage', { hostId: 'cloud-x', sessionId: 's1', prompt: 'hello' }).then(() => null, e => e);
+        await tick();
+        t.ok('connecting のクラウドへ送っている間は「起動しています…」を出し、まだ届けない',
+          phases.join(',') === 'starting' && sent.length === 0, JSON.stringify({ phases, sent: sent.length }));
+        conn.state = 'ready';
+        for (const fn of [...listeners]) fn('ready');
+        const connectingErr = await pending;
+        t.ok('connecting のクラウドの口へ送ると、wake は 0 回で ready の後に 1 回だけ届く',
+          connectingErr === null && wakes === 0 && sent.length === 1 && sent[0].state === 'ready' && phases.join(',') === 'starting,ready',
+          JSON.stringify({ wakes, sent: sent.map(s => s.state), phases }));
+
+        // 待つのはクラウドの口だけ。PC の口は今までどおり、待たずに失敗させる
+        const pcConn = {
+          hostId: 'pc-x', kind: 'desktop', cloud: false, state: 'connecting',
+          onState() { return () => {}; },
+          async command() { throw new Error('should not send'); },
+        };
+        const pcRouter = createHostRouter({ localRequestHost: async () => ({}), hostConnections: { hostConnection: () => pcConn } });
+        const pcErr = await pcRouter.requestHost('sendMessage', { hostId: 'pc-x', sessionId: 's1', prompt: 'x' }).then(() => null, e => e);
+        t.ok('connecting の PC の口は今までどおり待たずに失敗する', pcErr?.state === 'connecting', pcErr?.state);
+      }
+
+      // 15d. 止まったクラウドの口へ続きの会話を送る: 1 回だけ起こして待ち、届ける
+      {
+        const listeners = new Set();
+        const sent = [];
+        let wakes = 0;
+        const conn = {
+          hostId: 'cloud-y', kind: 'desktop', cloud: true, state: 'cloud-stopped',
+          onState(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+          async wake() {
+            wakes += 1;
+            later(() => { conn.state = 'ready'; for (const fn of [...listeners]) fn('ready'); });
+          },
+          async command(command, args) { sent.push({ command, args, state: conn.state }); return { ok: true }; },
+        };
+        const router = createHostRouter({ localRequestHost: async () => ({}), hostConnections: { hostConnection: () => conn } });
+        const continueErr = await router.requestHost('sendMessage', { hostId: 'cloud-y', sessionId: 's1', prompt: 'continue' }).then(() => null, e => e);
+        t.ok('止まったクラウドの続きの会話へ送ると、1 回だけ起こして待ち、起動の後に届ける',
+          continueErr === null && wakes === 1 && sent.length === 1 && sent[0].state === 'ready' && sent[0].args.prompt === 'continue',
+          JSON.stringify({ wakes, sent: sent.map(s => s.state) }));
+      }
+
+      // 15e. onWake の配線（client-wire/hosts.mjs）: クラウドの行への送りで「起動しています…」を出し、ready で外す
+      {
+        const prevWindow = globalThis.window;
+        const prevAddEventListener = globalThis.addEventListener;
+        globalThis.window = {};
+        globalThis.addEventListener = () => {};
+        const { app } = await import('../../web/client-app.mjs');
+        const prevApp = { ...app };
+        try {
+          const listeners = new Set();
+          const requests = [];
+          const plus = {
+            status: { state: 'ready', host: { id: 'pc1', kind: 'pc' } },
+            hosts: [{ id: 'pc1', kind: 'pc', status: 'online' }, { id: 'cloud1', kind: 'cloud', status: 'offline' }],
+            ready: null, connected: true, wakes: 0,
+            subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+            async wakeCloud() {
+              plus.wakes += 1;
+              plus.status = { ...plus.status, state: 'cloud-starting', host: { id: 'cloud1', kind: 'cloud' } };
+              for (const fn of [...listeners]) fn(plus.status);
+              later(() => {
+                plus.status = { ...plus.status, state: 'ready' };
+                plus.hosts = [{ id: 'pc1', kind: 'pc', status: 'online' }, { id: 'cloud1', kind: 'cloud', status: 'ready' }];
+                for (const fn of [...listeners]) fn(plus.status);
+              });
+            },
+            async request(command, args) { requests.push({ command, args, host: plus.status.host?.id }); return { sessionId: 'cloud-session' }; },
+          };
+          const composer = [];
+          const localCalls = [];
+          Object.assign(app, {
+            transport: plus,
+            plusHost: plus,
+            requestHost: async (command, args) => { localCalls.push({ command, args }); return { ok: true }; },
+            composerWait: {
+              mode: 'idle',
+              busy(mode) { composer.push(['busy', mode]); this.mode = mode; },
+              idle() { composer.push(['idle']); this.mode = 'idle'; },
+            },
+            approvals: { isReady: () => true, connectHost() {}, disconnectHost() {} },
+            controls: { paint() {} },
+            state: { work: { remoteHosts: {} } },
+          });
+          const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
+          wireHosts({ protocolVersion: 4 });
+          const made = await app.requestHost('newSession', { hostId: 'cloud1', cwd: '/c' });
+          t.ok('onWake の配線: 止まったクラウドへ送ると「起動しています…」を出し、ready で外す',
+            composer.map(c => c.join(':')).join(',') === 'busy:starting,idle',
+            composer.map(c => c.join(':')).join(','));
+          t.ok('onWake の配線: 起こしたクラウドへ 1 回だけ届き、PC の土台へは送らない',
+            plus.wakes === 1 && requests.filter(r => r.command === 'newSession').length === 1 && requests.find(r => r.command === 'newSession').host === 'cloud1' && localCalls.length === 0 && made.sessionId === 'cloud-session',
+            JSON.stringify({ wakes: plus.wakes, requests: requests.map(r => r.host), localCalls: localCalls.length }));
+        } finally {
+          for (const key of Object.keys(app)) delete app[key];
+          Object.assign(app, prevApp);
+          globalThis.window = prevWindow;
+          globalThis.addEventListener = prevAddEventListener;
+        }
+      }
+    }
+
   } finally {
     globalThis.WebSocket = prevWS;
   }

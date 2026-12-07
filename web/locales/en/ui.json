@@ -3096,7 +3096,7 @@
     "hostNotice": {
       "starting": { "title": "Starting the cloud host…" },
       "connecting": { "title": "Connecting…" },
-      "stopped": { "title": "The cloud host is stopped", "body": "No PC is available, so the cloud host has to start before you can use it.", "action": "Start it" },
+      "stopped": { "title": "The cloud host is stopped", "body": "Sending starts it. To read past conversations first, press \"Start it\".", "action": "Start it" },
       "capacity": { "title": "Can't start the cloud host right now", "body": "There's no room for another one. Try starting it again in a little while.", "action": "Start it again" },
       "credit": { "title": "Can't start the cloud host", "body": "This organization is out of credits. Ask an organization admin to add more.", "action": "Start it again" },
       "hostLimit": { "title": "Can't start the cloud host", "body": "This organization is already using as many hosts as it can at once. Stop a host you no longer use, then start it again.", "action": "Start it again" },

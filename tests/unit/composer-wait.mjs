@@ -152,4 +152,31 @@ export default function (t) {
   const missing = ['ja', 'en'].flatMap(lang => { const c = JSON.parse(read(`web/locales/${lang}/ui.json`)).chat.composer; return keys.filter(k => !c[k]).map(k => `${lang}:${k}`); });
   t.ok('文言は ja・en の辞書にある', missing.length === 0, missing.join(' '));
 
+  // 止まったクラウド: 開いただけでは起こさず、送れるように欄を解く（Plus の状態を見張る）
+  {
+    const s = setup();
+    const listeners = new Set();
+    const plus = {
+      status: { state: 'connecting' },
+      subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    };
+    s.w.busy('connect');
+    s.w.watchConnect(plus);
+    t.ok('クラウドの状態がまだ分からない間は、接続待ちのまま（書けない）', s.w.mode === 'connect' && s.prompt.readOnly === true);
+    plus.status = { state: 'cloud-stopped' };
+    for (const fn of [...listeners]) fn(plus.status);
+    t.ok('クラウドが止まっていて PC も無いと分かったら、送れば起こすので欄を書けるようにする',
+      s.w.mode === null && s.prompt.readOnly === false && s.w.accepts());
+    s.w.watchConnect(plus);
+    t.ok('見張りは 1 つだけ（二重に購読しない）', listeners.size === 1);
+    s.w.unwatchConnect();
+    t.ok('外すと購読をやめる', listeners.size === 0);
+  }
+  {
+    const s = setup();
+    s.w.busy('connect');
+    s.w.watchConnect({ status: { state: 'cloud-stopped' }, subscribeStatus: () => () => {} });
+    t.ok('開いた時点で既に止まっていても、同じように欄を書けるようにする', s.w.mode === null && s.prompt.readOnly === false);
+  }
+
 }

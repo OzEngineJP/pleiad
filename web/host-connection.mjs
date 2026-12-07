@@ -127,9 +127,10 @@ async function localHttp(path, { method = 'GET', headers = {}, body = null, sign
  * @param {object | null} [o.plus] createPlusHostTransport の返り値（ブラウザー（Plus）の画面のとき）
  * @param {{ create: (hostId: string) => object | null } | null} [o.desktop] デスクトップの端末内プロキシの口を作る橋
  * @param {(hostId: string, connection: object) => void | null} [o.onOpen] 口が開いたときの通知
+ * @param {(hostId: string) => boolean} [o.isCloudHost] デスクトップの口のホストがクラウドか（main の一覧の印）
  * @param {typeof fetch} [o.fetch] 手元の HTTP 取得に使う fetch
  */
-export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, fetch: send = globalThis.fetch } = {}) {
+export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, isCloudHost = null, fetch: send = globalThis.fetch } = {}) {
   const entries = new Map();
   // Plus のブラウザーでは、この画面の口（local）は土台のクラウドのホストそのもの。土台の実 ID も手元の別名にして 1 つの口にまとめる
   const screenIsBase = Boolean(plus && local === plus);
@@ -140,7 +141,10 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     if (own !== '' && hostId === own) return true;
     return screenIsBase && Boolean(hostId) && hostId === plus.status?.host?.id;
   };
-  const isBase = (hostId) => Boolean(plus && (plus.status?.host?.id === hostId || plus.hosts?.some?.((h) => h.id === hostId && h.kind === 'cloud')));
+  // 土台そのものの行と、土台とは別のクラウドの行を分ける（PC が土台のとき、クラウドの行を PC とみなさない）
+  const isBaseHost = (hostId) => Boolean(plus && plus.status?.host?.id === hostId);
+  const isCloudRow = (hostId) => Boolean(plus && !isBaseHost(hostId) && plus.hosts?.some?.((h) => h.id === hostId && h.kind === 'cloud'));
+  const cloudRowReady = (hostId) => Boolean(plus?.hosts?.some?.((h) => h.id === hostId && (h.status === 'ready' || h.status === 'online')));
 
   function build(hostId) {
     const listeners = new Set();
@@ -196,11 +200,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       };
       sync();
       if (local.subscribeStatus) disposers.push(local.subscribeStatus(sync));
-    } else if (plus && isBase(hostId)) {
+    } else if (plus && (isBaseHost(hostId) || isCloudRow(hostId))) {
       kind = 'base';
       const sync = (status = plus.status) => {
         protocolVersion = plus.ready?.protocolVersion ?? protocolVersion;
-        set(classifyHostState('plus', status.state));
+        // PC が土台のときのクラウドの行は、その行の状態で見せる（止まっていれば cloud-stopped。選んで送れば起こす）
+        set(isCloudRow(hostId) ? (cloudRowReady(hostId) ? HOST_READY : 'cloud-stopped') : classifyHostState('plus', status.state));
         if (state === HOST_READY && !capabilities) loadCapabilities(rawRequest);
       };
       sync();
@@ -238,6 +243,13 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       hostId,
       get kind() { return kind; },
       get state() { return state; },
+      /** この口がクラウドのホストか（止まったクラウドなら、送るときに起こして待つ） */
+      get cloud() {
+        if (kind === 'local') return Boolean(screenIsBase && plus?.status?.host?.kind === 'cloud');
+        if (kind === 'base') return Boolean(isCloudRow(hostId) || plus?.status?.host?.kind === 'cloud');
+        if (kind === 'desktop') return Boolean(isCloudHost?.(hostId));
+        return false;
+      },
       get capabilities() { return capabilities; },
       get protocolVersion() { return protocolVersion; },
       get ready() { return source()?.ready ?? null; },
