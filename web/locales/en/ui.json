@@ -2448,6 +2448,7 @@
     },
     "browserHandoff": {
       "headingMark": "Chrome needs you",
+      "unknownHost": "Couldn't tell which host owns this card, so nothing was sent.",
       "askedLead": "Request from {{agent}} · {{reason}}",
       "reason": {
         "login": "Login",
@@ -2463,6 +2464,7 @@
         "blocking": "Until you allow it, this turn stays paused",
         "allowing": "Connecting to Chrome…",
         "allowFailedNote": "Press Allow in Chrome.",
+        "hostScreenOnly": "Do this on that host PC's screen.",
         "enableQuestion": "Turn on remote debugging in Chrome?",
         "enableExplain": "Pleiad opens Chrome's settings page, turns on \"Allow remote debugging for this browser instance\", and connects. It stays on after Chrome restarts.",
         "enableAllow": "Turn on and connect",

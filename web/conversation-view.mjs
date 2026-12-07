@@ -32,6 +32,7 @@ import { CHILD_MENU } from "./message-actions.mjs";
 import { waitsForNextTurn, injectTaskInstructions } from "./task-instructions.mjs";
 import { revealFold } from "./fold.mjs";
 import { readHistoryUpdate, retainPlan } from "./history-sync.mjs";
+import { createScrollFollow } from "./scroll-follow.mjs";
 
 /**
  * 役ごとの設定。主は今の動きのまま（読むのは child の仕事だけ。主の行は client.mjs の既存の経路が描く）。
@@ -83,60 +84,10 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   const atBottom = () => !replaying && log.scrollHeight - log.scrollTop - log.clientHeight < 40;
 
-  /**
-   * 会話の下端に付いていく（行が伸びて高さが変わる間も、読んでいた下端に居続ける）。
-   * 追従している間に利用者がスクロールし始めたら（ホイール・タッチ・キー）、重なって呼ばれた分も含めてやめる。
-   * 末尾へ戻れば（atBottom）次の出来事からまた付いていく。呼び出しが重なっても追従の繰り返しは 1 本、操作の見張りも 1 組で、終わったら外す
-   */
-  let following = null;
-  function followBottom(ms = 320) {
-    if (replaying) return;
-    const end = performance.now() + ms;
-    if (following) {
-      following.end = Math.max(following.end, end);
-      log.scrollTop = log.scrollHeight;
-      return;
-    }
-    const run = new AbortController();
-    const state = following = { end, run };
-    run.signal.addEventListener("abort", () => { if (following === state) following = null; });
-    for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) log.addEventListener(type, () => run.abort(), { signal: run.signal, passive: true });
-    let lastTop = log.scrollTop;
-    const tick = () => {
-      if (run.signal.aborted) return;
-      if (log.scrollTop < lastTop - 2) return run.abort();
-      log.scrollTop = log.scrollHeight;
-      lastTop = log.scrollTop;
-      if (performance.now() < state.end) requestAnimationFrame(tick);
-      else run.abort();
-    };
-    tick();
-  }
-
-  /**
-   * 末尾へ送り、高さが落ち着くまで末尾に合わせ直す。画面の外の発言は仮の高さで並び（style.css の content-visibility）、
-   * 末尾へ送ったあとに見えた分が本当の高さに伸びるので、1 回送るだけでは末尾から外れる。
-   * 利用者がスクロールし始めたら（ホイール・タッチ・キー）そこでやめる
-   */
-  let settling = null;
-  function scrollToEnd() {
-    settling?.abort();
-    const run = settling = new AbortController();
-    log.scrollTop = log.scrollHeight;
-    for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) log.addEventListener(type, () => run.abort(), { signal: run.signal, passive: true });
-    let last = log.scrollHeight, lastTop = log.scrollTop, calm = 0, frames = 0;
-    const tick = () => {
-      if (run.signal.aborted) return;
-      if (log.scrollTop < lastTop - 2) return run.abort();
-      if (++frames > 60) return run.abort();
-      const height = log.scrollHeight;
-      if (height !== last || !atBottom()) { log.scrollTop = height; last = height; calm = 0; }
-      else if (++calm >= 3) return run.abort();
-      lastTop = log.scrollTop;
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }
+  // 末尾への追従は Chats と同じ部品（web/scroll-follow.mjs）。読み込み中に取り置いた出来事を流し直している間は追わない
+  const scrollFollow = createScrollFollow(log, { atBottom });
+  const followBottom = (ms) => { if (!replaying) scrollFollow.followBottom(ms); };
+  const scrollToEnd = () => scrollFollow.scrollToEnd();
 
   /** 筋（左の縦の線）の置き直し。分岐を持たない役（子）も、枝の行が無い 1 本の線を引く（主と同じ線） */
   function relayoutBranches() { if (!replaying) layoutBranchSpine(thread); }
@@ -968,8 +919,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     if (spineFrame !== null) cancelAnimationFrame(spineFrame);
     spineFrame = null;
     loads.cancel();
-    settling?.abort();
-    following?.run.abort();
+    scrollFollow.stop();
     historyPane.dispose();
     liveTurn.resetLiveTurn();
     liveTurn.runningTools.clear();

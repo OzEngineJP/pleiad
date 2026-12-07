@@ -41,7 +41,7 @@ function ConnectQuestion({ question, explain }: { question: string; explain: str
 
 type BrowserHandoffProps = {
   handoff: BrowserHandoff; agent?: string; status?: CardStatus; busy?: boolean; copied?: boolean; settled?: string;
-  remote?: boolean; canOpenScreen?: boolean; details?: ReactNode;
+  remote?: boolean; canOpenScreen?: boolean; onHostScreen?: boolean; details?: ReactNode;
   choose: (action: BrowserChoice) => void; copy: (address: string) => void;
 };
 
@@ -52,7 +52,7 @@ export function BrowserHandoffCard(props: BrowserHandoffProps) {
   </div></div>;
 }
 
-export function BrowserHandoffContents({ handoff: h, agent, status, busy, copied, settled, remote, canOpenScreen, details, choose, copy }: BrowserHandoffProps) {
+export function BrowserHandoffContents({ handoff: h, agent, status, busy, copied, settled, remote, canOpenScreen, onHostScreen = true, details, choose, copy }: BrowserHandoffProps) {
   const button = (label: string, action: BrowserChoice, className = 'btn') => <Button key={action}
     className={className} disabled={busy} onClick={() => choose(action)}>{label}</Button>;
   const decline = (label = t(K + 'decline')) => button(label, 'decline', 'btn btn-quiet');
@@ -104,13 +104,15 @@ export function BrowserHandoffContents({ handoff: h, agent, status, busy, copied
     body = <ConnectQuestion question={t(C + 'question', { agent: h.agent || t('chat.computerApproval.agent') })} explain={t(C + 'explain')} />;
     actions = <><span className="bh-left">{t(C + 'blocking')}</span>{decline(t('chat.approval.deny'))}{primary(t('chat.approval.allow'), 'consent')}</>;
   } else if (h.state === 'denied') {
-    body = <div className="bh-lead">{t('settings.browser.agentBrowser.denied.status')}</div>;
-    actions = <>{decline()}{primary(t('settings.browser.agentBrowser.denied.retry'), 'connect')}</>;
+    body = <><div className="bh-lead">{t('settings.browser.agentBrowser.denied.status')}</div>
+      {!onHostScreen && note(t(C + 'hostScreenOnly'))}</>;
+    actions = <>{decline()}{onHostScreen && primary(t('settings.browser.agentBrowser.denied.retry'), 'connect')}</>;
   } else if (h.assist === 'allowing') body = working(t(C + 'allowing'));
   else {
     body = <><div className="bh-lead">{t('settings.browser.agentBrowser.permission.status')}</div>
-      {note(h.assist === 'allow-failed' ? t(C + 'allowFailedNote') : t('settings.browser.agentBrowser.permission.note'))}</>;
-    actions = <>{decline()}{h.dialog && primary(t('settings.browser.agentBrowser.permission.raise'), 'raiseDialog')}</>;
+      {note(h.assist === 'allow-failed' ? t(C + 'allowFailedNote') : t('settings.browser.agentBrowser.permission.note'))}
+      {!onHostScreen && note(t(C + 'hostScreenOnly'))}</>;
+    actions = <>{decline()}{onHostScreen && h.dialog && primary(t('settings.browser.agentBrowser.permission.raise'), 'raiseDialog')}</>;
   }
   const done = settled !== undefined;
   const mark = handoffMark(t, h);
