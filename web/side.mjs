@@ -26,6 +26,7 @@ import { rowMarkState, groupMarkState } from "./sidebar-marks.mjs";
 import { timeText } from "./schedule-times.mjs";
 import { el, icon, moreButton, relTime, svgEl } from "./dom.mjs";
 import { botIcon } from './channels/bot-icon.mjs';
+import { restTime } from './channels/bot-model.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER, threadGroups } from './channels/thread-folders.mjs';
 import { fmt, t } from "./i18n.mjs";
 import { familiesOf } from "./family.mjs";
@@ -976,7 +977,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // i18n-dynamic: channels:side.botState.
     const botMark = markNode(groupState, { runningLabel: t("channels:side.botState.working"), stoppedLabel: interruptLabel(null) });
     if (botMark) marks.push(botMark);
-    else if (state === "resting") marks.push(el("span", "row-when", t("channels:side.botState.resting")));
+    else if (state === "resting") {
+      // いつ解けるかを出す（今日は HH:MM、ほかの日は M/D）。時刻が無ければ今までどおり「休憩中」
+      const at = restTime(b.restingUntil);
+      marks.push(el("span", "row-when", at ? t("channels:side.botState.restingShort", { time: at }) : t("channels:side.botState.resting")));
+    }
     head.setAttribute("aria-label", [b.name, spoken(marks)].filter(Boolean).join(", "));
     head.onclick = event => { if (!event?.target?.closest?.('button')) go(); };
     const parts = [av, label, ...marks];

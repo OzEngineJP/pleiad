@@ -1,5 +1,6 @@
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { shortTime } from './channels/bot-model.mjs';
 import { tierText, skipText, usageSummary, splitCandidate } from './delegation-routing-view.mjs';
 import { EFFORT_LEVELS, candidateEffort, tierEffort, withEffort } from './delegation-effort.mjs';
 import { effortSelect } from './effort-select.mjs';
@@ -144,7 +145,8 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       if (st.deferred) sub.push(t('routing.settings.lowHeadroom', { reason: skipText(st.reason) }));
       const u = usageSummary(st); if (u) sub.push(u);
     }
-    else if (st) sub.push(skipText(st.reason, st.detail));
+    // 上限で止まっているなら、理由の代わりにいつ解けるかを出す（使用量の札と同じ「… まで上限」）
+    else if (st) sub.push(st.until ? t('usage.header.limitUntil', { time: shortTime(Date.parse(st.until)) }) : skipText(st.reason, st.detail));
     // 一覧に見当たらない（注意。振り分けは飛ばさず、使えるかは CLI が決める）
     if (st?.modelNotListed) sub.push(skipText('model_unknown'));
     if (!sub.length) return { st, lines: [] };

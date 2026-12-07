@@ -3916,9 +3916,11 @@
     "waitReply": "Waiting to be sent — sends automatically when the current reply finishes",
     "waitOrder": "Waiting to be sent — sends after the previous message is sent",
     "waitResting": "Waiting to be sent — sends automatically when the usage-limit rest ends",
+    "waitRestingAt": "Waiting to be sent — sends automatically when the rest ends around {{time}}",
     "preparing": "Preparing to send",
     "unknownHint": "Check the conversation. Resending may deliver the same instruction twice.",
     "retry": "Resend",
+    "sendNow": "Send now",
     "cancel": "Cancel"
   },
   "onboarding": {
