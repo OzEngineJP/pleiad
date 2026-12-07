@@ -300,7 +300,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 }
             }
         case "account.logout":
-            let run = { [weak self] in
+            let run: () -> Void = { [weak self] in
                 PleiadShell.plus?.logout()
                 self?.replyTo(reqId, ["ok": .bool(true)])
             }
@@ -316,7 +316,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             guard let plus = PleiadShell.plus, let uid = plus.currentUid(), let action = m["action"] as? String else {
                 return replyTo(reqId, ["result": .string("failed")])
             }
-            let run = { [weak self] in
+            let run: () -> Void = { [weak self] in
                 Task { @MainActor in
                     do {
                         let result = try await PlusBillingCoordinator.runAction(plus, uid: uid, action: action)
@@ -332,7 +332,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             guard let plus = PleiadShell.plus, let uid = plus.currentUid(), let url = plus.billingLink(index) else {
                 return replyTo(reqId, ["error": .string("unavailable")])
             }
-            let run = { [weak self] in
+            let run: () -> Void = { [weak self] in
                 UIApplication.shared.open(url) { ok in
                     self?.replyTo(reqId, ok ? ["ok": .bool(true)] : ["error": .string("unreachable")])
                 }
