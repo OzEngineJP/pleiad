@@ -20,8 +20,10 @@ type Kind = { id: string; name?: string; desc?: string };
 type MenuItem = { label: string; hint?: string; checked?: boolean; onClick: () => void } | { sep: true };
 
 export interface DelegationSettingsSource extends Pick<LevelOptions, 'labelOf' | 'modelName'
-  | 'agents' | 'recheckEndpoint' | 'loadEfforts' | 'createCandidateUsage' | 'workingDirectory'> {
+  | 'agents' | 'reloadAgents' | 'recheckEndpoint' | 'loadEfforts' | 'createCandidateUsage' | 'workingDirectory'> {
   operations: Operations;
+  /** 古い画面からの保存を断られたときの知らせ（最新の設定に読み直したあと） */
+  notify: (text: string) => void;
   openPage: Parameters<typeof manageLink>[0];
   showMenu: (x: number, y: number, items: MenuItem[], title: string, options?: { onClose: () => void }) => unknown;
   modelsOf: (agent: string, account?: string) => Promise<unknown>;
@@ -39,6 +41,13 @@ function openMenu(event: MouseEvent<HTMLButtonElement>, source: DelegationSettin
     onClose: () => button.setAttribute('aria-expanded', 'false'),
   });
   button.setAttribute('aria-expanded', 'true');
+}
+
+function Spin() {
+  return <svg className="rm-spin" viewBox="0 0 16 16" aria-hidden="true">
+    <circle className="rm-spin-track" cx="8" cy="8" r="6" />
+    <path className="rm-spin-arc" d="M8 2a6 6 0 0 1 6 6" />
+  </svg>;
 }
 
 function KeyChoices({ data, keyList, source, changed, failed, selectControl, t }: {
@@ -318,8 +327,8 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   }, [t]);
   const save = useCallback((patch: Patch) => {
     setError('');
-    void editor.update(patch).catch(saveFailed);
-  }, [editor, saveFailed]);
+    void editor.update(patch).then(result => { if (result?.stale) source.notify(result.stale); }).catch(saveFailed);
+  }, [editor, saveFailed, source]);
   const readUsage = useCallback(() => refresh(true), [refresh]);
   useEffect(() => {
     const unsubscribe = operations.subscribe((change?: string) => void refresh(change === 'usage' || change === 'endpoints'));
@@ -333,7 +342,10 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const judgeName = (judge: string) => judge === 'none' ? t('routing.settings.judgeNone') : judge;
   const candidates = data?.candidates ?? [];
   const lacksKey = settings?.judge !== 'none' && !data?.key?.hasKey;
-  const lacksCandidates = !candidates.some((candidate: { usable: boolean }) => candidate.usable);
+  // 使用量・インストール・アカウントをまだ読んでいない間（起動の直後）は、候補は「使えない」のではなく「未確認」。
+  // 「使える候補がありません」を出さず、場所取りの骨組みで待つ（docs/design-system.md「待ちの文言を出さない」）
+  const usageUnread = Boolean(settings?.enabled) && data?.usageRead === false;
+  const lacksCandidates = !usageUnread && !candidates.some((candidate: { usable: boolean }) => candidate.usable);
   const checkedAt = candidates.map((candidate: { checkedAt?: string }) => candidate.checkedAt).filter(Boolean).sort()[0];
   const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
   return <div ref={root} aria-busy={!settings && !error}>
@@ -381,13 +393,16 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
         <summary ref={advancedSummary}>{t('routing.settings.advanced')}</summary>
         <div>
           <div className="rt-sub-head"><h3>{t('routing.settings.levelsTitle')}</h3></div>
-          <div className="rt-usage-at"><small>{checkedAt ? t('routing.settings.usageAt', {
-            time: fmt.time(checkedAt, timeStyle),
-          }) : t('routing.settings.usageNever')}</small>
-            <Button className="btn rt-refresh" disabled={refreshing || !settings.enabled} onClick={async () => {
-              setRefreshing(true);
-              try { await refresh(false, true); } finally { setRefreshing(false); }
-            }}>{t(refreshing ? 'routing.settings.refreshing' : 'routing.settings.refresh')}</Button>
+          <div className="rt-usage-at">{usageUnread
+            ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>
+            : checkedAt ? <small>{t('routing.settings.usageAt', {
+              time: fmt.time(checkedAt, timeStyle),
+            })}</small> : null}
+            <Button className="btn rt-refresh" aria-label={t('routing.settings.refresh')} aria-busy={refreshing || undefined}
+              disabled={refreshing || !settings.enabled} onClick={async () => {
+                setRefreshing(true);
+                try { await refresh(false, true); } finally { setRefreshing(false); }
+              }}>{refreshing ? <Spin /> : t('routing.settings.refresh')}</Button>
           </div>
           <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} />
           <h3 className="rt-sub-title">{t('routing.settings.tableTitle')}</h3>

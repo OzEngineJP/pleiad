@@ -114,6 +114,12 @@
 .rt-acct-g.unused .v{color:var(--ink-weak)}
 .rt-acct-g .v.na{color:var(--ink-weak)}
 .rt-cand-info small.rt-strong{color:var(--ink-strong);font-weight:600}
+/* 候補の下の行: まだ読んでいない間は骨組み（待ちの文言は出さない）、使えない候補は薄い字に丸に斜線の印（理由はホバーと読み上げ） */
+.rt-cand-info small.rt-pending{line-height:1.5}
+.rt-pending .rm-skel{width:min(13em,70%);height:10px}
+.rt-cand-info small.rt-off{display:flex;align-items:flex-start;gap:4px}
+.rt-off-ic{margin-top:.15em;width:12px;height:12px}
+.rt-usage-at .rm-skel{width:min(16em,70%)}
 .rt-cand-actions{grid-area:actions;display:flex}
 /* 思考の強さの選択（設定 › API キーの「使うキー」と同じ pill + リストボックス）。既定から外した値は青い字 */
 .ef-wrap{position:relative;display:inline-flex;max-width:100%}
@@ -319,6 +325,8 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-ccode { font-size:32px; font-weight:700; letter-spacing:.08em; font-variant-numeric:tabular-nums; line-height:1.2; color:var(--ink-strong); }
 .rm-wait { display:flex; align-items:center; gap:10px; color:var(--ink-weak); }
 .rm-spin { flex:none; width:14px; height:14px; fill:none; stroke-width:2; animation:rm-spin 1s linear infinite; }
+.rt-refresh.spinning { min-width:44px; }
+.rt-refresh.spinning::before { content:""; display:inline-block; width:12px; height:12px; border-radius:50%; vertical-align:-2px; color:var(--ink-blue); background:conic-gradient(currentColor 90deg, var(--surface-3) 0); -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 1px)); mask:radial-gradient(farthest-side, transparent calc(100% - 2px), black calc(100% - 1px)); animation:rm-spin 1s linear infinite; }
 .rm-spin-track { stroke:var(--surface-3); }
 .rm-spin-arc { stroke:var(--ink-blue); stroke-linecap:round; }
 @keyframes rm-spin { to { transform:rotate(360deg); } }

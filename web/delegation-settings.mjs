@@ -334,12 +334,16 @@ export function setupDelegationSettings({ cmd, request = cmd, routingOperations,
     out.push(tiersHead);
     const at = data.candidates.map(c => c.checkedAt).filter(Boolean).sort()[0];
     const usageLine = el('div', 'rt-usage-at');
-    usageLine.append(el('small', null, at ? t('routing.settings.usageAt', { time: fmt.time(at, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }) : t('routing.settings.usageNever')));
-    const again = button(refreshing ? t('routing.settings.refreshing') : t('routing.settings.refresh'), async () => {
+    if (at) usageLine.append(el('small', null, t('routing.settings.usageAt', { time: fmt.time(at, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) })));
+    const again = button('', async () => {
       refreshing = true; paintAdvanced();
       await refresh({ refresh: true });
       refreshing = false; paintAdvanced();
     }, 'btn rt-refresh');
+    again.textContent = refreshing ? '' : t('routing.settings.refresh');
+    again.classList.toggle('spinning', refreshing);
+    again.setAttribute('aria-label', t('routing.settings.refresh'));
+    if (refreshing) again.setAttribute('aria-busy', 'true');
     again.disabled = refreshing || !s.enabled;
     usageLine.append(again);
     out.push(usageLine);
@@ -361,7 +365,7 @@ export function setupDelegationSettings({ cmd, request = cmd, routingOperations,
     paintEffective();
     const at = data.candidates.map(c => c.checkedAt).filter(Boolean).sort()[0];
     const stamp = advancedBody.querySelector('.rt-usage-at')?.querySelector('small');
-    if (stamp) stamp.textContent = at ? t('routing.settings.usageAt', { time: fmt.time(at, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }) : t('routing.settings.usageNever');
+    if (stamp) stamp.textContent = at ? t('routing.settings.usageAt', { time: fmt.time(at, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }) : '';
     routingLevels.paintUsage();
   }
 
