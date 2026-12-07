@@ -19,7 +19,7 @@ import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
 import { searchHostList } from '../sidebar-search.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
-import { currentWorkspaceId, hostInWorkspace } from '../ui/data/current-workspace.mjs';
+import { currentWorkspaceId, hostInWorkspace } from '../current-workspace.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',

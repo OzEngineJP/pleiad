@@ -1,4 +1,4 @@
-import { currentWorkspaceId, hostInWorkspace } from './current-workspace.mjs';
+import { currentWorkspaceId, hostInWorkspace } from '../../current-workspace.mjs';
 
 /**
  * @param {(command: string, args: object, options?: object) => Promise<any>} request

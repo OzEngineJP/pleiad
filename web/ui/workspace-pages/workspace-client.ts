@@ -1,7 +1,7 @@
 import type { LiveDatabases, LivePages, WorkspaceTransport } from '../data/workspace-http';
 import type { Place } from './model';
 import { createWorkspaceSwitcher, type WorkspaceSwitcher } from './workspaces';
-import { watchCurrentWorkspace } from '../data/current-workspace.mjs';
+import { watchCurrentWorkspace } from '../../current-workspace.mjs';
 
 export interface WorkspaceClient {
   readOnly?: boolean;

@@ -1,5 +1,5 @@
 // 脇の状態の操作の fanout と、状態フィルタ・畳みの保存のワークスペースごとの分かれ。
-import { watchCurrentWorkspace, hostInWorkspace } from '../../web/ui/data/current-workspace.mjs';
+import { watchCurrentWorkspace, hostInWorkspace } from '../../web/current-workspace.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { planStatusRepair } from '../../web/status-rename-repair.mjs';
 import { statusPrefsOf, withStatusPrefs, migrateStatusPrefs, SIDE_STORE_KEY } from '../../web/side-status-prefs.mjs';

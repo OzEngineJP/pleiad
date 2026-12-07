@@ -36,7 +36,7 @@ import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
 import { brandLogoUrl, ensureBrandMark } from "./brand-marks.mjs";
 import { searchAcrossHosts, unreachedLine } from './sidebar-search.mjs';
 import { hostStatusText } from './workspace-hosts.mjs';
-import { currentWorkspaceId, onCurrentWorkspace } from './ui/data/current-workspace.mjs';
+import { currentWorkspaceId, onCurrentWorkspace } from './current-workspace.mjs';
 import { readSidePrefs, statusPrefsOf, withStatusPrefs, onStatusPrefsChanged, SIDE_STORE_KEY } from './side-status-prefs.mjs';
 
 /**
