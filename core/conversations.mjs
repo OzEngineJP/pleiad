@@ -1282,12 +1282,10 @@ export function wrapBackend(native) {
       }
     }
   };
-  // resume の前に、nativeId の transcript が無いと言い切れるか。読めなかった（例外・不明）ときは「ある」側に倒す（外すと履歴が消えたように見える）
+  // resume の前に、nativeId の transcript のファイルが無いと言い切れるか。読めなかった・不明なときは「ある」側に倒す（外すと履歴が消えたように見える）
   async function nativeTranscriptMissing(nativeId) {
-    const history = await native.getMessages?.(nativeId, { fullResults: true }).catch(() => null);
-    if (!Array.isArray(history) || history.length) return false;
-    if (typeof native.getSession !== "function") return true;
-    return !(await native.getSession(nativeId).catch(() => "unknown"));
+    if (typeof native.transcriptFileMissing !== "function") return false;
+    return await native.transcriptFileMissing(nativeId).catch(() => null) === true;
   }
   async function runOnce(args) {
     const id = args.sessionId;
@@ -1324,6 +1322,8 @@ export function wrapBackend(native) {
       }
       r._dirty = true;
       await save();
+      const bot = (await store.get(id).catch(() => null))?.bot;
+      if (bot) await store.setSessionData(id, 'bot', { ...bot, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {} }, { durable: true });
     }
     let prompt = args.prompt;
     if (!r.nativeId && r.contextStart) {

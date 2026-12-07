@@ -35,7 +35,7 @@ import { recordBackendShapeMismatch } from '../backend-shape-diagnostics.mjs';
 import { buildClaudeModels, catalogIsComplete, FALLBACK_MODELS, matchClaudeModel } from "./claude-models.mjs";
 import { ZERO_COST, readCostState, decideCostBase } from "./claude-cost-state.mjs";
 import { normalizeSdkMessage, isClaudeAuthError, isClaudeModelError, createClaudeCompactDiagnostic, claudeCompactionsFromHistory, transcriptToMessages, mergeQueuedCommands, createSubagentParser } from "./claude-normalize.mjs";
-import { createTranscriptReader, readAppendedText, trackTail, trackHead, trackTailAfterAppend, feedAppended, feedBufferLines, hydrateSlim, slimLeak } from "./claude-transcript.mjs";
+import { createTranscriptReader, statTranscriptFile, readAppendedText, trackTail, trackHead, trackTailAfterAppend, feedAppended, feedBufferLines, hydrateSlim, slimLeak } from "./claude-transcript.mjs";
 import { classifySystemMessages } from "../system-messages.mjs";
 import { promptTitle } from "../prompt-title.mjs";
 import { createTurnTracker, createInputQueue, createInputCloser, createHostCalls, createStderrLog, RESUME_GRACE_MS } from "./claude-background.mjs";
@@ -800,9 +800,10 @@ const transcriptSource = {
     sessionStore: { load: async () => entries, append: async () => { throw new Error('Read-only transcript'); } },
   }),
 };
+const reportTranscriptUnreadable = () => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-unreadable', detectedVersion: null });
 const readSessionTranscript = createTranscriptReader({
   ...transcriptSource,
-  onUnreadable: () => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-unreadable', detectedVersion: null }),
+  onUnreadable: reportTranscriptUnreadable,
   onSlimLeak: (version) => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-slim-leak', detectedVersion: version }),
 });
 
@@ -1691,6 +1692,13 @@ export const backend = {
     } catch {
       return null;
     }
+  },
+
+  async transcriptFileMissing(sessionId) {
+    const result = await statTranscriptFile(transcriptSource.projects(), sessionId, { onUnreadable: reportTranscriptUnreadable }).catch(() => ({ state: 'unknown' }));
+    if (result.state === 'missing') return true;
+    if (result.state === 'present') return false;
+    return null;
   },
 
   searchTranscript: 'claude',
