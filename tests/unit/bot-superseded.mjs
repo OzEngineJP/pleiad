@@ -1,6 +1,6 @@
 // 置き換えられた会話（#261。core/bots/supersede.mjs・docs/specs/host.md「スレッドの会話の置き換え」）。サーバー無し・LLM もネットワークも使わない。
 //   候補の切り替えで新しい会話が作られたら、古い会話に supersededBy が残り、スレッドの会話は 1 つのままになる。
-//   古い会話あての sessions.send と子の完了の知らせは、今の会話へ届く。古い会話のターンはスレッドへ投稿せず、スレッドの参照先も書き換えない。
+//   古い会話あての sessions.send と子の完了の知らせ・古い会話の投稿へのリアクション・切り替えの時点で古い会話に待っていた入力は、今の会話へ届く（#523）。古い会話のターンはスレッドへ投稿せず、スレッドの参照先も書き換えない。
 //   古い会話からの明示の channels.post は、置き換えられたスレッドへは断る（今の会話の id を示す）。起動で付け直すターン（restoreTurn）も、ターンの始まり（turnExtras）と同じ判定で投稿しない。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -152,6 +152,45 @@ export default async function (t) {
       t.ok('currentSessionOf: s1 は s2、s2 は s2 自身', await w.d.currentSessionOf('s1') === 's2' && await w.d.currentSessionOf('s2') === 's2' && await w.d.currentSessionOf('unknown') === 'unknown');
       const replies = w.posts.filter((p) => p.turn);
       t.ok('スレッドの返事は s2 の 1 つだけ', replies.length === 1 && replies[0].turn.sessionId === 's2' && replies[0].text === '返事です。', JSON.stringify(replies));
+    }
+
+    // ---- 切り替え後の入力は今の会話へ届く（#523）
+    {
+      // 古い会話の投稿への答えのリアクション（👍）は、置き換えられた会話ではなく今の会話に配られ、今の会話が起きる
+      const w = await replaced();
+      const human = { kind: 'human' };
+      w.posts.push({ id: 'p_old', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: 'この方針で進めてよいですか？', state: 'done', turn: { botId: 'b_1', sessionId: 's1' }, at: 3000, reactions: { '👍': [human] } });
+      const startedBefore = w.started.length;
+      await w.d.onReacted(w.posts.at(-1), w.channel, { emoji: '👍', on: true, by: human });
+      const items = (await w.d.inbox.list({})).filter((i) => i.postId === 'p_old' && i.reaction?.emoji === '👍');
+      t.ok('切り替え後に古い会話 s1 の投稿へ 👍 を付けると、今の会話 s2 に配られる（s1 には積まない）', items.length === 1 && items[0].sessionId === 's2', JSON.stringify(items));
+      await until(() => w.started.length > startedBefore, { label: '今の会話 s2 のターンが始まる' });
+      t.ok('今の会話 s2 が起きてターンを始める（置き換えられた s1 は始めない）', w.started.slice(startedBefore).every((a) => a.sessionId === 's2'), JSON.stringify(w.started.map((a) => a.sessionId)));
+      await w.finish('s2', '了解です。');
+      t.ok('返事は s2 の投稿としてスレッドに出る', w.posts.some((p) => p.turn?.sessionId === 's2' && p.text === '了解です。'), JSON.stringify(w.posts.filter((p) => p.turn)));
+
+      // 古い会話に待っていた入力（配る直前に見つかったもの）も、今の会話へ回す
+      const w2 = await replaced();
+      w2.posts[0].reactions = { '👍': [human] };
+      await w2.d.inbox.add({ sessionId: 's1', botId: 'b_1', channelId: 'c_1', threadId: 'p_root', postId: 'p_root', reaction: { emoji: '👍', by: human, byKey: 'human', at: 1 } });
+      const before2 = w2.started.length;
+      await w2.d.onTurnEnd({ ...w2.turn, info: { sessionId: 's1' }, compactTrigger: true }, { outcome: 'ok' });   // 圧縮のターンの終わりは、たまった入力を pump で配る
+      await until(() => w2.started.length > before2, { label: '待っていた入力で今の会話 s2 が始まる' });
+      t.ok('置き換えられた s1 に待っていた入力は、配る直前に今の会話 s2 へ回り、s2 のターンで渡る（s1 は始めない）',
+        w2.started.slice(before2).every((a) => a.sessionId === 's2') && (await w2.d.inbox.list({ sessionId: 's1' })).length === 0, JSON.stringify({ started: w2.started.map((a) => a.sessionId), inbox: await w2.d.inbox.list({}) }));
+      await w2.finish('s2');
+
+      // 切り替えの時点で古い会話に待っていた入力は、新しい会話へ移る
+      const w3 = world();
+      w3.posts[0].reactions = { '🎉': [human] };
+      await w3.d.inbox.add({ sessionId: 's1', botId: 'b_1', channelId: 'c_1', threadId: 'p_root', postId: 'p_root', reaction: { emoji: '🎉', by: human, byKey: 'human', at: 1, quiet: true } });
+      await w3.d.onPosted(w3.posts[0], w3.channel);
+      await until(() => w3.d.activeCount() === 1, { label: '新しい会話 s2 のターンが始まる' });
+      const all = await w3.d.inbox.list({});
+      const moved = all.filter((i) => i.reaction?.emoji === '🎉');
+      t.ok('切り替え（sessionFor）の時点で s1 に待っていた入力は、新しい会話 s2 に移る（s1 には残らない）',
+        w3.created.join() === 's2' && moved.length === 1 && moved[0].sessionId === 's2' && !all.some((i) => i.sessionId === 's1'), JSON.stringify(all));
+      await w3.finish('s2');
     }
 
     // ---- 動いている会話は置き換えない（動いているターンは終わるまで止めない）
