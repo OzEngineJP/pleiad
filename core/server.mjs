@@ -8688,6 +8688,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     // channels・bots・memory・routines・botOfSession（ops の handler が ctx.channels などで呼ぶ）
     ...botHost?.opsDeps(),
     effectiveChildHostsOf: (id) => readEffectiveChildHosts(id, (s) => store.get(s)),
+    hostNameOf: (id) => (remoteAgentBridge?.hosts ?? []).find((h) => h.hostId === id)?.name || id,
     // スレッドへの返信の予定（channels.schedulePost。kind 'post'）
     schedulePost: (args) => schedulePost(args),
     // 会話の発言を、包みを分ける前の生の本文で読む（channels.deliveries。エージェントに渡した原文）
@@ -10752,6 +10753,7 @@ function makeBotHost() {
     // 入力欄で選んだ作業場所を、いる会話へ効かせる（次のターンの予約と「子にも許可」。channels.setThreadPlace。フォルダーは dispatch が先に通している）
     reserveCwd: (sessionId, cwd) => reserveTurnSettings({ sessionId, cwd, keepPrefs: true }),
     setChildHosts: (sessionId, hosts) => changeChildHosts(sessionId, hosts, { via: 'ui' }),
+    hostNameOf: (id) => (remoteAgentBridge?.hosts ?? []).find((h) => h.hostId === id)?.name || id,
   });
 }
 // ターンの外で起きたことをバックエンドから受け取る口（docs/specs/host.md）。

@@ -24,8 +24,7 @@ import { THREAD_STATUS_MAX, THREAD_TITLE_MAX } from '../channels/threads.mjs';
 import { groupTargets, expandGroups } from '../channels/group-mentions.mjs';
 import { OpError, defineOp } from './registry.mjs';
 import { humanOnlyFields } from './host.mjs';
-import { strongerMode } from '../bots/approval.mjs';
-import { widerChildHosts } from '../remote/agent-protocol.mjs';
+import { strongerMode, wakeHoldReason, formatChildHosts } from '../bots/approval.mjs';
 import { modePosition, scopeRank } from '../modes.mjs';
 
 const D = (id, key) => `agent:ops.channels.${id}.${key}`;
@@ -81,7 +80,27 @@ export async function authorOf(ctx) {
 /** 束縛された会話が bot の会話なら、その sidecar の bot（botId・kind・channelId・threadId）。そうでなければ null */
 const boundBot = async (ctx) => (ctx.actor?.sessionId ? (await ctx.botOfSession?.(ctx.actor.sessionId)) ?? null : null);
 
-/** この投稿が起こす宛先の bot のうち、動く承認モードが投稿の主体の会話より強いか、「子にも許可」が主体の会話より広いものの id（確認が要る）。route（core/bots/dispatch.mjs）と同じ宛先の決め方 */
+/** 宛先（botId）の会話の「子にも許可」の実効の一覧（無ければ fallback）。DM は dmSessionId、スレッドは既存の会話か placeChoice */
+async function targetChildHostsOf(ctx, channel, threadId, botId, fallback) {
+  if (typeof ctx.effectiveChildHostsOf !== 'function') return fallback;
+  if (channel?.kind === 'dm' && !threadId) {
+    const dmBot = await ctx.bots.get?.({ botId }).catch(() => null);
+    return dmBot?.dmSessionId ? await ctx.effectiveChildHostsOf(dmBot.dmSessionId) : null;
+  }
+  if (threadId) {
+    const th = await ctx.channels.threads?.get?.(channel.id, threadId).catch(() => null);
+    const existingSid = th?.sessions?.[botId] ?? null;
+    if (existingSid) return await ctx.effectiveChildHostsOf(existingSid);
+    if (Array.isArray(th?.placeChoice?.[botId]?.childHosts)) return th.placeChoice[botId].childHosts;
+  }
+  return fallback;
+}
+
+/**
+ * この投稿が起こす宛先の bot のうち、動く承認モードが投稿の主体の会話より強いか、「子にも許可」が主体の会話より広いもの（確認が要る）。
+ * 返り: [{ botId, reason: 'mode' | 'childHosts' | 'both', targetHosts?, callerHosts?, defer }]。
+ * defer: true は今のターンの呼び出し元への返事（承認カードを出さず、returnReply に任せる）。route（core/bots/dispatch.mjs）と同じ宛先の決め方
+ */
 async function strongTargets(ctx, channelId, text, author, threadId) {
   if (!ctx.bots?.approvalOf || !ctx.channels.mentionsOf) return [];
   const channel = await ctx.channels.get({ channelId }).catch(() => null);
@@ -94,22 +113,17 @@ async function strongTargets(ctx, channelId, text, author, threadId) {
     ? await ctx.effectiveChildHostsOf(ctx.actor.sessionId)
     : null;
   const checkHosts = Array.isArray(callerHosts);
-  const th = checkHosts && threadId ? await ctx.channels.threads?.get?.(channelId, threadId).catch(() => null) : null;
+  const turnCallers = new Set(author.kind === 'bot' && typeof ctx.turnCallersOf === 'function'
+    ? (await ctx.turnCallersOf(ctx.actor.sessionId, { channelId, threadId })) ?? []
+    : []);
   const held = [];
   for (const id of new Set(ids)) {
     const target = await ctx.bots.approvalOf({ botId: id });
-    if (target && strongerMode(target.entry, subject)) { held.push(id); continue; }
-    if (!checkHosts) continue;
-    let targetHosts = callerHosts;
-    if (channel.kind === 'dm' && !threadId) {
-      const dmBot = await ctx.bots.get?.({ botId: id }).catch(() => null);
-      targetHosts = dmBot?.dmSessionId ? await ctx.effectiveChildHostsOf(dmBot.dmSessionId) : null;
-    } else if (threadId) {
-      const existingSid = th?.sessions?.[id] ?? null;
-      if (existingSid) targetHosts = await ctx.effectiveChildHostsOf(existingSid);
-      else if (Array.isArray(th?.placeChoice?.[id]?.childHosts)) targetHosts = th.placeChoice[id].childHosts;
-    }
-    if (widerChildHosts(targetHosts, callerHosts)) held.push(id);
+    const modeStronger = Boolean(target && strongerMode(target.entry, subject));
+    const targetHosts = checkHosts ? await targetChildHostsOf(ctx, channel, threadId, id, callerHosts) : null;
+    const hold = wakeHoldReason(modeStronger, targetHosts, callerHosts);
+    if (!hold) continue;
+    held.push({ botId: id, ...hold, defer: turnCallers.has(id) });
   }
   return held;
 }
@@ -567,8 +581,11 @@ export const channelOps = [
       }
       const origin = inThread && target === null ? { channelId: sb.channelId, threadId: sb.threadId } : undefined;
       await refuseReadOnlyElsewhere(ctx, { channelId: args.channelId, threadId: target });
-      // 起こす宛先に強い bot か「子にも許可」が広い会話があれば、投稿は残して起こさず、承認（channels.wake）を出す。人の投稿は確認しない
-      const held = author.kind === 'human' ? [] : await run(ctx, () => strongTargets(ctx, args.channelId, args.text, author, target));
+      // 起こす宛先に強い bot か「子にも許可」が広い会話があれば、投稿は残して起こさず、承認（channels.wake）を出す。人の投稿は確認しない。
+      // 今のターンの呼び出し元への返事（defer）は承認カードを出さず、ターンの終わりに returnReply で 1 回だけ届ける
+      const heldEntries = author.kind === 'human' ? [] : await run(ctx, () => strongTargets(ctx, args.channelId, args.text, author, target));
+      const held = heldEntries.map((h) => h.botId);
+      const wakeEntries = heldEntries.filter((h) => !h.defer);
       // 要確認の印は、実行を担う bot（ルーティンの実行を含む）だけが付けられる
       const saved = await run(ctx, () => ctx.channels.post({
         ...args, actorWorkspaceId: ctx.actorWorkspaceId, ...(files ? { attachments: files } : {}), ...(groupMentions ? { mentions: groupMentions } : {}), ...(sb?.taint ? { taint: sb.taint } : {}), ...(target !== undefined ? { threadId: target } : {}), ...(state && author.kind === 'bot' ? { state } : {}),
@@ -576,9 +593,9 @@ export const channelOps = [
         ...(author.kind === 'bot' || author.kind === 'agent' ? { bySession: ctx.actor.sessionId } : {}),
       }, author));
       // 起こす宛先に強い bot がいれば承認を出す。ターンの投稿に入った返事も同じ
-      if (!held.length) return addedMembers.length ? { ...saved, addedMembers } : saved;
+      if (!wakeEntries.length) return addedMembers.length ? { ...saved, addedMembers } : saved;
       const wake = [];
-      for (const botId of held) {
+      for (const { botId } of wakeEntries) {
         const r = await ctx.registry.invoke(ctx.principal, 'channels.wake', { channelId: args.channelId, postId: saved.id, botId }, ctx);
         wake.push({ botId, status: r.pending ? 'pending' : r.ok ? (r.result?.woken ? 'woken' : 'notWoken') : 'denied', ...(r.pending ? { requestId: r.result.requestId, message: r.result.message } : r.ok ? {} : { code: r.code, message: r.error }) });
       }
@@ -602,10 +619,33 @@ export const channelOps = [
     confirm: async (ctx, args) => {
       const bot = await ctx.bots.approvalOf({ botId: args.botId });
       const who = `${bot.icon} ${bot.name}`.trim();
+      const subject = ctx.actor?.sessionId ? await ctx.modeOf?.(ctx.actor.sessionId) : undefined;
+      const modeStronger = Boolean(subject && strongerMode(bot.entry, subject));
+      const callerHosts = ctx.actor?.sessionId && typeof ctx.effectiveChildHostsOf === 'function'
+        ? await ctx.effectiveChildHostsOf(ctx.actor.sessionId)
+        : null;
+      const channel = await ctx.channels.get({ channelId: args.channelId }).catch(() => null);
+      const post = channel ? await ctx.channels.getPost({ channelId: args.channelId, postId: args.postId }).catch(() => null) : null;
+      const threadId = channel?.kind === 'dm' ? (post?.threadId ?? null) : (post?.threadId ?? post?.id ?? null);
+      const targetHosts = typeof ctx.effectiveChildHostsOf === 'function'
+        ? await targetChildHostsOf(ctx, channel, threadId, args.botId, callerHosts)
+        : null;
+      const hold = wakeHoldReason(modeStronger, targetHosts, callerHosts) ?? { reason: 'mode' };
+      const hostsText = hold.reason !== 'mode' ? formatChildHosts(targetHosts, ctx.locale, ctx.hostNameOf) : null;
+      const callerText = hold.reason !== 'mode' ? formatChildHosts(callerHosts, ctx.locale, ctx.hostNameOf) : null;
+      const note = hold.reason === 'both'
+        ? agentT(ctx.locale, 'ops.channels.wake.confirmBoth', { bot: who, mode: bot.label, hosts: hostsText, callerHosts: callerText })
+        : hold.reason === 'childHosts'
+          ? agentT(ctx.locale, 'ops.channels.wake.confirmHosts', { bot: who, hosts: hostsText, callerHosts: callerText })
+          : agentT(ctx.locale, 'ops.channels.wake.confirm', { bot: who, mode: bot.label });
+      const rows = [{ path: 'wake', before: null, after: who }];
+      if (hold.reason !== 'childHosts') rows.push({ path: 'mode', before: null, after: bot.label });
+      if (hold.reason !== 'mode') rows.push({ path: 'hosts', before: callerText, after: hostsText });
       return {
-        note: agentT(ctx.locale, 'ops.channels.wake.confirm', { bot: who, mode: bot.label }),
-        before: { botId: bot.id, mode: bot.mode }, loosens: true,
-        rows: [{ path: 'wake', before: null, after: who }, { path: 'mode', before: null, after: bot.label }],
+        note,
+        before: { botId: bot.id, mode: bot.mode, targetChildHosts: targetHosts, callerChildHosts: callerHosts },
+        loosens: true,
+        rows,
       };
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'wake'], positional: ['channelId', 'postId', 'botId'] } },
