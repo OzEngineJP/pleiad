@@ -19,6 +19,7 @@ import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
 import { searchHostList } from '../sidebar-search.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
+import { currentWorkspaceId, hostInWorkspace } from '../ui/data/current-workspace.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -80,13 +81,16 @@ export function createSidebar(host, getTabs) {
     ? host.invokeOn(hostId, op, args)
     : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : invokeBase(op, args));
   const localHostName = () => host.localHost?.()?.name ?? '';
-  const hostList = () => searchHostList({
-    local: { id: 'local', name: localHostName(), state: host.hostStateOf?.('local') ?? 'ready' },
-    ownHostId: host.ownHostId?.() ?? '',
-    plusHosts: host.plusHosts?.() ?? [],
-    remoteHosts: host.remoteHosts?.() ?? {},
-    stateOf: (id) => host.hostStateOf?.(id),
-  });
+  const hostList = () => {
+    const workspaceId = currentWorkspaceId();
+    return searchHostList({
+      local: { id: 'local', name: localHostName(), state: host.hostStateOf?.('local') ?? 'ready' },
+      ownHostId: host.ownHostId?.() ?? '',
+      plusHosts: host.plusHosts?.() ?? [],
+      remoteHosts: host.remoteHosts?.() ?? {},
+      stateOf: (id) => host.hostStateOf?.(id),
+    }).filter((h) => h.id === 'local' || hostInWorkspace(h, workspaceId));
+  };
   const hostName = (hostId) => (hostId === 'local' ? localHostName() : S.hosts.find((h) => h.id === hostId)?.name ?? hostId);
   const withTimeout = (promise) => {
     let timer = 0;
@@ -132,7 +136,7 @@ export function createSidebar(host, getTabs) {
   }
   function repairStatuses(answers, targets) {
     if (!targets?.size) return;
-    const actions = planStatusRepair(answers, { targets }).actions;
+    const actions = planStatusRepair(answers, { targets, workspaceId: currentWorkspaceId() }).actions;
     if (!actions.length) return;
     Promise.allSettled(actions.map((act) =>
       invokeAt(act.hostId, 'statuses.rename', { from: act.from, to: act.to ?? '', repair: true })

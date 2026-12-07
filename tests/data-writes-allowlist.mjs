@@ -18,9 +18,10 @@
 export const DB_ONLY = ['sessions.json', 'agent-tasks.json', 'usage.json', 'conversations.json'];
 
 export const DATA_WRITES = [
-  { file: 'core/store.mjs', sites: 6, targets: [
+  { file: 'core/store.mjs', sites: 7, targets: [
     { name: 'prefs.json', limit: '設定。computerUse.alwaysAllowed は COMPUTER_APP_LIMIT=500。agentSitePermissions だけ上限が無い（エージェント×origin）', reason: '設定。読むのは起動時と変更時だけで、通常は数 KB', unbounded: true },
-    { name: 'statuses.json', limit: '会話の状態グループ。ユーザーが数個作る', reason: '台帳。数十行以下' },
+    { name: 'statuses.json', limit: '会話の状態グループ。ワークスペースごとにユーザーが数個作る', reason: '台帳。数十行以下' },
+    { name: 'statuses.pre-workspaces-<時刻>.json', limit: '古い平らな statuses.json をワークスペースごとの形へ移す 1 回だけ（移す前の写し。移し終えた後は作らない・書き換えない）', reason: '移行の前の写し。元の形のまま残し、手で戻せるようにする' },
     { name: 'status-renames.json', limit: 'STATUS_RENAME_MAX=200 件・STATUS_RENAME_RETENTION_MS=90 日（書くとき・読むときに古いものを落とす）', reason: '状態グループの人の改名・削除の記録。改名の時に届かなかったホストの旧名を、画面が直すために読む。statuses.json に混ぜると古い版が「状態の名前」として読むので別のファイルにした' },
     { name: 'prefs.broken-<時刻>.json / statuses.broken-<時刻>.json', limit: 'MAX_BROKEN=5（壊れたファイルを書く前に名前を変えて残す。超えたら古い物から消す）', reason: '壊れた設定ファイルを消さずに残す（調べる・手で戻すため。context-mcp-was.json と同じ決まり）。書き換えない' },
   ] },

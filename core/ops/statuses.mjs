@@ -67,7 +67,7 @@ export const statusOps = [
       to: z.string().trim().max(60).optional().describe(D('rename', 'to')),
       repair: z.boolean().optional().describe(D('rename', 'repair')),
     }),
-    output: z.object({ moved: z.number().int() }),
+    output: z.object({ moved: z.number().int(), failed: z.number().int().optional() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['statuses', 'rename'], positional: ['from', 'to'] } },
     legacyCommand: 'renameStatus',
     handler: (ctx, { from, to, repair }) => fromHost(() => (repair
@@ -81,7 +81,7 @@ export const statusOps = [
     summary: 'agent:ops.statuses.renames.summary',
     risk: 'read',
     input: z.object({}),
-    output: z.object({ renames: z.array(z.object({ from: z.string(), to: z.string().nullable(), at: z.string(), by: z.enum(['human', 'agent']) })) }),
+    output: z.object({ renames: z.array(z.object({ from: z.string(), to: z.string().nullable(), at: z.string(), by: z.enum(['human', 'agent']), workspaceId: z.string().nullable().optional() })) }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: async (ctx) => ({ renames: await fromHost(() => ctx.statuses.renames()) }),
   }),

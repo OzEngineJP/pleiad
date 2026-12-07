@@ -5800,19 +5800,19 @@ async function resumeAfterSettings(sessionId, actor = null) {
 }
 
 /** 状態グループのアイコン。人間が選んでも AI が渡しても同じ store に入る（設計メモ 2.2） */
-async function setStatusIconOf(status, icon) {
+async function setStatusIconOf(status, icon, workspaceId = null) {
   if (typeof status !== "string" || !status.trim()) throw new Error(t('statuses.statusRequired'));
-  const saved = await store.setStatusIcon(status, icon);
-  emitGlobal({ type: "statusIcon", sessionId: null, status, icon: saved });
+  const saved = await store.setStatusIcon(status, icon, workspaceId);
+  emitGlobal({ type: "statusIcon", sessionId: null, status, icon: saved, workspaceId });
   return { status, icon: saved };
 }
 
 /** 空のグループを作る。人が先に作った器は statuses.json にある限り存在する（セッション 0 件でも一覧に出る） */
-async function createStatusGroup(status, actor) {
+async function createStatusGroup(status, actor, workspaceId = null) {
   const name = String(status ?? "").trim();
   if (!name) throw new Error(t('statuses.groupNameRequired'));
-  await store.createStatus(name);
-  emitGlobal({ type: "status", sessionId: null, status: name, by: changeBy(actor).by, bulk: 0, ...savedReason('createdGroup') });
+  await store.createStatus(name, workspaceId);
+  emitGlobal({ type: "status", sessionId: null, status: name, by: changeBy(actor).by, bulk: 0, workspaceId, ...savedReason('createdGroup') });
   return { status: name };
 }
 
@@ -6505,15 +6505,26 @@ async function suggestWritableTitleOf(args) {
   return { title };
 }
 
-/** 状態のグループの名前を替える（statuses.rename。WS の renameStatus の中身）。付いている会話ごとに変更の記録を残す */
-async function renameStatusGroup(args, actor) {
+/** 状態のグループの名前を替える（statuses.rename。WS の renameStatus の中身）。そのワークスペースの会話・スレッドだけを移し、変更の記録を残す */
+async function renameStatusGroup(args, actor, workspaceId = null) {
   const { from, to, record = true } = args ?? {};
   if (typeof from !== "string" || !from) throw new Error(t('statuses.renameFromRequired'));
   const next = typeof to === "string" ? to.trim() : "";
   // 件数で切らない（500 件より古い会話の状態も外す・移す）。sidecar の行は sessionList が全部足し、tag の側は everyTag で全部読む
-  const hit = (await sessionList({ limit: 500, track: false, everyTag: true })).filter((x) => (x.status ?? "") === from);
+  const hit = (await sessionList({ limit: 500, track: false, everyTag: true, workspaceId })).filter((x) => (x.status ?? "") === from);
   const channels = botHost?.opsDeps().channels;
-  const threadHits = ((await channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status === from);
+  const threadRows = (await channels?.threads.list().catch(() => [])) ?? [];
+  const threadWorkspace = new Map();
+  const workspaceOfChannel = async (channelId) => {
+    if (!threadWorkspace.has(channelId)) {
+      threadWorkspace.set(channelId, await channels.workspaceOf(channelId).then((v) => v ?? null, () => null));
+    }
+    return threadWorkspace.get(channelId);
+  };
+  const threadHits = [];
+  for (const th of threadRows) {
+    if (th.status === from && (await workspaceOfChannel(th.channelId)) === (workspaceId ?? null)) threadHits.push(th);
+  }
   const total = hit.length + threadHits.length;
   let done = 0;
   for (const x of hit) {
@@ -6525,22 +6536,27 @@ async function renameStatusGroup(args, actor) {
       ...(next ? savedReason('renameStatus', { to: next }) : savedReason('deleteGroup')),
     });
     if (nativeSaved) sessionView.nativeEdit(backend, x.id, { tag: next || null });
-    emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total });
+    emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total, workspaceId });
   }
-  // チャンネルのスレッドの状態（channels.setThreadStatus）も statuses.list で数えるので一緒に移す
+  // チャンネルのスレッドの状態（channels.setThreadStatus）も statuses.list で数えるので一緒に移す。
+  // 書けなかったスレッドは数えず、1 件でも残れば旧名の器を残して failed を返す（会話側の失敗で途中で止まる動きとそろえる）
+  let failed = 0;
   for (const th of threadHits) {
-    await channels.threads.update(th.channelId, th.threadId, { status: next || null }).catch(() => null);
-    emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total });
+    const saved = await channels.threads.update(th.channelId, th.threadId, { status: next || null }).then(() => true, () => false);
+    if (!saved) { failed += 1; continue; }
+    emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total, workspaceId });
   }
-  // statuses.json の器（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
-  await store.moveStatus(from, next || null);
-  // 複数のホストの画面が、届かなかったホストの旧名を直すための記録（人の操作だけ。修復からの呼び出しは残さない）。残せなくても改名は成り立つ
-  if (record !== false) {
-    await store.recordStatusRename({ from, to: next || null, by: changeBy(actor).by }).catch(() => null);
+  if (!failed) {
+    // statuses.json の器（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
+    await store.moveStatus(from, next || null, workspaceId);
+    // 複数のホストの画面が、届かなかったホストの旧名を直すための記録（人の操作だけ。修復からの呼び出しは残さない）。残せなくても改名は成り立つ
+    if (record !== false) {
+      await store.recordStatusRename({ from, to: next || null, by: changeBy(actor).by, workspaceId }).catch(() => null);
+    }
   }
-  emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: total,
+  emitGlobal({ type: "status", sessionId: null, status: next, by: changeBy(actor).by, bulk: done, workspaceId,
          ...(next ? savedReason('renamedGroup', { from, to: next }) : savedReason('deletedGroup', { from })) });
-  return { moved: total };
+  return { moved: done, ...(failed ? { failed } : {}) };
 }
 
 /** 設定の「使用量」の 1 エージェント分（delegation.usage。WS の providerUsage の中身） */
@@ -6836,20 +6852,30 @@ async function changeModel(sessionId, model, { actor, reason, backend: given } =
   return { live };
 }
 
-// 状態のグループ（statuses.*）の本体
-const opsStatuses = {
-  setIcon: setStatusIconOf,
-  create: createStatusGroup,
+// 状態のグループ（statuses.*）の本体。一覧・作成・改名・アイコンは、引き渡されたワークスペースの分だけ
+const opsStatusesFor = (workspaceId = null) => ({
+  setIcon: (status, icon) => setStatusIconOf(status, icon, workspaceId),
+  create: (status, actor) => createStatusGroup(status, actor, workspaceId),
   // 既出の状態一覧。事前定義ではなく補完候補（設計メモ §6）
-  // スレッドの状態（channels.setThreadStatus）も同じ器に数える
+  // スレッドの状態（channels.setThreadStatus）も同じ器に数える。スレッドのワークスペースはチャンネルに従う
   list: async () => {
     await startSessionView();
-    return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend),
-    extra: ((await botHost?.opsDeps().channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status).map((th) => ({ status: th.status, at: th.updatedAt })) });
+    const channels = botHost?.opsDeps().channels;
+    const rows = (await channels?.threads.list().catch(() => [])) ?? [];
+    const cache = new Map();
+    const extra = [];
+    for (const th of rows) {
+      if (!th.status) continue;
+      if (!cache.has(th.channelId)) cache.set(th.channelId, await channels.workspaceOf(th.channelId).then((v) => v ?? null, () => null));
+      if (cache.get(th.channelId) === (workspaceId ?? null)) extra.push({ status: th.status, at: th.updatedAt });
+    }
+    return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend), extra,
+      workspaceId, workspaceOf: (id) => sessionView.workspaceOf(id) });
   },
-  rename: (from, to, actor, opts) => renameStatusGroup({ from, to, record: opts?.record }, actor),
-  renames: () => store.getStatusRenames(),
-};
+  rename: (from, to, actor, opts) => renameStatusGroup({ from, to, record: opts?.record }, actor, workspaceId),
+  renames: () => store.getStatusRenames({ workspaceId }),
+});
+const opsStatuses = opsStatusesFor(null);
 
 /** worktree を作れなかった理由 → 画面の言語の文（server:worktree.fail.<reason>）の OpError */
 // i18n-dynamic: server:worktree.fail.
@@ -8512,8 +8538,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     sessions: fixed ? opsSessionsFor(workspaceId) : opsSessions,
     ...(fixed ? { actorWorkspaceId: workspaceId,
       // nonOwner: 共有ホストのメンバーは、入っていないワークスペースの会話を名指したら断る（オーナーは断らない）
-      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, nonOwner, locale: lng }) } : {
-      narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn,
+      narrow: createFixedScopeNarrow({ workspaceId, delegation, access: conversationWorkspaceAccess, belongings: opsBelongings, statusesFor: opsStatusesFor, nonOwner, locale: lng }) } : {
+      narrow: createOpsNarrow({ locale: lng, access: conversationWorkspaceAccess, sessionsFor: opsSessionsFor, appFor: opsAppIn, statusesFor: opsStatusesFor,
         delegation, workspaceOfActor: opsActorWorkspace, belongings: opsBelongings, isNonOwner: opsActorIsNonOwner,
         // conversationWorkspaceAccess は記録に無い会話を個人に数える。無い会話を名指した個人の AI も、チームの AI と同じ SESSION_NOT_FOUND で断る
         sessionExists: async (id) => (await conversationWorkspaceLookup(id)).found }),
@@ -8567,7 +8593,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     // 設定 › 秘密情報と変数（core/ops/secrets.mjs）。値は返さない（変数の値だけ）
     secrets: secretsOps,
     compactionSettings: () => compactionSettings,
-    statuses: opsStatuses,
+    statuses: fixed ? opsStatusesFor(workspaceId) : opsStatuses,
     worktrees: opsWorktrees,
     notify: opsNotify,
     notifications: inbox,
@@ -14441,12 +14467,12 @@ wss.on("connection", (ws, req) => {
 
         // 状態グループのアイコン。人間の操作。AI が set_status で渡す経路も同じ store に入る（設計メモ 2.2）
         case "setStatusIcon":
-          return reply(true, await setStatusIconOf(msg.args?.status, msg.args?.icon, { by: 'human' }));
+          return await viaOp('statuses.setIcon');
 
         // 空のグループを作る。状態は使われた時点で存在する（設計メモ §6）が、
         // 人が先に作った器は statuses.json にある限り存在する（セッション 0 件でも一覧に出る）
         case "createStatus":
-          return reply(true, await createStatusGroup(msg.args?.status, { by: 'human' }));
+          return await viaOp('statuses.create');
 
         /**
          * 同じ根を持つセッション群。分岐の筋を描く材料。

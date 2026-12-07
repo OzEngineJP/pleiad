@@ -194,8 +194,9 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   }
 
   // updateRequired: Plus が「このブラウザーで開けない古い版の PC」と印を付けたもの
-  function hostSummary({ id, name, kind, status, updateRequired }) {
-    return { id, name, kind, status, ...(updateRequired === true && { updateRequired: true }) };
+  function hostSummary({ id, name, kind, status, updateRequired, workspaces }) {
+    return { id, name, kind, status, ...(updateRequired === true && { updateRequired: true }),
+      ...(Array.isArray(workspaces) && { workspaces }) };
   }
   const remembered = connection => [connection.account?.accountId, connection.tenant?.id];
 

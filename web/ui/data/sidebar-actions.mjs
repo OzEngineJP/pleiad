@@ -1,13 +1,16 @@
+import { currentWorkspaceId, hostInWorkspace } from './current-workspace.mjs';
+
 /**
  * @param {(command: string, args: object, options?: object) => Promise<any>} request
- * @param {() => { id: string, askable?: boolean }[]} [hostTargets] 問い合わせてよいほかのホスト（U-4-3 の状態の見出しの揃え用）
+ * @param {() => { id: string, askable?: boolean, workspaces?: object[] }[]} [hostTargets] 問い合わせてよいほかのホスト（U-4-3 の状態の見出しの揃え用）
  */
 export function createSidebarActions(request, hostTargets = () => []) {
-  // 状態の見出しの作成・改名・アイコンは、届くほかのホストにも同じ操作を送る（改名の記録も各ホストに残る）。
+  // 状態の見出しの作成・改名・アイコンは、同じワークスペースで届くほかのホストにも同じ操作を送る（改名の記録も各ホストに残る）。
   // 届かないホストは後から statuses.renames と突き合わせて揃える（web/status-rename-repair.mjs）。手元の結果は待たせない
   const fanout = (command, args) => {
+    const workspaceId = currentWorkspaceId();
     for (const target of hostTargets() ?? []) {
-      if (!target?.id || target.id === 'local' || target.askable === false) continue;
+      if (!target?.id || target.id === 'local' || target.askable === false || !hostInWorkspace(target, workspaceId)) continue;
       request(command, { ...args, hostId: target.id }).catch(() => {});
     }
   };
