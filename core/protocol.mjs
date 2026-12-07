@@ -194,7 +194,7 @@ export const COMMANDS = new Set([
   'stopShell',  // { runId } -> { stopped }
   'skipShell',  // { sessionId, runId, skip } -> { runId, skip }。次の発言で渡すか（'host' の会話だけ）。全部の接続へ shell.skip。渡しかけ・渡した後は断る
   "switchBackend",   // idle conversation -> a new native execution segment
-  "abort",           // { sessionId?, reason?: user|update|quit } -> { aborted, reason }。sessionId 省略は全部。reason 省略・不正は user。止めた会話は interrupted { at, reason } で残る
+  "abort",           // { sessionId?, reason?: user|update|quit, turn? } -> { aborted, reason, stale? }。sessionId 省略は全部。reason 省略・不正は user。止めた会話は interrupted { at, reason } で残る。turn = 確かめを開いた時のターンの開始時刻。今のターンと違えば何も止めず { aborted: 0, stale: true }
   "resume",          // { sessionId } -> { sent: "outbox"|"text", count }。中断した会話を続ける（保留・送れなかった未送信を送り直す。無ければ理由ごとの文を送る）。実行中（SESSION_RUNNING）・中断していない（NOT_INTERRUPTED）・結果不明の未送信がある（OUTBOX_UNKNOWN）会話は断る
   "listSessions",
   "loadSession",     // 履歴（本文 + present）を読み直す。outline: true は系譜の照合用に骨だけ返す（本文・ツール名つき）。outline: { digest: true } は本文を運ばず、本文とツール名の指紋と人の発言の抜粋だけを返す。watch: true はこの接続が開いた会話として登録する（下の watchSession）。from・check・presentFrom・presentCheck を付けると、持っている先頭が合うときだけ続きを返す

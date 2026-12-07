@@ -15,6 +15,7 @@
 //   claimPost({ channelId, threadId, botId, sessionId }): { postId } | undefined   … bot が channels.post で書く前（ChannelService.hooks.botPost）。
 //        そのターンの会話が自分のスレッドへ書くなら、最初の 1 件はターンの投稿に入れ（postId）、2 件目からは新しい投稿（postId: null）。会話が分からなければ undefined
 //   stopThread({ channelId, threadId }, author): Promise<void>      … [止める]（ChannelService.hooks.stopThread）。origin で結ばれた派生のスレッド（bot が起こして新しくできたもの）も止める
+//   stopTargets({ channelId, threadId, turns }): Promise<boolean>    … 確かめている間に、止めるものが無くなった・別の応答に替わったか（false なら止めない。ChannelService.hooks.stopTargets）
 //   wakePost({ channelId, postId, botId }): Promise<{ woken, reason? }>   … 承認された起こし方（channels.wake の本体）。止めたスレッド・@ していない投稿は起こさない
 //   wake({ botId, channel, threadId, post }): Promise<void>         … 1 体の bot を起こす（onPosted と、ルーティンの実行が使う）
 //   turnExtras(turn): Promise<{ botInstructions: null, notes: string[] }>   … bot の会話のターンの始まり。末尾（memory.turnContext の notes）とターンの投稿の作成
@@ -2343,6 +2344,34 @@ ${text}`;
     for (const id of [threadId, ...derived]) await stopOne(channelId, id);
   }
 
+  /**
+   * [止める] を押した（確かめを開いた）後でも、止めるものがまだあるか。turns = 確かめを開いた時にこのスレッドで走っていた bot のターン
+   * （botId → 開始時刻 ms。ThreadState.liveSince）。確かめている間に終わった・次の応答に替わったものを止めず、
+   * 止めるものが無いのに「止めた」記録（stopped）と「中断しました」の投稿を残さないための確認（ChannelService.hooks.stopTargets）。
+   * 止めるもの = stopThread が止める範囲（このスレッドと派生のスレッド）の、走っている・始めているターン・保留の出来事・生きている委譲の子。
+   * ターンは終わっていて子や出来事だけが残っているときは、まだ止めるものがあるので true
+   */
+  async function stopTargets({ channelId, threadId, turns }) {
+    if (!threadKeyOf(channelId, threadId)) return true;
+    const scope = [threadId, ...await derivedThreads(channelId, threadId)];
+    const inScope = (x) => x.channelId === channelId && scope.includes(x.threadId);
+    const running = [...active.values()].filter((rec) => inScope(rec) && !rec.ended);
+    const beginning = [...starting.values()].filter(inScope);
+    // 開いているスレッドで今走っているターン（botId → 開始時刻）
+    const here = new Map([...running, ...beginning].filter((x) => x.threadId === threadId && x.botId).map((x) => [x.botId, x.startedAt]));
+    const marked = Object.entries(turns ?? {});
+    // 開いた時のターンはどれも終わっていて、別のターンが走っている: 確かめていない新しい応答は止めない
+    if (marked.length && here.size && !marked.some(([botId, at]) => here.get(botId) === at)) return false;
+    if (running.length || beginning.length) return true;
+    for (const id of scope) if ((await inbox.list({ channelId, threadId: id, status: 'pending' })).length) return true;
+    // ターンが終わっていても、委譲の子が走り続けているなら止められる（stopOne と同じ会話の集まり）
+    for (const id of scope) {
+      const th = await channels.threads.get(channelId, id).catch(() => null);
+      for (const sessionId of Object.values(th?.sessions ?? {})) if (typeof sessionId === 'string' && host.hasLiveChildren?.(sessionId)) return true;
+    }
+    return false;
+  }
+
   async function stopOne(channelId, threadId) {
     const key = threadKeyOf(channelId, threadId);
     stoppedKeys.add(key);
@@ -2440,7 +2469,7 @@ ${text}`;
       if (sb?.kind !== 'routine' || sb.routineId !== routineId || sb.threadId !== threadId) return null;
       return { sessionId: pending.sessionId, channelId: pending.channelId, started: false };
     },
-    start, stop, onFree, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, pendingPosts, withdrawPending, setThreadPlace, reservedCwdFor,
+    start, stop, onFree, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, stopTargets, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, pendingPosts, withdrawPending, setThreadPlace, reservedCwdFor,
     /**
      * 会話の「今の会話」（#261）。置き換えられた会話（sidecar `bot` の supersededBy）は、鎖をたどった末尾の会話を返す。置き換えられていなければ sessionId 自身。
      * sessions.send と子の完了の知らせが、宛先の会話が置き換えられていたときに今の会話へ届けるのに使う。輪・消えた引き継ぎ先は、転送せずその手前で止める

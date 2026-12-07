@@ -133,6 +133,8 @@ export function wireConversation() {
     get conversationRequests() { return app.conversationRequests; },
     get conversationSupport() { return app.conversationSupport; },
     createAbortConfirmation,
+    // 動いている委譲の子の増減の合図（中断の確かめを開いている間、本文の子の数を描き直す）。解除する関数を返す
+    watchBackground: (listener) => { app.channelTaskListeners.add(listener); return () => app.channelTaskListeners.delete(listener); },
     get freshSessionId() { return app.freshSessionId; },
     historyBodies: app.historyBodies,
     mountResumeStrip,

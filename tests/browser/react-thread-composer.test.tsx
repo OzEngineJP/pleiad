@@ -313,3 +313,106 @@ test('thread: the body counts the live delegated children, and says nothing when
   expect(abortDialog()?.textContent).not.toMatch(/\d/);
   m.composer.destroy();
 });
+
+// 確かめている間に、止める相手の応答が替わる／子の数が変わる
+
+test('thread: 中断する stops with the mark taken when the dialog opened, not the one at the click', () => {
+  const onStop = vi.fn();
+  let marks: Record<string, number> = { 'b-owl': 111 };
+  const m = mountThreadComposer({ onStop, stopMark: () => marks });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  marks = { 'b-owl': 222 };
+  fireEvent.click(abortYes());
+  expect(onStop).toHaveBeenCalledTimes(1);
+  expect(onStop).toHaveBeenCalledWith({ 'b-owl': 111 });
+  m.composer.destroy();
+});
+
+test('thread: the dialog closes without stopping when the answer being stopped is replaced by a new one', () => {
+  const onStop = vi.fn();
+  let marks: Record<string, number> = { 'b-owl': 111 };
+  const m = mountThreadComposer({ onStop, stopMark: () => marks });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  // the same response is still running: the dialog stays
+  m.composer.setStop({ show: true, disabled: false });
+  expect(abortDialog()).toBeTruthy();
+  // the owl's next response started (another start time): the dialog closes and nothing is stopped
+  marks = { 'b-owl': 222 };
+  m.composer.setStop({ show: true, disabled: false });
+  expect(abortDialog()).toBeNull();
+  expect(onStop).not.toHaveBeenCalled();
+  m.composer.destroy();
+});
+
+test('thread: another bot starting does not close the dialog while the asked response still runs', () => {
+  const onStop = vi.fn();
+  let marks: Record<string, number> = { 'b-owl': 111 };
+  const m = mountThreadComposer({ onStop, stopMark: () => marks });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  marks = { 'b-owl': 111, 'b-fox': 333 };
+  m.composer.setStop({ show: true, disabled: false });
+  expect(abortDialog()).toBeTruthy();
+  fireEvent.click(abortYes());
+  expect(onStop).toHaveBeenCalledWith({ 'b-owl': 111 });
+  m.composer.destroy();
+});
+
+test('thread: with nothing running at open (only a delegated child), a response starting while it is open closes it', () => {
+  const onStop = vi.fn();
+  let marks: Record<string, number> = {};
+  const m = mountThreadComposer({ onStop, stopMark: () => marks, liveChildren: () => 1 });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  m.composer.setStop({ show: true, disabled: false });
+  expect(abortDialog()).toBeTruthy();
+  marks = { 'b-owl': 444 };
+  m.composer.setStop({ show: true, disabled: false });
+  expect(abortDialog()).toBeNull();
+  expect(onStop).not.toHaveBeenCalled();
+  m.composer.destroy();
+});
+
+test('thread: the child count in the open dialog follows the background state (0 → N → 0), in the same dialog', () => {
+  let children = 0;
+  const listeners = new Set<() => void>();
+  const watchChildren = vi.fn((changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed); }; });
+  const notify = () => { for (const fn of [...listeners]) fn(); };
+  const m = mountThreadComposer({ onStop: vi.fn(), liveChildren: () => children, watchChildren });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  const dialog = abortDialog();
+  expect(dialog?.textContent).not.toMatch(/\d/);
+  expect(watchChildren).toHaveBeenCalledTimes(1);
+
+  children = 3;
+  notify();
+  expect(abortDialog()).toBe(dialog);
+  expect(abortDialog()?.textContent).toContain(t('interrupt.confirm.children', { count: 3 }));
+
+  children = 0;
+  notify();
+  expect(abortDialog()).toBe(dialog);
+  expect(abortDialog()?.textContent).toContain(t('interrupt.confirm.body'));
+  expect(abortDialog()?.textContent).not.toMatch(/\d/);
+  m.composer.destroy();
+});
+
+test('thread: the child watch is released when the dialog closes, and a late signal does nothing', () => {
+  let children = 1;
+  const listeners = new Set<() => void>();
+  const watchChildren = vi.fn((changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed); }; });
+  const m = mountThreadComposer({ onStop: vi.fn(), liveChildren: () => children, watchChildren });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  const late = [...listeners][0];
+  expect(listeners.size).toBe(1);
+  fireEvent.click(screen.getByRole('button', { name: t('dialog.close') }));
+  expect(listeners.size).toBe(0);
+  children = 4;
+  late();
+  expect(abortDialog()).toBeNull();
+  m.composer.destroy();
+});

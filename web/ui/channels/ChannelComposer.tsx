@@ -187,9 +187,14 @@ export type ThreadComposerOptions = {
     badge?: (skill: Loose) => Node | null;
     warm?: () => void;
   } | null;
-  onStop?: () => void;
-  /** 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数 */
+  /** 止める。mark = 確かめを開いた時の stopMark()（確かめを通らない呼び出しは無し） */
+  onStop?: (mark?: Record<string, number>) => void;
+  /** 確かめを開いた時に走っていた応答の印（botId → 開始時刻 ms）。止める時に onStop へ渡し、応答が替わったら確かめを閉じる */
+  stopMark?: () => Record<string, number>;
+  /** 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（開いている間は描くたびに呼ぶ） */
   liveChildren?: () => number;
+  /** 子の数が変わりうる合図の購読（解除する関数を返す）。確かめを開いた時に購読し、閉じたときに解除される */
+  watchChildren?: (changed: () => void) => () => void;
   schedules?: () => Loose[];
   compact?: (sessionId: string) => Promise<void>;
   pending?: () => { id: string; text: string }[];
@@ -209,7 +214,7 @@ export type ThreadComposerOptions = {
 export function createThreadComposer(createRoot: MountRoot, {
   host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview,
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
-  liveChildren = () => 0, schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {},
+  stopMark = () => ({}), liveChildren = () => 0, watchChildren, schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
 }: ThreadComposerOptions) {
   const t = i18nT;
@@ -227,13 +232,25 @@ export function createThreadComposer(createRoot: MountRoot, {
   if (els.cwdChip) els.cwdChip.hidden = true;
   // 「中断」は押してすぐ止めず、確かめてから止める（押し間違いで止めない）。チャットの入力欄と同じ部品
   const abortConfirm = createAbortConfirmation(createRoot);
+  // 確かめを開いた時に走っていた応答の印。確かめている間に応答が替わったら閉じ、押したときはこの印で止める（新しい応答を止めない）
+  let askedMark: Record<string, number> = {};
+  const markReplaced = () => {
+    const asked = Object.entries(askedMark);
+    const now = stopMark();
+    return asked.length ? !asked.some(([botId, at]) => now[botId] === at) : Object.keys(now).length > 0;
+  };
   if (els.abort) {
     els.abort.hidden = true;
-    els.abort.onclick = () => abortConfirm.ask({
-      opener: els.abort,
-      children: liveChildren(),
-      confirm: () => onStop(),
-    });
+    els.abort.onclick = () => {
+      const mark = stopMark();
+      askedMark = mark;
+      abortConfirm.ask({
+        opener: els.abort,
+        children: liveChildren,
+        watch: watchChildren,
+        confirm: () => onStop(mark),
+      });
+    };
   }
 
   // ---- スレッドの持ち物（提案・集団宛ての確認・@ の候補）
@@ -707,8 +724,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     },
     refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); c.fit(); },
     setStop({ show = false, disabled: stopDisabled = false } = {}) {
-      // 応答が自然に終わったら確かめも閉じる（止めるものが無いのに「中断する」を押せる状態を残さない）
-      if (!show) abortConfirm.close();
+      // 応答が自然に終わった・次の応答に替わったら確かめも閉じる（止めるものが無い・開いた時と別の応答なのに「中断する」を押せる状態を残さない）
+      if (!show || (abortConfirm.open && markReplaced())) abortConfirm.close();
       els.abort.hidden = !show;
       els.abort.disabled = stopDisabled;
       c.fit();

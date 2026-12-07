@@ -1491,6 +1491,8 @@ const SUITES = [
   './unit/thread-tool-reads.mjs',
   // スレッドの入力欄の「子にも許可」（web/channels/child-hosts.mjs）: 描画から取得を始めない・強制の取り直しが失敗したら前の一覧でなく「読めませんでした」・古い返事は捨てる・配線（U-3-3b 後続 11）
   './unit/thread-child-hosts.mjs',
+  // スレッドの「中断」の確かめが数える子の範囲（web/channels/stop-scope.mjs）: このスレッドと派生のスレッド（孫も）の bot の会話。止める側（dispatch の derivedThreads）と揃える
+  './unit/thread-stop-scope.mjs',
   // --- routines (R1・R2・W5、P2) ---
   // ルーティンの式 (R1): 5 欄の cron の解析と次の時刻・毎日/毎週/間隔（時間帯つき）の次の発火・トリガの検査・頻度の目安・イベントの選び方
   './unit/routines-cron.mjs',

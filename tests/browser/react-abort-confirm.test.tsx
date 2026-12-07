@@ -146,9 +146,67 @@ test('the body mentions the running children only when there are some', () => {
   abort.dispose();
 });
 
+test('while open, a change in the running children redraws the body from the latest count (0 → N shows the line, N → 0 drops it)', () => {
+  let count = 0;
+  const listeners = new Set<() => void>();
+  const notify = () => [...listeners].forEach((listener) => listener());
+  const abort = createAbortConfirmation(createRoot);
+  abort.ask({ opener: null, children: () => count, watch: (changed) => { listeners.add(changed); return () => { listeners.delete(changed); }; }, confirm: () => {} });
+  const opened = dialog();
+  expect(opened?.textContent).not.toMatch(/\d/);
+  count = 2;
+  notify();
+  expect(dialog()?.textContent).toContain(t('interrupt.confirm.children', { count: 2 }));
+  count = 1;
+  notify();
+  expect(dialog()?.textContent).toContain(t('interrupt.confirm.children', { count: 1 }));
+  count = 0;
+  notify();
+  expect(dialog()?.textContent).not.toMatch(/\d/);
+  expect(dialog()?.textContent).toContain(t('interrupt.confirm.body'));
+  // 閉じて開き直さない: 同じ <dialog> のまま、フォーカスも 中断する に残る
+  expect(dialog()).toBe(opened);
+  expect(document.activeElement).toBe(confirmButton());
+  abort.dispose();
+});
+
+test('the children watch is released when the dialog closes (continue, confirm, close(), dispose) and a late signal does nothing', () => {
+  for (const how of ['keep', 'confirm', 'close', 'dispose'] as const) {
+    const listeners = new Set<() => void>();
+    const watch = vi.fn((changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed); }; });
+    const abort = createAbortConfirmation(createRoot);
+    const late = () => [...listeners].forEach((listener) => listener());
+    abort.ask({ opener: null, children: () => 1, watch, confirm: () => {} });
+    expect(watch).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(1);
+    const changed = [...listeners][0];
+    if (how === 'keep') fireEvent.click(keepGoing());
+    else if (how === 'confirm') fireEvent.click(confirmButton());
+    else if (how === 'close') abort.close();
+    else abort.dispose();
+    expect(listeners.size, how).toBe(0);
+    changed();
+    late();
+    expect(dialog(), how).toBeNull();
+    abort.dispose();
+  }
+});
+
+test('a children signal that arrives after the dialog was replaced by a new ask does not touch the new one', () => {
+  const first = new Set<() => void>();
+  const abort = createAbortConfirmation(createRoot);
+  abort.ask({ opener: null, children: () => 5, watch: (changed) => { first.add(changed); return () => { first.delete(changed); }; }, confirm: () => {} });
+  const staleSignal = [...first][0];
+  abort.close();
+  abort.ask({ opener: null, children: () => 0, confirm: () => {} });
+  staleSignal();
+  expect(dialog()?.textContent).not.toMatch(/\d/);
+  abort.dispose();
+});
+
 // ---------------------------------------------------------------- チャットの入力欄（web/interrupt.mjs）
 
-function mountChat({ running = true, items = [] as Loose[] } = {}) {
+function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null as string | null, result = undefined as Loose | undefined } = {}) {
   const els: Record<string, HTMLElement & Loose> = {};
   for (const id of ['abort', 'resume', 'resumeLabel', 'resumeNote', 'prompt', 'settingsError']) {
     els[id] = document.createElement(id === 'prompt' ? 'textarea' : 'button') as HTMLElement & Loose;
@@ -157,22 +215,29 @@ function mountChat({ running = true, items = [] as Loose[] } = {}) {
   const state: Loose = {
     current: 's1', sessions: [{ id: 's1' }, { id: 's2' }], runningIds: new Set(running ? ['s1'] : []), waitingCards: new Map(),
     stopping: new Set(), submitting: false, attached: [],
+    // サーバーの running のターン行（startedAt はターンごとに違う）
+    work: { turns: turnStartedAt ? [{ sessionId: 's1', startedAt: turnStartedAt }] : [] },
   };
   const aborted: (string | null)[] = [];
-  const request = vi.fn(async (id: string | null) => { aborted.push(id); });
+  const marks: (string | null | undefined)[] = [];
+  const request = vi.fn(async (id: string | null, turn?: string | null) => { aborted.push(id); marks.push(turn); return result; });
+  // 背景の動き（子の増減）の合図。開いている確かめが本文を描き直すために購読する
+  const listeners = new Set<() => void>();
+  const watchBackground = vi.fn((changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed); }; });
   const interrupt = createClientInterrupt({
     $: (id: string) => els[id], state, belongsHere: () => true,
     activity: { show: vi.fn() }, syncRunState: vi.fn(), syncWorkStop: vi.fn(), syncSendMore: vi.fn(),
     retiredHere: () => null, freshSessionId: null, submittingMessages: new Set(), uploadsHere: () => [], outboxes: new Map(),
     controls: { fit: vi.fn() }, promptPlaceholder: () => '', conversationRequests: { abort: request },
     conversationSupport: { resume: vi.fn() }, completionNotifications: { requestPermission: vi.fn() },
-    backgroundItems: () => items,
+    backgroundItems: () => items, watchBackground,
     createAbortConfirmation: () => createAbortConfirmation(createRoot),
   });
   interrupt.bindResume();
   interrupt.bindStop();
   interrupt.syncStopAndResume();
-  return { interrupt, state, abort: els.abort, request, aborted };
+  const notify = () => [...listeners].forEach((listener) => listener());
+  return { interrupt, state, abort: els.abort, request, aborted, marks, items, listeners, notify, watchBackground };
 }
 
 test('chat: pressing 中断 shows the dialog and does not stop yet', () => {
@@ -236,4 +301,94 @@ test('chat: without children the body has no children line', () => {
   fireEvent.click(m.abort);
   expect(dialog()?.textContent).toContain(t('interrupt.confirm.body'));
   expect(dialog()?.textContent).not.toMatch(/\d/);
+});
+
+// ---- 確かめている間に応答が替わった（Devin の指摘 1）
+
+test('chat: 中断する sends the mark of the response that was running when the dialog opened', () => {
+  const m = mountChat({ turnStartedAt: '2026-01-01T00:00:00.000Z' });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  expect(m.aborted).toEqual(['s1']);
+  expect(m.marks).toEqual(['2026-01-01T00:00:00.000Z']);
+});
+
+test('chat: the dialog closes without stopping when the response was replaced by the next one while it was open', () => {
+  const m = mountChat({ turnStartedAt: 'T1' });
+  fireEvent.click(m.abort);
+  expect(dialog()).toBeTruthy();
+  // 応答が終わって次の応答が始まった（running のままなので、止められる状態は続く。印だけが替わる）
+  m.state.work = { turns: [{ sessionId: 's1', startedAt: 'T2' }] };
+  m.interrupt.syncStopAndResume();
+  expect(m.abort.hidden).toBe(false);
+  expect(dialog()).toBeNull();
+  expect(m.request).not.toHaveBeenCalled();
+});
+
+test('chat: 中断する pressed before the screen noticed the replacement does not ask the server to stop (and does not show 中断している)', () => {
+  const m = mountChat({ turnStartedAt: 'T1' });
+  fireEvent.click(m.abort);
+  m.state.work = { turns: [{ sessionId: 's1', startedAt: 'T2' }] };
+  fireEvent.click(confirmButton());
+  expect(m.request).not.toHaveBeenCalled();
+  expect(m.state.stopping.has('s1')).toBe(false);
+});
+
+test('chat: when the server did not stop anything (stale), the stopping look is taken back', async () => {
+  const m = mountChat({ turnStartedAt: 'T1', result: { aborted: 0, reason: 'user', stale: true } });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  expect(m.state.stopping.has('s1')).toBe(true);
+  await vi.waitFor(() => expect(m.state.stopping.has('s1')).toBe(false));
+});
+
+test('chat: when the server stopped it, the stopping look stays until the server says it ended', async () => {
+  const m = mountChat({ turnStartedAt: 'T1', result: { aborted: 1, reason: 'user' } });
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(m.state.stopping.has('s1')).toBe(true);
+});
+
+test('chat: without a mark (waiting only for an approval) it stops as before and sends no mark', () => {
+  const m = mountChat({ running: false });
+  m.state.waitingCards.set('p1', { blocking: true, sessionId: 's1' });
+  m.interrupt.syncStopAndResume();
+  expect(m.abort.hidden).toBe(false);
+  fireEvent.click(m.abort);
+  fireEvent.click(confirmButton());
+  expect(m.aborted).toEqual(['s1']);
+  expect(m.marks).toEqual([null]);
+});
+
+// ---- 開いている間に子の数が変わった（Devin の指摘 2）
+
+test('chat: while the dialog is open, children that appear or end change the body (no close and reopen)', () => {
+  const m = mountChat();
+  fireEvent.click(m.abort);
+  const opened = dialog();
+  expect(m.watchBackground).toHaveBeenCalledTimes(1);
+  expect(opened?.textContent).not.toMatch(/\d/);
+  m.items.push({ source: 'task', live: true }, { source: 'task', live: true });
+  m.notify();
+  expect(dialog()?.textContent).toContain(t('interrupt.confirm.children', { count: 2 }));
+  m.items[0].live = false;
+  m.items[1].live = false;
+  m.notify();
+  expect(dialog()?.textContent).not.toMatch(/\d/);
+  expect(dialog()).toBe(opened);
+  expect(document.activeElement).toBe(confirmButton());
+});
+
+test('chat: the background watch is released when the dialog closes', () => {
+  const m = mountChat();
+  fireEvent.click(m.abort);
+  expect(m.listeners.size).toBe(1);
+  fireEvent.click(keepGoing());
+  expect(m.listeners.size).toBe(0);
+  fireEvent.click(m.abort);
+  expect(m.listeners.size).toBe(1);
+  fireEvent.click(confirmButton());
+  expect(m.listeners.size).toBe(0);
 });
