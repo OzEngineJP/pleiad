@@ -1876,7 +1876,7 @@ async function botMovedToExistingGroup(t) {
   ];
   await withLearner(rows, { defaultBackend: 'claude', backends: multiBackends() }, async ({ dir, calls, learner, channels, side }) => {
     const learnerCalls = () => calls.filter((c) => c.kind === 'learner');
-    await createBotDm(dir, side, FOX, ['覚えて: DM1 は箇条書きにしてください。', '覚えて: DM2 は丁寧語にしてください。']);
+    const foxChat = await createBotDm(dir, side, FOX, ['覚えて: DM1 は箇条書きにしてください。', '覚えて: DM2 は丁寧語にしてください。']);
     await createBotDm(dir, side, BEAR, ['覚えて: BEAR-DM は表で出してください。']);
     const room = await channels.create({ name: 'fox-b', members: [FOX] }, { kind: 'human' });
     await channels.post({ channelId: room.id, text: '覚えて: POST1 は短く書いてください。', mentions: [FOX] }, { kind: 'human' });
@@ -1892,6 +1892,17 @@ async function botMovedToExistingGroup(t) {
     assert.equal(learnerCalls().length, 2, '既存の組（pleiad-agent）へ移しても済んだ会話・投稿を送り直さない');
     await learner.runNow();
     assert.equal(learnerCalls().length, 2, '次の晩も送り直さない');
+
+    // 正の対照: 移った先の組に新しい発言を足すと、その発言だけを pleiad-agent で 1 回送る
+    await appendBotDm(dir, side, foxChat, ['覚えて: DM3 は結論を先にしてください。']);
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 3, '移った先の既存の組で新しい発言を 1 回だけ送る');
+    assert.equal(learnerCalls()[2].backend?.id, 'pleiad-agent', '新しい発言は移った先の接続先で送る');
+    const movedItems = statementsOf(learnerCalls()[2].prompt);
+    const movedTexts = movedItems.map((i) => i.text).join('\n');
+    assert.equal(movedItems.filter((i) => i.text.includes('DM3')).length, 1, '新しい発言は 1 回だけ入れる');
+    assert.ok(movedTexts.includes('DM3') && !movedTexts.includes('DM1') && !movedTexts.includes('DM2') && !movedTexts.includes('POST1') && !movedTexts.includes('BEAR-DM'),
+      '前の DM・投稿（BEAR の分も）を送り直さない');
   });
   t.ok('場面 B: 別の bot がいる既存の組（pleiad-agent）へ移しても送り直さない', true);
 }
@@ -1904,7 +1915,7 @@ async function defaultBackendChanged(t) {
   const rows = [{ id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: '' }) }];
   await withLearner(rows, { defaultBackend: 'claude', backends: multiBackends() }, async ({ dir, calls, learner, channels, side, prefs }) => {
     const learnerCalls = () => calls.filter((c) => c.kind === 'learner');
-    await createBotDm(dir, side, FOX, ['覚えて: DM1 は箇条書きにしてください。']);
+    const chat = await createBotDm(dir, side, FOX, ['覚えて: DM1 は箇条書きにしてください。']);
     const room = await channels.create({ name: 'fox-c', members: [FOX] }, { kind: 'human' });
     await channels.post({ channelId: room.id, text: '覚えて: POST1 は短く書いてください。', mentions: [FOX] }, { kind: 'human' });
 
@@ -1918,6 +1929,16 @@ async function defaultBackendChanged(t) {
     assert.equal(learnerCalls().length, 1, '全体の既定を替えても済んだ会話・投稿を Plus へ送り直さない');
     await learner.runNow();
     assert.equal(learnerCalls().length, 1, '次の晩も送り直さない');
+
+    // 正の対照: 既定を替えた後に新しい発言を足すと、その発言だけを pleiad-agent で 1 回送る
+    await appendBotDm(dir, side, chat, ['覚えて: DM2 は丁寧語にしてください。']);
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 2, '既定を替えた後も新しい発言は 1 回だけ送る');
+    assert.equal(learnerCalls()[1].backend?.id, 'pleiad-agent', '新しい発言は替えた先の既定の接続先で送る');
+    const changedItems = statementsOf(learnerCalls()[1].prompt);
+    const changedTexts = changedItems.map((i) => i.text).join('\n');
+    assert.equal(changedItems.filter((i) => i.text.includes('DM2')).length, 1, '新しい発言は 1 回だけ入れる');
+    assert.ok(changedTexts.includes('DM2') && !changedTexts.includes('DM1') && !changedTexts.includes('POST1'), '前の DM・投稿を送り直さない');
   });
   t.ok('場面 C: 全体の既定（claude → pleiad-agent）を替えても送り直さない', true);
 }
@@ -1953,6 +1974,17 @@ async function botBackendSwitchedAndReturned(t) {
     rows[0].memory.backend = 'claude';
     await learner.runNow();
     assert.equal(learnerCalls().length, 2, 'claude へ戻しても DM2・POST2 を送り直さない');
+
+    // 正の対照: 戻した後に新しい発言を足すと、その発言だけを claude で 1 回送る
+    await appendBotDm(dir, side, chat, ['覚えて: DM3 は絵文字なしで書いてください。']);
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 3, '戻した先の claude で新しい発言を 1 回だけ送る');
+    assert.equal(learnerCalls()[2].backend?.id, 'claude', '新しい発言は戻した先の接続先で送る');
+    const returnedItems = statementsOf(learnerCalls()[2].prompt);
+    const returnedTexts = returnedItems.map((i) => i.text).join('\n');
+    assert.equal(returnedItems.filter((i) => i.text.includes('DM3')).length, 1, '新しい発言は 1 回だけ入れる');
+    assert.ok(returnedTexts.includes('DM3') && !returnedTexts.includes('DM1') && !returnedTexts.includes('DM2') && !returnedTexts.includes('POST1') && !returnedTexts.includes('POST2'),
+      '前の DM・投稿を送り直さない');
   });
   t.ok('場面 D: claude → pleiad-agent → claude と切り替えて戻しても送り直さない', true);
 }
