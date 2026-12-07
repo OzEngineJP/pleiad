@@ -496,31 +496,34 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // ---- ホスト（U-4-3）-----------------------------------------------------
   // 複数のホストの持ち物を 1 つの一覧に混ぜて出す。絞り込みの値は端末ごとに覚える。
-  // filter.host: undefined = 人がまだ選んでいない（デスクトップはこの PC、ブラウザー・携帯はすべて）・null = すべて・文字列 = そのホスト
+  // filter.host: undefined = 人がまだ選んでいない（既定はこの端末のホスト "local"。一覧に無ければすべて）・null = すべて・文字列 = そのホスト
   const hostsNow = () => directory.hosts ?? [];
   // hostPass は一覧の行ごとに呼ばれる（6933 行のフィクスチャーでは数万回）。hosts は setDirectory で
   // 差し替わるので、その世代と絞り込みの値が同じ間は前の答えを使う。
   let directoryGen = 0;
-  let hostFilterCache = { gen: -1, wanted: undefined, desktop: false, value: null };
+  let hostFilterCache = { gen: -1, wanted: undefined, value: null };
   function hostFilter() {
     const hosts = hostsNow();
     if (hosts.length < 2) return null;      // ホストが 1 つなら絞っても見た目が変わらない
-    const wanted = filter.host === undefined ? (globalThis.plyDesktop ? "local" : null) : filter.host;
-    const desktop = Boolean(globalThis.plyDesktop);
+    const wanted = filter.host === undefined ? "local" : filter.host;
     const cache = hostFilterCache;
-    if (cache.gen === directoryGen && cache.wanted === wanted && cache.desktop === desktop) return cache.value;
+    if (cache.gen === directoryGen && cache.wanted === wanted) return cache.value;
     const value = wanted == null ? null : hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
-    hostFilterCache = { gen: directoryGen, wanted, desktop, value };
+    hostFilterCache = { gen: directoryGen, wanted, value };
     return value;
   }
   const hostFiltered = () => hostFilter() !== null;
   const hostPass = (hostId) => { const only = hostFilter(); return only == null || (hostId ?? "local") === only; };
-  const hostName = (hostId) => (hostId === "local" ? t("sidebar.filter.thisPc") : hostsNow().find((h) => h.id === hostId)?.name ?? hostId);
-  /** 行の名前に添えるホスト名。2 つ以上のホストで、絞っていないときだけ。デスクトップではこの PC の行には付けない */
+  const hostName = (hostId) => {
+    const known = hostsNow().find((h) => h.id === hostId)?.name;
+    if (known && known !== hostId) return known;
+    return hostId === "local" ? t("sidebar.filter.thisPc") : hostId;
+  };
+  /** 行の名前に添えるホスト名。2 つ以上のホストで、絞っていないときだけ。この端末のホスト（local）の行には付けない */
   function hostSuffix(hostId) {
     const id = hostId ?? "local";
     if (hostsNow().length < 2 || hostFiltered()) return null;
-    if (globalThis.plyDesktop && id === "local") return null;
+    if (id === "local") return null;
     return hostName(id);
   }
   /** 届かないホストの状態の言葉（"MacBook · オフライン"） */
@@ -766,7 +769,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       }), { insert: true, self: s.thread.threadId });
     }
     const threadWork = {
-      folderLabel, when: when.textContent, folderIcon: s.cwd ? FOLDER : null,
+      folderLabel, folderIcon: s.cwd ? FOLDER : null,
       paths: s.workFolders?.join("\n") ?? (s.worktree ? `${s.worktree.origin} · ${s.cwd}` : s.cwd),
       worktree: Boolean(s.worktree && !s.workFolders),
     };
@@ -2236,7 +2239,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     });
   }
 
-  $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; save(); render(); };
+  $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.host = null; save(); render(); };
   // ワークスペースを切り替えたら絞り込みを全部外す（前のワークスペースの条件で新しい一覧を隠さない。検索の追加条件も戻す）
   document.addEventListener("pleiad:workspace-switched", () => {
     filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.host = undefined;

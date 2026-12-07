@@ -131,8 +131,30 @@ const measure = (page) => page.evaluate(() => {
     const nr = n.getBoundingClientRect();
     return { text: own.trim(), lines: tops.size, width: Math.round(nr.width), height: Math.round(nr.height), whiteSpace: getComputedStyle(n).whiteSpace };
   });
+  // 右の列（印・時刻・メニュー）の実幅と、題・フォルダー名の位置。空の印の列が 0 幅かを直接測る
+  const box = (n) => {
+    if (!n) return null;
+    const r = n.getBoundingClientRect();
+    return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height) };
+  };
+  const lineCount = (n) => {
+    if (!n) return 0;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+  };
+  const columns = [...document.querySelectorAll('#groups .channel-thread-row')].filter(visible).map((n) => {
+    const mark = n.querySelector('.one-mark');
+    return {
+      title: box(n.querySelector('.row-t')), titleLines: lineCount(n.querySelector('.row-t')),
+      work: box(n.querySelector('.thread-work')), when: box(n.querySelector('.row-when')), mark: box(mark),
+      whenText: (() => { const w = n.querySelector('.row-when'); return w ? { scroll: w.scrollWidth, client: w.clientWidth, font: getComputedStyle(w).fontSize } : null; })(),
+      markEmpty: mark ? mark.childNodes.length === 0 : null,
+      more: box(n.querySelector('.row-more')), row: box(n),
+    };
+  });
   const sidebar = document.getElementById('sidebar').getBoundingClientRect();
-  return { overlaps, spill, names, sidebar: { left: Math.round(sidebar.left), width: Math.round(sidebar.width) }, inner: innerWidth };
+  return { overlaps, spill, names, columns, sidebar: { left: Math.round(sidebar.left), width: Math.round(sidebar.width) }, inner: innerWidth };
 });
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-drawer-narrow-'));
@@ -147,13 +169,39 @@ try {
   const invoke = (op, args) => ws.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const channels = [];
+  let c0FirstThread;
   for (const name of NAMES) {
-    const c = await invoke('channels.create', { name });
+    const c = await invoke('channels.create', { name, ...(channels.length ? {} : { cwd: work }) });
     channels.push(c);
     const root = await invoke('channels.post', { channelId: c.id, text: `${name} の話題`, new: true });
+    if (channels.length === 1) c0FirstThread = root.id;
     await invoke('channels.post', { channelId: c.id, threadId: root.id, text: '返信' });
   }
-  for (const name of BOT_NAMES) await invoke('bots.create', { name, backend: 'fake' });
+  const bots = [];
+  for (const name of BOT_NAMES) bots.push(await invoke('bots.create', { name, backend: 'fake' }));
+  // 1 つ目のチャンネルを PC の脇と同じ中身にする（フォルダー・保留・アーカイブ）
+  const c0 = channels[0];
+  const extra = [];
+  for (let i = 0; i < 3; i++) {
+    const id = (await invoke('channels.post', { channelId: c0.id, text: `長い題の確認用スレッド ${i + 2} 番目の話題`, new: true })).id;
+    await invoke('channels.post', { channelId: c0.id, threadId: id, text: '返信' });
+    extra.push(id);
+  }
+  const organized = await invoke('channels.organizeThreads', { channelId: c0.id, action: 'createFolder', name: '案件A' });
+  const folderId = organized.threadFolders.folders[0].id;
+  await invoke('channels.organizeThreads', { channelId: c0.id, action: 'moveThread', threadId: extra[0], folderId });
+  await invoke('channels.organizeThreads', { channelId: c0.id, action: 'moveThread', threadId: extra[1], folderId });
+  await invoke('channels.organizeThreads', { channelId: c0.id, action: 'moveThread', threadId: extra[2], folderId: 'archive' });
+  await invoke('channels.setThreadStatus', { channelId: c0.id, threadId: extra[0], status: '保留' });
+  // 1 本は既読にして、印の無い行を作る。bot に 1 往復させて、作業場所（フォルダー名）のある行を作る
+  await invoke('channels.markRead', { channelId: c0.id, threadId: c0FirstThread });
+  const workedThread = await invoke('channels.post', { channelId: c0.id, text: `@${BOT_NAMES[0]} echo:作業場所の確認` });
+  for (let i = 0; i < 100; i++) {
+    const page = await invoke('channels.read', { channelId: c0.id, threadId: workedThread.id });
+    if ((page.posts ?? []).length > 1) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await invoke('routines.create', { name: '毎朝の確認', prompt: '脇の見た目を確かめる', botId: bots[0].id, channelId: c0.id, trigger: { kind: 'daily', at: '09:00' }, paused: true });
   ws.close();
 
   browser = await chromium.launch({ executablePath: chromiumPath() });
@@ -182,8 +230,12 @@ try {
     await page.locator('#faceChannels').click();
     await page.waitForSelector('#groups .channel-thread-face');
     await page.waitForSelector('#groups .botsec-head');
+    await page.locator('#groups .thread-channel .chsec-chev').first().click();
+    await page.waitForSelector('#groups .channel-thread-row');
     await addHostLabels(page);
-    await page.waitForTimeout(500);   // 開く動きと札の付け直しが終わるまで
+    // 開く動き（transition）と札の付け直しが終わるまで、時間ではなく出来事で待つ
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const m = await measure(page);
     if (process.env.DRAWER_DEBUG) {   // 原因の調べ用: 重なる・はみ出す行の箱を全部出す
       console.log(`DEBUG ${label}`, JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#groups .channel-thread-face, #groups .botsec-head')].slice(0, 4).map((r) => {
@@ -202,6 +254,30 @@ try {
     check(wrapped.length === 0, `名前は 1 行（1 文字ずつ折り返さない）${at}`, wrapped);
     const slim = m.names.filter(n => n.text.length >= 3 && n.width < 72);
     check(slim.length === 0, `名前に最低限の幅が残る${at}`, slim);
+    const emptyMarks = m.columns.filter((c) => c.markEmpty);
+    check(emptyMarks.length > 0 && emptyMarks.every((c) => c.mark.width === 0), `空の印の列は 0 幅${at}`, emptyMarks.map((c) => c.mark?.width));
+    const whenClipped = m.columns.filter((c) => c.whenText && c.whenText.scroll > c.whenText.client + 1);
+    check(whenClipped.length === 0, `時刻は切れない${at}`, whenClipped.map((c) => ({ text: c.whenText, when: c.when, more: c.more })));
+    const whenOnMenu = m.columns.filter((c) => c.when && c.more && c.when.right > c.more.left + 1);
+    check(whenOnMenu.length === 0, `時刻はメニューと重ならない${at}`, whenOnMenu.map((c) => ({ when: c.when, more: c.more })));
+    if (phone) {
+      const row = m.columns[0];
+      check(Boolean(row) && row.titleLines === 1, `スレッドの題は 1 行${at}`, row?.titleLines);
+      check(Boolean(row) && row.when && row.when.width > 0 && row.when.left >= row.title.right - 1
+        && row.when.top >= row.row.top && row.when.bottom <= row.row.bottom,
+        `スレッドの時刻は題と同じ行の右${at}`, row && { when: row.when, title: row.title, row: row.row });
+      const worked = m.columns.filter((c) => c.work && c.work.width > 0);
+      check(worked.length > 0 && worked.every((c) => c.work.top >= c.title.bottom - 1), `フォルダー名は題の下${at}`, worked.map((c) => ({ work: c.work, title: c.title })));
+    }
+    if (phone && width === 412) {
+      const head = await page.evaluate(() => {
+        const h = document.querySelector('#groups .thread-channel .chsec-head');
+        const read = (n) => (n ? { opacity: Number(getComputedStyle(n).opacity), width: Math.round(n.getBoundingClientRect().width), text: n.textContent } : null);
+        return { ic: read(h?.querySelector('.chsec-ic')), chev: read(h?.querySelector('.fam-chev')) };
+      });
+      check(head.ic?.text === '#' && head.ic.opacity > 0.5 && head.ic.width > 0, `チャンネルの見出しに「#」が見える${at}`, head.ic);
+      check(!head.chev || head.chev.opacity < 0.5, `チャンネルの見出しに「>」が見えない${at}`, head.chev);
+    }
 
     if (shot && SHOTS) {
       fs.mkdirSync(SHOTS, { recursive: true });
@@ -230,11 +306,12 @@ try {
   }
 
   await scene({ width: 412, zoom: 1.3, shot: '412-x1.3-light' });
-  await scene({ width: 412, zoom: 1.3, scheme: 'dark', shot: '412-x1.3-dark' });
+  await scene({ width: 412, zoom: 1, scheme: 'dark', shot: '412-x1.0-dark' });
   await scene({ width: 360, zoom: 1, shot: '360-x1.0-light' });
   await scene({ width: 360, zoom: 1.3 });
-  await scene({ width: 412, zoom: 1 });
+  await scene({ width: 412, zoom: 1, shot: '412-x1.0-light' });
   await scene({ width: 1280, height: 900, shot: '1280-light' });
+  await scene({ width: 1280, height: 900, zoom: 1.3 });
 
   console.log(results.map(r => `  OK  ${r}`).join('\n'));
   if (failures.length) {

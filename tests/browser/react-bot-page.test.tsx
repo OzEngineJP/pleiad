@@ -310,3 +310,28 @@ test('remote channel feed omits routines heading button while local channel show
 
   feed.hide();
 });
+
+// bot 作成のホスト選択も、local は固定の「この PC」でなく一覧のホスト名で出す（sidebar.mjs の createHostLabel と同じ）
+test('the create-bot host picker shows the local host by name, falling back to thisPc only when nameless', async () => {
+  const mount = async (localName?: string) => {
+    const { host } = fakeHost(bot());
+    host.localHost = () => ({ id: 'local', name: localName ?? '' });
+    host.remoteHosts = () => ({ studio: { name: 'Studio', online: true } });
+    const page = createBotPage(createRoot, host, {
+      body,
+      getTop: () => view.querySelector<HTMLElement>('.top'),
+      getChannelsView: () => view,
+    });
+    page.show({ kind: 'bot', id: 'new' });
+    await vi.waitFor(() => expect(body.querySelector<HTMLElement>('.bp-ob-host-name')).not.toBeNull());
+    return page;
+  };
+
+  const named = await mount('Cloud box');
+  expect(body.querySelector<HTMLElement>('.bp-ob-host-name')!.textContent).toBe('Cloud box');
+  named.dispose();
+
+  const nameless = await mount(undefined);
+  expect(body.querySelector<HTMLElement>('.bp-ob-host-name')!.textContent).toBe('sidebar.filter.thisPc');
+  nameless.dispose();
+});
