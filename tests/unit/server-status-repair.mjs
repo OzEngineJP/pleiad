@@ -10,6 +10,7 @@ import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
 import { createSidebar } from '../../web/channels/sidebar.mjs';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 
 export const name = 'server-status-repair';
 export const title = '本物のサーバーで状態の自動修復: 改名後に送らない・旧名や削除後の付け直しを変えない・オフライン復帰の 1 回で直す';
@@ -42,16 +43,21 @@ export default async function (t) {
   if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
 
   let sidebar = null;
+  let offWorkspace = null;
   try {
     const invokeOnHost = (hostId, op, args = {}) => (hostId === 'studio' ? cB : cA).cmd('invoke', { op, args });
     const renameCalls = [];
+    const statusCalls = [];
+    let slowLocalChannels = false;
     let studioState = 'ready';
     let triggerRender = null;
     const host = {
       invokeBase: (op, args = {}) => invokeOnHost('local', op, args),
       invoke: (op, args = {}) => invokeOnHost('local', op, args),
-      invokeOn: (hostId, op, args = {}) => {
+      invokeOn: async (hostId, op, args = {}) => {
+        if (op.startsWith('statuses.')) statusCalls.push({ hostId: hostId ?? 'local', op });
         if (op === 'statuses.rename') renameCalls.push({ hostId: hostId ?? 'local', args });
+        if (slowLocalChannels && op === 'channels.list' && hostId === 'local') await sleep(200);
         return invokeOnHost(hostId, op, args);
       },
       localHost: () => ({ id: 'local', name: 'この PC' }),
@@ -90,9 +96,37 @@ export default async function (t) {
       && newRow && newRow.currentCount === 1 && typeof newRow.activeAt === 'string',
       JSON.stringify({ oldRow, newRow }));
 
+    // ---- 0) 切り替えの登録前は、ほかのホストへ状態の読み・修復を送らない（既定は待つ）
+    // 前の suite が同じプロセスで残した状態を、起動直後と同じ「登録なし・未 ready」に戻す（登録はしない）
+    watchCurrentWorkspace({ getState: () => ({ status: 'loading', items: [] }), subscribe: () => () => {} })();
+    statusCalls.length = 0;
     sidebar = createSidebar(host, () => ({ tab: 'chats', setDot() {} }));
     await sleep(300);
     await reloadSidebar();
+    t.ok('切り替えを登録する前は、ほかのホストへ statuses.list・statuses.renames を送らない',
+      !statusCalls.some((x) => x.hostId === 'studio'), JSON.stringify(statusCalls));
+    t.ok('切り替えを登録する前は、修復の rename も送らない', renameCalls.length === 0, JSON.stringify(renameCalls));
+    sidebar.dispose();
+
+    // ---- 0b) 初回の読みの進行中に ready になっても、終わった後にもう 1 回読む（吸収されない）
+    const workspaceState = { status: 'loading', items: [] };
+    const workspaceListeners = new Set();
+    const setWorkspace = (next) => { Object.assign(workspaceState, next); for (const fn of [...workspaceListeners]) fn(); };
+    offWorkspace = watchCurrentWorkspace({
+      getState: () => workspaceState,
+      subscribe: (fn) => { workspaceListeners.add(fn); return () => workspaceListeners.delete(fn); },
+    });
+    slowLocalChannels = true;
+    statusCalls.length = 0;
+    sidebar = createSidebar(host, () => ({ tab: 'chats', setDot() {} }));
+    await sleep(50);
+    t.ok('読みの進行中（loading）は、ほかのホストへ状態の読みを送らない', !statusCalls.some((x) => x.hostId === 'studio'), JSON.stringify(statusCalls));
+    setWorkspace({ status: 'ready', current: 'personal', items: [{ id: 'personal', kind: 'personal' }] });
+    await sleep(700);
+    slowLocalChannels = false;
+    t.ok('初回の読みの間に ready になると、終わってからもう 1 回読み、ほかのホストへ statuses.list と statuses.renames が届く',
+      statusCalls.some((x) => x.hostId === 'studio' && x.op === 'statuses.list')
+      && statusCalls.some((x) => x.hostId === 'studio' && x.op === 'statuses.renames'), JSON.stringify(statusCalls));
     t.ok('改名して読み直しても statuses.rename を送らない', renameCalls.length === 0, JSON.stringify(renameCalls));
 
     // ---- 2) 旧名を付け直しても変わらない（手元でも、オフラインから復帰した別ホストでも）
@@ -211,6 +245,7 @@ export default async function (t) {
       JSON.stringify({ thread: pageBAfter?.threads?.[0], renameCalls }));
     void triggerRender;
   } finally {
+    offWorkspace?.();
     sidebar?.dispose?.();
     cA.close();
     cB.close();

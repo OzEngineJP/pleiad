@@ -2,9 +2,9 @@
 // workspace-pages の切り替えが読めたときに写し、脇の複数ホストへの fanout と状態の好みが使う。
 let current = null;
 let ready = false;
-// ワークスペースの切り替えを登録したか。登録の無い画面（scope を持つ埋め込みなど）は、待つ一覧が無いので従来どおり送ってよい。
-// scope がある接続は、受け側が scope でワークスペースを決める。
-let watched = false;
+// 切り替えを持たない画面だと画面が明示したか。既定は「まだ登録されていない」＝待つ（起動の順で、脇の一覧は切り替えの登録より先に読みを始める）。
+// scope を持つ埋め込みなど、待つ一覧が無い画面だけが declareNoWorkspaceSwitcher() で送ってよいと印を付ける。
+let noSwitcher = false;
 const listeners = new Set();
 
 function read(workspaces) {
@@ -15,11 +15,13 @@ function read(workspaces) {
 
 /** workspace-pages の切り替えを登録する。client ごとに 1 回呼ばれる。戻り値で登録を外せる */
 export function watchCurrentWorkspace(workspaces) {
-  watched = true;
+  noSwitcher = false;
   const update = () => {
     // 一覧を読み終えるまで（loading）は「個人」と決めつけない。答えられなかった（unavailable）ときも、
-    // 個人か組織か分からないので ready にしない（workspaceClaim は {} のまま、ほかのホストへは送らない）
-    const nextReady = workspaces?.getState?.()?.status === 'ready';
+    // 個人か組織か分からないので ready にしない（workspaceClaim は {} のまま、ほかのホストへは送らない）。
+    // Plus に届かずローカルへ落ちた（fallback: 'unreachable'）答えも同じ。サインイン無し・契約無しの offline のローカルは個人でよい
+    const state = workspaces?.getState?.();
+    const nextReady = state?.status === 'ready' && state?.fallback !== 'unreachable';
     const next = nextReady ? read(workspaces) : null;
     // current が null から null のままでも、ready になったことは知らせる（送らなかった読みと修復をやり直すため）
     const changed = next !== current || nextReady !== ready;
@@ -46,9 +48,17 @@ export function workspaceClaim() {
   return ready ? { workspaceId: current } : {};
 }
 
-/** ワークスペースの切り替えが一度でも読めたか */
+/**
+ * 状態の同期先を決められるか。切り替えが ready になるまでは false（登録前も含む）。
+ * 切り替えを持たない画面は declareNoWorkspaceSwitcher() を先に呼ぶ
+ */
 export function currentWorkspaceReady() {
-  return !watched || ready;
+  return noSwitcher || ready;
+}
+
+/** この画面はワークスペースの切り替えを持たない（scope を持つ埋め込みなど）。待つ一覧が無いので、登録前でも送ってよい */
+export function declareNoWorkspaceSwitcher() {
+  noSwitcher = true;
 }
 
 export function onCurrentWorkspace(listener) {

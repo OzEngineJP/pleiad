@@ -118,7 +118,18 @@ export default async function (t) {
     stop();
   }
 
-  // ---- 4) ワークスペースの一覧を読み終える前（loading）と、答えられない（unavailable）ときは「個人」と決めつけない
+  // ---- 4) 切り替えの登録前は待つ（既定）。明示の印を立てた画面だけ送ってよい
+  {
+    const fresh = await import('../../web/current-workspace.mjs?before-registration');
+    t.ok('登録前は送らない側（workspaceClaim は空）', fresh.currentWorkspaceReady() === false && !Object.hasOwn(fresh.workspaceClaim(), 'workspaceId'));
+    fresh.declareNoWorkspaceSwitcher?.();
+    t.ok('切り替えを持たないと明示した画面だけ ready', fresh.currentWorkspaceReady() === true);
+    const stopFresh = fresh.watchCurrentWorkspace({ getState: () => ({ status: 'loading', items: [] }), subscribe: () => () => {} });
+    t.ok('切り替えを登録したら明示の印は消え、loading の間は待つ', fresh.currentWorkspaceReady() === false);
+    stopFresh();
+  }
+
+  // ---- 4b) ワークスペースの一覧を読み終える前（loading）と、答えられない（unavailable）ときは「個人」と決めつけない
   const loadingState = { status: 'loading', items: [] };
   const loadingListeners = new Set();
   const heard = [];
@@ -135,11 +146,12 @@ export default async function (t) {
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
 
     t.ok('loading の間は workspaceClaim が個人（workspaceId: null）を返さない', !Object.hasOwn(workspaceClaim(), 'workspaceId') && currentWorkspaceReady() === false);
-    await actions.renameStatus('旧', '新');
+    await actions.createStatus('器');
     await actions.setIcon('進行中', '◎');
-    t.ok('loading の間はほかのホストへ fanout を送らず、手元の操作にも workspaceId を添えない',
-      !calls.some((x) => x.args.hostId) && !Object.hasOwn(lastOf('renameStatus') ?? {}, 'workspaceId')
-      && !Object.hasOwn(lastOf('setStatusIcon') ?? {}, 'workspaceId'), JSON.stringify(calls));
+    await actions.renameStatus('旧', '新');
+    t.ok('loading の間も手元への操作は通り、workspaceId を添えず、ほかのホストへは送らない',
+      ['createStatus', 'setStatusIcon', 'renameStatus'].every((command) => lastOf(command) && !Object.hasOwn(lastOf(command), 'workspaceId'))
+      && !calls.some((x) => x.args.hostId), JSON.stringify(calls));
 
     // 同じ loading のままの知らせでは listeners を呼ばない
     heard.length = 0;
@@ -154,10 +166,29 @@ export default async function (t) {
       heard.length === 1 && heard[0] === null, JSON.stringify(heard));
     t.ok('ready になったら workspaceClaim は個人を返す', same(workspaceClaim(), { workspaceId: null }));
 
+    t.ok('ready になったら、loading 中に頼まれた fanout を同じ順で送る（作成→アイコン→改名）',
+      calls.filter((x) => x.args.hostId).map((x) => x.command).join(',') === 'createStatus,setStatusIcon,renameStatus'
+      && calls.filter((x) => x.args.hostId).every((x) => x.args.workspaceId === null && x.args.hostId === 'peer'), JSON.stringify(calls));
+
     calls.length = 0;
     await actions.renameStatus('旧', '新');
-    t.ok('ready になったら fanout を送り、個人の workspaceId（null）を添える',
+    t.ok('ready になった後の fanout はその場で送り、個人の workspaceId（null）を添える',
       lastOf('renameStatus', 'peer')?.workspaceId === null && lastOf('renameStatus')?.workspaceId === null, JSON.stringify(calls));
+
+    // Plus に届かないローカルの答え（fallback: 'unreachable'）は ready と見なさない。サインイン無し・契約無し（offline）のローカルは個人でよい
+    loadingState.local = true;
+    loadingState.fallback = 'unreachable';
+    fire();
+    t.ok('Plus に届かずローカルへ落ちた答え（unreachable）は ready にせず、claim も空',
+      currentWorkspaceReady() === false && !Object.hasOwn(workspaceClaim(), 'workspaceId'));
+    calls.length = 0;
+    await actions.createStatus('器');
+    t.ok('unreachable の間は fanout を送らない', !calls.some((x) => x.args.hostId), JSON.stringify(calls));
+
+    loadingState.fallback = 'offline';
+    fire();
+    t.ok('サインイン無し・契約無しのローカル（offline）は個人 ready',
+      currentWorkspaceReady() === true && same(workspaceClaim(), { workspaceId: null }));
 
     // 答えられなかった（unavailable）ときも、個人か組織か分からないので送らない側にする
     loadingState.status = 'unavailable';
@@ -170,12 +201,14 @@ export default async function (t) {
     // 配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す
     const sidebarSrc = await fs.readFile(new URL('../../web/channels/sidebar.mjs', import.meta.url), 'utf8');
     const actionsSrc = await fs.readFile(new URL('../../web/ui/data/sidebar-actions.mjs', import.meta.url), 'utf8');
-    t.ok('配線: fanout は ready まで送らない（sidebar-actions）',
-      /const fanout = \(command, args\) => \{\s*\r?\n\s*\/\/[^\n]*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;/.test(actionsSrc));
-    t.ok('配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す',
+    t.ok('配線: fanout は ready まで送らずに順番どおり貯め、ready になったら同じ順に送る（sidebar-actions）',
+      /if \(!currentWorkspaceReady\(\)\) \{ waitingFanout\.push\(\{ command, args \}\); return; \}/.test(actionsSrc)
+      && /while \(waitingFanout\.length\) \{\s*\r?\n\s*const \{ command, args \} = waitingFanout\.shift\(\);\s*\r?\n\s*sendFanout\(command, args\);/.test(actionsSrc));
+    t.ok('配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す（進行中の読みは終わってから）',
       /h\.id === 'local' \|\| currentWorkspaceReady\(\)/.test(sidebarSrc)
       && /if \(!targets\?\.size\) return;\s*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;/.test(sidebarSrc)
-      && /onCurrentWorkspace\(\(\) => \{\s*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;\s*\r?\n\s*S\.stale = true;\s*\r?\n\s*load\(\);/.test(sidebarSrc));
+      && /onCurrentWorkspace\(\(\) => \{\s*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;\s*\r?\n\s*S\.stale = true;\s*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(loading\) \{ reloadAfterReady = true; return; \}\s*\r?\n\s*load\(\);/.test(sidebarSrc)
+      && /if \(reloadAfterReady\) \{\s*\r?\n\s*reloadAfterReady = false;\s*\r?\n\s*if \(!disposed\) load\(\);/.test(sidebarSrc));
   } finally {
     loadingState.status = 'ready';
     loadingState.current = 'personal';

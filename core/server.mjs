@@ -14403,7 +14403,7 @@ wss.on("connection", (ws, req) => {
         // 状態は事前定義しないので「グループ」は実体を持たず、付いているセッションの集合でしかない。
         // だから改名も削除も、対象セッションの状態を書き換えるだけで足りる。
         case "renameStatus":
-          return await viaOp('statuses.rename', args);
+          return await viaOp('statuses.rename');
 
         // 詳細の読み出しは停止から独立した操作。
         case "loadBackground":

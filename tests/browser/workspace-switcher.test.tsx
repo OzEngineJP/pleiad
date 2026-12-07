@@ -62,6 +62,24 @@ test('the store reads the host once per ask, and a host without workspaces (the 
   expect(store.scope.getSnapshot()).toBe(0);
 });
 
+test('a local answer because Plus was unreachable is marked unreachable; one because Plus cannot be used is marked offline', async () => {
+  const localAnswer = { key: 'local', current: 'me', items: [personal] };
+  const store = (code: string) => createWorkspaceSwitcher({
+    places: true,
+    requestWorkspace: async (operation: string, input: Record<string, unknown> = {}) => {
+      if (input.place === 'pc') return localAnswer;
+      throw Object.assign(new Error(code), { code });
+    },
+  });
+  const unreachable = store('UNAVAILABLE');
+  await unreachable.refresh();
+  expect(unreachable.getState()).toMatchObject({ status: 'ready', local: true, fallback: 'unreachable', current: 'me' });
+  expect(unreachable.getState().items).toEqual([personal]);
+  const offline = store('UNAUTHORIZED');
+  await offline.refresh();
+  expect(offline.getState()).toMatchObject({ status: 'ready', local: true, fallback: 'offline', current: 'me' });
+});
+
 test('choosing a workspace tells the host and advances the scope so the screen drops what it loaded', async () => {
   const { transport, request } = host([personal, acme]);
   const store = createWorkspaceSwitcher(transport);

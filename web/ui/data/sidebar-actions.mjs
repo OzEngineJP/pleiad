@@ -1,4 +1,4 @@
-import { currentWorkspaceId, currentWorkspaceReady, hostInWorkspace, workspaceClaim } from '../../current-workspace.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, hostInWorkspace, onCurrentWorkspace, workspaceClaim } from '../../current-workspace.mjs';
 
 /**
  * @param {(command: string, args: object, options?: object) => Promise<any>} request
@@ -9,16 +9,29 @@ export function createSidebarActions(request, hostTargets = () => []) {
   // 届かないホストは後から statuses.renames と突き合わせて揃える（web/status-rename-repair.mjs）。手元の結果は待たせない。
   // 送る操作には、いま見ているワークスペース（workspaceId。個人は null）をはっきり添える: scope の無い PC 同士の接続は、
   // 受け側が今選んでいるワークスペースではなく、この値に従って書く（受け側が別のワークスペースを選んでいても混ざらない）
-  const fanout = (command, args) => {
-    // ワークスペースの一覧を読み終えるまでは、どれが個人か組織か分からないので、ほかのホストへは送らない
-    // （送ると scope の無い相手は未指定を個人として扱う）。ready になったら脇の一覧が読み直す
-    if (!currentWorkspaceReady()) return;
+  const sendFanout = (command, args) => {
     const workspaceId = currentWorkspaceId();
     for (const target of hostTargets() ?? []) {
       if (!target?.id || target.id === 'local' || target.askable === false || !hostInWorkspace(target, workspaceId)) continue;
       request(command, { ...args, ...workspaceClaim(), hostId: target.id }).catch(() => {});
     }
   };
+  // ワークスペースの一覧を読み終える前に頼まれた fanout は、順番どおりここに貯める（手元への操作は止めない）
+  const waitingFanout = [];
+  const fanout = (command, args) => {
+    // ワークスペースの一覧を読み終えるまでは、どれが個人か組織か分からないので、ほかのホストへは送らない
+    // （送ると scope の無い相手は未指定を個人として扱う）。ready になったら、そのときの claim で同じ順に送る
+    if (!currentWorkspaceReady()) { waitingFanout.push({ command, args }); return; }
+    sendFanout(command, args);
+  };
+  // ready になったら貯めた分を送る（ready にならないまま画面を閉じたら、この関数と一緒に捨ててよい）
+  onCurrentWorkspace(() => {
+    if (!currentWorkspaceReady()) return;
+    while (waitingFanout.length) {
+      const { command, args } = waitingFanout.shift();
+      sendFanout(command, args);
+    }
+  });
   const statusRequest = (command, args) => request(command, { ...args, ...workspaceClaim() });
   return {
     listSessions: (args, wait) => request('listSessions', args, { ...wait, bulk: true }),

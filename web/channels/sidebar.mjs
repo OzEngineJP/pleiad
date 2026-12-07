@@ -192,6 +192,8 @@ export function createSidebar(host, getTabs) {
 
   // ---------------------------------------------------------------- 読み込み
   let reloadTimer = 0, loading = null, disposed = false;
+  // 読みの進行中にワークスペースの一覧が ready になった（ready 由来の読み直し）。終わったら必ずもう 1 回読む
+  let reloadAfterReady = false;
   function reloadSoon() {
     if (disposed) return;
     S.stale = true;
@@ -231,6 +233,10 @@ export function createSidebar(host, getTabs) {
         if (!disposed && !S.loaded) paint();
       } finally {
         loading = null;
+        if (reloadAfterReady) {
+          reloadAfterReady = false;
+          if (!disposed) load();
+        }
       }
     })();
     return loading;
@@ -241,6 +247,8 @@ export function createSidebar(host, getTabs) {
   const offWorkspaceReady = onCurrentWorkspace(() => {
     if (!currentWorkspaceReady()) return;
     S.stale = true;
+    // 進行中の読みは ready 前の答えを返す（load は同じ promise を返すだけ）。終わったら読み直すよう覚える
+    if (loading) { reloadAfterReady = true; return; }
     load();
   });
 
