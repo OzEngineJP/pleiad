@@ -492,9 +492,12 @@ test('a refresh after the first read keeps the shown value while it waits', asyn
   server.heldRead = new Promise<void>(resolve => { release = resolve; });
   const refresh = document.querySelector<HTMLButtonElement>('.rt-refresh')!;
   fireEvent.click(refresh);
-  await waitFor(() => expect(document.querySelector<HTMLButtonElement>('.rt-refresh')!.textContent).toBe('routing.settings.refreshing'));
+  await waitFor(() => expect(document.querySelector<HTMLButtonElement>('.rt-refresh')!.querySelector('svg.rm-spin')).not.toBeNull());
+  expect(document.querySelector<HTMLButtonElement>('.rt-refresh')!.textContent).toBe('');
+  expect(document.querySelector<HTMLButtonElement>('.rt-refresh')!.getAttribute('aria-label')).toBe('routing.settings.refresh');
   expect(switchOf().getAttribute('aria-checked')).toBe('true');
-  expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+  expect(view.container.firstElementChild!.getAttribute('aria-busy')).toBe('false');
+  expect(document.querySelector<HTMLButtonElement>('.rt-refresh')!.getAttribute('aria-busy')).toBe('true');
   server.heldRead = null;
   release();
   await waitFor(() => expect(document.querySelector<HTMLButtonElement>('.rt-refresh')!.textContent).toBe('routing.settings.refresh'));

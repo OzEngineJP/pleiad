@@ -53,6 +53,7 @@ function mount() {
   const state = {
     installed: ['claude', 'codex', 'fake'], listCalls: 0, failModels: false,
     reloadMode: 'ok' as 'ok' | 'throw' | 'empty' | 'none', modelsHold: null as Promise<void> | null,
+    modelCalls: [] as { backend: string; account: string; options?: { refresh?: boolean } }[],
   };
   const dataOf = (patch: Record<string, unknown>, candidates: unknown[]) => ({
     settings: structuredClone(settings), defaults, candidates, accounts: {}, endpoints: {}, conversationEfforts: {}, warnings: [], ...patch,
@@ -61,7 +62,8 @@ function mount() {
     data={data} save={() => {}} showMenu={() => {}}
     labelOf={id => ({ claude: 'Claude', codex: 'Codex' })[id] ?? id}
     modelName={(b, m) => catalogs[b]?.[m]?.label ?? m}
-    modelsOf={async b => {
+    modelsOf={async (b, account = '', options) => {
+      state.modelCalls.push({ backend: b, account, options });
       if (state.modelsHold) await state.modelsHold;
       if (state.failModels) throw new Error('models unavailable');
       return structuredClone(catalogs[b] ?? {});
@@ -147,6 +149,19 @@ test('a candidate held by a limit is kept and faded too', () => {
   expect(h.rows()).toHaveLength(3);
   expect(h.rows()[0].classList.contains('off')).toBe(true);
   expect(h.rows()[0].querySelector('.rt-off')).not.toBeNull();
+});
+
+
+test('reopening the picker asks for fresh models', async () => {
+  const h = mount();
+  h.show({ usageRead: true }, ALL);
+  const chip = h.chipOf(h.rows()[1]);
+  await h.open(chip);
+  h.toggle(chip);
+  const firstReads = h.state.modelCalls.length;
+  await h.open(chip);
+  expect(h.state.modelCalls.length).toBeGreaterThan(firstReads);
+  expect(h.state.modelCalls.slice(firstReads).every(call => call.options?.refresh === true)).toBe(true);
 });
 
 test('each open of the picker re-reads the agent list once and shows no waiting text', async () => {

@@ -25,7 +25,7 @@ export type RoutingLevelsProps = {
   save: (patch: Loose) => void;
   showMenu: (x: number, y: number, items: MenuItem[], title: string | null, options?: { opener?: () => HTMLElement | null; onClose?: () => void }) => unknown;
   labelOf: (id: string) => string;
-  modelsOf: (backend: string, account?: string) => Promise<Loose>;
+  modelsOf: (backend: string, account?: string, options?: { refresh?: boolean }) => Promise<Loose>;
   modelName: (backend: string, model: string, account?: string) => string | undefined;
   agents?: () => string[];
   /** 候補の面を開くたびに、エージェントの一覧を読み直す（失敗・空でも、見たことのあるエージェントは消えない） */
@@ -198,7 +198,7 @@ type PickerProps = {
   opener: HTMLButtonElement;
   data: Loose;
   labelOf: (id: string) => string;
-  modelsOf: (backend: string, account?: string) => Promise<Loose>;
+  modelsOf: (backend: string, account?: string, options?: { refresh?: boolean }) => Promise<Loose>;
   modelName: (backend: string, model: string, account?: string) => string | undefined;
   agents: () => string[];
   reloadAgents: () => Promise<unknown> | unknown;
@@ -355,7 +355,7 @@ function CandidatePickerPopover({
       if (serial !== requestRef.current) return;
       if (!allKnown()) setLoading(true);
       await Promise.all(backendIds().flatMap(backend => accountRows(backend).map(async ({ account }) => {
-        const models = await modelsOf(backend, account).catch(() => null);
+        const models = await modelsOf(backend, account, { refresh: true }).catch(() => null);
         // 読み直しに失敗した（null）ときは、取れていた一覧を残す（空で上書きしない）。面の操作で読み直しが打ち切られても、取れた一覧は残す
         if (models == null) { nextFailed.add(keyOf(backend, account)); return; }
         store.catalog.set(keyOf(backend, account), models);
@@ -812,7 +812,7 @@ export function RoutingLevels({
           off: Boolean(st && !st.usable),
           ...(epId ? {
             check: {
-              label: rechecking === epId ? t('compat.checking') : t('routing.settings.recheck'),
+              label: t('routing.settings.recheck'),
               checking: rechecking === epId,
               run: () => { void recheck(epId, epName); },
               accessibleName: t('routing.settings.recheckLabel', { name: epName }),

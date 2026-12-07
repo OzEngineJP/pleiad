@@ -12,6 +12,7 @@ import { createPlusSettings } from '../../plus-settings-source.mjs';
 import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 import { notify } from '../../file-actions.mjs';
+import { createRoutingModelsOf } from '../../composer-vocab.mjs';
 
 export function bindAuthenticationSettingsButton(element, closePops, openSettings) {
   element.onclick = event => {
@@ -258,7 +259,7 @@ export function createClientSettings(dependencies) {
     const delegationSettings = {
       operations: createDelegationPageOperations(settingsTransport),
       ...channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, showMenu, labelOf: routingNames.backend,
-      modelsOf: async (id, account = '') => (state.backends.some((b) => b.id === id) ? (await loadVocab(id, account, state.cwd || '')).models : null),
+      modelsOf: createRoutingModelsOf({ backends: () => state.backends.map((b) => b.id), cwd: () => state.cwd || '', loadVocab, refreshVocab: (...args) => sessionStore.refreshVocab(...args) }),
       modelName: (backend, model, account = '') => routingNames.model(backend, model, account),
       openPage: name => settingsConnection.openSettings(name),
       workingDirectory: () => state.cwd || '',

@@ -2688,7 +2688,7 @@ async function delegationRoutingState(bot = null) {
   if (bot) {
     const defaults = { ...botRoutingDefaults(bot), tiers: {}, efforts: {}, table: {} };
     // placeholder: 作ったときの仮の候補（人が選んでいない）。画面の「＋ 候補を追加」は、これだけのうちは末尾に足さず置き換える
-    return { settings, defaults, placeholder: botRoutingPlaceholder(bot), conversationEfforts, candidates, usageRead, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
+    return { settings, version: String(bot.updatedAt ?? 0), defaults, placeholder: botRoutingPlaceholder(bot), conversationEfforts, candidates, usageRead, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
   }
   const credit = await apiKeys.plusCredit().catch(() => null);
   // version: この PC の層の項目の版。画面は読んだ版を保存に付け、古い版からの保存はサーバーが断る（setDelegationRouting）
@@ -4587,12 +4587,19 @@ async function browserOff() { return browserAccessOf(await store.getPrefs()) ===
  * 範囲（{ scope, folder }）の層から設定のキーを外す（settings.reset）。その範囲は広い範囲の値か既定を継ぐ。
  * 頂（この PC で効く値）が変わったものは、サーバーの持つ値（自動の圧縮・委譲・ブラウザーの確認・Chrome の窓・通知）も合わせる
  */
-async function resetPrefs(keys, backendId, where, item) {
+async function resetPrefs(keys, backendId, where, item, { actor } = {}) {
   assertBackendAllowed(backendId);
   // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
   const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
   // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の NUMBERS_AT_TOP）
+  const before = keys.includes('delegationRouting') ? await store.getPrefs() : null;
+  const layer = { scope: where.scope, folder: where.folder };
+  const versionBefore = before ? routingVersion(before, layer) : null;
   const prefs = await store.resetScopedPref(keys, backendId, { ...where, check, item });
+  if (before) {
+    const changes = routingChanges(routingOwn(before, layer), routingOwn(prefs, layer));
+    if (Object.keys(changes).length) routingHistory.record({ outcome: 'saved', layer, actor, changes, versionBefore, versionAfter: routingVersion(prefs, layer) });
+  }
   if (keys.includes('autoCompaction')) {
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
@@ -8711,7 +8718,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
         routing: (where, patch, options) => applyRoutingSettings(patch, where, options),
       },
       // 範囲の層から外す（settings.reset）
-      reset: (where, keys, backendId, item) => resetPrefs(keys, backendId, where, item),
+      reset: (where, keys, backendId, item, options) => resetPrefs(keys, backendId, where, item, options),
     },
     // 設定を変えたことを全画面へ配り、会話に束縛された呼び出しならその会話の変更の記録に残す（by: 'agent'・via・bySession）
     recordSetting: async ({ key, before, after, reason, actor }) => {
@@ -10737,7 +10744,7 @@ function makeBotHost() {
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
     getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
-    routeBotSession, botSlots,
+    routeBotSession, botSlots, routingHistory,
     botRoutingView: bot => delegationRoutingState(bot),
     refreshBotRouting: () => (ROUTING_USAGE_AUTO ? routingUsage.refresh() : Promise.resolve()),
     // bot のアカウントを検査する側（checkModelEffort）は、引けないアカウントを投げて断る。会話・心拍の側は、投げずに使えないバックエンドを受ける

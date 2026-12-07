@@ -65,6 +65,45 @@ test('memory power reads on opening and removes its store subscription on leavin
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
+test('delegation usage leaves the time blank when unchecked and uses a spinner while refreshing', async () => {
+  const defaults = {
+    enabled: true, judge: 'perplexity/pplx-decider-v1.2', avoidPercent: 80, paceLimit: 1.2,
+    levels: [{ id: 't1', name: '' }], kinds: [{ id: 'trivial', name: '', desc: '' }],
+    table: { trivial: ['t1', 't1', 't1'] }, tiers: { t1: [] }, efforts: { t1: { '*': 'low' } },
+  };
+  const read = { settings: { ...defaults }, defaults, candidates: [], key: {}, usageRead: true, version: 'v1' };
+  let resolveRefresh: ((value: typeof read) => void) | null = null;
+  let reads = 0;
+  const request = vi.fn(async (command, args) => {
+    if (command === 'delegationRouting') {
+      reads += 1;
+      if (reads > 1) return await new Promise<typeof read>(resolve => { resolveRefresh = resolve; });
+      return read;
+    }
+    if (command === 'invoke' && args.op === 'apiKeys.list') return { keys: [] };
+    throw new Error(command);
+  });
+  const operations = createDelegationPageOperations({ request, subscribe: () => () => {} });
+  const source = {
+    operations, labelOf: (id: string) => id, modelName: vi.fn(), modelsOf: vi.fn(async () => ({})), agents: () => [],
+    openPage: vi.fn(), showMenu: vi.fn(), openConns: vi.fn(), openAccount: vi.fn(), recheckEndpoint: vi.fn(),
+    loadEfforts: vi.fn(), createCandidateUsage: vi.fn(), workingDirectory: () => '', notify: vi.fn(),
+  };
+  const entry = desktopSettingsEntries({ delegation: source }, t).find(item => item.id === 'delegation');
+  const Body = await entry!.loadBody!();
+  const view = render(<Body {...section} />);
+  const refresh = await screen.findByRole('button', { name: 'routing.settings.refresh' });
+  expect(view.container.textContent).not.toContain('routing.settings.usageNever');
+  fireEvent.click(refresh);
+  await waitFor(() => expect(refresh.querySelector('svg.rm-spin')).not.toBeNull());
+  expect(refresh.getAttribute('aria-busy')).toBe('true');
+  expect(refresh.textContent).not.toContain('routing.settings.refreshing');
+  resolveRefresh?.(read);
+  await waitFor(() => expect(refresh.querySelector('svg.rm-spin')).toBeNull());
+  expect(refresh.textContent).toBe('routing.settings.refresh');
+  view.unmount();
+});
+
 function ScopedDelegation({ Body, invoke, folderList = [{ id: 'D:/work/a', path: 'D:/work/a', name: 'a' }] }: {
   Body: React.ComponentType<typeof section>;
   invoke: (op: string, args?: Record<string, unknown>) => Promise<any>;
