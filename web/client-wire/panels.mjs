@@ -92,6 +92,7 @@ export function wirePanels() {
     permissionCard: app.permissionCard, watchingNow: app.watchingNow, noteNativeAddress: app.noteNativeAddress, renderSessions: app.renderSessions, usageSource: app.usageSource,
     agentRows: app.agentRows, rowAgent: app.rowAgent, cwdOptions: app.cwdOptions, openMemorySettings: app.openMemorySettings, runtime: app.runtime, plusHost: app.plusHost,
     connChoices: app.connChoices, capsOf: app.capsOf, claudeAccounts: app.claudeAccounts, agentAccounts: app.agentAccounts, openAgentConns: app.openAgentConns,
+    loginMemory: (...args) => app.clientSettings?.loginMemory?.(...args),
     watchSessions: app.watchSessions, backgroundItems: app.backgroundItems, channelTaskListeners: app.channelTaskListeners, openWork: app.openWork, linkDelegateCard: app.linkDelegateCard,
     channelRoots: app.channelRoots, paintDelegateCards: app.paintDelegateCards, setSidebar: app.setSidebar, conversationSupport: app.conversationSupport, labelOf: app.labelOf,
     commandMsg: app.commandMsg, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu, showMessageSource: app.showMessageSource, historyPresent: app.historyPresent,

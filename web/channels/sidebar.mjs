@@ -19,6 +19,7 @@ import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
 import { searchHostList } from '../sidebar-search.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, hostInWorkspace, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -76,17 +77,22 @@ export function createSidebar(host, getTabs) {
   // 読み込みはホストごとに分ける（host.invokeBase は今のホストだけ。web/channels/index.mjs）
   const HOST_WAIT_MS = 8000;
   const invokeBase = (op, args = {}) => (host.invokeBase ?? host.invoke)(op, args);
-  const invokeAt = (hostId, op, args = {}) => (host.invokeOn
-    ? host.invokeOn(hostId, op, args)
-    : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : invokeBase(op, args));
+  // extra: 送り先の接続に渡す外側の欄。状態の読み・修復は workspaceClaim()（いま見ているワークスペース）を添え、
+  // scope の無い PC 同士の接続でも、受け側が今選んでいるワークスペースの表を読み書きしないようにする
+  const invokeAt = (hostId, op, args = {}, extra = {}) => (host.invokeOn
+    ? host.invokeOn(hostId, op, args, extra)
+    : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : invokeBase(op, args, extra));
   const localHostName = () => host.localHost?.()?.name ?? '';
-  const hostList = () => searchHostList({
-    local: { id: 'local', name: localHostName(), state: host.hostStateOf?.('local') ?? 'ready' },
-    ownHostId: host.ownHostId?.() ?? '',
-    plusHosts: host.plusHosts?.() ?? [],
-    remoteHosts: host.remoteHosts?.() ?? {},
-    stateOf: (id) => host.hostStateOf?.(id),
-  });
+  const hostList = () => {
+    const workspaceId = currentWorkspaceId();
+    return searchHostList({
+      local: { id: 'local', name: localHostName(), state: host.hostStateOf?.('local') ?? 'ready' },
+      ownHostId: host.ownHostId?.() ?? '',
+      plusHosts: host.plusHosts?.() ?? [],
+      remoteHosts: host.remoteHosts?.() ?? {},
+      stateOf: (id) => host.hostStateOf?.(id),
+    }).filter((h) => h.id === 'local' || hostInWorkspace(h, workspaceId));
+  };
   const hostName = (hostId) => (hostId === 'local' ? localHostName() : S.hosts.find((h) => h.id === hostId)?.name ?? hostId);
   const withTimeout = (promise) => {
     let timer = 0;
@@ -101,11 +107,13 @@ export function createSidebar(host, getTabs) {
     if (!h.askable || (h.id !== 'local' && h.state !== 'ready')) return { hostId: h.id, unreached: { state } };
     try {
       // 状態の一覧と改名の記録は、古い版のホストには無い（無くても一覧は出す）
+      // ワークスペースの一覧を読み終えるまでは、ほかのホストへは送らない（scope の無い相手は未指定を個人として扱う）。手元は送ってよい
+      const claim = h.id === 'local' || currentWorkspaceReady() ? workspaceClaim() : null;
       const [c, b, st, rn] = await withTimeout(Promise.all([
         invokeAt(h.id, 'channels.list', {}),
         invokeAt(h.id, 'bots.list', {}),
-        invokeAt(h.id, 'statuses.list', {}).catch(() => null),
-        invokeAt(h.id, 'statuses.renames', {}).catch(() => null),
+        claim ? invokeAt(h.id, 'statuses.list', {}, claim).catch(() => null) : null,
+        claim ? invokeAt(h.id, 'statuses.renames', {}, claim).catch(() => null) : null,
       ]));
       return {
         hostId: h.id,
@@ -132,10 +140,14 @@ export function createSidebar(host, getTabs) {
   }
   function repairStatuses(answers, targets) {
     if (!targets?.size) return;
-    const actions = planStatusRepair(answers, { targets }).actions;
+    // ワークスペースの一覧を読み終えるまでは、どのワークスペースを直すか決められないので送らない（ready 後に読み直す）
+    if (!currentWorkspaceReady()) return;
+    const actions = planStatusRepair(answers, { targets, workspaceId: currentWorkspaceId() }).actions;
     if (!actions.length) return;
+    // 計画を立てたワークスペースと同じ値を、受け側へはっきり渡す（受け側が今選んでいるワークスペースを直さない）
+    const claim = workspaceClaim();
     Promise.allSettled(actions.map((act) =>
-      invokeAt(act.hostId, 'statuses.rename', { from: act.from, to: act.to ?? '', repair: true })
+      invokeAt(act.hostId, 'statuses.rename', { from: act.from, to: act.to ?? '', repair: true }, claim)
     )).then(() => reloadSoon());
   }
 
@@ -180,6 +192,8 @@ export function createSidebar(host, getTabs) {
 
   // ---------------------------------------------------------------- 読み込み
   let reloadTimer = 0, loading = null, disposed = false;
+  // 読みの進行中にワークスペースの一覧が ready になった（ready 由来の読み直し）。終わったら必ずもう 1 回読む
+  let reloadAfterReady = false;
   function reloadSoon() {
     if (disposed) return;
     S.stale = true;
@@ -219,10 +233,24 @@ export function createSidebar(host, getTabs) {
         if (!disposed && !S.loaded) paint();
       } finally {
         loading = null;
+        if (reloadAfterReady) {
+          reloadAfterReady = false;
+          if (!disposed) load();
+        }
       }
     })();
     return loading;
   }
+
+  // ワークスペースの一覧を読み終えた（ready になった）ら、送らなかったほかのホストの状態の読みと修復をやり直す。
+  // 切り替えたときも同じ（ホストの一覧はワークスペースで絞る）
+  const offWorkspaceReady = onCurrentWorkspace(() => {
+    if (!currentWorkspaceReady()) return;
+    S.stale = true;
+    // 進行中の読みは ready 前の答えを返す（load は同じ promise を返すだけ）。終わったら読み直すよう覚える
+    if (loading) { reloadAfterReady = true; return; }
+    load();
+  });
 
   // ---------------------------------------------------------------- 描画
   const live = () => ({ sessions: host.state?.sessions ?? [], runningIds: host.state?.runningIds ?? new Set(),
@@ -587,6 +615,7 @@ export function createSidebar(host, getTabs) {
     openRoutines() { setRoutinesOpen(true); },
     dispose() {
       disposed = true;
+      offWorkspaceReady();
       clearTimeout(reloadTimer);
       disconnectRender?.();
       disconnectSearch?.();

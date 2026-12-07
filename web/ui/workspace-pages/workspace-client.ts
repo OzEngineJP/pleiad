@@ -1,6 +1,7 @@
 import type { LiveDatabases, LivePages, WorkspaceTransport } from '../data/workspace-http';
 import type { Place } from './model';
 import { createWorkspaceSwitcher, type WorkspaceSwitcher } from './workspaces';
+import { watchCurrentWorkspace } from '../../current-workspace.mjs';
 
 export interface WorkspaceClient {
   readOnly?: boolean;
@@ -43,6 +44,7 @@ export function createWorkspaceClient(store: object, transport: WorkspaceTranspo
   if (!client) {
     // Without a scope of its own, the screen follows the workspace the host reports (see workspaces.ts)
     const workspaces = scope ? undefined : createWorkspaceSwitcher(transport);
+    if (workspaces) watchCurrentWorkspace(workspaces);
     const followed = scope ?? workspaces?.scope;
     client = {
       scope: followed,

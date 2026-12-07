@@ -204,7 +204,7 @@ try {
       assert.equal((await left('.settings-search')) - railRight, 4, '設定の検索欄');
       assert.equal((await left('#settingsNav button:not([hidden])')) - railRight, 8, '設定の行');
     }
-    for (const id of ['general', 'appearance', 'notify', 'setup', 'apiKeys', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'voice', 'remote', 'plus', 'updates']) {
+    for (const id of ['appearance', 'notify', 'setup', 'apiKeys', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'voice', 'remote', 'plus', 'updates']) {
       assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
     }
     // 「プラグイン」の下の 5 画面（指示・Skills・外部 MCP・Hooks・外部サービス）が並ぶ

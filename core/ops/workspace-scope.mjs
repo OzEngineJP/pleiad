@@ -252,9 +252,10 @@ export function narrowNotifications(inbox, visible) {
  * @param {object} o.delegation 元の ctx.delegation
  * @param {(workspaceId: string|null) => Promise<(id: string) => boolean>} o.access
  * @param {object} [o.belongings] createBelongingsScope の belongings（渡せば ctx.workspaceScope を渡す）
+ * @param {(workspaceId: string|null) => object} [o.statusesFor] そのワークスペースに狭めた ctx.statuses
  * @param {string} [o.locale]
  */
-export function createFixedScopeNarrow({ workspaceId, delegation, access, belongings, nonOwner = false, locale }) {
+export function createFixedScopeNarrow({ workspaceId, delegation, access, belongings, statusesFor = null, nonOwner = false, locale }) {
   return async (actor, args, op) => {
     // 共有ホストのメンバー（ホストのオーナーではない人）が、入っていないワークスペースの会話を id で名指したら、
     // 無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。オーナーは断らない（次の行へ進む）
@@ -264,6 +265,7 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
       if (outside) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id: outside }));
     }
     const narrowed = {};
+    if (statusesFor) narrowed.statuses = statusesFor(workspaceId);
     if (belongings) {
       narrowed.workspaceScope = createBelongingsScope({ workspaceId, enforce: nonOwner, belongings, locale,
         sessionInWorkspace: async (id) => (await access(workspaceId))(id) });
@@ -282,6 +284,7 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
  * @param {(workspaceId: string|null) => Promise<(id: string) => boolean>} o.access そのワークスペースの会話か（conversationWorkspaceAccess）
  * @param {(workspaceId: string|null) => object} o.sessionsFor そのワークスペースに狭めた ctx.sessions
  * @param {(workspaceId: string|null) => object} o.appFor そのワークスペースに狭めた ctx.app
+ * @param {(workspaceId: string|null) => object} [o.statusesFor] そのワークスペースに狭めた ctx.statuses
  * @param {object} [o.delegation] 元の ctx.delegation（渡せば delegation.* の op のときに狭める）
  * @param {object} [o.belongings] チャンネル・bot の持ち主の引き当て（createBelongingsScope。渡せば AI の名指しを断り、ctx.workspaceScope を渡す）
  * @param {(id: string) => Promise<boolean>} [o.sessionExists] 会話が在るか（conversationWorkspaceLookup の found）。access は知らない会話を個人に数えるので、
@@ -291,7 +294,7 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
  * @returns {(actor: object, args: object, op?: object) => Promise<{ actorWorkspaceId: string|null, sessions: object, app: object, delegation?: object,
  *   sessionInWorkspace?: (id: string) => Promise<boolean> }>}
  */
-export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, delegation, belongings, isNonOwner = null, sessionExists = null, locale }) {
+export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor, statusesFor = null, delegation, belongings, isNonOwner = null, sessionExists = null, locale }) {
   return async (actor, args, op) => {
     const workspaceId = (await workspaceOfActor(actor, op)) ?? null;
     const agent = actor?.by === 'agent';
@@ -317,7 +320,8 @@ export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor,
     }
     const scope = belongings ? createBelongingsScope({ workspaceId, enforce: agent, belongings, locale, sessionInWorkspace: async (id) => (await allowedHere())(id) }) : null;
     if (agent && scope) await scope.refuseOutside(args, op);
-    const narrowed = { actorWorkspaceId: workspaceId, sessions: sessionsFor(workspaceId), app: appFor(workspaceId), ...(scope ? { workspaceScope: scope } : {}) };
+    const narrowed = { actorWorkspaceId: workspaceId, sessions: sessionsFor(workspaceId), app: appFor(workspaceId),
+      ...(statusesFor ? { statuses: statusesFor(workspaceId) } : {}), ...(scope ? { workspaceScope: scope } : {}) };
     // AI の op が入力の欄の外で会話を選んだとき（sessions.send の転送先など）に、同じ所の会話かを確かめる
     if (agent) narrowed.sessionInWorkspace = async (id) => (await allowedHere())(id);
     // 人（束縛されない CLI・HTTP）は、画面と同じく名指さない一覧だけを狭める

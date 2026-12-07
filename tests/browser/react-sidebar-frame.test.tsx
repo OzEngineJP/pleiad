@@ -15,7 +15,7 @@ test('restores the list element, scroll position, and focus when a frame remount
   const detach = vi.fn();
   const connect = vi.fn(() => detach);
   const { chats: Chats, channels: Channels } = viewport.createLists(connect);
-  const props = { path: ['conversation'], active: true, navigate: vi.fn(), closeList: vi.fn() };
+  const props = { path: ['conversation'], active: true, face: 'chats' as const, navigate: vi.fn(), closeList: vi.fn() };
   const frame = render(<Chats {...props} />);
   expect(frame.container.querySelector('.sidebar-frame-list')?.firstChild).toBe(list);
   expect(connect).toHaveBeenLastCalledWith('chats', props);
@@ -25,12 +25,36 @@ test('restores the list element, scroll position, and focus when a frame remount
   expect(detach).toHaveBeenCalledTimes(1);
   expect(list.parentElement).toBe(original);
   expect(list.scrollTop).toBe(720);
-  const reopened = render(<Channels {...props} />);
-  expect(connect).toHaveBeenLastCalledWith('channels', props);
+  const reopened = render(<Channels {...props} face="channels" />);
+  expect(connect).toHaveBeenLastCalledWith('channels', { ...props, face: 'channels' });
   expect(reopened.container.querySelector('.sidebar-frame-list')?.firstChild).toBe(list);
   expect(list.scrollTop).toBe(720);
   expect(document.activeElement).toBe(list);
   reopened.unmount();
+  act(() => viewport.destroy());
+  original.remove();
+});
+
+test('keeps the list element in the same host when the face switches', () => {
+  const original = document.body.appendChild(document.createElement('aside'));
+  const list = original.appendChild(document.createElement('div'));
+  let viewport!: ReturnType<typeof createSidebarViewport>;
+  act(() => { viewport = createSidebarViewport(createRoot(document.createDocumentFragment()), list); });
+  const connect = vi.fn(() => vi.fn());
+  const { chats: Chats, channels: Channels } = viewport.createLists(connect);
+  const props = { path: ['conversation'], active: true, face: 'chats' as const, navigate: vi.fn(), closeList: vi.fn() };
+  const frame = render(<Chats {...props} />);
+  const host = frame.container.querySelector('.sidebar-frame-list');
+  expect(host?.firstChild).toBe(list);
+  const append = vi.spyOn(host as Element, 'append');
+  list.scrollTop = 480;
+  frame.rerender(<Channels {...props} face="channels" />);
+  expect(connect).toHaveBeenLastCalledWith('channels', expect.objectContaining({ face: 'channels' }));
+  expect(frame.container.querySelector('.sidebar-frame-list')).toBe(host);
+  expect(host?.firstChild).toBe(list);
+  expect(append).not.toHaveBeenCalled();
+  expect(list.scrollTop).toBe(480);
+  frame.unmount();
   act(() => viewport.destroy());
   original.remove();
 });

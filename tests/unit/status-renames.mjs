@@ -46,6 +46,15 @@ export default async function (t) {
       deduped.length === 2 && deduped.filter((r) => r.from === '旧' && r.to === '新').length === 1
       && Date.parse(deduped.find((r) => r.from === '旧').at) === now - 200, JSON.stringify(deduped));
 
+    // 同じ改名でもワークスペースごとに残し、読むときはそのワークスペースだけに絞れる
+    await store.recordStatusRename({ from: '共有', to: 'A新', at: iso(now - 100), now, workspaceId: 'tenant-a' });
+    await store.recordStatusRename({ from: '共有', to: 'B新', at: iso(now - 90), now, workspaceId: 'tenant-b' });
+    const scopedA = await store.getStatusRenames({ now, workspaceId: 'tenant-a' });
+    const scopedPersonal = await store.getStatusRenames({ now, workspaceId: null });
+    t.ok('改名の記録はワークスペースごとに読める',
+      scopedA.some((r) => r.to === 'A新') && !scopedA.some((r) => r.to === 'B新') && !scopedPersonal.some((r) => r.to === 'A新' || r.to === 'B新'),
+      JSON.stringify({ scopedA, scopedPersonal }));
+
     // 古い版との互換: statuses.json には何も足さない（最上位のキーが全部グループ名として読まれるため）
     const names = await fs.readdir(dir);
     t.ok('記録は status-renames.json に置く', names.includes('status-renames.json'), names.join());
@@ -69,7 +78,8 @@ export default async function (t) {
     t.ok('200 件を超えない', capped.length === store.STATUS_RENAME_MAX, String(capped.length));
     t.ok('落ちるのは古い方（いちばん新しいものは残る）', capped.some((r) => r.from === `n${store.STATUS_RENAME_MAX + 19}`) && !capped.some((r) => r.from === 'n0' || r.from === '端'));
     const raw = JSON.parse(await fs.readFile(path.join(dir, 'status-renames.json'), 'utf8'));
-    t.ok('ファイルの形は { version: 1, renames }', raw.version === 1 && Array.isArray(raw.renames) && raw.renames.length === store.STATUS_RENAME_MAX);
+    t.ok('ファイルの形は { version: 2, renames }', raw.version === 2 && Array.isArray(raw.renames) && raw.renames.length === store.STATUS_RENAME_MAX);
+    t.ok('記録にはワークスペース（個人は null）が残る', raw.renames.every((r) => Object.hasOwn(r, 'workspaceId')));
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }

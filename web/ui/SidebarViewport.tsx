@@ -17,39 +17,65 @@ type Layout = {
   wait?: { target: HTMLElement; label: string; count: number };
 };
 
-export function createSidebarListSections(scroll: HTMLElement, connect: (face: 'chats' | 'channels', props: FrameSectionProps) => () => void) {
+export function createSidebarListSections(scroll: HTMLElement, connect: (face: 'chats' | 'channels', props: FrameSectionProps) => () => void, scrollTop: () => number = () => scroll.scrollTop) {
   let hadFocus = false;
-  function section(face: 'chats' | 'channels') {
-    return function SidebarList(props: FrameSectionProps) {
-      const host = useRef<HTMLDivElement>(null);
-      useLayoutEffect(() => {
-        const parent = scroll.parentNode;
-        const next = scroll.nextSibling;
-        const offset = scroll.scrollTop;
+  // 両方の面で同じ部品を使う。面ごとに別の部品にすると、切り替えのたびに一覧の要素（scroll）を
+  // ホストの div へ入れ直すことになり、その移動とスクロール位置の書き戻しがレイアウトを確定させる。
+  function SidebarList(props: FrameSectionProps) {
+    const host = useRef<HTMLDivElement>(null);
+    const face = props.face ?? 'chats';
+    const lastFace = useRef(face);
+    useLayoutEffect(() => {
+      const parent = scroll.parentNode;
+      const next = scroll.nextSibling;
+      const offset = scrollTop();
+      if (scroll.parentNode !== host.current) {
         host.current?.append(scroll);
         scroll.scrollTop = offset;
-        if (hadFocus) scroll.focus({ preventScroll: true });
-        return () => {
-          hadFocus = scroll.contains(document.activeElement);
-          const top = scroll.scrollTop;
-          parent?.insertBefore(scroll, next?.parentNode === parent ? next : null);
-          scroll.scrollTop = top;
-        };
-      }, []);
-      useLayoutEffect(() => connect(face, props), [props]);
-      return <div className="sidebar-frame-list" ref={host} />;
-    };
+      }
+      if (hadFocus) scroll.focus({ preventScroll: true });
+      return () => {
+        hadFocus = scroll.contains(document.activeElement);
+        const top = scrollTop();
+        parent?.insertBefore(scroll, next?.parentNode === parent ? next : null);
+        scroll.scrollTop = top;
+      };
+    }, []);
+    useLayoutEffect(() => {
+      const changed = lastFace.current !== face;
+      lastFace.current = face;
+      const focused = changed && scroll.contains(document.activeElement);
+      const stop = connect(face, props);
+      if (focused) scroll.focus({ preventScroll: true });
+      return stop;
+    }, [props]);
+    return <div className="sidebar-frame-list" ref={host} />;
   }
-  return { chats: section('chats'), channels: section('channels') };
+  return { chats: SidebarList, channels: SidebarList };
 }
 
 const skeletonWidths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]];
 
 export function createSidebarViewport(root: { render(node: ReactNode): void; unmount(): void }, scroll: HTMLElement, store?: ReturnType<typeof createUiStore>) {
   let update: (layout: Layout) => void;
-  let reveal: (index: number) => void;
+  let reveal: (index: number) => number | undefined;
   let revealFrame = 0;
-  let syncScroll: (() => void) | undefined;
+  let syncScroll: ((top?: number) => void) | undefined;
+  let maxScroll: ((height?: number) => number) | undefined;
+  let viewportHeight: (() => number) | undefined;
+
+  // The browser scroll limit (scrollHeight - clientHeight) includes the vertical
+  // padding of #groups, but the virtualizer total does not. Read the padding once
+  // (never in the switch path) and keep it: it does not change between faces.
+  let padding: { start: number; end: number } | undefined;
+  const scrollPadding = () => {
+    if (!padding) {
+      const style = getComputedStyle(scroll);
+      padding = { start: parseFloat(style.paddingTop) || 0, end: parseFloat(style.paddingBottom) || 0 };
+    }
+    return padding;
+  };
+  scrollPadding();
 
   function Viewport() {
     const [layout, setLayout] = useState<Layout>();
@@ -61,8 +87,19 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
       observeElementOffset(instance, callback) {
         const stop = observeElementOffset(instance, callback);
         // Moving the list between faces can reset scrollTop without a scroll event.
-        syncScroll = () => callback(scroll.scrollTop, false);
-        return () => { syncScroll = undefined; stop?.(); };
+        // 一覧が短くなった後は、保存していた位置が下端を超える。ブラウザーに詰められた結果と
+        // 写しがずれないよう、virtualizer が持っている全体の高さと窓の高さで詰めてから渡す。
+        // The height saved with the offset is passed in: ResizeObserver may not
+        // have caught up yet, and clamping with a stale height moves the position.
+        const limit = (height = instance.scrollRect?.height ?? 0) => {
+          if (!(height > 0)) return Infinity;
+          const pad = scrollPadding();
+          return Math.max(0, instance.getTotalSize() + instance.options.scrollMargin - height + pad.start + pad.end);
+        };
+        maxScroll = limit;
+        viewportHeight = () => instance.scrollRect?.height ?? 0;
+        syncScroll = (top) => callback(Math.max(0, top ?? scroll.scrollTop), false);
+        return () => { syncScroll = undefined; maxScroll = undefined; viewportHeight = undefined; stop?.(); };
       },
       getItemKey: useCallback((index: number) => entries?.[index]?.key ?? index, [entries]),
       estimateSize: useCallback((index: number) => entries?.[index]?.size ?? 40, [entries]),
@@ -74,24 +111,38 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
     });
     const items = virtual.getVirtualItems();
     const total = virtual.getTotalSize();
+    // items は毎回新しい配列なので、依存にすると 2 回目の描画（mountedRows の更新）でもう一度
+    // paint してしまう。同じ layout と同じ窓のときは描き直さない。
+    const painted = useRef<{ layout?: Layout; signature: string }>({ signature: '' });
     useLayoutEffect(() => {
       update = setLayout;
       reveal = index => {
         cancelAnimationFrame(revealFrame);
         const key = entries?.[index]?.key;
         if (key === undefined) return;
+        // 動かした位置を返す。呼び出し元（web/side.mjs の setFace）が、古い保存位置で
+        // virtualizer を上書きしないために使う。プログラムから動かした分は写しも更新する。
+        let moved: number | undefined;
         function move(attempt: number) {
           const position = virtual.getOffsetForIndex(index, 'auto');
           if (!position || virtual.options.getItemKey(index) !== key) return;
-          if (position[1] !== 'auto' && Math.abs(scroll.scrollTop - position[0]) > 1) virtual.scrollToOffset(position[0]);
+          if (position[1] !== 'auto' && Math.abs(scroll.scrollTop - position[0]) > 1) {
+            virtual.scrollToOffset(position[0]);
+            syncScroll?.(position[0]);
+            moved = position[0];
+          }
           if (attempt < 3) revealFrame = requestAnimationFrame(() => move(attempt + 1));
         }
         move(0);
+        return moved;
       };
     }, [entries, virtual]);
     useLayoutEffect(() => () => cancelAnimationFrame(revealFrame), []);
     useLayoutEffect(() => {
       if (!layout) return;
+      const signature = `${total}|${items.map(item => `${item.index}:${item.start}:${item.size}`).join(',')}`;
+      if (painted.current.layout === layout && painted.current.signature === signature) return;
+      painted.current = { layout, signature };
       const rows = layout.paint(items, total);
       setMountedRows(previous => previous.length === rows.length && previous.every((row, index) => row === rows[index])
         ? previous : rows);
@@ -123,8 +174,10 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   return {
     update: (layout: Layout) => flushSync(() => update(layout)),
     reveal: (index: number) => reveal(index),
-    syncScroll: () => syncScroll?.(),
+    syncScroll: (top?: number) => syncScroll?.(top),
+    maxScroll: (height?: number) => maxScroll?.(height) ?? Infinity,
+    height: () => viewportHeight?.() ?? 0,
     destroy: () => root.unmount(),
-    createLists: (connect: Parameters<typeof createSidebarListSections>[1]) => createSidebarListSections(scroll, connect),
+    createLists: (connect: Parameters<typeof createSidebarListSections>[1], scrollTop?: () => number) => createSidebarListSections(scroll, connect, scrollTop),
   };
 }
