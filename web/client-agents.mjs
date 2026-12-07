@@ -50,10 +50,8 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
     return Object.fromEntries(backends.map((b) => [b.id, b.label]));
   }
 
-  async function loadBackends(early = null) {
-    if (backends.length) return backends;
-    const list = early ?? await fetchBackends().catch(() => []);
-    backends = Array.isArray(list) ? list : [];
+  function receiveBackends(list) {
+    backends = list;
     beforeBrands();
     // ロゴと短い名前（エージェントの記述）。脇の行・入口のチップ・入力欄の区切りがここから引く
     if (setAgentBrands(backends)) for (const listener of brandListeners) listener();
@@ -61,6 +59,25 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
     preloadBrandMarks(backends);
     for (const b of backends) { applyToolHints(b.toolHints); applySubagentTools(b.subagentTools); }
     onBackends(backends);
+  }
+
+  async function loadBackends(early = null) {
+    if (backends.length) return backends;
+    const list = early ?? await fetchBackends().catch(() => []);
+    receiveBackends(Array.isArray(list) ? list : []);
+    return backends;
+  }
+
+  /**
+   * エージェントの一覧を取り直す（設定 › 委譲の候補の面を開くたび）。最初の 1 回だけ取る loadBackends だと、
+   * 後から入れた・直ったエージェントが次に画面を開き直すまで出てこない。
+   * 失敗・空は今の一覧のまま（読めなかったことで候補を消さない）。顔ぶれ（id）が変わらなければ何も起こさない
+   */
+  async function reloadBackends() {
+    const list = await fetchBackends().catch(() => null);
+    if (!Array.isArray(list) || !list.length) return backends;
+    const ids = rows => rows.map(b => b.id).join('\n');
+    if (ids(list) !== ids(backends)) receiveBackends(list);
     return backends;
   }
 
@@ -118,7 +135,7 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
 
   return {
     backends: () => backends,
-    retiredHere, activeBackendId, capsOf, subagentToolsOf, labelOf, backendLabels, loadBackends,
+    retiredHere, activeBackendId, capsOf, subagentToolsOf, labelOf, backendLabels, loadBackends, reloadBackends,
     subscribeBrands, cachedVocabFor, peekVocab, loadVocab, revalidateVocab, forgetVocab, cwdOptions,
   };
 }

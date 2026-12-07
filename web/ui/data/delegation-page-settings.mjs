@@ -4,6 +4,9 @@ import { createSaveOperation } from './save-operation.mjs';
 
 /** @typedef {ReturnType<typeof import('../../transport.mjs').createTransport>} Transport */
 
+// 古い版の画面からの保存をサーバーが断る印（core/routing-history.mjs の STALE_SETTINGS と同じ文字列）
+const STALE_SETTINGS = 'STALE_SETTINGS';
+
 /** @param {Pick<Transport, 'request' | 'subscribe'>} transport */
 export function createDelegationPageOperations(transport) {
   const request = transport.request;
@@ -24,41 +27,55 @@ export function createDelegationPageOperations(transport) {
       let sequence = 0;
       let revision = 0;
       let requestId = 0;
+      /** 選んだ範囲の層の値と、その層の版（保存に付けて送る）。範囲が無い（古い口）ときは、この PC の層の読みそのまま */
       const withSettings = async data => {
         if (!settingsScope?.get) return data;
         const scoped = await settingsScope.get('delegationRouting');
-        return { ...data, settings: scoped.value, defaults: scoped.default ?? data.defaults, scopeSource: scoped.source };
+        return {
+          ...data, settings: scoped.value, defaults: scoped.default ?? data.defaults, scopeSource: scoped.source,
+          ...(scoped.version ? { version: scoped.version } : {}),
+        };
       };
+      async function read(refresh) {
+        const at = ++sequence;
+        const before = revision;
+        const data = await withSettings(await request('delegationRouting', refresh ? { refresh: true } : {}));
+        if (at !== sequence || before !== revision) return;
+        operation.confirm(data);
+        for (const pending of operation.store.getState().operations) {
+          if (pending.status === 'unknown') operation.settle(pending.id);
+        }
+      }
       return {
         ...operation,
-        async read(refresh) {
-          const at = ++sequence;
-          const before = revision;
-          const data = await withSettings(await request('delegationRouting', refresh ? { refresh: true } : {}));
-          if (at !== sequence || before !== revision) return;
-          operation.confirm(data);
-          for (const pending of operation.store.getState().operations) {
-            if (pending.status === 'unknown') operation.settle(pending.id);
-          }
-        },
+        read,
+        /**
+         * 保存する。画面が最後に読んだ設定の版（confirmed.version）を付けて送り、その間に別の窓・AI が変えていれば
+         * サーバーが断る（STALE_SETTINGS）。断られたら最新を読み直し、古い画面の上書きは捨てて { stale: 知らせの文 } を返す
+         */
         async update(patch) {
           if (!operation.store.getState().confirmed) return;
           const id = String(++requestId);
           revision++;
           try {
             await operation.save(id, patch, async () => {
+              const version = operation.store.getState().confirmed?.version;
               if (!settingsScope?.set) {
-                const value = await request('setDelegationRouting', { settings: patch });
+                const value = await request('setDelegationRouting', { settings: patch, ...(version ? { version } : {}) });
                 revision++;
                 operation.confirm(value, null, id);
                 return;
               }
-              const reply = await settingsScope.set('delegationRouting', patch);
+              const reply = await settingsScope.set('delegationRouting', patch, version ? { version } : {});
               revision++;
               const base = operation.store.getState().confirmed;
-              operation.confirm({ ...base, settings: reply.value, scopeSource: reply.source }, null, id);
+              operation.confirm({ ...base, settings: reply.value, scopeSource: reply.source, ...(reply.version ? { version: reply.version } : {}) }, null, id);
             });
           } catch (error) {
+            if (error?.code === STALE_SETTINGS) {
+              await read().catch(() => { /* 次の読み直しが最新に合わせる */ });
+              return { stale: error.message };
+            }
             if (!error?.commandRejected) {
               try {
                 const value = await withSettings(await request('delegationRouting'));

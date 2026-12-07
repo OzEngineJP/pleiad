@@ -347,7 +347,7 @@ export function mountClientChannels(ports) {
     filePreview, side, whenOnline, traceWaitingDraw, questionCard,
     permissionCard, watchingNow, noteNativeAddress, renderSessions, usageSource,
     agentRows, rowAgent, cwdOptions, openMemorySettings, runtime, plusHost,
-    connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns, loginMemory,
+    connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns, reloadBackends, loginMemory,
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, showChannelMenu, showMessageSource, historyPresent,
@@ -408,6 +408,8 @@ export function mountClientChannels(ports) {
     openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
       : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
     openRoutingConnections: (backend) => openAgentConns(backend),
+    // 候補の選び方を開くたびに、エージェントの一覧も読み直す（最初の 1 回だけだと、後からできた変化が見えない）
+    reloadRoutingAgents: () => reloadBackends?.() ?? null,
     // bot のページの記憶の整理の［ログイン］。元の MemorySettings と同じくログインを始め、設定の案内を開く（remote の窓では authLogin が始めない）
     loginMemory: (backend) => loginMemory?.(backend),
     // Chats の面へ切り替えるとき、side.setFace が render の代わりに呼ぶ（一覧を 1 回だけ描く）

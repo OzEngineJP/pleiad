@@ -11,6 +11,8 @@ import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
 import { mountHeaderUsage, mountOnboardingAgents, mountOnboardingAuth, mountOnboardingCwd, mountPlusApproval, mountRemoteApproval } from '../../generated/react.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
+import { notify } from '../../file-actions.mjs';
+import { createRoutingModelsOf } from '../../composer-vocab.mjs';
 
 export function bindAuthenticationSettingsButton(element, closePops, openSettings) {
   element.onclick = event => {
@@ -47,7 +49,7 @@ export function createClientSettings(dependencies) {
     setDrawer, controls, syncStripVisible, capsOf,
     agentAccounts, openAgentConns, cwdOptions, showMenu, subscribeBrands, channelActions, routingNames,
     loadVocab, authListeners, rowAgent, checkAuthNow, focusTargets, openPlusPage,
-    labelOf, plusBrowser, plusHosts
+    labelOf, plusBrowser, plusHosts, reloadBackends
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
     headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
@@ -257,7 +259,7 @@ export function createClientSettings(dependencies) {
     const delegationSettings = {
       operations: createDelegationPageOperations(settingsTransport),
       ...channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, showMenu, labelOf: routingNames.backend,
-      modelsOf: async (id, account = '') => (state.backends.some((b) => b.id === id) ? (await loadVocab(id, account, state.cwd || '')).models : null),
+      modelsOf: createRoutingModelsOf({ backends: () => state.backends.map((b) => b.id), cwd: () => state.cwd || '', loadVocab, refreshVocab: (...args) => sessionStore.refreshVocab(...args) }),
       modelName: (backend, model, account = '') => routingNames.model(backend, model, account),
       openPage: name => settingsConnection.openSettings(name),
       workingDirectory: () => state.cwd || '',
@@ -266,6 +268,10 @@ export function createClientSettings(dependencies) {
         : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
       // 候補に足せるのは有効なエージェント（試験用の fake は出さない）
       agents: () => state.backends.map((b) => b.id).filter((id) => id !== 'fake'),
+      // 候補の面を開くたびにエージェントの一覧を取り直す（最初の 1 回だけだと、後から入れたエージェントが出てこない）
+      reloadAgents: () => reloadBackends?.() ?? null,
+      // 保存を古い画面から断られたときの知らせ（ほかの窓・AI が先に変えていた）
+      notify: text => notify(text),
       // 候補の面の「接続先を管理…」: エージェント設定のそのエージェントの接続先の一覧
       openConns: openAgentConns,
     };

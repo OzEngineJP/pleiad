@@ -24,6 +24,7 @@ function asOpError(ctx, err) {
   if (err.code === 'BOT_NOT_FOUND') return new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id: err.id ?? '' }));
   if (err.code === 'CHANNEL_NOT_FOUND') return new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale, 'ops.errors.CHANNEL_NOT_FOUND', { id: err.id ?? '' }));
   if (err.code === 'BOT_NAME_TAKEN') return new OpError('BOT_NAME_TAKEN', agentT(ctx.locale, 'ops.errors.BOT_NAME_TAKEN', { name: err.name ?? '' }));
+  if (err.code === 'STALE_SETTINGS') return new OpError('STALE_SETTINGS', agentT(ctx.locale, 'server:routing.settings.stale'));
   return new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: err.detail ?? err.message }));
 }
 const guarded = (fn) => async (ctx, args) => { try { return await fn(ctx, args); } catch (e) { throw asOpError(ctx, e); } };
@@ -199,11 +200,12 @@ export const botOps = [
         tiers: z.record(z.string(), z.array(z.string()).max(20)),
         efforts: z.record(z.string(), z.record(z.string(), z.string())),
       }).describe(D('setRouting', 'settings')),
+      version: z.string().max(80).optional().describe(D('setRouting', 'version')),
     }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: guarded(async (ctx, args) => {
-      const bot = await ctx.bots.setRouting(args);
-      return (await ctx.bots.overview({ botId: bot.id }))[0];
+      const bot = await ctx.bots.setRouting(args, { actor: ctx.actor });
+      return { ...(await ctx.bots.overview({ botId: bot.id }))[0], routingVersion: String(bot.updatedAt ?? 0) };
     }),
   }),
 

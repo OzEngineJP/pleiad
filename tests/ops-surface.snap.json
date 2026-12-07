@@ -605,7 +605,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "9cd5f45013bb"
+      "input": "d50023d1635c"
     },
     {
       "id": "bots.update",
@@ -5424,7 +5424,7 @@
         "setAutoCompaction",
         "setDelegationRouting"
       ],
-      "input": "889fa781a189"
+      "input": "e54450533c92"
     },
     {
       "id": "shell.run",

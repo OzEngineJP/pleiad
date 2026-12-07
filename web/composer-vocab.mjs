@@ -12,6 +12,12 @@ export const modelsRequest = ({ backend, account = '', endpoint = '', cwd = '' }
 /** モデルの一覧の鍵。一覧はエージェントと（公式の接続先のときの）アカウント・作業場所で決まる */
 export const vocabKey = ({ backend = '', account = '', endpoint = '', cwd = '' } = {}) => JSON.stringify([backend, endpoint ? '' : account, cwd]);
 
+/** 委譲の候補の選択パネルが読むモデル一覧。refresh が付く開き直しは語彙キャッシュを通さずサーバーへ読み直す */
+export function createRoutingModelsOf({ backends, cwd, loadVocab, refreshVocab }) {
+  return async (id, account = '', { refresh = false } = {}) => (backends().includes(id)
+    ? (refresh ? await refreshVocab(id, account, cwd()) : await loadVocab(id, account, cwd())).models : null);
+}
+
 /** 一覧を取ってあるのが、いま選んでいるものか（取っていない・別のものなら false） */
 export const vocabReady = (loadedKey, wantedKey) => loadedKey != null && loadedKey === wantedKey;
 

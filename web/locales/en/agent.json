@@ -1514,7 +1514,8 @@
         "reason": "Why it is changed (shown on the approval card and kept in the change log).",
         "backend": "The agent id, to remember model, effort or mode per agent.",
         "scope": "Where to write it (account: on every PC, host: this PC, folder: that folder). Omit for this PC (account for settings that only exist at the account scope). The allowed scopes are in scopes of settings.get.",
-        "folder": "The folder for scope folder (an absolute path)."
+        "folder": "The folder for scope folder (an absolute path).",
+        "version": "Only for a screen that saves a setting it read earlier (delegationRouting): the version returned by settings.get. If the setting changed in the meantime, the write is refused with STALE_SETTINGS."
       },
       "reset": {
         "summary": "Remove a setting's value from one scope so the wider scope's value (or the default) applies. The risk is the same as settings.set of that setting.",
@@ -2047,7 +2048,8 @@
       "setRouting": {
         "summary": "Save a bot's agent candidates",
         "botId": "The bot ID.",
-        "settings": "The ordered levels, candidates and effort settings."
+        "settings": "The ordered levels, candidates and effort settings.",
+        "version": "The settings version read for concurrency checks. If it differs, the save is rejected."
       },
       "setMode": {
         "summary": "Change a bot's approval mode (screen only; AI cannot call it).",

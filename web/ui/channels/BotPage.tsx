@@ -238,17 +238,21 @@ function BotPageInner({ host, mountPoints, bind }: {
     });
   }, [host]);
 
-  const vocabOf = useCallback(async (backend: string, model = '', cwd = '', account = '', endpoint = '') => {
+  const vocabOf = useCallback(async (backend: string, model = '', cwd = '', account = '', endpoint = '', { refresh = false } = {}) => {
     const S = stateRef.current;
+    // 互換の接続先で動く bot はアカウントを使わない（サーバーは接続先を先に見る）。モデルの一覧は接続先の行が持つので取らない
     const acct = endpoint ? '' : account;
     const key = JSON.stringify([backend, acct, cwd, endpoint]);
-    let v = S.vocabCache.get(key);
+    const cached = S.vocabCache.get(key);
+    let v = refresh ? null : cached;
     if (!v) {
       const [modes, models] = await Promise.all([
-        host.loadModes(backend).catch(() => ({})),
-        endpoint ? {} : host.loadModels({ backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => ({})),
+        cached?.modes ? Promise.resolve(cached.modes) : host.loadModes(backend).catch(() => ({})),
+        endpoint ? {} : host.loadModels({ backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => null),
       ]);
-      v = { modes: modes ?? {}, models: models ?? {}, efforts: new Map() };
+      // 開き直しの読み直し（refresh）が失敗したときは、取れていた一覧を残す。空の一覧も前の一覧を消さない
+      const keep = cached?.models && (models == null || !Object.keys(models).length);
+      v = { modes: modes ?? cached?.modes ?? {}, models: keep ? cached.models : models ?? {}, efforts: cached?.efforts ?? new Map() };
       if (Object.keys(v.modes).length && (endpoint || Object.keys(v.models).length)) S.vocabCache.set(key, v);
     }
     if (!v.efforts.has(model)) {
@@ -282,8 +286,8 @@ function BotPageInner({ host, mountPoints, bind }: {
     } catch { /* keep disabled */ }
   }, [host]);
 
-  const routingModels = useCallback(async (backend: string, account = '') => {
-    return (await vocabOf(backend, '', botCwd(stateRef.current.bot), account)).models;
+  const routingModels = useCallback(async (backend: string, account = '', { refresh = false } = {}) => {
+    return (await vocabOf(backend, '', botCwd(stateRef.current.bot), account, '', { refresh })).models;
   }, [vocabOf]);
 
   const refreshRouting = useCallback(async () => {
@@ -391,9 +395,24 @@ function BotPageInner({ host, mountPoints, bind }: {
     void queue(async () => {
       try {
         const { levels, tiers, efforts } = next;
-        const updatedBot = await host.invoke('bots.setRouting', { botId: id, settings: { levels, tiers, efforts } });
+        const version = S.routingData?.version;
+        const result = await host.invoke('bots.setRouting', { botId: id, settings: { levels, tiers, efforts }, ...(version ? { version } : {}) });
+        const { routingVersion, ...updatedBot } = result;
+        if (routingVersion && S.id === id) {
+          const withVersion = { ...S.routingData, version: routingVersion };
+          S.routingData = withVersion;
+          setRoutingData(withVersion);
+        }
         if (S.id === id) applyBot(updatedBot);
       } catch (e) {
+        if ((e as Loose)?.code === 'STALE_SETTINGS') {
+          if (serial === S.routingSerial && S.id === id) await refreshRouting();
+          if (S.id === id) {
+            if (host.notify) host.notify(messageOf(e));
+            else setErrorText(messageOf(e));
+          }
+          return;
+        }
         if (S.id === id) setErrorText(t('channels:bot.saveFailed', { error: messageOf(e) }));
       }
       if (serial === S.routingSerial && S.id === id) await refreshRouting();
@@ -910,6 +929,7 @@ function BotPageInner({ host, mountPoints, bind }: {
               modelsOf={routingModels}
               modelName={(backend, model, account = '') => stateRef.current.vocabCache.get(JSON.stringify([backend, account, botCwd(bot), '']))?.models?.[model]?.label}
               agents={() => backends().map(b => b.id).filter(id => id !== 'fake')}
+              reloadAgents={() => host.reloadRoutingAgents?.()}
               openAccount={host.openRoutingAccount}
               openConns={host.openRoutingConnections}
               recheckEndpoint={host.routing?.recheckEndpoint}

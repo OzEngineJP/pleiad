@@ -46,6 +46,7 @@ import { inspectFile } from '../file-preview.mjs';
 import { newId } from '../channels/types.mjs';
 import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
 import { parseCandidate } from '../delegation-routing.mjs';
+import { routingAttempt, routingChanges } from '../routing-history.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
 import { createBotStore, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
 import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions } from './sessions.mjs';
@@ -489,7 +490,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       return bot;
     },
 
-    async setRouting({ botId, settings }) {
+    async setRouting({ botId, settings, version }, { actor } = {}) {
       requireStore();
       const bot = getBot(botId);
       if (bot.plain) throw invalid('the built-in agent uses the settings of each thread');
@@ -498,16 +499,34 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       const [candidate] = botCandidates(routing);
       const firstLevel = routing.levels.find(({ id }) => routing.tiers[id].length).id;
       const first = parseCandidate(candidate, { allowDefault: true });
-      const next = await store.update(botId, b => {
-        let mode = b.mode;
-        if (first.backend !== b.backend) {
-          mode = resolveBotRoutingMode(mode, backendOf(b.backend), backendOf(first.backend));
-          if (!mode) throw invalid('the first candidate must support the bot approval mode');
-        }
-        return {
-          ...b, routing, mode, backend: first.backend, model: first.model ?? '', account: first.account ?? '', endpoint: first.endpoint ?? '',
-          effort: routing.efforts[firstLevel]?.[candidate] ?? routing.efforts[firstLevel]?.['*'] ?? '', updatedAt: now(),
-        };
+      const layer = { scope: 'bot', folder: botId };
+      let versionBefore = null, beforeSettings = null, rejected = null;
+      let next;
+      try {
+        next = await store.update(botId, b => {
+          versionBefore = String(b.updatedAt ?? 0);
+          beforeSettings = botRoutingSettings(b);
+          if (typeof version === 'string' && version !== versionBefore) {
+            rejected = { baseVersion: version, versionBefore };
+            throw new BotError('STALE_SETTINGS', 'stale routing settings');
+          }
+          let mode = b.mode;
+          if (first.backend !== b.backend) {
+            mode = resolveBotRoutingMode(mode, backendOf(b.backend), backendOf(first.backend));
+            if (!mode) throw invalid('the first candidate must support the bot approval mode');
+          }
+          const writeAt = Math.max(now(), (b.updatedAt ?? 0) + 1);
+          return {
+            ...b, routing, mode, backend: first.backend, model: first.model ?? '', account: first.account ?? '', endpoint: first.endpoint ?? '',
+            effort: routing.efforts[firstLevel]?.[candidate] ?? routing.efforts[firstLevel]?.['*'] ?? '', updatedAt: writeAt,
+          };
+        });
+      } catch (error) {
+        if (rejected) host?.routingHistory?.record({ outcome: 'rejected', layer, actor, ...rejected, changes: routingAttempt(routing) });
+        throw error;
+      }
+      host?.routingHistory?.record({
+        outcome: 'saved', layer, actor, changes: routingChanges(beforeSettings, botRoutingSettings(next)), versionBefore, versionAfter: String(next.updatedAt ?? 0),
       });
       send({ type: 'botsChanged', bot: next });
       await syncSessions(next);

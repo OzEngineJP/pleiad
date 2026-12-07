@@ -47,7 +47,7 @@ export function wireConversation() {
     },
     getComposerBackend: () => app.composerSelection().backend, syncTopbar: app.syncTopbar, sessionStore: app.sessionStore,
   });
-  ({ retiredHere: app.retiredHere, activeBackendId: app.activeBackendId, capsOf: app.capsOf, subagentToolsOf: app.subagentToolsOf, labelOf: app.labelOf, backendLabels: app.backendLabels, loadBackends: app.loadBackends,
+  ({ retiredHere: app.retiredHere, activeBackendId: app.activeBackendId, capsOf: app.capsOf, subagentToolsOf: app.subagentToolsOf, labelOf: app.labelOf, backendLabels: app.backendLabels, loadBackends: app.loadBackends, reloadBackends: app.reloadBackends,
     cachedVocabFor: app.cachedVocabFor, peekVocab: app.peekVocab, loadVocab: app.loadVocab, revalidateVocab: app.revalidateVocab, forgetVocab: app.forgetVocab, subscribeBrands: app.subscribeBrands, cwdOptions: app.cwdOptions } = app.agents);
   app.state = {
     // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。

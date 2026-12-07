@@ -4,6 +4,7 @@ import './legacy-env-boot.mjs';
 import './server-log-boot.mjs';
 import { createLoadTiming } from './load-timing.mjs';
 import { createSlowLog } from './slow-log.mjs';
+import { STALE_SETTINGS, createRoutingHistory, createRoutingWrites, routingAttempt, routingChanges, routingOwn, routingVersion } from './routing-history.mjs';
 import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
@@ -441,6 +442,9 @@ try {
   if (await store.migratePrefs((prefs) => importTop(prefs))) console.log(`  ${t('data.settingScopesImported')}`);
 } catch (e) { console.error(`  ${t('data.settingScopesFailed')}`, String(e?.message ?? e)); }
 const slowLog = createSlowLog({ dataDir: store.dataDir });
+// 委譲の設定の保存の履歴（routing-history.jsonl）と、保存の列（読む → 版を比べる → 書く を 1 件ずつにする）
+const routingHistory = createRoutingHistory({ dataDir: store.dataDir });
+const routingWrites = createRoutingWrites();
 let wsInFlight = 0;
 const usageStore = createUsageStore(store.dataDir);
 // Claude の記録に入っていた会話の累計を、ターンの分へ一度だけ直す（core/usage-migrations.mjs）。
@@ -2680,13 +2684,17 @@ async function delegationRoutingState(bot = null) {
   }));
   const prefs = await store.getPrefs();
   const conversationEfforts = Object.fromEntries(listBackends().map(b => [b.id, prefs.backends?.[b.id]?.effort ?? '']));
+  // usageRead: 使用量・入れてあるか・アカウントの最初の読み取りが済んだか。済むまでは候補の「使えない」が分からない
+  // （画面は「使えない」「使える候補がありません」を出さず、場所取りの表示にする）
+  const usageRead = Object.keys(usage).length > 0;
   if (bot) {
     const defaults = { ...botRoutingDefaults(bot), tiers: {}, efforts: {}, table: {} };
     // placeholder: 作ったときの仮の候補（人が選んでいない）。画面の「＋ 候補を追加」は、これだけのうちは末尾に足さず置き換える
-    return { settings, defaults, placeholder: botRoutingPlaceholder(bot), conversationEfforts, candidates, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
+    return { settings, version: String(bot.updatedAt ?? 0), defaults, placeholder: botRoutingPlaceholder(bot), conversationEfforts, candidates, usageRead, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
   }
   const credit = await apiKeys.plusCredit().catch(() => null);
-  return { settings, defaults: normalizeSettings({}), difficulties: DIFFICULTIES, signals: SIGNALS, conversationEfforts,
+  // version: この PC の層の項目の版。画面は読んだ版を保存に付け、古い版からの保存はサーバーが断る（setDelegationRouting）
+  return { settings, version: routingVersion(prefs, { scope: HOST_SCOPE }), usageRead, defaults: normalizeSettings({}), difficulties: DIFFICULTIES, signals: SIGNALS, conversationEfforts,
     kindDescriptions: Object.fromEntries(settings.kinds.map(k => [k.id, kindDescription(currentLocale(), k)])),
     key: await keyChoiceInfo(JUDGE_USE),
     // 中継が credit_exhausted を返した月の状態（{ resetAt } か null。仮想のキー plus の判定を止めている間だけ値がある）
@@ -4581,12 +4589,19 @@ async function browserOff() { return browserAccessOf(await store.getPrefs()) ===
  * 範囲（{ scope, folder }）の層から設定のキーを外す（settings.reset）。その範囲は広い範囲の値か既定を継ぐ。
  * 頂（この PC で効く値）が変わったものは、サーバーの持つ値（自動の圧縮・委譲・ブラウザーの確認・Chrome の窓・通知）も合わせる
  */
-async function resetPrefs(keys, backendId, where, item) {
+async function resetPrefs(keys, backendId, where, item, { actor } = {}) {
   assertBackendAllowed(backendId);
   // 管理された構成で、広い範囲から使えないエージェントが既定に戻るなら書かない（settings.set の backend と同じ断り）
   const check = (next) => { if (keys.includes('backend')) assertOpBackendAllowed(viewAt(next, where.scope, where.folder).backend); };
   // 自動圧縮は、この PC の入切の上書きを外してアカウント（無ければ既定）に従う。前の版が書いた数は頂にだけ残る（core/settings-scope.mjs の NUMBERS_AT_TOP）
+  const before = keys.includes('delegationRouting') ? await store.getPrefs() : null;
+  const layer = { scope: where.scope, folder: where.folder };
+  const versionBefore = before ? routingVersion(before, layer) : null;
   const prefs = await store.resetScopedPref(keys, backendId, { ...where, check, item });
+  if (before) {
+    const changes = routingChanges(routingOwn(before, layer), routingOwn(prefs, layer));
+    if (Object.keys(changes).length) routingHistory.record({ outcome: 'saved', layer, actor, changes, versionBefore, versionAfter: routingVersion(prefs, layer) });
+  }
   if (keys.includes('autoCompaction')) {
     const effective = effectiveCompaction(prefs);
     if (!isDeepStrictEqual(effective, compactionSettings)) await useCompaction(effective);
@@ -5400,27 +5415,40 @@ async function applyContextRebuild(enabled) {
 /**
  * 委譲先の自動選択の設定。patch は prefs.json の delegationRouting に重ねる項目（null の項目はその範囲の値を外す）。全体を検証してから保存する。
  * where（{ scope, folder }）の層には、その層で変えた項目だけを置く（広い層・この PC から継いだ値は写さない）。効く値は層を項目ごとに重ねて検証し、
- * この PC で効く値は頂から読み直す。その層の項目が無くなれば層のキーごと外して、広い層を継ぐ
+ * この PC で効く値は頂から読み直す。その層の項目が無くなれば層のキーごと外して、広い層を継ぐ。
+ * どの口（設定の画面・AI の操作・掃除）から書いても、ここ 1 か所を通る。1 件ずつ（読む → 版を比べる → 書く）に並べ、
+ * 画面が読んだ版（setDelegationRouting が付ける）が今の層の版と違えば STALE_SETTINGS で断る。書いた・断ったことは履歴（routing-history.jsonl）へ残す。
+ * actor は書いた主体（{ by, via, sessionId }。無ければ system）
  */
-async function applyRoutingSettings(patch, where) {
+async function applyRoutingSettings(patch, where, { actor, version } = {}) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(t('routing.settings.notObject', { key: 'settings' }));
   const scope = where?.scope ?? HOST_SCOPE;
   const layer = { scope, folder: where?.folder };
-  let own, settings;
-  try {
-    ({ own, settings } = layerRouting(await store.getPrefs(), patch, layer, {
-      check: (changes) => {
-        if (!managedBackendIds) return;
-        for (const candidates of Object.values(changes.tiers ?? {})) {
-          for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
-        }
-      },
-      manage: managedBackendIds ? managedRoutingSettings : undefined,
-    }));
-  } catch (e) { throw routingSettingsError(e); }
-  const prefs = await savePref('delegationRouting', Object.keys(own).length ? own : null, undefined, layer);
-  await useRoutingSettings(effectiveRouting(prefs));
-  return settings;
+  return routingWrites.exclusive(async ({ version: baseVersion }) => {
+    const before = await store.getPrefs();
+    const versionBefore = routingVersion(before, layer);
+    if (baseVersion !== undefined && baseVersion !== versionBefore) {
+      routingHistory.record({ outcome: 'rejected', layer, actor, baseVersion, versionBefore, changes: routingAttempt(patch) });
+      throw new OpError(STALE_SETTINGS, t('routing.settings.stale'));
+    }
+    let own, settings;
+    try {
+      ({ own, settings } = layerRouting(before, patch, layer, {
+        check: (changes) => {
+          if (!managedBackendIds) return;
+          for (const candidates of Object.values(changes.tiers ?? {})) {
+            for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
+          }
+        },
+        manage: managedBackendIds ? managedRoutingSettings : undefined,
+      }));
+    } catch (e) { throw routingSettingsError(e); }
+    const prefs = await savePref('delegationRouting', Object.keys(own).length ? own : null, undefined, layer);
+    const changes = routingChanges(routingOwn(before, layer), routingOwn(prefs, layer));
+    if (Object.keys(changes).length) routingHistory.record({ outcome: 'saved', layer, actor, changes, versionBefore, versionAfter: routingVersion(prefs, layer) });
+    await useRoutingSettings(effectiveRouting(prefs));
+    return settings;
+  }, { version });
 }
 
 /** 頂の委譲の設定（この PC で効く値） */
@@ -5480,7 +5508,7 @@ async function dropScopedCandidates(id, field) {
     return kept.length === list.length ? [] : [[tier, kept]];
   }));
   if (!Object.keys(changed).length) return;
-  await applyRoutingSettings({ tiers: { ...tiers, ...changed } });
+  await applyRoutingSettings({ tiers: { ...tiers, ...changed } }, undefined, { actor: { by: 'system', via: `drop-${field}` } });
 }
 
 /** Pleiad の指示の項目を保存する。前の版の委譲の指示のスイッチ（addedContext）は plyInstructions に写したので消す（残すと古い版に戻したときだけ効く） */
@@ -8716,10 +8744,10 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       scoped: {
         pref: (where, key, value, backendId) => savePref(key, value, backendId, where),
         compaction: (where, value, patch) => applyAutoCompaction(value, where, patch),
-        routing: (where, patch) => applyRoutingSettings(patch, where),
+        routing: (where, patch, options) => applyRoutingSettings(patch, where, options),
       },
       // 範囲の層から外す（settings.reset）
-      reset: (where, keys, backendId, item) => resetPrefs(keys, backendId, where, item),
+      reset: (where, keys, backendId, item, options) => resetPrefs(keys, backendId, where, item, options),
     },
     // 設定を変えたことを全画面へ配り、会話に束縛された呼び出しならその会話の変更の記録に残す（by: 'agent'・via・bySession）
     recordSetting: async ({ key, before, after, reason, actor }) => {
@@ -10748,7 +10776,7 @@ function makeBotHost() {
       return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
     },
     getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
-    routeBotSession, botSlots,
+    routeBotSession, botSlots, routingHistory,
     botRoutingView: bot => delegationRoutingState(bot),
     refreshBotRouting: () => (ROUTING_USAGE_AUTO ? routingUsage.refresh() : Promise.resolve()),
     // bot のアカウントを検査する側（checkModelEffort）は、引けないアカウントを投げて断る。会話・心拍の側は、投げずに使えないバックエンドを受ける
@@ -13832,8 +13860,12 @@ wss.on("connection", (ws, req) => {
         case 'delegationRouting':
           return await viaOp('delegation.routing', args);
         // settings は prefs.json の delegationRouting に重ねる項目（null の項目は既定に戻す）。全体を検証してから保存する（settings.set の delegationRouting と同じ定義）
+        // version は画面が読んだ版（delegationRouting の version）。今の版と違えば保存せず STALE_SETTINGS で断る（古い画面が後の変更を上書きしない）。
+        // 付けない呼び出し（AI の操作・古い画面）は従来どおり通り、履歴に残る
         case 'setDelegationRouting':
-          return await viaOp('settings.set', { key: 'delegationRouting', value: args?.settings }, { shape: () => delegationRoutingState() });
+          return await routingWrites.exclusive(
+            async () => await viaOp('settings.set', { key: 'delegationRouting', value: args?.settings }, { shape: () => delegationRoutingState() }),
+            { version: typeof args?.version === 'string' ? args.version : undefined });
         // API キー（設定 › API キー）。値は返さない。入れる・消す・割り当てるのは人だけ（HUMAN_ONLY の秘密の値）。
         // 登録しただけでは送らない。送り始めるのは、通話・自動選択・wait_until の問いに使うキーを選んだとき（setApiKeyUse）と、接続先で選んだとき（compatEndpointSave の keyRef）
         case 'setApiKey': {
@@ -14761,6 +14793,7 @@ function shutdownServer({ stopHeld = false } = {}) {
     // 内部呼出しの journal（memory_state）の書き込みを待って離す。既存の hooks.internal の注入ターンとは別の経路
     await internalCalls.close().catch(error => console.error('internal call journal shutdown failed:', error?.code ?? error?.message ?? error));
     await slowLog.close().catch(error => console.error('slow log shutdown failed:', error?.code ?? error?.message ?? error));
+    await routingHistory.flush();
     store.closeStore();
     closeDataDb(store.dataDir);
     releaseDataLock();

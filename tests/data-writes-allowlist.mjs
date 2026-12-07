@@ -287,8 +287,9 @@ export const DATA_WRITES = [
   { file: 'core/cpu-profile.mjs', sites: 1, targets: [
     { name: 'diagnostics/cpu-profiles/cpu-<時刻>-<UUID>.cpuprofile', limit: '直近 3 本、採取は 1 本ずつ最長 300 秒', reason: 'ホストの CPU プロファイルを保存し、停止の時刻に対応する処理を調べる' },
   ] },
-  { file: 'core/slow-log.mjs', sites: 2, targets: [
-    { name: 'slow-commands.log', limit: 'DEFAULT_SLOW_LOG_MAX_BYTES=128KiB。超えたら新しい半分だけ残す', reason: '遅い WS 命令・イベントループ・送信待ちの診断記録。記録自体が処理や DB を待たせないよう独立した追記ファイルへ書く' },
+  { file: 'core/bounded-log.mjs', sites: 2, targets: [
+    { name: 'slow-commands.log', limit: 'DEFAULT_SLOW_LOG_MAX_BYTES=128KiB。超えたら新しい半分だけ残す', reason: '遅い WS 命令・イベントループ・送信待ちの診断記録。記録自体が処理や DB を待たせないよう独立した追記ファイルへ書く（上限つきの追記は core/bounded-log.mjs の 1 か所）' },
+    { name: 'routing-history.jsonl', limit: 'DEFAULT_ROUTING_HISTORY_MAX_BYTES=256KiB。超えたら新しい半分だけ残す。1 件は項目ごとに 1500 文字で切る', reason: '委譲の設定の保存の履歴（いつ・どの層・何を・どこから）。変更のたびに 1 行足すだけで、遅い保存や DB を待たせない。古い版の画面の上書きを後から調べるため。キー・トークンは持たない' },
   ] },
   { file: 'core/computer-use/shots.mjs', sites: 2, targets: [
     { name: 'computer-use/shots.json', limit: '1 会話あたり MAX_SHOTS_PER_SESSION=300、合計 MAX_SHOTS_BYTES=1GiB で古い順に消す', reason: 'スクリーンショットの索引。画像の合計の上限で行数も間接的に抑えられる' },

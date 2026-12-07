@@ -102,6 +102,12 @@
 .rt-cand-info small .btn.link{font-weight:400;font-size:var(--fs-xs);color:var(--ink-blue);padding:0 2px;margin-left:2px}
 .rt-cand-info small .btn.link:hover{text-decoration:underline}
 .rt-cand-info small.rt-strong{color:var(--ink-strong);font-weight:600}
+/* 候補の下の行: まだ読んでいない間は骨組み（待ちの文言は出さない）、使えない候補は薄い字に丸に斜線の印（理由はホバーと読み上げ） */
+.rt-cand-info small.rt-pending{line-height:1.5}
+.rt-pending .rm-skel{width:min(13em,70%);height:10px}
+.rt-cand-info small.rt-off{display:flex;align-items:flex-start;gap:4px}
+.rt-off-ic{margin-top:.15em;width:12px;height:12px}
+.rt-usage-at .rm-skel{width:min(16em,70%)}
 .rt-cand-actions{grid-area:actions;display:flex}
 /* 思考の強さの選択（設定 › API キーの「使うキー」と同じ pill + リストボックス）。既定から外した値は青い字 */
 .ef-wrap{position:relative;display:inline-flex;max-width:100%}

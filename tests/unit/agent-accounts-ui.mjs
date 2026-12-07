@@ -40,7 +40,7 @@ export default async function test(t) {
   globalThis.window = { open: () => { const popup = { location: { href: '' }, closed: 0, close() { this.closed++; } }; popups.push(popup); return popup; } };
   const { createAccountRequestCache, composerAccount } = await import('../../web/account-utils.mjs');
   const { paintAuthFailure } = await import('../../web/auth-expired.mjs');
-  const { vocabKey, vocabReady, defaultModelOf, createEffortsLoader, createEffortsView } = await import('../../web/composer-vocab.mjs');
+  const { vocabKey, vocabReady, defaultModelOf, createEffortsLoader, createEffortsView, createRoutingModelsOf } = await import('../../web/composer-vocab.mjs');
   const { createSessionStore } = await import('../../web/session-store.mjs');
   const { t: tr } = i18n;
   const $ = id => nodes.get(id);
@@ -148,6 +148,29 @@ export default async function test(t) {
       assert.deepEqual((await rejected).models, { latest: {} });
       assert.ok(modelReads.every(r => r.args.account === 'A'));
       check('model revalidation is scoped to the selected account and joins concurrent model requests');
+    }
+    {
+      // 委譲の候補の選択パネルの modelsOf → session-store の配線。開き直し（refresh）は staleTime: Infinity のキャッシュを使わず、
+      // 2 回目にもサーバーへ models を読む。refresh の無い読み取りは従来どおりキャッシュを使う（ほかの画面の動きを変えない）
+      const modelReads = [];
+      const store = createSessionStore({ cmd: async (operation, args) => {
+        if (operation === 'modes') return { ask: {} };
+        assert.equal(operation, 'models');
+        modelReads.push(args);
+        return { latest: {} };
+      } });
+      const modelsOf = createRoutingModelsOf({
+        backends: () => ['codex'], cwd: () => '',
+        loadVocab: (backend, account, cwd) => store.vocab.get(vocabKey({ backend, account, cwd })),
+        refreshVocab: (backend, account, cwd) => store.refreshVocab(backend, account, cwd),
+      });
+      await modelsOf('codex', 'A', { refresh: true });
+      await modelsOf('codex', 'A', { refresh: true });
+      assert.equal(modelReads.length, 2);
+      await modelsOf('codex', 'A');
+      assert.equal(modelReads.length, 2);
+      assert.ok(modelReads.every(args => args.backend === 'codex' && args.account === 'A'));
+      check('routing picker reopening bypasses the vocab cache, while ordinary reads keep using it');
     }
     {
       const asks = [];
