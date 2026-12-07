@@ -142,7 +142,7 @@ try {
   // --- チャット（#thread .mw-body）: これまでどおり広がる ---
   const turn = await rig.client.runTurn({ backend: 'fake', cwd: rig.work, prompt: `steps:${JSON.stringify({ steps: [{ text: `図にしました。\n${wide}\n下の段落です。` }] })}` });
   await openPage(rig);
-  await openMain(rig, turn.sessionId);
+  await page.goto(`${rig.url}#pleiad/chats/${turn.sessionId}`, { waitUntil: `load` });
   const chat = { name: 'chat', card: '#thread .present-visualization', lane: '.mw-body' };
   await page.waitForFunction((s) => document.querySelectorAll(s + ' iframe').length >= 1, chat.card);
   await checkWiden(chat, 0, 'chat wide', { inside: false });
