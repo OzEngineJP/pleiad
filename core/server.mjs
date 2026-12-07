@@ -3467,6 +3467,15 @@ const workspaceSelection = createWorkspaceSelection({ file: path.join(store.data
 const lastConversations = createLastConversations({ file: path.join(store.dataDir, 'workspace-last.json') });
 const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession,
   selection: workspaceSelection, lastConversation: workspaceId => lastConversations.get(workspaceId),
+  // ワークスペースを切り替えたら、画面の一覧（会話・bot・チャンネル）に取り直しの知らせを出す。既存の受け口
+  // （web/session-list-sync.mjs・web/channels/sidebar.mjs・web/ui/channels/BotPage.tsx）がそのまま読み直す。
+  // 古い版が種類を落としていれば、覚え直しも走らせる（種類が分かっていれば何もしない）
+  onSwitch: () => {
+    emitGlobal({ type: 'sessionsChanged', sessionId: null });
+    emitGlobal({ type: 'botsChanged' });
+    emitGlobal({ type: 'channelsChanged' });
+    relearnWorkspaceKind();
+  },
   // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。Origin はブラウザー版と同じ（collab が許す所）
   connectCollab: () => new CollabSocket(process.env.PLEIAD_PLUS_COLLAB_URL || 'wss://app.pleiad.dev/collab',
     { headers: { origin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev' }, perMessageDeflate: false }) });

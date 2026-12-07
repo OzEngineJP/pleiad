@@ -11,6 +11,7 @@ import { t } from '../i18n.mjs';
 import { createClientOverlays } from '../client-overlays.mjs';
 import { createAgentAuthentication, createConnectionChoices } from '../agent-connections.mjs';
 import { createComposerUsage } from '../ui/data/client-settings.mjs';
+import { reopenAfterWorkspaceSwitch } from '../workspace-switch.mjs';
 import { app } from '../client-app.mjs';
 
 /** 口が connecting のままのとき、検索を待つ長さ（sessions.search の打ち切り 10 秒に合わせる） */
@@ -232,6 +233,24 @@ export function wireSession() {
     get recordHistoryOpen() { return app.runtime?.conversationOnly || !app.slowClient ? null : (entry) => app.slowClient.recordHistoryOpen(entry); },
   });
   ({ draftReview: app.draftReview, canEditDraft: app.canEditDraft, openFromSearch: app.openFromSearch, openGate: app.openGate, beginHistoryWait: app.beginHistoryWait, mostRecentSession: app.mostRecentSession, forkTail: app.forkTail, switchTo: app.switchTo } = app.mainConversationSelection);
+
+  // ワークスペースの切り替え（web/ui/workspace-pages/workspaces.ts が出す）: 会話の一覧を読み直し、そのワークスペースで前に
+  // 開いていた会話（lastSessionId）を開く。無い・消えているときは今の会話を閉じて空の状態へ。素早く 2 回切り替えたときは、
+  // 後から届いた古い答えで上書きしない（番号の大きい、最後の切り替えだけが画面を動かす）
+  let workspaceSwitchRun = 0;
+  document.addEventListener('pleiad:workspace-switched', event => {
+    const mine = ++workspaceSwitchRun;
+    void (async () => {
+      await app.clientSessionList.refresh();
+      if (mine !== workspaceSwitchRun) return;
+      const reopen = reopenAfterWorkspaceSwitch(app.state.sessions, event.detail?.lastSessionId);
+      if (reopen) {
+        await app.openConversation(reopen, { keepDrawer: true });
+      } else {
+        await app.startNew({ keepDrawer: true, lazy: true });
+      }
+    })().catch(() => {});
+  });
 }
 function refreshAuth(...args) { return app.agentAuthentication.refreshAuth(...args); }
 function openAgentConns(...args) { return app.agentAuthentication.openAgentConns(...args); }

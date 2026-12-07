@@ -65,9 +65,18 @@ const unpaid = (error: unknown) => (error as { code?: unknown } | null)?.code ==
 /** Plus does not know the person (signed out, no contract) or cannot be reached: the cases where this PC's pages still show. */
 const offline = (error: unknown) => ['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'].includes((error as { code?: string } | null)?.code ?? '');
 
-type Switched = { key?: unknown; current?: unknown; reload?: unknown } | null | undefined;
+type Switched = { key?: unknown; current?: unknown; reload?: unknown; lastSessionId?: unknown } | null | undefined;
 type Answer ={ key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
 const groups = new Set<unknown>(['personal', 'organization', 'shared']);
+
+/**
+ * The screen's lists and the open conversation hear that the workspace really changed (not the browser's reload: the page is
+ * loaded again there). `lastSessionId` is the conversation the person had open in the new workspace, when the host knows one.
+ */
+function announceSwitch(workspaceId: string, lastSessionId: string | null) {
+  if (typeof document === 'undefined') return;
+  document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: { workspaceId, lastSessionId } }));
+}
 
 function parse(value: unknown): Answer | undefined {
   const answer = value as { key?: unknown; current?: unknown; email?: unknown; displayName?: unknown; items?: unknown } | null;
@@ -142,9 +151,11 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     if (answer?.reload === true) return; // the browser loads the page again in the other workspace
     if (typeof answer?.key === 'string') key = answer.key;
     const current = typeof answer?.current === 'string' ? answer.current : fallback;
+    const lastSessionId = typeof answer?.lastSessionId === 'string' && answer.lastSessionId ? answer.lastSessionId : null;
     const items = made && !state.items.some(item => item.id === current) ? [...state.items, { ...made, id: current }] : state.items;
     set({ current, items });
     advance();
+    announceSwitch(current, lastSessionId);
     await pending; // a read started before the switch answers the old list
     void refresh();
   }

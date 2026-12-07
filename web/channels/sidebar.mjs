@@ -556,6 +556,17 @@ export function createSidebar(host, getTabs) {
     sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
     defaultView, openDefault, validView,
+    /**
+     * The view is still in this workspace's loaded lists. The host filters channels.list and bots.list by the selected
+     * workspace, so a channel or a bot of another workspace is not here (channels.get and bots.get do not filter).
+     */
+    inWorkspace(view) {
+      const at = view?.hostId ?? 'local';
+      if (view?.kind === 'bot') return S.bots.some(bot => (bot.hostId ?? 'local') === at && bot.id === view.id);
+      if (view?.kind === 'channel') return S.channels.some(channel => (channel.hostId ?? 'local') === at && channel.id === view.id);
+      return true;
+    },
+    load,
     /** ルーティンの見出しを開く（閉じたレールの時計から。中身は次の描き直しで出る） */
     openRoutines() { setRoutinesOpen(true); },
     dispose() {

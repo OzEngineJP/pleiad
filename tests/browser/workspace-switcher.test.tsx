@@ -21,7 +21,7 @@ const shared: WorkspaceItem = { id: 'ext', name: 'Partner', kind: 'organization'
  * organization, which then does not open (Plus with the organization's payment taken after it is made).
  */
 function host(items: WorkspaceItem[], options: { current?: string; account?: string; reload?: boolean; failSelect?: boolean; failCreate?: boolean;
-  payment?: 'refuse' | 'unpaid' } = {}) {
+  payment?: 'refuse' | 'unpaid'; lastSessionId?: string } = {}) {
   const state = { current: options.current ?? items[0]?.id ?? '', account: options.account ?? 'user-1' };
   const request = vi.fn(async (operation: string, input: Record<string, unknown> = {}) => {
     if (operation === 'workspaces') return { key: `${state.account}:${state.current}`, current: state.current, email: 'user@example.com', items };
@@ -29,7 +29,7 @@ function host(items: WorkspaceItem[], options: { current?: string; account?: str
       if (options.failSelect) throw Object.assign(new Error('nope'), { code: 'FORBIDDEN' });
       if (options.reload) return { key: `${state.account}:${String(input.id)}`, current: String(input.id), reload: true };
       state.current = String(input.id);
-      return { key: `${state.account}:${state.current}`, current: state.current };
+      return { key: `${state.account}:${state.current}`, current: state.current, ...(options.lastSessionId ? { lastSessionId: options.lastSessionId } : {}) };
     }
     if (operation === 'createWorkspace') {
       if (options.failCreate) throw Object.assign(new Error('nope'), { code: 'FORBIDDEN' });
@@ -87,6 +87,45 @@ test('a failed switch keeps the workspace and says so; the browser (reload) leav
   await browser.select('acme');
   expect(browser.getState().current).toBe('me');
   expect(browser.scope.getSnapshot()).toBe(0);
+});
+
+test('a real switch announces the workspace and the conversation to reopen; the browser reload and a stale answer do not', async () => {
+  const heard: Array<{ workspaceId: string; lastSessionId: string | null }> = [];
+  const listen = (event: Event) => heard.push((event as CustomEvent).detail);
+  document.addEventListener('pleiad:workspace-switched', listen);
+  try {
+    // The desktop relay answers with the conversation to reopen; the screen hears it once, after the switch
+    const switched = createWorkspaceSwitcher(host([personal, acme], { lastSessionId: 'conv-acme' }).transport);
+    await switched.refresh();
+    await switched.select('acme');
+    expect(heard).toEqual([{ workspaceId: 'acme', lastSessionId: 'conv-acme' }]);
+
+    // The browser version loads the page again there: the screen is not told to drop anything in place
+    heard.length = 0;
+    const browser = createWorkspaceSwitcher(host([personal, acme], { reload: true }).transport);
+    await browser.refresh();
+    await browser.select('acme');
+    expect(heard).toEqual([]);
+
+    // Two switches at once: only the later one announces (the earlier answer comes back after it)
+    heard.length = 0;
+    const beta: WorkspaceItem = { ...acme, id: 'beta', name: 'Beta' };
+    const settles = new Map<string, (value: unknown) => void>();
+    const slow = createWorkspaceSwitcher({ requestWorkspace: (operation: string, input: Record<string, unknown> = {}) => {
+      if (operation === 'workspaces') return Promise.resolve({ key: 'user-1:me', current: 'me', items: [personal, acme, beta] });
+      return new Promise(resolve => settles.set(String(input.id), resolve));
+    } });
+    await slow.refresh();
+    const toAcme = slow.select('acme');
+    const toBeta = slow.select('beta');
+    settles.get('beta')?.({ key: 'user-1:beta', current: 'beta', lastSessionId: 'conv-beta' });
+    await toBeta;
+    settles.get('acme')?.({ key: 'user-1:acme', current: 'acme', lastSessionId: 'conv-acme' });
+    await toAcme;
+    expect(heard).toEqual([{ workspaceId: 'beta', lastSessionId: 'conv-beta' }]);
+  } finally {
+    document.removeEventListener('pleiad:workspace-switched', listen);
+  }
 });
 
 test('choosing again before the host answered keeps the later choice: an answer to an earlier one that comes back last is dropped', async () => {
