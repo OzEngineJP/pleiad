@@ -31,7 +31,7 @@ import path from 'node:path';
 import { agentT } from '../i18n.mjs';
 import { modePosition, scopeRank, cautiousMode, defaultMode, modeFor } from '../modes.mjs';
 import { workPlace } from '../../web/work-place.mjs';
-import { folderKey } from './store.mjs';
+import { folderKey, BotStoreError } from './store.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode } from './routing.mjs';
 import { WORK_NOTES_VERSION, WAKE_CONVERSATION_KINDS } from '../brain/inner.mjs';
 
@@ -161,6 +161,11 @@ export function createBotSessions({ host, now = Date.now } = {}) {
 
   return {
     async create({ bot, channel = null, threadId = null, kind, routineId, rootText = '', cwd: cwdHint = null, backend: backendHint = null, selection }) {
+      // 控え（bots.workspaces.json）が読めず、この bot がどのワークスペースのものか分からないときは会話を作らない。
+      // 作ると workspaceId の無い会話になり、組織の bot の会話が個人のワークスペースの払いになる。plain は起きた部屋の持ち主を写すので対象外
+      if (bot.plain !== true && bot.workspaceUnavailable === true) {
+        throw new BotStoreError('BOT_WORKSPACE_UNAVAILABLE', `the workspace of this bot is unavailable, so no conversation is created: ${bot.id}`, { id: bot.id });
+      }
       const target = selection?.target;
       const { backend, mode, cwd, model, effort, endpoint } = target
         ? { ...target, cwd: cwdHint ?? pickCwd(bot, channel, target.backend.modes()[target.mode]) }

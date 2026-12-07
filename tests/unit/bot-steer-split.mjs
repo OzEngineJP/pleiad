@@ -36,7 +36,7 @@ export default async function (t) {
     let worlds = 0;
     const tick = () => sleep(60);
     const human = (id, text, extra = {}) => ({ id, channelId: 'c_1', threadId: 'p_root', author: { kind: 'human' }, text, mentions: ['b_1'], at: 2000, reactions: {}, ...extra });
-    const world = ({ steerKind = 'plain', lynx = false } = {}) => {
+    const world = ({ steerKind = 'plain', lynx = false, lynxGate = null, onEdit = null } = {}) => {
       const posts = [
         { id: 'p_root', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '根', mentions: ['b_1'], at: 1000, reactions: {} },
         human('p_h1', '@Owl 追記 1'),
@@ -63,6 +63,7 @@ export default async function (t) {
         edit: async (a) => {
           const post = posts.find((x) => x.id === a.postId);
           Object.assign(post, ...[a.text !== undefined && { text: a.text, mentions: /@Lynx/.test(a.text) ? ['b_2'] : [] }, a.state && { state: a.state }, a.presents && { presents: a.presents }, a.failedWithBody && { failedWithBody: true }, typeof a.failure === 'string' && { failure: a.failure }].filter(Boolean));
+          if (onEdit) await onEdit(post, a);
           return structuredClone(post);
         },
         remove: async (a) => { removed.push(a.postId); },
@@ -85,7 +86,9 @@ export default async function (t) {
         lastReply: async () => '終わり',
       };
       const BOTS = [{ id: 'b_1', name: 'Owl', icon: '🦉' }, ...(lynx ? [{ id: 'b_2', name: 'Lynx', icon: '🐺' }] : [])];
-      const bots = { get: async ({ botId }) => BOTS.find((b) => b.id === botId) ?? null, list: async () => BOTS };
+      let lynxWakes = 0;
+      const bots = { get: async ({ botId }) => BOTS.find((b) => b.id === botId) ?? null, list: async () => BOTS,
+        ...(lynxGate ? { withActivity: async (botId, fn) => { if (botId === 'b_2' && ++lynxWakes === 1) await lynxGate; return fn(); } } : {}) };
       const memory = { turnContext: async () => ({ notes: [], memRev: 0, delivered: [], snapshotDue: false }) };
       const d = createDispatcher({ channels, bots, memory, host });
       return { d, posts, threads, sessions, steers, started, aborted, removed, turn, turns, channel, human: posts[1] };
@@ -303,6 +306,50 @@ export default async function (t) {
       t.ok('呼んだ bot へ返す返事は最後の投稿（新しい投稿）', a.replies.length === 1 && a.replies[0].postId === a.second?.id && a.second?.text === BODY_B, JSON.stringify([a.replies, turnPosts(a.w)]));
       const b = await callBack(false);
       t.ok('最後の投稿が無い（黙って終えた）ときは、前の投稿の返事を呼んだ bot へ返す', b.replies.length === 1 && b.replies[0].postId === b.first.id && turnPosts(b.w).length === 1, JSON.stringify([b.replies, turnPosts(b.w)]));
+    }
+
+    // ---- 途中送信で分けた投稿の @ を流している間にターンが終わっても、呼び出し元へは 1 回だけ届く
+    {
+      const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+      const splitAtCaller = async ({ held }) => {
+        const gate = deferred();
+        let restored = false;
+        // 分けた投稿の @Lynx の配り（b_2 の wake）だけを止める。
+        // 人の投稿が Lynx に聞こえると別の起きが先に来るので、その間だけスレッドの Lynx の会話を外し、分けるときに戻す（onEdit）
+        const w = world({ lynx: true, lynxGate: gate.promise, onEdit: async (post, a) => {
+          if (!restored && a.state === 'done' && post.turn?.sessionId === 's1') { restored = true; w.threads['c_1/p_root'].sessions.b_2 = 's2'; }
+        } });
+        await w.d.turnExtras(w.turn);
+        const first = turnPosts(w)[0];
+        say(w, `${BODY_A}\n\n@Lynx 設定の向きを見てください。`);
+        // 呼び出し元（Lynx・s2）が Owl を呼んだ（rec.callers に残る）
+        w.posts.push(lynxAt('p_lynx12', '@Owl 確認して'));
+        await w.d.onPosted(w.posts.at(-1), w.channel, { bySession: 's2' });
+        if (held) {
+          w.sessions.s1.childHosts = { hosts: ['host-a'] };
+          w.sessions.s2.childHosts = { hosts: ['host-a', 'host-b'] };
+        }
+        delete w.threads['c_1/p_root'].sessions.b_2;
+        // 人の途中送信で投稿を分ける。分けた投稿の @Lynx の配りは流したまま（b_2 の wake で止まる）
+        w.posts.push(human('p_h3', '@Owl 追記 3'));
+        await w.d.onPosted(w.posts.at(-1), w.channel);
+        await tick();
+        const done = finish(w);
+        await tick();
+        gate.resolve();
+        await done;
+        await tick();
+        const inbox = (await inboxOf(w, 's2')).filter((i) => i.postId === first.id || i.reply === 'b_1');
+        return { w, first, inbox };
+      };
+
+      const a = await splitAtCaller({ held: false });
+      t.ok('分けた投稿の @ を流している間にターンが終わっても、@ で起きた呼び出し元へ返事の包みを重ねない（1 回だけ）',
+        a.inbox.length === 1 && a.inbox[0].postId === a.first.id && !a.inbox.some((i) => i.reply === 'b_1'), JSON.stringify(a.inbox));
+
+      const b = await splitAtCaller({ held: true });
+      t.ok('分けた投稿の @ で呼び出し元が承認待ちに止められたときも、返事の包みで 1 回だけ届く',
+        b.inbox.length === 1 && b.inbox[0].reply === 'b_1' && !b.inbox.some((i) => i.caller), JSON.stringify(b.inbox));
     }
 
     // ---- 分けた後の channels.post は新しい投稿（claimPost は postId なし = ChannelService が追加する）
