@@ -2,7 +2,7 @@ import { setupOnboarding } from '../../onboarding.mjs';
 import { folderBrowser } from '../../composer-controls.mjs';
 import { t } from '../../i18n.mjs';
 import { setupNoAgent } from '../../no-agent.mjs';
-import { createNoAgentPresentation, createSettingsConnection, createDeviceSettings, createAutoCompactionSettings, createMemoryPageOperations, createUpdateSettings, createUpdateNoticesPresentation, createBrowserSettings, createInputSettings, createNotificationSettings, createDelegationPageOperations, createRoutingCandidateUsage, createSecretStorageWatch, registerDesktopSettings } from '../../generated/react.mjs';
+import { createNoAgentPresentation, createSettingsConnection, createDeviceSettings, createAutoCompactionSettings, createUpdateSettings, createUpdateNoticesPresentation, createBrowserSettings, createInputSettings, createNotificationSettings, createDelegationPageOperations, createRoutingCandidateUsage, createSecretStorageWatch, registerDesktopSettings } from '../../generated/react.mjs';
 import { listKind } from '../../agent-usable.mjs';
 import { createRecheck } from '../../agent-recheck.mjs';
 import { browserEmbedded, unavailableVoice } from '../../remote/browser-view.mjs';
@@ -43,8 +43,8 @@ export function createClientSettings(dependencies) {
     claudeAccounts, connectorsLoginEvent, runtime, completionNotifications, sessionTodo, paintSideFoot,
     renderAuth, usageSource, usageLogin, setupComposerUsage, frame, $, requestHost, authCancelling, agentRows, loadConfirmedEndpoints,
     settingsOperations, submitAuthCode, sessionStore, side, startNew, hasFailedOutbox, usableNow,
-    refreshAuth, syncRunState, transport, savedTheme, applyTheme, botEnablement, channelsUi,
-    authLogin, setDrawer, controls, syncStripVisible, capsOf,
+    refreshAuth, syncRunState, transport, savedTheme, applyTheme, botEnablement,
+    setDrawer, controls, syncStripVisible, capsOf,
     agentAccounts, openAgentConns, cwdOptions, showMenu, subscribeBrands, channelActions, routingNames,
     loadVocab, authListeners, rowAgent, checkAuthNow, focusTargets, openPlusPage,
     labelOf, plusBrowser, plusHosts
@@ -166,22 +166,7 @@ export function createClientSettings(dependencies) {
       botEnablement,
     });
     autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
-    memorySettings = {
-      operations: createMemoryPageOperations(settingsTransport, botEnablement),
-      getPrefs: () => state.prefs,
-      getAuth: (id) => state.auth.get(id),
-      // 設定を閉じて、その bot のページへ（記憶の欄がそこにある）
-      openBot: (id) => { onboarding.close(); channelsUi.show({ kind: 'bot', id, memory: true }); },
-      // bot のスイッチは、設定 › ホストと端末にある
-      openHostSettings: () => settingsConnection.openSettings('general'),
-      // 記憶の整理に使うエージェント（memoryLearnBackend は心拍と共用。core の learn.mjs と同じ解決順: 空なら会話の既定、それも無ければ先頭。
-      // 明示の id が残って消えた（stale）ときは core もそこで失敗するので、別のエージェントの認証を当てない = null）
-      learnBackend: () => {
-        const wanted = state.prefs.memoryLearnBackend || state.prefs.backend;
-        return wanted ? state.backends.find((b) => b.id === wanted) ?? null : state.backends[0] ?? null;
-      },
-      onLogin: (b) => { if (b) { authLogin(b); onboarding.open('setup'); } },
-    };
+    memorySettings = { power: deviceSettings.general };
     dependencies.updatesUi = createUpdateSettings({
       desktop: window.plyDesktop, remote: Boolean(window.plyRemote), releaseInfoUrl: new URL('../../release-info.json', import.meta.url),
       open: () => {

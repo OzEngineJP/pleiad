@@ -59,6 +59,14 @@ function fakeHost(current: Loose) {
     listFolders: vi.fn(async () => ({ entries: [] })), loadModes: vi.fn(async () => ({ default: { label: 'Default', scope: 'folders' }, bypass: { label: 'Bypass', scope: 'full' } })), loadModels: vi.fn(async () => ({})),
     routing: { loadEfforts: vi.fn(async () => ({})) }, conn: { load: vi.fn(async () => {}), accounts: () => [], endpointView: () => null },
     botEnablement: null, background: null, todo: null, showMenu: vi.fn(), openRoutine: vi.fn(), openSession: vi.fn(),
+    memoryOps: {
+      readEnabled: vi.fn(async () => true),
+      readStatus: vi.fn(async () => current.memoryStatus ?? { enabled: false }),
+      readChanges: vi.fn(async () => []),
+      retry: vi.fn(async () => {}),
+      undo: vi.fn(async () => ({})),
+      subscribe: vi.fn(() => () => {}),
+    },
   };
   return { host, calls };
 }
@@ -80,6 +88,16 @@ test('the bot page mounts into the body and hides again', async () => {
   const { page } = await opened(bot());
   expect(body.querySelector('#botView')).not.toBeNull();
   page.hide();
+  page.dispose();
+});
+
+test('a failed PC-wide organization shows its line and the retry button under the memory list', async () => {
+  const { host, page } = await opened(bot({ memoryStatus: { enabled: true, failure: 'organizer' } }));
+  await vi.waitFor(() => expect(body.querySelector('.mem-status')?.textContent).toContain('settings.memory.status.organizeFailed'));
+  const retry = Array.from(body.querySelectorAll<HTMLButtonElement>('.mem-actions button')).find(button => button.textContent === 'settings.memory.act.retry');
+  expect(retry).toBeDefined();
+  retry!.click();
+  await vi.waitFor(() => expect((host.memoryOps as Loose).retry).toHaveBeenCalledTimes(1));
   page.dispose();
 });
 
