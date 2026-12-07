@@ -318,7 +318,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     document.addEventListener('channels:routine', event => host.openRoutine(event.detail), { signal });
   }
   // ワークスペースを切り替えたら、開いている bot・チャンネルのスレッドがその所に無ければ閉じる（一覧は新しい所で読み直す）
-  document.addEventListener('pleiad:workspace-switched', async () => {
+  document.addEventListener?.('pleiad:workspace-switched', async () => {
     const view = host.currentView();
     if (!view) return;
     await sidebar.load?.();
