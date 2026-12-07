@@ -184,6 +184,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     const isBaseLink = () => kind === 'base' || (kind === 'local' && screenIsBase);
     const source = () =>(kind === 'peer' || kind === 'desktop' ? peer : kind === 'base' ? plus : kind === 'local' ? local : null);
     const rawRequest = (command, args, options) => {
+      // 土台が PC のときのクラウドの行は、PC の口へ送らない（違う宛先に届くより、送れないほうがよい）
+      if (isCloudRow(hostId)) return Promise.reject(failureOf(hostId, 'error', { code: 'not-base-host' }));
       const link = source();
       if (!link) return Promise.reject(failureOf(hostId, 'connecting'));
       return link.request(command, args, options);
@@ -206,7 +208,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         protocolVersion = plus.ready?.protocolVersion ?? protocolVersion;
         // PC が土台のときのクラウドの行は、その行の状態で見せる（止まっていれば cloud-stopped。選んで送れば起こす）
         set(isCloudRow(hostId) ? (cloudRowReady(hostId) ? HOST_READY : 'cloud-stopped') : classifyHostState('plus', status.state));
-        if (state === HOST_READY && !capabilities) loadCapabilities(rawRequest);
+        // 土台でないクラウドの行は PC の口しか無いので、capabilities も PC から読まない
+        if (state === HOST_READY && !capabilities && !isCloudRow(hostId)) loadCapabilities(rawRequest);
       };
       sync();
       disposers.push(plus.subscribeStatus(sync));

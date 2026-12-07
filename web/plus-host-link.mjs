@@ -30,7 +30,7 @@ function canWake(status, nowMs) {
 
 /**
  * 今の状態を、入口に出す案内（待ち・次の一手）に直す。案内が要らない状態は null
- * @returns {null | { id: string, wait?: boolean, action?: 'start'|'retry'|'confirm'|'approve', dialog?: boolean, poll?: boolean, params?: object }}
+ * @returns {null | { id: string, wait?: boolean, action?: 'start'|'retry'|'confirm'|'approve', dialog?: boolean, poll?: boolean, sendable?: boolean, params?: object }}
  */
 export function noticeOf({ state, reason, cloudEnabled, host, code, name, pcs }) {
   switch (state) {
@@ -49,7 +49,8 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name, pcs })
       // egress_policy_changed / storage_archiving / storage_unavailable / storage_full・未知の理由）は起こしてみる
       if (state === 'cloud-stopped') {
         if (!cloudEnabled) return { id: 'cloudOff' };
-        return { id: reason ? 'unavailable' : 'stopped', action: 'start' };
+        // 理由の無い止まりは、送れば起動する（送信を押せる）。理由つきは「起動する」で起こす
+        return reason ? { id: 'unavailable', action: 'start' } : { id: 'stopped', action: 'start', sendable: true };
       }
       // cloud-unavailable（runner_unavailable / host_revoked / reconciling・理由なし）は状態を見直す
       return { id: 'unavailable', action: 'retry' };

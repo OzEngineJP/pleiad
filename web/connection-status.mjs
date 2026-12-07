@@ -233,7 +233,7 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
     /**
      * Plus のブラウザーで、ホストにつなぐ前に止まっている・待っている理由（null で消す）。web/plus-host-link.mjs が決める。
      * 切れた扱いにはしない: 1.5 秒の待ちも「再接続しています」も出さず、開き直しの時計も止める（押された操作・ホストの状態の変化だけが次へ進める）
-     * @param {null | { id: string, wait?: boolean, action?: string, dialog?: boolean, run?: (action: string) => void }} next
+     * @param {null | { id: string, wait?: boolean, action?: string, dialog?: boolean, sendable?: boolean, run?: (action: string) => void }} next
      */
     setHostNotice(next) {
       const was = hostNotice;
@@ -258,8 +258,12 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
     hostAction(action) { try { Promise.resolve(hostNotice?.run?.(action)).catch(() => {}); } catch {} },
     recheck,
     leave() { try { Promise.resolve(leave?.()).catch(() => {}); } catch {} },
-    /** トークンが古いと分かった間・線が止まっている間・ホストにつなげない間は送信を押せない（押しても届かない口を残さない） */
-    blocksSend: () => phase === 'stale' || held != null || hostNotice != null,
+    /**
+     * トークンが古いと分かった間・線が止まっている間・ホストにつなげない間は送信を押せない（押しても届かない口を残さない）。
+     * 送れば起動する案内（hostNotice.sendable）だけは押せる。wake: false の道（シェル）は起こさないので、その案内でも押せない
+     * @param {{ wake?: boolean }} [o]
+     */
+    blocksSend: ({ wake = true } = {}) => phase === 'stale' || held != null || (hostNotice != null && !(wake && hostNotice.sendable)),
     get phase() { return phase; },
   };
 }

@@ -98,7 +98,7 @@ export function createHostRouter({
   const secretRequestHosts = createHolders(); // secrets.answerRequest の requestId -> (hostId)
   const shellRunHosts = createHolders();      // shell runId -> (hostId)
 
-  // localHostId ??????????????????????????????????host-connection.mjs ??????
+  // localHostId は関数でも文字列でも受ける（host-connection.mjs と同じ形）
   const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
   const normalizeHost = (hostId) => {
     if (!hostId || hostId === 'local') return 'local';
