@@ -76,6 +76,8 @@
 /* 画面の外の投稿の行は、見えるまでレイアウトしない（会話の .mw と同じ扱い。web/style.css）。
    遡って 50 件足すときも、足した行のうち画面に入る分だけを並べる。auto は一度描いた行の高さを覚える（#468） */
 #chThread .th-log .post{content-visibility:auto;contain-intrinsic-size:auto 96px}
+/* 実寸を確定した投稿（web/history-heights.mjs の .height-ready）。省かずに描く */
+#chThread .th-log .post.height-ready{content-visibility:visible}
 /* 触れている・焦点がある投稿は省かずに描く。帯（.post-tools）は投稿の上端から 12px はみ出すので、
    content-visibility:auto の描画の閉じ込めのままだと上の投稿の下に隠れて押せない */
 #chThread .th-log .post:is(:hover,:focus-within){content-visibility:visible}

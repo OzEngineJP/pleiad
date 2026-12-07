@@ -45,6 +45,8 @@ import { liveRun, usageArg, runVocab, backendLabelOf, paintRunChip, openBotRun, 
 import { pickThreadContextTarget, createThreadContextStore } from './thread-context.mjs';
 import { agentLogo } from '../side.mjs';
 import { startHistoryOpen } from '../history-open.mjs';
+import { createScrollFollow } from '../scroll-follow.mjs';
+import { createHeightSettler } from '../history-heights.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -320,6 +322,21 @@ export function createThread(host) {
 
   const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
   const toBottom = () => { log.scrollTop = log.scrollHeight; markRead(); };
+
+  // 末尾への追従は Chats と同じ部品（web/scroll-follow.mjs）。開いた直後は画面外の投稿が
+  // content-visibility:auto の仮の高さで並ぶので、実寸に確定するまで末尾に合わせ直す。人が触れたらやめる
+  const scrollFollow = createScrollFollow(log);
+  // 画面外の投稿の実寸の確定も Chats と同じ部品（web/history-heights.mjs）。末尾の近くを先に実寸にしてから末尾へ送る
+  const heights = createHeightSettler({
+    log, thread: replies, atBottom: nearBottom, rowSelector: '.post', allSelector: '.post',
+    anchorRow: (rows) => {
+      const box = log.getBoundingClientRect();
+      const line = box.top + Math.min(NEAR_BOTTOM, box.height / 3);
+      let lo = 0, hi = rows.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid].getBoundingClientRect().bottom > line) hi = mid; else lo = mid + 1; }
+      return rows[lo] ?? null;
+    },
+  });
 
   // ---------------------------------------------------------------- 会話の移動（Chats と同じ部品。docs/design-system.md「会話の移動」）
   // 発言の並びは、投稿の列のあなたの投稿（根と返信）。吹き出しは .post-body（あなたの投稿は dataset.raw に原文）
@@ -849,6 +866,8 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 読み込み
   function reset() {
+    scrollFollow.stop();
+    heights.cancel();
     Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map(), branches: null });
     answerTarget = null; answerOpener = null; paintAnswerTarget();
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
@@ -906,7 +925,9 @@ export function createThread(host) {
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       paintPendingPerms();
       refreshPending();
-      toBottom();
+      scrollFollow.scrollToEnd();
+      heights.prepare();
+      markRead();
       probe.shown();
       for (const sid of new Set([...windows.values()].map((w) => w.sessionId))) tools.refresh(sid, { force: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));
@@ -1259,6 +1280,7 @@ export function createThread(host) {
   let pendingReveal = null;
   async function flushReveal() {
     if (!pendingReveal || !S.ready) return;
+    scrollFollow.stop();
     const { id, current } = pendingReveal;
     pendingReveal = null;
     await jumpToPost(id, () => current() && !pendingReveal);
@@ -1472,6 +1494,8 @@ export function createThread(host) {
   }
 
   function close() {
+    scrollFollow.stop();
+    heights.cancel();
     if (!S.threadId) return;
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す
     toc.close();
