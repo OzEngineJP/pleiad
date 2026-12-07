@@ -3,6 +3,7 @@ import { threadOfRow, createSidebarThreads } from './sidebar-threads.mjs';
 import { t } from './i18n.mjs';
 import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
+import { createRemoteSessionLists } from './remote-session-lists.mjs';
 import { childRoute } from './child-route.mjs';
 import { desktopHost } from './link-open.mjs';
 import { workspaceSwitchDetail } from './workspace-switch.mjs';
@@ -243,9 +244,25 @@ export function mountSessionSidebar(ports) {
   const channelActions = createChannelActions(requestHost);
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
+  // この PC 以外のホスト（Plus のクラウド・ほかの PC）の会話の取得（U-5-1）。この PC の state.sessions には混ぜず、side のホスト別の入れ物へ渡す。
+  // 取りに行く条件は remoteListTargets（デスクトップの既定では 0 回・止まっているクラウドは起こさない）。side は作った後に引く
+  const remoteLists = createRemoteSessionLists({
+    view: () => side.listView(),
+    connectionOf: hostId => ports.remoteConnection(hostId),
+    createSync: createSessionListSync,
+    publish: (hostId, rows) => side.setRemoteRows(hostId, rows),
+  });
+  /** ほかのホストの行の右クリック（読み取り系だけ。開く・作業場所と ID のコピー） */
+  const remoteRowMenu = (s, x, y) => ports.showSidebarMenu(x, y, [
+    { label: t('session.menu.open'), onClick: () => { ports.channelsUi.setTab('chats'); return ports.openFromSearch(s.id, null, s.hostId); } },
+    ...(s.cwd ? [{ label: t('session.menu.copyCwd'), hint: s.cwd, hintTitle: s.cwd, onClick: () => ports.copy(s.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')) }] : []),
+    { label: t('session.menu.copyId'), onClick: () => ports.copy(s.id, t('session.menu.idCopied'), t('session.menu.idCopyFailed')) },
+  ], s.title || t('session.untitled'));
+
   const side = createSide({
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
     mountRecentSearch, mountSidebarFilter, searchHosts,
+    onHostsChanged: () => remoteLists.onHostsChanged(), onShown: () => remoteLists.onShown(), onRemoteContext: remoteRowMenu,
     createViewport: root => createSidebarViewport(root, uiStore),
     onOpen: (id, jump, hostId = null) => {
       const thread = threadOfRow(id);
@@ -315,7 +332,7 @@ export function mountSessionSidebar(ports) {
     paintSidebar({
       side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
       sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: listLoaded.sessions, threadsLoaded: threadIndex.loaded,
-      currentId: state.current, route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
+      currentId: state.current, currentHostId: ports.currentHostId?.() ?? 'local', route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
       runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
       pendingRows: ports.pendingRows, pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
@@ -326,7 +343,7 @@ export function mountSessionSidebar(ports) {
 
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
-    loadThreadIndex, renderSessions,
+    loadThreadIndex, renderSessions, remoteLists,
     onChannelEvent(ev, replay) {
       threadIndex.onEvent(ev);
       return ports.channelsUi.onEvent(ev, replay);

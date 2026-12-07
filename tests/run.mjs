@@ -762,6 +762,10 @@ const SUITES = [
   './unit/side-thread-status.mjs',
   // 脇の「ホストで絞る」（web/side.mjs）: 既定（デスクトップはこの PC・ブラウザーはすべて）・端末ごとの保存・行の添え字・届かないホストの 1 行
   './unit/side-host-filter.mjs',
+  // 脇の一覧にほかのホストの会話を足す取得（web/remote-session-lists.mjs・U-5-1）: 既定のこの PC では問い合わせ 0 回・止まったクラウドは起こさない・60 秒の下限・先頭 50 行・取り直しの契機
+  './unit/remote-session-lists.mjs',
+  // ほかのホストの会話の行（web/side.mjs・U-5-1）: 同じ id が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・印も書き込みも付けない
+  './unit/side-remote-rows.mjs',
   // 入力欄のモデル・エフォートの一覧（web/composer-vocab.mjs）: 切り替えた直後は前の一覧を出さない・同じ鍵の取得は 1 本・古い取得は混ざらない
   './unit/composer-vocab.mjs',
   // 入力欄の下の帯（git のブランチ・書き込み中）の補足情報（web/composer-aux.mjs）: 確認中・失敗を安全と扱わない・作業場所が同じなら id の変更で消さない
