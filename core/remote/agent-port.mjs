@@ -2,7 +2,7 @@
 //
 // 端末の AI（端末の会話の pleiad_delegate の host と pleiad_task_*）の依頼を受け、ホストのサーバーの委譲の本体（deps.invoke）へ渡す。
 // 主体は agent・via: 'remote'・deviceId。画面（human）の経路 /ws とは別の口で、口の上の便りは決まった種類だけ:
-//   端末 → ホスト   req（委譲の 6 つの操作）・answer（人の答え。承認の中継の答え）・view（人の読み出し。任せた子の会話の経過）・sync・ping
+//   端末 → ホスト   req（委譲の 6 つの操作と、使用枠の読み出し usage）・answer（人の答え。承認の中継の答え）・view（人の読み出し。任せた子の会話の経過）・sync・ping
 //   ホスト → 端末   ready・allowed・res・task・relays・relay・relayUpdate・relayEnd・answered・viewed・pong
 // 許可は端末ごと（deps.allowed）。承認の答えは、ホストが中継した今待っている承認の ID・受領証・1 回だけを照合してから受ける。
 // 経過の読み出しは、この端末が任せた子とその子孫だけを返し（deps.view）、許可を切れば止まる。

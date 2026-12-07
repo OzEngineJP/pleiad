@@ -1590,17 +1590,18 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   const lng = turn?.agentLocale ?? locale;
   if (!turn || turn.ac.signal.aborted) throw new Error(agentT(lng, 'delegation.notRunning'));
   if (!(name === 'pleiad_delegate' && args.host !== undefined)) assertBackendAllowed(args.backend);
-  // 使用枠は読むだけなので、読み取り・計画モードでも答える。providerUsage と同じキャッシュを通す
-  if (name === 'pleiad_usage') return agentUsage({ backend: args.backend, list: listBackends, get: getBackend, read: providerQuota, locale: lng,
-    latest: b => quotaStore.get(b.id),
-    accounts: async b => accountRows(b), held: b => heldSlots(b.id), inTiers: b => tierAccounts(routingSettingsCache, b.id), endpoints: usageEndpoints });
+  // 使用枠は読むだけなので、読み取り・計画モードでも答える。providerUsage と同じキャッシュを通す。
+  // host を書いたら、その PC の接続先・使用枠を読む（ホストが usage の依頼で答える。この PC の枠は返さない）
+  if (name === 'pleiad_usage' && args.host !== undefined) {
+    return callRemoteUsage(owner, turn, args, lng);
+  }
+  if (name === 'pleiad_usage') return readAgentUsage(args.backend, lng);
   const mutation = DELEGATING_TOOLS.includes(name);
   if (mutation && !canDelegate(turn.backend.modes()[turn.info.mode])) throw new Error(agentT(lng, 'delegation.readOnly'));
   // リモートのホストへ任せる（pleiad_delegate の host と、写しの行があるタスクへの pleiad_task_*。docs/specs/host.md「リモートのホストへ任せる」）
-  // account はこの PC に登録した Claude のアカウント（pleiad_usage の名前）なので、ホストへは渡さない（ホストのアカウントは別）
+  // account はホストの Claude のアカウント（pleiad_usage の host の名前）で、ホストが手元の account と同じ規則で確かめる（この PC では確かめない）
   if (name === 'pleiad_delegate' && args.host !== undefined) {
-    if (args.account !== undefined) throw new Error(agentT(lng, 'delegation.remote.accountUnsupported'));
-    // 互換の接続先もこの PC に登録したもの（ホストの接続先は別）
+    // 互換の接続先はこの PC に登録したもの（ホストの接続先は別）
     if (args.endpoint !== undefined) throw new Error(agentT(lng, 'delegation.remote.endpointUnsupported'));
     return agentTaskReply(name, await callRemoteDelegate(owner, turn, args, lng));
   }
@@ -1660,6 +1661,26 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
 function mcpApprovalByHost(backend, modeId) {
   if (backend?.capabilities?.mcpApproval !== 'host') return false;
   return backend.modes?.()?.[modeId]?.autonomy !== 'never';
+}
+
+/**
+ * pleiad_usage / usage の依頼の本体: 使える接続先の使用枠と、選べるアカウント（account の名前・runnable・使用枠）。読むだけ。
+ * 端末へ返す（remote）ときは、互換の接続先（endpoint）を含めない（別の PC からは endpoint を選べない）
+ */
+function readAgentUsage(backend, lng, { remote = false } = {}) {
+  return agentUsage({ backend, list: listBackends, get: getBackend, read: providerQuota, locale: lng,
+    latest: b => quotaStore.get(b.id),
+    accounts: async b => accountRows(b), held: b => heldSlots(b.id), inTiers: b => tierAccounts(routingSettingsCache, b.id), ...(remote ? {} : { endpoints: usageEndpoints }) });
+}
+
+/** pleiad_usage { host }: 別の PC の接続先・使用枠を読む。読むだけなので承認は要らない（取得はホストの許可が通ったときだけ） */
+async function callRemoteUsage(owner, turn, args, lng) {
+  if (!remoteDelegation.enabled) {
+    const error = new Error(agentT(lng, 'delegation.remote.unavailable'));
+    if (managedBackendIds) error.code = 'HOST_UNAVAILABLE';
+    throw error;
+  }
+  return remoteDelegation.usage({ owner, turn, args, lng, signal: turn.ac.signal });
 }
 
 async function callRemoteDelegate(owner, turn, args, lng) {
@@ -1933,7 +1954,7 @@ async function accountLabelMap() {
 // 口は接続口の /agent（core/remote/agent-port.mjs。端末ごとの許可・上限はそこ）。ここは口から呼ばれる委譲の本体で、手元の callAgentOp と同じ規則を使う:
 // 子の承認モードは依頼元（端末の会話）の位置までを継ぎ（resolveDelegatedMode）、引き上げが要るときは子を作らずに計画を返して端末で確かめさせる。
 // 依頼元の会話はホストに無いので、タスクの親は仮の ID（remote:<deviceId>:<端末の会話>。agent-protocol.mjs）。
-const REMOTE_DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'context', 'cwd', 'model', 'effort', 'isolate'];
+const REMOTE_DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'account', 'context', 'cwd', 'model', 'effort', 'isolate'];
 const REMOTE_TASK_TOOLS = { status: 'pleiad_task_status', wait: 'pleiad_task_wait', send: 'pleiad_task_send', cancel: 'pleiad_task_cancel', list: 'pleiad_task_list' };
 const REMOTE_ACTIVE = new Set(['queued', 'running', 'cancelling']);
 const remoteRowsOf = deviceId => agentTasks?.rowsWhere(r => parseRemoteOwner(r.parentSessionId)?.deviceId === deviceId) ?? [];
@@ -2020,6 +2041,8 @@ async function remoteAgentInvoke({ device, requester, op, args, signal, valid = 
   const lng = agentLocaleOf(requester.locale) ?? currentLocale();
   const owner = remoteOwnerId(device.id, requester.sessionId);
   if (op === 'delegate') return remoteDelegate({ device, requester, args, signal, lng, owner, valid });
+  // このホストの接続先・使用枠の読み出し（読むだけ。手元の pleiad_usage と同じ答え。backend を省けば使えるものすべて）
+  if (op === 'usage') return readAgentUsage(args.backend, lng, { remote: true });
   if (op === 'send') {
     if (!canDelegate(requester.mode)) throw new AgentError('READ_ONLY_MODE', agentT(lng, 'delegation.readOnly'));
     // 子の設定を替える（backend・model・effort・account）は、ホストのタスクに使えない
@@ -2069,8 +2092,8 @@ async function remoteDelegate({ device, requester, args, signal, lng, owner, val
     const own = remote.hostInfo()?.hostId ?? null;
     if (!own || !requester.childHosts.includes(own)) throw new AgentError('NOT_ALLOWED', agentT(lng, 'delegation.remote.childHostNotAllowedHere'));
   }
-  // account は端末の PC に登録したアカウントの名前で、このホストのアカウントではない（端末も送らない）
-  if (args.account !== undefined) throw new AgentError('UNSUPPORTED', agentT(lng, 'delegation.remote.accountUnsupported'));
+  // account はこのホストの接続先（usage の依頼で端末が読んだ名前）。routeDelegation が手元の account と同じ規則で確かめる
+  // （登録に無い・ログインが無い・backend なし・アカウントを選べない backend は、選べる名前を添えて断る。ほかのアカウントへ黙って切り替えない）
   // 端末が余計な項目（remote など）を足しても通さない
   const clean = {};
   for (const k of REMOTE_DELEGATE_KEYS) if (args[k] !== undefined) clean[k] = args[k];
