@@ -657,6 +657,13 @@ export default async function (t) {
     t.ok('チームの部屋で plain の bot を呼んだ会話は、その部屋の所（ws-team）に属する。個人の部屋・部屋の無い会話は個人（欄なし）',
       made[0].workspaceId === TEAM && !('workspaceId' in made[1]) && !('workspaceId' in made[2]), JSON.stringify(made.slice(0, 3)));
     t.ok('チームの bot の会話は bot の所・個人の bot の会話は、チームの部屋に居ても個人（bot が先）', made[3].workspaceId === TEAM && !('workspaceId' in made[4]), JSON.stringify(made.slice(3)));
+    // ---- 控え（bots.workspaces.json）が読めない bot（workspaceUnavailable）: 新しい会話を作らない。plain は部屋の持ち主を写すので今までどおり
+    const beforeRefusal = made.length;
+    const refused = await botSessions.create({ bot: { ...bots[1], backend: 'fake', workspaceUnavailable: true }, channel: { id: teamCh, kind: 'channel', name: 'team-room', workspaceId: TEAM }, kind: 'thread', rootText: 'hi' })
+      .then(() => null, (e) => e);
+    t.ok('控えが読めない bot はスレッドの会話を作らずに断る（個人のワークスペースに付けない）', refused?.code === 'BOT_WORKSPACE_UNAVAILABLE' && made.length === beforeRefusal, String(refused?.code ?? null));
+    await botSessions.create({ bot: { ...plain, workspaceUnavailable: true }, channel: { id: teamCh, kind: 'channel', name: 'team-room', workspaceId: TEAM }, kind: 'thread', rootText: 'hi' });
+    t.ok('plain の bot は印があっても、起きた部屋の所で会話を作る', made.at(-1).workspaceId === TEAM);
     inbox.close();
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
