@@ -66,7 +66,7 @@ export default async function (t) {
     /if \(!r\.ok\) throw Object\.assign\(new Error\(t\('statuses\.workspaceMismatch'\)\), \{ code: r\.code \}\)/.test(src));
   t.ok('配線: 画面の命令（listStatuses・renameStatus・setStatusIcon・createStatus）は viaOp、一般の invoke は uiOpsScope を通る',
     /case "listStatuses":\s*\r?\n\s*return await viaOp\('statuses\.list'/.test(src) && /case "renameStatus":\s*\r?\n\s*return await viaOp\('statuses\.rename'/.test(src)
-    && /case "setStatusIcon":\s*\r?\n\s*return await viaOp\('statuses\.setIcon'\)/.test(src) && /case "createStatus":\s*\r?\n\s*return await viaOp\('statuses\.create'\)/.test(src)
+    && /case "setStatusIcon":\s*\r?\n\s*return await viaOp\('statuses\.setIcon'/.test(src) && /case "createStatus":\s*\r?\n\s*return await viaOp\('statuses\.create'/.test(src)
     && /case 'invoke': \{\s*\r?\n\s*const r = await opsRegistry\.invoke\([^\n]*await uiOpsScope\(msg\.args\?\.op\)/.test(src));
 
   // ---- 3) 送り側（web）は、いま見ているワークスペースをはっきり添える
@@ -141,7 +141,10 @@ export default async function (t) {
   const fire = () => { for (const fn of [...loadingListeners]) fn(); };
   try {
     const calls = [];
-    const request = (command, args) => { calls.push({ command, args }); return Promise.resolve({}); };
+    // 手元の直接コマンドが返す「実際に書いたワークスペース」。サーバーは viaOp の返り値に workspaceId を付ける
+    let applied = { workspaceId: null };
+    const request = (command, args) => { calls.push({ command, args }); return Promise.resolve(applied); };
+    const tick = () => new Promise((done) => setTimeout(done, 0));
     const actions = createSidebarActions(request, () => [{ id: 'local' }, { id: 'peer', workspaces: [{ tenantId: 'tenant-a' }] }]);
     const lastOf = (command, hostId) => calls.filter((x) => x.command === command && (hostId === undefined ? !x.args.hostId : x.args.hostId === hostId)).at(-1)?.args;
 
@@ -158,22 +161,41 @@ export default async function (t) {
     fire();
     t.ok('状態が変わらなければ listeners を呼ばない', heard.length === 0, JSON.stringify(heard));
 
-    // 一覧を読み終えた（current は null のまま: 個人）。current が null から null でも ready になったことは知らせる
+    // 一覧を読み終えた。kind の無い移行状態では手元は個人へ書いた（applied は null）が、この tenant は組織と分かる
     loadingState.status = 'ready';
+    loadingState.current = 'tenant-a';
+    loadingState.items = [{ id: 'tenant-a', kind: 'organization' }, { id: 'personal', kind: 'personal' }];
     heard.length = 0;
     fire();
-    t.ok('loading から ready になったら（current が null のままでも）listeners へ知らせる（読みと修復をやり直すため）',
-      heard.length === 1 && heard[0] === null, JSON.stringify(heard));
-    t.ok('ready になったら workspaceClaim は個人を返す', same(workspaceClaim(), { workspaceId: null }));
+    await tick();
+    t.ok('loading から ready になったら listeners へ知らせる',
+      heard.length === 1 && heard[0] === 'tenant-a', JSON.stringify(heard));
+    t.ok('ready になったら workspaceClaim はその組織を返す', same(workspaceClaim(), { workspaceId: 'tenant-a' }));
 
-    t.ok('ready になったら、loading 中に頼まれた fanout を同じ順で送る（作成→アイコン→改名）',
+    t.ok('kind の無い移行状態: loading 中に頼まれた fanout は、ready 時点の組織ではなく手元に書いた個人（null）へ同じ順で送る（作成→アイコン→改名）',
       calls.filter((x) => x.args.hostId).map((x) => x.command).join(',') === 'createStatus,setStatusIcon,renameStatus'
       && calls.filter((x) => x.args.hostId).every((x) => x.args.workspaceId === null && x.args.hostId === 'peer'), JSON.stringify(calls));
 
     calls.length = 0;
+    applied = { workspaceId: 'tenant-a' };
     await actions.renameStatus('旧', '新');
-    t.ok('ready になった後の fanout はその場で送り、個人の workspaceId（null）を添える',
-      lastOf('renameStatus', 'peer')?.workspaceId === null && lastOf('renameStatus')?.workspaceId === null, JSON.stringify(calls));
+    await tick();
+    t.ok('ready になった後の fanout も、手元の答えのワークスペースを添える',
+      lastOf('renameStatus', 'peer')?.workspaceId === 'tenant-a' && lastOf('renameStatus')?.workspaceId === 'tenant-a', JSON.stringify(calls));
+
+    // 別の窓で切り替え: ready 前に手元へ書いた後で、一覧が別のワークスペースで ready になっても、送り先は手元に書いた方
+    loadingState.status = 'loading';
+    fire();
+    applied = { workspaceId: 'tenant-a' };
+    calls.length = 0;
+    await actions.createStatus('器2');
+    loadingState.status = 'ready';
+    loadingState.current = 'tenant-b';
+    loadingState.items = [{ id: 'tenant-a', kind: 'organization' }, { id: 'tenant-b', kind: 'organization' }, { id: 'personal', kind: 'personal' }];
+    fire();
+    await tick();
+    t.ok('ready の前に書いた後で別の窓がワークスペースを切り替えても、fanout は手元に書いた A へ送る',
+      lastOf('createStatus', 'peer')?.workspaceId === 'tenant-a', JSON.stringify(calls));
 
     // Plus に届かないローカルの答え（fallback: 'unreachable'）は ready と見なさない。サインイン無し・契約無し（offline）のローカルは個人でよい
     loadingState.local = true;
@@ -185,6 +207,8 @@ export default async function (t) {
     await actions.createStatus('器');
     t.ok('unreachable の間は fanout を送らない', !calls.some((x) => x.args.hostId), JSON.stringify(calls));
 
+    loadingState.current = 'personal';
+    loadingState.items = [{ id: 'personal', kind: 'personal' }];
     loadingState.fallback = 'offline';
     fire();
     t.ok('サインイン無し・契約無しのローカル（offline）は個人 ready',
@@ -201,9 +225,10 @@ export default async function (t) {
     // 配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す
     const sidebarSrc = await fs.readFile(new URL('../../web/channels/sidebar.mjs', import.meta.url), 'utf8');
     const actionsSrc = await fs.readFile(new URL('../../web/ui/data/sidebar-actions.mjs', import.meta.url), 'utf8');
-    t.ok('配線: fanout は ready まで送らずに順番どおり貯め、ready になったら同じ順に送る（sidebar-actions）',
-      /if \(!currentWorkspaceReady\(\)\) \{ waitingFanout\.push\(\{ command, args \}\); return; \}/.test(actionsSrc)
-      && /while \(waitingFanout\.length\) \{\s*\r?\n\s*const \{ command, args \} = waitingFanout\.shift\(\);\s*\r?\n\s*sendFanout\(command, args\);/.test(actionsSrc));
+    t.ok('配線: fanout は手元の書き込みの答え（ワークスペース）と一緒に順番どおり貯め、ready になったらその値で送る（sidebar-actions）',
+      /waitingFanout\.push\(\{ command, args, written \}\)/.test(actionsSrc)
+      && /const \{ command, args, written \} = waitingFanout\[0\]/.test(actionsSrc)
+      && /sendFanout\(command, args, result\?\.workspaceId\)/.test(actionsSrc));
     t.ok('配線: 脇の一覧は ready までほかのホストの状態の読み・修復を送らず、ready になったら読み直す（進行中の読みは終わってから）',
       /h\.id === 'local' \|\| currentWorkspaceReady\(\)/.test(sidebarSrc)
       && /if \(!targets\?\.size\) return;\s*\r?\n\s*\/\/[^\n]*\r?\n\s*if \(!currentWorkspaceReady\(\)\) return;/.test(sidebarSrc)

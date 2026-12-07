@@ -187,12 +187,16 @@ export default async function (t) {
         directPersonalList.includes('個人だけ') && !directPersonalList.includes('Aだけ'), JSON.stringify(directPersonalList));
 
       // 直接の renameStatus（脇の一覧の fanout が呼ぶ形）も、組織の workspaceId を付けても INVALID にならず、その組織だけを改名する
-      await device.cmd('createStatus', { status: 'Aの直送', workspaceId: TEAM_A });
+      const madeA = await device.cmd('createStatus', { status: 'Aの直送', workspaceId: TEAM_A });
+      const iconedA = await device.cmd('setStatusIcon', { status: 'Aの直送', icon: '直', workspaceId: TEAM_A });
       const directRename = await device.cmd('renameStatus', { from: 'Aの直送', to: 'Aの直送改名', workspaceId: TEAM_A }).then(
         (value) => ({ ok: true, value }), (error) => ({ ok: false, code: error?.code, message: error?.message }));
       t.ok('直接の renameStatus に組織の workspaceId を付けても INVALID にならず、その組織だけが改名される',
         directRename.ok === true && (await deviceNames(TEAM_A)).includes('Aの直送改名') && !(await deviceNames(TEAM_A)).includes('Aの直送')
         && !(await deviceNames(null)).includes('Aの直送改名'), JSON.stringify(directRename));
+      t.ok('直接の createStatus・setStatusIcon・renameStatus は、実際に書いた workspaceId を返す（fanout の送り先に使う）',
+        madeA?.workspaceId === TEAM_A && iconedA?.workspaceId === TEAM_A && directRename.value?.workspaceId === TEAM_A,
+        JSON.stringify({ madeA, iconedA, directRename: directRename.value }));
 
       // 修復（repair: true の改名）も、渡した範囲だけを直す。受け側が選んでいる A の会話は動かない
       const repaired = await asDevice('statuses.rename', { from: '共有状態', to: '個人の修復後', repair: true }, null);

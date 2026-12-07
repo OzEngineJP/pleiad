@@ -13312,8 +13312,9 @@ wss.on("connection", (ws, req) => {
         : Object.fromEntries(Object.entries(second ?? {}).filter(([, v]) => v !== null && v !== undefined));
       // 操作が投げても必ず返事をする。返事が無いと画面の cmd は待ち続け、一覧の取り直し（refresh）が後の分まで止まる
       try {
-        const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, id, input, { ...withDeps(opsDeps(locale.lang, await uiOpsScope(id))), scanLock: wsScanLock, chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }) });
-        return r.ok ? reply(true, await then(r.result)) : reply(false, r.error, r.code === FAILED ? undefined : r.code, r.issues ? { issues: r.issues } : undefined);
+        const scope = await uiOpsScope(id);
+        const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, id, input, { ...withDeps(opsDeps(locale.lang, scope)), scanLock: wsScanLock, chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }) });
+        return r.ok ? reply(true, await then(r.result, scope)) : reply(false, r.error, r.code === FAILED ? undefined : r.code, r.issues ? { issues: r.issues } : undefined);
       } catch (err) {
         console.error(`  [command ${msg.command}]`, String(err?.stack ?? err));
         return reply(false, String(err?.message ?? err), typeof err?.code === 'string' ? err.code : undefined);
@@ -14403,7 +14404,7 @@ wss.on("connection", (ws, req) => {
         // 状態は事前定義しないので「グループ」は実体を持たず、付いているセッションの集合でしかない。
         // だから改名も削除も、対象セッションの状態を書き換えるだけで足りる。
         case "renameStatus":
-          return await viaOp('statuses.rename');
+          return await viaOp('statuses.rename', (r, scope) => ({ ...r, workspaceId: scope.workspaceId }));
 
         // 詳細の読み出しは停止から独立した操作。
         case "loadBackground":
@@ -14478,12 +14479,12 @@ wss.on("connection", (ws, req) => {
 
         // 状態グループのアイコン。人間の操作。AI が set_status で渡す経路も同じ store に入る（設計メモ 2.2）
         case "setStatusIcon":
-          return await viaOp('statuses.setIcon');
+          return await viaOp('statuses.setIcon', (r, scope) => ({ ...r, workspaceId: scope.workspaceId }));
 
         // 空のグループを作る。状態は使われた時点で存在する（設計メモ §6）が、
         // 人が先に作った器は statuses.json にある限り存在する（セッション 0 件でも一覧に出る）
         case "createStatus":
-          return await viaOp('statuses.create');
+          return await viaOp('statuses.create', (r, scope) => ({ ...r, workspaceId: scope.workspaceId }));
 
         /**
          * 同じ根を持つセッション群。分岐の筋を描く材料。

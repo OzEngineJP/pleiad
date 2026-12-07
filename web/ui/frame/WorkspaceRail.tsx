@@ -58,6 +58,17 @@ function Switcher({ switcher, translate: t, notify, plusSections, onExternal }: 
       document.removeEventListener('visibilitychange', again);
     };
   }, [switcher]);
+  // While Plus is unreachable, ask again when the network is back and now and then; stop as soon as it answers.
+  useEffect(() => {
+    if (state.fallback !== 'unreachable') return;
+    const online = () => { void switcher.refresh(); };
+    window.addEventListener('online', online);
+    const timer = window.setInterval(() => { void switcher.refresh(); }, 30_000);
+    return () => {
+      window.removeEventListener('online', online);
+      window.clearInterval(timer);
+    };
+  }, [switcher, state.fallback]);
   // 選ぶとメニューは閉じるので、切り替えられなかったことは短い知らせで伝える（失敗が変わったときだけ。言葉の関数が変わっても出し直さない）
   useEffect(() => { if (state.failed) notify?.(t('app.frame.switchWorkspaceFailed')); }, [state.failed]);
 
