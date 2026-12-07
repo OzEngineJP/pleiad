@@ -101,6 +101,44 @@ test('a failed PC-wide organization shows its line and the retry button under th
   page.dispose();
 });
 
+test('a remote bot page does not mount the PC-wide memory organizer or call the local one', async () => {
+  const { host } = fakeHost(bot({ id: 'b_remote', name: 'Fox', memoryStatus: { enabled: true, failure: 'organizer' } }));
+  const page = createBotPage(createRoot, host, {
+    body,
+    getTop: () => view.querySelector<HTMLElement>('.top'),
+    getChannelsView: () => view,
+  });
+  page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Fox'));
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(body.querySelector('.mem-status')).toBeNull();
+  expect(body.querySelector('.mem-actions')).toBeNull();
+  const ops = host.memoryOps as Loose;
+  expect(ops.readEnabled).not.toHaveBeenCalled();
+  expect(ops.readStatus).not.toHaveBeenCalled();
+  expect(ops.retry).not.toHaveBeenCalled();
+  expect(ops.undo).not.toHaveBeenCalled();
+  page.dispose();
+});
+
+test('the login button in the memory organizer starts the login for its backend', async () => {
+  const { host } = fakeHost(bot({ memoryStatus: { enabled: true, failure: 'organizer' } }));
+  host.state.auth = new Map([['fake', { supported: true, installed: true, loggedIn: false }]]);
+  host.loginMemory = vi.fn();
+  const page = createBotPage(createRoot, host, {
+    body,
+    getTop: () => view.querySelector<HTMLElement>('.top'),
+    getChannelsView: () => view,
+  });
+  page.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(body.querySelector('.mem-actions')).not.toBeNull());
+  const login = Array.from(body.querySelectorAll<HTMLButtonElement>('.mem-actions button')).find(button => button.textContent === 'settings.memory.act.login');
+  expect(login).toBeDefined();
+  login!.click();
+  expect(host.loginMemory).toHaveBeenCalledWith(expect.objectContaining({ id: 'fake' }));
+  page.dispose();
+});
+
 test('the memory auto-learn switch is saved on the bot, not in the global settings', async () => {
   const { calls, page } = await opened(bot());
   const toggle = body.querySelector<HTMLElement>('#botLearnSwitch');

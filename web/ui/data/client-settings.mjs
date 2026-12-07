@@ -41,7 +41,7 @@ export function createClientSettings(dependencies) {
   const {
     state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
     claudeAccounts, connectorsLoginEvent, runtime, completionNotifications, sessionTodo, paintSideFoot,
-    renderAuth, usageSource, usageLogin, setupComposerUsage, frame, $, requestHost, authCancelling, agentRows, loadConfirmedEndpoints,
+    renderAuth, usageSource, usageLogin, setupComposerUsage, frame, $, requestHost, authCancelling, authLogin, agentRows, loadConfirmedEndpoints,
     settingsOperations, submitAuthCode, sessionStore, side, startNew, hasFailedOutbox, usableNow,
     refreshAuth, syncRunState, transport, savedTheme, applyTheme, botEnablement,
     setDrawer, controls, syncStripVisible, capsOf,
@@ -90,6 +90,14 @@ export function createClientSettings(dependencies) {
 
   function openMemorySettings() {
     return settingsConnection.openSettings('memory');
+  }
+
+  // bot のページの記憶の整理の［ログイン］（元の MemorySettings と同じ動き: ログインを始め、設定の案内を開く）。
+  // authLogin はリモートの窓では始めないガードを持つ（web/agent-connections.mjs）
+  function loginMemory(backend) {
+    if (!backend) return;
+    authLogin(backend);
+    onboarding.open('setup');
   }
 
   // 狭い画面の引き出しから開いたなら閉じておく（docs/design-system.md「幕・会話の行・設定・Esc で閉じる」）。
@@ -306,7 +314,7 @@ export function createClientSettings(dependencies) {
   }
 
   return {
-    onboarding, openMemorySettings, openSettings, preferencesEvent,
+    onboarding, openMemorySettings, loginMemory, openSettings, preferencesEvent,
     settingsChangeEvent, accountSettingsEvent, usageEvent, reconnectSettings, startSettings, startUsage,
     startSettingsSources, startDesktopSources,
     registerSettings

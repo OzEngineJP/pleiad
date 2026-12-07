@@ -145,7 +145,7 @@ export function MemoryOrganizer({ host, t }: { host: Loose; t: Translate }) {
     </div>
     <div className="mem-actions" hidden={!failed}>
       <Button className="btn" disabled={saving} onClick={() => void retry()}>{t('settings.memory.act.retry')}</Button>
-      {authOut && backend && <Button className="btn" onClick={() => host.openRoutingConnections?.(backend.id)}>{t('settings.memory.act.login')}</Button>}
+      {authOut && backend && <Button className="btn" onClick={() => host.loginMemory?.(backend)}>{t('settings.memory.act.login')}</Button>}
     </div>
     <p className="mp-note" role="status">{feedback && t(feedback)}</p>
     <RecentChanges operations={operations} running={Boolean(status?.running)} status={status} t={t}

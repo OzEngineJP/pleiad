@@ -344,7 +344,7 @@ export function mountClientChannels(ports) {
     filePreview, side, whenOnline, traceWaitingDraw, questionCard,
     permissionCard, watchingNow, noteNativeAddress, renderSessions, usageSource,
     agentRows, rowAgent, cwdOptions, openMemorySettings, runtime, plusHost,
-    connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns,
+    connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns, loginMemory,
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, showChannelMenu, showMessageSource, historyPresent,
@@ -405,6 +405,8 @@ export function mountClientChannels(ports) {
     openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
       : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
     openRoutingConnections: (backend) => openAgentConns(backend),
+    // bot のページの記憶の整理の［ログイン］。元の MemorySettings と同じくログインを始め、設定の案内を開く（remote の窓では authLogin が始めない）
+    loginMemory: (backend) => loginMemory?.(backend),
     // Chats の面へ切り替えるとき、side.setFace が render の代わりに呼ぶ（一覧を 1 回だけ描く）
     // 一覧のデータは Channels の面にいる間も side.render が受けている。違うのは選んでいる行だけなので、
     // 一覧を組み直す（renderSessions）代わりに選んでいる会話だけ替えて、今の一覧をこの面に出す

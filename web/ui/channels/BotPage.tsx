@@ -995,7 +995,7 @@ function BotPageInner({ host, mountPoints, bind }: {
           <div className="bp-blk bp-memory">
             <h4 ref={memHeadRef} tabIndex={-1}>{t('channels:bot.memory.title')}</h4>
             <div ref={memorySlotRef} />
-            <MemoryOrganizer host={host} t={t} />
+            {visible && !remote && <MemoryOrganizer host={host} t={t} />}
             <div className="bp-memory-settings">
               <div className="bp-kvr bp-learn">
                 <span className="k">{t('channels:bot.memory.autoLearn')}</span>
