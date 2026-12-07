@@ -30,7 +30,7 @@ const { withDataDir } = require('../core/paths.cjs');
 
 /** S1 が shutdown を受けてから終わるまでの上限（plan.md 1-6 の 3） */
 const STOP_TIMEOUT_MS = 30_000;
-/** S2 の ready を待つ上限（plan.md 1-6）。過ぎたら前の版へ戻す。起動の待ち（server-boot.cjs の START_TIMEOUT_MS。2026-12-01 に 10 分へ延ばした）とは分け、今までの 60 秒のまま */
+/** S2 の ready を待つ上限（plan.md 1-6）。過ぎたら前の版へ戻す。起動の待ち（server-boot.cjs の SERVER_START_TIMEOUT_MS。2026-12-01 に 10 分へ延ばした）とは分け、今までの 60 秒のまま */
 const READY_TIMEOUT_MS = 60_000;
 const CHECK_TIMEOUT_MS = 30_000;
 /** Claude Agent SDK の先取り（npm から 1.5 MB ほど）の上限。遅い回線とプロキシを見込む */

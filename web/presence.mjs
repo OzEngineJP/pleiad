@@ -7,7 +7,7 @@ import { channelNoticeId } from './view-address.mjs';
 // （ホストは一定時間更新が無い印を捨てるので、落ちた画面が見ている印を残し続けない）。
 // state.current の書き換えは何か所もあるので、1 秒ごとに見比べる（送るのは変わったときだけ）。
 export const REFRESH_MS = 60_000;
-const TICK_MS = 1000;
+const PRESENCE_TICK_MS = 1000;
 
 /**
  * @param send     (visible, sessionId, shownAt) => Promise|void   WS の 'presence'
@@ -39,7 +39,7 @@ export function createPresenceReporter({ send, current, visible, shown = () => n
     report,
     start() {
       if (timer || stopped) return;
-      timer = setTimer(() => report(), TICK_MS);
+      timer = setTimer(() => report(), PRESENCE_TICK_MS);
       timer.unref?.();
     },
     stop() { stopped = true; if (timer) clearTimer(timer); timer = null; },

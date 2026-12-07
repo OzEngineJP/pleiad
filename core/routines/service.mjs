@@ -33,8 +33,9 @@ import { validateTrigger, TriggerError, isTimed, nextFireAt, firesPerWeek } from
 import { eventOfOutcome, fromBotSide, matchingRoutines } from './events.mjs';
 import { createRunner, RunnerError } from './runner.mjs';
 
+import { MAX_TIMER_MS } from '../timer-limit.mjs';
+
 // i18n-dynamic: agent:routine.event.
-const MAX_TIMER_MS = 2 ** 31 - 1;
 const log = (...a) => console.error('  routines:', ...a);
 const errText = (e) => String(e?.message ?? e);
 

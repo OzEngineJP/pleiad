@@ -42,7 +42,7 @@ function createServerRestarter({ link, getReady, prepared, root, dataDir, resour
     const env2 = boot.serverEnv({ baseEnv: env, agentBrowserDir: runtime.agentBrowserDir, root: runtime.root, key: runtime.key, logFile: boot.serverLogFile(runtime.root),
       port: last.port, token: last.token, systemLocale, execPath, resourcesPath, stableCliEnv: runtimeLib().stableCliEnv({ execPath, resourcesPath, runtimeRoot: runtime.root }) });
     let launched = null;
-    const next = waitForReady(link, readyTimeoutMs ?? boot.START_TIMEOUT_MS);
+    const next = waitForReady(link, readyTimeoutMs ?? boot.SERVER_START_TIMEOUT_MS);
     try {
       await boot.startAndConnect({ link, dataDir, logFile: boot.serverLogFile(runtime.root), log,
         launch: async () => (launched = await boot.launchServer({ mode: decision.mode, nodeExe: runtime.nodeExe, args: [path.join(runtime.appDir, 'core', 'server.mjs')], cwd, env: env2 })) });

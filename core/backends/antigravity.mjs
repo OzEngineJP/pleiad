@@ -16,6 +16,7 @@ import { AgyAcp, MIN_ACP_VERSION, agyLaunchProfile, agyLogoutOffer, assertFileSt
 import { DEFAULT_LOGIN_METHOD, LOGIN_TIMEOUT_MS, accountHome, authenticateInBrowser, hasAgyToken, loginAgyAccount } from "./antigravity-accounts.mjs";
 import { adoptHome, agyRestricted, antigravityAgentOwners, antigravitySkipsNativeInstructions, prepareAgent, sweep, sweepHeldHomes, systemPromptAppend } from "./antigravity-context.mjs";
 import { nativeInstructionEntries } from "../context-session.mjs";
+import { MAX_TIMER_MS } from "../timer-limit.mjs";
 import * as transcript from "./antigravity-store.mjs";
 import { AGY_LEVELS, agyTarget, buildAgyModels, defaultLabelFromLog, parseAgyModels } from "./antigravity-models.mjs";
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
@@ -46,7 +47,7 @@ import { readAgyRuns, rotateAgyRuns } from '../hooks-unify.mjs';
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 
 /** `agy acp` の起動と握手を待つ上限（ms） */
-const START_TIMEOUT_MS = Number(process.env.PLEIAD_AGY_START_MS ?? 120_000);
+const AGY_START_TIMEOUT_MS = Number(process.env.PLEIAD_AGY_START_MS ?? 120_000);
 
 /** 中断（session/cancel）に agy が応じるのを待つ上限。過ぎたらその agy を落とす（会話は残るので次のターンで起こし直す） */
 const CANCEL_GRACE_MS = Number(process.env.PLEIAD_AGY_CANCEL_MS ?? 5_000);
@@ -65,9 +66,6 @@ const BACKGROUND_AFTER_MS = Number(process.env.PLEIAD_AGY_BACKGROUND_MS ?? 30_00
 
 /** 裏のコマンドを落とした後、agy の DONE を待つ上限 */
 const STOP_WAIT_MS = Number(process.env.PLEIAD_AGY_STOP_WAIT_MS ?? 15_000);
-
-/** setTimeout が受ける最大の遅れ（2^31−1 ms。約 24.8 日）。これを超える値と Infinity を、Node は 1 ms にする */
-const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /**
  * PLEIAD_AGY_IDLE_MS の値を、タイマーに渡す ms にする。止めないときは null（`0` 以下・数でない・setTimeout の上限を超える・Infinity）。
@@ -1068,7 +1066,7 @@ export const backend = {
             cleanup: agent?.cleanup ?? (() => {}), held, catalog, mcpServers: agent?.mcpServers ?? [],
             mcpTokens: useAgent && agent ? relayTokens(agent.env) : [], cwd });
           entry.client = client = new AgyAcp({ cwd, home: agent?.home, extraDirs: botDirs, restricted, skipPermissions: yolo, profile,
-            env: { ...process.env, ...secretsEnv, ...(agent?.env ?? {}), ...(browserEnv ?? {}) }, held, timeoutMs: START_TIMEOUT_MS, ...entryHandlers(entry) });
+            env: { ...process.env, ...secretsEnv, ...(agent?.env ?? {}), ...(browserEnv ?? {}) }, held, timeoutMs: AGY_START_TIMEOUT_MS, ...entryHandlers(entry) });
           bindHandlers();
           if (conversationId) live.set(conversationId, entry);
           emit({ type: 'activity', state: 'preparing' });
@@ -1409,7 +1407,7 @@ export const backend = {
         if (!(await hasAgyToken(account, store.dataDir).catch(() => false))) throw Object.assign(new Error(t('accounts.backend.notLoggedIn', { agent: 'Antigravity' })), { code: 'AGY_NOT_LOGGED_IN' });
         prepareAgyLogs(profile);
       }
-      client = new AgyAcp({ cwd: dir, timeoutMs: START_TIMEOUT_MS, skipPermissions: true, profile,
+      client = new AgyAcp({ cwd: dir, timeoutMs: AGY_START_TIMEOUT_MS, skipPermissions: true, profile,
         onGone: (error) => { fatal = error; },
         onUpdate: (params) => {
           if (params.sessionId !== sessionId) return;
@@ -1503,7 +1501,7 @@ export const backend = {
       stuckReject(Object.assign(new Error(refusal.message), { backendLimit: { resetsAt: refusal.resetsAt } }));
     });
     try {
-      client = new AgyAcp({ cwd: work, env: internalEnv(process.env, profile), timeoutMs: START_TIMEOUT_MS, skipPermissions: false, profile,
+      client = new AgyAcp({ cwd: work, env: internalEnv(process.env, profile), timeoutMs: AGY_START_TIMEOUT_MS, skipPermissions: false, profile,
         onGone: (error) => { fatal ??= error; },
         onUpdate: (params) => {
           const u = params.update;
@@ -1698,7 +1696,7 @@ export const backend = {
         const old = await tooOldAcp();
         if (old) throw new Error(t('antigravity.errors.acpTooOld', { version: old, min: MIN_ACP_VERSION }));
         check();
-        run.client = new AgyAcp({ timeoutMs: START_TIMEOUT_MS, profile: profileFor(null) });
+        run.client = new AgyAcp({ timeoutMs: AGY_START_TIMEOUT_MS, profile: profileFor(null) });
         const init = await run.client.start().catch((error) => { check(); throw error; });
         check();
         const offered = Array.isArray(init?.authMethods) ? init.authMethods.map((m) => m?.id) : [];
@@ -1733,7 +1731,7 @@ export const backend = {
       const catalog = profileState(profileFor(account).key);
       const old = await tooOldAcp();
       if (old) throw new Error(t('antigravity.errors.acpTooOld', { version: old, min: MIN_ACP_VERSION }));
-      const client = new AgyAcp({ timeoutMs: START_TIMEOUT_MS, profile: profileFor(account) });
+      const client = new AgyAcp({ timeoutMs: AGY_START_TIMEOUT_MS, profile: profileFor(account) });
       try {
         let init;
         try { init = await client.start(); } catch { throw new Error(t("antigravity.auth.logoutStartFailed")); }

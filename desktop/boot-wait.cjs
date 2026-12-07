@@ -7,12 +7,12 @@
 //   - ready が届いたら、出している知らせを閉じる（signal の中断。dialog.showMessageBox の signal）
 //   - 利用者がやめたら code 'cancelled'（main はダイアログを出さずに終わる。パイプのサーバーは止めない）
 // 戻り値 { promise, nudge }。promise は { message（ready）, elapsedMs } で解ける。nudge() は今すぐ知らせを出す（二重起動で前に出すとき）
-const { START_TIMEOUT_MS } = require('./server-boot.cjs');
+const { SERVER_START_TIMEOUT_MS } = require('./server-boot.cjs');
 
 const SLOW_NOTICE_MS = 60_000;
 const RENOTICE_MS = 2 * 60_000;
 /** main の待ちの上限。パイプの経路は server-boot.cjs の上限（ログの末尾つき）が先に来るよう、少し長く */
-const BOOT_LIMIT_MS = START_TIMEOUT_MS + 30_000;
+const BOOT_LIMIT_MS = SERVER_START_TIMEOUT_MS + 30_000;
 
 const codedError = (message, code) => Object.assign(new Error(message), code ? { code } : {});
 
