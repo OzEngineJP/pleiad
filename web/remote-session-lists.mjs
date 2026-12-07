@@ -6,6 +6,8 @@
 //    （デスクトップの既定＝この PC だけを見ているときは、ほかのホストへの問い合わせが 0 回）
 //  - 止まっているクラウドのホストは絶対に起こさない（Plus の有料の VM が起きて費用がかかる）。wake は呼ばず、口が ready でなければ何も送らない
 //  - 取得は最初の描画の後に回す（idle か短い待ち）。ホストごとに下限の間隔（60 秒）を置く
+//  - ワークスペースが替わったら（pleiad:workspace-switched）、ホストごとの入れ物（行・差分の since・取っている最中の返事）を全部捨てて、
+//    下限を待たずに最初から取り直す（前のワークスペースの行を残さない）。取り直しの門は同じ
 //  - 行は noteSessionHost に登録しない（会話の id はホストをまたいで一意でない。web/host-router.mjs の ambiguous-id）
 
 /** 1 ホストから出す行の数（listSessions には limit が無いので、取ったあとに切る） */
@@ -205,9 +207,31 @@ export function createRemoteSessionLists({
     });
   }
 
+  /**
+   * ワークスペースが替わった（PR #501 の pleiad:workspace-switched）。ホストごとの入れ物は前のワークスペースの行と差分の since を
+   * 持っているので、全部捨てて（取っている最中の返事も捨てる）、下限を待たずに新しいワークスペースで最初から取り直す。
+   * 取り直しの門は変えない（askable・ready でなければ送らず、wake も呼ばない。面が見えていなければ見えたときに取る）
+   */
+  function onWorkspaceSwitched() {
+    if (disposed) return;
+    for (const slot of [...slots.values()]) dropSlot(slot);
+    enqueue({ force: true });
+  }
+
   const shown = () => { if (doc?.visibilityState !== 'hidden') enqueue(); };
   doc?.addEventListener?.('visibilitychange', shown, { signal: listeners.signal });
   win?.addEventListener?.('focus', () => enqueue(), { signal: listeners.signal });
+  // 切り替えた窓には、自分の答えと、サーバーが全員へ送る同じ切り替えの知らせの両方が届く。番号で 2 回目を捨てる
+  // （web/client-wire/session.mjs と同じ。古い番号の知らせも捨てる）
+  let lastSwitchId = 0;
+  doc?.addEventListener?.('pleiad:workspace-switched', (event) => {
+    const switchId = event?.detail?.switchId;
+    if (typeof switchId === 'number') {
+      if (switchId <= lastSwitchId) return;
+      lastSwitchId = switchId;
+    }
+    onWorkspaceSwitched();
+  }, { signal: listeners.signal });
 
   return {
     /** 手動の更新。間隔の下限を無視して、今の門を通るホストを取り直す */
@@ -216,6 +240,8 @@ export function createRemoteSessionLists({
     onHostsChanged() { enqueue(); },
     /** 脇のチャット面が見えた（検索が終わった・面を切り替えた・最初の描画） */
     onShown() { enqueue(); },
+    /** ワークスペースが替わった（前のワークスペースの行・差分を捨てて取り直す） */
+    onWorkspaceSwitched,
     /** そのホストの会話のターンが終わった（一覧の変化は push されないので、自分で取り直す） */
     onTurnEnd(hostId) {
       const slot = slots.get(hostId);

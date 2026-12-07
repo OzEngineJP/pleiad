@@ -298,6 +298,115 @@ export default async function (t) {
     t.ok('取っていないホストのターンの終わりは無視する', h.timers.length === 0);
   }
 
+  // ---- ワークスペースの切り替え（PR #501 の pleiad:workspace-switched）: 前のワークスペースの行を残さず、新しいワークスペースで取り直す
+  const SWITCHED = 'doc:pleiad:workspace-switched';
+  const idsOf = (rows) => (rows ?? []).map((s) => s.id).join(',');
+  const rowsAt = (ids) => ids.map((id, i) => ({ id, title: id, lastModified: 1000 - i }));   // 先頭の id が一番新しい
+  {
+    const conn = fakeConnection('ready', [
+      { full: true, seq: 'a1', rows: rowsAt(['old-1', 'old-2']) },
+      { full: true, seq: 'b1', rows: rowsAt(['new-1']) },
+    ]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    h.lists.onShown();
+    await h.flush();
+    h.advance(5_000);   // 60 秒の下限は明けていない
+    t.ok('切り替えの前: 前のワークスペースの行が出ている', idsOf(h.published.get('studio')) === 'old-1,old-2' && commandsOf(conn).length === 1);
+    t.ok('切り替えの知らせを聞いている', typeof h.listeners.get(SWITCHED) === 'function');
+    h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'acme', lastSessionId: null } });
+    t.ok('切り替えたら前のワークスペースの行を捨てる（取り直しの返事を待たずに）', !h.published.has('studio') && h.publishLog.at(-1)[0] === 'studio' && h.publishLog.at(-1)[1] === null);
+    t.ok('入れ物（行と差分の since）も捨て、口の聞き手も外す', !h.lists.has('studio') && conn.listenerCount() === 0);
+    t.ok('取り直しは最初の描画の後に回す（その手番では送らない）', commandsOf(conn).length === 1 && h.queue.length === 1);
+    await h.flush();
+    t.ok('下限（60 秒）を待たずに取り直しが 1 回だけ走る', commandsOf(conn).length === 2, String(commandsOf(conn).length));
+    t.ok('取り直しは since なしの最初から（前のワークスペースの差分を引き継がない）', commandsOf(conn)[1] != null && !('since' in commandsOf(conn)[1].args) && commandsOf(conn)[1].args.delta === true, JSON.stringify(commandsOf(conn)[1]?.args));
+    t.ok('新しいワークスペースの行だけが出て、前の行は残らない', idsOf(h.published.get('studio')) === 'new-1');
+    t.ok('取り直しの後も口は張り直した 1 本の聞き手だけで、起こしていない', conn.listenerCount() === 1 && conn.wakes === 0);
+    await h.flush();
+    t.ok('取り直しは続けて走らない', commandsOf(conn).length === 2);
+  }
+  // 取っている最中に切り替わったら、前のワークスペースの返事は捨てる
+  {
+    let releaseOld;
+    const conn = fakeConnection('ready', [
+      () => new Promise((resolve) => { releaseOld = () => resolve({ full: true, seq: 'a1', rows: rowsAt(['old-1']) }); }),
+      { full: true, seq: 'b1', rows: rowsAt(['new-1']) },
+    ]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    const first = h.lists.refresh({ force: true });
+    await tick();
+    t.ok('前のワークスペースの取得が返事待ち', commandsOf(conn).length === 1 && typeof releaseOld === 'function');
+    h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'acme', lastSessionId: null } });
+    await h.flush();
+    t.ok('返事待ちの間に切り替わったら、新しいワークスペースの分を送り直す', commandsOf(conn).length === 2 && idsOf(h.published.get('studio')) === 'new-1');
+    releaseOld?.();
+    await first;
+    await tick();
+    t.ok('遅れて来た前のワークスペースの返事は、行にも差分にも使わない', idsOf(h.published.get('studio')) === 'new-1' && !h.publishLog.some(([, rows]) => idsOf(rows) === 'old-1'));
+  }
+  // 切り替えの後も今の門のまま: 止まっているクラウド・口が ready でないホストは、口も張らず起こさず送らない
+  {
+    const cloudConn = fakeConnection('cloud-stopped', [[]]);
+    const studio = fakeConnection('ready', [rowsAt(['old-1']), rowsAt(['new-1'])]);
+    const h = harness({ hosts: [LOCAL, STUDIO, CLOUD], connections: { cloud: cloudConn, studio } });
+    h.lists.onShown();
+    await h.flush();
+    h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'acme', lastSessionId: null } });
+    await h.flush();
+    t.ok('切り替えの後も、止まっているクラウドには口を張らず・送らず・起こさない', !h.opened.includes('cloud') && cloudConn.calls.length === 0 && cloudConn.wakes === 0);
+    t.ok('起きているホストは新しいワークスペースで取り直す', idsOf(h.published.get('studio')) === 'new-1');
+    studio.set('offline');
+    const sent = studio.calls.length;
+    h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'beta', lastSessionId: null } });
+    await h.flush();
+    t.ok('切り替えの後、口が ready でなければ何も送らず、起こさない', studio.calls.length === sent && studio.wakes === 0 && !h.published.has('studio'));
+    studio.set('ready');
+    await h.flush();
+    t.ok('つながったら取りに行く（起こしたのではなく、つながったのを見て）', studio.calls.length === sent + 1 && studio.wakes === 0);
+  }
+  // デスクトップの既定（この PC だけを見ている）: 切り替えても問い合わせは 0 回
+  {
+    const h = harness({ hosts: [LOCAL, STUDIO, MAC], hostPass: (id) => id === 'local' });
+    h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'acme', lastSessionId: null } });
+    await h.flush();
+    t.ok('既定のこの PC では、切り替えてもほかのホストの口を張らない（0 回）', h.opened.length === 0 && h.lists.size === 0);
+  }
+  // チャットの面でなければ行は捨てるが、取りに行かない。面が見えたときに取る
+  {
+    const conn = fakeConnection('ready', [rowsAt(['old-1']), rowsAt(['new-1'])]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    await h.lists.refresh({ force: true });
+    h.view = { ...CHATS, face: 'channels' };
+    h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'acme', lastSessionId: null } });
+    await h.flush();
+    t.ok('チャット以外の面では、前の行を捨てて取りには行かない', !h.published.has('studio') && commandsOf(conn).length === 1);
+    h.view = CHATS;
+    h.lists.onShown();
+    await h.flush();
+    t.ok('チャットの面が見えたら新しいワークスペースを取る', commandsOf(conn).length === 2 && idsOf(h.published.get('studio')) === 'new-1');
+  }
+  // 同じ切り替えの知らせ（自分の答えとサーバーの全員向け）は、switchId で 2 回目を捨てる。古い番号も捨てる
+  {
+    const conn = fakeConnection('ready', [rowsAt(['w0']), rowsAt(['w1']), rowsAt(['w2']), rowsAt(['w3']), rowsAt(['w4'])]);
+    const h = harness({ hosts: [LOCAL, STUDIO], connections: { studio: conn } });
+    await h.lists.refresh({ force: true });
+    const heard = h.listeners.get(SWITCHED);
+    heard?.({ detail: { workspaceId: 'acme', lastSessionId: null, switchId: 5 } });
+    await h.flush();
+    heard?.({ detail: { workspaceId: 'acme', lastSessionId: null, switchId: 5 } });
+    await h.flush();
+    t.ok('同じ switchId の 2 回目は取り直さない', commandsOf(conn).length === 2 && idsOf(h.published.get('studio')) === 'w1');
+    heard?.({ detail: { workspaceId: 'old', lastSessionId: null, switchId: 4 } });
+    await h.flush();
+    t.ok('古い switchId の知らせは捨てる', commandsOf(conn).length === 2);
+    heard?.({ detail: { workspaceId: 'beta', lastSessionId: null, switchId: 6 } });
+    await h.flush();
+    t.ok('新しい switchId なら取り直す', commandsOf(conn).length === 3 && idsOf(h.published.get('studio')) === 'w2');
+    heard?.({ detail: { workspaceId: 'gamma', lastSessionId: null } });
+    await h.flush();
+    t.ok('switchId の無い知らせは番号で捨てない（毎回取り直す）', commandsOf(conn).length === 4 && idsOf(h.published.get('studio')) === 'w3');
+  }
+
   // ---- 後始末
   {
     const h = harness({ hosts: [LOCAL, STUDIO] });
@@ -310,5 +419,8 @@ export default async function (t) {
     await h.flush();
     await h.lists.refresh({ force: true });
     t.ok('dispose の後は送らない', conn.calls.length === sent);
+    h.listeners.get(SWITCHED)?.({ detail: { workspaceId: 'acme', lastSessionId: null } });
+    await h.flush();
+    t.ok('dispose の後は、切り替えの知らせでも送らない', conn.calls.length === sent && h.queue.length === 0);
   }
 }
