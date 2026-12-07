@@ -1,72 +1,175 @@
-// 使用量の上限で休んでいる bot（「休憩中」）。使うのは core/bots/dispatch.mjs、見せるのは bots.overview の restingUntil。
-// 上限は会話ではなくバックエンドとモデルの枠に当たるので、同じバックエンド・同じモデルの bot は一緒に休む。持つのはメモリだけ
-// （再起動で忘れる。忘れた後の最初の @ はまた上限に当たって、ここに戻る）。
+// 使用量の上限で休んでいる bot（「休憩中」）と、休みの間に届いた @ の送信待ち。使うのは core/bots/dispatch.mjs、
+// 見せるのは bots.overview の restingUntil。休みは bot ごと（key は bot の id）。
 //
-//   createResting({ now, onChange, takesAccount }) → Resting
-//     rest(bot, resetsAt): number|null       … 上限に当たった。解除の時刻（ms）まで休む。時刻が分からない・過ぎているなら休まない（null）
-//     until(bot): number|null                … 休んでいれば解除の時刻
-//     noticeOnce(bot, place): boolean        … 休憩中の @ を、その場所（スレッド・DM）で知らせるのは休憩 1 回につき 1 回。初めてなら true
-//     key(bot): string                       … その bot の休憩の key（restKey に takesAccount を渡したもの）
+// 休みは候補ごとの上限の記録（core/slot-limits.mjs の limitedSlots・heldSlots）と使用量から dispatch が求めた
+// 解除の時刻で持つ。一番早く解ける候補の時刻にするのは dispatch の仕事。ここは受け取った時刻を覚えて、過ぎたら捨てるだけ。
+// メモリだけでなくファイル（<data>/channels/resting.json）にも書くので、開き直しても休みと送信待ちが残る。
+//
+//   createResting({ now, onChange, dir }) → Resting
+//     rest(bot, resetsAt): number|null        … 上限に当たった。解除の時刻（ms）まで休む。時刻が分からない・過ぎているなら休まない（null）
+//     setUntil(bot, ms): number|null          … 解除の時刻を決め直す（候補から求めた一番早い時刻）。過ぎていれば休みを解く
+//     until(bot): number|null                 … 休んでいれば解除の時刻
+//     placesOf(bot): string[]                 … この休みで知らせを出した場所（`channelId/threadId`）
+//     noticeOnce(bot, place): boolean         … 休憩中の @ を、その場所（スレッド・DM）で知らせるのは休憩 1 回につき 1 回。初めてなら true
+//     clear(bot): boolean                    … 休みを解く
+//     entries(): { botId, until }[]          … 休んでいる bot（起動のときの見直しに使う）
+//     queue({ botId, channelId, threadId, postId }): Waiting   … 休み中に届いた @ を送信待ちにする（同じ投稿は 1 つ）
+//     waiting({ botId?, channelId?, threadId? }): Waiting[]    … 送信待ち（保存順）
+//     unqueue(ids): Waiting[]                … 送信待ちから外す（外したものを返す）
+//     key(bot): string                       … その bot の休みの key
 //     stop(): void
-//   onChange(key) … 休み始めた・休み終えた（key は `${backend}:${model}`。dispatch が botsChanged を出す）
-//   アカウントを選んだ botは、枠がアカウントごとなので key に `:${account}` を足す（アカウントを替えれば休憩から出る）。
-//   足すのは、そのアカウントで動くバックエンド（takesAccount(backendId)。capabilities.accounts）の bot だけ（アカウントを持てない backend の
-//   bot に account があっても使われないので、同じ枠の bot と一緒に休む）
-//   互換の接続先を選んだ botは、公式の枠ではなく接続先の枠なので、key に `@${endpoint}` を足す（アカウントは使わない）
+//   onChange(botId) … 休み始めた・時刻が変わった・休み終えた（dispatch が botsChanged を出す）
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { writeAtomic } from '../atomic-file.mjs';
 
-export const restKey = (bot, takesAccount = () => true) =>
-  `${bot?.backend ?? ''}:${bot?.model ?? ''}${bot?.endpoint ? `@${bot.endpoint}` : bot?.account && takesAccount(bot.backend ?? '') ? `:${bot.account}` : ''}`;
+const VERSION = 1;
+const KEEP_WAITING = 200;
 
-export function createResting({ now = Date.now, onChange = () => {}, takesAccount = () => true } = {}) {
-  const restKey_ = (bot) => restKey(bot, takesAccount);
-  const until = new Map();     // key → 解除の時刻（ms）
-  const noticed = new Map();   // key → 知らせた場所の Set（休み終えたら捨てる）
+export const restKey = (bot) => bot?.id ?? '';
+
+export function createResting({ now = Date.now, onChange = () => {}, dir = null } = {}) {
+  const file = dir ? path.join(dir, 'resting.json') : null;
+  /** botId -> { until, places: Set<string> } */
+  const bots = new Map();
+  /** [{ id, botId, channelId, threadId, postId, at }] */
+  let waiting = [];
   const timers = new Map();
+  let seq = 0;
+  let stopped = false;
 
-  function end(key) {
-    until.delete(key);
-    noticed.delete(key);
-    clearTimeout(timers.get(key));
-    timers.delete(key);
+  function load() {
+    if (!file) return;
+    let raw;
+    try { raw = fs.readFileSync(file, 'utf8'); } catch (e) {
+      if (e?.code !== 'ENOENT') console.error('  resting: could not read', file, String(e?.message ?? e));
+      return;
+    }
+    try {
+      const data = JSON.parse(raw);
+      if (data?.version !== VERSION) return;
+      for (const [botId, r] of Object.entries(data.bots ?? {})) {
+        const until = Number(r?.until);
+        if (Number.isFinite(until) && until > now()) bots.set(botId, { until, places: new Set(Array.isArray(r?.places) ? r.places.filter((p) => typeof p === 'string') : []) });
+      }
+      waiting = (Array.isArray(data.waiting) ? data.waiting : []).filter((w) => w && typeof w.botId === 'string' && typeof w.postId === 'string'
+        && typeof w.channelId === 'string').map((w) => ({ id: String(w.id ?? ''), botId: w.botId, channelId: w.channelId,
+        threadId: w.threadId ?? null, postId: w.postId, at: Number(w.at) || 0 }));
+    } catch (e) { console.error('  resting: could not read', file, String(e?.message ?? e)); }
+  }
+
+  let saving = Promise.resolve();
+  function save() {
+    if (!file) return saving;
+    const snapshot = {
+      version: VERSION,
+      bots: Object.fromEntries([...bots].map(([id, r]) => [id, { until: r.until, places: [...r.places] }])),
+      waiting: waiting.map((w) => ({ ...w })),
+    };
+    saving = saving.then(async () => {
+      await fsp.mkdir(dir, { recursive: true });
+      await writeAtomic(file, JSON.stringify(snapshot, null, 2));
+    }).catch((e) => console.error('  resting: could not save', file, String(e?.message ?? e)));
+    return saving;
+  }
+
+  load();
+  for (const id of bots.keys()) arm(id, bots.get(id).until);
+
+  function arm(botId, until) {
+    clearTimeout(timers.get(botId));
+    timers.delete(botId);
+    if (stopped) return;
+    const timer = setTimeout(() => {
+      timers.delete(botId);
+      const rec = bots.get(botId);
+      if (rec && rec.until <= now()) { bots.delete(botId); save(); onChange(botId); }
+    }, Math.min(Math.max(until - now(), 0), 2 ** 31 - 1));
+    timer.unref?.();
+    timers.set(botId, timer);
+  }
+
+  function set(bot, until) {
+    const id = restKey(bot);
+    if (!id) return null;
+    const current = self.until(bot);
+    if (!Number.isFinite(until) || until <= now()) {
+      if (current != null) self.clear(bot);
+      return null;
+    }
+    if (current === until) return until;
+    const rec = bots.get(id) ?? { until, places: new Set() };
+    rec.until = until;
+    bots.set(id, rec);
+    arm(id, until);
+    save();
+    onChange(id);
+    return until;
   }
 
   const self = {
     rest(bot, resetsAt) {
-      if (!Number.isFinite(resetsAt) || resetsAt <= now()) return null;
-      const key = restKey_(bot);
-      if ((until.get(key) ?? 0) >= resetsAt) return until.get(key);
-      until.set(key, resetsAt);
-      clearTimeout(timers.get(key));
-      const timer = setTimeout(() => { end(key); onChange(key); }, Math.min(resetsAt - now(), 2 ** 31 - 1));
-      timer.unref?.();
-      timers.set(key, timer);
-      onChange(key);
-      return resetsAt;
+      if (!Number.isFinite(resetsAt) || resetsAt <= now()) return self.until(bot) ?? null;
+      return set(bot, Math.min(resetsAt, self.until(bot) ?? resetsAt));
     },
+    setUntil(bot, ms) { return set(bot, ms); },
     until(bot) {
-      const key = restKey_(bot);
-      const at = until.get(key);
-      if (!at) return null;
-      if (at <= now()) { end(key); return null; }
-      return at;
+      const id = restKey(bot);
+      const rec = id ? bots.get(id) : null;
+      if (!rec) return null;
+      if (rec.until <= now()) { bots.delete(id); save(); return null; }
+      return rec.until;
     },
+    placesOf(bot) { const rec = bots.get(restKey(bot)); return rec ? [...rec.places] : []; },
     noticeOnce(bot, place) {
       if (!self.until(bot)) return false;
-      const key = restKey_(bot);
-      const seen = noticed.get(key) ?? noticed.set(key, new Set()).get(key);
-      if (seen.has(place)) return false;
-      seen.add(place);
+      const rec = bots.get(restKey(bot));
+      if (rec.places.has(place)) return false;
+      rec.places.add(place);
+      save();
       return true;
     },
     clear(bot) {
-      const key = restKey_(bot);
-      if (!until.has(key)) return false;
-      end(key);
-      onChange(key);
+      const id = restKey(bot);
+      if (!bots.has(id)) return false;
+      bots.delete(id);
+      clearTimeout(timers.get(id));
+      timers.delete(id);
+      save();
+      onChange(id);
       return true;
     },
-    key: restKey_,
-    stop() { for (const t of timers.values()) clearTimeout(t); timers.clear(); },
+    entries() {
+      const at = now(), out = [];
+      for (const [botId, rec] of [...bots]) if (rec.until > at) out.push({ botId, until: rec.until }); else bots.delete(botId);
+      if (out.length !== bots.size) save();
+      return out;
+    },
+    queue({ botId, channelId, threadId = null, postId }) {
+      const found = waiting.find((w) => w.botId === botId && w.postId === postId);
+      if (found) return { ...found };
+      const at = now();
+      const item = { id: `rq_${at.toString(36)}_${++seq}`, botId, channelId, threadId, postId, at };
+      waiting.push(item);
+      if (waiting.length > KEEP_WAITING) waiting = waiting.slice(-KEEP_WAITING);
+      save();
+      return { ...item };
+    },
+    waiting({ botId, channelId, threadId } = {}) {
+      return waiting.filter((w) => (!botId || w.botId === botId) && (!channelId || w.channelId === channelId)
+        && (threadId === undefined || w.threadId === threadId)).map((w) => ({ ...w }));
+    },
+    unqueue(ids) {
+      const wanted = new Set(ids), out = waiting.filter((w) => wanted.has(w.id));
+      if (!out.length) return [];
+      waiting = waiting.filter((w) => !wanted.has(w.id));
+      save();
+      return out.map((w) => ({ ...w }));
+    },
+    key: restKey,
+    flush: () => saving,
+    stop() { stopped = true; for (const t of timers.values()) clearTimeout(t); timers.clear(); },
   };
   return self;
 }
