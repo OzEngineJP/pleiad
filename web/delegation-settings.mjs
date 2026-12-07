@@ -16,19 +16,13 @@
 // 変えたらすぐ setDelegationRouting で保存する（保存ボタンは置かない）。既定と同じ項目は送らない（既定値を凍らせない）。
 // 面と部品は設定の管理の面（web/manage-panel.css の .mp-*）・コンテキストのスイッチ（.cx-sw）・区切りボタン（.seg）・
 // 使用量の行（web/usage.css の .usage-rows）・表（.table-wrap）を使う。
-import { el, svgEl } from './dom.mjs';
+import { el } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
 import { kindText, difficultyText } from './delegation-routing-view.mjs';
 import { apiKeyList, keySelect, registerForm, statusLine, manageLink } from './api-key-ui.mjs';
 import { keyRadioRow, keyRadioGroup, plusKeyRow, plusRowVisible } from './plus-key-row.mjs';
 import { createRoutingLevels, diffFromDefaults } from './routing-levels.mjs';
 export { diffFromDefaults } from './routing-levels.mjs';
-
-const spin = () => {
-  const svg = svgEl('svg', { class: 'rm-spin', viewBox: '0 0 16 16', 'aria-hidden': 'true' });
-  svg.append(svgEl('circle', { class: 'rm-spin-track', cx: 8, cy: 8, r: 6 }), svgEl('path', { class: 'rm-spin-arc', d: 'M8 2a6 6 0 0 1 6 6' }));
-  return svg;
-};
 
 const SERVICE = 'openrouter';
 /** 判定に使うキーの割り当て（API キーの uses の judge:routing） */
@@ -346,7 +340,8 @@ export function setupDelegationSettings({ cmd, request = cmd, routingOperations,
       await refresh({ refresh: true });
       refreshing = false; paintAdvanced();
     }, 'btn rt-refresh');
-    again.replaceChildren(refreshing ? spin() : t('routing.settings.refresh'));
+    again.textContent = refreshing ? '' : t('routing.settings.refresh');
+    again.classList.toggle('spinning', refreshing);
     again.setAttribute('aria-label', t('routing.settings.refresh'));
     if (refreshing) again.setAttribute('aria-busy', 'true');
     again.disabled = refreshing || !s.enabled;
