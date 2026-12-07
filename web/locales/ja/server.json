@@ -275,7 +275,8 @@
   "statuses": {
     "renameFromRequired": "改名元の状態が要る",
     "statusRequired": "状態が要る",
-    "groupNameRequired": "グループの名前が要る"
+    "groupNameRequired": "グループの名前が要る",
+    "workspaceMismatch": "この接続のワークスペースと違うワークスペースの状態は操作できません"
   },
   "background": {
     "idsRequired": "sessionId と taskId が要る",

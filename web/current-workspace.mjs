@@ -28,6 +28,15 @@ export function currentWorkspaceId() {
   return current;
 }
 
+/**
+ * 状態の操作（statuses.*・setStatusIcon・createStatus・renameStatus・listStatuses）に添える、どのワークスペースの表かの印。
+ * scope の無い PC 同士の接続は、受け側が今選んでいるワークスペースではなく、この値に従う（core/remote/browser-workspace.mjs の resolveStatusWorkspace）。
+ * 切り替えがまだ読めていないときは添えない（受け側は、画面なら選択に、端末なら個人に従う）。
+ */
+export function workspaceClaim() {
+  return ready ? { workspaceId: current } : {};
+}
+
 /** ワークスペースの切り替えが一度でも読めたか */
 export function currentWorkspaceReady() {
   return ready;

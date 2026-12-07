@@ -19,7 +19,7 @@ import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
 import { searchHostList } from '../sidebar-search.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
-import { currentWorkspaceId, hostInWorkspace } from '../current-workspace.mjs';
+import { currentWorkspaceId, hostInWorkspace, workspaceClaim } from '../current-workspace.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -77,9 +77,11 @@ export function createSidebar(host, getTabs) {
   // 読み込みはホストごとに分ける（host.invokeBase は今のホストだけ。web/channels/index.mjs）
   const HOST_WAIT_MS = 8000;
   const invokeBase = (op, args = {}) => (host.invokeBase ?? host.invoke)(op, args);
-  const invokeAt = (hostId, op, args = {}) => (host.invokeOn
-    ? host.invokeOn(hostId, op, args)
-    : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : invokeBase(op, args));
+  // extra: 送り先の接続に渡す外側の欄。状態の読み・修復は workspaceClaim()（いま見ているワークスペース）を添え、
+  // scope の無い PC 同士の接続でも、受け側が今選んでいるワークスペースの表を読み書きしないようにする
+  const invokeAt = (hostId, op, args = {}, extra = {}) => (host.invokeOn
+    ? host.invokeOn(hostId, op, args, extra)
+    : hostId && hostId !== 'local' ? host.hostConnections.hostConnection(hostId).request(op, args) : invokeBase(op, args, extra));
   const localHostName = () => host.localHost?.()?.name ?? '';
   const hostList = () => {
     const workspaceId = currentWorkspaceId();
@@ -108,8 +110,8 @@ export function createSidebar(host, getTabs) {
       const [c, b, st, rn] = await withTimeout(Promise.all([
         invokeAt(h.id, 'channels.list', {}),
         invokeAt(h.id, 'bots.list', {}),
-        invokeAt(h.id, 'statuses.list', {}).catch(() => null),
-        invokeAt(h.id, 'statuses.renames', {}).catch(() => null),
+        invokeAt(h.id, 'statuses.list', {}, workspaceClaim()).catch(() => null),
+        invokeAt(h.id, 'statuses.renames', {}, workspaceClaim()).catch(() => null),
       ]));
       return {
         hostId: h.id,
@@ -138,8 +140,10 @@ export function createSidebar(host, getTabs) {
     if (!targets?.size) return;
     const actions = planStatusRepair(answers, { targets, workspaceId: currentWorkspaceId() }).actions;
     if (!actions.length) return;
+    // 計画を立てたワークスペースと同じ値を、受け側へはっきり渡す（受け側が今選んでいるワークスペースを直さない）
+    const claim = workspaceClaim();
     Promise.allSettled(actions.map((act) =>
-      invokeAt(act.hostId, 'statuses.rename', { from: act.from, to: act.to ?? '', repair: true })
+      invokeAt(act.hostId, 'statuses.rename', { from: act.from, to: act.to ?? '', repair: true }, claim)
     )).then(() => reloadSoon());
   }
 

@@ -70,7 +70,8 @@ import { omitFromBundle } from './static-bundle-omit.mjs';
 import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
-  browserCommandTarget, browserHttpResource, browserAccess } from './remote/browser-workspace.mjs';
+  browserCommandTarget, browserHttpResource, browserAccess,
+  STATUS_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
 import { isLocalRequest, defaultOpener, createRateLimit, OPENABLE, defaultAppAllowed } from './os-open.mjs';
 import { readPreview, listTreeFolder, resolveReference, cwdAt, inspectFile, previewFailure, PreviewError } from './file-preview.mjs';
 import { windowShotGuard } from './chrome/window-shots.mjs';
@@ -13288,8 +13289,18 @@ wss.on("connection", (ws, req) => {
     const args = msg.args;
     // 画面の操作は、その画面のワークスペースに固定して呼ぶ（ブラウザー版はその窓の、デスクトップは選んでいる所）。
     // デスクトップは今の値をすぐ使い、起動の直後の種類の覚え直しを待つのは会話を作る op だけ
-    const uiOpsScope = async (id) => ({ workspaceId: browserScope ? browserWorkspaceKey(browserScope)
-      : await desktopWorkspaceId({ wait: id === 'sessions.new' }), nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope) });
+    // 状態のグループ（statuses.*）だけは、呼び出しが渡す workspaceId に従う（scope の無い PC 同士の接続）。ブラウザー版は scope で決め、違えば断る。
+    // 渡さない古い版の端末は個人として扱う。どれも受け側が今選んでいるワークスペースへは書かない（resolveStatusWorkspace）
+    const uiOpsScope = async (id) => {
+      let workspaceId;
+      if (STATUS_WORKSPACE_OPS.has(id)) {
+        const r = resolveStatusWorkspace({ scope: browserScope, claimed: claimedWorkspace(msg.args), local });
+        if (!r.ok) throw Object.assign(new Error(t('statuses.workspaceMismatch')), { code: r.code });
+        workspaceId = r.workspaceId;
+      } else if (browserScope) workspaceId = browserWorkspaceKey(browserScope);
+      if (workspaceId === undefined) workspaceId = await desktopWorkspaceId({ wait: id === 'sessions.new' });
+      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope) };
+    };
     const known = (id, raw) => {
       const shape = opsRegistry.get(id)?.input?.shape;
       if (!shape || !raw || typeof raw !== 'object' || Array.isArray(raw)) return raw ?? {};

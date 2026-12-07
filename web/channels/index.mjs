@@ -58,9 +58,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const invokeOnBase = typeof host.invokeOn === 'function' ? host.invokeOn : null;
   let viewHostId = null;
   host.invokeBase = invokeBase;
-  host.invokeOn = (hostId, op, args = {}) => {
-    if (!hostId || hostId === 'local') return invokeBase(op, args);
-    if (invokeOnBase) return invokeOnBase(hostId, op, args);
+  // extra: 送り先の接続に渡す外側の欄（状態の操作の workspaceId）。host の口が受けない形（hostConnections の request）には載せない
+  host.invokeOn = (hostId, op, args = {}, extra = {}) => {
+    if (!hostId || hostId === 'local') return invokeBase(op, args, extra);
+    if (invokeOnBase) return invokeOnBase(hostId, op, args, extra);
     if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args);
     throw new Error(`No remote transport for host "${hostId}"`);
   };

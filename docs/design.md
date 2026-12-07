@@ -524,7 +524,7 @@ sidecar が持つのは次の3つだけ。**いずれも後から追加すると
 ```
 
 - **設定ファイルを持たない。** 状態は使われた時点で存在する
-- 例外は人が先に作った空のグループ。`~/.agent-host/statuses.json`（アイコンと作った時刻）にある限り、セッションが 0 件でも存在する。削除すれば消える。器とアイコンはワークスペースごとで、保存は `{ version: 2, workspaces: { <workspaceKey>: { <状態名>: { icon?, createdAt? } } } }`（個人は `personal`、組織は tenant id）。古い平らな形は個人へ移し、書き換える前に `statuses.pre-workspaces-<時刻>.json` を残す
+- 例外は人が先に作った空のグループ。`~/.agent-host/statuses.json`（アイコンと作った時刻）にある限り、セッションが 0 件でも存在する。削除すれば消える。器とアイコンはワークスペースごとで、保存は 2 つのファイルに分ける。個人は `statuses.json` のまま古い版と同じ平らな表（`{ <状態名>: { icon?, createdAt? } }`。`version`・`workspaces` は入れない）、組織は別の `statuses.workspaces.json`（`{ version: 2, workspaces: { <tenant id>: 表 } }`）。新しい版は両方を読んでワークスペースごとの表に合わせる。開発中の `statuses.json` が `{ version: 2, workspaces }` の形だったときだけ、最初に読んだとき 1 回、組織分を `statuses.workspaces.json` へ移して個人分を平らな `statuses.json` に戻し、その前の写しを `statuses.pre-split-<時刻>.json` に残す
 - `actionable` のような意味づけの属性を持たない。並行10本規模なら、ラベルを読めば人間には分かる
 - 語彙の収束は**強制せず、UI で促す**。入力時に既出のステータスを補完候補として出し、
   AI にも同じ候補を渡す。git のブランチ名やタグと同じ扱い —— 制約ではなく慣習で揃える

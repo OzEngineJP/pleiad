@@ -44,6 +44,7 @@ import { PERSONAL_WORKSPACE_KEY } from "./plus/workspace-selection.mjs";
 const DIR = defaultDataDir();
 const PREFS = path.join(DIR, "prefs.json");
 const STATUSES = path.join(DIR, "statuses.json");
+const STATUS_WORKSPACES = path.join(DIR, "statuses.workspaces.json");
 
 // sidecar が持つメタ情報のうち、外から丸ごと上書きしてよいもの。
 // history / parent / mode / model は専用の口があるので、ここには入れない。
@@ -131,6 +132,7 @@ function jsonFile(file, { whileUnreadable = () => ({}) } = {}) {
 let heldPrefs = {};
 const prefs = jsonFile(PREFS, { whileUnreadable: () => structuredClone(heldPrefs) });
 const statuses = jsonFile(STATUSES);
+const statusWorkspaces = jsonFile(STATUS_WORKSPACES);
 
 /**
  * prefs.json が I/O で読めない（壊れているのでもない）間、設定を読む口が空の代わりに返す値を決める。読めない間は書かない
@@ -412,10 +414,14 @@ export async function forgetComputerApp(id) {
 
 // ---- 状態グループ（statuses.json） ------------------------------------------
 // 状態は SDK の tag（自由文字列）で、事前定義もアイコンも SDK には無い。
-// ここにはワークスペースごとに { <workspaceKey>: { [status]: { icon?, createdAt? } } } を持つ。
 // 使われた状態はここに無くても存在する（§6）が、**ここにある限り、セッションが 0 件でもグループとして存在する**（人が作った空のグループ）。
 // 人間が選んでも AI が渡しても同じ場所に入る（設計メモ 2.2）。
-// 古い形（最上位が直接 { [status]: entry }）は全部個人のワークスペースへ移す。移す前の写しを残すので、古い版へ戻っても写しから復せる。
+// 保存は 2 つのファイルに分ける。古い版は statuses.json の最上位のキーを全部「状態の名前」として読むので、
+//   statuses.json            個人の表そのまま { [status]: { icon?, createdAt? } }（古い版と同じ平らな形。version・workspaces を足さない）
+//   statuses.workspaces.json 組織の表 { version: 2, workspaces: { <tenant id>: { [status]: { icon?, createdAt? } } } }（古い版は読まない・触らない）
+// 新しい版は両方を読み、内部ではワークスペースごと（個人は PERSONAL_WORKSPACE_KEY）の表に合わせて持つ。
+// 開発中の版が statuses.json を { version: 2, workspaces } の形に書き換えた置き場は、最初に読んだときに 1 回だけ分け直す
+// （workspaces の組織分を別ファイルへ移し、個人分を平らな statuses.json へ戻す。書き換える前の写しを残す）。
 
 const cleanEntry = (v) => {
   const out = {};
@@ -430,13 +436,14 @@ const cleanStatusMap = (value) => {
   for (const [k, v] of Object.entries(value)) if (k.trim()) out[k] = cleanEntry(v);
   return out;
 };
-const cleanStatusData = (raw) => {
-  if (raw?.version === 2 && raw.workspaces && typeof raw.workspaces === "object" && !Array.isArray(raw.workspaces)) {
-    const out = {};
-    for (const [workspace, entries] of Object.entries(raw.workspaces)) out[workspace] = cleanStatusMap(entries);
-    return out;
-  }
-  return { [PERSONAL_WORKSPACE_KEY]: cleanStatusMap(raw) };
+// 開発中の版が書いた { version: 2, workspaces } の形か。状態の名前が "version" でも、その値は { icon?, createdAt? } のオブジェクトで 2 にはならない
+const isWorkspacesForm = (raw) => raw?.version === 2 && Boolean(raw.workspaces) && typeof raw.workspaces === "object" && !Array.isArray(raw.workspaces);
+/** { <workspaceKey>: 表 } の形へ。個人の key は組織の側に置かない（個人は平らな statuses.json にだけ持つ） */
+const cleanOrganizationTables = (raw) => {
+  const out = {};
+  if (!isWorkspacesForm(raw)) return out;
+  for (const [workspace, entries] of Object.entries(raw.workspaces)) if (workspace !== PERSONAL_WORKSPACE_KEY) out[workspace] = cleanStatusMap(entries);
+  return out;
 };
 let statusMigration = null;
 async function backupStatuses() {
@@ -447,7 +454,7 @@ async function backupStatuses() {
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   for (let i = 0; i < 10; i += 1) {
-    const target = path.join(DIR, `statuses.pre-workspaces-${stamp}${i ? `-${i}` : ""}.json`);
+    const target = path.join(DIR, `statuses.pre-split-${stamp}${i ? `-${i}` : ""}.json`);
     try {
       await fs.copyFile(STATUSES, target, fs.constants.COPYFILE_EXCL);
       return target;
@@ -457,25 +464,42 @@ async function backupStatuses() {
   }
   return null;
 }
+/**
+ * statuses.json が { version: 2, workspaces } の形のとき、1 回だけ分け直す。
+ * 先に組織の表を statuses.workspaces.json へ書き、そのあとで個人の表を平らな statuses.json へ戻す（間で止まっても、次に読むとき同じ分け直しをやり直せる）。
+ * すでに statuses.workspaces.json に同じ状態があれば、そちらを残す。
+ */
 async function migrateStatuses() {
   const raw = await statuses.read();
-  const workspaces = cleanStatusData(raw);
-  if (raw?.version === 2 && raw.workspaces) return workspaces;
+  if (!isWorkspacesForm(raw)) return;
   await backupStatuses();
-  const data = { version: 2, workspaces };
-  await statuses.write(data);
-  return workspaces;
-}
-async function readStatusData() {
-  const raw = await statuses.read();
-  if (raw?.version === 2 && raw.workspaces) return cleanStatusData(raw);
-  if (!statusMigration) {
-    statusMigration = migrateStatuses().finally(() => { statusMigration = null; });
+  const organizations = cleanOrganizationTables(raw);
+  if (Object.keys(organizations).length) {
+    const existing = cleanOrganizationTables(await statusWorkspaces.read());
+    const merged = { ...organizations };
+    for (const [workspace, table] of Object.entries(existing)) merged[workspace] = { ...(merged[workspace] ?? {}), ...table };
+    await writeStatusFiles({ organizations: merged });
   }
-  return statusMigration;
+  await writeStatusFiles({ personal: cleanStatusMap(raw.workspaces[PERSONAL_WORKSPACE_KEY]) });
 }
-async function writeStatusData(workspaces) {
-  await statuses.write({ version: 2, workspaces });
+/** { <workspaceKey>: 表 }。個人は statuses.json（平ら）、組織は statuses.workspaces.json から合わせる */
+async function readStatusData() {
+  if (isWorkspacesForm(await statuses.read())) {
+    if (!statusMigration) statusMigration = migrateStatuses().finally(() => { statusMigration = null; });
+    await statusMigration;
+  }
+  return { [PERSONAL_WORKSPACE_KEY]: cleanStatusMap(await statuses.read()), ...cleanOrganizationTables(await statusWorkspaces.read()) };
+}
+/** 渡した方のファイルだけを書く。個人は古い版と同じ平らな statuses.json、組織は statuses.workspaces.json（先に組織・あとで個人） */
+async function writeStatusFiles({ personal, organizations }) {
+  if (organizations) await statusWorkspaces.write({ version: 2, workspaces: organizations });
+  if (personal) await statuses.write(personal);
+}
+/** そのワークスペースの表が入っているファイルだけを書く */
+async function writeStatusTable(all, key) {
+  if (key === PERSONAL_WORKSPACE_KEY) return writeStatusFiles({ personal: all[PERSONAL_WORKSPACE_KEY] ?? {} });
+  const { [PERSONAL_WORKSPACE_KEY]: _personal, ...organizations } = all;
+  return writeStatusFiles({ organizations });
 }
 
 /** 状態 -> { icon?, createdAt? }。そのワークスペースの statuses.json にある状態は全部（空のグループも） */
@@ -492,7 +516,7 @@ export async function createStatus(status, workspaceId = null) {
     const entries = { ...(all[key] ?? {}) };
     if (!entries[status]) entries[status] = { createdAt: new Date().toISOString() };
     all[key] = entries;
-    await writeStatusData(all);
+    await writeStatusTable(all, key);
     return cleanEntry(entries[status]);
   });
 }
@@ -508,7 +532,7 @@ export async function setStatusIcon(status, icon, workspaceId = null) {
     if (v) entry.icon = v; else delete entry.icon;
     entries[status] = entry;
     all[key] = entries;
-    await writeStatusData(all);
+    await writeStatusTable(all, key);
     return v || null;
   });
 }
@@ -532,7 +556,7 @@ export async function moveStatus(from, to, workspaceId = null) {
       entries[to] = merged;
     }
     all[key] = entries;
-    await writeStatusData(all);
+    await writeStatusTable(all, key);
   });
 }
 
