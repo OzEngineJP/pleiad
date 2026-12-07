@@ -445,6 +445,20 @@ export default async function (t) {
         t.ok('会話のイベント（sessionId あり）は届いたホストの出所を付けて渡す', seen.length === 1 && seen[0].type === 'text.delta' && seen[0].host === 'pc-b', JSON.stringify(seen));
         onRemoteHostMessage('pc-b', { kind: 'event', event: { type: 'sessionsChanged', sessionId: 's1' } });
         t.ok('sessionsChanged は会話 ID があっても渡さない（手元の一覧を上書きしない）', seen.length === 1);
+
+        // ほかのホストの running のターン行から、会話ごとの印（開始時刻）を覚える（中断の確かめが開いた時の応答を覚えるのに使う）
+        app.state.remoteTurnMarks = new Map();
+        const marks = () => JSON.stringify([...app.state.remoteTurnMarks]);
+        onRemoteHostMessage('pc-b', { kind: 'event', event: { type: 'running', turns: [{ sessionId: 'r1', startedAt: '2026-01-01T00:00:00.000Z' }, { sessionId: 'r2', startedAt: '2026-01-01T00:00:05.000Z' }] } });
+        t.ok('ほかのホストの running から、会話ごとの印とその持ち主のホストを覚える', marks() === JSON.stringify([['r1', { hostId: 'pc-b', startedAt: '2026-01-01T00:00:00.000Z' }], ['r2', { hostId: 'pc-b', startedAt: '2026-01-01T00:00:05.000Z' }]]), marks());
+        onRemoteHostMessage('pc-b', { kind: 'event', event: { type: 'running', turns: [{ sessionId: 'r1', startedAt: '2026-01-01T00:01:00.000Z' }] } });
+        t.ok('次の応答が始まれば印は新しい値になり、running から消えた会話の印は消える', marks() === JSON.stringify([['r1', { hostId: 'pc-b', startedAt: '2026-01-01T00:01:00.000Z' }]]), marks());
+        app.state.remoteTurnMarks.set('r9', { hostId: 'pc-c', startedAt: 'X' });
+        onRemoteHostMessage('pc-b', { kind: 'event', event: { type: 'running', turns: [] } });
+        t.ok('別のホストの会話の印は、このホストの running では消さない', app.state.remoteTurnMarks.has('r9') && !app.state.remoteTurnMarks.has('r1'), marks());
+        onRemoteHostMessage('pc-b', { kind: 'event', event: { type: 'running', turns: [{ sessionId: 'r3' }] } });
+        t.ok('印の無い行は覚えない（印なし = 今までどおり今の応答を止める）', !app.state.remoteTurnMarks.has('r3'), marks());
+        t.ok('running は手元の onEvent へ渡さない', seen.length === 1);
       } finally {
         for (const key of Object.keys(app)) delete app[key];
         Object.assign(app, prevApp);

@@ -67,6 +67,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.invoke = (op, args = {}) => (viewHostId && viewHostId !== 'local'
     ? host.invokeOn(viewHostId, op, args)
     : invokeBase(op, args));
+  // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
+  host.viewHostId = () => viewHostId;
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;

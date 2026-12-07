@@ -416,3 +416,90 @@ test('thread: the child watch is released when the dialog closes, and a late sig
   expect(abortDialog()).toBeNull();
   m.composer.destroy();
 });
+
+// ほかのホストのスレッドは画面の状態が古くなる。確かめを開いた時にそのホストの今の印を読み直し、読めなければ印なしで止める（何も止めずに閉じない）
+
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+test('thread (remote): 中断する stops with the mark re-read from the host when the dialog opened, not the stale one on screen', async () => {
+  const onStop = vi.fn();
+  let marks: Record<string, number> = { 'b-owl': 111 };   // 開いたときの古い印（画面の状態）
+  const readStopMark = vi.fn(async () => { marks = { 'b-owl': 222 }; return { ...marks }; });   // ホストでは次の応答に替わっている
+  const m = mountThreadComposer({ onStop, stopMark: () => marks, readStopMark });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  expect(readStopMark).toHaveBeenCalledTimes(1);
+  await flush();
+  expect(abortDialog()).toBeTruthy();
+  fireEvent.click(abortYes());
+  await flush();
+  expect(onStop).toHaveBeenCalledTimes(1);
+  expect(onStop).toHaveBeenCalledWith({ 'b-owl': 222 });
+  m.composer.destroy();
+});
+
+test('thread (remote): pressing 中断する while the mark is still being read waits for it, then stops with the fresh mark', async () => {
+  const onStop = vi.fn();
+  let marks: Record<string, number> = { 'b-owl': 111 };
+  let settle!: (mark: Record<string, number>) => void;
+  const readStopMark = vi.fn(() => new Promise<Record<string, number>>((resolve) => { settle = (mark) => { marks = mark; resolve(mark); }; }));
+  const m = mountThreadComposer({ onStop, stopMark: () => marks, readStopMark });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  fireEvent.click(abortYes());
+  await flush();
+  expect(onStop).not.toHaveBeenCalled();   // 読み直しの結果を待つ（古い印で止めない）
+  settle({ 'b-owl': 333 });
+  await flush();
+  expect(onStop).toHaveBeenCalledTimes(1);
+  expect(onStop).toHaveBeenCalledWith({ 'b-owl': 333 });
+  m.composer.destroy();
+});
+
+test('thread (remote): when the mark cannot be read, the dialog stays and 中断する stops without a mark (the old behavior), not silently nothing', async () => {
+  const onStop = vi.fn();
+  const marks: Record<string, number> = { 'b-owl': 111 };
+  const readStopMark = vi.fn(async () => { throw new Error('host unreachable'); });
+  const m = mountThreadComposer({ onStop, stopMark: () => marks, readStopMark });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  await flush();
+  m.composer.setStop({ show: true, disabled: false });
+  expect(abortDialog()).toBeTruthy();   // 印が無いので「替わった」と見なして閉じない
+  fireEvent.click(abortYes());
+  await flush();
+  expect(onStop).toHaveBeenCalledTimes(1);
+  expect(onStop).toHaveBeenCalledWith(undefined);
+  m.composer.destroy();
+});
+
+test('thread (remote): a late read from a closed dialog does not change the mark of the next one', async () => {
+  const onStop = vi.fn();
+  let marks: Record<string, number> = { 'b-owl': 111 };
+  const settles: Array<(mark: Record<string, number>) => void> = [];
+  const readStopMark = vi.fn(() => new Promise<Record<string, number>>((resolve) => { settles.push((mark) => { marks = mark; resolve(mark); }); }));
+  const m = mountThreadComposer({ onStop, stopMark: () => marks, readStopMark });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  fireEvent.click(screen.getByRole('button', { name: t('dialog.close') }));   // 続ける
+  fireEvent.click(m.abort);
+  settles[1]({ 'b-owl': 222 });
+  await flush();
+  settles[0]({ 'b-owl': 999 });   // 前の確かめの読み直しが遅れて届く
+  await flush();
+  fireEvent.click(abortYes());
+  await flush();
+  expect(onStop).toHaveBeenCalledTimes(1);
+  expect(onStop).toHaveBeenCalledWith({ 'b-owl': 222 });
+  m.composer.destroy();
+});
+
+test('thread (local): without readStopMark the stop is immediate with the mark at open (nothing is awaited)', () => {
+  const onStop = vi.fn();
+  const m = mountThreadComposer({ onStop, stopMark: () => ({ 'b-owl': 111 }) });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  fireEvent.click(abortYes());
+  expect(onStop).toHaveBeenCalledWith({ 'b-owl': 111 });
+  m.composer.destroy();
+});

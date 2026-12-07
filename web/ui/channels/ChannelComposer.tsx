@@ -191,6 +191,11 @@ export type ThreadComposerOptions = {
   onStop?: (mark?: Record<string, number>) => void;
   /** 確かめを開いた時に走っていた応答の印（botId → 開始時刻 ms）。止める時に onStop へ渡し、応答が替わったら確かめを閉じる */
   stopMark?: () => Record<string, number>;
+  /**
+   * 確かめを開いた時に、走っている応答の印をその場で読み直す（ほかのホストのスレッドは画面の状態が古くなるため）。
+   * 読み直さない（手元のスレッド）なら null を返す。resolve した印で止め、reject したら印なしで今の応答を止める（今までの動き）。stopMark() が読み直した印を返すようになってから resolve する
+   */
+  readStopMark?: () => Promise<Record<string, number>> | null;
   /** 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（開いている間は描くたびに呼ぶ） */
   liveChildren?: () => number;
   /** 子の数が変わりうる合図の購読（解除する関数を返す）。確かめを開いた時に購読し、閉じたときに解除される */
@@ -214,7 +219,7 @@ export type ThreadComposerOptions = {
 export function createThreadComposer(createRoot: MountRoot, {
   host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview,
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
-  stopMark = () => ({}), liveChildren = () => 0, watchChildren, schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {},
+  stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
 }: ThreadComposerOptions) {
   const t = i18nT;
@@ -233,8 +238,11 @@ export function createThreadComposer(createRoot: MountRoot, {
   // 「中断」は押してすぐ止めず、確かめてから止める（押し間違いで止めない）。チャットの入力欄と同じ部品
   const abortConfirm = createAbortConfirmation(createRoot);
   // 確かめを開いた時に走っていた応答の印。確かめている間に応答が替わったら閉じ、押したときはこの印で止める（新しい応答を止めない）
-  let askedMark: Record<string, number> = {};
+  // null = 印が取れなかった（読み直しが失敗した）。確かめは閉じず、止めるときは印なしで今の応答を止める（黙って何もしないよりよい）
+  let askedMark: Record<string, number> | null = {};
+  let askTicket = 0;                           // 前の確かめの読み直しの結果が、今の確かめの印を書き換えないように
   const markReplaced = () => {
+    if (!askedMark) return false;
     const asked = Object.entries(askedMark);
     const now = stopMark();
     return asked.length ? !asked.some(([botId, at]) => now[botId] === at) : Object.keys(now).length > 0;
@@ -242,13 +250,24 @@ export function createThreadComposer(createRoot: MountRoot, {
   if (els.abort) {
     els.abort.hidden = true;
     els.abort.onclick = () => {
-      const mark = stopMark();
-      askedMark = mark;
+      const ticket = ++askTicket;
+      askedMark = stopMark();
+      const reading = readStopMark();
+      const fresh = reading
+        ? reading.then(
+          (mark) => { if (ticket === askTicket) askedMark = mark; },
+          () => { if (ticket === askTicket) askedMark = null; },
+        )
+        : null;
       abortConfirm.ask({
         opener: els.abort,
         children: liveChildren,
         watch: watchChildren,
-        confirm: () => onStop(mark),
+        // 読み直しの途中で押されたら、その結果（新しい印・取れなければ印なし）を待ってから止める
+        confirm: () => {
+          const stop = () => onStop(askedMark ?? undefined);
+          if (fresh) void fresh.then(stop); else stop();   // 読み直さない（手元のスレッド）なら、今までどおりすぐ止める
+        },
       });
     };
   }

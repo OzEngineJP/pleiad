@@ -621,6 +621,7 @@ import { createHostSessionSearch } from './session-search-host.mjs';
 import { INDEX_FILE as SEARCH_INDEX_FILE } from './session-search-index.mjs';
 import { taskStop, toolStop, backgroundStop, approvalStop, waitStop, interruptionNote, heldNoticeNote, settingsResumePrompt } from './interrupt-stops.mjs';
 import { splitLeadingNotes, stripMetaLeadingNotes } from './system-messages.mjs';
+import { stoppedDescendants as stoppedDescendantsOf, hasLiveChildren as hasLiveChildrenOf } from './task-stop-scope.mjs';
 import { createBotHost } from './bots-host.mjs';
 import { THREAD_STREAM_EVENTS, threadStreamSnapshot } from './bots/thread-stream.mjs';
 import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, isInternalConversationMeta } from './channels/types.mjs';
@@ -10688,8 +10689,9 @@ function makeBotHost() {
   return createBotHost({
     store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos,
     createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
-    // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）
-    hasLiveChildren: (sessionId) => stoppedDescendants(sessionId).size > 0,
+    // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）。
+    // ほかのホストに任せた子（会話の id の無い行）も、取り消し（agentTasks.cancelOwner）が止めるので数える
+    hasLiveChildren: (sessionId) => hasLiveChildrenOf(owner => agentTasks.list(owner), sessionId),
     // 使用量の上限の休みが始まった・明けた。明けたら、休みで待たせていた完了通知・sessions.send を配り直す
     restingChanged: () => {
       // 休みの始まり・明けは、会話の「空いた」出来事ではないので、待っている知らせ（ジョブの終わり・完了通知・設定の承認の結果）を個別に起こす（Issue #329）
@@ -12722,25 +12724,8 @@ function emitOutsideTurn(sessionId, event) {
   emitGlobal({ ...event, sessionId });
 }
 
-// Pleiad タスクがまだ終わっていない（取り消せば子のターンが止まる）状態。agentTasks.list は承認待ちを waiting と見せる
-const LIVE_TASK = new Set(['queued', 'running', 'cancelling', 'waiting']);
-/**
- * 会話を止めると取り消しで止まる、委譲の子孫の会話（孫以下も）。agentTasks.cancelOwner と同じく終わったタスクの先も辿るが、
- * 返すのはタスクがまだ終わっていない子だけ（終わったタスクの子の会話を人が直接動かしているターンは止まらない）
- */
-function stoppedDescendants(sessionId) {
-  const out = new Set(), seen = new Set([sessionId]);
-  const queue = [sessionId];
-  for (let i = 0; i < queue.length && seen.size < 1000; i++) {
-    for (const r of agentTasks.list(queue[i])) {
-      if (!r.sessionId || seen.has(r.sessionId)) continue;
-      seen.add(r.sessionId);
-      if (LIVE_TASK.has(r.status)) out.add(r.sessionId);
-      queue.push(r.sessionId);
-    }
-  }
-  return out;
-}
+/** 会話を止めると取り消しで止まる、手元の委譲の子孫の会話（孫以下も）。範囲の決め方は core/task-stop-scope.mjs */
+const stoppedDescendants = sessionId => stoppedDescendantsOf(owner => agentTasks.list(owner), sessionId);
 
 /**
  * 止めた瞬間にターンが抱えていたもの（stops の background / approvals）。

@@ -102,6 +102,25 @@ export function wireHosts({ protocolVersion }) {
   addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
 }
 
+/**
+ * そのホストの running から、会話ごとの走っているターンの印（開始時刻）を覚える。ほかのホストの会話は手元の稼働（state.work.turns）へ入れないので、
+ * 中断の確かめが「開いた時の応答」を覚えるにはここから取る（web/interrupt.mjs の turnMarkHere）。印の形はホストの running のターン行の startedAt のまま。
+ * 今の running に無い会話の印は消す（終わった応答の印を残さない）。印の無い行は覚えない（印なし = 今までどおり今の応答を止める）
+ */
+function recordRemoteTurnMarks(hostId, turns) {
+  const marks = app.state.remoteTurnMarks;
+  if (!marks) return;
+  const seen = new Set();
+  for (const turn of Array.isArray(turns) ? turns : []) {
+    const id = turn?.sessionId;
+    if (typeof id !== 'string' || !id || seen.has(id)) continue;
+    seen.add(id);
+    if (typeof turn.startedAt === 'string' && turn.startedAt) marks.set(id, { hostId, startedAt: turn.startedAt });
+    else marks.delete(id);
+  }
+  for (const [id, mark] of marks) if (mark.hostId === hostId && !seen.has(id)) marks.delete(id);
+}
+
 /** 手元以外のホストの口から届いたフレーム。ready は口の中で処理済みで、手元の画面のリロードや設定の上書きを起こさない */
 export function onRemoteHostMessage(hostId, m) {
   if (!m || m.kind === 'ready') return;
@@ -116,6 +135,7 @@ export function onRemoteHostMessage(hostId, m) {
     }
     // ホスト全体の一覧・設定・稼働状況は手元の状態を上書きしない。今開いている会話の実行中だけ追う
     if (ev.type === 'running') {
+      recordRemoteTurnMarks(hostId, ev.turns);
       if (app.hostRouter.currentHostId === hostId && app.state.current) {
         const active = Array.isArray(ev.turns) && ev.turns.some(turn => turn.sessionId === app.state.current);
         if (active) app.state.runningIds.add(app.state.current);
