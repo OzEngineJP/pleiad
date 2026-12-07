@@ -25,10 +25,13 @@ const check = (ok, label, detail) => {
   failures.push(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`);
 };
 
+// PW_CHROMIUM があればそれ。無ければ Windows の ms-playwright の最新。どちらも無ければ undefined（playwright が自分で入れた chromium を使う。CI の Linux）
 function chromiumPath() {
   if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
   const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
+  if (!fs.existsSync(base)) return undefined;
   const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+  if (!dirs.length) return undefined;
   return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
 }
 
