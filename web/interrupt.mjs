@@ -409,8 +409,8 @@ export function createClientInterrupt(dependencies) {
   /** いま見ている会話の、走っているターンの印（サーバーの running のターンの開始時刻。ターンごとに違う）。走っていなければ null */
   const turnMarkHere = () => {
     const here = (dependencies.state.work?.turns ?? []).find(dependencies.belongsHere)?.startedAt;
-    // 手元以外のホストの会話は手元の稼働（state.work.turns）に載らない。そのホストの running から覚えた印を使う（web/client-wire/hosts.mjs）。
-    // 無ければ印なし（今までどおり今の応答を止める）
+    // 手元以外のホストの会話は手元の稼働（state.work.turns）に載らない。そのホストの running から覚えた印を使う。
+    // 複数ホストはまだ無いので remoteTurnMarks は常に空（stage2 では web/client-wire/hosts.mjs が記録する）
     return here ?? dependencies.state.remoteTurnMarks?.get(dependencies.state.current)?.startedAt ?? null;
   };
 

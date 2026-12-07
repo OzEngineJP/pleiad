@@ -307,6 +307,7 @@ export function mountClientChannels(ports) {
   const {
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
     createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
+    createAbortConfirmation,
     createRoutingCandidateUsage, openRoutineDialog, mountTodoControls, mountTodoRow,
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
     mountTodoMap, mountTodoStack,
@@ -328,7 +329,7 @@ export function mountClientChannels(ports) {
   addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
   const channelsUi = setupChannels({
     openTocSheet, createTocRowsPresentation, renderOutbox,
-    botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: initialNativeRoute?.area,
+    botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createAbortConfirmation, createRoutingCandidateUsage, openRoutineDialog, initialTab: initialNativeRoute?.area,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     voice: voiceUi,
     ...channelActions,

@@ -182,6 +182,14 @@ export function wireConversation() {
     behindHere: app.behindHere, turnStartHere: app.turnStartHere, syncWaitingStatus: app.syncWaitingStatus, applyRunning: app.applyRunning,
   } = app.status);
 
+  // 中断の返事が無かった後に running を読み直す（返事だけが失われていることがある。web/interrupt.mjs の rereadTurn）
+  const RUNNING_REREAD_TIMEOUT_MS = 10_000;
+  app.readRunning = async (sessionId) => {
+    const work = await app.requestHost('running', {}, { timeoutMs: RUNNING_REREAD_TIMEOUT_MS });
+    app.applyRunning?.(work);
+    return work;
+  };
+
   ({ voiceDelivery: app.voiceDelivery } = app.chatVoice.initVoiceDelivery());
   // 送った直後の仮の添付（messageId -> 添付）。本物の添付が届くまで、吹き出しにその場で出す
   ({
