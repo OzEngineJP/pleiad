@@ -85,6 +85,24 @@ export default async function (t) {
   t.ok('plyRemote は Android/iOS で account（ログイン・ログアウト・管理・プラン）・openPair を渡し、Android には notify.update/openSettings も渡す',
     ['account', 'openPair'].every(k => script.includes(k))
       && ['update:', 'openSettings:'].every(k => script.includes(k)));
+  // ---- 自分の中継のホスト（Plus を通さない。他人の PC のこともある）への account の橋を絞る（U-5-3）
+  const androidStrings = read(`${APP}/res/values/strings.xml`) + read(`${APP}/res/values-ja/strings.xml`);
+  t.ok('Android: Plus を通さないホスト（route != plus）では state から uid を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
+    /private fun accountState\(\): JSONObject = plus\.stateJson\(\)\.apply \{ if \(route != "plus"\) remove\("uid"\) \}/.test(host)
+      && /"account\.state" -> replyTo\(reqId, accountState\(\)\)/.test(host)
+      && /put\("type", "account"\)\.put\("state", accountState\(\)\)/.test(host)
+      && (host.match(/if \(route == "plus"\) run\(\)/g) || []).length >= 3
+      && (host.match(/confirmPlusAction\(reqId/g) || []).length >= 3
+      && host.includes('AlertDialog.Builder(this)')
+      && ['plus_host_logout_confirm', 'plus_host_billing_confirm', 'plus_host_open_billing_confirm'].every(k => androidStrings.includes(k)));
+  const iosHost = read('mobile/ios/App/App/HostViewController.swift');
+  t.ok('iOS: Plus を通さないホスト（via != plus）では state から uid を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
+    /return via == "plus" \? state : state\.with\("uid", nil\)/.test(iosHost)
+      && /replyTo\(reqId, accountState\(\)\)/.test(iosHost)
+      && /"state": accountState\(\)/.test(iosHost)
+      && (iosHost.match(/if via == "plus" \{ run\(\) \} else \{ confirmPlusAction/g) || []).length >= 3
+      && (iosHost.match(/confirmPlusAction\(reqId/g) || []).length >= 3
+      && iosHost.includes('UIAlertController'));
   t.ok('クラウドの切符では deviceKind=phone と deviceId を送り、401/403 reauth_required を飲み込まない',
     read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`).includes('"deviceKind", "phone"')
       && read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`).includes('e.code == "reauth_required"')

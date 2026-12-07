@@ -232,8 +232,24 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     private func pushAccount() {
-        guard hello, let w = web, let plus = PleiadShell.plus else { return }
-        w.evaluateJavaScript(ShellBridge.deliver(receiver: receiver, message: ["type": .string("account"), "state": plus.stateJson()]))
+        guard hello, let w = web, PleiadShell.plus != nil else { return }
+        w.evaluateJavaScript(ShellBridge.deliver(receiver: receiver, message: ["type": .string("account"), "state": accountState()]))
+    }
+
+    /// The Plus state the page may see. A host that is not connected via Plus (an own relay, which may be someone
+    /// else's PC) never gets the uid; the email and plan stay because the side menu shows them.
+    private func accountState() -> JSON {
+        let state = PleiadShell.plus?.stateJson() ?? .object([:])
+        return via == "plus" ? state : state.with("uid", nil)
+    }
+
+    /// Ask before a Plus account action from a host that is not connected via Plus: such a host may be another
+    /// person's PC. `action` runs only when the person says yes; otherwise the page gets `declined`.
+    private func confirmPlusAction(_ id: Int?, _ message: String, declined: JSON, action: @escaping () -> Void) {
+        let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: ShellTexts.scanCancel, style: .cancel) { [weak self] _ in self?.replyTo(id, declined) })
+        a.addAction(UIAlertAction(title: "OK", style: .default) { _ in action() })
+        presentDialog(a) { [weak self] in self?.replyTo(id, declined) }
     }
 
     private func replyTo(_ id: Int?, _ result: JSON) {
@@ -274,7 +290,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         case "theme": applyTheme(m)
         case "back": closeHost()
         case "account.state":
-            replyTo(reqId, PleiadShell.plus?.stateJson() ?? .object([:]))
+            replyTo(reqId, accountState())
         case "account.login":
             guard let plus = PleiadShell.plus else { return replyTo(reqId, ["error": .string("unavailable")]) }
             Task { @MainActor [weak self] in
@@ -284,8 +300,11 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 }
             }
         case "account.logout":
-            PleiadShell.plus?.logout()
-            replyTo(reqId, ["ok": .bool(true)])
+            let run: () -> Void = { [weak self] in
+                PleiadShell.plus?.logout()
+                self?.replyTo(reqId, ["ok": .bool(true)])
+            }
+            if via == "plus" { run() } else { confirmPlusAction(reqId, ShellTexts.plusHostLogoutConfirm, declined: ["ok": .bool(false)], action: run) }
         case "account.open":
             guard let urlString = PleiadShell.plus?.profileUrl(), let url = URL(string: urlString) else {
                 return replyTo(reqId, ["error": .string("unavailable")])
@@ -297,22 +316,28 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
             guard let plus = PleiadShell.plus, let uid = plus.currentUid(), let action = m["action"] as? String else {
                 return replyTo(reqId, ["result": .string("failed")])
             }
-            Task { @MainActor [weak self] in
-                do {
-                    let result = try await PlusBillingCoordinator.runAction(plus, uid: uid, action: action)
-                    self?.replyTo(reqId, ["result": .string(result)])
-                } catch {
-                    self?.replyTo(reqId, ["result": .string("failed")])
+            let run: () -> Void = { [weak self] in
+                Task { @MainActor in
+                    do {
+                        let result = try await PlusBillingCoordinator.runAction(plus, uid: uid, action: action)
+                        self?.replyTo(reqId, ["result": .string(result)])
+                    } catch {
+                        self?.replyTo(reqId, ["result": .string("failed")])
+                    }
                 }
             }
+            if via == "plus" { run() } else { confirmPlusAction(reqId, ShellTexts.plusHostBillingConfirm, declined: ["result": .string("failed")], action: run) }
         case "account.openBilling":
             let index = m["index"] as? Int
             guard let plus = PleiadShell.plus, let uid = plus.currentUid(), let url = plus.billingLink(index) else {
                 return replyTo(reqId, ["error": .string("unavailable")])
             }
-            UIApplication.shared.open(url) { [weak self] ok in
-                self?.replyTo(reqId, ok ? ["ok": .bool(true)] : ["error": .string("unreachable")])
+            let run: () -> Void = { [weak self] in
+                UIApplication.shared.open(url) { ok in
+                    self?.replyTo(reqId, ok ? ["ok": .bool(true)] : ["error": .string("unreachable")])
+                }
             }
+            if via == "plus" { run() } else { confirmPlusAction(reqId, ShellTexts.plusHostOpenBillingConfirm, declined: ["error": .string("unavailable")], action: run) }
         case "pair.open":
             onOpenPair?()
         default: break

@@ -215,8 +215,11 @@ export const DESCRIPTOR_KEYS = Object.freeze(['module', 'shortLabel', 'brand', '
 /** 能力や契約を定義するエージェント。試験専用の fake は除く。 */
 export const REGISTERABLE_AGENT_IDS = Object.freeze(Object.keys(AGENTS).filter((id) => id !== 'fake'));
 
+/** Pleiad Plus の組み込みエージェントの id */
+export const PLUS_BACKEND_ID = 'pleiad-agent';
+
 /** 通常のホストで PLEIAD_BACKENDS を省略したときに登録するエージェント。 */
-export const DEFAULT_AGENT_IDS = Object.freeze(REGISTERABLE_AGENT_IDS.filter((id) => id !== 'pleiad-agent'));
+export const DEFAULT_AGENT_IDS = Object.freeze(REGISTERABLE_AGENT_IDS.filter((id) => id !== PLUS_BACKEND_ID));
 
 /**
  * エージェントごとの表（id -> 値）を作る。エージェントを足したのに表へ書き忘れた・知らない id を書いた、を読み込みの時点で落とす
