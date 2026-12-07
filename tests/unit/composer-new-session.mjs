@@ -127,6 +127,8 @@ export default async function (t) {
     state, $, cmd, refresh, performance, transport, createConversationDelivery, createConversationWrites,
     // 中断と再開の表示（web/interrupt.mjs の syncStopAndResume が引く持ち物）
     dependencies: { $, syncWorkStop: noop },
+    // 中断の確かめ（createInterrupt の中の変数）。このテストは中断を押さないので、出していない状態
+    abortConfirm: null, askedSession: null,
     mainView: { syncOutboxRows: noop }, capsOf: () => ({}), endpointOf: () => "",
     loadVocab: async () => ({ models: {} }), effortsLoader: { load: async () => {} }, effortsView: { fresh: () => true },
     sessionStore: {}, readStorage: null,

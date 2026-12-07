@@ -33,7 +33,8 @@ function AbortConfirmDialog({ request, close, confirm }: { request: AbortRequest
   const marker = useRef<HTMLSpanElement>(null);
   const confirmButton = useMemo(() => ({
     get current(): HTMLElement | null {
-      return marker.current?.closest('form')?.querySelector<HTMLElement>('button[type="submit"]') ?? null;
+      const controls = Array.from(marker.current?.closest('form')?.elements ?? []);
+      return controls.find((control): control is HTMLButtonElement => control instanceof HTMLButtonElement && control.type === 'submit') ?? null;
     },
     set current(_node: HTMLElement | null) {},
   }), []);
@@ -79,7 +80,7 @@ export function createAbortConfirmation(createRoot: MountRoot): AbortConfirmatio
     ask(request) {
       if (current) return;
       current = request;
-      root ??= createRoot(document.createDocumentFragment());
+      root ??= createRoot(new DocumentFragment());
       paint();
     },
     close,
