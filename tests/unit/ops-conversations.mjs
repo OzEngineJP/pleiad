@@ -37,7 +37,7 @@ export default async function (t) {
       create: rec('create', { sessionId: 'new1' }), deleteUnsent: rec('deleteUnsent', undefined), delete: rec('delete', 'deleted'),
       // 消せない会話（走っている など）はサーバーが CANNOT_DELETE で断る
       canDelete: async (id) => { calls.push(['canDelete', id]); if (id === 'kid') throw Object.assign(new Error('実行中'), { code: 'CANNOT_DELETE' }); },
-      abort: rec('abort', (a) => ({ aborted: 1, reason: a.kind ?? 'user' })), resume: rec('resume', { sent: 'text', count: 1 }),
+      abort: rec('abort', (a) => (a.turn === 'old' ? { aborted: 0, reason: a.kind ?? 'user', stale: true } : { aborted: 1, reason: a.kind ?? 'user' })), resume: rec('resume', { sent: 'text', count: 1 }),
       compact: rec('compact', { status: 'started' }), cancelCompaction: rec('cancelCompaction', { cancelled: true }),
       setAutoCompaction: rec('setAutoCompaction', (id, off) => ({ off })), setTurnSettings: rec('setTurnSettings', { backend: 'claude', model: 'm', effort: '' }),
       suggestTitle: rec('suggestTitle', { title: '題' }),
@@ -119,6 +119,16 @@ export default async function (t) {
   calls.length = 0;
   t.ok('人（画面）は sessionId を省くと全部止められ、理由は要らない（種類 update・quit）', (await run(human, 'sessions.abort', { kind: 'update' })).ok && calls[0][1].sessionId === undefined && calls[0][1].kind === 'update' && calls[0][1].note === undefined);
   t.ok('読み取りの会話の AI は止められない（write）', (await run(agent(), 'sessions.abort', { sessionId: 'kid', reason: 'x' }, deps({ scope: 'readonly', autonomy: 'ask' }))).code === 'READ_ONLY_MODE');
+  // 確かめを開いた時のターンの印（turn）: 本体へ渡り、違えば何も止めず stale で返る。印が無ければ今までどおり
+  calls.length = 0;
+  const staleAbort = await run(human, 'sessions.abort', { sessionId: 'kid', turn: 'old' });
+  const freshAbort = await run(human, 'sessions.abort', { sessionId: 'kid', turn: '2026-01-01T00:00:00.000Z' });
+  const plainAbort = await run(human, 'sessions.abort', { sessionId: 'kid' });
+  t.ok('abort: turn（確かめを開いた時のターンの印）を本体へ渡し、違うターンなら aborted 0・stale で成功を返す。印が無ければ今までどおり止める',
+    staleAbort.ok && staleAbort.result.aborted === 0 && staleAbort.result.stale === true && calls[0][1].turn === 'old'
+    && freshAbort.ok && freshAbort.result.aborted === 1 && !freshAbort.result.stale && calls[1][1].turn === '2026-01-01T00:00:00.000Z'
+    && plainAbort.ok && plainAbort.result.aborted === 1 && calls[2][1].turn === undefined, JSON.stringify([staleAbort, freshAbort, plainAbort]));
+  t.ok('abort: 空の turn は INVALID（止めない）', (await run(human, 'sessions.abort', { sessionId: 'kid', turn: '  ' })).code === 'INVALID' && calls.length === 3);
 
   // ---- sessions.setTurnSettings: 作業フォルダー・エージェントは guarded、人だけの項目
   calls.length = 0;

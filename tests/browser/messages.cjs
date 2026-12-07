@@ -27,6 +27,7 @@ async page => {
   await page.locator('#send').click();
   await page.locator('#thread .mw.notyet').waitFor();
   await page.locator('#abort').click();
+  await page.locator('dialog.abort-confirm button.danger').click();   // 中断は、中断していいか確かめてから止まる
   await page.locator('#thread .mw.notyet .outbox-status').filter({hasText:'送信を保留中'}).waitFor();
   await page.locator('#thread .mw.notyet .outbox-status button').filter({hasText:'再送する'}).click();
   await page.locator('#thread .mw.notyet').waitFor({state:'detached'});

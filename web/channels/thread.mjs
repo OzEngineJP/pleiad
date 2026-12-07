@@ -37,6 +37,9 @@ import { createConversationRail } from '../conversation-rail.mjs';
 import { createRailTipPresentation } from '../generated/react.mjs';
 import { createConversationToc } from '../conversation-toc.mjs';
 import { createBackgroundChip } from '../background-chip.mjs';
+import { liveDelegatedCount } from '../background-model.mjs';
+import { derivedSessionIds } from './stop-scope.mjs';
+import { readRemoteStop, staleNoticeKey } from './stop-read.mjs';
 import { createToolSource, turnWindows, logInWindow, signatureOf, toolNodes } from './thread-tools.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadStream } from './thread-stream.mjs';
@@ -148,7 +151,18 @@ export function createThread(host) {
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     replyTo: () => answerTarget,
     onSend: (draft) => send(draft),
-    onStop: () => stopThread(),
+    onStop: (mark) => stopThread(mark),
+    // 確かめを開いた時に走っていた応答の印（開始時刻。ThreadState.liveSince）。止めるときにサーバーへ付け、替わっていたら止めない
+    stopMark: () => ({ ...(S.thread?.liveSince ?? {}) }),
+    // ほかのホストのスレッドは、そのホストの知らせが画面に届かず印が古くなる。確かめを開いた時にそのホストから読み直す（手元のスレッドは null = 読み直さない）
+    readStopMark: () => readStopMark(),
+    // 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（止める範囲 = このスレッドと派生のスレッドの bot の会話から委譲した子）。開いている間は最新の数に描き直す。
+    // ほかのホストのスレッドで、そのホストの索引が読めていなければ数えられないので 0（一文を出さない）
+    liveChildren: () => (viewsRemoteHost() && !remoteRows() ? 0 : liveDelegatedCount(S.threadId && host.background ? host.background.items(stopScope) : [])),
+    watchChildren: (changed) => {
+      syncSubs();   // 派生のスレッドの会話の子も見張りに入れる（取れたら下の合図で数え直す）
+      return host.background?.subscribe(changed) ?? (() => {});
+    },
     receiver: () => receiver(),
     session: () => receiverSession(),
     sessionOf: (bot) => sessionOf(bot),
@@ -660,6 +674,22 @@ export function createThread(host) {
       return { name: bot?.name ?? t('channels:feed.unknownBot'), icon: () => botIcon(bot, 'th-band-icon') };
     },
   };
+  /**
+   * 中断の確かめが数える範囲: このスレッドと、派生のスレッド（origin で辿れるもの。channels.threads の索引から。
+   * core/bots/dispatch.mjs の derivedThreads と同じ辿り方。web/channels/stop-scope.mjs）の bot の会話（channels.stopThread が止める範囲）
+   */
+  // ほかのホストのスレッドを見ているとき、派生のスレッドは手元の索引ではなくそのホストの索引（channels.threads）から辿る（手元の索引にそのスレッドは無い）。
+  // { hostId, channelId, threads }。確かめを開いた時に読み直す（readStopMark）。読めていなければ null
+  let remoteIndex = null;
+  const viewsRemoteHost = () => Boolean(host.viewHostId?.());
+  const remoteRows = () => {
+    const hostId = host.viewHostId?.();
+    return hostId && remoteIndex?.hostId === hostId && remoteIndex.channelId === S.channelId ? remoteIndex.threads : null;
+  };
+  const stopScope = {
+    sessions: () => new Set([...sessionIds(), ...derivedSessionIds(viewsRemoteHost() ? remoteRows() ?? [] : host.state?.threadIndex?.threads ?? [], S.channelId, S.threadId)]),
+    group: scope.group,
+  };
   host.background?.mount(log, scope);
   subsButton.onclick = () => host.background?.open(scope);
   function paintSubs() {
@@ -670,7 +700,7 @@ export function createThread(host) {
   }
   host.background?.subscribe(paintSubs);
   /** このスレッドの bot の会話が変わった（委譲の子の行を読む範囲）。変わっていなければ何もしない */
-  const syncSubs = () => { host.background?.watch(S.threadId && S.ready ? [...sessionIds()] : []); paintSubs(); };
+  const syncSubs = () => { host.background?.watch(S.threadId && S.ready ? [...stopScope.sessions()] : []); paintSubs(); };
   /** 作業ログの委譲カードを、Chats と同じ形（状態の印・経過・子の会話への矢印）に仕上げさせる。カードが DOM に入ってから 1 回にまとめる */
   let delegatesQueued = false;
   function paintDelegates() {
@@ -689,21 +719,49 @@ export function createThread(host) {
 
   // 送信の横の ■: bot が作業中（承認待ちを含む）の間だけ出す。押すとこのスレッドの bot の会話をすべて止める（channels.stopThread）
   let stopBusy = false;
-  function paintStop() {
+  function isWorking() {
     const th = S.thread;
     const sessions = sessionIds();
     const waiting = Array.from(host.state?.waitingCards?.values() ?? []).some(card => card.blocking && sessions.has(card.sessionId));
-    const working = waiting || th?.state === 'working'
+    return waiting || th?.state === 'working'
       || [...sessions].some(id => host.state?.runningIds?.has(id))
       || S.posts.some(post => post.turn?.botId && post.state === 'working' && !post.deletedAt);
-    composer.setStop({ show: working || stopBusy, disabled: stopBusy });
   }
-  async function stopThread() {
+  function paintStop() {
+    composer.setStop({ show: isWorking() || stopBusy, disabled: stopBusy });
+  }
+  /** ほかのホストの今の状態を読む待ちの上限（ms）。過ぎたら読めなかった扱いにして、印なしで止める（今までの動き） */
+  const STOP_READ_MS = 3000;
+  /**
+   * 確かめを開いた時に、ほかのホストのスレッドの今の状態（走っている応答の印・派生のスレッドの索引）をそのホストから読み直す。
+   * ほかのホストのスレッドは知らせが画面に届かず、開いたときの印のまま古くなる（古い印を付けて止めると、サーバーは「応答が替わった」と見て何も止めない）。
+   * 手元のスレッドは知らせで常に新しいので読み直さない（null）。読めなければ reject（呼び手は印なしで今の応答を止める）。
+   * 更新するのは印（liveSince）だけ。状態（working）まで入れ替えると、確かめを開いている間に ■ が消えて確かめが黙って閉じる
+   */
+  function readStopMark() {
+    const hostId = host.viewHostId?.();
+    if (!hostId || !S.threadId || !S.thread) return null;
+    const { channelId, threadId } = S;
+    return readRemoteStop({ invokeOn: host.invokeOn, hostId, channelId, threadId, timeoutMs: STOP_READ_MS }).then(({ liveSince, index }) => {
+      if (S.channelId !== channelId || S.threadId !== threadId || host.viewHostId?.() !== hostId || !S.thread) throw new Error('view changed');
+      remoteIndex = index ? { hostId, channelId, threads: index } : null;
+      S.thread.liveSince = liveSince;
+      syncSubs();            // 派生のスレッドの会話の子も見張りに入れる
+      return { ...liveSince };
+    });
+  }
+  /**
+   * mark = 確かめを開いた時に走っていた応答の印（開始時刻）。付けて送ると、確かめている間に応答が替わっていたら、
+   * サーバーは新しい応答を止めない（止めるものが無ければ何も残さず、成功で返す）。無ければ（確かめを通らない呼び出し）今のものを止める
+   */
+  async function stopThread(mark = null) {
     if (stopBusy || !S.threadId) return;
     stopBusy = true;
     paintStop();
     try {
-      await host.invoke('channels.stopThread', { channelId: S.channelId, threadId: S.threadId });
+      const out = await host.invoke('channels.stopThread', { channelId: S.channelId, threadId: S.threadId, ...(mark ? { turns: mark } : {}) });
+      // 何も止めなかった（確かめている間に応答が替わった・終わった）は、黙って閉じずに知らせる。返ったスレッドの今の状態で、替わったのか終わったのかを分ける
+      if (out?.stale) composer.say(t(staleNoticeKey(out, isWorking())));
     } catch (err) {
       composer.say(t('channels:thread.stopFailed', { error: err?.message ?? String(err) }));
     } finally {
@@ -883,7 +941,7 @@ export function createThread(host) {
     firstPost.show(); replyPosts.show();
     for (const row of replies.querySelectorAll('.th-branch')) row.remove();
     activity.replaceChildren(); rdiv.textContent = '';
-    stopBusy = false; composer.setStop();
+    stopBusy = false; remoteIndex = null; composer.setStop();
     nav.reset(); toc.reset();
     todo?.load(null);
     readSent = 0;

@@ -10,6 +10,9 @@ import { savedEvent } from '../saved-text.mjs';
 import { escText } from '../client-format.mjs';
 import { app } from '../client-app.mjs';
 
+// 中断の返事を失った後の読み直しが、口の返事待ちのまま残らない上限
+const RUNNING_REREAD_TIMEOUT_MS = 10_000;
+
 export function wireHosts({ protocolVersion }) {
   app.localRequestHost = app.requestHost;
   const canSendToRemoteHost = hostId => (command, args) => app.approvals.isReady(hostId)
@@ -101,6 +104,26 @@ export function wireHosts({ protocolVersion }) {
     });
   };
   app.requestHost = app.hostRouter.requestHost;
+  // 中断の返事が無かった後に、その会話を持つホストの running を読み直す。手元は通常の running 反映へ流し、
+  // ほかのホストは手元の稼働一覧を上書きせず、対象の会話の実行中・中断中とターンの印だけを直す
+  app.readRunning = async (sessionId) => {
+    const normalize = app.hostRouter.normalizeHost;
+    const target = normalize(app.hostRouter.knownHostOfSession(sessionId) ?? 'local');
+    const work = await app.hostRouter.requestHost('running', { hostId: target }, { timeoutMs: RUNNING_REREAD_TIMEOUT_MS });
+    if (target === 'local') {
+      const remoteRunning = [...app.state.runningIds].filter((id) => normalize(app.hostRouter.knownHostOfSession(id) ?? 'local') !== 'local');
+      app.applyRunning?.(work);
+      for (const id of remoteRunning) app.state.runningIds.add(id);
+      return work;
+    }
+    recordRemoteTurnMarks(target, work?.turns);
+    const turn = (work?.turns ?? []).find((x) => x?.sessionId === sessionId) ?? null;
+    if (turn) app.state.runningIds.add(sessionId); else app.state.runningIds.delete(sessionId);
+    if (turn?.stopping) app.state.stopping.add(sessionId); else app.state.stopping.delete(sessionId);
+    app.syncRunState?.();
+    app.activity?.sync?.();
+    return work;
+  };
   /** 止まっているクラウドを起こす（人が「起動する」を押したときだけ） */
   app.wakeHost = hostId => app.hostConnections.hostConnection(hostId).wake();
   app.hostTransport = {
@@ -109,6 +132,25 @@ export function wireHosts({ protocolVersion }) {
   };
   app.fetchHost = app.hostRouter.fetchForSession;
   addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
+}
+
+/**
+ * そのホストの running から、会話ごとの走っているターンの印（開始時刻）を覚える。ほかのホストの会話は手元の稼働（state.work.turns）へ入れないので、
+ * 中断の確かめが「開いた時の応答」を覚えるにはここから取る（web/interrupt.mjs の turnMarkHere）。印の形はホストの running のターン行の startedAt のまま。
+ * 今の running に無い会話の印は消す（終わった応答の印を残さない）。印の無い行は覚えない（印なし = 今までどおり今の応答を止める）
+ */
+function recordRemoteTurnMarks(hostId, turns) {
+  const marks = app.state.remoteTurnMarks;
+  if (!marks) return;
+  const seen = new Set();
+  for (const turn of Array.isArray(turns) ? turns : []) {
+    const id = turn?.sessionId;
+    if (typeof id !== 'string' || !id || seen.has(id)) continue;
+    seen.add(id);
+    if (typeof turn.startedAt === 'string' && turn.startedAt) marks.set(id, { hostId, startedAt: turn.startedAt });
+    else marks.delete(id);
+  }
+  for (const [id, mark] of marks) if (mark.hostId === hostId && !seen.has(id)) marks.delete(id);
 }
 
 /** 手元以外のホストの口から届いたフレーム。ready は口の中で処理済みで、手元の画面のリロードや設定の上書きを起こさない */
@@ -125,6 +167,7 @@ export function onRemoteHostMessage(hostId, m) {
     }
     // ホスト全体の一覧・設定・稼働状況は手元の状態を上書きしない。今開いている会話の実行中だけ追う
     if (ev.type === 'running') {
+      recordRemoteTurnMarks(hostId, ev.turns);
       if (app.hostRouter.currentHostId === hostId && app.state.current) {
         const active = Array.isArray(ev.turns) && ev.turns.some(turn => turn.sessionId === app.state.current);
         if (active) app.state.runningIds.add(app.state.current);

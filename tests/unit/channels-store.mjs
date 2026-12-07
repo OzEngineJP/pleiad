@@ -405,6 +405,34 @@ export default async function (t) {
     const fr = await failing.post({ channelId: fch.id, text: '起点' }, HUMAN);
     t.ok('止める口が失敗したら stopThread も失敗する（止まったと見せない）', (await failing.stopThread({ channelId: fch.id, threadId: fr.id }, HUMAN).then(() => 'ok', (e) => e.message)) === 'abort failed');
 
+    // 確かめている間に状況が変わった［止める］（turns = 確かめを開いた時のターンの印）: 止めるものが無ければ、止めた印も「中断しました」も残さない
+    const targetCalls = [];
+    let hasTargets = false;
+    const markSvcCalls = [];
+    const markSvc = makeService('stopmark', { emit: (e) => events.push(e), now: () => (clock += 10),
+      hooks: { stopTargets: async (a) => { targetCalls.push(a); return hasTargets; }, stopThread: async (a, by) => { markSvcCalls.push([a, by]); } } });
+    await markSvc.start();
+    const mkc = await markSvc.create({ name: 'stopmark' }, HUMAN);
+    const mkr = await markSvc.post({ channelId: mkc.id, text: '起点' }, HUMAN);
+    const postsBefore = (await markSvc.read({ channelId: mkc.id, threadId: mkr.id })).posts.length;
+    events.length = 0;
+    const nothingToStop = await markSvc.stopThread({ channelId: mkc.id, threadId: mkr.id, turns: { b_owl: 1000 } }, HUMAN);
+    const readAfter = await markSvc.read({ channelId: mkc.id, threadId: mkr.id });
+    t.ok('stopThread: 印を添えて、止めるものが無ければ何もしない（stopped を残さない・止める口へ渡さない・channelThread も「中断しました」も出さない）',
+      nothingToStop.stopped == null && (await markSvc.threads.get(mkc.id, mkr.id))?.stopped == null && markSvcCalls.length === 0 && types('channelThread').length === 0
+      && readAfter.posts.length === postsBefore && !readAfter.posts.some((p) => p.text === '中断しました')
+      && targetCalls.length === 1 && targetCalls[0].threadId === mkr.id && targetCalls[0].turns.b_owl === 1000, JSON.stringify([nothingToStop, markSvcCalls.length, readAfter.posts.length, postsBefore]));
+    t.ok('stopThread: 止めるものが無かったことは stale: true で返す（呼んだ画面が、黙って閉じずに「応答が替わった」と知らせられる）。返すのは今のスレッド', nothingToStop.stale === true && nothingToStop.threadId === mkr.id);
+    hasTargets = true;
+    const doStop = await markSvc.stopThread({ channelId: mkc.id, threadId: mkr.id, turns: { b_owl: 1000 } }, HUMAN);
+    t.ok('stopThread: 印を添えても、止めるものがあれば今までどおり止める（stopped を残し、止める口へ渡す）', doStop.stopped?.by?.kind === 'human' && markSvcCalls.length === 1 && types('channelThread').length === 1);
+    t.ok('stopThread: 止めたときは stale を付けない', doStop.stale === undefined);
+    hasTargets = false;
+    await markSvc.post({ channelId: mkc.id, threadId: mkr.id, text: '人がまた書く' }, HUMAN);
+    const targetsBefore = targetCalls.length;
+    const noMark = await markSvc.stopThread({ channelId: mkc.id, threadId: mkr.id }, HUMAN);
+    t.ok('stopThread: 印の無い呼び出しは止めるものを確かめず、今までどおり止める（デスクトップ・AI の操作はこちら）', targetCalls.length === targetsBefore && noMark.stopped?.by?.kind === 'human' && markSvcCalls.length === 2 && noMark.stale === undefined);
+
     // posted の後処理の失敗は投稿を巻き込まない
     const flaky = makeService('flaky', { now: () => (clock += 10), hooks: { posted: () => { throw new Error('dispatch down'); } } });
     await flaky.start();

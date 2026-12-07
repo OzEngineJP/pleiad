@@ -256,6 +256,9 @@ try {
   assert.deepEqual([m.w, m.h, m.svgW, m.svgH, m.text, m.label, m.title], [34, 34, 15, 15, '', '中断', '中断'], 'the main stop button has the same shape');
   shot('6-main-1280');
   clickOn('#abort', 'main stop');
+  await wait(() => evaluate(() => !!document.querySelector('dialog.abort-confirm[open]')), 'main stop asks first');
+  assert.equal(cmds('abort').filter(c => c.sessionId === slowSession).length, 0, 'nothing is sent for this session until the dialog is confirmed');   // 前の項目で子を止めた abort は数えない
+  clickOn('dialog.abort-confirm button.danger', 'confirm main stop');   // 中断は、中断していいか確かめてから止まる
   await wait(() => cmds('abort').some(c => c.sessionId === slowSession), 'main stop sends abort');
   console.log('PASS: the main stop button has the same shape and still sends abort');
   console.log('PASS');
