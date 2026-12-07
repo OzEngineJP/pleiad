@@ -19,28 +19,39 @@ type Layout = {
 
 export function createSidebarListSections(scroll: HTMLElement, connect: (face: 'chats' | 'channels', props: FrameSectionProps) => () => void, scrollTop: () => number = () => scroll.scrollTop) {
   let hadFocus = false;
-  function section(face: 'chats' | 'channels') {
-    return function SidebarList(props: FrameSectionProps) {
-      const host = useRef<HTMLDivElement>(null);
-      useLayoutEffect(() => {
-        const parent = scroll.parentNode;
-        const next = scroll.nextSibling;
-        const offset = scrollTop();
+  // 両方の面で同じ部品を使う。面ごとに別の部品にすると、切り替えのたびに一覧の要素（scroll）を
+  // ホストの div へ入れ直すことになり、その移動とスクロール位置の書き戻しがレイアウトを確定させる。
+  function SidebarList(props: FrameSectionProps) {
+    const host = useRef<HTMLDivElement>(null);
+    const face = props.face ?? 'chats';
+    const lastFace = useRef(face);
+    useLayoutEffect(() => {
+      const parent = scroll.parentNode;
+      const next = scroll.nextSibling;
+      const offset = scrollTop();
+      if (scroll.parentNode !== host.current) {
         host.current?.append(scroll);
         scroll.scrollTop = offset;
-        if (hadFocus) scroll.focus({ preventScroll: true });
-        return () => {
-          hadFocus = scroll.contains(document.activeElement);
-          const top = scrollTop();
-          parent?.insertBefore(scroll, next?.parentNode === parent ? next : null);
-          scroll.scrollTop = top;
-        };
-      }, []);
-      useLayoutEffect(() => connect(face, props), [props]);
-      return <div className="sidebar-frame-list" ref={host} />;
-    };
+      }
+      if (hadFocus) scroll.focus({ preventScroll: true });
+      return () => {
+        hadFocus = scroll.contains(document.activeElement);
+        const top = scrollTop();
+        parent?.insertBefore(scroll, next?.parentNode === parent ? next : null);
+        scroll.scrollTop = top;
+      };
+    }, []);
+    useLayoutEffect(() => {
+      const changed = lastFace.current !== face;
+      lastFace.current = face;
+      const focused = changed && scroll.contains(document.activeElement);
+      const stop = connect(face, props);
+      if (focused) scroll.focus({ preventScroll: true });
+      return stop;
+    }, [props]);
+    return <div className="sidebar-frame-list" ref={host} />;
   }
-  return { chats: section('chats'), channels: section('channels') };
+  return { chats: SidebarList, channels: SidebarList };
 }
 
 const skeletonWidths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]];
