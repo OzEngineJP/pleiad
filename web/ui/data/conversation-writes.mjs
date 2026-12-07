@@ -720,6 +720,7 @@ export function createMainConversationSelection(ports) {
     if (targetHost !== 'local') {
       const resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
       if (resolved && resolved.kind !== 'open') {
+        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') { sysCloudStopped(resolved.hostId ?? targetHost); return; }
         const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
         sys(html.t("chat.sys.historyFailed", { error: reason }));
         return;
@@ -793,6 +794,14 @@ export function createMainConversationSelection(ports) {
   /** モーダルの中身が読み直しを終えるのを待つ上限。これを越えたら待たずに終える（子のモーダルは開いたまま・検索の発言へは送らない） */
   const OPEN_SETTLE_MAX_MS = 3000;
 
+  /** 止まっているクラウドの会話を開けなかった。送れば起動することを伝え、「起動する」を出す（開いただけでは起こさない） */
+  function sysCloudStopped(hostId) {
+    const action = hostId && ports.wakeHost
+      ? { label: t('app.hostNotice.stopped.action'), onStart: () => ports.wakeHost(hostId) }
+      : null;
+    return sys(html.t('composer.place.cloudStopped'), action ? { action } : {});
+  }
+
   /**
    * 会話を開く入口。メインの画面に出るのは根の会話だけで、委譲の子（孫を含む）は依頼元の根の会話をメインに開き、その上のモーダルで出す
    * （子の行き先は web/child-route.mjs）。脇の検索・通知・スマホの通知・起動の復元・ロック待ち・代理送信・Channels・Chrome の窓から、ここを通る。
@@ -812,6 +821,7 @@ export function createMainConversationSelection(ports) {
     if (ports.resolveConversationTarget && (hostId !== null || issuerHostId !== null)) {
       const resolved = ports.resolveConversationTarget({ hostId, sessionId: id, issuerHostId });
       if (resolved.kind !== 'open') {
+        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') { sysCloudStopped(resolved.hostId ?? hostId ?? issuerHostId); return false; }
         const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
         sys(html.t("chat.sys.historyFailed", { error: reason }));
         return false;

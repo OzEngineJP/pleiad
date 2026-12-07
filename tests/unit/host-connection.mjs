@@ -96,6 +96,24 @@ export default async function (t) {
     t.ok('閉じると購読を外す', listener === null);
   }
 
+  // ---- PC が土台のときの、動いているクラウドの行（PC の口をクラウドの口として使わせない）
+  {
+    const plus = fakeLink({
+      status: { state: 'ready', host: { id: 'pc1', kind: 'pc' } },
+      hosts: [{ id: 'pc1', kind: 'pc', status: 'online' }, { id: 'cloud1', kind: 'cloud', status: 'online' }],
+      subscribeStatus: () => () => {},
+    });
+    const hosts = createHostConnections({ local: plus, plus });
+    const cloud = hosts.hostConnection('cloud1');
+    t.ok('PC が土台でも、動いているクラウドの行は ready に見える（選べる）', cloud.state === HOST_READY);
+    await settle();
+    t.ok('土台でないクラウドの行は、capabilities を PC から読まない', cloud.capabilities === null);
+    const e = await cloud.request('sessions.list', {}).then(() => null, (err) => err);
+    t.ok('土台でないクラウドの行への送りは失敗し、PC の口に届かない',
+      e?.hostId === 'cloud1' && e.state === 'error' && e.code === 'not-base-host' && plus.sent.length === 0);
+    hosts.closeAll();
+  }
+
   // ---- ほかの PC（plus.openConnection）
   {
     let onState = null;

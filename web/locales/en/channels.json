@@ -58,8 +58,9 @@
     "routinesEmpty": "No routines yet",
     "routinesFailed_one": "{{count}} failed",
     "routinesFailed_other": "{{count}} failed",
-    "botState": { "idle": "Idle", "working": "Working", "waiting": "Waiting on you", "resting": "Resting" },
+    "botState": { "idle": "Idle", "working": "Working", "waiting": "Waiting on you", "restingShort": "Resting until {{time}}", "resting": "Resting" },
     "openDm": "Open DM",
+    "wakeBot": "Resume",
     "openBot": "Open bot page",
     "dm": "DM",
     "home": "Chats",
@@ -218,7 +219,8 @@
     "composer": {
       "placeholder": "Reply in thread",
       "working": "Reply in thread · reaches {{name}} even while it works",
-      "to": "Reply in thread · goes to {{name}}"
+      "to": "Reply in thread · goes to {{name}}",
+      "resting": "Reply in thread · {{name}} is resting until {{time}}"
     },
     "stopFailed": "Could not stop: {{error}}",
     "titleNoSession": "No bot conversation in this thread yet",
@@ -231,6 +233,9 @@
     "nameLabel": "Name",
     "namePlaceholder": "Name (e.g. Owl)",
     "openDm": "Open DM",
+    "wake": "Resume",
+    "woke": "{{bot}} resumed",
+    "wakeFailed": "No candidate is usable yet",
     "createButton": "Create",
     "onboard": { "next": "Next", "back": "Back" },
     "color": { "title": "Color", "blue": "Blue", "orange": "Orange", "green": "Green", "pink": "Pink", "purple": "Purple", "yellow": "Yellow", "teal": "Teal", "red": "Red" },
@@ -289,8 +294,7 @@
       "working": "Working",
       "waiting": "Waiting for you",
       "idle": "Idle",
-      "resting": "Resting",
-      "restingUntil": "Resting until about {{time}} because of its usage limit"
+      "restingShort": "Resting until {{time}}"
     },
     "saveFailed": "Couldn’t save: {{error}}",
     "createFailed": "Couldn’t create it: {{error}}",

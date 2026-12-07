@@ -631,6 +631,21 @@
       "input": "3fb2d43109c3"
     },
     {
+      "id": "bots.wake",
+      "risk": "human-only",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "60c4ee0a393f"
+    },
+    {
       "id": "brain.beat",
       "risk": "write",
       "riskOf": true,

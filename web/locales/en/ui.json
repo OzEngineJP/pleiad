@@ -2857,6 +2857,7 @@
       "placeholderTouch": "Write a message",
       "editorLabel": "Message",
       "connecting": "Connecting…",
+      "starting": "Starting…",
       "historyNotLoaded": "The history isn't loaded yet, so this can't be sent.",
       "historyRetry": "Load again"
     },
@@ -3095,7 +3096,7 @@
     "hostNotice": {
       "starting": { "title": "Starting the cloud host…" },
       "connecting": { "title": "Connecting…" },
-      "stopped": { "title": "The cloud host is stopped", "body": "No PC is available, so the cloud host has to start before you can use it.", "action": "Start it" },
+      "stopped": { "title": "The cloud host is stopped", "body": "Sending starts it. To read past conversations first, press \"Start it\".", "action": "Start it" },
       "capacity": { "title": "Can't start the cloud host right now", "body": "There's no room for another one. Try starting it again in a little while.", "action": "Start it again" },
       "credit": { "title": "Can't start the cloud host", "body": "This organization is out of credits. Ask an organization admin to add more.", "action": "Start it again" },
       "hostLimit": { "title": "Can't start the cloud host", "body": "This organization is already using as many hosts as it can at once. Stop a host you no longer use, then start it again.", "action": "Start it again" },
@@ -3957,9 +3958,11 @@
     "waitReply": "Waiting to be sent — sends automatically when the current reply finishes",
     "waitOrder": "Waiting to be sent — sends after the previous message is sent",
     "waitResting": "Waiting to be sent — sends automatically when the usage-limit rest ends",
+    "waitRestingAt": "Waiting to be sent — sends automatically when the rest ends around {{time}}",
     "preparing": "Preparing to send",
     "unknownHint": "Check the conversation. Resending may deliver the same instruction twice.",
     "retry": "Resend",
+    "sendNow": "Send now",
     "cancel": "Cancel"
   },
   "onboarding": {

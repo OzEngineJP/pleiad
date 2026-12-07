@@ -89,6 +89,9 @@ function createRemoteHosts(deps) {
   const MAX_HTTP_BYTES = maxHttpBytes;
   const HTTP_TIMEOUT_MS = httpTimeoutMs;
   let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null, windowOpenProbe = null;
+  // Plus の一覧（GET）から覚えたクラウドのホストの ID。settings.cloudHostId をまだ書いていない人でも、
+  // 止まったクラウドを「止まったクラウド」として選べるようにする（覚えるだけで、起こす op は呼ばない）
+  let knownCloudHostId = null;
 
   const embeddedSenders = new Map(); // webContents -> { hosts: Set<hostId>, detach(): void }
 
@@ -333,10 +336,26 @@ function createRemoteHosts(deps) {
     throw Object.assign(new Error('cloud host is unavailable'), { code: 'cloud-unavailable', reason: 'unavailable' });
   }
 
+  /** Plus のホストの一覧から、クラウドのホストの ID を覚える（起こさない） */
+  function rememberCloudHostId(hosts) {
+    const cloud = (Array.isArray(hosts) ? hosts : []).find(h => h?.kind === 'cloud' && HOST_ID.test(h?.hostId ?? ''));
+    if (cloud) knownCloudHostId = cloud.hostId;
+    return knownCloudHostId;
+  }
+
+  /** このデスクトップのクラウドのホストの ID（設定 → 一覧で覚えたもの） */
+  function cloudHostIdNow() {
+    return readRemoteSettings(remoteDir).cloudHostId ?? knownCloudHostId;
+  }
+
   /** この hostId がクラウドのホストなら、必要な起こす・許可を済ませてから true。違えば false */
   async function ensureCloudHost(hostId, { wake = false } = {}) {
-    const settings = readRemoteSettings(remoteDir);
-    if (settings.cloudHostId === hostId) {
+    let cloudId = cloudHostIdNow();
+    if (!cloudId && workerRequest) {
+      // まだ覚えていない: 一覧を読むだけ（GET）で確かめる。起こさない
+      try { cloudId = rememberCloudHostId((await workerRequest('plus-hosts', { fresh: false }))?.hosts); } catch {}
+    }
+    if (cloudId === hostId) {
       await prepareCloudHost(hostId, { wake });
       return true;
     }
@@ -355,6 +374,7 @@ function createRemoteHosts(deps) {
     if (workerRequest) {
       try { plusRes = await workerRequest('plus-hosts', { fresh }); } catch {}
     }
+    rememberCloudHostId(plusRes?.hosts);
     return {
       use: plusUse,
       ok: plusRes ? plusRes.ok !== false : false,
@@ -380,6 +400,7 @@ function createRemoteHosts(deps) {
       try { plusRes = await workerRequest('plus-hosts', { fresh }); }
       catch {}
     }
+    rememberCloudHostId(plusRes?.hosts);
     const result = [];
     const seenHostIds = new Set();
 
@@ -612,7 +633,7 @@ function createRemoteHosts(deps) {
     const { attachRemoteAgentBridge } = require('./remote-agent-bridge.cjs');
     agentBridge = attachRemoteAgentBridge(worker, {
       getDevice: device, log: line => console.warn('[remote-agent]', line),
-      hostExtras: hostId => (readRemoteSettings(remoteDir).cloudHostId === hostId ? { cloud: true } : {}),
+      hostExtras: hostId => (cloudHostIdNow() === hostId ? { cloud: true } : {}),
       logDeliveryFailure: () => {
         if (worker.connected === false) desktopLog?.info('remote agent: host state delivery skipped while server link is disconnected');
         else desktopLog?.warn('remote agent: could not send host state to server');

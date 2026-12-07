@@ -10,6 +10,7 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { createInboxStore } from '../../core/bots/inbox.mjs';
 import { createDispatcher, PLACEHOLDER, PROGRESS_MIN_CHARS, progressBody } from '../../core/bots/dispatch.mjs';
 import { createDevinMapper } from '../../core/backends/devin-normalize.mjs';
+import { createResting } from '../../core/bots/resting.mjs';
 import { createGrokMapper } from '../../core/backends/grok-normalize.mjs';
 
 export const name = 'bot-dispatch';
@@ -1974,34 +1975,46 @@ export default async function (t) {
         t.ok('上限: その bot は解除の時刻まで休憩中（bots.overview の restingUntil の元）', w.d.restingUntil(owl) === resetsAt);
         // 完了通知・sessions.send を休みが明けるまで始めない判定（Issue #329）。会話の実際の動かし方で枠を見る（別の候補の会話は休んでいない）
         t.ok('上限: 休憩中の枠に乗っている bot の会話は restingSession が解除の時刻を返す', (await w.d.restingSession('s1')) === resetsAt && (await w.d.restingSession('nobody')) === null);
+        // 休憩は bot ごと（候補の backend:model ではなく bot の id で持つ）。会話の backend・model を変えても休みは残る
         const sessionOfS1 = { ...w.sessions.s1 };
         Object.assign(w.sessions.s1, { backend: 'antigravity', model: 'other-model-not-resting' });
-        t.ok('上限: 別の枠（別のモデル）の会話は休んでいない', (await w.d.restingSession('s1')) === null);
+        t.ok('上限: 休憩は bot ごと（会話の backend・model を変えても休みは残る）', (await w.d.restingSession('s1')) === resetsAt);
         Object.keys(w.sessions.s1).forEach((key) => delete w.sessions.s1[key]); Object.assign(w.sessions.s1, sessionOfS1);
         w.turns.delete('s1');
         const before = w.started.length;
         await w.d.onPosted({ ...w.posts[1], id: 'p_rest1', text: '@Owl まだ？', mentions: ['b_1'] }, w.channel);
         await tick();
-        t.ok('上限: 休憩中の @ は配らない（依頼は預からない）。上限の知らせを出したスレッドには重ねない', w.started.length === before && !(await w.d.inbox.list({ sessionId: 's1' })).some((i) => i.postId === 'p_rest1')
-          && w.posts.filter((p) => String(p.text).includes('使用量の上限')).length === 1);
+        const queued = await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' });
+        t.ok('上限: 休憩中の @ は捨てずに送信待ちにする（配らない・inbox には入れない・上限の知らせは重ねない）', w.started.length === before
+          && !(await w.d.inbox.list({ sessionId: 's1' })).some((i) => i.postId === 'p_rest1')
+          && queued.items.some((x) => x.postId === 'p_rest1' && x.resting && x.until === resetsAt)
+          && w.posts.filter((p) => String(p.text).includes('使用量の上限')).length === 1, JSON.stringify(queued));
         const other = { id: 'p_other', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '@Owl 別件', mentions: ['b_1'], at: 9000, reactions: {} };
         w.posts.push(other);
         await w.d.onPosted(other, w.channel);
         await w.d.onPosted({ ...other, id: 'p_other2', threadId: 'p_other', text: '@Owl もう一度' }, w.channel);
         await tick();
-        const restNotes = w.posts.filter((p) => String(p.text).includes('届けていません'));
-        t.ok('上限: 休憩中の @ には、その場所（スレッド）へ 1 回だけ Pleiad のお知らせを出す', restNotes.length === 1 && restNotes[0].threadId === 'p_other' && w.started.length === before, JSON.stringify(restNotes));
+        const otherQueued = await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_other' });
+        t.ok('上限: 休憩中の @ はスレッドごとに送信待ちになる（「届けていません」の知らせは出さない）',
+          otherQueued.items.some((x) => x.postId === 'p_other2' && x.resting) && !w.posts.some((p) => String(p.text).includes('届けていません')) && w.started.length === before, JSON.stringify(otherQueued));
+        // 休憩中は @ で候補を試さない（試すのは［再開］）
         owl.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
         let routed = false;
         w.d.bots.routeSession = async () => { routed = true; return null; };
         await w.d.onPosted({ ...other, id: 'p_other3', threadId: 'p_other', text: '@Owl 予備候補を確認' }, w.channel);
-        t.ok('上限: 休憩中でも予備候補を確認し、候補が尽きていれば同じ場所に知らせを重ねない',
-          routed && w.posts.filter((p) => String(p.text).includes('届けていません')).length === 1);
+        t.ok('上限: 休憩中の @ では候補を試さない（送信待ちにするだけ）', !routed);
         delete owl.routing;
+        delete w.d.bots.routeSession;
+        // 送信待ちの取り消しは休憩中のものも外せる
+        await w.d.withdrawPending({ channelId: 'c_1', postId: 'p_other2' });
+        await w.d.withdrawPending({ channelId: 'c_1', postId: 'p_other3' });
+        await w.d.withdrawPending({ channelId: 'c_1', postId: 'p_other' });
+        const afterWithdraw = await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_other' });
+        t.ok('上限: 休憩中の送信待ちは［取り消す］で外せる', afterWithdraw.items.length === 0, JSON.stringify(afterWithdraw));
         await w.d.turnExtras(w.turn);
         w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '復帰しました。' });
         await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
-        t.ok('同じモデルの成功ターンがあれば、誤って残った休みを解除する', w.d.restingUntil(owl) === null);
+        t.ok('成功したターンがあれば、誤って残った休みを解除する', w.d.restingUntil(owl) === null);
         // bot が何か書いた後に上限で終わったら、書いた分は残す
         const k = world('plain');
         await k.d.turnExtras(k.turn);
@@ -2011,6 +2024,115 @@ export default async function (t) {
         const kept = k.posts.find((p) => p.turn);
         t.ok('上限: bot が書いた分は残し、解除の時刻が分からなければ時刻なしで知らせる（休憩中にはしない）', kept.text === '途中まで書いた返事です。' && kept.state === 'stopped'
           && k.posts.some((p) => String(p.text).includes('しばらく答えられません')) && k.d.restingUntil(await k.d.bots.get({ botId: 'b_1' })) === null, JSON.stringify(k.posts.map((p) => [p.text, p.state])));
+      }
+      // ［再開］: 候補が使えれば休みを解いて送信待ちを送る。全部上限なら休んだまま時刻を求め直す。使用量を読めない候補しか無ければ 1 回試す
+      {
+        const w = world('plain');
+        await w.d.turnExtras(w.turn);
+        const resetsAt = Date.now() + 3 * 3600_000;
+        w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt } });
+        await tick();
+        w.turns.delete('s1');
+        const pWait = { ...w.posts[1], id: 'p_wait', text: '@Owl あとで', mentions: ['b_1'] };
+        w.posts.push(pWait);
+        await w.d.onPosted(pWait, w.channel);
+        await tick();
+        const stopped = w.started.length;
+        let refreshed = 0;
+        w.host.refreshBotRouting = async () => { refreshed++; };
+        w.host.botSlots = { next: async () => ({ target: null, until: resetsAt + 1000 }) };
+        const still = await w.d.wakeBot('b_1');
+        t.ok('［再開］: 全部上限なら休んだまま、時刻は候補の記録から求め直す（使用量も読み直す）',
+          still.woke === false && still.restingUntil === resetsAt + 1000 && w.started.length === stopped && refreshed === 1
+          && (await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_wait'), JSON.stringify(still));
+        w.host.botSlots = { next: async () => ({ target: { backend: 'fake', model: '' } }) };
+        const woke = await w.d.wakeBot('b_1');
+        await until(() => w.started.length > stopped, { label: '休みが明けたら送信待ちを送る' });
+        t.ok('［再開］: 使える候補があれば休みを解き、送信待ちの @ を自動で送る',
+          woke.woke === true && woke.restingUntil === null
+          && !(await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_wait'), JSON.stringify(woke));
+      }
+      {
+        const w = world('plain');
+        await w.d.turnExtras(w.turn);
+        w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3 * 3600_000 } });
+        await tick();
+        w.turns.delete('s1');
+        const pTry = { ...w.posts[1], id: 'p_try', text: '@Owl 試して', mentions: ['b_1'] };
+        w.posts.push(pTry);
+        await w.d.onPosted(pTry, w.channel);
+        await tick();
+        const stopped = w.started.length;
+        let refreshed = 0;
+        w.host.refreshBotRouting = async () => { refreshed++; };
+        w.host.botSlots = { next: async () => ({ target: null, until: null, unknown: true }) };
+        const res = await w.d.wakeBot('b_1');
+        await until(() => w.started.length > stopped, { label: '読めない候補で 1 回試す' });
+        t.ok('［再開］: 使用量を読めない候補しか無ければ、そこで 1 回だけ試す（使用量も読み直す）', res.woke === true && res.restingUntil === null && refreshed === 1, JSON.stringify(res));
+      }
+      // 二重送り: ［再開］と使用量の読み直しが同時に来ても、同じ送信待ちは 1 回だけ送る
+      {
+        const w = world('plain');
+        await w.d.turnExtras(w.turn);
+        w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3 * 3600_000 } });
+        await tick();
+        w.turns.delete('s1');
+        const pWait = { ...w.posts[1], id: 'p_wait', text: '@Owl もう一度', mentions: ['b_1'] };
+        w.posts.push(pWait);
+        await w.d.onPosted(pWait, w.channel);
+        await tick();
+        const stopped = w.started.length;
+        // 候補の読みを少し遅らせ、3 つの入口が同じ休みの解ける瞬間に重なるようにする
+        w.host.botSlots = { next: async () => { await sleep(20); return { target: { backend: 'fake', model: '' } }; } };
+        await Promise.all([w.d.wakeBot('b_1'), w.d.wakeBot('b_1'), w.d.recheckResting({ refresh: true })]);
+        await until(() => w.started.length > stopped, { label: '送信待ちを 1 回送る' });
+        await tick();
+        t.ok('二重送り: ［再開］と使用量の読み直しが同時に来ても、同じ送信待ちは 1 回だけ送る',
+          w.started.length === stopped + 1
+          && !(await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_wait'),
+          JSON.stringify(w.started.slice(stopped)));
+      }
+      // 使用量を読み直したら、休憩中の bot の候補も見直す（古い読みで休んだままにしない）
+      {
+        const w = world('plain');
+        await w.d.turnExtras(w.turn);
+        w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3 * 3600_000 } });
+        await tick();
+        w.host.botSlots = { next: async () => ({ target: { backend: 'fake', model: '' } }) };
+        await w.d.recheckResting({ refresh: true });
+        t.ok('使用量を読み直して候補が使えれば、休みを自動で解く', w.d.restingUntil(await w.d.bots.get({ botId: 'b_1' })) === null);
+      }
+      // 起動の見直し: 休みの時刻は、最後に尽きた候補ではなく、候補ごとの上限の記録から一番早いものを求める
+      {
+        const w = world('plain');
+        await w.d.turnExtras(w.turn);
+        w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3 * 3600_000 } });
+        await tick();
+        const earlier = Date.now() + 600_000;
+        w.host.botSlots = { next: async () => ({ target: null, until: earlier }) };
+        await w.d.recheckResting({ keep: true });
+        t.ok('起動の見直し: 休みの時刻は候補ごとの上限の記録から求め直す（最後に尽きた候補の時刻ではない）',
+          w.d.restingUntil(await w.d.bots.get({ botId: 'b_1' })) === earlier);
+      }
+      // 休憩と送信待ちはファイルに残る（開き直しても同じ。時刻は候補の記録から求め直したもの）
+      {
+        const dir = path.join(tmp, 'resting-unit');
+        const r1 = createResting({ dir, now: () => 1000 });
+        r1.rest({ id: 'b_1' }, 5000);
+        r1.queue({ botId: 'b_1', channelId: 'c_1', threadId: 't_1', postId: 'p_1', replyFrom: 'b_2' });
+        await r1.flush();
+        const r2 = createResting({ dir, now: () => 1000 });
+        t.ok('休憩・送信待ち・送信元はファイルに残る（開き直しても同じ）',
+          r2.until({ id: 'b_1' }) === 5000 && r2.waiting({ botId: 'b_1' })[0]?.postId === 'p_1' && r2.waiting({ botId: 'b_1' })[0]?.replyFrom === 'b_2');
+        r2.setUntil({ id: 'b_1' }, 3000);
+        await r2.flush();
+        const r3 = createResting({ dir, now: () => 1000 });
+        t.ok('候補の記録から求めた時刻で開き直す（前の時刻を引きずらない）', r3.until({ id: 'b_1' }) === 3000);
       }
       // 本文が使用量の上限の 1 文だけのターン（Antigravity が上限を本文の 1 行で返す。Issue #329）は、その文を bot の返事として投稿しない。上限の知らせと休憩は出す
       {

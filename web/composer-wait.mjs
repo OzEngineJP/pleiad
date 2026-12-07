@@ -27,14 +27,15 @@
  */
 export function createComposerWait({ box, prompt, send, note, busyLine, busyText, t, runMark, onChange = () => {},
   delay = 150, setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let mode = null;          // null | 'access' | 'connect' | 'failed'
+  let mode = null;          // null | 'access' | 'connect' | 'starting' | 'failed'
   let lockedFailure = false;
   let busyTimer = null;
   let sendTitle = null;     // failed の間に差し替える前の title
   let held = null;          // hold() の { text, actions }。読み込みの失敗の一行が優先し、それが消えたら出し直す
   let heldTitle = null;     // hold の間に差し替える前の送信の title
+  let offConnectStatus = null; // 初回の接続待ちの間だけ見る Plus の状態の購読
 
-  const syncReadOnly = () => { prompt.readOnly = mode === 'access' || mode === 'connect' || mode === 'failed' && lockedFailure; };
+  const syncReadOnly = () => { prompt.readOnly = mode === 'access' || mode === 'connect' || mode === 'starting' || mode === 'failed' && lockedFailure; };
 
   function clearBusy() {
     clearTimer(busyTimer); busyTimer = null;
@@ -74,7 +75,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     return b;
   }
 
-  /** 書いても保てない間。access は会話へのアクセス確認、connect は初回の接続待ち */
+  /** 書いても保てない間。access は会話へのアクセス確認、connect は初回の接続待ち、starting はクラウドの起動待ち */
   function busy(kind) {
     clearFailed();
     clearBusy();
@@ -82,7 +83,8 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     syncReadOnly();
     box.setAttribute('aria-busy', 'true');
     if (kind === 'access') { onChange(); return; }
-    busyText.textContent = t('chat.composer.connecting');
+    // i18n-dynamic: chat.composer.
+    busyText.textContent = t(kind === 'starting' ? 'chat.composer.starting' : 'chat.composer.connecting');
     // 読み上げは箱の aria-busy と、欄の説明（待機文言）で伝える
     prompt.setAttribute('aria-describedby', busyText.id);
     busyTimer = setTimer(() => {
@@ -98,6 +100,20 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     paintHeld();
     onChange();
   }
+
+  /**
+   * 初回の接続待ちの間、Plus の状態を見る。クラウドが止まっていて使える PC も無いときは、
+   * 送れば起こすので欄を書けるようにする（開いただけでは起こさない）
+   */
+  function releaseConnect(status) {
+    if (status?.state === 'cloud-stopped' && mode === 'connect') idle();
+  }
+  function watchConnect(plusHost) {
+    if (!plusHost || offConnectStatus) return;
+    offConnectStatus = plusHost.subscribeStatus?.(releaseConnect) ?? null;
+    releaseConnect(plusHost.status);
+  }
+  function unwatchConnect() { offConnectStatus?.(); offConnectStatus = null; }
 
   /** 待ちを解く。失敗の表示も消す */
   function idle() {
@@ -166,7 +182,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
   }
 
   return {
-    busy, idle, failed, hold, release, point, focusAction,
+    busy, idle, failed, hold, release, point, focusAction, watchConnect, unwatchConnect,
     /** 設定を保存できず送らせない間 */
     get held() { return Boolean(held); },
     get mode() { return mode; },
