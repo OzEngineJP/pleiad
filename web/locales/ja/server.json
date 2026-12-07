@@ -1190,7 +1190,8 @@
     "presentNoTime": "提示された成果物の時刻がなく分岐点を特定できません。末尾から分岐してください",
     "toolRunning": "選択範囲に実行中のツールがあります。完了済みの発言から分岐してください",
     "backendMismatch": "会話のバックエンドが一致しません",
-    "historyUnreadable": "実行後の履歴を読み出せませんでした。ネイティブの履歴を確認してください"
+    "historyUnreadable": "実行後の履歴を読み出せませんでした。ネイティブの履歴を確認してください",
+    "transcriptRescued": "Claude Code の会話の記録が見つからなかったため（30 日を過ぎると Claude Code が消します）、Pleiad の記録から組み立て直して続けました。"
   },
   "tasks": {
     "interruptedByRestart": "Pleiad が再起動したため中断しました。実際の変更を確認してから追加指示してください"

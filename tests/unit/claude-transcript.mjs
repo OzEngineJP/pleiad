@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
-import { createTranscriptReader, feedBufferLines } from '../../core/backends/claude-transcript.mjs';
+import { createTranscriptReader, statTranscriptFile, feedBufferLines } from '../../core/backends/claude-transcript.mjs';
 import { parseSessionTranscript, mergeQueuedCommands, transcriptToMessages, createSubagentParser, invalidSubagentTranscript } from '../../core/backends/claude-normalize.mjs';
 import { classifySystemMessages } from '../../core/system-messages.mjs';
 import { backend } from '../../core/backends/claude.mjs';
@@ -55,6 +55,28 @@ export default async function (t) {
     ];
     const text = jsonl(rows) + '{"type":"assistant"'; // 書きかけの末尾
     await fs.writeFile(file, text);
+    const projectsRoot = path.join(dir, 'projects');
+    const missingId = '00000000-1111-4111-8111-000000000099';
+    const brokenId = '00000000-1111-4111-8111-000000000098';
+    await fs.writeFile(path.join(project, `${brokenId}.jsonl`), '{"broken"\n');
+    assert.equal((await statTranscriptFile(projectsRoot, missingId)).state, 'missing');
+    assert.equal((await statTranscriptFile(projectsRoot, brokenId)).state, 'present');
+    assert.equal(await backend.transcriptFileMissing(missingId), true);
+    assert.equal(await backend.transcriptFileMissing(ID), false);
+    assert.equal(await backend.transcriptFileMissing(brokenId), false);
+    const cachedId = '00000000-1111-4111-8111-000000000097';
+    const cachedFile = path.join(project, `${cachedId}.jsonl`);
+    await fs.writeFile(cachedFile, '{}\n');
+    assert.equal(await backend.transcriptFileMissing(cachedId), false);
+    await fs.rm(cachedFile);
+    assert.equal(await backend.transcriptFileMissing(cachedId), true);
+    const deniedStat = code => ({ ...fs, stat: async (target) => {
+      if (String(target).endsWith(`${brokenId}.jsonl`)) throw Object.assign(new Error(code), { code });
+      return fs.stat(target);
+    } });
+    assert.equal((await statTranscriptFile(projectsRoot, brokenId, { io: deniedStat('EBUSY') })).state, 'unknown');
+    assert.equal((await statTranscriptFile(projectsRoot, brokenId, { io: deniedStat('EACCES') })).state, 'unknown');
+    t.ok('transcript の有無は stat で返し、解析できない本文・EBUSY・EACCES を欠損と混同しない', true);
     const read = make();
     const [snapshot, concurrent] = await Promise.all([read(ID), read(ID)]);
     assert.deepEqual(snapshot.entries, await getSessionMessages(ID));
