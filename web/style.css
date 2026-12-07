@@ -2164,7 +2164,7 @@ main.dropping #log{background:var(--surface-1)}
 .next-handoff dl>div{display:contents}
 .next-handoff dt{white-space:nowrap}
 .next-handoff dd{margin:0;color:var(--ink)}
-.settings-error{font-size:var(--fs-s);font-weight:600;color:var(--ink);margin-bottom:8px}
+.settings-error{font-size:var(--fs-s);font-weight:600;color:var(--ink);margin-bottom:8px;padding:0 6px}
 .settings-error:empty{display:none}
 .draft-saved:empty{display:none}
 /* 下書きを保存できなかった一行（700px 以下だけ。上の「狭い画面」）。字は本文色、「再試行」は字だけの青 */
