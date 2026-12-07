@@ -1,4 +1,4 @@
-// 脇の木の「ホストで絞る」（U-4-3）。既定（デスクトップ = この PC・ブラウザー = すべて）・端末ごとの保存・
+// 脇の木の「ホストで絞る」（U-4-3）。既定（どの端末もこの端末のホスト = local）・端末ごとの保存・
 // 行に添えるホスト名・絞っているときの届かないホストの 1 行を、web/side.mjs を dom-stub で描いて確かめる。
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
@@ -103,33 +103,43 @@ function mountFilter(seen) {
 }
 
 export default async function (t) {
-  // ---- ブラウザー・携帯: 既定はすべて。2 つ以上のホストのときだけ選択肢と行の添え字が出る
+  // ---- ブラウザー・携帯: PC と同じ既定（この端末がつないでいるホスト "local"）。行の添え字は絞っていないときだけ
   const browser = installDom();
   try {
     const seen = {};
     const side = createSide({ mountSidebarFilter: mountFilter(seen) });
     side.setDirectory({ hosts: HOSTS, channels: CHANNELS, bots: BOTS });
-    t.ok('ブラウザーでは既定で全ホストを通す', side.hostPass('local') && side.hostPass('studio'));
-    t.ok('まだ選んでいないので、絞り込みの条件にホストは入らない',
-      side.filter.host === undefined && !seen.value.value.some((c) => c.kind === 'host'));
+    t.ok('ブラウザーでも既定でこの端末のホストだけを通す', side.hostPass('local') && !side.hostPass('studio'));
+    t.ok('まだ選んでいなくても、既定のホストを絞り込みの条件に出す',
+      side.filter.host === undefined && seen.value.value.some((c) => c.kind === 'host' && c.values[0] === 'local'));
     t.ok('2 つ以上のホストがあるときだけ、絞り込みの選択肢にホストが加わる', seen.value.kinds.some((k) => k.id === 'host'));
     side.setFace('channels');
     side.render([], { statuses: [{ status: 'A' }], threads: [] });
     const root = browser.els.get('groups');
-    const localTitle = find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'dev');
-    const remoteTitle = find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'design');
-    t.ok('絞っていないときは、行の見出しにホスト名を添える（この PC と、ほかのホスト）',
-      localTitle?.dataset.host === translate('sidebar.filter.thisPc') && remoteTitle?.dataset.host === 'Studio',
-      `${localTitle?.dataset.host} / ${remoteTitle?.dataset.host}`);
-    t.ok('読み上げの名前にもホスト名を入れる', remoteTitle?.getAttribute('aria-label') === 'design, Studio', remoteTitle?.getAttribute('aria-label'));
+    const titles = () => ({
+      local: find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'dev'),
+      remote: find(root, (n) => n.classList.contains('grp-name') && n.textContent === 'design'),
+    });
+    const before = titles();
+    t.ok('既定ではこの端末のホストの行だけを描き、その行に札を付けない',
+      Boolean(before.local) && !before.local.dataset.host && !before.remote,
+      `${before.local?.dataset.host} / ${before.remote?.dataset.host}`);
+    seen.value.onChange([]);   // ホストの条件を外して「すべて」に戻す
+    side.render([], { statuses: [{ status: 'A' }], threads: [] });
+    const after = titles();
+    t.ok('すべてに戻すと、ほかのホストの行にだけ札を付ける',
+      !after.local?.dataset.host && after.remote?.dataset.host === 'Studio',
+      `${after.local?.dataset.host} / ${after.remote?.dataset.host}`);
+    t.ok('読み上げの名前にもホスト名を入れる', after.remote?.getAttribute('aria-label') === 'design, Studio', after.remote?.getAttribute('aria-label'));
     const suffixes = [];
     walk(root, (n) => { if (n.classList.contains('host-suffix')) suffixes.push(n.textContent); });
-    t.ok('bot の行にも同じホスト名を添える', suffixes.includes(translate('sidebar.filter.thisPc')) && suffixes.includes('Studio'), JSON.stringify(suffixes));
+    t.ok('bot の行にも同じホスト名を添え、この端末のホストには付けない',
+      !suffixes.includes(translate('sidebar.filter.thisPc')) && suffixes.includes('Studio'), JSON.stringify(suffixes));
   } finally {
     browser.restore();
   }
 
-  // ---- デスクトップ: 既定はこの PC だけ。この PC の行にはホスト名を添えない
+  // ---- デスクトップ版（plyDesktop）でも同じ既定。この PC の行にはホスト名を添えない
   const desktop = installDom({}, { desktop: true });
   try {
     const seen = {};
@@ -234,13 +244,16 @@ export default async function (t) {
   try {
     const opened = [];
     const menuContexts = new Map();
+    const seen = {};
     const side = createSide({
+      mountSidebarFilter: mountFilter(seen),
       onOpenChannel: (id, hostId) => opened.push({ id, hostId }),
       onThreadFolderMenu: (ctx) => menuContexts.set(ctx.channel.id, ctx),
     });
     const archivedRemote = { id: 'c3', kind: 'channel', name: 'old-design', hostId: 'studio', archivedAt: 100 };
     side.setDirectory({ hosts: HOSTS, channels: [...CHANNELS, archivedRemote], bots: BOTS });
     side.setFace('channels');
+    seen.value.onChange([]);   // ほかのホストの行も描く（既定はこの端末のホストだけ）
     side.render([], { statuses: [], threads: [] });
     const root = menuEnv.els.get('groups');
     const triggerMenu = (label) => {

@@ -460,23 +460,23 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   // ---- ホスト（U-4-3）-----------------------------------------------------
   // 複数のホストの持ち物を 1 つの一覧に混ぜて出す。絞り込みの値は端末ごとに覚える。
-  // filter.host: undefined = 人がまだ選んでいない（デスクトップはこの PC、ブラウザー・携帯はすべて）・null = すべて・文字列 = そのホスト
+  // filter.host: undefined = 人がまだ選んでいない（既定はこの端末のホスト "local"。一覧に無ければすべて）・null = すべて・文字列 = そのホスト
   const hostsNow = () => directory.hosts ?? [];
   function hostFilter() {
     const hosts = hostsNow();
     if (hosts.length < 2) return null;      // ホストが 1 つなら絞っても見た目が変わらない
-    const wanted = filter.host === undefined ? (globalThis.plyDesktop ? "local" : null) : filter.host;
+    const wanted = filter.host === undefined ? "local" : filter.host;
     if (wanted == null) return null;
     return hosts.some((h) => h.id === wanted) ? wanted : null;   // 消えたホストは「すべて」に戻す
   }
   const hostFiltered = () => hostFilter() !== null;
   const hostPass = (hostId) => { const only = hostFilter(); return only == null || (hostId ?? "local") === only; };
   const hostName = (hostId) => (hostId === "local" ? t("sidebar.filter.thisPc") : hostsNow().find((h) => h.id === hostId)?.name ?? hostId);
-  /** 行の名前に添えるホスト名。2 つ以上のホストで、絞っていないときだけ。デスクトップではこの PC の行には付けない */
+  /** 行の名前に添えるホスト名。2 つ以上のホストで、絞っていないときだけ。この端末のホスト（local）の行には付けない */
   function hostSuffix(hostId) {
     const id = hostId ?? "local";
     if (hostsNow().length < 2 || hostFiltered()) return null;
-    if (globalThis.plyDesktop && id === "local") return null;
+    if (id === "local") return null;
     return hostName(id);
   }
   /** 届かないホストの状態の言葉（"MacBook · オフライン"） */
