@@ -17,7 +17,7 @@ import { claudeCompatEnv, writeClaudeFlagSettings, adoptClaudeFlagSettings, reda
 import { writeClaudeEnvFile, adoptClaudeEnvFile } from '../claude-env-file.mjs';
 import { writeClaudeMcpFile, adoptClaudeMcpFile } from '../claude-mcp-file.mjs';
 import { claudeExecutable } from '../cli-installation.mjs';
-import { CONNECTOR_WAIT_MS, connectorList } from '../context-claude-extras.mjs';
+import { waitConnectorsSettled } from '../context-claude-extras.mjs';
 import { AUTO_COMPACT_WINDOW_ENV } from '../compaction-settings.mjs';
 import { claudeContextOptions, claudeQueryExtraArgs, unexpectedNativeMcp } from './context-options.mjs';
 import { docStopsNative, normalizeSlashPath } from './context-capabilities.mjs';
@@ -267,8 +267,8 @@ export async function probeClaudeConnectors({ deny = [], connectors = null, sign
       persistSession: false, stderr: () => {},
     } });
     await q.initializationResult();
-    await new Promise((resolve) => setTimeout(resolve, CONNECTOR_WAIT_MS));
-    return connectorList(await q.mcpServerStatus());
+    // 起動直後は接続状況が空か pending。埋まるまで状態を見て待つ（固定の時間では、遅い PC で空・一部のまま「未接続」に見えた）
+    return await waitConnectorsSettled(() => q.mcpServerStatus(), { signal: ac.signal });
   } catch (err) {
     if (!auth) throw err;
     // 専用フォルダのときは、ログインが切れたか（ログインし直しの案内に使う）を持たせて投げる

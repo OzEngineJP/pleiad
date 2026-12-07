@@ -358,7 +358,8 @@ function onControlRequest(m) {
         fs.appendFileSync(process.env.FAKE_CLAUDE_ENV_LOG, `${JSON.stringify({ who: tok ? (labels[tok] ?? 'token') : 'login',
           scopes: process.env.CLAUDE_CODE_OAUTH_SCOPES ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, claudeAi: process.env.ENABLE_CLAUDEAI_MCP_SERVERS ?? null })}\n`);
       }
-      reply({ mcpServers: [] }); return;
+      // 起動直後に埋まっている形（コネクターが 1 つ connected）。空のままだと、読み取りは「まだ埋まらない」とみて保険の時間まで待つ
+      reply({ mcpServers: [{ name: 'claude.ai Fake', status: 'connected' }] }); return;
     }
     case 'get_settings': reply({ applied: {} }); return;
     case 'get_task_output':
