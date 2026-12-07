@@ -602,7 +602,16 @@ export function createThreadComposer(createRoot: MountRoot, {
     const prev = els.contextStrip.hidden;
     els.contextStrip.hidden = els.workEntry.hidden && els.usageChip.hidden && !contextShown;
     els.contextStrip.classList.toggle('compact', stripIsNarrow());
-    if (prev && !els.contextStrip.hidden) fitStrip();
+    if (prev && !els.contextStrip.hidden) fitStripSoon();
+  }
+  // 幅の測定は、たまった描画の変更を同期で確定させる。切り替えの同期処理からは外し、次のフレームで測る。
+  let fitFrame = 0;
+  function fitStripSoon() {
+    if (fitFrame) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      if (els.contextStrip?.isConnected) fitStrip();
+    });
   }
   function fitStrip() {
     const strip = els.contextStrip;
@@ -657,9 +666,12 @@ export function createThreadComposer(createRoot: MountRoot, {
     syncStripVisible();
   }
   function setContext(next: Loose | null) {
-    contextData = next ?? null;
+    const value = next ?? null;
+    // 帯が元から出ていない（null → null）なら、描き直しも測定も要らない
+    if (!value && !contextData) return;
+    contextData = value;
     paintContextNow();
-    fitStrip();
+    fitStripSoon();
   }
   const stripWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fitStrip()) : null;
   if (stripWatch) {

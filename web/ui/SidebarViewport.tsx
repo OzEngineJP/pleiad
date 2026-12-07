@@ -17,7 +17,7 @@ type Layout = {
   wait?: { target: HTMLElement; label: string; count: number };
 };
 
-export function createSidebarListSections(scroll: HTMLElement, connect: (face: 'chats' | 'channels', props: FrameSectionProps) => () => void) {
+export function createSidebarListSections(scroll: HTMLElement, connect: (face: 'chats' | 'channels', props: FrameSectionProps) => () => void, scrollTop: () => number = () => scroll.scrollTop) {
   let hadFocus = false;
   function section(face: 'chats' | 'channels') {
     return function SidebarList(props: FrameSectionProps) {
@@ -25,13 +25,13 @@ export function createSidebarListSections(scroll: HTMLElement, connect: (face: '
       useLayoutEffect(() => {
         const parent = scroll.parentNode;
         const next = scroll.nextSibling;
-        const offset = scroll.scrollTop;
+        const offset = scrollTop();
         host.current?.append(scroll);
         scroll.scrollTop = offset;
         if (hadFocus) scroll.focus({ preventScroll: true });
         return () => {
           hadFocus = scroll.contains(document.activeElement);
-          const top = scroll.scrollTop;
+          const top = scrollTop();
           parent?.insertBefore(scroll, next?.parentNode === parent ? next : null);
           scroll.scrollTop = top;
         };
@@ -49,7 +49,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   let update: (layout: Layout) => void;
   let reveal: (index: number) => void;
   let revealFrame = 0;
-  let syncScroll: (() => void) | undefined;
+  let syncScroll: ((top?: number) => void) | undefined;
 
   function Viewport() {
     const [layout, setLayout] = useState<Layout>();
@@ -61,7 +61,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
       observeElementOffset(instance, callback) {
         const stop = observeElementOffset(instance, callback);
         // Moving the list between faces can reset scrollTop without a scroll event.
-        syncScroll = () => callback(scroll.scrollTop, false);
+        syncScroll = (top) => callback(top ?? scroll.scrollTop, false);
         return () => { syncScroll = undefined; stop?.(); };
       },
       getItemKey: useCallback((index: number) => entries?.[index]?.key ?? index, [entries]),
@@ -129,8 +129,8 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   return {
     update: (layout: Layout) => flushSync(() => update(layout)),
     reveal: (index: number) => reveal(index),
-    syncScroll: () => syncScroll?.(),
+    syncScroll: (top?: number) => syncScroll?.(top),
     destroy: () => root.unmount(),
-    createLists: (connect: Parameters<typeof createSidebarListSections>[1]) => createSidebarListSections(scroll, connect),
+    createLists: (connect: Parameters<typeof createSidebarListSections>[1], scrollTop?: () => number) => createSidebarListSections(scroll, connect, scrollTop),
   };
 }
