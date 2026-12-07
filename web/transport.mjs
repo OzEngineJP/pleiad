@@ -118,6 +118,9 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
         const raw = JSON.parse(workspaceStorage()?.getItem(PLUS_WORKSPACE_KEY) ?? 'null');
         if (raw && raw.uid === uid && typeof raw.tenantId === 'string') savedWorkspace = raw.tenantId;
       } catch {}
+      if (requested && !account.tenants.some(item => item.id === requested.toLowerCase())) {
+        throw Object.assign(new Error('Plus workspace not found'), { code: 'FORBIDDEN', status: 403, reason: 'workspace_not_found' });
+      }
       const tenant = (requested ? account.tenants.find(item => item.id === requested.toLowerCase()) : null)
         ?? (savedWorkspace ? account.tenants.find(item => item.id === savedWorkspace) : null)
         ?? account.tenants.find(item => item.id === account.preferredTenant)

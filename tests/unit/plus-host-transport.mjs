@@ -747,6 +747,72 @@ scenario('an account that cannot use the cloud keeps the screen shape: PCs are r
   assert.equal(win.last().state, 'approval-required', 'the PC window still asks the PC for approval');
 });
 
+scenario('when the cloud cannot be used, one approved online PC becomes the base', async t => {
+  const onlinePc = { ...pc, status: 'online' };
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, team.id, onlinePc);
+  const { transport, mounts } = fixture(t, { hostMemory, hosts: [onlinePc],
+    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason: 'capacity' }); } });
+  await transport.connect();
+  await until(() => mounts.length === 1);
+  assert.equal(mounts[0].options.hostId, onlinePc.id);
+  assert.equal(transport.status.state, 'connecting');
+});
+
+scenario('when the cloud cannot be used, several approved online PCs ask for a choice', async t => {
+  const first = { ...pc, status: 'online' };
+  const second = { ...pc, id: 'pc-second', name: 'Second PC', status: 'online' };
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, team.id, first);
+  hostMemory.used(basicAccount.accountId, team.id, second);
+  const { transport, mounts } = fixture(t, { hostMemory, hosts: [first, second],
+    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason: 'tenant_credit_exhausted' }); } });
+  await transport.connect();
+  assert.equal(transport.status.state, 'choose-pc');
+  assert.equal(mounts.length, 0);
+  assert.equal(transport.choosePc(second.id), true);
+  await until(() => mounts.length === 1);
+  assert.equal(mounts[0].options.hostId, second.id);
+});
+
+scenario('when the cloud cannot be used and no approved online PC exists, only guidance is shown', async t => {
+  const offlinePc = { ...pc, status: 'offline' };
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, team.id, offlinePc);
+  const { transport, mounts } = fixture(t, { hostMemory, hosts: [offlinePc] });
+  await transport.connect();
+  assert.equal(transport.status.state, 'access-denied');
+  assert.equal(transport.status.reason, 'cloud_hosts_pending');
+  assert.equal(mounts.length, 0);
+});
+
+// クラウドを使えない理由ごとに、PC へ移るか、PC が無いと案内だけになるか
+const cloudUnusableReasons = ['cloud_hosts_pending', 'cloud_off', 'tenant_credit_exhausted', 'capacity', 'unavailable'];
+
+scenario('every reason the cloud cannot be used moves to a PC when one approved online PC exists', async t => {
+  for (const reason of cloudUnusableReasons) {
+    const onlinePc = { ...pc, status: 'online' };
+    const hostMemory = createHostMemory({ storage: null });
+    hostMemory.used(basicAccount.accountId, team.id, onlinePc);
+    const { transport, mounts } = fixture(t, { hostMemory, hosts: [cloud, onlinePc],
+      send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason }); } });
+    await transport.connect();
+    await until(() => mounts.length === 1);
+    assert.equal(mounts[0].options.hostId, onlinePc.id, reason);
+  }
+});
+
+scenario('every reason the cloud cannot be used shows only guidance when no PC can be used', async t => {
+  for (const reason of cloudUnusableReasons) {
+    const offlinePc = { ...pc, status: 'offline' };
+    const { transport, mounts } = fixture(t, { hosts: [cloud, offlinePc],
+      send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped', reason }); } });
+    await transport.connect();
+    assert.equal(mounts.length, 0, reason);
+    assert.ok(['cloud-stopped', 'cloud-unavailable'].includes(transport.status.state), reason);
+  }
+});
+
 scenario('an organization whose only PC is too old for the browser gets an update notice', async t => {
   // 組織: Plus は古い版の PC を一覧から外し、名前だけを返す
   const organization = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [], updatesRequired: ['Team PC'] }); } });

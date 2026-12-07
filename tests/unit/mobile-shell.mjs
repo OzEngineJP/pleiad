@@ -85,6 +85,39 @@ export default async function (t) {
   t.ok('plyRemote は Android/iOS で account（ログイン・ログアウト・管理・プラン）・openPair を渡し、Android には notify.update/openSettings も渡す',
     ['account', 'openPair'].every(k => script.includes(k))
       && ['update:', 'openSettings:'].every(k => script.includes(k)));
+  // ---- 自分の中継のホスト（Plus を通さない。他人の PC のこともある）への account の橋を絞る（U-5-3）
+  const androidEn = read(`${APP}/res/values/strings.xml`);
+  const androidJa = read(`${APP}/res/values-ja/strings.xml`);
+  const confirmTexts = ['plus_host_logout_confirm', 'plus_host_billing_confirm', 'plus_host_open_billing_confirm'];
+  t.ok('Android: Plus を通さないホスト（route != plus）では state から uid と email を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
+    /private fun accountState\(\): JSONObject = plus\.stateJson\(\)\.apply \{ if \(route != "plus"\) \{ remove\("uid"\); remove\("email"\) \} \}/.test(host)
+      && (host.match(/remove\("email"\)/g) || []).length === 1
+      && /\.put\("email", account\?\.email/.test(read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`))
+      && /"account\.state" -> replyTo\(reqId, accountState\(\)\)/.test(host)
+      && /put\("type", "account"\)\.put\("state", accountState\(\)\)/.test(host)
+      && (host.match(/if \(route == "plus"\) run\(\)\s+else confirmPlusAction\(reqId/g) || []).length >= 3
+      && (host.match(/confirmPlusAction\(reqId, getString/g) || []).length >= 3
+      && host.includes('AlertDialog.Builder(this)') && /\.setOnCancelListener \{ replyTo\(reqId, declined\) \}/.test(host));
+  t.ok('Android: 3 つの確認の文言が英語（values）と日本語（values-ja）の両方にある',
+    confirmTexts.every(k => androidEn.includes(k)) && confirmTexts.every(k => androidJa.includes(k)),
+    confirmTexts.filter(k => !androidEn.includes(k) || !androidJa.includes(k)).join(', '));
+  t.ok('Android: 経路の既定は自分の中継（own）で、"plus" 以外（未知の値）を Plus とみなさない',
+    /private var route = "own"/.test(host)
+      && (host.match(/intent\.getStringExtra\(EXTRA_VIA\) \?: device\.routeFor\(hostId\) \?: "own"/g) || []).length >= 2
+      && !/route != "own"/.test(host));
+  const iosHost = read('mobile/ios/App/App/HostViewController.swift');
+  t.ok('iOS: Plus を通さないホスト（via != plus）では state から uid と email を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
+    /return via == "plus" \? state : state\.with\("uid", nil\)\.with\("email", nil\)/.test(iosHost)
+      && (iosHost.match(/\.with\("email", nil\)/g) || []).length === 1
+      && /"email": \(account\?\.email\)/.test(read('mobile/ios/App/App/PlusManager.swift'))
+      && /replyTo\(reqId, accountState\(\)\)/.test(iosHost)
+      && /"state": accountState\(\)/.test(iosHost)
+      && (iosHost.match(/if via == "plus" \{ run\(\) \} else \{ confirmPlusAction/g) || []).length >= 3
+      && (iosHost.match(/confirmPlusAction\(reqId, ShellTexts/g) || []).length >= 3
+      && iosHost.includes('UIAlertController'));
+  t.ok('iOS: 経路の既定は自分の中継（own）で、"plus" 以外（未知の値）を Plus とみなさない',
+    /init\(hostId: String, via: String = "own", device: RemoteDevice\)/.test(iosHost)
+      && !/via != "own"/.test(iosHost));
   t.ok('クラウドの切符では deviceKind=phone と deviceId を送り、401/403 reauth_required を飲み込まない',
     read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`).includes('"deviceKind", "phone"')
       && read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`).includes('e.code == "reauth_required"')

@@ -1,7 +1,7 @@
 package dev.pleiad.app.remote
 
 // Where a link pressed in the host window goes on this device (docs/specs/remote-relay.md).
-// The same rules as desktop/remote-windows.cjs (linkTarget) and web/host-only-links.mjs (isHostOnlyUrl).
+// The same rules as desktop/remote-windows.cjs (linkTarget).
 // Pure: the app passes the pieces of android.net.Uri, the JVM tests pass strings.
 
 enum class LinkTarget {

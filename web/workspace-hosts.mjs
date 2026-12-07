@@ -60,7 +60,8 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
       : host.kind === 'cloud' && host.status !== 'ready' && host.status !== 'online' ? 'cloud-stopped' : 'connecting';
     add(host.id, host.name, derived);
   }
-  for (const [id, host] of Object.entries(remoteHosts ?? {})) add(id, host?.name, host?.online === false ? 'offline' : 'ready');
+  for (const [id, host] of Object.entries(remoteHosts ?? {})) add(id, host?.name,
+    host?.online === false ? (host?.cloud === true ? 'cloud-stopped' : 'offline') : 'ready');
   return items;
 }
 

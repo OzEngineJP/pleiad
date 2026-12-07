@@ -18,6 +18,33 @@ const APPEND_WINDOW = 4096;
 const stamp = s => `${s.mtimeMs}:${s.size}:${s.ctimeMs}:${s.ino}:${s.dev}`;
 
 /**
+ * transcript のファイルだけを stat で探す。内容は読まない。
+ * すべてのプロジェクトのフォルダーで ENOENT / ENOTDIR なら missing、1 つでも読めない場所があれば unknown、見つかれば present を返す。
+ */
+export async function statTranscriptFile(root, sessionId, { io = fs, onUnreadable = async () => {} } = {}) {
+  if (!/^[A-Za-z0-9_-]+$/.test(String(sessionId ?? ''))) return { state: 'unknown' };
+  let dirs;
+  try { dirs = await io.readdir(root); }
+  catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return { state: 'missing' };
+    return { state: 'unknown', error };
+  }
+  let unreadable = null;
+  for (const dir of dirs) {
+    const file = path.join(root, dir, `${sessionId}.jsonl`);
+    try {
+      const stat = await io.stat(file);
+      return { state: 'present', file, stat };
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') continue;
+      unreadable ??= error;
+      await onUnreadable(error);
+    }
+  }
+  return unreadable ? { state: 'unknown', error: unreadable } : { state: 'missing' };
+}
+
+/**
  * 前回の記録（size・ino・dev・window・head）と今の stat を突き合わせ、
  * 「同じファイルが末尾にだけ書き足された」と分かるときだけ前回の末尾の窓＋追加分のバイト列を返す。
  * 先頭と末尾の窓が一致しない・ファイルが縮んだ・差し替えられたときは null（全部読み直す）。

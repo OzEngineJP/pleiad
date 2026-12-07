@@ -3467,6 +3467,17 @@ const workspaceSelection = createWorkspaceSelection({ file: path.join(store.data
 const lastConversations = createLastConversations({ file: path.join(store.dataDir, 'workspace-last.json') });
 const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession,
   selection: workspaceSelection, lastConversation: workspaceId => lastConversations.get(workspaceId),
+  // ワークスペースを切り替えたら、画面の一覧（会話・bot・チャンネル）に取り直しの知らせを出す。既存の受け口
+  // （web/session-list-sync.mjs・web/channels/sidebar.mjs・web/ui/channels/BotPage.tsx）がそのまま読み直す。
+  // 古い版が種類を落としていれば、覚え直しも走らせる（種類が分かっていれば何もしない）
+  onSwitch: ({ tenantId, lastSessionId, switchId }) => {
+    // どの窓が切り替えたかは分からないので、全員へ「ワークスペースの切り替えによるもの」の印付きで送る。受け取った窓も
+    // 切り替えた窓と同じ開き直しの道へ流れ、同じ切り替えを 2 回動かさないように switchId で重複を捨てる
+    emitGlobal({ type: 'sessionsChanged', sessionId: null, workspaceSwitch: { workspaceId: tenantId, lastSessionId, switchId } });
+    emitGlobal({ type: 'botsChanged' });
+    emitGlobal({ type: 'channelsChanged' });
+    relearnWorkspaceKind();
+  },
   // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。Origin はブラウザー版と同じ（collab が許す所）
   connectCollab: () => new CollabSocket(process.env.PLEIAD_PLUS_COLLAB_URL || 'wss://app.pleiad.dev/collab',
     { headers: { origin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev' }, perMessageDeflate: false }) });
@@ -8725,6 +8736,7 @@ function remoteHostsNow() {
     const online = h.state === 'ready' && h.allowed === true;
     // since: 線が使えなくなった時刻（画面の「オフライン · HH:MM までの分」）。分からなければ付けない
     out[h.hostId] = { name: h.name, online, view: h.view === true,
+      ...(h.cloud === true ? { cloud: true } : {}),
       features: { instructionAnchor: h.features?.instructionAnchor === true, instructionSteer: h.features?.instructionSteer === true, childHosts: h.features?.childHosts === true },
       ...(!online && remoteDelegation?.offlineSince(h.hostId) ? { since: remoteDelegation.offlineSince(h.hostId) } : {}) };
   }

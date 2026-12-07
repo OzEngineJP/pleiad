@@ -149,6 +149,7 @@ const SUITES = [
   './unit/history-open.mjs',
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
+  './unit/workspace-switch.mjs',
   './unit/server-session-list-delta.mjs',
   // 組織を選んだデスクトップ: 種類の覚え直しを一覧が待たない・作る会話に所が付き、一覧と検索が狭まる（偽の Plus）
   './unit/desktop-workspace-kind.mjs',
@@ -759,6 +760,10 @@ const SUITES = [
   './unit/side-thread-status.mjs',
   // 脇の「ホストで絞る」（web/side.mjs）: 既定（デスクトップはこの PC・ブラウザーはすべて）・端末ごとの保存・行の添え字・届かないホストの 1 行
   './unit/side-host-filter.mjs',
+  // 脇の一覧にほかのホストの会話を足す取得（web/remote-session-lists.mjs・U-5-1）: 既定のこの PC では問い合わせ 0 回・止まったクラウドは起こさない・60 秒の下限・先頭 50 行・取り直しの契機
+  './unit/remote-session-lists.mjs',
+  // ほかのホストの会話の行（web/side.mjs・U-5-1）: 同じ id が複数のホストにあっても選ばれる行は 1 つ・クリックは行のホストで開く・印も書き込みも付けない
+  './unit/side-remote-rows.mjs',
   // 入力欄のモデル・エフォートの一覧（web/composer-vocab.mjs）: 切り替えた直後は前の一覧を出さない・同じ鍵の取得は 1 本・古い取得は混ざらない
   './unit/composer-vocab.mjs',
   // 入力欄の下の帯（git のブランチ・書き込み中）の補足情報（web/composer-aux.mjs）: 確認中・失敗を安全と扱わない・作業場所が同じなら id の変更で消さない
@@ -775,6 +780,8 @@ const SUITES = [
   './unit/composer-recall.mjs',
   // 承認カード: 受け取られるまで送信中・失敗はカードの中・決着後の一行に対象と開閉
   './unit/approval-card.mjs',
+  // Chrome の接続のカード: ほかのホストのカードは持ち主へ送り、ホスト専用のボタンは出さない
+  './unit/chrome-card-host.mjs',
   // 決着の便りが応答より先に届いたカード: 応答が戻った所で、通知のときと同じ一行に畳む（Chrome の操作待ち・端末の Chrome の待ち）
   './unit/waiting-card-responded-fold.mjs',
   // コンピューターの操作の表示: 行（題・動詞・サムネイル・止めた理由）・終わった塊の 3 行と「ほか N 件」・承認の中身・通知の見出し
@@ -847,6 +854,8 @@ const SUITES = [
   './unit/paste-images.mjs',
   // 入力欄と上端の見直し: 字の欄の上限・チップの字・添付の出どころ・パンくず・規則
   './unit/composer-layout.mjs',
+  // 担当の一覧の Pleiad Agent の行の描画（web/composer-controls.mjs）: 試験提供オフは出さない・オンはロゴ付き（◇ にしない）・PC の窓の案内行
+  './unit/composer-controls.mjs',
   './unit/unread.mjs',
   // 中断と再開の画面（web/interrupt.mjs）: 三角の未読・理由の文言・再開ボタン・更新で止めた会話・更新の確認の作業一覧と進み
   './unit/web-interrupt.mjs',
@@ -926,6 +935,8 @@ const SUITES = [
   './unit/session-stream.mjs',
   // 長い履歴の実寸の確定: 見えている所の近くだけ（数は会話の長さによらない・issue #37）。確定してもスクロールの位置は動かない（末尾なら末尾に、読み返し中ならその位置に。列より広い窓でも）
   './unit/history-heights.mjs',
+  // 末尾への追従（web/scroll-follow.mjs）: followBottom の直後の stop で落ちず、止めた後は scrollTop を書かない
+  './unit/scroll-follow.mjs',
   // 会話の移動（web/conversation-nav.mjs）: 発言の抜粋（畳み・コード・添付）と件数の札
   './unit/conversation-nav.mjs',
   // 履歴を描く間、1 行ごとに筋を探し回らない（稼働表示の行は activity.el。issue #37）
@@ -1472,6 +1483,10 @@ const SUITES = [
   './unit/memory-model.mjs',
   // スレッドと空間モデル (W3): 窓の状態（feed・split・solo）の判定・題とトークンの文言・道具の呼び出しを引く範囲・配線。描画・動き・承認のカードは tests/browser/thread-deck.cjs
   './unit/thread-deck.mjs',
+  // スレッドの投稿の帯（web/channels-thread.css）: 触れている・焦点がある投稿だけ content-visibility を外し、上端からはみ出す帯が上の投稿に隠れない。画面の当たり判定は tests/browser/post-hover-bar.mjs
+  './unit/post-hover-bar.mjs',
+  // スレッドを開いた直後の位置（web/scroll-follow.mjs・web/history-heights.mjs）: 本物の画面で一番下（最新の投稿）から始まることを確かめる。B1_BROWSER_TEST=1（tests/browser/thread-open-latest.mjs）
+  './unit/thread-open-latest.mjs',
   // スレッドの作業ログの読み（web/channels/thread-tools.mjs）: 走っている bot の会話は続き・末尾の窓だけを読み、古いターン・窓より長いターンの道具の行は全部読んだときと同じ
   './unit/thread-tool-reads.mjs',
   // スレッドの入力欄の「子にも許可」（web/channels/child-hosts.mjs）: 描画から取得を始めない・強制の取り直しが失敗したら前の一覧でなく「読めませんでした」・古い返事は捨てる・配線（U-3-3b 後続 11）

@@ -88,7 +88,7 @@ function createRemoteHosts(deps) {
   const connectedAt = new Map();    // hostId -> 最後につながった時刻（ms）
   const MAX_HTTP_BYTES = maxHttpBytes;
   const HTTP_TIMEOUT_MS = httpTimeoutMs;
-  let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null;
+  let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null, windowOpenProbe = null;
 
   const embeddedSenders = new Map(); // webContents -> { hosts: Set<hostId>, detach(): void }
 
@@ -244,7 +244,7 @@ function createRemoteHosts(deps) {
     pushTimer = setTimeout(async () => {
       pushTimer = null;
       try {
-        const hosts = await listHosts();
+        const hosts = await listHosts({ isWindowOpen: windowOpenProbe ?? (() => false) });
         const plus = await getPlusMeta();
         for (const win of localWindows()) win.webContents.send('pleiad:hosts-changed', { hosts, plus });
       } catch {}
@@ -270,6 +270,82 @@ function createRemoteHosts(deps) {
     }
     await agentBridge?.refresh();
     pushHosts();
+  }
+
+  let cloudDesktopPromise = null;
+  function cloudDesktop() {
+    cloudDesktopPromise ??= import(pathToFileURL(path.join(__dirname, '..', 'core', 'plus', 'cloud-desktop.mjs')).href);
+    return cloudDesktopPromise;
+  }
+
+  async function inspectCloud({ fresh = false, wake = false } = {}) {
+    if (!workerRequest) return { visible: false };
+    try {
+      const r = await workerRequest('plus-cloud', { op: wake ? 'wake' : 'inspect', fresh });
+      return r?.cloud ?? { visible: false };
+    } catch { return { visible: true, state: 'unknown', reason: 'unavailable' }; }
+  }
+
+  const pauseCloud = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const CLOUD_OPEN_LIMIT_MS = 90_000;
+
+  /** クラウドのホストを、人が開こうとしたときだけ起こして許可を済ませる。inspect だけでは起こさない */
+  async function prepareCloudHost(hostId, { wake = false } = {}) {
+    const settings = readRemoteSettings(remoteDir);
+    const deadline = Date.now() + CLOUD_OPEN_LIMIT_MS;
+    let wakes = 0;
+    let cloud = await inspectCloud({ fresh: true });
+    while (cloud?.visible) {
+      const { nextCloudAction } = await cloudDesktop();
+      const action = nextCloudAction(cloud, { wakes });
+      if (action.action === 'open') {
+        if (action.hostId !== hostId) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+        const d = await device();
+        const existing = await d.store.credentials(hostId, 'plus').catch(() => null);
+        if (!existing) {
+          const tokRes = await workerRequest('plus-token', { force: false });
+          if (!tokRes?.ok) throw Object.assign(new Error(tokRes?.error || 'not signed in'), { code: 'not-signed-in' });
+          await d.admit({
+            hostId, hostPublicKey: action.hostPublicKey, relayUrl: action.relayUrl,
+            idToken: tokRes.idToken, ticketFor: kp => deviceTicket(hostId, kp), uid: tokRes.uid, mode: 'admit',
+          });
+        }
+        if (settings.cloudHostId !== hostId) writeRemoteSettings(remoteDir, { ...settings, cloudHostId: hostId });
+        await agentBridge?.refresh();
+        pushHosts();
+        return;
+      }
+      if (action.action === 'wait' && Date.now() + action.waitMs <= deadline) {
+        await pauseCloud(action.waitMs);
+        cloud = await inspectCloud({ fresh: true });
+        continue;
+      }
+      if (action.action === 'wake' && wake) {
+        wakes += 1;
+        cloud = await inspectCloud({ fresh: true, wake: true });
+        continue;
+      }
+      if (['stopped', 'starting', 'stopping'].includes(cloud.state) && !wake) {
+        throw Object.assign(new Error('cloud host is stopped'), { code: 'cloud-stopped' });
+      }
+      throw Object.assign(new Error('cloud host is unavailable'), { code: 'cloud-unavailable', reason: action.reason ?? cloud.reason ?? 'unavailable' });
+    }
+    throw Object.assign(new Error('cloud host is unavailable'), { code: 'cloud-unavailable', reason: 'unavailable' });
+  }
+
+  /** この hostId がクラウドのホストなら、必要な起こす・許可を済ませてから true。違えば false */
+  async function ensureCloudHost(hostId, { wake = false } = {}) {
+    const settings = readRemoteSettings(remoteDir);
+    if (settings.cloudHostId === hostId) {
+      await prepareCloudHost(hostId, { wake });
+      return true;
+    }
+    const cloud = await inspectCloud({ fresh: false });
+    if (cloud?.visible && cloud.state === 'running' && cloud.relayHostId === hostId) {
+      await prepareCloudHost(hostId, { wake });
+      return true;
+    }
+    return false;
   }
 
   async function getPlusMeta({ fresh = false } = {}) {
@@ -299,8 +375,6 @@ function createRemoteHosts(deps) {
     const localHosts = await d.list();
     const s = readRemoteSettings(remoteDir);
     const plusUse = s.plus?.use !== false;
-    const cloudHostId = s.cloudHostId ?? null;
-
     let plusRes = null;
     if (plusUse && workerRequest) {
       try { plusRes = await workerRequest('plus-hosts', { fresh }); }
@@ -310,7 +384,6 @@ function createRemoteHosts(deps) {
     const seenHostIds = new Set();
 
     for (const rec of localHosts) {
-      if (cloudHostId && rec.hostId === cloudHostId) continue;
       const isPlus = rec.via === 'plus';
       if (isPlus && !plusUse) continue;
       seenHostIds.add(`${rec.hostId}:${rec.via ?? 'own'}`);
@@ -320,7 +393,6 @@ function createRemoteHosts(deps) {
     if (plusUse && plusRes?.hosts) {
       for (const ph of plusRes.hosts) {
         if (plusRes.ownHostId && ph.hostId === plusRes.ownHostId) continue;
-        if (cloudHostId && ph.hostId === cloudHostId) continue;
         const key = `${ph.hostId}:plus`;
         if (seenHostIds.has(key)) continue;
         result.push(hostRow({
@@ -351,6 +423,9 @@ function createRemoteHosts(deps) {
     'too-large': () => 'response too large',
     timeout: () => 'request timed out',
     closed: () => 'window closed',
+    'cloud-stopped': () => 'cloud host is stopped',
+    'cloud-unavailable': () => 'cloud host is unavailable',
+    'not-signed-in': () => 'not signed in',
   };
   const connectionFail = e => {
     const code = typeof e?.code === 'string' && Object.hasOwn(CONNECTION_FAILURE_TEXT, e.code) ? e.code : 'error';
@@ -358,6 +433,7 @@ function createRemoteHosts(deps) {
   };
 
   function attach({ isWindowOpen = () => false } = {}) {
+    windowOpenProbe = isWindowOpen;
     ipcMain.handle('pleiad:hosts-init', async event => {
       trust.check(event, ['local']);
       try {
@@ -423,10 +499,11 @@ function createRemoteHosts(deps) {
       finally { if (pairing === ctl) pairing = null; }
     });
 
-    ipcMain.handle('pleiad:host-connection-open', async (event, hostId) => {
+    ipcMain.handle('pleiad:host-connection-open', async (event, hostId, opts = {}) => {
       trust.check(event, ['local']);
       try {
         if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+        await ensureCloudHost(hostId, { wake: opts?.wake === true });
         const px = await (await device()).open(hostId);
         if (!trackEmbeddedOwner(hostId, event.sender)) {
           await closeIfUnheld(hostId);
@@ -535,6 +612,7 @@ function createRemoteHosts(deps) {
     const { attachRemoteAgentBridge } = require('./remote-agent-bridge.cjs');
     agentBridge = attachRemoteAgentBridge(worker, {
       getDevice: device, log: line => console.warn('[remote-agent]', line),
+      hostExtras: hostId => (readRemoteSettings(remoteDir).cloudHostId === hostId ? { cloud: true } : {}),
       logDeliveryFailure: () => {
         if (worker.connected === false) desktopLog?.info('remote agent: host state delivery skipped while server link is disconnected');
         else desktopLog?.warn('remote agent: could not send host state to server');

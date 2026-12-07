@@ -2,6 +2,7 @@ package dev.pleiad.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -48,7 +49,7 @@ import java.util.concurrent.Executors
  * One host's window: a plain WebView (no Capacitor bridge) on the in-app loopback proxy, http://127.0.0.1:<p>/?token=…
  * (docs/specs/remote-relay.md, §8.3 option A). Into the host page we inject only `window.plyRemote`
  * ({ hostId, hostName, shell: 'mobile', status, onStatus, retry, backToHosts, closeWindow, setTheme }), and only for the proxy's
- * origin and main frame (plus `window.backToHosts`, the same function, which web/remote-badge.mjs also looks for):
+ * origin and main frame (plus `window.backToHosts`, the same function under a global name):
  * a document-start script plus a WebMessageListener whose messages are accepted only from the
  * main frame of that origin.
  *
@@ -475,7 +476,7 @@ class HostActivity : ComponentActivity() {
                 "notify.openSettings" -> NotifyControl.openSystemSettings(this)
                 "notify.dismiss" -> NotifyControl.dismissBand(this)
                 // Phone Plus account, Play billing, and host pairing bridge (AccountMenu.tsx & Settings)
-                "account.state" -> replyTo(reqId, plus.stateJson())
+                "account.state" -> replyTo(reqId, accountState())
                 "account.login" -> worker.execute {
                     val lang = resources.configuration.locales[0]?.language ?: "en"
                     val url = plus.login(lang)
@@ -484,9 +485,10 @@ class HostActivity : ComponentActivity() {
                         replyTo(reqId, if (r.isSuccess) JSONObject().put("ok", true) else JSONObject().put("error", "unreachable"))
                     }
                 }
-                "account.logout" -> worker.execute {
-                    plus.logout()
-                    replyTo(reqId, JSONObject().put("ok", true))
+                "account.logout" -> {
+                    val run = { worker.execute { plus.logout(); replyTo(reqId, JSONObject().put("ok", true)) } }
+                    if (route == "plus") run()
+                    else confirmPlusAction(reqId, getString(R.string.plus_host_logout_confirm), JSONObject().put("ok", false), run)
                 }
                 "account.open" -> worker.execute {
                     val url = plus.profileUrl()
@@ -499,8 +501,12 @@ class HostActivity : ComponentActivity() {
                     val action = msg?.optString("action")
                     val uid = plus.currentUid()
                     if (uid == null) replyTo(reqId, JSONObject().put("result", "failed"))
-                    else PlusStoreBilling.runAction(this, plus, uid, action) { r ->
-                        replyTo(reqId, JSONObject().put("result", r.getOrNull() ?: "failed"))
+                    else {
+                        val run = { PlusStoreBilling.runAction(this, plus, uid, action) { r ->
+                            replyTo(reqId, JSONObject().put("result", r.getOrNull() ?: "failed"))
+                        } }
+                        if (route == "plus") run()
+                        else confirmPlusAction(reqId, getString(R.string.plus_host_billing_confirm), JSONObject().put("result", "failed"), run)
                     }
                 }
                 "account.openBilling" -> {
@@ -508,8 +514,12 @@ class HostActivity : ComponentActivity() {
                     val index = if (msg?.has("index") == true && !msg.isNull("index")) msg.optInt("index") else null
                     val url = if (uid != null) plus.billingLink(index) else null
                     if (url == null) replyTo(reqId, JSONObject().put("error", "unavailable"))
-                    else PlusStoreBilling.openTab(this, url) { r ->
-                        replyTo(reqId, if (r.isSuccess) JSONObject().put("ok", true) else JSONObject().put("error", "unreachable"))
+                    else {
+                        val run = { PlusStoreBilling.openTab(this, url) { r ->
+                            replyTo(reqId, if (r.isSuccess) JSONObject().put("ok", true) else JSONObject().put("error", "unreachable"))
+                        } }
+                        if (route == "plus") run()
+                        else confirmPlusAction(reqId, getString(R.string.plus_host_open_billing_confirm), JSONObject().put("error", "unavailable"), run)
                     }
                 }
                 "pair.open" -> runOnUiThread {
@@ -526,7 +536,29 @@ class HostActivity : ComponentActivity() {
 
     private fun pushAccount() {
         val r = reply ?: return
-        try { r.postMessage(JSONObject().put("type", "account").put("state", plus.stateJson()).toString()) } catch (_: Exception) {}
+        try { r.postMessage(JSONObject().put("type", "account").put("state", accountState()).toString()) } catch (_: Exception) {}
+    }
+
+    /**
+     * The Plus state the page may see. A host that is not connected via Plus (an own relay, which may be someone
+     * else's PC) never gets the uid or the email; the plan stays because the side menu shows it.
+     */
+    private fun accountState(): JSONObject = plus.stateJson().apply { if (route != "plus") { remove("uid"); remove("email") } }
+
+    /**
+     * Ask before a Plus account action from a host that is not connected via Plus: such a host may be another
+     * person's PC. [action] runs only when the person says yes; otherwise the page gets [declined].
+     */
+    private fun confirmPlusAction(reqId: Int, message: String, declined: JSONObject, action: () -> Unit) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) { replyTo(reqId, declined); return@runOnUiThread }
+            AlertDialog.Builder(this)
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok) { _, _ -> action() }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> replyTo(reqId, declined) }
+                .setOnCancelListener { replyTo(reqId, declined) }
+                .show()
+        }
     }
 
     private fun remoteScript(info: JSONObject) = """

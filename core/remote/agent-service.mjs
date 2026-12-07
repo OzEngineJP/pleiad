@@ -14,7 +14,7 @@ const displayName = rec => String(rec?.label || rec?.hostName || String(rec?.hos
  * @param getDevice  () => Promise<createRemoteDevice の戻り値>
  * @param post       (message) => void。サーバーへ送る
  */
-export function createRemoteAgentService({ getDevice, post, log = () => {} }) {
+export function createRemoteAgentService({ getDevice, post, log = () => {}, hostExtras = () => ({}) }) {
   const aborts = new Map();   // 依頼の id → AbortController
   let hooked = null;
 
@@ -44,6 +44,7 @@ export function createRemoteAgentService({ getDevice, post, log = () => {} }) {
         state: status?.state ?? 'offline', allowed: status?.allowed === true, view: status?.view === true, features: status?.features ?? null,
         // 線が張り直し・ハンドシェイクの最中（委譲は送る直前に少し待つ。core/remote-delegation.mjs の findHost）
         pending: d.agentPending?.(h.hostId) === true,
+        ...hostExtras(h.hostId),
       };
     }));
   }

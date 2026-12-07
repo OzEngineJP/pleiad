@@ -70,4 +70,8 @@
     <string name="notify_battery_message">Battery optimization can delay notifications while the screen is off. Open the setting to exclude Pleiad?</string>
     <string name="notify_battery_open">Open settings</string>
     <string name="notify_battery_later">Later</string>
+    <!-- Asking before a Plus account action from a host not connected via Plus (an own relay, maybe someone else's PC) -->
+    <string name="plus_host_logout_confirm">Sign out of Plus from this host\'s screen?</string>
+    <string name="plus_host_billing_confirm">Make a Plus billing change from this host\'s screen?</string>
+    <string name="plus_host_open_billing_confirm">Open Plus billing from this host\'s screen?</string>
 </resources>

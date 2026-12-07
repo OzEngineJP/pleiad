@@ -21,8 +21,9 @@ export function createHistoryActions(request) {
     cancelCompaction: sessionId => request('cancelCompaction', { sessionId }),
     setAutoCompactionOff: (sessionId, off) => request('setConversationAutoCompaction', { sessionId, off }),
     cancelLogin: backend => request('authCancel', { backend }),
-    enableChrome: () => request('chromeEnable'),
-    consentChrome: () => request('chromeConsent'),
+    // hostId はルーターが宛先にだけ使い、ホストへ送る前に外す（web/host-router.mjs の requestHost）。
+    enableChrome: hostId => request('chromeEnable', hostId ? { hostId } : {}),
+    consentChrome: hostId => request('chromeConsent', hostId ? { hostId } : {}),
     connectChrome: () => request('chromeConnect'),
     raiseChromeDialog: () => request('chromeRaiseDialog'),
   };

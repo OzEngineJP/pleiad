@@ -81,9 +81,6 @@ export function wireHosts({ protocolVersion }) {
       if (!hasDirectory()) return;
     }
     const connection = app.hostConnections.hostConnection(hostId);
-    if (connection.state === 'cloud-stopped' && typeof connection.wake === 'function') {
-      connection.wake().catch(() => {});
-    }
     if (connection.state !== 'connecting' && connection.state !== 'cloud-stopped') return;
     await new Promise(resolve => {
       let timer = 0;
@@ -112,6 +109,7 @@ export function onRemoteHostMessage(hostId, m) {
     const ev = m.event;
     if (!ev) return;
     app.hostRouter.recordEvent(hostId, ev);
+    if (ev.type === 'turnEnd') app.remoteSessionLists?.onTurnEnd(hostId);   // 脇のほかのホストの会話の並びが古くなる（U-5-1。取り直しは 60 秒の下限の後）
     if (ev.type === 'waitingCards') {
       if (app.approvals.apply(ev, hostId)) app.paintWaitingCards?.(ev);
       return;
