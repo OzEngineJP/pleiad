@@ -1382,7 +1382,7 @@ ${text}`;
   }
 
   async function turnExtras(turn) {
-    const none ={ botInstructions: null, notes: [] };
+    const none = { botInstructions: null, notes: [] };
     const sessionId = turn?.info?.sessionId;
     if (!sessionId || turn.compactTrigger) return none;
     const sb = await sidecarOf(sessionId);
