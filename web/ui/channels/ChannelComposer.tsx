@@ -1,6 +1,7 @@
 import type { MountRoot } from '../entry';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
+import { createAbortConfirmation } from '../patterns/AbortConfirm';
 import { ThreadReplyTarget, type ReplyTarget } from './ThreadReply';
 import { ContextStripMeter, ContextStripStatus } from '../history/ContextUsage';
 import { presentResendBand } from '../history/ResendBand';
@@ -187,6 +188,8 @@ export type ThreadComposerOptions = {
     warm?: () => void;
   } | null;
   onStop?: () => void;
+  /** 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数 */
+  liveChildren?: () => number;
   schedules?: () => Loose[];
   compact?: (sessionId: string) => Promise<void>;
   pending?: () => { id: string; text: string }[];
@@ -206,7 +209,7 @@ export type ThreadComposerOptions = {
 export function createThreadComposer(createRoot: MountRoot, {
   host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview,
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
-  schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {},
+  liveChildren = () => 0, schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
 }: ThreadComposerOptions) {
   const t = i18nT;
@@ -222,9 +225,15 @@ export function createThreadComposer(createRoot: MountRoot, {
   if (els.workEntry) els.workEntry.hidden = false;
   if (els.modelChip) els.modelChip.hidden = true;
   if (els.cwdChip) els.cwdChip.hidden = true;
+  // 「中断」は押してすぐ止めず、確かめてから止める（押し間違いで止めない）。チャットの入力欄と同じ部品
+  const abortConfirm = createAbortConfirmation(createRoot);
   if (els.abort) {
     els.abort.hidden = true;
-    els.abort.onclick = () => onStop();
+    els.abort.onclick = () => abortConfirm.ask({
+      opener: els.abort,
+      children: liveChildren(),
+      confirm: () => onStop(),
+    });
   }
 
   // ---- スレッドの持ち物（提案・集団宛ての確認・@ の候補）
@@ -698,6 +707,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     },
     refresh() { blocks.decorate(); paintHint(); paintSchedules(); paintPlace(); c.fit(); },
     setStop({ show = false, disabled: stopDisabled = false } = {}) {
+      // 応答が自然に終わったら確かめも閉じる（止めるものが無いのに「中断する」を押せる状態を残さない）
+      if (!show) abortConfirm.close();
       els.abort.hidden = !show;
       els.abort.disabled = stopDisabled;
       c.fit();
@@ -709,6 +720,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     mention,
     setDraftKey(key: string | null) {
       if (key === draftKey) return;
+      abortConfirm.close();
       dismissWake();
       saveDraft();
       edit.reset();
@@ -744,6 +756,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     voiceSlot: () => c.voiceSlot(),
     destroy() {
       saveDraft();
+      abortConfirm.dispose();
       placePanel?.hide(false);
       placePopView?.dispose();
       placeChipRoot?.unmount();

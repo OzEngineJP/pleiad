@@ -48,6 +48,15 @@ export function backgroundTotals(items) {
 }
 
 /**
+ * 「中断」で一緒に止まる、動いている委譲の子の数（Pleiad の委譲 = source 'task'）。
+ * 会話の中断は委譲の子（とその孫）も止める（core/server.mjs abortSessions の stoppedDescendants）。
+ * ネイティブのサブエージェントと裏のコマンドは委譲の子ではないので数えない
+ */
+export function liveDelegatedCount(items) {
+  return items.filter(item => item.source === 'task' && item.live).length;
+}
+
+/**
  * 委譲した子の会話が生んだネイティブのサブエージェント（孫）の、入口の数への扱い。
  * 根（委譲した子）が終わっているなら、孫は走っていても終わった行として出し、入口の数に入れない（開いた一覧の有無で数が変わらないように）。
  * taskLive が真なら何も足さない（状態は nativeItem が決める）

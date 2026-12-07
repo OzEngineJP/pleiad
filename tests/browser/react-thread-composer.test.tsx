@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { t } from '../../web/i18n.mjs';
 import { createComposerNotices, createThreadComposer } from '../../web/ui/channels/ChannelComposer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
@@ -11,6 +13,14 @@ const owl = { id: 'b-owl', name: 'Owl', backend: 'claude' };
 const fox = { id: 'b-fox', name: 'Fox', backend: 'codex' };
 const plain = { id: 'b-plain', name: 'Plain', plain: true, backend: 'claude' };
 
+beforeAll(() => {
+  // jsdom には <dialog> の showModal が無い（ConfirmDialog の試験と同じ代用）
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  }
+});
+
 beforeEach(() => {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
@@ -19,6 +29,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   document.body.innerHTML = '';
   vi.restoreAllMocks();
 });
@@ -131,6 +142,7 @@ function mountThreadComposer(overrides: Loose = {}) {
   return {
     composer,
     prompt,
+    abort,
     fit,
     sentPosts,
     compacted,
@@ -234,5 +246,70 @@ test('! shell mode stays on the receiving bot even when the command mentions ano
   expect(m.shellRuns[0]).toMatchObject({ sessionId: 's-owl', cwd: '/work/owl', command: 'echo @Fox hello' });
   expect(m.sentPosts).toHaveLength(0);
 
+  m.composer.destroy();
+});
+
+// ---------------------------------------------------------------- 「中断」は確かめてから止める
+
+const abortDialog = () => screen.queryByRole('dialog', { name: t('interrupt.confirm.title') });
+const abortYes = () => screen.getByRole('button', { name: t('interrupt.confirm.yes') });
+
+test('thread: pressing 中断 shows the dialog and does not stop yet', () => {
+  const onStop = vi.fn();
+  const m = mountThreadComposer({ onStop });
+  m.composer.setStop({ show: true, disabled: false });
+  expect(m.abort.hidden).toBe(false);
+  fireEvent.click(m.abort);
+  expect(abortDialog()).toBeTruthy();
+  expect(onStop).not.toHaveBeenCalled();
+  m.composer.destroy();
+});
+
+test('thread: 続ける (✖) does not stop', () => {
+  const onStop = vi.fn();
+  const m = mountThreadComposer({ onStop });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  fireEvent.click(screen.getByRole('button', { name: t('dialog.close') }));
+  expect(abortDialog()).toBeNull();
+  expect(onStop).not.toHaveBeenCalled();
+  m.composer.destroy();
+});
+
+test('thread: 中断する stops once', () => {
+  const onStop = vi.fn();
+  const m = mountThreadComposer({ onStop });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  fireEvent.click(abortYes());
+  expect(abortDialog()).toBeNull();
+  expect(onStop).toHaveBeenCalledTimes(1);
+  m.composer.destroy();
+});
+
+test('thread: the dialog closes without stopping when the response ends while it is open', () => {
+  const onStop = vi.fn();
+  const m = mountThreadComposer({ onStop });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  expect(abortDialog()).toBeTruthy();
+  m.composer.setStop({ show: false, disabled: false });
+  expect(m.abort.hidden).toBe(true);
+  expect(abortDialog()).toBeNull();
+  expect(onStop).not.toHaveBeenCalled();
+  m.composer.destroy();
+});
+
+test('thread: the body counts the live delegated children, and says nothing when there are none', () => {
+  let children = 2;
+  const m = mountThreadComposer({ onStop: vi.fn(), liveChildren: () => children });
+  m.composer.setStop({ show: true, disabled: false });
+  fireEvent.click(m.abort);
+  expect(abortDialog()?.textContent).toContain(t('interrupt.confirm.children', { count: 2 }));
+  fireEvent.click(screen.getByRole('button', { name: t('dialog.close') }));
+  children = 0;
+  fireEvent.click(m.abort);
+  expect(abortDialog()?.textContent).toContain(t('interrupt.confirm.body'));
+  expect(abortDialog()?.textContent).not.toMatch(/\d/);
   m.composer.destroy();
 });

@@ -4769,6 +4769,12 @@
     "strip_other": "更新で中断した会話が {{count}} 件あります",
     "resumeAll": "まとめて再開",
     "stripClose": "閉じる",
+    "confirm": {
+      "title": "中断しますか？",
+      "body": "AI の応答を止めます。",
+      "children_other": "動いている子 {{count}} 件も止まります。",
+      "yes": "中断する"
+    },
     "resumeAllFailed_other": "{{count}} 件を再開できませんでした: {{error}}"
   },
   "compaction": {
