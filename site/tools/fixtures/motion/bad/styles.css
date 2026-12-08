@@ -1,0 +1,17 @@
+/* reduced-motion が無い（styles.css という名前のときだけ見る） */
+/* no-transition: hover で色が変わるのに transition が無い */
+.btn:hover { background: #eee; }
+/* no-transition: 別の性質しか覆っていない */
+.card { transition: color .2s; }
+.card.is-open { opacity: 1; }
+/* no-transition: JS が付け外しする class（app.js） */
+.tile.lit { background: red; }
+/* display-toggle */
+.menu.is-open { display: block; }
+/* duration-range */
+.slow { transition: opacity 3s; }
+.fast { transition: opacity 10ms; }
+.long-anim { animation: fade 9s; }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+/* 理由の無い例外 */
+.z:hover { color: red; } /* lint-motion: ok */

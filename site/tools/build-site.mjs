@@ -29,10 +29,22 @@ export const PAGES = [
 ];
 // 出力先へ写さないもの（生成の材料）
 const SKIP = new Set(["tools", "locales", "docs", "README.md", "index.html", "download", "plus", "wrangler.jsonc"]);
-const LOGOS = {
-  claude: '<img src="assets/claude.svg" alt="" width="16" height="16">',
-  openai: '<img src="assets/openai.svg" alt="" width="16" height="16">',
-  antigravity: '<img src="assets/antigravity.svg" alt="" width="16" height="16">',
+// site/ の外から写すもの（公開先のパス → 元のファイル）。
+// app-tokens.css はアプリと同じ色・間隔・文字・動きの決まり（明暗の両方）。トップの画面の模型と暗いテーマが使う
+export const EXTRA_FILES = {
+  "app-tokens.css": path.join(SITE, "..", "packages", "design-tokens", "tokens.css"),
+};
+// 辞書の {名前} を各社の正式なロゴに展開する（assets/brand/）。白黒のロゴは明るい・暗いの 2 枚を並べ、styles.css の .lg-l・.lg-d でテーマに合う方だけを出す
+const logo = (file, cls = "") => `<img${cls ? ` class="${cls}"` : ""} src="assets/brand/${file}" alt="" width="16" height="16">`;
+const logoPair = (light, dark, cls = "") => logo(light, `lg-l${cls}`) + logo(dark, `lg-d${cls}`);
+export const LOGOS = {
+  claude: logo("claude-spark-clay.svg"),
+  openai: logoPair("openai-blossom-black.svg", "openai-blossom-white.svg", " is-pad"),
+  antigravity: logo("antigravity-icon-full-color.svg"),
+  opencode: logoPair("opencode-logo-transparent-light.svg", "opencode-logo-transparent-dark.svg", " is-tall"),
+  devin: logoPair("devin-symbol.svg", "devin-symbol-light.svg", " is-tall"),
+  grok: logoPair("spacex-symbol-black.svg", "spacex-symbol-white.svg", " is-wide"),
+  pleiad: '<svg class="lg-mark" aria-hidden="true"><use href="#i-mark"/></svg>',
 };
 
 const escText = (s) => s.replace(/&(?!#?\w+;)/g, "&amp;");
@@ -219,6 +231,8 @@ export function renderPage(source, lang, dict, { page = "", release = pickReleas
   let html = source.replace(/\r\n/g, "\n");
   html = html.replace("<!-- i18n:head -->", () => headTags(lang, page));
   html = html.replace("<!-- i18n:lang-switch -->", () => langSwitch(lang, page));
+  // 正本の注記（出どころ・動きの説明・lint の例外の印）は配る HTML に載せない（英語のページに日本語を残さない）
+  html = html.replace(/^[ \t]*<!--(?:(?!-->)[\s\S])*-->[ \t]*\n/gm, "").replace(/<!--(?:(?!-->)[\s\S])*-->/g, "");
   // 言語を限った要素（日本語だけの書体の先読みなど）
   html = html.replace(/<link data-only="(\w+)"([^>]*)>\n?/g, (all, only, rest) => (only === lang ? `<link${rest}>\n` : ""));
   html = localize(html, lang === "ja" ? null : dict);
@@ -226,7 +240,7 @@ export function renderPage(source, lang, dict, { page = "", release = pickReleas
   html = html.replace(/<html lang="ja">/, `<html lang="${lang}">`);
   if (lang !== "ja") {
     // en/ から見た共有の資源（正本のページからの相対に ../ を 1 つ足す）
-    html = html.replace(/\b(src|href)="((?:\.\.\/)*)(assets\/|styles\.css|main\.js|hero\.js|branch\.js|os\.js|plus\.js)/g, '$1="../$2$3');
+    html = html.replace(/\b(src|href)="((?:\.\.\/)*)(assets\/|[\w-]+\.(?:css|js)\b)/g, '$1="../$2$3');
   }
   return html;
 }
@@ -236,6 +250,7 @@ function copyShared(out) {
     if (SKIP.has(name)) continue;
     fs.cpSync(path.join(SITE, name), path.join(out, name), { recursive: true });
   }
+  for (const [name, from] of Object.entries(EXTRA_FILES)) fs.copyFileSync(from, path.join(out, name));
 }
 
 // ---- 文書 ----

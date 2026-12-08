@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PAGES, renderPage } from "./build-site.mjs";
+import { LOGOS, PAGES, renderPage } from "./build-site.mjs";
 
 const SITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sources = PAGES.map((p) => ({ ...p, html: fs.readFileSync(path.join(SITE, p.src), "utf8").replace(/\r\n/g, "\n") }));
@@ -38,20 +38,26 @@ for (const key of Object.keys(en)) {
   if (!used.has(key)) errors.push(`en.json のキーがどのページでも使われていない: ${key}`);
 }
 
-// JS が読む文言（<script id="strings">）
-const ja = JSON.parse(source.match(/<script type="application\/json" id="strings"[^>]*>([\s\S]*?)<\/script>/)[1]);
-const jaKeys = Object.keys(ja).sort().join(",");
-const enKeys = Object.keys(en.strings ?? {}).sort().join(",");
-if (jaKeys !== enKeys) errors.push(`strings のキーが日本語と英語で違う\n  ja: ${jaKeys}\n  en: ${enKeys}`);
-for (const [key, value] of Object.entries(en.strings ?? {})) {
-  if (CJK.test(value)) errors.push(`strings.${key} に日本語が残っている: ${value}`);
+// JS が読む文言（<script type="application/json" data-i18n-json="…">。トップの strings と、画面の模型の screen.strings など）
+let stringCount = 0;
+for (const { src, html } of sources) {
+  for (const [, name, body] of html.matchAll(/<script type="application\/json"[^>]*\sdata-i18n-json="([^"]+)"[^>]*>([\s\S]*?)<\/script>/g)) {
+    const ja = JSON.parse(body);
+    stringCount += Object.keys(ja).length;
+    const jaKeys = Object.keys(ja).sort().join(",");
+    const enKeys = Object.keys(en[name] ?? {}).sort().join(",");
+    if (jaKeys !== enKeys) errors.push(`${src} の ${name} のキーが日本語と英語で違う\n  ja: ${jaKeys}\n  en: ${enKeys}`);
+    for (const [key, value] of Object.entries(en[name] ?? {})) {
+      if (CJK.test(value)) errors.push(`${name}.${key} に日本語が残っている: ${value}`);
+    }
+  }
 }
 
 // 生成した英語のページ
 for (const [key, value] of Object.entries(en)) {
   if (typeof value !== "string") continue;
   for (const [, token] of value.matchAll(/\{(\w+)\}/g)) {
-    if (!["claude", "openai", "antigravity"].includes(token)) errors.push(`en.json の ${key} に知らない {${token}} がある`);
+    if (!(token in LOGOS)) errors.push(`en.json の ${key} に知らない {${token}} がある`);
   }
 }
 for (const { src, path: at, html } of sources) {
@@ -60,7 +66,7 @@ for (const { src, path: at, html } of sources) {
   visible.split("\n").forEach((line, i) => {
     if (CJK.test(line)) errors.push(`英語の ${src} に日本語が残っている（${i + 1} 行）: ${line.trim().slice(0, 100)}`);
   });
-  if (/\{(claude|openai|antigravity)\}|data-i18n/.test(page)) errors.push(`英語の ${src} に展開されていない印が残っている`);
+  if (new RegExp(`\\{(${Object.keys(LOGOS).join("|")})\\}|data-i18n`).test(page)) errors.push(`英語の ${src} に展開されていない印が残っている`);
   if (!/<html lang="en">/.test(page)) errors.push(`英語の ${src} の <html lang="en"> が無い`);
   for (const lang of ["ja", "en"]) {
     if (/\sdata-release=/.test(renderPage(html, lang, lang === "en" ? en : null, { page: at }))) errors.push(`${lang} の ${src} に data-release が残っている`);
@@ -84,7 +90,7 @@ for (const rel of ["privacy/index.html"]) {
 }
 
 // JS の中の文言
-for (const name of ["main.js", "hero.js", "branch.js", "os.js", "plus.js"]) {
+for (const name of fs.readdirSync(SITE).filter((f) => f.endsWith(".js"))) {
   const code = fs.readFileSync(path.join(SITE, name), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/(^|\s)\/\/.*$/gm, "$1");
@@ -97,4 +103,4 @@ if (errors.length) {
   console.error(errors.map((e) => `✗ ${e}`).join("\n"));
   process.exit(1);
 }
-console.log(`ok: ${sources.length} pages, ${used.size} keys, strings ${Object.keys(ja).length}`);
+console.log(`ok: ${sources.length} pages, ${used.size} keys, strings ${stringCount}`);
