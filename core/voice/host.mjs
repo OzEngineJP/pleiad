@@ -1,7 +1,7 @@
 // 通話モードのホスト側の口（core/server.mjs が 1 つ作る）。docs/specs/web.md「構成」。
 //
 //   upgrade(req, socket, head)  /voice-ws への接続（トークンは呼び出し側が確かめ済み）。音声はバイナリ、制御は JSON。/ws とは別の口（音声の高頻度のバイナリを、
-//                               大きなイベントの JSON と同じ口に混ぜない）。キーを持つこの PC の画面からだけ受ける（リモートの端末からは受けない）
+//                               大きなイベントの JSON と同じ口に混ぜない）。受ける接続は呼び出し側（core/server.mjs の voiceAllowed）が決める。鍵はこのホストが持ったまま
 //   onEvent(event)              server.mjs の emitGlobal から全部の出来事を受け、通話が見ている会話（chat = 会話の id、thread = そのスレッドの bot の会話）の
 //                               text.delta・text.end・tool.start・userMessage・turnEnd だけを通話へ渡す（tool.start は名前だけ。引数・コマンド・ファイル名は通話へ渡さない。待ちの実況の種類を決めるため）。まだ見ていない会話の直近 3 秒は覚えておき、見始めたら渡す
 //                               （新しい会話は最初のターンで id が決まるため、見る先の更新が数 ms 遅れても最初の文を落とさない）
@@ -14,7 +14,8 @@ import { normalizeVoiceSettings } from './settings.mjs';
 import { ACK_COUNT, TOOL_KINDS } from './wait-voice.mjs';
 import { redactKey, voiceBaseUrl } from './openrouter.mjs';
 
-export const VOICE_PATH = '/voice-ws';
+import { VOICE_PATH } from './path.mjs';
+export { VOICE_PATH };
 const AGENT_EVENTS = new Set(['text.delta', 'text.end', 'tool.start', 'userMessage', 'turnEnd']);
 const RECENT_MS = 3000;
 const RECENT_SESSIONS = 8;
@@ -30,10 +31,9 @@ const THREAD_CACHE = 256;
  * @param {() => string} d.uiLang
  * @param {(key: string, params?: object) => string} d.t
  * @param {(sessionId: string) => Promise<{ channelId: string, threadId: string }|null>} d.resolveThread  bot の会話が属するスレッド
- * @param {(req: import('node:http').IncomingMessage) => boolean} d.isLocal
  * @param {(line: string, fields?: object) => void} [d.log]
  */
-export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, isLocal, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env }) {
+export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   const sessions = new Set();
@@ -156,9 +156,8 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   }
 
   return {
-    /** server.on('upgrade') から。トークンは確かめ済み */
+    /** server.on('upgrade') から。トークンと「この接続に通話を許すか」（この PC の画面・ペアリング済み端末・ブラウザー範囲 remote）は呼び出し側が確かめ済み */
     upgrade(req, socket, head) {
-      if (!isLocal(req)) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
       wss.handleUpgrade(req, socket, head, (ws) => connect(ws));
     },
     onEvent,

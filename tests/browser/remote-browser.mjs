@@ -340,11 +340,12 @@ startHostLoader({
           const { createHostSocket } = await import('/remote/browser-view.mjs');
           const app = createHostSocket(new URL('/ws', location.href));
           return new Promise((resolve, reject) => {
-            let voice;
+            let voice, access;
             app.onmessage = ({ data }) => {
               const message = JSON.parse(data);
               if (message.kind === 'ready') {
                 voice = message.voice;
+                access = message.browserAccess;
                 app.send(new TextEncoder().encode(JSON.stringify({
                   kind: 'command', id: 'preview', command: 'pageOpen', args: { kind: 'html' },
                 })));
@@ -352,12 +353,54 @@ startHostLoader({
               }
               if (message.kind !== 'response' || message.id !== 'preview') return;
               app.close();
-              resolve({ voice, preview: message.code, origin: location.origin });
+              resolve({ voice, access, preview: message.code, origin: location.origin });
             };
             app.onerror = reject;
           });
         }, undefined, { timeout: 15_000 });
-        assert.notEqual(status.voice, 1);
+        // 通話: 範囲が remote のブラウザーだけが通話に対応し（ready.voice）、/voice-ws の音声の口も同じ範囲だけが開く
+        assert.equal(status.voice, status.access === 'remote' ? 1 : 0, JSON.stringify(status));
+        const voiceOpened = await views[i].locator('html').evaluate(async () => {
+          const { createHostSocket } = await import('/remote/browser-view.mjs');
+          const voiceSocket = createHostSocket(new URL('/voice-ws', location.href));
+          return new Promise(resolve => {
+            // 仮想の口の close() は onclose を同期で呼ぶので、先に結果を決めてから閉じる
+            voiceSocket.onopen = () => { resolve(true); voiceSocket.close(); };
+            voiceSocket.onclose = () => resolve(false);
+          });
+        }, undefined, { timeout: 15_000 });
+        assert.equal(voiceOpened, status.access === 'remote', 'voice socket should open only for the remote scope: ' + JSON.stringify(status));
+        // 通話の入口（頭の通話ボタン）は、通話に対応した範囲の窓にだけ出る
+        const callButton = views[i].locator('body > main > header.top .vc-call');
+        if (status.access === 'remote') await callButton.first().waitFor({ state: 'visible', timeout: 15_000 });
+        assert.equal(await callButton.count() > 0, status.access === 'remote', 'call button should show only for the remote scope');
+        const shotDir = process.env.PW_REMOTE_VOICE_SHOTS;
+        if (shotDir && status.access === 'remote') {
+          await mkdir(shotDir, { recursive: true });
+          const frameElement = page.locator('#' + mounted[i].name);
+          // 撮る窓だけを全面に出す（別ホストの窓と最初のウェルカムの重なりは外す）
+          const closeWelcome = views[i].locator('[aria-label="閉じる（Esc）"], [title="閉じる（Esc）"]').first();
+          if (await closeWelcome.isVisible()) await closeWelcome.evaluate(el => el.click());
+          await frameElement.evaluate(el => {
+            for (const other of document.querySelectorAll('iframe')) if (other !== el) other.style.visibility = 'hidden';
+            el.style.width = '100vw'; el.style.height = '100vh'; el.style.background = 'canvas';
+          });
+          for (const [width, height] of [[360, 780], [1280, 800]]) {
+            for (const scheme of ['light', 'dark']) {
+              await page.setViewportSize({ width, height });
+              await page.emulateMedia({ colorScheme: scheme });
+              await callButton.first().waitFor({ state: 'visible', timeout: 15_000 });
+              await page.waitForTimeout(400);
+              await page.screenshot({ path: path.join(shotDir, `remote-voice-${mounted[i].name}-${width}-${scheme}.png`) });
+            }
+          }
+          await page.setViewportSize({ width: 1280, height: 720 });
+          await page.emulateMedia({ colorScheme: null });
+          await frameElement.evaluate(el => {
+            for (const other of document.querySelectorAll('iframe')) other.style.visibility = '';
+            el.style.width = '960px'; el.style.height = '640px'; el.style.background = '';
+          });
+        }
         assert.equal(status.preview, 'BROWSER_PREVIEW_UNAVAILABLE');
         assert.equal(status.origin, mounted[i].hostOrigin);
       }

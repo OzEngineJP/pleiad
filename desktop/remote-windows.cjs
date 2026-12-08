@@ -476,10 +476,12 @@ function createRemoteWindows(deps) {
     const ses = session.fromPartition(partitionFor(hostId));
     // 権限は断るのが基本。コピーのボタン（clipboard-sanitized-write）だけ、このホストの画面の本体に通す（main.cjs と同じ）
     // 同じ保存領域のほかの中身（iframe など）には出さないよう、窓そのものとオリジンで確かめる
+    // 通話（docs/specs/web.md）のマイクも同じ決まり: この窓の本体の画面の音声入力（media で audio だけ。映像は断る）に限って通す（main.cjs と同じ）
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
       let own = false;
       try { own = details.isMainFrame && contents === windows.get(hostId)?.win.webContents && originOf(details.requestingUrl) === windows.get(hostId)?.origin; } catch {}
-      callback(permission === 'clipboard-sanitized-write' && own);
+      const audioOnly = permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'audio');
+      callback(own && (permission === 'clipboard-sanitized-write' || audioOnly));
     });
     const win = new BrowserWindow({
       width: 1200, height: 850, minWidth: 640, minHeight: 480, title: t('remote.windowTitle', { host: name }), icon, show: false,

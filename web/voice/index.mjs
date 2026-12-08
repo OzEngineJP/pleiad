@@ -41,8 +41,6 @@ import { createLiveBubble, micMark } from './live-bubble.mjs';
 import { createSendQueue } from './send-queue.mjs';
 import { t } from '../i18n.mjs';
 import { openExternalLink } from '../link-open.mjs';
-import { browserEmbedded, unavailableVoice } from '../remote/browser-view.mjs';
-import { notify } from '../file-actions.mjs';
 
 const fmtTime = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 /** 聞き取れなかった行の字（続けて 2 回目から回数と手がかり。キーが拒否されたときは 1 回目から別の文） */
@@ -114,8 +112,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     const base = msOf(rec);
     const ms = base === 'speaking' && engine.bargeActive ? 'speaking-live' : base;   // 読み上げ中でも聞いている（話すと止まる）
     const time = on ? fmtTime(Math.floor((now() - engine.startedAt) / 1000)) : '';
-    const callHidden = !(browserEmbedded || usable()) || !canStart(rec);
-    const callLabel = browserEmbedded ? unavailableVoice() : on ? t('voice.call.endAt', { time }) : t('voice.call.start');
+    const callHidden = !usable() || !canStart(rec);
+    const callLabel = on ? t('voice.call.endAt', { time }) : t('voice.call.start');
     const root = rec.slot.composer.root;
     const wasShown = root.classList.contains('vc-in-call') || root.classList.contains('vc-deny');
     root.classList.toggle('vc-in-call', on);
@@ -176,7 +174,6 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
 
   // ---- 通話の開始・終了
   async function start(rec) {
-    if (browserEmbedded) return notify(unavailableVoice());
     if (!usable() || !canStart(rec)) return;
     if (active && active !== rec) engine.end('switch');
     active = rec;

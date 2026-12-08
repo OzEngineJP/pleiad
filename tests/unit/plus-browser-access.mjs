@@ -110,6 +110,11 @@ export default async function (t) {
     desktop.receiveClock({ now: Date.now() });
     t.ok('デスクトップと端末のリモートは会話だけの制限にならない', desktop.conversationOnly === false);
 
+    desktop.receiveVoice({ voice: 1 });
+    const cloudBase = createClientRuntime({ isConnected: () => true, browserScoped: true, voiceLinked: false });
+    cloudBase.receiveVoice({ voice: 1 });
+    t.ok('通話: ホストが対応していれば（voice: 1）出す。クラウドの土台は音声の口が無いので、voice: 1 でも出さない', desktop.voice === true && cloudBase.voice === false);
+
     const browser = createClientRuntime({ isConnected: () => true, browserScoped: true });
     t.ok('ブラウザー接続は READY 前は制限側で待つ', browser.conversationOnly === true);
     browser.receiveClock({ now: Date.now(), browserAccess: 'remote' });

@@ -5,7 +5,6 @@ import { setupNoAgent } from '../../no-agent.mjs';
 import { createNoAgentPresentation, createSettingsConnection, createDeviceSettings, createAutoCompactionSettings, createMemoryPageOperations, createUpdateSettings, createUpdateNoticesPresentation, createBrowserSettings, createInputSettings, createNotificationSettings, createDelegationPageOperations, createRoutingCandidateUsage, createSecretStorageWatch, registerDesktopSettings } from '../../generated/react.mjs';
 import { listKind } from '../../agent-usable.mjs';
 import { createRecheck } from '../../agent-recheck.mjs';
-import { browserEmbedded, unavailableVoice } from '../../remote/browser-view.mjs';
 import { setupHeaderUsage } from '../../header-usage.mjs';
 import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
@@ -170,7 +169,7 @@ export function createClientSettings(dependencies) {
       transport: settingsTransport, connection: settingsConnection,
       initialLocale: state.locale, initialTheme: savedTheme(), initialPrefs: state.prefs, applyTheme,
       loginItem: !window.plyRemote ? window.plyDesktop?.loginItem : undefined,
-      platform: window.plyDesktop?.platform, voiceUnavailable: browserEmbedded ? unavailableVoice() : undefined,
+      platform: window.plyDesktop?.platform,
     });
     autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
     memorySettings = {

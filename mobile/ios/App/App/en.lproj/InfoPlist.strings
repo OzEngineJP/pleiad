@@ -1,1 +1,2 @@
 "NSCameraUsageDescription" = "Scan the pairing QR code shown on your Pleiad host.";
+"NSMicrophoneUsageDescription" = "Talk to an agent by voice in a Pleiad conversation.";

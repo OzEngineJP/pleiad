@@ -8,6 +8,8 @@ import { open } from '../lib/ws-client.mjs';
 import { startFakeOpenRouter, toneFrame } from '../lib/fake-openrouter.mjs';
 import { startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
 import { BINARY_AUDIO } from '../../core/voice/session.mjs';
+import { voiceAllowed } from '../../core/voice/access.mjs';
+import { BROWSER_SCOPE_HEADER } from '../../core/remote/browser-workspace.mjs';
 
 export const name = 'server-voice';
 export const title = '通話モードをサーバー越しに: キーは human-only・画面とログへ返さない・/voice-ws の認可（トークン・中継は断る）・声 → 確定 → 返事の読み上げ・設定の検査と上限の承認・使用量';
@@ -62,7 +64,16 @@ export default async function (t) {
     const noToken = await voiceSocket({ port: server.port, token: 'wrong' }).catch((e) => e);
     t.ok('/voice-ws: トークンが違えば 401', noToken.status === 401, String(noToken.message));
     const relayed = await voiceSocket({ port: server.port, token: server.token, headers: { 'x-forwarded-for': '10.0.0.5' } }).catch((e) => e);
-    t.ok('/voice-ws: 中継越し（この PC の画面ではない）は 403。キーを持つ PC だけが通話を受ける', relayed.status === 403, String(relayed.message));
+    t.ok('/voice-ws: 中継越しでも端末の印（x-pleiad-device）が無い・登録に無い接続は 403。画面の /ws と同じ線引き', relayed.status === 403, String(relayed.message));
+    const stranger = await voiceSocket({ port: server.port, token: server.token, headers: { 'x-forwarded-for': '10.0.0.5', 'x-pleiad-device': 'no-such-device' } }).catch((e) => e);
+    t.ok('/voice-ws: 登録に無い端末の名乗りも 403', stranger.status === 403, String(stranger.message));
+    const noScope = await voiceSocket({ port: server.port, token: server.token, headers: { [BROWSER_SCOPE_HEADER]: 'not-a-handle' } }).catch((e) => e);
+    t.ok('/voice-ws: ブラウザー範囲の札が無効・使用済みなら、この PC からでも 403（札が先）', noScope.status === 403, String(noScope.message));
+    // 通話を受ける接続の線引き（/ws の ready.voice と /voice-ws が同じ判定）
+    t.ok('voiceAllowed: この PC の画面・中継越しのペアリング済み端末・範囲 remote のブラウザーは通話できる',
+      voiceAllowed({ local: true }) && voiceAllowed({ via: { id: 'd1' } }) && voiceAllowed({ browserLevel: 'remote' }));
+    t.ok('voiceAllowed: 範囲 conversation のブラウザー・素性の分からない接続は通話できない（ローカル扱いの接続でもブラウザー範囲があれば範囲が優先）',
+      !voiceAllowed({ browserLevel: 'conversation' }) && !voiceAllowed({}) && !voiceAllowed({ via: null, local: false }) && !voiceAllowed({ local: true, browserLevel: 'conversation' }));
 
     // ---- 声 → 確定 → 返事の読み上げ
     const voice = await voiceSocket({ port: server.port, token: server.token });

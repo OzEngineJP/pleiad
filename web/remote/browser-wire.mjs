@@ -5,6 +5,8 @@ export const BUNDLE_PATH = '/static-bundle';
 export const BUNDLE_FORMAT = 1;
 export const BUNDLE_KEY_HEADER = 'x-pleiad-bundle-key';
 export const BUNDLE_MAX_BYTES = 64 * 1024 * 1024;
+/** ホストの画面の枠（shell の iframe と loader の view）に委ねる権限。通話のマイクだけ（カメラ・位置情報などは委ねない） */
+export const MICROPHONE_ALLOW = 'microphone';
 export const staticAssetPath = path =>
   /^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.(?:m?js|css|json|svg|png|webp|ico|woff2?|bcmap|wasm|ttf|otf)$/.test(path);
 export const encode = new TextEncoder();

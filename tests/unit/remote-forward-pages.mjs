@@ -85,7 +85,20 @@ export default async function(t) {
       t.ok(`隔離から本体へ抜ける道を断る: ${path}`, r.code === RESET_CODE.FORBIDDEN);
     }
     t.ok('隔離は WebSocket を通さない', (await run('/ws', { destination: 'isolated' }, { kind: 'ws' })).code === RESET_CODE.FORBIDDEN);
-    t.ok('不明な行き先を断る', (await run('/_pleiad/s/s1/files', { destination: 'other' })).code === RESET_CODE.FORBIDDEN);
+    // 通話の音声（/voice-ws）は /ws と同じく、認証済みの端末の WebSocket として通す。ほかの道は通さない
+    const openWs = async (path, extra = {}) => {
+      const stream = new Stream({ method: 'GET', path, ...extra }, 'ws');
+      stream.accept = () => { stream.accepted = true; stream.reset(RESET_CODE.CANCEL); return Promise.resolve(); };
+      stream.send = () => Promise.resolve();
+      forwardStream(stream, { target, token: 'host-ui', pagePorts });
+      await Promise.race([stream.done, new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('forward timeout')), 5000); timer.unref(); })]);
+      return stream;
+    };
+    t.ok('/voice-ws（通話の音声）は端末の WebSocket として通す', (await openWs('/voice-ws?token=device')).accepted === true);
+    t.ok('/voice-ws でも隔離の行き先は通さない', (await openWs('/voice-ws', { destination: 'isolated' })).code === RESET_CODE.FORBIDDEN);
+    t.ok('/voice-ws に似た別の道・/ws の下の道は WebSocket でも通さない',
+      (await Promise.all(['/voice-ws/x', '/voice-ws2', '/voice', '/ws/x', '/api/env'].map(p => openWs(p)))).every(s => s.code === RESET_CODE.FORBIDDEN && !s.accepted));
+    t.ok('不明な行き先を断る',(await run('/_pleiad/s/s1/files', { destination: 'other' })).code === RESET_CODE.FORBIDDEN);
     t.ok('ホストのページの port が無ければ、ページの道へ通さない',
       (await run('/_pleiad/s/s1/files', {}, { pagePorts: null })).code === RESET_CODE.FORBIDDEN &&
       (await run('/viz/key/x', { destination: 'isolated' }, { pagePorts: null })).code === RESET_CODE.FORBIDDEN);
