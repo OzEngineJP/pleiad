@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnChild } from './process.mjs';
+import { spawnChild, runSync } from './process.mjs';
 import { parseCommand } from './command-line.mjs';
 import { t } from './i18n.mjs';
 import { AGENTS, agentOf } from './backends/agents.mjs';
+import { dataDir } from './paths.cjs';
+import { assertNotGuarded } from './test-guard.mjs';
 
 /** id -> インストールの案内（エージェントの記述の cli.installUrl）。CLI を使わないもの（fake）は載らない */
 export const INSTALL_URLS = Object.fromEntries(Object.entries(AGENTS).filter(([, a]) => a.cli?.installUrl).map(([id, a]) => [id, a.cli.installUrl]));
@@ -15,6 +17,28 @@ export function installCommandOf(id, platform = process.platform) {
   return (typeof c === 'function' ? c(platform) : c) || null;
 }
 
+/** 「見つかった中で一番新しい安定版」を選ぶエージェント（記述の cli.pickNewest）。いまは Codex だけ */
+const [PICK_ID, PICK_AGENT] = Object.entries(AGENTS).find(([, a]) => a.cli?.pickNewest) ?? [null, null];
+const CODEX_VERSION_TIMEOUT_MS = 5_000;
+const CODEX_VERSION_OUTPUT_CHARS = 4_000;
+const CODEX_CACHE_VERSION = 1;
+const CODEX_CACHE_FILE = 'codex-cli-versions.json';
+const CODEX_CACHE_ENTRIES_MAX = 100;
+const codexCacheFiles = new Map();
+const codexPrefsCache = new Map();
+const codexSelectionLogs = new Map();
+
+const pathKeyOf = (env) => Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+const pathDelimiter = (platform) => (platform === 'win32' ? ';' : ':');
+const normalizePath = (file, platform) => {
+  const normalized = path.resolve(file);
+  return platform === 'win32' ? normalized.toLowerCase() : normalized;
+};
+const homeOf = (env, platform) => (platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE) || os.homedir();
+const realPath = (file) => {
+  try { return (fs.realpathSync.native ?? fs.realpathSync)(file); } catch { return file; }
+};
+
 export function findExecutable(command, env = process.env, platform = process.platform) {
   const dirs = [path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   if (env.APPDATA) dirs.push(path.join(env.APPDATA, 'npm'));
@@ -22,7 +46,7 @@ export function findExecutable(command, env = process.env, platform = process.pl
   // **PATH だけを見ていると見つからない**: 起動済みの Pleiad は PATH の変更を拾えないので、入れた直後に「再確認」を押しても
   // 未インストールのままになる。置き場を直接見て、再起動を要らなくする
   for (const a of Object.values(AGENTS)) dirs.push(...(a.cli?.searchDirs?.(env) ?? []));
-  const roots = /[\\/]/.test(command) ? [''] : [...String(env.PATH || env.Path || '').split(path.delimiter).filter(Boolean), ...dirs];
+  const roots = /[\\/]/.test(command) ? [''] : [...String(env[pathKeyOf(env)] || '').split(pathDelimiter(platform)).filter(Boolean), ...dirs];
   const exts = platform === 'win32' ? ['', '.exe', '.cmd', '.bat'] : [''];
   for (const root of roots) for (const ext of exts) {
     const candidate = root ? path.join(root, command + ext) : command + ext;
@@ -34,6 +58,84 @@ export function findExecutable(command, env = process.env, platform = process.pl
     } catch {}
   }
   return null;
+}
+
+function executableFile(file, platform) {
+  try {
+    if (!fs.statSync(file).isFile()) return null;
+    fs.accessSync(file, platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
+    return path.resolve(file);
+  } catch { return null; }
+}
+
+function executableFilesIn(dir, command, platform) {
+  const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat'] : [''];
+  const out = [];
+  for (const ext of exts) {
+    const file = executableFile(path.join(dir, command + ext), platform);
+    if (file) out.push(file);
+  }
+  return out;
+}
+
+function executableFilesOnPath(command, env, platform) {
+  const out = [];
+  for (const dir of String(env[pathKeyOf(env)] || '').split(pathDelimiter(platform)).filter(Boolean)) out.push(...executableFilesIn(dir, command, platform));
+  return out;
+}
+
+function npmrcPrefixes({ env, home, readFile = fs.readFileSync }) {
+  const file = env.npm_config_userconfig || env.NPM_CONFIG_USERCONFIG || path.join(home, '.npmrc');
+  let text;
+  try { text = String(readFile(file, 'utf8')); } catch { return []; }
+  const prefixes = [];
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s*prefix\s*=\s*(.+?)\s*$/.exec(line);
+    if (!match || match[1].startsWith('#')) continue;
+    prefixes.push(match[1].replace(/^['"]|['"]$/g, ''));
+  }
+  return prefixes;
+}
+
+function npmGlobalBinDirs({ env, platform, home }) {
+  const dirs = [];
+  if (platform === 'win32') {
+    if (env.APPDATA) dirs.push(path.join(env.APPDATA, 'npm'));
+    for (const key of ['ProgramFiles', 'ProgramW6432']) if (env[key]) dirs.push(path.join(env[key], 'nodejs'));
+  } else {
+    dirs.push('/usr/local/bin', '/opt/homebrew/bin');
+  }
+  for (const npm of executableFilesOnPath('npm', env, platform)) dirs.push(path.dirname(npm));
+  for (const prefix of npmrcPrefixes({ env, home })) dirs.push(platform === 'win32' ? prefix : path.join(prefix, 'bin'));
+  const seen = new Set();
+  return dirs.filter((dir) => {
+    const key = normalizePath(dir, platform);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function dedupeExecutables(rows, platform) {
+  const seen = new Set();
+  const out = [];
+  for (const row of rows) {
+    const key = normalizePath(realPath(row.path), platform);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+export function codexCandidatePaths({ env = process.env, platform = process.platform, home = homeOf(env, platform) } = {}) {
+  const rows = executableFilesOnPath(PICK_AGENT.cli.exe, env, platform).map((file) => ({ path: file, source: 'path' }));
+  for (const [source, dir] of [
+    ['standalone', path.join(home, '.codex', 'packages', 'standalone', 'current', 'bin')],
+    ['app-server-daemon', path.join(home, '.codex', 'packages', 'app-server-daemon', 'current', 'bin')],
+  ]) for (const file of executableFilesIn(dir, PICK_AGENT.cli.exe, platform)) rows.push({ path: file, source });
+  for (const dir of npmGlobalBinDirs({ env, platform, home })) for (const file of executableFilesIn(dir, PICK_AGENT.cli.exe, platform)) rows.push({ path: file, source: 'npm-global' });
+  return dedupeExecutables(rows, platform);
 }
 
 /**
@@ -69,30 +171,235 @@ export function directCommand(argv, { platform = process.platform, node = proces
   return inner.kind === 'node' ? { command: node, args: [inner.script, ...args] } : { command: inner.script, args };
 }
 
-export function cliCommand(id) {
-  // **id は必ずバックエンド id で引く**（installation() は backend.id で引かれる。実行ファイル名は記述の cli.exe）
-  const cli = agentOf(id)?.cli ?? null;
-  const configured = cli?.binEnv ? process.env[cli.binEnv] : null;
-  const argv = configured ? parseCommand(configured) : [cli?.exe ?? id];
-  const exe = argv[0] && findExecutable(argv[0]);
-  const packageName = cli?.npmPackage;
+function resolveCliArgv(exe, args, { id, packageName, platform = process.platform, node = process.execPath, fallback = true } = {}) {
   if (exe && packageName && /\.(cmd|bat)$/i.test(exe)) {
     try {
       const packageDir = path.join(path.dirname(exe), 'node_modules', packageName);
       const metadata = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
       const bin = typeof metadata.bin === 'string' ? metadata.bin : metadata.bin?.[id];
       const script = bin && path.resolve(packageDir, bin);
-      if (script && /\.[cm]?js$/i.test(script) && fs.statSync(script).isFile()) return [process.execPath, script, ...argv.slice(1)];
+      if (script && /\.[cm]?js$/i.test(script) && fs.statSync(script).isFile()) return [node, script, ...args];
       // 包みの中身がネイティブの実行ファイル（@opencode/cli の bin/opencode.exe）なら、cmd を挟まずに直に起こす
-      if (script && process.platform === 'win32' && /\.exe$/i.test(script) && fs.statSync(script).isFile()) return [script, ...argv.slice(1)];
+      if (script && platform === 'win32' && /\.exe$/i.test(script) && fs.statSync(script).isFile()) return [script, ...args];
     } catch {}
   }
   // 包みの中身の場所が分からない（npmPackage の書かれていない CLI・別の置き方の包み）ときは、包みの本文から解く
   if (exe && /\.(cmd|bat)$/i.test(exe)) {
-    const direct = directCommand([exe, ...argv.slice(1)]);
+    const direct = directCommand([exe, ...args], { platform, node });
     if (direct) return [direct.command, ...direct.args];
+    if (!fallback) return null;
   }
-  return exe ? [exe, ...argv.slice(1)] : null;
+  // 解けなかった包み（.cmd/.bat）は、fallback が無ければ null（版の確かめでは cmd を挟んで起こさない）。ふつうの実行ファイルはそのまま
+  const isShim = exe && /\.(cmd|bat)$/i.test(exe);
+  return exe && (fallback || !isShim) ? [exe, ...args] : null;
+}
+
+export function parseCodexVersion(text) {
+  const match = /(?:^|\s)v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?=\s|$)/.exec(String(text ?? ''));
+  if (!match) return null;
+  return { version: match[1], prerelease: match[1].includes('-') };
+}
+
+function comparePrerelease(a, b) {
+  const aa = a.split('.'), bb = b.split('.');
+  for (let i = 0; i < Math.max(aa.length, bb.length); i++) {
+    if (aa[i] === undefined) return -1;
+    if (bb[i] === undefined) return 1;
+    const an = /^\d+$/.test(aa[i]), bn = /^\d+$/.test(bb[i]);
+    if (an && bn) {
+      const diff = Number(aa[i]) - Number(bb[i]);
+      if (diff) return diff;
+    } else if (an !== bn) return an ? -1 : 1;
+    else if (aa[i] !== bb[i]) return aa[i] < bb[i] ? -1 : 1;
+  }
+  return 0;
+}
+
+export function compareCodexVersions(a, b) {
+  const [abase, apre = null] = String(a).split('-', 2);
+  const [bbase, bpre = null] = String(b).split('-', 2);
+  const an = abase.split('.').map(Number), bn = bbase.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (an[i] || 0) - (bn[i] || 0);
+    if (diff) return diff;
+  }
+  if (apre === bpre) return 0;
+  if (apre === null) return 1;
+  if (bpre === null) return -1;
+  return comparePrerelease(apre, bpre);
+}
+
+function fileStamp(file, platform) {
+  const stat = fs.statSync(file);
+  return {
+    path: normalizePath(file, platform),
+    realPath: normalizePath(realPath(file), platform),
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+  };
+}
+
+function probeIdentity(candidate, argv, platform, node) {
+  const files = [candidate];
+  const target = argv?.[0] === node ? argv[1] : argv?.[0];
+  if (target && normalizePath(target, platform) !== normalizePath(candidate, platform)) files.push(target);
+  const stamps = [];
+  for (const file of files) {
+    try { stamps.push(fileStamp(file, platform)); } catch { return null; }
+  }
+  return JSON.stringify({ candidate: normalizePath(candidate, platform), stamps });
+}
+
+function cacheStamp(file) {
+  try {
+    const stat = fs.statSync(file);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch { return 'missing'; }
+}
+
+function readCodexCache(file) {
+  const stamp = cacheStamp(file);
+  const held = codexCacheFiles.get(file);
+  if (held?.stamp === stamp) return held.entries;
+  let entries = [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (parsed?.version === CODEX_CACHE_VERSION && Array.isArray(parsed.entries)) entries = parsed.entries.filter((row) => row && typeof row.key === 'string');
+  } catch {}
+  codexCacheFiles.set(file, { stamp, entries });
+  return entries;
+}
+
+function writeCodexCache(file, entries, env) {
+  const kept = entries.slice(-CODEX_CACHE_ENTRIES_MAX);
+  try {
+    assertNotGuarded(file, 'write the CLI version cache in', env);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: CODEX_CACHE_VERSION, entries: kept }, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch {}
+  // 書けなかったとき（試験の守り・読み取り専用）も、このプロセスの間は覚えておく（毎回 --version を走らせない）
+  codexCacheFiles.set(file, { stamp: cacheStamp(file), entries: kept });
+}
+
+function defaultCodexVersionProbe(command, args) {
+  const result = runSync(command, args, { timeoutMs: CODEX_VERSION_TIMEOUT_MS, maxOutputChars: CODEX_VERSION_OUTPUT_CHARS });
+  return {
+    ok: result.exitCode === 0,
+    output: `${result.stdout}\n${result.stderr}`,
+    error: result.startError ?? (result.timedOut ? 'timeout' : (result.exitCode === 0 ? null : `exit ${result.exitCode ?? 'unknown'}`)),
+  };
+}
+
+function readPrefsCodexPath(env) {
+  const file = path.join(dataDir({ env }), 'prefs.json');
+  try { assertNotGuarded(file, 'read settings in', env); } catch { return null; }
+  const stamp = cacheStamp(file);
+  const held = codexPrefsCache.get(file);
+  if (held?.stamp === stamp) return held.value;
+  let value = null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (typeof parsed?.codexCliPath === 'string' && parsed.codexCliPath.trim()) value = parsed.codexCliPath.trim();
+  } catch {}
+  codexPrefsCache.set(file, { stamp, value });
+  return value;
+}
+
+export function configuredCodexCliPath({ env = process.env } = {}) {
+  return readPrefsCodexPath(env);
+}
+
+function expandHome(file, home) {
+  if (file === '~') return home;
+  if (file.startsWith('~/') || file.startsWith('~\\')) return path.join(home, file.slice(2));
+  return file;
+}
+
+function logCodexOnce(kind, line, log) {
+  if (codexSelectionLogs.get(kind) === line) return;
+  codexSelectionLogs.set(kind, line);
+  log(line);
+}
+
+function describeProbe(row) {
+  if (row.version) return `${row.path}=${row.version}${row.prerelease ? ' (pre-release)' : ''}`;
+  return `${row.path}=unreadable${row.error ? ` (${row.error})` : ''}`;
+}
+
+export function selectCodexExecutable({ env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error } = {}) {
+  const candidates = codexCandidatePaths({ env, platform, home });
+  const cacheFile = path.join(cacheDir, CODEX_CACHE_FILE);
+  const entries = [...readCodexCache(cacheFile)];
+  let cacheChanged = false;
+  const probed = [];
+  for (const candidate of candidates) {
+    const argv = resolveCliArgv(candidate.path, ['--version'], { id: PICK_ID, packageName: PICK_AGENT.cli.npmPackage, platform, node, fallback: false });
+    const key = argv ? probeIdentity(candidate.path, argv, platform, node) : null;
+    const cached = key ? entries.find((row) => row.key === key) : null;
+    if (cached) {
+      probed.push({ ...candidate, version: cached.version ?? null, prerelease: typeof cached.version === 'string' && cached.version.includes('-'), error: cached.error ?? null, cached: true });
+      continue;
+    }
+    let row;
+    if (!argv || !key) row = { ...candidate, version: null, prerelease: false, error: 'shim could not be resolved' };
+    else {
+      const raw = probeVersion(argv[0], argv.slice(1));
+      const output = typeof raw === 'string' ? raw : raw?.output;
+      const ok = typeof raw === 'string' ? true : raw?.ok !== false;
+      const parsed = ok ? parseCodexVersion(output) : null;
+      row = parsed
+        ? { ...candidate, version: parsed.version, prerelease: parsed.prerelease, error: null }
+        : { ...candidate, version: null, prerelease: false, error: (typeof raw === 'object' && raw?.error) || 'version unreadable' };
+      entries.push({ key, path: candidate.path, version: row.version, error: row.error, checkedAt: new Date().toISOString() });
+      cacheChanged = true;
+    }
+    probed.push(row);
+  }
+  if (cacheChanged) writeCodexCache(cacheFile, entries, env);
+  const usable = probed.filter((row) => row.version);
+  const stable = usable.filter((row) => !row.prerelease);
+  const pool = stable.length ? stable : usable;
+  const selected = pool.reduce((best, row) => (!best || compareCodexVersions(row.version, best.version) > 0 ? row : best), null);
+  const result = {
+    path: selected?.path ?? null,
+    version: selected?.version ?? null,
+    reason: selected ? (stable.length ? 'latest-stable' : 'latest-prerelease') : 'no-readable-candidate',
+    candidates: probed,
+  };
+  const line = `  codex CLI: selected ${result.path ?? 'none'}${result.version ? ` (${result.version})` : ''}; reason: ${result.reason}; candidates: ${probed.map(describeProbe).join(', ') || 'none'}`;
+  logCodexOnce('auto', line, log);
+  return result;
+}
+
+function logCodexOverride(source, exe, argv, log) {
+  const line = `  codex CLI: selected ${exe ?? 'none'}; reason: ${source}; command: ${argv.join(' ')}`;
+  logCodexOnce(source, line, log);
+}
+
+export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error } = {}) {
+  // **id は必ずバックエンド id で引く**（installation() は backend.id で引かれる。実行ファイル名は記述の cli.exe）
+  const cli = agentOf(id)?.cli ?? null;
+  const configured = cli?.binEnv ? env[cli.binEnv] : null;
+  let argv = configured ? parseCommand(configured) : [cli?.exe ?? id];
+  let override = configured ? cli.binEnv : null;
+  if (!configured && cli?.pickNewest) {
+    const chosen = configuredCodexCliPath({ env });
+    if (chosen) {
+      argv = [expandHome(chosen, home)];
+      override = 'setting codexCliPath';
+    }
+  }
+  let exe = null;
+  if (!override && cli?.pickNewest) {
+    exe = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log }).path;
+  } else {
+    exe = argv[0] && findExecutable(argv[0], env, platform);
+    if (cli?.pickNewest && override) logCodexOverride(override, exe, argv, log);
+  }
+  const packageName = cli?.npmPackage;
+  return resolveCliArgv(exe, argv.slice(1), { id, packageName, platform, node });
 }
 
 export function claudeExecutable() {
