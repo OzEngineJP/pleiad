@@ -5,10 +5,10 @@
 //   - 例外で失敗した回（エラーだけ）: 「エラー」は出し、「結果」は出さない
 //   - 出来事を持たない古い行: 今までどおり「結果」を出す
 import { agentT } from '../../core/i18n.mjs';
-import { eventsNotice, noticeResultParts } from '../../core/task-notice-events.mjs';
+import { eventsNotice, noticeResultParts, buildCompletionNotice, withNoticeHeading } from '../../core/task-notice-events.mjs';
 
 export const name = 'task-notice-events';
-export const title = '完了通知の出来事の行と「結果」「エラー」の段落: 止まっている・結果を書かずに止まった・動いている・失敗・古い行';
+export const title = '完了通知の出来事の行と「結果」「エラー」の段落: 止まっている・結果を書かずに止まった・動いている・失敗・古い行。使用量の上限で止まった子も全文・見出しは必ず taskId 付き';
 
 const run = (status, extra = {}) => ({ id: `e-${Math.random()}`, at: 1, kind: 'run', status, stoppedBy: null, cause: [], result: '', ...extra });
 const count = (text, part) => text.split(part).length - 1;
@@ -95,5 +95,40 @@ export default async function(t) {
     const parts = noticeResultParts('en', task, 16000);
     const lines = eventsNotice('en', task);
     t.ok('英語: 結果を書かずに止まった回は「結果」を出さない', parts.result === '' && !lines.includes('old') && lines.includes(agentT('en', 'delegation.eventEndHuman')), lines);
+  }
+
+  // ---- 使用量の上限で止まった子: 1 行だけにせず、ほかの完了・失敗と同じ全文（見出し・題名・状態・結果・エラー）に上限の行と次の指示を載せる。
+  //      見出し（taskId 付き）は、上限だけの回・混ざった回・普通だけの回のどれでも必ず出る
+  {
+    const deps = { rejectionNotice: () => '', workspaceNotice: () => '', candidateNoticeName: target => target?.backend ?? '' };
+    const resetsAt = Date.now() + 3 * 3_600_000;
+    const limited = (taskId, extra = {}) => ({ taskId, backend: 'devin', status: 'failed', title: `題名-${taskId}`, result: '', error: 'rate limited by provider',
+      limit: { resetsAt, window: 'five_hour' }, updatedAt: 2, events: [run('failed', { error: 'rate limited by provider' })], ...extra });
+    const normal = taskId => ({ taskId, backend: 'claude', status: 'completed', title: `題名-${taskId}`, result: `結果-${taskId}`, error: null, updatedAt: 1, events: [run('completed', { result: `結果-${taskId}` })] });
+    const heading = (lng, taskId) => agentT(lng, 'delegation.noticeHeading', { taskId });
+    for (const lng of ['ja', 'en']) {
+      const next = agentT(lng, 'delegation.noticeLimitNext');
+      const only = buildCompletionNotice(lng, [limited('ply-task-aaaa')], deps);
+      t.ok(`${lng}: 上限だけの回: 見出し・題名・状態・エラー・上限の行・次の指示が全部ある`, only.startsWith(heading(lng, 'ply-task-aaaa'))
+        && only.includes('題名-ply-task-aaaa') && only.includes('failed') && only.includes('rate limited by provider')
+        && only.includes(agentT(lng, 'delegation.noticeLimit', { time: '@@' }).split('@@')[0]) && only.includes('pleiad_task_send') && only.includes('pleiad_delegate') && only.includes(next), only);
+      t.ok(`${lng}: 上限の行だけの 1 行にならない（複数行・見出しより後に上限の行）`, only.split('\n').length > 4 && only.indexOf(next) > only.indexOf(heading(lng, 'ply-task-aaaa')), only);
+      const unknown = buildCompletionNotice(lng, [limited('ply-task-bbbb', { limit: { resetsAt: null } })], deps);
+      t.ok(`${lng}: 枠が戻る時刻が分からなくても全文（見出し・分からない旨・次の指示）`, unknown.startsWith(heading(lng, 'ply-task-bbbb'))
+        && unknown.includes(agentT(lng, 'delegation.noticeLimitUnknown')) && unknown.includes(next), unknown);
+      const mixed = buildCompletionNotice(lng, [limited('ply-task-cccc'), normal('ply-task-dddd')], deps);
+      t.ok(`${lng}: 上限と普通が混ざった回: どちらも全文（taskId の節・題名・結果）で、上限の次の指示は上限の子の節にだけある`,
+        mixed.includes('--- ply-task-cccc ---') && mixed.includes('--- ply-task-dddd ---') && mixed.includes('題名-ply-task-cccc') && mixed.includes('題名-ply-task-dddd')
+        && mixed.includes('結果-ply-task-dddd') && mixed.includes('rate limited by provider') && count(mixed, next) === 1
+        && mixed.indexOf(next) > mixed.indexOf('--- ply-task-cccc ---')
+        && mixed.startsWith(agentT(lng, 'delegation.noticeBatch', { count: 2, sections: '' }).split('\n')[0]), mixed);
+      const plain = buildCompletionNotice(lng, [normal('ply-task-eeee')], deps);
+      t.ok(`${lng}: 普通だけの回: 今までどおりの全文で、上限の文は出ない`, plain.startsWith(heading(lng, 'ply-task-eeee')) && plain.includes('結果-ply-task-eeee')
+        && !plain.includes(next) && !plain.includes(agentT(lng, 'delegation.noticeLimitUnknown')), plain);
+      // 出口の決まり: taskId を持たない文は見出しを足して返し、持つ文はそのまま返す
+      const bare = withNoticeHeading(lng, 'ひとこと', ['ply-task-ffff']);
+      t.ok(`${lng}: 出口の決まり: taskId の無い文には見出しを足し、あれば足さない`, bare === `${heading(lng, 'ply-task-ffff')}\nひとこと`
+        && withNoticeHeading(lng, `x ply-task-ffff y`, ['ply-task-ffff']) === 'x ply-task-ffff y', bare);
+    }
   }
 }
