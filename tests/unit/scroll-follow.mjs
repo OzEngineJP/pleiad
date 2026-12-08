@@ -1,10 +1,12 @@
 // 会話の末尾への追従（web/scroll-follow.mjs）。
 // followBottom() の直後でも stop() が落ちず、止めた後に scrollTop を書かないことを確かめる
 // （Chats の dispose() は追従が動いている間に呼ばれうる。web/conversation-view.mjs）。
+// あわせて、末尾に居る間は高さの変化に付いていく見張り（ResizeObserver）を確かめる:
+//   末尾に居たときに高さが伸びれば末尾に合わせ直し、上へ読み返しているときは動かさない。
 import { createScrollFollow } from "../../web/scroll-follow.mjs";
 
 export const name = "scroll-follow";
-export const title = "末尾への追従: followBottom の直後の stop で落ちず、止めた後は scrollTop を書かない";
+export const title = "末尾への追従: followBottom の直後の stop で落ちず、止めた後は scrollTop を書かない。末尾に居る間は高さの変化に付いていく";
 
 export default async function (t) {
   const frames = [];
@@ -14,7 +16,7 @@ export default async function (t) {
     scrollHeight: 1000,
     clientHeight: 400,
     get scrollTop() { return top; },
-    set scrollTop(v) { writes++; top = Math.min(v, this.scrollHeight - this.clientHeight); },
+    set scrollTop(v) { writes++; top = Math.max(0, Math.min(v, this.scrollHeight - this.clientHeight)); },
     addEventListener() {},
   };
 
@@ -37,4 +39,52 @@ export default async function (t) {
   follow.followBottom();
   t.ok("止めた後も followBottom をやり直せる", writes > before);
   follow.stop();
+
+  // ---------------------------------------------------------------- 高さの変化への追従（ResizeObserver）
+  // 偽の ResizeObserver を仕掛けてから作り直す（見張りは作ったときに張られる）
+  const resizeObservers = [];
+  const RealResizeObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(cb) { this.cb = cb; this.targets = new Set(); resizeObservers.push(this); }
+    observe(target) { this.targets.add(target); }
+    disconnect() { this.targets.clear(); }
+  };
+  try {
+    const child = {};
+    const log2 = {
+      scrollHeight: 1000,
+      clientHeight: 400,
+      children: [child],
+      get scrollTop() { return top; },
+      set scrollTop(v) { writes++; top = Math.max(0, Math.min(v, this.scrollHeight - this.clientHeight)); },
+      addEventListener() {},
+    };
+    createScrollFollow(log2);
+    t.ok("log の直接の子を見張る", resizeObservers.length === 1 && resizeObservers[0].targets.has(child));
+    const fire = () => resizeObservers[0].cb([]);
+    // 末尾に居る（scrollHeight - clientHeight = 600）ときに高さが 143px 伸びる: 末尾に合わせ直す
+    top = 600;
+    log2.scrollHeight = 1143;
+    writes = 0;
+    fire();
+    t.ok("末尾に居たまま高さが伸びれば末尾に合わせ直す", top === 743, `top ${top}`);
+    // 追従の繰り返し（scrollToEnd / followBottom）を動かしていなくても付いていく
+    t.ok("合わせ直しは 1 回の書き込みで済む", writes === 1, `${writes} 回書いた`);
+    // 上へ読み返しているときに高さが伸びても動かさない
+    top = 300;
+    log2.scrollHeight = 1300;
+    fire();
+    t.ok("読み返しているときは動かさない", top === 300, `top ${top}`);
+    // 末尾へ戻れば、また付いていく
+    top = 900;
+    log2.scrollHeight = 1450;
+    fire();
+    t.ok("末尾へ戻ればまた付いていく", top === 1050, `top ${top}`);
+    // 末尾に居ても高さが変わっていなければ（横幅だけの変化）書かない
+    writes = 0;
+    fire();
+    t.ok("高さが変わっていなければ書かない", writes === 0, `${writes} 回書いた`);
+  } finally {
+    globalThis.ResizeObserver = RealResizeObserver;
+  }
 }
