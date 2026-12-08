@@ -1065,6 +1065,8 @@ const SUITES = [
   './unit/codex-held.mjs',
   // Codex の `-c key=value` の値の形（issue #157）: TOML のインライン値・保持役の 2 経路・本物の codex で受け付ける（無ければとばす）
   './unit/codex-cli-args.mjs',
+  // Codex の実行ファイルの選び方: PATH の先頭ではなく、見つかった中で一番新しい安定版（前リリースは安定版があれば外す・読めないものは外す・環境変数と設定が先）
+  './unit/codex-pick-newest.mjs',
   // Codex の履歴の読み出し: 画像の base64 を運ばないページ読み・上限超えと時間切れで待ち続けない・保持役の overflow で依頼を失敗にする
   './unit/codex-history.mjs',
   // 画像の多い Codex の会話（22 MB）を本物の保持役に載せて通す: 開ける・追加の指示と完了の返答が届く・読めない古い会話は待ち続けない
