@@ -47,6 +47,12 @@ const deliverable = r => !ACTIVE.has(r.status) || runEvents(r);
 const REROUTE_MAX = 2;
 // CLI/API がモデルを断った回は、断られた枠が断った理由付きで残るので、全部の候補を順に試せる上限を高くする
 const MODEL_REROUTE_MAX = 6;
+// OpenAI Responses 互換の接続先が、function_call_output の画像の配列を受け付けない誤り。
+// 画像の結果が履歴に残ると同じ会話は毎回同じ所で落ちるので、自動の振り分けではこの接続先を外して新しい会話へ任せ直す
+const responseOutputAnyOfError = error => {
+  const text = String(error ?? '');
+  return text.includes('invalid_request_error') && /input\/\d+\/output/.test(text) && text.includes('anyOf');
+};
 // 子が返答を終えて裏の作業だけを待つ間の、最初の知らせまでの猶予（docs/specs/host.md「子に残った裏の作業」）。
 // すぐ終わる裏の作業（短いサブエージェントなど）のたびに、依頼元のターンを起こさない。知らせ直す周期がこれより短ければ周期に合わせる
 const BACKGROUND_FIRST_MS = 60_000;
@@ -746,7 +752,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           const limited = result?.outcome === 'limited';
           const loggedOut = !limited && result?.outcome === 'error' && Boolean(result.authFailed);
           const switching = limited || loggedOut;
-          if (!switching && (continuing || finish || instructionIds.length || result?.outcome !== 'error' || result.touched !== false
+          // 互換の接続先が画像の function_call_output を受け付けない誤りは、画像の結果が履歴に残るので同じ会話では直らない。
+          // 仕事に触れた後でも新しい会話へ任せ直す（候補からは今の接続先が外れる。上限は既存の任せ直しの回数）
+          const responseOutputRejected = !limited && result?.outcome === 'error' && Boolean(r.routing?.target?.endpoint) && responseOutputAnyOfError(result.error);
+          if (!switching && (continuing || finish || instructionIds.length || result?.outcome !== 'error' || (result.touched !== false && !responseOutputRejected)
             || reroutes >= (result.modelRejected ? MODEL_REROUTE_MAX : REROUTE_MAX))) break;
           if (limited) {
             triedLimits.push(r.routing.target);

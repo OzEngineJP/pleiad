@@ -290,6 +290,12 @@ export default async function (t) {
     t.ok('Codex は modelProvider と model_providers.<id> を渡す', /^ply_ep_b+_[0-9a-f]{8}$/.test(thread.modelProvider) && def.base_url === cep.baseUrl && def.wire_api === 'responses');
     t.ok('Codex の鍵は experimental_bearer_token（argv に出ない）', def.experimental_bearer_token === KEY && !def.env_key);
     t.ok('Codex のコンテキスト長', thread.config.model_context_window === 32768);
+    t.ok('画像を扱えるか不明なモデルでは view_image を閉じる', thread.config['features.view_image'] === false);
+    const seen = { ...cep, modelInfo: { x: { vision: true }, y: { vision: false }, z: { vision: true } } };
+    t.ok('vision が真なら view_image を閉じない', !('features.view_image' in codexCompatThread(seen).config));
+    t.ok('vision が偽なら view_image を閉じる', codexCompatThread({ ...seen, roles: { main: 'y' } }).config['features.view_image'] === false);
+    t.ok('選んだモデルが不明なら、既定が画像を扱えても view_image を閉じる', codexCompatThread(seen, { model: 'unknown' }).config['features.view_image'] === false);
+    t.ok('選んだモデルが画像を扱えるなら、既定が不明でも view_image を閉じない', !('features.view_image' in codexCompatThread({ ...cep, modelInfo: { z: { vision: true } } }, { model: 'z' }).config));
     const az = codexCompatThread({ ...cep, auth: 'api-key' }).config;
     t.ok('api-key の接続先は http_headers', Object.values(az).find(v => v?.http_headers)?.http_headers['api-key'] === KEY);
     t.ok('接続情報が変われば provider の id も変わる', codexProviderId(cep) !== codexProviderId({ ...cep, key: OTHER }) && codexProviderId(cep) === codexProviderId({ ...cep }));
