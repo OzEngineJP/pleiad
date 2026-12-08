@@ -792,7 +792,7 @@ export function createThread(host) {
   }
 
   /** fillPost の後に足すもの: 提示（可視化はインライン）と、その下に畳んだ作業ログ。会話そのものを開く入口は投稿の ⋯（openMenu） */
-  function decorate(node, p) {
+  function decorate(node, p, kept = null) {
     const main = node.querySelector(':scope > .post-main');
     if (!main || p.deletedAt) return;
     const bodyEl = main.querySelector('.post-body');
@@ -808,12 +808,13 @@ export function createThread(host) {
       bodyEl.after(line);
       below = line;
     }
-    if (p.presents?.length) {
+    if (kept) below = kept.box;
+    else if (p.presents?.length) {
       const box = el('div', 'post-presents');
       for (const ev of p.presents) {
         try { box.append(host.renderPresent(savedEvent(ev), p.turn?.sessionId)); } catch { /* 描けない提示は飛ばす */ }
       }
-      if (box.childElementCount) { bodyEl.after(box); below = box; }
+      if (box.childElementCount) { box.dataset.presentsKey = presentsKey(p); bodyEl.after(box); below = box; }
     }
     // 確定前の書きかけは本文のすぐ下（提示・作業ログより上。本文の続きとして読める位置）
     if (p.turn?.sessionId) streams.attach(bodyEl, p);
@@ -835,10 +836,22 @@ export function createThread(host) {
     const trace = notice.kind === 'limitSwitched';
     return { ...row, parts: notice.parts, logo: agentLogo, trace, time: trace ? whenText(p.at) : row.time };
   };
+  // 提示の中身（可視化の iframe）。同じ提示のまま投稿が描き直されるとき（返事・作業の更新のたび）は、描いた枠を DOM の中で動かさず残す
+  // （動かすと iframe が読み直され、可視化の中のスクロール・［広げる］が失われる）。中身（どの提示か）が変わったときだけ作り直す
+  const presentsKey = (p) => JSON.stringify([p.turn?.sessionId ?? null, p.presents ?? []],
+    (_, v) => typeof v === 'string' && v.length > 256 ? `${v.length}:${v.slice(0, 64)}:${v.slice(-64)}` : v);
+  function keptPresents(node, p) {
+    if (p.deletedAt || !p.presents?.length) return null;
+    const main = [...node.children].find((c) => c.classList.contains('post-main'));
+    const box = main && [...main.children].find((c) => c.classList.contains('post-presents'));
+    if (!box || box.dataset.presentsKey !== presentsKey(p)) return null;
+    return { main, box };
+  }
   const paintPost = (node, p) => {
     const flashing = node.classList.contains('flash');
-    fillPost(node, p, ctx);
-    const quote = decorate(node, p);
+    const kept = keptPresents(node, p);
+    fillPost(node, p, ctx, kept);
+    const quote = decorate(node, p, kept);
     if (flashing) node.classList.add('flash');
     return quote;
   };
