@@ -85,7 +85,12 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
       count: entries?.length ?? 0,
       getScrollElement: () => scroll,
       observeElementOffset(instance, callback) {
-        const stop = observeElementOffset(instance, callback);
+        // tanstack は scrollend を使わず、最後の scroll の後に cb(その時の位置, false) を遅らせて呼ぶ
+        // （isScrollingResetDelay）。面を切り替えた後にそれが届くと、前の面（長い一覧）の位置が
+        // 短い一覧に渡り、先頭の行を描かず空きだけが残る。終わりの知らせは今の位置で渡し直す
+        // （scroll の最中の値はそのまま。syncScroll は下の callback を直に呼ぶ）。
+        const stop = observeElementOffset(instance, (offset, isScrolling) =>
+          callback(isScrolling ? offset : scroll.scrollTop, isScrolling));
         // Moving the list between faces can reset scrollTop without a scroll event.
         // 一覧が短くなった後は、保存していた位置が下端を超える。ブラウザーに詰められた結果と
         // 写しがずれないよう、virtualizer が持っている全体の高さと窓の高さで詰めてから渡す。
