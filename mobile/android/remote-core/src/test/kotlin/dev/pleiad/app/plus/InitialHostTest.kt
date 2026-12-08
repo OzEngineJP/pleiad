@@ -29,8 +29,9 @@ class InitialHostTest {
     }
 
     @Test fun stoppedWakesTwiceThenFailsAndStartingWaits() {
-        assertEquals("wake", InitialHost.cloudAction(InitialHost.cloudFromApi(200, JSONObject("""{"state":"stopped"}"""))))
-        assertEquals("fail", InitialHost.cloudAction(MobileCloudHost("stopped"), wakes = 2))
+        assertEquals("cloud-stopped", InitialHost.cloudAction(InitialHost.cloudFromApi(200, JSONObject("""{"state":"stopped"}"""))))
+        assertEquals("wake", InitialHost.cloudAction(InitialHost.cloudFromApi(200, JSONObject("""{"state":"stopped"}""")), wake = true))
+        assertEquals("fail", InitialHost.cloudAction(MobileCloudHost("stopped"), wakes = 2, wake = true))
         assertEquals("wait", InitialHost.cloudAction(MobileCloudHost("starting")))
         assertEquals("fail", InitialHost.cloudAction(MobileCloudHost("unknown")))
     }

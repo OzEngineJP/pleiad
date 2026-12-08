@@ -285,6 +285,7 @@ class PleiadRemotePlugin : Plugin() {
     @PluginMethod(returnType = PluginMethod.RETURN_PROMISE)
     fun boot(call: PluginCall) {
         val app = context.applicationContext as PleiadApp
+        val wakeCloud = call.getBoolean("wakeCloud") == true
         if (app.hostWindowOpen) {
             call.resolve(JSObject().put("status", "opened"))
             return
@@ -387,7 +388,7 @@ class PleiadRemotePlugin : Plugin() {
                 call.resolve(JSObject().put("status", "no-host"))
                 return@bg
             }
-            val cloudResult = bootCloud(tenant)
+            val cloudResult = bootCloud(tenant, wakeCloud)
             if (cloudResult.optString("status") == "opened") {
                 if (fallbackOwn != null) device.close(fallbackOwn)
                 call.resolve(cloudResult)
@@ -413,8 +414,8 @@ class PleiadRemotePlugin : Plugin() {
         }
     }
 
-    /** Inspect → wake → wait until the cloud host answers with relay credentials, then admit this phone and open it. */
-    private fun bootCloud(tenantId: String): JSObject {
+    /** Inspect → (only when the person retried) wake → wait until the cloud host answers with relay credentials, then admit this phone and open it. */
+    private fun bootCloud(tenantId: String, wakeCloud: Boolean): JSObject {
         val app = context.applicationContext as PleiadApp
         val deadline = System.currentTimeMillis() + CLOUD_WAIT_DEADLINE_MS
         var wakes = 0
@@ -437,8 +438,9 @@ class PleiadRemotePlugin : Plugin() {
                 if (e.status == 404 || e.status == 429 || e.status == 503) mapped
                 else return JSObject().put("status", "unavailable").put("code", e.code.ifEmpty { "unavailable" })
             }
-            when (InitialHost.cloudAction(cloud, wakes)) {
+            when (InitialHost.cloudAction(cloud, wakes, wakeCloud)) {
                 "hide" -> return JSObject().put("status", "no-host")
+                "cloud-stopped" -> return JSObject().put("status", "unavailable").put("code", "cloud-offline")
                 "open" -> {
                     val host = PlusHost(cloud.relayHostId!!, cloud.relayHostKey!!, "クラウド", "cloud", true, null, null)
                     val rec = device.store.host(host.hostId, "plus")

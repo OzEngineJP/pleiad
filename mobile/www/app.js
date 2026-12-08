@@ -38,7 +38,9 @@
 
   let booting = false;
   let bootAgain = false;
+  let bootAgainWakeCloud = false;
   let lastBootStatus = null;
+  let lastBootCode = null;
   let hostClosedIdle = false;
   let reauthNeeded = false;
   let reauthRetried = false;
@@ -88,19 +90,25 @@
     paintClosedBoot();
   }
 
-  async function boot() {
+  async function boot({ wakeCloud = false } = {}) {
     if (!Remote?.boot) return;
     if (!$('pair').hidden) return;
-    if (booting) { bootAgain = true; return; }
+    if (booting) {
+      bootAgain = true;
+      bootAgainWakeCloud = bootAgainWakeCloud || wakeCloud;
+      return;
+    }
     booting = true;
     bootAgain = false;
+    bootAgainWakeCloud = false;
     hostClosedIdle = false;
     bootWaitingApproval = false;
     bootText('boot.connecting');
     try {
-      const result = await Remote.boot();
+      const result = await Remote.boot({ wakeCloud });
       const status = result?.status ?? 'unavailable';
       lastBootStatus = status;
+      lastBootCode = result?.code ?? null;
       bootWaitingApproval = false;
       if (status === 'opened') {
         reauthNeeded = false;
@@ -127,6 +135,7 @@
       }
     } catch (e) {
       lastBootStatus = 'error';
+      lastBootCode = e?.code ?? null;
       bootWaitingApproval = false;
       if (e?.code === 'aborted') {
         bootText('err.aborted', { retry: true, ownRelay: true });
@@ -135,7 +144,8 @@
       }
     } finally {
       booting = false;
-      if (bootAgain && $('pair').hidden && lastBootStatus !== 'opened') boot();
+      if (bootAgain && $('pair').hidden && lastBootStatus !== 'opened') boot({ wakeCloud: bootAgainWakeCloud });
+      else bootAgainWakeCloud = false;
     }
   }
 
@@ -143,7 +153,7 @@
     return /^\d{6}$/.test(code ?? '') ? `${code.slice(0, 3)} ${code.slice(3)}` : '';
   }
 
-  $('bootRetry').onclick = boot;
+  $('bootRetry').onclick = () => boot({ wakeCloud: lastBootCode === 'cloud-offline' });
   $('bootCancel').onclick = async () => {
     try { await Remote.cancelPair?.(); } catch {}
     bootWaitingApproval = false;

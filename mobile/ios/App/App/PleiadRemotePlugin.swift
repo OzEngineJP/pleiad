@@ -317,6 +317,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// The first usable PC, otherwise the personal workspace's cloud host. No-op while a host window is already open.
     @objc func boot(_ call: CAPPluginCall) {
+        let wakeCloud = call.getBool("wakeCloud") ?? false
         bg(call) { [weak self] device in
             guard let self else { return }
             if self.hasOpenHostWindow() {
@@ -418,7 +419,7 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["status": "no-host"])
                 return
             }
-            let cloudOutcome = try self.bootCloud(device, tenant, call: call)
+            let cloudOutcome = try self.bootCloud(device, tenant, call: call, wakeCloud: wakeCloud)
             if cloudOutcome["status"] as? String == "opened" {
                 if let own = fallbackOwn { device.close(own) }
                 return
@@ -445,8 +446,8 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// Inspect → wake → wait until the cloud host answers with relay credentials, then admit this phone and open it.
-    private func bootCloud(_ device: RemoteDevice, _ tenantId: String, call: CAPPluginCall) throws -> [String: Any] {
+    /// Inspect → (only when the person retried) wake → wait until the cloud host answers with relay credentials, then admit this phone and open it.
+    private func bootCloud(_ device: RemoteDevice, _ tenantId: String, call: CAPPluginCall, wakeCloud: Bool) throws -> [String: Any] {
         guard let plus = PleiadShell.plus else { throw PairError("plus-signed-out") }
         let deadline = Date().addingTimeInterval(PleiadRemotePlugin.CLOUD_WAIT_DEADLINE_S)
         var wakes = 0
@@ -473,9 +474,11 @@ final class PleiadRemotePlugin: CAPPlugin, CAPBridgedPlugin {
                     return ["status": "unavailable", "code": e.code.isEmpty ? "unavailable" : e.code]
                 }
             }
-            switch InitialHost.cloudAction(cloud, wakes: wakes) {
+            switch InitialHost.cloudAction(cloud, wakes: wakes, wake: wakeCloud) {
             case "hide":
                 return ["status": "no-host"]
+            case "cloud-stopped":
+                return ["status": "unavailable", "code": "cloud-offline"]
             case "open":
                 guard let hostId = cloud.relayHostId, let key = cloud.relayHostKey, let relayUrl = cloud.relayUrl else {
                     return ["status": "unavailable", "code": "unavailable"]

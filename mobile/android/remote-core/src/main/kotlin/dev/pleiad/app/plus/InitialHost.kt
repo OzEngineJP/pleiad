@@ -4,7 +4,7 @@ import dev.pleiad.app.remote.HostRecord
 import dev.pleiad.app.remote.PairingCodec
 import org.json.JSONObject
 
-/** The host a phone boots into. A usable PC comes first; only when none is usable does the shell wake the cloud host. */
+/** The host a phone boots into. A usable PC comes first; a stopped cloud host is only woken by the person's retry. */
 data class InitialTarget(val hostId: String, val via: String)
 
 /** The cloud host state the Plus api answers with, reduced to what booting needs. */
@@ -54,13 +54,16 @@ object InitialHost {
         return MobileCloudHost("unknown", reason ?: errCode ?: "unavailable", retryAt)
     }
 
-    /** open / wake / wait / hide / fail. Unknown is never woken just to look at it. */
-    fun cloudAction(cloud: MobileCloudHost, wakes: Int = 0): String {
+    /** open / cloud-stopped / wake / wait / hide / fail. Unknown is never woken just to look at it. */
+    fun cloudAction(cloud: MobileCloudHost, wakes: Int = 0, wake: Boolean = false): String {
         if (cloud.pending) return "hide"
         if (cloud.state == "running" && cloud.reason == null && !cloud.relayHostId.isNullOrEmpty()
             && !cloud.relayHostKey.isNullOrEmpty() && !cloud.relayUrl.isNullOrEmpty()) return "open"
         if (cloud.state == "starting" || cloud.state == "stopping") return "wait"
-        if (cloud.state == "stopped" && cloud.reason == null) return if (wakes < 2) "wake" else "fail"
+        if (cloud.state == "stopped" && cloud.reason == null) {
+            if (!wake) return "cloud-stopped"
+            return if (wakes < 2) "wake" else "fail"
+        }
         return "fail"
     }
 
