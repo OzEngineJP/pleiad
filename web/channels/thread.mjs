@@ -842,9 +842,10 @@ export function createThread(host) {
     (_, v) => typeof v === 'string' && v.length > 256 ? `${v.length}:${v.slice(0, 64)}:${v.slice(-64)}` : v);
   function keptPresents(node, p) {
     if (p.deletedAt || !p.presents?.length) return null;
-    const box = node.querySelector(':scope > .post-main > .post-presents');
+    const main = [...node.children].find((c) => c.classList.contains('post-main'));
+    const box = main && [...main.children].find((c) => c.classList.contains('post-presents'));
     if (!box || box.dataset.presentsKey !== presentsKey(p)) return null;
-    return { main: box.parentElement, box };
+    return { main, box };
   }
   const paintPost = (node, p) => {
     const flashing = node.classList.contains('flash');
