@@ -1,6 +1,6 @@
 import Foundation
 
-/// The host a phone boots into. A usable PC comes first; only when none is usable does the shell wake the cloud host.
+/// The host a phone boots into. A usable PC comes first; a stopped cloud host is only woken by the person's retry.
 public struct InitialTarget: Equatable {
     public var hostId: String
     public var via: String
@@ -63,13 +63,16 @@ public enum InitialHost {
         return MobileCloudHost(state: "unknown", reason: reason ?? errCode ?? "unavailable", retryAt: retryAt)
     }
 
-    /// open / wake / wait / hide / fail. Unknown is never woken just to look at it.
-    public static func cloudAction(_ cloud: MobileCloudHost, wakes: Int = 0) -> String {
+    /// open / cloud-stopped / wake / wait / hide / fail. Unknown is never woken just to look at it.
+    public static func cloudAction(_ cloud: MobileCloudHost, wakes: Int = 0, wake: Bool = false) -> String {
         if cloud.pending { return "hide" }
         if cloud.state == "running" && cloud.reason == nil && !(cloud.relayHostId ?? "").isEmpty &&
            !(cloud.relayHostKey ?? "").isEmpty && !(cloud.relayUrl ?? "").isEmpty { return "open" }
         if cloud.state == "starting" || cloud.state == "stopping" { return "wait" }
-        if cloud.state == "stopped" && cloud.reason == nil { return wakes < 2 ? "wake" : "fail" }
+        if cloud.state == "stopped" && cloud.reason == nil {
+            if !wake { return "cloud-stopped" }
+            return wakes < 2 ? "wake" : "fail"
+        }
         return "fail"
     }
 

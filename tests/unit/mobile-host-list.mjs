@@ -45,8 +45,8 @@ async function runShell({ bootResults = [], plusState = null, pairLink = null } 
   };
   const calls = [];
   const Remote = {
-    boot: async () => {
-      calls.push(['boot']);
+    boot: async opts => {
+      calls.push(['boot', opts]);
       return bootResults.length ? bootResults.shift() : { status: 'opened' };
     },
     takePairLink: async () => ({ payload: pairLink }),
@@ -141,4 +141,17 @@ export default async function (t) {
   await new Promise(resolve => setImmediate(resolve));
   t.ok('「もう一度」を押すと boot() をやり直せる',
     r.calls.filter(c => c[0] === 'boot').length === 2, JSON.stringify(r.calls));
+
+  // 6. 止まっているクラウドは起動・自動の読み直しでは起こさない。「もう一度」を押したときだけ wakeCloud を渡す（#503 と同じ「送るとき・人が押したときに起こす」）
+  r = await runShell({ bootResults: [{ status: 'unavailable', code: 'cloud-offline' }, { status: 'unavailable', code: 'cloud-offline' }, { status: 'unavailable', code: 'unavailable' }, { status: 'opened' }] });
+  const bootArgs = () => r.calls.filter(c => c[0] === 'boot').map(c => c[1]?.wakeCloud === true);
+  t.ok('起動の boot は wakeCloud を立てない', JSON.stringify(bootArgs()) === '[false]', JSON.stringify(r.calls));
+  await r.emitVisibility(false);
+  t.ok('画面に戻っただけの自動の読み直しも wakeCloud を立てない（クラウドが止まっていても）', JSON.stringify(bootArgs()) === '[false,false]', JSON.stringify(r.calls));
+  r.nodes.get('bootRetry').click();
+  await new Promise(resolve => setImmediate(resolve));
+  t.ok('クラウドが止まっている表示で「もう一度」を押すと wakeCloud を立てて起こす', JSON.stringify(bootArgs()) === '[false,false,true]', JSON.stringify(r.calls));
+  r.nodes.get('bootRetry').click();
+  await new Promise(resolve => setImmediate(resolve));
+  t.ok('止まっている表示でなくなったあとの「もう一度」は起こさない', JSON.stringify(bootArgs()) === '[false,false,true,false]', JSON.stringify(r.calls));
 }
