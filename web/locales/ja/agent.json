@@ -1314,7 +1314,7 @@
         "failed": "削除できませんでした"
       },
       "context": {
-        "target": "コンテキストの設定の変更",
+        "target": "プラグインの設定の変更",
         "done": "変更しました",
         "notDone": "変えていません",
         "failed": "変更できませんでした"
@@ -1357,7 +1357,7 @@
       "plyInstructions": "Pleiad の指示",
       "addedContext": "委譲の指示のスイッチ（前の版）",
       "context": {
-        "default": "コンテキストの既定"
+        "default": "プラグインの既定"
       }
     },
     "opTarget": "操作「{{id}}」",

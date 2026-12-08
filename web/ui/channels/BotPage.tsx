@@ -21,7 +21,7 @@ import { BackendMark } from '../composer/AgentCard';
 import { BotFolders, FolderPicker } from './BotFolders';
 import { BotColorPicker, BotOnboarding } from './BotOnboarding';
 import { RoutingLevels } from './RoutingLevels';
-import { MemoryOrganizer } from './MemoryOrganizer';
+import { MemoryOrganizer, useBotsEnabled } from './MemoryOrganizer';
 import { MORE_PATH } from '../../icons.mjs';
 
 type Loose = Record<string, any>;
@@ -782,6 +782,8 @@ function BotPageInner({ host, mountPoints, bind }: {
 
   const everyMin = bot?.pulse?.everyMin ?? 10;
   const intervalOptions = [...new Set([5, 10, 15, 30, 60, everyMin])].sort((a, b) => a - b);
+  // この PC の「bot をオンにする」。OFF の間は記憶の自動整理の行を出さない（リモートの bot はこの PC の設定を読まない）
+  const botsOn = useBotsEnabled(visible && !remote ? host.memoryOps : undefined);
   const learnOn = bot?.memory?.autoLearn === true && bot?.memory?.paused !== true;
   const learnAt = bot?.memory?.at || '02:00';
   const learnAtOptions = useMemo(() => [...new Set([...HOURS, learnAt])].sort(), [learnAt]);
@@ -1043,7 +1045,7 @@ function BotPageInner({ host, mountPoints, bind }: {
             <h4 ref={memHeadRef} tabIndex={-1}>{t('channels:bot.memory.title')}</h4>
             <div ref={memorySlotRef} />
             {visible && !remote && <MemoryOrganizer host={host} t={t} />}
-            <div className="bp-memory-settings">
+            {botsOn !== false && <div className="bp-memory-settings">
               <div className="bp-kvr bp-learn">
                 <span className="k">{t('channels:bot.memory.autoLearn')}</span>
                 <Switch id="botLearnSwitch" checked={learnOn} aria-label={t('channels:bot.memory.autoLearn')}
@@ -1070,7 +1072,7 @@ function BotPageInner({ host, mountPoints, bind }: {
                   {learnBackendOptions.map(b => <option key={b.id} value={b.id}>{b.label ?? b.id}</option>)}
                 </Select>
               </div>
-            </div>
+            </div>}
           </div>
         </div>
       </div>
