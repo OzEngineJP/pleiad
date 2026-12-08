@@ -522,11 +522,14 @@ export function createWorkComposer(h) {
     /**
      * 中断ボタンを出し入れする（web/work-stop.mjs の結果）。solo は入力欄の無い子で、入力欄の位置に中断だけを出す
      */
-    setStop({ show = false, disabled = false, solo = false } = {}) {
-      els.abort.hidden = !(show && !solo);
+    setStop({ show = false, disabled = false, solo: soloOnly = false } = {}) {
+      const abortHidden = !(show && !soloOnly);
+      const soloHidden = !(show && soloOnly);
+      const refit = els.abort.hidden !== abortHidden || solo.hidden !== soloHidden;
+      els.abort.hidden = abortHidden;
       els.abort.disabled = disabled;
-      paintSolo(show && solo, disabled);
-      c.controls?.fit();
+      paintSolo(!soloHidden, disabled);
+      if (refit) c.controls?.fit();
     },
     /**
      * 「▶ 再開」と、欄の下の一行を出し入れする（メインの syncResume と同じ部品・同じ字。出す条件と字は web/interrupt.mjs）。
