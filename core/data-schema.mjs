@@ -5,7 +5,7 @@ import { DB_FILE, acquire, checkDb, createDb, dbPath, openRaw, transaction } fro
 import { WORKSPACE_SCHEMA, checkWorkspaceSchema } from './workspace-data/schema.mjs';
 import { acquireDataLock } from './data-lock.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
-import { LEGACY_FILES, migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, migrateSchema4To5, migrateSchema5To6, migrateSchema6To7, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
+import { LEGACY_FILES, migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, migrateSchema4To5, migrateSchema5To6, migrateSchema6To7, migrateSchema7To8, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
 
 // 2: 件数とともに増える記録は SQLite（pleiad.db）の行。1 は記録ごとの JSON ファイル。
 // 形式番号を上げる変更は、バックアップ → 移行 → 突き合わせ → 番号の更新を、ここと同じ形（core/schema-migration.mjs）で足す。
@@ -14,7 +14,8 @@ import { LEGACY_FILES, migrateSchema1To2, finishSchema1To2, migrateSchema2To3, m
 // 5: 手元のページとデータベース、本文、索引、添付の目録。
 // 6: 全 bot 共通の記憶の層（user）を無くす。旧版は user の層を前提に動くので起動を拒否する。
 // 7: bot のスレッドの ToDo を「bot とスレッド」の持ち主（scopeKind 'thread'）へまとめる。旧版は会話ごとに読み書きするので起動を拒否する。
-export const DATA_SCHEMA = 7;
+// 8: ルーティンが立てたスレッドの会話の ToDo も「bot とスレッド」の持ち主（scopeKind 'thread'）へまとめる（人が立てたスレッドと同じ）。旧版は会話ごとに読み書きするので起動を拒否する。
+export const DATA_SCHEMA = 8;
 
 const reasonOf = e => String(e?.message ?? e);
 
@@ -117,7 +118,7 @@ export function ensureDataSchemaSync(directory, options = {}) {
   // 形式番号が無い置き場（形式番号を導入する前の版・新しい置き場）と形式 1 は、同じ扱いで移行する
   const unlock = acquireDataLock(directory);
   try {
-    if (schema === 2 || schema === 3 || schema === 4 || schema === 5 || schema === 6) {
+    if (schema === 2 || schema === 3 || schema === 4 || schema === 5 || schema === 6 || schema === 7) {
       let result;
       try {
         if (schema === 2) result = migrateSchema2To3(directory, options);
@@ -133,8 +134,12 @@ export function ensureDataSchemaSync(directory, options = {}) {
           const memory = migrateSchema5To6(directory, options);
           result ??= memory;
         }
-        const threads = migrateSchema6To7(directory, options);
-        result ??= threads;
+        if (schema <= 6) {
+          const threads = migrateSchema6To7(directory, options);
+          result ??= threads;
+        }
+        const routineThreads = migrateSchema7To8(directory, options);
+        result ??= routineThreads;
       } catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
       verifyCurrent(directory, options);
       return result;
@@ -145,7 +150,7 @@ export function ensureDataSchemaSync(directory, options = {}) {
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
     try { finishSchema1To2(directory, result.present, options); }
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
-    try { migrateSchema2To3(directory, options); migrateSchema3To4(directory, options); migrateSchema4To5(directory, options); migrateSchema5To6(directory, options); migrateSchema6To7(directory, options); }
+    try { migrateSchema2To3(directory, options); migrateSchema3To4(directory, options); migrateSchema4To5(directory, options); migrateSchema5To6(directory, options); migrateSchema6To7(directory, options); migrateSchema7To8(directory, options); }
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
     return { backup: result.backup, counts: result.counts };
   } finally { unlock(); }

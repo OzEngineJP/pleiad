@@ -136,18 +136,22 @@ export default async function (t) {
   const setup = await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-bot', cwd: '/work/a' }, agentLocale: 'ja' } });
   ok('bot の会話は人格とフォルダーが付く', setup?.botInstructions === ja && setup.folders.additionalDirectories.join() === '/work/b,/docs', JSON.stringify(setup));
   ok('会話の言語（agentLocale）で作る', (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-bot' }, agentLocale: 'en' } })).botInstructions === en);
-  // #237: brain.wakeAdd はスレッド・DM の会話からだけ作れる（core/ops/brain.mjs が routine などを WAKE_CONVERSATION で断る）。断られる道具は勧めない
-  for (const kind of ['thread', 'dm']) {
-    sessions[`s-${kind}`] = { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', kind } };
-    ok(`${kind} の会話の指示には brain.wakeAdd の案内が入る`, (await botTurnSetup({ host, bots, turn: { info: { sessionId: `s-${kind}` } }, agentLocale: 'ja' })).botInstructions.includes('brain.wakeAdd'));
+  // #237: brain.wakeAdd は、スレッドか DM のある会話からだけ作れる（core/ops/brain.mjs が isThreadOrDmConversation で断る）。断られる道具は勧めない。
+  // ルーティンが立てたスレッドの会話は、人が立てたスレッドと同じに案内する（予約を会話の種類で分けない）
+  const inThread = { channelId: 'c_1', threadId: 't_1' };
+  for (const [name, bot] of [['thread', { kind: 'thread', ...inThread }], ['dm', { kind: 'dm', channelId: 'c_dm' }], ['routine（スレッドあり）', { kind: 'routine', routineId: 'r_1', ...inThread }]]) {
+    sessions[`s-${name}`] = { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', ...bot } };
+    ok(`${name} の会話の指示には brain.wakeAdd の案内が入る`, (await botTurnSetup({ host, bots, turn: { info: { sessionId: `s-${name}` } }, agentLocale: 'ja' })).botInstructions.includes('brain.wakeAdd'));
   }
-  for (const kind of ['routine', 'learner']) {
-    sessions[`s-${kind}`] = { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', kind } };
-    const text = (await botTurnSetup({ host, bots, turn: { info: { sessionId: `s-${kind}` }, agentLocale: 'ja' } })).botInstructions;
-    ok(`${kind} の会話の指示には brain.wakeAdd の案内を入れない（予約は断られる）。ほかの指示は残る`, !text.includes('brain.wakeAdd') && !text.includes('brain.wakeList')
+  ok('ルーティンのスレッドの会話の指示は、人が立てたスレッドと同じバイト列', (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-routine（スレッドあり）' } }, agentLocale: 'ja' })).botInstructions
+    === (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-thread' } }, agentLocale: 'ja' })).botInstructions);
+  for (const [name, bot] of [['routine（スレッドなし。試しの実行）', { kind: 'routine', routineId: 'r_1', channelId: 'c_1', threadId: null }], ['learner', { kind: 'learner' }]]) {
+    sessions[`s-${name}`] = { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', ...bot } };
+    const text = (await botTurnSetup({ host, bots, turn: { info: { sessionId: `s-${name}` }, agentLocale: 'ja' } })).botInstructions;
+    ok(`${name} の会話の指示には brain.wakeAdd の案内を入れない（予約は断られる）。ほかの指示は残る`, !text.includes('brain.wakeAdd') && !text.includes('brain.wakeList')
       && text.includes(ja.split('\n\n')[0]) && text.includes('[[no-reply]]'), text);
   }
-  ok('会話の種類が分からない呼び方は、これまでどおり案内を入れる', botInstructions(owl, 'ja') === ja && ja.includes('brain.wakeAdd') && botInstructions(owl, 'ja', { kind: 'routine' }) !== ja);
+  ok('会話の種類が分からない呼び方は、これまでどおり案内を入れる', botInstructions(owl, 'ja') === ja && ja.includes('brain.wakeAdd') && botInstructions(owl, 'ja', { session: { kind: 'routine' } }) !== ja);
   sessions['s-bot'].mode = 'bypass';
   ok('会話のモードが全部自動なら「すべてのフォルダー」', (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-bot', cwd: '/work/a' } } })).folders.all === true);
   ok('bot でない会話・bot が消えた会話・会話の id が無いターンは null',

@@ -378,12 +378,26 @@ export function migrateSchema5To6(dir, { now = new Date(), afterMemoryDelete, af
  * 失敗したら番号は 6 のまま。2 回流しても、移す行がもう無いので同じ結果になる。
  * options.afterTodosMerge(db) はテスト用（移した後・確定前に失敗を差し込む）
  */
-export function migrateSchema6To7(dir, { now = new Date(), afterTodosMerge } = {}) {
+export function migrateSchema6To7(dir, options = {}) {
+  return mergeThreadTodos(dir, { ...options, from: 6, to: 7, kind: 'thread' });
+}
+
+/**
+ * 形式 7 → 8（ルーティンが立てたスレッドの会話の ToDo も「bot とスレッド」の持ち主へまとめる。人が立てたスレッドと同じにする）。
+ * 形式 7 までは kind 'thread' の会話だけが移っていた。bot の脇の記録が kind 'routine' で、スレッドとチャンネルのある会話
+ * （スレッドの無い試し実行は含めない）の session の ToDo を、同じ `${botId}:${threadId}` の持ち主へ移す。
+ * 同じスレッドの持ち主に既に項目があれば、その後ろに続ける。ほかは 6 → 7 と同じ（バックアップ・読み戻し・失敗したら番号は 7 のまま）
+ */
+export function migrateSchema7To8(dir, options = {}) {
+  return mergeThreadTodos(dir, { ...options, from: 7, to: 8, kind: 'routine', requireChannel: true });
+}
+
+function mergeThreadTodos(dir, { now = new Date(), afterTodosMerge, from, to, kind, requireChannel = false }) {
   assertNotGuarded(dir, 'merge thread to-dos in');
   const reason = checkDb(dbPath(dir));
   if (reason) throw new Error(`pleiad.db: ${reason}`);
-  let backup = path.join(dir, `backup-schema6-${stamp(now)}`);
-  for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema6-${stamp(now)}-${n}`);
+  let backup = path.join(dir, `backup-schema${from}-${stamp(now)}`);
+  for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema${from}-${stamp(now)}-${n}`);
   fs.mkdirSync(backup, { recursive: true });
   const db = new (loadSqlite().DatabaseSync)(dbPath(dir));
   try {
@@ -398,10 +412,11 @@ export function migrateSchema6To7(dir, { now = new Date(), afterTodosMerge } = {
         JOIN session_fields f ON f.session_id = t.scope_id AND f.field = 'bot'
         JOIN sessions s ON s.session_id = t.scope_id
         WHERE t.scope_kind = 'session'
-          AND json_extract(f.value, '$.kind') = 'thread'
+          AND json_extract(f.value, '$.kind') = ?
           AND json_extract(f.value, '$.botId') IS NOT NULL
           AND json_extract(f.value, '$.threadId') IS NOT NULL
-        ORDER BY s.seq, t.ord, t.created_at, t.id`).all();
+          AND (? = 0 OR json_extract(f.value, '$.channelId') IS NOT NULL)
+        ORDER BY s.seq, t.ord, t.created_at, t.id`).all(kind, requireChannel ? 1 : 0);
       const groups = new Map();
       for (const row of rows) {
         const scopeId = `${row.botId}:${row.threadId}`;
@@ -415,10 +430,11 @@ export function migrateSchema6To7(dir, { now = new Date(), afterTodosMerge } = {
       for (const group of groups.values()) {
         let rev = revOf('thread', group.scopeId);
         for (const id of group.sourceIds) rev = Math.max(rev, revOf('session', id));
+        const base = Number(db.prepare("SELECT COALESCE(MAX(ord), 0) AS m FROM todos WHERE scope_kind = 'thread' AND scope_id = ?").get(group.scopeId).m);
         group.items.forEach((row, index) => {
           db.prepare("UPDATE todos SET scope_kind = 'thread', scope_id = ?, ord = ? WHERE id = ? AND scope_kind = 'session' AND scope_id = ?")
-            .run(group.scopeId, index + 1, row.id, row.scopeId);
-          expected.push({ id: row.id, scopeId: group.scopeId, ord: index + 1 });
+            .run(group.scopeId, base + index + 1, row.id, row.scopeId);
+          expected.push({ id: row.id, scopeId: group.scopeId, ord: base + index + 1 });
         });
         for (const id of group.sourceIds) db.prepare("DELETE FROM todo_scopes WHERE scope_kind = 'session' AND scope_id = ?").run(id);
         db.prepare("INSERT INTO todo_scopes (scope_kind, scope_id, rev) VALUES ('thread', ?, ?) ON CONFLICT (scope_kind, scope_id) DO UPDATE SET rev = excluded.rev")
@@ -434,7 +450,7 @@ export function migrateSchema6To7(dir, { now = new Date(), afterTodosMerge } = {
       }
       if (count() !== total) throw new Error('the number of to-dos changed while merging');
     });
-    writeSchemaFile(dir, 7);
+    writeSchemaFile(dir, to);
     return { backup, counts: {} };
   } finally { db.close(); }
 }
