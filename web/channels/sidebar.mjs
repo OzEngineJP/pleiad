@@ -13,7 +13,7 @@ import { t } from '../i18n.mjs';
 import { runMark } from '../arc.mjs';
 import { botState, tabDots, channelNameRows, postRows, showDetail, selectedRow } from './side-model.mjs';
 import { shownBot } from './plain-bot.mjs';
-import { getRoutineStore } from './routine-store.mjs';
+import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from './routine-store.mjs';
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
@@ -70,7 +70,13 @@ export function createSidebar(host, getTabs) {
 
   const navigate = detail => host.navigate(detail);
   const openRoutine = detail => host.openRoutine(detail);
-  const newRoutine = () => openRoutine(S.view?.kind === 'channel' && (!S.view.hostId || S.view.hostId === 'local') ? { channelId: S.view.id } : {});
+  const newRoutine = () => {
+    const at = routineHostId ?? 'local';
+    if (routineHostUnavailable(host, at)) return;
+    const detail = at === 'local' ? {} : { hostId: at };
+    if (S.view?.kind === 'channel' && hostOfView(S.view) === at) detail.channelId = S.view.id;
+    openRoutine(detail);
+  };
 
   // ---------------------------------------------------------------- ホストをまたいだ一覧（U-4-3）
   // 一覧は各ホストの servers が持つ。ここは各ホストの答えを集め、web/host-scoped-merge.mjs で 1 つにまとめる。
@@ -176,7 +182,7 @@ export function createSidebar(host, getTabs) {
     const rows = el('div', 'rows side-list-rows');
     rows.setAttribute('role', 'group');
     sec.append(head, rows);
-    Object.assign(rt, { sec, head, marks, rows });
+    Object.assign(rt, { sec, head, marks, rows, add });
   }
   function setRoutinesOpen(open) {
     if (S.routinesOpen === open) return;
@@ -294,11 +300,34 @@ export function createSidebar(host, getTabs) {
   // ---- ルーティン
   // 次に動く時刻の近い順に全部（件数では絞らない）。1 件 1 行: 名前と、右に「✕ 失敗」・走っている弧・時刻（一時停止は「一時停止」で薄く）。
   // #チャンネルは title と読み上げに入れる
-  const routineStore = getRoutineStore(host);
+  function hostOfView(view) { return normalizeRoutineHost(host, view?.hostId ?? 'local'); }
+  let routineHostId = 'local';
+  let routineStore = null;
+  let offRoutineStore = null;
+  function useRoutineStore(nextHostId = 'local') {
+    const at = normalizeRoutineHost(host, nextHostId);
+    if (routineStore && at === routineHostId) return;
+    offRoutineStore?.();
+    routineHostId = at;
+    routineStore = getRoutineStore(host, at);
+    offRoutineStore = routineStore.subscribe(() => {
+      paintRoutines();
+      side?.refreshChannelExtras();
+    });
+  }
+  useRoutineStore('local');
+  const routineDetail = () => (routineHostId === 'local' ? {} : { hostId: routineHostId });
   function paintRoutines() {
     if (!rt.sec) return;
     const all = sortForSide(routineStore.list());
     const open = S.routinesOpen;
+    const unavailableReason = routineHostUnavailable(host, routineHostId);
+    const unavailable = Boolean(unavailableReason);
+    if (rt.add) {
+      rt.add.disabled = unavailable;
+      rt.add.title = unavailableReason || t('channels:routines.new');
+      rt.add.setAttribute('aria-label', rt.add.title);
+    }
     rt.sec.classList.toggle('collapsed', !open);
     rt.head.setAttribute('aria-expanded', String(open));
     const running = all.some((r) => r.last?.state === 'working');
@@ -315,7 +344,7 @@ export function createSidebar(host, getTabs) {
     rt.marks.replaceChildren(...marks);
     rt.head.setAttribute('aria-label', [t('channels:side.sections.routines'), ...marks.map((m) => m.getAttribute('aria-label') || m.title)].filter(Boolean).join(', '));
 
-    const channelName = (id) => S.channels.find((c) => c.id === id)?.name;
+    const channelName = (id) => S.channels.find((c) => c.id === id && (c.hostId ?? 'local') === routineHostId)?.name;
     const active = rt.rows.querySelector('.is-active')?.dataset.key;
     const nodes = all.map((r) => {
       const where = channelName(r.channelId);
@@ -331,35 +360,39 @@ export function createSidebar(host, getTabs) {
       row.setAttribute('role', 'treeitem');
       row.setAttribute('aria-level', '2');
       row.setAttribute('aria-label', said);
-      if (where) row.title = `#${where}`;
+      row.title = unavailable ? unavailableReason : where ? `#${where}` : '';
+      row.setAttribute('aria-disabled', unavailable ? 'true' : 'false');
       row.classList.toggle('paused', Boolean(r.paused));
+      row.classList.toggle('is-disabled', unavailable);
       if (row.dataset.key === active) row.classList.add('is-active');
       row.append(el('span', 'row-t', r.name));
       if (working) { const m = runMark(stateText('working')); m.setAttribute('aria-hidden', 'true'); row.append(m); }
       if (failed) row.append(el('span', 'cs-rt-fail', stateText('failed')));
       else if (!working) row.append(el('span', 'row-when', when));
-      row.treeOpen = () => openRoutine({ routineId: r.id });
-      row.treeMenu = (x, y) => routineMenu(r, x, y);
-      row.addEventListener('click', () => openRoutine({ routineId: r.id }));
-      row.addEventListener('contextmenu', (e) => { e.preventDefault(); routineMenu(r, e.clientX, e.clientY); });
+      row.treeOpen = () => { if (!unavailable) openRoutine({ routineId: r.id, ...routineDetail() }); };
+      row.treeMenu = (x, y) => { if (!unavailable) routineMenu(r, x, y); };
+      row.addEventListener('click', () => { if (!unavailable) openRoutine({ routineId: r.id, ...routineDetail() }); });
+      row.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!unavailable) routineMenu(r, e.clientX, e.clientY); });
       return row;
     });
     if (!nodes.length) nodes.push(el('div', 'empty cs-empty', routineStore.loaded ? t('channels:side.routinesEmpty') : t('channels:side.loading')));
-    rt.rows.replaceChildren(...nodes, sideAddRow('routine', t('channels:side.addRoutine'), newRoutine));
+    const addRow = sideAddRow('routine', t('channels:side.addRoutine'), newRoutine);
+    if (unavailable) {
+      addRow.classList.add('is-disabled');
+      addRow.title = unavailableReason;
+      addRow.setAttribute('aria-disabled', 'true');
+    }
+    rt.rows.replaceChildren(...nodes, addRow);
   }
 
   function routineMenu(r, x, y) {
     host.showMenu?.(x, y, [
-      { label: t('channels:routines.edit'), onClick: () => openRoutine({ routineId: r.id }) },
-      { label: t('channels:routines.openChannel'), onClick: () => navigate({ kind: 'channel', id: r.channelId }) },
+      { label: t('channels:routines.edit'), onClick: () => openRoutine({ routineId: r.id, ...routineDetail() }) },
+      { label: t('channels:routines.openChannel'), onClick: () => navigate({ kind: 'channel', id: r.channelId, ...routineDetail() }) },
       { label: r.paused ? t('channels:routines.state.resume') : t('channels:routines.state.pause'),
-        onClick: () => invokeBase(r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res })).catch(() => {}) },
+        onClick: () => invokeAt(routineHostId, r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res })).catch(() => {}) },
     ], r.name);
   }
-  routineStore.subscribe(() => {
-    paintRoutines();
-    side?.refreshChannelExtras();
-  });
 
   // ---------------------------------------------------------------- チャンネルを作る（＋ → その場の名前の欄）
   let createOpener;
@@ -582,8 +615,8 @@ export function createSidebar(host, getTabs) {
       if (RELOAD_ON.has(ev?.type)) reloadSoon();
       else if (S.stale && !loading) load();
     },
-    show(view) { S.view = view ?? null; paint(); },
-    hide() { S.view = null; paint(); },
+    show(view) { S.view = view ?? null; useRoutineStore(hostOfView(S.view)); paint(); },
+    hide() { S.view = null; useRoutineStore('local'); paint(); },
     sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
     defaultView, openDefault, validView,

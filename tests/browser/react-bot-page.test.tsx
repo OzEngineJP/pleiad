@@ -7,6 +7,7 @@ import { createChannelComposer } from '../../web/ui/channels/ChannelComposer';
 import { createChannelPosts } from '../../web/ui/channels/ChannelPosts';
 import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
 import { createFeed } from '../../web/channels/feed.mjs';
+import { openRoutineDialog } from '../../web/ui/channels/RoutineDialog';
 
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
@@ -236,7 +237,7 @@ test('remote bot page passes its hostId when invoking deleteBot', async () => {
   page.dispose();
 });
 
-test('remote bot page hides routine block and publish row while local bot page shows them', async () => {
+test('remote and local bot pages both show the routine block and publish row', async () => {
   const { host } = fakeHost(bot({ id: 'b1', name: 'Owl' }));
   host.invokeBase = host.invoke;
   const page = createBotPage(createRoot, host, {
@@ -254,8 +255,8 @@ test('remote bot page hides routine block and publish row while local bot page s
 
   page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
   routines.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
-  await vi.waitFor(() => expect(view.querySelector('.bp-publish')).toBeNull());
-  expect(view.querySelector<HTMLElement>('#botRoutines')?.hidden).toBe(true);
+  await vi.waitFor(() => expect(view.querySelector('.bp-publish')).not.toBeNull());
+  await vi.waitFor(() => expect(view.querySelector<HTMLElement>('#botRoutines')?.hidden).toBe(false));
 
   page.show({ kind: 'bot', id: 'b1' });
   routines.show({ kind: 'bot', id: 'b1' });
@@ -266,7 +267,7 @@ test('remote bot page hides routine block and publish row while local bot page s
   page.dispose();
 });
 
-test('remote channel feed omits routines heading button while local channel shows it', async () => {
+test('remote and local channel feeds both show the routines heading button', async () => {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
@@ -302,13 +303,152 @@ test('remote channel feed omits routines heading button while local channel show
   viewHostId = 'studio';
   await feed.show({ kind: 'channel', id: 'c2', hostId: 'studio' });
   await vi.waitFor(() => expect(title.textContent).toContain('design'));
-  expect(view.querySelector('.top .ch-routines')).toBeNull();
+  expect(view.querySelector('.top .ch-routines')).not.toBeNull();
 
   viewHostId = null;
   await feed.show({ kind: 'channel', id: 'c1', hostId: 'local' });
   await vi.waitFor(() => expect(view.querySelector('.top .ch-routines')).not.toBeNull());
 
   feed.hide();
+});
+
+test('routine sheet operations for a remote routine reach that host', async () => {
+  const routine = {
+    id: 'r_remote', name: 'Studio daily', botId: 'b1', channelId: 'c_remote', prompt: 'summarize',
+    trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, mode: 'default', approvalTimeoutMin: 30, paused: false, nextAt: 1,
+  };
+  const calls: Array<{ at: string; op: string; args: Loose }> = [];
+  const answer = (op: string, args: Loose = {}) => {
+    if (op === 'bots.list') return { bots: [bot()] };
+    if (op === 'channels.list') return { channels: [{ id: 'c_remote', kind: 'channel', name: 'design', members: [] }] };
+    if (op === 'routines.list') return { routines: [{ ...routine }] };
+    if (op === 'routines.get') return { ...routine };
+    if (op === 'routines.create') return { ...routine, ...args, id: 'r_new', paused: args.paused === true };
+    if (op === 'routines.update') return { ...routine, ...args };
+    if (op === 'routines.pause') return { ...routine, paused: true };
+    if (op === 'routines.resume') return { ...routine, paused: false };
+    if (op === 'routines.run') return { state: 'done', summary: 'ok' };
+    if (op === 'routines.delete') return { ok: true };
+    return {};
+  };
+  const invokeBase = vi.fn(async (op: string, args: Loose = {}) => { calls.push({ at: 'local', op, args }); return answer(op, args); });
+  const host: Loose = {
+    invokeBase,
+    invokeOn: vi.fn((at: string, op: string, args: Loose = {}) => { calls.push({ at, op, args }); return Promise.resolve(answer(op, args)); }),
+    invoke: invokeBase,
+    viewHostId: () => null,
+    hostStateOf: () => 'ready',
+    state: { backends: [], sessions: [] },
+    openRoutineDialog: (...args: Parameters<typeof openRoutineDialog> extends [any, ...infer R] ? R : never) => (openRoutineDialog as any)(createRoot, ...args),
+    loadModes: vi.fn(async () => ({ default: { label: 'Default', scope: 'folders' } })),
+    loadModels: vi.fn(async () => ({})),
+    botEnablement: null,
+    navigate: vi.fn(),
+  };
+  const routines = createRoutineSheet(host, { onClose: vi.fn() });
+
+  await routines.open({ channelId: 'c_remote', hostId: 'studio' });
+  await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('#rsName')).not.toBeNull());
+  document.querySelector<HTMLInputElement>('#rsName')!.value = 'Remote routine';
+  document.querySelector<HTMLTextAreaElement>('#rsPrompt')!.value = 'work on the remote host';
+  document.querySelector<HTMLButtonElement>('#rsSave')!.click();
+  await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.create')).toBe(true));
+  const create = calls.find(c => c.op === 'routines.create')!;
+  expect(create.at).toBe('studio');
+  expect(create.args.channelId).toBe('c_remote');
+  expect(calls.filter(c => c.op === 'routines.create')).toHaveLength(1);
+
+  calls.length = 0;
+  await routines.open({ routineId: 'r_remote', hostId: 'studio' });
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('[data-state="off"]')).not.toBeNull());
+  expect(calls.some(c => c.op === 'routines.get' && c.at === 'studio')).toBe(true);
+
+  document.querySelector<HTMLButtonElement>('[data-state="off"]')!.click();
+  await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.pause')).toBe(true));
+  document.querySelector<HTMLButtonElement>('[data-state="on"]')!.click();
+  await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.resume')).toBe(true));
+  document.querySelector<HTMLButtonElement>('#rsTryBtn')!.click();
+  await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.run')).toBe(true));
+  document.querySelector<HTMLInputElement>('#rsName')!.value = 'Renamed remotely';
+  document.querySelector<HTMLButtonElement>('#rsSave')!.click();
+  await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.update')).toBe(true));
+
+  for (const op of ['routines.pause', 'routines.resume', 'routines.run', 'routines.update']) {
+    const matches = calls.filter(c => c.op === op);
+    expect(matches.length).toBe(1);
+    expect(matches[0].at).toBe('studio');
+    expect(calls.filter(c => c.op === op && c.at === 'local')).toHaveLength(0);
+  }
+  expect(calls.find(c => c.op === 'routines.run')!.args.dryRun).toBe(true);
+  expect(calls.find(c => c.op === 'routines.update')!.args.name).toBe('Renamed remotely');
+  await vi.waitFor(() => expect(document.querySelector('#rsName')).toBeNull());   // 保存したシートが閉じるのを待つ
+
+  calls.length = 0;
+  await routines.open({ routineId: 'r_remote', hostId: 'studio' });
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('#rsDelete')).not.toBeNull());
+  const del = document.querySelector<HTMLButtonElement>('#rsDelete')!;
+  del.click();
+  del.click();
+  await vi.waitFor(() => expect(calls.some(c => c.op === 'routines.delete')).toBe(true));
+  const deletion = calls.find(c => c.op === 'routines.delete')!;
+  expect(deletion.at).toBe('studio');
+  expect(deletion.args.routineId).toBe('r_remote');
+  routines.hide();
+});
+
+test('offline remote routine entries stay visible but disabled with a hover reason', async () => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+  });
+  const title = document.createElement('span');
+  title.id = 'channelsPageTitle';
+  view.querySelector('.top')!.append(title);
+  const invokeBase = vi.fn(async (op: string, args: Loose = {}) => {
+    if (op === 'channels.get') return { id: args.channelId, kind: 'channel', name: 'design', members: [] };
+    if (op === 'bots.list') return { bots: [] };
+    if (op === 'channels.read') return { posts: [], summaries: {}, threads: [], nextBefore: null };
+    if (op === 'routines.list') return { routines: [] };
+    return {};
+  });
+  const host: Loose = {
+    invokeBase,
+    invoke: (op: string, args: Loose = {}) => invokeBase(op, { ...args, hostId: 'studio' }),
+    hostStateOf: () => 'offline',
+    state: { backends: [], sessions: [] },
+    createChannelComposer: (id: string, skills: boolean, tr: any, actions: any) => createChannelComposer(createRoot, id, skills, tr, actions),
+    createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
+    navigate: vi.fn(),
+    openRoutine: vi.fn(),
+    showChannelMenu: vi.fn(),
+  };
+  const feed = createFeed(host);
+  await feed.show({ kind: 'channel', id: 'c2', hostId: 'studio' });
+  await vi.waitFor(() => expect(view.querySelector<HTMLButtonElement>('.top .ch-routines')).not.toBeNull());
+  const heading = view.querySelector<HTMLButtonElement>('.top .ch-routines')!;
+  expect(heading.disabled).toBe(true);
+  expect(heading.title).toBeTruthy();
+  feed.hide();
+
+  const botHost = fakeHost(bot({ id: 'b_remote', name: 'Fox' })).host;
+  botHost.invokeBase = botHost.invoke;
+  botHost.hostStateOf = () => 'offline';
+  const page = createBotPage(createRoot, botHost, {
+    body,
+    getTop: () => view.querySelector<HTMLElement>('.top'),
+    getChannelsView: () => view,
+  });
+  const routines = createRoutineSheet(botHost, { onClose: vi.fn() });
+  page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  routines.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
+  await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Fox'));
+  const publish = view.querySelector<HTMLButtonElement>('.bp-publish-btn');
+  expect(publish).not.toBeNull();
+  expect(publish!.disabled).toBe(true);
+  expect(publish!.title).toBeTruthy();
+  expect(view.querySelector<HTMLElement>('#botRoutines')?.hidden).toBe(false);
+  routines.hide();
+  page.dispose();
 });
 
 // bot 作成のホスト選択も、local は固定の「この PC」でなく一覧のホスト名で出す（sidebar.mjs の createHostLabel と同じ）

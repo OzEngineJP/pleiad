@@ -23,6 +23,7 @@ import { BotColorPicker, BotOnboarding } from './BotOnboarding';
 import { RoutingLevels } from './RoutingLevels';
 import { MemoryOrganizer } from './MemoryOrganizer';
 import { MORE_PATH } from '../../icons.mjs';
+import { normalizeRoutineHost, routineHostUnavailable } from '../../channels/routine-store.mjs';
 
 type Loose = Record<string, any>;
 const botIcon = botIconNode as (bot: unknown, className: string, variant?: number | null) => Node;
@@ -791,6 +792,8 @@ function BotPageInner({ host, mountPoints, bind }: {
     return list;
   }, [backends().length, learnBackend]);
 
+  const routineHostId = normalizeRoutineHost(host, stateRef.current.hostId ?? 'local');
+  const routineUnavailable = routineHostUnavailable(host, routineHostId);
   const topTarget = visible && !gone && !creating ? mountPoints.getTop() : null;
   const topControls = topTarget && createPortal(<>
     <Input ref={nameRef} id="botName" className="bp-name" type="text" maxLength={64} autoComplete="off" spellCheck={false}
@@ -1030,13 +1033,13 @@ function BotPageInner({ host, mountPoints, bind }: {
             </div>
             <Button ref={todoEntryRef} type="button" className="btn btn-icon ch-todo" hidden><span className="entry-dot" /></Button>
             <div className="bp-frow-slot" id="botRoutinesSlot" />
-            {!remote && <div className="bp-kvr bp-publish">
+            <div className="bp-kvr bp-publish">
               <span className="k">{t('channels:bot.publish.label')}</span>
-              <Button type="button" className="btn link bp-publish-btn"
-                onClick={() => { if (bot) host.openRoutine?.({ botId: bot.id }); }}>
+              <Button type="button" className="btn link bp-publish-btn" disabled={Boolean(routineUnavailable)} title={routineUnavailable || undefined}
+                onClick={() => { if (bot) host.openRoutine?.({ botId: bot.id, ...(routineHostId === 'local' ? {} : { hostId: routineHostId }) }); }}>
                 {t('channels:bot.publish.manage')}
               </Button>
-            </div>}
+            </div>
           </div>
 
           <div className="bp-blk bp-memory">

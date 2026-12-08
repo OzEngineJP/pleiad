@@ -79,6 +79,7 @@
 
 /* ---- 脇のルーティンの行（web/channels/sidebar.mjs）。1 行（名前・次の時刻。#チャンネルは title と読み上げ）。一時停止は薄く、直近の失敗は「✕ 失敗」 */
 .cs-row.paused{opacity:.5}
+.cs-row.is-disabled,.side-add-row.is-disabled{opacity:.45;cursor:not-allowed}
 .cs-rt-fail{flex:none;font-weight:700;color:var(--ink-strong);white-space:nowrap}
 
 /* ---- チャンネルの見出しの［ルーティン n］ */
