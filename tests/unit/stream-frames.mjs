@@ -19,7 +19,7 @@ export default async function (t) {
   /** 1 つの画面。frames は rAF に積まれたもの、渡す atBottom で末尾にいるかを決める */
   const screen = ({ bottom = true } = {}) => {
     const frames = [];
-    const c = { conversions: 0, layouts: 0, shows: 0, ids: 0 };
+    const c = { conversions: 0, layouts: 0, shows: 0, ids: 0, finals: 0 };
     const log = { scrollTop: 0, scrollHeight: 1000 };
     const state = {};   // 状態の項目は vm の宣言へつなぐ（bindLiveState）
     const activity = { el: null, text: "", show(text) { this.text = text; this.el = { isConnected: true }; c.shows++; }, hide: noop };
@@ -32,7 +32,8 @@ export default async function (t) {
       streamFrame: 0, streamTarget: null,
       atBottom: () => bottom,
       relayout: () => { c.layouts++; },
-      renderAssistantMarkdown: raw => { c.conversions++; return `<p>${raw}</p>`; },
+      // 本文の描き方（web/stream-paint.mjs）。ブロックごとの差分の中身は tests/unit/stream-paint.mjs。ここでは「いつ・何回・どの区切りで」呼ぶかだけを見る
+      paintStream: (target, raw, final) => { c.conversions++; if (final) c.finals++; target.innerHTML = `<p>${raw}</p>`; },
       ACTIVITY_LABEL: { writing: "writing", stopping: "stopping" }, stopping: () => false,
       closeThink: noop, closeBundle: noop,
       el: () => ({ dataset: {}, isConnected: true, innerHTML: "" }),
@@ -96,6 +97,24 @@ export default async function (t) {
     t.ok("次の本文は新しい要素へ貯まる（前の要素は書き換えない）", s.state.streamEl !== body && body.innerHTML === "<p>あいう</p>");
     s.run("closeTurnEl()");
     t.ok("closeTurnEl（ツール・中断・ターン終了の前）も貯めた分を描き切る", s.state.streamEl === null && s.c.conversions === 2);
+  }
+
+  // 3b. 描き終えた後でも、流れの終わりでは最後のブロックを確定させる（コピーの操作は確定してから付く）。コマの描き方は確定させない
+  {
+    const s = screen();
+    s.deltas(["あ", "い"]);
+    s.frame();
+    t.ok("コマで描くときは、流れの終わりではない（確定させない）", s.c.conversions === 1 && s.c.finals === 0);
+    s.run("endStream()");
+    t.ok("貯めた分が無くても、endStream は確定させて 1 回描き直す", s.c.conversions === 2 && s.c.finals === 1 && s.state.streamEl === null);
+    s.run("endStream()");
+    t.ok("本文が無いときの endStream は何も描かない", s.c.conversions === 2);
+    s.deltas(["う"]);
+    s.run("closeTurnEl()");
+    t.ok("closeTurnEl（発言を閉じる）も確定させて描く", s.c.finals === 2 && s.state.streamEl === null);
+    s.deltas(["え"]);
+    s.run("flushStream()");
+    t.ok("flushStream を引数なしで呼んでも（履歴の再生の後）確定させない", s.c.finals === 2);
   }
 
   // 4. 会話を切り替えたら、前の会話の文字を新しい会話へ描かない

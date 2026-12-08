@@ -426,7 +426,6 @@
     "web/link-menu.mjs dom getElementById": 2,
     "web/link-menu.mjs dom querySelector": 2,
     "web/live-turn.mjs dom el": 8,
-    "web/live-turn.mjs dom innerHTML": 1,
     "web/live-turn.mjs dom querySelector": 10,
     "web/live-turn.mjs dom querySelectorAll": 1,
     "web/live-turn.mjs dom replaceChildren": 1,
