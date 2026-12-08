@@ -1,6 +1,7 @@
 // 委譲の子の完了通知のうち、出来事の行と「結果」「エラー」の段落を組む。
 // core/server.mjs の completionNotice が使う。サーバーを立てずに文を確かめられるよう分けている（tests/unit/task-notice-events.mjs）
 import { agentT } from './i18n.mjs';
+import { limitResetsAt, clockText } from './limit-resume.mjs';
 
 // 子の回が再び動いたきっかけの文の鍵
 // i18n-dynamic: agent:delegation.wake
@@ -85,4 +86,53 @@ export function noticeResultParts(lng, task, limit) {
       more: result.length > limit ? agentT(lng, 'delegation.noticeMore', { offset: limit }) : '' }) : '',
     error: own.error ? task.error ?? '' : '',
   };
+}
+
+/**
+ * 使用量の上限で止まった子の段落（completionNotice の limited）。枠が戻る時刻（分からなければ分からない旨）と、
+ * 親が次にすること（戻ったあとの pleiad_task_send、または別の backend への任せ直し）。1 行だけの知らせにはしない
+ */
+export function limitNotice(lng, limit) {
+  const resetsAt = limitResetsAt(limit?.resetsAt);
+  const line = resetsAt ? agentT(lng, 'delegation.noticeLimit', { time: clockText(resetsAt) }) : agentT(lng, 'delegation.noticeLimitUnknown');
+  return `${line}${agentT(lng, 'delegation.noticeLimitNext')}\n`;
+}
+
+/**
+ * 完了通知の出口の決まり: どの知らせも taskId 付きの見出しを持つ。見出しの無い 1 行だけの知らせは、
+ * 受け取った親が誰宛てか分からず黙る（2026-12-09 の調査）。どの分岐で組んでも、taskId が本文に無ければ見出しを前に足す
+ */
+export function withNoticeHeading(lng, text, taskIds) {
+  const missing = taskIds.filter(taskId => !String(text).includes(taskId));
+  return missing.length ? `${missing.map(taskId => agentT(lng, 'delegation.noticeHeading', { taskId })).join('\n')}\n${text}` : text;
+}
+
+/**
+ * 完了通知の本文。1 件は今までの文。2 件以上は 1 つにまとめ、taskId ごとの節を完了の早い順に並べる。
+ * 結果は 1 件 16000 字まで（まとめたときは全体で 16000 字ほどに分ける。切った分は pleiad_task_status の offset で読める）
+ */
+export function buildCompletionNotice(lng, tasks, { rejectionNotice, workspaceNotice, candidateNoticeName }) {
+  const limit = tasks.length > 1 ? Math.max(2000, Math.floor(16000 / tasks.length)) : 16000;
+  const parts = [...tasks].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0)).map(task => ({
+    taskId: task.taskId, backend: task.backend, status: task.status, task: task.title || task.taskId,
+    // 「結果」「エラー」の段落は、子が止まっていて最後の回がその結果を書いたときだけ
+    ...noticeResultParts(lng, task, limit),
+    // 人が委譲先を変えてやり直したタスクは、依頼元のエージェントが作ったものではないので一行添える
+    retry: task.routing?.retry?.of ? agentT(lng, 'delegation.noticeRetry', { of: task.routing.retry.of }) : '',
+    // 仕事を始める前に断られた委譲先を自動で替えたなら、元の委譲先と理由・実際に走った委譲先を 1 行ずつ添える
+    // i18n-dynamic: agent:delegation.noticeRerouted
+    rerouted: (task.routing?.attempts ?? []).flatMap((attempt, i, all) => attempt.continued ? [] : [agentT(lng,
+      attempt.outcome === 'limited' ? 'delegation.noticeReroutedLimited' : 'delegation.noticeReroutedError',
+      { from: candidateNoticeName(attempt.target), to: candidateNoticeName(all[i + 1]?.target ?? task.routing.target) })]).join(''),
+    rejections: rejectionNotice(lng, task.rejections),
+    // まだ届けていない出来事（子の回の終わり・人が子へ直接送った指示）を起きた順に並べ、今の子の状態を添える
+    events: eventsNotice(lng, task),
+    // 子の worktree の 1 行（ブランチの差・ファイル数）。worktree を切らない子には何も載せない
+    workspace: workspaceNotice(lng, task),
+    // 使用量の上限で止まった子は、枠が戻る時刻と親が次にすることを 1 つの段落で添える（1 行だけの知らせにしない）
+    limited: task.limit ? limitNotice(lng, task.limit) : '',
+  }));
+  const text = parts.length === 1 ? agentT(lng, 'delegation.notice', parts[0])
+    : agentT(lng, 'delegation.noticeBatch', { count: parts.length, sections: parts.map(part => agentT(lng, 'delegation.noticeSection', part)).join('') });
+  return withNoticeHeading(lng, text, parts.map(part => part.taskId));
 }

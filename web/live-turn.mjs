@@ -3,7 +3,7 @@
 // 後の段で、子の会話の 2 つ目の実例を作れるようにするための土台。今は主の会話の 1 つだけが使う。
 import { el } from "./dom.mjs";
 import { t, fmt } from "./i18n.mjs";
-import { renderAssistantMarkdown } from "./render.mjs";
+import { paintStream } from "./stream-paint.mjs";
 import { RunningTools } from "./running-tools.mjs";
 import { Bundle, bundleOf, clearToolStatus, clock } from "./tool-bundle.mjs";
 import { runMark, satMark } from "./arc.mjs";
@@ -265,17 +265,19 @@ export function createLiveTurn(hooks) {
   // デルタごとに返答の全体を Markdown から作り直し、会話全体のレイアウトを強制すると、スマホの CPU では
   // デルタの間隔に追いつかず、数秒〜十数秒コマが出なかった（issue #37）。
   // 流れが終わる所（text.end・ツール・thinking・発言を閉じる・中断・会話の切り替え）では、貯めた分を同期で描き切る（endStream・closeTurnEl）。
+  // 描くのは、変わったブロックだけ（web/stream-paint.mjs）。確定したブロックを毎コマ作り直すと、返事が伸びるほど 1 コマの仕事が増え、
+  // スマホの CPU では押しても絵が変わらなくなった。
   let streamFrame = 0, streamTarget = null;
 
-  /** 貯めた分を今描く。末尾を見ていたときだけ末尾へ追う（読み返している人を引き戻さない） */
-  function flushStream() {
+  /** 貯めた分を今描く。末尾を見ていたときだけ末尾へ追う（読み返している人を引き戻さない）。final === true は流れの終わり（rAF が渡す時刻は final ではない） */
+  function flushStream(final) {
     if (streamFrame) cancelAnimationFrame(streamFrame);
     streamFrame = 0;
     const target = streamTarget;
     streamTarget = null;
     if (!target) return;
     const stick = target.isConnected && atBottom();
-    target.innerHTML = renderAssistantMarkdown(target.dataset.raw);
+    paintStream(target, target.dataset.raw, final === true);
     if (!target.isConnected) return;
     relayout();
     if (stick) log.scrollTop = log.scrollHeight;
@@ -290,7 +292,9 @@ export function createLiveTurn(hooks) {
 
   /** 追記中の本文を終える。貯めた分を描き切ってから、次の本文・ツール・発言に移る */
   function endStream() {
-    flushStream();
+    // 描き終えた後でも、最後のブロックは書きかけの描き方（コピーの操作が無い）のまま残っているので、確定させて描き直す
+    streamTarget ||= streamEl;
+    flushStream(true);
     streamEl = null;
   }
 

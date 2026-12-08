@@ -1,5 +1,7 @@
 import { t } from './i18n.mjs';
 
+const READ_TIMEOUT_MS = 3000; // wait: 設定の読み取りが返らなくても、bot の面の一覧を押せないままにしない
+
 export function createBotEnablement(invoke) {
   const key = 'botEnabled';
   const read = async () => (await invoke('settings.get', { key })).value;
@@ -62,13 +64,16 @@ export function createBotEnablement(invoke) {
     }
   }
 
+  // 脇の一覧を押せなくして待つ読み取りは、返事が来ないままでも解けるよう上限を付ける
+  const readWithin = async () => (await invoke('settings.get', { key }, { timeoutMs: READ_TIMEOUT_MS })).value;
+
   async function check(anchor, current = () => true) {
     let on;
-    try { on = await read(); }
+    try { on = await readWithin(); }
     catch {
       await new Promise(resolve => setTimeout(resolve, 300));
       if (!current()) return false;
-      on = await read();
+      on = await readWithin();
     }
     if (!current() || typeof on !== 'boolean') return false;
     if (on) return 'on';

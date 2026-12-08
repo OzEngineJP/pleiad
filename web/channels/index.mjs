@@ -127,16 +127,32 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     if (on) body.setAttribute('aria-busy', 'true');
     else body.removeAttribute('aria-busy');
   }
+  // 設定を読めなかったとき（つながっていない・失敗・返事なし）。一覧の押せない状態を解き、読み直す操作を出す。
+  // 切れていた間に押したのなら、つながったとき（ready）に自動で読み直す（reconnected）
+  let retryOnReady = null;
+  function unreadable(attempt, button, error) {
+    if (access !== attempt || tabs.tab !== 'channels') return;
+    retryOnReady = button;
+    cancelRequestedView();
+    hold(false);
+    notify(t('channels:feed.loadFailed', { error: error?.message ?? t('app.notConnected') }), {
+      label: t('channels:feed.retry'),
+      onClick: () => { if (tabs.tab === 'channels') void checkAccess(button); },
+    });
+  }
   async function checkAccess(button) {
     if (!host.botEnablement || access?.checking) return;
     const attempt = access = { checking: true };
     const current = () => access === attempt && tabs.tab === 'channels';
+    retryOnReady = null;
     hold(true);
+    let answer;
+    try { answer = await host.botEnablement.check(button, current); }
+    catch (error) { attempt.checking = false; unreadable(attempt, button, error); return; }
     try {
-      const answer = await host.botEnablement.check(button, current);
       if (!current()) return;
       if (answer === 'cancelled') { tabs.set('chats'); return; }
-      if (!answer) return;
+      if (!answer) { unreadable(attempt, button); return; }
       let view = requestedView;
       if (!view && answer === 'enabled') {
         const remembered = host.lastBotView?.() ?? lastView;
@@ -171,6 +187,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       keepDrawerFor = null;
       routines.dismiss();
       access = null;
+      retryOnReady = null;
       cancelRequestedView();
       hold(false);
       host.noteChats?.({ quiet: quietTabChange });
@@ -264,7 +281,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     /** 会話の一覧（state.sessions）が新しくなった（スレッドの文脈メーター・使用量の札を読み直す） */
     sessionsRefreshed() { each('sessionsRefreshed'); },
     /** WS が戻った（スレッド・DM の ToDo を読み直す。web/channels/thread.mjs・feed.mjs） */
-    reconnected() { each('reconnected'); },
+    reconnected() {
+      each('reconnected');
+      // つながっていない間に押して読めなかった bot の面は、つながったときに読み直す
+      const button = retryOnReady;
+      retryOnReady = null;
+      if (button && tabs.tab === 'channels') void checkAccess(button);
+    },
     /** 脇のルーティンの見出しを開く（閉じたレールの時計から。web/channels/sidebar.mjs） */
     openRoutines() { each('openRoutines'); },
     openRoutine: detail => host.openRoutine(detail),
@@ -326,7 +349,7 @@ export function mountClientChannels(ports) {
   } = ports;
 
   let chatsRepainted = false;
-  const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
+  const botEnablement = createBotEnablement((op, args, options) => transport.request('invoke', { op, args }, options));
   // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/specs/host.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
   const channelHistory = mountChannelHistory($('channelsView'));
   addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });

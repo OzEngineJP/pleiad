@@ -1,7 +1,7 @@
 // 委譲の子の再試行の待ちと上限を、fake バックエンドでサーバー全体を通して確かめる（LLM は呼ばない）。
 //   - "retry-wait limit <秒> gate:<名前>": OpenCode が上限のあと再試行を待っている形（activity retrying）。タスクは waiting、依頼元へ 1 回知らせ、明ければ完了
 //   - "retry-wait error <秒> gate:<名前>": 一時的な失敗の短い待ち。running のままで、依頼元を起こさない
-//   - "limit <resetsAt>": 上限で止まった子。failed に limit を残し、完了通知に解除の見込み。pleiad_task_send は解除の前でもふつうに走る
+//   - "limit <resetsAt>": 上限で止まった子。failed に limit を残し、完了通知は全文（見出し・状態）に解除の見込みと次の指示。pleiad_task_send は解除の前でもふつうに走る
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -87,7 +87,9 @@ export default async function (t) {
     const failed = await until(async () => { const r = await taskOf(limited.task.taskId); return r?.status === 'failed' ? r : null; });
     t.ok('上限で止まった子は failed で、limit（解除時刻・枠）を残す', failed?.limit?.resetsAt === resetsAt && failed.limit.window === 'five_hour', JSON.stringify(failed ?? await taskOf(limited.task.taskId)));
     const notice = await until(async () => (await notices(limited.parent)).find((m) => m.text.includes('使用量の上限で止まりました')));
-    t.ok('完了通知に、解除の見込みを一行だけ載せる', /^使用量の上限で止まりました。.+ に枠が戻ります。$/.test(notice?.text ?? ''), notice?.text);
+    t.ok('完了通知は 1 行だけにせず、taskId 付きの見出し・題名・状態に、解除の見込みと次の指示（pleiad_task_send・別の backend）を載せる',
+      notice?.text.startsWith(`[Pleiad タスク完了通知 / ${limited.task.taskId}]`) && /使用量の上限で止まりました。.+ に枠が戻ります。/.test(notice.text)
+      && notice.text.includes('状態: failed') && notice.text.includes('pleiad_task_send') && notice.text.includes('pleiad_delegate'), notice?.text);
     const sent = await callTool(limited.parent, 'pleiad_task_send', { taskId: limited.task.taskId, message: 'echo:続き' });
     t.ok('解除の前の pleiad_task_send も、警告や limitHeld を付けずにふつうに受け付ける（先回りして待たせない）',
       sent.taskId === limited.task.taskId && !('warning' in sent) && !('limitHeld' in sent), JSON.stringify(sent));

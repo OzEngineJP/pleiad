@@ -20,7 +20,9 @@ export default async function (t) {
     const bodies = [];
     const state = {};   // 状態の項目は vm の宣言へつなぐ（bindLiveState）
     const context = vm.createContext({
-      state, el, renderAssistantMarkdown,
+      state, el,
+      // 本文の描き方（web/stream-paint.mjs。差分の中身は tests/unit/stream-paint.mjs）。ここでは全文を入れて、先頭の断片が残るかだけを見る
+      paintStream: (target, raw) => { target.innerHTML = renderAssistantMarkdown(raw); },
       closeBundle() {}, closeThink() {}, activity: { show() {} }, atBottom: () => false,
       ACTIVITY_LABEL: {},   // 稼働表示の文言（client.mjs）。このテストは見ない
       stopping: () => false,
