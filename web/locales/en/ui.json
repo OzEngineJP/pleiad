@@ -5478,7 +5478,11 @@
       },
       "models": {
         "title": "Models and voice",
+        "stt": "Speech-to-text (STT) model",
+        "fallback": "Fallback STT model",
         "fallbackHint": "Used when the main model is busy and turns a request down. Leave empty for no fallback",
+        "tts": "Text-to-speech (TTS) model",
+        "voice": "Voice",
         "language": "Speech language",
         "auto": "Auto (the display language)",
         "ja": "Japanese",

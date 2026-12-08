@@ -383,6 +383,7 @@ try {
     check(!(await call.evaluate((n) => n.classList.contains('on'))), '［切る］で通話が終わる');
     const rows = page.locator('#thread .mw:not(.vc-live) .m.user');
     await until(async () => (await rows.count()) === 1, 'leftover row', 20000);
+    await until(async () => (await page.locator('#thread .vc-live').count()) === 0, 'live bubble removed', 5000);   // 行が足されてから吹き出しが外れるまでの一瞬を待つ
     check((await rows.nth(0).innerText()).includes('署名の鍵') && (await page.locator('#thread .vc-live').count()) === 0, '通話を終えたとき、まとめ待ちに残っていた言葉が会話へ送られ、声の行に出る（捨てられない）', await rows.allInnerTexts());
     await until(async () => /AI に渡しました/.test(await rows.nth(0).locator('.outbox-status').innerText().catch(() => '')), 'leftover delivered', 20000);
     check((await page.evaluate(() => document.getElementById('prompt').value)) === '', '入力欄は空のまま（通話を終えたときの送信も入力欄を通らない）');
@@ -579,8 +580,9 @@ try {
     check((await page.locator('#voicePanel').innerText()).includes('OpenRouter のキー') && (await page.locator('#voicePanel').innerText()).includes('登録済み'), '設定 › 通話: キーは登録済みと出る（キーそのものは出ない）');
     check(!(await page.locator('#voicePanel').innerHTML()).includes(KEY), '設定 › 通話の DOM にキーが無い');
     await shot(page, 'settings-voice-1280-light');
-    const settingsText = await page.locator('#voicePanel').innerText();
-    check(['聞き取りのモデル', '言語'].every((w) => settingsText.includes(w)) && !['話の区切り', '割り込み', '効果音', '受け取りの一言', '待ちの実況', 'エコー除去'].some((w) => settingsText.includes(w)), '設定 › 通話は、モデルと言語だけ（話の区切り・割り込み・効果音などは製品で決めた動きで、設定に出さない）');
+    // 固定した動きを説明する一言（.vc-nextcall）は、設定の項目ではないので数えない
+    const settingsText = await page.locator('#voicePanel').evaluate((n) => { const c = n.cloneNode(true); c.querySelectorAll('.vc-nextcall').forEach((x) => x.remove()); return c.textContent; });
+    check(['聞き取り（STT）のモデル', '読み上げ（TTS）のモデル', '言語'].every((w) => settingsText.includes(w)) && !['話の区切り', '割り込み', '効果音', '受け取りの一言', '待ちの実況', 'エコー除去'].some((w) => settingsText.includes(w)), '設定 › 通話は、モデルと言語だけ（話の区切り・割り込み・効果音などは製品で決めた動きで、設定に出さない）');
     await page.setViewportSize({ width: 360, height: 900 });
     check(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), '設定 › 通話は 360 幅で横にはみ出さない');
     await shot(page, 'settings-voice-360-light');
@@ -603,7 +605,8 @@ try {
       await sleep(150);
     }
     const { page, context } = await newPage({ width: 1280, height: 820, scheme: 'dark' });
-    await page.evaluate(([id, threadId]) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id, threadId } })), [ch.id, root.id]);
+    // スレッドを開く口は住所（channels:show のイベントは旧画面の入口で、今の画面では聞かない。tests/browser/channels-thread-reads.mjs と同じ）
+    await page.evaluate(([id, threadId]) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}/${encodeURIComponent(threadId)}`; }, [ch.id, root.id]);
     await page.waitForSelector('#chThread .th-top .vc-call', { timeout: 15000 });
     const call = page.locator('#chThread .th-top .vc-call');
     check(await call.isVisible(), 'スレッドの頭にも通話ボタン（目次の前）');

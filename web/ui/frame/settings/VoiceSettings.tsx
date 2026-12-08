@@ -10,12 +10,7 @@ import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings'
 type Defaults = ReturnType<typeof normalizeVoiceSettings>;
 type Settings = { [Key in keyof Defaults]: Defaults[Key] extends string ? string : Defaults[Key] extends boolean ? boolean : number };
 type VoicePatch = { [Key in keyof Settings]?: Settings[Key] | null };
-const modelFields = [
-  ['sttModel', 'voice.settings.models.stt'],
-  ['sttFallbackModel', 'voice.settings.models.fallback'],
-  ['ttsModel', 'voice.settings.models.tts'],
-  ['ttsVoice', 'voice.settings.models.voice'],
-] as const;
+const modelKeys = ['sttModel', 'sttFallbackModel', 'ttsModel', 'ttsVoice'] as const;
 
 function Section({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
   return <section className="nf-section"><h4>{title}</h4><div className="nf-card">{children}</div>
@@ -44,13 +39,16 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
     finally { await refresh(); busy.current = false; }
   }
 
+  // 見出しは t('…') と文字で書く（組み立てると lint:i18n が使うキーを見つけられず、欠けも未使用も見逃す）
+  const labels = { sttModel: t('voice.settings.models.stt'), sttFallbackModel: t('voice.settings.models.fallback'), ttsModel: t('voice.settings.models.tts'), ttsVoice: t('voice.settings.models.voice') };
+
   return <>
     <p>{t('voice.settings.intro')}</p>
     {settings && value && <>
       <OpenRouterSettings source={source} t={t} keys={value.keys} voice={status} refresh={refresh} onMessage={setMessage} />
       <Section title={t('voice.settings.models.title')}>
-        {modelFields.map(([key, label]) => <label className="mp-field" key={key}>
-          <span>{t(label)}</span>
+        {modelKeys.map(key => <label className="mp-field" key={key}>
+          <span>{labels[key]}</span>
           <Input key={settings[key]} defaultValue={settings[key]} placeholder={DEFAULTS[key]} spellCheck={false} autoComplete="off"
             onBlur={event => {
               const entered = event.currentTarget.value.trim();
