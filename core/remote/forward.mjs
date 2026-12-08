@@ -6,6 +6,7 @@
 //   `?token=` も落とし、ホストの UI トークンは接続口が付ける（HTTP は Cookie、/ws は ?token=）
 // - 応答の Set-Cookie と hop-by-hop を落とす。ホストの UI トークンは端末に届かない
 // 通さないものは RESET 3（防火壁が通さない）で返す。
+// 端末の /workspace-data/* が失敗したとき（断った・4xx・5xx・転送の失敗）だけ、ホストのログに 1 行残す（createWorkspaceDataLog。成功・本文・トークンは残さない）
 import http from 'node:http';
 import WebSocket from 'ws';
 import { RESET_CODE } from './frames.mjs';
@@ -33,6 +34,54 @@ const MAX_PAGE_REQUESTS = 256;
 export const isWorkspaceDataPath = path => /^\/workspace-data\/[a-z][a-zA-Z]+$/.test(path);
 export const isJsonContentType = value => typeof value === 'string' &&
   value.split(';')[0].trim().toLowerCase() === 'application/json';
+
+/** 同じ失敗の行を、この間隔（ミリ秒）より早くは重ねて残さない（数えて、次の行に suppressed= で付ける） */
+const WORKSPACE_LOG_GAP_MS = 10_000;
+const WORKSPACE_LOG_KEYS = 200;
+
+/**
+ * 端末からの /workspace-data/* が失敗したときだけ、ホストのログに 1 行残す口を作る。
+ * 残すのは 時刻・メソッド・パス（クエリ無し）・status・失敗の種類・端末 id の先頭 6 字だけ。本文・ヘッダー・トークンは残さない。成功は残さない。
+ * 同じ失敗が続くときは、WORKSPACE_LOG_GAP_MS に 1 行まで（飛ばした数は次の行の suppressed=）。
+ * 画面の切り替えの一覧が出ないとき、要求が届いたか・何を返したかを後から追うための記録。
+ */
+export function createWorkspaceDataLog(log = () => {}, now = () => Date.now()) {
+  const last = new Map();
+  return function note({ method, pathname, status, kind, device }) {
+    if (typeof log !== 'function') return;
+    const dev = typeof device === 'string' ? device.slice(0, 6) : '';
+    const key = `${method} ${pathname} ${status} ${kind} ${dev}`;
+    const at = now();
+    const before = last.get(key);
+    if (before && at - before.at < WORKSPACE_LOG_GAP_MS) { before.skipped += 1; return; }
+    if (last.size >= WORKSPACE_LOG_KEYS) last.clear();
+    last.set(key, { at, skipped: 0 });
+    const skipped = before?.skipped ? ` suppressed=${before.skipped}` : '';
+    try {
+      log(`remote workspace-data: ${new Date(at).toISOString()} ${method} ${pathname} status=${status} kind=${kind}${dev ? ` dev=${dev}` : ''}${skipped}`);
+    } catch { /* 記録が失敗しても転送は続ける */ }
+  };
+}
+
+/** 同じ log 関数を使う転送どうしで、間引きの数えを共有する（ストリームごとに作ると間引けない） */
+const workspaceNotes = new WeakMap();
+function workspaceNoteFor(log) {
+  let note = workspaceNotes.get(log);
+  if (!note) workspaceNotes.set(log, note = createWorkspaceDataLog(log));
+  return note;
+}
+
+/** 端末の /workspace-data/* の要求を断った理由（記録の kind）。通すなら null */
+function workspaceRefusal({ method, scope, isolated, device, head }) {
+  if (scope) return 'scope';
+  if (isolated) return 'isolated';
+  if (method !== 'POST' && method !== 'GET' && method !== 'HEAD') return 'method';
+  if (method !== 'POST') return null;
+  if (!device?.id) return 'no-device';
+  if (!fetchSiteOk(fetchSiteOf(head.headers) ?? undefined)) return 'fetch-site';
+  if (!isJsonContentType(head.headers?.['content-type'])) return 'content-type';
+  return null;
+}
 
 /** 圧縮された本体で上限を逃れないよう、ページの転送は identity にする。 */
 export function pageResponseLimit(path, isolated = false) {
@@ -119,12 +168,22 @@ function sendableCode(code) {
  * device は { id, platform }（この線の端末。ハンドシェイクで確かめた端末）。/ws には x-pleiad-device で渡し、
  * サーバーが「どの端末の画面か」（スマホへの通知の見ている印・通知鍵の登録）を知る。端末が自分で名乗ったヘッダーは通さない（requestHeaders）。
  */
-export function forwardStream(stream, { target, token, device = null, pagePorts = null, scope = null }) {
+export function forwardStream(stream, { target, token, device = null, pagePorts = null, scope = null, log = null }) {
   const head = stream.request ?? {};
   const checked = checkPath(head.path);
   const isolated = head.destination === 'isolated';
+  // 端末の /workspace-data/* の失敗だけを、ホストのログに 1 行残す（createWorkspaceDataLog）。log が無ければ何も残さない
+  const watched = stream.kind === 'http' && isWorkspaceDataPath(checked?.pathname) && typeof log === 'function';
+  const noteFailure = watched ? (() => {
+    const note = workspaceNoteFor(log);
+    const method = String(head.method ?? '').toUpperCase() || 'GET';
+    return (status, kind) => note({ method, pathname: checked.pathname, status, kind, device: device?.id });
+  })() : null;
   if (scope && (isolated || isIsolatedPagePath(head.path))) return stream.reset(RESET_CODE.FORBIDDEN);
-  if (head.destination != null && head.destination !== 'main' && !isolated) return stream.reset(RESET_CODE.FORBIDDEN);
+  if (head.destination != null && head.destination !== 'main' && !isolated) {
+    noteFailure?.('reset', 'destination');
+    return stream.reset(RESET_CODE.FORBIDDEN);
+  }
   const ports = scope ? null : devicePagePorts(head.pagePorts);
   // /agent は接続口が自分で受ける（connector.mjs → agent-port.mjs）。ローカルのサーバーへは通さない（docs/specs/remote-relay.md）
   if (checked?.pathname === AGENT_PATH) return stream.reset(RESET_CODE.FORBIDDEN);
@@ -133,7 +192,11 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
     const workspacePost = method === 'POST' && !scope && !isolated && device?.id &&
       isWorkspaceDataPath(checked?.pathname) && fetchSiteOk(fetchSiteOf(head.headers) ?? undefined) &&
       isJsonContentType(head.headers?.['content-type']);
-    if (!checked || (method !== 'GET' && method !== 'HEAD' && !workspacePost)) return stream.reset(RESET_CODE.FORBIDDEN);
+    if (!checked || (method !== 'GET' && method !== 'HEAD' && !workspacePost)) {
+      // 防火壁が断った（HTTP の応答は作られず、端末へは RESET 3 が返る）。理由だけ残す
+      noteFailure?.('reset', workspaceRefusal({ method, scope, isolated, device, head }) ?? 'refused');
+      return stream.reset(RESET_CODE.FORBIDDEN);
+    }
     const limit = pageResponseLimit(checked.path, isolated);
     if ((isolated || limit) && !validPort(pagePorts?.isolated)) return stream.reset(RESET_CODE.FORBIDDEN);
     if (isolated && !isIsolatedPagePath(checked.path)) return stream.reset(RESET_CODE.FORBIDDEN);
@@ -147,13 +210,13 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
     if (!isolated && (limit || workspacePost)) { const site = fetchSiteOf(head.headers); if (site) headers['sec-fetch-site'] = site; }
     if (workspacePost) headers['content-type'] = 'application/json';
     const dest = isolated ? { host: '127.0.0.1', port: pagePorts.isolated } : target();
-    return forwardHttp(stream, method, checked.path, headers, dest, isolated ? null : token, limit, pagePorts, ports, scope);
+    return forwardHttp(stream, method, checked.path, headers, dest, isolated ? null : token, limit, pagePorts, ports, scope, noteFailure);
   }
   if (isolated || !checked || checked.pathname !== '/ws') return stream.reset(RESET_CODE.FORBIDDEN);
   return forwardWs(stream, checked.path, head.protocols, target(), token, device, ports, pagePorts, scope);
 }
 
-function forwardHttp(stream, method, path, headers, { host, port }, token, limit, pagePorts, ports, scope) {
+function forwardHttp(stream, method, path, headers, { host, port }, token, limit, pagePorts, ports, scope, noteFailure = null) {
   let responded = false;
   const admission = scope && forwardBrowserScope(scope);
   if (admission) headers[BROWSER_SCOPE_HEADER] = admission.handle;
@@ -164,8 +227,10 @@ function forwardHttp(stream, method, path, headers, { host, port }, token, limit
   });
   if (admission) req.once('close', admission.release);
   stream.on('reset', () => req.destroy());
-  req.on('error', () => {
+  req.on('error', error => {
     if (stream.destroyed) return;
+    // ホストのサーバーへ届かなかった（接続できない・途中で切れた）。応答が始まっていれば途中の失敗
+    noteFailure?.(responded ? 'reset' : 502, responded ? 'transfer-cut' : `transfer-${error?.code === 'ECONNREFUSED' ? 'refused' : 'failed'}`);
     if (responded) return stream.reset(RESET_CODE.INTERNAL);
     responded = true;
     stream.respond({ status: 502, headers: { 'content-type': 'text/plain; charset=utf-8' } }).catch(() => {});
@@ -177,6 +242,8 @@ function forwardHttp(stream, method, path, headers, { host, port }, token, limit
     if (limit && method !== 'HEAD' && (Number(res.headers['content-length']) > limit ||
       (res.headers['content-encoding'] && res.headers['content-encoding'] !== 'identity'))) return tooLarge();
     responded = true;
+    // ホストが 4xx・5xx を返した（成功は残さない）。本文は残さない
+    if (noteFailure && (res.statusCode ?? 502) >= 400) noteFailure(res.statusCode ?? 502, 'response');
     const out = responseHeaders(res.headers);
     if (scope) {
       out['cache-control'] = 'no-store';
@@ -203,7 +270,7 @@ function forwardHttp(stream, method, path, headers, { host, port }, token, limit
       stream.write(chunk).then(() => res.resume(), () => res.destroy());
     });
     res.on('end', () => { stream.end().catch(() => {}); });
-    res.on('error', () => { if (!stream.destroyed) stream.reset(RESET_CODE.INTERNAL); });
+    res.on('error', () => { if (!stream.destroyed) { noteFailure?.('reset', 'transfer-cut'); stream.reset(RESET_CODE.INTERNAL); } });
   });
   if (method === 'POST') {
     stream.on('data', (chunk, release) => req.write(chunk, () => release()));

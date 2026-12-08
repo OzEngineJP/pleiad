@@ -625,7 +625,7 @@ export function createRemoteHost({
         if (scope || !agent || !current) return s.reset(RESET_CODE.FORBIDDEN);
         return agent.attach(s, { id: deviceId, name: current.name, platform: current.platform });
       }
-      forwardStream(s, { target, token, device: { id: deviceId, platform: device.platform }, pagePorts, scope });
+      forwardStream(s, { target, token, device: { id: deviceId, platform: device.platform }, pagePorts, scope, log });
     });
     ch.on('close', err => closeWs(ws,
       err?.code === 'revoked' || err?.code === 'account' ? HOST_CLOSE.UNAUTHORIZED : err?.code === 'shutdown' ? HOST_CLOSE.SHUTDOWN : 1000,
