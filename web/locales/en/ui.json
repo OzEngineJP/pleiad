@@ -3734,7 +3734,6 @@
       "rowHits_other": "{{count}} matches",
       "delegated": "Delegated · {{parent}}",
       "delegatedNoParent": "Delegated",
-      "unreached": "Hosts not reached: {{hosts}}",
       "keyHint": {
         "move": "Select",
         "open": "Open",

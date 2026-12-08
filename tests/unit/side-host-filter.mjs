@@ -48,7 +48,7 @@ function createSide(options) {
 
 // createSide が触る要素の id（web/index.html の脇）
 const IDS = ['groups', 'q', 'filterMount', 'filterOutside', 'keyHint', 'clearFilterOutside', 'newSession',
-  'settings', 'sidebar', 'qClear', 'recentPop', 'resHead', 'resArc', 'resCount', 'resUnreached', 'resLive', 'resSort',
+  'settings', 'sidebar', 'qClear', 'recentPop', 'resHead', 'resArc', 'resCount', 'resLive', 'resSort',
   'searchHint', 'sideUndo'];
 
 /** dom-stub に createSide が要る面を足す。desktop は globalThis.plyDesktop（デスクトップ版の既定）を差し替える */
@@ -264,6 +264,46 @@ export default async function (t) {
     t.ok('すべてのホスト: どの状態の届かないホストも 1 行を出さない', ['lap', 'cloud', 'err', 'update', 'noaccess'].every((id) => !lineOf(id)));
   } finally {
     noHostLines.restore();
+  }
+
+  // ---- 検索結果: 届かないホストがあっても、どの状態でも「届かなかったホスト」の行を出さない（結果は出る）----
+  const searching = installDom();
+  try {
+    // 「届かなかった」の行の入れ物（resUnreached 系の id）を脇が探したら、その場で作って中身を見られるようにする（探さなければ、そもそも出さない）
+    const probed = [];
+    const getById = document.getElementById;
+    document.getElementById = (id) => {
+      if (/unreach/i.test(id)) { probed.push(id); if (!searching.els.has(id)) searching.els.set(id, new N('div')); }
+      return getById(id);
+    };
+    const sortLabel = new N('span');
+    searching.els.get('resSort').querySelector = () => sortLabel;
+    const states = ['offline', 'cloud-stopped', 'error', 'sign-in-required', 'update-required', 'no-access'];
+    const asked = [];
+    const side = createSide({
+      mountSidebarFilter: mountFilter({}),
+      onSearch: () => null, setSearchResults: () => {},
+      searchHosts: {
+        hosts: () => [HOSTS[0], ...states.map((state) => ({ id: `h-${state}`, name: `Box ${state}`, state, askable: false }))],
+        search: async (hostId) => { asked.push(hostId); return { total: 1, sessions: [{ sessionId: 's1', title: 'gateway の件', status: null, cwd: '', backend: 'fake', lastModified: Date.now(), hitCount: 1, hits: [] }], partial: false }; },
+      },
+    });
+    side.setDirectory({ hosts: HOSTS, channels: [], bots: [] });
+    side.setFace('chats');
+    side.render([], { statuses: [], threads: [] });
+    searching.els.get('q').value = 'gateway';
+    side.render([], { statuses: [], threads: [], currentId: 'typed' });   // 入力の変わった描き直し（打つと input イベントが同じ道を通る）
+    for (let i = 0; i < 40 && !asked.length; i++) await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    t.ok('（準備）検索は手元へ問い合わせ、届かないホストへは問い合わせない', asked.length === 1 && asked[0] === 'local', JSON.stringify(asked));
+    t.ok('（準備）結果の見出し（件数）は出ている', searching.els.get('resHead').hidden === false && Boolean(searching.els.get('resCount').textContent));
+    const texts = [];
+    for (const el of searching.els.values()) walk(el, (n) => { if (typeof n.textContent === 'string') texts.push(n.textContent); });
+    t.ok('届かないホストがあっても、「届かなかったホスト」の行も ホスト名（状態）の文字も出ない',
+      !texts.some((s) => /届かなかったホスト|Hosts not reached|Box /.test(s)), JSON.stringify(texts.filter((s) => /届かな|Box /.test(s))));
+    t.ok('「届かなかった」の行の入れ物を、脇はもう探さない', probed.length === 0, JSON.stringify(probed));
+  } finally {
+    searching.restore();
   }
 
   // ---- 行のメニュー・操作の送信先（U-4-3 修正 2）: ほかのホストの見出しメニューは「開く」だけ・行のホストへ送る・ルーティンと検索は手元へ送る

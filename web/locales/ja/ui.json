@@ -3641,7 +3641,6 @@
       "rowHits_other": "一致 {{count}} 件",
       "delegated": "委譲 · {{parent}}",
       "delegatedNoParent": "委譲",
-      "unreached": "届かなかったホスト: {{hosts}}",
       "keyHint": {
         "move": "選ぶ",
         "open": "開く",

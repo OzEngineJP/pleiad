@@ -64,10 +64,3 @@ export async function searchAcrossHosts({ hosts, search, input, limit = SIDEBAR_
     hostNames: Object.fromEntries(hosts.map((host) => [host.id, host.name])),
   };
 }
-
-/** 結果の件数の下に出す「届かなかったホスト」の 1 行（無ければ空） */
-export function unreachedLine(unreached, hostNames, statusText, format) {
-  if (!unreached?.length) return '';
-  const names = unreached.map((host) => `${hostNames?.[host.hostId] ?? host.hostId}（${statusText(host.state)}）`);
-  return format(names.join('、'));
-}

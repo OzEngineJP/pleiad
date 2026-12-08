@@ -35,8 +35,7 @@ import { branchIcon } from "./icons.mjs";
 import { parseTerms, matchLocal, findRanges, localOrder, periodSince, pushRecentSearch, searchShortcutLabel, searchShortcutAria } from "./session-find.mjs";
 import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
 import { brandLogoUrl, ensureBrandMark } from "./brand-marks.mjs";
-import { searchAcrossHosts, unreachedLine } from './sidebar-search.mjs';
-import { hostStatusText } from './workspace-hosts.mjs';
+import { searchAcrossHosts } from './sidebar-search.mjs';
 import { currentWorkspaceId, onCurrentWorkspace } from './current-workspace.mjs';
 import { readSidePrefs, statusPrefsOf, withStatusPrefs, onStatusPrefsChanged, SIDE_STORE_KEY } from './side-status-prefs.mjs';
 
@@ -2006,7 +2005,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function renderResults(q) {
     if (!searchOn) { searchOn = true; paintMode(true); }
     wantRemote(q);
-    const { server, total, partial, rows, mixed, sources, unreached = [], hostNames = {} } = resultRows(q);
+    const { server, total, partial, rows, mixed, sources, hostNames = {} } = resultRows(q);
     const multiHost = Object.keys(hostNames).length > 1;
     const terms = parseTerms(q);
     wait = null;
@@ -2040,12 +2039,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const countText = mixed ? t("channels:side.search.count", { count: total }) : t("sidebar.search.count", { count: total });
     $("resCount").textContent = countText;
     $("resArc").replaceChildren(...(partial ? [runMark(t("sidebar.search.searching"))] : []));
-    const missed = $("resUnreached");
-    if (missed) {
-      const line = unreachedLine(unreached, hostNames, hostStatusText, (hosts) => t("sidebar.search.unreached", { hosts }));
-      missed.hidden = !line;
-      missed.textContent = line;
-    }
     const sort = $("resSort");
     sort.setAttribute("aria-pressed", String(sortMode === "recent"));
     sort.querySelector("span").textContent = sortMode === "recent" ? t("sidebar.search.sort.recent") : t("sidebar.search.sort.relevance");
