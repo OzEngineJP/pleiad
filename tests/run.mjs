@@ -1413,6 +1413,7 @@ const SUITES = [
   './unit/brain-server.mjs',
   // bot の予約: 時刻に 1 回起こす・止まっていた間に重なった予約は 1 回・再起動で残る・休憩中は待つ・止めたスレッドは起こさない・取り消し
   './unit/brain-wakes.mjs',
+  './unit/brain-wake-conversations.mjs',
   './unit/brain-wakes-server.mjs',
   // bot の会話は Chats の一覧に出さず、あなた待ちのときだけ出す（一覧の行の bot・承認待ち・検索の除外・スマホ通知）
   './unit/bot-sessions-list.mjs',

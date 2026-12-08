@@ -10,7 +10,7 @@
 //   findLeaks(rows, text, min) → rows   … 思考の流れの行のうち、text（投稿）に min 字以上そのまま写っているもの。朝の突き合わせ
 import { createHash } from 'node:crypto';
 import { agentT } from '../i18n.mjs';
-import { innerEnvelope } from '../channels/types.mjs';
+import { innerEnvelope, POSTING_BOT_KINDS } from '../channels/types.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
 
 /** 呼ばれたターンの末尾に入れる思考の流れのトークンの目安（設計 §4.3: 末尾 ≈1.2k トークン） */
@@ -21,8 +21,12 @@ export const LEAK_MIN = 40;
 
 /** Only activity summaries produced under the current prompt may be reused. Older rows stay available in the history. */
 export const WORK_NOTES_VERSION = 1;
-/** brain.wakeAdd で予約を作れる会話の種類（core/ops/brain.mjs が断る側、core/bots/sessions.mjs の指示文が案内する側。同じ集合を見る） */
-export const WAKE_CONVERSATION_KINDS = new Set(['thread', 'dm']);
+/**
+ * brain.wakeAdd で予約を作れる会話か（core/ops/brain.mjs が断る側、core/bots/sessions.mjs の指示文が案内する側。同じ判定を見る）。
+ * 会話の種類（ルーティンが立てたか・人が立てたか）では分けない。投稿できる会話（bot のスレッド・DM・ルーティン）で、DM かスレッドがあれば作れる。
+ * スレッドの無い会話（ルーティンの試し実行・心拍・記憶の整理）は、起きる先が無いので作れない。sb は sidecar の bot（SessionBot）
+ */
+export const canWakeIn = (sb) => Boolean(sb) && POSTING_BOT_KINDS.has(sb.kind) && (sb.kind === 'dm' || Boolean(sb.threadId && sb.channelId));
 export function workNotesContext({ stream = [], loops = [] }) {
   return {
     stream: stream.filter((row) => row.kind === 'result' || row.meta?.workNotesVersion === WORK_NOTES_VERSION),

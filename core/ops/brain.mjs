@@ -8,14 +8,14 @@ import { concernSources } from '../brain/store.mjs';
 // 危険度: view・list は read。気がかりの足す・手放す・眠らせる（止める向き）は write。起こす（pause: false）・［今すぐ］（beat）は AI が呼ぶと guarded
 //   （自発の動きを増やす向き。人は write）。流れを消す（clear）は guarded（記録を消す。人は承認なしで通る）。
 // 心拍の ON・間隔は bots.update の pulse（広げる向きは guarded）。ここでは足さない。
-// 予約（wakeAdd・wakeList・wakeCancel）は `ctx.wakes`（core/brain/wakes.mjs）。予約を作れるのは bot のスレッド・DM の会話の AI だけで、行き先はその会話。
+// 予約（wakeAdd・wakeList・wakeCancel）は `ctx.wakes`（core/brain/wakes.mjs）。予約を作れるのは、スレッドか DM のある bot の会話の AI だけ（人が立てたスレッドもルーティンが立てたスレッドも同じ）で、行き先はその会話。
 //   作る・取り消すは write で、読み取りのモードの bot も使える（modeGate: false。channels.post と同じ）。起きたターンは、その会話のモード・承認のまま走る。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { OpError, defineOp } from './registry.mjs';
 import { parseWakeOn, parseTime, LOOP_TEXT_MAX } from '../brain/answer.mjs';
 import { WakeError, WAKE_NOTE_MAX } from '../brain/wakes.mjs';
-import { WAKE_CONVERSATION_KINDS } from '../brain/inner.mjs';
+import { canWakeIn } from '../brain/inner.mjs';
 
 const D = (id, key) => `agent:ops.brain.${id}.${key}`;
 const botIdArg = (id, optional = false) => { const s = z.string().min(1).max(100).describe(D(id, 'botId')); return optional ? s.optional() : s; };
@@ -135,7 +135,7 @@ export const brainOps = [
     handler: async (ctx, { at, inMin, note }) => {
       const sessionId = ctx.principal?.by === 'agent' ? ctx.actor?.sessionId ?? null : null;
       const sb = sessionId ? await ctx.botOfSession?.(sessionId) : null;
-      if (!sb?.botId || !WAKE_CONVERSATION_KINDS.has(sb.kind)) throw new OpError('WAKE_CONVERSATION', agentT(ctx.locale, 'ops.errors.WAKE_CONVERSATION'));
+      if (!sb?.botId || !canWakeIn(sb)) throw new OpError('WAKE_CONVERSATION', agentT(ctx.locale, 'ops.errors.WAKE_CONVERSATION'));
       const bot = await ctx.bots.get({ botId: sb.botId });
       if (!bot) throw new OpError('BOT_NOT_FOUND', agentT(ctx.locale, 'ops.errors.BOT_NOT_FOUND', { id: sb.botId }));
       if (bot.plain) throw new OpError('WAKE_CONVERSATION', agentT(ctx.locale, 'ops.errors.WAKE_CONVERSATION'));
@@ -144,7 +144,7 @@ export const brainOps = [
       if (when == null) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'at (ISO / HH:MM) or inMin' }));
       const channelId = sb.channelId ?? (sb.kind === 'dm' ? bot.dmChannelId : null);
       try {
-        return wakeOut(ctx.wakes.add({ botId: bot.id, sessionId, channelId, threadId: sb.kind === 'thread' ? sb.threadId ?? null : null, at: when, note, taint: sb.taint ?? null }));
+        return wakeOut(ctx.wakes.add({ botId: bot.id, sessionId, channelId, threadId: sb.kind === 'dm' ? null : sb.threadId ?? null, at: when, note, taint: sb.taint ?? null }));
       } catch (e) { return wakeFailed(ctx, e); }
     },
   }),
