@@ -141,6 +141,25 @@ export default async function (t) {
   t.ok('removed・put・drop', store.list().length === 1 && store.get('r_1').name === 'a2' && store.get('r_1').nextAt === 5);
   off();
 
+  const timerCalls = [];
+  const timerStore = createRoutineStore({ invoke: async (op) => { timerCalls.push(op); throw new Error('unknown op'); } }, { backoff: [5] });
+  const offTimer = timerStore.subscribe(() => {});
+  await timerStore.refresh();
+  offTimer();
+  await new Promise((r) => setTimeout(r, 30));
+  t.ok('購読を全部外したら、予約済みの再読み込みは鳴らない', timerCalls.length === 1, `${timerCalls.length} 回`);
+
+  const refreshCalls = [];
+  const refreshStore = createRoutineStore({ invoke: async (op) => { refreshCalls.push(op); return { routines: [] }; } });
+  const offFirst = refreshStore.subscribe(() => {});
+  await new Promise((r) => setTimeout(r, 5));
+  offFirst();
+  refreshStore.onEvent({ type: 'routinesChanged', routine: { id: 'r_after', name: 'after' } });
+  const offSecond = refreshStore.subscribe(() => {});
+  await new Promise((r) => setTimeout(r, 5));
+  offSecond();
+  t.ok('購読が無い間の出来事のあとは、次の購読で読み直す', refreshCalls.length === 2, `${refreshCalls.length} 回`);
+
   // ---- ホストごとの写し: 実 ID の手元は 'local' と同じ鍵、ほかのホストは別の一覧。出来事は届いたホストだけへ当てる
   const scopedCalls = [];
   const scopedHost = {

@@ -67,9 +67,21 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
   let fails = 0, lastTry = 0;
   const listeners = new Set();
   const emit = (reason) => { for (const fn of [...listeners]) fn(rows, reason); };
+  const clearReloadTimer = () => {
+    if (timer) clearTimeout(timer);
+    timer = 0;
+  };
+  const scheduleReload = (wait) => {
+    clearReloadTimer();
+    if (!listeners.size) return;
+    timer = setTimeout(() => {
+      timer = 0;
+      if (listeners.size) refresh();
+    }, wait);
+  };
 
   async function refresh() {
-    clearTimeout(timer);
+    clearReloadTimer();
     if (loading) { stale = true; return loading; }
     stale = false;
     lastTry = now();
@@ -82,7 +94,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
       } catch {
         // まだつながっていない・操作が無い。少し待って読み直す（回数に上限あり）。使い切ったら、待ちが明けてからの出来事で読み直す
         stale = true;
-        if (fails < backoff.length) timer = setTimeout(refresh, backoff[fails]);
+        if (fails < backoff.length) scheduleReload(backoff[fails]);
         fails += 1;
         if (!loaded) { loaded = true; emit('load'); }
       } finally {
@@ -91,7 +103,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     })();
     return loading;
   }
-  const refreshSoon = () => { stale = true; clearTimeout(timer); timer = setTimeout(refresh, RELOAD_WAIT_MS); };
+  const refreshSoon = () => { stale = true; scheduleReload(RELOAD_WAIT_MS); };
 
   // 口の状態が変わったら購読側を描き直し、つながり直したホストは読み直す（store は host ごとに画面と同じ寿命）
   if (at !== 'local') {
@@ -113,11 +125,14 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     /** 一覧が変わったら呼ぶ。返り値で外す。最初の購読で一覧を読みに行き、1 分ごとの tick も流す */
     subscribe(fn) {
       listeners.add(fn);
-      if (!loaded && !loading) refresh();
+      if (!loading && (!loaded || (stale && !timer))) refresh();
       if (!ticker) ticker = setInterval(() => emit('tick'), ROUTINE_LABEL_TICK_MS);
       return () => {
         listeners.delete(fn);
-        if (!listeners.size && ticker) { clearInterval(ticker); ticker = 0; }
+        if (!listeners.size) {
+          if (ticker) { clearInterval(ticker); ticker = 0; }
+          clearReloadTimer();
+        }
       };
     },
     /** 編集のシートが保存・削除した結果をすぐ反映する（出来事より先に） */
