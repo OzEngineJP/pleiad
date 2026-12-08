@@ -439,12 +439,12 @@ export function changeAccountInstructions(account, args, locale) {
 
 /**
  * アカウントの層の状態ファイル（instructions.json）から、廃止した既定の指示を 1 回だけ外す。
- * ファイルが無ければ null（作らない）。済んだ印は同じファイルの migrations に残し、ほかの欄は残す。
+ * ファイルが無ければ undefined（update に書かせない）。済んだ印は同じファイルの migrations に残し、ほかの欄は残す。
  */
 export function migrateRetiredDefaultInstructionsFile(value, migration = 'retired-default-instructions') {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const done = Array.isArray(value.migrations) ? value.migrations : [];
-  if (done.includes(migration)) return null;
+  if (done.includes(migration)) return undefined;
   const items = Array.isArray(value.items) ? value.items : [];
   const kept = items.filter(item => !RETIRED_DEFAULT_INSTRUCTION_IDS.includes(item?.id));
   return { value: { ...value, items: kept, migrations: [...done, migration] }, count: items.length - kept.length };

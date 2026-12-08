@@ -251,7 +251,7 @@ export default async function (t) {
     t.ok('移行: アカウントの層から廃止した既定を編集の有無にかかわらず外し、自分の項目と todos・ほかの欄は残す',
       migrated.count === 3 && migrated.value.items.map((i) => i.id).join() === 'u-team,todos' && migrated.value.other === true
       && migrated.value.migrations.includes('retired-default-instructions'), JSON.stringify(migrated.value));
-    t.ok('移行: 済んだ印があればもう書かない。ファイルが無ければ作らない', migrateRetiredDefaultInstructionsFile(migrated.value) === null && migrateRetiredDefaultInstructionsFile(null) === null);
+    t.ok('移行: 済んだ印があればもう書かない。ファイルが無ければ作らない', migrateRetiredDefaultInstructionsFile(migrated.value) === undefined && migrateRetiredDefaultInstructionsFile(null) === undefined);
 
     // ---- 指示の層: アカウント → この PC
     const hostIds = (list) => list.map((i) => `${i.id}:${i.on}`).join();
