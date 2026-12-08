@@ -321,8 +321,9 @@ function botPostRun(post, ctx) {
  * @param {HTMLElement} root
  * @param {object} post Post
  * @param {object} ctx { bots, summaryOf, threadOf, sessionTitle, host, actions: { react, openThread, menu, quick } }
+ * @param {{ main: HTMLElement, box: HTMLElement } | null} [keep] 描き直しても動かさない提示の枠（thread.mjs の keptPresents）。root の今の .post-main の中にある
  */
-export function fillPost(root, post, ctx) {
+export function fillPost(root, post, ctx, keep = null) {
   const info = authorInfo(post.author, ctx);
   // 使用量の上限の知らせ（Post.notice）: 値（エージェント・モデル）をロゴつきの太字にする。記録の無い・読めない知らせは今までの本文
   const notice = info.kind === 'system' && !post.deletedAt ? postNoticeParts(post, ctx) : null;
@@ -433,7 +434,19 @@ export function fillPost(root, post, ctx) {
     if (summary) main.append(summary);
   }
 
-  root.replaceChildren(av, main);
+  if (keep?.main.parentNode === root) {
+    // 提示（iframe の可視化）を含む枠は動かさない。DOM の中で動かすと iframe が読み直され、枠の中のスクロールと［広げる］が失われる。
+    // 古い .post-main の提示以外を捨て、新しい中身を提示の前後に差し込む（本文までを前、状態・リアクションなどを後ろ）
+    const { main: oldMain, box } = keep;
+    const oldAvatar = root.firstElementChild;
+    for (const child of [...root.children]) if (child !== oldMain && child !== oldAvatar) child.remove();
+    for (const child of [...oldMain.children]) if (child !== box) child.remove();
+    const fresh = [...main.children];
+    const split = fresh.indexOf(body) + 1;
+    box.before(...fresh.slice(0, split));
+    box.after(...fresh.slice(split));
+    oldAvatar.replaceWith(av);
+  } else root.replaceChildren(av, main);
   if (!post.deletedAt) {
     const tools = el('div', 'post-tools');
     tools.setAttribute('role', 'toolbar');

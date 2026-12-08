@@ -20,12 +20,18 @@ import { isLazyInput, fetchToolInput } from './tool-input-lazy.mjs';
 export const renderMarkdown = (source) => markdown.renderMarkdown(source, { t });
 export const renderMarkdownBlocks = (source) => markdown.renderMarkdownBlocks(source, { t });
 export const codeBlock = markdown.codeBlock;
+export const renderMarkdownStreamBlocks = (source, cache, final) => markdown.renderMarkdownStreamBlocks(source, { t, cache, final });
 export const whereHtml = (path) => markdown.whereHtml(path, t);
 export const presentImg = (url) => markdown.presentImg(url, globalThis.location?.origin);
 
 /** 会話の可視化の参照は別のカードで描く。本文はページと同じ Markdown の描画を使う。 */
 export function renderAssistantMarkdown(src, savedReferences) {
   return renderMarkdown(withoutVisualizeReferences(src, savedReferences));
+}
+
+/** 流れている返事のブロックごとの HTML（web/stream-paint.mjs が差分で描く）。結果を連ねると renderAssistantMarkdown と同じ */
+export function renderAssistantStreamBlocks(src, cache, final) {
+  return renderMarkdownStreamBlocks(withoutVisualizeReferences(src), cache, final);
 }
 
 export function mountRenderedMarkdown(node, html) { node.innerHTML = html; }

@@ -817,6 +817,10 @@ const SUITES = [
   './unit/view-state.mjs',
   // 子の会話のモーダルの詳細: 出来事（承認・本文の流れ）で間引いて読み直す・古い子の出来事は捨てる・入力中は待つ
   './unit/detail-follow.mjs',
+  // 末尾へ送る部品（web/end-settle.mjs）: 末尾に居る間は画像などで高さが伸びても付いていき、読み返している所は動かさない
+  './unit/end-settle.mjs',
+  // スレッドを開いた直後の位置（web/end-settle.mjs）: 本物の画面で一番下（最新の投稿）から始まり、あとから伸びても付いていく。B1_BROWSER_TEST=1（tests/browser/thread-open-latest.mjs）
+  './unit/thread-open-latest.mjs',
   // 入力欄の配送の核: 送る先の会話ごとの受け取り・文中の添付の印・予定の冪等
   './unit/composer-sender.mjs',
   './unit/conversation-operations.test.mjs',
@@ -957,6 +961,8 @@ const SUITES = [
   './unit/server-tool-input.mjs',
   // 返答の本文は 1 コマに 1 回だけ描く・流れの終わりでは描き切る・会話を切り替えたら別の会話へ描かない
   './unit/stream-frames.mjs',
+  // 流れている返事は変わったブロックだけ描き直す（終わりの DOM は全文と同じ・確定したブロックは作り直さない・コピーの操作は確定してから）
+  './unit/stream-paint.mjs',
   './unit/work-attribution.mjs',
   './unit/work-status.mjs',
   './unit/background-labels.mjs',

@@ -62,10 +62,10 @@ export default async function (t) {
   const cond = step?.if ?? '';
   const skips = (ctx) => !new Function('github', `return ${cond};`)(ctx);
   t.ok('条件: main への push と、base が main の PR では走る', !skips({ event_name: 'push', ref: 'refs/heads/main', base_ref: '', event: {} }) && !skips({ event_name: 'pull_request', base_ref: 'main', event: {} }), cond);
-  t.ok('条件: base が integ/* の PR・手動・定期では飛ばす（統合ブランチ自身の CI を落とさない）',
-    skips({ event_name: 'pull_request', base_ref: 'integ/stage2-beta1', event: {} }) && skips({ event_name: 'workflow_dispatch', base_ref: '', event: {} }) && skips({ event_name: 'schedule', base_ref: '', event: {} }), cond);
+  t.ok('条件: 統合ブランチへの push・base が integ/* の PR・手動・定期では飛ばす（統合ブランチ自身の CI を落とさない）',
+    skips({ event_name: 'push', ref: 'refs/heads/integ/stage2', base_ref: '', event: {} }) && skips({ event_name: 'pull_request', base_ref: 'integ/stage2-beta1', event: {} }) && skips({ event_name: 'workflow_dispatch', base_ref: '', event: {} }) && skips({ event_name: 'schedule', base_ref: '', event: {} }), cond);
   // α のタグ（alpha-v…）の push でも test.yml は回る（release の ci-gate が使い回す）。その commit は α の版を持つので、ここは飛ばす
   t.ok('条件: α のタグの push（統合ブランチの commit）では飛ばす（α の版を持つ commit を落とさない）', skips({ event_name: 'push', ref: 'refs/tags/alpha-v0.49.1-alpha.1', base_ref: '', event: {} }), cond);
-  t.ok('push は main だけで起動する（条件の push は main への push）', yml.on.push.branches.join() === 'main');
+  t.ok('push は main と integ/stage2 の 2 つだけで起動する', JSON.stringify(yml.on.push.branches) === JSON.stringify(['main', 'integ/stage2']), JSON.stringify(yml.on.push.branches));
   t.ok('α のリリース（evaluation-release.yml）はこの確かめを呼ばない', !fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'evaluation-release.yml'), 'utf8').includes('release-main-guard'));
 }
