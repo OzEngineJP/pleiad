@@ -19,6 +19,7 @@
     "dev:web": "node scripts/dev-web.mjs",
     "test:web": "npm run build:web && tsc --noEmit -p tsconfig.web.json && vitest run --dir tests/browser react-wait.test.tsx react-checkbox.test.tsx react-dialog.test.tsx react-setting-row.test.tsx react-scope-header-bar.test.tsx react-host-picker-list.test.tsx react-confirm-dialog.test.tsx react-abort-confirm.test.tsx react-history.test.tsx side-tools.test.tsx react-git-pull-requests.test.tsx react-chrome-control.test.tsx react-file-preview-markdown.test.tsx react-preview-confirmation.test.tsx react-chrome-profile-pill.test.tsx work-dialog-controls.test.tsx react-sidebar-frame.test.tsx react-frame.test.tsx plus-entrance.test.tsx frame-profile.test.ts workspace-pages.test.tsx workspace-title-field.test.tsx workspace-database-delete.test.tsx workspace-switcher.test.tsx workspace-sharing.test.tsx workspace-newer-blocks.test.tsx workspace-rebase-text.test.ts workspace-hierarchy.test.ts storage-banner.test.tsx react-channel-posts.test.tsx routing-steady.test.tsx && node tests/run.mjs react-ui-lint react-stage1-sync",
     "compare:web": "node scripts/compare-react-perf.mjs",
+    "perf:stream-reply": "npm run build:web && node tests/perf/stream-long-reply.mjs --check --runs=3 --out=temporary/react-perf/comparison/stream-long-reply.json",
     "test:e2e": "node tests/e2e.mjs",
     "test:delivery": "node tests/delivery-cli.mjs",
     "lint:i18n": "node tests/lint-i18n.mjs",
