@@ -22,6 +22,7 @@ import { RESET_CODE } from './frames.mjs';
 import { StaticCache } from './static-cache.mjs';
 import { isIsolatedPagePath, isJsonContentType, isWorkspaceDataPath, pageResponseLimit } from './forward.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
+import { VOICE_PATH } from '../voice/path.mjs';
 import { isolatedHostOk } from '../isolated-origins.mjs';
 import { t, currentLocale } from '../i18n.mjs';
 
@@ -345,7 +346,8 @@ export class DeviceProxy extends EventEmitter {
     };
     if (!this.#hostOk(req)) return refuse(403, 'Forbidden');
     const url = this.#parse(req);
-    if (!url || url.pathname !== '/ws') return refuse(404, 'Not Found');
+    // 画面の接続（/ws）と通話の音声の接続（/voice-ws）。どちらも同じ橋渡し（ホストの接続口が通すのも同じ 2 つ。core/remote/forward.mjs）
+    if (!url || (url.pathname !== '/ws' && url.pathname !== VOICE_PATH)) return refuse(404, 'Not Found');
     if (!tokenEq(url.searchParams.get('token'), this.token)) return refuse(401, 'Unauthorized');
 
     let ch;

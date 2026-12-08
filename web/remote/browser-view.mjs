@@ -17,7 +17,6 @@ if (browserEmbedded) {
 }
 
 export const unavailablePreview = () => t('settings.remote.browser.previewUnavailable');
-export const unavailableVoice = () => t('settings.remote.browser.voiceUnavailable');
 
 export function createHostSocket(url) {
   if (!browserEmbedded) return new WebSocket(url);

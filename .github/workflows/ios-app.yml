@@ -38,17 +38,22 @@ jobs:
           xcodebuild build -project mobile/ios/App/App.xcodeproj -scheme App
           -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
           -derivedDataPath mobile/ios/DerivedData CODE_SIGNING_ALLOWED=NO
+      # Xcode の SDK と同じ版の runtime から選ぶ。SDK より古い runtime（iOS 26.0）は、起動後の準備が終わらず
+      # テストの宿主を起動できないまま 30 分の時間切れになることがあった（#550 の調べ）
       - name: Select an available iPad simulator
         run: |
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
           python3 - <<'PY'
-          import json, os
+          import json, os, subprocess
           with open(os.environ['RUNNER_TEMP'] + '/devices.json') as f:
               devices = json.load(f)['devices']
-          ipads = [d for runtime, ds in devices.items() if 'iOS-26' in runtime
+          sdk = subprocess.check_output(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version'], text=True).strip()
+          wanted = 'iOS-' + sdk.replace('.', '-')
+          ipads = [d for runtime, ds in devices.items() if runtime.endswith(wanted)
                    for d in ds if d['isAvailable'] and 'iPad' in d['name']]
           if not ipads:
-              raise SystemExit('No iOS 26 iPad simulator is available')
+              raise SystemExit('No iOS ' + sdk + ' iPad simulator is available')
+          print('Selected simulator: ' + ipads[0]['name'] + ' / ' + ipads[0]['udid'] + ' / runtime ' + wanted)
           with open(os.environ['GITHUB_ENV'], 'a') as f:
               f.write('IOS_SIMULATOR_ID=' + ipads[0]['udid'] + '\n')
           PY
