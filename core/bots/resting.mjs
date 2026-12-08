@@ -92,6 +92,19 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
     bots.delete(botId);
   }
 
+  /**
+   * 時刻が過ぎて休みが明けた（until・entries・タイマーのどれが先に気付いても、ここを通る）。
+   * 気付いた人が捨てるだけで知らせないと、休みで待っている知らせ・送信待ちを配り直す出来事（onChange）が起きず、
+   * 休みは明けているのに何も届かないままになる（Issue #529）。読む側の中で onChange を呼ばないよう、次の出来事で知らせる
+   */
+  function expire(botId) {
+    endRest(botId);
+    clearTimeout(timers.get(botId));
+    timers.delete(botId);
+    save();
+    queueMicrotask(() => { if (!stopped) onChange(botId); });
+  }
+
   function arm(botId, until) {
     clearTimeout(timers.get(botId));
     timers.delete(botId);
@@ -99,7 +112,10 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
     const timer = setTimeout(() => {
       timers.delete(botId);
       const rec = bots.get(botId);
-      if (rec && rec.until <= now()) { endRest(botId); save(); onChange(botId); }
+      if (!rec) return;
+      // タイマーは時計（now）より早く鳴ることがある。解く前に時計で確かめ、まだなら掛け直す（取りこぼさない）
+      if (rec.until <= now()) expire(botId);
+      else arm(botId, rec.until);
     }, Math.min(Math.max(until - now(), 0), MAX_TIMER_MS));
     timer.unref?.();
     timers.set(botId, timer);
@@ -134,7 +150,7 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
       const id = restKey(bot);
       const rec = id ? bots.get(id) : null;
       if (!rec) return null;
-      if (rec.until <= now()) { endRest(id); save(); return null; }
+      if (rec.until <= now()) { expire(id); return null; }
       return rec.until;
     },
     placesOf(bot) { const rec = bots.get(restKey(bot)); return rec ? [...rec.places] : []; },
@@ -166,12 +182,10 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
     },
     entries() {
       const at = now(), out = [];
-      let dropped = false;
       for (const [botId, rec] of [...bots]) {
         if (rec.until > at) out.push({ botId, until: rec.until });
-        else { endRest(botId); dropped = true; }
+        else expire(botId);
       }
-      if (dropped) save();
       return out;
     },
     queue({ botId, channelId, threadId = null, postId, ...extra }) {
