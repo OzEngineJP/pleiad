@@ -21,6 +21,7 @@ const PW = process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwri
 const { chromium } = require(PW);
 const SHOTS = process.env.VOICE_SHOTS || '';
 const CHAT_CALL = 'body > main > header.top .vc-call';
+const UI_JA = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/locales/ja/ui.json'), 'utf8'));
 const results = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -577,12 +578,13 @@ try {
     await page.locator('#voicePanel').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
     check(await page.locator('#voicePanel').isVisible(), '「設定を開く」で設定 › 通話が開く');
     await page.waitForSelector('#voicePanel .nf-card', { timeout: 8000 }).catch(async (e) => { console.error(await page.locator('#voicePanel').innerHTML()); throw e; });
-    check((await page.locator('#voicePanel').innerText()).includes('OpenRouter のキー') && (await page.locator('#voicePanel').innerText()).includes('登録済み'), '設定 › 通話: キーは登録済みと出る（キーそのものは出ない）');
+    const voicePanelText = await page.locator('#voicePanel').innerText();
+    check((await page.locator('#voicePanel [role=radiogroup]').first().getAttribute('aria-label')) === UI_JA.voice.settings.key.title && voicePanelText.includes(UI_JA.apiKeys.status.registered), '設定 › 通話: キーは登録済みと出る（キーそのものは出ない）');
     check(!(await page.locator('#voicePanel').innerHTML()).includes(KEY), '設定 › 通話の DOM にキーが無い');
     await shot(page, 'settings-voice-1280-light');
     // 固定した動きを説明する一言（.vc-nextcall）は、設定の項目ではないので数えない
     const settingsText = await page.locator('#voicePanel').evaluate((n) => { const c = n.cloneNode(true); c.querySelectorAll('.vc-nextcall').forEach((x) => x.remove()); return c.textContent; });
-    check(['聞き取り（STT）のモデル', '読み上げ（TTS）のモデル', '言語'].every((w) => settingsText.includes(w)) && !['話の区切り', '割り込み', '効果音', '受け取りの一言', '待ちの実況', 'エコー除去'].some((w) => settingsText.includes(w)), '設定 › 通話は、モデルと言語だけ（話の区切り・割り込み・効果音などは製品で決めた動きで、設定に出さない）');
+    check([UI_JA.voice.settings.models.stt, UI_JA.voice.settings.models.tts, UI_JA.voice.settings.models.language].every((w) => settingsText.includes(w)) && !['話の区切り', '割り込み', '効果音', '受け取りの一言', '待ちの実況', 'エコー除去'].some((w) => settingsText.includes(w)), '設定 › 通話は、モデルと言語だけ（話の区切り・割り込み・効果音などは製品で決めた動きで、設定に出さない）');
     await page.setViewportSize({ width: 360, height: 900 });
     check(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), '設定 › 通話は 360 幅で横にはみ出さない');
     await shot(page, 'settings-voice-360-light');
