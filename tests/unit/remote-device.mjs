@@ -256,6 +256,18 @@ export default async function (t) {
       t.ok('窓より大きいメッセージ（1.5 MB）のあとでもコマンドが通る', r2?.ok === true);
     }
 
+    // ---- /voice-ws（通話の音声）。画面の /ws と同じ線で、ペアリング済みの端末として通る。ほかの道は通さない
+    const voiceWs = await openWs(`ws://127.0.0.1:${port}/voice-ws?token=${proxy.token}`);
+    if (voiceWs.ws) {
+      // 鍵が無いホストでも、受け付けられたことは hello への no-key の返事で分かる（通話の経路が端末 → 中継 → ホストまで通っている）
+      voiceWs.ws.send(JSON.stringify({ t: 'hello', target: { kind: 'chat', sessionId: null } }));
+      const answer = JSON.parse(await voiceWs.next().catch(() => '{}'));
+      t.ok('プロキシの /voice-ws が、中継越しのペアリング済み端末の通話として受け付けられる（403 にならない）', answer.t === 'error' || answer.t === 'ready', JSON.stringify(answer));
+      voiceWs.ws.close();
+    } else t.ok('プロキシの /voice-ws が、中継越しのペアリング済み端末の通話として受け付けられる（403 にならない）', false, String(voiceWs.status ?? voiceWs.error));
+    const voiceOther = await openWs(`ws://127.0.0.1:${port}/voice-ws/x?token=${proxy.token}`);
+    t.ok('/voice-ws の下の別の道はプロキシが 404 にする', voiceOther.status === 404, String(voiceOther.status ?? voiceOther.error));
+
     // ---- 開き直すとポートは同じ、トークンは新しい
     const oldToken = proxy.token;
     const closedWs = w.closed ? within(w.closed, 5000, '窓の WS が閉じる') : null;

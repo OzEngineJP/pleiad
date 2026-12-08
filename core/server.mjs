@@ -168,6 +168,7 @@ import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, c
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
+import { voiceAllowed as voiceAccess } from './voice/access.mjs';
 import { createPlyHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
@@ -985,7 +986,7 @@ apiKeys.init().catch(() => {});
 // 音声は /voice-ws（バイナリ）で受け渡し、読み上げは emitGlobal の text.delta から作る
 const voiceHost = createVoiceHost({
   dataDir: store.dataDir, endpoint: () => apiKeys.useEndpoint('voice'), keyStorage: () => apiKeySecrets.status(),
-  getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t, isLocal: isLocalRequest,
+  getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t,
   // bot の会話が属するスレッド（スレッドの通話が読み上げる会話を決める）
   resolveThread: async (sessionId) => {
     const bot = (await store.get(sessionId).catch(() => null))?.bot;
@@ -3668,6 +3669,9 @@ handleRequest = async (req, res) => {
 
 const wss = new WebSocketServer({ noServer: true });
 
+/** 通話を受ける接続か（判定は core/voice/access.mjs）。browserScope はブラウザーの接続の札（無ければ undefined） */
+const voiceAllowed = ({ local, via, browserScope }) => voiceAccess({ local, via, browserLevel: browserScope ? browserLevel(browserScope) : undefined });
+
 server.on("upgrade", (req, socket, head) => {
   if (!serving) return socket.destroy();   // 起動の途中は画面の WebSocket を受けない（会話・設定がまだ読み終わっていない）
   const url = new URL(req.url, `http://${req.headers.host}`);
@@ -3677,7 +3681,17 @@ server.on("upgrade", (req, socket, head) => {
     return socket.destroy();
   }
   if (url.pathname === VOICE_PATH && isReviewMode()) return socket.destroy();
-  if (url.pathname === VOICE_PATH) return voiceHost.upgrade(req, socket, head);   // 通話の音声（バイナリ）。/ws とは別の口
+  if (url.pathname === VOICE_PATH) {
+    // 通話の音声（バイナリ）。/ws とは別の口。受けるのは /ws の ready.voice を 1 にする接続と同じ（voiceAllowed）。
+    // ブラウザー範囲の札は 1 本の接続に 1 回しか使えない（takeBrowserScope）ので、通話の接続は画面の接続とは別に札を持ってくる
+    const handle = req.headers[BROWSER_SCOPE_HEADER];
+    const browserScope = takeBrowserScope(handle);
+    const local = handle === undefined && isLocalRequest(req);
+    const via = local || handle !== undefined ? null : remote.deviceInfo(req.headers['x-pleiad-device']);
+    const allowed = (handle === undefined || browserScope) && voiceAllowed({ local, via, browserScope });
+    if (!allowed) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
+    return voiceHost.upgrade(req, socket, head);
+  }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
 
@@ -12874,8 +12888,9 @@ wss.on("connection", (ws, req) => {
     now: Date.now(),
     // 離れた端末への通知を受けられる。古いホストにはこの欄が無く、端末は鍵の登録を送らない
     notify: 1,
-    // 通話モード（/voice-ws）に対応している。キーを持つこの PC の画面だけ（中継越しの端末の画面には出さない。docs/specs/web.md）
-    voice: local ? 1 : 0,
+    // 通話モード（/voice-ws）に対応している。この PC の画面・中継越しのペアリング済み端末（スマホ・リモートの窓）・ブラウザー範囲が remote の画面。
+    // 鍵はホストが持ったまま（音声だけが中継を通る）。ブラウザー範囲が conversation の画面には出さない（docs/specs/web.md）
+    voice: voiceAllowed({ local, via, browserScope }) ? 1 : 0,
     // 画面の言語。setting は設定値（auto|ja|en）、lang は実際に使う言語（ja|en）、explicit は利用者か環境変数で明示的に選ばれているか
     locale,
     // 送信予定の時刻をこの PC の時刻でも添えるため（見ている端末と時刻帯が違うとき）

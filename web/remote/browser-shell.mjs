@@ -1,4 +1,4 @@
-import { exactOrigin, LOADER_PATH } from './browser-wire.mjs';
+import { exactOrigin, LOADER_PATH, MICROPHONE_ALLOW } from './browser-wire.mjs';
 
 /**
  * Attach one host to a shell-owned iframe. getTickets runs on the shell origin.
@@ -80,6 +80,9 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
   const requests = new Set();
   function attachFrame(frame, sessionId) {
     detachFrame?.(frame);
+    // 通話（マイク）を、ホストの画面を出す別オリジンの枠へ委ねる。src を置く前に付ける（置いたあとの変更は読み込み直すまで効かない）。
+    // 中の loader の view（web/remote/browser-loader.mjs）にも同じ許可を付ける
+    frame.allow = MICROPHONE_ALLOW;
     let unbindRequests;
     const release = () => {
       unbindRequests?.();

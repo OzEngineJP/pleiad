@@ -1,7 +1,7 @@
 // ホストの接続口の防火壁（docs/specs/remote-relay.md）。復号したストリームを、ホストの既存サーバーへの HTTP / WebSocket に組み立て直す。
 //
 // - `/hooks`（webhook は利用者のトンネルで公開する）・`/mcp` で始まるパス（エージェント CLI 用の内部口）と、`/api/ops`（CLI 用の操作の一覧の口）は通さない
-// - HTTP は GET・HEAD と、ペアリング済み端末からのページ API の POST。WebSocket は /ws だけ
+// - HTTP は GET・HEAD と、ペアリング済み端末からのページ API の POST。WebSocket は /ws と /voice-ws（通話の音声）だけ
 // - 端末から来たヘッダーは決まったものだけを通す（Cookie・Authorization・Host・Origin・hop-by-hop などは落ちる）。
 //   `?token=` も落とし、ホストの UI トークンは接続口が付ける（HTTP は Cookie、/ws は ?token=）
 // - 応答の Set-Cookie と hop-by-hop を落とす。ホストの UI トークンは端末に届かない
@@ -14,6 +14,7 @@ import { LOCALHOST_MARK } from '../isolated-origins.mjs';
 import { BROWSER_SCOPE_HEADER, forwardBrowserScope } from './browser-workspace.mjs';
 import { BUNDLE_PATH } from './static-bundle.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
+import { VOICE_PATH } from '../voice/path.mjs';
 
 const COOKIE_NAME = 'pleiad_token';
 /** 端末から通す要求のヘッダー（小文字）。これ以外は捨てる。 */
@@ -149,7 +150,8 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
     const dest = isolated ? { host: '127.0.0.1', port: pagePorts.isolated } : target();
     return forwardHttp(stream, method, checked.path, headers, dest, isolated ? null : token, limit, pagePorts, ports, scope);
   }
-  if (isolated || !checked || checked.pathname !== '/ws') return stream.reset(RESET_CODE.FORBIDDEN);
+  // 画面の /ws と通話の音声の /voice-ws。通話を受けるかはホストのサーバーが決める（core/server.mjs の upgrade。ブラウザー範囲が conversation の接続は断る）
+  if (isolated || !checked || (checked.pathname !== '/ws' && checked.pathname !== VOICE_PATH)) return stream.reset(RESET_CODE.FORBIDDEN);
   return forwardWs(stream, checked.path, head.protocols, target(), token, device, ports, pagePorts, scope);
 }
 

@@ -301,6 +301,12 @@ export default async function (t) {
     FakeSocket.last.onmessage({ data: '{broken' });
     FakeSocket.last.onmessage({ data: new Uint8Array([9, 0, 0, 0, 0, 1]).buffer });
     t.ok('下り: バイナリは [1][id uint32 LE][PCM]。JSON はそのまま。壊れた JSON・知らない種別は捨てる', JSON.stringify(got) === JSON.stringify([['audio', 258, 4], ['json', { t: 'ready' }]]));
+    // 中継越しのブラウザー（Plus）の画面では、下りのバイナリは ArrayBuffer ではなく Uint8Array（大きな ArrayBuffer の途中を指していることがある）
+    got.length = 0;
+    const shared = new Uint8Array(16); shared.set([BINARY_AUDIO, 7, 0, 0, 0, 5, 6], 3);
+    FakeSocket.last.onmessage({ data: shared.subarray(3, 10) });
+    FakeSocket.last.onmessage({ data: JSON.stringify({ t: 'speaking', on: true }) });
+    t.ok('下り: Uint8Array（中継のストリーム）も同じに読む。buffer の途中から始まっていても id と音を取り違えない', JSON.stringify(got) === JSON.stringify([['audio', 7, 2], ['json', { t: 'speaking', on: true }]]), JSON.stringify(got));
     link.send({ t: 'mute', on: true }); link.sendAudio(new ArrayBuffer(4));
     t.ok('上り: JSON の制御と音声のバイナリ', sent.length === 2 && typeof sent[0] === 'string' && sent[1] instanceof ArrayBuffer);
     FakeSocket.last.readyState = 3; link.sendAudio(new ArrayBuffer(4));
@@ -423,6 +429,21 @@ export default async function (t) {
     t.ok('macOS: NSMicrophoneUsageDescription と audio-input の entitlement（electron-builder の既定の entitlement を含めて）', /NSMicrophoneUsageDescription/.test(read('electron-builder.yml')) && /entitlements: build\/entitlements\.mac\.plist/.test(read('electron-builder.yml'))
       && /com\.apple\.security\.device\.audio-input/.test(read('build/entitlements.mac.plist')) && /allow-jit/.test(read('build/entitlements.mac.plist')));
     t.ok('Android: RECORD_AUDIO', /android\.permission\.RECORD_AUDIO/.test(read('mobile/android/app/src/main/AndroidManifest.xml')));
+    // リモートの画面（スマホのアプリ・Electron のリモートの窓・Plus のブラウザー）でも通話のマイクが使える。実機の確認は人が行う
+    const remoteWin = read('desktop/remote-windows.cjs');
+    t.ok('Electron のリモートの窓: 自分の本体の画面の音声入力（audio だけ）だけを許可する', /audioOnly = permission === 'media' && Array\.isArray\(details\.mediaTypes\)[^\n]*every\(type => type === 'audio'\)/.test(remoteWin) && /own && \(permission === 'clipboard-sanitized-write' \|\| audioOnly\)/.test(remoteWin));
+    const kt = read('mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt');
+    t.ok('Android（スマホのアプリ）: WebView のマイクの要求は、自分のプロキシの origin の音声入力（RESOURCE_AUDIO_CAPTURE）だけに応え、先に RECORD_AUDIO を尋ねる。映像は断る',
+      /override fun onPermissionRequest\(request: PermissionRequest\)/.test(kt) && /request\.resources\.all \{ it == PermissionRequest\.RESOURCE_AUDIO_CAPTURE \}/.test(kt)
+      && /if \(!own \|\| !audioOnly\) return request\.deny\(\)/.test(kt) && /askMicPermission\.launch\(Manifest\.permission\.RECORD_AUDIO\)/.test(kt));
+    const swift = read('mobile/ios/App/App/HostViewController.swift');
+    t.ok('iOS（スマホのアプリ）: マイクだけ・メインフレームだけ・自分のプロキシの origin だけを許可し、利用目的の文言（NSMicrophoneUsageDescription。英・日）を持つ',
+      /requestMediaCapturePermissionFor origin: WKSecurityOrigin/.test(swift) && /own && frame\.isMainFrame && type == \.microphone \? \.grant : \.deny/.test(swift)
+      && /NSMicrophoneUsageDescription/.test(read('mobile/ios/App/App/Info.plist')) && /NSMicrophoneUsageDescription/.test(read('mobile/ios/App/App/en.lproj/InfoPlist.strings')) && /NSMicrophoneUsageDescription/.test(read('mobile/ios/App/App/ja.lproj/InfoPlist.strings')));
+    t.ok('ブラウザー（Plus）: ホストの画面を出す枠（shell の iframe と loader の view）にマイクを委ねる（microphone だけ）',
+      /export const MICROPHONE_ALLOW = 'microphone'/.test(read('web/remote/browser-wire.mjs')) && /frame\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-shell.mjs')) && /view\.allow = MICROPHONE_ALLOW/.test(read('web/remote/browser-loader.mjs')));
+    t.ok('通話の接続は画面の /ws と同じ作り（createHostSocket）。クラウドの土台（画面の /ws を専用の bus で運ぶ形）では通話を出さない',
+      /createHostSocket/.test(read('web/voice/link.mjs')) && /voiceLinked: !app\.plusBrowser/.test(read('web/client-wire/runtime.mjs')) && /voice = ready\.voice === 1 && voiceLinked/.test(read('web/client-runtime.mjs')));
   }
 
   // ---- 差し込み口は 1 か所ずつ（入力欄・頭を作り直す別の作業が付け替えやすい）
