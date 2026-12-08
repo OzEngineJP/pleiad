@@ -4,7 +4,7 @@ name: test
 
 on:
   push:
-    branches: [main]
+    branches: [main, integ/stage2]
     # α のリリースのタグ。統合ブランチの commit は main の push の run を持たないので、タグの push でも同じ試験を回し、
     # release の ci-gate がその run（head_branch がタグの名前）を使い回す（docs/release-ci-reuse.md）
     tags: ['alpha-v[0-9]*']
@@ -61,8 +61,8 @@ jobs:
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。
   test:
     needs: decision-ledger
-    # 定期実行の試験は safe-storage-macos と ui-perf が受け持つ。
-    if: github.event_name != 'schedule'
+    # 定期実行の試験は safe-storage-macos と ui-perf が受け持つ。PR では重い全部の shard を外し、test-pr の ubuntu の一部だけを走らせる。
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -75,8 +75,8 @@ jobs:
           - { os: ubuntu-latest, node: "24", shard: 1, shards: 2 }
           - { os: ubuntu-latest, node: "24", shard: 2, shards: 2 }
           # Windows は (os, node) を 1 本だけ残す。Windows 固有の経路（パス・ファイルの掴み合い・疑似端末など）を
-          # main の push と PR で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
-          # 発火はリリースのタグ v* のみ）。
+          # push と手動で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
+          # 発火はリリースのタグ v* のみ）。PR では実行枠の取り合いを避けるため外す。
           # node 24 ではなく下限（22.16）を残す理由: リリースは node 22、開発機は node 24 なので、
           # 下限 × Windows はここを外すとどこでも検証されなくなる。
           # 直近30日の Windows 固有の失敗 4 件は node の版と相関していない（20 が 3、24 が 2）。
@@ -119,6 +119,33 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-${{ matrix.os }}-node${{ matrix.node }}-shard${{ matrix.shard }}
+          path: temporary/test-timings.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  # PR の速い検査。ubuntu の 1/2 shard は実測 10〜12 分なので、PR では 1/6 shard 1 本に絞る。
+  # 全 suite は同じ PR が統合ブランチ・main に入った push と、手動の workflow_dispatch で回す。
+  test-pr:
+    needs: decision-ledger
+    if: github.event_name == 'pull_request'
+    name: test-pr
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.16"
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      # test と同じく、落ちた suite だけを 1 回流し直す。worker 2 本は共有ランナーに合わせる。
+      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --timings temporary/test-timings.json
+      - name: Upload test timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-pr-ubuntu-latest-node22.16-shard1
           path: temporary/test-timings.json
           if-no-files-found: warn
           retention-days: 30
@@ -227,7 +254,7 @@ jobs:
   # 暗号化できない環境（Linux で鍵束が無い = basic_text）では平文に切り替えて理由を出すかを見る。ウィンドウは出さない。
   safe-storage:
     needs: decision-ledger
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -287,7 +314,7 @@ jobs:
   # ランナーは管理者なので、全ユーザー向け（HKLM・Program Files）の経路も通る
   windows-revert:
     needs: decision-ledger
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: windows-revert
     runs-on: windows-latest
     timeout-minutes: 20
@@ -318,7 +345,7 @@ jobs:
   # 本物の Pleiad のインストール先・GUID・タスクバーには触れない。ランナーは管理者なので、全ユーザー向け（HKLM・Program Files）の経路も通る
   windows-forward:
     needs: decision-ledger
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: windows-forward
     runs-on: windows-latest
     timeout-minutes: 25
