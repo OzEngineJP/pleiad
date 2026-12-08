@@ -936,10 +936,22 @@ export function applyToolResult(node, result, deferred = false) {
 
   // 閉じたカードの中身をまだ作っていないときは、出力の DOM はここでは作らない。
   // 見出し（状態・時刻・失敗の理由）だけを更新し、開いたときの paintDeferredBody が同じ結果でもう一度ここへ来て中身を描く。
+  // 画像の行（.tc-preview）は details の外（カード直下）に置くので、閉じていても今まで通り見せる。
+  const paintImages = () => {
+    for (const img of computer ? [] : result?.images ?? []) {
+      const src = presentImg(img.url ?? img.dataUri ?? "");
+      if (!src) continue;
+      const preview = el("div", "tc-preview");
+      const file = img.path ? fileReference(String(img.path)) : src.startsWith("/local-file?") ? fileReference(src) : null;
+      node.append(preview);
+      node.projectTool.toolImage(preview, { src, caption: img.caption, path: file?.path }, deferred);
+    }
+  };
   if (node.toolBodyPending) {
     const hasResult = Boolean(body.trim() || result?.images?.length);
     const plan = tool === "ExitPlanMode" && !isError;
     if (!node.toolPaneChosen) selectPane(node, !plan && (hasResult || node.toolHasInputContent) ? "main" : "input");
+    paintImages();
     return node;
   }
 
@@ -968,14 +980,7 @@ export function applyToolResult(node, result, deferred = false) {
   const plan = tool === "ExitPlanMode" && !isError;
   if (!node.toolPaneChosen) selectPane(node, !plan && (hasResult || node.toolHasInputContent) ? "main" : "input");
   if (isError && mainPane && !intoFold) mainPane.prepend(output);
-  for (const img of computer ? [] : result?.images ?? []) {
-    const src = presentImg(img.url ?? img.dataUri ?? "");
-    if (!src) continue;
-    const preview = el("div", "tc-preview");
-    const file = img.path ? fileReference(String(img.path)) : src.startsWith("/local-file?") ? fileReference(src) : null;
-    node.append(preview);
-    node.projectTool.toolImage(preview, { src, caption: img.caption, path: file?.path }, deferred);
-  }
+  paintImages();
   return node;
 }
 
