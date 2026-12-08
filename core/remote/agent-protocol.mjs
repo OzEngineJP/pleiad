@@ -5,8 +5,8 @@ import crypto from 'node:crypto';
 /** 口の path。接続口が自分で受ける（forward.mjs はローカルのサーバーへ通さない） */
 export const AGENT_PATH = '/agent';
 export const AGENT_PROTO = 1;
-/** AI の依頼として口に出す操作は、委譲の 6 つだけ（任意の操作を呼ぶ道は無い） */
-export const AGENT_OPS = Object.freeze(['delegate', 'status', 'wait', 'send', 'cancel', 'list']);
+/** AI の依頼として口に出す操作は、委譲の 6 つと、接続先の使用枠の読み出し（usage。読むだけ）の 7 つだけ（任意の操作を呼ぶ道は無い） */
+export const AGENT_OPS = Object.freeze(['delegate', 'status', 'wait', 'send', 'cancel', 'list', 'usage']);
 /** 端末ごとの上限: 動いているタスク・delegate と send の頻度・1 つの便りの大きさ・同時の依頼 */
 export const AGENT_LIMITS = Object.freeze({ active: 8, perMinute: 20, messageBytes: 256 * 1024, pending: 32, portsPerDevice: 4, pendingPerDevice: 64, viewsPerConn: 4 });
 /** 完了した便りに載せる結果の長さ（pleiad_task_status の 1 ページと同じ） */
@@ -18,6 +18,7 @@ export const AGENT_FEATURES = Object.freeze({
   instructionAnchor: true,   // 経過の読み出しが、追加の指示の受付位置（anchor・taskInstruction の印の行）を運ぶ
   instructionSteer: true,    // send が走っている子のターンへ即座に渡す（次のターン送りにならない）
   childHosts: true,          // 依頼元の requester.childHosts（会話ごとの「子にも許可」のホスト）を受けて、自分がそこに入っているか確かめる
+  accounts: true,            // delegate の account（このホストの接続先）を手元と同じ規則で確かめ、usage の依頼でこのホストの接続先・使用枠を返す
 });
 /** 端末が受け取った features を正規化する（知っている印だけ・boolean に）。古いホスト（features 無し）は全部 false */
 export function normalizeAgentFeatures(value) {

@@ -76,14 +76,24 @@ export default async function run(t) {
     assert.equal(args[2][0], '--log-file');
     assert.equal(args[2].at(-1), 'models');
     // 一覧の写し（取れた時刻付き）は使い捨ての置き場に入る（利用者の本物の置き場ではない）
-    for (let i = 0; i < 100 && !(await fs.readdir(dir)).includes('antigravity'); i++) await new Promise(r => setTimeout(r, 50));
+    // 写しは、裏の取り込み（warm）が書き終わってから消す。フォルダーが現れただけでは、まだ一時ファイルを書いている
+    // 途中のことがあり、finally の削除と競って ENOTEMPTY になる（0.49.0-beta.12 の mac-smoke）。warm は待たない
+    // Promise（refreshModelsSoon）なので外からは掴めない。写しのファイルの状態で待つ: models.json が揃い、一時ファイルが残っていない。
+    const catalogDir = path.join(dir, 'antigravity');
+    const warmSettled = async () => {
+      const names = await fs.readdir(catalogDir).catch(() => []);
+      return names.includes('models.json') && !names.some(name => name.endsWith('.tmp'));
+    };
+    for (let i = 0; i < 100 && !(await warmSettled()); i++) await new Promise(r => setTimeout(r, 50));
+    assert.ok(await warmSettled(), 'the catalog warm finished writing before cleanup');
     assert.deepEqual((await fs.readdir(dir)).filter(n => n !== 'accounts').sort(), ['antigravity', 'args.json']);
     t.ok('Existing live usage retains its shape, executes only version and read-only usage commands, then warms the missing catalog once', true);
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
-    await fs.rm(dir, { recursive: true, force: true });
+    // 取り込みが遅れても、消す側でも短くやり直す（Windows は開いたままのファイルを消せないことがある）
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await fs.rm(home, { recursive: true, force: true });
     await fs.rm(path.join(root, 'accounts', 'antigravity', 'acct-0123456789ab'), { recursive: true, force: true });
   }

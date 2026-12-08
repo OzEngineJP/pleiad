@@ -29,7 +29,7 @@
 //
 // 置き換えられた会話（#261。supersede.mjs）: 候補の切り替えで sessionFor が新しい会話を作り、スレッドの参照先を書き換えたとき、古い会話の sidecar に supersededBy を残す。
 //   スレッドの会話は 1 つ。置き換えられた会話は消えない（履歴は読める）が、turnExtras はその会話のターンでスレッドへ投稿せず（ターンの投稿・失敗・上限の知らせ）、
-//   スレッドの sessions[bot] も書き換えない。sessions.send と子の完了の知らせは、宛先がこの会話なら今の会話へ転送する（core/ops/conversations.mjs・core/agent-tasks.mjs）。
+//   スレッドの sessions[bot] も書き換えない。切り替えの時点で古い会話に待っていた入力は新しい会話へ移し、その後に古い会話へ向く入力（古い投稿へのリアクション）も今の会話へ回す（#523。liveSessionOf・movePending）。sessions.send と子の完了の知らせは、宛先がこの会話なら今の会話へ転送する（core/ops/conversations.mjs・core/agent-tasks.mjs）。
 //   置き換えは動いていない会話だけ（sessionFor の choose が、動いている・始めかけの会話は残す）。動いているターンは終わるまで止めない。
 //
 // 起こす規則（承認済み。docs/specs/host.md「起こし方」）:
@@ -721,7 +721,8 @@ ${text}`;
       return sessionId && channel.botId === botId ? { sessionId, threadId: null } : null;
     }
     const threadId = post.threadId ?? post.id;
-    if (post.turn?.botId === botId && post.turn.sessionId && (await sidecarOf(post.turn.sessionId))?.botId === botId) return { sessionId: post.turn.sessionId, threadId };
+    // ターンの会話が置き換えられていれば、今の会話へ配る（#523。置き換えられた会話は投稿しないので、返事が捨てられる）
+    if (post.turn?.botId === botId && post.turn.sessionId && (await sidecarOf(post.turn.sessionId))?.botId === botId) return { sessionId: await liveSessionOf(post.turn.sessionId), threadId };
     const sessionId = (await channels.threads.get(channel.id, threadId).catch(() => null))?.sessions?.[botId];
     return sessionId && (await sidecarOf(sessionId))?.botId === botId ? { sessionId, threadId } : null;
   }
@@ -1126,7 +1127,11 @@ ${text}`;
       await channels.threads.update(channel.id, threadId, { sessions: { [bot.id]: made.sessionId } });
       // 置き換えられた古い会話に印を残す（#261）。スレッドの参照先を先に書き換え、印は後（印だけが先に付いて参照先が古いままになると、bot が黙る）。
       // 古い会話は動いていないときだけここへ来る（choose が、動いている会話は残す）。動いているターンは終わるまで止めない
-      if (existing) await updateSidecar(existing, (sb) => (supersededByOf(sb) === made.sessionId ? null : { ...sb, supersededBy: made.sessionId })).catch(() => {});
+      if (existing) {
+        await updateSidecar(existing, (sb) => (supersededByOf(sb) === made.sessionId ? null : { ...sb, supersededBy: made.sessionId })).catch(() => {});
+        // 古い会話に待っていた入力は、新しい会話へ移す（#523。上限での切り替え #250 と同じ扱い）。置き換えられた会話は投稿しないので、残すと返事が捨てられる
+        await movePending(existing, made.sessionId).catch((e) => log('could not move the pending input to the new conversation:', errText(e)));
+      }
       return made.sessionId;
     })().finally(() => creating.delete(key));
     creating.set(key, { work, approval, controller });
@@ -1231,6 +1236,9 @@ ${text}`;
     if (closed || active.get(sessionId)?.ended || !await allowed()) return;
     const pending = await inbox.list({ sessionId, status: 'pending' });
     if (!pending.length) { updateDeferred.delete(sessionId); return; }
+    // 置き換えられた会話（#261）は投稿しないので、待っている入力は今の会話へ回す（#523）
+    const forward = await liveSessionOf(sessionId);
+    if (forward !== sessionId) { await movePending(sessionId, forward); updateDeferred.delete(sessionId); void pump(forward); return; }
     // 止めたスレッドの出来事は捨てる
     const live = [];
     const dropped = [];
@@ -1594,6 +1602,25 @@ ${text}`;
       return { superseded: false, current: sessionId };
     }
     return { superseded: true, current: threadCurrent ?? await currentSessionOf(sessionId, readSidecar) };
+  }
+
+  /**
+   * 入力を渡す先の会話（#523）。置き換えられた会話（supersededState）なら、今の会話（スレッドの参照先。読めなければ鎖の末尾）。そうでなければ sessionId 自身。
+   * 今の会話が、同じ bot・同じチャンネルとスレッドの会話であるときだけ回す（違えば回さない）
+   */
+  async function liveSessionOf(sessionId) {
+    const sb = await sidecarOf(sessionId);
+    const { superseded, current } = await supersededState(sessionId, sb, sb?.botId);
+    if (!superseded || !current || current === sessionId) return sessionId;
+    const next = await sidecarOf(current);
+    return next && next.botId === sb.botId && next.channelId === sb.channelId && next.threadId === sb.threadId ? current : sessionId;
+  }
+
+  /** 会話の送信待ち（pending）の入力を、別の会話へ移す。移した件数を返す（上限での切り替え #250・sessionFor の切り替え #523・置き換えられた会話の入力の回し直し） */
+  async function movePending(fromSession, toSession) {
+    const queued = await inbox.list({ sessionId: fromSession, status: 'pending' });
+    if (queued.length) await inbox.mark(queued.map((i) => i.id), 'pending', { sessionId: toSession });
+    return queued.length;
   }
 
   async function turnExtras(turn) {
@@ -2210,6 +2237,8 @@ ${text}`;
           turn: { botId: rec.botId, sessionId: rec.sessionId, ...rec.run }, new: true }, botAuthor(rec.botId)).catch((e) => { log('could not create the turn post:', errText(e)); return null; });
         rec.postId = post?.id ?? null;
       }
+      // 置き換えられた会話の出力は投稿しない（#261）。捨てたことを残す（#523）
+      if (rec.superseded && !retry && writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError }).length) log(`dropped the output of a superseded conversation: ${sessionId} (thread ${rec.threadId ?? '-'}, outcome ${outcome})`);
       if (rec.postId && !retry) ({ woke, reply, post } = await finalizePost(rec, state, ok, { limited }));
       else if (state === 'failed' && rec.channelId && POST_KINDS.has(rec.kind) && !rec.superseded) {
         await systemPost(rec.channelId, rec.threadId, agentT(locale(), 'channel.turn.failed', { error: rec.error ?? '' }), undefined, rec.taint);
@@ -2245,8 +2274,7 @@ ${text}`;
         if (retry) await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switchedLine', { from: runLabel(from), to: runLabel(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
         else await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switched', { bot: botLabel(await getBot(rec.botId)), from: runLabel(from, { agent: true }), to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to });
       }
-      const queued = await inbox.list({ sessionId, status: 'pending' });
-      await inbox.mark(queued.map(i => i.id), 'pending', { sessionId: nextSession });
+      await movePending(sessionId, nextSession);
     }
     if (outcome === 'ok') {
       const bot = await getBot(rec.botId).catch(() => null);

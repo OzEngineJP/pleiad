@@ -71,6 +71,15 @@ test('a mounted child uses the shared operations for drafts and sends and releas
     await Promise.race([sent.promise, operations.settingsSettled('a').then(() => new Promise(resolve => setImmediate(resolve)))]);
     assert.deepEqual(requests.filter(([name]) => name === 'sendMessage').map(([, args]) => [args.sessionId, args.prompt]), [['a', 'child draft']]);
     assert.equal(operations.getDraft('main').text, 'main draft');
+    let fits = 0;
+    child.composer.controls.fit = () => { fits++; };
+    child.setStop({ show: true });
+    child.setStop({ show: true });
+    child.setStop({ show: true, disabled: true });
+    assert.equal(fits, 1);
+    child.setStop({ show: false });
+    child.setStop({ show: false, disabled: true });
+    assert.equal(fits, 2);
     await child.destroy();
     child = null;
     assert.equal(slot.childElementCount, 0);

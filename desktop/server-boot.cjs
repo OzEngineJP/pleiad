@@ -19,7 +19,7 @@ const { legacyBootEnv } = require('../core/legacy-names.mjs');
 // 起こしたサーバーを待つ上限。起動の速さは PC の混み具合と、拾うもの（付け直すターン・外部 MCP・pleiad_shell のジョブ）の数で大きく変わる
 // （更新の直後、重い PC で 63 秒掛かり、以前の 60 秒の上限を越えて開かなかった）。起こしたプロセスが生きている間はこの上限まで待ち、
 // 遅いことは main が画面で知らせる（desktop/boot-wait.cjs）。プロセスが終われば上限を待たずに exited
-const START_TIMEOUT_MS = 10 * 60_000;
+const SERVER_START_TIMEOUT_MS = 10 * 60_000;
 const POLL_MS = 100;
 /** 起こしたサーバーが、起動の途中で終わった後に、先に居たサーバーへ付け直せるかを待つ間（データ置き場のロックを取れなかった場合） */
 const LATE_ATTACH_MS = 5_000;
@@ -134,7 +134,7 @@ const serverLogFile = root => path.join(root, 'logs', 'server.log');
  * 待つ間に起こしたプロセスが終わったら、ログの末尾を持つ ServerBootError('exited')。上限を超えたら 'timeout'。
  * signal が中断されたら（利用者が待つのをやめた）'cancelled'。起こしたサーバーは止めない（起動を終えれば、次の main が付け直す）
  */
-async function startAndConnect({ link, dataDir, launch, logFile, readLink = readLinkInfo, log = () => {}, timeoutMs = START_TIMEOUT_MS, lateAttachMs = LATE_ATTACH_MS, pollMs = POLL_MS,
+async function startAndConnect({ link, dataDir, launch, logFile, readLink = readLinkInfo, log = () => {}, timeoutMs = SERVER_START_TIMEOUT_MS, lateAttachMs = LATE_ATTACH_MS, pollMs = POLL_MS,
   alive = isAlive, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => Date.now(), signal = null }) {
   let started;
   try { started = await launch(); }
@@ -233,7 +233,7 @@ function describeBootError(error, t) {
 async function chooseServer({ resourcesPath, execPath, dataDir = resolveDataDir(), appVersion = '', systemLocale = '', port = 0, token = null, cwd = undefined, env = process.env,
   queuedResumeVersion, log = () => {}, prepareRuntime = options => require('./runtime-boot.cjs').prepareRuntime(options), inspectJob = () => require('./job.cjs').inspectJob(),
   decideLaunch = info => require('./job.cjs').decideLaunch(info), stableCliEnv = options => require('./runtime.cjs').stableCliEnv(options), probe = probeRunning,
-  launch = launchServer, createLink = createServerLink, resolveRoot = options => require('./runtime.cjs').resolveRuntimeRoot(options), readLink = readLinkInfo, link = null, startTimeoutMs = START_TIMEOUT_MS } = {}) {
+  launch = launchServer, createLink = createServerLink, resolveRoot = options => require('./runtime.cjs').resolveRuntimeRoot(options), readLink = readLinkInfo, link = null, startTimeoutMs = SERVER_START_TIMEOUT_MS } = {}) {
   const prepareOptions = { resourcesPath, execPath, env, log: line => log(`runtime: ${line}`) };
   // サーバーのログ（起動の失敗の理由を読む）は実行場所の置き場の下。置き場が決まらなければ無い（その環境ではどのみち起こさない）
   let root = null;
@@ -276,6 +276,6 @@ async function chooseServer({ resourcesPath, execPath, dataDir = resolveDataDir(
 }
 
 module.exports = {
-  ServerBootError, START_TIMEOUT_MS, LATE_ATTACH_MS, STALE_CODES,
+  ServerBootError, SERVER_START_TIMEOUT_MS, LATE_ATTACH_MS, STALE_CODES,
   resolveDataDir, readControl, isAlive, readLogTail, attachRunning, probeRunning, launchServer, serverEnv, serverLogFile, startAndConnect, reattachServer, describeBootError, chooseServer,
 };
