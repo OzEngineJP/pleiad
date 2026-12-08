@@ -46,8 +46,14 @@ export async function readClaudePlugins({ claudeHome = process.env.CLAUDE_CONFIG
 
 /** 覚えておく件数の上限（コネクターの名前。実際は数個） */
 export const CONNECTOR_CACHE_MAX = 200;
-/** 読み取りを待つ時間（ms）。Claude の起動直後は接続状況がまだ空なので、少し待ってから読む */
-export const CONNECTOR_WAIT_MS = 2000;
+/**
+ * 接続状況が埋まるのを待つ時間の上限（ms）。Claude の起動直後は接続状況が空か pending で、埋まった合図（pending でなくなる・コネクターが出る）は
+ * 出来事として見に行って待つ。この時間は、その合図が来ないとき（コネクターが 1 つも無い人・固まった CLI）に止まらないための保険。
+ * 読み取り全体の上限（CONNECTOR_PROBE_MS = 20 秒）より短くし、保険で切れても取れた分は返す
+ */
+export const CONNECTOR_SETTLE_MAX_MS = 8000;
+/** 接続状況が埋まったかを見に行く間隔（ms）。SDK に埋まった知らせが無いので、状態を見て決める。実測の返りは数 ms で、軽い */
+export const CONNECTOR_SETTLE_POLL_MS = 150;
 /** 読めた一覧をそのまま使う時間（ms）。設定を開くたびに Claude を起こさない */
 export const CONNECTOR_TTL_MS = 5 * 60_000;
 
@@ -67,6 +73,29 @@ export function connectorList(status) {
 }
 /** ログインが必要なコネクターの状態の値 */
 export const CONNECTOR_NEEDS_AUTH = 'needs-auth';
+/** 接続の途中の状態の値（接続が済むまで pending） */
+export const CONNECTOR_PENDING = 'pending';
+
+/**
+ * 接続状況が埋まるまで待ち、埋まった時点の connectorList を返す。
+ * 埋まった = claude.ai のコネクターが 1 つ以上出ていて、どれも pending でない（接続が空・一部のまま返すと、コネクターが「未接続」に見える）。
+ * 合図が来ないまま maxMs が過ぎたら、そこまでに見えた分を返す（読み取りの失敗にはしない）。readStatus が投げたら、そのまま投げる。
+ * signal が止まったら、待ちをやめてそこまでの分を返す
+ */
+export async function waitConnectorsSettled(readStatus, { maxMs = CONNECTOR_SETTLE_MAX_MS, pollMs = CONNECTOR_SETTLE_POLL_MS, signal = null, now = () => Date.now(), sleep = defaultSleep } = {}) {
+  const deadline = now() + maxMs;
+  for (;;) {
+    const list = connectorList(await readStatus());
+    if (list.length > 0 && !list.some(c => c.status === CONNECTOR_PENDING)) return list;
+    if (signal?.aborted || now() >= deadline) return list;
+    await sleep(pollMs, signal);
+  }
+}
+const defaultSleep = (ms, signal) => new Promise(resolve => {
+  const timer = setTimeout(done, ms);
+  function done() { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); }
+  signal?.addEventListener('abort', done, { once: true });
+});
 
 /**
  * コネクターの読み取り。probe({ deny }) は Claude を話さずに起こし、claude.ai のコネクターの名前の配列を返す関数（失敗は投げる）。

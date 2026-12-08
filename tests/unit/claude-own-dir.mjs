@@ -10,7 +10,7 @@ import * as connectorsAuth from '../../core/claude-connectors-auth.mjs';
 import { claudeOwnDirEnv, createClaudeConnectorsWiring, VERIFIED_VERSIONS } from '../../core/claude-connectors-auth.mjs';
 import { createClaudeLogin } from '../../core/claude-login.mjs';
 import {
-  ARCHIVE_KEEP_MS, claudeKeychainService, claudeLoginPresent, ensureClaudeOwnDirLinks, KEYCHAIN_TIMEOUT_MS, logoutClaudeOwnDir, macKeychainAuthFailure, OWN_DIR, sshSession,
+  OWN_DIR_ARCHIVE_KEEP_MS, claudeKeychainService, claudeLoginPresent, ensureClaudeOwnDirLinks, KEYCHAIN_TIMEOUT_MS, logoutClaudeOwnDir, macKeychainAuthFailure, OWN_DIR, sshSession,
   sweepClaudeOwnDirArchives, withClaudeUsageDir,
 } from '../../core/claude-own-dir.mjs';
 import { recordPlatform } from '../lib/claude-launch-record.mjs';
@@ -412,7 +412,7 @@ async function archiveSweep(t, root) {
     removed === 2 && JSON.stringify(left) === JSON.stringify([...keep].sort()), JSON.stringify({ removed, left }));
   t.ok('退避した項目の掃除: 2 回目は何も消さない・無いフォルダでも落ちない（0 件）',
     await sweepClaudeOwnDirArchives(base, { now }) === 0 && await sweepClaudeOwnDirArchives(path.join(root, 'sweep', 'nothing'), { now }) === 0);
-  t.ok('退避した項目の掃除: 保存期間は 30 日', ARCHIVE_KEEP_MS === 30 * day);
+  t.ok('退避した項目の掃除: 保存期間は 30 日', OWN_DIR_ARCHIVE_KEEP_MS === 30 * day);
 }
 
 export default async function (t) {

@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { writeAtomic } from '../atomic-file.mjs';
+import { MAX_TIMER_MS } from '../timer-limit.mjs';
 
 const VERSION = 1;
 const KEEP_WAITING = 200;
@@ -115,7 +116,7 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
       // タイマーは時計（now）より早く鳴ることがある。解く前に時計で確かめ、まだなら掛け直す（取りこぼさない）
       if (rec.until <= now()) expire(botId);
       else arm(botId, rec.until);
-    }, Math.min(Math.max(until - now(), 0), 2 ** 31 - 1));
+    }, Math.min(Math.max(until - now(), 0), MAX_TIMER_MS));
     timer.unref?.();
     timers.set(botId, timer);
   }

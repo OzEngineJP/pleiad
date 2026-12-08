@@ -120,7 +120,7 @@ export function parentPortRemoteAgent(port, { timeoutMs = 70_000 } = {}) {
 
 // ---- 委譲の本体 -------------------------------------------------------------------------------------------------
 
-const DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'context', 'cwd', 'model', 'effort', 'isolate'];
+const DELEGATE_KEYS = ['kind', 'task', 'title', 'backend', 'account', 'context', 'cwd', 'model', 'effort', 'isolate'];
 const FINAL = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 const ACTIVE = new Set(['queued', 'running', 'cancelling']);
 // send の答えで先に知った指示の記録（early）の上限: 1 タスクの件数（ホストの読み出しが運ぶ件数
@@ -182,7 +182,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
    * 名前から任せ先のホストを決める。childHosts は依頼元の会話に付いた「子にも許可」のホスト（hostId の配列。null は一覧の制限なし）。
    * 名指しされたホストが一覧に無ければ、つながりの状態を見る前に断る（オフラインでも許可の外なら許可の外と返す）
    */
-  async function findHost(name, lng, childHosts = null) {
+  async function findHost(name, lng, childHosts = null, { needs = null } = {}) {
     const wanted = String(name ?? '').trim().toLowerCase();
     const unknown = () => new DelegationError(agentT(lng, 'delegation.remote.hostUnknown', { host: String(name), hosts: describe(childHosts).map(h => h.name).join(', ') || '-' }), 'HOST_UNKNOWN');
     if (!wanted) throw unknown();
@@ -206,6 +206,12 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     // ただし線が張り直しの最中（pending）で機能の印をまだ読めていない（features: null）ときは、古いホストとは区別がつかない。「更新が要る」と誤って断らず、つながり直すのを待つ側（オフラインの断り）に倒す
     if (Array.isArray(childHosts) && host.pending === true && host.features === null) throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
     if (Array.isArray(childHosts) && host.features?.childHosts !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostUpdateRequired', { host: host.name }), 'HOST_UPDATE_REQUIRED');
+    // ホストの接続先（account・usage）を使う依頼は、それを確かめられるホストにだけ送る。古いホストは account を黙って捨てる（別のアカウントで走る）・usage を知らないので、
+    // 無視させず更新を求めて断る。機能の印をまだ読めない接続中のホストは、上と同じく古いホストと区別がつかないのでオフラインの断りに倒す
+    if (needs) {
+      if (host.pending === true && host.features === null) throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
+      if (host.features?.[needs] !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostAccountsUpdateRequired', { host: host.name }), 'HOST_UPDATE_REQUIRED');
+    }
     return host;
   }
 
@@ -556,7 +562,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   async function delegate({ owner, turn, args, lng, signal, askPermission, permissionTitle }) {
     // 依頼元の会話（孫の委譲なら、根の会話）の「子にも許可」のホスト。読めなければ、制限なしとは見なさず断る
     const childHosts = await readChildHosts(owner, lng, args.host);
-    const host = await findHost(args.host, lng, childHosts);
+    const host = await findHost(args.host, lng, childHosts, { needs: args.account !== undefined ? 'accounts' : null });
     const clean = {};
     for (const k of DELEGATE_KEYS) if (args[k] !== undefined) clean[k] = args[k];
     const requester = await requesterOf(owner, turn, lng, childHosts);
@@ -581,6 +587,21 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     if (orphan && (orphan.event.updatedAt ?? 0) >= (ev.updatedAt ?? 0)) await onTask(host.hostId, orphan.event);
     changed();
     return present(tasks().get(ev.taskId) ?? row, host.name);
+  }
+
+  /**
+   * pleiad_usage { host, backend? }: そのホストの接続先（account の名前・runnable・使用枠）を読む。読むだけ（子は作らない）。
+   * 戻りは { host: 名前, backends }。account はここに出た名前を pleiad_delegate { host, backend, account } に書く
+   */
+  async function usage({ owner, turn, args, lng, signal }) {
+    const childHosts = await readChildHosts(owner, lng, args.host);
+    const host = await findHost(args.host, lng, childHosts, { needs: 'accounts' });
+    const requester = await requesterOf(owner, turn, lng, childHosts);
+    let res;
+    try { res = await bridge.request(host.hostId, 'usage', args.backend !== undefined ? { backend: args.backend } : {}, requester, { signal }); }
+    catch (e) { throw wrapped(e, host, lng); }
+    if (!Array.isArray(res?.backends)) throw new DelegationError(agentT(lng, 'delegation.remote.badResponse', { host: host.name }), 'BAD_RESPONSE');
+    return { host: host.name, backends: res.backends };
   }
 
   const wrapped = (e, host, lng) => {
@@ -759,7 +780,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
 
   return {
     enabled: Boolean(bridge),
-    start, checkOffline, describe, delegate, taskCall, cancelHost, answerCard, presentList, view,
+    start, checkOffline, describe, delegate, usage, taskCall, cancelHost, answerCard, presentList, view,
     /** 線が使えなくなった時刻（使えるなら null。つながっていなかった間に起きたものは分からず null） */
     offlineSince: hostId => offlineAt.get(hostId) ?? null,
     isRemoteCard: cardId => byCard.has(cardId),

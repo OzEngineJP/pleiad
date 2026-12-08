@@ -154,7 +154,7 @@ export default async function (t) {
       now: () => clock, sleep: async ms => { clock += ms * 50; } }));
     t.ok('起こす: 上限までに main-link.json が現れなければ timeout（居続けるサーバーはそのまま）', timeout.error?.code === 'timeout' && timeout.error.detail.includes('データ置き場'), String(timeout.error));
     // 既定の上限は、重い PC の起動（更新の直後に 63 秒）より十分長い。待つのをやめる（signal）と cancelled
-    t.ok('起こす: 既定の上限は 5 分以上（前の 60 秒では、更新の直後の重い PC で時間切れになった）', boot.START_TIMEOUT_MS >= 5 * 60_000, String(boot.START_TIMEOUT_MS));
+    t.ok('起こす: 既定の上限は 5 分以上（前の 60 秒では、更新の直後の重い PC で時間切れになった）', boot.SERVER_START_TIMEOUT_MS >= 5 * 60_000, String(boot.SERVER_START_TIMEOUT_MS));
     const ac = new AbortController();
     let waits = 0;
     const cancelled = await settled(boot.startAndConnect({ ...base, link: createServerLink({ appVersion: '1' }), dataDir: dir, logFile, launch: async () => ({ pid: 4_000_005 }), alive: () => true,

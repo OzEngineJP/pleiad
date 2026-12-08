@@ -358,7 +358,10 @@ function onControlRequest(m) {
         fs.appendFileSync(process.env.FAKE_CLAUDE_ENV_LOG, `${JSON.stringify({ who: tok ? (labels[tok] ?? 'token') : 'login',
           scopes: process.env.CLAUDE_CODE_OAUTH_SCOPES ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, claudeAi: process.env.ENABLE_CLAUDEAI_MCP_SERVERS ?? null })}\n`);
       }
-      reply({ mcpServers: [] }); return;
+      // 既定は空。FAKE_CLAUDE_CONNECTORS（名前をコンマで並べる）を渡した起動だけ、起動直後に埋まっている形（connected）で返す。
+      // コネクターがあると、Pleiad がコンテキストを担当する会話は「ネイティブの MCP を止める」操作を送るので、既定で持たせない（tests/unit/adopt-claude.mjs）
+      const names = (process.env.FAKE_CLAUDE_CONNECTORS || '').split(',').map(s => s.trim()).filter(Boolean);
+      reply({ mcpServers: names.map(name => ({ name, status: 'connected' })) }); return;
     }
     case 'get_settings': reply({ applied: {} }); return;
     case 'get_task_output':

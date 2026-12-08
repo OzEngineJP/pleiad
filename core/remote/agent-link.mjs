@@ -1,7 +1,7 @@
 // 端末（デスクトップ版）の main がホストへ張る、AI 用の線（docs/specs/remote-relay.md）。
 //
 // DeviceLink（中継を通るチャネル。device-link.mjs）の上に /agent の WebSocket のストリームを 1 本開き、決まった便りを交わす:
-//   request(op, args, requester)  委譲の 6 つの操作（delegate・status・wait・send・cancel・list）。ホストの答えで解決する
+//   request(op, args, requester)  委譲の 6 つの操作（delegate・status・wait・send・cancel・list）と使用枠の読み出し（usage）。ホストの答えで解決する
 //   answer({ id, receipt, allow }) 承認の中継への人の答え（端末の画面の resolvePermission からだけ呼ばれる。docs/specs/remote-relay.md）
 //   view(taskId, cursor)           任せた子の会話の経過の読み出し（端末の画面の人の操作からだけ。端末の AI の道具には無い。ホストが対応しているときだけ）
 //   sync(taskIds)                  つなぎ直したとき、持っているタスクの今の状態を求める
@@ -193,7 +193,7 @@ export class AgentLink extends EventEmitter {
     s.send(JSON.stringify(msg)).catch(() => {});
   }
 
-  /** 委譲の 6 つの操作のどれか 1 つ。ホストの答え（result）で解決し、ホストの失敗は AgentError（code・message）で reject する。オフラインなら即座に reject（OFFLINE） */
+  /** 委譲の 6 つの操作・使用枠の読み出し（usage）のどれか 1 つ。ホストの答え（result）で解決し、ホストの失敗は AgentError（code・message）で reject する。オフラインなら即座に reject（OFFLINE） */
   request(op, args = {}, requester = null, { timeoutMs = this.requestTimeoutMs, signal } = {}) {
     if (!this.usable) return Promise.reject(new AgentError(this.state === 'ready' ? 'NOT_ALLOWED' : 'OFFLINE', this.state === 'ready' ? 'the host does not accept requests from this device' : 'the host is offline'));
     return new Promise((resolve, reject) => {
