@@ -2361,13 +2361,13 @@
         "notice": "{{agent}} is waiting for your approval to delete a hook"
       },
       "context": {
-        "label": "Context",
-        "question": "{{agent}} wants to change context settings",
+        "label": "Plugins",
+        "question": "{{agent}} wants to change plugin settings",
         "allow": "Allow change",
         "allowed": "Change allowed",
         "failed": "Couldn't change",
         "warn": "⚠ This lets the agent do more without asking you.",
-        "notice": "{{agent}} is waiting for your approval to change context settings"
+        "notice": "{{agent}} is waiting for your approval to change plugin settings"
       },
       "endpointDelete": {
         "label": "Connection",

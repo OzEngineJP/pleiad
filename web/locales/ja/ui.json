@@ -2315,13 +2315,13 @@
         "notice": "{{agent}} が Hook の削除の許可を待っています"
       },
       "context": {
-        "label": "コンテキスト",
-        "question": "{{agent}} がコンテキストの設定を変えようとしています",
+        "label": "プラグイン",
+        "question": "{{agent}} がプラグインの設定を変えようとしています",
         "allow": "変更を許可",
         "allowed": "変更を許可した",
         "failed": "変更できなかった",
         "warn": "⚠ 確認なしでできることが増える変更です。",
-        "notice": "{{agent}} がコンテキストの設定の変更の許可を待っています"
+        "notice": "{{agent}} がプラグインの設定の変更の許可を待っています"
       },
       "endpointDelete": {
         "label": "接続先",

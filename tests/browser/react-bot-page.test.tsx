@@ -150,6 +150,30 @@ test('the memory auto-learn switch is saved on the bot, not in the global settin
   page.dispose();
 });
 
+test('the memory auto-learn rows are hidden while bots are turned off, and come back when turned on', async () => {
+  const { host } = fakeHost(bot());
+  const ops = host.memoryOps as Loose;
+  let on = false;
+  const refreshers: Array<() => void> = [];
+  ops.readEnabled = vi.fn(async () => on);
+  ops.subscribe = vi.fn((callback: () => void) => { refreshers.push(callback); return () => {}; });
+  const page = createBotPage(createRoot, host, {
+    body,
+    getTop: () => view.querySelector<HTMLElement>('.top'),
+    getChannelsView: () => view,
+  });
+  page.show({ kind: 'bot', id: 'b1' });
+  await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Manager'));
+  await vi.waitFor(() => expect(body.querySelector('#botLearnSwitch')).toBeNull());
+  expect(body.querySelector('#botLearnAt')).toBeNull();
+  expect(body.querySelector('#botLearnBackend')).toBeNull();
+  on = true;
+  refreshers.forEach(refresh => refresh());
+  await vi.waitFor(() => expect(body.querySelector('#botLearnSwitch')).not.toBeNull());
+  expect(body.querySelector('#botLearnAt')).not.toBeNull();
+  page.dispose();
+});
+
 test('a bot in a full-scope mode shows all folders and disables the folder controls', async () => {
   const { page } = await opened(bot({ mode: 'bypass', folders: [{ path: '/work', access: 'rw' }] }));
   await vi.waitFor(() => expect(body.querySelector('.bp-folders.all')).not.toBeNull());

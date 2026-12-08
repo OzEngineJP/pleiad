@@ -1315,7 +1315,7 @@
         "failed": "could not delete the Hook"
       },
       "context": {
-        "target": "changing the context settings",
+        "target": "changing the plugin settings",
         "done": "changed the settings",
         "notDone": "has not changed the settings",
         "failed": "could not change the settings"
@@ -1358,7 +1358,7 @@
       "plyInstructions": "Pleiad's instructions",
       "addedContext": "Delegation instruction switch (previous version)",
       "context": {
-        "default": "Context defaults"
+        "default": "Plugin defaults"
       }
     },
     "opTarget": "the operation {{id}}",
