@@ -136,7 +136,7 @@ export default async function (t) {
   const setup = await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-bot', cwd: '/work/a' }, agentLocale: 'ja' } });
   ok('bot の会話は人格とフォルダーが付く', setup?.botInstructions === ja && setup.folders.additionalDirectories.join() === '/work/b,/docs', JSON.stringify(setup));
   ok('会話の言語（agentLocale）で作る', (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-bot' }, agentLocale: 'en' } })).botInstructions === en);
-  // #237: brain.wakeAdd は、スレッドか DM のある会話からだけ作れる（core/ops/brain.mjs が canWakeIn で断る）。断られる道具は勧めない。
+  // #237: brain.wakeAdd は、スレッドか DM のある会話からだけ作れる（core/ops/brain.mjs が isThreadOrDmConversation で断る）。断られる道具は勧めない。
   // ルーティンが立てたスレッドの会話は、人が立てたスレッドと同じに案内する（予約を会話の種類で分けない）
   const inThread = { channelId: 'c_1', threadId: 't_1' };
   for (const [name, bot] of [['thread', { kind: 'thread', ...inThread }], ['dm', { kind: 'dm', channelId: 'c_dm' }], ['routine（スレッドあり）', { kind: 'routine', routineId: 'r_1', ...inThread }]]) {

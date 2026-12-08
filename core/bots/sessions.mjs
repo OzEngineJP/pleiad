@@ -33,11 +33,12 @@ import { modePosition, scopeRank, cautiousMode, defaultMode, modeFor } from '../
 import { workPlace } from '../../web/work-place.mjs';
 import { folderKey } from './store.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode } from './routing.mjs';
-import { WORK_NOTES_VERSION, canWakeIn } from '../brain/inner.mjs';
+import { WORK_NOTES_VERSION } from '../brain/inner.mjs';
+import { isThreadOrDmConversation, isChannelThreadConversation } from '../channels/types.mjs';
 
 /**
  * bot の名前・本人の人格・操作の要点。区切りは空行 1 つ、末尾の改行なし。
- * session … 会話の sidecar（bot）。予約（brain.wakeAdd）を作れない会話（スレッドの無い試し実行・心拍など。canWakeIn）には予約の案内を入れない（#237）。
+ * session … 会話の sidecar（bot）。予約（brain.wakeAdd）を作れない会話（スレッドの無い試し実行・心拍など。isThreadOrDmConversation）には予約の案内を入れない（#237）。
  *   ルーティンが立てたスレッドの会話は、人が立てたスレッドと同じに案内する。省くと案内を入れる
  */
 export function botInstructions(bot, locale, { session } = {}) {
@@ -55,7 +56,7 @@ export function botInstructions(bot, locale, { session } = {}) {
     // 自分の投稿へのリアクションは reaction の包みで届き、問いへの答えのリアクションは、付けたのが人でも bot・AI でも起こす
     agentT(locale, 'guide.bot.reaction'),
     // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない
-    bot?.plain || (session != null && !canWakeIn(session)) ? null : agentT(locale, 'guide.bot.wake'),
+    bot?.plain || (session != null && !isThreadOrDmConversation(session)) ? null : agentT(locale, 'guide.bot.wake'),
     // 同じ bot がほかのスレッドでも同じ共有リポジトリの main を使う。作業途中のコミットは main に積まず、worktree で進める
     agentT(locale, 'guide.bot.mainWip'),
   ].filter(Boolean).join('\n\n');
@@ -265,7 +266,7 @@ export async function botTurnSetup({ host, bots, turn }) {
   // 組み込みの bot（bot なし）: 人格を入れず、投稿の決まりだけ。作業場所は会話の cwd 1 つ（フォルダーを持たない）
   if (bot.plain) return { botInstructions: botInstructions(bot, locale), folders: null };
   const folders = folderPlan(bot, modeEntry, turn.info?.cwd ?? meta.cwd ?? null);
-  if (meta.bot.kind === 'thread' && folders.readOnlyRoots.length) {
+  if (isChannelThreadConversation(meta.bot) && folders.readOnlyRoots.length) {
     const realRoots = await Promise.all(folders.readOnlyRoots.map(realDirectory));
     folders.readOnlyRoots = [...new Set([...folders.readOnlyRoots, ...realRoots.filter(Boolean)])];
   }

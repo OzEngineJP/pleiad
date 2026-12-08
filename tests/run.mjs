@@ -1371,6 +1371,8 @@ const SUITES = [
   './unit/bot-other-threads.mjs',
   // スレッドの bot の ToDo は「bot とスレッド」の持ち物（#462）: 候補の切り替えで会話が変わっても同じ一覧・委譲の反映・別の bot と混ざらない・チャンネル削除・形式 6 → 7 の移行
   './unit/bot-thread-todos.mjs',
+  // ルーティンが立てたスレッドの会話も普通のスレッドと同じ: ToDo の持ち主・削除・配り・気がかり・末尾の bot の ToDo・形式 7 → 8 の移行
+  './unit/routine-thread-parity.mjs',
   // --- memory (S3) ---
   // 正本（markdown・log.jsonl・手で壊した行・墓石・rev）と、索引（FTS5 と、node:sqlite を読み込めないときの走査・壊れた索引の作り直し）
   './unit/memory-store.mjs',

@@ -68,7 +68,7 @@
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { agentT } from '../i18n.mjs';
-import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS } from '../channels/types.mjs';
+import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, isThreadOrDmConversation } from '../channels/types.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
 import { todoScopeOf } from './todo-scope.mjs';
@@ -1444,7 +1444,7 @@ ${text}`;
         if (text) notes = [...notes, text];
       } catch (e) { log('could not build the ToDo context:', errText(e)); }
       // 同じ bot のほかのスレッド・DM の作業（自分の作業）と、bot の ToDo（全スレッド共通）。会話の ToDo と同じ差分で渡す
-      if (!bot.plain && (sb.kind === 'thread' || sb.kind === 'dm')) {
+      if (!bot.plain && isThreadOrDmConversation(sb)) {
         const lng = turn.agentLocale ?? locale();
         const wrap = (body) => innerEnvelope({ kind: 'tail', at: stamp(now()) }, body);
         try {
@@ -1992,7 +1992,7 @@ ${text}`;
     if (!rec.stopped && !retry) onPostSaved?.(completionPost ? {
       channelId: rec.channelId, threadId: rec.threadId, postId: completionPost.id,
     } : null);
-    if (rec.pulseBot && (rec.kind === 'thread' || rec.kind === 'dm')) await noteResult(rec, { outcome, interrupted, reply }).catch((e) => log('could not write the stream line:', errText(e)));
+    if (rec.pulseBot && isThreadOrDmConversation(rec)) await noteResult(rec, { outcome, interrupted, reply }).catch((e) => log('could not write the stream line:', errText(e)));
     // 使用量の上限に当たった: 休憩中にして、Pleiad のお知らせを出す（bot の発言には上限の文を書かない）
     if (limited && !nextSession && !rec.superseded && await allowed()) await limitReached(rec, Number(interrupted?.resetsAt)).catch((e) => log('could not record a usage limit:', errText(e)));
     if (nextSession) {

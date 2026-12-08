@@ -2,7 +2,7 @@
 // スレッドの無い会話（ルーティンの試しの実行・心拍・記憶の整理）と、人の画面・組み込みの bot は WAKE_CONVERSATION で断る。
 // ops の handler を、会話の sidecar を返す身代わりの ctx で直に呼ぶ（バックエンドに依らない判定なので、どの bot でも同じ）。
 import { brainOps } from '../../core/ops/brain.mjs';
-import { canWakeIn } from '../../core/brain/inner.mjs';
+import { isThreadOrDmConversation } from '../../core/channels/types.mjs';
 
 export const name = 'brain-wake-conversations';
 export const title = '予約を作れる会話: ルーティンのスレッドも普通のスレッドと同じ・スレッドの無い会話は断る';
@@ -47,6 +47,6 @@ export default async function (t) {
   t.ok('スレッドの無いルーティンの会話（試しの実行）は断る', (await run('routineDry')).code === 'WAKE_CONVERSATION');
   t.ok('心拍・記憶の整理の会話は断る', (await run('pulse')).code === 'WAKE_CONVERSATION' && (await run('learner')).code === 'WAKE_CONVERSATION');
   t.ok('人の画面（bot の会話でない主体）・組み込みの bot は断る', (await run('thread', 'human')).code === 'WAKE_CONVERSATION' && (await run('plainThread')).code === 'WAKE_CONVERSATION');
-  t.ok('canWakeIn: スレッドか DM のある投稿できる会話だけ', [sessions.thread, sessions.routineThread, sessions.dm].every(canWakeIn)
-    && ![sessions.routineDry, sessions.pulse, sessions.learner, null, undefined].some(canWakeIn));
+  t.ok('isThreadOrDmConversation: スレッドか DM のある投稿できる会話だけ', [sessions.thread, sessions.routineThread, sessions.dm].every(isThreadOrDmConversation)
+    && ![sessions.routineDry, sessions.pulse, sessions.learner, null, undefined].some(isThreadOrDmConversation));
 }
