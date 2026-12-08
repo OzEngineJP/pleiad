@@ -104,6 +104,12 @@ test('delegation usage leaves the time blank when unchecked and uses a spinner w
   view.unmount();
 });
 
+// 範囲の選択肢は、実際の項目（desktopSettingsEntries）が持つものをそのまま使う（帯がこの項目に出す範囲を試験が決めない）
+const delegationScopes = () => {
+  const scopes = desktopSettingsEntries({ delegation: {} as any, scope: { invoke: vi.fn() } }, t).find(item => item.id === 'delegation')!.scopes!;
+  return scopes;
+};
+
 function ScopedDelegation({ Body, invoke, folderList = [{ id: 'D:/work/a', path: 'D:/work/a', name: 'a' }] }: {
   Body: React.ComponentType<typeof section>;
   invoke: (op: string, args?: Record<string, unknown>) => Promise<any>;
@@ -111,7 +117,7 @@ function ScopedDelegation({ Body, invoke, folderList = [{ id: 'D:/work/a', path:
 }) {
   const source = useMemo(() => ({ invoke }), [invoke]);
   const folders = { folders: folderList, suggestions: [], add: vi.fn() };
-  return <ScopedSection scopes={['account', 'host', 'folder']} source={source} folders={folders} title="delegation" icon={null} heading={null}>
+  return <ScopedSection scopes={delegationScopes()} source={source} folders={folders} title="delegation" icon={null} heading={null}>
     <Body {...section} />
   </ScopedSection>;
 }
@@ -162,15 +168,19 @@ test('delegation reads and writes the layer chosen in the scope band, and the po
   expect(layers.folder.paceLimit).toBe(2);
   // フォルダー: 方針は読むだけ。↺ は見えても押せない（書くと拒まれる項目は、押せる所に出さない）
   const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.scope-header-bar-seg button')];
-  fireEvent.click(seg()[2]);
+  // 帯は「この PC」「フォルダー」の 2 つ。アカウントの範囲は無い（委譲はこの PC のエージェント・接続先を指す）
+  expect(seg()).toHaveLength(2);
+  fireEvent.click(seg()[1]);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'folder', folder: 'D:/work/a' })));
   const folderResets = await screen.findAllByRole('button', { name: 'pattern.settingRow.resetToDefaultWithValue' });
   expect(folderResets.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
-  // アカウント: 方針の欄そのものを出さない
-  fireEvent.click(seg()[0]);
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'account' })));
-  await waitFor(() => expect(screen.queryAllByRole('button', { name: 'pattern.settingRow.resetToDefaultWithValue' })).toHaveLength(0));
-  expect(screen.queryByText('routing.settings.policyTitle')).toBeNull();
+  expect(invoke.mock.calls.some(([op, args]) => op === 'settings.get' && (args as any).scope === 'account')).toBe(false);
+});
+
+test('the delegation page offers this PC and folders only, never the account', () => {
+  expect(delegationScopes()).toEqual(['host', 'folder']);
+  // 帯を持たない使い方（範囲の読み書きの口が無い）では、範囲そのものを持たない
+  expect(desktopSettingsEntries({ delegation: {} as any }, t).find(item => item.id === 'delegation')!.scopes).toBeUndefined();
 });
 
 test('delegation does not read while no folder is chosen, and shows the choose-a-folder state', async () => {
@@ -201,13 +211,13 @@ test('delegation does not read while no folder is chosen, and shows the choose-a
   render(<ScopedDelegation Body={Body as any} invoke={invoke} folderList={[]} />);
   await screen.findByRole('switch', { name: 'routing.settings.enable' });
   const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.scope-header-bar-seg button')];
-  fireEvent.click(seg()[2]);
+  fireEvent.click(seg()[1]);
   await screen.findByText('routing.settings.folderPick');
   expect(invoke.mock.calls.some(([op, args]) => op === 'settings.get' && (args as any).scope === 'folder')).toBe(false);
   expect(screen.queryByText(/required for scope folder/)).toBeNull();
   expect(screen.queryByRole('switch', { name: 'routing.settings.enable' })).toBeNull();
   // この PC へ戻れば、もとの画面が読める
-  fireEvent.click(seg()[1]);
+  fireEvent.click(seg()[0]);
   await screen.findByRole('switch', { name: 'routing.settings.enable' });
   expect(screen.queryByText('routing.settings.folderPick')).toBeNull();
 });

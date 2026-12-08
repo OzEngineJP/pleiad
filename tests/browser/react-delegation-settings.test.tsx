@@ -126,7 +126,9 @@ function ScopedDelegation({ Body, invoke, folderList = [{ id: 'D:/work/a', path:
 }) {
   const source = useMemo(() => ({ invoke }), [invoke]);
   const folders = { folders: folderList, suggestions: [], add: vi.fn() };
-  return <ScopedSection scopes={['account', 'host', 'folder']} source={source} folders={folders} title="delegation" icon={null} heading={null}>
+  // 範囲の選択肢は、実際の項目が持つもの（この PC・フォルダー。アカウントは無い）
+  const scopes = desktopSettingsEntries({ delegation: {} as any, scope: { invoke } }, t).find(item => item.id === 'delegation')!.scopes!;
+  return <ScopedSection scopes={scopes} source={source} folders={folders} title="delegation" icon={null} heading={null}>
     <Body {...section} />
   </ScopedSection>;
 }
@@ -171,43 +173,34 @@ function pickLevelEffort(label: string) {
 
 // ---- 範囲の帯
 
-test('account and folder layers are written with their own scope and folder, never through the PC-wide command', async () => {
+test('the band offers this PC and folders only; the folder layer is written with its own scope and folder, never through the PC-wide command', async () => {
   const server = createServer();
   const { layers, invoke } = createLayers(server.defaults);
   await mount(server, { scope: invoke });
   const written = () => invoke.mock.calls.filter(([op]) => op === 'settings.set').map(([, args]) => args);
-  fireEvent.click(seg()[0]);
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ key: 'delegationRouting', scope: 'account' })));
-  fireEvent.click(await screen.findByRole('switch', { name: 'routing.settings.enable' }));
-  await waitFor(() => expect(written()).toHaveLength(1));
-  expect(written()[0]).toEqual({ key: 'delegationRouting', value: { enabled: false }, scope: 'account' });
-  expect(layers.account.enabled).toBe(false);
-  expect(layers.host.enabled).toBe(true);
-  fireEvent.click(seg()[2]);
+  // アカウントの範囲は無い。最初はこの PC
+  expect(seg()).toHaveLength(2);
+  expect(seg().map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+  fireEvent.click(seg()[1]);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ key: 'delegationRouting', scope: 'folder', folder: 'D:/work/a' })));
   fireEvent.click(await screen.findByRole('switch', { name: 'routing.settings.enable' }));
-  await waitFor(() => expect(written()).toHaveLength(2));
-  expect(written()[1]).toEqual({ key: 'delegationRouting', value: { enabled: false }, scope: 'folder', folder: 'D:/work/a' });
+  await waitFor(() => expect(written()).toHaveLength(1));
+  expect(written()[0]).toEqual({ key: 'delegationRouting', value: { enabled: false }, scope: 'folder', folder: 'D:/work/a' });
   expect(layers.folder.enabled).toBe(false);
   expect(layers.host.enabled).toBe(true);
+  // アカウントの層は、読みも書きもしない
+  expect(invoke.mock.calls.some(([, args]) => (args as any)?.scope === 'account')).toBe(false);
   expect(server.sent).toEqual([]);
 });
 
-test('the key section is chosen per PC: the account shows a note instead and a folder shows nothing (no missing-key warning outside this PC)', async () => {
+test('the key section is chosen per PC: a folder shows nothing (no missing-key warning outside this PC)', async () => {
   const server = createServer({ key: { hasKey: false, via: null, keyRef: null, plus: null } });
   const { invoke } = createLayers(server.defaults);
   await mount(server, { scope: invoke });
   await screen.findByText(/routing\.settings\.effective\.noKey/);
   expect(document.querySelector('.rt-judges')).not.toBeNull();
   expect(document.querySelector('.rt-keys')).not.toBeNull();
-  fireEvent.click(seg()[0]);
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'account' })));
-  await screen.findByRole('switch', { name: 'routing.settings.enable' });
-  expect(document.querySelector('.rt-judges')).not.toBeNull();
-  expect(document.querySelector('.rt-keys')).toBeNull();
-  expect(screen.getByText('routing.settings.keyPerPc')).toBeTruthy();
-  expect(screen.queryByText(/routing\.settings\.effective\.noKey/)).toBeNull();
-  fireEvent.click(seg()[2]);
+  fireEvent.click(seg()[1]);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'folder' })));
   await screen.findByRole('switch', { name: 'routing.settings.enable' });
   expect(document.querySelector('.rt-judges')).toBeNull();
@@ -218,16 +211,13 @@ test('the key section is chosen per PC: the account shows a note instead and a f
   expect(order()).toEqual(DEFAULTS.tiers.t1);
 });
 
-test('the note on the switch row says where the value comes from: default, set in this layer, or inherited from above', async () => {
+test('the note on the switch row says where the value comes from: default, or inherited from above', async () => {
   const server = createServer();
-  const { invoke } = createLayers(server.defaults, { host: 'default', account: 'account', folder: 'host' });
+  const { invoke } = createLayers(server.defaults, { host: 'default', folder: 'host' });
   await mount(server, { scope: invoke });
   const note = () => document.querySelector('.nf-row')!.textContent ?? '';
   await waitFor(() => expect(note()).toContain('pattern.settingRow.default'));
-  fireEvent.click(seg()[0]);
-  await waitFor(() => expect(note()).toContain('pattern.settingRow.setIn'));
-  expect(note()).not.toContain('pattern.settingRow.default');
-  fireEvent.click(seg()[2]);
+  fireEvent.click(seg()[1]);
   await waitFor(() => expect(note()).toContain('pattern.settingRow.inheritedFrom'));
   expect(note()).not.toContain('pattern.settingRow.setIn');
 });
