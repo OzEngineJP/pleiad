@@ -650,6 +650,8 @@ export function createSidebar(host, getTabs) {
       disposed = true;
       offWorkspaceReady();
       clearTimeout(reloadTimer);
+      offRoutineStore?.();
+      offRoutineStore = null;
       disconnectRender?.();
       disconnectSearch?.();
       if (channelForm) delete channelForm.startCreate;
