@@ -1157,7 +1157,8 @@ ${text}`;
     // 解けなければ @ は捨てずに送信待ちにする（休みが明けたら送る）。聞こえただけの投稿は知らせずに配らない
     if (resting.until(bot)) {
       if (heard) return null;
-      if (!await recheckRest(bot, { refresh: true })) { await restingWake(bot, channel, threadId, post); return null; }
+      // 見直している間に休みが明けていたら（restingWake が false）、積まずにそのまま会話へ配る（落とさない）
+      if (!await recheckRest(bot, { refresh: true }) && await restingWake(bot, channel, threadId, post)) return null;
     }
     const sessionBot = mode ? { ...bot, mode } : bot;
     const sessionId = await sessionFor({ bot: sessionBot, channel, threadId, post, bySession, ...(kind ? { kind } : {}), ...(routineId ? { routineId } : {}), onApproval });

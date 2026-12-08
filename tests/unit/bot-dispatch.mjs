@@ -74,7 +74,7 @@ export default async function (t) {
     // ================================================================ 途中送信の形ごとの扱い（身代わりのサービス・バックエンド）
     {
       let worlds = 0;
-      const world = (steerKind, { realStart = false, more = false, modes = null, memoryNotes = [], brain = null } = {}) => {
+      const world = (steerKind, { realStart = false, more = false, modes = null, memoryNotes = [], brain = null, now = null } = {}) => {
         let dRef = null, postSeq = 0;
         const posts = [
           { id: 'p_root', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '根', mentions: ['b_1'], at: 1000, reactions: {} },
@@ -127,7 +127,7 @@ export default async function (t) {
         };
         const memoryCalls = [];   // memory.turnContext に渡った引数（作業場所 cwd の受け渡しを見る）
         const memory = { turnContext: async (args) => { memoryCalls.push(args); return { notes: [...memoryNotes], memRev: 0, delivered: [], snapshotDue: false }; } };
-        const d = createDispatcher({ channels, bots, memory, host, ...(brain ? { brain } : {}) });
+        const d = createDispatcher({ channels, bots, memory, host, ...(brain ? { brain } : {}), ...(now ? { now } : {}) });
         dRef = d;
         return { d, memoryCalls, posts, threads, sessions, steers, emitted, started, aborted, steeredPresents, turn, turns, control, channel, channels, host, setAccept: (f) => { accept = f; } };
       };
@@ -2038,6 +2038,111 @@ export default async function (t) {
         const kept = k.posts.find((p) => p.turn);
         t.ok('上限: bot が書いた分は残し、解除の時刻が分からなければ時刻なしで知らせる（休憩中にはしない）', kept.text === '途中まで書いた返事です。' && kept.state === 'stopped'
           && k.posts.some((p) => String(p.text).includes('しばらく答えられません')) && k.d.restingUntil(await k.d.bots.get({ botId: 'b_1' })) === null, JSON.stringify(k.posts.map((p) => [p.text, p.state])));
+      }
+      // @ の無い人の投稿も、休憩中は宛先の 1 体の送信待ちに積む（無言で捨てない・「休みます」を重ねない）。候補が使えれば 1 回だけ配り、「再開しました」を 1 回出す
+      {
+        const w = world('plain');
+        await w.d.turnExtras(w.turn);
+        const resetsAt = Date.now() + 3 * 3600_000;
+        w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt } });
+        await tick();
+        w.turns.delete('s1');
+        const owl = await w.d.bots.get({ botId: 'b_1' });
+        const noticesBefore = w.posts.filter((p) => p.author?.kind === 'system').length;
+        const before = w.started.length;
+        const plain = { id: 'p_plain_rest', channelId: 'c_1', threadId: 'p_root', author: { kind: 'human' }, text: 'まだですか？', mentions: [], at: 9000, reactions: {} };
+        w.posts.push(plain);
+        await w.d.onPosted(plain, w.channel);
+        await tick();
+        const queued = await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' });
+        t.ok('休憩中: @ の無い人の投稿は宛先の bot の送信待ちに積む（無言で捨てない・配らない・inbox に入れない・「休みます」を重ねない）',
+          queued.items.some((x) => x.postId === 'p_plain_rest' && x.resting && x.until === resetsAt && x.botIds.join() === 'b_1')
+          && w.started.length === before && !(await w.d.inbox.list({})).some((i) => i.postId === 'p_plain_rest')
+          && w.posts.filter((p) => String(p.text).includes('休みます')).length === 1
+          && w.posts.filter((p) => p.author?.kind === 'system').length === noticesBefore, JSON.stringify([queued, w.posts.map((p) => p.text)]));
+        w.host.botSlots = { next: async () => ({ target: { backend: 'fake', model: '' } }) };
+        await w.d.recheckResting({ refresh: true });
+        await until(() => w.started.length > before, { label: '候補が使えたら積んだ投稿を配る' });
+        await tick();
+        const resumed = w.posts.filter((p) => String(p.text).includes('再開しました'));
+        t.ok('休憩中: 候補が使えるようになると、積んだ投稿は 1 回だけ配られ、「再開しました」が 1 回出る',
+          w.d.restingUntil(owl) === null && w.started.length === before + 1 && resumed.length === 1
+          && (await w.d.inbox.list({})).filter((i) => i.postId === 'p_plain_rest').length === 1
+          && !(await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_plain_rest'),
+          JSON.stringify([w.started.length - before, resumed.map((p) => p.text), await w.d.inbox.list({})]));
+      }
+      // recheckRest（候補を見直す）と restingWake（積む）の間に休みが明けても、投稿は落ちずに配る
+      {
+        let clock = Date.now();
+        const w = world('plain', { now: () => clock });
+        await w.d.turnExtras(w.turn);
+        w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: clock + 3 * 3600_000 } });
+        await tick();
+        w.turns.delete('s1');
+        const owl = await w.d.bots.get({ botId: 'b_1' });
+        t.ok('休みの明け: 前提: 時計を進める前は休憩中', w.d.restingUntil(owl) === clock + 3 * 3600_000);
+        // 候補の見直しの途中で時計が解除の時刻を過ぎる（使える候補は見つからなかった）
+        w.host.botSlots = { next: async () => { clock += 4 * 3600_000; return { target: null, until: null }; } };
+        const before = w.started.length;
+        const edge = { id: 'p_edge', channelId: 'c_1', threadId: 'p_root', author: { kind: 'human' }, text: '明けるところ', mentions: ['b_1'], at: 9000, reactions: {} };
+        w.posts.push(edge);
+        await w.d.onPosted(edge, w.channel);
+        await until(() => w.started.length > before, { label: '休みが明けた投稿を配る' }).catch(() => null);
+        await tick();
+        t.ok('休みの明け: 候補の見直しと積む処理の間に休みが明けても、投稿は落とさずに配る（1 回だけ）',
+          w.d.restingUntil(owl) === null && w.started.length === before + 1
+          && (await w.d.inbox.list({})).filter((i) => i.postId === 'p_edge').length === 1
+          && !(await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_edge'),
+          JSON.stringify([w.started.length - before, await w.d.inbox.list({})]));
+      }
+      // 複数の bot のスレッド: @ の無い人の投稿は、休憩中の宛先の bot には積み、休憩中の聞き手の bot では捨てる（聞こえた投稿は積まない）
+      {
+        const w = world('plain', { more: true });
+        w.threads['c_1/p_root'].sessions.b_2 = 's2';
+        w.sessions.s2 = { bot: { botId: 'b_2', kind: 'thread', channelId: 'c_1', threadId: 'p_root', memRev: 0, snapshotDue: false, delivered: [], postCursor: 'p_root' } };
+        const rest = async (sessionId) => {
+          const turn = { ...w.turn, info: { sessionId }, outcome: null };
+          await w.d.turnExtras(turn);
+          w.d.onTurnEvent(turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+          await w.d.onTurnEnd(turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3 * 3600_000 } });
+          await tick();
+        };
+        await rest('s1');
+        await rest('s2');
+        w.turns.clear();
+        const owl = await w.d.bots.get({ botId: 'b_1' }), lynx = await w.d.bots.get({ botId: 'b_2' });
+        w.posts.push({ id: 'p_owl_said', channelId: 'c_1', threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '調べました', mentions: [], state: 'done', at: 8000, reactions: {} });
+        const before = w.started.length;
+        const plain = { id: 'p_plain_two', channelId: 'c_1', threadId: 'p_root', author: { kind: 'human' }, text: 'みんなはどう思う？', mentions: [], at: 9000, reactions: {} };
+        w.posts.push(plain);
+        await w.d.onPosted(plain, w.channel);
+        await tick();
+        const queued = await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' });
+        const waitingFor = (bot) => queued.items.some((x) => x.postId === 'p_plain_two' && x.botIds.includes(bot));
+        t.ok('休憩中の複数 bot のスレッド: @ の無い人の投稿は宛先（最後に話した bot）には積み、休憩中の聞き手の bot では捨てる（配らない）',
+          w.d.restingUntil(owl) != null && w.d.restingUntil(lynx) != null && waitingFor('b_1') && !waitingFor('b_2')
+          && w.started.length === before && !(await w.d.inbox.list({})).some((i) => i.postId === 'p_plain_two'), JSON.stringify([queued, await w.d.inbox.list({})]));
+      }
+      // 起動: 休みが明けている bot の送信待ち（resting.json に残っていた分）は、起動の見直しで配る
+      {
+        const w = world('plain');
+        w.turns.delete('s1');
+        const post = { id: 'p_restart', channelId: 'c_1', threadId: 'p_root', author: { kind: 'human' }, text: '再起動の前に書いた', mentions: ['b_1'], at: 9000, reactions: {} };
+        w.posts.push(post);
+        await fs.mkdir(w.d.channels.dir, { recursive: true });
+        await fs.writeFile(path.join(w.d.channels.dir, 'resting.json'), JSON.stringify({ version: 1, bots: { b_1: { until: Date.now() - 1000, places: ['c_1/p_root'] } },
+          waiting: [{ id: 'rq_restart', botId: 'b_1', channelId: 'c_1', threadId: 'p_root', postId: 'p_restart', at: 1 }] }));
+        const before = w.started.length;
+        const d2 = createDispatcher({ channels: w.d.channels, bots: w.d.bots, memory: w.d.memory, host: w.d.host });
+        await d2.start();
+        await until(() => w.started.length > before, { label: '起動の見直しで送信待ちを配る' });
+        await tick();
+        t.ok('起動: resting.json に残った送信待ちは、休みが明けていれば起動の見直しで 1 回配る',
+          w.started.length === before + 1 && (await d2.inbox.list({})).filter((i) => i.postId === 'p_restart').length === 1
+          && !(await d2.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_restart'), JSON.stringify(await d2.inbox.list({})));
+        d2.stop();
       }
       // ［再開］: 候補が使えれば休みを解いて送信待ちを送る。全部上限なら休んだまま時刻を求め直す。使用量を読めない候補しか無ければ 1 回試す
       {
