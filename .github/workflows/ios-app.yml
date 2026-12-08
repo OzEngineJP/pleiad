@@ -55,8 +55,58 @@ jobs:
       # 署名しないと試験の宿主に entitlement が付かず、Keychain が -34018（errSecMissingEntitlement）で断る。
       # シミュレーターは ad-hoc の署名（-）で足り、Team も証明書も要らない
       - name: Test the shell bridge and Keychain on iPad Simulator
-        run: >-
-          xcodebuild test -project mobile/ios/App/App.xcodeproj -scheme App
-          -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$IOS_SIMULATOR_ID"
-          -derivedDataPath mobile/ios/DerivedData -resultBundlePath mobile/ios/App/build/tests.xcresult
-          CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+        env:
+          DIAG_AFTER_SECONDS: 480
+        run: |
+          DIAG="$RUNNER_TEMP/diag"; mkdir -p "$DIAG"
+          xcrun simctl list devices available -j > "$DIAG/devices-before.json" || true
+          xcodebuild test -project mobile/ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$IOS_SIMULATOR_ID" \
+            -derivedDataPath mobile/ios/DerivedData -resultBundlePath mobile/ios/App/build/tests.xcresult \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            > "$DIAG/xcodebuild.log" 2>&1 &
+          XB=$!
+          tail -f "$DIAG/xcodebuild.log" &
+          TAIL=$!
+          n=0
+          while kill -0 "$XB" 2>/dev/null; do
+            sleep 20; n=$((n+20))
+            if [ "$n" -ge "$DIAG_AFTER_SECONDS" ]; then
+              echo "::warning::xcodebuild test still running after ${n}s; collecting diagnostics"
+              {
+                echo '== date =='; date -u
+                echo '== selected simulator =='; echo "$IOS_SIMULATOR_ID"
+                echo '== processes =='
+                ps axwwo pid,ppid,etime,stat,command | grep -Ei 'xcodebuild|SWBBuildService|CoreSimulator|simctl|installd|testmanager|xctest|App\.app|Simulator' | grep -v grep || true
+              } | tee "$DIAG/summary.txt"
+              ps axwwo pid,ppid,etime,stat,command > "$DIAG/ps-all.txt" || true
+              xcrun simctl list devices -j > "$DIAG/devices-after.json" 2> "$DIAG/devices-after.err" || true
+              xcrun simctl list runtimes -j > "$DIAG/runtimes.json" 2> "$DIAG/runtimes.err" || true
+              xcrun simctl io "$IOS_SIMULATOR_ID" screenshot "$DIAG/screen.png" > "$DIAG/screenshot.out" 2>&1 || true
+              xcrun simctl spawn "$IOS_SIMULATOR_ID" launchctl list > "$DIAG/launchctl.txt" 2>&1 || true
+              xcrun simctl spawn "$IOS_SIMULATOR_ID" log show --last 15m --style compact \
+                --predicate 'process == "App" OR process == "testmanagerd" OR process == "installd" OR process == "SpringBoard" OR process == "backboardd" OR eventMessage CONTAINS[c] "dev.pleiad" OR eventMessage CONTAINS[c] "microphone" OR eventMessage CONTAINS[c] "tcc"' \
+                > "$DIAG/sim.log" 2>&1 || true
+              for p in $(pgrep -x xcodebuild || true) $(pgrep -f SWBBuildService || true) $(pgrep -f CoreSimulator || true) $(pgrep -f testmanagerd || true) $(pgrep -x xctest || true) $(pgrep -f 'App.app/App' || true); do
+                sample "$p" 3 -file "$DIAG/sample-$p.txt" > /dev/null 2>&1 || true
+              done
+              ls -lt "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | head -50 > "$DIAG/diagnostic-reports.txt" || true
+              if [ -d mobile/ios/App/build/tests.xcresult ]; then
+                cp -R mobile/ios/App/build/tests.xcresult "$DIAG/tests.xcresult" 2> "$DIAG/xcresult-copy.err" || true
+              fi
+              tail -300 "$DIAG/sim.log" || true
+              kill "$XB" || true
+              sleep 10
+              kill "$TAIL" || true
+              exit 1
+            fi
+          done
+          kill "$TAIL" || true
+          wait "$XB"
+      - name: Upload iOS test diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-test-diagnostics
+          path: ${{ runner.temp }}/diag
+          if-no-files-found: ignore
