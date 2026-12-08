@@ -1376,6 +1376,8 @@ const SUITES = [
   './unit/bot-other-threads.mjs',
   // スレッドの bot の ToDo は「bot とスレッド」の持ち物（#462）: 候補の切り替えで会話が変わっても同じ一覧・委譲の反映・別の bot と混ざらない・チャンネル削除・形式 6 → 7 の移行
   './unit/bot-thread-todos.mjs',
+  // ルーティンが立てたスレッドの会話も普通のスレッドと同じ: ToDo の持ち主・削除・配り・気がかり・末尾の bot の ToDo・形式 7 → 8 の移行
+  './unit/routine-thread-parity.mjs',
   // --- memory (S3) ---
   // 正本（markdown・log.jsonl・手で壊した行・墓石・rev）と、索引（FTS5 と、node:sqlite を読み込めないときの走査・壊れた索引の作り直し）
   './unit/memory-store.mjs',
@@ -1418,6 +1420,7 @@ const SUITES = [
   './unit/brain-server.mjs',
   // bot の予約: 時刻に 1 回起こす・止まっていた間に重なった予約は 1 回・再起動で残る・休憩中は待つ・止めたスレッドは起こさない・取り消し
   './unit/brain-wakes.mjs',
+  './unit/brain-wake-conversations.mjs',
   './unit/brain-wakes-server.mjs',
   // bot の会話は Chats の一覧に出さず、あなた待ちのときだけ出す（一覧の行の bot・承認待ち・検索の除外・スマホ通知）
   './unit/bot-sessions-list.mjs',

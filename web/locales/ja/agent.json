@@ -1226,7 +1226,7 @@
       "SEND_TO_CHILD": "会話「{{id}}」はこの会話が委譲した子です。追加の指示は pleiad_task_send で送ってください。",
       "SEND_TO_PARENT": "会話「{{id}}」はこの会話の依頼元です。結果は終わったときに自動で届くので、送らないでください。",
       "SEND_RATE": "この会話からの送信が {{minutes}} 分で {{max}} 件を超えました。しばらく待つか、ユーザーに聞いてください。",
-      "WAKE_CONVERSATION": "予約は、bot のスレッドか DM の会話の中からだけ作れます（起きる先がその会話になります）。",
+      "WAKE_CONVERSATION": "予約は、スレッドか DM のある bot の会話の中からだけ作れます（起きる先がその会話になります）。",
       "WAKE_TIME": "予約の時刻は、今から {{min}} 分後〜{{maxDays}} 日後の間にしてください。",
       "WAKE_LIMIT": "待っている予約が {{max}} 件あるので、これ以上は作れません。brain.wakeList で見て、要らないものを brain.wakeCancel で取り消してください。",
       "WAKE_NOT_FOUND": "待っている予約「{{id}}」が見つかりません。brain.wakeList で探してください。",
