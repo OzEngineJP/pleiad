@@ -258,7 +258,7 @@ export function createThread(host) {
   // 描かれると実寸に伸び、ツールのカードも後から足されるので、1 回送るだけでは最新の投稿が画面の下に取り残される（#530）。
   // 利用者がスクロールし始めたら止まる。遡りで古い行を足す間・投稿へ送る間も止める（末尾へ引き戻さない）
   // 行が実寸に伸びるのは末尾へ送った数コマあと（実測で約 50ms）なので、Chats（3 コマ）より長く落ち着くのを待つ
-  const endSettle = createEndSettle({ log, atBottom: () => nearBottom(), calmFrames: SETTLE_CALM_FRAMES, maxFrames: SETTLE_MAX_FRAMES });
+  const endSettle = createEndSettle({ log, atBottom: () => nearBottom(), bottomPx: NEAR_BOTTOM, calmFrames: SETTLE_CALM_FRAMES, maxFrames: SETTLE_MAX_FRAMES });
   const toBottom = () => { endSettle.scrollToEnd(); markRead(); };
 
   // ---------------------------------------------------------------- 会話の移動（Chats と同じ部品。docs/design-system.md「会話の移動」）
