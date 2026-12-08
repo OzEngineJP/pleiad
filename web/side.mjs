@@ -2423,7 +2423,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         // virtual item), so clamping an unchanged list pulls a real bottom position up.
         const shrunk = drew && logicalItems.length < (saved.count ?? Infinity);
         const top = shrunk ? Math.min(saved.scrollTop, viewport.maxScroll?.(saved.height) ?? saved.scrollTop) : saved.scrollTop;
-        root.scrollTop = top; scrollTopNow = top; viewport.syncScroll?.(top);
+        root.scrollTop = top;
+        // ブラウザーが実際に詰めた位置を、写しと virtualizer に渡す（切り替えの最後に 1 回だけ読む。
+        // 位置が 0 のときは詰まらないので読まない）。短い一覧が古い位置を渡されたまま、
+        // 先頭の行を描かずに空きだけ残すのを防ぐ。
+        const actual = top > 0 ? root.scrollTop : top;
+        scrollTopNow = actual; viewport.syncScroll?.(actual);
       }
       // 戻ってきたら選択行を見える所へ（位置の復元で、render の中の reveal は打ち消される）
       let revealed;
@@ -2432,9 +2437,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         if (selection) revealed = reveal(selection);
       }
       // reveal が動かしたときは、その位置を写しにする。動かした位置が分からない（外部の行）ときも、
-      // 古い保存位置は渡さない。保存位置が無い面は、今の写しを渡す。
+      // 古い保存位置は渡さない。保存位置が無い面（初めて開く面）は、直前の面の位置を引き継がず一番上から始める。
       if (typeof revealed === "number") scrollTopNow = revealed;
-      else if (!saved) viewport.syncScroll?.(scrollTopNow);
+      else if (!saved) {
+        if (scrollTopNow) root.scrollTop = 0;
+        scrollTopNow = 0;
+        viewport.syncScroll?.(0);
+      }
       if (face === "chats") onShown?.();
     },
     get face() { return face; },
