@@ -23,6 +23,27 @@ import { ACCOUNT, FOLDER_LIMIT, HOST, SCOPE_TABLE, SETTING_SCOPES, TOP_KEYS, fol
 import { defaultModeOf } from '../web/mode-defaults.mjs';
 
 export const DEVIN_ACP_CANDIDATES = 'devin-acp-candidates';
+
+export const RETIRED_DEFAULT_INSTRUCTIONS = 'retired-default-instructions';
+
+/**
+ * 起動で 1 回だけ、廃止した既定の指示（child・codexPolicy・ask）を prefs.plyInstructions から外し、
+ * 印（migrations に RETIRED_DEFAULT_INSTRUCTIONS）を立てた設定を返す（同期・純粋）。
+ * 本文を編集していても外す（2026-12-08 の決定）。印があれば何もしない（null）。
+ */
+export function removeRetiredDefaultInstructionsOnce(prefs) {
+  const done = isObject(prefs) && Array.isArray(prefs.migrations) ? prefs.migrations : [];
+  if (done.includes(RETIRED_DEFAULT_INSTRUCTIONS)) return null;
+  const top = isObject(prefs) ? prefs : {};
+  const retired = new Set(['child', 'codexPolicy', 'ask']);
+  const items = Array.isArray(top.plyInstructions?.items) ? top.plyInstructions.items : [];
+  const kept = items.filter((item) => !retired.has(item?.id));
+  const count = items.length - kept.length;
+  const next = { ...top, migrations: [...done, RETIRED_DEFAULT_INSTRUCTIONS] };
+  if (isObject(top.plyInstructions)) next.plyInstructions = { ...top.plyInstructions, items: kept };
+  return { prefs: next, count };
+}
+
 export const PLUGIN_SOURCES = 'plugin-sources';
 /** 今までの利用者の外部の探し方を設定として書き残した印（案内を 1 回出す画面が読む。印があれば案内の対象） */
 export const PLUGIN_SOURCES_PINNED = 'plugin-sources-pinned';

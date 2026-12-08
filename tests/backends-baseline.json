@@ -21,7 +21,6 @@
     "core/mcp-config.mjs": 8,
     "core/mcp-import.mjs": 11,
     "core/ops/settings.mjs": 1,
-    "core/pleiad-instructions.mjs": 1,
     "core/server.mjs": 12,
     "core/usage-migrations.mjs": 1,
     "scripts/copy-data-dir.mjs": 1,

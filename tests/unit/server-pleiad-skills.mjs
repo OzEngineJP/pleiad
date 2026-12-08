@@ -2,7 +2,7 @@
 //   - 入れた Skill の名前・説明・SKILL.md の場所が、会話の指示（fake は渡った instructions をそのまま返す・Codex は developerInstructions）に届く
 //   - 渡す場所: 作業場所がフォルダーの中の会話にだけ。外の会話・切った Skill は届かない
 //   - 層: この PC の層の切る指定がアカウントの入れる指定に勝つ。同期で届いたアカウントの指示の項目もターンごとに読み直して入る
-//   - 前の版の prefs.plyInstructions はそのまま（アップデートで書き換えない）
+//   - 前の版の prefs.plyInstructions から、廃止した既定の指示だけを起動の移行で外す
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -11,7 +11,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 export const name = 'server-pleiad-skills';
-export const title = 'Pleiad の Skills と指示の層（サーバー全体）: 全エージェントの会話へ届く・渡す場所・この PC が勝つ・前の版の設定を変えない';
+export const title = 'Pleiad の Skills と指示の層（サーバー全体）: 全エージェントの会話へ届く・渡す場所・この PC が勝つ・廃止した既定の指示を移行で外す';
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-skills-server-')));
@@ -88,8 +88,13 @@ export default async function (t) {
     t.ok('アカウントの指示を空にすると、アカウントの指示は届かず、この PC の前の版の指示は変わらず届く', await (async () => { const a = await ask(ROOT); return !a.text.includes('ACCOUNT-INSTRUCTION-BODY') && a.text.includes('OLD-VERSION-BODY'); })());
 
     // 前の版の保存は書き換えない
+    // 起動の移行は、廃止した既定の指示（child・codexPolicy・ask）だけを外す。todos と自分で足した項目は残る
     const prefsAfter = JSON.parse(await fs.readFile(path.join(scratch, 'prefs.json'), 'utf8'));
-    t.ok('前の版の prefs.plyInstructions は、起動と会話で書き換わらない（この PC の層のまま）', JSON.stringify(prefsAfter.plyInstructions) === JSON.stringify(JSON.parse(prefsBefore).plyInstructions));
+    const beforeItems = JSON.parse(prefsBefore).plyInstructions.items;
+    const keptItems = beforeItems.filter((i) => !['child', 'codexPolicy', 'ask'].includes(i.id));
+    t.ok('前の版の prefs.plyInstructions は、起動の移行で廃止した既定だけ外れる（編集していても。todos と自分で足した項目は残る）',
+      JSON.stringify(prefsAfter.plyInstructions.items) === JSON.stringify(keptItems) && keptItems.some((i) => i.id === 'todos') && keptItems.some((i) => i.id === 'u-old001')
+      && prefsAfter.migrations.includes('retired-default-instructions'), JSON.stringify(prefsAfter.plyInstructions));
   } finally {
     c.close();
     await server.stop();
