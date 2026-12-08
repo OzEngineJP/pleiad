@@ -35,11 +35,14 @@
 .hs-other-ws > label > small { color: var(--ink-weak); }
 .hs-qr-row { display: flex; align-items: center; gap: var(--sp-4); }
 .hs-qr-row > .rm-stack { min-width: 0; }
+/* 中継先の行はボタンが 3 つ並ぶ。窓の幅ではなく行の幅で、名前の欄が 96px を切る前にボタンを次の段へ送る
+   （窓が広くても設定の目次が横にあると行が狭く、名前が幅 0 まで縮んで 1 字ずつ縦に並んでいた） */
+.hs-relay { flex-wrap: wrap; }
+.hs-relay > .setting-row-info { min-width: 96px; }
+.hs-relay > .setting-row-actions { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; }
 
 @media (max-width: 700px) {
   .hs-devices { padding-inline-start: 18px; }
-  .hs-relay { flex-wrap: wrap; }
-  .hs-relay > .setting-row-info { min-width: 96px; }
-  .hs-relay > .setting-row-actions { margin-inline-start: auto; gap: var(--sp-2); }
+  .hs-relay > .setting-row-actions { gap: var(--sp-2); }
   .hs-qr-row { flex-direction: column; align-items: flex-start; }
 }
