@@ -36,9 +36,9 @@ function machine({ lock = { ok: true }, stop = { ok: true }, startNew, startPrev
 
 export default async function (t) {
   {
-    // S2 の ready の上限は、起動の待ち（server-boot.cjs の START_TIMEOUT_MS。10 分）とは別の 60 秒のまま（過ぎたら前の版へ戻す）
+    // S2 の ready の上限は、起動の待ち（server-boot.cjs の SERVER_START_TIMEOUT_MS。10 分）とは別の 60 秒のまま（過ぎたら前の版へ戻す）
     const seen = [];
-    const boot = { START_TIMEOUT_MS: 600_000, serverEnv: () => ({}), serverLogFile: () => 'server.log', launchServer: async () => ({ pid: 1 }),
+    const boot = { SERVER_START_TIMEOUT_MS: 600_000, serverEnv: () => ({}), serverLogFile: () => 'server.log', launchServer: async () => ({ pid: 1 }),
       startAndConnect: async (options) => { seen.push(options.timeoutMs); throw new Error('stop here'); } };
     const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {} }, ready: { port: 1, token: 't' }, boot, alive: () => false,
       runtimeLib: () => ({ stableCliEnv: () => ({}) }) });
@@ -102,7 +102,7 @@ export default async function (t) {
   {
     // createSwitchEffects: 先に起こしたプロセスを startNew が 1 回だけ使い、起こし直さない。前の版へ戻すときは起こし直す
     const launches = [];
-    const boot = { START_TIMEOUT_MS: 600_000, serverEnv: () => ({}), serverLogFile: () => 'server.log', isAlive: () => false,
+    const boot = { SERVER_START_TIMEOUT_MS: 600_000, serverEnv: () => ({}), serverLogFile: () => 'server.log', isAlive: () => false,
       launchServer: async () => { const pid = 100 + launches.length; launches.push(pid); return { pid }; },
       startAndConnect: async (options) => { const started = await options.launch(); throw Object.assign(new Error('stop here'), { pid: started.pid }); } };
     const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {} }, ready: { port: 1, token: 't' }, boot, alive: () => false,

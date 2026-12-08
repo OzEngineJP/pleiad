@@ -142,8 +142,13 @@ export const delegationOps = [
       legacyCommand: 'cancelAgentTask', ui: (ctx, { taskId }) => fromHost(() => ctx.delegation.cancel(taskId)) },
     { id: 'taskList', tool: 'pleiad_task_list', risk: 'read', input: z.object({}) },
     // 画面は、設定の「使用量」の 1 エージェント分（使用枠とこの PC での実績）。AI は委譲先を選ぶのに要る分だけ（pleiad_usage）
-    { id: 'usage', tool: 'pleiad_usage', risk: 'read', input: z.object({ backend: z.string().optional().describe(D('usage', 'backend')) }),
-      legacyCommand: 'providerUsage', ui: (ctx, { backend }) => fromHost(() => ctx.delegation.providerUsage(backend)) },
+    { id: 'usage', tool: 'pleiad_usage', risk: 'read', input: z.object({ backend: z.string().optional().describe(D('usage', 'backend')),
+      host: z.string().max(200).optional().describe(D('usage', 'host')) }),
+      // 画面（設定の「使用量」）はこの PC の分だけ。host は AI の口（pleiad_usage）で読む（黙って手元の値を返さない）
+      legacyCommand: 'providerUsage', ui: (ctx, { backend, host }) => {
+        if (host !== undefined) throw new OpError('INVALID', agentT(ctx.locale, 'delegation.remote.usageUiNoHost'));
+        return fromHost(() => ctx.delegation.providerUsage(backend));
+      } },
   ].map(({ id, tool, risk, input, modeGate, legacyCommand, ui }) => defineOp({
     id: `delegation.${id}`, summary: D(id, 'summary'), risk,
     ...(risk === 'read' ? { output: z.unknown() } : { riskReason: id === 'taskCancel'

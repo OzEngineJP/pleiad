@@ -30,10 +30,10 @@ import { ACK_PHRASE, BARGE_IN, CALL_LIMIT_MINUTES, DAILY_LIMIT_MINUTES, NARRATIO
 
 export const BINARY_AUDIO = 1;
 const IDLE_END_MS = 10 * 60_000;   // 聞き取った言葉も読み上げも無いまま、つけっぱなしで放っておかれた通話はこの時間で終える
-const TICK_MS = 5000;
+const VOICE_TICK_MS = 5000;
 const MAX_JSON_BYTES = 64 * 1024;
 const HELD_MAX = 40;       // 止めている間に届いた文を、続きを読むために覚えておく数（1 ターンの読み上げの上限 1500 字に対して十分）
-const WAIT_TICK_MS = 250;  // 受け取りの一言・待ちの実況の時計（一言は 1.5 秒後なので、TICK_MS（5 秒）とは別に細かく回す）
+const WAIT_TICK_MS = 250;  // 受け取りの一言・待ちの実況の時計（一言は 1.5 秒後なので、VOICE_TICK_MS（5 秒）とは別に細かく回す）
 
 /** 中継（kind: 'plus'）の、通話を終える誤り（VoiceHttpError.code） */
 const FATAL_UPSTREAM = new Set(['credit_exhausted', 'not_plus', 'account_disabled']);
@@ -53,7 +53,7 @@ const targetOf = (raw) => {
  * @param {(line: string, fields?: object) => void} [d.log]
  * @param {{ stt?: object, tts?: object }} [d.clients]  テスト用の差し替え
  */
-export function createVoiceSession({ send, sendBinary, close, hello, log = () => {}, now = Date.now, clients = {}, idleEndMs = IDLE_END_MS, tickMs = TICK_MS, waitTickMs = WAIT_TICK_MS, onTarget = () => {} }) {
+export function createVoiceSession({ send, sendBinary, close, hello, log = () => {}, now = Date.now, clients = {}, idleEndMs = IDLE_END_MS, tickMs = VOICE_TICK_MS, waitTickMs = WAIT_TICK_MS, onTarget = () => {} }) {
   let ctx = null;            // hello で引いたもの
   let stt = null, speaker = null, reader = null;
   let wait = null, waitTimer = null;   // 受け取りの一言・待ちの実況（設定でどちらもオフ・辞書が無ければ null）

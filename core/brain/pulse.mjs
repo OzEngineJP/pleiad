@@ -51,7 +51,7 @@ export const PULSE_CEIL_MS = 60 * 60_000;
  * 固い下限はこれ 1 つ。12/3 の暴走（約 15 時間で引き継ぎ 142 回・投稿 11 回）を、② の判断がどう転んでも 1 時間に 1 回までに抑える。値は間隔の上限と同じ
  */
 export const SELF_HANDOFF_GAP_MS = PULSE_CEIL_MS;
-export const TICK_MS = 15_000;
+export const PULSE_TICK_MS = 15_000;
 const SCAN_LIMIT = 100;
 const THREAD_LIMIT = 30;
 const EVENTS_MAX = 30;
@@ -103,7 +103,7 @@ export function pickHome(bot, list) {
   return chosen ?? list.filter((c) => usable(c) && c.members?.includes(bot.id)).sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))[0] ?? null;
 }
 
-export function createPulse({ dataDir, brain, channels, bots, host, dispatch, memory = null, clock, now = () => clock.now(), ask = null, floorMs = PULSE_FLOOR_MS, tickMs = TICK_MS, everyMs = null } = {}) {
+export function createPulse({ dataDir, brain, channels, bots, host, dispatch, memory = null, clock, now = () => clock.now(), ask = null, floorMs = PULSE_FLOOR_MS, tickMs = PULSE_TICK_MS, everyMs = null } = {}) {
   const enablement = host.botEnablement;
   let timer = null;
   let closed = true;

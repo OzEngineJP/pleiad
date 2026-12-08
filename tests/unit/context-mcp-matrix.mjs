@@ -125,6 +125,36 @@ export default async function (t) {
     const again = calls; await r2.refresh();
     t.ok('読めてから 5 分は、開くたびに読み直さない', calls === again, calls);
 
+    // --- 接続状況が埋まるのを、時間の見込みではなく状態の変化で待つ（遅い PC で、空・pending のまま「未接続」に見えないこと）
+    {
+      const { probeClaudeConnectors, setClaudeSdkForTest } = await import('../../core/backends/claude.mjs');
+      // 起動直後は空 → pending → 接続済み、と埋まっていく CLI。何回目の問い合わせで埋まるかを変えて、時間では決まらないことを見る
+      const slowCli = fillsAt => { let n = 0; return {
+        executable: () => 'fake-claude', resolveSettings: async () => ({ sources: [] }),
+        query: () => ({
+          initializationResult: async () => ({}), close() {},
+          mcpServerStatus: async () => { n++; return n < fillsAt - 1 ? [] : n < fillsAt ? [{ name: 'claude.ai Slack', status: 'pending' }, { name: 'claude.ai Gmail', status: 'connected' }] : [{ name: 'claude.ai Slack', status: 'connected' }, { name: 'claude.ai Gmail', status: 'connected' }, { name: 'plain', status: 'connected' }]; },
+        }),
+      }; };
+      for (const fillsAt of [3, 12]) {
+        const restore = setClaudeSdkForTest(slowCli(fillsAt));
+        try {
+          const list = await probeClaudeConnectors({});
+          t.ok(`接続状況が ${fillsAt} 回目の問い合わせで埋まる CLI でも、埋まるまで待ち、pending のコネクターを返さない`,
+            list.map(c => `${c.name}:${c.status}`).join() === 'Gmail:connected,Slack:connected', JSON.stringify(list));
+        } finally { restore(); }
+      }
+      // 埋まる合図が来ないときの保険: 時間切れ（取れた分を返す・失敗にはしない）と、止められたらすぐ戻ること
+      const { waitConnectorsSettled, CONNECTOR_SETTLE_MAX_MS } = await import('../../core/context-claude-extras.mjs');
+      let clock = 0, polls = 0;
+      const stuck = await waitConnectorsSettled(async () => { polls++; return [{ name: 'claude.ai Slack', status: 'pending' }]; }, { now: () => clock, sleep: async ms => { clock += ms; } });
+      t.ok('合図が来ないときは、保険の時間（CONNECTOR_SETTLE_MAX_MS）で切って、そこまでに見えた分を返す',
+        stuck.length === 1 && stuck[0].status === 'pending' && clock >= CONNECTOR_SETTLE_MAX_MS && polls > 2, `clock=${clock} polls=${polls}`);
+      const ac = new AbortController(); ac.abort(); polls = 0;
+      await waitConnectorsSettled(async () => { polls++; return []; }, { signal: ac.signal });
+      t.ok('止められたら、待たずに 1 回読んで戻る', polls === 1, polls);
+    }
+
     // --- NEW-3: ログインが必要なコネクター（実機の状態は needs-auth）を名前と一緒に覚える。古い覚えの形（名前の配列だけ）も読む
     const authFile = path.join(tmp, 'claude-connectors-auth.json');
     const ra = createConnectorReader({ file: authFile, probe: async () => connectorList([{ name: 'claude.ai Slack', status: 'connected' }, { name: 'claude.ai Gmail', status: 'needs-auth' }, { name: 'plain', status: 'connected' }]) });

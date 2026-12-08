@@ -8,7 +8,7 @@ import { createV2Protocol } from './opencode-v2.mjs';
 import { opencodeRelay } from '../opencode-relay.mjs';
 import {t} from '../i18n.mjs';
 
-const START_TIMEOUT_MS = Number(process.env.PLEIAD_OPENCODE_START_MS) || 60_000;
+const OPENCODE_START_TIMEOUT_MS = Number(process.env.PLEIAD_OPENCODE_START_MS) || 60_000;
 const REQUEST_TIMEOUT_MS = 120_000;
 export function startupUrl(line) {
   let parsed;try {parsed=JSON.parse(line);}catch{return null;}
@@ -76,7 +76,7 @@ export function createOpencodeServer({ command, env=async()=>({}), beforeStart=(
         heldChild=h;
         // .cmd の包みは解いた形で起こす。解けない argv（試験の差し替え）はそのまま渡す（保持役の口が起こせなければ exit で返る）
         const target=directCommand(argv) ?? { command: argv[0], args: argv.slice(1) };
-        base=await h.spawn({command:target.command,args:[...target.args,...args],env:childEnv,cwd:process.cwd(),timeoutMs:START_TIMEOUT_MS});
+        base=await h.spawn({command:target.command,args:[...target.args,...args],env:childEnv,cwd:process.cwd(),timeoutMs:OPENCODE_START_TIMEOUT_MS});
         servedOrigin=await origin();
         h.setServer({protocol:2,base,auth,origin:servedOrigin,secret:extra.PLEIAD_OPENCODE_SECRET??null,...(account?{account}:{})});
         h.onGone(exit=>{if(heldChild===h)lost(exit.code ?? exit.signal ?? exit.error);});
@@ -96,7 +96,7 @@ export function createOpencodeServer({ command, env=async()=>({}), beforeStart=(
             if(buffer.length>64*1024)return finish(new Error('OpenCode startup notification is too large'));
             let at;while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at).trim();buffer=buffer.slice(at+1);const url=startupUrl(line);if(url)return finish(null,url);}
           };
-          const timer=setTimeout(()=>finish(new Error(`OpenCode did not start in ${START_TIMEOUT_MS}ms`)),START_TIMEOUT_MS);timer.unref?.();
+          const timer=setTimeout(()=>finish(new Error(`OpenCode did not start in ${OPENCODE_START_TIMEOUT_MS}ms`)),OPENCODE_START_TIMEOUT_MS);timer.unref?.();
           child.stdout.on('data',look);child.once('error',onError);child.once('exit',onExit);
         });
         child.stdout.on('data',()=>{});
@@ -130,7 +130,7 @@ export function createOpencodeServer({ command, env=async()=>({}), beforeStart=(
     stream?.abort();const ac=new AbortController();stream=ac;
     let connected=false;
     return new Promise((ready,reject)=>{
-      const startup=setTimeout(()=>{if(!connected){ac.abort();reject(new Error('OpenCode event stream did not connect'));}},START_TIMEOUT_MS);startup.unref?.();
+      const startup=setTimeout(()=>{if(!connected){ac.abort();reject(new Error('OpenCode event stream did not connect'));}},OPENCODE_START_TIMEOUT_MS);startup.unref?.();
       void (async()=>{
         while(!ac.signal.aborted&&base) {
           try {

@@ -7,11 +7,11 @@ const AT_BOTTOM = 40;   // 末尾と見なす距離（px）
 /**
  * log をスクロールする会話欄として、末尾への追従を 2 つ作る。
  *   followBottom(ms) … 出来事のあと、ms の間だけ末尾に付いていく（重ねて呼ぶと期限を延ばす）
- *   scrollToEnd()    … 末尾へ送り、高さが落ち着くまで（3 コマ変わらない・最長 60 コマ）合わせ直す
+ *   scrollToEnd()    … 末尾へ送り、高さが落ち着くまで（既定は 3 コマ変わらない・最長 60 コマ）合わせ直す
  *   stop()           … どちらもやめる（会話を切り替える・閉じるとき）
  * 追従の繰り返しは 1 本ずつ。利用者が触れたらやめる
  */
-export function createScrollFollow(log, { atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < AT_BOTTOM } = {}) {
+export function createScrollFollow(log, { atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < AT_BOTTOM, calmFrames = 3, maxFrames = 60 } = {}) {
   let following = null, settling = null;
 
   /**
@@ -55,10 +55,10 @@ export function createScrollFollow(log, { atBottom = () => log.scrollHeight - lo
     const tick = () => {
       if (run.signal.aborted) return;
       if (log.scrollTop < lastTop - 2) return run.abort();
-      if (++frames > 60) return run.abort();
+      if (++frames > maxFrames) return run.abort();
       const height = log.scrollHeight;
       if (height !== last || !atBottom()) { log.scrollTop = height; last = height; calm = 0; }
-      else if (++calm >= 3) return run.abort();
+      else if (++calm >= calmFrames) return run.abort();
       lastTop = log.scrollTop;
       requestAnimationFrame(tick);
     };

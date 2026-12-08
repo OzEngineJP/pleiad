@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { bootEnv } from '../boot-env.mjs';
 import { directCommand } from '../cli-installation.mjs';
 import { holderLink } from '../holder/link.mjs';
+import { KEEP_MS } from '../process.mjs';
 import { LABEL_MAX_BYTES } from '../holder/protocol.mjs';
 import { ADOPT_TURN_MARK, registerChildExpander } from '../adopt.mjs';
 import { writeAtomic } from '../atomic-file.mjs';
@@ -21,8 +22,6 @@ import { startupUrl } from './opencode-server.mjs';
 
 export const OPENCODE_CHILD = 'opencode-server';
 export const OPENCODE_LABEL_KIND = 'opencode-server';
-/** 親が居ない状態が続いたとき、保持役が OpenCode を止めるまで（codex-held.mjs と同じ。引き継ぎ・落ちた後の起こし直しよりずっと長く、Pleiad を閉じた後に残り続けない長さ） */
-const KEEP_MS = 10 * 60_000;
 const ENV_FILE = /^opencode-env-[0-9a-f-]+\.json$/;
 const TEMP_FILE = /^opencode-env-[0-9a-f-]+\.json\.[0-9a-f-]+\.tmp$/;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

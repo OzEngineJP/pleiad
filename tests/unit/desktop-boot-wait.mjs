@@ -13,7 +13,7 @@ export const title = '起動でサーバーの ready を待つ: 遅いときは�
 
 const require = createRequire(import.meta.url);
 const { waitForServerReady, SLOW_NOTICE_MS, BOOT_LIMIT_MS } = require('../../desktop/boot-wait.cjs');
-const { START_TIMEOUT_MS } = require('../../desktop/server-boot.cjs');
+const { SERVER_START_TIMEOUT_MS } = require('../../desktop/server-boot.cjs');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function clock() {
@@ -61,8 +61,8 @@ function setup({ connect = null, choices = [], limitMs = 600_000 } = {}) {
 }
 
 export default async function (t) {
-  t.ok('既定: 知らせは 60 秒、上限はパイプの経路の上限（server-boot.cjs）より後', SLOW_NOTICE_MS === 60_000 && BOOT_LIMIT_MS > START_TIMEOUT_MS && START_TIMEOUT_MS >= 5 * 60_000,
-    JSON.stringify({ SLOW_NOTICE_MS, BOOT_LIMIT_MS, START_TIMEOUT_MS }));
+  t.ok('既定: 知らせは 60 秒、上限はパイプの経路の上限（server-boot.cjs）より後', SLOW_NOTICE_MS === 60_000 && BOOT_LIMIT_MS > SERVER_START_TIMEOUT_MS && SERVER_START_TIMEOUT_MS >= 5 * 60_000,
+    JSON.stringify({ SLOW_NOTICE_MS, BOOT_LIMIT_MS, SERVER_START_TIMEOUT_MS }));
   {
     // 前の固定の上限（60 秒）を越えて 63 秒で ready が届く（今回の更新の直後の起動の速さ）
     const s = setup();
