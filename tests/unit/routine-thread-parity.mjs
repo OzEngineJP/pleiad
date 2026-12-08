@@ -6,7 +6,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { isChannelThreadConversation, isThreadOrDmConversation } from '../../core/channels/types.mjs';
-import { todoScopeOf, channelThreadScopes } from '../../core/bots/todo-scope.mjs';
+import { sidebarRows, inChannelThread } from '../../web/sidebar-rows.mjs';
+import { todoScopeOf,channelThreadScopes } from '../../core/bots/todo-scope.mjs';
 import { createTodos } from '../../core/todos.mjs';
 import { createDispatcher } from '../../core/bots/dispatch.mjs';
 import { createDb, dbPath, openRaw, sessionTable, todoTable } from '../../core/db.mjs';
@@ -40,6 +41,38 @@ export default async function (t) {
 
   t.ok('チャンネルを消すときに消す持ち主に、ルーティンのスレッドも入る（試しの実行・別のチャンネルは入れない）',
     JSON.stringify(channelThreadScopes([{ bot: S.thread }, { bot: S.routine }, { bot: S.dry }, { bot: { ...S.routine, channelId: 'c2' } }, { bot: S.dm }], 'c1')) === JSON.stringify(['b1:p_rt', 'b1:p_th']));
+
+  // ---- サイドバー（web）: スレッドのある会話はスレッドの行だけ。スレッドの無い会話は今までどおり Bots の行
+  t.ok('web の写しの判定が core の isChannelThreadConversation と一致する（全パターン）',
+    Object.values(S).concat([null, undefined, { ...S.routine, channelId: null }, { ...S.thread, threadId: null }, { botId: 'b1', kind: 'other', channelId: 'c1', threadId: 'p' }])
+      .every((sb) => inChannelThread(sb) === isChannelThreadConversation(sb)));
+  {
+    const sessions = [
+      { id: 's_th', bot: S.thread, lastModified: 3 },
+      { id: 's_rt', bot: S.routine, lastModified: 2, cwd: '/w' },
+      { id: 's_dry', bot: S.dry, lastModified: 1 },
+      { id: 's_dm', bot: S.dm, lastModified: 1 },
+    ];
+    const threads = [
+      { channelId: 'c1', threadId: 'p_th', sessions: { b1: 's_th' }, bots: ['b1'], title: '人のスレッド' },
+      { channelId: 'c1', threadId: 'p_rt', sessions: { b1: 's_rt' }, bots: ['b1'], title: 'ルーティンのスレッド' },
+    ];
+    const rows = (extra) => sidebarRows({ sessions, threadIndex: { threads }, runningIds: new Set(), waitingIds: new Set(), bgWaiting: new Map(), ...extra }, sessions, () => false);
+    const waiting = rows({ waitingIds: new Set(['s_th', 's_rt', 's_dry', 's_dm']) });
+    t.ok('あなた待ちのとき、Bots の行（listed）に出るのはスレッドの無い会話（試しの実行・DM）だけ。ルーティンのスレッドは二重に出ない',
+      JSON.stringify(waiting.listed.map((s) => s.id).sort()) === JSON.stringify(['s_dm', 's_dry']), JSON.stringify(waiting.listed.map((s) => s.id)));
+    const byThread = Object.fromEntries(waiting.threadRows.map((r) => [r.thread.threadId, r.id]));
+    t.ok('そのあなた待ちは、人のスレッドもルーティンのスレッドも、スレッドの行の印で出る',
+      waiting.waitingIds.has(byThread.p_th) && waiting.waitingIds.has(byThread.p_rt));
+    const running = rows({ runningIds: new Set(['s_rt']) });
+    t.ok('ルーティンのスレッドの走りはスレッドの行へ、人のスレッドは走っていない',
+      running.runningIds.has(`thread:c1:p_rt`) && !running.runningIds.has(`thread:c1:p_th`));
+    const behind = rows({ bgWaiting: new Map([['s_rt', 2]]), runningIds: new Set(['s_rt']) });
+    t.ok('ルーティンのスレッドの裏の作業はスレッドの行の衛星になる（DM の行にはしない）',
+      behind.bgWaiting.get('thread:c1:p_rt') === 2 && behind.dmRows.length === 0);
+    const unread = sidebarRows({ sessions, threadIndex: { threads: [{ ...threads[1], unread: true }] }, runningIds: new Set(), waitingIds: new Set(), bgWaiting: new Map() }, sessions, () => false);
+    t.ok('未読もスレッドの行の印', unread.unreadIds.has('thread:c1:p_rt'));
+  }
 
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'routine-thread-parity-'));
   const opened = [];
