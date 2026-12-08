@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 
+// Plus へ配る束（/static-bundle）の gzip の上限は、初期基準（6a840fad1）の何倍までか。
+// 1.1 は 12/8 の夜に越えた（2,445,347 B / 基準 2,206,750 B = 1.108）。12/7→12/8 の増えた 18.5 kB は、
+// 中断の確かめ・スレッドを開く時の合わせ直し・委譲の設定・bot の休憩の画面と、リリースノートの追記だけで、
+// 新しい依存は入っていない。意図した機能の分なので 1.15 に取り直した（上限は約 2,537 kB）。
+export const STATIC_GZIP_LIMIT_RATIO = 1.15;
+
 function stats(numbers) {
   const sorted = [...numbers].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
@@ -158,7 +164,7 @@ export function compareResults(baselines, previous, candidates, calibration, cal
   for (const run of baselines.slice(1)) assert.deepEqual(run.sizes, bundles.baseline, 'baseline startup assets differ between runs');
   for (const run of candidates.slice(1)) assert.deepEqual(run.sizes, bundles.candidate, 'candidate startup assets differ between runs');
   if (bundles.candidate.initialJs - bundles.baseline.initialJs > 100 * 1024) failures.push({ name: 'initial JS gzip increment', ...bundles });
-  if (bundles.candidate.staticGzip > bundles.baseline.staticGzip * 1.1) failures.push({ name: 'static bundle gzip increment', ...bundles });
+  if (bundles.candidate.staticGzip > bundles.baseline.staticGzip * STATIC_GZIP_LIMIT_RATIO) failures.push({ name: 'static bundle gzip increment', ...bundles });
   return {
     baseline: first.commit, reference: reference[0].commit, candidate: candidates[0].commit,
     iterationsPerVersion,
