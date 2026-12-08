@@ -53,6 +53,9 @@ export const DATA_WRITES = [
   { file: 'core/review-mode.mjs', sites: 1, targets: [
     { name: 'review-data.json', limit: '固定（{ review, createdAt }）', reason: '審査モードの置き場の印。空の置き場に起動のとき 1 回だけ書く' },
   ] },
+  { file: 'core/cli-installation.mjs', sites: 2, targets: [
+    { name: 'codex-cli-versions.json', limit: 'CODEX_CACHE_ENTRIES_MAX=100 件（書くとき新しい方だけ残す）。1 件はパス・版・更新日時の数行', reason: 'Codex の実行ファイルの版の読み取りの覚え。--version を毎回走らせないため、パスと更新日時をキーに残す。壊れても読み直すだけで、消してよい' },
+  ] },
   { file: 'core/data-lock.mjs', sites: 1, targets: [
     { name: 'pleiad.lock', limit: '固定の小ささ（PID・トークン・時刻）', reason: 'データ置き場をプロセス単位で排他するロックファイル。終了で消す' },
   ] },
