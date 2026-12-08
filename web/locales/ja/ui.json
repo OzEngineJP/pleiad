@@ -180,6 +180,7 @@
       "moveDownShort": "下へ",
       "close": "閉じる",
             "accountReach": "アカウントの範囲なので、Plus の同期でほかの PC のエージェントにも届きます",
+      "hostOnlyInstruction": "この PC だけの指示です。切り替えは「この PC」の範囲で行います",
       "accountUnsupported": "外部 MCP と Hooks は、この PC とフォルダーで設定します",
       "hostOverrideOn": "この PC では入にしています",
       "hostOverrideOff": "この PC では切にしています",

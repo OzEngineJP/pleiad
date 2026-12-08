@@ -194,7 +194,7 @@ test('指示: アカウントの範囲では、この PC の上書きを除い�
   expect(container.querySelector('[data-id="u"]')?.textContent).toContain('context.ply.badge.modified');
 });
 
-test('指示: アカウントの範囲では書き込みに scope account を付け、この PC だけの custom 行は出さない', async () => {
+test('指示: アカウントの範囲では書き込みに scope account を付け、この PC だけの custom は非活性で出す', async () => {
   band.current = ACCOUNT;
   const state = { ...plyState, items: [
     { ...plyState.items[0], id: 'a', name: 'アカウントの決まり', layer: { account: true, host: false } },
@@ -203,9 +203,32 @@ test('指示: アカウントの範囲では書き込みに scope account を付
   const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
   const { container } = render(<InstructionsSettings source={source} />);
   await screen.findByText('アカウントの決まり');
-  expect(container.textContent).not.toContain('この PC だけの決まり');
+  const hostRow = container.querySelector('[data-id="h"]') as HTMLElement;
+  expect(hostRow.textContent).toContain('この PC だけの決まり');
+  expect(hostRow.textContent).toContain('pattern.scope.host');
+  const hostSwitch = hostRow.querySelector('.cx-sw') as HTMLElement;
+  expect(hostSwitch.getAttribute('aria-disabled')).toBe('true');
+  expect(hostSwitch.getAttribute('data-tip')).toBe('settings.plugins.hostOnlyInstruction');
+  expect([...hostRow.querySelectorAll('.tmove .tbtn')].every(b => (b as HTMLButtonElement).disabled)).toBe(true);
+  fireEvent.click(hostSwitch);
+  expect(request.mock.calls.some(c => c[0] === 'setPlyInstructions' && c[1]?.id === 'h')).toBe(false);
+  fireEvent.click(hostRow.querySelector('.cx-open') as HTMLElement);
+  expect(hostRow.parentElement?.textContent).not.toContain('context.ply.edit');
   fireEvent.click(container.querySelector('[data-id="a"] .cx-sw') as HTMLElement);
   await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'a', on: false, scope: 'account' }));
+});
+
+test('指示: この PC だけの custom は、この PC の範囲ではそのまま切り替えられる', async () => {
+  band.current = HOST;
+  const custom = { ...plyState.items[0], id: 'h', name: 'この PC だけの決まり', tag: 'custom' as const, layer: { account: false, host: true } };
+  const state = { ...plyState, items: [custom] };
+  const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText('この PC だけの決まり');
+  const hostSwitch = container.querySelector('[data-id="h"] .cx-sw') as HTMLElement;
+  expect(hostSwitch.getAttribute('aria-disabled')).toBeNull();
+  fireEvent.click(hostSwitch);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'h', on: false, scope: 'host' }));
 });
 
 test('指示: custom の切り替えはアカウントでは account の層、この PC では host の層へ書く。フォルダーでは切り替えない', async () => {

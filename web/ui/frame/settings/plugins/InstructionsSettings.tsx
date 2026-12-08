@@ -52,17 +52,18 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
     if (!next.delete(id)) next.add(id);
     return next;
   });
-  // アカウントの範囲では、この PC だけの custom 行は編集できないので出さない（既定とアカウントの行は残す）
-  const visibleItems = data?.items.filter(i => place.scope !== 'account' || i.tag !== 'custom' || i.layer?.account) ?? [];
+  // アカウントの範囲でも、この PC だけの custom 行は一覧に出す。アカウントの層へは書けないので非活性にする
+  const visibleItems = data?.items ?? [];
   const accountView = place.scope === 'account';
   // アカウントの範囲では、この PC の上書き（from.on が host）を除いたアカウントの層の値を見せる。
   // アカウントの層の値は API の layer.accountOn（アカウントに行が無い・古いサーバーのときは重ねた値）
   const hostOverride = (i: Item) => accountView && Boolean(i.layer?.account) && i.layer?.from?.on === 'host';
   const accountOn = (i: Item) => (accountView && typeof i.layer?.accountOn === 'boolean' ? i.layer.accountOn : i.on);
+  const hostOnlyCustom = (i: Item) => accountView && i.tag === 'custom' && !i.layer?.account;
   // アカウントの範囲では、アカウントの層が内容を書き換えた既定の行だけ「編集済み」「既定に戻す」を出す
   const modifiedHere = (i: Item) => Boolean(i.modified) && (!accountView
     || ['name', 'body', 'target', 'agents'].some(f => i.layer?.from?.[f] === 'account'));
-  const movable = visibleItems.filter(i => i.tag !== 'linked');
+  const movable = visibleItems.filter(i => i.tag !== 'linked' && !hostOnlyCustom(i));
   const move = (id: string, by: number) => {
     const ids = movable.map(i => i.id);
     const from = ids.indexOf(id);
@@ -100,6 +101,8 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
         const on = accountOn(item);
         const off = !on || (linked && !data.routing);
         const override = hostOverride(item);
+        const hostOnly = hostOnlyCustom(item);
+        const hostOnlyTip = hostOnly ? t('settings.plugins.hostOnlyInstruction') : '';
         const badge = item.tag === 'default'
           ? (modifiedHere(item) ? t('context.ply.badge.modified') : t('context.ply.badge.default'))
           : linked ? t('context.ply.badge.linked') : '';
@@ -111,19 +114,19 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
           <div className={`cx-row ag${off ? ' off' : ''}`} data-id={item.id}>
             <Button className="cx-open" aria-expanded={open} onClick={() => toggleOpen(item.id)}>
               <span className="t">
-                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}{item.layer?.account && <span className="cbadge">{t('pattern.scope.account')}</span>}</span>
+                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}{item.layer?.account && <span className="cbadge">{t('pattern.scope.account')}</span>}{hostOnly && <span className="cbadge" data-tip={hostOnlyTip} title={hostOnlyTip}>{t('pattern.scope.host')}</span>}</span>
                 <span className="p">{sub}</span>
               </span>
             </Button>
             {!readOnly && !linked && <span className="tmove">
-              <Button className="tbtn" disabled={index <= 0} aria-label={t('settings.plugins.moveUp', { name: item.name })}
+              <Button className="tbtn" disabled={hostOnly || index <= 0} aria-label={t('settings.plugins.moveUp', { name: item.name })}
                 title={t('settings.plugins.moveUpShort')} onClick={() => move(item.id, -1)}>↑</Button>
-              <Button className="tbtn" disabled={index < 0 || index >= movable.length - 1}
+              <Button className="tbtn" disabled={hostOnly || index < 0 || index >= movable.length - 1}
                 aria-label={t('settings.plugins.moveDown', { name: item.name })} title={t('settings.plugins.moveDownShort')}
                 onClick={() => move(item.id, 1)}>↓</Button>
             </span>}
             {linked ? <span className="cx-sw0" aria-hidden="true" /> : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'}
-              name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : null}
+              name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : hostOnly ? hostOnlyTip : null}
               onToggle={() => void change({ action: 'toggle', id: item.id, on: !on })} />}
             <AgentStrip name={item.name}>
               {data.agents.map(a => {
@@ -131,6 +134,8 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
                   cell={{ locked: true, on: Boolean(data.routing), reason: 'linked' }} />;
                 if (!on) return <AgentChip key={a.id} agent={a.id} cell={null} name={item.name} />;
                 const has = item.agents.includes(a.id);
+                if (hostOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
+                  cell={{ locked: true, on: has, reason: 'readOnly', tip: hostOnlyTip }} />;
                 if (readOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
                   cell={{ locked: true, on: has, reason: 'readOnly', tip: t('settings.plugins.pcWide') }} />;
                 return <AgentChip key={a.id} agent={a.id} name={item.name} cell={{ on: has }}
@@ -142,7 +147,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
             <MarkdownContent className="body" source={item.body} translate={t} />
             <div className="acts">
               {linked && <Button className="cx-link" onClick={() => source.openDelegation?.()}>{t('context.ply.gotoDelegation')}</Button>}
-              {!linked && !readOnly && <>
+              {!linked && !readOnly && !hostOnly && <>
                 <Button className="btn btn-quiet" onClick={() => setDraft({ id: item.id, name: item.name, body: item.body, target: item.target, agents: [...item.agents] })}>{t('context.ply.edit')}</Button>
                 {item.tag === 'default' && modifiedHere(item) && <Button className="btn" onClick={() => void change({ action: 'reset', id: item.id })}>{t('context.ply.reset')}</Button>}
                 {item.tag === 'custom' && (place.scope === 'account' || !item.layer?.account) && <Button className="btn" onClick={() => askDelete(item.id)}>{armed === item.id ? t('context.ply.deleteConfirm') : t('context.ply.delete')}</Button>}
