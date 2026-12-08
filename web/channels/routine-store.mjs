@@ -1,7 +1,9 @@
 // ルーティンの一覧の写し。脇（sidebar.mjs）・チャンネルの見出しの［ルーティン n］（feed.mjs）・bot のページ・編集のシートが同じものを読む。
-// host ごとに 1 つ（getRoutineStore(host)）。読むのは routines.list、更新は出来事 routinesChanged（routine-sheet.mjs の onEvent が当てる）。
+// host ごとに 1 組を持ち、その中をホスト ID ごとに分ける（getRoutineStore(host, hostId)）。手元とほかのホストの一覧は混ぜない。
+// 読むのはそのホストの routines.list、更新は出来事 routinesChanged（routine-sheet.mjs の onEvent が当てる）。
 // routines.* の操作が無い版（R1 より前）や接続の前は、読めなくても黙って空のまま（次の出来事で読み直す）。
 import { listOf, applyChange } from './routine-model.mjs';
+import { hostStatusText } from '../workspace-hosts.mjs';
 
 const stores = new WeakMap();
 const RELOAD_WAIT_MS = 250;      // 出来事が続けて来たら 1 回にまとめて読み直す（nextAt は読み直しで新しくなる）
@@ -9,14 +11,57 @@ const ROUTINE_LABEL_TICK_MS = 60_000;          // 「今日 23:00」「明日 9:
 // 読めなかったときの待ち（ms）。操作が無い版・まだつながっていない間に、出来事のたびに呼び続けないため。使い切ったら最後の長さの間は出来事でも読み直さない
 const BACKOFF_MS = Object.freeze([300, 1000, 2000, 4000, 8000, 16000, 30000]);
 
-export function getRoutineStore(host) {
-  let store = stores.get(host);
-  if (!store) { store = createRoutineStore(host); stores.set(host, store); }
+/** 画面で使うホスト ID を store の鍵に揃える。手元の実 ID と 'local' は同じ鍵 */
+export function normalizeRoutineHost(host, hostId) {
+  if (!hostId || hostId === 'local') return 'local';
+  const own = typeof host?.ownHostId === 'function' ? host.ownHostId() : host?.ownHostId;
+  return own && hostId === own ? 'local' : hostId;
+}
+
+/** routines.* と、その一覧に必要な channels/bots の読み込みを、指定したホストへ送る */
+export function invokeRoutineHost(host, hostId, op, args = {}) {
+  const at = normalizeRoutineHost(host, hostId);
+  if (at === 'local') return (host.invokeBase ?? host.invoke)(op, args);
+  if (typeof host.invokeOn === 'function') return host.invokeOn(at, op, args);
+  if (host.hostConnections) return host.hostConnections.hostConnection(at).request(op, args);
+  return Promise.reject(new Error(`No remote transport for host "${at}"`));
+}
+
+/** ホストの口の状態（手元は画面全体の接続が持つので、ここでは ready とみなす） */
+export function routineHostState(host, hostId) {
+  const at = normalizeRoutineHost(host, hostId);
+  if (at === 'local') return 'ready';
+  const state = host.hostStateOf?.(at) ?? host.hostConnections?.hostStateIfOpen?.(at);
+  if (state) return state;
+  // 状態を読む口の無い呼び出し側（テスト・古い部品）は、届くかどうかを操作の応答に任せる
+  return host.hostStateOf || host.hostConnections?.hostStateIfOpen ? 'offline' : 'ready';
+}
+
+/** 使えない理由（ホバーの title）。使えるときは空 */
+export function routineHostUnavailable(host, hostId) {
+  const state = routineHostState(host, hostId);
+  return state === 'ready' ? '' : hostStatusText(state);
+}
+
+export function getRoutineStore(host, hostId = 'local') {
+  const at = normalizeRoutineHost(host, hostId);
+  let byHost = stores.get(host);
+  if (!byHost) stores.set(host, byHost = new Map());
+  let store = byHost.get(at);
+  if (!store) { store = createRoutineStore(host, { hostId: at }); byHost.set(at, store); }
   return store;
 }
 
-/** @param {{ now?: () => number, backoff?: number[] }} [opts]  テストが時計と待ちを差し替える */
-export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS } = {}) {
+/** 出来事を、届いたホストの store だけへ渡す。hostId の無い出来事は手元 */
+export function routineStoreEvent(host, ev) {
+  if (!ev) return;
+  const at = normalizeRoutineHost(host, ev.hostId);
+  stores.get(host)?.get(at)?.onEvent(ev);
+}
+
+/** @param {{ now?: () => number, backoff?: number[], hostId?: string }} [opts]  テストが時計と待ちを差し替える */
+export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS, hostId = 'local' } = {}) {
+  const at = normalizeRoutineHost(host, hostId);
   let rows = [];
   let loaded = false, stale = true, loading = null, timer = 0, ticker = 0;
   let fails = 0, lastTry = 0;
@@ -30,7 +75,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS 
     lastTry = now();
     loading = (async () => {
       try {
-        rows = listOf(await (host.invokeBase ?? host.invoke)('routines.list', {}));
+        rows = listOf(await invokeRoutineHost(host, at, 'routines.list', {}));
         loaded = true;
         fails = 0;
         emit('load');
@@ -48,6 +93,14 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS 
   }
   const refreshSoon = () => { stale = true; clearTimeout(timer); timer = setTimeout(refresh, RELOAD_WAIT_MS); };
 
+  // 口の状態が変わったら購読側を描き直し、つながり直したホストは読み直す（store は host ごとに画面と同じ寿命）
+  if (at !== 'local') {
+    try {
+      const conn = host.hostConnections?.hostConnection?.(at);
+      conn?.onState?.(() => { if (conn.state === 'ready') refresh(); emit('host-state'); });
+    } catch { /* 口を作れないホストは操作の応答に任せる */ }
+  }
+
   const store = {
     /** 今の一覧（読み取り専用の写し） */
     list: () => rows,
@@ -55,6 +108,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS 
     forChannel: (channelId) => rows.filter((r) => r.channelId === channelId),
     forBot: (botId) => rows.filter((r) => r.botId === botId),
     get loaded() { return loaded; },
+    get hostId() { return at; },
     refresh,
     /** 一覧が変わったら呼ぶ。返り値で外す。最初の購読で一覧を読みに行き、1 分ごとの tick も流す */
     subscribe(fn) {
@@ -69,9 +123,10 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS 
     /** 編集のシートが保存・削除した結果をすぐ反映する（出来事より先に） */
     put(routine) { rows = applyChange(rows, { routine }); emit('put'); },
     drop(id) { rows = applyChange(rows, { removed: id }); emit('drop'); },
-    /** WS の出来事。routinesChanged は当てて読み直し、ほかの出来事は読めていなければ読み直す */
+    /** WS の出来事。自分のホストの routinesChanged は当てて読み直し、ほかの出来事は読めていなければ読み直す */
     onEvent(ev) {
       if (ev?.type === 'routinesChanged') {
+        if (normalizeRoutineHost(host, ev.hostId) !== at) return;
         rows = applyChange(rows, ev);
         emit('event');
         refreshSoon();

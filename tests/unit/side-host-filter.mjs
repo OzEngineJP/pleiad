@@ -314,7 +314,11 @@ export default async function (t) {
     let viewHostId = 'studio';
     const actionsForHost = createChannelActions(async (command, payload = {}) => {
       sent.push({ command, ...payload });
-      if (command === 'invoke' && payload.op === 'routines.list') return { routines: [{ id: 'r1', name: 'Daily', channelId: 'c1', paused: false }] };
+      if (command === 'invoke' && payload.op === 'routines.list') {
+        return payload.hostId === 'studio'
+          ? { routines: [{ id: 'r_remote', name: 'Studio routine', channelId: 'c2', paused: false }] }
+          : { routines: [{ id: 'r_local', name: 'Daily', channelId: 'c1', paused: false }] };
+      }
       if (command === 'invoke' && payload.op === 'channels.search') return { hits: [] };
       return {};
     });
@@ -353,13 +357,16 @@ export default async function (t) {
       document.body = prevBody;
     }
 
-    // ルーティンの読み込み・止め・投稿検索は、ほかのホストを開いていてもいつも手元（invokeBase）へ送る
+    // ルーティンの読み込みはホストごと。ほかのホストを開いていても、手元は手元・studio は studio へ送る
     viewHostId = 'studio';
     const rStore = createRoutineStore(host);
-    await rStore.refresh();
-    const listCall = sent.find((s) => s.op === 'routines.list');
-    t.ok('ルーティンの一覧読み込みは、ほかのホスト表示中でも手元へ送る',
-      Boolean(listCall) && !('hostId' in listCall) && !('hostId' in listCall.args));
+    const remoteStore = createRoutineStore(host, { hostId: 'studio' });
+    await Promise.all([rStore.refresh(), remoteStore.refresh()]);
+    const listCalls = sent.filter((s) => s.op === 'routines.list');
+    t.ok('ルーティンの一覧読み込みは手元とほかのホストで分かれ、混ざらない',
+      listCalls.some((s) => !('hostId' in s) && !('hostId' in s.args))
+      && listCalls.some((s) => s.hostId === 'studio' && !('hostId' in s.args))
+      && rStore.list()[0]?.id === 'r_local' && remoteStore.list()[0]?.id === 'r_remote', JSON.stringify(listCalls));
 
     const panel = new N('div');
     const secCh = new N('div');
@@ -389,26 +396,42 @@ export default async function (t) {
     const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
     await new Promise((r) => setTimeout(r, 20));
     const rtAddBtn = find(secRt, (n) => n.classList.contains('cs-add'));
+
+    // studio のチャンネルを見ている間: ＋は studio の channelId 付き、行の一時停止も studio へ送る
     chSide.show({ kind: 'channel', id: 'c2', hostId: 'studio' });
+    await new Promise((r) => setTimeout(r, 20));
     rtAddBtn?.dispatchEvent({ type: 'click', stopPropagation() {} });
-    chSide.show({ kind: 'channel', id: 'c1' });
-    rtAddBtn?.dispatchEvent({ type: 'click', stopPropagation() {} });
-    t.ok('ほかのホストのチャンネル表示中に脇の＋を押してもその channelId を渡さない（手元だけ渡す）',
-      openedRoutines.length === 2 && !('channelId' in openedRoutines[0]) && openedRoutines[1].channelId === 'c1',
-      JSON.stringify(openedRoutines));
-    await searchLink.searchPosts('hello');
-    const rtRow = find(secRt, (n) => n.dataset?.kind === 'routine');
-    rtRow?.treeMenu?.(0, 0);
+    const remoteRow = find(secRt, (n) => n.dataset?.kind === 'routine');
+    remoteRow?.treeMenu?.(0, 0);
     shownRoutineMenu?.find((i) => i.label === translate('channels:routines.state.pause'))?.onClick();
     await new Promise((r) => setTimeout(r, 10));
+
+    // 手元のチャンネルを見ている間: ＋は手元の channelId、行の一時停止は手元へ送る
+    chSide.show({ kind: 'channel', id: 'c1' });
+    await new Promise((r) => setTimeout(r, 20));
+    rtAddBtn?.dispatchEvent({ type: 'click', stopPropagation() {} });
+    const localRow = find(secRt, (n) => n.dataset?.kind === 'routine');
+    localRow?.treeMenu?.(0, 0);
+    shownRoutineMenu?.find((i) => i.label === translate('channels:routines.state.pause'))?.onClick();
+    await new Promise((r) => setTimeout(r, 10));
+
+    t.ok('脇の＋は開いているホストへ送り、そのホストの channelId を渡す',
+      openedRoutines.length === 2 && openedRoutines[0].hostId === 'studio' && openedRoutines[0].channelId === 'c2'
+      && !('hostId' in openedRoutines[1]) && openedRoutines[1].channelId === 'c1',
+      JSON.stringify(openedRoutines));
+    t.ok('脇のルーティン行は開いているホストの一覧だけを出す',
+      remoteRow?.dataset?.id === 'r_remote' && localRow?.dataset?.id === 'r_local',
+      JSON.stringify({ remote: remoteRow?.dataset, local: localRow?.dataset }));
+    await searchLink.searchPosts('hello');
     chSide.dispose();
     if (!prevNavigator) delete globalThis.navigator;
     const searchCall = sent.find((s) => s.op === 'channels.search');
-    const pauseCall = sent.find((s) => s.op === 'routines.pause');
-    t.ok('ほかのホスト表示中でも、脇の投稿検索とルーティンの一時停止は手元（invokeBase）へ送る',
+    const pauseCalls = sent.filter((s) => s.op === 'routines.pause');
+    t.ok('投稿検索は手元のまま、ルーティンの一時停止は行のホストへ送る',
       Boolean(searchCall) && !('hostId' in searchCall) && !('hostId' in searchCall.args)
-      && Boolean(pauseCall) && !('hostId' in pauseCall) && !('hostId' in pauseCall.args),
-      JSON.stringify({ searchCall, pauseCall }));
+      && pauseCalls.some((s) => s.hostId === 'studio' && s.args.routineId === 'r_remote')
+      && pauseCalls.some((s) => !('hostId' in s) && s.args.routineId === 'r_local'),
+      JSON.stringify({ searchCall, pauseCalls }));
   } finally {
     menuEnv.restore();
   }

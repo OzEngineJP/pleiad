@@ -85,7 +85,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   let lastView = null;
   const noteOuter = host.noteView;
   host.noteView = (view) => { lastView = view; noteOuter?.(view); };
-  const sameView = (a, b) => Boolean(a && b) && a.kind === b.kind && a.id === b.id && (a.threadId ?? null) === (b.threadId ?? null);
+  const sameView = (a, b) => Boolean(a && b) && a.kind === b.kind && a.id === b.id && (a.threadId ?? null) === (b.threadId ?? null) && (a.hostId ?? 'local') === (b.hostId ?? 'local');
   // 非同期の操作のあと画面を開く部品が、押した時から利用者が動いていないかを確かめる口。Chats へ移っていれば今の場所は無い
   host.currentView = () => tabs.tab === 'channels' && lastView ? { ...lastView } : null;
   host.isCurrentView = (view) => Boolean(view && tabs.tab === 'channels' && sameView(lastView, view));
@@ -117,9 +117,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       ? (legacyEvents ? host.noteView(beforeRoutine) : host.navigate(beforeRoutine))
       : sidebar.openDefault(),
   });
-  host.openRoutine = (detail) => detail?.routineId
-    ? host.navigate({ kind: 'routine', id: detail.routineId })
-    : routines.open(detail);
+  host.openRoutine = (detail = {}) => {
+    const hostId = typeof detail.hostId === 'string' && detail.hostId && detail.hostId !== 'local' ? detail.hostId : null;
+    if (detail.routineId) return host.navigate({ kind: 'routine', id: detail.routineId, ...(hostId ? { hostId } : {}) });
+    return routines.open({ ...detail, ...(!detail.hostId && viewHostId ? { hostId: viewHostId } : {}) });
+  };
   parts.push(routines);
 
   const each = (name, ...args) => { for (const part of parts) part[name]?.(...args); };
@@ -244,7 +246,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       if (view.kind === 'routine') {
         if (lastView?.kind !== 'routine') beforeRoutine = lastView;
         host.noteView(view);
-        await routines.open({ routineId: view.id });
+        await routines.open({ routineId: view.id, ...(typeof view.hostId === 'string' && view.hostId ? { hostId: view.hostId } : {}) });
         return revision === displayRevision && !signal.aborted ? view : false;
       }
       routines.dismiss();

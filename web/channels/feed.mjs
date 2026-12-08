@@ -245,7 +245,7 @@ export function createFeed(host) {
     members.setAttribute('aria-label', members.title);
     members.append(el('span', 'ch-av you', youInitial()), ...memberBots().map((b) => botIcon(b, 'ch-av')));
     x(members);
-    if (!ch.archivedAt && !S.hostId) x(headingButton(host, ch));   // ［ルーティン n］（W5）
+    if (!ch.archivedAt) x(headingButton(host, ch, S.hostId ?? 'local'));   // ［ルーティン n］（W5）
     if (dmBot) x(todoEntry);
     paintPlaceholder();
     composer.setDisabled(Boolean(ch.archivedAt), t('channels:feed.archived'));

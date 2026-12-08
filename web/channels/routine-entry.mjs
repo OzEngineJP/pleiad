@@ -1,8 +1,8 @@
 // ルーティンの入口の部品: 見出しの［ルーティン n］・bot のページの畳んだ行「ルーティン」・時刻と状態の言い回し。
-// シートは routine-sheet.mjs、一覧のデータは routine-store.mjs。
+// シートは routine-sheet.mjs、一覧のデータは routine-store.mjs。ホストごとの一覧を、開いている面のホストで使い分ける。
 import { el, svgEl } from '../dom.mjs';
 import { t, fmt } from '../i18n.mjs';
-import { getRoutineStore } from './routine-store.mjs';
+import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from './routine-store.mjs';
 import { foldRow } from './fold-row.mjs';
 import { dayKind, triggerText, lastFailed, sortForSide } from './routine-model.mjs';
 
@@ -33,15 +33,27 @@ export function stateText(state) {
   return state === 'failed' ? `✕ ${label}` : label;
 }
 
+const hostDetail = (hostId) => (hostId === 'local' ? {} : { hostId });
+const paintAvailability = (button, host, hostId, baseTitle = '') => {
+  const reason = routineHostUnavailable(host, hostId);
+  button.disabled = Boolean(reason);
+  if (reason) button.title = reason;
+  else if (baseTitle) button.title = baseTitle;
+  else button.removeAttribute('title');
+  return !reason;
+};
+
 // ---------------------------------------------------------------- チャンネルの見出し［ルーティン n］
 
 /**
  * チャンネルの見出しに置く［ルーティン n］。n はこのチャンネルのルーティンの数（0 なら数を付けない）。
  * 押すと、無ければ作るシート、あれば「そのルーティン… / ルーティンを作る」のメニュー（host.showMenu）。
- * 見出しが描き直されて外れたら、自分で購読をやめる
+ * 見出しが描き直されて外れたら、自分で購読をやめる。ほかのホストが届かないときは薄く押せなくし、理由を title に出す
  */
-export function headingButton(host, channel) {
-  const store = getRoutineStore(host);
+export function headingButton(host, channel, hostId = 'local') {
+  const at = normalizeRoutineHost(host, hostId);
+  const store = getRoutineStore(host, at);
+  const detailHost = hostDetail(at);
   const b = el('button', 'btn ch-routines');
   b.type = 'button';
   const count = el('span', 'rt-n');
@@ -50,18 +62,19 @@ export function headingButton(host, channel) {
     const n = store.forChannel(channel.id).length;
     count.textContent = n ? String(n) : '';
     const label = n ? t('channels:routines.headingTitle', { count: n }) : t('channels:routines.headingNone');
-    b.title = label;
+    paintAvailability(b, host, at, label);
     b.setAttribute('aria-label', n ? `${t('channels:routines.heading')} ${n}` : t('channels:routines.heading'));
   };
   const off = store.subscribe(() => { if (!b.isConnected && off) { off(); return; } paint(); });
   paint();
   b.onclick = (e) => {
+    if (b.disabled) return;
     const mine = store.forChannel(channel.id);
-    if (!mine.length) { host.openRoutine({ channelId: channel.id }); return; }
+    if (!mine.length) { host.openRoutine({ channelId: channel.id, ...detailHost }); return; }
     const r = b.getBoundingClientRect();
     host.showChannelMenu({ x: Math.round(r.left), y: Math.round(r.bottom + 4) }, [
-      ...mine.map((x) => ({ label: `${x.name}${x.paused ? ` · ${t('channels:routines.paused')}` : ''}`, onClick: () => host.openRoutine({ routineId: x.id }) })),
-      { label: t('channels:routines.new'), onClick: () => host.openRoutine({ channelId: channel.id }) },
+      ...mine.map((x) => ({ label: `${x.name}${x.paused ? ` · ${t('channels:routines.paused')}` : ''}`, onClick: () => host.openRoutine({ routineId: x.id, ...detailHost }) })),
+      { label: t('channels:routines.new'), onClick: () => host.openRoutine({ channelId: channel.id, ...detailHost }) },
     ], t('channels:routines.headingMenu', { name: channel.name }), b);
     e.stopPropagation();
   };
@@ -75,7 +88,6 @@ export function headingButton(host, channel) {
  * 置き場は web/ui/channels/BotPage.tsx が用意した #botRoutinesSlot（畳んだ行の並びの 2 番目）。routine-sheet.mjs の show(view) が差し込む
  */
 export function botBlock(host) {
-  const store = getRoutineStore(host);
   const fold = foldRow({ id: 'botRoutines', title: t('channels:routines.title') });
   const root = fold.el;
   root.classList.add('bp-routines');
@@ -85,29 +97,44 @@ export function botBlock(host) {
   add.append(glyph(PLUS), t('channels:routines.new'));
   fold.body.append(list, add);
   let botId = null, channels = new Map();
+  let hostId = 'local', store = null, offStore = null;
+  const useStore = (nextHostId) => {
+    const at = normalizeRoutineHost(host, nextHostId);
+    if (store && at === hostId) return;
+    offStore?.();
+    hostId = at;
+    store = getRoutineStore(host, at);
+    offStore = store.subscribe(() => { if (root.isConnected) paint(); });
+  };
+  useStore('local');
   const paint = () => {
     const mine = botId ? sortForSide(store.forBot(botId)) : [];
+    const reason = routineHostUnavailable(host, hostId);
     fold.setValue(mine.length ? t('channels:bot.fold.count', { n: mine.length }) : t('channels:bot.fold.none'));
     const rows = mine.map((r) => {
       const row = el('button', `bp-rt${r.paused ? ' paused' : ''}`);
       row.type = 'button';
       row.dataset.id = r.id;
+      row.disabled = Boolean(reason);
+      if (reason) row.title = reason;
       const ch = channels.get(r.channelId);
       const meta = [triggerText(r.trigger, t), ch ? `#${ch.name}` : ''].filter(Boolean).join(' · ');
       const when = r.paused ? t('channels:routines.paused') : whenText(r.nextAt);
       row.append(el('span', 'bp-rt-name', r.name), el('span', 'bp-rt-meta', meta));
       if (lastFailed(r)) row.append(el('span', 'bp-rt-fail', stateText('failed')));
       if (when) row.append(el('span', 'bp-rt-when', when));
-      row.onclick = () => host.openRoutine({ routineId: r.id });
+      row.onclick = () => { if (!row.disabled) host.openRoutine({ routineId: r.id, ...hostDetail(hostId) }); };
       return row;
     });
     list.replaceChildren(...rows);
+    add.disabled = Boolean(reason);
+    if (reason) add.title = reason;
+    else add.removeAttribute('title');
   };
-  store.subscribe(() => { if (root.isConnected) paint(); });
-  add.onclick = () => host.openRoutine({ botId });
+  add.onclick = () => { if (!add.disabled) host.openRoutine({ botId, ...hostDetail(hostId) }); };
   return {
     el: root,
-    /** bot が替わった（null なら畳む）。channels は id → Channel（名前の字に使う） */
-    setBot(id, byId) { botId = id; channels = byId ?? channels; root.hidden = !id; if (!id) root.open = false; paint(); },
+    /** bot が替わった（null なら畳む）。channels は id → Channel（名前の字に使う）。hostId はその bot のホスト */
+    setBot(id, byId, nextHostId = 'local') { useStore(nextHostId); botId = id; channels = byId ?? channels; root.hidden = !id; if (!id) root.open = false; paint(); },
   };
 }

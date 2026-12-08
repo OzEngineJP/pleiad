@@ -176,6 +176,7 @@ export function onRemoteHostMessage(hostId, m) {
       }
       return;
     }
+    if (ev.type === 'routinesChanged') return app.onEvent(savedEvent({ ...ev, hostId }), false, hostId);
     // 手元へ渡すのは会話（sessionId を持つ）のイベントだけ。prefs・remotePairing・plusStatus・usageChanged などの
     // ホスト全体のイベントは、相手のホストの値が手元の設定・承認の画面・通知を上書きするので捨てる
     if (ev.type === 'sessionsChanged' || typeof ev.sessionId !== 'string' || !ev.sessionId) return;

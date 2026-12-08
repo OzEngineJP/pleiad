@@ -5,7 +5,7 @@ import {
   KINDS, DISABLED_KINDS, defaultTrigger, defaultRoutineMode, validRoutineMode, newDraft, fromRoutine, switchKind, fieldsOf, sameDraft, validate,
   parseCron, nextCron, describeCron, nextRun, dayKind, sortForSide, lastFailed, listOf, applyChange, minutesText, triggerText, daysText, timeText,
 } from '../../web/channels/routine-model.mjs';
-import { createRoutineStore } from '../../web/channels/routine-store.mjs';
+import { createRoutineStore, getRoutineStore, routineStoreEvent } from '../../web/channels/routine-store.mjs';
 
 export const name = 'routine-sheet-model';
 export const title = 'ルーティンの編集: 検査・保存する欄・cron の見積もり・脇の並べ方・一覧の写し・入口の配線';
@@ -141,9 +141,27 @@ export default async function (t) {
   t.ok('removed・put・drop', store.list().length === 1 && store.get('r_1').name === 'a2' && store.get('r_1').nextAt === 5);
   off();
 
+  // ---- ホストごとの写し: 実 ID の手元は 'local' と同じ鍵、ほかのホストは別の一覧。出来事は届いたホストだけへ当てる
+  const scopedCalls = [];
+  const scopedHost = {
+    ownHostId: () => 'host-local',
+    invokeBase: async (op) => { scopedCalls.push(['local', op]); return { routines: [{ id: 'r_local', name: 'local' }] }; },
+    invokeOn: async (hostId, op) => { scopedCalls.push([hostId, op]); return { routines: [{ id: `r_${hostId}`, name: hostId }] }; },
+  };
+  const localStore = getRoutineStore(scopedHost, 'local');
+  const studioStore = getRoutineStore(scopedHost, 'studio');
+  t.ok('手元の実 ID は local と同じ store、ほかのホストは別の store', getRoutineStore(scopedHost, 'host-local') === localStore && studioStore !== localStore);
+  await Promise.all([localStore.refresh(), studioStore.refresh()]);
+  t.ok('一覧は混ざらない（local・studio に分かれて読む）', localStore.list().map((r) => r.id).join() === 'r_local' && studioStore.list().map((r) => r.id).join() === 'r_studio'
+    && scopedCalls.some(([h, op]) => h === 'local' && op === 'routines.list') && scopedCalls.some(([h, op]) => h === 'studio' && op === 'routines.list'), JSON.stringify(scopedCalls));
+  routineStoreEvent(scopedHost, { type: 'routinesChanged', hostId: 'studio', routine: { id: 'r_s2', name: 'remote only' } });
+  t.ok('hostId 付きの routinesChanged はそのホストだけへ当てる', studioStore.list().length === 2 && localStore.list().length === 1);
+  routineStoreEvent(scopedHost, { type: 'routinesChanged', routine: { id: 'r_l2', name: 'local only' } });
+  t.ok('hostId の無い routinesChanged は手元だけへ当てる', localStore.list().length === 2 && studioStore.list().length === 2);
+
   // ---- 配線（ソースの文字列。画面を持たないテストで、つなぎ忘れを見つける）
   const index = read('web/channels/index.mjs'), sidebar = read('web/channels/sidebar.mjs'), feed = read('web/channels/feed.mjs'), sheet = read('web/channels/routine-sheet.mjs');
-  t.ok('入口: index.mjs がルーティンの経路を開く・脇が行と＋を持つ・見出しがボタンを置く', /routines\.open\(\{ routineId: view\.id \}\)/.test(index) && /openRoutine\(\{ routineId/.test(sidebar) && /sortForSide/.test(sidebar) && /headingButton\(host, ch\)/.test(feed));
+  t.ok('入口: index.mjs がルーティンの経路を開く・脇が行と＋を持つ・見出しがボタンを置く', /routines\.open\(\{ routineId: view\.id/.test(index) && /openRoutine\(\{ routineId/.test(sidebar) && /sortForSide/.test(sidebar) && /headingButton\(host, ch/.test(feed));
   t.ok('シートは routines.* の操作だけを呼ぶ（新しい WS コマンドを足さない）', ['create', 'update', 'pause', 'resume', 'delete', 'run', 'get'].every((op) => sheet.includes(`routines.${op}`)) && !/cmd\('(?!modes)/.test(sheet.replace(/host\.cmd\('modes'/g, '')));
   t.ok('試しに動かすは dryRun: true で呼ぶ', /routines\.run', \{ routineId: id, dryRun: true \}/.test(sheet));
   t.ok('選べない種類はモデルに従う', /DISABLED_KINDS/.test(sheet));

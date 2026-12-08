@@ -1,7 +1,7 @@
 // ルーティンの編集のシート（W5。承認済みのモック 06、docs/specs/host.md「ルーティン」）。
 // 白い <dialog>#routineSheet（広い画面は浮く面、狭い画面は全画面）。いつ（毎日・毎週・間隔・cron・イベント・webhook）・
 // 誰が（bot）・どこで（チャンネル）・何を（指示）・承認モード（入力欄と同じ選択）・承認待ちの期限・［試しに動かす］［取り消す］［作る］。
-// 操作はすべて routines.* を host.invoke で呼ぶ（新しい WS コマンドは足さない）。一覧は routine-store.mjs。出来事 routinesChanged で脇・見出し・bot のページが更新される。
+// 操作はすべて routines.* を開いているホストへ呼ぶ（新しい WS コマンドは足さない）。一覧は routine-store.mjs。出来事 routinesChanged で脇・見出し・bot のページが更新される。
 //
 // 開く入口は host.openRoutine。detail: { routineId } で編集 / { channelId?, botId? } で新規。
 // 部品の口（web/channels/index.mjs）: onEvent(ev)・show(view)。show は bot のページの畳んだ行の置き場（#botRoutinesSlot）へ「ルーティン」の行を差し込む。
@@ -17,7 +17,7 @@ import { panel, renderMode, isDanger } from '../composer-controls.mjs';
 import { onlyMode } from './bot-model.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { sideChannels } from './side-model.mjs';
-import { getRoutineStore } from './routine-store.mjs';
+import { getRoutineStore, invokeRoutineHost, normalizeRoutineHost, routineHostState, routineStoreEvent } from './routine-store.mjs';
 import { glyph, CLOCK, whenText, stateText, botBlock } from './routine-entry.mjs';
 import * as M from './routine-model.mjs';
 
@@ -31,29 +31,35 @@ const message = (e) => (e && typeof e === 'object' && 'message' in e ? e.message
 const DELETE_CONFIRM_MS = 4000;
 
 export function createRoutineSheet(host, { onClose }) {
-  const store = getRoutineStore(host);
-  const invokeBase = (op, args) => (host.invokeBase ?? host.invoke)(op, args);
   let sheet = null;          // 開いているシート { onEvent(ev), focus() }
   let opening = 0;
   let routineId = null;
+  let sheetHostId = 'local';
+
+  const detailHost = (detail = {}) => normalizeRoutineHost(host, detail.hostId ?? host.viewHostId?.() ?? 'local');
 
   async function open(detail = {}) {
     // 閉じた直後（close の出来事が届く前）に次の入口が来ても、閉じたシートは「開いている」と見なさない
     const targetId = detail.routineId ?? null;
-    if (sheet?.isOpen() && routineId === targetId) { sheet.focus(); return; }
+    const at = detailHost(detail);
+    if (sheet?.isOpen() && routineId === targetId && sheetHostId === at) { sheet.focus(); return; }
+    if (at !== 'local' && routineHostState(host, at) !== 'ready') return;
     const ticket = ++opening;
     const oldSheet = sheet;
     sheet = null;
     oldSheet?.close();
-    const read = (op, args) => invokeBase(op, args).catch(() => null);
+    const invokeAt = (op, args) => invokeRoutineHost(host, at, op, args);
+    const store = getRoutineStore(host, at);
+    const read = (op, args) => invokeAt(op, args).catch(() => null);
     const [bl, cl, fresh] = await Promise.all([
       read('bots.list', {}), read('channels.list', {}),
       detail.routineId ? read('routines.get', { routineId: detail.routineId }) : null,
     ]);
     if (ticket !== opening) return;
+    sheetHostId = at;
     const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
     if (detail.routineId && !routine) return;   // 消えている
-    const made = buildSheet({ host, invokeBase, store, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
+    const made = buildSheet({ host, invokeBase: invokeAt, store, hostId: at, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
       if (sheet !== made) return;
       sheet = null;
       if (targetId) onClose();
@@ -71,28 +77,28 @@ export function createRoutineSheet(host, { onClose }) {
   const block = botBlock(host);
   let channelsById = new Map();
   let blockRevision = 0;
-  async function mountBlock(botId) {
+  async function mountBlock(botId, nextHostId = 'local') {
+    const at = normalizeRoutineHost(host, nextHostId);
     const revision = ++blockRevision;
     const slot = document.getElementById('botRoutinesSlot');
     if (!slot) return;
     if (block.el.parentNode !== slot) slot.append(block.el);
-    block.setBot(botId === 'new' ? null : botId, channelsById);
+    block.setBot(botId === 'new' ? null : botId, channelsById, at);
     try {
-      const r = await invokeBase('channels.list', {});
+      const r = await invokeRoutineHost(host, at, 'channels.list', {});
       if (revision !== blockRevision) return;
       channelsById = new Map((r?.channels ?? []).map((c) => [c.id, c]));
-      block.setBot(botId === 'new' ? null : botId, channelsById);
+      block.setBot(botId === 'new' ? null : botId, channelsById, at);
     } catch { /* 名前の字が出ないだけ */ }
   }
 
   return {
     onEvent(ev) {
-      store.onEvent(ev);
+      routineStoreEvent(host, ev);
       sheet?.onEvent?.(ev);
     },
     show(view) {
-      const remote = typeof view?.hostId === 'string' && view.hostId && view.hostId !== 'local';
-      if (view?.kind === 'bot' && view.id && !remote) mountBlock(view.id);
+      if (view?.kind === 'bot' && view.id) mountBlock(view.id, view.hostId);
       else { blockRevision++; block.setBot(null); }
     },
     open,
@@ -104,7 +110,7 @@ export function createRoutineSheet(host, { onClose }) {
 // ====================================================================================================================
 // シート
 
-function buildSheet({ host, invokeBase, store, routine, bots, channels, channelId, botId, done }) {
+function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, channelId, botId, done }) {
   let isNew = !routine;
   const botOf = (id) => bots.find((b) => b.id === id) ?? null;
   const channelOptions = () => {
@@ -651,7 +657,7 @@ function buildSheet({ host, invokeBase, store, routine, bots, channels, channelI
   offBtn.onclick = () => setPaused(true);
   openChannelBtn.onclick = () => {
     closeSheet();
-    host.navigate({ kind: 'channel', id: D.channelId });
+    host.navigate({ kind: 'channel', id: D.channelId, ...(hostId === 'local' ? {} : { hostId }) });
   };
   kindSeg.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-when]');
@@ -691,6 +697,7 @@ function buildSheet({ host, invokeBase, store, routine, bots, channels, channelI
     focus() { (dlg.querySelector('input,textarea') ?? dlg).focus(); },
     onEvent(ev) {
       if (ev?.type !== 'routinesChanged' || !D.id) return;
+      if (normalizeRoutineHost(host, ev.hostId) !== hostId) return;
       if (ev.removed === D.id && !finalized) { finalized = true; closeSheet(); return; }
       if (ev.routine?.id === D.id) { current = { ...current, ...ev.routine }; paintState(); }
     },
