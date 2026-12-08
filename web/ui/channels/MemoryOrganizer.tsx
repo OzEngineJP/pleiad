@@ -77,6 +77,26 @@ function RecentChanges({ operations, running, status, interrupted, t }: {
 }
 
 /**
+ * 設定 › ホストと端末 › bot の「bot をオンにする」の今の値。読めるまで・読めない画面では undefined（行は隠さない）。
+ * 「記憶を自動で整理」などの行は、OFF のとき（false）だけ隠す。
+ */
+export function useBotsEnabled(operations: Operations | undefined): boolean | undefined {
+  const [enabled, setEnabled] = useState<boolean>();
+  useEffect(() => {
+    if (!operations) return;
+    let mounted = true;
+    const read = async () => {
+      const on = await operations.readEnabled().catch(() => undefined);
+      if (mounted && typeof on === 'boolean') setEnabled(on);
+    };
+    const unsubscribe = operations.subscribe(read);
+    void read();
+    return () => { mounted = false; unsubscribe(); };
+  }, [operations]);
+  return enabled;
+}
+
+/**
  * bot のページの記憶の欄の下に置く、この PC 全体の記憶の整理。失敗の行と［再試行］［ログイン］、
  * 課金で飛ばした表示、前回の整理（開閉）と［元に戻す］、bot がオフの案内。
  * operations は host.memoryOps（web/ui/data/memory-page-settings.mjs）。無い画面では何も出さない。

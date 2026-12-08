@@ -26,7 +26,7 @@ export function GeneralSettings({ source, t }: { source: ReturnType<typeof creat
   if (!resident?.available) return null;
   return <section className="hs-section">
     {resident?.available && <SettingRow label={sleep}>
-      <div className="seg sec" role="group" aria-label={sleep}>
+      <div className="seg sec hs-sleep-seg" role="group" aria-label={sleep}>
         {(['working', 'off'] as const).map(value => <Button key={value} className={resident.sleep === value ? 'on' : undefined}
           aria-pressed={resident.sleep === value} disabled={busy}
           onClick={() => { if (resident.sleep !== value) void change(() => source.saveResident({ sleep: value })); }}>

@@ -1,6 +1,9 @@
 /* 設定 › ホストと端末（この PC・この PC への接続）。部品の見た目は patterns の SettingRow に任せ、ここは並べ方だけを持つ */
 .hs-section { display: flex; flex-direction: column; }
 .hs-sub { margin-top: var(--sp-4); }
+/* スリープの切り替え。共通の .seg の button は flex:1 で縮み、「作業中だけ防ぐ」が 2 行に折れる。字の幅のまま 1 行に置く（.t-prefs .seg と同じ） */
+.hs-sleep-seg { flex: none; }
+.hs-sleep-seg button { flex: none; padding: 4px 14px; white-space: nowrap; }
 .hs-sub-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-1); }
 .hs-sub-head > h4 { margin: 0; font-size: var(--fs-meta); font-weight: 600; color: var(--ink-weak); }
 .hs-gated { opacity: .45; }
