@@ -6,13 +6,15 @@ import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createSidebar as createChannelsSidebar } from '../../web/channels/sidebar.mjs';
 import { openChannelSettings } from '../../web/channels/feed-settings.mjs';
-import { createRoutineStore } from '../../web/channels/routine-store.mjs';
+import { createRoutineStore, getRoutineStore } from '../../web/channels/routine-store.mjs';
 import { createSidebarMenus } from '../../web/sidebar-menus.mjs';
 import { mergeHostScoped } from '../../web/host-scoped-merge.mjs';
 import { t as translate } from '../../web/i18n.mjs';
 
 export const name = 'side-host-filter';
 export const title = '脇の木: ホストで絞る（既定・保存・行の添え字・届かないホスト）';
+
+const liveSides = [];
 
 function createSide(options) {
   function partNode(part) {
@@ -29,7 +31,7 @@ function createSide(options) {
     else node.append(...part.children.map(partNode));
     return node;
   }
-  return createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
+  const side = createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
     update: ({ entries, paint }) => {
       for (const row of paint(entries, 0)) {
         const host = row.sidebarContent ?? row;
@@ -37,8 +39,11 @@ function createSide(options) {
       }
     },
     reveal: () => {},
+    destroy: () => {},
     createLists: () => ({}),
   }) });
+  liveSides.push(side);
+  return side;
 }
 
 // createSide が触る要素の id（web/index.html の脇）
@@ -48,6 +53,7 @@ const IDS = ['groups', 'q', 'filterMount', 'filterOutside', 'keyHint', 'clearFil
 
 /** dom-stub に createSide が要る面を足す。desktop は globalThis.plyDesktop（デスクトップ版の既定）を差し替える */
 function installDom(prefs = {}, { desktop = false } = {}) {
+  const firstSide = liveSides.length;
   const els = new Map(IDS.map((id) => [id, new N(id === 'q' ? 'input' : 'div')]));
   els.get('q').value = '';
   const saved = {
@@ -72,6 +78,7 @@ function installDom(prefs = {}, { desktop = false } = {}) {
   return {
     els,
     restore() {
+      while (liveSides.length > firstSide) liveSides.pop().dispose();
       for (const key of ['getElementById', 'documentElement', 'activeElement', 'createTextNode', 'addEventListener', 'plyDesktop']) {
         if (saved[key] === undefined) delete document[key]; else document[key] = saved[key];
       }
@@ -378,12 +385,13 @@ export default async function (t) {
     const openedRoutines = [];
     const prevNavigator = globalThis.navigator;
     if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
+    let routinePaints = 0;
     const sidebarHost = {
       ...host,
       side: {
         setDirectory() {},
         setFace() {},
-        refreshChannelExtras() {},
+        refreshChannelExtras() { routinePaints += 1; },
         connectChannels(link) { searchLink = link; return () => {}; },
         onRender() { return () => {}; },
       },
@@ -424,6 +432,10 @@ export default async function (t) {
       JSON.stringify({ remote: remoteRow?.dataset, local: localRow?.dataset }));
     await searchLink.searchPosts('hello');
     chSide.dispose();
+    const routineStore = getRoutineStore(sidebarHost, 'local');
+    const paintsBefore = routinePaints;
+    routineStore.put({ id: 'r_after_dispose', name: 'after dispose' });
+    t.ok('脇を畳むとルーティンの購読も外れ、後の出来事で描き直さない', routinePaints === paintsBefore, `${routinePaints - paintsBefore} 回`);
     if (!prevNavigator) delete globalThis.navigator;
     const searchCall = sent.find((s) => s.op === 'channels.search');
     const pauseCalls = sent.filter((s) => s.op === 'routines.pause');
