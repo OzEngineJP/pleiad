@@ -392,15 +392,6 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         present(a, animated: true)
     }
 
-
-    // A voice call asks for the microphone (getUserMedia). Audio only, and only for the page this window's own proxy served:
-    // iOS then shows its own microphone prompt (NSMicrophoneUsageDescription). Anything else (the camera, another origin) is denied.
-    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
-                 type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        let own = "\(origin.protocol)://\(origin.host):\(origin.port)" == self.origin
-        decisionHandler(own && frame.isMainFrame && type == .microphone ? .grant : .deny)
-    }
-
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         downloadTasks[ObjectIdentifier(download)] = download
         download.delegate = self
