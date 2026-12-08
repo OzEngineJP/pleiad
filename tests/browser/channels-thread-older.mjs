@@ -48,6 +48,7 @@ try {
       olderShown: Boolean(older && !older.hidden),
       rdiv: log.querySelector('.th-rdiv')?.textContent,
       bundles: log.querySelectorAll('.th-replies .bundle').length,
+      worklogs: log.querySelectorAll('.th-replies details.th-worklog').length,
     };
   });
   const seen = [await state()];
@@ -66,7 +67,11 @@ try {
   assert.equal(last.olderShown, false, '読み込み中の表示が残っている');
   assert.equal(last.rows, total, `返信が ${total} 件並ぶ（今は ${last.rows} 件）`);
   assert.equal(last.rdiv, `${total} 件の返信`);
-  assert.ok(last.bundles > 0, '作業ログの束が描かれている');
+  // 閉じた作業ログは見出しだけを描き、中身（束・カード）は開くまで作らない（#531）。開くと束が出る
+  assert.ok(last.worklogs > 0, '作業ログの見出しが描かれている');
+  assert.equal(last.bundles, 0, '閉じた作業ログの中身は作らない');
+  await page.evaluate(() => document.querySelector('#chThread .th-replies details.th-worklog > summary').click());
+  await waitUntil(() => page.evaluate(() => document.querySelectorAll('#chThread .th-replies details.th-worklog[open] .bundle').length > 0), '開いた作業ログに束が出る', 10_000, 100);
   console.log('ok', last);
 } finally {
   await rig.close();
