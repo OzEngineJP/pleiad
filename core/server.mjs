@@ -58,7 +58,7 @@ import { createUpdateGate } from './update-gate.mjs';
 import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
-import { eventsNotice, noticeResultParts } from './task-notice-events.mjs';
+import { buildCompletionNotice } from './task-notice-events.mjs';
 import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
@@ -9860,41 +9860,8 @@ async function recordTaskNotice(sessionId, prompt) {
 /** 完了通知の委譲先の名前（backend:model。アカウントがあれば backend@account:model。候補の一覧と同じ形） */
 const candidateNoticeName = target => candidateId(target?.backend ?? '', target?.model ?? '', target?.account || null);
 
-/**
- * 完了通知の本文。1 件は今までの文。2 件以上は 1 つにまとめ、taskId ごとの節を完了の早い順に並べる。
- * 結果は 1 件 16000 字まで（まとめたときは全体で 16000 字ほどに分ける。切った分は pleiad_task_status の offset で読める）
- */
-function completionNotice(lng, tasks) {
-  const stops = tasks.filter(task => task.limit).map(task => limitNotice(lng, task.limit));
-  tasks = tasks.filter(task => !task.limit);
-  if (!tasks.length) return stops.join('\n');
-  const limit = tasks.length > 1 ? Math.max(2000, Math.floor(16000 / tasks.length)) : 16000;
-  const parts = [...tasks].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0)).map(task => ({
-    taskId: task.taskId, backend: task.backend, status: task.status, task: task.title || task.taskId,
-    // 「結果」「エラー」の段落は、子が止まっていて最後の回がその結果を書いたときだけ
-    ...noticeResultParts(lng, task, limit),
-    // 人が委譲先を変えてやり直したタスクは、依頼元のエージェントが作ったものではないので一行添える
-    retry: task.routing?.retry?.of ? agentT(lng, 'delegation.noticeRetry', { of: task.routing.retry.of }) : '',
-    // 仕事を始める前に断られた委譲先を自動で替えたなら、元の委譲先と理由・実際に走った委譲先を 1 行ずつ添える
-    // i18n-dynamic: agent:delegation.noticeRerouted
-    rerouted: (task.routing?.attempts ?? []).flatMap((attempt, i, all) => attempt.continued ? [] : [agentT(lng,
-      attempt.outcome === 'limited' ? 'delegation.noticeReroutedLimited' : 'delegation.noticeReroutedError',
-      { from: candidateNoticeName(attempt.target), to: candidateNoticeName(all[i + 1]?.target ?? task.routing.target) })]).join(''),
-    rejections: rejectionNotice(lng, task.rejections),
-    // まだ届けていない出来事（子の回の終わり・人が子へ直接送った指示）を起きた順に並べ、今の子の状態を添える
-    events: eventsNotice(lng, task),
-    // 子の worktree の 1 行（ブランチの差・ファイル数）。worktree を切らない子には何も載せない
-    workspace: workspaceNotice(lng, task),
-  }));
-  const completed = parts.length === 1 ? agentT(lng, 'delegation.notice', parts[0])
-    : agentT(lng, 'delegation.noticeBatch', { count: parts.length, sections: parts.map(part => agentT(lng, 'delegation.noticeSection', part)).join('') });
-  return [...stops, completed].join('\n');
-}
-
-function limitNotice(lng, limit) {
-  const resetsAt = limitResetsAt(limit?.resetsAt);
-  return resetsAt ? agentT(lng, 'delegation.noticeLimit', { time: clockText(resetsAt) }) : agentT(lng, 'delegation.noticeLimitUnknown');
-}
+/** 完了通知の本文（組み立ては core/task-notice-events.mjs の buildCompletionNotice。server.mjs 内の道具だけを渡す） */
+const completionNotice = (lng, tasks) => buildCompletionNotice(lng, tasks, { rejectionNotice, workspaceNotice, candidateNoticeName });
 
 /**
  * 完了通知を、走っているターンへ途中送信（control.steer）で渡す。人間の発言ではないので、outbox は通さず
