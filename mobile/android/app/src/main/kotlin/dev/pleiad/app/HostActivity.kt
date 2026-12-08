@@ -1,11 +1,13 @@
 package dev.pleiad.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -15,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
+import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -30,6 +33,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -114,6 +118,13 @@ class HostActivity : ComponentActivity() {
     private val askNotifyPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notifyPermissionCallback?.invoke(granted)
         notifyPermissionCallback = null
+    }
+    /** The page's microphone request (a voice call) waits here for the system's RECORD_AUDIO answer. */
+    private var micRequest: PermissionRequest? = null
+    private val askMicPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val req = micRequest
+        micRequest = null
+        if (granted) req?.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else req?.deny()
     }
     private val plus get() = (application as PleiadApp).plus
     private val statusListener: (String, LinkStatus) -> Unit = { id, s -> if (id == hostId) runOnUiThread { pushStatus(s) } }
@@ -296,6 +307,24 @@ class HostActivity : ComponentActivity() {
                     fileCallback = null
                     false
                 }
+            }
+
+            // A voice call asks for the microphone. Only audio capture, only for this window's own proxy origin (the page the
+            // host served); the camera and everything else stay denied. The system's RECORD_AUDIO prompt comes first.
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val own = "${request.origin.scheme}://${request.origin.authority}" == this@HostActivity.origin
+                val audioOnly = request.resources.isNotEmpty() && request.resources.all { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
+                if (!own || !audioOnly) return request.deny()
+                if (ContextCompat.checkSelfPermission(this@HostActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    return request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                }
+                micRequest?.deny()
+                micRequest = request
+                askMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                if (micRequest === request) micRequest = null
             }
 
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {

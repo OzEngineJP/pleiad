@@ -78,6 +78,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the pairing QR code shown on your Pleiad host.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Talk to an agent by voice in a Pleiad conversation.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

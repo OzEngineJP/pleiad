@@ -1,4 +1,4 @@
-import { exactOrigin, TAB_PARAM } from './browser-wire.mjs';
+import { exactOrigin, MICROPHONE_ALLOW, TAB_PARAM } from './browser-wire.mjs';
 
 const STATUS_MESSAGES = {
   waiting: 'Check the confirmation code on the host.',
@@ -11,6 +11,8 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
   serviceWorker = new URL('./browser-service-worker.mjs', import.meta.url) }) {
   const origin = exactOrigin(shellOrigin);
   if (window.parent === window || origin === location.origin) throw new Error('host loader requires a separate shell');
+  // shell の枠から委ねられたマイクを、ホストの画面（view）へ渡す（通話。view.src を置く前に付ける）
+  view.allow = MICROPHONE_ALLOW;
   const target = new URL(entry, location.origin);
   if (target.origin !== location.origin || !['/', '/index.html'].includes(target.pathname)) throw new TypeError('invalid host entry');
   // lost: the worker no longer holds the view's route (it was updated, or the view asked to recover).

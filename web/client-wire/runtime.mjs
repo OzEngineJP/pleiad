@@ -15,7 +15,7 @@ import { app } from '../client-app.mjs';
 
 export function wireRuntime() {
   app.readStorage = readLocalStorage();
-  app.runtime = createClientRuntime({ isConnected: () => app.transport.connected, browserScoped: Boolean(app.plusBrowser) || browserEmbedded });
+  app.runtime = createClientRuntime({ isConnected: () => app.transport.connected, browserScoped: Boolean(app.plusBrowser) || browserEmbedded, voiceLinked: !app.plusBrowser });
   ({ whenOnline: app.whenOnline } = app.runtime);
   ({ readCompletions: app.readCompletions, displayed: app.displayed, acknowledgeDisplayed: app.acknowledgeDisplayed, noteShown: app.noteShown } = createConversationReadState({
     readStorage: app.readStorage,

@@ -39,7 +39,8 @@ export default async function (t) {
     t.ok('前の画面を解除し、1 つの接続を使い回す', workers.length === 1 && replies.length === 2 &&
       first.src === 'about:blank' && workers[0].messages.some(({ data }) =>
         data.type === 'unbind' && data.requestsId === binding.requestsId));
-    t.ok('次に開く会話をローダーへ渡す', new URL(second.src).searchParams.get('open') === 'test-conversation');
+    t.ok('ホストの画面の枠にはマイク（通話）だけを委ねる。ほかの権限は委ねない', first.allow === 'microphone' && second.allow === 'microphone');
+    t.ok('次に開く会話をローダーへ渡す',new URL(second.src).searchParams.get('open') === 'test-conversation');
     const pending = remote.taskLink({ action: 'start' }).catch(error => error.message);
     workers[0].onerror();
     t.ok('通信ワーカーが停止すると待機中のタスク操作が終わる', await pending === 'host request cancelled');
