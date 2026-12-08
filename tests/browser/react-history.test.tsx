@@ -871,6 +871,9 @@ test('main, child and Channels tool projections have separate lifetimes even wit
     projections[1].dispose();
     expect(child.querySelector('.tc-label')).toBeNull();
     expect(main.textContent).toContain('main result');
+    // Channels の行は閉じている間は結果の文を描かない。子の投影を捨てた後でも、開けば Channels の投影で描ける
+    expect(channel.textContent).not.toContain('channel result');
+    (channel as HTMLElement & { paintDeferredBody(): void }).paintDeferredBody();
     expect(channel.textContent).toContain('channel result');
   } finally {
     for (const projection of projections) projection.dispose();
@@ -1032,7 +1035,7 @@ test('deferred tool rows paint the closed card body only when it opens', () => {
     const fold = row.querySelector<HTMLDetailsElement>('.tc-details')!;
     expect(fold.open).toBe(false);
     expect(row.querySelector('.tc-input')).toBeNull();
-    expect(row.querySelector('.tc-term')?.textContent).toBe('');
+    expect(row.querySelector('.tc-term')).toBeNull();
     fold.open = true;
     fold.dispatchEvent(new Event('toggle'));
     expect(row.querySelector('.tc-input')?.textContent).toContain('printenv');
