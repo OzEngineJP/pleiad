@@ -81,6 +81,16 @@ export default withReactHistory(async function (t) {
   assert(generated.outerHTML.includes('data-file-path="C:\\gen\\img.png"') && generated.outerHTML.includes('file-where'), generated.outerHTML);
   t.ok('本文の画像・読む/書く/編集の対象・添付・生成画像がパスを持ち、所在の一行か ⋯ を出す', true);
 
+  // 閉じた中身を開くまで作らないカード（deferInput）でも、カード直下の画像（.tc-preview）は閉じたまま出す。開いても二重にならない
+  const shut = renderToolCall('imageGeneration', {}, { deferInput: true });
+  applyToolResult(shut, { text: '{}', images: [{ url: '/local-file?path=C%3A%5Cgen%5Cimg.png', path: 'C:\\gen\\img.png' }] });
+  assert.equal(shut.querySelectorAll(':scope > .tc-preview').length, 1, '閉じたカードの下に画像が出る');
+  assert(!shut.querySelector('.tc-pane-main'), '中身の面はまだ作らない');
+  shut.paintDeferredBody();
+  assert.equal(shut.querySelectorAll('.tc-preview').length, 1, '開いた後も画像は 1 枚');
+  assert(shut.querySelector('.tc-pane-main'), '開くと中身の面ができる');
+  t.ok('閉じたカード（deferInput）の下の画像は、開く前から出て、開いても二重にならない', true);
+
   // ---- 操作メニュー
   const run = () => {};
   const win = { run, platform: 'Win32' };
