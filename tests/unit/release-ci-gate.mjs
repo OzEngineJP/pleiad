@@ -460,12 +460,14 @@ export default async function (t) {
   // ===== test.yml・evaluation-release.yml との突き合わせ =====
   {
     const testYml = parse(await fs.readFile(path.join(ROOT, WORKFLOW_PATH), 'utf8'));
-    const onPush = job => job.if == null || job.if === "github.event_name != 'schedule'";
+    const PUSH_ONLY_IF = "github.event_name != 'schedule' && github.event_name != 'pull_request'";
+    const PR_ONLY_IF = "github.event_name == 'pull_request'";
+    const onPush = job => job.if == null || job.if === "github.event_name != 'schedule'" || job.if === PUSH_ONLY_IF;
     const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
     const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf', '47 21 * * *']]);
     const unknown = Object.entries(testYml.jobs).filter(([id, job]) => {
       const cron = schedules.get(id);
-      return cron ? job.if !== scheduledOrManual(cron) : !onPush(job);
+      return cron ? job.if !== scheduledOrManual(cron) : !onPush(job) && job.if !== PR_ONLY_IF;
     }).map(([id]) => id);
     t.ok('test.yml の各ジョブの if は、push で走るかを判定できる形', unknown.length === 0, unknown.join(', '));
     const ledger = testYml.jobs['decision-ledger'];
@@ -488,7 +490,12 @@ export default async function (t) {
     for (const m of testYml.jobs.test.strategy.matrix.include) groups.set(`${m.os} / node ${m.node}`, [...(groups.get(`${m.os} / node ${m.node}`) ?? []), m]);
     const broken = [...groups].filter(([, ms]) => ms.some(m => m.shards !== ms.length) || JSON.stringify(ms.map(m => m.shard).sort((a, b) => a - b)) !== JSON.stringify(ms.map((_, i) => i + 1))).map(([k]) => k);
     t.ok('test の shard は (os, node) ごとに 1..shards が揃い、重ならない', groups.size > 0 && broken.length === 0, broken.join(', ') || [...groups.keys()].join(' | '));
-    t.ok('test.yml は main の push で走る', testYml.on.push.branches.includes('main'));
+    t.ok('test.yml は main と integ/stage2 の push で走る', JSON.stringify(testYml.on.push.branches) === JSON.stringify(['main', 'integ/stage2']), JSON.stringify(testYml.on.push.branches));
+    const prTest = testYml.jobs['test-pr'];
+    const prSteps = prTest?.steps.map(s => s.run).filter(Boolean) ?? [];
+    t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'ubuntu-latest' && !prTest?.strategy
+      && prSteps.some(r => /^node tests\/run\.mjs --jobs 2 --retry-failed 1 --shard 1\/6 --timings /.test(r)), JSON.stringify([prTest?.if, prTest?.name, prTest?.['runs-on'], prTest?.strategy, prSteps]));
+    t.ok('PR では全部の test shard・safe-storage・Windows の移行検査を走らせない（push と手動だけ）', ['test', 'safe-storage', 'windows-revert', 'windows-forward'].every(id => testYml.jobs[id]?.if === PUSH_ONLY_IF), JSON.stringify(['test', 'safe-storage', 'windows-revert', 'windows-forward'].map(id => [id, testYml.jobs[id]?.if])));
     // α（統合ブランチの commit）は main の push の run を持たないので、α のタグ（alpha-v…）の push でも同じ試験を回し、ci-gate がその run を使い回す。β・正式版のタグでは回さない（main の run を使う）
     t.ok('test.yml は α のタグ（alpha-v…）の push でも走る。v のタグ（β・正式版）では走らない', JSON.stringify(testYml.on.push.tags) === JSON.stringify(['alpha-v[0-9]*']), JSON.stringify(testYml.on.push));
     const mainGuard = ledger?.steps.find(step => /release-main-guard\.mjs/.test(step.run ?? ''));
