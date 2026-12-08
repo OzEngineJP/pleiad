@@ -154,6 +154,14 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
 export const BOT_SESSION_KINDS = Object.freeze(['thread', 'dm', 'routine', 'learner', 'pulse']);
 /** スレッド・DM に返事を投稿する bot の会話（ルーティンは実行のスレッドに書く）。正常完了の知らせは、そのターンの投稿が残ったときだけ投稿を付けて出す */
 export const POSTING_BOT_KINDS = new Set(['thread', 'dm', 'routine']);
+/**
+ * チャンネルのスレッドにいる bot の会話か。会話の種類（人が立てた thread か、ルーティンが立てた routine か）では分けず、
+ * 投稿できる種類で、スレッドとチャンネルが付いているかだけを見る。スレッドの無い会話（ルーティンの試し実行・心拍・記憶の整理）は false。
+ * 引数は sidecar の bot（SessionBot）か、同じ形の kind・channelId・threadId を持つもの
+ */
+export const isChannelThreadConversation = (sb) => Boolean(sb) && sb.kind !== 'dm' && POSTING_BOT_KINDS.has(sb.kind) && Boolean(sb.threadId && sb.channelId);
+/** スレッドか DM のある、投稿できる bot の会話か（予約・bot の ToDo・ほかのスレッドの知らせ・心拍の流れの記録が同じ判定で見る） */
+export const isThreadOrDmConversation = (sb) => Boolean(sb) && (sb.kind === 'dm' ? true : isChannelThreadConversation(sb));
 /** 人に見せない隠れた会話（心拍・夜の整理）。チャンネルへ書かせず、完了の知らせ・最近の場所の候補に出さない */
 export const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
 /**

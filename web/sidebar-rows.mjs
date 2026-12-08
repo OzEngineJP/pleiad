@@ -2,16 +2,21 @@ import { threadActivity } from './work-status.mjs';
 import { isInterrupted, interruptUnread } from './interrupt.mjs';
 import { attentionCounts, paintOpenSidebars } from './open-sidebar-mark.mjs';
 
+// チャンネルのスレッドにいる bot の会話（人が立てたスレッドも、ルーティンが立てたスレッドも）。core/channels/types.mjs の
+// isChannelThreadConversation と同じ判定。web は core を読めないので写しを持ち、tests/unit/routine-thread-parity.mjs が一致を確かめる
+export const inChannelThread = (bot) => Boolean(bot) && (bot.kind === 'thread' || bot.kind === 'routine') && Boolean(bot.threadId && bot.channelId);
+
 export function sidebarRows(state, visibleRows, hasUnread) {
   // 委譲された子の会話（Pleiad タスク）は一覧に出さない。開くのは「Pleiad タスク」の一覧から。
   // 依頼元の会話を消した子は、開く口が無くなるので一覧に出す
   // bot の会話（Channels のスレッド・DM・ルーティン）は会話としては出さない。スレッドは下の threadRows が 1 スレッド 1 行で出す。
-  // DM・ルーティンの待ちは Bots の行に出す。待っている会話は脇を開く入口の印にも数える
+  // DM と、スレッドの無いルーティンの会話（試しの実行など）の待ちは Bots の行に出す。ルーティンが立てたスレッドの会話は、人が立てたスレッドと同じ
+  // （threadRows の 1 行に、走っている・あなた待ち・未読の印を渡す）。待っている会話は脇を開く入口の印にも数える
   // 端末の AI から任された会話（delegation.remote）は、依頼元の会話がこの PC に無いので一覧に出す（⇄ の印つき）
   // 全部の id の集合・id 引きは、委譲された子・bot のスレッドがあるときだけ作る（何千行でも、ふつうは要らない）
   let ids;
   const hasRow = id => (ids ??= new Set(state.sessions.map(s => s.id))).has(id);
-  const listed = visibleRows.filter(s => (!s.delegation || s.delegation.remote || !hasRow(s.delegation.parentSessionId)) && (!s.bot || (state.waitingIds.has(s.id) && s.bot.kind !== 'thread')));
+  const listed = visibleRows.filter(s => (!s.delegation || s.delegation.remote || !hasRow(s.delegation.parentSessionId)) && (!s.bot || (state.waitingIds.has(s.id) && !inChannelThread(s.bot))));
   const unreadIds = new Set();
   for (const s of listed) if (hasUnread(s)) unreadIds.add(s.id);
   // bot のスレッド（channels.threads の索引）。会話に似た行にして、走っている・あなた待ち・未読の印は会話と同じ集合で渡す

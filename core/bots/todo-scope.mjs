@@ -4,6 +4,8 @@
 // すべてこれを通す。普通の会話・DM・委譲の子・心拍は今までどおり会話ごと。
 //
 //   持ち主の id: thread は `${botId}:${threadId}`（bot をまたいで混ざらない）、session は sessionId
+import { isChannelThreadConversation } from '../channels/types.mjs';
+
 export const THREAD_SCOPE_SEP = ':';
 
 export function threadTodoScopeId(botId, threadId) {
@@ -20,10 +22,11 @@ export function parseThreadTodoScope(id) {
 
 /**
  * 会話の sessionId と、その会話の bot の脇の記録（session_fields の 'bot'）から、ToDo の持ち主を決める。
- * スレッドの会話（kind が 'thread' で botId と threadId がある）だけ「bot とスレッド」。ほかは会話ごと。
+ * チャンネルのスレッドの会話（isChannelThreadConversation。人が立てたスレッドも、ルーティンが立てたスレッドも同じ）で botId がある
+ * ものだけ「bot とスレッド」。DM・スレッドの無い会話（ルーティンの試し実行・心拍・記憶の整理）は会話ごと。
  */
 export function todoScopeOf(sessionId, bot) {
-  if (bot?.kind === 'thread' && bot.botId && bot.threadId) {
+  if (isChannelThreadConversation(bot) && bot.botId) {
     return { kind: 'thread', id: threadTodoScopeId(bot.botId, bot.threadId) };
   }
   return { kind: 'session', id: sessionId };
@@ -38,7 +41,7 @@ export function channelThreadScopes(metas, channelId) {
   const ids = new Set();
   for (const meta of metas ?? []) {
     const bot = meta?.bot ?? meta;
-    if (bot?.kind !== 'thread' || bot.channelId !== channelId || !bot.botId || !bot.threadId) continue;
+    if (!isChannelThreadConversation(bot) || bot.channelId !== channelId || !bot.botId) continue;
     ids.add(threadTodoScopeId(bot.botId, bot.threadId));
   }
   return [...ids].sort();

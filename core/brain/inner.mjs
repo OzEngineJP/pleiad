@@ -21,8 +21,6 @@ export const LEAK_MIN = 40;
 
 /** Only activity summaries produced under the current prompt may be reused. Older rows stay available in the history. */
 export const WORK_NOTES_VERSION = 1;
-/** brain.wakeAdd で予約を作れる会話の種類（core/ops/brain.mjs が断る側、core/bots/sessions.mjs の指示文が案内する側。同じ集合を見る） */
-export const WAKE_CONVERSATION_KINDS = new Set(['thread', 'dm']);
 export function workNotesContext({ stream = [], loops = [] }) {
   return {
     stream: stream.filter((row) => row.kind === 'result' || row.meta?.workNotesVersion === WORK_NOTES_VERSION),

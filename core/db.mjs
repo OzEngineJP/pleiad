@@ -714,7 +714,8 @@ export function todoTable(db) {
     concernSession(botId, source) {
       const rows = prepared(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
         AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.channelId') = ?
-        AND json_extract(value, '$.threadId') IS ? AND json_extract(value, '$.kind') IN ('thread', 'dm') LIMIT 2`)
+        AND json_extract(value, '$.threadId') IS ?
+        AND (json_extract(value, '$.kind') IN ('thread', 'dm') OR (json_extract(value, '$.kind') = 'routine' AND json_extract(value, '$.threadId') IS NOT NULL)) LIMIT 2`)
         .all(botId, source.channelId, source.threadId ?? null);
       return rows.length === 1 ? rows[0].session_id : null;
     },
@@ -729,10 +730,10 @@ export function todoTable(db) {
       const row = prepared(db, "SELECT value FROM session_fields WHERE session_id = ? AND field = 'bot'").get(sessionId);
       return row ? parseJson(row.value, null) : null;
     },
-    /** 同じ bot・スレッドの会話の sessionId（変更を配る先）。消えた会話の行は session_fields ごと消えているので入らない */
+    /** 同じ bot・スレッドの会話の sessionId（変更を配る先。ルーティンが立てたスレッドの会話も同じ）。消えた会話の行は session_fields ごと消えているので入らない */
     threadSessions(botId, threadId) {
       return prepared(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
-        AND json_extract(value, '$.kind') = 'thread' AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.threadId') = ?
+        AND json_extract(value, '$.kind') IN ('thread', 'routine') AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.threadId') = ?
         ORDER BY session_id`).all(botId, threadId).map(r => r.session_id);
     },
     /** 持ち主の項目を並び順に */

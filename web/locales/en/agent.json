@@ -1232,7 +1232,7 @@
       "SEND_TO_CHILD": "Conversation {{id}} is a child this conversation delegated to. Send further instructions with pleiad_task_send.",
       "SEND_TO_PARENT": "Conversation {{id}} is the one that delegated to this conversation. Your result reaches it automatically when you finish, so do not send to it.",
       "SEND_RATE": "This conversation has sent more than {{max}} messages in {{minutes}} minutes. Wait a while, or ask the user.",
-      "WAKE_CONVERSATION": "A reservation can only be made from a bot's own thread or DM conversation (you wake in that conversation).",
+      "WAKE_CONVERSATION": "A reservation can only be made from a bot conversation that has a thread or a DM (you wake in that conversation).",
       "WAKE_TIME": "Choose a time between {{min}} minute(s) and {{maxDays}} days from now.",
       "WAKE_LIMIT": "There are already {{max}} waiting reservations. Check them with brain.wakeList and cancel the ones you no longer need with brain.wakeCancel.",
       "WAKE_NOT_FOUND": "Waiting reservation \"{{id}}\" was not found. Look it up with brain.wakeList.",

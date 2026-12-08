@@ -110,6 +110,29 @@ export default async function (t) {
       .find((w) => w.id === disabledId && w.status !== 'pending'), { label: '再開時の期限切れの予約' });
     t.ok('全体がオフの間に期限を迎えた予約を再起動とオンの後にも実行しない',
       dropped.status === 'dropped' && dropped.reason === 'botDisabled' && (await botPosts(disabledRoot.id)).length === 1);
+
+    // ---- ルーティンが立てたスレッドの会話からも、人が立てたスレッドと同じに予約できる（会話の種類で分けない）
+    // ルーティンの実行で立ったスレッドに、人が台本（control:）を返すと、ルーティンの会話（kind: routine）が brain.wakeAdd を呼ぶ
+    const t2 = t1 + 195 * MIN;
+    await setClock(t2);
+    const routine = await call('routines.create', { name: 'echo:朝のまとめ', botId: owl.id, channelId: dev.id, prompt: 'x', trigger: { kind: 'daily', at: '03:00', weekdaysOnly: false } });
+    const ran = await call('routines.run', { routineId: routine.id });
+    await until(async () => (await botPosts(ran.postId))[0], { label: 'ルーティンの最初の返事' });
+    const routineSession = (await call('channels.read', { channelId: dev.id, threadId: ran.postId })).threads[0].sessions[owl.id];
+    await call('channels.post', { channelId: dev.id, threadId: ran.postId, text: `@Owl control:${JSON.stringify(op('brain.wakeAdd', { inMin: 30, note: 'echo:ルーティンのスレッドの予約' }))}` });
+    const routineMade = await until(async () => (await botPosts(ran.postId)).find((p) => p.text.startsWith('{')), { label: 'ルーティンのスレッドの予約の返事' });
+    let routineWake;
+    try { routineWake = JSON.parse(routineMade.text); } catch { routineWake = null; }
+    t.ok('ルーティンが立てたスレッドの会話から brain.wakeAdd で予約できる（行き先はそのスレッド・同じ会話）', /^w[0-9a-f]{8}$/.test(routineWake?.id ?? '') && routineWake.threadId === ran.postId && routineWake.channelId === dev.id && routineWake.at === t2 + 30 * MIN, routineMade.text);
+    await call('channels.post', { channelId: dev.id, threadId: ran.postId, text: '@Owl echo:人の返事' });
+    const humanReply = await until(async () => (await botPosts(ran.postId)).find((p) => p.text === '人の返事' && p.state === 'done'), { label: 'ルーティンのスレッドへの人の返事への答え' });
+    t.ok('人がそのスレッドで返事をしても同じ会話が答える', (await call('channels.read', { channelId: dev.id, threadId: ran.postId })).threads[0].sessions[owl.id] === routineSession && humanReply.threadId === ran.postId);
+    t.ok('予約は一覧に出る', (await call('brain.wakeList', { botId: owl.id })).wakes.some((w) => w.id === routineWake.id));
+    await setClock(t2 + 31 * MIN);
+    const routineWoke = await until(async () => (await botPosts(ran.postId)).find((p) => p.text === 'ルーティンのスレッドの予約' && p.state === 'done'), { label: 'ルーティンのスレッドの予約で起きた返事' });
+    t.ok('時刻に、ルーティンが立てたスレッドの同じ会話で起きて話す', routineWoke.threadId === ran.postId
+      && (await call('channels.read', { channelId: dev.id, threadId: ran.postId })).threads[0].sessions[owl.id] === routineSession
+      && (await call('brain.wakeList', { botId: owl.id, all: true })).wakes.find((w) => w.id === routineWake.id)?.status === 'fired');
   } finally {
     for (const c of clients) c.close?.();
     for (const s of servers) await s.stop().catch(() => {});
