@@ -5,18 +5,15 @@
 // ACP の系統（Devin・Grok）と agy は発言の前に足す形で受け取る。保存は prefs.json の plyInstructions（すべての場所に共通。場所ごとには持たない）。
 //
 // 項目は 3 種類:
-//   - 既定（todos: 会話の ToDo / child: 委譲された会話でのコマンドの扱い / codexPolicy: Codex の実行前の拒否（Codex の子だけ）/
-//     ask: 人への質問（質問の前に本文を書く。#233））。
-//     依頼元に委譲を勧める既定（前の版の delegate: 委譲の進め方）は持たない。委譲するかは利用者が自分で足した指示で決める。
-//     Pleiad が最初から入れている。編集でき、編集していなければ
+//   - 既定（todos: 会話の ToDo）。Pleiad が最初から入れている。編集でき、編集していなければ
 //     文面は辞書（agent:guide.*）から会話の言語で引く（Pleiad の更新で新しい文面になる）。編集したら保存した文のまま（「既定に戻す」で戻る）。
+//     依頼元に委譲を勧める既定（前の版の delegate: 委譲の進め方）は持たない。委譲するかは利用者が自分で足した指示で決める。
 //   - 委譲と連動（route: 委譲先の自動選択の使い方）。pleiad_delegate の約束なので編集・スイッチは無く、委譲先の自動選択が有効なときだけ入る。
 //     並びはいつも最後。保存もしない。
 //   - 自分で足したもの（u-…）。名前・本文・入れる会話（すべて／依頼元だけ／委譲された会話だけ）・エージェント（Claude Code・Codex）。
 //
 // 保存の形 { items: [{ id, on, name?, body?, target?, agents? }] }（並びが入る順）。既定の項目は編集したときだけ name などを持つ。
-// plyInstructions が無い間は、前の版の addedContext（{ delegation: false } で委譲の指示を切っていた）から作る（child のスイッチに写す。
-// codexPolicy は前の版に無かった項目なので入れたまま）。
+// 前の版の既定（child・codexPolicy・ask）は廃止した。保存に残っていても読まず、更新の移行で消す。
 // 保存に残った delegate は、本文を編集していなければ捨て、編集していれば自分で足した指示（u-delegate）に変えて残す。
 import crypto from 'node:crypto';
 import { z } from 'zod';
@@ -34,7 +31,7 @@ export const LEGACY_AGENTS = ['claude', 'codex'];
 // 保存済みの項目の agents は広げない: 前の版の ['claude','codex'] は「当時の全部」か「その 2 つだけ」か判別できないので、そのまま残す
 export const AGENTS = [...DEFAULT_AGENT_IDS];
 // agents を持たない既定の項目はどちらのエージェントにも入る
-const BUILTIN = { child: { target: 'child' }, codexPolicy: { target: 'child', agents: ['codex'] }, todos: { target: 'all' }, ask: { target: 'all' } };
+const BUILTIN = { todos: { target: 'all' } };
 const builtinAgents = id => [...(BUILTIN[id].agents ?? AGENTS)];
 const LINKED = 'route';
 const MAX_ITEMS = 50, MAX_BODY = 32 * 1024, MAX_NAME = 80;
@@ -43,9 +40,6 @@ const MAX_ITEMS = 50, MAX_BODY = 32 * 1024, MAX_NAME = 80;
 const builtinName = (locale, id) => agentT(locale, `guide.names.${id}`);
 function builtinBody(locale, id) {
   if (id === 'todos') return agentT(locale, 'guide.todos');
-  if (id === 'child') return agentT(locale, 'guide.commandLifetime');
-  if (id === 'codexPolicy') return agentT(locale, 'guide.codexPolicy');
-  if (id === 'ask') return agentT(locale, 'guide.ask');
   return `- ${agentT(locale, 'guide.route')}`;
 }
 const isBuiltin = id => Object.hasOwn(BUILTIN, id);
@@ -57,7 +51,7 @@ const agentsSchema = z.array(z.enum(AGENTS)).min(1).max(AGENTS.length);
 // 渡す場所: 'all'（全部のフォルダー）か { folders: [...] }（そのフォルダーの中の会話だけ。core/secrets.mjs の scope と同じ形）
 const placesSchema = z.custom(v => v === 'all' || (v !== null && typeof v === 'object' && normalizeScope(v) !== null));
 const storedSchema = z.object({
-  id: z.string().regex(/^(?:child|codexPolicy|todos|ask|u-[a-z0-9]{4,32})$/),
+  id: z.string().regex(/^(?:todos|u-[a-z0-9]{4,32})$/),
   on: z.boolean().optional(),
   name: z.string().trim().min(1).max(MAX_NAME).optional(),
   body: z.string().min(1).max(MAX_BODY).optional(),
@@ -75,8 +69,10 @@ const CONTENT_FIELDS = ['name', 'body', 'target', 'agents'];
 const isStub = item => !isBuiltin(item.id) && !CONTENT_FIELDS.every(k => item[k] !== undefined);
 const cleanStored = ({ pin, places, ...rest }) => ({ ...rest, ...(places !== undefined ? { places: normalizeScope(places) } : {}), ...(pin ? { pin: true } : {}) });
 
-/** 既定の並び（前の版の委譲の指示のスイッチ on を child に写す） */
-const defaults = (on = true) => [{ id: 'child', on }, { id: 'codexPolicy', on: true }, { id: 'todos', on: true }, { id: 'ask', on: true }];
+/** 既定の並び */
+const defaults = () => [{ id: 'todos', on: true }];
+/** 製品から外した前の版の既定。保存に残っていても読まず、更新の移行で消す */
+export const RETIRED_DEFAULT_INSTRUCTION_IDS = Object.freeze(['child', 'codexPolicy', 'ask']);
 // 前の版の既定の項目。本文を編集していたら、この id の自分で足した指示に変える
 const FORMER_DELEGATE = 'u-delegate';
 const formerDelegateSchema = storedSchema.extend({ id: z.literal('delegate') });
@@ -100,7 +96,7 @@ function fromFormerDelegate(value, locale) {
  * 既定は落とす = 今までの読み方）
  */
 export function normalizePlyInstructions(raw, legacy = null, locale = 'ja', { keepStubs = false } = {}) {
-  if (!raw || !Array.isArray(raw.items)) return defaults(legacy?.delegation !== false);
+  if (!raw || !Array.isArray(raw.items)) return defaults();
   const out = [], seen = new Set();
   for (const stored of raw.items.slice(0, MAX_ITEMS)) {
     const value = stored?.id === 'delegate' ? fromFormerDelegate(stored, locale) : stored;
@@ -123,7 +119,7 @@ export function resolvePlyInstructions(list, locale) {
   const items = list.filter(item => isBuiltin(item.id) || !isStub(item)).map(item => {
     // places は渡す場所（無ければ全部）、layer は層を重ねたときの出どころ（画面の表示用。無ければ付けない）
     const extra = { places: item.places ?? 'all', ...(item.layer ? { layer: item.layer } : {}) };
-    if (!isBuiltin(item.id)) return { id: item.id, tag: null, modified: false, name: item.name, body: item.body, target: item.target, agents: [...item.agents], on: item.on, ...extra };
+    if (!isBuiltin(item.id)) return { id: item.id, tag: 'custom', modified: false, name: item.name, body: item.body, target: item.target, agents: [...item.agents], on: item.on, ...extra };
     return { id: item.id, tag: 'default', modified: edited(item), name: item.name ?? builtinName(locale, item.id), body: item.body ?? builtinBody(locale, item.id),
       target: item.target ?? BUILTIN[item.id].target, agents: item.agents ? [...item.agents] : builtinAgents(item.id), on: item.on, ...extra };
   });
@@ -145,19 +141,17 @@ export function widenLegacyAgents(list) {
 export const itemText = (locale, item) => `${agentT(locale, 'guide.heading', { name: item.name })}\n${item.body}`;
 
 /**
- * このターンに入れる Pleiad の指示。pleiad_agents を持たない子にはコマンドの実行指示だけを入れる。
+ * このターンに入れる Pleiad の指示。
  * 項目ごとに { id, name, target, inserted, text? , reason? }。入れない理由:
  *   off（スイッチで切った）/ target（入れる会話が違う）/ agent（このエージェントは選んでいない）/
  *   readOnly（読み取り・計画モードの依頼元。pleiad_delegate を受け付けないので委譲の項目は入れない）/ routingOff（委譲先の自動選択が無効）/
  *   place（渡す場所を絞った項目で、この会話の作業場所 cwd がその外。cwd を渡さない呼び出しでは見ない）
- * 子の会話は読み取りのモードでもコマンドの扱い（child）を入れる（子はコマンドを実行するので、依頼元が読み取りのモードでも入れる）
  * agent は backend の種類。選べるエージェント（AGENTS）でなければ、全部のエージェントに入れる項目だけを入れる
  * （Codex だけの方針などは入れない。項目のエージェントを選べないエージェントには、絞った項目が当てはまらない）
  */
 // bridge … 委譲の橋（pleiad_agents）を受け取るか。汎用の指示は届いても、橋が無いエージェントに委譲の振り分けの項目は入れない（plyInstructions=true / plyAgents=false の組合せを許す契約のため）
 export function turnInstructions({ list, locale, child, routing, supported, canDelegate, bridge, agent = null, cwd }) {
-  if (!supported) return child ? [{ id: 'childCommand', name: builtinName(locale, 'child'), target: 'child', inserted: true,
-    text: agentT(locale, 'guide.commandLifetime') }] : null;
+  if (!supported) return null;
   return resolvePlyInstructions(list, locale).map(item => {
     // agents は画面が「このエージェントには入れない設定（… だけ）」と出すのに使う（2026-10-24）
     const base = { id: item.id, name: item.name, target: item.target, agents: [...item.agents] };
@@ -441,4 +435,17 @@ export function changeAccountInstructions(account, args, locale) {
   const item = id ? next.find(i => i.id === id) : null;
   if (item && a.action === 'places') tidyPlaces(item, undefined);
   return next.filter(i => !(isBuiltin(i.id) && !prev.has(i.id) && i.on === true && Object.keys(i).length === 2));
+}
+
+/**
+ * アカウントの層の状態ファイル（instructions.json）から、廃止した既定の指示を 1 回だけ外す。
+ * ファイルが無ければ null（作らない）。済んだ印は同じファイルの migrations に残し、ほかの欄は残す。
+ */
+export function migrateRetiredDefaultInstructionsFile(value, migration = 'retired-default-instructions') {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const done = Array.isArray(value.migrations) ? value.migrations : [];
+  if (done.includes(migration)) return null;
+  const items = Array.isArray(value.items) ? value.items : [];
+  const kept = items.filter(item => !RETIRED_DEFAULT_INSTRUCTION_IDS.includes(item?.id));
+  return { value: { ...value, items: kept, migrations: [...done, migration] }, count: items.length - kept.length };
 }

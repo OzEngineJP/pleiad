@@ -1,5 +1,5 @@
 // 設定（prefs.json）の一度きりの移行（core/prefs-migrations.mjs）。
-// 委譲の段の Devin の候補だけを外す・ほかは残す・印が立つ・2 回目は何もしない・版を戻して上げ直しても印で何もしない・書き込みに失敗したらやり直せる。
+// 委譲の段の Devin の候補だけを外す・廃止した既定の指示を外す・ほかは残す・印が立つ・2 回目は何もしない・版を戻して上げ直しても印で何もしない・書き込みに失敗したらやり直せる。
 // 移行そのものは設定を受け取って返すだけの純粋な関数（ここで直接試す）。書き込みは core/store.mjs の migratePrefs（setPref と同じ口）を通るので、
 // store が使い捨ての置き場を読み込み時に決める都合で、子プロセスで起動 1 回分ずつ試す（server.mjs と同じ呼び方）。
 import { execFile } from 'node:child_process';
@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { removeDevinCandidatesOnce, DEVIN_ACP_CANDIDATES } from '../../core/prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, removeRetiredDefaultInstructionsOnce, DEVIN_ACP_CANDIDATES } from '../../core/prefs-migrations.mjs';
 import { ROOT } from '../lib/server.mjs';
 
 export const name = 'prefs-migrations';
@@ -155,6 +155,19 @@ export default async function (t) {
     someday?.count === 0 && sameJson(someday.prefs, { migrations: ['someday', DEVIN_ACP_CANDIDATES], delegationRouting: { tiers: { t1: ['claude:haiku'] } } }), JSON.stringify(someday));
   t.ok('設定が空でも印だけ立てる（後で選んだ Devin の候補を次の起動で外さない）',
     sameJson(removeDevinCandidatesOnce({})?.prefs, { migrations: [DEVIN_ACP_CANDIDATES] }));
+
+  // 廃止した既定の指示（child・codexPolicy・ask）を外す移行。本文を編集していても外し、todos と自分で足した項目は残す
+  const beforeInstructions = { items: [
+    { id: 'child', on: false }, { id: 'codexPolicy', on: true, body: '編集した本文' }, { id: 'todos', on: false }, { id: 'ask', on: true },
+    { id: 'u-mine001', name: '自分の指示', body: '本文', target: 'all', agents: ['claude'], on: true },
+  ], agentsMigrated: true };
+  const retired = removeRetiredDefaultInstructionsOnce({ locale: 'ja', plyInstructions: beforeInstructions });
+  t.ok('廃止した既定の指示の移行: 編集の有無にかかわらず child・codexPolicy・ask だけ外し、todos・自分の項目・ほかの設定は残す',
+    retired?.count === 3 && sameJson(retired.prefs.plyInstructions, { items: [beforeInstructions.items[2], beforeInstructions.items[4]], agentsMigrated: true })
+      && retired.prefs.locale === 'ja' && sameJson(retired.prefs.migrations, ['retired-default-instructions']), JSON.stringify(retired));
+  t.ok('廃止した既定の指示の移行: 印があれば何もしない。対象が無ければ印だけ立てる',
+    removeRetiredDefaultInstructionsOnce(retired.prefs) === null && removeRetiredDefaultInstructionsOnce({})?.count === 0
+      && sameJson(removeRetiredDefaultInstructionsOnce({})?.prefs, { migrations: ['retired-default-instructions'] }));
 
   // ---- 書き込みは store の設定の口（子プロセスで起動 1 回分ずつ）
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-prefs-migrations-'));

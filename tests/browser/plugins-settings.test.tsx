@@ -208,6 +208,24 @@ test('指示: アカウントの範囲では書き込みに scope account を付
   await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'a', on: false, scope: 'account' }));
 });
 
+test('指示: custom の切り替えはアカウントでは account の層、この PC では host の層へ書く。フォルダーでは切り替えない', async () => {
+  const custom = { ...plyState.items[0], id: 'u-custom1', tag: 'custom' as const, layer: { account: true, host: false } };
+  for (const [scope, expected, write] of [[ACCOUNT, 'account', true], [HOST, 'host', true], [IN_FOLDER, null, false]] as const) {
+    band.current = scope;
+    const state = { ...plyState, items: [custom] };
+    const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
+    const { container, unmount } = render(<InstructionsSettings source={source} />);
+    await screen.findByText('共通の決まり');
+    fireEvent.click(container.querySelector('[data-id="u-custom1"] .cx-sw') as HTMLElement);
+    if (write) await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'u-custom1', on: false, scope: expected }));
+    else {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(request.mock.calls.some(c => c[0] === 'setPlyInstructions')).toBe(false);
+    }
+    unmount();
+  }
+});
+
 test('帯の範囲が書き込み先の層と一致する: この PC は place=default・cwd なし、フォルダーは絶対パス', async () => {
   const host = makeSource({ docMatrix: () => docGrid([docRow('review')]) });
   band.current = HOST;

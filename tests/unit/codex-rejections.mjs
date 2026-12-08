@@ -5,8 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseRejection, rejectionsFromRollout, readTurnRejections, rolloutPathOf, rolloutSize, shlexSplit, decodeRustDebug } from '../../core/backends/codex-rejections.mjs';
 import { redactForPeer, redactSecrets } from '../../core/redact.mjs';
-import { normalizePlyInstructions, resolvePlyInstructions, turnInstructions, changePlyInstructions } from '../../core/pleiad-instructions.mjs';
-import { agentT } from '../../core/i18n.mjs';
 import { lines as rl, jsonl, policyRejection, spawnRejection, rustDebug } from '../lib/codex-rollout.mjs';
 
 export const name = 'codex-rejections';
@@ -112,19 +110,4 @@ export default async function (t) {
   t.ok('Plus: 誤りの code・keep・state の名前は残す', redPlus.includes('"state":"st-ok"') && redPlus.includes('keep=***') && redPlus.includes('grant_type=refresh_token'), redPlus);
   t.ok('Plus: 誤りの code の値（invalid_grant）は伏せない', redactSecrets('{"error":{"code":"invalid_grant"}}') === '{"error":{"code":"invalid_grant"}}');
 
-  // ---- 子への指示（Codex の子だけ）
-  const list = normalizePlyInstructions(undefined);
-  const item = resolvePlyInstructions(list, 'ja').find(i => i.id === 'codexPolicy');
-  t.ok('既定の項目 codexPolicy は委譲された会話・Codex だけ', item?.tag === 'default' && item.target === 'child' && item.agents.join() === 'codex' && item.body === agentT('ja', 'guide.codexPolicy'));
-  const forCodexChild = turnInstructions({ list, locale: 'ja', child: true, routing: true, supported: true, canDelegate: true, bridge: true, agent: 'codex' });
-  const forClaudeChild = turnInstructions({ list, locale: 'ja', child: true, routing: true, supported: true, canDelegate: true, bridge: true, agent: 'claude' });
-  const forCodexParent = turnInstructions({ list, locale: 'ja', child: false, routing: true, supported: true, canDelegate: true, bridge: true, agent: 'codex' });
-  t.ok('Codex の子には入り、Claude の子・依頼元には入らない', forCodexChild.find(r => r.id === 'codexPolicy')?.inserted === true
-    && forClaudeChild.find(r => r.id === 'codexPolicy')?.reason === 'agent' && forCodexParent.find(r => r.id === 'codexPolicy')?.reason === 'target');
-  t.ok('前の版で委譲の指示を切っていても codexPolicy は入れたまま', normalizePlyInstructions(undefined, { delegation: false }).find(i => i.id === 'codexPolicy')?.on === true);
-  t.ok('保存済みの並びに無ければ既定の位置に足す', normalizePlyInstructions({ items: [{ id: 'child', on: false }] }).map(i => i.id).join() === 'child,codexPolicy,todos,ask');
-  const same = changePlyInstructions(list, { action: 'save', id: 'codexPolicy', name: item.name, body: item.body, target: 'child', agents: ['codex'] }, 'ja');
-  const both = changePlyInstructions(list, { action: 'save', id: 'codexPolicy', name: item.name, body: item.body, target: 'child', agents: ['claude', 'codex'] }, 'ja');
-  t.ok('既定と同じ値（Codex だけ）で保存しても「既定から変更」にしない。Claude も選ぶと変更', !resolvePlyInstructions(same, 'ja').find(i => i.id === 'codexPolicy').modified
-    && resolvePlyInstructions(both, 'ja').find(i => i.id === 'codexPolicy').modified);
 }

@@ -9,7 +9,7 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, removeRetiredDefaultInstructionsOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
 import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layerFields, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
@@ -115,7 +115,7 @@ import { claudeSdkVersion } from './claude-sdk.mjs';
 import { scanContext, skillList } from './context-scan.mjs';
 import { createSkillRuns } from './skills-progressive.mjs';
 import { acceptsPlyContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
-import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, normalizeAccountInstructions, normalizePlyInstructions, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
+import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, normalizeAccountInstructions, normalizePlyInstructions, migrateRetiredDefaultInstructionsFile, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
 import { createLayerFiles } from './pleiad-account.mjs';
 import { createPleiadSkills, skillsItem } from './pleiad-skills.mjs';
 import { DEFAULT_OWNERS, ROOT_KINDS, containsPath, normalizeKind, pathKey, pruneInherited, resolveConfig, scanDirectory, setKindValue } from './context-settings.mjs';
@@ -441,6 +441,11 @@ try {
   if (scopes) console.log(`  ${t('data.settingScopesMigrated', { account: scopes.account.length, host: scopes.host.length, folders: scopes.folders })}`);
   if (await store.migratePrefs((prefs) => importTop(prefs))) console.log(`  ${t('data.settingScopesImported')}`);
 } catch (e) { console.error(`  ${t('data.settingScopesFailed')}`, String(e?.message ?? e)); }
+// 廃止した既定の指示（child・codexPolicy・ask）を、この PC の層から 1 回だけ外す（編集していても外す。2026-12-08 の決定）
+try {
+  const retired = await store.migratePrefs(removeRetiredDefaultInstructionsOnce);
+  if (retired?.count) console.log(`  retired default instructions removed: ${retired.count}`);
+} catch (e) { console.error('  failed to remove retired default instructions', String(e?.message ?? e)); }
 const slowLog = createSlowLog({ dataDir: store.dataDir });
 // 委譲の設定の保存の履歴（routing-history.jsonl）と、保存の列（読む → 版を比べる → 書く を 1 件ずつにする）
 const routingHistory = createRoutingHistory({ dataDir: store.dataDir });
@@ -2312,6 +2317,10 @@ let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store
 let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, prefs.addedContext, currentLocale(), { keepStubs: true }); })();
 const pleiadLayerFiles = createLayerFiles(store.dataDir);
 const pleiadSkills = createPleiadSkills(store.dataDir, { files: pleiadLayerFiles });
+// アカウントの層も同じ移行で外す。済んだ印は instructions.json の migrations に残し、Plus の同期でほかの PC へも届く
+try {
+  await pleiadLayerFiles.account.update('instructions', (cur) => migrateRetiredDefaultInstructionsFile(cur)?.value);
+} catch (e) { console.error('  failed to remove retired default account instructions', String(e?.message ?? e)); }
 let accountInstructionsCache = [];
 /** アカウントの層の指示を読み直す（同期で届いた変更も、読むたびに入る）。読めなければ空の層 */
 async function loadAccountInstructions() {
