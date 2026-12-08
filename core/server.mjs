@@ -10490,6 +10490,8 @@ function makeBotHost() {
     reserveBotStart: () => updateGate.locked ? null : updateGate.enter(),
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
     internalCall: internalCalls.call,
+    // スレッドの最初の返事の後に付ける AI の題（✦ ボタンと同じ処理。会話の id から { title } を返す）
+    suggestTitle: (sessionId) => suggestTitleOf({ sessionId }),
     approveThreadCwd: async ({ channelId, threadId, bot, cwd, signal, onOpen }) => {
       const answer = await askPermission({
         toolName: 'channels.wake', title: agentT(currentLocale(), 'channel.initialCwd.approval', { bot: bot.name, cwd }),
