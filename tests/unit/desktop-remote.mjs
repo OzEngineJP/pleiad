@@ -162,7 +162,7 @@ export default async function (t) {
 
   // ---------------------------------------------------------------- モバイル版の殻の帯（web/remote-shell.mjs。デスクトップのバッジは U-5-1 で撤去済み）
   {
-    const { setupHostBar, badgeView, remoteInfo } = await import('../../web/remote-shell.mjs');
+    const { setupHostBar, badgeView, remoteInfo, remoteHostDisplay } = await import('../../web/remote-shell.mjs');
     const mkDoc = () => {
       const html = new N('html'), body = new N('body'), bar = new N('div');
       bar.className = 'titlebar';
@@ -179,6 +179,7 @@ export default async function (t) {
       return { documentElement: html, body, sidebar: aside, railNav, gear, list, querySelector: s => body.querySelector(s), addEventListener: (ty, fn) => { (listeners[ty] ??= []).push(fn); }, fire: (ty, e) => (listeners[ty] ?? []).forEach(f => f(e)) };
     };
     t.ok('plyRemote が無ければ描かない（ローカルの窓・ブラウザー版）', setupHostBar({ remote: undefined, doc: mkDoc() }) === null && remoteInfo({}) === null);
+    t.ok('殻の名前が空ならホストの申告名へ退き、それも無ければ従来どおり短い id', remoteHostDisplay({ hostId: HOST_ID, hostName: '' }, 'desk') === 'desk' && remoteHostDisplay({ hostId: HOST_ID, hostName: '' }) === HOST_ID.slice(0, 8));
     t.ok('デスクトップの窓ではモバイルの帯を描かない',
       setupHostBar({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'desktop' }, doc: mkDoc() }) === null);
     t.ok('知らない状態は接続中として扱う', badgeView(remoteInfo({ hostId: HOST_ID, hostName: 'desktop-home' }), { state: 'weird' }).state === 'connected');

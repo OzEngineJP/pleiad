@@ -446,11 +446,12 @@ class HostActivity : ComponentActivity() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         ) return   // very old WebView: the host UI still works, just without the badge / back-to-hosts
-        val rec = device.store.host(hostId)
+        val rec = device.store.host(hostId, route)
+        val linked = device.store.host(hostId, if (route == "plus") "own" else "plus")
         val info = JSONObject()
             .put("hostId", hostId)
-            .put("hostName", rec?.label?.takeIf { it.isNotEmpty() } ?: rec?.hostName ?: "")
-            .put("relay", rec?.relayUrl ?: "")
+            .put("hostName", rec?.label?.takeIf { it.isNotEmpty() } ?: linked?.label?.takeIf { it.isNotEmpty() } ?: rec?.hostName ?: linked?.hostName ?: "")
+            .put("relay", rec?.relayUrl ?: linked?.relayUrl ?: "")
             .put("device", (application as PleiadApp).deviceName())
         WebViewCompat.addWebMessageListener(w, BRIDGE, setOf(origin)) { _, message, sourceOrigin, isMainFrame, replyProxy ->
             if (!isMainFrame || sourceOrigin.toString() != origin) return@addWebMessageListener

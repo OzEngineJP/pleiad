@@ -1335,6 +1335,8 @@ const SUITES = [
 
   // --- A7 スマホの道 ---
   './unit/remote-forward-pages.mjs',
+  // 端末の /workspace-data/* が失敗したときだけホストのログに残す 1 行（成功・本文・トークンは残さない）
+  './unit/remote-forward-workspace-log.mjs',
   './unit/device-proxy-pages.mjs',
 
   // --- A8 既定のアプリで開く ---

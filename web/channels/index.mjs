@@ -40,7 +40,7 @@ import { createFeed } from './feed.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
 import { openChannelSettings } from './feed-settings.mjs';
-import { remoteInfo } from '../remote-shell.mjs';
+import { remoteHostDisplay, remoteInfo } from '../remote-shell.mjs';
 import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, createMemoryPageOperations } from '../generated/react.mjs';
 
 /** WS の出来事のうち、この画面が受けるもの（core/protocol.mjs の EVENTS）。ほかの出来事も部品の onEvent には全部届く（permission など） */
@@ -364,7 +364,7 @@ export function mountClientChannels(ports) {
   const channelsUi = setupChannels({
     openTocSheet, createTocRowsPresentation, renderOutbox,
     botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
-    localHost: () => ({ id: 'local', name: remoteInfo(window.plyRemote)?.host ?? runtime.hostCaps?.hostName ?? '' }),
+    localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostCaps?.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHosts: () => plusHost?.status?.hosts ?? null,
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）

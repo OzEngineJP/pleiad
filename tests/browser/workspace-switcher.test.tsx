@@ -532,6 +532,30 @@ test('a rail that could not list at first (the host was not signed in yet) fills
   expect(await trigger()).toBeTruthy();
 });
 
+test('a rail whose first ask failed (the remote link was not ready yet) asks again by itself, with no window event, and stops once answered', async () => {
+  vi.useFakeTimers();
+  try {
+    let up = false;
+    const request = vi.fn(async () => {
+      if (!up) throw Object.assign(new Error('link not ready'), { code: 'UNAVAILABLE' });
+      return { key: 'user-1:me', current: 'me', items: [personal, acme] };
+    });
+    const store = createWorkspaceSwitcher({ requestWorkspace: request });
+    const { container } = rail(store);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(store.getState().status).toBe('unavailable');
+    expect(container.innerHTML).toBe('');
+    up = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(store.getState()).toMatchObject({ status: 'ready', current: 'me' });
+    const asked = request.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(request).toHaveBeenCalledTimes(asked);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('coming back to a hidden tab asks again, but a tab that is still hidden does not, and a list that was read stays when the host stops answering', async () => {
   const { transport, request } = host([personal, acme]);
   const store = createWorkspaceSwitcher(transport);

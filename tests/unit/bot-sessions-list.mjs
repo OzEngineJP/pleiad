@@ -78,6 +78,7 @@ export default async function (t) {
       device.proxy(hostId).then((px) => { if (px?.status.state === 'connected') { device.off('status', on); resolve(); } });
     });
     c = await open({ port: proxy.port, token: proxy.token });
+    t.ok('中継越しの hostCapabilities は設定したホスト名を返す', (await c.cmd('hostCapabilities')).hostName === 'bot-host');
     const creds = await device.store.credentials(hostId);
     const key = crypto.randomBytes(32);
     await c.cmd('notifyRegister', { key: key.toString('base64url'), settings: { enabled: true, reply: true, failed: true, done: true, lockNames: false, skipPc: true } });

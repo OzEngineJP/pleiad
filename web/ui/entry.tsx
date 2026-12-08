@@ -107,7 +107,7 @@ import { SolidRailIcon } from './frame/icons';
 import { createWorkspaceDataTransport } from '../transport.mjs';
 import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
-import type { WorkspaceClient } from './workspace-pages/workspace-client';
+import { createWorkspaceClient, type WorkspaceClient } from './workspace-pages/workspace-client';
 import type { PlusEntrance } from './workspace-pages/tree/PlaceDialogs';
 import { openExternalLink } from '../link-open.mjs';
 import { sectionUrls } from './frame/settings/plus-page';
@@ -648,13 +648,17 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     });
     return transport;
   }) {
-  // transport は 1 つだけ作る（client は (store, transport) ごとに 1 つ。帯とページで client を分けない）
+  // transport は 1 つだけ作る（client は (store, transport) ごとに 1 つ。帯とページで client を分けない）。読み込みに失敗したら次の呼び出しでやり直す
   let transport: Promise<WorkspaceTransport> | undefined;
   let client: Promise<WorkspaceClient> | undefined;
-  const loadClient = () => client ??= Promise.all([
-    import('./workspace-pages/workspace-client'),
-    transport ??= Promise.resolve(loadTransport()),
-  ]).then(([pages, loaded]) => pages.createWorkspaceClient(store, loaded));
+  const loadClient = () => {
+    client ??= (transport ??= Promise.resolve(loadTransport())).then(loaded => createWorkspaceClient(store, loaded), error => {
+      client = undefined;
+      transport = undefined;
+      throw error;
+    });
+    return client;
+  };
   loadWorkspaceClient = loadClient;
   const openStorage = createStorageOpener(store, notify);
   const openPolicy = createWorkspaceSettingsOpener(store, notify);

@@ -64,11 +64,15 @@ try {
       await page.locator('#facePages').waitFor({ state: 'attached' });
       const probe = await page.evaluate(async init => (await fetch('/workspace-data/listPages', init)).status, jsonPost);
       assert.equal(probe, 200, platform + ' page list');
+      const workspaces = await page.evaluate(async init => await (await fetch('/workspace-data/workspaces', init)).json(), jsonPost);
+      assert.equal(workspaces.current, plus.state.tenantId, platform + ' current workspace');
+      assert.ok(workspaces.items?.length >= 1, platform + ' workspace list');
       assert.equal((await context.request.fetch(new URL('/workspace-data/listPages', api).href, {
         ...jsonPost, headers: { ...jsonPost.headers, origin: 'https://other.example' }, data: '{}',
       })).status(), 403, 'foreign origin cannot use the paired cookie for writes');
       assert.equal(await page.evaluate(async init => (await fetch('/', init)).status, jsonPost), 405);
       await page.locator('#openSidebar').click();
+      await page.locator('.workspace-trigger').waitFor();
       await page.locator('#facePages').click();
       await page.getByRole('treeitem', { name: title, exact: true }).locator('> .wp-tree-row').click();
       await page.locator('.wp-blocks').getByText(body, { exact: true }).waitFor();
