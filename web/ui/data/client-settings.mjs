@@ -39,11 +39,6 @@ export function createComposerUsage({ $, source, getBackends, claudeAccounts, ac
   return { setupComposerUsage, usageLogin };
 }
 
-export function createRoutingModelsOf({ backends, cwd, loadVocab, refreshVocab }) {
-  return async (id, account = '', { refresh = false } = {}) => (backends().includes(id)
-    ? (refresh ? await refreshVocab(id, account, cwd()) : await loadVocab(id, account, cwd())).models : null);
-}
-
 export function createClientSettings(dependencies) {
   const {
     state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
