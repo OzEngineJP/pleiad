@@ -27,6 +27,7 @@ const CODEX_CACHE_ENTRIES_MAX = 100;
 const codexCacheFiles = new Map();
 const codexPrefsCache = new Map();
 const codexSelectionLogs = new Map();
+const codexUnreadable = new Map();
 
 const pathKeyOf = (env) => Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
 const pathDelimiter = (platform) => (platform === 'win32' ? ';' : ':');
@@ -264,7 +265,8 @@ function readCodexCache(file) {
   let entries = [];
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (parsed?.version === CODEX_CACHE_VERSION && Array.isArray(parsed.entries)) entries = parsed.entries.filter((row) => row && typeof row.key === 'string');
+    // 版を読めたものだけを覚える（失敗の行は読まない。一時的な失敗が残らないように）
+    if (parsed?.version === CODEX_CACHE_VERSION && Array.isArray(parsed.entries)) entries = parsed.entries.filter((row) => row && typeof row.key === 'string' && typeof row.version === 'string' && row.version);
   } catch {}
   codexCacheFiles.set(file, { stamp, entries });
   return entries;
@@ -339,7 +341,14 @@ export function selectCodexExecutable({ env = process.env, platform = process.pl
     const key = argv ? probeIdentity(candidate.path, argv, platform, node) : null;
     const cached = key ? entries.find((row) => row.key === key) : null;
     if (cached) {
-      probed.push({ ...candidate, version: cached.version ?? null, prerelease: typeof cached.version === 'string' && cached.version.includes('-'), error: cached.error ?? null, cached: true });
+      probed.push({ ...candidate, version: cached.version, prerelease: cached.version.includes('-'), error: null, cached: true });
+      continue;
+    }
+    // 何度やっても変わらない失敗（版の字が無い）は、このプロセスの間だけ覚える
+    const stuckKey = key ? `${cacheFile}\n${key}` : null;
+    const stuck = stuckKey ? codexUnreadable.get(stuckKey) : null;
+    if (stuck) {
+      probed.push({ ...candidate, version: null, prerelease: false, error: stuck, cached: true });
       continue;
     }
     let row;
@@ -349,11 +358,17 @@ export function selectCodexExecutable({ env = process.env, platform = process.pl
       const output = typeof raw === 'string' ? raw : raw?.output;
       const ok = typeof raw === 'string' ? true : raw?.ok !== false;
       const parsed = ok ? parseCodexVersion(output) : null;
-      row = parsed
-        ? { ...candidate, version: parsed.version, prerelease: parsed.prerelease, error: null }
-        : { ...candidate, version: null, prerelease: false, error: (typeof raw === 'object' && raw?.error) || 'version unreadable' };
-      entries.push({ key, path: candidate.path, version: row.version, error: row.error, checkedAt: new Date().toISOString() });
-      cacheChanged = true;
+      if (parsed) {
+        row = { ...candidate, version: parsed.version, prerelease: parsed.prerelease, error: null };
+        // 版を読めたものだけを、ファイルにもメモリにも覚える
+        entries.push({ key, path: candidate.path, version: parsed.version, checkedAt: new Date().toISOString() });
+        cacheChanged = true;
+      } else {
+        const error = (typeof raw === 'object' && raw?.error) || 'version unreadable';
+        row = { ...candidate, version: null, prerelease: false, error };
+        // 起動できて exit 0 なのに版の字が無い、は変わらない失敗。timeout・起動の失敗・exit が 0 でないものは一時的かもしれないので覚えない（次の呼び出しで読み直す）
+        if (ok) codexUnreadable.set(stuckKey, 'version unreadable');
+      }
     }
     probed.push(row);
   }
@@ -368,6 +383,11 @@ export function selectCodexExecutable({ env = process.env, platform = process.pl
     reason: selected ? (stable.length ? 'latest-stable' : 'latest-prerelease') : 'no-readable-candidate',
     candidates: probed,
   };
+  if (!selected) {
+    // 読める候補が 1 つも無いときは、前と同じ（findExecutable の最初に見つかったもの）に戻す。~/.local/bin なども見る
+    const first = findExecutable(PICK_AGENT.cli.exe, env, platform);
+    if (first) { result.path = first; result.reason = 'fallback-first-found'; }
+  }
   const line = `  codex CLI: selected ${result.path ?? 'none'}${result.version ? ` (${result.version})` : ''}; reason: ${result.reason}; candidates: ${probed.map(describeProbe).join(', ') || 'none'}`;
   logCodexOnce('auto', line, log);
   return result;
