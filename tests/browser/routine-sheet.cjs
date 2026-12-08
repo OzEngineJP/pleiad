@@ -251,7 +251,7 @@ async page => {
   check(await page.locator('#groups .cs-row.paused .row-when').textContent() === '一時停止', '一時停止の行は時刻の代わりに「一時停止」');
   check(await page.locator('.ch-routines .rt-n').textContent() === '4', '見出しの数が出来事で 4 になる');
   await routinesHead.locator('.grp-name').click();
-  check(await page.locator('#groups .cs-sec[data-sec="routines"] .cs-row').evaluateAll(ns => ns.every(n => !n.checkVisibility())) && await routinesHead.locator('.cs-rt-fails').textContent() === '✕1', '畳むと行は隠れ、見出しに失敗の数「✕1」が残る');
+  check(await page.locator('#groups .cs-sec[data-sec="routines"] .cs-row').evaluateAll(ns => ns.every(n => !n.checkVisibility())) && await routinesHead.locator('.cs-rt-fails').textContent() === '失敗 1 件', '畳むと行は隠れ、見出しに失敗の数「✕1」が残る');
   await routinesHead.locator('.grp-name').click();
   await shot('08-side');
 

@@ -10,8 +10,8 @@ import type { FrameState, Translate } from './types';
 /** ワークスペースの名前の長さの上限（Plus が受ける上限と同じ） */
 const nameLimit = 100;
 
-/** Plus に届かない間だけ、届くかを確かめ直す間隔。届いたら（fallback が消えたら）止まる */
-const unreachableRetryMs = 30_000;
+/** 答えが無い間だけ、確かめ直す間隔（ミリ秒。最後の値を繰り返す）。答えが来たら止まる */
+const retryDelays = [3_000, 10_000, 30_000];
 
 /** Plus が付けた名前（個人のものは「〈表示名〉's workspace」）。名前が空なら、個人のものだけアカウントの名前で埋める */
 const nameOf = (item: WorkspaceItem, account: string) => item.name || (item.kind === 'personal' ? account : '');
@@ -61,17 +61,27 @@ function Switcher({ switcher, translate: t, notify, plusSections, onExternal }: 
       document.removeEventListener('visibilitychange', again);
     };
   }, [switcher]);
-  // Plus に届かない間だけ、回線が戻ったときと一定の間隔で聞き直す。届いたら（fallback が消えたら）止まる
+  // ホストに届かない間（まだ答えがない・Plus に届かない）だけ、回線が戻ったときと間隔を空けながら聞き直す。答えが来たら止まる。
+  // リモートでは、つないだ直後の中継がまだ整っていない 1 回目の失敗でボタンが出ないままにならないための再試行（デスクトップと同じ経路）
+  const waiting = state.status === 'unavailable' || state.fallback === 'unreachable';
   useEffect(() => {
-    if (state.fallback !== 'unreachable') return;
+    if (!waiting) return;
     const online = () => { void switcher.refresh(); };
     window.addEventListener('online', online);
-    const timer = window.setInterval(() => { void switcher.refresh(); }, unreachableRetryMs);
-    return () => {
-      window.removeEventListener('online', online);
-      window.clearInterval(timer);
+    let attempt = 0;
+    let stopped = false;
+    let timer: number;
+    const next = () => {
+      if (stopped) return;
+      timer = window.setTimeout(() => { void switcher.refresh().finally(next); }, retryDelays[Math.min(attempt++, retryDelays.length - 1)]);
     };
-  }, [switcher, state.fallback]);
+    next();
+    return () => {
+      stopped = true;
+      window.removeEventListener('online', online);
+      window.clearTimeout(timer);
+    };
+  }, [switcher, waiting]);
   // 選ぶとメニューは閉じるので、切り替えられなかったことは短い知らせで伝える（失敗が変わったときだけ。言葉の関数が変わっても出し直さない）
   useEffect(() => { if (state.failed) notify?.(t('app.frame.switchWorkspaceFailed')); }, [state.failed]);
 

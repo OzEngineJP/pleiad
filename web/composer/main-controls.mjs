@@ -5,7 +5,7 @@ import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { createWorkspacePlace } from '../workspace-place.mjs';
 import { createHostConnections } from '../host-connection.mjs';
-import { remoteInfo } from '../remote-shell.mjs';
+import { remoteHostDisplay } from '../remote-shell.mjs';
 
 /**
  * 「エージェントとモデルを自動で選ぶ」のスイッチ。会話の見え方を先に書き換えて描き、予約の保存に失敗したら書き換える前の値へ戻す。
@@ -257,7 +257,7 @@ export function createMainControls(ports) {
     // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
     localHost: () => ({
       id: baseHost()?.id || 'local',
-      name: remoteInfo(globalThis.window?.plyRemote)?.host ?? baseHost()?.name ?? ports.runtime.hostCaps?.hostName ?? '',
+      name: remoteHostDisplay(globalThis.window?.plyRemote, baseHost()?.name ?? ports.runtime.hostCaps?.hostName),
     }),
     ownHostId: () => ports.ownHostId?.() ?? '',
     // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。

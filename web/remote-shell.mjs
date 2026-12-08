@@ -12,7 +12,14 @@ const STATES = new Set(['connecting', 'connected', 'offline', 'host-offline', 'r
 export function remoteInfo(remote) {
   if (!remote || typeof remote !== 'object' || typeof remote.hostId !== 'string' || !remote.hostId) return null;
   const text = v => (typeof v === 'string' ? v : '');
-  return { hostId: remote.hostId, host: text(remote.hostName) || remote.hostId.slice(0, 8), relay: text(remote.relay), device: text(remote.device), platform: text(remote.platform), shell: text(remote.shell) || 'desktop' };
+  const hostName = text(remote.hostName);
+  return { hostId: remote.hostId, hostName, host: hostName || remote.hostId.slice(0, 8), relay: text(remote.relay), device: text(remote.device), platform: text(remote.platform), shell: text(remote.shell) || 'desktop' };
+}
+
+/** サイドバーや添付に出すホスト名。殻が名前を渡せなかった（空の）ときは、ホストが申告した名前へ退かす */
+export function remoteHostDisplay(remote, fallback = '') {
+  const info = remoteInfo(remote);
+  return info?.hostName || fallback || info?.host || '';
 }
 
 /**
