@@ -434,6 +434,8 @@ const SUITES = [
   // 子の再試行の待ち: waiting と回ごとの知らせ・pleiad_task_wait・上限で止まった子の limit と指示の保留
   './unit/agent-tasks-retry.mjs',
   './unit/agent-tasks-auth-switch.mjs',
+  // 互換接続先の output anyOf エラー: 画像に触れた後でも自動の振り分けだけ新しい会話へ任せ直す
+  './unit/agent-tasks-output-reroute.mjs',
   './unit/agent-tasks-limit-background.mjs',
   './unit/task-command-notice.mjs',
   './unit/agent-tasks-command-settle.mjs',
