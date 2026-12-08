@@ -1592,8 +1592,8 @@ const backend = {
     const hooksKey = hooks?.key ?? '';
     // 互換の接続先（core/compat-endpoints.mjs）。スレッドごとに modelProvider と model_providers.<id> を渡す（app-server は共有のまま）。
     // 鍵は experimental_bearer_token / http_headers で JSON-RPC に載る（argv・環境に出ない）。エラー文からは伏せる
-    let compat = endpoint ? codexCompatThread(endpoint) : null;
-    if (compat && !model) model = endpoint.roles?.main || undefined;
+    if (endpoint && !model) model = endpoint.roles?.main || undefined;
+    let compat = endpoint ? codexCompatThread(endpoint, { model }) : null;
     const hide = text => redactSecret(text, endpoint?.key);
     // 内部呼出しは untrusted + read-only（Issue #180。INTERNAL_MODE。道具自体は下の internalConfig が閉じる）
     const m = internal ? INTERNAL_MODE : (MODES[mode] ?? MODES.ask);
@@ -1930,7 +1930,7 @@ const backend = {
       // 既にある互換の会話の再開は、記録された id の名前で行う（API キーを変えると計算した id が変わる。別の接頭辞の版が作った会話もある）
       if (compat && threadId && !adopt) {
         const recorded = await recordedCompatProvider(rpc, threadId);
-        if (recorded) compat = codexCompatThread(endpoint, { recordedProvider: recorded });
+        if (recorded) compat = codexCompatThread(endpoint, { recordedProvider: recorded, model });
       }
       const common = {
         cwd,
@@ -2036,7 +2036,7 @@ const backend = {
           // 記録を読めなかった（thread/read が使えない版など）会話が「記録された id と違う」と断られたら、エラー文の記録された id で 1 回だけやり直す
           const recorded = compat && recordedProviderOfError(err);
           if (!recorded || recorded === compat.modelProvider) throw err;
-          const retry = codexCompatThread(endpoint, { recordedProvider: recorded });
+          const retry = codexCompatThread(endpoint, { recordedProvider: recorded, model });
           const { [`model_providers.${compat.modelProvider}`]: _drop, ...config } = common.config;
           resumed = await requestWithoutTurns(rpc, "thread/resume", { threadId, ...common, config: { ...config, ...retry.config }, modelProvider: retry.modelProvider });
           compat = retry;
