@@ -210,6 +210,10 @@ jobs:
         env:
           PERF_REFERENCE: ${{ steps.perf-reference.outputs.sha }}
         run: npm run compare:web -- "$PERF_REFERENCE"
+      # 長い返事が流れている間のスマホ幅の重さ。基準の版との比べではなく、直した後の実測から決めた上限（tests/perf/stream-long-reply.mjs の LIMITS）で見る
+      - name: Check long reply streaming on a phone
+        if: always()
+        run: npm run perf:stream-reply
       - name: Upload UI measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

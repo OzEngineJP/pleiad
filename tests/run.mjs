@@ -957,6 +957,8 @@ const SUITES = [
   './unit/server-tool-input.mjs',
   // 返答の本文は 1 コマに 1 回だけ描く・流れの終わりでは描き切る・会話を切り替えたら別の会話へ描かない
   './unit/stream-frames.mjs',
+  // 流れている返事は変わったブロックだけ描き直す（終わりの DOM は全文と同じ・確定したブロックは作り直さない・コピーの操作は確定してから）
+  './unit/stream-paint.mjs',
   './unit/work-attribution.mjs',
   './unit/work-status.mjs',
   './unit/background-labels.mjs',
