@@ -6,7 +6,7 @@
 //     get(channelId, threadId): Promise<ThreadState|null>
 //     list(channelId?): Promise<ThreadState[]>
 //     update(channelId, threadId, patch | (current) => patch): Promise<ThreadState>
-//         … 無ければ空のスレッドから作る。patch の欄: sessions（bot ごとに足す）・state・live（動いている bot ごとの状態 { [botId]: 'working'|'waiting' }。丸ごと置き換える。空で外す）・calls・stopped・origin（{ channelId, threadId }。bot が自分のスレッドから起こして新しくできたスレッドの、起こした元。null で外す）。
+//         … 無ければ空のスレッドから作る。patch の欄: title（人の題。titleSource を 'human' にする）・aiTitle（AI の題。人の題があれば書かない）・titleSource（'pending' | 'failed'）・sessions（bot ごとに足す）・state・live（動いている bot ごとの状態 { [botId]: 'working'|'waiting' }。丸ごと置き換える。空で外す）・calls・stopped・origin（{ channelId, threadId }。bot が自分のスレッドから起こして新しくできたスレッドの、起こした元。null で外す）。
 //           関数で渡すと、直列化された中で今の値（写し）を受け取って patch を返す（起こした回数の足し算など、読んでから書く更新はこちら）
 //   emptyThread(channelId, threadId, now) → ThreadState
 import path from 'node:path';
@@ -25,7 +25,13 @@ export function threadTitle(text, { bots = [], attachments = [] } = {}) {
   return title || [...(attachments[0]?.name ?? '')].slice(0, THREAD_TITLE_MAX).join('') || '新しいスレッド';
 }
 
-export const threadKey = (channelId, threadId) => `${channelId}/${threadId}`;
+/**
+ * ThreadState.titleSource: 題の出どころ。無い = 自動生成の前（既存データも同じ）、'pending' = AI で作っている最中、'auto' = AI が付けた、
+ * 'failed' = AI で付けられなかった（根の投稿から作る題のまま。繰り返さない）、'human' = 人が付けた・消した（AI で付け直さない）
+ */
+export const AUTO_TITLE_STATES = ['pending', 'failed'];
+
+export const threadKey =(channelId, threadId) => `${channelId}/${threadId}`;
 
 /** スレッドの状態の名前の字数の上限（会話の状態と同じ） */
 export const THREAD_STATUS_MAX = 60;
@@ -115,6 +121,19 @@ export function applyThreadPatch(current, patch, now) {
     if (patch.title !== null && !(typeof patch.title === 'string' && [...patch.title.trim()].length <= THREAD_TITLE_MAX)) throw new Error(`title must be null or a string up to ${THREAD_TITLE_MAX} characters`);
     const title = patch.title === null ? '' : patch.title.replace(/\s+/g, ' ').trim();
     if (title) next.title = title; else delete next.title;
+    // 人が付ける・消した題。以後は AI で付けない（消した題も付け直さない）
+    next.titleSource = 'human';
+  }
+  if (patch.titleSource !== undefined) {
+    // 自動の題の進み具合（人の題は patch.title が決める）。pending = 作っている最中の予約、failed = 失敗（繰り返さない）
+    if (!AUTO_TITLE_STATES.includes(patch.titleSource)) throw new Error(`titleSource must be one of ${AUTO_TITLE_STATES.join(' / ')}: ${patch.titleSource}`);
+    next.titleSource = patch.titleSource;
+  }
+  if (patch.aiTitle !== undefined) {
+    // AI が付けた題。人の題は書き換えない（呼ぶ側が書く直前に確かめるが、ここでも守る）
+    const title = typeof patch.aiTitle === 'string' ? patch.aiTitle.replace(/\s+/g, ' ').trim() : '';
+    if (!title || [...title].length > THREAD_TITLE_MAX) throw new Error(`aiTitle must be a non-empty string up to ${THREAD_TITLE_MAX} characters`);
+    if (next.titleSource !== 'human' && !next.title) { next.title = title; next.titleSource = 'auto'; }
   }
   if (patch.readAt !== undefined) {
     // このスレッドを読んだ時刻（進める向きにだけ動く）

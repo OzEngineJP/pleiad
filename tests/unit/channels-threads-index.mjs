@@ -24,6 +24,18 @@ export default async function (t) {
   t.ok('status は付けて・外せる（空・null）', applyThreadPatch(base, { status: ' レビュー ' }, 2).status === 'レビュー'
     && !('status' in applyThreadPatch({ ...base, status: 'x' }, { status: '' }, 2)) && !('status' in applyThreadPatch({ ...base, status: 'x' }, { status: null }, 2)));
   t.ok('status は 60 字まで', (() => { try { applyThreadPatch(base, { status: 'あ'.repeat(61) }, 2); return false; } catch { return true; } })());
+  // 題の出どころ（titleSource）: AI の題は人の題を書き換えず、人が付けた・消した題は印を 'human' にする
+  const aiTitled = applyThreadPatch(applyThreadPatch(base, { titleSource: 'pending' }, 2), { aiTitle: ' AI の  題 ' }, 3);
+  t.ok('AI の題は印が pending のスレッドに付き、印が auto になる（空白は詰める）', aiTitled.title === 'AI の 題' && aiTitled.titleSource === 'auto');
+  const humanTitled = applyThreadPatch(base, { title: '人の題' }, 2);
+  t.ok('人が題を付けたら印は human。AI の題は書き換えない', humanTitled.titleSource === 'human' && applyThreadPatch(humanTitled, { aiTitle: 'AI の題' }, 3).title === '人の題');
+  const cleared = applyThreadPatch(aiTitled, { title: null }, 4);
+  t.ok('人が題を消したら題は外れて印は human のまま。AI の題はもう付かない', !('title' in cleared) && cleared.titleSource === 'human' && !('title' in applyThreadPatch(cleared, { aiTitle: 'AI の題' }, 5)));
+  t.ok('failed は印だけを残し、題は付かない', (() => { const f = applyThreadPatch(base, { titleSource: 'failed' }, 2); return f.titleSource === 'failed' && !('title' in f); })());
+  t.ok('titleSource は pending / failed だけ、aiTitle は空・長すぎるものを断る', (() => {
+    const bad = (patch) => { try { applyThreadPatch(base, patch, 2); return false; } catch { return true; } };
+    return bad({ titleSource: 'human' }) && bad({ titleSource: 'auto' }) && bad({ aiTitle: '  ' }) && bad({ aiTitle: 'あ'.repeat(121) });
+  })());
   t.ok('readAt は進める向きにだけ動く', applyThreadPatch({ ...base, readAt: 500 }, { readAt: 300 }, 2).readAt === 500 && applyThreadPatch(base, { readAt: 300 }, 2).readAt === 300);
 
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channels-threads-index-'));
