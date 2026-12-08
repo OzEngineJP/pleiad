@@ -150,6 +150,8 @@ jobs:
       - run: node tests/browser/drawer-narrow-text.mjs
       - run: node tests/browser/plus-host-language.mjs
       - run: node tests/browser/channels-thread-reads.mjs
+      - run: node tests/browser/channels-thread-older.mjs
+      - run: node tests/browser/channels-thread-worklog-cards.mjs
       - run: node tests/browser/thread-open-latest.mjs
       - run: node tests/browser/thread-visualize-widen.mjs
       - name: Open a conversation
