@@ -838,7 +838,8 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 読み込み
   function reset() {
-    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map(), branches: null });
+    endSettle.cancel();   // 前のスレッドで残っていた末尾の合わせ直しを、次のスレッドへ持ち越さない
+    Object.assign(S,{ channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map(), branches: null });
     answerTarget = null; answerOpener = null; paintAnswerTarget();
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
     perms.replaceChildren();
@@ -934,7 +935,7 @@ export function createThread(host) {
       const olderPosts = (page.posts ?? []).filter((p) => !S.index.has(p.id) && !vanishedTurnPost(p));
       endSettle.cancel();   // 開いた直後の合わせ直しが残っていても、古い行を足す間は末尾へ引き戻さない（#471）
       const before = log.scrollHeight - log.scrollTop;
-      S.posts =[S.posts[0], ...olderPosts, ...S.posts.slice(1)];
+      S.posts = [S.posts[0], ...olderPosts, ...S.posts.slice(1)];
       for (const p of olderPosts) S.index.set(p.id, p);
       S.nextBefore = page.nextBefore ?? null;
       if (page.branches) S.branches = page.branches;
@@ -1470,6 +1471,7 @@ export function createThread(host) {
 
   function close() {
     if (!S.threadId) return;
+    endSettle.cancel();   // 閉じた欄を末尾へ合わせ続けない
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す
     toc.close();
     todo?.load(null);
