@@ -18,6 +18,7 @@
 import { el, svgEl } from "./dom.mjs";
 import { layoutBranchSpine } from "./branch-view.mjs";
 import { whileStill, rightPanelMoving } from "./panel-moving.mjs";
+import { createEndSettle } from "./end-settle.mjs";
 import { createSessionLoads } from "./session-stream.mjs";
 import { createLiveTurn, ACTIVITY_LABEL } from "./live-turn.mjs";
 import { createHistoryPane } from "./history-pane.mjs";
@@ -113,30 +114,9 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     tick();
   }
 
-  /**
-   * 末尾へ送り、高さが落ち着くまで末尾に合わせ直す。画面の外の発言は仮の高さで並び（style.css の content-visibility）、
-   * 末尾へ送ったあとに見えた分が本当の高さに伸びるので、1 回送るだけでは末尾から外れる。
-   * 利用者がスクロールし始めたら（ホイール・タッチ・キー）そこでやめる
-   */
-  let settling = null;
-  function scrollToEnd() {
-    settling?.abort();
-    const run = settling = new AbortController();
-    log.scrollTop = log.scrollHeight;
-    for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) log.addEventListener(type, () => run.abort(), { signal: run.signal, passive: true });
-    let last = log.scrollHeight, lastTop = log.scrollTop, calm = 0, frames = 0;
-    const tick = () => {
-      if (run.signal.aborted) return;
-      if (log.scrollTop < lastTop - 2) return run.abort();
-      if (++frames > 60) return run.abort();
-      const height = log.scrollHeight;
-      if (height !== last || !atBottom()) { log.scrollTop = height; last = height; calm = 0; }
-      else if (++calm >= 3) return run.abort();
-      lastTop = log.scrollTop;
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }
+  /** 末尾へ送り、高さが落ち着くまで末尾に合わせ直す（web/end-settle.mjs。チャンネルのスレッドと共通） */
+  const endSettle = createEndSettle({ log, atBottom });
+  const { scrollToEnd } = endSettle;
 
   /** 筋（左の縦の線）の置き直し。分岐を持たない役（子）も、枝の行が無い 1 本の線を引く（主と同じ線） */
   function relayoutBranches() { if (!replaying) layoutBranchSpine(thread); }
@@ -968,7 +948,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     if (spineFrame !== null) cancelAnimationFrame(spineFrame);
     spineFrame = null;
     loads.cancel();
-    settling?.abort();
+    endSettle.cancel();
     following?.run.abort();
     historyPane.dispose();
     liveTurn.resetLiveTurn();

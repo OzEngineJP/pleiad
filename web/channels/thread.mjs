@@ -45,9 +45,13 @@ import { liveRun, usageArg, runVocab, backendLabelOf, paintRunChip, openBotRun, 
 import { pickThreadContextTarget, createThreadContextStore } from './thread-context.mjs';
 import { agentLogo } from '../side.mjs';
 import { startHistoryOpen } from '../history-open.mjs';
+import { createEndSettle } from '../end-settle.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
+// 末尾へ送ったあとの合わせ直し: 高さが 30 コマ（約 0.5 秒）変わらなければ落ち着いたとみなす。続けるのは最長 300 コマ（約 5 秒）
+const SETTLE_CALM_FRAMES = 30;
+const SETTLE_MAX_FRAMES = 300;
 const LIVE = new Set(['working', 'waiting']);
 /** 書きかけの流しに使う出来事。replay のときは使わない */
 const STREAM_TYPES = new Set(['text.delta', 'text.end', 'tool.start', 'turnEnd']);
@@ -249,7 +253,12 @@ export function createThread(host) {
   });
 
   const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
-  const toBottom = () => { log.scrollTop = log.scrollHeight; markRead(); };
+  // 末尾へ送るのは、高さが落ち着くまで合わせ直す部品（Chats と共通。web/end-settle.mjs）。投稿は仮の高さ（content-visibility）で並び、
+  // 描かれると実寸に伸び、ツールのカードも後から足されるので、1 回送るだけでは最新の投稿が画面の下に取り残される（#530）。
+  // 利用者がスクロールし始めたら止まる。遡りで古い行を足す間・投稿へ送る間も止める（末尾へ引き戻さない）
+  // 行が実寸に伸びるのは末尾へ送った数コマあと（実測で約 50ms）なので、Chats（3 コマ）より長く落ち着くのを待つ
+  const endSettle = createEndSettle({ log, atBottom: () => nearBottom(), calmFrames: SETTLE_CALM_FRAMES, maxFrames: SETTLE_MAX_FRAMES });
+  const toBottom = () => { endSettle.scrollToEnd(); markRead(); };
 
   // ---------------------------------------------------------------- 会話の移動（Chats と同じ部品。docs/design-system.md「会話の移動」）
   // 発言の並びは、投稿の列のあなたの投稿（根と返信）。吹き出しは .post-body（あなたの投稿は dataset.raw に原文）
@@ -829,7 +838,8 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 読み込み
   function reset() {
-    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map(), branches: null });
+    endSettle.cancel();   // 前のスレッドで残っていた末尾の合わせ直しを、次のスレッドへ持ち越さない
+    Object.assign(S,{ channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map(), branches: null });
     answerTarget = null; answerOpener = null; paintAnswerTarget();
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
     perms.replaceChildren();
@@ -923,6 +933,7 @@ export function createThread(host) {
       const page = await host.invoke('channels.read', { channelId: S.channelId, threadId: S.threadId, before: S.nextBefore, limit: PAGE });
       if (seq !== S.seq) { probe.cancel(); return; }
       const olderPosts = (page.posts ?? []).filter((p) => !S.index.has(p.id) && !vanishedTurnPost(p));
+      endSettle.cancel();   // 開いた直後の合わせ直しが残っていても、古い行を足す間は末尾へ引き戻さない（#471）
       const before = log.scrollHeight - log.scrollTop;
       S.posts = [S.posts[0], ...olderPosts, ...S.posts.slice(1)];
       for (const p of olderPosts) S.index.set(p.id, p);
@@ -1234,6 +1245,7 @@ export function createThread(host) {
 
   /** 目次・通知の一覧から: 投稿へ送って、一瞬（1.2 秒）だけ強調する。動きを減らす設定では滑らせず、明滅もしない（CSS の .flash） */
   function goTo(p) {
+    endSettle.cancel();
     flashPost(postElement(p.id));
   }
   async function jumpToPost(id, current = () => true) {
@@ -1459,6 +1471,7 @@ export function createThread(host) {
 
   function close() {
     if (!S.threadId) return;
+    endSettle.cancel();   // 閉じた欄を末尾へ合わせ続けない
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す
     toc.close();
     todo?.load(null);
