@@ -136,11 +136,24 @@ const hostKey = id => `hs:${id}`;
 const timeValue = value => new Date(value ?? 0).getTime() || 0;
 
 /** Reads the archived native children of finished local delegations while the dialog is open. */
-export function createChildSubagentIndex({ subagents, changed, now = Date.now }) {
+export function createChildSubagentIndex({ subagents, changed, now = Date.now, scheduleFrame = null }) {
   const history = new Map(), pending = new Map(), names = new Map();
   let tasks = [];
   let active = false;
   let disposed = false;
+  let changeQueued = false;
+  const frame = scheduleFrame ?? ((fn) => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fn);
+    else queueMicrotask(fn);
+  });
+  const changedSoon = () => {
+    if (changeQueued) return;
+    changeQueued = true;
+    frame(() => {
+      changeQueued = false;
+      if (!disposed) changed();
+    });
+  };
 
   function fill() {
     if (!active) return;
@@ -165,7 +178,7 @@ export function createChildSubagentIndex({ subagents, changed, now = Date.now })
         save(rows, false);
       }, () => save(before?.rows ?? [], true)).finally(() => {
         pending.delete(id);
-        if (active) { changed(); fill(); }
+        if (active) { changedSoon(); fill(); }
       });
       pending.set(id, read);
     }

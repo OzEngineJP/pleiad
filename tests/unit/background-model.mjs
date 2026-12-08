@@ -1,6 +1,6 @@
 import { taskTitle } from '../../core/task-title.mjs';
 import { setAgentBrands } from '../../web/agent-brands.mjs';
-import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows, workItems } from '../../web/background-model.mjs';
+import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows, workItems, createChildSubagentIndex } from '../../web/background-model.mjs';
 
 export const name = 'background-model';
 export const title = 'バックグラウンドのタイトル・集計・子孫の順序・入口の種類のまとめ';
@@ -103,4 +103,31 @@ export default async function(t) {
   const all = visibleRows(rows, 10);
   t.ok('limit 内なら全部出し、残りは 0', all.rows.length === 5 && all.remaining === 0);
   t.ok('根が動いていれば、終わった子孫も動いている親と一緒に出す', visibleRows([row('p', 'o', false, { rootLive: true }), row('c', 'o', false, { depth: 1, rootLive: true })], 0).rows.length === 2);
+
+  // ---- 終わった子の孫の読み出し: 返事ごとに描き直さず、1 フレームに 1 回へまとめる
+  const reads = [], answers = new Map(), frames = [], seen = [];
+  let archive;
+  archive = createChildSubagentIndex({
+    subagents: id => { reads.push(id); return new Promise(resolve => answers.set(id, resolve)); },
+    changed: () => seen.push(['ca', 'cb', 'cc', 'cd'].map(id => archive.rows(id, []).length).join('/')),
+    scheduleFrame: fn => frames.push(fn),
+  });
+  const endedChildren = ['ca', 'cb', 'cc'].map(sessionId => ({ sessionId, status: 'completed', updatedAt: 1 }));
+  archive.update(endedChildren);
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  t.ok('読み出しの数と順は変えない（終わった子ごとに 1 本）', reads.join() === 'ca,cb,cc');
+  for (const id of ['ca', 'cb', 'cc']) answers.get(id)({ subagents: [{ agentId: `native-${id}` }] });
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  t.ok('同じフレームに届いた返事は、次のフレームの描き直し 1 回にまとめる', frames.length === 1 && seen.length === 0);
+  frames.shift()();
+  t.ok('まとめた描き直しには、そのフレームまでに届いた分が全部入る', seen.join() === '1/1/1/0');
+
+  archive.update([...endedChildren, { sessionId: 'cd', status: 'completed', updatedAt: 1 }]);
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  answers.get('cd')({ subagents: [{ agentId: 'native-cd' }] });
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  t.ok('後から届いた返事は取り残さず、次のフレームにもう 1 回だけ描き直す', reads.join() === 'ca,cb,cc,cd' && frames.length === 1);
+  frames.shift()();
+  t.ok('追いついた描き直しにも最後の 1 本が入る', seen.join() === '1/1/1/0,1/1/1/1');
+  archive.dispose();
 }
