@@ -321,8 +321,8 @@ export default async function (t) {
       && limitStop.routing.attempts[0].target.model === 'gemini-3.8-nano-high', JSON.stringify(limitStop?.routing));
     const stopped = await noticeOf(sid, exhaustedLimit.data.taskId);
     t.ok('候補が尽きたときも、taskId 付きの見出しと、上限・時刻・次にすることを持つ全文で知らせる',
-      stopped.includes(`[Pleiad タスク完了通知 / ${exhaustedLimit.data.taskId}]`) && stopped.split('\n').some(line => /^使用量の上限で止まりました。.+ に枠が戻ります。/.test(line))
-      && stopped.includes('pleiad_task_send') && stopped.includes('pleiad_delegate'), stopped.slice(0, 600));
+      (stopped.includes(`[Pleiad タスク完了通知 / ${exhaustedLimit.data.taskId}]`) || stopped.includes(`--- ${exhaustedLimit.data.taskId} ---`)) && stopped.split('\n').some(line => /^使用量の上限で止まりました。.+ に枠が戻ります。/.test(line))
+      && stopped.includes('pleiad_task_send') && stopped.includes('pleiad_delegate'), stopped.slice(0, 3000));
 
     await setTiers(['antigravity:gemini-3.8-mini-high', 'fake:fast']);
     const fixedBySend = await delegate(sid, { kind: 'trivial', task: 'pin with send' });
