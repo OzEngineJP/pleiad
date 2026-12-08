@@ -182,6 +182,8 @@ export function createDelegateCards(dependencies) {
       request: typeof request === 'string' ? request.trim() : '', target: null, worktree: null };
     routingViews.set(card, view);
     // 主タブの面だけに置く。結果タブには本文を出さない。
+    // 閉じた中身を開くまで作らないカード（render.mjs の deferInput）は、面が無いまま prepend するとタブの外に出るので、先に作る（委譲カードは少数）
+    card.paintDeferredBody?.();
     (card.querySelector('.tc-pane-main') ?? card.querySelector('.tc-details-body'))?.prepend(slot, delegateDetail(card, routing));
     paintRouteLine(card, routing);
     paintRetried(card);

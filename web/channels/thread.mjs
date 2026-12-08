@@ -37,6 +37,7 @@ import { liveDelegatedCount } from '../background-model.mjs';
 import { derivedSessionIds } from './stop-scope.mjs';
 import { readRemoteStop, staleNoticeKey } from './stop-read.mjs';
 import { createToolSource, turnWindows, logInWindow, signatureOf, toolNodes } from './thread-tools.mjs';
+import { resultText } from '../render.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
@@ -292,7 +293,25 @@ export function createThread(host) {
           continue;
         }
         if (body?.textContent.trim()) out.push({ kind: 'answer', turn, row: node, el: node, bodies: [body], at });
-        for (const card of node.querySelectorAll('.tc')) if (!card.parentElement.closest('.tc')) out.push({ kind: 'tool', turn, row: node, el: card, at });
+        // 閉じた作業ログのカードはまだ DOM に無い。件数・検索の対象は入力と結果の文から先に項目へ載せ、
+        // 実際に印す・飛ぶときに paintDeferredBody が作業ログを組み立てて本物のカードへ差し替える（項目の el は目次が差し替える）
+        for (const item of node.querySelectorAll('.tc, .th-worklog')) {
+          if (item.matches('.tc')) { if (!item.parentElement.closest('.tc')) out.push({ kind: 'tool', turn, row: node, el: item, at }); continue; }
+          for (const meta of item.toolEntries ?? []) {
+            if (meta.card?.isConnected) continue;
+            // DOM の要素ではなく、目次が読む分だけを持つ仮の項目（まだ描いていないカードの代わり）
+            const shell = {
+              toolResultText: meta.output, toolInput: meta.input, toolLabel: meta.name,
+              querySelector: () => null, querySelectorAll: () => [],
+              paintDeferredBody: () => {
+                item.buildWorklog?.();
+                meta.card?.paintDeferredBody?.();
+                return meta.card;
+              },
+            };
+            out.push({ kind: 'tool', turn, row: node, el: shell, at });
+          }
+        }
       }
       return out;
     },
@@ -693,33 +712,60 @@ export function createThread(host) {
     const sig = `${items.map((i) => (i.kind === 'text' ? `t${i.text.length}` : signatureOf(i.calls))).join('/')}${running ? '+' : ''}`;
     let c = toolCache.get(p.id);
     if (!c || c.sig !== sig) {
-      const wrap = c?.wrap ?? el('details', 'th-worklog');
+      const prior = c;
+      const wrap = prior?.wrap ?? el('details', 'th-worklog');
+      if (!wrap.worklogLazyToggle) {
+        wrap.worklogLazyToggle = true;
+        wrap.addEventListener('toggle', () => { if (wrap.open) toolCache.get(p.id)?.build?.(); });
+      }
       const head = el('summary', 'th-worklog-head', count ? t('channels:thread.workLogTools', { count }) : t('channels:thread.workLog'));
       const box = el('div', 'th-worklog-body');
-      const bundles = [];
+      // 閉じた作業ログは見出し（件数）だけを作る。検索の項目にはカードを作らずに済む材料（入力・結果の文）を持たせ、
+      // 開いたとき・検索から指されたときに初めてカードを組み立てる（#531）
+      const toolEntries = [];
       for (const item of items) {
-        if (item.kind === 'text') {
-          const text = el('div', 'th-log-text');
-          text.innerHTML = host.renderAssistantMarkdown(item.text);
-          box.append(text);
-          continue;
-        }
-        const backend = S.bots.get(p.turn?.botId)?.backend ?? null;
-        const built = toolNodes(item.calls, { running: running && item === lastCalls,
-          projectTool: host.projectTool,
-          subagentTools: host.state?.backends?.find((b) => b.id === backend)?.subagentTools,
-          link: (card, c) => host.background?.link(card, c.input, c.result, { scope, sessionId: w.sessionId, backend }) });
-        const group = el('div', 'th-tools');
-        group.append(...built.nodes);
-        box.append(group);
-        bundles.push(...built.bundles);
+        if (item.kind !== 'calls') continue;
+        for (const call of item.calls) toolEntries.push({
+          index: toolEntries.length, name: call.name, input: call.input, output: resultText(call.result), card: null,
+        });
       }
-      // 開いていた行・まとまりは、作り直しても同じ範囲を開けておく
-      bundles.forEach((b, i) => { const old = c?.bundles[i]; if (old) b.restoreView(old.viewState()); });
+      const build = () => {
+        const current = toolCache.get(p.id);
+        if (!current || current.built || current.sig !== sig) return;
+        const bundles = [];
+        const cards = [];
+        for (const item of items) {
+          if (item.kind === 'text') {
+            const text = el('div', 'th-log-text');
+            text.innerHTML = host.renderAssistantMarkdown(item.text);
+            box.append(text);
+            continue;
+          }
+          const backend = S.bots.get(p.turn?.botId)?.backend ?? null;
+          const built = toolNodes(item.calls, { running: running && item === lastCalls,
+            projectTool: host.projectTool,
+            subagentTools: host.state?.backends?.find((b) => b.id === backend)?.subagentTools,
+            link: (card, c) => host.background?.link(card, c.input, c.result, { scope, sessionId: w.sessionId, backend }) });
+          const group = el('div', 'th-tools');
+          group.append(...built.nodes);
+          box.append(group);
+          bundles.push(...built.bundles);
+          cards.push(...built.cards);
+        }
+        // 開いていた行・まとまりは、作り直しても同じ範囲を開けておく
+        bundles.forEach((b, i) => { const old = prior?.bundles[i]; if (old) b.restoreView(old.viewState()); });
+        cards.forEach((card, i) => { if (toolEntries[i]) toolEntries[i].card = card; });
+        current.bundles = bundles;
+        current.built = true;
+      };
+      wrap.toolEntries = toolEntries;
+      wrap.buildWorklog = build;
       wrap.replaceChildren(head, box);
-      c = { sig, wrap, bundles };
+      c = { sig, wrap, bundles: [], built: false, build };
       toolCache.set(p.id, c);
+      if (wrap.open) build();
     }
+    if (c.wrap.open) c.build?.();
     return c.wrap;
   }
 

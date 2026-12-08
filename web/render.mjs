@@ -600,33 +600,49 @@ function buildToolCall(name, input, opts) {
   card.paintRunningHeading = value => { running = value; refreshHeading(); };
   refreshHeading();
 
-  const paneMain = el("div", "tc-pane tc-pane-main on");
-  const paneInput = face.tab ? el("div", "tc-pane tc-pane-input") : paneMain;
-  if (face.tab) {
-    const slot = el("div");
-    slot.style.display = "contents";
-    slot.append(paneMain, paneInput);
-    body.append(slot);
-    card.paintToolTabs = projection.toolTabs(slot, {
-      main: paneMain, input: paneInput, label: t(`timeline.tool.tab.${face.tab}`),
-      icon: TIC_PATHS[face.icon], inputIcon: TIC_PATHS.arrow,
-      choose(which) { card.toolPaneChosen = true; selectPane(card, which); },
-    }, o.deferred);
-  } else body.append(paneMain);
-
-  const inputSlot = toolSlot();
-  paneInput.append(inputSlot);
+  // 閉じたカードがたくさん並ぶ筋（o.deferInput）では、中身の面とタブの器も開くまで DOM に置かない。
+  // タブの器にはカードごとの React root（projection.toolTabs）が付くため、閉じたまま作ると開く前から重い。
+  let paneMain = null, paneInput = null, inputSlot = null, detailSlot = null;
+  let bodyShellBuilt = false;
   card.toolRawOutput = el("div");
   card.toolRawOutput.style.display = "contents";
-  const detailSlot = toolSlot();
-  const detailPane = draw === drawShell || draw === drawTask ? paneInput : paneMain;
-  detailPane.append(detailSlot);
+  const buildBodyShell = () => {
+    if (bodyShellBuilt) return;
+    bodyShellBuilt = true;
+    card.toolBodyPending = false;
+    paneMain = el("div", "tc-pane tc-pane-main on");
+    paneInput = face.tab ? el("div", "tc-pane tc-pane-input") : paneMain;
+    if (face.tab) {
+      const slot = el("div");
+      slot.style.display = "contents";
+      slot.append(paneMain, paneInput);
+      body.append(slot);
+      card.paintToolTabs = projection.toolTabs(slot, {
+        main: paneMain, input: paneInput, label: t(`timeline.tool.tab.${face.tab}`),
+        icon: TIC_PATHS[face.icon], inputIcon: TIC_PATHS.arrow,
+        choose(which) { card.toolPaneChosen = true; selectPane(card, which); },
+      }, o.deferred);
+    } else body.append(paneMain);
+    inputSlot = toolSlot();
+    paneInput.append(inputSlot);
+    detailSlot = toolSlot();
+    const detailPane = draw === drawShell || draw === drawTask ? paneInput : paneMain;
+    detailPane.append(detailSlot);
+    if (draw === drawShell) {
+      const terminal = terminalView();
+      terminal.classList.add("tc-res-view");
+      paneMain.append(terminal);
+      drawTerminal = (props) => (paintTerminalNow ??= projection.terminal(terminal, o.deferred))(props);
+    }
+    selectPane(card, card.toolSelected ?? "main");
+  };
   // 閉じたカードがたくさん並ぶ筋（o.deferInput。子の会話のモーダル）は、カードの中身（入力の面・差分/コマンドの詳細・端末）を開いたときに描く。
   // 入力の JSON とコマンドの色分け（codeBlock）は、150 件のツール行では開く時間の 3 割ほどを占める。閉じた中身は見えないので、
   // 閉じている間に渡されたものは最後の 1 つだけ覚え、開いたらその内容で 1 度だけ描く（見た目・中身は今までと同じ）
   let paintInputNow = null, paintDetailNow = null, paintTerminalNow = null;
   let heldInput, heldDetail, heldTerminal;
   let bodyDrawn = !(o.deferInput && !o.open);
+  card.toolBodyPending = !bodyDrawn;
   let drawTerminal = () => {};
   const drawInput = (value) => {
     if (!bodyDrawn) { heldInput = value; return; }
@@ -639,11 +655,14 @@ function buildToolCall(name, input, opts) {
   };
   const revealBody = () => {
     if (bodyDrawn) return;
+    buildBodyShell();
     bodyDrawn = true;
     let drew = false;
     if (heldDetail !== undefined) { const value = heldDetail; heldDetail = undefined; drawDetail(value); drew = true; }
     if (heldInput !== undefined) { const value = heldInput; heldInput = undefined; drawInput(value); drew = true; }
     if (heldTerminal !== undefined) { const value = heldTerminal; heldTerminal = undefined; drawTerminal(value); drew = true; }
+    // 結果は閉じている間は見出し（状態・時刻）だけに反映し、開いた中身（出力・ファイル一覧・画像）はここで描く
+    if (card.toolResult !== undefined) { applyToolResult(card, card.toolResult, o.deferred); drew = true; }
     // 取り置いた描きは pending に積まれる（deferred）。開いた時点で流す（次の描き直しまで待たない）
     if (drew) projection.commit?.();
   };
@@ -653,16 +672,13 @@ function buildToolCall(name, input, opts) {
     card.paintDeferredBody = revealBody;
   }
   if (draw === drawShell) {
-    const terminal = terminalView();
-    terminal.classList.add("tc-res-view");
-    paneMain.append(terminal);
-    drawTerminal = (props) => (paintTerminalNow ??= projection.terminal(terminal, o.deferred))(props);
     card.paintTerminal = (props) => {
       if (!bodyDrawn) { heldTerminal = props; return; }
       drawTerminal(props);
     };
     card.shellPrompt = raw === "PowerShell" ? "PS> " : "$ ";
   }
+  if (!card.toolBodyPending) buildBodyShell();
   const fillBody = source => {
     const input = drawInputOf(source);
     card.toolInput = input;
@@ -742,7 +758,7 @@ function buildToolCall(name, input, opts) {
 // -------------------------------------------------------------- ツールの結果
 
 /** 結果の形は SDK の生ブロックだったり history.mjs の {text} だったりする。文字列に均す */
-function resultText(r) {
+export function resultText(r) {
   if (r == null) return "";
   if (typeof r === "string") return r;
   if (Array.isArray(r)) return r.map(resultText).filter(Boolean).join("\n");
@@ -804,7 +820,7 @@ function decorateComputerRow(node, info, result, deferred) {
   const preview = shot && { ...shot,
     title: node.toolSubject ?? "", app: info.app ?? "",
   };
-  if (info.actions.length) {
+  if (info.actions.length && !node.toolBodyPending) {
     const actions = info.actions.map(a => {
       const state = a.state === "failed" ? t("timeline.result.failed") : a.state === "stopped" ? reasonShort(a.reason) : "";
       return { label: computerVerb(COMPUTER_PREFIX + String(a.tool ?? "")), detail: [a.app, state].filter(Boolean).join(" · ") };
@@ -918,6 +934,27 @@ export function applyToolResult(node, result, deferred = false) {
   node.toolExitCode = shellCode !== null && shellCode !== 0 ? shellCode : null;
   updateWhen(node);
 
+  // 閉じたカードの中身をまだ作っていないときは、出力の DOM はここでは作らない。
+  // 見出し（状態・時刻・失敗の理由）だけを更新し、開いたときの paintDeferredBody が同じ結果でもう一度ここへ来て中身を描く。
+  // 画像の行（.tc-preview）は details の外（カード直下）に置くので、閉じていても今まで通り見せる。
+  const paintImages = () => {
+    for (const img of computer ? [] : result?.images ?? []) {
+      const src = presentImg(img.url ?? img.dataUri ?? "");
+      if (!src) continue;
+      const preview = el("div", "tc-preview");
+      const file = img.path ? fileReference(String(img.path)) : src.startsWith("/local-file?") ? fileReference(src) : null;
+      node.append(preview);
+      node.projectTool.toolImage(preview, { src, caption: img.caption, path: file?.path }, deferred);
+    }
+  };
+  if (node.toolBodyPending) {
+    const hasResult = Boolean(body.trim() || result?.images?.length);
+    const plan = tool === "ExitPlanMode" && !isError;
+    if (!node.toolPaneChosen) selectPane(node, !plan && (hasResult || node.toolHasInputContent) ? "main" : "input");
+    paintImages();
+    return node;
+  }
+
   // 開いた中。出力の見せ方はツール別（実行 = 端末面、検索・探す = ファイル一覧）。主タブの面へ。
   // 生の出力は「入力」の面の折りたたみの奥（pleiad_delegate の振り分けの JSON・実行の生テキスト）
   const detailsBody = node.querySelector(".tc-details-body");
@@ -943,19 +980,14 @@ export function applyToolResult(node, result, deferred = false) {
   const plan = tool === "ExitPlanMode" && !isError;
   if (!node.toolPaneChosen) selectPane(node, !plan && (hasResult || node.toolHasInputContent) ? "main" : "input");
   if (isError && mainPane && !intoFold) mainPane.prepend(output);
-  for (const img of computer ? [] : result?.images ?? []) {
-    const src = presentImg(img.url ?? img.dataUri ?? "");
-    if (!src) continue;
-    const preview = el("div", "tc-preview");
-    const file = img.path ? fileReference(String(img.path)) : src.startsWith("/local-file?") ? fileReference(src) : null;
-    node.append(preview);
-    node.projectTool.toolImage(preview, { src, caption: img.caption, path: file?.path }, deferred);
-  }
+  paintImages();
   return node;
 }
 
 /** Render child metadata on the same card as saved or live tool input/output. */
 export function showDelegateCard(card, result, { taskId, ...data } = {}) {
+  // 委譲の内訳を出すカードは少数なので、従来どおり中身まで作る（開く矢印・振り分けの表示を遅らせない）
+  card.paintDeferredBody?.();
   const id = isPlyDelegateToolName(card.dataset.tool) ? delegateTaskId(result) : taskId;
   if (!card.paintDelegate) {
     if (!id) return null;
