@@ -141,6 +141,25 @@ export default async function (t) {
   t.ok('removed・put・drop', store.list().length === 1 && store.get('r_1').name === 'a2' && store.get('r_1').nextAt === 5);
   off();
 
+  const timerCalls = [];
+  const timerStore = createRoutineStore({ invoke: async (op) => { timerCalls.push(op); throw new Error('unknown op'); } }, { backoff: [5] });
+  const offTimer = timerStore.subscribe(() => {});
+  await timerStore.refresh();
+  offTimer();
+  await new Promise((r) => setTimeout(r, 30));
+  t.ok('購読を全部外したら、予約済みの再読み込みは鳴らない', timerCalls.length === 1, `${timerCalls.length} 回`);
+
+  const refreshCalls = [];
+  const refreshStore = createRoutineStore({ invoke: async (op) => { refreshCalls.push(op); return { routines: [] }; } });
+  const offFirst = refreshStore.subscribe(() => {});
+  await new Promise((r) => setTimeout(r, 5));
+  offFirst();
+  refreshStore.onEvent({ type: 'routinesChanged', routine: { id: 'r_after', name: 'after' } });
+  const offSecond = refreshStore.subscribe(() => {});
+  await new Promise((r) => setTimeout(r, 5));
+  offSecond();
+  t.ok('購読が無い間の出来事のあとは、次の購読で読み直す', refreshCalls.length === 2, `${refreshCalls.length} 回`);
+
   // ---- 配線（ソースの文字列。画面を持たないテストで、つなぎ忘れを見つける）
   const index = read('web/channels/index.mjs'), sidebar = read('web/channels/sidebar.mjs'), feed = read('web/channels/feed.mjs'), sheet = read('web/channels/routine-sheet.mjs');
   t.ok('入口: index.mjs がルーティンの経路を開く・脇が行と＋を持つ・見出しがボタンを置く', /routines\.open\(\{ routineId: view\.id \}\)/.test(index) && /openRoutine\(\{ routineId/.test(sidebar) && /sortForSide/.test(sidebar) && /headingButton\(host, ch\)/.test(feed));
