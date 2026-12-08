@@ -181,12 +181,17 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     markedEntries.clear();
     observer?.disconnect();
   }
+  /** 閉じた中身をまだ作っていない項目（カード・作業ログの仮の項目）に、本物の要素を作らせる。仮の項目は本物のカードへ差し替わる */
+  function openDeferred(entry) {
+    const real = entry.el.paintDeferredBody?.();
+    if (real instanceof Element) entry.el = real;
+  }
   function markEntry(entry) {
     if (!query || entry.marks.length || !entry.hits) return;
     // 閉じた中身を開くまで描かないカード（render.mjs の deferInput）は、印を付ける先を作る。
     // 折りたたみは開かない（中身は閉じたまま描かれるだけ。件数は行の文で数えてある）
     let found = targets(entry);
-    if (entry.kind === 'tool' && !found.length) { entry.el.paintDeferredBody?.(); found = targets(entry); }
+    if (entry.kind === 'tool' && !found.length) { openDeferred(entry); found = targets(entry); }
     for (const target of found) {
       for (const node of textNodes(target)) {
         const ranges = matchRanges(node.nodeValue, query);
@@ -304,7 +309,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     const parts = [];
     const searching = Boolean(query);
     if (entry.kind === 'tool') {
-      const label = entry.el.querySelector('.tc-label')?.textContent ?? '';
+      const label = entry.el.querySelector('.tc-label')?.textContent ?? entry.el.toolLabel ?? '';
       parts.push({ className: 'toc-verb', text: label }, ' ');
       if (searching) {
         const painted = [...entry.el.querySelectorAll('.tc-output')];
@@ -360,7 +365,11 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     if (narrow.matches) close();
     if (query && entry.hitStart >= 0) return selectHit(entry.hitStart);
     if (entry.kind === 'user') return nav.goTo(entry.turn);
-    if (entry.kind === 'tool') { const d = entry.el.querySelector('details'); if (d) d.open = true; }
+    if (entry.kind === 'tool') {
+      // 閉じた作業ログの中の項目は、一覧から指されたときに初めてカードを組み立てる（thread.mjs の仮の項目）
+      openDeferred(entry);
+      const d = entry.el.querySelector('details'); if (d) d.open = true;
+    }
     sendTo(entry.kind === 'tool' ? entry.el : entry.row, entry.el, 12);
   }
 
