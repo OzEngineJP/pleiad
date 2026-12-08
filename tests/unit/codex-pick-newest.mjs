@@ -89,7 +89,45 @@ export default async function (t) {
     versions.clear();
     n++;
     r = select();
-    t.ok('全部読めなければ選ばない（path は null）', r.path === null && r.reason === 'no-readable-candidate', JSON.stringify(r));
+    t.ok('全部読めなければ、前と同じ findExecutable の結果に戻す（Codex を「無い」扱いにしない）', same(r.path, onPath) && r.version === null && r.reason === 'fallback-first-found', JSON.stringify(r));
+    t.ok('ログ: 戻した理由（fallback-first-found）を出す', logs.some((l) => l.includes('fallback-first-found')), logs.join('\n'));
+
+    // ---- 6b. 一時的な失敗（timeout）は覚えない: 次の呼び出しで読み直し、読めたらその版を選ぶ
+    {
+      let calls = 0;
+      // PATH 先頭の 1 件だけが候補になるように、daemon だけを置いた別の home で試す
+      const home2 = path.join(root, 'home2');
+      const only = put(path.join(home2, '.codex', 'packages', 'app-server-daemon', 'current', 'bin', exeName));
+      const env2 = { PATH: path.join(root, 'empty'), HOME: home2, USERPROFILE: home2, AGENT_HOST_DATA: dataDir };
+      const flakyDir = path.join(root, 'cache-flaky');
+      const flakyProbe = (command) => {
+        calls++;
+        if (calls === 1) return { ok: false, output: '', error: 'timeout' };
+        return { ok: true, output: 'codex-cli 0.170.0\n' };
+      };
+      calls = 0;
+      const a = selectCodexExecutable({ env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {} });
+      t.ok('1 回目が timeout: その候補は読めず、前と同じ結果（findExecutable の先）に戻す', a.version === null && a.reason !== 'latest-stable', JSON.stringify(a));
+      t.ok('timeout はファイルに残さない', !fs.existsSync(path.join(flakyDir, 'codex-cli-versions.json')) || !fs.readFileSync(path.join(flakyDir, 'codex-cli-versions.json'), 'utf8').includes(path.basename(only)));
+      const b = selectCodexExecutable({ env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {} });
+      t.ok('2 回目は読み直し、読めたのでその版（0.170.0）を選ぶ', same(b.path, only) && b.version === '0.170.0' && b.reason === 'latest-stable' && calls === 2, `calls=${calls} ${JSON.stringify(b)}`);
+      const c = selectCodexExecutable({ env: env2, home: home2, cacheDir: flakyDir, probeVersion: flakyProbe, log: () => {} });
+      t.ok('読めた版は覚える（3 回目は --version を走らせない）', same(c.path, only) && calls === 2, `calls=${calls}`);
+    }
+
+    // ---- 6c. 起動できて exit 0 なのに版の字が無いものは、変わらない失敗として、このプロセスの間だけ覚える（ファイルには書かない）
+    {
+      const home3 = path.join(root, 'home3');
+      const odd = put(path.join(home3, '.codex', 'packages', 'app-server-daemon', 'current', 'bin', exeName));
+      const env3 = { PATH: path.join(root, 'empty'), HOME: home3, USERPROFILE: home3, AGENT_HOST_DATA: dataDir };
+      const oddDir = path.join(root, 'cache-odd');
+      let oddCalls = 0;
+      const oddProbe = () => { oddCalls++; return { ok: true, output: 'garbage\n' }; };
+      selectCodexExecutable({ env: env3, home: home3, cacheDir: oddDir, probeVersion: oddProbe, log: () => {} });
+      selectCodexExecutable({ env: env3, home: home3, cacheDir: oddDir, probeVersion: oddProbe, log: () => {} });
+      t.ok('版の字が無い失敗は、同じプロセスでは読み直さない', oddCalls === 1 && fs.existsSync(odd), `calls=${oddCalls}`);
+      t.ok('版の字が無い失敗はファイルに書かない', !fs.existsSync(path.join(oddDir, 'codex-cli-versions.json')));
+    }
 
     // ---- 7. 版の読み直しは、更新日時（かサイズ）が変わったときだけ
     versions.set(onPath, 'codex-cli 0.169.0\n');
