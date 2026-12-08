@@ -1,6 +1,8 @@
 // 会話の末尾への追従（Chats の会話とチャンネルのスレッドが同じ部品を使う）。
 // 画面の外の発言は仮の高さで並ぶ（content-visibility）ので、末尾へ送ったあとに見えた分が実寸に伸びて末尾から外れる。
 // 数フレーム合わせ直し、落ち着いたらやめる。利用者がスクロールし始めたら（ホイール・タッチ・キー）すぐやめる。
+// 画像や添付はあとから読み込まれて行を伸ばす。合わせ直しが終わったあとに伸びても末尾から外れないよう、
+// 末尾に居る間は高さの変化に付いていく（ResizeObserver。変わる前に末尾に居たときだけ。読み返している所は動かさない）。
 const STOP = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
 const AT_BOTTOM = 40;   // 末尾と見なす距離（px）
 
@@ -11,8 +13,29 @@ const AT_BOTTOM = 40;   // 末尾と見なす距離（px）
  *   stop()           … どちらもやめる（会話を切り替える・閉じるとき）
  * 追従の繰り返しは 1 本ずつ。利用者が触れたらやめる
  */
-export function createScrollFollow(log, { atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < AT_BOTTOM, calmFrames = 3, maxFrames = 60 } = {}) {
+export function createScrollFollow(log, { atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < AT_BOTTOM, bottomPx = AT_BOTTOM, calmFrames = 3, maxFrames = 60 } = {}) {
   let following = null, settling = null;
+
+  // 末尾に居る間は、中身の高さの変化に付いていく。scrollTop は高さが変わっても動かないので、
+  // 変わる前に末尾に居たかは前の高さと今の位置で分かる（変わる前の高さでの末尾からの距離が bottomPx 以内なら末尾に居た）。
+  // 末尾に居たときだけ末尾に合わせ直し、読み返している所は動かさない。高さが変わったときだけ動くので、追従を止めたあとも見張りは残る
+  // （会話の切り替えで位置が戻るときも、末尾でなければ合わせ直さない。log の直接の子は高さが中身に従うので、中身のどこが伸びても子の変化として見える）
+  let lastHeight = log.scrollHeight;
+  const seen = new Set();
+  let resize = null;
+  function scan() {
+    if (!resize) return;
+    for (const child of log.children ?? []) if (!seen.has(child)) { seen.add(child); resize.observe(child); }
+  }
+  if (typeof ResizeObserver === 'function') {
+    resize = new ResizeObserver(() => {
+      scan();
+      const wasAway = lastHeight - log.scrollTop - log.clientHeight;
+      lastHeight = log.scrollHeight;
+      if (wasAway < bottomPx && log.scrollHeight - log.scrollTop - log.clientHeight > 1) log.scrollTop = log.scrollHeight;
+    });
+    scan();
+  }
 
   /**
    * 会話の下端に付いていく（行が伸びて高さが変わる間も、読んでいた下端に居続ける）。
