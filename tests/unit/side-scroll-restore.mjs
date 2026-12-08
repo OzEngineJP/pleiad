@@ -44,7 +44,7 @@ function createSide(options) {
 }
 
 const IDS = ['groups', 'q', 'filterMount', 'filterOutside', 'keyHint', 'clearFilterOutside', 'newSession',
-  'settings', 'sidebar', 'qClear', 'recentPop', 'resHead', 'resArc', 'resCount', 'resUnreached', 'resLive', 'resSort',
+  'settings', 'sidebar', 'qClear', 'recentPop', 'resHead', 'resArc', 'resCount', 'resLive', 'resSort',
   'searchHint', 'sideUndo'];
 
 function installDom() {

@@ -323,9 +323,6 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .fchip{display:inline-flex;align-items:center;gap:2px;background:var(--surface-paper);border-radius:var(--r-pill);padding:2px 4px 2px 10px;font-size:var(--fs-xs);color:var(--ink);max-width:100%;min-width:0}
 .fchip .k{color:var(--ink-weak);margin-right:4px;flex:none}
 .fchip .v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* 届かなかったホスト（検索結果の件数の下） */
-.res-unreached{padding:0 var(--sp-3) var(--sp-1);font-size:var(--fs-xs);color:var(--ink-weak)}
-.res-unreached[hidden]{display:none}
 .groups{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--sp-1) var(--sp-2) var(--sp-4);display:flex;flex-direction:column;gap:2px}
 .grp-head{display:flex;align-items:center;gap:4px;padding:2px 4px 6px 2px;font-size:var(--fs-s);min-height:28px}
 /* 落とせる先。掴んでいる間、上に来たグループの面が一段持ち上がる（線は引かない） */

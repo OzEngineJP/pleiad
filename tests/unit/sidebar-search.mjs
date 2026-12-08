@@ -1,6 +1,6 @@
 // web/sidebar-search.mjs: 脇の検索が問い合わせるホストの一覧・全ホストへの問い合わせとまとめ・届かなかったホストの 1 行。DOM も通信も使わない。
 import assert from 'node:assert/strict';
-import { plusHostState, searchHostList, searchAcrossHosts, unreachedLine } from '../../web/sidebar-search.mjs';
+import { plusHostState, searchHostList, searchAcrossHosts } from '../../web/sidebar-search.mjs';
 
 export const name = 'sidebar-search';
 export const title = '脇の検索: 手元が先頭・止まったクラウドと権限の無いホストへは問い合わせない・全ホストの結果を (hostId, sessionId) でまとめる・届かなかったホストは結果の件数の下に出す・委譲の子は子のホストの行';
@@ -65,8 +65,5 @@ export default async function (t) {
   });
   t.ok('失敗したホストは届かなかった側へ・残りは出す', flaky.sessions.length === 2 && flaky.unreached[0]?.hostId === 'mac' && flaky.unreached[0]?.state === 'offline', JSON.stringify(flaky));
 
-  // --- 届かなかったホストの 1 行 -----------------------------------------------------------------
-  t.ok('届かなかったホストが無ければ空', unreachedLine([], {}, String, (s) => s) === '');
-  t.ok('名前（状態）を「、」でつなぐ', unreachedLine(flaky.unreached.concat([{ hostId: 'cloud', state: 'cloud-stopped' }]), { mac: 'Mac', cloud: 'クラウド' }, (s) => `<${s}>`, (s) => `届かない: ${s}`) === '届かない: Mac（<offline>）、クラウド（<cloud-stopped>）');
   assert.ok(true);
 }
