@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { ScopeHeaderBar, type ScopeFolderItem, type SettingScope } from '../patterns/ScopeHeaderBar';
 
 /** 範囲つきの設定の読み書きの口（#336 の settings.get・settings.set・settings.reset）と、フォルダーの候補 */
@@ -104,6 +105,21 @@ export function useScopePages() {
 }
 export type ScopePages = ReturnType<typeof useScopePages>;
 
+/** 帯を置く場所（ScopeRun の上端）。同じ範囲の項目が続く間、帯はここに貼りつき、その間のどの項目の本文を読んでいても見える */
+const BandSlotContext = createContext<HTMLElement | null | undefined>(undefined);
+
+/**
+ * 同じ範囲の選択肢を持つ項目の連なり（AppFrame が組む）。帯は連なりの上端の枠（settings-scope-slot）に入り、連なりの間は
+ * 本文を送っても上に貼りつく。節の中に置くと、その節を過ぎたところで帯も外れてしまう
+ */
+export function ScopeRun({ children }: { children: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  return <div className="settings-scope-run">
+    <div className="settings-scope-slot" ref={setSlot} />
+    <BandSlotContext.Provider value={slot}>{children}</BandSlotContext.Provider>
+  </div>;
+}
+
 interface ScopedHeadingProps {
   scopes: readonly SettingScope[];
   source?: SettingsScopeSource;
@@ -164,22 +180,25 @@ export function ScopedSection({ scopes, source, folders, title, icon, heading, p
     };
   }, [scope, folder, source]);
   const context = useMemo(() => ({ value, claim }), [value, claim]);
+  const slot = useContext(BandSlotContext);
+  const showBand = claimedHere && holder;
+  const band = showBand
+    ? <ScopeHeaderBar className="settings-scope-band" scopes={scopes} scope={scope} onScopeChange={next => choose({ scope: next })}
+      title={pageTitle ?? title} icon={pageTitle ? undefined : icon}
+      folders={folders.folders} selectedFolderId={folder}
+      onSelectFolder={next => choose({ folderId: next })}
+      onAddFolderPath={path => { folders.add(path); choose({ folderId: path }); }}
+      onBrowseFolder={source?.chooseFolder ? () => {
+        void source.chooseFolder!().then(path => { if (path) { folders.add(path); choose({ folderId: path }); } }, () => {});
+      } : undefined}
+      actions={bandActions?.({ scope, folder })}
+      recentSuggestions={folders.suggestions} />
+    : null;
+  // 連なりの中では帯を上端の枠へ出す（枠の node が付くまでの一瞬は出さない）。枠が無い使い方では、これまでどおり見出しの位置
+  const placed = slot === undefined ? band : band && slot ? createPortal(band, slot) : null;
   return <ScopeContext.Provider value={context}>
-    {claimedHere && holder
-      ? <>
-        <ScopeHeaderBar className="settings-scope-band" scopes={scopes} scope={scope} onScopeChange={next => choose({ scope: next })}
-          title={pageTitle ?? title} icon={pageTitle ? undefined : icon}
-          folders={folders.folders} selectedFolderId={folder}
-          onSelectFolder={next => choose({ folderId: next })}
-          onAddFolderPath={path => { folders.add(path); choose({ folderId: path }); }}
-          onBrowseFolder={source?.chooseFolder ? () => {
-            void source.chooseFolder!().then(path => { if (path) { folders.add(path); choose({ folderId: path }); } }, () => {});
-          } : undefined}
-          actions={bandActions?.({ scope, folder })}
-          recentSuggestions={folders.suggestions} />
-        {pageTitle && heading}
-      </>
-      : heading}
+    {placed}
+    {showBand ? pageTitle && heading : heading}
     {children}
   </ScopeContext.Provider>;
 }

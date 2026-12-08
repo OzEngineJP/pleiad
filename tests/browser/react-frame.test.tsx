@@ -161,7 +161,10 @@ test('the plugin page has one scope band for all five screens; the folder range 
   // アカウント・この PC・フォルダーの 3 つ。最初はこの PC
   expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
   // 5 つの画面の見出しは残る（帯の下に重なる）
-  expect(lane().querySelectorAll(':scope > .settings-section')).toHaveLength(5);
+  expect(lane().querySelectorAll('.settings-section')).toHaveLength(5);
+  // 帯は 5 つの節の上の 1 つの枠に入り、5 つの節は同じ連なりの中に並ぶ
+  expect(lane().querySelectorAll('.settings-scope-run')).toHaveLength(1);
+  expect(lane().querySelector('.settings-scope-run > .settings-scope-slot .settings-scope-band')).not.toBeNull();
   const askedHost = request.mock.calls.filter(call => call[0] === 'docMatrix').map(call => (call[1] as { cwd?: string } | undefined)?.cwd);
   expect(askedHost.every(cwd => cwd === undefined)).toBe(true);
   // フォルダーが 1 つも無い範囲: 帯は 1 つのまま、画面ごとに「フォルダーが無い」と出し、フォルダーは読まない
@@ -749,7 +752,7 @@ test('a settings page stacks its category\'s items with icon headings, and items
   renderFrame({ route: { area: 'settings', path: ['setup'] }, settings,
     desktopSettings: { scope: { invoke, recentFolders: () => [{ value: 'D:/work/recent', hint: 'today' }] } } });
   const lane = document.querySelector<HTMLElement>('.settings-lane')!;
-  const sections = [...lane.querySelectorAll<HTMLElement>(':scope > .settings-section')];
+  const sections = [...lane.querySelectorAll<HTMLElement>('.settings-section')];
   // 同じ分類（エージェント）で本文のある項目が、1 枚のページに上から並ぶ
   expect(sections.map(section => section.dataset.section)).toEqual(['setup', 'delegation', 'autoCompaction']);
   // 本文が範囲を読まない項目は、印つきの見出し。範囲を読む項目は、範囲の帯が見出しになる（印は帯の題の前）
@@ -757,7 +760,15 @@ test('a settings page stacks its category\'s items with icon headings, and items
   expect(usage.querySelector('svg')).not.toBeNull();
   expect(usage.textContent).toBe('Usage');
   expect(sections[1].querySelector('.settings-scope-band')).toBeNull();
-  const band = (index: number) => sections[index].querySelector<HTMLElement>('.settings-scope-band')!;
+  // 帯は節の中ではなく、同じ範囲の連なりの上端の枠（貼りつく）に入る。連なりは 2 つ: setup / delegation + autoCompaction
+  const slots = [...lane.querySelectorAll<HTMLElement>('.settings-scope-slot')];
+  expect(slots).toHaveLength(2);
+  expect(slots.map(slot => slot.querySelectorAll('.settings-scope-band').length)).toEqual([1, 1]);
+  expect(sections.some(section => section.querySelector('.settings-scope-band'))).toBe(false);
+  // 帯は、その連なりの節の上（同じ連なりの枠）にある
+  expect(slots[0].parentElement).toBe(sections[0].parentElement);
+  expect(slots[1].parentElement).toBe(sections[2].parentElement);
+  const band = (index: number) => slots[index === 0 ? 0 : 1].querySelector<HTMLElement>('.settings-scope-band')!;
   const scopeButtons = (index: number) => [...band(index).querySelectorAll<HTMLButtonElement>('.scope-header-bar-seg button')];
   expect(band(0).querySelector('.scope-header-bar-title > svg')).not.toBeNull();
   expect(band(0).querySelector('h3.settings-heading')?.textContent).toBe('Agents');
@@ -777,6 +788,31 @@ test('a settings page stacks its category\'s items with icon headings, and items
   expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'setup.value', value: 1, scope: 'folder', folder: 'D:/work/recent' });
   // 帯は項目ごと。ほかの項目の範囲は変わらない
   expect(screen.getByRole('button', { name: 'compaction:host:' })).toBeDefined();
+});
+
+test('choosing the account on the instructions page does not carry over to delegation, which has no account and starts at this PC', async () => {
+  const invoke = vi.fn(async (op: string) => (op === 'settings.get' ? { value: {} } : { ok: true }));
+  const probe = (name: string) => () => <ScopeProbe name={name} />;
+  // 実際の項目と同じ選択肢: 指示は 3 つ、委譲はこの PC とフォルダーだけ
+  const settings: SettingsEntry[] = [
+    { id: 'instructions', label: 'Instructions', group: 'application', scopes: ['account', 'host', 'folder'], Body: probe('instructions') },
+    { id: 'delegation', label: 'Delegation', group: 'application', scopes: ['host', 'folder'], Body: probe('delegation') },
+  ];
+  const { update } = renderFrame({ route: { area: 'settings', path: ['instructions'] }, settings,
+    desktopSettings: { scope: { invoke, recentFolders: () => [] } } });
+  const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.settings-scope-band .scope-header-bar-seg button')];
+  await waitFor(() => expect(seg()).toHaveLength(3));
+  fireEvent.click(seg()[0]);
+  expect(screen.getByRole('button', { name: 'instructions:account:' })).toBeDefined();
+  // 委譲を開く（別の分類なので、帯は別のページ）。帯は 2 つ（この PC・フォルダー）で、この PC が選ばれている
+  update({ route: { area: 'settings', path: ['delegation'] } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'delegation:host:' })).toBeDefined());
+  expect(seg()).toHaveLength(2);
+  expect(seg().map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+  expect(screen.queryByRole('button', { name: /^delegation:account/ })).toBeNull();
+  // 指示のページへ戻っても、アカウントの選択はそのまま
+  update({ route: { area: 'settings', path: ['instructions'] } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'instructions:account:' })).toBeDefined());
 });
 
 // Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）の項目。本文は Plus のモジュール（mount）が描くので、ここでは偽の mount を渡す

@@ -27,7 +27,14 @@
 /* ---- 本文: 項目を重ねる列 ---- */
 .settings-lane{min-width:0;padding-inline:max(var(--sp-2),calc((100% - var(--col)) / 2)) max(22px,calc((100% - var(--col)) / 2))}
 .settings-section{min-width:0;scroll-margin-block-start:14px}
-.settings-section + .settings-section{margin-top:var(--sp-6)}
+.settings-lane > * + *,.settings-scope-run > .settings-section + .settings-section{margin-top:var(--sp-6)}
+/* 同じ範囲の項目の連なり。範囲の帯は連なりの上端の枠に入り、連なりの間は本文を送っても本文の上の端に貼りつく。
+   貼りつく先は本文（.settings-content）の上の端。余白（14px）の分だけ上へ出して、帯の地で余白まで覆う（.cx-tabs・.band と同じ） */
+.settings-scope-run{display:flow-root;min-width:0}
+.settings-scope-slot{position:sticky;top:-14px;z-index:6;margin-top:-6px;padding:8px 0 var(--sp-3);background:var(--surface-paper)}
+.settings-scope-slot:empty{display:none}
+/* 貼りつく役目は枠が持つ。帯そのもの（共有の .band）は枠の中で動かさず、余白も枠に任せる */
+.settings-content .settings-scope-slot .settings-scope-band{position:static;margin:0;padding:0;background:transparent}
 .settings-content h3.settings-heading{display:flex;align-items:center;gap:var(--sp-2);min-width:0;margin:0 0 var(--sp-3);padding:0;
   color:var(--ink);font-size:var(--fs-l);font-weight:600}
 .settings-heading:focus{outline:none}
@@ -61,7 +68,7 @@
   /* 左の列を引き出しにしている間は、幕の下の本文を送らない（幕の下にスクロールバーを出さない。溝の幅は残るので本文は動かない） */
   html.side-open .settings-content{overflow-y:hidden}
   .settings-lane{padding-inline:0 var(--sp-2)}
-  .settings-section + .settings-section{margin-top:var(--sp-5)}
+  .settings-lane > * + *,.settings-scope-run > .settings-section + .settings-section{margin-top:var(--sp-5)}
   .settings-menu .settings-link{min-height:36px}
 }
 @media (prefers-reduced-motion:reduce){

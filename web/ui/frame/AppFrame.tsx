@@ -7,7 +7,7 @@ import { AccountMenu } from './AccountMenu';
 import { WorkspaceRail } from './WorkspaceRail';
 import { PlusBrowserPage, PlusPageContext, PlusWorkspacePage } from './settings/plus-page';
 import { SettingsSectionJumpContext } from './PlusSettingsEntry';
-import { ScopedSection, useScopeFolders, useScopePages } from './settings-scope';
+import { ScopedSection, ScopeRun, useScopeFolders, useScopePages } from './settings-scope';
 import { categoryOf, hasContract, registeredCategory, rowHidden, settingsNavPath } from './settings-categories';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
@@ -149,6 +149,20 @@ const JUMP_LOCK_MS = 650;
 // 押した項目の位置を、後から読み込まれる本文に合わせて置き直す時間（本文の大きさが変わるたびに延びる。ただし最長まで）
 const FOLLOW_MS = 1500;
 const FOLLOW_MAX_MS = 6000;
+/** 節が入っている連なりの、貼りつく帯の高さ（帯の無い節は 0）。見出しを帯の下に置くために、置く位置から引く */
+const slotOf = (run: Element | null | undefined) =>
+  run?.classList.contains('settings-scope-run') && run.firstElementChild?.classList.contains('settings-scope-slot') ? run.firstElementChild as HTMLElement : undefined;
+const bandHeightOf = (section: HTMLElement) => slotOf(section.parentElement)?.offsetHeight ?? 0;
+/** 本文の上の端に貼りついている帯の高さ（無ければ 0）。読んでいる項目を、帯の下の見出しで決めるために足す */
+const stuckBandHeight = (lane: HTMLElement, scrollerTop: number) => {
+  for (const run of Array.from(lane.children)) {
+    const slot = slotOf(run);
+    if (!slot) continue;
+    const rect = slot.getBoundingClientRect();
+    if (rect.height > 0 && rect.top <= scrollerTop + 1 && run.getBoundingClientRect().bottom > scrollerTop) return rect.height;
+  }
+  return 0;
+};
 /** 項目ごとの節・見出しを Map に入れる ref（描かれたら入れ、外れたら除く） */
 const keep = <T extends HTMLElement>(nodes: Map<string, T>, id: string) => (node: T | null) => {
   if (node) nodes.set(id, node);
@@ -202,6 +216,13 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
   const scopePages = useScopePages();
   const groupSize = new Map<string, number>();
   for (const section of sections) if (section.scopes) groupSize.set(section.scopes.join(','), (groupSize.get(section.scopes.join(',')) ?? 0) + 1);
+  // 範囲の選択肢が同じ項目が続くところを 1 つの連なりにする（範囲を持たない項目は 1 つずつ）。帯はその連なりの間、上に貼りつく
+  const runs: { section: (typeof sections)[number]; index: number }[][] = [];
+  sections.forEach((section, index) => {
+    const last = runs.at(-1);
+    const same = last && section.scopes && last[0].section.scopes?.join(',') === section.scopes.join(',');
+    if (same) last.push({ section, index }); else runs.push([{ section, index }]);
+  });
 
   // 右の欄などから「フォルダーの範囲で」開かれたとき（道筋 [項目, 'folder', 符号化したパス]）、帯をそのフォルダーに合わせる（開かれるたびに 1 度）
   const asked = route.area === 'settings' && route.path[1] === 'folder' ? route.path[2] : undefined;
@@ -228,7 +249,7 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
     const scroller = box?.closest<HTMLElement>('.settings-content');
     const target = sectionNodes.current.get(active);
     if (!box || !scroller || !target) return;
-    const place = () => target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - SECTION_GAP;
+    const place = () => target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - SECTION_GAP - bandHeightOf(target);
     // 合わせた直後の送りでは、読んでいる項目を変えない（下の端に届いて見出しが上まで来ない項目でも、開いた項目に印を残す）
     const lock = () => { lockedUntil.current = performance.now() + JUMP_LOCK_MS; };
     let placed = place();
@@ -271,7 +292,8 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
         const node = sectionNodes.current.get(sectionId);
         return node ? [{ id: sectionId, node }] : [];
       });
-      const edge = scroller.getBoundingClientRect().top + READING_EDGE;
+      const scrollerTop = scroller.getBoundingClientRect().top;
+      const edge = scrollerTop + READING_EDGE + stuckBandHeight(box, scrollerTop);
       const visible = targets.filter(target => target.node.getBoundingClientRect().bottom > edge);
       const passed = visible.find(target => target.node.getBoundingClientRect().top <= edge);
       const bottom = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
@@ -284,24 +306,30 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
 
   return <PlusPageContext.Provider value={page}>
     {sections.length > 0 && <div className="settings-lane" ref={lane}>
-      {sections.map((section, index) => {
-        const icon = <SettingsIcon name={section.id} />;
-        // 範囲の帯の中では、印は帯が見出しの前に置く
-        const heading = (withIcon: boolean) => <h3 className="settings-heading" tabIndex={-1} ref={keep(headingNodes.current, section.id)}>
-          {withIcon && icon}{section.label}
-        </h3>;
-        return <section key={section.id} id={section.panel} className="settings-section" data-section={section.id} aria-label={section.label}
-          ref={keep(sectionNodes.current, section.id)}>
-          {section.scopes
-            ? <ScopedSection scopes={section.scopes} source={scopeSource} folders={folders} pages={scopePages} id={section.id} index={index}
-              bandActions={section.bandActions}
-              pageTitle={(groupSize.get(section.scopes.join(',')) ?? 0) > 1 && category
-                ? <h3 className="settings-heading">{t(category[1])}</h3> : undefined}
-              title={heading(false)} icon={icon} heading={heading(true)}>
-              {section.body}
-            </ScopedSection>
-            : <>{heading(true)}{section.body}</>}
-        </section>;
+      {runs.map(run => {
+        const nodes = run.map(({ section, index }) => {
+          const icon = <SettingsIcon name={section.id} />;
+          // 範囲の帯の中では、印は帯が見出しの前に置く
+          const heading = (withIcon: boolean) => <h3 className="settings-heading" tabIndex={-1} ref={keep(headingNodes.current, section.id)}>
+            {withIcon && icon}{section.label}
+          </h3>;
+          return <section key={section.id} id={section.panel} className="settings-section" data-section={section.id} aria-label={section.label}
+            ref={keep(sectionNodes.current, section.id)}>
+            {section.scopes
+              ? <ScopedSection scopes={section.scopes} source={scopeSource} folders={folders} pages={scopePages} id={section.id} index={index}
+                bandActions={section.bandActions}
+                pageTitle={(groupSize.get(section.scopes.join(',')) ?? 0) > 1 && category
+                  ? <h3 className="settings-heading">{t(category[1])}</h3> : undefined}
+                title={heading(false)} icon={icon} heading={heading(true)}>
+                {section.body}
+              </ScopedSection>
+              : <>{heading(true)}{section.body}</>}
+          </section>;
+        });
+        // 同じ範囲の項目が続く間は 1 つの連なり。帯は連なりの上端に貼りつく
+        return run[0].section.scopes
+          ? <ScopeRun key={run[0].section.id}>{nodes}</ScopeRun>
+          : nodes;
       })}
     </div>}
     <section id="frameSettingBody" className="settings-lane" hidden={!solo}>
