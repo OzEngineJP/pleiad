@@ -28,7 +28,7 @@
 .chip .wt-sfx{white-space:nowrap}
 .chip .wt-busy{color:var(--ink-weak);font-size:var(--fs-s)}
 /* 確認中: 「…」を 1.1s で脈打たせる（確定した「書き込み中」と区別する。動きを減らす設定では止める） */
-.chip .wt-busy.checking{animation:chip-check 1.1s ease-in-out infinite}
+.chip .wt-busy.checking{animation:chip-check var(--dur-pulse) ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){.chip .wt-busy.checking{animation:none}}
 .crow.fit-nosplit .wt-sfx{display:none}
 :is(#cwdChip,#thCwdChip,#wkCwdChip) .wt-sfx[hidden]{display:none}
