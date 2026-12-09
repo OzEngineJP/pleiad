@@ -78,6 +78,15 @@ export default async function (t) {
     try { await unavailable.authorization({ model: 'qwen/qwen3-tts-1.7b' }); } catch (e) { code = e?.code; }
     t.ok('workspace_unavailable: /v1 へ落とさず止まる', code === 'workspace_unavailable' && issued.length === before + 1);
 
+    // 会話の記録が読めず tenantId が null の unavailable でも、3 用途とも /v1/proxy（ID トークン）へは行かない
+    for (const [use, purpose, model] of cases.map(([use, purpose, model]) => [use, purpose, model])) {
+      const ep = await apiKeys.useEndpoint(use, { tenantId: null, purpose, source: 'conversation', unavailable: true });
+      let nullCode = null;
+      try { await ep.authorization({ model }); } catch (e) { nullCode = e?.code; }
+      t.ok(`${use}: tenantId が無い unavailable でも個人へ落とさない`, nullCode === 'workspace_unavailable');
+    }
+    t.ok('unavailable の 3 用途は券も ID トークンも取らない', issued.length === before + 1);
+
     // 券の口を持たない古い構成でも、組織では個人の口へ落とさない
     const oldDir = path.join(root, 'old');
     await fs.mkdir(oldDir);

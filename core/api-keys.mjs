@@ -188,7 +188,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
   function plusEndpoint(use, session, billing = null) {
     const snap = session.snapshot?.() ?? {};
     const modelLink = plusModel();
-    const workspace = Boolean(billing?.tenantId) || modelLink?.cloud === true;
+    const workspace = Boolean(billing?.tenantId) || billing?.unavailable === true || modelLink?.cloud === true;
     const tenantId = billing?.tenantId ?? modelLink?.tenantId ?? null;
     const purpose = PLUS_PROXY_PURPOSE[use];
     const base = `${plusApiBase()}/${workspace ? 'v2' : 'v1'}/proxy/${use === 'voice' ? 'voice' : 'openrouter'}`;
@@ -196,6 +196,8 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
     return {
       kind: 'plus', baseUrl: base, uid: snap.uid ?? snap.account?.uid ?? null,
       ...(workspace ? { tenantId, headers: () => ({ 'x-pleiad-tenant': tenantId }) } : {}),
+      // 払う先を読めない送り先は、個人（tenantId なし）と同じものとして扱わせない（通話が続けてよいかを比べる）
+      ...(billing?.unavailable ? { unavailable: true } : {}),
       // 個人の作業場所は今までどおり ID トークン。組織（とクラウドのホスト）では用途・モデル・使った人を示す券を取る。
       // 券が取れないときは個人の口へ落とさない（どちらへ付くかを曖昧にしない）
       authorization: async (opts = {}) => {

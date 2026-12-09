@@ -580,6 +580,7 @@ const SUITES = [
   './unit/api-keys-plus.mjs',
   // 組織の作業場所の仮想のキー「Pleiad Plus」: judge・computer・voice は券で /v2/proxy、個人は /v1 のまま、失敗は個人へ落とさない
   './unit/api-keys-plus-workspace.mjs',
+  './unit/plus-billing-unavailable.mjs',
   // 設定 › 委譲「委譲先の自動選択に使うキー」が返す形（via・hasKey・keyRef・plus の状態。値・トークンは出さない）
   './unit/delegation-settings-plus.mjs',
   // 秘密情報と変数: 置き場（値を出さない・使えない名前・渡す場所の勝ち負け・worktree・.env・origin の照合・伏せる・Claude のシェルへ渡すファイル）

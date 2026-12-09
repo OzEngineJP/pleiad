@@ -138,7 +138,8 @@ import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection } from './plus/model-connection.mjs';
-import { conversationBilling, turnBilling } from './plus/turn-billing.mjs';
+import { conversationBilling } from './plus/turn-billing.mjs';
+import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
@@ -999,19 +1000,14 @@ secrets.init().then(refreshSecretMask).catch(() => {});
 apiKeys.init().catch(() => {});
 // 通話モード（core/voice/、docs/specs/web.md）。使う OpenRouter のキーは設定 › API キーで選んだもの（ホストだけが持つ。画面へは返さない）。
 // 音声は /voice-ws（バイナリ）で受け渡し、読み上げは emitGlobal の text.delta から作る
-// 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける。
+// 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける（core/voice/billing.mjs）。
 // スレッドはチャンネルのワークスペース（会話は会話の workspaceId。記録が読めなければ unavailable で止める）
-async function voiceTargetBilling(target) {
-  if (target?.kind === 'chat' && target.sessionId) return proxyBilling(target.sessionId, 'voice');
-  if (target?.kind === 'thread' && target.channelId) {
-    const workspaceId = await botHost?.opsDeps().channels.workspaceOf(target.channelId).then(v => v, () => undefined);
-    if (workspaceId === undefined) return turnBilling({ purpose: 'voice', unavailable: true });
-    return turnBilling({ workspaceId, purpose: 'voice' });
-  }
-  return turnBilling({ workspaceId: null, purpose: 'voice' });
-}
+const voiceBilling = createVoiceBilling({
+  sessionBilling: sessionId => proxyBilling(sessionId, 'voice'),
+  channelWorkspace: async channelId => botHost?.opsDeps().channels.workspaceOf(channelId),
+});
 const voiceHost = createVoiceHost({
-  dataDir: store.dataDir, endpoint: async target => apiKeys.useEndpoint('voice', await voiceTargetBilling(target)), keyStorage: () => apiKeySecrets.status(),
+  dataDir: store.dataDir, endpoint: async (target, workspace) => apiKeys.useEndpoint('voice', await voiceBilling(target, workspace)), keyStorage: () => apiKeySecrets.status(),
   getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t,
   // bot の会話が属するスレッド（スレッドの通話が読み上げる会話を決める）
   resolveThread: async (sessionId) => {
@@ -2358,7 +2354,7 @@ function planPlyInstructions(action) {
   const host = changeHostInstructions(plyInstructionsCache, accountInstructionsCache, rest, currentLocale());
   return { scope, host, effective: layerInstructions(host, accountInstructionsCache) };
 }
-const routingEndpoint = () => apiKeys.useEndpoint(JUDGE_USE);
+const routingEndpoint = (billing = null) => apiKeys.useEndpoint(JUDGE_USE, billing);
 /** API キー・割り当てが変わったとき（core/api-keys.mjs の onChange）。使う側の画面と通話のキーを更新する */
 async function apiKeysChanged(change = {}) {
   emitGlobal({ type: 'apiKeysChanged', autoPlus: change.autoPlus === true, sessionId: null });
@@ -2474,11 +2470,11 @@ async function routeDelegation(args, lng, cwd, ownerSession = null) {
   const kindEntry = kindAt(settings, args.kind);
   const row = settings.table[args.kind];
   const sameLevel = row.length === 3 && row.every(level => level === row[0]);
-  const judgeBilling = ownerSession ? await proxyBilling(ownerSession, 'judge') : null;
-  const endpointWithBilling = (use) => apiKeys.useEndpoint(use, judgeBilling);
+  // ほかの端末から任された分（ownerSession はこのホストの会話ではなく記録が無い）は、この後ホストに作る子の会話と同じ個人に付ける
+  const judgeBilling = ownerSession && !isRemoteOwner(ownerSession) ? await proxyBilling(ownerSession, 'judge') : null;
   const [judged] = await Promise.all([
     sameLevel ? { judge: 'none', signals: null, probabilities: null, fallback: 'same_level' }
-      : judgeDifficulty({ kind: kindEntry?.name || args.kind, task: args.task, judge: settings.judge, endpointOf: endpointWithBilling }),
+      : judgeDifficulty({ kind: kindEntry?.name || args.kind, task: args.task, judge: settings.judge, endpointOf: () => routingEndpoint(judgeBilling) }),
     // 起動直後でまだ一度も取れていない、または古ければ取り直し、判定と同じだけ待つ
     routingUsage.ensureFresh(JUDGE_TIMEOUT_MS),
   ]);
@@ -3862,7 +3858,8 @@ server.on("upgrade", (req, socket, head) => {
     const via = local || handle !== undefined ? null : remote.deviceInfo(req.headers['x-pleiad-device']);
     const allowed = (handle === undefined || browserScope) && voiceAllowed({ local, via, browserScope });
     if (!allowed) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
-    return voiceHost.upgrade(req, socket, head);
+    // 新しいチャット（会話がまだ無い）の通話の払い先は、この接続で会話を作ると入る作業場所（createSession と同じ決め方）
+    return voiceHost.upgrade(req, socket, head, { workspace: async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true }) });
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
