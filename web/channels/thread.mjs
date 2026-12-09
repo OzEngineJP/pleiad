@@ -59,6 +59,9 @@ const NEAR_BOTTOM = 80;
 // 末尾へ送ったあとの合わせ直し: 高さが 30 コマ（約 0.5 秒）変わらなければ落ち着いたとみなす。続けるのは最長 300 コマ（約 5 秒）
 const SETTLE_CALM_FRAMES = 30;
 const SETTLE_MAX_FRAMES = 300;
+// 投稿へ送る滑らかなスクロールが済んだとみなす: scrollTop が 6 コマ（約 0.1 秒）動かない。待つのは最長 120 コマ（約 2 秒）
+const JUMP_CALM_FRAMES = 6;
+const JUMP_MAX_FRAMES = 120;
 const LIVE = new Set(['working', 'waiting']);
 /** 書きかけの流しに使う出来事。replay のときは使わない */
 const STREAM_TYPES = new Set(['text.delta', 'text.end', 'tool.start', 'turnEnd']);
@@ -1062,6 +1065,7 @@ export function createThread(host) {
   // ---------------------------------------------------------------- 読み込み
   function reset() {
     scrollFollow.stop();
+    endJump?.();
     heights.cancel();
     Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map(), branches: null });
     answerTarget = null; answerOpener = null; paintAnswerTarget();
@@ -1469,19 +1473,50 @@ export function createThread(host) {
   log.addEventListener('scroll', () => {
     host.completionPresenceChanged?.();
     if (nearBottom()) markRead();
-    if (log.scrollTop < 120) loadOlder();
+    // 投稿へ送る間は遡らない（足した分の位置合わせで scrollTop を書くと、送る途中のスクロールが止まる）
+    if (log.scrollTop < 120 && !endJump) loadOlder();
   });
 
-  /** 目次・通知の一覧から: 投稿へ送って、一瞬（1.2 秒）だけ強調する。動きを減らす設定では滑らせず、明滅もしない（CSS の .flash） */
+  /**
+   * 目次・通知の一覧・発言のリンクから: 投稿へ送って、一瞬（1.2 秒）だけ強調する。動きを減らす設定では滑らせず、明滅もしない（CSS の .flash）。
+   * 送り先の近くの高さを先に決め、遠ければ 1 画面手前まで一息に移ってから、残りを滑らせる（仮の高さの行を何百も滑ると着く所がずれる）。
+   * 送り終わるまで、高さの確定と遡りは scrollTop を書かない（書くと滑らかなスクロールが止まり、末尾にいたら末尾へ引き戻される）
+   */
+  let endJump = null;
   function goTo(p) {
     scrollFollow.stop();
-    flashPost(postElement(p.id));
+    const node = postElement(p.id);
+    if (!node) return;
+    endJump?.();
+    const release = heights.hold(node);
+    const box = log.getBoundingClientRect(), r = node.getBoundingClientRect();
+    const off = (r.top + r.bottom - box.top - box.bottom) / 2;
+    if (Math.abs(off) > box.height) log.scrollTop += off - Math.sign(off) * box.height;
+    flashPost(node);
+    let last = log.scrollTop, calm = 0, frames = 0, raf = 0;
+    const finish = () => {
+      if (endJump !== finish) return;
+      endJump = null;
+      cancelAnimationFrame(raf);
+      release();
+    };
+    const watch = () => {
+      frames++;
+      if (log.scrollTop === last) calm++; else { calm = 0; last = log.scrollTop; }
+      if (calm >= JUMP_CALM_FRAMES || frames >= JUMP_MAX_FRAMES) finish();
+      else raf = requestAnimationFrame(watch);
+    };
+    endJump = finish;
+    raf = requestAnimationFrame(watch);
   }
   async function jumpToPost(id, current = () => true) {
     const seq = S.seq;
     const here = () => seq === S.seq && current();
     const post = await findPostByPaging({ current: here, find: () => S.index.get(id), cursor: () => S.nextBefore, loadOlder });
-    if (post && here()) goTo(post);
+    if (!here()) return;
+    // 遡りきっても無い（消された・黙って終えたターンの投稿）。リンクを押しても何も起きないように見えないよう、知らせる
+    if (post) goTo(post);
+    else notify(t('channels:thread.postNotFound'));
   }
   /** 通知の一覧から開いたとき、着いたら送って輪を付ける投稿。読み込みが済んでから flushReveal が使う */
   let pendingReveal = null;
@@ -1705,6 +1740,7 @@ export function createThread(host) {
 
   function close() {
     scrollFollow.stop();
+    endJump?.();
     heights.cancel();
     if (!S.threadId) return;
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す

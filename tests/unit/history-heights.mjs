@@ -243,6 +243,38 @@ export default async function (t) {
     t.ok("スクロールで見えた行のうち、仮の高さのまま描かれたものは少ない", s.nativeShown.size <= 8, `${s.nativeShown.size} 行`);
   }
 
+  // ---- 投稿へ送る間（hold。チャンネルのスレッドの ?msg= のリンク）: 送り先の近くを先に確定し、送り終わるまで scrollTop を書かない。
+  // 書くと送る途中の滑らかなスクロールが止まり、末尾にいたら末尾へ引き戻される（返信 1,400 件のスレッドで、リンクを押しても動かなかった）
+  {
+    const s = screen(2000), settler = attach(s);
+    openAtEnd(s, settler);
+    s.settleFrames();
+    const target = s.rows[600];
+    const top = target.getBoundingClientRect().top;
+    const release = settler.hold(target);
+    t.ok("hold: 送り先とその上下の行は、その場で実寸になる",
+      [596, 600, 604].every(i => s.rows[i].classList.contains("height-ready")) && !s.rows[0].classList.contains("height-ready"));
+    t.ok("hold: 確定しても送り先の位置は動かない", Math.abs(target.getBoundingClientRect().top - top) < 1, `動いた量 ${target.getBoundingClientRect().top - top}px`);
+    // 末尾から送り先へ、コマごとに寄せる（滑らかなスクロール）。間に確定が scrollTop を書いたら数える
+    const start = s.log.scrollTop, goal = start + (target.getBoundingClientRect().top - LOG_TOP) - VIEW / 2;
+    let overwritten = 0;
+    for (let k = 1; k <= 10; k++) {
+      const want = Math.round(start + (goal - start) * k / 10);
+      s.log.scrollTop = want;
+      s.frame();
+      if (s.log.scrollTop !== want) overwritten++;
+    }
+    t.ok("hold の間は、末尾から送り先へ寄せる途中で scrollTop を書かない（末尾へ引き戻さない・位置を補正しない）", overwritten === 0, `${overwritten} コマで書いた`);
+    const box = s.log.getBoundingClientRect(), r = target.getBoundingClientRect();
+    t.ok("hold の間に寄せきると、送り先が見えている", r.bottom > box.top && r.top < box.bottom, `top ${r.top}`);
+    const readyHeld = s.ready();
+    release();
+    s.settleFrames();
+    t.ok("release の後は、また見えている所の周りを確定する", s.ready() > readyHeld, `${readyHeld} → ${s.ready()} 行`);
+    const after = target.getBoundingClientRect();
+    t.ok("release の後も、送り先は見えたまま", after.bottom > box.top && after.top < box.bottom, `top ${after.top}`);
+  }
+
   // ---- 会話を切り替える・行が外れる
   {
     const s = screen(400), settler = attach(s);
