@@ -4796,7 +4796,6 @@
       "loadFailed": "Couldn't load: {{error}}",
       "loading": "Loading",
       "folderPick": "Choose a folder from the bar above to change the settings for that folder only.",
-      "keyPerPc": "The key used for judging is chosen per PC. Open the \"This PC\" scope on the PC that will use it.",
       "retry": "Retry"
     }
   },

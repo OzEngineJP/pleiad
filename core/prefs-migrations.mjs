@@ -17,12 +17,55 @@
 // 設定を保存していなくても会話の記録の DB などで見分ける。core/data-schema.mjs の priorUseOf）は、
 // モードを保存していないエージェントについて、前の版で始まっていたモードを backends[エージェント].mode としてこの PC の層と頂へ書き残す
 // （更新の前後で始まるモードを変えない）。新しく入れた人は書かず、Bypass から始まる。
+//
+// delegation-routing-host: 委譲の設定（delegationRouting）はアカウントの層を持たなくなった（この PC → フォルダーの 2 層。
+// core/settings-scope.mjs の SCOPE_TABLE）。アカウントの層にあった項目は、読まなくなる前にこの PC の層へ移す。この PC の層に同じ項目が
+// すでにあれば、この PC を優先して上書きしない（この PC の層の null の項目＝「アカウントの値をこの PC では外す」墓標も「ある」と数えるので、
+// 外した項目をアカウントの値で戻さない。キー全体の墓標も同じ）。移した後、アカウントの層の delegationRouting は外す。
+// 頂は書き換えない（効く値は変えない）。この PC の層に残る墓標は、直後の importTop が頂に揃えて消す。
 import { isDeepStrictEqual } from 'node:util';
 import { parseCandidate } from './delegation-routing.mjs';
-import { ACCOUNT, FOLDER_LIMIT, HOST, SCOPE_TABLE, SETTING_SCOPES, TOP_KEYS, folderFromRepoDefault, importTop, layersOf } from './settings-scope.mjs';
+import { ACCOUNT, FOLDER_LIMIT, HOST, SCOPE_TABLE, SETTING_SCOPES, TOP_KEYS, folderFromRepoDefault, importTop, layersOf, scoped } from './settings-scope.mjs';
 import { defaultModeOf } from '../web/mode-defaults.mjs';
 
 export const DEVIN_ACP_CANDIDATES = 'devin-acp-candidates';
+
+export const DELEGATION_ROUTING_HOST = 'delegation-routing-host';
+
+/**
+ * 起動で 1 回だけ、アカウントの層の delegationRouting の項目をこの PC の層へ移して印（migrations に DELEGATION_ROUTING_HOST）を立てた
+ * 設定を返す（同期・純粋。store.migratePrefs に渡す。渡された設定の中のオブジェクトは書き換えない）。
+ * settings-scopes の移行の後（層ができた後）に呼ぶ。層が無い前の形（settings-scopes が済んでいない）は何もせず印も立てない（null。次の起動でやり直す）。
+ * 起動では、この PC の層の墓標が importTop に消される前に呼ぶ（そうしないと、外した項目をアカウントの値が戻す）。
+ * 印があれば何もしない（null）。移す項目が無くても印は立てる。戻り値: { prefs, moved: [項目の名前] } か null。
+ */
+export function moveRoutingAccountToHostOnce(prefs) {
+  if (!scoped(prefs)) return null;
+  const done = Array.isArray(prefs.migrations) ? prefs.migrations : [];
+  if (done.includes(DELEGATION_ROUTING_HOST)) return null;
+  const key = 'delegationRouting';
+  const before = layersOf(prefs);
+  const account = structuredClone(before.account);
+  const host = structuredClone(before.host);
+  const moved = [];
+  const wide = account[key];
+  // この PC の層が自分の値を持つ（オブジェクト・null のキー全体の墓標・壊れた値）なら、キー全体でこの PC が勝つ。持たない・オブジェクトのときだけ項目ごとに足す
+  const narrowOwns = Object.hasOwn(host, key) && host[key] !== undefined;
+  if (isObject(wide) && (!narrowOwns || isObject(host[key]))) {
+    const narrow = isObject(host[key]) ? host[key] : {};
+    for (const [field, value] of Object.entries(wide)) {
+      if (!present(value) || Object.hasOwn(narrow, field)) continue;   // この PC に同じ項目があれば（null の墓標も）動かさない
+      narrow[field] = structuredClone(value);
+      moved.push(field);
+    }
+    if (moved.length) host[key] = narrow;
+  }
+  delete account[key];
+  return {
+    prefs: { ...prefs, scopes: { ...(isObject(prefs.scopes) ? prefs.scopes : {}), account, host, folders: before.folders }, migrations: [...done, DELEGATION_ROUTING_HOST] },
+    moved,
+  };
+}
 
 export const RETIRED_DEFAULT_INSTRUCTIONS = 'retired-default-instructions';
 

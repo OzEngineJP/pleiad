@@ -205,7 +205,6 @@ test('the key section is chosen per PC: a folder shows nothing (no missing-key w
   await screen.findByRole('switch', { name: 'routing.settings.enable' });
   expect(document.querySelector('.rt-judges')).toBeNull();
   expect(document.querySelector('.rt-keys')).toBeNull();
-  expect(screen.queryByText('routing.settings.keyPerPc')).toBeNull();
   expect(screen.queryByText(/routing\.settings\.effective\.noKey/)).toBeNull();
   // 候補の一覧はフォルダーでも出る（フォルダーの優先順位は変えられる）
   expect(order()).toEqual(DEFAULTS.tiers.t1);
