@@ -31,6 +31,11 @@ type WindowReuse = 'conversation' | 'routine' | 'bot';
 const WINDOW_REUSE: readonly WindowReuse[] = ['bot', 'routine', 'conversation'];
 const DEFAULT_WINDOW_REUSE: WindowReuse = 'bot';
 const normalizeWindowReuse = (value?: string): WindowReuse => WINDOW_REUSE.find(v => v === value) ?? DEFAULT_WINDOW_REUSE;
+const WINDOW_REUSE_LABEL: Record<WindowReuse, string> = {
+  bot: 'settings.browser.agentBrowser.windowReuse.bot',
+  routine: 'settings.browser.agentBrowser.windowReuse.routine',
+  conversation: 'settings.browser.agentBrowser.windowReuse.conversation',
+};
 
 export interface BrowserSettingsOptions {
   available: boolean;
@@ -457,10 +462,10 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
       {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.windowReuse.label')}
         description={t('settings.browser.agentBrowser.windowReuse.note')}
         source={hostSource(reuseCustom, t)}
-        reset={reuseCustom ? { onReset: () => void reset('chromeWindowReuse'), targetValue: t('settings.browser.agentBrowser.windowReuse.' + DEFAULT_WINDOW_REUSE) } : undefined}>
+        reset={reuseCustom ? { onReset: () => void reset('chromeWindowReuse'), targetValue: t(WINDOW_REUSE_LABEL[DEFAULT_WINDOW_REUSE]) } : undefined}>
         <Select aria-label={t('settings.browser.agentBrowser.windowReuse.label')} value={windowReuse}
           onChange={event => void save('chromeWindowReuse', normalizeWindowReuse(event.currentTarget.value))}>
-          {WINDOW_REUSE.map(value => <option key={value} value={value}>{t('settings.browser.agentBrowser.windowReuse.' + value)}</option>)}
+          {WINDOW_REUSE.map(value => <option key={value} value={value}>{t(WINDOW_REUSE_LABEL[value])}</option>)}
         </Select>
       </SettingRow>}
       {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.windowBackground.label')}
