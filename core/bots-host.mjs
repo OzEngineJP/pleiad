@@ -34,6 +34,8 @@
 //                       dispatch がターンの投稿を確定した後に、ルーティンの実行なら routines.onTurnEnd が根の投稿の状態（終了・要確認・失敗・止めた）を決める
 //     onPermission(card, phase): void                … askPermission（phase: 'open' | 'settled'）。dispatch（作業中の印）と routines（承認待ちの期限・イベントのトリガ「あなた待ち」）の両方へ
 //     onSessionDone(sessionId, outcome): void        … 完了通知が落ち着いたとき（イベントのトリガ）
+//     routineNoticeQuiet({ channelId, threadId, kind, routineId? }): Promise<boolean>   … ルーティンの実行のスレッドの知らせ（完了・失敗・@あなた）を、ルーティンの notify で止めるか。
+//                       壊れても false（知らせを止めない。core/routines/notice.mjs）
 //     onCompacted(sessionId): void                   … 圧縮の完了
 //     onFree(sessionId?): void                       … 会話が空いた・送信待ちが落ち着いた・更新のリースが解けた（sessionId を省くと全体）。bot の配りが、始められない理由が解けるのを待つ（時間では配り直さない）
 //     handleHttp(req, res): Promise<boolean>         … 認証の前。自分の要求（/hooks/）なら応答して true
@@ -310,6 +312,7 @@ export function createBotHost(deps) {
     }),
     onPermission: guard('onPermission', (card, phase) => { dispatch.onPermission(card, phase); routines.onPermission(card, phase); }),
     onSessionDone: guard('onSessionDone', (sessionId, outcome) => routines.onSessionDone(sessionId, outcome)),
+    routineNoticeQuiet: guard('routineNoticeQuiet', (args) => routines.noticeQuiet(args), false),
     onCompacted: guard('onCompacted', (sessionId) => dispatch.onCompacted(sessionId)),
     onFree: guard('onFree', (sessionId) => dispatch.onFree(sessionId)),
     handleHttp: guard('handleHttp', (req, res) => webhook.handle(req, res), false),

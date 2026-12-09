@@ -135,8 +135,9 @@ export default async function (t) {
       t.ok('create: 名前が空・複数行・長すぎる、指示が空、トリガが不正、承認の期限が範囲外は INVALID', await bad(base(w, { name: ' ' })) === 'INVALID' && await bad(base(w, { name: 'a\nb' })) === 'INVALID' && await bad(base(w, { name: 'x'.repeat(81) })) === 'INVALID'
         && await bad(base(w, { prompt: '' })) === 'INVALID' && await bad(base(w, { trigger: { kind: 'cron', expr: 'x' } })) === 'INVALID' && await bad(base(w, { approvalTimeoutMin: 0 })) === 'INVALID');
       t.ok('create: bot のバックエンドに無いモードは INVALID', await bad(base(w, { mode: 'nope' })) === 'INVALID');
+      t.ok('create: 知らない通知（notify）は INVALID', await bad(base(w, { notify: 'loud' })) === 'INVALID');
       const made = await w.service.create(base(w), { kind: 'human' });
-      t.ok('create: id は r_・既定のモードは bot の今のモード・承認の期限は 30 分・一時停止でない・次の実行は次の分の頭（nextAt）', made.id.startsWith('r_') && made.mode === 'default' && made.approvalTimeoutMin === 30 && made.paused === false
+      t.ok('create: id は r_・既定のモードは bot の今のモード・承認の期限は 30 分・通知は毎回（all）・一時停止でない・次の実行は次の分の頭（nextAt）', made.id.startsWith('r_') && made.mode === 'default' && made.approvalTimeoutMin === 30 && made.notify === 'all' && made.paused === false
         && made.nextAt === at(2026, 10, 5, 10, 1) && made.createdBy.kind === 'human' && !made.last, JSON.stringify(made));
       t.ok('create: routinesChanged が出る（nextAt つき）・routines.json に保存される', w.events.some((e) => e.type === 'routinesChanged' && e.routine?.id === made.id && e.routine.nextAt === made.nextAt)
         && JSON.parse(await fs.readFile(path.join(w.dataDir, 'routines.json'), 'utf8')).routines[0].id === made.id);
@@ -536,6 +537,33 @@ export default async function (t) {
       t.ok('update: 保存され、トリガを変えたら基準を今にし直す（次は今夜 21:00）。routinesChanged が出る', changed.name === '夜のまとめ' && changed.prompt === '夜にまとめて' && changed.trigger.at === '21:00' && changed.nextAt === at(2026, 10, 5, 21) && changed.armedAt === at(2026, 10, 5, 10, 0, 30));
       t.ok('update: 何も変わらない更新は何も書かない（rows が空）', (await plan({ name: '夜のまとめ' })).rows.length === 0);
       t.ok('update: bot を替えてモードがそのバックエンドに無ければ、新しい bot のモードにそろえる', (await w.service.update({ routineId: daily.id, botId: 'b_agy' }, { kind: 'human' })).mode === 'yolo');
+      t.ok('update: 通知（notify）を変えられ、差分の行に出る・知らない値は INVALID', (await plan({ notify: 'off' })).rows.some((r) => r.path === 'notify' && r.before === 'all' && r.after === 'off')
+        && (await w.service.update({ routineId: daily.id, notify: 'attention' }, { kind: 'human' })).notify === 'attention' && await plan({ notify: 'loud' }).then(() => null, (e) => e.code) === 'INVALID');
+      w.service.stop();
+    }
+
+    // ================================================================ 実行の知らせを出さないか（noticeQuiet）
+    {
+      const w = await world();
+      await w.service.start();
+      const started = async (notify) => {
+        const r = await w.service.create(base(w, { name: `知らせ ${notify}`, trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, notify }), { kind: 'human' });
+        const { postId } = await w.service.run({ routineId: r.id }, { kind: 'human' });
+        return { r, threadId: postId };
+      };
+      const quiet = (run, kind, withId = false) => w.service.noticeQuiet({ channelId: w.channel.id, threadId: run.threadId, kind, ...(withId ? { routineId: run.r.id } : {}) });
+      const all = await started('all');
+      t.ok('知らせ: 毎回（all）は何も止めない', !await quiet(all, 'done') && !await quiet(all, 'failed') && !await quiet(all, 'mention'));
+      const att = await started('attention');
+      t.ok('知らせ: 要確認・失敗だけ（attention）は何事もない完了を止める（根の投稿から、または routineId で引く）', await quiet(att, 'done') && await quiet(att, 'done', true));
+      t.ok('知らせ: attention でも失敗・@あなた・あなた待ちは止めない', !await quiet(att, 'failed') && !await quiet(att, 'mention') && !await quiet(att, 'wait'));
+      await w.channels.post({ channelId: w.channel.id, threadId: att.threadId, text: '数字が合わない', state: 'checking' }, { kind: 'bot', botId: 'b_owl' });
+      t.ok('知らせ: attention でもスレッドに要確認（checking）の投稿があれば完了を知らせる', !await quiet(att, 'done'));
+      const off = await started('off');
+      t.ok('知らせ: オフ（off）は完了・失敗・@あなたを止め、あなた待ちは止めない', await quiet(off, 'done') && await quiet(off, 'failed') && await quiet(off, 'mention') && !await quiet(off, 'wait'));
+      await w.channels.post({ channelId: w.channel.id, threadId: off.threadId, text: 'これはどう?' }, { kind: 'human' });
+      t.ok('知らせ: 人がスレッドに書き込んだら、オフでもふつうに知らせる', !await quiet(off, 'done') && !await quiet(off, 'mention'));
+      t.ok('知らせ: ルーティンのスレッドでない・スレッドが無いなら止めない', !await w.service.noticeQuiet({ channelId: w.channel.id, threadId: 'p_none', kind: 'done' }) && !await w.service.noticeQuiet({ channelId: w.channel.id, threadId: null, kind: 'done' }));
       w.service.stop();
     }
 
@@ -544,7 +572,7 @@ export default async function (t) {
       const file = path.join(tmp, 'store', 'routines.json');
       const store = createRoutineStore({ file });
       await store.load();
-      const routine = { id: 'r_000000000aaaaaa', name: 'x', botId: 'b_1', channelId: 'c_1', prompt: 'p', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, mode: 'default', approvalTimeoutMin: 30, paused: false, createdBy: { kind: 'human' }, createdAt: 1, armedAt: 2, last: { at: 3, runId: 'run_1', state: 'done', postId: 'p_1' } };
+      const routine = { id: 'r_000000000aaaaaa', name: 'x', botId: 'b_1', channelId: 'c_1', prompt: 'p', trigger: { kind: 'daily', at: '09:00', weekdaysOnly: false }, mode: 'default', approvalTimeoutMin: 30, notify: 'all', paused: false, createdBy: { kind: 'human' }, createdAt: 1, armedAt: 2, last: { at: 3, runId: 'run_1', state: 'done', postId: 'p_1' } };
       await store.put(routine);
       const again = createRoutineStore({ file });
       await again.load();
@@ -554,6 +582,7 @@ export default async function (t) {
       t.ok('整える: 必須の欄が足りない・トリガが読めない行は読み込まない（null）', normalizeRoutine({ ...routine, botId: '' }) === null && normalizeRoutine({ ...routine, trigger: { kind: 'x' } }) === null && normalizeRoutine({ ...routine, name: '' }) === null && normalizeRoutine({ ...routine, prompt: ' ' }) === null);
       t.ok('整える: 承認の期限が不正なら既定の 30 分・paused は真偽・last の state が不明なら stopped', normalizeRoutine({ ...routine, approvalTimeoutMin: 0 }).approvalTimeoutMin === 30 && normalizeRoutine({ ...routine, paused: 'yes' }).paused === false
         && normalizeRoutine({ ...routine, last: { at: 1, runId: 'r', state: 'weird' } }).last.state === 'stopped');
+      t.ok('整える: 通知（notify）は all・attention・off のどれか。無い（前の版の行）・知らない値は既定の all', normalizeRoutine({ ...routine, notify: undefined }).notify === 'all' && normalizeRoutine({ ...routine, notify: 'weird' }).notify === 'all' && normalizeRoutine({ ...routine, notify: 'off' }).notify === 'off');
       const broken = path.join(tmp, 'store-broken');
       await fs.mkdir(broken, { recursive: true });
       await fs.writeFile(path.join(broken, 'routines.json'), '{ nope');

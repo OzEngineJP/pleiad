@@ -19,6 +19,8 @@
 //   fire(routineId, { source, note? }): Promise<...>                         … 外から起こす入口（webhook が使う）
 //   rotateSecret({ routineId }): Promise<{ secret }>                         … 秘密を作り直して一度だけ返す（人の画面だけ）
 //   onPermission(card, phase) / onSessionDone(sessionId, outcome) / onTurnEnd(turn, end)   … bots-host のつなぎ目から
+//   noticeQuiet({ channelId, threadId, kind, routineId? }): Promise<boolean>   … 実行のスレッドの知らせを、ルーティンの notify で止めるか（core/routines/notice.mjs）。
+//                                         routineId を省くと根の投稿の routine から引く。ルーティンのスレッドでない・読めなければ false（知らせを止めない）
 //
 // 予約: ルーティンごとにタイマー 1 本。発火の時刻は baselineOf（作った・再開した・トリガを変えた・前に動いた時刻のうち、いちばん後ろ）から nextFireAt で決める。
 // 発火のたびに armedAt を今にして次を予約してから走らせる（走るのが遅くても次の予約が遅れない）。
@@ -29,7 +31,8 @@ import { agentT } from '../i18n.mjs';
 import { newId } from '../channels/types.mjs';
 import { strongerMode, looserThanDefault } from '../bots/approval.mjs';
 import { clock as defaultClock } from './clock.mjs';
-import { createRoutineStore, RoutineStoreError, nameProblem, promptProblem, timeoutProblem, APPROVAL_TIMEOUT_DEFAULT_MIN } from './store.mjs';
+import { createRoutineStore, RoutineStoreError, nameProblem, promptProblem, timeoutProblem, APPROVAL_TIMEOUT_DEFAULT_MIN, ROUTINE_NOTIFY, ROUTINE_NOTIFY_DEFAULT } from './store.mjs';
+import { routineNoticeQuiet } from './notice.mjs';
 import { validateTrigger, TriggerError, isTimed, nextFireAt, firesPerWeek } from './schedule.mjs';
 import { eventOfOutcome, fromBotSide, matchingRoutines } from './events.mjs';
 import { createRunner, RunnerError } from './runner.mjs';
@@ -234,6 +237,10 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       const p = timeoutProblem(input.approvalTimeoutMin); if (p) throw invalid(p);
       next.approvalTimeoutMin = input.approvalTimeoutMin; change('approvalTimeoutMin', String(cur.approvalTimeoutMin), String(input.approvalTimeoutMin));
     }
+    if (input.notify !== undefined && input.notify !== cur.notify) {
+      if (!ROUTINE_NOTIFY.includes(input.notify)) throw invalid(`notify: one of ${ROUTINE_NOTIFY.join(', ')}`);
+      next.notify = input.notify; change('notify', cur.notify, input.notify);
+    }
     // モード: 指定が無くても、bot を替えて今のモードがそのバックエンドに無ければ、新しい bot のモードにそろえる
     if (bot) {
       const modes = modesOf(bot);
@@ -349,7 +356,8 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
     async create(input, author) {
       await gate?.requireEnabled();
       const name = String(input?.name ?? '');
-      const problem = nameProblem(name) ?? promptProblem(input?.prompt) ?? (input?.approvalTimeoutMin === undefined ? null : timeoutProblem(input.approvalTimeoutMin));
+      const problem = nameProblem(name) ?? promptProblem(input?.prompt) ?? (input?.approvalTimeoutMin === undefined ? null : timeoutProblem(input.approvalTimeoutMin))
+        ?? (input?.notify === undefined || ROUTINE_NOTIFY.includes(input.notify) ? null : `notify: one of ${ROUTINE_NOTIFY.join(', ')}`);
       if (problem) throw invalid(problem);
       const trigger = checkTrigger(input?.trigger?.kind === 'webhook' ? { kind: 'webhook', hookId: newId('hook', clk.now()) } : input?.trigger);
       const bot = await needBot(input?.botId);
@@ -359,7 +367,7 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       await gate?.requireEnabled();
       const routine = await store.put({
         id: newId('routine', t), name: name.trim(), botId: bot.id, channelId: channel.id, prompt: input.prompt, trigger, mode,
-        approvalTimeoutMin: input.approvalTimeoutMin ?? APPROVAL_TIMEOUT_DEFAULT_MIN, paused: input.paused === true,
+        approvalTimeoutMin: input.approvalTimeoutMin ?? APPROVAL_TIMEOUT_DEFAULT_MIN, notify: input.notify ?? ROUTINE_NOTIFY_DEFAULT, paused: input.paused === true,
         createdBy: author ?? { kind: 'human' }, createdAt: t, armedAt: t,
       });
       arm(routine.id);
@@ -373,7 +381,7 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       const triggerChanged = plan.rows.some((row) => row.path === 'trigger');
       const updated = await wrap(() => store.update(plan.routine.id, (r) => ({
         ...r, name: plan.next.name, botId: plan.next.botId, channelId: plan.next.channelId, prompt: plan.next.prompt,
-        trigger: plan.next.trigger, mode: plan.next.mode, approvalTimeoutMin: plan.next.approvalTimeoutMin,
+        trigger: plan.next.trigger, mode: plan.next.mode, approvalTimeoutMin: plan.next.approvalTimeoutMin, notify: plan.next.notify,
         // トリガを変えたら、変える前の予定で「取りこぼし」を数えないよう、今を基準にし直す
         ...(triggerChanged ? { armedAt: clk.now() } : {}),
       })));
@@ -444,6 +452,25 @@ export function createRoutineService({ dataDir, channels, bots, dispatch, host, 
       if (on) fireEvent(on, sessionId).catch((e) => log('event trigger failed:', errText(e)));
     },
     async onTurnEnd(turn, end) { await runner.onTurnEnd(turn, end); },
+
+    async noticeQuiet({ channelId, threadId, kind, routineId = null }) {
+      if (!channelId || !threadId) return false;
+      try {
+        let id = routineId;
+        if (!id) {
+          const root = await channels.getPost({ channelId, postId: threadId });
+          id = root?.routine?.routineId ?? (root?.author?.kind === 'routine' ? root.author.routineId : null);
+        }
+        const level = id ? store.get(id)?.notify : null;
+        if (!level || !routineNoticeQuiet(level, kind)) return false;
+        const { posts } = await channels.read({ channelId, threadId, limit: 100 });
+        const live = posts.filter((p) => !p.deletedAt);
+        return routineNoticeQuiet(level, kind, {
+          checking: live.some((p) => p.id !== threadId && p.state === 'checking'),
+          humanJoined: live.some((p) => p.author?.kind === 'human'),
+        });
+      } catch (e) { log('notice check failed:', errText(e)); return false; }
+    },
 
     /** 画面・診断用: 今走っているか */
     isRunning: (routineId) => runner.isRunning(routineId),

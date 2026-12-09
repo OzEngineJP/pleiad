@@ -21,6 +21,9 @@ export const ROUTINES_VERSION = 1;
 export const APPROVAL_TIMEOUT_DEFAULT_MIN = 30;
 export const APPROVAL_TIMEOUT_MAX_MIN = 24 * 60;
 export const NAME_MAX = 80;
+/** ルーティンの実行の知らせ（受信箱・この PC・スマホ）の出し方。all = 毎回、attention = 要確認・失敗・あなた待ち・@あなただけ、off = あなた待ちだけ。既定は all */
+export const ROUTINE_NOTIFY = Object.freeze(['all', 'attention', 'off']);
+export const ROUTINE_NOTIFY_DEFAULT = 'all';
 export const PROMPT_MAX = 12000;
 const TRANSIENT_READ = new Set(['EBUSY', 'EACCES', 'EPERM', 'EMFILE', 'ENFILE']);
 const READ_RETRIES = [60, 200, 500];
@@ -65,6 +68,7 @@ export function normalizeRoutine(raw, now = Date.now()) {
     id: raw.id, name: raw.name.trim(), botId: raw.botId, channelId: raw.channelId, prompt: raw.prompt, trigger,
     mode: str(raw.mode),
     approvalTimeoutMin: timeoutProblem(raw.approvalTimeoutMin) ? APPROVAL_TIMEOUT_DEFAULT_MIN : raw.approvalTimeoutMin,
+    notify: ROUTINE_NOTIFY.includes(raw.notify) ? raw.notify : ROUTINE_NOTIFY_DEFAULT,
     paused: raw.paused === true,
     createdBy: isAuthor(raw.createdBy) ? raw.createdBy : { kind: 'human' },
     createdAt,

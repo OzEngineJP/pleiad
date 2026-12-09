@@ -191,6 +191,10 @@ export default async function (t) {
     await sources.observe({ type: 'channelRead', channelId: 'c_dev', threadId: 'p_root', readAt: clock + 1000 });
     t.ok('スレッドを既読にするとそのスレッドの通知だけが既読になる', mentionUnread('p_m1') === false && mentionUnread('p_other_reply') === true
       && inbox.list().items.find((x) => x.target.threadId === 'p_root' && x.kind === 'failed').unread === false);
+    const quietSources = createNotificationSources({ inbox, store, channels: () => channels, bots: () => bots, mentionQuiet: async (channelId, threadId) => channelId === 'c_dev' && threadId === 'p_quiet' });
+    await quietSources.observe(post({ id: 'p_q1', threadId: 'p_quiet' }));
+    await quietSources.observe(post({ id: 'p_q2', threadId: 'p_loud' }));
+    t.ok('@あなた: mentionQuiet が true のスレッド（ルーティンの通知オフ）は載せない・ほかのスレッドは載せる', !inbox.list({ filter: 'mention' }).items.some((x) => x.target.postId === 'p_q1') && inbox.list({ filter: 'mention' }).items.some((x) => x.target.postId === 'p_q2'));
     await sources.observe({ type: 'channelsChanged', channel: { id: 'c_dev', archivedAt: 5 } });
     t.ok('channelsChanged でアーカイブされたチャンネルの行は消える', inbox.list({ limit: 100 }).items.every((x) => x.target.channelId !== 'c_dev'));
     await sources.sessionRemoved('chat');

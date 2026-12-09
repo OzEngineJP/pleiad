@@ -2,9 +2,10 @@
 // 行に載せる「どこで・誰が」は、その時点の会話・チャンネル・スレッドの名前を控える（あとで名前が変わっても行は変わらない）。
 // どの呼び出しも投げない（通知の一覧の失敗で、ターン・承認・投稿を止めない）。
 //
-//   createNotificationSources({ inbox, store, viewing, titleOf, channels, bots, hiddenKinds, log }) → Sources
+//   createNotificationSources({ inbox, store, viewing, titleOf, channels, bots, hiddenKinds, mentionQuiet, log }) → Sources
 //     viewing(sessionId): いま見ている会話か（core/notify/presence.mjs）
 //     titleOf(sessionId): 会話の名前（空なら '')
+//     mentionQuiet(channelId, threadId): Promise<boolean>  そのスレッドの @あなた を載せないか（ルーティンの notify: off。core/routines/notice.mjs）
 //     channels・bots: それぞれを返す関数（() => { get({ channelId }), getPost({ channelId, postId }) } | null・() => { get({ botId }) } | null。作る前に出来ていない物を、使うときに引く）
 //   Sources:
 //     completion({ sessionId, outcome, completedAt, uuid? })   … ターンの完了・失敗（completionKind の規則で、載せないものは載せない）
@@ -22,7 +23,7 @@ import { todoTitle } from '../web/todo-title.mjs';
 
 const firstLine = (s) => String(s ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
 
-export function createNotificationSources({ inbox, store, viewing = () => false, titleOf = async () => '', channels: getChannels = () => null, bots: getBots = () => null, hiddenKinds = new Set(), log = () => {} }) {
+export function createNotificationSources({ inbox, store, viewing = () => false, titleOf = async () => '', channels: getChannels = () => null, bots: getBots = () => null, hiddenKinds = new Set(), mentionQuiet = async () => false, log = () => {} }) {
   const guard = (what, fn) => async (...args) => {
     try { return await fn(...args); } catch (e) { log(`notification inbox: ${what} failed: ${String(e?.message ?? e)}`); return null; }
   };
@@ -143,6 +144,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
         const post = event.post;
         if (!post || post.deletedAt || !post.mentions?.includes('you') || post.author?.kind === 'human') return null;
         const threadId = post.threadId ?? post.id;
+        if (await mentionQuiet(post.channelId, threadId)) return null;
         const [actor, place] = [post.author?.kind === 'bot' ? await botActor(post.author.botId) : null, await placeOf(post.channelId, threadId)];
         return inbox.add({ kind: 'mention', dedupeKey: `mention:${post.id}`, at: post.at, channelId: post.channelId, data: { threadId, postId: post.id, actor, ...place } });
       }
