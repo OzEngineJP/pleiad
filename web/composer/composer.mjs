@@ -16,6 +16,7 @@ import { setupSlashSkills } from '../slash-skills.mjs';
 import { createShellComposer } from '../shell-composer.mjs';
 import { isComposingKey } from '../keyboard.mjs';
 import { createEditMode } from './edit-mode.mjs';
+import { attachPill } from './pill.mjs';
 
 /** 入力欄の中の要素の役割（id は頭 + 役割。頭が空なら役割そのもの） */
 export const COMPOSER_PARTS = ['composer', 'contextStrip', 'contextMeterWrap', 'contextMeter', 'contextMeterPop', 'meterCompact', 'meterSettings', 'usageChip',
@@ -71,8 +72,9 @@ export function composerEls(prefix, root = document) {
  * @param {Array<(e: KeyboardEvent) => boolean>} [o.keys] 送信より先にキーを取る部品（シェル・候補）。true を返したら取った
  * @param {() => void} o.onSubmit 送信（Ctrl/⌘+Enter・送信ボタン）
  * @param {() => void} [o.onSchedule] 送信の日時の面を開く（Ctrl/⌘+Shift+Enter）
+ * @param {boolean} [o.pill] スマホ（700px 以下）で空の間は丸く畳む（web/composer/pill.mjs。会話とチャンネルの欄。委譲の子の欄は畳まない）
  */
-export function createComposer({ els, prefix = '', t, attach, isPlain = () => false, wait, keys = [], canSubmit = () => true, onSubmit, onSchedule = () => {} }) {
+export function createComposer({ els, prefix = '', t, attach, isPlain = () => false, wait, keys = [], canSubmit = () => true, onSubmit, onSchedule = () => {}, pill = false }) {
   const prompt = els.prompt;
   const parts = {};
   const att = createComposerAttachments(attach);
@@ -103,6 +105,7 @@ export function createComposer({ els, prefix = '', t, attach, isPlain = () => fa
   };
   prompt.addEventListener('input', fit);
   addEventListener('resize', fit);
+  const detachPill = pill ? attachPill({ form: els.composer, cbox: els.cbox, prompt }) : null;
 
   // 外から差し込む部品（通話のマイク・スピーカーなど）の置き場。送信ボタンのすぐ左に 1 つの枠を置き、中に並べる
   let slot = null;
@@ -163,6 +166,7 @@ export function createComposer({ els, prefix = '', t, attach, isPlain = () => fa
     focus(o) { prompt.focus?.(o); },
     destroy() {
       removeEventListener('resize', fit);
+      detachPill?.();
       parts.edit?.destroy();
       parts.controls?.destroy?.();
       parts.slash?.destroy();

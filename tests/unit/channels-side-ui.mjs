@@ -154,7 +154,7 @@ export default async function (t) {
       'mountRetryEntry', 'mountRoutingFailure', 'showRetriedTasks', 'createTaskChromePresentation',
       'openRoutingRetry', 'mountOpenDelegate', 'createMenuPresentation', 'createMessageOverlays',
       'mountResendBand', 'mountContextStripMeter', 'mountContextStripStatus', 'renderOutbox',
-      'mountContextMeterMenu',
+      'mountContextMeterMenu', 'mountThreadHeader', 'conversationMenuTitle',
       'createMemoryPageOperations',
     ];
     const stubCode = stubNames.map(n => `export const ${n} = () => ({});`).join('\n');

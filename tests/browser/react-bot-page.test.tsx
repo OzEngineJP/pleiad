@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { createBotPage } from '../../web/ui/channels/BotPage';
 import { createDeleteConfirmation } from '../../web/ui/channels/BotDeleteDialog';
-import { createChannelComposer } from '../../web/ui/channels/ChannelComposer';
 import { createChannelPosts } from '../../web/ui/channels/ChannelPosts';
 import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
 import { createFeed } from '../../web/channels/feed.mjs';
@@ -291,6 +290,16 @@ test('remote and local bot pages both show the routine block and publish row', a
   page.dispose();
 });
 
+// 流れの入力欄（createThreadComposer）の代わり。見出しの試験なので、使われる所だけ形を合わせて残りは何もしない
+function stubComposer() {
+  const base: Loose = {
+    el: document.createElement('form'),
+    work: { usageChip: document.createElement('span'), wrap: document.createElement('div') },
+    nextActions: { load: () => {}, refresh: () => {} },
+  };
+  return new Proxy(base, { get: (o, k) => (k in o ? o[k as string] : () => {}) });
+}
+
 test('remote and local channel feeds both show the routines heading button', async () => {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
@@ -312,7 +321,7 @@ test('remote and local channel feeds both show the routines heading button', asy
     invokeBase,
     invoke: (op: string, args: Loose = {}) => invokeBase(op, viewHostId ? { ...args, hostId: viewHostId } : args),
     state: { backends: [], sessions: [] },
-    createChannelComposer: (id: string, skills: boolean, tr: any, actions: any) => createChannelComposer(createRoot, id, skills, tr, actions),
+    createThreadComposer: () => stubComposer(),
     createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
     navigate: vi.fn(),
     openRoutine: vi.fn(),
@@ -440,7 +449,7 @@ test('offline remote routine entries stay visible but disabled with a hover reas
     invoke: (op: string, args: Loose = {}) => invokeBase(op, { ...args, hostId: 'studio' }),
     hostStateOf: () => 'offline',
     state: { backends: [], sessions: [] },
-    createChannelComposer: (id: string, skills: boolean, tr: any, actions: any) => createChannelComposer(createRoot, id, skills, tr, actions),
+    createThreadComposer: () => stubComposer(),
     createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
     navigate: vi.fn(),
     openRoutine: vi.fn(),

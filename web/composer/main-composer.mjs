@@ -118,7 +118,7 @@ export function createMainComposer(ports) {
 
   function mountInput() {
     chatComposer = createComposer({
-      els: composerEls(""), t,
+      els: composerEls(""), t, pill: true,
       attach: {
         host: { operations: ports.conversationRequests.attachments, whenOnline: (err) => ports.whenOnline(err), openImage: (src, name, path) => ports.openLightbox(src, name, path),
           filePreview: { open: (...a) => ports.filePreview.open(...a) } },

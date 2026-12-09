@@ -57,12 +57,17 @@ export function presentBrowserEntry(root: SurfaceRoot, button: HTMLButtonElement
   };
 }
 
-export function ConversationHeader({ store, header, subtitle, actions, translations }: {
+// The chat uses the default ids. The channel thread mounts a second copy with its own ids and no subtitle.
+export type HeaderIds = { todo: string; toc: string; browser: string; more: string };
+const CHAT_HEADER_IDS: HeaderIds = { todo: 'todoEntry', toc: 'tocEntry', browser: 'browserEntry', more: 'sessionMore' };
+
+export function ConversationHeader({ store, header, subtitle, actions, translations, ids = CHAT_HEADER_IDS }: {
   store: ReturnType<typeof createUiStore>;
   header: HTMLElement;
-  subtitle: HTMLElement;
+  subtitle?: HTMLElement;
   actions: HeaderActions;
   translations: HeaderTranslations;
+  ids?: HeaderIds;
 }) {
   const origin = useStore(store, state => state.origin);
   const todo = useStore(store, state => state.todo);
@@ -81,24 +86,24 @@ export function ConversationHeader({ store, header, subtitle, actions, translati
     {more.changed && <span className="entry-dot" aria-hidden="true" />}
   </>;
   return <>
-    {createPortal(<span className="remote-origin" id="remoteOriginLine" hidden={!origin}>{origin}</span>, subtitle)}
+    {subtitle && createPortal(<span className="remote-origin" id="remoteOriginLine" hidden={!origin}>{origin}</span>, subtitle)}
     {createPortal(<>
-      <Button id="todoEntry" className={todo.expanded ? 'btn btn-icon on' : 'btn btn-icon'} hidden={todo.hidden}
+      <Button id={ids.todo} className={todo.expanded ? 'btn btn-icon on' : 'btn btn-icon'} hidden={todo.hidden}
         aria-expanded={todo.expanded} aria-label={todoLabel} title={todoLabel} onClick={actions.todo}>
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7l2.2 2.2L9.5 5M13 7.5h7.5M3.5 16.5l2.2 2.2 3.8-4.2M13 17h7.5" /></svg>
         <span className="entry-dot" hidden={!todo.unread} />
       </Button>
-      <Button id="tocEntry" className="btn btn-icon" hidden={toc.hidden} aria-controls="filePreview"
+      <Button id={ids.toc} className="btn btn-icon" hidden={toc.hidden} aria-controls="filePreview"
         aria-expanded={toc.expanded} aria-keyshortcuts="Control+F" data-shortcut="F" aria-label={tocLabel} title={tocLabel}
         onClick={event => actions.toc(event.currentTarget)}>
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.3-4.3" /></svg>
       </Button>
-      <Button id="browserEntry" className="btn btn-icon" hidden={browser.hidden} aria-controls="filePreview"
+      <Button id={ids.browser} className="btn btn-icon" hidden={browser.hidden} aria-controls="filePreview"
         aria-expanded={browser.expanded} aria-keyshortcuts={browser.shortcut} aria-label={browser.label} title={browser.title}
         onClick={event => actions.browser(event.currentTarget)}>
         <BrowserEntryContents {...browser} />
       </Button>
-      <Button id="sessionMore" className="btn btn-icon more-btn" hidden={more.hidden} aria-haspopup="menu"
+      <Button id={ids.more} className="btn btn-icon more-btn" hidden={more.hidden} aria-haspopup="menu"
         title={moreLabel} aria-label={more.changed ? `${moreLabel} · ${changedLabel}` : moreLabel}
         disabled={forkPending !== null} onClick={event => actions.more(event.currentTarget)}>
         {forkPending === null ? moreIcon : <DelayedWait key={forkPending} as="span" startedAt={forkPending} label={forkLabel} fallback={moreIcon}>

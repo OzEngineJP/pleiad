@@ -61,7 +61,7 @@ export default async function (t) {
   t.ok('＋は開いている間 45° 回って × に（aria-expanded。動きを減らす設定では回さない）', /\.attach-plus\[aria-expanded=true\] svg\.i\{[^}]*rotate\(45deg\)/.test(css)
     && /@media \(prefers-reduced-motion:reduce\)\{\.attach-plus svg\.i\{transition:none\}\}/.test(css));
   t.ok('承認モードの印は既定でないときだけ --ink-blue、Bypass は強い字', /\.chip \.mk\{[^}]*color:var\(--ink-blue\)/.test(css) && /\.chip \.mk\.danger\{color:var\(--ink-strong\)\}/.test(css));
-  t.ok('字の欄は 1 行から（編集欄の最小の高さは 1 行。上限は fitPrompt が max-height で決める）', /<div id="prompt"/.test(html) && /:is\(#prompt,#thPrompt,#wkPrompt\)\{[^}]*min-height:calc\(1\.6em \+ 12px\)/.test(css) && /:is\(#prompt,#thPrompt,#wkPrompt\)\{[^}]*overflow-y:auto/.test(css));
+  t.ok('字の欄は 1 行から（編集欄の最小の高さは 1 行。上限は fitPrompt が max-height で決める）', /<div id="prompt"/.test(html) && /:is\(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt\)\{[^}]*min-height:calc\(1\.6em \+ 12px\)/.test(css) && /:is\(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt\)\{[^}]*overflow-y:auto/.test(css));
   t.ok('作業ディレクトリのチップは等幅にしない（逸脱 a）', /id="cwdChip"/.test(html) && !/class="chip mono/.test(html) && !/\.chip\.mono\{/.test(css));
   t.ok('チップの行は折り返さない（700px 以下の flex-wrap:wrap を外した）', /\.crow\{[^}]*flex-wrap:nowrap/.test(css) && !/\.crow\{flex-wrap:wrap\}/.test(css));
   const chip = /\n\.chip\{([^}]*)\}/.exec(css)?.[1] ?? '';
@@ -111,7 +111,7 @@ export default async function (t) {
       && /\$\("draftFailRetry"\)\.onclick = \(\) => \{ \$\("prompt"\)\.focus\(\); saveDraft\(\)/.test(clientSrc));
   const locales = ['ja', 'en'].map((l) => JSON.parse(fs.readFileSync(new URL(`../../web/locales/${l}/ui.json`, import.meta.url), 'utf8')).chat.draft);
   t.ok('文言（下書きを保存できなかった一行・再試行）は ja・en の辞書にある', locales.every((d) => d.saveFailedNote && d.retry));
-  t.ok('700px 以下は ✦ を隠す（プラグインの字・件数の畳みは無い）', /#titleWand\{display:none\}/.test(css) && !/\.ctxlink/.test(css));
+  t.ok('700px 以下は題（✦ を含む）を頭に出さず ⋮ の中へ（プラグインの字・件数の畳みは無い）', /main > \.top > \.title-col > #conversationTitle\{display:none\}/.test(css) && !/\.ctxlink/.test(css));
   t.ok('モバイル版の殻・リモートの窓の 700px 以下はタイトルの下の添え字（モバイルの帯は 701px 以上だけ）', /@media \(max-width:700px\)\{[^@]*:root\.remote \.host-sub\{display:inline-flex\}/s.test(css)
     && /@media \(min-width:701px\)\{[^@]*:root\.remote-mobile \.host-bar\{display:flex/s.test(css));
   t.ok('リモートの帯を塗らない（--fill-primary を帯・殻の帯に使わない）', !/:root\.remote \.titlebar\{[^}]*fill-primary/.test(css) && !/\.host-bar\{[^}]*fill-primary/.test(css));

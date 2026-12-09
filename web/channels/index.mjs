@@ -2,7 +2,7 @@ import { createBotEnablement } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
 import { el } from '../dom.mjs';
-import { removeChannelDrafts } from './ch-composer.mjs';
+import { removeChannelDrafts } from './ch-drafts.mjs';
 import { createSessionTodo } from '../session-todo.mjs';
 import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
@@ -362,7 +362,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
 export function mountClientChannels(ports) {
   const {
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
-    createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
+    createBotOnboarding, createChannelPosts, createComposerNotices,
     createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer,
     mountTodoControls, mountTodoRow,
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
@@ -375,7 +375,7 @@ export function mountClientChannels(ports) {
     connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns, reloadBackends, loginMemory,
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
-    commandMsg, showMenu, showChannelMenu, showMessageSource, historyPresent,
+    commandMsg, showMenu, closeMenu, showChannelMenu, showMessageSource, historyPresent,
     hostConnections, ownHostId, hostStateOf, desktop,
   } = ports;
 
@@ -386,7 +386,7 @@ export function mountClientChannels(ports) {
   addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
   const channelsUi = setupChannels({
     openTocSheet, createTocRowsPresentation, renderOutbox,
-    botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
+    botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
     localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostCaps?.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHosts: () => plusHost?.status?.hosts ?? null,
@@ -479,6 +479,7 @@ export function mountClientChannels(ports) {
     // スレッドの `!` の行（宛先の bot の会話のシェル）。Chats の行と同じ部品で、出力・終わりは shellHistory が描き直す
     shellRow: (m) => commandMsg(m),
     showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
+    closeMenu: () => closeMenu?.(),
     showChannelMenu,
     showMessageSource,
     showSidebarMenu: (x, y, items, title, opts) => ports.showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
