@@ -185,6 +185,11 @@ export default function (t) {
     && css.includes(':is(#contextStrip,#thContextStrip,#chFeedContextStrip) > :is(.context-meter-wrap,.context-strip-status),:is(#thContextStrip,#chFeedContextStrip) > .usage-chip{display:none}')
     && compactionCss.includes('.context-meter.readonly')
     && compactionCss.includes('.context-meter-subject'));
+  t.ok('作業ボタンの面はボタン自身（.bg-chip）だけが持つ。チャットとスレッドで同じ紙の面の pill にし、帯・.work-entry には背景を付けない',
+    css.includes('.bg-chip{background:var(--surface-paper)}')
+    && !/#composer[^{]*\.bg-chip[^{]*\{/.test(css)
+    && !/background/.test(css.split('\n').filter((line) => /^(:is\(#contextStrip|#contextStrip|#thContextStrip|#chFeedContextStrip|\.work-entry)/.test(line)).join('\n'))
+    && !/background/.test(compactionCss.split('\n').find((line) => line.startsWith('.context-strip {')) ?? 'background'));
   t.ok('スレッドの送信予約の行は host.schedules()（schedules の出来事の全件）から読み、取り消す・今すぐ送る・編集が使える',
     read('web/channels/thread.mjs').includes("(host.schedules?.() ?? []).filter((r) => r.kind === 'post'")
     && read('web/channels/index.mjs').includes('host.schedules = () => scheduleEntries')

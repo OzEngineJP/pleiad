@@ -97,6 +97,14 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   // 帯の右端には ToDo の札なども並ぶので、右端そのものではなく「入力欄の幅の中で、入力欄の上」を見る
   const aligned = ({ chip, box, width }) => chip.bottom <= box.top && chip.right <= box.right + 1 && chip.left >= box.left && box.right <= width;
   check(aligned(await position()), 'the subagent chip sits above the text box inside its width');
+  // 面を持つのはボタンの形だけ。帯と .work-entry は透明で、ボタンは帯より狭い（段いっぱいに塗らない）
+  const paint = () => page.evaluate(() => {
+    const bg = (s) => getComputedStyle(document.querySelector(s)).backgroundColor;
+    const w = (s) => document.querySelector(s).getBoundingClientRect().width;
+    return { strip: bg('#thContextStrip'), entry: bg('#thWorkEntry'), chip: bg('#thWorkEntryButton'), chipW: w('#thWorkEntryButton'), stripW: w('#thContextStrip') };
+  });
+  const painted = (p) => p.strip === 'rgba(0, 0, 0, 0)' && p.entry === 'rgba(0, 0, 0, 0)' && p.chip !== 'rgba(0, 0, 0, 0)' && p.chipW < p.stripW / 2;
+  check(painted(await paint()), 'only the chip shape is painted in the strip above the thread text box', await paint());
   const threadUnread = async (id) => (await rpc('channels.threads', { channelId: ch.id })).threads.find((row) => row.threadId === id)?.unread;
   await until(async () => (await threadUnread(A.id)) === false, 'opened thread is read');
   check(await threadUnread(B.id) === true, 'the feed and newer thread leave the older thread unread');
@@ -106,6 +114,7 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   await page.setViewportSize({ width: 360, height: 820 });
   await until(async () => aligned(await position()), 'mobile chip aligned');
   check(aligned(await position()), 'the chip stays inside the text box width at 360px');
+  check(painted(await paint()), 'only the chip shape is painted in the strip at 360px', await paint());
   await capture(page, '360-light');
   await page.emulateMedia({ colorScheme: 'dark' });
   await capture(page, '360-dark');
