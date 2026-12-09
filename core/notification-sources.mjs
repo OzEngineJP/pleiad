@@ -82,12 +82,15 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       const place = await sessionPlace(w.sessionId);
       if (place.sb && hiddenKinds.has(place.sb.kind)) continue;
       inbox.add({
-        kind: 'wait', dedupeKey: `${base}:${Date.now()}`, sessionId: w.sessionId, channelId: place.channelId, viewing: viewing(w.sessionId),
+        kind: 'wait', dedupeKey: `${base}:${waitStamp()}`, sessionId: w.sessionId, channelId: place.channelId, viewing: viewing(w.sessionId),
         data: { ask: 'todo', todo: w.id, todoScope: { kind: w.scope.kind, id: w.scope.id }, todoTitle: title,
           threadId: place.threadId, actor: place.actor, title: place.title, channelName: place.channelName, home: place.home, threadTitle: place.threadTitle },
       });
     }
   }
+  // 載せた時刻（dedupeKey の末尾）。外れてすぐ同じ ms に返事待ちへ戻っても、前の行と同じ鍵にならないよう、前より必ず進める
+  let lastWaitStamp = 0;
+  const waitStamp = () => (lastWaitStamp = Math.max(Date.now(), lastWaitStamp + 1));
   let todoChain = Promise.resolve();
   const todoWaitsGuarded = guard('todo waits', syncTodoWaits);
 

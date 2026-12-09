@@ -157,7 +157,7 @@ try {
     // 列の丸のメニューの「Pleiad Plus にログイン」から始める（設定のボタンと同じ動き）
     await openAccountMenu();
     await page.getByRole('menuitem', { name: 'Pleiad Plus にログイン' }).click();
-    await page.waitForSelector('#plusPanel :text("ブラウザーでログインしています")');
+    await page.waitForSelector('#plusPanel :text("ブラウザーでログインしてください")');
     ok('ログインの途中: 「やめる」が出る', (await panelText(page)).includes('やめる'));
     await shots(page, 'login-waiting');
     await nextExternal(); // 開こうとした URL を消費（次の場面と取り違えない）

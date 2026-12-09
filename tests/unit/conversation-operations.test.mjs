@@ -36,6 +36,8 @@ test('a mounted child uses the shared operations for drafts and sends and releas
     Node: window.Node, NodeFilter: window.NodeFilter, MutationObserver: window.MutationObserver, CustomEvent: window.CustomEvent,
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     ResizeObserver: class { observe() {} disconnect() {} },
+    // 入力欄が発言へのリンクのプレビューの描き直しを予約する（web/composer/ref-preview.mjs）。この試験は札を見ないので、走らせない
+    requestAnimationFrame: () => 1,
   };
   const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });

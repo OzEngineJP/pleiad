@@ -94,8 +94,8 @@ export default async function (t) {
       // ログインの途中・失敗
       for (const phase of ['waiting', 'finishing']) {
         setStatus({ ...BASE, login: { phase } });
-        t.ok(`${phase}: 「ブラウザーでログインしています…」と「やめる」`,
-          panel.textContent.includes('ブラウザーでログインしています…') && buttonTexts(panel).includes('やめる'));
+        t.ok(`${phase}: 「ブラウザーでログインしてください」と「やめる」`,
+          panel.textContent.includes('ブラウザーでログインしてください') && buttonTexts(panel).includes('やめる'));
       }
       byFk(panel, 'cancel').click();
       await new Promise(resolve => setImmediate(resolve));
