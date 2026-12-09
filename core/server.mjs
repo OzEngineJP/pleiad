@@ -1324,6 +1324,17 @@ const stopSharedTurns = removed => stopRemovedSharedTurns({
 }).catch(err => console.warn(`  shared host stop failed: ${String(err?.message ?? err)}`));
 // 試験専用の緩め: PLEIAD_KIND が未設定で、有効なバックエンドが fake だけのときに限り、PLEIAD_TEST_SHARED_HOST=1 で共有ホストの登録宣言と受け入れを ON にできる
 const testSharedHost = testSharedHostAllowed({ flag: process.env.PLEIAD_TEST_SHARED_HOST, kind: BOOT_ENV.PLEIAD_KIND, backendIds: listBackends().map(b => b.id) });
+/**
+ * メンバーのターンを始めてよいか: そのワークスペースが今も共有先と確かめられること。
+ * 「外された」の記憶（台帳）は再起動で消える（外されたのが停止中でも、台帳に残っていない）ので、共有先として覚えていないときは
+ * 台帳を読み直して確かめ、確かめられなければ始めない（外された扱い）
+ */
+async function memberWorkspaceShared(workspace) {
+  if (sharedTurns.isRemoved(workspace)) return false;
+  if (sharedTurns.isShared(workspace)) return true;
+  await plusHost.confirmWorkspaces();
+  return sharedTurns.isShared(workspace) && !sharedTurns.isRemoved(workspace);
+}
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION,
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
@@ -9850,6 +9861,8 @@ const outbox = createMessageQueue({
   applyReserved: (id, _turn, snapshot) => measureSendPhase('sendSettings', id,
     () => applyReservedNow(id, { via: 'send', snapshot })),
   prepare: prepareQueuedSend,
+  // メンバーの項目は、prepare（worktree の切り出し）の前に「共有中か」を確かめる（確かめられなければ hostRemoved の保留）
+  shared: (_id, item) => memberWorkspaceShared(actorFromArgs(item.args).workspace),
   active: async (id, item) => {
     const turn = runtime.turns.get(id);
     if (!turn) {
@@ -11076,9 +11089,10 @@ const ANSWER_EVENTS = new Set(['text.delta', 'text.end', 'thinking.delta', 'tool
 
 async function runTurnInternal(args, onStarted, hooks) {
   const { sessionId = null } = args ?? {};
-  // 外されたワークスペースのメンバーのターンは始めない（G1/G7。送信待ちからは保留に戻し、actorUid は外さない）
+  // 外された・共有中と確かめられないワークスペースのメンバーのターンは始めない（G1/G7。送信待ちからは「外された」印を付けた保留に戻し、
+  // actorUid は外さない。印が有る項目は、始めた人以外の再開では持ち主の項目にならない）
   const starter = actorFromArgs(args);
-  if (starter && sharedTurns.isRemoved(starter.workspace)) return hooks.queued ? 'paused' : 'cancelled';
+  if (starter && !(await memberWorkspaceShared(starter.workspace))) return hooks.queued ? 'hostRemoved' : 'cancelled';
   if (hooks.canStart && !hooks.canStart()) return 'cancelled';
   if ((hooks.internal || hooks.signal) && (sessionBusy(sessionId))) return 'requeue';
   if (switching.has(sessionId) || forking.has(sessionId)) throw new Error(t('agents.switching'));
