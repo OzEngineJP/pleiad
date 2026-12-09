@@ -7,7 +7,8 @@
       "resetToDefault": "Reset to default",
       "resetToDefaultWithValue": "Reset to default ({{value}})",
       "resetToScope": "Restore the {{scope}} value",
-      "resetToScopeWithValue": "Restore the {{scope}} value ({{value}})"
+      "resetToScopeWithValue": "Restore the {{scope}} value ({{value}})",
+      "resetNamed": "{{action}}: {{name}}"
     },
     "scope": {
       "workspace": "Workspace",

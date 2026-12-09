@@ -19,6 +19,8 @@ type WriteOptions = { backend?: string; reason?: string; item?: string; version?
 
 export interface SettingScopeValue {
   scope: SettingScope;
+  /** この項目で選べる範囲（上から）。scopedReset が「親の値に戻す」か「既定値に戻す」かを決めるのに使う */
+  scopes: readonly SettingScope[];
   /** 範囲がフォルダーのときの絶対パス。フォルダーを選んでいないときは無い */
   folder?: string;
   get: (key: string) => Promise<any>;
@@ -173,12 +175,12 @@ export function ScopedSection({ scopes, source, folders, title, icon, heading, p
     const invoke = (op: string, args: Record<string, unknown>) =>
       source ? source.invoke(op, { ...args, ...where }) : Promise.reject(new Error('settings scope is not available'));
     return {
-      scope, folder,
+      scope, folder, scopes: group.split(',') as SettingScope[],
       get: key => invoke('settings.get', { key }),
       set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options }),
       reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
     };
-  }, [scope, folder, source]);
+  }, [scope, folder, source, group]);
   const context = useMemo(() => ({ value, claim }), [value, claim]);
   const slot = useContext(BandSlotContext);
   const showBand = claimedHere && holder;

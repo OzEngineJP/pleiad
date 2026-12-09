@@ -7,7 +7,8 @@
       "resetToDefault": "既定値に戻す",
       "resetToDefaultWithValue": "既定値に戻す（{{value}}）",
       "resetToScope": "{{scope}}の値に戻す",
-      "resetToScopeWithValue": "{{scope}}の値に戻す（{{value}}）"
+      "resetToScopeWithValue": "{{scope}}の値に戻す（{{value}}）",
+      "resetNamed": "{{name}}を{{action}}"
     },
     "scope": {
       "workspace": "ワークスペース",
