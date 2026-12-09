@@ -11,6 +11,7 @@ const source = path.join(root, 'web');
 const browserModules = new Set(SHARED_BROWSER_MODULES);
 const hostEntries = {
   react: 'web/ui/entry.tsx',
+  client: 'web/client.mjs',
   'client-conversation': 'web/ui/data/client-conversation.mjs',
   store: 'web/ui/data/ui-store.mjs',
   query: 'web/ui/data/query-engine.mjs',
@@ -31,7 +32,16 @@ export default defineConfig(({ mode }) => {
       enforce: 'pre',
       resolveId(id, importer) {
         if (!importer || !id.startsWith('.')) return;
-        const relative = path.relative(source, path.resolve(path.dirname(importer), id));
+        const target = path.resolve(path.dirname(importer), id);
+        const generated = path.relative(source, target).split(path.sep).join('/');
+        const entries = {
+          'generated/react.mjs': 'ui/entry.tsx',
+          'generated/store.mjs': 'ui/data/ui-store.mjs',
+          'generated/client-conversation.mjs': 'ui/data/client-conversation.mjs',
+          'generated/workspace.mjs': 'ui/data/plus-workspace.mjs',
+        };
+        if (entries[generated]) return path.join(source, entries[generated]);
+        const relative = path.relative(source, target);
         if (browserModules.has(relative)) return { id: `/${relative}`, external: true };
       },
       transform(code, id) {

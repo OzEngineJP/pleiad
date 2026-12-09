@@ -24,7 +24,10 @@ export async function generateReleaseInfo({ requireNewNotes = false } = {}) {
     const notesOf = r => JSON.stringify([r.title, r.sections]);
     if (previous && notesOf(previous) === notesOf(current)) throw new Error(`Release notes for ${current.version} are unchanged from ${previous.version}`);
   }
-  await fs.writeFile(path.join(root, 'web/release-info.json'), JSON.stringify({ version: pkg.version, releases }, null, 2) + '\n');
+  // 起動で読む release-info.json は、一覧の最初に畳まず見える分だけにする。全部のノートは設定を開いたときに読む release-info-full.json に分ける
+  const STARTUP_RELEASE_COUNT = 5;
+  await fs.writeFile(path.join(root, 'web/release-info.json'), JSON.stringify({ version: pkg.version, releases: releases.slice(0, STARTUP_RELEASE_COUNT) }, null, 2) + '\n');
+  await fs.writeFile(path.join(root, 'web/release-info-full.json'), JSON.stringify({ version: pkg.version, releases }, null, 2) + '\n');
   const body = `# Pleiad ${current.version}\n\n${current.date} · ${current.title}\n\n` + current.sections.map(s => `## ${s.title}\n\n${s.items.map(i => `- ${i}`).join('\n')}`).join('\n\n') + '\n';
   await fs.mkdir(path.join(root, 'temporary'), { recursive: true });
   await fs.writeFile(path.join(root, 'temporary/release-notes.md'), body);

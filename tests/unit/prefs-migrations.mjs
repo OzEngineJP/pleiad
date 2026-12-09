@@ -1,5 +1,6 @@
 // 設定（prefs.json）の一度きりの移行（core/prefs-migrations.mjs）。
 // 委譲の段の Devin の候補だけを外す・廃止した既定の指示を外す・ほかは残す・印が立つ・2 回目は何もしない・版を戻して上げ直しても印で何もしない・書き込みに失敗したらやり直せる。
+// 委譲の設定のアカウント層（delegationRouting はこの PC → フォルダーの 2 層になった）は、この PC の層へ移す（値がある・無い・両方ある=この PC が優先、null の墓標は戻さない・起動の順）。
 // 移行そのものは設定を受け取って返すだけの純粋な関数（ここで直接試す）。書き込みは core/store.mjs の migratePrefs（setPref と同じ口）を通るので、
 // store が使い捨ての置き場を読み込み時に決める都合で、子プロセスで起動 1 回分ずつ試す（server.mjs と同じ呼び方）。
 import { execFile } from 'node:child_process';
@@ -7,7 +8,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { removeDevinCandidatesOnce, removeRetiredDefaultInstructionsOnce, DEVIN_ACP_CANDIDATES } from '../../core/prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, removeRetiredDefaultInstructionsOnce, moveRoutingAccountToHostOnce, DEVIN_ACP_CANDIDATES, DELEGATION_ROUTING_HOST } from '../../core/prefs-migrations.mjs';
+import { SETTING_SCOPES, composeTop, effectiveTop, importTop } from '../../core/settings-scope.mjs';
 import { ROOT } from '../lib/server.mjs';
 
 export const name = 'prefs-migrations';
@@ -120,6 +122,21 @@ const manyFiles = (await fs.readdir(many)).filter(f => f.startsWith('prefs.broke
 const manyTexts = await Promise.all(manyFiles.map(f => fs.readFile(path.join(many, f), 'utf8')));
 out.many = { count: manyFiles.length, texts: manyTexts.sort() };
 
+// 委譲の設定のアカウント層の移行も store の口（migratePrefs）を通る。層のあるファイルでは、アカウントの項目がこの PC の層へ移り、アカウントの層からは外れる。2 回目は何もしない
+const accountRouting = { enabled: false, paceLimit: 2 };
+const moving = await place({ migrations: ['settings-scopes'], scopes: { account: { delegationRouting: accountRouting }, host: {}, folders: {} }, delegationRouting: accountRouting });
+const movingBoot = async () => {
+  process.env.AGENT_HOST_DATA = moving;
+  const store = await import(process.env.STORE_URL + '?boot=' + n++);
+  const mig = await import(process.env.MIG_URL);
+  return { store, result: await store.migratePrefs(mig.moveRoutingAccountToHostOnce) };
+};
+const movingFirst = await movingBoot();
+const movingFile = await parsed(moving);
+const movingText = await text(moving);
+const movingSecond = await movingBoot();
+out.moving = { moved: movingFirst.result?.moved ?? null, file: movingFile, memory: await movingFirst.store.getPrefs(), againResult: movingSecond.result, againSame: (await text(moving)) === movingText };
+
 // 書き込みの途中（置き換え）で失敗したら、prefs.json は元のまま・メモリも元のまま・印は立たず、次の起動でやり直せる
 const failing = await place({ delegationRouting: routing });
 const failingText = await text(failing);
@@ -169,6 +186,64 @@ export default async function (t) {
     removeRetiredDefaultInstructionsOnce(retired.prefs) === null && removeRetiredDefaultInstructionsOnce({})?.count === 0
       && sameJson(removeRetiredDefaultInstructionsOnce({})?.prefs, { migrations: ['retired-default-instructions'] }));
 
+  // 委譲の設定のアカウント層を、この PC の層へ移す移行（delegationRouting はこの PC → フォルダーの 2 層になった）
+  const layered = (account, host, top) => ({
+    locale: 'ja', migrations: [SETTING_SCOPES], delegationRouting: top,
+    scopes: { account, host, folders: { 'D:/repo': { delegationRouting: { enabled: true } } } },
+  });
+  const routingOf = (prefs, layer) => prefs?.scopes?.[layer]?.delegationRouting;
+  // (1) アカウントに値があり、この PC に無い: 項目ごとこの PC の層へ移り、アカウントの層の delegationRouting は外れる。効く値（頂）は変わらない
+  const accountOnly = layered({ delegationRouting: { enabled: false, avoidPercent: 60, paceLimit: 2 }, autoCompaction: { enabled: true } }, {}, { enabled: false, avoidPercent: 60, paceLimit: 2 });
+  const accountOnlySnapshot = JSON.parse(JSON.stringify(accountOnly));
+  const movedA = moveRoutingAccountToHostOnce(accountOnly);
+  t.ok('委譲の設定のアカウント層の移行（値がある）: アカウントの項目がこの PC の層へ移り、アカウントの層の delegationRouting は外れる（ほかのキー・フォルダーの層は残す）',
+    sameJson(routingOf(movedA?.prefs, 'host'), { enabled: false, avoidPercent: 60, paceLimit: 2 }) && !Object.hasOwn(movedA.prefs.scopes.account, 'delegationRouting')
+      && sameJson(movedA.prefs.scopes.account.autoCompaction, { enabled: true }) && sameJson(movedA.prefs.scopes.folders, accountOnly.scopes.folders)
+      && sameJson([...movedA.moved].sort(), ['avoidPercent', 'enabled', 'paceLimit']), JSON.stringify(movedA));
+  t.ok('委譲の設定のアカウント層の移行（値がある）: 効く値は変わらない（頂は書き換えず、層から組んだ値も頂と同じ）・印が立つ・渡した設定は書き換えない',
+    sameJson(movedA.prefs.delegationRouting, accountOnly.delegationRouting) && sameJson(composeTop(movedA.prefs).delegationRouting, effectiveTop(accountOnly).delegationRouting)
+      && sameJson(effectiveTop(movedA.prefs), effectiveTop(accountOnly)) && sameJson(movedA.prefs.migrations, [SETTING_SCOPES, DELEGATION_ROUTING_HOST])
+      && sameJson(accountOnly, accountOnlySnapshot), JSON.stringify(movedA.prefs));
+  t.ok('委譲の設定のアカウント層の移行: 印があれば何もしない（null。移した後に残ったアカウントの値も触らない）',
+    moveRoutingAccountToHostOnce(movedA.prefs) === null
+      && moveRoutingAccountToHostOnce({ ...accountOnly, migrations: [SETTING_SCOPES, DELEGATION_ROUTING_HOST] }) === null);
+  // (2) アカウントに値が無い: 何も移さず（この PC の層は変えない）、印だけ立てる
+  const hostOnly = layered({ autoCompaction: { enabled: true } }, { delegationRouting: { paceLimit: 3 } }, { paceLimit: 3 });
+  const movedB = moveRoutingAccountToHostOnce(hostOnly);
+  t.ok('委譲の設定のアカウント層の移行（値が無い）: 何も移さず、この PC の層・アカウントの層は変えずに印だけ立てる',
+    movedB?.moved.length === 0 && sameJson(movedB.prefs.scopes, hostOnly.scopes) && sameJson(movedB.prefs.delegationRouting, { paceLimit: 3 })
+      && sameJson(movedB.prefs.migrations, [SETTING_SCOPES, DELEGATION_ROUTING_HOST]), JSON.stringify(movedB));
+  t.ok('委譲の設定のアカウント層の移行（値が無い）: どの層にも委譲の設定が無くても印だけ立てる（2 回目は何もしない）',
+    sameJson(moveRoutingAccountToHostOnce(layered({}, {}, undefined))?.prefs.migrations, [SETTING_SCOPES, DELEGATION_ROUTING_HOST])
+      && moveRoutingAccountToHostOnce(movedB.prefs) === null);
+  // (3) この PC にも同じ項目がある: この PC が優先で上書きしない。この PC の null の項目（アカウントの値を外す印）も「ある」と数え、アカウントの値で戻さない
+  const bothTop = { avoidPercent: 80, enabled: false };   // avoidPercent はこの PC の値・enabled はアカウントから継ぐ・paceLimit はこの PC が外した
+  const both = layered({ delegationRouting: { enabled: false, avoidPercent: 60, paceLimit: 2 } }, { delegationRouting: { avoidPercent: 80, paceLimit: null } }, bothTop);
+  const movedC = moveRoutingAccountToHostOnce(both);
+  t.ok('委譲の設定のアカウント層の移行（両方ある）: この PC の項目が優先（avoidPercent は上書きしない）・この PC の null の項目（paceLimit）はアカウントの値で戻さない・この PC に無い項目（enabled）だけ移る',
+    sameJson(routingOf(movedC?.prefs, 'host'), { avoidPercent: 80, paceLimit: null, enabled: false }) && sameJson(movedC.moved, ['enabled'])
+      && !Object.hasOwn(movedC.prefs.scopes.account, 'delegationRouting'), JSON.stringify(movedC));
+  t.ok('委譲の設定のアカウント層の移行（両方ある）: 効く値は変わらない（層から組んだ値が頂と同じ・paceLimit が戻らない）',
+    sameJson(composeTop(movedC.prefs).delegationRouting, bothTop) && sameJson(effectiveTop(movedC.prefs).delegationRouting, bothTop), JSON.stringify(composeTop(movedC.prefs)));
+  const wholeNull = moveRoutingAccountToHostOnce(layered({ delegationRouting: { enabled: false } }, { delegationRouting: null }, undefined));
+  t.ok('委譲の設定のアカウント層の移行（両方ある）: この PC がキー全体の null（外した）なら、アカウントの値は何も戻さず、アカウントの層からだけ外す',
+    wholeNull?.moved.length === 0 && routingOf(wholeNull.prefs, 'host') === null && !Object.hasOwn(wholeNull.prefs.scopes.account, 'delegationRouting'), JSON.stringify(wholeNull));
+  // 起動の順: 移行 → importTop。importTop（頂に揃える）の後に移行すると、この PC の墓標が先に消えて、外した項目をアカウントの値が戻す
+  const tombOnly = layered({ delegationRouting: { enabled: false, paceLimit: 2 } }, { delegationRouting: { paceLimit: null } }, { enabled: false });
+  const ordered = moveRoutingAccountToHostOnce(tombOnly).prefs;
+  const orderedAfter = importTop(ordered)?.prefs ?? ordered;
+  const reversedFirst = importTop(tombOnly)?.prefs ?? tombOnly;
+  const reversed = moveRoutingAccountToHostOnce(reversedFirst).prefs;
+  t.ok('起動の順: 移行のあとで importTop を通すと、この PC の層は頂と同じになる（墓標は継ぐ層が無いので消える）・外した項目（paceLimit）はアカウントの値で戻らず、層から組んだ値も頂のまま',
+    sameJson(routingOf(orderedAfter, 'host'), { enabled: false }) && sameJson(composeTop(orderedAfter).delegationRouting, { enabled: false })
+      && sameJson(effectiveTop(orderedAfter), effectiveTop(tombOnly)), JSON.stringify(routingOf(orderedAfter, 'host')));
+  t.ok('起動の順: importTop を先にすると墓標が消えて、アカウントの値（paceLimit: 2）が戻ってしまう（移行を importTop の前に置く理由）',
+    routingOf(reversed, 'host')?.paceLimit === 2, JSON.stringify(routingOf(reversed, 'host')));
+  // 層が無い前の形（settings-scopes が済んでいない）は何もせず印も立てない（次の起動でやり直す）
+  t.ok('委譲の設定のアカウント層の移行: settings-scopes が済んでいない設定は何もしない（null・印も立てない）',
+    moveRoutingAccountToHostOnce({ delegationRouting: { enabled: false } }) === null && moveRoutingAccountToHostOnce({ migrations: ['someday'], scopes: { account: { delegationRouting: { enabled: false } } } }) === null
+      && moveRoutingAccountToHostOnce({}) === null);
+
   // ---- 書き込みは store の設定の口（子プロセスで起動 1 回分ずつ）
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-prefs-migrations-'));
   try {
@@ -203,6 +278,11 @@ export default async function (t) {
       !!r.unreadable.error && r.unreadable.result === null && r.unreadable.isDir === true && sameJson(r.unreadable.files, ['prefs.json']), JSON.stringify(r.unreadable));
     t.ok('壊れた prefs.json の控えは新しい 5 個まで（古い物から消す）',
       r.many.count === 5 && sameJson(r.many.texts, ['{"x":1', '{"x":2', '{"x":3', '{"x":4', '{"x":5']), JSON.stringify(r.many));
+    t.ok('委譲の設定のアカウント層の移行は store の設定の口で書く: ファイルの この PC の層へ移り、アカウントの層から外れ、頂・メモリはそのまま（2 回目は何もしない）',
+      sameJson(r.moving.moved?.sort(), ['enabled', 'paceLimit']) && sameJson(r.moving.file.scopes.host.delegationRouting, { enabled: false, paceLimit: 2 })
+        && !Object.hasOwn(r.moving.file.scopes.account, 'delegationRouting') && sameJson(r.moving.file.delegationRouting, { enabled: false, paceLimit: 2 })
+        && sameJson(r.moving.file.migrations, [SETTING_SCOPES, DELEGATION_ROUTING_HOST]) && sameJson(r.moving.memory, r.moving.file)
+        && r.moving.againResult === null && r.moving.againSame === true, JSON.stringify(r.moving));
     t.ok('書き込みの途中で失敗したら投げ、prefs.json もメモリの設定も元のまま（印も立たない）',
       r.failing.error === 'injected' && r.failing.same === true && sameJson(r.failing.memory, { delegationRouting: routing() }), JSON.stringify(r.failing));
     t.ok('原因が無くなれば次の起動でやり直せる（結果は同じ・印が立つ）',

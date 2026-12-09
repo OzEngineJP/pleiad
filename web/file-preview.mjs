@@ -436,7 +436,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   async function paintPdf(ticket, mount) {
     const current = generation;
     if (!pdfDoc) {
-      const assets = new URL('./vendor/pdfjs/', import.meta.url);
+      const assetRoot = import.meta.url.includes('/generated/assets/') ? '../../' : './';
+      const assets = new URL(`${assetRoot}vendor/pdfjs/`, import.meta.url);
       const pdfModule = new URL('build/pdf.mjs', assets).href;
       const pdf = await import(/* @vite-ignore */ pdfModule);
       if (ticket !== paintId || current !== generation) return;

@@ -41,6 +41,7 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   const installButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     source.setPageOpen(true);
+    void source.loadFullNotes();
     return () => source.setPageOpen(false);
   }, [source]);
   useEffect(() => {

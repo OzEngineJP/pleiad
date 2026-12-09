@@ -4,7 +4,8 @@ import { renderMermaidDiagram } from './md-mermaid.mjs';
 
 // i18n-dynamic: timeline.md.mermaid.
 const MESSAGE = 'pleiad-md-mermaid';
-const libraryUrl = new URL('./vendor/mermaid/mermaid-12.4.0.min.js', import.meta.url);
+const assetRoot = import.meta.url.includes('/generated/assets/') ? '../../' : './';
+const libraryUrl = new URL(`${assetRoot}vendor/mermaid/mermaid-12.4.0.min.js`, import.meta.url);
 const cache = new Map();
 const pending = new Map();
 let frame, sequence = 0, observer;

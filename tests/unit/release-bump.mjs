@@ -1,6 +1,6 @@
 // 版上げのスクリプト（scripts/release-bump.mjs）: 引数・版の書き換え（CRLF を保つ）・原稿の検査と、一時の git リポジトリ（origin は bare）での一連の流れ。
 //   - 前提が外れたら何も書かずに止まる（clean でない・版が古い・タグがある・origin より遅れている・原稿の雛形のまま）
-//   - 通れば package.json 1 か所・package-lock.json 2 か所・原稿・web/release-info.json の 4 ファイルだけを commit し、タグ v<版> を作る
+//   - 通れば package.json 1 か所・package-lock.json 2 か所・原稿・web/release-info.json・web/release-info-full.json の 5 ファイルだけを commit し、タグ v<版> を作る
 //   - push は --push のときだけ（`git push --atomic origin main v<版>` で main とタグが一緒に届く）。既定は次に打つ命令を出すだけ
 //   - release:prepare / 原稿の検査が落ちたら、版と生成物を元に戻して commit もタグも作らない
 //   - α（X.Y.Z-alpha.N）は統合ブランチ（integ/*）の上でだけ打て、タグは alpha-v<版>。X.Y.Z は β・安定版より新しくする。
@@ -222,7 +222,7 @@ export default async function (t) {
       const head = git(work, 'rev-parse', 'HEAD');
       const pkg = fs.readFileSync(path.join(work, 'package.json'), 'utf8');
       const lock = fs.readFileSync(path.join(work, 'package-lock.json'), 'utf8');
-      t.ok('版上げ: commit は版・原稿・生成物の 4 ファイルだけ（package.json・package-lock.json・releases/<版>.json・web/release-info.json）', r.code === 0 && head !== baseSha && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.1.0-beta.3.json', 'web/release-info.json'].join(), `${r.code} ${files(head)} ${r.out}`);
+      t.ok('版上げ: commit は版・原稿・生成物の 5 ファイルだけ（package.json・package-lock.json・releases/<版>.json・web/release-info.json）', r.code === 0 && head !== baseSha && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.1.0-beta.3.json', 'web/release-info-full.json', 'web/release-info.json'].join(), `${r.code} ${files(head)} ${r.out}`);
       t.ok('package.json は 1 行・package-lock.json は 2 行だけが変わり、CRLF のまま', pkg === PKG('0.1.0-beta.3') && lock === LOCK('0.1.0-beta.3') && git(work, 'diff', '--numstat', 'HEAD~1', 'HEAD', '--', 'package.json').startsWith('1\t1') && git(work, 'diff', '--numstat', 'HEAD~1', 'HEAD', '--', 'package-lock.json').startsWith('2\t2') && noLoneLf(pkg) && noLoneLf(lock));
       t.ok('commit の題は `<版>: <原稿の見出し>`・末尾に --trailer', git(work, 'log', '-1', '--format=%s').startsWith('0.1.0-beta.3: 0.1.0-beta.3 の見出し') && git(work, 'log', '-1', '--format=%B').includes('\n\nCo-Authored-By: Someone <s@example.com>'));
       t.ok('タグ v<版> が commit に付く', git(work, 'rev-parse', 'v0.1.0-beta.3^{commit}') === head);
@@ -401,7 +401,7 @@ export default async function (t) {
       alphaNotes();
       const r = bump(['0.3.1-alpha.1', '--skip-checks']);
       const head = git(work, 'rev-parse', 'HEAD');
-      t.ok('α: 統合ブランチに 4 ファイルだけの commit とタグ alpha-v<版>（v<版> は作らない）', r.code === 0 && git(work, 'rev-parse', 'HEAD~1') === integTip && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.3.1-alpha.1.json', 'web/release-info.json'].join() && git(work, 'rev-parse', 'alpha-v0.3.1-alpha.1^{commit}') === head && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.3.1-alpha.1'], work).code !== 0 && untouched(), `${r.code} ${r.out}`);
+      t.ok('α: 統合ブランチに 5 ファイルだけの commit とタグ alpha-v<版>（v<版> は作らない）', r.code === 0 && git(work, 'rev-parse', 'HEAD~1') === integTip && files(head).join() === ['package-lock.json', 'package.json', 'releases/0.3.1-alpha.1.json', 'web/release-info-full.json', 'web/release-info.json'].join() && git(work, 'rev-parse', 'alpha-v0.3.1-alpha.1^{commit}') === head && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.3.1-alpha.1'], work).code !== 0 && untouched(), `${r.code} ${r.out}`);
       t.ok('α: main の CI と文書の確かめは飛ばすと知らせる', r.out.includes('main の CI を待たない') && r.out.includes('α は飛ばす'), r.out);
       t.ok('α: 形式の番号が origin/main と同じなら通ると知らせ、origin が GitHub でなければ GitHub の守りの確かめは飛ばす', r.out.includes('origin/main を超えていない') && r.out.includes('GitHub の守りの確かめは飛ばす'), r.out);
       t.ok('α を push しないときは、統合ブランチとタグを送る命令・公開を起こす命令・やめる手順を出す（origin は動かない）', r.out.includes('git push --atomic origin integ/a alpha-v0.3.1-alpha.1') && r.out.includes('gh workflow run evaluation-release.yml --ref main -f tag=alpha-v0.3.1-alpha.1') && r.out.includes('git reset --hard origin/integ/a') && git(origin, 'rev-parse', 'integ/a') === integTip && git(origin, 'rev-parse', 'main') === mainTip, r.out);

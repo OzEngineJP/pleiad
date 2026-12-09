@@ -9,7 +9,7 @@ import { effortOptions, validateEffort, effortCapability } from './effort.mjs';
 import { listDirs } from './list-dirs.mjs';
 import { createQuotaStore, createUsageStore, agentUsage, readProviderUsage, maskEmail, LOGIN_ACCOUNT } from './usage.mjs';
 import { migrateClaudeUsage } from './usage-migrations.mjs';
-import { removeDevinCandidatesOnce, removeRetiredDefaultInstructionsOnce, migrateSettingScopesOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
+import { removeDevinCandidatesOnce, removeRetiredDefaultInstructionsOnce, migrateSettingScopesOnce, moveRoutingAccountToHostOnce, pluginSourcesOnce, PLUGIN_SOURCES, PLUGIN_SOURCES_PINNED, startModePins } from './prefs-migrations.mjs';
 import { FIELD_KEYS, HOST as HOST_SCOPE, folderChoice, importTop, layerFields, layersOf, viewAt } from './settings-scope.mjs';
 // HTTP（web/ の配信）+ WebSocket（/ws）。token gate は constant-time 比較、既定は localhost bind。
 //
@@ -440,6 +440,9 @@ try {
   if (agentModes) store.holdPrefsWhileUnreadable({ backends: Object.fromEntries(Object.entries(startModePins({}, agentModes)).map(([id, mode]) => [id, { mode }])) });
   const scopes = await store.migratePrefs((prefs) => migrateSettingScopesOnce(prefs, { syncedKeys, notifyPc, agentModes }));
   if (scopes) console.log(`  ${t('data.settingScopesMigrated', { account: scopes.account.length, host: scopes.host.length, folders: scopes.folders })}`);
+  // 委譲の設定はアカウントの層を持たない（この PC → フォルダー）。アカウントの層にあった項目を、読まなくなる前にこの PC の層へ移す（1 回きり）。
+  // importTop の前に済ませる: importTop は委譲の設定の層を頂に揃えるので、先に走るとこの PC の層の「外した」印（null の項目）が消え、アカウントの値が戻ってしまう
+  await store.migratePrefs(moveRoutingAccountToHostOnce);
   if (await store.migratePrefs((prefs) => importTop(prefs))) console.log(`  ${t('data.settingScopesImported')}`);
 } catch (e) { console.error(`  ${t('data.settingScopesFailed')}`, String(e?.message ?? e)); }
 // 廃止した既定の指示（child・codexPolicy・ask）を、この PC の層から 1 回だけ外す（編集していても外す。2026-12-08 の決定）
