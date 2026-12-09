@@ -291,15 +291,13 @@ export function createConversationPanels(dependencies) {
     const supported = Boolean(s && capsOf(s.backend).compact);
     // 700px 以下は頭の行に題・検索・右の欄の入口が無い。題（押すと変えられる。✦ も）をメニューの頭に、検索を先頭に置く
     const phone = dependencies.narrowView?.matches;
-    // 通話: 700px 以下は頭の通話ボタンが隠れ、入力欄にも無い（2026-12-09）。使えるとき（ボタンが出ているとき）だけ、そのボタンを押す項目にする
-    const call = phone ? document.querySelector('body > main > header.top .vc-call') : null;
-    const callIcon = call?.querySelector('.vc-ci svg')?.cloneNode(true);
-    callIcon?.setAttribute('class', 'conversation-menu-icon');
+    // 通話: 700px 以下は頭の通話ボタンが隠れ、入力欄にも無い（2026-12-09）。ボタンが出るとき（web/voice の menuItem が返すとき）だけ、同じ名前と動きの項目にする
+    const call = phone ? dependencies.callEntry?.() ?? null : null;
     const items = conversationMenuItems({
       phone: Boolean(phone),
       search: phone && Boolean(s) && { label: t('nav.toc.search'), onClick: () => dependencies.toc?.open($('sessionMore')) },
       todo: Boolean(state.current) && dependencies.sessionTodo.sessionId() === state.current && { label: dependencies.sessionTodo.label(), hint: dependencies.sessionTodo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => dependencies.sessionTodo.open() },
-      call: call instanceof HTMLElement && !call.hidden && { label: call.getAttribute('aria-label') ?? '', icon: callIcon, onClick: () => call.click() },
+      call,
       plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
       git: Boolean(state.current && repository.git) && { label: repository.git.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
       browser: browserEntry?.available() && { label: chromeLink === 'connected' || chromeWindows.has(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },

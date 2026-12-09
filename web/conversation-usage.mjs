@@ -1,6 +1,7 @@
 import { dismissPopup } from './dismiss-popup.mjs';
 import { dialogCloseButton, el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { PHONE_PATH } from './voice/view.mjs';
 
 /** Unknown context values never become an empty (0%) bar. */
 export function contextMetrics({ usage, auto, session, compact } = {}) {
@@ -26,6 +27,7 @@ const paths = {
   compact: ['m7 4 5 5 5-5M7 20l5-5 5 5'],
   copy: ['M8 8h12v12H8zM16 8V4H4v12h4'],
   search: ['M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M20 20l-4.3-4.3'],
+  call: [PHONE_PATH],
 };
 export function conversationIcon(name) {
   const svg = svgEl('svg', { class: 'conversation-menu-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
@@ -46,14 +48,14 @@ export function menuMeter(percent) {
  * On phones (phone is true) the header has no search or browser buttons, so both come first in the menu
  * (approved 2026-12-09, temporary/mockups/composer-header-unify.html).
  * The call (phones only; the header's call button is hidden there and the composer has none since 2026-12-09)
- * follows ToDo, as in the thread's ⋮ (web/channels/thread.mjs). It brings its own icon, copied from that button.
+ * follows ToDo, as in the thread's ⋮ (web/channels/thread.mjs). Its icon is the header button's phone (PHONE_PATH).
  * A new chat that is not in the list yet has no search, so the phone order does not depend on search.
  */
 export function conversationMenuItems({ phone = false, search = null, todo, call = null, plugins, git, browser, usage, compact, copy }) {
   const rows = phone
     ? [['search', search], ['browser', browser], ['todo', todo], ['call', call], ['plugins', plugins], ['git', git], ['usage', usage], ['compact', compact], ['copy', copy]]
     : [['todo', todo], ['plugins', plugins], ['git', git], ['browser', browser], ['usage', usage], ['compact', compact], ['copy', copy]];
-  return rows.filter(([, item]) => item).map(([name, item]) => ({ ...item, icon: item.icon ?? conversationIcon(name) }));
+  return rows.filter(([, item]) => item).map(([name, item]) => ({ ...item, icon: conversationIcon(name) }));
 }
 
 export function createConversationSheet(title, opener) {

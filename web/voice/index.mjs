@@ -108,14 +108,18 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     return deniedRec === rec ? 'denied' : 'off';
   };
 
-  function paint(rec) {
+  /** 通話ボタンの出し方。頭の行のボタンと ⋮ の項目（mount の menuItem）で同じにする */
+  function callView(rec) {
     const on = active === rec && engine.active;
-    const base = msOf(rec);
-    const ms = base === 'speaking' && engine.bargeActive ? 'speaking-live' : base;   // 読み上げ中でも聞いている（話すと止まる）
     // つないでいる間（startedAt が 0）は 0:00。1970 年からの経過を出さない
     const time = on ? fmtTime(engine.startedAt ? Math.floor((now() - engine.startedAt) / 1000) : 0) : '';
-    const callHidden = !usable() || !canStart(rec);
-    const callLabel = on ? t('voice.call.endAt', { time }) : t('voice.call.start');
+    return { on, time, hidden: !usable() || !canStart(rec), label: on ? t('voice.call.endAt', { time }) : t('voice.call.start') };
+  }
+
+  function paint(rec) {
+    const { on, time, hidden: callHidden, label: callLabel } = callView(rec);
+    const base = msOf(rec);
+    const ms = base === 'speaking' && engine.bargeActive ? 'speaking-live' : base;   // 読み上げ中でも聞いている（話すと止まる）
     const root = rec.slot.composer.root;
     const wasShown = root.classList.contains('vc-in-call') || root.classList.contains('vc-deny');
     root.classList.toggle('vc-in-call', on);
@@ -377,8 +381,9 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     mount(slot) {
       const glow = createGlow();
       let rec = null;
+      const toggleCall = () => { if (active === rec && engine.active) engine.end('user'); else start(rec); };
       const controls = mountVoiceControls(slot, {
-        call: () => { if (active === rec && engine.active) engine.end('user'); else start(rec); },
+        call: toggleCall,
         mic: () => { if (active === rec && engine.active) engine.setMuted(!engine.muted); else start(rec); },
         speaker: () => { if (active === rec && engine.active) engine.setSpeakerMuted(!engine.speakerMuted); },
         settings: openSettings,
@@ -447,6 +452,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       return {
         /** 通話ボタンを出す・隠す（ホストの対応が分かったとき） */
         refresh: () => { watchTarget(); paint(rec); },
+        /** ⋮ の通話の項目（700px 以下は頭の通話ボタンが隠れるため）。ボタンが出ないとき（使えない・始められない）は null */
+        menuItem: () => { const view = callView(rec); return view.hidden ? null : { label: view.label, onClick: toggleCall }; },
         destroy() {
           if (active === rec) engine.end('destroy');
           rows.disconnect();
