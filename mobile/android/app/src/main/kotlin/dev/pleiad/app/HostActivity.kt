@@ -529,6 +529,9 @@ class HostActivity : ComponentActivity() {
   });
   const api = Object.freeze({
     hostId: info.hostId, hostName: info.hostName, relay: info.relay, device: info.device, shell: 'mobile',
+    // This app's proxy carries a call's audio (/voice-ws, DeviceProxy.kt). Older apps lack it, and web/remote-badge.mjs
+    // shellPassesVoice() tells their users to update instead of failing the call.
+    voice: true,
     // Native pixels to CSS pixels, including a changed viewport scale.
     gestureInsets: () => {
       const g = gestureInsets, scale = g && g.viewportWidth > 0 ? innerWidth / g.viewportWidth : 0;

@@ -41,6 +41,7 @@ import { createLiveBubble, micMark } from './live-bubble.mjs';
 import { createSendQueue } from './send-queue.mjs';
 import { t } from '../i18n.mjs';
 import { openExternalLink } from '../link-open.mjs';
+import { shellPassesVoice } from '../remote-badge.mjs';
 
 const fmtTime = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 /** 聞き取れなかった行の字（続けて 2 回目から回数と手がかり。キーが拒否されたときは 1 回目から別の文） */
@@ -52,7 +53,7 @@ function listenText({ kind, count }) {
 const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 const keyOf = (target) => (target ? (target.kind === 'thread' ? `thread:${target.channelId}:${target.threadId}` : `chat:${target.sessionId ?? ''}`) : '');
 
-export function setupVoice({ token, invoke, openSettings, available = () => true, engine: injected = null, now = () => Date.now() }) {
+export function setupVoice({ token, invoke, openSettings, available = () => true, engine: injected = null, now = () => Date.now(), passesVoice = shellPassesVoice }) {
   const engine = injected ?? createCallEngine({ token });
   const recs = new Set();
   let active = null;            // 通話中の rec
@@ -111,7 +112,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     const on = active === rec && engine.active;
     const base = msOf(rec);
     const ms = base === 'speaking' && engine.bargeActive ? 'speaking-live' : base;   // 読み上げ中でも聞いている（話すと止まる）
-    const time = on ? fmtTime(Math.floor((now() - engine.startedAt) / 1000)) : '';
+    // つないでいる間（startedAt が 0）は 0:00。1970 年からの経過を出さない
+    const time = on ? fmtTime(engine.startedAt ? Math.floor((now() - engine.startedAt) / 1000) : 0) : '';
     const callHidden = !usable() || !canStart(rec);
     const callLabel = on ? t('voice.call.endAt', { time }) : t('voice.call.start');
     const root = rec.slot.composer.root;
@@ -175,6 +177,13 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   // ---- 通話の開始・終了
   async function start(rec) {
     if (!usable() || !canStart(rec)) return;
+    if (!passesVoice()) {
+      // 古いモバイルのアプリは通話の音声の接続を断る。マイクを求めて失敗させず、アプリの更新を知らせる（設定 › 通話にも同じ案内）
+      for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }
+      rec.board.showStatus('app-update', keyOf(rec.slot.target()));
+      paintAll();
+      return;
+    }
     if (active && active !== rec) engine.end('switch');
     active = rec;
     deniedRec = null; deniedReason = null;
