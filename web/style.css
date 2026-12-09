@@ -207,53 +207,53 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 /* 入力欄の「/」の候補（web/slash-skills.mjs）。既存の .clist と同じ面を使い、1 件を 2 段にする */
 /* 左右端は入力欄の箱（.cbox）に揃える（箱の中に置くので left:0 / right:0）。
    .clist の min-width:100%（親の幅）と max-width は外す */
-:is(#skillList,#thSkillList,#wkSkillList){left:0;right:0;width:auto;min-width:0;max-width:none;max-height:312px;white-space:normal;top:auto;bottom:calc(100% + 6px)}   /* 入力欄の箱（.cbox）のすぐ上に浮かせる。高さは slash-skills.mjs が上に残っている分までにする */
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head{display:flex;gap:8px}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .n{margin-left:auto;font-family:var(--font-mono);letter-spacing:0}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:baseline;padding:6px 10px}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .name{display:flex;align-items:baseline;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .name b{color:var(--ink-blue)}   /* 打った文字と一致した部分。太くせず色だけ */
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .args{margin-left:8px;font-family:var(--font-mono);font-size:var(--fs-meta);font-weight:400;color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .from{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .desc{grid-column:1/-1;font-size:var(--fs-meta);color:var(--ink-weak);line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList){left:0;right:0;width:auto;min-width:0;max-width:none;max-height:312px;white-space:normal;top:auto;bottom:calc(100% + 6px)}   /* 入力欄の箱（.cbox）のすぐ上に浮かせる。高さは slash-skills.mjs が上に残っている分までにする */
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head{display:flex;gap:8px}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .n{margin-left:auto;font-family:var(--font-mono);letter-spacing:0}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) li.it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:baseline;padding:6px 10px}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .name{display:flex;align-items:baseline;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .name b{color:var(--ink-blue)}   /* 打った文字と一致した部分。太くせず色だけ */
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .args{margin-left:8px;font-family:var(--font-mono);font-size:var(--fs-meta);font-weight:400;color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .from{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .desc{grid-column:1/-1;font-size:var(--fs-meta);color:var(--ink-weak);line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 今は使えない候補（Antigravity の会話の /compact）。名前を弱い字にし、説明の欄に理由を全文で出す */
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.it[aria-disabled=true]{cursor:default}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.it[aria-disabled=true] .name{color:var(--ink-weak)}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.it[aria-disabled=true] .desc{white-space:normal}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .none{padding:6px 10px;font-size:var(--fs-meta);color:var(--ink-weak);cursor:default}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) li.it[aria-disabled=true]{cursor:default}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) li.it[aria-disabled=true] .name{color:var(--ink-weak)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) li.it[aria-disabled=true] .desc{white-space:normal}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .none{padding:6px 10px;font-size:var(--fs-meta);color:var(--ink-weak);cursor:default}
 /* 読み込んだものから順に出す（web/slash-skills.mjs）。待っている間は、見出しを上の端に留めて弧と「読み込み中…」を載せ、
    その上の端に読んだ割合の棒を置く。一覧の末尾に行は足さない。揃ったら ✓ に変わって薄れ、棒は満ちてから薄れる */
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list){scroll-padding-top:28px}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList){scroll-padding-top:28px}
 /* 印と語は見出しの行の高さを変えない（14px の帯に収める）。出し入れで下の行がずれないように */
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head.sk-pin{position:sticky;top:0;z-index:2;background:var(--surface-paper)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head.sk-pin{position:sticky;top:0;z-index:2;background:var(--surface-paper)}
 /* 留まっている間（下に行が潜っている間）だけ、上の余白の帯を地で覆い、下に（.pop と同じ --shadow の）細い影を落として切れ目を意図に見せる。自然な位置では前の行にかぶらない（web/slash-skills.mjs が .sk-stuck を付ける） */
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list).sk-stuck .head.sk-pin{box-shadow:0 -6px 0 var(--surface-paper),0 5px 8px -5px var(--shadow)}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st{display:inline-flex;align-items:center;gap:6px;min-width:0;align-self:center;height:14px;line-height:14px}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st:empty{display:none}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st>*{animation:sk-fade var(--dur) var(--ease-out)}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st>.pending-glint{animation:sk-fade var(--dur) var(--ease-out),pending-glint 1.6s var(--ease-organic) infinite}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st .out{opacity:0;transition:opacity var(--dur) var(--ease-out)}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .n{display:inline-block}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .n.bump{animation:bgc-num-in var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList).sk-stuck .head.sk-pin{box-shadow:0 -6px 0 var(--surface-paper),0 5px 8px -5px var(--shadow)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .sk-st{display:inline-flex;align-items:center;gap:6px;min-width:0;align-self:center;height:14px;line-height:14px}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .sk-st:empty{display:none}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .sk-st>*{animation:sk-fade var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .sk-st>.pending-glint{animation:sk-fade var(--dur) var(--ease-out),pending-glint 1.6s var(--ease-organic) infinite}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .sk-st .out{opacity:0;transition:opacity var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .n{display:inline-block}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .n.bump{animation:bgc-num-in var(--dur) var(--ease-out)}
 @keyframes sk-fade{from{opacity:0}}
 /* 読み終わった印。会話の ToDo の完了の ✓（td-draw）と同じ形・描き方 */
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-ok{display:inline-grid;place-items:center;width:14px;height:14px;color:var(--ink);flex:none}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-ok svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-ok path{stroke-dasharray:1;stroke-dashoffset:0;animation:td-draw var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-ok{display:inline-grid;place-items:center;width:14px;height:14px;color:var(--ink);flex:none}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-ok svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-ok path{stroke-dasharray:1;stroke-dashoffset:0;animation:td-draw var(--dur) var(--ease-out)}
 /* 一覧の上の端の棒（読んだ割合）。.md-att-up-bar と同じ太さ・色。一覧の最初の行にして sticky で留め、スクロールしても残す */
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.sk-prog{position:sticky;top:0;z-index:3;display:block;height:0;min-height:0;padding:0;margin:0;cursor:default;pointer-events:none}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog::before{content:"";position:absolute;left:-6px;right:-6px;top:-6px;height:6px;pointer-events:none;background:var(--surface-paper)}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list).scrolled .sk-prog::before{height:14px;background:linear-gradient(var(--surface-paper) 6px,transparent)}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog i{position:absolute;left:6px;right:6px;top:-4px;height:2px;border-radius:var(--r-pill);background:var(--surface-2);overflow:hidden;animation:sk-fade var(--dur) var(--ease-out)}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog i::after{content:"";display:block;height:100%;width:calc(var(--p,0) * 100%);border-radius:inherit;background:var(--fill-primary);color:var(--on-fill);transition:width var(--dur) var(--ease-out);
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) li.sk-prog{position:sticky;top:0;z-index:3;display:block;height:0;min-height:0;padding:0;margin:0;cursor:default;pointer-events:none}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-prog::before{content:"";position:absolute;left:-6px;right:-6px;top:-6px;height:6px;pointer-events:none;background:var(--surface-paper)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList).scrolled .sk-prog::before{height:14px;background:linear-gradient(var(--surface-paper) 6px,transparent)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-prog i{position:absolute;left:6px;right:6px;top:-4px;height:2px;border-radius:var(--r-pill);background:var(--surface-2);overflow:hidden;animation:sk-fade var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-prog i::after{content:"";display:block;height:100%;width:calc(var(--p,0) * 100%);border-radius:inherit;background:var(--fill-primary);color:var(--on-fill);transition:width var(--dur) var(--ease-out);
   -webkit-mask-image:linear-gradient(90deg,rgba(0,0,0,.55) 35%,#000 50%,rgba(0,0,0,.55) 65%);mask-image:linear-gradient(90deg,rgba(0,0,0,.55) 35%,#000 50%,rgba(0,0,0,.55) 65%);
   -webkit-mask-size:300% 100%;mask-size:300% 100%;animation:pending-glint 1.6s var(--ease-organic) infinite}
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog.out i{opacity:0;transition:opacity var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-prog.out i{opacity:0;transition:opacity var(--dur) var(--ease-out)}
 /* 届いた行の出方。下から 4px 浮かびながら出る */
-:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.sk-arrive{animation:sk-arrive var(--dur) var(--ease-out)}
+:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) li.sk-arrive{animation:sk-arrive var(--dur) var(--ease-out)}
 @keyframes sk-arrive{from{opacity:0;transform:translateY(4px)}}
 /* 動きを減らす設定: 光・出方を止める（回転は .run 側、--dur は tokens.css で 0ms になるので、薄れる・伸びるは一瞬で済む） */
-@media (prefers-reduced-motion:reduce){:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.sk-arrive,:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st>*,:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .head .sk-st>.pending-glint,:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog i{animation:none}:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-prog i::after{animation:none;-webkit-mask-image:none;mask-image:none}:is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) .sk-ok path{animation:none}}
+@media (prefers-reduced-motion:reduce){:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) li.sk-arrive,:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .sk-st>*,:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .head .sk-st>.pending-glint,:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-prog i{animation:none}:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-prog i::after{animation:none;-webkit-mask-image:none;mask-image:none}:is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) .sk-ok path{animation:none}}
 /* 選んだ直後だけ、引数の書き方を入力欄の足元に薄く。打ち始めると消える */
 .slash-hint{font-size:var(--fs-xs);color:var(--ink-weak);padding:4px 16px 0;min-height:22px;font-family:var(--font-mono)}
 .slash-hint:empty{padding:0;min-height:0}
@@ -659,13 +659,14 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .title-field{flex:1;min-width:0;display:flex;align-items:center;gap:2px;position:relative}
 /* AI にタイトルを考えてもらうボタンは、題の右に。題にポインターを置いたとき・題か杖にフォーカスがあるときだけ出す。
    題の欄は字の幅（field-sizing）にして、杖が題の直後に来るようにする。触る端末では題を編集している間だけ */
-#titleEdit{flex:0 1 auto;field-sizing:content;min-width:4em;max-width:100%}
-#titleWand{flex:none;opacity:0;transform:translateX(-4px);transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur) var(--ease-out),background-color var(--dur-fast) var(--ease-out)}
-.title-field:is(:hover,:focus-within) #titleWand,#titleWand.busy{opacity:1;transform:none}
-@media (hover:none){.title-field:hover:not(:focus-within) #titleWand:not(.busy){opacity:0;transform:translateX(-4px)}}
+/* スレッドの頭（#thTitleEdit・#thTitleWand。web/ui/channels/ThreadHeader.tsx）も同じ決まり */
+:is(#titleEdit,#thTitleEdit){flex:0 1 auto;field-sizing:content;min-width:4em;max-width:100%}
+:is(#titleWand,#thTitleWand){flex:none;opacity:0;transform:translateX(-4px);transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur) var(--ease-out),background-color var(--dur-fast) var(--ease-out)}
+.title-field:is(:hover,:focus-within) :is(#titleWand,#thTitleWand),:is(#titleWand,#thTitleWand).busy{opacity:1;transform:none}
+@media (hover:none){.title-field:hover:not(:focus-within) :is(#titleWand,#thTitleWand):not(.busy){opacity:0;transform:translateX(-4px)}}
 /* 右パネルを閉じた直後は、ポインターが動くまで杖を出さない（押した場所が広がった題の上に残るため。web/panel-handoff.mjs） */
-:root.wand-quiet .title-field:hover:not(:focus-within) #titleWand:not(.busy){opacity:0;transform:translateX(-4px)}
-@media (prefers-reduced-motion:reduce){#titleWand{transition:none;transform:none}}
+:root.wand-quiet .title-field:hover:not(:focus-within) :is(#titleWand,#thTitleWand):not(.busy){opacity:0;transform:translateX(-4px)}
+@media (prefers-reduced-motion:reduce){:is(#titleWand,#thTitleWand){transition:none;transform:none}}
 /* タイトル行の右の、右の欄を開け閉めするアイコンボタン（docs/design-system.md「会話の頭の行のアイコン」）。
    「…」の「変更あり」は右上の強い字の点（紙の色の 2px の切り欠き）。
    エージェントの Chrome の操作中は右上の走っている弧（§6。14px の紙の色の丸の中に半径 4.4・線 1.5） */
@@ -712,7 +713,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .side-skel-row{display:flex;flex-direction:column;gap:8px}
 .side-skel-row .history-line:last-child{height:9px}
 /* 考えている間。押されたことと動いていることが分かる必要がある。押せないのでホバーの面と色の変化も出さない */
-:is(#titleWand,.th-wand).busy{color:var(--ink-blue);cursor:progress;background:transparent;transition:none}
+:is(#titleWand,#thTitleWand).busy{color:var(--ink-blue);cursor:progress;background:transparent;transition:none}
 
 /* ---- 会話と溝。#log の左の余白は 8px（溝の外側）。溝は 72px: 筋 x=20（24px の当たり判定を左端 8px から置く）
    + 曲線の横幅 30 + 3 本目までの逃げ 16 + 端の余白 6。溝の中には筋・節・分岐点の曲線しか置かない ---- */
@@ -1355,6 +1356,9 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 /* 会話の入力欄は履歴（.log-frame）の下端に重ねる。履歴は main の下端まで伸び、入力欄の空いた所（帯の左・箱の左右と下）から透けて見える。
    空いた所は押しても選んでも履歴に届く（pointer-events は見える部品だけ）。#log の末尾の余白と「最新へ」は、入力欄の高さ（--composer-h。client.mjs が
    ResizeObserver で測る）だけ上げる */
+/* 字の欄の直後の差し込み口（web/ui/channels/ChannelComposer.tsx の slot。発言のリンクのプレビューなど、ほかの部品が中身を入れる）。空なら場所を取らない */
+.composer-slot{min-width:0}
+.composer-slot:empty{display:none}
 #composer{position:absolute;left:0;right:0;bottom:0;pointer-events:none}
 #composer > :not(.context-strip),#contextStrip > *{pointer-events:auto}
 /* 箱の下の余白（--cpad-b）は紙で塞ぐ。細い隙間に履歴の字の切れ端が覗くと散らかる（スマホは 8px）。左右の余白の履歴は箱の下端でそろって切れる */
@@ -1403,14 +1407,14 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 .composer.view-only .cbox{opacity:.5}
 /* 字の欄（web/md-editor.mjs）。Markdown をその場で整える編集欄。1 行から始め、中身に合わせて伸ばす。上限はマウス 10 行・タッチ 6 行で、
    その先は中でスクロール（client.mjs の fitPrompt が max-height を決める）。1 行 = 1 ブロック（.md-b）。記号は見せず、種類は見た目で表す */
-:is(#prompt,#thPrompt,#wkPrompt){position:relative;width:100%;display:block;background:transparent;border-radius:var(--r-m);padding:9px 12px 3px;line-height:1.6;
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){position:relative;width:100%;display:block;background:transparent;border-radius:var(--r-m);padding:9px 12px 3px;line-height:1.6;
   overflow-y:auto;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:calc(1.6em + 12px);
   scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent;outline:none;cursor:text}
-:is(#prompt,#thPrompt,#wkPrompt):focus{outline:none}
-:is(#prompt,#thPrompt,#wkPrompt)[aria-disabled=true]{cursor:not-allowed}
-:is(#prompt,#thPrompt,#wkPrompt)[data-empty=true]::before{content:attr(placeholder);position:absolute;left:12px;top:9px;right:12px;color:var(--ink-weak);pointer-events:none;
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt):focus{outline:none}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[aria-disabled=true]{cursor:not-allowed}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[data-empty=true]::before{content:attr(placeholder);position:absolute;left:12px;top:9px;right:12px;color:var(--ink-weak);pointer-events:none;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-:is(#prompt,#thPrompt,#wkPrompt).md-atom-sel{caret-color:transparent}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt).md-atom-sel{caret-color:transparent}
 /* キーの印（↑ の呼び出しの Esc・候補の Tab）。.key-hint kbd と同じく、枠線を使わず紙の面と丸い角で見せる */
 .kc{font:var(--fs-xs)/1.5 var(--font-mono);background:var(--surface-paper);border-radius:var(--r-pill);padding:0 6px;color:var(--ink-weak);white-space:nowrap}
 /* ↑ で送信済みのメッセージを呼び出している間の行（web/composer/recall.mjs。docs/design-system.md「入力欄の呼び出しと候補」）。
@@ -1442,7 +1446,7 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 /* 欄は設定・ページの画面（z-index:1）の下に残る。z-index:2 のこのボタンだけが上へ抜けて浮くので、その間は出さない */
 body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .recall-open svg.i{width:15px;height:15px}
-:is(#prompt,#thPrompt,#wkPrompt)[data-recall-open]{padding-right:48px}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[data-recall-open]{padding-right:48px}
 .recall-from{flex:none;white-space:nowrap}
 .recall-sp{flex:1}
 .recall-esc{flex:none;cursor:pointer}
@@ -1451,8 +1455,8 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 /* 並びを待っている間（150ms を過ぎたら「読み込み中…」）。アイコンが弱く明滅する */
 .recall-row.loading svg.i{animation:recall-wait 1.2s ease-in-out infinite}
 @keyframes recall-wait{50%{opacity:.35}}
-:is(#prompt,#thPrompt,#wkPrompt).recall-swap{animation:recall-in var(--dur-fast) var(--ease-out)}
-:is(#prompt,#thPrompt,#wkPrompt).recall-swap.down{animation-name:recall-in-down}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt).recall-swap{animation:recall-in var(--dur-fast) var(--ease-out)}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt).recall-swap.down{animation-name:recall-in-down}
 @keyframes recall-in{from{opacity:.2;transform:translateY(-5px)}}
 @keyframes recall-in-down{from{opacity:.2;transform:translateY(5px)}}
 /* 空の欄の、次のメッセージの候補（web/composer/suggestion.mjs）。案内と同じ位置と弱い字で、折り返す。案内は隠し、末尾に Tab の印。
@@ -1468,13 +1472,13 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .cg-key.nudge{animation:cg-nudge 700ms var(--ease-out)}
 @keyframes cg-nudge{20%{color:var(--ink-blue);box-shadow:0 0 0 2px var(--line-blue);transform:scale(1.08)}60%{color:var(--ink-blue);box-shadow:0 0 0 2px var(--line-blue)}}
 @keyframes cg-nudge-still{0%,80%{color:var(--ink-blue);box-shadow:0 0 0 2px var(--line-blue)}}
-:is(#prompt,#thPrompt,#wkPrompt)[data-ghost][data-empty=true]::before{content:none}
-:is(#prompt,#thPrompt,#wkPrompt)[data-ghost=touch]{padding-right:48px}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[data-ghost][data-empty=true]::before{content:none}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[data-ghost=touch]{padding-right:48px}
 .cg-take{position:absolute;right:10px;z-index:2;width:28px;height:28px;padding:0;border-radius:50%;background:var(--surface-paper);color:var(--ink-strong);
   display:inline-grid;place-items:center;box-shadow:0 1px 2px var(--shadow);cursor:pointer}
 .cg-take[hidden]{display:none}
 .cg-take svg.i{width:15px;height:15px}
-@media (prefers-reduced-motion:reduce){.recall-row,.composer-ghost{transition:none}:is(#prompt,#thPrompt,#wkPrompt).recall-swap,.recall-row.loading svg.i,.recall-pos.bump,.recall-conv.enter{animation:none}
+@media (prefers-reduced-motion:reduce){.recall-row,.composer-ghost{transition:none}:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt).recall-swap,.recall-row.loading svg.i,.recall-pos.bump,.recall-conv.enter{animation:none}
   .cg-key.nudge{animation-name:cg-nudge-still}}
 /* 行の飾りは web/md-editor.mjs の decorate が、文書の構造（web/md-structure.mjs。履歴と同じ解析）から行ごとに付ける。
    --md-ind は中身の始まり、--md-mk-at は項目の中身の始まり（記号 data-mk・data-bt はその手前に右寄せ。2 桁以上の番号も字に重ならない）、
@@ -1483,7 +1487,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
    深い入れ子でも字は最低 12 字を残し、欄が横へ送れる */
 @property --md-em{syntax:'<length>';inherits:true;initial-value:14px}
 @property --md-ch{syntax:'<length>';inherits:true;initial-value:7px}
-:is(#prompt,#thPrompt,#wkPrompt){--md-em:1em;--md-ch:1ch;--md-list-indent:calc(1.5 * var(--md-em));--md-list-step:calc(1.2 * var(--md-em))}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){--md-em:1em;--md-ch:1ch;--md-list-indent:calc(1.5 * var(--md-em));--md-list-step:calc(1.2 * var(--md-em))}
 .md-b{--md-ind:0px;--md-mk-at:0px;--md-bar-img:none;--md-bar-pos:0 0;position:relative;min-height:1.6em;margin:0;padding-left:var(--md-ind);min-width:calc(var(--md-ind) + 12ch)}
 .md-b.md-h{font-weight:600;line-height:1.4;margin:.35em 0 .1em}
 .md-b.md-h[data-l="1"]{font-size:1.35em}
@@ -1506,10 +1510,10 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .md-b.md-code[data-pos^="top"][data-mk]::before{top:6px}
 .md-b.md-code[data-pos$="bottom"]{border-bottom-left-radius:var(--r-s);border-bottom-right-radius:var(--r-s);padding-bottom:6px}
 .md-b.md-code[data-fence]{color:var(--ink-weak)}
-:is(#prompt,#thPrompt,#wkPrompt) strong{color:var(--ink-strong);font-weight:650}
-:is(#prompt,#thPrompt,#wkPrompt) code{background:var(--surface-2);border-radius:var(--r-s);padding:.05em .4em;font:.92em var(--font-mono)}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) strong{color:var(--ink-strong);font-weight:650}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) code{background:var(--surface-2);border-radius:var(--r-s);padding:.05em .4em;font:.92em var(--font-mono)}
 .md-b.md-code code{background:none;padding:0}
-:is(#prompt,#thPrompt,#wkPrompt) a.md-link{color:var(--ink-blue);text-decoration:underline;cursor:text}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) a.md-link{color:var(--ink-blue);text-decoration:underline;cursor:text}
 /* 添付（原子）。送信後と同じ見た目（.msg-att-img / .msg-att-file）を、字の間のブロックとして置く。押すと拡大・右パネル */
 .md-b.md-att{display:block;margin:4px 0;user-select:none;-webkit-user-select:none;border-radius:var(--r-s);cursor:default}
 .md-b.md-att+.md-b.md-att{margin-top:0}
@@ -1572,8 +1576,8 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
    書けない待ち（会話を開いている・初めて接続するまで）は欄を readonly にし、箱に aria-busy。150ms を越えたら（data-wait）
    中の字と案内を隠して、弧・待機文言・流れる棒（タイトル生成と同じ光）を重ねる。面は変えない。新しい色は足さない */
 .cbox{position:relative}
-.cbox[data-wait],.cbox[data-wait] :is(#prompt,#thPrompt,#wkPrompt){cursor:progress}
-.cbox[data-wait] :is(#prompt,#thPrompt,#wkPrompt),.cbox[data-wait] :is(#prompt,#thPrompt,#wkPrompt)[data-empty=true]::before{color:transparent}
+.cbox[data-wait],.cbox[data-wait] :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){cursor:progress}
+.cbox[data-wait] :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt),.cbox[data-wait] :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)[data-empty=true]::before{color:transparent}
 .composer-busy{position:absolute;left:16px;right:56px;top:10px;display:flex;align-items:center;gap:8px;font-size:var(--fs-s);color:var(--ink-weak);pointer-events:none;min-width:0}
 .composer-busy[hidden]{display:none}
 .composer-busy-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -1604,7 +1608,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .shell-head.unavail .msg{min-width:0;overflow-wrap:anywhere}
 .shell-head.flash{border-radius:var(--r-s);animation:note-flash 1.2s var(--ease-out)}
 @media (prefers-reduced-motion:reduce){.shell-head.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}}
-.cbox.shell :is(#prompt,#thPrompt,#wkPrompt){font-family:var(--font-mono);font-size:13px}
+.cbox.shell :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){font-family:var(--font-mono);font-size:13px}
 .send svg.i-run{display:none;fill:currentColor;stroke:none}
 .cbox.shell .send svg.i-send{display:none}
 .cbox.shell .send svg.i-run{display:inline-block}
@@ -2216,7 +2220,7 @@ main.dropping #log{background:var(--surface-1)}
      （大きな文字・狭い画面でも、名前の列に幅を残す。背景の暗幕は全部が引き出しの下になるので、外を押して閉じる動きは無い。✕・Esc・戻る・行を開く・スワイプで閉じる） */
   body{--side-w:100vw}
   .composer,#composer{--cpad-l:4px;--cpad-r:4px}
-  :is(#skillList,#thSkillList,#wkSkillList){max-height:240px}
+  :is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList){max-height:240px}
   /* 「保存済み」は出さない（下書きがあることは脇の行の「未送信」で分かる）。保存の失敗は行の隙間では文が途中で切れるので、
      チップの行の上の一行（:is(#draftFail,#thDraftFail,#wkDraftFail)）に出す */
   .crow .draft-saved{display:none}
@@ -2362,13 +2366,13 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 @media (pointer:coarse){
   /* 入力欄の字は 16px 以上。iOS は 16px 未満の欄に触れると画面を拡大する（--fs は 14px）。
      欄ごとの字の大きさ（等幅の 12px など）は後に読む CSS にもあるので、下限として !important で上書きする */
-  input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit]),textarea,select,:is(#prompt,#thPrompt,#wkPrompt){font-size:max(16px,1em) !important}
+  input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit]),textarea,select,:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){font-size:max(16px,1em) !important}
   /* 押せる大きさ。行・メニューの行・アイコンのボタンを指の幅に近づける（見た目の字の大きさは変えない） */
   .btn-icon{min-width:36px;min-height:36px}
   /* 入力欄のチップ・中断は添付と同じ 36px。字の欄は 16px の字で 1.5 行間（上限 6 行は fitPrompt） */
   .chip{height:36px}
   .resume{min-height:36px}
-  :is(#prompt,#thPrompt,#wkPrompt){line-height:1.5}
+  :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt){line-height:1.5}
   .md-b{min-height:1.5em}
   .row-more,.grp-more{min-width:32px;min-height:32px}
   .row{padding-top:9px;padding-bottom:9px}
@@ -2420,7 +2424,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   /* 脇の見出しは 1 行（引き出しの幅なら入る） */
   :root.desktop #sidebar header{-webkit-app-region:no-drag}
   /* 履歴の外側。筋と節も24pxの溝の中心に合わせる。 */
-  #log{padding-left:0;padding-right:8px;padding-bottom:12px}   /* 末尾の余白 24→12px（conversation-nav-view.mjs の END_GAP_NARROW） */
+  #log{padding-top:56px;padding-left:0;padding-right:8px;padding-bottom:12px}   /* 上は浮いた頭（下の「スマホの頭」）の高さ。末尾の余白 24→12px（conversation-nav-view.mjs の END_GAP_NARROW） */
   #logFrame > #log{padding-bottom:calc(12px + var(--composer-h,0px))}
   /* デスクトップ版の紙の角: 脇は重なるだけなので、紙の左上は窓の縁に接する */
   :root.desktop body:not(.settings) > main{--paper-tl:0px}
@@ -2455,7 +2459,8 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .crow > .chip.mode .v{display:none}
   .crow > .chip.model :is(.ef,.mdl,.dotsep),.crow > .chip.model .mk :is(.full,.short){display:none}
   .crow > .chip.folder :is(.git-br,.wt-sfx){display:none}
-  #contextStrip > :is(.context-meter-wrap,.context-strip-status){display:none}
+  /* 上の帯の文脈・圧縮の状態・使用量は、スマホでは 3 つの入力欄とも出さない（⋮ の「使用量」「コンテキスト」で見る。承認済み 2026-12-09） */
+  :is(#contextStrip,#thContextStrip,#chFeedContextStrip) > :is(.context-meter-wrap,.context-strip-status),:is(#thContextStrip,#chFeedContextStrip) > .usage-chip{display:none}
 }
 
 /* ---- モバイル版の殻（plyRemote.shell === 'mobile'、web/remote-shell.mjs の setupHostBar） ----
@@ -2477,8 +2482,6 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .remote-badge .i.back{width:16px;height:16px}
 @media (max-width:700px){
   :root.remote .host-sub{display:inline-flex}
-  :root.remote-mobile main > .top{padding-top:6px}
-  :root.remote-mobile main > .top input{padding-top:1px;padding-bottom:1px;line-height:1.35}
 }
 @media (min-width:701px){
   :root.remote-mobile{--host-bar-h:48px;--top-inset:calc(var(--host-bar-h) + env(safe-area-inset-top,0px))}
@@ -2495,17 +2498,12 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   :root.remote-mobile .file-preview{top:var(--top-inset)}
   :root.remote-mobile dialog:modal{max-height:calc(100dvh - var(--top-inset) - 16px)}
 }
-/* ---- 700px 以下のタイトル行: 題の下に所属と出どころを置く ---- */
+/* ---- 700px 以下の頭: 題は ⋮ のメニューの先頭へ移す（下の「スマホの頭」）。頭に残すのは所属と出どころの行（「⇄ ホスト名」「↖ 依頼元の会話」など）だけ ---- */
 @media (max-width:700px){
-  #titleWand{display:none}
-  main > .top:has(#titleEdit:focus,#titleWand:focus) #titleWand:not([hidden]){display:inline-flex}
   .top{min-width:0;overflow:hidden}
-  .title-col{flex-direction:column;align-items:stretch;gap:0}
-  .title-col .title-field{flex:0 1 auto;min-width:0}
-  /* 題は 24px に固定する（タッチでは字が 16px になるので、行の高さで決めると 26px に伸びる） */
-  .title-col .title-field input{width:100%;min-width:0;padding:1px 5px;height:24px;line-height:22px;box-sizing:border-box}
-  /* 頭の高さは 60px。題の列（題 24px + 2 行目 24px）と 44px のボタンを縦の中央に揃える。2 行目の語は押せる高さ 24px（WCAG 2.5.8）。 */
-  .top,:root.remote-mobile main > .top{min-height:60px;padding-top:2px;padding-bottom:0}
+  main > .top > .title-col{height:var(--hit);flex-direction:row;align-items:center;justify-content:center;gap:0}
+  main > .top > .title-col > #conversationTitle{display:none}
+  /* 語は押せる高さ 24px（WCAG 2.5.8） */
   .title-sub{display:flex;align-items:center;gap:4px;min-width:0;height:24px;overflow:hidden;padding-left:5px;color:var(--ink-weak);font-size:var(--fs-meta);white-space:nowrap}
   .title-sub > *{order:0;flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .title-sub > button{display:block;height:24px;line-height:24px;text-align:left}
@@ -2537,7 +2535,6 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .cbox{padding-left:2px;padding-right:2px}
   /* タッチの「16px 以上」（!important）より後で、本文と同じ役割の大きさにする */
   #prompt{font-size:var(--fs-body)!important;line-height:1.5;padding-left:8px;padding-right:8px}
-  .title-col .title-field input{font-size:var(--fs-title)!important}
 }
 
 @media (max-width:700px){
@@ -2547,14 +2544,10 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   #workHead #workMore:not([hidden]){display:inline-flex}
 }
 
-/* 承認済み（2026-11-08。temporary/mockups/phone-browser-header.html）: スマホの頭の行の [N]。
-   検索・タブの数・メニューの並び。窓のアイコンの代わりに、アドレスバーの [N] と同じ四角を出す。
-   印は四角の右上の角に乗せ、数字と重ならない。上の 700px の隠す規則より後に置いて 600px 以下だけ出す */
+/* 承認済み（2026-11-08。temporary/mockups/phone-browser-header.html）: 作業のダイアログの見出しの [N]。
+   窓のアイコンの代わりに、アドレスバーの [N] と同じ四角を出す。印は四角の右上の角に乗せ、数字と重ならない。
+   上の 700px の隠す規則より後に置いて 600px 以下だけ出す。会話の頭のブラウザーは ⋮ の中へ移した（下の「スマホの頭」。承認済み 2026-12-09） */
 @media (max-width:600px){
-  main > .top #browserEntry{display:inline-flex!important}
-  main > .top #browserEntry > svg.i{display:none}
-  #browserEntry .entry-tabn{display:grid}
-  main > .top .entry-run.run,main > .top .entry-paused{top:3px;right:3px}
   #workHead #workBrowserEntry:not([hidden]):not(.entry-handed){display:inline-flex!important}
   #workHead #workBrowserEntry > svg.i{display:none}
   #workBrowserEntry .entry-tabn{display:grid}
@@ -2593,7 +2586,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .pop .li{min-height:var(--hit)}
   .pop .li :is(svg.i,.conversation-menu-icon){width:var(--icon);height:var(--icon)}
   .clist li{min-height:var(--hit);align-items:center}
-  :is(#skillList,#thSkillList,#wkSkillList,.ch-skill-list) li.it{align-content:center;min-height:var(--hit)}
+  :is(#skillList,#thSkillList,#wkSkillList,#chFeedSkillList) li.it{align-content:center;min-height:var(--hit)}
   /* 脇の行 */
   .row{min-height:var(--hit)}
 }
@@ -2636,12 +2629,12 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 #contextStrip > .context-meter-wrap{order:2;flex:none}
 #contextStrip > .context-strip-status{order:3}
 #contextStrip > .usage-chip{order:4;margin-left:0;flex:none}
-#thContextStrip > .work-entry{order:1;margin-left:auto}
-#thContextStrip > .context-meter-wrap{order:2;flex:none}
-#thContextStrip > .context-strip-status{order:3}
-#thContextStrip > .usage-chip{order:4;margin-left:0;flex:none}
+:is(#thContextStrip,#chFeedContextStrip) > .work-entry{order:1;margin-left:auto}
+:is(#thContextStrip,#chFeedContextStrip) > .context-meter-wrap{order:2;flex:none}
+:is(#thContextStrip,#chFeedContextStrip) > .context-strip-status{order:3}
+:is(#thContextStrip,#chFeedContextStrip) > .usage-chip{order:4;margin-left:0;flex:none}
 /* 列が狭く、縮めた形でも入り切らないとき（compaction.css の .tight）だけ、札を縮めて中を切る */
-:is(#contextStrip,#thContextStrip).tight > :is(.context-meter-wrap,.usage-chip){flex:0 1 auto;min-width:0}
+:is(#contextStrip,#thContextStrip,#chFeedContextStrip).tight > :is(.context-meter-wrap,.usage-chip){flex:0 1 auto;min-width:0}
 /* 子の会話のモーダルの入力欄の上の帯。メインの帯と同じ並び・寸法で、文脈の使用量（メニュー付き）・圧縮の状態・使用量のチップを出す */
 #wkContextStrip{padding:0;margin-bottom:8px;min-height:28px;gap:8px}
 #wkContextStrip::before{content:"";flex:1}
@@ -2649,11 +2642,11 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 #wkContextStrip > .context-strip-status{order:3}
 #wkContextStrip > .usage-chip{order:4;margin-left:0;flex:none}
 @media (max-width:700px){
-  :is(#contextStrip,#thContextStrip){min-height:var(--hit)}
-  :is(#contextStrip,#thContextStrip) .bg-chip{height:var(--hit)}
-  :is(#contextStrip,#thContextStrip) .bgc-logo,:is(#contextStrip,#thContextStrip) .bgc-logo .row-be{width:var(--fs-xl);height:var(--fs-xl)}
-  :is(#contextStrip,#thContextStrip) .bgc-logo .row-be img{height:var(--fs-xl)}
-  :is(#contextStrip,#thContextStrip) .bgc-n{font-size:var(--fs-meta)}
+  :is(#contextStrip,#thContextStrip,#chFeedContextStrip){min-height:var(--hit)}
+  :is(#contextStrip,#thContextStrip,#chFeedContextStrip) .bg-chip{height:var(--hit)}
+  :is(#contextStrip,#thContextStrip,#chFeedContextStrip) .bgc-logo,:is(#contextStrip,#thContextStrip,#chFeedContextStrip) .bgc-logo .row-be{width:var(--fs-xl);height:var(--fs-xl)}
+  :is(#contextStrip,#thContextStrip,#chFeedContextStrip) .bgc-logo .row-be img{height:var(--fs-xl)}
+  :is(#contextStrip,#thContextStrip,#chFeedContextStrip) .bgc-n{font-size:var(--fs-meta)}
 }
 
 /* モデルの面のアカウントの 2 行目で、claude.ai のコネクターが止まっている（web/client.mjs の connectorsNote） */
@@ -2963,4 +2956,58 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .todo-pop,.todo-pop *,.todo-veil{animation-duration:0s!important;transition-duration:0s!important}
   .td-mark .spin{animation:none}
   .td-item.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}
+}
+
+/* ---- ⋮ のメニューの先頭の題（スマホ。web/ui/entry.tsx の conversationMenuTitle）。押すと名前を変えられる。スレッドは上に「# チャンネル」へ戻る行 ---- */
+.menu-title-row{display:flex;flex-direction:column;align-items:stretch;gap:2px;min-width:0;letter-spacing:0;color:var(--ink)}
+.menu-title-channel{align-self:flex-start;max-width:100%;padding:2px 8px;border-radius:var(--r-pill);background:transparent;color:var(--ink-blue);font-size:var(--fs-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer} /* allow-blue: 戻る先 */
+.menu-title-channel:hover{background:var(--surface-2)}
+.menu-title-row .title-field input{flex:1 1 auto;min-width:0;height:var(--hit);padding:0 8px;border-radius:var(--r-m);background:transparent;font-size:var(--fs-title);font-weight:600;text-overflow:ellipsis}
+.menu-title-row .title-field input:focus{outline:none;background:var(--surface-2)}
+
+/* ---- スマホの頭と丸い入力欄（承認済み 2026-12-09。temporary/mockups/composer-header-unify.html、docs/design-system.md「入力欄と上端」） ----
+   頭の行は置かない。左上に ≡、右上に ⋮（スレッドは ✕ も）を履歴の上に浮かせ、下地は紙の色から透明への階調。
+   題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ（通話は丸い入力欄の右端にも出す）。通話中の札（.vc-call.on）は頭に残す。
+   頭の z-index は 1 のまま。ログの中の札（コードの写し・投稿の操作・最新へ・地図など）の z-index は .log-frame の isolation
+   （web/conversation-nav.css）に閉じるので、いくつでも頭の下に描かれる。1 より上げると、会話を覆う設定のページ（.settings-view、z-index:1）の上に出る */
+@media (max-width:700px){
+  main > .top,.ch-thread .th-top{position:absolute;z-index:1;top:0;left:0;right:0;height:64px;min-height:0;padding:8px var(--sp-1) 0;align-items:flex-start;pointer-events:none;
+    background:linear-gradient(var(--surface-paper) 58%,transparent)}
+  main > .top :is(button,a),.ch-thread .th-top :is(button,a){pointer-events:auto}
+  main > .top > #tocEntry,.ch-thread .th-entries > :is(#thTodoEntry,#thTocEntry,#thBrowserEntry),:is(main > .top,.ch-thread .th-entries) .vc-call:not(.on){display:none}
+  /* 通知を勧める帯・保存容量の帯は浮いた頭の下に置き、履歴の上の余白はその分だけ詰める */
+  main > #notifyBand:not([hidden]),main > #notifyBand[hidden] + #storageBannerHost:not(:empty){margin-top:56px}
+  main:has(> #notifyBand:not([hidden]),> #storageBannerHost:not(:empty)) > #logFrame > #log{padding-top:12px}
+
+  /* 丸い入力欄。動きの値 --pill-t（0 = 丸、1 = 広い）は web/composer/pill.mjs が書く。高さは動いている間だけ pill.mjs が毎フレーム書き、
+     止まると丸は 52px、広い箱は 98px 以上（中身に合わせて伸びる）。CSS では高さを補間しない */
+  :is(.composer,#composer):has(> .cbox[data-pill]){--cpad-l:12px;--cpad-r:12px}
+  .cbox[data-pill]{--pill-t:1;position:relative;padding:0 4px calc(48px * var(--pill-t));margin:0 calc(-8px * var(--pill-t));border-radius:calc(26px - 6px * var(--pill-t))}
+  .cbox[data-pill=closed]{height:52px}
+  .cbox[data-pill=open]:not(.pill-moving){min-height:98px}
+  .cbox.pill-moving{overflow:hidden}
+  .cbox[data-pill] :is(#prompt,#thPrompt,#chFeedPrompt){--pill-pl:calc(48px - 40px * var(--pill-t));--pill-pr:var(--pill-pl);padding:calc(13px - 4px * var(--pill-t)) var(--pill-pr) 3px var(--pill-pl)}
+  /* 丸のままで中断・再開が出ている間は、右端の 2 つぶんを空ける */
+  .cbox[data-pill]:has(> .crow > :is(.abort,.resume):not([hidden])) :is(#prompt,#thPrompt,#chFeedPrompt){--pill-pr:calc(96px - 88px * var(--pill-t))}
+  .cbox[data-pill] :is(#prompt,#thPrompt,#chFeedPrompt)[data-empty=true]::before{left:var(--pill-pl);right:var(--pill-pr);top:calc(13px - 4px * var(--pill-t))}
+  .cbox[data-pill=closed] :is(#prompt,#thPrompt,#chFeedPrompt){min-height:52px}
+  /* チップの行は箱の下端に重ねる。丸の間は ＋・中断・再開・通話だけが押せる（ほかは字の欄を押したことにする） */
+  .cbox[data-pill] > .crow{position:absolute;left:4px;right:4px;bottom:4px;height:var(--hit);z-index:1}
+  .cbox[data-pill=closed] > .crow{pointer-events:none}
+  .cbox[data-pill=closed] > .crow > :is(.attach-plus,.abort,.resume),.cbox[data-pill=closed] .vc-pillcall{pointer-events:auto}
+  /* 丸のままの再開は、480px 以下と同じく 44px の箱に印だけを置く（「保留中の N 件を送って再開」は右端の 2 つぶんの余白に収まらず、
+     字の欄に重なる。名前は title・aria-label に残り、広げると言葉が出る）。送信の ▾ も丸の間は場所を取らない
+     （481px 以上では ▾ の幅だけ中断・再開が左へずれて、字の欄に重なる） */
+  .cbox[data-pill=closed] > .crow > .send-more{display:none}
+  .cbox[data-pill=closed] > .crow > .resume{width:var(--hit);height:var(--hit);padding:0;border-radius:var(--r-m);background:transparent}
+  .cbox[data-pill=closed] > .crow > .resume:is(:hover,:active){background:var(--surface-2)}
+  .cbox[data-pill=closed] > .crow > .resume svg.i{width:var(--icon);height:var(--icon)}
+  .cbox[data-pill=closed] > .crow > .resume span{display:none}
+  /* 広がるとチップは 6px 下から浮かび、通話は消えて送信が出る */
+  .cbox[data-pill] > .crow > :is(.chip,.draft-saved,.send-more){opacity:var(--pill-t);transform:translateY(calc(6px - 6px * var(--pill-t)))}
+  .cbox[data-pill] > .crow > .send{opacity:var(--pill-t);transform:scale(calc(.6 + .4 * var(--pill-t)))}
+  .cbox[data-pill] .recall-open{opacity:var(--pill-t)}
+  .cbox[data-pill] .vc-pillcall:not([hidden]){display:grid;place-items:center;position:absolute;right:0;bottom:0;width:var(--hit);height:var(--hit);
+    opacity:calc(1 - var(--pill-t));transform:scale(calc(1 - .4 * var(--pill-t)))}
+  .cbox[data-pill=closed]:not(.pill-moving) > .crow > :is(.chip,.draft-saved,.send,.send-more),.cbox[data-pill=closed]:not(.pill-moving) .recall-open,.cbox[data-pill=open]:not(.pill-moving) .vc-pillcall{visibility:hidden}
 }

@@ -1,5 +1,5 @@
-/* ==================== チャンネルの流れ（web/channels/feed.mjs・post.mjs・reactions.mjs・ch-composer.mjs・mention-complete.mjs） ====================
-   .post・.reactions・.react-pill・.thread-summary・.ch-composer・.mention-list。面は --surface-* / --fill-*、字は --ink-*、枠線なし（tests/lint-design.mjs）。
+/* ==================== チャンネルの流れ（web/channels/feed.mjs・post.mjs・reactions.mjs・mention-complete.mjs） ====================
+   .post・.reactions・.react-pill・.thread-summary・.mention-list。入力欄はスレッドと同じ部品（web/ui/channels/ChannelComposer.tsx。#chFeedComposer）。面は --surface-* / --fill-*、字は --ink-*、枠線なし（tests/lint-design.mjs）。
    触れたときの面は持ち上がり（--surface-hover）で示し、リアクションの札・スレッドの要約も面の階調だけで作る */
 
 /* ---- 面。#channelsBody いっぱいに、投稿の列（スクロール）と入力欄 */
@@ -151,18 +151,9 @@
   .post-tool.more{width:36px;height:36px}
 }
 
-/* ---- 入力欄。1 つの角丸の箱（--surface-1・--r-l）。Chats の入力欄と同じ作り（チップは無い） */
-.ch-composer{--ch-pad:max(16px,calc((100% - var(--col)) / 2));position:relative;flex:none;padding:4px var(--ch-pad) 12px;min-width:0}
-.ch-box{background:var(--surface-1);border-radius:var(--r-l);padding:2px 4px 4px;min-width:0;cursor:text}
-.ch-composer.disabled .ch-box{opacity:.6;cursor:not-allowed}
-/* 字の欄の高さの上限は JS（ch-composer.mjs の fit）が --ch-input-max に入れる（マウス 10 行・タッチ 6 行・画面の 40%。Chats の fitPrompt と同じ決まり） */
-.ch-input{position:relative;width:100%;display:block;background:transparent;border-radius:var(--r-m);padding:9px 12px 3px;line-height:1.6;max-height:var(--ch-input-max,calc(1.6em * 10 + 12px));
-  overflow-y:auto;overflow-x:hidden;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-height:calc(1.6em + 12px);
-  scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent;outline:none;cursor:text}
-.ch-input:focus{outline:none}
-.ch-input.md-atom-sel{caret-color:transparent}
-.ch-input[aria-disabled=true]{cursor:not-allowed}
-.ch-input[data-empty=true]::before{content:attr(placeholder);position:absolute;left:12px;top:9px;right:12px;color:var(--ink-weak);pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* ---- 入力欄はスレッドと同じ部品（style.css の .composer・.cbox）。ここは流れだけの、次の手の行・案内・起こす確認 */
+/* 箱の幅は流れの投稿の列にそろえる（スレッドの .th-composer はアバターの分だけ広い列。channels-thread.css） */
+@media (min-width:701px){#chFeedComposer{--cpad-l:max(16px,calc((100% - var(--col)) / 2));--cpad-r:max(16px,calc((100% - var(--col)) / 2))}}
 .ch-next-actions{min-width:0;margin:0 0 4px;padding-inline:8px;font-size:var(--fs-sm)}
 .ch-next-line{display:flex;align-items:center;gap:12px;min-width:0}
 .ch-next-actions button{display:flex;align-items:center;gap:6px;min-width:0;min-height:28px;padding:2px 4px;border:0;background:none;color:var(--ink-strong);font:inherit;text-align:start;cursor:pointer}
@@ -176,20 +167,10 @@
 .ch-next-more[aria-expanded=true] svg{transform:rotate(180deg)}
 .ch-next-choices{padding-inline-start:4px}
 .ch-next-choice{max-width:100%}
-.ch-next-actions + .ch-box{position:relative}
-.ch-input[data-ghost][data-empty=true]::before{content:none}
 body.channels #cbox .recall-open{display:none}
 @media (pointer:coarse){.ch-next-actions button{min-height:36px}}
-.ch-input strong{color:var(--ink-strong);font-weight:650}
-.ch-input code{background:var(--surface-2);border-radius:var(--r-s);padding:.05em .4em;font:.92em var(--font-mono)}
-.ch-input a.md-link{color:var(--ink-blue);text-decoration:underline;cursor:text}
-.ch-row{display:flex;align-items:center;gap:8px;padding:0 2px;min-width:0}
-.ch-attach{flex:none}
-.ch-composer.disabled .ch-attach{cursor:not-allowed}
 /* ファイルを落とせることが分かるように、板の列を一段沈める（Chats の main.dropping #log と同じ） */
 .ch-feed.dropping .ch-log,.ch-thread.dropping .th-log{background:var(--surface-1)}
-.ch-note{flex:1;min-width:0;padding-left:10px;font-size:var(--fs-xs);color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ch-send{flex:none;width:34px;height:34px;padding:0;border-radius:50%}
 .ch-hint{display:flex;align-items:center;gap:6px;padding:0 14px 6px;font-size:var(--fs-xs);color:var(--ink-weak);opacity:.9;flex-wrap:wrap}
 .ch-hint[hidden]{display:none}
 .ch-hint button{background:transparent;padding:1px 8px;border-radius:var(--r-pill);color:var(--ink-blue);font-size:var(--fs-xs);cursor:pointer}
@@ -210,18 +191,15 @@ body.channels #cbox .recall-open{display:none}
 .mention-list li.it[data-bot]{position:relative;--bot-color:var(--bc1)}
 .mention-list li.it[data-bot].on{background:color-mix(in srgb,var(--bot-color) 14%,var(--surface-paper))}
 .mention-list li.it[data-bot].on::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--bot-color)}
-/* ---- 「/」の候補（web/slash-skills.mjs。行の形は web/style.css の :is(...) に .ch-skill-list を加えて共有。ここは置き場所だけ）
-   @ の候補と同じ位置（欄の箱の左右に揃えて、すぐ上）。高さは slash-skills.mjs が上に残っている分までにする */
-.ch-composer .ch-skill-list{left:16px;right:16px;top:auto;bottom:calc(100% - 2px);width:auto;min-width:0;max-width:none;max-height:312px;white-space:normal}
-.ch-skill-list[hidden]{display:none}
+/* ---- 「/」の候補（web/slash-skills.mjs。行の形・置き場所は web/style.css の :is(#skillList,#thSkillList,…)。流れとスレッドは宛先の bot の見出しを足す） */
 /* 見出し: 顔 + 「Owl のスキル」 + パス（長ければ省く）。件数は右端（.head .n） */
-.ch-skill-list .sk-head{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
-.ch-skill-list .sk-who{flex:none;color:var(--ink)}
-.ch-skill-list .sk-where{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink-weak);letter-spacing:0}
-.ch-skill-list .sk-where::before{content:"· "}
+:is(#thSkillList,#chFeedSkillList) .sk-head{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+:is(#thSkillList,#chFeedSkillList) .sk-who{flex:none;color:var(--ink)}
+:is(#thSkillList,#chFeedSkillList) .sk-where{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink-weak);letter-spacing:0}
+:is(#thSkillList,#chFeedSkillList) .sk-where::before{content:"· "}
 /* 複数の bot の候補が混ざるとき、行頭にそのスキルを持つ bot の顔 */
-.ch-skill-list .sk-faces{display:inline-flex;align-items:center;gap:2px;flex:none;align-self:center;margin-right:6px}
-.ch-skill-list .sk-face{flex:none}
+:is(#thSkillList,#chFeedSkillList) .sk-faces{display:inline-flex;align-items:center;gap:2px;flex:none;align-self:center;margin-right:6px}
+:is(#thSkillList,#chFeedSkillList) .sk-face{flex:none}
 .mention-av{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:11px;line-height:1;flex:none}
 .mention-av.you{background:var(--surface-3);font-size:9px;font-weight:600}
 .mention-list .lbl{font-weight:600}
@@ -279,11 +257,6 @@ body.channels #cbox .recall-open{display:none}
 .where-row code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:12px;color:var(--ink)}
 .where-row .why{grid-column:2 / 4;margin-top:-2px;font-size:11px;color:var(--ink-weak);line-height:1.5}
 
-/* 指で使う画面は、入力欄の字を 16px 以上に（iOS は 16px 未満の欄に触れると画面を拡大する）。行間は Chats の #prompt と同じ */
-@media (pointer:coarse){
-  .ch-input{font-size:max(16px,1em) !important;line-height:1.5}
-  .ch-box .composer-ghost{font-size:max(16px,1em);line-height:1.5}
-}
 @media (max-width:700px){
   .ch-log{padding:2px 18px 10px 24px}
   /* スマホはアイコンの縦の列をやめ、名前の行に 20px のアイコンを並べる。本文は左 24px・右 18px の全幅（Chats と同じ。承認済み 2026-11-27） */
@@ -300,7 +273,6 @@ body.channels #cbox .recall-open{display:none}
   .post.sys .post-head{grid-column:1;min-height:0}
   .ch-purpose{display:none}
   .top.ch-top h2{flex:1;max-width:none}
-  .ch-composer{--ch-pad:var(--sp-1);padding-bottom:10px}   /* 左右は Chats の入力欄と同じ 4px（style.css の --cpad-l・--cpad-r） */
   .mention-list{right:var(--ch-pad);min-width:0}
   .ch-settings{padding:16px}
 }

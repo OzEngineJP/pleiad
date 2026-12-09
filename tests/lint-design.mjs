@@ -597,11 +597,10 @@ function findLiterals(value) {
    既定以外の書体はコード表示と、機械の文字列として許可した既存の宣言に限る。 */
 const FONT_CODE = {
   'web/style.css': ['code', '.src-body', '.m.user.cmd .cmd-text', '.m.user.cmd .cmd-fold>summary .first', '.m.user.cmd .cmd-out', '.md-b.md-code',
-    ':is(#prompt,#thPrompt,#wkPrompt) code', '.cbox.shell :is(#prompt,#thPrompt,#wkPrompt)'],
+    ':is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) code', '.cbox.shell :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)'],
   'web/tools.css': ['.tc-term', '.tc-diff', '.tc-appr .ln .tc-main', '.cu-ap .ap-chg code'],
   'web/git.css': ['.gp .code', '.gp .dx'],
   'web/file-preview.css': ['.file-preview-source'],
-  'web/channels-feed.css': ['.ch-input code'],
   'web/agent-row.css': ['.ar2-cmd code'],
   'web/context.css': ['.hk-cmd', '.hk-input.mono', '.mcp-field textarea'],
   'web/pages/pages.css': ['.file-preview-document code', '.source'],

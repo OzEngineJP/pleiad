@@ -209,9 +209,6 @@
     "replyToPost": "この投稿に返信",
     "replyTarget": { "clear": "返信先を外す", "set": "返信先 {{name}} {{excerpt}}", "cleared": "返信先を外しました" },
     "quote": { "jump": "元の投稿へ移動 {{name}} {{excerpt}}", "deleted": "元の投稿は削除されました", "image": "画像" },
-    "entry": {
-      "browser": "ブラウザー"
-    },
     "composer": {
       "placeholder": "スレッドに返信",
       "working": "スレッドに返信 · 作業中でも {{name}} に届きます",

@@ -25,6 +25,7 @@ export function wireConversation() {
   }));
   ({
     historyBodies: app.historyBodies, updateHeaderEntry: app.updateHeaderEntry, setRemoteOrigin: app.setRemoteOrigin, startForkPending: app.startForkPending,
+    menuTitle: app.menuTitle,
   } = createHistoryHeader({
     $: app.$, get browserEntry() { return app.browserEntry; }, get commitTitle() { return app.commitTitle; },
     get openMainConversationMenu() { return app.openMainConversationMenu; },

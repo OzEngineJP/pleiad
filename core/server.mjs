@@ -13374,7 +13374,7 @@ async function sendScheduledNow(row) {
 }
 
 /** 予定を置く。会話ごと・全体の数を絞り、同じ messageId の置き直しは 1 件のまま（二重の予定を作らない） */
-/** スレッドへの返信の予定（channels.schedulePost。kind 'post'）。人の投稿として、同じ clientId で 1 回だけ投稿する */
+/** スレッドへの返信・チャンネルの流れへの投稿の予定（channels.schedulePost。kind 'post'。threadId が無ければ流れ）。人の投稿として、同じ clientId で 1 回だけ投稿する */
 async function schedulePost(input) {
   return botHost.withPost(input, { kind: 'human' }, () => scheduleWritablePost(input));
 }
@@ -13382,13 +13382,20 @@ async function scheduleWritablePost(input) {
   await botHost?.enablement.requireEnabled();
   const channels = botHost?.opsDeps().channels;
   if (!channels) throw new Error(t('schedule.notFound'));
-  const root = await channels.getPost({ channelId: input.channelId, postId: input.threadId });
-  if (!root || root.threadId !== null) throw new Error(t('schedule.notFound'));
-  const row = buildPostRow({ ...input, by: 'human' });
+  const threadId = input.threadId ?? null;
+  if (threadId) {
+    const root = await channels.getPost({ channelId: input.channelId, postId: threadId });
+    if (!root || root.threadId !== null) throw new Error(t('schedule.notFound'));
+  } else {
+    const channel = await channels.get({ channelId: input.channelId }).catch(() => null);
+    if (!channel || channel.archivedAt) throw new Error(t('schedule.notFound'));
+  }
+  const row = buildPostRow({ ...input, threadId, by: 'human' });
   const rows = schedule.list().filter((r) => r.kind === 'post' || r.kind === 'send');
   const existing = rows.find((r) => r.id === row.id);
   if (existing) return { id: existing.id, at: existing.at };
-  if (rows.filter((r) => r.kind === 'post' && r.threadId === input.threadId).length >= MAX_PER_SESSION || rows.length >= MAX_TOTAL)
+  const sameTarget = (r) => r.kind === 'post' && r.channelId === input.channelId && (r.threadId ?? null) === threadId;
+  if (rows.filter(sameTarget).length >= MAX_PER_SESSION || rows.length >= MAX_TOTAL)
     throw new Error(t('schedule.full', { max: MAX_PER_SESSION }));
   await botHost.enablement.requireEnabled();
   await schedule.put(row);
