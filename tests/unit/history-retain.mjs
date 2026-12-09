@@ -83,9 +83,13 @@ export default async function (t) {
   const compactionKept = plan({ messages: base, compactions: [{ id: "c1", phase: "complete", at: Date.parse(at(9)) + 1000 }] },
     { messages: clone(base), compactions: [{ id: "c1", phase: "complete", at: Date.parse(at(9)) + 1000 }] });
   t.ok("区切りが変わらなければ全部残す", compactionKept?.keepItems === 30);
-  const compactionRewritten = plan({ messages: base, compactions: [{ id: "c1", phase: "complete", at: Date.parse(at(9)) + 1000, summary: "古い要約" }] },
-    { messages: clone(base), compactions: [{ id: "c1", phase: "complete", at: Date.parse(at(9)) + 1000, summary: "新しい要約" }] });
+  const compactionRewritten = plan({ messages: base, compactions: [{ id: "c1", phase: "complete", at: Date.parse(at(9)) + 1000 }] },
+    { messages: clone(base), compactions: [{ id: "c1", phase: "complete", at: Date.parse(at(9)) + 1000, hasSummary: true }] });
   t.ok("区切りの中身が変わったら、その後ろから描き直す", compactionRewritten?.keepItems === 10);
+  // 要約の本文は比べない（開く返答は本文を運ばず印だけ・ライブの通知は本文つき。d56e68532）。本文だけの違いでは描き直さない
+  const summaryBodyOnly = plan({ messages: base, compactions: [{ id: "c1", phase: "complete", at: Date.parse(at(9)) + 1000, summary: "古い要約" }] },
+    { messages: clone(base), compactions: [{ id: "c1", phase: "complete", at: Date.parse(at(9)) + 1000, summary: "新しい要約" }] });
+  t.ok("要約の本文だけが変わっても、全部残す", summaryBodyOnly?.keepItems === 30, `${summaryBodyOnly?.keepItems}`);
 
   // 提示: 増えた分は末尾に足す。発言の中の visualize の印は、提示が保存されたかで描き方が変わるので描き直す
   const present = { kind: "visualization", id: "v1", at: at(40), content: "<p>x</p>", reference: "visualize{\"path\":\"/tmp/a.html\"}" };

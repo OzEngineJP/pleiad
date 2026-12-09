@@ -886,7 +886,9 @@ export function wrapBackend(native) {
     // 読むたびに文面で見分ける（core/system-messages.mjs。kind の付いた発言は触らない）
     const preparing = performance.now();
     let shown = r.messages;
-    if (whole && native.id === 'claude') {
+    // 全体を読んだときだけ。落とすのは、ツール呼び出しの id・本文が今の読みの別の行に全部ある近似の行だけ（coveredRowIds が構造で絞る）なので、
+    // エージェントの種類では分けない。#612 より前の連ねた行を持たない記録では何も落とさない
+    if (whole) {
       const dropped = coveredRowIds(shown, whole, executionMessageIds(r, native.id));
       if (dropped.size) shown = shown.filter(m => !dropped.has(m.uuid));
     }
