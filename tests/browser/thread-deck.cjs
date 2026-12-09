@@ -7,6 +7,7 @@
 // bot の途中の様子（本文の差し替え・提示）だけは、サーバーから届く形の出来事（channelPost）をページの WebSocket へ流して確かめる。
 async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => {
   const results = [];
+  const run = async () => {
   const check = (ok, label, detail) => { if (!ok) throw Error(label + (detail === undefined ? '' : ' ' + JSON.stringify(detail))); results.push(label); };
   const later = page.getByRole('button', { name: 'あとで', exact: true });
   const sleep = (ms) => page.waitForTimeout(ms);
@@ -60,11 +61,20 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
     }).observe(document, { attributes: true, attributeFilter: ['class'], attributeOldValue: true, subtree: true });
   });
   await page.reload();
-  await later.click({ timeout: 5000 }).catch(() => {});
-  await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1 && document.getElementById('channelsView'));
+  await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1);
   const deliver = (event) => page.evaluate((e) => window.__deliver(e), event);
   const rpc = (op, args) => page.evaluate(([o, a]) => window.__rpc(o, a), [op, args]);
   const cmd = (command, args) => page.evaluate(([c, a]) => window.__cmd(c, a), [command, args]);
+  // 新しいデータの置き場では、bot が切れていて初回設定の画面が出る。偽の裏側で設定を済ませ、bot をオンにして開き直す（済んでいれば何も変わらない）
+  await cmd('authLogin', { backend: 'fake' }).catch(() => {});
+  await cmd('completeSetup', { backend: 'fake' }).catch(() => {});
+  await rpc('settings.set', { key: 'botEnabled', value: true });
+  await page.reload();
+  await later.click({ timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1 && document.getElementById('channelsView'));
+  // 場所の移動はアドレスのハッシュ（#pleiad/channels/channel/<チャンネル>[/<スレッド>]）。channels:show の出来事は、もう受け付けない
+  const hashOf = (channelId, threadId) => `#pleiad/channels/channel/${encodeURIComponent(channelId)}${threadId ? '/' + encodeURIComponent(threadId) : ''}`;
+  const goChannel = (channelId) => page.evaluate((h) => { location.hash = h; }, hashOf(channelId));
 
   // ---- 準備: bot とチャンネルとスレッド（本物の操作で）
   const bots = (await rpc('bots.list')).bots ?? [];
@@ -75,7 +85,9 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   const readThread = (threadId) => rpc('channels.read', { channelId: ch.id, threadId });
   const turnPosts = async (threadId, state) => (await readThread(threadId)).posts.filter((p) => p.turn && (!state || p.state === state));
   const ROOT = '@Owl v2.14.0 から /api/checkout の p95 が 480ms に上がってる。原因を調べて直して';
-  const FILE = '/srv/acme-web/src/checkout/promotions.ts';
+  // ファイルのリンクは、サーバーの OS のパスで書き、実在するファイルを指す（Windows は POSIX のパスを「ドライブ名がありません」と断り、無いファイルは開けない）。
+  // 試験のサーバーはこのブラウザーと同じ PC なので、OS にもともとある小さな文書を使う（リンクの表示名は promotions.ts のまま）
+  const FILE = (await page.evaluate(() => /Windows/i.test(navigator.userAgent))) ? 'C:/Windows/win.ini' : '/etc/hosts';
   const DONE = { steps: [
     { text: '調べて直します。' },
     { tool: 'Bash', input: { command: 'npm run metrics -- --route /api/checkout' }, result: 'p95 480ms', ms: 40 },
@@ -96,12 +108,17 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   await until(async () => (await turnPosts(A.id, 'done')).length, 'A done');
   await rpc('channels.edit', { channelId: ch.id, postId: A.id, text: ROOT });
   await rpc('channels.edit', { channelId: ch.id, postId: askA.id, text: '@Owl 原因を調べて直して' });
+  // スレッドの題は、最初の返答の後に AI が付ける（偽の裏側では「応答: …」）。見出しの検査は題が決まっている前提なので、人が付けた題（AI の題より優先される）で固定する
+  const titleOf = (id, text) => rpc('channels.setThreadTitle', { channelId: ch.id, threadId: id, title: text.replace(/^@\w+ /, '') });
+  await titleOf(A.id, ROOT);
   const B = await rpc('channels.post', { channelId: ch.id, text: `@Lynx steps:${JSON.stringify(ASK('npm run bench -- --target prod-like'))}` });
   await until(async () => (await turnPosts(B.id, 'waiting')).length, 'B waiting');
   await rpc('channels.edit', { channelId: ch.id, postId: B.id, text: '@Lynx 修正が入ったら checkout だけもう一度回して。本番相当の設定で' });
+  await titleOf(B.id, '@Lynx 修正が入ったら checkout だけもう一度回して。本番相当の設定で');
   const C = await rpc('channels.post', { channelId: ch.id, text: '@Owl slow' });
   await until(async () => (await turnPosts(C.id, 'working')).length, 'C working');
   await rpc('channels.edit', { channelId: ch.id, postId: C.id, text: '@Owl カートの見積もりを一括にしたい。まず今の呼び出しを洗い出して' });
+  await titleOf(C.id, '@Owl カートの見積もりを一括にしたい。まず今の呼び出しを洗い出して');
   const owlSessionA = (await readThread(A.id)).threads[0].sessions[owl.id];
 
   // ---- 計測の道具
@@ -114,6 +131,31 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
       feedInert: document.getElementById('chFeed')?.inert, threadInert: document.getElementById('chThread')?.inert, vw: innerWidth };
   });
   const settled = () => until(async () => !(await dk()).moving, 'settled');
+  // 板の動きは、クリックの約 38ms 後に始まり約 234ms で止まる（非同期）。クリックの直後に同期で測ると取れないので、
+  // クリックの後の毎フレームの様子（動いている印・スレッドの左端・流れの幅）を記録して、あとで調べる
+  const movingCount = () => page.evaluate(() => window.__moving);
+  const sample = (selector, ms = 900) => page.evaluate(([sel, span]) => new Promise((resolve) => {
+    const frames = [];
+    const t0 = performance.now();
+    const frame = () => {
+      frames.push({ t: performance.now() - t0, moving: document.getElementById('chDeck').classList.contains('moving'),
+        th: document.getElementById('chThread').getBoundingClientRect().left, feed: document.getElementById('chFeed').getBoundingClientRect().width });
+      if (performance.now() - t0 < span) requestAnimationFrame(frame); else resolve(frames);
+    };
+    document.querySelector(sel).click();
+    requestAnimationFrame(frame);
+  }), [selector, ms]);
+  // 動きが始まるのを待ってから、止まるのを待つ（始まる前に「止まっている」と見ないため）。before は動きの始まった数
+  const slid = async (before, label) => {
+    await until(async () => (await movingCount()) > before, `slide started: ${label}`);
+    await settled();
+  };
+  // 右パネルを閉じる。統合ブラウザーの右パネルの閉じるボタンは非同期で出る（狭い幅では「会話へ戻る」ボタンに替わる）
+  const closePanel = async () => {
+    const before = await movingCount();
+    await page.locator('#filePreview .bu-panel-close:not([hidden])').click();
+    await slid(before, 'close panel');
+  };
   const open = async (id) => {   // 流れの要約の行を押して、スレッドを開く（本物の入口）
     await page.locator(`#chFeed .post[data-post-id="${id}"] .thread-summary`).click();
     await page.locator('#chThread .post').first().waitFor();
@@ -121,11 +163,12 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   const near = (a, b, tol = 2) => Math.abs(a - b) <= tol;
 
   // ================================================================ 1280 ［流れ｜スレッド］
-  await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
+  await goChannel(ch.id);
   await page.locator('#chFeed .post .thread-summary').first().waitFor();
+  await settled();   // 前に開いていたスレッドを閉じる動き（新しい置き場で最初に開くときも）が止まってから測る
   let s = await dk();
-  check(s.deck === 'feed' && near(s.feed.w, s.dl.w) && s.threadVis === 'hidden' && s.threadInert === true, 'with no thread open the feed has the whole window and the thread board is hidden');
-  check(await page.locator('#chFeedComposer .ch-row').isVisible(), 'the feed composer is open (not folded) while the feed is alone');
+  check(s.deck === 'feed' && near(s.feed.w, s.dl.w) && s.threadVis === 'hidden' && s.threadInert === true, 'with no thread open the feed has the whole window and the thread board is hidden', s);
+  check(await page.locator('#chFeedComposer .crow').isVisible(), 'the feed composer is open (not folded) while the feed is alone');
   const feedHead = await page.evaluate(() => ({ inFeed: !!document.querySelector('#chFeed > .top'), title: document.getElementById('channelsPageTitle').textContent }));
   check(feedHead.inFeed && feedHead.title.includes('checkout-perf'), 'the channel heading sits at the head of the feed board');
 
@@ -134,21 +177,21 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   s = await dk();
   check(s.deck === 'split' && near(s.feed.w / s.dl.w, 0.4, 0.02) && near(s.thread.w / s.dl.w, 0.6, 0.02) && near(s.thread.l, s.feed.r), 'opening a thread shows [feed 4 | thread 6] side by side');
   check(s.threadVis === 'visible' && s.feedVis === 'visible' && s.threadInert === false, 'both boards are visible and live in split');
-  const head = await page.evaluate(() => ({ chan: getComputedStyle(document.querySelector('.th-chan')).display, title: document.querySelector('.th-title').textContent, sep: !!document.querySelector('.th-sep') }));
+  const head = await page.evaluate(() => ({ chan: getComputedStyle(document.querySelector('.th-chan')).display, title: document.getElementById('thTitleEdit').value, sep: !!document.querySelector('.th-sep') }));
   check(head.chan === 'none' && head.sep && head.title.startsWith('v2.14.0 から') && !head.title.startsWith('@'), 'while the feed is on the left the heading is just "› thread title" (no channel name, no leading @)');
   check(await page.evaluate(() => document.activeElement?.id === 'thPrompt'), 'focus goes to the thread composer when a thread opens');
   const lastReplyAt = (await readThread(A.id)).posts.at(-1).at;
   await page.waitForFunction(([cid, tid, at]) => window.__sent.some((c) => c.command === 'invoke' && c.args.op === 'channels.markRead' && c.args.args.channelId === cid && c.args.args.threadId === tid && c.args.args.at >= at), [ch.id, A.id, lastReplyAt]);
   check(true, 'while you read at the bottom, the opened thread is marked read up to its last reply');
   const fold = await page.evaluate(() => {
-    const row = document.querySelector('#chFeedComposer .ch-row');
+    const row = document.querySelector('#chFeedComposer .crow');
     return { row: getComputedStyle(row).display, h: document.getElementById('chFeedComposer').getBoundingClientRect().height };
   });
   check(fold.row === 'none' && fold.h < 70, 'the feed composer folds to one line while the thread is open (it opens only when you click it)');
-  await page.locator('#chFeedComposerInput').click();
-  check(await page.locator('#chFeedComposer .ch-row').isVisible(), 'clicking the folded feed composer opens it');
+  await page.locator('#chFeedPrompt').click();
+  check(await page.locator('#chFeedComposer .crow').isVisible(), 'clicking the folded feed composer opens it');
   await page.locator('#thPrompt').click();
-  check(await page.evaluate(() => getComputedStyle(document.querySelector('#chFeedComposer .ch-row')).display) === 'none', 'it folds again when focus returns to the thread');
+  check(await page.evaluate(() => getComputedStyle(document.querySelector('#chFeedComposer .crow')).display) === 'none', 'it folds again when focus returns to the thread');
   check(await page.locator(`#chFeed .post[data-post-id="${A.id}"][data-open]`).count() === 1, 'the open thread card in the feed is marked as selected');
   const selectedBg = await page.locator(`#chFeed .post[data-post-id="${A.id}"]`).evaluate((node) => getComputedStyle(node).backgroundColor);
   check(selectedBg !== 'rgba(0, 0, 0, 0)', 'the selected card has a background');
@@ -161,11 +204,13 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   }));
   check(body.posts[0] === A.id && body.rdiv === '30 件の返信' && body.open === 0, 'the thread shows the root post first, then the replies, with the reply count (no「会話を開く →」under the reply: the thread is the conversation)');
   // 道具の行は返事の下の畳んだ「作業ログ」の中。最初は閉じていて、見出しに道具の数が出る
-  await page.waitForFunction(() => document.querySelector('#chThread .th-worklog .th-tools .bundle'));
+  await page.waitForFunction(() => document.querySelector('#chThread .th-worklog .th-worklog-head'));
   const log = await page.evaluate(() => { const d = document.querySelector('#chThread .th-worklog'); const body = d.closest('.post-main').querySelector('.post-body'); return { open: d.open, head: d.querySelector('.th-worklog-head').textContent, below: !!(body.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING) }; });
   check(!log.open && log.head === '作業ログ · ツール 4 件' && log.below, 'the tool rows sit in a folded「作業ログ」under the reply (closed at first, with the tool count)');
   await page.locator('#chThread .th-worklog-head').first().click();
   check(await page.locator('#chThread .th-worklog').first().evaluate((d) => d.open), 'clicking「作業ログ」opens it');
+  // 作業ログの中身は、開くまで描かれない（遅延）。開いてから待つ
+  await page.waitForFunction(() => document.querySelector('#chThread .th-worklog .th-tools .bundle'));
   const tools = await page.evaluate(() => { const b = document.querySelector('#chThread .th-tools .bundle'); return { n: b.dataset.n, label: b.querySelector('.rhead .mix')?.textContent, same: !!b.bundle }; });
   check(tools.n === '4' && tools.label === 'ツール実行' && tools.same, "the bot's reply carries the same collapsed tools row as Chats (「ツール実行 4」)");
   check(await page.locator('#chThread .th-tools .bundle .hist .hi.hid').count() === 4, 'the tool rows start folded');
@@ -189,10 +234,9 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
 
   // ================================================================ 右パネルを開く → ［スレッド｜道具］
   // 読んでいる位置を動かさないよう、リンクは画面へ送らずに押す（Playwright の click は見えるところまでスクロールする）
-  await page.locator(`#chThread [data-post-id="${turnA.id}"] .post-body a`).first().evaluate((n) => n.click());
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
-  const mid = await dk();
-  check(mid.moving === true && mid.deck === 'solo' && mid.thread.l > mid.dl.l + 40, 'opening the right panel slides the thread board left (it is mid-motion a moment later)');
+  const dl0 = (await dk()).dl.l;
+  const open1 = await sample(`#chThread [data-post-id="${turnA.id}"] .post-body a`);
+  check(open1.some((f) => f.moving && f.th > dl0 + 40) && !open1.at(-1).moving, 'opening the right panel slides the thread board left (it is seen mid-motion within the first frames)', open1.filter((f) => f.moving).slice(0, 3));
   await settled();
   s = await dk();
   check(s.panel && s.deck === 'solo' && near(s.thread.l, s.dl.l) && near(s.thread.w, s.dl.w), 'the right panel open → the thread alone fills the window and the tool panel sits to its right');
@@ -205,8 +249,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(await page.evaluate(() => window.__moving) >= 1, 'the slide is the deck mid-motion state (transform), not a rebuild');
   const fetched = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name).filter((n) => n.includes('/file-preview?')));
   check(fetched.some((n) => n.includes(`sessionId=${owlSessionA}`)), "the right panel works from the thread bot's conversation (cwd basis)", fetched);
-  await page.locator('#filePreview .file-preview-actions button').last().click();   // 右パネルを閉じる
-  await settled();
+  await closePanel();
   s = await dk();
   check(!s.panel && s.deck === 'split' && near(s.feed.w / s.dl.w, 0.4, 0.02) && s.feedVis === 'visible' && s.feedInert === false, 'closing the right panel slides the window back to [feed | thread]');
   const kept2 = await page.evaluate((before) => ({ same: window.__nodes.thread === document.getElementById('chThread') && window.__nodes.input === document.getElementById('thPrompt'), top: window.__nodes.log.scrollTop, before, value: window.__nodes.input.value }), scrollBefore);
@@ -218,7 +261,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   await open(B.id);
   await sleep(250);
   s = await dk();
-  const swapped = await page.evaluate(() => ({ title: document.querySelector('.th-title').textContent, same: window.__nodes.thread === document.getElementById('chThread'), moving: window.__moving,
+  const swapped = await page.evaluate(() => ({ title: document.getElementById('thTitleEdit').value, same: window.__nodes.thread === document.getElementById('chThread'), moving: window.__moving,
     marks: [...document.querySelectorAll('#chFeed .post[data-open]')].map((n) => n.dataset.postId), draft: document.getElementById('thPrompt').value }));
   check(s.deck === 'split' && near(s.thread.l, leftBefore) && swapped.same && swapped.moving === 0, 'picking another thread in the feed keeps the board still (no motion) and only swaps the contents');
   check(swapped.title.startsWith('修正が入ったら') && swapped.marks.join() === B.id, 'the heading follows and the selected card moves to the other thread');
@@ -261,6 +304,10 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   const thinking = await page.evaluate(() => { const r = document.querySelector('#chThread .post-state.working'); return { text: r?.textContent.replace(/\s+/g, ' ').trim(), clock: !!r?.querySelector('.post-state-clock'), band: !!document.querySelector('.th-band') }; });
   check(/^(考えている|書いている)\s*·\s*(\d+ 分 )?\d+ 秒$/.test(thinking.text ?? '') && thinking.clock && !thinking.band,'a working bot shows one line in the reply spot「考えている · 12 秒」(no band, no "...")', thinking);
   check(await page.locator('#thPrompt').getAttribute('placeholder').then((p) => p.includes('作業中でも Owl に届きます')), 'the thread composer says it reaches the working bot (steer)');
+  // 書き足しを受けると、まだ何も書いていない作業中の投稿は取り下げられる（黙って終えたターンの投稿と同じ。post.mjs の vanishedTurnPost）。
+  // 後で本文が届く形を作るため、取り下げられる前の投稿を控える
+  const turnC = (await turnPosts(C.id, 'working'))[0];
+  check(!!turnC?.id, 'the working turn post of the thread is in the saved thread');
   await page.locator('#thPrompt').click();
   await page.keyboard.type('途中の書き足し');
   await page.keyboard.press('Control+Enter');
@@ -268,8 +315,9 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(await page.evaluate(() => document.getElementById('thPrompt').value) === '' && await page.evaluate(() => !document.getElementById('thAbort').hidden), 'a reply typed while the bot works is posted (steer) and the bot keeps working');
   const steered = (await readThread(C.id)).posts.find((p) => p.text === '途中の書き足し');
   check(steered?.author.kind === 'human' && steered.threadId === C.id, 'the reply is saved in the thread through channels.post');
-  await deliver({ type: 'channelPost', channelId: ch.id, op: 'edit', post: { ...(await turnPosts(C.id))[0], state: 'working', text: '洗い出します。\n\n- [x] cart サービスの呼び出しを数える\n- [x] pricing.quote() を探す\n- [ ] 一括見積もりの形を決める\n- [ ] 移行する', editedAt: Date.now() } });
-  const ck = await page.evaluate(() => ({ items: [...document.querySelectorAll('#chThread ul.ck li')].map((li) => li.className), run: document.querySelectorAll('#chThread ul.ck li.cur .run').length, text: document.querySelector('#chThread ul.ck li').textContent }));
+  await deliver({ type: 'channelPost', channelId: ch.id, op: 'add', post: { ...turnC, deletedAt: undefined, withdrawnAt: undefined, state: 'working', text: '洗い出します。\n\n- [x] cart サービスの呼び出しを数える\n- [x] pricing.quote() を探す\n- [ ] 一括見積もりの形を決める\n- [ ] 移行する', editedAt: Date.now() } });
+  await page.waitForFunction(() => document.querySelector('#chThread ul.ck li'), null, { timeout: 5000 }).catch(() => {});
+  const ck = await page.evaluate(() => ({ items: [...document.querySelectorAll('#chThread ul.ck li')].map((li) => li.className), run: document.querySelectorAll('#chThread ul.ck li.cur .run').length, text: document.querySelector('#chThread ul.ck li')?.textContent ?? '' }));
   check(ck.items.join() === 'done,done,cur,todo' && ck.run === 1 && ck.text.trim() === 'cart サービスの呼び出しを数える', 'the progress checklist is drawn with ✓ for done, the arc for the current step and rings for the rest');
   await page.locator('#thAbort').click();
   await page.locator('dialog.abort-confirm button.danger').click();   // 中断は、中断していいか確かめてから止まる
@@ -278,6 +326,9 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(stopped.threads[0].stopped?.by.kind === 'human' && stopped.posts.some((p) => p.author.kind === 'system' && p.state === 'stopped'), 'the ■ stops the thread through channels.stopThread and leaves a system line');
   const sysLine = await page.evaluate(() => { const n = document.querySelector('#chThread .th-sys'); return { text: n?.textContent.replace(/\s+/g, ' ').trim(), sq: !!n?.querySelector('.th-sys-sq') }; });
   check(/^中断しました\s*·\s*\d{1,2}:\d{2}$/.test(sysLine.text ?? '') && sysLine.sq, 'the stopped thread shows「■ 中断しました · 時刻」in the reply spot', sysLine);
+  // 画面に流した作業中の投稿（サーバーの保存には無い）は、止めたときにサーバーが送る形で止まりに替える
+  await deliver({ type: 'channelPost', channelId: ch.id, op: 'edit', post: { ...turnC, state: 'stopped', text: '洗い出します。', editedAt: Date.now() } });
+  await page.waitForFunction(() => document.getElementById('thAbort').hidden, null, { timeout: 8000 });
   check(await page.evaluate(() => document.getElementById('thAbort').hidden), 'the ■ is gone once the thread is stopped');
 
   // ================================================================ リアクション・@ の補完・目次・可視化
@@ -293,12 +344,14 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   await page.keyboard.type('お願い@');
   const list = page.locator('#thComposer .mention-list');
   await list.waitFor({ state: 'visible' });
-  check((await list.locator('li[role=option] .lbl').allTextContents()).join() === 'Owl,Lynx,あなた', 'typing @ in the thread lists the channel members');
+  const mentions = await list.locator('li[role=option] .lbl').allTextContents();
+  // here / everyone（呼び出しの宛先）が加わった。メンバー（bot とあなた）が全部並ぶことを見る
+  check(['Owl', 'Lynx', 'あなた'].every((name) => mentions.includes(name)), 'typing @ in the thread lists the channel members', mentions);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+A');
   await page.keyboard.press('Backspace');
-  check(/会話内を検索（Ctrl\+F）/.test(await page.locator('.th-toc').getAttribute('aria-label')), 'the head entry is the magnifier named like Chats (search in this conversation, Ctrl+F)');
-  await page.locator('.th-toc').click();
+  check(/会話内を検索（Ctrl\+F）/.test(await page.locator('#thTocEntry').getAttribute('aria-label')), 'the head entry is the magnifier named like Chats (search in this conversation, Ctrl+F)');
+  await page.locator('#thTocEntry').click();
   await page.locator('#filePreview .toc-row').first().waitFor();
   const toc = await page.evaluate(() => ({ rows: document.querySelectorAll('#filePreview .toc-row').length, deck: document.getElementById('chDeck').dataset.deck, onSearch: document.activeElement?.classList.contains('toc-query') }));
   check(toc.rows >= 1 && toc.deck === 'solo', 'the search entry opens the right panel with the posts of the thread', toc);
@@ -313,56 +366,62 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   await deliver({ type: 'channelPost', channelId: ch.id, op: 'edit', post: { ...turnA, presents: [{ kind: 'visualization', caption: 'p95 の推移', content: viz }], editedAt: Date.now() } });
   await page.locator('#chThread .post-presents .present-visualization').waitFor();
   check(await page.locator('#chThread .post-presents .present-visualization iframe').count() === 1 && await page.locator('dialog[open]').count() === 0, 'a visualization is drawn inline in the thread (no modal)');
-  check(await page.locator('#chThread .post-presents .visualize-open-browser').count() === 1, 'the visualization card has the one "open in browser" tool (no side-panel expand)');
+  // カードの道具は「広げる」「ページで開く」「このファイルの操作（⋮）」の 3 つ（旧: 「ブラウザーで開く」1 つ）
+  const vizTools = await page.locator('#chThread .post-presents .present-visualization button').evaluateAll((nodes) => nodes.map((n) => n.className.split(' ').find((c) => c.startsWith('visualize-'))));
+  check(vizTools.join() === 'visualize-widen,visualize-open,visualize-menu', 'the visualization card has the expand, open-as-page and file-menu tools', vizTools);
 
   // ================================================================ ✕ → 流れが全幅に戻る
   await page.locator('#chThread .th-close').click();
   await settled();
   s = await dk();
   check(s.deck === 'feed' && near(s.feed.w, s.dl.w) && s.threadVis === 'hidden' && s.threadInert === true, 'the ✕ closes the thread and the feed gets the whole window back');
-  check(await page.locator('#chFeedComposer .ch-row').isVisible() && await page.locator('#chFeed .post[data-open]').count() === 0, 'the feed composer opens again and no card is selected');
+  check(await page.locator('#chFeedComposer .crow').isVisible() && await page.locator('#chFeed .post[data-open]').count() === 0, 'the feed composer opens again and no card is selected');
+  // 入力欄を空にした印はサーバーへ 1.5 秒遅れて保存される（ChannelComposer の SERVER_DRAFT_WAIT_MS）。
+  // その前に開き直すと、サーバーに残った古い下書きが戻るので、保存が終わるのを待つ
+  await sleep(2000);
   await open(A.id);
-  await page.waitForFunction(() => document.getElementById('thPrompt').value === '');
+  await page.waitForFunction(() => document.getElementById('thPrompt').value === '', null, { timeout: 5000 }).catch(async () => {
+    throw Error('reopening after the ✕ leaves a stale draft ' + JSON.stringify(await page.evaluate(() => document.getElementById('thPrompt').value)));
+  });
   check(true, 'reopening works after the ✕');
   await page.locator('#chThread .th-close').click();
   await settled();
 
   // ---- チャンネルの入力欄から @ で bot を呼ぶと、新しいスレッドが開く
-  await page.locator('#chFeedComposerInput').click();
+  await page.locator('#chFeedPrompt').click();
   await page.keyboard.type('@Owl echo:こんにちは');
   await page.keyboard.press('Control+Enter');
   await page.waitForFunction(() => document.getElementById('chDeck').dataset.deck === 'split');
   await settled();
   await page.waitForFunction(() => [...document.querySelectorAll('#chThread .post-body')].some((n) => n.textContent.trim() === 'こんにちは'));
-  check(await page.evaluate(() => document.querySelector('.th-title').textContent) === 'echo:こんにちは', 'a post that @-calls a bot from the feed composer opens its new thread, and the bot answers there');
+  // 題は最初の返答の後に AI が付ける（「応答: こんにちは」）。付く前は本文の頭（echo:こんにちは）。どちらでも本文の言葉を含む
+  check(await page.evaluate(() => document.getElementById('thTitleEdit').value.includes('こんにちは')), 'a post that @-calls a bot from the feed composer opens its new thread, and the bot answers there');
   await page.locator('#chThread .th-close').click();
   await settled();
 
   // ================================================================ 動き: 200ms で滑る。動きを減らす設定では切り替えだけ
-  const probe = () => page.evaluate((id) => {
-    document.querySelector(`#chFeed .post[data-post-id="${id}"] .thread-summary`).click();
-    const th = document.getElementById('chThread').getBoundingClientRect().left;
-    const feed = document.getElementById('chFeed').getBoundingClientRect().width;
-    return { th, feed, moving: document.getElementById('chDeck').classList.contains('moving') };
-  }, A.id);
+  const probe = () => sample(`#chFeed .post[data-post-id="${A.id}"] .thread-summary`);
   const m1 = await probe();
   await settled();
   const fin = await dk();
-  check(m1.moving && m1.th > fin.thread.l + 100 && m1.feed > fin.feed.w + 100, 'opening a thread slides the thread in from the right and narrows the feed (mid-motion right after the click)');
+  check(m1.some((f) => f.moving && f.th > fin.thread.l + 100 && f.feed > fin.feed.w + 100), 'opening a thread slides the thread in from the right and narrows the feed (mid-motion frames after the click)', m1.filter((f) => f.moving).length);
+  check(m1.at(-1).moving === false && near(m1.at(-1).th, fin.thread.l, 1), 'and the motion ends on its own');
   await page.locator('#chThread .th-close').click();
   await settled();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.evaluate(() => { window.__moving = 0; });
   const m2 = await probe();
   const fin2 = await dk();
-  check(!m2.moving && near(m2.th, fin2.thread.l, 1) && near(m2.feed, fin2.feed.w, 1) && await page.evaluate(() => window.__moving) === 0, 'with reduced motion the boards switch without moving');
+  check(m2.every((f) => !f.moving && near(f.th, fin2.thread.l, 1) && near(f.feed, fin2.feed.w, 1)) && await page.evaluate(() => window.__moving) === 0, 'with reduced motion the boards switch without moving', m2.filter((f) => f.moving).length);
   await page.locator(`#chThread [data-post-id="${turnA.id}"] .post-body a`).first().click();
-  await sleep(150);
+  await page.waitForFunction(() => document.body.classList.contains('file-preview-open') && document.getElementById('chDeck').dataset.deck === 'solo');
+  await sleep(400);
   s = await dk();
-  check(s.deck === 'solo' && !s.moving && near(s.thread.l, s.dl.l), 'also when the right panel opens (reduced motion)');
-  await page.locator('#filePreview .file-preview-actions button').last().click();
-  await sleep(150);
-  check((await dk()).deck === 'split', 'and when it closes');
+  check(s.deck === 'solo' && !s.moving && near(s.thread.l, s.dl.l) && await page.evaluate(() => window.__moving) === 0, 'also when the right panel opens (reduced motion)');
+  await page.locator('#filePreview .bu-panel-close:not([hidden])').click();
+  await page.waitForFunction(() => !document.body.classList.contains('file-preview-open') && document.getElementById('chDeck').dataset.deck === 'split');
+  await sleep(400);
+  check(!(await dk()).moving && await page.evaluate(() => window.__moving) === 0, 'and when it closes');
   await page.locator('#chThread .th-close').click();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await settled();
@@ -412,13 +471,22 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   check(narrow.deck === 'solo' && near(narrow.w, 360, 1) && narrow.l >= 0 && narrow.side !== 'none', 'at 360px the thread is the whole screen and offers the sidebar button');
   check(!narrow.overflow && narrow.composerInView, 'nothing overflows sideways and the composer stays on screen');
   await page.locator(`#chThread [data-post-id="${turnA.id}"] .post-body a`).first().click();
-  await sleep(300);
+  await page.waitForFunction(() => document.body.classList.contains('file-preview-open'));
+  await sleep(400);
   const sheet = await page.evaluate(() => { const p = document.getElementById('filePreview').getBoundingClientRect(); return { panel: document.body.classList.contains('file-preview-open'), full: p.width >= innerWidth - 1 && p.height >= innerHeight - 1 }; });
   check(sheet.panel && sheet.full, 'at 360px the right panel is the same full-screen surface as in Chats');
-  await page.locator('#filePreview .file-preview-actions button').last().click();
-  await sleep(200);
+  // 狭い幅では「パネルを閉じる」の代わりに「会話へ戻る」（‹）が出る
+  await page.locator('#filePreview .bu-conversation').click();
+  await page.waitForFunction(() => !document.body.classList.contains('file-preview-open'));
+  check(true, 'and the back button returns to the conversation');
   await page.setViewportSize({ width: 1280, height: 820 });
   await sleep(250);
 
   return results;
+  };
+  // 待ちの時間切れは、どの検査の後かが分からないと探せない。最後に通った検査の名前を付けて投げ直す
+  return run().catch((e) => {
+    e.message += ` [after ${results.length} checks; last passed: ${results.at(-1) ?? '(none)'}]`;
+    throw e;
+  });
 }
