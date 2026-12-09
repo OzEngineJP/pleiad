@@ -486,7 +486,7 @@ export default async function (t) {
       const reference = testYml.jobs['ui-perf-reference'];
       const measure = testYml.jobs['ui-perf-measure'];
       const judge = testYml.jobs['ui-perf'];
-      const perfRun = job => job?.steps?.find(s => /npm run compare:web/.test(s.run ?? ''));
+      const perfRun = job => job?.steps?.find(s => /node scripts\/compare-react-perf\.mjs/.test(s.run ?? ''));
       const shardRun = perfRun(measure);
       const judgeRun = perfRun(judge);
       const download = judge?.steps?.find(s => String(s.uses ?? '').startsWith('actions/download-artifact'));
@@ -494,11 +494,11 @@ export default async function (t) {
       const lookup = reference?.steps?.find(s => s.id === 'perf-reference')?.run ?? '';
       t.ok('毎晩の画面計測は 3 つの shard（1/3・2/3・3/3）で測り、名前に matrix の式を入れない（push で飛ばしたときの名前を SKIPPED_ON_PUSH と照らせる）',
         JSON.stringify(measure?.strategy?.matrix?.shard) === JSON.stringify(['1/3', '2/3', '3/3']) && measure.name === 'ui-perf-measure'
-        && shardRun?.run === 'npm run compare:web -- "$PERF_REFERENCE" --shard ${{ matrix.shard }}' && shardRun.env?.PERF_REFERENCE === '${{ needs.ui-perf-reference.outputs.sha }}'
+        && shardRun?.run === 'node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --shard ${{ matrix.shard }}' && shardRun.env?.PERF_REFERENCE === '${{ needs.ui-perf-reference.outputs.sha }}'
         && upload?.if === 'always()' && upload.with?.name === 'react-ui-shard-${{ strategy.job-index }}', JSON.stringify([measure?.strategy, measure?.name, shardRun, upload]));
       t.ok('毎晩の画面計測の判定は、3 つの shard と同じ直前版で、集めた測定だけを読んで判定する',
         JSON.stringify(judge?.needs) === JSON.stringify(['decision-ledger', 'ui-perf-reference', 'ui-perf-measure']) && JSON.stringify(measure?.needs) === JSON.stringify(['decision-ledger', 'ui-perf-reference'])
-        && judgeRun?.run === 'npm run compare:web -- "$PERF_REFERENCE" --judge' && judgeRun.env?.PERF_REFERENCE === '${{ needs.ui-perf-reference.outputs.sha }}'
+        && judgeRun?.run === 'node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --judge' && judgeRun.env?.PERF_REFERENCE === '${{ needs.ui-perf-reference.outputs.sha }}'
         && download?.with?.pattern === 'react-ui-shard-*' && download.with['merge-multiple'] === true && download.with.path === 'temporary/react-perf/comparison'
         && judge.steps.indexOf(download) < judge.steps.indexOf(judgeRun), JSON.stringify([judge?.needs, judgeRun, download]));
       // 長い返事の重さ（perf:stream-reply）は分ける前と同じく ui-perf の中で、判定が落ちても走る。ui-perf の成功は両方が通ったこと
@@ -605,25 +605,28 @@ export default async function (t) {
     t.ok('release-tests は 6 つの束（試験の shard 1/2・2/2、画面の検査 ui、速さの比べの shard 1/3・2/3・3/3）に分かれ、1 つ落ちても残りを流す', releaseTests.strategy?.['fail-fast'] === false && parts.length === 6 && JSON.stringify(testShards) === JSON.stringify(['1/2', '2/2'])
       && parts.filter(m => m.part === 'ui').length === 1 && JSON.stringify(compareShards) === JSON.stringify(['1/3', '2/3', '3/3']), JSON.stringify(releaseTests.strategy));
     t.ok('release-tests の束は名前に束の名前が入る（どの束が落ちたか分かる）', releaseTests.name === 'release-tests (${{ matrix.label }})' && parts.every(m => typeof m.label === 'string' && m.label !== '') && new Set(parts.map(m => m.label)).size === parts.length, String(releaseTests.name));
-    const browserSteps = releaseTests.steps.filter(s => /playwright-core\/cli\.js install|npm run test:web|react-stage1-drafts|npm run compare:web/.test(s.run ?? '') || s.uses?.startsWith('actions/upload-artifact'));
+    const browserSteps = releaseTests.steps.filter(s => /playwright-core\/cli\.js install|npm run test:web|react-stage1-drafts|compare-react-perf\.mjs/.test(s.run ?? '') || s.uses?.startsWith('actions/upload-artifact'));
     const stepIf = s => String(s.if ?? '');
     t.ok('画面の検査（test:web・下書き）は ui の束だけ、速さの比べの測定と保存は compare の束だけ、Chromium の準備はその 2 つだけで回し、試験の束では回さない', browserSteps.length === 5
       && browserSteps.every(s => !stepIf(s).includes("'tests'") && (stepIf(s).includes("matrix.part == 'ui'") || stepIf(s).includes("matrix.part == 'compare'")))
       && browserSteps.filter(s => /npm run test:web|react-stage1-drafts/.test(s.run ?? '')).every(s => s.if === "matrix.part == 'ui'")
-      && browserSteps.filter(s => /npm run compare:web/.test(s.run ?? '') || s.uses).every(s => stepIf(s).includes("matrix.part == 'compare'") && !stepIf(s).includes("'ui'")), JSON.stringify(browserSteps.map(s => [s.run ?? s.uses, s.if])));
-    const measureShard = releaseTests.steps.find(s => /npm run compare:web/.test(s.run ?? ''));
+      && browserSteps.filter(s => /compare-react-perf\.mjs/.test(s.run ?? '') || s.uses).every(s => stepIf(s).includes("matrix.part == 'compare'") && !stepIf(s).includes("'ui'")), JSON.stringify(browserSteps.map(s => [s.run ?? s.uses, s.if])));
+    const measureShard = releaseTests.steps.find(s => /compare-react-perf\.mjs/.test(s.run ?? ''));
     const shardUpload = releaseTests.steps.find(s => s.uses?.startsWith('actions/upload-artifact'));
-    t.ok('compare の束は自分の shard を測って保存するだけ（判定しない）。落ちても測れた分を上げる', measureShard?.run === 'npm run compare:web -- --shard ${{ matrix.shard }}' && measureShard.if === "matrix.part == 'compare'"
+    t.ok('compare の束は自分の shard を測って保存するだけ（判定しない）。落ちても測れた分を上げる', measureShard?.run === 'node scripts/compare-react-perf.mjs --shard ${{ matrix.shard }}' && measureShard.if === "matrix.part == 'compare'"
       && shardUpload?.if === "always() && matrix.part == 'compare'" && shardUpload.with?.name === 'release-react-ui-shard-${{ strategy.job-index }}' && shardUpload.with.path === 'temporary/react-perf/comparison/*.json', JSON.stringify([measureShard, shardUpload]));
     t.ok('release-tests の 1 つの束の上限は 75 分（1 本のときのまま。遅い runner で切れて公開が止まるのを避ける）', releaseTests['timeout-minutes'] === 75, String(releaseTests['timeout-minutes']));
     // 判定は release-ui-perf。3 つの shard の測定を 1 つの保存先に集めてから、1 本で測ったときと同じ判定をする
     const collect = uiPerf?.steps?.find(s => String(s.uses ?? '').startsWith('actions/download-artifact'));
-    const compareWeb = uiPerf?.steps?.find(s => s.run === 'npm run compare:web -- --judge');
+    const checkShards = uiPerf?.steps?.find(s => s.run === 'node scripts/compare-react-perf.mjs --check-shards');
+    const compareWeb = uiPerf?.steps?.find(s => s.run === 'node scripts/compare-react-perf.mjs --judge');
     const compareWarn = uiPerf?.steps?.find(s => /::warning/.test(s.run ?? '') && /compare:web/.test(s.run ?? ''));
     const judgeUpload = uiPerf?.steps?.find(s => String(s.uses ?? '').startsWith('actions/upload-artifact'));
     t.ok('速さの比べの判定は、3 つの shard の測定を集めてから判定し、結果を release-react-ui-measurements に残す', collect?.with?.pattern === 'release-react-ui-shard-*' && collect.with['merge-multiple'] === true && collect.with.path === 'temporary/react-perf/comparison'
-      && uiPerf.steps.indexOf(collect) < uiPerf.steps.indexOf(compareWeb) && judgeUpload?.if === 'always()' && judgeUpload.with?.name === 'release-react-ui-measurements', JSON.stringify([collect, judgeUpload]));
-    t.ok('compare:web が基準を越えても（shard が測れなかったときも）、止めるのは α 以外だけ（α は警告に残して公開を続ける）', compareWeb != null && compareWeb.id != null
+      && uiPerf.steps.indexOf(collect) < uiPerf.steps.indexOf(checkShards) && uiPerf.steps.indexOf(checkShards) < uiPerf.steps.indexOf(compareWeb)
+      && judgeUpload?.if === 'always()' && judgeUpload.with?.name === 'release-react-ui-measurements', JSON.stringify([collect, checkShards, judgeUpload]));
+    t.ok('shard の測定が欠けたときは α でも判定のジョブを落とす', checkShards != null && checkShards['continue-on-error'] == null, JSON.stringify(checkShards));
+    t.ok('compare:web が基準を越えても、止めるのは α 以外だけ（α は警告に残して公開を続ける）', compareWeb != null && compareWeb.id != null
       && compareWeb['continue-on-error'] === "${{ startsWith(env.RELEASE_TAG, 'alpha-') }}" && measureShard?.['continue-on-error'] === "${{ startsWith(env.RELEASE_TAG, 'alpha-') }}" && collect?.['continue-on-error'] === true
       && compareWarn != null && compareWarn.if === `always() && steps.${compareWeb.id}.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')`, JSON.stringify([compareWeb, measureShard, collect, compareWarn]));
     const macSmokeRuns = macSmoke.steps.map(s => s.run ?? '').join('\n');

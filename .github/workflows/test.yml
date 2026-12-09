@@ -270,7 +270,7 @@ jobs:
       - name: Measure UI performance (shard)
         env:
           PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
-        run: npm run compare:web -- "$PERF_REFERENCE" --shard ${{ matrix.shard }}
+        run: node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --shard ${{ matrix.shard }}
       - name: Upload UI measurements (shard)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -305,7 +305,7 @@ jobs:
       - name: Compare UI performance
         env:
           PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
-        run: npm run compare:web -- "$PERF_REFERENCE" --judge
+        run: node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --judge
       - if: always()
         run: npm ci
       - if: always()

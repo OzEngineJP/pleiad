@@ -167,6 +167,9 @@ export default function (t) {
     const judge = () => spawnSync(process.execPath, [compareScript, '--judge', 'HEAD', directory], {
       cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '' },
     });
+    const checkShards = () => spawnSync(process.execPath, [compareScript, '--check-shards', directory], {
+      cwd: root, encoding: 'utf8',
+    });
     const read = name => JSON.parse(readFileSync(path.join(directory, name), 'utf8'));
     const reason = result => result.stderr.match(/AssertionError[^\n]*/)?.[0] ?? `exit ${result.status}`;
     const withFirst = (runs, firsts) => runs.map((run, index) =>
@@ -183,7 +186,12 @@ export default function (t) {
     save('previous', blockPrevious);
     save('candidate', blockCandidates);
     save('calibration', blockBaselines);
+    const noShards = checkShards();
+    t.ok('--check-shards は shard の印が 0 件なら失敗で終わる', noShards.status !== 0 && /no shard measurements/.test(noShards.stderr), reason(noShards));
     saveShards();
+    const completeShards = checkShards();
+    t.ok('--check-shards はそろった shard を通し、判定はしない', completeShards.status === 0 && completeShards.stdout.includes('Shard measurements are complete')
+      && !existsSync(path.join(directory, 'comparison.json')), `${completeShards.status} ${completeShards.stderr}`);
     const passed = judge();
     const expected = compareResults(blockBaselines, blockPrevious, blockCandidates, blockBaselines);
     const judged = existsSync(path.join(directory, 'comparison.json')) ? read('comparison.json') : null;

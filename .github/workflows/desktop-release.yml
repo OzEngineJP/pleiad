@@ -79,9 +79,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: node scripts/release-unsigned-guard.mjs
       - run: node tests/run.mjs --jobs 2
+      - name: Prepare desktop build
+        if: runner.os != 'macOS'
+        run: npm run predesktop:dist
       - name: Build and sign
         if: runner.os != 'macOS'
-        run: npm run desktop:dist -- --config electron-builder.release.cjs --publish never
+        run: node node_modules/electron-builder/cli.js --config electron-builder.release.cjs --publish never
       # macOS は、codesign のタイムスタンプ（Apple のサーバー）に届かないエラーのときだけ、dist-desktop を消して 120 秒・240 秒あけて最大 2 回やり直す
       # （scripts/retry-on-codesign-timestamp.mjs。ほかの失敗はそのまま落とす）
       - name: Build, sign and notarize
