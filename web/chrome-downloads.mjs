@@ -5,6 +5,8 @@ import { t } from './i18n.mjs';
 import { el, svgEl } from './dom.mjs';
 import { formatBytes } from './folder-upload.mjs';
 import { browserButton } from './tab-strip.mjs';
+import { hide as fadeOut } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 /** 輪（半径 15）の円周。進み具合は stroke-dashoffset で描く */
 const RING = 2 * Math.PI * 15;
@@ -62,16 +64,18 @@ export function createDownloadStore() {
  */
 export function createDownloadsUi({ cancelDownload, mountRows, session, store = createDownloadStore(), preview = () => null, phone = () => false, notify = () => {} } = {}) {
   let open = null, openFor = null;   // open: 'pop'（PC の吹き出し）| 'sheet'（スマホの一覧）
-  let content = null;
+  let content = null, leaving = null;   // leaving: 隠れ終わるまで残している中身
+  const shownOf = (node, on) => setShownOnChange(node, on, { kind: 'fast' });
+  const dropContent = () => { const old = leaving; leaving = null; old?.dispose(); };
   const button = browserButton('download', t('tabs:downloads.title'), () => (open ? close(true) : show()));
-  button.classList.add('dl-btn'); button.setAttribute('aria-haspopup', 'dialog'); button.setAttribute('aria-expanded', 'false'); button.hidden = true;
+  button.classList.add('dl-btn'); button.setAttribute('aria-haspopup', 'dialog'); button.setAttribute('aria-expanded', 'false'); fadeOut(button);
   const ring = svgEl('svg', { class: 'dl-ring', viewBox: '0 0 34 34', 'aria-hidden': 'true' });
   const arc = svgEl('circle', { class: 'pg', cx: 17, cy: 17, r: 15, 'stroke-dasharray': RING.toFixed(2) });
   ring.append(svgEl('circle', { class: 'tr', cx: 17, cy: 17, r: 15 }), arc);
   const dot = el('span', 'dl-dot'), moreDot = el('span', 'dl-dot');
-  ring.style.display = 'none'; dot.hidden = true; moreDot.hidden = true; button.append(ring, dot);
-  const pop = el('div', 'dl-pop'); pop.setAttribute('role', 'list'); pop.setAttribute('aria-label', t('tabs:downloads.title')); pop.hidden = true;
-  const sheet = el('div', 'dl-sheet'); sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', t('tabs:downloads.title')); sheet.hidden = true;
+  fadeOut(ring); fadeOut(dot); fadeOut(moreDot); button.append(ring, dot);
+  const pop = el('div', 'dl-pop'); pop.setAttribute('role', 'list'); pop.setAttribute('aria-label', t('tabs:downloads.title')); fadeOut(pop);
+  const sheet = el('div', 'dl-sheet'); sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', t('tabs:downloads.title')); fadeOut(sheet);
   let sheetClose = null;
   const sheetControls = { close: () => close(true), closeButton: button => { sheetClose = button; } };
   /** スマホの入口（アドレスバーの ⋮）。ボタンと同じ行に居る */
@@ -106,16 +110,17 @@ export function createDownloadsUi({ cancelDownload, mountRows, session, store = 
   function show() {
     const id = session();
     if (open || !id || !store.list(id).length) return;
+    dropContent();
     const host = pop.parentElement?.getBoundingClientRect?.(), bar = button.parentElement?.getBoundingClientRect?.();
     openFor = id; open = phone() ? 'sheet' : 'pop';
     if (open === 'pop') {
       const at = button.getBoundingClientRect();
       if (host && bar) { pop.style.top = `${bar.bottom - host.top + 4}px`; pop.style.right = `${Math.max(8, host.right - at.right)}px`; }
-      pop.hidden = false; button.setAttribute('aria-expanded', 'true'); button.classList.add('on');
+      shownOf(pop, true); button.setAttribute('aria-expanded', 'true'); button.classList.add('on');
       document.addEventListener('pointerdown', onOutside, true);
     } else {
       // アドレスバーは残し、その下を覆う（スマホでは欄そのものが位置の基準。基準は出してからでないと測れない）
-      sheet.hidden = false;
+      shownOf(sheet, true);
       const base = sheet.offsetParent?.getBoundingClientRect?.();
       sheet.style.top = `${base && bar ? Math.max(0, bar.bottom - base.top) : 0}px`;
     }
@@ -125,7 +130,9 @@ export function createDownloadsUi({ cancelDownload, mountRows, session, store = 
   function hide(focusBack) {
     if (!open) return;
     const was = open; open = null; openFor = null;
-    pop.hidden = true; sheet.hidden = true; content?.dispose(); content = null;
+    // 中身は隠れ終わってから外す（薄くなる間は見えたまま。その間に開き直したら、開く前に外す）
+    dropContent(); leaving = content; content = null;
+    Promise.all([shownOf(pop, false), shownOf(sheet, false)]).then(() => { if (!open) dropContent(); });
     button.setAttribute('aria-expanded', 'false'); button.classList.remove('on');
     document.removeEventListener('pointerdown', onOutside, true);
     if (focusBack) (was === 'pop' ? button : more())?.focus?.({ preventScroll: true });
@@ -143,20 +150,20 @@ export function createDownloadsUi({ cancelDownload, mountRows, session, store = 
     if (open && (openFor !== id || !list.length || (open === 'sheet') !== small)) hide(false);
     if (open) store.seen(id);
     const label = active.length ? t('tabs:downloads.running', { count: active.length }) : t('tabs:downloads.title');
-    button.hidden = !list.length; button.title = label; button.setAttribute('aria-label', label);
-    ring.style.display = active.length ? '' : 'none';
+    shownOf(button, list.length > 0); button.title = label; button.setAttribute('aria-label', label);
+    shownOf(ring, active.length > 0);
     if (active.length) arc.setAttribute('stroke-dashoffset', (RING * (1 - (downloadProgress(list) ?? 0))).toFixed(2));
     const unseen = Boolean(id) && store.unseen(id);
-    dot.hidden = active.length > 0 || !unseen;
+    shownOf(dot, !(active.length > 0 || !unseen));
     const anchor = more();
     if (anchor && moreDot.parentElement !== anchor) anchor.append(moreDot);
-    moreDot.hidden = !(small && !open && (active.length > 0 || unseen));
+    shownOf(moreDot, Boolean(small && !open && (active.length > 0 || unseen)));
     if (open) fill(open === 'pop' ? pop : sheet, list);
   }
   return {
     button, pop, sheet, store, paint, close,
     dispose() {
-      hide(false);
+      hide(false); dropContent();
       for (const element of [button, pop, sheet, moreDot]) element.remove();
     },
     set(sessionId, downloads) { store.set(sessionId, downloads); },

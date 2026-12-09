@@ -1,5 +1,6 @@
 import { el } from './dom.mjs';
 import { bindPaneResize } from './pane-resize.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { t, fmt } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { fileReference, fileDownloadUrl } from './file-reference.mjs';
@@ -115,9 +116,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     close: () => close(),
     view: original => { source = original; paint(); },
     location: () => {
-      location.hidden = !location.hidden;
-      locationButton.setAttribute('aria-expanded', String(!location.hidden));
-      if (!location.hidden) { fullPath.focus(); fullPath.select(); }
+      locationOn = !locationOn;
+      setShownOnChange(location, locationOn, { kind: 'fast' });
+      locationButton.setAttribute('aria-expanded', String(locationOn));
+      if (locationOn) { fullPath.focus(); fullPath.select(); }
     },
     reload: () => load(),
     reloadGit: () => custom?.reloadGit?.(),
@@ -145,6 +147,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const actions = part('actions');
   const tools = part('tools');
   const location = part('location'), fullPath = location.querySelector('input');
+  let locationOn = false;   // 隠す動きの間は hidden がまだ外れているので、出ているかは自分で持つ
   const treePane = part('tree-pane'), treeRoot = part('tree');
   const content = part('content'), browserContent = part('browser-content');
   const footActions = part('foot-actions');
@@ -260,7 +263,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     // 幅を決めた自前の中身（目次と検索。web/conversation-toc.mjs）は、その幅に固定して境界のつまみを出さない
     const pixels = host ? modalPaneWidth(innerWidth, host.classList.contains('list-folded'), { percentage, fixed:custom?.width ?? 0 })
       : custom?.width ? Math.min(available - 360, custom.width) : Math.min(available - 360, Math.max(300, available * percentage / 100));
-    handle.hidden = Boolean(custom?.width) || Boolean(host);   // ダイアログの中は幅が変わるとダイアログの縁も動くので、つまみは出さない
+    setShownOnChange(handle, !(Boolean(custom?.width) || Boolean(host)), { kind: 'fast' });   // ダイアログの中は幅が変わるとダイアログの縁も動くので、つまみは出さない
     hostNode().style.setProperty('--file-preview-width', `${host ? Math.round(pixels) : Math.max(300, pixels)}px`);
     handle.setAttribute('aria-valuenow', String(Math.round(percentage)));
     onLayout?.();
@@ -575,7 +578,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     save.download = '';
     content.setAttribute('aria-label', t('filePreview.contents'));
     fullPath.value = ref.path;
-    location.hidden = true; locationButton.setAttribute('aria-expanded','false');
+    locationOn = false; setShownOnChange(location, false, { kind: 'fast' }); locationButton.setAttribute('aria-expanded','false');
     show({ title:ref.path.split(/[\\/]/).at(-1), subtitle:ref.path, note:'' });
     clearCurrent();
     // 印を付けるのはリンクだけ（画像や ⋯ から開いたときは、その横のリンクに付けない）

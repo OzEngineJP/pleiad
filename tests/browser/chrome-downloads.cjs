@@ -55,6 +55,7 @@ window.ready=true;
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });   // 隠す動きを待たずに、閉じた直後の状態を読む（動きそのものは motion-switch が見る）
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   const shot = async name => { if (screenshots) { await fs.mkdir(screenshots, { recursive: true }); await page.screenshot({ path: path.join(screenshots, `chrome-downloads-impl-${name}.png`), animations: 'allow' }); } };
   const MB = 1024 * 1024;

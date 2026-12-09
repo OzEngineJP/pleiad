@@ -16,6 +16,7 @@ import { createFrameSink, createScreencastInput } from './screencast-frame.mjs';
 import { containRect, pageMetadata } from './page-coords.mjs';
 import { browserIcon } from './tab-strip.mjs';
 import { createWindowTable } from './browser-windows.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 /** 右の欄の ⋮ の行のアイコン（web/browser-unify.mjs のメニューと同じ線の絵） */
 const menuIcon = kind => { const svg = browserIcon(kind); svg.classList.add('i'); return svg; };
@@ -460,9 +461,10 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     mountPage(node) {
       if (!parts) { parts = build(); root = parts.node; }
       const mounted = parts.screen.querySelector('[data-slot="page"]');
-      if (mounted) mounted.hidden = !node;
+      // 描き直しのたびに呼ばれる。出す・隠すが変わるときだけ動かす
+      if (mounted && !node) setShownOnChange(mounted, false, { kind: 'fast' });
       if (node) {
-        node.dataset.slot = 'page'; node.hidden = false; if (node.parentElement !== parts.screen) parts.screen.append(node); parts.screen.dataset.localPage = '';
+        node.dataset.slot = 'page'; setShownOnChange(node, true, { kind: 'fast' }); if (node.parentElement !== parts.screen) parts.screen.append(node); parts.screen.dataset.localPage = '';
         if (!pagePaused && isOpen() && sessionId) {
           watchGeneration++; connecting = false;
           pagePaused = true;

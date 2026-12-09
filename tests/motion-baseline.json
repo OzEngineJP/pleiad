@@ -1,17 +1,17 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 487,
+  "total": 425,
   "byKind": {
-    "hidden": 399,
-    "display": 16,
-    "dialog": 22,
+    "hidden": 352,
+    "display": 13,
+    "dialog": 20,
     "animate": 14,
-    "reduced": 19,
-    "literal": 17
+    "reduced": 17,
+    "literal": 9
   },
   "files": {
     "web/address-bar.mjs": {
-      "hidden": 19
+      "hidden": 8
     },
     "web/agent-connections.mjs": {
       "hidden": 2
@@ -28,16 +28,11 @@
     "web/bot-enablement.mjs": {
       "dialog": 1
     },
-    "web/branch-view.mjs": {
-      "reduced": 1,
-      "literal": 1
-    },
     "web/browser-tree.mjs": {
-      "hidden": 4
+      "hidden": 2
     },
     "web/browser-unify.mjs": {
-      "hidden": 14,
-      "literal": 5
+      "hidden": 2
     },
     "web/channels/agent-run.mjs": {
       "hidden": 1
@@ -91,17 +86,6 @@
     },
     "web/channels/thread.mjs": {
       "hidden": 5
-    },
-    "web/chrome-control.mjs": {
-      "hidden": 4,
-      "literal": 2
-    },
-    "web/chrome-downloads.mjs": {
-      "hidden": 10,
-      "display": 2
-    },
-    "web/chrome-panel.mjs": {
-      "hidden": 2
     },
     "web/client-keyboard.mjs": {
       "dialog": 1
@@ -158,22 +142,16 @@
       "hidden": 3
     },
     "web/file-actions.mjs": {
-      "hidden": 3
+      "hidden": 1
     },
     "web/file-preview.mjs": {
-      "hidden": 7
+      "hidden": 4
     },
     "web/fold.mjs": {
       "reduced": 1
     },
     "web/folder-upload.mjs": {
-      "hidden": 1,
-      "dialog": 2
-    },
-    "web/git-panel.mjs": {
-      "hidden": 1,
-      "display": 1,
-      "reduced": 1
+      "hidden": 1
     },
     "web/header-usage.mjs": {
       "hidden": 5

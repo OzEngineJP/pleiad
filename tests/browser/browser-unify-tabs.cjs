@@ -70,6 +70,7 @@ window.ready=true;
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const page = await browser.newPage({ viewport:{width:1280,height:720}, deviceScaleFactor:1 });
+  await page.emulateMedia({ reducedMotion:'reduce' });   // 出す・隠すの動きを待たずに、押した直後の状態を読む（動きそのものは motion-switch が見る）
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   page.on('response', response => {
     if (response.request().resourceType() === 'script' && response.status() >= 400) {

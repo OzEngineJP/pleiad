@@ -1,6 +1,7 @@
 import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { runMark } from "./arc.mjs";
+import { reducedMotion } from "./motion.mjs";
 
 /** Show branch progress on a legacy sidebar or message menu button. */
 export function forkPending(button) {
@@ -23,7 +24,6 @@ export function forkPending(button) {
 
 export const BRANCH = { X: 20, SPLIT: 16, Y: 96, HEIGHT: 176, STEP: 104 };
 const originX = node => parseFloat(globalThis.getComputedStyle?.(node)?.getPropertyValue('--gut')) === 24 ? 12 : BRANCH.X;
-export const EASING = "cubic-bezier(.22,.72,.18,1)";
 export function curve(a, b) {
   const h = (b.y - a.y) * .48;
   return `M${a.x},${a.y} C${a.x},${a.y + h} ${b.x},${b.y - h} ${b.x},${b.y}`;
@@ -35,7 +35,7 @@ export function ease(t) {
   for (let i = 0; i < 18; i++) { const u = (lo + hi) / 2; if (at(u, .22, .18) < t) lo = u; else hi = u; }
   return at((lo + hi) / 2, .72, 1);
 }
-export const motionDuration = (ms) => matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ms;
+export const motionDuration = (ms) => reducedMotion() ? 0 : ms;
 export function animateBranch(ms, frame) {
   const duration = motionDuration(ms), start = performance.now();
   return new Promise(resolve => {
