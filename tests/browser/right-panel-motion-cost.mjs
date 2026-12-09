@@ -161,12 +161,16 @@ const probe = page => page.evaluate(() => {
   const dots = [...document.querySelectorAll('.nav-rail .nav-dot')].map(dot => parseFloat((dot.style.transform.match(/-?[\d.]+/) ?? [NaN])[0]));
   return { spine: svg ? paths(svg) : null, rows, width: thread.clientWidth, turns: users.length, dots, want, railShown: !!rail && !rail.hidden };
 });
-/** ゼロから描いた位置にする（筋の置き場を作り直して置き場の記憶を捨て、枝の行は毎回描き直す） */
+/** ゼロから描くときの筋の線を読む（空の置き場に差し替えて置き場の記憶を使わせず、線は受け取るだけ。枝の行は描き直す） */
 const redraw = page => page.evaluate(async () => {
   const { layoutBranchSpine } = await import('/branch-view.mjs');
   const thread = document.querySelector('#thread'), svg = thread.querySelector(':scope > .spine');
-  svg.replaceWith(svg.cloneNode(true));
-  layoutBranchSpine(thread);
+  const blank = svg.cloneNode(false);
+  svg.replaceWith(blank);
+  let scratch = null;
+  layoutBranchSpine(thread, (_, segments) => { scratch = segments; });
+  blank.replaceWith(svg);
+  return scratch;
 });
 const shape = p => JSON.stringify([p.spine, p.rows]);
 const worstDot = p => p.dots.length === p.want.length ? Number(Math.max(0, ...p.dots.map((y, i) => Math.abs(y - p.want[i]))).toFixed(2)) : Infinity;
@@ -392,8 +396,8 @@ export default async function rightPanelMotionCost({ browser, check }) {
     await stable(page);
     const verify = async (label, r, { moved = null } = {}) => {
       const settled = await railSettled(page);
-      await redraw(page);
-      const fresh = await probe(page);
+      const scratch = await redraw(page);
+      const fresh = { ...await probe(page), spine: scratch };
       check(`${label}: the spine and the branch rows equal the ones drawn from scratch at that width`, shape(settled) === shape(fresh), JSON.stringify({ width: settled.width, spine: settled.spine?.length, rows: settled.rows.length }));
       check(`${label}: the map dots sit where the turns are`, railOk(settled), JSON.stringify({ shown: settled.railShown, dots: settled.dots.length, turns: settled.turns, worst: worstDot(settled) }));
       if (r) check(`${label}: the stopped work ran once for the stop (spine passes)`, r.passes === 1, `passes=${r.passes} ${JSON.stringify({ duringMotion: r.passesMoving, moving: r.moving, still: r.still, settled: r.settled })}`);
@@ -487,8 +491,8 @@ export default async function rightPanelMotionCost({ browser, check }) {
     await waitStill(page);
     await page.waitForFunction(() => window.__cost.settled >= 1 && window.__cost.still.spine > 0, null, { timeout: 8000, polling: 'raf' });
     const other = await probe(page);
-    await redraw(page);
-    check('switching mid-motion: the new conversation draws its spine as from scratch', shape(other) === shape(await probe(page)));
+    const rescratch = await redraw(page);
+    check('switching mid-motion: the new conversation draws its spine as from scratch', shape(other) === shape({ ...await probe(page), spine: rescratch }));
     const switched = await state(page);
     if (switched.open) { await closePanel(page); await waitStill(page); }
     check('switching mid-motion: the page is not left in the moving state', !switched.moving && !switched.leaving && !switched.flier, JSON.stringify(switched));
@@ -505,8 +509,12 @@ export default async function rightPanelMotionCost({ browser, check }) {
       const { layoutBranchSpine } = await import('/branch-view.mjs');
       const paths = n => [...n.querySelectorAll('path')].map(p => p.getAttribute('d'));
       const now = paths(svg);
-      svg.replaceWith(svg.cloneNode(true)); layoutBranchSpine(thread);
-      return { now, scratch: paths(thread.querySelector('.spine')), width: thread.clientWidth };
+      const blank = svg.cloneNode(false);
+      svg.replaceWith(blank);
+      let scratch = null;
+      layoutBranchSpine(thread, (_, segments) => { scratch = segments; });
+      blank.replaceWith(svg);
+      return { now, scratch, width: thread.clientWidth };
     });
     await page.locator('#prompt').fill('ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title: '子の会話', task: 'echo:済み' } }));
     await page.locator('#send').click();

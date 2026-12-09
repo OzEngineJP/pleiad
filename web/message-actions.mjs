@@ -138,9 +138,7 @@ export function createHistoryMessageActions(dependencies) {
   const { openMessageMenu, historyBodies } = dependencies;
   const headers = new WeakMap();
   function spine() {
-    const svg = svgEl("svg", { class: "spine", "aria-hidden": "true" });
-    svg.append(svgEl("path", { d: "M20,0 L20,0" }));
-    return svg;
+    return svgEl("svg", { class: "spine", "aria-hidden": "true" });   // 線は layoutBranchSpine が引く
   }
 
   // ---------------------------------------------------------------- 発言

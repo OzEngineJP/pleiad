@@ -1430,7 +1430,7 @@ export function createThread(host) {
     for (const { anchor, entries } of rows) {
       const node = postElement(anchor.id);
       if (!node) continue;
-      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (threadId) => host.navigate({ kind: 'channel', id: S.channelId, threadId }), undefined, host.projectTool.tips);
+      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (threadId) => host.navigate({ kind: 'channel', id: S.channelId, threadId }), undefined, host.projectTool.branchRow);
       row.classList.add('th-branch');
       node.after(row);
       row.layout();
