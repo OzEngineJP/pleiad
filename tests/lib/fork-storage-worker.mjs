@@ -64,7 +64,7 @@ for (const id of ["codex", "antigravity"]) {
   const ref = /Full conversation: (.+)\nHISTORY/.exec(seen)[1];
   const transcript = JSON.parse(await fs.readFile(ref, "utf8"));
   assert.equal(transcript.messages[1].toolCalls[0].result.text.length, 90000);
-  assert.equal(transcript.messages[1].thinking, undefined);
+  assert.equal(ref, path.join(scratch, "conversations", `${child.sessionId}.json`), "引き継ぎの全体は写しではなく会話の記録のファイルを指す");
   assert.equal(transcript.presents.length, 1);
   assert(!JSON.stringify(transcript).includes("excluded amber"));
   assert(!seen.includes("excluded amber"));
