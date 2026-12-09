@@ -1178,10 +1178,11 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
 export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, desktopToken, model = 'fixture', v2 = null }) {
   const tickets = new Map();   // ticket → { tenantId, purpose }
   const completions = [];
-  const issue = (res, body) => {
-    if (body.model !== model || body.purpose !== 'conversation') return err(res, 400, 'bad_request', 'model or purpose');
+  const issue = (res, body, { proxy = false } = {}) => {
+    const purposes = proxy ? ['conversation', 'title', 'suggestions', 'compaction', 'judge', 'computer', 'voice'] : ['conversation'];
+    if (body.model !== model || !purposes.includes(body.purpose)) return err(res, 400, 'bad_request', 'model or purpose');
     const ticket = crypto.randomUUID();
-    tickets.set(ticket, { tenantId: body.tenantId, purpose: 'conversation', once: true });
+    tickets.set(ticket, { tenantId: body.tenantId, purpose: body.purpose, once: !proxy });
     return json(res, 201, { ticket, expiresAt: new Date(Date.now() + 60_000).toISOString() });
   };
   if (v2) {
@@ -1234,8 +1235,33 @@ export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, de
         body.tenantId !== runtime.tenantId || body.cloudHostId !== runtime.cloudHostId || body.generation !== runtime.generation) {
       return err(res, 401, 'unauthenticated', 'runtime identity');
     }
-    return issue(res, body);
+    return issue(res, body, { proxy: Boolean(v2) });
   });
+  // /v2/proxy: 券の tenant・用途と X-Pleiad-Tenant を照合する。応答は state.proxy に置く（v1 のパスの名前でもよい）
+  const v2Proxy = {
+    '/v2/proxy/openrouter/alpha/decisions': ['judge', 'computer'],
+    '/v2/proxy/openrouter/v1/chat/completions': ['judge', 'computer'],
+    '/v2/proxy/voice/audio/transcriptions': ['voice'],
+    '/v2/proxy/voice/audio/speech': ['voice'],
+  };
+  for (const [path, purposes] of Object.entries(v2Proxy)) {
+    plus.route('POST', path, async (req, res) => {
+      const ticket = req.headers.authorization?.replace(/^Bearer /, '');
+      const held = tickets.get(ticket);
+      const bodyText = await readBody(req);
+      let body = null;
+      try { body = JSON.parse(bodyText); } catch { /* 下で ticket_scope にする */ }
+      if (!held || !purposes.includes(held.purpose) || req.headers['x-pleiad-tenant'] !== held.tenantId || body?.model !== model) {
+        return err(res, 403, 'ticket_scope', 'model ticket scope');
+      }
+      v2 && (v2.proxyCalls ??= []).push({ path, tenantId: held.tenantId, purpose: held.purpose, body });
+      const custom = plus.state.proxy[path] ?? plus.state.proxy[path.replace('/v2/', '/v1/')];
+      if (!custom) return err(res, 404, 'not_found', 'not configured');
+      const r = typeof custom === 'function' ? await custom(req, bodyText) : custom;
+      if (Buffer.isBuffer(r.body) || r.body instanceof Uint8Array) { res.writeHead(r.status ?? 200, r.headers ?? {}); return res.end(r.body); }
+      return json(res, r.status ?? 200, r.body ?? r, r.headers ?? {});
+    });
+  }
   plus.route('POST', '/v1/chat/completions', async (req, res) => {
     const ticket = req.headers.authorization?.replace(/^Bearer /, '');
     const held = tickets.get(ticket);

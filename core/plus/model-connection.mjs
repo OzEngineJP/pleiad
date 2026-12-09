@@ -130,15 +130,19 @@ export function createPlusModelConnection({ apiBase, client, cloud = false, runt
     const { cloudHostId, generation, token } = runtime;
     if (!UUID.test(cloudHostId ?? '') || !Number.isSafeInteger(generation) || generation < 1 ||
         !/^[A-Za-z0-9_-]{43}$/.test(token ?? '')) throw new Error('Missing Plus cloud runtime configuration');
+    const purpose = billing.purpose ?? PURPOSE;
+    const source = SOURCES.has(billing.source) ? billing.source : 'conversation';
     const reply = await client.request('POST', '/v1/cloud-runtime/model-tickets', {
       ...options, auth: false, headers: { authorization: 'Bearer ' + token },
-      body: { tenantId, model, purpose: PURPOSE, cloudHostId, generation },
+      body: { tenantId, model, purpose, source, cloudHostId, generation },
     });
     if (!validTicket(reply)) throw new Error('Invalid Plus model ticket');
-    return { key: reply.ticket, headers: { 'x-pleiad-tenant': tenantId, 'x-pleiad-model-purpose': PURPOSE, 'x-request-id': randomUUID() } };
+    return { key: reply.ticket, headers: { 'x-pleiad-tenant': tenantId, 'x-pleiad-model-purpose': purpose, 'x-request-id': randomUUID() } };
   }
 
   return {
+    cloud,
+    tenantId: cloud ? runtime.tenantId ?? null : null,
     url: new URL(apiBase + '/v1/chat/completions'),
     async models(signal) {
       let rows;
