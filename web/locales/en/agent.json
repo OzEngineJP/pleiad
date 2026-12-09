@@ -2213,11 +2213,12 @@
         "trigger": "When it runs. daily (at: HH:MM, weekdaysOnly), weekly (days: 0=Sun…6=Sat, at), interval (minutes, window: { from, to }), cron (expr: 5 fields \"minute hour day month weekday\"), event (on: done / failed / waiting, scope: all or { sessionIds }; conversations of bots and routines are ignored) or webhook (hookId). Times are this PC's local time.",
         "mode": "The approval mode id the run uses (one of the bot's agent). Omit for the bot's current mode. It runs unattended, so an unanswered approval is cancelled after approvalTimeoutMin.",
         "approvalTimeoutMin": "How long to wait for an approval, in minutes (default 30). After that the turn is stopped and reported in the thread.",
+        "notify": "Which runs notify you (inbox, this PC, phone). all = every run (default), attention = only needs-checking, failed, waiting for you and @you, off = only waiting for you. Once a person writes in the thread, it notifies as usual.",
         "paused": "true to create it paused.",
         "reason": "Why it is created (shown on the approval card)."
       },
       "update": {
-        "summary": "Change a routine's name, bot, channel, prompt, trigger, mode or approval wait. Raising the frequency, strengthening the mode, widening the conversations an event trigger watches, or an AI changing the prompt needs approval.",
+        "summary": "Change a routine's name, bot, channel, prompt, trigger, mode, approval wait or notifications. Raising the frequency, strengthening the mode, widening the conversations an event trigger watches, or an AI changing the prompt or making the notifications quieter needs approval.",
         "routineId": "The routine id.",
         "name": "The new name.",
         "botId": "The id of the bot that runs it.",
@@ -2225,6 +2226,7 @@
         "prompt": "The whole new prompt (replaces the old one).",
         "mode": "The approval mode id.",
         "approvalTimeoutMin": "How long to wait for an approval, in minutes.",
+        "notify": "Which runs notify you: all, attention (needs checking, failed, waiting for you and @you) or off (waiting for you only).",
         "reason": "Why it is changed (shown on the approval card)."
       },
       "pause": {"summary": "Pause a routine (its schedule is removed; a run already going is not stopped).", "routineId": "The routine id."},

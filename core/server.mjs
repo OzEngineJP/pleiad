@@ -1400,6 +1400,7 @@ const inboxSources = createNotificationSources({
   inbox, store, viewing: sessionId => notifyPresence.showing(sessionId), titleOf: sessionId => conversationTitleOf(sessionId),
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`),
+  mentionQuiet: (channelId, threadId) => botHost?.routineNoticeQuiet({ channelId, threadId, kind: 'mention' }) ?? false,
 });
 // 新しい PC が同期の鍵を待っている（v2）: 承認を待つ申し込みがあれば、あなた待ちの行を 1 つ置く（PC の組が版）
 plusSync.onChange(({ approvals }) => {
@@ -4416,10 +4417,20 @@ const completionNotices = createCompletionNotices({
     const post = await channels.completePost({ ...address, sessionId, completedAt });
     return post ? { ...address, title, completedAt: post.completedAt } : null;
   },
+  // ルーティンの実行の完了・失敗は、ルーティンの notify で知らせを止めることがある（core/routines/notice.mjs）
+  quietOf: async (sessionId, { outcome, channelPost, bot }) => {
+    if (bot !== 'routine') return false;
+    const sb = (await store.get(sessionId).catch(() => null))?.bot;
+    if (sb?.kind !== 'routine') return false;
+    return await botHost?.routineNoticeQuiet({ routineId: sb.routineId ?? null, channelId: channelPost?.channelId ?? sb.channelId,
+      threadId: channelPost?.threadId ?? sb.threadId, kind: outcome === 'error' ? 'failed' : 'done' }) === true;
+  },
   // 落ち着いた時点で、画面が居なくてもスマホへ 1 回（委譲の子の完了は endTurn が渡さない。依頼元の完了に含む）
-  ready: ({ sessionId, outcome, completedAt, startedAt, uuid, channelPost }) => {
-    void inboxSources.completion({ sessionId, outcome, completedAt, uuid, channelPost });
+  // quiet（ルーティンの notify で止めた）なら受信箱・スマホへ出さない。イベントのトリガ（onSessionDone）は止めない
+  ready: ({ sessionId, outcome, completedAt, startedAt, uuid, channelPost, quiet }) => {
+    if (!quiet) void inboxSources.completion({ sessionId, outcome, completedAt, uuid, channelPost });
     if (channelPost) {
+      if (quiet) return;
       const { channelId, threadId, title } = channelPost;
       pushNotifier.finished({ sessionId: channelNoticeId({ channelId, threadId }), target: channelNoticeId(channelPost),
         outcome, completedAt, startedAt, title });
@@ -4431,7 +4442,7 @@ const completionNotices = createCompletionNotices({
       // スレッド・DM・ルーティンの完了は投稿の行き先を付けた上の経路で送る。
       // 隠れた会話（夜の整理・心拍）は失敗も送らない（endTurn が finished を呼ばないのでここへは来ないが、念のため）
       if (HIDDEN_BOT_KINDS.has(meta?.bot?.kind)) return;
-      if (meta?.bot && outcome !== 'error') return;
+      if (quiet || (meta?.bot && outcome !== 'error')) return;
       pushNotifier.finished({ sessionId, outcome, completedAt, startedAt, title: await conversationTitleOf(sessionId) });
     }).catch(() => {});
   },

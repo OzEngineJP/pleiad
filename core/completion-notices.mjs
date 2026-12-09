@@ -10,23 +10,30 @@ export const hasPendingChild = tasks => tasks.some(r =>
  * send は画面へ（届け先が居なければ false を返し、次に誰かがつながったとき届ける）。
  * ready は離れた端末への通知用で、画面が居るかによらず、落ち着いた時点で 1 回だけ呼ぶ。
  * info.startedAt は 30 秒未満のターンを通知から外すために ready へ渡す。info.uuid はターンの最後の発言の id で、通知の一覧の飛び先として ready へ渡す。info.bot は bot の会話の種類（sidecar の bot.kind）で、画面への completionReady に `bot` として載せる。
+ * quietOf(sessionId, { outcome, channelPost, bot }) は bot の会話の完了だけに聞く（ルーティンの notify）。true なら ready・send の出来事に quiet: true を載せる
+ * （受信箱・スマホ・この PC の知らせを出さない。投稿の確定とイベントのトリガは止めない）。
  */
-export function createCompletionNotices({ busy, send, ready = () => {}, prepareChannelPost, onChanged = () => {} }) {
+export function createCompletionNotices({ busy, send, ready = () => {}, prepareChannelPost, quietOf = null, onChanged = () => {} }) {
   const pending = new Map();
   const flush = (sessionId) => {
     const entry = pending.get(sessionId);
     if (!entry || (!entry.prepared && busy(sessionId))) return false;
-    if (entry.channelPost && !entry.prepared) {
+    const asksQuiet = Boolean(quietOf && entry.bot);
+    if ((entry.channelPost || asksQuiet) && !entry.prepared) {
       if (entry.preparing) return false;
       entry.preparing = true;
-      void prepareChannelPost(sessionId, entry.channelPost).then(post => {
+      void (async () => {
+        const post = entry.channelPost ? await prepareChannelPost(sessionId, entry.channelPost) : null;
         if (pending.get(sessionId) !== entry) return;
-        if (!post) { pending.delete(sessionId); return; }
-        entry.channelPost = post;
-        entry.completedAt = post.completedAt;
+        if (entry.channelPost && !post) { pending.delete(sessionId); return; }
+        // 止めるかを決められなくても知らせは出す
+        const quiet = asksQuiet && await Promise.resolve(quietOf(sessionId, { outcome: entry.outcome, channelPost: post, bot: entry.bot })).catch(() => false) === true;
+        if (pending.get(sessionId) !== entry) return;
+        if (post) { entry.channelPost = post; entry.completedAt = post.completedAt; }
+        entry.quiet = quiet;
         entry.prepared = true;
         deliver(sessionId, entry);
-      }).catch(() => { if (pending.get(sessionId) === entry) pending.delete(sessionId); });
+      })().catch(() => { if (pending.get(sessionId) === entry) pending.delete(sessionId); });
       return false;
     }
     return deliver(sessionId, entry);
@@ -36,6 +43,7 @@ export function createCompletionNotices({ busy, send, ready = () => {}, prepareC
     const event = {
       completedAt: entry.completedAt, outcome: entry.outcome,
       ...(entry.channelPost ? { channelPost: entry.channelPost } : {}),
+      ...(entry.quiet ? { quiet: true } : {}),
     };
     if (!entry.pushed) {
       entry.pushed = true;

@@ -129,6 +129,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *          | { kind: 'event', on: 'done'|'failed'|'waiting', scope: 'all' | { sessionIds: string[] } }
  *          | { kind: 'webhook', hookId: string },         // P3
  *   mode: string, approvalTimeoutMin: number,             // 既定 30
+ *   notify: 'all'|'attention'|'off',                      // 実行の知らせ。既定 all（core/routines/notice.mjs）
  *   paused: boolean, createdBy: Author, createdAt: number,
  *   armedAt?: number,                                     // 予定を数え始める基準の時刻（作った・再開した・トリガを変えた・発火した時刻）。取りこぼしの判定に使う
  *   last?: { at: number, runId: string, state: Post['state'], postId?: string } }} Routine */   // postId = その実行の根の投稿

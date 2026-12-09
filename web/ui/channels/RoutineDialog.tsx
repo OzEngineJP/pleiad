@@ -11,7 +11,7 @@ import { RoutineTrigger } from './RoutineTrigger';
 type Labels = {
   title: string; cancel: string; save: string; tryRun: string;
   name: string; namePlaceholder: string; state: string; trigger: string; who: string;
-  prompt: string; promptPlaceholder: string; mode: string; timeout: string;
+  prompt: string; promptPlaceholder: string; mode: string; timeout: string; notify: string;
 };
 
 type Actions = {
@@ -90,6 +90,7 @@ export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: 
       }} />],
     ['mode', labels.mode],
     ['timeout', labels.timeout],
+    ['notify', labels.notify, <><div className="row2" id="rsNotifyRow" /><p className="nt" id="rsNotifyNote" /></>],
   ] as const;
   flushSync(() => root.render(
     <Dialog label={labels.title} className="routine-sheet" dismissOutside={false} onClose={actions.dismiss}>
