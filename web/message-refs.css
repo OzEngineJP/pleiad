@@ -10,10 +10,10 @@
 .msg-refs:last-child{margin-bottom:2px}
 .m.user .body .msg-refs{margin-bottom:4px}
 
-.msg-ref{--ci-dot:var(--surface-1);display:block;box-sizing:border-box;width:min(520px,100%);padding:10px 12px 11px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);text-align:left;text-decoration:none;cursor:pointer;-webkit-touch-callout:none;touch-action:manipulation;transition:background-color var(--dur-fast),transform var(--dur-fast) var(--ease-out)}
-.m.user .msg-ref{--ci-dot:var(--surface-paper);background:var(--surface-paper)}
+.msg-ref{display:block;box-sizing:border-box;width:min(520px,100%);padding:10px 12px 11px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);text-align:left;text-decoration:none;cursor:pointer;-webkit-touch-callout:none;touch-action:manipulation;transition:background-color var(--dur-fast),transform var(--dur-fast) var(--ease-out)}
+.m.user .msg-ref{background:var(--surface-paper)}
 @media (hover:hover){
-  .post:hover .msg-ref,.post:focus-within .msg-ref{--ci-dot:var(--surface-paper);background:var(--surface-paper)}
+  .post:hover .msg-ref,.post:focus-within .msg-ref{background:var(--surface-paper)}
   .msg-refs .msg-ref:is([data-link],.ext):hover{background:var(--surface-sel)}
 }
 .msg-ref:is([data-link],.ext):active{transform:scale(.985)}
@@ -29,7 +29,14 @@
 .ref-head .ref-time+.ref-src::before,.ref-head .ref-name+.ref-src::before{content:"· "}
 svg.ci{width:.95em;height:.95em;vertical-align:-.12em;margin-right:.22em;flex:none}
 svg.ci .sf-body{fill:currentColor}
-svg.ci .sf-dot{fill:var(--ci-dot,var(--surface-paper))}
+/* チャンネルの印の点は、置いた面の色で抜く */
+svg.ci .sf-dot{fill:var(--surface-paper)}
+.msg-ref svg.ci .sf-dot{fill:var(--surface-1)}
+.m.user .msg-ref svg.ci .sf-dot{fill:var(--surface-paper)}
+@media (hover:hover){
+  .post:hover .msg-ref svg.ci .sf-dot,.post:focus-within .msg-ref svg.ci .sf-dot{fill:var(--surface-paper)}
+  .msg-refs .msg-ref:is([data-link],.ext):hover svg.ci .sf-dot{fill:var(--surface-sel)}
+}
 
 .ref-body{margin-top:4px;font-size:var(--fs-body);line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden}
 .msg-ref.open .ref-body{display:block;-webkit-line-clamp:unset;line-clamp:none}
@@ -74,7 +81,6 @@ svg.ci .sf-dot{fill:var(--ci-dot,var(--surface-paper))}
 .ref-mini.st svg.i{width:15px;height:15px}
 .ref-mini.arrive{animation:ref-in var(--dur) var(--ease-out)}
 .ref-mini.st .gone{font-style:italic}
-.md-att-up:has(.ref-mini){--ci-dot:var(--surface-paper)}
 /* 札の置き場（web/composer/ref-preview.mjs）: 入力欄の行の間の飾り。余白・✕ の出方・出入りの動きは .md-b.md-att と同じ */
 .md-ref-pv{display:block;margin:4px 0;-webkit-user-select:none;user-select:none;border-radius:var(--r-s);cursor:default;white-space:normal}
 .md-ref-pv+.md-ref-pv{margin-top:0}

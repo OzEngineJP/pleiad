@@ -57,25 +57,37 @@ export default async function (t) {
     && !menu('human').some(item => item.label === '不適切な AI の内容を報告')
     && !menu('system').some(item => item.label === '不適切な AI の内容を報告'));
   // 右クリックのメニューの項目は、左の絵を持つ（絵だけ欠けると、文字の左が空いたまま出る）
-  const rows = (items) => items.filter(item => !item.sep);
+  const rows = (items) => items.filter(item => !item.sep && !item.tools);
+  const tools = (items) => items.find(item => item.tools)?.tools ?? [];
   const drawn = (items) => rows(items).every(item => typeof item.icon === 'string' && item.icon.startsWith('<svg') && !/<(circle|rect|line|polyline)/.test(item.icon));
   const everyPlan = [{ kind: 'user', source: true }, { kind: 'ai' }, { kind: 'cmd', shell: true }];
   t.ok("発言のメニューの並びの全項目に絵がある", everyPlan.every(args => messageMenuPlan(args).filter(p => !p.sep).every(p => typeof p.icon === 'string' && p.icon.includes('<path'))));
   const withActions = (kind) => postMenu({ post: { author: { kind }, text: 'private content' }, t: (key) => key, name: 'me', time: '', react: () => {},
     reply: () => {}, source: () => {}, fork: () => {}, edit: () => {}, resend: () => {} }).items;
-  t.ok("Channels の投稿のメニュー（返信・コピー・分岐・編集・再送信・原文・報告・リアクション）の全行に絵がある（Menu が描ける path だけ）",
+  t.ok("Channels の投稿のメニュー（返信・リンクをコピー・コピー・分岐・編集・再送信・原文・報告）の全行に絵がある（Menu が描ける path だけ）",
     ['human', 'bot'].every(kind => rows(withActions(kind)).length >= 4 && drawn(withActions(kind))));
-  t.ok("返信・リアクションの絵は投稿の道具と同じ形", (() => {
-    const items = rows(withActions('human'));
-    return items[0].icon === replyIcon && items.at(-1).icon === reactIcon && items[0].icon.includes(REPLY_PATH)
-      && REACT_PATHS.every(d => items.at(-1).icon.includes(d));
+  t.ok("頭は絵文字の列（よく使う 5 つ ＋ ほかの絵文字）、続いて返信・リンクをコピー", (() => {
+    const items = withActions('human');
+    const row = tools(items);
+    return Boolean(items[0].tools) && row.length === 6 && row.at(-1).icon === reactIcon
+      && rows(items)[0].label === 'channels:feed.reply' && rows(items)[1].label === 'リンクをコピー';
   })());
+  t.ok("返信・リアクションの絵は投稿の道具と同じ形", (() => {
+    const items = withActions('human');
+    const reply = rows(items)[0].icon, react = tools(items).at(-1).icon;
+    return reply === replyIcon && reply.includes(REPLY_PATH) && REACT_PATHS.every(d => react.includes(d));
+  })());
+  t.ok("絵文字を付けられない所は、絵文字の列を隠さずに無効で出す",
+    tools(withActions('human')).every(item => item.disabled === true && item.title) && tools(postMenu({ post: { author: { kind: 'human' } }, t: (key) => key, name: '', time: '', react: () => {}, pick: () => {} }).items).every(item => !item.disabled));
+  t.ok("リンクにできない投稿（場所が分からない）は、リンクをコピーを隠さずに無効にする",
+    rows(withActions('human'))[1].disabled === true && rows(postMenu({ post: { id: 'p', channelId: 'c', author: { kind: 'human' } }, t: (key) => key, name: '', time: '', react: () => {}, reply: () => {} }).items)[1].disabled !== true);
   t.ok("コピーの絵は共通のコピーの絵", messageMenuPlan({ kind: 'user' })[0].icon === copyIcon);
   t.ok("コピーの印は 1.2 秒", COPIED_MS === 1200);
 
   // ---- 右クリック・キーボード
   const listeners = {};
-  const root = { addEventListener: (type, fn) => { listeners[type] = fn; } };
+  // 同じ種類の受け口が複数（長押しの手応えの後始末も contextmenu を聞く）あるので、つないで全部呼ぶ
+  const root = { addEventListener: (type, fn) => { const prev = listeners[type]; listeners[type] = prev ? (e) => { prev(e); fn(e); } : fn; } };
   const m = node("div", ["m"], null);
   const body = node("div", ["body"], m);
   const link = node("a", [], body);

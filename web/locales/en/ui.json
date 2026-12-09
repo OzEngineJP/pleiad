@@ -2678,7 +2678,6 @@
       "reportBody": "Describe the problematic response, which AI CLI produced it, and why it is concerning. Include only the excerpts you choose to share. Remove personal information, credentials, and private project data before submitting. Pleiad does not attach conversation content automatically.",
       "copied": "Copied",
       "more": "Message actions",
-      "sentAt": "Sent at {{time}}",
       "sourceFor": "Which agent received it",
       "sourceTitle": "What was sent to the agent",
       "editResend": "Edit and resend",
