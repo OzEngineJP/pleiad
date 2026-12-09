@@ -12,6 +12,7 @@ import { randomId, el } from '../../dom.mjs';
 import { createConversationSheet, conversationMenuItems, menuMeter, contextMetrics } from '../../conversation-usage.mjs';
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
+import { setShown } from '../../motion.mjs';
 
 export function createConversationPanels(dependencies) {
   const {
@@ -389,7 +390,12 @@ export function createConversationPanels(dependencies) {
         // 近道（Ctrl+Shift+B）は最前面の面に効かせる: 作業のダイアログだけが開いている間はこちら、主の側は dialog[open] で止まる
         blocked: () => frame.browserShortcutBlocked($('workDialog')) });
       // 「…」は主と同じく 700px 以下で、隠れたパネルの入口を持つ
-      modalEntry = entry && { ...entry, paint() { entry.paint(); workMore.hidden = !entry.available(); } };
+      modalEntry = entry && { ...entry, paint() {
+        entry.paint();
+        // paint は何度も呼ばれる。出入りが変わるときだけ動かす（出ているものを出し直して、毎回ちらつかせない）
+        const shown = Boolean(entry.available());
+        if (workMore.hidden === shown) void setShown(workMore, shown, { kind: 'fast' });
+      } };
       workMore.onclick = () => {
         if (contextMenu.isOpenFor(workMore)) return contextMenu.close(true);
         const id = modalPaneTarget(); if (!id) return;
