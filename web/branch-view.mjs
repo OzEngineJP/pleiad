@@ -10,8 +10,9 @@ export function forkPending(button) {
   const timer = setTimeout(() => {
     const label = t('pending.creatingBranch');
     const mark = runMark(label);
-    if (button.classList.contains('who-btn')) button.replaceChildren(mark);
-    else button.replaceChildren(mark, label);
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', label);
+    button.replaceChildren(mark);
   }, 150);
   return () => {
     clearTimeout(timer);

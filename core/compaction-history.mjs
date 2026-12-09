@@ -42,6 +42,25 @@ export function mergeCompactionHistory(nativeEntries = [], savedEntries = []) {
 }
 
 /**
+ * 開く返答（loadSession の lazySummary）用に、区切りから要約の本文を外す。要約を持つ区切りには hasSummary: true を残す
+ * （画面は「要約を表示」を開いたときに GET /compaction-summary から本文を取る）。要約は 1 件が数十 KB あり、区切りの多い会話では返答が数 MB になるため。
+ * 要約を持たない区切りは同じものを返す（hasSummary も付けない）
+ */
+export function withoutSummaries(compactions = []) {
+  return compactions.map(entry => {
+    if (typeof entry?.summary !== 'string' || !entry.summary) return entry;
+    const { summary, ...rest } = entry;
+    return { ...rest, hasSummary: true };
+  });
+}
+
+/** 区切りの id で要約の本文を 1 つ探す（無ければ null） */
+export function summaryOf(compactions = [], id) {
+  const entry = compactions.find(item => item?.id === id);
+  return typeof entry?.summary === 'string' && entry.summary ? entry.summary : null;
+}
+
+/**
  * 圧縮の要約の発言（core/system-messages.mjs の kind: 'compactSummary'）を区切りに入れる。
  * 区切りの uuid が分かれば（transcript の印）それに、分からなければ区切りの直後（前後 2 分）の要約とみなす。
  * 合う区切りが無い（CLI の自動圧縮を保存分で読んだなど）ときは、要約から自動の区切りを作る。

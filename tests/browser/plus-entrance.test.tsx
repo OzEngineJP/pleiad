@@ -13,7 +13,7 @@ const translate = (key: string) => key.split('.').reduce<any>((value, part) => v
 test('each entrance kind shows the old screen wording; the login button and the back link appear only where they apply', () => {
   const login = async () => {};
   const messages: [EntranceScreen, string, { button: boolean; back: boolean }][] = [
-    [{ kind: 'loading' }, '読み込み中…', { button: false, back: false }],
+    [{ kind: 'loading' }, '', { button: false, back: false }],
     [{ kind: 'login', login }, 'Pleiad Plus にログイン', { button: true, back: false }],
     [{ kind: 'expired', login }, 'セッションの期限が切れました。もう一度ログインしてください。', { button: true, back: false }],
     [{ kind: 'join', login }, '組織のシングルサインオンでログイン', { button: true, back: false }],
@@ -27,7 +27,9 @@ test('each entrance kind shows the old screen wording; the login button and the 
   for (const [entrance, message, shown] of messages) {
     const view = render(<PlusEntrance screen={entrance} translate={translate} />);
     expect(screen.getByRole('heading').textContent).toBe('Pleiad');
-    expect(screen.getByRole('status').textContent).toBe(message);
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe(message);
+    if (entrance.kind === 'loading') expect(status.getAttribute('aria-label')).toBe('読み込み中…');
     expect(Boolean(screen.queryByRole('button'))).toBe(shown.button);
     expect(Boolean(screen.queryByRole('link'))).toBe(shown.back);
     if (shown.back) expect(screen.getByRole('link').getAttribute('href')).toBe('/');
@@ -55,10 +57,10 @@ test('mountPlusEntrance overlays the body, hides the rest while open, and a new 
   show({ kind: 'loading' });
   expect(host.hidden).toBe(false);
   expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(true);
-  expect(host.textContent).toContain('読み込み中…');
+  expect(host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('読み込み中…');
   show({ kind: 'inviteOnly' });
   expect(host.textContent).toContain('Pleiad Plus は招待制です');
-  expect(host.textContent).not.toContain('読み込み中…');
+  expect(host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBeNull();
   show(null);
   expect(host.hidden).toBe(true);
   expect(document.documentElement.classList.contains('plus-entrance-open')).toBe(false);

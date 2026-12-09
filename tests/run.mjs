@@ -987,6 +987,8 @@ const SUITES = [
   // ツール呼び出しの入力（input）の大きい文字列も、窓では頭だけの印にして運ぶ: 印の形・古い頼みは全文・差分と遡りの署名・開いたら /tool-input で全文
   './unit/tool-input-lazy.mjs',
   './unit/server-tool-input.mjs',
+  // 圧縮の区切りの要約の本文も、開く返答では運ばない（lazySummary）: 区切りは hasSummary の印だけ・開いたら /compaction-summary で本文
+  './unit/server-compaction-summary.mjs',
   // 返答の本文は 1 コマに 1 回だけ描く・流れの終わりでは描き切る・会話を切り替えたら別の会話へ描かない
   './unit/stream-frames.mjs',
   // 流れている返事は変わったブロックだけ描き直す（終わりの DOM は全文と同じ・確定したブロックは作り直さない・コピーの操作は確定してから）
@@ -1060,6 +1062,8 @@ const SUITES = [
   './unit/main-head-icons.mjs',
   // 多言語対応。翻訳漏れの lint（直書きの日本語のラチェット・辞書の揃い）と、言語の解決・書式・setPref locale
   './unit/i18n-lint.mjs',
+  // 待ちの文言（「読み込み中…」「〜しています」）を新しく増やさない lint
+  './unit/wait-text-lint.mjs',
   './unit/i18n.mjs',
   // core・desktop の文言の言語切り替えと、保存される文言（変更の理由・添付の見出し・既定のタイトル）
   './unit/i18n-server.mjs',
@@ -1473,6 +1477,8 @@ const SUITES = [
   // 通知の一覧（ベルのボタン）: 重複しない・見ている会話は既読・既読の整合・あなた待ちの決着・再起動で残る・上限・削除で消える・出来事から作る規則
   // 会話の ToDo: 保存・操作・会話の削除で消える・形式 3 → 4 の移行
   './unit/session-todos.mjs',
+  // ToDo の題と本文: 本文から作る題・題は external.title に足すだけ（形式 8 のまま）・前の版との行き来・字数の上限なし・origin・返事待ち
+  './unit/todo-title.mjs',
   './unit/workspace-data.mjs',
   // この PC のページ: サインインなしの個人のワークスペース・AI の読み書き・組織の会話での拒否・Plus との移動（途中の失敗・やり直し・読むだけ）
   './unit/workspace-local-pages.mjs',

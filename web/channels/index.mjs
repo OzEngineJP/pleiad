@@ -3,7 +3,7 @@ import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
 import { el } from '../dom.mjs';
 import { removeChannelDrafts } from './ch-drafts.mjs';
-import { createSessionTodo } from '../session-todo.mjs';
+import { createSessionTodo, originTitle } from '../session-todo.mjs';
 import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
@@ -365,7 +365,7 @@ export function mountClientChannels(ports) {
     createBotOnboarding, createChannelPosts, createComposerNotices,
     createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer,
     mountTodoControls, mountTodoRow,
-    createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
+    createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoPage, mountTodoEdges,
     mountTodoMap, mountTodoStack,
     transport, $, sessionStore, initialNativeRoute, nativeNavigation,
     voiceUi, channelActions, renderOutbox, narrowView, setDrawer, state,
@@ -474,7 +474,13 @@ export function mountClientChannels(ports) {
     // ToDo（スレッド・DM の頭。web/channels/thread.mjs・feed.mjs）: Chats の会話と同じ部品を、頭・面・入口だけ替えて作る。道具は後から読む（この下の定義より先に呼ばれるので、関数で包む）
     todo: (o) => {
       const inst = createSessionTodo({
-        mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountRename: mountTodoRename, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
+        mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountPage: mountTodoPage, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
+        // 作った会話（ページの「作った会話」・bot の行の「スレッド名 ↗」）: bot のスレッドの会話はそのスレッドへ、それ以外は Chats の会話を開く
+        openSession: (sessionId) => {
+          const bot = state.sessions?.find(s => s.id === sessionId)?.bot;
+          return nativeNavigation.open(bot?.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { sessionId });
+        },
+        sessionTitle: (sessionId) => originTitle(state, sessionId),
         ...o,
         invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
         // 要素の無い呼び出しは Chats の今の会話に落ちるので、右クリックのメニューと同じく ToDo が開いている会話を渡す

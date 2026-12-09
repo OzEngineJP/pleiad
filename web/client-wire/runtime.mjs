@@ -3,7 +3,7 @@
 import { createHistoryElements } from '../conversation-presentation.mjs';
 import { notify } from '../file-actions.mjs';
 import { browserEmbedded, installHostDownloads } from '../remote/browser-view.mjs';
-import { createTodoMenu, createWorkDetailHeadPresentation, createWorkListPresentation, mountContextMeterMenu, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, mountWorkDialog } from '../generated/react.mjs';
+import { createTodoMenu, createWorkDetailHeadPresentation, createWorkListPresentation, mountContextMeterMenu, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoPage, mountTodoRow, mountTodoStack, mountTodoTabs, mountWorkDialog } from '../generated/react.mjs';
 import { createClientWorkSupport } from '../work-side.mjs';
 import { createConversationReadState } from '../unread.mjs';
 import { initializeSidebarButtons } from '../sidebar-drawer.mjs';
@@ -84,7 +84,7 @@ export function wireRuntime() {
     mountTodoControls,
     mountTodoEdges,
     mountTodoMap,
-    mountTodoRename,
+    mountTodoPage,
     mountTodoRow,
     mountTodoStack,
     mountTodoTabs,
@@ -110,6 +110,7 @@ export function wireRuntime() {
     get runtime() { return app.runtime; },
     get saveReceipts() { return app.saveReceipts; },
     get schedules() { return app.schedules; },
+    get select() { return app.select; },
     get sendingIds() { return app.sendingIds; },
     get settingsWrites() { return app.settingsWrites; },
     get settleReceipt() { return app.settleReceipt; },

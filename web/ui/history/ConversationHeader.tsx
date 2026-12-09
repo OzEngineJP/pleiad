@@ -91,7 +91,8 @@ export function ConversationHeader({ store, header, subtitle, actions, translati
       <Button id={ids.todo} className={todo.expanded ? 'btn btn-icon on' : 'btn btn-icon'} hidden={todo.hidden}
         aria-expanded={todo.expanded} aria-label={todoLabel} title={todoLabel} onClick={actions.todo}>
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7l2.2 2.2L9.5 5M13 7.5h7.5M3.5 16.5l2.2 2.2 3.8-4.2M13 17h7.5" /></svg>
-        <span className="entry-dot" hidden={!todo.unread} />
+        <span className="entry-dot" hidden={!todo.unread || todo.mark} />
+        {todo.mark && <span className="entry-mark" aria-hidden="true">◆</span>}
       </Button>
       <Button id={ids.toc} className="btn btn-icon" hidden={toc.hidden} aria-controls="filePreview"
         aria-expanded={toc.expanded} aria-keyshortcuts="Control+F" data-shortcut="F" aria-label={tocLabel} title={tocLabel}

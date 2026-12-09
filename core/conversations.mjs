@@ -494,6 +494,34 @@ function copyRows(value) {
   return out;
 }
 
+/**
+ * 記録に残る、今のネイティブの読みがもう返さない近似の行のうち、読みの行に中身が全部含まれるものの uuid（読み出しで落とす。記録は書き換えない）。
+ * 圧縮の前の返答を読めるようにする前（#612 より前）の取り込みは、保存した区間のツール呼び出しを 1 つの assistant 行に連ねて記録していた。
+ * 今の読みは区間を元の順の行に戻すので、その行が重複として並ぶ。ツール呼び出しの id が全部、今の読みの別の行にあり、本文・思考が
+ * 無いか今の読みの返答に含まれるものだけを、同じものとみなす（ネイティブが捨てて今は読めない行は、id が読みに無いので残る）。
+ * recent は全体の読み（末尾だけの読みでは使わない）。rawOf は記録の uuid → ネイティブの uuid（ネイティブの行でなければ null）
+ */
+export function coveredRowIds(rows, recent, rawOf) {
+  const fresh = new Set(recent.map(m => m.uuid).filter(Boolean));
+  const calls = new Set(), texts = [], thoughts = [];
+  for (const m of recent) {
+    for (const call of m.toolCalls ?? []) if (call?.id) calls.add(call.id);
+    if (m.role === "assistant" && m.text) texts.push(m.text);
+    if (m.role === "assistant" && m.thinking) thoughts.push(m.thinking);
+  }
+  const dropped = new Set();
+  for (const m of rows) {
+    if (m.role !== "assistant" || m.kind || !m.uuid || !m.toolCalls?.length) continue;
+    const raw = rawOf(m.uuid);
+    if (!raw || fresh.has(raw)) continue;
+    if (!m.toolCalls.every(call => call?.id && calls.has(call.id))) continue;
+    if (m.text && !texts.some(text => text.includes(m.text))) continue;
+    if (m.thinking && !thoughts.some(text => text.includes(m.thinking))) continue;
+    dropped.add(m.uuid);
+  }
+  return dropped;
+}
+
 // 同じ発言の候補（前から順の通し番号）のうち、まだ使っていない最初の番号。無ければ -1。used は増えるだけなので、各候補の先頭は戻らない
 function firstUnused(used, ...lists) {
   let best = -1;
@@ -926,6 +954,7 @@ export function wrapBackend(native) {
     }
     // 読み方（core/load-timing.mjs の read.<tail|full|saved>）。ネイティブを読まない会話は saved
     if (!r.nativeId) options?.timing?.('read.saved', 0);
+    let whole = null;   // 全体を読んだときの行（記録の近似の重複を落とす元）
     if (r.nativeId) {
       const mark = await pendingMark(id, r.nativeId);
       const nativeStart = performance.now();
@@ -949,6 +978,7 @@ export function wrapBackend(native) {
         }
         return [];
       }
+      if (!read.from && recent.length) whole = recent;
       if (recent.length) {
         const start = performance.now();
         mergeMessages(r, recent, native.id);
@@ -969,7 +999,14 @@ export function wrapBackend(native) {
     // 保存分には、見分けを足す前に保存したシステム側の行（圧縮の要約・コマンドの行・中断など）が生のまま残っている。
     // 読むたびに文面で見分ける（core/system-messages.mjs。kind の付いた発言は触らない）
     const preparing = performance.now();
-    const messages = classifySystemMessages(copyRows(r.messages));
+    let shown = r.messages;
+    if (whole && native.id === 'claude') {
+      const dropped = coveredRowIds(shown, whole, executionMessageIds(r, native.id));
+      if (dropped.size) shown = shown.filter(m => !dropped.has(m.uuid));
+    }
+    const copied = copyRows(shown);
+    options?.timing?.('conversation.copy', performance.now() - preparing);
+    const messages = classifySystemMessages(copied);
     if (!options?.fullResults) for (const m of messages) for (const call of m.toolCalls ?? []) {
       if (call.result) call.result = cutToolResult(call.name, call.result, t("conversations.truncated"));
     }

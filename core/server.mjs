@@ -101,7 +101,7 @@ import { createCompactionScheduler, idleCompactionGuards } from './compaction-sc
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
-import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
+import { mergeCompactionHistory, attachCompactSummaries, withoutSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
 import { createSessionList, eventForDesktop, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
@@ -1487,6 +1487,7 @@ const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTa
     }
     if (scope.kind === 'bot') emitGlobal({ type: 'todosChanged', botId: scope.id, scopeKind: 'bot', scopeId: scope.id, rev, items, changed, by });
     if (scope.kind === 'list') emitGlobal({ type: 'todoListChanged', listId: scope.id, rev });
+    if (scope.kind !== 'list') scheduleTodoWaits();
   } });
 const inboxSources = createNotificationSources({
   // 最初から既読で載せるのは、その会話を描き終えて見ている画面があるときだけ（読み込みに失敗した画面には映っていない）
@@ -1494,6 +1495,42 @@ const inboxSources = createNotificationSources({
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`),
 });
+// ToDo の人の返事待ち（external.humanWaiting。委譲の承認待ちは含まない）。脇の「◆ 回答待ち」・会話の頭の ◆・ベルの「あなた待ち」の材料。
+// ToDo を書くたびに少し待って集め直し、通知の一覧の行をそろえ、画面へは全部の項目を 1 つの写し（todoWaits）で配る。
+// 項目の題・本文は載せない（画面は sessionIds と botId で印を決める。題は開いている会話の ToDo のパネルが持つ）
+let todoWaitItems = [];
+let todoWaitTimer = null;
+// 続けて書かれた ToDo（1 回の todos.add・update で何件も変わる）を 1 回の集め直しにまとめる間
+const TODO_WAITS_COALESCE_MS = 120;
+function refreshTodoWaits() {
+  let waits;
+  try { waits = sessionTodos.humanWaits(); } catch (e) { console.error(`  todo waits: ${e.message}`); return; }
+  void inboxSources.todoWaits(waits);
+  const next = waits.map(w => ({ itemId: w.id, scopeKind: w.scope.kind, scopeId: w.scope.id, sessionIds: w.sessionIds, ...(w.scope.kind === 'bot' ? { botId: w.scope.id } : {}) }));
+  if (JSON.stringify(next) === JSON.stringify(todoWaitItems)) return;
+  todoWaitItems = next;
+  for (const ws of runtime.sockets) void sendTodoWaits(ws).catch(() => {});
+}
+function scheduleTodoWaits() {
+  clearTimeout(todoWaitTimer);
+  todoWaitTimer = setTimeout(refreshTodoWaits, TODO_WAITS_COALESCE_MS);
+  todoWaitTimer.unref?.();
+}
+/** 1 つの接続へ今の写しを送る。会話だけの範囲（'conversation'）のブラウザー版の窓には、見てよい会話の分だけ（bot の持ち主は外す） */
+async function sendTodoWaits(ws) {
+  if (ws.readyState !== ws.OPEN) return;
+  const scope = browserConnections.get(ws);
+  let items = todoWaitItems;
+  if (scope && browserLevel(scope) !== 'remote') {
+    items = (await Promise.all(items.map(async ({ botId, ...it }) => {
+      const visible = await Promise.all(it.sessionIds.map(id => browserCanUseSession(scope, id).catch(() => false)));
+      const sessionIds = it.sessionIds.filter((_, i) => visible[i]);
+      return sessionIds.length ? { ...it, sessionIds } : null;
+    }))).filter(Boolean);
+  }
+  if (ws.readyState !== ws.OPEN || browserConnections.get(ws) !== scope) return;
+  ws.send(secretMasker.json(JSON.stringify({ kind: P.EVENT, event: { type: 'todoWaits', items } })));
+}
 // 新しい PC が同期の鍵を待っている（v2）: 承認を待つ申し込みがあれば、あなた待ちの行を 1 つ置く（PC の組が版）
 plusSync.onChange(({ approvals }) => {
   try {
@@ -3811,6 +3848,35 @@ handleRequest = async (req, res) => {
       const headers = { 'content-type':'application/json; charset=utf-8', 'cache-control': waiting ? 'private, no-store' : 'private, max-age=31536000, immutable', 'x-content-type-options':'nosniff',
         'content-security-policy':"sandbox; default-src 'none'", vary:'Accept-Encoding' };
       // 数 MiB の文字列は縮むので、受け手が gzip を受けるなら縮めて返す（中継越しの画面に効く。core/bulk-replies.mjs と同じ）
+      if (/\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''))) { buf = await gzipAsync(buf, { level: 6 }); headers['content-encoding'] = 'gzip'; }
+      res.writeHead(200, { ...headers, 'content-length':buf.length });
+      return res.end(req.method === 'HEAD' ? undefined : buf);
+    }
+    // 圧縮の区切りの要約の本文を 1 件ずつ返す。loadSession は（lazySummary の頼みには）本文を運ばず（hasSummary の印だけ）、
+    // 画面は「要約を表示」を開いたときだけここから取る。区切りの id は loadSession の compactions[].id。
+    // 要約は記録に書かれた後に変わらないので、見つかった本文は長く覚えさせてよい（見つからない 404 は覚えさせない）。画面の外では実行されない形（nosniff・sandbox）で、文字のまま返す
+    if (url.pathname === '/compaction-summary') {
+      const sessionId = url.searchParams.get('sessionId'), id = url.searchParams.get('id');
+      const valid = Boolean(sessionId) && Boolean(id) && id.length <= 512;
+      let found = null;
+      if (valid) {
+        try {
+          const backend = await resolveBackendForSession(sessionId).catch(() => null);
+          if (backend && !(await isInternalSessionId(sessionId))) {
+            const { compactSummaries } = await history.loadTranscript(sessionId, backend);
+            const nativeCompactions = backend.getCompactions ? await backend.getCompactions(sessionId).catch(() => []) : [];
+            const savedCompactions = await store.getCompactions(sessionId);
+            found = summaryOf(attachCompactSummaries(compactSummaries, mergeCompactionHistory(nativeCompactions, savedCompactions)), id);
+          }
+        } catch { found = null; }
+      }
+      if (found === null) {
+        res.writeHead(valid ? 404 : 400, { 'content-type':'text/plain; charset=utf-8', 'cache-control':'private, no-store', 'x-content-type-options':'nosniff' });
+        return res.end('not found');
+      }
+      let buf = Buffer.from(found, 'utf8');
+      const headers = { 'content-type':'text/plain; charset=utf-8', 'cache-control':'private, max-age=31536000, immutable', 'x-content-type-options':'nosniff',
+        'content-security-policy':"sandbox; default-src 'none'", vary:'Accept-Encoding' };
       if (/\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''))) { buf = await gzipAsync(buf, { level: 6 }); headers['content-encoding'] = 'gzip'; }
       res.writeHead(200, { ...headers, 'content-length':buf.length });
       return res.end(req.method === 'HEAD' ? undefined : buf);
@@ -10023,6 +10089,8 @@ try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.
     ...[...restoringAgentDecisions.values()].map(item => item.cardId)] }); } catch (e) { console.error('  通知の一覧: あなた待ちを決着させられなかった:', String(e?.message ?? e)); }
 // 前の版の、同期で届いた変更の受け入れ待ちの行（受け入れ待ちはもう無い）。残っていれば消す
 try { inbox.standing('syncInbox', null); } catch (e) { console.error(`  notifications: ${e.message}`); }
+// ToDo の人の返事待ちは ToDo の表が正本（起動時の決着から外してある）。今の返事待ちに通知の行と画面の印をそろえる
+refreshTodoWaits();
 // 親が走っている・裏の作業が残っている・送信待ちがあるときは完了通知を送らない（docs/specs/host.md「完了通知」）
 const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
 // bot の会話が使用量の上限で休んでいる枠に乗っているときも渡さない（新しいターンを始めても上限の 1 文で終わるだけ。Issue #329）。
@@ -13538,6 +13606,7 @@ wss.on("connection", (ws, req) => {
   waitingConnections.set(ws, { id: crypto.randomUUID(), sent: -1, visible: new Set() });
   deliverWaiting(ws);
   if (!browserScope || browserRemote) notifyWaiting(ws, browserScope);
+  void sendTodoWaits(ws).catch(() => {});
   // エージェントのブラウザー（PC の Chrome）への接続の今の状態。ホストの PC の画面だけ（リモートの端末へは送らない）
   if (local) hostScreens.add(ws);
   if (chromeConnection && local) ws.send(JSON.stringify(chromeBrowserFrame(chromeConnection.state())));
@@ -14388,7 +14457,10 @@ wss.on("connection", (ws, req) => {
             const nativeCompactions = backend.getCompactions ? await timing.run('compactions', () => backend.getCompactions(sessionId).catch(() => [])) : [];
             const savedCompactions = await store.getCompactions(sessionId);
             // 圧縮の要約は発言として出さず、区切りの「要約を表示」に入れる
-            const compactions = attachCompactSummaries(compactSummaries, mergeCompactionHistory(nativeCompactions, savedCompactions));
+            const allCompactions = attachCompactSummaries(compactSummaries, mergeCompactionHistory(nativeCompactions, savedCompactions));
+            // lazySummary を付けた頼み（今の画面）には要約の本文を載せない。区切りの多い会話では要約だけで数 MB になる。
+            // 「要約を表示」を開いたときに GET /compaction-summary から取る。付けない頼み（古い画面）は今までどおり本文つき
+            const compactions = msg.args?.lazySummary === true ? withoutSummaries(allCompactions) : allCompactions;
             // 外で作った会話を Pleiad で続けた所（画面は「ここから Pleiad で続けています」を差す）
             const handoff = backend.handoffOf ? await timing.run('handoff', () => backend.handoffOf(sessionId).catch(() => null)) : null;
             const compactionData = { deletedBot: sidecar.deletedBot ?? null, compactions, contextWindow: read.turn?.contextWindow ?? sidecar.contextWindow ?? null,

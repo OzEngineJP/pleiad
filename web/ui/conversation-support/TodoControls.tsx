@@ -2,17 +2,20 @@ import { createPortal, flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import type { SurfaceRoot } from '../components/MessageOverlays';
+import { TodoArtifacts, type ArtifactsView } from './TodoArtifacts';
 
-type Hosts = { empty: HTMLElement; zoom: HTMLElement; add: HTMLElement; fold: HTMLElement };
+type Hosts = { empty: HTMLElement; zoom: HTMLElement; add: HTMLElement; fold: HTMLElement; arts?: HTMLElement };
 type Translate = (key: string) => string;
 
+/** Draws the ToDo head and its portals; the returned function draws the deliverables view at the end of hosts.arts (null clears it). */
 export function mountTodoControls(root: SurfaceRoot, hosts: Hosts, t: Translate) {
-  flushSync(() => root.render(<>
+  const render = (arts: ArtifactsView | null) => flushSync(() => root.render(<>
     <div className="td-ttl"><b>{t('todo.title')}</b><span className="td-count" /></div>
     <span className="sp" />
     <span className="seg td-seg" role="group" aria-label={t('todo.view.label')} hidden>
       <Button data-v="flow">{t('todo.view.flow')}</Button>
       <Button data-v="list">{t('todo.view.list')}</Button>
+      <Button data-v="links">{t('todo.links.title')}</Button>
     </span>
     <Button className="td-edit" aria-label={t('todo.edit')} title={t('todo.edit')} aria-pressed={false}>
       <span className="ic"><svg className="i" viewBox="0 0 16 16" style={{ strokeWidth: 1.1 }} aria-hidden="true">
@@ -34,5 +37,8 @@ export function mountTodoControls(root: SurfaceRoot, hosts: Hosts, t: Translate)
       </form>
     </div>, hosts.add)}
     {createPortal(<Button className="td-fold" hidden>{t('todo.fold')}</Button>, hosts.fold)}
+    {hosts.arts && arts ? createPortal(<TodoArtifacts view={arts} />, hosts.arts) : null}
   </>));
+  render(null);
+  return render;
 }

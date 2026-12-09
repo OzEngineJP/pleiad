@@ -759,6 +759,31 @@ test('the compaction boundary shows the token change, summary and failure retry'
   expect(retry).toHaveBeenCalledTimes(1);
 });
 
+test('the compaction boundary fetches a summary that the open reply left out only when it is opened', async () => {
+  const fetchMock = vi.fn(async () => ({ ok: true, text: async () => 'the summary body' }));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    const entry = { id: 'boundary-lazy', phase: 'complete', trigger: 'auto', hasSummary: true } as const;
+    const view = render(<CompactionBoundary entry={entry} sessionId="session-lazy" />);
+    // 閉じている間は取らない（開く返答に本文は無い）。待ちの文字は出さない
+    expect(fetchMock).not.toHaveBeenCalled();
+    const details = view.getByText(t('compaction.showSummary')).closest('details') as HTMLDetailsElement;
+    expect(details.querySelector('.summary-body')).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(await view.findByText('the summary body')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((fetchMock.mock.calls[0] as unknown[])[0]).toBe('/compaction-summary?sessionId=session-lazy&id=boundary-lazy');
+    // 描き直し（開いたまま作り直す）でも同じ区切りは取り直さない
+    view.unmount();
+    const again = render(<CompactionBoundary entry={entry} sessionId="session-lazy" open />);
+    expect(await again.findByText('the summary body')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test.each([
   { reason: 'login', state: 'asked', message: '**sign in**' },
   { reason: 'connect', state: 'setup', enable: true },

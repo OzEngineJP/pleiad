@@ -1,4 +1,4 @@
-import { mergeMessages } from "../../core/conversations.mjs";
+import { mergeMessages, coveredRowIds } from "../../core/conversations.mjs";
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -33,6 +33,7 @@ export default async function(t) {
   const parsedRes = JSON.parse(r.messages.at(-1).toolCalls[0].result.text);
   t.ok("画像生成の巨大Base64はサニタイズされる", parsedRes.result === "[image saved to C:/images/test.png]");
   dirtyContracts(t);
+  coveredContracts(t);
   const child = await promisify(execFile)(process.execPath,
     [fileURLToPath(new URL('../lib/conversations-compaction-worker.mjs', import.meta.url))], { timeout: 30000 });
   t.ok('圧縮の ID 変換・未送信・旧来会話・Claude の経路', child.stdout.includes('compaction contracts passed'));
@@ -46,6 +47,34 @@ export default async function(t) {
   t.ok('分岐した会話は、閉じた Chrome の窓の静止画を自分の置き場へ複製して指す（元の会話の置き場が消えても残る）', child.stdout.includes('window shot fork contracts passed'), child.stdout + child.stderr);
   t.ok('ネイティブの分岐（Claude の SDK の forkSession。UUID を付け直して transcript だけを写す）でも、切り口までの提示を子へ写し、閉じた窓の静止画を複製し、添付の結び付けを新しい UUID へ移す', child.stdout.includes('native fork present contracts passed'), child.stdout + child.stderr);
   t.ok('取り込みに失敗した会話には印が付き（回数は増え、最初の時刻は保つ）、読み直しが通ったら消える。中断したターンも取り込み直しの対象になり、掃き出しは bulk で読む', child.stdout.includes('history mark contracts passed'), child.stdout + child.stderr);
+}
+
+// #612 より前の取り込みが記録した、区間のツール呼び出しを 1 つに連ねた assistant 行は、今の読みの行に中身が全部あるときだけ読み出しで落とす（記録は書き換えない）
+function coveredContracts(t) {
+  const call = id => ({ id, name: "Bash", input: { command: "ls" }, result: { text: "ok" } });
+  const rawOf = uuid => (uuid.startsWith("claude:s:") ? uuid.slice("claude:s:".length) : null);
+  const fresh = [
+    { uuid: "a1", role: "assistant", text: "step one", toolCalls: [call("c1")] },
+    { uuid: "a2", role: "assistant", text: "", toolCalls: [call("c2")] },
+  ];
+  const merged = { uuid: "claude:s:m1", role: "assistant", text: "", toolCalls: [call("c1"), call("c2")] };
+  const rows = [
+    { uuid: "claude:s:u0", role: "user", text: "go" },
+    merged,
+    { uuid: "claude:s:a1", role: "assistant", text: "step one", toolCalls: [call("c1")] },
+    { uuid: "claude:s:a2", role: "assistant", text: "", toolCalls: [call("c2")] },
+    { uuid: "claude:s:gone", role: "assistant", text: "", toolCalls: [call("c9")] },
+    { uuid: "claude:s:said", role: "assistant", text: "not in fresh", toolCalls: [call("c1")] },
+    { uuid: "note", role: "assistant", kind: "contextNote", toolCalls: [call("c1")] },
+    { uuid: "own:1", role: "assistant", text: "", toolCalls: [call("c1")] },
+  ];
+  const before = JSON.stringify(rows);
+  const dropped = coveredRowIds(rows, fresh, rawOf);
+  t.ok("連ねた行は、ツール呼び出しの id が全部今の読みにあるので落とす", dropped.has("claude:s:m1"));
+  t.ok("今の読みがまだ返す行（生の uuid が同じ）は落とさない", !dropped.has("claude:s:a1") && !dropped.has("claude:s:a2"));
+  t.ok("今の読みに無い id を含む行・本文が今の読みに無い行は残す", !dropped.has("claude:s:gone") && !dropped.has("claude:s:said"));
+  t.ok("ネイティブの行でない・kind の付いた行・ユーザーの行は残す", !dropped.has("own:1") && !dropped.has("note") && !dropped.has("claude:s:u0"));
+  t.ok("落とす行を選ぶだけで、渡した行を書き換えない", JSON.stringify(rows) === before && dropped.size === 1);
 }
 
 // 会話を開くたびの読み直し（同じ履歴）では保存の印を付けない。変わったときだけ付け、当て方は前の findIndex の当て方と同じ

@@ -221,8 +221,8 @@ export default async function (t) {
     }
     const taskId = 'ply-task-00000000-0000-4000-8000-000000000000';
     const long = '検証項目'.repeat(50);
-    const tooLong = await registry.invoke(agent('me'), 'todos.add', { items: [{ text: long + '超' }] }, deps);
-    t.ok('201字の新規項目は一覧を変えずに拒否する', !tooLong.ok && ops.list({ id: 'me' }).items.length === 2);
+    const longer = await registry.invoke(agent('me'), 'todos.add', { items: [{ text: long + '超' }] }, deps);
+    t.ok('本文の字数に上限は無い（201字の新規項目も足せる）', longer.ok && longer.result.items.at(-1).text.length === 201 && ops.list({ id: 'me' }).items.length === 3);
     task = { parentSessionId: 'me', status: 'queued', humanWaiting: false };
     const linkedTask = await registry.invoke(agent('me'), 'todos.add', {
       items: [{ text: long, taskId, assignee: 'Codex', humanWaiting: true }],

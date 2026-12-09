@@ -31,8 +31,11 @@
 //   行（公開）: { id, seq, kind, at, unread, resolvedAt?, outcome?, target: { sessionId?, uuid?, channelId?, threadId?, postId?, settings? },
 //                actor?: { kind: 'bot' | 'agent', name, icon? },
 //                ask?: 'approval' | 'question' | 'device' | 'syncApproval' | 'syncRecovery' | 'syncRestarted', count?, title?,
-//                channelName?, home?: true（一時チャット）, threadTitle? }
+//                channelName?, home?: true（一時チャット）, threadTitle?,
+//                todo?: { id, scope: { kind, id } }, todoTitle? }
 //     target.settings: 開く設定の面（'sync' / 'remote'）
+//   ask: 'todo' は ToDo の項目が人の返事を待っている（external.humanWaiting）。dedupeKey は `todo:<持ち主の種類>:<持ち主の id>:<項目の id>:<載せた時刻>`。
+//   ToDo の表が正本なので起動時の決着から外し、返事待ちが外れたら 'answered' で決着させる（core/notification-sources.mjs の todoWaits）
 //   ask: 'device' は新しい端末が PC の画面の承認を待っている（dedupeKey は `wait:device:<申し込みの id>`、title は端末の名前、
 //   target.settings は 'remote'）
 import crypto from 'node:crypto';
@@ -52,7 +55,7 @@ export const NOTIFICATION_PAGE_MAX = 100;
 const FILTERS = { all: null, wait: ['wait'], mention: ['mention'] };
 
 const clip = (s, n) => [...String(s ?? '').replace(/\s+/g, ' ').trim()].slice(0, n).join('');
-const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings'];
+const DATA_KEYS = ['uuid', 'threadId', 'postId', 'actor', 'ask', 'title', 'channelName', 'home', 'threadTitle', 'outcome', 'count', 'settings', 'todo', 'todoScope', 'todoTitle'];
 
 export function createNotifications({ dataDir, emit = () => {}, now = Date.now } = {}) {
   let handle = null, table = null;
@@ -73,12 +76,17 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
     },
     ...(r.data.actor ? { actor: r.data.actor } : {}), ...(r.data.ask ? { ask: r.data.ask } : {}), ...(Number.isFinite(r.data.count) ? { count: r.data.count } : {}),
     ...(r.data.title ? { title: r.data.title } : {}), ...(r.data.channelName ? { channelName: r.data.channelName } : {}), ...(r.data.home ? { home: true } : {}), ...(r.data.threadTitle ? { threadTitle: r.data.threadTitle } : {}),
+    ...(r.data.todo ? { todo: { id: r.data.todo, ...(r.data.todoScope ? { scope: r.data.todoScope } : {}) } } : {}), ...(r.data.todoTitle ? { todoTitle: r.data.todoTitle } : {}),
   });
 
   const keptData = (data) => {
     const kept = {};
     for (const key of DATA_KEYS) if (data[key] !== undefined && data[key] !== null && data[key] !== '') kept[key] = data[key];
     for (const key of ['title', 'channelName', 'threadTitle']) if (kept[key]) kept[key] = clip(kept[key], 120);
+    // ToDo の題は字数の上限が無い。通知の行に写すのは 1 行に出す分だけ（項目の題は変えない）
+    if (kept.todoTitle) kept.todoTitle = clip(kept.todoTitle, 200);
+    if (kept.todo) kept.todo = clip(kept.todo, 80);
+    if (kept.todoScope) kept.todoScope = { kind: clip(kept.todoScope.kind, 16), id: clip(kept.todoScope.id, 200) };
     if (kept.actor) kept.actor = { kind: kept.actor.kind, name: clip(kept.actor.name, 60), ...(kept.actor.icon ? { icon: clip(kept.actor.icon, 16) } : {}) };
     return kept;
   };
@@ -167,6 +175,17 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       const row = api.add({ kind: 'wait', dedupeKey: key, at, data });
       if (!row && removed) changed();
       return row;
+    },
+    /** 決着していないあなた待ちのうち、dedupeKey が prefix で始まる行（内部の形: { dedupeKey, sessionId, channelId, data, ... }） */
+    openWaits(prefix) { return open().openWaitsByKeyPrefix(prefix); },
+    /** 行の data を差し替える（既読・決着は触らない）。中身が同じなら書かない。変えたら true */
+    updateData(dedupeKey, data) {
+      const was = open().byDedupeKey(dedupeKey);
+      const kept = keptData(data ?? {});
+      if (!was || JSON.stringify(was.data) === JSON.stringify(kept)) return false;
+      open().updateData(dedupeKey, kept);
+      changed();
+      return true;
     },
     removeSession(sessionId) { const n = open().removeSession(sessionId); if (n) changed(); return n; },
     removeChannel(channelId) { const n = open().removeChannel(channelId); if (n) changed(); return n; },

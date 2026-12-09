@@ -179,7 +179,8 @@ CREATE INDEX IF NOT EXISTS waiting_cards_origin ON waiting_cards (origin);
 /**
  * 会話の ToDo。持ち主は scope_kind・scope_id（今は 'session' と会話の ID だけ。後でプロジェクト・外のツールの
  * 課題にも広げられるように、会話の列にはしない）。after は先に終える項目の ID の配列、links は成果物のリンクの配列（どちらも JSON）。
- * external は担当・人の返事待ち・委譲との結び付けの JSON。todo_scopes は持ち主ごとの版（rev。書くたびに 1 つ上げ、ifRev の照合に使う）
+ * text は本文（Markdown）。external は担当・人の返事待ち・委譲との結び付け・題（title）・足した会話（origin）の JSON
+ * （題と足した会話は形式を上げずに足した項目。題だけの項目は text にも題を入れ、前の版でも読めるようにする）。todo_scopes は持ち主ごとの版（rev。書くたびに 1 つ上げ、ifRev の照合に使う）
  */
 export const TODOS_SQL = `
 CREATE TABLE IF NOT EXISTS todos (
@@ -686,6 +687,8 @@ export function deletedNativeTable(db) {
 const NOTIFICATION_COLUMNS = 'seq, id, dedupe_key, kind, at, session_id, channel_id, read_at, resolved_at, data';
 /** 続いている状態の行の dedupe_key の頭（core/notifications.mjs の standing） */
 export const STANDING_PREFIX = 'standing:';
+/** ToDo の人の返事待ちの行の dedupe_key の頭（core/notification-sources.mjs の todoWaits。ToDo の表が正本で、再起動で消えない） */
+export const TODO_WAIT_PREFIX = 'todo:';
 const notificationRow = (r) => ({ seq: Number(r.seq), id: r.id, dedupeKey: r.dedupe_key, kind: r.kind, at: r.at, sessionId: r.session_id, channelId: r.channel_id, readAt: r.read_at, resolvedAt: r.resolved_at, data: JSON.parse(r.data) });
 // ---- 入力欄の書きかけ（スレッドの欄）。持ち主（スレッド）ごとに 1 行。ほかの端末でも続きを書ける ----
 export function draftTable(db) {
@@ -724,6 +727,11 @@ export function todoTable(db) {
         ? prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.followUp.type') = ?").all(type)
         : prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.followUp.type') = ? AND json_extract(external, '$.followUp.botId') = ?").all(type, botId);
       return rows.map(r => ({ ...todoRow(r), scope: { kind: r.scope_kind, id: r.scope_id } }));
+    },
+    /** 人の返事待ち（external.humanWaiting。委譲の承認待ちは含まない）で、まだ終わっていない項目を、持ち主をまたいで */
+    humanWaiting() {
+      return prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.humanWaiting') = 1 AND status != 'done' ORDER BY scope_kind, scope_id, ord, created_at")
+        .all().map(r => ({ ...todoRow(r), scope: { kind: r.scope_kind, id: r.scope_id } }));
     },
     /** 会話の bot の脇の記録（session_fields の 'bot'）。無ければ null（core/bots/todo-scope.mjs の持ち主の判定に使う） */
     botOf(sessionId) {
@@ -827,13 +835,18 @@ export function notificationTable(db) {
     },
     /**
      * 決着していないあなた待ちを全部決着させる（起動時。承認はメモリにしか無く、再起動で消える）。except の dedupeKey の行は残す（付け直すターンの承認）。
-     * 続いている状態の行（dedupe_key が standing: で始まる。手元のファイルが正本で、再起動で消えない）も残す
+     * 続いている状態の行（dedupe_key が standing: で始まる。手元のファイルが正本で、再起動で消えない）と、ToDo の返事待ちの行（todo: で始まる）も残す
      */
     resolveAllWaiting(at, outcome, except = null) {
       const rows = prepared(db, "SELECT id, dedupe_key, data FROM notifications WHERE kind = 'wait' AND resolved_at IS NULL").all()
-        .filter(row => !except?.has(row.dedupe_key) && !row.dedupe_key.startsWith(STANDING_PREFIX));
+        .filter(row => !except?.has(row.dedupe_key) && !row.dedupe_key.startsWith(STANDING_PREFIX) && !row.dedupe_key.startsWith(TODO_WAIT_PREFIX));
       for (const row of rows) prepared(db, 'UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?), data = ? WHERE id = ?').run(at, at, jsonOf({ ...JSON.parse(row.data), outcome }), row.id);
       return rows.length;
+    },
+    /** 決着していないあなた待ちのうち、dedupe_key が prefix で始まる行 */
+    openWaitsByKeyPrefix(prefix) {
+      return prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE kind = 'wait' AND resolved_at IS NULL AND substr(dedupe_key, 1, length(?)) = ? ORDER BY seq`)
+        .all(prefix, prefix).map(notificationRow);
     },
     removeSession(sessionId) { return Number(prepared(db, 'DELETE FROM notifications WHERE session_id = ?').run(sessionId).changes); },
     removeChannel(channelId) { return Number(prepared(db, 'DELETE FROM notifications WHERE channel_id = ?').run(channelId).changes); },

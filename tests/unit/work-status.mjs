@@ -1,7 +1,38 @@
-import { behindOfTasks, liveTasksOf, threadActivity } from '../../web/work-status.mjs';
+import { behindOfTasks, liveTasksOf, threadActivity, todoWaitShown, createClientWorkStatus } from '../../web/work-status.mjs';
+import { sidebarRows } from '../../web/sidebar-rows.mjs';
 export const name = 'work-status';
-export const title = '端末の待ち受けをAIの結果待ちとして表示しない';
+export const title = '端末の待ち受けをAIの結果待ちとして表示しない・ToDo の返事待ちを「回答待ち」にする';
 export default function (t) {
+  // ---- ToDo の人の返事待ち（todoWaits）: 走っていない会話だけ「回答待ち」。承認などの待ちがあればそちらが先
+  const todoState = {
+    runningIds: new Set(['busy']), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(),
+    waitingCards: new Map([['card', { sessionId: 'approval', kind: 'tool' }]]),
+    todoWaits: [{ itemId: 'a', scopeKind: 'session', scopeId: 'idle', sessionIds: ['idle'] },
+      { itemId: 'b', scopeKind: 'session', scopeId: 'busy', sessionIds: ['busy'] },
+      { itemId: 'c', scopeKind: 'session', scopeId: 'approval', sessionIds: ['approval'] }],
+    work: { turns: [] },
+  };
+  t.ok('todoWaitShown: 返事待ちの項目があり、走っていない会話だけ', todoWaitShown(todoState, 'idle') && !todoWaitShown(todoState, 'busy')
+    && !todoWaitShown(todoState, 'none') && !todoWaitShown(todoState, null));
+  const status = createClientWorkStatus({ state: todoState });
+  t.ok('syncWaitingStatus: ToDo の返事待ちの会話は待ち（回答待ち）になり、変わったことを返す', status.syncWaitingStatus() === true
+    && todoState.waitingIds.has('idle') && todoState.answerWaitIds.has('idle'));
+  t.ok('走っている会話には出さない', !todoState.waitingIds.has('busy'));
+  t.ok('承認待ちのある会話は承認の字のまま（回答待ちにしない）', todoState.waitingIds.has('approval') && !todoState.answerWaitIds.has('approval'));
+  t.ok('同じ状態で呼び直しても変わらない（一覧を描き直さない）', status.syncWaitingStatus() === false);
+  todoState.todoWaits = [];
+  t.ok('返事待ちが外れると印も外れる', status.syncWaitingStatus() === true && !todoState.waitingIds.has('idle') && !todoState.answerWaitIds.has('idle'));
+
+  // スレッドの行: 中の会話の待ちが全部「回答待ち」ならスレッドも回答待ち。承認待ちが混ざれば承認待ち
+  const threadIndex = { threads: [
+    { channelId: 'c1', threadId: 't1', title: '質問だけ', sessions: { b1: 'q1' }, lastAt: 2 },
+    { channelId: 'c1', threadId: 't2', title: '承認も', sessions: { b1: 'q2', b2: 'ap' }, lastAt: 1 },
+  ] };
+  const projection = sidebarRows({ sessions: [], threadIndex, runningIds: new Set(), waitingIds: new Set(['q1', 'q2', 'ap']), answerWaitIds: new Set(['q1', 'q2']), bgWaiting: new Map() },
+    [], () => false);
+  t.ok('スレッドの行: 待ちが全部回答待ちなら回答待ち、承認待ちが混ざれば承認待ち', projection.answerWaitIds.has('thread:c1:t1') && projection.waitingIds.has('thread:c1:t2')
+    && !projection.answerWaitIds.has('thread:c1:t2'), JSON.stringify([...projection.answerWaitIds]));
+
   const thread = { sessions: { a: 'reply', b: 'child', c: 'child' } };
   const work = { runningIds: new Set(['reply']), waitingIds: new Set(['child']), bgWaiting: new Map([['child', 2]]) };
   const active = threadActivity(thread, work);

@@ -24,7 +24,7 @@ export function CardResult({ status, children, liveClass = '' }: { status?: Card
   const className = ['res', liveClass].filter(Boolean).join(' ');
   return <span className={className}>{status?.sending ? <>
     <DelayedWait as="span" key={status.startedAt} startedAt={status.startedAt} label={status.sending}><RunMark /></DelayedWait>
-    <span>{status.sending}</span>
+    <span className="visually-hidden">{status.sending}</span>
   </> : children}</span>;
 }
 

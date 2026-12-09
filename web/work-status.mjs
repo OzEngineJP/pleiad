@@ -41,6 +41,15 @@ export function liveTasksOf(tasks, parentSessionId) {
     .map(x => ({ kind: 'task', waitable: true, taskId: x.taskId }));
 }
 
+/**
+ * ToDo の人の返事待ち（todoWaits イベントの items）を、会話の「回答待ち」の印として見せるか。
+ * 見せるのは返事待ちの項目があり、その会話が走っていないときだけ（走っている間は AI がまだ話している）
+ */
+export function todoWaitShown(state, sessionId) {
+  if (!sessionId || state.runningIds?.has(sessionId)) return false;
+  return (state.todoWaits ?? []).some(w => w.sessionIds?.includes(sessionId));
+}
+
 export function createClientWorkStatus(dependencies) {
   // main が返答を終え、裏の subagent などだけを待っている間（running のターン行の phase が waiting）は、
   // 弧の代わりに衛星（§6）を置き、見出しを「サブエージェントを待っている」にする。
@@ -84,6 +93,14 @@ export function createClientWorkStatus(dependencies) {
         if (!question) answerOnly.delete(id);
       }
     }
+    // ToDo の人の返事待ち（todoWaits）。承認などの待ちがある会話はそちらの字を出す（承認が先）。走っている会話には出さない
+    for (const w of dependencies.state.todoWaits ?? []) {
+      for (const id of w.sessionIds ?? []) {
+        if (waiting.has(id) || !todoWaitShown(dependencies.state, id)) continue;
+        waiting.add(id);
+        answerOnly.add(id);
+      }
+    }
     const changed = !sameSet(waiting, dependencies.state.waitingIds) || !sameSet(chromeOnly, dependencies.state.chromeWaitIds) || !sameSet(answerOnly, dependencies.state.answerWaitIds);
     dependencies.state.waitingIds = waiting;
     dependencies.state.chromeWaitIds = chromeOnly;
@@ -116,9 +133,15 @@ export function createClientWorkStatus(dependencies) {
     for (const s of dependencies.state.sessions) if (s.interrupted && running.has(s.id)) { s.interrupted = null; resumed = true; }
     for (const id of running) if (dependencies.resumeSettled(id)) resumed = true;
     // 4 秒ごとの放送で印が変わっていなければ一覧を描き直さない
-    const changed = resumed || !sameSet(running, dependencies.state.runningIds)
+    const runningChanged = !sameSet(running, dependencies.state.runningIds);
+    let changed = resumed || runningChanged
       || behind.size !== dependencies.state.bgWaiting.size || [...behind].some(([id, n]) => dependencies.state.bgWaiting.get(id) !== n);
     dependencies.state.runningIds = running;
+    // ToDo の返事待ちの印は、走っている間は出さない。走り始め・走り終えで付け外す
+    if (runningChanged && dependencies.state.todoWaits?.length) {
+      if (syncWaitingStatus()) changed = true;
+      dependencies.sessionTodo?.paintMark?.();
+    }
     // 中断中の印はサーバの turn.info.stopping が正。走り終えた会話の分は外す
     for (const t of dependencies.state.work.turns ?? []) if (t.stopping && t.sessionId) dependencies.state.stopping.add(t.sessionId);
     for (const id of [...dependencies.state.stopping]) if (!running.has(id)) dependencies.state.stopping.delete(id);
@@ -147,10 +170,17 @@ export function createClientWorkStatus(dependencies) {
     }
   }
 
+  /** todoWaits イベント（core/server.mjs の refreshTodoWaits）。脇の「回答待ち」と、頭の ToDo の入口の ◆ を描き直す */
+  function applyTodoWaits(ev) {
+    dependencies.state.todoWaits = Array.isArray(ev?.items) ? ev.items : [];
+    if (syncWaitingStatus()) dependencies.renderSessions();
+    dependencies.sessionTodo?.paintMark?.();
+  }
+
   const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 
   return {
-    behindHere, turnStartHere, syncWaitingStatus, applyRunning,
+    behindHere, turnStartHere, syncWaitingStatus, applyRunning, applyTodoWaits,
     get runningIds() { return dependencies.state.runningIds; },
     get waitingIds() { return dependencies.state.waitingIds; },
   };

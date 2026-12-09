@@ -864,12 +864,23 @@ export function createClaudeSearchReader() {
 }
 
 async function readClaudeMessages(id, options, read, report = false) {
-  const snapshot = await read(id, options?.timing);
+  const timing = options?.timing;
+  const reading = performance.now();
+  const snapshot = await read(id, timing);
+  timing?.('claude.snapshot', performance.now() - reading);
+  const cloning = performance.now();
   // 掃き出し（bulk）の読みは保持しない版なので、呼び出し側が壊しても困らない。写しを作らない
   const entries = snapshot?.entries ? (options?.bulk ? snapshot.entries : structuredClone(snapshot.entries)) : await loadClaudeSdk().then(api => api.getSessionMessages(id)).catch(() => []);
+  timing?.('claude.clone', performance.now() - cloning);
   if (report && snapshot?.invalidQueued) await recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-shape', detectedVersion: snapshot.version });
   const { rows = [], followUps = null, marks = null } = snapshot ?? {};
-  return classifySystemMessages(transcriptToMessages(mergeQueuedCommands(entries, rows), { ...options, followUps }), marks);
+  const converting = performance.now();
+  const converted = transcriptToMessages(mergeQueuedCommands(entries, rows), { ...options, followUps });
+  timing?.('claude.convert', performance.now() - converting);
+  const classifying = performance.now();
+  const classified = classifySystemMessages(converted, marks);
+  timing?.('claude.classify', performance.now() - classifying);
+  return classified;
 }
 
 /**

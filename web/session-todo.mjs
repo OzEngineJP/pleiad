@@ -3,7 +3,11 @@ import { createTodoTabs } from './session-todo-tabs.mjs';
 // 会話の ToDo のパネル（承認済み 2026-11-19。モック temporary/mockups/session-todo.html の createTodo・createFrame を移したもの）。
 // - 頭の ToDo の入口（PC）・⋮ のメニュー（700px 以下）から開く。PC は浮く面、狭い画面は下からのシート。大きく表示できる
 // - 普段は見るだけ（完了の印は押せない）。鉛筆で編集の状態へ入り、「編集を終了」か Esc で戻る
+// - 行・箱は題だけ。印より右を押すと、その項目のページ（ui/conversation-support/TodoPage.tsx）が開き、題・本文・状態・前後の作業・成果物を見て直せる
+//   （承認済み 2026-12-09。モック temporary/mockups/todo-page-db.html）
 // - 初期表示は枝分かれ・合流があればフロー、それ以外はリスト。項目があれば手で切り替えられる
+// - 頭の「成果物」は、全部の項目の成果物を項目ごとにまとめて出す（ui/conversation-support/TodoArtifacts.tsx。
+//   承認済み 2026-12-09。モック temporary/mockups/todo-human-wait-artifacts.html の案 A）
 // - 書き換えは todos.* の操作（ifRev 付き）だけ。返った一覧をそのまま映す。AI の変更は todosChanged で届き、
 //   見ている間は 1.2 秒光らせて「Claude が完了」などの印を出す。閉じている間は入口に未確認の点を出す
 // 計算（配置・依存の正規化）は web/session-todo-model.mjs
@@ -11,6 +15,9 @@ import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { reducedMotion, solveSpring, springPreset } from './motion.mjs';
 import { expandIcon, collapseIcon, historyIcon } from './icons.mjs';
+import { todoBody, todoTitle } from './todo-title.mjs';
+import { onTodoReveal, peekTodoReveal, takeTodoReveal } from './todo-reveal.mjs';
+import { agentLabel, agentShortLabel, brandedAgents } from './agent-brands.mjs';
 import {
   isFlowGraph, hasFlowDependencies, materialize, normalizeAfter, reaches, kindOf, leaves, changesFor,
   layoutList, layoutFlow, flowViewport, linkParts, linkInput, afterMap,
@@ -51,6 +58,12 @@ function markSvg(kind) {
 }
 /** 印の SVG を host に入れる（ToDo の印と同じ形・描き方。入力欄の「/」の読み込みの ✓ も使う） */
 export function setMark(host, kind) { host.innerHTML = markSvg(kind); }
+/** 担当の文字が、ロゴのあるエージェントの id・名前・短い名前と同じなら、その id（大文字・小文字は見ない）。無ければ null */
+function assigneeAgent(name) {
+  const key = name?.trim().toLowerCase();
+  if (!key) return null;
+  return brandedAgents().find(id => [id, agentLabel(id), agentShortLabel(id)].some(v => v?.toLowerCase() === key)) ?? null;
+}
 // i18n-dynamic: todo.status.
 // i18n-dynamic: todo.view.
 // i18n-dynamic: todo.links.kind.
@@ -58,9 +71,22 @@ export function setMark(host, kind) { host.innerHTML = markSvg(kind); }
 // i18n-dynamic: todo.links.missingLabel
 const statusLabel = (kind) => t(`todo.status.${kind}`);
 
+/**
+ * 項目を作った会話の名前（o.sessionTitle に渡す。Chats・Channels で同じ決まり）。
+ * bot のスレッドの会話はスレッドの題（脇の索引 threadIndex）、それ以外は会話の題。題の無い会話は空（既定の文言に任せる）
+ * @param {{ sessions?: object[], threadIndex?: { threads?: object[] } }} state
+ */
+export function originTitle(state, sessionId) {
+  const session = state?.sessions?.find(s => s.id === sessionId);
+  const bot = session?.bot;
+  const thread = bot?.threadId ? state.threadIndex?.threads?.find(th => th.channelId === bot.channelId && th.threadId === bot.threadId) : null;
+  const title = thread?.title || session?.title;
+  return title && title !== '(no title)' ? title : '';
+}
+
 /* 大きさの定数（モックのとおり。狭い画面は指で押せる大きさ） */
-const K_WIDE = Object.freeze({ NW: 164, MAXW: 280, SW: 112, SH: 28, GX: 12, GY: 32, ROW: 34, GAP: 2, EGAP: 4, MB: 40, MAPW: 84, MAPH: 64 });
-const K_NARROW = Object.freeze({ NW: 156, MAXW: 280, SW: 112, SH: 36, GX: 10, GY: 32, ROW: 48, GAP: 2, EGAP: 6, MB: 56, MAPW: 64, MAPH: 56 });
+const K_WIDE = Object.freeze({ NW: 164, MAXW: 280, SW: 112, SH: 28, GX: 12, GY: 32, ROW: 30, GAP: 2, EGAP: 4, MB: 40, MAPW: 84, MAPH: 64 });
+const K_NARROW = Object.freeze({ NW: 156, MAXW: 280, SW: 112, SH: 36, GX: 10, GY: 32, ROW: 44, GAP: 2, EGAP: 6, MB: 56, MAPW: 64, MAPH: 56 });
 const OX = 8, OY = 2, MX = 8, ZMIN = 0.25, ZMAX = 2;
 /** AI の変更の印の文言（todo.by.*）。action は core/todos.mjs の changed */
 const BY_KEY = { done: 'done', started: 'started', added: 'added', reopened: 'changed', moved: 'changed', updated: 'changed' };
@@ -79,6 +105,11 @@ const BY_KEY = { done: 'done', started: 'started', added: 'added', reopened: 'ch
  * @param {(backend: string) => Node} [o.logo]          エージェントのロゴ
  * @param {(backend: string) => string} [o.labelOf]     エージェントの名前
  * @param {() => void} [o.onChange]   件数・未確認の点が変わった（⋮ の点と件数を描き直す）
+ * @param {() => {render: (view: object) => void, close: () => void, host: () => HTMLElement | null}} o.mountPage  項目のページ（毎回新しく作る）
+ * @param {(item: object) => void} [o.answer]          ◆ を押した（会話の入力欄へ。無ければ ◆ は押せない）
+ * @param {(sessionId: string) => void} [o.openSession] 作った会話を開く（ページの「作った会話」と、bot の行の「スレッド名 ↗」）
+ * @param {(sessionId: string) => string} [o.sessionTitle] 作った会話の名前（originTitle）
+ * @param {(sessionId: string) => boolean} [o.isHere] 作った会話が今の場所（同じスレッドのほかの bot の会話など）なら true
  */
 export function createSessionTodo(o) {
   const { host, header, entry, narrow } = o;
@@ -110,7 +141,8 @@ export function createSessionTodo(o) {
   bar.append(mapEl, zoom);
   stage.append(body);
   const addWrap = el('div', 'td-addwrap');
-  o.mountControls(head, { empty: emptyEl, zoom, add: addWrap, fold: stage }, t);
+  // 成果物の表示（頭の「成果物」）は中身の末尾に描く。リスト・フローの間は空
+  const renderArtifacts = o.mountControls(head, { empty: emptyEl, zoom, add: addWrap, fold: stage, arts: body }, t)?.renderArtifacts ?? (() => {});
   const countEl = head.querySelector('.td-count');
   const seg = head.querySelector('.td-seg');
   const editBtn = head.querySelector('.td-edit');
@@ -167,8 +199,15 @@ export function createSessionTodo(o) {
     if (kept.size > 50) kept.delete(kept.keys().next().value);
     return k;
   };
-  let tw = null, vtw = null, Vgoal = null, drive = false, Wover = null, menu = null, isMax = false, edit = false, rename = null, skipClick = false;
-  let isOpen = false, expandedText = null;
+  let tw = null, vtw = null, Vgoal = null, drive = false, Wover = null, menu = null, isMax = false, edit = false, skipClick = false;
+  let isOpen = false;
+  /** 開いている項目のページ（{ id, view: mountPage の戻り, missing: 無い成果物の id }）。無ければ null */
+  let page = null;
+  /** ページを開いた行の項目 id（閉じた後、その行の題へ焦点を戻す） */
+  let pageReturn = null;
+  /** 成果物の表示: 見つからない成果物の id・描いているか・ファイルの有無を読んだ範囲（S.session） */
+  const artsMissing = new Set();
+  let artsShown = false, artsChecked = null;
   /** 書き込み中の会話（会話ごとに 1 本。A の更新中でも B は操作できる） */
   const busy = new Set();
   const V = { x: 0, y: 0, z: 1, mode: 'home' };
@@ -182,6 +221,8 @@ export function createSessionTodo(o) {
 
   const byId = (id) => S.items.find((i) => i.id === id);
   const flowView = () => S.items.length > 0 && (S.view === 'auto' ? S.autoFlow : S.view === 'flow');
+  /** 頭の「成果物」: 行・箱の代わりに、成果物を項目ごとにまとめて出す（行の並びはリストのまま裏で保つ） */
+  const linksView = () => S.items.length > 0 && S.view === 'links';
   const deps = () => materialize(S.items, S.hasDependencies);
   const depsOf = (id) => deps().get(id) ?? [];
   const MB = () => (flowView() ? (mapOn ? Math.max(K().MB, K().MAPH + 12) : K().MB) : 0);
@@ -189,19 +230,19 @@ export function createSessionTodo(o) {
   /* ---- 行・箱の要素 ---- */
   function itemEl(cls) {
     const node = el('div', cls);
-    node._unmount = o.mountRow(node, { human: t('todo.humanWaiting'), child: t('todo.child'), more: t('todo.more'),
+    node._unmount = o.mountRow(node, { answer: t('todo.row.answer'),
       wakeConfirm: t('todo.wake.confirm'), wakeBack: t('todo.wake.back'), wakeCancel: t('todo.wake.doCancel') });
     const part = (selector) => node.querySelector(selector);
     node._p = {
-      mark: part('.td-mark'), text: part('.td-text'), meta: part('.td-meta'),
-      owner: part('.td-owner'), human: part('.td-human'), task: part('.td-child'), issue: part('.td-task-issue'),
+      mark: part('.td-mark'), open: part('.td-open'), title: part('.td-title'), meta: part('.td-meta'),
+      ask: part('.td-ask'), owner: part('.td-owner'), ownerLogo: part('.td-owner-logo'),task: part('.td-child'), issue: part('.td-task-issue'),
       turn: part('.td-turn'), wake: part('.td-wake'), wakeIcon: part('.td-wake-icon'),
       wakeTime: part('.td-wake time'), wakeText: part('.td-wake-text'),
       wakeActions: part('.td-wake-actions'),
       wakeMenu: part('.td-wake-menu'), wakeCancel: part('.td-wake-cancel'), wakeConfirm: part('.td-wake-confirm'),
-      wakeBack: part('.td-wake-back'), wakeDo: part('.td-wake-do'),
-      foot: part('.td-foot'), by: part('.td-by'), byLogo: part('.td-logo'), byText: part('.td-by > span:last-child'),
-      badge: part('.td-badge'), badgeN: part('.td-badge > span'), more: part('.td-more'),
+      wakeBack: part('.td-wake-back'), wakeDo: part('.td-wake-do'), origin: part('.td-origin'),
+      by: part('.td-by'), byLogo: part('.td-logo'), byText: part('.td-by > span:last-child'),
+      badge: part('.td-badge'), badgeN: part('.td-badge > span'),
     };
     node._p.wakeIcon.innerHTML = historyIcon;
     return node;
@@ -210,7 +251,6 @@ export function createSessionTodo(o) {
   meas.setAttribute('aria-hidden', 'true'); meas.inert = true;
   // 高さ 0 の箱で包む（1 件も無いとき、見えない測り役が面の下にはみ出してスクロールバーを出さない。offsetHeight は切られても測れる）
   const measBox = el('div', 'td-meas-box'); measBox.append(meas); canvas.append(measBox);
-  const byText = (id) => badges.get(id)?.text ?? '';
   let wakeAction = null;
   const wakeRequests = new Set();
   function showWakeAction(id, step) {
@@ -244,10 +284,30 @@ export function createSessionTodo(o) {
     p.wakeBack.onclick = confirming ? (event) => { event.stopPropagation(); showWakeAction(it.id, 'menu'); } : null;
     p.wakeDo.onclick = confirming ? (event) => { event.stopPropagation(); void cancelWake(it, wake); } : null;
   }
+  /** 担当の印: ロゴのあるエージェントならそのロゴ、それ以外（人の名前など）は行の型にある人の形 */
+  function fillOwner(p, it) {
+    const name = it.assignee ?? '';
+    p.owner.hidden = !name;
+    p.owner.title = name;
+    if (name) p.owner.setAttribute('aria-label', t('todo.row.owner', { name }));
+    else p.owner.removeAttribute('aria-label');
+    if (p.owner._who === name) return;
+    p.owner._who = name;
+    const agent = assigneeAgent(name);
+    const logo = agent && o.logo ? o.logo(agent) : null;
+    p.ownerLogo.firstChild?.remove();
+    if (logo) p.ownerLogo.append(logo);
+    p.owner.toggleAttribute('data-agent', Boolean(logo));
+  }
+  /** 項目を作った会話（今の会話と違い、開く口があるときだけ）。名前（無ければ既定の文言）と sessionId */
+  function originOf(it) {
+    const sessionId = it.origin?.sessionId;
+    if (!sessionId || sessionId === conversationId || !o.openSession || o.isHere?.(sessionId)) return null;
+    return { sessionId, label: o.sessionTitle?.(sessionId) || t('todo.page.openChat') };
+  }
+  function openOrigin(sessionId) { closePage(); close(); o.openSession(sessionId); }
   function fillFoot(p, it) {
-    p.owner.hidden = !it.assignee;
-    p.owner.textContent = it.assignee ?? '';
-    p.owner.title = it.assignee ?? '';
+    fillOwner(p, it);
     p.issue.hidden = !it.taskIssue;
     // i18n-dynamic: todo.taskIssue.
     p.issue.textContent = it.taskIssue ? t(`todo.taskIssue.${it.taskIssue}`) : '';
@@ -255,9 +315,11 @@ export function createSessionTodo(o) {
     const pending = wake?.status === 'pending';
     const botScopeNow = botScope(S.session);
     const showBotTurn = botScopeNow && it.status !== 'done' && !pending;
-    p.human.hidden = !it.humanWaiting || (botScopeNow && !showBotTurn);
+    p.ask.hidden = !it.humanWaiting || it.status === 'done' || (botScopeNow && !showBotTurn);
+    p.ask.disabled = !o.answer;
     p.task.hidden = !it.taskId || (botScopeNow && (!showBotTurn || it.humanWaiting));
-    p.task.textContent = botScopeNow ? t('todo.turn.child') : t('todo.child');
+    const taskLabel = botScopeNow ? t('todo.turn.child') : t('todo.child');
+    p.task.setAttribute('aria-label', taskLabel); p.task.title = taskLabel;
     const ownTurn = showBotTurn && !it.humanWaiting && !it.taskId;
     p.turn.hidden = !ownTurn;
     p.turn.textContent = ownTurn ? t('todo.turn.self') : '';
@@ -289,16 +351,20 @@ export function createSessionTodo(o) {
       p.wakeCancel.onclick = (event) => { event.stopPropagation(); showWakeAction(it.id, 'confirm'); };
     }
     paintWakeConfirm(p, it, wake, confirming);
-    p.meta.hidden = !(it.assignee || !p.human.hidden || !p.task.hidden || it.taskIssue || wake || ownTurn);
+    // bot の ToDo: 項目を作ったスレッドが今のスレッドと違うときだけ、その名前を出す（押すとそのスレッドへ。「子の会話 ↗」と同じ形）
+    const origin = botScopeNow ? originOf(it) : null;
+    p.origin.hidden = !origin;
+    p.origin.textContent = origin ? `${origin.label} ↗` : '';
+    if (origin) p.origin.title = origin.label; else p.origin.removeAttribute('title');
+    p.meta.hidden = !(it.taskIssue || wake || ownTurn || origin);
     const n = it.links.length, b = badges.get(it.id), bt = b?.text ?? '';
-    p.by.hidden = !bt; p.byText.textContent = bt;
+    p.by.hidden = !bt; p.byText.textContent = bt; p.by.title = bt;
+    if (bt) p.by.setAttribute('aria-label', bt); else p.by.removeAttribute('aria-label');
     if (b && p.byLogo._be !== b.backend) { p.byLogo._be = b.backend; p.byLogo.replaceChildren(...(b.backend && o.logo ? [o.logo(b.backend)] : [])); }
     p.badge.hidden = !n; p.badgeN.textContent = n > 99 ? '99+' : String(n);
-    p.foot.hidden = !bt && !n;
   }
   function itemHeight(it, W, flow) {
-    meas.style.width = `${W}px`; meas._p.text.textContent = it.text; fillFoot(meas._p, it);
-    meas.classList.toggle('td-reading', !flow && !edit && it.id === expandedText);
+    meas.style.width = `${W}px`; meas._p.title.textContent = todoTitle(it); fillFoot(meas._p, it);
     return flow ? meas.offsetHeight : Math.max(K().ROW, meas.offsetHeight);
   }
   const gapNow = () => (edit ? K().EGAP : K().GAP);
@@ -351,10 +417,7 @@ export function createSessionTodo(o) {
   function clampV(v, vp) {
     const z = clamp(v.z, ZMIN, ZMAX), B = S.L.B;
     const rng = (c0, c1, a0, a1) => (c1 - c0 <= a1 - a0 ? [a0 - c0, a1 - c1] : [a1 - c1, a0 - c0]);
-    const expanded = els.get(expandedText);
-    const bottom = expanded?._r && !expanded.inert && expanded.classList.contains('td-reading')
-      ? Math.max(B.y1, expanded._r.y + expanded.offsetHeight) : B.y1;
-    const [xl, xh] = rng(OX + B.x0 * z, OX + B.x1 * z, MX, vp.w - MX), [yl, yh] = rng(OY + B.y0 * z, OY + bottom * z, OY, vp.h - MB());
+    const [xl, xh] = rng(OX + B.x0 * z, OX + B.x1 * z, MX, vp.w - MX), [yl, yh] = rng(OY + B.y0 * z, OY + B.y1 * z, OY, vp.h - MB());
     return { x: clamp(v.x, xl, xh), y: clamp(v.y, yl, yh), z };
   }
   function viewportV(vp, fit = false) {
@@ -525,12 +588,13 @@ export function createSessionTodo(o) {
   /* ---- 描く ---- */
   let flowWidth = 0, flowHeight = 0;
   function apply(anim, how) {
-    const fv = flowView(), now = fv ? 'flow' : 'list';
+    const fv = flowView(), now = fv ? 'flow' : linksView() ? 'links' : 'list';
     const wasFlow = root.dataset.view === 'flow';
     const previous = wasFlow
       ? { layout: S.L, width: flowWidth, height: flowHeight, mapOn, view: { ...V, ...Vgoal } }
       : flowCamera;
-    updateFloatingSize(now);
+    // 成果物の表示はリストと同じ大きさ（覚える大きさもリストのもの）
+    updateFloatingSize(fv ? 'flow' : 'list');
     if (root.dataset.view !== now) {
       if (wasFlow) flowCamera = S.items.length ? previous : null;
       V.mode = fv ? previous?.view.mode ?? 'home' : 'home';
@@ -564,7 +628,6 @@ export function createSessionTodo(o) {
       if (!node) { if (to.o === 0) continue; node = addNode(it); }
       node.classList.toggle('gone', to.o === 0);
       node.inert = to.o === 0;
-      node.classList.toggle('td-reading', !edit && it.id === expandedText);
       node.classList.toggle('td-indented', !fv && to.w < Math.min(W, 640));
       if (node._drag) continue;
       moves.push([node, node._r || { ...to, y: to.y + 12, o: 0 }, to]);
@@ -587,7 +650,7 @@ export function createSessionTodo(o) {
       node._dead = true;
       moves.push([node, node._r, { ...node._r, o: 0 }]);
     }
-    foldBtn.hidden = !(S.expand && L.canFold);
+    foldBtn.hidden = linksView() || !(S.expand && L.canFold);
     syncEdges(L.E); highlightIncoming(); buildMap();
     const h0 = canvas._h == null ? L.H : canvas._h, w0 = canvas._w == null ? L.CW : canvas._w;
     if (tw) tweens.delete(tw);
@@ -607,37 +670,11 @@ export function createSessionTodo(o) {
       for (const [id, node] of stackEls) if (node._dead) { removeStack(node); stackEls.delete(id); }
       // 畳み終えた項目の要素は外す（開くときに作り直す）
       for (const [id, node] of els) if (node.inert && !node._drag && node.classList.contains('gone')) { els.delete(id); node._unmount(); node.remove(); }
-      for (const node of els.values()) updateTextControl(node);
     });
   }
   function removeStack(node) {
     node._stack.view.remove();
     node._stack.host.remove();
-  }
-  function updateTextControl(node) {
-    if (!node._p || node._p.text.hidden) return;
-    const { text } = node._p;
-    const opened = node.classList.contains('td-reading');
-    const canExpand = !edit && !node.inert && (opened || text.scrollHeight > text.clientHeight + 1);
-    if (canExpand) {
-      text.tabIndex = 0;
-      text.setAttribute('role', 'button');
-      text.setAttribute('aria-expanded', String(opened));
-    } else {
-      for (const attr of ['tabindex', 'role', 'aria-expanded']) text.removeAttribute(attr);
-    }
-  }
-  function toggleText(node) {
-    if (node._p.text.getAttribute('role') !== 'button') return;
-    const previous = els.get(expandedText);
-    expandedText = previous === node ? null : node.dataset.id;
-    previous?.classList.remove('td-reading');
-    if (expandedText) node.classList.add('td-reading');
-    if (flowView()) {
-      updateTextControl(node);
-      if (previous && previous !== node) updateTextControl(previous);
-      if (!expandedText) setV(V, V.mode);
-    } else apply(false);
   }
   function paint(it) {
     const node = els.get(it.id), p = node._p, kind = kindOf(it, S.hasDependencies);
@@ -646,15 +683,15 @@ export function createSessionTodo(o) {
       node.dataset.kind = kind; setMark(p.mark, kind);
     }
     p.mark.setAttribute('aria-checked', it.status === 'done' ? 'true' : 'false');
-    p.mark.setAttribute('aria-label', t('todo.markLabel', { text: it.text, status: statusLabel(kind) }));
+    const title = todoTitle(it);
+    p.mark.setAttribute('aria-label', t('todo.markLabel', { text: title, status: statusLabel(kind) }));
     p.mark.title = statusLabel(kind);
     if (edit) p.mark.removeAttribute('aria-disabled'); else p.mark.setAttribute('aria-disabled', 'true');
-    p.mark.tabIndex = edit ? 0 : -1; p.more.tabIndex = edit ? 0 : -1;
-    if (p.text.textContent !== it.text) p.text.textContent = it.text;
+    p.mark.tabIndex = edit ? 0 : -1;
+    if (p.title.textContent !== title) p.title.textContent = title;
+    p.open.setAttribute('aria-expanded', String(page?.id === it.id));
     fillFoot(p, it);
-    const bt = byText(it.id), n = it.links.length;
-    p.by.title = bt; p.by.setAttribute('aria-label', bt);
-    const lab = t('todo.links.count', { n });
+    const lab = t('todo.links.count', { n: it.links.length });
     p.badge.title = lab; p.badge.setAttribute('aria-label', lab);
   }
   function stats(items = S.items) { return { done: items.filter((i) => i.status === 'done').length, n: items.length }; }
@@ -683,9 +720,38 @@ export function createSessionTodo(o) {
     editBtn.hidden = boardActive || unavailable;
     body.hidden = unavailable;
     nativeStatus.hidden = !unavailable;
-    for (const b of seg.children) { const on = (b.dataset.v === 'flow') === flowView(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+    const current = flowView() ? 'flow' : linksView() ? 'links' : 'list';
+    for (const b of seg.children) { const on = b.dataset.v === current; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
     if (isOpen) apply(anim, how);
+    drawArtifacts();
     paintDot();
+    if (page) renderPage();
+  }
+  /** 成果物の表示: 成果物のある項目ごとに、頭（押すとリストでその項目を光らせる）と成果物の行。畳んだ完了の項目の分も出す */
+  function drawArtifacts() {
+    if (!isOpen || boardActive || !linksView()) {
+      if (artsShown) { renderArtifacts(null); artsShown = false; }
+      artsMissing.clear(); artsChecked = null;
+      return;
+    }
+    const groups = S.items.filter(it => it.links.length).map(it => {
+      const kind = kindOf(it, S.hasDependencies);
+      return { id: it.id, title: todoTitle(it), mark: kind, markLabel: statusLabel(kind), reveal: () => reveal(it.id),
+        links: it.links.map(l => linkView(l, artsMissing.has(l.id), false)) };
+    });
+    renderArtifacts({ label: t('todo.links.title'), show: t('todo.links.show'), empty: t('todo.links.empty'), groups });
+    artsShown = true;
+    if (artsChecked !== S.session) { artsChecked = S.session; void checkArtifactLinks(); }
+  }
+  /** ファイル・フォルダーの成果物が今もあるかを読み、無いものを「見つかりません」にする（成果物の表示を開いたときに 1 回） */
+  async function checkArtifactLinks() {
+    const sid = S.session;
+    const items = S.items.filter(it => it.links.some(l => l.kind !== 'url'));
+    const outs = await Promise.all(items.map(it => nativeCall('checkLinks', sid, { id: it.id }).catch(() => null)));
+    if (S.session !== sid || artsChecked !== sid) return;
+    let changed = false;
+    for (const out of outs) for (const x of out?.links ?? []) if (!x.exists && !artsMissing.has(x.id)) { artsMissing.add(x.id); changed = true; }
+    if (changed) drawArtifacts();
   }
   function flash(id) {
     if (!byId(id)) return;
@@ -743,6 +809,7 @@ export function createSessionTodo(o) {
       setItems(out.items, out.rev);
       refresh(isOpen ? undefined : false);
       if (isOpen && !boardActive) flashUnseen();
+      if (peekTodoReveal()) tryReveal();
       return true;
     } catch {
       if (S.session === sid && token === S.loading && listScope(sid)) {
@@ -753,10 +820,15 @@ export function createSessionTodo(o) {
     }
   }
   async function setStatus(it, status) { await send('todos.update', { items: [{ id: it.id, status }] }, [it.id]); refresh(); }
-  async function renameItem(it, text) { await send('todos.update', { items: [{ id: it.id, text }] }, [it.id]); refresh(true, spr().snappy); }
-  async function addItem(text) {
+  async function renameItem(it, title) { await send('todos.update', { items: [{ id: it.id, title }] }, [it.id]); refresh(true, spr().snappy); }
+  /** 本文を書き換える。題を付けていない項目は、今見えている題を一緒に保存する（本文を変えても題が変わらない） */
+  async function setBody(it, text) {
+    await send('todos.update', { items: [{ id: it.id, text, ...(it.title ? {} : { title: todoTitle(it) }) }] }, [it.id]);
+    refresh(true, spr().snappy);
+  }
+  async function addItem(title) {
     const after = S.hasDependencies ? leaves(S.items, afterMap(S.items)) : undefined;
-    await send('todos.add', { items: [{ text, ...(after ? { after } : {}) }] });
+    await send('todos.add', { items: [{ title, ...(after ? { after } : {}) }] });
     refresh(true, spr().snappy);
   }
   /** 並びと依存を組み替えた結果を送る */
@@ -801,39 +873,18 @@ export function createSessionTodo(o) {
   function setEdit(v, focusAdd, anim) {
     v = !!v;
     if (edit === v) return;
-    if (rename) rename(true);
-    closeMenu(); edit = v; expandedText = null;
+    closeMenu(); edit = v;
     root.dataset.mode = v ? 'edit' : 'view'; addClip.inert = !v;
     const l = v ? t('todo.editEnd') : t('todo.edit');
     editBtn.setAttribute('aria-label', l); editBtn.title = l; editBtn.setAttribute('aria-pressed', v ? 'true' : 'false');
     if (v) setEditWidth();
+    // 編集は行を直す。成果物の表示からはリストへ移る
+    if (v && S.view === 'links') S.view = 'list';
     refresh(anim);
     if (v && focusAdd) addInput.focus({ preventScroll: true });
   }
   editBtn.onclick = () => setEdit(!edit);
   emptyAdd.onclick = () => setEdit(true, true);
-  function startRename(it) {
-    if (!edit) return;
-    if (rename) rename(true);
-    const tx = els.get(it.id)?._p.text;
-    if (!tx) return;
-    const host = el('div');
-    host.style.display = 'contents';
-    tx.hidden = true;
-    tx.after(host);
-    const editor = o.mountRename(host, it.text, t('todo.menu.rename'), finish);
-    function finish(value) {
-      if (!rename) return;
-      rename = null;
-      const next = value?.trim();
-      tx.hidden = false;
-      editor.remove();
-      host.remove();
-      if (next && next !== it.text) renameItem(it, next);
-    }
-    rename = ok => finish(ok ? editor.read() : null);
-  }
-
   addForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const v = addInput.value.trim();
@@ -842,7 +893,12 @@ export function createSessionTodo(o) {
     await addItem(v);
     if (!flowView()) body.scrollTop = body.scrollHeight;
   });
-  seg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; S.view = b.dataset.v; refresh(); });
+  seg.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    S.view = b.dataset.v;
+    if (S.view === 'links' && edit) setEdit(false); else refresh();
+  });
   foldBtn.onclick = () => { S.expand = false; refresh(); };
   canvas.addEventListener('click', (e) => {
     const node = e.target.closest('.td-item');
@@ -850,18 +906,12 @@ export function createSessionTodo(o) {
     const it = byId(node.dataset.id);
     if (!it) return;
     if (e.target.closest('.td-mark')) { if (edit) setStatus(it, it.status === 'done' ? 'todo' : 'done'); }
-    else if (e.target.closest('.td-more')) openMenu(it, node._p.more);
     else if (e.target.closest('.td-badge')) openLinks(it, node._p.badge);
     else if (e.target.closest('.td-child')) o.openTask?.(it.taskId);
-    else if (edit && e.target.closest('.td-text')) startRename(it);
-    else if (!edit) toggleText(node);
-  });
-
-  canvas.addEventListener('keydown', e => {
-    const text = e.target.closest('.td-text[role=button]');
-    if (!text || (e.key !== 'Enter' && e.key !== ' ')) return;
-    e.preventDefault();
-    if (!e.repeat) toggleText(text.closest('.td-item'));
+    else if (e.target.closest('.td-ask')) answer(it);
+    else if (e.target.closest('.td-origin')) { const from = originOf(it); if (from) openOrigin(from.sessionId); }
+    // 印・つまみ・丸・予約の操作より外は、どこを押してもページを開く（並べ替えのドラッグの後の click は除く）
+    else if (!skipClick && !e.target.closest('.td-grip,.td-port,.td-wake-actions,.td-wake-menu')) openPage(it);
   });
 
   function highlightIncoming() {
@@ -882,7 +932,8 @@ export function createSessionTodo(o) {
     if (!node || e.button || busy.has(S.session)) return;
     if (flowView()) { if (edit && e.target.closest('.td-port')) startLink(e, node); return; }
     if (!edit || S.hasDependencies) return;
-    if (!e.target.closest('.td-grip') && (e.pointerType !== 'mouse' || e.target.closest('button,input'))) return;
+    // 題（ページを開くボタン）はマウスならつかんで並べ替えられる。ほかのボタンはつかまない
+    if (!e.target.closest('.td-grip') && (e.pointerType !== 'mouse' || e.target.closest('button:not(.td-open),input'))) return;
     if (cancelReorder || !node._r) return;
     const it = byId(node.dataset.id), y0 = e.clientY, r0 = { ...node._r }, start = S.items.slice();
     let moved = false;
@@ -890,7 +941,7 @@ export function createSessionTodo(o) {
       if (ev.pointerId !== e.pointerId) return;
       const dy = ev.clientY - y0;
       if (!moved && Math.abs(dy) < 4) return;
-      if (!moved) { moved = true; node._drag = true; node.classList.add('drag'); closeMenu(); if (rename) rename(true); }
+      if (!moved) { moved = true; node._drag = true; node.classList.add('drag'); closeMenu(); }
       setRect(node, { ...r0, y: clamp(r0.y + dy, -6, S.L.H - r0.h + 6) });
       const cy = node._r.y + node._r.h / 2, rest = S.items.filter((x) => x !== it);
       let idx = 0, acc = 0;
@@ -950,25 +1001,26 @@ export function createSessionTodo(o) {
     addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }
 
-  /* 行の「…」のメニューと、成果物の一覧 */
+  /* ページの「…」・状態のメニューと、成果物の一覧。ページから開いたものはページ（dialog）の中に置く（外は押せない） */
   function closeMenu() {
     if (!menu) return;
     const previous = menu;
     menu = null;
     previous.view.close();
-    root.querySelectorAll('.td-more[aria-expanded=true],.td-badge[aria-expanded=true]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    previous.button?.setAttribute('aria-expanded', 'false');
+    root.querySelectorAll('.td-badge[aria-expanded=true]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
   }
-  function menuFor(key, button) {
+  function menuFor(key, button, inside) {
     const wasOpen = menu?.key === key;
     closeMenu();
     if (wasOpen) return null;
-    const view = o.createMenu(root, closeMenu);
-    menu = { key, view };
+    const view = o.createMenu(inside ?? root, closeMenu);
+    menu = { key, view, button };
     button.setAttribute('aria-expanded', 'true');
     return view;
   }
-  function openMenu(it, btn) {
-    const view = menuFor(it.id, btn);
+  function openMenu(it, btn, inside) {
+    const view = menuFor(it.id, btn, inside);
     if (!view) return;
     // i18n-dynamic: todo.menu.
     const action = (key, run, options) => ({ label: t(`todo.menu.${key}`), run, ...options });
@@ -978,12 +1030,8 @@ export function createSessionTodo(o) {
       const actions = [
         cur.status === 'todo' ? action('start', finish(() => setStatus(cur, 'doing')))
           : action('reopen', finish(() => setStatus(cur, 'todo'))),
-        action('rename', finish(() => startRename(cur))),
-        action('deps', () => sub(S.items.find(x => x.id !== it.id)?.id)),
-        action('links', finish(() => {
-          const parts = els.get(cur.id)?._p;
-          if (parts) openLinks(cur, cur.links.length ? parts.badge : parts.more);
-        })),
+        action('deps', () => sub(S.items.find(x => x.id !== it.id)?.id), { disabled: S.items.length < 2 }),
+        action('links', finish(() => { if (btn.isConnected) openLinks(cur, btn, inside); })),
       ];
       if (!S.hasDependencies && !flowView()) {
         const i = S.items.findIndex(x => x.id === cur.id);
@@ -997,7 +1045,7 @@ export function createSessionTodo(o) {
       const d = deps();
       const actions = S.items.filter(x => x.id !== it.id).map(x => {
         const checked = (d.get(it.id) ?? []).includes(x.id);
-        return { label: x.text, key: x.id, checked, disabled: !checked && reaches(x.id, it.id, d), run: async () => {
+        return { label: todoTitle(x), key: x.id, checked, disabled: !checked && reaches(x.id, it.id, d), run: async () => {
           const cur = byId(it.id);
           if (!cur) return closeMenu();
           await toggleDep(cur, x);
@@ -1008,38 +1056,49 @@ export function createSessionTodo(o) {
     };
     main();
   }
-  async function openLinks(it, btn) {
-    const view = menuFor(`L${it.id}`, btn);
+  /** 成果物の一覧の 1 件（行の一覧とページで同じ形）。ページの中では右クリックのメニューを付けない（ページの外は押せない） */
+  function linkView(l, gone, inPage) {
+    const parts = linkParts(l);
+    // 印と読み上げの種類だけ、プルリクエストを見分ける（開き方はもとの種類のまま）
+    const kind = parts.kind ?? l.kind;
+    return {
+      id: l.id, kind, name: parts.name, where: gone ? t('todo.links.missing') : parts.where,
+      title: l.url ?? l.path ?? '', missing: gone,
+      label: t(gone ? 'todo.links.missingLabel' : 'todo.links.itemLabel', { kind: t(`todo.links.kind.${kind}`), name: parts.name }),
+      // ファイル・フォルダーは Pleiad のページで開く（ToDo のページは閉じる）。URL はブラウザーなのでページは残す
+      open: () => { closeMenu(); if (inPage && l.kind !== 'url') closePage(); o.openLink(l); },
+      context: !inPage && l.kind !== 'url' && o.linkMenu ? (x, y) => o.linkMenu(x, y, l, gone) : undefined,
+    };
+  }
+  async function openLinks(it, btn, inside) {
+    const view = menuFor(`L${it.id}`, btn, inside);
     if (!view) return;
     const missing = new Set();
+    // 外す・足すは、編集の状態か、その項目のページから開いたときだけ
+    const writable = () => edit || (Boolean(inside) && page?.id === it.id);
     const draw = (focus) => {
       const cur = byId(it.id);
       if (!cur) return closeMenu();
-      const links = cur.links.map(l => {
-        const parts = linkParts(l);
-        const gone = missing.has(l.id);
-        return {
-          id: l.id, kind: l.kind, name: parts.name, where: gone ? t('todo.links.missing') : parts.where,
-          title: l.url ?? l.path ?? '', missing: gone,
-          label: t(gone ? 'todo.links.missingLabel' : 'todo.links.itemLabel', { kind: t(`todo.links.kind.${l.kind}`), name: parts.name }),
-          open: () => { closeMenu(); o.openLink(l); },
-          context: l.kind !== 'url' && o.linkMenu ? (x, y) => o.linkMenu(x, y, l, gone) : undefined,
-          unlink: edit ? async () => {
-            await send('todos.update', { items: [{ id: cur.id, removeLinks: [l.id] }] }, [cur.id]);
-            refresh(true, spr().snappy);
-            if (menu?.view !== view) return;
-            if (!btn.isConnected || !btn.offsetWidth) btn = els.get(cur.id)?._p.more ?? btn;
-            btn.setAttribute('aria-expanded', 'true');
-            draw();
-          } : undefined,
-        };
-      });
-      const add = edit ? async value => {
+      const links = cur.links.map(l => ({
+        ...linkView(l, missing.has(l.id), Boolean(inside)),
+        unlink: writable() ? async () => {
+          await send('todos.update', { items: [{ id: cur.id, removeLinks: [l.id] }] }, [cur.id]);
+          refresh(true, spr().snappy);
+          if (menu?.view !== view) return;
+          // 最後の 1 件を外すと数の印が消える。そのときは題のボタンに付け直す
+          if (!btn.isConnected || !btn.offsetWidth) btn = els.get(cur.id)?._p.open ?? btn;
+          btn.setAttribute('aria-expanded', 'true');
+          draw();
+        } : undefined,
+      }));
+      const add = writable() ? async value => {
         await send('todos.update', { items: [{ id: cur.id, addLinks: [linkInput(value)] }] }, [cur.id]);
         refresh(true, spr().snappy);
         if (menu?.view !== view) return;
-        btn.setAttribute('aria-expanded', 'false');
-        btn = els.get(cur.id)?._p.badge ?? btn;
+        if (!inside) {
+          btn.setAttribute('aria-expanded', 'false');
+          btn = els.get(cur.id)?._p.badge ?? btn;
+        }
         btn.setAttribute('aria-expanded', 'true');
         draw('link');
       } : undefined;
@@ -1055,14 +1114,105 @@ export function createSessionTodo(o) {
       } catch { /* The open operation reports inaccessible files. */ }
     }
   }
-  dismissPopup({ isOpen: () => isOpen, surfaces: () => [root],
+
+  /* ---- 項目のページ（題・状態・担当・前後の作業・成果物・本文）。ワークスペースのページと同じ部品で、共通のダイアログに出す ---- */
+  /** ◆: 人の返事を待つ項目に、会話の入力欄で答える（パネルとページは閉じる） */
+  function answer(it) {
+    if (!o.answer) return;
+    closePage();
+    close();
+    o.answer(it);
+  }
+  function openPage(it) {
+    if (!it) return;
+    closeMenu();
+    if (page) { page.id = it.id; page.missing = new Set(); }
+    else { page = { id: it.id, view: o.mountPage(), missing: new Set() }; pageReturn = it.id; }
+    renderPage();
+    for (const x of S.items) if (els.has(x.id)) paint(x);
+    void checkPageLinks(it);
+  }
+  function closePage() {
+    if (!page) return;
+    const { view } = page;
+    page = null;
+    closeMenu();
+    view.close();
+    for (const x of S.items) if (els.has(x.id)) paint(x);
+  }
+  /** ファイル・フォルダーの成果物が今もあるかを読み、無いものを「見つかりません」にする */
+  async function checkPageLinks(it) {
+    if (!it.links.some(l => l.kind !== 'url')) return;
+    const at = page;
+    try {
+      const out = await nativeCall('checkLinks', S.session, { id: it.id });
+      if (page !== at || page?.id !== it.id) return;
+      for (const x of out?.links ?? []) if (!x.exists) page.missing.add(x.id);
+      if (page.missing.size) renderPage();
+    } catch { /* 開くときに読めないと伝える */ }
+  }
+  function renderPage() {
+    const it = page && byId(page.id);
+    if (!it) { closePage(); return; }
+    page.view.render(pageView(it));
+  }
+  /** 状態のメニュー（未着手・進行中・完了。今の状態に印） */
+  function openStatusMenu(it, btn) {
+    const view = menuFor(`S${it.id}`, btn, page?.view.host() ?? undefined);
+    if (!view) return;
+    const actions = ['todo', 'doing', 'done'].map(status => ({
+      label: statusLabel(status), mark: status, key: status, checked: it.status === status, radio: true,
+      run: () => { closeMenu(); if (it.status !== status) void setStatus(it, status); },
+    }));
+    view.draw({ actions, focus: it.status }, btn);
+  }
+  function pageView(it) {
+    const kind = kindOf(it, S.hasDependencies);
+    const chip = x => {
+      const k = kindOf(x, S.hasDependencies);
+      return { id: x.id, title: todoTitle(x), kind: k, kindLabel: statusLabel(k), open: () => openPage(byId(x.id)) };
+    };
+    const prev = (afterMap(S.items).get(it.id) ?? []).map(byId).filter(Boolean).map(chip);
+    const next = S.items.filter(x => x.after?.includes(it.id)).map(chip);
+    const owner = it.assignee ? { name: it.assignee, logo: (() => {
+      const agent = assigneeAgent(it.assignee);
+      return agent && o.logo ? o.logo(agent) : null;
+    })() } : undefined;
+    const bot = botScope(S.session);
+    // 作った会話: 会話の ToDo は今の会話なので出さない。bot・一覧の ToDo は作ったスレッドへ戻れるようにする
+    const from = originOf(it);
+    const origin = from ? { label: from.label, open: () => openOrigin(from.sessionId) } : undefined;
+    const readOnly = listScope(S.session) && S.rev < 0;
+    return {
+      id: it.id, title: todoTitle(it), body: todoBody(it), kind, statusLabel: statusLabel(kind),
+      owner,
+      // 答える場所が無い面（bot のページ）では、欄は出したまま押せなくする
+      human: Boolean(it.humanWaiting) && it.status !== 'done',
+      answer: o.answer ? () => answer(it) : undefined,
+      child: it.taskId && o.openTask ? { label: bot ? t('todo.turn.child') : t('todo.page.openChat'), open: () => { closePage(); o.openTask(it.taskId); } } : undefined,
+      origin,
+      prev, next,
+      links: it.links.map(l => linkView(l, page.missing.has(l.id), true)),
+      narrow: narrow.matches,
+      readOnly,
+      onMenu: btn => openMenu(it, btn, page?.view.host() ?? undefined),
+      onStatus: btn => openStatusMenu(byId(it.id) ?? it, btn),
+      onTitle: title => { const cur = byId(it.id); if (cur && title !== todoTitle(cur)) void renameItem(cur, title); },
+      onBody: text => { const cur = byId(it.id); if (cur) void setBody(cur, text); },
+      onClose: closePage,
+      // 閉じた時に読む（page はもう null）。開いた行の題へ戻す
+      opener: () => els.get(pageReturn)?._p.open ?? null,
+    };
+  }
+
+  // 項目のページ（共通のダイアログ。束の中の別の dismissPopup が見る）が開いている間は、Esc と外の押下をページに任せる
+  dismissPopup({ isOpen: () => isOpen && !page, surfaces: () => [root],
     opener: () => entry.offsetWidth ? entry : o.moreButton,
     close, outside: () => !isMax,
     escape: () => {
       if (tabs.closeChooser()) return false;
       if (wakeAction) { showWakeAction(wakeAction.id, wakeAction.step === 'confirm' ? 'menu' : null); return false; }
-      if (rename) rename(false);
-      else if (edit) { setEdit(false); editBtn.focus({ preventScroll: true }); }
+      if (edit) { setEdit(false); editBtn.focus({ preventScroll: true }); }
       else if (isMax) toggleMax();
       else return true;
       return false;
@@ -1082,7 +1232,7 @@ export function createSessionTodo(o) {
   function updateFloatingSize(view) {
     const limits = dimensionLimits();
     const saved = sizes[view];
-    const width = bounded('width', saved?.width ?? (view === 'flow' ? 640 : 360), limits);
+    const width = bounded('width', saved?.width ?? (view === 'flow' ? 480 : 360), limits);
     const height = bounded('height', saved?.height ?? 560, limits);
     root.style.setProperty('--td-width', `${width}px`);
     root.style.setProperty('--td-height', `${height}px`);
@@ -1168,16 +1318,19 @@ export function createSessionTodo(o) {
   }
   function shown() {
     flowCamera = null; V.mode = 'home'; apply(false);
+    drawArtifacts();
     flashUnseen();
-    if (!flowView()) {
+    if (!flowView() && !linksView()) {
       const it = S.items.find((i) => i.status === 'doing'), r = it && S.L?.R.get(it.id);
       if (r && S.L.H > body.clientHeight) body.scrollTop = Math.max(0, r.y - 60);
     }
   }
   function paintDot() {
-    const label = entryLabel();
+    // ◆: この会話に人の返事を待っている ToDo があり、会話が走っていない（o.waitMark。web/work-status.mjs の todoWaitShown）
+    const mark = Boolean(conversationId && o.waitMark?.(conversationId));
+    const label = mark ? `${entryLabel()} · ${t('sidebar.waitingAnswer')}` : entryLabel();
     const unread = Boolean(entryUnseen()) && !isOpen;
-    if (o.presentEntry) o.presentEntry({ label, unread, hidden: !conversationId && !directBotOwner, expanded: isOpen });
+    if (o.presentEntry) o.presentEntry({ label, unread, mark, hidden: !conversationId && !directBotOwner, expanded: isOpen });
     else {
       const dot = entry.querySelector('.entry-dot');
       if (dot) dot.hidden = !unread;
@@ -1200,8 +1353,7 @@ export function createSessionTodo(o) {
     if (!isOpen) return;
     wakeAction = null;
     cancelReorder?.(); cancelLink?.();
-    isOpen = false; expandedText = null; closeMenu(); tabs.closeChooser(false);
-    if (rename) rename(true);
+    isOpen = false; closePage(); closeMenu(); tabs.closeChooser(false);
     if (isMax) { isMax = false; root.classList.remove('max'); setMaxButton(); }
     veil.classList.remove('on'); root.classList.remove('in'); root.classList.add('out');
     setTimeout(() => {
@@ -1245,6 +1397,7 @@ export function createSessionTodo(o) {
   maxBtn.onclick = toggleMax;
 
   narrow.addEventListener?.('change', () => {
+    if (page) renderPage();
     if (!isOpen) return;
     if (isMax) { isMax = false; root.classList.remove('max'); clearFrame(); setMaxButton(); }
     veil.classList.toggle('on', narrow.matches);
@@ -1270,11 +1423,11 @@ export function createSessionTodo(o) {
   /* ---- 会話の切り替えと、届いた変更 ---- */
   function clearView() {
     wakeAction = null;
+    closePage();
     closeMenu();
     cancelReorder?.(false); cancelLink?.();
-    if (rename) rename(false);
     if (edit) setEdit(false, false, false);
-    badges.clear(); unseen.clear(); expandedText = null; flowCamera = null;
+    badges.clear(); unseen.clear(); flowCamera = null;
     S.items = []; S.rev = -1; S.hasDependencies = S.autoFlow = false; S.view = 'auto'; S.expand = false; S.L = null;
     for (const node of els.values()) { node._unmount(); node.remove(); }
     els.clear();
@@ -1413,11 +1566,43 @@ export function createSessionTodo(o) {
     paintDot();
   }
 
+  /**
+   * パネルを開き、項目をリストで見せて 1.2 秒光らせる（通知の一覧のあなた待ちの行・成果物の一覧の項目の頭から）。
+   * 畳んだ完了の中なら畳みを開く。項目が無ければ false
+   */
+  function reveal(itemId) {
+    if (!byId(itemId)) return false;
+    closePage();
+    closeMenu();
+    if (S.view !== 'list') S.view = 'list';
+    if (!isOpen) open();
+    refresh(false);
+    if (S.L?.R.get(itemId)?.o === 0) { S.expand = true; refresh(false); }
+    const r = S.L?.R.get(itemId);
+    if (r) body.scrollTop = Math.max(0, r.y - 60);
+    flash(itemId);
+    return true;
+  }
+  /**
+   * 通知から頼まれた項目（web/todo-reveal.mjs）を拾う。画面に出ている ToDo だけが拾う。
+   * 今の一覧に無ければ、通知の会話を出しているときに限り、項目のあるタブ（会話・bot）へ切り替えて、読み終えた後にもう一度見る
+   */
+  function tryReveal() {
+    const req = peekTodoReveal();
+    if (!req || !host.isConnected || !host.getClientRects().length) return;
+    if (byId(req.itemId)) { takeTodoReveal(req); reveal(req.itemId); return; }
+    if (req.sessionId && req.sessionId === conversationId) tabs.showOwnTab(req.scope?.kind === 'bot' ? req.scope.id : null);
+  }
+  onTodoReveal(tryReveal);
+
   return {
     load, reset, reconnected, onEvent, open, openBot, close, isOpen: () => isOpen,
     toggle: () => (isOpen ? close() : open()),
     stats: () => conversationStats, label: entryLabel,
     hasUnseen: () => entryUnseen() > 0 && !isOpen,
     sessionId: () => conversationId,
+    /** 返事待ちの ◆ を描き直す（todoWaits イベント・会話の走り始めと走り終え） */
+    paintMark: () => paintDot(),
+    reveal,
   };
 }

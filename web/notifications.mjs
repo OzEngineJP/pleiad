@@ -179,6 +179,8 @@ export function createNotificationEvents(ports) {
   const sessionFor = event => ports.state.sessions.find(session => session.id === event.sessionId);
   return {
     inboxChanged(event) {
+      // ToDo の人の返事待ち（あなた待ちの行と一緒にそろう）は、脇の「回答待ち」と頭の ◆ へ渡す
+      if (event.type === 'todoWaits') { ports.applyTodoWaits(event); return true; }
       if (event.type !== 'notificationsChanged') return false;
       inbox().onEvent(event);
       return true;

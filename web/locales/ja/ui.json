@@ -110,7 +110,7 @@
     "revokeUnconfirmed": "この PC からログアウトしました。OpenAI でのアクセス失効は確認できませんでした。",
     "pending": "ブラウザーでログインを完了してください。"
   },
-  "todo": {"title": "ToDo", "entry": "ToDo", "entryCount": "ToDo · {{done}}/{{total}} 完了", "view": {"label": "表示", "flow": "フロー", "list": "リスト"}, "edit": "編集", "editEnd": "編集を終了", "max": "大きく表示", "restore": "元の大きさに戻す", "close": "閉じる", "empty": "ToDo はありません", "add": "ToDo を追加", "flowLabel": "ToDo のフロー", "zoom": {"label": "表示の大きさ", "in": "拡大", "inTitle": "拡大（+）", "out": "縮小", "outTitle": "縮小（-）", "fit": "全体を表示", "fitTitle": "全体を表示（0）"}, "fold": "完了をまとめる", "stack": "完了 {{n}}", "status": {"todo": "未着手", "doing": "進行中", "done": "完了", "wait": "先の作業を待っています"}, "markLabel": "{{text}}（{{status}}）", "more": "操作", "menu": {"start": "進行中にする", "reopen": "未着手に戻す", "rename": "名前を変更", "deps": "先に終わらせる作業…", "depsHead": "先に終わらせる作業", "links": "成果物…", "up": "上へ移動", "down": "下へ移動", "remove": "削除", "back": "戻る"}, "links": {"title": "成果物", "count": "成果物 {{n}} 件", "missing": "見つかりません", "missingLabel": "{{kind}} {{name}}（見つかりません）", "itemLabel": "{{kind}} {{name}}", "kind": {"file": "ファイル", "dir": "フォルダー", "url": "Web ページ"}, "unlink": "外す", "add": "パスまたは URL を追加"}, "by": {"done": "{{name}} が完了", "started": "{{name}} が着手", "added": "{{name}} が追加", "links": "{{name}} が成果物を追加", "changed": "{{name}} が変更"}, "conflict": "ToDo がほかで変わったので、読み直しました。もう一度操作してください。", "failed": "ToDo を変えられませんでした。読み直しました。", "unseen": "AI の変更あり", "humanWaiting": "人の返事待ち", "child": "子の会話 ↗", "taskIssue": {"failed": "失敗", "cancelled": "取り消し", "interrupted": "中断"}, "turn": {"self": "自分の番", "child": "子の作業待ち"}, "wake": {"dropped": "予約は実行されませんでした", "actions": "予約の操作", "waiting": "時刻待ち", "cancel": "予約を取り消す", "confirm": "この予約を取り消しますか？", "back": "戻る", "doCancel": "取り消す", "cancelled": "予約を取り消しました", "fired": "{{time}} に実行済み"}, "resize": {"width": "ToDo の幅を変更", "height": "ToDo の高さを変更", "both": "ToDo の大きさを変更（幅 {{width}}、高さ {{height}}）"}},
+  "todo": {"title": "ToDo", "entry": "ToDo", "entryCount": "ToDo · {{done}}/{{total}} 完了", "view": {"label": "表示", "flow": "フロー", "list": "リスト"}, "edit": "編集", "editEnd": "編集を終了", "max": "大きく表示", "restore": "元の大きさに戻す", "close": "閉じる", "empty": "ToDo はありません", "add": "ToDo を追加", "flowLabel": "ToDo のフロー", "zoom": {"label": "表示の大きさ", "in": "拡大", "inTitle": "拡大（+）", "out": "縮小", "outTitle": "縮小（-）", "fit": "全体を表示", "fitTitle": "全体を表示（0）"}, "fold": "完了をまとめる", "stack": "完了 {{n}}", "status": {"todo": "未着手", "doing": "進行中", "done": "完了", "wait": "先の作業を待っています"}, "markLabel": "{{text}}（{{status}}）", "menu": {"start": "進行中にする", "reopen": "未着手に戻す", "deps": "先に終わらせる作業…", "depsHead": "先に終わらせる作業", "links": "成果物…", "up": "上へ移動", "down": "下へ移動", "remove": "削除", "back": "戻る"}, "links": {"title": "成果物", "count": "成果物 {{n}} 件", "missing": "見つかりません", "missingLabel": "{{kind}} {{name}}（見つかりません）", "itemLabel": "{{kind}} {{name}}", "kind": {"file": "ファイル", "dir": "フォルダー", "url": "Web ページ", "pr": "プルリクエスト"}, "unlink": "外す", "add": "パスまたは URL を追加", "empty": "成果物はまだありません", "show": "リストで見る"}, "by": {"done": "{{name}} が完了", "started": "{{name}} が着手", "added": "{{name}} が追加", "links": "{{name}} が成果物を追加", "changed": "{{name}} が変更"}, "conflict": "ToDo がほかで変わったので、読み直しました。もう一度操作してください。", "failed": "ToDo を変えられませんでした。読み直しました。", "unseen": "AI の変更あり", "child": "子の会話", "taskIssue": {"failed": "失敗", "cancelled": "取り消し", "interrupted": "中断"}, "turn": {"self": "自分の番", "child": "子の作業待ち"}, "wake": {"dropped": "予約は実行されませんでした", "actions": "予約の操作", "waiting": "時刻待ち", "cancel": "予約を取り消す", "confirm": "この予約を取り消しますか？", "back": "戻る", "doCancel": "取り消す", "cancelled": "予約を取り消しました", "fired": "{{time}} に実行済み"}, "resize": {"width": "ToDo の幅を変更", "height": "ToDo の高さを変更", "both": "ToDo の大きさを変更（幅 {{width}}、高さ {{height}}）"}, "row": {"answer": "人の返事待ち（会話で答える）", "owner": "担当: {{name}}"}, "page": {"back": "戻る", "crumb": "ToDo", "more": "その他の操作", "big": "大きく表示", "close": "閉じる", "name": "名前", "status": "状態", "owner": "担当", "human": "人の返事", "child": "子の会話", "prev": "前の作業", "next": "次の作業", "links": "成果物", "origin": "作った会話", "answer": "◆ 会話で答える ↗", "openChat": "会話を開く", "body": "本文", "bodyEmpty": "本文を書く", "missing": "見つかりません"}},
   "deletedBotReadOnly": "閲覧用 — この bot は削除されました。続けて送信できません。",
   "taskChrome": { "view": "Chrome のウィンドウを見る", "close": "子の Chrome のウィンドウを閉じる", "confirmClose": "ウィンドウを閉じる", "confirmHuman": "このウィンドウは引き継ぎ中です。閉じると、操作の途中で終わります。閉じますか？", "confirmWaiting": "このウィンドウは、あなたの操作（ログインなど）を待っています。閉じると、依頼に応えられなくなります。閉じますか？", "unknown": "プロフィール未確認", "running": "作業中", "paused": "引き継ぎ中", "stopped": "停止中", "idle": "待機中" },
   "pending": {
@@ -468,7 +468,7 @@
         "signedOut": "ログインしていません",
         "signIn": "ログイン",
         "relogin": "もう一度ログインしてください",
-        "signingIn": "ブラウザーでログインしています…",
+        "signingIn": "ブラウザーでログインしてください",
         "cancel": "やめる",
         "signInFailed": "ログインできませんでした",
         "tryAgain": "もう一度",
@@ -1929,7 +1929,7 @@
       "signedIn": "ログイン済み",
       "signedOut": "ログインが必要",
       "expired": "ログインが必要（期限切れ）",
-      "pending": "ブラウザでログイン中",
+      "pending": "ブラウザーでログインしてください",
       "locked": "この起動では鍵を開けません",
       "error": "ログインの状態を確認できません"
     },
@@ -2110,7 +2110,7 @@
         "resend": "再送する"
       },
       "cancel": "取り消す",
-      "waiting": "claude.ai のログインを待っています…",
+      "waiting": "ブラウザーで claude.ai にログインしてください",
       "sending": "もう一度送っています…",
       "done": {
         "relogin": "✓ ログインし直して、もう一度送りました",
@@ -2365,7 +2365,6 @@
       "skipSending": "Chrome を使わずに続けるよう伝えています…",
       "skipFailed": "伝えられませんでした · {{error}}",
       "waited": "待って {{minutes}} 分",
-      "waitedNow": "待っています",
       "join": " · ",
       "setup": {
         "lead": "{{host}} の Chrome で、リモート デバッグをオンにしてください",
@@ -2514,7 +2513,7 @@
       "openAccounts": "接続先の設定を開く",
       "tokenUnnamed": "この接続先の claude.ai のログインが切れています。",
       "signInAgain": "ログインし直す",
-      "waiting": "ブラウザーでログインしてください…",
+      "waiting": "ブラウザーでログインしてください",
       "cancel": "やめる",
       "signedIn": "✓ ログインしました",
       "resent": "✓ ログインし直して、もう一度送りました",
@@ -3054,9 +3053,9 @@
       "loading": "会話の読み込みが完了してから更新してください。",
       "draftNoSession": "下書きを保存する会話を開いてから更新してください。"
     },
-    "connLost": "接続が切れました。再接続しています…",
-    "connLostRelay": "中継につながりません。再接続しています…",
-    "connLostHost": "ホストがオフラインです。再接続しています…",
+    "connLost": "接続が切れました",
+    "connLostRelay": "中継につながりません",
+    "connLostHost": "ホストがオフラインです",
     "reconnected": "再接続しました。",
     "reconnectedAt": "{{time}} に再接続しました。",
     "remotePaused": "Pleiad Plus が一時的に止まっています（再開を待っています）",
@@ -3092,7 +3091,7 @@
       "noHost": { "title": "使えるホストがありません", "body": "Pleiad を入れた PC でこのアカウントにログインし、設定 › リモートの「ほかの端末からの操作を許可する」をオンにすると、ここから使えます。", "action": "もう一度確かめる" },
       "hostOffline": { "title": "この PC の Pleiad が起動していません", "body": "PC で Pleiad を開くと、自動でつながります。", "action": "今すぐ確かめる" },
       "approve": { "title": "PC「{{host}}」で、このブラウザーの許可が要ります", "body": "「PC に許可を頼む」を押すと、その PC の画面に許可の窓と確認コードが出ます。PC で「許可する」を押してください。", "action": "PC に許可を頼む" },
-      "approving": { "title": "PC「{{host}}」の画面で、許可を待っています", "body": "PC の窓の確認コードが {{code}} なら、「許可する」を押してください。許可されると自動でつながります。" },
+      "approving": { "title": "PC「{{host}}」の画面で許可してください", "body": "PC の窓の確認コードが {{code}} なら、「許可する」を押してください。許可されると自動でつながります。" },
       "error": { "title": "つなげませんでした", "body": "ネットワークか Pleiad Plus の状態を確かめて、もう一度つないでください。", "action": "もう一度つなぐ" },
       "closed": { "title": "接続が止まりました", "body": "もう一度つなぐと、続きから使えます。", "action": "もう一度つなぐ" },
       "updatePc": { "title": "PC「{{host}}」の Pleiad を更新してください", "body": "この PC の Pleiad は古い版のため、ブラウザーから開けません。PC で Pleiad を最新の版に更新すると、ここからつながります。", "action": "もう一度確かめる" },
@@ -3870,7 +3869,7 @@
       "downloadingPercent": "ダウンロード中 · {{percent}}%"
     },
     "hint": {
-      "applying": "保存と更新の準備が終わるまでお待ちください。Pleiadが終了した後、更新を適用して自動で起動し直します。",
+      "applying": "Pleiadが終了した後、更新を適用して自動で起動し直します。",
       "noAutoUpdate": "この評価版は自動更新に対応していません。新しいインストーラーで更新してください。"
     },
     "store": {
@@ -4027,6 +4026,9 @@
       "syncRestarted": {
         "named": "{{name}} で同期が始め直されました",
         "plain": "同期が始め直されました"
+      },
+      "todo": {
+        "plain": "ToDo にあなたの返事が要ります"
       }
     },
     "place": {
@@ -5393,7 +5395,7 @@
       "group": "あなたの声（まとめ待ち）",
       "listening": "聞いています",
       "waiting": "まだ聞いています · あと {{seconds}} 秒で送ります",
-      "finishing": "文字にしています · まもなく送ります",
+      "finishing": "まもなく送ります",
       "sendNow": "いま送る",
       "cancel": "取り消す"
     },

@@ -55,6 +55,7 @@ import { mountVoiceControls as presentVoiceControls } from './conversation-suppo
 import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
 import { mountTodoControls as presentTodoControls } from './conversation-support/TodoControls';
 import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMenu';
+import { mountTodoPage as presentTodoPage } from './conversation-support/TodoPage';
 import { TaskChrome, type TaskChromeProps } from './conversation-support/TaskChrome';
 import * as todoPresentation from './conversation-support/TodoPresentation';
 import { mountTodoBoard as presentTodoBoard } from './conversation-support/TodoBoard';
@@ -125,8 +126,9 @@ export function mountTodoRow(host: HTMLElement, labels: Parameters<typeof presen
   return presentTodoRow(createRoot(host), labels);
 }
 
+/** The ToDo head and its portals; the deliverables view (drawn with the returned renderArtifacts) goes at the end of `arts` (the ToDo body). */
 export function mountTodoControls(host: HTMLElement, hosts: Parameters<typeof presentTodoControls>[1], t: Parameters<typeof presentTodoControls>[2]) {
-  presentTodoControls(createRoot(host), hosts, t);
+  return { renderArtifacts: presentTodoControls(createRoot(host), hosts, t) };
 }
 
 export function createTodoMenu(host: HTMLElement, onClose: () => void) {
@@ -514,6 +516,8 @@ function mountAt<Args extends unknown[], Result>(present: (root: ReturnType<type
 export const mountLatestButton = mountDetached(presentLatestButton);
 export const mountResendBand = mountDetached(presentResendBand);
 export const mountMermaid = mountDetached(presentMermaid);
+// A fresh root every time: the page unmounts when it closes, and an unmounted root cannot be used again
+export const mountTodoPage = mountDetached(presentTodoPage);
 export const installCodeCopy = () => registerCodeCopy(createRoot);
 export const installMessageRefs = () => registerMessageRefs(createRoot);
 export const installFoldControls = () => registerFoldControls(createRoot);
@@ -562,7 +566,6 @@ export function mountTodoTabs(
     picker: mountTodoChooser(createRoot(chooser)),
   };
 }
-export const mountTodoRename = mountAt(todoPresentation.mountTodoRename);
 export const mountTodoMap = mountAt(todoPresentation.mountTodoMap);
 export const mountTodoEdges = mountAt(todoPresentation.mountTodoEdges);
 export const mountTodoStack = mountAt(todoPresentation.mountTodoStack);

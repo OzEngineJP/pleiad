@@ -467,6 +467,13 @@ export function createThread(host) {
     presentEntry: (view) => setEntry('todo', view), onChange: () => paintMore(),
     openTask: (taskId) => { todo.close(); host.background?.open(scope, `t:${taskId}`); },
     botForSession: (sessionId) => botOfSession(sessionId),
+    // 「会話で答える」: ToDo を閉じて、このスレッドの入力欄へ
+    answer: () => composer.focus(),
+    // bot の行の「スレッド名 ↗」: このスレッドのほかの bot が作った項目も、今のスレッドなので出さない
+    isHere: (sessionId) => {
+      const bot = host.state?.sessions?.find((s) => s.id === sessionId)?.bot;
+      return Boolean(bot && bot.channelId === S.channelId && (bot.threadId ?? null) === (S.threadId ?? null));
+    },
   });
   const syncTodo = () => todo?.load(S.threadId && S.ready ? activeSession() : null);
 
