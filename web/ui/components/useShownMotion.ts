@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { exchange, setShown } from '../../motion.mjs';
+import { useLayoutEffect, useRef, type Ref, type RefCallback, type RefObject } from 'react';
+import { exchange, setShown, show } from '../../motion.mjs';
 
 export type ShownMotionOptions<T extends HTMLElement = HTMLElement> = {
   kind?: 'dur' | 'fast';
@@ -55,4 +55,48 @@ export function useExchangeMotion<A extends HTMLElement = HTMLElement, B extends
     void (showFirst ? exchange(b, a, { kind }) : exchange(a, b, { kind }));
   }, [showFirst, kind]);
   return [first, second] as const;
+}
+
+/** Combines several refs (object or callback) into one callback ref. For a component that takes a ref from outside and also needs its own (`Shown`, `ShownButton`). */
+export function mergeRefs<T>(...refs: (Ref<T> | undefined)[]): RefCallback<T> {
+  return node => {
+    const cleanups = refs.map(ref => {
+      if (typeof ref === 'function') return ref(node);
+      if (ref) ref.current = node;
+      return undefined;
+    });
+    return () => refs.forEach((ref, index) => {
+      const cleanup = cleanups[index];
+      if (typeof cleanup === 'function') cleanup();
+      else if (typeof ref === 'function') ref(null);
+      else if (ref) ref.current = null;
+    });
+  };
+}
+
+/**
+ * The returned ref's element and `others` (elements React does not render, e.g. owned by the page
+ * this component is mounted into) take turns in the same place: `othersShown` picks who is visible,
+ * and a change fades the old one out, then the new one in (`exchange`). The first run only sets the
+ * state, as `useShownMotionOf` does. When the component unmounts `others` are shown again, which
+ * also cancels a fade-out that was still running.
+ */
+export function useExchangedWith<T extends HTMLElement = HTMLElement>(
+  others: readonly (HTMLElement | null | undefined)[], othersShown: boolean, { kind = 'fast' }: Pick<ShownMotionOptions, 'kind'> = {},
+) {
+  const ref = useRef<T>(null);
+  const latest = useRef(others);
+  latest.current = others;
+  const started = useRef(false);
+  useLayoutEffect(() => {
+    const own = ref.current;
+    const rest = latest.current.filter((node): node is HTMLElement => Boolean(node));
+    if (!own) return;
+    if (!started.current) { started.current = true; own.hidden = othersShown; for (const node of rest) node.hidden = !othersShown; return; }
+    void (othersShown ? exchange(own, rest, { kind }) : exchange(rest, own, { kind }));
+  }, [othersShown, kind]);
+  useLayoutEffect(() => () => {
+    for (const node of latest.current) if (node) void show(node, { kind: 'fast' });
+  }, []);
+  return ref;
 }

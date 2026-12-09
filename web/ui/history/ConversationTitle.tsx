@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
 import type { createUiStore } from '../data/ui-store.mjs';
-import { Button } from '../components/Button';
+import { ShownButton } from '../components/Shown';
 import { WAND_PATH } from '../../icons.mjs';
 import { Input } from '../components/Input';
 
@@ -57,9 +57,9 @@ export function ConversationTitle({ store, actions, translations }: {
         event.preventDefault();
         event.currentTarget.blur();
       }} />
-    <Button className={busy ? 'btn btn-icon busy' : 'btn btn-icon'} id="titleWand" title={suggestLabel}
-      hidden={!header.suggest} disabled={!current || busy || !header.suggest || header.unsent} onClick={suggest}>
+    <ShownButton className={busy ? 'btn btn-icon busy' : 'btn btn-icon'} id="titleWand" title={suggestLabel}
+      shown={Boolean(header.suggest)} kind="fast" disabled={!current || busy || !header.suggest || header.unsent} onClick={suggest}>
       <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={WAND_PATH} /></svg>
-    </Button>
+    </ShownButton>
   </span>;
 }

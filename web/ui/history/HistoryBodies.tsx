@@ -5,6 +5,7 @@ import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutpu
 import { InterruptionContents, SystemMessage, TaskResult } from './SystemMessage';
 import { BranchTips, type BranchTip } from './BranchTips';
 import { paintTerminalPreservingScroll } from '../../terminal.mjs';
+import { hide } from '../../motion.mjs';
 import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
 import { AuthFailureContents, AuthResentContents } from './AuthFailure';
 import { ConnectorsFailure, type ConnectorsFailureProps } from './ConnectorsFailure';
@@ -284,7 +285,7 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       const { makeLogo, ...props } = options;
       const changeAgent = event.kind === 'settingsChange' && event.settingsChange?.changes?.some(change => change?.field === 'backend');
       const target = document.createElement(changeAgent ? 'details' : 'div');
-      target.hidden = event.kind === 'git';
+      if (event.kind === 'git') void hide(target);
       target.className = event.kind === 'worktree' ? 'wt-line'
         : event.kind === 'settingsChange' ? (changeAgent ? 'st-line st-line-more' : 'st-line')
           : event.kind === 'chromeClosed' ? 'cc-closed' : event.kind === 'git' ? '' : 'cc-line';
