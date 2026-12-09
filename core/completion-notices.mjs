@@ -12,12 +12,16 @@ export const hasPendingChild = tasks => tasks.some(r =>
  * info.startedAt は 30 秒未満のターンを通知から外すために ready へ渡す。info.uuid はターンの最後の発言の id で、通知の一覧の飛び先として ready へ渡す。info.bot は bot の会話の種類（sidecar の bot.kind）で、画面への completionReady に `bot` として載せる。
  * quietOf(sessionId, { outcome, channelPost, bot }) は bot の会話の完了だけに聞く（ルーティンの notify）。true なら ready・send の出来事に quiet: true を載せる
  * （受信箱・スマホ・この PC の知らせを出さない。投稿の確定とイベントのトリガは止めない）。
+ * hold(sessionId) は、ターンを手放してから次の finished が来るまで（bot の返事の投稿の保存待ち）の間、会話を busy と同じに数える。
+ * その間に changed が来ても、前のターンの保留中の知らせを出さない（出すと、次の finished が置き換えずに 2 つ目の知らせになる）。
+ * 返す関数で外し、外したときに知らせを出せるか見直す。何度呼んでも 1 回だけ外す。
  */
 export function createCompletionNotices({ busy, send, ready = () => {}, prepareChannelPost, quietOf = null, onChanged = () => {} }) {
   const pending = new Map();
+  const holds = new Map();
   const flush = (sessionId) => {
     const entry = pending.get(sessionId);
-    if (!entry || (!entry.prepared && busy(sessionId))) return false;
+    if (!entry || (!entry.prepared && (holds.has(sessionId) || busy(sessionId)))) return false;
     const asksQuiet = Boolean(quietOf && entry.bot);
     if ((entry.channelPost || asksQuiet) && !entry.prepared) {
       if (entry.preparing) return false;
@@ -67,6 +71,19 @@ export function createCompletionNotices({ busy, send, ready = () => {}, prepareC
       try { onChanged(sessionId); } catch { /* 会話が空いたことを知りたい側の失敗で、完了の通知を止めない */ }
       if (sessionId) flush(sessionId);
       else for (const id of pending.keys()) flush(id);
+    },
+    hold(sessionId) {
+      if (!sessionId) return () => {};
+      holds.set(sessionId, (holds.get(sessionId) ?? 0) + 1);
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        const left = (holds.get(sessionId) ?? 1) - 1;
+        if (left > 0) holds.set(sessionId, left);
+        else holds.delete(sessionId);
+        flush(sessionId);
+      };
     },
     /** 会話を消した（sessions.delete）。まだ知らせていない完了を捨てる */
     forget(sessionId) { pending.delete(sessionId); },
