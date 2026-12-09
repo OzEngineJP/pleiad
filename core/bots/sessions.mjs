@@ -53,7 +53,7 @@ export function botInstructions(bot, locale, { session } = {}) {
     agentT(locale, 'guide.bot.heard'),
     // 黙るときの書き方: 文章なしか、印 [[no-reply]] だけ。印・括弧だけの一言は投稿しない（core/bots/silence.mjs）
     agentT(locale, 'guide.bot.silent'),
-    // 自分の投稿へのリアクションは reaction の包みで届き、問いへの答えのリアクションは、付けたのが人でも bot・AI でも起こす
+    // 自分の投稿へのリアクションは reaction の包みで届き、人のリアクションは絵文字・投稿の中身によらず起こす（返すか黙るかは bot が決める。bot・AI のものは起こさず次に渡す）
     agentT(locale, 'guide.bot.reaction'),
     // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない
     bot?.plain || (session != null && !isThreadOrDmConversation(session)) ? null : agentT(locale, 'guide.bot.wake'),

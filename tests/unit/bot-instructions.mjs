@@ -60,8 +60,8 @@ export default async function (t) {
   ok('名前 → 人格 → 操作の要点 → 聞こえた投稿の扱い → 黙り方 → リアクションの届き方 → 後で起きる予約 → main に作業途中を積まない。人格に定型のラベルを付けない。使用量・予算の節は無い', ja.split('\n\n').length === 8 &&ja.startsWith('あなたは 🦉 Owl') && ja.split('\n\n')[1] === owl.persona && ja.split('\n\n')[3].includes('heard="true"') && ja.split('\n\n')[4].includes(SILENT_MARK) && ja.split('\n\n')[5].includes('reaction="👍"') && ja.split('\n\n')[6].includes('brain.wakeAdd') && ja.split('\n\n')[7].includes('main に作業途中のコミットを積まない') && !ja.includes('予算') && !en.includes('budget') && !ja.endsWith('\n'), ja);
   ok('黙るときは文章なしか、決まった印だけにする。「（なし）」のような文で黙ったことを書かない（ja・en）', ja.includes(`本文を \`${SILENT_MARK}\` だけにする`) && ja.includes('「（なし）」「(no reply)」などの文で書かない')
     && en.includes(`make the whole text \`${SILENT_MARK}\``) && en.includes('Do not announce your silence'), ja);
-  ok('自分の投稿へのリアクションは reaction の包みで届き、問いへの答えのリアクションは人・bot・AI のどれが付けても起こす（DM では起こさない。ja・en）', ja.includes('人が付けてもほかの bot・AI が付けてもあなたを起こす') && ja.includes('DM では起こさない')
-    && en.includes('whether a person, another bot or an AI put it') && en.includes('does not wake you in a DM'), ja);
+  ok('自分の投稿へのリアクションは reaction の包みで届き、人のリアクションは絵文字・投稿の中身によらず起こす。返すか黙るかは bot が決め、bot・AI のものは起こさず次に渡す（ja・en）', ja.includes('絵文字・投稿の中身によらずあなたが起こされる') && ja.includes('黙って終えるかは、あなたが決める') && ja.includes('ほかの bot・AI のリアクションは起こさず') && !ja.includes('問いかけへの')
+    && en.includes('whatever the emoji and whatever the post says') && en.includes('You decide whether to reply, react back or stay silent') && en.includes('Reactions from other bots and AIs do not wake you') && !en.includes('answer reaction'), ja);
   ok('後で起きるのは会話の中のタイマーではなく brain.wakeAdd の予約（一覧・取り消しも）（ja・en）', ['brain.wakeAdd', 'brain.wakeList', 'brain.wakeCancel', 'Cron'].every((s) => ja.includes(s) && en.includes(s)), ja);
   ok('聞こえた投稿（@ の無い人の投稿）は、ほかの bot がもう答えている・自分に向いていないなら黙ってよい（ja・en）', ja.includes('文章を書かずに終えてよい') && ja.includes('ほかの bot がもう答えている')
     && en.includes('If another bot has already answered or it is not for you, you may finish without writing anything.'), ja);

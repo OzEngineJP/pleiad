@@ -47,9 +47,9 @@
 //     ただし @ のある人の投稿が、@ の相手でない bot の投稿を引用しているなら、引用元の bot に聞こえた投稿として、宛先のターンを待たずにすぐ届ける（to は付けない。docs/decisions/quoted-bot-hears-mentioned-post.md）。
 //     bot・Chats の AI の @ の無い投稿は誰も起こさない（暗黙の宛先は人の投稿だけ。bot 同士が起こし合わない）。
 //   - ThreadState.stopped があれば、人が次に書くまで起こさない。ThreadState.calls は数えるだけ。
-//   - bot の投稿へのリアクションは、その bot の会話へ次に起きたときに渡す（包みに reaction="👍"）。起こすのは、問いかけの投稿に付いた答えのリアクション（👍 👎 など）だけで、
-//     その投稿・付けた者ごとに 1 回まで。付けたのが人でも bot・Chats の AI でも同じに起こす。ただし人でない者のリアクションは DM では起こさない
-//     （DM への bot の書き込みで起こさないのと同じ）。外したら、まだ渡していない同じリアクションを取り消す。
+//   - bot の投稿へのリアクションは、その bot の会話へ渡す（包みに reaction="👍"）。人が付けたものは、絵文字・投稿の中身によらずその bot を起こす
+//     （返すか黙るかは bot が決める。docs/decisions/human-reaction-wakes-bot.md）。同じ人の同じ投稿への続きは短い間（REACTION_WAKE_WINDOW_MS）まとめて 1 回。
+//     休憩中・止めた/アーカイブのスレッド・人でない者（bot・Chats の AI）のリアクションは起こさず、次に起きたときに渡す。外したら、まだ渡していない同じリアクションを取り消す。
 //   - bot が bot を起こす（返事・channels.post の @、呼んだ bot へ返す返事）のに、回数・使用量の上限は置かない（bot 専用の予算は無い）。
 //   - 使用量の上限に当たった bot は休憩中（core/bots/resting.mjs）。休憩中の @ は送信待ちにし、休みが明けたら配る。
 //   - bot の投稿で bot を呼ぶのは行頭の半角の @名前 だけ（mentions.mjs の strict）。人は全角の ＠ も文中も数える。どちらも括弧・コード・引用の中は数えない。
@@ -79,7 +79,7 @@ import { botCandidates, botRoutingSettings } from './routing.mjs';
 import { currentSessionOf, supersededByOf } from './supersede.mjs';
 import { LIMITS as CHANNEL_LIMITS } from '../channels/service.mjs';
 import { isSilentReply, speakingParts, stripSilentMark } from './silence.mjs';
-import { answerOf, asksQuestion, excerpt } from './reactions.mjs';
+import { excerpt } from './reactions.mjs';
 import { quotedPost } from './quotes.mjs';
 import { isNextActionTarget, nextActionRequest } from './next-actions.mjs';
 import { modeFor, realDirectory, threadCwdAllowed } from './sessions.mjs';
@@ -137,6 +137,8 @@ export function writtenParts(parts, { limited = false, limitError = '' } = {}) {
 }
 /** 起こさずに次のターンへ回すリアクションの、会話ごとの上限（古いものから捨てる） */
 export const QUIET_REACTIONS = 20;
+/** 同じ人の同じ投稿へのリアクションで続けて起こさない、短い間（ms）。この間の重ね押し・付け外しは 1 回にまとめる */
+export const REACTION_WAKE_WINDOW_MS = 60_000;
 /** チャンネルの「ここでの決まり」を bot へ渡す長さの上限（字）。保存の上限（LIMITS.memo = 4000）より短く、超えたぶんは channels.get で読ませる */
 const MEMO_PROMPT_CHARS = 2000;
 const PRESENT_MAX = 8;
@@ -179,6 +181,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const followers = new Map();     // sessionId → その会話のターンが終わったら、ほかの bot に聞かせる処理（@ の無い人の投稿）
   // 休みは bot ごと（候補の組で決まる）。ファイルにも書くので、開き直しても休みと送信待ちが残る
   const resting = createResting({ now, dir: channels?.dir ?? (host?.dataDir ? path.join(host.dataDir, 'channels') : null), onChange: (botId) => { void restingChanged(botId); } });
+  const reactionWakes = new Map();   // `投稿|付けた人` → 起こした時刻（短い間の重ね押しを 1 回にまとめる）
   let reactionChain = Promise.resolve();   // リアクションの出来事は 1 件ずつ（連打・付け外しの重なりを見分ける）
   let closed = false;
 
@@ -664,10 +667,11 @@ ${text}`;
 
   /**
    * bot の投稿のリアクションが変わった（ChannelService.hooks.reacted）。by = 付けた・外した者、on = 付けたか。
-   * 付けたリアクションは、その投稿を書いた bot の会話へ出来事（inbox の reaction）として積み、次に起きたときに `reaction` の包みで渡す（それだけでは起こさない）。
-   * 問いかけの投稿に付いた答えのリアクション（👍 👎 など。reactions.mjs の answerOf）だけは、その bot を起こす（その投稿・付けた者ごとに 1 回まで）。
-   * 付けたのが人でも、ほかの bot・Chats の AI でも同じに起こす。ただし人でない者のリアクションは、DM では起こさない（次に渡す）。
-   * 自分のリアクションは渡さない。外したら、まだ渡していない同じ出来事を取り消す（付け外しで重ねない）
+   * 付けたリアクションは、その投稿を書いた bot の会話へ出来事（inbox の reaction）として積み、`reaction` の包みで渡す。
+   * 人が付けたものは、絵文字・投稿の中身（問いかけか）によらずその bot を起こす。同じ人の同じ投稿への続け（別の絵文字・付け外し）は、
+   * REACTION_WAKE_WINDOW_MS の間は起こさず次に渡す（まとめて 1 回）。休憩中・止めた/アーカイブのスレッドでも起こさない。
+   * 人でない者（ほかの bot・Chats の AI）のリアクションは起こさず、次に起きたときに渡す（bot 同士が起こし合わない）。
+   * 自分のリアクションは渡さない。外したら、まだ渡していない同じ出来事を取り消す（付け外しで重ねない。外した操作では起こさない）
    */
   function onReacted(post, channel, change) {
     const run = reactionChain.then(() => reacted(post, channel, change));
@@ -689,15 +693,17 @@ ${text}`;
       if (!on) { if (waiting.length) await inbox.remove(waiting.map((i) => i.id)); return; }
       // まだ渡していない・もう渡した同じリアクションがある（連打・外して付け直した）
       if (waiting.length || items.some((i) => i.status !== 'pending' && same(i))) return;
-      // 起こすのは: 問いかけの投稿に・答えのリアクションが付いた・その投稿をその者のリアクションでまだ起こしていない・止めた/アーカイブのスレッドでない。
-      // 付けたのが人でも bot・Chats の AI でも同じ。「その者ごとに 1 回」なので、bot の 👍 が先に起こしても、人の答えはまた起こす
+      // 起こすのは: 人が付けた（絵文字・投稿の中身では分けない）・止めた/アーカイブのスレッドでない・同じ人の同じ投稿への続きでない（短い間）・休憩中でない
       const stopped = Boolean(target.threadId) && (stoppedKeys.has(threadKeyOf(channel.id, target.threadId)) || await threadStopped(channel.id, target.threadId));
-      let wakes = Boolean(answerOf(emoji)) && asksQuestion(post.text) && !channel.archivedAt && !stopped
-        && !items.some((i) => i.reaction.byKey === byKey && !i.reaction.quiet);
-      // 人でない者（bot・Chats の AI）のリアクションは DM では起こさない（route() が DM への bot の書き込みで起こさないのと同じ）
-      if (wakes && by.kind !== 'human' && channel.kind === 'dm') wakes = false;
+      const wakeKey = `${post.id}|${byKey}`;
+      const recent = reactionWakes.get(wakeKey);
+      let wakes = by.kind === 'human' && !channel.archivedAt && !stopped && !(recent != null && now() - recent < REACTION_WAKE_WINDOW_MS);
       // 休憩中なら起こさない（その場所で初めてならお知らせを出す）。リアクションは次に起きたときに渡す
       if (wakes) { const bot = await getBot(botId); if (!bot || await restingWake(bot, channel, target.threadId)) wakes = false; }
+      if (wakes) {
+        for (const [key, at] of reactionWakes) if (now() - at >= REACTION_WAKE_WINDOW_MS) reactionWakes.delete(key);
+        reactionWakes.set(wakeKey, now());
+      }
       await inbox.add({ sessionId: target.sessionId, botId, channelId: channel.id, threadId: target.threadId, postId: post.id, reaction: { emoji, by: structuredClone(by), byKey, at: now(), ...(wakes ? {} : { quiet: true }) } });
       if (!wakes) {
         // 起こさずに待たせるリアクションは、会話ごとに新しい QUIET_REACTIONS 件まで（起きない bot に溜め続けない）
@@ -716,16 +722,20 @@ ${text}`;
    */
   async function reactionTarget(post, channel) {
     const botId = post.author.botId;
+    // 渡せないときは、黙って捨てずに理由を残す（ID と理由だけ。投稿の本文・人の情報は書かない）
+    const miss = (reason) => { log(`a reaction was not delivered: reason="${reason}" post=${post.id} channel=${channel.id}${post.threadId ? ` thread=${post.threadId}` : ''} bot=${botId}`); return null; };
     if (channel.kind === 'dm' && !post.threadId) {
       const bot = await getBot(botId);
       const sessionId = post.turn?.botId === botId ? post.turn.sessionId : bot?.dmSessionId;
-      return sessionId && channel.botId === botId ? { sessionId, threadId: null } : null;
+      if (channel.botId !== botId) return miss('dm belongs to another bot');
+      return sessionId ? { sessionId, threadId: null } : miss('dm session not found');
     }
     const threadId = post.threadId ?? post.id;
     // ターンの会話が置き換えられていれば、今の会話へ配る（#523。置き換えられた会話は投稿しないので、返事が捨てられる）
     if (post.turn?.botId === botId && post.turn.sessionId && (await sidecarOf(post.turn.sessionId))?.botId === botId) return { sessionId: await liveSessionOf(post.turn.sessionId), threadId };
     const sessionId = (await channels.threads.get(channel.id, threadId).catch(() => null))?.sessions?.[botId];
-    return sessionId && (await sidecarOf(sessionId))?.botId === botId ? { sessionId, threadId } : null;
+    if (!sessionId) return miss('thread session not found');
+    return (await sidecarOf(sessionId))?.botId === botId ? { sessionId, threadId } : miss('session belongs to another bot');
   }
 
   /**
