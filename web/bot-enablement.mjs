@@ -38,6 +38,7 @@ export function createBotEnablement(invoke) {
         if (dialog.open) enable.focus();
       }
     };
+    cancel.onclick = () => { if (!enable.disabled) dialog.close('cancel'); };
     const onCancel = (event) => { if (enable.disabled) event.preventDefault(); };
     const onKey = (event) => {
       if (event.key === 'Escape') {
@@ -61,6 +62,7 @@ export function createBotEnablement(invoke) {
       dialog.removeEventListener('cancel', onCancel);
       dialog.removeEventListener('keydown', onKey);
       enable.onclick = null;
+      cancel.onclick = null;
     }
   }
 

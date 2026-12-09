@@ -41,5 +41,12 @@
 .dialog-close.btn-icon:hover {
   color: var(--ink);
 }
+/* 見出しの行を持たないダイアログ（段が切り替わる・本文だけ）で、右上に置く。置く側が position を持つこと */
+.dialog-close.btn-icon.dialog-close-corner {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+}
 
 .pop .li .hint.shared-menu-path { max-width: 9em; }

@@ -219,7 +219,7 @@ body.channels #cbox .recall-open{display:none}
 .ch-settings{position:fixed;inset:0;margin:auto;max-height:calc(100dvh - 48px);width:min(560px,calc(100vw - 32px));padding:24px;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 8px 28px var(--shadow);overflow:auto}
 .ch-settings::backdrop{background:var(--surface-veil)}
 .cs-form{display:flex;flex-direction:column;gap:14px}
-.cs-title{margin:0;font-size:var(--fs-xl)}
+.cs-title{margin:0;padding-right:var(--hit);font-size:var(--fs-xl)}
 .cs-field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .cs-label{font-size:var(--fs-s);font-weight:600}
 .cs-hint{font-size:var(--fs-xs);color:var(--ink-weak);line-height:1.5}
@@ -227,8 +227,8 @@ body.channels #cbox .recall-open{display:none}
 .cs-input:focus{background:var(--surface-2)}
 .cs-memo{resize:vertical;line-height:1.6;min-height:96px}
 .cs-members{display:flex;flex-wrap:wrap;gap:6px}
-.cs-member{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 8px;border-radius:var(--r-pill);background:var(--surface-1);cursor:pointer;font-size:var(--fs-s)}
-.cs-member:has(input:checked){background:var(--surface-3)}
+.cs-member{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 8px;border-radius:var(--r-pill);cursor:pointer;font-size:var(--fs-s)}
+.cs-member:has(input:checked){background:var(--surface-sel)}
 .cs-member-icon{font-size:14px;line-height:1}
 .cs-error{margin:0;min-height:0;color:var(--ink-strong);font-size:var(--fs-s);font-weight:600}
 .cs-error:empty{display:none}

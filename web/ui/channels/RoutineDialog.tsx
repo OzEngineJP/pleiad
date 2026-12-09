@@ -2,14 +2,14 @@ import { useRef, type KeyboardEvent } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { Button } from '../components/Button';
-import { Dialog } from '../components/Dialog';
+import { Dialog, DialogClose } from '../components/Dialog';
 import { Input, Textarea } from '../components/Input';
 import { Popover } from '../components/Popover';
 import { isComposingKey } from '../../keyboard.mjs';
 import { RoutineTrigger } from './RoutineTrigger';
 
 type Labels = {
-  title: string; cancel: string; save: string; tryRun: string;
+  title: string; save: string; tryRun: string;
   name: string; namePlaceholder: string; state: string; trigger: string; who: string;
   prompt: string; promptPlaceholder: string; mode: string; timeout: string;
 };
@@ -67,7 +67,7 @@ function RoutineChoices({ container, title, width, items, opener, onClose }: Cho
   </Popover>;
 }
 
-export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: boolean, clockPath: string, closePath: string, actions: Actions) {
+export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: boolean, clockPath: string, actions: Actions) {
   const root = createRoot(document.createDocumentFragment());
   const choices = createRoot(document.createDocumentFragment());
   const trigger = createRoot(document.createDocumentFragment());
@@ -98,9 +98,7 @@ export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: 
         <h3 id="rsTitle" className="rs-title">
           <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={clockPath} /></svg>
           {labels.title}<span className="rs-sp" />
-          <Button className="btn btn-icon rs-x" title={labels.cancel} aria-label={labels.cancel} onClick={actions.cancel}>
-            <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={closePath} /></svg>
-          </Button>
+          <DialogClose onClose={actions.cancel} />
         </h3>
         <div className="rs-body">
           {fields.map(([key, label, control]) =>
@@ -115,7 +113,6 @@ export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: 
           <Button className="btn btn-quiet rs-delete" id="rsDelete" hidden={isNew} onClick={actions.remove} />
           <span className="res" id="rsTry" role="status" />
           <Button className="btn btn-quiet" id="rsTryBtn" onClick={actions.tryRun}>{labels.tryRun}</Button>
-          <Button className="btn" id="rsCancel" onClick={actions.cancel}>{labels.cancel}</Button>
           <Button className="btn btn-primary" type="submit" id="rsSave">{labels.save}</Button>
         </div>
       </form>

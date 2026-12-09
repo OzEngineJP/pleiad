@@ -328,8 +328,8 @@ async function runTest(page, { isDirect = false } = {}) {
   await doneTitle.waitFor({ state: 'visible', timeout: 5_000 });
   check(await doneTitle.isVisible(), 'ウィザード Step 4: NEW-DESKTOP をつなぎました が表示される');
 
-  const closeBtn = page.locator('dialog#remoteAddHost button[data-fk="next"]');
-  check(await closeBtn.isVisible(), 'ウィザード Step 4: 閉じる ボタンが表示される');
+  const closeBtn = page.locator('dialog#remoteAddHost button.dialog-close');
+  check(await closeBtn.isVisible() && await page.locator('dialog#remoteAddHost button[data-fk="next"]').count() === 0, 'ウィザード Step 4: 右上の ✖ だけで、文字の「閉じる」は無い');
 
   await shot('08-wizard-step4-done-light');
   await setTheme('dark');

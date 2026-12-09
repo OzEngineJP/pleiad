@@ -88,6 +88,10 @@ export function PhoneInputSheet({ message, onAnswer, onCancel }: PhoneInputSheet
   const title = message.type === 'select' ? t('control:select') : message.type === 'file' ? t('control:file') : t('control:dialog');
   const choiceType = message.type === 'select' && message.multiple ? 'checkbox' : 'radio';
   return <div className="b2-sheet-body" onKeyDown={onKeyDown}>
+    <Button ref={cancel} className="btn btn-icon dialog-close dialog-close-corner" aria-label={t('dialog.close')} title={t('dialog.closeEsc')}
+      hidden={message.type === 'dialog' && message.dialogType === 'alert'} disabled={busy === 'cancel'} onClick={() => void answer('cancel')}>
+      <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+    </Button>
     <h2 className="b2-sheet-title">{title}</h2>
     {message.type === 'dialog' && <>
       <p className="b2-sheet-message">{message.message}</p>
@@ -110,8 +114,6 @@ export function PhoneInputSheet({ message, onAnswer, onCancel }: PhoneInputSheet
     </>}
     <p className="b2-sheet-error">{error}</p>
     <div className="b2-actions">
-      <Button ref={cancel} className="b2-action" hidden={message.type === 'dialog' && message.dialogType === 'alert'}
-        disabled={busy === 'cancel'} onClick={() => void answer('cancel')}>{t('control:cancel')}</Button>
       <Button ref={done} className="b2-action primary" disabled={busy === 'done'} onClick={() => void answer('done')}>{t('control:done')}</Button>
     </div>
   </div>;

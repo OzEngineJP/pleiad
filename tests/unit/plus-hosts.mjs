@@ -110,6 +110,29 @@ export default async function (t) {
     await host.syncDeviceCount();
     t.ok('via:plus の端末数が変わると PATCH { deviceCount }', plus.state.hosts[identity.hostId].deviceCount === 2);
 
+    // ---- 共有先の確かめ（confirmWorkspaces）: 再起動のあと・登録の前でも、登録を変えずに一覧だけ読む
+    {
+      const TENANT_A = '11111111-1111-4111-8111-111111111111';
+      plus.state.hosts[identity.hostId].workspaces = [{ tenantId: TENANT_A, kind: 'organization', shared: true }];
+      const seen = [];
+      const fresh = createPlusHost({
+        session, store: remote.store, appVersion: 'test', hostName: () => nameNow,
+        plusDevices: () => devicesNow, retryMs: 40, log: () => {}, onWorkspacesChanged: ids => seen.push(ids),
+      });
+      const putsBeforeConfirm = callsTo(plus, 'PUT', '/v1/hosts/').length;
+      await fresh.confirmWorkspaces();
+      t.ok('登録の前（起動直後）でも confirmWorkspaces は共有先の一覧を読み、登録（PUT）も状態も変えない',
+        seen.at(-1)?.join() === TENANT_A && fresh.host().state === 'none' && callsTo(plus, 'PUT', '/v1/hosts/').length === putsBeforeConfirm, JSON.stringify({ seen, state: fresh.host().state }));
+      plus.state.hosts[identity.hostId].workspaces = [];
+      await fresh.confirmWorkspaces();
+      t.ok('一覧が変われば、次の confirmWorkspaces で読み直す（外された共有先は一覧から消える）', seen.at(-1)?.length === 0, JSON.stringify(seen));
+      st.signedIn = false;
+      const callsBeforeSignedOut = callsTo(plus, 'GET', '/v1/hosts').length;
+      await fresh.confirmWorkspaces();
+      st.signedIn = true;
+      t.ok('ログインしていなければ読まない（共有中と確かめられない側に倒れる）', callsTo(plus, 'GET', '/v1/hosts').length === callsBeforeSignedOut && seen.length === 2);
+    }
+
     // ---- 同期の公開鍵（syncPublicKey）: 前の版の api（受け入れの v2 を知らない）には、載せずに登録済みなら PATCH で足し、
     //      新規の登録なら PUT に載せる。ここから 30 分ごとの見直しまでは前の版の api のふり（v2 は最後に確かめる）
     plus.state.noTickets = true;
