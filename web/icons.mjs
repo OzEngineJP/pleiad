@@ -44,6 +44,10 @@ export const chevRightIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="tr
 export const archiveIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4"/></svg>';
 export const linkIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
 export const lockIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+// 画像だけの発言の印（引用の札・カードの「画像」）
+export const imageIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 16l5-5 4 4 2-2 5 5"/><path d="M15.5 9.5h.01"/></svg>';
+// 会話の印（左の列のチャットの顔と同じ形。字の高さに合わせて小さく描く。点の色は --ci-dot）
+export const chatGlyph = '<svg class="ci" viewBox="0 0 16 16" aria-hidden="true"><path class="sf-body" d="M3.4 2.5h9.2A2.9 2.9 0 0 1 15.5 5.4v4.2a2.9 2.9 0 0 1-2.9 2.9H7.6l-3.3 2.4c-.5.35-1.1 0-1.1-.6v-1.8A2.9 2.9 0 0 1 .5 9.6V5.4A2.9 2.9 0 0 1 3.4 2.5Z"/><circle class="sf-dot" cx="4.9" cy="7.5" r="1.15"/><circle class="sf-dot" cx="8" cy="7.5" r="1.15"/><circle class="sf-dot" cx="11.1" cy="7.5" r="1.15"/></svg>';
 export const undoIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
 // 会話に保存した版（その時点の写し）: 時計
 export const historyIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>';

@@ -23,7 +23,7 @@ import { notify } from '../file-actions.mjs';
 import { threadDraftKey } from './ch-attach-model.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
-import { announce } from '../message-actions.mjs';
+import { announce, keepAboveSheet } from '../message-actions.mjs';
 import { replyExcerpt } from './reply-excerpt.mjs';
 import { makeBranchRow } from '../branch-view.mjs';
 import { penGlyph } from '../resend-band.mjs';
@@ -1190,15 +1190,17 @@ export function createThread(host) {
     const more = postTool(node, 'more') ?? null;
     // 原文は、このスレッド（DM）で bot が受けた人の投稿だけ
     const received = p.author?.kind === 'human' && (S.channel?.kind === 'dm' || Object.keys(S.thread?.sessions ?? {}).length > 0);
-    const { items, title } = postMenu({
+    const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
+    const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
-      copyButton: postTool(node, 'copy') ?? null,
+      copyButton: postTool(node, 'copy') ?? null, channelId: S.channelId,
+      pick: (emoji) => react(p, emoji, true, had(emoji)),
       // 「この投稿に返信」: タッチは道具の列が ⋯ だけなので、ここが入口（広い画面でも同じ項目を置く）
       reply: threadReadOnly() || S.channel?.archivedAt ? null : () => selectAnswerTarget(p, more ?? anchor),
       replyLabel: t('channels:thread.replyToPost'),
       react: () => {
         const at = postTool(node, 'add') ?? anchor;
-        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human')) });
+        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, had(emoji)) });
       },
       source: received ? () => showSource(p, more ?? anchor) : null,
       // ここから分岐: 根からこの投稿までを写した新しいスレッド（bot の会話もこの手前で分ける）
@@ -1211,7 +1213,8 @@ export function createThread(host) {
     host.showChannelMenu({ x, y, alignRight }, items, title, more ?? anchor, () => {
       more?.setAttribute('aria-expanded', 'false');
       node?.classList.remove('menu-open');
-    });
+    }, opts);
+    keepAboveSheet(node);
   }
   // ---------------------------------------------------------------- 送り直し（Chats と同じ「編集中」の入力欄。web/composer/edit-mode.mjs）
   const resendId = () => `rs-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;

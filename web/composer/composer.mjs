@@ -16,6 +16,7 @@ import { setupSlashSkills } from '../slash-skills.mjs';
 import { createShellComposer } from '../shell-composer.mjs';
 import { isComposingKey } from '../keyboard.mjs';
 import { createEditMode } from './edit-mode.mjs';
+import { setupRefPreview } from './ref-preview.mjs';
 
 /** 入力欄の中の要素の役割（id は頭 + 役割。頭が空なら役割そのもの） */
 export const COMPOSER_PARTS = ['composer', 'contextStrip', 'contextMeterWrap', 'contextMeter', 'contextMeterPop', 'meterCompact', 'meterSettings', 'usageChip',
@@ -78,6 +79,7 @@ export function createComposer({ els, prefix = '', t, attach, isPlain = () => fa
   const att = createComposerAttachments(attach);
   const editor = createMarkdownEditor(prompt, { ...att.editorOptions, isPlain });
   att.bind(editor, prompt);
+  setupRefPreview(prompt, { off: isPlain });
   const composerWait = createComposerWait({ box: els.cbox, prompt, send: els.send, note: els.composerNote,
     busyLine: els.composerBusy, busyText: els.composerBusyText, t, ...wait });
 

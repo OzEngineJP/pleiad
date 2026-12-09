@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { isComposingKey } from '../../keyboard.mjs';
+import { checkIcon } from '../../icons.mjs';
 import { Button } from './Button';
 import { Glyph } from './Glyph';
 import { Input } from './Input';
@@ -8,10 +9,12 @@ import { RunningMark } from './RunningMark';
 import type { OverlayOpener } from './useOverlay';
 
 type Content = ReactNode | Node;
-type Action = { label: string; icon?: Content; disabled?: boolean; onClick?: () => void };
+type Action = { label: string; icon?: Content; disabled?: boolean; onClick?: () => void; title?: string };
 type Row = Action & {
   key?: string;
   danger?: boolean;
+  /** Shows a ✓ in place of the icon for a moment before the menu closes (copy, copy link). */
+  confirm?: boolean;
   checked?: boolean;
   radio?: boolean;
   pending?: boolean;
@@ -36,7 +39,13 @@ type Props = {
   opener?: OverlayOpener;
   container?: HTMLElement | null;
   labels?: MenuLabels;
+  /** 'sheet' docks the menu to the bottom edge with a grab handle (touch and narrow screens). Off by default. */
+  variant?: 'sheet';
+  className?: string;
 };
+
+const CONFIRM_MS = 520;
+const SHEET_CLOSE_PX = 70;
 
 function Decoration({ value }: { value: Content }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -61,16 +70,19 @@ export function Menu(props: Props) {
 
 type Submenu = { key: string | number; trigger: HTMLButtonElement; focusRequest: number };
 
-function MenuLevel({ label, title, items, anchor, onClose, opener, container, onChoose, focusRequest,
+function MenuLevel({ label, title, items, anchor, onClose, opener, container, onChoose, focusRequest, variant, className,
   labels = { loading: 'Loading…', input: 'Input' } }: Props & {
   onChoose: () => void;
   focusRequest?: number;
 }) {
   const [submenu, setSubmenu] = useState<Submenu | null>(null);
+  const [confirmed, setConfirmed] = useState<string | number | null>(null);
   const first = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const confirmTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cancel = () => clearTimeout(timer.current);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(confirmTimer.current); }, []);
+  const sheet = variant === 'sheet' && !anchor.beside;
   const activeKey = (item: MenuItem, index: number) => 'key' in item ? item.key ?? index : index;
   const active = submenu && items.find((item, index) => activeKey(item, index) === submenu.key);
   const subItem = active && 'label' in active ? active : null;
@@ -115,6 +127,34 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
     if (!item.keepOpen) onChoose();
     item.onClick?.();
   }
+  function confirmThenChoose(item: Row, key: string | number) {
+    if (confirmed !== null) return;
+    setConfirmed(key);
+    item.onClick?.();
+    confirmTimer.current = setTimeout(onChoose, CONFIRM_MS);
+  }
+  // Pull the sheet down by its handle to close it; a short pull snaps back.
+  function dragSheet(event: React.PointerEvent<HTMLDivElement>) {
+    const panel = event.currentTarget.closest<HTMLElement>('.pop.menu');
+    if (!panel || event.button !== 0) return;
+    const grab = event.currentTarget;
+    const startY = event.clientY;
+    let dy = 0;
+    grab.setPointerCapture?.(event.pointerId);
+    panel.classList.add('dragging');
+    const move = (e: PointerEvent) => { dy = Math.max(0, e.clientY - startY); panel.style.transform = `translateY(${dy}px)`; };
+    const end = () => {
+      grab.removeEventListener('pointermove', move);
+      grab.removeEventListener('pointerup', end);
+      grab.removeEventListener('pointercancel', end);
+      panel.classList.remove('dragging');
+      if (dy > SHEET_CLOSE_PX) { onClose(); return; }
+      panel.style.transform = '';
+    };
+    grab.addEventListener('pointermove', move);
+    grab.addEventListener('pointerup', end);
+    grab.addEventListener('pointercancel', end);
+  }
   function renderRow(item: Row, key: string | number) {
     const hasSubmenu = Boolean(item.action ?? item.sub);
     function openSubmenu(trigger: HTMLButtonElement, focus: boolean) {
@@ -140,10 +180,13 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
     };
     const row = <Button ref={focusRef(!item.disabled)} role={item.radio || item.checked !== undefined ? 'menuitemradio' : 'menuitem'}
       aria-checked={item.radio || item.checked !== undefined ? Boolean(item.checked) : undefined}
-      aria-disabled={item.disabled || undefined} disabled={item.disabled} data-menu-key={item.key}
-      className={`li${item.danger ? ' danger' : ''}${item.checked ? ' on' : ''}${item.note ? ' has-note' : ''}`}
-      {...(hasSubmenu && !item.action ? triggerProps : { onClick: () => choose(item), onPointerEnter: () => delay(() => setSubmenu(null), 250) })}>
-      <Icon value={item.icon} /><span className="lbl">{item.label}</span>
+      aria-disabled={item.disabled || undefined} disabled={item.disabled} data-menu-key={item.key} title={item.disabled ? item.title : undefined}
+      className={`li${item.danger ? ' danger' : ''}${item.checked ? ' on' : ''}${item.note ? ' has-note' : ''}${confirmed === key ? ' done' : ''}`}
+      {...(hasSubmenu && !item.action ? triggerProps : {
+        onClick: () => (item.confirm ? confirmThenChoose(item, key) : choose(item)),
+        onPointerEnter: () => delay(() => setSubmenu(null), 250),
+      })}>
+      <Icon value={confirmed === key ? checkIcon : item.icon} /><span className="lbl">{item.label}</span>
       {item.pending ? <span className="hint pending-label"><RunningMark />{labels.loading}</span>
         : typeof item.hint === 'function' ? <Decoration value={item.hint()} /> : item.hint && <span className={item.hintTitle ? "hint shared-menu-path" : "hint"} title={item.hintTitle}>{item.hint}</span>}
       {item.note && <span className="note">{item.note}</span>}
@@ -157,21 +200,23 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
     if (focusRequest) first.current?.focus({ preventScroll: true });
   }, [focusRequest]);
   return <>
-    <Popover role="menu" className={anchor.beside ? 'pop menu shared-menu-child' : 'pop menu'} label={label}
+    <Popover role="menu" className={`${anchor.beside ? 'pop menu shared-menu-child' : 'pop menu'}${sheet ? ' menu-sheet' : ''}${className && !anchor.beside ? ` ${className}` : ''}`} label={label}
       anchor={anchor} opener={opener} onClose={onClose} container={container} initialFocus={first} focusOnOpen={focusRequest !== 0}
       onKeyDown={keys} onFocus={cancel} onPointerEnter={cancel} onPointerLeave={event => {
         if (!(event.relatedTarget instanceof Element) || !event.relatedTarget.closest('.pop.menu')) {
           delay(anchor.beside ? onClose : () => setSubmenu(null), 250);
         }
       }}>
+      {sheet && <div className="sheet-grab-zone" aria-hidden="true" onPointerDown={dragSheet}><div className="sheet-grab" /></div>}
       {titleText && <div className={wraps ? 'head wrap' : 'head'}>{titleText}</div>}
       {items.map((item, index) => {
         const key = activeKey(item, index);
         if ('sep' in item) return <div key={key} role="separator" className="sep" />;
         if ('head' in item) return <div key={key} className={item.wrap ? 'head wrap' : 'head'}>{item.head}</div>;
-        if ('tools' in item) return <div key={key} className="tools" role="group">{item.tools.map(tool =>
+        if ('tools' in item) return <div key={key} className="tools" role="group">{item.tools.map((tool, order) =>
           <Button key={tool.label} className="tool" role="menuitem" ref={focusRef(!tool.disabled)} aria-label={tool.label}
-            title={tool.label} disabled={tool.disabled} onClick={() => choose(tool)} onPointerEnter={() => delay(() => setSubmenu(null), 250)}>
+            title={tool.title ?? tool.label} disabled={tool.disabled} style={{ '--k': order } as React.CSSProperties}
+            onClick={() => choose(tool)} onPointerEnter={() => delay(() => setSubmenu(null), 250)}>
             <Icon value={tool.icon} />
           </Button>)}</div>;
         if ('input' in item) return <Input key={key} ref={focusRef(true)} className="field" placeholder={item.input.placeholder}

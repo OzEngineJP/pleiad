@@ -2641,7 +2641,27 @@
       "sentByConversation": "「{{title}}」の AI",
       "sentByAnother": "別の会話の AI",
       "openSender": "開く",
-      "openSenderTitle": "送った会話を開く"
+      "openSenderTitle": "送った会話を開く",
+      "copyLink": "リンクをコピー",
+      "linkCopied": "リンクをコピーしました",
+      "linkUnavailable": "ここの発言はリンクにできません",
+      "reactMore": "ほかの絵文字",
+      "reactWith": "{{emoji}} を付ける",
+      "reactUnavailable": "会話の発言には、まだリアクションを付けられません",
+      "replyQuote": "引用して返信"
+    },
+    "refs": {
+      "deleted": "元の投稿は削除されました",
+      "noAccess": "見る権限が無い発言です",
+      "otherPleiad": "別の Pleiad の発言",
+      "openExternal": "外のブラウザーで開く",
+      "readMore": "続きを読む",
+      "removePreview": "プレビューを外す",
+      "open": "{{name}} の発言へ移る（{{place}}）",
+      "images": "画像 {{count}} 枚",
+      "image": "画像",
+      "thread": "{{channel}} のスレッド",
+      "you": "あなた"
     },
     "resend": {
       "group": "編集中",

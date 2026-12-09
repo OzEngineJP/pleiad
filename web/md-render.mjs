@@ -225,9 +225,10 @@ function inline(src, options, depth = 0, noLink = false) {
       out.push(u ? urlAnchor(u, `<code>${esc(c)}</code>`, " code-link")
         : ref ? fileAnchor(ref, `<code>${esc(c)}</code>`, " code-link", fileHref?.(ref)) : `<code>${esc(c)}</code>`);
     } else if (g.label !== undefined) {
-      out.push(link(g.img === "!", g.label, g.angleHref ?? g.href, g.title, options, depth, noLink));
+      out.push(link(g.img === "!", g.label, g.angleHref ?? g.href, g.title, options, depth, noLink, g.angleHref !== undefined));
     } else if (g.auto !== undefined) {
-      out.push(link(false, g.auto, g.auto, undefined, options, depth, noLink));
+      // <URL> は「引用カードを出さない」書き方（入力欄のプレビューの ✕ が書く。web/message-refs.mjs）
+      out.push(link(false, g.auto, g.auto, undefined, options, depth, noLink, true));
     } else if (g.url !== undefined) {
       // 地の文の URL。範囲は ASCII の字まで（web/url-detect.mjs）。末尾の句読点は外して、続きから読み直す
       const u = noLink ? null : bareUrl(g.url);
@@ -319,8 +320,8 @@ function wordInner(s, at, delim) {
   return delim[0] === "_" && at > 0 && /[\w\u3040-\u30ff\u4e00-\u9fff]/.test(s[at - 1]);
 }
 
-/** リンク／画像を組み立てる。安全でない URL はリンクにせず、文字として出す */
-function link(isImg, label, href, title, options, depth, noLink = false) {
+/** リンク／画像を組み立てる。安全でない URL はリンクにせず、文字として出す。nocard は <URL> の書き方（引用カードを出さない） */
+function link(isImg, label, href, title, options, depth, noLink = false, nocard = false) {
   const { t, fileHref, deferImages } = options;
   const raw = String(href ?? "").replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\]^_`{|}~\\])/g, "$1");
   const tt = title ? ` title="${esc(title)}"` : "";
@@ -339,7 +340,7 @@ function link(isImg, label, href, title, options, depth, noLink = false) {
   if (u === null) return `<span class="md-link-blocked" title="${esc(t("timeline.link.blocked"))}">${inner}</span>`;
   const file = fileReference(raw);
   if (file) return fileAnchor(file, inner, "", fileHref?.(file) ?? u, tt);
-  return `<a class="md-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"${tt}>${inner}</a>`;
+  return `<a class="md-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"${tt}${nocard ? " data-nocard" : ""}>${inner}</a>`;
 }
 
 // -------------------------------------------------------------------- ブロック

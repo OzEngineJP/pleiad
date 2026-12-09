@@ -15,6 +15,7 @@ import { openAttachmentList } from './attachment-list.mjs';
 import { mountFold } from './fold.mjs';
 import { pendingImageHtml, hydrateFrames } from './attachment-frame.mjs';
 import { isLazy, presentBodyUrl } from './present-lazy.mjs';
+import { paintMessageRefs } from './message-refs.mjs';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
@@ -152,6 +153,7 @@ export function paintUserBody(body, text, presents = [], { markdown = true } = {
   const r = userBodyHtml(text, presents, { markdown });
   body.fold?.destroy();
   mountUserBody(body, r);
+  if (markdown) paintMessageRefs(body);
   body.dataset.raw = String(text ?? '');
   body.classList.toggle('md-user', markdown);
   return r;

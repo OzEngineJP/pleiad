@@ -1,0 +1,96 @@
+/* 発言へのリンク（web/message-refs.mjs）
+   - 文の中の短い住所（.msg-link）: 今のリンクの色・下線のまま、前にリンクの印
+   - 引用カード（.msg-refs > .msg-ref）: リンクを書いた行のすぐ下。面は 1 段明るい地（投稿にマウスを乗せた・自分の吹き出しの中では紙の地）。
+     本文は 4 行で切り、「続きを読む」でその場に広げる。読み込み途中は場所だけ先に出し、ほかは流れる棒（字では知らせない）
+   - 入力欄の札（.ref-mini）: 画像・ファイルの札（.md-att-up）の中身を、送った人・場所・本文の頭にしたもの */
+.msg-link svg.i{width:1.05em;height:1.05em;vertical-align:-.17em;margin-right:.2em}
+.msg-link-addr{overflow-wrap:anywhere}
+
+.msg-refs{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin:8px 0;white-space:normal}
+.msg-refs:last-child{margin-bottom:2px}
+.m.user .body .msg-refs{margin-bottom:4px}
+
+.msg-ref{--ci-dot:var(--surface-1);display:block;box-sizing:border-box;width:min(520px,100%);padding:10px 12px 11px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);text-align:left;text-decoration:none;cursor:pointer;-webkit-touch-callout:none;touch-action:manipulation;transition:background-color var(--dur-fast),transform var(--dur-fast) var(--ease-out)}
+.m.user .msg-ref{--ci-dot:var(--surface-paper);background:var(--surface-paper)}
+@media (hover:hover){
+  .post:hover .msg-ref,.post:focus-within .msg-ref{--ci-dot:var(--surface-paper);background:var(--surface-paper)}
+  .msg-refs .msg-ref:is([data-link],.ext):hover{background:var(--surface-sel)}
+}
+.msg-ref:is([data-link],.ext):active{transform:scale(.985)}
+.msg-ref:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
+
+.ref-head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0;font-size:var(--fs-ui);line-height:1.4}
+.ref-av{width:20px;height:20px;border-radius:var(--r-pill);background:var(--surface-3);display:grid;place-items:center;flex:none;font-size:10px;font-weight:600;color:var(--ink);overflow:hidden}
+.ref-av-bot{flex:none}
+.ref-l1 .ref-av-bot{width:16px;height:16px}
+.ref-name{font-weight:600;color:var(--ink-strong);white-space:nowrap}
+.ref-time{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap}
+.ref-src{min-width:0;font-size:var(--fs-meta);color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ref-head .ref-time+.ref-src::before,.ref-head .ref-name+.ref-src::before{content:"· "}
+svg.ci{width:.95em;height:.95em;vertical-align:-.12em;margin-right:.22em;flex:none}
+svg.ci .sf-body{fill:currentColor}
+svg.ci .sf-dot{fill:var(--ci-dot,var(--surface-paper))}
+
+.ref-body{margin-top:4px;font-size:var(--fs-body);line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden}
+.msg-ref.open .ref-body{display:block;-webkit-line-clamp:unset;line-clamp:none}
+.ref-more{display:block;margin-top:2px;padding:2px 0;font-size:var(--fs-s);font-weight:600;color:var(--ink-blue)} /* allow-blue: リンク（その場で広げる） */
+.ref-more:hover{text-decoration:underline}
+
+.ref-imgs{display:flex;gap:6px;margin-top:8px}
+.ref-img{position:relative;width:72px;height:54px;border-radius:var(--r-s);overflow:hidden;flex:none;line-height:0;background:var(--surface-2)}
+.ref-img img{display:block;width:100%;height:100%;object-fit:cover}
+.ref-img-more{position:absolute;inset:0;display:grid;place-items:center;background:var(--surface-veil);box-shadow:inset 0 0 0 54px var(--surface-veil);color:var(--on-fill);font-weight:650;font-size:var(--fs);line-height:1}
+
+/* 消えた・見る権限が無い・別の Pleiad: 印と弱い字の 1 行。押しても移らない（別の Pleiad は外のブラウザーで開く） */
+.msg-ref.st{display:flex;align-items:center;gap:8px;color:var(--ink-weak);font-size:var(--fs-ui);cursor:default}
+.msg-ref.st svg.i{width:var(--icon);height:var(--icon)}
+.msg-ref.st .gone{font-style:italic}
+.msg-ref.st.ext .gone{font-style:normal}
+.msg-ref.st.ext{cursor:pointer}
+.ref-host{margin-left:auto;padding-left:8px;min-width:0;flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 読み込み途中: 流れる棒（.cskel-row・.history-line と同じ流れ） */
+.ref-bar{display:block;height:10px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-1) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think 1.6s var(--ease-organic) infinite}
+.ref-bar.c{width:20px;height:20px;flex:none}
+.msg-ref.ld{cursor:default}
+.msg-ref.ld .ref-head .ref-bar:not(.c){width:5em}
+.ref-lines{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.msg-ref.arrive>*{animation:ref-in var(--dur) var(--ease-out)}
+@keyframes ref-in{from{opacity:0}}
+
+/* 入力欄の札の中身（画像・ファイルの札 .md-att-up の写し。札の形・余白・✕・出入りの動きは今の札のまま） */
+.ref-mini{display:flex;flex-direction:column;gap:1px;flex:1;min-width:0}
+.ref-l1{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}
+.ref-l1 .ref-av{width:16px;height:16px;font-size:9px}
+.ref-l1 .ref-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ref-l1 .ref-src{font-size:inherit}
+.ref-l1 .ref-name+.ref-src::before{content:"· "}
+.ref-l2{color:var(--ink-weak);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ref-l2 svg.i{width:1.05em;height:1.05em;vertical-align:-.17em;margin-right:.25em}
+.ref-l2 .ref-bar{height:8px;margin:7px 0 5px;width:70%}
+.ref-l1 .ref-bar{height:8px;width:6em}
+.ref-l1 .ref-bar.c{width:16px;height:16px}
+.ref-mini.st{flex-direction:row;align-items:center;gap:6px;color:var(--ink-weak);white-space:nowrap}
+.ref-mini.st svg.i{width:15px;height:15px}
+.ref-mini.arrive{animation:ref-in var(--dur) var(--ease-out)}
+.ref-mini.st .gone{font-style:italic}
+.md-att-up:has(.ref-mini){--ci-dot:var(--surface-paper)}
+/* 札の置き場（web/composer/ref-preview.mjs）: 入力欄の行の間の飾り。余白・✕ の出方・出入りの動きは .md-b.md-att と同じ */
+.md-ref-pv{display:block;margin:4px 0;-webkit-user-select:none;user-select:none;border-radius:var(--r-s);cursor:default;white-space:normal}
+.md-ref-pv+.md-ref-pv{margin-top:0}
+.md-ref-pv.enter{animation:att-in var(--dur) var(--ease-out)}
+.md-ref-pv.leave{animation:att-out 160ms var(--ease-out) forwards;pointer-events:none}
+.md-ref-pv[data-state=ok] .md-att-acts{opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
+.md-ref-pv[data-state=ok]:is(:hover,:focus-within) .md-att-acts{opacity:1}
+@media (hover:none){.md-ref-pv[data-state=ok] .md-att-acts{opacity:1}}
+
+/* スマホ: 場所は名前の下の行へ。「続きを読む」は押しやすい高さ */
+@media (max-width:700px){
+  .ref-head .ref-src{flex-basis:100%;padding-left:26px}
+  .ref-head .ref-time+.ref-src::before,.ref-head .ref-name+.ref-src::before{content:none}
+  .ref-more{min-height:36px;font-size:var(--fs-ui)}
+}
+@media (prefers-reduced-motion:reduce){
+  .msg-ref.arrive>*,.ref-mini.arrive,.ref-bar,.md-ref-pv.enter,.md-ref-pv.leave{animation:none}
+  .msg-ref{transition:none}
+}

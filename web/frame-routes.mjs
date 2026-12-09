@@ -25,14 +25,26 @@ export function currentFrameRoute({ area, path }) {
   return { area, path };
 }
 
+// 発言へのリンクは、場所の住所の後ろに ?msg=<発言の id> を付ける（#pleiad/channels/channel/<ch>/<thread>?msg=<post>）。
+// 住所の部分は encodeURIComponent で ? を残さないので、最初の ? から後ろは住所に含めない。
+const QUERY = '?';
+
 export function readFrameRoute(hash) {
   if (!hash.startsWith(PREFIX)) return null;
   try {
-    const [area, ...path] = hash.slice(PREFIX.length).split('/').map(decodeURIComponent);
+    const [area, ...path] = hash.slice(PREFIX.length).split(QUERY)[0].split('/').map(decodeURIComponent);
     return frameId.test(area) && path.every(Boolean) ? currentFrameRoute({ area, path }) : null;
   } catch {
     return null;
   }
+}
+
+/** 住所の後ろの ?msg= が指す発言の id。無ければ null */
+export function frameMessageTarget(hash) {
+  if (!hash.startsWith(PREFIX)) return null;
+  const at = hash.indexOf(QUERY);
+  if (at < 0) return null;
+  return new URLSearchParams(hash.slice(at + 1)).get('msg') || null;
 }
 
 export function routeForNativeView(address, tab) {

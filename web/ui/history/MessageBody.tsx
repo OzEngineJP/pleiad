@@ -3,6 +3,7 @@ import { mountRenderedMarkdown } from '../../render.mjs';
 import { renderMarkdown } from '../../md-render.mjs';
 import { withoutVisualizeReferences } from '../../visualize-reference.mjs';
 import { attachmentListItem, paintUserBody } from '../../user-message.mjs';
+import { paintMessageRefs } from '../../message-refs.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
 
@@ -14,7 +15,9 @@ export function MarkdownBody({ text, references, className = 'body', raw }: {
 }) {
   const html = renderMarkdown(raw ? withoutVisualizeReferences(text, references) : text, { t });
   const mount = useCallback((node: HTMLDivElement | null) => {
-    if (node) mountRenderedMarkdown(node, html);
+    if (!node) return;
+    mountRenderedMarkdown(node, html);
+    paintMessageRefs(node);
   }, [html]);
   return <div className={`${className} md-content`} data-raw={raw ? text : undefined} ref={mount} />;
 }

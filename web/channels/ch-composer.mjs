@@ -14,6 +14,7 @@ import { setupSlashSkills } from '../slash-skills.mjs';
 import { createChAttachments } from './ch-attachments.mjs';
 import { DRAFT_STORE, parseDrafts, serializeDrafts } from './ch-attach-model.mjs';
 import { createNextActions } from './next-actions.mjs';
+import { setupRefPreview } from '../composer/ref-preview.mjs';
 
 // ---- 書きかけ（端末の localStorage。入力欄どうしで共有する 1 つの入れ物。スレッドの入力欄 web/ui/channels/ChannelComposer.tsx も同じものを使う）
 let drafts = null;
@@ -97,6 +98,7 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
 
   const editor = createMarkdownEditor(input, { resolve: () => null, ...attach.editorOptions });
   attach.bind(editor, input);
+  setupRefPreview(input);
   const mention = setupMentionComplete({ input, list, candidates, idPrefix: `${idPrefix}-mention`, backendLabel, onChange: () => paintHint() });
   // 本文の `@名前` を、顔＋名前の 1 つの塊に見せる（文書は `@名前` のまま）
   const blocks = setupMentionBlocks({ input, bots: blockBots });

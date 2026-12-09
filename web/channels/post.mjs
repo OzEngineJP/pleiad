@@ -12,6 +12,7 @@ import { renderReactions, addButton } from './reactions.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
+import { paintMessageRefs } from '../message-refs.mjs';
 import { REPLY_PATH } from '../icons.mjs';
 import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
@@ -397,6 +398,7 @@ export function fillPost(root, post, ctx, keep = null) {
     if (post.mentions?.includes('you')) names.push('you');
     highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)));
     if (post.turn) paintChecklist(body, post.state === 'working');
+    if (info.kind !== 'system') paintMessageRefs(body);
   }
   main.append(body);
   if (!post.deletedAt && info.kind === 'human' && post.attachments?.length) {

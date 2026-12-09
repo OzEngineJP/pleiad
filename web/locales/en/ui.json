@@ -2693,7 +2693,27 @@
       "sentByConversation": "the AI in \"{{title}}\"",
       "sentByAnother": "an AI in another conversation",
       "openSender": "Open",
-      "openSenderTitle": "Open the conversation that sent it"
+      "openSenderTitle": "Open the conversation that sent it",
+      "copyLink": "Copy link",
+      "linkCopied": "Link copied",
+      "linkUnavailable": "Messages here can't be linked",
+      "reactMore": "More emoji",
+      "reactWith": "React with {{emoji}}",
+      "reactUnavailable": "Reactions on conversation messages aren't available yet",
+      "replyQuote": "Quote and reply"
+    },
+    "refs": {
+      "deleted": "The original post was deleted",
+      "noAccess": "You don't have access to this message",
+      "otherPleiad": "A message in another Pleiad",
+      "openExternal": "Open in your browser",
+      "readMore": "Read more",
+      "removePreview": "Remove preview",
+      "open": "Go to {{name}}'s message ({{place}})",
+      "images": "{{count}} images",
+      "image": "Image",
+      "thread": "Thread in {{channel}}",
+      "you": "You"
     },
     "resend": {
       "group": "Editing",

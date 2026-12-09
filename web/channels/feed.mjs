@@ -23,6 +23,7 @@ import { headingButton } from './routine-entry.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
 import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
+import { keepAboveSheet } from '../message-actions.mjs';
 import { findPostByPaging, flashPost } from './post-navigation.mjs';
 import { liveRun, usageArg, runVocab } from './agent-run.mjs';
 
@@ -434,16 +435,21 @@ export function createFeed(host) {
 
   function openMenu(p, x, y, anchor, alignRight = false) {
     const node = postEls.get(p.id);
-    const { items, title } = postMenu({
+    const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
+    const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
-      copyButton: node?.querySelector('.post-tool.copy') ?? null,
+      copyButton: node?.querySelector('.post-tool.copy') ?? null, channelId: S.id,
       reply: () => openThread(p),
+      pick: (emoji) => react(p, emoji, true, had(emoji)),
       react: () => {
         const at = node?.querySelector('.post-tool.add') ?? anchor;
-        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human')) });
+        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, had(emoji)) });
       },
     });
-    host.showChannelMenu({ x, y, alignRight }, items, title, node?.querySelector('.post-tool.more') ?? anchor);
+    // 開いている間は押した投稿に色を残し、シートに隠れるなら上へ送る
+    node?.classList.add('menu-open');
+    host.showChannelMenu({ x, y, alignRight }, items, title, node?.querySelector('.post-tool.more') ?? anchor, () => node?.classList.remove('menu-open'), opts);
+    keepAboveSheet(node);
   }
 
   // 右クリック・長押し（web/long-press.mjs が contextmenu を起こす）・Shift+F10・メニューキーで同じメニュー（Chats の発言と同じ口）
