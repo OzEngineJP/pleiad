@@ -6174,4 +6174,39 @@
     "denied": "You can't open this setting. Check your account and workspace permissions.",
     "back": "Back to the app"
   }
+,
+  "codexCli": {
+    "aria": "Codex executable",
+    "pathAria": "Codex executable path",
+    "auto": "Auto (newest stable version)",
+    "custom": "Choose a path",
+    "change": "Change",
+    "others": "{{count}} more",
+    "inUse": "In use",
+    "pendingBadge": "Switch pending",
+    "missingRow": "⚠ Executable not found",
+    "missing": "⚠ Not found",
+    "unreadable": "⚠ Version unreadable",
+    "newer": "Newer version {{version}} is available",
+    "switchNow": "Switch now",
+    "confirm": "Interrupt {{count}} running conversations and switch?",
+    "cancel": "Cancel",
+    "confirmGo": "Switch",
+    "envOverride": "PLEIAD_CODEX_BIN takes precedence. It cannot be changed here",
+    "checkingAria": "Checking the path",
+    "switchingAria": "Switching",
+    "pendingAria": "It will switch when the running conversations finish",
+    "source": {
+      "path": "PATH",
+      "standalone": "Standalone install",
+      "app-server-daemon": "App server",
+      "npm-global": "npm",
+      "codex-app": "Codex app",
+      "other": "Other"
+    },
+    "alpha": "alpha",
+    "beta": "beta",
+    "pre": "prerelease",
+    "rec": "Recommended"
+  }
 }

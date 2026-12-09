@@ -621,7 +621,7 @@ try {
 const contextBases = createContextBases({ file: path.join(store.dataDir, 'context-bases.json') });
 await contextBases.load();
 
-import { installation, cliCommand, claudeExecutable } from "./cli-installation.mjs";
+import { installation, cliCommand, claudeExecutable, inspectCodexCli, probeCodexExecutable, sameExecutablePath } from "./cli-installation.mjs";
 import { createClaudeLogin } from './claude-login.mjs';
 import { createShellRuns, shellMode } from './shell-runs.mjs';
 import { createSessionCommands } from './session-commands.mjs';
@@ -4674,6 +4674,102 @@ function prefsSaved(prefs, { quiet = false } = {}) {
   // quiet は起動時の移行など、利用者の操作でない保存（画面へ流さない）
   if (!quiet) emitGlobal({ type: "prefs", sessionId: null, prefs, locale });
   return prefs;
+}
+
+// ---- Codex の実行ファイルの選択（設定 › エージェント設定）。「自動」は core/cli-installation.mjs の恒久策 D。
+// 走っている Codex の会話がある間は切り替えを保留し、終わったところで共有の app-server を止めて、次の利用で新しい実行ファイルを起こす
+const codexCli = { pending: null, switching: null };
+
+function runningCodexConversations() {
+  return [...runtime.turns.entries()].filter(([, turn]) => turn.backend?.id === 'codex' || turn.info?.backend === 'codex').map(([id]) => id);
+}
+
+function publicCodexExecutable(row) {
+  if (!row) return null;
+  return {
+    path: row.path,
+    pathDisplay: row.path ? homeShort(row.path) : '',
+    ...(row.version ? { version: String(row.version) } : {}),
+    prerelease: row.prerelease === true,
+    ...(row.source ? { source: row.source } : {}),
+    ...(row.missing ? { missing: true } : {}),
+    ...(row.unreadable ? { unreadable: true } : {}),
+    ...(row.exists === false ? { missing: true } : {}),
+  };
+}
+
+async function codexCliStatus() {
+  const info = inspectCodexCli({ log: () => {} });
+  const running = runningCodexConversations().length;
+  return {
+    mode: info.mode,
+    selected: info.selected ?? null,
+    envCommand: info.envCommand ?? null,
+    missingSelected: info.missingSelected === true,
+    unreadableSelected: info.unreadableSelected === true,
+    newerVersion: info.newerVersion ?? null,
+    automatic: publicCodexExecutable(info.automatic),
+    effective: publicCodexExecutable(info.effective),
+    candidates: info.candidates.map(publicCodexExecutable),
+    runningConversations: running,
+    pending: codexCli.pending ? { path: codexCli.pending.path, automatic: codexCli.pending.automatic } : null,
+    switching: Boolean(codexCli.switching),
+    selectable: info.mode !== 'env',
+  };
+}
+
+async function emitCodexCliStatus() {
+  emitGlobal({ type: 'codexCli', sessionId: null, status: await codexCliStatus().catch(() => null) });
+}
+
+/** app-server を止めて終わるのを待ち、保留を解く。新しい実行ファイルは次に要ったときの起動で効く */
+function applyCodexCliSwitch() {
+  if (codexCli.switching) return codexCli.switching;
+  // 先に印を置く: 最初の状態の配信（弧を出す）が、非同期の中身へ入る前の false にならないように
+  codexCli.switching = Promise.resolve();
+  const work = (async () => {
+    await emitCodexCliStatus().catch(() => {});
+    try {
+      await getBackend('codex')?.restartExecutable?.();
+    } finally {
+      codexCli.pending = null;
+      codexCli.switching = null;
+      await emitCodexCliStatus().catch(() => {});
+    }
+  })();
+  codexCli.switching = work;
+  return work;
+}
+
+/** 実行中の会話が終わったところで、保留していた切り替えを進める（endTurn がターンを外した後に呼ぶ） */
+function codexCliTurnFinished() {
+  if (!codexCli.pending || runningCodexConversations().length) return;
+  void applyCodexCliSwitch();
+}
+
+async function codexCliSelect({ path: input = null } = {}) {
+  const current = await codexCliStatus();
+  if (!current.selectable) throw new Error(t('codexCli.envOverride'));
+  const chosen = typeof input === 'string' && input.trim() ? input.trim() : null;
+  let desired = null;
+  if (chosen) {
+    const probed = probeCodexExecutable(chosen);
+    if (!probed.exists) throw new Error(t('codexCli.missing'));
+    desired = probed.path;
+  }
+  await savePref('codexCliPath', desired, 'codex');
+  codexCli.pending = { path: desired, automatic: !desired };
+  if (!runningCodexConversations().length) await applyCodexCliSwitch();
+  else await emitCodexCliStatus().catch(() => {});
+  return codexCliStatus();
+}
+
+async function codexCliSwitchNow() {
+  if (!codexCli.pending) return codexCliStatus();
+  const running = runningCodexConversations();
+  for (const sessionId of running) await abortSessions({ sessionId, reason: 'user' });
+  if (!running.length) await applyCodexCliSwitch();
+  return codexCliStatus();
 }
 
 /** セッションに紐づかない全体イベント。 */
@@ -12461,6 +12557,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
   emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
   runtime.turns.delete(turn.key);
   sharedTurns.clear(turn.key);
+  codexCliTurnFinished();
   syncWaitingBlocking();
   // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
   for (const [id, notice] of [...liveNotices]) {
@@ -14255,6 +14352,14 @@ wss.on("connection", (ws, req) => {
         // （web はボタンごと隠す。「押せるのに何も起きない」を作らない）。
         case "authStatus":
           return await viaOp('agents.authStatus', args);
+        case "codexCliStatus":
+          return reply(true, await codexCliStatus());
+        case "codexCliProbe":
+          return reply(true, probeCodexExecutable(msg.args?.path ?? ''));
+        case "codexCliSelect":
+          return reply(true, await codexCliSelect(msg.args ?? {}));
+        case "codexCliSwitchNow":
+          return reply(true, await codexCliSwitchNow());
 
         case "authLogin": {
           const backend = await pickBackend(null, msg.args?.backend);
