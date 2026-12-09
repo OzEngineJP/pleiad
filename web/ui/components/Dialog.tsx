@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { createPortal } from 'react-dom';
 import { OverlayContainer, useOverlay, type OverlayOpener } from './useOverlay';
 import { dismissPopup } from '../../dismiss-popup.mjs';
+import { closeDialog, openDialog, reducedMotion } from '../../motion.mjs';
 import { t } from '../../i18n.mjs';
 import { Button } from './Button';
 import './overlays.css';
@@ -23,19 +24,28 @@ export function Dialog({ id, label, labelledBy, onClose, opener, initialFocus, d
   const surface = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
   const [container, setContainer] = useState<HTMLDialogElement | null>(null);
+  const closing = useRef(false);
+  const alive = useRef(true);
   useLayoutEffect(() => {
     const node = dialog.current!;
     const active = node.ownerDocument.activeElement;
     previous.current = active instanceof HTMLElement ? active : null;
-    node.showModal();
+    void openDialog(node);
     setContainer(node);
-    return () => node.close();
+    return () => { void closeDialog(node); };
   }, []);
   useLayoutEffect(() => {
     const node = dialog.current!;
-    if (!onClose && !node.open) { node.showModal(); initialFocus?.current?.focus(); }
+    if (!onClose && !node.open) { void openDialog(node); initialFocus?.current?.focus(); }
   });
-  const dismiss = () => onClose?.();
+  useLayoutEffect(() => () => { alive.current = false; }, []);
+  const dismiss = () => {
+    if (!onClose || closing.current) return;
+    const node = dialog.current;
+    if (!node || reducedMotion() || typeof node.animate !== 'function' || !node.isConnected) { onClose(); return; }
+    closing.current = true;
+    void closeDialog(node).then(() => { closing.current = false; if (alive.current && !node.open) onClose(); });
+  };
   useOverlay(surface, dismiss, opener ?? (() => previous.current), initialFocus, dismissOutside && Boolean(onClose));
   return createPortal(<dialog ref={dialog} id={id} aria-label={label} aria-labelledby={labelledBy} className={`shared-dialog ${className}`}
     onCancel={event => { event.preventDefault(); dismiss(); }}>
@@ -54,14 +64,14 @@ export function DialogClose({ onClose }: { onClose: () => void }) {
 
 /** Opens a mounted native dialog whose descendants remain available to injected panels. */
 export function openMountedDialog(dialog: HTMLDialogElement) {
-  if (dialog.open) { dialog.showModal(); return; }
+  if (dialog.open) { void openDialog(dialog); return; }
   const doc = dialog.ownerDocument;
   const opener = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
-  dialog.showModal();
+  void openDialog(dialog);
   const dispose = dismissPopup({
     doc, stacked: true, captureEscape: false, isOpen: () => dialog.open,
     surfaces: () => [...dialog.children], opener,
-    close: () => dialog.close(),
+    close: () => { void closeDialog(dialog).then(() => opener?.focus({ preventScroll: true })); },
   });
   dialog.addEventListener('close', dispose, { once: true });
 }

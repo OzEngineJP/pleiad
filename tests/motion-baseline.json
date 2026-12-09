@@ -1,10 +1,10 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 717,
+  "total": 711,
   "byKind": {
     "hidden": 600,
     "display": 19,
-    "dialog": 46,
+    "dialog": 40,
     "animate": 17,
     "reduced": 17,
     "literal": 18
@@ -370,12 +370,6 @@
     },
     "web/ui/channels/RoutineTrigger.tsx": {
       "hidden": 3
-    },
-    "web/ui/components/Dialog.tsx": {
-      "dialog": 5
-    },
-    "web/ui/components/WorkspaceDatabaseControls.tsx": {
-      "dialog": 1
     },
     "web/ui/composer/HeaderUsage.tsx": {
       "hidden": 2
