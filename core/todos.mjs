@@ -1,6 +1,6 @@
 // 会話の ToDo。会話ごとの「やること」の並びと、項目の間の「先に終える」関係（after）、成果物のリンク。
 // 画面（人）と AI（pleiad_control の todos.*）が同じ道具で読み書きする。保存は pleiad.db の todos・todo_scopes（core/db.mjs の todoTable）。
-//   createTodos({ dataDir, now, onChange }) → { list, add, update, remove, checkLinks, humanWaits, close }
+//   createTodos({ dataDir, now, onChange }) → { list, add, update, remove, checkLinks, humanWaits, adoptWait, close }
 //   書く操作は持ち主（scope）の版（rev）を 1 つ上げ、onChange({ scope, rev, items, changed, by }) を呼ぶ（サーバーが画面へ配る）。
 //   ifRev を渡すと、今の版と違えば CONFLICT で断る（画面の編集が、AI の書き込みを知らずに上書きしない）。
 // 並び = 先に終える順（order の小さい順）。after に循環は作らせない。「待ち」は保存しない（未着手で、after のどれかが完了していない）
@@ -25,6 +25,11 @@ export const TODO_PATH_MAX = 4096;
 export const TODO_URL_MAX = 2048;
 /** リンクの題（links[].title）の長さ。項目の題・本文には上限を置かない */
 export const TODO_LINK_TITLE_MAX = 200;
+/**
+ * 前の版の返事待ちの通知の行を、項目の変更から載った行と見なす間（adoptWait）。変更から行が載るまでは集め直しの間（サーバーの TODO_WAITS_COALESCE_MS）ほど。
+ * 起動時に古い項目へ載せた行は、項目の最後の変更から数日・数週間後に載っている
+ */
+export const TODO_WAIT_ADOPT_MS = 60_000;
 
 const RAND = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const rand = n => Array.from(crypto.randomBytes(n), b => RAND[b % RAND.length]).join('');
@@ -104,7 +109,7 @@ export function toStored(item) {
   if (title) external.title = title;
   return { ...rest, text: rest.text || title || '', external: Object.keys(external).length ? external : null };
 }
-function setDetails(item, input, checkTask = () => {}) {
+function setDetails(item, input, checkTask = () => {}, at = Date.now()) {
   const details = { ...item.external };
   if (input.followUp !== undefined) details.followUp = input.followUp;
   if (input.assignee !== undefined) {
@@ -112,7 +117,13 @@ function setDetails(item, input, checkTask = () => {}) {
     if (input.assignee && !assignee) throw invalid('assignee is empty');
     details.assignee = assignee;
   }
-  if (input.humanWaiting !== undefined) details.humanWaiting = input.humanWaiting === true;
+  if (input.humanWaiting !== undefined) {
+    // 返事待ちにした時刻（humanWaitingAt）。付け直しでは変えない。外したら消す。時刻の無い返事待ち（前の版が付けた）は、付け直されたときに今の時刻を持つ
+    const waiting = input.humanWaiting === true;
+    if (!waiting) delete details.humanWaitingAt;
+    else if (!details.humanWaiting || !Number.isFinite(details.humanWaitingAt)) details.humanWaitingAt = at;
+    details.humanWaiting = waiting;
+  }
   if (input.taskId !== undefined && input.taskId !== (details.taskId ?? null)) {
     if (input.taskId !== null && !isTaskId(input.taskId)) throw invalid('taskId must identify a delegated task');
     if (input.taskId !== null) checkTask(input.taskId);
@@ -274,7 +285,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       if (c.title !== undefined) item.title = cleanTitle(c.title);
       if (c.text !== undefined || c.title !== undefined) requireContent(item);
       if (c.status !== undefined) item.status = cleanStatus(c.status);
-      setDetails(item, c, taskChecker(scope));
+      setDetails(item, c, taskChecker(scope), at);
       syncItem(scope, item);
       if (c.after !== undefined) item.after = afterIds(c.after, new Map(next.map(t => [t.id, t.id])), item.id);
       if (c.links !== undefined) item.links = cleanLinks(c.links);
@@ -362,7 +373,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
         return item;
       });
       for (let i = 0; i < added.length; i++) {
-        setDetails(added[i], fresh[i].entry, taskChecker(s));
+        setDetails(added[i], fresh[i].entry, taskChecker(s), at);
         syncItem(s, added[i]);
       }
       const next = [...items];
@@ -422,6 +433,8 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     /**
      * 人の返事待ち（項目に付けた humanWaiting。委譲の承認待ちは含まない）で、まだ終わっていない項目を、持ち主をまたいで
      * （サーバーが起動時と変更のたびに、横の帯・通知の印を決めるのに使う）。読むだけ。
+     * 返事待ちにした時刻（humanWaitingAt）を持つ項目だけ。前の版が付けたまま外さなかった返事待ち（時刻が無い）は、ToDo のパネルには出すが、ここには入れない
+     * （横の帯・通知に、いつのものか分からない古い待ちを並べない。AI が付け直せば入る）。
      * sessionIds: その項目を見せる会話（session はその会話、thread は同じ bot・スレッドの会話すべて、bot は足した会話があればそれ。list は無し）
      */
     humanWaits() {
@@ -442,6 +455,20 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
         const origin = t.external?.origin ?? null;
         return { scope: t.scope, id: t.id, title: t.title, text: t.text, status: t.status, origin, updatedAt: t.updatedAt ?? null, sessionIds: sessionsOf(t.scope, origin) };
       });
+    },
+
+    /**
+     * 前の版（0.49.1-alpha.7・8）が載せた返事待ちの通知の行（at に載った）を引き継げるか（起動時の片付け。core/notification-sources.mjs の adoptTodoWaits）。
+     * 前の版は返事待ちにした時刻を持たず、起動のたびに、終わっていない返事待ちの全部に行を載せた。
+     * 項目が時刻を持たず、行が項目の最後の変更から TODO_WAIT_ADOPT_MS より後に載っていれば、起動時に古い項目へ載せた行（false。消してよい）。
+     * 項目の変更から載った行で、項目がまだ返事待ちなら、行の時刻を項目に写す（版は上げない。画面に出す欄でない）。ほかは true（行は今の決まりで決着させる）
+     */
+    adoptWait({ scope, id, at }) {
+      const row = scope?.kind && scope?.id && id ? open().item(scope.kind, scope.id, id) : null;
+      if (!row || Number.isFinite(row.external?.humanWaitingAt)) return true;
+      if (!Number.isFinite(at) || at > (row.updatedAt ?? 0) + TODO_WAIT_ADOPT_MS) return false;
+      if (row.external?.humanWaiting === true && row.status !== 'done') open().setWaitingSince(row.id, at);
+      return true;
     },
 
     /** DB の接続を離す（テストの後片付け） */

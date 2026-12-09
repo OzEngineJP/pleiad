@@ -15,6 +15,7 @@
 //     observe(event)                                           … channelPost（人以外の @あなた）・channelRead・channelsChanged（アーカイブ）
 //     todoWaits(waits)                                         … ToDo の人の返事待ち（core/todos.mjs の humanWaits の形）に、あなた待ちの行をそろえる。
 //                                                                起動時と ToDo の変更のたびに呼ぶ。呼び出しは順に 1 つずつ流す
+//     adoptTodoWaits(adopt)                                    … 前の版が起動時に古い返事待ちへ載せた行を消す（最初の todoWaits の前に 1 回。同期）
 //     sessionRemoved(sessionId)
 import { completionKind, permissionOutcome } from './notifications.mjs';
 import { TODO_WAIT_PREFIX } from './db.mjs';
@@ -89,6 +90,16 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       });
     }
   }
+  /**
+   * 前の版（0.49.1-alpha.7・8）が起動時に、いつのものか分からない古い返事待ちへ未読で載せた行を消す。起動して最初の集め直しの前に 1 回。何度呼んでも同じ。
+   * adopt({ scope, id, at }) は core/todos.mjs の adoptWait（false なら古い項目へ載せた行。true なら残し、集め直しが今の決まりでそろえる）。消した件数を返す
+   */
+  function adoptTodoWaits(adopt) {
+    const stale = inbox.openWaits(TODO_WAIT_PREFIX)
+      .filter((row) => !adopt({ scope: row.data?.todoScope ?? null, id: row.data?.todo ?? null, at: row.at }))
+      .map((row) => row.dedupeKey);
+    return stale.length ? inbox.removeKeys(stale) : 0;
+  }
   // 載せた時刻（dedupeKey の末尾）。外れてすぐ同じ ms に返事待ちへ戻っても、前の行と同じ鍵にならないよう、前より必ず進める
   let lastWaitStamp = 0;
   const waitStamp = () => (lastWaitStamp = Math.max(Date.now(), lastWaitStamp + 1));
@@ -155,6 +166,8 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
 
     // 前の呼び出しが終わってから流す（会話の名前を引く間に次の呼び出しが同じ項目の行を二重に載せない）
     todoWaits: (waits) => { todoChain = todoChain.then(() => todoWaitsGuarded(waits)); return todoChain; },
+    // 同期で返す（最初の集め直しの前に済ませる）。投げる（呼び出し元が記録して集め直しへ進む）
+    adoptTodoWaits,
 
     sessionRemoved: guard('session removed', async (sessionId) => inbox.removeSession(sessionId)),
   };

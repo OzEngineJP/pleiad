@@ -728,10 +728,19 @@ export function todoTable(db) {
         : prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.followUp.type') = ? AND json_extract(external, '$.followUp.botId') = ?").all(type, botId);
       return rows.map(r => ({ ...todoRow(r), scope: { kind: r.scope_kind, id: r.scope_id } }));
     },
-    /** 人の返事待ち（external.humanWaiting。委譲の承認待ちは含まない）で、まだ終わっていない項目を、持ち主をまたいで */
+    /** 人の返事待ち（external.humanWaiting。委譲の承認待ちは含まない）で、返事待ちにした時刻（humanWaitingAt）を持ち、まだ終わっていない項目を、持ち主をまたいで */
     humanWaiting() {
-      return prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.humanWaiting') = 1 AND status != 'done' ORDER BY scope_kind, scope_id, ord, created_at")
+      return prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.humanWaiting') = 1 AND json_extract(external, '$.humanWaitingAt') IS NOT NULL AND status != 'done' ORDER BY scope_kind, scope_id, ord, created_at")
         .all().map(r => ({ ...todoRow(r), scope: { kind: r.scope_kind, id: r.scope_id } }));
+    },
+    /** 持ち主の 1 項目（無ければ null） */
+    item(kind, id, itemId) {
+      const r = prepared(db, 'SELECT * FROM todos WHERE id = ? AND scope_kind = ? AND scope_id = ?').get(itemId, kind, id);
+      return r ? todoRow(r) : null;
+    },
+    /** 返事待ちにした時刻（external.humanWaitingAt）だけを書く。版・更新時刻は変えない（core/todos.mjs の adoptWait） */
+    setWaitingSince(itemId, at) {
+      prepared(db, "UPDATE todos SET external = json_set(COALESCE(external, '{}'), '$.humanWaitingAt', ?) WHERE id = ?").run(at, itemId);
     },
     /** 会話の bot の脇の記録（session_fields の 'bot'）。無ければ null（core/bots/todo-scope.mjs の持ち主の判定に使う） */
     botOf(sessionId) {
@@ -849,6 +858,7 @@ export function notificationTable(db) {
         .all(prefix, prefix).map(notificationRow);
     },
     removeSession(sessionId) { return Number(prepared(db, 'DELETE FROM notifications WHERE session_id = ?').run(sessionId).changes); },
+    removeKey(dedupeKey) { return Number(prepared(db, 'DELETE FROM notifications WHERE dedupe_key = ?').run(dedupeKey).changes); },
     removeChannel(channelId) { return Number(prepared(db, 'DELETE FROM notifications WHERE channel_id = ?').run(channelId).changes); },
     /** dedupe_key が prefix で始まる行を消す（except の key は残す）。消した件数を返す */
     removeByKeyPrefix(prefix, except = null) {

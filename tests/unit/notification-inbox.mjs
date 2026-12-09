@@ -7,9 +7,12 @@ import path from 'node:path';
 import { createNotifications, completionKind, permissionOutcome, NOTIFICATION_MAX, NOTIFICATION_KEEP_MS } from '../../core/notifications.mjs';
 import { createNotificationSources } from '../../core/notification-sources.mjs';
 import { HIDDEN_BOT_KINDS } from '../../core/channels/types.mjs';
+import { createTodos, TODO_WAIT_ADOPT_MS } from '../../core/todos.mjs';
+import { openData } from '../../core/data-schema.mjs';
+import { todoTable } from '../../core/db.mjs';
 
 export const name = 'notification-inbox';
-export const title = '通知の一覧: 重複しない・見ている会話は既読・絞り込みとページ・既読の整合（通知・会話・チャンネル）・あなた待ちの決着・再起動で残る・上限・削除で消える・出来事から作る規則・ToDo の返事待ち';
+export const title = '通知の一覧: 重複しない・見ている会話は既読・絞り込みとページ・既読の整合（通知・会話・チャンネル）・あなた待ちの決着・再起動で残る・上限・削除で消える・出来事から作る規則・ToDo の返事待ち・前の版が古い返事待ちへ載せた行の片付け';
 
 export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notifications-'));
@@ -223,6 +226,31 @@ export default async function (t) {
     const longTitle = 'あ'.repeat(300);
     await sources.todoWaits([waitOf({ title: longTitle })]);
     t.ok('通知の行に写す題は 200 字まで（項目の題は変えない）', [...todoRows()[0].todoTitle].length === 200);
+
+    // ---- 前の版（0.49.1-alpha.7・8）が起動時に、外し忘れた古い返事待ちへ載せた行を、起動時に消す（adoptTodoWaits と todos の adoptWait）。
+    // 古い項目は返事待ちにした時刻（humanWaitingAt）を持たない。最後の変更よりずっと後に載った行は消し、変更の直後に載った行は残して時刻を項目へ写す
+    await sources.todoWaits([]);
+    const todos = createTodos({ dataDir: dir, now });
+    const chatScope = { kind: 'session', id: 'todoChat' };
+    const legacy = (id, text, order, updatedAt) => ({ id, text, status: 'todo', order, after: [], links: [], external: { humanWaiting: true }, createdAt: 1, updatedAt });
+    const handle = openData(dir);
+    try {
+      todoTable(handle.db).replace('session', 'todoChat', [legacy('todo_old', '外し忘れた質問', 1, clock - TODO_WAIT_ADOPT_MS * 1000), legacy('todo_live', '前の版で今聞いた質問', 2, clock)]);
+    } finally { handle.release(); }
+    // 前の版の集め直し（時刻を見ずに載せた）
+    await sources.todoWaits([waitOf({ id: 'todo_old', title: '外し忘れた質問' }), waitOf({ id: 'todo_live', title: '前の版で今聞いた質問' })]);
+    const unreadBeforeAdopt = inbox.counts().unread;
+    const revBeforeAdopt = todos.list(chatScope).rev;
+    const removedOld = sources.adoptTodoWaits((ref) => todos.adoptWait(ref));
+    const openTodo = () => todoRows().filter((x) => x.resolvedAt == null);
+    t.ok('起動時の片付け: 古い返事待ちへ載せた行だけ消え、未読も減る。変更の直後に載った行は残る',
+      removedOld === 1 && openTodo().length === 1 && openTodo()[0].todo.id === 'todo_live' && !todoRows().some((x) => x.todo.id === 'todo_old') && inbox.counts().unread === unreadBeforeAdopt - 1, JSON.stringify(todoRows()));
+    t.ok('残した行の時刻を項目へ写す（ToDo の版は上げない）。古い項目は今の決まりの返事待ちに入らない',
+      todos.humanWaits().map((w) => w.id).join() === 'todo_live' && todos.list(chatScope).rev === revBeforeAdopt && todos.list(chatScope).items.find((x) => x.id === 'todo_old').humanWaiting === true);
+    await sources.todoWaits(todos.humanWaits());
+    t.ok('今の決まりの集め直しでも、残した 1 行のまま（古い項目の行は戻らない）。もう一度片付けても何も消さない',
+      openTodo().length === 1 && openTodo()[0].todo.id === 'todo_live' && !todoRows().some((x) => x.todo.id === 'todo_old') && sources.adoptTodoWaits((ref) => todos.adoptWait(ref)) === 0);
+    todos.close();
     const broken = createNotificationSources({ inbox: { add() { throw new Error('boom'); } }, store, log: () => {} });
     t.ok('書き込みの失敗は呼び出し元へ投げない（ターン・承認・投稿を止めない）', (await broken.completion({ sessionId: 'chat', outcome: 'ok', completedAt: 1 })) === null);
   } finally {
