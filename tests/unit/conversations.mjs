@@ -77,15 +77,27 @@ function dirtyContracts(t) {
   // 前の当て方（記録の区間を前から findIndex で探す）と、並び・中身が同じになる。uuid の有無・同じ本文・ライブの uuid を混ぜる
   const reference = (record, recent, backend) => {
     const segment = record.messages.slice(record.base), used = new Set();
-    for (const raw of recent) {
+    const found = recent.map((raw) => {
       const m = { ...raw, backend };
       if (typeof m.liveUuid === "string") m.uuid = m.liveUuid;
       delete m.liveUuid;
       const at = segment.findIndex((old, index) => !used.has(index) && (m.uuid ? old.uuid === m.uuid || old.uuid === raw.uuid :
         !old.uuid && old.role === m.role && old.text === m.text));
-      if (at < 0) { segment.push(m); used.add(segment.length - 1); } else { m.uuid = segment[at].uuid; segment[at] = m; used.add(at); }
-    }
-    return [...record.messages.slice(0, record.base), ...segment];
+      if (at >= 0) used.add(at);
+      return { m, at };
+    });
+    // 当たらなかった行は、後ろに当たった行があれば前の行の直後（前に当たった行が無ければ最初に当たった行の手前）、無ければ末尾
+    const out = segment.slice();
+    const lastHit = found.findLastIndex((f) => f.at >= 0);
+    let prev = null;
+    found.forEach((f, i) => {
+      if (f.at >= 0) { f.m.uuid = segment[f.at].uuid; out[out.indexOf(segment[f.at])] = f.m; prev = f.m; return; }
+      if (i > lastHit) { out.push(f.m); return; }
+      const first = segment[found.find((x) => x.at >= 0).at];
+      out.splice(prev ? out.indexOf(prev) + 1 : out.indexOf(first), 0, f.m);
+      prev = f.m;
+    });
+    return [...record.messages.slice(0, record.base), ...out];
   };
   let seed = 7;
   const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
