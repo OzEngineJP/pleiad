@@ -5,8 +5,10 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { ComponentPropsWithRef, KeyboardEvent } from 'react';
 import { Button } from '../components/Button';
+import { ShownButton } from '../components/Shown';
 import { Input } from '../components/Input';
 import { ConnConfirm, DefaultBadge } from './ConnCard';
+import { createSpring } from '../../motion.mjs';
 import { t } from '../../i18n.mjs';
 
 type Account = { id: string; name: string; draft?: boolean; usageLogin?: boolean; usageExpired?: boolean };
@@ -31,20 +33,35 @@ const NOPM = { autoComplete: 'off', 'data-1p-ignore': true, 'data-lpignore': 'tr
 
 const msOf = (value: string) => { const v = value.trim(), n = parseFloat(v); return Number.isNaN(n) ? 0 : v.endsWith('ms') ? n : n * 1000; };
 const cssToken = (el: Element | null, name: string) => (el ? getComputedStyle(el).getPropertyValue(name).trim() : '');
+type HeightSpring = { value: number; target: number; moving: boolean; set: (value: number) => void; to: (value: number, options: { onEnd: () => void }) => void; stop: () => void };
+const newHeightSpring = createSpring as unknown as (value: number, options: { onUpdate: (height: number) => void; onFail: () => void }) => HeightSpring;
 
 /**
  * 中身が出入りする枠（data-slot）。高さを前の値から今の値へ動かす（CSS の #claudeAccountsPanel [data-slot] が余白を持つ）。
- * 動きの長さは --dur。計れない・動きが 0 の環境（jsdom・動きを減らす設定）ではそのまま切り替える
+ * ばねの値は web/motion.mjs がトークンから読む。動きを減らす設定では、その場で切り替わる
  */
 function Slot({ name, ref, children, ...rest }: ComponentPropsWithRef<'div'> & { name: string }) {
   const own = useRef<HTMLDivElement | null>(null);
   const before = useRef<number | null>(null);
+  const springRef = useRef<HeightSpring | null>(null);
+  useEffect(() => () => { springRef.current?.stop(); }, []);
   useLayoutEffect(() => {
     const el = own.current; if (!el) return;
-    const now = el.offsetHeight, prev = before.current, dur = msOf(cssToken(el, '--dur'));
+    const style = { height: el.style.height, overflow: el.style.overflow };
+    el.style.height = ''; el.style.overflow = '';
+    const now = el.offsetHeight;
+    el.style.height = style.height; el.style.overflow = style.overflow;
+    const current = springRef.current, moving = Boolean(current?.moving);
+    const prev = moving ? current!.value : before.current;
     before.current = now;
-    if (prev == null || prev === now || !dur || typeof el.animate !== 'function') return;
-    el.animate([{ height: `${prev}px`, overflow: 'hidden' }, { height: `${now}px`, overflow: 'hidden' }], { duration: dur, easing: cssToken(el, '--ease-out') || 'ease' });
+    if (moving && current!.target === now) return;
+    if (prev == null || prev === now) return;
+    const spring = current ?? (springRef.current = newHeightSpring(prev, {
+      onUpdate: height => { el.style.height = `${Math.max(0, height)}px`; el.style.overflow = 'hidden'; },
+      onFail: () => { el.style.height = ''; el.style.overflow = ''; },
+    }));
+    if (!moving) spring.set(prev);
+    spring.to(now, { onEnd: () => { el.style.height = ''; el.style.overflow = ''; } });
   });
   return <div {...rest} ref={node => { own.current = node; if (typeof ref === 'function') ref(node); else if (ref) ref.current = node; }} data-slot={name}>{children}</div>;
 }
@@ -88,8 +105,8 @@ export function ClaudeAccountsPanel({ store }: { store: Store }) {
     const effects = store.takeEffects();
     if (effects.scroll) panelRef.current?.scrollIntoView?.({ block: 'nearest' });
     for (const id of effects.flash) {
-      const node = reg.current.get(`cred:${id}`), dur = msOf(cssToken(panelRef.current, '--dur-slow'));
-      if (node && dur && typeof node.animate === 'function') node.animate([{ backgroundColor: cssToken(panelRef.current, '--surface-sel') }, { backgroundColor: 'transparent' }], { duration: dur, easing: cssToken(panelRef.current, '--ease-organic') || 'ease' });
+      const node = reg.current.get(`cred:${id}`);
+      if (node) { node.classList.remove('flash'); void node.offsetWidth; node.classList.add('flash'); }
     }
     if (effects.focus) {
       const node = focusTarget(effects.focus);
@@ -172,8 +189,8 @@ export function ClaudeAccountsPanel({ store }: { store: Store }) {
             <div className={`mp-card-actions${confirming ? ' away' : ''}`}>
               <span className={`mp-hfold${fix ? ' open' : ''}`}><span>{shown ? <Button className="btn btn-quiet" data-fix={`${id}:${shown.kind}`} tabIndex={fix ? undefined : -1} onClick={() => store.fix(id)}>{shown.label}</Button> : null}</span></span>
               <span className={`mp-hfold${!dr && !isDef && store.makeDefault && !isOpen ? ' open' : ''}`}><span>{dr || !store.makeDefault ? null : <Button className="btn" data-mkdef={id} tabIndex={!isDef && !isOpen ? undefined : -1} onClick={() => { if (!state.saving) store.makeDefault?.(id); }}>{t('conn.makeDefault')}</Button>}</span></span>
-              <Button className={`btn${edit && !dr ? pri('done') : ''}`} data-toggle={id} ref={bind(`toggle:${id}`)} hidden={dr && f ? true : undefined}
-                aria-expanded={isOpen} aria-controls={`mpb-${key}`} aria-label={toggle[1]} onClick={() => store.toggle(id)}><span>{toggle[0]}</span></Button>
+              <ShownButton className={`btn${edit && !dr ? pri('done') : ''}`} data-toggle={id} ref={bind(`toggle:${id}`)} shown={!(dr && f)}
+                aria-expanded={isOpen} aria-controls={`mpb-${key}`} aria-label={toggle[1]} onClick={() => store.toggle(id)}><span>{toggle[0]}</span></ShownButton>
               <span className={`mp-hfold${dr ? '' : ' open'}`}><span><Button className="btn" data-del={id} ref={bind(`del:${id}`)}
                 aria-label={a.name ? t('accounts.label.delete', { name: a.name }) : t('accounts.label.newAccount')} onClick={() => store.confirm(id)}>{t('accounts.delete')}</Button></span></span>
             </div>

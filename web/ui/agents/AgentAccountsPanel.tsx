@@ -1,10 +1,11 @@
 // Claude 以外のエージェントの公式アカウントの管理の面（旧 web/agent-accounts.mjs の面）。状態は web/ui/data/connections/agent-accounts-store.mjs。
 // 見出し・説明・［＋ 追加］は持たない（接続先の一覧の面が持つ）。onAddEnd: 追加の欄を閉じた（焦点を一覧の［＋ 接続先を追加］へ戻す）
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import type { ComponentPropsWithRef, KeyboardEvent } from 'react';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { ConnCard, ConnConfirm } from './ConnCard';
+import { mergeRefs, useShownMotion } from '../components/useShownMotion';
 import { t } from '../../i18n.mjs';
 
 type Account = { id: string; name: string; hasCredential?: boolean; label?: string };
@@ -25,6 +26,19 @@ type Store = {
   takeEffects: () => { form: boolean; account: string; flow: boolean; panel: boolean };
 };
 
+// 出し入れする欄（section・form）。木に付けたまま、薄れて出入りする（hidden を直に替えない）。Shown は div・span 用なのでここで持つ
+function ShownSection({ shown, ref, ...props }: { shown: boolean } & ComponentPropsWithRef<'section'>) {
+  const own = useRef<HTMLElement>(null);
+  useShownMotion<HTMLElement>(shown, { ref: own });
+  const merged = useMemo(() => mergeRefs<HTMLElement>(own, ref as never), [ref]);
+  return <section {...props} ref={merged as never} />;
+}
+function ShownForm({ shown, ...props }: { shown: boolean } & ComponentPropsWithRef<'form'>) {
+  const own = useRef<HTMLFormElement>(null);
+  useShownMotion<HTMLFormElement>(shown, { ref: own });
+  return <form {...props} ref={own} />;
+}
+
 const status = (a: Account) => a.hasCredential ? (a.label ? t('conn.officialAs', { email: a.label }) : t('conn.signedIn')) : t('conn.signedOut');
 
 export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { store: Store; agentId: string; onAddEnd?: () => void }) {
@@ -35,6 +49,8 @@ export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { st
   const listRef = useRef<HTMLDivElement>(null);
   const flowRef = useRef<HTMLElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const keptFlow = useRef<Flow | null>(null);
+  if (state.flow && state.flow.attempt.backend === state.backend) keptFlow.current = state.flow;
   // 該当するアカウントのカードの操作の組の最初のボタン（ConnCard の形: カード > .mp-head > 操作の組 > ボタン。data-account を突き合わせ、探索の API は使わない）
   const firstButton = (id: string) => {
     const row = [...(listRef.current?.children ?? [])].find(node => (node as HTMLElement).dataset.account === id);
@@ -54,6 +70,8 @@ export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { st
   const backend: string = state.backend;
   const accounts = store.list(backend);
   const flow: Flow | null = state.flow && state.flow.attempt.backend === backend ? state.flow : null;
+  // 閉じる動きの間は、直前の中身を見せたままにする（空の枠を薄れさせない）
+  const shownFlow: Flow | null = flow ?? keptFlow.current;
   const editing = Boolean(state.editingId);
   const cancelForm = () => {
     const { was, adding } = store.cancelForm();
@@ -118,14 +136,14 @@ export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { st
           extra={asking ? <ConnConfirm name={a.name} onNo={() => store.unconfirm()} onYes={() => store.remove(a)} /> : null} />;
       })}
     </div>
-    <section ref={flowRef} className="mp-card" id="aaFlow" hidden={!flow} aria-live="polite">
-      {flow && (flow.phase === 'done' || flow.phase === 'error') ? <Button className="btn btn-icon dialog-close dialog-close-corner" aria-label={t('dialog.close')} title={t('dialog.closeEsc')} onClick={() => store.closeFlow(flow)}>
+    <ShownSection ref={flowRef} className="mp-card" id="aaFlow" shown={Boolean(flow)} aria-live="polite">
+      {shownFlow && (shownFlow.phase === 'done' || shownFlow.phase === 'error') ? <Button className="btn btn-icon dialog-close dialog-close-corner" aria-label={t('dialog.close')} title={t('dialog.closeEsc')} onClick={() => store.closeFlow(shownFlow)}>
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </Button> : null}
-      <h3 id="aaFlowTitle">{flow ? t('agentAccounts.flow.title', { name: flow.attempt.name }) : ''}</h3>
-      <div id="aaFlowBody">{flow ? flowBody(flow) : null}</div>
-    </section>
-    <form id="aaForm" className="mp-card" hidden={!state.formOpen} onKeyDown={onFormKeyDown}
+      <h3 id="aaFlowTitle">{shownFlow ? t('agentAccounts.flow.title', { name: shownFlow.attempt.name }) : ''}</h3>
+      <div id="aaFlowBody">{shownFlow ? flowBody(shownFlow) : null}</div>
+    </ShownSection>
+    <ShownForm id="aaForm" className="mp-card" shown={Boolean(state.formOpen)} onKeyDown={onFormKeyDown}
       onSubmit={event => { event.preventDefault(); store.submitForm(); }}>
       <h3 id="aaFormTitle">{editing ? t('agentAccounts.form.editTitle', { name: state.editName }) : t('agentAccounts.form.addTitle', { agent: store.labelOf(backend) })}</h3>
       <label className="mp-field">
@@ -138,7 +156,7 @@ export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { st
         <Button type="submit" className="btn btn-primary" id="aaSubmit" disabled={state.formBusy}>{editing ? t('agentAccounts.form.save') : t('agentAccounts.form.addAndLogin')}</Button>
       </div>
       <p className="mp-state" id="aaFormState" role="status">{state.formError}</p>
-    </form>
+    </ShownForm>
     <p className="mp-state" id="aaState" role="status">{state.message}</p>
   </section>;
 }

@@ -2,6 +2,7 @@
 // ダイアログは出さない。同じ行の部品（web/ui/agents/ArowList.tsx）で並べ、直ると 900ms 待ってから 240ms で薄れて消える。
 // 送信ボタンを押せなくする（下書きは書ける）のは呼び出し側（client.mjs の syncRunState が blocks() を読む）
 import { t } from './i18n.mjs';
+import { reducedMotion } from './motion.mjs';
 
 /**
  * @param {object} o
@@ -15,7 +16,7 @@ export function setupNoAgent({ present, wanted, suppressed, recheck, onChange })
   let shown = false, leaving = false, fading = false, checking = false, timer = 0, lastBlocks = false;
   const blocks = () => shown && !leaving;
   const notify = () => { if (blocks() !== lastBlocks) { lastBlocks = blocks(); onChange?.(); } };
-  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = () => reducedMotion();
   async function onRecheck() {
     if (checking) return;
     checking = true; paint();

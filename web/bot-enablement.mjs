@@ -1,4 +1,5 @@
 import { t } from './i18n.mjs';
+import { openDialog, closeDialog } from './motion.mjs';
 
 const READ_TIMEOUT_MS = 3000; // wait: 設定の読み取りが返らなくても、bot の面の一覧を押せないままにしない
 
@@ -16,6 +17,8 @@ export function createBotEnablement(invoke) {
     const feedback = document.getElementById('botEnableError');
     feedback.textContent = '';
     dialog.returnValue = '';
+    let closing = false;   // 閉じる動きの間に、もう一方のボタンで結果を替えない
+    const finish = (value) => { if (closing) return; closing = true; closeDialog(dialog, value); };
     const decision = new Promise(resolve => {
       dialog.addEventListener('close', () => {
         const activated = dialog.returnValue === 'enable';
@@ -29,7 +32,7 @@ export function createBotEnablement(invoke) {
       feedback.textContent = '';
       try {
         await write(true);
-        dialog.close('enable');
+        finish('enable');
       } catch {
         feedback.textContent = t('settings.memory.act.saveFailed');
       } finally {
@@ -38,13 +41,13 @@ export function createBotEnablement(invoke) {
         if (dialog.open) enable.focus();
       }
     };
-    cancel.onclick = () => { if (!enable.disabled) dialog.close('cancel'); };
+    cancel.onclick = () => { if (!enable.disabled) finish('cancel'); };
     const onCancel = (event) => { if (enable.disabled) event.preventDefault(); };
     const onKey = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (!enable.disabled) dialog.close('cancel');
+        if (!enable.disabled) finish('cancel');
         return;
       }
       if (event.key !== 'Tab' || enable.disabled) return;
@@ -55,7 +58,7 @@ export function createBotEnablement(invoke) {
     };
     dialog.addEventListener('cancel', onCancel);
     dialog.addEventListener('keydown', onKey);
-    dialog.showModal();
+    openDialog(dialog);
     cancel.focus();
     try { return await decision; }
     finally {

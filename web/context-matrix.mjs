@@ -2,6 +2,7 @@
 // 行の中身（何を並べてどこへ保存するか）はそれぞれのタブが持ち、ここでは行の並び・アイコン・スイッチ・確認・凡例だけをそろえる。
 
 import { el } from './dom.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { t } from './i18n.mjs';
 import { agentName, conversationContextAgents } from './agent-brands.mjs';
 import { brandMark } from './context-tabs.mjs';
@@ -214,7 +215,7 @@ export function wholeSwitch({
       lk.dataset.tip = fixedReason;
       lk.dataset.tipPass = '';
       const desc = el('span', null, spokenLockReason(fixedReason));
-      desc.hidden = true;
+      setShownOnChange(desc, false);   // まだ文書に付いていない。動かさずその場で隠す
       desc.id = `cx-sw-why-${++wholeSeq}`;
       sw.setAttribute('aria-describedby', desc.id);
       sw.append(lk, desc);

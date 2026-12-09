@@ -77,6 +77,7 @@
 @media (prefers-reduced-motion:reduce){.setup,.setup.leave{transition:none}}
 #onboardingTitle:focus{outline:none}
 .outbox-status-failed.outbox-fix{display:block}
+.cf-host{display:contents}
 .outbox-fix .fail-head{color:var(--ink-strong);font-weight:600;margin-bottom:2px}
 .outbox-fix .fail-cause{color:var(--ink-weak);margin-bottom:6px}
 .outbox-fix .acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}

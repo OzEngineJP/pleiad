@@ -1161,6 +1161,7 @@ const SUITES = [
   './unit/server-agent-accounts.mjs',
   // 設定 › 公式アカウントの面そのものは tests/browser/react-agent-accounts.test.tsx。ここは要求のキャッシュ・composer の account の優先・同期
   './unit/agent-accounts-ui.mjs',
+  './unit/agent-auth-refresh-failure.mjs',
   // コネクターで止まった発言の失敗の行（web/connectors-fail.mjs）
   './unit/connectors-fail-ui.mjs',
   './unit/account-backend-i18n.mjs',

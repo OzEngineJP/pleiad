@@ -3,6 +3,7 @@ import { t } from './i18n.mjs';
 import { usableReport, gateKind } from './agent-usable.mjs';
 import { settingsPages as pages } from './frame-settings.mjs';
 import { createSettingsOperations } from './settings-operations.mjs';
+import { openDialog, reducedMotion } from './motion.mjs';
 
 /**
  * folderBrowser はブラウザー版の「フォルダーを選ぶ…」の簡易ブラウザー（web/composer-controls.mjs。入力欄の面と同じ部品）
@@ -117,7 +118,7 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
     document.querySelector('.onboarding-actions').hidden = none;
     welcome.classList.toggle('none', none);   // 下に続く欄が無いので、一覧の下の余白を詰める
     welcome.classList.remove('leaving');
-    if (!welcome.open) { welcome.showModal(); $('onboardingTitle').focus({ preventScroll: true }); }   // 歯車に枠が出ないよう、見出しへ（読み上げは見出しから始まる）
+    if (!welcome.open) { openDialog(welcome); $('onboardingTitle').focus({ preventScroll: true }); }   // 歯車に枠が出ないよう、見出しへ（読み上げは見出しから始まる）
     paint();
     onGate?.();   // 会話の中の一覧は、窓を出すと決まった間は出さない（先に出ていたら、すぐ消す）
   }
@@ -141,8 +142,8 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
         welcome.classList.remove('leaving');
         welcome.close();
         onUsable?.(usable.includes(id) ? id : usable[0]);
-      }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240);
-    }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900);
+      }, reducedMotion() ? 0 : 240);
+    }, reducedMotion() ? 0 : 900);
   }
   async function refresh() {
     status = await operations.onboardingStatus();

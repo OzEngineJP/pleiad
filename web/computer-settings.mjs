@@ -9,6 +9,7 @@ import { apiKeyList, keySelect, registerForm, statusLine, manageLink } from './a
 import { keyRadioRow, keyRadioGroup, plusKeyRow, plusRowVisible } from './plus-key-row.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { button } from './remote-parts.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 // 操作できないアプリの分類（core/computer-use/apps.mjs の固定の一覧の見出し。画面は読み取りのみ）
 const FORBIDDEN = ['terminal', 'password', 'security', 'system', 'agent'];
@@ -43,7 +44,7 @@ export function setupComputerSettings({ cmd, request = cmd, getPrefs, getHostCap
   const agyNote = el('p', 'rm-state', t('settings.computer.antigravity'));
   const listHead = el('h4', 'cu-h'); listHead.id = 'computerAllowedTitle';
   const listTitle = el('span', null, t('settings.computer.allowedTitle'));
-  const tag = el('span', 'cu-tag', t('settings.computer.allowedAll')); tag.hidden = true;
+  const tag = el('span', 'cu-tag', t('settings.computer.allowedAll')); setShownOnChange(tag, false);
   listHead.append(listTitle, tag);
   const list = el('div', 'cu-apps'); list.setAttribute('role', 'list'); list.setAttribute('aria-labelledby', listHead.id);
   const deny = el('details', 'cu-deny'); deny.id = 'computerForbidden';
@@ -167,13 +168,13 @@ export function setupComputerSettings({ cmd, request = cmd, getPrefs, getHostCap
     const supported = caps?.computerUse ? caps.computerUse.supported !== false : true;
     main.sw.setAttribute('aria-checked', String(prefs.enabled));
     main.sw.disabled = !supported;
-    unsupported.hidden = supported;
+    setShownOnChange(unsupported, !supported);
     // i18n-dynamic: settings.computer.unsupported.
     unsupported.textContent = supported ? '' : t(`settings.computer.unsupported.${caps.computerUse.reason ?? 'desktop'}`);
-    mainNote.hidden = !supported;
-    body.hidden = !supported || !prefs.enabled;
+    setShownOnChange(mainNote, supported);
+    setShownOnChange(body, supported && prefs.enabled);
     all.sw.setAttribute('aria-checked', String(prefs.allowAllApps));
-    tag.hidden = !prefs.allowAllApps;
+    setShownOnChange(tag, prefs.allowAllApps);
     list.classList.toggle('dim', prefs.allowAllApps);
     list.setAttribute('aria-disabled', String(prefs.allowAllApps));
     const rows = prefs.alwaysAllowed;

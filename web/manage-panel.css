@@ -423,6 +423,8 @@ button.rm-row:hover { background:var(--surface-hover); }
 .mp-sum{display:flex;flex-wrap:wrap;align-items:center}
 .mp-sum>small{flex:1 1 220px;min-width:0}
 .mp-acct .mp-cred{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;margin:4px -10px 0;padding:6px 10px;border-radius:var(--r-s)}
+.mp-acct .mp-cred.flash{animation:agent-row-flash var(--dur-slow) var(--ease-organic)}
+@media (prefers-reduced-motion:reduce){.mp-acct .mp-cred.flash{animation:none}}
 .mp-cred-info{flex:1 1 180px;min-width:0}
 .mp-cred-info>span{display:block}
 .mp-cred>.mp-fold{margin-left:auto}

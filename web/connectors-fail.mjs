@@ -42,8 +42,7 @@ export function paintConnectorsFailure(node, { ce, name = '', layout = 'outbox',
   const who = name || ce?.accountName || '';
   const cause = connectorsFailMessage(ce, who);
   node.classList.add(...(layout === 'sys' ? ['turn-failed', 'auth-fail'] : ['outbox-fix', 'conn-fail']));
-  const host = el('div');
-  host.style.display = 'contents';
+  const host = el('div', 'cf-host');
   node.replaceChildren(host);
   const show = present(host);
   let phase = 'failed';
