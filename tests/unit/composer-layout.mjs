@@ -128,6 +128,12 @@ export default async function (t) {
     /@media \(max-width:700px\)\{\s*main > \.top,\.ch-thread \.th-top\{position:absolute;z-index:1;/.test(css)
       && /\n\.log-frame\{[^}]*position:relative;isolation:isolate/.test(navCss)
       && /<div class="log-frame" id="logFrame"/.test(html) && threadJs.includes("el('div', 'log-frame th-frame')"));
+  // 2026-12-09: 頭の階調（紙の色 → 透明）が帯として残り、本文が上端まで届かなかった。帯をやめ、ボタンだけを「最新へ」と同じ浮く面に載せる
+  const mobileHead = css.match(/@media \(max-width:700px\)\{\s*main > \.top,\.ch-thread \.th-top\{[^}]*\}/)?.[0] ?? '';
+  t.ok('浮かせた頭は下地を敷かない（本文が上端まで届く）。≡・⋮・✕ は --surface-float の浮く面と影で、字の上でも読める',
+    /background:transparent/.test(mobileHead) && !/gradient/.test(mobileHead)
+      && /:is\(main > \.top,\.ch-thread \.th-top\) :is\(\.side-opener,\.more-btn,\.th-close\),\s*main > \.top \.title-sub:has\(> :not\(\[hidden\]\)\)\{background:var\(--surface-float\);box-shadow:0 8px 28px var\(--shadow\)/.test(css)
+      && /:is\(\.log-frame,main > \.top,\.th-top\)\{--surface-float:/.test(navCss));
   t.ok('丸のままの再開は 44px の箱に印だけ（言葉は右端の 2 つぶんの余白に収まらない）。名前は aria-label に残る',
     /\.cbox\[data-pill=closed\] > \.crow > \.resume\{width:var\(--hit\);height:var\(--hit\);padding:0/.test(css)
       && /\.cbox\[data-pill=closed\] > \.crow > \.resume span\{display:none\}/.test(css)

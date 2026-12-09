@@ -3015,14 +3015,20 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .menu-title-row .title-field input:focus{outline:none;background:var(--surface-2)}
 
 /* ---- スマホの頭と丸い入力欄（承認済み 2026-12-09。temporary/mockups/composer-header-unify.html、docs/design-system.md「入力欄と上端」） ----
-   頭の行は置かない。左上に ≡、右上に ⋮（スレッドは ✕ も）を履歴の上に浮かせ、下地は紙の色から透明への階調。
+   頭の行は置かない。左上に ≡、右上に ⋮（スレッドは ✕ も）を履歴の上に浮かせる。頭そのものに下地は敷かない（2026-12-09 に紙の色から透明への階調を
+   やめた。帯が残って本文が上まで届かなかった）。履歴の字と重なっても読めるよう、≡・⋮・✕ と題の下の行（⇄ ホスト名など）だけを
+   「最新へ」と同じ浮く面（--surface-float・影・丸。web/conversation-nav.css）に載せる。影を 64px で切らないよう頭の overflow は見せる。
    題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ（通話は丸い入力欄の右端にも出す）。通話中の札（.vc-call.on）は頭に残す。
    頭の z-index は 1 のまま。ログの中の札（コードの写し・投稿の操作・最新へ・地図など）の z-index は .log-frame の isolation
    （web/conversation-nav.css）に閉じるので、いくつでも頭の下に描かれる。1 より上げると、会話を覆う設定のページ（.settings-view、z-index:1）の上に出る */
 @media (max-width:700px){
   main > .top,.ch-thread .th-top{position:absolute;z-index:1;top:0;left:0;right:0;height:64px;min-height:0;padding:8px var(--sp-1) 0;align-items:flex-start;pointer-events:none;
-    background:linear-gradient(var(--surface-paper) 58%,transparent)}
+    background:transparent;overflow:visible}
   main > .top :is(button,a),.ch-thread .th-top :is(button,a){pointer-events:auto}
+  :is(main > .top,.ch-thread .th-top) :is(.side-opener,.more-btn,.th-close),
+  main > .top .title-sub:has(> :not([hidden])){background:var(--surface-float);box-shadow:0 8px 28px var(--shadow);border-radius:var(--r-pill)}
+  :is(main > .top,.ch-thread .th-top) :is(.side-opener,.more-btn,.th-close):hover{background:var(--surface-float-hover)}
+  main > .top .title-sub:has(> :not([hidden])){height:32px;padding:0 12px}
   main > .top > #tocEntry,.ch-thread .th-entries > :is(#thTodoEntry,#thTocEntry,#thBrowserEntry),:is(main > .top,.ch-thread .th-entries) .vc-call:not(.on){display:none}
   /* 通知を勧める帯・保存容量の帯は浮いた頭の下に置き、履歴の上の余白はその分だけ詰める */
   main > #notifyBand:not([hidden]),main > #notifyBand[hidden] + #storageBannerHost:not(:empty){margin-top:56px}
