@@ -180,6 +180,15 @@ export default async function (t) {
       try { removed = todos.removeScope({ kind: 'thread', id: 'b1:p_root' }); } catch (e) { removed = e; }
       t.ok('スレッドの持ち主ごと消せる（removeScope）', todos.list({ kind: 'thread', id: 'b1:p_root' }).items.length === 0 && !(removed instanceof Error),
         String(removed?.message ?? ''));
+
+      // bot を消す: その bot の一覧と、その bot のスレッドの一覧だけが消える（id の前の一致が別の bot に広がらない）
+      const owners = [{ kind: 'bot', id: 'b1' }, { kind: 'thread', id: 'b1:p_root' }, { kind: 'thread', id: 'b1:p_other' },
+        { kind: 'bot', id: 'b10' }, { kind: 'thread', id: 'b10:p_root' }, { kind: 'session', id: 's_dm' }];
+      for (const owner of owners) todos.add(owner, { entries: [{ text: `${owner.kind} ${owner.id}` }], by: { kind: 'user' } });
+      todos.removeBot?.('b1');
+      const left = owners.filter((owner) => todos.list(owner).items.length).map((owner) => owner.id);
+      t.ok('bot を消すと、bot とそのスレッドの ToDo が消え、別の bot と会話の ToDo は残る',
+        JSON.stringify(left) === JSON.stringify(['b10', 'b10:p_root', 's_dm']), JSON.stringify(left));
     }
 
     // ================================================================ 気がかり（follow-up）も同じ持ち主へ

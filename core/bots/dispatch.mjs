@@ -1527,13 +1527,18 @@ ${text}`;
     const bot = await getBot(botId);
     if (!bot) return;
     if (resting.until(bot)) return;
+    // 終了中の wake は黙って捨てる。送信待ちに残して、次に見直すとき（起動）に配る。
+    // bot を無効にしている間の分は捨てる（受け取り箱が、無効にする前の依頼を配らないのと同じ）
+    if (closed) return;
     const items = resting.waiting({ botId });
-    if (items.length) resting.unqueue(items.map((w) => w.id));
     for (const place of resting.endedPlaces(bot)) {
       const [channelId, threadId = ''] = place.split('/');
       if (channelId) await systemPost(channelId, threadId || null, agentT(locale(), 'channel.resting.resumed', { bot: botLabel(bot) }));
     }
     for (const item of items) {
+      // 配る直前に 1 件ずつ外す（途中で終了しても、まだ配っていない分は残る）
+      if (closed) return;
+      if (!resting.unqueue([item.id]).length) continue;
       const post = await channels.getPost({ channelId: item.fromChannelId ?? item.channelId, postId: item.postId }).catch(() => null);
       if (!post || post.deletedAt) continue;
       const channel = await channels.get({ channelId: item.channelId }).catch(() => null);
@@ -2633,6 +2638,9 @@ ${text}`;
     async cleanupBot(botId) {
       const rows = (await inbox.list()).filter(x => x.botId === botId);
       if (rows.length) await inbox.remove(rows.map(x => x.id));
+      // 休みと送信待ち（resting.json）も残さない。消した bot の分は、配る相手が居ないまま残る
+      resting.unqueue(resting.waiting({ botId }).map((w) => w.id));
+      resting.clear({ id: botId }, { announce: false });
     },
     channels, bots, memory, host, emit, now, inbox,
     isUpdateDeferred: (sessionId) => updateDeferred.has(sessionId),
