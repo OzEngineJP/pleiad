@@ -4,7 +4,8 @@
 // 札は文書の外の飾り: 行（.md-b）の間に置く contenteditable=false の要素（data-md-aside。web/md-editor.mjs は行として読まない）。
 // 札の中身は React の部品（<msg-ref-preview>。web/ui/history/MessageRefs.tsx）。ここは置く場所と ✕ の動きだけ持つ。
 // 中身はサーバーから引く（引いた分は送った後のカードと使い回す）。引くまでは流れる棒（字では知らせない）。
-// 引けなかった（つなぎ直しの途中など）ら札を下ろし、RETRY_MS の後に自分で引き直す（打ち直さなくても出る）。
+// 引けなかった（つなぎ直しの途中など）ら、送った後のカードと同じく開けば移れる札（far）を出したまま、
+// RETRY_MS の後に自分で引き直す（打ち直さなくても中身が出る）。出せる札も無いまま失敗したら札を下ろし、RETRY_MS の後に置き直す。
 // ✕ はプレビューだけを外す: 貼った字を <URL> の書き方に変える（リンクの字は残り、送った後もカードにならない）。元に戻すで戻る。
 import { findUrls } from '../url-detect.mjs';
 import { MAX_CARDS, parseMessageLink } from '../message-refs.mjs';
@@ -130,7 +131,12 @@ export function setupRefPreview(input, { off = () => false } = {}) {
     card.contentEditable = 'false';
     card.href = ref.href;
     card.onRemove = () => unref(ref.key);
-    card.onFail = () => {
+    card.onFail = (keep) => {
+      if (keep) {
+        // 引くのに失敗した札（開けば移れる far）: 出したまま、間を置いて引き直す（届いたら中身に入れ替わる）
+        setTimeout(() => { if (live.get(ref.key) === card && card.isConnected) card.reload(); }, RETRY_MS);
+        return;
+      }
       failed.set(ref.key, Date.now());
       // 間を置いて引き直す（打たずに待っていても、通信が戻れば出る）
       setTimeout(schedule, RETRY_MS + 50);

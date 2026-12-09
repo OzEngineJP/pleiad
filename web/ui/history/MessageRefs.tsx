@@ -24,6 +24,8 @@ type Ref = Loose & { href: string; key: string; host: string; here: boolean; els
 type RefValue = {
   state: 'ok' | 'gone' | 'deny' | 'ext' | 'elsewhere' | 'far';
   name?: string; avatar?: string; bot?: Loose; at?: number; chat?: boolean; place?: string; text?: string; images?: string[]; host?: string;
+  /** 引くのに失敗した札（far）。覚えずに、次に引くときに読み直す */
+  retry?: boolean;
 };
 type Entry<T> = { value?: T; promise: Promise<T> };
 
@@ -50,17 +52,27 @@ const plainHead = markdownPlainLine as (text: string) => string;
 /** カードの本文の中の、押して使うもの（リンク・コードのコピー）。押しても元の発言へは移らない */
 const BODY_CONTROLS = '.ref-body :is(a, button, md-code-copy)';
 
-/** 中身を引く（同じリンクは 1 回だけ。載せた部品の href は変わらない）。arrived は待ってから届いた（出てくる動きを付ける）。引けなければ failed */
-function useResolved<T>(read: () => Entry<T> | null) {
-  const [entry] = useState(read);
-  const [state, setState] = useState({ value: entry?.value, arrived: false, failed: false });
+/**
+ * 中身を引く（同じリンクは 1 回だけ。載せた部品の href は変わらない）。arrived は待ってから届いた（出てくる動きを付ける）。引けなければ failed。
+ * round を進めると引き直す（届くまでは、前に出していた中身をそのまま出す）
+ */
+function useResolved<T>(read: () => Entry<T> | null, round = 0) {
+  const [first] = useState(read);
+  const [state, setState] = useState({ value: first?.value, arrived: false, failed: false });
   useEffect(() => {
-    if (!entry || entry.value !== undefined) return;
+    const entry = round ? read() : first;
+    if (!entry) return;
+    if (entry.value !== undefined) {
+      const value = entry.value;
+      if (round) setState({ value, arrived: true, failed: false });
+      return;
+    }
     let live = true;
+    if (round) setState((s) => (s.failed ? { ...s, failed: false } : s));
     entry.promise.then((value) => { if (live) setState({ value, arrived: true, failed: false }); },
-      () => { if (live) setState({ value: undefined, arrived: false, failed: true }); });
+      () => { if (live) setState((s) => ({ ...s, arrived: false, failed: true })); });
     return () => { live = false; };
-  }, [entry]);
+  }, [first, round]);
   return state;
 }
 
@@ -231,13 +243,15 @@ function RefCard({ href, host }: { href: string; host: HTMLElement }) {
 
 // ---------------------------------------------------------------- 入力欄の札
 
-type PreviewProps = { href: string; host: HTMLElement; onRemove: () => void; onFail: () => void };
+/** onFail(keep): 引けなかった。keep は出せる札（引くのに失敗した far）があり、出したままにできる */
+type PreviewProps = { href: string; host: HTMLElement; round: number; onRemove: () => void; onFail: (keep: boolean) => void };
 
-function RefPreview({ href, host, onRemove, onFail }: PreviewProps) {
+function RefPreview({ href, host, round, onRemove, onFail }: PreviewProps) {
   const [ref] = useState(() => parseMessageLink(href) as Ref | null);
-  const { value, arrived, failed } = useResolved<RefValue>(() => (ref ? resolveRef(ref) : null));
+  const { value, arrived, failed } = useResolved<RefValue>(() => (ref ? resolveRef(ref) : null), round);
   useEffect(() => { host.dataset.state = value ? 'ok' : 'loading'; }, [host, value]);
-  useEffect(() => { if (failed) onFail(); }, [failed, onFail]);
+  // 引き直す（round が進む）たびに onFail を作り直すので、知らせるのは中身が変わったときだけ
+  useEffect(() => { if (failed || value?.retry) onFail(Boolean(value)); }, [failed, value]);
   if (!ref) return null;
   const arrive = arrived ? ' arrive' : '';
 
@@ -310,14 +324,19 @@ export function registerMessageRefs(makeRoot: MountRoot) {
     });
   }
   if (!customElements.get('msg-ref-preview')) {
-    // 入力欄の札。置く側（web/composer/ref-preview.mjs）が href と onRemove・onFail を入れてから繋ぐ
+    // 入力欄の札。置く側（web/composer/ref-preview.mjs）が href と onRemove・onFail を入れてから繋ぎ、引き直すときは reload を呼ぶ
     customElements.define('msg-ref-preview', class extends HTMLElement {
       href = '';
+      round = 0;
       onRemove = () => {};
-      onFail = () => {};
-      connectedCallback() {
-        mountOn(this, makeRoot, (root) => root.render(<RefPreview href={this.href} host={this} onRemove={() => this.onRemove()} onFail={() => this.onFail()} />));
+      onFail: (keep: boolean) => void = () => {};
+      paint(root: Root | undefined) {
+        root?.render(<RefPreview href={this.href} host={this} round={this.round}
+          onRemove={() => this.onRemove()} onFail={(keep) => this.onFail(keep)} />);
       }
+      /** 引き直す（出している札はそのままで、届いたら入れ替える） */
+      reload() { this.round += 1; this.paint(roots.get(this)); }
+      connectedCallback() { mountOn(this, makeRoot, (root) => this.paint(root)); }
       disconnectedCallback() { unmountFrom(this); }
     });
   }

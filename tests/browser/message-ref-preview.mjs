@@ -2,7 +2,7 @@
 //   - チャンネルの入力欄にリンクを貼ると、リンクの行の下に札が出て、2 行目は記号を抜いた 1 行の字になる
 //   - 変換の終わり（compositionend）を取りこぼしても、貼れば札が出る（変換中の印が残ったままにならない）
 //   - input を出さずに字を入れた（setRangeText）ときも札が出る
-//   - 引けなかった（つなぎ直しの途中など）札は下りるが、打ち直さなくても間を置いて引き直して出る
+//   - 引けなかった（つなぎ直しの途中など）札は、送った後のカードと同じく開けば移れる札のまま残り、打ち直さなくても間を置いて引き直して中身が出る
 //   - 送った後のカードの本文は Markdown として描く（太字・コード・箇条書きが要素になる）。4 行で切れる。
 //     本文の中の発言へのリンクは行き先の名前だけで、カードの中にカードを入れ子にしない
 // 実行: node tests/browser/message-ref-preview.mjs（先に npm run build:web。PW_CORE・PW_CHROMIUM は child-modal-rig.mjs に従う）
@@ -106,7 +106,7 @@ try {
   await prompt.evaluate((n, text) => n.setRangeText(text, 0, 0), link);
   await expectPreview('input を出さずに字を入れても札が出る');
 
-  // 引けなかった（つなぎ直しの途中など）札は下りるが、打ち直さなくても間を置いて引き直して出る。
+  // 引けなかった（つなぎ直しの途中など）札は開けば移れる札のまま残り、打ち直さなくても間を置いて引き直して中身が出る。
   // 別のページで、時計を進められるようにし、そのリンクの最初の読みだけ失敗させる
   {
     // 前の段で入力欄に入れたリンクは、入力欄を離れる・ページが隠れると、下書きとして端末（localStorage）とサーバーに写る。
@@ -148,12 +148,18 @@ try {
       }, linkTo(lone));
       const pasted = await retryPrompt.evaluate((n) => n.value);
       check(pasted === linkTo(lone), '引き直しを見るページの入力欄は、貼ったリンクだけになる', pasted);
-      await waitUntil(async () => failReads === 0 && (await retryPage.locator(`#${promptId} msg-ref-preview`).count()) === 0, '引けなかった札は下りる', 10_000);
-      results.push('引けなかった札は下りる');
+      // 引くのに失敗した札は、送った後のカードと同じく、開けば移れる札（far）を出したまま
+      const retryPreview = retryPage.locator(`#${promptId} msg-ref-preview`);
+      const farLabel = '引けなかった札は下ろさず、開けば移れる札を出したまま';
+      await waitUntil(async () => failReads === 0 && (await retryPage.locator(`#${promptId} msg-ref-preview .ref-mini.st`).count()) === 1, farLabel, 10_000);
+      results.push(farLabel);
+      await retryPreview.evaluate((n) => { window.__retryPreview = n; });
       await retryPage.clock.fastForward(31_000);
-      await waitUntil(async () => (await retryPage.locator(`#${promptId} msg-ref-preview[data-state="ok"]`).count()) === 1, '間を置くと、打たなくても引き直して札が出る', 10_000);
-      results.push('間を置くと、打たなくても引き直して札が出る');
-      const text = await retryPage.locator(`#${promptId} msg-ref-preview`).evaluate((n) => n.textContent);
+      const retryBody = retryPage.locator(`#${promptId} msg-ref-preview .ref-mini:not(.st) .ref-l2`);
+      await waitUntil(async () => (await retryBody.count()) === 1, '間を置くと、打たなくても引き直して札に中身が出る', 10_000);
+      results.push('間を置くと、打たなくても引き直して札に中身が出る');
+      check(await retryPreview.evaluate((n) => n === window.__retryPreview), '引き直しても札を出し直さない（同じ札の中身が入れ替わる）');
+      const text = await retryBody.textContent();
       check(text.includes('あとで出る投稿です'), '引き直した札に中身が出る', text);
     } finally { await retryPage.close(); }
   }
