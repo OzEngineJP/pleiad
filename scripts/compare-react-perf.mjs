@@ -17,10 +17,12 @@ const iterationsPerBlock = process.env.PLEIAD_PERF_ITERATIONS ?? '10';
 //                上限を越えたときの測り直しの候補も、受け持つ block の数だけ先に測っておく（越えたかは全部がそろうまで分からないため）。
 //   --judge      保存先に集めた n 個の shard の測定を読み、1 本で測ったときと同じ判定をする。測らない
 //                （git を使うのは、直前版・--candidate= を渡して shard の版と照らすときだけ。npm ci も要らない）。
+//   --check-shards [保存先]  集めた shard の印が欠けず・重ならず・同じ条件でそろっているかだけを確かめる。判定はしない。
 const args = process.argv.slice(2);
 let sameVersion = false;
 let resume = false;
 let judge = false;
+let checkShards = false;
 let shardText = null;
 let calibrationArg;
 let candidateArg;
@@ -30,17 +32,21 @@ for (let index = 0; index < args.length; index++) {
   if (arg === '--same-version') sameVersion = true;
   else if (arg === '--resume') resume = true;
   else if (arg === '--judge') judge = true;
+  else if (arg === '--check-shards') checkShards = true;
   else if (arg === '--shard') shardText = args[++index] ?? '';
   else if (arg.startsWith('--shard=')) shardText = arg.slice('--shard='.length);
   else if (arg.startsWith('--calibration=')) calibrationArg = arg;
   else if (arg.startsWith('--candidate=')) candidateArg = arg;
   else positional.push(arg);
 }
-const [referenceArg, directory = 'temporary/react-perf/comparison'] = positional;
+const [firstPositional, secondPositional] = positional;
+const referenceArg = checkShards ? undefined : firstPositional;
+const directory = (checkShards ? firstPositional : secondPositional) ?? 'temporary/react-perf/comparison';
 const reference = referenceArg ?? initial;
 const shard = shardText === null ? null : parseShard(shardText);
-assert(!shard || !judge, '--shard measures one part and --judge compares all parts; use one of them');
-assert(!judge || !resume, '--judge only reads saved measurements');
+assert(!shard || (!judge && !checkShards), '--shard measures one part and --judge/--check-shards read all parts; use one of them');
+assert(!judge || !checkShards, '--judge compares the measurements and --check-shards only validates their completeness; use one of them');
+assert(!(judge || checkShards) || !resume, '--judge and --check-shards only read saved measurements');
 const allBlocks = Array.from({ length: blocksPerVersion }, (_, index) => index + 1);
 const blocks = shard ? shardBlocks(shard, blocksPerVersion) : allBlocks;
 const browserScript = 'tests/browser/react-migration-perf.mjs';
@@ -62,16 +68,23 @@ let calibration;
 let measureRetry;
 let manifest;
 
-if (judge) {
-  const manifests = readdirSync(output).filter(name => /^shard-\d+\.json$/.test(name))
-    .map(name => JSON.parse(readFileSync(path.join(output, name), 'utf8')));
+const readShardManifests = () => readdirSync(output).filter(name => /^shard-\d+\.json$/.test(name))
+  .map(name => JSON.parse(readFileSync(path.join(output, name), 'utf8')));
+const shardDescription = manifests => manifests.sort((a, b) => a.shard - b.shard)
+  .map(item => `${item.shard}/${item.shards} = blocks ${item.blocks.join(', ')}`).join('; ');
+
+if (checkShards) {
+  const manifests = readShardManifests();
+  const settings = assertCompleteShards(manifests, blocksPerVersion);
+  console.log(`Shard measurements are complete: ${settings.shards} shards cover ${blocksPerVersion} blocks (${shardDescription(manifests)})`);
+} else if (judge) {
+  const manifests = readShardManifests();
   const settings = assertCompleteShards(manifests, blocksPerVersion);
   assert.equal(settings.sameVersion, sameVersion, '--same-version must match the shards');
   assert.equal(settings.calibration, recordedCalibration ?? null, '--calibration must match the shards');
   if (referenceArg) assert.equal(settings.reference, resolveCommit(reference), 'the reference differs from the one the shards measured');
   if (candidateArg) assert.equal(settings.candidate, resolveCommit(candidateArg.slice('--candidate='.length)), 'the candidate differs from the one the shards measured');
-  console.log(`Judging ${blocksPerVersion} blocks measured by ${settings.shards} shards: ${manifests
-    .sort((a, b) => a.shard - b.shard).map(item => `${item.shard}/${item.shards} = blocks ${item.blocks.join(', ')}`).join('; ')}`);
+  console.log(`Judging ${blocksPerVersion} blocks measured by ${settings.shards} shards: ${shardDescription(manifests)}`);
   const saved = (name, commit) => allBlocks.map(block => {
     const file = path.join(output, `${name}-${block}.json`);
     assert(existsSync(file), `${name}-${block}.json is missing from the shard measurements`);
@@ -207,7 +220,7 @@ if (manifest) {
   // 全部の測定が終わってから印を書く（途中で落ちた shard は、判定で「足りない」と分かる）
   writeFileSync(path.join(output, `shard-${manifest.shard}.json`), JSON.stringify(manifest, null, 2));
   console.log(`Measured shard ${manifest.shard}/${manifest.shards} (blocks ${manifest.blocks.join(', ')}). Judge all shards with --judge.`);
-} else {
+} else if (!checkShards) {
   // 同じ基準・直前版・較正のデータに対して、candidate の測定だけを差し替えて比べる。
   const compareCandidates = candidateRuns => {
     const result = compareResults(baselines, references, sameVersion ? calibration : candidateRuns, calibration,

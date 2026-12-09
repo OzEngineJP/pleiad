@@ -30,7 +30,8 @@ jobs:
             if (!(Test-Path -LiteralPath "node_modules/@koromix/koffi-win32-$arch/win32_$arch/koffi.node")) { throw "Missing koffi binary for win32-$arch" }
           }
       - run: node tests/run.mjs --jobs 2
-      - run: npm run desktop:dist -- --publish never
+      - run: npm run predesktop:dist
+      - run: node node_modules/electron-builder/cli.js --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
