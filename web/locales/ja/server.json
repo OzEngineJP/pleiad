@@ -1636,4 +1636,9 @@
     "notSignedIn": "ログインしていません",
     "signedOut": "ログインしていません"
   }
+,
+  "codexCli": {
+    "envOverride": "環境変数 PLEIAD_CODEX_BIN が優先されているため、画面からは切り替えられません",
+    "missing": "そのパスの実行ファイルは見つかりません"
+  }
 }

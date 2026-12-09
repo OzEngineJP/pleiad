@@ -1644,4 +1644,9 @@
     "notSignedIn": "Not signed in",
     "signedOut": "Not signed in"
   }
+,
+  "codexCli": {
+    "envOverride": "PLEIAD_CODEX_BIN takes precedence, so it cannot be changed here",
+    "missing": "No executable was found at that path"
+  }
 }

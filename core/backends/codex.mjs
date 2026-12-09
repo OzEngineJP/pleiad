@@ -2638,6 +2638,23 @@ backend.accountDispose = async ({ account }) => {
   accountBackends.delete(key);
   readyBackends.delete(key);
 };
+
+/**
+ * 実行ファイルの切り替え。走っているターンが無いときだけ呼ぶ（rpc.stop は走っている依頼を失敗にする）。
+ * 共有・接続先ごとの app-server を止め、次に要ったときに今の cliCommand（codexCliPath / 自動）で起こし直す。
+ * 既定の backend 本体は捨てない（host の接続や購読を保つ）。接続先ごとの backend は作り直す
+ */
+async function restartExecutable() {
+  await defaultRpc.stop({ waitMs: 10_000 }); // wait: DB を開いたまま次の app-server を起こさない
+  const instances = new Set();
+  for (const pending of accountBackends.values()) instances.add(await pending.catch(() => null));
+  for (const instance of readyBackends.values()) instances.add(instance);
+  for (const instance of instances) if (instance) await instance.dispose().catch(() => {});
+  accountBackends.clear();
+  readyBackends.clear();
+  initial.forgetModels();
+}
+backend.restartExecutable = restartExecutable;
 backend.accountRemove = async ({ account }) => {
   if (!account) throw new Error('A dedicated Codex account is required');
   const key = codexAccountKey(account);

@@ -129,14 +129,30 @@ function dedupeExecutables(rows, platform) {
   return out;
 }
 
+function codexAppBinDirs({ env, platform, home }) {
+  const base = platform === 'win32' ? (env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin') : null)
+    : platform === 'darwin' ? path.join(home, 'Library', 'Application Support', 'OpenAI', 'Codex', 'bin')
+    : path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'OpenAI', 'Codex', 'bin');
+  if (!base) return [];
+  let entries = [];
+  try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { return []; }
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => path.join(base, entry.name));
+}
+
+/** Codex が内部で使う写し（サンドボックス・プラグイン）。一覧には出さず、要るときはパスで指定する */
+function codexInternalCopy(file) {
+  return /[\\/](?:sandbox|sandboxes|plugins?)[\\/]/i.test(String(file)) || /[\\]\.codex[\\/][^\\/]*(?:sandbox|plugin)/i.test(String(file));
+}
+
 export function codexCandidatePaths({ env = process.env, platform = process.platform, home = homeOf(env, platform) } = {}) {
   const rows = executableFilesOnPath(PICK_AGENT.cli.exe, env, platform).map((file) => ({ path: file, source: 'path' }));
   for (const [source, dir] of [
     ['standalone', path.join(home, '.codex', 'packages', 'standalone', 'current', 'bin')],
     ['app-server-daemon', path.join(home, '.codex', 'packages', 'app-server-daemon', 'current', 'bin')],
   ]) for (const file of executableFilesIn(dir, PICK_AGENT.cli.exe, platform)) rows.push({ path: file, source });
+  for (const dir of codexAppBinDirs({ env, platform, home })) for (const file of executableFilesIn(dir, PICK_AGENT.cli.exe, platform)) rows.push({ path: file, source: 'codex-app' });
   for (const dir of npmGlobalBinDirs({ env, platform, home })) for (const file of executableFilesIn(dir, PICK_AGENT.cli.exe, platform)) rows.push({ path: file, source: 'npm-global' });
-  return dedupeExecutables(rows, platform);
+  return dedupeExecutables(rows.filter((row) => !codexInternalCopy(row.path)), platform);
 }
 
 /**
@@ -330,6 +346,36 @@ function describeProbe(row) {
   return `${row.path}=unreadable${row.error ? ` (${row.error})` : ''}`;
 }
 
+
+function codexProbeStamp(file) {
+  try {
+    const stat = fs.statSync(file);
+    return { size: stat.size, mtimeMs: stat.mtimeMs };
+  } catch { return { size: 0, mtimeMs: 0 }; }
+}
+
+/** 版とサイズが同じ実行ファイルは同じ中身の写しとみなし、一覧では先に見つかった 1 行にまとめる */
+function dedupeProbedCodex(rows, platform) {
+  const seen = new Set();
+  const out = [];
+  for (const row of rows) {
+    if (!row.version) { out.push(row); continue; }
+    const key = `${row.version}:${row.size ?? 0}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+function compareCodexCandidateRows(a, b) {
+  const rank = (row) => (row.version ? (row.prerelease ? 2 : 1) : 3);
+  const diff = rank(a) - rank(b);
+  if (diff) return diff;
+  if (a.version && b.version) return compareCodexVersions(b.version, a.version);
+  return String(a.path).localeCompare(String(b.path));
+}
+
 export function selectCodexExecutable({ env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error } = {}) {
   const candidates = codexCandidatePaths({ env, platform, home });
   const cacheFile = path.join(cacheDir, CODEX_CACHE_FILE);
@@ -373,7 +419,8 @@ export function selectCodexExecutable({ env = process.env, platform = process.pl
     probed.push(row);
   }
   if (cacheChanged) writeCodexCache(cacheFile, entries, env);
-  const usable = probed.filter((row) => row.version);
+  const stamped = dedupeProbedCodex(probed.map((row) => ({ ...row, ...codexProbeStamp(row.path) })), platform);
+  const usable = stamped.filter((row) => row.version);
   const stable = usable.filter((row) => !row.prerelease);
   const pool = stable.length ? stable : usable;
   const selected = pool.reduce((best, row) => (!best || compareCodexVersions(row.version, best.version) > 0 ? row : best), null);
@@ -381,14 +428,14 @@ export function selectCodexExecutable({ env = process.env, platform = process.pl
     path: selected?.path ?? null,
     version: selected?.version ?? null,
     reason: selected ? (stable.length ? 'latest-stable' : 'latest-prerelease') : 'no-readable-candidate',
-    candidates: probed,
+    candidates: stamped,
   };
   if (!selected) {
     // 読める候補が 1 つも無いときは、前と同じ（findExecutable の最初に見つかったもの）に戻す。~/.local/bin なども見る
     const first = findExecutable(PICK_AGENT.cli.exe, env, platform);
     if (first) { result.path = first; result.reason = 'fallback-first-found'; }
   }
-  const line = `  codex CLI: selected ${result.path ?? 'none'}${result.version ? ` (${result.version})` : ''}; reason: ${result.reason}; candidates: ${probed.map(describeProbe).join(', ') || 'none'}`;
+  const line = `  codex CLI: selected ${result.path ?? 'none'}${result.version ? ` (${result.version})` : ''}; reason: ${result.reason}; candidates: ${stamped.map(describeProbe).join(', ') || 'none'}`;
   logCodexOnce('auto', line, log);
   return result;
 }
@@ -396,6 +443,66 @@ export function selectCodexExecutable({ env = process.env, platform = process.pl
 function logCodexOverride(source, exe, argv, log) {
   const line = `  codex CLI: selected ${exe ?? 'none'}; reason: ${source}; command: ${argv.join(' ')}`;
   logCodexOnce(source, line, log);
+}
+
+export function sameExecutablePath(a, b, platform = process.platform) {
+  if (!a || !b) return false;
+  const aa = normalizePath(realPath(a), platform), bb = normalizePath(realPath(b), platform);
+  return aa === bb || normalizePath(a, platform) === normalizePath(b, platform);
+}
+
+/** 1 つの実行ファイルの版だけを読む（手で入れたパスの確かめ。キャッシュには乗せない） */
+export function probeCodexExecutable(file, { env = process.env, platform = process.platform, node = process.execPath, probeVersion = defaultCodexVersionProbe } = {}) {
+  const resolved = executableFile(expandHome(file, homeOf(env, platform)), platform);
+  if (!resolved) return { path: file, exists: false, version: null, prerelease: false, unreadable: false };
+  const argv = resolveCliArgv(resolved, ['--version'], { id: PICK_ID, packageName: PICK_AGENT.cli.npmPackage, platform, node, fallback: false });
+  if (!argv) return { path: resolved, exists: true, version: null, prerelease: false, unreadable: true, error: 'shim could not be resolved' };
+  const raw = probeVersion(argv[0], argv.slice(1));
+  const output = typeof raw === 'string' ? raw : raw?.output;
+  const ok = typeof raw === 'string' ? true : raw?.ok !== false;
+  const parsed = ok ? parseCodexVersion(output) : null;
+  return { path: resolved, exists: true, version: parsed?.version ?? null, prerelease: parsed?.prerelease === true, unreadable: !parsed, ...(parsed ? {} : { error: (typeof raw === 'object' && raw?.error) || 'version unreadable' }) };
+}
+
+/**
+ * 設定画面が出す Codex の実行ファイルの状態。自動の選び方（selectCodexExecutable）に、
+ * 設定で選んだパス・環境変数・手で選んだパスが無いときの自動への退避を重ねる
+ */
+export function inspectCodexCli({ env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error } = {}) {
+  const selection = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log });
+  const candidates = [...selection.candidates].sort(compareCodexCandidateRows);
+  const automatic = selection.path
+    ? candidates.find((row) => sameExecutablePath(row.path, selection.path, platform)) ?? { path: selection.path, version: selection.version, prerelease: Boolean(selection.version?.includes('-')) }
+    : null;
+  const envCommand = env[PICK_AGENT.cli.binEnv] || null;
+  const configured = configuredCodexCliPath({ env });
+  let selected = null;
+  let effective = automatic;
+  let mode = 'auto';
+  let missingSelected = false;
+  let unreadableSelected = false;
+  if (envCommand) {
+    const argv = parseCommand(envCommand);
+    const exe = argv[0] ? findExecutable(argv[0], env, platform) : null;
+    mode = 'env';
+    effective = exe ? { path: exe, version: null, prerelease: false } : { path: argv[0] ?? envCommand, version: null, prerelease: false, missing: true };
+  } else if (configured) {
+    const chosen = expandHome(configured, home);
+    const file = executableFile(chosen, platform);
+    selected = chosen;
+    if (file) {
+      mode = 'custom';
+      const hit = candidates.find((row) => sameExecutablePath(row.path, file, platform));
+      effective = hit ? { ...hit } : probeCodexExecutable(file, { env, platform, node, probeVersion });
+      unreadableSelected = effective.unreadable === true;
+    } else {
+      missingSelected = true;
+      effective = automatic;
+    }
+  }
+  const stableNewest = candidates.filter((row) => row.version && !row.prerelease).sort(compareCodexCandidateRows)[0]?.version ?? null;
+  const newerVersion = effective?.version && !effective.prerelease && stableNewest && compareCodexVersions(stableNewest, effective.version) > 0 ? stableNewest : null;
+  return { mode, selected, envCommand, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
 }
 
 export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultCodexVersionProbe, node = process.execPath, log = console.error } = {}) {
@@ -416,7 +523,12 @@ export function cliCommand(id, { env = process.env, platform = process.platform,
     exe = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log }).path;
   } else {
     exe = argv[0] && findExecutable(argv[0], env, platform);
-    if (cli?.pickNewest && override) logCodexOverride(override, exe, argv, log);
+    // 設定で選んだ実行ファイルが無くなったときは Codex を止めず、一番新しい安定版（自動）へ戻す。
+    // 環境変数の指定は今までどおり null（起動の都合で書いた値を黙って別のものに替えない）
+    if (!exe && cli?.pickNewest && override === 'setting codexCliPath') {
+      exe = selectCodexExecutable({ env, platform, home, cacheDir, probeVersion, node, log }).path;
+      logCodexOverride('setting codexCliPath missing; fallback auto', exe, argv, log);
+    } else if (cli?.pickNewest && override) logCodexOverride(override, exe, argv, log);
   }
   const packageName = cli?.npmPackage;
   return resolveCliArgv(exe, argv.slice(1), { id, packageName, platform, node });

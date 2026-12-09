@@ -6090,4 +6090,39 @@
     "denied": "この設定を開けません。アカウントとワークスペースの権限を確認してください。",
     "back": "アプリに戻る"
   }
+,
+  "codexCli": {
+    "aria": "Codex の実行ファイル",
+    "pathAria": "Codex の実行ファイルのパス",
+    "auto": "自動（一番新しい安定版）",
+    "custom": "パスを指定",
+    "change": "変更",
+    "others": "ほか {{count}} 件",
+    "inUse": "使用中",
+    "pendingBadge": "切り替え待ち",
+    "missingRow": "⚠ 実行ファイルが見つかりません",
+    "missing": "⚠ 見つかりません",
+    "unreadable": "⚠ 版を読めません",
+    "newer": "新しい版 {{version}} があります",
+    "switchNow": "今すぐ切り替える",
+    "confirm": "実行中の会話 {{count}} 件を中断して切り替えますか？",
+    "cancel": "やめる",
+    "confirmGo": "切り替える",
+    "envOverride": "環境変数 PLEIAD_CODEX_BIN が優先されています。画面では選べません",
+    "checkingAria": "パスを確かめています",
+    "switchingAria": "切り替えています",
+    "pendingAria": "実行中の会話が終わると切り替わります",
+    "source": {
+      "path": "PATH",
+      "standalone": "単体インストール",
+      "app-server-daemon": "アプリサーバー",
+      "npm-global": "npm",
+      "codex-app": "Codex アプリ",
+      "other": "ほか"
+    },
+    "alpha": "α版",
+    "beta": "β版",
+    "pre": "プレリリース",
+    "rec": "おすすめ"
+  }
 }
