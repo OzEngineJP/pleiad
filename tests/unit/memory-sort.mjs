@@ -83,12 +83,13 @@ export default async function (t) {
     t.ok('期日の無い dated は付けず見送る（落とす答えと、期日つきの dated は通る）', !undated.answers.has('m_1') && undated.left.includes('m_1') && undated.answers.has('m_2') && undated.answers.get('m_3').expires === '2030-01-01');
 
     // ---- 部品を組み立てる（fake の internalCall。夜の整理がオンの保存値 prefs は、テストが書き換えて OFF→ON を作る）
-    async function fixture(label, { call, prefs: initial = {} } = {}) {
+    async function fixture(label, { call, prefs: initial = {}, at = null } = {}) {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), `memory-sort-${label}-`));
       roots.push(dir);
       const channels = createChannelService({ dir: path.join(dir, 'channels') });
       await channels.start();
-      const memory = createMemoryService({ dataDir: dir, channels });
+      const now = at ? () => at.value : undefined;
+      const memory = createMemoryService({ dataDir: dir, channels, ...(now ? { now } : {}) });
       await memory.start();
       const calls = [];
       const prefs = { backend: 'fake', memoryAutoLearn: true, memoryLearnFrom: 1000, ...initial };
@@ -98,7 +99,7 @@ export default async function (t) {
         internalCall: async (req) => { calls.push(req); return call ? call(req, calls.length) : { ...(await fake.internalTurn({ prompt: req.prompt })), callId: `call-${calls.length}` }; },
       };
       const learnerOf = () => createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock, readPrefs: () => host.store.getPrefs(),
-        readMessages: async () => [], listSessions: async () => [], workspaceOf: (cwd) => cwd });
+        readMessages: async () => [], listSessions: async () => [], workspaceOf: (cwd) => cwd, ...(now ? { now } : {}) });
       const learner = learnerOf();
       const close = async () => { learner.close(); memory.stop(); await channels.close(); };
       stack.push(close);
@@ -315,7 +316,8 @@ export default async function (t) {
 
     // ---- 見直しの中身: 書き直し（出どころが残るときだけ）・人の行は置き換える行を足す・覆された古い方は消す・仕様は 1 行の fact・期日が過ぎたものは掃除で消す（人の行は消さない）
     const BOT_AUTHOR = { kind: 'bot', botId: 'b_owl12345' };
-    const f = await fixture('review', { call: async (req) => {
+    const at = { value: Date.parse('2026-12-10T12:00:00Z') };
+    const f = await fixture('review', { at, call: async (req) => {
       const batch = batchOf(req.prompt);
       const idOf = (word) => batch.find((i) => i.body.includes(word))?.id;
       const items = batch.flatMap((i) => {
@@ -327,7 +329,8 @@ export default async function (t) {
         if (b.includes('デプロイは金曜')) return [{ id: i.id, use: 'rule', org: 'bot', reason: 'rule' }];
         if (b.includes('消してはいけない')) return [{ id: i.id, use: 'rule', org: 'human', overturned: idOf('デプロイは金曜'), reason: 'rule' }];
         if (b.includes('一覧画面の仕様')) return [{ id: i.id, use: 'rule', org: 'bot', spec: true, body: '一覧画面の仕様はスレッド B の会話で決めた', reason: 'spec' }];
-        if (b.includes('期日が過ぎた件')) return [{ id: i.id, use: 'dated', org: 'bot', expires: '2000-01-01', drop: true, reason: 'past' }];
+        if (b.includes('期日が過ぎた件')) return [{ id: i.id, use: 'dated', org: 'bot', expires: '2000-01-01', reason: 'past' }];
+        if (b.includes('もう効かない期日なし')) return [{ id: i.id, use: 'dated', org: 'bot', drop: true, reason: 'drop' }];
         return [];
       });
       return { text: JSON.stringify({ items }), usage: null, callId: 'review' };
@@ -346,6 +349,8 @@ export default async function (t) {
     const specLine = await add(f.memory, '一覧画面の仕様はタブ切り替え（詳細の長い説明）', { by: BOT_AUTHOR, sources: [srcSpec] });
     const pastBot = await add(f.memory, '期日が過ぎた件（AI が書いた）', { by: BOT_AUTHOR });
     const pastHuman = await add(f.memory, '期日が過ぎた件（人が書いた）');
+    const dropBot = await add(f.memory, 'もう効かない期日なし（AI が書いた）', { by: BOT_AUTHOR });
+    const dropHuman = await add(f.memory, 'もう効かない期日なし（人が書いた）');
     const runF = await f.learner.learnNow();
     const listF = await f.memory.list({});
     const fEntry = (id) => listF.find((e) => e.id === id);
@@ -363,6 +368,12 @@ export default async function (t) {
       fEntry(specLine.id)?.use === 'fact' && fEntry(specLine.id)?.text === '一覧画面の仕様はスレッド B の会話で決めた' && fEntry(specLine.id)?.ref === `post:${srcSpec.channelId}/${srcSpec.postId}`
       && fEntry(specLine.id)?.tier === 'standard', JSON.stringify(fEntry(specLine.id)));
     t.ok('期日が過ぎた AI の行は、夜の整理の掃除で消える。人が書いた期日つきの行は消さない', fEntry(pastBot.id) === undefined && fEntry(pastHuman.id)?.use === 'dated', JSON.stringify({ runF, past: fEntry(pastHuman.id) }));
+    t.ok('drop: true の AI の行は、期日が無くても見直しの中で消す（墓石は残さず、理由は expired）', fEntry(dropBot.id) === undefined && !f.memory.store.isTombstoned(fingerprintOf(dropBot.text))
+      && f.memory.store.recordsSince(0).some((r) => r.id === dropBot.id && r.op === 'forget' && r.reason === 'expired'), JSON.stringify(f.memory.store.recordsSince(0).filter((r) => r.id === dropBot.id)));
+    t.ok('drop: true の人の行は消さず、今日の日付（UTC）の expires を持つ dated にする', fEntry(dropHuman.id)?.use === 'dated' && fEntry(dropHuman.id)?.expires === '2026-12-10' && fEntry(dropHuman.id)?.by.kind === 'human', JSON.stringify(fEntry(dropHuman.id)));
+    at.value = Date.parse('2026-12-11T12:00:00Z');
+    const forgettable = await f.memory.forgettable({ layers: ['b_owl12345'] });
+    t.ok('drop: true の人の行は、期日を過ぎても自動では消さず kept に数える', !forgettable.forget.some((x) => x.id === dropHuman.id) && forgettable.kept >= 2, JSON.stringify(forgettable));
     t.ok('見直した数・消した数が結果に残る（掃除で消した 1 件 = 期日が過ぎた行。覆された古い方は見直しの中で消す）', runF.sorted >= 7 && runF.forgotten === 1, JSON.stringify(runF));
 
     // ---- 後片付け: 閉じたあとは DB の接続が残らない

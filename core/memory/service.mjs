@@ -235,11 +235,12 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
   };
 
   /** 出どころの検査（人でなければ必須）。返りは { sources: 確かめた出どころ, humanQuotes: そのうち人の発言の引用 } */
-  async function verified(sources, author, ctx, { allowAi = false } = {}) {
+  async function verified(sources, author, ctx, { allowAi = false, layer = null } = {}) {
     const resolvers = sourceResolvers({ channels, sessions: ctx?.sessions, botOfSession: ctx?.botOfSession });
     const human = isHuman(author);
     if (human && !sources?.length) return { sources: [], humanQuotes: [] };
-    const out = await checkSources(sources, resolvers, { required: !human, allowAi });
+    const selfBotId = layer ?? (author?.kind === 'bot' ? author.botId : null);
+    const out = await checkSources(sources, resolvers, { required: !human, allowAi, selfBotId });
     return { sources: out.sources, humanQuotes: out.humanQuotes };
   }
 
@@ -316,12 +317,12 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const labels = labelsOf({ use, org, expires, ref, scene });
       // 使い道だけ渡されたら、渡し方（段）はそこから決める（段が正本）。bot の話（org = bot）は始めに渡さない
       const tier = givenTier ?? (labels.use ? tierOfUse(labels.use, { hasWorkspace: Boolean(workspace) }) : undefined);
-      // 事実と置き場所（use = fact）だけは、AI 自身の発言を出どころにでき、置き場所を URL で書ける（ほかの使い道は今どおり人の発言が要る）
+      // 事実と置き場所（use = fact）だけは、記憶の層の bot 自身の発言を出どころにでき、置き場所を URL で書ける（ほかの使い道は今どおり人の発言が要る）
       const fact = labels.use === 'fact';
       const clean = checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf, allowUrl: fact });
       const note = why == null || why === '' ? undefined : checkText(why, { human, isTombstoned: null, allowUrl: fact }).slice(0, 300);
-      const proven = await verified(sources, author, ctx, { allowAi: fact });
-      // 始めに渡る段（always・workspace）は、人の発言の根拠があるときだけ。AI 自身の発言だけを根拠にした記憶は standard
+      const proven = await verified(sources, author, ctx, { allowAi: fact, layer });
+      // 始めに渡る段（always・workspace）は、人の発言の根拠があるときだけ。bot 自身の発言だけを根拠にした記憶は standard
       const effectiveTier = human || ((tier === 'always' || tier === 'workspace') && proven.humanQuotes.length) ? tier : 'standard';
       const place = workspace ?? (effectiveTier === 'standard' && !human ? await hereOf(ctx) : undefined);
       const placement = await newPlacement({ tier: effectiveTier, workspace: place }, ctx);
@@ -353,10 +354,10 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const fact = useAfter === 'fact';
       const clean = text === undefined ? undefined : checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf, allowUrl: fact });
       const note = why === undefined ? undefined : why === '' ? '' : checkText(why, { human, isTombstoned: null, allowUrl: fact }).slice(0, 300);
-      // AI が本文を変えるときは、新しく書くときと同じく人の発言の根拠が要る（fact なら AI 自身の発言でもよい）
+      // AI が本文を変えるときは、新しく書くときと同じく人の発言の根拠が要る（fact なら記憶の層の bot 自身の発言でもよい）
       // sources は今回追加する分だけ照合し、store.edit が保存済みの出どころを残したまま追記する
-      const proven = clean !== undefined && clean !== old.text ? await verified(sources, author, ctx, { allowAi: fact }) : { sources: [], humanQuotes: [] };
-      // AI 自身の発言だけを根拠にした記憶を、ふるまいの決まり（fact 以外）に付け替えるには、人の発言の根拠が要る（承認なしの決まりを人を通さずに作る抜け道を塞ぐ）
+      const proven = clean !== undefined && clean !== old.text ? await verified(sources, author, ctx, { allowAi: fact, layer: old.layer }) : { sources: [], humanQuotes: [] };
+      // bot 自身の発言だけを根拠にした記憶を、ふるまいの決まり（fact 以外）に付け替えるには、人の発言の根拠が要る（承認なしの決まりを人を通さずに作る抜け道を塞ぐ）
       if (!human && aiGrounded(old.sources) && !proven.humanQuotes.length
         && ((!fact && useAfter !== undefined) || placement.tier === 'always' || placement.tier === 'workspace')) throw new MemoryError('MEMORY_SOURCE', 'noHuman');
       if (clean !== undefined && clean !== old.text) {

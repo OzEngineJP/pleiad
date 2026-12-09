@@ -831,7 +831,13 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   async function reviewOne({ entry, answer, place, entries, deleted, migration, runId, ctx, mayContinue }) {
     const author = { kind: 'bot', botId: LEARNER_ID };
     const human = isHumanEntry(entry);
-    const out = { ok: false, deleted: false, rewritten: false, replaced: false, tier: null, unknown: false };
+    const out = { ok: false, deleted: false, rewritten: false, replaced: false, tier: null, unknown: false, use: null };
+    if (answer.drop && !human) {
+      if (!(await mayContinue())) return out;
+      const gone = await memory.forgetAuto({ ids: [entry.id], reason: 'expired' });
+      if (gone.length) { deleted.add(entry.id); return { ...out, ok: true, deleted: true }; }
+      return out;
+    }
     if (answer.overturned && !human) {
       const other = entries.get(answer.overturned);
       // 覆す側が同じ層にあり・自分も消される側でなく・新しい（古い方だけを消す）ときだけ
@@ -841,11 +847,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         if (gone.length) { deleted.add(entry.id); return { ...out, ok: true, deleted: true }; }
       }
     }
-    const labels = labelsOf(entry, answer);
+    const effectiveAnswer = answer.drop && human
+      ? { ...answer, use: 'dated', expires: new Date(now()).toISOString().slice(0, 10), spec: false }
+      : answer;
+    const labels = labelsOf(entry, effectiveAnswer);
     const sources = (entry.sources ?? []).slice(0, 8);
     let labeled = false;
-    if (!human && answer.body && answer.body !== entry.text) {
-      try { await memory.edit({ id: entry.id, text: answer.body, sources, ...labels }, author, ctx); labeled = out.rewritten = true; }
+    if (!human && effectiveAnswer.body && effectiveAnswer.body !== entry.text) {
+      try { await memory.edit({ id: entry.id, text: effectiveAnswer.body, sources, ...labels }, author, ctx); labeled = out.rewritten = true; }
       catch (e) { if (!(e instanceof MemoryError)) throw e; log('review rewrite rejected:', e.code ?? e.message); }   // 出どころの会話が無い・引用が合わないときは、ラベルだけにする
     }
     for (const patch of labeled ? [] : [labels, { use: labels.use, ...(labels.org ? { org: labels.org } : {}) }]) {
@@ -854,17 +863,18 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     }
     if (!labeled) return out;
     out.ok = true;
+    out.use = labels.use;
     const tier = tierOfUse(labels.use, { hasWorkspace: Boolean(place) });
     if (entry.tier !== 'archive' && await mayContinue()) {
       try {
         const done = await memory.place({ id: entry.id, tier, workspace: tier === 'workspace' ? place : (entry.workspace ?? null),
-          reason: answer.reason || labels.use, migration, runId, expect: { tier: entry.tier ?? null, workspace: entry.workspace ?? null }, unlessHumanPlaced: Boolean(entry.tier) });
+          reason: effectiveAnswer.reason || labels.use, migration, runId, expect: { tier: entry.tier ?? null, workspace: entry.workspace ?? null }, unlessHumanPlaced: Boolean(entry.tier) });
         if (done.placed) { out.tier = tier; out.unknown = labels.use === 'scene' && tier !== 'workspace'; }
       } catch (e) { if (!(e instanceof MemoryError)) throw e; log('review place rejected:', e.code ?? e.message); }
     }
-    if (human && answer.body && answer.body !== entry.text && await mayContinue()) {
+    if (human && effectiveAnswer.body && effectiveAnswer.body !== entry.text && await mayContinue()) {
       try {
-        await memory.write({ layer: entry.layer, text: answer.body, why: entry.why, sources, ...(entry.kind ? { kind: entry.kind } : {}), ...labels,
+        await memory.write({ layer: entry.layer, text: effectiveAnswer.body, why: entry.why, sources, ...(entry.kind ? { kind: entry.kind } : {}), ...labels,
           ...(tier === 'workspace' && place ? { workspace: place } : {}) }, author, ctx);
         out.replaced = true;
       } catch (e) { if (!(e instanceof MemoryError)) throw e; log('review replacement rejected:', e.code ?? e.message); }
@@ -935,7 +945,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           if (!done.ok) { left++; continue; }
           reviewed++;
           if (done.deleted) { removed++; continue; }
-          tiers[tally[answer.spec ? 'fact' : answer.use]]++;
+          tiers[tally[done.use ?? (answer.spec ? 'fact' : answer.use)]]++;
           if (done.rewritten) rewritten++;
           if (done.replaced) replaced++;
           if (done.unknown) unknown++;

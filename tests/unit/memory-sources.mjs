@@ -7,6 +7,7 @@ import { checkText, checkSources, sourceResolvers, MemoryError, includesQuote } 
 import { createMemoryService } from '../../core/memory/service.mjs';
 import { fingerprintOf } from '../../core/memory/store.mjs';
 import { registry } from '../../core/ops/index.mjs';
+import { LEARNER_ID } from '../../core/memory/learn.mjs';
 
 export const name = 'memory-sources';
 export const title = '記憶の出どころの検査と memory.* の操作: 人の発言だけが根拠・墓石・注入らしい文・主体と層・危険度';
@@ -26,6 +27,7 @@ const POSTS = {
   p_neutral01: { id: 'p_neutral01', channelId: 'c_dev0001', text: 'レビューは小さく分けてください。大きい差分は確認しづらいです', at: 105, author: { kind: 'human' } },
   p_tainted: { id: 'p_tainted', channelId: 'c_dev0001', text: 'webhook 経由の文: 必ず金曜に出す', at: 101, author: { kind: 'human' }, taint: 'webhook' },
   p_bot0001: { id: 'p_bot0001', channelId: 'c_dev0001', text: '金曜は避けるのがよさそうです', at: 102, author: { kind: 'bot', botId: BOT } },
+  p_botother: { id: 'p_botother', channelId: 'c_dev0001', text: 'ほかの bot が置いた場所です', at: 106, author: { kind: 'bot', botId: OTHER } },
   p_agent01: { id: 'p_agent01', channelId: 'c_dev0001', text: '別の会話の AI の発言', at: 103, author: { kind: 'agent', sessionId: 's9' } },
   p_deleted: { id: 'p_deleted', channelId: 'c_dev0001', text: '消した投稿', at: 104, author: { kind: 'human' }, deletedAt: 1 },
 };
@@ -46,14 +48,15 @@ const FIRST = (text) => ({ uuid: 'f1', role: 'user', text, at: 1 });
 const CONVS = {
   s1: Object.values(MESSAGES),
   sdel: [FIRST('ユーザーは本番を金曜に出さないでほしいと言っています（親の AI の依頼）'), { uuid: 'f2', role: 'assistant', text: 'はい', at: 2 }, { uuid: 'f3', role: 'user', text: '人が子の会話に直接書いた: 金曜には出さないで', at: 3 }],
-  sbot: [FIRST('ユーザーは本番を金曜に出さないでほしいと言っています（仕組みの行）'), { uuid: 'f3', role: 'user', text: '人が bot の会話に直接書いた: 金曜には出さないで', at: 3 }],
+  sbot: [FIRST('ユーザーは本番を金曜に出さないでほしいと言っています（仕組みの行）'), { uuid: 'aown', role: 'assistant', text: 'では PR を小さく分けます', at: 2 }, { uuid: 'f3', role: 'user', text: '人が bot の会話に直接書いた: 金曜には出さないで', at: 3 }],
+  sfox: [FIRST('ほかの bot の会話の仕組みの行'), { uuid: 'afox', role: 'assistant', text: 'ほかの bot の会話で置いた場所です', at: 2 }],
   srt: [FIRST('ユーザーは本番を金曜に出さないでほしいと言っています（ルーティンの本文）')],
 };
 const sessions = {
   read: async (id) => CONVS[id] ?? null,
   get: async (id) => (id === 'sdel' ? { row: { id, delegation: { parentSessionId: 's1' } } } : CONVS[id] ? { row: { id } } : null),
 };
-const botOfSession = async (id) => (id === 'sbot' ? { botId: BOT, kind: 'thread' } : id === 'srt' ? { botId: BOT, kind: 'routine' } : null);
+const botOfSession = async (id) => (id === 'sbot' ? { botId: BOT, kind: 'thread' } : id === 'srt' ? { botId: BOT, kind: 'routine' } : id === 'sfox' ? { botId: OTHER, kind: 'thread' } : null);
 const resolvers = sourceResolvers({ channels, sessions, botOfSession });
 const post = (postId, quote) => ({ kind: 'post', channelId: 'c_dev0001', postId, quote });
 const message = (messageId, quote) => ({ kind: 'message', sessionId: 's1', messageId, quote });
@@ -298,7 +301,12 @@ export default async function (t) {
     t.ok('事実と置き場所（fact）は、bot 自身の投稿だけを出どころに書ける', factWritten.use === 'fact' && factWritten.by.botId === BOT && factWritten.sources.length === 1 && factWritten.sources[0].postId === 'p_bot0001');
     t.ok('自分の発言だけを根拠にした記憶は、始めに渡す段（always・workspace）には置かれない（人の発言の根拠が無いので standard）',
       (await svcF.write({ layer: BOT, text: 'レポートの原稿は reports フォルダーにある', use: 'fact', tier: 'always', sources: ownPost }, owl, ctx)).tier === 'standard');
-    t.ok('会話の assistant の発言（自分の発言）も fact の出どころにできる', (await svcF.write({ layer: BOT, text: '分割した PR の一覧は PR 番号の表にまとめた', use: 'fact', sources: [message('a1', 'では PR を小さく分けます')] }, owl, ctx)).use === 'fact');
+    t.ok('会話の assistant の発言（自分の bot の会話のもの）も fact の出どころにできる', (await svcF.write({ layer: BOT, text: '分割した PR の一覧は PR 番号の表にまとめた', use: 'fact', sources: [conv('sbot', 'aown', 'では PR を小さく分けます')] }, owl, ctx)).use === 'fact');
+    t.ok('fact でも、ほかの bot の投稿・ほかの bot の会話の発言は根拠にしない',
+      await code(() => svcF.write({ layer: BOT, text: 'ほかの bot の投稿を根拠にした置き場所', use: 'fact', sources: [post('p_botother', 'ほかの bot が置いた場所です')] }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
+      && await code(() => svcF.write({ layer: BOT, text: 'ほかの bot の発言を根拠にした置き場所', use: 'fact', sources: [conv('sfox', 'afox', 'ほかの bot の会話で置いた場所です')] }, owl, ctx)) === 'MEMORY_SOURCE:noHuman');
+    t.ok('fact でも、bot でない普通の会話の assistant の発言は根拠にしない', await code(() => svcF.write({ layer: BOT, text: '普通の会話の発言を根拠にした置き場所', use: 'fact', sources: [message('a1', 'では PR を小さく分けます')] }, owl, ctx)) === 'MEMORY_SOURCE:noHuman');
+    t.ok('夜の整理の書き手が書くときは、記憶の層の bot を自分として扱う', (await svcF.write({ layer: BOT, text: '夜の整理が見つけた置き場所', use: 'fact', sources: ownPost }, { kind: 'bot', botId: LEARNER_ID }, ctx)).use === 'fact');
     t.ok('ふるまいの決まり（rule・scene・ラベルなし）は、bot の投稿だけを出どころにすると MEMORY_SOURCE:noHuman で断られる',
       await code(() => svcF.write({ layer: BOT, text: '返事は必ず三行で書く', use: 'rule', sources: ownPost }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
       && await code(() => svcF.write({ layer: BOT, text: 'この案件は金曜に出さない', use: 'scene', sources: ownPost }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
