@@ -2,6 +2,7 @@
 // 会話の中の出来事の行（.m.sys）で、会話の本文のどこにも置かれない切り替えの通知を、切り替わった所に弱い字の 1 行で出す。
 // 開くと Claude Code の通知の原文が読める。ライブ（conversation-view.mjs）と履歴（client.mjs の systemHistoryNode）が同じ形を使う。
 import { el } from "./dom.mjs";
+import { hide, exchange } from "./motion.mjs";
 import { t } from "./i18n.mjs";
 import { plainTextHtml } from "./render.mjs";
 
@@ -70,10 +71,11 @@ export function modelSwitchNode(m, { name = (id) => id, onUse = null, onRetry = 
     const undo = el("button", "btn lnk", t("chat.sys.modelSwitch.undo"));
     undo.type = "button";
     undo.dataset.act = "undo";
-    done.hidden = undo.hidden = true;
-    const show = (on) => { use.hidden = on; done.hidden = undo.hidden = !on; };
-    use.addEventListener("click", () => { onUse(true); show(true); });
-    undo.addEventListener("click", () => { onUse(false); show(false); });
+    // 切り替えは動きの口を通す（Issue #184）: 付く前は動かさずに隠し、押したあとは薄くなって入れ替わる
+    hide(done); hide(undo);
+    const swapActs = (on) => (on ? exchange(use, [done, undo]) : exchange([done, undo], use));
+    use.addEventListener("click", () => { onUse(true); swapActs(true); });
+    undo.addEventListener("click", () => { onUse(false); swapActs(false); });
     acts.append(use, done, undo);
     // 2 回目以降は行を開いた中に置く（短い 1 行を保つ）
     (later ? d : node).append(acts);
