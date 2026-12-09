@@ -40,6 +40,35 @@ export function renderAssistantStreamBlocks(src, cache, final) {
 
 export function mountRenderedMarkdown(node, html) { node.innerHTML = html; }
 
+/**
+ * 引用カードの本文（web/ui/history/MessageRefs.tsx）。普段の発言と同じ描き方で、発言へのリンクは行き先の名前だけにする
+ * （カードの中にカードを入れ子にしない）。図（mermaid）は描かずコードのまま
+ */
+export const renderRefBody = (source) => markdown.renderMarkdown(source, { t, refs: 'names', mermaid: false });
+
+// 描いた HTML から字だけ取る。属性の中の < > は esc 済みなので、タグは < から > までで切れる
+const BLOCK_EDGE = /<\/?(?:p|li|pre|br|blockquote|h[1-6]|td|th)\b[^>]*>/gi;
+const NAMED_ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const entityChar = (whole, name) => {
+  const lower = name.toLowerCase();
+  if (!lower.startsWith('#')) return NAMED_ENTITY[lower] ?? whole;
+  const code = lower.startsWith('#x') ? parseInt(lower.slice(2), 16) : Number(lower.slice(1));
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+};
+
+/** 本文を 1 行の字にする（入力欄の札の 2 行目）。同じ描き方で描いてから字だけ取る（**・` などの記号を出さない）。塊の境目は空白 1 つ */
+export function markdownPlainLine(source) {
+  const text = String(source ?? '');
+  if (!text.trim()) return '';
+  return renderRefBody(text)
+    .replace(/<span class="code-lang">[^<]*<\/span>/g, '')
+    .replace(BLOCK_EDGE, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]+);/gi, entityChar)
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function withCsp(html) {
   const meta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`;
   const s = String(html ?? "");

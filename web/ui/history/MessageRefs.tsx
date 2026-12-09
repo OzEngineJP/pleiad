@@ -4,11 +4,14 @@
 //   読み込み途中は場所だけ先に出し、ほかは流れる棒（字では知らせない）
 // - <msg-ref-preview>: 入力欄に貼ったリンクの札（web/composer/ref-preview.mjs が行の間に置く）。✕ でプレビューだけ外す
 // md-render.mjs が本文の HTML にタグを書き、ここで React の部品を載せる（コードのコピーと同じ載せ方）。
-// カードの本文は字のまま出す（@ の印・検索の当たりの印は付けない）
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+// カードの本文は普段の発言と同じ Markdown の描き方（太字・コード・箇条書き・リンク・画像）。ただし発言へのリンクは行き先の名前だけにし、
+// カードの中にカードを入れ子にしない。図（mermaid）は描かずコードのまま。@ の印・検索の当たりの印は付けない。
+// 入力欄の札の 2 行目は 1 行の字（同じ描き方から記号を抜いた字）
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { IMAGE_TILES, justOpenedMenu, knownPlace, openMessageRef, parseMessageLink, resolveMessageRef, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { markdownPlainLine, mountRenderedMarkdown, renderRefBody } from '../../render.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import { openExternalLink } from '../../link-open.mjs';
 import { imageIcon, linkIcon, openInBrowserIcon, trashIcon } from '../../icons.mjs';
@@ -41,6 +44,11 @@ const LONG_CHARS = 180;
 const BAR_WIDTHS = ['92%', '58%'];
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const bodyHtml = renderRefBody as (text: string) => string;
+const plainHead = markdownPlainLine as (text: string) => string;
+
+/** カードの本文の中の、押して使うもの（リンク・コードのコピー）。押しても元の発言へは移らない */
+const BODY_CONTROLS = '.ref-body :is(a, button, md-code-copy)';
 
 /** 中身を引く（同じリンクは 1 回だけ。載せた部品の href は変わらない）。arrived は待ってから届いた（出てくる動きを付ける）。引けなければ failed */
 function useResolved<T>(read: () => Entry<T> | null) {
@@ -145,20 +153,27 @@ function RefCard({ href, host }: { href: string; host: HTMLElement }) {
   const body = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
+  const text = value?.state === 'ok' ? value.text ?? '' : '';
+  const html = useMemo(() => (text ? bodyHtml(text) : ''), [text]);
 
-  // 4 行で切れたかは描いた後に測る（幅が無いときは行数・字数で見積もる）
+  // 本文は普段の発言と同じ載せ方（web/ui/history/MessageBody.tsx の MarkdownBody）
+  useLayoutEffect(() => {
+    if (body.current) mountRenderedMarkdown(body.current, html);
+  }, [html]);
+  // 4 行で切れたかは描いた後に測る（幅が無いときは元の字の行数・字数で見積もる）
   useLayoutEffect(() => {
     const node = body.current;
     if (!node || open) return;
-    const text = node.textContent ?? '';
     setLong(node.clientHeight ? node.scrollHeight > node.clientHeight + 1 : text.split('\n').length > LONG_LINES || text.length > LONG_CHARS);
-  }, [value, open]);
+  }, [html, open]);
 
   if (!ref || failed) return null;
   if (!value) return <LoadingCard target={ref} />;
 
-  // 押したら元の発言へ移る。投稿を押したときの動きには渡さない。長押しでメニューを開いた直後と、書いている途中の欄の中では移らない
+  // 押したら元の発言へ移る。投稿を押したときの動きには渡さない。長押しでメニューを開いた直後と、書いている途中の欄の中では移らない。
+  // 本文の中のリンク・コピーは、普段の発言と同じ動き（カードの動きにしない）
   const go = (e: MouseEvent | KeyboardEvent) => {
+    if ((e.target as Element | null)?.closest?.(BODY_CONTROLS)) return;
     e.stopPropagation();
     e.preventDefault();
     if (justOpenedMenu() || host.closest('[contenteditable="true"]')) return;
@@ -208,8 +223,8 @@ function RefCard({ href, host }: { href: string; host: HTMLElement }) {
       <span className="ref-time">{whenText(value.at)}</span>
       {value.place ? <Place chat={value.chat} place={value.place} /> : null}
     </div>
-    {value.text ? <div ref={body} className="ref-body">{value.text}</div> : null}
-    {value.text && long && !open ? <Button className="ref-more" onClick={expand}>{t('chat.refs.readMore')}</Button> : null}
+    {html ? <div ref={body} className="ref-body md-content" /> : null}
+    {html && long && !open ? <Button className="ref-more" onClick={expand}>{t('chat.refs.readMore')}</Button> : null}
     {value.images?.length ? <Images images={value.images} /> : null}
   </div>;
 }
@@ -240,7 +255,7 @@ function RefPreview({ href, host, onRemove, onFail }: PreviewProps) {
       {status.host ? <span className="md-att-up-host ref-host">{status.host}</span> : null}
     </div>;
   } else {
-    const head = String(value.text ?? '').replace(/\s+/g, ' ').trim();
+    const head = plainHead(String(value.text ?? ''));
     mini = <div className={`ref-mini${arrive}`}>
       <div className="ref-l1">
         <Avatar value={value} />

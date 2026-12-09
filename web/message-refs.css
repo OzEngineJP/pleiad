@@ -44,7 +44,8 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
   .msg-refs .msg-ref:is([data-link],.ext):hover svg.ci .sf-dot{fill:var(--surface-sel)}
 }
 
-.ref-body{margin-top:4px;font-size:var(--fs-body);line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden}
+/* 本文は普段の発言と同じ Markdown（.md-content）。4 行で切る（段落・箇条書きをまたいで数える） */
+.ref-body{margin-top:4px;font-size:var(--fs-body);line-height:1.6;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden}
 .msg-ref.open .ref-body{display:block;-webkit-line-clamp:unset;line-clamp:none}
 .ref-more{display:block;margin-top:2px;padding:2px 0;background:transparent;cursor:pointer;font-size:var(--fs-s);font-weight:600;color:var(--ink-blue)} /* allow-blue: リンク（その場で広げる） */
 .ref-more:hover{text-decoration:underline}

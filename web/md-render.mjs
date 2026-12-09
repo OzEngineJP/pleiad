@@ -355,10 +355,13 @@ function link(isImg, label, href, title, options, depth, noLink = false, nocard 
 /** カードの置き場の印。文の字はエスケープ済みなので、本文から同じ印は作れない */
 const REF_MARK = /<!--msgref:(\d+)-->/g;
 
-/** refs の設定を、1 回の描画で使う入れ物にする。seen（Set）を渡すと、区切って描く複数の区間で数を通しで数える */
+/**
+ * refs の設定を、1 回の描画で使う入れ物にする。seen（Set）を渡すと、区切って描く複数の区間で数を通しで数える。
+ * 'names' は行き先の名前だけ（カードの置き場は作らない。引用カードの本文の中で、さらにカードを入れ子にしないため）
+ */
 function refsState(refs) {
   if (!refs) return null;
-  return { list: [], seen: refs instanceof Set ? refs : new Set() };
+  return { list: [], seen: refs instanceof Set ? refs : new Set(), cards: refs !== 'names' };
 }
 
 /** 発言へのリンク。inner が null なら行き先の名前の札を中に置く。Pleiad の発言へのリンクでなければ null */
@@ -368,7 +371,7 @@ function refAnchor(u, inner, options, nocard = false, tt = "") {
   const ref = readMessageLink(u);
   if (!ref) return null;
   let mark = "";
-  if (!nocard && ref.card && !refs.seen.has(ref.key) && refs.seen.size < MAX_REF_CARDS) {
+  if (refs.cards && !nocard && ref.card && !refs.seen.has(ref.key) && refs.seen.size < MAX_REF_CARDS) {
     refs.seen.add(ref.key);
     mark = `<!--msgref:${refs.list.push(u) - 1}-->`;
   }
@@ -529,8 +532,8 @@ function structureOf(src) {
  * @param {{t?: (key: string, values?: Record<string, unknown>) => string, document?: Document,
  *   mentionNames?: string[], mentionBots?: {id?: string, name?: string, color?: number}[], checklist?: boolean,
  *   fileHref?: (ref: {path: string, line?: number | null}) => string, mermaid?: boolean, deferImages?: boolean,
- *   refs?: boolean | Set<string>}} options refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ）。
- *   Set を渡すと、区切って描く複数の区間でカードの数を通しで数える
+ *   refs?: boolean | 'names' | Set<string>}} options refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ）。
+ *   Set を渡すと、区切って描く複数の区間でカードの数を通しで数える。'names' は名前だけでカードを作らない（引用カードの本文）
  * @returns {string} エスケープ済みの HTML。メンションとチェックリストは渡された Document の未接続の要素で描く。
  */
 export function renderMarkdown(src, { t = keyLabel, document, mentionNames = [], mentionBots = [], checklist = false, fileHref, mermaid = true, deferImages = false, refs = false } = {}) {
