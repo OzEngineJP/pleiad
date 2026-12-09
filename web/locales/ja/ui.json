@@ -3631,7 +3631,9 @@
       "speakerAssistant": "AI",
       "include": "含める",
       "includeDelegated": "委譲の子と bot の会話",
-      "includeTools": "ツールの入力"
+      "includeTools": "ツールの入力",
+      "display": "表示",
+      "fullNames": "長い名前をすべて表示"
     },
     "emoji": {
       "title": "「{{status}}」のアイコン",
