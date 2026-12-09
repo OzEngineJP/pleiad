@@ -60,12 +60,14 @@ export const retryDelayMs = (attempts) => Math.min(6 * 60 * 60_000, 60_000 * 2 *
 /**
  * 次に写す会話を決める（純粋な関数）。
  * conversations: [{ id, backend, nativeId }]（記録の索引）／ meta(id): sidecar（historyImport・historyBackfill）／
- * transcripts: Map<nativeId, { mtimeMs, size }>（今ある transcript）／ skip: この起動で諦めた id
+ * transcripts: Map<nativeId, { mtimeMs, size }>（今ある transcript）／ skip: この起動で諦めた id／
+ * backend: transcript の一覧を出すエージェントの id（呼ぶ側が渡す。既定は持たない。core/server.mjs が listTranscripts を持つバックエンドから引く）
  * 1. 印が付いた会話（失敗した回数に応じた間隔が過ぎたもの）を、最初に取りこぼした時刻の古い順に
  * 2. 写し終えていない会話のうち、消えるまでの残りが horizonMs を切ったものを、消える時刻の早い順に（transcript が無ければ対象外）
  * 戻り値: { id, nativeId, kind: 'retry' | 'backfill', gone?: true } か、無ければ null
  */
-export function pickNext({ conversations, meta, transcripts, days, now, skip = new Set(), backend = 'claude', horizonMs = NEAR_EXPIRY_MS }) {
+export function pickNext({ conversations, meta, transcripts, days, now, skip = new Set(), backend, horizonMs = NEAR_EXPIRY_MS }) {
+  if (!backend) return null;   // 元の記録（transcript）の一覧を出せるエージェントが無ければ、写すものも無い
   const near = (mtimeMs) => expiryOf(mtimeMs, days) - now <= horizonMs;
   const retries = [];
   const sweeps = [];
@@ -137,12 +139,13 @@ export function createHistoryBackfill(deps, { startDelayMs = 60_000, pauseMs = 2
         return listed.map;
       };
       const [conversations, { days }] = await Promise.all([deps.conversations(), deps.cleanupDays()]);
+      const backend = deps.backend();
       let transcripts = await listing();
-      let pick = pickNext({ conversations, meta: deps.meta, transcripts, days, now: now(), skip });
+      let pick = pickNext({ conversations, meta: deps.meta, transcripts, days, now: now(), skip, backend });
       if (pick?.gone && !fresh) {
         listed = null;
         transcripts = await listing();
-        pick = pickNext({ conversations, meta: deps.meta, transcripts, days, now: now(), skip });
+        pick = pickNext({ conversations, meta: deps.meta, transcripts, days, now: now(), skip, backend });
       }
       if (!pick) { listed = null; paused = null; return; }   // 写すものが無ければ、止めている理由も無い
       next = 'did';

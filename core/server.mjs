@@ -15309,10 +15309,13 @@ async function announce() {
 setTimeout(() => sessionSearch.start().catch(() => {}), 3000).unref();
 // 元の記録（Claude の transcript）が消える前に、Pleiad の記録へ 1 件ずつ写す。ターンが走っていない間だけ、起動の混雑が落ち着いてから始める。
 // 取り込みに失敗した印の付いた会話の読み直しも同じ係が受け持つ
+// 元の記録（transcript）の一覧を出せるエージェント（backend の listTranscripts）。id は直書きせず、バックエンドの一覧から引く
+const transcriptBackend = () => listBackends().find(b => typeof b.listTranscripts === 'function') ?? null;
 const historyBackfill = createHistoryBackfill({
   conversations: conversationRecordIndex,
   meta: id => store.peek(id),
-  transcripts: async () => (await getBackend('claude')?.listTranscripts?.()) ?? new Map(),
+  backend: () => transcriptBackend()?.id ?? null,
+  transcripts: async () => (await transcriptBackend()?.listTranscripts()) ?? new Map(),
   cleanupDays: readCleanupDays,
   // 記録の置き場のドライブの空き。足りなければ写さずに止める（ログと app.status の historyBackfill に残る）
   freeBytes: () => freeBytesOf(store.dataDir),

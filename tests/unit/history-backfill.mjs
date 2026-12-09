@@ -98,7 +98,7 @@ export default async function (t) {
       ['n-marked', { mtimeMs: now - 2 * DAY }], ['n-done', { mtimeMs: now - 25 * DAY }], ['n-other', { mtimeMs: now - 30 * DAY }],
     ]);
     const metas = { marked: { historyImport: { since: now - DAY, at: now - 3 * 60 * 60_000, reason: 'open', attempts: 1 } }, done: { historyBackfill: { nativeId: 'n-done' } } };
-    const pick = (extra = {}) => pickNext({ conversations: convs, meta: id => metas[id] ?? null, transcripts, days: 30, now, horizonMs: Infinity, ...extra });
+    const pick = (extra = {}) => pickNext({ conversations: convs, meta: id => metas[id] ?? null, transcripts, days: 30, now, horizonMs: Infinity, backend: 'claude', ...extra });
     assert.equal(pick().id, 'marked', '失敗の印が付いた会話が先');
     assert.equal(pick().kind, 'retry');
     delete metas.marked;
@@ -125,7 +125,7 @@ export default async function (t) {
       const trs = new Map([['n-soon', { mtimeMs: now - 29 * DAY }], ['n-edge', { mtimeMs: now - 28 * DAY }], ['n-far', { mtimeMs: now - 27 * DAY }],
         ['n-fresh', { mtimeMs: now - 60_000 }], ['n-gone-already', { mtimeMs: now - 40 * DAY }]]);
       const ms = {};
-      const near = (extra = {}) => pickNext({ conversations: cs, meta: id => ms[id] ?? null, transcripts: trs, days: 30, now, ...extra });
+      const near = (extra = {}) => pickNext({ conversations: cs, meta: id => ms[id] ?? null, transcripts: trs, days: 30, now, backend: 'claude', ...extra });
       assert.equal(near().id, 'gone-already', '消える見込みを過ぎたものが最優先（消える時刻の早い順）');
       ms['gone-already'] = { historyBackfill: { nativeId: 'n-gone-already' } };
       assert.equal(near().id, 'soon');
@@ -155,7 +155,7 @@ export default async function (t) {
       tr: new Map([['n-a', { mtimeMs: 3 * DAY, size: 1 }], ['n-b', { mtimeMs: 1 * DAY, size: 1 }], ['n-c', { mtimeMs: 2 * DAY, size: 1 }]]), meta: {} };
     const timers = [];
     const sched = createHistoryBackfill({
-      conversations: async () => world.conv, meta: id => world.meta[id] ?? null, transcripts: async () => { state.lists++; return world.tr; },
+      backend: () => 'claude', conversations: async () => world.conv, meta: id => world.meta[id] ?? null, transcripts: async () => { state.lists++; return world.tr; },
       cleanupDays: async () => ({ days: 30 }), idle: () => state.idle,
       ingest: async id => { state.order.push(id); if (state.failing.has(id)) throw new Error('boom'); },
       done: async (id, info) => { world.meta[id] = { historyBackfill: info }; state.done.set(id, info); },
@@ -214,7 +214,7 @@ export default async function (t) {
         tr: new Map([['n-x', { mtimeMs: 1 * DAY, size: 6 * GB }], ['n-y', { mtimeMs: 2 * DAY, size: 1 }]]), meta: {} };
       const probe = { free: 11 * GB, written: [], timers: [] };
       const disk = createHistoryBackfill({
-        conversations: async () => wd.conv, meta: id => wd.meta[id] ?? null, transcripts: async () => wd.tr,
+        backend: () => 'claude', conversations: async () => wd.conv, meta: id => wd.meta[id] ?? null, transcripts: async () => wd.tr,
         cleanupDays: async () => ({ days: 30 }), idle: () => true, freeBytes: async () => probe.free,
         ingest: async id => { probe.written.push(id); },
         done: async (id, info) => { wd.meta[id] = { historyBackfill: info }; }, gone: async () => {}, fail: async () => {}, log: m => logs.push(m),
@@ -250,9 +250,11 @@ export default async function (t) {
       assert.ok(real == null || (Number.isFinite(real) && real > 0), 'freeBytesOf は数か null');
       assert.equal(await freeBytesOf(path.join(dir, 'no-such-dir')), null);
       assert.equal(await freeBytesOf(dir, { io: { statfs: async () => ({ bavail: 5n, bsize: 4096n }) } }), 5 * 4096, 'bigint でも数にする');
+      // 一覧を出すエージェントが無い（backend が null）なら、何も選ばない（id の既定を持たない）
+      assert.equal(pickNext({ conversations: [{ id: 'x', backend: 'claude', nativeId: 'n-x' }], meta: () => null, transcripts: new Map([['n-x', { mtimeMs: 0, size: 1 }]]), days: 30, now: Date.now() }), null);
       // 消える間際でない会話は、実行係も写さない
       const far = createHistoryBackfill({
-        conversations: async () => [{ id: 'f', backend: 'claude', nativeId: 'n-f' }], meta: () => null,
+        backend: () => 'claude', conversations: async () => [{ id: 'f', backend: 'claude', nativeId: 'n-f' }], meta: () => null,
         transcripts: async () => new Map([['n-f', { mtimeMs: Date.now(), size: 1 }]]),
         cleanupDays: async () => ({ days: 30 }), idle: () => true, freeBytes: async () => 100 * GB,
         ingest: async () => { probe.written.push('f'); }, done: async () => {}, gone: async () => {}, fail: async () => {},
