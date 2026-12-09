@@ -4,6 +4,8 @@
 //   2. B の起動復元: turnEnd・completedAt・使用量を 1 回だけ残し、A 不在中の完了を拾い直す
 //   3. 付け直せない子（札が読めない）は、B が起動で止めて記録を捨てる（持ち主のいない CLI を残さない。docs/specs/host.md「記録の欠け」）
 //   4. 記録が保持役の上限で欠けたターン: running に updateStops: truncated（更新の前の知らせ）が付き、更新の門は断る
+//   5. 札と印は正しいが、バックエンドの adoptTurn が記録の再生で投げる子（逃がした区切りのファイルが読めない）: B が止めて記録を捨てる
+//      （adoptTurn を呼んだだけでは子の始末はバックエンドへ移らない。投げたら持ち主のいない CLI として残さない）
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -162,6 +164,56 @@ export default async function (t) {
       c?.close();
       link?.leave();
       await s?.stop();
+      await h.stop();
+    }
+  }
+
+  // 5. 札と印は正しく、起動の時点の記録も欠けていない（welcome の truncated は立たない）が、逃がした区切りのファイルが読めない子:
+  //    fake の adoptTurn（fake-held.mjs の driveHeld）が記録の再生で投げる。B はその子を止めて記録を捨てる（review の指摘。
+  //    adoptTurn を呼ぶ前に「渡した」と立てていたので、投げると購読をやめるだけで、子は持ち主なしで走り続けた）
+  {
+    // メモリは 4000 バイトまで、超えた分は 2000 バイトの区切りのファイルへ逃がす
+    const h = await startHolder({ spool: true, maxRecordBytes: 4000, spoolSegmentBytes: 2000 });
+    let a = null, b = null, c = null;
+    try {
+      const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: h.root };
+      a = await startServer({ env, dataDir: h.dataDir, timeoutMs: 30_000 });
+      c = await open({ port: a.port, token: a.token });
+      const first = await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: 'echo:spooled' }, { ms: WAIT_MS });
+      const sessionId = first.sessionId;
+      const mark = c.mark();
+      // 1.5 KB の行を 4 つ（印から後がファイルへ逃げる）。その後のツールで、B が付け直す間も走り続ける
+      const pad = 'x'.repeat(1500);
+      const steps = [1, 2, 3, 4].map(n => ({ tool: 'Read', input: { path: `p${n}`, pad }, result: 'r', ms: 50 }));
+      steps.push({ tool: 'Read', input: { path: 'wait' }, result: 'done', ms: 60_000 });
+      void c.cmd('sendMessage', { sessionId, messageId: 'spooled-turn', prompt: 'held:steps:' + JSON.stringify({ steps }) }).catch(() => {});
+      await c.waitFor(e => e.type === 'tool.start' && e.sessionId === sessionId && e.input?.path === 'wait', { ms: WAIT_MS, from: mark });
+      c.close(); c = null;
+      await a.stop(); a = null;
+
+      const before = await h.connect();
+      const children = (before.client.welcome?.children ?? []).filter(child => child.alive);
+      before.client.close();
+      assert.equal(children.length, 1, `A 不在中の保持役の子は 1 つ: ${JSON.stringify(children)}`);
+      const [{ id: childId, pid }] = children;
+      assert.equal(isAlive(pid), true);
+      const segments = (await fs.readdir(h.spoolDir)).filter(name => name.endsWith('.seg'));
+      assert.ok(segments.length > 0, '印から後の行は区切りのファイルへ逃げている');
+      // 区切りのファイルを空にする（読めない区切り。保持役の replay は lost で truncated を返すが、welcome の truncated は立たない）
+      for (const name of segments) await fs.truncate(path.join(h.spoolDir, name), 0);
+
+      b = await startServer({ env, dataDir: h.dataDir, timeoutMs: 30_000 });
+      await b.waitLine(new RegExp(`付け直せなかった子を止めた（${sessionId}・記録 ${childId}）`), { ms: WAIT_MS });
+      assert.equal(isAlive(pid), false, 'adoptTurn が投げた子は止まっている');
+      await b.stop(); b = null;
+      const after = await h.connect();
+      const left = (after.client.welcome?.children ?? []).some(child => child.id === childId);
+      after.client.close();
+      assert.equal(left, false, 'adoptTurn が投げた子の記録は保持役から捨てられている');
+      t.ok('札と印は正しいが adoptTurn が記録の再生で投げる子は、B が止めて記録を捨てる（持ち主のいない CLI を残さない）', true);
+    } finally {
+      c?.close();
+      await a?.stop(); await b?.stop();
       await h.stop();
     }
   }

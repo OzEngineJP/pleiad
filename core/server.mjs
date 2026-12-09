@@ -12218,7 +12218,8 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
     const drive = () => driveTurn(ctx, async () => {
       // 再生の終わりに 1 回ずつ（makeEmit が再生では走らせない分。§4.4）
       let replayed = false, settled = false;
-      // 子をバックエンドへ渡したか。渡した後の子の始末はバックエンドが持つ（Claude は held.finish で止め、Antigravity は会話の寿命で次の発言を待つ）
+      // 子の始末がバックエンドへ移ったか（adoptTurn が最後まで済んだ。以後は Claude は held.finish で止め、Antigravity は会話の寿命で次の発言を待つ）。
+      // adoptTurn を呼んだだけでは移っていない: 記録の再生（欠け・読めない区切りのファイル）で、子に付ける前に投げうる
       let handedOver = false;
       const settle = () => {
         if (settled) return;
@@ -12287,8 +12288,8 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
           turn.ac.abort();
           emit({ type: 'activity', state: 'stopping' });
         }
-        handedOver = true;
         const result = await backend.adoptTurn(ctx.runArgs);
+        handedOver = true;
         if (replayed) settle();
         console.log(`  ターンを付け直した（${sessionId}）: 記録 ${source.state.id}・ack ${source.acked ?? source.state.acked}`);
         return result;
@@ -12299,8 +12300,10 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
         releaseContext();
         turn.abortReason = 'restart';
         emit({ type: 'turnResult', outcome: 'aborted' });
-        // バックエンドへ渡す前に諦めた（待ち受けのポート・bot の配達の取り消しなど）子は、持ち主のいない CLI として残る。止めて記録を捨てる
-        // （holderSource の abandon。購読もやめる）。Codex・OpenCode の展開した元（共有の子）は止めず、付け直しの待ちだけ外す（共有の app-server の frame を預かっている）
+        // 付け直せなかった子（待ち受けのポート・bot の配達の取り消し・adoptTurn の失敗）は、持ち主のいない CLI として残る（保持役は親がつながっている間、止めない）。
+        // 止めて記録を捨てる（holderSource の abandon。購読もやめる）。adoptTurn が途中まで付けてから投げても、生かしておく持ち主はいない
+        // （バックエンドが止め済みなら abandon は止められなかったと返すだけ）。Codex・OpenCode の展開した元（共有の子）は abandon を持たないので止めず、
+        // 付け直しの待ちだけ外す（共有の app-server の frame を預かっている）
         if (!handedOver && typeof source.abandon === 'function') {
           const exited = await source.abandon();
           console.log(`  付け直せなかった子を${exited ? '止めた' : '止められなかった'}（${sessionId}・記録 ${source.state.id}）`);
