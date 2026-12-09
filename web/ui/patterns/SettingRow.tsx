@@ -102,7 +102,6 @@ export function SettingRow({
   const switchRef = useRef<HTMLButtonElement>(null);
   const isInherited = inherited ?? (source ? source.kind !== 'local' : false);
   const note = sourceNote ?? (source ? formatSettingSourceNote(source) : undefined);
-  const resetLabel = reset ? formatSettingResetLabel(reset) : '';
   const switchDisabled = Boolean(toggle?.disabled || locked);
 
   const rowClasses = [
@@ -133,12 +132,16 @@ export function SettingRow({
         <Switch ref={switchRef} aria-label={toggle.name ?? (typeof label === 'string' ? label : undefined)}
           checked={toggle.checked} disabled={switchDisabled} onClick={toggle.onChange} />
       ) : children}
-      {reset && (
-        <Button className="btn btn-icon setting-row-reset" aria-label={resetLabel} title={resetLabel}
-          disabled={reset.disabled} onClick={event => { event.stopPropagation(); reset.onReset(); }}>
-          <ResetIcon />
-        </Button>
-      )}
+      {reset && <SettingResetButton reset={reset} />}
     </div>
   </div>;
+}
+
+/** 行の ↺。行の外（委譲のレベルの見出しなど）でも、行と同じ見た目・読み上げ・押し方で使う。 */
+export function SettingResetButton({ reset }: { reset: SettingReset }) {
+  const label = formatSettingResetLabel(reset);
+  return <Button className="btn btn-icon setting-row-reset" aria-label={label} title={label}
+    disabled={reset.disabled} onClick={event => { event.stopPropagation(); reset.onReset(); }}>
+    <ResetIcon />
+  </Button>;
 }

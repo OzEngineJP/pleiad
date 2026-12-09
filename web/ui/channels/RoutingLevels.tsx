@@ -15,6 +15,7 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Popover, type OverlayAnchor } from '../components/Popover';
 import { BackendMark } from '../composer/AgentCard';
+import { SettingResetButton, type SettingReset } from '../patterns/SettingRow';
 import { RoutingCandidateUsageLines, type RoutingUsageLine } from './RoutingCandidateUsage';
 
 type Loose = Record<string, any>;
@@ -41,6 +42,8 @@ export type RoutingLevelsProps = {
   minCandidates?: number;
   portalContainer?: HTMLElement | null;
   modelsRevision?: number;
+  /** そのレベルの ↺（設定の行と同じ部品）。変えていないレベルは undefined。渡した画面（設定 › 委譲）だけに出る */
+  levelReset?: (tier: string) => SettingReset | undefined;
 };
 
 const LEVELS_MAX = 10;
@@ -696,7 +699,7 @@ export function RoutingLevels({
   data, save, showMenu, labelOf, modelsOf, modelName,
   agents = () => [], reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint,
   loadEfforts, announceOrder = () => {}, refreshUsage = async () => {}, workingDirectory = () => '',
-  allowDefault = false, minCandidates = 0, portalContainer,
+  allowDefault = false, minCandidates = 0, portalContainer, levelReset,
 }: RoutingLevelsProps) {
   const levels = (data?.settings?.levels ?? []) as { id: string; name?: string }[];
   const kinds = (data?.settings?.kinds ?? []) as { id: string; name?: string }[];
@@ -978,6 +981,7 @@ export function RoutingLevels({
   }, [data, save]);
 
   const list = lv ? ((data.settings.tiers[lv] ?? []) as string[]) : [];
+  const tierReset = lv ? levelReset?.(lv) : undefined;
   const totalCandidates = (Object.values(data.settings.tiers ?? {}).flat() as string[]).length;
 
   function handleGripKeyDown(tier: string, candidate: string, index: number, e: KeyboardEvent<HTMLButtonElement>) {
@@ -1053,7 +1057,8 @@ export function RoutingLevels({
           <SmallChev />
         </Button>
         <LevelEffortSelect lv={lv} name={levelName(lv)} list={list} data={data} saveEfforts={saveEfforts} portalContainer={portalContainer} />
-      </> : <span className="rt-tier-name">{t('routing.settings.levelEmpty')}</span>}
+        {tierReset && <SettingResetButton reset={tierReset} />}
+      </> :<span className="rt-tier-name">{t('routing.settings.levelEmpty')}</span>}
     </div>
 
     {lv && deletingLevel === lv && <div className="mp-confirm" role="group" aria-label={t('routing.settings.levelDeleteAria')}>
