@@ -157,8 +157,10 @@ const autoOn = (d: Loose) => Boolean(d.autoPick?.on ?? d.autoPick === true);
 
 function EffortRow({ d, onPick, render }: { d: Loose; onPick: (v: string) => void; render: () => void }) {
   const { stops, def, current } = effortStops(d.efforts, d.effort);
+  if (d.effortsPending) return <NavRow k="nav:effort" icon={<Glyph paths={GAUGE} />} label={t('composer.effort.label')}
+    value={<span className="rm-skel" role="status" aria-label={t('composer.effort.loading')} />} onClick={null} />;
   if (!stops.length || d.effortDisabled) {
-    const why = d.effortsPending ? t('composer.effort.loading') : d.efforts?.['']?.reason ?? t('composer.effort.none');
+    const why = d.efforts?.['']?.reason ?? t('composer.effort.none');
     return <NavRow k="nav:effort" icon={<Glyph paths={GAUGE} />} label={t('composer.effort.label')} value={why} onClick={null} />;
   }
   const at = stops.indexOf(current), n = stops.length;
@@ -196,7 +198,7 @@ function TopView({ state, render }: { state: CardState; render: () => void }) {
       meta={!automatic && cur?.kind === 'account' ? <WeekMeta usage={cur.usage} /> : null}
       onClick={!automatic && !d.connLocked ? () => { state.view = 'conn'; render(); } : null} />);
   }
-  const modelValue = ep?.row ? compatModelLabel(d.model || ep.row.roles?.main || '').text || t('conn.endpointDefault') : d.modelsPending ? '…' : resolvedModel(d.models ?? {}, d.model).label;
+  const modelValue = ep?.row ? compatModelLabel(d.model || ep.row.roles?.main || '').text || t('conn.endpointDefault') : d.modelsPending ? <span className="rm-skel" role="status" aria-label={t('composer.model.loading')} /> : resolvedModel(d.models ?? {}, d.model).label;
   rows.push(<NavRow key="model" k="nav:model" icon={<Glyph paths={CUBE} />} label={t('composer.model.title')} value={automatic ? autoValue : modelValue}
     onClick={automatic ? null : () => { state.view = 'model'; state.q = ''; render(); }} />);
   rows.push(automatic
@@ -224,7 +226,7 @@ function SearchRow({ state, render, onCommit }: { state: CardState; render: () =
 
 function ModelView({ state, render, back, pick }: { state: CardState; render: () => void; back: () => void; pick: (fn: () => void) => void }) {
   const d = state.target, ep = d.endpoint;
-  if (d.modelsPending && !ep?.row) return <div className="view-in"><BackHead title={t('composer.model.title')} back={back} /><p className="pnote">{t('composer.model.loading')}</p></div>;
+  if (d.modelsPending && !ep?.row) return <div className="view-in"><BackHead title={t('composer.model.title')} back={back} /><div className="cskel" role="status" aria-busy="true" aria-label={t('composer.model.loading')}>{[0, 1, 2].map(i => <span key={i} className="cskel-row" aria-hidden="true" />)}</div></div>;
   const choose = (value: string) => pick(() => { if (value !== (d.model ?? '')) state.on.model?.(value); });
   if (!ep?.row) {
     const models = d.models ?? {}, resolved = resolvedModel(models, d.model), selected = resolved.id, def = models['']?.resolvesTo;

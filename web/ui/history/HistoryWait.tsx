@@ -22,7 +22,7 @@ export function OlderHistory({ kind, onRetry }: { kind: 'loading' | 'failed' | '
   // i18n-dynamic: pending.older
   const label = { loading: 'pending.olderLoading', failed: 'pending.olderFailed', start: 'pending.olderStart' }[kind];
   return <>
-    <div className="older-note">{t(label)}</div>
+    <div className={kind === 'loading' ? 'older-note visually-hidden' : 'older-note'}>{t(label)}</div>
     {kind === 'loading' && <HistorySkeletons />}
     {kind === 'failed' && <Button className="older-retry" onClick={onRetry}>{t('pending.retry')}</Button>}
   </>;

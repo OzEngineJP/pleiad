@@ -19,6 +19,7 @@ import { HOST_ROW_STALE_MS, hostRowRunning, hostViewCursor, joinHostView, mergeH
 import { startHistoryOpen } from './history-open.mjs';
 import { anchorSig, joinOlder, joinReply, syncRequest, WINDOW_BYTES, WINDOW_MESSAGES } from './history-sync.mjs';
 import { watchPullUp } from './pull-up.mjs';
+import { runMark } from './arc.mjs';
 
 const childEvents = new Set([
   'userMessage', 'userMessage.delivered', 'userMessage.dropped', 'text.delta', 'text.end',
@@ -1316,7 +1317,10 @@ export function createClientWorkDetail(dependencies) {
    */
   async function stopBackground(button, sessionId, task) {
     button.disabled = true;
-    button.textContent = t("dialog.work.stopping");
+    const stopping = runMark(t("dialog.work.stopping"));
+    stopping.setAttribute('role', 'img');
+    stopping.setAttribute('aria-label', t("dialog.work.stopping"));
+    button.replaceChildren(stopping);
     try {
       const result = await dependencies.conversationSupport.stopBackground(sessionId, task.id);
       if (result.stopped === false) throw new Error(t('dialog.work.stopUnconfirmed'));

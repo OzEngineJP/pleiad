@@ -3,12 +3,14 @@ import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Checkbox } from '../components/Checkbox';
 import { Radio } from '../components/Input';
+import { RunningMark } from '../components/RunningMark';
 import './patterns.css';
 
 export type HostPickerItem = {
   id: string;
   name: string;
   status: string;
+  state?: string;
   /** オフラインや承認待ちなどメインとして選べないとき false。既定は true。 */
   available?: boolean;
   /** 利用権なし・bot の制限など許可されていないとき false。既定は true。 */
@@ -165,7 +167,7 @@ export function HostPickerList({
             <span className="tick" aria-hidden="true">{isMain ? '✓' : ''}</span>
             <span className="cbody">
               <span className="main">{item.name}</span>
-              <span className="sub" id={statusId}>{item.status}</span>
+              <span className="sub" id={statusId}>{item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status}</span>
             </span>
           </>;
 

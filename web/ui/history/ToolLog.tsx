@@ -105,7 +105,7 @@ export function ToolResultReason({ text, stopped, unverified }: { text: string; 
 export function ToolLoadNote({ failed, retry }: { failed: boolean; retry: () => void }) {
   return failed ? <><span role="alert">{t('timeline.tool.inputFailed')}</span>
     <Button className="btn btn-quiet" onClick={retry}>{t('timeline.tool.inputRetry')}</Button></>
-    : <span role="status">{t('timeline.tool.inputLoading')}</span>;
+    : <span className="rm-skel" role="status" aria-label={t('timeline.tool.inputLoading')} />;
 }
 
 export type ToolInputDetail =
@@ -181,7 +181,7 @@ export function ToolLog({ id, tool, compact, computer, open, toggle, headline, s
     }}>
       <summary className="tc-head"><span className="tc-line">{headline}</span>{summary}{delegation}</summary>
       <div className="tc-details-body">
-        {lazyInput === 'loading' && <div className="tc-lazy-note" role="status">{t('timeline.tool.inputLoading')}</div>}
+        {lazyInput === 'loading' && <div className="tc-lazy-note" role="status" aria-label={t('timeline.tool.inputLoading')}><span className="rm-skel" aria-hidden="true" /></div>}
         {lazyInput === 'failed' && <div className="tc-lazy-note" role="alert">
           <span>{t('timeline.tool.inputFailed')}</span>
           <Button className="btn btn-quiet" onClick={requestInput}>{t('timeline.tool.inputRetry')}</Button>

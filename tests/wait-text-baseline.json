@@ -1,0 +1,1274 @@
+{
+  "about": "tests/lint-wait-text.mjs の基準。検出された待ちの文言ごとに kind（debt/aria/state/human/refusal）と理由を書く。debt は減らすだけ。新しい待ちの文言を足すときは、まず画面に出さない形を検討する",
+  "keys": {
+    "channels:bot.state.working": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:botDelete.deleting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:feed.botState.working": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:feed.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:feed.older": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:feed.state.working": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:feed.threadWorking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:memory.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:side.botState.resting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:side.botState.working": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:side.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:thread.composer.resting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "channels:thread.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "control:humanOperating": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "desktop:computer.overlay.held": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "desktop:computer.overlay.who": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "desktop:notifications.deviceWaiting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "desktop:notifications.waitingReply": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "desktop:resident.relay.retrying": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "desktop:resident.routines": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "mobile:billing.active": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "mobile:billing.pending": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "mobile:billing.restoring": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "mobile:boot.connecting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "mobile:err.plus-connecting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "mobile:err.plus-limit": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "mobile:pair.connecting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "mobile:plus.signingIn": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "pages:blocked.count": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "pages:plugins.status.connected": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "pages:plugins.status.standby": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "pages:plugins.status.starting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:activity.tool": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:context.scan.circularReference": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:devin.auth.alreadyLoggedIn": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:grok.auth.alreadyLoggedIn": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:permission.browserHandoffConnect": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:permission.browserSite": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:permission.settingChange": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:remote.device.limit": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:remote.plus.closed.limit": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:remote.plus.closed.unavailable": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:remote.relay.closed.full": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:session.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:updateLock.other": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:updateLock.steer": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:updateLock.switching": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:voice.wait.tool.command": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:voice.wait.tool.computer": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:voice.wait.tool.edit": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:voice.wait.tool.other": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "server:voice.wait.tool.still": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:accounts.flow.starting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:accounts.flow.verifying": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:accounts.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:activity.compacting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:activity.mcpStarting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:activity.preparing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:activity.runningTool": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:activity.stopping": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:activity.tool.read": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:activity.tool.run": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:activity.tool.search": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:activity.tool.write": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:agentAccounts.flow.starting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:agentAccounts.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:apiKeys.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:apiKeys.deferred.title": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:apiKeys.endpoint.usedBy": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:apiKeys.result.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:apiKeys.result.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:app.authStale.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:app.hostNotice.connecting.title": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:app.hostNotice.starting.title": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:app.previewShowing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:app.remotePaused": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:app.remoteStop.limit.title": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:app.remoteStop.signed-out.title": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:browser.chromeWindow.chipAgentRunning": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:browser.chromeWindow.operatingOnPc": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:browser.chromeWindow.suspended": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:browser.entryState.paused": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:browser.entryState.working": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:browser.video.stale": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.approval.sending": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.ask.sending": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.attach.host.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.attach.host.truncated": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.attach.sendingTitle": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.browserHandoff.connect.allowing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.browserHandoff.connect.enabling": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.browserHandoff.operating": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.chromeWait.operating.lead": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.chromeWait.skipSending": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.composer.connecting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.composer.starting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.connectorsFail.sending": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.delivery.sending": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.context.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.context.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.conversationDelete.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.conversationDelete.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.endpointDelete.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.endpointDelete.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.hookDelete.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.hookDelete.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.hooks.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.hooks.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.mcp.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.mcp.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.mcpDelete.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.mcpDelete.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.op.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.op.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.resend.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.resend.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.schedule.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.schedule.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.send.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.send.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.sendNow.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.sendNow.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.sessionDelete.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.sessionDelete.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.setting.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.setting.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.shell.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.shell.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.switchBackend.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.switchBackend.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.turnSettings.notice": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.opApproval.turnSettings.question": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.paste.importing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.recall.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.resend.group": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.resend.tag": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.resend.title": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.resend.titleReply": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chat.secretRequest.saving": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:chromeControl.banner": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:codexCli.checkingAria": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:codexCli.inUse": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:common.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:compaction.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:compaction.runningShort": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:compat.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:compat.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:composer.cwd.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:composer.effort.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:composer.model.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:composer.model.loadingAria": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:composer.place.childLoading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:composer.place.childLoadingSummary": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:composer.place.status.cloudStopped": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:composer.place.status.connecting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:conn.pending": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:context.lockReason.admin": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:context.searchingDots": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:contextRebuild.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:dialog.tasks.status.cancelling": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:dialog.tasks.status.queued": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:dialog.tasks.status.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:dialog.work.instructionsWaiting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:dialog.work.live": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:dialog.work.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:dialog.work.state.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:dialog.work.stopping": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:filePreview.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:git.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:git.noteDeleted": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:git.noteNew": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:git.prs.check.pending": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:git.wtBusy": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:hooks.confirm.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:hooks.matrix.tip.managed": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:hooks.state.agySame": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:hooks.trust.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:hooks.trust.off": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:hooks.unify.reviewLoading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.approval.named.open": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.approval.plain.open": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.chrome.named.open": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.chrome.plain.open": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.device.named.open": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.device.plain.open": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.question.named.open": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.question.plain.open": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.syncApproval.named": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.syncApproval.plain": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.syncRecovery.named": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:inbox.line.syncRecovery.plain": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:mcp.accounts.status.reading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:mcp.checkResult.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:mcp.matrix.searching": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:notify.computerApproval": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:notify.deviceBody": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:notify.deviceWaiting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:notify.waitingReply": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:outbox.preparing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:outbox.status.paused": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:pending.creatingBranch": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:pending.deleting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:pending.historyLoading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:pending.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:pending.moving": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:pending.olderLoading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:pending.reloading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:pending.saving": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:plusEntrance.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:remote.badgeTitle": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:remote.state.connecting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:remote.state.limit": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:routing.difficulty.mid": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:routing.settings.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:secrets.unencrypted.heading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:session.menu.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.amount.reading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.diff.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.hooks.reading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.mcp.removed": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.mcp.starting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.reason.excluded": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.state.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.state.findingsRefreshing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.state.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.state.nativeRefreshing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.state.refreshing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.state.settingsLoading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sessionContext.state.settingsRefreshing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.agents.stateOn": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.browser.agentBrowser.consent.status": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.browser.agentBrowser.enable.working": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.browser.agentBrowser.permission.allowing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.browser.confirm.blocked": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.computer.allowedAll": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.memory.changes.status.open": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plugins.hostOverrideOff": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plugins.hostOverrideOn": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.billing.active": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.billing.pending": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.billing.restoring": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.hostLimit": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.paused": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.syncing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.syncPreparing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.syncRecoveryAlert": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.syncUnregistered": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.plus.syncWaitApproval": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.groups.plusLimit": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.hosts.opening": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.plus.connecting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.plus.waiting.phone": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.relays.connected": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.relays.connectedPlain": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.relays.ownConnected": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.wizard.connecting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.wizard.hostConnecting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.wizard.hostWait": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.wizard.waitingHost": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.remote.workspaces.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.updates.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sidebar.emoji.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:sidebar.search.searching": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:taskChrome.idle": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:taskChrome.paused": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:taskChrome.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:taskChrome.stopped": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:timeline.bundle.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:timeline.computer.bundle.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:timeline.computer.bundle.stopping": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:timeline.computer.reasonShort.busy": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:timeline.present.height.medium": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:timeline.present.loadingBody": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:timeline.result.subagentRunning": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:timeline.tool.inputLoading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:todo.status.doing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:todo.status.wait": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:todoTabs.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:todoTabs.running": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:updates.phase.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:updates.phase.downloading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:updates.phase.installing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:updates.stage.downloading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:updates.stage.installing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:updates.stage.saving": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:upload.checking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:upload.pausedTitle": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:upload.sendingTitle": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:usage.header.heldUnknown": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:usage.header.refreshing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:usage.header.windowRefreshing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:usage.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:usage.refreshing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:voice.spk.speaking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:voice.state.muted": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:voice.state.speaking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:voice.state.starting": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:voice.state.thinking": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.actions.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.actions.processing": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.actions.searching": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.database.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.editor.loadingAttachment": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.editor.savingFile": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.move.movingPc": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.move.movingPlus": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.move.published": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.move.stopAsked": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.pages.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.properties.countingLoss": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.properties.inProgress": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.properties.relationLoading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.properties.uploading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.sharing.loading": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:worktree.busyNote": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:worktree.checkingTitle": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    }
+  },
+  "hardcoded": []
+}

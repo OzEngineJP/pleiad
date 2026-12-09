@@ -7,6 +7,8 @@
 // 送る時が来たら、いまの送信の経路（会話へは sendMessage、スレッドへは channels.post）へ送り、本物の発言の行が現れた瞬間にこの吹き出しは消える（重ならない）。
 // 文字がまだ 1 つも出ていない間は、吹き出しを作らない（雑音の一瞬で出して消すちらつきを避ける）。
 
+import { runMark } from '../arc.mjs';
+
 const SEGMENTER = typeof Intl?.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null;
 export const tokensOf = (text) => (SEGMENTER ? [...SEGMENTER.segment(String(text ?? ''))].map((s) => s.segment) : [...String(text ?? '')]);
 
@@ -78,7 +80,7 @@ export function createLiveBubble({ createRow, place, label, text = {}, actions =
     };
     rowEl.append(status, button('vc-mini vc-mini-p', text.sendNow ?? '', () => actions.sendNow()), button('vc-mini vc-mini-q', text.cancel ?? '', () => actions.cancel()));
     root.append(bar, rowEl);
-    return { root, bar, text: status, sig: '' };
+    return { root, bar, text: status, sig: '', mark: null };
   }
 
   const span = (word, partial) => {
@@ -109,9 +111,16 @@ export function createLiveBubble({ createRow, place, label, text = {}, actions =
     const left = Math.min(1, Math.max(0, view.fraction ?? 1));
     hold.root.style.setProperty('--left', left.toFixed(3));
     hold.root.dataset.voicing = String(Boolean(view.voicing));
+    const finishing = !view.voicing && (view.waiting || view.leftMs <= 0);
     const status = view.voicing ? text.listening
-      : view.waiting || view.leftMs <= 0 ? text.finishing
+      : finishing ? text.finishing
         : text.waiting?.((Math.max(0, view.leftMs) / 1000).toFixed(1));
+    if (finishing && !hold.mark) {
+      hold.mark = runMark(text.finishing);
+      hold.mark.setAttribute('role', 'img');
+      hold.mark.setAttribute('aria-label', text.finishing ?? '');
+      hold.text.before(hold.mark);
+    } else if (!finishing && hold.mark) { hold.mark.remove(); hold.mark = null; }
     if (hold.sig !== status) { hold.sig = status; hold.text.textContent = status ?? ''; }
   }
 

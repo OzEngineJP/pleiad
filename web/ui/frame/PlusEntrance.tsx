@@ -30,7 +30,7 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
   };
   return <section className="plus-entrance-panel" aria-label={t('plusEntrance.label')}>
     <h1>Pleiad</h1>
-    <p role="status">{state === 'failed' ? t('plusEntrance.loginFailed') : t(`plusEntrance.${screen.kind}`)}</p>
+    <p role="status" aria-label={screen.kind === 'loading' ? t('plusEntrance.loading') : undefined}>{state === 'failed' ? t('plusEntrance.loginFailed') : screen.kind === 'loading' ? <span className="rm-skel" aria-hidden="true" /> : t(`plusEntrance.${screen.kind}`)}</p>
     {screen.login && <Button className="btn btn-primary" disabled={state === 'busy'} onClick={() => void start()}>
       {t('plusEntrance.loginButton')}
     </Button>}

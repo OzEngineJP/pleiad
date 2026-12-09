@@ -187,9 +187,16 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
         for (const name of r.dirs) if (matchesTerms(terms, [name])) rows.push(dirRow(name, joinPath(r.path, name)));
         for (const f of r.files ?? []) if (matchesTerms(terms, [f.name])) rows.push(fileRow(f));
       }
-      list.replaceChildren(...rows);
+      if (!r && host.busy) {
+        const skel = el('div', 'cskel');
+        skel.setAttribute('role', 'status');
+        skel.setAttribute('aria-busy', 'true');
+        skel.setAttribute('aria-label', t('chat.attach.host.loading'));
+        for (let i = 0; i < 3; i++) { const bar = el('span', 'cskel-row'); bar.setAttribute('aria-hidden', 'true'); skel.append(bar); }
+        list.replaceChildren(skel);
+      } else list.replaceChildren(...rows);
       const empty = r && !(r.dirs.length || r.files?.length);
-      note.textContent = !r ? (host.busy ? t('chat.attach.host.loading') : '')
+      note.textContent = !r ? ''
         : terms.length && !rows.length ? t('chat.attach.host.noMatch')
         : empty ? t('chat.attach.host.empty')
         : r.truncated ? t('chat.attach.host.truncated') : '';

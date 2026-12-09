@@ -58,7 +58,7 @@ export function BrowserHandoffContents({ handoff: h, agent, status, busy, copied
   const decline = (label = t(K + 'decline')) => button(label, 'decline', 'btn btn-quiet');
   const primary = (label: string, action: BrowserChoice) => button(label, action, 'btn btn-primary');
   const note = (text: string) => <p className="browser-setting-note">{text}</p>;
-  const working = (text: string) => <div className="bh-working"><RunMark /><span>{text}</span></div>;
+  const working = (text: string) => <div className="bh-working"><RunMark /><span className="visually-hidden">{text}</span></div>;
   const steps = <ol className="bh-steps">
     <li><span className="n">1</span><span>{t(C + 'step1')}<span className="bh-addr">
       <code>{address}</code><Button className="btn btn-quiet bh-copy" onClick={() => copy(address)}>
@@ -152,7 +152,7 @@ export function ChromeWaitCard(props: ChromeWaitProps) {
 export function ChromeWaitContents({ wait, host, online, title = '', now, busy, settled, status, details, skip, ownSettlement, openDetail }: ChromeWaitProps) {
   const state = waitState(wait);
   const minutes = waitedMinutes(wait.since, now);
-  const duration = minutes === null ? t(W + 'waitedNow') : t(W + 'waited', { minutes });
+  const duration = minutes === null ? '' : t(W + 'waited', { minutes });
   const waiting = state !== 'setup' ? duration : minutes === null ? t(W + 'setup.auto') : t(W + 'setup.auto') + t(W + 'join') + duration;
   const rich = (key: string, vars?: Record<string, unknown>) => t(W + key, { host: '\uE001', address: '\uE002', ...vars })
     .split(/([\uE001\uE002])/).map((piece, index) => <Fragment key={index}>{piece === '\uE001'

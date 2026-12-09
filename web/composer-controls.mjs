@@ -505,7 +505,7 @@ function plist(rows, label) {
 const pnote = (text) => el("p", "pnote", text);
 const inHead = (text) => el("div", "chead inlist", text);
 /** 読み込み中の骨組み。quiet なら一言を画面に出さず、読み上げの名前（aria-label）にだけ残す（docs/design-system.md「待ちの文言を出さない」） */
-function skeleton(n, text, quiet = false) {
+function skeleton(n, text, quiet = true) {
   const box = el("div", "cskel");
   box.setAttribute("role", "status");
   box.setAttribute("aria-busy", "true");
@@ -786,7 +786,7 @@ function searchBox(ctx, { placeholder, list, commit }) {
 function officialModelView(ctx) {
   const { d } = ctx;
   // 取っている間は、前のエージェントの一覧の代わりに骨組みと一言
-  if (d.modelsPending) return [skeleton(3, t("composer.model.loading"), Boolean(ctx.quietWait))];
+  if (d.modelsPending) return [skeleton(3, t("composer.model.loading"))];
   const models = d.models ?? {};
   const { id: resolved, entry: current } = resolvedModel(models, d.model);
   const selected = ctx.explicitModels ? d.model : resolved;
@@ -978,7 +978,6 @@ export function renderMode({ pop, target: d, on, hide }) {
     box.setAttribute("role", "status");
     box.setAttribute("aria-busy", "true");
     for (let i = 0; i < 2; i++) { const bar = el("span", "cskel-row"); bar.setAttribute("aria-hidden", "true"); box.append(bar); }
-    box.append(el("p", "cnote", t("composer.model.loading")));
     pop.replaceChildren(head(t("chat.composer.mode")), box);
     return;
   }

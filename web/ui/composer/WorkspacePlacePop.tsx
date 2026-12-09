@@ -233,7 +233,7 @@ function FolderSection({ state }: { state: PlaceState }) {
       {running && <RunningMark title={t('composer.cwd.checking')} />}
     </div>
     <div className="cmsgs" role="status">
-      {check?.kind === 'checking' && <p className="cmsg checking">{t('composer.cwd.checking')}</p>}
+      {check?.kind === 'checking' && <p className="cmsg checking visually-hidden">{t('composer.cwd.checking')}</p>}
       {check?.kind === 'fail' && <>
         <p className="cmsg fail">{`✕ ${check.text}`}</p>
         {check.nearest && <p className="cmsg hint"><code>{check.nearest}</code>{` ${t('composer.cwd.exists')}`}

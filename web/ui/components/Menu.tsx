@@ -62,7 +62,7 @@ export function Menu(props: Props) {
 type Submenu = { key: string | number; trigger: HTMLButtonElement; focusRequest: number };
 
 function MenuLevel({ label, title, items, anchor, onClose, opener, container, onChoose, focusRequest,
-  labels = { loading: 'Loading…', input: 'Input' } }: Props & {
+  labels = { loading: '', input: 'Input' } }: Props & {
   onChoose: () => void;
   focusRequest?: number;
 }) {
@@ -144,7 +144,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
       className={`li${item.danger ? ' danger' : ''}${item.checked ? ' on' : ''}${item.note ? ' has-note' : ''}`}
       {...(hasSubmenu && !item.action ? triggerProps : { onClick: () => choose(item), onPointerEnter: () => delay(() => setSubmenu(null), 250) })}>
       <Icon value={item.icon} /><span className="lbl">{item.label}</span>
-      {item.pending ? <span className="hint pending-label"><RunningMark />{labels.loading}</span>
+      {item.pending ? <span className="hint pending-label"><RunningMark />{labels.loading ? <span className="visually-hidden">{labels.loading}</span> : null}<span className="rm-skel" aria-hidden="true" /></span>
         : typeof item.hint === 'function' ? <Decoration value={item.hint()} /> : item.hint && <span className={item.hintTitle ? "hint shared-menu-path" : "hint"} title={item.hintTitle}>{item.hint}</span>}
       {item.note && <span className="note">{item.note}</span>}
       {hasSubmenu && !item.action && <span className="more">▸</span>}
