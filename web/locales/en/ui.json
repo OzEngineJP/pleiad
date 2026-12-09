@@ -111,119 +111,9 @@
     "revokeUnconfirmed": "Signed out on this PC. OpenAI could not confirm revocation.",
     "pending": "Complete sign-in in your browser."
   },
-  "todo": {
-    "title": "To-do",
-    "entry": "To-do",
-    "entryCount": "To-do · {{done}}/{{total}} done",
-    "view": {
-      "label": "View",
-      "flow": "Flow",
-      "list": "List"
-    },
-    "edit": "Edit",
-    "editEnd": "Finish editing",
-    "max": "Enlarge",
-    "restore": "Restore size",
-    "close": "Close",
-    "empty": "No to-dos",
-    "add": "Add a to-do",
-    "flowLabel": "To-do flow",
-    "zoom": {
-      "label": "Zoom",
-      "in": "Zoom in",
-      "inTitle": "Zoom in (+)",
-      "out": "Zoom out",
-      "outTitle": "Zoom out (-)",
-      "fit": "Fit all",
-      "fitTitle": "Fit all (0)"
-    },
-    "fold": "Collapse done",
-    "stack": "Done {{n}}",
-    "status": {
-      "todo": "Not started",
-      "doing": "In progress",
-      "done": "Done",
-      "wait": "Waiting for earlier steps"
-    },
-    "markLabel": "{{text}} ({{status}})",
-    "more": "Actions",
-    "menu": {
-      "start": "Mark in progress",
-      "reopen": "Mark not started",
-      "rename": "Rename",
-      "deps": "Steps to finish first…",
-      "depsHead": "Steps to finish first",
-      "links": "Deliverables…",
-      "up": "Move up",
-      "down": "Move down",
-      "remove": "Delete",
-      "back": "Back"
-    },
-    "links": {
-      "title": "Deliverables",
-      "count": "Deliverables: {{n}}",
-      "missing": "Not found",
-      "missingLabel": "{{kind}} {{name}} (not found)",
-      "itemLabel": "{{kind}} {{name}}",
-      "kind": {
-        "file": "File",
-        "dir": "Folder",
-        "url": "Web page"
-      },
-      "unlink": "Remove",
-      "add": "Add a path or URL"
-    },
-    "by": {
-      "done": "{{name}} finished",
-      "started": "{{name}} started",
-      "added": "{{name}} added",
-      "links": "{{name}} added deliverables",
-      "changed": "{{name}} changed"
-    },
-    "conflict": "The to-dos changed elsewhere and were reloaded. Please try again.",
-    "failed": "Could not change the to-dos. They were reloaded.",
-    "unseen": "changed by AI",
-    "humanWaiting": "Waiting for a reply",
-    "child": "Child conversation ↗",
-    "taskIssue": {
-      "failed": "Failed",
-      "cancelled": "Cancelled",
-      "interrupted": "Interrupted"
-    },
-    "turn": {
-      "self": "Bot’s turn",
-      "child": "Waiting for child work"
-    },
-    "wake": {
-      "dropped": "Reservation did not run",
-      "actions": "Reservation actions",
-      "waiting": "Waiting for time",
-      "cancel": "Cancel reservation",
-      "confirm": "Cancel this reservation?",
-      "back": "Back",
-      "doCancel": "Cancel",
-      "cancelled": "Reservation cancelled",
-      "fired": "Ran at {{time}}"
-    },
-    "resize": {
-      "width": "Resize to-do panel width",
-      "height": "Resize to-do panel height",
-      "both": "Resize to-do panel (width {{width}}, height {{height}})"
-    }
-  },
+  "todo": {"title": "To-do", "entry": "To-do", "entryCount": "To-do · {{done}}/{{total}} done", "view": {"label": "View", "flow": "Flow", "list": "List"}, "edit": "Edit", "editEnd": "Finish editing", "max": "Enlarge", "restore": "Restore size", "close": "Close", "empty": "No to-dos", "add": "Add a to-do", "flowLabel": "To-do flow", "zoom": {"label": "Zoom", "in": "Zoom in", "inTitle": "Zoom in (+)", "out": "Zoom out", "outTitle": "Zoom out (-)", "fit": "Fit all", "fitTitle": "Fit all (0)"}, "fold": "Collapse done", "stack": "Done {{n}}", "status": {"todo": "Not started", "doing": "In progress", "done": "Done", "wait": "Waiting for earlier steps"}, "markLabel": "{{text}} ({{status}})", "more": "Actions", "menu": {"start": "Mark in progress", "reopen": "Mark not started", "rename": "Rename", "deps": "Steps to finish first…", "depsHead": "Steps to finish first", "links": "Deliverables…", "up": "Move up", "down": "Move down", "remove": "Delete", "back": "Back"}, "links": {"title": "Deliverables", "count": "Deliverables: {{n}}", "missing": "Not found", "missingLabel": "{{kind}} {{name}} (not found)", "itemLabel": "{{kind}} {{name}}", "kind": {"file": "File", "dir": "Folder", "url": "Web page"}, "unlink": "Remove", "add": "Add a path or URL"}, "by": {"done": "{{name}} finished", "started": "{{name}} started", "added": "{{name}} added", "links": "{{name}} added deliverables", "changed": "{{name}} changed"}, "conflict": "The to-dos changed elsewhere and were reloaded. Please try again.", "failed": "Could not change the to-dos. They were reloaded.", "unseen": "changed by AI", "humanWaiting": "Waiting for a reply", "child": "Child conversation ↗", "taskIssue": {"failed": "Failed", "cancelled": "Cancelled", "interrupted": "Interrupted"}, "turn": {"self": "Bot’s turn", "child": "Waiting for child work"}, "wake": {"dropped": "Reservation did not run", "actions": "Reservation actions", "waiting": "Waiting for time", "cancel": "Cancel reservation", "confirm": "Cancel this reservation?", "back": "Back", "doCancel": "Cancel", "cancelled": "Reservation cancelled", "fired": "Ran at {{time}}"}, "resize": {"width": "Resize to-do panel width", "height": "Resize to-do panel height", "both": "Resize to-do panel (width {{width}}, height {{height}})"}},
   "deletedBotReadOnly": "Read only — this bot was deleted. You cannot send more messages.",
-  "taskChrome": {
-    "view": "View Chrome window",
-    "close": "Close child's Chrome window",
-    "confirmClose": "Close window",
-    "confirmHuman": "You have taken over this window. Closing it ends what you are doing midway. Close it?",
-    "confirmWaiting": "This window is waiting for you (to sign in, for example). If you close it, the request goes unanswered. Close it?",
-    "unknown": "Profile unknown",
-    "running": "Working",
-    "paused": "Handed over",
-    "stopped": "Stopped",
-    "idle": "Idle"
-  },
+  "taskChrome": { "view": "View Chrome window", "close": "Close child's Chrome window", "confirmClose": "Close window", "confirmHuman": "You have taken over this window. Closing it ends what you are doing midway. Close it?", "confirmWaiting": "This window is waiting for you (to sign in, for example). If you close it, the request goes unanswered. Close it?", "unknown": "Profile unknown", "running": "Working", "paused": "Handed over", "stopped": "Stopped", "idle": "Idle" },
   "pending": {
     "saveUnknown": "Could not confirm whether the change was saved.",
     "moving": "Moving…",
@@ -293,7 +183,7 @@
       "moveUpShort": "Up",
       "moveDownShort": "Down",
       "close": "Close",
-      "accountReach": "This is account scope, so Plus sync also reaches agents on your other PCs",
+            "accountReach": "This is account scope, so Plus sync also reaches agents on your other PCs",
       "hostOnlyInstruction": "This instruction only exists on this PC. Switch it in the This PC scope",
       "accountUnsupported": "External MCP and Hooks are configured for this PC and folders",
       "hostOverrideOn": "Turned on for this PC",
@@ -375,8 +265,7 @@
       "notify": "Notifications",
       "voice": "Calls",
       "remote": "Connections to this PC",
-      "plus": "Pleiad Plus",
-      "about": "About Pleiad",
+      "plus": "Pleiad Plus",      "about": "About Pleiad",
       "delegation": "Delegation",
       "memory": "Bots",
       "autoCompaction": "Auto compaction",
@@ -575,153 +464,153 @@
         "switch": "{{name}}: notifications"
       }
     },
-    "plus": {
-      "account": "Account",
-      "sectionPc": "This PC's connection",
-      "organizationBilling": "Organization usage and billing",
-      "signedOut": "Not signed in",
-      "signIn": "Sign in",
-      "relogin": "Please sign in again",
-      "signingIn": "Sign in in your browser",
-      "cancel": "Cancel",
-      "signInFailed": "Couldn't sign in",
-      "tryAgain": "Try again",
-      "providerGoogle": "Signed in with Google",
-      "providerApple": "Signed in with Apple",
-      "plan": "Plan",
-      "free": "Free",
-      "loading": "Loading",
-      "loadFailed": "Couldn't load",
-      "retry": "Retry",
-      "billing": {
-        "state": "Status",
-        "none": "No subscription",
-        "pending": "Confirming purchase",
-        "active": "Active",
-        "canceling": "Renewal stopped",
-        "past_due": "Payment failed",
-        "invited": "Active (invited)",
-        "source": "Purchased via",
-        "web": "Web (Stripe)",
-        "ios": "App Store",
-        "android": "Google Play",
-        "renewsAt": "Next renewal",
-        "endsAt": "Access ends",
-        "graceEndsAt": "Grace period ends",
-        "price": "Monthly price",
-        "monthly": "¥{{amount}} (tax included)",
-        "jst": "{{date}} (Japan time)",
-        "hosts": "Host PCs",
-        "devicesPerHost": "Devices",
-        "hostsValue": "{{count}}",
-        "devicesValue": "{{count}} per host PC",
-        "creditsPerMonth": "Monthly credits",
-        "syncBytes": "Sync storage",
-        "confirm": "Check purchase status",
-        "confirmHint": "Pleiad Plus will be available once payment is confirmed.",
-        "manage": "Manage plan",
-        "paymentWeb": "Update payment method",
-        "paymentStore": "Check payment in {{store}}",
-        "manageStore": "Manage in {{store}}",
-        "manageWeb": "Manage web subscription",
-        "buyStore": "Buy in {{store}}",
-        "restore": "Restore purchases",
-        "restoring": "Restoring purchases",
-        "restored": "Purchase restored",
-        "noPurchase": "No purchases to restore",
-        "other": "This purchase is registered to another Pleiad Plus account",
-        "otherHint": "Sign in with the Pleiad Plus account you used for the purchase.",
-        "renewal": "Renews monthly. Cancel renewal in {{store}}.",
-        "limits": "Usage limits",
-        "support": "Contact support",
-        "failed": "Could not check purchase status. Try again.",
+      "plus": {
+        "account": "Account",
+        "sectionPc": "This PC's connection",
+        "organizationBilling": "Organization usage and billing",
+        "signedOut": "Not signed in",
+        "signIn": "Sign in",
+        "relogin": "Please sign in again",
+        "signingIn": "Sign in in your browser",
+        "cancel": "Cancel",
+        "signInFailed": "Couldn't sign in",
+        "tryAgain": "Try again",
+        "providerGoogle": "Signed in with Google",
+        "providerApple": "Signed in with Apple",
+        "plan": "Plan",
         "free": "Free",
-        "invitedPlan": "Pleiad Plus (invited)"
+        "loading": "Loading",
+        "loadFailed": "Couldn't load",
+        "retry": "Retry",
+        "billing": {
+          "state": "Status",
+          "none": "No subscription",
+          "pending": "Confirming purchase",
+          "active": "Active",
+          "canceling": "Renewal stopped",
+          "past_due": "Payment failed",
+          "invited": "Active (invited)",
+          "source": "Purchased via",
+          "web": "Web (Stripe)",
+          "ios": "App Store",
+          "android": "Google Play",
+          "renewsAt": "Next renewal",
+          "endsAt": "Access ends",
+          "graceEndsAt": "Grace period ends",
+          "price": "Monthly price",
+          "monthly": "¥{{amount}} (tax included)",
+          "jst": "{{date}} (Japan time)",
+          "hosts": "Host PCs",
+          "devicesPerHost": "Devices",
+          "hostsValue": "{{count}}",
+          "devicesValue": "{{count}} per host PC",
+          "creditsPerMonth": "Monthly credits",
+          "syncBytes": "Sync storage",
+          "confirm": "Check purchase status",
+          "confirmHint": "Pleiad Plus will be available once payment is confirmed.",
+          "manage": "Manage plan",
+          "paymentWeb": "Update payment method",
+          "paymentStore": "Check payment in {{store}}",
+          "manageStore": "Manage in {{store}}",
+          "manageWeb": "Manage web subscription",
+          "buyStore": "Buy in {{store}}",
+          "restore": "Restore purchases",
+          "restoring": "Restoring purchases",
+          "restored": "Purchase restored",
+          "noPurchase": "No purchases to restore",
+          "other": "This purchase is registered to another Pleiad Plus account",
+          "otherHint": "Sign in with the Pleiad Plus account you used for the purchase.",
+          "renewal": "Renews monthly. Cancel renewal in {{store}}.",
+          "limits": "Usage limits",
+          "support": "Contact support",
+          "failed": "Could not check purchase status. Try again.",
+          "free": "Free",
+          "invitedPlan": "Pleiad Plus (invited)"
+        },
+        "getPlus": "Get Pleiad Plus",
+        "usage": "This month: {{used}} / {{limit}} credits (resets on {{date}})",
+        "limitReached": "Limit reached",
+        "manage": "Manage account",
+        "signOut": "Sign out",
+        "disabled": "This account is no longer available",
+        "maintenance": "Pleiad Plus is under maintenance",
+        "needsUpdate": "Please update Pleiad",
+        "hostTaken": "This PC is connected with another Pleiad Plus account.",
+        "rebind": "Reconnect",
+        "rebindConfirm": "This rebuilds this PC's key. Devices connected through your own relay server will need to be paired again.",
+        "rebindYes": "Rebuild",
+        "hostLimit": "This account has reached its limit",
+        "autoNotice": "Pleiad Plus will be used for automatic delegation and voice calls",
+        "syncSwitch": "Sync settings and Pleiad skills",
+        "syncWhat": "What's synced",
+        "syncWhatItem": {
+          "settings": "Settings (account-wide values; values set only for this PC or a folder stay here)",
+          "pleiadSkills": "Pleiad skills"
+        },
+        "syncOff": "Sync is off",
+        "syncSynced": "Synced · {{time}}",
+        "syncPreparing": "Getting ready…",
+        "syncPreparingAt": "Getting ready · starts {{time}}",
+        "syncPreparingRelogin": "Sign in again to continue.",
+        "syncing": "Syncing…",
+        "syncQuota": "Sync storage is full",
+        "syncQuotaUsage": "{{used}} / {{limit}}",
+        "syncQuotaNote": "New changes won't be sent.",
+        "syncFailed": "Couldn't sync",
+        "syncErrUnavailable": "Can't reach the server. It will retry automatically.",
+        "syncErrRetry": "It will retry automatically.",
+        "syncErrOther": "Please try again.",
+        "syncErrServer": "Sync is paused because the server's answer couldn't be checked. Restart Pleiad to try again.",
+        "paused": "Pleiad Plus is paused for now (waiting for it to resume)",
+        "syncPausedNote": "Sync resumes on its own when it's back.",
+        "syncStopped": "Sync is paused",
+        "syncStoppedDisabled": "Sync isn't available for this account right now. It will resume automatically once it is.",
+        "syncStoppedNotPlus": "It will resume automatically when you're back on Pleiad Plus.",
+        "syncNow": "Sync now",
+        "syncChangeFailed": "Couldn't change",
+        "syncUnnamedPc": "an unnamed PC",
+        "syncUnregistered": "Sync is paused because this PC is no longer registered",
+        "syncUnregisteredHint": "It will resume automatically once this PC is registered again.",
+        "syncSharedTo": "Allowed {{name}} to sync ({{time}})",
+        "syncWaitApproval": "Waiting for another PC to allow sync",
+        "syncWaitApprovalHint": "Open Pleiad on {{names}}.",
+        "syncApproveOn": "Check this number on {{name}}'s screen and allow it there.",
+        "syncApproveOnAny": "Check this number on the screen of {{names}} and allow it there.",
+        "syncCode": "Confirmation code",
+        "syncNamesOr": "{{a}} or {{b}}",
+        "syncNamesOrMore": "{{a}}, {{b}} or {{c}}",
+        "syncJoinDenied": "Sync wasn't allowed",
+        "syncJoinDeniedHint": "You can ask again in an hour.",
+        "syncRecoveryStop": "Stop",
+        "syncRecoveryAlert": "{{name}} is about to start sync over",
+        "syncRecoveryAlertHint": "If you don't recognize this, stop it. Sync starts over at {{time}}.",
+        "syncRecoveryNote": {
+          "gone": "Starting over was cancelled.",
+          "stopped": "Stopped.",
+          "stopFailed": "Couldn't stop it."
+        },
+        "syncRelogin": "Sign in again",
+        "syncUpdateRequired": "This version of Pleiad can't continue syncing",
+        "syncUpdateRequiredHint": "Update Pleiad to resume.",
+        "syncRestarted": "Sync was started over on {{name}}",
+        "syncRestartedHint": "If you don't know this PC, don't press this.",
+        "syncAcceptRestart": "Sync with {{name}}",
+        "syncRestartChanged": "Sync was started over again in the meantime. Check what's shown and press again.",
+        "syncApprove": {
+          "mark": "Waiting to be allowed",
+          "title": "Allow \"{{name}}\" to sync?",
+          "device": "{{os}} · {{version}}",
+          "hint": "Check that {{name}} shows the same number before you allow it.",
+          "deny": "Don't allow",
+          "approve": "Allow",
+          "changed": "The confirmation code changed. Compare them again.",
+          "gone": "The request was withdrawn.",
+          "noKey": "This PC can't allow it right now. Open this again once it has synced."
+        },
+        "hostRemoved": "This PC was removed from Pleiad Plus.",
+        "hostReregister": "Register this PC again",
+        "hostReregistered": "This PC had been removed from the account, so it was registered again"
       },
-      "getPlus": "Get Pleiad Plus",
-      "usage": "This month: {{used}} / {{limit}} credits (resets on {{date}})",
-      "limitReached": "Limit reached",
-      "manage": "Manage account",
-      "signOut": "Sign out",
-      "disabled": "This account is no longer available",
-      "maintenance": "Pleiad Plus is under maintenance",
-      "needsUpdate": "Please update Pleiad",
-      "hostTaken": "This PC is connected with another Pleiad Plus account.",
-      "rebind": "Reconnect",
-      "rebindConfirm": "This rebuilds this PC's key. Devices connected through your own relay server will need to be paired again.",
-      "rebindYes": "Rebuild",
-      "hostLimit": "This account has reached its limit",
-      "autoNotice": "Pleiad Plus will be used for automatic delegation and voice calls",
-      "syncSwitch": "Sync settings and Pleiad skills",
-      "syncWhat": "What's synced",
-      "syncWhatItem": {
-        "settings": "Settings (account-wide values; values set only for this PC or a folder stay here)",
-        "pleiadSkills": "Pleiad skills"
-      },
-      "syncOff": "Sync is off",
-      "syncSynced": "Synced · {{time}}",
-      "syncPreparing": "Getting ready…",
-      "syncPreparingAt": "Getting ready · starts {{time}}",
-      "syncPreparingRelogin": "Sign in again to continue.",
-      "syncing": "Syncing…",
-      "syncQuota": "Sync storage is full",
-      "syncQuotaUsage": "{{used}} / {{limit}}",
-      "syncQuotaNote": "New changes won't be sent.",
-      "syncFailed": "Couldn't sync",
-      "syncErrUnavailable": "Can't reach the server. It will retry automatically.",
-      "syncErrRetry": "It will retry automatically.",
-      "syncErrOther": "Please try again.",
-      "syncErrServer": "Sync is paused because the server's answer couldn't be checked. Restart Pleiad to try again.",
-      "paused": "Pleiad Plus is paused for now (waiting for it to resume)",
-      "syncPausedNote": "Sync resumes on its own when it's back.",
-      "syncStopped": "Sync is paused",
-      "syncStoppedDisabled": "Sync isn't available for this account right now. It will resume automatically once it is.",
-      "syncStoppedNotPlus": "It will resume automatically when you're back on Pleiad Plus.",
-      "syncNow": "Sync now",
-      "syncChangeFailed": "Couldn't change",
-      "syncUnnamedPc": "an unnamed PC",
-      "syncUnregistered": "Sync is paused because this PC is no longer registered",
-      "syncUnregisteredHint": "It will resume automatically once this PC is registered again.",
-      "syncSharedTo": "Allowed {{name}} to sync ({{time}})",
-      "syncWaitApproval": "Waiting for another PC to allow sync",
-      "syncWaitApprovalHint": "Open Pleiad on {{names}}.",
-      "syncApproveOn": "Check this number on {{name}}'s screen and allow it there.",
-      "syncApproveOnAny": "Check this number on the screen of {{names}} and allow it there.",
-      "syncCode": "Confirmation code",
-      "syncNamesOr": "{{a}} or {{b}}",
-      "syncNamesOrMore": "{{a}}, {{b}} or {{c}}",
-      "syncJoinDenied": "Sync wasn't allowed",
-      "syncJoinDeniedHint": "You can ask again in an hour.",
-      "syncRecoveryStop": "Stop",
-      "syncRecoveryAlert": "{{name}} is about to start sync over",
-      "syncRecoveryAlertHint": "If you don't recognize this, stop it. Sync starts over at {{time}}.",
-      "syncRecoveryNote": {
-        "gone": "Starting over was cancelled.",
-        "stopped": "Stopped.",
-        "stopFailed": "Couldn't stop it."
-      },
-      "syncRelogin": "Sign in again",
-      "syncUpdateRequired": "This version of Pleiad can't continue syncing",
-      "syncUpdateRequiredHint": "Update Pleiad to resume.",
-      "syncRestarted": "Sync was started over on {{name}}",
-      "syncRestartedHint": "If you don't know this PC, don't press this.",
-      "syncAcceptRestart": "Sync with {{name}}",
-      "syncRestartChanged": "Sync was started over again in the meantime. Check what's shown and press again.",
-      "syncApprove": {
-        "mark": "Waiting to be allowed",
-        "title": "Allow \"{{name}}\" to sync?",
-        "device": "{{os}} · {{version}}",
-        "hint": "Check that {{name}} shows the same number before you allow it.",
-        "deny": "Don't allow",
-        "approve": "Allow",
-        "changed": "The confirmation code changed. Compare them again.",
-        "gone": "The request was withdrawn.",
-        "noKey": "This PC can't allow it right now. Open this again once it has synced."
-      },
-      "hostRemoved": "This PC was removed from Pleiad Plus.",
-      "hostReregister": "Register this PC again",
-      "hostReregistered": "This PC had been removed from the account, so it was registered again"
-    },
     "remote": {
       "allow": "Allow connections to this PC",
       "relays": {
@@ -922,11 +811,7 @@
       },
       "fullAccess": "A connected device can do everything this PC can"
     },
-    "accessLevel": {
-      "always": "Always allow",
-      "ask": "Ask first",
-      "off": "Don't use"
-    },
+    "accessLevel": { "always": "Always allow", "ask": "Ask first", "off": "Don't use" },
     "operationAccess": {
       "addSite": "+ Add site",
       "addSiteTitle": "Add site",
@@ -1064,26 +949,11 @@
       "removeApp": "Remove “{{name}}” from always allowed",
       "forbiddenTitle": "Apps agents can’t operate",
       "forbidden": {
-        "terminal": {
-          "name": "Terminals",
-          "apps": "Windows Terminal, PowerShell, Command Prompt, WSL, Git Bash and more"
-        },
-        "password": {
-          "name": "Password managers",
-          "apps": "1Password, Bitwarden, KeePass, LastPass and more"
-        },
-        "security": {
-          "name": "Security",
-          "apps": "Windows Security, antivirus software"
-        },
-        "system": {
-          "name": "Windows internals",
-          "apps": "Lock screen, Start, Search, User Account Control"
-        },
-        "agent": {
-          "name": "The agents themselves",
-          "apps": "Claude, Codex, ChatGPT, Antigravity"
-        }
+        "terminal": { "name": "Terminals", "apps": "Windows Terminal, PowerShell, Command Prompt, WSL, Git Bash and more" },
+        "password": { "name": "Password managers", "apps": "1Password, Bitwarden, KeePass, LastPass and more" },
+        "security": { "name": "Security", "apps": "Windows Security, antivirus software" },
+        "system": { "name": "Windows internals", "apps": "Lock screen, Start, Search, User Account Control" },
+        "agent": { "name": "The agents themselves", "apps": "Claude, Codex, ChatGPT, Antigravity" }
       },
       "unsupported": {
         "desktop": "Available in the desktop version of Pleiad. This way of running it can’t operate apps on the PC.",
@@ -1111,12 +981,7 @@
     "preparing": "Preparing to send…",
     "connectingMcp": "Connecting to external MCP {{current}}/{{total}}",
     "mcpStarting": "Starting {{name}}…",
-    "tool": {
-      "run": "Running",
-      "read": "Reading",
-      "search": "Searching",
-      "write": "Writing"
-    },
+    "tool": { "run": "Running", "read": "Reading", "search": "Searching", "write": "Writing" },
     "toolsMore": "{{count}} more",
     "toolsLess": "Show less",
     "thinking": "Thinking",
@@ -1149,47 +1014,7 @@
     "bgSpoken": "Background: {{items}}. Open the list",
     "bgEndedSpoken": "Background: {{n}} completed. Open the list"
   },
-  "conn": {
-    "toggle": "Connections",
-    "count": "Connections {{n}}",
-    "needFix": "⚠ Connections needing attention {{n}}",
-    "cliLogin": "CLI login",
-    "isDefault": "· Default for new chats",
-    "makeDefault": "Make default",
-    "login": "Sign in",
-    "relogin": "Sign in again",
-    "logout": "Sign out",
-    "logoutGuide": "To sign out, run this command in a terminal",
-    "logoutElsewhere": "To sign out, use the {{agent}} CLI (Pleiad can't sign you out)",
-    "check": "Check connection",
-    "edit": "Edit",
-    "delete": "Delete",
-    "cancel": "Cancel",
-    "official": "Official",
-    "officialAs": "Official · {{email}}",
-    "signedIn": "Official · Signed in",
-    "signedOut": "Official · ⚠ Not signed in",
-    "expired": "Official · ⚠ Sign-in expired",
-    "pending": "Official · Waiting for sign-in",
-    "compatLine": "{{kind}} · {{host}} · {{check}}",
-    "add": "+ Add connection",
-    "kindTitle": "Connection type",
-    "kindOfficial": "Official",
-    "kindCompat": "Compatible ({{kind}})",
-    "officialPreset": "Official account",
-    "officialHint": "Sign in to {{agent}} and add",
-    "envKey": "⚠ The ANTHROPIC_API_KEY environment variable is set, so every connection uses that key.",
-    "logoutConfirm": {
-      "antigravity": "Sign out of Antigravity? This also signs out the Antigravity app and agy in the terminal on this PC."
-    },
-    "confirmDelete": "Delete “{{name}}”? Chats using this connection can't send until you pick another.",
-    "keyAlsoDeleted": "The saved key is deleted too.",
-    "loggedInNote": "Signed in. You can pick this connection in the composer.",
-    "defaultFailed": "Couldn't make it the default: {{error}}",
-    "subSignedOut": "⚠ Not signed in",
-    "subFailed": "{{kind}} · ⚠ Check failed",
-    "endpointDefault": "Connection default"
-  },
+  "conn": {"toggle": "Connections", "count": "Connections {{n}}", "needFix": "⚠ Connections needing attention {{n}}", "cliLogin": "CLI login", "isDefault": "· Default for new chats", "makeDefault": "Make default", "login": "Sign in", "relogin": "Sign in again", "logout": "Sign out", "logoutGuide": "To sign out, run this command in a terminal", "logoutElsewhere": "To sign out, use the {{agent}} CLI (Pleiad can't sign you out)", "check": "Check connection", "edit": "Edit", "delete": "Delete", "cancel": "Cancel", "official": "Official", "officialAs": "Official · {{email}}", "signedIn": "Official · Signed in", "signedOut": "Official · ⚠ Not signed in", "expired": "Official · ⚠ Sign-in expired", "pending": "Official · Waiting for sign-in", "compatLine": "{{kind}} · {{host}} · {{check}}", "add": "+ Add connection", "kindTitle": "Connection type", "kindOfficial": "Official", "kindCompat": "Compatible ({{kind}})", "officialPreset": "Official account", "officialHint": "Sign in to {{agent}} and add", "envKey": "⚠ The ANTHROPIC_API_KEY environment variable is set, so every connection uses that key.", "logoutConfirm": {"antigravity": "Sign out of Antigravity? This also signs out the Antigravity app and agy in the terminal on this PC."}, "confirmDelete": "Delete “{{name}}”? Chats using this connection can't send until you pick another.", "keyAlsoDeleted": "The saved key is deleted too.", "loggedInNote": "Signed in. You can pick this connection in the composer.", "defaultFailed": "Couldn't make it the default: {{error}}", "subSignedOut": "⚠ Not signed in", "subFailed": "{{kind}} · ⚠ Check failed", "endpointDefault": "Connection default"},
   "compat": {
     "kind": {
       "anthropic": "Anthropic-compatible",
@@ -1377,17 +1202,8 @@
     "prs": {
       "group": "Pull requests in this conversation",
       "sep": ", ",
-      "state": {
-        "open": "Open",
-        "draft": "Draft",
-        "merged": "Merged",
-        "closed": "Closed"
-      },
-      "check": {
-        "pass": "Checks passed",
-        "fail": "Checks failed",
-        "pending": "Checks running"
-      },
+      "state": { "open": "Open", "draft": "Draft", "merged": "Merged", "closed": "Closed" },
+      "check": { "pass": "Checks passed", "fail": "Checks failed", "pending": "Checks running" },
       "child": "Created in a child conversation",
       "titleChild": "Open PR #{{number}} in the browser (created in a child conversation)",
       "more_one": "{{count}} more",
@@ -1866,11 +1682,7 @@
       "openAria": "Open line {{line}} of {{name}}",
       "more_one": "{{count}} more",
       "more_other": "{{count}} more",
-      "scope": {
-        "user": "User",
-        "dir": "This location",
-        "extra": "Added location"
-      }
+      "scope": { "user": "User", "dir": "This location", "extra": "Added location" }
     },
     "changed": {
       "title_one": "{{count}} file changed since the start",
@@ -2418,16 +2230,16 @@
       "allow": "Allow",
       "done": "Approval",
       "relay": {
-        "host": "⇄ {{host}}",
-        "offline": "Can't send the answer because {{host}} is offline. You can send it once the connection returns.",
-        "answeredByHost": "{{what}} on {{host}} · {{time}}",
-        "answeredByDevice": "{{what}} on {{device}} · {{time}}",
-        "hostOnly": "This approval has to be answered on the host. Answer it on the host's screen.",
-        "hostOnlyDesktop": "This approval has to be answered on the host. Answer it on the host's screen (you can also open it from View details → Open on host).",
-        "answered": "answered",
-        "hostOffline": "Host offline",
-        "viewDetail": "View details",
-        "hostCanAnswer": "You can also answer in the requesting conversation (⇄ {{device}})"
+      "host": "⇄ {{host}}",
+      "offline": "Can't send the answer because {{host}} is offline. You can send it once the connection returns.",
+      "answeredByHost": "{{what}} on {{host}} · {{time}}",
+      "answeredByDevice": "{{what}} on {{device}} · {{time}}",
+      "hostOnly": "This approval has to be answered on the host. Answer it on the host's screen.",
+      "hostOnlyDesktop": "This approval has to be answered on the host. Answer it on the host's screen (you can also open it from View details → Open on host).",
+      "answered": "answered",
+      "hostOffline": "Host offline",
+      "viewDetail": "View details",
+      "hostCanAnswer": "You can also answer in the requesting conversation (⇄ {{device}})"
       },
       "allowedAlways": "Always allowed",
       "allowed": "Allowed",
@@ -3200,10 +3012,10 @@
     "titleSuggestFailed": "Couldn't suggest a title: {{error}}",
     "more": "Actions for this conversation",
     "remoteOrigin": {
-      "badge": "⇄ From {{device}}'s AI",
-      "request": "Requested from \"{{title}}\"",
-      "modeIs": "Approval mode {{mode}} (follows the requester)",
-      "mode": "Approval mode follows the requester"
+    "badge": "⇄ From {{device}}'s AI",
+    "request": "Requested from \"{{title}}\"",
+    "modeIs": "Approval mode {{mode}} (follows the requester)",
+    "mode": "Approval mode follows the requester"
     },
     "origin": {
       "place": {
@@ -3298,34 +3110,13 @@
     "remotePaused": "Pleiad Plus is paused for now (waiting for it to resume)",
     "remoteStop": {
       "back": "Back to hosts",
-      "revoked": {
-        "title": "The host revoked this device",
-        "body": "Go back to the host list to ask for approval again."
-      },
-      "reapprove": {
-        "title": "The host needs to approve this device again",
-        "body": "Go back to the host list, pick this PC, and approve on the PC's screen."
-      },
-      "removed": {
-        "title": "This PC was removed from the Pleiad Plus account",
-        "body": "On that PC, open Settings › Pleiad Plus and press \"Register this PC again\" to connect again."
-      },
-      "blocked": {
-        "title": "This account can't use the official relay",
-        "body": "Check the state of your Pleiad Plus account."
-      },
-      "limit": {
-        "title": "This account has reached its limit",
-        "body": "Remove a device or PC you no longer use to connect again."
-      },
-      "update": {
-        "title": "This version of Pleiad can't use the official relay",
-        "body": "Update Pleiad."
-      },
-      "signed-out": {
-        "title": "Signed out of Pleiad Plus",
-        "body": "Go back to the host list and sign in again."
-      }
+      "revoked": { "title": "The host revoked this device", "body": "Go back to the host list to ask for approval again." },
+      "reapprove": { "title": "The host needs to approve this device again", "body": "Go back to the host list, pick this PC, and approve on the PC's screen." },
+      "removed": { "title": "This PC was removed from the Pleiad Plus account", "body": "On that PC, open Settings › Pleiad Plus and press \"Register this PC again\" to connect again." },
+      "blocked": { "title": "This account can't use the official relay", "body": "Check the state of your Pleiad Plus account." },
+      "limit": { "title": "This account has reached its limit", "body": "Remove a device or PC you no longer use to connect again." },
+      "update": { "title": "This version of Pleiad can't use the official relay", "body": "Update Pleiad." },
+      "signed-out": { "title": "Signed out of Pleiad Plus", "body": "Go back to the host list and sign in again." }
     },
     "authStale": {
       "title": "This page's access token is out of date, so it can't connect.",
@@ -3336,97 +3127,26 @@
       "unreachable": "Checked at {{time}}. Couldn't reach the server."
     },
     "hostNotice": {
-      "starting": {
-        "title": "Starting the cloud host…"
-      },
-      "connecting": {
-        "title": "Connecting…"
-      },
-      "stopped": {
-        "title": "The cloud host is stopped",
-        "body": "Sending starts it. To read past conversations first, press \"Start it\".",
-        "action": "Start it"
-      },
-      "capacity": {
-        "title": "Can't start the cloud host right now",
-        "body": "There's no room for another one. Try starting it again in a little while.",
-        "action": "Start it again"
-      },
-      "credit": {
-        "title": "Can't start the cloud host",
-        "body": "This organization is out of credits. Ask an organization admin to add more.",
-        "action": "Start it again"
-      },
-      "hostLimit": {
-        "title": "Can't start the cloud host",
-        "body": "This organization is already using as many hosts as it can at once. Stop a host you no longer use, then start it again.",
-        "action": "Start it again"
-      },
-      "cloudOff": {
-        "title": "The cloud host is stopped",
-        "body": "This account can't start a cloud host. No permitted PC was found. Open Pleiad on a PC and sign in to this account."
-      },
-      "cloudPending": {
-        "title": "This account can't use cloud hosts yet",
-        "body": "No permitted PC was found. Open Pleiad on a PC and sign in to this account, or wait until cloud hosts are available to you.",
-        "action": "Check again"
-      },
-      "pickPc": {
-        "title": "Choose a PC to use",
-        "body": "Cloud hosts are unavailable, so Pleiad will open on a permitted PC instead."
-      },
-      "unavailable": {
-        "title": "Can't reach the cloud host",
-        "body": "It isn't ready to start yet. Try connecting again in a little while.",
-        "action": "Connect again"
-      },
-      "noHost": {
-        "title": "No host is available",
-        "body": "Sign in to this account in Pleiad on a PC and turn on \"Allow other devices to control this PC\" under Settings › Remote. Then you can use it from here.",
-        "action": "Check again"
-      },
-      "hostOffline": {
-        "title": "Pleiad isn't running on that PC",
-        "body": "It connects by itself once you open Pleiad on the PC.",
-        "action": "Check now"
-      },
-      "approve": {
-        "title": "The PC \"{{host}}\" needs to allow this browser",
-        "body": "Press \"Ask the PC to allow\" and a window with a confirmation code opens on that PC. Press \"Allow\" there.",
-        "action": "Ask the PC to allow"
-      },
-      "approving": {
-        "title": "Allow it on the PC \"{{host}}\"",
-        "body": "If the code in the window on the PC is {{code}}, press \"Allow\". It connects by itself once allowed."
-      },
-      "error": {
-        "title": "Couldn't connect",
-        "body": "Check your network and the state of Pleiad Plus, then connect again.",
-        "action": "Connect again"
-      },
-      "closed": {
-        "title": "The connection stopped",
-        "body": "Connect again to pick up where you left off.",
-        "action": "Connect again"
-      },
-      "updatePc": {
-        "title": "Update Pleiad on the PC \"{{host}}\"",
-        "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.",
-        "action": "Check again"
-      },
-      "hostRemoved": {
-        "title": "This host was removed from the workspace",
-        "body": "Running work was stopped. If you need to continue, check with a workspace admin."
-      },
-      "hostUnavailable": {
-        "title": "This host isn't available right now",
-        "body": "It is still in the workspace. Ask its owner or a workspace admin to check the host's version, sharing settings, and access. Running work was stopped.",
-        "action": "Check again"
-      },
-      "workspaceMissing": {
-        "title": "That workspace isn't available",
-        "body": "The workspace in the URL isn't in this account. Remove ?workspace= from the URL, or use the name of a workspace you can use."
-      }
+      "starting": { "title": "Starting the cloud host…" },
+      "connecting": { "title": "Connecting…" },
+      "stopped": { "title": "The cloud host is stopped", "body": "Sending starts it. To read past conversations first, press \"Start it\".", "action": "Start it" },
+      "capacity": { "title": "Can't start the cloud host right now", "body": "There's no room for another one. Try starting it again in a little while.", "action": "Start it again" },
+      "credit": { "title": "Can't start the cloud host", "body": "This organization is out of credits. Ask an organization admin to add more.", "action": "Start it again" },
+      "hostLimit": { "title": "Can't start the cloud host", "body": "This organization is already using as many hosts as it can at once. Stop a host you no longer use, then start it again.", "action": "Start it again" },
+      "cloudOff": { "title": "The cloud host is stopped", "body": "This account can't start a cloud host. No permitted PC was found. Open Pleiad on a PC and sign in to this account." },
+      "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "No permitted PC was found. Open Pleiad on a PC and sign in to this account, or wait until cloud hosts are available to you.", "action": "Check again" },
+      "pickPc": { "title": "Choose a PC to use", "body": "Cloud hosts are unavailable, so Pleiad will open on a permitted PC instead." },
+      "unavailable": { "title": "Can't reach the cloud host", "body": "It isn't ready to start yet. Try connecting again in a little while.", "action": "Connect again" },
+      "noHost": { "title": "No host is available", "body": "Sign in to this account in Pleiad on a PC and turn on \"Allow other devices to control this PC\" under Settings › Remote. Then you can use it from here.", "action": "Check again" },
+      "hostOffline": { "title": "Pleiad isn't running on that PC", "body": "It connects by itself once you open Pleiad on the PC.", "action": "Check now" },
+      "approve": { "title": "The PC \"{{host}}\" needs to allow this browser", "body": "Press \"Ask the PC to allow\" and a window with a confirmation code opens on that PC. Press \"Allow\" there.", "action": "Ask the PC to allow" },
+      "approving": { "title": "Allow it on the PC \"{{host}}\"", "body": "If the code in the window on the PC is {{code}}, press \"Allow\". It connects by itself once allowed." },
+      "error": { "title": "Couldn't connect", "body": "Check your network and the state of Pleiad Plus, then connect again.", "action": "Connect again" },
+      "closed": { "title": "The connection stopped", "body": "Connect again to pick up where you left off.", "action": "Connect again" },
+      "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.", "action": "Check again" },
+      "hostRemoved": { "title": "This host was removed from the workspace", "body": "Running work was stopped. If you need to continue, check with a workspace admin." },
+      "hostUnavailable": { "title": "This host isn't available right now", "body": "It is still in the workspace. Ask its owner or a workspace admin to check the host's version, sharing settings, and access. Running work was stopped.", "action": "Check again" },
+      "workspaceMissing": { "title": "That workspace isn't available", "body": "The workspace in the URL isn't in this account. Remove ?workspace= from the URL, or use the name of a workspace you can use." }
     },
     "openSidebarTitle": "Open sidebar ({{key}})",
     "openSidebar": "Open sidebar",
@@ -3861,11 +3581,7 @@
     }
   },
   "composer": {
-    "autoPick": {
-      "label": "Choose agent and model automatically",
-      "value": "Chosen automatically",
-      "chip": "Auto"
-    },
+    "autoPick": { "label": "Choose agent and model automatically", "value": "Chosen automatically", "chip": "Auto" },
     "destination": {
       "sentAria": "Model: {{backend}} · {{model}}{{effort}}",
       "botAria": "Bot and model: {{name}} ({{backend}} · {{model}}{{effort}})",
@@ -4133,7 +3849,7 @@
     "meter": "{{label}} usage",
     "resetsAt": "Resets: {{when}}",
     "resetsUnknown": "Reset time: unknown",
-    "staleValue": "Couldn't read it, so this shows the value from {{when}}.",
+        "staleValue": "Couldn't read it, so this shows the value from {{when}}.",
     "held": {
       "until": "{{slot}}: stopped by a short-term rate limit. Expected to reset at {{time}}",
       "unknown": "{{slot}}: stopped by a usage limit. The reset time is unknown, so automatic delegation routing will not pick it until {{time}}",
@@ -5654,28 +5370,14 @@
     "resume": "Return to AI",
     "failed": "Could not do that.",
     "banner": "Paused · you are operating Chrome",
-    "error": {
-      "concealFailed": "The window could not be hidden, so it is still paused. Press Return to AI again."
-    },
+    "error": { "concealFailed": "The window could not be hidden, so it is still paused. Press Return to AI again." },
     "handover": "You took over · returned to AI · {{duration}}",
-    "closed": {
-      "agent": "{{name}} closed the window",
-      "human": "The Chrome window closed",
-      "idle": "The Chrome window closed after 24 hours without use",
-      "image": "Last image of the closed window"
-    },
-    "duration": {
-      "minutes": "{{m}} min {{s}} s",
-      "seconds": "{{s}} s"
-    }
+    "closed": { "agent": "{{name}} closed the window", "human": "The Chrome window closed", "idle": "The Chrome window closed after 24 hours without use", "image": "Last image of the closed window" },
+    "duration": { "minutes": "{{m}} min {{s}} s", "seconds": "{{s}} s" }
   },
   "browser": {
     "unifiedEntryLabel": "Browser",
-    "entryState": {
-      "requested": "Waiting for your help",
-      "paused": "You are operating Chrome",
-      "working": "{{name}} is operating Chrome"
-    },
+    "entryState": { "requested": "Waiting for your help", "paused": "You are operating Chrome", "working": "{{name}} is operating Chrome" },
     "agentFallback": "AI",
     "openExternal": "Open in default browser",
     "chromeWindow": {
@@ -5687,12 +5389,7 @@
       "inputFailed": "Couldn't send that to the Chrome window",
       "closeFailed": "Couldn't close the Chrome window",
       "pinFailed": "Couldn't switch windows.",
-      "reasons": {
-        "no-tab": "That tab has already been closed.",
-        "no-window": "This conversation has no Chrome window yet.",
-        "not-watching": "You aren't viewing the browser. Open it again.",
-        "operating": "Can't switch while someone is operating."
-      },
+      "reasons": { "no-tab": "That tab has already been closed.", "no-window": "This conversation has no Chrome window yet.", "not-watching": "You aren't viewing the browser. Open it again.", "operating": "Can't switch while someone is operating." },
       "pickConversation": "Conversation to show",
       "thisConversation": "This conversation",
       "childUntitled": "Child conversation",
@@ -5701,19 +5398,9 @@
       "operateHere": "Operate on this device",
       "operatingOnPc": "Operating on the PC",
       "profileActions": "Chrome profiles",
-      "menu": {
-        "copy": "Copy",
-        "cut": "Cut",
-        "copyLink": "Copy link",
-        "openLink": "Open link",
-        "selectAll": "Select all",
-        "copyFailed": "Couldn't copy"
-      }
+      "menu": { "copy": "Copy", "cut": "Cut", "copyLink": "Copy link", "openLink": "Open link", "selectAll": "Select all", "copyFailed": "Couldn't copy" }
     },
-    "video": {
-      "lag": "The video is lagging",
-      "stale": "Reconnecting"
-    }
+    "video": { "lag": "The video is lagging", "stale": "Reconnecting" }
   },
   "nav": {
     "token": {
@@ -6363,66 +6050,66 @@
       }
     },
     "move": {
-      "toPlus": "Move to Plus",
-      "toPc": "Move to this PC",
-      "moveAllToPc": "Move everything to this PC",
-      "readOnlyUntil": "Read-only · until {date}",
-      "noContract": "No contract",
-      "noContractTitle": "No Pleiad Plus contract",
-      "readOnly": "Read-only",
-      "movingPlus": "Moving to Plus",
-      "movingPc": "Moving to this PC",
-      "donePlus": "Moved to Plus",
-      "donePc": "Moved to this PC",
-      "pages": "Pages",
-      "databases": "Databases",
-      "databaseCount": "{{count}} · {{rows}} rows",
-      "attachments": "Files",
-      "attachmentCount": "{{count}}",
-      "attachmentCountBytes": "{{count}} · {{size}}",
-      "cutRelation": "{{property}} in {{database}}",
-      "cutColumn": "{{property}} in {{database}}",
-      "cutBlock": "{{block}} in {{page}}",
-      "webPublication": "Published to the web",
-      "published": "Published",
-      "sharing": "Sharing",
-      "removed": "Removed",
-      "sharingRemoved": "Sharing that will be removed",
-      "removedThings": "Removed sharing",
-      "removedRelations": "Removed relations ({{count}})",
-      "cutRelationsTitle": "Relations that will be cut ({{count}})",
-      "whatMoves": "What will move",
-      "plusCapacity": "Plus capacity",
-      "after": "After the move",
-      "capacity": "{{used}} / {{limit}}",
-      "short": "{{size}} short",
-      "planManage": "Manage plan",
-      "onlyThisPc": "It will not be saved outside this PC.",
-      "move": "Move",
-      "stop": "Stop",
-      "progress": "{{done}} / {{total}}",
-      "open": "Open",
-      "export": "Export",
-      "moved": "Moved",
-      "failed": "The pages could not be moved",
-      "stopped": "Stopped. The pages are still where they were.",
-      "pageCount": "{{count}} pages",
-      "keptOnPlus": "Copies are still on Plus. Delete the copy you do not need.",
-      "noSharing": "Nothing is shared",
-      "interrupted": "A move stopped half way",
-      "interruptedBody": "{{count}} page(s) stopped half way ({{place}}). Continue it, or put them back where they were.",
-      "resume": "Continue",
-      "giveUp": "Put back",
-      "givenUp": "The pages are back where they were",
-      "anotherRunning": "Another move is running. Try again when it has finished.",
-      "earlierUnfinished": "An earlier move of these pages has not finished. Continue that move or give it up.",
-      "changedWhileMoving": "The pages changed while they were being moved. Move them again.",
-      "givenUpKeptOnPc": "{{count}} page(s) were already gone from Plus, so they are kept on this PC.",
-      "givenUpLeftOnPlus": "{{count}} cop(ies) could not be removed and are still on Plus. Delete the copy you do not need there.",
-      "stopAsked": "Stopping. Please wait until it stops",
-      "stopLate": "It can no longer be stopped. It will finish moving",
-      "stopFailed": "Could not ask it to stop. The move is still running",
-      "exportFailed": "Could not export"
+        "toPlus": "Move to Plus",
+        "toPc": "Move to this PC",
+        "moveAllToPc": "Move everything to this PC",
+        "readOnlyUntil": "Read-only · until {date}",
+        "noContract": "No contract",
+        "noContractTitle": "No Pleiad Plus contract",
+        "readOnly": "Read-only",
+        "movingPlus": "Moving to Plus",
+        "movingPc": "Moving to this PC",
+        "donePlus": "Moved to Plus",
+        "donePc": "Moved to this PC",
+        "pages": "Pages",
+        "databases": "Databases",
+        "databaseCount": "{{count}} · {{rows}} rows",
+        "attachments": "Files",
+        "attachmentCount": "{{count}}",
+        "attachmentCountBytes": "{{count}} · {{size}}",
+        "cutRelation": "{{property}} in {{database}}",
+        "cutColumn": "{{property}} in {{database}}",
+        "cutBlock": "{{block}} in {{page}}",
+        "webPublication": "Published to the web",
+        "published": "Published",
+        "sharing": "Sharing",
+        "removed": "Removed",
+        "sharingRemoved": "Sharing that will be removed",
+        "removedThings": "Removed sharing",
+        "removedRelations": "Removed relations ({{count}})",
+        "cutRelationsTitle": "Relations that will be cut ({{count}})",
+        "whatMoves": "What will move",
+        "plusCapacity": "Plus capacity",
+        "after": "After the move",
+        "capacity": "{{used}} / {{limit}}",
+        "short": "{{size}} short",
+        "planManage": "Manage plan",
+        "onlyThisPc": "It will not be saved outside this PC.",
+        "move": "Move",
+        "stop": "Stop",
+        "progress": "{{done}} / {{total}}",
+        "open": "Open",
+        "export": "Export",
+        "moved": "Moved",
+        "failed": "The pages could not be moved",
+        "stopped": "Stopped. The pages are still where they were.",
+        "pageCount": "{{count}} pages",
+        "keptOnPlus": "Copies are still on Plus. Delete the copy you do not need.",
+        "noSharing": "Nothing is shared",
+        "interrupted": "A move stopped half way",
+        "interruptedBody": "{{count}} page(s) stopped half way ({{place}}). Continue it, or put them back where they were.",
+        "resume": "Continue",
+        "giveUp": "Put back",
+        "givenUp": "The pages are back where they were",
+        "anotherRunning": "Another move is running. Try again when it has finished.",
+        "earlierUnfinished": "An earlier move of these pages has not finished. Continue that move or give it up.",
+        "changedWhileMoving": "The pages changed while they were being moved. Move them again.",
+        "givenUpKeptOnPc": "{{count}} page(s) were already gone from Plus, so they are kept on this PC.",
+        "givenUpLeftOnPlus": "{{count}} cop(ies) could not be removed and are still on Plus. Delete the copy you do not need there.",
+        "stopAsked": "Stopping. Please wait until it stops",
+        "stopLate": "It can no longer be stopped. It will finish moving",
+        "stopFailed": "Could not ask it to stop. The move is still running",
+        "exportFailed": "Could not export"
     },
     "editor": {
       "file": "File",
@@ -6525,7 +6212,8 @@
     "sso": "Sign in with your organization's authentication.",
     "denied": "You can't open this setting. Check your account and workspace permissions.",
     "back": "Back to the app"
-  },
+  }
+,
   "codexCli": {
     "aria": "Codex executable",
     "pathAria": "Codex executable path",

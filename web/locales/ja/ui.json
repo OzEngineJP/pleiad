@@ -110,119 +110,9 @@
     "revokeUnconfirmed": "この PC からログアウトしました。OpenAI でのアクセス失効は確認できませんでした。",
     "pending": "ブラウザーでログインを完了してください。"
   },
-  "todo": {
-    "title": "ToDo",
-    "entry": "ToDo",
-    "entryCount": "ToDo · {{done}}/{{total}} 完了",
-    "view": {
-      "label": "表示",
-      "flow": "フロー",
-      "list": "リスト"
-    },
-    "edit": "編集",
-    "editEnd": "編集を終了",
-    "max": "大きく表示",
-    "restore": "元の大きさに戻す",
-    "close": "閉じる",
-    "empty": "ToDo はありません",
-    "add": "ToDo を追加",
-    "flowLabel": "ToDo のフロー",
-    "zoom": {
-      "label": "表示の大きさ",
-      "in": "拡大",
-      "inTitle": "拡大（+）",
-      "out": "縮小",
-      "outTitle": "縮小（-）",
-      "fit": "全体を表示",
-      "fitTitle": "全体を表示（0）"
-    },
-    "fold": "完了をまとめる",
-    "stack": "完了 {{n}}",
-    "status": {
-      "todo": "未着手",
-      "doing": "進行中",
-      "done": "完了",
-      "wait": "先の作業を待っています"
-    },
-    "markLabel": "{{text}}（{{status}}）",
-    "more": "操作",
-    "menu": {
-      "start": "進行中にする",
-      "reopen": "未着手に戻す",
-      "rename": "名前を変更",
-      "deps": "先に終わらせる作業…",
-      "depsHead": "先に終わらせる作業",
-      "links": "成果物…",
-      "up": "上へ移動",
-      "down": "下へ移動",
-      "remove": "削除",
-      "back": "戻る"
-    },
-    "links": {
-      "title": "成果物",
-      "count": "成果物 {{n}} 件",
-      "missing": "見つかりません",
-      "missingLabel": "{{kind}} {{name}}（見つかりません）",
-      "itemLabel": "{{kind}} {{name}}",
-      "kind": {
-        "file": "ファイル",
-        "dir": "フォルダー",
-        "url": "Web ページ"
-      },
-      "unlink": "外す",
-      "add": "パスまたは URL を追加"
-    },
-    "by": {
-      "done": "{{name}} が完了",
-      "started": "{{name}} が着手",
-      "added": "{{name}} が追加",
-      "links": "{{name}} が成果物を追加",
-      "changed": "{{name}} が変更"
-    },
-    "conflict": "ToDo がほかで変わったので、読み直しました。もう一度操作してください。",
-    "failed": "ToDo を変えられませんでした。読み直しました。",
-    "unseen": "AI の変更あり",
-    "humanWaiting": "人の返事待ち",
-    "child": "子の会話 ↗",
-    "taskIssue": {
-      "failed": "失敗",
-      "cancelled": "取り消し",
-      "interrupted": "中断"
-    },
-    "turn": {
-      "self": "自分の番",
-      "child": "子の作業待ち"
-    },
-    "wake": {
-      "dropped": "予約は実行されませんでした",
-      "actions": "予約の操作",
-      "waiting": "時刻待ち",
-      "cancel": "予約を取り消す",
-      "confirm": "この予約を取り消しますか？",
-      "back": "戻る",
-      "doCancel": "取り消す",
-      "cancelled": "予約を取り消しました",
-      "fired": "{{time}} に実行済み"
-    },
-    "resize": {
-      "width": "ToDo の幅を変更",
-      "height": "ToDo の高さを変更",
-      "both": "ToDo の大きさを変更（幅 {{width}}、高さ {{height}}）"
-    }
-  },
+  "todo": {"title": "ToDo", "entry": "ToDo", "entryCount": "ToDo · {{done}}/{{total}} 完了", "view": {"label": "表示", "flow": "フロー", "list": "リスト"}, "edit": "編集", "editEnd": "編集を終了", "max": "大きく表示", "restore": "元の大きさに戻す", "close": "閉じる", "empty": "ToDo はありません", "add": "ToDo を追加", "flowLabel": "ToDo のフロー", "zoom": {"label": "表示の大きさ", "in": "拡大", "inTitle": "拡大（+）", "out": "縮小", "outTitle": "縮小（-）", "fit": "全体を表示", "fitTitle": "全体を表示（0）"}, "fold": "完了をまとめる", "stack": "完了 {{n}}", "status": {"todo": "未着手", "doing": "進行中", "done": "完了", "wait": "先の作業を待っています"}, "markLabel": "{{text}}（{{status}}）", "more": "操作", "menu": {"start": "進行中にする", "reopen": "未着手に戻す", "rename": "名前を変更", "deps": "先に終わらせる作業…", "depsHead": "先に終わらせる作業", "links": "成果物…", "up": "上へ移動", "down": "下へ移動", "remove": "削除", "back": "戻る"}, "links": {"title": "成果物", "count": "成果物 {{n}} 件", "missing": "見つかりません", "missingLabel": "{{kind}} {{name}}（見つかりません）", "itemLabel": "{{kind}} {{name}}", "kind": {"file": "ファイル", "dir": "フォルダー", "url": "Web ページ"}, "unlink": "外す", "add": "パスまたは URL を追加"}, "by": {"done": "{{name}} が完了", "started": "{{name}} が着手", "added": "{{name}} が追加", "links": "{{name}} が成果物を追加", "changed": "{{name}} が変更"}, "conflict": "ToDo がほかで変わったので、読み直しました。もう一度操作してください。", "failed": "ToDo を変えられませんでした。読み直しました。", "unseen": "AI の変更あり", "humanWaiting": "人の返事待ち", "child": "子の会話 ↗", "taskIssue": {"failed": "失敗", "cancelled": "取り消し", "interrupted": "中断"}, "turn": {"self": "自分の番", "child": "子の作業待ち"}, "wake": {"dropped": "予約は実行されませんでした", "actions": "予約の操作", "waiting": "時刻待ち", "cancel": "予約を取り消す", "confirm": "この予約を取り消しますか？", "back": "戻る", "doCancel": "取り消す", "cancelled": "予約を取り消しました", "fired": "{{time}} に実行済み"}, "resize": {"width": "ToDo の幅を変更", "height": "ToDo の高さを変更", "both": "ToDo の大きさを変更（幅 {{width}}、高さ {{height}}）"}},
   "deletedBotReadOnly": "閲覧用 — この bot は削除されました。続けて送信できません。",
-  "taskChrome": {
-    "view": "Chrome のウィンドウを見る",
-    "close": "子の Chrome のウィンドウを閉じる",
-    "confirmClose": "ウィンドウを閉じる",
-    "confirmHuman": "このウィンドウは引き継ぎ中です。閉じると、操作の途中で終わります。閉じますか？",
-    "confirmWaiting": "このウィンドウは、あなたの操作（ログインなど）を待っています。閉じると、依頼に応えられなくなります。閉じますか？",
-    "unknown": "プロフィール未確認",
-    "running": "作業中",
-    "paused": "引き継ぎ中",
-    "stopped": "停止中",
-    "idle": "待機中"
-  },
+  "taskChrome": { "view": "Chrome のウィンドウを見る", "close": "子の Chrome のウィンドウを閉じる", "confirmClose": "ウィンドウを閉じる", "confirmHuman": "このウィンドウは引き継ぎ中です。閉じると、操作の途中で終わります。閉じますか？", "confirmWaiting": "このウィンドウは、あなたの操作（ログインなど）を待っています。閉じると、依頼に応えられなくなります。閉じますか？", "unknown": "プロフィール未確認", "running": "作業中", "paused": "引き継ぎ中", "stopped": "停止中", "idle": "待機中" },
   "pending": {
     "saveUnknown": "保存できたか確認できませんでした。",
     "moving": "移動中",
@@ -290,7 +180,7 @@
       "moveUpShort": "上へ",
       "moveDownShort": "下へ",
       "close": "閉じる",
-      "accountReach": "アカウントの範囲なので、Plus の同期でほかの PC のエージェントにも届きます",
+            "accountReach": "アカウントの範囲なので、Plus の同期でほかの PC のエージェントにも届きます",
       "hostOnlyInstruction": "この PC だけの指示です。切り替えは「この PC」の範囲で行います",
       "accountUnsupported": "外部 MCP と Hooks は、この PC とフォルダーで設定します",
       "hostOverrideOn": "この PC では入にしています",
@@ -372,8 +262,7 @@
       "notify": "通知",
       "voice": "通話",
       "remote": "この PC への接続",
-      "plus": "Pleiad Plus",
-      "about": "Pleiad について",
+      "plus": "Pleiad Plus",      "about": "Pleiad について",
       "delegation": "委譲",
       "memory": "bot",
       "autoCompaction": "自動圧縮",
@@ -572,153 +461,153 @@
         "switch": "{{name}}：通知"
       }
     },
-    "plus": {
-      "account": "アカウント",
-      "sectionPc": "この PC の接続",
-      "organizationBilling": "組織の使用状況と請求",
-      "signedOut": "ログインしていません",
-      "signIn": "ログイン",
-      "relogin": "もう一度ログインしてください",
-      "signingIn": "ブラウザーでログインしてください",
-      "cancel": "やめる",
-      "signInFailed": "ログインできませんでした",
-      "tryAgain": "もう一度",
-      "providerGoogle": "Google でログイン",
-      "providerApple": "Apple でログイン",
-      "plan": "プラン",
-      "free": "無料",
-      "loading": "読み込んでいます",
-      "loadFailed": "読み込めませんでした",
-      "retry": "再試行",
-      "billing": {
-        "state": "状態",
-        "none": "未契約",
-        "pending": "購入を確認中",
-        "active": "ご利用中",
-        "canceling": "更新停止済み",
-        "past_due": "支払いに失敗しました",
-        "invited": "ご利用中（招待）",
-        "source": "購入元",
-        "web": "Web（Stripe）",
-        "ios": "App Store",
-        "android": "Google Play",
-        "renewsAt": "次回更新日",
-        "endsAt": "利用終了日",
-        "graceEndsAt": "利用猶予の終了",
-        "price": "月額",
-        "monthly": "{{amount}} 円（税込）",
-        "jst": "{{date}}（日本時間）",
-        "hosts": "接続先 PC",
-        "devicesPerHost": "端末",
-        "hostsValue": "{{count}} 台",
-        "devicesValue": "接続先 PC 1 台につき {{count}} 台",
-        "creditsPerMonth": "月間クレジット",
-        "syncBytes": "同期容量",
-        "confirm": "購入状況を確認",
-        "confirmHint": "お支払いが確認できると、Pleiad Plus を利用できます。",
-        "manage": "プラン管理",
-        "paymentWeb": "支払い方法を更新",
-        "paymentStore": "{{store}} で支払いを確認",
-        "manageStore": "{{store}} で管理",
-        "manageWeb": "Web の契約管理",
-        "buyStore": "{{store}} で購入",
-        "restore": "購入を復元",
-        "restoring": "購入を復元中",
-        "restored": "購入を復元しました",
-        "noPurchase": "復元できる購入がありません",
-        "other": "購入は別の Pleiad Plus アカウントに登録されています",
-        "otherHint": "購入時に使った Pleiad Plus アカウントでログインし直してください。",
-        "renewal": "月額・自動更新。更新は {{store}} で停止できます。",
-        "limits": "利用上限",
-        "support": "お問い合わせ",
-        "failed": "購入状況を確認できませんでした。もう一度お試しください。",
+      "plus": {
+        "account": "アカウント",
+        "sectionPc": "この PC の接続",
+        "organizationBilling": "組織の使用状況と請求",
+        "signedOut": "ログインしていません",
+        "signIn": "ログイン",
+        "relogin": "もう一度ログインしてください",
+        "signingIn": "ブラウザーでログインしてください",
+        "cancel": "やめる",
+        "signInFailed": "ログインできませんでした",
+        "tryAgain": "もう一度",
+        "providerGoogle": "Google でログイン",
+        "providerApple": "Apple でログイン",
+        "plan": "プラン",
         "free": "無料",
-        "invitedPlan": "Pleiad Plus（招待）"
+        "loading": "読み込んでいます",
+        "loadFailed": "読み込めませんでした",
+        "retry": "再試行",
+        "billing": {
+          "state": "状態",
+          "none": "未契約",
+          "pending": "購入を確認中",
+          "active": "ご利用中",
+          "canceling": "更新停止済み",
+          "past_due": "支払いに失敗しました",
+          "invited": "ご利用中（招待）",
+          "source": "購入元",
+          "web": "Web（Stripe）",
+          "ios": "App Store",
+          "android": "Google Play",
+          "renewsAt": "次回更新日",
+          "endsAt": "利用終了日",
+          "graceEndsAt": "利用猶予の終了",
+          "price": "月額",
+          "monthly": "{{amount}} 円（税込）",
+          "jst": "{{date}}（日本時間）",
+          "hosts": "接続先 PC",
+          "devicesPerHost": "端末",
+          "hostsValue": "{{count}} 台",
+          "devicesValue": "接続先 PC 1 台につき {{count}} 台",
+          "creditsPerMonth": "月間クレジット",
+          "syncBytes": "同期容量",
+          "confirm": "購入状況を確認",
+          "confirmHint": "お支払いが確認できると、Pleiad Plus を利用できます。",
+          "manage": "プラン管理",
+          "paymentWeb": "支払い方法を更新",
+          "paymentStore": "{{store}} で支払いを確認",
+          "manageStore": "{{store}} で管理",
+          "manageWeb": "Web の契約管理",
+          "buyStore": "{{store}} で購入",
+          "restore": "購入を復元",
+          "restoring": "購入を復元中",
+          "restored": "購入を復元しました",
+          "noPurchase": "復元できる購入がありません",
+          "other": "購入は別の Pleiad Plus アカウントに登録されています",
+          "otherHint": "購入時に使った Pleiad Plus アカウントでログインし直してください。",
+          "renewal": "月額・自動更新。更新は {{store}} で停止できます。",
+          "limits": "利用上限",
+          "support": "お問い合わせ",
+          "failed": "購入状況を確認できませんでした。もう一度お試しください。",
+          "free": "無料",
+          "invitedPlan": "Pleiad Plus（招待）"
+        },
+        "getPlus": "Pleiad Plus にする",
+        "usage": "今月の利用: {{used}} / {{limit}} クレジット（{{date}} に戻ります）",
+        "limitReached": "上限に達しました",
+        "manage": "アカウントを管理",
+        "signOut": "ログアウト",
+        "disabled": "このアカウントは使えなくなっています",
+        "maintenance": "Pleiad Plus はメンテナンス中です",
+        "needsUpdate": "Pleiad を更新してください",
+        "hostTaken": "この PC はほかの Pleiad Plus のアカウントでつないでいます。",
+        "rebind": "つなぎ直す",
+        "rebindConfirm": "この PC の鍵を作り直します。自分の中継サーバーでつないだ端末は、ペアリングし直しになります。",
+        "rebindYes": "作り直す",
+        "hostLimit": "このアカウントの上限に達しています",
+        "autoNotice": "委譲先の自動選択と音声通話に Pleiad Plus を使います",
+        "syncSwitch": "設定と Pleiad の skill を同期する",
+        "syncWhat": "同期するもの",
+        "syncWhatItem": {
+          "settings": "設定（アカウント全体の値。この PC・フォルダーだけの値は除く）",
+          "pleiadSkills": "Pleiad の skill"
+        },
+        "syncOff": "同期を切っています",
+        "syncSynced": "同期済み · {{time}}",
+        "syncPreparing": "準備しています…",
+        "syncPreparingAt": "準備しています · {{time}} に始まります",
+        "syncPreparingRelogin": "続けるには、ログインし直してください。",
+        "syncing": "同期しています…",
+        "syncQuota": "同期の容量の上限に達しました",
+        "syncQuotaUsage": "{{used}} / {{limit}}",
+        "syncQuotaNote": "新しく変えたものは送られません。",
+        "syncFailed": "同期できませんでした",
+        "syncErrUnavailable": "サーバーにつながりません。しばらくして自動でやり直します。",
+        "syncErrRetry": "しばらくして自動でやり直します。",
+        "syncErrOther": "もう一度お試しください。",
+        "syncErrServer": "サーバーの応答を確かめられないため止めています。Pleiad を起動し直すと、もう一度試します。",
+        "paused": "Pleiad Plus が一時的に止まっています（再開を待っています）",
+        "syncPausedNote": "再開したら自動で同期します。",
+        "syncStopped": "同期は止まっています",
+        "syncStoppedDisabled": "このアカウントでは今は同期を使えません。使えるようになると自動で再開します。",
+        "syncStoppedNotPlus": "Pleiad Plus に戻ると自動で再開します。",
+        "syncNow": "今すぐ同期",
+        "syncChangeFailed": "変えられませんでした",
+        "syncUnnamedPc": "名前の無い PC",
+        "syncUnregistered": "この PC の登録が外れているため、同期を止めています",
+        "syncUnregisteredHint": "登録し直すと、自動で再開します。",
+        "syncSharedTo": "{{name}} の同期を許可しました（{{time}}）",
+        "syncWaitApproval": "ほかの PC の許可を待っています",
+        "syncWaitApprovalHint": "{{names}} で Pleiad を開いてください。",
+        "syncApproveOn": "{{name}} の画面で、この数字を確かめて許可してください。",
+        "syncApproveOnAny": "{{names}} の画面で、この数字を確かめて許可してください。",
+        "syncCode": "確認コード",
+        "syncNamesOr": "{{a}} か {{b}}",
+        "syncNamesOrMore": "{{a}}・{{b}} か {{c}}",
+        "syncJoinDenied": "同期が許可されませんでした",
+        "syncJoinDeniedHint": "1 時間たつと、もう一度申し込めます。",
+        "syncRecoveryStop": "止める",
+        "syncRecoveryAlert": "{{name}} が同期を始め直そうとしています",
+        "syncRecoveryAlertHint": "心当たりがなければ止めてください。{{time}} に始め直されます。",
+        "syncRecoveryNote": {
+          "gone": "始め直しは取り消されました。",
+          "stopped": "止めました。",
+          "stopFailed": "止められませんでした。"
+        },
+        "syncRelogin": "ログインし直す",
+        "syncUpdateRequired": "この版の Pleiad では同期を続けられません",
+        "syncUpdateRequiredHint": "Pleiad を新しい版に更新すると、再開します。",
+        "syncRestarted": "{{name}} で同期が始め直されました",
+        "syncRestartedHint": "知らない PC なら押さないでください。",
+        "syncAcceptRestart": "{{name}} と同期する",
+        "syncRestartChanged": "その間にまた始め直されました。表示を確かめてから、もう一度押してください。",
+        "syncApprove": {
+          "mark": "許可を待っている",
+          "title": "「{{name}}」の同期を許可しますか？",
+          "device": "{{os}} · {{version}}",
+          "hint": "{{name}} の画面に同じ数字が出ていることを確かめてから許可してください。",
+          "deny": "許可しない",
+          "approve": "許可する",
+          "changed": "確認コードが変わりました。もう一度見比べてください。",
+          "gone": "申し込みが取り下げられました。",
+          "noKey": "この PC は今は許可できません。同期が終わってから、もう一度開いてください。"
+        },
+        "hostRemoved": "この PC は Pleiad Plus の登録から外されています。",
+        "hostReregister": "この PC を登録し直す",
+        "hostReregistered": "この PC の登録が外れていたので、登録し直しました"
       },
-      "getPlus": "Pleiad Plus にする",
-      "usage": "今月の利用: {{used}} / {{limit}} クレジット（{{date}} に戻ります）",
-      "limitReached": "上限に達しました",
-      "manage": "アカウントを管理",
-      "signOut": "ログアウト",
-      "disabled": "このアカウントは使えなくなっています",
-      "maintenance": "Pleiad Plus はメンテナンス中です",
-      "needsUpdate": "Pleiad を更新してください",
-      "hostTaken": "この PC はほかの Pleiad Plus のアカウントでつないでいます。",
-      "rebind": "つなぎ直す",
-      "rebindConfirm": "この PC の鍵を作り直します。自分の中継サーバーでつないだ端末は、ペアリングし直しになります。",
-      "rebindYes": "作り直す",
-      "hostLimit": "このアカウントの上限に達しています",
-      "autoNotice": "委譲先の自動選択と音声通話に Pleiad Plus を使います",
-      "syncSwitch": "設定と Pleiad の skill を同期する",
-      "syncWhat": "同期するもの",
-      "syncWhatItem": {
-        "settings": "設定（アカウント全体の値。この PC・フォルダーだけの値は除く）",
-        "pleiadSkills": "Pleiad の skill"
-      },
-      "syncOff": "同期を切っています",
-      "syncSynced": "同期済み · {{time}}",
-      "syncPreparing": "準備しています…",
-      "syncPreparingAt": "準備しています · {{time}} に始まります",
-      "syncPreparingRelogin": "続けるには、ログインし直してください。",
-      "syncing": "同期しています…",
-      "syncQuota": "同期の容量の上限に達しました",
-      "syncQuotaUsage": "{{used}} / {{limit}}",
-      "syncQuotaNote": "新しく変えたものは送られません。",
-      "syncFailed": "同期できませんでした",
-      "syncErrUnavailable": "サーバーにつながりません。しばらくして自動でやり直します。",
-      "syncErrRetry": "しばらくして自動でやり直します。",
-      "syncErrOther": "もう一度お試しください。",
-      "syncErrServer": "サーバーの応答を確かめられないため止めています。Pleiad を起動し直すと、もう一度試します。",
-      "paused": "Pleiad Plus が一時的に止まっています（再開を待っています）",
-      "syncPausedNote": "再開したら自動で同期します。",
-      "syncStopped": "同期は止まっています",
-      "syncStoppedDisabled": "このアカウントでは今は同期を使えません。使えるようになると自動で再開します。",
-      "syncStoppedNotPlus": "Pleiad Plus に戻ると自動で再開します。",
-      "syncNow": "今すぐ同期",
-      "syncChangeFailed": "変えられませんでした",
-      "syncUnnamedPc": "名前の無い PC",
-      "syncUnregistered": "この PC の登録が外れているため、同期を止めています",
-      "syncUnregisteredHint": "登録し直すと、自動で再開します。",
-      "syncSharedTo": "{{name}} の同期を許可しました（{{time}}）",
-      "syncWaitApproval": "ほかの PC の許可を待っています",
-      "syncWaitApprovalHint": "{{names}} で Pleiad を開いてください。",
-      "syncApproveOn": "{{name}} の画面で、この数字を確かめて許可してください。",
-      "syncApproveOnAny": "{{names}} の画面で、この数字を確かめて許可してください。",
-      "syncCode": "確認コード",
-      "syncNamesOr": "{{a}} か {{b}}",
-      "syncNamesOrMore": "{{a}}・{{b}} か {{c}}",
-      "syncJoinDenied": "同期が許可されませんでした",
-      "syncJoinDeniedHint": "1 時間たつと、もう一度申し込めます。",
-      "syncRecoveryStop": "止める",
-      "syncRecoveryAlert": "{{name}} が同期を始め直そうとしています",
-      "syncRecoveryAlertHint": "心当たりがなければ止めてください。{{time}} に始め直されます。",
-      "syncRecoveryNote": {
-        "gone": "始め直しは取り消されました。",
-        "stopped": "止めました。",
-        "stopFailed": "止められませんでした。"
-      },
-      "syncRelogin": "ログインし直す",
-      "syncUpdateRequired": "この版の Pleiad では同期を続けられません",
-      "syncUpdateRequiredHint": "Pleiad を新しい版に更新すると、再開します。",
-      "syncRestarted": "{{name}} で同期が始め直されました",
-      "syncRestartedHint": "知らない PC なら押さないでください。",
-      "syncAcceptRestart": "{{name}} と同期する",
-      "syncRestartChanged": "その間にまた始め直されました。表示を確かめてから、もう一度押してください。",
-      "syncApprove": {
-        "mark": "許可を待っている",
-        "title": "「{{name}}」の同期を許可しますか？",
-        "device": "{{os}} · {{version}}",
-        "hint": "{{name}} の画面に同じ数字が出ていることを確かめてから許可してください。",
-        "deny": "許可しない",
-        "approve": "許可する",
-        "changed": "確認コードが変わりました。もう一度見比べてください。",
-        "gone": "申し込みが取り下げられました。",
-        "noKey": "この PC は今は許可できません。同期が終わってから、もう一度開いてください。"
-      },
-      "hostRemoved": "この PC は Pleiad Plus の登録から外されています。",
-      "hostReregister": "この PC を登録し直す",
-      "hostReregistered": "この PC の登録が外れていたので、登録し直しました"
-    },
     "remote": {
       "allow": "この PC への接続を許可",
       "relays": {
@@ -919,11 +808,7 @@
       },
       "fullAccess": "つないだ端末は、この PC でできることがすべてできます"
     },
-    "accessLevel": {
-      "always": "常に許可",
-      "ask": "確認する",
-      "off": "使用しない"
-    },
+    "accessLevel": { "always": "常に許可", "ask": "確認する", "off": "使用しない" },
     "operationAccess": {
       "addSite": "＋ サイトを追加",
       "addSiteTitle": "サイトを追加",
@@ -1057,26 +942,11 @@
       "removeApp": "「{{name}}」を常に許可から消す",
       "forbiddenTitle": "操作できないアプリ",
       "forbidden": {
-        "terminal": {
-          "name": "ターミナル",
-          "apps": "Windows Terminal、PowerShell、コマンド プロンプト、WSL、Git Bash ほか"
-        },
-        "password": {
-          "name": "パスワード管理",
-          "apps": "1Password、Bitwarden、KeePass、LastPass ほか"
-        },
-        "security": {
-          "name": "セキュリティ",
-          "apps": "Windows セキュリティ、ウイルス対策ソフト"
-        },
-        "system": {
-          "name": "Windows の内部",
-          "apps": "ロック画面、スタート、検索、ユーザー アカウント制御"
-        },
-        "agent": {
-          "name": "エージェント自身",
-          "apps": "Claude、Codex、ChatGPT、Antigravity"
-        }
+        "terminal": { "name": "ターミナル", "apps": "Windows Terminal、PowerShell、コマンド プロンプト、WSL、Git Bash ほか" },
+        "password": { "name": "パスワード管理", "apps": "1Password、Bitwarden、KeePass、LastPass ほか" },
+        "security": { "name": "セキュリティ", "apps": "Windows セキュリティ、ウイルス対策ソフト" },
+        "system": { "name": "Windows の内部", "apps": "ロック画面、スタート、検索、ユーザー アカウント制御" },
+        "agent": { "name": "エージェント自身", "apps": "Claude、Codex、ChatGPT、Antigravity" }
       },
       "unsupported": {
         "desktop": "デスクトップ版の Pleiad で使えます。この起動では PC のアプリを操作できません。",
@@ -1100,12 +970,7 @@
     "preparing": "送信準備中",
     "connectingMcp": "外部 MCP に接続中 {{current}}/{{total}}",
     "mcpStarting": "{{name}} を起動しています",
-    "tool": {
-      "run": "実行中",
-      "read": "読み込み中",
-      "search": "検索中",
-      "write": "書き込み中"
-    },
+    "tool": { "run": "実行中", "read": "読み込み中", "search": "検索中", "write": "書き込み中" },
     "toolsMore": "ほか {{count}} 件",
     "toolsLess": "閉じる",
     "thinking": "考えている",
@@ -1137,47 +1002,7 @@
     "bgSpoken": "バックグラウンド: {{items}}。一覧を開く",
     "bgEndedSpoken": "バックグラウンド: 完了 {{n}}。一覧を開く"
   },
-  "conn": {
-    "toggle": "接続先",
-    "count": "接続先 {{n}}",
-    "needFix": "⚠ 対応が要る接続先 {{n}}",
-    "cliLogin": "CLI のログイン",
-    "isDefault": "· 新しい会話の既定",
-    "makeDefault": "既定にする",
-    "login": "ログインする",
-    "relogin": "ログインし直す",
-    "logout": "ログアウト",
-    "logoutGuide": "外すには、端末で次のコマンドを実行します",
-    "logoutElsewhere": "外すには、{{agent}} の CLI 側でログアウトします（Pleiad からは外せません）",
-    "check": "接続を確認",
-    "edit": "編集",
-    "delete": "削除",
-    "cancel": "やめる",
-    "official": "公式",
-    "officialAs": "公式 · {{email}}",
-    "signedIn": "公式 · ログイン済み",
-    "signedOut": "公式 · ⚠ ログインしていません",
-    "expired": "公式 · ⚠ ログインの期限が切れています",
-    "pending": "公式 · ログインを待っています",
-    "compatLine": "{{kind}} · {{host}} · {{check}}",
-    "add": "＋ 接続先を追加",
-    "kindTitle": "接続先の種類",
-    "kindOfficial": "公式",
-    "kindCompat": "互換（{{kind}}）",
-    "officialPreset": "公式のアカウント",
-    "officialHint": "{{agent}} にログインして足す",
-    "envKey": "⚠ 環境変数 ANTHROPIC_API_KEY があるため、どの接続先でもそのキーが使われます。",
-    "logoutConfirm": {
-      "antigravity": "Antigravity からログアウトしますか？この PC の Antigravity のアプリと、端末の agy もログアウトします。"
-    },
-    "confirmDelete": "「{{name}}」を削除しますか？この接続先を選んでいる会話は、選び直すまで送れません。",
-    "keyAlsoDeleted": "保存したキーも消えます。",
-    "loggedInNote": "ログインしました。入力欄でこの接続先を選べます。",
-    "defaultFailed": "既定にできませんでした: {{error}}",
-    "subSignedOut": "⚠ ログインしていません",
-    "subFailed": "{{kind}} · ⚠ 確認に失敗",
-    "endpointDefault": "接続先の既定"
-  },
+  "conn": {"toggle": "接続先", "count": "接続先 {{n}}", "needFix": "⚠ 対応が要る接続先 {{n}}", "cliLogin": "CLI のログイン", "isDefault": "· 新しい会話の既定", "makeDefault": "既定にする", "login": "ログインする", "relogin": "ログインし直す", "logout": "ログアウト", "logoutGuide": "外すには、端末で次のコマンドを実行します", "logoutElsewhere": "外すには、{{agent}} の CLI 側でログアウトします（Pleiad からは外せません）", "check": "接続を確認", "edit": "編集", "delete": "削除", "cancel": "やめる", "official": "公式", "officialAs": "公式 · {{email}}", "signedIn": "公式 · ログイン済み", "signedOut": "公式 · ⚠ ログインしていません", "expired": "公式 · ⚠ ログインの期限が切れています", "pending": "公式 · ログインを待っています", "compatLine": "{{kind}} · {{host}} · {{check}}", "add": "＋ 接続先を追加", "kindTitle": "接続先の種類", "kindOfficial": "公式", "kindCompat": "互換（{{kind}}）", "officialPreset": "公式のアカウント", "officialHint": "{{agent}} にログインして足す", "envKey": "⚠ 環境変数 ANTHROPIC_API_KEY があるため、どの接続先でもそのキーが使われます。", "logoutConfirm": {"antigravity": "Antigravity からログアウトしますか？この PC の Antigravity のアプリと、端末の agy もログアウトします。"}, "confirmDelete": "「{{name}}」を削除しますか？この接続先を選んでいる会話は、選び直すまで送れません。", "keyAlsoDeleted": "保存したキーも消えます。", "loggedInNote": "ログインしました。入力欄でこの接続先を選べます。", "defaultFailed": "既定にできませんでした: {{error}}", "subSignedOut": "⚠ ログインしていません", "subFailed": "{{kind}} · ⚠ 確認に失敗", "endpointDefault": "接続先の既定"},
   "compat": {
     "kind": {
       "anthropic": "Anthropic 互換",
@@ -1364,17 +1189,8 @@
     "prs": {
       "group": "この会話の PR",
       "sep": "、",
-      "state": {
-        "open": "オープン",
-        "draft": "ドラフト",
-        "merged": "マージ済み",
-        "closed": "クローズ"
-      },
-      "check": {
-        "pass": "チェック通過",
-        "fail": "チェック失敗",
-        "pending": "チェック中"
-      },
+      "state": { "open": "オープン", "draft": "ドラフト", "merged": "マージ済み", "closed": "クローズ" },
+      "check": { "pass": "チェック通過", "fail": "チェック失敗", "pending": "チェック中" },
       "child": "子の会話で作成",
       "titleChild": "PR #{{number}} をブラウザーで開く（子の会話で作成）",
       "more_other": "ほか {{count}} 件",
@@ -1833,11 +1649,7 @@
       "open": "開く",
       "openAria": "{{name}} の {{line}} 行目を開く",
       "more_other": "ほか {{count}} 件",
-      "scope": {
-        "user": "ユーザー",
-        "dir": "この場所",
-        "extra": "追加した場所"
-      }
+      "scope": { "user": "ユーザー", "dir": "この場所", "extra": "追加した場所" }
     },
     "changed": {
       "title_other": "開始後に {{count}} 件変わりました",
@@ -2372,16 +2184,16 @@
       "allow": "許可",
       "done": "承認",
       "relay": {
-        "host": "⇄ {{host}}",
-        "offline": "{{host}} がオフラインのため、答えを送れません。つながり直すと送れます。",
-        "answeredByHost": "{{host}} で{{what}} · {{time}}",
-        "answeredByDevice": "{{device}} で{{what}} · {{time}}",
-        "hostOnly": "この承認はホストの画面で答えます。ホストの画面で答えてください。",
-        "hostOnlyDesktop": "この承認はホストの画面で答えます。ホストの画面で答えてください（「詳細を見る」→「ホストで開く」からも開けます）。",
-        "answered": "答えた",
-        "hostOffline": "ホストがオフライン",
-        "viewDetail": "詳細を見る",
-        "hostCanAnswer": "依頼元の会話（⇄ {{device}}）でも答えられます"
+      "host": "⇄ {{host}}",
+      "offline": "{{host}} がオフラインのため、答えを送れません。つながり直すと送れます。",
+      "answeredByHost": "{{host}} で{{what}} · {{time}}",
+      "answeredByDevice": "{{device}} で{{what}} · {{time}}",
+      "hostOnly": "この承認はホストの画面で答えます。ホストの画面で答えてください。",
+      "hostOnlyDesktop": "この承認はホストの画面で答えます。ホストの画面で答えてください（「詳細を見る」→「ホストで開く」からも開けます）。",
+      "answered": "答えた",
+      "hostOffline": "ホストがオフライン",
+      "viewDetail": "詳細を見る",
+      "hostCanAnswer": "依頼元の会話（⇄ {{device}}）でも答えられます"
       },
       "allowedAlways": "常に許可した",
       "allowed": "許可した",
@@ -3134,10 +2946,10 @@
     "titleSuggestFailed": "タイトルを考えられなかった: {{error}}",
     "more": "この会話の操作",
     "remoteOrigin": {
-      "badge": "⇄ {{device}} の AI から",
-      "request": "依頼元の会話「{{title}}」",
-      "modeIs": "承認モード {{mode}}（依頼元に合わせた）",
-      "mode": "承認モードは依頼元に合わせた"
+    "badge": "⇄ {{device}} の AI から",
+    "request": "依頼元の会話「{{title}}」",
+    "modeIs": "承認モード {{mode}}（依頼元に合わせた）",
+    "mode": "承認モードは依頼元に合わせた"
     },
     "origin": {
       "place": {
@@ -3231,34 +3043,13 @@
     "remotePaused": "Pleiad Plus が一時的に止まっています（再開を待っています）",
     "remoteStop": {
       "back": "ホストの一覧へ",
-      "revoked": {
-        "title": "この端末はホストで取り消されました",
-        "body": "ホストの一覧に戻ると、承認を頼み直せます。"
-      },
-      "reapprove": {
-        "title": "ホストでもう一度の許可が要ります",
-        "body": "ホストの一覧に戻ってこの PC を選び、PC の画面で許可してください。"
-      },
-      "removed": {
-        "title": "この PC は Pleiad Plus のアカウントから外されています",
-        "body": "その PC の 設定 › Pleiad Plus で「この PC を登録し直す」を押すと、またつなげます。"
-      },
-      "blocked": {
-        "title": "このアカウントでは公式の中継を使えません",
-        "body": "Pleiad Plus のアカウントの状態を確かめてください。"
-      },
-      "limit": {
-        "title": "このアカウントの上限に達しています",
-        "body": "使っていない端末や PC を外すと、またつなげます。"
-      },
-      "update": {
-        "title": "この版の Pleiad では公式の中継を使えません",
-        "body": "Pleiad を更新してください。"
-      },
-      "signed-out": {
-        "title": "Pleiad Plus からログアウトしています",
-        "body": "ホストの一覧に戻って、ログインし直してください。"
-      }
+      "revoked": { "title": "この端末はホストで取り消されました", "body": "ホストの一覧に戻ると、承認を頼み直せます。" },
+      "reapprove": { "title": "ホストでもう一度の許可が要ります", "body": "ホストの一覧に戻ってこの PC を選び、PC の画面で許可してください。" },
+      "removed": { "title": "この PC は Pleiad Plus のアカウントから外されています", "body": "その PC の 設定 › Pleiad Plus で「この PC を登録し直す」を押すと、またつなげます。" },
+      "blocked": { "title": "このアカウントでは公式の中継を使えません", "body": "Pleiad Plus のアカウントの状態を確かめてください。" },
+      "limit": { "title": "このアカウントの上限に達しています", "body": "使っていない端末や PC を外すと、またつなげます。" },
+      "update": { "title": "この版の Pleiad では公式の中継を使えません", "body": "Pleiad を更新してください。" },
+      "signed-out": { "title": "Pleiad Plus からログアウトしています", "body": "ホストの一覧に戻って、ログインし直してください。" }
     },
     "authStale": {
       "title": "このページの認証が古いため、接続できません。",
@@ -3269,97 +3060,26 @@
       "unreachable": "{{time}} に確認しました。サーバーに接続できませんでした。"
     },
     "hostNotice": {
-      "starting": {
-        "title": "クラウドのホストを起動しています…"
-      },
-      "connecting": {
-        "title": "つないでいます…"
-      },
-      "stopped": {
-        "title": "クラウドのホストが止まっています",
-        "body": "送ると起動します。過去の会話を読むときは、先に「起動する」を押してください。",
-        "action": "起動する"
-      },
-      "capacity": {
-        "title": "いまクラウドのホストを起動できません",
-        "body": "空きがありません。しばらくしてから、もう一度起動してください。",
-        "action": "もう一度起動する"
-      },
-      "credit": {
-        "title": "クラウドのホストを起動できません",
-        "body": "この組織のクレジットが足りません。組織の管理者に、クレジットの追加を頼んでください。",
-        "action": "もう一度起動する"
-      },
-      "hostLimit": {
-        "title": "クラウドのホストを起動できません",
-        "body": "この組織で同時に使えるホストの数に達しています。使っていないホストを止めてから、もう一度起動してください。",
-        "action": "もう一度起動する"
-      },
-      "cloudOff": {
-        "title": "クラウドのホストが止まっています",
-        "body": "このアカウントでは、クラウドのホストを起動できません。許可した PC がないため、PC で Pleiad を開いてこのアカウントにログインしてください。"
-      },
-      "cloudPending": {
-        "title": "このアカウントでは、クラウドのホストをまだ使えません",
-        "body": "許可した PC がないため、PC で Pleiad を開いてこのアカウントにログインしてください。クラウドが使えるようになるまで待つこともできます。",
-        "action": "もう一度確かめる"
-      },
-      "pickPc": {
-        "title": "使う PC を選んでください",
-        "body": "クラウドのホストを使えないため、許可済みの PC で開きます。"
-      },
-      "unavailable": {
-        "title": "クラウドのホストにつながりません",
-        "body": "起動の準備が整っていません。しばらくしてから、もう一度つないでください。",
-        "action": "もう一度つなぐ"
-      },
-      "noHost": {
-        "title": "使えるホストがありません",
-        "body": "Pleiad を入れた PC でこのアカウントにログインし、設定 › リモートの「ほかの端末からの操作を許可する」をオンにすると、ここから使えます。",
-        "action": "もう一度確かめる"
-      },
-      "hostOffline": {
-        "title": "この PC の Pleiad が起動していません",
-        "body": "PC で Pleiad を開くと、自動でつながります。",
-        "action": "今すぐ確かめる"
-      },
-      "approve": {
-        "title": "PC「{{host}}」で、このブラウザーの許可が要ります",
-        "body": "「PC に許可を頼む」を押すと、その PC の画面に許可の窓と確認コードが出ます。PC で「許可する」を押してください。",
-        "action": "PC に許可を頼む"
-      },
-      "approving": {
-        "title": "PC「{{host}}」の画面で許可してください",
-        "body": "PC の窓の確認コードが {{code}} なら、「許可する」を押してください。許可されると自動でつながります。"
-      },
-      "error": {
-        "title": "つなげませんでした",
-        "body": "ネットワークか Pleiad Plus の状態を確かめて、もう一度つないでください。",
-        "action": "もう一度つなぐ"
-      },
-      "closed": {
-        "title": "接続が止まりました",
-        "body": "もう一度つなぐと、続きから使えます。",
-        "action": "もう一度つなぐ"
-      },
-      "updatePc": {
-        "title": "PC「{{host}}」の Pleiad を更新してください",
-        "body": "この PC の Pleiad は古い版のため、ブラウザーから開けません。PC で Pleiad を最新の版に更新すると、ここからつながります。",
-        "action": "もう一度確かめる"
-      },
-      "hostRemoved": {
-        "title": "このホストはワークスペースから外されました",
-        "body": "実行中の作業は止まりました。続きが要るときは、ワークスペースの管理者に確かめてください。"
-      },
-      "hostUnavailable": {
-        "title": "このホストは今は使えません",
-        "body": "ワークスペースには残っています。ホストの更新・共有の設定・利用権を、持ち主かワークスペースの管理者に確かめてください。実行中の作業は止まりました。",
-        "action": "もう一度確かめる"
-      },
-      "workspaceMissing": {
-        "title": "指定したワークスペースを使えません",
-        "body": "URL のワークスペースが、このアカウントにありません。URL の ?workspace= を外すか、使えるワークスペースの名前に直してください。"
-      }
+      "starting": { "title": "クラウドのホストを起動しています…" },
+      "connecting": { "title": "つないでいます…" },
+      "stopped": { "title": "クラウドのホストが止まっています", "body": "送ると起動します。過去の会話を読むときは、先に「起動する」を押してください。", "action": "起動する" },
+      "capacity": { "title": "いまクラウドのホストを起動できません", "body": "空きがありません。しばらくしてから、もう一度起動してください。", "action": "もう一度起動する" },
+      "credit": { "title": "クラウドのホストを起動できません", "body": "この組織のクレジットが足りません。組織の管理者に、クレジットの追加を頼んでください。", "action": "もう一度起動する" },
+      "hostLimit": { "title": "クラウドのホストを起動できません", "body": "この組織で同時に使えるホストの数に達しています。使っていないホストを止めてから、もう一度起動してください。", "action": "もう一度起動する" },
+      "cloudOff": { "title": "クラウドのホストが止まっています", "body": "このアカウントでは、クラウドのホストを起動できません。許可した PC がないため、PC で Pleiad を開いてこのアカウントにログインしてください。" },
+      "cloudPending": { "title": "このアカウントでは、クラウドのホストをまだ使えません", "body": "許可した PC がないため、PC で Pleiad を開いてこのアカウントにログインしてください。クラウドが使えるようになるまで待つこともできます。", "action": "もう一度確かめる" },
+      "pickPc": { "title": "使う PC を選んでください", "body": "クラウドのホストを使えないため、許可済みの PC で開きます。" },
+      "unavailable": { "title": "クラウドのホストにつながりません", "body": "起動の準備が整っていません。しばらくしてから、もう一度つないでください。", "action": "もう一度つなぐ" },
+      "noHost": { "title": "使えるホストがありません", "body": "Pleiad を入れた PC でこのアカウントにログインし、設定 › リモートの「ほかの端末からの操作を許可する」をオンにすると、ここから使えます。", "action": "もう一度確かめる" },
+      "hostOffline": { "title": "この PC の Pleiad が起動していません", "body": "PC で Pleiad を開くと、自動でつながります。", "action": "今すぐ確かめる" },
+      "approve": { "title": "PC「{{host}}」で、このブラウザーの許可が要ります", "body": "「PC に許可を頼む」を押すと、その PC の画面に許可の窓と確認コードが出ます。PC で「許可する」を押してください。", "action": "PC に許可を頼む" },
+      "approving": { "title": "PC「{{host}}」の画面で許可してください", "body": "PC の窓の確認コードが {{code}} なら、「許可する」を押してください。許可されると自動でつながります。" },
+      "error": { "title": "つなげませんでした", "body": "ネットワークか Pleiad Plus の状態を確かめて、もう一度つないでください。", "action": "もう一度つなぐ" },
+      "closed": { "title": "接続が止まりました", "body": "もう一度つなぐと、続きから使えます。", "action": "もう一度つなぐ" },
+      "updatePc": { "title": "PC「{{host}}」の Pleiad を更新してください", "body": "この PC の Pleiad は古い版のため、ブラウザーから開けません。PC で Pleiad を最新の版に更新すると、ここからつながります。", "action": "もう一度確かめる" },
+      "hostRemoved": { "title": "このホストはワークスペースから外されました", "body": "実行中の作業は止まりました。続きが要るときは、ワークスペースの管理者に確かめてください。" },
+      "hostUnavailable": { "title": "このホストは今は使えません", "body": "ワークスペースには残っています。ホストの更新・共有の設定・利用権を、持ち主かワークスペースの管理者に確かめてください。実行中の作業は止まりました。", "action": "もう一度確かめる" },
+      "workspaceMissing": { "title": "指定したワークスペースを使えません", "body": "URL のワークスペースが、このアカウントにありません。URL の ?workspace= を外すか、使えるワークスペースの名前に直してください。" }
     },
     "openSidebarTitle": "サイドバーを開く（{{key}}）",
     "openSidebar": "サイドバーを開く",
@@ -3773,11 +3493,7 @@
     }
   },
   "composer": {
-    "autoPick": {
-      "label": "エージェントとモデルを自動で選ぶ",
-      "value": "自動で選択",
-      "chip": "自動"
-    },
+    "autoPick": { "label": "エージェントとモデルを自動で選ぶ", "value": "自動で選択", "chip": "自動" },
     "destination": {
       "sentAria": "モデル: {{backend}} · {{model}}{{effort}}",
       "botAria": "Bot とモデル: {{name}}（{{backend}} · {{model}}{{effort}}）",
@@ -4038,7 +3754,7 @@
     "meter": "{{label}}の使用率",
     "resetsAt": "リセット: {{when}}",
     "resetsUnknown": "リセット日時: 不明",
-    "staleValue": "読めなかったため、{{when}}の値を出しています。",
+        "staleValue": "読めなかったため、{{when}}の値を出しています。",
     "held": {
       "until": "{{slot}}: 短い間隔の上限で止まっています。{{time}} に解除の見込みです",
       "unknown": "{{slot}}: 上限で止まっています。解除の時刻は分からないため、{{time}} まで委譲の自動の振り分けで選びません",
@@ -5058,26 +4774,26 @@
       "update": "更新のため中断",
       "quit": "終了のため中断",
       "restart": "再起動で中断",
-      "hostAway": "接続が切れて中断",
-      "limit": "上限のため中断",
-      "auth": "ログイン切れ",
-      "hostRemoved": "ホストが外されて停止"
+        "hostAway": "接続が切れて中断",
+        "limit": "上限のため中断",
+        "auth": "ログイン切れ",
+        "hostRemoved": "ホストが外されて停止"
     },
     "line": {
       "user": "中断しました",
       "update": "Pleiad の更新のため中断しました",
       "quit": "Pleiad の終了のため中断しました",
       "restart": "Pleiad が再起動したため中断しました",
-      "hostAway": "接続が切れたため中断しました",
-      "limit": "使用量の上限に達したため中断しました",
-      "auth": "ログインが切れたため止まりました",
-      "hostRemoved": "ホストが外されたため止まりました"
+        "hostAway": "接続が切れたため中断しました",
+        "limit": "使用量の上限に達したため中断しました",
+        "auth": "ログインが切れたため止まりました",
+        "hostRemoved": "ホストが外されたため止まりました"
     },
-    "resume": "再開",
-    "limitResetAt": "{{time}} に解除",
-    "limitResetUnknown": "解除時刻は分かりません",
-    "limitHead": "{{line}}（{{scope}}）",
-    "limitWindowFiveHour": "5 時間枠",
+      "resume": "再開",
+      "limitResetAt": "{{time}} に解除",
+      "limitResetUnknown": "解除時刻は分かりません",
+      "limitHead": "{{line}}（{{scope}}）",
+      "limitWindowFiveHour": "5 時間枠",
     "resumeOutbox_other": "保留中の {{count}} 件を送って再開",
     "resumeNoteHeld_other": "送ると、保留中の {{count}} 件の後にこの指示で続けます",
     "placeholder": "指示を変えて続ける…",
@@ -5533,28 +5249,14 @@
     "resume": "AI に戻す",
     "failed": "操作できませんでした",
     "banner": "一時停止中 · あなたが Chrome で操作しています",
-    "error": {
-      "concealFailed": "ウィンドウを隠せなかったので、一時停止のままです。もう一度「AI に戻す」を押してください"
-    },
+    "error": { "concealFailed": "ウィンドウを隠せなかったので、一時停止のままです。もう一度「AI に戻す」を押してください" },
     "handover": "あなたが引き継ぎ · AI に戻しました · {{duration}}",
-    "closed": {
-      "agent": "{{name}} がウィンドウを閉じました",
-      "human": "Chrome のウィンドウが閉じました",
-      "idle": "24 時間使われなかったので Chrome のウィンドウを閉じました",
-      "image": "閉じたウィンドウの最後の画面"
-    },
-    "duration": {
-      "minutes": "{{m}} 分 {{s}} 秒",
-      "seconds": "{{s}} 秒"
-    }
+    "closed": { "agent": "{{name}} がウィンドウを閉じました", "human": "Chrome のウィンドウが閉じました", "idle": "24 時間使われなかったので Chrome のウィンドウを閉じました", "image": "閉じたウィンドウの最後の画面" },
+    "duration": { "minutes": "{{m}} 分 {{s}} 秒", "seconds": "{{s}} 秒" }
   },
   "browser": {
     "unifiedEntryLabel": "ブラウザー",
-    "entryState": {
-      "requested": "あなたへの依頼待ち",
-      "paused": "あなたが Chrome を操作中",
-      "working": "{{name}} が Chrome を操作中"
-    },
+    "entryState": { "requested": "あなたへの依頼待ち", "paused": "あなたが Chrome を操作中", "working": "{{name}} が Chrome を操作中" },
     "agentFallback": "AI",
     "openExternal": "既定のブラウザーで開く",
     "chromeWindow": {
@@ -5566,12 +5268,7 @@
       "inputFailed": "Chrome のウィンドウへ送れませんでした",
       "closeFailed": "Chrome のウィンドウを閉じられませんでした",
       "pinFailed": "ウィンドウを切り替えられませんでした。",
-      "reasons": {
-        "no-tab": "そのタブはもう閉じられています。",
-        "no-window": "この会話にはまだ Chrome のウィンドウがありません。",
-        "not-watching": "ブラウザーを見ていません。開き直してください。",
-        "operating": "操作している間は切り替えられません。"
-      },
+      "reasons": { "no-tab": "そのタブはもう閉じられています。", "no-window": "この会話にはまだ Chrome のウィンドウがありません。", "not-watching": "ブラウザーを見ていません。開き直してください。", "operating": "操作している間は切り替えられません。" },
       "pickConversation": "表示する会話",
       "thisConversation": "この会話",
       "childUntitled": "子の会話",
@@ -5580,19 +5277,9 @@
       "operateHere": "この端末で操作する",
       "operatingOnPc": "PC で操作中",
       "profileActions": "Chrome のプロフィール",
-      "menu": {
-        "copy": "コピー",
-        "cut": "切り取り",
-        "copyLink": "リンクをコピー",
-        "openLink": "リンクを開く",
-        "selectAll": "すべて選択",
-        "copyFailed": "コピーできませんでした"
-      }
+      "menu": { "copy": "コピー", "cut": "切り取り", "copyLink": "リンクをコピー", "openLink": "リンクを開く", "selectAll": "すべて選択", "copyFailed": "コピーできませんでした" }
     },
-    "video": {
-      "lag": "映像が遅れています",
-      "stale": "つなぎ直しています"
-    }
+    "video": { "lag": "映像が遅れています", "stale": "つなぎ直しています" }
   },
   "nav": {
     "token": {
@@ -6241,66 +5928,66 @@
       }
     },
     "move": {
-      "toPlus": "Plus に移す",
-      "toPc": "この PC に移す",
-      "moveAllToPc": "すべてこの PC に移す",
-      "readOnlyUntil": "読み取りのみ · {date}まで",
-      "noContract": "契約がありません",
-      "noContractTitle": "Pleiad Plus の契約がありません",
-      "readOnly": "読み取りのみ",
-      "movingPlus": "Plus に移しています",
-      "movingPc": "この PC に移しています",
-      "donePlus": "Plus への移動が終わりました",
-      "donePc": "この PC への移動が終わりました",
-      "pages": "ページ",
-      "databases": "データベース",
-      "databaseCount": "{{count}} 件・{{rows}} 行",
-      "attachments": "ファイル",
-      "attachmentCount": "{{count}} 件",
-      "attachmentCountBytes": "{{count}} 件・{{size}}",
-      "cutRelation": "{{database}} の「{{property}}」",
-      "cutColumn": "{{database}} の「{{property}}」",
-      "cutBlock": "{{page}} の「{{block}}」",
-      "webPublication": "ウェブに公開",
-      "published": "公開中",
-      "sharing": "共有",
-      "removed": "外れます",
-      "sharingRemoved": "外れる共有",
-      "removedThings": "外れたもの",
-      "removedRelations": "外れた関連（{{count}}）",
-      "cutRelationsTitle": "切れる関連（{{count}}）",
-      "whatMoves": "移すもの",
-      "plusCapacity": "Plus の容量",
-      "after": "移した後",
-      "capacity": "{{used}} / {{limit}}",
-      "short": "{{size}} 足りません",
-      "planManage": "プラン管理",
-      "onlyThisPc": "この PC の外には保存されません",
-      "move": "移す",
-      "stop": "中止",
-      "progress": "{{done}} / {{total}}",
-      "open": "開く",
-      "export": "書き出す",
-      "moved": "移したもの",
-      "failed": "移せませんでした",
-      "stopped": "中止しました。ページは元の場所に残っています",
-      "pageCount": "{{count}} 件のページ",
-      "keptOnPlus": "Plus にもコピーが残っています。不要な方を消してください。",
-      "noSharing": "共有はありません",
-      "interrupted": "途中で止まった移動があります",
-      "interruptedBody": "{{count}} 件のページの移動（{{place}}）が途中で止まっています。続けるか、元の場所に戻してください。",
-      "resume": "続ける",
-      "giveUp": "元に戻す",
-      "givenUp": "元の場所に戻しました",
-      "anotherRunning": "ほかのページの移動が進んでいます。終わってからやり直してください。",
-      "earlierUnfinished": "このページの前回の移動が終わっていません。その移動を続けるか、やめてください。",
-      "changedWhileMoving": "移している間にページが変わりました。もう一度移してください。",
-      "givenUpKeptOnPc": "{{count}} 件のページは Plus に既に無かったため、この PC に残しています。",
-      "givenUpLeftOnPlus": "Plus に {{count}} 件の写しが残っています（消せませんでした）。Plus で不要な方を消してください。",
-      "stopAsked": "中止を頼みました。止まるまでお待ちください",
-      "stopLate": "ここから先は中止できません。このまま移し終えます",
-      "stopFailed": "中止を頼めませんでした。移動はそのまま続いています",
-      "exportFailed": "書き出せませんでした"
+        "toPlus": "Plus に移す",
+        "toPc": "この PC に移す",
+        "moveAllToPc": "すべてこの PC に移す",
+        "readOnlyUntil": "読み取りのみ · {date}まで",
+        "noContract": "契約がありません",
+        "noContractTitle": "Pleiad Plus の契約がありません",
+        "readOnly": "読み取りのみ",
+        "movingPlus": "Plus に移しています",
+        "movingPc": "この PC に移しています",
+        "donePlus": "Plus への移動が終わりました",
+        "donePc": "この PC への移動が終わりました",
+        "pages": "ページ",
+        "databases": "データベース",
+        "databaseCount": "{{count}} 件・{{rows}} 行",
+        "attachments": "ファイル",
+        "attachmentCount": "{{count}} 件",
+        "attachmentCountBytes": "{{count}} 件・{{size}}",
+        "cutRelation": "{{database}} の「{{property}}」",
+        "cutColumn": "{{database}} の「{{property}}」",
+        "cutBlock": "{{page}} の「{{block}}」",
+        "webPublication": "ウェブに公開",
+        "published": "公開中",
+        "sharing": "共有",
+        "removed": "外れます",
+        "sharingRemoved": "外れる共有",
+        "removedThings": "外れたもの",
+        "removedRelations": "外れた関連（{{count}}）",
+        "cutRelationsTitle": "切れる関連（{{count}}）",
+        "whatMoves": "移すもの",
+        "plusCapacity": "Plus の容量",
+        "after": "移した後",
+        "capacity": "{{used}} / {{limit}}",
+        "short": "{{size}} 足りません",
+        "planManage": "プラン管理",
+        "onlyThisPc": "この PC の外には保存されません",
+        "move": "移す",
+        "stop": "中止",
+        "progress": "{{done}} / {{total}}",
+        "open": "開く",
+        "export": "書き出す",
+        "moved": "移したもの",
+        "failed": "移せませんでした",
+        "stopped": "中止しました。ページは元の場所に残っています",
+        "pageCount": "{{count}} 件のページ",
+        "keptOnPlus": "Plus にもコピーが残っています。不要な方を消してください。",
+        "noSharing": "共有はありません",
+        "interrupted": "途中で止まった移動があります",
+        "interruptedBody": "{{count}} 件のページの移動（{{place}}）が途中で止まっています。続けるか、元の場所に戻してください。",
+        "resume": "続ける",
+        "giveUp": "元に戻す",
+        "givenUp": "元の場所に戻しました",
+        "anotherRunning": "ほかのページの移動が進んでいます。終わってからやり直してください。",
+        "earlierUnfinished": "このページの前回の移動が終わっていません。その移動を続けるか、やめてください。",
+        "changedWhileMoving": "移している間にページが変わりました。もう一度移してください。",
+        "givenUpKeptOnPc": "{{count}} 件のページは Plus に既に無かったため、この PC に残しています。",
+        "givenUpLeftOnPlus": "Plus に {{count}} 件の写しが残っています（消せませんでした）。Plus で不要な方を消してください。",
+        "stopAsked": "中止を頼みました。止まるまでお待ちください",
+        "stopLate": "ここから先は中止できません。このまま移し終えます",
+        "stopFailed": "中止を頼めませんでした。移動はそのまま続いています",
+        "exportFailed": "書き出せませんでした"
     },
     "editor": {
       "file": "ファイル",
@@ -6403,7 +6090,8 @@
     "sso": "組織の認証でログインしてください。",
     "denied": "この設定を開けません。アカウントとワークスペースの権限を確認してください。",
     "back": "アプリに戻る"
-  },
+  }
+,
   "codexCli": {
     "aria": "Codex の実行ファイル",
     "pathAria": "Codex の実行ファイルのパス",
