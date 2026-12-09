@@ -984,6 +984,8 @@ const SUITES = [
   './unit/server-history-window.mjs',
   // サブエージェントの会話（loadSubagent）の窓: 末尾だけを運ぶ・続きは増えた分だけ・途中の結果の変化は窓で（keep より手前から）・遡り
   './unit/server-subagent-window.mjs',
+  // 子の会話の transcript が消えても、親の記録に残る結果の文でカードを開ける（record:<ツール id>・missingContent）
+  './unit/server-missing-subagent.mjs',
   // ツール呼び出しの入力（input）の大きい文字列も、窓では頭だけの印にして運ぶ: 印の形・古い頼みは全文・差分と遡りの署名・開いたら /tool-input で全文
   './unit/tool-input-lazy.mjs',
   './unit/server-tool-input.mjs',

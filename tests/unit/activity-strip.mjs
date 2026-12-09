@@ -127,8 +127,11 @@ export default async function(t) {
   t.ok('作業もなくなれば帯を隠す', strip.hidden);
   narrow = false; state.rebuildPhase = { phase: 'start' };
   paintContextStrip();
+  t.ok('記録からの組み立て中は帯を出さない（動く印は会話の中の区切りの位置だけ）', strip.hidden);
+  state.rebuildPhase = null; state.compactionPhase = { phase: 'start' };
+  paintContextStrip();
   t.ok('PCでは文脈だけの帯を残す', !strip.hidden);
-  state.rebuildPhase = null; usageChip.hidden = false;
+  state.compactionPhase = null; usageChip.hidden = false;
   paintContextStrip();
   t.ok('PCでは使用量だけの帯も残す', !strip.hidden);
   usageChip.hidden = true;

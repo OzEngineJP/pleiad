@@ -2146,6 +2146,10 @@ main.dropping #log{background:var(--surface-1)}
   .rt-usage.usage-rows .wl{grid-column:1/-1;max-width:none}
 }
 .work-head{font-size:var(--fs-xs);color:var(--ink-weak);letter-spacing:.04em;margin-top:6px}
+/* 子の会話の内容が残っていない印。結果の本文と同じ筋の弱い 1 行 */
+.work-head.subagent-missing-content{display:flex;align-items:center;gap:6px;margin:8px 0 8px 34px;letter-spacing:0}
+.work-head.subagent-missing-content::before{content:"";width:14px;height:14px;flex:none;background:currentColor;-webkit-mask:var(--missing-content-icon) center/contain no-repeat;mask:var(--missing-content-icon) center/contain no-repeat}
+.work-head.subagent-missing-content{--missing-content-icon:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M12 4l9 16H3z'/><path d='M12 10v4'/><path d='M12 17h.01'/></svg>")}
 /* ホストの子の長い会話の「古い N 件は省いています」の 1 行（末尾だけ運ぶ）。入口は「ホストで開く」 */
 .work-head.omitted{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:14px}
 .work-head.omitted .btn{font-size:var(--fs-xs);padding:2px 8px;min-height:22px;color:var(--ink-blue)}

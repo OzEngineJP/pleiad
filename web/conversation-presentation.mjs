@@ -343,7 +343,7 @@ export function createReadonlyHistory(dependencies) {
    * 署名の同じ行をそのまま残し、足した・変わった行だけを作って差し込む（長い子を読み直すたびに全部を作り直さない）。
    * 変わった行で開いていた所（ツールの詳細など）は、外す前に控えて新しい行へ戻す。into のときは into を返す
    */
-  function readonlyThread(messages, { presents = [], backend, prompt = null, live = false, item, instructions = [], sessionId = null, hostOffline = null, omitted = null, base = 0, reuse = false, into = null, splits = null } = {}) {
+  function readonlyThread(messages, { presents = [], backend, prompt = null, live = false, item, instructions = [], sessionId = null, hostOffline = null, omitted = null, base = 0, reuse = false, into = null, splits = null, missingContent = false } = {}) {
     // 指示の行はツール呼び出しのまとまりを作る前に差し込む（まとまりの途中の受付位置にも置けるように）
     // 行を残す筋の発言の鍵は、会話の通し番号（まとめた発言は最初の発言の番号）。上へ巻いて手前を足しても同じ発言の鍵が変わらない。
     // splits（通し番号）は、そこから新しいまとまりにする位置。手前を足す前の窓の先頭を渡すと、前からある行のまとまりと鍵が変わらない
@@ -475,7 +475,9 @@ export function createReadonlyHistory(dependencies) {
       tip.append(mark);
       act.prepend(tip);
     }
-    if (rows ? !rows.length : th.childElementCount === 1) add(el('div', 'work-head', t('dialog.work.noMessages')));
+    const noMessages = rows ? !rows.length : th.childElementCount === 1;
+    const noteText = missingContent ? t('dialog.work.subagentContentMissing') : noMessages ? t('dialog.work.noMessages') : '';
+    if (noteText) add(el('div', missingContent ? 'work-head subagent-missing-content' : 'work-head', noteText));
     if (into) patchRows(into, rows);
     historyBodies.commit();
     return th;

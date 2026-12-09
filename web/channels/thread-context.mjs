@@ -152,14 +152,14 @@ export function createThreadContextStore() {
  */
 export function buildThreadContextView({ target, context, narrow = false, t, compactNumber, compactTime }) {
   if (!target || !context) return { show: false };
-  const { usage, compactionAt, compactionPhase, rebuildPhase } = context;
-  const show = Boolean(usage || compactionAt || compactionPhase || rebuildPhase);
+  const { usage, compactionAt, compactionPhase } = context;
+  // 記録からの組み立て直しの間は、帯に待機文を出さない。動く印は会話の中の区切りの位置にだけ出す
+  const show = Boolean(usage || compactionAt || compactionPhase);
   if (!show) return { show: false };
 
-  const phase = rebuildPhase?.phase === 'start' ? 'rebuilding'
-    : compactionPhase?.phase === 'start' ? 'running'
-      : compactionPhase?.phase === 'failed' ? 'failed'
-        : compactionAt ? 'scheduled' : null;
+  const phase = compactionPhase?.phase === 'start' ? 'running'
+    : compactionPhase?.phase === 'failed' ? 'failed'
+      : compactionAt ? 'scheduled' : null;
   const time = compactionAt ? compactTime(compactionAt) : '';
   const amounts = usage ? {
     rate: Math.round(100 * usage.usedTokens / usage.windowTokens),

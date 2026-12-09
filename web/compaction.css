@@ -26,7 +26,10 @@
 .context-strip-status small { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink-weak); }
 .context-strip-text .run { margin-right:6px; vertical-align:middle; }
 .mw.compaction-boundary .m { background:var(--surface-1); border-radius:var(--r-m); padding:12px 16px; color:var(--ink); }
+/* 組み立て中は面を持たず、区切りの位置に動く印だけを置く */
+.mw.compaction-boundary.rebuild-running .m { background:none; padding:2px 16px; color:var(--ink-weak); }
 .mw.compaction-boundary .node:before { background:var(--surface-0); outline:1px solid var(--line); }
+.compaction-boundary .boundary-kind { align-self:center; color:var(--ink-weak); }
 /* 外で作った会話を Pleiad で続けた所（docs/specs/web.md）。面も線も持たない 1 行。節だけ青（今いる枝と同じ色）。字は節の高さに合わせる */
 .mw.handoff .mw-gutter::before { background:var(--line-blue); }
 .m.handoff-line { font-size:var(--fs-meta); color:var(--ink-weak); line-height:1.5; padding-top:7px; margin-bottom:14px; }

@@ -101,8 +101,7 @@ export function ContextStripStatus({ id, phase, narrow, workDialog, reason, time
   const scheduled = phase === 'scheduled' && !narrow;
   const failed = phase === 'failed';
   let label = '';
-  if (phase === 'rebuilding') label = t('contextRebuild.running');
-  else if (phase === 'running') label = short ? t('compaction.runningShort') : t('compaction.running');
+  if (phase === 'running') label = short ? t('compaction.runningShort') : t('compaction.running');
   else if (failed) label = short ? t('compaction.failedShort') : t('compaction.failed');
   else if (scheduled) label = t('compaction.scheduled', { time });
   return <>
@@ -189,6 +188,7 @@ interface RebuildEntry {
 }
 
 export function RebuildBoundaryContents({ entry, open }: { entry: RebuildEntry; open: (anchor: HTMLButtonElement) => void }) {
+  if (entry.phase === 'start') return <div className="boundary-line rebuild-start" role="status"><RunningMark /></div>;
   const failed = entry.phase === 'failed';
   const tokens = (value: number) => `${Math.round(value / 1000)}k`;
   const after = entry.phase === 'complete' && Number.isFinite(entry.afterTokens) ? tokens(entry.afterTokens!) : null;
@@ -209,6 +209,10 @@ export function RebuildBoundaryContents({ entry, open }: { entry: RebuildEntry; 
   const visible = rows.filter(([, value]) => Boolean(value));
   return <>
     <div className="boundary-line">
+      {!failed && entry.kind === 'recover' && <svg className="i boundary-kind" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 12a8 8 0 0 1 13.66-5.66L20 8" /><path d="M20 4v4h-4" />
+        <path d="M20 12a8 8 0 0 1-13.66 5.66L4 16" /><path d="M4 20v-4h4" />
+      </svg>}
       <strong>{failed ? t('contextRebuild.failed') : entry.kind === 'recover' ? t('contextRebuild.recovered') : t('contextRebuild.done')}</strong>
       {after && <span className="boundary-tokens">{before ? t('compaction.tokenChange', { before, after })
         : t('contextRebuild.tokens', { tokens: after })}</span>}

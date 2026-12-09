@@ -563,7 +563,8 @@ export async function abandonedSessionContracts() {
     },
   };
   const wrapped = wrapBackend(native);
-  const base = { emit() {}, askPermission: async () => ({ behavior: 'deny' }) };
+  const rebuildReports = [];
+  const base = { emit() {}, askPermission: async () => ({ behavior: 'deny' }), onContextRebuild: async info => { rebuildReports.push(info); } };
   // server と同じく AbortController を渡す（core/server.mjs の signal: turn.ac）
   const abort = new AbortController(); abort.abort();
 
@@ -624,9 +625,13 @@ export async function abandonedSessionContracts() {
   assert.ok(rescuedFull.nativeId?.startsWith('claude-native-'), '新しい nativeId を採用する');
   assert.deepEqual(rescuedFull.segments.map(s => s.nativeId), [rescuedFull.nativeId], '消えた nativeId は段から外す');
   assert.ok(rescuedFull.messages.some(m => m.text === 'kept'), 'Pleiad 側の記録は消えない');
-  const notices = rescuedFull.messages.filter(m => m.kind === 'contextNote' && m.tag === 'transcript-rescue');
-  assert.equal(notices.length, 1, '人が分かる知らせは 1 回だけ残る');
-  assert.equal(notices[0].body, translate('conversations.transcriptRescued'));
+  assert.equal(rescuedFull.messages.filter(m => m.kind === 'contextNote' && m.tag === 'transcript-rescue').length, 0, 'transcript の救済の注は残さない（区切りは rebuild の記録）');
+  assert.ok(!calls[0].prompt.includes('"messages"'), '記録から組み立て直した引き継ぎ（JSON の写しではない）を渡す');
+  const recoveredStart = rebuildReports.find(info => info.kind === 'recover' && info.phase === 'start');
+  const recoveredDone = rebuildReports.find(info => info.kind === 'recover' && info.phase === 'complete');
+  assert.ok(recoveredStart && recoveredDone, 'recover の区切りは start と complete を報告する');
+  assert.equal(recoveredDone.id, recoveredStart.id, '組み立て中の印とできた区切りは同じ id');
+  assert.ok(recoveredDone.ref && recoveredDone.stats, 'complete は渡した全文と内訳を持つ');
   const firstNewUser = rescuedFull.messages.findIndex(m => m.text === 'continue-after-loss');
   assert.equal(rescuedFull.base, firstNewUser, '組み立てた部分と新しいターンの境を base に残す');
   // 次のターンは新しい nativeId を再開し、知らせを増やさない
@@ -634,7 +639,7 @@ export async function abandonedSessionContracts() {
   await wrapped.runTurn({ ...base, sessionId: full, prompt: 'next-after-loss' });
   assert.deepEqual(calls.map(c => c.sessionId), [rescuedFull.nativeId]);
   const afterNext = await conversation(full);
-  assert.equal(afterNext.messages.filter(m => m.kind === 'contextNote' && m.tag === 'transcript-rescue').length, 1);
+  assert.equal(afterNext.messages.filter(m => m.kind === 'contextNote' && m.tag === 'transcript-rescue').length, 0);
   // 新しい区間の発言から巻き戻せる（古い nativeId を外しても uuid の解釈で例外にならない）
   const rewindTarget = afterNext.messages.find(m => m.text === 'continue-after-loss')?.uuid;
   assert.ok(rewindTarget?.startsWith(`claude:${rescuedFull.nativeId}:`), '新しい区間の発言は新しい nativeId の uuid を持つ');
@@ -653,6 +658,37 @@ export async function abandonedSessionContracts() {
     calls.length = 0;
     await assert.rejects(guarded.runTurn({ ...base, sessionId: guardedId, prompt: 'x' }), new RegExp(ghost));
     assert.equal((await conversation(guardedId)).nativeId, ghost, `${label} では nativeId を外さない`);
+  }
+  // 言い切れなかったのに、Claude が resume を断った（nativeUnusable。プロンプトは渡す前）ときは、記録からの引き継ぎで 1 回だけやり直す。二重には送らない
+  {
+    const refusing = { ...native, async transcriptFileMissing() { return null; },
+      async runTurn(args) {
+        if (args.sessionId) {
+          calls.push({ sessionId: args.sessionId, prompt: args.prompt });
+          throw Object.assign(new Error(`Claude Code returned an error result: No conversation found with session ID: ${args.sessionId}`), { nativeUnusable: true });
+        }
+        return native.runTurn(args);
+      } };
+    const refused = wrapBackend(refusing);
+    const refusedId = await createConversation(native, {});
+    Object.assign(await conversation(refusedId), { nativeId: 'ghost-refused', segments: [{ backend: 'claude', nativeId: 'ghost-refused' }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
+    calls.length = 0; rebuildReports.length = 0;
+    const sessionsBefore = sessions.size;
+    await refused.runTurn({ ...base, sessionId: refusedId, prompt: 'after-refusal' });
+    assert.deepEqual(calls.map(c => c.sessionId), ['ghost-refused', null], '断られたら resume を付けずに 1 回だけやり直す');
+    assert.equal(sessions.size, sessionsBefore + 1, '断りはプロンプトを渡す前なので、新しい会話に届くのは 1 回だけ');
+    assert.match(calls[1].prompt, /HISTORY[\s\S]*kept[\s\S]*after-refusal/);
+    assert.ok(rebuildReports.some(info => info.kind === 'recover' && info.phase === 'complete'), '区切りは recover の 1 本');
+    const refusedRecord = await conversation(refusedId);
+    assert.ok(refusedRecord.nativeId?.startsWith('claude-native-'));
+    assert.ok(!refusedRecord.segments.some(s => s.nativeId === 'ghost-refused'));
+    // 新しい会話がまた断ったら、同じ会話へ送り続けずに失敗にする
+    const hopeless = wrapBackend({ ...refusing, async runTurn(args) { calls.push({ sessionId: args.sessionId }); throw Object.assign(new Error('No conversation found with session ID: z'), { nativeUnusable: true }); } });
+    const hopelessId = await createConversation(native, {});
+    Object.assign(await conversation(hopelessId), { nativeId: 'ghost-z', segments: [{ backend: 'claude', nativeId: 'ghost-z' }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
+    calls.length = 0;
+    await assert.rejects(hopeless.runTurn({ ...base, sessionId: hopelessId, prompt: 'x' }), /No conversation found/);
+    assert.equal(calls.length, 2, '試すのは 1 回きり');
   }
 
   // bot の会話を組み立て直したときは、核の記憶と差分の文脈を次のターンで取り直す
@@ -699,6 +735,22 @@ export async function missingTranscriptContracts() {
     assert.deepEqual(calls, [['setTag', 'ghost-m'], ['setTitle', 'ghost-m']], 'ネイティブへは書こうとして、断られても失敗にしない');
     assert.equal(await deleteHiddenConversation(id, () => wrapped), true, 'ネイティブに消す物が無ければ消せたとみなす');
     assert.equal(await conversation(id), null);
+  }
+  // Pleiad の記録が無いネイティブだけの会話でも、transcript が消えていれば題・状態の変更は失敗にしない
+  await wrapped.setTitle('native-only-ghost', 'x');
+  await wrapped.setTag('native-only-ghost', 'doing');
+  // 外で作った会話の印と、Pleiad で続けた位置は、見つかったときに小さな印だけ sidecar へ残す。transcript が消えても印は残る
+  {
+    let origin = { source: 'cli', cwd: 'C:/work' }, handoff = { beforeMessageId: 'm9' };
+    const marked = wrapBackend({ id: 'claude', capabilities: {}, async originOf() { return origin; }, async handoffOf() { return handoff; } });
+    const markedId = await createConversation(native, {});
+    Object.assign(await conversation(markedId), { nativeId: 'ghost-marks', segments: [{ backend: 'claude', nativeId: 'ghost-marks' }], messages: [{ role: 'user', uuid: 'old', text: 'kept' }] });
+    assert.deepEqual(await marked.originOf(markedId), origin);
+    assert.equal((await marked.handoffOf(markedId)).beforeMessageId, 'claude:ghost-marks:m9');
+    origin = null; handoff = null;
+    assert.deepEqual(await marked.originOf(markedId), { source: 'cli', cwd: 'C:/work' }, 'transcript が消えても外の印は残る');
+    assert.equal((await marked.handoffOf(markedId)).beforeMessageId, 'claude:ghost-marks:m9', '続けた位置も残る');
+    assert.ok(!JSON.stringify((await store.get(markedId)).externalMarks).includes('kept'), '印だけで本文は写さない');
   }
   // 別の失敗は隠さない
   const broken = wrapBackend({ ...native, async setTag() { throw new Error('EPERM: operation not permitted'); }, async deleteSession() { throw new Error('EPERM: operation not permitted'); } });

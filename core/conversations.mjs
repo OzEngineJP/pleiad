@@ -788,7 +788,37 @@ export function wrapBackend(native) {
     if (!r) return isDeletedNative(native.id, id) ? null : native.getSession(id);
     if (r.backend !== native.id) return null;
     const meta = await store.get(id);
-    return { ...r.info, ...meta, sessionId: id, tag: Object.hasOwn(meta, "status") ? meta.status : r.info.tag };
+    return { ...r.info, ...meta, sessionId: id, tag: Object.hasOwn(meta, "status") ? meta.status : r.info.tag,
+      ...(meta.externalMarks?.origin ? { origin: meta.externalMarks.origin } : {}) };
+  };
+  // 外で作った会話の印と、Pleiad で続けた位置。ネイティブの transcript にだけあると、transcript が消えたときに印まで消えるので、
+  // 見つかったときは小さな印だけ sidecar に残す（本文は写さない）。ネイティブの id は会話の id に訳してから問い合わせる
+  const externalNativeId = (r, id) => r?.nativeId ?? r?.rebuild?.from
+    ?? [...(r?.segments ?? [])].reverse().find(segment => segment?.backend === native.id)?.nativeId ?? id;
+  const rememberExternalMark = async (id, key, value) => {
+    if (!value) return;
+    const meta = await store.get(id).catch(() => null);
+    if (!meta) return;
+    const marks = meta.externalMarks ?? {};
+    if (sameJson(marks[key], value)) return;
+    await store.setSessionData(id, 'externalMarks', { ...marks, [key]: value }).catch(() => {});
+  };
+  if (native.originOf) wrapped.originOf = async (id) => {
+    const r = await conversation(id);
+    const nativeId = externalNativeId(r, id);
+    const direct = await native.originOf(nativeId).catch(() => null);
+    if (r && direct) await rememberExternalMark(id, 'origin', direct);
+    return direct ?? (r ? (await store.get(id).catch(() => null))?.externalMarks?.origin ?? null : null);
+  };
+  if (native.handoffOf) wrapped.handoffOf = async (id) => {
+    const r = await conversation(id);
+    const nativeId = externalNativeId(r, id);
+    const scope = (mark) => mark?.beforeMessageId && r ? { beforeMessageId: `${native.id}:${nativeId}:${mark.beforeMessageId}` } : mark;
+    const direct = await native.handoffOf(nativeId).catch(() => null);
+    if (r && direct?.beforeMessageId) await rememberExternalMark(id, 'handoff', { nativeId, beforeMessageId: direct.beforeMessageId });
+    if (direct) return scope(direct);
+    const kept = r ? (await store.get(id).catch(() => null))?.externalMarks?.handoff : null;
+    return kept?.nativeId ? scope(kept) : null;
   };
   // 保留の巻き戻し（core/rewind.mjs。Claude は次のターンまで JSONL が動かない）。今のネイティブの会話のものだけ
   const pendingMark = async (id, nativeId) => {
@@ -953,7 +983,7 @@ export function wrapBackend(native) {
     if (native[method]) wrapped[method] = async (id, value) => {
       const entries = await all();
       const r = entries[id];
-      if (!r) return native[method](id, value);
+      if (!r) return tolerateMissing(() => native[method](id, value));
       await store.setMeta(id, { [field]: value });
       // Pleiad 側の記録（上の setMeta）は書けている。transcript の無いネイティブの会話には書く物が無いので、その失敗は見せない（nativeSessionMissing）
       if (r.nativeId) await tolerateMissing(() => native[method](r.nativeId, value));
@@ -1277,6 +1307,7 @@ export function wrapBackend(native) {
     }
     if (!r || !Array.isArray(r.messages) || !r.messages.length) return false;
     r.rebuild = { kind, from, base: previousBase ?? (r.base ?? 0), ...(Number.isFinite(beforeTokens) ? { beforeTokens } : {}) };
+    if (kind === 'recover' && from) r.segments = (r.segments ?? []).filter((segment) => segment?.nativeId !== from);
     r.nativeId = null;
     r.base = r.messages.length;
     r._dirty = true;
@@ -1348,28 +1379,21 @@ export function wrapBackend(native) {
           await store.setSessionData(id, 'bot', { ...bot, workNotesVersion: WORK_NOTES_VERSION }, { durable: true });
         }
       }
-      // 存在しない nativeId を resume し続ける会話の救済。Claude Code は transcript の無い id の resume を `No conversation found with session ID` で断り、
-      // 戻る道が無いまま毎回失敗する（runOnce の finally が採用を戻すようになる前に作られた会話。2026-10-06）。transcript は cleanupPeriodDays（既定 30 日）で消える。
-      // 失敗の文面には頼らず、resume の前に transcript があるか確かめる。Pleiad 側の記録に本文が残る会話も nativeId を外し、既存の引き継ぎ（下の !r.nativeId）で続ける。
-      // 読めなかった・無いと言い切れないときは外さない。外した後に採用される id は新しいので、送り直しは 1 度で済む（また空なら finally が戻す）
+      // 存在しない nativeId を resume し続ける会話の救済。Claude Code は transcript の無い id の resume を `No conversation found with session ID` で断る。
+      // 失敗の文面には頼らず、resume の前に transcript があるか確かめる。Pleiad 側の記録に本文が残る会話は、使えない会話の作り直し（recover）と同じ道で
+      // 記録から組み立て直して新しい会話へ引き継ぐ。読めなかった・無いと言い切れないときは外さない
       // backend-allow: transcript の無い id の resume を断るのは Claude Code だけの事情で、古い会話の救済（能力の印にする意味が無い）
       if (r.nativeId && native.id === "claude" && await nativeTranscriptMissing(r.nativeId)) {
         // i18n-ignore: サーバーのログ
         console.error("  conversations: transcript の無い nativeId を外して新しく始める:", r.nativeId);
-        const missingNativeId = r.nativeId;
-        r.segments = (r.segments ?? []).filter(seg => seg.nativeId !== missingNativeId);
-        r.nativeId = null;
-        if (r.messages.length) {
-          if (!r.messages.some(m => m.kind === 'contextNote' && m.tag === 'transcript-rescue')) {
-            r.messages.push({ role: 'system', kind: 'contextNote', tag: 'transcript-rescue',
-              body: t('conversations.transcriptRescued'), at: new Date().toISOString() });
-          }
-          // 切り替え・巻き戻しでホスト管理へ変えるとき（becomeHostManaged）と同じく、記録から組み立てた部分の終わりを新しいネイティブの区間の境にする。
-          // 巻き戻し・圧縮の切り口は base より後ろ（新しい nativeId の発言）だけをネイティブの uuid と見なす
-          r.base = r.messages.length;
+        if (r.messages.length) await wrapped.markForRebuild(id, { kind: 'recover' });
+        else {
+          const missing = r.nativeId;
+          r.segments = (r.segments ?? []).filter((segment) => segment?.nativeId !== missing);
+          r.nativeId = null;
+          r._dirty = true;
+          await save();
         }
-        r._dirty = true;
-        await save();
         const bot = (await store.get(id).catch(() => null))?.bot;
         if (bot) await store.setSessionData(id, 'bot', { ...bot, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {} }, { durable: true });
       }
@@ -1420,11 +1444,13 @@ export function wrapBackend(native) {
       // 試験的な機能「会話の区切りで、記録から組み立て直す」。切り替え・放置後の送信で立てた印（rebuild）があれば、
       // JSON の写しではなく、人の発言・索引・直近のやりとりに畳んだ引き継ぎを渡す。組み立てに失敗したら今の経路に戻す
       const rebuildMark = r.rebuild && typeof r.rebuild === 'object' ? r.rebuild : null;
-      const kind = rebuildMark && rebuildEnabled(await store.getPrefs()) ? (rebuildMark.kind ?? 'switch') : null;
+      // 使えなくなった会話の作り直し（recover）は設定に関係なく記録から組み立て直す。試験的な機能の入切は、人が選んだ区切り（switch・idle）にだけ効かせる
+      const kind = rebuildMark && (rebuildMark.kind === 'recover' || rebuildEnabled(await store.getPrefs())) ? (rebuildMark.kind ?? 'switch') : null;
+      const rebuildId = kind ? crypto.randomUUID() : null;
       let context = null;
       if (kind) {
         try {
-          await reportRebuild({ kind, phase: 'start' });
+          await reportRebuild({ id: rebuildId, kind, phase: 'start' });
           const sessionMeta = await store.get(id).catch(() => null);
           const taskNotices = sessionMeta?.taskNotices ?? [];
           // 画面と同じ分類（classifySystemMessages）を掛けてから渡す。`!` の入出力・コマンド・要約は人の発言に混ざらない。
@@ -1434,7 +1460,7 @@ export function wrapBackend(native) {
           await fs.writeFile(ref, transcript);
           // 組み立てが済んだだけでは区切りにしない。新しい会話を採用（session イベント）したときに complete を残す
           // （ターンの開始に失敗しても印が残るので、次の送信で重複せずにやり直せる）
-          pendingRebuildComplete = { kind, phase: 'complete', stats: built.stats, ref,
+          pendingRebuildComplete = { id: rebuildId, kind, phase: 'complete', stats: built.stats, ref,
             beforeTokens: Number.isFinite(rebuildMark.beforeTokens) ? rebuildMark.beforeTokens : null,
             // 実測は次のターンの contextWindow で後から置き換える。それまでは試し（context-rebuild-probe.md）の 0.70 トークン/字で見積もる
             afterTokens: Math.max(1, Math.round(context.length * 0.70)), afterEstimated: true };
@@ -1443,7 +1469,7 @@ export function wrapBackend(native) {
           if (kind === 'recover') {
             // i18n-ignore: サーバーのログ
             console.error("  conversations: 作り直す会話の組み立てに失敗したので、記録の写しで引き継ぐ:", String(e?.message ?? e).slice(0, 200));
-          } else await reportRebuild({ kind, phase: 'failed', reason: String(e?.message ?? e) });
+          } else await reportRebuild({ id: rebuildId, kind, phase: 'failed', reason: String(e?.message ?? e) });
           if (rebuildMark.from && kind !== 'recover') {
             // 放置後の送信の区切り: 組み立てられなかったので、捨てる前の会話へ戻してそのまま続ける
             r.nativeId = rebuildMark.from;
@@ -1471,7 +1497,7 @@ export function wrapBackend(native) {
         r.injected = prompt;
         r.original = String(args.prompt ?? "");
         // 使えなくなった会話の作り直し（recover）は、記録から組み立て直す機能を切っていても区切りを残す（新しい会話になったことを 1 行で知らせる）
-        if (rebuildMark?.kind === 'recover' && !pendingRebuildComplete) pendingRebuildComplete = { kind: 'recover', phase: 'complete', ref };
+        if (rebuildMark?.kind === 'recover' && !pendingRebuildComplete) pendingRebuildComplete = { id: rebuildId ?? undefined, kind: 'recover', phase: 'complete', ref };
       }
     }
     // このターンの中で初めて nativeId を採用したか（ターン前に nativeId が無かった）。採用した id の transcript が無ければ戻す（finally）

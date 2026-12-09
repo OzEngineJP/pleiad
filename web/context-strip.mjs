@@ -67,7 +67,8 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
   function paintContextStripNow() {
     document.dispatchEvent(new Event('pleiad-context-usage'));
     const usage = state.contextWindow;
-    const show = Boolean(state.current && (usage || state.compactionAt || state.compactionPhase || state.rebuildPhase));
+    // 記録からの組み立て直しの間は、帯に待機文を出さない。動く印は会話の中の区切りの位置にだけ出す
+    const show = Boolean(state.current && (usage || state.compactionAt || state.compactionPhase));
     contextShown = show;
     const wrap = $('contextMeterWrap'), meter = $('contextMeter');
     paintContextStatus ??= mountContextStripStatus($('contextStripStatus'));
@@ -79,8 +80,7 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
       return;
     }
     const narrow = stripIsNarrow();
-    const phase = state.rebuildPhase?.phase === 'start' ? 'rebuilding'
-      : state.compactionPhase?.phase === 'start' ? 'running' : state.compactionPhase?.phase === 'failed' ? 'failed' : state.compactionAt ? 'scheduled' : null;
+    const phase = state.compactionPhase?.phase === 'start' ? 'running' : state.compactionPhase?.phase === 'failed' ? 'failed' : state.compactionAt ? 'scheduled' : null;
     $('contextStrip').dataset.phase = phase ?? '';
     const time = state.compactionAt ? compactTime(state.compactionAt) : '';
     const amounts = usage ? { rate: Math.round(100 * usage.usedTokens / usage.windowTokens), used: compactNumber(usage.usedTokens), window: compactNumber(usage.windowTokens) } : null;

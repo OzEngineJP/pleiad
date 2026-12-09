@@ -400,7 +400,6 @@
     "memoryCore": "覚えていることを渡しました",
     "botRecent": "最近のスレッドを申し送りました",
     "turnContext": "時刻と記憶の変更を渡しました",
-    "transcriptRescue": "Claude Code の記録が見つかりませんでした",
     "inner": "活動メモの末尾と気がかりを渡しました",
     "wake": "予約した時刻に起きました"
   }

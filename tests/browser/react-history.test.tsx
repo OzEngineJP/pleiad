@@ -6,7 +6,7 @@ import { createHistoryBodies } from '../../web/ui/history/HistoryBodies';
 import { TerminalOutput, CommandOutput, ShellSkip } from '../../web/ui/history/TerminalOutput';
 import { WorkCommandDetail } from '../../web/ui/conversation-support/WorkCommandDetail';
 import { mountWorkCommand } from '../../web/ui/conversation-support/mountWorkCommand';
-import { CompactionBoundary, CompactionControls, ContextStripStatus, ContextUsage } from '../../web/ui/history/ContextUsage';
+import { CompactionBoundary, CompactionControls, ContextStripStatus, ContextUsage, RebuildBoundaryContents } from '../../web/ui/history/ContextUsage';
 import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
 import { BrowserHandoffCard, ChromeWaitCard } from '../../web/ui/history/BrowserHandoffCard';
@@ -30,6 +30,7 @@ import { makeBranchRow } from '../../web/branch-view.mjs';
 import { createClientInterrupt, interruptLineText } from '../../web/interrupt.mjs';
 import { ACTIVITY_LABEL, createLiveTurn } from '../../web/live-turn.mjs';
 import { createMessageRows } from '../../web/history/message-rows.mjs';
+import { paintHistoryBoundaries } from '../../web/history-boundaries.mjs';
 import { el } from '../../web/dom.mjs';
 import { fmt } from '../../web/i18n.mjs';
 import { t } from '../../web/ui/history/history-text';
@@ -198,10 +199,42 @@ test('the editing band keeps focus during draft changes and restores the origina
   }
 });
 
+test('the rebuild boundary shows only the running mark while building, then one recover line that can open the handed-over content', () => {
+  const open = vi.fn();
+  const building = render(<RebuildBoundaryContents entry={{ phase: 'start', kind: 'recover' }} open={open} />);
+  expect(building.container.textContent).toBe('');
+  expect(building.container.querySelector('.run')).not.toBeNull();
+  building.unmount();
+  const done = render(<RebuildBoundaryContents entry={{ phase: 'complete', kind: 'recover', ref: 'rebuild-1', stats: { users: 3, turns: 2 } }} open={open} />);
+  expect(done.container.querySelector('strong')?.textContent).toBe(t('contextRebuild.recovered'));
+  expect(done.container.querySelector('svg.boundary-kind')).not.toBeNull();
+  fireEvent.click(done.getByRole('button', { name: t('contextRebuild.openFull') }));
+  expect(open).toHaveBeenCalledTimes(1);
+  done.rerender(<RebuildBoundaryContents entry={{ phase: 'complete', kind: 'switch', ref: 'rebuild-2' }} open={open} />);
+  expect(done.container.querySelector('svg.boundary-kind')).toBeNull();
+  expect(done.container.querySelector('strong')?.textContent).toBe(t('contextRebuild.done'));
+});
+
+test('the building mark of a rebuild is placed in the thread, while a compaction start is not drawn', () => {
+  const thread = document.createElement('div');
+  thread.innerHTML = '<div class="mw"><div class="m" data-uuid="u1" data-at="2026-12-09T10:30:00Z"></div></div>';
+  const rows: string[] = [];
+  paintHistoryBoundaries({
+    thread, floor: null, handoff: null,
+    compactions: [{ id: 'c1', phase: 'start', at: Date.parse('2026-12-09T10:29:00Z') }],
+    rebuilds: [{ id: 'rb', phase: 'start', kind: 'recover', at: Date.parse('2026-12-09T10:30:00Z') - 1 }],
+    append: (node: HTMLElement, key: string) => { rows.push(key); thread.append(node); return node; },
+    compactionBoundary: () => document.createElement('div'),
+    rebuildBoundary: () => document.createElement('div'),
+    handoffBoundary: () => document.createElement('div'),
+  });
+  expect(rows).toEqual(['rebuild:rb']);
+});
+
 test('the compact context strip announces the current phase and keeps its actions separate', () => {
   const retry = vi.fn();
   const view = render(<ContextStripStatus id="contextStripText" phase="rebuilding" narrow />);
-  expect(view.getByRole('status').textContent).toBe(t('contextRebuild.running'));
+  expect(view.getByRole('status').textContent).toBe('');
   expect(view.container.querySelector('.run')).not.toBeNull();
   view.rerender(<ContextStripStatus id="contextStripText" phase="failed" reason="offline" retry={retry} narrow />);
   expect(view.getByRole('status').textContent).toBe(t('compaction.failedShort'));

@@ -28,7 +28,8 @@ export function paintHistoryBoundaries({ thread, floor, compactions, rebuilds, h
   }
   while (ri < rebuildEntries.length) boundaries.push({ entry: rebuildEntries[ri++], rebuild: true });
   for (const { entry, next, rebuild } of boundaries) {
-    if (!['complete', 'failed'].includes(entry.phase)) continue;
+    // 記録からの組み立て中（start）は、その区切りの位置に動く印だけを出す。圧縮の start は出さない
+    if (!['complete', 'failed'].includes(entry.phase) && !(rebuild && entry.phase === 'start')) continue;
     if (!rebuild && tokenlessAuto(entry) && tokenlessAuto(next)) continue;
     const before = byId.get(entry.beforeMessageId);
     const previous = byId.get(entry.afterMessageId);
