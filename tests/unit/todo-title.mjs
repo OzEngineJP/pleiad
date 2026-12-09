@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createTodos, fromStored, toStored, TodoError } from '../../core/todos.mjs';
+import { createTodos, fromStored, toStored, TodoError, TODO_WAIT_ADOPT_MS } from '../../core/todos.mjs';
 import { openData, DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { todoTable } from '../../core/db.mjs';
 import { registry } from '../../core/ops/index.mjs';
@@ -113,6 +113,25 @@ export default async function (t) {
     t.ok('humanWaits の sessionIds: bot の持ち主は足した会話（無ければ空）', botWaits.length === 2
       && botWaits.find(w => w.title === 'bot の質問')?.sessionIds.join() === 'thread-session'
       && botWaits.find(w => w.title === '足した会話の無い質問')?.sessionIds.length === 0, JSON.stringify(botWaits));
+
+    // ---- 返事待ちにした時刻（external.humanWaitingAt）: 付けたときに持ち、付け直しでは変えず、外すと消す。
+    // 時刻の無い返事待ち（前の版が付けたまま外さなかった）は humanWaits（横の帯・通知）に入れず、付け直されたら入る
+    const waitingAt = (scope, id) => { const h = openData(dir); try { return todoTable(h.db).item(scope.kind, scope.id, id)?.external?.humanWaitingAt; } finally { h.release(); } };
+    const firstAt = waitingAt(s1, onlyTitle.id);
+    store.update(s1, { changes: [{ id: onlyTitle.id, humanWaiting: true, text: '付け直した本文' }], by: user });
+    t.ok('返事待ちにした時刻を持ち、付け直しでは変えない', Number.isFinite(firstAt) && waitingAt(s1, onlyTitle.id) === firstAt);
+    const s3 = { kind: 'session', id: 's3' };
+    const h3 = openData(dir);
+    try { todoTable(h3.db).replace('session', 's3', [{ id: 'todo_legacy', text: '前の版の質問', status: 'todo', order: 1, after: [], links: [], external: { humanWaiting: true }, createdAt: 1, updatedAt: 1 }]); } finally { h3.release(); }
+    const inWaits = id => store.humanWaits().some(w => w.id === id);
+    t.ok('時刻の無い返事待ちは humanWaits に入れない（ToDo のパネルには返事待ちと出す）', !inWaits('todo_legacy') && store.list(s3).items[0].humanWaiting === true);
+    t.ok('adoptWait: 時刻の無い項目へ、最後の変更よりずっと後に載った行は false（前の版が起動時に載せた行）。時刻を持つ項目・無い項目の行は true',
+      store.adoptWait({ scope: s3, id: 'todo_legacy', at: 1 + TODO_WAIT_ADOPT_MS + 1 }) === false && !inWaits('todo_legacy')
+      && store.adoptWait({ scope: s1, id: onlyTitle.id, at: clock + TODO_WAIT_ADOPT_MS * 10 }) === true && store.adoptWait({ scope: s1, id: 'todo_gone', at: clock }) === true);
+    store.update(s3, { changes: [{ id: 'todo_legacy', humanWaiting: true }], by: user });
+    t.ok('付け直すと、その時刻を持って humanWaits に入る', inWaits('todo_legacy') && Number.isFinite(waitingAt(s3, 'todo_legacy')));
+    store.update(s3, { changes: [{ id: 'todo_legacy', humanWaiting: false }], by: user });
+    t.ok('外すと時刻も消え、humanWaits から抜ける', !inWaits('todo_legacy') && waitingAt(s3, 'todo_legacy') === undefined);
     store.close();
 
     // ---- 操作（todos.*）: origin は AI なら自分の会話、画面なら開いている会話

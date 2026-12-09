@@ -25,7 +25,7 @@
 //     markSession(sessionId, upTo, kinds?)・markChannel(channelId, upTo, threadId?)  … 会話・投稿一覧・スレッドの既読に合わせる
 //     viewSession(sessionId, upTo)  … その会話を upTo（表示した履歴の時点）まで見た。種類を問わず既読にする
 //     settle(dedupeKey, outcome)  … あなた待ちの決着（outcome: allowed | answered | denied | cancelled）
-//     settleAllWaiting(outcome, { except? })・removeSession(id)・removeChannel(id)・close()
+//     settleAllWaiting(outcome, { except? })・removeSession(id)・removeChannel(id)・removeKeys(dedupeKeys)・close()
 //     standing(name, { version, at, data } | null)  … 続いている状態のあなた待ちを置く・直す・消す（null で消す）
 //   emit({ type: 'notificationsChanged', unread, waiting }) … 件数が変わったとき（画面のベルの数。リモートの端末にも届く）
 //   行（公開）: { id, seq, kind, at, unread, resolvedAt?, outcome?, target: { sessionId?, uuid?, channelId?, threadId?, postId?, settings? },
@@ -34,8 +34,9 @@
 //                channelName?, home?: true（一時チャット）, threadTitle?,
 //                todo?: { id, scope: { kind, id } }, todoTitle? }
 //     target.settings: 開く設定の面（'sync' / 'remote'）
-//   ask: 'todo' は ToDo の項目が人の返事を待っている（external.humanWaiting）。dedupeKey は `todo:<持ち主の種類>:<持ち主の id>:<項目の id>:<載せた時刻>`。
-//   ToDo の表が正本なので起動時の決着から外し、返事待ちが外れたら 'answered' で決着させる（core/notification-sources.mjs の todoWaits）
+//   ask: 'todo' は ToDo の項目が人の返事を待っている（external.humanWaiting。返事待ちにした時刻 humanWaitingAt を持つ項目だけ）。dedupeKey は `todo:<持ち主の種類>:<持ち主の id>:<項目の id>:<載せた時刻>`。
+//   ToDo の表が正本なので起動時の決着から外し、返事待ちが外れたら 'answered' で決着させる（core/notification-sources.mjs の todoWaits）。
+//   前の版が起動時に古い返事待ちへ載せた行は、起動して最初の集め直しの前に消す（adoptTodoWaits）
 //   ask: 'device' は新しい端末が PC の画面の承認を待っている（dedupeKey は `wait:device:<申し込みの id>`、title は端末の名前、
 //   target.settings は 'remote'）
 import crypto from 'node:crypto';
@@ -188,6 +189,13 @@ export function createNotifications({ dataDir, emit = () => {}, now = Date.now }
       return true;
     },
     removeSession(sessionId) { const n = open().removeSession(sessionId); if (n) changed(); return n; },
+    /** dedupeKey の行を消す（起きなかった出来事の行。前の版が起動時に載せた ToDo の返事待ち）。消した件数を返す */
+    removeKeys(keys) {
+      let n = 0;
+      for (const key of keys) n += open().removeKey(key);
+      if (n) changed();
+      return n;
+    },
     removeChannel(channelId) { const n = open().removeChannel(channelId); if (n) changed(); return n; },
     /** DB の接続を離す（データ置き場を消す前。以後に呼べば開き直す） */
     close() { handle?.release(); handle = null; table = null; },

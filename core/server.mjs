@@ -1506,7 +1506,16 @@ let todoWaitItems = [];
 let todoWaitTimer = null;
 // 続けて書かれた ToDo（1 回の todos.add・update で何件も変わる）を 1 回の集め直しにまとめる間
 const TODO_WAITS_COALESCE_MS = 120;
+let todoWaitsAdopted = false;
 function refreshTodoWaits() {
+  // 最初の集め直しの前に 1 回: 前の版（0.49.1-alpha.7・8）が起動時に古い返事待ちへ載せた行を消し、変更から載った行の時刻を項目へ写す
+  if (!todoWaitsAdopted) {
+    todoWaitsAdopted = true;
+    try {
+      const removed = inboxSources.adoptTodoWaits(ref => sessionTodos.adoptWait(ref));
+      if (removed) console.log(`  前の版が古い ToDo の返事待ちへ載せた通知 ${removed} 件を消した`);
+    } catch (e) { console.error(`  todo waits: ${e.message}`); }
+  }
   let waits;
   try { waits = sessionTodos.humanWaits(); } catch (e) { console.error(`  todo waits: ${e.message}`); return; }
   void inboxSources.todoWaits(waits);
