@@ -3,6 +3,8 @@
 // バックエンドの id は直書きせず、エージェントのブランド情報は web/agent-brands.mjs から動的に引く。
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { hide } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { agentBrand, agentName } from './agent-brands.mjs';
 import { brandLogoUrl, ensureBrandMark } from './brand-marks.mjs';
 import { hideLockTip } from './lock-tip.mjs';
@@ -205,10 +207,10 @@ export function createTabBar({ tabs, active, idPrefix = 'cx', ariaLabel, onSelec
     btn.tabIndex = tab.id === active ? 0 : -1;
     const label = el('span', 'l', tab.label);
     const cnt = el('span', 'c');
-    cnt.hidden = true;
+    hide(cnt);
     // この範囲（フォルダー）で変えた数「変更 n」。全体の設定と変えていないタブでは出さない
     const chg = el('span', 'd');
-    chg.hidden = true;
+    hide(chg);
     btn.append(label, cnt, chg);
     btn.onclick = () => onSelect?.(tab.id, { focus: false });
     btn.onkeydown = e => {
@@ -243,10 +245,10 @@ export function createTabBar({ tabs, active, idPrefix = 'cx', ariaLabel, onSelec
       const val = counts[tid];
       if (val == null) {
         cnt.textContent = '';
-        cnt.hidden = true;
+        setShownOnChange(cnt, false, { kind: 'fast' });
       } else {
         cnt.textContent = String(val);
-        cnt.hidden = false;
+        setShownOnChange(cnt, true, { kind: 'fast' });
       }
     }
   }
@@ -256,7 +258,7 @@ export function createTabBar({ tabs, active, idPrefix = 'cx', ariaLabel, onSelec
     for (const [tid, { chg }] of buttons) {
       const n = Number(changes?.[tid] ?? 0);
       chg.textContent = n > 0 ? t('context.scope.tabChanges', { n }) : '';
-      chg.hidden = !(n > 0);
+      setShownOnChange(chg, n > 0, { kind: 'fast' });
     }
   }
 

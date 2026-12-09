@@ -2,6 +2,8 @@
 // 稼働表示・本文の流し込み・思考・ツールのまとまり（束）・発言の入れ物を持つ。
 // 後の段で、子の会話の 2 つ目の実例を作れるようにするための土台。今は主の会話の 1 つだけが使う。
 import { el } from "./dom.mjs";
+import { show } from "./motion.mjs";
+import { setShownOnChange } from "./ui/shown-state.mjs";
 import { t, fmt } from "./i18n.mjs";
 import { paintStream } from "./stream-paint.mjs";
 import { RunningTools } from "./running-tools.mjs";
@@ -97,7 +99,7 @@ export function createLiveTurn(hooks) {
       this.el.classList.toggle("tools-active", tools);
       if (tools) { if (runningTools.el.parentNode !== this.el) this.el.append(runningTools.el); } else runningTools.el.remove();
       this.el.querySelector(".txt").textContent = this.behind ? this.behind.label : this.idleOnly() ? t("activity.backgroundOnly") : this.text;
-      this.el.querySelector(".el").hidden = this.idleOnly();
+      setShownOnChange(this.el.querySelector(".el"), !this.idleOnly(), { kind: "fast" });
     },
     /** 印を今の状態（弧 / 衛星 / なし）に差し替える */
     remark() {
@@ -156,9 +158,7 @@ export function createLiveTurn(hooks) {
         if (!delayMark) tip.append(this.mark());
         m.append(tip, el("span", "txt"), el("span", "el"));
         placeRow(m, "activity");
-        if (!replaying() && !matchMedia("(prefers-reduced-motion: reduce)").matches && m.animate) m.animate([
-          { transform: "translateY(6px)", opacity: .3 }, { transform: "none", opacity: 1 },
-        ], { duration: 240, easing: "cubic-bezier(.2,.7,.2,1)" });
+        if (!replaying()) show(m);
         this.el = m;
       }
       const tip = this.el.querySelector('.activity-tip');
@@ -385,7 +385,7 @@ export function createLiveTurn(hooks) {
       row.querySelector(".tc-appr")?.remove();
       row.querySelector(".tc-lockwait")?.remove();
       const shell = row.querySelector(".tc-details");
-      if (shell) shell.hidden = false;
+      if (shell) show(shell);
       bundleOf(row)?.paint();
     }
   }

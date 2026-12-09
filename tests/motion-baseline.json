@@ -1,13 +1,13 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 425,
+  "total": 348,
   "byKind": {
-    "hidden": 352,
-    "display": 13,
-    "dialog": 20,
-    "animate": 14,
-    "reduced": 17,
-    "literal": 9
+    "hidden": 297,
+    "display": 8,
+    "dialog": 17,
+    "animate": 13,
+    "reduced": 10,
+    "literal": 3
   },
   "files": {
     "web/address-bar.mjs": {
@@ -21,9 +21,6 @@
     },
     "web/attachment-list.mjs": {
       "dialog": 2
-    },
-    "web/background-chip.mjs": {
-      "reduced": 1
     },
     "web/bot-enablement.mjs": {
       "dialog": 1
@@ -87,12 +84,6 @@
     "web/channels/thread.mjs": {
       "hidden": 5
     },
-    "web/client-keyboard.mjs": {
-      "dialog": 1
-    },
-    "web/combo.mjs": {
-      "hidden": 6
-    },
     "web/composer-controls.mjs": {
       "hidden": 7
     },
@@ -129,15 +120,6 @@
     "web/context-strip.mjs": {
       "hidden": 5
     },
-    "web/context-tabs.mjs": {
-      "hidden": 5
-    },
-    "web/conversation-rail.mjs": {
-      "hidden": 5
-    },
-    "web/conversation-toc.mjs": {
-      "hidden": 5
-    },
     "web/emoji-picker.mjs": {
       "hidden": 3
     },
@@ -147,20 +129,11 @@
     "web/file-preview.mjs": {
       "hidden": 4
     },
-    "web/fold.mjs": {
-      "reduced": 1
-    },
     "web/folder-upload.mjs": {
       "hidden": 1
     },
-    "web/header-usage.mjs": {
-      "hidden": 5
-    },
     "web/history-approval-cards.mjs": {
-      "hidden": 7
-    },
-    "web/history/turn.mjs": {
-      "hidden": 1
+      "hidden": 3
     },
     "web/hooks-card.mjs": {
       "hidden": 6,
@@ -172,12 +145,6 @@
     },
     "web/interrupt.mjs": {
       "hidden": 3
-    },
-    "web/live-turn.mjs": {
-      "hidden": 2,
-      "animate": 1,
-      "reduced": 1,
-      "literal": 1
     },
     "web/modal-title-bar.mjs": {
       "dialog": 1,
@@ -201,37 +168,20 @@
     "web/phone-input.mjs": {
       "hidden": 14
     },
-    "web/remote-parts.mjs": {
-      "dialog": 2
-    },
-    "web/remote-shell.mjs": {
-      "hidden": 2
-    },
     "web/remote/browser-loader.mjs": {
       "hidden": 2
     },
     "web/remote/browser-shell.mjs": {
       "hidden": 1
     },
-    "web/render.mjs": {
-      "hidden": 1,
-      "display": 3
-    },
     "web/reorder.mjs": {
-      "animate": 1,
-      "literal": 1
+      "animate": 1
     },
     "web/running-tools.mjs": {
-      "hidden": 2,
-      "animate": 1,
-      "reduced": 1,
-      "literal": 1
+      "animate": 1
     },
     "web/send-menu.mjs": {
       "hidden": 4
-    },
-    "web/session-context.mjs": {
-      "display": 2
     },
     "web/session-todo-tabs.mjs": {
       "hidden": 8,
@@ -249,10 +199,7 @@
       "hidden": 1
     },
     "web/side.mjs": {
-      "hidden": 12,
-      "animate": 5,
-      "reduced": 1,
-      "literal": 1
+      "animate": 5
     },
     "web/sidebar-drawer.mjs": {
       "hidden": 1
@@ -261,13 +208,10 @@
       "hidden": 3
     },
     "web/tab-strip.mjs": {
-      "hidden": 3,
       "display": 2
     },
     "web/tool-bundle.mjs": {
-      "animate": 2,
-      "reduced": 1,
-      "literal": 1
+      "animate": 2
     },
     "web/ui/agents/AgentAccountsPanel.tsx": {
       "hidden": 2
@@ -323,18 +267,13 @@
       "hidden": 2
     },
     "web/ui/history/MessageRefs.tsx": {
-      "animate": 1,
-      "reduced": 1,
-      "literal": 1
+      "animate": 1
     },
     "web/ui/read-only-pages/entry.tsx": {
       "hidden": 1
     },
     "web/ui/workspace-pages/database/Transfer.tsx": {
       "hidden": 1
-    },
-    "web/voice/view.mjs": {
-      "hidden": 2
     },
     "web/work-detail.mjs": {
       "hidden": 1

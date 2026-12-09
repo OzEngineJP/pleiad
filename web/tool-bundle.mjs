@@ -10,11 +10,13 @@
 // 走っている間は同じ 3 行 + 右に「止める」。終わったら失敗・止めた行・最後に撮った画面・最後の行を最大 3 行見せ、残りは「ほか N 件」。
 // 1 件だけでも見出しを出す（「止める」の置き場）。
 import { el } from "./dom.mjs";
+import { reducedMotion, switchTiming } from "./motion.mjs";
 import { t } from "./i18n.mjs";
 import { ARC_PATH } from "./run-arc-path.mjs";
 import { pickRows, computerSummary, reasonShort } from "./computer-use.mjs";
 
-const DUR = 240, FAST = 120, STAG = 30, EASE = "cubic-bezier(.2,.7,.2,1)";
+// 長さと曲線は口（web/motion.mjs）のトークン（240ms・120ms と同じ値）。STAG は 1 行ごとのずらし
+const DUR = () => switchTiming("dur").duration, FAST = () => switchTiming("fast").duration, EASE = () => switchTiming("dur").easing, STAG = 30;
 const MAX_STAG = 8;
 
 // ---------------------------------------------------------------- 数え方（DOM に触れない。単体テストの対象）
@@ -77,8 +79,7 @@ export function clock(s) {
 
 // ---------------------------------------------------------------- 動き
 
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-const animate = (node, frames, opts) => { if (!reducedMotion() && typeof node?.animate === "function") node.animate(frames, { easing: EASE, ...opts }); };
+const animate = (node, frames, opts) => { if (!reducedMotion() && typeof node?.animate === "function") node.animate(frames, { easing: EASE(), ...opts }); };
 
 const scrollerOf = (node) => {
   for (let n = node?.parentElement; n; n = n.parentElement) {
@@ -97,7 +98,7 @@ function anchored(anchor, fn) {
   if (!sc) { fn(); return; }
   const t0 = anchor.getBoundingClientRect().top;
   fn();
-  const end = performance.now() + (reducedMotion() ? 0 : DUR + MAX_STAG * STAG + 60);
+  const end = performance.now() + (reducedMotion() ? 0 : DUR() + MAX_STAG * STAG + 60);
   const tick = () => {
     const dt = anchor.getBoundingClientRect().top - t0;
     if (Math.abs(dt) > .5) sc.scrollTop += dt;
@@ -131,7 +132,7 @@ export function clearToolStatus(card) {
 
 /** 入れ替わりで出てくる側の不透明度 0 → 1（240ms）。動きを減らす設定では何もしない */
 export function fadeIn(node) {
-  animate(node, [{ opacity: 0 }, { opacity: 1 }], { duration: DUR });
+  animate(node, [{ opacity: 0 }, { opacity: 1 }], { duration: DUR() });
 }
 
 /**
@@ -146,7 +147,7 @@ export function swapHeight(host, mutate) {
   if (Math.abs(after - before) < 1) return;
   const prev = host.style.overflow;
   host.style.overflow = "hidden";
-  const anim = host.animate([{ height: `${before}px` }, { height: `${after}px` }], { duration: DUR, easing: EASE });
+  const anim = host.animate([{ height: `${before}px` }, { height: `${after}px` }], { duration: DUR(), easing: EASE() });
   anim.onfinish = anim.oncancel = () => { host.style.overflow = prev; };
 }
 
@@ -306,7 +307,7 @@ export class Bundle {
       const w = this.wrap(prev);
       this.hist.append(w);
       if (restoring) { w.classList.add("hid"); w.setAttribute("inert", ""); }
-      else animate(w, [{ opacity: 1 }, { opacity: .42 }], { duration: DUR });
+      else animate(w, [{ opacity: 1 }, { opacity: .42 }], { duration: DUR() });
     }
     const nw = this.wrap(card);
     this.latest.replaceChildren(nw);
@@ -315,7 +316,7 @@ export class Bundle {
       nw.classList.add("hid");
       void nw.offsetHeight;
       nw.classList.remove("hid");
-      animate(card, [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: DUR });
+      animate(card, [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: DUR() });
     }
     this.layout({ countAnimation: true });
   }
@@ -342,10 +343,10 @@ export class Bundle {
     const w = card?.hiWrap;
     if (restoring || !w || reducedMotion()) { settle(); return; }
     // 最新の行を上へ畳んでから、中の行へ移す（移したときに一瞬出ないよう、移す先は高さ 0）
-    w.style.transition = `grid-template-rows ${DUR}ms ${EASE}, opacity ${DUR}ms ${EASE}`;
+    w.style.transition = `grid-template-rows ${DUR()}ms ${EASE()}, opacity ${DUR()}ms ${EASE()}`;
     w.classList.add("hid");
     for (const g of this.hist.querySelectorAll(".hi.ghost")) g.classList.replace("ghost", "hid");
-    setTimeout(settle, DUR);
+    setTimeout(settle, DUR());
   }
 
   /** 最新でない行が見えなければ困る（承認を待っている）ときに、全部を開いてその行を見せる */
@@ -457,7 +458,7 @@ export class Bundle {
       stop: this.operating ? { title: this.stopTitle, hidden: halted, busy: this.stopping === true } : null,
       toggle: this.toggleHeading, showAll: this.showAll, stopComputer: this.stopComputer, refs: this.refs });
     if (countAnimation && previous !== this.nEl?.textContent && this.nEl) {
-      animate(this.nEl, [{ opacity: 0, transform: "translateY(-40%)" }, { opacity: 1, transform: "none" }], { duration: FAST });
+      animate(this.nEl, [{ opacity: 0, transform: "translateY(-40%)" }, { opacity: 1, transform: "none" }], { duration: FAST() });
     }
   }
 }

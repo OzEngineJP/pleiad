@@ -1,5 +1,6 @@
 import { html } from '../client-format.mjs';
 import { t } from '../i18n.mjs';
+import { hide } from '../motion.mjs';
 
 export function createTurnPresentation(dependencies) {
   const {
@@ -15,7 +16,7 @@ export function createTurnPresentation(dependencies) {
     // ログインの期限切れ（401）だけは、何が切れたかの一文と直す入口に替える（web/auth-expired.mjs）
     if (ev.kind === 'auth' && ev.auth?.mode === 'connectorsLogin') {
       // 発言が渡らずに止まったら、直す入口は発言の下（送れませんでした）に出す。行は二重に出さない（発言の行が無いときだけここに出す）
-      if (ev.undelivered && messageRow(ev.messageId)) node.hidden = true;
+      if (ev.undelivered && messageRow(ev.messageId)) hide(node);
       else connectorsFailure(node, { sessionId: ev.sessionId, messageId: ev.messageId, ce: ev.connectorsError, layout: 'sys', pristine: ev.pristine === true, ev });
     } else if (ev.kind === 'auth' && ev.auth) authFailureRow(node, ev);
     return node;

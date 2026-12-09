@@ -1,19 +1,20 @@
 // The same tool row moves between its original history position and the final activity node.
 import { el } from "./dom.mjs";
+import { reducedMotion, switchTiming } from "./motion.mjs";
+import { setShownOnChange } from "./ui/shown-state.mjs";
 import { clearToolStatus } from "./tool-bundle.mjs";
 
-const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const move = (node, mutate, motion = true) => {
   const before = motion && node.isConnected ? node.getBoundingClientRect() : null;
   const focus = node.contains(document.activeElement) ? document.activeElement : null;
   mutate();
   focus?.focus({ preventScroll: true });
-  if (!before || reduced() || !node.isConnected) return;
+  if (!before || reducedMotion() || !node.isConnected) return;
   const after = node.getBoundingClientRect();
   node.animate([
     { transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`, opacity: .65 },
     { transform: "none", opacity: 1 },
-  ], { duration: 240, easing: "cubic-bezier(.2,.7,.2,1)" });
+  ], switchTiming("dur"));
 };
 
 export class RunningTools {
@@ -66,7 +67,7 @@ export class RunningTools {
       card.toolHome.replaceWith(card);
       card.toolHome = null;
       card.classList.remove("tc-at-end");
-      card.hidden = false;
+      setShownOnChange(card, true, { kind: "fast" });
       card.paintRunningHeading?.(false);
       card.toolBundle?.paint();
       if (open || focused) card.toolBundle?.reveal(card);
@@ -77,7 +78,7 @@ export class RunningTools {
   }
   layout() {
     if (this.restoring) return;
-    [...this.cards].forEach((card, i) => { card.hidden = !this.expanded && i >= 3; });
+    [...this.cards].forEach((card, i) => { setShownOnChange(card, this.expanded || i < 3, { kind: "fast" }); });
     if (!this.paintControls && this.size) this.paintControls = this.project(this.el);
     this.paintControls?.({
       overflow: Math.max(0, this.size - 3), expanded: Boolean(this.expanded), onToggle: this.toggle,

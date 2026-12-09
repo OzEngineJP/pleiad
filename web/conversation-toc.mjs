@@ -7,6 +7,8 @@
 // 印（<mark>）は、一致のある発言のうち画面の近くに来たものと、いま指している一致の発言にだけ付ける（大きな会話で全部に付けない）。
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { hide } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { turnKinds } from './conversation-rail.mjs';
 import { bundleOf } from './tool-bundle.mjs';
 import { revealFold } from './fold.mjs';
@@ -82,14 +84,14 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   const count = el('span', 'toc-count');
   count.setAttribute('role', 'status');
   count.setAttribute('aria-live', 'polite');
-  count.hidden = true;
+  hide(count);
   const iconButton = (className, label, name) => {
     const b = el('button', `toc-nb ${className}`);
     b.type = 'button';
     b.title = label;
     b.setAttribute('aria-label', label);
     b.append(svg(name));
-    b.hidden = true;
+    hide(b);
     return b;
   };
   const prevHit = iconButton('toc-prev', t('nav.toc.prevHit'), 'up');
@@ -261,8 +263,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
 
   function paintCount() {
     const searching = Boolean(query);
-    count.hidden = prevHit.hidden = nextHit.hidden = !searching;
-    clear.hidden = !searching;
+    for (const node of [count, prevHit, nextHit, clear]) setShownOnChange(node, searching, { kind: 'fast' });
     count.textContent = total ? t('nav.toc.count', { index: hitIndex + 1, total }) : t('nav.toc.none');
     prevHit.disabled = nextHit.disabled = !total;
   }
@@ -519,7 +520,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     // 発言（自分の依頼）の無い筋（依頼文が分からない読むだけの子）でも、返答があれば探せる。nav が hasContent を持てばそれで決める
     const has = nav.hasContent ? nav.hasContent() : nav.turns().length > 0;
     if (presentEntry) presentEntry({ hidden: !has });
-    else if (button && button.hidden === has) button.hidden = !has;
+    else if (button) setShownOnChange(button, has, { kind: 'fast' });
     if (opened) paintCurrent();
   });
 

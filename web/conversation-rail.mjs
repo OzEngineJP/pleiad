@@ -4,6 +4,8 @@
 // 位置は web/conversation-nav-view.mjs が持つ測定結果を使い、ここでは測らない（強制レイアウトを起こさない）。
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { hide, setShown } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { excerptPieces, railMarker } from './conversation-nav.mjs';
 
 /** 区別する印。ふつうの発言は 5px の丸（fillc）で、今のターンだけ 7px の輪（ring）。輪の内側は下の面の色で塗り、線を通さない */
@@ -52,14 +54,14 @@ export function turnKinds(thread, turns) {
  */
 export function createConversationRail({ frame, log, thread, nav, narrow, createTip }) {
   const rail = el('div', 'nav-rail');
-  rail.hidden = true;
+  hide(rail);
   rail.setAttribute('role', 'group');
   rail.setAttribute('aria-label', t('nav.rail.label'));
   const line = el('div', 'nav-rail-line');
   const range = el('div', 'nav-rail-range');
   const tip = el('div', 'nav-tip');
   tip.setAttribute('role', 'tooltip');
-  tip.hidden = true;
+  hide(tip);
   const paintTip = createTip(tip);
   rail.append(line, range, tip);
   frame.append(rail);
@@ -167,7 +169,7 @@ export function createConversationRail({ frame, log, thread, nav, narrow, create
     if (!turn) return;
     const info = nav.turnInfo(turn);
     paintTip({ at: info.at, pieces: excerptPieces(info.pieces), legend: legend(i) });
-    tip.hidden = false;
+    setShownOnChange(tip, true, { kind: 'fast' });
     const top = tops[i] - 22;
     tip.style.top = `${Math.max(0, Math.min(height - tip.offsetHeight, top))}px`;
   }
@@ -180,7 +182,7 @@ export function createConversationRail({ frame, log, thread, nav, narrow, create
       active: key === 'now' ? i === active : key === kinds[i],
     }));
   }
-  function hideTip() { tip.hidden = true; }
+  function hideTip() { setShownOnChange(tip, false, { kind: 'fast' }); }
   /** 今のターンが範囲の中にあるか（輪の内側の色を決める）。変わったときだけ書く */
   function markInside() {
     const dot = dots[active];
@@ -192,7 +194,7 @@ export function createConversationRail({ frame, log, thread, nav, narrow, create
   /** 会話欄の高さ・スクロールから、レールの出入り・範囲・いまの点を合わせる */
   function sync(remeasured) {
     const want = !narrow.matches && log.scrollHeight >= log.clientHeight * 2;
-    if (want !== shown) { shown = want; rail.hidden = !want; frame.classList.toggle('has-rail', want); if (!want) hot(-1); remeasured = true; }
+    if (want !== shown) { shown = want; setShown(rail, want); frame.classList.toggle('has-rail', want); if (!want) hot(-1); remeasured = true; }
     if (!want) return;
     const turns = nav.turns();
     height = Math.max(0, log.clientHeight - PAD_TOP - PAD_BOTTOM);

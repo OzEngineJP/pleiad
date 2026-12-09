@@ -8,6 +8,8 @@ import { dismissPopup } from './dismiss-popup.mjs';
 // 更新: 5 分ごと（見えている間）・ターンが終わった直後（そのエージェントの分）・一覧を開いたとき・↻。
 // 取得に失敗したら直前の値を薄く出し、いつの値かを添える。アカウントごとの取得失敗でも同じ扱い（web/usage.mjs の carryQuota）。
 import { el } from './dom.mjs';
+import { hide, show } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { createConversationSheet } from './conversation-usage.mjs';
 import { fmt, t } from './i18n.mjs';
 import { isExpired, isStaleUsage, heldTexts, heldSlotName, heldTime, heldWindowName, heldGuess, quotaFetchState, expiredText, connectionOf, connectionName, connectionLabel } from './usage.mjs';
@@ -214,6 +216,8 @@ export function usagePopBounds(chip, column, viewport, titleBottom = 0) {
 export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, getBackends, accountName = () => '', onUsageLogin, openSettings, onVisibility = () => {}, chip = $('usageChip'), pop = $('usagePop'), host = document.body, column = chip.closest?.('main'), hideWithoutBackend = false }) {
   const mobile = globalThis.matchMedia?.('(max-width:700px)') ?? { matches: false, addEventListener() {} };
   let sheet = null, anchor = chip;
+  // 明細が開いているか。隠す動きの間は pop.hidden がまだ外れているので、開閉の判断は hidden でなくこの値で持つ
+  let popOpen = !pop.hidden, chipHideAsked = false;
   host?.append(pop);
   pop.tabIndex = -1;
   pop.setAttribute('aria-label', t('usage.header.title'));
@@ -281,7 +285,8 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     const row = currentRow();
     // 互換の接続先で動く会話はサブスクの枠を使わない
     const state = chipState(shown.endpoint ? null : row);
-    chip.hidden = false;
+    chipHideAsked = false;
+    setShownOnChange(chip, true, { kind: 'fast' });
     onVisibility();
     const agent = [labelOf(shown.backend), connectionName(base?.provider)].filter(Boolean).join(' '), stale = shown.endpoint ? '' : staleNote(entry, base);
     // 短い間隔の上限で止まっている枠は、日次・週次の率（0% のこともある）より先に出す
@@ -385,7 +390,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     return section;
   }
   function paintPop() {
-    if (pop.hidden) return;
+    if (!popOpen) return;
     const quota = data.get(shown.backend)?.quota;
     const account = quotaOf(quota, shown.account);
     const selected = connectionOf(account, shown.model);
@@ -432,7 +437,13 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     if (disposed) return;
     if (hideWithoutBackend && !shown.backend) {
       close();
-      if (!chip.hidden) { chip.hidden = true; onVisibility(); }
+      // 外の面（文脈の帯）が chip.hidden を読むので、隠し終わってからも知らせる
+      if (!chipHideAsked && !chip.hidden) {
+        chipHideAsked = true;
+        const done = setShownOnChange(chip, false, { kind: 'fast' });
+        onVisibility();
+        if (!chip.hidden) done.then(() => onVisibility());
+      }
       return;
     }
     paintChip(); paintPop();
@@ -464,7 +475,9 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
       sheet.dialog.querySelector('.conversation-sheet-head').insertBefore(head, sheet.dialog.querySelector('.conversation-sheet-close'));
       sheet.dialog.addEventListener('close', () => {
         stopFollowing();
-        pop.hidden = true; host.append(pop); sheet = null;
+        popOpen = false;
+        // 隠す動きは付けない（箱から外して隠し、戻す。閉じたシートの中で薄くなっても見えず、host へ戻すと置き場がずれて見える）
+        pop.remove(); hide(pop); host.append(pop); sheet = null;
         pop.prepend(head);
         pop.setAttribute('role', 'dialog');
         expanded(false);
@@ -491,39 +504,40 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   let followFrame = 0;
   function stopFollowing() { if (followFrame) window.cancelAnimationFrame(followFrame); followFrame = 0; }
   function follow() {
-    if (pop.hidden) return;
+    if (!popOpen) return;
     positionPop();
     if (!sheet) followFrame = window.requestAnimationFrame?.(follow) ?? 0;
   }
   function open(opener = chip) {
-    if (!pop.hidden) return;
+    if (popOpen) return;
     anchor = opener;
-    pop.hidden = false;
+    popOpen = true;
+    show(pop, { kind: 'fast' });
     if (mobile.matches) openSheet();
     expanded(true);
     positionPop(); paintPop(); refresh();
     if (!sheet) pop.focus({ preventScroll: true });
     follow();
   }
-  const resize = () => { if (!pop.hidden) positionPop(); };
+  const resize = () => { if (popOpen) positionPop(); };
   const contextChanged = () => { if (sheet) paintPop(); };
   window.addEventListener('resize', resize);
   document.addEventListener('pleiad-context-usage', contextChanged);
   function close(focus = false) {
-    if (pop.hidden) return;
+    if (!popOpen) return;
     stopFollowing();
     if (sheet) { sheet.dismiss(); return; }
-    pop.hidden = true; expanded(false);
+    popOpen = false; hide(pop, { kind: 'fast' }); expanded(false);
     if (focus) anchor.focus({ preventScroll: true });
   }
-  chip.onclick = e => { e.stopPropagation(); if (pop.hidden) open(); else close(true); };
-  const detachDismiss = dismissPopup({ isOpen: () => !pop.hidden && !sheet, surfaces: () => [pop],
+  chip.onclick = e => { e.stopPropagation(); if (!popOpen) open(); else close(true); };
+  const detachDismiss = dismissPopup({ isOpen: () => popOpen && !sheet, surfaces: () => [pop],
     opener: () => anchor, close: () => close(true) });
 
   // 5 分ごとに、表示中の札と開いている明細の分を取り直す。
   function refreshVisible() {
     if (document.hidden) return;
-    const visible = !pop.hidden ? ids() : shown.backend ? [shown.backend] : [];
+    const visible = popOpen ? ids() : shown.backend ? [shown.backend] : [];
     const due = visible.filter(id => Date.now() - (refreshedAt.get(id) ?? 0) >= REFRESH_MS - 1000);
     if (due.length) refresh(due);
   }

@@ -102,6 +102,8 @@
 .tc-tabs.seg button.on,.tc-tabs.seg button[aria-selected="true"]{background:var(--surface-paper);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}
 .tc-tabs.seg button:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
 .tc-pane{display:none}
+/* 差し込み先の箱。自分では箱を作らず、中身を親の並びに置く */
+.tc-contents{display:contents}
 .tc-pane.on{display:block}
 /* 「入力」の面: キーと値の格子 ＋ 生の JSON の折りたたみ */
 .tc-inp{background:var(--surface-1);border-radius:var(--r-s);padding:8px 12px;min-width:0}

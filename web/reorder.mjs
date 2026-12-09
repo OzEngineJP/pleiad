@@ -2,6 +2,7 @@
 // （docs/design-system.md「設定 › 委譲」の「候補の並べ替え」、「コンテキスト」の「Pleiad の指示の行」）。
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { reducedMotion, switchTiming } from './motion.mjs';
 
 /** 順序を変えた配列。移動できない・順序が同じなら null。元の配列には触れない。 */
 export function moveItem(list, item, to) {
@@ -14,8 +15,8 @@ export function moveItem(list, item, to) {
 
 /** 行を、dy だけずれた所から今の位置へ 240ms で移す。動きを減らす設定・動かない行では何もしない。 */
 export function slideFrom(node, dy) {
-  if (!dy || typeof node.animate !== 'function' || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return null;
-  return node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' });
+  if (!dy || typeof node.animate !== 'function' || reducedMotion()) return null;
+  return node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], switchTiming('dur'));
 }
 
 /**

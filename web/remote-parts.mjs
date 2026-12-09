@@ -3,6 +3,7 @@
 // 名前・コードは相手の端末から来るので、文字は必ず textContent で入れる（el / svgEl）。
 import { el, svgEl, dialogCloseButton } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { closeDialog, openDialog } from './motion.mjs';
 import { openExternalLink } from './link-open.mjs';
 
 /** 16×16 の線画（svg.i と同じ線幅・丸端）。端末の種類と、画面の小さな印 */
@@ -368,13 +369,13 @@ export function createWizard({ id, onCancel, steps: stepKeys = STEP_KEYS }) {
       foot.append(el('span', 'rm-sp'), back, next);
     }
     dialog.replaceChildren(title, x, steps, body, ...(foot.querySelector('button') ? [foot] : []));
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) openDialog(dialog);
     const again = focusKey && dialog.querySelector(`[data-fk="${focusKey}"]`);
     // 居場所は前と同じ部品へ。無ければ最初の入力欄、それも無ければ「次へ」（押せなければ ✖）
     (again && !again.disabled ? again : body.querySelector('input:not([disabled])') ?? (next.isConnected && !next.disabled ? next : x))?.focus();
     return true;
   }
-  function close() { sig = null; if (dialog.open) dialog.close(); }
+  function close() { sig = null; if (dialog.open) closeDialog(dialog); }
   return { dialog, render, close, get open() { return dialog.open; } };
 }
 

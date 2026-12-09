@@ -1,5 +1,7 @@
 import { isComposingKey } from "./keyboard.mjs";
 import { searchTerms, matchesTerms, moreText } from "./search-terms.mjs";
+import { hide } from "./motion.mjs";
+import { setShownOnChange } from "./ui/shown-state.mjs";
 // 独自のプルダウン（combo）。人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
 //
 // 標準の <select> / <datalist> は使わない。入力欄をフォーカスすると候補が浮き、
@@ -36,6 +38,7 @@ export function combo(root, { options, onCommit, head, strict = false, value, li
   let badge = root.querySelector(".cbadge");
   let items = [];
   let active = -1;
+  let listOpen = false;                // 候補が開いているか（隠す動きの間は hidden がまだ外れているので、hidden では読まない）
   let current = value ?? "";           // 確定している value
 
   const shown = (o) => String(o.label ?? o.value);
@@ -52,8 +55,8 @@ export function combo(root, { options, onCommit, head, strict = false, value, li
       if (!badge) { badge = el("span", "cbadge"); root.append(badge); }
       badge.textContent = opt.badge;
       if (opt.badgeTitle) badge.title = opt.badgeTitle;
-      badge.hidden = false;
-    } else if (badge) badge.hidden = true;
+      setShownOnChange(badge, true, { kind: "fast" });
+    } else if (badge) setShownOnChange(badge, false, { kind: "fast" });
   };
 
   const render = (typed) => {
@@ -84,10 +87,11 @@ export function combo(root, { options, onCommit, head, strict = false, value, li
     const note = more > 0 ? moreText(more) : !items.length && q && emptyText ? emptyText : "";
     // 案内の行は選べない（mousedown で閉じないよう、フォーカスも移さない）
     if (note) { const li = el("li", "more", note); li.onmousedown = (e) => e.preventDefault(); list.append(li); }
-    list.hidden = !items.length && !note;
+    listOpen = items.length > 0 || Boolean(note);
+    setShownOnChange(list, listOpen, { kind: "fast" });
   };
 
-  const close = () => { list.hidden = true; active = -1; };
+  const close = () => { listOpen = false; setShownOnChange(list, false, { kind: "fast" }); active = -1; };
 
   const settle = (v, opt) => {
     if (v === current) { paint(); return; }
@@ -122,11 +126,11 @@ export function combo(root, { options, onCommit, head, strict = false, value, li
   const open = () => { if (input.readOnly) return; active = -1; render(""); };
 
   input.addEventListener("focus", open);
-  input.addEventListener("click", () => { if (list.hidden) open(); });
+  input.addEventListener("click", () => { if (!listOpen) open(); });
   input.addEventListener("input", () => {
     active = -1;
     // 打ち替えている間は、確定している値の札を隠す（打った字の札に見えるため）
-    if (badge) badge.hidden = !optionOf(current)?.badge || input.value !== labelOf(current);
+    if (badge) setShownOnChange(badge, Boolean(optionOf(current)?.badge) && input.value === labelOf(current), { kind: "fast" });
     render(input.value);
   });
   // 候補は mousedown で確定する。blur も同期的に確定し、直後の送信に間に合わせる。
@@ -135,14 +139,14 @@ export function combo(root, { options, onCommit, head, strict = false, value, li
     if (isComposingKey(e)) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      if (list.hidden) { open(); return; }
+      if (!listOpen) { open(); return; }
       if (!items.length) return;
       active = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
       render(input.value);
       list.querySelector(`li[data-i="${active}"]`)?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (!list.hidden && active >= 0) pick(active);
+      if (listOpen && active >= 0) pick(active);
       else { close(); commitTyped(); input.blur(); }
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -179,7 +183,7 @@ export function createCombo({ placeholder, ariaLabel, cls, ...opts } = {}) {
   if (placeholder) input.placeholder = placeholder;
   if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
   const list = el("ul", "clist");
-  list.hidden = true;
+  hide(list);
   root.append(input, list);
   return combo(root, opts);
 }

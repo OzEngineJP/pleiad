@@ -1,6 +1,8 @@
 import { createSidebarTree, placeSidebarChildren } from "./sidebar-window.mjs";
 import { isComposingKey, shortcutLabel, shortcutAria } from "./keyboard.mjs";
 import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
+import { hide as hideEl, reducedMotion, show as showEl, switchTiming } from "./motion.mjs";
+import { setShownOnChange } from "./ui/shown-state.mjs";
 // 脇のパネル（セッション一覧）。docs/design-system.md §4.1〜4.3。
 //
 // 別画面にすると「今どれが自分の番か」を見るのに会話から離れることになる（設計メモ §2.1）。
@@ -877,8 +879,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return svg;
   }
 
-  const threadMotion = { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' };
-  const animateThreads = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // 長さと曲線は口（web/motion.mjs）のトークン。動きを減らす設定では動かさない
+  const threadMotion = () => switchTiming('dur');
+  const animateThreads = () => !reducedMotion();
 
   function threadPositions() {
     const positions = new Map();
@@ -899,7 +902,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!old || (!rect && !old.rect)) continue;
       if (row.matches('.channel-thread-row') && old.head.dataset.key !== head.dataset.key) {
         if (rect && !old.rect) {
-          row.animate([{ opacity: 0, transform: `translateY(${old.headTop - rect.top}px) scale(.8)` }, { opacity: 1, transform: 'none' }], threadMotion);
+          row.animate([{ opacity: 0, transform: `translateY(${old.headTop - rect.top}px) scale(.8)` }, { opacity: 1, transform: 'none' }], threadMotion());
           continue;
         }
         if (!rect && head.getClientRects().length) {
@@ -912,7 +915,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
           Object.assign(copy.style, { position: 'fixed', top: `${top}px`, left: `${left}px`, width: `${width}px` });
           head.closest('.thread-channel').append(copy);
           const to = head.getBoundingClientRect();
-          const animation = copy.animate([{ opacity: 1 }, { opacity: 0, transform: `translateY(${to.top - top}px) scale(.65)` }], threadMotion);
+          const animation = copy.animate([{ opacity: 1 }, { opacity: 0, transform: `translateY(${to.top - top}px) scale(.65)` }], threadMotion());
           animation.finished.then(() => copy.remove(), () => copy.remove());
           continue;
         }
@@ -922,9 +925,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       }
       const x = old.rect.left - rect.left;
       const y = old.rect.top - rect.top;
-      if (x || y) row.animate([{ transform: `translate(${x}px,${y}px)` }, { transform: 'none' }], threadMotion);
+      if (x || y) row.animate([{ transform: `translate(${x}px,${y}px)` }, { transform: 'none' }], threadMotion());
       if (row.matches('.channel-thread-face') && count && old.count !== count) {
-        row.querySelector('.row-when').animate([{ scale: '.85' }, { scale: '1.16', offset: .52 }, { scale: '1' }], threadMotion);
+        row.querySelector('.row-when').animate([{ scale: '.85' }, { scale: '1.16', offset: .52 }, { scale: '1' }], threadMotion());
       }
     }
   }
@@ -985,7 +988,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       for (const [index, part] of [...(activeNodes.get(headingKey)?.querySelectorAll(parts) ?? [])].entries()) {
         if (!snapshot[index]) continue;
         const { transform, opacity } = getComputedStyle(part);
-        part.animate([snapshot[index], { transform, opacity }], { ...threadMotion, duration: id === ck ? 240 : 160 });
+        const motion = threadMotion();
+        part.animate([snapshot[index], { transform, opacity }], { ...motion, duration: id === ck ? motion.duration : motion.duration * 2 / 3 });
       }
     }
 
@@ -1355,7 +1359,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** 輪と脇の下の操作の一行は、キーボードで一覧にいる間だけ */
   function syncKeyboard() {
     root.classList.toggle("kbd", keyboard);
-    $("keyHint").hidden = !(keyboard && document.activeElement === root);
+    setShownOnChange($("keyHint"), keyboard && document.activeElement === root, { kind: "fast" });
   }
 
   /** 枝の親は元の会話。元の会話や単独の行の親は状態の見出し。 */
@@ -1830,7 +1834,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function renderChips() {
     const current = last.sessions.find(s => s.id === last.currentId);
     const outside = $("filterOutside");
-    if (outside) outside.hidden = !current || matchesFilter(current);
+    if (outside) setShownOnChange(outside, Boolean(current) && !matchesFilter(current), { kind: "fast" });
     drawSidebarFilter?.({ kinds: filterKinds(), value: filterConditions(), query: searchBox.value, onChange: applyFilterConditions });
   }
 
@@ -2074,7 +2078,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     optionAt = optionId == null ? -1 : resultNodes.findIndex((r) => r.id === optionId);
     showPlan();
     // 件数・弧（写しを読み込み中）・並び替え
-    $("resHead").hidden = false;
+    setShownOnChange($("resHead"), true);
     const countText = mixed ? t("channels:side.search.count", { count: total }) : t("sidebar.search.count", { count: total });
     $("resCount").textContent = countText;
     $("resArc").replaceChildren(...(partial ? [runMark(t("sidebar.search.searching"))] : []));
@@ -2099,13 +2103,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     root.classList.toggle("flat", on);
     root.tabIndex = on ? -1 : 0;
     if (on) root.removeAttribute("aria-activedescendant");
-    $("resHead").hidden = !on;
+    setShownOnChange($("resHead"), on);
     if (!on) { $("resArc").replaceChildren(); $("resLive").textContent = ""; searchBox.removeAttribute("aria-activedescendant"); syncSearchHint(); }
   }
 
   /** 検索欄まわり（消すボタン・展開の状態）を語に合わせる */
   function syncSearchBar(q) {
-    $("qClear").hidden = !searchBox.value;
+    setShownOnChange($("qClear"), Boolean(searchBox.value), { kind: "fast" });
     searchBox.setAttribute("aria-expanded", String(Boolean(q) || recentOpen));
   }
 
@@ -2127,7 +2131,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** 検索欄に入っていて ↑↓ を使った間だけ、脇の下に操作キーの一行 */
   function syncSearchHint() {
-    $("searchHint").hidden = !(searchKbd && document.activeElement === searchBox && (searchOn || recentOpen));
+    setShownOnChange($("searchHint"), searchKbd && document.activeElement === searchBox && (searchOn || recentOpen), { kind: "fast" });
   }
 
   // 最近の検索。空の検索欄に入ったときだけ候補に出す（design-system §2.4「入力する所は選択肢も出す」）
@@ -2233,7 +2237,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     for (const id of pops) {
       if (id !== except) {
         if (id === "iconPop") closeEmojiPicker();
-        else $(id).hidden = true;
+        else hideEl($(id));
       }
     }
   };
@@ -2447,7 +2451,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (next === face) return;
       offsets.set(face, { scrollTop: scrollTopNow, activeKey, height: viewport.height?.(), count: logicalItems.length });
       face = next;
-      if ($("newSession")) $("newSession").hidden = face === "channels";
+      if ($("newSession")) setShownOnChange($("newSession"), face !== "channels", { kind: "fast" });
       const saved = offsets.get(face);
       activeKey = saved?.activeKey ?? null;
       lastSelection = saved ? last.currentId && (currentIsRemote() ? `s:${dirKey(last.currentHostId, last.currentId)}` : `s:${last.currentId}`) : null;
@@ -2559,10 +2563,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      */
     showUndo(text, fn, { retry = false } = {}) {
       const box = $("sideUndo");
-      const hide = () => { clearTimeout(undoTimer); box.hidden = true; };
+      const hide = () => { clearTimeout(undoTimer); hideEl(box); };
       clearTimeout(undoTimer);
       box.replaceChildren();
-      if (!text) { box.hidden = true; return; }
+      if (!text) { hideEl(box); return; }
       box.append(el("span", "side-undo-text", text));
       if (fn) {
         const b = el("button", "btn", retry ? t('pending.retry') : t("sidebar.undo"));
@@ -2579,8 +2583,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       close.append(icon("M6 6l12 12M18 6L6 18"));
       close.onclick = hide;
       box.append(close);
-      box.hidden = false;
-      undoTimer = setTimeout(() => { box.hidden = true; }, UNDO_MS);
+      showEl(box);
+      undoTimer = setTimeout(() => { hideEl(box); }, UNDO_MS);
     },
     closePops,
     dispose() {

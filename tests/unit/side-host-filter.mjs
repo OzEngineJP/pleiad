@@ -296,7 +296,7 @@ export default async function (t) {
     for (let i = 0; i < 40 && !asked.length; i++) await new Promise((resolve) => setTimeout(resolve, 25));
     await new Promise((resolve) => setTimeout(resolve, 50));
     t.ok('（準備）検索は手元へ問い合わせ、届かないホストへは問い合わせない', asked.length === 1 && asked[0] === 'local', JSON.stringify(asked));
-    t.ok('（準備）結果の見出し（件数）は出ている', searching.els.get('resHead').hidden === false && Boolean(searching.els.get('resCount').textContent));
+    t.ok('（準備）結果の見出し（件数）は出ている', !searching.els.get('resHead').hidden && Boolean(searching.els.get('resCount').textContent));
     const texts = [];
     for (const el of searching.els.values()) walk(el, (n) => { if (typeof n.textContent === 'string') texts.push(n.textContent); });
     t.ok('届かないホストがあっても、「届かなかったホスト」の行も ホスト名（状態）の文字も出ない',

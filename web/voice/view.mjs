@@ -2,6 +2,7 @@
 // 状態は持たない。index.mjs が engine の状態から paint を呼ぶ。字は辞書（ui:voice.*）から引く。
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
+import { setShownOnChange } from '../ui/shown-state.mjs';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (inner, cls = 'i', box = 24) => {
@@ -84,8 +85,8 @@ export function createListenFail({ createRow, place, markHost, label, reduced = 
         if (!row) return;
         textEl.textContent = text;
         subEl.textContent = sub;
-        subEl.hidden = !sub;
-        open.hidden = !settings;
+        setShownOnChange(subEl, Boolean(sub), { kind: 'fast' });
+        setShownOnChange(open, Boolean(settings), { kind: 'fast' });
       };
       if (fresh) requestAnimationFrame(apply); else apply();
       if (!fresh && !reduced()) { row.classList.remove('settle'); void row.offsetWidth; row.classList.add('settle'); }

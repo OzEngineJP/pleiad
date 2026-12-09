@@ -232,7 +232,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     if (instructionContent) instructionContent.view.update(props);
     else {
       const host = el('div');
-      host.style.display = 'contents';
+      host.className = 'scx-contents';
       instructionContent = { host, view: mountInstructions(host, props) };
     }
     box.append(instructionContent.host);
@@ -695,7 +695,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     if (hookContent) hookContent.view.update(props);
     else {
       const host = el('div');
-      host.style.display = 'contents';
+      host.className = 'scx-contents';
       hookContent = { host, view: mountInstructions(host, props) };
     }
     return hookContent.host;
