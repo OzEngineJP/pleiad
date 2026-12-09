@@ -186,6 +186,7 @@ jobs:
       - run: node tests/browser/thread-visualize-widen.mjs
       - run: node tests/browser/visualize-keep-state.mjs
       - run: node tests/browser/code-label-narrow.mjs
+      - run: node tests/browser/long-press-scroll.mjs
       - name: Open a conversation
         run: |
           log=$(mktemp)

@@ -197,6 +197,109 @@ export default async function (t) {
       doc.fire("pointerup", {}, target);
       t.ok("受け手が無い場所（本文）では click を奪わない", !doc.fire("click", {}, target).stopped);
     }
+
+    // ---- スクロールの指と分ける（押している間の見た目の合図・指と中身のずれ・惰性のスクロール）
+    const hints = (target) => target.got.filter((g) => g.startsWith("longpress-hint@") || g.startsWith("longpress-hint-end@")).map((g) => g.split("@")[0]).join(",");
+    const menus = (target) => target.got.filter((g) => g.startsWith("contextmenu@")).length;
+    // 待ち時間は本物より短く、ただし CI の揺れ（数十 ms）で順が入れ替わらない幅を取る
+    const opts = { delay: 160, hintDelay: 40, settle: 60 };
+    {
+      const doc = fakeDoc(), target = fakeTarget();
+      setupLongPress({ doc, ...opts });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50 }, target);
+      doc.fire("pointerup", {}, target);
+      await sleep(200);
+      t.ok("短く触れただけ（hintDelay より前に離す）なら見た目の合図を出さない", hints(target) === "" && menus(target) === 0, target.got.join(" "));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget();
+      setupLongPress({ doc, ...opts });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50 }, target);
+      doc.fire("pointermove", { pointerType: "touch", clientX: 50, clientY: 58 }, target);
+      doc.fire("pointermove", { pointerType: "touch", clientX: 50, clientY: 80 }, target);   // 縦にスクロールし始めた
+      doc.fire("pointercancel", { pointerType: "touch" }, target);
+      await sleep(200);
+      t.ok("スクロールの指（縦に動かす）では合図もメニューも出さない", hints(target) === "" && menus(target) === 0, target.got.join(" "));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget();
+      setupLongPress({ doc, ...opts });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50 }, target);
+      await sleep(80);
+      t.ok("指を止めると hintDelay で見た目の合図を出す", hints(target) === "longpress-hint", target.got.join(" "));
+      doc.fire("pointermove", { pointerType: "touch", clientX: 50, clientY: 75 }, target);
+      await sleep(150);
+      t.ok("合図の後に動かしたら（スクロール）合図を終え、メニューは出さない", hints(target) === "longpress-hint,longpress-hint-end" && menus(target) === 0, target.got.join(" "));
+    }
+    {
+      // ゆっくり動かす指: slop の中でも、半分（5px）の円を出たらそこから hintDelay を測り直す
+      const doc = fakeDoc(), target = fakeTarget();
+      setupLongPress({ doc, delay: 600, hintDelay: 150 });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50 }, target);
+      await sleep(100);
+      doc.fire("pointermove", { pointerType: "touch", clientX: 50, clientY: 57 }, target);   // 7px（slop の中・円の外）
+      await sleep(100);
+      t.ok("ゆっくり動いて 5px の円を出た指には、元の hintDelay で合図を出さない", hints(target) === "", target.got.join(" "));
+      await sleep(150);
+      t.ok("動いた先で hintDelay とどまれば合図を出す", hints(target) === "longpress-hint", target.got.join(" "));
+      doc.fire("pointerup", {}, target);
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget();
+      setupLongPress({ doc, ...opts });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50 }, target);
+      doc.fire("pointermove", { pointerType: "touch", clientX: 53, clientY: 54 }, target);   // 手ぶれ（5px）
+      doc.fire("touchmove", { touches: [{ clientX: 47, clientY: 56 }] }, target);
+      await sleep(240);
+      t.ok("数 px の手ぶれでは取り消さず、delay で置いた位置に開き合図を終える", menus(target) === 1 && target.got.includes("contextmenu@50,50") && hints(target) === "longpress-hint,longpress-hint-end", target.got.join(" "));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget();
+      setupLongPress({ doc, ...opts });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50 }, target);
+      doc.fire("touchmove", { touches: [{ clientX: 50, clientY: 70 }] }, target);   // pointermove が来ない環境でも touchmove の距離で
+      await sleep(200);
+      t.ok("touchmove の距離が slop を越えたら取り消す", menus(target) === 0 && hints(target) === "", target.got.join(" "));
+      const doc2 = fakeDoc(), target2 = fakeTarget();
+      setupLongPress({ doc: doc2, ...opts });
+      doc2.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50 }, target2);
+      doc2.fire("touchmove", { touches: [{ clientX: 50, clientY: 50 }, { clientX: 120, clientY: 90 }] }, target2);
+      await sleep(200);
+      t.ok("2 本目の指（拡大）なら取り消す", menus(target2) === 0, target2.got.join(" "));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget();
+      const scroller = { scrollLeft: 0, scrollTop: 100, parentElement: null };
+      target.parentElement = scroller;
+      setupLongPress({ doc, ...opts });
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50 }, target);
+      scroller.scrollTop = 104;
+      doc.fire("scroll", {}, scroller);
+      await sleep(80);
+      t.ok("中身が slop 以内しか動かない scroll では取り消さない", hints(target) === "longpress-hint", target.got.join(" "));
+      scroller.scrollTop = 130;
+      doc.fire("scroll", {}, scroller);
+      await sleep(150);
+      t.ok("押した要素の祖先が slop を越えてスクロールしたら、合図を終えメニューを出さない", menus(target) === 0 && hints(target) === "longpress-hint,longpress-hint-end", target.got.join(" "));
+    }
+    {
+      const doc = fakeDoc(), target = fakeTarget();
+      setupLongPress({ doc, ...opts });
+      // はじいてスクロール（ブラウザーが指を取る）→ 指を離した後も惰性で scroll が続く → その間に指を置いて止める
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 300 }, target);
+      doc.fire("pointercancel", { pointerType: "touch" }, target);
+      doc.fire("scroll", {}, {});
+      await sleep(10);
+      doc.fire("scroll", {}, {});
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 200 }, target);
+      await sleep(240);
+      t.ok("惰性のスクロールを止めた指は、そのまま置いても長押しにしない", hints(target) === "" && menus(target) === 0, target.got.join(" "));
+      doc.fire("pointerup", {}, target);
+      await sleep(100);   // 惰性が止まって settle より経った
+      doc.fire("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 200 }, target);
+      await sleep(240);
+      t.ok("スクロールが止まった後に置いた指は、いつも通り長押しになる", menus(target) === 1 && hints(target) === "longpress-hint,longpress-hint-end", target.got.join(" "));
+    }
   } finally {
     if (hadMouseEvent) globalThis.MouseEvent = saved; else delete globalThis.MouseEvent;
   }

@@ -4,9 +4,10 @@ import { frameSize, pendingImageHtml, SLOW_MS } from "../../web/attachment-frame
 import { revealFold } from "../../web/fold.mjs";
 import { postMenu } from "../../web/channels/post-menu.mjs";
 import { copyIcon, replyIcon, reactIcon, REPLY_PATH, REACT_PATHS } from "../../web/icons.mjs";
+import { PRESS_HINT, PRESS_HINT_END } from "../../web/long-press.mjs";
 
 export const name = "message-actions";
-export const title = "発言のメニュー: 並び・右クリックの譲り方・キーボード / 畳みを開く / 送った直後の画像の枠";
+export const title = "発言のメニュー: 並び・右クリックの譲り方・キーボード・長押しの手応え / 畳みを開く / 送った直後の画像の枠";
 
 const keys = (plan) => plan.map((p) => p.key).join(",");
 
@@ -121,6 +122,20 @@ export default async function (t) {
     press(more, "F10");
     press(link, "ContextMenu");
     t.ok("Shift の無い F10・リンクの上のメニューキーは開かない", opened.length === 5);
+
+    // ---- 長押しの手応え（.pressing）は web/long-press.mjs の合図でだけ付く（指を置いただけ・スクロールの指では付かない）
+    const cls = new Set();
+    m.classList = { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c) };
+    t.ok("手応え: 指を置いただけ（pointerdown）では縮めない", !listeners.pointerdown && !listeners.pointermove);
+    listeners[PRESS_HINT]({ target: body });
+    t.ok("手応え: 長押しの合図が来たら発言を縮める", cls.has("pressing"));
+    listeners[PRESS_HINT_END]({ target: body });
+    t.ok("手応え: 合図の終わり（離した・動かした・スクロールした）で外す", !cls.has("pressing"));
+    listeners[PRESS_HINT]({ target: link });
+    t.ok("手応え: リンクの上は縮めない（ブラウザーのメニューに譲る）", !cls.has("pressing"));
+    listeners[PRESS_HINT]({ target: body });
+    listeners.contextmenu({ target: body, defaultPrevented: false, isTrusted: false, clientX: 1, clientY: 1, preventDefault() {} });
+    t.ok("手応え: メニューを開いたら（contextmenu）外す", !cls.has("pressing") && opened.length === 6);
   } finally { delete globalThis.getSelection; }
 
   // ---- 畳みの開閉（検索・目次で一致したとき）
