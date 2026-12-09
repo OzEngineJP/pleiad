@@ -31,10 +31,10 @@ export function attachPill({ form, cbox, prompt }) {
     cbox.classList.remove('pill-moving');
     cbox.style.height = '';
   }
-  // 広げておく理由: 欄の中に焦点（右端の通話は押すと消えるので数えない）・書きかけ・通話中・欄の面が開いている
+  // 広げておく理由: 欄の中に焦点・書きかけ・通話中・欄の面が開いている
   function wants() {
     const active = document.activeElement;
-    if (active instanceof Element && form.contains(active) && !active.closest('.vc-pillcall')) return true;
+    if (active instanceof Element && form.contains(active)) return true;
     if (prompt.dataset.empty === 'false') return true;
     if (form.classList.contains('vc-in-call')) return true;
     if ([...expanded].some(node => node.isConnected && cbox.contains(node) && node.getAttribute('aria-expanded') === 'true')) return true;

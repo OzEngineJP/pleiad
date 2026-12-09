@@ -66,10 +66,7 @@ export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actio
         <span className="vc-tm">{on ? time : ''}</span>
       </Button>, header)}
       {createPortal(<>
-        {/* スマホの丸い入力欄の右端の通話（web/composer/pill.mjs。広がると送信に替わる）。通話中は頭の行の時間の札で切る */}
-        <Button className="btn btn-icon vc-pillcall" hidden={callHidden || on} title={callLabel} aria-label={callLabel} onClick={actions.call}>
-          <Icon><path d={PHONE_PATH} /></Icon>
-        </Button>
+        {/* 入力欄に通話を始めるボタンは置かない（2026-12-09 に丸い入力欄から外した）。始めるのは頭の行の通話か ⋮ のメニュー */}
         <Button className="vc-btn vc-spk vc-callonly" aria-pressed={speakerMuted} aria-label={speakerLabel} title={speakerLabel} onClick={actions.speaker}><Speaker muted={speakerMuted} /></Button>
         <span className="vc-micwrap vc-callonly" data-ms={micState}>
           <Button className="vc-btn vc-mic" aria-pressed={micPressed} aria-label={micLabel} title={micLabel} onClick={actions.mic}>

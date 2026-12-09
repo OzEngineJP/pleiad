@@ -43,14 +43,17 @@ export function menuMeter(percent) {
 
 /**
  * The header menu is deliberately independent of the sidebar's full row menu.
- * On phones (search is given) the header has no search or browser buttons, so both come first in the menu
+ * On phones (phone is true) the header has no search or browser buttons, so both come first in the menu
  * (approved 2026-12-09, temporary/mockups/composer-header-unify.html).
+ * The call (phones only; the header's call button is hidden there and the composer has none since 2026-12-09)
+ * follows ToDo, as in the thread's ⋮ (web/channels/thread.mjs). It brings its own icon, copied from that button.
+ * A new chat that is not in the list yet has no search, so the phone order does not depend on search.
  */
-export function conversationMenuItems({ search = null, todo, plugins, git, browser, usage, compact, copy }) {
-  const rows = search
-    ? [['search', search], ['browser', browser], ['todo', todo], ['plugins', plugins], ['git', git], ['usage', usage], ['compact', compact], ['copy', copy]]
+export function conversationMenuItems({ phone = false, search = null, todo, call = null, plugins, git, browser, usage, compact, copy }) {
+  const rows = phone
+    ? [['search', search], ['browser', browser], ['todo', todo], ['call', call], ['plugins', plugins], ['git', git], ['usage', usage], ['compact', compact], ['copy', copy]]
     : [['todo', todo], ['plugins', plugins], ['git', git], ['browser', browser], ['usage', usage], ['compact', compact], ['copy', copy]];
-  return rows.filter(([, item]) => item).map(([name, item]) => ({ ...item, icon: conversationIcon(name) }));
+  return rows.filter(([, item]) => item).map(([name, item]) => ({ ...item, icon: item.icon ?? conversationIcon(name) }));
 }
 
 export function createConversationSheet(title, opener) {

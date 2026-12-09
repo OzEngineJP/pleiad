@@ -7,7 +7,6 @@ export function createHistoryTitle(dependencies) {
   const {
     activeBackendId, canCompactHere, capsOf, composerError, contextMenu, labelOf, narrowView,
     openConversationMenu, paintHeaderEntries, rowMenu, selectedBackend, sideNote, state, transport, uiStore,
-    updateHeaderEntry,
   } = dependencies;
   // AI がタイトルを考えている会話。その間は欄に書き込ませず、途中で一覧が更新されても開け直さない
   const titleGenerating = new Set();
@@ -30,8 +29,7 @@ export function createHistoryTitle(dependencies) {
 
   function syncTitleControls(s = state.sessions.find(x => x.id === state.current)) {
     syncTitle(s);
-    // この会話の操作（脇の行の「…」と同じメニュー）。一覧に載っている会話だけ
-    updateHeaderEntry('more', { hidden: !s });
+    // この会話の操作（脇の行の「…」と同じメニュー）の出し入れは paintMoreEntry（狭い画面に切り替わったときも描き直す）
     // 会話の ToDo。一覧に載っている（送った）会話だけ。入口の出し入れは session-todo.mjs
     dependencies.sessionTodo.load(s && !s.unsent ? s.id : null);
     paintHeaderEntries();
@@ -58,10 +56,10 @@ export function createHistoryTitle(dependencies) {
   function openMainConversationMenu(button) {
     if (contextMenu.isOpenFor(button)) return contextMenu.close(true);
     const s = state.sessions.find((x) => x.id === state.current);
-    if (!s) return;
     const r = button.getBoundingClientRect();
+    // 700px 以下は一覧に載る前の新しい会話でも開く（通話などの会話に依らない項目だけ）
     if (narrowView.matches) openConversationMenu(s, r);
-    else rowMenu(s, r.right, r.bottom + 4);
+    else if (s) rowMenu(s, r.right, r.bottom + 4);
   }
 
   function conversationContext() {

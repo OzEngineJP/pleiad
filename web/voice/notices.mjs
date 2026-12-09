@@ -30,6 +30,9 @@ export const STATUS_NOTES = {
   link: { key: 'link', settings: false, tone: 'ended', clears: ['moved'] },
   start: { key: 'start', settings: true, tone: 'state', clears: [] },
   'start-timeout': { key: 'startTimeout', settings: false, tone: 'state', clears: [] },
+  // 古いモバイルのアプリ（殻のプロキシが /voice-ws を通さない。web/remote-shell.mjs の shellPassesVoice）。マイクを求める前に出す。
+  // ［設定を開く］の先（設定 › 通話）にも同じ理由と直し方（スマホのアプリを更新する）が出る
+  'app-update': { key: 'appUpdate', settings: true, tone: 'state', clears: [] },
   // 中継（仮想のキー plus）の取り返せない誤り。終わった理由と同じく別の会話へ移ったら消える。入口は「アカウントを管理」（アプリの外の URL）
   'credit_exhausted': { key: 'plusLimit', settings: false, account: true, tone: 'ended', clears: ['moved'] },
   'not_plus': { key: 'plusAccount', settings: false, account: true, tone: 'ended', clears: ['moved'] },
