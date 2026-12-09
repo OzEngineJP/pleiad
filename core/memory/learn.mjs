@@ -6,6 +6,8 @@
 // 読む量の上限: 最後まで読んだ会話は、その時の更新時刻（cursor.seen）から変わるまで読み直さない。読むのは 14 日以内（最初の回は 3 日）の発言・投稿だけ。
 // 1 回の学習の呼び出しに人の発言を 40 件（本文 2.4 万字）までまとめ、1 回の実行は 5 回の呼び出し（200 件）まで。残りは次の回（lastResult.more）。
 // 呼び出しは共通の内部呼出し（host.internalCall。Issue #180。会話・接続先の履歴を作らない。過去に作った隠れた会話は消さず残す）。
+// 呼ぶ枠は心拍の安いモデルと同じ候補の順・同じ上限の記録（host.botSlots。askBackend）。使用量の上限・この呼び出しに使えない枠（INTERNAL_UNAVAILABLE 等）は次の候補へ進み、
+// 全部だめなときだけ失敗・停止（halted）にする。停止したら通知（host.memoryHaltNotice）へ 1 回だけ置く。bot の memory.backend があれば、その 1 枠だけ（切り替えない）。
 // 走った・飛ばした・失敗したことは DB の memory_state の meta 'status' の 1 行に残し、memory.learnStatus（bot のページの記憶の見出し）で見せる。
 //
 // runNow({ scope? }) … scope は { sessionIds?, channelIds? }。渡すとその会話・チャンネルだけを読む（スレッドが静かになった後の整理のため。
@@ -36,6 +38,9 @@ import { openData } from '../data-schema.mjs';
 import { memoryStateTable } from '../db.mjs';
 import { nextFireAt } from '../routines/schedule.mjs';
 import { narrowestMode } from '../modes.mjs';
+import { capabilityValue } from '../backends/capability-marks.mjs';
+import { INTERNAL_UNAVAILABLE } from '../internal-call.mjs';
+import { limitOf } from '../backends/limit-error.mjs';
 import { prepareMessages } from '../history.mjs';
 import { agentT } from '../i18n.mjs';
 import { canonicalWorkspace } from '../git-root.mjs';
@@ -142,7 +147,10 @@ function parseAnswer(raw) {
 const nightlyMigration = (at) => `nightly:${new Date(at).toISOString().slice(0, 10)}`;
 
 export function createMemoryLearner({ dataDir, channels, bots, memory, brain = null, host, clock, readPrefs: storedPrefs = null,
-  listSessions = null, readMessages = null, ask = null, now = () => clock.now(), cwdOf = null, workspaceOf = canonicalWorkspace } = {}) {
+  listSessions = null, readMessages = null, ask = null, now = () => clock.now(), cwdOf = null, workspaceOf = canonicalWorkspace,
+  notify = null } = {}) {
+  // 止まった（halted）ことを通知へ置く関数 (state | null) => void。既定は host.memoryHaltNotice（core/server.mjs が inbox.standing('memoryLearn', …) へつなぐ）
+  const noticeTo = (row) => (notify ?? host.memoryHaltNotice)?.(row);
   let state = emptyState();
   let timer = null;
   let closed = true;
@@ -363,7 +371,95 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     return { items: items.sort((a, b) => a.at - b.at), cursor: next, deferred, full: full() };
   }
 
-  async function askBackend(prompt, prefs, guard = null, kind = 'learner') {
+  /**
+   * 夜の整理・会話の要約・振り分けの AI 呼び出し。呼ぶ枠は、心拍の安いモデル（core/brain/pulse.mjs の askBackend）と同じ決め方:
+   * bot（owner）の候補の順に 1 つずつ試し、使用量の上限で止まった枠・この呼び出しに使えない枠は飛ばして次の候補へ進む（1 つの候補で全体を止めない）。
+   * 枠を設定で決めているとき（owner の memory.backend・全体の memoryLearnBackend）・owner が無いとき・host.botSlots が無いときは、切り替えずにその 1 枠だけを呼ぶ（従来どおり）。
+   * 全部の候補が止まっていれば、上限で止まった候補があるとき `learner turn: limited`（許可リストの一時エラー。有限再試行）、
+   * 全部使えない枠なら `learner: no usable candidate (…)`（許可リスト外。halted → 通知）を投げる
+   */
+  async function askBackend(prompt, prefs, guard = null, kind = 'learner', bot = null) {
+    const slots = host.botSlots;
+    if (!slots || !bot || bot.memory?.backend || prefs.memoryLearnBackend) return askFixed(prompt, prefs, guard, kind);
+    const rejected = Object.create(null);
+    const holds = [];
+    const unusable = [];
+    for (;;) {
+      const next = await slots.next(bot, { rejected });
+      if (!next.target) {
+        if (holds.length || Number.isFinite(next.until) || next.unknown) throw new Error('learner turn: limited');
+        throw new Error(`learner: no usable candidate${unusable.length ? ` (${unusable.join('; ')})` : ''}`.slice(0, ERROR_MAX));
+      }
+      const answer = await askSlot(bot, prompt, prefs, guard, kind, next.target);
+      if (answer.text !== undefined) return answer;
+      if (answer.limited) {
+        rejected[next.target.candidate] = 'recently_limited';
+        holds.push(answer.limited.until);
+      } else {
+        rejected[next.target.candidate] = 'unavailable';
+        unusable.push(`${next.target.backend}: ${answer.unusable}`);
+      }
+    }
+  }
+
+  /** target（botSlots.next の候補）の枠で 1 回呼ぶ。上限なら { limited: { until } }（枠へ記録済み）、この呼び出しに使えない枠なら { unusable: 理由 }。ほかの失敗は投げる */
+  async function askSlot(bot, prompt, prefs, guard, kind, target) {
+    const backendId = target.backend;
+    const base = host.getBackend(backendId);
+    if (!base) return { unusable: 'backend unavailable' };
+    const cwd = os.homedir();
+    const endpointId = base.capabilities?.compatEndpoints ? target.endpoint ?? '' : '';
+    let backend, model, effort, mode, endpoint = null, accountId = '';
+    try {
+      endpoint = endpointId && typeof host.endpointResolve === 'function' ? await host.endpointResolve(endpointId, backendId) : null;
+      if (endpointId && !endpoint) return { unusable: `endpoint unavailable: ${endpointId}` };
+      const row = endpointId && typeof host.endpointRow === 'function' ? await host.endpointRow(endpointId) : null;
+      accountId = !endpointId && base.capabilities?.accounts ? target.account ?? '' : '';
+      backend = accountId && typeof host.accountBackend === 'function' ? await host.accountBackend(base, accountId) : base;
+      // 接続先では公式の既定（prefs）のモデル・段を持ち込まない。ほかは候補のモデルから選ぶ
+      model = await host.resolveModel(null, (endpointId ? '' : prefs.backends?.[backendId]?.model) || target.model || undefined, backend, cwd, endpointId);
+      effort = await host.resolveEffort(null, (endpointId ? '' : prefs.backends?.[backendId]?.effort) || undefined, backend, model, cwd, row);
+      mode = narrowestMode(backend.modes());
+    } catch (e) {
+      return { unusable: String(e?.message ?? e).slice(0, 120) };
+    }
+    if (!mode) return { unusable: 'no read-only mode' };
+    // 分離して呼べない backend は、恒常的に使えない（再試行しても同じ）。次の候補へ
+    if (typeof backend.internalTurn !== 'function' || !capabilityValue(backend.capabilities?.internalCall)) return { unusable: INTERNAL_UNAVAILABLE };
+    const slot = { backend: backendId, model, account: accountId, endpoint: endpointId };
+    // すでに上限で止まっている枠は呼ばない（解けるまで何度呼んでも同じ）
+    const held = host.botSlots.held(slot);
+    if (held) return { limited: { until: held.until } };
+    if (guard && !(await guard())) throw stopped();
+    let out;
+    try {
+      out = await host.internalCall({ kind, backend: base, prompt, model, effort, mode, cwd, locale: locale(), botId: bot.id, accountId, ...(endpoint ? { endpoint } : {}) });
+    } catch (e) {
+      if (e?.code === INTERNAL_UNAVAILABLE) return { unusable: INTERNAL_UNAVAILABLE };
+      // 上限の印（backendLimit）は枠へ記録して次の候補へ進む。記録できない（解除時刻がもう過ぎている）ときは、ふつうの失敗
+      const limit = limitOf(e);
+      const until = limit ? host.botSlots.limited({ ...slot, resetsAt: limit.resetsAt, window: limit.window }) : null;
+      if (until != null) return { limited: { until } };
+      throw e;
+    }
+    const result = finishCall(out);
+    host.botSlots.passed(slot);
+    return result;
+  }
+
+  /** 内部呼出しの返りを答えにする。利用者の OFF・停止による中止は失敗にしない（旧経路の stopped と同じ扱い）。
+   *  処理の上限時間切れと空の回答は失敗なので、理由付きの失敗（recordFailure → halted）へ回す */
+  function finishCall(out) {
+    if (out?.aborted) {
+      if (out.reason === 'timeout') throw new Error('learner internal call timed out');
+      throw stopped();
+    }
+    if (!out?.text) throw new Error('learner returned an empty answer');
+    return { text: out.text, sessionId: `internal:${out.callId}` };
+  }
+
+  /** 枠を 1 つに決めた呼び出し（設定の接続先・owner が無いとき・host.botSlots が無いとき）。切り替えない */
+  async function askFixed(prompt, prefs, guard = null, kind = 'learner') {
     const backendId = prefs.memoryLearnBackend || prefs.backend || host.listBackends()[0]?.id;
     const backend = host.getBackend(backendId);
     if (!backend) throw new Error(`learner backend unavailable: ${backendId}`);
@@ -378,15 +474,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     // 解決の await 中に OFF・停止・世代替わりがあり得る。呼ぶ直前に確かめ、止まっていたら新しい AI 呼び出しへは進まない（中止は失敗・halt にしない）
     if (guard && !(await guard())) throw stopped();
     // 内部呼出し（Issue #180。会話も接続先の履歴も作らない。分離できない backend では INTERNAL_UNAVAILABLE が飛ぶ → 理由付きで停止）
-    const out = await host.internalCall({ kind, backend, prompt, model, effort, mode, cwd, locale: locale() });
-    // 利用者の OFF・停止による中止は失敗にしない（旧経路の stopped と同じ扱い。設定に停止理由を出さない）。
-    // 処理の上限時間切れと空の回答は、止めたのではなく失敗なので、理由付きの失敗（既存の recordFailure → halted）へ回す
-    if (out?.aborted) {
-      if (out.reason === 'timeout') throw new Error('learner internal call timed out');
-      throw stopped();
-    }
-    if (!out?.text) throw new Error('learner returned an empty answer');
-    return { text: out.text, sessionId: `internal:${out.callId}` };
+    return finishCall(await host.internalCall({ kind, backend, prompt, model, effort, mode, cwd, locale: locale() }));
   }
 
   // mayWrite: 各書き込みの直前に確かめる（OFF→ON が短時間にあっても、OFF 前の世代の AI 結果を書かない）
@@ -483,8 +571,13 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     // bot ごとの設定のとき: 自動で整理している bot に向けた発言だけを読み（それ以外は読み飛ばす）、整理の AI は読む bot の設定の接続先を使う
     const learnBots = basePrefs.learnBots ?? null;
     const items = learnBots ? allItems.filter((item) => [item.botId, ...(item.botIds ?? [])].some((id) => id && learnBots.has(id))) : allItems;
-    const backendOf = learnBots ? items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).map((id) => learnBots.get(id)?.backend).find(Boolean) : null;
-    const prefs = backendOf ? { ...basePrefs, memoryLearnBackend: backendOf } : basePrefs;
+    const botIdsOf = learnBots ? items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).filter((id) => id && learnBots.has(id)) : [];
+    const backendOf = botIdsOf.map((id) => learnBots.get(id)?.backend).find(Boolean);
+    // 呼ぶ枠の持ち主（owner）: 枠を決めている bot（memory.backend）を先に、無ければ読む発言の最初の bot。その bot の候補の順で切り替える（askBackend）。
+    // bot ごとの設定のときは、ほかの bot の memory.backend を持ち込まない（全体の memoryLearnBackend は owner の設定だけにする）
+    const ownerId = botIdsOf.find((id) => learnBots.get(id)?.backend) ?? botIdsOf[0] ?? null;
+    const prefs = learnBots ? { ...basePrefs, memoryLearnBackend: backendOf ?? '' } : basePrefs;
+    const owner = ownerId && !ask ? await bots.get({ botId: ownerId }).catch(() => null) : null;
     const resolver = placeResolver();
     const workspaces = [];
     for (const id of new Set(items.map((item) => item.sessionId).filter(Boolean))) {
@@ -512,7 +605,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       budget: nightlyMemoryBudget(estimateTokens(head + concernPrompt + statements)) });
     const prompt = `${head}${concernPrompt}Existing memories: ${JSON.stringify(picked.entries.map(nightlyItemOf))}\n${statements}`;
     if (!(await mayWrite())) return { changed: 0, retiered: 0 };   // memory.list の await 中に OFF/停止/世代替わりがあり得るので、ask の直前に確かめ直す
-    const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayWrite);
+    const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayWrite, 'learner', owner);
     const answer = parseAnswer(typeof response === 'string' ? response : response.text);
     let changed = await writeCandidates(answer.memories, items, response, picked.entries, null, mayWrite, runId, learnBots);
     for (const change of (Array.isArray(answer.concerns) ? answer.concerns : []).slice(0, concerns.length)) {
@@ -536,10 +629,13 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   /** 静かになったスレッド: 要約と、その bot に長く残す記憶を同じ安いモデルの 1 ターンで作る。 */
   async function summarizeEpisode({ botId, channelId, threadId, posts, previous = '' }) {
     // 世代は処理開始時に固定する（memory.list などの準備の途中で OFF→ON されても、ask 直前・commit で拾えるように）
-    const prefs = await readPrefs();
-    const gen = genOf(prefs);
-    if (state.status.halted || !episodeSummaryAllowed(prefs)) return null;   // OFF/停止中は AI の呼び出しを始めない
-    if (prefs.learnBots && !prefs.learnBots.has(botId)) return null;   // その bot が自動で整理していなければ、要約もしない
+    const readPrefsNow = await readPrefs();
+    const gen = genOf(readPrefsNow);
+    if (state.status.halted || !episodeSummaryAllowed(readPrefsNow)) return null;   // OFF/停止中は AI の呼び出しを始めない
+    if (readPrefsNow.learnBots && !readPrefsNow.learnBots.has(botId)) return null;   // その bot が自動で整理していなければ、要約もしない
+    // 要約の AI はその bot の設定・候補の順で呼ぶ（夜の整理と同じ。ほかの bot の memory.backend は持ち込まない）
+    const prefs = readPrefsNow.learnBots ? { ...readPrefsNow, memoryLearnBackend: readPrefsNow.learnBots.get(botId)?.backend ?? '' } : readPrefsNow;
+    const owner = readPrefsNow.learnBots && !ask ? await bots.get({ botId }).catch(() => null) : null;
     const human = posts.filter((p) => p.author?.kind === 'human' && !p.taint && !p.deletedAt && p.text?.trim());
     if (!human.length) return null;
     const items = human.map((p) => ({ kind: 'post', channelId, threadId, postId: p.id, text: p.text, at: p.at ?? 0 }));
@@ -554,7 +650,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     let result, response;
     try {
       if (!(await mayWriteSummary(gen))) return null;   // ask 直前にも確かめる（memory.list 等の await 中に OFF/停止され得る）
-      response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, () => mayWriteSummary(gen), 'episode');
+      response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, () => mayWriteSummary(gen), 'episode', owner);
       result = parseLearnerJson(String(typeof response === 'string' ? response : response.text).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
       if (typeof result.summary !== 'string' || !result.summary.trim()) throw new Error('learner returned no episode summary');
     } catch (e) {
@@ -598,12 +694,26 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     // 停止は、止まった実行の世代（gen）ごと持つ。時刻でなく世代で見るので、同じ瞬間の ON→失敗（from > halted.at）を
     // 「再有効化」と誤認して勝手に解除することも、時計の後戻りでラッチが外れることもない
     const halted = !TRANSIENT.test(message) || count >= MAX_FAILURES ? { at, message, gen } : null;
+    const alreadyHalted = Boolean(state.status.halted);
     state.status = { ...state.status,
       failure: halted ? null : { at, message, count, retryAt: at + retryDelay(count) },
       // 停止はラッチ。別経路で既に止まっている間に来た遅い一時エラーで halted を null に戻さない
       halted: halted ?? state.status.halted ?? null };
     await save().catch((err) => log('could not save status:', err.message));
+    // 新しく止まったときだけ 1 回知らせる（止まっている間に来た遅い失敗では出し直さない）
+    if (halted && !alreadyHalted) noticeHalt(halted);
     return halted ?? state.status.halted;
+  }
+
+  /** 夜の整理が止まったことを通知の受け皿（host.memoryHaltNotice）へ 1 回置く。理由（halted.message）と直し方（設定 › 記憶で接続先を選ぶ）は画面の文言。
+   *  同じ止まり（版 = halted.at）は何度置いても 1 行。通知の失敗で整理の状態を壊さない */
+  function noticeHalt(halted) {
+    try { noticeTo({ version: halted.at, at: halted.at, data: { ask: 'memoryHalt', title: halted.message, settings: 'memory' } }); }
+    catch (e) { log('could not post the halt notice:', String(e?.message ?? e).slice(0, ERROR_MAX)); }
+  }
+  /** 止まりが解けた（明示の「もう一度」・再有効化）ので、知らせを消す */
+  function clearHaltNotice() {
+    try { noticeTo(null); } catch (e) { log('could not clear the halt notice:', String(e?.message ?? e).slice(0, ERROR_MAX)); }
   }
 
   async function runNow({ scope = null } = {}) {
@@ -707,6 +817,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const before = state.status;
       state.status = { ...state.status, halted: null, failure: null };
       try { await save(); } catch (e) { state.status = before; throw e; }
+      clearHaltNotice();
     }
     const due = previousDue(now(), prefs.memoryLearnAt);
     // ON にした時刻（memoryLearnFrom）より前の予定分は追いかけない。有効化直後に未処理分が走らないように
@@ -778,6 +889,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const before = state.status;
       state.status = { ...state.status, halted: null, failure: null };
       try { await save(); } catch (e) { state.status = before; throw e; }
+      if (before.halted) clearHaltNotice();
     }
     return runNow();
   }
@@ -800,11 +912,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   const sortStateOf = (record) => !record ? 'none' : ['going', 'done', 'failed', 'undone'].includes(record.status) ? record.status : 'going';
 
   /** 1 束の問い合わせ。形の壊れた返りは 1 回だけ取り直す。ほかの失敗・中止はそのまま投げる */
-  async function askSort(batch, prefs, mayContinue) {
+  async function askSort(batch, prefs, mayContinue, owner = null) {
     const prompt = sortPrompt(batch, new Date(now()).toISOString().slice(0, 10));
     for (let attempt = 0; ; attempt++) {
       if (!(await mayContinue())) throw stopped();
-      const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayContinue, 'sort');
+      const response = ask ? await ask(prompt, prefs) : await askBackend(prompt, prefs, mayContinue, 'sort', owner);
       try { return parseSortAnswer(typeof response === 'string' ? response : response.text, batch); }
       catch (e) { if (attempt >= 1 || !/^sort returned /.test(e.message)) throw e; }
     }
@@ -904,7 +1016,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       await memory.archiveLegacyPromises();   // 先に既存の約束の保存段を整理する（何度行っても同じ）
       for (let bundle = 0; bundle < SORT_NIGHT_BATCHES; bundle++) {
         if (!(await mayContinue())) break;
-        const chunk = (await memory.list()).filter((e) => reviewable(e, learnBots) && !attempted.has(e.id)).sort(sortOrder).slice(0, SORT_BATCH_ITEMS);
+        const waiting = (await memory.list()).filter((e) => reviewable(e, learnBots) && !attempted.has(e.id)).sort(sortOrder);
+        // 見直しは bot（記憶の層）ごとに送る。層を混ぜると、別の bot の記憶をその bot に決めた接続先へ渡すことになる
+        const chunk = waiting.length ? waiting.filter((e) => e.layer === waiting[0].layer).slice(0, SORT_BATCH_ITEMS) : [];
         if (!chunk.length) {
           // 見直す記憶が無い晩は DB を書かない（未完の前の走り going / failed 等を done に畳むときだけ書く）
           if (record || (last && last.status !== 'done' && last.status !== 'undone')) persist({ status: 'done' });
@@ -917,8 +1031,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         const batch = sortBatchOf(chunk.map((entry) => sortItemOf(entry, places.get(entry.id))));
         const entries = new Map(chunk.map((entry) => [entry.id, entry]));
         for (const item of batch) attempted.add(item.id);
+        const layer = chunk[0].layer;
+        const sortPrefs = learnBots ? { ...prefs, memoryLearnBackend: learnBots.get(layer)?.backend ?? '' } : prefs;
+        const owner = learnBots && !ask ? await bots.get({ botId: layer }).catch(() => null) : null;
         let answers;
-        try { answers = await askSort(batch, prefs, mayContinue); }
+        try { answers = await askSort(batch, sortPrefs, mayContinue, owner); }
         catch (e) {
           if (e?.stopped) break;
           log('sort batch failed:', String(e?.message ?? e).slice(0, ERROR_MAX));

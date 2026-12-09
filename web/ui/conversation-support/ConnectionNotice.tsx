@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { useStore } from 'zustand';
 import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
+import { Shown } from '../components/Shown';
+import { useShownMotion } from '../components/useShownMotion';
 import type { createUiStore } from '../data/ui-store.mjs';
 
 export type ConnectionView = {
@@ -29,39 +31,50 @@ export type ConnectionNoticeProps = {
   act: (action: string) => void;
 };
 
+function ConnectionResult({ result }: { result?: string }) {
+  return <Shown className="conn-result" shown={Boolean(result)} kind="fast">{result}</Shown>;
+}
+
 export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck, leave, act }: ConnectionNoticeProps) {
   const view = useStore(store, state => state.connectionNotice);
   const announcement = useStore(store, state => state.connectionAnnouncement);
-  const note = useRef<HTMLDivElement>(null);
+  const note = useShownMotion<HTMLDivElement>(view.kind !== 'hidden');
+  // 隠れる動きの間は、消える前の中身を見せたままにする（空の枠が薄くなるのを避ける）
+  const lastNote = useRef(view);
+  const lastSide = useRef(view.side ?? '');
+  if (view.kind !== 'hidden') lastNote.current = view;
+  if (view.side) lastSide.current = view.side;
+  const body = view.kind === 'hidden' ? lastNote.current : view;
+  const sideText = view.side || lastSide.current;
   const turnFocus = useRef(false);
   const action = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (view.kind === 'lost' && turnFocus.current) note.current?.focus({ preventScroll: true });
     if (view.kind !== 'stale') turnFocus.current = false;
-  }, [view.kind]);
+  }, [view.kind, note]);
   function checkAgain() {
     const button = action.current;
     turnFocus.current = Boolean(button && button === button.ownerDocument.activeElement);
     recheck();
   }
-  const detailed = view.kind === 'stale' || view.kind === 'stop' || view.kind === 'host';
-  const press = view.kind === 'stale' ? checkAgain
-    : view.kind === 'host' ? () => act(view.action ?? '')
+  const detailed = body.kind === 'stale' || body.kind === 'stop' || body.kind === 'host';
+  const press = body.kind === 'stale' ? checkAgain
+    : body.kind === 'host' ? () => act(body.action ?? '')
       : leave;
   return <>
-    {createPortal(<div className="conn-lost" id="connLost" hidden={!view.side}
-      data-kind={view.kind === 'lost' || view.kind === 'wait' || !view.side ? undefined : view.kind}>{view.side}</div>, sideHost)}
-    {createPortal(<div ref={note} className="conn-note" id="connNote" hidden={view.kind === 'hidden'}
-      data-kind={view.kind === 'hidden' ? undefined : view.kind} tabIndex={-1}>
+    {createPortal(<Shown className="conn-lost" id="connLost" shown={Boolean(view.side)}
+      data-kind={view.kind === 'lost' || view.kind === 'wait' || !view.side ? undefined : view.kind}>{sideText}</Shown>, sideHost)}
+    {createPortal(<div className="conn-note" id="connNote" ref={note}
+      data-kind={body.kind === 'hidden' ? undefined : body.kind} tabIndex={-1}>
       {detailed ? <>
-        <div><b>{view.title}</b><div>{view.text}</div>
-          {view.kind === 'stale' && <div className="conn-result" hidden={!view.result}>{view.result}</div>}
+        <div><b>{body.title}</b><div>{body.text}</div>
+          {body.kind === 'stale' && <ConnectionResult result={body.result} />}
         </div>
-        {view.actionLabel && <Button ref={action} className="btn" aria-disabled={view.kind === 'stale' ? Boolean(view.checking) : undefined}
-          onClick={press}>{view.actionLabel}</Button>}
+        {body.actionLabel && <Button ref={action} className="btn" aria-disabled={body.kind === 'stale' ? Boolean(body.checking) : undefined}
+          onClick={press}>{body.actionLabel}</Button>}
       </> : <>
-        {(view.kind === 'lost' || view.kind === 'wait') && <RunningMark />}
-        <span>{view.kind === 'paused' ? view.title : view.text}</span>
+        {(body.kind === 'lost' || body.kind === 'wait') && <RunningMark />}
+        <span>{body.kind === 'paused' ? body.title : body.text}</span>
       </>}
     </div>, noteHost)}
     {createPortal(<div className="visually-hidden" id="connLive" role="status">{announcement}</div>, liveHost)}

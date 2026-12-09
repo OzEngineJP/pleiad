@@ -152,9 +152,9 @@ function highlight(code, lang) {
  * 本文を横に伸ばさないための min-width:0 は style.css 側で当てている。
  * 返すのはエスケープ済みの HTML 文字列。markdown を通さずコードだけ出したい所（設定ファイルの全文）も使う。
  */
-export function codeBlock(code, lang) {
+export function codeBlock(code, lang, copy = true) {
   const label = lang ? `<span class="code-lang">${esc(lang)}</span>` : "";
-  return `<div class="code-block"><div class="code-actions">${label}<md-code-copy></md-code-copy></div><pre><code>${highlight(code, lang)}</code></pre></div>`;
+  return `<div class="code-block"><div class="code-actions">${label}${copy ? "<md-code-copy></md-code-copy>" : ""}</div><pre><code>${highlight(code, lang)}</code></pre></div>`;
 }
 
 // ------------------------------------------------------------------ インライン
@@ -430,7 +430,7 @@ function blockHtml(node, options, tight = false) {
     case "hr": return "<hr>";
     case "code": {
       const lang = (node.info.split(/[ \t]/)[0] ?? "").slice(0, 30);
-      const code = codeBlock(node.rows.map((r) => r.text).join("\n"), lang);
+      const code = codeBlock(node.rows.map((r) => r.text).join("\n"), lang, options.copy !== false);
       return mermaid && node.closed && lang.toLowerCase() === "mermaid" ? `<md-mermaid>${code}</md-mermaid>` : code;
     }
     case "table": return tableHtml(node, options);
@@ -487,6 +487,30 @@ export function renderMarkdownBlocks(src, { t = keyLabel } = {}) {
   if (!st) return [];
   const options = { t, mermaid: true };
   return st.root.children.map(node => ({ html: topHtml(node, options), lines: blockLines(node, st.src, st.lines) }));
+}
+
+/**
+ * 流れている返事の描き直し用。renderMarkdown と同じ描画を、一番外のブロックごとの HTML 文字列にして返す
+ * （final の結果を連ねると renderMarkdown の出力と同じ）。
+ * - 確定したブロック（後ろに次のブロックが続くもの）は cache（Map。ブロックの位置・種類・原文 → HTML）で作り直さない
+ * - 最後のブロックは書きかけ。final でない間は、コードブロックのコピーの操作（<md-code-copy>）を付けずに返す
+ *   （操作は押せる字が揃ってから付ける。毎コマ作り直すたびに React の根を作らない）
+ * @param {string} src
+ * @param {{t?: Function, cache?: Map<string, string>, final?: boolean}} options
+ * @returns {string[]}
+ */
+export function renderMarkdownStreamBlocks(src, { t = keyLabel, cache = new Map(), final = false } = {}) {
+  const st = structureOf(src);
+  if (!st) return [];
+  const nodes = st.root.children;
+  return nodes.map((node, i) => {
+    if (i === nodes.length - 1 && !final) return topHtml(node, { t, mermaid: true, copy: false });
+    // 位置と種類と閉じているかも鍵に入れる（同じ文面でも、前の文脈で読み方が変わりうる・書きかけの囲みは閉じたら別物）
+    const key = `${i}:${node.t}:${node.closed ? 1 : 0}:${st.src.slice(node.start, node.end + 1).join("\n")}`;
+    let html = cache.get(key);
+    if (html === undefined) { html = topHtml(node, { t, mermaid: true }); cache.set(key, html); }
+    return html;
+  });
 }
 
 /** 行ごとに、コードフェンスの中（開き・閉じの行も含む）か。renderMarkdown がコードとして読む範囲と同じ（リスト・引用の中のフェンスも） */

@@ -89,7 +89,8 @@ jobs:
         run: node scripts/release-ci-gate.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --repo "$GITHUB_REPOSITORY" --wait-minutes 40 --interval-seconds 30 --missing-grace-minutes 5 --request-timeout-seconds 20
   # CI の結果を使えないとき（run が無い・cancelled・一部だけ・期限までに終わらない・API の失敗。reuse 以外の値はすべて）に、release の中で全部のテストを回す。
   # α も通常は ci-gate が同じタグの CI を使い回して reuse になり、ここは走らない。走るのは、そのタグの test.yml が無い・赤くはないが使えないときの逃げ道。
-  # 逃げ道は 1 本のジョブにせず 3 つの束（試験の shard 2 つ + 画面の検査）を並べる（1 本だと α 0.49.1-alpha.2 で 70 分 / 上限 75 分まで伸びた）。
+  # 逃げ道は 1 本のジョブにせず 6 つの束（試験の shard 2 つ + 画面の検査 + 速さの比べの shard 3 つ）を並べる（1 本だと α 0.49.1-alpha.2 で 70 分 / 上限 75 分まで伸びた）。
+  # 速さの比べの判定は、3 つの測定がそろってから release-ui-perf がする。
   # ビルドとは別のジョブにして並べる（ビルドはテストを待たない）。publish がこの結果を待つので、どの束も通らなければ公開しない。reuse のときは走らない（skipped）。
   # test.yml と同じく、落ちた suite だけを 1 回流し直す（--retry-failed 1。流し直したことは注釈とまとめに残る）。PowerShell は `npm test -- …` の `--` を食べるので node を直に呼ぶ
   release-tests:
@@ -103,11 +104,17 @@ jobs:
           # 全部の suite を重みで 2 つに割った試験（tests/run.mjs --shard。重みは tests/suite-weights.win32.json）。1 つ 約 18 分 + 前後の手順
           - { part: tests, shard: '1/2', label: 'tests 1/2' }
           - { part: tests, shard: '2/2', label: 'tests 2/2' }
-          # 画面の検査（test:web・下書き・compare:web）。compare:web が約 31 分と一番長く、全体の時間はこの束で決まる
+          # 画面の検査（test:web・下書き）。約 2 分 + 前後の手順
           - { part: ui, shard: '', label: ui }
+          # 速さの比べ（compare:web）を block で 3 つに分けて測るだけ（scripts/compare-react-perf.mjs --shard。block 1,4・2,5・3,6）。
+          # 1 本では約 31 分。1 つ 約 10〜12 分（block 2 つ 約 9〜11 分 + 上限を越えたときの測り直しの候補 2 つ 約 2 分）+ 前後の手順 約 1.5 分。判定は release-ui-perf
+          - { part: compare, shard: '1/3', label: 'compare 1/3' }
+          - { part: compare, shard: '2/3', label: 'compare 2/3' }
+          - { part: compare, shard: '3/3', label: 'compare 3/3' }
     name: release-tests (${{ matrix.label }})
     runs-on: windows-latest
-    # 1 本にまとめていたとき（全部の試験 約 36 分 + compare:web 約 31 分 + 前後）は約 70 分かかった。束に分けた後は、一番長い ui の束で約 40 分
+    # 1 本にまとめていたとき（全部の試験 約 36 分 + compare:web 約 31 分 + 前後）は約 70 分かかった。
+    # 3 つの束のとき（compare:web を分ける前）は ui の束で約 34 分（α の run 48282019582）。今は一番長い tests 2/2 の束で約 20 分
     # 上限は 1 本のときのまま 75 分にしておく（遅い runner でも、ここで切れて公開が止まるのを避ける）
     timeout-minutes: 75
     permissions:
@@ -155,25 +162,84 @@ jobs:
       - name: Full test (CI result not reusable)
         if: matrix.part == 'tests'
         run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard ${{ matrix.shard }}
-      - if: matrix.part == 'ui'
+      - if: matrix.part == 'ui' || matrix.part == 'compare'
         run: node node_modules/playwright-core/cli.js install --only-shell chromium
       - if: matrix.part == 'ui'
         run: npm run test:web
       - if: matrix.part == 'ui'
         run: node tests/browser/react-stage1-drafts.mjs
-      # 速さの比べは、α では警告にとどめる（落ちても公開は止めない）。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md「α 版」）
+      # 速さの比べの自分の shard を測って保存する（判定はしない）。α でも測定の印が欠ければ release-ui-perf が止まる（速さの判定だけは警告にする）
+      - name: Measure UI performance (shard)
+        id: compare-web-shard
+        if: matrix.part == 'compare'
+        continue-on-error: ${{ startsWith(env.RELEASE_TAG, 'alpha-') }}
+        run: node scripts/compare-react-perf.mjs --shard ${{ matrix.shard }}
+      - name: Upload UI measurements (shard)
+        if: always() && matrix.part == 'compare'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-react-ui-shard-${{ strategy.job-index }}
+          path: temporary/react-perf/comparison/*.json
+  # 速さの比べ（compare:web）の判定。release-tests の 3 つの shard が測った block を集め、1 本で測ったときと同じ判定をする（scripts/compare-react-perf.mjs --judge）。
+  # 測らないので Linux の小さな runner で足りる（npm ci も要らない）。試験の束が落ちても判定は出す（どこが遅いかを残す）。
+  # α では速さの判定の失敗は警告にとどめるが、測定の欠けは止める。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md「α 版」）
+  release-ui-perf:
+    needs: [source, ci-gate, release-tests]
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.decision != 'reuse' && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      SOURCE_SHA: ${{ needs.source.outputs.sha }}
+      CI_SHA: ${{ needs.ci-gate.outputs.sha }}
+    steps:
+      # 判定のスクリプトは、shard が測ったのと同じ source の commit のもの。タグを照らすため履歴とタグを取る
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # release-tests と同じ確かめ（試験の束が落ちても判定は走るので、ここでも source の commit を自分で確かめる）
+      - name: Validate release source
+        run: |
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
+            git merge-base --is-ancestor HEAD origin/main || { echo 'Release source must be on main'; exit 1; }
+          elif [[ "$RELEASE_TAG" =~ ^alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
+            [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { echo 'Alpha releases start from workflow_dispatch on main'; exit 1; }
+            git branch -r --contains HEAD --format='%(refname:short)' | grep -q '^origin/integ/' || { echo 'Alpha release source must be on an integ/* branch'; exit 1; }
+            node desktop/release-channel.cjs "$RELEASE_TAG" > /dev/null || { echo 'Alpha release source must know the alpha channel and match the package version'; exit 1; }
+          else
+            echo 'Expected release tag (vX.Y.Z, vX.Y.Z-beta.N or alpha-vX.Y.Z-alpha.N)'; exit 1
+          fi
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ] || { echo 'Checkout does not match the commit resolved by the source job'; exit 1; }
+          [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA" ] || { echo 'Release tag moved after the source job resolved it'; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$CI_SHA" ] || { echo 'Checkout does not match the commit checked against main CI'; exit 1; }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.16"
+      # 1 つも上がっていなくても、ここでは止めない。次の確認で測定の欠けを（α でも）はっきり落とす
+      - name: Collect the shard measurements
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-react-ui-shard-*
+          merge-multiple: true
+          path: temporary/react-perf/comparison
+      - name: Check shard measurements are complete
+        run: node scripts/compare-react-perf.mjs --check-shards
       - name: Compare UI performance
         id: compare-web
-        if: matrix.part == 'ui'
         continue-on-error: ${{ startsWith(env.RELEASE_TAG, 'alpha-') }}
-        run: npm run compare:web
+        run: node scripts/compare-react-perf.mjs --judge
       - name: Report UI performance excess as a warning (alpha)
-        if: always() && matrix.part == 'ui' && steps.compare-web.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')
+        if: always() && steps.compare-web.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')
         run: |
-          Write-Output "::warning title=compare:web exceeded (alpha, not blocking)::compare:web failed for $env:RELEASE_TAG. Alpha releases only warn; see the release-react-ui-measurements artifact."
-          "### compare:web exceeded (alpha: warning only)`n`n$($env:RELEASE_TAG): the UI performance comparison exceeded its limits. Alpha does not block publishing. Details: comparison.json in the release-react-ui-measurements artifact." >> $env:GITHUB_STEP_SUMMARY
+          echo "::warning title=compare:web exceeded (alpha, not blocking)::compare:web failed for $RELEASE_TAG. Alpha releases only warn; see the release-react-ui-measurements artifact."
+          printf '### compare:web exceeded (alpha: warning only)\n\n%s: the UI performance comparison exceeded its limits. Alpha does not block publishing. Details: comparison.json in the release-react-ui-measurements artifact.\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload UI measurements
-        if: always() && matrix.part == 'ui'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-react-ui-measurements
@@ -511,13 +577,14 @@ jobs:
           retention-days: 7
           path: release-assets/
   # 両 OS の配布物を 1 つの下書きに入れ、照合してから一緒に公開する。秘密は使わず、書く権限はこのジョブだけが持つ。
-  # 公開してよいかの判定はここで初めて待つ: 同じ commit の CI が通ったこと（ci-gate が success）、CI の結果を使えないときは release-tests が通ったこと（reuse のときは skipped）、
+  # 公開してよいかの判定はここで初めて待つ: 同じ commit の CI が通ったこと（ci-gate が success）、CI の結果を使えないときは release-tests の全部の束と
+  # 速さの比べの判定（release-ui-perf）が通ったこと（reuse のときはどちらも skipped）、
   # macOS の検査（mac-smoke）と配布物（mac）が通ったこと。mac・mac-smoke は PLY_MAC_RELEASE が on でなければ skipped（Windows だけで公開）。
   # どれかが落ちた・取り消されたら走らない（赤い commit も macOS を欠いた版も公開しない）
   publish:
-    needs: [source, ci-gate, release-tests, windows, mac, mac-smoke]
+    needs: [source, ci-gate, release-tests, release-ui-perf, windows, mac, mac-smoke]
     environment: release
-    if: ${{ !cancelled() && needs.source.result == 'success' && needs.ci-gate.result == 'success' && (needs.ci-gate.outputs.decision == 'reuse' || needs.release-tests.result == 'success') && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.ci-gate.result == 'success' && (needs.ci-gate.outputs.decision == 'reuse' || (needs.release-tests.result == 'success' && needs.release-ui-perf.result == 'success')) && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:

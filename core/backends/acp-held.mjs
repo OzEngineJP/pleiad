@@ -18,7 +18,7 @@ import { bootEnv } from '../boot-env.mjs';
 import { directCommand } from '../cli-installation.mjs';
 import { holderLink } from '../holder/link.mjs';
 import { KEEP_MS } from '../process.mjs';
-import { ADOPT_TURN_MARK, holderSource } from '../adopt.mjs';
+import { ADOPT_TURN_MARK, holderSource, replayLines } from '../adopt.mjs';
 
 /** 保持役の子の id の頭。ほかのバックエンドの子（agy・Codex・Claude）と見分ける */
 export const ACP_CHILD_PREFIX = 'acp-';
@@ -79,7 +79,7 @@ export function createHeldAcp({ client = null, source = null, lifetime = 'turn',
         if (!Number.isInteger(mark)) throw new Error('acp: the record has no turn mark');
         const acked = Math.max(mark - 1, source.state.acked ?? 0);
         // 印から ack までは再生（画面へは出さず、状態だけ作る）。続きは普通に流して行ごとに ack する
-        if (acked >= mark) for (const [, line] of await source.replay(mark, acked)) await onLine(line, { replay: true });
+        if (acked >= mark) for await (const [, line] of replayLines(source, mark, acked)) await onLine(line, { replay: true });
         for await (const item of source.attach(acked + 1)) {
           if (item.exit) { info = item.exit; break; }
           // 控えの渡し直し（答えていない依頼）。履歴の再生で出したものと同じ id でも、聞き直すのは 1 回だけ（DevinAcp の asked）

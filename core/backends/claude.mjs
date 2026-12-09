@@ -32,6 +32,7 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import * as store from "../store.mjs";
 import { recordBackendShapeMismatch } from '../backend-shape-diagnostics.mjs';
+import { promptShape, observePromptShape } from './claude-prompt-shape.mjs';
 import { buildClaudeModels, catalogIsComplete, FALLBACK_MODELS, matchClaudeModel } from "./claude-models.mjs";
 import { ZERO_COST, readCostState, decideCostBase } from "./claude-cost-state.mjs";
 import { normalizeSdkMessage, isClaudeAuthError, isClaudeModelError, createClaudeCompactDiagnostic, claudeCompactionsFromHistory, transcriptToMessages, mergeQueuedCommands, createSubagentParser } from "./claude-normalize.mjs";
@@ -42,7 +43,7 @@ import { createTurnTracker, createInputQueue, createInputCloser, createHostCalls
 import { COMPUTER_CALL_TIMEOUT_SEC, COMPUTER_SERVER, computerPrompt, isComputerTool } from "./computer-delivery.mjs";
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { promptHash } from "../turn-card.mjs";
-import { ADOPT_TURN_MARK } from "../adopt.mjs";
+import { ADOPT_TURN_MARK, replayLines } from "../adopt.mjs";
 import { createHeldCli, heldPlan, cliVersion } from "./claude-held.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
 import { SHELL_SERVER, CALL_TIMEOUT_MS } from "../shell-bridge.mjs";
@@ -566,6 +567,11 @@ function buildToolServer(ctx, { createSdkMcpServer, tool }) {
     ],
   });
 }
+
+/** 同梱の Claude Code CLI が読むプロンプトキャッシュの TTL（"5m" | "1h"）。未指定の既定は、サブスクが枠内なら 1 時間・API キーなら 5 分 */
+export const PROMPT_CACHE_TTL_ENV = 'CLAUDE_CODE_PROMPT_CACHE_TTL';
+/** 委譲の子に渡すプロンプトキャッシュの TTL（理由は claudeExtraEnv のコメント） */
+export const DELEGATED_CHILD_PROMPT_CACHE_TTL = '5m';
 
 /**
  * 委譲の子（Claude）に使わせない組み込みの道具。定義だけで約 12,300 トークンあり、子の最初のリクエストを膨らませる。
@@ -1131,10 +1137,11 @@ export const backend = {
     const backendCard = () => ({ held: true, costBase, flag: flag ? path.basename(flag.file) : null, envFile: envFile ? path.basename(envFile.file) : null, mcpFile: mcpFile ? path.basename(mcpFile.file) : null,
       ...(ownDir ? { connectorsMode: OWN_DIR } : {}),
       steers: pendingSteers.map(p => ({ id: p.id, uuid: p.uuid, hash: p.hash, sawResult: p.sawResult })), pushed: tracker.pending });
-    // 札を保持役の子に置く口（server の touchCard が、札の中身が変わるたびに呼ぶ）。最初の 1 回は子を起こした直後・付け直した直後に置く
+    // 札を保持役の子に置く口（server の touchCard が、札の中身が変わるたびに呼ぶ）。最初の 1 回は子を起こした直後・付け直した直後に置く。
+    // intact は、付け直しに要る記録が保持役の上限で欠けていないか（server の更新の前の知らせと更新の門が見る。docs/specs/host.md「記録の欠け」）
     const bindHolder = () => {
       if (!control || !held?.source) return;
-      control.holder = { label: card => held.source.client.label(held.id, card) };
+      control.holder = { label: card => held.source.client.label(held.id, card), intact: () => held.intact() };
       control.backendCard = backendCard;
       control.touch?.();
     };
@@ -1308,6 +1315,21 @@ export const backend = {
       }
       const model = message.type === "system" && message.subtype === "init" && message.model
         ? String(message.model) : null;
+      // bot のターン: system prompt の append とツールの一覧が前のターンから変わったら、変わった部分のハッシュを診断の記録に 1 行残す
+      // （キャッシュの読みが落ちた原因を後から特定する。値の中身は残さない。core/backends/claude-prompt-shape.mjs）
+      if (botInstructions && !replay && message.type === 'system' && message.subtype === 'init') {
+        try {
+          await observePromptShape({
+            sessionId: message.session_id ?? sessionId,
+            shape: promptShape({
+              parts: { context: contextRuntime?.prompt, visualize: visualizeInstructions, browser: browserInstructions, agent: agentRuntime?.instructions, computer: computerInstructions,
+                control: controlRuntime?.instructions, shell: shellRuntime?.instructions, secrets: secretsRuntime?.instructions, bot: botInstructions },
+              tools: Array.isArray(message.tools) ? message.tools : [],
+            }),
+            record: (row) => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', detectedVersion: null, ...row }),
+          });
+        } catch { /* 診断は会話を止めない */ }
+      }
 
       // 再開を頼んだのに別の id が来た = Claude Code が transcript を見つけられず新しく始めた
       // （作業ディレクトリを変えて再開したときに起きうる。CLI は cwd のプロジェクトを探す）。
@@ -1375,7 +1397,7 @@ export const backend = {
     // 付け直し: 印から ack まで（旧サーバーが処理し終えた分）を読み直し、実行中のスナップショット・途中送信の控え・裏の作業・使用量を作る。
     // 読み直しの失敗は投げる（server の adoptTurn が restart の中断にする）
     if (adopt) {
-      if (acked >= mark) for (const [, line] of await adopt.source.replay(mark, acked)) {
+      if (acked >= mark) for await (const [, line] of replayLines(adopt.source, mark, acked)) {
         const m = parseLine(line);
         if (m && !SDK_CONSUMED.has(m.type)) await handle(m, true);
       }
@@ -1390,7 +1412,11 @@ export const backend = {
     // 次の発言の候補を頼むターンは CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION も付ける。付けないと CLI は使用枠の警告（allowed_warning。週次 95% など）の間、
     // 候補を黙って作らない（付けると警告の間も作る。上限に達した rejected では作らない）。利用者の設定 promptSuggestionEnabled より Pleiad の設定 › 入力を優先する
     const claudeExtraEnv = { CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", ...(autoCompactWindow ? { [AUTO_COMPACT_WINDOW_ENV]: String(autoCompactWindow) } : {}),
-      ...(promptSuggestions ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}) };
+      ...(promptSuggestions ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}),
+      // 委譲の子だけ、プロンプトキャッシュの TTL を 5 分にする。子は数分でターンを終えることが多く、1 時間のキャッシュ書き込み（2 倍。5 分は 1.25 倍）は
+      // 使われないまま払うだけになる（直近 7 日の実ログで、子だけ 5 分にすると全体の重み付き費用が約 8% 下がる）。
+      // 人の返事を 5〜60 分待つ bot・通常の会話は既定（1 時間）のまま。利用者が process.env に同名を置いていればそちらを優先する
+      ...(delegatedChild && !String(process.env[PROMPT_CACHE_TTL_ENV] ?? '').trim() ? { [PROMPT_CACHE_TTL_ENV]: DELEGATED_CHILD_PROMPT_CACHE_TTL } : {}) };
     const createSdkQuery = async () => {
       if (finished) return null;
       try {
@@ -1429,11 +1455,15 @@ export const backend = {
         extraArgs: { ...claudeQueryExtraArgs(contextOptions), ...(mcpFile ? { 'mcp-config': mcpFile.file } : {}) },
         ...(flag ? { settings: flag.file } : {}),
         // bot の人格（core/bots/sessions.mjs の botInstructions）は並びの最後。同じ bot なら毎ターン同じバイト列（キャッシュを壊さない）。
-        // snapshot: false は bot の会話だけ。CLI は最初のターンのシステムプロンプトを記録して、後のターンで別の append を渡しても使い回す（既定）。
-        // それだと人格を直しても動いている会話に届かない（2026-10-03 の実機の確認）。毎ターン組み直せば、同じ人格のあいだは同じバイト列でキャッシュは保たれ、直したターンだけ落ちる。
-        // 読めないファイルがあって指示・Skills が欠けたターン（contextRuntime.partial）も記録させない。最初のターンで欠けると、欠けた一覧と
+        // bot の会話も、ふつうの会話と同じく最初のターンのシステムプロンプトを CLI に記録させて使い回す（SDK の既定。snapshot を付けない）。
+        // 使い回すと、人格を直しても動いている会話の append には届かない（2026-10-03 の実機の確認）。だから直した人格は、
+        // 次のターンの末尾の知らせ（channel.personaUpdated。core/bots/dispatch.mjs。traits.instructionsAtStart）で渡す。Antigravity と同じ道。
+        // 毎ターン組み直していた間は、bot のターンの最初のリクエストの 2.5% で、キャッシュの読みがツール定義の長さまで落ちた（7 日分の実測）。
+        // 読めないファイルがあって指示・Skills が欠けたターン（contextRuntime.partial）は記録させない。最初のターンで欠けると、欠けた一覧と
         // 「読めなかった」の知らせが会話の終わりまで使い回され、次のターンで読めても届かない（2026-12-06 の実機の確認）
-        ...((visualizeInstructions || browserInstructions || contextRuntime?.prompt || agentRuntime?.instructions || computerInstructions || controlRuntime?.instructions || shellRuntime?.instructions || secretsRuntime?.instructions || botInstructions) ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [contextRuntime?.prompt, visualizeInstructions, browserInstructions, agentRuntime?.instructions, computerInstructions, controlRuntime?.instructions, shellRuntime?.instructions, secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n'), ...(botInstructions || contextRuntime?.partial ? { snapshot: false } : {}) } } : {}),
+        // excludeDynamicSections は付けない。作業場所・git status を最初のユーザーの発言へ移すだけで、記録した prompt の使い回しとは別の話
+        // （resume のたびにその発言を足す形かは確かめていない。足すなら会話が毎ターン伸びる）
+        ...((visualizeInstructions || browserInstructions || contextRuntime?.prompt || agentRuntime?.instructions || computerInstructions || controlRuntime?.instructions || shellRuntime?.instructions || secretsRuntime?.instructions || botInstructions) ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [contextRuntime?.prompt, visualizeInstructions, browserInstructions, agentRuntime?.instructions, computerInstructions, controlRuntime?.instructions, shellRuntime?.instructions, secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n'), ...(contextRuntime?.partial ? { snapshot: false } : {}) } } : {}),
         // bot の触れてよいフォルダー（cwd の外の分）。読み取り専用（ro）のフォルダーは、acceptEdits が聞かずに通す編集を deny ルールで断る（シェルの書き込みは断れない。docs/specs/host.md）
         ...(botFolders?.additionalDirectories?.length ? { additionalDirectories: botFolders.additionalDirectories } : {}),
         ...(disallowedTools.length ? { disallowedTools } : {}),

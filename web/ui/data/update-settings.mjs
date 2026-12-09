@@ -3,7 +3,9 @@ import { t } from '../../i18n.mjs';
 
 /** @typedef {{ version?: string, phase: string, enabled?: boolean, store?: boolean, error?: string,
  * lastChecked?: string, target?: string, progress?: number,
- * channel?: string, releases?: object[], notice?: boolean, previousVersion?: string, notes?: string }} State */
+ * channel?: string, releases?: object[], notice?: boolean, previousVersion?: string, notes?: string,
+ * blockers?: UpdateBlocker[] }} State */
+/** 更新を断ったときに止めていた会話（サーバーの update-lock の sessions を desktop/main.cjs が載せる。docs/specs/host.md「更新の前の知らせ」） @typedef {{ sessionId: string, title?: string }} UpdateBlocker */
 /** @typedef {{ version?: string, releases?: object[] }} ReleaseInfo */
 /** @typedef {{ channel: string }} Preferences */
 
@@ -18,13 +20,17 @@ import { t } from '../../i18n.mjs';
  * hasUpdate: (available: boolean) => void,
  * focusSettings: () => void,
  * presentNotices: (value: import('../conversation-support/UpdateNotices').UpdateNoticesProps) => void,
+ * openConversation?: (sessionId: string) => void,
  * }} options
  */
-export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', open, lock, hasUpdate, focusSettings, presentNotices }) {
+export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', open, lock, hasUpdate, focusSettings, presentNotices, openConversation }) {
   const store = createStore(() => ({
     info: /** @type {ReleaseInfo | null} */ (null),
     state: /** @type {State | null} */ (null),
-    busy: false, installing: false, failure: '', notesRequest: 0,
+    // failedAction: failure を出した操作（'install' のときだけ、更新を止めている会話 state.blockers を断りの文に添える）
+    busy: false, installing: false, failure: '', failedAction: '', notesRequest: 0,
+    // 今更新すると引き継げない、動いている会話（running のターンの updateStops。setRunningTurns が置く）。更新の促しと入れるボタンのそばに印で出す
+    stops: { count: 0, truncated: 0 },
   }));
   const deferred = new Set();
   let shownNotice;
@@ -51,7 +57,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     focusSettings();
   }
   function publish() {
-    const { state, installing } = store.getState();
+    const { state, installing, stops } = store.getState();
     if (!state || disposed) return;
     const { applying, downloading, progressing, progress, stage } = updateProgress(state, installing, t);
     lock(applying);
@@ -69,6 +75,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
       notice: { visible: show, text: t('updates.updated', { version: state.version }), notesLabel: t('app.update.viewNotes'), dismissLabel: t('app.update.dismiss') },
       prompt: { visible: Boolean(visible), text, stage: progressing ? stage : t('app.update.progress'),
         progress: downloading && !applying ? progress : null, progressing, applying,
+        stops: progressing ? '' : updateStopsLabel(stops),
         viewLabel: t('app.update.view'), laterLabel: t('app.update.later') },
       onNotes, onDismiss: () => action('dismiss'), onView, onLater,
     });
@@ -84,13 +91,13 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     const { busy, state } = store.getState();
     if (busy || !desktop?.update || disposed) return;
     const at = eventVersion;
-    store.setState({ busy: true, failure: '', installing: name === 'install' });
+    store.setState({ busy: true, failure: '', failedAction: '', installing: name === 'install' });
     publish();
     try {
       const next = await desktop.update(name, name === 'install' ? state?.target : value);
       if (!disposed && at === eventVersion) receive(next);
     } catch (error) {
-      if (!disposed) store.setState({ failure: String(error.message).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') });
+      if (!disposed) store.setState({ failure: String(error.message).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''), failedAction: name });
     } finally {
       if (!disposed) { store.setState({ busy: false, installing: false }); publish(); }
     }
@@ -122,11 +129,21 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
   let displayedNotes = 0;
   return {
     getSnapshot: store.getState, subscribe: store.subscribe, action,
+    /** 更新を止めている会話を開く（題名の一覧から）。開く口が無い画面では何もしない @param {string} sessionId */
+    openConversation(sessionId) { if (sessionId && !disposed) openConversation?.(sessionId); },
     get applying() { return isApplying(); },
     get remote() { return remote && !desktop?.update; },
     get desktop() { return Boolean(desktop?.update); },
     /** @param {boolean} visible */
     setPageOpen(visible) { if (pageOpen !== visible) { pageOpen = visible; publish(); } },
+    /** running のターン（core/server.mjs の runningWork の turns）を受け、今更新すると引き継げない会話の数を置く（web/work-status.mjs の applyRunning が呼ぶ） @param {object[]} turns */
+    setRunningTurns(turns) {
+      const next = updateStopsOf(turns);
+      const { stops } = store.getState();
+      if (next.count === stops.count && next.truncated === stops.truncated) return;
+      store.setState({ stops: next });
+      publish();
+    },
     /** @param {number} request */
     consumeNotesRequest(request) {
       if (request <= displayedNotes) return false;
@@ -135,6 +152,25 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     },
     dispose() { disposed = true; stopped.abort(); unsubscribe?.(); },
   };
+}
+
+/**
+ * running のターンのうち、今更新すると新しいサーバーへ引き継げないもの（サーバーが updateStops に理由を置く。docs/specs/host.md「更新の前の知らせ」）。
+ * truncated は、長いターンの記録が保持役の上限を超えて引き継げない数
+ * @param {object[] | undefined} turns
+ */
+export function updateStopsOf(turns) {
+  const list = (Array.isArray(turns) ? turns : []).filter(turn => turn?.updateStops);
+  return { count: list.length, truncated: list.filter(turn => turn.updateStops === 'truncated').length };
+}
+
+/**
+ * 更新の印に添える説明（title と aria-label）。引き継げない会話が無ければ空。記録の欠けを先に言う（ターンが終わるまで待つしかない）
+ * @param {{ count: number, truncated: number }} stops
+ */
+export function updateStopsLabel(stops) {
+  if (!stops?.count) return '';
+  return stops.truncated ? t('updates.stopsTruncated', { count: stops.truncated }) : t('updates.stopsTurns', { count: stops.count });
 }
 
 /** @param {State} state @param {boolean} installing @param {import('../frame/types').Translate} translate */

@@ -1,5 +1,6 @@
 import type { Ref } from 'react';
 import { Button } from '../components/Button';
+import { ShownButton } from '../components/Shown';
 import { ToolElapsed } from './ToolHeading';
 import { t } from './history-text';
 
@@ -47,14 +48,14 @@ export function ToolBundle({ computer, count, errors, open, more, summary, since
     </Button>
     <div className="hist" role="list" ref={refs.history} />
     <div className="latest" ref={refs.latest} />
-    {computer && <Button className="more" hidden={open || more === 0} onClick={showAll}>
+    {computer && <ShownButton className="more" shown={!open && more !== 0} onClick={showAll}>
       {more > 0 && t('timeline.computer.bundle.more', { count: more, n: more })}
-    </Button>}
-    {stop && <Button ref={refs.stop} className="btn btn-quiet rstop" hidden={stop.hidden} disabled={stop.busy}
+    </ShownButton>}
+    {stop && <ShownButton ref={refs.stop} className="btn btn-quiet rstop" shown={!stop.hidden} kind="fast" disabled={stop.busy}
       title={stop.title ?? t('timeline.computer.bundle.stopTitle')} onClick={event => {
         event.preventDefault();
         event.stopPropagation();
         stopComputer();
-      }}>{stop.busy ? t('timeline.computer.bundle.stopping') : t('timeline.computer.bundle.stop')}</Button>}
+      }}>{stop.busy ? t('timeline.computer.bundle.stopping') : t('timeline.computer.bundle.stop')}</ShownButton>}
   </>;
 }

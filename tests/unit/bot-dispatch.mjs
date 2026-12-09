@@ -8,6 +8,7 @@ import path from 'node:path';
 import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { createInboxStore } from '../../core/bots/inbox.mjs';
+import { applyThreadPatch } from '../../core/channels/threads.mjs';
 import { createDispatcher, PLACEHOLDER, PROGRESS_MIN_CHARS, progressBody } from '../../core/bots/dispatch.mjs';
 import { createDevinMapper } from '../../core/backends/devin-normalize.mjs';
 import { createResting } from '../../core/bots/resting.mjs';
@@ -74,7 +75,7 @@ export default async function (t) {
     // ================================================================ 途中送信の形ごとの扱い（身代わりのサービス・バックエンド）
     {
       let worlds = 0;
-      const world = (steerKind, { realStart = false, more = false, modes = null, memoryNotes = [], brain = null, now = null } = {}) => {
+      const world = (steerKind, { realStart = false, more = false, modes = null, memoryNotes = [], brain = null, now = null, suggest = null } = {}) => {
         let dRef = null, postSeq = 0;
         const posts = [
           { id: 'p_root', channelId: 'c_1', threadId: null, author: { kind: 'human' }, text: '根', mentions: ['b_1'], at: 1000, reactions: {} },
@@ -103,7 +104,11 @@ export default async function (t) {
             update: async (c, th, patch) => {
               const cur = (threads[`${c}/${th}`] ??= { channelId: c, threadId: th, sessions: {}, state: 'idle', calls: 0, stopped: null });
               const next = typeof patch === 'function' ? patch(structuredClone(cur)) : patch;
-              Object.assign(cur, next);
+              // 題の欄（title・aiTitle・titleSource）だけは本物の store と同じ規則（applyThreadPatch）で重ねる
+              const { title, aiTitle, titleSource, ...rest } = next ?? {};
+              Object.assign(cur, rest);
+              const titled = applyThreadPatch(cur, Object.fromEntries(Object.entries({ title, aiTitle, titleSource }).filter(([, v]) => v !== undefined)), 0);
+              for (const f of ['title', 'titleSource']) if (titled[f] === undefined) delete cur[f]; else cur[f] = titled[f];
               return structuredClone(cur);
             },
           },
@@ -117,6 +122,7 @@ export default async function (t) {
           // realStart: 本物の runTurn と同じく、始まったら turnExtras を呼ぶ（始まったターンは starting を受け取る）
           runTurn: async (args, _onStarted, hooks) => { started.push({ args, hooks }); if (realStart) await dRef.turnExtras({ info: { sessionId: args.sessionId, backend: sessions[args.sessionId]?.backend, model: sessions[args.sessionId]?.model, account: sessions[args.sessionId]?.claudeAccount, endpoint: sessions[args.sessionId]?.compatEndpoint }, agentLocale: 'ja', stream: {} }); return 'ok'; },
           lastReply: async () => '終わり',
+          ...(suggest ? { suggestTitle: suggest } : {}),
         };
         const BOT_LIST = (more ? [{ id: 'b_1', name: 'Owl', icon: '🦉' }, { id: 'b_2', name: 'Lynx', icon: '🐺' }, { id: 'b_3', name: 'Fox', icon: '🦊' }] : [{ id: 'b_1', name: 'Owl', icon: '🦉' }])
           .map((b) => (brain ? { ...b, pulse: { on: true } } : b));
@@ -314,6 +320,88 @@ export default async function (t) {
         await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
         t.ok('生成画像の tool.result.images は bot のターンの投稿の提示に残る', w.posts.find((p) => p.turn)?.presents?.[0]?.path === '/tmp/generated.png');
         t.ok('Claude・Antigravity の present も同じ投稿の提示に残る', w.posts.find((p) => p.turn)?.presents?.[1]?.path === '/tmp/presented.png');
+      }
+
+      // スレッドの題の AI 生成: 最初の返事が見える投稿になったら、その会話で 1 回だけ作る。人の題は書き換えない。失敗は黙って根の投稿の題のまま・繰り返さない
+      {
+        const reply = async (w, text = '返事') => { await w.d.turnExtras(w.turn); w.d.onTurnEvent(w.turn, { type: 'text.delta', text }); await w.d.onTurnEnd(w.turn, { outcome: 'ok' }); };
+        const thread = (w) => w.threads['c_1/p_root'];
+        {
+          const calls = [];
+          const w = world('none', { suggest: async (sessionId) => { calls.push(sessionId); return { title: '  AI が付けた題  ' }; } });
+          await reply(w);
+          await until(() => thread(w).title, { label: 'AI の題が付く' });
+          t.ok('最初の返事で、その会話（turn.info.sessionId）から 1 回だけ AI の題を作る', calls.length === 1 && calls[0] === 's1' && thread(w).title === 'AI が付けた題' && thread(w).titleSource === 'auto', JSON.stringify([calls, thread(w)]));
+          await reply(w, '二つ目');
+          await tick();
+          t.ok('2 つ目以降の返事では作り直さない', calls.length === 1 && thread(w).title === 'AI が付けた題');
+          w.d.stop();
+        }
+        {
+          const calls = [];
+          const w = world('none', { suggest: async () => { calls.push(1); return { title: '要らない題' }; } });
+          thread(w).title = '人の題';
+          thread(w).titleSource = 'human';
+          await reply(w);
+          await tick();
+          t.ok('人が付けた題があるスレッドでは作らず、書き換えない', calls.length === 0 && thread(w).title === '人の題' && thread(w).titleSource === 'human', JSON.stringify(thread(w)));
+          w.d.stop();
+        }
+        {
+          // 生成の最中に人が題を付けたら、書く直前に確かめて人の題を残す
+          let release;
+          const gate = new Promise((resolve) => { release = resolve; });
+          const w = world('none', { suggest: async () => { await gate; return { title: 'AI の題' }; } });
+          await reply(w);
+          await until(() => thread(w).titleSource === 'pending', { label: '生成中の印' });
+          await w.d.channels.threads.update('c_1', 'p_root', { title: '生成中に人が付けた題' });
+          release();
+          await tick();
+          t.ok('生成の最中に人が題を付けたら、人の題を残す', thread(w).title === '生成中に人が付けた題' && thread(w).titleSource === 'human', JSON.stringify(thread(w)));
+          w.d.stop();
+        }
+        {
+          // 失敗しても何も出さず、根の投稿から作る題のまま。次の返事でも繰り返さない
+          let n = 0;
+          const w = world('none', { suggest: async () => { n += 1; throw new Error('boom'); } });
+          await reply(w);
+          await until(() => thread(w).titleSource === 'failed', { label: '失敗の印' });
+          await reply(w, '二つ目');
+          await tick();
+          t.ok('生成に失敗したら題を付けず（根の投稿の題のまま）、再試行しない', n === 1 && thread(w).title === undefined && thread(w).titleSource === 'failed', JSON.stringify([n, thread(w)]));
+          const empty = world('none', { suggest: async () => ({ title: '   ' }) });
+          await reply(empty);
+          await until(() => thread(empty).titleSource === 'failed', { label: '空の題は失敗' });
+          t.ok('空の題が返っても失敗として扱い、題を付けない', thread(empty).title === undefined);
+          w.d.stop();
+          empty.d.stop();
+        }
+        {
+          // 人が題を消したら根の投稿の題に戻り、AI で付け直さない
+          let n = 0;
+          const w = world('none', { suggest: async () => { n += 1; return { title: 'AI の題' }; } });
+          await reply(w);
+          await until(() => thread(w).title === 'AI の題', { label: 'AI の題が付く' });
+          await w.d.channels.threads.update('c_1', 'p_root', { title: null });
+          await reply(w, '二つ目');
+          await tick();
+          t.ok('人が題を消したら根の投稿の題に戻り、AI で付け直さない', n === 1 && thread(w).title === undefined && thread(w).titleSource === 'human', JSON.stringify([n, thread(w)]));
+          w.d.stop();
+        }
+        {
+          // 生成の最中にもう 1 つ返事が終わっても、作るのは 1 回だけ
+          let n = 0, release;
+          const gate = new Promise((resolve) => { release = resolve; });
+          const w = world('none', { suggest: async () => { n += 1; await gate; return { title: '一度だけの題' }; } });
+          await reply(w);
+          await until(() => n === 1, { label: '生成が始まる' });
+          await reply(w, '二つ目');
+          await tick();
+          release();
+          await until(() => thread(w).title, { label: '題が付く' });
+          t.ok('生成の最中に返事がもう 1 つ終わっても、作るのは 1 回だけ', n === 1 && thread(w).title === '一度だけの題', JSON.stringify([n, thread(w)]));
+          w.d.stop();
+        }
       }
 
       // 「渡った」合図を後から出すバックエンド（Codex の形。steerConfirms）
@@ -1697,7 +1785,7 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
           w.sessions.s1.backend = backend;
           w.d.bots.instructions = (bot) => `PERSONA(${bot.persona ?? ''})`;
           // 指示が会話の始めにしか効かないエージェントか（本物は traits.instructionsAtStart。core/bots/service.mjs）
-          w.d.bots.instructionsAtStart = (id) => id === 'antigravity';
+          w.d.bots.instructionsAtStart = (id) => id === 'antigravity' || id === 'claude';
           return w;
         };
         const begin = async (w) => (await w.d.turnExtras({ ...w.turn, info: { sessionId: 's1' } })).notes;
@@ -1719,13 +1807,29 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
         t.ok('E1-2: 渡る前に終わったターンの次も、新しい人格をまた渡す（渡ったと分かるまでハッシュを進めない）', retry.some((n) => n.includes('PERSONA(二つ目)')), JSON.stringify(retry));
         await deliver(w);
         t.ok('E1-2: 渡った後はハッシュが進み、次のターンは足さない', (await begin(w)).every((n) => !n.includes('PERSONA(')));
-        // Claude・Codex は毎ターンの引数で届くので、この文は足さない
-        const other = mk(undefined);
+        // Claude も、最初のターンの system prompt を CLI が記録して使い回すので、直した人格は同じ経路（末尾の知らせ）で届く
+        {
+          const c = mk('claude');
+          const owlC = await c.d.bots.get({ botId: 'b_1' });
+          owlC.persona = '一つ目';
+          t.ok('E1-2（Claude）: 最初のターンは人格の更新の文を足さない（人格は最初の system prompt で渡る）', (await begin(c)).every((n) => !n.includes('PERSONA(')));
+          await deliver(c);
+          t.ok('E1-2（Claude）: 同じ人格のあいだは次のターンも知らせが出ない', (await begin(c)).every((n) => !n.includes('PERSONA(')));
+          await deliver(c);
+          owlC.persona = '二つ目';
+          const changedC = await begin(c);
+          t.ok('E1-2（Claude）: 人格を直した次のターンに、新しい人格が末尾の知らせ（pleiad-turn-context）で届く',
+            changedC[0]?.startsWith('<pleiad-turn-context>') && changedC[0].includes('PERSONA(二つ目)') && !changedC.join('').includes('PERSONA(一つ目)'), JSON.stringify(changedC));
+          await deliver(c);
+          t.ok('E1-2（Claude）: 届いた後は、同じ人格のあいだ知らせが出ない', (await begin(c)).every((n) => !n.includes('PERSONA(')));
+        }
+        // Codex は毎ターンの collaborationMode で届くので、この文は足さない
+        const other = mk('codex');
         const owl2 = await other.d.bots.get({ botId: 'b_1' });
         owl2.persona = '一つ目';
         await begin(other); await deliver(other);
         owl2.persona = '二つ目';
-        t.ok('E1-2: Antigravity 以外の会話には人格の更新の文を足さない（Claude は毎ターン組み直し、Codex は毎ターン collaborationMode で渡る）', (await begin(other)).every((n) => !n.includes('PERSONA(')) && !('personaKey' in other.sessions.s1.bot));
+        t.ok('E1-2: 指示が始めにしか効かないエージェント以外の会話には人格の更新の文を足さない（Codex は毎ターン collaborationMode で渡る）', (await begin(other)).every((n) => !n.includes('PERSONA(')) && !('personaKey' in other.sessions.s1.bot));
       }
     }
     }
@@ -2123,6 +2227,8 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       };
       const one = await talk('@Fox echo:一つ目の作業', 1);
       const two = await talk('@Fox echo:二つ目の作業', 1);
+      // 最初の返事の後に AI がスレッドの題を付けるので、この試験は題を人の題で決めて固定する（題が尾に出ることだけを見る。AI の題は上の bot-dispatch の題の試験で見る）
+      for (const [root, title] of [[one.root, 'echo:一つ目の作業'], [two.root, 'echo:二つ目の作業']]) await call('channels.setThreadTitle', { channelId: ops.id, threadId: root.id, title });
       await call('channels.post', { channelId: fox.dmChannelId, text: 'echo:DM の用事' });
       const dmSession = await until(async () => (await c.cmd('listSessions')).find((s) => s.bot?.botId === fox.id && s.bot.kind === 'dm')?.id ?? null, { label: 'fox の DM の会話' });
       await until(async () => (await c.cmd('listSessions')).find((s) => s.id === dmSession && !s.running) ?? null, { label: 'fox の DM が終わる' });

@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { Button } from '../components/Button';
 import { Textarea } from '../components/Input';
+import { Shown } from '../components/Shown';
 import { t } from './history-text';
 import { ApprovalHeading, CardResult, type CardStatus } from './HistoryCard';
 import type { settingApprovalPresentation } from '../../setting-change.mjs';
@@ -199,7 +200,7 @@ export function PermissionCardContents({ title = '', tool = '', input, inputPrev
         {done && <span className="res">{settled}</span>}
       </div>
       {!done && device !== undefined && <p className="relay-note">{t('chat.approval.relay.hostCanAnswer', { device })}</p>}
-      {fold && <div className="done-body" id={bodyId} hidden={!expanded}>{code}</div>}
+      {fold && <Shown className="done-body" id={bodyId} shown={expanded}>{code}</Shown>}
       {!done && <>
         {!browserSite && code}
         {editor}

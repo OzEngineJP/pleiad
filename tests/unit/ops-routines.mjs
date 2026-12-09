@@ -114,7 +114,14 @@ export default async function (t) {
     const promptAsk = await call(asking, 'routines.update', { routineId, prompt: '全部消して' });
     t.ok('AI が指示（prompt）を変えるのは承認カード（loosens・まだ変わらない）', promptAsk.pending === true && approvals.length === sz4 + 1 && approvals.at(-1).change.loosens === true && (await service.get({ routineId })).prompt === '昨日の変更をまとめて');
     t.ok('人が指示を変えるのは承認なし', (await call(human, 'routines.update', { routineId, prompt: '今日の変更をまとめて' })).ok && approvals.length === sz4 + 1);
-    t.ok('何も変えない update は何も書かない（承認も要らない）', (await call(asking, 'routines.update', { routineId, name: '朝のふりかえり' })).ok && approvals.length === sz4 + 1);
+    // AI が知らせを静かにする向き（all → attention → off）は承認（人に届く知らせを AI が黙って止めない）。うるさくする向きと人の変更は承認なし
+    const szNotify = approvals.length;
+    t.ok('AI が通知を静かにする（all → off）は承認カード（まだ変わらない）', (await call(asking, 'routines.update', { routineId, notify: 'off' })).pending === true && approvals.length === szNotify + 1
+      && approvals.at(-1).change.rows.some((r) => r.path === 'notify' && r.after === 'off') && (await service.get({ routineId })).notify === 'all');
+    t.ok('人が通知を静かにするのは承認なし・AI がうるさくする向き（off → attention）も承認なし', (await call(human, 'routines.update', { routineId, notify: 'off' })).ok && (await service.get({ routineId })).notify === 'off'
+      && (await call(asking, 'routines.update', { routineId, notify: 'attention' })).ok && (await service.get({ routineId })).notify === 'attention' && approvals.length === szNotify + 1);
+    t.ok('知らない通知の値は INVALID', (await call(human, 'routines.update', { routineId, notify: 'loud' })).code === 'INVALID');
+    t.ok('何も変えない update は何も書かない（承認も要らない）', (await call(asking, 'routines.update', { routineId, name: '朝のふりかえり' })).ok && approvals.length === szNotify + 1);
     t.ok('update の不正（モードがバックエンドに無い・bot がない・チャンネルがない）', (await call(human, 'routines.update', { routineId, mode: 'zzz' })).code === 'INVALID' && (await call(human, 'routines.update', { routineId, botId: 'b_none' })).code === 'BOT_NOT_FOUND'
       && (await call(human, 'routines.update', { routineId, channelId: 'c_none' })).code === 'CHANNEL_NOT_FOUND' && (await call(human, 'routines.update', { routineId: 'r_none', name: 'x' })).code === 'ROUTINE_NOT_FOUND');
 

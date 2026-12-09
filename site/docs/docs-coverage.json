@@ -98,6 +98,8 @@
     "setting:browserSites": "reference/settings",
     "setting:botEnabled": "memory",
     "setting:chromeIdleCloseMinutes": "reference/settings",
+    "setting:chromeWindowReuse": "reference/settings",
+    "setting:chromeWindowBackground": "reference/settings",
     "setting:chromeNewProfile": "reference/settings",
     "setting:chromeProfileNotes": "reference/settings",
     "setting:chromeProfiles": "reference/settings",

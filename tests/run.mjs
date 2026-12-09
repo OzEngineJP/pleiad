@@ -146,6 +146,8 @@ const SUITES = [
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
   './unit/server-session-list-delta.mjs',
+  // 起動の順（core/server.mjs）: 会話の一覧の組み立てが起動の途中で後ろの宣言を読まない（0.49.1-alpha.8 のチャットの一覧が出ない不具合）
+  './unit/server-boot-order.mjs',
 
   // computer use のオーバーレイと Esc: 窓・フェード・Esc の登録と解除・止める流れ・倍率の違うモニターの座標（偽の electron。OS の入力は送らない）
   './unit/computer-overlay.mjs',
@@ -157,6 +159,9 @@ const SUITES = [
   './unit/shortcut-labels.mjs',
   './unit/arc.mjs',
   './unit/motion.mjs',
+  './unit/motion-switch.mjs',
+  './unit/shown-state.mjs',
+  './unit/motion-switch-browser.mjs',
   './unit/activity-strip.mjs',
   // mark 型ロゴの文書内シンボル化（web/brand-marks.mjs）: <use> の参照・1 回だけの取得・シンボルの登録・失敗後の取り直し
   './unit/brand-marks.mjs',
@@ -372,6 +377,8 @@ const SUITES = [
   './unit/data-paths-lint.mjs',
   // 直書きの待ち時間の lint（tests/lint-magic-numbers.mjs）: ファイルごとの件数が基準より増えない（減るのは許す。#307）
   './unit/magic-numbers-lint.mjs',
+  // 切り替えの動きの lint（tests/lint-motion.mjs）: 口（web/motion.mjs）の外の hidden・display・ダイアログ・animate・reduced の判定・長さの直書きを増やさない（Issue #184）
+  './unit/motion-lint.mjs',
   // Windows の標準の道具（whoami・icacls・taskkill・tasklist・powershell・cmd）は System32 の絶対パスで呼ぶ（core/win-system.mjs）: システムのフォルダーの決め方・PATH の先頭の同名の道具に当たらない・core/ に名前だけの呼び出しを残さない
   './unit/win-system-tools.mjs',
   // OpenCode（身代わりの opencode serve）: 語彙・ツール・承認・質問・Pleiad の MCP の中継・シェルの環境変数・途中送信・中断・失敗・サブエージェント・圧縮
@@ -434,6 +441,8 @@ const SUITES = [
   // 子の再試行の待ち: waiting と回ごとの知らせ・pleiad_task_wait・上限で止まった子の limit と指示の保留
   './unit/agent-tasks-retry.mjs',
   './unit/agent-tasks-auth-switch.mjs',
+  // 互換接続先の output anyOf エラー: 画像に触れた後でも自動の振り分けだけ新しい会話へ任せ直す
+  './unit/agent-tasks-output-reroute.mjs',
   './unit/agent-tasks-limit-background.mjs',
   './unit/task-command-notice.mjs',
   './unit/agent-tasks-command-settle.mjs',
@@ -523,6 +532,7 @@ const SUITES = [
   './unit/server-auto-pick.mjs',
   // 夜の整理の設定は bot ごと（bot.memory）: 1 つでも ON なら ON・全部止めたら paused・時刻は最早・ON でない bot には書かない
   './unit/memory-learn-bots.mjs',
+  './unit/memory-learn-slots.mjs',
   // 委譲の画面の 1 回の組み立てで、同じエージェントのモデル一覧は 1 回だけ引く（偽の Devin の起動回数で確かめる）
   './unit/server-delegation-models-share.mjs',
   './unit/server-delegation-effort.mjs',
@@ -817,6 +827,10 @@ const SUITES = [
   './unit/view-state.mjs',
   // 子の会話のモーダルの詳細: 出来事（承認・本文の流れ）で間引いて読み直す・古い子の出来事は捨てる・入力中は待つ
   './unit/detail-follow.mjs',
+  // 末尾へ送る部品（web/end-settle.mjs）: 末尾に居る間は画像などで高さが伸びても付いていき、読み返している所は動かさない
+  './unit/end-settle.mjs',
+  // スレッドを開いた直後の位置（web/end-settle.mjs）: 本物の画面で一番下（最新の投稿）から始まり、あとから伸びても付いていく。B1_BROWSER_TEST=1（tests/browser/thread-open-latest.mjs）
+  './unit/thread-open-latest.mjs',
   // 入力欄の配送の核: 送る先の会話ごとの受け取り・文中の添付の印・予定の冪等
   './unit/composer-sender.mjs',
   './unit/conversation-operations.test.mjs',
@@ -957,6 +971,8 @@ const SUITES = [
   './unit/server-tool-input.mjs',
   // 返答の本文は 1 コマに 1 回だけ描く・流れの終わりでは描き切る・会話を切り替えたら別の会話へ描かない
   './unit/stream-frames.mjs',
+  // 流れている返事は変わったブロックだけ描き直す（終わりの DOM は全文と同じ・確定したブロックは作り直さない・コピーの操作は確定してから）
+  './unit/stream-paint.mjs',
   './unit/work-attribution.mjs',
   './unit/work-status.mjs',
   './unit/background-labels.mjs',
@@ -1057,6 +1073,8 @@ const SUITES = [
   './unit/codex-held.mjs',
   // Codex の `-c key=value` の値の形（issue #157）: TOML のインライン値・保持役の 2 経路・本物の codex で受け付ける（無ければとばす）
   './unit/codex-cli-args.mjs',
+  // Codex の実行ファイルの選び方: PATH の先頭ではなく、見つかった中で一番新しい安定版（前リリースは安定版があれば外す・読めないものは外す・環境変数と設定が先）
+  './unit/codex-pick-newest.mjs',
   // Codex の履歴の読み出し: 画像の base64 を運ばないページ読み・上限超えと時間切れで待ち続けない・保持役の overflow で依頼を失敗にする
   './unit/codex-history.mjs',
   // 画像の多い Codex の会話（22 MB）を本物の保持役に載せて通す: 開ける・追加の指示と完了の返答が届く・読めない古い会話は待ち続けない
@@ -1083,6 +1101,8 @@ const SUITES = [
   './unit/restart-cards.mjs',
   // 段 3: 委譲の子（保持役のターン）の実行の控えが続き、結果の確定と完了通知は 1 回だけ
   './unit/restart-delegation.mjs',
+  // 更新の門: 返答を終えて保持役のジョブだけを待つ委譲の子は止めず、起こし直した先で結果を確定する。保持役に載らないジョブの子は止め、止めている会話を返す
+  './unit/restart-delegation-shell.mjs',
   // 段階 3: 保持役に載せた、次の発言を待つ agy は起こし直しの起動で止める（ターン中の agy は付け直す）
   './unit/restart-agy-idle.mjs',
   // 起こし直しで付け直した同じ agy から、古い URL・トークンのまま pleiad_control を呼べる
@@ -1113,6 +1133,7 @@ const SUITES = [
   './unit/server-agent-account-restart.mjs',
   './unit/antigravity-accounts.mjs',
   './unit/antigravity-refusal-hang.mjs',
+  './unit/antigravity-instruction-resend.mjs',
   './unit/antigravity-account-login.mjs',
   './unit/antigravity-logout.mjs',
   './unit/claude-accounts.mjs',

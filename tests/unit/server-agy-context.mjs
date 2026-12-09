@@ -169,13 +169,15 @@ export default async function (t) {
     await write(path.join(cwd, 'AGENTS.md'), 'AGENTS-RULE-MARKER\n\n@./IMPORTED-NOT-RESOLVED.md\n');
     await write(path.join(scanHome, '.gemini', 'GEMINI.md'), 'HOME-GEMINI-MARKER\n');
     await client.cmd('setContextSettings', { cwd, place: cwd, kind: 'instruction', value: { owner: 'native', user: null, directory: null } });
-    const nat = await client.runTurn({ prompt: 'wire-has:AGENTS-RULE-MARKER', sessionId: null, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
+    const nat = await client.runTurn({ prompt: 'wire-all', sessionId: null, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
     const natText = nat.events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
-    t.ok('エージェント任せの指示ファイルは発言の前に足して渡る', nat.outcome === 'ok' && natText.includes('wire-has:yes'), natText.slice(0, 200));
-    const nat2 = await client.runTurn({ prompt: 'wire-has:HOME-GEMINI-MARKER', sessionId: nat.sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
-    t.ok('ユーザー範囲（探索の home の .gemini）も同じ探索で拾う', nat2.events.filter(e => e.type === 'text.delta').map(e => e.text).join('').includes('wire-has:yes'));
-    const nat3 = await client.runTurn({ prompt: 'wire-has:IMPORTED-NOT-RESOLVED.md', sessionId: nat.sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
-    t.ok('@ の参照行は解決せず生のまま渡す（agy が解決しないため）', nat3.events.filter(e => e.type === 'text.delta').map(e => e.text).join('').includes('wire-has:yes'));
+    t.ok('エージェント任せの指示ファイルは発言の前に足して渡る', nat.outcome === 'ok' && natText.includes('AGENTS-RULE-MARKER'), natText.slice(0, 200));
+    t.ok('ユーザー範囲（探索の home の .gemini）も同じ探索で拾う', natText.includes('HOME-GEMINI-MARKER'));
+    t.ok('@ の参照行は解決せず生のまま渡す（agy が解決しないため）', natText.includes('IMPORTED-NOT-RESOLVED.md'));
+    // 同じ agy で内容の変わらない指示は次のターンに送り直さない（前のターンの記録に残っている）
+    const nat2 = await client.runTurn({ prompt: 'wire-all', sessionId: nat.sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
+    const nat2Text = nat2.events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
+    t.ok('変わらない指示ファイルは次のターンに足さない', nat2.outcome === 'ok' && nat2Text.includes('wire') && !nat2Text.includes('AGENTS-RULE-MARKER') && !nat2Text.includes('HOME-GEMINI-MARKER'), nat2Text.slice(0, 300));
     // 続きの会話でも毎ターン再探索される（改訂が次のターンに効く）
     await write(path.join(cwd, 'AGENTS.md'), 'AGENTS-RULE-REVISED\n');
     const nat4 = await client.runTurn({ prompt: 'wire-has:AGENTS-RULE-REVISED', sessionId: nat.sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });

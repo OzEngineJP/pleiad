@@ -386,6 +386,12 @@
       "danger": "Runs without asking. It also runs when nobody is around, so mind the scope", "only": "{{backend}} only has “{{mode}}”"
     },
     "timeout": { "label": "While waiting for approval", "before": "Notify me, then cancel and report if", "after": "pass with no approval" },
+    "notify": {
+      "label": "Notifications",
+      "all": { "main": "Every run", "sub": "Notify me each time a run finishes." },
+      "attention": { "main": "Needs checking or failed", "sub": "No notice when a run just finishes. Needs checking, failures, approvals and @you still notify." },
+      "off": { "main": "Off", "sub": "Only approvals notify. Once you write in the thread, replies notify as usual." }
+    },
     "try": { "button": "Try it", "running": "Trying it (no posts, no changes)", "failed": "Couldn't try it: {{error}}" },
     "unit": { "minutes_one": "{{count}} minute", "minutes_other": "{{count}} minutes", "hours_one": "{{count}} hour", "hours_other": "{{count}} hours", "days_one": "{{count}} day", "days_other": "{{count}} days" },
     "text": {

@@ -386,14 +386,14 @@ export default async function (t) {
     t.ok('読み上げの失敗: 通話を終えても消える', tts.log.tts.join() === 'true,false,true,false');
 
     // (b) 通話の状態: 原因が解けたら・×・次の通話で消える。時間では消さない
-    const stateCodes = ['no-key', 'daily-limit', 'limit-daily', 'denied', 'no-device', 'busy', 'start', 'start-timeout'];
+    const stateCodes = ['no-key', 'daily-limit', 'limit-daily', 'denied', 'no-device', 'busy', 'start', 'start-timeout', 'app-update'];
     const endedCodes = ['limit-call', 'limit-idle', 'link'];
     t.ok('状態の表: 全部の code が辞書の語・設定を開く・種類・消える条件を持つ（文言は voice.note.*）', [...stateCodes, ...endedCodes].every((c) => STATUS_NOTES[c]?.key && typeof STATUS_NOTES[c].settings === 'boolean' && ['state', 'ended'].includes(STATUS_NOTES[c].tone) && Array.isArray(STATUS_NOTES[c].clears)));
     const clearedBy = (code, event) => { const x = rig(); x.n.showStatus(code, 'chat:s1'); return x.n.clear(event) && x.n.status === null; };
     t.ok('マイクが許可されていない: 許可が下りたら消える（機器の変化・設定の変化では消えない）', clearedBy('denied', 'fixed-permission') && !clearedBy('denied', 'fixed-device') && !clearedBy('denied', 'fixed-settings'));
     t.ok('マイクが見つからない: 機器の変化（devicechange）で消える', clearedBy('no-device', 'fixed-device') && !clearedBy('no-device', 'fixed-permission'));
     t.ok('キーが無い・1 日の上限: 設定が変わったら消える', ['no-key', 'daily-limit', 'limit-daily'].every((c) => clearedBy(c, 'fixed-settings')) && !clearedBy('no-key', 'fixed-permission') && !clearedBy('no-key', 'moved'));
-    t.ok('マイクが使用中・始められない: 解けたことは分からない（再試行・×で消える）。自動では消えない', ['busy', 'start', 'start-timeout'].every((c) => !clearedBy(c, 'fixed-settings') && !clearedBy(c, 'fixed-permission') && !clearedBy(c, 'fixed-device') && !clearedBy(c, 'moved')));
+    t.ok('マイクが使用中・始められない・スマホのアプリが古い: 解けたことは分からない（再試行・×で消える）。自動では消えない', ['busy', 'start', 'start-timeout', 'app-update'].every((c) => !clearedBy(c, 'fixed-settings') && !clearedBy(c, 'fixed-permission') && !clearedBy(c, 'fixed-device') && !clearedBy(c, 'moved')));
     t.ok('終わった理由（上限・声が聞こえず終了・つながり）: 別の会話へ移ったら消える。設定の変化・許可では消えない', endedCodes.every((c) => clearedBy(c, 'moved') && !clearedBy(c, 'fixed-settings') && !clearedBy(c, 'fixed-permission')));
     t.ok('どの知らせも ×（close）と次の通話（start）で消える', [...stateCodes, ...endedCodes].every((c) => clearedBy(c, 'close') && clearedBy(c, 'start')));
     const w = rig();
@@ -415,7 +415,11 @@ export default async function (t) {
     const controls = read('web/ui/conversation-support/VoiceControls.tsx');
     const view = read('web/voice/view.mjs'), index = read('web/voice/index.mjs'), css = read('web/voice.css');
     t.ok('状態の一行: × に名前（閉じる。aria-label と title）が付く', /vc-nx.*title=\{labels\.close\} aria-label=\{labels\.close\}/.test(controls) && /voice\.note\.close/.test(index));
-    t.ok('配線: 通話を終えたら聞き取れなかった行・読み上げの失敗を消し、次の通話を始めたら状態の一行を消す', /r\.board\.callEnded\(\)/.test(index) && /r\.board\.callStarted\(\)/.test(index));
+    t.ok('配線: 通話の音声を通さない古いモバイルのアプリでは、マイクを求めずにアプリの更新を知らせる（engine.start より前に passesVoice を見る）',
+      /if \(!passesVoice\(\)\) \{[\s\S]*?showStatus\('app-update'[\s\S]*?return;\s*\}/.test(index) && index.indexOf('if (!passesVoice())') < index.indexOf('await engine.start(') && /passesVoice = shellPassesVoice/.test(index));
+    t.ok('時間: つないでいる間（startedAt が 0）は 0:00。始めるたびに前の通話の始まりを消す',
+      /engine\.startedAt \? Math\.floor\(\(now\(\) - engine\.startedAt\) \/ 1000\) : 0/.test(index) && /starting = true;\s*startedAt = 0;/.test(read('web/voice/engine.mjs')));
+    t.ok('配線: 通話を終えたら聞き取れなかった行・読み上げの失敗を消し、次の通話を始めたら状態の一行を消す',/r\.board\.callEnded\(\)/.test(index) && /r\.board\.callStarted\(\)/.test(index));
     t.ok('配線: 次に話し始めた（聞き取り中・吹き出しが出た）で畳み、何か聞き取れたら回数を戻し、次の発言を送ったら読み上げの失敗を消す', /board\.speaking\(\)/.test(index) && /board\.heard\(\)/.test(index) && /board\.turnSent\(\)/.test(index));
     t.ok('配線: 終わった理由は通話が終わったあとも見張る（別の会話へ移ったら消える）。設定が変わったら（refresh の changed）キー・上限の一行が消える', /function syncWatch/.test(index) && /board\.watch\(/.test(index) && /fixed\('fixed-settings'\)/.test(index) && /voiceUi\.refresh\(\{ changed: true \}\)/.test(read('web/ui/data/client-settings.mjs')));   // 設定・通話の出来事の受け口は入口の分割で client-settings.mjs へ移った
     t.ok('動き: 行の出入りは 240ms（--dur）、状態の一行は出る 180ms・畳む 240ms。動きを減らす設定では瞬時（JS の reduced と CSS の両方）', /vc-ghost\.in\{animation:vc-ghost-in var\(--dur\)/.test(css) && /\.vc-notew\.on\{[^}]*grid-template-rows:1fr/.test(css) && /opacity 180ms/.test(css) && /vc-ghost\.out\{[^}]*height var\(--dur\)/.test(css) && /reduced\(\)\) \{ r\.remove\(\)/.test(view));

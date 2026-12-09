@@ -449,6 +449,9 @@ async function probeAntigravity({ scratch, caps }) {
   const siblingSessionId = events.sibling.find((event) => event.type === 'session')?.sessionId ?? null;
   const siblingMessages = siblingSessionId ? await antigravity.getMessages(siblingSessionId).catch(() => []) : [];
   const agentMd = String(seenEntry.agentMd ?? '');
+  // Visualize の説明は起動時の agent.md に入る（会話の間に変わらないため発言には足さない）。変えた続きのターンは agy を起こし直して新しい agent.md に入る
+  const agentMds = spawnedEntries.map((entry) => String(entry?.agentMd ?? '')).filter(Boolean);
+  const siblingMd = agentMds.find((md) => has(md, 'PLY-SIBLING-VISUALIZE-ONLY')) ?? '';
   // 中継は agent.md ではなく ACP の mcpServers で渡る（issue #256）
   const relay = JSON.stringify(seenEntry.acpMcpServers ?? []);
   const env = seenEntry.env ?? {};
@@ -462,9 +465,10 @@ async function probeAntigravity({ scratch, caps }) {
       browser: envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(relay, '--browser') && has(agentMd, MARK.browserInstructions),
       plyControl: envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(relay, '--control') && has(agentMd, instr('control')),
       secrets: envOf(env, MARK.secretName, MARK.secretValue) && has(agentMd, instr('secrets')),
-      visualize: has(wires.first, MARK.visualize) && has(wires.resumed, `${MARK.visualize}-RESUMED`),
+      visualize: agentMds.some((md) => has(md, MARK.visualize) && !has(md, `${MARK.visualize}-RESUMED`)) && agentMds.some((md) => has(md, `${MARK.visualize}-RESUMED`))
+        && !has(wires.first, MARK.visualize) && !has(wires.resumed, MARK.visualize),
       shell: has(wires.first, 'PLY-DELIVERY-SHELL-RESULT') && has(wires.resumed, 'PLY-DELIVERY-SHELL-RESUMED'),
-      conversationIsolation: has(wires.sibling, 'PLY-SIBLING-VISUALIZE-ONLY') && !has(wires.sibling, `${MARK.visualize}-RESUMED`)
+      conversationIsolation: Boolean(siblingMd) && !has(siblingMd, MARK.visualize) && has(wires.sibling, 'PLY-DELIVERY-SHELL-SIBLING') && !has(wires.sibling, 'PLY-DELIVERY-SHELL-RESUMED')
         && !siblingMessages.some((message) => /PLY-DELIVERY-(?:VISUALIZE|SHELL-RESUMED)/.test(message.text ?? '')),
       // 身代わりは受けた発言の全体（wire）を返答に写すので、見るのは自分の発言（user）の側だけ
       instructionsStayOutOfHistory: firstMessages.some((message) => message.role === 'user')

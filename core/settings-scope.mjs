@@ -46,7 +46,7 @@ export const SCOPE_TABLE = Object.freeze({
   autoCompaction: AH, primaryHost: AH, delegationRouting: AHF, claudeAccount: AH,
   backend: AHF, model: AHF, effort: AHF, mode: AHF, account: AHF, backends: AHF,
   worktree: F,
-  shellTool: H, contextRebuild: H, chromeIdleCloseMinutes: H, confirmAgentSites: H, confirmExternalLoads: H,
+  shellTool: H, contextRebuild: H, chromeIdleCloseMinutes: H, chromeWindowReuse: H, chromeWindowBackground: H, confirmAgentSites: H, confirmExternalLoads: H,
   agentSitePermissions: H, externalSitePermissions: H, chromeProfileNotes: H, chromeNewProfile: H,
   browserAccess: H, chromeProfiles: H,
   computerUse: H, voice: H, botEnablement: H, plus: H,

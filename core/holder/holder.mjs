@@ -2,6 +2,9 @@
 // エージェントの CLI を子として起こし、stdin・stdout・stderr と終了コードを持つ。サーバーが入れ替わっても子は止まらない。規約は core/holder/protocol.mjs。
 //   - 子の stdout・stderr は、親が居ても居なくても、親が読んでいなくても**常に読む**（読まないと CLI が止まる。stage0-claude §5）。行ごとに通番を振って記録する
 //   - 記録は、印（mark）と ack より前を捨てる。上限（maxRecordBytes）を超えたら古い行から捨てて truncated を立てる
+//   - 逃がし場所（spoolDir）があれば、メモリの分が maxRecordBytes を超えたとき古い行からファイルへ逃がし、上限は maxSpoolBytes になる
+//     （実行中のターンの印から後は付け直しに要るので捨てられない。長いターンで記録が欠けて付け直せなくなるのを防ぐ）。
+//     ファイルは区切り（spoolSegmentBytes）ごとに分け、中の行が全部捨てられたら消す。書けなくなった子は、メモリだけの上限に戻す
 //   - 親へは記録のカーソルから送る。親が読まなければ書いたまま溜めず（highWaterBytes）、drain まで待つ（保持役のメモリは記録の上限で止まる）
 //   - 答えていない依頼の控え（policy）: claude-control は control_request を request_id で控え、付け直した親へ渡し直すのは mcp_message と elicitation だけ。
 //     jsonrpc は id と method を持つ依頼を控える。none は行だけ
@@ -21,7 +24,7 @@ import { writeAtomic } from '../atomic-file.mjs';
 import { encodeLine, decodeLine, createLineReader } from '../link-codec.mjs';
 import {
   HOLDER_RANGE, HOLDER_FILE_VERSION, POLICIES, DEFAULT_MAX_LINE_BYTES, DEFAULT_MAX_FRAME_BYTES, HELLO_MAX_BYTES, DEFAULT_HELLO_TIMEOUT_MS,
-  DEFAULT_MAX_RECORD_BYTES, DEFAULT_HIGH_WATER_BYTES, DEFAULT_IDLE_MS, STDERR_TAIL_BYTES, LABEL_MAX_BYTES,
+  DEFAULT_MAX_RECORD_BYTES, DEFAULT_MAX_SPOOL_BYTES, DEFAULT_SPOOL_SEGMENT_BYTES, DEFAULT_HIGH_WATER_BYTES, DEFAULT_IDLE_MS, STDERR_TAIL_BYTES, LABEL_MAX_BYTES,
 } from './protocol.mjs';
 
 /** 1 回に親へ流す量。これを超えたら setImmediate で一度イベントループへ返す（記録が大きくても止めない） */
@@ -41,6 +44,12 @@ const validRange = range => Array.isArray(range) && range.length === 2 && range.
 const parseJson = line => { try { const value = JSON.parse(line); return value && typeof value === 'object' ? value : null; } catch { return null; } };
 const jsonBytes = value => { try { return Buffer.byteLength(JSON.stringify(value) ?? 'null'); } catch { return Infinity; } };
 const isNonEmptyString = value => typeof value === 'string' && value.length > 0;
+/** 書いたまま溜まった分が捌けるまで待つ（replay の背圧。切れたら終わる） */
+const drained = socket => new Promise(resolve => {
+  const done = () => { socket.off('drain', done); socket.off('close', done); resolve(); };
+  socket.on('drain', done);
+  socket.on('close', done);
+});
 
 /** パイプに誰か居るか（unix ソケットの二重起動の確かめ。Windows の名前付きパイプは最初のインスタンスしか作れない） */
 function probe(pipe) {
@@ -58,12 +67,14 @@ function probe(pipe) {
  * @param secret     hello の秘密（既定は起動ごとの乱数）
  * @param file       名前と秘密を書くファイル（protocol.mjs の holderFilePath。null なら書かない。listen が済んでから書く）
  * @param range      話せる規約の版 [min, max]（max が世代）
+ * @param spoolDir   記録を逃がすフォルダー（protocol.mjs の holderSpoolDir。null ならメモリだけで、記録の上限は maxRecordBytes。listen が済んだら前の残りを消す）
  * @param onIdle     子が 1 つも生きておらず親が idleMs つながっていないとき
  * @param onShutdown 親が shutdown を送ってきたとき（子を止めて終わるのは呼び出し側。close() を呼ぶ）
  * @returns { listen, close, dispose, snapshot, pipe, secret, info }
  */
 export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('hex'), appVersion = '', file = null, range = HOLDER_RANGE,
   maxLineBytes = DEFAULT_MAX_LINE_BYTES, maxFrameBytes = DEFAULT_MAX_FRAME_BYTES, maxRecordBytes = DEFAULT_MAX_RECORD_BYTES,
+  spoolDir = null, maxSpoolBytes = DEFAULT_MAX_SPOOL_BYTES, spoolSegmentBytes = DEFAULT_SPOOL_SEGMENT_BYTES,
   highWaterBytes = DEFAULT_HIGH_WATER_BYTES, helloTimeoutMs = DEFAULT_HELLO_TIMEOUT_MS, idleMs = DEFAULT_IDLE_MS, exitGraceMs = 2000,
   platform = process.platform, spawnChildImpl = spawnChild, onIdle = () => {}, onShutdown = () => {}, log = () => {} } = {}) {
   const generation = range[1];
@@ -72,6 +83,7 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
   let current = null;           // 握手が済んだ親
   let server = null;
   let idleTimer = null;
+  let segmentCount = 0;
 
   // ---- 送る
   function send(conn, frame) {
@@ -92,17 +104,89 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
     return head && seq >= head.seq ? c.entries[c.start + (seq - head.seq)] : undefined;
   };
   function dropFront(c) {
-    c.bytes -= c.entries[c.start].bytes;
+    const entry = c.entries[c.start];
+    c.bytes -= entry.bytes;
+    if (entry.seg) { if (--entry.seg.live === 0) closeSegment(c, entry.seg); }
+    else c.memBytes -= entry.bytes;
     c.entries[c.start++] = undefined;
     if (c.start > 4096 && c.start * 2 > c.entries.length) { c.entries = c.entries.slice(c.start); c.start = 0; }
   }
+  /** 逃がせるか（逃がし場所があり、その子のファイルが書けなくなっていない） */
+  const spooling = c => Boolean(spoolDir) && !c.spoolBroken;
+  /** 記録（メモリとファイルの合計）の上限 */
+  const recordLimit = c => (spooling(c) ? Math.max(maxSpoolBytes, maxRecordBytes) : maxRecordBytes);
   /** 印と ack より前を捨てる。それでも上限を超えるなら、必要な行まで捨てて truncated */
   function trim(c) {
     const keepFrom = Math.min(c.marks.size ? Math.min(...c.marks.values()) : Infinity, c.acked + 1);
     while (c.start < c.entries.length && c.entries[c.start].seq < keepFrom) dropFront(c);
-    while (c.bytes > maxRecordBytes && c.start < c.entries.length - 1) {
+    const limit = recordLimit(c);
+    while (c.bytes > limit && c.start < c.entries.length - 1) {
       dropFront(c);
-      if (!c.truncated) { c.truncated = true; log(`child ${c.id}: the record exceeded ${maxRecordBytes} bytes; dropping lines that are still needed`); }
+      if (!c.truncated) { c.truncated = true; log(`child ${c.id}: the record exceeded ${limit} bytes; dropping lines that are still needed`); }
+    }
+  }
+
+  // ---- 記録を逃がすファイル（区切りごと。行は書いた順に捨てられるので、区切りも古い方から空になる）
+  function openSegment(c) {
+    fs.mkdirSync(spoolDir, { recursive: true });
+    const file = path.join(spoolDir, `${process.pid}-${++segmentCount}.seg`);
+    const seg = { file, fd: fs.openSync(file, 'w+', 0o600), size: 0, live: 0 };
+    c.segs.add(seg);
+    return seg;
+  }
+  function closeSegment(c, seg) {
+    try { fs.closeSync(seg.fd); } catch { /* 既に閉じている */ }
+    try { fs.rmSync(seg.file, { force: true }); } catch (error) { log(`child ${c.id}: could not remove ${path.basename(seg.file)} (${error?.code ?? error})`); }
+    c.segs.delete(seg);
+    if (c.seg === seg) c.seg = null;
+  }
+  const closeSegments = c => { for (const seg of [...c.segs]) closeSegment(c, seg); };
+  /** メモリの分が上限を超えたら、古い行から半分まで逃がす（まとめて書く）。最後の行はメモリに残す */
+  function spill(c) {
+    if (!spooling(c)) return;
+    const target = maxRecordBytes / 2;
+    let seq = Math.max(c.memFrom, first(c));
+    try {
+      while (c.memBytes > target && seq < c.seq) {
+        if (!c.seg || c.seg.size >= spoolSegmentBytes) c.seg = openSegment(c);
+        const seg = c.seg;
+        const parts = [], moved = [];
+        let size = 0;
+        while (c.memBytes - size > target && seq < c.seq && (size === 0 || seg.size + size < spoolSegmentBytes)) {
+          const entry = entryAt(c, seq++);
+          parts.push(Buffer.from(entry.line));
+          moved.push(entry);
+          size += entry.bytes;
+        }
+        const buffer = Buffer.concat(parts, size);
+        for (let written = 0; written < buffer.length;) written += fs.writeSync(seg.fd, buffer, written, buffer.length - written, seg.size + written);
+        let off = seg.size;
+        for (const entry of moved) { entry.line = null; entry.seg = seg; entry.off = off; off += entry.bytes; seg.live++; }
+        seg.size += buffer.length;
+        c.memBytes -= buffer.length;
+        c.memFrom = seq;
+      }
+    } catch (error) {
+      c.spoolBroken = true;
+      log(`child ${c.id}: could not write the record to a file (${error?.code ?? error?.message ?? error}); keeping it in memory only`);
+      if (c.seg && c.seg.live === 0) closeSegment(c, c.seg);
+      trim(c);
+    }
+  }
+  /** 記録の 1 行の中身。逃がした行はファイルから読む。読めなければ null（その行は記録から落ちたものとして扱う） */
+  function lineOf(c, entry) {
+    if (entry.line !== null) return entry.line;
+    try {
+      const buffer = Buffer.allocUnsafe(entry.bytes);
+      for (let read = 0; read < entry.bytes;) {
+        const n = fs.readSync(entry.seg.fd, buffer, read, entry.bytes - read, entry.off + read);
+        if (!n) throw new Error('short read');
+        read += n;
+      }
+      return buffer.toString('utf8');
+    } catch (error) {
+      log(`child ${c.id}: could not read line ${entry.seq} from the file (${error?.code ?? error?.message ?? error})`);
+      return null;
     }
   }
 
@@ -157,8 +241,10 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
       }
       const entry = entryAt(c, sub.cursor);
       if (!entry) break;
-      send(conn, { t: 'out', id: c.id, seq: entry.seq, line: entry.line });
+      const line = lineOf(c, entry);
       sub.cursor++;
+      if (line === null) { send(conn, { t: 'overflow', id: c.id, reason: 'record', first: sub.cursor }); continue; }
+      send(conn, { t: 'out', id: c.id, seq: entry.seq, line });
       sent += entry.bytes;
       if (sent >= PUMP_BATCH_BYTES) {
         sub.scheduled = true;
@@ -180,8 +266,12 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
     const bytes = Buffer.byteLength(text);
     c.entries.push({ seq, line: text, bytes });
     c.bytes += bytes;
+    c.memBytes += bytes;
     observeOutput(c, seq, text);
-    if (c.bytes > maxRecordBytes) trim(c);
+    if (c.memBytes > maxRecordBytes || c.bytes > recordLimit(c)) {
+      trim(c);
+      if (c.memBytes > maxRecordBytes) spill(c);
+    }
   }
 
   /** 親が居ない間の保険（spawn の keepMs）。親が付くか、子が終われば外れる */
@@ -210,6 +300,7 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
     const id = f.id;
     const c = {
       id, label: f.label ?? null, policy: f.policy, command: path.basename(String(f.command)), launchCommand: String(f.command), args: Array.isArray(f.args) ? f.args.map(String) : [], proc: null, pid: null, seq: 0, entries: [], start: 0, bytes: 0, acked: 0,
+      memBytes: 0, memFrom: 1, segs: new Set(), seg: null, spoolBroken: false,
       marks: new Map(), truncated: false, pending: new Map(), exit: null, exitInfo: null, exitTimer: null, stderr: '', reader: null, resolveDone: null,
       keepMs: Number.isFinite(f.keepMs) && f.keepMs > 0 ? f.keepMs : 0, keepTimer: null,
       cwd: typeof f.cwd === 'string' ? f.cwd : null,
@@ -305,6 +396,36 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
     if (c.proc.stdin.writable) c.proc.stdin.write(complete);
   }
 
+  /**
+   * 記録の [from, to] を読み直して返す。逃がした行はファイルから読む。maxBytes（任意）を超えたら途中で done にする（少なくとも 1 行は返す。
+   * 続きは親が次の from で読み直す）。かたまりごとに、書いたまま溜まった分が highWaterBytes を超えたら drain まで待つ（記録の大きさだけメモリに載せない）。
+   * 待つ間に要る行が捨てられた・読めなかったら、そこで止めて truncated
+   */
+  async function replay(conn, c, f) {
+    const head = first(c);
+    const from = Number.isInteger(f.from) ? Math.max(f.from, 1) : head;
+    const to = Number.isInteger(f.to) ? Math.min(f.to, c.seq) : c.seq;
+    const maxBytes = Number.isInteger(f.maxBytes) && f.maxBytes > 0 ? f.maxBytes : Infinity;
+    let lines = [];
+    let size = 0, total = 0, lost = false;
+    for (let seq = Math.max(from, head); seq <= to && total < maxBytes; seq++) {
+      const entry = entryAt(c, seq);
+      const line = entry ? lineOf(c, entry) : null;
+      if (line === null) { lost = true; break; }
+      lines.push([entry.seq, line]);
+      size += entry.bytes;
+      total += entry.bytes;
+      if (size >= REPLAY_CHUNK_BYTES) {
+        send(conn, { t: 'replay', id: c.id, reqId: f.reqId, lines, done: false });
+        lines = [];
+        size = 0;
+        if (conn.socket.writableLength >= highWaterBytes) await drained(conn.socket);
+        if (conn.socket.destroyed) return;
+      }
+    }
+    send(conn, { t: 'replay', id: c.id, reqId: f.reqId, lines, done: true, first: head, last: c.seq, truncated: from < head || lost });
+  }
+
   // ---- 親の接続
   function checkIdle() {
     clearTimeout(idleTimer);
@@ -366,24 +487,9 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
         if (!c.exit) return void fail('alive');
         children.delete(c.id);
         for (const other of conns) other.subs.delete(c.id);
+        closeSegments(c);
         break;
-      case 'replay': {
-        if (!needChild()) break;
-        const head = first(c);
-        const from = Number.isInteger(f.from) ? Math.max(f.from, 1) : head;
-        const to = Number.isInteger(f.to) ? Math.min(f.to, c.seq) : c.seq;
-        let lines = [];
-        let size = 0;
-        for (let seq = Math.max(from, head); seq <= to; seq++) {
-          const entry = entryAt(c, seq);
-          if (!entry) break;
-          lines.push([entry.seq, entry.line]);
-          size += entry.bytes;
-          if (size >= REPLAY_CHUNK_BYTES) { send(conn, { t: 'replay', id: c.id, reqId: f.reqId, lines, done: false }); lines = []; size = 0; }
-        }
-        send(conn, { t: 'replay', id: c.id, reqId: f.reqId, lines, done: true, first: head, last: c.seq, truncated: from < head });
-        break;
-      }
+      case 'replay': if (needChild()) void replay(conn, c, f).catch(error => log(`replay failed: ${error?.stack ?? error}`)); break;
       case 'detach': {
         const targets = typeof f.id === 'string' ? (c ? [c] : []) : [...children.values()];
         for (const target of targets) { const own = subOf(conn, target.id); if (own) { own.detached = true; own.inbuf = ''; } }
@@ -458,6 +564,11 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
       if (written?.pid === process.pid && written?.secret === secret) fs.rmSync(file, { force: true });
     } catch { /* 無い・読めないものは消さない */ }
   };
+  /** 自分の書いたものだけ消す（待ち受けに失敗した保持役が、居る保持役のファイルを消さないように。逃がしたファイルは自分で開いた分だけ） */
+  const removeFiles = () => {
+    removeFile();
+    for (const c of children.values()) closeSegments(c);
+  };
 
   return {
     pipe, secret, info, snapshot,
@@ -481,6 +592,9 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
       }
       created.on('error', error => log(`pipe error: ${error?.message ?? error}`));
       server = created;
+      // 前の保持役（落ちて残った）の逃がしたファイルを消す。パイプを持てたので、同じ置き場を使う保持役はほかに居ない。
+      // 同期で消す（消し終わる前につないだ親の子が、新しいファイルを作らないように）
+      if (spoolDir) try { fs.rmSync(spoolDir, { recursive: true, force: true }); } catch (error) { log(`could not clear the spool (${error?.code ?? error})`); }
       if (platform !== 'win32') await fs.promises.chmod(pipe, 0o600).catch(() => {});
       if (file) {
         await fs.promises.mkdir(path.dirname(file), { recursive: true });
@@ -507,9 +621,9 @@ export function createHolder({ pipe, secret = crypto.randomBytes(32).toString('h
       }
       if (closing) await new Promise(resolve => closing.close(() => resolve()));
       clearTimeout(stuck);
-      removeFile();
+      removeFiles();
     },
-    /** 同期の後片付け（process.on('exit') から）。ファイルだけ消す */
-    dispose: removeFile,
+    /** 同期の後片付け（process.on('exit') から）。ファイル（名前と秘密・逃がした記録）だけ消す */
+    dispose: removeFiles,
   };
 }

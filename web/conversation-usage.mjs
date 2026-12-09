@@ -1,6 +1,7 @@
 import { dismissPopup } from './dismiss-popup.mjs';
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { closeDialog, openDialog } from './motion.mjs';
 
 /** Unknown context values never become an empty (0%) bar. */
 export function contextMetrics({ usage, auto, session, compact } = {}) {
@@ -52,14 +53,15 @@ export function createConversationSheet(title, opener) {
   const head = el('div', 'conversation-sheet-head');
   const close = el('button', 'conversation-sheet-close', '×'); close.type = 'button';
   close.setAttribute('aria-label', t('usage.header.close'));
-  close.onclick = () => dialog.close();
+  const dismiss = () => closeDialog(dialog);
+  close.onclick = dismiss;
   head.append(el('strong', null, title), close);
   const body = el('div', 'conversation-sheet-body');
   dialog.append(head, body);
   const dispose = dismissPopup({ isOpen: () => dialog.open, surfaces: () => [head, body],
-    opener, close: () => dialog.close() });
+    opener, close: dismiss });
   dialog.addEventListener('close', dispose, { once: true });
   dialog.addEventListener('close', () => { dialog.remove(); opener?.focus({ preventScroll: true }); }, { once: true });
   document.body.append(dialog);
-  return { dialog, body, open: () => dialog.showModal() };
+  return { dialog, body, open: () => openDialog(dialog), dismiss };
 }
