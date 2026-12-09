@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
+import { ShownButton } from '../components/Shown';
 import { useShownMotion } from '../components/useShownMotion';
 import { UsageConnection, type UsageConnectionData } from '../components/UsageConnection';
 import { t } from '../../i18n.mjs';
@@ -27,14 +28,13 @@ export function HeaderUsageTitle({ busy, when, sheet, refresh, close }: {
   busy: boolean; when: string; sheet: boolean; refresh: () => void; close: () => void;
 }) {
   const heading = useShownMotion<HTMLElement>(!sheet);
-  const closer = useShownMotion<HTMLButtonElement>(!sheet);
   return <>
     <b ref={heading}>{t('usage.header.title')}</b><span className="when">{when}</span>
     <Button className="rf" aria-disabled={busy} aria-label={busy ? t('usage.header.refreshing') : t('usage.header.refresh')}
       title={t('usage.header.refresh')} onClick={refresh}>
       {busy ? <svg className="usage-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-4-6.9" /></svg> : '↻'}
     </Button>
-    <Button className="usage-pop-close" ref={closer} aria-label={t('usage.header.close')} onClick={close}>×</Button>
+    <ShownButton className="usage-pop-close" shown={!sheet} aria-label={t('usage.header.close')} onClick={close}>×</ShownButton>
   </>;
 }
 

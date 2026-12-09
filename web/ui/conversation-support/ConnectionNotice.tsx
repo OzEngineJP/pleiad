@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useStore } from 'zustand';
 import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
+import { Shown } from '../components/Shown';
 import { useShownMotion } from '../components/useShownMotion';
 import type { createUiStore } from '../data/ui-store.mjs';
 
@@ -31,15 +32,13 @@ export type ConnectionNoticeProps = {
 };
 
 function ConnectionResult({ result }: { result?: string }) {
-  const ref = useShownMotion<HTMLDivElement>(Boolean(result), { kind: 'fast' });
-  return <div className="conn-result" ref={ref}>{result}</div>;
+  return <Shown className="conn-result" shown={Boolean(result)} kind="fast">{result}</Shown>;
 }
 
 export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck, leave, act }: ConnectionNoticeProps) {
   const view = useStore(store, state => state.connectionNotice);
   const announcement = useStore(store, state => state.connectionAnnouncement);
   const note = useShownMotion<HTMLDivElement>(view.kind !== 'hidden');
-  const side = useShownMotion<HTMLDivElement>(Boolean(view.side));
   // 隠れる動きの間は、消える前の中身を見せたままにする（空の枠が薄くなるのを避ける）
   const lastNote = useRef(view);
   const lastSide = useRef(view.side ?? '');
@@ -63,8 +62,8 @@ export function ConnectionNotice({ store, noteHost, sideHost, liveHost, recheck,
     : body.kind === 'host' ? () => act(body.action ?? '')
       : leave;
   return <>
-    {createPortal(<div className="conn-lost" id="connLost" ref={side}
-      data-kind={view.kind === 'lost' || view.kind === 'wait' || !view.side ? undefined : view.kind}>{sideText}</div>, sideHost)}
+    {createPortal(<Shown className="conn-lost" id="connLost" shown={Boolean(view.side)}
+      data-kind={view.kind === 'lost' || view.kind === 'wait' || !view.side ? undefined : view.kind}>{sideText}</Shown>, sideHost)}
     {createPortal(<div className="conn-note" id="connNote" ref={note}
       data-kind={body.kind === 'hidden' ? undefined : body.kind} tabIndex={-1}>
       {detailed ? <>

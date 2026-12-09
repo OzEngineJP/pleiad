@@ -3,7 +3,7 @@ import { fmt } from '../../i18n.mjs';
 import { text } from '../../pages/bridge.mjs';
 import { connectGit } from '../../pages/git-data.mjs';
 import { Button } from '../components/Button';
-import { useShownMotion } from '../components/useShownMotion';
+import { Shown } from '../components/Shown';
 import { createGitPanelViews } from '../side-tools/gitPresentation';
 import { GitBranch, type GitBranchProps } from '../side-tools/GitPanelHeader';
 import type { CreateRoot } from '../side-tools/mountContent';
@@ -21,7 +21,6 @@ export function GitPage({ revision, finish, reread, createRoot, views: suppliedV
   const onRead = useRef(finish);
   const [header, setHeader] = useState<{ branch: GitBranchProps; at: number | null }>();
   const at = header?.at;
-  const foot = useShownMotion<HTMLDivElement>(Boolean(at));
   useEffect(() => { onRead.current = finish; }, [finish]);
   useEffect(() => {
     const connected = connectGit({
@@ -39,9 +38,9 @@ export function GitPage({ revision, finish, reread, createRoot, views: suppliedV
       <div className="git-page-tools-slot" ref={toolbar} />
     </div>
     <div className="git-page-body-slot" ref={body} />
-    <div className="git-page-foot" ref={foot}>
+    <Shown className="git-page-foot" shown={Boolean(at)}>
       {at && <span>{text('gitFetched', { time:fmt.time(at) })}</span>}
       <Button className="btn btn-line" onClick={reread}>{text('reload')}</Button>
-    </div>
+    </Shown>
   </div>;
 }

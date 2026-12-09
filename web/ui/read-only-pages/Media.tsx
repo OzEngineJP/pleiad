@@ -4,8 +4,7 @@ import { blockedOrigin, externalOrigin } from '../../browser-confirm-policy.mjs'
 import { t } from '../../i18n.mjs';
 import { api, text } from '../../pages/bridge.mjs';
 import { browserEmbedded, readPdf, unavailablePreview } from '../../pages/media.mjs';
-import { Button } from '../components/Button';
-import { useShownMotion } from '../components/useShownMotion';
+import { Shown, ShownButton } from '../components/Shown';
 import { PdfPreview } from '../side-tools/PdfPreview';
 import { PageError } from './Error';
 import type { PageFile } from './model';
@@ -15,12 +14,10 @@ export type FinishRead = (error?: unknown) => void;
 const translate = (key: string, values?: Record<string, unknown>) => String(t(key, values));
 
 function BlockedNotice({ count, external, load }: { count: number; external: boolean; load: () => void }) {
-  const notice = useShownMotion<HTMLDivElement>(count > 0);
-  const button = useShownMotion<HTMLButtonElement>(external, { kind: 'fast' });
-  return <div className="html-blocked" ref={notice}>
+  return <Shown className="html-blocked" shown={count > 0}>
     <span role="status">{text('blocked.count', { count })}</span>
-    <Button ref={button} onClick={load}>{text('blocked.loadOnce')}</Button>
-  </div>;
+    <ShownButton shown={external} kind="fast" onClick={load}>{text('blocked.loadOnce')}</ShownButton>
+  </Shown>;
 }
 
 export function HtmlPage({ file, finish }: { file: PageFile; finish: FinishRead }) {

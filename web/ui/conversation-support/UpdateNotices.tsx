@@ -1,4 +1,5 @@
 import { Button } from '../components/Button';
+import { Shown, ShownButton } from '../components/Shown';
 import { useShownMotion } from '../components/useShownMotion';
 import { UpdateStops } from '../frame/icons';
 
@@ -10,25 +11,21 @@ export type UpdateNoticesProps = {
 };
 
 export function UpdateNotices({ notice, prompt, onNotes, onDismiss, onView, onLater }: UpdateNoticesProps) {
-  const noticeRef = useShownMotion<HTMLDivElement>(notice.visible);
-  const promptRef = useShownMotion<HTMLDivElement>(prompt.visible);
   const progressRef = useShownMotion<HTMLProgressElement>(prompt.progressing, { kind: 'fast' });
-  const viewRef = useShownMotion<HTMLButtonElement>(!prompt.applying, { kind: 'fast' });
-  const laterRef = useShownMotion<HTMLButtonElement>(!prompt.progressing, { kind: 'fast' });
   return <>
-    <div className="update-notice" id="updateNotice" ref={noticeRef}>
+    <Shown className="update-notice" id="updateNotice" shown={notice.visible}>
       <span id="updateNoticeText">{notice.text}</span>
       <Button id="viewUpdateNotes" className="btn" onClick={onNotes}>{notice.notesLabel}</Button>
       <Button id="dismissUpdateNotice" className="btn" onClick={onDismiss}>{notice.dismissLabel}</Button>
-    </div>
-    <div className="update-notice" id="updatePrompt" ref={promptRef}>
+    </Shown>
+    <Shown className="update-notice" id="updatePrompt" shown={prompt.visible}>
       <div className="update-line">
         <span id="updatePromptText" role="status" aria-live="polite">{prompt.text}</span>
         <UpdateStops id="updatePromptStops" label={prompt.stops} />
       </div>
       <progress id="updatePromptProgress" max={100} value={prompt.progress ?? undefined} ref={progressRef} aria-label={prompt.stage} />
-      <Button id="viewAvailableUpdate" className="btn" ref={viewRef} onClick={onView}>{prompt.viewLabel}</Button>
-      <Button id="deferUpdate" className="btn" ref={laterRef} onClick={onLater}>{prompt.laterLabel}</Button>
-    </div>
+      <ShownButton id="viewAvailableUpdate" className="btn" shown={!prompt.applying} kind="fast" onClick={onView}>{prompt.viewLabel}</ShownButton>
+      <ShownButton id="deferUpdate" className="btn" shown={!prompt.progressing} kind="fast" onClick={onLater}>{prompt.laterLabel}</ShownButton>
+    </Shown>
   </>;
 }

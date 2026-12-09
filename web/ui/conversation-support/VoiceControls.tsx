@@ -2,7 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import type { SurfaceRoot } from '../components/MessageOverlays';
 import { useRef, type ReactNode } from 'react';
-import { useShownMotion } from '../components/useShownMotion';
+import { Shown, ShownButton } from '../components/Shown';
 import { MIC_OFF_PATHS } from '../../voice/view.mjs';
 
 type Slot = {
@@ -27,41 +27,35 @@ function Icon({ children, className = 'i' }: { children: ReactNode; className?: 
 }
 
 function CallButton({ hidden, on, time, label, onClick }: { hidden: boolean; on: boolean; time: string; label: string; onClick: () => void }) {
-  const ref = useShownMotion<HTMLButtonElement>(!hidden);
-  return <Button className={`btn vc-call${on ? ' on' : ''}`} ref={ref} title={label} aria-label={label} onClick={onClick}>
+  return <ShownButton className={`btn vc-call${on ? ' on' : ''}`} shown={!hidden} title={label} aria-label={label} onClick={onClick}>
     <span className="vc-ci"><Icon><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z" /></Icon></span>
     <span className="vc-tm">{on ? time : ''}</span>
-  </Button>;
+  </ShownButton>;
 }
 
 /** 通話の案内の中の小さなボタン（出す・隠すに動きを付ける） */
 function NoteButton({ shown, onClick, children }: { shown: boolean; onClick?: () => void; children: ReactNode }) {
-  const ref = useShownMotion<HTMLButtonElement>(shown, { kind: 'fast' });
-  return <Button className="vc-nb" ref={ref} onClick={onClick}>{children}</Button>;
+  return <ShownButton className="vc-nb" shown={shown} kind="fast" onClick={onClick}>{children}</ShownButton>;
 }
 
 function ReadingHint({ reading, labels, stop, resume }: { reading: Hint | null; labels: Labels; stop: () => void; resume: () => void }) {
-  const ref = useShownMotion<HTMLDivElement>(Boolean(reading));
-  const stopRef = useShownMotion<HTMLButtonElement>(reading?.mode === 'reading', { kind: 'fast' });
-  const resumeRef = useShownMotion<HTMLButtonElement>(reading?.mode === 'cut', { kind: 'fast' });
   // 隠れる動きの間は、消える前の中身を見せたままにする（空の枠が薄くなるのを避ける）
   const last = useRef(reading);
   if (reading) last.current = reading;
   const shown = reading ?? last.current;
-  return <div className="vc-hint" ref={ref} data-mode={shown?.mode}>
+  return <Shown className="vc-hint" shown={Boolean(reading)} data-mode={shown?.mode}>
     <Speaker waves={1} className="i s" /><Speaker muted className="i s off" /><span>{shown?.text}</span>
-    <Button className="btn" ref={stopRef} onClick={stop}>{labels.stop}</Button>
-    <Button className="btn" ref={resumeRef} onClick={resume}>{labels.resume}</Button>
-  </div>;
+    <ShownButton className="btn" shown={reading?.mode === 'reading'} kind="fast" onClick={stop}>{labels.stop}</ShownButton>
+    <ShownButton className="btn" shown={reading?.mode === 'cut'} kind="fast" onClick={resume}>{labels.resume}</ShownButton>
+  </Shown>;
 }
 
 function JumpButton({ direction, label, onClick }: { direction: string | null; label: string; onClick: () => void }) {
-  const ref = useShownMotion<HTMLButtonElement>(Boolean(direction), { kind: 'fast' });
   const last = useRef(direction);
   if (direction) last.current = direction;
-  return <Button className="vc-jump" ref={ref} aria-label={label} onClick={onClick}>
+  return <ShownButton className="vc-jump" shown={Boolean(direction)} kind="fast" aria-label={label} onClick={onClick}>
     <span>{label}</span><span className="vc-ja">{(direction ?? last.current) === 'above' ? '↑' : '↓'}</span>
-  </Button>;
+  </ShownButton>;
 }
 
 function Speaker({ muted, waves = 3, className }: { muted?: boolean; waves?: number; className?: string }) {

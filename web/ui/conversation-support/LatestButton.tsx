@@ -4,6 +4,7 @@ import type { MountRoot } from '../entry';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
+import { Shown } from '../components/Shown';
 import { useShownMotion } from '../components/useShownMotion';
 
 type LatestProps = {
@@ -12,8 +13,7 @@ type LatestProps = {
 };
 
 function UnreadDot({ shown }: { shown: boolean }) {
-  const ref = useShownMotion<HTMLSpanElement>(shown, { kind: 'fast' });
-  return <span className="nav-unread" ref={ref} />;
+  return <Shown as="span" className="nav-unread" shown={shown} kind="fast" />;
 }
 
 function LatestButton({ away, running, unread, label, setButton, activate }: LatestProps) {
