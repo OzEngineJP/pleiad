@@ -2727,6 +2727,7 @@
       "far": "Open the message in {{place}}",
       "openExternal": "Open in your browser",
       "readMore": "Read more",
+      "link": "Link: {{place}}",
       "removePreview": "Remove preview",
       "open": "Go to {{name}}'s message ({{place}})",
       "images": "{{count}} images",

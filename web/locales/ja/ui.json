@@ -2675,6 +2675,7 @@
       "far": "{{place}} の発言を開く",
       "openExternal": "外のブラウザーで開く",
       "readMore": "続きを読む",
+      "link": "リンク: {{place}}",
       "removePreview": "プレビューを外す",
       "open": "{{name}} の発言へ移る（{{place}}）",
       "images": "画像 {{count}} 枚",

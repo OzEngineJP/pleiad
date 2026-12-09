@@ -15,6 +15,9 @@ import { attachmentHtml } from './user-message.mjs';
 import { richFromClipboard } from './html-paste.mjs';
 import { baseName } from './file-reference.mjs';
 import { createMarkdownToolbar } from './generated/react.mjs';
+import { findUrls } from './url-detect.mjs';
+import { parseMessageLink, knownPlace, resolvePlace, shortAddress } from './message-refs.mjs';
+import { LINK_PATH } from './icons.mjs';
 import {
   markdownToDoc, docToMarkdown, layoutMarkdown, snapshotEditing, restoreEditing, replaceMarkdownRange, mergeRuns, runsText, runsLength, newMark, normalizeRows, ensureShape, emptyBlock,
   caret, isCollapsed, orderSel, deleteSelection, insertText, enter, backspaceAtStart, deleteAtEnd, insertAtom, removeAtoms, newAtom,
@@ -27,6 +30,17 @@ import { lineIndent, indentCss, itemMarker, itemBullet } from './md-structure.mj
 const X = 'M6 6l12 12M18 6L6 18';
 const RETRY = 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2';
 const KINDS = new Set(['p', 'h', 'ul', 'ol', 'quote', 'cont', 'code', 'att']);
+const LINK_CHIP = '.md-ref-link';
+
+function messageLinkHits(text) {
+  const out = [];
+  for (const hit of findUrls(text)) {
+    if (!parseMessageLink(hit.url)) continue;
+    const angled = text[hit.start - 1] === '<' && text[hit.end] === '>';
+    out.push({ start: angled ? hit.start - 1 : hit.start, end: angled ? hit.end + 1 : hit.end, url: hit.url });
+  }
+  return out;
+}
 
 const HTML_BLOCK = /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TR|UL)$/;
 
@@ -103,6 +117,7 @@ export function createMarkdownEditor(root, o) {
     for (const n of node.childNodes) {
       if (n.nodeType === 3) { const text = nodeText(n); if (text) out.push({ text, marks }); continue; }
       if (n.nodeType !== 1 || n.tagName === 'BR') continue;
+      if (n.dataset.mdText !== undefined) { out.push({ text: n.dataset.mdText, marks }); continue; }
       const tag = n.tagName;
       const m = tag === 'STRONG' || tag === 'B' ? markFor(n, 'strong') : tag === 'EM' || tag === 'I' ? markFor(n, 'em')
         : tag === 'CODE' ? markFor(n, 'code') : tag === 'A' ? markFor(n, 'link') : null;
@@ -194,7 +209,44 @@ export function createMarkdownEditor(root, o) {
 
   // ------------------------------------------------------------ 選択の対応
   const blockOf = (node) => { let n = node; while (n && n.parentNode !== root) n = n.parentNode; return n && n.parentNode === root ? n : null; };
-  const textLen = (div) => { const r = document.createRange(); r.selectNodeContents(div); return r.toString().length; };
+
+  function domTextLen(n) {
+    if (n.nodeType === 3) return n.nodeValue.length;
+    if (n.nodeType !== 1 || n.tagName === 'BR') return 0;
+    if (n.getAttribute('contenteditable') === 'false') return n.dataset.mdText !== undefined ? n.dataset.mdText.length : n.textContent.length;
+    let len = 0;
+    for (const child of n.childNodes) len += domTextLen(child);
+    return len;
+  }
+  const textLen = (div) => domTextLen(div);
+
+  function measureDomPosition(div, node, off) {
+    let acc = 0, done = false;
+    const visit = (parent) => {
+      if (done) return;
+      if (parent === node) {
+        if (parent.nodeType === 3) acc += Math.min(off, parent.nodeValue.length);
+        else for (let i = 0; i < off && i < parent.childNodes.length; i++) acc += domTextLen(parent.childNodes[i]);
+        done = true;
+        return;
+      }
+      for (const child of parent.childNodes) {
+        if (done) return;
+        if (child === node || child.contains(node)) {
+          if (child.nodeType === 1 && child.getAttribute('contenteditable') === 'false') {
+            acc += domTextLen(child);
+            done = true;
+            return;
+          }
+          visit(child);
+          continue;
+        }
+        acc += domTextLen(child);
+      }
+    };
+    visit(div);
+    return acc;
+  }
 
   function domToPos(node, off) {
     const divs = blockDivs();
@@ -208,10 +260,7 @@ export function createMarkdownEditor(root, o) {
     const b = divs.indexOf(div);
     if (b < 0) return null;
     if (div.dataset.k === 'att') return { b, v: 0 };
-    const r = document.createRange();
-    r.setStart(div, 0);
-    r.setEnd(node, off);
-    return { b, v: r.toString().length };
+    return { b, v: measureDomPosition(div, node, off) };
   }
 
   function posToDom(pos, after = false) {
@@ -225,7 +274,7 @@ export function createMarkdownEditor(root, o) {
       // 書けない塊（入力欄の bot の宛先。web/channels/mention-blocks.mjs）の中には置かない: 塊の頭なら手前、中・尻なら後ろへ
       const isl = n.parentElement?.closest('[contenteditable="false"]');
       if (isl && isl !== div && div.contains(isl)) {
-        const len = isl.textContent.length;
+        const len = isl.dataset.mdText !== undefined ? isl.dataset.mdText.length : isl.textContent.length;
         if (pos.v <= acc) return [isl.parentNode, [...isl.parentNode.childNodes].indexOf(isl)];
         if (pos.v <= acc + len) {
           const next = isl.nextSibling;
@@ -281,7 +330,63 @@ export function createMarkdownEditor(root, o) {
   };
 
   // ------------------------------------------------------------ DOM に描く
-  function appendRuns(div, runs) {
+  function finishRefChip(chip, place) {
+    const name = chip.querySelector('.msg-link-name');
+    if (!name) return;
+    name.classList.remove('ld');
+    name.removeAttribute('aria-hidden');
+    name.textContent = place;
+    chip.setAttribute('aria-label', t('chat.refs.link', { place }));
+  }
+
+  function fillRefChip(chip, url) {
+    const ref = parseMessageLink(url);
+    const fallback = ref ? shortAddress(ref) : url;
+    chip.setAttribute('aria-label', t('chat.refs.link', { place: fallback }));
+    const settle = (place) => {
+      if (chip.dataset.url !== url) return;
+      finishRefChip(chip, place || fallback);
+    };
+    if (!ref || !ref.here || ref.elsewhere) { settle(null); return; }
+    const known = knownPlace(ref);
+    if (known) { settle(known); return; }
+    try {
+      const entry = resolvePlace(ref);
+      if (entry.value !== undefined) { settle(entry.value); return; }
+      entry.promise.then((place) => { if (chip.isConnected) settle(place); }, () => { if (chip.isConnected) settle(null); });
+    } catch { settle(null); }
+  }
+
+  function createRefChip(source, url) {
+    const chip = el('span', 'md-ref-link msg-link');
+    chip.contentEditable = 'false';
+    chip.dataset.mdText = source;
+    chip.dataset.url = url;
+    chip.title = url;
+    chip.setAttribute('role', 'link');
+    const mark = icon(LINK_PATH);
+    mark.setAttribute('aria-hidden', 'true');
+    const name = el('span', 'msg-link-name ld');
+    name.setAttribute('aria-hidden', 'true');
+    name.append(document.createTextNode(''));
+    chip.append(mark, name);
+    fillRefChip(chip, url);
+    return chip;
+  }
+
+  function appendTextWithLinks(parent, text) {
+    const hits = messageLinkHits(text);
+    if (!hits.length) { parent.append(document.createTextNode(text)); return; }
+    let at = 0;
+    for (const hit of hits) {
+      if (hit.start > at) parent.append(document.createTextNode(text.slice(at, hit.start)));
+      parent.append(createRefChip(text.slice(hit.start, hit.end), hit.url));
+      at = hit.end;
+    }
+    if (at < text.length) parent.append(document.createTextNode(text.slice(at)));
+  }
+
+  function appendRuns(div, runs, { links = true } = {}) {
     let stack = [];   // { mark, node }
     let parent = div;
     for (const r of runs) {
@@ -299,7 +404,8 @@ export function createMarkdownEditor(root, o) {
         stack.push({ mark: m, node });
         parent = node;
       }
-      parent.append(document.createTextNode(r.text));
+      if (links && !r.marks.some((m) => m.t === 'code' || m.t === 'link')) appendTextWithLinks(parent, r.text);
+      else parent.append(document.createTextNode(r.text));
     }
   }
 
@@ -393,7 +499,7 @@ export function createMarkdownEditor(root, o) {
     }
     if (b.kind === 'h') div.dataset.l = String(Math.min(4, /#+/.exec(b.marker)?.[0].length ?? 1));
     if (b.kind === 'code') div.spellcheck = false;
-    if (b.runs.length) appendRuns(div, b.runs); else div.append(document.createElement('br'));
+    if (b.runs.length) appendRuns(div, b.runs, { links: b.kind !== 'code' && !plain() }); else div.append(document.createElement('br'));
     return div;
   }
 
@@ -401,7 +507,7 @@ export function createMarkdownEditor(root, o) {
     const src = b.src ? `${b.src.id}:${b.src.i}` : '';
     if (b.kind === 'att') return `att|${src}|${b.raw}|${b.path ?? ''}|${b.pid ?? ''}|${b.path ? '' : opts.pending(b.pid)?.state ?? (resolvedPids.has(b.pid) ? 'r' : 'x')}`;
     const body = () => { let k = keyMemo.get(b); if (k === undefined) { k = `|${JSON.stringify(b.runs.map(r => [r.text, r.marks.map(m => [m.id, m.t, m.d, m.url])]))}`; keyMemo.set(b, k); } return k; };
-    return `${b.kind}|${b.marker}|${b.pad ? 1 : 0}|${src}${body()}`;
+    return `${b.kind}|${b.marker}|${b.pad ? 1 : 0}|${plain() ? 1 : 0}|${src}${body()}`;
   };
 
   // ---- 行の飾り（字下げ・項目の記号・引用の線・コードの角）。どれも前後の行で決まる（親の項目・番号・引用の深さ）ので、
@@ -494,6 +600,75 @@ export function createMarkdownEditor(root, o) {
     root.dataset.empty = String(empty);
   }
 
+  function decorateLinks({ force = false } = {}) {
+    if (plain() || composing || endTimer !== null || root.getAttribute('contenteditable') !== 'true') return;
+    const hadSel = Boolean(getSel());
+    // 入力欄にいるのに今のカーソルが文書の中に読めないときは、どこで打っているか分からないので、離れるまで札にしない
+    if (!force && !hadSel && hasFocus()) return;
+    const start = hadSel ? root.selectionStart : 0, end = hadSel ? root.selectionEnd : 0;
+    const caretAt = !force && hadSel && start === end ? getSel()?.s ?? null : null;
+    let changed = false;
+    const rows = blockDivs();
+    for (const row of rows) {
+      if (row.dataset.k === 'code' || row.dataset.k === 'att') continue;
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      let n;
+      while ((n = walker.nextNode())) if (!n.parentElement?.closest('code, a, .mb, .md-ref-link')) nodes.push(n);
+      for (const node of nodes) {
+        let hits = messageLinkHits(node.nodeValue);
+        // カーソルが URL の中・すぐ後ろにある間は、まだ打っている途中として字のまま置く（文書の位置で見る。DOM のノードは描き直しで替わる）
+        if (caretAt && hits.length && rows[caretAt.b] === row) {
+          const base = measureDomPosition(row, node, 0);
+          // URL の尻の記号（? や . など）は URL に数えない読み方なので、空白までを「打っている途中」に含める
+          const text = node.nodeValue;
+          hits = hits.filter((hit) => {
+            let tail = hit.end;
+            while (tail < text.length && !/\s/.test(text[tail])) tail++;
+            return !(base + hit.start <= caretAt.v && caretAt.v <= base + tail);
+          });
+        }
+        if (!hits.length) continue;
+        const frag = document.createDocumentFragment();
+        const text = node.nodeValue;
+        let at = 0;
+        for (const hit of hits) {
+          if (hit.start > at) frag.append(document.createTextNode(text.slice(at, hit.start)));
+          frag.append(createRefChip(text.slice(hit.start, hit.end), hit.url));
+          at = hit.end;
+        }
+        if (at < text.length) frag.append(document.createTextNode(text.slice(at)));
+        node.replaceWith(frag);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    flush();
+    if (hadSel) root.setSelectionRange(start, end);
+  }
+
+  function refChipRange(chip) {
+    const parent = chip?.parentNode;
+    if (!parent) return null;
+    const start = domToPos(parent, [...parent.childNodes].indexOf(chip));
+    if (!start) return null;
+    const len = (chip.dataset.mdText ?? '').length;
+    return { s: start, e: { b: start.b, v: start.v + len } };
+  }
+
+  function refChipAtCaret(direction) {
+    const sel = getSel();
+    if (!sel || !isCollapsed(sel)) return null;
+    const row = blockDivs()[sel.s.b];
+    for (const chip of row?.querySelectorAll(LINK_CHIP) ?? []) {
+      const range = refChipRange(chip);
+      if (!range) continue;
+      if (direction < 0 && range.e.b === sel.s.b && range.e.v === sel.s.v) return { chip, range };
+      if (direction > 0 && range.s.b === sel.s.b && range.s.v === sel.s.v) return { chip, range };
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------ 状態の反映
   function report() {
     const next = atomsNow();
@@ -559,6 +734,7 @@ export function createMarkdownEditor(root, o) {
         history.push(st, 'format');
         report();
         syncEmpty();
+        decorateLinks();
         return;
       }
     }
@@ -568,6 +744,7 @@ export function createMarkdownEditor(root, o) {
     history.push(st, reason);
     syncEmpty();
     report();
+    decorateLinks();
   }
 
   // ------------------------------------------------------------ イベント
@@ -696,6 +873,7 @@ export function createMarkdownEditor(root, o) {
       // 1 字の打鍵（ふつうの経路）は選択だけを見る。文書は構造の操作に入るときだけ読む
       const sel = data.includes('\n') ? null : getSel();
       if (sel && !(outside && data)) {
+        if (isCollapsed(sel) && /^[A-Za-z0-9]$/.test(data) && refChipAtCaret(-1)) return done(insertText(st(), ` ${data}`), 'type');
         if (isCollapsed(sel) || singleBlockRange(sel)) return;   // 打った字はブラウザーに任せる（input で読み直し、整形を見る）
       }
       const s = st();
@@ -754,6 +932,15 @@ export function createMarkdownEditor(root, o) {
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
     if (mod || e.altKey) return;
     if (selAtom !== null) { atomKeydown(e); return; }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      const hit = refChipAtCaret(e.key === 'Backspace' ? -1 : 1);
+      if (hit) {
+        e.preventDefault();
+        const cur = getState();
+        apply(deleteSelection({ blocks: cur.blocks, sel: hit.range }), 'delete');
+      }
+      return;
+    }
     // 箇条書き・番号の行の Tab / Shift+Tab は字下げ。字下げできない場所では止めず、フォーカスは今までどおり動く
     if (e.key === 'Tab') {
       const next = plain() ? null : indentList(getState(), e.shiftKey ? -1 : 1);
@@ -765,6 +952,15 @@ export function createMarkdownEditor(root, o) {
     const sel = getSel();
     if (!sel || !isCollapsed(sel)) return;
     const divs = blockDivs();
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const hit = refChipAtCaret(e.key === 'ArrowLeft' ? -1 : 1);
+      if (hit) {
+        e.preventDefault();
+        const at = e.key === 'ArrowLeft' ? hit.range.s : hit.range.e;
+        setDomSel(caret(at.b, at.v));
+        return;
+      }
+    }
     const cur = divs[sel.s.b];
     if (!cur || cur.dataset.k === 'att') return;
     const len = textLen(cur);
@@ -821,11 +1017,20 @@ export function createMarkdownEditor(root, o) {
   }
 
   root.addEventListener('pointerdown', (e) => {
+    const link = e.target.closest?.(LINK_CHIP);
+    if (link) {
+      e.preventDefault();
+      root.focus();
+      const range = refChipRange(link);
+      if (range) setDomSel(caret(range.e.b, range.e.v));
+      clearAtomSel();
+      return;
+    }
     const att = e.target.closest?.('.md-att');
     if (att && !e.target.closest('button, a')) { e.preventDefault(); root.focus(); selectAtom(blockDivs().indexOf(att)); return; }
     clearAtomSel();
   });
-  root.addEventListener('blur', () => { clearAtomSel(); if (!bar?.editingLink()) hideBar(); });
+  root.addEventListener('blur', () => { decorateLinks({ force: true }); clearAtomSel(); if (!bar?.editingLink()) hideBar(); });
 
   // ------------------------------------------------------------ コピー・切り取り・貼り付け
   root.addEventListener('copy', (e) => {
@@ -875,6 +1080,7 @@ export function createMarkdownEditor(root, o) {
     const sel = getSel();
     if (sel) lastSel = sel;
     if (selAtom !== null && !root.classList.contains('md-atom-sel')) clearAtomSel();
+    decorateLinks();
     requestAnimationFrame(updateBar);
   };
   document.addEventListener('selectionchange', onSelectionChange);
