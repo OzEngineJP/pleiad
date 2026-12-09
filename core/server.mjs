@@ -209,6 +209,7 @@ import { computerPrompt } from './backends/computer-delivery.mjs';
 import { agentLevel, canPick } from '../web/agent-usable.mjs';
 import { browserEnvironment, browserInstruction, forgetBrowserEnvironment, discardBrowserEnvironment, settleBrowserEnvironment, sweepBrowserEnvironments, chromeRelayBrowser, locateAgentBrowser } from './agent-browser.mjs';
 import { createChromeWindowCloser, resolveChromeIdleMs } from './chrome/close-window.mjs';
+import { chromeWindowGroup, resolveChromeWindowBackground, resolveChromeWindowReuse } from './chrome/window-reuse.mjs';
 import { delegatedChromeTarget as resolveDelegatedChromeTarget, delegatedChromeWindows } from './chrome/delegation.mjs';
 import { createChromeLoginGroups } from './chrome/login-groups.mjs';
 import { resumeFromPill } from './chrome/pill-resume.mjs';
@@ -539,11 +540,16 @@ const chromeProfiles = chromeConnection ? createProfileChoice({
 }) : null;
 // 委譲の子のログイン待ちの束ね（askPermission）。束ねの鍵の材料は更新を越えて持ち越す（下の carryExtra）
 const chromeLoginGroups = createChromeLoginGroups({ changed: () => chromeRelay?.touch() });
+// 会話の Chrome の窓の使い回しと開き方（設定の chromeWindowReuse・chromeWindowBackground。core/chrome/window-reuse.mjs）
+const CHROME_WINDOW_PREFS = new Set(['chromeWindowReuse', 'chromeWindowBackground']);
+let chromeWindowReuse = resolveChromeWindowReuse((await store.getPrefs()).chromeWindowReuse);
+let chromeWindowBackground = resolveChromeWindowBackground((await store.getPrefs()).chromeWindowBackground);
 // エージェントのブラウザーは PC の Chrome の絞り込みの中継（core/chrome/relay.mjs）だけ。Electron の main がいるデスクトップ版だけで、確認は下の browserSiteApprovals
 const chromeRelay = chromeConnection
   ? createChromeRelay({ connection: chromeConnection, os: chromeOs, locate: chromeLocate, authorize: (request, signal) => browserSiteApprovals(request, signal), deniedMessage: () => t('permission.browserSiteDenied'), log: line => console.log(`  ${line}`),
     profileFor: id => chromeProfiles?.profileFor(id) ?? null, profileUsed: (id, profile) => chromeProfiles?.used(id, profile),
     profileAllowed: key => chromeProfiles?.allows(key) ?? true,
+    windowGroup: id => chromeWindowGroup(store.peek(id)?.bot, chromeWindowReuse), background: () => chromeWindowBackground,
     carryExtra: {
       snapshot: () => ({ profiles: chromeProfiles?.pending() ?? [], logins: chromeLoginGroups.snapshot() }),
       restore: extra => { chromeProfiles?.restorePending(extra.profiles); chromeLoginGroups.restore(extra.logins); },
@@ -4733,7 +4739,14 @@ async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCO
   if (key === NOTIFY_PREF && !quiet) await notifyChanged();
   // Codex の実行ファイル: 書いたら保留を置き、走っている会話が無ければ切り替える（設定の一覧・画面の選択のどちらからでも同じ）
   if (key === 'codexCliPath') await planCodexCliSwitch(value);
+  if (CHROME_WINDOW_PREFS.has(key)) applyChromeWindowPrefs(prefs);
   return prefs;
+}
+
+/** 会話の Chrome の窓の使い回しと開き方の設定。中継は毎回この値を読む（次に窓を開く・引き継ぐときから効く） */
+function applyChromeWindowPrefs(prefs) {
+  chromeWindowReuse = resolveChromeWindowReuse(prefs.chromeWindowReuse);
+  chromeWindowBackground = resolveChromeWindowBackground(prefs.chromeWindowBackground);
 }
 
 /**
@@ -4777,6 +4790,7 @@ async function resetPrefs(keys, backendId, where, item, { actor } = {}) {
     chromeIdleMs = resolveChromeIdleMs(prefs.chromeIdleCloseMinutes);
     if (chromeIdleMs !== null) void sweepChromeIdleWindows();
   }
+  if (keys.some(key => CHROME_WINDOW_PREFS.has(key))) applyChromeWindowPrefs(prefs);
   prefsSaved(prefs);
   if (keys.includes(NOTIFY_PREF)) await notifyChanged();
   return prefs;

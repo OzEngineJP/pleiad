@@ -39,6 +39,7 @@ export default async function(t) {
   t.ok('圧縮の ID 変換・未送信・旧来会話・Claude の経路', child.stdout.includes('compaction contracts passed'));
   t.ok('会話を開くたびの写しは前の structuredClone と同じ発言を返し、記録とオブジェクトを共有しない（返した発言を書き換えても記録は変わらない）', child.stdout.includes('read copy contracts passed'), child.stdout + child.stderr);
   t.ok('旧プロンプトの bot 会話は履歴を保持して文脈を切り替え、以後の引継ぎにも旧メモを混ぜない', child.stdout.includes('bot context contracts passed'), child.stdout + child.stderr);
+  t.ok('引き継ぎの写しは成功したターンの後に消し、失敗と送り直し待ちは残す', child.stdout.includes('handoff cleanup contracts passed'), child.stdout + child.stderr);
   t.ok('記録から組み立て直す機能は、記憶の受け渡しに頼らずふつうの会話で動く（ON なら記録から組み立てた引き継ぎ・OFF なら JSON の写し）', child.stdout.includes('rebuild contracts passed'), child.stdout + child.stderr);
   t.ok('隠れた会話の片付けは、ネイティブの会話を消せるときだけ記録ごと消す（一覧に戻ってこない）', child.stdout.includes('hidden delete contracts passed'), child.stdout + child.stderr);
   t.ok('プロンプトを渡す前に終わったターンの session id は採用を戻し、transcript の無い id の会話は記録から組み立て直して新しく始める（不明なら外さない）', child.stdout.includes('abandoned session contracts passed'), child.stdout + child.stderr);
@@ -414,6 +415,67 @@ export async function botContextContracts() {
   (await conversation(user)).nativeId = 'user-native';
   await wrapped.runTurn({ ...args, sessionId: user });
   assert.equal(turns.at(-1).sessionId, 'user-native', 'User conversations keep their execution context');
+}
+
+// 引き継ぎは非公開の推論を除いた写し（handoff-<sha256>.json）を指す。ネイティブの会話が 2 ターン目以降も読むので、ターンが成功しても消さない。
+// 起動時の片付けは、どの会話にも対応しない写しだけを消す（会話が残っているものは、nativeId の有無に関わらず残す）
+export async function handoffCleanupContracts() {
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  const crypto = await import('node:crypto');
+  const store = await import('../../core/store.mjs');
+  const { closeConversations } = await import('../../core/conversations.mjs');
+  const fileFor = id => path.join(store.dataDir, `handoff-${crypto.createHash('sha256').update(id).digest('hex')}.json`);
+  const exists = async file => fs.stat(file).then(() => true, () => false);
+  const sessions = new Map();
+  let seq = 0, rowSeq = 0, promptRef = null, copyDuringTurn = null;
+  const native = { id: 'claude', capabilities: {},
+    async getMessages(id) { return structuredClone(sessions.get(id) ?? []); },
+    async getSession(id) { return sessions.has(id) ? { sessionId: id, title: id } : null; },
+    async transcriptFileMissing(id) { return !sessions.has(id); },
+    async runTurn(args) {
+      const id = args.sessionId ?? `handoff-native-${++seq}`;
+      if (!args.sessionId) args.emit({ type: 'session', sessionId: id, first: true });
+      if (args.hostSessionId) {
+        promptRef = args.prompt.includes(fileFor(args.hostSessionId)) ? fileFor(args.hostSessionId) : null;
+        copyDuringTurn = promptRef ? JSON.parse(await fs.readFile(promptRef, 'utf8')) : null;
+      }
+      if (args.fail) throw new Error('handoff failed');
+      const rows = sessions.get(id) ?? [];
+      rows.push({ role: 'user', uuid: `hu${++rowSeq}`, text: args.prompt }, { role: 'assistant', uuid: `ha${rowSeq}`, text: 'done' });
+      sessions.set(id, rows);
+      return { sessionId: id };
+    },
+  };
+  const wrapped = wrapBackend(native);
+  const base = { emit() {}, askPermission: async () => ({ behavior: 'deny' }) };
+  const id = await createConversation(native, {});
+  Object.assign(await conversation(id), { messages: [{ role: 'assistant', uuid: 'old-handoff', text: 'kept handoff history', thinking: 'private reasoning' }], base: 1, nativeId: null, _dirty: true });
+
+  await wrapped.runTurn({ ...base, sessionId: id, prompt: 'continue handoff' });
+  assert.equal(promptRef, fileFor(id), '引き継ぎの文は写しのファイルを指す');
+  assert.equal(copyDuringTurn.messages[0].text, 'kept handoff history', '写しに前のターンまでの発言が入る');
+  assert.equal(copyDuringTurn.messages[0].thinking, undefined, '写しに非公開の推論は入らない');
+  assert.ok((await conversation(id)).nativeId, '新しいネイティブの会話を採用している');
+  assert.equal(await exists(fileFor(id)), true, '成功したターンの後も写しは残る（2 ターン目以降も読む）');
+
+  Object.assign(await conversation(id), { nativeId: null, base: (await conversation(id)).messages.length, _dirty: true });
+  await assert.rejects(wrapped.runTurn({ ...base, sessionId: id, prompt: 'failed handoff', fail: true }), { message: 'handoff failed' });
+  assert.equal(await exists(fileFor(id)), true, '失敗したターンの後も写しは残る');
+
+  // 既に溜まった写しの起動時の片付け: どの会話にも対応しないものだけを外し、会話が残っているものは nativeId の有無に関わらず残す
+  const pending = await createConversation(native, {});
+  Object.assign(await conversation(pending), { messages: [{ role: 'user', uuid: 'pending-handoff', text: 'pending history' }], base: 1, nativeId: null, _dirty: true });
+  await createConversation(native, {});   // pending の変更を保存に通す
+  const adoptedFile = fileFor(id), pendingFile = fileFor(pending);
+  const orphanFile = path.join(store.dataDir, `handoff-${crypto.createHash('sha256').update('no-such-conversation').digest('hex')}.json`);
+  await fs.writeFile(pendingFile, '{}');
+  await fs.writeFile(orphanFile, '{}');
+  await closeConversations();
+  await conversation(pending);
+  assert.equal(await exists(adoptedFile), true, '会話が残っている写しは nativeId があっても残す');
+  assert.equal(await exists(pendingFile), true, '会話が残っている写しは nativeId が無くても残す');
+  assert.equal(await exists(orphanFile), false, '持ち主の無い写しは起動時に外す');
 }
 
 // 「会話の区切りで、記録から組み立て直す」は、記憶の受け渡しに頼らない（全 bot 共通の記憶を廃したあとも bot でないふつうの会話で動く）。

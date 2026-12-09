@@ -582,6 +582,58 @@ export default async function (t) {
     }
   }
 
+  // ===== 7c. agent-browser の本物: 同じボットの次の会話は、前の会話が使い終えた窓とタブを引き継ぎ、新しい窓を開かない（設定の chromeWindowReuse） =====
+  {
+    const groups = { 'bot-run-1': 'bot:b1', 'bot-run-2': 'bot:b1', 'bot-run-3': 'bot:b1' };
+    const r = await rig({ windowGroup: id => groups[id] ?? null });
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'pleiad-chrome-relay-ab-reuse-'));
+    const envs = [];
+    try {
+      const site = 'https://site.example/';
+      for (const page of ['a', 'b', 'c', 'd']) r.fake.setPage(`${site}${page}`, { title: `Page ${page.toUpperCase()}`, elements: [{ role: 'heading', name: page }] });
+      const bridge = chromeRelayBrowser(r.relay, { dataDir: dir });
+      const agentTabs = () => r.fake.targets().filter(x => x.type === 'page' && x.windowId !== r.fake.userWindow);
+      const agentWindows = () => [...new Set(agentTabs().map(x => x.windowId))];
+      const turn = async id => { const env = await browserEnvironment({ bridge, dataDir: dir, sessionId: id }); envs.push(env); return env; };
+      const open = (env, page) => runAgentBrowser(['open', `${site}${page}`], env);
+      const env1 = await turn('bot-run-1');
+      const first = await open(env1, 'a');
+      await until(() => agentWindows().length === 1 && agentTabs().length === 1);
+      const window1 = agentWindows()[0];
+      t.ok('前の会話（ボットの 1 回目）が専用窓 1 つで開く', first.status === 0 && agentWindows().length === 1, first.stdout + first.stderr);
+      // 前の会話のターンの間は引き継がない（次の会話は自分の窓を開く）
+      const env2 = await turn('bot-run-2');
+      const busy = await open(env2, 'b');
+      const two = await until(() => agentWindows().length === 2);
+      t.ok('前の会話がターンの途中なら引き継がず、次の会話は自分の窓を開く', busy.status === 0 && two && r.relay.view.tabs('bot-run-1').length === 1,
+        JSON.stringify({ busy: busy.stdout + busy.stderr, tabs: agentTabs().map(x => `${x.windowId}:${x.url}`) }));
+      bridge.endTurn('bot-run-1');
+      bridge.endTurn('bot-run-2');
+      // 3 回目: 使い終えた窓のうち最後に使ったもの（2 回目の窓）を引き継ぐ
+      const window2 = agentWindows().find(id => id !== window1);
+      const env3 = await turn('bot-run-3');
+      const third = await open(env3, 'c');
+      const kept = await until(() => agentWindows().length === 2 && agentTabs().length === 2);
+      t.ok('同じボットの次の会話は、前の会話が使い終えた窓のタブを使い直し、新しい窓を開かない',
+        third.status === 0 && third.stdout.includes('Page C') && kept && agentTabs().find(x => x.windowId === window2)?.url === `${site}c`,
+        JSON.stringify({ third: third.stdout + third.stderr, tabs: agentTabs().map(x => `${x.windowId}:${x.url}`) }));
+      t.ok('引き継いだ窓は次の会話の窓になり、前の会話の窓からは外れる',
+        r.relay.view.tabs('bot-run-3').length === 1 && r.relay.view.tabs('bot-run-2').length === 0 && r.relay.view.tabs('bot-run-1').length === 1,
+        JSON.stringify(['bot-run-1', 'bot-run-2', 'bot-run-3'].map(id => r.relay.view.tabs(id).length)));
+      const again = await open(env3, 'd');
+      t.ok('引き継いだ後の open も同じタブで動く', again.status === 0 && again.stdout.includes('Page D') && agentTabs().length === 2, again.stdout + again.stderr);
+      // 窓を渡した前の会話がまた使うと、縛りの記録が消えているので tab_gone にならず、新しい 1 窓で開く
+      const back = await open(env2, 'a');
+      const three = await until(() => agentWindows().length === 3);
+      t.ok('窓を渡した前の会話の次の open は、tab_gone にならず新しい窓で開く', back.status === 0 && back.stdout.includes('Page A') && three,
+        JSON.stringify({ back: back.stdout + back.stderr, tabs: agentTabs().map(x => `${x.windowId}:${x.url}`) }));
+    } finally {
+      for (const env of envs) { await runAgentBrowser(['close'], env, { timeoutMs: 10_000 }).catch(() => {}); await rm(browserSocketDirectory(path.dirname(env.AGENT_BROWSER_CONFIG)), { recursive: true, force: true }).catch(() => {}); }
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await r.stop();
+    }
+  }
+
   // ===== 8. サーバー越し: ターンは core の中継の端点を受け取る（parentPort の往復なし） =====
   {
     const scratch = await mkdtemp(path.join(os.tmpdir(), 'ply-chrome-relay-server-'));

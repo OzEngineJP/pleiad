@@ -50,6 +50,24 @@ function conversationIndexSaved(id, json) {
 /** 引き継ぎの文（HISTORY）が指す、履歴の写しのファイル（会話ごとに 1 つ。次の引き継ぎで書き直す） */
 const handoffPath = id => path.join(store.dataDir, `handoff-${crypto.createHash("sha256").update(id).digest("hex")}.json`);
 
+const HANDOFF_FILE = /^handoff-([0-9a-f]{64})\.json$/;
+const handoffHash = id => crypto.createHash("sha256").update(id).digest("hex");
+
+/**
+ * 引き継ぎの写し（推論を除いた全文）のうち、どの会話にも対応しないものだけを片付ける（取りこぼしの掃除）。
+ * 会話が残っているものは、その会話を引き継いだネイティブの会話のプロンプトが指しているので残す。
+ */
+async function cleanupHandoffFiles(entries) {
+  let names;
+  try { names = await fs.readdir(store.dataDir); } catch { return; }
+  const owners = new Set(Object.keys(entries).map(handoffHash));
+  await Promise.all(names.map(async name => {
+    const match = HANDOFF_FILE.exec(name);
+    if (!match || owners.has(match[1])) return;
+    await fs.rm(path.join(store.dataDir, name), { force: true }).catch(() => {});
+  }));
+}
+
 function sessionFilePath(id) {
   const safe = String(id).replace(/[^A-Za-z0-9._-]/g, "_");
   return path.join(convDir, `${safe}.json`);
@@ -111,6 +129,7 @@ async function all() {
       table.save(upserts);
       for (const [id, json] of upserts) indexSaved.set(id, json);
     }
+    await cleanupHandoffFiles(records);
     return records;
   })();
   return loading;

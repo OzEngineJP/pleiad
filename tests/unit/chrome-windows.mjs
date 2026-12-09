@@ -968,4 +968,42 @@ export default async function (t) {
       await chrome.stop();
     }
   }
+
+  // ===== 15. 隠す層の無い OS（macOS）: 新しく開いた窓が前面を取ったら、開く前の前面へ返す（設定の chromeWindowBackground。切ると返さない） =====
+  {
+    const chrome = await startFakeChrome({ permission: 'auto' });
+    const os_ = fakeChromeOs({ chrome, features: { dialog: true, raise: true, launch: true, conceal: false, watch: false, bounds: true } });
+    const conn = createChromeConnection({ locate: { browser: 'chrome', userDataDir: chrome.userDataDir }, os: os_, pollMs: 20 });
+    const locate = { browser: 'chrome', userDataDir: chrome.userDataDir, custom: true };
+    let background = true;
+    const scope = createChromeWindows({ os: os_, locate, timing: TIMING, background: () => background });
+    const relay = createChromeRelay({ connection: conn, os: os_, locate, scope });
+    try {
+      await relay.openForConversation('mac-bg-on', 'https://mac-bg-on.test/');
+      const yielded = os_.calls('yieldForeground');
+      t.ok('裏で開く（既定）: 開いた窓から、開く前の前面（app-notes）へ返しにいく', yielded.length >= 1 && yielded.every(call => call.to === 'app-notes' && call.ref), JSON.stringify(yielded));
+      background = false;
+      const before = os_.calls('yieldForeground').length;
+      await relay.openForConversation('mac-bg-off', 'https://mac-bg-off.test/');
+      t.ok('裏で開くを切ると、前面を返しにいかない', os_.calls('yieldForeground').length === before, JSON.stringify(os_.calls('yieldForeground')));
+    } finally {
+      relay.close();
+      await conn.close();
+      await chrome.stop();
+    }
+  }
+
+  // ===== 16. 窓の引き継ぎ（handOver）: 窓の記録が次の会話へ移る。人が引き継いでいる・プロフィールが合わないときは引き継げない =====
+  {
+    const r = await rig({ profileFor: id => (id === 'to-other' ? { browser: 'chrome', dir: 'Profile 9' } : null) });
+    try {
+      await r.relay.openForConversation('from', 'https://handover.test/');
+      r.relay.endTurn('from');
+      t.ok('窓のある会話から、プロフィールの指定の無い会話へは引き継げる。窓の無い会話からは引き継げない',
+        r.scope.canHandOver('from', 'to') === true && r.scope.canHandOver('none', 'to') === false);
+      t.ok('次の会話が別のプロフィールを使うなら引き継げない', r.scope.canHandOver('from', 'to-other') === false);
+      r.scope.handOver('from', 'to');
+      t.ok('引き継ぐと窓の記録が次の会話へ移り、前の会話には残らない', r.scope.windows('to').length === 1 && r.scope.windows('from').length === 0, JSON.stringify(r.scope.windows('to')));
+    } finally { await r.stop(); }
+  }
 }

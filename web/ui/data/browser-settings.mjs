@@ -19,7 +19,7 @@ function applySettingLocally(prefs, key, value) {
   else if (key === 'browserSites') {
     const lists = browserSitesWrites(next, value);
     if (!lists.error) for (const [pref, rows] of browserSitesSteps(next, lists)) writePref(next, pref, rows);
-  } else if (['chromeProfiles', 'chromeNewProfile', 'chromeIdleCloseMinutes', 'chromeProfileNotes'].includes(key)) writePref(next, key, value);
+  } else if (['chromeProfiles', 'chromeNewProfile', 'chromeIdleCloseMinutes', 'chromeWindowReuse', 'chromeWindowBackground', 'chromeProfileNotes'].includes(key)) writePref(next, key, value);
   return next;
 }
 
