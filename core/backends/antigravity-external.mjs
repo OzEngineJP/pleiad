@@ -23,7 +23,7 @@ export function summaryTime(value) {
   return Number.isFinite(at) ? at : null;
 }
 
-/** workspace_uris（JSON の配列。"file:///D:/dev/x"）の先頭を作業ディレクトリにする。読めなければ null */
+/** workspace_uris（JSON の配列。"file:///work/x"）の先頭を作業ディレクトリにする。読めなければ null */
 export function summaryCwd(value) {
   try {
     const uri = JSON.parse(value)?.find?.((item) => typeof item === 'string' && item.startsWith('file:'));

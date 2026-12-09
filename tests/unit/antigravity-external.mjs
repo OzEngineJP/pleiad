@@ -18,7 +18,7 @@ export default async function (t) {
   const work = path.join(os.tmpdir(), 'ply-ext-agy-work');
   t.ok('workspace_uris の先頭の file: を作業ディレクトリにする', summaryCwd(JSON.stringify(['vscode://x', pathToFileURL(work).href])) === work);
   t.ok('読めない・空の workspace_uris は null', summaryCwd('') === null && summaryCwd('[]') === null && summaryCwd('{') === null && summaryCwd(null) === null);
-  t.ok('置き場は ~/.gemini/antigravity-cli の下', summariesDb('/home/x').replaceAll('\\', '/').endsWith('/.gemini/antigravity-cli/conversation_summaries.db'));
+  t.ok('置き場は ~/.gemini/antigravity-cli の下', summariesDb('/fake/home').replaceAll('\\', '/').endsWith('/.gemini/antigravity-cli/conversation_summaries.db'));
 
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-ext-agy-'));
   try {
