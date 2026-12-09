@@ -172,7 +172,8 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     // 道具の無い主エージェント（ply-internal）で `agy acp` を 1 回だけ回す（利用者の ~/.gemini には残らない）
     internalCall: 'isolated',
     // 委譲の橋（pleiad_agents）は、Pleiad のコンテキストと同じく session/new の mcpServers に束ねた中継で渡す。
-    // 説明（instructions）と Pleiad の指示は発言の本文の前に毎ターン足す（継続した会話でもそのターンの設定が届き、記録と実際が一致する）。
+    // 説明（instructions）と Pleiad の指示は発言の本文の前に足す（継続した会話でもそのターンの設定が届き、記録と実際が一致する）。
+    // 同じ内容を毎ターンは足さず、この agy でまだ送っていない・内容が変わった・圧縮の後・送ってから 10 ターン目にだけ送る（antigravity-context.mjs の instructionsDue）。
     // 制限した会話（Pleiad が Skills・MCP の担当）はカスタムエージェントで走るので、それが読まない作業場所の
     // 指示ファイル（AGENTS.md・GEMINI.md）は Pleiad が読んで agent.md の本文へ足す
     // （antigravity-context.mjs の prepareAgent。足さないとカスタムエージェント化で指示が抜け落ちる）
@@ -186,8 +187,8 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     steer: true,            // 走っているターンへ追加の入力を足す（acp-steer.mjs）
     handover: true,          // agy の子を保持役に載せ、新しいサーバーが付け直す（acp-held.mjs の lifetime: 'conversation'）
     // runArgs の配達物: ブラウザーは会話の env と 1 本の中継（--browser）に、pleiad_control は中継と env・指示に、
-    // 秘密情報は env と指示に、Pleiad の Hooks はカスタムエージェントに、可視化は各ターンの発言の前に渡す。
-    // エージェント定義の指示は起動時にしか反映されないため、visualizeInstructions は本文に前置きする。
+    // 秘密情報は env と指示に、Pleiad の Hooks はカスタムエージェントに、可視化は起動時のシステムプロンプト（制限した会話は agent.md）に渡す。
+    // 起動時にしか反映されないため、visualizeInstructions が変われば（会話の言語の切り替え）keys の違いで agy を起こし直す。
     browser: true, plyControl: true, secrets: true, visualize: true, hooks: true,
   },
   opencode: {
