@@ -5481,12 +5481,14 @@
       "sentOnLeave": "When the call ended, the words still waiting to be sent went to the conversation you were speaking in",
       "start": "Could not start the call ·",
       "startTimeout": "The call did not get ready in time",
+      "appUpdate": "This phone's Pleiad app is too old to make calls ·",
       "plusLimit": "You've reached this month's Pleiad Plus limit, so the call can't start.",
       "plusAccount": "This account can't use the official relay"
     },
     "settings": {
       "intro": "Talk to the agent: your voice is transcribed and sent to the conversation, and the reply is read aloud. They go through Pleiad Plus or the chosen OpenRouter key.",
       "loadFailed": "Could not load: {{error}}",
+      "appUpdate": "This phone's Pleiad app is an older version that can't make calls. Update Pleiad to the latest version from the store to start calls from this phone (nothing needs to change on the PC).",
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
       "key": {

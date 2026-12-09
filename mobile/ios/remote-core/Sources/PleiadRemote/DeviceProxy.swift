@@ -62,14 +62,16 @@ private final class PageIPv6Listener {
 #endif
 
 // Swift port of core/remote/device-proxy.mjs and DeviceProxy.kt (docs/specs/remote-relay.md option A):
-// one per host, listening on 127.0.0.1, carrying the WebView's HTTP and /ws over the DeviceLink channel. The UI is the
-// host's web/ unchanged.
+// one per host, listening on 127.0.0.1, carrying the WebView's HTTP, /ws and /voice-ws over the DeviceLink channel. The
+// UI is the host's web/ unchanged.
 //
 // Auth is the same shape as the host's server (so web/ needs no change):
 //   - the WebView opens http://127.0.0.1:<p>/?token=<proxy token>; a matching ?token= gets an HttpOnly SameSite=Strict
-//     cookie back, later css/js/images pass by cookie. /ws needs ?token= (web/client.mjs adds it).
+//     cookie back, later css/js/images pass by cookie. /ws and /voice-ws need ?token= (web/client.mjs and web/voice/link.mjs add it).
 //   - Host header must be 127.0.0.1:<p> (DNS rebinding) -> 403; no/wrong token -> 401
-//   - HTTP GET, HEAD and same-origin JSON POST to the workspace API; WebSocket only on /ws
+//   - HTTP GET, HEAD and same-origin JSON POST to the workspace API; WebSocket only on /ws (the screen) and /voice-ws
+//     (a call's audio; the host decides whether to take it, core/remote/forward.mjs). Apps with this advertise
+//     plyRemote.voice = true (plyremote.js), so the web can tell an older app that 404s /voice-ws.
 // The token is random per start and never sent to the host (?token= and the cookie are dropped here).
 //
 // Threads: one per local connection. It blocks on socket I/O and on a queue of events coming from the loop, so the
@@ -134,6 +136,8 @@ private final class Out {
 
 public final class DeviceProxy {
     public static let PROXY_COOKIE = "pleiad_remote_token"
+    /// The WebSocket paths carried to the host: the screen (/ws) and a call's audio (/voice-ws, web/voice/link.mjs).
+    public static let WS_PATHS: Set<String> = ["/ws", "/voice-ws"]
     private static let WS_PAUSE_ABOVE = 256 * 1024
     private static let MAX_WS_MESSAGE = 64 * 1024 * 1024
     private static let STATIC_FETCH_MS = 120_000
@@ -513,7 +517,7 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
             return writeSimple(out, 403, "text/plain; charset=utf-8", Bytes("forbidden".utf8))
         }
         if isUpgrade {
-            if path != "/ws" { return writeSimple(out, 404, nil, []) }
+            if !DeviceProxy.WS_PATHS.contains(path) { return writeSimple(out, 404, nil, []) }
             if !tokenEq(qToken) { return writeSimple(out, 401, nil, []) }
             return handleWs(s, input, out, req, forwardPath)
         }
