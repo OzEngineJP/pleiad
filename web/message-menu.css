@@ -2,7 +2,7 @@
    - 頭の絵文字の列（よく使う 5 つ ＋ ほかの絵文字）: 開くと少しずつずれて弾んで出る
    - コピー・リンクをコピー: 押すと項目の印が ✓ に変わってから閉じる（Menu の confirm）
    - タッチと幅 700px 以下は下からのシート（.menu-sheet）。面・角・出方は送信の日時のシート（.cpop.sheet）と同じ。幕を押す・取っ手を下へ引く・Esc で閉じる
-   - 長押しの手応え（タッチ）: 押している間、発言がゆっくり縮んで色が付き（.pressing）、シートを開いている間は色を残す（.menu-open） */
+   - 長押しの手応え（タッチ）: 指を止めている間、発言がゆっくり縮んで色が付き（.pressing）、シートを開いている間は色を残す（.menu-open） */
 @keyframes msg-pop-in{0%{transform:scale(.4);opacity:0}}
 .msg-menu .tools .tool{font-size:18px;line-height:1;animation:msg-pop-in 340ms cubic-bezier(.34,1.56,.64,1) both;animation-delay:calc(var(--k,0) * 28ms + 60ms)}
 .pop.menu .li.done svg.i{color:var(--ink-blue);animation:msg-pop-in 300ms cubic-bezier(.34,1.56,.64,1)} /* allow-blue: できた印（コピーの ✓） */
@@ -19,10 +19,12 @@
 .menu-sheet .tools .tool{height:44px;font-size:22px}
 .menu-sheet .tools .tool svg.i{width:24px;height:24px}
 
-/* 長押しの手応え。押している間はゆっくり縮み、開いた後もどの発言かが分かるよう色を残す。会話の発言は余白が無いので、色は影で外へ広げる */
+/* 長押しの手応え。押している間はゆっくり縮み、開いた後もどの発言かが分かるよう色を残す。会話の発言は余白が無いので、色は影で外へ広げる。
+   .pressing は指を置いて 150ms 動かなかったときに付く（web/long-press.mjs の hintDelay。スクロールの指には付かない）。縮みは残りの
+   350ms（長押しの 500ms − 150ms）で、シートが開くときにちょうど縮み終わる */
 @media (hover:none){
   .post,.m[data-role]{transition:transform var(--dur) var(--ease-out),background-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
-  .post.pressing,.m[data-role].pressing{background:var(--surface-sel);transform:scale(.98);transition-duration:500ms,var(--dur-fast),var(--dur-fast)}
+  .post.pressing,.m[data-role].pressing{background:var(--surface-sel);transform:scale(.98);transition-duration:350ms,var(--dur-fast),var(--dur-fast)}
   .m[data-role].pressing{border-radius:var(--r-s);box-shadow:0 0 0 6px var(--surface-sel)}
   /* 長押しはメニュー。文字の選択と OS の吹き出しを出さない（コード・入力欄は今のまま選べる） */
   .post,.m[data-role]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
