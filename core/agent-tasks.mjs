@@ -171,6 +171,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   io = fs, log = line => console.error(line), retryMax = RETRY_MAX, taskStorage = null, indexAuditEvery = INDEX_AUDIT_EVERY,
   // 付け直すターン（無停止の更新 2b-7）の委譲の子のタスク id。起動の復元で interrupted にせず、adoptRun() が結果の確定を引き継ぐ（docs/specs/host.md S8）
   adopting = [], stopUnconfirmed = () => false, reportUnconfirmedStop = async () => {},
+  // 返答を終えて、保持役に残った pleiad_shell のジョブ（まだ終わりを受け取っていないもの）だけを待っていた子の会話の id。
+  // その会話の running の子は起動の復元で interrupted にせず、server が adoptRun() で結果の確定を引き継ぐ（waitingAdoptions。docs/specs/host.md「保持役と再起動」）
+  adoptingSessions = new Set(),
   recoverNotice = async () => 'unknown',
   // 依頼元の会話が置き換えられているとき、通知を届ける今の会話の id（#261）。(sessionId) → 今の会話の id。置き換えられていなければ sessionId 自身。
   // 候補の切り替えで依頼元の会話が作り直されると、子は不変の parentSessionId（古い会話）を指したままになる。通知はスレッドの今の会話へ届ける
@@ -444,12 +447,22 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     if (r.status === 'cancelling') ac.abort();
     adoptable.set(taskId, ac);
   }
+  // 保持役のジョブだけを待っていた子（ターンは無い）。ジョブの終わりで子の会話が続き、その返答で結果が決まる
+  const waitingAdopted = [];
+  for (const r of Object.values(records)) {
+    if (adoptable.has(r.taskId) || r.host || r.heldQuit || r.status !== 'running' || !r.sessionId || !adoptingSessions.has(r.sessionId)) continue;
+    adoptable.set(r.taskId, new AbortController());
+    waitingAdopted.push({ taskId: r.taskId, sessionId: r.sessionId });
+  }
+  const waitingIds = new Set(waitingAdopted.map(item => item.taskId));
   for (const r of Object.values(records)) {
     // ホストに任せたタスクの写しは、ホストで続いている。再起動で止めず、つながり直したときの同期で追いつく
-    if (adoptable.has(r.taskId)) continue;
+    // ジョブだけを待っていた子はターンを持たないので、止めないだけで、途中の通知と裏のコマンドの照合はほかの行と同じにする
+    const waitingAdoption = waitingIds.has(r.taskId);
+    if (adoptable.has(r.taskId) && !waitingAdoption) continue;
     // 再起動前の活動の写しは古い。ホストの sync が届くまで停滞の判定には使わない
     if (r.host) { delete r.hostTelemetry; delete r.hostBackground; delete r.activeCommands; delete r.lastActivityAt; delete r.lastOutputAt; }
-    if (!r.host && !(resumeQueued && r.status === 'queued') &&
+    if (!r.host && !waitingAdoption && !(resumeQueued && r.status === 'queued') &&
         (ACTIVE.has(r.status) || ['stopUnconfirmed', 'interrupted'].includes(r.status))) {
       const uncertain = r.status !== 'queued' && await stopUnconfirmed(r);
       const item = { taskId: r.taskId, parentSessionId: r.parentSessionId, title: r.title ?? null, status: r.status };
@@ -1230,10 +1243,36 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // 完了通知を渡している最中か（引き継ぎの前に終わるのを待つ。無停止の更新 2d。動いている子そのもの（busy）は、保持役に載った子は新しいサーバーが引き継ぐので数えない）
     // 以下の settling・blocksRestart・settlingSessions・busy・running は、動きのある行（索引）だけを見る。見る条件はどれも動きのある行の一部（ACTIVE・delivering・pending）
     get settling() { return notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || index.some(r => r.notification === 'delivering'); },
-    blocksRestart(preservedTasks) {
-      const blocking = r => !r.host && !preservedTasks.has(r.taskId) && (live.has(r.taskId) || r.status === 'running' || r.status === 'cancelling');
-      return this.settling || [...live.keys()].some(id => records[id] && blocking(records[id])) || index.some(blocking);
+    /**
+     * 更新・再起動を止めている子の行。断るときに、どの会話が止めているかを画面に出す（docs/specs/host.md「更新の前の知らせ」）。
+     * settling: true は完了通知などを渡している最中の行（引き継ぐ前に終わるのを待つ）、false は動いている子の行。
+     * preserve: 走っているターンを新しいサーバーが付け直す更新（preservedTasks はそのターンが持つ子）。false なら付け直さない更新で、まだ渡していない通知（pending）も数える。
+     * handover({ taskId, sessionId, status }): 返答を終えて、新しいサーバーが引き継げる裏の作業（保持役に載った pleiad_shell のジョブ）だけを待っている子か。そうなら止めない（preserve のときだけ見る）
+     */
+    restartBlockers({ preservedTasks = new Set(), handover = () => false, preserve = true } = {}) {
+      const out = new Map();
+      const add = (taskId, settling) => {
+        if (out.get(taskId)?.settling) return;
+        const r = records[taskId];
+        out.set(taskId, { taskId, sessionId: r?.sessionId ?? null, parentSessionId: r?.parentSessionId ?? null, title: r?.title ?? null, settling });
+      };
+      for (const id of [...notices, ...silenceNotices, ...backgroundNotices, ...commandNotices.values()]) add(id, true);
+      for (const r of index.rows()) if (r.notification === 'delivering' || (!preserve && r.notification === 'pending')) add(r.taskId, true);
+      // preserve: false は busy と同じ数え方（付け直さないので、保持役のジョブも引き継げない。handover は見ない）
+      const moving = r => preserve
+        ? !r.host && !preservedTasks.has(r.taskId) && (live.has(r.taskId) || r.status === 'running' || r.status === 'cancelling')
+        : live.has(r.taskId) || (!r.host && ACTIVE.has(r.status));
+      const blocking = r => moving(r) && !(preserve && handover({ taskId: r.taskId, sessionId: r.sessionId ?? null, status: r.status }));
+      for (const id of live.keys()) {
+        if (out.has(id)) continue;
+        if (records[id] ? blocking(records[id]) : !preserve) add(id, false);
+      }
+      for (const r of index.rows()) if (!out.has(r.taskId) && blocking(r)) add(r.taskId, false);
+      return [...out.values()];
     },
+    blocksRestart(preservedTasks, handover) { return this.restartBlockers({ preservedTasks, handover }).length > 0; },
+    /** 起動で付け直した、保持役のジョブだけを待っていた子（adoptingSessions）。server が adoptRun() で結果の確定を引き継ぐ */
+    waitingAdoptions() { return waitingAdopted.filter(item => adoptable.has(item.taskId)); },
     /** 引き継ぎを待たせている通知の依頼元の会話（画面に「どの会話を待っているか」を出す） */
     settlingSessions() {
       const taskIds = [...notices, ...silenceNotices, ...backgroundNotices, ...commandNotices.values(), ...index.rows().filter(r => r.notification === 'delivering').map(r => r.taskId)];

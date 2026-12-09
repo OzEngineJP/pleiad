@@ -418,6 +418,8 @@
       "confirmBody": "会話と下書きを保存してPleiadを再起動します。",
       "confirmInstall": "保存して再起動",
       "later": "あとで",
+      "blockers": "止めている会話",
+      "blockerUntitled": "無題の会話",
       "channel": "配布チャネル",
       "channelStable": "正式版",
       "channelBeta": "ベータ",

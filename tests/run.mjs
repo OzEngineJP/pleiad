@@ -1133,6 +1133,8 @@ const SUITES = [
   './unit/restart-cards.mjs',
   // 段 3: 委譲の子（保持役のターン）の実行の控えが続き、結果の確定と完了通知は 1 回だけ
   './unit/restart-delegation.mjs',
+  // 更新の門: 返答を終えて保持役のジョブだけを待つ委譲の子は止めず、起こし直した先で結果を確定する。保持役に載らないジョブの子は止め、止めている会話を返す
+  './unit/restart-delegation-shell.mjs',
   // 段階 3: 保持役に載せた、次の発言を待つ agy は起こし直しの起動で止める（ターン中の agy は付け直す）
   './unit/restart-agy-idle.mjs',
   // 起こし直しで付け直した同じ agy から、古い URL・トークンのまま pleiad_control を呼べる

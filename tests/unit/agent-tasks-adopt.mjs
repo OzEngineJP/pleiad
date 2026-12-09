@@ -22,7 +22,7 @@ export default async function(t) {
   let seq = 0;
   // 実行中の子を表す execute。通常終了で manager が abort したら、ローカルの待ちだけ解いて結果は書かない
   const hands = new Map();
-  const open = ({ adopting = [], execute, ...options }) => createAgentTasks({
+  const open = ({ adopting = [], execute, deliver, ...options }) => createAgentTasks({
     dataDir: dir, log: () => {}, silenceMinutes: 0, commandMinutes: 0, adopting, ...options,
     prepare: async (_owner, a) => ({ sessionId: `child-${++seq}`, backend: a.backend }),
     execute: async (task, prompt, signal) => {
@@ -32,7 +32,7 @@ export default async function(t) {
         signal.addEventListener('abort', () => resolve({ outcome: 'aborted' }), { once: true });
       });
     },
-    deliver: async tasks => { delivered.push(...tasks.map(x => [x.taskId, x.status, x.result])); return 'ok'; },
+    deliver: async tasks => { if (deliver) await deliver(tasks); delivered.push(...tasks.map(x => [x.taskId, x.status, x.result])); return 'ok'; },
     childSteerable: async () => true,
     steer: async () => 'pending',
   });
@@ -190,6 +190,54 @@ export default async function(t) {
     b.adoptRun(id5, async (task, signal) => ({ outcome: signal.aborted ? 'aborted' : 'ok', text: 'stopped' }));
     await until(() => b.get(id5).status === 'cancelled');
     t.ok('取り消し済みの印のまま付け直すと、結果は cancelled', b.get(id5).status === 'cancelled');
+    await b.close();
+    b = null;
+
+    // ---- 更新の門が数える子（restartBlockers）。返答を終えて保持役のジョブだけを待つ子（handover が true）は止めない。
+    //      付け直さない更新（preserve: false）は handover を見ない（docs/specs/host.md「更新の前の知らせ」）
+    a = await open({});
+    const id7 = await start(a, 'work7');
+    const blockers7 = a.restartBlockers();
+    t.ok('動いている子は止めている行に載る（子の会話・題名・知らせの最中ではない）', blockers7.length === 1 && blockers7[0].taskId === id7
+      && blockers7[0].sessionId === a.get(id7).sessionId && blockers7[0].parentSessionId === 'p' && 'title' in blockers7[0] && blockers7[0].settling === false, JSON.stringify(blockers7));
+    const handover = task => task.taskId === id7 && task.sessionId === a.get(id7).sessionId && task.status === 'running';
+    t.ok('保持役のジョブだけを待つ子（handover が true）は止めない', a.restartBlockers({ handover }).length === 0 && !a.blocksRestart(new Set(), handover));
+    t.ok('付け直さない更新（preserve: false）は handover を見ずに止める', a.restartBlockers({ handover, preserve: false }).map(x => x.taskId).join() === id7);
+    t.ok('付け直すターンが持つ子（preservedTasks）は止めない', a.restartBlockers({ preservedTasks: new Set([id7]) }).length === 0);
+    await a.close();
+    a = null;
+
+    // ---- 完了の知らせを渡している最中の子は、handover が true でも止める。行は届け先（依頼元）の会話を持つ
+    let release8 = null;
+    a = await open({ deliver: () => new Promise(resolve => { release8 = resolve; }), execute: async () => ({ outcome: 'ok', text: 'done8' }) });
+    const id8 = (await a.call('p', 'pleiad_delegate', { backend: 'fake', task: 'work8' })).taskId;
+    await until(() => release8 && a.get(id8).notification === 'delivering');
+    const blockers8 = a.restartBlockers({ handover: () => true });
+    t.ok('知らせを渡している最中の子は止める（settling: true・届け先の会話）', blockers8.length === 1 && blockers8[0].taskId === id8
+      && blockers8[0].settling === true && blockers8[0].parentSessionId === 'p', JSON.stringify(blockers8));
+    release8();
+    await until(() => a.get(id8).notification === 'sent');
+    t.ok('渡し終えたら止めない', a.restartBlockers().length === 0);
+    await a.close();
+    a = null;
+
+    // ---- 返答を終えて保持役のジョブだけを待っていた子の会話（adoptingSessions）: 起動の復元で interrupted にせず、
+    //      waitingAdoptions に載せる。server が adoptRun で結果の確定を引き継ぐ（ジョブの終わりで続いた子の返答が結果）
+    a = await open({});
+    const id9 = await start(a, 'work9');
+    const session9 = a.get(id9).sessionId;
+    const id10 = await start(a, 'work10');   // ほかの会話の子は今までどおり interrupted
+    await a.close();
+    a = null;
+    b = await open({ adoptingSessions: new Set([session9]), execute: async () => { throw new Error('execute は呼ばれない'); } });
+    t.ok('ジョブだけを待っていた子は running のまま、ほかの子は interrupted', b.get(id9).status === 'running' && b.get(id10).status === 'interrupted'
+      && !b.restored.some(x => x.taskId === id9), JSON.stringify({ id9: b.get(id9).status, id10: b.get(id10).status }));
+    t.ok('waitingAdoptions に子と会話が載る', JSON.stringify(b.waitingAdoptions()) === JSON.stringify([{ taskId: id9, sessionId: session9 }]), JSON.stringify(b.waitingAdoptions()));
+    t.ok('adoptRun で引き継げる', b.adoptRun(id9, async () => ({ outcome: 'ok', text: 'job ended' })) === true);
+    await until(() => b.get(id9).status === 'completed' && b.get(id9).notification === 'sent');
+    t.ok('結果は引き継いだ側の返答で 1 回だけ確定し、完了通知も 1 回', b.get(id9).result === 'job ended'
+      && delivered.filter(x => x[0] === id9).length === 1 && !executed.some(x => x[0] === id9 && x[1] !== 'work9'), JSON.stringify(delivered));
+    t.ok('引き継いだ後は waitingAdoptions に載らない', b.waitingAdoptions().length === 0);
   } finally {
     await a?.close().catch(() => {});
     await b?.close().catch(() => {});
