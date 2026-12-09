@@ -28,6 +28,7 @@ import { computerUsePrefs, validComputerUse } from '../../web/computer-prefs.mjs
 import { ACCESS_LEVELS, browserAccessOf, browserAccessWrites, browserSitesOf, browserSitesSteps, browserSitesWrites, chromeProfilesError, computerAccessFlags, computerAccessOf, loosensAccess, profilesLoosen, sitesLoosen } from '../../web/operation-access.mjs';
 import { validProfileNotes, validProfileRef } from '../../web/chrome-profile-model.mjs';
 import { DEFAULT_CHROME_IDLE_CLOSE_MINUTES, MIN_CHROME_IDLE_CLOSE_MINUTES, MAX_CHROME_IDLE_CLOSE_MINUTES } from '../chrome/close-window.mjs';
+import { CHROME_WINDOW_REUSE, DEFAULT_CHROME_WINDOW_BACKGROUND, DEFAULT_CHROME_WINDOW_REUSE } from '../chrome/window-reuse.mjs';
 import { DEFAULTS as VOICE_DEFAULTS, normalizeVoiceSettings, VoiceSettingsError } from '../voice/settings.mjs';
 import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
 import { ACCOUNT, DEFAULT, FIELD_KEYS, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, fieldSources, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
@@ -307,6 +308,19 @@ export const settings = [
       return { after: probed.path ?? value.trim() };
     },
     write: (ctx, v) => ctx.writes.pref('codexCliPath', v) }),
+  // 同じボット・ルーティンの会話どうしで Chrome の窓を引き継ぐ範囲と、窓を裏で開くか（core/chrome/window-reuse.mjs）
+  defineSetting({ key: 'chromeWindowReuse', summary: S('chromeWindowReuse'), risk: 'write', riskReason: `Which bot and routine conversations take over the previous conversation's Chrome window instead of opening a new one. ${WRITE_ABOUT}`,
+    schema: z.enum(CHROME_WINDOW_REUSE).nullable(), default: DEFAULT_CHROME_WINDOW_REUSE, read: fromPrefs('chromeWindowReuse'),
+    ...plainPref('chromeWindowReuse', (ctx, v) => {
+      if (!CHROME_WINDOW_REUSE.includes(v)) throw invalid(ctx, `chromeWindowReuse: ${CHROME_WINDOW_REUSE.join(' | ')}`);
+      return v;
+    }, { nullable: true }) }),
+  defineSetting({ key: 'chromeWindowBackground', summary: S('chromeWindowBackground'), risk: 'write', riskReason: `Whether a newly opened conversation Chrome window gives the foreground back to the app that was in front. ${WRITE_ABOUT}`,
+    schema: z.boolean().nullable(), default: DEFAULT_CHROME_WINDOW_BACKGROUND, read: fromPrefs('chromeWindowBackground'),
+    ...plainPref('chromeWindowBackground', (ctx, v) => {
+      if (typeof v !== 'boolean') throw invalid(ctx, 'chromeWindowBackground: boolean');
+      return v;
+    }, { nullable: true }) }),
   // 有効にする・全アプリの許可・常に許可を足す向きは関所を緩めるので guarded。
   // access（always・ask・off。設定 › コンピューターの操作）は enabled と allowAllApps から作る値で、渡すとその 2 つを書く（web/operation-access.mjs）
   defineSetting({ key: 'computerUse', sync: false, summary: S('computerUse'), risk: 'write', riskReason: NARROW_ABOUT,

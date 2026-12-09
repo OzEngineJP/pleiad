@@ -1408,6 +1408,30 @@ test('operation permissions hide browser controls when off and protect required 
   } finally { source.dispose(); host.connection.dispose(); }
 });
 
+test('browser settings save the bot and routine Chrome window reuse and background choices', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: null, chromeWaiting: [] });
+  host.request.mockImplementation(async () => ({}));
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    const reuse = await screen.findByRole('combobox', { name: 'settings.browser.agentBrowser.windowReuse.label' }) as HTMLSelectElement;
+    expect(reuse.value).toBe('bot');
+    await act(async () => { fireEvent.change(reuse, { target: { value: 'routine' } }); });
+    expect(host.request).toHaveBeenLastCalledWith('invoke', { op: 'settings.set', args: { key: 'chromeWindowReuse', scope: 'host', value: 'routine' } });
+    expect(reuse.value).toBe('routine');
+    const background = screen.getByRole('switch', { name: 'settings.browser.agentBrowser.windowBackground.label' });
+    expect(background.getAttribute('aria-checked')).toBe('true');
+    await act(async () => { fireEvent.click(background); });
+    expect(host.request).toHaveBeenLastCalledWith('invoke', { op: 'settings.set', args: { key: 'chromeWindowBackground', scope: 'host', value: false } });
+    expect(background.getAttribute('aria-checked')).toBe('false');
+    const access = screen.getByRole('combobox', { name: 'settings.browser.access' });
+    await act(async () => { fireEvent.change(access, { target: { value: 'off' } }); });
+    expect(screen.queryByRole('combobox', { name: 'settings.browser.agentBrowser.windowReuse.label' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'settings.browser.agentBrowser.windowBackground.label' })).toBeNull();
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
 test('the last usable Chrome profile cannot be unchecked and default-unset focuses the first profile without a check', async () => {
   const host = settingsHost();
   const source = createBrowserSettings(host.transport, { prefs: {

@@ -6242,6 +6242,24 @@
       ]
     },
     {
+      "key": "chromeWindowBackground",
+      "risk": "write",
+      "riskOf": false,
+      "writable": true,
+      "prefKeys": [
+        "chromeWindowBackground"
+      ]
+    },
+    {
+      "key": "chromeWindowReuse",
+      "risk": "write",
+      "riskOf": false,
+      "writable": true,
+      "prefKeys": [
+        "chromeWindowReuse"
+      ]
+    },
+    {
       "key": "claudeAccount",
       "risk": "human-only",
       "riskOf": false,
@@ -6562,6 +6580,20 @@
       "agent-bound-ask": "write=allow guarded=ask",
       "agent-bound-never-full": "write=allow guarded=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
+    },
+    "chromeWindowBackground": {
+      "human": "write=allow",
+      "agent-unbound": "write=allow",
+      "agent-bound-ask": "write=allow",
+      "agent-bound-never-full": "write=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
+    },
+    "chromeWindowReuse": {
+      "human": "write=allow",
+      "agent-unbound": "write=allow",
+      "agent-bound-ask": "write=allow",
+      "agent-bound-never-full": "write=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
     "claudeAccount": {
       "human": "human-only=allow",

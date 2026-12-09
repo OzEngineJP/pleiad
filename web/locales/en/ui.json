@@ -883,6 +883,17 @@
           "hours_one": "{{count}} hour",
           "hours_other": "{{count}} hours"
         },
+        "windowReuse": {
+          "label": "Chrome windows for bots and routines",
+          "bot": "Reuse across the same bot's conversations",
+          "routine": "Reuse across runs of the same routine",
+          "conversation": "Open a new one per conversation",
+          "note": "When reusing, a conversation takes over the previous conversation's window and tabs instead of opening a new window, as long as the previous conversation has finished using it. It doesn't take over while the previous conversation is in a turn or you're operating the window. Conversations started from Pleiad always get their own window."
+        },
+        "windowBackground": {
+          "label": "Open new windows in the background",
+          "note": "On macOS, gives the foreground back to the app you were using when a new window opens. On Windows, windows always open hidden off screen."
+        },
         "denied": {
           "status": "Chrome didn’t allow the connection",
           "retry": "Try again"

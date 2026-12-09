@@ -20,11 +20,17 @@ type Prefs = {
   browserAccess?: 'always' | 'ask' | 'off';
   confirmExternalLoads?: boolean; confirmAgentSites?: boolean;
   chromeIdleCloseMinutes?: number;
+  chromeWindowReuse?: WindowReuse; chromeWindowBackground?: boolean;
   externalSitePermissions?: unknown[]; agentSitePermissions?: unknown[];
   chromeNewProfile?: ProfileRef | null; chromeProfiles?: ProfileRef[] | null;
   chromeProfileNotes?: (ProfileRef & { note: string })[];
 };
 type Snapshot = { prefs: Prefs; chromeCapability: boolean | 'available' | 'unsupported' | null; chromeWaiting: readonly string[]; hostRevision?: number };
+// 会話の Chrome の窓の使い回し（core/chrome/window-reuse.mjs と同じ値・既定）
+type WindowReuse = 'conversation' | 'routine' | 'bot';
+const WINDOW_REUSE: readonly WindowReuse[] = ['bot', 'routine', 'conversation'];
+const DEFAULT_WINDOW_REUSE: WindowReuse = 'bot';
+const normalizeWindowReuse = (value?: string): WindowReuse => WINDOW_REUSE.find(v => v === value) ?? DEFAULT_WINDOW_REUSE;
 
 export interface BrowserSettingsOptions {
   available: boolean;
@@ -336,6 +342,10 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
   const accessCustom = access !== 'always';
   const idleMinutes = normalizeIdleMinutes(prefs.chromeIdleCloseMinutes);
   const idleCustom = has(prefs, 'chromeIdleCloseMinutes') && idleMinutes !== DEFAULT_IDLE_MINUTES;
+  const windowReuse = normalizeWindowReuse(prefs.chromeWindowReuse);
+  const reuseCustom = has(prefs, 'chromeWindowReuse') && windowReuse !== DEFAULT_WINDOW_REUSE;
+  const windowBackground = prefs.chromeWindowBackground !== false;
+  const backgroundCustom = has(prefs, 'chromeWindowBackground') && !windowBackground;
   const showProfiles = available && access !== 'off' && chromeCapability === 'available' && profiles.length > 0;
   const pendingOrigins = blocked.filter(origin => !sites.some(site => site.origin === origin && site.mode === 'always'));
   // 接続の節は、使用しないでは隠す（つながっている時だけは、切れるように残す）
@@ -444,6 +454,20 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
           {idleCloseOptions(idleMinutes).map(minutes => <option key={minutes} value={minutes}>{idleCloseLabel(minutes, t)}</option>)}
         </Select>
       </SettingRow>}
+      {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.windowReuse.label')}
+        description={t('settings.browser.agentBrowser.windowReuse.note')}
+        source={hostSource(reuseCustom, t)}
+        reset={reuseCustom ? { onReset: () => void reset('chromeWindowReuse'), targetValue: t('settings.browser.agentBrowser.windowReuse.' + DEFAULT_WINDOW_REUSE) } : undefined}>
+        <Select aria-label={t('settings.browser.agentBrowser.windowReuse.label')} value={windowReuse}
+          onChange={event => void save('chromeWindowReuse', normalizeWindowReuse(event.currentTarget.value))}>
+          {WINDOW_REUSE.map(value => <option key={value} value={value}>{t('settings.browser.agentBrowser.windowReuse.' + value)}</option>)}
+        </Select>
+      </SettingRow>}
+      {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.windowBackground.label')}
+        description={t('settings.browser.agentBrowser.windowBackground.note')}
+        source={hostSource(backgroundCustom, t)}
+        reset={backgroundCustom ? { onReset: () => void reset('chromeWindowBackground') } : undefined}
+        toggle={{ checked: windowBackground, onChange: () => void save('chromeWindowBackground', !windowBackground) }} />}
       {showConnection && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting} command={source.command} t={t} />}
     </div>
     {addSiteOpen && <ConfirmDialog
