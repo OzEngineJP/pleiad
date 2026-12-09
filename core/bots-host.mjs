@@ -206,6 +206,7 @@ export function createBotHost(deps) {
     }
     for (const r of await routines.list()) if (r.botId === botId) await routines.pause({ routineId: r.id });
     await dispatch.cleanupBot(botId);
+    deps.todos?.removeBot(botId);
     await memory.purgeBot(botId);
     await host.botRemoved(botId);
     for (const c of await channels.list({ archived: true })) {
