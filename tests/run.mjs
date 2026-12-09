@@ -146,6 +146,8 @@ const SUITES = [
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
   './unit/server-session-list-delta.mjs',
+  // 起動の順（core/server.mjs）: 会話の一覧の組み立てが起動の途中で後ろの宣言を読まない（0.49.1-alpha.8 のチャットの一覧が出ない不具合）
+  './unit/server-boot-order.mjs',
 
   // computer use のオーバーレイと Esc: 窓・フェード・Esc の登録と解除・止める流れ・倍率の違うモニターの座標（偽の electron。OS の入力は送らない）
   './unit/computer-overlay.mjs',
