@@ -296,11 +296,14 @@ export class HolderClient extends EventEmitter {
     if (exited && release) this.release(id);
     return exited;
   }
-  /** 記録の [from, to] を読み直す（再生用）。記録から落ちた分があれば truncated */
-  replay(id, from, to) {
+  /**
+   * 記録の [from, to] を読み直す（再生用）。記録から落ちた分があれば truncated。
+   * maxBytes（任意）: 1 回の答えの量の目安。保持役はそれを超えたところで返す（続きは返った最後の通番の次から読み直す。古い保持役は全部返す）
+   */
+  replay(id, from, to, { maxBytes } = {}) {
     const reqId = `r${++this.reqSeq}`;
     const answer = this.wait(`replay:${reqId}`, { id, lines: [] });
-    if (!this.send({ t: 'replay', id, from, to, reqId })) { this.waiters.delete(`replay:${reqId}`); return Promise.reject(holderError('HOLDER_CLOSED', 'not connected')); }
+    if (!this.send({ t: 'replay', id, from, to, reqId, ...(Number.isInteger(maxBytes) && maxBytes > 0 ? { maxBytes } : {}) })) { this.waiters.delete(`replay:${reqId}`); return Promise.reject(holderError('HOLDER_CLOSED', 'not connected')); }
     return answer;
   }
   /** 保持役に、子を木ごと止めて終わらせる */

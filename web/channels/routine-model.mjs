@@ -13,6 +13,9 @@ export const INTERVAL_MINUTES = Object.freeze([5, 10, 15, 30, 45, 60, 120, 180, 
 /** 承認待ちの期限の選び肢（分） */
 export const TIMEOUT_MINUTES = Object.freeze([5, 10, 15, 30, 60, 120, 360, 720, 1440]);
 export const DEFAULT_TIMEOUT = 30;
+/** 実行の知らせの選び肢（core/routines/store.mjs の ROUTINE_NOTIFY と同じ順。静かになる順）と既定 */
+export const NOTIFY_LEVELS = Object.freeze(['all', 'attention', 'off']);
+export const DEFAULT_NOTIFY = 'all';
 export const EVENT_ONS = Object.freeze(['done', 'failed', 'waiting']);
 /** 今は選べない種類 */
 export const DISABLED_KINDS = Object.freeze([]);
@@ -53,14 +56,15 @@ export function validRoutineMode(modes, id) {
 }
 
 export function newDraft({ botId = '', channelId = '', mode = '' } = {}) {
-  return { id: null, name: '', botId, channelId, prompt: '', trigger: defaultTrigger('daily'), mode, approvalTimeoutMin: DEFAULT_TIMEOUT, paused: false };
+  return { id: null, name: '', botId, channelId, prompt: '', trigger: defaultTrigger('daily'), mode, approvalTimeoutMin: DEFAULT_TIMEOUT, notify: DEFAULT_NOTIFY, paused: false };
 }
 
 export function fromRoutine(r) {
   return {
     id: r.id, name: r.name ?? '', botId: r.botId ?? '', channelId: r.channelId ?? '', prompt: r.prompt ?? '',
     trigger: JSON.parse(JSON.stringify(r.trigger ?? defaultTrigger('daily'))),
-    mode: r.mode ?? '', approvalTimeoutMin: Number(r.approvalTimeoutMin) || DEFAULT_TIMEOUT, paused: Boolean(r.paused),
+    mode: r.mode ?? '', approvalTimeoutMin: Number(r.approvalTimeoutMin) || DEFAULT_TIMEOUT,
+    notify: NOTIFY_LEVELS.includes(r.notify) ? r.notify : DEFAULT_NOTIFY, paused: Boolean(r.paused),
   };
 }
 
@@ -85,6 +89,7 @@ export function fieldsOf(draft) {
   return {
     name: draft.name.trim(), botId: draft.botId, channelId: draft.channelId, prompt: draft.prompt.trim(),
     trigger: cleanTrigger(draft.trigger), mode: draft.mode, approvalTimeoutMin: Number(draft.approvalTimeoutMin) || DEFAULT_TIMEOUT,
+    notify: NOTIFY_LEVELS.includes(draft.notify) ? draft.notify : DEFAULT_NOTIFY,
   };
 }
 

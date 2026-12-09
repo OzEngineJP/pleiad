@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  assertCompleteShards, compareResults, confirmFailures, confirmationMarkdown, isRetryable, parseShard, shardBlocks, summarize,
+  STATIC_GZIP_LIMIT_RATIO, assertCompleteShards, compareResults, confirmFailures, confirmationMarkdown, isRetryable, parseShard, shardBlocks, summarize,
 } from '../lib/react-perf-results.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -102,6 +102,15 @@ export default function (t) {
   t.ok('同梱サイズの増加は測り直しで救わない',
     bundleFirst.failures.length === 1 && !isRetryable(bundleFirst.failures[0])
     && bundleConfirmed.failures.length === 1 && bundleConfirmed.retried.length === 0);
+  const edge = (staticGzip) => {
+    const runs = group('candidate', [110], [110]);
+    for (const run of runs) run.sizes = { initialJs: 1, staticGzip };
+    const base = group('base', [110], [110]);
+    for (const run of base) run.sizes = { initialJs: 1, staticGzip: 1000 };
+    return compareResults(base, [], runs, base).failures.filter(item => item.name === 'static bundle gzip increment').length;
+  };
+  t.ok('束の gzip は初期基準の 1.15 倍までは通し、越えたら落とす',
+    edge(Math.floor(1000 * STATIC_GZIP_LIMIT_RATIO)) === 0 && edge(Math.floor(1000 * STATIC_GZIP_LIMIT_RATIO) + 1) === 1);
   t.ok('測り直しの結果が 1 回目に落ちた項目を測っていなければ、見逃さず異常にする', (() => {
     try {
       confirmFailures(failedFirst, { checks: [], failures: [] });

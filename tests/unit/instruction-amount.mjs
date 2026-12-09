@@ -40,8 +40,8 @@ export default async function (t) {
   const claudeLike = plyParts({ plyAgents: true, context, visualize: 'visualize '.repeat(40), browser: null, agents: 'agents text', added });
   t.ok('pleiad_agents を受け取るバックエンドは Visualize・委譲ツール・Pleiad の指示・案内・Skills を数え、渡さなかったブラウザーは載せない',
     claudeLike.map(p => p.id).join() === 'visualize,skills,agents,added,guide' && claudeLike.find(p => p.id === 'added').tokens === estimateTokens('委譲の進め方'), JSON.stringify(claudeLike));
-  const agyLike = plyParts({ plyAgents: false, context, visualize: 'visualize', browser: 'browser', agents: 'agents text', added });
-  t.ok('受け取らないバックエンド（antigravity）には Visualize と委譲ツールの説明を数えない', agyLike.map(p => p.id).join() === 'skills,added,guide,browser', JSON.stringify(agyLike));
+  const withoutAgents = plyParts({ plyAgents: false, context, visualize: 'visualize', browser: 'browser', agents: 'agents text', added });
+  t.ok('pleiad_agents を受け取らないバックエンドには Visualize と委譲ツールの説明を数えない', withoutAgents.map(p => p.id).join() === 'skills,added,guide,browser', JSON.stringify(withoutAgents));
   t.ok('何も渡していなければ空', plyParts({ plyAgents: true }).length === 0);
   const withComputer = plyParts({ plyAgents: false, computer: 'computer use guide' });
   t.ok('pleiad_computer の指示文はどのバックエンドでも最後に数える', withComputer.map(p => p.id).join() === 'computer' && withComputer[0].tokens === estimateTokens('computer use guide'), JSON.stringify(withComputer));

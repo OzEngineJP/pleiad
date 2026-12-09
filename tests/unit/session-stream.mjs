@@ -103,7 +103,7 @@ export default async function (t) {
     paintPendingPerms: id => { for (const ev of state.waitingCards.values()) if (ev.sessionId === id) context.renderPermission(ev); }, paintComputerWait: noop,
     // 描き終えた履歴の時点（閲覧状況の報告に載せ、通知の一覧の既読に使う）
     shownUpTo, noteShown: (id, at) => { if (id && Number.isFinite(at)) shownUpTo.set(id, at); },
-    readCompletions: { mark: noop }, renderSessions: noop, acknowledgeDisplayed: noop, el: () => ({ dataset: {} }), renderMarkdown: x => x, renderAssistantMarkdown: x => x,
+    readCompletions: { mark: noop }, renderSessions: noop, acknowledgeDisplayed: noop, el: () => ({ dataset: {} }), renderMarkdown: x => x, paintStream: (target, raw) => { target.innerHTML = raw; },
     closeBundle: noop, settleStrays: noop, followBottom: noop, closeThink: noop, activity: { show: noop, hide: noop }, atBottom: () => false,
     ensureTurnEl: () => ({ append: x => bodies.push(x) }),
     thread: { replaceChildren: () => { bodies = []; }, classList: { toggle: noop, remove: noop }, querySelectorAll: () => [] },

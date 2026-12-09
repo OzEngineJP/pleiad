@@ -82,6 +82,26 @@ export default async function(t) {
     botReady.length === 1 && botEvents.length === 1 && botReady[0].startedAt === 20
     && botEvents[0].completedAt === 90 && botEvents[0].channelPost.postId === channelPost.postId);
 
+  // ルーティンの notify: quietOf が true なら ready・send の出来事に quiet を載せる（届けること自体は止めない）。bot でない会話には聞かない
+  const quietEvents = [], quietReady = [], asked = [];
+  const quietCompletions = createCompletionNotices({
+    busy: () => false,
+    prepareChannelPost: async (_id, post) => ({ ...post, completedAt: 95 }),
+    quietOf: async (id, info) => { asked.push([id, info.outcome, info.bot, info.channelPost?.postId ?? null]); if (id === 'broken') throw new Error('x'); return id === 'quiet-run'; },
+    ready: event => quietReady.push(event),
+    send: event => Boolean(quietEvents.push(event)),
+  });
+  quietCompletions.finished('quiet-run', 'ok', 80, { bot: 'routine', channelPost });
+  quietCompletions.finished('loud-run', 'error', 81, { bot: 'routine' });
+  quietCompletions.finished('broken', 'ok', 82, { bot: 'routine' });
+  quietCompletions.finished('plain', 'ok', 83);
+  await new Promise((resolve) => setImmediate(resolve));
+  const quietOf = (id) => quietEvents.find((e) => e.sessionId === id);
+  t.ok('quietOf: bot の会話だけに聞き（投稿の確定の後）、true なら ready・send に quiet: true。false・失敗なら quiet を載せない',
+    asked.length === 3 && !asked.some(([id]) => id === 'plain') && asked.find(([id]) => id === 'quiet-run')[3] === channelPost.postId
+    && quietOf('quiet-run')?.quiet === true && quietReady.find((e) => e.sessionId === 'quiet-run')?.quiet === true && quietOf('quiet-run').completedAt === 95
+    && quietOf('loud-run') && !('quiet' in quietOf('loud-run')) && quietOf('broken') && !('quiet' in quietOf('broken')) && quietOf('plain') && !('quiet' in quietOf('plain')), JSON.stringify(quietEvents));
+
   const sent = [], opened = [];
   let requests = 0, click;
   class BrowserNotice {
@@ -162,6 +182,9 @@ export default async function(t) {
   channelAlerts.completed({ type: 'completionReady', sessionId: 's_run3', outcome: 'error', bot: 'routine', completedAt: 140 },
     { ...routineSession, bot: { ...routineSession.bot, threadId: 'p_run3' } });
   t.ok('ルーティンの失敗は今までどおり PC に出る', sent.length === beforeRoutine + 2 && sent.at(-1).title !== sent[0].title);
+  channelAlerts.completed({ type: 'completionReady', sessionId: 's_run4', outcome: 'error', bot: 'routine', completedAt: 150, quiet: true },
+    { ...routineSession, bot: { ...routineSession.bot, threadId: 'p_run4' } });
+  t.ok('ルーティンの通知の設定で止めた完了（quiet）は、失敗でも PC に出さない', sent.length === beforeRoutine + 2);
   channelAlerts.waiting({ type: 'permission', kind: 'tool', id: 'wait-bot', sessionId: 's_bot', notifyReply: true }, botSession);
   sent.at(-1).onclick();
   t.ok('bot の承認待ちも内部の会話でなくスレッドへ向ける', opened.at(-1)?.channelId === 'c_bot' && opened.at(-1)?.threadId === 't_bot');

@@ -1041,6 +1041,18 @@ test('desktop browser settings follow Chrome events, refresh profiles on reconne
     expect(idleSelect.value).toBe('30');
     act(() => host.emit({ type: 'prefs', prefs: { chromeIdleCloseMinutes: 45 } }));
     expect(idleSelect.value).toBe('45');
+    const reuseSelect = screen.getByRole('combobox', { name: 'settings.browser.agentBrowser.windowReuse.label' }) as HTMLSelectElement;
+    expect(reuseSelect.value).toBe('bot');
+    host.request.mockResolvedValueOnce({ chromeWindowReuse: 'routine' });
+    await act(async () => { fireEvent.change(reuseSelect, { target: { value: 'routine' } }); });
+    expect(host.request).toHaveBeenCalledWith('setPref', { key: 'chromeWindowReuse', value: 'routine' });
+    expect(reuseSelect.value).toBe('routine');
+    const background = screen.getByRole('switch', { name: 'settings.browser.agentBrowser.windowBackground.label' }) as HTMLInputElement;
+    expect(background.checked).toBe(true);
+    host.request.mockResolvedValueOnce({ chromeWindowBackground: false });
+    await act(async () => { fireEvent.click(background); });
+    expect(host.request).toHaveBeenCalledWith('setPref', { key: 'chromeWindowBackground', value: false });
+    expect(background.checked).toBe(false);
     await act(async () => source.receiveHost('available'));
     expect(requests('chromeStatus')).toBe(2);
     expect(requests('invoke')).toBe(3);

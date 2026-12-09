@@ -118,6 +118,8 @@ export default async function (t) {
     ['chromeProfileNotes', false, 'この PC の Chrome のプロファイルに付けるメモ（機械に固有）'],
     ['chromeNewProfile', false, 'この PC の Chrome のプロファイルを指す（機械に固有）'],
     ['chromeIdleCloseMinutes', true, '使われなくなった Chrome の窓を閉じるまでの待ち時間の好み'],
+    ['chromeWindowReuse', true, 'ボット・ルーティンの会話で Chrome の窓を引き継ぐ範囲の好み'],
+    ['chromeWindowBackground', true, '新しい Chrome の窓を裏で開くかの好み'],
     ['computerUse', false, 'riskOf（関所を緩める向きがある）。アプリの実行ファイルの path を含む'],
     ['voice', false, '通話のモデル・声・言語（機械ごとの好み。キーは別の口）'],
     ['launchAtLogin', false, 'guarded。OS のログイン項目（機械に固有）'],

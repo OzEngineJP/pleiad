@@ -372,13 +372,14 @@ export function mountConversationSideTools({
     refreshContext: () => contextPanel?.refresh(),
     isContextOpen: () => Boolean(contextPanel?.isOpen()),
     startWorktree: input => startConversationWorktree({ ...input, currentSession, split: operations.worktrees.split }),
-    openFile: async (ref, anchor) => {
+    // options.sessionId: リンクの要素が無い呼び出し（ToDo の成果物）が、開く会話を自分で渡す。無ければ要素の会話（会話の中のリンクと同じ）
+    openFile: async (ref, anchor, options) => {
       const generation = revision;
-      const context = getContext(anchor);
+      const sessionId = options?.sessionId ?? getContext(anchor)?.sessionId;
       if (getCapabilities()?.browserUnify) await loadBrowserUnify();
       if (signal.aborted || generation !== revision) return;
-      mountFor(context?.sessionId, anchor);
-      return preview.open(ref, anchor);
+      mountFor(sessionId, anchor);
+      return preview.open(ref, anchor, options);
     },
     openPanel: (sessionId, spec) => {
       if (!active(sessionId)) return;

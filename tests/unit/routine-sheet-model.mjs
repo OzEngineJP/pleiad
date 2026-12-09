@@ -61,6 +61,8 @@ export default async function (t) {
   t.ok('ルーティンから下書きを作ると、直さない限り同じ内容。直すと違う', sameDraft(d1, fromRoutine(routine)) && !sameDraft({ ...d1, prompt: '別' }, fromRoutine(routine)));
   d1.trigger.at = '08:00';
   t.ok('下書きはルーティンと領域を共有しない（直しても元は変わらない）', routine.trigger.at === '23:00');
+  t.ok('通知: 新しい下書きは毎回（all）・ルーティンの値を引き継ぐ・無い（前の版）・知らない値は all・保存する欄に入る', base().notify === 'all' && fromRoutine({ ...routine, notify: 'off' }).notify === 'off'
+    && d1.notify === 'all' && fromRoutine({ ...routine, notify: 'loud' }).notify === 'all' && fieldsOf({ ...base(), notify: 'attention' }).notify === 'attention' && fieldsOf({ ...base(), notify: 'x' }).notify === 'all');
 
   // ---- cron
   const c = parseCron('*/15 9-17 * * 1-5');
@@ -140,6 +142,25 @@ export default async function (t) {
   store.drop('r_2');
   t.ok('removed・put・drop', store.list().length === 1 && store.get('r_1').name === 'a2' && store.get('r_1').nextAt === 5);
   off();
+
+  const timerCalls = [];
+  const timerStore = createRoutineStore({ invoke: async (op) => { timerCalls.push(op); throw new Error('unknown op'); } }, { backoff: [5] });
+  const offTimer = timerStore.subscribe(() => {});
+  await timerStore.refresh();
+  offTimer();
+  await new Promise((r) => setTimeout(r, 30));
+  t.ok('購読を全部外したら、予約済みの再読み込みは鳴らない', timerCalls.length === 1, `${timerCalls.length} 回`);
+
+  const refreshCalls = [];
+  const refreshStore = createRoutineStore({ invoke: async (op) => { refreshCalls.push(op); return { routines: [] }; } });
+  const offFirst = refreshStore.subscribe(() => {});
+  await new Promise((r) => setTimeout(r, 5));
+  offFirst();
+  refreshStore.onEvent({ type: 'routinesChanged', routine: { id: 'r_after', name: 'after' } });
+  const offSecond = refreshStore.subscribe(() => {});
+  await new Promise((r) => setTimeout(r, 5));
+  offSecond();
+  t.ok('購読が無い間の出来事のあとは、次の購読で読み直す', refreshCalls.length === 2, `${refreshCalls.length} 回`);
 
   // ---- 配線（ソースの文字列。画面を持たないテストで、つなぎ忘れを見つける）
   const index = read('web/channels/index.mjs'), sidebar = read('web/channels/sidebar.mjs'), feed = read('web/channels/feed.mjs'), sheet = read('web/channels/routine-sheet.mjs');

@@ -71,9 +71,28 @@ export default async function (t) {
     source.setPageOpen(false);
     push(dlState);
     t.ok('Downloaded: the conversation shows the ready prompt and can defer it', notices.prompt.visible && !notices.prompt.progressing);
+
+    // ---- 更新の前の知らせ（docs/specs/host.md「更新の前の知らせ」）: running のターンの updateStops を数え、文字ではなく印（ラベルは読み上げと title）で出す
+    t.ok('Update stops: nothing is flagged without running turns that would stop', notices.prompt.stops === '');
+    source.setRunningTurns([{ sessionId: 'a', updateStops: 'unheld' }, { sessionId: 'b' }, { sessionId: 'c', updateStops: 'card' }]);
+    const turnsLabel = translate('updates.stopsTurns', { count: 2 });
+    t.ok('Update stops: turns that would stop are counted into the prompt label', notices.prompt.stops === turnsLabel && turnsLabel !== 'updates.stopsTurns');
+    source.setRunningTurns([{ sessionId: 'a', updateStops: 'truncated' }, { sessionId: 'c', updateStops: 'card' }]);
+    const truncatedLabel = translate('updates.stopsTruncated', { count: 1 });
+    t.ok('Update stops: a truncated record wins the label (it cannot be fixed by waiting for a reconnect)', notices.prompt.stops === truncatedLabel && truncatedLabel !== turnsLabel);
+    const present = notices;
+    source.setRunningTurns([{ sessionId: 'c', updateStops: 'card' }, { sessionId: 'a', updateStops: 'truncated' }]);
+    t.ok('Update stops: the same counts do not repaint', notices === present);
     notices.onLater();
     t.ok('The defer action hides the ready prompt', !notices.prompt.visible);
     source.setPageOpen(true);
+    await settle();
+    const icon = host.querySelector('#updateStops');
+    t.ok('Update stops: the settings page shows an icon beside the install button with the label for screen readers',
+      icon?.getAttribute('role') === 'img' && icon.getAttribute('aria-label') === truncatedLabel && icon.getAttribute('title') === truncatedLabel
+      && icon.closest('.t-acts') && !icon.textContent.trim());
+    flushSync(() => source.setRunningTurns([]));
+    t.ok('Update stops: the icon goes away when nothing would stop', !host.querySelector('#updateStops') && notices.prompt.stops === '');
     const beforeDl = calls.length;
     t.ok('Downloaded: all switches are enabled and rows are not dimmed', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false' && !nodes[id].disabled && !nodes[id].parentElement.classList.contains('off')));
     next = { ...base, phase: 'idle', target: null, channel: 'beta', autoDownload: true };

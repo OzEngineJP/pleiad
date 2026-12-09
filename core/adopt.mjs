@@ -6,25 +6,66 @@
 //   state      … { id, alive, exitCode, signal, error, label（札）, seq, first, acked, marks: { name: seq }, truncated }
 //   attachable … 続きを受けられるか（保持役の子なら生死によらず真）
 //   replay(from, to) … 記録の [seq, line] の配列
+//   replayPages(from, to) … 同じものをページごとに返す非同期の列（任意。replayLines が使う。長いターンの記録を全部メモリに載せない）
 //   attach(from)     … from 以降の { seq, line } を順に、最後に { exit: { code, signal, error } } を返す非同期の列
 //   ack(seq)         … アプリのループで処理し終えた最後の行
 import { holderLink } from './holder/link.mjs';
+import { REPLAY_PAGE_BYTES } from './holder/protocol.mjs';
 
 /** ターンの始まりの印の名前（保持役の mark。再生はここから） */
 export const ADOPT_TURN_MARK = 'turn';
 
 /**
+ * 付け直せなかった子を止めるとき、止まった（exit）のを待つ上限 ms（holderSource の abandon）。保持役の木ごとの kill は Windows でも数百 ms で返る。
+ * 見届けられなければ記録は残し、保持役の keepMs（core/process.mjs の KEEP_MS）が後で止める
+ */
+export const ABANDON_WAIT_MS = 3000;
+
+/** 記録の欠けを探るとき、保持役の答えを待つ上限 ms（recordIntact）。空の範囲の読み直しは行を返さないので、保持役が動いていればすぐ返る */
+export const RECORD_PROBE_MS = 2000;
+
+/**
+ * 付け直しに要る記録（印から後）が欠けていないか（更新の前の知らせ・更新の門。docs/specs/host.md「記録の欠け」）。
+ * 空の範囲 [mark, mark - 1] を読み直し、答えの truncated（印が記録の先頭より前）で見る。行は返らないので軽く、
+ * 古い保持役（spool の無い版）も同じ答えを返す。欠けていれば false、欠けていなければ true、印が分からない・答えが無い・時間切れは null
+ */
+export async function recordIntact(client, id, mark, { timeoutMs = RECORD_PROBE_MS } = {}) {
+  if (!client || !Number.isInteger(mark) || mark < 1) return null;
+  let timer;
+  const late = new Promise(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); timer.unref?.(); });
+  try {
+    const answer = await Promise.race([client.replay(String(id), mark, mark - 1).catch(() => null), late]);
+    if (!answer || typeof answer.truncated !== 'boolean') return null;
+    return !answer.truncated;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 記録の [from, to] の [seq, line] を 1 行ずつ返す非同期の列。元が replayPages を持てばページごとに読み（記録の全部をメモリに載せない）、
+ * 無ければ replay(from, to) の配列を使う（試験の偽物・展開した元）。欠けていれば投げる
+ */
+export async function* replayLines(source, from, to) {
+  if (typeof source.replayPages === 'function') {
+    for await (const page of source.replayPages(from, to)) yield* page;
+    return;
+  }
+  yield* await source.replay(from, to);
+}
+
+/**
  * 保持役の子 1 つ分の元（core/holder/client.mjs の HolderClient を包む）。state は保持役の子の状態（welcome.children の 1 件か、自分で起こした子の見込み）。
  * 生きた子も続きを受けられる。attach(from) は out・exit をキューへ溜めて順に返す（attach の答えの直後の行を取りこぼさないよう、出来事の購読は
  * ここで先に始める）。spawned: true は、自分が spawn した子（spawn で最初から親に付いている。attach を送り直さない）。
- * 付け直す側の取り分は write（子の stdin へ。承認の答え・途中送信）・release（終わった子の記録を捨てる。終わりの記録を処理し終えた後）・dispose（購読をやめる）。
+ * 付け直す側の取り分は write（子の stdin へ。承認の答え・途中送信）・release（終わった子の記録を捨てる。終わりの記録を処理し終えた後）・dispose（購読をやめる）・abandon（付け直せなかった子を止めて手を離す）。
  * redelivered: true は、保持役が付け直しで渡し直す控え（attach の from より前の mcp_message・elicitation。core/holder/holder.mjs）も
  * { seq, line, redelivered: true } で列に入れる（Claude の付け直しは SDK へ流し直す。2c）。attach の答え（子の状態と pendingRequests）は attachedState に残す
  */
 export function holderSource(client, state, { spawned = false, redelivered = false } = {}) {
   const id = String(state.id);
   const queue = [];
-  let wake = null, stopped = false;
+  let wake = null, stopped = false, abandoning = null;
   // attach の前の write は保持役が捨てる（subscribe していない親は子に触れない）。attach の後に順に送る（付け直す側が最初に出す中断など）
   let attached = spawned;
   const early = [];
@@ -45,10 +86,21 @@ export function holderSource(client, state, { spawned = false, redelivered = fal
     state: { ...state, acked: Number.isInteger(state.acked) ? state.acked : 0, marks: state.marks ?? {} },
     attachable: true,
     acked: Number.isInteger(state.acked) ? state.acked : 0,
+    /** 記録の [from, to] をページ（REPLAY_PAGE_BYTES）ごとに [seq, line] の配列で返す非同期の列。欠けていれば投げる */
+    async *replayPages(from, to) {
+      for (let next = from; next <= to;) {
+        const { lines, truncated } = await client.replay(id, next, to, { maxBytes: REPLAY_PAGE_BYTES });
+        if (truncated) throw new Error('adopt: the record was truncated');
+        if (!lines.length) return;
+        yield lines.map(({ seq, line }) => [seq, line]);
+        next = lines[lines.length - 1].seq + 1;
+      }
+    },
+    /** 記録の [from, to] の [seq, line] の配列（全部を集める。行ごとに処理できる側は replayLines を使う） */
     async replay(from, to) {
-      const { lines, truncated } = await client.replay(id, from, to);
-      if (truncated) throw new Error('adopt: the record was truncated');
-      return lines.map(({ seq, line }) => [seq, line]);
+      const all = [];
+      for await (const page of source.replayPages(from, to)) for (const item of page) all.push(item);
+      return all;
     },
     attachedState: null,
     /** attach の答えまで先に済ませる（付け直す側が、答えの pendingRequests を見てから記録を読み直すため）。attach(from) はこの後なら送り直さない */
@@ -78,6 +130,17 @@ export function holderSource(client, state, { spawned = false, redelivered = fal
     /** 読みの列を終わらせる（手を離す・止める側。core/context-mcp-held.mjs の close） */
     stop() { stopped = true; poke(); },
     dispose() { client.off('out', onOut); client.off('exit', onExit); client.off('disconnect', onDisconnect); },
+    /**
+     * 付け直せなかった子を止めて手を離す（持ち主のいない CLI を残さない。server の restoreAdoptedTurns・adoptTurn の失敗）。
+     * 木ごと止め、止まったのを見たら記録を捨てる（core/holder/client.mjs の stopChild。付けていなければ今の通番の次から付ける）。
+     * 最後に読みの列を終わらせ、購読をやめる。何度呼んでも 1 回だけ動く。戻りは止まったのを見届けたか（投げない）
+     */
+    abandon({ waitMs = ABANDON_WAIT_MS } = {}) {
+      abandoning ??= client.stopChild(id, { waitMs, from: (source.state.seq ?? 0) + 1 })
+        .catch(() => false)
+        .then(exited => { source.stop(); source.dispose(); return exited; });
+      return abandoning;
+    },
   };
   return source;
 }
@@ -141,7 +204,7 @@ export async function replayRecord({ source, normalize, emit }) {
     }
   };
   // 再生は中断（signal）でも止めない: 止め始めていたターンの付け直し（T7）でも、実行中のスナップショットは印から全部作る
-  if (acked >= from) for (const [, line] of await source.replay(from, acked)) {
+  if (acked >= from) for await (const [, line] of replayLines(source, from, acked)) {
     await pass(line, true);
     replayed++;
   }

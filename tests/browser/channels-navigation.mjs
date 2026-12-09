@@ -187,6 +187,81 @@ async function checkNavigation(rig) {
   console.log('notification, one history entry, back, forward, reload, bot editing, direct conversation, retry and routine');
 }
 
+// bot の面を開く瞬間に、設定が読めない・切れている間に押しても、脇の一覧が押せないままにならない
+async function checkBotAccess(rig) {
+  await rig.client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+  const context = await rig.browser.newContext({ locale: 'ja-JP', viewport: rig.page.viewportSize() });
+  const errors = [];
+  try {
+    await context.addInitScript(() => {
+      const send = WebSocket.prototype.send;
+      const Native = WebSocket;
+      window.WebSocket = class extends Native {
+        constructor(...args) { super(...args); window.lastSocket = this; }
+      };
+      // 設定の読み取りだけを、サーバーの失敗の返事（fail）に差し替える
+      window.failBotSettings = false;
+      WebSocket.prototype.send = function (payload) {
+        const message = typeof payload === 'string' ? JSON.parse(payload) : null;
+        if (window.failBotSettings && message?.args?.op === 'settings.get' && message.args.args?.key === 'botEnabled') {
+          queueMicrotask(() => this.onmessage({ data: JSON.stringify({ kind: 'response', id: message.id, ok: false, error: 'fixture failure' }) }));
+          return;
+        }
+        return send.call(this, payload);
+      };
+    });
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    // つなぎ直しを止められるよう、WS をいったん通す（blocked の間に開く接続は、開く前に閉じる）
+    let blocked = false;
+    let live = null;
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      if (blocked) { void ws.close(); return; }
+      live = ws;
+      ws.connectToServer();
+    });
+    await page.goto(rig.url);
+    await page.locator('#faceChannels').waitFor();
+    await page.waitForFunction(() => window.lastSocket?.readyState === WebSocket.OPEN);
+    await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+    const released = () => page.waitForFunction(() => !document.getElementById('groups').inert
+      && !document.getElementById('channelsBody').inert && !document.getElementById('channelsBody').hasAttribute('aria-busy'));
+    const retry = page.locator('.file-toast.has-action .file-toast-action');
+
+    // 2 回続けて読めない: 一覧は押せるまま戻り、「もう一度」で読み直せる
+    await page.evaluate(() => { window.failBotSettings = true; });
+    await page.locator('#faceChannels').click();
+    await retry.waitFor();
+    await released();
+    await retry.click();
+    await retry.waitFor();
+    await released();
+    await page.evaluate(() => { window.failBotSettings = false; });
+    await retry.click();
+    await page.locator('#faceChannels[aria-pressed="true"]').waitFor();
+    await released();
+    await page.locator('#faceChats').click();
+    await page.locator('#faceChats[aria-pressed="true"]').waitFor();
+    console.log('The side list stays usable when the bot setting cannot be read, and reading can be retried');
+
+    // 切れている間に押す: 一覧は押せるまま戻り、つながったとき（ready）に読み直す
+    blocked = true;
+    live.close();
+    await page.waitForFunction(() => window.lastSocket?.readyState === WebSocket.CLOSED);
+    await page.locator('#faceChannels').click();
+    await retry.waitFor();
+    await released();
+    blocked = false;
+    await page.waitForFunction(() => window.lastSocket?.readyState === WebSocket.OPEN, null, { timeout: 30_000 });
+    await page.locator('body.channels #channelsView').waitFor();
+    await released();
+    assert.equal(await page.locator('#faceChannels[aria-pressed="true"]').count(), 1);
+    await page.waitForFunction(() => window.lastSocket?.readyState === WebSocket.OPEN);
+    assert.deepEqual(errors, []);
+    console.log('The side list stays usable while disconnected and the bot setting is read again on reconnect');
+  } finally { await context.close(); }
+}
+
 const rig = await startRig({ tag: 'channels-navigation' });
 try {
   const failures = [];
@@ -196,7 +271,12 @@ try {
     }
   });
   const scenarios = process.argv.slice(2);
-  for (const name of scenarios.length ? scenarios : ['navigation']) {
+  for (const name of scenarios.length ? scenarios : ['navigation', 'bot-access']) {
+    if (name === 'bot-access') {
+      try { await checkBotAccess(rig); }
+      catch (error) { failures.push(error); console.error('channels bot access:', error); }
+      continue;
+    }
     if (name === 'navigation') {
       reportLoadErrors(rig.page, rig.pageErrors);
       try { await checkNavigation(rig); }

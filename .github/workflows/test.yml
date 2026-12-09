@@ -4,7 +4,7 @@ name: test
 
 on:
   push:
-    branches: [main]
+    branches: [main, integ/stage2]
     # α のリリースのタグ。統合ブランチの commit は main の push の run を持たないので、タグの push でも同じ試験を回し、
     # release の ci-gate がその run（head_branch がタグの名前）を使い回す（docs/release-ci-reuse.md）
     tags: ['alpha-v[0-9]*']
@@ -61,8 +61,8 @@ jobs:
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。
   test:
     needs: decision-ledger
-    # 定期実行の試験は safe-storage-macos と ui-perf（ui-perf-reference・ui-perf-measure を含む）が受け持つ。
-    if: github.event_name != 'schedule'
+    # 定期実行の試験は safe-storage-macos と ui-perf（ui-perf-reference・ui-perf-measure を含む）が受け持つ。PR では重い全部の shard を外し、test-pr の ubuntu の一部だけを走らせる。
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -75,8 +75,8 @@ jobs:
           - { os: ubuntu-latest, node: "24", shard: 1, shards: 2 }
           - { os: ubuntu-latest, node: "24", shard: 2, shards: 2 }
           # Windows は (os, node) を 1 本だけ残す。Windows 固有の経路（パス・ファイルの掴み合い・疑似端末など）を
-          # main の push と PR で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
-          # 発火はリリースのタグ v* のみ）。
+          # push と手動で自動で通すのはこのジョブだけ（evaluation-release.yml も Windows で npm test を回すが、
+          # 発火はリリースのタグ v* のみ）。PR では実行枠の取り合いを避けるため外す。
           # node 24 ではなく下限（22.16）を残す理由: リリースは node 22、開発機は node 24 なので、
           # 下限 × Windows はここを外すとどこでも検証されなくなる。
           # 直近30日の Windows 固有の失敗 4 件は node の版と相関していない（20 が 3、24 が 2）。
@@ -123,6 +123,33 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  # PR の速い検査。ubuntu の 1/2 shard は実測 10〜12 分なので、PR では 1/6 shard 1 本に絞る。
+  # 全 suite は同じ PR が統合ブランチ・main に入った push と、手動の workflow_dispatch で回す。
+  test-pr:
+    needs: decision-ledger
+    if: github.event_name == 'pull_request'
+    name: test-pr
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.16"
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      # test と同じく、落ちた suite だけを 1 回流し直す。worker 2 本は共有ランナーに合わせる。
+      - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --timings temporary/test-timings.json
+      - name: Upload test timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-pr-ubuntu-latest-node22.16-shard1
+          path: temporary/test-timings.json
+          if-no-files-found: warn
+          retention-days: 30
+
   ui:
     needs: decision-ledger
     if: github.event_name != 'schedule'
@@ -149,7 +176,9 @@ jobs:
       - run: node tests/browser/sidebar-rail.mjs
       - run: node tests/browser/plus-host-language.mjs
       - run: node tests/browser/channels-thread-reads.mjs
+      - run: node tests/browser/thread-open-latest.mjs
       - run: node tests/browser/thread-visualize-widen.mjs
+      - run: node tests/browser/visualize-keep-state.mjs
       - name: Open a conversation
         run: |
           log=$(mktemp)
@@ -238,12 +267,14 @@ jobs:
           name: react-ui-shard-${{ strategy.job-index }}
           path: temporary/react-perf/comparison/*.json
 
-  # 判定だけ。測らないので npm ci も Playwright も要らない（判定のスクリプトは node の標準の部品だけを使う）
+  # 速さの比べの判定と、長い返事の重さの検査。判定は測らないので npm ci も Playwright も要らない（判定のスクリプトは node の標準の部品だけを使う）が、
+  # 長い返事の検査（perf:stream-reply）は画面を組んで Chromium で測るので入れる。ジョブの成功は両方が通ったこと（直前の通過版はこの成功で選ぶ）
   ui-perf:
     needs: [decision-ledger, ui-perf-reference, ui-perf-measure]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       # 直前版を git で照らすので、履歴ごと取る
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -253,6 +284,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.16.0'
+          cache: npm
       - name: Collect the shard measurements
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -263,6 +295,14 @@ jobs:
         env:
           PERF_REFERENCE: ${{ needs.ui-perf-reference.outputs.sha }}
         run: npm run compare:web -- "$PERF_REFERENCE" --judge
+      - if: always()
+        run: npm ci
+      - if: always()
+        run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      # 長い返事が流れている間のスマホ幅の重さ。基準の版との比べではなく、直した後の実測から決めた上限（tests/perf/stream-long-reply.mjs の LIMITS）で見る
+      - name: Check long reply streaming on a phone
+        if: always()
+        run: npm run perf:stream-reply
       - name: Upload UI measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -275,7 +315,7 @@ jobs:
   # 暗号化できない環境（Linux で鍵束が無い = basic_text）では平文に切り替えて理由を出すかを見る。ウィンドウは出さない。
   safe-storage:
     needs: decision-ledger
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -335,7 +375,7 @@ jobs:
   # ランナーは管理者なので、全ユーザー向け（HKLM・Program Files）の経路も通る
   windows-revert:
     needs: decision-ledger
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: windows-revert
     runs-on: windows-latest
     timeout-minutes: 20
@@ -366,7 +406,7 @@ jobs:
   # 本物の Pleiad のインストール先・GUID・タスクバーには触れない。ランナーは管理者なので、全ユーザー向け（HKLM・Program Files）の経路も通る
   windows-forward:
     needs: decision-ledger
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: windows-forward
     runs-on: windows-latest
     timeout-minutes: 25
