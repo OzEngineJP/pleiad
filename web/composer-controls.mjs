@@ -505,7 +505,7 @@ function plist(rows, label) {
 const pnote = (text) => el("p", "pnote", text);
 const inHead = (text) => el("div", "chead inlist", text);
 /** 読み込み中の骨組み。quiet なら一言を画面に出さず、読み上げの名前（aria-label）にだけ残す（docs/design-system.md「待ちの文言を出さない」） */
-function skeleton(n, text, quiet = true) {
+export function skeleton(n, text, quiet = true) {
   const box = el("div", "cskel");
   box.setAttribute("role", "status");
   box.setAttribute("aria-busy", "true");

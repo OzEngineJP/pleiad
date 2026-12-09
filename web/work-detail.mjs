@@ -1320,7 +1320,8 @@ export function createClientWorkDetail(dependencies) {
     const stopping = runMark(t("dialog.work.stopping"));
     stopping.setAttribute('role', 'img');
     stopping.setAttribute('aria-label', t("dialog.work.stopping"));
-    button.replaceChildren(stopping);
+    button.textContent = '';
+    button.append(stopping);
     try {
       const result = await dependencies.conversationSupport.stopBackground(sessionId, task.id);
       if (result.stopped === false) throw new Error(t('dialog.work.stopUnconfirmed'));

@@ -12,7 +12,7 @@
 //     ファイルプレビューの「会話で使う」と同じ仕組み）。件数の上限は無い
 import { t } from './i18n.mjs';
 import { el, relTime } from './dom.mjs';
-import { panel } from './composer-controls.mjs';
+import { panel, skeleton } from './composer-controls.mjs';
 import { renderUpload, pickFolder, glyph, FOLDER, formatBytes } from './folder-upload.mjs';
 import { searchTerms, matchesTerms } from './search-terms.mjs';
 import { crumbs, joinPath } from './composer-layout.mjs';
@@ -187,14 +187,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
         for (const name of r.dirs) if (matchesTerms(terms, [name])) rows.push(dirRow(name, joinPath(r.path, name)));
         for (const f of r.files ?? []) if (matchesTerms(terms, [f.name])) rows.push(fileRow(f));
       }
-      if (!r && host.busy) {
-        const skel = el('div', 'cskel');
-        skel.setAttribute('role', 'status');
-        skel.setAttribute('aria-busy', 'true');
-        skel.setAttribute('aria-label', t('chat.attach.host.loading'));
-        for (let i = 0; i < 3; i++) { const bar = el('span', 'cskel-row'); bar.setAttribute('aria-hidden', 'true'); skel.append(bar); }
-        list.replaceChildren(skel);
-      } else list.replaceChildren(...rows);
+      list.replaceChildren(...(!r && host.busy ? [skeleton(3, t('chat.attach.host.loading'))] : rows));
       const empty = r && !(r.dirs.length || r.files?.length);
       note.textContent = !r ? ''
         : terms.length && !rows.length ? t('chat.attach.host.noMatch')
