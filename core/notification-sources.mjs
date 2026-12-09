@@ -12,9 +12,13 @@
 //     permissionSettled({ id, answer, kind })                  … 決着
 //     commandStuck({ sessionId, id })・commandSettled({ sessionId, id }) … 会話が読めないまま戻らないコマンド。あなた待ちとして載せ、終わったら決着させる
 //     observe(event)                                           … channelPost（人以外の @あなた）・channelRead・channelsChanged（アーカイブ）
+//     todoWaits(waits)                                         … ToDo の人の返事待ち（core/todos.mjs の humanWaits の形）に、あなた待ちの行をそろえる。
+//                                                                起動時と ToDo の変更のたびに呼ぶ。呼び出しは順に 1 つずつ流す
 //     sessionRemoved(sessionId)
 import { completionKind, permissionOutcome } from './notifications.mjs';
+import { TODO_WAIT_PREFIX } from './db.mjs';
 import { channelNoticeId } from '../web/view-address.mjs';
+import { todoTitle } from '../web/todo-title.mjs';
 
 const firstLine = (s) => String(s ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
 
@@ -54,6 +58,38 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     const threadId = sb?.threadId ?? null;
     return { sb, meta, actor, channelId, threadId, title: await titleOf(sessionId), ...(await placeOf(channelId, threadId)) };
   }
+
+  /**
+   * ToDo の返事待ちの行をそろえる。1 項目に 1 行（dedupeKey は `todo:<持ち主の種類>:<持ち主の id>:<項目の id>:<載せた時刻>`。
+   * 時刻を除いた頭で項目を突き合わせる。項目の id に ':' は入らない）。
+   * 返事待ちが外れた・終わった・消えた項目の行は 'answered' で決着させ、題が変われば行の題を直す。
+   * 載せる会話は sessionIds の最初（thread はどの会話を開いても同じ一覧）。会話の無い項目（list・足した会話の無い bot）と、隠れた bot の会話は載せない
+   */
+  async function syncTodoWaits(waits) {
+    const baseOf = (key) => key.slice(0, key.lastIndexOf(':'));
+    const open = new Map(inbox.openWaits(TODO_WAIT_PREFIX).map((row) => [baseOf(row.dedupeKey), row]));
+    const want = new Map();
+    for (const w of Array.isArray(waits) ? waits : []) {
+      const sessionId = w?.sessionIds?.[0];
+      if (!sessionId || !w.scope?.kind || !w.scope?.id || !w.id) continue;
+      want.set(`${TODO_WAIT_PREFIX}${w.scope.kind}:${w.scope.id}:${w.id}`, { ...w, sessionId });
+    }
+    for (const [base, row] of open) if (!want.has(base)) inbox.settle(row.dedupeKey, 'answered');
+    for (const [base, w] of want) {
+      const title = todoTitle(w);
+      const row = open.get(base);
+      if (row) { inbox.updateData(row.dedupeKey, { ...row.data, todoTitle: title }); continue; }
+      const place = await sessionPlace(w.sessionId);
+      if (place.sb && hiddenKinds.has(place.sb.kind)) continue;
+      inbox.add({
+        kind: 'wait', dedupeKey: `${base}:${Date.now()}`, sessionId: w.sessionId, channelId: place.channelId, viewing: viewing(w.sessionId),
+        data: { ask: 'todo', todo: w.id, todoScope: { kind: w.scope.kind, id: w.scope.id }, todoTitle: title,
+          threadId: place.threadId, actor: place.actor, title: place.title, channelName: place.channelName, home: place.home, threadTitle: place.threadTitle },
+      });
+    }
+  }
+  let todoChain = Promise.resolve();
+  const todoWaitsGuarded = guard('todo waits', syncTodoWaits);
 
   return {
     completion: guard('completion', async ({ sessionId, outcome, completedAt, uuid = null, channelPost = null }) => {
@@ -111,6 +147,9 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
       if (event?.type === 'channelsChanged' && (event.removed || (event.channel?.archivedAt && event.channel.id))) return inbox.removeChannel(event.removed ?? event.channel.id);
       return null;
     }),
+
+    // 前の呼び出しが終わってから流す（会話の名前を引く間に次の呼び出しが同じ項目の行を二重に載せない）
+    todoWaits: (waits) => { todoChain = todoChain.then(() => todoWaitsGuarded(waits)); return todoChain; },
 
     sessionRemoved: guard('session removed', async (sessionId) => inbox.removeSession(sessionId)),
   };

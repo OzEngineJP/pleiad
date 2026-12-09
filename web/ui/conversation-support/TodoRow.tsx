@@ -6,7 +6,8 @@ type Labels = { answer: string; wakeConfirm: string; wakeBack: string; wakeCance
 
 /**
  * One ToDo row (list) or box (flow): the mark, the title (pressing it opens the item's page), and the small icons on the right
- * (◆ answer in the chat, child conversation, assignee, the AI change badge, deliverables). web/session-todo.mjs fills the parts.
+ * (◆ answer in the chat, child conversation, assignee, the AI change badge, deliverables). In a bot's ToDo the meta line also
+ * names the thread that added the item ("thread title ↗") when it is not the open thread. web/session-todo.mjs fills the parts.
  */
 export function mountTodoRow(root: SurfaceRoot, labels: Labels) {
   flushSync(() => root.render(<>
@@ -24,6 +25,7 @@ export function mountTodoRow(root: SurfaceRoot, labels: Labels) {
         <Button className="td-wake-actions" hidden aria-expanded={false}>
           <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v.01M12 12v.01M12 19v.01" strokeWidth="2.6" /></svg>
         </Button>
+        <Button className="td-origin" hidden />
         <span className="td-wake-menu" hidden>
           <Button className="td-wake-cancel" hidden /><span className="td-wake-confirm" hidden>
             <strong>{labels.wakeConfirm}</strong>

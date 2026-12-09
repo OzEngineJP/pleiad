@@ -89,6 +89,13 @@ export default async function (t) {
     t.ok('humanWaits は終わっていない返事待ちを持ち主ごとに返す（題と本文は読み替えた形）', waits.length === 2
       && waits.some(w => w.scope.id === 's1' && w.title === '題だけの項目' && w.text === '')
       && waits.some(w => w.scope.id === 's2' && w.title === null && w.text === '別の会話の質問'), JSON.stringify(waits));
+    t.ok('humanWaits の sessionIds: 会話の持ち主はその会話', waits.every(w => w.sessionIds.length === 1 && w.sessionIds[0] === w.scope.id), JSON.stringify(waits));
+    store.add({ kind: 'bot', id: 'b1' }, { entries: [{ title: 'bot の質問', humanWaiting: true }], by: user, origin: 'thread-session' });
+    store.add({ kind: 'bot', id: 'b1' }, { entries: [{ title: '足した会話の無い質問', humanWaiting: true }], by: user });
+    const botWaits = store.humanWaits().filter(w => w.scope.kind === 'bot');
+    t.ok('humanWaits の sessionIds: bot の持ち主は足した会話（無ければ空）', botWaits.length === 2
+      && botWaits.find(w => w.title === 'bot の質問')?.sessionIds.join() === 'thread-session'
+      && botWaits.find(w => w.title === '足した会話の無い質問')?.sessionIds.length === 0, JSON.stringify(botWaits));
     store.close();
 
     // ---- 操作（todos.*）: origin は AI なら自分の会話、画面なら開いている会話

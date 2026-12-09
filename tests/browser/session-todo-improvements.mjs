@@ -356,6 +356,9 @@ try {
   assert.equal(await panel(mobileDark).getAttribute('data-view'), 'list');
   assert.equal(await switcher.locator('[data-v="list"]').getAttribute('aria-pressed'), 'true');
   assert.equal(await panel(mobileDark).locator('.td-head').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  // 題は畳むか全部見せるかのどちらか（途中で切れた「T」にしない）
+  const headTitleFits = () => panel(mobileDark).locator('.td-ttl').evaluate(el => !el.offsetParent || el.scrollWidth <= el.clientWidth + 1);
+  assert.equal(await headTitleFits(), true);
   await capture(mobileDark, 'dark-360-first-item-edit');
   await mode(mobileDark, 'flow');
   assert.equal(await panel(mobileDark).getAttribute('data-view'), 'flow');
@@ -372,6 +375,7 @@ try {
   assert.equal(await panel(mobileDark).locator('.td-edge').count(), 0);
   const { items: independent } = await invoke('todos.list', {});
   assert.deepEqual(independent.map(item => item.after), [[], []]);
+  assert.equal(await headTitleFits(), true);
   await capture(mobileDark, 'dark-360-independent-flow');
 
   await mode(mobileDark, 'list');

@@ -687,6 +687,8 @@ export function deletedNativeTable(db) {
 const NOTIFICATION_COLUMNS = 'seq, id, dedupe_key, kind, at, session_id, channel_id, read_at, resolved_at, data';
 /** 続いている状態の行の dedupe_key の頭（core/notifications.mjs の standing） */
 export const STANDING_PREFIX = 'standing:';
+/** ToDo の人の返事待ちの行の dedupe_key の頭（core/notification-sources.mjs の todoWaits。ToDo の表が正本で、再起動で消えない） */
+export const TODO_WAIT_PREFIX = 'todo:';
 const notificationRow = (r) => ({ seq: Number(r.seq), id: r.id, dedupeKey: r.dedupe_key, kind: r.kind, at: r.at, sessionId: r.session_id, channelId: r.channel_id, readAt: r.read_at, resolvedAt: r.resolved_at, data: JSON.parse(r.data) });
 // ---- 入力欄の書きかけ（スレッドの欄）。持ち主（スレッド）ごとに 1 行。ほかの端末でも続きを書ける ----
 export function draftTable(db) {
@@ -824,13 +826,18 @@ export function notificationTable(db) {
     },
     /**
      * 決着していないあなた待ちを全部決着させる（起動時。承認はメモリにしか無く、再起動で消える）。except の dedupeKey の行は残す（付け直すターンの承認）。
-     * 続いている状態の行（dedupe_key が standing: で始まる。手元のファイルが正本で、再起動で消えない）も残す
+     * 続いている状態の行（dedupe_key が standing: で始まる。手元のファイルが正本で、再起動で消えない）と、ToDo の返事待ちの行（todo: で始まる）も残す
      */
     resolveAllWaiting(at, outcome, except = null) {
       const rows = prepared(db, "SELECT id, dedupe_key, data FROM notifications WHERE kind = 'wait' AND resolved_at IS NULL").all()
-        .filter(row => !except?.has(row.dedupe_key) && !row.dedupe_key.startsWith(STANDING_PREFIX));
+        .filter(row => !except?.has(row.dedupe_key) && !row.dedupe_key.startsWith(STANDING_PREFIX) && !row.dedupe_key.startsWith(TODO_WAIT_PREFIX));
       for (const row of rows) prepared(db, 'UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?), data = ? WHERE id = ?').run(at, at, jsonOf({ ...JSON.parse(row.data), outcome }), row.id);
       return rows.length;
+    },
+    /** 決着していないあなた待ちのうち、dedupe_key が prefix で始まる行 */
+    openWaitsByKeyPrefix(prefix) {
+      return prepared(db, `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE kind = 'wait' AND resolved_at IS NULL AND substr(dedupe_key, 1, length(?)) = ? ORDER BY seq`)
+        .all(prefix, prefix).map(notificationRow);
     },
     removeSession(sessionId) { return Number(prepared(db, 'DELETE FROM notifications WHERE session_id = ?').run(sessionId).changes); },
     removeChannel(channelId) { return Number(prepared(db, 'DELETE FROM notifications WHERE channel_id = ?').run(channelId).changes); },

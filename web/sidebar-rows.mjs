@@ -21,6 +21,8 @@ export function sidebarRows(state, visibleRows, hasUnread) {
   for (const s of listed) if (hasUnread(s)) unreadIds.add(s.id);
   // bot のスレッド（channels.threads の索引）。会話に似た行にして、走っている・あなた待ち・未読の印は会話と同じ集合で渡す
   const runningIds = new Set(state.runningIds), waitingIds = new Set(state.waitingIds);
+  // スレッドの行の ◆ の字も会話と同じく分ける。待っている会話が全部「回答待ち」（質問・ToDo の返事待ち）ならそう言う
+  const answerWaitIds = new Set(state.answerWaitIds ?? []);
   const bgWaiting = new Map(state.bgWaiting);
   let sessionsById;
   const workOf = (th) => {
@@ -40,7 +42,11 @@ export function sidebarRows(state, visibleRows, hasUnread) {
     const activity = threadActivity(th, state);
     if (activity.running) runningIds.add(id);
     else if (activity.behind) bgWaiting.set(id, activity.behind);
-    if (activity.waiting) waitingIds.add(id);
+    if (activity.waiting) {
+      waitingIds.add(id);
+      const waits = Object.values(th.sessions ?? {}).filter(sid => sid && state.waitingIds.has(sid));
+      if (waits.length && waits.every(sid => answerWaitIds.has(sid))) answerWaitIds.add(id);
+    }
     if (th.unread) unreadIds.add(id);
     return { id, thread: { channelId: th.channelId, threadId: th.threadId, ...(th.branchOf ? { branch: true } : {}) }, bot: { botId: th.bots?.[0] ?? null, channelId: th.channelId, threadId: th.threadId, kind: 'thread' },
       title: th.title, status: th.status ?? '', lastModified: th.lastAt, stopped: th.stopped, ...workOf(th) };
@@ -52,7 +58,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
     bgWaiting.set(id, bgWaiting.get(s.id));
     return { id, thread: { channelId: s.bot.channelId, threadId: null }, bot: s.bot, lastModified: s.lastModified };
   });
-  return { listed, unreadIds, runningIds, waitingIds, bgWaiting, threadRows, dmRows };
+  return { listed, unreadIds, runningIds, waitingIds, answerWaitIds, bgWaiting, threadRows, dmRows };
 }
 
 export function paintSidebar({
@@ -60,7 +66,7 @@ export function paintSidebar({
   currentId, currentHostId, route, address, runningIds, waitingIds, bgWaiting, chromeWaitIds, answerWaitIds,
   backendLabels, pendingRows, pendingStatuses, schedules,
 }) {
-  const projection = sidebarRows({ sessions, threadIndex, runningIds, waitingIds, bgWaiting }, rows, row => reads.hasUnread(row));
+  const projection = sidebarRows({ sessions, threadIndex, runningIds, waitingIds, answerWaitIds, bgWaiting }, rows, row => reads.hasUnread(row));
   const { listed, unreadIds, threadRows } = projection;
   const selected = route === 'channels'
     ? address?.threadId && `thread:${address.channelId}:${address.threadId}`
@@ -77,7 +83,7 @@ export function paintSidebar({
   }
   side.render(listed, {
     statuses, currentId: selected ?? null, currentHostId: currentHostId ?? 'local', runningIds: projection.runningIds, waitingIds: projection.waitingIds,
-    chromeWaitIds, answerWaitIds, threads: threadRows, dmRows: projection.dmRows, threadsPending: !threadsLoaded, bgWaiting: projection.bgWaiting,
+    chromeWaitIds, answerWaitIds: projection.answerWaitIds, threads: threadRows, dmRows: projection.dmRows, threadsPending: !threadsLoaded, bgWaiting: projection.bgWaiting,
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
     draft: null, backendLabels, pendingRows, pendingStatuses, schedules,

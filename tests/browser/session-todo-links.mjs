@@ -2,6 +2,7 @@
 // 会話の ToDo の「成果物」の一覧（項目の 🔗）で、リンクを押すと開くこと。ファイルは会話の中のファイルのリンクと同じ開き方
 // （右のパネルの Pleiad のページ）、URL は外のブラウザー。
 // Chats はグラフ（flow）・大きく表示・一覧（list）で、Channels のスレッドの ToDo は bot の会話の右のパネルで開くことまで確かめる。
+// 頭の切り替えの「成果物」（項目ごとにまとめた一覧）からも同じに開け、項目の名前でリストのその項目へ移ることも確かめる。
 import { cleanupTestData } from '../lib/test-env.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -71,9 +72,10 @@ try {
     assert.equal(await page.getByRole('tab', { name: reportName }).count(), 0, '押す前は、成果物のページは開いていない');
     return popup;
   }
-  async function pressFile(page, popup, label) {
+  /** menu: 成果物のメニュー（押すと閉じる）。成果物の表示（.td-arts）は閉じない */
+  async function pressFile(page, popup, label, menu = true) {
     await popup.locator('.td-link').filter({ hasText: reportName }).click();
-    await popup.waitFor({ state: 'detached' });
+    if (menu) await popup.waitFor({ state: 'detached' });
     // 会話の中のファイルのリンクと同じに、右のパネルのページのタブで開く。押したあとにそのタブが画面に見えている
     const tab = page.getByRole('tab', { name: reportName });
     await tab.waitFor({ state: 'visible' });
@@ -119,6 +121,43 @@ try {
     }
     console.log(`ToDo のリンクを押すと開く: ${label}`);
   }
+
+  // ---- 頭の切り替えの「成果物」: 成果物のある項目ごとにまとめて並べ、そこから開ける。項目の名前でリストのその項目を光らせる
+  const prUrl = 'https://github.com/example/app/pull/12';
+  await call('todos.add', { sessionId, items: [{ text: '直しを出す', links: [{ kind: 'url', url: prUrl }] }] });
+  async function showArtifacts() {
+    const shown = await showChatTodo('links', false);
+    await shown.panel.locator('.td-arts .ar-group').nth(1).waitFor();
+    assert.equal(await shown.panel.getAttribute('data-view'), 'links');
+    return shown;
+  }
+  {
+    const { page, context, panel } = await showArtifacts();
+    const arts = panel.locator('.td-arts');
+    assert.deepEqual(await arts.locator('.ar-title').allTextContents(), ['調査する', '直しを出す'], '成果物のある項目だけを、項目の順に並べる');
+    assert.equal(await arts.locator('.ar-group').first().locator('.td-link').count(), 2);
+    const pr = arts.locator('.ar-group').nth(1).locator('.td-link');
+    assert.equal(await pr.locator('.nm').textContent(), '#12', 'プルリクエストは名前が無ければ「#番号」');
+    assert.match(await pr.getAttribute('aria-label'), /プルリクエスト/, 'プルリクエストの印と読み上げ');
+    assert.equal(await panel.locator('.td-canvas').isVisible(), false, '成果物の表示ではリストを出さない');
+    assert.equal(await panel.locator('.td-seg [data-v="links"]').getAttribute('aria-pressed'), 'true');
+    await pressFile(page, arts, '成果物の表示', false);
+    await context.close();
+  }
+  {
+    const { context, panel } = await showArtifacts();
+    await pressUrl(context, panel.locator('.td-arts'), '成果物の表示');
+    await context.close();
+  }
+  {
+    const { context, panel } = await showArtifacts();
+    await panel.locator('.td-arts .ar-head').first().click();
+    await panel.locator(`.td-item.flash[data-id="${chatItem}"]`).waitFor();
+    assert.equal(await panel.getAttribute('data-view'), 'list', '項目の名前を押すとリストに切り替える');
+    assert.equal(await panel.locator('.td-arts').count(), 0);
+    await context.close();
+  }
+  console.log('ToDo の成果物の表示: 項目ごとにまとめて開ける・項目の名前でリストへ');
 
   // ---- Channels のスレッドの ToDo（bot の会話の ToDo。開く先はスレッドの会話の右のパネル）
   await call('settings.set', { key: 'botEnabled', value: true });

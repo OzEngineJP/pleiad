@@ -3,7 +3,7 @@ import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
 import { el } from '../dom.mjs';
 import { removeChannelDrafts } from './ch-composer.mjs';
-import { createSessionTodo } from '../session-todo.mjs';
+import { createSessionTodo, originTitle } from '../session-todo.mjs';
 import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
@@ -469,9 +469,12 @@ export function mountClientChannels(ports) {
     todo: (o) => {
       const inst = createSessionTodo({
         mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountPage: mountTodoPage, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
-        // ページの「作った会話」: Chats の会話を開く口と、その題（題の無い会話は空にして既定の文言に任せる）
-        openSession: (sessionId) => nativeNavigation.open({ sessionId }),
-        sessionTitle: (sessionId) => { const title = state.sessions?.find(s => s.id === sessionId)?.title; return title && title !== '(no title)' ? title : ''; },
+        // 作った会話（ページの「作った会話」・bot の行の「スレッド名 ↗」）: bot のスレッドの会話はそのスレッドへ、それ以外は Chats の会話を開く
+        openSession: (sessionId) => {
+          const bot = state.sessions?.find(s => s.id === sessionId)?.bot;
+          return nativeNavigation.open(bot?.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { sessionId });
+        },
+        sessionTitle: (sessionId) => originTitle(state, sessionId),
         ...o,
         invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
         // 要素の無い呼び出しは Chats の今の会話に落ちるので、右クリックのメニューと同じく ToDo が開いている会話を渡す

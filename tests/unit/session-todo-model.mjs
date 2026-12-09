@@ -1,10 +1,12 @@
 // 会話の ToDo の面の計算（web/session-todo-model.mjs）: リストとフローの切り替え・依存の正規化・輪の判定・
-// todos.update の差分・リストとフローの配置（完了の束）・成果物のリンクの名前と場所
+// todos.update の差分・リストとフローの配置（完了の束）・成果物のリンクの名前と場所（プルリクエストの見分け）・
+// 通知から項目を見せる頼みの受け渡し（web/todo-reveal.mjs）
 import assert from 'node:assert/strict';
 import {
   afterMap, isFlowGraph, materialize, topoOrder, normalizeAfter, reaches, kindOf, leaves,
-  changesFor, layoutList, layoutFlow, flowViewport, linkParts, linkInput,
+  changesFor, layoutList, layoutFlow, flowViewport, linkParts, linkInput, pullRequestNumber,
 } from '../../web/session-todo-model.mjs';
+import { requestTodoReveal, peekTodoReveal, takeTodoReveal, onTodoReveal } from '../../web/todo-reveal.mjs';
 
 export const name = 'session-todo-model';
 export const title = '会話の ToDo の面: リスト ⇄ フロー・依存の正規化・輪・更新の差分・配置・完了の束・リンクの名前';
@@ -207,7 +209,35 @@ export default async function (t) {
   assert.deepEqual(linkParts({ kind: 'dir', path: 'C:\\work\\out\\' }), { name: 'out', where: 'C:\\work' });
   assert.deepEqual(linkParts({ kind: 'url', url: 'https://example.com/a/b' }), { name: 'example.com/a/b', where: '' });
   assert.deepEqual(linkParts({ kind: 'url', url: 'https://example.com/a', title: 'PR' }), { name: 'PR', where: 'example.com' });
+  assert.deepEqual(linkParts({ kind: 'url', url: 'https://github.com/example/app/pull/12?w=1#r' }), { kind: 'pr', name: '#12', where: 'github.com/example/app/pull/12' });
+  assert.deepEqual(linkParts({ kind: 'url', url: 'https://github.com/example/app/pull/12/files', title: '直し' }), { kind: 'pr', name: '直し', where: 'github.com/example/app/pull/12/files' });
+  assert.equal(pullRequestNumber('https://github.com/example/app/pulls'), '', 'PR の一覧は PR ではない');
+  assert.equal(pullRequestNumber('https://gitlab.com/example/app/pull/3'), '', 'github.com だけを見分ける');
+  assert.equal(pullRequestNumber('https://github.com/example/app/issues/3'), '');
+  t.ok('GitHub のプルリクエストの URL は kind: pr、名前が無ければ「#番号」', true);
   assert.deepEqual(linkInput('  https://example.com '), { url: 'https://example.com' });
   assert.deepEqual(linkInput('D:/a.txt'), { path: 'D:/a.txt' });
   t.ok('リンクは名前と場所に分け、入力は URL かパスに振り分ける', true);
+
+  // 通知の ToDo の行から、開いた先の ToDo へ項目を見せてもらう受け渡し（web/todo-reveal.mjs）
+  let heard = 0;
+  const off = onTodoReveal(() => { heard++; });
+  requestTodoReveal({ itemId: '' });
+  assert.equal(peekTodoReveal(), null, '項目の無い頼みは置かない');
+  requestTodoReveal({ itemId: 'todo_a', scope: { kind: 'bot', id: 'b1' }, sessionId: 's1' });
+  const asked = peekTodoReveal();
+  assert.deepEqual({ itemId: asked.itemId, scope: asked.scope, sessionId: asked.sessionId }, { itemId: 'todo_a', scope: { kind: 'bot', id: 'b1' }, sessionId: 's1' });
+  assert.equal(heard, 1, '頼みが来たら知らせる');
+  takeTodoReveal({ ...asked });
+  assert.equal(peekTodoReveal(), asked, '別の頼みを渡しても消さない');
+  takeTodoReveal(asked);
+  assert.equal(peekTodoReveal(), null, '拾った頼みは消える');
+  requestTodoReveal({ itemId: 'todo_b' });
+  peekTodoReveal().at -= 16_000;
+  assert.equal(peekTodoReveal(), null, '拾われないまま古くなった頼みは捨てる');
+  off();
+  requestTodoReveal({ itemId: 'todo_c' });
+  assert.equal(heard, 2, '外した後は知らせない');
+  takeTodoReveal(peekTodoReveal());
+  t.ok('通知から ToDo の項目を見せる頼み: 置く・知らせる・拾うと消える・古い頼みは捨てる', true);
 }

@@ -123,8 +123,9 @@ export function mountTodoRow(host: HTMLElement, labels: Parameters<typeof presen
   return presentTodoRow(createRoot(host), labels);
 }
 
+/** The ToDo head and its portals; the deliverables view (drawn with the returned renderArtifacts) goes at the end of `arts` (the ToDo body). */
 export function mountTodoControls(host: HTMLElement, hosts: Parameters<typeof presentTodoControls>[1], t: Parameters<typeof presentTodoControls>[2]) {
-  presentTodoControls(createRoot(host), hosts, t);
+  return { renderArtifacts: presentTodoControls(createRoot(host), hosts, t) };
 }
 
 export function createTodoMenu(host: HTMLElement, onClose: () => void) {

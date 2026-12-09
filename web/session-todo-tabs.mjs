@@ -153,6 +153,17 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     activate(bot, { record: false });
   }
 
+  /**
+   * 通知から ToDo の項目へ飛ぶとき、その項目のあるタブへ切り替える。botId があれば bot のタブ、無ければ会話のタブ。
+   * そのタブが無い・もう出ているときは false（切り替えて読み直すときだけ true）
+   */
+  function showOwnTab(botId) {
+    const ref = botId ? (bot?.id === botId ? bot : null) : (directBotMode ? null : conversation);
+    if (!ref || active === ref) return false;
+    activate(ref, { record: false });
+    return true;
+  }
+
   function closeChooser(focus = true) {
     if (!mode) return false;
     mode = ''; chooserEpoch++;
@@ -410,5 +421,5 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     if (mode === 'board' || mode === 'add') showChooser(mode);
   }
 
-  return { bar, panel, chooser, load, loadBot, closeChooser, refresh, plusStatus };
+  return { bar, panel, chooser, load, loadBot, showOwnTab, closeChooser, refresh, plusStatus };
 }

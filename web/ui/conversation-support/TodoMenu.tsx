@@ -26,7 +26,10 @@ export function TodoMark({ kind }: { kind: string }) {
   return <svg viewBox="0 0 16 16" aria-hidden="true"><circle className={kind === 'wait' ? 'dotted' : undefined} cx="8" cy="8" r="6" /></svg>;
 }
 
+/** `pr` is a GitHub pull request URL (told apart from the URL; the same shape as prIcon in web/icons.mjs). */
 export function LinkIcon({ kind }: { kind: string }) {
+  if (kind === 'pr') return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.75" cy="5.4" r="2.4" /><circle cx="6.75" cy="18.6" r="2.4" />
+    <circle cx="17.25" cy="18.6" r="2.4" /><path d="M6.75 7.8v8.4M17.25 16.2v-5.85c0-1.95-1.2-3.15-3.15-3.15h-1.8M14.4 4.65 12 7.05l2.4 2.4" /></svg>;
   if (kind === 'url') return <svg viewBox="0 0 16 16" style={{ strokeWidth: 1.1 }} aria-hidden="true"><circle cx="8" cy="8" r="6" />
     <path d="M2 8h12M8 2c-1.8 1.8-1.8 10.2 0 12M8 2c1.8 1.8 1.8 10.2 0 12" /></svg>;
   return <svg viewBox="0 0 24 24" aria-hidden="true">{kind === 'dir'

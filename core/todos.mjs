@@ -417,11 +417,27 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
 
     /**
      * 人の返事待ち（項目に付けた humanWaiting。委譲の承認待ちは含まない）で、まだ終わっていない項目を、持ち主をまたいで
-     * （サーバーが起動時と変更のたびに、横の帯・通知の印を決めるのに使う）。読むだけ
+     * （サーバーが起動時と変更のたびに、横の帯・通知の印を決めるのに使う）。読むだけ。
+     * sessionIds: その項目を見せる会話（session はその会話、thread は同じ bot・スレッドの会話すべて、bot は足した会話があればそれ。list は無し）
      */
     humanWaits() {
-      return open().humanWaiting().map(fromStored).map(t => ({ scope: t.scope, id: t.id, title: t.title, text: t.text, status: t.status,
-        origin: t.external?.origin ?? null, updatedAt: t.updatedAt ?? null }));
+      const members = new Map();
+      const sessionsOf = (scope, origin) => {
+        if (scope.kind === 'session') return [scope.id];
+        if (scope.kind === 'thread') {
+          if (!members.has(scope.id)) {
+            const parsed = parseThreadTodoScope(scope.id);
+            members.set(scope.id, parsed ? open().threadSessions(parsed.botId, parsed.threadId) : []);
+          }
+          return members.get(scope.id);
+        }
+        if (scope.kind === 'bot' && typeof origin?.sessionId === 'string' && origin.sessionId) return [origin.sessionId];
+        return [];
+      };
+      return open().humanWaiting().map(fromStored).map(t => {
+        const origin = t.external?.origin ?? null;
+        return { scope: t.scope, id: t.id, title: t.title, text: t.text, status: t.status, origin, updatedAt: t.updatedAt ?? null, sessionIds: sessionsOf(t.scope, origin) };
+      });
     },
 
     /** DB の接続を離す（テストの後片付け） */

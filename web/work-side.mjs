@@ -12,8 +12,9 @@ import { motionDuration } from "./branch-view.mjs";
 import { t } from "./i18n.mjs";
 import { shortcutLabel } from "./keyboard.mjs";
 import { workStop } from "./work-stop.mjs";
-import { createSessionTodo } from "./session-todo.mjs";
+import { createSessionTodo, originTitle } from "./session-todo.mjs";
 import { openExternalLink } from "./link-open.mjs";
+import { todoWaitShown } from "./work-status.mjs";
 // 作業のダイアログ（#workDialog）の一覧の開け閉め。メインの脇の決まり（web/client.mjs の「脇の開閉」・web/file-preview.css の
 // 761〜1150px で脇を畳む決まり）に合わせ、違いはモーダルが 0 ではなく 52px のレールを残すこと（docs/design-system.md「バックグラウンド」）。
 //   ・広さの決まり（RAIL・LIST・CONV_MIN・自動で畳む幅）と、右の欄の幅の式はこのファイルが持つ（web/file-preview.mjs も使う）。
@@ -609,6 +610,7 @@ export function createClientWorkSupport(dependencies) {
       host: document.querySelector('body > main'), header: document.querySelector('body > main > header.top'), entry: dependencies.$('todoEntry'), narrow: dependencies.navNarrow,
       moreButton: dependencies.$('sessionMore'), invoke: dependencies.conversationSupport.invoke, login: dependencies.conversationSupport.plusLogin, notify, labelOf: dependencies.labelOf, logo: (backend) => backendLogo(backend, ''),
       presentEntry: patch => dependencies.updateHeaderEntry('todo', patch),
+      waitMark: sessionId => todoWaitShown(dependencies.state, sessionId),
       openTask: taskId => { sessionTodo.close(); openWork(`t:${taskId}`); },
       // ◆ 会話で答える: 項目を作った会話（無ければ今の会話）の入力欄へ
       answer: (item) => {
@@ -617,10 +619,7 @@ export function createClientWorkSupport(dependencies) {
         dependencies.$('prompt').focus({ preventScroll: true });
       },
       openSession: sessionId => dependencies.select(sessionId),
-      sessionTitle: (sessionId) => {
-        const title = dependencies.state.sessions?.find(s => s.id === sessionId)?.title;
-        return title && title !== '(no title)' ? title : '';
-      },
+      sessionTitle: (sessionId) => originTitle(dependencies.state, sessionId),
       openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : dependencies.filePreview.open({ path: link.path, line: null }, null)),
       linkMenu: (x, y, link, missing) => dependencies.filePreview.menu(x, y, { path: link.path, kind: link.kind === 'dir' ? 'directory' : 'file', sessionId: dependencies.state.current, missing }),
       onChange: () => dependencies.paintMoreEntry(),
