@@ -134,12 +134,12 @@ function ScopedDelegation({ Body, invoke, folderList = [{ id: 'D:/work/a', path:
   </ScopedSection>;
 }
 
-async function mount(server: Server, options: { scope?: ReturnType<typeof createLayers>['invoke']; waitLoaded?: boolean } = {}) {
+async function mount(server: Server, options: { scope?: ReturnType<typeof createLayers>['invoke']; waitLoaded?: boolean; models?: Record<string, Json> } = {}) {
   const unsubscribe = vi.fn();
   const showMenu = vi.fn((..._args: unknown[]) => () => {});
   const loadEfforts = vi.fn(async (args: Json) => args.model === 'haiku' ? {}
     : { '': { resolvesTo: 'low' }, low: {}, medium: {}, high: {}, max: {} });
-  const modelsOf = vi.fn(async (backend: string) => clone(MODELS[backend] ?? {}));
+  const modelsOf = vi.fn(async (backend: string) => clone((options.models ?? MODELS)[backend] ?? {}));
   const openAccount = vi.fn();
   const source = {
     operations: createDelegationPageOperations({ request: server.request, subscribe: () => unsubscribe }),
@@ -311,6 +311,25 @@ test('a candidate slider reads the model levels with the working folder, saves a
   fireEvent.keyDown(slider()!, { key: 'Home' });
   await waitFor(() => expect(server.sent.at(-1)).toEqual({ efforts: null }));
   expect(server.stored.efforts).toEqual(DEFAULTS.efforts);
+});
+
+test('levels that arrive strongest-first (Grok) still draw bars that rise to the right: the rightmost bar is the strongest level', async () => {
+  const server = createServer();
+  const models = { ...MODELS, claude: { ...MODELS.claude, sonnet: { label: 'Sonnet', efforts: ['xhigh', 'high', 'medium', 'low'], defaultEffort: 'high' } } };
+  await mount(server, { models });
+  fireEvent.click(chipAt(0));
+  const slider = () => document.querySelector<HTMLElement>('.rt-picker .eslider');
+  await waitFor(() => expect(slider()).not.toBeNull());
+  const bars = [...slider()!.children] as HTMLElement[];
+  expect(bars).toHaveLength(4);
+  const heights = bars.map(bar => Number.parseInt(bar.style.getPropertyValue('--h'), 10));
+  expect(heights).toEqual([...heights].sort((a, b) => a - b));
+  // 今の段（この難しさの既定の low）は左端。左端だけ塗り、既定の点もそこに付く（強い順のまま描くと 4 本とも塗られて、点は右端に付いていた）
+  expect(bars.map(bar => bar.classList.contains('on'))).toEqual([true, false, false, false]);
+  expect(bars.map(bar => bar.classList.contains('def'))).toEqual([true, false, false, false]);
+  expect(slider()!.getAttribute('aria-valuetext')).toBe('low');
+  fireEvent.keyDown(slider()!, { key: 'End' });
+  await waitFor(() => expect(server.stored.efforts.t1['claude:sonnet']).toBe('xhigh'));
 });
 
 test('a model without adjustable levels offers no slider', async () => {
