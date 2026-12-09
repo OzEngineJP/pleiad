@@ -6,7 +6,7 @@
    - 入力欄の札（.ref-mini）: 画像・ファイルの札（.md-att-up）の中身を、送った人・場所・本文の頭にしたもの */
 .msg-link svg.i{width:1.05em;height:1.05em;vertical-align:-.17em;margin-right:.2em}
 .msg-link-name{overflow-wrap:anywhere}
-.msg-link-name.ld{display:inline-block;width:6em;height:.8em;vertical-align:-.04em;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-1) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think 1.6s var(--ease-organic) infinite}
+.msg-link-name.ld{display:inline-block;width:6em;height:.8em;vertical-align:-.04em;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-1) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
 
 .msg-refs{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin:8px 0;white-space:normal}
 .msg-refs:last-child{margin-bottom:2px}
@@ -64,7 +64,7 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 .ref-host{margin-left:auto;padding-left:8px;min-width:0;flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* 読み込み途中: 流れる棒（.cskel-row・.history-line と同じ流れ） */
-.ref-bar{display:block;height:10px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-1) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think 1.6s var(--ease-organic) infinite}
+.ref-bar{display:block;height:10px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-1) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
 .ref-bar.c{width:20px;height:20px;flex:none}
 .msg-ref.ld{cursor:default}
 .msg-ref.ld .ref-head .ref-bar:not(.c){width:5em}

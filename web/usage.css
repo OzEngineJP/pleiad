@@ -57,7 +57,7 @@
 .usage-pop-head .when{margin-left:auto;font-size:var(--fs-xs);color:var(--ink-weak)}
 .usage-pop-head .rf{position:relative;display:grid;place-items:center;min-width:28px;min-height:28px;background:transparent;color:var(--ink-blue);cursor:pointer;padding:0 4px;border-radius:var(--r-pill)}
 .usage-pop-head .rf::before{content:"";position:absolute;inset:-4px}
-.usage-refresh-icon{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;animation:usage-refresh 900ms linear infinite}
+.usage-refresh-icon{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;animation:usage-refresh var(--dur-spin) linear infinite}
 @keyframes usage-refresh{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.usage-refresh-icon{animation:none}.usage-bar i{transition:none}}
 .usage-pop-head .rf:hover{background:var(--surface-1)}
@@ -111,7 +111,7 @@
 .usage-status{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .usage-status a,.usage-retry{color:var(--ink-blue)}
 .usage-retry{background:transparent;min-height:36px;padding:0;cursor:pointer;font:inherit}
-.usage-pop:not([hidden]){animation:usage-pop-in 240ms cubic-bezier(.2,.7,.2,1)}
+.usage-pop:not([hidden]){animation:usage-pop-in var(--dur) var(--ease-out)}
 @keyframes usage-pop-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.usage-pop:not([hidden]){animation:none}.usage-chip .usage-mini i{transition:none}}
 

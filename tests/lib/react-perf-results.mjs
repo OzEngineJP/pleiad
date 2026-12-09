@@ -172,3 +172,43 @@ export function compareResults(baselines, previous, candidates, calibration, cal
     bundles, checks, failures,
   };
 }
+
+// compare:web を CI で並べて測るときの分け方（scripts/compare-react-perf.mjs の --shard k/n と --judge）。
+// 分ける単位は block。1 つの block で基準・直前版・候補・較正を 1 回ずつ測る。どの block も中身が同じで、CI の実測では 1 つ 約 4〜5 分。
+// 操作（起動・会話を開く・送る…）は 1 つのブラウザーで続けて流す 1 本の流れなので、操作では分けない。
+// shard k は block k, k+n, k+2n, … を受け持つ。6 つを 3 つに分けると {1,4}・{2,5}・{3,6} になり、
+// どの shard も揺れ幅を見る前半（1〜3）と後半（4〜6）から 1 つずつ、奇数（基準が先）と偶数（較正が先）の並びも 1 つずつ持つ。
+export function parseShard(text) {
+  const match = /^(\d+)\/(\d+)$/.exec(String(text ?? ''));
+  assert(match, `--shard expects k/n, such as 1/3 (got ${JSON.stringify(text)})`);
+  const shard = { index: Number(match[1]), count: Number(match[2]) };
+  assert(shard.count >= 1 && shard.index >= 1 && shard.index <= shard.count, `--shard ${text}: k must be between 1 and n`);
+  return shard;
+}
+
+// shard が受け持つ block の番号（1 から）。block の数を割り切れない n は、shard の重さがそろわないので受け付けない。
+export function shardBlocks({ index, count }, blocks) {
+  assert(Number.isInteger(blocks) && blocks > 0 && blocks % count === 0, `${blocks} blocks cannot be split evenly into ${count} shards`);
+  return Array.from({ length: blocks / count }, (_, offset) => index + offset * count);
+}
+
+// 判定の前に、集めた shard の印（shard-k.json）がそろっているかを確かめる。
+// 1..n が 1 つずつあり、全部の block がちょうど 1 回ずつ測られ、同じ版・同じ条件で測っていること。そろった条件を返す。
+const shardSettings = ['shards', 'baseline', 'reference', 'candidate', 'sameVersion', 'calibration', 'iterations'];
+export function assertCompleteShards(manifests, blocks) {
+  assert(manifests.length > 0, 'no shard measurements (shard-*.json) were found');
+  const [first] = manifests;
+  for (const manifest of manifests) {
+    for (const key of shardSettings) assert.deepEqual(manifest[key], first[key], `shard ${manifest.shard}/${manifest.shards} was measured with a different ${key}`);
+  }
+  const count = first.shards;
+  for (let index = 1; index <= count; index++) {
+    const same = manifests.filter(manifest => manifest.shard === index);
+    assert(same.length === 1, `shard ${index}/${count} is ${same.length ? 'duplicated' : 'missing'}`);
+    assert.deepEqual(same[0].blocks, shardBlocks({ index, count }, blocks), `shard ${index}/${count} measured unexpected blocks`);
+  }
+  assert.equal(manifests.length, count, `expected ${count} shards, found ${manifests.length}`);
+  const measured = manifests.flatMap(manifest => manifest.blocks).sort((a, b) => a - b);
+  assert.deepEqual(measured, Array.from({ length: blocks }, (_, index) => index + 1), 'the shards do not cover every block exactly once');
+  return Object.fromEntries(shardSettings.map(key => [key, first[key]]));
+}

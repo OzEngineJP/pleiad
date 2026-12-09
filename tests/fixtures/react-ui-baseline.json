@@ -448,7 +448,7 @@
     "web/model-switch.mjs control button": 3,
     "web/model-switch.mjs dom el": 17,
     "web/model-switch.mjs dom innerHTML": 1,
-    "web/motion.mjs dom document.documentElement": 2,
+    "web/motion.mjs dom document.documentElement": 1,
     "web/notify-settings.mjs command injected": 1,
     "web/notify-settings.mjs control button": 1,
     "web/notify-settings.mjs control switch": 1,

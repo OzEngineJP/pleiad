@@ -30,13 +30,18 @@ const parseSeconds = (text) => {
   const number = parseFloat(value);
   return value.endsWith('ms') ? number / 1000 : number;
 };
+/** 画面の根の計算済みスタイル（トークンを読む唯一の入口。DOM が無い試験では null） */
+function rootStyle() {
+  try {
+    const root = typeof document !== 'undefined' ? document.documentElement : null;
+    return root && typeof getComputedStyle === 'function' ? getComputedStyle(root) : null;
+  } catch { return null; }
+}
 /** ばねの値（{ response 秒, bounce }）。tokens.css の変数を読み、無ければ既定の値 */
 export function springPreset(name = 'smooth') {
   const fallback = SPRING_DEFAULTS[name] ?? SPRING_DEFAULTS.smooth;
   if (typeof name === 'object' && name) return { response: name.response ?? fallback.response, bounce: name.bounce ?? fallback.bounce };
-  let style = null;
-  try { style = typeof getComputedStyle === 'function' && typeof document !== 'undefined' && document.documentElement ? getComputedStyle(document.documentElement) : null; }
-  catch { style = null; }
+  const style = rootStyle();
   const read = (key) => (typeof style?.getPropertyValue === 'function' ? style.getPropertyValue(`--spring-${name}-${key}`) : '');
   const response = parseSeconds(read('response')), bounce = parseFloat(String(read('bounce') ?? '').trim());
   return {
@@ -93,6 +98,117 @@ export const motionClock = Object.freeze({
   finishAll,
   get moving() { return live.size; },
 });
+
+// ---- 切り替え（出す・隠す・ダイアログの開閉・中身の入れ替え。Issue #184 段 2） ----
+// 切り替えの動きはここを通す。口の外で hidden・dialog.showModal() / close()・style.display を直接替えない（tests/lint-motion.mjs が数える）。
+// - 長さと曲線は tokens.css の --dur・--dur-fast・--ease-out を読む（読めなければ同じ値の既定）
+// - 動きを減らす設定と、animate の無い環境（試験の DOM の身代わり）では、動かさずにその場で切り替える
+// - 同じ部品を付け外ししない。出す・隠すは hidden と opacity / transform だけを替え、途中で逆向きにしたら今の見た目から返す
+// - 返す Promise は切り替えが終わった（または別の切り替えに替わった）ら解ける。待たなくてよい
+export const SWITCH_DEFAULTS = Object.freeze({ dur: 240, fast: 120, ease: 'cubic-bezier(.2,.7,.2,1)' });
+
+function rootToken(name) {
+  try { return String(rootStyle()?.getPropertyValue?.(name) ?? '').trim(); } catch { return ''; }
+}
+/** 切り替えの長さ（ミリ秒）と曲線。'dur'（開閉・出現）か 'fast'（ホバー級）。 */
+export function switchTiming(kind = 'dur') {
+  const seconds = parseSeconds(rootToken(kind === 'fast' ? '--dur-fast' : '--dur'));
+  const duration = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : SWITCH_DEFAULTS[kind === 'fast' ? 'fast' : 'dur'];
+  return { duration, easing: rootToken('--ease-out') || SWITCH_DEFAULTS.ease };
+}
+
+const playing = new WeakMap(); // 部品 → 今動いている切り替えの Animation
+// まだ文書に付いていない部品（作った直後）は動かさない（見えていないので、その場で状態を決めるだけ）
+const canAnimate = (el) => !reducedMotion() && typeof el?.animate === 'function' && el.isConnected !== false;
+const currentOpacity = (el) => {
+  try { const value = parseFloat(getComputedStyle(el).opacity); return Number.isFinite(value) ? value : null; } catch { return null; }
+};
+/** el の動いている切り替えを外す。外す直前の opacity を返す（途中から逆向きにするため）。 */
+function interrupt(el) {
+  const running = playing.get(el);
+  if (!running) return null;
+  const opacity = currentOpacity(el);
+  playing.delete(el);
+  try { running.cancel(); } catch { /* 外せなくても次の動きで置き換わる */ }
+  return opacity;
+}
+/** frames を 1 本流す。終わったら done() を呼ぶ（別の切り替えに替わったときは呼ばない）。Promise は終わり・替わりで解ける。 */
+function play(el, frames, timing, done, options = {}) {
+  let animation;
+  try { animation = el.animate(frames, { ...timing, fill: 'none', ...options }); } catch { animation = null; }
+  if (!animation) { done?.(); return Promise.resolve(false); }
+  if (!options.pseudoElement) playing.set(el, animation);
+  return Promise.resolve(animation.finished).then(
+    () => { if (options.pseudoElement || playing.get(el) === animation) { if (!options.pseudoElement) playing.delete(el); done?.(); } return true; },
+    () => false);
+}
+const rise = (from) => [{ opacity: from, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }];
+const fall = (from) => [{ opacity: from, transform: 'none' }, { opacity: 0, transform: 'translateY(4px)' }];
+
+/** 出す。hidden を外して、薄いところから現れる。 */
+export function show(el, { kind = 'dur' } = {}) {
+  if (!el) return Promise.resolve(false);
+  const from = interrupt(el);
+  el.hidden = false;
+  if (!canAnimate(el)) return Promise.resolve(false);
+  return play(el, rise(from ?? 0), switchTiming(kind));
+}
+/** 隠す。薄くなって、終わってから hidden にする（remove: true なら取り除く）。 */
+export function hide(el, { kind = 'dur', remove = false } = {}) {
+  if (!el) return Promise.resolve(false);
+  const finish = () => { if (remove) el.remove?.(); else el.hidden = true; };
+  if (el.hidden && !playing.has(el)) { if (remove) el.remove?.(); return Promise.resolve(false); }
+  const from = interrupt(el);
+  if (!canAnimate(el)) { finish(); return Promise.resolve(false); }
+  return play(el, fall(from ?? 1), switchTiming(kind), finish);
+}
+/** 出し隠しを真偽で切り替える口（hidden = !on の置き換え）。 */
+export function setShown(el, on, options) { return on ? show(el, options) : hide(el, options); }
+
+const exchanges = new WeakMap(); // 部品 → 最後に始めた入れ替え（古い入れ替えが後から出さないための印）
+/** 入れ替える。出ているものを先に薄くして隠し、終わってから、入れるものを出す（同じ場所で重ならない）。途中で逆向きにしたら古い方は出さない。 */
+export function exchange(outgoing, incoming, { kind = 'fast' } = {}) {
+  const outs = [outgoing].flat().filter(Boolean), ins = [incoming].flat().filter(Boolean);
+  const mine = {};
+  for (const el of [...outs, ...ins]) exchanges.set(el, mine);
+  const waits = outs.map(el => hide(el, { kind }));
+  const enter = () => (ins.every(el => exchanges.get(el) === mine) ? Promise.all(ins.map(el => show(el, { kind }))).then(() => true) : Promise.resolve(false));
+  // 動かさずに隠れた（動きを減らす設定・animate が無い・付く前）ときは、待たずにその場で入れ替える
+  return outs.some(el => playing.has(el)) ? Promise.all(waits).then(enter) : enter();
+}
+
+/** ダイアログを開く。modal は showModal、そうでなければ show。背景（::backdrop）も一緒に現れる。 */
+export function openDialog(dialog, { modal = true } = {}) {
+  if (!dialog) return Promise.resolve(false);
+  const from = interrupt(dialog);
+  if (!dialog.open) { if (modal && typeof dialog.showModal === 'function') dialog.showModal(); else dialog.show?.(); }
+  if (!canAnimate(dialog)) return Promise.resolve(false);
+  const timing = switchTiming('dur');
+  if (modal) play(dialog, [{ opacity: 0 }, { opacity: 1 }], timing, null, { pseudoElement: '::backdrop' });
+  return play(dialog, [{ opacity: from ?? 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], timing);
+}
+/** ダイアログを閉じる。薄くなって、終わってから close(returnValue)。 */
+export function closeDialog(dialog, returnValue) {
+  if (!dialog) return Promise.resolve(false);
+  const finish = () => { if (dialog.open) dialog.close(returnValue); };
+  if (!dialog.open && !playing.has(dialog)) return Promise.resolve(false);
+  const from = interrupt(dialog);
+  if (!canAnimate(dialog)) { finish(); return Promise.resolve(false); }
+  const timing = switchTiming('dur');
+  play(dialog, [{ opacity: 1 }, { opacity: 0 }], timing, null, { pseudoElement: '::backdrop' });
+  return play(dialog, [{ opacity: from ?? 1, transform: 'none' }, { opacity: 0, transform: 'translateY(8px)' }], timing, finish);
+}
+
+/** 中身を入れ替える。同じ部品のまま、薄くなって update() で中身を替え、戻る（付け外ししない）。update が Promise なら待つ。 */
+export async function swap(el, update, { kind = 'fast' } = {}) {
+  if (!el || !canAnimate(el)) { await update?.(); return false; }
+  const timing = switchTiming(kind);
+  const from = interrupt(el);
+  await play(el, [{ opacity: from ?? 1 }, { opacity: 0 }], timing);
+  await update?.();
+  await play(el, [{ opacity: 0 }, { opacity: 1 }], timing);
+  return true;
+}
 
 /**
  * ばね 1 本。onUpdate(value) は値が変わるたびに呼ぶ。epsilon は「止まった」とみなすずれ（値の単位）。

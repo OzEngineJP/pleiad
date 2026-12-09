@@ -21,8 +21,9 @@ export const BRANCH = 'main';
 // test.yml が main の push で必ず回すジョブ。shard に分けた npm test と safe-storage の全部が success のときだけ走る test-summary 1 つにまとめてある
 // （shard の数や matrix を変えても、ここは変えずに済む。tests/unit/release-ci-gate.mjs が、test-summary の needs が push で回るほかのジョブ全部であることを突き合わせる）
 export const REQUIRED_JOBS = Object.freeze(['test-summary']);
-// test.yml にあって、main の push では if で飛ばすジョブ（定期・手動だけと、PR だけの test-pr）。skipped でよいのはこれだけ
-export const SKIPPED_ON_PUSH = Object.freeze(['safe-storage-macos', 'ui-perf', 'ui-thread-deck', 'test-pr']);
+// test.yml にあって、main の push では if で飛ばすジョブ（定期・手動だけと、PR だけの test-pr）。skipped でよいのはこれだけ。
+// 名前は GitHub の API に出るジョブの名前（name か id）。matrix のジョブは、飛ばすと name の式を展開しないまま残るので、式を入れない名前にしてある（ui-perf-measure）
+export const SKIPPED_ON_PUSH = Object.freeze(['safe-storage-macos', 'ui-perf', 'ui-perf-measure', 'ui-perf-reference', 'ui-thread-deck', 'test-pr']);
 // main が赤いとみなす結論。これがあれば、ほかの run が成功していても公開しない
 const RED = new Set(['failure', 'timed_out', 'action_required', 'startup_failure']);
 
