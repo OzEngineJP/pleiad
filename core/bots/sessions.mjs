@@ -40,8 +40,10 @@ import { isThreadOrDmConversation, isChannelThreadConversation } from '../channe
  * bot の名前・本人の人格・操作の要点。区切りは空行 1 つ、末尾の改行なし。
  * session … 会話の sidecar（bot）。予約（brain.wakeAdd）を作れない会話（スレッドの無い試し実行・心拍など。isThreadOrDmConversation）には予約の案内を入れない（#237）。
  *   ルーティンが立てたスレッドの会話は、人が立てたスレッドと同じに案内する。省くと案内を入れる
+ * origin … 今のサーバーの住所（http://127.0.0.1:7420 など）。投稿へのリンクの案内に埋める。無ければ（取れないとき）その 1 行ごと出さない。
+ *   同じサーバー（住所）の間は毎ターン同じバイト列のまま。住所が変わる（再起動でポートが替わる）ときだけ変わる
  */
-export function botInstructions(bot, locale, { session } = {}) {
+export function botInstructions(bot, locale, { session, origin = null } = {}) {
   const persona = bot?.plain ? '' : String(bot?.persona ?? '').replace(/\r\n/g, '\n').trim();
   return [
     // 組み込みの bot（bot なし）は名前・人格を持たない。チャンネルのスレッドで人と直接話すエージェントとして書く
@@ -55,6 +57,8 @@ export function botInstructions(bot, locale, { session } = {}) {
     agentT(locale, 'guide.bot.silent'),
     // 自分の投稿へのリアクションは reaction の包みで届き、人のリアクションは絵文字・投稿の中身によらず起こす（返すか黙るかは bot が決める。bot・AI のものは起こさず次に渡す）
     agentT(locale, 'guide.bot.reaction'),
+    // 前の投稿を人に見てほしいときのリンク。住所（origin）は Pleiad が今のサーバーのもので埋める（AI に推測させない）。取れないとき・投稿の無い会話（心拍・学習など）では出さない
+    origin && !(session != null && !isThreadOrDmConversation(session)) ? agentT(locale, 'guide.bot.msgLink', { origin }) : null,
     // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない
     bot?.plain || (session != null && !isThreadOrDmConversation(session)) ? null : agentT(locale, 'guide.bot.wake'),
     // 同じ bot がほかのスレッドでも同じ共有リポジトリの main を使う。作業途中のコミットは main に積まず、worktree で進める
@@ -272,12 +276,14 @@ export async function botTurnSetup({ host, bots, turn }) {
   const modeEntry = backend?.modes?.()[meta.mode ?? bot.mode];
   const locale = turn.agentLocale ?? meta.agentLocale ?? host.currentLocale?.() ?? 'ja';
   if (meta.bot.kind === 'pulse') return { botInstructions: pulseInstructions(bot, locale), folders: null };
+  // 今のサーバーの住所（host.origin。server.mjs の localOrigin）。取れなければ null（リンクの案内を出さない）
+  const origin = (() => { try { return host.origin?.() || null; } catch { return null; } })();
   // 組み込みの bot（bot なし）: 人格を入れず、投稿の決まりだけ。作業場所は会話の cwd 1 つ（フォルダーを持たない）
-  if (bot.plain) return { botInstructions: botInstructions(bot, locale), folders: null };
+  if (bot.plain) return { botInstructions: botInstructions(bot, locale, { origin }), folders: null };
   const folders = folderPlan(bot, modeEntry, turn.info?.cwd ?? meta.cwd ?? null);
   if (isChannelThreadConversation(meta.bot) && folders.readOnlyRoots.length) {
     const realRoots = await Promise.all(folders.readOnlyRoots.map(realDirectory));
     folders.readOnlyRoots = [...new Set([...folders.readOnlyRoots, ...realRoots.filter(Boolean)])];
   }
-  return { botInstructions: botInstructions(bot, locale, { session: meta.bot }), folders };
+  return { botInstructions: botInstructions(bot, locale, { session: meta.bot, origin }), folders };
 }

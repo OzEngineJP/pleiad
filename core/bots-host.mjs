@@ -12,7 +12,8 @@
 //     endpointResolve(id, backendId)（キー付きで引く。引けなければ投げる。心拍の内部呼出しが使う）、
 //     reserveAccount(sessionId, account)（送った会話のアカウントを次のターンの予約にする。Codex・OpenCode の bot の会話を揃えるのに使う）、
 //     deleteHidden(sessionId)（隠れた会話をネイティブの会話ごと消す。消せなければ false。心拍・夜の整理の片付けが使う）、
-//     botSlots { next, held, limited, passed }（bot の候補の順と上限で止まった枠の記録。心拍の安いモデルの枠選びが使う。core/brain/pulse.mjs の askBackend）
+//     botSlots { next, held, limited, passed }（bot の候補の順と上限で止まった枠の記録。心拍の安いモデルの枠選びが使う。core/brain/pulse.mjs の askBackend）,
+//     origin()（今のサーバーの住所。bot の指示の、投稿へのリンクの案内に埋める。省く・取れなければ null で、その案内を出さない）
 //   各モジュールには deps をまとめた HostTools（下の host）を渡す。emit(event) は sessionId: null で全接続へ、emitSession(sessionId, event) は会話の出来事
 //
 //   BotHost（server.mjs のつなぎ目。どれも例外を外へ出さない。bot の会話でなければ何もしない）:
