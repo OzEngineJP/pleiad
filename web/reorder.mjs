@@ -58,22 +58,26 @@ export function createReorder({ root, rowSelector, idOf, face = row => row, curr
       const list = current(group), i = list.indexOf(id);
       move(group, id, e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : i + (e.key === 'ArrowUp' ? -1 : 1));
     };
-    b.onpointerdown = e => {
-      if (drag || b.disabled || e.button !== 0 || !e.isPrimary) return;
-      const row = b.closest(rowSelector), list = row.parentElement;
-      b.focus({ preventScroll: true });
-      drag = { group, id, name, row, list, button: b, pointer: e.pointerId, original: [...current(group)],
-        x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, rect: face(row).getBoundingClientRect(), active: false, animations: [] };
-      document.addEventListener('pointermove', pointerMove, { passive: false, capture: true });
-      document.addEventListener('pointerup', pointerUp, true);
-      document.addEventListener('pointercancel', cancel, true);
-      document.addEventListener('keydown', key, true);
-      window.addEventListener('blur', cancel);
-      window.addEventListener('resize', cancel);
-      b.setPointerCapture(e.pointerId);
-      drag.raf = requestAnimationFrame(tick);
-    };
+    b.onpointerdown = e => begin(b, group, id, name, e);
     return b;
+  }
+
+  /** 取っ手 b（行の中のボタン）を押したところから引き始める。handle() のほか、React が描く取っ手の onPointerDown からも呼ぶ（e は PointerEvent）。 */
+  function begin(b, group, id, name, e) {
+    if (drag || b.disabled || e.button !== 0 || !e.isPrimary) return;
+    const row = b.closest(rowSelector), list = row?.parentElement;
+    if (!row || !list) return;
+    b.focus({ preventScroll: true });
+    drag = { group, id, name, row, list, button: b, pointer: e.pointerId, original: [...current(group)],
+      x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, rect: face(row).getBoundingClientRect(), active: false, animations: [] };
+    document.addEventListener('pointermove', pointerMove, { passive: false, capture: true });
+    document.addEventListener('pointerup', pointerUp, true);
+    document.addEventListener('pointercancel', cancel, true);
+    document.addEventListener('keydown', key, true);
+    window.addEventListener('blur', cancel);
+    window.addEventListener('resize', cancel);
+    b.setPointerCapture(e.pointerId);
+    drag.raf = requestAnimationFrame(tick);
   }
 
   function pointerMove(e) {
@@ -181,5 +185,5 @@ export function createReorder({ root, rowSelector, idOf, face = row => row, curr
     }
     settled(d.active ? d.button.dataset.fk : '');
   }
-  return { handle, get busy() { return Boolean(drag); }, cancel: () => finish(false) };
+  return { handle, begin, get busy() { return Boolean(drag); }, cancel: () => finish(false) };
 }
