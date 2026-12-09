@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ComponentProps, type Ref, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Button } from '../components/Button';
+import { ShownButton } from '../components/Shown';
 import { RunningMark } from '../components/RunningMark';
 import { KEY_LABELS } from '../../i18n.mjs';
 import { PEN_PATH } from '../../resend-band.mjs';
@@ -66,9 +67,9 @@ export function ResendNote({ view, actions }: { view: View; actions: Actions }) 
 export function ResendActions({ view, actions, primary }: { view: View; actions: Actions; primary: Ref<HTMLButtonElement> }) {
   const branch = t('chat.resend.branch');
   return <>
-    <Button ref={view.forkOnly ? primary : undefined} className={view.forkOnly ? 'btn btn-primary' : 'btn btn-quiet'}
+    <ShownButton ref={view.forkOnly ? primary : undefined} className={view.forkOnly ? 'btn btn-primary' : 'btn btn-quiet'}
       aria-label={t('chat.resend.branchLabel')} aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
-      title={`${branch} (${KEY_LABELS.scheduleKeys})`} hidden={!view.forkOnly && !view.hasTail} disabled={!view.canSend}
+      title={`${branch} (${KEY_LABELS.scheduleKeys})`} shown={view.forkOnly || view.hasTail} kind="fast" disabled={!view.canSend}
       onClick={actions.branch}>
       {view.sending === 'branch' && <RunningMark />}
       <Glyph>
@@ -76,14 +77,14 @@ export function ResendActions({ view, actions, primary }: { view: View; actions:
         <path d="M6 7v10M18 11c0 4-6 3-12 6" />
       </Glyph>
       <span>{branch}</span>
-    </Button>
-    <Button ref={view.forkOnly ? undefined : primary} className="btn btn-primary" aria-label={view.sendAria}
+    </ShownButton>
+    <ShownButton ref={view.forkOnly ? undefined : primary} className="btn btn-primary" aria-label={view.sendAria}
       aria-keyshortcuts="Control+Enter Meta+Enter" title={`${view.sendLabel} (${KEY_LABELS.sendKeys})`}
-      hidden={view.forkOnly} disabled={!view.canSend} onClick={actions.send}>
+      shown={!view.forkOnly} kind="fast" disabled={!view.canSend} onClick={actions.send}>
       {view.sending === 'send' && <RunningMark />}
       <Glyph><path d="M21 3L10 14M21 3l-7 18-4-7-7-4z" /></Glyph>
       <span>{view.sendLabel}</span>
-    </Button>
+    </ShownButton>
   </>;
 }
 

@@ -2,7 +2,8 @@
 import { cleanup, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { useExchangeMotion, useShownMotion, useShownMotionOf } from '../../web/ui/components/useShownMotion';
+import { useExchangedWith, useExchangeMotion, useShownMotion, useShownMotionOf } from '../../web/ui/components/useShownMotion';
+import { ShownButton } from '../../web/ui/components/Shown';
 import { setReducedMotion, SWITCH_DEFAULTS } from '../../web/motion.mjs';
 
 type FakeAnimation = {
@@ -93,6 +94,33 @@ test('reduced motion switches at once without an animation', () => {
   rerender(<Probe shown={false} />);
   expect(getByTestId('box').hidden).toBe(true);
   expect(animations).toHaveLength(0);
+});
+
+function Against({ others, showOthers }: { others: HTMLElement[]; showOthers: boolean }) {
+  const own = useExchangedWith<HTMLDivElement>(others, showOthers);
+  return <div ref={own} data-testid="own">own</div>;
+}
+
+test('elements React does not render take turns with the element, and come back when it unmounts', () => {
+  const pre = document.createElement('pre');
+  document.body.append(pre);
+  const { getByTestId, unmount } = render(<Against others={[pre]} showOthers={false} />);
+  expect(getByTestId('own').hidden).toBe(false);
+  expect(pre.hidden).toBe(true);
+  expect(animations).toHaveLength(0);
+  unmount();
+  expect(pre.hidden).toBe(false);
+  pre.remove();
+});
+
+test('a shown button forwards its ref and starts from the given state', () => {
+  const seen: (HTMLButtonElement | null)[] = [];
+  const { getByRole, rerender } = render(<ShownButton shown={false} ref={node => { seen.push(node); }}>go</ShownButton>);
+  expect(getByRole('button', { hidden: true }).hidden).toBe(true);
+  expect(seen[0]).toBe(getByRole('button', { hidden: true }));
+  rerender(<ShownButton shown ref={node => { seen.push(node); }}>go</ShownButton>);
+  expect(getByRole('button').hidden).toBe(false);
+  expect(animations).toHaveLength(1);
 });
 
 test('unmounting mid-animation is safe', () => {
