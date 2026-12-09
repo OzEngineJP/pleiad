@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
 import { createTranscriptReader, feedBufferLines, feedFileLines } from '../../core/backends/claude-transcript.mjs';
-import { DEFAULT_CLEANUP_DAYS, createHistoryBackfill, expiryOf, pickNext, readCleanupDays, retryDelayMs } from '../../core/history-backfill.mjs';
+import { DEFAULT_CLEANUP_DAYS, NEAR_EXPIRY_MS, createHistoryBackfill, expiryOf, freeBytesOf, freeSpaceNeeded, pickNext, readCleanupDays, retryDelayMs } from '../../core/history-backfill.mjs';
 
 export const name = 'history-backfill';
 export const title = '履歴の掃き出し: 消える時刻の早い順・失敗の印の読み直し・走っている間は待つ・chunk の読みが通常の読みと同じ・cleanupPeriodDays の読み方';
@@ -98,7 +98,7 @@ export default async function (t) {
       ['n-marked', { mtimeMs: now - 2 * DAY }], ['n-done', { mtimeMs: now - 25 * DAY }], ['n-other', { mtimeMs: now - 30 * DAY }],
     ]);
     const metas = { marked: { historyImport: { since: now - DAY, at: now - 3 * 60 * 60_000, reason: 'open', attempts: 1 } }, done: { historyBackfill: { nativeId: 'n-done' } } };
-    const pick = (extra = {}) => pickNext({ conversations: convs, meta: id => metas[id] ?? null, transcripts, days: 30, now, ...extra });
+    const pick = (extra = {}) => pickNext({ conversations: convs, meta: id => metas[id] ?? null, transcripts, days: 30, now, horizonMs: Infinity, ...extra });
     assert.equal(pick().id, 'marked', '失敗の印が付いた会話が先');
     assert.equal(pick().kind, 'retry');
     delete metas.marked;
@@ -117,6 +117,37 @@ export default async function (t) {
     assert.ok(retryDelayMs(0) < retryDelayMs(3) && retryDelayMs(50) <= 6 * 60 * 60_000, '失敗が重なるほど間隔が空き、上限がある');
     assert.equal(expiryOf(1000, 2), 1000 + 2 * DAY);
     t.ok('次に写す会話: 失敗の印が先・消える時刻の早い順・写し終えたもの/別 backend/transcript 無しは対象外・諦めた会話は飛ばす・失敗直後は間隔を空ける', true);
+
+    // ---- 消える間際だけ写す（既定: 消えるまで残り 2 日以内）。失敗の印が付いた会話は残りに関係なく読み直す
+    {
+      assert.equal(NEAR_EXPIRY_MS, 2 * DAY);
+      const cs = ['soon', 'edge', 'far', 'fresh', 'gone-already'].map(id => ({ id, backend: 'claude', nativeId: `n-${id}` }));
+      const trs = new Map([['n-soon', { mtimeMs: now - 29 * DAY }], ['n-edge', { mtimeMs: now - 28 * DAY }], ['n-far', { mtimeMs: now - 27 * DAY }],
+        ['n-fresh', { mtimeMs: now - 60_000 }], ['n-gone-already', { mtimeMs: now - 40 * DAY }]]);
+      const ms = {};
+      const near = (extra = {}) => pickNext({ conversations: cs, meta: id => ms[id] ?? null, transcripts: trs, days: 30, now, ...extra });
+      assert.equal(near().id, 'gone-already', '消える見込みを過ぎたものが最優先（消える時刻の早い順）');
+      ms['gone-already'] = { historyBackfill: { nativeId: 'n-gone-already' } };
+      assert.equal(near().id, 'soon');
+      ms.soon = { historyBackfill: { nativeId: 'n-soon' } };
+      assert.equal(near().id, 'edge', '残りがちょうど 2 日のものは入る');
+      ms.edge = { historyBackfill: { nativeId: 'n-edge' } };
+      assert.equal(near(), null, '残りが 2 日を超える会話（far・fresh）は写さない（起動で全部を写しにいかない）');
+      ms.far = { historyImport: { since: now - DAY, at: now - 3 * 60 * 60_000, reason: 'open', attempts: 1 } };
+      assert.deepEqual(near(), { id: 'far', nativeId: 'n-far', kind: 'retry' }, '失敗の印が付いた会話は、消えるまで遠くても読み直す');
+      delete ms.far;
+      ms.fresh = { historyImport: { since: now, at: now - 3 * 60 * 60_000, nativeId: 'older-segment', reason: 'open' } };
+      assert.equal(near(), null, '印が前の区切りのものでも、今の区切りが遠ければ写さない');
+      // 保持日数 1 日の人は、書いた直後から入る（即時）。長い人ほど写さない
+      for (const id of Object.keys(ms)) delete ms[id];
+      for (const { id } of cs) {
+        const others = new Set(cs.map(c => c.id).filter(o => o !== id));
+        assert.equal(near({ days: 1, skip: others })?.id, id, `保持日数が 1 日なら、書いたばかりの会話を含めどれも対象（${id}）`);
+      }
+      assert.equal(near({ days: 365 }), null, '保持日数が長い人は、30 日前の会話でもまだ写さない');
+      assert.equal(near({ days: 365, horizonMs: Infinity }).id, 'gone-already', 'horizonMs を無限にすれば従来どおり全部');
+    }
+    t.ok('消える間際だけ写す: 残り 2 日以内・保持日数 1 日は即時・失敗の印は残りに関係なく読み直す', true);
 
     // ---- 実行係: 1 件ずつ・走っているターンがあれば待つ・止めて再開しても重ならない
     const state = { idle: false, done: new Map(), order: [], failing: new Set(), lists: 0 };
@@ -171,6 +202,66 @@ export default async function (t) {
     assert.equal(state.lists, before + 2, '選んだ会話の transcript が一覧に無い（消えた）ときだけ読み直す');
     assert.equal(sched.stats().gone, 1);
     sched.stop();
+
+    // 空きの守り: 記録の置き場の空きが「書く量の 2 倍」と 10GB の大きい方を下回るなら写さずに止め、ログと state() に残す。空けば続ける
+    const GB = 1024 ** 3;
+    assert.equal(freeSpaceNeeded(1 * GB), 10 * GB, '小さい会話は 10GB が下限');
+    assert.equal(freeSpaceNeeded(8 * GB), 16 * GB, '大きい会話は書く量の 2 倍');
+    assert.equal(freeSpaceNeeded(undefined), 10 * GB);
+    {
+      const logs = [];
+      const wd = { conv: [{ id: 'x', backend: 'claude', nativeId: 'n-x' }, { id: 'y', backend: 'claude', nativeId: 'n-y' }],
+        tr: new Map([['n-x', { mtimeMs: 1 * DAY, size: 6 * GB }], ['n-y', { mtimeMs: 2 * DAY, size: 1 }]]), meta: {} };
+      const probe = { free: 11 * GB, written: [], timers: [] };
+      const disk = createHistoryBackfill({
+        conversations: async () => wd.conv, meta: id => wd.meta[id] ?? null, transcripts: async () => wd.tr,
+        cleanupDays: async () => ({ days: 30 }), idle: () => true, freeBytes: async () => probe.free,
+        ingest: async id => { probe.written.push(id); },
+        done: async (id, info) => { wd.meta[id] = { historyBackfill: info }; }, gone: async () => {}, fail: async () => {}, log: m => logs.push(m),
+      }, { setTimer: (fn, ms) => { const h = { fn, ms, unref() {} }; probe.timers.push(h); return h; }, clearTimer: () => {}, now: () => Date.now() });
+      disk.start();
+      await disk.step();
+      assert.deepEqual(probe.written, [], '空き 11GB は、書く量 6GB の 2 倍（12GB）に足りないので写さない');
+      assert.equal(disk.state().paused?.reason, 'disk');
+      assert.equal(disk.state().paused.freeBytes, 11 * GB);
+      assert.equal(disk.state().paused.needBytes, 12 * GB);
+      assert.equal(probe.timers.at(-1).ms, 10 * 60_000, '止めている間は長い間隔で見直す（叩き続けない）');
+      assert.equal(logs.length, 1, '止めたことをログに 1 回残す');
+      await disk.step(); await disk.step();
+      assert.equal(logs.length, 1, '止めている間、同じログを繰り返さない');
+      assert.deepEqual(disk.stats(), { retried: 0, backfilled: 0, failed: 0, gone: 0 }, '止めたことは失敗の印・数に入れない');
+      probe.free = 13 * GB;
+      await disk.step();
+      assert.deepEqual(probe.written, ['x'], '空きが戻れば続きから写す');
+      assert.equal(disk.state().paused, null);
+      assert.equal(logs.length, 2, '再開もログに残す');
+      probe.free = 9 * GB;
+      await disk.step();
+      assert.deepEqual(probe.written, ['x'], '小さい会話でも、空きが 10GB を下回れば止める');
+      assert.equal(disk.state().paused?.needBytes, 10 * GB);
+      probe.free = null;
+      await disk.step();
+      assert.deepEqual(probe.written, ['x', 'y'], '空きを調べられないとき（null）は止めない');
+      await disk.step();
+      assert.equal(disk.state().paused, null, '写すものが無くなれば止めている状態は消える');
+      disk.stop();
+      // 実物の関数: 置き場の空きを数で返す（読めなければ null）
+      const real = await freeBytesOf(dir);
+      assert.ok(real == null || (Number.isFinite(real) && real > 0), 'freeBytesOf は数か null');
+      assert.equal(await freeBytesOf(path.join(dir, 'no-such-dir')), null);
+      assert.equal(await freeBytesOf(dir, { io: { statfs: async () => ({ bavail: 5n, bsize: 4096n }) } }), 5 * 4096, 'bigint でも数にする');
+      // 消える間際でない会話は、実行係も写さない
+      const far = createHistoryBackfill({
+        conversations: async () => [{ id: 'f', backend: 'claude', nativeId: 'n-f' }], meta: () => null,
+        transcripts: async () => new Map([['n-f', { mtimeMs: Date.now(), size: 1 }]]),
+        cleanupDays: async () => ({ days: 30 }), idle: () => true, freeBytes: async () => 100 * GB,
+        ingest: async () => { probe.written.push('f'); }, done: async () => {}, gone: async () => {}, fail: async () => {},
+      }, { setTimer: () => ({ unref() {} }), clearTimer: () => {} });
+      far.start();
+      await far.step();
+      assert.equal(probe.written.includes('f'), false, '書いたばかり（保持 30 日・残り約 30 日）の会話は、起動しても写さない');
+    }
+    t.ok('空きの守り: 書く量の 2 倍・10GB の大きい方を下回れば写さず止める（ログ 1 回・state()・再開）。遠い会話は写さない', true);
     t.ok('実行係: 起動直後は待つ・ターンが走る間は写さない・1 件ずつ間を空ける・失敗は印に残して次へ・止めて再開しても重ならない', true);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

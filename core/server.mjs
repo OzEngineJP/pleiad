@@ -315,6 +315,8 @@ if (isReviewMode()) prepareReviewHost({ dataDir: store.dataDir, backendIds: list
 // 起動の段ごとの時刻（プロセスの始まりからの ms）。announce で 1 行にして server.log に残す。
 // 起動が遅いとき（main は 60 秒で「まだ起動中」を出す。desktop/boot-wait.cjs）、どの段に掛かったかを後から読めるように
 const bootStages = [];
+// 履歴の掃き出しの状態（app.status が読む）。掃き出しは起動の終わりに作るので、それまでは null
+let historyBackfillState = () => null;
 const bootStage = name => { bootStages.push(`${name}=${Math.round(performance.now())}`); };
 
 // ---- 早い待ち受け ------------------------------------------------------------
@@ -644,7 +646,7 @@ import { textForTitleModel } from './prompt-title.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
 import { nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup, markHistoryImport, clearHistoryImport, conversationRecordIndex } from './conversations.mjs';
-import { createHistoryBackfill, readCleanupDays } from './history-backfill.mjs';
+import { createHistoryBackfill, readCleanupDays, freeBytesOf } from './history-backfill.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { startBrowserUnifyListeners } from './browser-unify-listeners.mjs';
 import { createBrowserUnifyWs, isBrowserUnifyCommand } from './browser-unify-ws.mjs';
@@ -6086,7 +6088,7 @@ const opsApp = {
     const items = await sessionSearch.sentMessages({ rows, first: sessionId ?? null, shell, limit: Math.min(limit, SENT_MAX), textMax: SENT_TEXT_MAX });
     return { items };
   },
-  status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count }),
+  status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count, historyBackfill: historyBackfillState() }),
   // Allow for 25 s to flush renderer drafts and 10 s to acquire the update lock, plus IPC and disk writes.
   lifecycle: createDesktopLifecycleClient({ port: mainPort, version: APP_VERSION, timeoutMs: 60_000 }),
   // 外の AI の MCP の設定に貼る pleiad mcp（app.cliSetup。core/cli-launcher.mjs）
@@ -15240,6 +15242,8 @@ const historyBackfill = createHistoryBackfill({
   meta: id => store.peek(id),
   transcripts: async () => (await getBackend('claude')?.listTranscripts?.()) ?? new Map(),
   cleanupDays: readCleanupDays,
+  // 記録の置き場のドライブの空き。足りなければ写さずに止める（ログと app.status の historyBackfill に残る）
+  freeBytes: () => freeBytesOf(store.dataDir),
   idle: () => runtime.turns.size === 0,
   // 読みの失敗は投げられる。記録への書き込みの失敗は getMessages が印に残して返るので、その印が今回付いたかで見分ける
   ingest: async id => {
@@ -15255,6 +15259,7 @@ const historyBackfill = createHistoryBackfill({
   fail: async (id, error, nativeId) => { const m = store.peek(id)?.historyImport; if (!m?.error || Date.now() - (m.at ?? 0) > 5000) await markHistoryImport(id, { reason: 'retry', error, nativeId }); },
   log: msg => console.error('  ' + msg),
 });
+historyBackfillState = () => historyBackfill.state();
 historyBackfill.start();
 await restoreCompactionSchedule().catch(err => console.error('  自動圧縮の予約を戻せませんでした:', String(err?.message ?? err)));
 // 早い待ち受けがポートを取り終えるのを待つ（空きポートへ移ったときはそのポート）。ここから通常の待ち受け: 画面・WebSocket・announce
