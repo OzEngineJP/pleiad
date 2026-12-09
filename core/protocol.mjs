@@ -59,6 +59,7 @@ export const COMMANDS = new Set([
   'setVoiceKey',    // { key } -> { hasKey, storage, today, active, check: ok|invalid|unreachable }
   'deleteVoiceKey', // {} -> { hasKey, storage, today, active }
   'providerUsage', // { backend } -> subscription quota + locally recorded usage（Claude はアカウントを登録していれば quota.accounts にアカウントごと）
+  'codexCliStatus', 'codexCliProbe', 'codexCliSelect', 'codexCliSwitchNow', // Codex の実行ファイルの選択（設定 › エージェント設定）
   // Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダのログイン。core/claude-accounts.mjs）
   'claudeAccounts',      // {} -> { accounts: [{ id, name, usageLogin, usageExpired, connectors? }] }
   'saveClaudeAccount',   // { id, name } -> 名前の変更（追加は claudeLoginStart の name とログイン）

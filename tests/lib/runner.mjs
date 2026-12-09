@@ -60,7 +60,12 @@ const spanText = (ms) => { const s = Math.round(ms / 1000); return s >= 60 ? `${
 export function createGuardedRunner({ root, parallel = false, globals = createGlobalGuard() }) {
   let seen = null;
   return {
-    async prime() { seen = await snapshotPleiadWorktrees(root); },
+    async prime() {
+      // core/store.mjs はデータ置き場を最初の読み込みで固める。suite が自分の置き場を指したまま最初に読むと、その置き場を消した後も、
+      // 同じプロセスの後の suite がそこを使う。どの suite より先に読んで、このプロセスの置き場（tests/lib/test-env.mjs）に固める
+      await import("../../core/store.mjs");
+      seen = await snapshotPleiadWorktrees(root);
+    },
     async run(mod, expectedName) {
       // suite は import 済み（import 時に足された global は戻さない。--jobs 1 は全 suite を先に import するので、揃えるには suite の本体の間だけを見るしかない）
       const globalsBefore = globals.begin();

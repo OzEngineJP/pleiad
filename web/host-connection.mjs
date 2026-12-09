@@ -298,11 +298,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       },
       onState(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       /** cloud-stopped のときだけ。クラウドのホストを起こす（送る前に呼ぶ） */
+      /** 起こして口が動き出す見込みがあれば true / undefined、起こせなかった（起こす先が無い・止まったまま・PC に移った）なら false */
       async wake() {
-        if (state !== 'cloud-stopped') return;
+        if (state !== 'cloud-stopped') return undefined;
         if (kind === 'desktop') return peer.wake?.();
-        if (!isBaseLink()) return;
-        await plus.wakeCloud();
+        if (!isBaseLink()) return false;
+        return plus.wakeCloud();
       },
       /** つなぎ直す（承認のあとや error の再試行） */
       retry() { return kind === 'peer' || kind === 'desktop' ? peer?.retry?.() : isBaseLink() ? plus.retry() : undefined; },

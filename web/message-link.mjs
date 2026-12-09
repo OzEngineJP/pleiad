@@ -1,0 +1,71 @@
+// 発言へのリンクの形（住所を作る・読む）。DOM にも画面の状態にも触らない（web/md-render.mjs と web/message-refs.mjs が使う）。
+// - リンクはアプリの URL そのもの: 今の住所 + #pleiad/… + ?msg=<発言の id>（web/frame-routes.mjs）
+// - Plus は ?workspace=<ワークスペースの id> を住所に足す（開いたページがそのワークスペースで探す。web/transport.mjs の loadSession）
+import { frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+
+/** 短い住所に残す、発言の id の末尾の字数 */
+const ID_TAIL = 7;
+/** 1 つの発言に出す引用カードの数（本文のカードと入力欄の札で同じ） */
+export const MAX_REF_CARDS = 3;
+/** 同じ PC のループバック。どれで開いても同じ Pleiad として扱う（127.0.0.0/8 はすべて） */
+const LOOPBACK = new Set(['localhost', '[::1]', '::1']);
+
+export const isLoopback = (hostname) => {
+  const name = String(hostname ?? '').toLowerCase();
+  return LOOPBACK.has(name) || /^127(?:\.\d{1,3}){3}$/.test(name);
+};
+
+/**
+ * 発言（か場所）へのリンク。場所が作れなければ null。
+ * @param {{ sessionId: string, uuid?: string|null } | { channelId: string, threadId?: string|null, postId?: string|null }} target
+ * @param {{ origin: string, pathname: string }} loc
+ * @param {string | null} [workspace] Plus のワークスペースの id
+ */
+export function buildMessageLink(target, loc, workspace = null) {
+  const route = target?.sessionId ? { area: 'chats', path: [target.sessionId] }
+    : target?.channelId ? routeForNativeView({ channelId: target.channelId, threadId: target.threadId ?? null }, 'channels') : null;
+  if (!route?.path.length) return null;
+  const id = target.uuid ?? target.postId ?? null;
+  const search = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '';
+  return `${loc.origin}${loc.pathname}${search}${frameHash(route)}${id ? `?msg=${encodeURIComponent(id)}` : ''}`;
+}
+
+/**
+ * 発言（か場所）へのリンクを読む。Pleiad の住所でなければ null。
+ * card: 発言を指している（場所だけのリンクはカードにしない）。key: 同じ発言かを比べる鍵
+ */
+export function readMessageLink(href) {
+  let url;
+  try { url = new URL(href); } catch { return null; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  const route = readFrameRoute(url.hash);
+  const view = route && nativeViewForRoute(route);
+  if (!view || view.hostId || !(view.sessionId || view.channelId)) return null;
+  const msg = frameMessageTarget(url.hash);
+  const workspace = url.searchParams.get('workspace') ?? url.searchParams.get('tenant') ?? null;
+  const base = { href: url.href, host: url.host, hostname: url.hostname, protocol: url.protocol, port: url.port, origin: url.origin, workspace };
+  const scope = workspace ? `${workspace.toLowerCase()}|` : '';
+  if (view.sessionId) {
+    return { ...base, sessionId: view.sessionId, uuid: msg, key: `${scope}s/${view.sessionId}/${msg ?? ''}`, place: `${scope}s/${view.sessionId}`,
+      tail: msg ?? view.sessionId, card: Boolean(msg) };
+  }
+  const threadId = view.threadId ?? null;
+  return { ...base, channelId: view.channelId, threadId, postId: msg, key: `${scope}c/${view.channelId}/${threadId ?? ''}/${msg ?? ''}`,
+    place: `${scope}c/${view.channelId}/${threadId ?? ''}`, tail: msg ?? threadId ?? view.channelId, card: Boolean(msg || threadId) };
+}
+
+/**
+ * リンクが今の Pleiad を指しているか。'same'（origin が同じ）・'loopback'（どちらも同じ PC のループバックで、字や番号の書き方だけ違う）・null（別の Pleiad）
+ * @param {{ origin: string, hostname: string, protocol: string }} ref readMessageLink の結果
+ * @param {string | undefined} origin 今の origin
+ */
+export function linkOrigin(ref, origin) {
+  if (!origin) return null;
+  if (ref.origin === origin) return 'same';
+  let here;
+  try { here = new URL(origin); } catch { return null; }
+  return here.protocol === ref.protocol && isLoopback(here.hostname) && isLoopback(ref.hostname) ? 'loopback' : null;
+}
+
+/** 文の中の短い住所: host/…末尾 7 字（別の Pleiad・引けないリンクのときだけ使う） */
+export const shortAddress = (ref) => `${ref.host}/…${String(ref.tail).slice(-ID_TAIL)}`;

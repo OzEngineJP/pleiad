@@ -52,18 +52,18 @@ async function plusError(res) {
  */
 async function post(endpoint, url, body, fetchImpl, timeoutMs) {
   const send = async (authorization) => fetchImpl(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
-    headers: { Authorization: authorization, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    headers: { ...(endpoint.headers?.() ?? {}), Authorization: authorization, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const plus = endpoint.kind === 'plus';
   let authorization;
-  try { authorization = await endpoint.authorization(); }
+  try { authorization = await endpoint.authorization({ model: body.model }); }
   catch { throw new JudgeError('no_key'); }
   let res;
   try { res = await send(authorization); }
   catch (e) { throw new JudgeError(e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'network'); }
   if (plus && res.status === 401) {
     const err = await plusError(res);
-    if (err.code !== 'unauthenticated') throw new JudgeError(err.code ?? 'unauthenticated', { resetAt: err.resetAt });
-    try { authorization = await endpoint.authorization({ force: true }); }
+    if (err.code !== 'unauthenticated' && err.code !== 'ticket_expired') throw new JudgeError(err.code ?? 'unauthenticated', { resetAt: err.resetAt });
+    try { authorization = await endpoint.authorization({ force: true, model: body.model }); }
     catch { throw new JudgeError('unauthenticated'); }
     try { res = await send(authorization); }
     catch (e) { throw new JudgeError(e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'network'); }

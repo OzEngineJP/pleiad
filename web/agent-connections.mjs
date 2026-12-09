@@ -256,14 +256,17 @@ export function createAgentAuthentication(dependencies) {
     const pristine = ev.pristine === true;
     const before = auth.mode === 'cli' ? auth.email ?? state.auth.get(ev.backend)?.account ?? null : null;
     const accountName = auth.accountId ? accountList(ev.backend).find(a => a.id === auth.accountId)?.name ?? '' : '';
+    // 別のホストの会話の失敗: ログインもアカウントの開き直しもそのホストの PC のこと。この PC のログインを始めず、設定の行も触らない
+    const elsewhere = Boolean(ev.sessionId) && (dependencies.hostOfSession?.(ev.sessionId) ?? 'local') !== 'local';
     const row = paintAuthFailure(node, {
-      auth, pristine, agent, accountName, before, remote: Boolean(window.plyRemote) || !b,
+      auth, pristine, agent, accountName, before, remote: Boolean(window.plyRemote) || !b, elsewhere,
       login: () => authLogin(b, { fromRow: true }),
       cancel: () => historyActions.cancelLogin(ev.backend).catch(() => {}),
       resend: ({ auto }) => resendFailedTurn({ sessionId: ev.sessionId, messageId: ev.messageId, node, auto, pristine, auth, agent }),
       reissue: () => auth.mode === 'token' ? dependencies.claudeAccounts.open({ usageLogin: auth.accountId }) : dependencies.agentAccounts.open(ev.backend),
       project: historyBodies.auth(node),
     });
+    if (elsewhere) return;
     authRows = authRows.filter((x) => x.node.isConnected);
     authRows.push({ backend: ev.backend, node, row });
     const st = state.auth.get(ev.backend);

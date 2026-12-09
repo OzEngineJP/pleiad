@@ -132,7 +132,7 @@ export function createVoiceSession({ send, sendBinary, close, hello, log = () =>
   };
 
   const setup = async (msg) => {
-    ctx = await hello();
+    ctx = await hello(msg.target);
     if (closed) return;
     // 始める前から分かっている失敗（中継の credit_exhausted など）は上流へ送らずに終える
     if (ctx.startError) { send({ t: 'error', fatal: true, ...ctx.startError }); close(); return; }

@@ -17,13 +17,14 @@ on:
 permissions:
   contents: read
 
-# PR は、同じ PR に続けて押したときに古い実行を止める（見たいのは先端の状態だけ）。
-# main への push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
+# PR と統合ブランチ（integ/*）への push は、続けて押したときに古い実行を止める（見たいのは先端の状態だけ）。group は PR ごと・ブランチごと。
+# 全部の試験は統合ブランチでまとめて回すので、PR を続けて入れても重ねて走らせない。
+# main と α のタグの push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
 # release の中で全部のテストを回し直す（約 28 分。docs/release-ci-reuse.md）。cancel-in-progress を切るだけでは、同じ group の待ちの run が
-# 次の push で取り消されるので、push・手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
+# 次の push で取り消されるので、これらの push と手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
 concurrency:
-  group: test-${{ github.event_name }}-${{ github.event.schedule || (github.event_name == 'pull_request' && github.ref) || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: test-${{ github.event_name }}-${{ github.event.schedule || ((github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))) && github.ref) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/')) }}
 
 jobs:
   decision-ledger:
@@ -182,6 +183,7 @@ jobs:
       - run: node tests/browser/thread-open-latest.mjs
       - run: node tests/browser/thread-visualize-widen.mjs
       - run: node tests/browser/visualize-keep-state.mjs
+      - run: node tests/browser/code-label-narrow.mjs
       - name: Open a conversation
         run: |
           log=$(mktemp)

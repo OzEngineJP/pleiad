@@ -182,8 +182,8 @@ try {
     const { page, context } = await newPage();
     await page.goto(`${url}#pleiad/channels/channel/${encodeURIComponent(channel.id)}/${encodeURIComponent(post.id)}`);
     await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 2_000 }).catch(() => {});
-    await page.locator('#chThread .th-todo').waitFor({ state: 'visible' });
-    await page.locator('#chThread .th-todo').click();
+    await page.locator('#chThread #thTodoEntry').waitFor({ state: 'visible' });
+    await page.locator('#chThread #thTodoEntry').click();
     const panel = page.locator('#chThread > .todo-pop');
     await panel.locator('.td-item[data-id]').first().waitFor({ state: 'attached' });
     return { page, context, panel };

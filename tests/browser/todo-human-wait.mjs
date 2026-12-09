@@ -156,12 +156,13 @@ try {
     await page.goto(`${url}#pleiad/channels/channel/${encodeURIComponent(channel.id)}/${encodeURIComponent(threadId)}`);
     await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 2_000 }).catch(() => {});
     const view = page.locator('#chThread');
+    // スレッドの頭はチャットと同じ部品（ConversationHeader）。入口は専用の id（thTodoEntry・thMore）
     if (width === 360) {
-      await view.locator('.th-more').click();
+      await view.locator('#thMore').click();
       await page.locator('.pop.menu:not([hidden]) .li').filter({ hasText: 'ToDo' }).first().click();
     } else {
-      await view.locator('.th-todo').waitFor({ state: 'visible' });
-      await view.locator('.th-todo').click();
+      await view.locator('#thTodoEntry').waitFor({ state: 'visible' });
+      await view.locator('#thTodoEntry').click();
     }
     const panel = view.locator('.todo-pop:visible');
     await panel.getByRole('tab', { name: 'Owl', exact: true }).click();

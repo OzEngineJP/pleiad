@@ -2302,6 +2302,65 @@ export default async function (t) {
           && !(await w.d.pendingPosts({ channelId: 'c_1', threadId: 'p_root' })).items.some((x) => x.postId === 'p_wait'),
           JSON.stringify(w.started.slice(stopped)));
       }
+      // 配っている途中の変化: 送信待ちは配る直前に 1 件ずつ外す。取り下げた分は配らず、終了したら残りは残る。bot を消したら全部消す
+      {
+        const restedWithTwo = async () => {
+          const w = world('plain');
+          await w.d.turnExtras(w.turn);
+          w.d.onTurnEvent(w.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached.' });
+          await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3 * 3600_000 } });
+          await tick();
+          w.turns.delete('s1');
+          for (const id of ['p_first', 'p_second']) {
+            const post = { ...w.posts[1], id, text: `@Owl ${id}`, mentions: ['b_1'] };
+            w.posts.push(post);
+            await w.d.onPosted(post, w.channel);
+          }
+          await tick();
+          return w;
+        };
+        const saved = async (w) => JSON.parse(await fs.readFile(path.join(w.d.channels.dir, 'resting.json'), 'utf8'));
+        const free = async () => ({ target: { backend: 'fake', model: '' } });
+        const duringFirst = (w, act) => {
+          const real = w.channels.getPost;
+          w.channels.getPost = async (a) => { if (a.postId === 'p_first') { w.channels.getPost = real; await act(); } return real(a); };
+        };
+        const delivered = async (w, postId) => (await w.d.inbox.list({})).some((i) => i.postId === postId);
+
+        const w = await restedWithTwo();
+        duringFirst(w, () => w.d.withdrawPending({ channelId: 'c_1', postId: 'p_second' }));
+        w.host.botSlots = { next: free };
+        await w.d.wakeBot('b_1');
+        await until(() => delivered(w, 'p_first'), { label: '1 件目の送信待ちを配る' });
+        await tick();
+        t.ok('配っている途中に取り下げた送信待ちは配らない', !await delivered(w, 'p_second'), JSON.stringify(await w.d.inbox.list({})));
+
+        const s = await restedWithTwo();
+        let stopped = false;
+        duringFirst(s, () => { s.d.stop(); stopped = true; });
+        s.host.botSlots = { next: free };
+        await s.d.wakeBot('b_1');
+        await until(() => stopped, { label: '配っている途中で終了する' });
+        await tick();
+        const left = await until(async () => { const w2 = (await saved(s)).waiting; return w2.length === 1 && w2[0].postId === 'p_second'; }, { label: '残りの送信待ちが残る' }).catch(() => false);
+        t.ok('配っている途中で終了しても、まだ配っていない送信待ちは resting.json に残る', Boolean(left), JSON.stringify(await saved(s)));
+
+        const gone = await restedWithTwo();
+        await gone.d.cleanupBot('b_1');
+        const empty = await until(async () => { const data = await saved(gone); return !data.waiting.length && !Object.keys(data.bots).length; }, { label: '消した bot の休みと送信待ちが消える' }).catch(() => false);
+        t.ok('bot を消すと、その bot の休みと送信待ちも消える（resting.json に残らない）', Boolean(empty), JSON.stringify(await saved(gone)));
+      }
+      // 使えない resting.json は、次の保存で上書きする前に脇へ移して残す
+      for (const [label, body] of [['壊れた', '{"version":1,'], ['版の違う', JSON.stringify({ version: 99, waiting: [{ botId: 'b_1' }] })]]) {
+        const dir = path.join(tmp, `resting-aside-${body.length}`);
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, 'resting.json'), body);
+        const r = createResting({ dir, now: () => 1000 });
+        r.queue({ botId: 'b_1', channelId: 'c_1', threadId: 't_1', postId: 'p_new' });
+        await r.flush();
+        t.ok(`${label} resting.json は .unreadable に残してから書く`, await fs.readFile(path.join(dir, 'resting.json.unreadable'), 'utf8').catch(() => null) === body);
+        r.stop();
+      }
       // 使用量を読み直したら、休憩中の bot の候補も見直す（古い読みで休んだままにしない）
       {
         const w = world('plain');

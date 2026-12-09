@@ -286,7 +286,10 @@ export function createConversationPanels(dependencies) {
   function openConversationMenu(s, r) {
     const used = dependencies.headerUsage.currentPercent();
     const supported = capsOf(s.backend).compact;
+    // 700px 以下は頭の行に題・検索・右の欄の入口が無い。題（押すと変えられる。✦ も）をメニューの頭に、検索を先頭に置く
+    const phone = dependencies.narrowView?.matches;
     const items = conversationMenuItems({
+      search: phone && { label: t('nav.toc.search'), onClick: () => dependencies.toc?.open($('sessionMore')) },
       todo: Boolean(state.current) && dependencies.sessionTodo.sessionId() === state.current && { label: dependencies.sessionTodo.label(), hint: dependencies.sessionTodo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => dependencies.sessionTodo.open() },
       plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
       git: Boolean(state.current && repository.git) && { label: repository.git.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
@@ -298,7 +301,7 @@ export function createConversationPanels(dependencies) {
       // 作業場所の面にコピーが無いため、この入口を残す。
       copy: { label: t('session.menu.copyCwd'), onClick: () => dependencies.copy(s.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')) },
     });
-    showMenu(r.right, r.bottom + 4, items, null, { alignRight: true });
+    showMenu(r.right, r.bottom + 4, items, phone ? dependencies.menuTitle?.() ?? null : null, { alignRight: true });
   }
 
   function browserEvent(ev) {

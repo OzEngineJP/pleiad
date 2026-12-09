@@ -44,7 +44,7 @@ export function buildSendRow({ sessionId, messageId, prompt, attachments, cwd, m
 }
 
 /**
- * スレッドへの投稿の予定の行（kind: 'post'）。本文は送信予定と同じく args.prompt に置く（画面の予定の行が同じ形で描く）。
+ * チャンネルへの投稿の予定の行（kind: 'post'。threadId が null ならチャンネルの流れへの新しい投稿）。本文は送信予定と同じく args.prompt に置く（画面の予定の行が同じ形で描く）。
  * id は投稿の clientId から決まるので、同じ指定を送り直しても 1 件。チャンネル・スレッドの存在と枠の数は呼び出し側が確かめる
  */
 export function buildPostRow({ channelId, threadId, clientId, text, attachments, to, answerTo, at, by = 'human' }, now = Date.now()) {
@@ -56,7 +56,7 @@ export function buildPostRow({ channelId, threadId, clientId, text, attachments,
   if (when < now + MIN_AHEAD_MS) throw new Error(t('schedule.past'));
   if (when - now > MAX_AHEAD_MS) throw new Error(t('schedule.tooFar'));
   const args = { prompt: text, ...(attachments?.length ? { attachments } : {}), ...(to ? { to } : {}), ...(answerTo ? { answerTo } : {}) };
-  return { id: `post:${clientId}`, kind: 'post', channelId, threadId, clientId, at: Math.round(when), createdAt: now, by, args };
+  return { id: `post:${clientId}`, kind: 'post', channelId, threadId: threadId ?? null, clientId, at: Math.round(when), createdAt: now, by, args };
 }
 
 /**

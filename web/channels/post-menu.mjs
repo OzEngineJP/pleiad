@@ -1,10 +1,12 @@
 // 投稿のメニュー（Chats の発言のメニューと同じ並び。web/message-actions.mjs の messageMenuPlan）。
-// あなたの投稿 = コピー・（ここから分岐）・｜・編集して再送信・再送信・（エージェントに渡した原文を見る）・｜・リアクション。bot の返事 = 返答をコピー・（ここから分岐）・｜・リアクション。
+// 頭に絵文字の列（よく使う 5 つ ＋ ほかの絵文字）、続いて 返信・リンクをコピー・コピー（bot の返事は返答をコピー）・（ここから分岐）・｜・
+// 編集して再送信・再送信・（エージェントに渡した原文を見る）／bot の返事は報告。タッチと狭い画面は下からのシート（menuAsSheet）。
 // ここから分岐はスレッドの中だけ（channels.branchThread）。編集して再送信・再送信はスレッドのあなたの返信だけ（channels.resend）。
 // bot の会話はスレッドそのものなので「会話を開く」は置かない（会話は脇・目次・原文から辿る）。
 // 右クリック・長押し・Shift+F10・メニューキーは setupMessageMenu（Chats と同じ口）で受ける。
-import { messageMenuPlan, copyToClipboard, hoverless, setupMessageMenu, reportAiContent } from '../message-actions.mjs';
-import { replyIcon, reactIcon } from '../icons.mjs';
+import { messageMenuPlan, copyToClipboard, setupMessageMenu, reportAiContent, reactionTools, messageMenuTitle, menuAsSheet } from '../message-actions.mjs';
+import { messageLink, copyMessageLink } from '../message-refs.mjs';
+import { rememberEmoji } from '../emoji-picker.mjs';
 
 /**
  * 投稿のメニューの項目（host.showMenu に渡す形）と、ホバーの無い端末で先頭に置く時刻の行
@@ -14,28 +16,40 @@ import { replyIcon, reactIcon } from '../icons.mjs';
  * @param {string} o.name 書いた人の名前
  * @param {string} o.time 投稿の時刻の字（13:17）
  * @param {HTMLElement|null} [o.copyButton] 投稿の道具のコピー（✓ を出す）
- * @param {() => void} o.react リアクションの面を開く
+ * @param {() => void} o.react リアクションの面を開く（絵文字の列の「ほかの絵文字」）
+ * @param {((emoji: string) => void)|null} [o.pick] 絵文字の列の 1 つを付ける
+ * @param {string|null} [o.channelId] 投稿の場所（リンクをコピー。投稿に channelId が無いとき）
  * @param {(() => void)|null} [o.reply] 「スレッドで返信」（流れ）・「この投稿に返信」（スレッドの中）
  * @param {string} [o.replyLabel] 返信の項目の字（既定は「スレッドで返信」。スレッドの中は「この投稿に返信」）
  * @param {(() => void)|null} [o.source] エージェントに渡した原文を見る（bot が受けた人の投稿だけ）
  * @param {(() => void)|null} [o.fork] ここから分岐（スレッドの中だけ）
  * @param {(() => void)|null} [o.edit] 編集して再送信（スレッドのあなたの返信だけ）
  * @param {(() => void)|null} [o.resend] 再送信（同じ）
- * @returns {{ items: object[], title: string|undefined }}
+ * @returns {{ items: object[], title: string|undefined, opts: { sheet: boolean, className: string } }}
  */
-export function postMenu({ post, t, name, time, copyButton = null, react, reply = null, replyLabel = null, source = null, fork = null, edit = null, resend = null }) {
+export function postMenu({ post, t, name, time, copyButton = null, react, pick = null, channelId = null, reply = null, replyLabel = null, source = null, fork = null, edit = null, resend = null }) {
   const kind = post.author?.kind === 'human' ? 'user' : post.author?.kind === 'bot' ? 'ai' : 'cmd';
-  const plan = messageMenuPlan({ kind, canFork: Boolean(fork), editable: Boolean(edit && resend), source: kind === 'user' && Boolean(source) });
-  const run = { copy: () => copyToClipboard(post.text ?? '', copyButton), source: () => source?.(), fork: () => fork?.(), edit: () => edit?.(), resend: () => resend?.(), report: reportAiContent };
+  const target = { channelId: post.channelId ?? channelId, threadId: post.threadId ?? null, postId: post.id };
+  const link = target.channelId ? messageLink(target) : null;
+  const plan = messageMenuPlan({ kind, canFork: Boolean(fork), editable: Boolean(edit && resend), source: kind === 'user' && Boolean(source),
+    link: true, reply: reply ? replyLabel ?? t('channels:feed.reply') : '' });
+  const run = { reply: () => reply?.(), linkCopy: () => copyMessageLink(target), copy: () => copyToClipboard(post.text ?? '', copyButton),
+    source: () => source?.(), fork: () => fork?.(), edit: () => edit?.(), resend: () => resend?.(), report: reportAiContent };
   const items = [
-    ...(reply ? [{ ...(replyLabel ? { key: 'thread-reply' } : {}), label: replyLabel ?? t('channels:feed.reply'), icon: replyIcon, onClick: reply }] : []),
-    ...plan.map((p) => (p.sep ? { sep: true } : { label: p.label, icon: p.icon, onClick: run[p.key] })),
-    { sep: true },
-    { label: t('channels:feed.react'), icon: reactIcon, onClick: react },
+    // 頭の絵文字の列（よく使う 5 つ ＋ ほかの絵文字）。付けたものは「最近」の先頭へ。付ける先が無い投稿には置かない
+    ...(pick ? [reactionTools({ pick: (emoji) => { rememberEmoji(emoji); pick(emoji); }, more: react })] : []),
+    ...plan.map((p) => {
+      if (p.sep) return { sep: true };
+      const row = { label: p.label, icon: p.icon, onClick: run[p.key], ...(p.confirm ? { confirm: true } : {}) };
+      if (p.key === 'reply' && replyLabel) row.key = 'thread-reply';
+      // ほかの PC・中継の先の投稿はリンクにできない。隠さずに無効にする
+      if (p.key === 'linkCopy' && !link) Object.assign(row, { disabled: true, title: t('chat.message.linkUnavailable') });
+      return row;
+    }),
   ];
-  // ホバーの無い端末は、時刻を出す手段が押すことしか無いので、メニューの先頭に置く（Chats と同じ）
-  const title = hoverless() && time ? (kind === 'user' ? t('chat.message.sentAt', { time }) : `${time} · ${name}`) : name;
-  return { items, title };
+  // シート・タッチは「時刻 · 送った人」（時刻を出す手段が押すことしか無いので）。マウスの浮きメニューは送った人
+  const title = messageMenuTitle({ time, name, pointer: name });
+  return { items, title, opts: { sheet: menuAsSheet(), className: 'msg-menu' } };
 }
 
 /**

@@ -37,6 +37,8 @@
 <link rel="stylesheet" href="/voice.css">
 <link rel="stylesheet" href="/key-choice.css">
 <link rel="stylesheet" href="/agent-row.css">
+<link rel="stylesheet" href="/message-refs.css">
+<link rel="stylesheet" href="/message-menu.css">
 <!-- 旧モジュールは i18next の既存配信口と Vite で生成した問い合わせの入口を共有する。 -->
 <script type="importmap">{ "imports": { "i18next": "/vendor/i18next.mjs", "@tanstack/query-core": "/generated/query.mjs" } }</script>
 <!-- 最初の描画より前に、配色・言語・窓の枠（デスクトップ版だけ）・脇の開閉を決める。client.mjs を待つと一瞬ずれて見える。
@@ -297,6 +299,6 @@
   <!-- 接続の状態の読み上げ（画面の外。切れた・戻った・案内・確かめた結果を 1 回ずつ）。web/connection-status.mjs -->
   <div id="connLiveHost" class="support-host"></div>
 
-  <script type="module" src="/client.mjs"></script>
+  <script type="module" src="/generated/client.mjs"></script>
 </body>
 </html>

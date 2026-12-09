@@ -180,9 +180,9 @@ export default function (t) {
     ['contextWindow:', 'compaction:', 'compactionSchedule:', 'contextRebuild:', 'sessionsRefreshed()'].every((k) => threadSrc.includes(k)));
   t.ok('ContextStripMeter の readOnly と subject はオプショナル（チャット側の呼び出しを変えない）',
     /readOnly = false/.test(usageTsx) && /subject\?: string/.test(usageTsx));
-  t.ok('CSS で #thContextStrip の順・tight・readonly・subject を定義し、チャットの 700px 非表示は #contextStrip だけのまま',
-    css.includes('#thContextStrip > .context-meter-wrap{order:2;flex:none}')
-    && css.includes('#contextStrip > :is(.context-meter-wrap,.context-strip-status){display:none}')
+  t.ok('CSS で #thContextStrip の順・tight・readonly・subject を定義し、700px 以下はチャット・スレッド・流れの 3 つとも帯を出さない（⋮ の中で見る）',
+    css.includes(':is(#thContextStrip,#chFeedContextStrip) > .context-meter-wrap{order:2;flex:none}')
+    && css.includes(':is(#contextStrip,#thContextStrip,#chFeedContextStrip) > :is(.context-meter-wrap,.context-strip-status),:is(#thContextStrip,#chFeedContextStrip) > .usage-chip{display:none}')
     && compactionCss.includes('.context-meter.readonly')
     && compactionCss.includes('.context-meter-subject'));
   t.ok('スレッドの送信予約の行は host.schedules()（schedules の出来事の全件）から読み、取り消す・今すぐ送る・編集が使える',

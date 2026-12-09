@@ -8,7 +8,7 @@ import { mountMainConversationDrafts } from '../generated/client-conversation.mj
 import { createClientNativeRoutes } from '../view-address.mjs';
 import { mountClientChannels } from '../channels/index.mjs';
 import { mountClientNotificationInbox } from '../notification-inbox.mjs';
-import { createBotFolders, createBotIdentity, createBotOnboarding, createBotPage, createChannelComposer, createChannelPosts, createComposerNotices, createDeleteConfirmation, createRoutingCandidateUsage, createThreadComposer, openRoutineDialog } from '../generated/react.mjs';
+import { createBotFolders, createBotIdentity, createBotOnboarding, createBotPage, createChannelPosts, createComposerNotices, createDeleteConfirmation, createRoutingCandidateUsage, createThreadComposer, openRoutineDialog } from '../generated/react.mjs';
 import { randomId } from '../dom.mjs';
 import { createClientFramePresentation } from '../ui/data/frame-presentation.mjs';
 import { createConversationPanels } from '../ui/side-tools/conversation-panels.mjs';
@@ -53,6 +53,7 @@ export function wirePanels() {
     get settingsConnection() { return app.settingsConnection; }, openConversation: app.openConversation,
     get chromeWindowRows() { return app.chromeWindowRows; }, handoffWaiting: app.handoffWaiting, refreshTaskChromeWindows: app.refreshTaskChromeWindows,
     updateHeaderEntry: app.updateHeaderEntry, contextMenu: app.contextMenu, narrowView: app.narrowView,
+    menuTitle: app.menuTitle, get toc() { return app.toc; },
     get sessionTodo() { return app.sessionTodo; }, reserveSettings: app.reserveSettings, applyCwd: app.applyCwd, worktreeLineMode: app.worktreeLineMode, thread: app.thread,
     transport: app.transport, hostStartup: app.hostStartup,
     fetchForSession: app.fetchHost,
@@ -82,7 +83,7 @@ export function wirePanels() {
   ({ voiceUi: app.voiceUi } = app.chatVoice.initVoice());
   ({ botEnablement: app.botEnablement, channelsUi: app.channelsUi } = mountClientChannels({
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
-    createBotOnboarding, createBotPage, createChannelComposer, createChannelPosts, createComposerNotices,
+    createBotOnboarding, createBotPage, createChannelPosts, createComposerNotices,
     createDeleteConfirmation, createRoutingCandidateUsage, createThreadComposer, openRoutineDialog, mountTodoControls, mountTodoRow,
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoPage, mountTodoEdges,
     mountTodoMap, mountTodoStack,
@@ -95,7 +96,7 @@ export function wirePanels() {
     loginMemory: (...args) => app.clientSettings?.loginMemory?.(...args),
     watchSessions: app.watchSessions, backgroundItems: app.backgroundItems, channelTaskListeners: app.channelTaskListeners, openWork: app.openWork, linkDelegateCard: app.linkDelegateCard,
     channelRoots: app.channelRoots, paintDelegateCards: app.paintDelegateCards, setSidebar: app.setSidebar, conversationSupport: app.conversationSupport, labelOf: app.labelOf,
-    commandMsg: app.commandMsg, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu, showMessageSource: app.showMessageSource, historyPresent: app.historyPresent,
+    commandMsg: app.commandMsg, showMenu: app.showMenu, get closeMenu() { return app.closeMenu; }, showChannelMenu: app.showChannelMenu, showMessageSource: app.showMessageSource, historyPresent: app.historyPresent,
     // ほかのホストの Channels・bot の一覧と操作（U-4-3）
     get hostConnections() { return app.hostConnections; }, get ownHostId() { return app.ownHostId; },
     hostStateOf: (id) => app.hostConnections?.hostStateIfOpen?.(id) ?? undefined,

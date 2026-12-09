@@ -63,17 +63,17 @@ export async function askDecider({ key, endpoint, jpeg, until, fetch: fetchImpl 
   const body = JSON.stringify(decisionBody(Buffer.from(jpeg).toString('base64'), until));
   const url = `${endpoint?.baseUrl ?? apiBase(env)}/alpha/decisions`;
   const send = authorization => fetchImpl(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.any([AbortSignal.timeout(limit), ...(signal ? [signal] : [])]),
-    headers: { Authorization: authorization, 'Content-Type': 'application/json', 'X-Title': 'Pleiad' }, body });
+    headers: { ...(endpoint?.headers?.() ?? {}), Authorization: authorization, 'Content-Type': 'application/json', 'X-Title': 'Pleiad' }, body });
   let authorization;
-  try { authorization = endpoint ? await endpoint.authorization() : `Bearer ${key}`; }
+  try { authorization = endpoint ? await endpoint.authorization({ model: DECIDER_MODEL }) : `Bearer ${key}`; }
   catch { return { ok: false, code: endpoint ? 'unauthenticated' : 'no_key' }; }   // Pleiad Plus の ID トークンを取れない = ログインが切れた（キーが無いのではない）
   let res;
   try { res = await send(authorization); }
   catch (e) { return { ok: false, code: isTimeout(e) ? 'timeout' : 'network' }; }
   if (plus && res.status === 401) {
     const err = await plusError(res);
-    if (err.code !== 'unauthenticated') return { ok: false, code: err.code ?? 'unauthenticated', ...(err.resetAt ? { resetAt: err.resetAt } : {}) };
-    try { authorization = await endpoint.authorization({ force: true }); } catch { return { ok: false, code: 'unauthenticated' }; }
+    if (err.code !== 'unauthenticated' && err.code !== 'ticket_expired') return { ok: false, code: err.code ?? 'unauthenticated', ...(err.resetAt ? { resetAt: err.resetAt } : {}) };
+    try { authorization = await endpoint.authorization({ force: true, model: DECIDER_MODEL }); } catch { return { ok: false, code: 'unauthenticated' }; }
     try { res = await send(authorization); }
     catch (e) { return { ok: false, code: isTimeout(e) ? 'timeout' : 'network' }; }
   }

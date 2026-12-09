@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cliCommand, compareCodexVersions, parseCodexVersion, selectCodexExecutable, codexCandidatePaths } from '../../core/cli-installation.mjs';
+import { cliCommand, compareCodexVersions, parseCodexVersion, selectCodexExecutable, codexCandidatePaths, inspectCodexCli, probeCodexExecutable } from '../../core/cli-installation.mjs';
 
 export const name = 'codex-pick-newest';
 export const title = 'Codex の実行ファイルの選び方: 見つかった中で一番新しい安定版・前リリースは安定版があれば選ばない・読めないものは外す・環境変数と設定が先';
@@ -166,6 +166,23 @@ export default async function (t) {
     fs.rmSync(path.join(dataDir, 'prefs.json'));
     const missing = cliCommand('codex', { ...common, env: { ...env, PLEIAD_CODEX_BIN: path.join(root, 'nope', exeName) }, cacheDir: path.join(root, 'cache-missing') });
     t.ok('cliCommand: 指した先が無ければ自動で別のものに替えず null（利用者の指定を黙って無視しない）', missing === null, JSON.stringify(missing));
+
+    // ---- 9. 設定画面の状態: 手で選んだ実行ファイル・無くなったときの自動への退避・任意パスの確認
+    fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ codexCliPath: chosen }));
+    versions.set(chosen, 'codex-cli 0.175.0-alpha.3\n');
+    let inspected = inspectCodexCli({ ...common, cacheDir: path.join(root, 'cache-inspect') });
+    t.ok('設定画面: 手で選んだ前リリースは読めなくても手で選べる（自動には使わない）', inspected.mode === 'custom' && same(inspected.effective?.path, chosen) && inspected.effective?.prerelease === true, JSON.stringify(inspected));
+    const missingChosen = path.join(root, 'gone', exeName);
+    fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ codexCliPath: missingChosen }));
+    inspected = inspectCodexCli({ ...common, cacheDir: path.join(root, 'cache-inspect-missing') });
+    t.ok('設定画面: 選んだパスが無くなったら ⚠ を出し、実際に使うものは自動へ退避する', inspected.missingSelected === true && !same(inspected.effective?.path, missingChosen), JSON.stringify(inspected));
+    const fallbackPref = cliCommand('codex', { ...common, cacheDir: path.join(root, 'cache-pref-missing') });
+    t.ok('cliCommand: 設定で選んだパスが無くなっても Codex を止めず自動へ退避する', fallbackPref && !same(fallbackPref[0], missingChosen), JSON.stringify(fallbackPref));
+    fs.rmSync(path.join(dataDir, 'prefs.json'));
+    const probed = probeCodexExecutable(chosen, { env, platform: process.platform, home, probeVersion });
+    t.ok('任意パスの確認: 実行ファイルなら絶対パスと版を返す', same(probed.path, chosen) && probed.version === '0.175.0-alpha.3' && probed.prerelease === true, JSON.stringify(probed));
+    const probedMissing = probeCodexExecutable(missingChosen, { env, platform: process.platform, home, probeVersion });
+    t.ok('任意パスの確認: 無いものは missing を返す', probedMissing.exists === false, JSON.stringify(probedMissing));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

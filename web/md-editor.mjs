@@ -130,6 +130,8 @@ export function createMarkdownEditor(root, o) {
   const touched = new Set();   // 中身が変わった行（sanitize が、空になった行を直す）
   const flush = () => invalidate(observer.takeRecords());
   const blockDivs = () => { flush(); return divsCache ??= [...root.children].filter(n => n.classList?.contains('md-b')); };
+  // 行と行の間に置く飾り（contenteditable=false の data-md-aside。貼ったリンクのプレビュー: web/composer/ref-preview.mjs）。文書の外なので、行として読まず、直さない
+  const isAside = (n) => n.nodeType === 1 && n.hasAttribute('data-md-aside');
 
   // DOM を読んだ結果は、DOM が変わるまで使い回す（長い下書きで、1 打鍵ごとに全行を読み直さない）。
   //   - 行ごと: divCache（div → 読んだブロック）。変わった行だけ読み直す
@@ -172,19 +174,20 @@ export function createMarkdownEditor(root, o) {
 
   /** ブラウザーの編集で block の外に出た字・空の欄を直す */
   function sanitize() {
-    // ふつうの打鍵は、行の中身が変わっただけ（root の直下は行だけ）。全部を見るのは、行の外の字・<br>・空の欄があるときだけ
-    if (root.childNodes.length !== blockDivs().length || !root.firstChild) {
+    // ふつうの打鍵は、行の中身が変わっただけ（root の直下は行と行の間の飾りだけ）。全部を見るのは、行の外の字・<br>・空の欄があるときだけ
+    const rows = blockDivs().length;
+    if (root.childNodes.length !== rows + [...root.children].filter(isAside).length || !rows) {
       let stray = null;
       for (const n of [...root.childNodes]) {
-        if (n.nodeType === 1 && n.classList.contains('md-b')) { stray = null; continue; }
+        if (n.nodeType === 1 && (n.classList.contains('md-b') || isAside(n))) { stray = null; continue; }
         if (n.nodeType === 1 && n.tagName === 'BR') { n.remove(); continue; }
         if (!stray) { stray = renderBlock(emptyBlock(), 0, []); stray.replaceChildren(); root.insertBefore(stray, n); }
         stray.append(n);
       }
-      if (!root.firstChild) root.append(renderBlock(emptyBlock(), 0, []));
+      if (!blockDivs().length) root.append(renderBlock(emptyBlock(), 0, []));
       for (const div of blockDivs()) if (div.dataset.k !== 'att' && !div.firstChild) div.append(document.createElement('br'));
     } else {
-      for (const div of touched) if (div.parentNode === root && div.dataset.k !== 'att' && !div.firstChild) div.append(document.createElement('br'));
+      for (const div of touched) if (div.parentNode === root && div.classList.contains('md-b') && div.dataset.k !== 'att' && !div.firstChild) div.append(document.createElement('br'));
     }
     touched.clear();
   }
@@ -197,8 +200,9 @@ export function createMarkdownEditor(root, o) {
     const divs = blockDivs();
     if (!divs.length) return null;
     if (node === root) {
-      if (off >= divs.length) return { b: divs.length - 1, v: divs.at(-1).dataset.k === 'att' ? 0 : textLen(divs.at(-1)) };
-      return { b: off, v: 0 };
+      const at = [...root.childNodes].slice(0, off).filter(n => n.classList?.contains('md-b')).length;   // 行の間の飾りは数えない
+      if (at >= divs.length) return { b: divs.length - 1, v: divs.at(-1).dataset.k === 'att' ? 0 : textLen(divs.at(-1)) };
+      return { b: at, v: 0 };
     }
     const div = blockOf(node);
     const b = divs.indexOf(div);

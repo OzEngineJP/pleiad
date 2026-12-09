@@ -2,7 +2,7 @@ import { createBotEnablement } from '../bot-enablement.mjs';
 import { mountChannelHistory } from '../conversation-presentation.mjs';
 import { t } from '../i18n.mjs';
 import { el } from '../dom.mjs';
-import { removeChannelDrafts } from './ch-composer.mjs';
+import { removeChannelDrafts } from './ch-drafts.mjs';
 import { createSessionTodo, originTitle } from '../session-todo.mjs';
 import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
@@ -41,7 +41,7 @@ import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
 import { openChannelSettings } from './feed-settings.mjs';
 import { remoteHostDisplay, remoteInfo } from '../remote-shell.mjs';
-import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, createMemoryPageOperations } from '../generated/react.mjs';
+import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, createHostMemoryPageOperations, createMemoryPageOperations } from '../generated/react.mjs';
 
 /** WS の出来事のうち、この画面が受けるもの（core/protocol.mjs の EVENTS）。ほかの出来事も部品の onEvent には全部届く（permission など） */
 export const CHANNEL_EVENTS = new Set([
@@ -362,7 +362,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
 export function mountClientChannels(ports) {
   const {
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
-    createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
+    createBotOnboarding, createChannelPosts, createComposerNotices,
     createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer,
     mountTodoControls, mountTodoRow,
     createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoPage, mountTodoEdges,
@@ -375,18 +375,19 @@ export function mountClientChannels(ports) {
     connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns, reloadBackends, loginMemory,
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
-    commandMsg, showMenu, showChannelMenu, showMessageSource, historyPresent,
+    commandMsg, showMenu, closeMenu, showChannelMenu, showMessageSource, historyPresent,
     hostConnections, ownHostId, hostStateOf, desktop,
   } = ports;
 
   let chatsRepainted = false;
   const botEnablement = createBotEnablement((op, args, options) => transport.request('invoke', { op, args }, options));
+  const hostMemoryOps = new Map();   // ほかのホストの記憶の整理の口。画面が読み直しを繰り返さないよう、ホストごとに同じものを渡す
   // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/specs/host.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
   const channelHistory = mountChannelHistory($('channelsView'));
   addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
   const channelsUi = setupChannels({
     openTocSheet, createTocRowsPresentation, renderOutbox,
-    botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
+    botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer, initialTab: initialNativeRoute?.area,
     localHost: () => ({ id: 'local', name: remoteHostDisplay(window.plyRemote, runtime.hostCaps?.hostName) }),
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHosts: () => plusHost?.status?.hosts ?? null,
@@ -425,8 +426,13 @@ export function mountClientChannels(ports) {
     openUsage: () => { void ports.settingsConnection.openSettings('setup', ['usage']); },
     // bot の記憶欄の「自動整理: …」から、全 bot 共通の 設定 › bot へ
     openMemory: () => openMemorySettings(),
-    // bot のページの記憶の欄（この PC 全体の整理）。リモートの bot を開いていても、PC 全体の記憶はローカルへ
+    // bot のページの記憶の欄（その bot があるホスト全体の整理）。手元の bot は memoryOps、ほかのホストの bot は memoryOpsFor
     memoryOps: createMemoryPageOperations({ request: (op, args) => transport.request(op, args), subscribe: transport.subscribe }, botEnablement),
+    memoryOpsFor: (hostId) => {
+      if (!hostMemoryOps.has(hostId)) hostMemoryOps.set(hostId,
+        createHostMemoryPageOperations(() => hostConnections.hostConnection(hostId), createBotEnablement));
+      return hostMemoryOps.get(hostId);
+    },
     scheduleEnvironment: () => channelActions.scheduleEnvironment(runtime.hostTimeZone),
     // bot のページの接続先の行（入力欄と同じ部品。登録が変わったら connChanged で知らせる）
     conn: connChoices,
@@ -486,6 +492,7 @@ export function mountClientChannels(ports) {
     // スレッドの `!` の行（宛先の bot の会話のシェル）。Chats の行と同じ部品で、出力・終わりは shellHistory が描き直す
     shellRow: (m) => commandMsg(m),
     showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
+    closeMenu: () => closeMenu?.(),
     showChannelMenu,
     showMessageSource,
     showSidebarMenu: (x, y, items, title, opts) => ports.showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),

@@ -300,7 +300,7 @@ function pickDef(defs, theme) {
 }
 /* var() を再帰展開。fallback 対応。循環したらそこで打ち切る（無限ループで落とさない）。 */
 // 筋の節（7px の擬似要素）。面ではないので線色で塗れる
-const NODE_SELECTORS = new Set(['.thread.branched .mw.node:not(.card) .mw-gutter::before', '.thread.branched .mw.activity .mw-gutter::before']);
+const NODE_SELECTORS = new Set(['.thread.branched .mw.node:not(.card) .mw-gutter::before', '.thread.branched .mw.activity .mw-gutter::before', '.mw.handoff .mw-gutter::before']);
 
 function expand(value, theme, tokens, seen = new Set(), miss = null) {
   let out = '', i = 0;
@@ -597,11 +597,10 @@ function findLiterals(value) {
    既定以外の書体はコード表示と、機械の文字列として許可した既存の宣言に限る。 */
 const FONT_CODE = {
   'web/style.css': ['code', '.src-body', '.m.user.cmd .cmd-text', '.m.user.cmd .cmd-fold>summary .first', '.m.user.cmd .cmd-out', '.md-b.md-code',
-    ':is(#prompt,#thPrompt,#wkPrompt) code', '.cbox.shell :is(#prompt,#thPrompt,#wkPrompt)'],
+    ':is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) code', '.cbox.shell :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt)'],
   'web/tools.css': ['.tc-term', '.tc-diff', '.tc-appr .ln .tc-main', '.cu-ap .ap-chg code'],
   'web/git.css': ['.gp .code', '.gp .dx'],
   'web/file-preview.css': ['.file-preview-source'],
-  'web/channels-feed.css': ['.ch-input code'],
   'web/agent-row.css': ['.ar2-cmd code'],
   'web/context.css': ['.hk-cmd', '.hk-input.mono', '.mcp-field textarea'],
   'web/pages/pages.css': ['.file-preview-document code', '.source'],

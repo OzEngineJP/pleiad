@@ -140,7 +140,8 @@
     "deleteStatusHostCount": "{{host}}: {{count}}",
     "deleteStatusHostSep": ", ",
     "deletedStatus": "Deleted “{{status}}”",
-    "deleteSessionConfirm": "Delete “{{title}}”? This cannot be undone. The agent's own record of the conversation (such as the Claude Code transcript) is kept."
+    "deleteSessionConfirm": "Delete “{{title}}”? This cannot be undone. The agent's own record of the conversation (such as the Claude Code transcript) is kept.",
+    "removeFromListConfirm": "Remove “{{title}}” from Pleiad's list? {{agent}}'s own record of the conversation is kept."
   },
   "settings": {
     "appearance": {
@@ -318,6 +319,7 @@
       "changes": {
         "title": "Last organization",
         "scope": "These are the organization changes for this whole PC.",
+        "scopeRemote": "Record of memory organization across the whole host this bot is on.",
         "absent": "No entry",
         "before": "Before · {{text}}",
         "after": "After · {{text}}",
@@ -2678,7 +2680,6 @@
       "reportBody": "Describe the problematic response, which AI CLI produced it, and why it is concerning. Include only the excerpts you choose to share. Remove personal information, credentials, and private project data before submitting. Pleiad does not attach conversation content automatically.",
       "copied": "Copied",
       "more": "Message actions",
-      "sentAt": "Sent at {{time}}",
       "sourceFor": "Which agent received it",
       "sourceTitle": "What was sent to the agent",
       "editResend": "Edit and resend",
@@ -2693,7 +2694,28 @@
       "sentByConversation": "the AI in \"{{title}}\"",
       "sentByAnother": "an AI in another conversation",
       "openSender": "Open",
-      "openSenderTitle": "Open the conversation that sent it"
+      "openSenderTitle": "Open the conversation that sent it",
+      "copyLink": "Copy link",
+      "linkCopied": "Link copied",
+      "linkUnavailable": "Messages here can't be linked",
+      "reactMore": "More emoji",
+      "reactWith": "React with {{emoji}}",
+      "replyQuote": "Quote and reply"
+    },
+    "refs": {
+      "deleted": "The original post was deleted",
+      "noAccess": "You don't have access to this message",
+      "otherPleiad": "A message in another Pleiad",
+      "elsewhere": "A message in another workspace",
+      "far": "Open the message in {{place}}",
+      "openExternal": "Open in your browser",
+      "readMore": "Read more",
+      "removePreview": "Remove preview",
+      "open": "Go to {{name}}'s message ({{place}})",
+      "images": "{{count}} images",
+      "image": "Image",
+      "thread": "Thread in {{channel}}",
+      "you": "You"
     },
     "resend": {
       "group": "Editing",
@@ -2976,6 +2998,8 @@
       "deleteWithDraft": "Delete it and its draft",
       "delete": "Delete session…",
       "deleteConfirm": "Delete",
+      "removeFromList": "Remove from list…",
+      "removeFromListConfirm": "Remove",
       "newStatusEllipsis": "New status…",
       "statusName": "Status name",
       "createStatusFailed": "Couldn't create the status: {{error}}",
@@ -3014,6 +3038,40 @@
     "request": "Requested from \"{{title}}\"",
     "modeIs": "Approval mode {{mode}} (follows the requester)",
     "mode": "Approval mode follows the requester"
+    },
+    "origin": {
+      "place": {
+        "terminal": "Terminal",
+        "app": "App",
+        "vscode": "VS Code",
+        "unknown": "Outside Pleiad"
+      },
+      "tip": {
+        "terminal": "Started outside Pleiad ({{agent}} in the terminal)",
+        "app": "Started outside Pleiad ({{agent}} app)",
+        "vscode": "Started outside Pleiad ({{agent}} in VS Code)",
+        "unknown": "Started outside Pleiad"
+      },
+      "line": {
+        "terminal": "Started in the terminal with {{agent}}",
+        "app": "Started in the {{agent}} app",
+        "vscode": "Started in VS Code with {{agent}}",
+        "unknown": "Started outside Pleiad"
+      },
+      "continued": "Continued in Pleiad from here",
+      "viewOnly": "View only — conversations started in {{agent}} can't be continued from Pleiad.",
+      "facts": {
+        "steps": "Steps",
+        "stepsValue_one": "{{count}} step",
+        "stepsValue_other": "{{count}} steps",
+        "updated": "Last updated",
+        "cwd": "Working directory"
+      },
+      "filter": {
+        "key": "Origin",
+        "pleiad": "Pleiad",
+        "external": "Outside Pleiad"
+      }
     },
     "rowMore": "Actions for \"{{title}}\"",
     "groupMore": "Actions for status \"{{status}}\""
@@ -3942,6 +4000,10 @@
     "updated": "Updated to Pleiad {{version}}",
     "promptReady": "Pleiad {{target}} is ready to install",
     "promptAvailable": "Pleiad {{target}} is available",
+    "stopsTurns_one": "{{count}} running conversation can't carry over an update. You can update after it finishes",
+    "stopsTurns_other": "{{count}} running conversations can't carry over an update. You can update after they finish",
+    "stopsTruncated_one": "{{count}} running conversation can't carry over an update because its long turn outgrew the record limit. You can update after the turn ends",
+    "stopsTruncated_other": "{{count}} running conversations can't carry over an update because their long turns outgrew the record limit. You can update after the turns end",
     "notesFailed": "Couldn't load the release notes.",
     "restartedForUpdate": "The update disconnected voice calls, computer use, and viewers. Reconnect if needed."
   },
@@ -4076,7 +4138,7 @@
         "plain": "Sync was started over"
       },
       "todo": {
-        "plain": "A to-do is waiting for your reply"
+        "plain": "A to-do needs your reply"
       }
     },
     "place": {
@@ -4799,7 +4861,6 @@
       "loadFailed": "Couldn't load: {{error}}",
       "loading": "Loading",
       "folderPick": "Choose a folder from the bar above to change the settings for that folder only.",
-      "keyPerPc": "The key used for judging is chosen per PC. Open the \"This PC\" scope on the PC that will use it.",
       "retry": "Retry"
     }
   },
@@ -6176,5 +6237,40 @@
     "sso": "Sign in with your organization's authentication.",
     "denied": "You can't open this setting. Check your account and workspace permissions.",
     "back": "Back to the app"
+  }
+,
+  "codexCli": {
+    "aria": "Codex executable",
+    "pathAria": "Codex executable path",
+    "auto": "Auto (newest stable version)",
+    "custom": "Choose a path",
+    "change": "Change",
+    "others": "{{count}} more",
+    "inUse": "In use",
+    "pendingBadge": "Switch pending",
+    "missingRow": "⚠ Executable not found",
+    "missing": "⚠ Not found",
+    "unreadable": "⚠ Version unreadable",
+    "newer": "Newer version {{version}} is available",
+    "switchNow": "Switch now",
+    "confirm": "Interrupt {{count}} running conversations and switch?",
+    "cancel": "Cancel",
+    "confirmGo": "Switch",
+    "envOverride": "PLEIAD_CODEX_BIN takes precedence. It cannot be changed here",
+    "checkingAria": "Checking the path",
+    "switchingAria": "Switching",
+    "pendingAria": "It will switch when the running conversations finish",
+    "source": {
+      "path": "PATH",
+      "standalone": "Standalone install",
+      "app-server-daemon": "App server",
+      "npm-global": "npm",
+      "codex-app": "Codex app",
+      "other": "Other"
+    },
+    "alpha": "alpha",
+    "beta": "beta",
+    "pre": "prerelease",
+    "rec": "Recommended"
   }
 }

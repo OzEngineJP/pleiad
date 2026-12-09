@@ -16,6 +16,8 @@
 .vc-call.on .vc-ci{transform:rotate(135deg)}
 .vc-call.on .vc-tm{max-width:48px;opacity:1}
 .vc-call[hidden]{display:none}
+/* 丸い入力欄の右端の通話（web/ui/conversation-support/VoiceControls.tsx）。スマホの丸い入力欄の間だけ style.css の .cbox[data-pill] が出す */
+.btn.vc-pillcall{display:none}
 @media (pointer:coarse){.vc-call{min-width:36px;min-height:36px}}
 
 /* ---- 入力欄のマイクとスピーカー（通話中だけ。権限なしのときはマイクだけ） ---- */

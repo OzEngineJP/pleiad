@@ -1,5 +1,5 @@
 /** Place compaction and rebuild summaries between the visible conversation messages. */
-export function paintHistoryBoundaries({ thread, floor, compactions, rebuilds, append, compactionBoundary, rebuildBoundary }) {
+export function paintHistoryBoundaries({ thread, floor, compactions, rebuilds, handoff, append, compactionBoundary, rebuildBoundary, handoffBoundary }) {
   // 作り直しても、開いていた「要約を表示」は開いたままにする
   const open = new Set();
   for (const old of thread.querySelectorAll('.mw[data-compaction-id]')) {
@@ -8,7 +8,7 @@ export function paintHistoryBoundaries({ thread, floor, compactions, rebuilds, a
   }
   // 手前の発言をまだ描いていないとき（窓の手前を読んでいない・手前を足している最中）、描いた最初の発言より前の区切りは描かない
   // （最初の発言の上に出ると、手前の発言が無いのに区切りだけが見える）
-  const messages = [...thread.querySelectorAll('.mw:not([data-compaction-id]):not([data-closed-question])')];
+  const messages = [...thread.querySelectorAll('.mw:not([data-compaction-id]):not([data-closed-question]):not([data-origin-head])')];
   const byId = new Map();
   for (const message of messages) {
     const uuid = message.querySelector('.m[data-uuid]')?.dataset.uuid;
@@ -49,5 +49,12 @@ export function paintHistoryBoundaries({ thread, floor, compactions, rebuilds, a
       after.classList.replace('cont', 'node');
       after.querySelector(':scope .m.ai.cont')?.classList.remove('cont');
     }
+  }
+  // 外で作った会話を Pleiad で続けた所（Pleiad から送った最初の発言の手前）。圧縮の区切りと違って面を持たない 1 行で、印は青い節だけ
+  const first = handoff?.beforeMessageId ? byId.get(handoff.beforeMessageId) : null;
+  if (first && handoffBoundary && !(floor && first === messages[0])) {
+    const row = append(handoffBoundary(), 'handoff');
+    row.classList.add('handoff'); row.dataset.compactionId = 'handoff';
+    first.before(row);
   }
 }

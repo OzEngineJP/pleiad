@@ -170,7 +170,8 @@ export function createBelongingsScope({ workspaceId, enforce, belongings, sessio
   /**
    * 通知の行がこのワークスペースのものか。チャンネルを指す行はチャンネルの持ち主で決める（bot のスレッドの会話はチャンネルに従う）。
    * チャンネルを指さずに会話を指す行は、会話の持ち主で決める。どちらも指さない行（同期・リモートの端末の待ち）は host の行（持ち主の端末の話）なので、
-   * 人の画面にはどこでも見せ、AI には個人の所の AI にだけ見せる（チームの AI は読めず、markRead の対象にもならない）。
+   * 持ち主（enforce でない画面）にはどこでも見せ、共有ホストのメンバーの画面と AI（enforce）には個人の所の分にだけ見せる
+   * （チームの AI は読めず、markRead の対象にもならない）。
    * 引けない（消えた）チャンネル・会話の行は個人のものとして数える
    */
   const notificationVisible = async (row) => {

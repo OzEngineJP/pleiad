@@ -15,6 +15,7 @@
 // 控えなので、`agy` 側で消えた会話が残ることはありうる。`--conversation <id>` が
 // 撥ねられた時点で分かるので、そのときに落とす（runTurn の責任）。
 import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { dataDir } from "../paths.cjs";
 import { writeAtomic } from "../atomic-file.mjs";
@@ -117,6 +118,11 @@ export function appendMessages(conversationId, { cwd, messages = [], create = tr
     }
     await write(record);
   });
+}
+
+/** Pleiad が控えた会話か（控えのファイルがある）。agy の要約 DB の会話のうち、Pleiad の会話を外の会話に数えないために引く */
+export function hasRecord(conversationId) {
+  try { return existsSync(fileFor(conversationId)); } catch { return false; }
 }
 
 /** 1 本ぶんの控え。無ければ null。 */

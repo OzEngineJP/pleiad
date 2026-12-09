@@ -11,6 +11,7 @@ import { createClientAgents } from '../client-agents.mjs';
 import { createConversationRepository } from '../repository-status.mjs';
 import { createConversationCompaction } from '../ui/side-tools/conversation-context.mjs';
 import { app } from '../client-app.mjs';
+import { agentLogo } from '../side.mjs';
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { canCompactHere, cancelScheduledCompaction, showRowCompactionError, requestCompaction, openAutoCompactionSettings });
@@ -24,6 +25,7 @@ export function wireConversation() {
   }));
   ({
     historyBodies: app.historyBodies, updateHeaderEntry: app.updateHeaderEntry, setRemoteOrigin: app.setRemoteOrigin, startForkPending: app.startForkPending,
+    menuTitle: app.menuTitle,
   } = createHistoryHeader({
     $: app.$, get browserEntry() { return app.browserEntry; }, get commitTitle() { return app.commitTitle; },
     get openMainConversationMenu() { return app.openMainConversationMenu; },
@@ -106,6 +108,7 @@ export function wireConversation() {
     busy: false,             // 枝の動きの最中。重ねて動かさない
     compactions: [],
     rebuilds: [],            // 記録からの組み立て直しの区切り（contextRebuild イベント・loadSession の rebuilds）
+    handoff: null,           // 外で作った会話を Pleiad で続けた所（loadSession の handoff = { beforeMessageId }）
     contextWindow: null,
     compactionAt: null,
     compactionPhase: null,
@@ -179,6 +182,7 @@ export function wireConversation() {
     syncRunState: app.syncRunState,
     get syncWorkEntry() { return app.syncWorkEntry; },
     get taskIndex() { return app.taskIndex; },
+    get updatesUi() { return app.updatesUi; },
     get worktreeTurnsChanged() { return app.worktreeTurnsChanged; },
   });
   ({
@@ -231,6 +235,7 @@ export function wireConversation() {
   } = createHistoryBoundaries({
     $: app.$, get append() { return app.append; }, canCompactHere: app.canCompactHere, get filePreview() { return app.filePreview; }, fitPrompt: app.fitPrompt,
     historyBodies: app.historyBodies, paintContextStrip: app.paintContextStrip, paintedFloor: app.paintedFloor, requestCompaction: app.requestCompaction, state: app.state, submit: app.submit, thread: app.thread,
+    agentLogo, get labelOf() { return app.labelOf; },
   }));
   ({
     wrap: app.wrap, atBottom: app.atBottom, scrollToEnd: app.scrollToEnd, navNarrow: app.navNarrow, nav: app.nav, place: app.place, append: app.append, sys: app.sys,

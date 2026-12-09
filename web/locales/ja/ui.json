@@ -137,7 +137,8 @@
     "deleteStatusHostCount": "{{host}}: {{count}} 件",
     "deleteStatusHostSep": "・",
     "deletedStatus": "「{{status}}」を削除しました",
-    "deleteSessionConfirm": "「{{title}}」を削除しますか。元に戻せません。エージェント側の会話の記録（Claude Code の transcript など）は残ります。"
+    "deleteSessionConfirm": "「{{title}}」を削除しますか。元に戻せません。エージェント側の会話の記録（Claude Code の transcript など）は残ります。",
+    "removeFromListConfirm": "「{{title}}」を Pleiad の一覧から外しますか。{{agent}} 側の会話の記録は消えません。"
   },
   "settings": {
     "appearance": {
@@ -315,6 +316,7 @@
       "changes": {
         "title": "前回の整理",
         "scope": "この PC 全体の整理の記録です。",
+        "scopeRemote": "この bot があるホスト全体の整理の記録です。",
         "absent": "項目なし",
         "before": "変更前　{{text}}",
         "after": "変更後　{{text}}",
@@ -2626,7 +2628,6 @@
       "reportBody": "問題のある返答、利用した AI の CLI、問題だと考える理由を説明してください。共有する箇所だけを記載し、送信前に個人情報・認証情報・非公開の作業内容を除いてください。Pleiad は会話本文を自動で添付しません。",
       "copied": "コピーしました",
       "more": "この発言の操作",
-      "sentAt": "{{time}} に送信",
       "sourceTitle": "エージェントに渡した原文",
       "sourceFor": "どのエージェントに渡した原文か",
       "editResend": "編集して再送信",
@@ -2641,7 +2642,28 @@
       "sentByConversation": "「{{title}}」の AI",
       "sentByAnother": "別の会話の AI",
       "openSender": "開く",
-      "openSenderTitle": "送った会話を開く"
+      "openSenderTitle": "送った会話を開く",
+      "copyLink": "リンクをコピー",
+      "linkCopied": "リンクをコピーしました",
+      "linkUnavailable": "ここの発言はリンクにできません",
+      "reactMore": "ほかの絵文字",
+      "reactWith": "{{emoji}} を付ける",
+      "replyQuote": "引用して返信"
+    },
+    "refs": {
+      "deleted": "元の投稿は削除されました",
+      "noAccess": "見る権限が無い発言です",
+      "otherPleiad": "別の Pleiad の発言",
+      "elsewhere": "別のワークスペースの発言",
+      "far": "{{place}} の発言を開く",
+      "openExternal": "外のブラウザーで開く",
+      "readMore": "続きを読む",
+      "removePreview": "プレビューを外す",
+      "open": "{{name}} の発言へ移る（{{place}}）",
+      "images": "画像 {{count}} 枚",
+      "image": "画像",
+      "thread": "{{channel}} のスレッド",
+      "you": "あなた"
     },
     "resend": {
       "group": "編集中",
@@ -2914,6 +2936,8 @@
       "deleteWithDraft": "下書きも削除する",
       "delete": "セッションを削除…",
       "deleteConfirm": "削除する",
+      "removeFromList": "一覧から外す…",
+      "removeFromListConfirm": "外す",
       "newStatusEllipsis": "新しい状態を作る…",
       "statusName": "状態の名前",
       "createStatusFailed": "状態を作れなかった: {{error}}",
@@ -2948,6 +2972,39 @@
     "request": "依頼元の会話「{{title}}」",
     "modeIs": "承認モード {{mode}}（依頼元に合わせた）",
     "mode": "承認モードは依頼元に合わせた"
+    },
+    "origin": {
+      "place": {
+        "terminal": "ターミナル",
+        "app": "アプリ",
+        "vscode": "VS Code",
+        "unknown": "Pleiad の外"
+      },
+      "tip": {
+        "terminal": "Pleiad の外で作った会話（{{agent}} のターミナル）",
+        "app": "Pleiad の外で作った会話（{{agent}} アプリ）",
+        "vscode": "Pleiad の外で作った会話（{{agent}} の VS Code）",
+        "unknown": "Pleiad の外で作った会話"
+      },
+      "line": {
+        "terminal": "{{agent}} のターミナルで作った会話",
+        "app": "{{agent}} のアプリで作った会話",
+        "vscode": "{{agent}} の VS Code で作った会話",
+        "unknown": "Pleiad の外で作った会話"
+      },
+      "continued": "ここから Pleiad で続けています",
+      "viewOnly": "閲覧用 — {{agent}} で作った会話は、Pleiad から続けられません。",
+      "facts": {
+        "steps": "ステップ",
+        "stepsValue_other": "{{count}} 回",
+        "updated": "最後の更新",
+        "cwd": "作業ディレクトリ"
+      },
+      "filter": {
+        "key": "作成元",
+        "pleiad": "Pleiad",
+        "external": "Pleiad の外"
+      }
     },
     "rowMore": "「{{title}}」の操作",
     "groupMore": "状態「{{status}}」の操作"
@@ -3842,6 +3899,8 @@
     "updated": "Pleiad {{version}} に更新しました",
     "promptReady": "Pleiad {{target}} の更新準備ができました",
     "promptAvailable": "Pleiad {{target}} を利用できます",
+    "stopsTurns_other": "更新で引き継げない会話が {{count}} 件動いています。終わるまで更新できません",
+    "stopsTruncated_other": "長いターンの記録が上限を超え、更新で引き継げない会話が {{count}} 件動いています。ターンが終わるまで更新できません",
     "notesFailed": "リリースノートを読み込めませんでした。",
     "restartedForUpdate": "更新のため音声通話・コンピューター操作・ビューアーの接続が切れました。必要に応じて再接続してください。"
   },
@@ -3974,7 +4033,7 @@
         "plain": "同期が始め直されました"
       },
       "todo": {
-        "plain": "ToDo があなたの返事を待っています"
+        "plain": "ToDo にあなたの返事が要ります"
       }
     },
     "place": {
@@ -4689,7 +4748,6 @@
       "loadFailed": "読み込めませんでした: {{error}}",
       "loading": "読み込んでいます",
       "folderPick": "上の帯でフォルダーを選ぶと、そのフォルダーだけの設定を変えられます。",
-      "keyPerPc": "判定に使うキーは、使う PC ごとに選びます。その PC で「この PC」の範囲を開いて選んでください。",
       "retry": "再試行"
     }
   },
@@ -6057,5 +6115,40 @@
     "sso": "組織の認証でログインしてください。",
     "denied": "この設定を開けません。アカウントとワークスペースの権限を確認してください。",
     "back": "アプリに戻る"
+  }
+,
+  "codexCli": {
+    "aria": "Codex の実行ファイル",
+    "pathAria": "Codex の実行ファイルのパス",
+    "auto": "自動（一番新しい安定版）",
+    "custom": "パスを指定",
+    "change": "変更",
+    "others": "ほか {{count}} 件",
+    "inUse": "使用中",
+    "pendingBadge": "切り替え待ち",
+    "missingRow": "⚠ 実行ファイルが見つかりません",
+    "missing": "⚠ 見つかりません",
+    "unreadable": "⚠ 版を読めません",
+    "newer": "新しい版 {{version}} があります",
+    "switchNow": "今すぐ切り替える",
+    "confirm": "実行中の会話 {{count}} 件を中断して切り替えますか？",
+    "cancel": "やめる",
+    "confirmGo": "切り替える",
+    "envOverride": "環境変数 PLEIAD_CODEX_BIN が優先されています。画面では選べません",
+    "checkingAria": "パスを確かめています",
+    "switchingAria": "切り替えています",
+    "pendingAria": "実行中の会話が終わると切り替わります",
+    "source": {
+      "path": "PATH",
+      "standalone": "単体インストール",
+      "app-server-daemon": "アプリサーバー",
+      "npm-global": "npm",
+      "codex-app": "Codex アプリ",
+      "other": "ほか"
+    },
+    "alpha": "α版",
+    "beta": "β版",
+    "pre": "プレリリース",
+    "rec": "おすすめ"
   }
 }

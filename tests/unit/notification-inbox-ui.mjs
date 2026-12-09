@@ -81,7 +81,8 @@ export default async function (tt) {
     d = describeNotification(todoWait, t);
     tt.ok('ToDo の返事待ち: 1 行目は項目の題・◆・場所は チャット › 会話の題', d.line === '本番に出してよいか' && d.icon === 'wait' && d.open === true
       && d.place === 'チャット › リリースの準備' && d.outcome === '', JSON.stringify(d));
-    tt.ok('ToDo の返事待ち: 題が無ければ「ToDo があなたの返事を待っています」', describeNotification({ ...todoWait, todoTitle: undefined }, t).line === 'ToDo があなたの返事を待っています');
+    // 「〜を待っています」は待ちの文言の検査（tests/lint-wait-text.mjs・#616）に当たるので、要る物を言う形にする
+    tt.ok('ToDo の返事待ち: 題が無ければ「ToDo にあなたの返事が要ります」', describeNotification({ ...todoWait, todoTitle: undefined }, t).line === 'ToDo にあなたの返事が要ります');
     d = describeNotification({ ...todoWait, resolvedAt: 5, outcome: 'answered', unread: false }, t);
     tt.ok('返事待ちが外れた ToDo の行は ◇・「回答済み」', d.icon === 'closed' && d.outcome === '回答済み' && d.line === '本番に出してよいか', JSON.stringify(d));
     d = describeNotification({ ...todoWait, target: { sessionId: 's9', channelId: 'c1', threadId: 't1' }, channelName: 'design', threadTitle: 'ヘッダーの余白' }, t);
@@ -144,6 +145,6 @@ export default async function (tt) {
     tt.ok('英語: 失敗・完了・@you', describeNotification({ id: 'x', kind: 'failed', actor: { name: 'Kit' }, at: 1, unread: true, target: {} }, t).line === "Kit's reply failed"
       && describeNotification({ id: 'x', kind: 'done', at: 1, unread: true, target: { sessionId: 's' }, title: 'Fix login' }, t).line === 'Fix login finished'
       && describeNotification({ id: 'x', kind: 'mention', actor: { name: 'Lynx' }, at: 1, unread: true, target: { channelId: 'c' } }, t).line === 'Lynx wrote @you');
-    tt.ok('英語: 題の無い ToDo の返事待ち', describeNotification({ id: 'x', kind: 'wait', ask: 'todo', at: 1, unread: true, target: { sessionId: 's' } }, t).line === 'A to-do is waiting for your reply');
+    tt.ok('英語: 題の無い ToDo の返事待ち', describeNotification({ id: 'x', kind: 'wait', ask: 'todo', at: 1, unread: true, target: { sessionId: 's' } }, t).line === 'A to-do needs your reply');
   } finally { await setLanguage(before); }
 }

@@ -1,7 +1,7 @@
 // チャンネル・スレッドの入力欄を Chats の入力欄に揃えた部分の、画面を持たない判定:
 // 送る本文（文中の添付の印・文末に付く添付・順番）・書きかけの保存の形と上限・添付つきの投稿の本文の描き方・配線。
 // 画面の打鍵（貼り付け・ドロップ・一覧・下書きの復元・スレッド）は tests/browser/channels-composer.cjs（実ブラウザー）。
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { attachedKey, orderAttachments, composeBody, parseDrafts, pruneDrafts, serializeDrafts, DRAFT_LIMIT, feedDraftKey, threadDraftKey } from '../../web/channels/ch-attach-model.mjs';
 import { attachedBodyHtml, wireAttachmentZoom } from '../../web/channels/post.mjs';
@@ -76,9 +76,11 @@ export default function (t) {
   t.ok('リンクの中の画像の扱いは Chats の今の動きに合わせる', calls.length === 3 && calls[2][3] === linkedImg);
 
   // ---- 配線（文字列で）
-  const composer = read('web/channels/ch-composer.mjs'), feed = read('web/channels/feed.mjs'), thread = read('web/channels/thread.mjs'), channelsIndex = read('web/channels/index.mjs'), att = read('web/channels/ch-attachments.mjs') + read('web/composer/attachments.mjs');
-  t.ok('字の欄は Chats と同じ編集欄。送信は Ctrl/⌘+Enter（Enter は改行）。伸びる上限は composer-layout の promptMaxHeight', /createMarkdownEditor\(input/.test(composer) && /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)/.test(composer) && /promptMaxHeight\(/.test(composer));
-  t.ok('チップ（モデル・エフォート・承認モード）は持ち込まない', !/composer-controls|renderModel|renderMode|effortChip|modelChip|class="chip"|'chip'/.test(composer + att));
+  const composer = read('web/composer/composer.mjs') + read('web/ui/channels/ChannelComposer.tsx'), feed = read('web/channels/feed.mjs'), thread = read('web/channels/thread.mjs'), channelsIndex = read('web/channels/index.mjs'), att = read('web/channels/ch-attachments.mjs') + read('web/composer/attachments.mjs');
+  t.ok('流れもスレッドも同じ入力欄の部品（createThreadComposer）。流れだけの自前の欄は無い', /prefix: 'chFeed'/.test(feed) && /createThreadComposer/.test(feed) && /createThreadComposer/.test(thread) && !existsSync(new URL('../../web/channels/ch-composer.mjs', import.meta.url)));
+  t.ok('字の欄は Chats と同じ編集欄。送信は Ctrl/⌘+Enter（Enter は改行）。伸びる上限は composer-layout の promptMaxHeight', /createMarkdownEditor\(prompt/.test(composer) && /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)/.test(composer) && /promptMaxHeight\(/.test(composer));
+  t.ok('流れの入力欄にはチップ（モデル・エフォート・承認モード）を出さない（走る会話を渡さない）', !/\bsession: |sessionOf: /.test(feed) && !/composer-controls|renderModel|renderMode|effortChip|modelChip/.test(att));
+  t.ok('流れにも予約送信（channels.schedulePost）と ↑ の呼び出し。スレッドにも ↑ の呼び出し', /'channels\.schedulePost', \{ channelId, text, at, clientId/.test(feed) && /schedules: \(\) =>/.test(feed) && /recall: \(\) =>/.test(feed) && /recall: \(\) =>/.test(thread));
   t.ok('添付は断片の送り手（attach-upload）・札の描き方を Chats と共有する。入力欄の一覧の面は無い', /from '\.\.\/attach-upload\.mjs'/.test(att) && !/attachment-list\.mjs/.test(att) && /placeTail\(\)/.test(composer) && /createMarkdownEditor/.test(composer) && /placeAttachments, attachmentHtml/.test(read('web/channels/post.mjs')));
   t.ok('流れもスレッドも、投稿は channels.post の attachments で送る（新しい WS コマンドは足さない）', /'channels\.post', \{ channelId, text, \.\.\.\(attachments\?\.length \? \{ attachments \} : \{\}\)/.test(feed)
     && /text, \.\.\.\(attachments\?\.length \? \{ attachments \} : \{\}\)/.test(thread) && !/attach(Start|Chunk|Finish)/.test(feed + thread));

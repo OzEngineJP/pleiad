@@ -149,13 +149,13 @@ class InteropTest {
         assertEquals(401, get(port, "$pageApi?token=${px.token}", method = "POST", body = "{}").first)
         assertEquals(403, get(port, pageApi, headers = json + ("Origin" to "https://other.example"), method = "POST", body = "{}").first)
         assertEquals("malformed JSON reaches the host", 400, get(port, pageApi, headers = json, method = "POST", body = "{").first)
-        val (st2, _, js) = get(port, "/client.mjs", headers = mapOf("Cookie" to cookie))
+        val (st2, _, js) = get(port, "/generated/client.mjs", headers = mapOf("Cookie" to cookie))
         assertEquals(200, st2)
-        assertTrue(js.size > 1000)
-        // the page load fetched the web/ shell as one bundle from the Node host and saved it; /client.mjs came from it
+        assertTrue(String(js).contains("./assets/client-"))
+        // the page load fetched the web/ shell as one bundle from the Node host and saved it; /generated/client.mjs came from it
         val saved = StaticBundleCodec.decode(File(dir, "static/${rec.hostId}.bin").readBytes())
         assertArrayEquals("index.html from the saved shell", saved.files["/index.html"]!!.body, body)
-        assertArrayEquals("client.mjs from the saved shell", saved.files["/client.mjs"]!!.body, js)
+        assertArrayEquals("client.mjs from the saved shell", saved.files["/generated/client.mjs"]!!.body, js)
         assertEquals("the host's internal MCP routes are blocked", 403, get(port, "/mcp/agents", headers = mapOf("Cookie" to cookie)).first)
 
         // ---- /ws through the proxy: `ready` arrives (early message kept), then a command round trip

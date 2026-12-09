@@ -3,11 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { createBotPage } from '../../web/ui/channels/BotPage';
 import { createDeleteConfirmation } from '../../web/ui/channels/BotDeleteDialog';
-import { createChannelComposer } from '../../web/ui/channels/ChannelComposer';
 import { createChannelPosts } from '../../web/ui/channels/ChannelPosts';
 import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
 import { createFeed } from '../../web/channels/feed.mjs';
 import { openRoutineDialog } from '../../web/ui/channels/RoutineDialog';
+import { createHostMemoryPageOperations } from '../../web/ui/data/memory-page-settings.mjs';
+import { createBotEnablement } from '../../web/bot-enablement.mjs';
 
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
@@ -102,8 +103,40 @@ test('a failed PC-wide organization shows its line and the retry button under th
   page.dispose();
 });
 
-test('a remote bot page does not mount the PC-wide memory organizer or call the local one', async () => {
-  const { host } = fakeHost(bot({ id: 'b_remote', name: 'Fox', memoryStatus: { enabled: true, failure: 'organizer' } }));
+// ほかのホストの口の身代わり。画面は本物の createHostMemoryPageOperations を通して、この口へ送る
+function studioLink({ state = 'ready', missing = [] as string[] } = {}) {
+  const sent: Array<[string, Loose]> = [];
+  const listeners = new Set<() => void>();
+  const link = {
+    state,
+    request: vi.fn(async (op: string, args: Loose = {}) => {
+      if (link.state !== 'ready') throw Object.assign(new Error(link.state), { state: link.state });
+      sent.push([op, args]);
+      if (missing.includes(op)) throw Object.assign(new Error('unknown op'), { state: 'error', code: 'NOT_FOUND' });
+      if (op === 'settings.get') return { value: true };
+      if (op === 'memory.learnStatus') return { enabled: true, running: false, failure: { count: 1 } };
+      if (op === 'memory.lastChanges') return [{ id: 'm1', rev: 2, runId: 'r1', type: 'tier', canUndo: true, reason: 'organizer',
+        before: { text: 'before' }, after: { text: 'after' } }];
+      if (op === 'memory.sortUndo') return { restored: 1 };
+      return {};
+    }),
+    command: vi.fn(async () => ({})),
+    subscribe: () => () => {},
+    onState: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+    change(next: string) { link.state = next; for (const listener of listeners) listener(); },
+    sent,
+    ops: () => sent.map(([op]) => op),
+  };
+  return link;
+}
+
+async function openedOnStudio(link: ReturnType<typeof studioLink>) {
+  const { host } = fakeHost(bot({ id: 'b_remote', name: 'Fox' }));
+  const operations = createHostMemoryPageOperations(() => link as any, createBotEnablement);
+  host.memoryOpsFor = vi.fn(() => operations);
+  host.openMemory = vi.fn();
+  host.loginMemory = vi.fn();
+  host.state.auth = new Map([['fake', { supported: true, installed: true, loggedIn: false }]]);
   const page = createBotPage(createRoot, host, {
     body,
     getTop: () => view.querySelector<HTMLElement>('.top'),
@@ -111,14 +144,89 @@ test('a remote bot page does not mount the PC-wide memory organizer or call the 
   });
   page.show({ kind: 'bot', id: 'b_remote', hostId: 'studio' });
   await vi.waitFor(() => expect(view.querySelector<HTMLInputElement>('#botName')?.value).toBe('Fox'));
-  await new Promise(resolve => setTimeout(resolve, 50));
-  expect(body.querySelector('.mem-status')).toBeNull();
-  expect(body.querySelector('.mem-actions')).toBeNull();
-  const ops = host.memoryOps as Loose;
-  expect(ops.readEnabled).not.toHaveBeenCalled();
-  expect(ops.readStatus).not.toHaveBeenCalled();
-  expect(ops.retry).not.toHaveBeenCalled();
-  expect(ops.undo).not.toHaveBeenCalled();
+  return { host, page };
+}
+
+const memoryButton = (key: string) => Array.from(body.querySelectorAll<HTMLButtonElement>('.bp-memory button'))
+  .find(button => button.textContent === key);
+const openChanges = () => {
+  const details = body.querySelector<HTMLDetailsElement>('.bp-memory details')!;
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+};
+const expectLocalUntouched = (host: Loose) => {
+  for (const name of ['readEnabled', 'readStatus', 'readChanges', 'retry', 'undo'])
+    expect(host.memoryOps[name]).not.toHaveBeenCalled();
+  expect(host.invoke.mock.calls.filter(([op]: [string]) => op.startsWith('memory.learn') || op === 'memory.sortUndo')).toEqual([]);
+};
+
+test('a remote bot page reads, retries and undoes on that host, never on this one', async () => {
+  const link = studioLink();
+  const { host, page } = await openedOnStudio(link);
+  await vi.waitFor(() => expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(false));
+  expect(host.memoryOpsFor).toHaveBeenCalledWith('studio');
+  // 手元を開く入口は出さない
+  expect(memoryButton('settings.memory.act.login')).toBeUndefined();
+  memoryButton('settings.memory.act.retry')!.click();
+  await vi.waitFor(() => expect(link.ops()).toContain('memory.learnNow'));
+  openChanges();
+  await vi.waitFor(() => expect(memoryButton('settings.memory.changes.undo')?.disabled).toBe(false));
+  expect(body.querySelector('.bp-memory')?.textContent).toContain('settings.memory.changes.scopeRemote');
+  memoryButton('settings.memory.changes.undo')!.click();
+  await vi.waitFor(() => expect(link.sent).toContainEqual(['memory.sortUndo', { change: { id: 'm1', rev: 2, runId: 'r1', type: 'tier' } }]));
+  expect(link.ops()).toContain('settings.get');
+  expectLocalUntouched(host);
+  page.dispose();
+});
+
+test('an offline host keeps the retry and undo buttons, disabled, and reads again when it is back', async () => {
+  const link = studioLink();
+  const { host, page } = await openedOnStudio(link);
+  await vi.waitFor(() => expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(false));
+  openChanges();
+  await vi.waitFor(() => expect(memoryButton('settings.memory.changes.undo')).toBeDefined());
+  link.change('offline');
+  await vi.waitFor(() => expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(true));
+  expect(memoryButton('settings.memory.changes.undo')?.disabled).toBe(true);
+  expect(body.querySelector('.mem-actions .mem-blocked')?.getAttribute('aria-label')).toBe('composer.place.status.offline');
+  link.change('ready');
+  await vi.waitFor(() => expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(false));
+  await vi.waitFor(() => expect(memoryButton('settings.memory.changes.undo')?.disabled).toBe(false));
+  expect(body.querySelector('.mem-blocked')).toBeNull();
+  expectLocalUntouched(host);
+  page.dispose();
+});
+
+test('a connecting host shows the spinning arc and disabled buttons without a waiting text', async () => {
+  const link = studioLink({ state: 'connecting' });
+  const { page } = await openedOnStudio(link);
+  await vi.waitFor(() => expect(body.querySelector('.mem-actions .run')).not.toBeNull());
+  expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(true);
+  expect(memoryButton('settings.memory.changes.undo')?.disabled).toBe(true);
+  expect(body.querySelector('.bp-memory')?.textContent).not.toContain('composer.place.status');
+  expect(link.sent).toEqual([]);
+  page.dispose();
+});
+
+test('a host too old to have the operations keeps the buttons, disabled, with the update mark', async () => {
+  const link = studioLink({ missing: ['memory.learnStatus', 'memory.lastChanges'] });
+  const { host, page } = await openedOnStudio(link);
+  await vi.waitFor(() => expect(body.querySelector('.mem-actions .mem-blocked')?.getAttribute('aria-label')).toBe('composer.place.status.updateRequired'));
+  expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(true);
+  expect(memoryButton('settings.memory.changes.undo')?.disabled).toBe(true);
+  expect(body.querySelector('.bp-memory .mem-status')?.textContent).toBe('');
+  expectLocalUntouched(host);
+  page.dispose();
+});
+
+test('a host that has the retry but not the change list disables only the undo', async () => {
+  const link = studioLink({ missing: ['memory.lastChanges'] });
+  const { page } = await openedOnStudio(link);
+  await vi.waitFor(() => expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(false));
+  openChanges();
+  await vi.waitFor(() => expect(memoryButton('settings.memory.changes.undo')?.disabled).toBe(true));
+  expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(false);
+  expect(body.querySelector('.bp-memory')?.textContent).not.toContain('settings.memory.changes.empty');
   page.dispose();
 });
 
@@ -291,6 +399,16 @@ test('remote and local bot pages both show the routine block and publish row', a
   page.dispose();
 });
 
+// 流れの入力欄（createThreadComposer）の代わり。見出しの試験なので、使われる所だけ形を合わせて残りは何もしない
+function stubComposer() {
+  const base: Loose = {
+    el: document.createElement('form'),
+    work: { usageChip: document.createElement('span'), wrap: document.createElement('div') },
+    nextActions: { load: () => {}, refresh: () => {} },
+  };
+  return new Proxy(base, { get: (o, k) => (k in o ? o[k as string] : () => {}) });
+}
+
 test('remote and local channel feeds both show the routines heading button', async () => {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
@@ -312,7 +430,7 @@ test('remote and local channel feeds both show the routines heading button', asy
     invokeBase,
     invoke: (op: string, args: Loose = {}) => invokeBase(op, viewHostId ? { ...args, hostId: viewHostId } : args),
     state: { backends: [], sessions: [] },
-    createChannelComposer: (id: string, skills: boolean, tr: any, actions: any) => createChannelComposer(createRoot, id, skills, tr, actions),
+    createThreadComposer: () => stubComposer(),
     createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
     navigate: vi.fn(),
     openRoutine: vi.fn(),
@@ -440,7 +558,7 @@ test('offline remote routine entries stay visible but disabled with a hover reas
     invoke: (op: string, args: Loose = {}) => invokeBase(op, { ...args, hostId: 'studio' }),
     hostStateOf: () => 'offline',
     state: { backends: [], sessions: [] },
-    createChannelComposer: (id: string, skills: boolean, tr: any, actions: any) => createChannelComposer(createRoot, id, skills, tr, actions),
+    createThreadComposer: () => stubComposer(),
     createChannelPosts: (el: HTMLElement, fill: any) => createChannelPosts(createRoot, el, fill),
     navigate: vi.fn(),
     openRoutine: vi.fn(),

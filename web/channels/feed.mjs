@@ -15,7 +15,9 @@ import { t } from '../i18n.mjs';
 import { fillPost, dayText, authorInfo, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { withReaction } from './reactions.mjs';
-import { createChComposer } from './ch-composer.mjs';
+import { createThreadComposer as defaultCreateThreadComposer } from '../generated/react.mjs';
+import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
+import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { feedDraftKey } from './ch-attach-model.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
@@ -61,9 +63,17 @@ export function createFeed(host) {
     fallback: () => (S.channel?.kind === 'dm' ? memberBots() : callableBots()),
     channelCwd: () => S.channel?.cwd ?? null,
   });
-  const composer = createChComposer({
-    id: 'chFeedComposer',
+  // 入力欄はスレッド・チャットと同じ部品（web/ui/channels/ChannelComposer.tsx。#chFeedComposer・#chFeedPrompt）。
+  // 流れの違い: 会話を持たないので `!` と /compact は無い。予約送信（▾）と ↑ の呼び出しはスレッドと同じに使える
+  const composer = (host.createThreadComposer ?? defaultCreateThreadComposer)({
     host,
+    // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
+    kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts },
+    prefix: 'chFeed',
+    shell: false,
+    // i18n-dynamic: channels:feed.composer.label
+    // i18n-dynamic: channels:feed.composer.send
+    labels: { input: 'channels:feed.composer.label', send: 'channels:feed.composer.send' },
     bucket: () => S.id,
     nextActionScope: () => S.ready && !root.hidden && S.channel?.kind === 'dm' && !S.channel.archivedAt
       ? { channelId: S.id } : null,
@@ -75,20 +85,16 @@ export function createFeed(host) {
     wakePreview: (text) => host.invoke('channels.wakePreview', { channelId: S.id, text }),
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     onSend: (draft) => post(draft),
+    // 流れへの投稿の予定（threadId が null の行。channels.schedulePost）。入力欄の上の「送信予定」に並ぶ
+    schedules: () => (host.schedules?.() ?? []).filter((r) => r.kind === 'post' && r.channelId === S.id && (r.threadId ?? null) === null).sort((a, b) => a.at - b.at),
+    // ↑ で呼び出す、自分が流れに送った投稿（新しい順）
+    recall: () => S.posts.filter((p) => p.author?.kind === 'human' && !p.deletedAt).reverse(),
   });
-  const usageStrip = el('div', 'context-strip');
-  usageStrip.id = 'chFeedContextStrip';
-  usageStrip.hidden = true;
-  const usageChip = el('button', 'usage-chip');
-  usageChip.id = 'chFeedUsageChip';
-  usageChip.type = 'button';
-  usageChip.hidden = true;
-  usageChip.setAttribute('aria-haspopup', 'dialog');
-  usageChip.setAttribute('aria-expanded', 'false');
-  usageStrip.append(usageChip);
-  composer.el.querySelector('.ch-box').before(usageStrip);
-  const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: () => { usageStrip.hidden = usageChip.hidden; } });
-  root.append(log, jump, composer.container);
+  // 使用量の札は入力欄の上の帯（#chFeedContextStrip の #chFeedUsageChip）。会話を持たないので文脈のメーターは出ない
+  const usageChip = composer.work.usageChip;
+  if (composer.work.wrap) composer.work.wrap.hidden = true;
+  const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: () => composer.syncStripVisible() });
+  root.append(log, jump, composer.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   body.append(root);
@@ -385,11 +391,16 @@ export function createFeed(host) {
   document.addEventListener('visibilitychange', () => { if (active()) markRead(); });
 
   // ---------------------------------------------------------------- 操作
-  async function post({ text, attachments, confirmedWake }) {
+  async function post({ text, attachments, confirmedWake, clientId, at }) {
     // 送り先は押した時のチャンネル。応答を待つ間に別の場所へ移ったら、流れへの追加・スクロール・スレッドを開くのは移った先に持ち込まない
     const channelId = S.id, dm = S.channel?.kind === 'dm';
+    // 日時を指定した投稿は予定として置く（時刻が来たら人の投稿として流れに載る。channels.schedulePost の threadId 無し）
+    if (at) {
+      await host.invoke('channels.schedulePost', { channelId, text, at, clientId, ...(attachments?.length ? { attachments } : {}) });
+      return;
+    }
     const viewAtSend = host.currentView?.() ?? null;
-    const made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}) });
+    const made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}) });
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
       const names = made.addedMembers.map((id) => S.bots.get(id)?.name).filter(Boolean);
@@ -436,16 +447,20 @@ export function createFeed(host) {
 
   function openMenu(p, x, y, anchor, alignRight = false) {
     const node = postEls.get(p.id);
-    const { items, title } = postMenu({
+    const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
+    const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
-      copyButton: node?.querySelector('.post-tool.copy') ?? null,
+      copyButton: node?.querySelector('.post-tool.copy') ?? null, channelId: S.id,
       reply: () => openThread(p),
+      pick: (emoji) => react(p, emoji, true, had(emoji)),
       react: () => {
         const at = node?.querySelector('.post-tool.add') ?? anchor;
-        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human')) });
+        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, had(emoji)) });
       },
     });
-    host.showChannelMenu({ x, y, alignRight }, items, title, node?.querySelector('.post-tool.more') ?? anchor);
+    // 開いている間は押した投稿に色を残し、シートに隠れるなら上へ送る
+    node?.classList.add('menu-open');
+    host.showChannelMenu({ x, y, alignRight }, items, title, node?.querySelector('.post-tool.more') ?? anchor, () => node?.classList.remove('menu-open'), { ...opts, reveal: node });
   }
 
   // 右クリック・長押し（web/long-press.mjs が contextmenu を起こす）・Shift+F10・メニューキーで同じメニュー（Chats の発言と同じ口）
@@ -680,5 +695,7 @@ export function createFeed(host) {
     sideTabChanged(tab) { syncUsage(); if (tab === 'channels' && S.ready) markRead(); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
     reconnected() { todo?.reconnected(); void composer.nextActions.load(); },
+    /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */
+    schedulesChanged() { composer.paintSchedules(); },
   };
 }
