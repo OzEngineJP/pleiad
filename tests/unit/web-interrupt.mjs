@@ -8,6 +8,8 @@ import {
   limitLineNote, limitTime, versionReload, createResumeController, createResumeStrip,
 } from '../../web/interrupt.mjs';
 import { readClient } from '../lib/cut-source.mjs';
+import { createClientInterrupt } from '../../web/interrupt.mjs';
+import { setReducedMotion } from '../../web/motion.mjs';
 
 export const name = 'web-interrupt';
 export const title = '中断と再開の画面: 三角の未読・理由の文言・再開ボタン・更新で止めた会話・更新の確認の作業一覧と進み';
@@ -153,6 +155,54 @@ export default async function (t) {
     resume.dispose();
   }
   t.ok('更新の確認に実行作業の一覧や中断確認を持たない', !updates.includes('stopWork') && !updates.includes('workRows') && !html.includes('updatePromptWork'));
+
+  // ---- 再開ボタン: 隠している途中に「出す」が来たら、動きが終わっても出たままになる
+  {
+    const savedGcs = globalThis.getComputedStyle;
+    const anims = [];
+    const part = (extra = {}) => ({
+      hidden: false, textContent: '', title: '', disabled: false, classList: { toggle() {} }, setAttribute() {}, ...extra,
+      animate(frames, options) {
+        let done;
+        const finished = new Promise(r => { done = r; });
+        const a = { frames, options, finished, finish() { done(); }, cancel() {} };
+        anims.push(a);
+        return a;
+      },
+    });
+    const parts = { resume: part(), resumeLabel: part(), resumeNote: part({ hidden: true }), prompt: part({ value: '', placeholder: '' }), settingsError: part() };
+    const state = { current: 's1', sessions: [{ id: 's1', interrupted: { at: 1, reason: 'user' } }], attached: [], runningIds: new Set(), waitingCards: new Map(), stopping: new Set() };
+    let fits = 0;
+    const interrupt = createClientInterrupt({
+      $: id => parts[id], state, retiredHere: () => false, freshSessionId: 'fresh', submittingMessages: new Set(), uploadsHere: () => [], outboxes: new Map(),
+      belongsHere: () => true, controls: { fit() { fits++; } }, syncSendMore() {}, promptPlaceholder: () => '', workComposer: { childId: null, setResume() {} },
+      conversationSupport: { resume: async () => {} },
+    });
+    const bound = interrupt.bindResume();
+    try {
+      setReducedMotion(false);
+      interrupt.syncResume();
+      t.ok('中断中で走っていなければ、再開ボタンは出たまま（動かさない）', parts.resume.hidden === false && anims.length === 0);
+      state.runningIds.add('s1');
+      interrupt.syncResume();
+      t.ok('走り出したら隠す動きが流れ、動いている間は hidden にしない', parts.resume.hidden === false && anims.length >= 1);
+      const hiding = anims.at(-1);
+      state.runningIds.delete('s1');
+      interrupt.syncResume();
+      for (const a of anims) a.finish();
+      await new Promise(r => setTimeout(r, 0));
+      t.ok('隠している途中に再び走っていない状態になったら、動きが終わっても再開ボタンは出ている', parts.resume.hidden === false && hiding !== anims.at(-1));
+      state.runningIds.add('s1');
+      interrupt.syncResume();
+      for (const a of anims) a.finish();
+      await new Promise(r => setTimeout(r, 0));
+      t.ok('走っている間は最後に隠れる', parts.resume.hidden === true && fits >= 2);
+    } finally {
+      setReducedMotion(null);
+      bound.resume.dispose();
+      if (savedGcs) globalThis.getComputedStyle = savedGcs; else delete globalThis.getComputedStyle;
+    }
+  }
 
   // ---- 版の違うサーバーにつながったときの読み直し（無停止の更新 1-6。docs/specs/desktop.md）
   t.ok('配った版と同じ版・ビルドなら読み直さない', versionReload('1.0.0+aaaaaaaaaaaa', { version: '1.0.0', build: 'aaaaaaaaaaaa' }) === null);

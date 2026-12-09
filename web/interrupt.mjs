@@ -239,6 +239,9 @@ export function createClientInterrupt(dependencies) {
 
   let resumeSettled;
 
+  // 再開ボタンが出ているか。隠す動きの間は hidden がまだ外れているので、頼んだ側で持つ
+  let resumeShown = null;
+
   /**
    * 会話の末尾の「■ 中断しました · 14:32」。保存された中断（セッションの interrupted）から描くので読み直しても消えない。
    * ライブの中断（turnResult）も同じ関数で描く。最後の人間の発言より後に既に 1 行あれば、文だけ合わせて足さない
@@ -337,7 +340,8 @@ export function createClientInterrupt(dependencies) {
       if (resumePlaceholder) dependencies.$('prompt').placeholder = resumePlaceholder;
       else if (dependencies.$('prompt').placeholder === placeholder) dependencies.$('prompt').placeholder = dependencies.promptPlaceholder();
     }
-    if (button.hidden === show) { setShownOnChange(button, show, { kind: 'fast' }); dependencies.controls.fit(); }
+    resumeShown ??= !button.hidden;
+    if (resumeShown !== show) { resumeShown = show; setShownOnChange(button, show, { kind: 'fast' }); dependencies.controls.fit(); }
     dependencies.syncSendMore();
     syncWorkResume();   // モーダルの子の「再開」も同じ流れで描き直す
   }
