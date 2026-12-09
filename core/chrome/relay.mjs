@@ -174,7 +174,7 @@ function committedOrigin(frame) {
  * @param [deps.downloadDeniedText] (sessionId) => エージェントのダウンロードの命令（Browser.setDownloadBehavior・Page.setDownloadBehavior・Browser.cancelDownload）を断るときに返す文（理由と次の手。会話の言語）。無ければ英語の固定
  * @param [deps.hooks] ブラウザーの一本化の口の差し替え（試験用。{ pagePolicy, tabHolder, tabInfo, pageBridge, downloads } の作り方。各モジュールの create* と同じ引数）。無いものは各モジュールの既定
  */
-export function createChromeRelay({ connection, os, locate, log = () => {}, profileFor, profileUsed, profileAllowed = () => true, scope = createChromeWindows({ os, locate, log, profileFor, profileUsed, profileAllowed }),authorize = async () => ({ allow: false }), deniedMessage = () => 'navigation denied',
+export function createChromeRelay({ connection, os, locate, log = () => {}, profileFor, profileUsed, profileAllowed = () => true, background = () => true, scope = createChromeWindows({ os, locate, log, profileFor, profileUsed, profileAllowed, background }), windowGroup = () => null, authorize = async () => ({ allow: false }), deniedMessage = () => 'navigation denied',
   connectWaitMs = CONNECT_WAIT_MS, tabDestroyedWaitMs = TAB_DESTROYED_WAIT_MS, commandTimeoutMs = COMMAND_TIMEOUT_MS, handoff = null, connectWaitText = null, downloadDeniedText = null, turnLive = null, turnSignal = () => undefined, carryExtra = null, now = Date.now, hooks = {} } = {}) {
   const entries = new Map();   // 会話の id -> entry
   const byKey = new Map();
@@ -1382,10 +1382,56 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     return new RelayError(typeof text === 'string' && text ? text : 'browser command denied');
   }
 
+  /** 窓を引き継ぎ合う組（設定の chromeWindowReuse。同じボット・ルーティン）。組に入らなければ null */
+  const groupOf = id => { try { return windowGroup(id) ?? null; } catch { return null; } };
+  /**
+   * ターンの間に、同じ組の、窓を使い終えた前の会話の窓とタブを、まだタブの無い会話へ引き継ぐ（定期実行・ボットの会話のたびに新しい窓を開かない）。
+   * 窓の持ち主はいつも 1 つの会話で、前の会話の窓は空になる（右パネルにも出なくなる）。前の会話がターンの途中・人が引き継いでいる・人が操作しているタブがある・
+   * 窓を開いている途中・範囲の外のタブがある・プロフィールが合わないときは引き継がない。候補が複数なら最後に使ったもの
+   */
+  function takeOver(state, entry) {
+    if (!entry.turn || entry.paused || entry.stopped || entry.opening || entry.windows.size || tabsOf(state, entry).length) return false;
+    const group = groupOf(entry.id);
+    if (!group) return false;
+    const idle = other => other !== entry && !other.turn && !other.paused && !other.opening && other.windows.size > 0
+      && groupOf(other.id) === group && !tabHolder.held?.(other.id)?.length && scope.canHandOver?.(other.id, entry.id) === true;
+    const from = [...entries.values()].filter(idle).map(other => ({ other, tabs: tabsOf(state, other) }))
+      .filter(({ tabs }) => tabs.length && !tabs.some(outside))
+      .sort((a, b) => (b.other.lastUsedAt ?? 0) - (a.other.lastUsedAt ?? 0))[0];
+    if (!from) return false;
+    const { other, tabs } = from;
+    // 前の会話の agent-browser の縛りの記録を消させ、接続を切る（前の会話のエージェントは、もうこのタブを使えない）
+    for (const fn of [...lostListeners]) { try { fn(other.id); } catch (error) { log(`chrome-relay: listener failed: ${error?.message ?? error}`); } }
+    closeClients(other, 1000, 'handed over');
+    clearViewFocus(other);
+    for (const tab of tabs) {
+      tabGone(tab);   // 口（タブの情報・ページの橋・人の操作の印）からは前の会話のタブとして外し、下で新しい会話のタブとして足す
+      tab.entry = entry;
+      tab.active = false; tab.approved.clear(); tab.denial = null;
+      tab.controller.abort(); tab.controller = new AbortController();
+    }
+    for (const windowId of other.windows) { state.windows.set(windowId, entry); entry.windows.add(windowId); }
+    other.windows.clear();
+    entry.ai = [...other.ai]; entry.human = new Set(other.human);
+    other.ai = []; other.human.clear();
+    scope.handOver?.(other.id, entry.id);
+    noteUsed(entry);
+    for (const tab of tabs) {
+      callHook('tabInfo', () => tabInfo.added(tabHandle(state, tab)));
+      callHook('pageBridge', () => pageBridge.added(tabHandle(state, tab)));
+    }
+    syncFocus(state, entry);
+    for (const it of [other, entry]) { refreshCurrent(it); refreshOperating(it); notifyView(it.id, 'tabs'); changed(it); }
+    log(`chrome-relay: handed ${tabs.length} tab(s) in ${entry.windows.size} window(s) over to the next conversation of the same bot`);
+    return true;
+  }
+
   async function browserCommand(state, client, method, params) {
     if (DOWNLOAD_COMMANDS.has(method)) throw downloadDenied(client);
     if (!BROWSER_ALLOWED.has(method)) throw denied('browser command');
     const entry = client.entry;
+    // つないで最初のコマンドで、同じボット・ルーティンの前の会話の窓を引き継ぐ（agent-browser がタブを探す前。見つけたタブを使い、新しい窓を開かない）
+    if (!client.tookOver) { client.tookOver = true; client.inherited = takeOver(state, entry); }
     switch (method) {
       case 'Browser.getVersion': return state.cdp.send(method, {});
       case 'Target.getBrowserContexts': return { browserContextIds: [] };
@@ -1451,6 +1497,8 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     const url = typeof params.url === 'string' && params.url ? params.url : 'about:blank';
     if (!allowUrl(url, { sessionId: client.entry.id, via: 'create' })) throw denied('navigation');
     const entry = client.entry;
+    const inherited = reusableTab(state, client);
+    if (inherited) return reuseTab(state, client, inherited, url);
     // agent-browser はつないだとき会話にタブが無いと（Target.getTargets が空）空のタブを 1 つ作り、--pin-tab の縛りが無ければ続けて自分のタブを作る。
     // タブごとに窓が分かれるので、最初の空のタブが空の窓として残る。同じ接続が次のタブを作ったら、まだ何も載せていないその空のタブを閉じる。
     // タブを探さずに作ったタブ（エージェントが自分で並べたタブ）は閉じない
@@ -1498,6 +1546,39 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
       throw error;
     }
     return targetId;
+  }
+
+  /**
+   * 引き継いだ窓のタブのうち、この接続が最初に作るタブの代わりに使うもの（前の会話が最後に AI で使ったタブ。無ければ最初のタブ）。
+   * agent-browser（--pin-tab）は縛りの記録の無い会話につなぐと、見つけたタブを使わず自分のタブを作る。そのまま作ると窓が 1 つ増えるので、引き継いだタブを使い直す
+   */
+  function reusableTab(state, client) {
+    if (!client.inherited || client.created) return null;
+    client.inherited = false;
+    const entry = client.entry;
+    const usable = tab => tab?.entry === entry && !tab.agentClosed && !outside(tab) && tabHolder.holder?.(entry.id, tab.targetId)?.holder !== 'human';
+    const ai = aiTabOf(entry);
+    const tab = usable(state.tabs.get(ai)) ? state.tabs.get(ai) : tabsOf(state, entry).find(usable);
+    return tab ?? null;
+  }
+  /** 引き継いだタブを、新しく作ったタブとして渡す（url へ移す。about:blank も移して前の会話のページを残さない） */
+  async function reuseTab(state, client, tab, url) {
+    const entry = client.entry;
+    client.created = true;
+    if (url !== 'about:blank') await prepareOpen(state, entry.id, url);
+    tab.active = true;
+    touch(tab);
+    const op = ++tab.ops;
+    const sessionId = await ensureInternal(state, tab);
+    if (wantsCookie(url)) await tabCookie(state, sessionId);
+    if (entry.paused || client.closed || state.cdp.closed) throw new RelayError(entry.paused ? PAUSED_MESSAGE : 'the agent connection is closed');
+    const result = await state.cdp.send('Page.navigate', { url }, sessionId, { timeoutMs: commandTimeoutMs });
+    if (result?.errorText) {
+      const message = (tab.denial?.op >= op && tab.denial.message) || result.errorText;
+      tab.denial = null;
+      throw new RelayError(message);
+    }
+    return tab.targetId;
   }
 
   // ---- 公開 ------------------------------------------------------------------------------------
