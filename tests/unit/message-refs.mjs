@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { configureMessageRefs, messageLink, parseMessageLink, shortAddress, MAX_CARDS, resolveMessageRef, resolvePlace } from '../../web/message-refs.mjs';
 import { isLoopback } from '../../web/message-link.mjs';
 import { frameMessageTarget, readFrameRoute } from '../../web/frame-routes.mjs';
+import { renderMarkdown } from '../../web/md-render.mjs';
 
 export const name = 'message-refs';
 export const title = '発言へのリンク: 今の住所 + ?msg= で作り、読み戻せる / ループバック・ワークスペース・別の Pleiad・古い返信の見分け';
@@ -117,4 +118,14 @@ export default async function (t) {
   t.ok('会話のリンクの名前は会話の題', await resolvePlace(parseMessageLink(chat, ORIGIN)).promise === '週次の振り返り');
   t.ok('スレッドのリンクの名前は「#チャンネル のスレッド」', await resolvePlace(parseMessageLink(thread, ORIGIN)).promise === '#リリース のスレッド');
   t.ok('別の Pleiad のリンクは名前を引かない（短い住所を出す）', await resolvePlace(other).promise === null);
+
+  // ---- 引用カードの本文（refs: 'names'）: 普段の発言と同じ Markdown で、リンクは名前だけ（カードを入れ子にしない）
+  const body = `**原因**は \`x\` です\n- 一つ目\n- 二つ目\n\n${thread}`;
+  const normal = renderMarkdown(body, { refs: true });
+  const inCard = renderMarkdown(body, { refs: 'names', mermaid: false });
+  t.ok('普段の発言はリンクの下にカードの置き場を作る（比べる元）', normal.includes('<msg-ref-card'), normal);
+  t.ok('カードの本文の太字・コード・箇条書きは要素になる',
+    inCard.includes('<strong>原因</strong>') && /<code[^>]*>x<\/code>/.test(inCard) && (inCard.match(/<li>/g) ?? []).length === 2, inCard);
+  t.ok('カードの本文の発言へのリンクは行き先の名前の札にする', inCard.includes(`<msg-ref-name data-href="${thread}"`), inCard);
+  t.ok('カードの本文にはカードの置き場を作らない（入れ子にしない）', !inCard.includes('<msg-ref-card') && !inCard.includes('<!--msgref'), inCard);
 }

@@ -4,11 +4,13 @@
 // 札は文書の外の飾り: 行（.md-b）の間に置く contenteditable=false の要素（data-md-aside。web/md-editor.mjs は行として読まない）。
 // 札の中身は React の部品（<msg-ref-preview>。web/ui/history/MessageRefs.tsx）。ここは置く場所と ✕ の動きだけ持つ。
 // 中身はサーバーから引く（引いた分は送った後のカードと使い回す）。引くまでは流れる棒（字では知らせない）。
+// 引けなかった（つなぎ直しの途中など）ら、送った後のカードと同じく開けば移れる札（far）を出したまま、
+// RETRY_MS の後に自分で引き直す（打ち直さなくても中身が出る）。出せる札も無いまま失敗したら札を下ろし、RETRY_MS の後に置き直す。
 // ✕ はプレビューだけを外す: 貼った字を <URL> の書き方に変える（リンクの字は残り、送った後もカードにならない）。元に戻すで戻る。
 import { findUrls } from '../url-detect.mjs';
 import { MAX_CARDS, parseMessageLink } from '../message-refs.mjs';
 
-/** 引けなかったリンク（通信の失敗）を引き直すまでの間（打つたびに引き直さない） */
+/** 引けなかったリンク（通信の失敗）を引き直すまでの間（打つたびに引き直さない。過ぎたら打たなくても引き直す） */
 const RETRY_MS = 30_000;
 /** 出ていく動きの長さ（web/style.css の .md-b.md-att.leave と同じ） */
 const LEAVE_MS = 160;
@@ -129,8 +131,15 @@ export function setupRefPreview(input, { off = () => false } = {}) {
     card.contentEditable = 'false';
     card.href = ref.href;
     card.onRemove = () => unref(ref.key);
-    card.onFail = () => {
+    card.onFail = (keep) => {
+      if (keep) {
+        // 引くのに失敗した札（開けば移れる far）: 出したまま、間を置いて引き直す（届いたら中身に入れ替わる）
+        setTimeout(() => { if (live.get(ref.key) === card && card.isConnected) card.reload(); }, RETRY_MS);
+        return;
+      }
       failed.set(ref.key, Date.now());
+      // 間を置いて引き直す（打たずに待っていても、通信が戻れば出る）
+      setTimeout(schedule, RETRY_MS + 50);
       if (live.get(ref.key) !== card) return;
       live.delete(ref.key);
       leave(card);
@@ -174,9 +183,14 @@ export function setupRefPreview(input, { off = () => false } = {}) {
     input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
   }
 
+  // 変換中は置き直さない（変換中の字の隣に要素を足すと、変換が切れる）。ただし compositionend を取りこぼすと二度と出なくなるので、
+  // 変換ではない input・貼り付け・欄を離れたときにも「変換中」を下ろす
+  const settle = () => { composing = false; schedule(); };
   input.addEventListener('compositionstart', () => { composing = true; });
-  input.addEventListener('compositionend', () => { composing = false; schedule(); });
-  input.addEventListener('input', schedule);
+  input.addEventListener('compositionend', settle);
+  input.addEventListener('input', (e) => { if (e.isTrusted && !e.isComposing) composing = false; schedule(); });
+  input.addEventListener('paste', settle);
+  input.addEventListener('blur', settle);
   // 下書きを入れた・送って空にしたとき（input を出さずに行を描き直す）も合わせる
   new MutationObserver(schedule).observe(input, { childList: true });
   // 札を押してもキャレットを動かさない（✕ は札の部品が click で受ける）
