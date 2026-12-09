@@ -315,6 +315,8 @@ if (isReviewMode()) prepareReviewHost({ dataDir: store.dataDir, backendIds: list
 // 起動の段ごとの時刻（プロセスの始まりからの ms）。announce で 1 行にして server.log に残す。
 // 起動が遅いとき（main は 60 秒で「まだ起動中」を出す。desktop/boot-wait.cjs）、どの段に掛かったかを後から読めるように
 const bootStages = [];
+// 履歴の掃き出しの状態（app.status が読む）。掃き出しは起動の終わりに作るので、それまでは null
+let historyBackfillState = () => null;
 const bootStage = name => { bootStages.push(`${name}=${Math.round(performance.now())}`); };
 
 // ---- 早い待ち受け ------------------------------------------------------------
@@ -643,7 +645,8 @@ import { channelEventRows, HIDDEN_BOT_KINDS, POSTING_BOT_KINDS, innerEnvelope, i
 import { textForTitleModel } from './prompt-title.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
-import { nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup } from './conversations.mjs';
+import { nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId, conversationWorkspaceLookup, markHistoryImport, clearHistoryImport, conversationRecordIndex } from './conversations.mjs';
+import { createHistoryBackfill, readCleanupDays, freeBytesOf } from './history-backfill.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { startBrowserUnifyListeners } from './browser-unify-listeners.mjs';
 import { createBrowserUnifyWs, isBrowserUnifyCommand } from './browser-unify-ws.mjs';
@@ -6151,7 +6154,7 @@ const opsApp = {
     const items = await sessionSearch.sentMessages({ rows, first: sessionId ?? null, shell, limit: Math.min(limit, SENT_MAX), textMax: SENT_TEXT_MAX });
     return { items };
   },
-  status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count }),
+  status: async () => ({ version: APP_VERSION, protocolVersion: P.PROTOCOL_VERSION, startedAt: SERVER_STARTED_AT, locale: { ...locale }, running: (await runningWork()).count, historyBackfill: historyBackfillState() }),
   // Allow for 25 s to flush renderer drafts and 10 s to acquire the update lock, plus IPC and disk writes.
   lifecycle: createDesktopLifecycleClient({ port: mainPort, version: APP_VERSION, timeoutMs: 60_000 }),
   // 外の AI の MCP の設定に貼る pleiad mcp（app.cliSetup。core/cli-launcher.mjs）
@@ -12761,6 +12764,8 @@ async function endTurn(turn, emit, { record = true } = {}) {
     await store.setMeta(turn.info.sessionId, patch).catch(err => {
       console.error("  完了の記録に失敗:", String(err?.message ?? err));
     });
+    // 中断したターンは、最後の取り込みが終わっていないことがある。記録の取り込み直しの印を残し、次に開いたとき・起動時に読み直す
+    if (interrupted) await markHistoryImport(turn.info.sessionId, { reason: "interrupted" });
     if (store.peek(turn.info.sessionId)?.taskLink) void taskLinks.publish(turn.info.sessionId).catch(() => {});
     // このターンで進んだ分を検索の写しへ（裏で読み直す。待たない）
     if (!requeued) sessionSearch.refresh(turn.info.sessionId);
@@ -15178,6 +15183,7 @@ function shutdownServer({ stopHeld = false } = {}) {
     // 待ち受けと main との口を先に閉じる（Windows の名前付きパイプは持ち主が消えるまで同じ名前で立てられない）。新しいサーバーは同じポート・同じパイプで立つ
     server.close();
     await sessionSearch.stop().catch(() => {});
+    historyBackfill.stop();
     server.closeAllConnections?.();
     // 履歴を読むためだけに起こした Devin/Grok の CLI は、返事を待たずに裏で終わらせている。ここで終了を待って残さない
     await Promise.all(listBackends().map(async backend => {
@@ -15301,6 +15307,32 @@ async function announce() {
 // 設定とバックエンドが揃った後に、前の起動の放置圧縮の予約を戻す
 // 検索の写しは、起動の混み合いが落ち着いてから裏で作る（探されたときは待たずに読めた分で答える）
 setTimeout(() => sessionSearch.start().catch(() => {}), 3000).unref();
+// 元の記録（Claude の transcript）が消える前に、Pleiad の記録へ 1 件ずつ写す。ターンが走っていない間だけ、起動の混雑が落ち着いてから始める。
+// 取り込みに失敗した印の付いた会話の読み直しも同じ係が受け持つ
+const historyBackfill = createHistoryBackfill({
+  conversations: conversationRecordIndex,
+  meta: id => store.peek(id),
+  transcripts: async () => (await getBackend('claude')?.listTranscripts?.()) ?? new Map(),
+  cleanupDays: readCleanupDays,
+  // 記録の置き場のドライブの空き。足りなければ写さずに止める（ログと app.status の historyBackfill に残る）
+  freeBytes: () => freeBytesOf(store.dataDir),
+  idle: () => runtime.turns.size === 0,
+  // 読みの失敗は投げられる。記録への書き込みの失敗は getMessages が印に残して返るので、その印が今回付いたかで見分ける
+  ingest: async id => {
+    const from = Date.now();
+    const b = await resolveBackendForSession(id);
+    await b.getMessages(id, { bulk: true });
+    const mark = store.peek(id)?.historyImport;
+    if (mark && (mark.at ?? 0) >= from) throw new Error(mark.error || mark.reason);
+  },
+  done: async (id, info) => { await store.setSessionData(id, 'historyBackfill', { at: Date.now(), ...info }, { durable: true }); await clearHistoryImport(id); },
+  gone: async id => { await clearHistoryImport(id); },
+  // 読みの失敗は getMessages がすでに印を更新している（失敗の回数を二重に数えない）。印が付いていないときだけ付ける
+  fail: async (id, error, nativeId) => { const m = store.peek(id)?.historyImport; if (!m?.error || Date.now() - (m.at ?? 0) > 5000) await markHistoryImport(id, { reason: 'retry', error, nativeId }); },
+  log: msg => console.error('  ' + msg),
+});
+historyBackfillState = () => historyBackfill.state();
+historyBackfill.start();
 await restoreCompactionSchedule().catch(err => console.error('  自動圧縮の予約を戻せませんでした:', String(err?.message ?? err)));
 // 早い待ち受けがポートを取り終えるのを待つ（空きポートへ移ったときはそのポート）。ここから通常の待ち受け: 画面・WebSocket・announce
 await listening;

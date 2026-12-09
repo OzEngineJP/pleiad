@@ -80,6 +80,11 @@ export const appOps = [
       startedAt: z.number(),
       locale: z.object({ setting: z.string(), lang: z.string() }),
       running: z.number().int(),
+      // 履歴の掃き出し（Claude の transcript が消える前に記録へ写す係）。paused は、記録の置き場の空きが足りず写すのを止めている間だけ入る
+      historyBackfill: z.object({
+        retried: z.number().int(), backfilled: z.number().int(), failed: z.number().int(), gone: z.number().int(),
+        paused: z.object({ since: z.number(), at: z.number(), freeBytes: z.number(), needBytes: z.number(), reason: z.string() }).nullable(),
+      }).nullable().optional(),
     }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['status'] } },
     // 版・起動時刻・画面の言語・走っている作業の数。サーバーが ctx.app.status を渡す

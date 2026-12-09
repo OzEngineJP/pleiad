@@ -20,6 +20,22 @@ export async function renameRetry(from, to, { io = fs, delays = RENAME_DELAYS } 
   }
 }
 
+/**
+ * writeAtomic と同じ置き換えを、文字列を少しずつ受けて行う（数百 MB を 1 つの文字列にしないため）。chunks は文字列の iterable。
+ * 書き出すバイト列は、chunks をつないだ文字列を writeAtomic で書いたものと同じ
+ */
+export async function writeAtomicChunks(file, chunks, { io = fs, delays = RENAME_DELAYS, mode = undefined } = {}) {
+  const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    const handle = await io.open(tmp, 'wx', ...(mode !== undefined ? [mode] : []));
+    try {
+      // 書くたびに待つので、そのあいだ他の処理が動ける（長い 1 回の同期の仕事にならない）
+      for (const chunk of chunks) await handle.writeFile(chunk, 'utf8');
+    } finally { await handle.close(); }
+    await renameRetry(tmp, file, { io, delays });
+  } finally { await io.rm(tmp, { force: true }).catch(() => {}); }
+}
+
 /** 一意な一時ファイルに書いてから置き換える。失敗しても一時ファイルは残さない。mode は一時ファイルを作るときの権限（置き換えた後もそのまま） */
 export async function writeAtomic(file, data, { io = fs, delays = RENAME_DELAYS, mode = undefined } = {}) {
   const tmp = `${file}.${crypto.randomUUID()}.tmp`;

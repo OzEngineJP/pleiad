@@ -9,7 +9,7 @@ import { copyWindowShot, windowShotFolder } from "./chrome/window-shots.mjs";
 import { applyRewindMark, markIsLive, nativeUuid, keptPresentIndexes, removedSummary } from "./rewind.mjs";
 import { buildItems } from "../web/timeline.mjs";
 import { t, agentT } from "./i18n.mjs";
-import { writeAtomic } from "./atomic-file.mjs";
+import { writeAtomic, writeAtomicChunks } from "./atomic-file.mjs";
 import { openData } from "./data-schema.mjs";
 import { conversationTable, deletedNativeTable } from "./db.mjs";
 import { classifySystemMessages, BOT_RECENT_TAG } from "./system-messages.mjs";
@@ -35,6 +35,47 @@ let deletedTable = null;
 const isDeletedNative = (backend, nativeId) => Boolean(deletedNatives.get(backend)?.has(nativeId));
 const indexOf = ({ messages, presents, nativeTail, _dirty, ...meta }) => JSON.stringify(meta);
 const indexListeners = new Set();
+
+// 取り込みに失敗した・中断で最後まで読めなかった会話の印。DB の形式番号を上げずに sidecar の項目へ置く。
+// since は最初に取りこぼした時刻、at は最後に印を更新した時刻、attempts は読み直しに失敗した回数。
+const HISTORY_ERROR_TEXT = 500;
+// 本文ファイルを書くときの、1 回に作る文字列の目安（文字数。掃き出しの書き込み。conversationBodyChunks）
+const BODY_CHUNK_CHARS = 1_000_000;
+export async function markHistoryImport(id, { reason, error = null, nativeId = null } = {}) {
+  if (!id || !reason) return null;
+  try {
+    const before = (await store.get(id).catch(() => null))?.historyImport;
+    const now = Date.now();
+    const attempts = error ? (before?.attempts ?? 0) + 1 : (before?.attempts ?? 0);
+    const value = { since: before?.since ?? now, at: now, reason,
+      ...(nativeId ? { nativeId } : {}),
+      ...(error ? { error: String(error?.message ?? error).slice(0, HISTORY_ERROR_TEXT) } : {}),
+      ...(attempts ? { attempts } : {}) };
+    return await store.setSessionData(id, "historyImport", value, { durable: true });
+  } catch (e) {
+    // i18n-ignore: サーバーのログ
+    console.error("  conversations: 履歴の取り込み直しの印を書けませんでした:", String(e?.message ?? e).slice(0, 300));
+    return null;
+  }
+}
+
+export async function clearHistoryImport(id) {
+  if (!id) return true;
+  try {
+    if (!(await store.get(id).catch(() => null))?.historyImport) return true;
+    await store.setSessionData(id, "historyImport", null, { durable: true });
+    return true;
+  } catch (e) {
+    // i18n-ignore: サーバーのログ
+    console.error("  conversations: 履歴の取り込み直しの印を消せませんでした:", String(e?.message ?? e).slice(0, 300));
+    return false;
+  }
+}
+
+/** 掃き出しが見る、本文を読まない会話の索引（id・backend・nativeId だけ） */
+export async function conversationRecordIndex() {
+  return Object.entries(await all()).map(([id, r]) => ({ id, backend: r.backend, nativeId: r.nativeId ?? null }));
+}
 
 // The persisted index has the conversation metadata without loading its transcript.
 export async function subscribeConversationIndex(listener) {
@@ -117,40 +158,82 @@ async function all() {
 }
 
 async function save(additions = {}) {
+  const next = writes.then(() => saveNow(additions));
+  writes = next.catch(() => {});
+  return next;
+}
+
+// 保存の本体。writes の列（上の save）の中で 1 つずつ走る
+async function saveNow(additions = {}) {
+  const entries = await all();
+  Object.assign(entries, additions);
+  await fs.mkdir(convDir, { recursive: true });
+  const targetIds = new Set(Object.keys(additions));
+  const upserts = [];
+  for (const [id, r] of Object.entries(entries)) {
+    if (r._dirty || targetIds.has(id)) {
+      const payload = {
+        messages: r.messages ?? [],
+        ...(r.presents ? { presents: r.presents } : {}),
+        // 末尾から読むための控え（wrapBackend の noteTail）。本文と一緒に読み書きする
+        ...(r.nativeTail ? { nativeTail: r.nativeTail } : {}),
+      };
+      // 一意な一時ファイル＋一時的に開けないときだけ rename をやり直す（core/atomic-file.mjs）
+      await writeAtomic(sessionFilePath(id), JSON.stringify(payload));
+      r._dirty = false;
+      const json = indexOf(r);
+      if (indexSaved.get(id) !== json) upserts.push([id, json]);
+    }
+  }
+  const removals = [...indexSaved.keys()].filter(id => !Object.hasOwn(entries, id));
+  if (upserts.length || removals.length) {
+    try { table.save(upserts, removals); }
+    catch (e) {
+      // 索引に書けなかった会話は、次の保存で本文と索引をもう一度書く
+      for (const [id] of upserts) if (entries[id]) entries[id]._dirty = true;
+      throw e;
+    }
+    for (const [id, json] of upserts) indexSaved.set(id, json);
+    for (const id of removals) indexSaved.delete(id);
+    for (const [id, json] of upserts) conversationIndexSaved(id, json);
+    for (const id of removals) conversationIndexSaved(id, null);
+  }
+}
+
+/** 会話の本文ファイル（{ messages, presents?, nativeTail? }）を、JSON.stringify と同じ文字列のまま、少しずつ返す（数百 MB を 1 つの文字列にしない） */
+export function* conversationBodyChunks({ messages, presents, nativeTail }, chunkChars = BODY_CHUNK_CHARS) {
+  let buf = '{"messages":[';
+  for (let i = 0; i < messages.length; i++) {
+    buf += (i ? ',' : '') + (JSON.stringify(messages[i]) ?? 'null');
+    if (buf.length >= chunkChars) { yield buf; buf = ''; }
+  }
+  buf += ']';
+  if (presents) buf += `,"presents":${JSON.stringify(presents)}`;
+  if (nativeTail) buf += `,"nativeTail":${JSON.stringify(nativeTail)}`;
+  yield `${buf}}`;
+}
+
+/**
+ * 掃き出し（bulk）の取り込み: 本文を持っていない会話（開かれたことがない）の記録へ、読んだ発言を重ねて書く。
+ * 本文を記録（records）に載せない（conversation() は読んだ発言を持ち続けるので、全会話を掃き出すと全部がメモリに残る）。
+ * 重ねるのは書き込みの列の中（別の保存と順に走る）。その間に会話が開かれて本文を持っていたら、その記録へ重ねる
+ */
+async function commitDetached(id, recent, source) {
   const next = writes.then(async () => {
-    const entries = await all();
-    Object.assign(entries, additions);
+    const live = (await all())[id];
+    if (!live) return;   // 消えた会話
+    if (Array.isArray(live.messages)) {
+      mergeMessages(live, recent, source);
+      if (live._dirty) await saveNow();
+      return;
+    }
+    let data = {};
+    try { data = JSON.parse(await fs.readFile(sessionFilePath(id), "utf8")); } catch (e) { if (e.code !== "ENOENT") throw e; }
+    const holder = { ...live, messages: Array.isArray(data.messages) ? data.messages : [], _dirty: false };
+    mergeMessages(holder, recent, source);
+    if (!holder._dirty) return;
     await fs.mkdir(convDir, { recursive: true });
-    const targetIds = new Set(Object.keys(additions));
-    const upserts = [];
-    for (const [id, r] of Object.entries(entries)) {
-      if (r._dirty || targetIds.has(id)) {
-        const payload = {
-          messages: r.messages ?? [],
-          ...(r.presents ? { presents: r.presents } : {}),
-          // 末尾から読むための控え（wrapBackend の noteTail）。本文と一緒に読み書きする
-          ...(r.nativeTail ? { nativeTail: r.nativeTail } : {}),
-        };
-        // 一意な一時ファイル＋一時的に開けないときだけ rename をやり直す（core/atomic-file.mjs）
-        await writeAtomic(sessionFilePath(id), JSON.stringify(payload));
-        r._dirty = false;
-        const json = indexOf(r);
-        if (indexSaved.get(id) !== json) upserts.push([id, json]);
-      }
-    }
-    const removals = [...indexSaved.keys()].filter(id => !Object.hasOwn(entries, id));
-    if (upserts.length || removals.length) {
-      try { table.save(upserts, removals); }
-      catch (e) {
-        // 索引に書けなかった会話は、次の保存で本文と索引をもう一度書く
-        for (const [id] of upserts) if (entries[id]) entries[id]._dirty = true;
-        throw e;
-      }
-      for (const [id, json] of upserts) indexSaved.set(id, json);
-      for (const id of removals) indexSaved.delete(id);
-      for (const [id, json] of upserts) conversationIndexSaved(id, json);
-      for (const id of removals) conversationIndexSaved(id, null);
-    }
+    await writeAtomicChunks(sessionFilePath(id), conversationBodyChunks({ messages: holder.messages, presents: data.presents, nativeTail: data.nativeTail }));
   });
   writes = next.catch(() => {});
   return next;
@@ -829,8 +912,9 @@ export function wrapBackend(native) {
     return !read.messages.some(m => seen.has(m.uuid) || m.toolCalls?.some(call => call?.id && seen.has(call.id)));
   };
   // ネイティブの行を読む。返り値 { messages, from }。from が null なら全体を読んだ。tail: false は全体を読む（保留の巻き戻しの印があるとき）
-  const readNativeRows = async (r, { tail = true, timing } = {}) => {
-    if (!native.readTail) return { messages: await native.getMessages(r.nativeId, { fullResults: true, timing }), from: null };
+  const readNativeRows = async (r, { tail = true, timing, bulk = false } = {}) => {
+    // bulk: 掃き出しの読み（保持しない・chunk で読む。native が対応しないときは無視される）
+    if (!native.readTail) return { messages: await native.getMessages(r.nativeId, { fullResults: true, timing, ...(bulk ? { bulk } : {}) }), from: null };
     const last = tail && r.nativeTail?.nativeId === r.nativeId ? r.nativeTail.last : null;
     const plan = last ? tailAnchor(r) : null;
     const usable = Boolean(plan?.anchor && plan.anchor.raw === last.id);
@@ -857,7 +941,10 @@ export function wrapBackend(native) {
   };
   wrapped.getMessages = async (id, options) => {
     const reading = performance.now();
-    const r = await conversation(id);
+    // bulk（掃き出し）: 記録へ写すだけで、返り値は空。本文を持っていない会話は、本文を記録に載せずに重ねる（commitDetached）
+    const bulk = options?.bulk === true;
+    const detached = bulk && !native.readTail && !Array.isArray((await all())[id]?.messages);
+    const r = detached ? (await all())[id] ?? null : await conversation(id);
     options?.timing?.('conversation.read', performance.now() - reading);
     if (!r) {
       const direct = performance.now();
@@ -871,9 +958,26 @@ export function wrapBackend(native) {
     if (r.nativeId) {
       const mark = await pendingMark(id, r.nativeId);
       const nativeStart = performance.now();
-      const read = await readNativeRows(r, { tail: !mark, timing: options?.timing });
+      let read;
+      try {
+        read = await readNativeRows(r, { tail: !mark, timing: options?.timing, bulk: options?.bulk === true });
+      } catch (error) {
+        await markHistoryImport(id, { reason: "open", error, nativeId: r.nativeId });
+        throw error;
+      }
       options?.timing?.(read.from ? 'read.tail' : 'read.full', performance.now() - nativeStart);
       const recent = applyRewindMark(read.messages, mark);
+      if (detached) {
+        try {
+          if (recent.length) await commitDetached(id, recent, native.id);
+          await clearHistoryImport(id);
+        } catch (error) {
+          // i18n-ignore: サーバーのログ
+          console.error("  conversations: 掃き出しの履歴を記録へ書けなかったので、取り込み直しの印を残す:", String(error?.message ?? error).slice(0, 300));
+          await markHistoryImport(id, { reason: "save", error, nativeId: r.nativeId });
+        }
+        return [];
+      }
       if (!read.from && recent.length) whole = recent;
       if (recent.length) {
         const start = performance.now();
@@ -881,7 +985,17 @@ export function wrapBackend(native) {
         options?.timing?.('conversation.merge', performance.now() - start);
       }
       noteTail(r, read);
+      // 開いたときの取り込みは、ここで確実に記録へ書く。書けなければ次に開いたとき・起動時の取り込み直しに回す
+      try {
+        if (r._dirty) await save();
+        await clearHistoryImport(id);
+      } catch (error) {
+        // i18n-ignore: サーバーのログ
+        console.error("  conversations: 開いた会話の履歴を記録へ書けなかったので、取り込み直しの印を残す:", String(error?.message ?? error).slice(0, 300));
+        await markHistoryImport(id, { reason: "save", error, nativeId: r.nativeId });
+      }
     }
+    if (bulk) return [];
     // 保存分には、見分けを足す前に保存したシステム側の行（圧縮の要約・コマンドの行・中断など）が生のまま残っている。
     // 読むたびに文面で見分ける（core/system-messages.mjs。kind の付いた発言は触らない）
     const preparing = performance.now();
@@ -1510,7 +1624,8 @@ export function wrapBackend(native) {
       const read = r.nativeId ? await readWithRetry(() => readNativeRows(r, { tail: !mark }), {
         // i18n-ignore: サーバーのログ
         onRetry: (e, n, ms) => console.error(`  conversations: ターンの後の履歴を読めなかったので ${ms}ms 後に読み直す（${n} 回目）:`, String(e?.message ?? e).slice(0, 300)),
-      }).catch((e) => {
+      }).catch(async (e) => {
+        await markHistoryImport(id, { reason: "turn-end", error: e, nativeId: r.nativeId });
         // Codex の履歴が大きすぎる・応答が無いとき（historyGaveUp）も同じく見送る
         if (!transientStorageError(e) && !historyGaveUp(e)) throw e;
         // i18n-ignore: サーバーのログ
@@ -1559,7 +1674,13 @@ export function wrapBackend(native) {
         }
       }
       r._dirty = true;
-      await save();
+      try {
+        await save();
+      } catch (error) {
+        await markHistoryImport(id, { reason: "save", error, nativeId: r.nativeId });
+        throw error;
+      }
+      if (read) await clearHistoryImport(id);
     }
   };
   return wrapped;

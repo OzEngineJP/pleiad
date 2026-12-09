@@ -822,6 +822,42 @@ const readSessionTranscript = createTranscriptReader({
   onSlimLeak: (version) => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-slim-leak', detectedVersion: version }),
 });
 
+// 記録への掃き出し（core/history-backfill.mjs）専用の読み。何も保持せず、ファイルを chunk で読む（数百 MB の transcript でもメモリを抱えない）。
+// 開く・検索の読みのキャッシュを押し出さない
+const readBulkTranscript = createTranscriptReader({
+  ...transcriptSource,
+  bulk: true,
+  onUnreadable: reportTranscriptUnreadable,
+  onSlimLeak: (version) => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-slim-leak', detectedVersion: version }),
+});
+
+/**
+ * 今ある transcript の一覧（会話の id -> { mtimeMs, size }）。stat だけで中身は読まない。
+ * 置き場は SDK と同じ projects の下（フォルダーごとに 1 段）。サブエージェントの記録（下の階層）は数えない。
+ */
+export async function listClaudeTranscripts() {
+  const root = transcriptSource.projects();
+  const found = new Map();
+  let dirs;
+  try { dirs = await fs.readdir(root); } catch { return found; }
+  for (const dir of dirs) {
+    let names;
+    try { names = await fs.readdir(path.join(root, dir)); } catch { continue; }
+    for (const name of names) {
+      if (!name.endsWith('.jsonl')) continue;
+      const id = name.slice(0, -'.jsonl'.length);
+      if (!SAFE_ID.test(id)) continue;
+      try {
+        const stat = await fs.stat(path.join(root, dir, name));
+        if (!stat.isFile()) continue;
+        const prev = found.get(id);
+        if (!prev || stat.mtimeMs > prev.mtimeMs) found.set(id, { mtimeMs: stat.mtimeMs, size: stat.size });
+      } catch { /* 読み取りの間に消えた */ }
+    }
+  }
+  return found;
+}
+
 export function createClaudeSearchReader() {
   const read = createTranscriptReader({ ...transcriptSource, verifyAppend: true });
   return (id, options) => readClaudeMessages(id, options, read);
@@ -833,7 +869,8 @@ async function readClaudeMessages(id, options, read, report = false) {
   const snapshot = await read(id, timing);
   timing?.('claude.snapshot', performance.now() - reading);
   const cloning = performance.now();
-  const entries = snapshot?.entries ? structuredClone(snapshot.entries) : await loadClaudeSdk().then(api => api.getSessionMessages(id)).catch(() => []);
+  // 掃き出し（bulk）の読みは保持しない版なので、呼び出し側が壊しても困らない。写しを作らない
+  const entries = snapshot?.entries ? (options?.bulk ? snapshot.entries : structuredClone(snapshot.entries)) : await loadClaudeSdk().then(api => api.getSessionMessages(id)).catch(() => []);
   timing?.('claude.clone', performance.now() - cloning);
   if (report && snapshot?.invalidQueued) await recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-shape', detectedVersion: snapshot.version });
   const { rows = [], followUps = null, marks = null } = snapshot ?? {};
@@ -1770,7 +1807,9 @@ export const backend = {
   },
 
   searchTranscript: 'claude',
-  getMessages: (sessionId, options) => readClaudeMessages(sessionId, options, readSessionTranscript, true),
+  // options.bulk: 掃き出しの読み（保持しない・chunk で読む。readBulkTranscript）
+  getMessages: (sessionId, options) => readClaudeMessages(sessionId, options, options?.bulk ? readBulkTranscript : readSessionTranscript, true),
+  listTranscripts: listClaudeTranscripts,
 
   async getCompactions(sessionId) {
     const snapshot = await readSessionTranscript(sessionId);

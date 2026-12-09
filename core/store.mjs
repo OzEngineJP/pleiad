@@ -795,7 +795,7 @@ export const dataDir = DIR;
 /** Host-only data. 書き込みはその場で行い、書けなければ投げる（durable は互換のために残す。意味は変わらない） */
 export async function setSessionData(sessionId, field, value, { durable = false } = {}) {
   void durable;
-  if (!sessionId || !["draft", "nextSettings", "outbox", "effort", "contextSession", "delegation", "taskNotices", "relayed", "deliveries", "ungrouped", "claudeAccount", "compatEndpoint", "agentLocale", "routing", "compactions", "rebuilds", "contextWindow", "autoCompactionOff", "compacted", "hookRuns", "shellPending", "shellExits", "shellKept", "shellAlwaysAllow", "pleiadAgentAlwaysAllow", "computerApps", "rewind", "scheduledSends", "bot", "botStartFailures", "deletedBot", "antigravityFailures", "contextBase", "chromeProfile", "prs", "worktreePending", "selectedSettings", "autoPick", "creationReady", "taskLink", "taskLinkStatus", "closedQuestions", "sessionNotes", "childHosts", "lastActor"].includes(field)) throw new Error(t("store.invalidSessionField"));
+  if (!sessionId || !["draft", "nextSettings", "outbox", "effort", "contextSession", "delegation", "taskNotices", "relayed", "deliveries", "ungrouped", "claudeAccount", "compatEndpoint", "agentLocale", "routing", "compactions", "rebuilds", "contextWindow", "autoCompactionOff", "compacted", "hookRuns", "shellPending", "shellExits", "shellKept", "shellAlwaysAllow", "pleiadAgentAlwaysAllow", "computerApps", "rewind", "scheduledSends", "bot", "botStartFailures", "deletedBot", "antigravityFailures", "contextBase", "chromeProfile", "prs", "worktreePending", "selectedSettings", "autoPick", "creationReady", "taskLink", "taskLinkStatus", "closedQuestions", "sessionNotes", "childHosts", "lastActor", "historyImport", "historyBackfill"].includes(field)) throw new Error(t("store.invalidSessionField"));
   return exclusive(async () => {
     const all = await load();
     const before = all[sessionId];
@@ -865,6 +865,7 @@ export async function recoverInterruptedTurns(at = Date.now(), { except = new Se
       if (Number.isFinite(started) && started > (Number.isFinite(entry.completedAt) ? entry.completedAt : 0)) {
         patch.interrupted = { at, reason: "restart" };
         patch.completedAt = at;
+        patch.historyImport = { since: entry.historyImport?.since ?? at, at, reason: "interrupted", ...(entry.historyImport?.attempts ? { attempts: entry.historyImport.attempts } : {}) };
         changed.push(id);
       }
       changes.push([id, patch]);
