@@ -91,7 +91,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
   transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 .btn:hover{background:var(--surface-2);color:var(--ink)}
 .btn:disabled{opacity:.4;cursor:not-allowed}
-.btn-quiet{color:var(--ink);background:var(--surface-2)}        /* 拒否・中断のような、押せるが主張しないもの */
+.btn-quiet{color:var(--ink);background:var(--surface-2)}        /* 拒否・停止のような、字の、押せるが主張しないもの（入力欄の中断は面なしで .abort） */
 .btn-quiet:hover{background:var(--surface-3)}
 .btn-primary{background:var(--fill-primary);color:var(--on-fill);font-weight:600}
 .btn-primary:hover{background:var(--fill-primary-hover);color:var(--on-fill)}
@@ -1645,10 +1645,12 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .send{width:34px;height:34px;border-radius:50%;padding:0;margin-left:4px;flex:none}   /* 唯一の塗り */
 .send svg.i{width:17px;height:17px}
 .crow .btn-icon{flex:none}
-/* 中断。全幅で同じ形: 塗りの四角（15×15）を、送信と同じ高さの角丸の面に置く（34px。タッチは送信に合わせて 36px・スマホは 44px）。
-   面は .btn-quiet（--surface-2、ホバー・押下で --surface-3）。名前は aria-label と title（字は出さない） */
+/* 中断。全幅で同じ形（承認済み 2026-12-09）: 面を出さず、灰色（--ink-weak。＋・▾ と同じ）の塗りの四角を置く（PC 12px・スマホ 14px）。
+   押せる箱は送信と同じ高さ（34px。タッチは送信に合わせて 36px・スマホは 44px）。触れると --surface-2 の角丸の地が出て、押すと --surface-3 に一段濃くなる
+   （四角は --ink）。地と色は .btn の素の見た目（.btn-quiet を付けない）。名前は aria-label と title（字は出さない） */
 .abort{flex:none;width:34px;height:34px;padding:0;border-radius:var(--r-s)}
-.abort svg.i{display:block;width:15px;height:15px;fill:currentColor;stroke:none}
+.abort svg.i{display:block;width:12px;height:12px;fill:currentColor;stroke:none}
+.abort:active{background:var(--surface-3);color:var(--ink)}
 /* 子の会話のモーダルで、入力欄が無い子（ホストに任せた根）に、入力欄の位置へ出す中断だけの行。形は入力欄の中断と同じ */
 .work-stop-only{display:flex;justify-content:flex-end;padding:8px 18px calc(8px + env(safe-area-inset-bottom,0px))}
 /* 再開。中断と同じ位置・同じ薄い面。再生の三角と字（480px 以下は三角だけ） */
@@ -2308,8 +2310,8 @@ main.dropping #log{background:var(--surface-1)}
 @media (prefers-reduced-motion:reduce){.sched{transition:none}}
 /* 遅れて送った送信予定の発言の下の一言（「9:00 の予定を 9:32 に送りました」） */
 .m.user .sent-late{margin-top:2px;font-size:var(--fs-xs);color:var(--ink-weak)}
-/* 送信の円の右の ▾（web/send-menu.mjs）。円と同じ高さで、面は付けない。480px 以下は出さない（長押しで下からシート） */
-.send-more{flex:none;width:20px;height:34px;padding:0;margin-left:1px;border-radius:var(--r-pill);display:inline-flex;align-items:center;justify-content:center;color:var(--ink-weak);transition:background-color var(--dur-fast) var(--ease-out)}
+/* 送信の円の右の ▾（web/send-menu.mjs）。円と同じ高さで、面は付けない（ブラウザーの既定の地を出さないよう transparent）。480px 以下は出さない（長押しで下からシート） */
+.send-more{flex:none;width:20px;height:34px;padding:0;margin-left:1px;border-radius:var(--r-pill);background:transparent;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-weak);transition:background-color var(--dur-fast) var(--ease-out)}
 .send-more:hover,.send-more[aria-expanded=true]{background:var(--surface-2);color:var(--ink)}
 .send-more svg.i{width:13px;height:13px}
 /* 日時を指定した送信の時刻のチップ（編集で戻したときの「◷ 10/4（日）9:00 ×」） */
@@ -2601,6 +2603,8 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .crow > .resume{min-height:var(--hit)}
   .work-stop-only{padding:4px 4px calc(8px + env(safe-area-inset-bottom,0px))}
   .work-stop-only > .abort{width:var(--hit);height:var(--hit);min-width:var(--hit);min-height:var(--hit)}
+  /* 中断の四角はスマホで 14px（PC は 12px） */
+  .abort svg.i{width:14px;height:14px}
   .chip{height:var(--hit);font-size:var(--fs-ui)}
   .chip svg.i{width:var(--icon);height:var(--icon)}
   .chip svg.caret{width:var(--icon-s);height:var(--icon-s)}
