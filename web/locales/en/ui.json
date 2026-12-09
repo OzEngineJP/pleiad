@@ -420,6 +420,8 @@
       "confirmBody": "Saves your conversations and drafts, then restarts Pleiad.",
       "confirmInstall": "Save and restart",
       "later": "Later",
+      "blockers": "Conversations holding the update",
+      "blockerUntitled": "Untitled conversation",
       "channel": "Release channel",
       "channelStable": "Stable",
       "channelBeta": "Beta",

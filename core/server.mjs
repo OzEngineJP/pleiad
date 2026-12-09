@@ -10165,9 +10165,12 @@ sweepOpencodeEnvFiles(store.dataDir, { olderThanMs: 24 * 60 * 60_000, except: ad
 await outbox.recover({ adopted: new Map(adopting.map(a => [a.ctx.sessionId, new Set(Object.keys(a.ctx.card.steers))])) });
 bootStage('adopt');
 // 前の起動で走っていたのに終わりが記録されていないターン（落ちた・強制終了）を、会話の中断（reason: restart）として残す
+// interruptedAtStart: 中断として残した会話。その会話の委譲の子は、保持役のジョブが残っていても付け直さない（ターンの途中で止まった）
+const interruptedAtStart = new Set();
 {
   const recovered = await store.recoverInterruptedTurns(Date.now(), { except: new Set([...adopting.map(a => a.ctx.sessionId), ...restoringAgentDecisions.keys()]) })
     .catch(err => { console.error("  中断の記録に失敗:", String(err?.message ?? err)); return []; });
+  for (const id of recovered) interruptedAtStart.add(id);
   if (recovered.length) console.log(`  前の起動で終わらなかったターン ${recovered.length} 件を中断として残した`);
 }
 // 前の起動で待っていた承認・質問はメモリにしか無く、再起動で消えた。通知の一覧のあなた待ちも決着させる
@@ -10548,6 +10551,12 @@ function syncTodoTasks() {
   try { sessionTodos.syncTasks(); } catch (error) { console.error('Could not update linked to-dos:', error.message); }
 }
 
+// 前のサーバーが保持役に残した pleiad_shell のジョブは、ここで 1 回だけ読む（委譲の子を付け直すかを決めるのと、後の shellBridge.restore の両方に使う）
+const heldShellJobs = await shellJobHolder.adoptable().catch(err => { console.error('  pleiad_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; });
+// 返答を終えて、保持役のジョブ（終わりをまだ処理していないもの）だけを待っていた委譲の子の会話。
+// ターンの途中で止まった会話（interruptedAtStart）と、ターンごと付け直す会話（adopting）は除く
+const heldWaitingSessions = new Set(heldShellJobs.filter(item => item.held.unsettled).map(item => item.card.sessionId)
+  .filter(id => !interruptedAtStart.has(id) && !adopting.some(a => a.ctx.sessionId === id)));
 let delegatedQueueReady = false;
 agentTasks = await createAgentTasks({
   resumeQueued: Boolean(hostedPort && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION === APP_VERSION),
@@ -10555,6 +10564,8 @@ agentTasks = await createAgentTasks({
   dataDir: store.dataDir,
   // 付け直す委譲の子のタスクは、起動の復元で interrupted にしない（結果の確定は adoptChild が引き継ぐ。docs/specs/host.md S8）
   adopting: adopting.flatMap(a => a.ctx.taskId ? [a.ctx.taskId] : []),
+  // 保持役のジョブだけを待っていた子も interrupted にしない（結果の確定は、pleiad_shell のジョブを引き取るところで引き継ぐ）
+  adoptingSessions: heldWaitingSessions,
   stopUnconfirmed: taskStopUnconfirmed,
   reportUnconfirmedStop: task => recordTaskStops([{ ...task, stopUnconfirmed: true }], 'restart'),
   recoverNotice: async task => isRemoteOwner(task.parentSessionId) ? 'unknown'
@@ -13143,6 +13154,26 @@ function awaitedBackground(sessionId) {
   return (runtime.background.get(sessionId)?.tasks ?? []).some((x) => x.waitable === true || (x.kind !== "shell" && x.kind !== "terminal"));
 }
 
+/** 新しいサーバーへ引き継げない裏の作業（保持役に載っていない pleiad_shell のジョブと、保持しないバックエンドの裏の作業）がある会話か */
+function unheldBackground(sessionId) {
+  const work = runtime.background.get(sessionId);
+  return shellBridge.jobs(sessionId).some(job => job.running && job.listed && !job.held) || Boolean(work && !getBackend(work.backend)?.holdsBackground?.());
+}
+
+/**
+ * 返答を終えて、保持役に載った pleiad_shell のジョブだけを待っている委譲の子か（更新・再起動を止めない。docs/specs/host.md「保持役と再起動」）。
+ * finishChild が待つもののうち、ジョブのほかに残っているもの（ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせ・孫）が無いときだけ true。
+ * 新しいサーバーは起動で子を付け直し（agentTasks の adoptingSessions）、ジョブの終わりを子へ届けて結果を確定する
+ */
+function childWaitsOnHeldJobs(task) {
+  const id = task.sessionId;
+  if (!id || task.status !== 'running' || sessionBusy(id) || agentTasks.joining(task.taskId) || outbox.busySessions().includes(id)) return false;
+  if (runtime.background.has(id) || shellEndWaiting(id)) return false;
+  if (agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification))) return false;
+  const running = shellBridge.jobs(id).filter(job => job.running);
+  return running.length > 0 && running.every(job => job.held);
+}
+
 /** 委譲の結果にする子の返答（agent-tasks.mjs の finalReply。Stop フックの続きの一言は飛ばす）。無ければ空文字 */
 async function lastReply(sessionId) {
   const backend = await resolveBackendForSession(sessionId);
@@ -13516,7 +13547,20 @@ const schedule = createSchedule({ file: path.join(store.dataDir, 'schedule.json'
 // 規則 ③: 起動の処理が復元の処理。ジョブのプロセスと出力（output・list で読む分）は保持役の子の記録にある。
 // onJobStart が running の配り（schedule を使う）と見張り（sessionCommands）を使うので、どちらも作った後に呼ぶ
 {
-  const heldJobs = await shellJobHolder.adoptable().catch(err => { console.error('  pleiad_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; });
+  const heldJobs = heldShellJobs;
+  // 返答を終えて保持役のジョブだけを待っていた委譲の子は、結果の確定をここで引き継ぐ。下の restore がジョブの終わりを子へ届け、子の返答で結果が決まる。
+  // restore より先に置く（終わりの知らせで始まる子のターンの出来事を、実行の控え（trackChild）が受ける）
+  for (const { taskId, sessionId } of agentTasks.waitingAdoptions()) {
+    const jobsSince = Math.min(...heldJobs.filter(item => item.card.sessionId === sessionId && item.held.unsettled).map(item => item.card.startedAt));
+    agentTasks.adoptRun(taskId, async (task, signal) => {
+      const execution = newExecution();
+      execution.touched = true;
+      // 前のサーバーが依頼元へ知らせた待ちの回を続ける（ジョブより後に始まった回だけ。新しい待ちとして知らせ直さない）
+      if (Number.isFinite(task.backgroundNotice?.since) && task.backgroundNotice.since >= jobsSince) execution.shellWaitingSince = task.backgroundNotice.since;
+      const release = trackChild(task, signal, execution);
+      try { return await finishChild(task, signal, execution, 'ok', await adoptedWorktree(task)); } finally { release(); }
+    });
+  }
   const restoredJobs = shellBridge.restore(heldJobs);
   if (heldJobs.length) console.log(`  pleiad_shell のジョブ ${restoredJobs} 件を復元した（保持役の記録 ${heldJobs.length} 件のうち、古い ${heldJobs.length - restoredJobs} 件は捨てた）`);
   bootStage('shell');
@@ -15129,6 +15173,7 @@ mainPort.on("message", async ({ data }) => {
   }
   if (data?.type === 'wake') await schedule.check();
   if (data?.type === 'update-lock') {
+    const UPDATE_LOCK_TITLE_MS = 1500;
     // 付け直しに要る記録が保持役の上限で欠けたターンは、札が置けても新しいサーバーが付け直せない（docs/specs/host.md「記録の欠け」）。
     // 今の状態を読み直してから判じる（探りは RECORD_PROBE_MS で打ち切る。答えが無いときは欠けとみなさない）
     const truncated = new Set();
@@ -15146,23 +15191,38 @@ mainPort.on("message", async ({ data }) => {
     }).filter(Boolean));
     // Native approvals are replayed from the holder. A server-side tool callback is not.
     const waits = blockingWaits().filter(wait => !wait.replayable || !preserved.has(wait.origin));
-    // 断るときは何が止めているかを返す。画面に出さないと、見た目に何も動いていないのに更新できない理由が分からない
-    const reason = nonResumable.length ? (data.preserveTurns
+    // 委譲の子。返答を終えて保持役のジョブだけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHeldJobs）。
+    // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
+    const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: Boolean(data.preserveTurns) });
+    const onBackground = blockers.length > 0 && blockers.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
+    const steering = outbox.busySessions().filter(id => !preserved.has(id));
+    const switchingIds = [...switching].filter(id => !runtime.turns.has(id));
+    const backgroundIds = data.preserveTurns ? [...new Set([...runtime.background.keys(), ...shellBridge.sessionsWithJobs()])].filter(unheldBackground) : [];
+    // 断るときは何が止めているかを、理由と、止めている会話（開けるように id と題名）で返す。画面に出さないと、見た目に何も動いていないのに更新できない理由が分からない
+    // 子の行は、動いている子ならその子の会話、完了の知らせを渡している最中なら届け先（依頼元）の会話を指す
+    const [reason, sessions] = nonResumable.length ? [data.preserveTurns
       ? (lost ? t('updateLock.truncated', { count: lost }) : t('updateLock.nonResumable', { count: nonResumable.length }))
-      : t('updateLock.turns', { count: nonResumable.length }))
-      : waits.length ? t('updateLock.approvals', { count: waits.length })
-      : (data.preserveTurns ? agentTasks.blocksRestart(preservedTasks) : agentTasks.busy) ? t('updateLock.delegation')
-      : outbox.busySessions().some(id => !preserved.has(id)) ? t('updateLock.steer')
-      : [...switching].some(id => !runtime.turns.has(id)) || forking.size ? t('updateLock.switching')
-      : data.preserveTurns && ([...runtime.background.values()].some(work => !getBackend(work.backend)?.holdsBackground?.()) ||
-        shellBridge.sessionsWithJobs().some(id => shellBridge.jobs(id).some(job => job.running && !job.held)))
-        ? t('updateLock.background')
-      : null;
+      : t('updateLock.turns', { count: nonResumable.length }), nonResumable.map(turn => turn.info.sessionId)]
+      : waits.length ? [t('updateLock.approvals', { count: waits.length }), waits.map(wait => wait.payload?.sessionId ?? wait.origin)]
+      : blockers.length ? [onBackground ? t('updateLock.background') : t('updateLock.delegation'),
+        blockers.map(b => (b.settling ? b.parentSessionId : b.sessionId) ?? b.parentSessionId)]
+      : steering.length ? [t('updateLock.steer'), steering]
+      : switchingIds.length || forking.size ? [t('updateLock.switching'), [...switchingIds, ...forking]]
+      : backgroundIds.length ? [t('updateLock.background'), backgroundIds]
+      : [null, []];
     const ok = updateGate.acquire(Boolean(reason), {
       preservedTurns: data.preserveTurns ? turns.length : 0, owner: data.leaseId,
     });
     if (ok) lifecycleLeaseId = data.leaseId ?? null;
-    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other') });
+    // 題名は会話の題名、無ければ委譲の題名。読むのに手間取っても断りの返事は待たせない（UPDATE_LOCK_TITLE_MS で空のまま返す。画面は既定の名前で出す）
+    const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
+    const titleOf = sessionId => new Promise(resolve => {
+      const timer = setTimeout(resolve, UPDATE_LOCK_TITLE_MS, '');
+      void conversationTitleOf(sessionId).catch(() => '').then(title => { clearTimeout(timer); resolve(title); });
+    });
+    const blocking = ok ? [] : await Promise.all([...new Set(sessions.filter(id => typeof id === 'string' && id))].slice(0, 20)
+      .map(async sessionId => ({ sessionId, title: (await titleOf(sessionId)) || taskTitles.get(sessionId) || '' })));
+    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other'), sessions: blocking });
   }
   if (data?.type === 'update-unlock') {
     updateGate.release(data.leaseId);
