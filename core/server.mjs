@@ -11985,10 +11985,13 @@ function probeRecord(turn, { fresh = false } = {}) {
 /**
  * 今更新すると、このターンは新しいサーバーへ引き継げないか（更新の前の知らせ。running のターンの updateStops）。理由の名前を返し、引き継げれば null。
  * update-lock が断る条件と同じ: 付け直しに要る記録が欠けた（truncated）・保持役に居ない（unheld）・バックエンドが付け直せない（unadoptable）・札から作り直せない（card）。
- * 記録の欠けのほかは、バックエンドを呼んでから UPDATE_STOPS_SETTLE_MS 経つまで判じない（子を保持役に載せて札の口を渡すまでの間に、印が一瞬出ないように）
+ * 記録の欠けのほかは、バックエンドを呼んでから UPDATE_STOPS_SETTLE_MS 経つまで判じない（子を保持役に載せて札の口を渡すまでの間に、印が一瞬出ないように）。
+ * 名前付きパイプで main とつながっていない起動（utilityProcess・npm start）は、更新でターンを引き継がない（main は preserveTurns を付けず、
+ * 走っているターンがあれば update-lock がまとめて断る）ので、記録の欠けのほかは付けない
  */
 function updateStopReason(turn) {
   if (turn.recordProbe?.lost) return 'truncated';
+  if (!mainLink) return null;
   const ctx = turnContexts.get(turn);
   if (!ctx?.backendInvoked || turn.ended || Date.now() - (ctx.backendInvokedAt ?? 0) < UPDATE_STOPS_SETTLE_MS) return null;
   if (!heldTurn(turn)) return 'unheld';
