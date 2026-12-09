@@ -996,6 +996,7 @@ const SUITES = [
   './unit/title-clean.mjs',
   './unit/claude-normalize.mjs',
   './unit/claude-transcript.mjs',
+  './unit/claude-compaction-stitch.mjs',
   // 履歴のシステム側のメッセージ: 形（transcript の印）と文面での見分け・区切りへの要約・中断・teammate・文脈のタグ・保存分
   './unit/system-messages.mjs',
   './unit/model-switch.mjs',

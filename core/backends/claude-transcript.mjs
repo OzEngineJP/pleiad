@@ -212,6 +212,29 @@ export function slimLeak(entries) {
   return false;
 }
 
+/**
+ * 圧縮の区切り（compact_boundary）をまたいで親をつなぎ直す。
+ * SDK は、区切りの行（parentUuid が null）で鎖を終わらせ、圧縮の前の発言を返さない。長い 1 ターンの途中で自動圧縮が起きると、
+ * その前の返答は Pleiad の記録に写される前に読めなくなり、transcript が消える（cleanupPeriodDays）と二度と戻らない。
+ * 区切りの行は、圧縮の直前の行を logicalParentUuid に持つ。これを親に付け替え、SDK が保存分を付け替える印（preservedMessages・preservedSegment）は外す
+ * （印があると、SDK が要約の前後を並べ替える）。直前の行が transcript に無い・区切りより後ろの行のときは触らない（今までの読み方のまま）。
+ * 巻き戻しで捨てた枝は親の鎖に載らないので、つなぎ直しても戻ってこない。
+ */
+export function stitchCompactions(entries) {
+  if (!Array.isArray(entries)) return entries;
+  let index = null;
+  return entries.map((row, i) => {
+    if (row?.type !== 'system' || row.subtype !== 'compact_boundary' || !row.logicalParentUuid) return row;
+    if (!index) {
+      index = new Map();
+      entries.forEach((r, j) => { if (r?.uuid && !index.has(r.uuid)) index.set(r.uuid, j); });
+    }
+    if (!(index.get(row.logicalParentUuid) < i)) return row;
+    const { preservedMessages, preservedSegment, ...meta } = row.compactMetadata ?? {};
+    return { ...row, parentUuid: row.logicalParentUuid, compactMetadata: meta };
+  });
+}
+
 /** キャッシュする上限は「保持するメモリ」（蒸留した行＋戻した message の見積もりバイト数）。本文は保持しない。 */
 export function createTranscriptReader({ projects, selectMessages, onUnreadable = async () => {},
   onSlimLeak = async () => {},

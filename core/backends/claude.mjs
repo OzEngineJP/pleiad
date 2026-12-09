@@ -35,7 +35,7 @@ import { recordBackendShapeMismatch } from '../backend-shape-diagnostics.mjs';
 import { buildClaudeModels, catalogIsComplete, FALLBACK_MODELS, matchClaudeModel } from "./claude-models.mjs";
 import { ZERO_COST, readCostState, decideCostBase } from "./claude-cost-state.mjs";
 import { normalizeSdkMessage, isClaudeAuthError, isClaudeModelError, createClaudeCompactDiagnostic, claudeCompactionsFromHistory, transcriptToMessages, mergeQueuedCommands, createSubagentParser } from "./claude-normalize.mjs";
-import { createTranscriptReader, statTranscriptFile, readAppendedText, trackTail, trackHead, trackTailAfterAppend, feedAppended, feedBufferLines, hydrateSlim, slimLeak } from "./claude-transcript.mjs";
+import { createTranscriptReader, statTranscriptFile, readAppendedText, trackTail, trackHead, trackTailAfterAppend, feedAppended, feedBufferLines, hydrateSlim, slimLeak, stitchCompactions } from "./claude-transcript.mjs";
 import { classifySystemMessages } from "../system-messages.mjs";
 import { promptTitle } from "../prompt-title.mjs";
 import { createTurnTracker, createInputQueue, createInputCloser, createHostCalls, createStderrLog, RESUME_GRACE_MS } from "./claude-background.mjs";
@@ -800,9 +800,13 @@ async function readSubagentEntriesNow(sessionId, agentId, key, { limit }) {
 // パスは cwd から組み立てず projects の下で探す。SDK の選別は sessionStore に解析済みの行を渡す。
 const transcriptSource = {
   projects: () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects'),
-  selectMessages: async (sessionId, entries) => (await loadClaudeSdk()).getSessionMessages(sessionId, {
-    sessionStore: { load: async () => entries, append: async () => { throw new Error('Read-only transcript'); } },
-  }),
+  // 圧縮の区切りをまたいで親をつなぎ直してから選ばせる（圧縮の前の返答も返す。stitchCompactions）
+  selectMessages: async (sessionId, entries) => {
+    const stitched = stitchCompactions(entries);
+    return (await loadClaudeSdk()).getSessionMessages(sessionId, {
+      sessionStore: { load: async () => stitched, append: async () => { throw new Error('Read-only transcript'); } },
+    });
+  },
 };
 const reportTranscriptUnreadable = () => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-unreadable', detectedVersion: null });
 // resume の前の有無の確認は毎ターン走るので、見つかった transcript の場所だけ覚える（本文は読まない。無いときは毎回探す）
