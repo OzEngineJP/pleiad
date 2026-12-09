@@ -138,6 +138,9 @@ export function writtenParts(parts, { limited = false, limitError = '' } = {}) {
 export const QUIET_REACTIONS = 20;
 /** チャンネルの「ここでの決まり」を bot へ渡す長さの上限（字）。保存の上限（LIMITS.memo = 4000）より短く、超えたぶんは channels.get で読ませる */
 const MEMO_PROMPT_CHARS = 2000;
+const TYPED_TEXT_EDGE = 1000;   // 人が会話の画面から打った本文を関連記憶の検索へ渡すとき、先頭と末尾からそれぞれ取る字数
+/** 長い文章は先頭と末尾だけ（先頭が長いログで、質問が末尾にある文章でも、末尾の語が検索に届く） */
+const headAndTail = (text, edge) => { const chars = [...String(text)]; return chars.length <= edge * 2 ? chars.join('') : `${chars.slice(0, edge).join('')}\n${chars.slice(-edge).join('')}`; };
 const PRESENT_MAX = 8;
 const PRESENT_BYTES = 1_000_000;
 // バックエンドが入力を受け取ったあとにしか出せない出来事（core/server.mjs の ANSWER_EVENTS と同じ）。最初のものが「渡った」の目印
@@ -1450,9 +1453,10 @@ ${text}`;
         let cwd = turn.info?.cwd ?? null;
         if (!cwd) { try { cwd = (await host.store.get(sessionId))?.cwd ?? null; } catch { /* 読めなければ作業場所なし */ } }
         // 人の発言（チャンネルの人の投稿。会話の画面から人が書いたターンは、その本文）に関係する記憶を 3 件まで足す
-        // チャンネルの配送（pre）があればその人の投稿。無ければ、人が会話の画面から書いたターンの本文（Pleiad の内部のターン・代理送信・引き継ぎ・再開の続きは空）
-        const typed = turn.userInitiated !== false ? turn.stream?.user : null;
-        const typedText = !pre && typed && !typed.sentBy && !typed.sentByHandoff && !typed.sentByResume && typeof typed.text === 'string' ? typed.text.slice(0, 2000) : '';
+        // チャンネルの配送（pre）があればその人の投稿。無ければ、人が会話の画面から書いたターンの本文（Pleiad の内部のターン・代理送信・
+        // Pleiad が人の代わりに送る定型文（Chrome を戻した続き・再開。notTyped）は空）。長い本文は先頭と末尾を渡す（末尾の質問に出る語を落とさない）
+        const typed = turn.userInitiated !== false && !turn.notTyped ? turn.stream?.user : null;
+        const typedText = !pre && typed && !typed.sentBy && !typed.sentByHandoff && !typed.sentByResume && typeof typed.text === 'string' ? headAndTail(typed.text, TYPED_TEXT_EDGE) : '';
         const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale, text: pre ? pre.humanText ?? '' : typedText });
         rec.tail = tail;
         notes = tail.notes ?? [];

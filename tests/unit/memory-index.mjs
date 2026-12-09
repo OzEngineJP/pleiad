@@ -33,6 +33,12 @@ export default async function (t) {
       return terms.has('pnpm') && terms.has('monorepo') && terms.has('本番デ') && !terms.has('the') && !terms.has('2026') && ![...terms.keys()].some((k) => /^[ぁ-ん]+$/.test(k));
     })());
 
+    t.ok('relatedTerms は語が多いとき、先頭と末尾の両方から取る（長いログの末尾にだけ出る固有名詞を落とさない）', (() => {
+      const head = Array.from({ length: 200 }, (_, i) => `headword${i}x`).join(' ');
+      const terms = relatedTerms(`${head} 最後に zephyrquill を確認`, 48);
+      return terms.size <= 48 && terms.has('headword0x') && terms.has('zephyrquill') && !terms.has('headword100x');
+    })());
+
     // ---- 2 つの道
     const sqliteFile = path.join(dir, 'a.sqlite');
     const sqliteModule = await import('node:sqlite').catch(() => null);

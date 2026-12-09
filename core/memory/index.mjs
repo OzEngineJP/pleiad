@@ -35,10 +35,14 @@ export function queryTerms(query) {
   return [...new Set(terms)].slice(0, MAX_QUERY_TERMS);
 }
 
-/** 文章から、記憶と突き合わせる語を取る。英数字の語（3 字以上・重み 2）と、日本語などの 3 文字の窓（ひらがなだけのものは除く・重み 1） */
+const RELATED_SCAN_MAX = 20000;   // 文章から集める語の上限（とても長い文章でも、集める手間を抑える）
+/**
+ * 文章から、記憶と突き合わせる語を取る。英数字の語（3 字以上・重み 2）と、日本語などの 3 文字の窓（ひらがなだけのものは除く・重み 1）。
+ * 語が max を超えるときは、先頭の半分と末尾の半分を取る（長いログを貼って、末尾で質問したときに、質問にだけ出る語を落とさないため）
+ */
 export function relatedTerms(text, max = 48) {
   const terms = new Map();
-  const add = (term, weight) => { if (terms.size < max && !terms.has(term)) terms.set(term, weight); };
+  const add = (term, weight) => { if (terms.size < RELATED_SCAN_MAX && !terms.has(term)) terms.set(term, weight); };
   for (const word of fold(text).match(/[\p{L}\p{N}_]+/gu) ?? []) {
     if (ASCII_ONLY.test(word)) {
       if (word.length >= TRIGRAM && !STOP.has(word) && !/^\d+$/.test(word)) add(word, 2);
@@ -50,7 +54,10 @@ export function relatedTerms(text, max = 48) {
       if (!HIRAGANA_ONLY.test(gram)) add(gram, 1);
     }
   }
-  return terms;
+  if (terms.size <= max) return terms;
+  const keys = [...terms.keys()];
+  const head = Math.ceil(max / 2);
+  return new Map([...keys.slice(0, head), ...keys.slice(keys.length - (max - head))].map((key) => [key, terms.get(key)]));
 }
 
 const RELATED_MIN_SCORE = 2;
