@@ -151,6 +151,8 @@ const SUITES = [
   './unit/session-list-delta.mjs',
   './unit/workspace-switch.mjs',
   './unit/server-session-list-delta.mjs',
+  // 起動の順（core/server.mjs）: 会話の一覧の組み立てが起動の途中で後ろの宣言を読まない（0.49.1-alpha.8 のチャットの一覧が出ない不具合）
+  './unit/server-boot-order.mjs',
   // 外で作った会話を見る: 作成元の判定・Pleiad で続けた印・Antigravity の要約 DB（見本はすべて作り物）
   './unit/external-origin.mjs',
   './unit/antigravity-external.mjs',
