@@ -30,13 +30,18 @@ const parseSeconds = (text) => {
   const number = parseFloat(value);
   return value.endsWith('ms') ? number / 1000 : number;
 };
+/** 画面の根の計算済みスタイル（トークンを読む唯一の入口。DOM が無い試験では null） */
+function rootStyle() {
+  try {
+    const root = typeof document !== 'undefined' ? document.documentElement : null;
+    return root && typeof getComputedStyle === 'function' ? getComputedStyle(root) : null;
+  } catch { return null; }
+}
 /** ばねの値（{ response 秒, bounce }）。tokens.css の変数を読み、無ければ既定の値 */
 export function springPreset(name = 'smooth') {
   const fallback = SPRING_DEFAULTS[name] ?? SPRING_DEFAULTS.smooth;
   if (typeof name === 'object' && name) return { response: name.response ?? fallback.response, bounce: name.bounce ?? fallback.bounce };
-  let style = null;
-  try { style = typeof getComputedStyle === 'function' && typeof document !== 'undefined' && document.documentElement ? getComputedStyle(document.documentElement) : null; }
-  catch { style = null; }
+  const style = rootStyle();
   const read = (key) => (typeof style?.getPropertyValue === 'function' ? style.getPropertyValue(`--spring-${name}-${key}`) : '');
   const response = parseSeconds(read('response')), bounce = parseFloat(String(read('bounce') ?? '').trim());
   return {
@@ -103,10 +108,7 @@ export const motionClock = Object.freeze({
 export const SWITCH_DEFAULTS = Object.freeze({ dur: 240, fast: 120, ease: 'cubic-bezier(.2,.7,.2,1)' });
 
 function rootToken(name) {
-  try {
-    if (typeof getComputedStyle !== 'function' || typeof document === 'undefined' || !document.documentElement) return '';
-    return String(getComputedStyle(document.documentElement).getPropertyValue?.(name) ?? '').trim();
-  } catch { return ''; }
+  try { return String(rootStyle()?.getPropertyValue?.(name) ?? '').trim(); } catch { return ''; }
 }
 /** 切り替えの長さ（ミリ秒）と曲線。'dur'（開閉・出現）か 'fast'（ホバー級）。 */
 export function switchTiming(kind = 'dur') {
