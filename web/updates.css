@@ -8,6 +8,12 @@
 .t-last, .t-note { color:var(--ink-weak); font-size:var(--fs-s); }
 .t-last { align-self:center; }
 .t-note { margin:6px 0 0; }
+/* 更新を断ったときに止めていた会話（断りの文の下）。弱い見出しと、押すとその会話を開く題名（リンクと同じ色と下線） */
+.t-blockers { margin:6px 0 0; }
+.t-blockers-label { margin:0; color:var(--ink-weak); font-size:var(--fs-s); }
+.t-blockers ul { display:flex; flex-direction:column; gap:2px; margin:2px 0 0; padding:0; list-style:none; }
+.t-blocker { max-width:100%; padding:2px 0; border:0; background:transparent; color:var(--ink-blue); font:inherit; text-align:left; text-decoration:underline; text-decoration-color:var(--line-strong); text-underline-offset:2px; overflow-wrap:anywhere; cursor:pointer; }
+.t-blocker:hover { text-decoration-color:var(--line-blue); }
 .t-acts { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-left:auto; }
 .t-acts #updateConfirm { display:flex; gap:8px; }
 .t-acts #updateConfirm[hidden] { display:none; }
