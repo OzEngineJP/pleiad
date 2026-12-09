@@ -117,7 +117,7 @@ export function createHistoryBranches(dependencies) {
       const key = `m:${mi}`;
       const all = branches.distinguish([{ id: state.current, name: branches.nameOf(state.current), n: Math.max(0, total-mi-1) }, ...entries],
         { id: state.current, messages: state.base ? undefined : state.messages });
-      const row = makeBranchRow(key, all, state.current, switchTo, snapshots.get(key), historyBodies.tips);
+      const row = makeBranchRow(key, all, state.current, switchTo, snapshots.get(key), historyBodies.branchRow);
       const anchor = mi >= 0 ? branchAnchor(mi) : null;
       // Two boundaries may share one live DOM row; keep their order.
       let after = anchor;
@@ -127,8 +127,7 @@ export function createHistoryBranches(dependencies) {
     }
     relayoutBranches();
     if (focusId) {
-      const group = added.find(r => r.dataset.key === focusKey);
-      [...(group?.querySelectorAll('.branch-tip') ?? [])].find(t => t.dataset.session === focusId)?.focus({ preventScroll: true });
+      added.find(r => r.dataset.key === focusKey)?.focusTip(focusId, { preventScroll: true });
     }
     return added;
   }
