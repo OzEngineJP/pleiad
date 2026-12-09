@@ -183,6 +183,7 @@ jobs:
       - run: node tests/browser/thread-open-latest.mjs
       - run: node tests/browser/thread-visualize-widen.mjs
       - run: node tests/browser/visualize-keep-state.mjs
+      - run: node tests/browser/code-label-narrow.mjs
       - name: Open a conversation
         run: |
           log=$(mktemp)
