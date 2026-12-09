@@ -1484,6 +1484,7 @@ const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTa
     }
     if (scope.kind === 'bot') emitGlobal({ type: 'todosChanged', botId: scope.id, scopeKind: 'bot', scopeId: scope.id, rev, items, changed, by });
     if (scope.kind === 'list') emitGlobal({ type: 'todoListChanged', listId: scope.id, rev });
+    if (scope.kind !== 'list') scheduleTodoWaits();
   } });
 const inboxSources = createNotificationSources({
   // 最初から既読で載せるのは、その会話を描き終えて見ている画面があるときだけ（読み込みに失敗した画面には映っていない）
@@ -1491,6 +1492,42 @@ const inboxSources = createNotificationSources({
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`),
 });
+// ToDo の人の返事待ち（external.humanWaiting。委譲の承認待ちは含まない）。脇の「◆ 回答待ち」・会話の頭の ◆・ベルの「あなた待ち」の材料。
+// ToDo を書くたびに少し待って集め直し、通知の一覧の行をそろえ、画面へは全部の項目を 1 つの写し（todoWaits）で配る。
+// 項目の題・本文は載せない（画面は sessionIds と botId で印を決める。題は開いている会話の ToDo のパネルが持つ）
+let todoWaitItems = [];
+let todoWaitTimer = null;
+// 続けて書かれた ToDo（1 回の todos.add・update で何件も変わる）を 1 回の集め直しにまとめる間
+const TODO_WAITS_COALESCE_MS = 120;
+function refreshTodoWaits() {
+  let waits;
+  try { waits = sessionTodos.humanWaits(); } catch (e) { console.error(`  todo waits: ${e.message}`); return; }
+  void inboxSources.todoWaits(waits);
+  const next = waits.map(w => ({ itemId: w.id, scopeKind: w.scope.kind, scopeId: w.scope.id, sessionIds: w.sessionIds, ...(w.scope.kind === 'bot' ? { botId: w.scope.id } : {}) }));
+  if (JSON.stringify(next) === JSON.stringify(todoWaitItems)) return;
+  todoWaitItems = next;
+  for (const ws of runtime.sockets) void sendTodoWaits(ws).catch(() => {});
+}
+function scheduleTodoWaits() {
+  clearTimeout(todoWaitTimer);
+  todoWaitTimer = setTimeout(refreshTodoWaits, TODO_WAITS_COALESCE_MS);
+  todoWaitTimer.unref?.();
+}
+/** 1 つの接続へ今の写しを送る。会話だけの範囲（'conversation'）のブラウザー版の窓には、見てよい会話の分だけ（bot の持ち主は外す） */
+async function sendTodoWaits(ws) {
+  if (ws.readyState !== ws.OPEN) return;
+  const scope = browserConnections.get(ws);
+  let items = todoWaitItems;
+  if (scope && browserLevel(scope) !== 'remote') {
+    items = (await Promise.all(items.map(async ({ botId, ...it }) => {
+      const visible = await Promise.all(it.sessionIds.map(id => browserCanUseSession(scope, id).catch(() => false)));
+      const sessionIds = it.sessionIds.filter((_, i) => visible[i]);
+      return sessionIds.length ? { ...it, sessionIds } : null;
+    }))).filter(Boolean);
+  }
+  if (ws.readyState !== ws.OPEN || browserConnections.get(ws) !== scope) return;
+  ws.send(secretMasker.json(JSON.stringify({ kind: P.EVENT, event: { type: 'todoWaits', items } })));
+}
 // 新しい PC が同期の鍵を待っている（v2）: 承認を待つ申し込みがあれば、あなた待ちの行を 1 つ置く（PC の組が版）
 plusSync.onChange(({ approvals }) => {
   try {
@@ -10020,6 +10057,8 @@ try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.
     ...[...restoringAgentDecisions.values()].map(item => item.cardId)] }); } catch (e) { console.error('  通知の一覧: あなた待ちを決着させられなかった:', String(e?.message ?? e)); }
 // 前の版の、同期で届いた変更の受け入れ待ちの行（受け入れ待ちはもう無い）。残っていれば消す
 try { inbox.standing('syncInbox', null); } catch (e) { console.error(`  notifications: ${e.message}`); }
+// ToDo の人の返事待ちは ToDo の表が正本（起動時の決着から外してある）。今の返事待ちに通知の行と画面の印をそろえる
+refreshTodoWaits();
 // 親が走っている・裏の作業が残っている・送信待ちがあるときは完了通知を送らない（docs/specs/host.md「完了通知」）
 const noticeOccupied = async owner => sessionBusy(owner) || awaitedBackground(owner) || (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
 // bot の会話が使用量の上限で休んでいる枠に乗っているときも渡さない（新しいターンを始めても上限の 1 文で終わるだけ。Issue #329）。
@@ -13533,6 +13572,7 @@ wss.on("connection", (ws, req) => {
   waitingConnections.set(ws, { id: crypto.randomUUID(), sent: -1, visible: new Set() });
   deliverWaiting(ws);
   if (!browserScope || browserRemote) notifyWaiting(ws, browserScope);
+  void sendTodoWaits(ws).catch(() => {});
   // エージェントのブラウザー（PC の Chrome）への接続の今の状態。ホストの PC の画面だけ（リモートの端末へは送らない）
   if (local) hostScreens.add(ws);
   if (chromeConnection && local) ws.send(JSON.stringify(chromeBrowserFrame(chromeConnection.state())));

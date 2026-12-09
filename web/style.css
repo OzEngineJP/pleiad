@@ -687,6 +687,11 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .entry-paused::before,.entry-paused::after{content:"";position:absolute;top:3px;width:2px;height:8px;border-radius:1px;background:currentColor}
 .entry-paused::before{left:4px}.entry-paused::after{right:4px}
 .btn:hover > .entry-dot{box-shadow:0 0 0 2px var(--surface-2)}
+/* ToDo の入口の ◆（承認済みのモック todo-human-wait-artifacts）: 人の返事を待っている項目があり、会話が走っていない。
+   差し色は「あなた待ち」だけのもの。出たときに一度だけ小さく弾む */
+.entry-mark{position:absolute;top:2px;right:2px;font-size:8px;line-height:1;color:var(--ink-mark);pointer-events:none;animation:entry-mark-pop var(--dur-slow) var(--ease-out)}
+@keyframes entry-mark-pop{0%{transform:scale(0)}60%{transform:scale(1.35)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.entry-mark{animation:none}}
 /* 開いている間、頭のアイコンはタブの列の右端の ✖ へ受け渡して列から外す。動いている間は移る絵（web/panel-handoff.mjs）が 2 つの間を移る
    （docs/design-system.md「会話の頭の行のアイコン」） */
 #browserEntry.entry-handed,#workBrowserEntry.entry-handed{display:none}
@@ -2400,6 +2405,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .side-mark[data-kind=wait]{top:1px;right:-3px}
   /* 36px のボタンでは、変更ありの点・操作中の弧をアイコンの右上に寄せたまま置く */
   .entry-dot{top:7px;right:7px}
+  .entry-mark{top:5px;right:5px}
   .entry-run.run{top:1px;right:0}
 }
 
@@ -2575,6 +2581,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .top > .btn-icon::before,.top > .th-entries > .btn-icon::before,.crow > :is(.btn-icon,.chip,.abort,.send)::before{content:none}
   /* 変更ありの点・操作中の弧・脇の印は、20px のアイコンの右上に寄せたまま */
   main > .top .entry-dot{top:10px;right:10px}
+  main > .top .entry-mark{top:8px;right:8px}
   main > .top .entry-run.run{top:3px;right:2px}
   .top .side-mark[data-kind=unread]{top:8px;right:7px}
   .top .side-mark[data-kind=wait]{top:4px;right:0}
@@ -2859,6 +2866,9 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-wake-actions{display:grid;place-items:center;width:26px;height:26px;padding:0;color:inherit;background:transparent}.td-wake-actions .i{width:15px;height:15px}
 .td-wake-actions:is(:hover,[aria-expanded=true]){background:var(--surface-2)}.td-wake-actions[hidden],.td-wake-menu[hidden]{display:none}
 .td-wake-menu{flex-basis:100%;padding-block:4px}.td-wake-cancel{min-height:24px}
+/* bot の ToDo の、項目を作ったスレッド（今のスレッドと違うときだけ）。弱い字の下線のリンク、長い名前は 1 行で切る */
+.td-origin{min-width:0;max-width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.td-origin:hover{color:var(--ink)}.td-origin[hidden]{display:none}
 .td-item.td-indented::before{content:"";position:absolute;inset-block:2px;inset-inline-start:-8px;width:1px;background:var(--surface-3)}
 .td-resize{position:absolute;z-index:6;background:transparent;touch-action:none;padding:0}
 .td-resize-width{top:0;bottom:18px;left:-5px;width:10px;cursor:ew-resize}
@@ -2929,6 +2939,19 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-unlink{flex:none;width:24px;height:24px;border-radius:var(--r-pill);display:grid;place-items:center;background:transparent;color:var(--ink-weak);font-size:16px;line-height:1;cursor:pointer}
 .td-unlink:hover{background:var(--surface-2);color:var(--ink)}
 .td-linkadd{margin:0;padding:6px 0 0}
+/* 頭の「成果物」の表示（ui/conversation-support/TodoArtifacts.tsx）。項目の頭（弱い字。押すとリストでその項目を光らせる）の下に、
+   成果物の一覧と同じ行を、種類の印が項目の題の頭にそろうよう字下げして並べる。行・箱はリストの並びのまま裏で保ち、見せない */
+.todo-pop[data-view=links] .td-canvas{display:none}
+.td-arts{padding:4px 0 8px}
+.ar-group+.ar-group{margin-top:8px}
+.ar-head{display:flex;align-items:center;gap:2px;width:100%;min-height:26px;padding:0 4px 0 0;border-radius:var(--r-s);background:transparent;color:var(--ink-weak);font-size:var(--fs-meta);text-align:left;cursor:pointer}
+.ar-head:hover{color:var(--ink)}
+.ar-head .td-mark{width:22px;height:22px}
+.ar-head .td-mark svg{width:12px;height:12px}
+.ar-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.td-arts .li.td-link{padding-left:7px}
+.td-arts .li.td-link[aria-disabled=true]{opacity:1}
+.td-arts-empty{margin:0;padding:18px 8px 12px;color:var(--ink-weak);text-align:center}
 /* ⋮ のメニューの ToDo の行の、未確認の変更の点（頭の入口の .entry-dot と同じ色） */
 .pop.menu .hint.todo-menu-dot{width:8px;height:8px;padding:0;border-radius:50%;color:var(--ink-unread);background:currentColor;flex:none}
 /* 狭い画面: 下からのシート。押す所は 44px */
@@ -2944,7 +2967,9 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .td-head{gap:2px;padding:4px 4px 2px 14px}
   .td-ttl{flex-direction:column;align-items:flex-start;gap:0;line-height:1.2}
   .td-ttl b{font-size:18px}
-  .td-seg button{padding:6px 9px;font-size:13px}
+  .td-seg button{padding:6px 7px;font-size:13px}
+  /* 切り替えが 3 つになり、編集中は「編集を終了」が幅を取るので、狭い幅では題を畳む（ボタンの状態で編集中と分かる） */
+  .todo-pop[data-mode=edit] .td-ttl{display:none}
   .td-hbtn{width:44px;height:44px;font-size:24px}
   .td-edit{width:44px;height:36px}
   .td-zoom button{height:44px;min-width:44px}
@@ -2958,6 +2983,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .todo-pop[data-view=flow] .td-mark{width:34px}
   .todo-pop[data-view=flow][data-mode=view] .td-mark{height:32px}
   .td-mark svg{width:18px;height:18px}
+  .ar-head{min-height:40px}
   .td-open{min-height:44px}
   .td-title{font-size:var(--fs-target)}
   .td-ask,.td-ic{width:36px;height:36px}

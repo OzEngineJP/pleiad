@@ -342,10 +342,18 @@ export function flowViewport(bounds, width, height, minZoom, fit = false) {
   };
 }
 
-/** 成果物の 1 件を、名前と場所に分ける（ファイルのリンク .file-where と同じ分け方） */
+/** GitHub のプルリクエストの URL なら番号（文字列）、違えば ''。データは足さず、URL から見分ける */
+export function pullRequestNumber(url) {
+  return /^https?:\/\/(?:www\.)?github\.com\/[^/?#]+\/[^/?#]+\/pull\/(\d+)(?:[/?#]|$)/i.exec(String(url ?? ''))?.[1] ?? '';
+}
+
+/** 成果物の 1 件を、名前と場所に分ける（ファイルのリンク .file-where と同じ分け方）。プルリクエストは kind: 'pr' を足す */
 export function linkParts(link) {
   if (link.kind === 'url') {
     const u = String(link.url ?? '').replace(/^https?:\/\//i, '');
+    // プルリクエストは名前が無ければ「#番号」、場所はリポジトリまで見える URL（ドメインだけでは、どのリポジトリか分からない）
+    const pr = pullRequestNumber(link.url);
+    if (pr) return { kind: 'pr', name: link.title || `#${pr}`, where: u.replace(/[?#].*$/, '') };
     return { name: link.title || u, where: link.title ? u.split('/')[0] : '' };
   }
   const p = String(link.path ?? '').replace(/[\\/]+$/, ''), i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));

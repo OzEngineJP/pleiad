@@ -9,7 +9,7 @@ import { createNotificationSources } from '../../core/notification-sources.mjs';
 import { HIDDEN_BOT_KINDS } from '../../core/channels/types.mjs';
 
 export const name = 'notification-inbox';
-export const title = '通知の一覧: 重複しない・見ている会話は既読・絞り込みとページ・既読の整合（通知・会話・チャンネル）・あなた待ちの決着・再起動で残る・上限・削除で消える・出来事から作る規則';
+export const title = '通知の一覧: 重複しない・見ている会話は既読・絞り込みとページ・既読の整合（通知・会話・チャンネル）・あなた待ちの決着・再起動で残る・上限・削除で消える・出来事から作る規則・ToDo の返事待ち';
 
 export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notifications-'));
@@ -195,6 +195,30 @@ export default async function (t) {
     t.ok('channelsChanged でアーカイブされたチャンネルの行は消える', inbox.list({ limit: 100 }).items.every((x) => x.target.channelId !== 'c_dev'));
     await sources.sessionRemoved('chat');
     t.ok('会話を消すと（sessionRemoved）その会話の行が消える', inbox.list({ limit: 100 }).items.every((x) => x.target.sessionId !== 'chat'));
+
+    // ---- ToDo の人の返事待ち（todoWaits）: 1 項目に 1 行。外れたら回答済み、題が変われば直す。会話の無い項目・隠れた会話は載せない
+    const todoRows = () => inbox.list({ filter: 'wait', limit: 100 }).items.filter((x) => x.ask === 'todo');
+    const waitOf = (over = {}) => ({ scope: { kind: 'session', id: 'todoChat' }, id: 'todo_a', title: '公開してよいか', text: '', sessionIds: ['todoChat'], ...over });
+    await sources.todoWaits([waitOf(), waitOf({ id: 'todo_list', scope: { kind: 'list', id: 'l1' }, sessionIds: [] }),
+      waitOf({ id: 'todo_hidden', scope: { kind: 'bot', id: 'b_kit' }, sessionIds: ['pulse'] })]);
+    const tw = todoRows();
+    t.ok('ToDo の返事待ち: 会話のある項目だけ、未読のあなた待ちの行になる（項目の題と持ち主つき）。会話の無い項目・隠れた会話は載せない',
+      tw.length === 1 && tw[0].unread === true && tw[0].target.sessionId === 'todoChat' && tw[0].todoTitle === '公開してよいか'
+      && tw[0].todo.id === 'todo_a' && tw[0].todo.scope.kind === 'session' && tw[0].todo.scope.id === 'todoChat', JSON.stringify(tw));
+    const waitingWithTodo = inbox.counts().waiting;
+    await sources.todoWaits([waitOf({ title: '公開してよいか（本番）' })]);
+    t.ok('同じ項目は重ねて載せず、題が変われば行の題を直す', todoRows().length === 1 && todoRows()[0].todoTitle === '公開してよいか（本番）' && inbox.counts().waiting === waitingWithTodo);
+    inbox.settleAllWaiting('cancelled');
+    t.ok('起動時の決着（settleAllWaiting）でも ToDo の返事待ちの行は残る（ToDo の表が正本）', todoRows()[0].resolvedAt == null && inbox.counts().waiting === waitingWithTodo);
+    await sources.todoWaits([]);
+    const answered = todoRows()[0];
+    t.ok('返事待ちが外れると回答済み（answered）で決着し、既読になる', answered.outcome === 'answered' && answered.unread === false && answered.resolvedAt != null
+      && inbox.counts().waiting === waitingWithTodo - 1);
+    await sources.todoWaits([waitOf()]);
+    t.ok('もう一度返事待ちになれば、新しい行を載せる', todoRows().length === 2 && todoRows().filter((x) => x.resolvedAt == null).length === 1);
+    const longTitle = 'あ'.repeat(300);
+    await sources.todoWaits([waitOf({ title: longTitle })]);
+    t.ok('通知の行に写す題は 200 字まで（項目の題は変えない）', [...todoRows()[0].todoTitle].length === 200);
     const broken = createNotificationSources({ inbox: { add() { throw new Error('boom'); } }, store, log: () => {} });
     t.ok('書き込みの失敗は呼び出し元へ投げない（ターン・承認・投稿を止めない）', (await broken.completion({ sessionId: 'chat', outcome: 'ok', completedAt: 1 })) === null);
   } finally {

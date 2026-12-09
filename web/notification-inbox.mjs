@@ -1,5 +1,6 @@
 import { t } from './i18n.mjs';
 import { relTime } from './dom.mjs';
+import { requestTodoReveal } from './todo-reveal.mjs';
 // 通知ボタンと通知の一覧（承認済み 2026-10-06。docs/design-system.md「通知の一覧」）。
 // 脇の頭（ロゴの右）のベル → 浮く面（広い幅はポップ、700px 以下は下からのシート）。サーバーの notifications.*（core/ops/notifications.mjs）を読む。
 //
@@ -44,7 +45,9 @@ export function describeNotification(n, t, titleOf = () => '') {
     return { icon: 'wait', line, place: t('inbox.place.sync'), outcome: '', open: true };
   }
   let line;
-  if (n.kind === 'wait') {
+  // ToDo の人の返事待ち: 1 行目は項目の題をそのまま出す（題は core/notification-sources.mjs の syncTodoWaits が入れる）
+  if (n.kind === 'wait' && n.ask === 'todo') line = n.todoTitle || t('inbox.line.todo.plain');
+  else if (n.kind === 'wait') {
     const what = ['question', 'chrome', 'command', 'device'].includes(n.ask) ? n.ask : 'approval';
     // 端末の追加の許可待ちは、待っている端末の名前を出す（題に入れてある）
     const who = what === 'device' ? title : name;
@@ -99,8 +102,17 @@ export function mountClientNotificationInbox({
   createNotificationInbox, mountNotificationInbox,
 }) {
   // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
+  // ToDo の返事待ちの行は、会話・スレッドを開き終えたら、開いた先の ToDo にその項目を見せてもらう（web/todo-reveal.mjs）
+  const openTarget = (target, notice) => {
+    const opened = openNotificationTarget(target);
+    const todo = notice?.ask === 'todo' ? notice.todo : null;
+    if (todo?.id) void Promise.resolve(opened).then(ok => {
+      if (ok) requestTodoReveal({ itemId: todo.id, scope: todo.scope ?? null, sessionId: target?.sessionId ?? null });
+    });
+    return opened;
+  };
   const notificationInbox = createNotificationInbox({ store: uiStore,
-    invoke: conversationSupport.invoke, openTarget: openNotificationTarget });
+    invoke: conversationSupport.invoke, openTarget });
   mountNotificationInbox({
     store: uiStore, actions: notificationInbox, bell: $('notifBell'), t, relTime,
     titleOf: id => { const title = state.sessions.find(s => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },

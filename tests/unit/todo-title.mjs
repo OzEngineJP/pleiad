@@ -1,5 +1,5 @@
 // ToDo の題と本文: 題が無い項目の見せる題（本文から作る）・題を external.title に足すだけで保存する（データの形式は上げない）・
-// 題だけの項目は text にも題を入れる（前の版でも読める）・字数の上限が無い・足した会話（origin）・人の返事待ちの読み出し。
+// 題だけの項目は text にも題を入れる（前の版でも読める）・字数の上限が無い・足した会話（origin）とその名前（originTitle）・人の返事待ちの読み出し。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { openData, DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { todoTable } from '../../core/db.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { deriveTitle, todoTitle, todoBody, DERIVED_TITLE_MAX } from '../../web/todo-title.mjs';
+import { originTitle } from '../../web/session-todo.mjs';
 
 export const name = 'todo-title';
 export const title = 'ToDo の題と本文: 本文から作る題・external.title への保存（形式 8 のまま）・前の版との行き来・字数の上限なし・origin・返事待ち';
@@ -25,6 +26,22 @@ export default async function (t) {
   t.ok('題が無く本文がそのまま題になったら、本文は空として見せる', todoBody({ title: null, text: '短い作業' }) === '' && todoTitle({ text: '短い作業' }) === '短い作業');
   t.ok('題が無く本文が長いときは本文を全部見せる', todoBody({ title: null, text: '一文目。二文目。' }) === '一文目。二文目。');
   t.ok('題があるときは本文をそのまま見せる', todoBody({ title: '題', text: '本文' }) === '本文');
+
+  // ---- 作った会話の名前（web/session-todo.mjs の originTitle。Chats・Channels で同じ決まり）
+  const shown = {
+    sessions: [
+      { id: 'chat', title: 'チャットの題' },
+      { id: 'untitled', title: '(no title)' },
+      { id: 'thread', title: '会話の題', bot: { channelId: 'c1', threadId: 't1' } },
+      { id: 'thread-hidden', title: 'スレッドの無い会話の題', bot: { channelId: 'c1', threadId: 't9' } },
+      { id: 'dm', title: 'DM の題', bot: { channelId: 'c2', threadId: null } },
+    ],
+    threadIndex: { threads: [{ channelId: 'c1', threadId: 't1', title: 'スレッドの題' }, { channelId: 'c3', threadId: 't9', title: '別のチャンネルの題' }] },
+  };
+  t.ok('originTitle: bot のスレッドの会話はスレッドの題（脇の索引）', originTitle(shown, 'thread') === 'スレッドの題');
+  t.ok('originTitle: 索引にスレッドが無ければ会話の題（チャンネルも合わせて引く）', originTitle(shown, 'thread-hidden') === 'スレッドの無い会話の題');
+  t.ok('originTitle: スレッドの無い bot の会話・Chats の会話は会話の題', originTitle(shown, 'dm') === 'DM の題' && originTitle(shown, 'chat') === 'チャットの題');
+  t.ok('originTitle: 題の無い会話・見つからない会話は空（既定の文言に任せる）', originTitle(shown, 'untitled') === '' && originTitle(shown, 'gone') === '' && originTitle({}, 'chat') === '' && originTitle(null, 'chat') === '');
 
   // ---- 保存の形の読み替え（core/todos.mjs）
   const stored = toStored({ id: 'x', title: '題だけ', text: '', external: { assignee: 'Codex' } });
@@ -89,6 +106,13 @@ export default async function (t) {
     t.ok('humanWaits は終わっていない返事待ちを持ち主ごとに返す（題と本文は読み替えた形）', waits.length === 2
       && waits.some(w => w.scope.id === 's1' && w.title === '題だけの項目' && w.text === '')
       && waits.some(w => w.scope.id === 's2' && w.title === null && w.text === '別の会話の質問'), JSON.stringify(waits));
+    t.ok('humanWaits の sessionIds: 会話の持ち主はその会話', waits.every(w => w.sessionIds.length === 1 && w.sessionIds[0] === w.scope.id), JSON.stringify(waits));
+    store.add({ kind: 'bot', id: 'b1' }, { entries: [{ title: 'bot の質問', humanWaiting: true }], by: user, origin: 'thread-session' });
+    store.add({ kind: 'bot', id: 'b1' }, { entries: [{ title: '足した会話の無い質問', humanWaiting: true }], by: user });
+    const botWaits = store.humanWaits().filter(w => w.scope.kind === 'bot');
+    t.ok('humanWaits の sessionIds: bot の持ち主は足した会話（無ければ空）', botWaits.length === 2
+      && botWaits.find(w => w.title === 'bot の質問')?.sessionIds.join() === 'thread-session'
+      && botWaits.find(w => w.title === '足した会話の無い質問')?.sessionIds.length === 0, JSON.stringify(botWaits));
     store.close();
 
     // ---- 操作（todos.*）: origin は AI なら自分の会話、画面なら開いている会話

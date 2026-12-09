@@ -15,8 +15,8 @@ export default async function (tt) {
     { id: 'n2', seq: 2, kind: 'mention', unread: true, at: 2, target: { channelId: 'c1', threadId: 't1', postId: 'p1' } },
     { id: 'n1', seq: 1, kind: 'done', unread: true, at: 1, target: { sessionId: 's1', uuid: 'm1' } },
   ];
-  let visited;
-  const actions = createNotificationInbox({ store, openTarget: target => { visited = target; },
+  let visited, visitedNotice;
+  const actions = createNotificationInbox({ store, openTarget: (target, notice) => { visited = target; visitedNotice = notice; },
     invoke: async (op, args) => {
       calls.push({ op, args });
       if (op === 'notifications.list') return { items, unread: 2, waiting: 0, hasMore: false };
@@ -34,6 +34,7 @@ export default async function (tt) {
     !current().open && current().unread === 1 && current().items[0]?.unread === false
     && visited?.postId === 'p1' && visited.threadId === 't1'
     && calls.some(call => call.op === 'notifications.markRead' && call.args.ids?.[0] === 'n2'));
+  tt.ok('開く先といっしょに通知そのものも渡す（ToDo の返事待ちは開いた後にその項目を見せる）', visitedNotice?.id === 'n2');
   // 出来事の数はホスト全体の数。ベルには使わず、この画面の所の数（notifications.count）で取り直す
   scopedCount = { unread: 2, waiting: 1 };
   actions.onEvent({ unread: 4, waiting: 3 });
@@ -73,6 +74,19 @@ export default async function (tt) {
     d = describeNotification({ id: 'n5', kind: 'mention', actor: { kind: 'bot', name: 'Lynx' }, at: 1, unread: true, target: { channelId: 'c1', threadId: 't1', postId: 'p1' }, channelName: 'release-ci' }, t);
     tt.ok('@あなた は「Lynx が @あなた と書きました」・@・スレッドの題が無ければ #チャンネルだけ', d.line === 'Lynx が @あなた と書きました' && d.icon === 'mention' && d.place === '#release-ci');
     tt.ok('書いた人の名前が無い @あなた は「@あなた 宛ての投稿があります」', describeNotification({ id: 'n6', kind: 'mention', at: 1, unread: true, target: { channelId: 'c1' } }, t).line === '@あなた 宛ての投稿があります');
+
+    // ToDo の人の返事待ち: 1 行目は項目の題。場所は会話・スレッド。返事待ちが外れたら「回答済み」
+    const todoWait = { id: 'n7', kind: 'wait', ask: 'todo', at: 1, unread: true, target: { sessionId: 's1' }, title: 'リリースの準備',
+      todo: { id: 'todo_a', scope: { kind: 'session', id: 's1' } }, todoTitle: '本番に出してよいか' };
+    d = describeNotification(todoWait, t);
+    tt.ok('ToDo の返事待ち: 1 行目は項目の題・◆・場所は チャット › 会話の題', d.line === '本番に出してよいか' && d.icon === 'wait' && d.open === true
+      && d.place === 'チャット › リリースの準備' && d.outcome === '', JSON.stringify(d));
+    // 「〜を待っています」は待ちの文言の検査（tests/lint-wait-text.mjs・#616）に当たるので、要る物を言う形にする
+    tt.ok('ToDo の返事待ち: 題が無ければ「ToDo にあなたの返事が要ります」', describeNotification({ ...todoWait, todoTitle: undefined }, t).line === 'ToDo にあなたの返事が要ります');
+    d = describeNotification({ ...todoWait, resolvedAt: 5, outcome: 'answered', unread: false }, t);
+    tt.ok('返事待ちが外れた ToDo の行は ◇・「回答済み」', d.icon === 'closed' && d.outcome === '回答済み' && d.line === '本番に出してよいか', JSON.stringify(d));
+    d = describeNotification({ ...todoWait, target: { sessionId: 's9', channelId: 'c1', threadId: 't1' }, channelName: 'design', threadTitle: 'ヘッダーの余白' }, t);
+    tt.ok('bot のスレッドの ToDo の返事待ちは、場所が #チャンネル › スレッドの題', d.place === '#design › ヘッダーの余白', JSON.stringify(d));
 
     d = describeNotification({ id: 'n8', kind: 'wait', ask: 'syncApproval', count: 1, title: 'lap', at: 1, unread: true, target: { settings: 'sync' } }, t);
     tt.ok('新しい PC 1 台が同期の許可を待つと、名前と設定への入口を表示する', d.line === 'lap が同期の許可を待っています' && d.icon === 'wait' && d.place === '設定 › 設定同期' && d.open === true, JSON.stringify(d));
@@ -131,5 +145,6 @@ export default async function (tt) {
     tt.ok('英語: 失敗・完了・@you', describeNotification({ id: 'x', kind: 'failed', actor: { name: 'Kit' }, at: 1, unread: true, target: {} }, t).line === "Kit's reply failed"
       && describeNotification({ id: 'x', kind: 'done', at: 1, unread: true, target: { sessionId: 's' }, title: 'Fix login' }, t).line === 'Fix login finished'
       && describeNotification({ id: 'x', kind: 'mention', actor: { name: 'Lynx' }, at: 1, unread: true, target: { channelId: 'c' } }, t).line === 'Lynx wrote @you');
+    tt.ok('英語: 題の無い ToDo の返事待ち', describeNotification({ id: 'x', kind: 'wait', ask: 'todo', at: 1, unread: true, target: { sessionId: 's' } }, t).line === 'A to-do needs your reply');
   } finally { await setLanguage(before); }
 }

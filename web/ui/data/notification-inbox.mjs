@@ -11,6 +11,9 @@ const item = z.object({
   actor: z.optional(z.object({ name: z.optional(z.string()) })), resolvedAt: z.nullish(z.number()),
   count: z.optional(z.number()), home: z.optional(z.boolean()), threadTitle: z.optional(z.string()),
   channelName: z.optional(z.string()), outcome: z.optional(z.string()),
+  // ToDo の人の返事待ち（ask が 'todo'）だけが持つ。押すとその項目を開く
+  todo: z.optional(z.object({ id: z.string(), scope: z.optional(z.object({ kind: z.string(), id: z.string() })) })),
+  todoTitle: z.optional(z.string()),
 });
 const counts = z.object({ unread: z.number(), waiting: z.number() });
 const page = z.extend(counts, { items: z.array(item), hasMore: z.boolean() });
@@ -19,7 +22,7 @@ const filter = z.enum(['all', 'wait', 'mention']);
 /** @typedef {z.infer<typeof filter>} InboxFilter */
 /** @typedef {{ unread: number, waiting: number, open: boolean, items: InboxItem[], hasMore: boolean, filter: InboxFilter }} InboxState */
 
-/** @param {{store: ReturnType<typeof import('./ui-store.mjs').createUiStore>, invoke: (op: string, args: object) => Promise<unknown>, openTarget: (target: any) => void}} options */
+/** @param {{store: ReturnType<typeof import('./ui-store.mjs').createUiStore>, invoke: (op: string, args: object) => Promise<unknown>, openTarget: (target: any, notice?: InboxItem) => void}} options */
 export function createNotificationInbox({ store, invoke, openTarget }) {
   const read = () => store.getState().notificationInbox;
   /** @param {Partial<InboxState>} patch */
@@ -100,7 +103,7 @@ export function createNotificationInbox({ store, invoke, openTarget }) {
         update({ unread: Math.max(0, unread - 1), items: items.map(item => item.id === notice.id ? { ...item, unread: false } : item) });
         void invoke('notifications.markRead', { ids: [notice.id] }).catch(reconnected).finally(() => marking.delete(notice.id));
       }
-      openTarget(notificationTarget(notice));
+      openTarget(notificationTarget(notice), notice);
     },
     /** @param {unknown} event */
     onEvent(event) {
