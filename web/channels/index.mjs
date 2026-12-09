@@ -8,6 +8,7 @@ import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
 import { renderAssistantMarkdown } from '../render.mjs';
+import { enteringWorkspace } from '../current-workspace.mjs';
 // bot・Channels・ルーティンの画面の入口（docs/specs/host.md「画面の口」）。
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
 // 下の「部品の一覧」へ 1 か所ずつ足す（client.mjs には触らない）。
@@ -377,7 +378,9 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     }
     closeWorkspaceViews();
     const routinesReloaded = sidebar.forgetWorkspace?.();
-    await openWorkspaceTop();
+    // 通知などから別のワークスペースのチャンネル・スレッドを開くための切り替え（web/current-workspace.mjs の enterWorkspace）なら、
+    // 一番上は開かない。開いた先は、切り替えの後に呼んだ側が開く（ここで開くと、その後の開いた先と取り合う）
+    if (!enteringWorkspace(event?.detail?.workspaceId)) await openWorkspaceTop();
     await routinesReloaded;
   }, { signal });
   // 再読み込みで最初に開いた場所（覚えていた場所・URL）が、今のワークスペースのものでなければ閉じて一番上を開く。

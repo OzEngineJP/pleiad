@@ -138,9 +138,9 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
     </label>
     {upper.some(showing) && <div className="settings-workspace-name" data-settings-group="account">{t('app.frame.settingsAccountGroup')}</div>}
     {upper.map(renderCategory)}
-    {/* 名前がまだ読めないときは、空の見出しで間（列の gap 2 つぶん = 24px）だけを残す */}
+    {/* 名前がまだ読めないときは、空の見出しで間（列の gap 2 つぶん = 24px）だけを残す（中身が空なので読み上げにも出ない） */}
     {lower.some(showing) && <div className={workspaceName ? 'settings-workspace-name settings-group-gap' : 'settings-workspace-name'}
-      data-settings-group="workspace" aria-hidden={workspaceName ? undefined : true}>{workspaceName}</div>}
+      data-settings-group="workspace">{workspaceName}</div>}
     {lower.map(renderCategory)}
   </nav>;
 }

@@ -205,6 +205,45 @@ try {
   assert.equal(await page.evaluate(() => location.hash), channelHash(acme.channel.id));
   console.log('OK reload: a saved view from the previous workspace is closed, one from the current workspace stays');
 
+  // 6. スマホ: 通知はどのワークスペースの分も届く。個人を選んだまま Acme のスレッドの通知を押すと、Acme へ切り替えてから開き、
+  //    そのまま返信・リアクション・既読ができる（サーバーは人の書き込みでも、選んでいる所の外のチャンネルなら断る）
+  await choose('Personal');
+  await hashIs(personalTop);
+  const refusedText = 'スマホからの返信（切り替える前）';
+  await assert.rejects(invoke('channels.post', { channelId: acme.channel.id, threadId: acme.post.id, text: refusedText }), /CHANNEL_NOT_FOUND|見つかりません|not found/i);
+  await assert.rejects(invoke('channels.react', { channelId: acme.channel.id, postId: acme.reply.id, emoji: '👍' }), /CHANNEL_NOT_FOUND|見つかりません|not found/i);
+  await assert.rejects(invoke('channels.markRead', { channelId: acme.channel.id, threadId: acme.post.id }), /CHANNEL_NOT_FOUND|見つかりません|not found/i);
+  const phone = watch(await context.newPage());
+  await phone.setViewportSize({ width: 390, height: 844 });
+  // スマホのアプリの殻が通知を押したときに呼ぶ口（web/client.mjs の plyRemote.onOpenSession）
+  await phone.addInitScript(() => { window.plyRemote = { onOpenSession(callback) { window.openFixtureNotice = callback; } }; });
+  await load(phone, '#pleiad/chats');
+  await triggerIs(phone, 'Personal');
+  await phone.waitForFunction(() => typeof window.openFixtureNotice === 'function');
+  await phone.evaluate(id => window.openFixtureNotice(id), `channel:${acme.channel.id}:${acme.post.id}:${acme.reply.id}`);
+  await triggerIs(phone, 'Acme');
+  await phone.waitForFunction(next => location.hash === next, channelHash(acme.channel.id, acme.post.id));
+  await phone.locator(`#chThread [data-post-id="${acme.reply.id}"]`).waitFor();
+  const replyText = 'スマホから通知を開いて返信';
+  await phone.locator('#thPrompt').click();
+  await phone.keyboard.type(replyText);
+  await phone.keyboard.press('Control+Enter');
+  await phone.locator('#chThread').getByText(replyText).waitFor();
+  // 画面の行は送る前から出る（送信中の印）。サーバーに保存されたことは読み直して確かめる
+  let thread;
+  for (let i = 0; i < 50; i++) {
+    thread = await invoke('channels.read', { channelId: acme.channel.id, threadId: acme.post.id });
+    if (thread.posts.some(p => p.text === replyText)) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(thread.posts.some(p => p.text === replyText), `the reply from the phone is saved in the Acme thread: ${JSON.stringify(thread.posts.map(p => p.text))}\n${await phone.locator('#chThread').innerText()}`);
+  assert.ok(!thread.posts.some(p => p.text === refusedText));
+  // リアクション・既読も、同じ選択（ホスト全体の選択。スマホの切り替えで Acme になった）で通る
+  await invoke('channels.react', { channelId: acme.channel.id, postId: acme.reply.id, emoji: '👍' });
+  await invoke('channels.markRead', { channelId: acme.channel.id, threadId: acme.post.id });
+  await phone.close();
+  console.log('OK phone: a notice from another workspace switches there first, and the reply, reaction and read mark go through');
+
   assert.deepEqual(errors, []);
   await context.close();
 } catch (error) {

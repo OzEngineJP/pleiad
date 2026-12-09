@@ -5,6 +5,7 @@ import { approvalApps, approvalNotice } from './computer-use.mjs';
 import { approvalChange, changeNotice } from './setting-change.mjs';
 import { channelNoticeAddress, channelNoticeId } from './view-address.mjs';
 import { notify } from './file-actions.mjs';
+import { enterWorkspace } from './current-workspace.mjs';
 
 /** 人に見せない bot の会話（夜の整理・心拍。core/channels/types.mjs の HIDDEN_BOT_KINDS と同じ） */
 const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
@@ -100,7 +101,7 @@ export function createCompletionNotifications({ host = window, openSession, open
 }
 
 /** Open a notification through the owning conversation, channel or settings surface. */
-export function createNotificationNavigation({ openSession, jumpToMessage, openSessionMessage = null, openChannel, openSettings, closeDrawer, resolveSession = () => null, openFailed = () => {} }) {
+export function createNotificationNavigation({ openSession, jumpToMessage, openSessionMessage = null, openChannel, openSettings, closeDrawer, resolveSession = () => null, openFailed = () => {}, enterWorkspaceOf = async () => true }) {
   let active = null;
   let disposed = false;
   function open(value, options = {}) {
@@ -126,6 +127,13 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
       if (!options.keepDrawer) closeDrawer();
       if (target.settings) return openSettings(target.settings);
       if (target.channelId && target.channelId !== 'home') {
+        // 別のワークスペースのチャンネル・スレッド（通知はどの所の分も届く）は、その所へ切り替えてから開く。
+        // 開いたまま返信・リアクション・既読にしても、サーバーの安全網（refuseOutsideHumanWrite）に断られないように
+        if (!await enterWorkspaceOf(target)) {
+          if (isCurrent()) openFailed();
+          return false;
+        }
+        if (!isCurrent()) return false;
         const openedChannel = await openChannel(target);
         if (!openedChannel && isCurrent()) openFailed();
         return openedChannel;
@@ -227,6 +235,17 @@ export function mountNotificationNavigation(ports) {
       return bot.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { bot: true };
     },
     openFailed: () => notify(t('notify.openFailed')),
+    // このホストのチャンネルの持ち主（channels.get はワークスペースで絞らない。DM は bot の持ち主）へ画面の選択を合わせる。
+    // ほかのホストの行と、読めなかったときは今までどおり開く（書けなければ、書いたときにサーバーが断る）
+    enterWorkspaceOf: async target => {
+      if (target.hostId && target.hostId !== 'local') return true;
+      let channel;
+      try {
+        channel = await ports.transport.request('invoke', { op: 'channels.get', args: { channelId: target.channelId } });
+      } catch { return true; }
+      if (!channel || channel.home) return true;
+      return enterWorkspace(channel.workspaceId ?? null);
+    },
     openSettings: openNotificationSettings,
   });
   function openNotificationSettings(page) {

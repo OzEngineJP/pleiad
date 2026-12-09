@@ -306,7 +306,14 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   // ワークスペースを切り替えた: Channels の面で最後に開いた場所（前のワークスペースの bot・チャンネル・ルーティン）を忘れる。
   // 会話の面で切り替えてから Channels の面へ戻っても、前の bot を開き直さず、新しいワークスペースの一番上を開く
   // （web/channels/index.mjs の openWorkspaceTop。Channels の面にいれば、そこで開いた一番上がまた覚えられる）
-  document.addEventListener('pleiad:workspace-switched', () => {
+  // 切り替えた窓には自分の答えとサーバーの知らせの両方が届く。2 回目で、切り替えの後に開いた場所（通知から開いた別の所のスレッド）を忘れないよう番号で捨てる
+  let lastSwitchId = 0;
+  document.addEventListener('pleiad:workspace-switched', (event) => {
+    const switchId = event?.detail?.switchId;
+    if (typeof switchId === 'number') {
+      if (switchId <= lastSwitchId) return;
+      lastSwitchId = switchId;
+    }
     nativeRoutes.channels = emptyRoute('channels');
   });
   byId('railSearch').addEventListener('click', () => {
