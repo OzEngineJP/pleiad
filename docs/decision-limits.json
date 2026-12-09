@@ -1,6 +1,6 @@
 {
-  "host": { "decisions": 32, "specBytes": 47023 },
-  "web": { "decisions": 10, "specBytes": 13994 },
+  "host": { "decisions": 32, "specBytes": 49190 },
+  "web": { "decisions": 10, "specBytes": 15695 },
   "desktop": { "decisions": 1, "specBytes": 3967 },
   "mobile": { "decisions": 0, "specBytes": 1983 },
   "remote-relay": { "decisions": 5, "specBytes": 10035 },

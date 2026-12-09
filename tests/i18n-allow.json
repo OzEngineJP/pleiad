@@ -37,6 +37,8 @@
     "ui:chat.opApproval.mcp.label",
     "ui:chat.opApproval.mcpDelete.label",
     "ui:git.detached",
+    "ui:session.origin.filter.pleiad",
+    "ui:session.origin.place.vscode",
     "ui:worktree.chipSuffix",
     "ui:git.panel",
     "ui:git.pr",

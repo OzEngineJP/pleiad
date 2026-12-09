@@ -300,7 +300,7 @@ function pickDef(defs, theme) {
 }
 /* var() を再帰展開。fallback 対応。循環したらそこで打ち切る（無限ループで落とさない）。 */
 // 筋の節（7px の擬似要素）。面ではないので線色で塗れる
-const NODE_SELECTORS = new Set(['.thread.branched .mw.node:not(.card) .mw-gutter::before', '.thread.branched .mw.activity .mw-gutter::before']);
+const NODE_SELECTORS = new Set(['.thread.branched .mw.node:not(.card) .mw-gutter::before', '.thread.branched .mw.activity .mw-gutter::before', '.mw.handoff .mw-gutter::before']);
 
 function expand(value, theme, tokens, seen = new Set(), miss = null) {
   let out = '', i = 0;

@@ -38,6 +38,7 @@ import { brandLogoUrl, ensureBrandMark } from "./brand-marks.mjs";
 import { searchAcrossHosts } from './sidebar-search.mjs';
 import { currentWorkspaceId, onCurrentWorkspace } from './current-workspace.mjs';
 import { readSidePrefs, statusPrefsOf, withStatusPrefs, onStatusPrefsChanged, SIDE_STORE_KEY } from './side-status-prefs.mjs';
+import { externalPlace, placeLabel, placeTip } from './row-origin.mjs';
 
 /**
  * エージェントのロゴ（14px）。一覧の行とバックグラウンドのダイアログで使う。ロゴはエージェントの記述の brand（web/agent-brands.mjs）。
@@ -158,11 +159,13 @@ const STORE_KEY = "pleiad-side";
 const UNDO_MS = 12000;       // 「元に戻す」の一行が出ている時間。押さなければ静かに消える
 const RECENT_SEARCH_KEY = "pleiad-side-recent";   // 最近の検索（結果を開いた語だけ。端末ごと）
 const RECENT_SEARCH_MAX = 5;
-const SEARCH_WAIT_MS = 120;  // 打ってから本文まで探す問い合わせを送るまでの待ち。題・状態・場所の一致はその間に手元で出す
+const EXTERNAL_END_PX = 160; // 一覧の終わりまでこの距離になったら、Pleiad の外の古い会話を読み足す
+const SEARCH_WAIT_MS = 120;// 打ってから本文まで探す問い合わせを送るまでの待ち。題・状態・場所の一致はその間に手元で出す
 const PARTIAL_POLL_MS = 1500;   // サーバーが写しを読み込み中（partial）の間、結果を取り直す間隔
 const PARTIAL_POLL_MAX = 40;
 const SORT_POLL_MS = 2000;   // 一覧が動いたときの取り直しの下限（走っている会話が一覧を更新し続けても問い合わせを連打しない）
 const PERIODS = [0, 1, 7, 30];   // 期間の絞り込み（日数。0 = すべて、1 = 今日）
+const ORIGINS = ["pleiad", "external"];   // 作成元の絞り込み（Pleiad で作った・Pleiad の外で作った）
 
 const PLUS = "M12 5v14M5 12h14";
 // 既定のアイコン。アイコン未設定のグループはフォルダ（他のアイコンと同じ線幅 1.6・丸端）
@@ -206,6 +209,8 @@ function loadPrefs(workspaceId = null) {
   return {
     filter: { backends: Array.isArray(p.filter?.backends) ? p.filter.backends.filter(x => typeof x === "string") : [], dir: p.filter?.dir ?? null, status: scopedStatus.status,
       period: PERIODS.includes(p.filter?.period) ? p.filter.period : 0,
+      // 作成元（Pleiad / Pleiad の外）。無ければ絞らない
+      origin: ORIGINS.includes(p.filter?.origin) ? p.filter.origin : null,
       // ホストの絞り込み（U-4-3）。無ければ端末の既定（undefined）・null はすべて・文字列はそのホスト
       host: "host" in (p.filter ?? {}) ? (p.filter.host === null ? null : typeof p.filter.host === "string" && p.filter.host ? p.filter.host : undefined) : undefined },
     collapsed: new Set(scopedStatus.collapsed),
@@ -264,7 +269,7 @@ function sameInput(snap, v) {
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
-                             onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext }) {
+                             onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onMoreExternal }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const viewport = createViewport(root);
@@ -273,7 +278,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // 面の切り替えで位置を保存するとき、root.scrollTop をその場で読むと、たまった描画の変更を
   // 同期で確定させてしまう（切り替えのたびに一覧全体のレイアウト）。スクロールの知らせで写しを保つ。
   let scrollTopNow = root.scrollTop;
-  root.addEventListener("scroll", () => { scrollTopNow = root.scrollTop; }, { ...listen, passive: true });
+  root.addEventListener("scroll", () => { scrollTopNow = root.scrollTop; moreExternalAtEnd(); }, { ...listen, passive: true });
+  /**
+   * 一覧の終わりまでスクロールしたら、Pleiad の外で作った古い会話を読み足す（待つ間は骨組みの棒 3 本。字は出さない）。
+   * 一覧が短くて動かない（終わりが初めから見えている）ときは、描いた後にも確かめる（render の末尾）
+   */
+  function moreExternalAtEnd() {
+    if (!onMoreExternal || !last.externalMore || last.externalLoading || searchOn || face !== "chats" || !isVisible()) return;
+    if (root.scrollTop + root.clientHeight >= root.scrollHeight - EXTERNAL_END_PX) onMoreExternal();
+  }
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
   let statusWorkspace = currentWorkspaceId();
   const prefs = loadPrefs(statusWorkspace);
@@ -404,7 +417,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const chCollapsed = prefs.chCollapsed;        // 畳んだ置き場所（"bot:<id>" かチャンネルの id）
   const decided = new Set();                    // 人が開閉を決めた家族。決めるまで、今いる会話の器は開いたまま
   const made = new Set();                       // この画面で作った（まだ誰も付いていない）仮の状態
-  let last = { sessions: [], statuses: [], currentId: null, currentHostId: 'local', runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [], dmRows: [] };
+  let last = { sessions: [], statuses: [], currentId: null, currentHostId: 'local', runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [], dmRows: [], externalMore: false, externalLoading: false };
   // エージェントの表示名。backendLabels は 2 つ以上あるときだけ届くので、無ければエージェントの記述の名前（内部の id は出さない）
   const agentTitle = (id) => last.backendLabels?.[id] ?? agentLabel(id) ?? agentName(id);
   // Channels（web/channels/sidebar.mjs）から借りるもの。bot の会話の行の印（アイコン・#チャンネル）と、検索の横断
@@ -446,6 +459,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const personal = statusPrefsOf(existing, null);
       const inPersonal = (statusWorkspace ?? null) === null;
       const filterOut = { backends: filter.backends, dir: filter.dir, ...(filter.period ? { period: filter.period } : {}),
+        ...(filter.origin ? { origin: filter.origin } : {}),
         ...(filter.host === undefined ? {} : { host: filter.host }) };
       const statusForLegacy = inPersonal ? filter.status : personal.status;
       if (statusForLegacy !== undefined) filterOut.status = statusForLegacy;
@@ -464,7 +478,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   };
 
   let sortMode = prefs.sort;                    // 結果の並び。"relevance" | "recent"（端末ごと）
-  const filtering = () => filter.dir != null || filter.status !== undefined || filter.backends.length > 0 || filter.period > 0;
+  const filtering = () => filter.dir != null || filter.status !== undefined || filter.backends.length > 0 || filter.period > 0 || filter.origin != null;
   const statusKey = (s) => (s.status ? String(s.status) : null);
   const iconOf = (st) => last.statuses.find((x) => x.status === st)?.icon ?? null;
   /** 行の id → 会話かスレッドの行。ドラッグ中の行の解決に使う（スレッドは "thread:<チャンネル>:<根>"） */
@@ -491,6 +505,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     (filter.status === undefined || statusKey(s) === filter.status) &&
     (!filter.backends.length || filter.backends.includes(s.backend)) &&
     (!filter.period || (s.lastModified ?? 0) >= periodSince(filter.period)) &&
+    (filter.origin == null || (externalPlace(s) != null) === (filter.origin === "external")) &&
     hostPass(s.hostId);
 
   // ---- ホスト（U-4-3）-----------------------------------------------------
@@ -581,7 +596,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     plan = createSidebarTree();
     buildPlaces(plan.tree);
     if (last.threadsPending) addTo(plan.tree, sideSkeleton('thread-index-wait'));
+    else if (last.externalLoading) addTo(plan.tree, sideSkeleton('external-wait'));
     showPlan();
+    // 一覧が短くて終わりが初めから見えているときも読み足す（描いた後の配置が決まってから見る）
+    if (last.externalMore && !last.externalLoading) requestAnimationFrame(moreExternalAtEnd);
     const selection = logicalItems.find(entry => entry.item.selected);
     if (selection && selection.item.key !== lastSelection) reveal(selection);
     else {
@@ -1594,16 +1612,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const activityMark = activityMarkNode(markState);
     if (activityMark) meta.push(activityMark);
     // 自分で押した中断でないもの（更新・終了・再起動）は理由の字も出す。読み上げは三角の名前が同じことを言うので読ませない
-    if (stopped && !moving && showsReasonInMeta(stopped)) {
-      const why = el("span", "row-why", interruptLabel(stopped));
-      why.setAttribute("aria-hidden", "true");
-      meta.push(why);
-    }
-    if (missed) {
-      const why = el('span', 'row-why', t('schedule.sideMissed'));
-      why.setAttribute('aria-hidden', 'true');
-      meta.push(why);
-    }
+    // 字だけの弱い印。理由の字・作成元の区切りは読み上げない（hidden）
+    const quietMark = (className, text, hidden = true) => {
+      const mark = el("span", className, text);
+      if (hidden) mark.setAttribute("aria-hidden", "true");
+      return mark;
+    };
+    if (stopped && !moving && showsReasonInMeta(stopped)) meta.push(quietMark("row-why", interruptLabel(stopped)));
+    if (missed) meta.push(quietMark("row-why", t("schedule.sideMissed")));
     if (s.bot) { r.classList.add("botwait"); meta.push(botChannelMark(s)); }
     // 端末の AI から任された会話の出どころ（⇄ 端末の AI。リモートのバッジと同じ差しの青。docs/specs/remote-relay.md）
     if (s.delegation?.remote) meta.push(el("span", "row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" })));
@@ -1619,6 +1635,16 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     cwd.append(shortDir(s.worktree?.origin ?? s.cwd));
     if (s.cwd) cwd.title = s.worktree ? `${s.worktree.origin} · ${s.cwd}` : s.cwd;
     meta.push(cwd);
+    // Pleiad の外で作った会話の作成元（場所だけ。docs/specs/web.md）。cwd の後ろの弱い字で、押せない。Pleiad で作った会話には付けない
+    const place = externalPlace(s);
+    if (place) {
+      r.classList.add("has-origin");
+      if (s.cwd) meta.push(quietMark("row-sep", "·"));
+      const origin = quietMark("row-origin", placeLabel(place), false);
+      origin.title = placeTip(agentTitle(s.backend), place);
+      origin.setAttribute("aria-label", origin.title);
+      meta.push(origin);
+    }
     if (s.unsent) meta.push(el("span", "row-unsent", s.hasDraft ? t("sidebar.unsentDraft") : t("sidebar.unsent")));
     const summary = disclosure?.summary;
     if (summary?.childElementCount) meta.push(summary);
@@ -1719,6 +1745,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (filter.dir != null) out.push({ kind: "folder", values: [filter.dir] });
     if (filter.status !== undefined) out.push({ kind: "status", values: [filter.status ?? NONE_STATUS_VALUE] });
     if (filter.period) out.push({ kind: "period", values: [String(filter.period)] });
+    if (filter.origin) out.push({ kind: "origin", values: [filter.origin] });
     if (hostFilter() != null) out.push({ kind: "host", values: [hostFilter()] });
     if (searchBox.value.trim()) {
       if (scope.speaker !== "any") out.push({ kind: "speaker", values: [scope.speaker] });
@@ -1733,6 +1760,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     filter.dir = null;
     filter.status = undefined;
     filter.period = 0;
+    filter.origin = null;
     filter.host = null;             // 条件に host が無ければ「すべて」（ほかの絞り込みを変えても、選んだ値は次の条件で戻る）
     // 語が空のときは、語にだけ効く条件（話者・含む）は出てこない。消さずに前の値を残す
     if (searchBox.value.trim()) {
@@ -1745,6 +1773,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       else if (condition.kind === "folder") filter.dir = condition.values[0] ?? null;
       else if (condition.kind === "status") filter.status = condition.values[0] === NONE_STATUS_VALUE ? null : condition.values[0];
       else if (condition.kind === "period") filter.period = Number(condition.values[0]) || 0;
+      else if (condition.kind === "origin") filter.origin = ORIGINS.includes(condition.values[0]) ? condition.values[0] : null;
       else if (condition.kind === "host") filter.host = condition.values[0] ?? null;
       else if (condition.kind === "speaker") scope.speaker = condition.values[0] ?? "any";
       else if (condition.kind === "include") {
@@ -1762,7 +1791,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const cache = filterKindsCache;
     const hosts = hostsNow();
     if (cache && cache.sessions === last.sessions && cache.threads === last.threads && cache.statuses === last.statuses
-      && cache.labels === last.backendLabels && cache.hosts === hosts && cache.host === filter.host
+      && cache.labels === last.backendLabels && cache.hosts === hosts && cache.host === filter.host && cache.origin === filter.origin
       && cache.desktop === Boolean(globalThis.plyDesktop) && cache.lang === lang) return cache.value;
     const dirs = new Map();
     for (const s of last.sessions) { const dir = s.worktree?.origin ?? s.cwd; if (dir) dirs.set(dir, (dirs.get(dir) ?? 0) + 1); }
@@ -1770,11 +1799,17 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     for (const s of [...last.sessions.filter((s) => !s.bot), ...last.threads]) { const k = statusKey(s); counts.set(k, (counts.get(k) ?? 0) + 1); }
     const agents = new Map(Object.entries(last.backendLabels ?? {}));
     for (const s of last.sessions) if (s.backend && !agents.has(s.backend)) agents.set(s.backend, agentTitle(s.backend));
+    const externalCount = last.sessions.filter((s) => externalPlace(s) != null).length;
     const value = [
       { id: "agent", label: t("sidebar.filter.agent"), multi: true, options: [...agents].map(([id, label]) => ({ value: id, label, hint: String(last.sessions.filter(s => s.backend === id).length) })) },
       { id: "folder", label: t("chat.composer.cwd"), allLabel: t("sidebar.filter.all"), options: [...dirs].sort((a, b) => b[1] - a[1]).map(([dir, count]) => ({ value: dir, label: shortDir(dir) || dir, title: dir, hint: String(count) })) },
       { id: "status", label: t("sidebar.filter.status"), allLabel: t("sidebar.filter.all"), options: groupOrder().map((st) => ({ value: st ?? NONE_STATUS_VALUE, label: st ?? t("session.status.none"), hint: String(counts.get(st) ?? 0) })) },
       { id: "period", label: t("sidebar.filter.period"), allLabel: t("sidebar.filter.all"), options: PERIODS.filter(Boolean).map((days) => ({ value: String(days), label: periodLabel(days) })) },
+      // 作成元は、Pleiad の外で作った会話が一覧にあるときだけ（無ければ選ぶ意味がない）
+      ...(externalCount > 0 || filter.origin ? [{ id: "origin", label: t("session.origin.filter.key"), allLabel: t("sidebar.filter.all"), options: [
+        { value: "pleiad", label: t("session.origin.filter.pleiad"), hint: String(last.sessions.length - externalCount) },
+        { value: "external", label: t("session.origin.filter.external"), hint: String(externalCount) },
+      ] }] : []),
       // ホストの絞り込みは 2 つ以上のホストがあるときだけ。1 つなら出さない（U-4-3）
       ...(hostsNow().length >= 2 ? [{ id: "host", label: t("sidebar.filter.host"), allLabel: t("sidebar.filter.allHosts"),
         options: hostsNow().map((h) => ({ value: h.id, label: hostName(h.id), hint: h.id === "local" || h.askable ? undefined : hostStateWord(h.state) })) }] : []),
@@ -1788,7 +1823,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       ] },
     ];
     filterKindsCache = { sessions: last.sessions, threads: last.threads, statuses: last.statuses, labels: last.backendLabels,
-      hosts, host: filter.host, desktop: Boolean(globalThis.plyDesktop), lang, value };
+      hosts, host: filter.host, origin: filter.origin, desktop: Boolean(globalThis.plyDesktop), lang, value };
     return value;
   }
 
@@ -1825,7 +1860,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   searchBox.title = t("sidebar.search.title", { key: searchShortcutLabel() });
   searchBox.setAttribute("aria-keyshortcuts", searchShortcutAria());
 
-  const searchKey = (q) => JSON.stringify([q, filter.backends, filter.dir, filter.status === undefined ? 0 : [filter.status], filter.period, hostFilter(), scope.speaker, scope.delegated, scope.tools, sortMode]);
+  const searchKey = (q) => JSON.stringify([q, filter.backends, filter.dir, filter.status === undefined ? 0 : [filter.status], filter.period, filter.origin, hostFilter(), scope.speaker, scope.delegated, scope.tools, sortMode]);
 
   const searchInput = (q) => ({
     query: q,
@@ -1834,6 +1869,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       ...(filter.dir != null ? { cwd: filter.dir } : {}),
       ...(filter.status !== undefined ? { status: filter.status } : {}),
       ...(filter.period ? { since: periodSince(filter.period) } : {}),
+      ...(filter.origin ? { origin: filter.origin } : {}),
       ...(scope.speaker !== "any" ? { speaker: scope.speaker } : {}),
       ...(scope.delegated ? { includeDelegated: true } : {}),
       ...(scope.tools ? { includeToolInputs: true } : {}),
@@ -1946,7 +1982,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
           id: x.sessionId, hostId: x.hostId ?? 'local', hostName: r.hostNames?.[x.hostId ?? 'local'] ?? '', session: byId.get(x.sessionId) ?? null, title: x.title === "(no title)" ? "" : x.title, status: x.status,
           cwd: x.cwd, backend: x.backend, lastModified: x.lastModified,
           parent: x.parentSessionId ? { id: x.parentSessionId, title: byId.get(x.parentSessionId)?.title ?? "" } : null,
-          count: x.hitCount, hit: x.hits?.[0] ?? null,
+          count: x.hitCount, hit: x.hits?.[0] ?? null, origin: x.origin,
         })), ...homeMatches],
         unreached: r.unreached ?? [],
         hostNames: r.hostNames ?? {},
@@ -1987,6 +2023,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (r.status) meta.push({ className: "row-st", text: r.status });
     if (r.parent) meta.push({ className: "row-from", text: r.parent.title ? t("sidebar.search.delegated", { parent: r.parent.title }) : t("sidebar.search.delegatedNoParent") });
     else meta.push({ className: "row-cwd", text: shortDir(r.session?.worktree?.origin ?? r.cwd), title: r.cwd || undefined });
+    const place = externalPlace(r.session ?? r);
+    if (place) meta.push({ className: "row-origin", text: placeLabel(place), title: placeTip(agentTitle(r.backend), place) });
     // i18n-dynamic: sidebar.search.who.
     const who = r.hit ? t(`sidebar.search.who.${r.hit.role}`) : "";
     const spoken = r.hit ? t("sidebar.search.rowWho", { who, text: r.hit.excerpt }) : "";
@@ -2232,10 +2270,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     });
   }
 
-  $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.host = null; save(); render(); };
+  $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.origin = null; filter.host = null; save(); render(); };
   // ワークスペースを切り替えたら絞り込みを全部外す（前のワークスペースの条件で新しい一覧を隠さない。検索の追加条件も戻す）
   document.addEventListener("pleiad:workspace-switched", () => {
-    filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.host = undefined;
+    filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.origin = null; filter.host = undefined;
     scope.speaker = "any"; scope.delegated = false; scope.tools = false;
     save(); render();
   }, listen);
@@ -2339,6 +2377,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         // bot の DM の会話の行（索引に入らない。裏の作業の衛星だけを Bots の行へ渡す。web/sidebar-rows.mjs）
         dmRows: o.dmRows ?? [],
         threadsPending: o.threadsPending ?? false,
+        // Pleiad の外で作った古い会話が、まだ読み足せるか・今読んでいるか（一覧の終わりの骨組み）
+        externalMore: o.externalMore ?? false,
+        externalLoading: o.externalLoading ?? false,
       };
       // 使われなくなった仮のグループは捨てる。使われ始めたものは statuses 側に移る
       for (const k of made) if (sessions.some((s) => statusKey(s) === k)) made.delete(k);

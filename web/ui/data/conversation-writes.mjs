@@ -745,7 +745,7 @@ export function createMainConversationSelection(ports) {
       ports.taskChromeRows.clear(); ports.chromeWindowRows = [];
       if (fresh) ports.adoptUploads(id);
       state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
-      state.rebuilds = []; state.rebuildPhase = null; closedQuestions.replace();
+      state.rebuilds = []; state.rebuildPhase = null; state.handoff = null; closedQuestions.replace();
       paintContextStrip();
       if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id, ...(targetHost && targetHost !== 'local' ? { hostId: targetHost } : {}) });
       state.loadingSession = id;
@@ -780,7 +780,7 @@ export function createMainConversationSelection(ports) {
   }
 
   function canEditDraft(row) {
-    return Boolean(row && !row.retired && !row.deletedBot && !connStatus.blocksSend());
+    return Boolean(row && !row.retired && !row.deletedBot && !row.viewOnly && !connStatus.blocksSend());
   }
 
   /**
@@ -983,6 +983,7 @@ export function createMainConversationSelection(ports) {
     state.compactions = data?.compactions ?? [];
     state.rebuildPhase = null;
     state.rebuilds = data?.rebuilds ?? [];
+    state.handoff = data?.handoff ?? null;
     closedQuestions.replace(data?.closedQuestions);
     restoreSwitched(id, data?.messages);
     paintContextStrip();

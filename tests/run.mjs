@@ -151,6 +151,14 @@ const SUITES = [
   './unit/session-list-delta.mjs',
   './unit/workspace-switch.mjs',
   './unit/server-session-list-delta.mjs',
+  // 外で作った会話を見る: 作成元の判定・Pleiad で続けた印・Antigravity の要約 DB（見本はすべて作り物）
+  './unit/external-origin.mjs',
+  './unit/antigravity-external.mjs',
+  './unit/external-session-list.mjs',
+  './unit/external-session-search.mjs',
+  './unit/server-external-antigravity.mjs',
+  './unit/server-external-startup.mjs',
+  './unit/external-session-list-sync.mjs',
   // 組織を選んだデスクトップ: 種類の覚え直しを一覧が待たない・作る会話に所が付き、一覧と検索が狭まる（偽の Plus）
   './unit/desktop-workspace-kind.mjs',
 

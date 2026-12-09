@@ -58,7 +58,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
 export function paintSidebar({
   side, frame, t, reads, rows, statuses, sessions, threadIndex, sessionsLoaded, threadsLoaded,
   currentId, currentHostId, route, address, runningIds, waitingIds, bgWaiting, chromeWaitIds, answerWaitIds,
-  backendLabels, pendingRows, pendingStatuses, schedules,
+  backendLabels, pendingRows, pendingStatuses, schedules, external = null,
 }) {
   const projection = sidebarRows({ sessions, threadIndex, runningIds, waitingIds, bgWaiting }, rows, row => reads.hasUnread(row));
   const { listed, unreadIds, threadRows } = projection;
@@ -81,5 +81,6 @@ export function paintSidebar({
     unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
       [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
     draft: null, backendLabels, pendingRows, pendingStatuses, schedules,
+    externalMore: external?.more ?? false, externalLoading: external?.loading ?? false,
   });
 }

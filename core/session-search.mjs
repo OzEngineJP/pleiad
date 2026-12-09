@@ -332,6 +332,7 @@ export function normalizeInput(input) {
   };
   const speaker = f.speaker ?? "any";
   if (!["any", "user", "assistant"].includes(speaker)) throw new TypeError("invalid filters.speaker");
+  if (f.origin !== undefined && f.origin !== null && !["pleiad", "external"].includes(f.origin)) throw new TypeError("invalid filters.origin");
   const sort = i.sort ?? "relevance";
   if (!["relevance", "recent"].includes(sort)) throw new TypeError("invalid sort");
   const int = (v, def, min, max, name) => {
@@ -347,6 +348,8 @@ export function normalizeInput(input) {
     offset: decodeCursor(i.cursor),
     filters: {
       backends: list(f.backends, "backends"),
+      // 作成元。pleiad = Pleiad で作った会話、external = Pleiad の外で作った会話（人が打たずに走った会話を含む）
+      origin: f.origin ?? null,
       cwd: typeof f.cwd === "string" && f.cwd ? f.cwd : null,
       statusGiven: Object.hasOwn(f, "status") && f.status !== undefined,
       status: f.status === "" ? null : f.status ?? null,
@@ -378,6 +381,7 @@ export function passesFilters(row, f) {
   // 委譲の子と bot の会話（Channels のスレッド・DM）は既定で除く。includeDelegated で含める
   if (!f.includeDelegated && (row.delegation || row.bot)) return false;
   if (f.backends && !f.backends.has(row.backend)) return false;
+  if (f.origin && Boolean(row.origin) !== (f.origin === "external")) return false;
   if (f.cwd && !samePath(row.cwd, f.cwd)) return false;
   if (f.statusGiven && (row.status ?? null) !== f.status) return false;
   if (f.since !== null || f.until !== null) {
@@ -670,6 +674,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
           title: row.title ?? "", status: row.status ?? null, cwd: row.cwd ?? "", backend: row.backend ?? "",
           lastModified: row.lastModified ?? 0,
           ...(parent ? { parentSessionId: parent } : {}),
+          ...(row.origin ? { origin: row.origin } : {}),
           score,
           matched: m.matched,
           hitCount: m.hitCount,

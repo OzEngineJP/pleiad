@@ -141,6 +141,7 @@ export function createHostSessionSearch({
               backend: r.backend, lastModified: r.lastModified, delegation: r.delegation
                 ? { parentSessionId: r.delegation.parentSessionId } : null,
               parent: r.parent, bot: Boolean(r.bot), workspaceId: workspaceOf(r.id ?? r.sessionId) ?? null,
+              origin: r.origin ?? null,
             }));
           } else if (message.method === 'source') value = await source(state, ...message.args);
           else if (message.method === 'page') value = page(state, ...message.args);

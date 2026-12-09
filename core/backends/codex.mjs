@@ -34,6 +34,7 @@ import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, comp
 import { readTurnRejections, rolloutPathOf, rolloutSize } from "./codex-rejections.mjs";
 import { readThread, readThreadTail } from "./codex-history.mjs";
 import { listThreads } from './codex-list.mjs';
+import { createCodexOrigins } from '../external-origin.mjs';
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
 import { SHELL_SERVER, CALL_TIMEOUT_MS } from "../shell-bridge.mjs";
@@ -1108,6 +1109,25 @@ function historyWithCompactions(thread, options = {}, fromId = null) {
 }
 
 const codexCompactionsFromHistory = (thread) => historyWithCompactions(thread).compactions;
+
+// 一覧に出す thread の作り手。既定は対話のもの（cli・vscode）だけ。外で走らせた codex exec などは、
+// 一覧には出さず検索と絞り込みだけで探せる会話として運ぶので、全部を頼む（subAgent の子は含めない）
+const LIST_SOURCE_KINDS = ['cli', 'vscode', 'exec', 'appServer', 'unknown'];
+let sourceKindsRejected = false;
+const codexOrigins = createCodexOrigins();
+
+/** thread/list。sourceKinds を知らない版の app-server は、拒まれたら付けずにもう一度頼む */
+async function listCodexThreads({ limit, strict }) {
+  if (!sourceKindsRejected) {
+    try {
+      return await listThreads(rpc, { limit, strict, sortDirection: "desc", sourceKinds: LIST_SOURCE_KINDS });
+    } catch (error) {
+      if (error?.code !== -32602 && !/sourceKinds/i.test(String(error?.message ?? ''))) throw error;
+      sourceKindsRejected = true;
+    }
+  }
+  return listThreads(rpc, { limit, strict, sortDirection: "desc" });
+}
 
 /** Thread -> バックエンド共通のセッション行。時刻は秒ではなく**ミリ秒**（スキーマの int64）。 */
 function toRow(t) {
@@ -2333,9 +2353,20 @@ const backend = {
   // ---- セッション管理 -----------------------------------------------------
 
   nativeListReliable: true,
+  // Pleiad の外で作った会話を、一覧の読み込みの範囲を広げて読み足せる（core/session-list.mjs）
+  listsExternal: true,
   async listSessions({ limit = 100, strict = false } = {}) {
-    const rows = await listThreads(rpc, { limit, strict, sortDirection: "desc" });
-    return rows.map(toRow).filter(Boolean);
+    const threads = await listCodexThreads({ limit, strict });
+    const rows = threads.map(toRow);
+    // 作成元（外で作った・人が打たずに走った会話にだけ origin を付ける。Pleiad が作った会話は付けない）。読めなければ付けずに返す
+    if (strict && threads.length) {
+      const origins = await codexOrigins.lookup(threads).catch(() => new Map());
+      threads.forEach((thread, index) => {
+        const origin = origins.get(thread.id);
+        if (rows[index] && origin && origin.by !== 'pleiad') rows[index].origin = origin;
+      });
+    }
+    return rows.filter(Boolean);
   },
 
   async getSession(sessionId) {

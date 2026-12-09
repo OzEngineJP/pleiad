@@ -149,6 +149,7 @@
   },
   "session": {
     "deletedBotReadOnly": "この bot は削除されたため、この会話は閲覧用です。続けて送信できません。",
+    "viewOnly": "Pleiad の外で作った Antigravity の会話は閲覧用です。Pleiad から続けられません。",
     "running": "このセッションは実行中",
     "required": "セッションが要る",
     "notFound": "セッションが見つかりません",

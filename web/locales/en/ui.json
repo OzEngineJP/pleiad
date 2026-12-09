@@ -140,7 +140,8 @@
     "deleteStatusHostCount": "{{host}}: {{count}}",
     "deleteStatusHostSep": ", ",
     "deletedStatus": "Deleted “{{status}}”",
-    "deleteSessionConfirm": "Delete “{{title}}”? This cannot be undone. The agent's own record of the conversation (such as the Claude Code transcript) is kept."
+    "deleteSessionConfirm": "Delete “{{title}}”? This cannot be undone. The agent's own record of the conversation (such as the Claude Code transcript) is kept.",
+    "removeFromListConfirm": "Remove “{{title}}” from Pleiad's list? {{agent}}'s own record of the conversation is kept."
   },
   "settings": {
     "appearance": {
@@ -2976,6 +2977,8 @@
       "deleteWithDraft": "Delete it and its draft",
       "delete": "Delete session…",
       "deleteConfirm": "Delete",
+      "removeFromList": "Remove from list…",
+      "removeFromListConfirm": "Remove",
       "newStatusEllipsis": "New status…",
       "statusName": "Status name",
       "createStatusFailed": "Couldn't create the status: {{error}}",
@@ -3014,6 +3017,40 @@
     "request": "Requested from \"{{title}}\"",
     "modeIs": "Approval mode {{mode}} (follows the requester)",
     "mode": "Approval mode follows the requester"
+    },
+    "origin": {
+      "place": {
+        "terminal": "Terminal",
+        "app": "App",
+        "vscode": "VS Code",
+        "unknown": "Outside Pleiad"
+      },
+      "tip": {
+        "terminal": "Started outside Pleiad ({{agent}} in the terminal)",
+        "app": "Started outside Pleiad ({{agent}} app)",
+        "vscode": "Started outside Pleiad ({{agent}} in VS Code)",
+        "unknown": "Started outside Pleiad"
+      },
+      "line": {
+        "terminal": "Started in the terminal with {{agent}}",
+        "app": "Started in the {{agent}} app",
+        "vscode": "Started in VS Code with {{agent}}",
+        "unknown": "Started outside Pleiad"
+      },
+      "continued": "Continued in Pleiad from here",
+      "viewOnly": "View only — conversations started in {{agent}} can't be continued from Pleiad.",
+      "facts": {
+        "steps": "Steps",
+        "stepsValue_one": "{{count}} step",
+        "stepsValue_other": "{{count}} steps",
+        "updated": "Last updated",
+        "cwd": "Working directory"
+      },
+      "filter": {
+        "key": "Origin",
+        "pleiad": "Pleiad",
+        "external": "Outside Pleiad"
+      }
     },
     "rowMore": "Actions for \"{{title}}\"",
     "groupMore": "Actions for status \"{{status}}\""
