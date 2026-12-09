@@ -139,6 +139,20 @@ export default async function (t) {
     } finally { await h.close(); }
   }
 
+  // ---- 同時に来た新しい鍵でも、台数の上限（空きが 1 台）を超えて許可しない（台数を数えてから記録するまでを 1 件ずつにする）
+  {
+    const h = await harness({ hostKind: 'cloud' });
+    try {
+      h.plus.state.accounts[UID].limits = { hosts: 4, devicesPerHost: 1 };
+      await h.sync(h.plus.state.accounts[UID].limits);
+      const both = await within(Promise.all([h.admitBrowser(generateKeyPair()), h.admitBrowser(generateKeyPair())]), 20_000, '同時の 2 台');
+      const admittedNow = both.filter(r => r?.deviceId && !r.denied).length;
+      const refusedNow = both.filter(r => r?.denied === true && r.reason === 'devices').length;
+      t.ok('クラウド: 空きが 1 台のとき、同時に来た 2 つの新しい鍵のうち許可されるのは 1 台だけ（もう 1 台は denied devices）',
+        admittedNow === 1 && refusedNow === 1 && (await h.rows()).length === 1, JSON.stringify(both));
+    } finally { await h.close(); }
+  }
+
   // ---- 1 時間の回数の上限も自動許可で守る
   {
     const h = await harness({ hostKind: 'cloud', admitLimit: 0 });
