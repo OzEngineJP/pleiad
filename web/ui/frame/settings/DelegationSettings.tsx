@@ -141,9 +141,10 @@ function KeyChoices({ data, keyList, source, changed, failed, selectControl, t }
   </>;
 }
 
-function RoutingLevels({ source, data, root, save, refresh, modelsRevision }: {
+function RoutingLevels({ source, data, root, save, refresh, modelsRevision, levelReset }: {
   source: DelegationSettingsSource; data: RoutingData; root: React.RefObject<HTMLDivElement | null>;
   save: (patch: Patch) => void; refresh: () => Promise<void>; modelsRevision: number;
+  levelReset: LevelOptions['levelReset'];
 }) {
   const [status, setStatus] = useState('');
   return <>
@@ -165,6 +166,7 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision }: {
       workingDirectory={source.workingDirectory}
       portalContainer={root.current}
       modelsRevision={modelsRevision}
+      levelReset={levelReset}
     />
     <div className="visually-hidden" role="status" aria-atomic="true">{status}</div>
   </>;
@@ -346,11 +348,34 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const hostScope = scope === 'host';
   // 出どころの注記。値が今の範囲の層にあれば「この範囲で設定」、上の層から来ていれば「上の範囲から」、どこにも無ければ「既定値」
   const scopeName = (name: string) => t(`pattern.scope.${name}`);
-  const origin = data?.scopeSource as string | undefined;
+  // 項目ごとに重ねる設定なので、有効の行は「その項目をどの層が持つか」で出どころを見せる（項目の出どころが読めないときは設定全体の出どころ）
+  const items = data?.scopeItems as Record<string, string> | null | undefined;
+  const origin = (items?.enabled ?? data?.scopeSource) as string | undefined;
   const rowSource: SettingSource | undefined = !origin ? undefined
     : origin === 'default' ? { kind: 'default' }
       : origin === scope ? { kind: 'local', scopeName: scopeName(scope) }
         : { kind: 'inherited', scopeName: scopeName(origin) };
+  // ↺ は今の範囲の層がその項目を持つときだけ。押すとその層からその項目だけを外す（広い範囲の値、無ければ既定へ戻る）
+  const ownsItem = (...names: string[]) => items ? names.some(name => items[name] === scope) : rowSource?.kind === 'local';
+  const enableReset = settings && ownsItem('enabled')
+    ? { onReset: () => save({ enabled: null }), targetScope: folderScope ? scopeName('host') : undefined }
+    : undefined;
+  const levelReset = (tier: string) => {
+    if (!settings || !ownsItem('tiers', 'efforts')) return undefined;
+    const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    const defaultList = data.defaults.tiers?.[tier];
+    if (!defaultList) return undefined;
+    const changed = !same(settings.tiers?.[tier], defaultList) || !same(settings.efforts?.[tier], data.defaults.efforts?.[tier]);
+    if (!changed) return undefined;
+    return { onReset: () => {
+      const efforts = { ...settings.efforts };
+      if (data.defaults.efforts?.[tier] === undefined) delete efforts[tier]; else efforts[tier] = data.defaults.efforts[tier];
+      save({
+        tiers: diffFromDefaults({ ...settings.tiers, [tier]: defaultList }, data.defaults.tiers),
+        efforts: diffFromDefaults(efforts, data.defaults.efforts),
+      });
+    } };
+  };
   const judgeOptions = settings ? [...new Set<string>([data.defaults.judge, settings.judge])]
     .filter(judge => judge && judge !== 'none') : [];
   const judgeName = (judge: string) => judge === 'none' ? t('routing.settings.judgeNone') : judge;
@@ -365,7 +390,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
   if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
   return <div ref={root} aria-busy={!settings && !error}>
-    <SettingRow className="nf-row" label={t('routing.settings.enable')} source={rowSource}
+    <SettingRow className="nf-row" label={t('routing.settings.enable')} source={rowSource} reset={enableReset}
       toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
       status={!settings && !error ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait> : undefined} />
     {error && <p className="rm-state rm-strong" role="status">{error}{!settings && <> <Button className="btn btn-quiet rt-load-retry"
@@ -416,7 +441,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
                 try { await refresh(false, true); } finally { setRefreshing(false); }
               }}>{refreshing ? <Spin /> : t('routing.settings.refresh')}</Button>
           </div>
-          <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} />
+          <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} levelReset={levelReset} />
           <h3 className="rt-sub-title">{t('routing.settings.tableTitle')}</h3>
           <KindTable data={data} source={source} save={save} t={t} />
           <h3 className="rt-sub-title">{t('routing.settings.policyTitle')}</h3>
