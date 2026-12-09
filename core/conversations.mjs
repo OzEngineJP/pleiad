@@ -36,6 +36,45 @@ const isDeletedNative = (backend, nativeId) => Boolean(deletedNatives.get(backen
 const indexOf = ({ messages, presents, nativeTail, _dirty, ...meta }) => JSON.stringify(meta);
 const indexListeners = new Set();
 
+// 取り込みに失敗した・中断で最後まで読めなかった会話の印。DB の形式番号を上げずに sidecar の項目へ置く。
+// since は最初に取りこぼした時刻、at は最後に印を更新した時刻、attempts は読み直しに失敗した回数。
+const HISTORY_ERROR_TEXT = 500;
+export async function markHistoryImport(id, { reason, error = null, nativeId = null } = {}) {
+  if (!id || !reason) return null;
+  try {
+    const before = (await store.get(id).catch(() => null))?.historyImport;
+    const now = Date.now();
+    const attempts = error ? (before?.attempts ?? 0) + 1 : (before?.attempts ?? 0);
+    const value = { since: before?.since ?? now, at: now, reason,
+      ...(nativeId ? { nativeId } : {}),
+      ...(error ? { error: String(error?.message ?? error).slice(0, HISTORY_ERROR_TEXT) } : {}),
+      ...(attempts ? { attempts } : {}) };
+    return await store.setSessionData(id, "historyImport", value, { durable: true });
+  } catch (e) {
+    // i18n-ignore: サーバーのログ
+    console.error("  conversations: 履歴の取り込み直しの印を書けませんでした:", String(e?.message ?? e).slice(0, 300));
+    return null;
+  }
+}
+
+export async function clearHistoryImport(id) {
+  if (!id) return true;
+  try {
+    if (!(await store.get(id).catch(() => null))?.historyImport) return true;
+    await store.setSessionData(id, "historyImport", null, { durable: true });
+    return true;
+  } catch (e) {
+    // i18n-ignore: サーバーのログ
+    console.error("  conversations: 履歴の取り込み直しの印を消せませんでした:", String(e?.message ?? e).slice(0, 300));
+    return false;
+  }
+}
+
+/** 掃き出しが見る、本文を読まない会話の索引（id・backend・nativeId だけ） */
+export async function conversationRecordIndex() {
+  return Object.entries(await all()).map(([id, r]) => ({ id, backend: r.backend, nativeId: r.nativeId ?? null }));
+}
+
 // The persisted index has the conversation metadata without loading its transcript.
 export async function subscribeConversationIndex(listener) {
   await all();
@@ -801,8 +840,9 @@ export function wrapBackend(native) {
     return !read.messages.some(m => seen.has(m.uuid) || m.toolCalls?.some(call => call?.id && seen.has(call.id)));
   };
   // ネイティブの行を読む。返り値 { messages, from }。from が null なら全体を読んだ。tail: false は全体を読む（保留の巻き戻しの印があるとき）
-  const readNativeRows = async (r, { tail = true, timing } = {}) => {
-    if (!native.readTail) return { messages: await native.getMessages(r.nativeId, { fullResults: true, timing }), from: null };
+  const readNativeRows = async (r, { tail = true, timing, bulk = false } = {}) => {
+    // bulk: 掃き出しの読み（保持しない・chunk で読む。native が対応しないときは無視される）
+    if (!native.readTail) return { messages: await native.getMessages(r.nativeId, { fullResults: true, timing, ...(bulk ? { bulk } : {}) }), from: null };
     const last = tail && r.nativeTail?.nativeId === r.nativeId ? r.nativeTail.last : null;
     const plan = last ? tailAnchor(r) : null;
     const usable = Boolean(plan?.anchor && plan.anchor.raw === last.id);
@@ -842,7 +882,13 @@ export function wrapBackend(native) {
     if (r.nativeId) {
       const mark = await pendingMark(id, r.nativeId);
       const nativeStart = performance.now();
-      const read = await readNativeRows(r, { tail: !mark, timing: options?.timing });
+      let read;
+      try {
+        read = await readNativeRows(r, { tail: !mark, timing: options?.timing, bulk: options?.bulk === true });
+      } catch (error) {
+        await markHistoryImport(id, { reason: "open", error, nativeId: r.nativeId });
+        throw error;
+      }
       options?.timing?.(read.from ? 'read.tail' : 'read.full', performance.now() - nativeStart);
       const recent = applyRewindMark(read.messages, mark);
       if (recent.length) {
@@ -851,6 +897,15 @@ export function wrapBackend(native) {
         options?.timing?.('conversation.merge', performance.now() - start);
       }
       noteTail(r, read);
+      // 開いたときの取り込みは、ここで確実に記録へ書く。書けなければ次に開いたとき・起動時の取り込み直しに回す
+      try {
+        if (r._dirty) await save();
+        await clearHistoryImport(id);
+      } catch (error) {
+        // i18n-ignore: サーバーのログ
+        console.error("  conversations: 開いた会話の履歴を記録へ書けなかったので、取り込み直しの印を残す:", String(error?.message ?? error).slice(0, 300));
+        await markHistoryImport(id, { reason: "save", error, nativeId: r.nativeId });
+      }
     }
     // 保存分には、見分けを足す前に保存したシステム側の行（圧縮の要約・コマンドの行・中断など）が生のまま残っている。
     // 読むたびに文面で見分ける（core/system-messages.mjs。kind の付いた発言は触らない）
@@ -1471,7 +1526,8 @@ export function wrapBackend(native) {
       const read = r.nativeId ? await readWithRetry(() => readNativeRows(r, { tail: !mark }), {
         // i18n-ignore: サーバーのログ
         onRetry: (e, n, ms) => console.error(`  conversations: ターンの後の履歴を読めなかったので ${ms}ms 後に読み直す（${n} 回目）:`, String(e?.message ?? e).slice(0, 300)),
-      }).catch((e) => {
+      }).catch(async (e) => {
+        await markHistoryImport(id, { reason: "turn-end", error: e, nativeId: r.nativeId });
         // Codex の履歴が大きすぎる・応答が無いとき（historyGaveUp）も同じく見送る
         if (!transientStorageError(e) && !historyGaveUp(e)) throw e;
         // i18n-ignore: サーバーのログ
@@ -1520,7 +1576,13 @@ export function wrapBackend(native) {
         }
       }
       r._dirty = true;
-      await save();
+      try {
+        await save();
+      } catch (error) {
+        await markHistoryImport(id, { reason: "save", error, nativeId: r.nativeId });
+        throw error;
+      }
+      if (read) await clearHistoryImport(id);
     }
   };
   return wrapped;

@@ -4,7 +4,7 @@ import path from 'node:path';
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-compaction-contract-'));
 process.env.AGENT_HOST_DATA = scratch;
 try {
-  const { compactionContracts, readCopyContracts, hiddenDeleteContracts, botContextContracts, rebuildContracts, abandonedSessionContracts, missingTranscriptContracts, deleteContracts, windowShotForkContracts, nativeForkPresentContracts, legacyGitPresentContracts } = await import('../unit/conversations.mjs');
+  const { compactionContracts, readCopyContracts, hiddenDeleteContracts, botContextContracts, rebuildContracts, abandonedSessionContracts, missingTranscriptContracts, deleteContracts, windowShotForkContracts, nativeForkPresentContracts, legacyGitPresentContracts, historyMarkContracts } = await import('../unit/conversations.mjs');
   await compactionContracts();
   console.log('compaction contracts passed');
   await readCopyContracts();
@@ -27,6 +27,8 @@ try {
   console.log('native fork present contracts passed');
   await legacyGitPresentContracts();
   console.log('legacy git present contracts passed');
+  await historyMarkContracts();
+  console.log('history mark contracts passed');
 } finally {
   // データ置き場を消す前に DB の接続を離す（Windows は開いたままのファイルを消せない）
   await (await import('../../core/conversations.mjs')).closeConversations();

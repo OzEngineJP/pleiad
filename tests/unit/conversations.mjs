@@ -45,6 +45,7 @@ export default async function(t) {
   t.ok('送った会話の削除は Pleiad の記録だけを消し、ネイティブの会話は残したまま一覧に戻さない（再起動の後も。ネイティブだけの行も消せる）', child.stdout.includes('delete contracts passed'), child.stdout + child.stderr);
   t.ok('分岐した会話は、閉じた Chrome の窓の静止画を自分の置き場へ複製して指す（元の会話の置き場が消えても残る）', child.stdout.includes('window shot fork contracts passed'), child.stdout + child.stderr);
   t.ok('ネイティブの分岐（Claude の SDK の forkSession。UUID を付け直して transcript だけを写す）でも、切り口までの提示を子へ写し、閉じた窓の静止画を複製し、添付の結び付けを新しい UUID へ移す', child.stdout.includes('native fork present contracts passed'), child.stdout + child.stderr);
+  t.ok('取り込みに失敗した会話には印が付き（回数は増え、最初の時刻は保つ）、読み直しが通ったら消える。中断したターンも取り込み直しの対象になり、掃き出しは bulk で読む', child.stdout.includes('history mark contracts passed'), child.stdout + child.stderr);
 }
 
 // 会話を開くたびの読み直し（同じ履歴）では保存の印を付けない。変わったときだけ付け、当て方は前の findIndex の当て方と同じ
@@ -807,4 +808,53 @@ export async function legacyGitPresentContracts() {
   assert.deepEqual(presents.map(i => i.pi), [1, 3], '通し番号は記録の並びのまま');
   assert.equal(presents.every(i => showsAsCard(i, new Set())), true, '残った行は別カードで出す');
   assert.equal(showsAsCard({ p: { kind: 'git' }, anchorMi: -1 }, new Set()), false, '古い git の行は、渡されても別カードで出さない');
+}
+
+// 取り込みに失敗した印（sidecar の historyImport）: 開いたときの読みの失敗で付き、読み直しが成功したら消える。中断したターンにも付く
+export async function historyMarkContracts() {
+  const store = await import('../../core/store.mjs');
+  let broken = true, bulkSeen = null;
+  const native = { id: 'claude', capabilities: {},
+    async getMessages(id, options) {
+      bulkSeen = options?.bulk ?? null;
+      if (broken) throw new Error('transcript read failed: EBUSY');
+      return [{ role: 'user', uuid: 'u1', text: 'hello' }, { role: 'assistant', uuid: 'a1', text: 'hi' }];
+    },
+    async getSession() { return { title: 'marked' }; } };
+  const wrapped = wrapBackend(native);
+  const id = await createConversation(native, { title: 'marked' });
+  Object.assign(await conversation(id), { nativeId: 'native-marked', segments: [{ backend: 'claude', nativeId: 'native-marked' }] });
+  await assert.rejects(wrapped.getMessages(id), /EBUSY/);
+  const first = (await store.get(id)).historyImport;
+  assert.equal(first.reason, 'open', '開いたときの読みの失敗に印が付く');
+  assert.equal(first.attempts, 1);
+  assert.match(first.error, /EBUSY/);
+  assert.equal(first.nativeId, 'native-marked');
+  await assert.rejects(wrapped.getMessages(id), /EBUSY/);
+  const second = (await store.get(id)).historyImport;
+  assert.equal(second.attempts, 2, '失敗が重なると回数が増える');
+  assert.equal(second.since, first.since, '最初に取りこぼした時刻は変わらない');
+  broken = false;
+  const rows = await wrapped.getMessages(id, { bulk: true });
+  assert.equal(bulkSeen, true, '掃き出しの読み（bulk）はネイティブの読みへ渡る');
+  assert.deepEqual(rows.map(m => m.text), ['hello', 'hi']);
+  assert.equal((await store.get(id)).historyImport ?? null, null, '読み直しに成功したら印は消える');
+  assert.deepEqual((await conversation(id)).messages.map(m => m.text), ['hello', 'hi'], '記録へ書かれている');
+  await wrapped.getMessages(id);
+  assert.equal(bulkSeen, null, '通常の読みには bulk を渡さない');
+  // 起動時: 走っている印が残ったまま（落ちた・強制終了）のターンは、記録の取り込み直しの印も付く
+  const crashed = await createConversation(native, { title: 'crashed' });
+  await store.setMeta(crashed, { turnStartedAt: Date.now() - 1000 });
+  const changed = await store.recoverInterruptedTurns(Date.now());
+  assert.ok(changed.includes(crashed));
+  const mark = (await store.get(crashed)).historyImport;
+  assert.equal(mark.reason, 'interrupted', '中断したターンは取り込み直しの対象');
+  assert.ok(mark.since <= mark.at);
+  const { markHistoryImport, clearHistoryImport, conversationRecordIndex } = await import('../../core/conversations.mjs');
+  await markHistoryImport(crashed, { reason: 'interrupted' });
+  assert.equal((await store.get(crashed)).historyImport.since, mark.since, '同じ印を重ねても最初の時刻を保つ');
+  await clearHistoryImport(crashed);
+  assert.equal((await store.get(crashed)).historyImport ?? null, null);
+  const index = await conversationRecordIndex();
+  assert.deepEqual(index.find(row => row.id === id), { id, backend: 'claude', nativeId: 'native-marked' }, '掃き出しの索引は本文を持たない');
 }

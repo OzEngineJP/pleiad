@@ -998,6 +998,8 @@ const SUITES = [
   './unit/title-clean.mjs',
   './unit/claude-normalize.mjs',
   './unit/claude-transcript.mjs',
+  // 履歴の掃き出し（元の記録が消える前に Pleiad の記録へ写す）: 順・1 件ずつ・ターン中は待つ・chunk の読み・cleanupPeriodDays
+  './unit/history-backfill.mjs',
   './unit/claude-compaction-stitch.mjs',
   // 履歴のシステム側のメッセージ: 形（transcript の印）と文面での見分け・区切りへの要約・中断・teammate・文脈のタグ・保存分
   './unit/system-messages.mjs',
