@@ -1529,6 +1529,8 @@ const SUITES = [
   './unit/memory-model.mjs',
   // スレッドと空間モデル (W3): 窓の状態（feed・split・solo）の判定・題とトークンの文言・道具の呼び出しを引く範囲・配線。描画・動き・承認のカードは tests/browser/thread-deck.cjs
   './unit/thread-deck.mjs',
+  // 同じ画面を本物のブラウザーで通す（tests/browser/thread-deck.cjs）。B1_BROWSER_TEST=1。PR の ui の仕事には入れず、夜間の ui-thread-deck で流す
+  './unit/thread-deck-browser.mjs',
   // スレッドの投稿の帯（web/channels-thread.css）: 触れている・焦点がある投稿だけ content-visibility を外し、上端からはみ出す帯が上の投稿に隠れない。画面の当たり判定は tests/browser/post-hover-bar.mjs
   './unit/post-hover-bar.mjs',
   // スレッドを開いた直後の位置（web/scroll-follow.mjs・web/history-heights.mjs）: 本物の画面で一番下（最新の投稿）から始まることを確かめる。B1_BROWSER_TEST=1（tests/browser/thread-open-latest.mjs）
