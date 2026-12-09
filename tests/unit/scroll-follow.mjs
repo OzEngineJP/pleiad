@@ -84,6 +84,21 @@ export default async function (t) {
     writes = 0;
     fire();
     t.ok("高さが変わっていなければ書かない", writes === 0, `${writes} 回書いた`);
+    // 末尾と見なす距離は呼び出し側が決める（bottomPx。スレッドは NEAR_BOTTOM を渡す）
+    let top3 = 0;
+    const log3 = {
+      scrollHeight: 1000,
+      clientHeight: 400,
+      children: [{}],
+      get scrollTop() { return top3; },
+      set scrollTop(v) { top3 = Math.max(0, Math.min(v, this.scrollHeight - this.clientHeight)); },
+      addEventListener() {},
+    };
+    createScrollFollow(log3, { bottomPx: 100 });
+    top3 = 560; // 末尾まで 40px
+    log3.scrollHeight = 1100;
+    resizeObservers[1].cb([]);
+    t.ok("末尾と見なす距離（bottomPx）の内なら付いていく", top3 === 700, `top ${top3}`);
   } finally {
     globalThis.ResizeObserver = RealResizeObserver;
   }
