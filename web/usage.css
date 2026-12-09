@@ -57,7 +57,7 @@
 .usage-pop-head .when{margin-left:auto;font-size:var(--fs-xs);color:var(--ink-weak)}
 .usage-pop-head .rf{position:relative;display:grid;place-items:center;min-width:28px;min-height:28px;background:transparent;color:var(--ink-blue);cursor:pointer;padding:0 4px;border-radius:var(--r-pill)}
 .usage-pop-head .rf::before{content:"";position:absolute;inset:-4px}
-.usage-refresh-icon{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;animation:usage-refresh var(--dur-branch) linear infinite}
+.usage-refresh-icon{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;animation:usage-refresh var(--dur-spin) linear infinite}
 @keyframes usage-refresh{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.usage-refresh-icon{animation:none}.usage-bar i{transition:none}}
 .usage-pop-head .rf:hover{background:var(--surface-1)}
