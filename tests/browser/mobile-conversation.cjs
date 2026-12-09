@@ -14,9 +14,9 @@ async page => page.evaluate(async () => {
   const spine = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); spine.classList.add('spine');
   const { createThreadPresentation } = await import('/generated/react.mjs');
   const history = createThreadPresentation(fixture);
-  const branch = makeBranchRow('test', [{ id: 'a', name: 'A', n: 1 }, { id: 'b', name: 'B', n: 1 }], 'a', () => {}, undefined, history.tips);
+  const branch = makeBranchRow('test', [{ id: 'a', name: 'A', n: 1 }, { id: 'b', name: 'B', n: 1 }], 'a', () => {}, undefined, history.branchRow);
   fixture.append(spine, branch); document.body.append(fixture);
-  branch.layout(); layoutBranchSpine(fixture);
+  branch.layout(); layoutBranchSpine(fixture, history.spine);
   const ring = branch.querySelector('.branch-ring').getBoundingClientRect(), box = branch.getBoundingClientRect();
   const origin = mobile ? 12 : 20;
   check(Math.abs(ring.x + ring.width / 2 - box.x - origin) < 1, 'Branch ring aligns with gutter center');

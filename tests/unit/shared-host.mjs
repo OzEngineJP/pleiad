@@ -427,6 +427,9 @@ export default async function (t) {
     t.ok('配線: アカウントの同期で、メンバーの端末を自分のものとして外さない', /plusDeviceBelongsTo\(d,\s*uid\)/.test(src));
     t.ok('配線: 共有ワークスペースだけを根拠にメンバーへ倒す最後の段は、宣言 ON（試験の口を含む）のときだけ効く',
       /SHARED_HOST_DECLARED\s*\|\|\s*testSharedHost/.test(src) && /sharedTurns\.isShared\(workspaceId\)\s*\|\|\s*sharedTurns\.isRemoved\(workspaceId\)/.test(src));
+    t.ok('配線: メンバーのターンは、共有先と確かめられたときだけ始める（再起動で「外された」の記憶が消えても通さない）。確かめられなければ送信待ちは hostRemoved の印を付けて保留',
+      /async function memberWorkspaceShared\(workspace\)[\s\S]*?plusHost\.confirmWorkspaces\(\)/.test(src)
+      && /if \(starter && !\(await memberWorkspaceShared\(starter\.workspace\)\)\) return hooks\.queued \? 'hostRemoved' : 'cancelled'/.test(src));
 
     // outbox の retryPaused / accept(resumePaused) / action(retry) が actorUid・actorWorkspace を再開した人に合わせる
     const memStore = new Map([['s1', { outbox: [] }]]);
@@ -482,6 +485,112 @@ export default async function (t) {
     t.ok('outbox hostRemoved 保留: 再共有後に同じ始めた人が送れば queued に戻し、印を外す',
       releasedSame?.status === 'queued' && releasedSame?.held === undefined && releasedSame?.args?.actorUid === MEMBER,
       JSON.stringify(releasedSame));
+
+    // ターンを始める側が「外された（共有中と確かめられない）」と返した項目・再起動で保留にした項目も、始めた人のものとして保つ
+    const store2 = new Map([['s2', { outbox: [] }]]);
+    let outcome = 'hostRemoved';
+    const queue2 = createMessageQueue({
+      store: {
+        get: async id => store2.get(id) ?? { outbox: [] },
+        getAll: async () => Object.fromEntries(store2),
+        setSessionData: async (id, key, val) => { const cur = store2.get(id) ?? {}; cur[key] = val; store2.set(id, cur); },
+      },
+      active: async () => null,
+      start: async () => outcome,
+      changed: () => {},
+      delivered: async () => {},
+    });
+    const settle = async (id, messageId, want) => {
+      for (let i = 0; i < 200; i++) {
+        const item = (await queue2.list(id)).find(m => m.id === messageId);
+        if (item?.status === want) return item;
+        await new Promise(r => setImmediate(r));
+      }
+      return (await queue2.list(id)).find(m => m.id === messageId);
+    };
+    await queue2.accept('s2', 'm-sched-0001', { prompt: 'scheduled', actorUid: MEMBER, actorWorkspace: TENANT });
+    const refusedItem = await settle('s2', 'm-sched-0001', 'paused');
+    t.ok('outbox: 始める側が hostRemoved を返したメンバーの項目は、印を付けて保留にし、actorUid を保つ',
+      refusedItem?.status === 'paused' && refusedItem?.held === 'hostRemoved' && refusedItem?.args?.actorUid === MEMBER, JSON.stringify(refusedItem));
+    outcome = 'ok';
+    await queue2.accept('s2', 'm-owner-0002', { prompt: 'owner' }, { resumePaused: true });
+    const stillHeld = (await queue2.list('s2')).find(m => m.id === 'm-sched-0001');
+    t.ok('outbox: 持ち主が同じ会話へ送っても、その保留のメンバーの項目は持ち主の項目にならない（actorUid を保ったまま paused）',
+      stillHeld?.status === 'paused' && stillHeld?.held === 'hostRemoved' && stillHeld?.args?.actorUid === MEMBER, JSON.stringify(stillHeld));
+    store2.set('s3', { outbox: [
+      { id: 'm-rec-member', args: { prompt: 'm', actorUid: MEMBER, actorWorkspace: TENANT }, at: new Date().toISOString(), status: 'queued' },
+      { id: 'm-rec-owner', args: { prompt: 'o' }, at: new Date().toISOString(), status: 'queued' },
+    ] });
+    await queue2.recover();
+    const rec = (await queue2.list('s3'));
+    const recMem = rec.find(m => m.id === 'm-rec-member');
+    const recOwn = rec.find(m => m.id === 'm-rec-owner');
+    t.ok('outbox recover: 再起動で保留にしたメンバーの項目にも印を付け（持ち主の項目は付けない）',
+      recMem?.status === 'paused' && recMem?.held === 'hostRemoved' && recOwn?.status === 'paused' && recOwn?.held === undefined, JSON.stringify({ recMem, recOwn }));
+    const released = await queue2.retryPaused('s3', { failed: true, actor: null });
+    t.ok('outbox recover: 再起動で保留にしたメンバーの項目は、持ち主のまとめ再開では戻らない（持ち主の項目だけ戻る）',
+      released.join() === 'm-rec-owner', JSON.stringify(released));
+
+    // 設定付き（worktreePending など）の項目: prepare（worktree の切り出し）の前に、メンバーのワークスペースが共有中か確かめる
+    const gated = async ({ sharedNow, prepareFails = false }) => {
+      const data = new Map([['g', { outbox: [] }]]);
+      const calls = { prepare: 0, start: [] };
+      const q = createMessageQueue({
+        store: {
+          get: async id => data.get(id) ?? { outbox: [] },
+          getAll: async () => Object.fromEntries(data),
+          setSessionData: async (id, key, val) => { const cur = data.get(id) ?? {}; cur[key] = val; data.set(id, cur); },
+        },
+        active: async () => null,
+        prepare: async (_id, item) => { calls.prepare++; if (prepareFails) throw new Error('worktree failed'); return item.args; },
+        shared: async (_id, item) => sharedNow(item),
+        start: async (args) => { calls.start.push(args.messageId); return 'ok'; },
+        changed: () => {}, delivered: async () => {},
+      });
+      const wait = async (pred) => {
+        for (let i = 0; i < 300; i++) {
+          const items = await q.list('g');
+          if (pred(items)) return items;
+          await new Promise(r => setImmediate(r));
+        }
+        return q.list('g');
+      };
+      return { q, calls, wait };
+    };
+    const settings = { cwd: '/x', worktreePending: true };
+    {
+      const { q, calls, wait } = await gated({ sharedNow: () => false });
+      await q.accept('g', 'm-gate-member', { prompt: 'm', settings, actorUid: MEMBER, actorWorkspace: TENANT });
+      const [it] = await wait(items => items[0]?.status === 'paused');
+      t.ok('outbox 共有の確認: 共有中と確かめられないメンバーの設定付き項目は、prepare へ進まず hostRemoved で保留にし、actorUid を保つ',
+        it?.status === 'paused' && it?.held === 'hostRemoved' && it?.args?.actorUid === MEMBER && calls.prepare === 0 && calls.start.length === 0, JSON.stringify({ it, calls }));
+      const back = await q.retryPaused('g', { failed: true, actor: null });
+      t.ok('outbox 共有の確認: その保留は持ち主の「再開」で戻らない', back.length === 0, JSON.stringify(back));
+    }
+    {
+      const { q, calls, wait } = await gated({ sharedNow: () => true, prepareFails: true });
+      await q.accept('g', 'm-prep-member', { prompt: 'm', settings, actorUid: MEMBER, actorWorkspace: TENANT });
+      const [it] = await wait(items => items[0]?.status === 'failed');
+      t.ok('outbox prepare が失敗したメンバーの項目: failed になっても held を付け、actorUid・actorWorkspace を保つ',
+        it?.status === 'failed' && it?.held === 'hostRemoved' && it?.args?.actorUid === MEMBER && it?.args?.actorWorkspace === TENANT && calls.prepare === 1, JSON.stringify({ it, calls }));
+      const back = await q.retryPaused('g', { failed: true, actor: null });
+      const after = (await q.list('g'))[0];
+      t.ok('outbox prepare が失敗したメンバーの項目: 持ち主の「再開」で持ち主の項目にならない（actor が残り、failed のまま）',
+        back.length === 0 && after?.status === 'failed' && after?.args?.actorUid === MEMBER, JSON.stringify({ back, after }));
+      const own = await q.retryPaused('g', { failed: true, actor: { actorUid: MEMBER, actorWorkspace: TENANT } });
+      t.ok('outbox prepare が失敗したメンバーの項目: 同じ始めた人の再開では戻る', own.join() === 'm-prep-member', JSON.stringify(own));
+    }
+    {
+      const { q, calls, wait } = await gated({ sharedNow: item => !item.args.actorUid });
+      await q.accept('g', 'm-order-member', { prompt: 'm', actorUid: MEMBER, actorWorkspace: TENANT });
+      await wait(items => items[0]?.status === 'paused');
+      await q.accept('g', 'm-order-owner', { prompt: 'o' });
+      const items = await wait(items => items.find(m => m.id === 'm-order-owner')?.waiting);
+      const owner = items.find(m => m.id === 'm-order-owner');
+      // 今の動き（直さない）: 先頭の hostRemoved の保留が、後ろの持ち主の新しい送信を順序待ちで止める。画面の導線は共有ホストを ON にする前に決める
+      t.ok('outbox 順序待ち: 先頭に hostRemoved のメンバーの項目があると、後ろの持ち主の新しい送信は waiting.reason = order で止まり、始まらない',
+        items[0]?.held === 'hostRemoved' && owner?.status === 'queued' && owner?.waiting?.reason === 'order' && calls.start.length === 0, JSON.stringify({ items, calls }));
+    }
   }
 
   // ---- 6) 外されたとき: 非オーナーが始めた動いているターンだけを止める（台帳の部品）

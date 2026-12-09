@@ -1,8 +1,10 @@
 // Durable acceptance is separate from execution. A lost backend acknowledgement
 // is never retried automatically: the original may already have been consumed.
 import { t } from './i18n.mjs';
-import { sameActor } from './remote/shared-host.mjs';
-export function createMessageQueue({ store, active, start, changed, delivered, applyReserved = null, prepare = null, discard = null }) {
+import { actorFromArgs, sameActor } from './remote/shared-host.mjs';
+// shared(id, item): メンバーの項目（actor 付き）を始めてよいか＝そのワークスペースが今も共有中と確かめられるか。
+// prepare（worktree の切り出しなど）より前に聞き、確かめられなければ prepare へ進まず hostRemoved の保留にする。Plus は持ち込まない（server が渡す）
+export function createMessageQueue({ store, active, start, changed, delivered, applyReserved = null, prepare = null, discard = null, shared = null }) {
   const locks = new Map();
   const workers = new Map();
   const steering = new Map();
@@ -55,6 +57,14 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
       }
       let turn = await active(id, item);
       if (turn?.blocked) return setWait(id, turn.wait ?? { reason: 'turn' });
+      if (shared && actorFromArgs(item.args)) {
+        let ok = false;
+        try { ok = await shared(id, item); } catch { /* 確かめられない = 共有中とは言えない */ }
+        if (!ok) {
+          await update(id, item.id, { status: 'paused', held: 'hostRemoved', dispatch: null, error: null, connectorsError: null }, 'queued');
+          continue;
+        }
+      }
       let args = item.args;
       const snapshot = args.settings;
       if (snapshot) {
@@ -70,7 +80,9 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
             if (how === 'stop' || how === 'wait') return setWait(id, { reason: 'turn' });
           }
         } catch (e) {
-          if (await update(id, item.id, { status: 'failed', error: String(e.message ?? e), connectorsError: e?.connectorsError ?? null }, 'queued')) return;
+          // メンバーの項目は、失敗しても始めた人のもの（held を付け、持ち主のまとめ再開で actorUid を外して持ち主の項目にしない）
+          if (await update(id, item.id, { status: 'failed', ...(actorFromArgs(item.args) ? { held: 'hostRemoved' } : {}),
+            error: String(e.message ?? e), connectorsError: e?.connectorsError ?? null }, 'queued')) return;
           continue;
         }
       }
@@ -144,15 +156,16 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
             waits.set(id, { reason: 'turn' });
             return update(id, item.id, { status: 'queued', dispatch: null, error: null, connectorsError: null }, accepted && !starting ? 'sent' : starting && !accepted ? 'queued' : 'sending');
           }
-          if (outcome === 'paused') {
-            return update(id, item.id, { status: 'paused', dispatch: null, error: null, connectorsError: null }, accepted && !starting ? 'sent' : starting && !accepted ? 'queued' : 'sending');
+          // hostRemoved: メンバーの項目だが共有先から外れている（または共有中と確かめられない）。保留にし、始めた人以外の再開では戻さない
+          if (outcome === 'paused' || outcome === 'hostRemoved') {
+            return update(id, item.id, { status: 'paused', ...(outcome === 'hostRemoved' ? { held: 'hostRemoved' } : {}), dispatch: null, error: null, connectorsError: null }, accepted && !starting ? 'sent' : starting && !accepted ? 'queued' : 'sending');
           }
           if (outcome === 'undelivered' && starting && !accepted) {
             return update(id, item.id, { status: 'failed', error: t('queue.undelivered') }, 'queued');
           }
           if (outcome && outcome !== 'ok' && outcome !== 'cancelled') return pause(id);
         }, e => update(id, item.id, {
-          status: accepted ? 'unknown' : 'failed', error: String(e.message ?? e),
+          status: accepted ? 'unknown' : 'failed', ...(!accepted && actorFromArgs(item.args) ? { held: 'hostRemoved' } : {}), error: String(e.message ?? e),
           connectorsError: e?.connectorsError ?? null,
         }, accepted && !starting ? 'sent' : starting && !accepted ? 'queued' : 'sending')).finally(() => {
           ready();
@@ -295,7 +308,11 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
             item.status = 'sent';
             recovered.push(item);
           }
-          if (item.status === 'queued' && !steers && !keepQueued && !item.args.settings) item.status = 'paused';
+          if (item.status === 'queued' && !steers && !keepQueued && !item.args.settings) {
+            item.status = 'paused';
+            // メンバーの項目は、再起動で保留にしたあとも始めた人のもの（持ち主のまとめ再開で持ち主の項目にしない）
+            if (actorFromArgs(item.args)) item.held = 'hostRemoved';
+          }
         }
         await save(id, items);
         for (const item of recovered) {

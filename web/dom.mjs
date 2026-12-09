@@ -1,7 +1,7 @@
 // web/ 共通の小さな下請け。要素を作る定型と相対時刻の整形。
 // タイトル・状態名・パスはモデル由来なので、文字は必ず textContent で入れる（innerHTML は使わない）。
 
-import { fmt } from "./i18n.mjs";
+import { fmt, t } from "./i18n.mjs";
 
 export const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -45,9 +45,31 @@ export const relTime = (when) => fmt.relative(when);
 
 /** 「…」の絵（行・見出しの操作。右クリックのメニューと同じ中身を開くボタンに置く）。縦の 3 点（⋮。docs/design-system.md「「…」の形」） */
 export function dotsIcon() {
+  return glyph([5, 12, 19].map(cy => ({ cx: 12, cy, r: 1.2 })));
+}
+
+/** 24 角の絵。parts は部品の属性（d があれば path、無ければ circle） */
+function glyph(parts) {
   const svg = svgEl("svg", { class: "i", viewBox: "0 0 24 24", "aria-hidden": "true" });
-  for (const cy of [5, 12, 19]) svg.append(svgEl("circle", { cx: 12, cy, r: 1.2 }));
+  for (const attrs of parts) svg.append(svgEl(attrs.d ? "path" : "circle", attrs));
   return svg;
+}
+
+/** 絵だけのボタン（名前は aria-label、title は hover の説明） */
+function glyphButton(cls, label, title = label) {
+  const b = el("button", `btn btn-icon ${cls}`);
+  b.type = "button";
+  b.title = title;
+  b.setAttribute("aria-label", label);
+  return b;
+}
+
+/** ダイアログの右上の ✖（React の DialogClose と同じ見た目・名前。ui/components/Dialog.tsx）。cls に dialog-close-corner を足すと右上に寄る */
+export function dialogCloseButton(onClose, extraCls = "") {
+  const b = glyphButton(`dialog-close${extraCls ? ` ${extraCls}` : ""}`, t("dialog.close"), t("dialog.closeEsc"));
+  b.append(glyph([{ d: "m6 6 12 12M18 6 6 18" }]));
+  b.addEventListener("click", onClose);
+  return b;
 }
 
 /**
@@ -55,10 +77,7 @@ export function dotsIcon() {
  * open(x, y) はボタンの左下を渡す。行の上の押下（選択・開閉・ドラッグ）には伝えない
  */
 export function moreButton(cls, label, open) {
-  const b = el("button", `btn btn-icon more-btn ${cls}`);
-  b.type = "button";
-  b.title = label;
-  b.setAttribute("aria-label", label);
+  const b = glyphButton(`more-btn ${cls}`, label);
   b.setAttribute("aria-haspopup", "menu");
   b.draggable = false;
   b.append(dotsIcon());

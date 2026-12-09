@@ -1,6 +1,6 @@
 // チャンネルのメモ・設定（脇のチャンネルのメニューから。channels.update）。名前・目的・作業フォルダー・メンバー・ここでの決まり。
 // 追加・編集のシートと同じ白い <dialog>（docs/design-system.md「追加・編集のシート」）。メンバーは「一覧に載る bot」で、起こすには投稿の @ が要る。
-import { el } from '../dom.mjs';
+import { el, dialogCloseButton } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { createCwdField } from './cwd-field.mjs';
@@ -67,13 +67,11 @@ export function openChannelSettings({ host, channel, bots, returnTo }) {
   const error = el('p', 'cs-error');
   error.setAttribute('role', 'alert');
   const actions = el('div', 'cs-actions');
-  const cancel = el('button', 'btn btn-quiet', t('channels:feed.settings.cancel'));
-  cancel.type = 'button';
   const save = el('button', 'btn btn-primary', t('channels:feed.settings.save'));
   save.type = 'submit';
-  actions.append(cancel, save);
+  actions.append(save);
   form.append(error, actions);
-  dlg.append(form);
+  dlg.append(form, dialogCloseButton(() => close(), 'dialog-close-corner'));
   document.body.append(dlg);
 
   const close = () => { dlg.close(); };
@@ -84,7 +82,6 @@ export function openChannelSettings({ host, channel, bots, returnTo }) {
   });
   // Esc は、作業フォルダーの面が開いていればその面だけ閉じる（ダイアログは閉じない）
   dlg.addEventListener('cancel', (e) => { if (cwd?.popOpen()) { e.preventDefault(); cwd.closePop(true); } });
-  cancel.onclick = close;
 
   const run = async (fn) => {
     error.textContent = '';

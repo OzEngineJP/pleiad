@@ -1,5 +1,5 @@
 import { dismissPopup } from './dismiss-popup.mjs';
-import { el, svgEl } from './dom.mjs';
+import { dialogCloseButton, el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 
 /** Unknown context values never become an empty (0%) bar. */
@@ -57,9 +57,7 @@ export function createConversationSheet(title, opener) {
   const dialog = el('dialog', 'conversation-sheet');
   dialog.setAttribute('aria-label', title);
   const head = el('div', 'conversation-sheet-head');
-  const close = el('button', 'conversation-sheet-close', '×'); close.type = 'button';
-  close.setAttribute('aria-label', t('usage.header.close'));
-  close.onclick = () => dialog.close();
+  const close = dialogCloseButton(() => dialog.close(), 'conversation-sheet-close');
   head.append(el('strong', null, title), close);
   const body = el('div', 'conversation-sheet-body');
   dialog.append(head, body);

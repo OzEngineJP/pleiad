@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
-import { Dialog } from '../components/Dialog';
+import { Dialog, DialogClose } from '../components/Dialog';
 
 type Capture = { url: string; width: number; height: number; title: string; app?: string };
 
@@ -27,7 +27,7 @@ export function ComputerCaptureDialog({ captures, initialIndex, opener, close }:
         <span className="ttl">{capture.app && <><b>{capture.app}</b><span> · </span></>}<span>{description.join(' · ')}</span></span>
         <Button className="btn" data-act="prev" aria-label={t('timeline.computer.shot.prev')} disabled={index === 0} onClick={() => go(-1)}>←</Button>
         <Button className="btn" data-act="next" aria-label={t('timeline.computer.shot.next')} disabled={index === last} onClick={() => go(1)}>→</Button>
-        <Button className="btn" aria-label={t('timeline.computer.shot.close')} onClick={close}>✕</Button>
+        <DialogClose onClose={close} />
       </div>
       <div className="img"><CaptureImage key={index} capture={capture} /></div>
     </div>

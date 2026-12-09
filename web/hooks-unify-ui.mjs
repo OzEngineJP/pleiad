@@ -3,7 +3,7 @@
 //   - 渡せない理由（reasonText）・渡し方の 1 行（deliveryText）。文は hooks.reason.*・hooks.warn.*（「写す」でなく「渡す・実行する」の言い方）
 //   - Pleiad の登録の詳細（plyPeek）と追加・編集のシート（openPlyHookSheet）。登録は <data>/hooks.json で、エージェントの設定ファイルは書かない
 //   - 会話の右パネルの面（unifySessionBox）: 渡した hooks・止めたネイティブ・渡せなかったもの・漏れ
-import { el } from './dom.mjs';
+import { el, dialogCloseButton } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { HOOK_AGENTS, UNIFY_TARGETS, agentLabel, eventLabel } from './hooks-card.mjs';
 
@@ -84,14 +84,14 @@ export async function openPlyHookSheet({ cmd = undefined, request = cmd, hook = 
   document.querySelector('dialog.hk-sheet')?.remove();
   const dialog = el('dialog', 'mcp-sheet hk-sheet hk-ply-sheet');
   const form = el('form');
-  dialog.append(form);
+  dialog.append(form, dialogCloseButton(() => dialog.close(), 'dialog-close-corner'));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   const heading = el('h3', null, hook ? t('hooks.unify.sheetEdit') : t('hooks.unify.sheetAdd'));
   heading.tabIndex = -1;
   dialog.setAttribute('aria-label', heading.textContent);
   let full = hook;
-  if (hook) { try { full = await request('readPlyHook', { id: hook.id }); } catch (e) { form.append(heading, el('p', 'mcp-error', e.message), button(t('mcp.cancel'), 'btn', () => dialog.close())); dialog.showModal(); return; } }
+  if (hook) { try { full = await request('readPlyHook', { id: hook.id }); } catch (e) { form.append(heading, el('p', 'mcp-error', e.message)); dialog.showModal(); return; } }
   const scan = await request('scanHooks', { scope: 'user' }).catch(() => null);
   const events = scan?.events ?? {};
   const field = (text, control, ...notes) => { const box = el('div', 'mcp-field'), label = el('label', 'hk-label'); label.append(text, control); box.append(label, ...notes); return box; };
@@ -138,7 +138,7 @@ export async function openPlyHookSheet({ cmd = undefined, request = cmd, hook = 
   const error = el('p', 'mcp-error'); error.setAttribute('role', 'alert');
   const acts = el('div', 'mcp-acts');
   const go = button(t('hooks.unify.sheetReview'), 'btn btn-primary'); go.type = 'submit';
-  acts.append(button(t('mcp.cancel'), 'btn', () => dialog.close()), go);
+  acts.append(go);
   agent.onchange = () => { paintEvents(); paintOverrides(); };
   const parts = [heading, el('p', 'mcp-note', t('hooks.unify.sheetLead')), field(t('hooks.sheet.name'), name), field(t('hooks.unify.formLabel'), agent, el('p', 'mcp-note', t('hooks.unify.formNote'))),
     field(t('hooks.sheet.event'), event), field('matcher', matcher, el('p', 'mcp-note', t('hooks.unify.matcherNote'))), field(t('hooks.sheet.command'), command, el('p', 'mcp-note', t('hooks.sheet.commandNote'))),
@@ -195,7 +195,7 @@ export async function openPlyHookSheet({ cmd = undefined, request = cmd, hook = 
       catch (e) { status.textContent = e.message; save.disabled = false; }
     };
     const a = el('div', 'mcp-acts');
-    a.append(button(t('hooks.confirm.back'), 'btn', () => { form.replaceChildren(...parts); form.onsubmit = formSubmit; heading.focus(); }), button(t('mcp.cancel'), 'btn', () => dialog.close()), save);
+    a.append(button(t('hooks.confirm.back'), 'btn', () => { form.replaceChildren(...parts); form.onsubmit = formSubmit; heading.focus(); }), save);
     box.append(ackLabel, status, a);
     heading.focus();
   }

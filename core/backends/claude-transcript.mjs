@@ -164,28 +164,47 @@ export async function feedBufferLines(parser, buf, { offsets = true, sliceMs = T
  * 本物の message に戻す。戻した行のバイト数を返し、読めない・別の版に差し替わったときは -1
  * （呼び出し側はこの版をキャッシュせず、必要なら全部読み直す）。
  */
-export async function hydrateSlim(io, file, messages, slimIndex) {
+// 一度に読み直す行の数。圧縮の前の返答も返すようになって（stitchCompactions）数百行を戻すので、1 行ずつ待たずにまとめて読む
+const HYDRATE_PARALLEL = 16;
+/**
+ * done（蒸留した message -> { message, len }。解析器ごとの WeakMap）を渡すと、戻した行を覚え、次の選び直しでは読み直さない
+ * （ターンの終わりごとに transcript が伸びて選び直すとき、変わらない数百行を毎回ディスクから読み直さないため。
+ * 解析器を作り直す＝全部読み直しのときは WeakMap も新しくなる）。返す値は、戻した行のバイト数（覚えていた分も含む）
+ */
+export async function hydrateSlim(io, file, messages, slimIndex, done = null) {
   if (!slimIndex?.size || !Array.isArray(messages)) return 0;
   const need = [];
+  let bytes = 0;
   for (const m of messages) {
-    const pos = slimIndex.get(m?.message);
-    if (pos) need.push([m, pos]);
+    const slim = m?.message;
+    const pos = slimIndex.get(slim);
+    if (!pos) continue;
+    const kept = done?.get(slim);
+    if (kept && kept.uuid === m.uuid) { m.message = kept.message; bytes += kept.len; continue; }
+    need.push([m, pos, slim]);
   }
-  if (!need.length) return 0;
+  if (!need.length) return bytes;
   if (typeof io.open !== 'function') return -1;
   let handle;
   try { handle = await io.open(file, 'r'); } catch { return -1; }
   try {
-    let bytes = 0;
-    for (const [m, pos] of need) {
+    const readOne = async ([m, pos, slim]) => {
       const buf = Buffer.alloc(pos.len);
       const got = await handle.read(buf, 0, pos.len, pos.offset);
-      if (got.bytesRead !== pos.len) return -1;
+      if (got.bytesRead !== pos.len) return null;
       let row;
-      try { row = JSON.parse(buf.toString('utf8')); } catch { return -1; }
-      if (row?.uuid !== m.uuid || typeof row?.message !== 'object' || row.message === null) return -1;
-      m.message = row.message;
-      bytes += pos.len;
+      try { row = JSON.parse(buf.toString('utf8')); } catch { return null; }
+      if (row?.uuid !== m.uuid || typeof row?.message !== 'object' || row.message === null) return null;
+      return { m, slim, message: row.message, len: pos.len, uuid: m.uuid };
+    };
+    for (let i = 0; i < need.length; i += HYDRATE_PARALLEL) {
+      const read = await Promise.all(need.slice(i, i + HYDRATE_PARALLEL).map(readOne));
+      if (read.includes(null)) return -1;
+      for (const { m, slim, message, len, uuid } of read) {
+        m.message = message;
+        done?.set(slim, { message, len, uuid });
+        bytes += len;
+      }
     }
     return bytes;
   } finally {
@@ -210,6 +229,29 @@ export function slimLeak(entries) {
     }
   }
   return false;
+}
+
+/**
+ * 圧縮の区切り（compact_boundary）をまたいで親をつなぎ直す。
+ * SDK は、区切りの行（parentUuid が null）で鎖を終わらせ、圧縮の前の発言を返さない。長い 1 ターンの途中で自動圧縮が起きると、
+ * その前の返答は Pleiad の記録に写される前に読めなくなり、transcript が消える（cleanupPeriodDays）と二度と戻らない。
+ * 区切りの行は、圧縮の直前の行を logicalParentUuid に持つ。これを親に付け替え、SDK が保存分を付け替える印（preservedMessages・preservedSegment）は外す
+ * （印があると、SDK が要約の前後を並べ替える）。直前の行が transcript に無い・区切りより後ろの行のときは触らない（今までの読み方のまま）。
+ * 巻き戻しで捨てた枝は親の鎖に載らないので、つなぎ直しても戻ってこない。
+ */
+export function stitchCompactions(entries) {
+  if (!Array.isArray(entries)) return entries;
+  let index = null;
+  return entries.map((row, i) => {
+    if (row?.type !== 'system' || row.subtype !== 'compact_boundary' || !row.logicalParentUuid) return row;
+    if (!index) {
+      index = new Map();
+      entries.forEach((r, j) => { if (r?.uuid && !index.has(r.uuid)) index.set(r.uuid, j); });
+    }
+    if (!(index.get(row.logicalParentUuid) < i)) return row;
+    const { preservedMessages, preservedSegment, ...meta } = row.compactMetadata ?? {};
+    return { ...row, parentUuid: row.logicalParentUuid, compactMetadata: meta };
+  });
 }
 
 /** キャッシュする上限は「保持するメモリ」（蒸留した行＋戻した message の見積もりバイト数）。本文は保持しない。 */
@@ -306,7 +348,7 @@ export function createTranscriptReader({ projects, selectMessages, onUnreadable 
         const messages = await selectMessages(sessionId, entries.slice()).catch(() => null);
         timing?.('transcript.sdk', performance.now() - selecting);
         const hydrating = performance.now();
-        const hydrated = messages === null ? 0 : await hydrateSlim(io, file, messages, parser.slimIndex);
+        const hydrated = messages === null ? 0 : await hydrateSlim(io, file, messages, parser.slimIndex, parser.hydrated ??= new WeakMap());
         timing?.('transcript.hydrate', performance.now() - hydrating);
         if (hydrated < 0) { discard(file); return null; }   // 読み直し中に差し替わった → 読めなかった扱い
         if (messages !== null && slimLeak(messages)) {

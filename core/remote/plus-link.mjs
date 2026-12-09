@@ -108,6 +108,14 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
   const jtis = createJtiStore({ now });
   let authRetried = false;     // その取り直しをもう使ったか
   const requestTimes = [];     // 直近の承認の窓への申し込みの時刻（上限を数える）
+  let admitChain = Promise.resolve();   // 窓なしの許可（台数の確認から端末の記録まで）を 1 件ずつ通す列
+
+  /** 窓なしの許可は、台数を数えてから端末を記録するまでを 1 件ずつにする。同時に来た 2 台が、どちらも空きありと見て上限を超えないように。 */
+  function admitSerially(fn) {
+    const run = admitChain.then(fn, fn);
+    admitChain = run.catch(() => {});
+    return run;
+  }
 
   const wanted = () => Boolean(
     st.enabled && st.signedIn && st.accountStatus === 'plus' && st.connect && st.hostState === 'registered'
@@ -290,11 +298,15 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       // 共有ホストのメンバーの券: Plus が会員と共有を確かめてあるので、承認の窓を出さずに台数と 1 時間の数の上限の中で許可する。
       // 記録は shared:true・hostUid で残し、オーナーが一覧で見て取り消せる。オーナーの自動承認の設定（autoApprove）とは別
       if (member) {
-        const limited = await checkRequest({ publicKey, shared: true });
-        if (limited) return refuse(limited);
-        if (ws.readyState !== WebSocket.OPEN || !sameAccount() || ctx.isRevoked(publicKey)) return refuse('account');
-        requestTimes.push(now());
-        const { device } = await ctx.admitBrowser({ ...label, publicKey, plusUid: uid, shared: true, hostUid });
+        const admitted = await admitSerially(async () => {
+          const limited = await checkRequest({ publicKey, shared: true });
+          if (limited) return { refused: limited };
+          if (ws.readyState !== WebSocket.OPEN || !sameAccount() || ctx.isRevoked(publicKey)) return { refused: 'account' };
+          requestTimes.push(now());
+          return ctx.admitBrowser({ ...label, publicKey, plusUid: uid, shared: true, hostUid });
+        });
+        if (admitted.refused) return refuse(admitted.refused);
+        const { device } = admitted;
         clearTimeout(timer);
         send({ type: 'approved', deviceId: device.id, hostName });
         onAdmitted(device);
@@ -302,11 +314,15 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       }
       // クラウドのホストには承認の窓を見る人がいない。券の確かめを通ったブラウザーは、台数と 1 時間の数の上限の中でその場で許可する
       if (ctx.autoApprove?.(uid)) {
-        const limited = await checkRequest({ publicKey });
-        if (limited) return refuse(limited);
-        if (ws.readyState !== WebSocket.OPEN || uid !== st.uid || ctx.isRevoked(publicKey)) return refuse('account');
-        requestTimes.push(now());
-        const { device } = await ctx.admitBrowser({ ...label, publicKey, plusUid: uid });
+        const admitted = await admitSerially(async () => {
+          const limited = await checkRequest({ publicKey });
+          if (limited) return { refused: limited };
+          if (ws.readyState !== WebSocket.OPEN || uid !== st.uid || ctx.isRevoked(publicKey)) return { refused: 'account' };
+          requestTimes.push(now());
+          return ctx.admitBrowser({ ...label, publicKey, plusUid: uid });
+        });
+        if (admitted.refused) return refuse(admitted.refused);
+        const { device } = admitted;
         clearTimeout(timer);
         send({ type: 'approved', deviceId: device.id, hostName });
         onAdmitted(device);
@@ -338,10 +354,14 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       // スマホの券は、新しい端末の確認（Plus が直近のログインを確かめて載せる cloudConfirmed）を通った鍵だけ新しく結ぶ。
       // 許可済みの鍵は上の admitKnown で通っているので、ここに来るのは知らない鍵だけ
       if (phone && !cloudConfirmed) return refuse('approval');
-      const limited = await checkRequest({ publicKey });
-      if (limited) return refuse(limited);
-      requestTimes.push(now());
-      const { device, token } = await ctx.admit({ ...label, publicKey, plusUid: uid, approvedBy: 'host' });
+      const admitted = await admitSerially(async () => {
+        const limited = await checkRequest({ publicKey });
+        if (limited) return { refused: limited };
+        requestTimes.push(now());
+        return ctx.admit({ ...label, publicKey, plusUid: uid, approvedBy: 'host' });
+      });
+      if (admitted.refused) return refuse(admitted.refused);
+      const { device, token } = admitted;
       clearTimeout(timer);
       send({ type: 'approved', deviceId: device.id, token, hostName });
       closeWs(ws, 1000);

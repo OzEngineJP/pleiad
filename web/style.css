@@ -11,8 +11,9 @@
 .dialog-heading{display:flex;align-items:flex-start;gap:8px;margin-bottom:24px}
 .dialog-heading h2{margin:0;font-size:var(--fs-xl)}
 .onboarding-subtitle{margin:4px 0 0;font-size:var(--fs-s);color:var(--ink-weak)}
-/* 選んだ行は、脇の一覧と同じく「グレーの地から白へ持ち上がる」で表す（枠も輪も付けない） */
-.onboarding-agent-list{margin:16px 0 20px}
+/* ダイアログの中には灰色の地を敷かない（R59）。選んだ行だけ「選択の面」（--surface-sel）で表す（枠も輪も影も付けない） */
+.onboarding-agent-list{margin:16px 0 20px;padding:0;background:transparent}
+.onboarding-agent-list .arow.sel{background:var(--surface-sel);box-shadow:none}
 .onboarding-dialog.none .onboarding-agent-list{margin-bottom:0}
 .onboarding-dialog.none #onboardingError:empty{margin:0}
 /* 使えるエージェントがありません: 使えるものができたら、900ms 待ってから 240ms で薄れて閉じる */
@@ -22,17 +23,18 @@
 .dialog-heading>div{flex:1;min-width:0}
 .ob-links{display:flex;flex-wrap:wrap;gap:2px;margin:4px 0 0 -8px}
 .ob-links .btn{font-size:var(--fs-s);padding:3px 8px;color:var(--ink-blue)}
-.onboarding-auth:not(:empty){background:var(--surface-1);border-radius:var(--r-m);padding:10px 8px;margin-bottom:16px}
-/* 初回の案内の作業ディレクトリ（docs/design-system.md §10）。見出しは弱い字、行はエージェントの一覧と同じグレーの地に
+.onboarding-auth:not(:empty){padding:10px 8px;margin-bottom:16px}
+/* 初回の案内の作業ディレクトリ（docs/design-system.md §10）。見出しは弱い字、行は地を敷かずに、
    フォルダーのアイコン・等幅のフルパス（ホームなら弱い字の「ホーム」）・「フォルダーを選ぶ…」。簡易ブラウザーはその下に開く */
 .onboarding-cwd{margin:0 0 4px}
 .onboarding-cwd-label{padding:0 4px 6px;font-size:var(--fs-xs);color:var(--ink-weak);letter-spacing:.06em}
-.onboarding-cwd-row{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;border-radius:var(--r-m);background:var(--surface-0)}
+.onboarding-cwd-row{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px}
 .onboarding-cwd-row svg.i{flex:none;width:16px;height:16px;color:var(--ink-weak)}
 .onboarding-cwd-path{flex:1;min-width:0;font-family:var(--font-mono);font-size:var(--fs-s);overflow-wrap:anywhere}
 .onboarding-cwd-home{font-family:var(--font);font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap}
 .onboarding-cwd-row .btn{flex:none;font-size:var(--fs-s)}
 .onboarding-cwd-note{margin:6px 4px 0;font-size:var(--fs-s);color:var(--ink-weak)}
+.onboarding-browse{background:transparent;padding:0}
 .onboarding-browse .clistbox{display:flex;flex-direction:column;gap:1px}
 .onboarding-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:24px}
 #agentControls .head{margin-top:20px}
@@ -872,7 +874,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .src-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 8px}
 .src-tab{padding:4px 10px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);font-size:12px;cursor:pointer}
 .src-tab[aria-pressed=true]{background:var(--surface-2);color:var(--ink)}
-.src-body{margin:12px 0 0;padding:10px 14px;background:var(--surface-1);border-radius:var(--r-s);font:var(--fs-s)/1.7 var(--font-mono);color:var(--ink);
+.src-body{margin:12px 0 0;padding:0 16px;font:var(--fs-s)/1.7 var(--font-mono);color:var(--ink);
   white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;min-height:0}
 @media (max-width:700px){
   .src-dlg{margin:auto 0 0;width:100%;max-width:none;max-height:85dvh;border-radius:var(--r-l) var(--r-l) 0 0}
@@ -1911,7 +1913,8 @@ button.prow:disabled:hover{background:transparent}
 .fu-cur{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fu-paused{margin:6px 0 0}
 .fu-paused b{color:var(--ink-strong)}
-.fu-done{padding:8px;min-width:0}
+.fu-done{position:relative;padding:8px;min-width:0}
+.fu-done .fu-ok{padding-right:var(--hit)}
 .fu-ok{font-variant-numeric:tabular-nums}
 .fu-done .cnote{margin:4px 0}
 /* ---- 添付の出どころ（web/attach-menu.mjs）: 「この端末から / ホストから <ホスト名>」の見出しで分け、
@@ -1943,6 +1946,7 @@ button.prow:disabled:hover{background:transparent}
 .fu-drop{position:fixed;inset:0;margin:auto;height:fit-content;width:min(380px,calc(100vw - 32px));padding:14px 16px;border:0;border-radius:var(--r-m);
   background:var(--surface-paper);color:var(--ink);box-shadow:0 8px 28px var(--shadow)}
 .fu-drop::backdrop{background:var(--surface-veil)}
+.fu-drop .fu-q{padding-right:var(--hit)}
 .fu-drop .fu-sub{margin:4px 0 0}
 .fu-drop .fu-acts{justify-content:flex-start;padding:10px 0 0}
 /* 面の下の文字だけのボタン */

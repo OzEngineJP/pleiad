@@ -90,7 +90,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   const scrollToEnd = () => scrollFollow.scrollToEnd();
 
   /** 筋（左の縦の線）の置き直し。分岐を持たない役（子）も、枝の行が無い 1 本の線を引く（主と同じ線） */
-  function relayoutBranches() { if (!replaying) layoutBranchSpine(thread); }
+  function relayoutBranches() { if (!replaying) layoutBranchSpine(thread, hooks.historyBodies?.spine); }
   // 子の thread は client.mjs の見張りの外。高さが変わったら（画像・折り畳み・返答が伸びる）同じフレームの変化をまとめて置き直す
   // 右の欄の開閉で列の幅が動いている間は毎コマ変わるので置き直さず、止まった合図で 1 回置き直す（web/panel-moving.mjs）
   // 止まった瞬間にやり直す口は relayoutStill の 1 つだけ。実例を閉じるときに止まった合図の受け口も外す（dispose）

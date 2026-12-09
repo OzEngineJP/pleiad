@@ -90,12 +90,11 @@ export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { st
           </div>
         </>;
       case 'done':
-        return <><p>{t('conn.loggedInNote')}</p><div className="mp-actions"><Button type="button" className="btn" onClick={() => store.closeFlow(flow)}>{t('agentAccounts.close')}</Button></div></>;
+        return <p>{t('conn.loggedInNote')}</p>;
       case 'error':
         return <>
           <p className="mp-state">{flow.message || t('agentAccounts.flow.failed')}</p>
           <div className="mp-actions">
-            <Button type="button" className="btn" onClick={() => store.closeFlow(flow)}>{t('agentAccounts.close')}</Button>
             <Button type="button" className="btn" onClick={() => store.retryFlow()}>{t('agentAccounts.flow.retry')}</Button>
           </div>
         </>;
@@ -120,6 +119,9 @@ export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { st
       })}
     </div>
     <section ref={flowRef} className="mp-card" id="aaFlow" hidden={!flow} aria-live="polite">
+      {flow && (flow.phase === 'done' || flow.phase === 'error') ? <Button className="btn btn-icon dialog-close dialog-close-corner" aria-label={t('dialog.close')} title={t('dialog.closeEsc')} onClick={() => store.closeFlow(flow)}>
+        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+      </Button> : null}
       <h3 id="aaFlowTitle">{flow ? t('agentAccounts.flow.title', { name: flow.attempt.name }) : ''}</h3>
       <div id="aaFlowBody">{flow ? flowBody(flow) : null}</div>
     </section>

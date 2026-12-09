@@ -78,6 +78,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
   let badProofRetried = false;
   let tombstoned = null;      // 403 host_removed で断られた hostId（同じ鍵では戻れない。条件の見直しのたびに PUT を繰り返さない）
   let rechecking = null;
+  let reading = null;
   let recheckTimer = null;
   let v2Seen = false;         // api が同期の公開鍵を断った（v2 の api）。覚えの admission が古くても送らない
   let sharedSeen = null;      // 前に見た、共有している組織の tenantId（初回は null。差分から「外された」を知る）
@@ -268,6 +269,25 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     return rechecking;
   }
 
+  /**
+   * 共有先の一覧を確かめ直す（メンバーの実行を始める前の確かめ。再起動のあとは「外された」の記憶が無いので、
+   * 共有中と確かめられたものだけを通す）。登録済みなら recheck と同じ。起動直後など登録前は、登録を変えずに一覧だけ読む。
+   * 読めなかった・台帳に無いときは何も覚えない（呼び出し側は共有中と確かめられなかったものとして扱う）
+   */
+  function confirmWorkspaces() {
+    if (host.state === 'registered') return recheck();
+    if (reading) return reading;
+    reading = (async () => {
+      if (!eligible()) return;
+      const hostId = host.hostId ?? (await store.peekIdentity().catch(() => null))?.hostId ?? null;
+      if (!hostId) return;
+      const list = await session.client.request('GET', '/v1/hosts');
+      const mine = Array.isArray(list?.hosts) ? list.hosts.find(h => h?.hostId === hostId) : null;
+      if (mine) noteWorkspaces(sharedWorkspaceIds(mine));
+    })().catch(e => log(`plus host: workspaces read failed (${e?.code ?? 'error'})`)).finally(() => { reading = null; });
+    return reading;
+  }
+
   /** PATCH { name }（ホスト名が変わったとき。未登録なら次の登録で送る） */
   async function syncName() {
     const next = hostNameFor(hostName());
@@ -289,6 +309,7 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
   return {
     maybeRegister,
     recheck,
+    confirmWorkspaces,
     reregister,
     /** ホスト名・端末数の変更の通知（失敗は記録だけ。次の登録で帳尻が合う） */
     syncName: () => syncName().catch(e => log(`plus host: name patch failed (${e?.code ?? e})`)),

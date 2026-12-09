@@ -1,7 +1,7 @@
 // 設定のホストと端末まわり（web/remote-hosts.mjs の ほかの PC へ、web/plus-settings.mjs など）が使う DOM の部品。
 // 行・まとまりの見出し・詳しい画面・＋ の流れのダイアログ（アプリを入れる › つなぎ方 › つなぐ › 完了）。見え方は web/manage-panel.css の .rm-*。
 // 名前・コードは相手の端末から来るので、文字は必ず textContent で入れる（el / svgEl）。
-import { el, svgEl } from './dom.mjs';
+import { el, svgEl, dialogCloseButton } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { openExternalLink } from './link-open.mjs';
 
@@ -297,10 +297,10 @@ export function confirmCode(code) {
 export const STEP_KEYS = ['install', 'method', 'connect', 'done'];
 
 /**
- * ＋ の流れのダイアログ。どの段も下の並びは「やめる」|（空き）|「戻る」「次へ」で、閉じる段だけ（空き）|「戻る」「閉じる」。
+ * ＋ の流れのダイアログ。やめる・閉じるは右上の ✖（文字のボタンは置かない）。下の並びは（空き）|「戻る」「次へ」で、閉じる段は「戻る」だけ（完了の段は下の並びなし）。
  * 閉じる段は、完了の段（steps の 'done'）か、render で closing を渡した段（端末を追加 の つなぐ。待ちながら閉じられる）。
  * 中身は render で渡す。sig が前と同じなら作り直さない（状態の知らせのたびに打ち込み中の欄や居場所を崩さない）
- * @param onCancel やめる・Esc・閉じる
+ * @param onCancel ✖・Esc
  * @param steps    段の名前（settings.remote.wizard.steps.*）。端末を追加 は install・method・connect の 3 段（承認 2026-10-21）
  */
 export function createWizard({ id, onCancel, steps: stepKeys = STEP_KEYS }) {
@@ -316,9 +316,9 @@ export function createWizard({ id, onCancel, steps: stepKeys = STEP_KEYS }) {
    * @param o.title    「端末を追加」「PC を追加」
    * @param o.step     段の番号（0 から）
    * @param o.body     中身の要素の配列
-   * @param o.next     { label?, disabled?, onclick }。閉じる段では閉じる
+   * @param o.next     { label?, disabled?, onclick }。閉じる段で渡さなければ置かない
    * @param o.back     戻る（0 段目は場所だけ取って見せない。閉じる段では closing: true で渡した段だけ出す）
-   * @param o.closing  この段の下の並びを「戻る」「閉じる」にする（既定は 'done' の段だけ）
+   * @param o.closing  この段の下の並びを「戻る」だけにする（既定は 'done' の段だけ）
    * @param o.sig      中身の見え方を決める値。同じなら作り直さない（next.disabled は作り直さずに直す）
    */
   function render(o) {
@@ -348,10 +348,11 @@ export function createWizard({ id, onCancel, steps: stepKeys = STEP_KEYS }) {
     const body = el('div', 'rm-wiz-b');
     body.append(...o.body);
     const foot = el('div', 'rm-wiz-f');
-    const next = button(o.next?.label ?? (closing ? t('settings.remote.wizard.close') : t('settings.remote.wizard.next')),
-      closing && !o.next?.onclick ? onCancel : o.next?.onclick, 'btn btn-primary');
+    const next = button(o.next?.label ?? t('settings.remote.wizard.next'), o.next?.onclick, 'btn btn-primary');
     next.dataset.fk = 'next';
     next.disabled = Boolean(o.next?.disabled);
+    const x = dialogCloseButton(onCancel, 'dialog-close-corner');
+    x.dataset.fk = 'close';
     if (closing) {
       foot.append(el('span', 'rm-sp'));
       if (o.closing === true && o.back) {
@@ -359,20 +360,18 @@ export function createWizard({ id, onCancel, steps: stepKeys = STEP_KEYS }) {
         back.dataset.fk = 'back';
         foot.append(back);
       }
-      foot.append(next);
+      if (o.next?.onclick) foot.append(next);
     } else {
-      const cancel = button(t('settings.remote.wizard.cancel'), onCancel);
-      cancel.dataset.fk = 'cancel';
       const back = button(t('settings.remote.wizard.back'), o.back, 'btn btn-quiet');
       back.dataset.fk = 'back';
       if (o.step === 0 || !o.back) { back.classList.add('rm-hide'); back.tabIndex = -1; back.setAttribute('aria-hidden', 'true'); }
-      foot.append(cancel, el('span', 'rm-sp'), back, next);
+      foot.append(el('span', 'rm-sp'), back, next);
     }
-    dialog.replaceChildren(title, steps, body, foot);
+    dialog.replaceChildren(title, x, steps, body, ...(foot.querySelector('button') ? [foot] : []));
     if (!dialog.open) dialog.showModal();
     const again = focusKey && dialog.querySelector(`[data-fk="${focusKey}"]`);
-    // 居場所は前と同じ部品へ。無ければ最初の入力欄、それも無ければ「次へ」（押せなければ「やめる」）
-    (again && !again.disabled ? again : body.querySelector('input:not([disabled])') ?? (next.disabled ? foot.querySelector('[data-fk=cancel]') : next) ?? next)?.focus();
+    // 居場所は前と同じ部品へ。無ければ最初の入力欄、それも無ければ「次へ」（押せなければ ✖）
+    (again && !again.disabled ? again : body.querySelector('input:not([disabled])') ?? (next.isConnected && !next.disabled ? next : x))?.focus();
     return true;
   }
   function close() { sig = null; if (dialog.open) dialog.close(); }
