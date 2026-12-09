@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
+import { useExchangeMotion, useShownMotion } from '../components/useShownMotion';
 import { ToolIcon } from './ToolIcon';
 
 export type FilePreviewPaneActions = {
@@ -64,18 +65,25 @@ export function FilePreviewPane({ actions, translate: t, layout, size, text }: {
   size?: FilePreviewPaneSize;
   text?: FilePreviewPaneText;
 }) {
+  const kind = useShownMotion<HTMLSpanElement>(Boolean(layout?.kind), { kind: 'fast' });
+  const toolbar = useShownMotion<HTMLDivElement>(Boolean(layout?.toolbarVisible));
+  const views = useShownMotion<HTMLDivElement>(Boolean(layout?.views), { kind: 'fast' });
+  const note = useShownMotion<HTMLDivElement>(Boolean(text?.note));
+  const tree = useShownMotion<HTMLDivElement>(Boolean(layout?.treeVisible));
+  const [content, browserContent] = useExchangeMotion<HTMLDivElement, HTMLDivElement>(!layout?.browser);
+  const foot = useShownMotion<HTMLElement>(Boolean(layout?.footerVisible));
   return <>
     <div className="file-preview-resize" tabIndex={0} role="separator" aria-label={t('filePreview.width')}
       aria-orientation="vertical" aria-valuemin={30} aria-valuemax={65} />
     <header className="file-preview-head">
       <div className="file-preview-title">
-        <h2><PreviewTitle title={text?.title} /><span className="file-preview-kind" hidden={!layout?.kind}>{layout?.kind}</span></h2>
+        <h2><PreviewTitle title={text?.title} /><span className="file-preview-kind" ref={kind}>{layout?.kind}</span></h2>
         <div className="file-preview-path">{text?.subtitle}</div>
       </div>
       <div className="file-preview-actions" />
     </header>
-    <div className="file-preview-toolbar" hidden={!layout?.toolbarVisible}>
-      <div className="file-preview-switch" aria-label={t('filePreview.viewMode')} hidden={!layout?.views}>
+    <div className="file-preview-toolbar" ref={toolbar}>
+      <div className="file-preview-switch" aria-label={t('filePreview.viewMode')} ref={views}>
         <Button className="btn" data-file-control="rendered" onClick={() => actions.view(false)}>{t('filePreview.preview')}</Button>
         <Button className="btn" data-file-control="original" onClick={() => actions.view(true)}>{t('filePreview.original')}</Button>
       </div>
@@ -85,9 +93,9 @@ export function FilePreviewPane({ actions, translate: t, layout, size, text }: {
       <Input readOnly aria-label={t('filePreview.fullPath')} />
       <PreviewIconButton icon="copy" label={t('filePreview.copyPath')} data-file-control="copy" onClick={actions.copyPath} />
     </div>
-    <div className="file-preview-note" role="status" hidden={!text?.note}>{text?.note}</div>
+    <div className="file-preview-note" role="status" ref={note}>{text?.note}</div>
     <div className="file-preview-body-layout">
-      <div className="file-preview-tree-pane collapsed" hidden={!layout?.treeVisible}>
+      <div className="file-preview-tree-pane collapsed" ref={tree}>
         <div className="file-preview-tree-header">
           <span>{t('filePreview.explorer')}</span>
           <div className="file-preview-tree-tools">
@@ -97,10 +105,10 @@ export function FilePreviewPane({ actions, translate: t, layout, size, text }: {
         </div>
         <div className="tree file-preview-tree" />
       </div>
-      <div className="file-preview-content" aria-label={t('filePreview.contents')} tabIndex={0} hidden={layout?.browser} />
-      <div className="file-preview-content file-preview-browser-content" hidden={!layout?.browser} />
+      <div className="file-preview-content" aria-label={t('filePreview.contents')} tabIndex={0} ref={content} />
+      <div className="file-preview-content file-preview-browser-content" ref={browserContent} />
     </div>
-    <footer className="file-preview-foot" hidden={!layout?.footerVisible}><span role="status" title={text?.statusTitle}>{text?.status}</span><div className="file-preview-foot-actions" /></footer>
+    <footer className="file-preview-foot" ref={foot}><span role="status" title={text?.statusTitle}>{text?.status}</span><div className="file-preview-foot-actions" /></footer>
     <div hidden>
       <PreviewIconButton icon="folder" label={t('filePreview.tree')} data-file-control="tree" aria-expanded={false} onClick={actions.toggleTree} />
       <PreviewIconButton icon="more" label={t('files.currentActions')} data-file-control="more" aria-haspopup="menu" onClick={actions.more} />

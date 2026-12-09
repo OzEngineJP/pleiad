@@ -1,8 +1,8 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 711,
+  "total": 683,
   "byKind": {
-    "hidden": 600,
+    "hidden": 572,
     "display": 19,
     "dialog": 40,
     "animate": 17,
@@ -468,42 +468,6 @@
       "hidden": 2
     },
     "web/ui/read-only-pages/entry.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/BrowserOverview.tsx": {
-      "hidden": 2
-    },
-    "web/ui/side-tools/BrowserPageStatus.tsx": {
-      "hidden": 3
-    },
-    "web/ui/side-tools/ChromeSurface.tsx": {
-      "hidden": 7
-    },
-    "web/ui/side-tools/ContextInstructions.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/FilePreviewContent.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/FilePreviewPane.tsx": {
-      "hidden": 8
-    },
-    "web/ui/side-tools/FileTreeRow.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/PendingAttachment.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/PhoneInputSheet.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/PreviewConfirmationNotice.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/conversation-panels.mjs": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/filePresentation.tsx": {
       "hidden": 1
     },
     "web/ui/workspace-pages/database/Reorder.tsx": {

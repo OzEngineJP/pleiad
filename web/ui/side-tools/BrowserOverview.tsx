@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { tabFavicon } from '../../browser-icon-paths.mjs';
 import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
+import { useShownMotion, useShownMotionOf } from '../components/useShownMotion';
 import { BrowserIcon } from './BrowserIcon';
 import type { SideToolsTranslation } from './translations';
 
@@ -30,9 +31,10 @@ function ConversationPicker({ picker, visible, running }: BrowserOverviewProps['
     setMounted(picker);
     return () => { picker.remove(); setMounted(null); };
   }, [picker]);
-  useLayoutEffect(() => { picker.hidden = !visible; }, [picker, visible]);
+  useShownMotionOf(picker, visible);
+  useShownMotion<HTMLSpanElement>(visible, { ref: host });
   return <>
-    <span ref={host} style={{ display: 'contents' }} hidden={!visible} />
+    <span ref={host} style={{ display: 'contents' }} />
     {mounted && running ? createPortal(<RunningMark />, mounted) : null}
   </>;
 }
