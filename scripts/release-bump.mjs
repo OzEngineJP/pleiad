@@ -156,7 +156,7 @@ export function checkNotes(text, version, today) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-const EXPECTED_FILES = (version) => ['package.json', 'package-lock.json', `releases/${version}.json`, 'web/release-info.json'];
+const EXPECTED_FILES = (version) => ['package.json', 'package-lock.json', `releases/${version}.json`, 'web/release-info.json', 'web/release-info-full.json'];
 
 /**
  * 版上げの本体。--from で main を動かしたあと、0 以外で終わる（前提の失敗・雛形を置いて止まる・書いた後の失敗・例外）ときは、
@@ -397,7 +397,7 @@ async function bump(argv, { root = path.resolve(path.dirname(fileURLToPath(impor
   }
 
   // ---- 書く ----
-  const tracked = ['package.json', 'package-lock.json', 'web/release-info.json'];
+  const tracked = ['package.json', 'package-lock.json', 'web/release-info.json', 'web/release-info-full.json'];
   const rollback = () => {
     git(['checkout', '--', ...tracked], { allowFail: true });
     if (importNotes) fs.rmSync(notesPath, { force: true });

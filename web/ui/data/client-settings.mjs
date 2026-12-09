@@ -13,6 +13,10 @@ import { openExternalLink, desktopHost } from '../../link-open.mjs';
 import { notify } from '../../file-actions.mjs';
 import { createRoutingModelsOf } from '../../composer-vocab.mjs';
 
+// Vite が静的に拾って generated/ に写さないよう、URL の文字列は変数に置く。ui/data/ からも generated/assets/ からも ../../ が web/ の根を指す
+const releaseInfoPath = '../../release-info.json';
+const fullReleaseInfoPath = '../../release-info-full.json';
+
 export function bindAuthenticationSettingsButton(element, closePops, openSettings) {
   element.onclick = event => {
     event.stopPropagation();
@@ -177,7 +181,8 @@ export function createClientSettings(dependencies) {
     autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
     memorySettings = { power: deviceSettings.general };
     dependencies.updatesUi = createUpdateSettings({
-      desktop: window.plyDesktop, remote: Boolean(window.plyRemote), releaseInfoUrl: new URL('../../release-info.json', import.meta.url),
+      desktop: window.plyDesktop, remote: Boolean(window.plyRemote),
+      releaseInfoUrl: new URL(releaseInfoPath, import.meta.url), fullReleaseInfoUrl: new URL(fullReleaseInfoPath, import.meta.url),
       open: () => {
         if ($('onboardingDialog').open) $('onboardingDialog').close();
         onboarding.open('updates');

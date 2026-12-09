@@ -142,9 +142,10 @@ export default async function (t) {
       const full = await request(server.port, '/static-bundle', { headers: auth });
       const hostBundle = decodeBundle(full.body);
       const clientFile = await fs.readFile(path.join(ROOT, 'web', 'client.mjs'));
+      const generatedClientFile = await fs.readFile(path.join(ROOT, 'web', 'generated', 'client.mjs'));
       t.ok('200 で束が返り、key の見出しと中身（client.mjs・辞書・i18next・版を埋めた index.html）が合う',
         full.status === 200 && full.headers['x-pleiad-bundle-key'] === hostBundle.key && !full.headers['content-encoding']
-        && hostBundle.files.get('/client.mjs').body.equals(clientFile) && hostBundle.files.has('/locales/ja/ui.json') && hostBundle.files.has('/vendor/i18next.mjs')
+        && hostBundle.files.get('/generated/client.mjs').body.equals(generatedClientFile) && hostBundle.files.has('/locales/ja/ui.json') && hostBundle.files.has('/vendor/i18next.mjs')
         && /<meta name="pleiad-build" content="[^"]+">/.test(hostBundle.files.get('/index.html').body.toString()), `${full.status} ${full.body.length}`);
       const gzipped = await request(server.port, '/static-bundle', { headers: { ...auth, 'accept-encoding': 'gzip, deflate' } });
       t.ok('accept-encoding に gzip があれば /bulk/ と同じく content-encoding: gzip で縮めて返し、戻すと同じ束',
@@ -188,21 +189,21 @@ export default async function (t) {
       const saved = path.join(deviceDir, 'static', `${hostId}.bin`);
       t.ok('束は端末の置き場にホストごとに保存される', decodeBundle(await fs.readFile(saved)).key === hostBundle.key);
       const cookie = `pleiad_remote_token=${encodeURIComponent(proxy.token)}`;
-      const asset = await request(proxy.port, '/client.mjs', { headers: { cookie } });
+      const asset = await request(proxy.port, '/generated/client.mjs', { headers: { cookie } });
       const dict = await request(proxy.port, '/locales/ja/ui.json', { headers: { cookie } });
-      const head = await request(proxy.port, '/client.mjs', { method: 'HEAD', headers: { cookie } });
+      const head = await request(proxy.port, '/generated/client.mjs', { method: 'HEAD', headers: { cookie } });
       t.ok('読み込みの後の静的ファイル（js・辞書・HEAD）はホストへ流さず端末から返す',
-        seen.length === 1 && asset.status === 200 && asset.body.equals(clientFile) && asset.headers['content-type'] === 'text/javascript; charset=utf-8'
+        seen.length === 1 && asset.status === 200 && asset.body.equals(generatedClientFile) && asset.headers['content-type'] === 'text/javascript; charset=utf-8'
         && dict.status === 200 && dict.headers['content-type'] === 'application/json; charset=utf-8' && head.status === 200 && head.body.length === 0
-        && Number(head.headers['content-length']) === clientFile.length && !asset.headers['set-cookie'], JSON.stringify(seen));
+        && Number(head.headers['content-length']) === generatedClientFile.length && !asset.headers['set-cookie'], JSON.stringify(seen));
       const styles = [...root.body.toString().matchAll(/href="(\/generated\/[^" ]+\.css)"/g)].map(match => match[1]);
       const assets = ['/generated/react.mjs', '/generated/store.mjs', ...styles];
       const fromDevice = await Promise.all(assets.map(file => request(proxy.port, file, { headers: { cookie } })));
       t.ok('React の入口と CSS も保存した束から端末が配る', styles.length > 0 && seen.length === 1 &&
         fromDevice.every((response, i) => response.status === 200 && hostBundle.files.has(assets[i]) &&
           response.body.equals(hostBundle.files.get(assets[i]).body)));
-      const noCookie = await request(proxy.port, '/client.mjs');
-      const badCookie = await request(proxy.port, '/client.mjs', { headers: { cookie: 'pleiad_remote_token=wrong' } });
+      const noCookie = await request(proxy.port, '/generated/client.mjs');
+      const badCookie = await request(proxy.port, '/generated/client.mjs', { headers: { cookie: 'pleiad_remote_token=wrong' } });
       t.ok('端末から配るものもプロキシのトークンが無い・違えば 401', noCookie.status === 401 && badCookie.status === 401 && seen.length === 1);
       const withQuery = await request(proxy.port, '/client.mjs?v=2', { headers: { cookie } });
       const preview = await request(proxy.port, '/file-preview?path=x', { headers: { cookie } });

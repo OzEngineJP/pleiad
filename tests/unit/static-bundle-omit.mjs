@@ -158,8 +158,9 @@ export default async function (t) {
     for (const f of inBundle) {
       if (!/\.(?:mjs|js|html|css)$/.test(f.path)) continue;
       for (const target of referenceTargets(f.path, f.body)) {
-        // 配る範囲（publishedWebFile）の外のもの（web/ui の開発用ソースなど。型だけの参照・コメント）と、図が要るときだけ取る Mermaid は、束に無くてよい
-        if (paths.has(target) || target.startsWith('/vendor/mermaid/') || !NAME_RE.test(path.posix.basename(target)) || !publishedWebFile(target.slice(1))) continue;
+        // 配る範囲（publishedWebFile）の外のもの（web/ui の開発用ソースなど。型だけの参照・コメント）、図が要るときだけ取る Mermaid、
+        // 設定を開いたときだけ取る全部のリリースノートは、束に無くてよい
+        if (paths.has(target) || target.startsWith('/vendor/mermaid/') || target === '/release-info-full.json' || !NAME_RE.test(path.posix.basename(target)) || !publishedWebFile(target.slice(1))) continue;
         const onDisk = await fs.stat(path.join(ROOT, 'web', ...target.slice(1).split('/'))).then(s => s.isFile(), () => false);
         if (onDisk) broken.push(`${f.path} → ${target}`);
       }
