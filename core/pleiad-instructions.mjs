@@ -200,6 +200,8 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('toggleAgent'), id: z.string(), agent: z.enum(AGENTS), on: z.boolean() }).strict(),
   z.object({ action: z.literal('delete'), id: z.string() }).strict(),
   z.object({ action: z.literal('reset'), id: z.string() }).strict(),
+  // revert は、その層の上書きを外して上の層（この PC ならアカウント、アカウントなら既定）を受け継ぐ
+  z.object({ action: z.literal('revert'), id: z.string() }).strict(),
   z.object({ action: z.literal('order'), ids: z.array(z.string()).max(MAX_ITEMS) }).strict(),
 ]);
 
@@ -271,6 +273,10 @@ export function changePlyInstructions(list, args, locale) {
     if (!isBuiltin(a.id)) throw new Error(t('plyInstructions.notFound'));
     const i = at(a.id);
     next[i] = { id: next[i].id, on: next[i].on, ...keptMarks(next[i]) };
+  } else if (a.action === 'revert') {
+    // 1 つの層だけの並びでは、上は既定。内容・入り切り・渡す場所をすべて既定に戻す
+    if (!isBuiltin(a.id)) throw new Error(t('plyInstructions.notFound'));
+    next[at(a.id)] = { id: a.id, on: true };
   } else {
     const ids = a.ids.filter(id => id !== LINKED);
     if (ids.length !== next.length || new Set(ids).size !== ids.length || ids.some(id => !next.some(item => item.id === id))) throw new Error(t('plyInstructions.invalid'));
@@ -307,6 +313,20 @@ export function normalizeAccountInstructions(raw) {
   return out;
 }
 
+const hasOwnValue = item => CONTENT_FIELDS.some(f => item[f] !== undefined) || item.places !== undefined;
+/** アカウントの層が既定の項目を既定から変えているか（自分で足した項目は項目そのものなので変えたことにしない） */
+const accountChanged = a => Boolean(a) && isBuiltin(a.id) && (hasOwnValue(a) || a.on === false);
+/**
+ * この PC の層が、上の値（アカウントの層、無ければ既定）から変えているか。この PC だけの自分で足した項目は項目そのものなので変えたことにしない。
+ * 既定の項目の入り切りは、選んだ印（pin）があるか、上と違う切のとき。アカウントの項目の札は、欄を持つか入り切りが違うとき
+ */
+const hostChanged = (h, a) => {
+  if (!h) return false;
+  if (isBuiltin(h.id)) return hasOwnValue(h) || h.pin === true || (h.on === false && (a?.on ?? true) !== false);
+  if (!a) return false;
+  return hasOwnValue(h) || (h.on ?? true) !== (a.on ?? true);
+};
+
 /** 層を重ねた今の項目の並び（保存と同じ形に layer を足す）。host は keepStubs で読んだこの PC の層、account は normalizeAccountInstructions の結果 */
 export function layerInstructions(host, account) {
   const acc = new Map(account.map(i => [i.id, i]));
@@ -321,7 +341,8 @@ export function layerInstructions(host, account) {
     if (h && (!a || h.on === false || h.pin === true || !isBuiltin(h.id))) { item.on = h.on; from.on = 'host'; }
     else { item.on = a?.on ?? h?.on ?? true; from.on = a?.on !== undefined ? 'account' : 'default'; }
     // accountOn は、この PC の上書きを除いたアカウントの層の入り切り（画面のアカウントの範囲のスイッチ用）。アカウントの層に行が無ければ null
-    item.layer = { account: Boolean(a), host: Boolean(h), accountOn: a ? (a.on ?? true) : null, from };
+    // changed は、その層で上の値（アカウント・既定）から変えているか（画面の ↺ を出すか。アカウントは「既定に戻す」、この PC は「アカウントの値に戻す」）
+    item.layer = { account: Boolean(a), host: Boolean(h), accountOn: a ? (a.on ?? true) : null, from, changed: { account: accountChanged(a), host: hostChanged(h, a) } };
     return item;
   };
   const accountUser = account.filter(i => !isBuiltin(i.id));
@@ -406,6 +427,15 @@ export function changeHostInstructions(host, account, args, locale) {
     const at = list.findIndex(i => i.id === id);
     if (at >= 0 && isStub(list[at])) { list.splice(at, 1); return list; }
   }
+  if (args?.action === 'revert') {
+    // この PC の上書きを外して、アカウントの層（無ければ既定）を受け継ぐ。既定の項目は何も選んでいない形に、アカウントの項目は札を外す
+    if (!actionSchema.safeParse(args).success) throw new Error(t('plyInstructions.invalid'));
+    const at = list.findIndex(i => i.id === id);
+    if (isBuiltin(id)) { if (at >= 0) list[at] = { id, on: true }; return list; }
+    if (!accItem) throw new Error(t('plyInstructions.notFound'));
+    if (at >= 0) list.splice(at, 1);
+    return list;
+  }
   if (args?.action === 'order') {
     const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));
     a = { ...args, ids: [...new Set([...ids, ...list.map(i => i.id)])] };
@@ -425,7 +455,8 @@ export function changeAccountInstructions(account, args, locale) {
   const list = account.map(item => ({ ...item, on: item.on !== false }));
   for (const item of defaults()) if (!list.some(i => i.id === item.id)) list.push({ ...item });
   const id = typeof args?.id === 'string' ? args.id : null;
-  if (args?.action === 'reset' && id && isBuiltin(id)) return account.filter(i => i.id !== id);
+  // アカウントの層の上は既定。revert も reset と同じく項目ごと外す
+  if ((args?.action === 'reset' || args?.action === 'revert') && id && isBuiltin(id)) return account.filter(i => i.id !== id);
   let a = args;
   if (args?.action === 'order') {
     const ids = (Array.isArray(args.ids) ? args.ids : []).filter(x => list.some(i => i.id === x));

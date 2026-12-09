@@ -1815,7 +1815,7 @@
       },
       "setPlyInstructions": {
         "summary": "Change one of Pleiad's instructions. It changes how agents behave, so the user must approve.",
-        "action": "save (add or change), toggle, toggleAgent (per agent), delete (your own items), reset (default items), order, places or move (move between layers; a person does this on the screen, agents can't use it).",
+        "action": "save (add or change), toggle, toggleAgent (per agent), delete (your own items), reset (default items), revert (drop this layer's override and inherit the layer above: the account for host, the default for account), order, places or move (move between layers; a person does this on the screen, agents can't use it).",
         "to": "The layer to move to (move): account or host.",
         "leaveAccount": "Set when the person confirmed moving the item from the account to this PC, which removes it from the other PCs (move with to=host; without it the move is refused with LEAVES_ACCOUNT and nothing changes).",
         "id": "The item id (omit on save to add).",
@@ -1888,9 +1888,9 @@
         "on": "true to turn on, false to turn off."
       },
       "revertDocRows": {
-        "summary": "Return instruction or Skill rows changed in a folder to the inherited setting (the parent folder or global). Reverting can deliver items that were off again, so the user must approve.",
+        "summary": "Return instruction or Skill rows changed in a folder to the inherited setting (the parent folder or global), or rows changed on this PC to the default. Reverting can deliver items that were off again, so the user must approve.",
         "keys": "Item keys to revert (__workspace__, skill:<name>, file:<path>).",
-        "place": "Folder path."
+        "place": "Folder path, or default for this PC (back to how things work without Pleiad's table)."
       },
       "scopes": {
         "summary": "Folders in Settings › Plugins: for each saved folder, whether it exists, its parent folder and how many settings it changes (per kind)."

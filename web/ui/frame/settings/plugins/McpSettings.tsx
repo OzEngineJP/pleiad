@@ -7,6 +7,7 @@ import {
   type PluginsSource, type SwitchNext, type SwitchState,
 } from './shared';
 import { Button } from '../../../components/Button';
+import { scopedReset } from '../../../patterns/SettingRow';
 import { Input } from '../../../components/Input';
 import { ChoiceButton } from './controls';
 import { ConnectorAccounts, type ConnectorAccount } from './ConnectorAccounts';
@@ -272,7 +273,10 @@ export function McpSettings({ source }: { source: PluginsSource }) {
                     ? <span className="nm">{row.name}</span>
                     : <Button className="cx-tog nm" aria-expanded={isOpen} onClick={() => toggleOpen(row.name)}>{row.name}</Button>}
                   {own && <OriginMarks row={row} />}
-                  {changedHere && <ChangedMark name={row.name} parentName={parentFrom ? baseName(parentFrom) : null} onRevert={() => revert(row)} />}
+                  {changedHere && <ChangedMark reset={scopedReset({
+                    changed: true, scope: place.scope, scopes: place.scopes, name: row.name,
+                    parentName: parentFrom ? baseName(parentFrom) : undefined, onReset: () => revert(row),
+                  })} />}
                 </span>
                 {row.kind === 'plugin' && <span className="p">{t('mcp.matrix.pluginNote', { plugin: row.plugin })}</span>}
                 {row.kind === 'connector' && row.needsAuth && <span className="p"><span className="cx-strong">{t('mcp.state.signedOut')}</span></span>}

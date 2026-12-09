@@ -7689,6 +7689,23 @@ function docRowMarks({ kind, entries, rawConfig, docAgents, matrixCwd, home, dev
 }
 
 /**
+ * この PC（全体）の段で、Pleiad の表が既定から変えた行の key。既定は表（context-agents.json の defaults[kind]）が無いときの動き
+ * （旧い設定か、エージェントそれぞれの設定）。表は初めて触ったときに全部の行の基準を写すので、保存の有無ではなく行の見かけで比べる
+ */
+function docDefaultChanges({ kind, entries, rawConfig, docAgents, home, devinImportsStopped, matrix }) {
+  if (!docAgents.defaults?.[kind]) return new Set();
+  const without = structuredClone(docAgents);
+  delete without.defaults[kind];
+  const base = buildDocMatrix({ kind, entries, legacyConfig: rawConfig, docAgentsConfig: without, cwd: null, home, devinImportsStopped });
+  const rowOf = (m, key) => (key === WORKSPACE_SUMMARY_KEY ? m.summaryRow : m.byKey.get(key));
+  const changed = new Set();
+  for (const key of [WORKSPACE_SUMMARY_KEY, ...matrix.rows.map((r) => r.key)]) {
+    if (docRowSig(matrix.agents, rowOf(matrix, key)) !== docRowSig(matrix.agents, rowOf(base, key))) changed.add(key);
+  }
+  return changed;
+}
+
+/**
  * 場所の表（context-agents.json の places[pk][kind]）から、消しても見かけが変わらない規則を消す。全部消えたら場所の種類ごと消す。
  * 触ったときに写した基準が残ると、全体の設定を変えても下の場所へ届かない（受け継ぐ値と同じ上書きは持たない）。
  * まとめの行（__workspace__）は、作業場所の行すべての見かけが変わらないときだけ消す。表に出ていない名前の規則は残す
@@ -8035,7 +8052,9 @@ const opsContext = {
         }
       }
     }
-    const markOf = (key) => ({ changedHere: marks.here.has(key), ruleFrom: marks.from.get(key) ?? null, elsewhere: elsewhere.get(key) ?? [] });
+    // この PC の段では、既定（表が無いときの動き）から変えた行を「ここで変えた」にする（↺ で既定に戻せる行）。変えた数（changes）には足さない
+    const here = pk ? marks.here : docDefaultChanges({ kind, entries: scan.entries, rawConfig, docAgents, home: scan.home, devinImportsStopped, matrix });
+    const markOf = (key) => ({ changedHere: here.has(key), ruleFrom: marks.from.get(key) ?? null, elsewhere: elsewhere.get(key) ?? [] });
     return {
       kind, cwd: scan.cwd, home: scan.home, root: scan.root,
       touched: matrix.touched, agentsPlace: matrix.agentsPlace, legacyPlace: matrix.legacyPlace,
@@ -8081,12 +8100,39 @@ const opsContext = {
     settingsChanged(['context.default'], actor);
     return { ok: true, defaults: nextCfg.config.defaults, pruned: nextCfg.pruned, ...(where ? { place: where } : {}) };
   },
-  // 場所の行を受け継ぐ値へ戻す（「戻す」）。表の規則を消し、消して見かけが変わる名前は受け継ぐ規則を写す。Skills の選んだ写し（prefer）も戻す
+  // 場所の行を受け継ぐ値へ戻す（「戻す」）。表の規則を消し、消して見かけが変わる名前は受け継ぐ規則を写す。Skills の選んだ写し（prefer）も戻す。
+  // place が 'default' なら、この PC（全体）の段の行を既定（表が無いときの動き）へ戻す
   revertDocRows: async ({ kind, keys, place } = {}, actor) => {
     if (!DOC_KINDS.includes(kind)) throw new OpError('INVALID', t('context.settings.unknownKind'));
     const list = [...new Set(Array.isArray(keys) ? keys : [])];
     if (!list.length) throw new OpError('INVALID', t('context.settings.docTargetRequired'));
-    if (!place || place === 'default') throw new OpError('INVALID', t('context.settings.placeRequired'));
+    if (!place) throw new OpError('INVALID', t('context.settings.placeRequired'));
+    if (place === 'default') {
+      // この PC（全体）の段: 表の規則を消して既定（表が無いときの動き）へ。消しても見かけが既定に戻らない名前は、既定の見かけの規則を写す
+      const { scan, devinImportsStopped } = await docScanContext({ kind, place: 'default' });
+      await contextAgents.mutate(async (cfg) => {
+        const holder = cfg.defaults?.[kind];
+        if (!holder) return cfg;
+        const legacyConfig = await contextSettings.read();
+        const build = (c) => buildDocMatrix({ kind, entries: scan.entries, legacyConfig, docAgentsConfig: c, cwd: null, home: scan.home, devinImportsStopped });
+        const without = structuredClone(cfg);
+        delete without.defaults[kind];
+        const base = build(without);
+        const rowOf = (m, k) => (k === WORKSPACE_SUMMARY_KEY ? m.summaryRow : m.byKey.get(k));
+        for (const k of list) delete holder.agents[k];
+        const now = build(cfg);
+        for (const k of list) {
+          const want = rowOf(base, k);
+          if (!want || docRowSig(base.agents, rowOf(now, k)) === docRowSig(base.agents, want)) continue;
+          const { was: _w, ...rule } = want.rule ?? { off: [], spread: [] };
+          holder.agents[k] = { off: [...(rule.off ?? [])], spread: [...(rule.spread ?? [])] };
+        }
+        return cfg;
+      });
+      // Skills の選んだ写し（prefer）は全体では旧い設定の側にあり、既定の一部として比べているので、ここでは触らない
+      settingsChanged(['context.default'], actor);
+      return { ok: true, place: 'default' };
+    }
     const where = await scanDirectory(place);
     const pk = pathKey(where);
     const { scan, matrixCwd, devinImportsStopped } = await docScanContext({ kind, cwd: where, place: where });

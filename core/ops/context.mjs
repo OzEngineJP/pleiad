@@ -438,7 +438,7 @@ export const contextOps = [
   defineOp({
     id: 'context.setPlyInstructions', summary: 'agent:ops.context.setPlyInstructions.summary', risk: 'guarded',
     input: z.object({
-      action: z.enum(['save', 'toggle', 'toggleAgent', 'delete', 'reset', 'order', 'places', 'move']).describe(D('setPlyInstructions', 'action')),
+      action: z.enum(['save', 'toggle', 'toggleAgent', 'delete', 'reset', 'revert', 'order', 'places', 'move']).describe(D('setPlyInstructions', 'action')),
       scope: scopeArg.optional().describe(D('setPlyInstructions', 'scope')),
       to: scopeArg.optional().describe(D('setPlyInstructions', 'to')),
       leaveAccount: z.boolean().optional().describe(D('setPlyInstructions', 'leaveAccount')),

@@ -4,6 +4,8 @@ import { agentName } from '../../../../agent-brands.mjs';
 import { brandMark } from '../../../../context-tabs.mjs';
 import { ensureLockTips, joinLockReasons, lockAriaLabel, lockReasonText, spokenLockReason } from '../../../../lock-tip.mjs';
 import { useSettingScope } from '../../settings-scope';
+import type { SettingScope } from '../../../patterns/ScopeHeaderBar';
+import { SettingResetButton, type SettingReset } from '../../../patterns/SettingRow';
 import { Button } from '../../../components/Button';
 import { RunningMark } from '../../../components/RunningMark';
 import { TriSwitch } from './controls';
@@ -23,6 +25,9 @@ const STATUS_MS = 6000;
 /** 2 回押しの削除で、もう一度押すまで待つ時間 */
 export const CONFIRM_MS = 3000;
 
+/** プラグインの節の範囲（desktopSettings の instructions・skills と同じ並び） */
+const PLUGIN_SCOPES: readonly SettingScope[] = ['account', 'host', 'folder'];
+
 /** 帯で選んだ範囲を、書き込み先の層（この PC は place なし・フォルダーは絶対パス）にそろえる */
 export function usePluginPlace() {
   const scope = useSettingScope();
@@ -31,6 +36,8 @@ export function usePluginPlace() {
   return {
     /** 帯で選んだ範囲（account / host / folder） */
     scope: scope?.scope ?? 'host',
+    /** 選べる範囲（上から）。行の ↺ を「親の値に戻す」か「既定値に戻す」かにする（scopedReset） */
+    scopes: scope?.scopes ?? PLUGIN_SCOPES,
     isFolder,
     folder,
     /** フォルダーの範囲なのにフォルダーが 1 つも無い */
@@ -268,12 +275,14 @@ export function AgentOwn({ note, count, autoOpen, children }: { note: string; co
   </details>;
 }
 
-/** 受け継ぎの印と戻す。フォルダーの範囲で、この場所で変えた項目に付ける */
-export function ChangedMark({ name, parentName, onRevert }: { name: string; parentName?: string | null; onRevert?: () => void }) {
-  const label = t(parentName ? 'context.scope.revertToParentAria' : 'context.scope.revertToGlobalAria', { name, parent: parentName ?? '' });
+/**
+ * 受け継ぎの印と戻す。この範囲で変えた項目に付ける。
+ * 戻すは設定の行と同じ ↺（SettingResetButton）。reset は scopedReset で作る（下の範囲は親の値に戻す、一番上だけ既定に戻す）
+ */
+export function ChangedMark({ reset }: { reset?: SettingReset }) {
   return <>
     <span className="cbadge changed">{t('context.scope.mark.changed')}</span>
-    {onRevert && <Button className="tbtn rv" aria-label={label} title={t('context.scope.revert')} onClick={onRevert}>↺</Button>}
+    {reset && <SettingResetButton reset={reset} />}
   </>;
 }
 
