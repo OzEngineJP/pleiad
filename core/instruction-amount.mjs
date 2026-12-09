@@ -10,7 +10,10 @@ export const PLY_PARTS = ['visualize', 'skills', 'agents', 'added', 'guide', 'br
  * 渡し方はバックエンドで違う（core/backends/*.mjs の runTurn）:
  *   - pleiad_agents を受け取るもの（capabilities.plyAgents。Claude・Codex）: 指示欄に pleiad_context の prompt・Visualize の説明・ブラウザーの説明・
  *     pleiad_agents の instructions（その後ろに Pleiad の指示）
- *   - 受け取らないもの（antigravity）: pleiad_context の prompt・ブラウザーの説明・Pleiad の指示だけ。Visualize と pleiad_agents は渡さない
+ *     Antigravity も plyAgents。Visualize の説明は起動時のシステムプロンプト（制限した会話は agent.md）、pleiad_agents の説明と Pleiad の指示は
+ *     発言の前に足す。発言の前の分は毎ターンではなく、内容が変わったとき・agy を起こし直したとき・一定のターンごとに送り、
+ *     それ以外のターンは会話の記録に残った前の分を読む（core/backends/antigravity-context.mjs の instructionsDue）。量は渡しているものとして数える
+ *   - 受け取らないもの（plyAgents でないもの）: pleiad_context の prompt・ブラウザーの説明・Pleiad の指示だけ。Visualize と pleiad_agents は渡さない
  * context は pleiad_context の内訳（contextTools の sections。pleiad_context を開かないターンは null）、agents は Pleiad の指示を足す前の
  * pleiad_agents の instructions、added は Pleiad の指示の記録（入れた項目だけ text がある）。computer は pleiad_computer の指示文
  * （3 つのバックエンドとも渡す。エージェントごとの呼び方を足したもの。core/backends/computer-delivery.mjs の computerPrompt）。
