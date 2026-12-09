@@ -16,7 +16,7 @@ export function createHistoryBoundaries(dependencies) {
   const block = className => el('div', className);
   function compactionBoundary(entry, open) {
     const m = block('m compaction-boundary');
-    historyBodies.compaction(m, { entry, open, retry: entry.phase === 'failed' && canCompactHere() ? requestCompaction : undefined });
+    historyBodies.compaction(m, { entry, open, sessionId: state.current, retry: entry.phase === 'failed' && canCompactHere() ? requestCompaction : undefined });
     return m;
   }
 

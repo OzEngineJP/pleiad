@@ -395,8 +395,8 @@ export default async function (t) {
     }
 
     // (e) HTTP の資源: 会話の範囲で出せるのは会話に結んだ口だけ（/file-preview・/computer-shot などは出さない）
-    t.ok('HTTP: 会話の範囲では /present-body・/tool-input・/local-file だけ会話の資源（関所は sessionId を確かめる）',
-      ['/present-body', '/tool-input', '/local-file'].every(p => browserHttpResource(p, 'conversation') === 'conversation'));
+    t.ok('HTTP: 会話の範囲では /present-body・/tool-input・/compaction-summary・/local-file だけ会話の資源（関所は sessionId を確かめる）',
+      ['/present-body', '/tool-input', '/compaction-summary', '/local-file'].every(p => browserHttpResource(p, 'conversation') === 'conversation'));
     t.ok('HTTP: 会話の範囲では /file-preview・/computer-shot と、知らない口は出さない（null）',
       browserHttpResource('/file-preview', 'conversation') === null && browserHttpResource('/computer-shot/' + 'a'.repeat(32) + '.jpg', 'conversation') === null
       && browserHttpResource('/api/anything', 'conversation') === null);
