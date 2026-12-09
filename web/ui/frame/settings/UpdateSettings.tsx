@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmt } from '../../../i18n.mjs';
-import { updateProgress, type createUpdateSettings } from '../../data/update-settings.mjs';
+import { updateProgress, updateStopsLabel, type createUpdateSettings } from '../../data/update-settings.mjs';
+import { UpdateStops } from '../icons';
 import { Button } from '../../components/Button';
 import { Switch } from '../../components/Switch';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
@@ -33,7 +34,7 @@ function UpdateHistory({ source, info, state, notesRequest }: { source: Source }
 }
 
 export function UpdateSettings({ source, t }: { source: Source; t: Translate }) {
-  const { state, info, busy, installing, failure, notesRequest } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const { state, info, busy, installing, failure, notesRequest, stops } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [confirm, setConfirm] = useState(false);
   const [askAlpha, setAskAlpha] = useState(false);
   const focus = useRef<'confirm' | 'install' | null>(null);
@@ -100,6 +101,8 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
       </div>
       <p className="t-note" hidden={!note}>{note}</p>
     </div><div className="t-acts">
+      {/* 入れる前に、今更新すると引き継げない会話が動いていることを印で示す（説明は title と aria-label。docs/specs/host.md「更新の前の知らせ」） */}
+      {phase === 'downloaded' && !applying && <UpdateStops id="updateStops" label={updateStopsLabel(stops)} />}
       <Button className={phase === 'downloaded' ? 'btn' : 'btn btn-quiet'} disabled={working}
         hidden={!state?.enabled || confirming || ['available', 'downloading', 'installing'].includes(phase)}
         onClick={() => void source.action('check')}>{phase === 'error' ? t('updates.retry') : t('settings.updates.check')}</Button>

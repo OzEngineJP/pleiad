@@ -1,8 +1,14 @@
 // ターンの保持役の本体（core/holder/holder.mjs・client.mjs。無停止の更新 段階 2 の 2a）。同じプロセスに保持役を立て、本物の子（偽の CLI）を起こす。
 // 起こす→最初の書き込み・切断と付け直し（stdin を閉じない・通番の続き）・答えていない依頼の控えの渡し直し（claude-control は mcp_message と elicitation だけ・jsonrpc・取り消し）・
-// stdout を読まない親でも子が詰まらない（3 MB）・detach の後は write・end・kill を転送しない・行の途中の書き込みは捨てる・記録の上限（truncated）・印と ack の捨て方・
+// stdout を読まない親でも子が詰まらない（3 MB）・detach の後は write・end・kill を転送しない・行の途中の書き込みは捨てる・記録の上限（truncated）・
+// 記録をファイルへ逃がす（上限を超えても欠けない・replay のページ・捨てたファイルを消す・前の残りを消す）・印と ack の捨て方・
 // 終わり方（最後の行・終了コード・起こせない・stderr）・長すぎる行・木ごとの強制終了・後から来た親が勝つ・札と預かり物・idle・keepMs（親が居ない間の保険）
-import { startHolder, fakeChild, waitFor, sleep, isAlive, rawConnect, hello } from '../lib/holder-harness.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { startHolder, fakeChild, waitFor, sleep, isAlive, rawConnect, hello, tempDir, removeDir } from '../lib/holder-harness.mjs';
+import { createHolder } from '../../core/holder/holder.mjs';
+import { holderPipeName, holderSpoolDir, DEFAULT_MAX_RECORD_BYTES } from '../../core/holder/protocol.mjs';
+import { ADOPT_TURN_MARK, holderSource, recordIntact, replayRecord } from '../../core/adopt.mjs';
 
 export const name = 'holder-core';
 export const title = '保持役の本体: 切断と付け直し・控えの渡し直し・読まない親でも詰まらない・detach 後は転送しない・記録の上限・印と ack・終わり方・木ごとの強制終了・idle';
@@ -220,6 +226,128 @@ export default async function (t) {
       await b.client.attach('t1', { from: 1 });
       await waitFor(() => b.events.out.length > 0 && b.events.exit.length === 1, 8000, 'replayed t1');
       t.ok('付け直しで記録から落ちた分は overflow（record・first つき）で知らせ、残りを流す', b.events.overflow.some(o => o.reason === 'record' && o.first === snap.first) && b.events.seqs('t1')[0] === snap.first);
+    } finally { await h.stop(); }
+  }
+
+  // ---- 記録をファイルへ逃がす（spoolDir）: 長いターンでもメモリの上限で欠けず、付け直しの再生（replay・attach）で全部読める
+  {
+    const h = await startHolder({ spool: true, maxRecordBytes: 6000, maxSpoolBytes: 200_000, spoolSegmentBytes: 8000 });
+    const segments = () => (fs.existsSync(h.spoolDir) ? fs.readdirSync(h.spoolDir).filter(f => f.endsWith('.seg')) : []);
+    try {
+      const a = await h.connect();
+      a.client.spawn(fakeChild('s1', 'flood', 60));
+      a.client.mark('s1', 'turn', 1);
+      await waitFor(() => childOf(h, 's1')?.alive === false, 8000, 's1 done');
+      const snap = childOf(h, 's1');
+      t.ok('逃がし場所があれば、メモリの上限（6000）を超えても記録は欠けない（truncated にならず first は 1）・区切りのファイルに逃がす', snap.truncated === false && snap.first === 1 && snap.seq === 61 && segments().length >= 2);
+      const whole = await a.client.replay('s1', 1, 61);
+      t.ok('replay: ファイルに逃がした行も、欠け・重複なく中身どおりに読める', whole.truncated !== true && whole.lines.length === 61 && whole.lines.every((l, i) => l.seq === i + 1) && JSON.parse(whole.lines[0].line).pad?.length === 1000 && JSON.parse(whole.lines[60].line).done === true);
+      const page = await a.client.replay('s1', 1, 61, { maxBytes: 3000 });
+      t.ok('replay の maxBytes: 目安を超えたところで返す（続きは返った最後の通番の次から読む）', page.truncated !== true && page.lines.length === 3 && page.lines[0].seq === 1 && page.lines[2].seq === 3);
+
+      const b = await h.connect();
+      await b.client.attach('s1', { from: 1 });
+      await waitFor(() => b.events.exit.length === 1, 8000, 'b replayed s1');
+      t.ok('付け直し（attach from 1）も、ファイルの行から順に全部流す（overflow なし）', b.events.seqs('s1').length === 61 && b.events.seqs('s1').every((s, i) => s === i + 1) && b.events.overflow.length === 0);
+      b.client.unmark('s1', 'turn');
+      b.client.ack('s1', 61);
+      await waitFor(() => childOf(h, 's1').first === 62 && segments().length === 0, 8000, 's1 segments removed');
+      t.ok('印を外して ack すれば今までどおり捨て、中の行が全部捨てられたファイルは消える', childOf(h, 's1').first === 62 && segments().length === 0);
+
+      b.client.spawn(fakeChild('s2', 'flood', 30));
+      await waitFor(() => childOf(h, 's2')?.alive === false, 8000, 's2 done');
+      const before = segments().length;
+      b.client.release('s2');
+      await waitFor(() => !childOf(h, 's2'), 8000, 's2 released');
+      t.ok('release で、その子の逃がしたファイルを消す', before >= 1 && segments().length === 0);
+
+      b.client.spawn(fakeChild('s3', 'flood', 300));
+      await waitFor(() => childOf(h, 's3')?.alive === false, 8000, 's3 done');
+      const over = childOf(h, 's3');
+      const rest = await b.client.replay('s3', 1, over.seq);
+      t.ok('逃がした分も合わせた上限（maxSpoolBytes）を超えたら、古い行から捨てて truncated（残りは読める）', over.truncated === true && over.first > 1 && rest.truncated === true && rest.lines[0].seq === over.first && rest.lines.at(-1).seq === over.seq);
+      const held = segments().length;
+      await h.holder.close();
+      t.ok('保持役を閉じたら、逃がしたファイルは残らない', held >= 1 && segments().length === 0);
+    } finally { await h.stop(); }
+
+    // 落ちた保持役の残りは、次に待ち受けた保持役が消す
+    const dir = tempDir();
+    try {
+      const dataDir = path.join(dir, 'data');
+      const spoolDir = holderSpoolDir(path.join(dir, 'runtime'), dataDir);
+      fs.mkdirSync(spoolDir, { recursive: true });
+      fs.writeFileSync(path.join(spoolDir, '1-1.seg'), 'left over');
+      const next = createHolder({ pipe: holderPipeName(dataDir), spoolDir, idleMs: 0 });
+      await next.listen();
+      t.ok('待ち受けたら、前の保持役が逃がしたまま残したファイルを消す', !fs.existsSync(path.join(spoolDir, '1-1.seg')));
+      await next.close();
+    } finally { removeDir(dir); }
+  }
+
+  // ---- 記録が 32 MiB を超える長いターン（更新で会話が止まった件の再発防止。docs/specs/host.md「記録の欠け」）。本番の既定の上限のまま、
+  //      親が居ない間に 40 MiB 出した子を、新しい親が付け直す側の道（core/adopt.mjs の holderSource・replayRecord）で欠けなく読む。
+  //      逃がし場所の無い保持役（古い保持役と同じ答え）では、recordIntact が欠けを見つけ、付け直しは投げる
+  {
+    const FLOOD_KB = 40 * 1024;
+    const total = FLOOD_KB + 1;   // flood は最後に {"done":true} を出す
+    const acked = 30_000;         // 前の親が流し終えていた所（ここまでは再生、続きは attach で流す）
+    for (const spool of [true, false]) {
+      const h = await startHolder({ spool });
+      try {
+        const a = await h.connect();
+        a.client.spawn(fakeChild('long', 'flood', FLOOD_KB));
+        a.client.mark('long', ADOPT_TURN_MARK, 1);
+        await waitFor(() => childOf(h, 'long')?.marks?.[ADOPT_TURN_MARK] === 1, 8000, 'long marked');
+        a.client.close();   // 親が居ない間（更新の最中）に出し切る
+        const started = Date.now();
+        await waitFor(() => childOf(h, 'long')?.alive === false, 120_000, 'long flood finished');
+        const b = await h.connect();
+        const child = b.client.welcome.children.find(c => c.id === 'long');
+        const bytes = Buffer.byteLength(JSON.stringify({ pad: 'x'.repeat(1000) })) * FLOOD_KB;
+        const intact = await recordIntact(b.client, 'long', child.marks[ADOPT_TURN_MARK]);
+        if (spool) {
+          const source = holderSource(b.client, { ...child, acked }, { redelivered: true });
+          let replayed = 0, live = 0;
+          const result = await replayRecord({ source, normalize: line => [JSON.parse(line)], emit: (event, opts) => { if (opts?.replay) replayed++; else live++; } });
+          source.dispose();
+          t.ok(`逃がし場所があれば、既定の上限（${DEFAULT_MAX_RECORD_BYTES / 1024 / 1024} MiB）を超える記録（${Math.round(bytes / 1024 / 1024)} MiB）も欠けない`, bytes > DEFAULT_MAX_RECORD_BYTES && childOf(h, 'long').truncated === false && childOf(h, 'long').seq === total && intact === true, `${Date.now() - started} ms`);
+          t.ok('付け直しの道で、印から ack までをページごとに再生し、続きを attach で流して子の終わりまで届く（欠け・重複なし）',
+            result.exit?.code === 0 && result.replayed === acked && replayed === acked && result.live === total - acked && live === total - acked && result.acked === total);
+        } else {
+          const source = holderSource(b.client, { ...child, acked }, { redelivered: true });
+          const failed = await replayRecord({ source, normalize: line => [JSON.parse(line)], emit: () => {} }).then(() => null, error => error);
+          source.dispose();
+          t.ok('逃がし場所が無い保持役では記録が上限で欠け、recordIntact が見つける（false）・付け直しは投げる', childOf(h, 'long').truncated === true && intact === false && /truncated/.test(String(failed?.message)));
+        }
+      } finally { await h.stop(); }
+    }
+  }
+
+  // ---- 記録の欠けの探り（recordIntact）と、付け直せなかった子の後始末（holderSource の abandon）
+  {
+    const h = await startHolder({ maxRecordBytes: 6000 });
+    try {
+      const a = await h.connect();
+      a.client.spawn(fakeChild('k1', 'echo'));
+      a.client.mark('k1', ADOPT_TURN_MARK, 1);
+      await waitFor(() => a.events.lines('k1').some(l => l.ready), 8000, 'k1 ready');
+      const pid = a.events.lines('k1').find(l => l.ready).pid;
+      t.ok('recordIntact: 印から後が揃っていれば true・印が分からなければ null（探らない）',
+        await recordIntact(a.client, 'k1', 1) === true && await recordIntact(a.client, 'k1', undefined) === null && await recordIntact(null, 'k1', 1) === null);
+      t.ok('recordIntact: 保持役が知らない子は投げずに null（分からない）', await recordIntact(a.client, 'missing', 1, { timeoutMs: 500 }) === null);
+      a.client.spawn(fakeChild('k2', 'flood', 30));
+      a.client.mark('k2', ADOPT_TURN_MARK, 1);
+      await waitFor(() => childOf(h, 'k2')?.alive === false, 8000, 'k2 done');
+      t.ok('recordIntact: 印より前が上限で捨てられていれば false', childOf(h, 'k2').truncated === true && await recordIntact(a.client, 'k2', 1) === false);
+      a.client.close();
+
+      // 新しい親が付け直せなかった（札が読めないなど）子を止めて手を離す。生きた子は木ごと止め、記録も捨てる
+      const b = await h.connect();
+      const source = holderSource(b.client, b.client.welcome.children.find(c => c.id === 'k1'), { redelivered: true });
+      const [first, again] = await Promise.all([source.abandon(), source.abandon()]);
+      await waitFor(() => !childOf(h, 'k1'), 8000, 'k1 released');
+      t.ok('abandon: 生きた子を止めたのを見届けて（true）記録を捨てる・何度呼んでも 1 回だけ動く', first === true && again === true && !isAlive(pid) && !childOf(h, 'k1'));
     } finally { await h.stop(); }
   }
   {
