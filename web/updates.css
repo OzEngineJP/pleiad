@@ -62,6 +62,12 @@
 .update-notice .btn { margin-top: 8px; }
 .update-notice .sub { color: var(--ink-weak); font-size: 11px; margin-top: 2px; }
 .update-notice .sub[hidden] { display: none; }
+/* 今更新すると引き継げない会話がある印（三角に !）。文字は出さず、説明は title と aria-label に置く（web/ui/conversation-support/UpdateNotices.tsx） */
+.update-notice .update-line { display: flex; align-items: flex-start; gap: 6px; }
+.update-notice .update-line > #updatePromptText { flex: 1; min-width: 0; }
+.update-stops { display: inline-flex; flex: none; align-items: center; color: var(--ink-weak); cursor: help; }
+.update-notice .update-stops { display: inline-flex; }
+.t-acts .update-stops { align-self: center; }
 /* 外の AI の MCP に pleiad mcp を登録する設定のコピー（web/cli-setup.mjs） */
 /* 見た目は種類のカード（.cx-card）のまま。中のボタンは外部 MCP などのカードの中と同じ小さい btn */
 #cliSetup[hidden] { display: none; }

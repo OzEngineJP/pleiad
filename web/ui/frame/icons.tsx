@@ -59,6 +59,17 @@ export function OperatorIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>;
 }
 
+/** 更新の促しと「入れて再起動」のそば。今更新すると引き継げない会話が動いている印（三角に !）。説明は包む要素の title と aria-label に置く */
+export function UpdateStopsIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>;
+}
+
+/** UpdateStopsIcon に説明を添えた印。説明が空なら何も出さない（待ちの文字は出さない。説明は title と aria-label にだけ置く） */
+export function UpdateStops({ label, id }: { label: string; id?: string }) {
+  if (!label) return null;
+  return <span className="update-stops" id={id} role="img" aria-label={label} title={label}><UpdateStopsIcon /></span>;
+}
+
 export function SearchIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></svg>;
 }
