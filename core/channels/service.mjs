@@ -389,7 +389,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     /** チャンネルの持ち主のワークスペース（個人は null。無いチャンネルは undefined）。関所が「ほかのワークスペースのチャンネル」を断るのに使う */
     async workspaceOf(channelId) {
       const channel = typeof channelId === 'string' ? await store.channel(channelId) : null;
-      return channel ? workspaceOfChannel(channel, await bots()) : undefined;
+      if (!channel) return undefined;
+      // DM は bot の持ち主に従う。bot の一覧が読めなければ投げる（個人と取り違えない。通話の料金の払い先にも使う）
+      return workspaceOfChannel(channel, channel.kind === 'dm' && channel.botId ? (await listBots?.()) ?? [] : []);
     },
     async saveDraft(channelId, save) {
       const channel = await store.channel(channelId);

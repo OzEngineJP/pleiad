@@ -25,7 +25,8 @@ const THREAD_CACHE = 256;
 /**
  * @param {object} d
  * @param {string} d.dataDir
- * @param {() => Promise<object|null>} d.endpoint  通話に使う送り先（設定 › API キーで選んだもの。「使わない」・条件を満たさなければ null で、何も送らない）
+ * @param {(target?: object|null, workspace?: () => Promise<string|null>) => Promise<object|null>} d.endpoint  通話に使う送り先（設定 › API キーで選んだもの。
+ *   「使わない」・条件を満たさなければ null で、何も送らない）。target は見ている先、workspace は接続の作業場所（core/voice/billing.mjs）
  * @param {() => Promise<object|null>} [d.keyStorage]  キーの置き場の暗号化の状態（画面の注意の材料）
  * @param {() => Promise<object>} d.getPrefs
  * @param {() => string} d.uiLang
@@ -38,17 +39,14 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   const sessions = new Set();
   const sockets = new Map();   // 通話 -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
-  let epCache; // undefined = 未読、null = 無い。覚えるのは送り先の形（kind・baseUrl など）だけで、ID トークンは持たない
-  let inUse = null; // 今の通話が hello で受け取った送り先の印（キーが差し替わった・選び直したときに、通話を切るかの比べ先）
 
-  const getEndpoint = async () => {
-    if (epCache === undefined) epCache = await endpoint().catch(() => null) ?? null;
-    return epCache;
-  };
-  // 比べる印: OpenRouter はキーの値、plus は kind と uid（ID トークンの更新では切らない）
-  const identityOf = (ep) => !ep ? null : ep.kind === 'plus' ? `plus:${ep.uid ?? ''}` : `openrouter:${ep.key ?? ''}`;
+  // 送り先は呼ぶたびに引き直す（覚えると、読めなかった一回や会話の移った先が残る）。呼ぶのは通話の開始・見る先の変更・キーの変更・設定の状態だけ。
+  // workspace は、その接続で新しい会話を作ると入る作業場所（会話がまだ無い通話の払い先）
+  const getEndpoint = async (target = null, workspace = undefined) => await endpoint(target, workspace).catch(() => null) ?? null;
+  // 比べる印: OpenRouter はキーの値、plus は kind・uid・ワークスペース（ID トークンや券の更新では切らない）
+  const identityOf = (ep) => !ep ? null : ep.kind === 'plus' ? `plus:${ep.uid ?? ''}:${ep.unavailable ? 'unavailable' : `tenant=${ep.tenantId ?? ''}`}` : `openrouter:${ep.key ?? ''}`;
   const configOf = (ep) => ep ? { baseUrl: ep.baseUrl, kind: ep.kind ?? 'openrouter', authorization: ep.authorization, apiKey: ep.key ?? null,
-    creditBlocked: ep.creditBlocked, credit: ep.credit, noteCredit: ep.noteCredit, refreshAccount: ep.refreshAccount, fetch: fetchImpl } : null;
+    headers: ep.headers, creditBlocked: ep.creditBlocked, credit: ep.credit, noteCredit: ep.noteCredit, refreshAccount: ep.refreshAccount, fetch: fetchImpl } : null;
 
   // ---- 出来事の振り分け
   const threadOf = new Map();    // sessionId -> { channelId, threadId } | null
@@ -114,7 +112,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   }
 
   // ---- 接続
-  function connect(ws) {
+  function connect(ws, { workspace } = {}) {
     const send = (o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); };
     const session = createVoiceSession({
       send,
@@ -122,11 +120,20 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
       log,
       now,
-      onTarget: () => replayFor(session),
-      hello: async () => {
+      onTarget: (target) => {
+        replayFor(session);
+        // 見ている先が変わって払うワークスペースが変わるときは、古い口で送り続けずに通話を終える
+        void getEndpoint(target, workspace).then((ep) => {
+          if (!session.active || identityOf(ep) === session.endpointIdentity) return;
+          const code = ep ? 'key-changed' : 'no-key';
+          try { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'error', code, fatal: true })); ws.close(1000); } catch { /* 閉じていた */ }
+          session.close();
+        });
+      },
+      hello: async (target) => {
         const settings = normalizeVoiceSettings((await getPrefs()).voice);
-        const ep = await getEndpoint();
-        inUse = identityOf(ep);
+        const ep = await getEndpoint(target, workspace);
+        session.endpointIdentity = identityOf(ep);
         const lang = uiLang();
         // 中継の credit_exhausted を覚えている間は始めない（上流へ送らずに断る）
         const exhausted = ep?.kind === 'plus' && ep.creditBlocked?.();
@@ -148,6 +155,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
         };
       },
     });
+    session.connectionWorkspace = workspace;
     sessions.add(session);
     sockets.set(session, ws);
     ws.on('message', (data, isBinary) => { session.onMessage(isBinary ? data : data.toString(), isBinary).catch(() => {}); });
@@ -157,8 +165,8 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
 
   return {
     /** server.on('upgrade') から。トークンと「この接続に通話を許すか」（この PC の画面・ペアリング済み端末・ブラウザー範囲 remote）は呼び出し側が確かめ済み */
-    upgrade(req, socket, head) {
-      wss.handleUpgrade(req, socket, head, (ws) => connect(ws));
+    upgrade(req, socket, head, connection) {
+      wss.handleUpgrade(req, socket, head, (ws) => connect(ws, connection));
     },
     onEvent,
     /** 設定 › 通話に出す状態。キーそのものは返さない */
@@ -176,18 +184,15 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
      * （切らないと、消した・差し替える前のキーで送り続ける。次の通話は新しいキーで始まる）
      */
     async keysChanged() {
-      epCache = undefined;
-      const now = identityOf(await getEndpoint());
-      if (sessions.size && now !== inUse) {
+      for (const [s, ws] of [...sockets]) {
+        if (!s.active) continue;
+        const next = identityOf(await getEndpoint(s.target, s.connectionWorkspace));
+        if (next === s.endpointIdentity) continue;
         // 通話の後始末（session.close）だけでは接続が残るので、画面へ終わりの理由（fatal）を送って接続も閉じる
-        // hello 前の接続はまだキーを選んでいないので切らない（inUse は開始時のもの。接続中を「違う」と断じて殺すと、
-        // 状態の読み直しの合図（plus のアカウント変化など）が届くたびに、始めようとした通話が落ちる）
-        const code = now ? 'key-changed' : 'no-key';
-        for (const [s, ws] of [...sockets]) {
-          if (!s.active) continue;
-          try { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'error', code, fatal: true })); ws.close(1000); } catch { /* 閉じていた */ }
-          s.close();
-        }
+        // hello 前の接続はまだキーを選んでいないので切らない
+        const code = next ? 'key-changed' : 'no-key';
+        try { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'error', code, fatal: true })); ws.close(1000); } catch { /* 閉じていた */ }
+        s.close();
       }
     },
     /** キーが通るか（OpenRouter の GET /key）。'ok' | 'invalid' | 'unreachable' | 'nokey'。本文・キーは返さない。plus では呼ばず、セッションの状態から答える */
