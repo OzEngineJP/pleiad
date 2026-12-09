@@ -12,6 +12,7 @@ import { createClientOverlays } from '../client-overlays.mjs';
 import { createAgentAuthentication, createConnectionChoices } from '../agent-connections.mjs';
 import { createComposerUsage } from '../ui/data/client-settings.mjs';
 import { reopenAfterWorkspaceSwitch } from '../workspace-switch.mjs';
+import { currentWorkspaceId, currentWorkspaceReady } from '../current-workspace.mjs';
 import { app } from '../client-app.mjs';
 
 /** 口が connecting のままのとき、検索を待つ長さ（sessions.search の打ち切り 10 秒に合わせる） */
@@ -260,6 +261,12 @@ export function wireSession() {
     void (async () => {
       await app.clientSessionList.refresh();
       if (mine !== workspaceSwitchRun) return;
+      // 新しい会話を作っている・送っている（作成の約束）・分岐を移っている（state.busy）間は、startNew・select が何もせずに戻る。
+      // 終わるのを待ってから替える（前のワークスペースの会話を開いたまま残さない）
+      await conversationWritesSettled(() => mine !== workspaceSwitchRun);
+      if (mine !== workspaceSwitchRun) return;
+      // 新しい会話の欄の下書きはワークスペースごと。前のワークスペースの分を預け、新しいワークスペースの分を戻す（開き直しの前に）
+      if (currentWorkspaceReady()) app.mainConversationDrafts?.switchBlankDraft?.(currentWorkspaceId());
       const reopen = reopenAfterWorkspaceSwitch(app.state.sessions, event.detail?.lastSessionId);
       if (reopen) {
         await app.openConversation(reopen, { keepDrawer: true });
@@ -268,6 +275,16 @@ export function wireSession() {
       }
     })().catch(() => {});
   });
+}
+/** 会話の書き込み（新しい会話の作成・分岐の移り）が終わるまで待つ。stale が true になったら（次の切り替えが来た）待つのをやめる */
+async function conversationWritesSettled(stale, limitMs = 30_000) {
+  const until = Date.now() + limitMs;
+  while (!stale() && Date.now() < until) {
+    const creating = app.creatingSession;
+    if (creating) { await Promise.resolve(creating).catch(() => {}); continue; }
+    if (!app.state.busy) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
 }
 function refreshAuth(...args) { return app.agentAuthentication.refreshAuth(...args); }
 function openAgentConns(...args) { return app.agentAuthentication.openAgentConns(...args); }

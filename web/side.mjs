@@ -1860,7 +1860,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   searchBox.title = t("sidebar.search.title", { key: searchShortcutLabel() });
   searchBox.setAttribute("aria-keyshortcuts", searchShortcutAria());
 
-  const searchKey = (q) => JSON.stringify([q, filter.backends, filter.dir, filter.status === undefined ? 0 : [filter.status], filter.period, filter.origin, hostFilter(), scope.speaker, scope.delegated, scope.tools, sortMode]);
+  // ワークスペースも入れる（切り替える前に送った問い合わせの答えを、新しいワークスペースの結果として出さない）
+  const searchKey = (q) => JSON.stringify([statusWorkspace ?? null, q, filter.backends, filter.dir, filter.status === undefined ? 0 : [filter.status], filter.period, filter.origin, hostFilter(), scope.speaker, scope.delegated, scope.tools, sortMode]);
 
   const searchInput = (q) => ({
     query: q,
@@ -2271,10 +2272,17 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   $("clearFilterOutside").onclick = () => { filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.origin = null; filter.host = null; save(); render(); };
-  // ワークスペースを切り替えたら絞り込みを全部外す（前のワークスペースの条件で新しい一覧を隠さない。検索の追加条件も戻す）
+  // ワークスペースを切り替えたら、端末ごとの絞り込み（場所・エージェント・期間・作成元・ホスト）を外し、検索の語・結果・追加条件も消す
+  // （前のワークスペースの条件や結果を新しい一覧に残さない）。状態の絞り込みはワークスペースごとに持つので外さない
+  // （onCurrentWorkspace の applyStatusWorkspace が新しいワークスペースの分を読む。ここで消すと保存した分まで消える）
   document.addEventListener("pleiad:workspace-switched", () => {
-    filter.backends = []; filter.dir = null; filter.status = undefined; filter.period = 0; filter.origin = null; filter.host = undefined;
+    filter.backends = []; filter.dir = null; filter.period = 0; filter.origin = null; filter.host = undefined;
     scope.speaker = "any"; scope.delegated = false; scope.tools = false;
+    searchBox.value = "";
+    resetRemote();
+    closeRecent();
+    syncSearchBar("");
+    dirty = true;
     save(); render();
   }, listen);
   if ($("newSession")) $("newSession").onclick = newChat;

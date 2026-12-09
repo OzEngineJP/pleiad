@@ -5,6 +5,8 @@
 /* ---- 左の列: 分類 ---- */
 .settings-workspace-name{padding:0 var(--sp-2);margin-inline:var(--sp-1);color:var(--ink-weak);font-size:var(--fs-s);font-weight:500;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 下の段（ワークスペース）の見出しの上の間。列の gap（12px）と足して 24px */
+.settings-menu .settings-group-gap{margin-top:var(--sp-3)}
 .settings-top-workspace{color:var(--ink-weak);font-size:var(--fs-s);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .settings-category{display:flex;flex-direction:column;min-width:0;margin-inline:var(--sp-1)}
 .settings-menu .settings-category-button{width:100%}

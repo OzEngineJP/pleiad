@@ -65,6 +65,8 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
   let rows = [];
   let loaded = false, stale = true, loading = null, timer = 0, ticker = 0;
   let fails = 0, lastTry = 0;
+  // 一覧の代（reload で 1 つ進む）。前の代で始めた読みの答えは、前のワークスペースの一覧なので当てない
+  let generation = 0;
   const listeners = new Set();
   const emit = (reason) => { for (const fn of [...listeners]) fn(rows, reason); };
   const clearReloadTimer = () => {
@@ -85,9 +87,12 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     if (loading) { stale = true; return loading; }
     stale = false;
     lastTry = now();
+    const asked = generation;
     loading = (async () => {
       try {
-        rows = listOf(await invokeRoutineHost(host, at, 'routines.list', {}));
+        const got = listOf(await invokeRoutineHost(host, at, 'routines.list', {}));
+        if (asked !== generation) return;
+        rows = got;
         loaded = true;
         fails = 0;
         emit('load');
@@ -122,6 +127,17 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     get loaded() { return loaded; },
     get hostId() { return at; },
     refresh,
+    /**
+     * ワークスペースを切り替えた（サーバーの routines.list の絞りが替わる）。前の一覧をすぐ捨てて読み直す。
+     * 読んでいる途中の答えは前のワークスペースのものなので、当てずに終わりを待ってから読む
+     */
+    async reload() {
+      generation += 1;
+      rows = [];
+      emit('reset');
+      if (loading) await loading.catch(() => {});
+      return refresh();
+    },
     /** 一覧が変わったら呼ぶ。返り値で外す。最初の購読で一覧を読みに行き、1 分ごとの tick も流す */
     subscribe(fn) {
       listeners.add(fn);

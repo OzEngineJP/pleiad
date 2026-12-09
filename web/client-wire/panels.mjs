@@ -74,7 +74,7 @@ export function wirePanels() {
   ({ modalRightPane: app.modalRightPane } = app.conversationPanels.bindBrowserEntries());
   app.nativeAddress = null;
   app.lastChannelAddress = toShowDetail(readLegacyBotView(localStorage));
-  ({ initialNativeRoute: app.initialNativeRoute, initialNativeAddress: app.initialNativeAddress, noteNativeAddress: app.noteNativeAddress, nativeNavigation: app.nativeNavigation } = createClientNativeRoutes({
+  ({ initialNativeRoute: app.initialNativeRoute, initialNativeAddress: app.initialNativeAddress, noteNativeAddress: app.noteNativeAddress, forgetChannelViews: app.forgetChannelViews, nativeNavigation: app.nativeNavigation } = createClientNativeRoutes({
     frame: app.frame, state: app.state, plusBrowser: app.plusBrowser,
     get nativeAddress() { return app.nativeAddress; }, set nativeAddress(value) { app.nativeAddress = value; }, get lastChannelAddress() { return app.lastChannelAddress; }, set lastChannelAddress(value) { app.lastChannelAddress = value; },
     get channelsUi() { return app.channelsUi; }, get openFromSearch() { return app.openFromSearch; }, get panels() { return app.panels; },
@@ -90,7 +90,7 @@ export function wirePanels() {
     transport: app.transport, $: app.$, sessionStore: app.sessionStore, initialNativeRoute: app.initialNativeRoute, nativeNavigation: app.nativeNavigation,
     voiceUi: app.voiceUi, channelActions: app.channelActions, renderOutbox, narrowView: app.narrowView, setDrawer: app.setDrawer, state: app.state,
     filePreview: app.filePreview, side: app.side, whenOnline: app.whenOnline, traceWaitingDraw: app.traceWaitingDraw, questionCard: app.questionCard,
-    permissionCard: app.permissionCard, watchingNow: app.watchingNow, noteNativeAddress: app.noteNativeAddress, renderSessions: app.renderSessions, usageSource: app.usageSource,
+    permissionCard: app.permissionCard, watchingNow: app.watchingNow, noteNativeAddress: app.noteNativeAddress, forgetChannelViews: app.forgetChannelViews, renderSessions: app.renderSessions, usageSource: app.usageSource,
     agentRows: app.agentRows, rowAgent: app.rowAgent, cwdOptions: app.cwdOptions, openMemorySettings: app.openMemorySettings, runtime: app.runtime, plusHost: app.plusHost,
     connChoices: app.connChoices, capsOf: app.capsOf, claudeAccounts: app.claudeAccounts, agentAccounts: app.agentAccounts, openAgentConns: app.openAgentConns, reloadBackends: app.reloadBackends,
     loginMemory: (...args) => app.clientSettings?.loginMemory?.(...args),

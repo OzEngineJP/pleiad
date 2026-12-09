@@ -39,6 +39,26 @@ test('a settings address that arrives before the frame starts is opened instead 
   await vi.waitFor(() => expect(route(store)).toEqual({ area: 'settings', path: ['remote'] }));
 });
 
+test('after a workspace switch, the Channels face button opens the new workspace top instead of the previous bot', async () => {
+  const store = createUiStore();
+  const applyRoute = vi.fn(async (next: unknown) => next);
+  const frame = setupFrame(store, {
+    setSidebar: vi.fn(), getSettings: () => ({ isOpen: () => false, open: () => true, close() {} }),
+    getNativeNavigation: () => ({ applyRoute, invalidate() {} }),
+    plusBrowser: null, loadPlusNavigation: vi.fn(async () => undefined),
+  } as never);
+  frame.start({ nativeAlreadyRestored: true });
+  const face = document.getElementById('sideFace')!;
+  face.dataset.on = 'channels';
+  frame.noteNative({ botId: 'b_personal' });
+  face.dataset.on = 'chats';
+  frame.noteNative({ sessionId: 's_personal' });
+  document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: { workspaceId: 'acme', switchId: 1 } }));
+  document.getElementById('faceChannels')!.click();
+  await vi.waitFor(() => expect(applyRoute).toHaveBeenCalled());
+  expect(applyRoute.mock.calls.at(-1)?.[0]).toEqual({ area: 'channels', path: [] });
+});
+
 test('a settings address that arrives while settings are open moves to the new row', async () => {
   const { frame, store } = startFrame();
   history.replaceState(null, '', '#pleiad/settings/memory');

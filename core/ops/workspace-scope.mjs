@@ -100,7 +100,8 @@ export function narrowDelegation(delegation, allowed, { workspaceId, agent }) {
 // ---- 持ち物（チャンネル・bot の定義・記憶・ToDo・brain）。bot とそのチャンネルは、作ったワークスペースのもの（bot.workspaceId。個人は無し）。
 // 組み込みの bot（plain。「bot なし」）はどのワークスペースにも居る。チャンネルの持ち主は channel.workspaceId（無ければ個人。DM は bot に従う。一時チャットは個人）。
 //   - AI が最上位の入力の欄でほかのワークスペースのチャンネル・bot を名指したら、無いものと同じ CHANNEL_NOT_FOUND・BOT_NOT_FOUND で断る（在ることを明かさない）。
-//     無い id は断らない（handler が自分の「無い」で答える）。人は断らない（画面は今のワークスペースのものしか並べない）
+//     無い id は断らない（handler が自分の「無い」で答える）。人は読む op では断らない（画面は今のワークスペースのものしか並べない）。
+//     人の書き込み（bot・brain・チャンネル・ルーティン・記憶）は、切り替えの前に開いていた画面からの書き込みを止める安全網として、書く先が外なら断る（refuseOutsideHumanWrite）
 //   - ctx.workspaceScope … 一覧・検索を主体のワークスペースへ狭める部品（AI・人どちらにも渡す。handler が使う）
 
 /** チャンネルを名指す、最上位の入力の欄 */
@@ -111,6 +112,14 @@ export const BOT_ARG_KEYS = Object.freeze(['botId']);
 export const BOT_LIST_ARG_KEYS = Object.freeze(['members', 'confirmedWake']);
 /** routines.* だけでルーティンを指す欄 */
 export const ROUTINE_ARG_KEYS = Object.freeze(['routineId']);
+/** 人の書き込みでも、今のワークスペースの外を断る領域（bot（bot の brain を含む）・チャンネル（投稿を含む）・ルーティン・記憶） */
+const HUMAN_SCOPED_WRITE_AREAS = new Set(['bots', 'brain', 'channels', 'routines', 'memory']);
+
+/** 人の、id を指した書き込みのうち、今のワークスペースの外の持ち物を断る op か（読む op は今までどおり断らない） */
+export function refusesOutsideHumanWrite(op) {
+  if (!op || typeof op.id !== 'string' || op.risk === 'read') return false;
+  return HUMAN_SCOPED_WRITE_AREAS.has(op.id.split('.')[0]);
+}
 /** channels.* だけで bot を指す欄（投稿・予約投稿の宛先）と、memory.* だけで bot を指す欄（記憶の層） */
 const BOT_ARG_KEYS_BY_AREA = Object.freeze({ channels: ['to'], memory: ['layer'] });
 /** id の欄に入るが、bot・チャンネルの id ではない呼び名 */
@@ -199,6 +208,22 @@ export function createBelongingsScope({ workspaceId, enforce, belongings, sessio
       for (const id of channelIds) if (!(await channelInWorkspace(id))) throw new OpError('CHANNEL_NOT_FOUND', agentT(locale, 'ops.errors.CHANNEL_NOT_FOUND', { id }));
       for (const id of botIds) if (!(await botInWorkspace(id))) throw new OpError('BOT_NOT_FOUND', agentT(locale, 'ops.errors.BOT_NOT_FOUND', { id }));
     },
+    /**
+     * 人の画面の安全網。切り替えの前に開いていた画面などから、id を指して今のワークスペースの外の bot・チャンネル・ルーティン・記憶へ書こうとしたら、
+     * 無いものと同じに断る（refusesOutsideHumanWrite の op だけ。読む op は断らない）。人の画面はどのワークスペースでも一時チャット（home）を出すので、home は断らない。
+     * 見るのは書く先（bot・チャンネル・ルーティン・記憶の層）だけ。記憶の出どころ（sources[].channelId）は書く先ではないので、人は今までどおり断らない
+     */
+    async refuseOutsideHumanWrite(args, op) {
+      if (!refusesOutsideHumanWrite(op)) return;
+      const target = args && typeof args === 'object' && 'sources' in args ? { ...args, sources: undefined } : args;
+      const { channelIds, botIds, routineIds } = namedBelongings(target, op);
+      for (const id of routineIds) if (!(await routineInWorkspace(id))) throw new OpError('ROUTINE_NOT_FOUND', agentT(locale, 'ops.errors.ROUTINE_NOT_FOUND', { id }));
+      for (const id of channelIds) {
+        const c = await belongings.channel(id).catch(() => null);
+        if (c && !c.home && !channelVisible(c)) throw new OpError('CHANNEL_NOT_FOUND', agentT(locale, 'ops.errors.CHANNEL_NOT_FOUND', { id }));
+      }
+      for (const id of botIds) if (!(await botInWorkspace(id))) throw new OpError('BOT_NOT_FOUND', agentT(locale, 'ops.errors.BOT_NOT_FOUND', { id }));
+    },
   };
 }
 
@@ -270,6 +295,8 @@ export function createFixedScopeNarrow({ workspaceId, delegation, access, belong
     if (belongings) {
       narrowed.workspaceScope = createBelongingsScope({ workspaceId, enforce: nonOwner, belongings, locale,
         sessionInWorkspace: async (id) => (await access(workspaceId))(id) });
+      // 人の画面の安全網: 今のワークスペースの外の bot・チャンネル・ルーティン・記憶へ id を指して書くのは断る（AI の呼び出しは createOpsNarrow が断る）
+      if (actor?.by === 'human') await narrowed.workspaceScope.refuseOutsideHumanWrite(args, op);
     }
     const hasParents = Boolean(args?.parentSessionId || args?.parentSessionIds?.length);
     if (readsDelegation(op) && !hasParents && !args?.taskIds) {
@@ -321,6 +348,8 @@ export function createOpsNarrow({ workspaceOfActor, access, sessionsFor, appFor,
     }
     const scope = belongings ? createBelongingsScope({ workspaceId, enforce: agent, belongings, locale, sessionInWorkspace: async (id) => (await allowedHere())(id) }) : null;
     if (agent && scope) await scope.refuseOutside(args, op);
+    // 人（束縛されない CLI・HTTP の口）も、選んでいるワークスペースの外の持ち物への id を指した書き込みは断る（画面と同じ安全網）
+    else if (scope && actor?.by === 'human') await scope.refuseOutsideHumanWrite(args, op);
     const narrowed = { actorWorkspaceId: workspaceId, sessions: sessionsFor(workspaceId), app: appFor(workspaceId),
       ...(statusesFor ? { statuses: statusesFor(workspaceId) } : {}), ...(scope ? { workspaceScope: scope } : {}) };
     // AI の op が入力の欄の外で会話を選んだとき（sessions.send の転送先など）に、同じ所の会話かを確かめる

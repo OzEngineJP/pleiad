@@ -216,6 +216,20 @@ export function createClientNativeRoutes(ports) {
       ?? null);
     ports.panels?.browserDestinationChanged?.(visibleSession);
   }
+  /**
+   * ワークスペースを切り替えた。bot の面の最後の場所の記憶（lastChannelAddress・pleiad-bot-view と、bot・チャンネル・ルーティンを指す pleiad-view）を消す。
+   * 会話を指す pleiad-view は、切り替えが開き直す会話で書き替わるので残す
+   */
+  function forgetChannelViews() {
+    ports.lastChannelAddress = null;
+    const storage = getStorage();
+    if (!storage) return;
+    try {
+      storage.removeItem?.(BOT_VIEW_KEY);
+      const saved = toAddress(JSON.parse(storage.getItem(VIEW_KEY) ?? 'null'));
+      if (saved && !isSession(saved) && saved.channelId !== HOME) storage.removeItem?.(VIEW_KEY);
+    } catch { /* 消せなくても、開く前に今のワークスペースのものか確かめる（web/channels/index.mjs） */ }
+  }
   const nativeNavigation = createNativeNavigation({
     navigate: frame.navigate,
     setTab: (tab, options) => ports.channelsUi.setTab(tab, options),
@@ -233,7 +247,7 @@ export function createClientNativeRoutes(ports) {
     onDisplayed: noteNativeAddress,
   });
 
-  return { initialNativeRoute, initialNativeAddress, noteNativeAddress, nativeNavigation };
+  return { initialNativeRoute, initialNativeAddress, noteNativeAddress, forgetChannelViews, nativeNavigation };
 }
 
 const FRAME_PREFIX = '#pleiad/';
