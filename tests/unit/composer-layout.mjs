@@ -91,14 +91,18 @@ export default async function (t) {
       && /found = await state\.listFolders\(value\);[\s\S]*?if \(mine !== state\.seq\) return;\s*settle\(\);\s*setCheck\(null\);[\s\S]*?commit\(/.test(placeSrc));
   t.ok('タッチではチップも 36px', /@media \(pointer:coarse\)\{[^@]*\.chip\{height:36px\}/s.test(css));
   t.ok('480px 以下は ▾ を省く', /@media \(max-width:480px\)\{[^@]*\.chip svg\.caret\{display:none\}/s.test(css));
-  // 中断は全幅で同じ形（塗りの四角・送信と同じ高さの面・字なし）。480px 以下で別の形にしない
-  t.ok('中断は全幅で、塗りの四角（15×15）を送信と同じ高さの面（34px・タッチ 36px・スマホ 44px）に置く。字は出さない',
+  // 中断は全幅で同じ形（面なしの灰色の塗りの四角・送信と同じ高さの押せる箱・字なし。承認済み 2026-12-09）。480px 以下で別の形にしない
+  t.ok('中断は全幅で、面なしの灰色（＋・▾ と同じ .btn の素の色）の塗りの四角（PC 12px・スマホ 14px）を、送信と同じ高さの箱（34px・タッチ 36px・スマホ 44px）に置く。字は出さない',
     /\n\.abort\{[^}]*width:34px;height:34px[^}]*border-radius:var\(--r-s\)\}/.test(css)
-      && /\n\.abort svg\.i\{[^}]*width:15px;height:15px;fill:currentColor;stroke:none\}/.test(css)
+      && /\n\.abort svg\.i\{[^}]*width:12px;height:12px;fill:currentColor;stroke:none\}/.test(css)
+      && /\n\.abort:active\{background:var\(--surface-3\);color:var\(--ink\)\}/.test(css)
+      && /@media \(max-width:700px\)\{[^@]*\.abort svg\.i\{width:14px;height:14px\}/s.test(css)
       && /\.send,\.abort\{width:36px;height:36px\}/.test(css)
       && /\.crow > :is\(\.btn-icon,\.send,\.abort\)\{width:var\(--hit\)/.test(css)
-      && !/\.abort span/.test(css) && !/\.abort\{[^}]*background:transparent/.test(css)
+      && !/\.abort span/.test(css) && !/\.abort\{[^}]*(background|color):/.test(css)
+      && /class="btn abort" id="abort"/.test(html) && !/class="[^"]*btn-quiet[^"]*abort/.test(html)
       && /id="abort"[^>]*data-i18n-aria-label="chat\.composer\.abort"/.test(html) && !/id="abort"[^>]*>[^<]*<svg[^>]*>.*<\/svg><span/.test(html));
+  t.ok('送信の右の ▾ はブラウザーの既定の地を出さない（面なし。触れたときだけ --surface-2）', /\n\.send-more\{[^}]*background:transparent[^}]*\}/.test(css) && /\.send-more:hover,\.send-more\[aria-expanded=true\]\{background:var\(--surface-2\)/.test(css));
   t.ok('700px 以下は行に「保存済み」を出さず、失敗はチップの行の上の一行に（行の隙間では文が途中で切れた）',
     /@media \(max-width:700px\)\{[^@]*\.crow \.draft-saved\{display:none\}[^@]*\.draft-fail:not\(\[hidden\]\)\{display:flex\}/s.test(css)
       && /\n\.draft-fail\{display:none;/.test(css)

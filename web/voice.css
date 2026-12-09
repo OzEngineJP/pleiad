@@ -35,7 +35,7 @@
 .vc-mic .vc-mico{position:relative;z-index:1;display:grid}
 .vc-mic .vc-mico svg{color:var(--ink-strong)}
 .vc-mic .vc-mbang{position:absolute;right:4px;bottom:4px;z-index:2;display:none;width:11px;height:11px;border-radius:50%;background:var(--fill-primary);color:var(--on-fill);font-size:8px;font-weight:800;line-height:11px;text-align:center}
-.vc-micwrap[data-ms=starting] .vc-rs{opacity:1;animation:vc-spin 1s linear infinite}
+.vc-micwrap[data-ms=starting] .vc-rs{opacity:1;animation:vc-spin var(--dur-spin) linear infinite}
 .vc-micwrap[data-ms=starting] .vc-mico svg,.vc-micwrap[data-ms=thinking] .vc-mico svg,.vc-micwrap[data-ms=speaking] .vc-mico svg,.vc-micwrap[data-ms=muted] .vc-mico svg,.vc-micwrap[data-ms=denied] .vc-mico svg{color:var(--ink-weak)}
 .vc-micwrap[data-ms=listening] .vc-mfill{animation:vc-breath 3.2s ease-in-out infinite}
 @keyframes vc-breath{0%,100%{transform:scale(.5);opacity:.14}50%{transform:scale(.92);opacity:.34}}
@@ -47,7 +47,7 @@
 /* まとめ待ち: 聞き取り中の塗りを保ったまま、縁の弧が残り時間で短くなる（吹き出しの下の細い線と同じ長さで減る。--hold-p は index.mjs が 0..1 で入れる）。
    読み上げ中でも聞いている（話して止める）: 地は付けず細い輪を一周。閉じている（半二重）の姿は speaking のまま（弱い字・地なし） */
 .vc-micwrap[data-ms=hold] .vc-mfill{transform:scale(.78);opacity:.3}
-.vc-micwrap[data-ms=hold] .vc-rs{opacity:1;stroke:var(--fill-primary);stroke-width:2.4;stroke-dasharray:calc(var(--hold-p,1) * 88px) 88px;transform:rotate(-90deg);transition:stroke-dasharray .12s linear}
+.vc-micwrap[data-ms=hold] .vc-rs{opacity:1;stroke:var(--fill-primary);stroke-width:2.4;stroke-dasharray:calc(var(--hold-p,1) * 88px) 88px;transform:rotate(-90deg);transition:stroke-dasharray var(--dur-fast) linear}
 .vc-micwrap[data-ms=speaking-live] .vc-mic{background:transparent}
 .vc-micwrap[data-ms=speaking-live] .vc-rs{opacity:1;stroke:var(--ink-weak);stroke-width:1.4;stroke-dasharray:88 0}
 .vc-micwrap[data-ms=speaking-live] .vc-mfill{transform:scale(.6);opacity:.12}
@@ -67,7 +67,7 @@
 .vc-notew.on{grid-template-rows:1fr;visibility:visible;transition:grid-template-rows var(--dur) var(--ease-out),visibility 0s}
 .vc-notew>div{min-height:0;overflow:hidden}
 .vc-note{display:flex;align-items:center;gap:8px;margin:6px 6px 0;padding:3px 4px 3px 12px;min-height:36px;border-radius:var(--r-m);background:var(--surface-2);font-size:var(--fs-s);color:var(--ink);
-  opacity:0;transform:translateY(-4px);transition:opacity 120ms ease,transform var(--dur) var(--ease-out)}
+  opacity:0;transform:translateY(-4px);transition:opacity var(--dur-fast) ease,transform var(--dur) var(--ease-out)}
 .vc-notew.on .vc-note{opacity:1;transform:none;transition:opacity 180ms ease,transform var(--dur) var(--ease-out)}
 .vc-note svg.i{width:14px;height:14px;color:var(--ink-weak);flex:none}
 .vc-note .vc-nt{flex:1;min-width:0}
@@ -130,7 +130,7 @@
 /* ---- まとめ待ち（あなたの声の吹き出しの下）: 送るまでの残りの細い線と、状態の一行・［いま送る］［取り消す］。話している間は線を満たしたまま ---- */
 .vc-hold{margin-top:8px;min-width:12em}
 .vc-bar{height:3px;border-radius:2px;background:var(--surface-3);overflow:hidden}
-.vc-bar i{display:block;height:100%;width:calc(var(--left,1) * 100%);background:var(--fill-primary);color:var(--on-fill);border-radius:2px;transition:width .12s linear}
+.vc-bar i{display:block;height:100%;width:calc(var(--left,1) * 100%);background:var(--fill-primary);color:var(--on-fill);border-radius:2px;transition:width var(--dur-fast) linear}
 .vc-hold[data-voicing=true] .vc-bar i{background:var(--surface-3)}
 .vc-hrow{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;margin-top:6px;min-height:22px;font-size:var(--fs-xs);color:var(--ink-weak)}
 .vc-ht{flex:1;min-width:8em}

@@ -258,11 +258,11 @@ export function createConversationPanels(dependencies) {
     let saving = false, failure = '';
     const paint = () => {
       const info = conversationContext();
-      if (state.current !== sessionId) { sheet.dialog.close(); return; }
+      if (state.current !== sessionId) { sheet.dismiss(); return; }
       controls.paint({
         info, available: canCompactHere(), phase: state.compactionPhase?.phase, saving, failure,
-        compact: () => { sheet.dialog.close(); requestCompaction(); },
-        cancel: () => { sheet.dialog.close(); cancelScheduledCompaction(); },
+        compact: () => { sheet.dismiss(); requestCompaction(); },
+        cancel: () => { sheet.dismiss(); cancelScheduledCompaction(); },
         setOff: async off => {
           if (saving) return;
           saving = true; failure = ''; paint();

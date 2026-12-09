@@ -1,13 +1,13 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 778,
+  "total": 633,
   "byKind": {
-    "hidden": 645,
-    "display": 19,
-    "dialog": 53,
-    "animate": 20,
-    "reduced": 22,
-    "literal": 19
+    "hidden": 536,
+    "display": 17,
+    "dialog": 26,
+    "animate": 15,
+    "reduced": 21,
+    "literal": 18
   },
   "files": {
     "mobile/www/app.js": {
@@ -16,18 +16,8 @@
     "web/address-bar.mjs": {
       "hidden": 19
     },
-    "web/agent-accounts.mjs": {
-      "hidden": 12
-    },
     "web/agent-connections.mjs": {
-      "hidden": 5
-    },
-    "web/agent-setup-presentation.mjs": {
       "hidden": 2
-    },
-    "web/api-keys-settings.mjs": {
-      "hidden": 2,
-      "reduced": 1
     },
     "web/attach-menu.mjs": {
       "hidden": 2
@@ -45,9 +35,6 @@
       "reduced": 1,
       "literal": 1
     },
-    "web/browser-settings.mjs": {
-      "hidden": 7
-    },
     "web/browser-tree.mjs": {
       "hidden": 4
     },
@@ -57,15 +44,6 @@
     },
     "web/channels/agent-run.mjs": {
       "hidden": 1
-    },
-    "web/channels/bot-delete.mjs": {
-      "dialog": 2
-    },
-    "web/channels/bot-page.mjs": {
-      "hidden": 12
-    },
-    "web/channels/ch-composer.mjs": {
-      "hidden": 2
     },
     "web/channels/cwd-field.mjs": {
       "hidden": 11
@@ -79,7 +57,7 @@
       "dialog": 2
     },
     "web/channels/feed.mjs": {
-      "hidden": 15,
+      "hidden": 13,
       "reduced": 1,
       "literal": 1
     },
@@ -111,12 +89,6 @@
     "web/channels/side-tabs.mjs": {
       "hidden": 1
     },
-    "web/channels/thread-composer.mjs": {
-      "hidden": 13
-    },
-    "web/channels/thread-head.mjs": {
-      "hidden": 3
-    },
     "web/channels/thread-stream.mjs": {
       "hidden": 2
     },
@@ -134,20 +106,14 @@
     "web/chrome-panel.mjs": {
       "hidden": 2
     },
-    "web/claude-accounts.mjs": {
-      "hidden": 3
-    },
     "web/client-keyboard.mjs": {
       "dialog": 1
     },
     "web/combo.mjs": {
       "hidden": 6
     },
-    "web/compat-endpoints.mjs": {
-      "hidden": 4
-    },
     "web/composer-controls.mjs": {
-      "hidden": 8
+      "hidden": 7
     },
     "web/composer-wait.mjs": {
       "hidden": 5
@@ -185,24 +151,11 @@
     "web/context-tabs.mjs": {
       "hidden": 5
     },
-    "web/context.mjs": {
-      "hidden": 4,
-      "dialog": 2
-    },
     "web/conversation-rail.mjs": {
       "hidden": 5
     },
     "web/conversation-toc.mjs": {
       "hidden": 5
-    },
-    "web/conversation-usage.mjs": {
-      "dialog": 3
-    },
-    "web/delegation-settings.mjs": {
-      "hidden": 7
-    },
-    "web/dom-patch.mjs": {
-      "animate": 5
     },
     "web/emoji-picker.mjs": {
       "hidden": 3
@@ -226,8 +179,7 @@
       "reduced": 1
     },
     "web/header-usage.mjs": {
-      "hidden": 5,
-      "dialog": 1
+      "hidden": 5
     },
     "web/history-approval-cards.mjs": {
       "hidden": 7
@@ -237,11 +189,11 @@
     },
     "web/hooks-card.mjs": {
       "hidden": 6,
-      "dialog": 6
+      "dialog": 5
     },
     "web/hooks-unify-ui.mjs": {
       "hidden": 2,
-      "dialog": 5
+      "dialog": 4
     },
     "web/interrupt.mjs": {
       "hidden": 3
@@ -252,16 +204,9 @@
       "reduced": 1,
       "literal": 1
     },
-    "web/mcp-config.mjs": {
-      "hidden": 3,
-      "dialog": 3
-    },
     "web/modal-title-bar.mjs": {
       "dialog": 1,
       "reduced": 1
-    },
-    "web/model-switch.mjs": {
-      "hidden": 2
     },
     "web/no-agent.mjs": {
       "reduced": 1
@@ -281,26 +226,11 @@
     "web/phone-input.mjs": {
       "hidden": 14
     },
-    "web/pleiad-instructions-card.mjs": {
-      "dialog": 3
-    },
-    "web/plus-host-rows.mjs": {
-      "hidden": 2
-    },
-    "web/plus-settings.mjs": {
-      "hidden": 1
-    },
-    "web/remote-badge.mjs": {
-      "hidden": 7
-    },
     "web/remote-parts.mjs": {
       "dialog": 2
     },
     "web/remote-shell.mjs": {
       "hidden": 2
-    },
-    "web/remote.mjs": {
-      "dialog": 2
     },
     "web/remote/browser-loader.mjs": {
       "hidden": 2
@@ -314,10 +244,6 @@
     },
     "web/reorder.mjs": {
       "animate": 1,
-      "literal": 1
-    },
-    "web/routing-levels.mjs": {
-      "hidden": 1,
       "literal": 1
     },
     "web/running-tools.mjs": {
@@ -337,8 +263,8 @@
       "display": 1
     },
     "web/session-todo.mjs": {
-      "hidden": 31,
-      "display": 2,
+      "hidden": 29,
+      "display": 1,
       "literal": 1
     },
     "web/shell-composer.mjs": {
@@ -348,7 +274,7 @@
       "hidden": 1
     },
     "web/side.mjs": {
-      "hidden": 15,
+      "hidden": 12,
       "animate": 5,
       "reduced": 1,
       "literal": 1
@@ -386,7 +312,7 @@
     },
     "web/ui/channels/ChannelComposer.tsx": {
       "hidden": 17,
-      "display": 2
+      "display": 1
     },
     "web/ui/channels/MemoryOrganizer.tsx": {
       "hidden": 2
@@ -397,14 +323,8 @@
     "web/ui/channels/RoutineTrigger.tsx": {
       "hidden": 3
     },
-    "web/ui/components/Dialog.tsx": {
-      "dialog": 5
-    },
     "web/ui/components/Menu.tsx": {
       "reduced": 1
-    },
-    "web/ui/components/WorkspaceDatabaseControls.tsx": {
-      "dialog": 1
     },
     "web/ui/composer/HeaderUsage.tsx": {
       "hidden": 2
@@ -419,9 +339,6 @@
       "hidden": 3
     },
     "web/ui/conversation-support/MobileNotifyBand.tsx": {
-      "hidden": 2
-    },
-    "web/ui/conversation-support/ResumeStrip.tsx": {
       "hidden": 2
     },
     "web/ui/conversation-support/UpdateNotices.tsx": {
@@ -460,17 +377,8 @@
     "web/ui/frame/SettingsNavigation.tsx": {
       "hidden": 2
     },
-    "web/ui/frame/WindowLayer.tsx": {
-      "hidden": 1
-    },
     "web/ui/frame/settings/AgentConnections.tsx": {
       "hidden": 2
-    },
-    "web/ui/frame/settings/ComputerSettings.tsx": {
-      "hidden": 1
-    },
-    "web/ui/frame/settings/MemorySettings.tsx": {
-      "hidden": 5
     },
     "web/ui/frame/settings/UpdateSettings.tsx": {
       "hidden": 10,
@@ -526,9 +434,6 @@
     "web/ui/side-tools/BrowserPageStatus.tsx": {
       "hidden": 3
     },
-    "web/ui/side-tools/ChromeProfilePill.tsx": {
-      "hidden": 1
-    },
     "web/ui/side-tools/ChromeSurface.tsx": {
       "hidden": 7
     },
@@ -554,8 +459,7 @@
       "hidden": 1
     },
     "web/ui/side-tools/conversation-panels.mjs": {
-      "hidden": 1,
-      "dialog": 3
+      "hidden": 1
     },
     "web/ui/side-tools/filePresentation.tsx": {
       "hidden": 1
@@ -569,9 +473,6 @@
     },
     "web/voice/view.mjs": {
       "hidden": 2
-    },
-    "web/window-notice.mjs": {
-      "hidden": 1
     },
     "web/work-detail.mjs": {
       "hidden": 1

@@ -6,6 +6,7 @@ import { t } from '../../i18n.mjs';
 import { Select } from './Input';
 import { dismissPopup } from '../../dismiss-popup.mjs';
 import { OverlayContainer } from './useOverlay';
+import { closeDialog, openDialog } from '../../motion.mjs';
 
 export function DatabaseButton({ type = 'button', ...props }: ComponentPropsWithRef<'button'>) {
   return <button type={type} {...props} />;
@@ -41,8 +42,8 @@ export function DatabasePopover({ anchor, label, modal = false, onClose, childre
   useLayoutEffect(() => {
     const node = dialog.current;
     if (!modal || !node) return;
-    node.showModal();
-    return () => node.close();
+    void openDialog(node);
+    return () => { void closeDialog(node); };
   }, [modal]);
   useLayoutEffect(() => setContainer(modal ? dialog.current : panel.current), [modal]);
 

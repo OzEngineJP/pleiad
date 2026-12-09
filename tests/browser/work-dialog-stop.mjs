@@ -1,10 +1,10 @@
 // 作業のダイアログ（#workDialog）の中断ボタン。実ブラウザー。
-//   1. 見出しに「停止」は無い。止めるのは入力欄の中断ボタン 1 つ（塗りの四角・34×34・字なし・名前は「中断」）
+//   1. 見出しに「停止」は無い。止めるのは入力欄の中断ボタン 1 つ（塗りの四角 12px・押せる箱 34×34・字なし・名前は「中断」）
 //   2. 走っている子: 押すと abort が子の会話へ届き、子が止まる。一覧の印・見出しの印が同時に「中止」へ変わる
 //   3. 承認待ちの子: 出る。押すと承認も片づき、子が止まる
 //   4. ターンの外で孫の完了を待っている子: 出る。押すと子も孫も止まる
 //   5. 人が止めた子は、依頼元をすぐ起こす知らせ（taskNotice）で伝わる。その子の節に子の ID と「人が止めました」が載る
-//   6. メインの中断ボタンも同じ形（塗りの四角・34×34・字なし）
+//   6. メインの中断ボタンも同じ形（塗りの四角 12px・押せる箱 34×34・字なし）
 // 順番待ち（queued）のまま留まる子は、上限の子へ積んだ指示も待たずに走るので画面の操作だけでは作れない。
 // 順番待ちの子を止めたときの動き（止めた通知・上限を外す）は tests/unit/agent-tasks-end-notice.mjs が更新の準備中（canStart）に止める形で見る
 // 実行: node tests/browser/work-dialog-stop.mjs   （WORK_DIALOG_STOP_SHOTS=<dir> で画面も撮る）
@@ -150,7 +150,7 @@ try {
   console.log('stop button', JSON.stringify(s1));
   assert.equal(s1.headStop, false, 'no 停止 text button in the heading');
   assert.deepEqual([s1.w, s1.h], [34, 34], 'stop button is 34x34');
-  assert.deepEqual([s1.svgW, s1.svgH], [15, 15], 'stop square is 15x15');
+  assert.deepEqual([s1.svgW, s1.svgH], [12, 12], 'stop square is 12x12');
   assert.equal(s1.text, '', 'no text on the stop button');
   assert.equal(s1.label, '中断'); assert.equal(s1.title, '中断');
   assert.notEqual(s1.fill, 'none', 'the square is filled');
@@ -253,7 +253,7 @@ try {
     return { w: Math.round(r.width), h: Math.round(r.height), svgW: Math.round(s.width), svgH: Math.round(s.height), text: b.textContent.trim(), label: b.getAttribute('aria-label'), title: b.title };
   });
   console.log('main stop', JSON.stringify(m));
-  assert.deepEqual([m.w, m.h, m.svgW, m.svgH, m.text, m.label, m.title], [34, 34, 15, 15, '', '中断', '中断'], 'the main stop button has the same shape');
+  assert.deepEqual([m.w, m.h, m.svgW, m.svgH, m.text, m.label, m.title], [34, 34, 12, 12, '', '中断', '中断'], 'the main stop button has the same shape');
   shot('6-main-1280');
   clickOn('#abort', 'main stop');
   await wait(() => evaluate(() => !!document.querySelector('dialog.abort-confirm[open]')), 'main stop asks first');

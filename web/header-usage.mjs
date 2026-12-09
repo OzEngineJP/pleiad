@@ -512,7 +512,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
   function close(focus = false) {
     if (pop.hidden) return;
     stopFollowing();
-    if (sheet) { sheet.dialog.close(); return; }
+    if (sheet) { sheet.dismiss(); return; }
     pop.hidden = true; expanded(false);
     if (focus) anchor.focus({ preventScroll: true });
   }

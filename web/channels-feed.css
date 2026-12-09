@@ -136,7 +136,7 @@
 .post-main > .msg-tools{margin-top:4px}
 /* 送り直すと消える投稿（Chats の .mw.doomed と同じ薄さ）。編集中の投稿には名前の横に「編集中」の札（.editing-tag。web/style.css） */
 .post.doomed{opacity:.42;transition-duration:var(--dur-fast)}
-.post.flash{border-radius:var(--r-s);animation:note-flash 1.2s var(--ease-out)}
+.post.flash{border-radius:var(--r-s);animation:note-flash var(--dur-flash) var(--ease-out)}
 @media (prefers-reduced-motion:reduce){.post.flash{animation:none;box-shadow:0 0 0 2px var(--line-blue)}}
 /* コピーの ✓（Chats の発言のコピーと同じ） */
 .post-tool.copy .copied-glyph{display:none}

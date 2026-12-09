@@ -14,7 +14,7 @@
    npm test からは tests/unit/design-lint.mjs が lint() と selftest() を直接呼ぶ。 */
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -716,6 +716,71 @@ function stagedFontFiles() {
     .filter(isFontSource).map(name => ({ name, text: git('show', `:${name}`) }));
 }
 
+/* ==================== 動きの直書き（Issue #184 段 2） ====================
+   transition / animation の宣言に直書きした「0 でない長さ」と「曲線の関数」を数える。数え方は
+   tests/lint-motion.mjs と同じラチェット（ファイルごとの件数が基準を超えたら落ち、減ったら基準を下げてよい）。
+   長さは var(--dur…) や --dur-* に、曲線は var(--ease-…) にまとめる。var() の中身（既定値）は数えない。
+   0s と keyword（ease・linear・step-end）は数えない。定義の場所の tokens.css は対象外。
+   対象は FONT_ROOTS 以下の .css / .html と、CSS を定数に置いた .mjs（web/pages・web/ui・mobile/www を含む）。 */
+const MOTION_BASELINE_FILE = new URL('./design-motion-baseline.json', import.meta.url);
+const MOTION_PROP = /^(?:-webkit-)?(?:transition|animation)(?:-(?:duration|delay|timing-function))?$/i;
+const MOTION_TOKEN_FILES = new Set(['web/tokens.css', 'mobile/www/tokens.css', 'packages/design-tokens/tokens.css']);
+export function motionLiterals(value) {
+  let v = value;
+  let prev; do { prev = v; v = v.replace(/var\((?:[^()]|\([^()]*\))*\)/gi, ' '); } while (v !== prev);
+  const out = [];
+  for (const m of v.matchAll(/(?<![\w.-])(\d*\.?\d+)(ms|s)\b/gi)) if (Number(m[1]) !== 0) out.push(m[0]);
+  for (const m of v.matchAll(/\b(cubic-bezier|linear)\s*\(/gi)) out.push(m[1].toLowerCase() + '()');
+  return out;
+}
+/* ファイル名 → 件数。 */
+export function motionCounts(files) {
+  const counts = {};
+  for (const rule of cssRules(files)) {
+    const file = relativeFile(rule.file);
+    if (MOTION_TOKEN_FILES.has(file)) continue;
+    for (const d of rule.decls) {
+      if (!MOTION_PROP.test(d.prop)) continue;
+      const n = motionLiterals(d.value).length;
+      if (n) counts[file] = (counts[file] ?? 0) + n;
+    }
+  }
+  return counts;
+}
+export function motionBaseline() {
+  return JSON.parse(readFileSync(MOTION_BASELINE_FILE, 'utf8')).files;
+}
+/* 基準と比べる。増えた・基準に無いファイルに出た → fail。減った → 基準を下げる合図（reduced）。 */
+export function checkMotion(counts, baseline = motionBaseline()) {
+  const fail = [], reduced = [];
+  for (const file of [...new Set([...Object.keys(baseline), ...Object.keys(counts)])].sort()) {
+    const now = counts[file] ?? 0, was = baseline[file] ?? 0;
+    if (now > was) fail.push(`${file}: ${now} 件（基準 ${was}）。長さは var(--dur…)、曲線は var(--ease-…) にする`);
+    else if (now < was) reduced.push(`${file}: ${was} → ${now}`);
+  }
+  return { fail, reduced };
+}
+export function motionBaselineText(counts) {
+  const files = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  const total = Object.values(files).reduce((a, b) => a + b, 0);
+  return JSON.stringify({
+    about: 'transition / animation の宣言に直書きした長さと曲線の件数（tests/lint-design.mjs の motionCounts）。増やさない。減らしたら node tests/lint-design.mjs --update-motion-baseline で下げる。',
+    total, files,
+  }, null, 2) + '\n';
+}
+export function motionFiles(root = ROOT) {
+  const out = [];
+  const walk = dir => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (!e.name.startsWith('.') && !['vendor', 'locales', 'node_modules', 'generated'].includes(e.name)) walk(p); }
+      else if (isFontSource(p)) out.push(p);
+    }
+  };
+  for (const r of FONT_ROOTS) if (existsSync(path.join(root, r))) walk(path.join(root, r));
+  return out;
+}
+
 /* ==================== 出力 ==================== */
 export function report(V, files, opts) {
   if (opts.json) { console.log(JSON.stringify(V, null, 2)); return V.length ? 1 : 0; }
@@ -776,6 +841,26 @@ export function selftest(log = console.log) {
     log(`${pass ? 'PASS' : 'FAIL'}  ${name}`);
     if (!pass) V.forEach(v => log(`        ${v.rule}: ${v.message}`));
   }
+  const motionCases = [
+    ['動きの直書き: 長さと曲線を数え、var()・0s・keyword・tokens.css は数えない',
+      () => motionCounts([
+        { name: 'web/m1.css', text: '.a{transition:opacity 120ms cubic-bezier(.2,.7,.2,1),transform var(--dur) var(--ease-out)}\n.b{animation:x var(--dur-flash,1.2s) ease infinite;transition:visibility 0s linear var(--dur)}\n.c{animation:spin 1s linear infinite}' },
+        { name: 'web/tokens.css', text: ':root{--dur:240ms}\n.z{transition:opacity 300ms}' },
+      ]), c => JSON.stringify(c) === '{"web/m1.css":3}'],
+    ['動きの直書き: web/pages・html の <style>・JS に置いた CSS も数える',
+      () => motionCounts([
+        { name: 'web/pages/p.css', text: '.a{animation-duration:2s}' },
+        { name: 'web/p.html', text: '<style>\n.a{transition:all .3s}\n</style>' },
+        { name: 'web/p.mjs', text: 'const CSS = `.a{transition:opacity 250ms ease}\n.b{color:red}`;\nnode.style.x = 1;' },
+      ]), c => c['web/pages/p.css'] === 1 && c['web/p.html'] === 1 && c['web/p.mjs'] === 1],
+    ['動きの直書き: 増えたら落ち、減ったら合図、基準に無いファイルの追加も落ちる',
+      () => checkMotion({ 'a.css': 3, 'b.css': 1, 'c.css': 1 }, { 'a.css': 2, 'b.css': 2 }),
+      r => r.fail.length === 2 && r.reduced.length === 1 && /^a\.css/.test(r.fail[0]) && /^c\.css/.test(r.fail[1])],
+  ];
+  for (const [name, run, check] of motionCases) {
+    const pass = check(run()); ok = ok && pass;
+    log(`${pass ? 'PASS' : 'FAIL'}  ${name}`);
+  }
   return ok ? 0 : 1;
 }
 
@@ -794,6 +879,19 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const opts = { strict: argv.includes('--strict'), json: argv.includes('--json') };
   const paths = argv.filter(a => !a.startsWith('--'));
   if (argv.includes('--selftest')) process.exit(selftest());
+  else if (argv.includes('--motion') || argv.includes('--update-motion-baseline')) {
+    const counts = motionCounts(readFiles(motionFiles()));
+    if (argv.includes('--update-motion-baseline')) {
+      writeFileSync(MOTION_BASELINE_FILE, motionBaselineText(counts));
+      console.log(`基準を書いた: ${Object.values(counts).reduce((a, b) => a + b, 0)} 件`);
+      process.exit(0);
+    }
+    const { fail, reduced } = checkMotion(counts);
+    for (const f of fail) console.log(`FAIL  ${f}`);
+    for (const r of reduced) console.log(`減った  ${r}（--update-motion-baseline で基準を下げる）`);
+    console.log(fail.length ? `${fail.length} ファイルで増えた` : `動きの直書きは基準以内（${Object.values(counts).reduce((a, b) => a + b, 0)} 件）`);
+    process.exit(fail.length ? 1 : 0);
+  }
   else if (argv.includes('--staged-fonts')) {
     const files = stagedFontFiles();
     process.exit(report(lintFonts(files).violations, files, opts));
