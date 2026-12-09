@@ -69,7 +69,10 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     return id ? { lastSessionId: id } : {};
   };
   let scoped; // { uid, wanted, promise }: ログインした人・選んだワークスペースごとの範囲
-  let switchSeq = 0; // 切り替えの世代。古い切り替えの後に届いた答えで知らせない
+  // 切り替えの世代。古い切り替えの後に届いた答えで知らせない。画面は前の世代より小さい番号を古いとして捨てるので、
+  // ホストを起動し直しても 0 へ戻らないよう、起動の時刻から数える
+  let switchSeq = Date.now();
+  let rollback = null; // 選びを書いたが、まだ知らせていない切り替えの前の選び { uid, id, kind }。失敗した最後の切り替えが戻す
 
   const request = (method, path, options) => session.client.request(method, path,
     fixed ? { ...options, expectedUid: fixed.uid } : options);
@@ -131,6 +134,20 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   async function selectWorkspace({ id }) {
     requireValue(typeof id === 'string' && id, 'Invalid workspace');
     const mine = switchSeq += 1;
+    try { return await switchTo(id, mine); }
+    catch (error) {
+      // 最後の切り替えが失敗したら、知らせていない選び（先の切り替えが書いたものを含む）を、その前の選びへ戻す。
+      // 後の切り替えが進んでいるなら、その切り替えに任せる（古い答えで戻さない）
+      if (mine === switchSeq && rollback) {
+        const { uid, id: before, kind } = rollback;
+        rollback = null;
+        selection?.set(uid, before, kind);
+      }
+      throw error;
+    }
+  }
+
+  async function switchTo(id, mine) {
     const uid = await signedInUid();
     const tenants = await listTenants();
     const tenant = tenants.find(item => item.id === id);
@@ -139,14 +156,11 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     if (mine !== switchSeq) return { key: workspaceKey(uid, id), current: id, switchId: mine, ...lastOf(tenant) };
     const previous = selection?.get(uid);
     const previousTenant = previous ? tenants.find(item => item.id === previous) : undefined;
+    rollback ??= { uid, id: previous, kind: previousTenant ? tenantKind(previousTenant) : undefined };
     selection?.set(uid, id, tenantKind(tenant));
-    try { await loadScope(); }
-    catch (error) {
-      // 読み込みの間に始まった切り替えがあれば、その選びを古い答えで戻さない
-      if (mine === switchSeq) selection?.set(uid, previous, previousTenant ? tenantKind(previousTenant) : undefined);
-      throw error;
-    }
+    await loadScope();
     // 選びが済んだ所を、後の切り替えに追い越されていないときだけ知らせる（答え自体は今までどおり返す）
+    if (mine === switchSeq) rollback = null;
     if (mine === switchSeq) onSwitch?.({ tenantId: tenant.id, kind: tenantKind(tenant), lastSessionId: lastConversation?.(conversationWorkspaceOfTenant(tenant)) ?? null, switchId: mine });
     return { key: workspaceKey(uid, id), current: id, switchId: mine, ...lastOf(tenant) };
   }

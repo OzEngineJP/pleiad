@@ -33,12 +33,13 @@ export function shouldAutoResend({ fromRow = false, pristine = false, before = n
 /**
  * 失敗の行を描く。node は会話の出来事の行（.m.sys）。返すのは { signedIn(), authUrl(url) }: ほか（設定）からのログインが済んだ・ログインの URL が届いたと伝える口
  * opts:
- *   auth, pristine, agent, accountName, before（失敗した時点のアカウント）, remote（リモートの窓）
+ *   auth, pristine, agent, accountName, before（失敗した時点のアカウント）, remote（リモートの窓）,
+ *   elsewhere（別のホストの会話。ログインもアカウントの開き直しもその PC の画面で行う。ボタンは出さず、一文だけ）
  *   login() → Promise<{ account }>（authLogin。失敗は reject、取り消しは code: 'CANCELLED'）, cancel()
  *   resend({ auto }) → Promise<boolean>（送れたら true）, reissue(), project(props)（React の描画口）
  */
 export function paintAuthFailure(node, opts) {
-  const { auth, pristine = false, agent = '', accountName = '', before = null, remote = false, login, cancel, resend, reissue, project } = opts;
+  const { auth, pristine = false, agent = '', accountName = '', before = null, remote = false, elsewhere = false, login, cancel, resend, reissue, project } = opts;
   node.classList.add('turn-failed', 'auth-fail');
   let phase = 'expired';
   let url = '';   // 待っている間に届いたログインの URL（端末のコマンドのことも）
@@ -48,7 +49,7 @@ export function paintAuthFailure(node, opts) {
   // focus: 押したボタンが消えるときの行き先（［ログインし直す］→［やめる］、［やめる］→［ログインし直す］）
   const paint = (next, { error = '', focus = false } = {}) => {
     phase = next;
-    project({ auth, agent, accountName, remote, phase, url, error, cancelPending, resendPending,
+    project({ auth, agent, accountName, remote, elsewhere, phase, url, error, cancelPending, resendPending,
       focusAction: focus ? next === 'waiting' ? 'cancel' : 'login' : undefined,
       login: start, cancel: stop, resend: sendAgain, reissue });
   };

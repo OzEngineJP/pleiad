@@ -928,6 +928,16 @@ test('the auth controller displays its login URL and resends through the supplie
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
 });
 
+test('the auth failure of another host shows only the sign-in-on-the-host sentence, with no button of this PC', () => {
+  for (const auth of [{ mode: 'cli' }, { mode: 'account', name: 'A' }, { mode: 'token' }] as const) {
+    const view = render(<AuthFailureContents auth={auth} agent="Agent" elsewhere phase="expired"
+      login={vi.fn()} cancel={vi.fn()} resend={vi.fn()} reissue={vi.fn()} />);
+    expect(view.getByText(t('remote.loginOnHost'))).toBeTruthy();
+    expect(view.queryAllByRole('button')).toHaveLength(0);
+    view.unmount();
+  }
+});
+
 test.each([
   { kind: 'text', caption: 'Output', content: '<example>' },
   { kind: 'html', caption: 'Preview', content: '<body>Preview</body>' },

@@ -32,7 +32,7 @@ import { createMessageQueue } from '../../core/message-queue.mjs';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import {
   SHARED_HOST_DECLARED, SHARED_HOST_CAPABILITIES, SHARED_HOST_CAPABILITIES_ON, HOST_REMOVED_REASON,
-  sharedWorkspaceIds, sharedBrowserTicket, plusDeviceBelongsTo, isNonOwnerScope,
+  sharedWorkspaceIds, sharedBrowserTicket, plusDeviceBelongsTo, isNonOwnerScope, eventForScope,
   createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor, testSharedHostAllowed,
 } from '../../core/remote/shared-host.mjs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserWorkspaceKey } from '../../core/remote/browser-workspace.mjs';
@@ -392,6 +392,17 @@ export default async function (t) {
         m?.enforce === true && (await m.botIds()).join() === 'b-mem', JSON.stringify(await m?.botIds()));
       t.ok('持ち物の関所: オーナーの画面は enforce されない（自分の PC の持ち物を断らない）。一覧は選んでいる所の bot',
         o?.enforce === false && (await o.botIds()).join() === 'b-mem');
+      // 会話もチャンネルも指さない通知の行（持ち主の端末の話）: オーナーの画面にはどこでも、メンバーの画面には個人の所の分だけ
+      const hostRow = { target: {} };
+      t.ok('通知の行（host の行）: オーナーの画面には見え、共有ホストのメンバーの画面には見えない',
+        (await o.notificationVisible(hostRow)) === true && (await m.notificationVisible(hostRow)) === false);
+      // 通知の件数（ホスト全体の数）は、メンバーの接続へは 0 にして送る
+      const counts = { type: 'notificationsChanged', unread: 3, waiting: 2 };
+      const toMember = eventForScope(counts, { owner: false });
+      t.ok('通知の件数: メンバーの接続へは 0（欄は残す）。オーナー・印の無い接続・ほかの知らせはそのまま',
+        toMember.unread === 0 && toMember.waiting === 0 && toMember.type === 'notificationsChanged'
+        && eventForScope(counts, { owner: true }) === counts && eventForScope(counts, {}) === counts && eventForScope(counts, undefined) === counts
+        && eventForScope({ type: 'sessionsChanged' }, { owner: false }).type === 'sessionsChanged');
     }
 
     // (e) HTTP の資源: 会話の範囲で出せるのは会話に結んだ口だけ（/file-preview・/computer-shot などは出さない）
@@ -408,6 +419,7 @@ export default async function (t) {
     const src = await fs.readFile(new URL('../../core/server.mjs', import.meta.url), 'utf8');
     t.ok('配線: WS の関所がメンバーに限り名指された全会話を検査する', /isNonOwnerScope\(browserScope\)\s*&&\s*await firstOutsideSession\(args,/.test(src));
     t.ok('配線: 人の操作（ops）の関所へメンバーの印と actor を渡す', /nonOwner:\s*isNonOwnerScope\(browserScope\)/.test(src) && /actor:\s*actorOf\(browserScope\)/.test(src) && /createFixedScopeNarrow\(\{[^}]*nonOwner/.test(src));
+    t.ok('配線: ブラウザーの接続へ送る知らせは eventForScope を通す（通知の件数をメンバーへ漏らさない）', /eventForScope\(event,\s*browserConnections\.get\(ws\)\)/.test(src));
     t.ok('配線: 外されたら止める口が plusHost の onWorkspacesRemoved に結ばれる', /onWorkspacesRemoved:\s*removed\s*=>\s*\{\s*void stopSharedTurns\(removed\)/.test(src));
     t.ok('配線: 動いているターンの始めた人を prepareTurn で記録し、endTurn で消す（WS の note は無い）',
       !/sharedTurns\.note\(/.test(src) && /runtime\.turns\.set\(turn\.key,\s*turn\);\s*\r?\n[^\n]*\r?\n\s*sharedTurns\.start\(turn\.key,\s*turn\.actor\)/.test(src) && /runtime\.turns\.delete\(turn\.key\);\s*\r?\n\s*sharedTurns\.clear\(turn\.key\)/.test(src));
