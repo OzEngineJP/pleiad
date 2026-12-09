@@ -2965,7 +2965,9 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 
 /* ---- スマホの頭と丸い入力欄（承認済み 2026-12-09。temporary/mockups/composer-header-unify.html、docs/design-system.md「入力欄と上端」） ----
    頭の行は置かない。左上に ≡、右上に ⋮（スレッドは ✕ も）を履歴の上に浮かせ、下地は紙の色から透明への階調。
-   題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ（通話は丸い入力欄の右端にも出す）。通話中の札（.vc-call.on）は頭に残す */
+   題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ（通話は丸い入力欄の右端にも出す）。通話中の札（.vc-call.on）は頭に残す。
+   頭の z-index は 1 のまま。ログの中の札（コードの写し・投稿の操作・最新へ・地図など）の z-index は .log-frame の isolation
+   （web/conversation-nav.css）に閉じるので、いくつでも頭の下に描かれる。1 より上げると、会話を覆う設定のページ（.settings-view、z-index:1）の上に出る */
 @media (max-width:700px){
   main > .top,.ch-thread .th-top{position:absolute;z-index:1;top:0;left:0;right:0;height:64px;min-height:0;padding:8px var(--sp-1) 0;align-items:flex-start;pointer-events:none;
     background:linear-gradient(var(--surface-paper) 58%,transparent)}
@@ -2991,6 +2993,14 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .cbox[data-pill] > .crow{position:absolute;left:4px;right:4px;bottom:4px;height:var(--hit);z-index:1}
   .cbox[data-pill=closed] > .crow{pointer-events:none}
   .cbox[data-pill=closed] > .crow > :is(.attach-plus,.abort,.resume),.cbox[data-pill=closed] .vc-pillcall{pointer-events:auto}
+  /* 丸のままの再開は、480px 以下と同じく 44px の箱に印だけを置く（「保留中の N 件を送って再開」は右端の 2 つぶんの余白に収まらず、
+     字の欄に重なる。名前は title・aria-label に残り、広げると言葉が出る）。送信の ▾ も丸の間は場所を取らない
+     （481px 以上では ▾ の幅だけ中断・再開が左へずれて、字の欄に重なる） */
+  .cbox[data-pill=closed] > .crow > .send-more{display:none}
+  .cbox[data-pill=closed] > .crow > .resume{width:var(--hit);height:var(--hit);padding:0;border-radius:var(--r-m);background:transparent}
+  .cbox[data-pill=closed] > .crow > .resume:is(:hover,:active){background:var(--surface-2)}
+  .cbox[data-pill=closed] > .crow > .resume svg.i{width:var(--icon);height:var(--icon)}
+  .cbox[data-pill=closed] > .crow > .resume span{display:none}
   /* 広がるとチップは 6px 下から浮かび、通話は消えて送信が出る */
   .cbox[data-pill] > .crow > :is(.chip,.draft-saved,.send-more){opacity:var(--pill-t);transform:translateY(calc(6px - 6px * var(--pill-t)))}
   .cbox[data-pill] > .crow > .send{opacity:var(--pill-t);transform:scale(calc(.6 + .4 * var(--pill-t)))}

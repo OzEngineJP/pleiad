@@ -121,6 +121,22 @@ export default async function (t) {
   t.ok('デスクトップ版のサイドバーリモート印・Plus の浮く窓のスタイルは無い',
     !/#sidebar > \.remote-badge/.test(css) && !/\.remote-pop\b/.test(css) && !/\.win-layer\b/.test(css));
   t.ok('簡易ブラウザーの行の輪は内側に描く（一覧のスクロールの箱の端で切れていた）', /\.cbrowse \.copt:focus-visible\{outline-offset:-2px\}/.test(css));
+  // ---- 700px 以下の浮かせた頭と丸い入力欄（承認済み 2026-12-09。見た目は temporary の前後の画像で確かめた）
+  const navCss = fs.readFileSync(new URL('../../web/conversation-nav.css', import.meta.url), 'utf8');
+  const threadJs = fs.readFileSync(new URL('../../web/channels/thread.mjs', import.meta.url), 'utf8');
+  t.ok('浮かせた頭（≡・⋮・✕）は z-index:1 で、ログの中の札（コードの写し・最新へ・地図など）は .log-frame の isolation に閉じるので頭の下に潜らない',
+    /@media \(max-width:700px\)\{\s*main > \.top,\.ch-thread \.th-top\{position:absolute;z-index:1;/.test(css)
+      && /\n\.log-frame\{[^}]*position:relative;isolation:isolate/.test(navCss)
+      && /<div class="log-frame" id="logFrame"/.test(html) && threadJs.includes("el('div', 'log-frame th-frame')"));
+  t.ok('丸のままの再開は 44px の箱に印だけ（言葉は右端の 2 つぶんの余白に収まらない）。名前は aria-label に残る',
+    /\.cbox\[data-pill=closed\] > \.crow > \.resume\{width:var\(--hit\);height:var\(--hit\);padding:0/.test(css)
+      && /\.cbox\[data-pill=closed\] > \.crow > \.resume span\{display:none\}/.test(css)
+      && /:is\(\.abort,\.resume\):not\(\[hidden\]\)\) :is\(#prompt,#thPrompt,#chFeedPrompt\)\{--pill-pr:calc\(96px - 88px \* var\(--pill-t\)\)\}/.test(css)
+      && /id="resume"[^>]*data-i18n-aria-label="interrupt\.resume"/.test(html));
+  const focusOnOpen = /const focusOnOpen = \(\) => \{ if \(!\(narrow\.matches && coarse\.matches\)\) composer\.focus\(\); \};/;
+  t.ok('スレッドを開いたときの入力欄への焦点は、タッチ・700px 以下では入れない（キーボードで画面が半分隠れる。丸は畳んだまま）',
+    focusOnOpen.test(threadJs) && /const coarse = matchMedia\('\(pointer:coarse\)'\)/.test(threadJs)
+      && /if \(seq === S\.seq\) focusOnOpen\(\);/.test(threadJs) && /syncContext\(\);\s*focusOnOpen\(\);\s*flushReveal\(\);/.test(threadJs));
   // 発言の引用は入力欄の引用と同じ左の縦線（docs/design-system.md「4.5 会話」。見た目は tests/browser/message-quote-bar.cjs）
   const Q = String.raw`:is\((?=[^)]*\.body\b)(?=[^)]*\.post-body\b)(?=[^)]*\.th-log-text\b)[^)]+\) blockquote`;
   const tokens = fs.readFileSync(new URL('../../web/tokens.css', import.meta.url), 'utf8');

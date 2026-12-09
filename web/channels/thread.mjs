@@ -404,6 +404,10 @@ export function createThread(host) {
   // ---------------------------------------------------------------- 会話の移動（Chats と同じ部品。docs/design-system.md「会話の移動」）
   // 発言の並びは、投稿の列のあなたの投稿（根と返信）。吹き出しは .post-body（あなたの投稿は dataset.raw に原文）
   const narrow = matchMedia('(max-width: 700px)');
+  const coarse = matchMedia('(pointer:coarse)');
+  // スレッドを開いたときは入力欄へ入る。スマホ（タッチ・幅 700 以下）では入らず、丸は畳んだ形で出す
+  // （開くたびにキーボードが出て画面が半分隠れるため）。返信先を選んだときなど、人が入力へ向かう操作では入る
+  const focusOnOpen = () => { if (!(narrow.matches && coarse.matches)) composer.focus(); };
   const nav = createConversationNav({
     frame, log, thread: log, narrow, scrollToEnd: () => toBottom(), isRunning: () => liveBots().length > 0,
     rows: {
@@ -1118,7 +1122,7 @@ export function createThread(host) {
       composer.refresh();
       composer.syncEdit();
       markSelected();
-      if (seq === S.seq) composer.focus();
+      if (seq === S.seq) focusOnOpen();
       requestAnimationFrame(flushReveal);
       paintBranches();
     } catch (err) {
@@ -1673,7 +1677,7 @@ export function createThread(host) {
       markSelected();
       syncUsage();
       syncContext();
-      composer.focus();
+      focusOnOpen();
       flushReveal();
       syncWatch();
       return;
