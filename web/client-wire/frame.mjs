@@ -15,7 +15,10 @@ import { loadPlusSettingsContract, startupSettingsEntry } from '../plus-settings
 import { t, fmt, lang } from '../i18n.mjs';
 import { createClientConnectionStatus } from '../connection-status.mjs';
 import { desktopHost, openExternalLink } from '../link-open.mjs';
+import { configureMessageRefs } from '../message-refs.mjs';
 import { app } from '../client-app.mjs';
+
+const LOCAL_HOST = 'local';
 
 export function wireFrame() {
   // 入力欄（web/md-editor.mjs）。Markdown をその場で整える編集欄。textarea と同じ窓口（value・selectionStart・placeholder…）を持つので、
@@ -58,6 +61,19 @@ export function wireFrame() {
   app.settingsOperations = createSettingsOperations(app.requestHost);
   app.hostStartup = createHostStartupOperations({ request: app.localRequestHost, transport: app.transport, hostConnections: app.hostConnections });
   app.conversationSupport = createConversationSupportOperations(app.requestHost);
+  // 発言へのリンクと引用カード（web/message-refs.mjs）。中身はこの PC のサーバーから読み、押すとアプリの中で移る。
+  // ほかの PC の会話・チャンネルを見ている間はリンクにしない（住所がこの PC の id を指してしまう）。
+  // Plus のブラウザーではリンクに今のワークスペース（?workspace=）を入れ、開いた側がそのワークスペースで探す
+  let plusWorkspace = null;
+  app.plusBrowser?.loadSession({ quiet: true }).then((session) => { plusWorkspace = session?.tenant?.id ?? null; }, () => {});
+  configureMessageRefs({
+    workspace: () => plusWorkspace,
+    invoke: (op, args) => app.conversationSupport.invoke(op, args),
+    navigate: (address) => app.nativeNavigation?.open(address),
+    local: (target) => (target?.sessionId ? (app.hostRouter?.currentHostId ?? LOCAL_HOST) : (app.nativeAddress?.hostId ?? LOCAL_HOST)) === LOCAL_HOST,
+    sessionTitle: (id) => app.state?.sessions?.find((s) => s.id === id)?.title ?? null,
+    agentName: (backend) => app.state?.backends?.find((b) => b.id === backend)?.label ?? null,
+  });
   app.uiStore = createUiStore();
   app.frame = setupFrame(app.uiStore, { setSidebar: open => app.setSidebar(open), getSettings: () => app.onboarding,
     plusBrowser: app.plusBrowser, enterHost: () => app.connect(), beforeSignOut: app.plusHost ? () => app.plusHost.clearHostCaches() : undefined,

@@ -42,6 +42,7 @@ import { presentResendBand } from './history/ResendBand';
 import { presentMermaid } from './history/MermaidDiagram';
 import { registerFoldControls } from './history/FoldControls';
 import { registerCodeCopy } from './history/CodeCopy';
+import { registerMessageRefs } from './history/MessageRefs';
 import { presentLatestButton } from './conversation-support/LatestButton';
 import { RailTip } from './conversation-support/RailTip';
 import { TocRows, type TocRow } from './conversation-support/TocRows';
@@ -298,6 +299,7 @@ export function mountNotificationInbox(props: NotificationInboxProps) {
 
 export async function mountReadOnlyPage(container: HTMLElement) {
   installCodeCopy();
+  installMessageRefs();
   const { mount } = await import('./read-only-pages/entry');
   return mount(container, createRoot, gitPanelViews);
 }
@@ -513,6 +515,7 @@ export const mountLatestButton = mountDetached(presentLatestButton);
 export const mountResendBand = mountDetached(presentResendBand);
 export const mountMermaid = mountDetached(presentMermaid);
 export const installCodeCopy = () => registerCodeCopy(createRoot);
+export const installMessageRefs = () => registerMessageRefs(createRoot);
 export const installFoldControls = () => registerFoldControls(createRoot);
 export const mountOpenDelegate = mountAt((root, props: ComponentProps<typeof OpenDelegate>) => {
   flushSync(() => root.render(<OpenDelegate {...props} />));

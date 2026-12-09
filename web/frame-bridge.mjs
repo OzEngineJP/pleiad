@@ -4,7 +4,7 @@ import { applyDom, onLanguageChange, t } from './i18n.mjs';
 import { desktopHost, openExternalLink } from './link-open.mjs';
 import { adoptOpenSidebar, paintOpenSidebar } from './open-sidebar-mark.mjs';
 import { shortcutLabel } from './keyboard.mjs';
-import { currentFrameRoute, frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+import { currentFrameRoute, frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 import { readLegacyFrameRoute } from './view-address.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
 import { externalUrl, plusEntryCategory, plusSectionEntryId } from './plus-settings-contract.mjs';
@@ -18,6 +18,12 @@ const settingsArea = area => area === 'settings';
 const nativeArea = area => area === 'chats' || area === 'channels';
 const emptyRoute = area => ({ area, path: [] });
 const addressForTab = id => byId(id === 'chats' ? 'faceChats' : 'faceChannels');
+// 発言へのリンク（#…?msg=<id>）で開いたとき、その発言まで送って光らせる。会話は uuid、チャンネルは投稿の id で指す
+const messageTarget = (route, hash) => {
+  const id = route && nativeArea(route.area) ? frameMessageTarget(hash) : null;
+  if (!id) return undefined;
+  return route.area === 'chats' ? { uuid: id } : { postId: id };
+};
 
 export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser, enterHost, beforeSignOut, loadPlusNavigation }) {
   const root = document.documentElement;
@@ -214,13 +220,17 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   let restoreRevision = 0;
-  async function restore(route, options) {
+  async function restore(route, options, target) {
     const revision = ++restoreRevision;
     restoring = true;
     try {
-      if (!await apply(route, undefined, options) && revision === restoreRevision) record(frame().route, true);
+      if (!await apply(route, target, options) && revision === restoreRevision) record(frame().route, true);
     } finally {
       if (revision === restoreRevision) restoring = false;
+    }
+    // ?msg= は一度だけ効かせる。開いた後は住所から外し、読み直しで同じ発言へ戻って光り直さないようにする
+    if (target && revision === restoreRevision && location.hash.includes('?') && readFrameRoute(location.hash)) {
+      history.replaceState(history.state, '', frameHash(frame().route));
     }
   }
 
@@ -324,7 +334,9 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     }
   });
   window.addEventListener('popstate', () => {
-    if (started) void restore(readFrameRoute(location.hash)).catch(console.error);
+    if (!started) return;
+    const route = readFrameRoute(location.hash);
+    void restore(route, undefined, messageTarget(route, location.hash)).catch(console.error);
   });
 
   const frameApi = {
@@ -434,14 +446,15 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       started = true;
       // Pages・設定から始めても、土台のホストへはつなぐ（PC の窓を戻すには、接続の元のセッションが要る。Bot・Pages・設定もこのホストに働く）
       const route = readFrameRoute(location.hash) ?? initial;
+      const target = messageTarget(readFrameRoute(location.hash), location.hash);
       if (plusBrowser && route && !nativeArea(route.area)) enterHost?.();
       if (getNativeNavigation?.()) {
-        if (nativeAlreadyRestored && (!route || nativeArea(route.area))) {
+        if (nativeAlreadyRestored && !target && (!route || nativeArea(route.area))) {
           commit(selectedNative, { replace: true });
           return;
         }
         const next = route ?? (location.hash ? selectedNative : readLegacyFrameRoute(localStorage));
-        void restore(next, { replace: true }).catch(console.error);
+        void restore(next, { replace: true }, target).catch(console.error);
         return;
       }
       if (route && !(nativeAlreadyRestored && nativeArea(route.area))) void restore(route).catch(console.error);

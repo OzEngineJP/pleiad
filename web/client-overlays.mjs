@@ -18,8 +18,8 @@ export function createClientOverlays({ closeSidebarPops }) {
   const closeMenu = contextMenu.close;
   function showMenu(x, y, items, title, opts) { closeSidebarPops(); return contextMenu.open(x, y, items, title, opts); }
 
-  function showChannelMenu({ x, y, alignRight }, items, title, opener, onClose) {
-    return showMenu(x, y, items, title, { alignRight, opener, onClose });
+  function showChannelMenu({ x, y, alignRight }, items, title, opener, onClose, extra = {}) {
+    return showMenu(x, y, items, title, { alignRight, opener, onClose, ...extra });
   }
 
   return { contextMenu, showMessageSource, closeMenu, showMenu, showChannelMenu };

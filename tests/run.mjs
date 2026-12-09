@@ -852,6 +852,8 @@ const SUITES = [
   './unit/message-peek.mjs',
   // 発言のメニュー（⋯・右クリック・キーボード）・長い発言の畳みを開く・送った直後の画像の枠
   './unit/message-actions.mjs',
+  // 発言へのリンク（今の住所 + ?msg=）の作り方・読み方・別の Pleiad と場所だけのリンクの見分け
+  './unit/message-refs.mjs',
   // 会話内検索（目次）を面ごとに持てる: 本体とダイアログの目次で keydown・シート・inert が混ざらない
   './unit/conversation-toc-instances.mjs',
   // 送り直し: 消えるものの見立て・帯の文・編集中の引用と変更の判定・巻き戻しの印と提示の切り取り

@@ -18,15 +18,19 @@ import { lineCount, changeOf } from './tool-change.mjs';
 import { isLazyInput, fetchToolInput } from './tool-input-lazy.mjs';
 
 export const renderMarkdown = (source) => markdown.renderMarkdown(source, { t });
-export const renderMarkdownBlocks = (source) => markdown.renderMarkdownBlocks(source, { t });
+/** refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ。web/md-render.mjs） */
+export const renderMarkdownBlocks = (source, refs = false) => markdown.renderMarkdownBlocks(source, { t, refs });
 export const codeBlock = markdown.codeBlock;
 export const renderMarkdownStreamBlocks = (source, cache, final) => markdown.renderMarkdownStreamBlocks(source, { t, cache, final });
 export const whereHtml = (path) => markdown.whereHtml(path, t);
 export const presentImg = (url) => markdown.presentImg(url, globalThis.location?.origin);
 
-/** 会話の可視化の参照は別のカードで描く。本文はページと同じ Markdown の描画を使う。 */
-export function renderAssistantMarkdown(src, savedReferences) {
-  return renderMarkdown(withoutVisualizeReferences(src, savedReferences));
+/**
+ * 会話の可視化の参照は別のカードで描く。本文はページと同じ Markdown の描画を使う。
+ * refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ。検索の結果などには渡さない）
+ */
+export function renderAssistantMarkdown(src, savedReferences, refs = false) {
+  return markdown.renderMarkdown(withoutVisualizeReferences(src, savedReferences), { t, refs });
 }
 
 /** 流れている返事のブロックごとの HTML（web/stream-paint.mjs が差分で描く）。結果を連ねると renderAssistantMarkdown と同じ */

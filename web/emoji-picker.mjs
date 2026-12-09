@@ -43,6 +43,11 @@ const pushRecent = (e) => {
   }
 };
 
+/** 最近使った絵文字（新しい順。発言のメニューの頭の列が先頭 5 つを使う） */
+export const recentEmoji = () => loadRecent();
+/** メニューの頭の列から選んだ絵文字も「最近」に入れる */
+export const rememberEmoji = (e) => pushRecent(e);
+
 let activePicker = null;
 
 /** 開いている絵文字ピッカーを閉じる */

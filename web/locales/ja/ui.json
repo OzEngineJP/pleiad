@@ -2628,7 +2628,6 @@
       "reportBody": "問題のある返答、利用した AI の CLI、問題だと考える理由を説明してください。共有する箇所だけを記載し、送信前に個人情報・認証情報・非公開の作業内容を除いてください。Pleiad は会話本文を自動で添付しません。",
       "copied": "コピーしました",
       "more": "この発言の操作",
-      "sentAt": "{{time}} に送信",
       "sourceTitle": "エージェントに渡した原文",
       "sourceFor": "どのエージェントに渡した原文か",
       "editResend": "編集して再送信",
@@ -2643,7 +2642,28 @@
       "sentByConversation": "「{{title}}」の AI",
       "sentByAnother": "別の会話の AI",
       "openSender": "開く",
-      "openSenderTitle": "送った会話を開く"
+      "openSenderTitle": "送った会話を開く",
+      "copyLink": "リンクをコピー",
+      "linkCopied": "リンクをコピーしました",
+      "linkUnavailable": "ここの発言はリンクにできません",
+      "reactMore": "ほかの絵文字",
+      "reactWith": "{{emoji}} を付ける",
+      "replyQuote": "引用して返信"
+    },
+    "refs": {
+      "deleted": "元の投稿は削除されました",
+      "noAccess": "見る権限が無い発言です",
+      "otherPleiad": "別の Pleiad の発言",
+      "elsewhere": "別のワークスペースの発言",
+      "far": "{{place}} の発言を開く",
+      "openExternal": "外のブラウザーで開く",
+      "readMore": "続きを読む",
+      "removePreview": "プレビューを外す",
+      "open": "{{name}} の発言へ移る（{{place}}）",
+      "images": "画像 {{count}} 枚",
+      "image": "画像",
+      "thread": "{{channel}} のスレッド",
+      "you": "あなた"
     },
     "resend": {
       "group": "編集中",
