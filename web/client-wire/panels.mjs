@@ -2,6 +2,7 @@
 // 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { createNotificationInbox, createTocRowsPresentation, createTodoMenu, mountNotificationInbox, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet, renderOutbox } from '../generated/react.mjs';
 import { createPresenceReporter } from '../presence.mjs';
+import { remoteInfo } from '../remote-badge.mjs';
 import { readLegacyBotView, toShowDetail } from '../view-address.mjs';
 import { mountClientSidebarDrawer } from '../sidebar-drawer.mjs';
 import { mountMainConversationDrafts } from '../generated/client-conversation.mjs';
@@ -71,8 +72,8 @@ export function wirePanels() {
   ({ modalRightPane: app.modalRightPane } = app.conversationPanels.bindBrowserEntries());
   app.nativeAddress = null;
   app.lastChannelAddress = toShowDetail(readLegacyBotView(localStorage));
-  ({ initialNativeRoute: app.initialNativeRoute, initialNativeAddress: app.initialNativeAddress, noteNativeAddress: app.noteNativeAddress, nativeNavigation: app.nativeNavigation } = createClientNativeRoutes({
-    frame: app.frame, state: app.state, plusBrowser: app.plusBrowser,
+  ({ initialNativeRoute: app.initialNativeRoute, initialNativeAddress: app.initialNativeAddress, takeInitialNative: app.takeInitialNative, noteNativeAddress: app.noteNativeAddress, nativeNavigation: app.nativeNavigation } = createClientNativeRoutes({
+    frame: app.frame, state: app.state, plusBrowser: app.plusBrowser, persistAddress: () => remoteInfo(window.plyRemote)?.shell === 'mobile',
     get nativeAddress() { return app.nativeAddress; }, set nativeAddress(value) { app.nativeAddress = value; }, get lastChannelAddress() { return app.lastChannelAddress; }, set lastChannelAddress(value) { app.lastChannelAddress = value; },
     get channelsUi() { return app.channelsUi; }, get openFromSearch() { return app.openFromSearch; }, get panels() { return app.panels; },
   }));

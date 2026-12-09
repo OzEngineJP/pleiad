@@ -2,10 +2,14 @@ import { remoteInfo } from './remote-badge.mjs';
 import { childRoute, restoredSession } from './child-route.mjs';
 import { channelNoticeAddress } from './view-address.mjs';
 
-/** Restore the requested conversation without waiting for the sidebar when its root is known. */
+/**
+ * Restore the requested conversation without waiting for the sidebar when its root is known.
+ * initialRoute/initialAddress は最初の ready でだけ渡る（再接続では今見ている会話を起動時の会話へ戻さない）。
+ * hasDraft は新しい会話の欄（startNew が作った予約。起動時の既定の予約は created を持たない）を開いているか。開いていれば再接続で別の会話へ移さない。
+ */
 export function restoreConversationAtStartup({
   wanted, initialRoute, initialAddress, currentId, sessions, listReady, openGate, isDelegated,
-  onFirstList, refreshList, loadThreadIndex, mobile, lazyNew = () => false, chatsVisible, newest, select, startNew,
+  onFirstList, refreshList, loadThreadIndex, mobile, lazyNew = () => false, hasDraft = () => false, chatsVisible, newest, select, startNew,
   openNotification, historyFailed, disconnected, startFrame,
 }) {
   if (!wanted && initialRoute?.area === 'channels') startFrame();
@@ -33,7 +37,7 @@ export function restoreConversationAtStartup({
   const bootSelection = currentId();
   const ticket = channelNotice ? null : openGate.checkpoint();
   onFirstList(!opened && !wanted && chatsVisible() && mobile() ? listed => {
-    if (ticket?.stale() || currentId()) return;
+    if (ticket?.stale() || currentId() || hasDraft()) return;
     const recent = newest(listed);
     if (!recent) return;
     opened = select(recent.id, { keepDrawer: true });
@@ -62,7 +66,7 @@ export function restoreConversationAtStartup({
           await openFallback();
         }
       }
-    } else if (!wanted && chatsVisible() && !ticket?.stale() && !currentId()) {
+    } else if (!wanted && chatsVisible() && !ticket?.stale() && !currentId() && !hasDraft()) {
       await openFallback();
     }
     startFrame({ nativeAlreadyRestored: true });

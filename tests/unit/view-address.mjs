@@ -1,6 +1,6 @@
 // いま見ている場所のアドレス（web/view-address.mjs）。通知の一覧・検索・脇の行が渡す行き先の形を 1 つにし、見ている場所を 1 つで残す。
 import { toAddress, toShowDetail, storedAddress, sameAddress, readAddress, createViewAddress, channelAddressForPath, HOME, VIEW_KEY } from '../../web/view-address.mjs';
-import { createNativeNavigation, readLegacyFrameRoute } from '../../web/view-address.mjs';
+import { createNativeNavigation, readLegacyFrameRoute, createClientNativeRoutes } from '../../web/view-address.mjs';
 
 export const name = 'view-address';
 export const title = '見ている場所のアドレス: 通知・検索・channels:show の形をまとめる・残す・前の版の印を読む';
@@ -121,4 +121,38 @@ export default async function (t) {
   t.ok('共通画面枠の設定の経路を会話の状態変化で上書きしない', location.hash === '#pleiad/settings/setup' && entries.length === 1);
   const settingsBoot = createViewAddress({ storage: previousStorage, location, history });
   t.ok('共通画面枠の設定を開くときは、以前の会話を復元しない', settingsBoot.start() === null);
+  // ---- 起動の行き先は 1 度だけ・スマホの殻だけ見ている場所を残す
+  {
+    const frame = { noteNative() {}, navigate() {} };
+    const routesFor = (storage, persistAddress) => createClientNativeRoutes({ frame, state: {}, storage, location: { hash: '' }, persistAddress });
+    const shellStorage = memoryStorage({ [VIEW_KEY]: j({ channelId: HOME, sessionId: 'a' }) });
+    const shell = routesFor(shellStorage, () => true);
+    t.ok('起動時の行き先は保存値から読み、プロパティとしても残る', shell.initialNativeRoute?.area === 'chats' && shell.initialNativeAddress?.sessionId === 'a');
+    const first = shell.takeInitialNative();
+    const again = shell.takeInitialNative();
+    t.ok('起動の行き先は最初の 1 度だけ渡し、再接続では渡さない（今見ている会話を起動時の会話で上書きしない）',
+      first.initialAddress?.sessionId === 'a' && first.initialRoute?.area === 'chats' && again.initialRoute === null && again.initialAddress === null
+      && shell.initialNativeAddress?.sessionId === 'a');
+    shell.noteNativeAddress({ sessionId: 'b', uuid: 'u' });
+    t.ok('スマホの殻: 会話へ移ると保存値を更新し、面を chats にする（送る先の uuid は残さない）',
+      j(JSON.parse(shellStorage.getItem(VIEW_KEY))) === j({ channelId: HOME, sessionId: 'b' }) && shellStorage.getItem('pleiad-side-tab') === 'chats');
+    t.ok('スマホの殻: 読み直しで直前の会話へ戻る', readLegacyFrameRoute(shellStorage).area === 'chats' && readLegacyFrameRoute(shellStorage).path[0] === 'b');
+    shell.noteNativeAddress({ kind: 'channel', id: 'c_1', threadId: 'p_0', postId: 'p_2' });
+    t.ok('スマホの殻: Channels へ移ると保存値と面を channels にする',
+      j(JSON.parse(shellStorage.getItem(VIEW_KEY))) === j({ channelId: 'c_1', threadId: 'p_0' }) && shellStorage.getItem('pleiad-side-tab') === 'channels');
+    shell.noteNativeAddress({ channelId: HOME });
+    shell.noteNativeAddress({ botId: 'new' });
+    t.ok('スマホの殻: 一時チャットの流れ・新しい bot の欄は残さない', JSON.parse(shellStorage.getItem(VIEW_KEY)).channelId === 'c_1');
+    shell.noteNativeAddress({ sessionId: 'c' });
+    t.ok('スマホの殻: Channels の後に会話へ戻ると、面も chats に戻して会話として復元する',
+      shellStorage.getItem('pleiad-side-tab') === 'chats' && readLegacyFrameRoute(shellStorage).area === 'chats' && readLegacyFrameRoute(shellStorage).path[0] === 'c');
+    const broken = { getItem: () => null, setItem: () => { throw Error('quota'); } };
+    let threw = false;
+    try { routesFor(broken, () => true).noteNativeAddress({ sessionId: 'x' }); } catch { threw = true; }
+    t.ok('スマホの殻: 保存できなくても表示を止めない', !threw);
+    const pcStorage = memoryStorage({ [VIEW_KEY]: j({ channelId: HOME, sessionId: 'a' }) });
+    const pc = routesFor(pcStorage, () => false);
+    pc.noteNativeAddress({ sessionId: 'b' });
+    t.ok('PC・ブラウザー: 窓・タブごとに別の場所を見るので保存値を更新しない', readAddress(pcStorage).sessionId === 'a' && pcStorage.getItem('pleiad-side-tab') === null);
+  }
 }

@@ -10,12 +10,12 @@ import { createConversationRepository } from '../../web/repository-status.mjs';
 export const name = 'plus-browser-parity';
 export const title = 'Plus のブラウザー版: 起動で新しい会話を作らず最後の会話を開く・確かめられない worktree の警告を出さない';
 
-async function boot({ openNewest, rows }) {
+async function boot({ openNewest, rows, initialAddress = null, current: start = null, draft = false }) {
   const calls = { select: [], startNew: 0 };
-  let current = null;
+  let current = start;
   await restoreConversationAtStartup({
-    wanted: null, initialRoute: null, initialAddress: null,
-    currentId: () => current, sessions: () => rows, listReady: () => true,
+    wanted: null, initialRoute: initialAddress ? { area: 'chats', path: [initialAddress.sessionId] } : null, initialAddress,
+    currentId: () => current, hasDraft: () => draft, sessions: () => rows, listReady: () => true,
     openGate: { checkpoint: () => ({ stale: () => false }) },
     isDelegated: async () => false, onFirstList: () => {}, refreshList: async () => {}, loadThreadIndex: () => {},
     mobile: () => openNewest, chatsVisible: () => true,
@@ -54,11 +54,20 @@ export default async function (t) {
     t.ok('会話が 1 つも無いホストでは、新しい会話を作る', empty.startNew === 1);
     const desktop = await boot({ openNewest: false, rows });
     t.ok('PC の窓（前の会話を覚えていない）は今まで通り新しい会話から始める', desktop.startNew === 1 && desktop.select.length === 0);
+    const reconnect = await boot({ openNewest: true, rows: [{ id: 'recent' }, { id: 'a' }, { id: 'b' }], current: 'b' });
+    t.ok('再接続（起動の行き先はもう渡らない）では今見ている会話を開き直し、起動時の会話や最新の会話へ移さない',
+      reconnect.select.length === 1 && reconnect.select[0] === 'b' && reconnect.startNew === 0);
+    const firstBoot = await boot({ openNewest: true, rows: [{ id: 'recent' }, { id: 'a' }], initialAddress: { sessionId: 'a' } });
+    t.ok('最初の起動では保存した会話を開く', firstBoot.select[0] === 'a' && !firstBoot.select.includes('recent'));
+    const drafting = await boot({ openNewest: true, rows, draft: true });
+    t.ok('新しい会話の欄（未送信）を開いたまま再接続しても、最新の会話へ移さず新しい会話も作らない', drafting.select.length === 0 && drafting.startNew === 0);
     const client = fs.readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
     t.ok('client.mjs は Plus のブラウザー（土台・PC の窓）でも最後の会話を開く側に入れる',
       /mobile: \(\) => Boolean\(app\.plusBrowser\) \|\| browserEmbedded \|\| app\.inMobileShell\(\)/.test(client));
     t.ok('client.mjs は Plus のブラウザー（土台・PC の窓）で空の未送信の会話を自動で増やさない',
       /lazyNew: \(\) => Boolean\(app\.plusBrowser\) \|\| browserEmbedded/.test(client));
+    t.ok('client.mjs は起動の行き先を 1 度だけ取り出して渡す',
+      /restoreConversationAtStartup\(\{[\s\S]*?\.\.\.app\.takeInitialNative\(\),/.test(client));
   }
 
   // ---- worktree の確かめ

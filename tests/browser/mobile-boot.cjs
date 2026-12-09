@@ -5,6 +5,7 @@
 //   - 接続する間は、覚えていた前の題と骨組みを出す（殻だけ）
 //   - 会話の一覧はスレッドの索引を待たずに出す。起動で自動に選んでも、利用者が開いた脇のパネルを閉じない
 //   - 開閉のタップでは印だけ。背後の inert は開き始めた後。行を押して選べば閉じる
+//   - 殻: 会話を移った後に接続が切れて戻っても、ハッシュの無い URL で読み直しても、移った先の会話のまま（起動時の会話・最近の会話へ戻さない）
 async (page) => {
   const url = 'http://127.0.0.1:7496/?token=mobile-boot-test';
   const checks = [];
@@ -18,15 +19,20 @@ async (page) => {
       Object.defineProperty(window, 'plyRemote', { value: Object.freeze({ hostId: 'bt-host', hostName: 'テスト', shell: 'mobile' }) });
     }
     window.__cmds = [];
+    window.__loads = [];
     window.__held = [];
+    window.__sockets = new Set();
+    window.__ready = 0;
     const listIds = new Set();
     const key = (m) => (m.command === 'invoke' ? m.args?.op : m.command);
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (data) {
       let m = null;
       try { m = JSON.parse(data); } catch {}
+      window.__sockets.add(this);
       if (m?.kind === 'command') {
         window.__cmds.push(key(m));
+        if (m.command === 'loadSession' && !m.args?.older) window.__loads.push(m.args?.sessionId);
         if (m.command === 'listSessions') listIds.add(m.id);
         if ((sessionStorage.getItem('bt-hold') ?? '').split(',').includes(key(m))) { window.__held.push({ ws: this, data, key: key(m) }); return; }
       }
@@ -43,6 +49,10 @@ async (page) => {
       get() { return desc.get.call(this); },
       set(fn) {
         desc.set.call(this, fn && ((e) => {
+          if (typeof e.data === 'string' && e.data.startsWith('{"kind":"ready"')) {
+            window.__ready++;
+            window.__readyAt = { cmds: window.__cmds.length, loads: window.__loads.length };
+          }
           const drop = sessionStorage.getItem('bt-drop');
           if (drop && typeof e.data === 'string') {
             try {
@@ -202,5 +212,36 @@ async (page) => {
   check(await page.evaluate(() => window.__cmds.filter(name => name === 'loadSession').length >= 2), '前の会話が無いときも、殻では最近の会話を開く');
   await page.waitForFunction(title => document.getElementById('titleEdit').value === title, recent.title);
   check(await page.inputValue('#titleEdit') === recent.title, '無い会話の題は出さない');
+  // ---- 8. 殻: 会話 A で起動して会話 B へ移った後、再接続・ハッシュの無い URL での読み直しでも B のまま
+  const moved = normal.find((s) => s.id !== previous.id && s.id !== recent.id && s.title && s.title !== '(no title)');
+  check(moved, '移る先の会話（起動時の会話・最近の会話と別）が種にある');
+  await boot([true, null, null, previous.id, previous.title]);
+  await waitForChat(previous.id);
+  await page.evaluate(() => document.getElementById('openSidebar').click());
+  await page.waitForFunction(id => document.querySelector(`#groups .row[data-session="${id}"]`), moved.id);
+  await page.evaluate((id) => document.querySelector(`#groups .row[data-session="${id}"]`).click(), moved.id);
+  await waitForChat(moved.id);
+  await page.waitForFunction(title => document.getElementById('titleEdit').value === title, moved.title);
+  check(await page.evaluate(id => JSON.parse(localStorage.getItem('pleiad-view') ?? 'null')?.sessionId === id
+    && localStorage.getItem('pleiad-side-tab') === 'chats', moved.id), '殻では移った先の会話をこの端末に残す');
+  // ① 接続が切れて戻る（2 回目の ready）
+  const readyBefore = await page.evaluate(() => window.__ready);
+  await page.evaluate(() => { for (const ws of window.__sockets) ws.close(); });
+  await page.waitForFunction(before => window.__ready > before, readyBefore);
+  await page.waitForFunction(() => window.__loads.length > window.__readyAt.loads
+    && window.__cmds.slice(window.__readyAt.cmds).includes('listSessions'));
+  await page.waitForFunction(() => !document.querySelector('#log .history-skeleton'));
+  const afterReconnect = await page.evaluate(() => window.__loads.slice(window.__readyAt.loads));
+  check(!afterReconnect.includes(previous.id) && afterReconnect[0] === moved.id,
+    `再接続では起動時の会話（A）を開き直さず、見ていた会話（B）を読み直す（${afterReconnect.join(',')}）`);
+  check(await page.evaluate(() => location.hash) === chatRoute(moved.id) && await page.inputValue('#titleEdit') === moved.title,
+    '再接続の後も会話 B のまま（URL と題）');
+  // ② ハッシュの無い URL で読み直す（スマホのアプリの起動・WebView の読み直し）
+  await page.goto(url);
+  await waitForChat(moved.id);
+  await page.waitForFunction(title => document.getElementById('titleEdit').value === title, moved.title);
+  check(await page.evaluate(([a, b]) => window.__loads[0] === b && !window.__loads.includes(a), [previous.id, moved.id])
+    && await page.evaluate(() => location.hash) === chatRoute(moved.id),
+    'ハッシュの無い URL で読み直すと、起動時の会話（A）や最近の会話でなく直前の会話（B）が開く');
   return checks;
 }

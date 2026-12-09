@@ -61,4 +61,10 @@ public enum ShellBridge {
         let name = JSON.string(receiver).serialized
         return "(() => { const f = window[\(name)]; if (typeof f === 'function') f(\(JSON.string(message.serialized).serialized)); })()"
     }
+    // 読み直すときは、今見ている画面の場所（#pleiad/…）を新しい URL へ引き継ぐ。ポートが移ると保存値（localStorage）のオリジンも変わるため
+    public static func hostPageUrl(_ base: String, current: URL?) -> URL? {
+        guard let current, let fragment = URLComponents(url: current, resolvingAgainstBaseURL: false)?.percentEncodedFragment,
+              fragment.hasPrefix("pleiad/") else { return URL(string: base) }
+        return URL(string: "\(base)#\(fragment)")
+    }
 }

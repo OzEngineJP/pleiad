@@ -132,16 +132,37 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
 }
 
 export function createClientNativeRoutes(ports) {
-  const { frame, state } = ports;
+  const { frame, state, storage = globalThis.localStorage, location = globalThis.location, persistAddress = () => false } = ports;
   const explicitFrameRoute = readFrameRoute(location.hash);
   // Plus のブラウザーは、URL に会話・Channels の指定が無いなら Pages から始める（前に開いていた会話は、この端末の記憶なので開かない）
-  const initialNativeRoute = explicitFrameRoute ?? (location.hash || ports.plusBrowser ? null : readLegacyFrameRoute(localStorage));
+  const initialNativeRoute = explicitFrameRoute ?? (location.hash || ports.plusBrowser ? null : readLegacyFrameRoute(storage));
   const initialNativeAddress = initialNativeRoute && nativeViewForRoute(initialNativeRoute);
+  // 起動の行き先は最初の復元で 1 度だけ使う。再接続（2 回目以降の ready）で今見ている会話を起動時の会話へ戻さない
+  let initialPending = true;
+  function takeInitialNative() {
+    if (!initialPending) return { initialRoute: null, initialAddress: null };
+    initialPending = false;
+    return { initialRoute: initialNativeRoute, initialAddress: initialNativeAddress };
+  }
+
+  // スマホのアプリの殻は 1 ホスト 1 WebView で、起動・読み直しの URL にハッシュが付かない。見ている場所を残し、次の起動でそこへ戻る。
+  // PC・ブラウザーは窓・タブごとに別の場所を見るので残さない（URL のハッシュで戻る）
+  function persist(address) {
+    if (!persistAddress()) return;
+    const channel = toShowDetail(address);
+    const isChannels = Boolean(channel && channel.id !== HOME && channel.id !== 'new');
+    if (!address?.sessionId && !isChannels) return;
+    try {
+      storage.setItem(VIEW_KEY, JSON.stringify(storedAddress(address)));
+      storage.setItem('pleiad-side-tab', address.sessionId ? 'chats' : 'channels');
+    } catch { /* 残せなくても表示は続ける */ }
+  }
 
   function noteNativeAddress(view) {
     ports.nativeAddress = toAddress(view);
     const channel = toShowDetail(ports.nativeAddress);
     if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
+    persist(ports.nativeAddress);
     frame.noteNative(ports.nativeAddress);
     const visibleSession = ports.nativeAddress?.sessionId
       ?? (ports.nativeAddress?.channelId && ports.nativeAddress.channelId !== HOME ? ports.channelsUi?.panelSession?.() : null)
@@ -159,7 +180,7 @@ export function createClientNativeRoutes(ports) {
     onDisplayed: noteNativeAddress,
   });
 
-  return { initialNativeRoute, initialNativeAddress, noteNativeAddress, nativeNavigation };
+  return { initialNativeRoute, initialNativeAddress, takeInitialNative, noteNativeAddress, nativeNavigation };
 }
 
 const FRAME_PREFIX = '#pleiad/';

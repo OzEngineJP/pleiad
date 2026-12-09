@@ -259,7 +259,7 @@ function onHostMessage(m) {
       app.detail.reconnect();
       return restoreConversationAtStartup({
         wanted: app.mobileNotify.takeOpenRequest(),
-        initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
+        ...app.takeInitialNative(), hasDraft: () => Object.hasOwn(app.state.draft ?? {}, 'created'),
         currentId: () => app.state.current, sessions: () => app.state.sessions,
         listReady: () => app.listLoaded.sessions, openGate: app.openGate,
         isDelegated: id => app.sessionStore.isDelegated(id),

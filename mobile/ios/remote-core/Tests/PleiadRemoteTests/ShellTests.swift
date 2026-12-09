@@ -96,6 +96,18 @@ final class ShellBridgeTests: XCTestCase {
         XCTAssertTrue(s.contains("\"platform\":\"ios\""), s)
     }
 
+    // ポートが移った・WebContent が落ちたときの読み直しで、見ていた会話・Channels の場所を引き継ぐ
+    func testHostPageUrlKeepsTheFrameRoute() {
+        let base = "http://127.0.0.1:52000/?token=t"
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: nil)?.absoluteString, base)
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: URL(string: "http://127.0.0.1:51234/?token=t#pleiad/chats/s1"))?.absoluteString,
+                       base + "#pleiad/chats/s1")
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: URL(string: "http://127.0.0.1:51234/?token=t#pleiad/channels/c_1/p%2F2"))?.absoluteString,
+                       base + "#pleiad/channels/c_1/p%2F2")
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: URL(string: "http://127.0.0.1:51234/?token=t#other"))?.absoluteString, base)
+        XCTAssertEqual(ShellBridge.hostPageUrl(base, current: URL(string: "http://127.0.0.1:51234/?token=t"))?.absoluteString, base)
+    }
+
     func testStatusListenersCanStop() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ply-shell-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

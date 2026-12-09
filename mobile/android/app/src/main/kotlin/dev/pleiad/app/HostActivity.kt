@@ -41,6 +41,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.pleiad.app.remote.DeviceProxy
 import dev.pleiad.app.remote.DownloadFileName
+import dev.pleiad.app.remote.HostPageUrl
 import dev.pleiad.app.remote.LinkPolicy
 import dev.pleiad.app.remote.LinkStatus
 import dev.pleiad.app.remote.LinkTarget
@@ -71,6 +72,9 @@ class HostActivity : ComponentActivity() {
         const val EXTRA_VIA = "via"
         /** A conversation to open once the page is up (a tapped notification). */
         const val EXTRA_OPEN_SESSION = "open"
+        /** Saved state: the notification still owed to the page, else the page's route (HostPageUrl.keep). */
+        private const val STATE_OPEN = "pleiad.open"
+        private const val STATE_FRAGMENT = "pleiad.fragment"
         private const val BRIDGE = "plyRemoteBridge"
         private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "pleiad-host").also { it.isDaemon = true } }
         /** Main-frame failures where a proxy (re)open can help: the proxy stopped listening (ERR_EMPTY_RESPONSE,
@@ -104,6 +108,8 @@ class HostActivity : ComponentActivity() {
     private var pendingOpen: String? = null
     /** The conversation still owed to the page (an &open= the first load carried but the page never received). */
     private var openParam: String? = null
+    /** The page's route (#pleiad/…) to load again, until a page finishes (a re-created activity resumes it). */
+    private var savedFragment: String? = null
     /** The route the window's proxy was opened with (a re-open after a load error keeps it). */
     private var route = "own"
     /** The proxy origin this WebView was set up for (a re-opened proxy can bind a new port). */
@@ -145,7 +151,14 @@ class HostActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hostId = intent.getStringExtra(EXTRA_HOST_ID) ?: return finish()
-        pendingOpen = intent.getStringExtra(EXTRA_OPEN_SESSION)
+        // A re-created activity keeps the original intent: its notification was already delivered (unless still owed),
+        // so resume what was saved instead of sending the window back to the notification's conversation.
+        if (savedInstanceState == null) {
+            pendingOpen = intent.getStringExtra(EXTRA_OPEN_SESSION)
+        } else {
+            pendingOpen = savedInstanceState.getString(STATE_OPEN)
+            savedFragment = HostPageUrl.frameFragment(savedInstanceState.getString(STATE_FRAGMENT))
+        }
         NotifyService.sync(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // The system bars are colored, but nothing of the page is drawn under them (2026-09-24): the page sits in `frame`,
@@ -255,6 +268,7 @@ class HostActivity : ComponentActivity() {
                 // must not clear the &open= the retry still owes nor reset `retried`; only a real page's finish does.
                 if (!mainLoadFailed) {
                     openParam = null
+                    savedFragment = null
                     retried = false
                 }
                 progress.visibility = View.GONE
@@ -269,6 +283,10 @@ class HostActivity : ComponentActivity() {
                 if (retried || error.errorCode !in RETRYABLE_ERRORS) return
                 retried = true
                 val owed = openParam   // what this failed load was carrying: the retry resends it as its own &open=
+                // Without one, the retry reloads where the page was (#pleiad/…), not the window's first conversation
+                val fragment = HostPageUrl.frameFragment(request.url.encodedFragment)
+                    ?: HostPageUrl.frameFragment(view.url?.let { Uri.parse(it).encodedFragment })
+                    ?: savedFragment
                 worker.execute {
                     val px = try { device.open(hostId, route, this@HostActivity) } catch (_: Exception) { null } ?: return@execute
                     runOnUiThread {
@@ -280,7 +298,7 @@ class HostActivity : ComponentActivity() {
                             injectRemote(view, newOrigin, px)
                         }
                         progress.visibility = View.VISIBLE
-                        view.loadUrl(px.url + (owed?.let { "&open=" + Uri.encode(it) } ?: ""))
+                        view.loadUrl(HostPageUrl.of(px.url, owed, fragment, Uri::encode))
                     }
                 }
             }
@@ -350,7 +368,17 @@ class HostActivity : ComponentActivity() {
         // It stays owed (openParam) until a main frame actually finishes, so an error retry can send it again.
         openParam = pendingOpen
         pendingOpen = null
-        w.loadUrl(px.url + (openParam?.let { "&open=" + Uri.encode(it) } ?: ""))
+        // Otherwise a re-created activity reloads the route the page was on (savedFragment).
+        w.loadUrl(HostPageUrl.of(px.url, openParam, savedFragment, Uri::encode))
+    }
+
+    /** Keep the notification still owed to the page, else the page's route, for a re-created activity (onCreate). */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val fragment = HostPageUrl.frameFragment(web?.url?.let { Uri.parse(it).encodedFragment }) ?: savedFragment
+        val kept = HostPageUrl.keep(pendingOpen ?: openParam, fragment)
+        kept.open?.let { outState.putString(STATE_OPEN, it) }
+        kept.fragment?.let { outState.putString(STATE_FRAGMENT, it) }
     }
 
     /** A notification for this host was tapped while this window exists: tell the page, or keep it for when it is up. */

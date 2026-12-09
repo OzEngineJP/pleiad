@@ -169,7 +169,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
         load(px)
     }
     private func load(_ px: DeviceProxy) {
-        guard let w = web, let url = URL(string: px.url) else { return }
+        guard let w = web, let url = ShellBridge.hostPageUrl(px.url, current: w.url) else { return }
         errorPanel?.removeFromSuperview()
         errorPanel = nil
         origin = "http://127.0.0.1:\(px.port)"
