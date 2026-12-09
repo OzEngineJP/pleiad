@@ -12,7 +12,7 @@ import { randomId, el } from '../../dom.mjs';
 import { createConversationSheet, conversationMenuItems, menuMeter, contextMetrics } from '../../conversation-usage.mjs';
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
-import { setShown } from '../../motion.mjs';
+import { setShownOnChange } from '../shown-state.mjs';
 
 export function createConversationPanels(dependencies) {
   const {
@@ -393,8 +393,7 @@ export function createConversationPanels(dependencies) {
       modalEntry = entry && { ...entry, paint() {
         entry.paint();
         // paint は何度も呼ばれる。出入りが変わるときだけ動かす（出ているものを出し直して、毎回ちらつかせない）
-        const shown = Boolean(entry.available());
-        if (workMore.hidden === shown) void setShown(workMore, shown, { kind: 'fast' });
+        void setShownOnChange(workMore, Boolean(entry.available()), { kind: 'fast' });
       } };
       workMore.onclick = () => {
         if (contextMenu.isOpenFor(workMore)) return contextMenu.close(true);

@@ -1,12 +1,12 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 630,
+  "total": 590,
   "byKind": {
-    "hidden": 524,
+    "hidden": 488,
     "display": 18,
-    "dialog": 38,
-    "animate": 17,
-    "reduced": 16,
+    "dialog": 36,
+    "animate": 16,
+    "reduced": 15,
     "literal": 17
   },
   "files": {
@@ -377,40 +377,8 @@
     "web/ui/conversation-support/VoiceControls.tsx": {
       "hidden": 2
     },
-    "web/ui/data/conversation-drafts.mjs": {
-      "hidden": 2
-    },
-    "web/ui/data/conversation-writes.mjs": {
-      "dialog": 2,
-      "animate": 1
-    },
-    "web/ui/data/session-settings.mjs": {
-      "hidden": 10
-    },
     "web/ui/entry.tsx": {
-      "hidden": 2
-    },
-    "web/ui/frame/AppFrame.tsx": {
-      "hidden": 2
-    },
-    "web/ui/frame/PlusEntrance.tsx": {
-      "hidden": 2
-    },
-    "web/ui/frame/SettingsNavigation.tsx": {
-      "hidden": 2
-    },
-    "web/ui/frame/WindowLayer.tsx": {
       "hidden": 1
-    },
-    "web/ui/frame/settings/ComputerSettings.tsx": {
-      "hidden": 1
-    },
-    "web/ui/frame/settings/MemorySettings.tsx": {
-      "hidden": 5
-    },
-    "web/ui/frame/settings/UpdateSettings.tsx": {
-      "hidden": 10,
-      "reduced": 1
     },
     "web/ui/read-only-pages/entry.tsx": {
       "hidden": 1
