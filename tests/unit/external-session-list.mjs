@@ -20,20 +20,20 @@ function fakeAgent(id, rows) {
   };
 }
 
-async function build(backend, { managed = [] } = {}) {
+async function build(backend, { managed = [], side = {} } = {}) {
   const backends = new Map([[backend.id, backend]]);
   let changed = 0;
   let notify;
   const view = createSessionList({
     backends: [...backends.values()],
     backendOf: id => backends.get(id),
-    compose: (b, info, meta, id) => ({ id, backend: b.id, title: info.title ?? null, lastModified: info.lastModified ?? null, origin: info.origin, place: null }),
+    compose: (b, info = {}, meta, id) => ({ id, backend: b.id, title: info.title ?? null, lastModified: info.lastModified ?? null, origin: info.origin, place: null }),
     isInternal: () => false,
     checkPlace: async () => true,
     onExternalChange: () => { changed++; },
     onPlaceChange: () => {},
   });
-  await view.initialize({}, async (callback) => { notify = callback; });
+  await view.initialize(side, async (callback) => { notify = callback; });
   for (const [id, record] of managed) notify(id, record, undefined);
   await view.reconcile();
   return { view, changes: () => changed, notify };
@@ -115,6 +115,20 @@ export default async function (t) {
   await held.view.reconcile();
   t.ok('元の行が読み込みの範囲から外れても、印は残る', held.view.get('m1')?.origin?.place === 'vscode', JSON.stringify(held.view.get('m1')?.origin));
   assert.ok(held.view.get('m1'));
+
+  // ---- どのエージェントの会話かの覚え（side の backend。会話を開く・検索の索引が付ける）が付いても、外の会話は件数の指定に従う
+  const stamped = fakeAgent('claude', [
+    { sessionId: 'y1', title: '外 1', lastModified: at(0), origin: { by: 'external', place: 'terminal' } },
+    { sessionId: 'y2', title: '外 2', lastModified: at(1), origin: { by: 'external', place: 'terminal' } },
+    { sessionId: 'y3', title: '自動', lastModified: at(2), origin: { by: 'automated', place: 'terminal' } },
+    { sessionId: 'y4', title: 'Pleiad の会話', lastModified: at(3) },
+  ]);
+  const remembered = await build(stamped, { side: Object.fromEntries(['y1', 'y2', 'y3', 'y4'].map(id => [id, { backend: 'claude' }])) });
+  const shownIds = args => remembered.view.list(args).map(row => row.id).join();
+  t.ok('覚えが付いた外の会話も、externalLimit まで（新しい方から）しか出ない', shownIds({ externalLimit: 1 }) === 'y1,y4', shownIds({ externalLimit: 1 }));
+  t.ok('覚えが付いても、自動で走った会話は出さない', shownIds({ externalLimit: 10 }) === 'y1,y2,y4' && shownIds({ externalLimit: 10, automated: true }) === 'y1,y2,y3,y4');
+  t.ok('externalLimit が 0 なら、覚えが付いた外の会話も出ない（Pleiad の会話は出る）', shownIds({ externalLimit: 0 }) === 'y4', shownIds({ externalLimit: 0 }));
+  t.ok('覚えが付いた外の会話も数に入る（続きの有無・読み足しの数え方）', remembered.view.externalMore(1) === true && remembered.view.externalMore(2) === false);
 
   // ---- 外を持たないエージェントは読み足さない
   const plainAgent = { ...fakeAgent('fake', []), listsExternal: false };

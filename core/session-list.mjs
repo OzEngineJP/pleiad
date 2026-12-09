@@ -47,8 +47,21 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     return (managed.get(id) ?? managed.get(owners.get(id)))?.info?.workspaceId ?? null;
   }
 
+  /** 読み込んだ記録の行に刻まれた作成元（外で作った・自動で走った会話だけが持つ。Pleiad の会話は持たない） */
+  function nativeOriginOf(id) {
+    for (const source of native.values()) {
+      const origin = source.rows.get(id)?.origin;
+      if (origin) return origin;
+    }
+    return null;
+  }
+
+  // 外で作った会話は、Pleiad が会話として持つ（managed）までは、画面の件数の指定（externalLimit・automated）に従って出す。
+  // 開く・検索の索引で、どのエージェントの会話かの覚え（side の backend。resolveBackendForSession が付ける）が付いても、
+  // 一覧に居座らせない（居座ると、外の会話が全部、件数の指定も自動の会話の除外も抜けて出る）
   function listedIndependentlyOfNativeHistory(id) {
-    return managed.has(id) || Boolean(backendOf(side.get(id)?.backend));
+    if (managed.has(id)) return true;
+    return !nativeOriginOf(id) && Boolean(backendOf(side.get(id)?.backend));
   }
 
   function detachPlace(entry) {

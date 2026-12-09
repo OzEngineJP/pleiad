@@ -63,6 +63,10 @@ export default async function (t) {
     const loaded = await c.cmd("loadSession", { sessionId: "ext-human" });
     t.ok("開いても落ちない・本文は持たない", Array.isArray(loaded?.messages) && loaded.messages.length === 0, JSON.stringify(loaded).slice(0, 200));
 
+    // 開くとどのエージェントの会話かの覚えが付く（resolveBackendForSession）。それで一覧に居座らず、件数の指定に従い続ける
+    const reopened = await c.cmd("listSessions", { externalLimit: 0 });
+    t.ok("開いた後も、外の会話は件数の指定（0 件）に従って出ない", !reopened.some((item) => item.id === "ext-human"), reopened.map((item) => item.id).join());
+
     // 続ける操作は server が断る（画面が出さなくても、直接叩かれても書かない）
     const refused = await failure(c.cmd("sendMessage", { sessionId: "ext-human", messageId: "send-0001-ext", prompt: "続きをお願いします" }));
     t.ok("閲覧用の会話へ送ると READ_ONLY で断る", refused?.code === "READ_ONLY", `${refused?.code} ${refused?.message}`);
