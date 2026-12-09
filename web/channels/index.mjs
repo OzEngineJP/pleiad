@@ -431,7 +431,8 @@ export function mountClientChannels(ports) {
         mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountRename: mountTodoRename, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
         ...o,
         invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
-        openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : filePreview.open({ path: link.path, line: null }, null)),
+        // 要素の無い呼び出しは Chats の今の会話に落ちるので、右クリックのメニューと同じく ToDo が開いている会話を渡す
+        openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : filePreview.open({ path: link.path, line: null }, null, { sessionId: inst.sessionId() ?? undefined })),
         linkMenu: (x, y, link, missing) => filePreview.menu(x, y, { path: link.path, kind: link.kind === 'dir' ? 'directory' : 'file', sessionId: inst.sessionId(), missing }),
       });
       return inst;
