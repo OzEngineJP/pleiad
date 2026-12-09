@@ -8,23 +8,23 @@
   const Remote = Plugins.PleiadRemote;
   const Scanner = Plugins.BarcodeScanner;
   const Plus = Plugins.PleiadPlus;
+  // 出し隠しは全部この口（mobile/www/motion.js）を通す。今出ているかは hidden でなく isShown で読む（隠す動きの間は hidden が外れている）
+  const { isShown, setShown, exchange } = window.shellMotion;
 
   apply(document);
   $('privacy').href = t('hosts.privacyUrl');
 
   function show(view) {
-    $('boot').hidden = view !== 'boot';
-    $('pair').hidden = view !== 'pair';
-    $('notify').hidden = view !== 'notify';
-    $('plusPlan').hidden = view !== 'plusPlan';
+    const views = ['boot', 'pair', 'notify', 'plusPlan'];
+    exchange(views.filter(id => id !== view).map($), $(view));
   }
 
   function toast(text) {
     const el = $('toast');
     el.textContent = text;
-    el.hidden = false;
+    setShown(el, true);
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => { el.hidden = true; }, 3500);
+    toast.timer = setTimeout(() => { setShown(el, false); }, 3500);
   }
 
   function errorText(e) {
@@ -49,21 +49,21 @@
   function bootText(key, { code = '', error = '', retry = false, cancel = false, signIn = false, signInKey = 'plus.signin', ownRelay = false } = {}) {
     const status = $('bootStatus');
     status.textContent = key ? t(key) : '';
-    status.hidden = !key;
+    setShown(status, !!key);
     $('bootCode').textContent = code;
-    $('bootCode').hidden = !code;
+    setShown($('bootCode'), !!code);
     $('bootError').textContent = error;
-    $('bootError').hidden = !error;
-    $('bootCancel').hidden = !cancel;
-    $('bootRetry').hidden = !retry;
+    setShown($('bootError'), !!error);
+    setShown($('bootCancel'), !!cancel);
+    setShown($('bootRetry'), !!retry);
     $('bootSignIn').textContent = t(signInKey);
-    $('bootSignIn').hidden = !signIn;
-    $('bootOwnRelay').hidden = !ownRelay;
-    $('bootActions').hidden = !signIn && !ownRelay;
+    setShown($('bootSignIn'), !!signIn);
+    setShown($('bootOwnRelay'), !!ownRelay);
+    setShown($('bootActions'), signIn || ownRelay);
   }
 
   function paintBootControls() {
-    if ($('bootActions').hidden) return;
+    if (!isShown($('bootActions'))) return;
     const s = pstate;
     const blocked = !Plus?.login || s?.plus === 'maintenance' || s?.plus === 'update';
     $('bootSignIn').disabled = blocked;
@@ -85,14 +85,14 @@
     reauthNeeded = false;
     reauthRetried = false;
     bootWaitingApproval = false;
-    if (!$('pair').hidden) return;
+    if (isShown($('pair'))) return;
     show('boot');
     paintClosedBoot();
   }
 
   async function boot({ wakeCloud = false } = {}) {
     if (!Remote?.boot) return;
-    if (!$('pair').hidden) return;
+    if (isShown($('pair'))) return;
     if (booting) {
       bootAgain = true;
       bootAgainWakeCloud = bootAgainWakeCloud || wakeCloud;
@@ -144,7 +144,7 @@
       }
     } finally {
       booting = false;
-      if (bootAgain && $('pair').hidden && lastBootStatus !== 'opened') boot({ wakeCloud: bootAgainWakeCloud });
+      if (bootAgain && !isShown($('pair')) && lastBootStatus !== 'opened') boot({ wakeCloud: bootAgainWakeCloud });
       else bootAgainWakeCloud = false;
     }
   }
@@ -172,22 +172,21 @@
   let pairFromChat = false;
 
   function pairStep(step) {
-    $('pairStart').hidden = step !== 'start';
-    $('pairConfirm').hidden = step !== 'confirm';
-    $('pairWait').hidden = step !== 'wait';
+    exchange(['start', 'confirm', 'wait'].filter(name => name !== step).map(name => $('pair' + name[0].toUpperCase() + name.slice(1))),
+      $('pair' + step[0].toUpperCase() + step.slice(1)));
   }
 
   function pairError(text) {
     const el = $('pairError');
-    el.textContent = text || '';
-    el.hidden = !text;
+    if (text) el.textContent = text;
+    setShown(el, !!text);
   }
 
   function startPair({ fromChat = false } = {}) {
     pairFromChat = fromChat;
     pairError('');
     $('code').value = '';
-    $('scanNote').hidden = true;
+    setShown($('scanNote'), false);
     pairStep('start');
     show('pair');
   }
@@ -209,7 +208,7 @@
 
   async function scan() {
     pairError('');
-    $('scanNote').hidden = true;
+    setShown($('scanNote'), false);
     if (!Scanner) { pairError(t('pair.scanFailed')); return; }
     try {
       const perm = await Scanner.requestPermissions();
@@ -218,7 +217,7 @@
       if (!avail.available) {
         Scanner.installGoogleBarcodeScannerModule().catch(() => {});
         $('scanNote').textContent = t('pair.scanUnavailable');
-        $('scanNote').hidden = false;
+        setShown($('scanNote'), true);
         return;
       }
       const { barcodes } = await Scanner.scan({ formats: ['QR_CODE'] });
@@ -241,7 +240,7 @@
     if (!ask && !info.known) return pair(payload);
     $('confirmName').textContent = pairHostName;
     $('confirmRelay').textContent = info.relayUrl;
-    $('confirmKnown').hidden = !info.known;
+    setShown($('confirmKnown'), !!info.known);
     $('confirmYes').onclick = () => pair(payload);
     pairStep('confirm');
     show('pair');
@@ -274,11 +273,11 @@
   function onPairCode({ code }) {
     const formatted = formatCode(code);
     if (!formatted) return;
-    if (!$('pair').hidden && pairingActive) {
+    if (isShown($('pair')) && pairingActive) {
       $('waitLead').textContent = t('pair.approveOn', { host: pairHostName });
       $('waitCode').textContent = formatted;
       $('waitNote').textContent = t('pair.codeNote');
-    } else if (!$('boot').hidden) {
+    } else if (isShown($('boot'))) {
       bootWaitingApproval = true;
       bootText('boot.approval', { code: formatted, cancel: true });
     }
@@ -333,7 +332,7 @@
       b.setAttribute('aria-checked', String(k === 'enabled' ? master : s[k] === true));
     }
     for (const g of document.querySelectorAll('#notify .dep')) g.classList.toggle('off', !master);
-    $('notifyDenied').hidden = granted || !(s.enabled === true || deniedOnce);
+    setShown($('notifyDenied'), !granted && (s.enabled === true || deniedOnce));
   }
 
   async function loadNotify() {
@@ -386,18 +385,18 @@
       billingWaiting = false;
       billingRequest = null;
       acctSheet(false);
-      if (!$('plusPlan').hidden) show('boot');
+      if (isShown($('plusPlan'))) show('boot');
     }
     pstate = next;
     if (next.billing?.state === 'pending' || contractStates.includes(next.billing?.state)) billingWaiting = false;
     paintPlus();
     paintBootControls();
-    if (!$('acctSheet').hidden) acctSheet(true);
+    if (isShown($('acctSheet'))) acctSheet(true);
     paintPlan();
     if (!bootedOnce) {
       bootedOnce = true;
       boot();
-    } else if (lastBootStatus !== 'opened' && $('pair').hidden) {
+    } else if (lastBootStatus !== 'opened' && !isShown($('pair'))) {
       if (reauthNeeded && !reauthRetried && prevLogin === 'pending' && next.login === 'in') {
         reauthRetried = true;
         boot();
@@ -423,7 +422,7 @@
   }
 
   function paintPlan() {
-    if ($('plusPlan').hidden) return;
+    if (!isShown($('plusPlan'))) return;
     const s = pstate;
     if (s?.login !== 'in' || !hasPlan(s)) { show('boot'); return; }
     const card = $('plusPlanCard');
@@ -513,7 +512,8 @@
       limits.push([key, formatted[key]?.() ?? count]);
     }
     descriptionList($('plusLimits'), limits);
-    $('plusLimits').hidden = $('plusLimitsLabel').hidden = !limits.length;
+    setShown($('plusLimits'), limits.length > 0);
+    setShown($('plusLimitsLabel'), limits.length > 0);
   }
 
   async function runBilling(action) {
@@ -546,9 +546,9 @@
     const circle = $('plusAccount');
     box.replaceChildren();
     const s = pstate;
-    if (!s || s.plus === 'off') { box.hidden = true; circle.hidden = true; return; }
+    if (!s || s.plus === 'off') { setShown(box, false); setShown(circle, false); return; }
     const loggedIn = s.login === 'in';
-    circle.hidden = !loggedIn;
+    setShown(circle, loggedIn);
     if (loggedIn) {
       circle.textContent = (s.email || '?').charAt(0).toUpperCase();
       circle.setAttribute('aria-label', s.email || t('plus.account'));
@@ -571,7 +571,7 @@
       box.append(b);
     };
     const signIn = () => { Plus?.login().catch(e => toast(errorText(e))); };
-    box.hidden = false;
+    setShown(box, true);
     if (s.plus === 'unknown') { msg('plus.offline', 'weak'); return; }
     if (s.plus === 'maintenance') { msg('plus.maintenance', 'weak'); return; }
     if (s.plus === 'update') { msg('plus.update', 'weak'); return; }
@@ -586,21 +586,21 @@
       msg('plus.noRelay', 'weak');
       btn('plus.manage', 'btn', () => { Plus?.openAccount().catch(() => {}); });
     }
-    box.hidden = box.children.length === 0;
+    setShown(box, box.children.length > 0);
   }
 
   function acctSheet(open) {
     const s = pstate;
     if (open) {
       if (s?.login !== 'in') return;
-      $('acctPlus').hidden = !hasPlan(s);
+      setShown($('acctPlus'), !!hasPlan(s));
       $('acctAvatar').textContent = (s.email || '?').charAt(0).toUpperCase();
       $('acctEmail').textContent = s.email || '';
       const prov = s.provider === 'google.com' ? t('plus.google') : s.provider === 'apple.com' ? t('plus.apple') : '';
       $('acctProvider').textContent = prov;
-      $('acctProvider').hidden = !prov;
+      setShown($('acctProvider'), !!prov);
     }
-    $('acctSheet').hidden = !open;
+    setShown($('acctSheet'), open);
   }
 
   // ── wiring ──
@@ -613,10 +613,10 @@
   $('acctLogout').onclick = () => { acctSheet(false); Plus?.logout().catch(() => {}); };
 
   Plugins.App?.addListener?.('backButton', () => {
-    if (!$('acctSheet').hidden) acctSheet(false);
-    else if (!$('plusPlan').hidden) $('plusPlanBack').click();
-    else if (!$('notify').hidden) show('boot');
-    else if (!$('pair').hidden) leavePair();
+    if (isShown($('acctSheet'))) acctSheet(false);
+    else if (isShown($('plusPlan'))) $('plusPlanBack').click();
+    else if (isShown($('notify'))) show('boot');
+    else if (isShown($('pair'))) leavePair();
     else Plugins.App.minimizeApp?.();
   });
 
@@ -625,15 +625,15 @@
     Remote.addListener('pairLink', () => { takeLink(); });
     Remote.addListener('openPair', () => { takeOpenPairAsk(); });
     Remote.addListener('hostClosed', onHostClosed);
-    Remote.info().then(i => { $('plain').hidden = i.encrypted !== false; }).catch(() => {});
+    Remote.info().then(i => { setShown($('plain'), i.encrypted === false); }).catch(() => {});
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) return;
-      if (!$('notify').hidden) loadNotify();
+      if (isShown($('notify'))) loadNotify();
       takeLink().then(linked => {
         if (linked) return;
         return takeOpenPairAsk();
       }).then(handled => {
-        if (!handled && !$('boot').hidden && lastBootStatus !== 'opened' && !hostClosedIdle && !booting && !bootWaitingApproval) boot();
+        if (!handled && isShown($('boot')) && lastBootStatus !== 'opened' && !hostClosedIdle && !booting && !bootWaitingApproval) boot();
       }).catch(() => {});
     });
   }

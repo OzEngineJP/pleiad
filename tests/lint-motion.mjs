@@ -36,8 +36,8 @@ const EXT = new Set(['.mjs', '.cjs', '.js', '.ts', '.tsx']);
 const SKIP_PREFIX = ['web/vendor/', 'web/generated/'];
 export const KINDS = Object.freeze(['hidden', 'display', 'dialog', 'animate', 'reduced', 'literal']);
 
-/** 動きの口。ここだけは、切り替えと値の書き方を自分で持つので数えない */
-export const MOUTH = Object.freeze(['web/motion.mjs']);
+/** 動きの口。ここだけは、切り替えと値の書き方を自分で持つので数えない（mobile/www/motion.js はスマホの殻の口。殻は mobile/www だけを持つ素の script で web/motion.mjs を読めない） */
+export const MOUTH = Object.freeze(['web/motion.mjs', 'mobile/www/motion.js']);
 /** 固定の例外。ファイル → { 種類: 理由 }。基準ではなく、決めた事項（理由は 1 行で書く） */
 export const FIXED_EXCEPTIONS = Object.freeze({
   'web/ui/components/useShownMotion.ts': { hidden: '初めて描くときは、動かす前の状態（hidden）をその場で置くだけで、出入りの動きは付けない' },
