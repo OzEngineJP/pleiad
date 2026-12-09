@@ -4,7 +4,7 @@ import { t } from '../../i18n.mjs';
 import { tierText, skipText, usageSummary, splitCandidate, kindText } from '../../delegation-routing-view.mjs';
 import { shortTime } from '../../channels/bot-model.mjs';
 import { EFFORT_LEVELS, candidateEffort, tierEffort, withEffort } from '../../delegation-effort.mjs';
-import { moveItem } from '../../reorder.mjs';
+import { createReorder, moveItem } from '../../reorder.mjs';
 import { ROLES_BY_AGENT, KIND, KIND_LABEL } from '../../compat-presets.mjs';
 import { diffFromDefaults } from '../../routing-patch.mjs';
 import { resolvedModel, effortStops, modelRowIds, holdsDefault, splitModelRows } from '../../composer-labels.mjs';
@@ -1006,32 +1006,27 @@ export function RoutingLevels({
     ], name, { opener: () => focusRefs.current.get(`order|${tier}|${candidate}`) ?? null });
   }
 
-  // ポインタードラッグによる並べ替え
-  const dragRef = useRef<{ tier: string; candidate: string; startY: number; moved: boolean } | null>(null);
-  function handleGripPointerDown(tier: string, candidate: string, e: PointerEvent<HTMLButtonElement>) {
-    if (e.button !== 0 || list.length < 2) return;
-    dragRef.current = { tier, candidate, startY: e.clientY, moved: false };
-    const onMove = (ev: globalThis.PointerEvent) => {
-      if (!dragRef.current) return;
-      const dy = ev.clientY - dragRef.current.startY;
-      if (Math.abs(dy) < 24) return;
-      const idx = ((data.settings.tiers[tier] ?? []) as string[]).indexOf(candidate);
-      const nextIdx = dy > 0 ? Math.min(list.length - 1, idx + 1) : Math.max(0, idx - 1);
-      if (nextIdx !== idx) {
-        dragRef.current.moved = true;
-        dragRef.current.startY = ev.clientY;
-        changeOrder(tier, candidate, nextIdx);
-      }
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      dragRef.current = null;
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+  // ポインタードラッグによる並べ替え。main の設定 › 委譲（web/routing-levels.mjs）と同じ共通の部品（web/reorder.mjs）で、
+  // 浮いた行と空きを見せ、離したときに 1 回だけ保存する。部品は最初の描画で作るので、設定・保存は毎回の描画で ref に入れ直して最新を読む。
+  const orderLive = useRef({ data, changeOrder, showMenu, announceOrder, setPendingFocus });
+  orderLive.current = { data, changeOrder, showMenu, announceOrder, setPendingFocus };
+  const tierRoot = useRef<HTMLDivElement>(null);
+  const ordering = useRef<ReturnType<typeof createReorder> | null>(null);
+  useEffect(() => {
+    if (!tierRoot.current) return undefined;
+    const order = createReorder({
+      root: tierRoot.current, rowSelector: '.rt-cand-row', idOf: (row: HTMLElement) => row.dataset.candidate,
+      current: (tier: string) => orderLive.current.data?.settings?.tiers?.[tier] ?? [],
+      move: (tier: string, candidate: string, to: number) => orderLive.current.changeOrder(tier, candidate, to),
+      showMenu: (...args: unknown[]) => (orderLive.current.showMenu as (...a: unknown[]) => void)(...args),
+      announce: (message: string) => orderLive.current.announceOrder?.(message),
+      settled: (focus: string) => { if (focus) orderLive.current.setPendingFocus(focus); },
+    });
+    ordering.current = order;
+    return () => { order.cancel(); ordering.current = null; };
+  }, []);
+  function handleGripPointerDown(tier: string, candidate: string, name: string, e: PointerEvent<HTMLButtonElement>) {
+    ordering.current?.begin(e.currentTarget, tier, candidate, name, e.nativeEvent);
   }
 
   const usersOfDeleting = deletingLevel ? kinds.filter(k => (data.settings.table?.[k.id] ?? []).includes(deletingLevel)) : [];
@@ -1039,7 +1034,7 @@ export function RoutingLevels({
     ? (deleteTarget && deleteTarget !== deletingLevel && levelAt(deleteTarget) >= 0 ? deleteTarget : (levels.find(l => l.id !== deletingLevel)?.id ?? null))
     : null;
 
-  return <div className="rt-tier" data-tier={lv ?? undefined}>
+  return <div ref={tierRoot} className="rt-tier" data-tier={lv ?? undefined}>
     <div className="rt-tier-head">
       {renaming && lv ? (
         <Input ref={renameInputRef} type="text" className="rt-lv-in" data-fk="lvin"
@@ -1110,8 +1105,8 @@ export function RoutingLevels({
               data-fk={`order|${lv}|${candidate}`} disabled={list.length < 2}
               aria-haspopup="menu" aria-label={t('common.reorder.label', { name })} aria-description={t('common.reorder.help')}
               onKeyDown={e => handleGripKeyDown(lv!, candidate, j, e)}
-              onPointerDown={e => handleGripPointerDown(lv!, candidate, e)}
-              onClick={e => { if (!dragRef.current?.moved) handleGripClick(lv!, candidate, j, name, e); }}>
+              onPointerDown={e => handleGripPointerDown(lv!, candidate, name, e)}
+              onClick={e => handleGripClick(lv!, candidate, j, name, e)}>
               <GripGlyph />
             </Button>
             <div className="rt-cand-info">
