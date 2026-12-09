@@ -16,10 +16,15 @@ export interface TitleTranslations {
   suggestLabel: () => string;
 }
 
-export function ConversationTitle({ store, actions, translations }: {
+// The chat uses the default ids. The channel thread mounts a second copy with its own ids (web/channels/thread.mjs).
+export type TitleIds = { field: string; edit: string; wand: string };
+const CHAT_TITLE_IDS: TitleIds = { field: 'titleField', edit: 'titleEdit', wand: 'titleWand' };
+
+export function ConversationTitle({ store, actions, translations, ids = CHAT_TITLE_IDS }: {
   store: ReturnType<typeof createUiStore>;
   actions: TitleActions;
   translations: TitleTranslations;
+  ids?: TitleIds;
 }) {
   const header = useStore(store, state => state.header);
   const current = useStore(store, state => state.current);
@@ -48,8 +53,8 @@ export function ConversationTitle({ store, actions, translations }: {
     });
   }
 
-  return <span className={busy ? 'title-field generating' : 'title-field'} id="titleField" data-save-status={titleStatus ?? undefined}>
-    <Input id="titleEdit" ref={input} placeholder={placeholder} aria-label={titleLabel} autoComplete="off"
+  return <span className={busy ? 'title-field generating' : 'title-field'} id={ids.field} data-save-status={titleStatus ?? undefined}>
+    <Input id={ids.edit} ref={input} placeholder={placeholder} aria-label={titleLabel} autoComplete="off"
       disabled={!current || busy} aria-busy={busy || titleStatus === 'saving'}
       onBlur={event => { if (current && !busy) actions.save(current, event.currentTarget.value.trim()); }}
       onKeyDown={event => {
@@ -57,7 +62,7 @@ export function ConversationTitle({ store, actions, translations }: {
         event.preventDefault();
         event.currentTarget.blur();
       }} />
-    <Button className={busy ? 'btn btn-icon busy' : 'btn btn-icon'} id="titleWand" title={suggestLabel}
+    <Button className={busy ? 'btn btn-icon busy' : 'btn btn-icon'} id={ids.wand} title={suggestLabel}
       hidden={!header.suggest} disabled={!current || busy || !header.suggest || header.unsent} onClick={suggest}>
       <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={WAND_PATH} /></svg>
     </Button>

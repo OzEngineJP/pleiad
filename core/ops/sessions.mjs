@@ -133,6 +133,7 @@ const searchInput = z.object({
   query: z.string().max(2000).describe(DS('query')),
   filters: z.object({
     backends: z.array(z.string()).max(20).optional().describe(DS('backends')),
+    origin: z.enum(['pleiad', 'external']).optional().describe(DS('origin')),
     cwd: z.string().optional().describe(DS('cwd')),
     status: z.string().nullable().optional().describe(DS('status')),
     since: stamp.optional().describe(DS('since')),
@@ -169,6 +170,7 @@ const searchOutput = z.object({
     backend: z.string(),
     lastModified: z.number(),
     parentSessionId: z.string().optional(),
+    origin: z.object({ by: z.enum(['pleiad', 'external', 'automated']), place: z.string().optional() }).optional(),
     score: z.number(),
     matched: z.array(z.enum(['title', 'status', 'place', 'message', 'toolInput'])),
     hitCount: z.number().int(),

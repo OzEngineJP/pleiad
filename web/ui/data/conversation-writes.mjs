@@ -720,7 +720,7 @@ export function createMainConversationSelection(ports) {
     if (targetHost !== 'local') {
       const resolved = ports.resolveConversationTarget?.({ hostId: targetHost, sessionId: id });
       if (resolved && resolved.kind !== 'open') {
-        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') { sysCloudStopped(resolved.hostId ?? targetHost); return; }
+        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') { sysCloudStopped(resolved.hostId ?? targetHost, () => select(id, { hostId: targetHost, jump, keepDrawer })); return; }
         const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
         sys(html.t("chat.sys.historyFailed", { error: reason }));
         return;
@@ -745,7 +745,7 @@ export function createMainConversationSelection(ports) {
       ports.taskChromeRows.clear(); ports.chromeWindowRows = [];
       if (fresh) ports.adoptUploads(id);
       state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
-      state.rebuilds = []; state.rebuildPhase = null; closedQuestions.replace();
+      state.rebuilds = []; state.rebuildPhase = null; state.handoff = null; closedQuestions.replace();
       paintContextStrip();
       if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id, ...(targetHost && targetHost !== 'local' ? { hostId: targetHost } : {}) });
       state.loadingSession = id;
@@ -780,7 +780,7 @@ export function createMainConversationSelection(ports) {
   }
 
   function canEditDraft(row) {
-    return Boolean(row && !row.retired && !row.deletedBot && !connStatus.blocksSend());
+    return Boolean(row && !row.retired && !row.deletedBot && !row.viewOnly && !connStatus.blocksSend());
   }
 
   /**
@@ -795,9 +795,23 @@ export function createMainConversationSelection(ports) {
   const OPEN_SETTLE_MAX_MS = 3000;
 
   /** 止まっているクラウドの会話を開けなかった。送れば起動することを伝え、「起動する」を出す（開いただけでは起こさない） */
-  function sysCloudStopped(hostId) {
+  function sysCloudStopped(hostId, reopen = null) {
+    const shownFor = state.current;
     const action = hostId && ports.wakeHost
-      ? { label: t('app.hostNotice.stopped.action'), onStart: () => ports.wakeHost(hostId) }
+      ? {
+        label: t('app.hostNotice.stopped.action'),
+        // 起こした後は、開こうとしていた会話をそのまま開く（起こしただけで終わらせない）。
+        // 起こせなかったときは、止まったままの理由を出す。待つ間に別の会話へ移っていたら、引き戻さない
+        onStart: async () => {
+          const woke = await ports.wakeHost(hostId);
+          if (woke === false) {
+            sys(html.t('chat.sys.historyFailed', { error: ports.hostStatusMessage?.('cloud-stopped') ?? 'cloud-stopped' }));
+            return;
+          }
+          await ports.prepareHost?.(hostId);
+          if (reopen && state.current === shownFor) await reopen();
+        },
+      }
       : null;
     return sys(html.t('composer.place.cloudStopped'), action ? { action } : {});
   }
@@ -821,7 +835,7 @@ export function createMainConversationSelection(ports) {
     if (ports.resolveConversationTarget && (hostId !== null || issuerHostId !== null)) {
       const resolved = ports.resolveConversationTarget({ hostId, sessionId: id, issuerHostId });
       if (resolved.kind !== 'open') {
-        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') { sysCloudStopped(resolved.hostId ?? hostId ?? issuerHostId); return false; }
+        if (resolved.kind === 'unavailable' && resolved.state === 'cloud-stopped') { sysCloudStopped(resolved.hostId ?? hostId ?? issuerHostId, () => openConversation(id, { jump, keepDrawer, hostId, issuerHostId })); return false; }
         const reason = resolved.kind === 'unavailable' ? (ports.hostStatusMessage?.(resolved.state) ?? resolved.state) : t('chat.sys.sessionNotFound');
         sys(html.t("chat.sys.historyFailed", { error: reason }));
         return false;
@@ -983,6 +997,7 @@ export function createMainConversationSelection(ports) {
     state.compactions = data?.compactions ?? [];
     state.rebuildPhase = null;
     state.rebuilds = data?.rebuilds ?? [];
+    state.handoff = data?.handoff ?? null;
     closedQuestions.replace(data?.closedQuestions);
     restoreSwitched(id, data?.messages);
     paintContextStrip();

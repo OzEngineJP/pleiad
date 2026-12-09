@@ -1,4 +1,4 @@
-// チャンネルの流れの入力欄の「/」候補の「だれの・どこの」スキルを決める（web/channels/feed.mjs が ch-composer.mjs に渡す）。
+// チャンネルの流れの入力欄の「/」候補の「だれの・どこの」スキルを決める（web/channels/feed.mjs が入力欄 web/ui/channels/ChannelComposer.tsx に渡す）。
 // 候補の出し方・絞り込み・確定はスレッドの返信欄と同じ web/slash-skills.mjs。ここは、その部品に渡す 3 つだけを作る:
 //   key(text)     … 引き先の印。宛先の bot（本文で @ した bot。誰も @ していなければ、呼べるメンバー）それぞれの動く場所（作業ディレクトリ）
 //                    を束ねた文字列。同じ印の間は候補を使い回し、変われば取り直す（slash-skills の cwd の欄に入れる）

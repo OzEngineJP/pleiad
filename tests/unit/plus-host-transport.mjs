@@ -709,6 +709,18 @@ scenario('a never-started cloud is offered as stopped, without asking Plus for i
   assert.equal(transport.status.host.id, cloud.id, 'waking creates the cloud and connects to the real host');
 });
 
+scenario('wakeCloud reports false when the cloud is still stopped afterwards, so callers do not wait for ready', async t => {
+  const { transport } = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hosts: [],
+    send({ path }) {
+      if (path.endsWith('/wake')) return json({ state: 'stopped', reason: 'runtime_exited' });
+      if (path === '/session/cloud-host/team') return json({ state: 'stopped', reason: 'runtime_exited' });
+    } });
+  await transport.connect();
+  assert.equal(transport.status.state, 'cloud-stopped');
+  assert.equal(await transport.wakeCloud(), false);
+  assert.equal(transport.status.state, 'cloud-stopped');
+});
+
 scenario('with a PC the never-started cloud is still the base: stopped, and the PC is only listed', async t => {
   const { transport, mounts } = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hosts: [pc] });
   await transport.connect();

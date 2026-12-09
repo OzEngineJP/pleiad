@@ -310,6 +310,10 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       const s = scopeOf(scope);
       open().removeScope(s.kind, s.id);
     },
+    /** bot を消すときに、bot の ToDo と、その bot のスレッドの ToDo を消す（持ち主を引く会話がもう無くなる） */
+    removeBot(botId) {
+      open().removeBot(scopeOf({ kind: 'bot', id: botId }).id);
+    },
     syncTasks() {
       for (const { kind, id } of open().linkedScopes()) {
         const scope = { kind, id };

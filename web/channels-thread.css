@@ -1,4 +1,4 @@
-/* ==================== スレッドと空間モデル（W3。web/channels/deck.mjs・thread.mjs・thread-head.mjs） ====================
+/* ==================== スレッドと空間モデル（W3。web/channels/deck.mjs・thread.mjs・web/ui/channels/ThreadHeader.tsx） ====================
    .deck[data-deck=feed|split|solo]・#chFeed・#chThread。3 枚［流れ 4｜スレッド 6｜右パネルの道具 4］を 2 枚分の窓で見る（右パネルは body の 3 列目）。
    板の位置は CSS（cqw）で決め、状態が替わるときの滑りは deck.mjs が transform で付ける（--dur-deck。動きを減らす設定では 0）。
    面は --surface-* / --fill-*、字は --ink-*、枠線なし（tests/lint-design.mjs） */
@@ -23,31 +23,28 @@
    委譲の子の入力欄（web/composer/work-controls.mjs）のチップは、既定と違えば「変更あり」の点（チップの右上） */
 .wk-composer .crow > .chip{position:relative}
 .wk-composer .chip > .entry-dot{position:absolute;top:3px;right:3px}
-.th-title-edit{cursor:text;border-radius:var(--r-s)}
-.th-title-edit:hover{background:var(--surface-1)}
-.th-title-input{flex:1;min-width:0;font:inherit;font-weight:600;padding:2px 6px;border-radius:var(--r-s);background:var(--surface-1);color:var(--ink)}
 .deck[data-deck=split] > .ch-thread::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:1px;background:var(--surface-2);pointer-events:none}
 
-/* ---- 流れの板（スレッドと並ぶとき）。見出しの目的は畳み、入力欄は押すまで 1 行（動いている間も畳んだまま） */
+/* ---- 流れの板（スレッドと並ぶとき）。見出しの目的は畳み、入力欄は押すまで 1 行（動いている間も畳んだまま。スマホの丸い入力欄は丸の形が勝つ） */
 .deck > .ch-feed > .top{flex:none}
 .deck:not([data-deck=feed]) > .ch-feed .ch-purpose{display:none}
-.deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within){padding-bottom:6px}
-.deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within) :is(.ch-row,.ch-hint){display:none}
-.deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within) .ch-input{max-height:calc(1.6em + 12px);overflow:hidden}
+.deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within,:has(> .cbox[data-pill])){padding-bottom:6px}
+.deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within,:has(> .cbox[data-pill])) :is(.crow,.ch-hint,.recall-row){display:none}
+.deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within,:has(> .cbox[data-pill])) #chFeedPrompt{max-height:calc(1.6em + 12px);overflow:hidden}
 /* 開いているスレッドの根の投稿（選択中）。面は選択の色（ポインターを載せた投稿の色と分ける。載せても変えない）、
    返信の数の丸は紙の色に持ち上げる（載せた投稿のアバターの丸と同じ）。左の縦線は引かない */
 .ch-feed .post[data-open]{background:var(--surface-sel)}
 .ch-feed .post[data-open] .thread-summary{background:var(--surface-paper);font-weight:600}
 
-/* ---- スレッドの見出し（Chats と同じ頭の行 .top。高さ・余白・≡ は style.css が持つ） */
+/* ---- スレッドの見出し（Chats と同じ頭の行 .top。web/ui/channels/ThreadHeader.tsx。題・✦・入口は Chats の ConversationTitle・ConversationHeader。
+   高さ・余白・≡・題の欄・✦ の出し方は style.css が持つ） */
 .th-top{flex:none}
-.th-crumb{flex:1;min-width:0;display:flex;align-items:baseline;gap:4px;font-size:var(--fs-title);font-weight:600;white-space:nowrap;overflow:hidden}
+.th-crumb{flex:1;min-width:0;display:flex;align-items:center;gap:4px;font-size:var(--fs-title);font-weight:600;white-space:nowrap;overflow:hidden}
 .th-chan{display:none;flex:none;margin-left:-6px;padding:2px 6px;border-radius:var(--r-s);background:transparent;color:var(--ink-weak);font:inherit;cursor:pointer;
   transition:background-color var(--dur-fast) var(--ease-out)}
 .th-chan:hover{background:var(--surface-2);color:var(--ink)}
 .th-hash{margin-right:2px}
 .th-sep{flex:none;color:var(--ink-weak);font-weight:400}
-.th-title{flex:1 1 auto;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;font:inherit;color:var(--ink)}
 /* 左に流れが見えている間（split）は「› 題」だけ、スレッドだけのとき（solo）は「# チャンネル名 › 題」 */
 .deck[data-deck=solo] .th-chan{display:inline-block}
 .th-entries{display:flex;align-items:center;gap:2px;flex:none}
@@ -56,13 +53,13 @@
 .th-close{flex:none;margin-left:2px}
 /* 700px 以下の引き出しを開くハンバーガー（#openSidebar と同じ。広い画面の開閉は P の印 #sideMark が持つ） */
 .th-side{display:none}
-/* 狭い画面だけの ⋮（ToDo・通話・題の候補がこの中へ移る。下の @media） */
-.th-more{display:none}
-.menu-glyph{display:inline-grid;place-items:center;font-size:13px;line-height:1;stroke:none}
+/* 狭い画面だけの ⋮（題・✦・検索・ブラウザー・ToDo・通話がこの中へ移る。下の @media） */
+#thMore{display:none}
+/* 右の欄の入口（Chats の #browserEntry と同じ部品）。タブの数の四角は出さない（狭い画面では ⋮ の中へ移る） */
+#thBrowserEntry{position:relative}
+#thBrowserEntry .entry-tabn{display:none}
 
 /* ---- 投稿の列 */
-/* 頭の ✦（題の候補。Chats の #titleWand と同じ絵・同じ考え中の形。style.css） */
-.th-wand{flex:none;align-self:center}
 /* 設定のチップのアイコン（Chats の入力欄と同じ線画） */
 .th-composer .crow > .chip > svg.i,.wk-composer .crow > .chip > svg.i{width:14px;height:14px;flex:none}
 /* 送信待ち・`!` の行。`!` の行は Chats の .m.cmd をそのまま入れ、上に「〜の作業場所で実行」 */
@@ -189,18 +186,13 @@
 .bg-bot{display:flex;align-items:center;gap:6px}
 .th-jump{bottom:calc(var(--ch-composer-h,96px) + 56px)}
 
-/* ---- 狭い幅。スレッドだけが全画面（幅 900px 未満は solo）。見出しの入口は検索の虫眼鏡と ⋮ と ✕ だけ
-   （ToDo・通話・題の候補 ✦ は ⋮ のメニューへ。ブラウザーは Chats と同じく狭い幅では出さない） */
+/* ---- 狭い幅。スレッドだけが全画面（幅 900px 未満は solo）。題の行は出さず、左上に ≡、右上に ⋮ と ✕ を浮かせる
+   （題・✦・「# チャンネル」・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ。浮かせる形は style.css の「スマホの頭」。承認済み 2026-12-09） */
 @media (max-width:700px){
-  /* 題は 2 行（Chats の狭い頭と同じ。1 行目がスレッドの題、2 行目が弱い字の「# チャンネル名」で押すと流れに戻る。承認済み（2026-11-26））。
-     DOM の並び（チャンネル名 › 題）は広い画面のまま、ここで順を入れ替える */
-  .th-crumb{flex-direction:column;align-items:stretch;justify-content:center;gap:0;padding:0 6px}
-  .th-crumb > :is(.th-title,.th-title-input){order:-1;line-height:24px}
-  .th-sep{display:none}
-  .th-chan{margin-left:0;padding:0;align-self:flex-start;max-width:100%;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-meta);font-weight:400;line-height:20px}
-  .th-browser,.th-entries .th-todo,.th-entries .vc-call,.th-top .th-wand{display:none}
-  .th-more{display:inline-flex}
-  .th-log,.th-frame > .th-log{padding:2px 18px 10px 24px}
+  .th-crumb{display:none}
+  .th-entries{margin-left:auto}
+  #thMore:not([hidden]){display:inline-flex}
+  .th-log,.th-frame > .th-log{padding:56px 18px 10px 24px}   /* 上は浮いた頭の高さ */
   .th-rdiv{margin:0 0 10px}
   .th-worklog{margin-top:8px}
   .post-tail{font-size:var(--fs-body);line-height:1.7}

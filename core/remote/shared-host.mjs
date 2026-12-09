@@ -74,6 +74,15 @@ export function plusDeviceBelongsTo(d, uid) {
 export const isNonOwnerScope = (scope) => scope?.owner === false;
 
 /**
+ * 接続へ送る前の知らせの中身。通知の件数（notificationsChanged の unread・waiting）はホスト全体の数で、持ち主の PC の話なので、
+ * 非オーナー（共有ホストのメンバー）の画面へは 0 にして送る（画面は件数の欄を必須とするので、欄は残す）。ほかの知らせ・オーナーはそのまま
+ */
+export function eventForScope(event, scope) {
+  if (event?.type !== 'notificationsChanged' || !isNonOwnerScope(scope)) return event;
+  return { ...event, unread: 0, waiting: 0 };
+}
+
+/**
  * 動いているターンの「始めた人」の台帳。ターンの鍵（会話の id）→ { uid, workspace }（メンバーが始めたものだけ）。
  * ターンが始まるとき start(鍵, 始めた人) で載せる（メンバーが始めたものだけ。オーナー・不明は載せない＝止めない）、
  * ターンが終わったら clear(鍵)。ホストが外されたら takeFor(外されたワークスペース) で該当の鍵を取り出す。

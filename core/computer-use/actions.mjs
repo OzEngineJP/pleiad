@@ -398,7 +398,7 @@ export function createActions({ driver, shots, access, askPermission, translate,
       const until = typeof args.until === 'string' ? args.until.trim().replace(/\s+/g, ' ').slice(0, UNTIL_MAX) : '';
       const d = targetDisplay(ctx);
       // 人がキーを選ぶまでは画面を送らない。選んでいなければ問いを使わず、差分だけで待つ
-      const route = until ? await deciderRoute().catch(() => ({ via: null })) : { via: null };
+      const route = until ? await deciderRoute(ctx).catch(() => ({ via: null })) : { via: null };
       const plus = route.via === 'plus';
       // Pleiad Plus を選んでいて、送る前に使えないと分かっているとき（ログアウト・Plus でない・メンテナンス・今月の上限）は、画面を送らず差分だけで待つ
       const resetAt = plus ? route.endpoint?.credit?.()?.resetAt ?? null : null;

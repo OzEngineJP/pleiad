@@ -52,14 +52,21 @@ export function createResting({ now = Date.now, onChange = () => {}, dir = null 
     }
     try {
       const data = JSON.parse(raw);
-      if (data?.version !== VERSION) return;
+      if (data?.version !== VERSION) { setAside(`unknown version ${JSON.stringify(data?.version)}`); return; }
       for (const [botId, r] of Object.entries(data.bots ?? {})) {
         const until = Number(r?.until);
         if (Number.isFinite(until) && until > now()) bots.set(botId, { until, places: new Set(Array.isArray(r?.places) ? r.places.filter((p) => typeof p === 'string') : []) });
       }
       waiting = (Array.isArray(data.waiting) ? data.waiting : []).filter((w) => w && typeof w.botId === 'string' && typeof w.postId === 'string'
         && typeof w.channelId === 'string').map((w) => ({ ...w, id: String(w.id ?? ''), threadId: w.threadId ?? null, at: Number(w.at) || 0 }));
-    } catch (e) { console.error('  resting: could not read', file, String(e?.message ?? e)); }
+    } catch (e) { setAside(String(e?.message ?? e)); }
+  }
+
+  /** 読めない・知らない版のファイルは、次の保存で上書きする前に脇へ移して残す（送信待ちを黙って失わない） */
+  function setAside(why) {
+    const kept = `${file}.unreadable`;
+    try { fs.renameSync(file, kept); } catch (e) { console.error('  resting: could not set aside', file, String(e?.message ?? e)); return; }
+    console.error('  resting: could not use', file, `(${why}); kept as`, kept);
   }
 
   let saving = Promise.resolve();

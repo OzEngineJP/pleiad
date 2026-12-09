@@ -8,13 +8,13 @@
 import { el } from '../dom.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { restTime } from './bot-model.mjs';
-import { t } from '../i18n.mjs';
+import { t, onLanguageChange } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
 import { fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { withReaction } from './reactions.mjs';
 import { createThreadComposer as defaultCreateThreadComposer } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
-import { draftStore, persistDrafts } from './ch-composer.mjs';
+import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { pickerHosts } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
@@ -29,9 +29,10 @@ import { makeBranchRow } from '../branch-view.mjs';
 import { penGlyph } from '../resend-band.mjs';
 import { createDeck } from './deck.mjs';
 import { createChildHostsCache, childHostsView as buildChildHostsView } from './child-hosts.mjs';
-import { createThreadHead } from './thread-head.mjs';
+import { mountThreadHeader as defaultMountThreadHeader } from '../generated/react.mjs';
+import { adoptOpenSidebar } from '../open-sidebar-mark.mjs';
 import { conversationIcon } from '../conversation-usage.mjs';
-import { isComposingKey, isMac } from '../keyboard.mjs';
+import { isComposingKey, isMac, shortcutAria, shortcutLabel } from '../keyboard.mjs';
 import { createConversationNav } from '../conversation-nav-view.mjs';
 import { createConversationRail } from '../conversation-rail.mjs';
 import { createRailTipPresentation } from '../generated/react.mjs';
@@ -62,16 +63,13 @@ const LIVE = new Set(['working', 'waiting']);
 /** 書きかけの流しに使う出来事。replay のときは使わない */
 const STREAM_TYPES = new Set(['text.delta', 'text.end', 'tool.start', 'turnEnd']);
 
-function shownTitle(thread) {
-  return thread?.title || thread?.autoTitle || t('channels:thread.untitled');
-}
-
 export function createThread(host) {
   const body = document.getElementById('channelsBody');
   const view = document.getElementById('channelsView');
   const feedRoot = document.getElementById('chFeed');
   const top = view?.querySelector(':scope > .top') ?? feedRoot?.querySelector(':scope > .top');
   if (!body || !view || !feedRoot || !top) return {};
+  const pageBody = document.body;
 
   const S = {
     channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(),
@@ -91,7 +89,7 @@ export function createThread(host) {
   // ---------------------------------------------------------------- DOM
   const root = el('section', 'ch-thread');
   root.id = 'chThread';
-  root.setAttribute('aria-labelledby', 'chThreadTitle');
+  root.setAttribute('aria-labelledby', 'thTitleEdit');
   const log = el('div', 'th-log');
   log.setAttribute('role', 'log');
   log.setAttribute('aria-label', t('channels:thread.log'));
@@ -177,6 +175,8 @@ export function createThread(host) {
     sendPending: (postId) => sendPending(postId),
     edit: { target: (id) => resendTarget(id), send: (ctx) => resendSend(ctx), branch: (ctx) => resendBranch(ctx), decorate: (id, on, tail) => resendDecorate(id, on, tail), locate: (id) => resendLocate(id) },
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
+    // ↑ で呼び出す、自分がこのスレッドに送った投稿（新しい順。チャットの入力欄と同じ決まり）
+    recall: () => S.posts.filter((p) => p.author?.kind === 'human' && !p.deletedAt).reverse(),
   });
 
   /**
@@ -286,18 +286,59 @@ export function createThread(host) {
     clearAnswerTarget({ restore: true });
   });
 
-  // 目次のボタンは会話の目次（web/conversation-toc.mjs）が自分で受ける
+  // 題の行はチャットと同じ部品（web/ui/channels/ThreadHeader.tsx）。題・✦・ToDo・目次・ブラウザー・⋮ の状態は、この頭の store に置く。
+  // 前に「≡ # チャンネル ›」、後ろに「✕」。目次・ToDo の開け閉めは押した時にここから呼ぶ（部品の側はボタンを持たない）
   const closeThread = () => host.navigate({ kind: 'channel', id: S.channelId });
-  const head = createThreadHead({ host, onClose: closeThread, onBack: closeThread, onToc: () => {},
+  const threadTitle = () => S.thread?.title || S.thread?.autoTitle || '';
+  const toggleBrowser = (from) => from.dispatchEvent(new CustomEvent('pleiad-browser-toggle', { bubbles: true, detail: { sessionId: activeSession() } }));
+  const head = (host.mountThreadHeader ?? defaultMountThreadHeader)({
+    subscribe: onLanguageChange,
+    placeholder: () => t('channels:thread.untitled'),
+    titleLabel: () => t('channels:thread.rename'),
+    suggestLabel: () => t('session.titleWand'),
+    todoLabel: () => t('todo.entry'),
+    tocLabel: () => t('nav.toc.entry', { key: shortcutLabel('F') }),
+    moreLabel: () => t('session.more'),
+    changedLabel: () => t('todo.unseen'),
+    forkLabel: () => t('pending.creatingBranch'),
+    sideTitle: () => t('app.openSidebarTitle', { key: shortcutLabel('B') }),
+    sideLabel: () => t('app.openSidebar'),
+    sideShortcut: () => shortcutAria('B'),
+    backLabel: (name) => t('channels:thread.back', { name }),
+    closeLabel: () => t('channels:thread.close'),
+  }, {
     // 題を変える（根の投稿は変えない。空にすると根の投稿の最初の行に戻る）
-    onRename: (title) => host.invoke('channels.setThreadTitle', { channelId: S.channelId, threadId: S.threadId, title }).catch((err) => composer.say(t('channels:thread.renameFailed', { error: err?.message ?? String(err) }), true)),
-    // ✦ 題の候補: このスレッドで最後に動いた bot の会話から（Chats の suggestTitle と同じ。bot の会話がまだ無ければ出さない）
-    suggestTitle: async () => {
+    save: (id, title) => {
+      if (id !== S.threadId || title === threadTitle()) return;
+      host.invoke('channels.setThreadTitle', { channelId: S.channelId, threadId: id, title }).catch((err) => {
+        composer.say(t('channels:thread.renameFailed', { error: err?.message ?? String(err) }), true);
+        paintHead();
+      });
+    },
+    // ✦ 題の候補: このスレッドで最後に動いた bot の会話から（Chats の suggestTitle と同じ。bot の会話がまだ無い間は ✦ を押せない）
+    suggest: async () => {
       const sessionId = activeSession();
-      if (!sessionId) { composer.say(t('channels:thread.titleNoSession')); return null; }
-      try { return (await host.suggestTitle(sessionId))?.title ?? null; }
-      catch (err) { composer.say(t('session.titleSuggestFailed', { error: err?.message ?? String(err) }), true); return null; }
-    } });
+      if (!sessionId) { composer.say(t('channels:thread.titleNoSession')); return undefined; }
+      setEntry('header', { busy: true });
+      try { return (await host.suggestTitle(sessionId))?.title || undefined; }
+      catch (err) { composer.say(t('session.titleSuggestFailed', { error: err?.message ?? String(err) }), true); return undefined; }
+      finally { setEntry('header', { busy: false }); }
+    },
+    todo: () => todo?.toggle(),
+    toc: (button) => toc.toggle(button),
+    browser: (button) => toggleBrowser(button),
+    more: (button) => openThreadMenu(button),
+    openSidebar: () => host.openSidebar?.(),
+    back: closeThread,
+    close: closeThread,
+  });
+  adoptOpenSidebar(head.side);
+  /** 頭の store の 1 つの欄を、変わった所だけ書き換える */
+  function setEntry(key, patch) {
+    const now = head.store.getState()[key];
+    if (Object.keys(patch).every((k) => Object.is(now[k], patch[k]))) return;
+    head.store.setState((s) => ({ [key]: { ...s[key], ...patch } }));
+  }
   const { strip: subs, entry: subsButton, wrap: subsWrap, usageChip, runChip } = composer.work;
   const subsChip = createBackgroundChip(subsButton);
   subsWrap.hidden = true;
@@ -312,7 +353,7 @@ export function createThread(host) {
   voiceView = host.voice?.mount({
     id: 'thread',
     canStart: () => Boolean(S.threadId && !S.channel?.archivedAt && (!threadReadOnly() || receiver())),
-    header: head.el.querySelector('.th-entries'), headerBefore: head.todoButton,
+    header: head.entries, headerBefore: head.todoButton,
     composer: composer.voiceSlot(),
     main: root, log, overlay: root, replyScope: () => log,
     tail: {
@@ -363,6 +404,10 @@ export function createThread(host) {
   // ---------------------------------------------------------------- 会話の移動（Chats と同じ部品。docs/design-system.md「会話の移動」）
   // 発言の並びは、投稿の列のあなたの投稿（根と返信）。吹き出しは .post-body（あなたの投稿は dataset.raw に原文）
   const narrow = matchMedia('(max-width: 700px)');
+  const coarse = matchMedia('(pointer:coarse)');
+  // スレッドを開いたときは入力欄へ入る。スマホ（タッチ・幅 700 以下）では入らず、丸は畳んだ形で出す
+  // （開くたびにキーボードが出て画面が半分隠れるため）。返信先を選んだときなど、人が入力へ向かう操作では入る
+  const focusOnOpen = () => { if (!(narrow.matches && coarse.matches)) composer.focus(); };
   const nav = createConversationNav({
     frame, log, thread: log, narrow, scrollToEnd: () => toBottom(), isRunning: () => liveBots().length > 0,
     rows: {
@@ -376,7 +421,7 @@ export function createThread(host) {
   createConversationRail({ frame, log, thread: log, nav, narrow, createTip: createRailTipPresentation });
   narrow.addEventListener('change', () => paintPlaceholder());
   const toc = createConversationToc({
-    thread: log, log, nav, preview: host.filePreview, narrow, button: head.tocButton,
+    thread: log, log, nav, preview: host.filePreview, narrow, button: head.tocButton, presentEntry: (view) => setEntry('toc', view),
     openSheet: host.openTocSheet, createRows: host.createTocRowsPresentation,
     // 項目: あなたの投稿 = 発言、bot・AI の投稿 = 返答、投稿の中のツールのカード = ツール
     entriesOf: ({ turns, kinds, turnInfo }) => {
@@ -416,9 +461,10 @@ export function createThread(host) {
     },
   });
   // ToDo: Chats と同じ部品（web/session-todo.mjs）。スレッドの bot の会話（activeSession）のものを出す。client.mjs が host.todo で組み立てる。
-  // 狭い画面は頭に ToDo の入口を置かず、⋮ のメニューの先頭に「ToDo · n/m 完了」を出す（未確認の変更は ⋮ の点で知らせる）
+  // 狭い画面は頭に ToDo の入口を置かず、⋮ のメニューに「ToDo · n/m 完了」を出す（未確認の変更は ⋮ の点で知らせる）
   const todo = host.todo?.({
-    host: root, header: head.el, entry: head.todoButton, narrow, moreButton: head.moreButton, onChange: () => paintMore(),
+    host: root, header: head.top, entry: head.todoButton, narrow, moreButton: head.moreButton,
+    presentEntry: (view) => setEntry('todo', view), onChange: () => paintMore(),
     openTask: (taskId) => { todo.close(); host.background?.open(scope, `t:${taskId}`); },
     botForSession: (sessionId) => botOfSession(sessionId),
     // 「会話で答える」: ToDo を閉じて、このスレッドの入力欄へ
@@ -426,18 +472,15 @@ export function createThread(host) {
   });
   const syncTodo = () => todo?.load(S.threadId && S.ready ? activeSession() : null);
 
-  // 狭い画面だけの ⋮（広い画面は CSS が隠す）。先頭が ToDo、次が通話（使えるとき）、その次が題の候補（✦ と同じ）
-  function paintMore() {
-    const button = head.moreButton;
-    const changed = Boolean(todo?.hasUnseen());
-    const dot = button.querySelector('.entry-dot');
-    if (changed && !dot) { const mark = el('span', 'entry-dot'); mark.setAttribute('aria-hidden', 'true'); button.append(mark); }
-    else if (!changed) dot?.remove();
-    button.setAttribute('aria-label', changed ? `${t('session.more')} · ${t('todo.unseen')}` : t('session.more'));
-  }
-  head.moreButton.onclick = () => {
-    const call = head.el.querySelector('.vc-call');
-    const items = [];
+  // 狭い画面だけの ⋮（広い画面は CSS が隠す）。頭に「# チャンネル」と題（押すと変えられる・✦）、
+  // 項目は検索・ブラウザー（使えるとき）・ToDo・通話（使えるとき）。700px 以下は頭の行にこれらの入口が無い
+  function paintMore() { setEntry('more', { hidden: false, changed: Boolean(todo?.hasUnseen()) }); }
+  paintMore();
+  function openThreadMenu(button) {
+    const call = head.entries.querySelector('.vc-call');
+    const browser = head.store.getState().browser;
+    const items = [{ label: t('nav.toc.search'), icon: conversationIcon('search'), onClick: () => toc.open(button) }];
+    if (!browser.hidden) items.push({ label: browser.label, icon: conversationIcon('browser'), onClick: () => toggleBrowser(button) });
     if (todo?.sessionId()) {
       items.push({ label: todo.label(), icon: conversationIcon('todo'), hint: todo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => todo.open() });
     }
@@ -446,31 +489,27 @@ export function createThread(host) {
       icon?.setAttribute('class', 'conversation-menu-icon');
       items.push({ label: call.getAttribute('aria-label') ?? '', icon, onClick: () => call.click() });
     }
-    if (head.canSuggest()) {
-      const glyph = el('span', 'conversation-menu-icon menu-glyph', '✦');
-      glyph.setAttribute('aria-hidden', 'true');
-      items.push({ label: t('session.titleWand'), icon: glyph, onClick: () => head.suggest() });
-    }
-    const r = head.moreButton.getBoundingClientRect();
-    host.showMenu(r.right, r.bottom + 4, items, null, { alignRight: true });
-  };
+    const channel = S.channel?.home ? t('channels:side.home') : `# ${S.channel?.name ?? ''}`;
+    const r = button.getBoundingClientRect();
+    host.showMenu(r.right, r.bottom + 4, items, narrow.matches ? head.menuTitle(channel, () => host.closeMenu?.()) : null, { alignRight: true });
+  }
 
   // Ctrl+F（macOS は ⌘F）: スレッドを見ている間は、虫眼鏡と同じ面（目次と検索）を開いて検索欄へ。Chats の会話の Ctrl+F より先に受ける
   document.addEventListener('keydown', (event) => {
     const mac = isMac();
     if (event.defaultPrevented || isComposingKey(event) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f'
       || (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
-    if (!watching() || !S.threadId || !S.ready || document.body.classList.contains('settings') || document.querySelector('dialog[open]')) return;
+    if (!watching() || !S.threadId || !S.ready || pageBody.classList.contains('settings') || document.querySelector('dialog[open]')) return;
     const field = event.target;
     // 入力欄（このスレッドの返信欄）と目次の検索欄では奪う。ほかの入力要素の中では奪わない
-    if ((field.matches?.('input,textarea') || field.isContentEditable) && !(root.contains(field) && !field.closest?.('.th-title-input')) && !field.closest?.('.toc')) return;
+    if ((field.matches?.('input,textarea') || field.isContentEditable) && !(root.contains(field) && !field.closest?.('.title-field')) && !field.closest?.('.toc')) return;
     event.preventDefault();
     toc.focusSearch();
   }, true);
 
   // スレッドを見ていて末尾にいる間は、そのスレッドの既読を返信まで進める。
   let readTimer = null, readSent = 0;
-  const watching = () => document.body.classList.contains('channels') && deck.state !== 'feed'
+  const watching = () => pageBody.classList.contains('channels') && deck.state !== 'feed'
     && (host.isForeground?.() ?? document.visibilityState !== 'hidden');
   function markRead() {
     host.completionPresenceChanged?.();
@@ -626,7 +665,7 @@ export function createThread(host) {
     if (S.posts.some((p) => p.notice)) paintAll(); else repaintTurns();
   });
   runChip.addEventListener('click', () => { const bot = receiver(); if (bot) openBotRun(host, bot.id); });
-  const threadShown = () => Boolean(S.ready && S.threadId && document.body.classList.contains('channels') && deck.state !== 'feed');
+  const threadShown = () => Boolean(S.ready && S.threadId && pageBody.classList.contains('channels') && deck.state !== 'feed');
   function syncUsage(bot = receiver()) {
     const shown = threadShown();
     const run = shown ? runOf(bot) : null;
@@ -737,11 +776,30 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 見出し・帯
   function paintHead() {
-    // 人が付けた題があればそれを、無ければサーバーが作った自動の題を出す
-    head.setTitle({ channel: S.channel?.home ? t('channels:side.home') : S.channel?.name ?? '', home: Boolean(S.channel?.home), title: shownTitle(S.thread) });
-    head.setSession(activeSession());
+    // 一時チャットの頭は # を付けない（チャンネルの名前ではなく置き場の名前）
+    const home = Boolean(S.channel?.home);
+    head.setCrumb({ channel: home ? t('channels:side.home') : S.channel?.name ?? '', home });
+    // 人が付けた題があればそれを、無ければサーバーが作った自動の題を出す（どちらも無ければ欄に「無題」が薄く出る）
+    const current = S.ready && S.threadId ? S.threadId : null;
+    if (head.store.getState().current !== current) head.store.setState({ current });
+    setEntry('header', { id: S.threadId, title: threadTitle() });
+    paintSession();
     syncTodo();
   }
+  /** ✦ と右の欄（ブラウザー）が指す bot の会話（activeSession）が変わったときに塗り直す */
+  function paintSession() {
+    setEntry('header', { unsent: !activeSession() });
+    paintBrowser();
+  }
+  // ブラウザーの入口: チャットと同じ決まり（会話を開いていれば出す）。部品（web/browser-unify.mjs）がホストの caps を受けて
+  // 使えるようになってから出す（pleiad-browser-availability・body の browser-unify）。押されている印は右の欄の開け閉めに合わせる
+  function paintBrowser() {
+    const open = Boolean(document.querySelector('#filePreview[data-panel=chrome-window]:not([hidden])'));
+    const label = t(open ? 'tabs:address.closePanel' : 'tabs:address.openPanel');
+    setEntry('browser', { hidden: !S.threadId || !pageBody.classList.contains('browser-unify'), expanded: open, label, title: label });
+  }
+  document.addEventListener('pleiad-browser-availability', paintBrowser);
+  new MutationObserver(paintBrowser).observe(pageBody, { attributes: true, attributeFilter: ['class'] });
 
   // 送信の横の ■: bot が作業中（承認待ちを含む）の間だけ出す。押すとこのスレッドの bot の会話をすべて止める（channels.stopThread）
   let stopBusy = false;
@@ -1066,7 +1124,7 @@ export function createThread(host) {
       composer.refresh();
       composer.syncEdit();
       markSelected();
-      if (seq === S.seq) composer.focus();
+      if (seq === S.seq) focusOnOpen();
       requestAnimationFrame(flushReveal);
       paintBranches();
     } catch (err) {
@@ -1192,15 +1250,17 @@ export function createThread(host) {
     const more = postTool(node, 'more') ?? null;
     // 原文は、このスレッド（DM）で bot が受けた人の投稿だけ
     const received = p.author?.kind === 'human' && (S.channel?.kind === 'dm' || Object.keys(S.thread?.sessions ?? {}).length > 0);
-    const { items, title } = postMenu({
+    const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
+    const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
-      copyButton: postTool(node, 'copy') ?? null,
+      copyButton: postTool(node, 'copy') ?? null, channelId: S.channelId,
+      pick: (emoji) => react(p, emoji, true, had(emoji)),
       // 「この投稿に返信」: タッチは道具の列が ⋯ だけなので、ここが入口（広い画面でも同じ項目を置く）
       reply: threadReadOnly() || S.channel?.archivedAt ? null : () => selectAnswerTarget(p, more ?? anchor),
       replyLabel: t('channels:thread.replyToPost'),
       react: () => {
         const at = postTool(node, 'add') ?? anchor;
-        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human')) });
+        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, had(emoji)) });
       },
       source: received ? () => showSource(p, more ?? anchor) : null,
       // ここから分岐: 根からこの投稿までを写した新しいスレッド（bot の会話もこの手前で分ける）
@@ -1213,7 +1273,7 @@ export function createThread(host) {
     host.showChannelMenu({ x, y, alignRight }, items, title, more ?? anchor, () => {
       more?.setAttribute('aria-expanded', 'false');
       node?.classList.remove('menu-open');
-    });
+    }, { ...opts, reveal: node });
   }
   // ---------------------------------------------------------------- 送り直し（Chats と同じ「編集中」の入力欄。web/composer/edit-mode.mjs）
   const resendId = () => `rs-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -1462,7 +1522,7 @@ export function createThread(host) {
     composer.refresh();
     composer.syncEdit();
     toc.refresh(); nav.refresh(); nav.syncRunning();
-    head.setSession(activeSession());
+    paintSession();
     syncTodo();
     syncSubs();
   }
@@ -1621,7 +1681,7 @@ export function createThread(host) {
       markSelected();
       syncUsage();
       syncContext();
-      composer.focus();
+      focusOnOpen();
       flushReveal();
       syncWatch();
       return;
@@ -1632,7 +1692,8 @@ export function createThread(host) {
     composer.setDraftKey(threadDraftKey(channelId, threadId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
     composer.refresh();
     toc.close();
-    head.setTitle({ channel: document.getElementById('channelsPageTitle')?.title ?? '', title: '' });
+    head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', home: false });
+    head.store.setState((s) => ({ current: null, header: { ...s.header, busy: false } }));
     markSelected();
     return load();
   }
@@ -1655,7 +1716,7 @@ export function createThread(host) {
     paintSubs();
     markSelected();
     deck.setThread(false);
-    feedRoot.querySelector('.ch-input')?.focus({ preventScroll: true });
+    feedRoot.querySelector('#chFeedPrompt')?.focus({ preventScroll: true });
   }
 
   return {

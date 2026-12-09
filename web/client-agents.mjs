@@ -20,10 +20,15 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
   const { vocab: vocabRequests, efforts: effortsLoader } = sessionStore;
   const vocabCache = (backend, account, cwd) => vocabKey({ backend, account: account ?? '', cwd: cwd ?? '' });
 
-  /** 今の会話が対応を終えたエージェントのものなら、続けられない理由（core/backends/index.mjs の RETIRED） */
+  /**
+   * 今の会話が続けられない理由。対応を終えたエージェントのもの（core/backends/index.mjs の RETIRED）・削除された bot のもの・
+   * Pleiad の外で作った Antigravity の会話（閲覧用。docs/specs/web.md）。続けられるなら null
+   */
   function retiredHere() {
     const session = sessions().find((x) => x.id === currentId());
-    return session?.deletedBot ? t('deletedBotReadOnly') : session?.retired ?? null;
+    if (session?.deletedBot) return t('deletedBotReadOnly');
+    if (session?.viewOnly) return t('session.origin.viewOnly', { agent: labelOf(session.backend) });
+    return session?.retired ?? null;
   }
 
   function activeBackendId() {

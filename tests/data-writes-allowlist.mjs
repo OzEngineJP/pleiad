@@ -278,8 +278,9 @@ export const DATA_WRITES = [
   { file: 'core/main-link.mjs', sites: 1, targets: [
     { name: 'main-link.json', limit: '固定', reason: 'main がパイプにつなぐための名前・秘密（権限 0600。起動ごとに書き直し、終了で消す）' },
   ] },
-  { file: 'core/holder/holder.mjs', sites: 1, targets: [
+  { file: 'core/holder/holder.mjs', sites: 2, targets: [
     { name: '(置き場の外) 版ごとの実行場所の run/holder-<キー>-v<規約の版>.json', limit: '固定の小ささ（pid・パイプの名前・秘密・世代・版）。保持役 1 つにつき 1 ファイル', reason: 'サーバーがターンの保持役のパイプにつなぐための名前・秘密（権限 0600。起動ごとに書き直し、終了で自分のものだけ消す。データ置き場には書かない。docs/specs/desktop.md）' },
+    { name: '(置き場の外) 版ごとの実行場所の run/holder-<キー>-v<規約の版>.spool/<pid>-<番号>.seg', limit: '子ごとに DEFAULT_MAX_SPOOL_BYTES=1GiB（メモリの分と合わせた記録の上限。超えたら古い行から捨てる）。ファイルは DEFAULT_SPOOL_SEGMENT_BYTES=16MiB ごとに分け、中の行が全部捨てられたものから消す。子の記録を手放したとき・保持役が終わるとき・次の保持役が起きるときに残りを消す', reason: '保持役の子の記録のうち、メモリの上限（DEFAULT_MAX_RECORD_BYTES=32MiB）を超えた古い行の逃がし先。付け直しは走っているターンの印から後を全部読み直すので、長いターンの記録をメモリだけで持つと欠ける（無停止の更新。docs/specs/host.md「記録の欠け」）。区切りの末尾へ足していくだけで、丸ごとは書かない。データ置き場には書かない' },
   ] },
   { file: 'core/server-log.mjs', sites: 1, targets: [
     { name: '(置き場の外) 版ごとの実行場所（PLEIAD_SERVER_LOG）の logs/server.log と、1 世代前の server.log.old', limit: 'SERVER_LOG_MAX_BYTES=1MB を超えたら .old へ回す（2 つで約 2MB まで）', reason: 'main の子でない形で起こしたサーバー（stdio が無い）の標準出力・標準エラー。起動の失敗の理由を main が末尾から読む。追記だけで、回すときは名前を替えるだけ', appendOnly: true },
@@ -395,8 +396,9 @@ export const DATA_WRITES = [
     { name: 'bots.memory-seeded（bots.json の隣の印）', limit: '固定の小ささ（写し終えた時刻の 1 行）。1 つの置き場に 1 ファイルで、1 回だけ書く', reason: '全体の記憶の設定を bot ごとへ写し終えた印。旧版が bots.json を書き直しても、止めた bot が全体の設定から ON に戻らないようにする' },
     { name: 'bots.workspaces.json（bots.json の隣の控え）', limit: '組織の bot 1 件につき 1 行（bot の id と tenant の id）。組織の bot が無ければファイルごと消す', reason: 'bot のワークスペースの控え。旧版が bots.json を書き直して欄が消えても、読むときに戻す。bots.json と同じく利用者の操作に比例する' },
   ] },
-  { file: 'core/bots/resting.mjs', sites: 1, targets: [
+  { file: 'core/bots/resting.mjs', sites: 2, targets: [
     { name: 'channels/resting.json', limit: '休んでいる bot（bot ごとに 1 件・知らせた場所）と送信待ち（KEEP_WAITING=200 件まで）', reason: '休憩中と、休みの間に届いた @ の送信待ちを、開き直しても残すための記録。変更のたびに丸ごと書くが、大きさは bot の数と 200 件に収まる' },
+    { name: 'channels/resting.json.unreadable', limit: '1 つ（読めない resting.json を名前を変えて残す。次の分は上書き）', reason: '読めない・知らない版の resting.json を、次の保存で上書きする前に残すため。中身は書き足さない（rename だけ）' },
   ] },
   { file: 'core/bots/service.mjs', sites: 1, targets: [
     { name: 'uploads/bot-icons/<botId>-<random>.(png|jpg|webp)', limit: 'マジックバイトを確かめた PNG・JPEG・WebP を ICON_INPUT_MAX=1MiB まで写す。画面からの画像は送信前に 256×256 WebP に縮小する。bot ごとに現行の 1 枚だけ保持する', reason: 'bot の画像アイコンの写し。保存成功後に古い写しを消す' },

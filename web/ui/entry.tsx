@@ -1,9 +1,10 @@
 import { createPortal, flushSync } from 'react-dom';
-import { ConversationTitle, type TitleActions, type TitleTranslations } from './history/ConversationTitle';
+import { ConversationTitle, type TitleActions, type TitleIds, type TitleTranslations } from './history/ConversationTitle';
+import { Button } from './components/Button';
 import { createRoot } from 'react-dom/client';
 import { lazy, Suspense, useReducer, useEffect, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
-import type { createUiStore } from './data/ui-store.mjs';
+import { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
 import { PageLoading } from './workspace-pages/PageLoading';
 import { t } from '../i18n.mjs';
@@ -16,7 +17,8 @@ import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { mountWorkspacePlace as presentWorkspacePlace } from './composer/WorkspacePlacePop';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
-import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
+import { contentsHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
+import { ThreadHeader, THREAD_IDS, type ThreadCrumb, type ThreadHeaderActions, type ThreadHeaderParts, type ThreadHeaderTranslations } from './channels/ThreadHeader';
 import { createBotPage as mountBotPage } from './channels/BotPage';
 import { createDeleteConfirmation as mountDeleteConfirmation } from './channels/BotDeleteDialog';
 import { createAbortConfirmation as mountAbortConfirmation } from './patterns/AbortConfirm';
@@ -40,6 +42,7 @@ import { presentResendBand } from './history/ResendBand';
 import { presentMermaid } from './history/MermaidDiagram';
 import { registerFoldControls } from './history/FoldControls';
 import { registerCodeCopy } from './history/CodeCopy';
+import { registerMessageRefs } from './history/MessageRefs';
 import { presentLatestButton } from './conversation-support/LatestButton';
 import { RailTip } from './conversation-support/RailTip';
 import { TocRows, type TocRow } from './conversation-support/TocRows';
@@ -218,7 +221,6 @@ export { createConversationSupportOperations } from './data/conversation-support
 
 export type MountRoot = typeof createRoot;
 export const createChannelPosts = mountPosts.bind(null, createRoot);
-export const createChannelComposer = mountComposer.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
 export const createThreadComposer = mountThreadComposer.bind(null, createRoot);
 // 取り付け先は #channelsBody（呼ぶ側が渡す）。その親の #channelsView と、その直下の .top（流れの見出し）はそこから辿る
@@ -298,6 +300,7 @@ export function mountNotificationInbox(props: NotificationInboxProps) {
 
 export async function mountReadOnlyPage(container: HTMLElement) {
   installCodeCopy();
+  installMessageRefs();
   const { mount } = await import('./read-only-pages/entry');
   return mount(container, createRoot, gitPanelViews);
 }
@@ -312,6 +315,48 @@ export function mountConversation(title: HTMLElement, wait: HTMLElement, header:
     <ConversationHeader store={store} header={header} subtitle={subtitle} actions={actions} translations={translations} />
   </>));
   return () => root.unmount();
+}
+
+// Phones hide the title row; the ⋮ menu shows the same title part (rename, ✦) at its top. `channel` is the thread's "# channel",
+// a button back to the feed (the same as the PC title row's crumb).
+const MENU_TITLE_IDS: TitleIds = { field: 'menuTitleField', edit: 'menuTitleEdit', wand: 'menuTitleWand' };
+type MenuChannel = { label: string; title: string; onClick: () => void };
+export function conversationMenuTitle(store: ReturnType<typeof createUiStore>, translations: TitleTranslations, actions: TitleActions, channel?: MenuChannel) {
+  return <div className="menu-title-row">
+    {channel && <Button className="menu-title-channel" title={channel.title} aria-label={channel.title} onClick={channel.onClick}>{channel.label}</Button>}
+    <ConversationTitle store={store} translations={translations} actions={actions} ids={MENU_TITLE_IDS} />
+  </div>;
+}
+
+// The channel thread's title row (web/ui/channels/ThreadHeader.tsx): the chat's title and header parts with the thread's own store and ids.
+// `el` is a display:contents host to append into the thread; the buttons are real elements the thread hands to its panels as openers.
+export function mountThreadHeader(translations: ThreadHeaderTranslations, actions: ThreadHeaderActions) {
+  const store = createUiStore();
+  const el = contentsHost();
+  const root = createRoot(el);
+  const parts: ThreadHeaderParts = {};
+  let crumb: ThreadCrumb = { channel: '', home: false };
+  const render = () => flushSync(() => root.render(<ThreadHeader store={store} crumb={crumb} translations={translations} actions={actions} parts={parts} />));
+  render();
+  const entries = parts.entries as HTMLDivElement;
+  const button = (id: string) => entries.children.namedItem(id) as HTMLButtonElement;
+  return {
+    el, store, entries,
+    top: entries.parentElement as HTMLElement,
+    side: parts.side as HTMLButtonElement,
+    todoButton: button(THREAD_IDS.header.todo),
+    tocButton: button(THREAD_IDS.header.toc),
+    moreButton: button(THREAD_IDS.header.more),
+    setCrumb(next: ThreadCrumb) {
+      if (next.channel === crumb.channel && next.home === crumb.home) return;
+      crumb = { ...next };
+      render();
+    },
+    // `leave` closes the menu before going back to the feed
+    menuTitle: (channel: string, leave: () => void) => conversationMenuTitle(store, translations, actions,
+      { label: channel, title: translations.backLabel(crumb.channel), onClick: () => { leave(); actions.back(); } }),
+    unmount: () => root.unmount(),
+  };
 }
 
 export function createThreadPresentation(thread: HTMLElement, workDialog?: HTMLElement) {
@@ -473,6 +518,7 @@ export const mountMermaid = mountDetached(presentMermaid);
 // A fresh root every time: the page unmounts when it closes, and an unmounted root cannot be used again
 export const mountTodoPage = mountDetached(presentTodoPage);
 export const installCodeCopy = () => registerCodeCopy(createRoot);
+export const installMessageRefs = () => registerMessageRefs(createRoot);
 export const installFoldControls = () => registerFoldControls(createRoot);
 export const mountOpenDelegate = mountAt((root, props: ComponentProps<typeof OpenDelegate>) => {
   flushSync(() => root.render(<OpenDelegate {...props} />));
@@ -582,7 +628,7 @@ export { createBrowserSettings } from './data/browser-settings.mjs';
 export { createDeviceSettings } from './data/device-settings.mjs';
 export { createUpdateSettings } from './data/update-settings.mjs';
 export { createAutoCompactionSettings } from './data/auto-compaction-settings.mjs';
-export { createMemoryPageOperations } from './data/memory-page-settings.mjs';
+export { createHostMemoryPageOperations, createMemoryPageOperations } from './data/memory-page-settings.mjs';
 export { createDelegationPageOperations } from './data/delegation-page-settings.mjs';
 export { createSecretStorageWatch } from './data/secret-storage-watch.mjs';
 /** 入口の画面（Plus のブラウザー版でログインしていない人に出す）を body の上に重ねる。根はここで作る（frame/PlusEntrance.tsx） */

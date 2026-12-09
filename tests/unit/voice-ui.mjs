@@ -451,7 +451,7 @@ export default async function (t) {
     const client = readClient(), voice = read('web/composer/chat-voice.mjs'), thread = read('web/channels/thread.mjs'), index = read('web/voice/index.mjs');
     t.ok('配線: Chats の差し込み口は chat-voice.mjs の voiceUi.mount 1 か所', (voice.match(/voiceUi\.mount\(/g) ?? []).length === 1 && /id: 'chat'/.test(voice));
     t.ok('配線: スレッドの差し込み口は thread.mjs の host.voice?.mount 1 か所', (thread.match(/host\.voice\?\.mount\(/g) ?? []).length === 1 && /id: 'thread'/.test(thread));
-    t.ok('配線: 入力欄（ch-composer.mjs）と見出し（thread-head.mjs）は通話を知らない。差し込む側（thread.mjs）が外から DOM を足す', !/voice/i.test(read('web/channels/ch-composer.mjs')) && !/voice/i.test(read('web/channels/thread-head.mjs')));
+    t.ok('配線: 入力欄（ChannelComposer.tsx）と見出し（ConversationHeader.tsx・ConversationTitle.tsx）は通話を読み込まない。差し込む側（thread.mjs）が外から DOM を足す（入力欄は口 voiceSlot を返すだけ）', !/from '[^']*voice/i.test(read('web/ui/channels/ChannelComposer.tsx')) && !/voice/i.test(read('web/ui/channels/ChannelComposer.tsx').replace(/voiceSlot/g, '')) && !/voice/i.test(read('web/ui/history/ConversationHeader.tsx')) && !/voice/i.test(read('web/ui/history/ConversationTitle.tsx')));
     const contract = ['id', 'header', 'headerBefore', 'composer', 'main', 'log', 'overlay', 'replyScope', 'tail', 'target', 'send', 'follow'];
     const head = index.split('import ')[0];
     t.ok('契約: 口の項目はモジュールの先頭のコメントに書いてある（付け替える側が読む）', contract.every((k) => head.includes(`//   ${k}`) || head.includes(`${k} があれば`) || head.includes(` ${k}`)), contract.filter((k) => !head.includes(k)).join());

@@ -13,6 +13,7 @@ import { t } from '../../i18n.mjs';
  * desktop?: { update?: (action: string, value?: string | Preferences) => Promise<State>, onUpdate?: (listen: (state: State) => void) => (() => void) },
  * remote?: boolean,
  * releaseInfoUrl?: URL | string,
+ * fullReleaseInfoUrl?: URL | string,
  * open: () => void,
  * lock: (applying: boolean) => void,
  * hasUpdate: (available: boolean) => void,
@@ -20,11 +21,13 @@ import { t } from '../../i18n.mjs';
  * presentNotices: (value: import('../conversation-support/UpdateNotices').UpdateNoticesProps) => void,
  * }} options
  */
-export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', open, lock, hasUpdate, focusSettings, presentNotices }) {
+export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', fullReleaseInfoUrl, open, lock, hasUpdate, focusSettings, presentNotices }) {
   const store = createStore(() => ({
     info: /** @type {ReleaseInfo | null} */ (null),
     state: /** @type {State | null} */ (null),
     busy: false, installing: false, failure: '', notesRequest: 0,
+    // 今更新すると引き継げない、動いている会話（running のターンの updateStops。setRunningTurns が置く）。更新の促しと入れるボタンのそばに印で出す
+    stops: { count: 0, truncated: 0 },
   }));
   const deferred = new Set();
   let shownNotice;
@@ -51,7 +54,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     focusSettings();
   }
   function publish() {
-    const { state, installing } = store.getState();
+    const { state, installing, stops } = store.getState();
     if (!state || disposed) return;
     const { applying, downloading, progressing, progress, stage } = updateProgress(state, installing, t);
     lock(applying);
@@ -69,6 +72,7 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
       notice: { visible: show, text: t('updates.updated', { version: state.version }), notesLabel: t('app.update.viewNotes'), dismissLabel: t('app.update.dismiss') },
       prompt: { visible: Boolean(visible), text, stage: progressing ? stage : t('app.update.progress'),
         progress: downloading && !applying ? progress : null, progressing, applying,
+        stops: progressing ? '' : updateStopsLabel(stops),
         viewLabel: t('app.update.view'), laterLabel: t('app.update.later') },
       onNotes, onDismiss: () => action('dismiss'), onView, onLater,
     });
@@ -119,14 +123,38 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
       }
     }
   })();
+  let fullNotesPromise = null;
+  /** 設定を開いたときだけ、全部のリリースノートを読み替える。起動で読む小さい一覧が取れていれば、失敗しても画面はそのまま使える */
+  function loadFullNotes() {
+    if (!fullReleaseInfoUrl || disposed) return Promise.resolve();
+    fullNotesPromise ??= (async () => {
+      try {
+        const response = await fetch(fullReleaseInfoUrl, { signal: stopped.signal });
+        if (!response.ok) throw new Error(t('updates.notesFailed'));
+        const info = await response.json();
+        if (!disposed) store.setState({ info });
+      } catch {
+        fullNotesPromise = null;
+      }
+    })();
+    return fullNotesPromise;
+  }
   let displayedNotes = 0;
   return {
-    getSnapshot: store.getState, subscribe: store.subscribe, action,
+    getSnapshot: store.getState, subscribe: store.subscribe, action, loadFullNotes,
     get applying() { return isApplying(); },
     get remote() { return remote && !desktop?.update; },
     get desktop() { return Boolean(desktop?.update); },
     /** @param {boolean} visible */
     setPageOpen(visible) { if (pageOpen !== visible) { pageOpen = visible; publish(); } },
+    /** running のターン（core/server.mjs の runningWork の turns）を受け、今更新すると引き継げない会話の数を置く（web/work-status.mjs の applyRunning が呼ぶ） @param {object[]} turns */
+    setRunningTurns(turns) {
+      const next = updateStopsOf(turns);
+      const { stops } = store.getState();
+      if (next.count === stops.count && next.truncated === stops.truncated) return;
+      store.setState({ stops: next });
+      publish();
+    },
     /** @param {number} request */
     consumeNotesRequest(request) {
       if (request <= displayedNotes) return false;
@@ -135,6 +163,25 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     },
     dispose() { disposed = true; stopped.abort(); unsubscribe?.(); },
   };
+}
+
+/**
+ * running のターンのうち、今更新すると新しいサーバーへ引き継げないもの（サーバーが updateStops に理由を置く。docs/specs/host.md「更新の前の知らせ」）。
+ * truncated は、長いターンの記録が保持役の上限を超えて引き継げない数
+ * @param {object[] | undefined} turns
+ */
+export function updateStopsOf(turns) {
+  const list = (Array.isArray(turns) ? turns : []).filter(turn => turn?.updateStops);
+  return { count: list.length, truncated: list.filter(turn => turn.updateStops === 'truncated').length };
+}
+
+/**
+ * 更新の印に添える説明（title と aria-label）。引き継げない会話が無ければ空。記録の欠けを先に言う（ターンが終わるまで待つしかない）
+ * @param {{ count: number, truncated: number }} stops
+ */
+export function updateStopsLabel(stops) {
+  if (!stops?.count) return '';
+  return stops.truncated ? t('updates.stopsTruncated', { count: stops.truncated }) : t('updates.stopsTurns', { count: stops.count });
 }
 
 /** @param {State} state @param {boolean} installing @param {import('../frame/types').Translate} translate */

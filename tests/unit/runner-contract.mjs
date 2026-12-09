@@ -218,6 +218,12 @@ export default async function (t) {
     t.ok("--shard 1/2 と 2/2 を走らせた和は、全 suite をちょうど 1 回ずつ・同じ結果（--jobs 1 と一致）", sn.length === GOOD.length && new Set(sn).size === GOOD.length && same([...S1.suites, ...S2.suites].map((s) => [s.name, s.status, s.judgements]).sort(), T1.suites.map((s) => [s.name, s.status, s.judgements]).sort()) && sh1.stdout.includes("shard 1/2") && sh2.stdout.includes("shard 2/2"), JSON.stringify({ expected: view(T1), shards: [S1, S2].map(doc => ({ suites: view(doc), problems: doc.problems })), exits: [sh1.code, sh2.code] }));
     t.ok("fx-heavy（重い）は fx-pass-a と別の shard", S1.suites.some((s) => s.name === "fx-heavy") !== S1.suites.some((s) => s.name === "fx-pass-a") && S1.planHash === S2.planHash && S1.planHash !== T1.planHash);
 
+    // ---- store の置き場 ------------------------------------------------------------------------------------------------------
+    {
+      const r = await fixtureRun(["./fx-data-take.mjs", "./fx-data-use.mjs"], ["--jobs", "1"]);
+      t.ok("先の suite が自分の置き場を指して store を読み、消しても、後の suite の store はプロセスの置き場を使う（走らせる前に固める）", r.code === 0, r.stdout.slice(-600));
+    }
+
     // ---- 絞り込みと worker の本数 -----------------------------------------------------------------------------------------
     {
       const f = await fixtureRun(GOOD, ["--jobs", "3", "--shard", "1/1", "pass", "--timings", path.join(tmp, "f.json")]);

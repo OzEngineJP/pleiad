@@ -9,7 +9,7 @@
      deadline  Date.now() + 数字だけの式
      sleep     sleep / wait / delay / pause の最初の引数が数字から始まる
      retry     retries / attempts / tries を名前に含む設定・定数・既定引数への 1 以上の数の代入
-   走査: core・desktop・relay・web の .mjs・.cjs・.js・.ts・.tsx。web/vendor・web/visualize-document.mjs（iframe に差し込む別ページの文字列）・型定義 .d.ts は外す。
+   走査: core・desktop・relay・web の .mjs・.cjs・.js・.ts・.tsx。web/vendor・web/visualize-document.mjs（iframe に差し込む別ページの文字列）・web/generated（Vite の出力。ソースは web/ で数え、minify で名前付き定数が数に戻る・ファイル名にハッシュが付いて基準を張れないので外す）・型定義 .d.ts は外す。
    web は setTimeout（画面の演出・入力のまとめ待ち・トーストの消えるまで。待ちの代用ではない）を数えない。
    web の setInterval・Date.now() + 数・sleep・再試行の数は、待ちの代用なので数える。
 
@@ -28,7 +28,7 @@ export const BASELINE_FILE = path.join(ROOT, 'docs', 'magic-number-limits.json')
 const SCAN_DIRS = ['core', 'desktop', 'relay', 'web'];
 const EXT = new Set(['.mjs', '.cjs', '.js', '.ts', '.tsx']);
 // web/visualize-document.mjs は iframe に差し込む別ページの文字列で、中の数は Pleiad の待ちではない
-const SKIP_PREFIX = ['web/vendor/', 'web/visualize-document.mjs'];
+const SKIP_PREFIX = ['web/vendor/', 'web/visualize-document.mjs', 'web/generated/'];
 const KINDS = ['timer', 'deadline', 'sleep', 'retry'];
 const WAIT_MARK = /\/\/\s*wait\b(?:\s*:\s*(.*?))?\s*$/;
 const NUM = String.raw`\d[\d_]*(?:\.\d+)?`;

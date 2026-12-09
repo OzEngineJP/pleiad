@@ -977,6 +977,56 @@ export default async function (t) {
         connections.closeAll();
       }
 
+      // 15b2. 起こせなかった（wake が false）ときは、ready を上限まで待たずにすぐ失敗にする
+      {
+        const listeners = new Set();
+        let timers = 0;
+        const conn = {
+          hostId: 'cloud-n', kind: 'base', cloud: true, state: 'cloud-stopped',
+          onState(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+          async wake() { return false; },
+          async command() { throw new Error('起こせていないので届けてはいけない'); },
+        };
+        const phases = [];
+        const router = createHostRouter({
+          localRequestHost: async () => ({ ok: true }),
+          hostConnections: { hostConnection: () => conn },
+          onWake: phase => phases.push(phase),
+          setTimer: (fn, ms) => { timers += 1; return setTimeout(fn, ms); },
+        });
+        const error = await router.requestHost('sendMessage', { hostId: 'cloud-n', sessionId: 's1', prompt: 'hi' }).then(() => null, e => e);
+        t.ok('起こせなかったクラウドへ送ると、待たずに cloud-stopped の失敗になる',
+          error?.state === 'cloud-stopped' && timers === 0, JSON.stringify({ state: error?.state, timers }));
+        t.ok('待ちの表示は starting → ready で閉じる', phases.join(',') === 'starting,ready', phases.join(','));
+      }
+
+      // 15b3. 起こしている間に土台が PC へ移ったとき、送った文を PC へ黙って届けない
+      {
+        const listeners = new Set();
+        const plus = {
+          status: { state: 'cloud-stopped', host: { id: 'cloud1', kind: 'cloud' } },
+          hosts: [{ id: 'cloud1', kind: 'cloud', status: 'offline' }],
+          ready: null, connected: false,
+          subscribeStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+          async wakeCloud() {
+            plus.status = { state: 'ready', host: { id: 'pc1', kind: 'pc' } };
+            for (const fn of [...listeners]) fn(plus.status);
+            return true;
+          },
+        };
+        const connections = createHostConnections({ localHostId: () => 'cloud1', local: plus, plus });
+        let delivered = 0;
+        const router = createHostRouter({
+          localHostId: () => 'cloud1',
+          localRequestHost: async () => { delivered += 1; return { sessionId: 'x' }; },
+          hostConnections: connections,
+        });
+        const error = await router.requestHost('newSession', { cwd: '/c' }).then(() => null, e => e);
+        t.ok('クラウドを起こす間に PC へ移ったら、文を PC へ届けず cloud-stopped の失敗にする',
+          delivered === 0 && error?.state === 'cloud-stopped', JSON.stringify({ delivered, state: error?.state }));
+        connections.closeAll();
+      }
+
       // 15c. 起動の途中（connecting）のクラウドの口へ続きを送る: 起こさず、ready の後に 1 回だけ届く
       {
         const listeners = new Set();

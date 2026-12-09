@@ -25,6 +25,7 @@ const paths = {
   usage: ['M4 19h16M6 15v-4m6 4V5m6 10V8'],
   compact: ['m7 4 5 5 5-5M7 20l5-5 5 5'],
   copy: ['M8 8h12v12H8zM16 8V4H4v12h4'],
+  search: ['M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M20 20l-4.3-4.3'],
 };
 export function conversationIcon(name) {
   const svg = svgEl('svg', { class: 'conversation-menu-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
@@ -40,10 +41,16 @@ export function menuMeter(percent) {
   return hint;
 }
 
-/** The header menu is deliberately independent of the sidebar's full row menu. */
-export function conversationMenuItems({ todo, plugins, git, browser, usage, compact, copy }) {
-  return [['todo', todo], ['plugins', plugins], ['git', git], ['browser', browser], ['usage', usage], ['compact', compact], ['copy', copy]]
-    .filter(([, item]) => item).map(([name, item]) => ({ ...item, icon: conversationIcon(name) }));
+/**
+ * The header menu is deliberately independent of the sidebar's full row menu.
+ * On phones (search is given) the header has no search or browser buttons, so both come first in the menu
+ * (approved 2026-12-09, temporary/mockups/composer-header-unify.html).
+ */
+export function conversationMenuItems({ search = null, todo, plugins, git, browser, usage, compact, copy }) {
+  const rows = search
+    ? [['search', search], ['browser', browser], ['todo', todo], ['plugins', plugins], ['git', git], ['usage', usage], ['compact', compact], ['copy', copy]]
+    : [['todo', todo], ['plugins', plugins], ['git', git], ['browser', browser], ['usage', usage], ['compact', compact], ['copy', copy]];
+  return rows.filter(([, item]) => item).map(([name, item]) => ({ ...item, icon: conversationIcon(name) }));
 }
 
 export function createConversationSheet(title, opener) {

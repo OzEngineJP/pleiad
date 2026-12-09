@@ -83,10 +83,24 @@ export function createMainComposer(ports) {
   /** 実行状態から見た目を合わせる。走っている本数ではなく「この画面が走っているか」で決める。 */
   function syncRunState() {
     const here = ports.isRunningHere();
-    const deletedBot = ports.sessions.find(x => x.id === ports.current)?.deletedBot;
-    ports.$('deletedBotNotice').hidden = !deletedBot;
-    ports.$('deletedBotNotice').textContent = deletedBot ? t('deletedBotReadOnly') : '';
-    ports.$('composer').hidden = Boolean(deletedBot);
+    const row = ports.sessions.find(x => x.id === ports.current);
+    const deletedBot = row?.deletedBot;
+    // Pleiad の外で作った Antigravity の会話は閲覧用。理由を入力欄の上に出し、入力欄は消さずに薄くして送れなくする
+    const viewOnly = !deletedBot && Boolean(row?.viewOnly);
+    const notice = deletedBot ? t('deletedBotReadOnly') : viewOnly ? ports.retiredHere() : '';
+    const noticeEl = ports.$('deletedBotNotice'), composerEl = ports.$('composer');
+    noticeEl.hidden = !notice;
+    noticeEl.textContent = notice;
+    // 入力欄が見えている間（閲覧用）の理由は、入力欄の中の先頭に置く。入力欄は履歴の下端に重なるので、外に置くと入力欄に隠れる
+    // （入力欄の高さは履歴の末尾の余白が測っている）。消えた bot の会話は入力欄ごと隠すので、これまでどおり外に置く
+    if (viewOnly && noticeEl.parentElement !== composerEl) composerEl.prepend(noticeEl);
+    else if (!viewOnly && noticeEl.parentElement === composerEl) composerEl.before(noticeEl);
+    composerEl.hidden = Boolean(deletedBot);
+    ports.$('composer').classList.toggle('view-only', viewOnly);
+    // 入力を閉じる（開き直しや切り替えで外れても、ここで閉じ直す）。閲覧用でなくなったら、ここで閉じた分だけ開ける
+    const prompt = ports.$('prompt');
+    if (viewOnly) { prompt.disabled = true; prompt.dataset.viewOnly = ''; }
+    else if (prompt.dataset.viewOnly !== undefined) { delete prompt.dataset.viewOnly; prompt.disabled = false; }
     ports.voiceUi.sync();
     ports.nav.syncRunning();
     // エージェント・作業ディレクトリは実行中も次のターンの分を予約できる（チップは無効にしない）
@@ -118,7 +132,7 @@ export function createMainComposer(ports) {
 
   function mountInput() {
     chatComposer = createComposer({
-      els: composerEls(""), t,
+      els: composerEls(""), t, pill: true,
       attach: {
         host: { operations: ports.conversationRequests.attachments, whenOnline: (err) => ports.whenOnline(err), openImage: (src, name, path) => ports.openLightbox(src, name, path),
           filePreview: { open: (...a) => ports.filePreview.open(...a) } },

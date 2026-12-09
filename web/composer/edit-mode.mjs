@@ -59,7 +59,7 @@ export function mergeContent(edited, stash) {
  * @param {(extra: unknown) => void} [o.host.putExtra] 戻す
  * @param {() => void} [o.host.change] 状態が変わった（下書きの保存）
  * @param {'message' | 'reply'} [o.kind] 帯の「発言」「返信」
- * @param {{ running?: string }} [o.texts] 文の差し替え
+ * @param {{ running?: string, editorLabel?: string }} [o.texts] 文の差し替え（editorLabel は編集を終えたときに戻す字の欄の名前）
  */
 export function createEditMode({ composer, t, announce = () => {}, host, mountBand, kind = 'message', texts = {} }) {
   const { els } = composer;
@@ -167,7 +167,7 @@ export function createEditMode({ composer, t, announce = () => {}, host, mountBa
     ui = null;
     form.classList.remove('editing', 'busy-edit');
     els.cbox.classList.remove('flash');
-    prompt.setAttribute('aria-label', t('chat.composer.editorLabel'));
+    prompt.setAttribute('aria-label', texts.editorLabel ?? t('chat.composer.editorLabel'));
     prompt.removeAttribute('aria-describedby');
     prompt.disabled = false;
     composer.controls?.fit();

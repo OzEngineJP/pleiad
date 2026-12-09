@@ -86,12 +86,15 @@ export function attachmentHtml(p) {
     : `<span class="msg-att msg-att-file" title="${esc(path)}">${inner}</span>`;
 }
 
-/** 本文の並び: { kind: 'md', html, lines } と、間に本文の無い添付のまとまり { kind: 'atts', items } */
-export function bodyUnits(segments) {
+/**
+ * 本文の並び: { kind: 'md', html, lines } と、間に本文の無い添付のまとまり { kind: 'atts', items }。
+ * refs は発言へのリンクの引用カードを置くか（発言 1 件で同じ Set を渡し、カードの数と重なりを発言で数える）
+ */
+export function bodyUnits(segments, refs = false) {
   const units = [];
   for (const seg of segments) {
     if (seg.type === 'text') {
-      for (const b of renderMarkdownBlocks(seg.text)) units.push({ kind: 'md', html: b.html, lines: b.lines });
+      for (const b of renderMarkdownBlocks(seg.text, refs)) units.push({ kind: 'md', html: b.html, lines: b.lines });
       continue;
     }
     const last = units.at(-1);
@@ -131,14 +134,15 @@ const unitHtml = u => (u.kind === 'md' ? u.html : `<div class="msg-atts">${u.ite
  * 自分の発言の本文を HTML にする。
  * @param {string} text 送った本文（原文）
  * @param {object[]} presents この発言に結び付いた human の present
- * @param {{ markdown?: boolean }} opts markdown: false は今までの平文（委譲の子の会話を読む面）。添付も置き換えない
+ * @param {{ markdown?: boolean, refs?: boolean | Set<string> }} opts markdown: false は今までの平文（委譲の子の会話を読む面）。添付も置き換えない。
+ * refs は発言へのリンクを行き先の名前と引用カードにするか（web/ui/history/MessageRefs.tsx）
  * @returns {{ html: string, attachments: number, placed: number, folded: boolean }} placed は本文の中の印を置き換えた数。
  * 畳むときは、畳む側を .fold-rest に入れる（畳みの部品は paintUserBody が付ける。web/fold.mjs）
  */
-export function userBodyHtml(text, presents = [], { markdown = true } = {}) {
+export function userBodyHtml(text, presents = [], { markdown = true, refs = false } = {}) {
   if (!markdown) return { html: plainTextHtml(text), attachments: 0, placed: 0, folded: false };
   const segments = placeAttachments(text, presents);
-  const units = bodyUnits(segments);
+  const units = bodyUnits(segments, refs && (refs instanceof Set ? refs : new Set()));
   const cut = foldIndex(units);
   const shown = cut < 0 ? units : units.slice(0, cut);
   let html = shown.map(unitHtml).join('');
@@ -149,7 +153,7 @@ export function userBodyHtml(text, presents = [], { markdown = true } = {}) {
 
 /** 吹き出し（.body）に自分の発言を描く。原文は dataset.raw に持つ（履歴との突き合わせ・添付の突き合わせが読む） */
 export function paintUserBody(body, text, presents = [], { markdown = true } = {}) {
-  const r = userBodyHtml(text, presents, { markdown });
+  const r = userBodyHtml(text, presents, { markdown, refs: true });
   body.fold?.destroy();
   mountUserBody(body, r);
   body.dataset.raw = String(text ?? '');

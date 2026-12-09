@@ -1,4 +1,4 @@
-import { createSideToolOperations, createThreadPresentation, mountConversation } from './generated/react.mjs';
+import { conversationMenuTitle, createSideToolOperations, createThreadPresentation, mountConversation } from './generated/react.mjs';
 import { createConversationView } from './conversation-view.mjs';
 import { t, onLanguageChange } from './i18n.mjs';
 import { shortcutLabel } from './keyboard.mjs';
@@ -87,7 +87,7 @@ export const mountChannelHistory = container => createThreadPresentation(contain
 /** @param {ReturnType<typeof import('./ui/data/ui-store.mjs').createUiStore>} store */
 export function startConversationPresentation(store, { thread, title, wait, header, subtitle, workDialog }, actions) {
   const presentation = createThreadPresentation(thread, workDialog);
-  const unmount = mountConversation(title, wait, header, subtitle, store, {
+  const translations = {
     subscribe: onLanguageChange,
     historyLoading: () => t('pending.historyLoading'),
     placeholder: () => t('session.untitled'),
@@ -98,7 +98,8 @@ export function startConversationPresentation(store, { thread, title, wait, head
     moreLabel: () => t('session.more'),
     changedLabel: () => t('session.context.changed'),
     forkLabel: () => t('pending.creatingBranch'),
-  }, actions);
+  };
+  const unmount = mountConversation(title, wait, header, subtitle, store, translations, actions);
   addEventListener('pagehide', event => {
     if (event.persisted) return;
     presentation.dispose();
@@ -107,6 +108,8 @@ export function startConversationPresentation(store, { thread, title, wait, head
 
   return {
     historyBodies: presentation,
+    /** 700px 以下の ⋮ のメニューの頭（題と ✦。頭の行の題と同じ部品・同じ store） */
+    menuTitle: () => conversationMenuTitle(store, translations, actions),
     startForkPending() {
       store.setState({ forkPending: performance.now() });
       return () => store.setState({ forkPending: null });
@@ -178,14 +181,14 @@ export function createHistoryHeader(dependencies) {
   const {
     $, thread, uiStore,
   } = dependencies;
-  const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending } = startConversationPresentation(uiStore, {
+  const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending, menuTitle } = startConversationPresentation(uiStore, {
     thread, title: $('conversationTitle'), wait: $('historyWait'), workDialog: $('workDialog'),
     header: document.querySelector('body > main > header.top'), subtitle: $('titleSub'),
   }, { save: (...args) => dependencies.commitTitle(...args), suggest: (...args) => dependencies.suggestTitle(...args), more: (...args) => dependencies.openMainConversationMenu(...args),
     todo: () => dependencies.sessionTodo.toggle(), toc: anchor => dependencies.toc.toggle(anchor), browser: anchor => dependencies.browserEntry.toggle(anchor) });
 
   return {
-    historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending,
+    historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending, menuTitle,
   };
 }
 

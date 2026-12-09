@@ -10,6 +10,8 @@
 .bot-delete-list li+li{margin-top:6px}
 .bot-delete-why{margin:12px 0 0;color:var(--ink-strong);font-size:var(--fs-s);overflow-wrap:anywhere}
 .deleted-bot-notice{padding:12px 16px;color:var(--ink-weak);text-align:center;font-size:var(--fs-s)}
+/* 閲覧用の会話の理由は入力欄の先頭に入る（web/composer/main-composer.mjs）。欄の上の一行（.composer-note）と同じ字・紙の面 */
+#composer > .deleted-bot-notice{margin:0;padding:0 6px 6px;font-size:var(--fs-xs);background:var(--surface-paper)}
 .channels-view .top.bot-top .bp-name{flex:1;min-width:0}
 .bp-head{display:flex;align-items:center;gap:14px;margin-bottom:16px;flex-wrap:wrap}
 .bp-id{min-width:0}
