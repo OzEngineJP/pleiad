@@ -514,6 +514,45 @@ ${emitSource}`, context);
           && h.admitted.some(input => input.hostId === hostId1), JSON.stringify(woken));
       } finally { h.cleanup(); }
     }
+    // 1a-3. 重なった送りが同じクラウドを起こすのは 1 回（お金）。覚えていた cloudHostId が古ければ、別のクラウドを起こさない
+    {
+      const calls = [];
+      const h = setupHarness({ cloudHostId: hostId1, workerRequest: async (kind, args) => {
+        calls.push([kind, args?.op]);
+        await new Promise(resolve => setImmediate(resolve));
+        if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId1, kind: 'cloud', online: false }] };
+        if (kind === 'plus-cloud') return { cloud: args?.op === 'wake'
+          ? { visible: true, state: 'running', relayHostId: hostId1, relayHostKey: 'K'.repeat(43), relayUrl: 'https://relay.example.net' }
+          : { visible: true, state: 'stopped', reason: null } };
+        if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+        return null;
+      } });
+      try {
+        const both = await Promise.all([
+          h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1, { wake: true }),
+          h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1, { wake: true }),
+        ]);
+        const wakes = calls.filter(([kind, op]) => kind === 'plus-cloud' && op === 'wake').length;
+        t.ok('同じクラウドへ重なった送りは、起こすのを 1 回で済ませ、どちらも開ける', wakes === 1 && both.every(r => r?.ok === true), JSON.stringify({ wakes, both }));
+      } finally { h.cleanup(); }
+    }
+    {
+      const calls = [];
+      const h = setupHarness({ cloudHostId: hostId1, workerRequest: async (kind, args) => {
+        calls.push([kind, args?.op]);
+        // クラウドは作り直され、一覧には新しい ID だけがある（設定に残っているのは古い ID）
+        if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId2, kind: 'cloud', online: false }] };
+        if (kind === 'plus-cloud') return { cloud: { visible: true, state: 'stopped', reason: null } };
+        if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
+        return null;
+      } });
+      try {
+        const stale = await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1, { wake: true });
+        t.ok('一覧に無い古い cloudHostId のために、別のクラウドを起こさない（unknown-host）',
+          stale?.ok === false && stale?.code === 'unknown-host' && !calls.some(([kind, op]) => kind === 'plus-cloud' && op === 'wake'),
+          JSON.stringify(stale));
+      } finally { h.cleanup(); }
+    }
     // 1b. 一覧の push は、開いている窓のホストを windowOpen 付きで送る（後でよいもの 3）
     {
       const sent = [];

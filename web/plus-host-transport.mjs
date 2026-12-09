@@ -694,7 +694,9 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     },
     async wakeCloud() {
       const connection = active;
-      if (!connection?.cloudEnabled || ['loading-hosts', 'cloud-starting'].includes(status.state)) return;
+      if (!connection?.cloudEnabled) return false;
+      // 起動の途中は、いま起こしている呼び出しに任せる（呼び側は ready を待つ）
+      if (['loading-hosts', 'cloud-starting'].includes(status.state)) return undefined;
       closeRemote(connection);
       connection.host = undefined;
       publish('cloud-starting');
@@ -704,7 +706,9 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         const inspected = cloud.state === 'running' && !cloud.reason ? await inspectCloud(connection) : cloud;
         if (inspected.relayHostId) connection.host = await catalog(connection);
         mountCloud(connection, inspected);
-      } catch (error) { failure(connection, error); }
+        // 起こしても動かなかった（止まったまま・使えない）なら、ready を待っても来ないので false
+        return !['cloud-stopped', 'cloud-unavailable'].includes(status.state);
+      } catch (error) { failure(connection, error); return false; }
     },
     close,
     async clearHostCaches() {
