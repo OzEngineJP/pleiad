@@ -82,7 +82,7 @@ export default async function (t) {
   }
   t.ok('危険度の内訳: human-only は承認モードの既定、既定のアカウント、bot の全体スイッチ。guarded は許可の一覧以外の「全体の構成」',
     settings.filter((s) => s.risk === 'human-only').map((s) => s.key).sort().join() === 'account,botEnabled,claudeAccount,mode'
-    && settings.filter((s) => s.risk === 'guarded').map((s) => s.key).sort().join() === 'addedContext,context.default,delegationRouting,launchAtLogin,plyInstructions'
+    && settings.filter((s) => s.risk === 'guarded').map((s) => s.key).sort().join() === 'addedContext,codexCliPath,context.default,delegationRouting,launchAtLogin,plyInstructions'
     && settings.filter((s) => s.riskOf).map((s) => s.key).sort().join() === 'agentSitePermissions,browserAccess,browserSites,chromeProfiles,computerUse,confirmAgentSites,confirmExternalLoads,externalSitePermissions');
 
   // ---- Plus の同期（sync）: 全部の設定に同期するかの判断が書いてある。設定を足したらこの表にも足す
@@ -121,6 +121,7 @@ export default async function (t) {
     ['computerUse', false, 'riskOf（関所を緩める向きがある）。アプリの実行ファイルの path を含む'],
     ['voice', false, '通話のモデル・声・言語（機械ごとの好み。キーは別の口）'],
     ['launchAtLogin', false, 'guarded。OS のログイン項目（機械に固有）'],
+    ['codexCliPath', false, 'guarded。実行ファイルのパス（機械に固有）'],
     ['delegationRouting', false, 'guarded（全体の構成）'],
     ['plyInstructions', false, 'guarded（全体の構成）'],
     ['addedContext', false, 'guarded・読むだけ'],

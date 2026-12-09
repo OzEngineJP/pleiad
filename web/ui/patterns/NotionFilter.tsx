@@ -120,6 +120,7 @@ const kindIcons: Record<string, ReactNode> = {
   period: <LineIcon paths={['M5 6h14v13H5z', 'M5 10h14', 'M9 4v4', 'M15 4v4']} />,
   speaker: <LineIcon paths={['M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M4.5 20a7.5 7.5 0 0 1 15 0']} />,
   include: <LineIcon paths={['M4 7l8-4 8 4-8 4z', 'M4 12l8 4 8-4', 'M4 17l8 4 8-4']} />,
+  origin: <LineIcon paths={['M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4', 'M10 8l4 4-4 4', 'M14 12H4']} />,
 };
 
 function defaultKindIcon(kind: NotionFilterKind) {

@@ -137,7 +137,8 @@
     "deleteStatusHostCount": "{{host}}: {{count}} 件",
     "deleteStatusHostSep": "・",
     "deletedStatus": "「{{status}}」を削除しました",
-    "deleteSessionConfirm": "「{{title}}」を削除しますか。元に戻せません。エージェント側の会話の記録（Claude Code の transcript など）は残ります。"
+    "deleteSessionConfirm": "「{{title}}」を削除しますか。元に戻せません。エージェント側の会話の記録（Claude Code の transcript など）は残ります。",
+    "removeFromListConfirm": "「{{title}}」を Pleiad の一覧から外しますか。{{agent}} 側の会話の記録は消えません。"
   },
   "settings": {
     "appearance": {
@@ -2934,6 +2935,8 @@
       "deleteWithDraft": "下書きも削除する",
       "delete": "セッションを削除…",
       "deleteConfirm": "削除する",
+      "removeFromList": "一覧から外す…",
+      "removeFromListConfirm": "外す",
       "newStatusEllipsis": "新しい状態を作る…",
       "statusName": "状態の名前",
       "createStatusFailed": "状態を作れなかった: {{error}}",
@@ -2968,6 +2971,39 @@
     "request": "依頼元の会話「{{title}}」",
     "modeIs": "承認モード {{mode}}（依頼元に合わせた）",
     "mode": "承認モードは依頼元に合わせた"
+    },
+    "origin": {
+      "place": {
+        "terminal": "ターミナル",
+        "app": "アプリ",
+        "vscode": "VS Code",
+        "unknown": "Pleiad の外"
+      },
+      "tip": {
+        "terminal": "Pleiad の外で作った会話（{{agent}} のターミナル）",
+        "app": "Pleiad の外で作った会話（{{agent}} アプリ）",
+        "vscode": "Pleiad の外で作った会話（{{agent}} の VS Code）",
+        "unknown": "Pleiad の外で作った会話"
+      },
+      "line": {
+        "terminal": "{{agent}} のターミナルで作った会話",
+        "app": "{{agent}} のアプリで作った会話",
+        "vscode": "{{agent}} の VS Code で作った会話",
+        "unknown": "Pleiad の外で作った会話"
+      },
+      "continued": "ここから Pleiad で続けています",
+      "viewOnly": "閲覧用 — {{agent}} で作った会話は、Pleiad から続けられません。",
+      "facts": {
+        "steps": "ステップ",
+        "stepsValue_other": "{{count}} 回",
+        "updated": "最後の更新",
+        "cwd": "作業ディレクトリ"
+      },
+      "filter": {
+        "key": "作成元",
+        "pleiad": "Pleiad",
+        "external": "Pleiad の外"
+      }
     },
     "rowMore": "「{{title}}」の操作",
     "groupMore": "状態「{{status}}」の操作"
@@ -3862,6 +3898,8 @@
     "updated": "Pleiad {{version}} に更新しました",
     "promptReady": "Pleiad {{target}} の更新準備ができました",
     "promptAvailable": "Pleiad {{target}} を利用できます",
+    "stopsTurns_other": "更新で引き継げない会話が {{count}} 件動いています。終わるまで更新できません",
+    "stopsTruncated_other": "長いターンの記録が上限を超え、更新で引き継げない会話が {{count}} 件動いています。ターンが終わるまで更新できません",
     "notesFailed": "リリースノートを読み込めませんでした。",
     "restartedForUpdate": "更新のため音声通話・コンピューター操作・ビューアーの接続が切れました。必要に応じて再接続してください。"
   },

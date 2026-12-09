@@ -28,8 +28,9 @@ export default function (t) {
   t.ok('絵は読み上げない', [menuIcon, searchIcon, wandIcon, moreIcon].every((s) => s.includes('aria-hidden="true"')));
 
   // JS で組む頭は icons.mjs から取る（パスを手で書き写さない）
-  const thread = read('web/channels/thread-head.mjs');
-  t.ok('スレッドの頭は menuIcon・searchIcon・wandIcon を使う', ['menuIcon', 'searchIcon', 'wandIcon'].every((n) => thread.includes(n)));
+  const thread = read('web/ui/channels/ThreadHeader.tsx');
+  t.ok('スレッドの頭は ≡ に MENU_PATH、題・✦・⋮ に Chats の ConversationTitle・ConversationHeader を使う', thread.includes('d={MENU_PATH}')
+    && thread.includes('<ConversationTitle') && thread.includes('<ConversationHeader'));
   t.ok('スレッドの頭に ≡ のパスを書き写していない', !thread.includes(MENU_PATH));
   t.ok('チャンネルの流れの右上に ⋮ ボタンを出さない', !read('web/channels/feed.mjs').includes('moreIcon'));
   t.ok('bot のページの ⋮ は moreIcon', read('web/ui/channels/BotPage.tsx').includes('moreIcon'));

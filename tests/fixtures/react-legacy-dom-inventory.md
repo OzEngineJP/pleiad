@@ -164,7 +164,6 @@
 - `web/channels/routine-sheet.mjs`
 - `web/channels/side-tabs.mjs`
 - `web/channels/sidebar.mjs`
-- `web/channels/thread-head.mjs`
 - `web/channels/thread-stream.mjs`
 - `web/channels/thread.mjs`
 

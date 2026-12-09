@@ -1,6 +1,6 @@
 // Durable timed actions. The payload is data, never a closure, so startup and
 // wake from sleep use the same check. Kind 'send' is a message the user scheduled (core/send-schedule.mjs), kind 'post' is a thread reply the user scheduled
-// (a channel post; it has channelId and threadId instead of sessionId).
+// (a channel post; it has channelId and threadId instead of sessionId; threadId is null for a new post in the channel feed).
 // fire() may return { hold } to keep a due row without firing it again (a send that is too late
 // to send unattended); the row stays in the list until a person sends or cancels it.
 // fire() may return { reschedule: at, patch? } to keep the row (with patch merged in) and fire it again at that time.
@@ -11,7 +11,7 @@ import { writeAtomic } from './atomic-file.mjs';
 
 /** A row the schedule can keep: a conversation action (send) or a channel post (post) */
 const validRow = (row) => typeof row?.id === 'string' && Number.isFinite(row.at)
-  && (row.kind === 'send' ? typeof row.sessionId === 'string' : row.kind === 'post' && typeof row.channelId === 'string' && typeof row.threadId === 'string');
+  && (row.kind === 'send' ? typeof row.sessionId === 'string' : row.kind === 'post' && typeof row.channelId === 'string' && (row.threadId === null || typeof row.threadId === 'string'));
 
 export function createSchedule({ file, fire, changed = () => {}, now = Date.now,
   setTimer = setTimeout, clearTimer = clearTimeout }) {

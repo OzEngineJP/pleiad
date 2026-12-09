@@ -213,9 +213,6 @@
     "replyToPost": "Reply to this post",
     "replyTarget": { "clear": "Clear the reply target", "set": "Reply target {{name}} {{excerpt}}", "cleared": "Reply target cleared" },
     "quote": { "jump": "Jump to the original post {{name}} {{excerpt}}", "deleted": "The original post was deleted", "image": "Image" },
-    "entry": {
-      "browser": "Browser"
-    },
     "composer": {
       "placeholder": "Reply in thread",
       "working": "Reply in thread · reaches {{name}} even while it works",

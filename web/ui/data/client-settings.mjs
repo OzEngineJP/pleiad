@@ -197,6 +197,8 @@ export function createClientSettings(dependencies) {
       focusSettings: () => $('settings').focus(),
       presentNotices: createUpdateNoticesPresentation($('updateNoticesHost')),
     });
+    // 作る前に届いた running の分（同じ中身の放送は送り直されない。web/work-status.mjs の applyRunning が以後を置く）
+    dependencies.updatesUi.setRunningTurns(state.work?.turns ?? []);
     return { settingsConnection, deviceSettings, autoCompactionSettings };
   }
 

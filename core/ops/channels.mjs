@@ -397,12 +397,12 @@ export const channelOps = [
     }),
   }),
   defineOp({
-    // スレッドへの返信を日時を指定して送る（入力欄の送信の日時）。AI には作らせない（sessions.scheduleSend と同じ）
+    // スレッドへの返信・チャンネルの流れへの投稿を日時を指定して送る（入力欄の送信の日時）。AI には作らせない（sessions.scheduleSend と同じ）
     id: 'channels.schedulePost', summary: D('schedulePost', 'summary'), risk: 'guarded',
     approvalWords: 'schedule',
-    confirm: (ctx, args) => agentT(ctx.locale, 'ops.channels.schedulePost.confirm', { thread: args.threadId, at: String(args.at), text: String(args.text ?? '').slice(0, 120) }),
+    confirm: (ctx, args) => agentT(ctx.locale, args.threadId ? 'ops.channels.schedulePost.confirm' : 'ops.channels.schedulePost.confirmFeed', { thread: args.threadId, channel: args.channelId, at: String(args.at), text: String(args.text ?? '').slice(0, 120) }),
     input: z.object({
-      channelId: channelId('schedulePost'), threadId: postId('schedulePost', 'threadId'),
+      channelId: channelId('schedulePost'), threadId: z.string().min(1).optional().describe(D('schedulePost', 'threadId')),
       text: z.string().min(1).max(LIMITS.text).describe(D('schedulePost', 'text')),
       at: z.union([z.number(), z.string()]).describe(D('schedulePost', 'at')),
       clientId: z.string().min(8).max(100).describe(D('schedulePost', 'clientId')),

@@ -145,6 +145,14 @@ export default async function (t) {
     await op('sessions.sendScheduledNow', { id: 'post:client-0000004' });
     t.ok('返信の予定も「今すぐ送る」で投稿できる', (await replies()).some((p) => p.text === '今すぐの返信'));
 
+    // ---- チャンネルの流れへの投稿の予定（threadId を省く。流れの入力欄の送信の日時）
+    const placedFeed = await op('channels.schedulePost', { channelId: ch.id, text: 'あとで送る流れの投稿', at: Date.now() + 1500, clientId: 'client-0000006' });
+    const feedPosts = async () => (await op('channels.read', { channelId: ch.id })).posts.filter((p) => !p.threadId && p.text === 'あとで送る流れの投稿');
+    t.ok('流れへの予定は threadId を null で一覧に載せる', placedFeed.id === 'post:client-0000006'
+      && (await op('sessions.schedules', {})).some((r) => r.id === placedFeed.id && r.kind === 'post' && r.threadId === null));
+    t.ok('時刻が来ると流れに人の投稿として 1 回だけ投稿される', await until(async () => (await feedPosts()).length === 1 && (await feedPosts())[0].author.kind === 'human'));
+    t.ok('無いチャンネルへの流れの予定は断る', await op('channels.schedulePost', { channelId: 'ch_missing', text: 'x', at: Date.now() + 5 * HOUR, clientId: 'client-0000007' }).then(() => false, () => true));
+
     const skipped = await op('channels.schedulePost', {
       channelId: ch.id, threadId: root.id, text: '停止中に時刻が来た返信', at: Date.now() + 1500, clientId: 'client-0000005',
     });

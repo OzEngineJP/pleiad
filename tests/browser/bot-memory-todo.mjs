@@ -158,9 +158,9 @@ try {
     await page.goto(base + pathOf);
     const view = page.locator('#chThread');
     if (width === 360) {
-      await view.locator('.th-more').click();
+      await view.locator('#thMore').click();
       await page.locator('.pop.menu:not([hidden]) .li').filter({ hasText: 'ToDo' }).first().click();
-    } else await view.locator('.th-todo').click();
+    } else await view.locator('#thTodoEntry').click();
     const panel = view.locator('.todo-pop:visible');
     const row = panel.locator('.td-canvas > .td-item').filter({ hasText: wakeText });
     await row.waitFor();

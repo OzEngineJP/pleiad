@@ -72,6 +72,8 @@ export const COMMAND_PASS = [
   'efforts', 'modes', 'setModel', 'models', 'listDirs', 'hostCapabilities', 'resolvePath', 'backends', 'authStatus', 'running',
   'loadSubagent', 'findSubagent', 'loadBackground', 'stopBackground', 'renameStatus', 'prefs', 'setPref',
   'suggestTitle', 'sessionChanges', 'setStatusIcon', 'createStatus', 'lineage',
+  // Codex の実行ファイルの状態（読むだけ。authStatus と同じく確かめのために実行ファイルを動かすが、機械に置いてあるものだけ）
+  'codexCliStatus',
 ];
 
 // 断る（審査員に要らない・外へ出る・ホストを変える）。載せ忘れも断る側に倒れるが、試験が全命令の振り分けを求めるので、ここに書く
@@ -104,6 +106,8 @@ export const COMMAND_REFUSE = [
   'vizOnce',
   // ファイルのページの頼みの結果・テーマの知らせ・開く先の決定・隔離 URL の解決・見張りの解放（審査モードでは会話の Chrome を使わない）
   'pageResult', 'pageEnv', 'pageOpen', 'pageResolve', 'pageWatch',
+  // Codex の実行ファイル: probe は渡したパスの実行ファイルを動かし、select・switchNow は設定を変える
+  'codexCliProbe', 'codexCliSelect', 'codexCliSwitchNow',
 ];
 
 /** 全命令 → 通すか。載っていない命令は undefined（断る） */
