@@ -865,7 +865,8 @@ export function createClaudeSearchReader() {
 
 async function readClaudeMessages(id, options, read, report = false) {
   const snapshot = await read(id, options?.timing);
-  const entries = snapshot?.entries ? structuredClone(snapshot.entries) : await loadClaudeSdk().then(api => api.getSessionMessages(id)).catch(() => []);
+  // 掃き出し（bulk）の読みは保持しない版なので、呼び出し側が壊しても困らない。写しを作らない
+  const entries = snapshot?.entries ? (options?.bulk ? snapshot.entries : structuredClone(snapshot.entries)) : await loadClaudeSdk().then(api => api.getSessionMessages(id)).catch(() => []);
   if (report && snapshot?.invalidQueued) await recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-shape', detectedVersion: snapshot.version });
   const { rows = [], followUps = null, marks = null } = snapshot ?? {};
   return classifySystemMessages(transcriptToMessages(mergeQueuedCommands(entries, rows), { ...options, followUps }), marks);

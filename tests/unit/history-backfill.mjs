@@ -119,12 +119,12 @@ export default async function (t) {
     t.ok('次に写す会話: 失敗の印が先・消える時刻の早い順・写し終えたもの/別 backend/transcript 無しは対象外・諦めた会話は飛ばす・失敗直後は間隔を空ける', true);
 
     // ---- 実行係: 1 件ずつ・走っているターンがあれば待つ・止めて再開しても重ならない
-    const state = { idle: false, done: new Map(), order: [], failing: new Set() };
+    const state = { idle: false, done: new Map(), order: [], failing: new Set(), lists: 0 };
     const world = { conv: ['a', 'b', 'c'].map(id => ({ id, backend: 'claude', nativeId: `n-${id}` })),
       tr: new Map([['n-a', { mtimeMs: 3 * DAY, size: 1 }], ['n-b', { mtimeMs: 1 * DAY, size: 1 }], ['n-c', { mtimeMs: 2 * DAY, size: 1 }]]), meta: {} };
     const timers = [];
     const sched = createHistoryBackfill({
-      conversations: async () => world.conv, meta: id => world.meta[id] ?? null, transcripts: async () => world.tr,
+      conversations: async () => world.conv, meta: id => world.meta[id] ?? null, transcripts: async () => { state.lists++; return world.tr; },
       cleanupDays: async () => ({ days: 30 }), idle: () => state.idle,
       ingest: async id => { state.order.push(id); if (state.failing.has(id)) throw new Error('boom'); },
       done: async (id, info) => { world.meta[id] = { historyBackfill: info }; state.done.set(id, info); },
@@ -149,6 +149,8 @@ export default async function (t) {
     await sched.step();
     assert.deepEqual(state.order, ['b', 'c', 'a'], '失敗した会話の直後の読み直しは待ち、次の会話へ');
     await sched.step();
+    assert.equal(state.lists, 1, '3 件写す間、transcript の一覧（全部の stat）は 1 回だけ読む（1 件ごとに読み直さない）');
+    await sched.step();
     assert.equal(state.order.length, 3, '写すものが無ければ何もしない');
     assert.equal(timers.at(-1).ms, 10 * 60_000, '写すものが無いときは長い間隔で見直す');
     sched.stop();
@@ -156,6 +158,18 @@ export default async function (t) {
     await sched.step();
     assert.equal(state.order.length, 3, '止めて再開しても、写し終えた会話は重ねて写さない（失敗の会話は間隔が過ぎるまで待つ）');
     assert.deepEqual(sched.stats(), { retried: 0, backfilled: 2, failed: 1, gone: 0 });
+    // 一覧の使い回しは、選んだ会話の transcript が一覧に無いとき（消えた）だけ読み直す
+    world.conv.push({ id: 'd', backend: 'claude', nativeId: 'n-d' });
+    world.tr = new Map([...world.tr, ['n-d', { mtimeMs: 4 * DAY, size: 1 }]]);
+    const before = state.lists;
+    await sched.step();
+    assert.deepEqual(state.order.at(-1), 'd');
+    assert.equal(state.lists, before + 1, '一覧が空になった後の最初の 1 件は一覧を読み直す');
+    world.meta.a = { historyImport: { since: 0, at: 0, reason: 'retry', nativeId: 'n-a', attempts: 1 } };
+    world.tr.delete('n-a');
+    await sched.step();
+    assert.equal(state.lists, before + 2, '選んだ会話の transcript が一覧に無い（消えた）ときだけ読み直す');
+    assert.equal(sched.stats().gone, 1);
     sched.stop();
     t.ok('実行係: 起動直後は待つ・ターンが走る間は写さない・1 件ずつ間を空ける・失敗は印に残して次へ・止めて再開しても重ならない', true);
   } finally {

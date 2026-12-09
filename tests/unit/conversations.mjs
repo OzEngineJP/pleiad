@@ -837,7 +837,7 @@ export async function historyMarkContracts() {
   broken = false;
   const rows = await wrapped.getMessages(id, { bulk: true });
   assert.equal(bulkSeen, true, '掃き出しの読み（bulk）はネイティブの読みへ渡る');
-  assert.deepEqual(rows.map(m => m.text), ['hello', 'hi']);
+  assert.deepEqual(rows, [], '掃き出しの読みは記録へ写すだけで、本文は返さない');
   assert.equal((await store.get(id)).historyImport ?? null, null, '読み直しに成功したら印は消える');
   assert.deepEqual((await conversation(id)).messages.map(m => m.text), ['hello', 'hi'], '記録へ書かれている');
   await wrapped.getMessages(id);
@@ -857,4 +857,72 @@ export async function historyMarkContracts() {
   assert.equal((await store.get(crashed)).historyImport ?? null, null);
   const index = await conversationRecordIndex();
   assert.deepEqual(index.find(row => row.id === id), { id, backend: 'claude', nativeId: 'native-marked' }, '掃き出しの索引は本文を持たない');
+}
+
+// 掃き出し（bulk）の重さ: 分割して書く本文は JSON.stringify と同じ文字列になり、開かれていない会話は記録に本文を載せずに写す
+export async function bulkSweepContracts() {
+  const fsp = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const store = await import('../../core/store.mjs');
+  const { conversationBodyChunks, conversationRecordIndex, closeConversations } = await import('../../core/conversations.mjs');
+  const { writeAtomic, writeAtomicChunks } = await import('../../core/atomic-file.mjs');
+
+  // 分割した本文は、まとめて作った文字列と同じ（分割の大きさ・付属の項目・多バイト文字・欠けた要素を変えて）
+  const rows = [{ role: 'user', text: 'こんにちは' }, undefined, { role: 'assistant', text: 'a"b\\c\n😀', toolCalls: [{ name: 'x', result: 'r' }] }, { role: 'user', text: '' }];
+  for (const payload of [{ messages: [] }, { messages: rows }, { messages: rows, presents: [{ kind: 'text' }] }, { messages: rows, nativeTail: { nativeId: 'n', compactions: [] } }, { messages: rows, presents: [], nativeTail: { nativeId: 'n' } }]) {
+    for (const size of [1, 7, 50, 1_000_000]) {
+      assert.equal([...conversationBodyChunks(payload, size)].join(''), JSON.stringify(payload), `分割の本文が一致 (${size})`);
+    }
+  }
+  assert.ok([...conversationBodyChunks({ messages: rows }, 1)].length > rows.length, '小さい目安なら発言ごとに分かれる');
+
+  // 分割の置き換え: writeAtomic と同じバイト列で、失敗しても一時ファイルを残さない
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ply-chunks-'));
+  try {
+    const text = JSON.stringify({ messages: rows });
+    await writeAtomic(path.join(dir, 'a.json'), text);
+    await writeAtomicChunks(path.join(dir, 'b.json'), conversationBodyChunks({ messages: rows }, 5));
+    assert.deepEqual(await fsp.readFile(path.join(dir, 'b.json')), await fsp.readFile(path.join(dir, 'a.json')), 'バイト列が一致');
+    await writeAtomicChunks(path.join(dir, 'b.json'), ['{"messages":[]}']);
+    assert.equal(await fsp.readFile(path.join(dir, 'b.json'), 'utf8'), '{"messages":[]}', '既存のファイルを置き換える');
+    function* failing() { yield '{"messages":['; throw new Error('boom'); }
+    await assert.rejects(writeAtomicChunks(path.join(dir, 'c.json'), failing()), /boom/);
+    await assert.rejects(writeAtomicChunks(path.join(dir, 'b.json'), failing()), /boom/);
+    assert.deepEqual((await fsp.readdir(dir)).sort(), ['a.json', 'b.json'], '失敗しても一時ファイルは残らず、元のファイルも壊れない');
+    assert.equal(await fsp.readFile(path.join(dir, 'b.json'), 'utf8'), '{"messages":[]}');
+  } finally { await fsp.rm(dir, { recursive: true, force: true }); }
+
+  // 開かれていない会話の掃き出し: 記録に本文を載せずに本文ファイルへ重ね、2 回目は重複しない
+  let read = 0;
+  const batch = [{ role: 'user', uuid: 'u1', text: 'hello' }, { role: 'assistant', uuid: 'a1', text: 'hi' }];
+  const native = { id: 'claude', capabilities: {},
+    async getMessages() { read++; return structuredClone(batch); },
+    async getSession() { return { title: 'swept' }; } };
+  const wrapped = wrapBackend(native);
+  const id = await createConversation(native, { title: 'swept' });
+  const file = path.join(store.dataDir, 'conversations', `${id}.json`);
+  await store.setMeta(id, { historyImport: { reason: 'open', at: Date.now(), since: Date.now(), attempts: 1 } });
+  // ネイティブの会話に結び付けて保存（次の createConversation の保存で書かれる）→ 本文ファイルを消して記録を開き直し、本文を持たない状態から始める
+  Object.assign(await conversation(id), { nativeId: 'native-swept', segments: [{ backend: 'claude', nativeId: 'native-swept' }], _dirty: true });
+  await createConversation(native, { title: 'flush' });
+  await closeConversations();
+  await fsp.rm(file, { force: true });
+  assert.deepEqual((await conversationRecordIndex()).find(row => row.id === id), { id, backend: 'claude', nativeId: 'native-swept' }, '索引に出る');
+  const rowsOut = await wrapped.getMessages(id, { bulk: true });
+  assert.deepEqual(rowsOut, [], '掃き出しは本文を返さない');
+  assert.equal(read, 1);
+  const body = JSON.parse(await fsp.readFile(file, 'utf8'));
+  assert.deepEqual(body.messages.map(m => m.text), ['hello', 'hi'], '本文ファイルへ重ねた');
+  assert.equal((await store.get(id)).historyImport ?? null, null, '印は消える');
+  await wrapped.getMessages(id, { bulk: true });
+  assert.deepEqual(JSON.parse(await fsp.readFile(file, 'utf8')).messages.map(m => m.text), ['hello', 'hi'], '2 回目でも重複しない');
+  // 本文ファイルを外から書き換えると、あとで開く記録に出る（掃き出しが記録に本文を持ち続けていない）
+  const edited = { ...body, messages: [...body.messages, { role: 'user', text: 'later' }] };
+  await fsp.writeFile(file, JSON.stringify(edited));
+  assert.deepEqual((await conversation(id)).messages.map(m => m.text), ['hello', 'hi', 'later'], '開いたときにファイルの本文を読む');
+  // すでに開いている会話へは、その記録へ重なる
+  batch.push({ role: 'assistant', uuid: 'a2', text: 'more' });
+  await wrapped.getMessages(id, { bulk: true });
+  assert.deepEqual((await conversation(id)).messages.map(m => m.text), ['hello', 'hi', 'later', 'more'], '開いている記録へ重なる');
 }

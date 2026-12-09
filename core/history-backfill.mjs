@@ -88,6 +88,7 @@ export function createHistoryBackfill(deps, { startDelayMs = 60_000, pauseMs = 2
   let timer = null;
   let stopped = true;
   let running = false;
+  let listed = null;        // { at, map }: 今ある transcript の一覧（見回りの間の使い回し）
   const skip = new Set();   // この起動で読めなかった id（次の起動で戻す。同じ起動で何度も叩かない）
   const stats = { retried: 0, backfilled: 0, failed: 0, gone: 0 };
 
@@ -105,9 +106,22 @@ export function createHistoryBackfill(deps, { startDelayMs = 60_000, pauseMs = 2
     let next = 'none';
     try {
       if (!deps.idle()) { next = 'busy'; return; }
-      const [conversations, transcripts, { days }] = await Promise.all([deps.conversations(), deps.transcripts(), deps.cleanupDays()]);
-      const pick = pickNext({ conversations, meta: deps.meta, transcripts, days, now: now(), skip });
-      if (!pick) return;
+      // transcript の一覧（全部を stat する）は 1 回の見回りの間は使い回す。読み直すのは、10 分たったとき・
+      // 見回りが一巡して写すものが無くなったとき・選んだ会話の transcript が一覧に無かった（消えた）ときだけ
+      let fresh = false;
+      const listing = async () => {
+        if (!listed || now() - listed.at >= idleMs) { listed = { at: now(), map: await deps.transcripts() }; fresh = true; }
+        return listed.map;
+      };
+      const [conversations, { days }] = await Promise.all([deps.conversations(), deps.cleanupDays()]);
+      let transcripts = await listing();
+      let pick = pickNext({ conversations, meta: deps.meta, transcripts, days, now: now(), skip });
+      if (pick?.gone && !fresh) {
+        listed = null;
+        transcripts = await listing();
+        pick = pickNext({ conversations, meta: deps.meta, transcripts, days, now: now(), skip });
+      }
+      if (!pick) { listed = null; return; }
       next = 'did';
       if (pick.gone) {
         // 取り込み直しの印が付いたまま transcript が消えた（もう読めない）。印を外して数える
@@ -143,7 +157,7 @@ export function createHistoryBackfill(deps, { startDelayMs = 60_000, pauseMs = 2
 
   return {
     start() { if (!stopped) return; stopped = false; later(startDelayMs); },
-    stop() { stopped = true; clearTimer(timer); timer = null; },
+    stop() { stopped = true; clearTimer(timer); timer = null; listed = null; },
     /** 試験用: 1 件進める */
     step,
     stats: () => ({ ...stats }),
