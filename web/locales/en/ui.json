@@ -278,6 +278,8 @@
       "confirmInstall": "Save and restart",
       "later": "Later",
       "beta": "Get beta versions",
+      "blockers": "Conversations holding the update",
+      "blockerUntitled": "Untitled conversation",
       "experimental": "Experimental",
       "alpha": "Get alpha versions",
       "alphaConfirm": {

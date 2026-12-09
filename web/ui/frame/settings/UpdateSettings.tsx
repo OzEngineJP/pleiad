@@ -34,7 +34,7 @@ function UpdateHistory({ source, info, state, notesRequest }: { source: Source }
 }
 
 export function UpdateSettings({ source, t }: { source: Source; t: Translate }) {
-  const { state, info, busy, installing, failure, notesRequest, stops } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const { state, info, busy, installing, failure, failedAction, notesRequest, stops } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [confirm, setConfirm] = useState(false);
   const [askAlpha, setAskAlpha] = useState(false);
   const focus = useRef<'confirm' | 'install' | null>(null);
@@ -58,14 +58,14 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   const confirming = confirm && phase === 'downloaded' && !applying;
   const lastChecked = state?.lastChecked ? t('updates.lastChecked', { when: fmt.dateTime(state.lastChecked) }) : '';
   const error = source.remote || state?.store ? '' : failure || state?.error || '';
-  let status = '', note = '', strong = false, showLast = false, alert = false;
+  let status = '', note = '', strong = false, showLast = false, alert = false, refused = false;
   if (!state) status = t('settings.updates.loading');
   else if (source.remote) { status = t('remote.updateStatus'); note = t('remote.updateOnHost'); }
   else if (state.store) { status = t('updates.store.status'); note = t('updates.store.hint'); }
   else if (applying) { status = stage; note = t('updates.hint.applying'); }
   else if (confirming) { status = t('settings.updates.confirmTitle'); strong = true; note = t('settings.updates.confirmBody'); }
   else if (downloading) status = stage;
-  else if (error) { status = error; strong = alert = true; note = lastChecked; }
+  else if (error) { status = error; strong = alert = true; note = lastChecked; refused = Boolean(failure) && failedAction === 'install'; }
   else if (!state.enabled) status = source.desktop ? t('updates.hint.noAutoUpdate') : t('updates.phase.unavailable');
   else {
     // i18n-dynamic: updates.phase.
@@ -74,6 +74,8 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     showLast = Boolean(lastChecked) && !state.target;
   }
   const working = busy || ['checking', 'downloading', 'installing'].includes(phase);
+  // 更新を断ったときに止めていた会話（desktop/main.cjs が更新の状態に載せる）。断りの文の下に題名を並べ、押すとその会話を開く
+  const blockers = refused ? (state?.blockers ?? []).filter(blocker => blocker?.sessionId) : [];
   const channel = state?.channel === 'alpha' || state?.channel === 'beta' ? state.channel : 'stable';
   // α は先行版も受け取る上に立つ（α のときは「先行版も受け取る」もオン）。先行版をオフにすると α も外れて安定版になる
   function toggleChannel() {
@@ -98,6 +100,13 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
         <i style={{ width: downloading && !applying && progress !== null ? `${progress}%` : undefined }} />
       </div>
       <p className="t-note" hidden={!note}>{note}</p>
+      {blockers.length > 0 && <div className="t-blockers" id="updateBlockers">
+        <p className="t-blockers-label" id="updateBlockersLabel">{t('settings.updates.blockers')}</p>
+        <ul aria-labelledby="updateBlockersLabel">{blockers.map(blocker => <li key={blocker.sessionId}>
+          <Button className="t-blocker" data-session={blocker.sessionId} title={blocker.title || undefined}
+            onClick={() => source.openConversation(blocker.sessionId)}>{blocker.title || t('settings.updates.blockerUntitled')}</Button>
+        </li>)}</ul>
+      </div>}
     </div><div className="t-acts">
       {/* 入れる前に、今更新すると引き継げない会話が動いていることを印で示す（説明は title と aria-label。docs/specs/host.md「更新の前の知らせ」） */}
       {phase === 'downloaded' && !applying && <UpdateStops id="updateStops" label={updateStopsLabel(stops)} />}

@@ -277,6 +277,8 @@
       "confirmInstall": "保存して再起動",
       "later": "あとで",
       "beta": "先行版も受け取る",
+      "blockers": "止めている会話",
+      "blockerUntitled": "無題の会話",
       "experimental": "試験的な機能",
       "alpha": "α 版を受け取る",
       "alphaConfirm": {

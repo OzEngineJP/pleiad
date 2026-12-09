@@ -55,7 +55,7 @@ export function createClientSettings(dependencies) {
     loadVocab, authListeners, rowAgent, askConnLists, connCounts, checkAuthNow, askLogout,
     toggleAgentConn, connPanel, parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns,
     revealAgentConns,
-    labelOf, plusBrowser, plusHosts, reloadBackends
+    labelOf, plusBrowser, plusHosts, reloadBackends, openConversation
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
     headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
@@ -199,6 +199,8 @@ export function createClientSettings(dependencies) {
       },
       focusSettings: () => $('settings').focus(),
       presentNotices: createUpdateNoticesPresentation($('updateNoticesHost')),
+      // 更新を止めている会話の題名を押したとき。設定を閉じてその会話を開く
+      openConversation: sessionId => { onboarding.close(); void openConversation?.(sessionId); },
     });
     // 作る前に届いた running の分（同じ中身の放送は送り直されない。web/work-status.mjs の applyRunning が以後を置く）
     dependencies.updatesUi.setRunningTurns(state.work?.turns ?? []);
