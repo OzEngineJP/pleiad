@@ -40,7 +40,7 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 
 .ref-body{margin-top:4px;font-size:var(--fs-body);line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden}
 .msg-ref.open .ref-body{display:block;-webkit-line-clamp:unset;line-clamp:none}
-.ref-more{display:block;margin-top:2px;padding:2px 0;font-size:var(--fs-s);font-weight:600;color:var(--ink-blue)} /* allow-blue: リンク（その場で広げる） */
+.ref-more{display:block;margin-top:2px;padding:2px 0;background:transparent;cursor:pointer;font-size:var(--fs-s);font-weight:600;color:var(--ink-blue)} /* allow-blue: リンク（その場で広げる） */
 .ref-more:hover{text-decoration:underline}
 
 .ref-imgs{display:flex;gap:6px;margin-top:8px}
