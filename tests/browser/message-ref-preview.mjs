@@ -71,7 +71,8 @@ try {
   const prompt = page.locator('#' + promptId);
   const preview = page.locator(`#${promptId} msg-ref-preview`);
   async function clear() {
-    await prompt.click();
+    // 押すと札の上に当たることがある（札は押しても入力欄に入らない作り）ので、入力欄に直に入る
+    await prompt.focus();
     await page.keyboard.press('Control+A');
     await page.keyboard.press('Delete');
     await waitUntil(async () => (await preview.count()) === 0 && !(await prompt.evaluate((n) => n.value)), '入力欄が空になる', 5_000);
@@ -108,6 +109,15 @@ try {
   // 引けなかった（つなぎ直しの途中など）札は下りるが、打ち直さなくても間を置いて引き直して出る。
   // 別のページで、時計を進められるようにし、そのリンクの最初の読みだけ失敗させる
   {
+    // 前の段で入力欄に入れたリンクは、入力欄を離れる・ページが隠れると、下書きとして端末（localStorage）とサーバーに写る。
+    // 同じ端末の入れ物を使う別のページで同じチャンネルを開くと、その下書きが入力欄に戻り、貼ったリンクと間を空けずに
+    // つながって 1 つの URL（msg が壊れた、見つからない発言）になる。空にして、両方の写しが消えてから開く。
+    // 写るかどうかは窓の扱いで OS ごとに揺れる（Linux の CI では写った）ので、先に入力欄を離れて、どこでも写った後からそろえる
+    await prompt.evaluate((n) => n.blur());
+    await clear();
+    const draftKey = `ch:${channel.id}`;
+    await waitUntil(async () => !(await page.evaluate((key) => (localStorage.getItem('pleiad-channel-drafts') ?? '').includes(JSON.stringify(key)), draftKey))
+      && !(await invoke('drafts.load', { key: draftKey }))?.text, '前の段の下書きが消える', 5_000);
     const retryPage = await rig.ctx.newPage();
     try {
       retryPage.on('pageerror', (e) => rig.pageErrors.push(e.message));
@@ -136,6 +146,8 @@ try {
         dt.setData('text/plain', text);
         n.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
       }, linkTo(lone));
+      const pasted = await retryPrompt.evaluate((n) => n.value);
+      check(pasted === linkTo(lone), '引き直しを見るページの入力欄は、貼ったリンクだけになる', pasted);
       await waitUntil(async () => failReads === 0 && (await retryPage.locator(`#${promptId} msg-ref-preview`).count()) === 0, '引けなかった札は下りる', 10_000);
       results.push('引けなかった札は下りる');
       await retryPage.clock.fastForward(31_000);
