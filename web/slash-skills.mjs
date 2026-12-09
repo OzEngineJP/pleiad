@@ -3,6 +3,7 @@ import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { runMark } from "./arc.mjs";
 import { setMark } from "./session-todo.mjs";
+import { show, hide } from "./motion.mjs";
 // カーソル位置の「/名前」だけを補完する（前後の文章・他のスキルは保持）。
 //
 // 日本語の文中は空白なしでも使える。URL・パスの内部では出さない。
@@ -121,7 +122,22 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   const token = () => skillToken(input.value, input.selectionStart, input.selectionEnd);
   const query = () => token()?.query ?? null;
 
-  const isOpen = () => !list.hidden;
+  // 開いているか。隠す動きの間は hidden がまだ外れているので、自分で持つ（開いている間だけ true）
+  let opened = !list.hidden, pendingClear = false;
+  const isOpen = () => opened;
+  /** 一覧の中身を空にする。閉じる動きが終わるまで残す（薄くなる間、中身が消えて空の箱にならないように）。開き直すときは先に済ませる */
+  const clearList = () => {
+    pendingClear = false;
+    list.replaceChildren();
+    list.classList?.remove("scrolled", "sk-stuck");
+    nodes.clear();
+  };
+  const showList = () => {
+    if (opened) return;
+    if (pendingClear) clearList();
+    opened = true;
+    show(list, { kind: "fast" });
+  };
   const cwdVal = () => String(cwd() ?? "").trim();
   const backendVal = () => String(backend() ?? "").trim();
   const cacheKey = () => { const c = cwdVal(), b = backendVal(); return b ? `${c}\0${b}` : c; };
@@ -146,11 +162,11 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   const unlock = () => { lockH = null; list.style.height = ""; };
   const close = () => {
     if (!isOpen()) return;
-    list.hidden = true;
-    list.replaceChildren();
-    list.classList?.remove("scrolled", "sk-stuck");
+    opened = false;
+    pendingClear = true;
+    const hiding = hide(list, { kind: "fast" });
+    if (list.hidden) clearList(); else hiding.then(() => { if (pendingClear) clearList(); });
     list.removeAttribute?.("aria-busy");
-    nodes.clear();
     items = [];
     lastQ = null;
     unlock();
@@ -311,7 +327,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     });
     while (list.children.length > rs.length) list.children[list.children.length - 1].remove();
     fit();
-    list.hidden = false;
+    showList();
     list.setAttribute?.("aria-busy", String(loading()));
     syncStuck();
     // マウスが上に乗っている間は、読み込みで行が増えても一覧の高さを変えない（指している行が動かない）
@@ -332,7 +348,7 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
     resort(q);
     unlock();                           // 打ち直した（開いた）: 高さの固定は解いて、並べ直した高さから固定し直す
     fit();
-    list.hidden = false;
+    showList();
     if (list.scrollTop) list.scrollTop = 0;
     paint();
   };

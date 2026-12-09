@@ -9,6 +9,7 @@
 // ✕ はプレビューだけを外す: 貼った字を <URL> の書き方に変える（リンクの字は残り、送った後もカードにならない）。元に戻すで戻る。
 import { findUrls } from '../url-detect.mjs';
 import { MAX_CARDS, parseMessageLink } from '../message-refs.mjs';
+import { reducedMotion } from '../motion.mjs';
 
 /** 引けなかったリンク（通信の失敗）を引き直すまでの間（打つたびに引き直さない。過ぎたら打たなくても引き直す） */
 const RETRY_MS = 30_000;
@@ -119,7 +120,7 @@ export function setupRefPreview(input, { off = () => false } = {}) {
   function leave(card) {
     card.classList.remove('enter');
     card.classList.add('leave');
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { card.remove(); return; }
+    if (reducedMotion()) { card.remove(); return; }
     setTimeout(() => card.remove(), LEAVE_MS);
   }
 

@@ -14,6 +14,8 @@ import { mountContextStripMeter, mountContextStripStatus, renderOutbox } from '.
 import { runMark } from '../arc.mjs';
 import { t } from '../i18n.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
+import { show, hide } from '../motion.mjs';
+import { setShownOnChange } from '../ui/shown-state.mjs';
 
 const PREFIX = 'wk';
 const SAVE_WAIT_MS = 400;
@@ -86,21 +88,22 @@ export function createWorkComposer(h) {
   form.classList.add('wk-composer');
   form.noValidate = true;
   const els = composerEls(PREFIX, form);
-  for (const part of UNUSED) if (els[part]) els[part].hidden = true;
-  form.hidden = true;
-  els.contextStrip.hidden = true;
-  h.slot.append(form);
+  // まだ文書に付いていない（付ける前）ので、hide は動かさずにその場で隠すだけ
+  for (const part of UNUSED) if (els[part]) hide(els[part]);
+  hide(form);
+  hide(els.contextStrip);
   const input = els.prompt;
   // 入力欄の無い子（ホストに任せた根）には、入力欄の位置に中断だけを出す。入力欄の中断と同じ部品（同じ形）
   const solo = document.createElement('div');
   solo.className = 'work-stop-only';
-  solo.hidden = true;
+  hide(solo);
   const soloButton = els.abort.cloneNode(true);
   soloButton.id = 'wkStopOnly';
-  soloButton.hidden = false;
+  show(soloButton);
   solo.append(soloButton);
+  hide(els.abort);
+  h.slot.append(form);
   h.slot.append(solo);
-  els.abort.hidden = true;
   els.abort.onclick = soloButton.onclick = () => { if (shownItem) h.onStop?.(shownItem); };
   els.resume.onclick = () => { if (childId) h.onResume?.(childId); };
   // 中断中の入力欄のプレースホルダ（メインの syncResume と同じ。中断が終われば元へ戻す）
@@ -117,7 +120,8 @@ export function createWorkComposer(h) {
     if (text && !sticky) noteTimer = setTimeout(() => { els.settingsError.textContent = ''; }, 6000);
   };
 
-  const paintSolo = (visible, disabled) => { solo.hidden = !visible; soloButton.disabled = disabled; };
+  let abortOn = !els.abort.hidden, soloOn = false, resumeOn = !els.resume.hidden;
+  const paintSolo = (visible, disabled) => { setShownOnChange(solo, visible, { kind: 'fast' }); soloButton.disabled = disabled; };
 
   // ---- 書きかけ（子ごと。メインの下書きと同じ入れ物に、子の id で置く）
   const snapshot = () => {
@@ -175,23 +179,25 @@ export function createWorkComposer(h) {
       settings: () => { closeMeter(); h.compactionSettings(); },
     });
   };
+  // 開いているか。隠す動きの間は hidden がまだ外れているので、開閉の印（aria-expanded）で見る
+  const meterOpen = () => els.contextMeter.getAttribute('aria-expanded') === 'true';
   const closeMeter = (focus = false) => {
-    els.contextMeterPop.hidden = true;
+    hide(els.contextMeterPop, { kind: 'fast' });
     els.contextMeter.setAttribute('aria-expanded', 'false');
     if (focus) els.contextMeter.focus();
   };
   els.contextMeter.onclick = () => {
-    if (!els.contextMeterPop.hidden) return closeMeter(true);
-    els.contextMeterPop.hidden = false;
+    if (meterOpen()) return closeMeter(true);
+    show(els.contextMeterPop, { kind: 'fast' });
     els.contextMeter.setAttribute('aria-expanded', 'true');
     syncMeter();
     els.contextMeterPop.querySelector('button:not(:disabled)')?.focus();
   };
-  const outsideMeter = (e) => { if (!els.contextMeterPop.hidden && !e.target.closest?.('.context-meter-wrap')) closeMeter(); };
+  const outsideMeter = (e) => { if (meterOpen() && !e.target.closest?.('.context-meter-wrap')) closeMeter(); };
   document.addEventListener('pointerdown', outsideMeter);
   document.addEventListener('focusin', outsideMeter);
   els.contextMeterWrap.addEventListener('keydown', (e) => {
-    if (els.contextMeterPop.hidden) return;
+    if (!meterOpen()) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMeter(true); }
     else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
       const items = [...els.contextMeterPop.querySelectorAll('button:not(:disabled)')];
@@ -204,17 +210,17 @@ export function createWorkComposer(h) {
     const parts = childId ? contextParts : null;
     if (!childId) els.usageChip.hidden = true;
     const meter = Boolean(parts?.amounts);
-    els.contextMeterWrap.hidden = !meter;
+    setShownOnChange(els.contextMeterWrap, meter, { kind: 'fast' });
     if (meter) {
       paintContextMeter ??= mountContextStripMeter(els.contextMeter);
       paintContextMeter({ amounts: parts.amounts, narrow: narrow(), scheduled: false, time: '' });
       els.contextMeter.setAttribute('aria-label', parts.label);
-      if (!els.contextMeterPop.hidden) syncMeter();
+      if (meterOpen()) syncMeter();
     } else closeMeter();
     els.contextStrip.dataset.phase = parts?.phase ?? '';
     paintContextStatus ??= mountContextStripStatus(els.contextStripStatus);
     paintContextStatus({ workDialog: true, narrow: narrow(), phase: parts?.phase, reason: parts?.reason, retry: parts?.retry });
-    els.contextStrip.hidden = !(childId && (parts || !els.usageChip.hidden));
+    setShownOnChange(els.contextStrip, Boolean(childId && (parts || !els.usageChip.hidden)), { kind: 'fast' });
   }
 
   // 帯は列の幅で縮める（メインの fitContextStrip と同じ。段 0 は広い形、1 は 480px 以下と同じ形（.compact）、2 は棒も外す（.tight））。
@@ -476,7 +482,7 @@ export function createWorkComposer(h) {
       const id = item && item.source === 'task' && !item.host && item.childId ? item.childId : null;
       shownItem = item ?? null;
       // 同じ子の見出しの描き直し（状態・経過時間）では、欄の中身も開いている面も触らない
-      if (id === childId) { form.hidden = !id; return; }
+      if (id === childId) { setShownOnChange(form, Boolean(id)); return; }
       saveDraft();
       c.slash?.close();
       c.sendMenu?.close();
@@ -487,7 +493,7 @@ export function createWorkComposer(h) {
       closeMeter();
       paintStrip();
       say('');
-      form.hidden = !id;
+      setShownOnChange(form, Boolean(id));
       if (!id) { paintOutbox(); return; }
       draftAtOpen = h.drafts.get(id);
       loadDraftFor(id);
@@ -527,8 +533,10 @@ export function createWorkComposer(h) {
     setStop({ show = false, disabled = false, solo: soloOnly = false } = {}) {
       const abortHidden = !(show && !soloOnly);
       const soloHidden = !(show && soloOnly);
-      const refit = els.abort.hidden !== abortHidden || solo.hidden !== soloHidden;
-      els.abort.hidden = abortHidden;
+      // 薄れている間は hidden がまだ外れているので、出ているかは頼んだ側（abortOn・soloOn）で持つ
+      const refit = abortOn === abortHidden || soloOn === soloHidden;
+      abortOn = !abortHidden; soloOn = !soloHidden;
+      setShownOnChange(els.abort, abortOn, { kind: 'fast' });
       els.abort.disabled = disabled;
       paintSolo(!soloHidden, disabled);
       if (refit) c.controls?.fit();
@@ -545,15 +553,21 @@ export function createWorkComposer(h) {
         els.resume.setAttribute('aria-label', label);
       }
       els.resume.disabled = Boolean(r.disabled);
-      els.resumeNote.hidden = !r.note;
-      if (els.resumeNote.textContent !== (r.note ?? '')) els.resumeNote.textContent = r.note ?? '';
+      // 薄れる間は中身を残し、隠れてから空にする（出し直されていたら空にしない）
+      if (r.note) {
+        if (els.resumeNote.textContent !== r.note) els.resumeNote.textContent = r.note;
+        setShownOnChange(els.resumeNote, true, { kind: 'fast' });
+      } else {
+        const hiding = setShownOnChange(els.resumeNote, false, { kind: 'fast' });
+        const clear = () => { if (els.resumeNote.hidden && els.resumeNote.textContent) els.resumeNote.textContent = ''; };
+        if (els.resumeNote.hidden) clear(); else hiding.then(clear);
+      }
       els.resumeNote.classList.toggle('quiet', Boolean(r.note && r.quiet));
       if (r.placeholder) {
         if (normalPlaceholder === null) normalPlaceholder = input.placeholder;
         input.placeholder = r.placeholder;
       } else if (normalPlaceholder !== null) { input.placeholder = normalPlaceholder; normalPlaceholder = null; }
-      const hidden = !r.show;
-      if (els.resume.hidden !== hidden) { els.resume.hidden = hidden; c.controls?.fit(); }
+      if (resumeOn !== Boolean(r.show)) { resumeOn = Boolean(r.show); setShownOnChange(els.resume, resumeOn, { kind: 'fast' }); c.controls?.fit(); }
     },
     /**
      * 入力欄の上の帯に、この子の文脈の使用量と圧縮の状態を出す。無ければ文脈の札を隠す（使用量のチップだけなら帯は残る）
@@ -573,7 +587,7 @@ export function createWorkComposer(h) {
     saveDraft,
     /** 欄に書きかけがあるか（Esc の動きがメインと同じになるよう、呼び出し側が見る） */
     hasDraft() { return Boolean(childId && (input.value.trim() || att.items.length)); },
-    hide() { saveDraft(); attachMenu.reset(); childId = null; shownItem = null; form.hidden = true; },
+    hide() { saveDraft(); attachMenu.reset(); childId = null; shownItem = null; setShownOnChange(form, false); },
     destroy() {
       const saved = saveDraft();
       childId = null;

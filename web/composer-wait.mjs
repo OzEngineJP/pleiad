@@ -13,6 +13,14 @@
 //
 // DOM は触る要素だけ受け取る（tests/unit/composer-wait.mjs が最小の DOM で回す）。
 
+import { setShownOnChange } from './ui/shown-state.mjs';
+
+/** 隠す。薄くなる間は中身を残し、隠れてから空にする（空の箱が薄れて見えないように）。出し直されていたら空にしない */
+function hideThenClear(el, clear) {
+  const hiding = setShownOnChange(el, false, { kind: 'fast' });
+  if (el.hidden) clear(); else hiding.then(() => { if (el.hidden) clear(); });
+}
+
 /**
  * @param {object} o
  * @param {HTMLElement} o.box       入力の箱（.cbox）。aria-busy と data-wait を付ける
@@ -43,16 +51,15 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     delete box.dataset.wait;
     box.removeAttribute('data-wait');
     prompt.removeAttribute('aria-describedby');
-    busyLine.hidden = true;
-    // 弧は走っている間だけ DOM に置く（arc.mjs）
-    for (const c of [...busyLine.children]) if (c !== busyText) c.remove();
+    // 弧は走っている間だけ DOM に置く（arc.mjs）。隠れてから外す
+    hideThenClear(busyLine, () => { for (const c of [...busyLine.children]) if (c !== busyText) c.remove(); });
   }
   function clearFailed() {
     if (mode !== 'failed') return;
     if (sendTitle !== null) { send.setAttribute('title', sendTitle); sendTitle = null; }
     clearNote();
   }
-  function clearNote() { note.replaceChildren(); note.hidden = true; delete note.dataset.kind; note.removeAttribute('data-kind'); note.setAttribute('role', 'status'); paintHeld(); }
+  function clearNote() { hideThenClear(note, () => note.replaceChildren()); delete note.dataset.kind; note.removeAttribute('data-kind'); note.setAttribute('role', 'status'); paintHeld(); }
   /** 保留の一行を出す（読み込みの失敗の一行が出ていないときだけ） */
   function paintHeld() {
     if (!held || mode === 'failed' || (note.dataset.kind && note.dataset.kind !== 'held')) return;
@@ -64,7 +71,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     note.dataset.kind = 'held';
     note.setAttribute('role', 'alert');
     note.setAttribute('tabindex', '-1');
-    note.hidden = false;
+    setShownOnChange(note, true, { kind: 'fast' });
   }
   function noteButton(label, onClick) {
     const b = document.createElement('button');
@@ -95,7 +102,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
       const bar = document.createElement('span');
       bar.className = 'composer-busy-bar';
       busyLine.append(bar);
-      busyLine.hidden = false;
+      setShownOnChange(busyLine, true, { kind: 'fast' });
     }, delay);
     paintHeld();
     onChange();
@@ -137,7 +144,7 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     span.textContent = text;
     note.append(span, noteButton(t('chat.composer.historyRetry'), () => retry()));
     note.dataset.kind = 'failed';
-    note.hidden = false;
+    setShownOnChange(note, true, { kind: 'fast' });
     if (sendTitle === null) sendTitle = send.getAttribute('title') ?? '';
     send.setAttribute('title', text);
     onChange();

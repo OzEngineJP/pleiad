@@ -4,6 +4,7 @@
 // 違いは引数で受ける: 持ち主（下書きの key）・置き場の分け先・添付の実体の置き場（Chats は state.attached）・ボタンと隠した file input を
 // 自分で作るか（チャンネル）受け取るか（Chats は + の添付の面を持つので client.mjs が配線する）・画像の縮小を作るか。
 import { el, icon, randomId } from '../dom.mjs';
+import { hide } from '../motion.mjs';
 import { t, lang } from '../i18n.mjs';
 import { sendAttachment, ATTACH_MAX_BYTES, IMAGE_READ_HINT_BYTES } from '../attach-upload.mjs';
 import { formatBytes } from '../folder-upload.mjs';
@@ -65,7 +66,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     fileInput = el('input');
     fileInput.type = 'file';
     fileInput.multiple = true;
-    fileInput.hidden = true;
+    hide(fileInput); // まだ文書に付いていないので、動かさずにその場で隠すだけ
     button = el('button', 'btn btn-icon ch-attach');
     button.type = 'button';
     button.title = t('chat.composer.attach');

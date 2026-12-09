@@ -8,6 +8,7 @@ import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { formatBytes } from './folder-upload.mjs';
 import { closeIcon, fileIcon } from './icons.mjs';
+import { openDialog, closeDialog } from './motion.mjs';
 
 // i18n-dynamic: chat.attachList.origin.
 const ORIGIN_MARK = { host: '⇄', device: '▯' };
@@ -46,7 +47,7 @@ export function openAttachmentList({ anchor = null, title, items = [], actions =
   inner.append(el('div', 'att-list-handle'), head, body);
   dialog.append(inner);
 
-  const close = () => { if (dialog.open) dialog.close(); };
+  const close = () => { if (dialog.open) closeDialog(dialog); };
   body.replaceChildren(...items.map(item => row(item, actions(item), close)));
 
   closeButton.onclick = close;
@@ -61,7 +62,7 @@ export function openAttachmentList({ anchor = null, title, items = [], actions =
     onClose?.();
   });
   document.body.append(dialog);
-  dialog.showModal();
+  openDialog(dialog);
   place(dialog, anchor);
   (dialog.querySelector('.att-list-row button') ?? closeButton).focus?.({ preventScroll: true });
   open = { dialog, close };

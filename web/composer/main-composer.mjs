@@ -8,6 +8,7 @@ import { createRecall } from './recall.mjs';
 import { inputPrefs } from './input-prefs.mjs';
 import { ATTACHMENT_LINE } from '../timeline.mjs';
 import { createSuggestion } from './suggestion.mjs';
+import { setShownOnChange } from '../ui/shown-state.mjs';
 
 export function createMainComposer(ports) {
   let chatComposer, chatAttach, composerEditor, composerWait, chatEdit, chatRecall, chatSuggestion;
@@ -89,13 +90,13 @@ export function createMainComposer(ports) {
     const viewOnly = !deletedBot && Boolean(row?.viewOnly);
     const notice = deletedBot ? t('deletedBotReadOnly') : viewOnly ? ports.retiredHere() : '';
     const noticeEl = ports.$('deletedBotNotice'), composerEl = ports.$('composer');
-    noticeEl.hidden = !notice;
+    setShownOnChange(noticeEl, Boolean(notice));
     noticeEl.textContent = notice;
     // 入力欄が見えている間（閲覧用）の理由は、入力欄の中の先頭に置く。入力欄は履歴の下端に重なるので、外に置くと入力欄に隠れる
     // （入力欄の高さは履歴の末尾の余白が測っている）。消えた bot の会話は入力欄ごと隠すので、これまでどおり外に置く
     if (viewOnly && noticeEl.parentElement !== composerEl) composerEl.prepend(noticeEl);
     else if (!viewOnly && noticeEl.parentElement === composerEl) composerEl.before(noticeEl);
-    composerEl.hidden = Boolean(deletedBot);
+    setShownOnChange(composerEl, !deletedBot);
     ports.$('composer').classList.toggle('view-only', viewOnly);
     // 入力を閉じる（開き直しや切り替えで外れても、ここで閉じ直す）。閲覧用でなくなったら、ここで閉じた分だけ開ける
     const prompt = ports.$('prompt');

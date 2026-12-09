@@ -17,6 +17,8 @@ import { renderUpload, pickFolder, glyph, FOLDER, formatBytes } from './folder-u
 import { searchTerms, matchesTerms } from './search-terms.mjs';
 import { crumbs, joinPath } from './composer-layout.mjs';
 import { createAttachmentOperations } from './attachment-operations.mjs';
+import { hide } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 const CLIP = 'M21.4 11.05l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.9-9.9a4 4 0 0 1 5.66 5.66l-9.9 9.9a2 2 0 0 1-2.83-2.83l9.2-9.2';
 const FOLDER_UP = 'M12 16.5v-6M9.5 13l2.5-2.5 2.5 2.5';
@@ -40,7 +42,7 @@ const NEXT = 'M9 6l6 6-6 6';
 export function setupAttachMenu({ button, sources, upload = null, pickFiles, recent = () => [], cmd, listFiles = createAttachmentOperations(cmd).listFiles, hostName = () => '', startDir = () => '', attachHost, id = 'attachPop', anchor = document.getElementById('cwdPop') }) {
   const pop = el('div', 'pop cpop fu-pop at-pop');
   pop.id = id;
-  pop.hidden = true;
+  hide(pop); // まだ文書に付いていないので、動かさずにその場で隠すだけ
   pop.tabIndex = -1;
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', t('upload.menu.label'));
@@ -53,7 +55,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
   const host = { dir: null, listing: null, selected: new Map(), filter: '', error: '', seq: 0, busy: false };
 
   // 開く前に何を出すか決める（面の click より先に登録する）。送っている途中なら進み具合
-  button.addEventListener('click', () => { if (pop.hidden) view = upload?.busy ? 'upload' : 'menu'; });
+  button.addEventListener('click', () => { if (!self.open) view = upload?.busy ? 'upload' : 'menu'; });
   const self = panel(button, pop, {
     align: 'left',
     // スマホの幅（480px 以下）は入力欄の幅いっぱい（面は画面の幅から 16px 引いたところで止まる）
@@ -193,7 +195,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
         : terms.length && !rows.length ? t('chat.attach.host.noMatch')
         : empty ? t('chat.attach.host.empty')
         : r.truncated ? t('chat.attach.host.truncated') : '';
-      note.hidden = !note.textContent;
+      setShownOnChange(note, Boolean(note.textContent), { kind: 'fast' });
     };
     q.addEventListener('input', () => { host.filter = q.value; paintList(); });
     paintList();

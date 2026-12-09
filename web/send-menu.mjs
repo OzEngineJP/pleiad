@@ -8,6 +8,7 @@
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { panel } from './composer-controls.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { presets, dayChips, targetAt, TIME_STEPS, leftText, whenText, hostTimeText } from './schedule-times.mjs';
 
@@ -105,9 +106,9 @@ export function setupSendMenu({ send, more, pop, veil, narrow, context, environm
     summary.classList.toggle('bad', !at);
     summary.textContent = at ? `${t('schedule.summary', { when: whenText(at, now) })} · ${leftText(at, now)}` : t('schedule.invalid');
     const host = at ? hostTimeText(at, env.hostZone) : null;
-    hostNote.hidden = !host;
-    hostNote.textContent = host ? t('schedule.hostTime', { time: host }) : '';
-    note.hidden = env.persistent;
+    if (host) hostNote.textContent = t('schedule.hostTime', { time: host });
+    setShownOnChange(hostNote, Boolean(host), { kind: 'fast' });
+    setShownOnChange(note, !env.persistent, { kind: 'fast' });
   }
 
   const focusFirst = () => (pop.querySelector('.send-picker input') ?? pop.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
@@ -116,10 +117,10 @@ export function setupSendMenu({ send, more, pop, veil, narrow, context, environm
     align: 'right', width: 290,
     when: () => !narrow.matches && context().available,
     onShow: () => {
-      veil.hidden = !narrow.matches;
+      setShownOnChange(veil, narrow.matches, { kind: 'fast' });
       environment().then((e) => { env = e; update(); }).catch(() => {});
     },
-    onHide: () => { veil.hidden = true; view = 'menu'; },
+    onHide: () => { setShownOnChange(veil, false, { kind: 'fast' }); view = 'menu'; },
     render: () => {
       pop.replaceChildren();
       pop.classList.toggle('sheet', narrow.matches);

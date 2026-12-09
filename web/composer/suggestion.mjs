@@ -11,6 +11,8 @@
 // - 出るときは 240ms で薄く出る（動きを減らす設定では即座に）
 // 候補を会話ごとに持つのは呼び出し側（web/client.mjs）。ここは 1 つの欄の表示とキーだけ。
 import { el, icon } from '../dom.mjs';
+import { hide } from '../motion.mjs';
+import { setShownOnChange } from '../ui/shown-state.mjs';
 
 const ACCEPT_ICON = 'M4 12h12M11 7l5 5-5 5M20 5v14';
 const FADE_MS = 120;
@@ -48,13 +50,15 @@ export function createSuggestion({ prompt, box, t, touch = () => false, enabled,
   take.append(icon(ACCEPT_ICON));
   take.addEventListener('mousedown', (e) => e.preventDefault());
   take.onclick = () => { if (visible) use(); };
+  hide(take); // まだ文書に付いていないので、動かさずにその場で隠すだけ
   prompt.insertAdjacentElement('afterend', ghost);
   ghost.insertAdjacentElement('afterend', take);
 
   const empty = () => !String(prompt.value ?? '').length;
   // 欄が使えない（自分か祖先が inert）。覆った面の上にボタンだけが残らないように見る
   const covered = () => Boolean(prompt.closest('[inert]'));
-  const syncTake = () => { take.hidden = !visible || !touch() || covered(); };
+  const showTake = (on) => setShownOnChange(take, on, { kind: 'fast' });
+  const syncTake = () => { showTake(visible && touch() && !covered()); };
 
   function place() {
     ghost.style.top = `${prompt.offsetTop}px`;
@@ -70,12 +74,12 @@ export function createSuggestion({ prompt, box, t, touch = () => false, enabled,
     ghost.classList.remove('out');
     if (next) {
       body.textContent = text;
-      key.hidden = touchMode;
+      setShownOnChange(key, !touchMode, { kind: 'fast' });
       ghost.classList.toggle('touch', touchMode);
       place();
       if (!visible) { ghost.classList.remove('on'); requestAnimationFrame(() => requestAnimationFrame(() => { if (visible) ghost.classList.add('on'); })); }
       ghost.hidden = false;
-      take.hidden = !touchMode || covered();
+      showTake(touchMode && !covered());
       prompt.dataset.ghost = touchMode ? 'touch' : '1';
       prompt.style.minHeight = `${ghost.offsetHeight}px`;
       prompt.setAttribute('aria-description', describe(text));
@@ -83,7 +87,7 @@ export function createSuggestion({ prompt, box, t, touch = () => false, enabled,
       // Esc で消す: 字は 120ms で薄れてから隠す（その間も欄の高さは保つ）
       ghost.classList.add('out');
       ghost.classList.remove('on');
-      take.hidden = true;
+      showTake(false);
       prompt.removeAttribute('aria-description');
       fadeTimer = setTimeout(() => {
         ghost.classList.remove('out');
@@ -94,7 +98,7 @@ export function createSuggestion({ prompt, box, t, touch = () => false, enabled,
     } else {
       ghost.hidden = true;
       ghost.classList.remove('on');
-      take.hidden = true;
+      showTake(false);
       delete prompt.dataset.ghost;
       prompt.style.minHeight = '';
       prompt.removeAttribute('aria-description');
@@ -121,7 +125,6 @@ export function createSuggestion({ prompt, box, t, touch = () => false, enabled,
   }
 
   ghost.hidden = true;
-  take.hidden = true;
   // 位置は出した瞬間の 1 回では決まらない: 欄の上の行（↑ の呼び出しの行など）が 240ms で開閉する間も欄は動くので、
   // 箱の大きさが変わるたびと、箱の中の動きが終わったときに測り直す
   const replace = () => { if (visible) { place(); prompt.style.minHeight = `${ghost.offsetHeight}px`; } };

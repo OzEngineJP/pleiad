@@ -1,23 +1,17 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 310,
+  "total": 221,
   "byKind": {
-    "hidden": 276,
+    "hidden": 190,
     "display": 7,
-    "dialog": 6,
+    "dialog": 4,
     "animate": 11,
-    "reduced": 7,
+    "reduced": 6,
     "literal": 3
   },
   "files": {
     "web/address-bar.mjs": {
       "hidden": 8
-    },
-    "web/attach-menu.mjs": {
-      "hidden": 2
-    },
-    "web/attachment-list.mjs": {
-      "dialog": 2
     },
     "web/browser-tree.mjs": {
       "hidden": 2
@@ -78,35 +72,11 @@
     "web/channels/thread.mjs": {
       "hidden": 5
     },
-    "web/composer-controls.mjs": {
-      "hidden": 7
-    },
-    "web/composer-wait.mjs": {
-      "hidden": 5
-    },
-    "web/composer/attachments.mjs": {
-      "hidden": 1
-    },
-    "web/composer/main-composer.mjs": {
-      "hidden": 2
-    },
-    "web/composer/recall.mjs": {
-      "hidden": 9
-    },
-    "web/composer/ref-preview.mjs": {
-      "reduced": 1
-    },
     "web/composer/suggestion.mjs": {
-      "hidden": 10
+      "hidden": 4
     },
     "web/composer/work-composer.mjs": {
-      "hidden": 18
-    },
-    "web/context-strip.mjs": {
-      "hidden": 5
-    },
-    "web/emoji-picker.mjs": {
-      "hidden": 3
+      "hidden": 1
     },
     "web/file-actions.mjs": {
       "hidden": 1
@@ -120,9 +90,6 @@
     "web/history-approval-cards.mjs": {
       "hidden": 3
     },
-    "web/interrupt.mjs": {
-      "hidden": 3
-    },
     "web/modal-title-bar.mjs": {
       "dialog": 1,
       "reduced": 1
@@ -130,15 +97,9 @@
     "web/onboarding.mjs": {
       "hidden": 5
     },
-    "web/outbox.mjs": {
-      "hidden": 3
-    },
     "web/panel-handoff.mjs": {
       "hidden": 4,
       "display": 1
-    },
-    "web/phone-input.mjs": {
-      "hidden": 14
     },
     "web/remote/browser-loader.mjs": {
       "hidden": 2
@@ -152,9 +113,6 @@
     "web/running-tools.mjs": {
       "animate": 1
     },
-    "web/send-menu.mjs": {
-      "hidden": 4
-    },
     "web/session-todo-tabs.mjs": {
       "hidden": 8,
       "display": 1
@@ -164,9 +122,6 @@
       "display": 1,
       "literal": 1
     },
-    "web/shell-composer.mjs": {
-      "hidden": 2
-    },
     "web/side-panel.mjs": {
       "hidden": 1
     },
@@ -175,9 +130,6 @@
     },
     "web/sidebar-drawer.mjs": {
       "hidden": 1
-    },
-    "web/slash-skills.mjs": {
-      "hidden": 3
     },
     "web/tab-strip.mjs": {
       "display": 2

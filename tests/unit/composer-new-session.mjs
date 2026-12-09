@@ -10,6 +10,7 @@
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import vm from 'node:vm';
+import { setShownOnChange } from '../../web/ui/shown-state.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { cutFunction, openBridge, readWeb } from '../lib/cut-source.mjs';
 import { markdownToDoc, docToMarkdown, snapshotEditing, restoreEditing, backspaceAtStart, caret } from '../../web/md-doc.mjs';
@@ -126,7 +127,7 @@ export default async function (t) {
     channelsUi: { tab: 'chats', onEvent: () => false }, viewAddress: { note: () => {} },
     state, $, cmd, refresh, performance, transport, createConversationDelivery, createConversationWrites,
     // 中断と再開の表示（web/interrupt.mjs の syncStopAndResume が引く持ち物）
-    dependencies: { $, syncWorkStop: noop },
+    dependencies: { $, syncWorkStop: noop }, setShownOnChange,
     // 中断の確かめ（createInterrupt の中の変数）。このテストは中断を押さないので、出していない状態
     abortConfirm: null, askedSession: null,
     mainView: { syncOutboxRows: noop }, capsOf: () => ({}), endpointOf: () => "",

@@ -7,6 +7,7 @@
 // - どちらの形でも頭の行に「文として送る」（`!` で始まる文としてふつうに送る）
 // DOM は受け取った要素だけを触る。走らせる・送るのは client.mjs（submit と onAsText）。
 import { el, icon } from './dom.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 const PROMPT_ICON = 'M4 17l6-5-6-5M12 19h8';
 const WARN_ICON = 'M12 4l9 16H3zM12 10v4M12 17v.5';
@@ -29,13 +30,18 @@ export function createShellComposer({ box, prompt, head, send, t, availability, 
   let savedPlaceholder = null;
   const sendTitle = { title: null, label: null };
 
+  const clearHead = () => head.replaceChildren();
   function paintHead() {
-    head.replaceChildren();
     // 光らせた印は残さない（隠した頭の行をまた出したときに、もう一度光ってしまう）
     head.classList.remove('flash');
     head.classList.toggle('unavail', mode === 'blocked');
-    if (!mode) { head.hidden = true; return; }
-    head.hidden = false;
+    if (!mode) {
+      // 薄くなる間は中身を残す（空の行が薄れて見えないように）。隠れてから空にする
+      setShownOnChange(head, false, { kind: 'fast' }).then(() => { if (!mode) clearHead(); });
+      return;
+    }
+    clearHead();
+    setShownOnChange(head, true, { kind: 'fast' });
     const asText = el('button', 'btn as-text', t('chat.shell.asText'));
     asText.type = 'button';
     asText.title = t('chat.shell.asTextTitle');
