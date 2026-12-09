@@ -526,11 +526,12 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
     },
 
     /** 忘れる（墓石を残す）。無い id は null。tombstone: false は夜の整理の自動の消去用（墓石を残さない。記録の entry は残すので unforget では戻せる）。使った時刻の記録も消す */
-    forget: ({ id, by, via, tombstone = true, reason }) => serial(async () => {
+    forget: ({ id, by, via, tombstone = true, reason, ifCurrent }) => serial(async () => {
       await ensureReady(); await syncNow();
       for (const [layer, list] of cache) {
         const old = list.find((e) => e.id === id);
         if (!old) continue;
+        if (ifCurrent && !ifCurrent(publicEntry(old))) return null;   // 直列化の中で今の行と比べる（呼び出し側が読んだ後に直された行は消さない）
         cache.set(layer, list.filter((e) => e !== old));
         await writeLayer(layer);
         const fp = fingerprintOf(old.text);

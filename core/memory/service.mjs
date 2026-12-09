@@ -336,7 +336,8 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       return entry;
     },
 
-    async edit({ id, text, why, sources, kind, weight, status, tier, workspace, use, org, expires, ref, scene } = {}, author, ctx = {}) {
+    /** ifUnchanged（{ updatedAt, text }）を渡すと、直列化の中で今の行がその版のままのときだけ直す（読んだ後に人が直した行を上書きしないため。違えば MEMORY_NOT_FOUND） */
+    async edit({ id, text, why, sources, kind, weight, status, tier, workspace, use, org, expires, ref, scene, ifUnchanged } = {}, author, ctx = {}) {
       await catchUp();
       const old = store.get(id);
       if (!old) throw notFound(id);
@@ -360,6 +361,12 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       // bot 自身の発言だけを根拠にした記憶を、ふるまいの決まり（fact 以外）に付け替えるには、人の発言の根拠が要る（承認なしの決まりを人を通さずに作る抜け道を塞ぐ）
       if (!human && aiGrounded(old.sources) && !proven.humanQuotes.length
         && ((!fact && useAfter !== undefined) || placement.tier === 'always' || placement.tier === 'workspace')) throw new MemoryError('MEMORY_SOURCE', 'noHuman');
+      // 始めに渡る段（always・workspace）の本文を AI が変えるときは、段が変わらなくても人の発言の根拠が要る
+      // （fact にして自分の発言だけを根拠に書き換えた本文が、会話の始めに渡り続ける抜け道を塞ぐ）
+      if (!human && clean !== undefined && clean !== old.text && !proven.humanQuotes.length) {
+        const tierAfter = placement.tier ?? old.tier;
+        if (tierAfter === 'always' || tierAfter === 'workspace') throw new MemoryError('MEMORY_SOURCE', 'noHuman');
+      }
       if (clean !== undefined && clean !== old.text) {
         const fp = fingerprintOf(clean);
         if (store.entries(old.layer).some((e) => e.id !== id && fingerprintOf(e.text) === fp)) throw new MemoryError('MEMORY_REJECTED', 'duplicate');
@@ -371,7 +378,8 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const others = [clean, note, kind, cappedWeight, status].some((v) => v !== undefined) || proven.sources.length > 0;
       if ((placing || Object.keys(labels).length) && !others && !Object.keys(placement).length && !Object.keys(changedLabels).length) return old;
       const done = await store.edit({ id, text: clean, why: note, sources: proven.sources.length ? proven.sources : undefined, by: author, via: ctx.sessionId,
-        kind, weight: cappedWeight, status, runId: ctx.runId, reason: note, ...placement, ...changedLabels });
+        kind, weight: cappedWeight, status, runId: ctx.runId, reason: note, ...placement, ...changedLabels,
+        ...(ifUnchanged ? { ifCurrent: (row) => row.updatedAt === ifUnchanged.updatedAt && row.text === ifUnchanged.text } : {}) });
       if (!done) throw notFound(id);
       announce(done.entry.layer);
       return done.entry;
@@ -425,15 +433,20 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
 
     /**
      * 夜の整理の自動の消去。墓石を残さず（人が忘れさせたときだけ残す）、変更記録の entry は残すので unforget で戻せる。
-     * ids は消す記憶の id。reason は記録に残す理由（overturned / expired / unused）。消した記憶の { id, layer, reason } を返す
+     * ids は消す記憶の id か、判断したときの版 { id, updatedAt, text }。reason は記録に残す理由（overturned / expired / unused）。消した記憶の { id, layer, reason } を返す。
+     * 消す直前（store の直列化の中）に今の行を見て、人が書いた行になっていたら消さない。版を渡したときは、その版から変わっていても消さない
+     * （AI の判断を待つ間に人が直した本文を、古い本文への判断で消さないため）
      */
     async forgetAuto({ ids = [], reason } = {}) {
       await catchUp();
       const out = [];
-      for (const id of ids) {
+      for (const target of ids) {
+        const { id, updatedAt, text } = typeof target === 'string' ? { id: target } : target;
         const layer = store.get(id)?.layer;
         if (!layer) continue;
-        const done = await withLayer(layer, () => store.forget({ id, by: { kind: 'system' }, tombstone: false, reason }));
+        const ifCurrent = (row) => !(row.by?.kind === 'human' || row.origBy?.kind === 'human')
+          && (updatedAt === undefined || row.updatedAt === updatedAt) && (text === undefined || row.text === text);
+        const done = await withLayer(layer, () => store.forget({ id, by: { kind: 'system' }, tombstone: false, reason, ifCurrent }));
         if (!done) continue;
         announce(layer);
         out.push({ id, layer, reason });
@@ -455,8 +468,8 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       for (const layer of layers) {
         for (const entry of store.entries(layer)) {
           const human = entry.by?.kind === 'human' || entry.origBy?.kind === 'human';
-          if (pastDue(entry, at)) { if (human) kept++; else forget.push({ id: entry.id, layer, reason: 'expired' }); continue; }
-          if (!human && entry.kind !== 'promise' && isForgettable(entry, at, { recalledAt: Math.max(used.get(entry.id) ?? 0, since) })) forget.push({ id: entry.id, layer, reason: 'unused' });
+          if (pastDue(entry, at)) { if (human) kept++; else forget.push({ id: entry.id, layer, reason: 'expired', updatedAt: entry.updatedAt, text: entry.text }); continue; }
+          if (!human && entry.kind !== 'promise' && isForgettable(entry, at, { recalledAt: Math.max(used.get(entry.id) ?? 0, since) })) forget.push({ id: entry.id, layer, reason: 'unused', updatedAt: entry.updatedAt, text: entry.text });
         }
       }
       return { forget, kept };

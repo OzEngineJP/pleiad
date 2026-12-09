@@ -923,8 +923,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
   }
 
   const isHumanEntry = (entry) => entry.by?.kind === 'human' || entry.origBy?.kind === 'human';
-  /** 見直す記憶: 使い道のラベルがまだ無く、約束でなく、夜の整理が ON の bot の層のもの（learnBots が無い＝試験が渡した設定のときは bot では絞らない） */
-  const reviewable = (entry, learnBots) => !entry.use && entry.kind !== 'promise' && (!learnBots || learnBots.has(entry.layer));
+  /** 見直す記憶: 使い道のラベルがまだ無く、約束でなく、保存だけ（archive。AI へ渡さないと決めたもの）でなく、夜の整理が ON の bot の層のもの（learnBots が無い＝試験が渡した設定のときは bot では絞らない） */
+  const reviewable = (entry, learnBots) => !entry.use && entry.kind !== 'promise' && entry.tier !== 'archive' && (!learnBots || learnBots.has(entry.layer));
+  /** その bot（記憶の層）の夜の整理が、今も ON か。世代（gen）は動いている bot の since の最大値なので、別の bot を ON のまま 1 つの bot だけ OFF にしても世代は変わらない。
+   *  消す・書き直す直前にこれを読み直す（learnBots が無い＝試験が渡した設定のときは bot では絞らない） */
+  const layerStillOn = async (layer) => { const { learnBots } = await readPrefs(); return !learnBots || learnBots.has(layer); };
   /** 見直しの返りに付けるラベル（ラベルの形はコードが決める。仕様の記憶は使い道 fact と、決めた会話への ref を付ける） */
   function labelsOf(entry, answer) {
     const use = answer.spec ? 'fact' : answer.use;
@@ -944,9 +947,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const author = { kind: 'bot', botId: LEARNER_ID };
     const human = isHumanEntry(entry);
     const out = { ok: false, deleted: false, rewritten: false, replaced: false, tier: null, unknown: false, use: null };
+    // AI へ送ったときの版。答えを待つ間に人が直した行は、古い本文への判断で消さず・書き換えない（消す・直すときに今の行と比べる）
+    let sent = { updatedAt: entry.updatedAt, text: entry.text };
     if (answer.drop && !human) {
       if (!(await mayContinue())) return out;
-      const gone = await memory.forgetAuto({ ids: [entry.id], reason: 'expired' });
+      const gone = await memory.forgetAuto({ ids: [{ id: entry.id, ...sent }], reason: 'expired' });
       if (gone.length) { deleted.add(entry.id); return { ...out, ok: true, deleted: true }; }
       return out;
     }
@@ -955,7 +960,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       // 覆す側が同じ層にあり・自分も消される側でなく・新しい（古い方だけを消す）ときだけ
       if (other && other.layer === entry.layer && !deleted.has(other.id) && (other.at ?? 0) >= (entry.at ?? 0)) {
         if (!(await mayContinue())) return out;
-        const gone = await memory.forgetAuto({ ids: [entry.id], reason: 'overturned' });
+        const gone = await memory.forgetAuto({ ids: [{ id: entry.id, ...sent }], reason: 'overturned' });
         if (gone.length) { deleted.add(entry.id); return { ...out, ok: true, deleted: true }; }
       }
     }
@@ -966,11 +971,15 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const sources = (entry.sources ?? []).slice(0, 8);
     let labeled = false;
     if (!human && effectiveAnswer.body && effectiveAnswer.body !== entry.text) {
-      try { await memory.edit({ id: entry.id, text: effectiveAnswer.body, sources, ...labels }, author, ctx); labeled = out.rewritten = true; }
-      catch (e) { if (!(e instanceof MemoryError)) throw e; log('review rewrite rejected:', e.code ?? e.message); }   // 出どころの会話が無い・引用が合わないときは、ラベルだけにする
+      try {
+        const written = await memory.edit({ id: entry.id, text: effectiveAnswer.body, sources, ...labels, ifUnchanged: sent }, author, ctx);
+        labeled = out.rewritten = true;
+        sent = { updatedAt: written.updatedAt, text: written.text };
+      }
+      catch (e) { if (!(e instanceof MemoryError)) throw e; log('review rewrite rejected:', e.code ?? e.message); }   // 出どころの会話が無い・引用が合わないときは、ラベルだけにする。人が直した後なら、ラベルも付けず飛ばす
     }
     for (const patch of labeled ? [] : [labels, { use: labels.use, ...(labels.org ? { org: labels.org } : {}) }]) {
-      try { await memory.edit({ id: entry.id, ...patch }, author, ctx); labeled = true; break; }
+      try { await memory.edit({ id: entry.id, ...patch, ifUnchanged: sent }, author, ctx); labeled = true; break; }
       catch (e) { if (!(e instanceof MemoryError)) throw e; log('review label rejected:', e.code ?? e.message); }
     }
     if (!labeled) return out;
@@ -979,12 +988,16 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const tier = tierOfUse(labels.use, { hasWorkspace: Boolean(place) });
     if (entry.tier !== 'archive' && await mayContinue()) {
       try {
-        const done = await memory.place({ id: entry.id, tier, workspace: tier === 'workspace' ? place : (entry.workspace ?? null),
+        // 「いつも」は作業場所を持たない（作業場所付きの always は会話の始めにも差分にも渡らず、関係する記憶でも rule は外すので、どこへも届かない）。
+        // 外す前の作業場所は、place の変更記録（from）に残り、取り消しで戻る
+        const done = await memory.place({ id: entry.id, tier, workspace: tier === 'workspace' ? place : tier === 'always' ? null : (entry.workspace ?? null),
           reason: effectiveAnswer.reason || labels.use, migration, runId, expect: { tier: entry.tier ?? null, workspace: entry.workspace ?? null }, unlessHumanPlaced: Boolean(entry.tier) });
         if (done.placed) { out.tier = tier; out.unknown = labels.use === 'scene' && tier !== 'workspace'; }
       } catch (e) { if (!(e instanceof MemoryError)) throw e; log('review place rejected:', e.code ?? e.message); }
     }
     if (human && effectiveAnswer.body && effectiveAnswer.body !== entry.text && await mayContinue()) {
+      const current = await memory.get({ id: entry.id });
+      if (!current || current.updatedAt !== sent.updatedAt || current.text !== sent.text) return out;   // 待つ間に人が直した・消した行の、古い本文からの置き換えは足さない
       try {
         await memory.write({ layer: entry.layer, text: effectiveAnswer.body, why: entry.why, sources, ...(entry.kind ? { kind: entry.kind } : {}), ...labels,
           ...(tier === 'workspace' && place ? { workspace: place } : {}) }, author, ctx);
@@ -1011,11 +1024,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     const attempted = new Set();      // この晩に問い合わせた id（答えが無かった・失敗した記憶を、同じ晩に何度も送らない）
     const workspaceFor = placeResolver().ofEntry;
     let streak = 0, reviewed = 0;
-    const learnBots = prefs.learnBots ?? null;
+    let learnBots = prefs.learnBots ?? null;
     try {
       await memory.archiveLegacyPromises();   // 先に既存の約束の保存段を整理する（何度行っても同じ）
       for (let bundle = 0; bundle < SORT_NIGHT_BATCHES; bundle++) {
         if (!(await mayContinue())) break;
+        learnBots = (await readPrefs()).learnBots ?? null;   // 束ごとに、今 ON の bot を読み直す（実行の途中で OFF にした bot の層を送らない）
         const waiting = (await memory.list()).filter((e) => reviewable(e, learnBots) && !attempted.has(e.id)).sort(sortOrder);
         // 見直しは bot（記憶の層）ごとに送る。層を混ぜると、別の bot の記憶をその bot に決めた接続先へ渡すことになる
         const chunk = waiting.length ? waiting.filter((e) => e.layer === waiting[0].layer).slice(0, SORT_BATCH_ITEMS) : [];
@@ -1034,10 +1048,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         const layer = chunk[0].layer;
         const sortPrefs = learnBots ? { ...prefs, memoryLearnBackend: learnBots.get(layer)?.backend ?? '' } : prefs;
         const owner = learnBots && !ask ? await bots.get({ botId: layer }).catch(() => null) : null;
+        // この束の層（bot）の整理が今も ON か。世代はほかの bot の since の最大値でも保たれるので、世代だけでは 1 つの bot の OFF を拾えない
+        const mayBundle = async () => await mayContinue() && await layerStillOn(layer);
         let answers;
-        try { answers = await askSort(batch, sortPrefs, mayContinue, owner); }
+        try { answers = await askSort(batch, sortPrefs, mayBundle, owner); }
         catch (e) {
-          if (e?.stopped) break;
+          if (e?.stopped) { if (await mayContinue()) continue; break; }   // この bot だけ OFF にされたなら次の束（ほかの bot）へ。全体が止まったなら終える
           log('sort batch failed:', String(e?.message ?? e).slice(0, ERROR_MAX));
           streak++;
           persist({ failures: record.failures + 1, ...(streak >= SORT_FAILED_STREAK ? { status: 'failed' } : {}) });
@@ -1047,6 +1063,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         }
         streak = 0;
         if (!(await mayContinue())) break;   // 返りを待つ間に OFF・世代替わりがあれば書かない（止め方は夜の整理のスイッチ 1 つ）
+        if (!(await layerStillOn(layer))) continue;   // この bot だけ OFF にされたなら、この束は書かず、ほかの bot の束へ進む
         // 画面の内訳の形（always / workspace / archive）は変えない: rule → always・scene → workspace・fact と dated → archive の欄に数える
         const tiers = { ...record.tiers };
         const tally = { rule: 'always', scene: 'workspace', fact: 'archive', dated: 'archive' };
@@ -1056,9 +1073,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
         for (const item of batch) {
           const answer = answers.answers.get(item.id);
           if (!answer) continue;
-          if (!(await mayContinue())) break;
+          if (!(await mayBundle())) break;
           const entry = entries.get(item.id);
-          const done = await reviewOne({ entry, answer, place: places.get(item.id), entries, deleted, migration, runId, ctx, mayContinue });
+          const done = await reviewOne({ entry, answer, place: places.get(item.id), entries, deleted, migration, runId, ctx, mayContinue: mayBundle });
           if (!done.ok) { left++; continue; }
           reviewed++;
           if (done.deleted) { removed++; continue; }
@@ -1089,9 +1106,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const { forget } = await memory.forgettable({ layers });
       let forgotten = 0;
       for (const reason of ['expired', 'unused']) {
-        const ids = forget.filter((f) => f.reason === reason).map((f) => f.id);
-        if (!ids.length || !(await mayWrite(gen))) continue;
-        forgotten += (await memory.forgetAuto({ ids, reason })).length;
+        // bot（層）ごとに、消す直前にその bot の整理が今も ON かを確かめる。判断した版（updatedAt・text）も渡し、掃除の間に直された行は消さない
+        for (const layer of new Set(forget.filter((f) => f.reason === reason).map((f) => f.layer))) {
+          const ids = forget.filter((f) => f.reason === reason && f.layer === layer).map(({ id, updatedAt, text }) => ({ id, updatedAt, text }));
+          if (!(await mayWrite(gen)) || !(await layerStillOn(layer))) continue;
+          forgotten += (await memory.forgetAuto({ ids, reason })).length;
+        }
       }
       return forgotten;
     } catch (e) {

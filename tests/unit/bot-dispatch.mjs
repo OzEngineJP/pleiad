@@ -265,6 +265,20 @@ export default async function (t) {
         await w.d.turnExtras(w.turn);
         t.ok('cwd がどこにも無い会話は null（作業場所なし）', w.memoryCalls.at(-1)?.cwd === null);
       }
+      // 関係する記憶の検索に渡す本文: 会話の画面から人が書いたターンは、そのターンの本文。内部のターン・代理送信・引き継ぎ・再開の続きは空
+      {
+        const w = world('none');
+        const textOf = async (turn) => { await w.d.turnExtras({ ...w.turn, ...turn }); return w.memoryCalls.at(-1)?.text; };
+        t.ok('会話の画面から人が書いたターンは、その本文を渡す（人の投稿の配送が無くても関係する記憶が付く）',
+          await textOf({ userInitiated: true, stream: { user: { role: 'user', text: 'ACME の動画はどこ？' } } }) === 'ACME の動画はどこ？');
+        t.ok('Pleiad の内部のターン（userInitiated: false）は空', await textOf({ userInitiated: false, stream: { user: { role: 'user', text: '内部の知らせ' } } }) === '');
+        const relayed = [];
+        for (const mark of [{ sentBy: { kind: 'agent' } }, { sentByHandoff: true }, { sentByResume: true }]) {
+          relayed.push(await textOf({ userInitiated: true, stream: { user: { role: 'user', text: '代理の本文', ...mark } } }));
+        }
+        t.ok('代理送信（sentBy）・引き継ぎ・再開の続きは空', relayed.every((text) => text === ''), JSON.stringify(relayed));
+        t.ok('本文の無いターンは空', await textOf({ userInitiated: true, stream: {} }) === '');
+      }
       // チャンネルの「ここでの決まり」（memo）: 受け取っていない・変わった・取り直し（圧縮）のときだけ、末尾の文脈の包みで渡す。指示ではなく材料として包む
       {
         const w = world('none', { memoryNotes: ['<pleiad-memory-core>核</pleiad-memory-core>', '<pleiad-turn-context>末尾</pleiad-turn-context>'] });

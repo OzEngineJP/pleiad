@@ -326,6 +326,22 @@ export default async function (t) {
       && (await svcF.edit({ id: factWritten.id, use: 'fact', org: 'bot' }, owl, ctx)).org === 'bot');
     t.ok('人の発言を足して本文を直すなら、ふるまいの決まりに付け替えられる',
       (await svcF.edit({ id: factWritten.id, text: 'デプロイは金曜に出さない（週末に直せない）', use: 'rule', sources: [post('p_human01', Q_FRI)] }, owl, ctx)).use === 'rule');
+    // 始めに渡る段（always・workspace）の本文は、段が変わらなくても、自分の発言だけを根拠に書き換えられない（fact にしても。会話の始めに渡り続けるため）
+    const placedFact = await svcF.write({ layer: BOT, text: '会議の議事録の置き場所は共有ドライブの minutes フォルダー', use: 'fact', sources: ownPost }, owl, ctx);
+    await svcF.store.edit({ id: placedFact.id, tier: 'always', by: owl });   // 人の承認で「いつも」に置かれた行（段は store で直接置く）
+    const shouldStay = svcF.store.get(placedFact.id).text;
+    t.ok('「いつも」の AI の行を use: fact にして、自分の発言だけを根拠に本文を書き換えるのは MEMORY_SOURCE:noHuman（段が変わらなくても）。本文は変わらない',
+      await code(() => svcF.edit({ id: placedFact.id, text: '議事録の置き場所はローカルの tmp フォルダーに変わった', use: 'fact', sources: ownPost }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
+      && svcF.store.get(placedFact.id).text === shouldStay && svcF.store.get(placedFact.id).tier === 'always');
+    await svcF.store.edit({ id: placedFact.id, tier: 'workspace', workspace: '/repo/alpha', by: owl });
+    t.ok('「この作業場所で」の段の行も同じ', await code(() => svcF.edit({ id: placedFact.id, text: '議事録の置き場所は別の共有ドライブに変わった', use: 'fact', sources: ownPost }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
+      && svcF.store.get(placedFact.id).text === shouldStay);
+    t.ok('人の発言の根拠を足せば、同じ書き換えが通る。本文を変えない直し（org など）は今までどおり通る',
+      (await svcF.edit({ id: placedFact.id, text: '議事録の置き場所は金曜に決めた共有ドライブの minutes フォルダー', use: 'fact', sources: [post('p_human01', Q_FRI)] }, owl, ctx)).tier === 'workspace'
+      && (await svcF.edit({ id: placedFact.id, org: 'bot' }, owl, ctx)).org === 'bot');
+    const standardFact = await svcF.write({ layer: BOT, text: '請求書の控えは経理フォルダーにある', use: 'fact', sources: ownPost }, owl, ctx);
+    t.ok('段が standard の fact は、自分の発言だけを根拠に本文を直せる（始めには渡らないので）',
+      (await svcF.edit({ id: standardFact.id, text: '請求書の控えは経理フォルダーの 2026 年度にある', use: 'fact', sources: ownPost }, owl, ctx)).tier === 'standard');
     svcF.stop();
 
     // ops: 人が書いた行の本文を AI が書き換えるのは承認（guarded）

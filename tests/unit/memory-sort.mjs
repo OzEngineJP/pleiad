@@ -376,6 +376,71 @@ export default async function (t) {
     t.ok('drop: true の人の行は、期日を過ぎても自動では消さず kept に数える', !forgettable.forget.some((x) => x.id === dropHuman.id) && forgettable.kept >= 2, JSON.stringify(forgettable));
     t.ok('見直した数・消した数が結果に残る（掃除で消した 1 件 = 期日が過ぎた行。覆された古い方は見直しの中で消す）', runF.sorted >= 7 && runF.forgotten === 1, JSON.stringify(runF));
 
+    // ---- 見直しの安全: 待つ間に人が直した行は消さない・直さない／1 つの bot だけ OFF にされたらその層は消さない・書かない／always は作業場所を外す／保存だけは送らない
+    const OWL = 'b_owl12345', FOX = 'b_fox12345';
+    const OTHER_BOT = { kind: 'bot', botId: 'b_other1234' };
+    const gone = { current: null };
+    const g = await fixture('guard', { call: async (req) => {
+      const batch = batchOf(req.prompt);
+      gone.prompt = (gone.prompt ?? '') + req.prompt;
+      const idOf = (word) => batch.find((i) => i.body.includes(word))?.id;
+      if (gone.current) { const edit = gone.current; gone.current = null; await edit(); }   // 返りを待つ間（AI が考えている間）に、人・別の書き手が行を直す
+      const items = batch.flatMap((i) => {
+        const b = i.body;
+        if (b.includes('DROPME')) return [{ id: i.id, use: 'dated', org: 'bot', drop: true, reason: 'drop' }];
+        if (b.includes('OLDER')) return [{ id: i.id, use: 'rule', org: 'bot', overturned: idOf('NEWER'), reason: 'overturned' }];
+        if (b.includes('NEWER') || b.includes('LABELME') || b.includes('PLACEME') || b.includes('EDITEDLATER')) return [{ id: i.id, use: 'rule', org: 'bot', reason: 'rule' }];
+        return [];
+      });
+      return { text: JSON.stringify({ items }), usage: null, callId: 'guard' };
+    } });
+    const dropMe = await add(g.memory, 'DROPME 期日の切れた件', { by: BOT_AUTHOR });
+    const olderG = await add(g.memory, 'OLDER デプロイは木曜に出す', { by: BOT_AUTHOR });
+    const newerLine = await add(g.memory, 'NEWER デプロイは金曜に出さない', { by: BOT_AUTHOR });
+    const labelMe = await add(g.memory, 'LABELME 見出しは短くする', { by: BOT_AUTHOR });
+    const editedLater = await add(g.memory, 'EDITEDLATER 返事は短くする', { by: BOT_AUTHOR });
+    const placeMe = await add(g.memory, 'PLACEME alpha のテストは先に書く', { by: BOT_AUTHOR, tier: 'standard', workspace: '/repo/alpha' });
+    const archiveOnly = await add(g.memory, 'ARCHIVEONLY 保存だけの古い記憶', { by: BOT_AUTHOR, tier: 'archive' });
+    t.ok('保存だけ（archive）の行は、見直す数（untiered）に数えない', (await g.learner.sortStatus()).untiered === 6, JSON.stringify(await g.learner.sortStatus()));
+    gone.current = async () => {
+      await g.memory.store.edit({ id: dropMe.id, text: 'DROPME 人が直した大事な本文', by: HUMAN });
+      await g.memory.store.edit({ id: olderG.id, text: 'OLDER 別の書き手が直した本文', by: OTHER_BOT });
+      await g.memory.store.edit({ id: editedLater.id, text: 'EDITEDLATER 別の書き手が直した本文', by: OTHER_BOT });
+    };
+    await g.learner.learnNow();
+    const afterG = await g.memory.list({});
+    const gEntry = (id) => afterG.find((e) => e.id === id);
+    t.ok('見直しの返りを待つ間に人が直した行は、古い本文への drop の判断で消さない（人の本文のまま）', gEntry(dropMe.id)?.text === 'DROPME 人が直した大事な本文' && gEntry(dropMe.id)?.by.kind === 'human', JSON.stringify(gEntry(dropMe.id)));
+    t.ok('待つ間に別の書き手が直した行も、覆された扱いの判断で消さない（古い版への判断だから）', gEntry(olderG.id)?.text === 'OLDER 別の書き手が直した本文');
+    t.ok('待つ間に直された行には、ラベルも付けない（古い本文への判断を載せない）', gEntry(editedLater.id)?.text === 'EDITEDLATER 別の書き手が直した本文' && !gEntry(editedLater.id)?.use);
+    t.ok('直されなかった行は、いつもどおりラベルが付く', gEntry(labelMe.id)?.use === 'rule' && gEntry(labelMe.id)?.tier === 'always' && gEntry(newerLine.id)?.use === 'rule');
+    t.ok('保存だけの行は AI へ送らない（プロンプトに本文が無く、段も変わらない）', !gone.prompt.includes('ARCHIVEONLY') && gEntry(archiveOnly.id)?.tier === 'archive' && !gEntry(archiveOnly.id)?.use);
+    const placedG = gEntry(placeMe.id);
+    t.ok('作業場所の付いた行が rule になったら、段は always で作業場所は外れる（作業場所付きの always はどこへも渡らない）', placedG?.use === 'rule' && placedG.tier === 'always' && !placedG.workspace, JSON.stringify(placedG));
+    await g.learner.sortUndo();
+    const restoredPlace = await byId(g.memory, placeMe.id);
+    t.ok('取り消すと、外した作業場所と元の段が戻る', restoredPlace?.tier === 'standard' && restoredPlace.workspace === '/repo/alpha', JSON.stringify(restoredPlace));
+
+    // 1 つの bot だけ OFF: 世代は ON のままの bot の since で保たれるので、世代では拾えない。層ごとに今 ON かを読み直す
+    const lo = await fixture('layer-off', { prefs: { learnBots: new Map([[OWL, { backend: '' }], [FOX, { backend: '' }]]) },
+      call: async (req) => {
+        const batch = batchOf(req.prompt);
+        const layerOff = batch[0].body.includes('owl') ? OWL : FOX;
+        if (lo.calls.length === 1) lo.prefs.learnBots.delete(layerOff);   // 1 束目の返りを待つ間に、その bot だけ OFF にする
+        return { text: JSON.stringify({ items: batch.map((i) => (lo.calls.length === 1 ? { id: i.id, use: 'dated', org: 'bot', drop: true, reason: 'drop' } : { id: i.id, use: 'rule', org: 'bot', reason: 'rule' })) }), usage: null, callId: `off-${lo.calls.length}` };
+      } });
+    const snapshot = lo.host.store.getPrefs;
+    lo.host.store.getPrefs = async () => { const p = await snapshot(); return { ...p, learnBots: new Map(p.learnBots) }; };   // 実行の途中で prefs が変わったのが読み直しで見えるように、呼ぶたびの写しを返す
+    const mk = (layer, text, extra = {}) => add(lo.memory, text, { by: BOT_AUTHOR, layer, ...extra });
+    const owlSort = await mk(OWL, 'SORTME owl の件'), foxSort = await mk(FOX, 'SORTME fox の件');
+    const owlOld = await mk(OWL, 'EXPIRED owl の期日切れ', { use: 'dated', expires: '2000-01-01' }), foxOld = await mk(FOX, 'EXPIRED fox の期日切れ', { use: 'dated', expires: '2000-01-01' });
+    await lo.learner.learnNow();
+    const afterOff = await lo.memory.list({});
+    const offEntry = (id) => afterOff.find((e) => e.id === id);
+    const [firstOff, other] = lo.prefs.learnBots.has(OWL) ? [[foxSort, foxOld], [owlSort, owlOld]] : [[owlSort, owlOld], [foxSort, foxOld]];
+    t.ok('途中で OFF にされた bot の記憶は、drop の返りでも・期日切れの掃除でも消さず、ラベルも付けない', offEntry(firstOff[0].id) && offEntry(firstOff[1].id) && !offEntry(firstOff[0].id).use, JSON.stringify(afterOff.map((e) => [e.layer, e.text, e.use])));
+    t.ok('ON のままの bot の束は、そのまま見直し・掃除する（ラベルが付き、期日切れは消える）', offEntry(other[0].id)?.use === 'rule' && !offEntry(other[1].id) && lo.calls.length === 2, JSON.stringify({ calls: lo.calls.length, other: offEntry(other[0].id) }));
+
     // ---- 後片付け: 閉じたあとは DB の接続が残らない
     while (stack.length) await stack.pop()().catch(() => {});
     t.ok('閉じたあとは DB の接続が残らない', roots.every((dir) => openCount(dir) === 0), JSON.stringify(roots.map((dir) => openCount(dir))));

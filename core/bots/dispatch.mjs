@@ -1450,7 +1450,10 @@ ${text}`;
         let cwd = turn.info?.cwd ?? null;
         if (!cwd) { try { cwd = (await host.store.get(sessionId))?.cwd ?? null; } catch { /* 読めなければ作業場所なし */ } }
         // 人の発言（チャンネルの人の投稿。会話の画面から人が書いたターンは、その本文）に関係する記憶を 3 件まで足す
-        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale, text: pre?.humanText ?? '' });
+        // チャンネルの配送（pre）があればその人の投稿。無ければ、人が会話の画面から書いたターンの本文（Pleiad の内部のターン・代理送信・引き継ぎ・再開の続きは空）
+        const typed = turn.userInitiated !== false ? turn.stream?.user : null;
+        const typedText = !pre && typed && !typed.sentBy && !typed.sentByHandoff && !typed.sentByResume && typeof typed.text === 'string' ? typed.text.slice(0, 2000) : '';
+        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale, text: pre ? pre.humanText ?? '' : typedText });
         rec.tail = tail;
         notes = tail.notes ?? [];
       } catch (e) { log('could not build the turn tail:', errText(e)); }
