@@ -1,13 +1,13 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 660,
+  "total": 630,
   "byKind": {
-    "hidden": 549,
-    "display": 19,
-    "dialog": 40,
+    "hidden": 524,
+    "display": 18,
+    "dialog": 38,
     "animate": 17,
-    "reduced": 17,
-    "literal": 18
+    "reduced": 16,
+    "literal": 17
   },
   "files": {
     "mobile/www/app.js": {
@@ -371,30 +371,11 @@
     "web/ui/channels/RoutineTrigger.tsx": {
       "hidden": 3
     },
-    "web/ui/composer/HeaderUsage.tsx": {
-      "hidden": 2
-    },
-    "web/ui/conversation-support/ConnectionNotice.tsx": {
-      "hidden": 3
-    },
-    "web/ui/conversation-support/LatestButton.tsx": {
-      "hidden": 2
-    },
     "web/ui/conversation-support/MarkdownToolbar.tsx": {
-      "hidden": 3
-    },
-    "web/ui/conversation-support/MobileNotifyBand.tsx": {
-      "hidden": 2
-    },
-    "web/ui/conversation-support/UpdateNotices.tsx": {
-      "hidden": 5
+      "hidden": 1
     },
     "web/ui/conversation-support/VoiceControls.tsx": {
-      "hidden": 8,
-      "display": 1
-    },
-    "web/ui/conversation-support/mountWorkSupport.tsx": {
-      "dialog": 2
+      "hidden": 2
     },
     "web/ui/data/conversation-drafts.mjs": {
       "hidden": 2
@@ -431,18 +412,8 @@
       "hidden": 10,
       "reduced": 1
     },
-    "web/ui/read-only-pages/GitPage.tsx": {
-      "hidden": 1
-    },
-    "web/ui/read-only-pages/Media.tsx": {
-      "hidden": 2
-    },
     "web/ui/read-only-pages/entry.tsx": {
       "hidden": 1
-    },
-    "web/ui/workspace-pages/database/Reorder.tsx": {
-      "reduced": 1,
-      "literal": 1
     },
     "web/ui/workspace-pages/database/Transfer.tsx": {
       "hidden": 1

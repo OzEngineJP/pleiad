@@ -1,7 +1,8 @@
 import { createPortal, flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import type { SurfaceRoot } from '../components/MessageOverlays';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { Shown, ShownButton } from '../components/Shown';
 import { MIC_OFF_PATHS } from '../../voice/view.mjs';
 
 type Slot = {
@@ -25,6 +26,38 @@ function Icon({ children, className = 'i' }: { children: ReactNode; className?: 
   return <svg className={className} viewBox="0 0 24 24" aria-hidden="true">{children}</svg>;
 }
 
+function CallButton({ hidden, on, time, label, onClick }: { hidden: boolean; on: boolean; time: string; label: string; onClick: () => void }) {
+  return <ShownButton className={`btn vc-call${on ? ' on' : ''}`} shown={!hidden} title={label} aria-label={label} onClick={onClick}>
+    <span className="vc-ci"><Icon><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z" /></Icon></span>
+    <span className="vc-tm">{on ? time : ''}</span>
+  </ShownButton>;
+}
+
+/** 通話の案内の中の小さなボタン（出す・隠すに動きを付ける） */
+function NoteButton({ shown, onClick, children }: { shown: boolean; onClick?: () => void; children: ReactNode }) {
+  return <ShownButton className="vc-nb" shown={shown} kind="fast" onClick={onClick}>{children}</ShownButton>;
+}
+
+function ReadingHint({ reading, labels, stop, resume }: { reading: Hint | null; labels: Labels; stop: () => void; resume: () => void }) {
+  // 隠れる動きの間は、消える前の中身を見せたままにする（空の枠が薄くなるのを避ける）
+  const last = useRef(reading);
+  if (reading) last.current = reading;
+  const shown = reading ?? last.current;
+  return <Shown className="vc-hint" shown={Boolean(reading)} data-mode={shown?.mode}>
+    <Speaker waves={1} className="i s" /><Speaker muted className="i s off" /><span>{shown?.text}</span>
+    <ShownButton className="btn" shown={reading?.mode === 'reading'} kind="fast" onClick={stop}>{labels.stop}</ShownButton>
+    <ShownButton className="btn" shown={reading?.mode === 'cut'} kind="fast" onClick={resume}>{labels.resume}</ShownButton>
+  </Shown>;
+}
+
+function JumpButton({ direction, label, onClick }: { direction: string | null; label: string; onClick: () => void }) {
+  const last = useRef(direction);
+  if (direction) last.current = direction;
+  return <ShownButton className="vc-jump" shown={Boolean(direction)} kind="fast" aria-label={label} onClick={onClick}>
+    <span>{label}</span><span className="vc-ja">{(direction ?? last.current) === 'above' ? '↑' : '↓'}</span>
+  </ShownButton>;
+}
+
 function Speaker({ muted, waves = 3, className }: { muted?: boolean; waves?: number; className?: string }) {
   return <Icon className={className}>
     <path d="M4 9v6h4l5 4V5L8 9z" />
@@ -43,7 +76,7 @@ function Microphone({ muted }: { muted: boolean }) {
 export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actions, labels: Labels) {
   const makeSlot = () => {
     const element = slot.header.ownerDocument.createElement('div');
-    element.style.display = 'contents';
+    element.className = 'vc-slot';
     return element;
   };
   const header = makeSlot(), composer = makeSlot(), note = makeSlot(), hint = makeSlot(), jump = makeSlot();
@@ -59,10 +92,7 @@ export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actio
     const micPressed = micState === 'off' || micState === 'denied' ? undefined : micState === 'muted';
     const account = notice?.account;
     flushSync(() => root.render(<>
-      {createPortal(<Button className={`btn vc-call${on ? ' on' : ''}`} hidden={callHidden} title={callLabel} aria-label={callLabel} onClick={actions.call}>
-        <span className="vc-ci"><Icon><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z" /></Icon></span>
-        <span className="vc-tm">{on ? time : ''}</span>
-      </Button>, header)}
+      {createPortal(<CallButton hidden={callHidden} on={on} time={time} label={callLabel} onClick={actions.call} />, header)}
       {createPortal(<>
         <Button className="vc-btn vc-spk vc-callonly" aria-pressed={speakerMuted} aria-label={speakerLabel} title={speakerLabel} onClick={actions.speaker}><Speaker muted={speakerMuted} /></Button>
         <span className="vc-micwrap vc-callonly" data-ms={micState}>
@@ -78,20 +108,14 @@ export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actio
         <div><div className={`vc-note${noteVisible ? ' show' : ''}`} role="status">
           <Icon><path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18v.01" /></Icon>
           <span className="vc-nt">{notice?.text}{(account || notice?.settings) && ' '}
-            <Button className="vc-nb" hidden={!account} onClick={account ?? undefined}>{labels.account}</Button>
-            <Button className="vc-nb" hidden={!notice?.settings} onClick={actions.settings}>{labels.settings}</Button>
+            <NoteButton shown={Boolean(account)} onClick={account ?? undefined}>{labels.account}</NoteButton>
+            <NoteButton shown={Boolean(notice?.settings)} onClick={actions.settings}>{labels.settings}</NoteButton>
           </span>
           <Button className="vc-nx" title={labels.close} aria-label={labels.close} onClick={actions.close}><Icon><path d="M6 6l12 12M18 6L6 18" /></Icon></Button>
         </div></div>
       </div>, note)}
-      {createPortal(<div className="vc-hint" hidden={!reading} data-mode={reading?.mode}>
-        <Speaker waves={1} className="i s" /><Speaker muted className="i s off" /><span>{reading?.text}</span>
-        <Button className="btn" hidden={reading?.mode !== 'reading'} onClick={actions.stop}>{labels.stop}</Button>
-        <Button className="btn" hidden={reading?.mode !== 'cut'} onClick={actions.resume}>{labels.resume}</Button>
-      </div>, hint)}
-      {createPortal(<Button className="vc-jump" hidden={!direction} aria-label={labels.jump} onClick={actions.jump}>
-        <span>{labels.jump}</span><span className="vc-ja">{direction === 'above' ? '↑' : '↓'}</span>
-      </Button>, jump)}
+      {createPortal(<ReadingHint reading={reading} labels={labels} stop={actions.stop} resume={actions.resume} />, hint)}
+      {createPortal(<JumpButton direction={direction} label={labels.jump} onClick={actions.jump} />, jump)}
     </>));
   }
   return {
