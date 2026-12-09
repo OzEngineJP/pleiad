@@ -9859,6 +9859,8 @@ const outbox = createMessageQueue({
   applyReserved: (id, _turn, snapshot) => measureSendPhase('sendSettings', id,
     () => applyReservedNow(id, { via: 'send', snapshot })),
   prepare: prepareQueuedSend,
+  // メンバーの項目は、prepare（worktree の切り出し）の前に「共有中か」を確かめる（確かめられなければ hostRemoved の保留）
+  shared: (_id, item) => memberWorkspaceShared(actorFromArgs(item.args).workspace),
   active: async (id, item) => {
     const turn = runtime.turns.get(id);
     if (!turn) {

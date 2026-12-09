@@ -518,6 +518,67 @@ export default async function (t) {
     const released = await queue2.retryPaused('s3', { failed: true, actor: null });
     t.ok('outbox recover: 再起動で保留にしたメンバーの項目は、持ち主のまとめ再開では戻らない（持ち主の項目だけ戻る）',
       released.join() === 'm-rec-owner', JSON.stringify(released));
+
+    // 設定付き（worktreePending など）の項目: prepare（worktree の切り出し）の前に、メンバーのワークスペースが共有中か確かめる
+    const gated = async ({ sharedNow, prepareFails = false }) => {
+      const data = new Map([['g', { outbox: [] }]]);
+      const calls = { prepare: 0, start: [] };
+      const q = createMessageQueue({
+        store: {
+          get: async id => data.get(id) ?? { outbox: [] },
+          getAll: async () => Object.fromEntries(data),
+          setSessionData: async (id, key, val) => { const cur = data.get(id) ?? {}; cur[key] = val; data.set(id, cur); },
+        },
+        active: async () => null,
+        prepare: async (_id, item) => { calls.prepare++; if (prepareFails) throw new Error('worktree failed'); return item.args; },
+        shared: async (_id, item) => sharedNow(item),
+        start: async (args) => { calls.start.push(args.messageId); return 'ok'; },
+        changed: () => {}, delivered: async () => {},
+      });
+      const wait = async (pred) => {
+        for (let i = 0; i < 300; i++) {
+          const items = await q.list('g');
+          if (pred(items)) return items;
+          await new Promise(r => setImmediate(r));
+        }
+        return q.list('g');
+      };
+      return { q, calls, wait };
+    };
+    const settings = { cwd: '/x', worktreePending: true };
+    {
+      const { q, calls, wait } = await gated({ sharedNow: () => false });
+      await q.accept('g', 'm-gate-member', { prompt: 'm', settings, actorUid: MEMBER, actorWorkspace: TENANT });
+      const [it] = await wait(items => items[0]?.status === 'paused');
+      t.ok('outbox 共有の確認: 共有中と確かめられないメンバーの設定付き項目は、prepare へ進まず hostRemoved で保留にし、actorUid を保つ',
+        it?.status === 'paused' && it?.held === 'hostRemoved' && it?.args?.actorUid === MEMBER && calls.prepare === 0 && calls.start.length === 0, JSON.stringify({ it, calls }));
+      const back = await q.retryPaused('g', { failed: true, actor: null });
+      t.ok('outbox 共有の確認: その保留は持ち主の「再開」で戻らない', back.length === 0, JSON.stringify(back));
+    }
+    {
+      const { q, calls, wait } = await gated({ sharedNow: () => true, prepareFails: true });
+      await q.accept('g', 'm-prep-member', { prompt: 'm', settings, actorUid: MEMBER, actorWorkspace: TENANT });
+      const [it] = await wait(items => items[0]?.status === 'failed');
+      t.ok('outbox prepare が失敗したメンバーの項目: failed になっても held を付け、actorUid・actorWorkspace を保つ',
+        it?.status === 'failed' && it?.held === 'hostRemoved' && it?.args?.actorUid === MEMBER && it?.args?.actorWorkspace === TENANT && calls.prepare === 1, JSON.stringify({ it, calls }));
+      const back = await q.retryPaused('g', { failed: true, actor: null });
+      const after = (await q.list('g'))[0];
+      t.ok('outbox prepare が失敗したメンバーの項目: 持ち主の「再開」で持ち主の項目にならない（actor が残り、failed のまま）',
+        back.length === 0 && after?.status === 'failed' && after?.args?.actorUid === MEMBER, JSON.stringify({ back, after }));
+      const own = await q.retryPaused('g', { failed: true, actor: { actorUid: MEMBER, actorWorkspace: TENANT } });
+      t.ok('outbox prepare が失敗したメンバーの項目: 同じ始めた人の再開では戻る', own.join() === 'm-prep-member', JSON.stringify(own));
+    }
+    {
+      const { q, calls, wait } = await gated({ sharedNow: item => !item.args.actorUid });
+      await q.accept('g', 'm-order-member', { prompt: 'm', actorUid: MEMBER, actorWorkspace: TENANT });
+      await wait(items => items[0]?.status === 'paused');
+      await q.accept('g', 'm-order-owner', { prompt: 'o' });
+      const items = await wait(items => items.find(m => m.id === 'm-order-owner')?.waiting);
+      const owner = items.find(m => m.id === 'm-order-owner');
+      // 今の動き（直さない）: 先頭の hostRemoved の保留が、後ろの持ち主の新しい送信を順序待ちで止める。画面の導線は共有ホストを ON にする前に決める
+      t.ok('outbox 順序待ち: 先頭に hostRemoved のメンバーの項目があると、後ろの持ち主の新しい送信は waiting.reason = order で止まり、始まらない',
+        items[0]?.held === 'hostRemoved' && owner?.status === 'queued' && owner?.waiting?.reason === 'order' && calls.start.length === 0, JSON.stringify({ items, calls }));
+    }
   }
 
   // ---- 6) 外されたとき: 非オーナーが始めた動いているターンだけを止める（台帳の部品）
