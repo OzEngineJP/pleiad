@@ -171,10 +171,10 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
   const save = (remote: () => Promise<unknown>, fresh = false) => status.run(async () => {
     await remote();
     const before = grid;
-    const next = await source.request('hooksMatrix', { ...cwdArg, trust: false });
-    await reload();
-    const changed = fresh && freshAgents().some((a: string) => before.rows.some(r => {
-      const n = next.rows.find((x: HookRow) => x.key === r.key);
+    // 読み直しは 1 回だけ。読み直した結果をそのまま比べに使う
+    const next = (await reload())?.grid;
+    const changed = fresh && Boolean(next) && freshAgents().some((a: string) => before.rows.some(r => {
+      const n = next!.rows.find((x: HookRow) => x.key === r.key);
       return n && (r.cells?.[a]?.state === 'on') !== (n.cells?.[a]?.state === 'on');
     }));
     return t(changed ? 'context.savedFresh' : 'context.saved');
@@ -188,16 +188,15 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
     if (!now && cell.needsConfirm && (cell.stopsDevinImports || (on && !confirmed.current.has(id)))) { setAsk({ key: row.key, agent }); return; }
     if (now && cell.needsConfirm) confirmed.current.add(id);
     setAsk(null);
-    void save(() => source.request('setHookAgent', { key: row.key, agent, on, revision: grid.revision, ...cwdArg }));
+    return save(() => source.request('setHookAgent', { key: row.key, agent, on, revision: grid.revision, ...cwdArg }));
   };
   const toggleRow = (row: HookRow, now = false) => {
     if (!now && row.switchConfirm) { setAsk({ key: row.key, agent: null }); return; }
     setAsk(null);
     if (row.skipHere && place.folder) {
-      void save(() => source.request('setHookPlace', { place: place.folder, key: row.key, use: true, revision: grid.revision }), true);
-      return;
+      return save(() => source.request('setHookPlace', { place: place.folder, key: row.key, use: true, revision: grid.revision }), true);
     }
-    void save(() => source.request('setHookRow', { key: row.key, on: Boolean(row.rowNextOn), revision: grid.revision, ...cwdArg }), true);
+    return save(() => source.request('setHookRow', { key: row.key, on: Boolean(row.rowNextOn), revision: grid.revision, ...cwdArg }), true);
   };
   const revert = (row: HookRow, now = false) => {
     if (!place.folder) return;

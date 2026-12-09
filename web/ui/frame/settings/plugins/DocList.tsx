@@ -73,7 +73,7 @@ export const docTokenTotal = (grid: DocGrid | null | undefined) =>
 /**
  * 渡している指示・Skills の行。名前ごとのスイッチと、エージェントごとのアイコン。
  * 行を押すと中身（パス・frontmatter・本文）が下に開く。Skills は名前で絞り込め、同じ名前が複数あるときはどれを使うかを選べる。
- * 保存したら読み直す（押した直後の見た目だけを先に変えることはしない）
+ * 保存したら読み直す。押したトグルは、読み直しが終わるまで共通の待ち表示（usePendingToggle）で回り、押せない
  */
 export function DocList({ source, kind, place, empty, run, onGrid, children }: {
   source: PluginsSource; kind: DocKind; place: PluginPlace; empty: string;
@@ -112,12 +112,11 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
   const args = (row: DocRow) => ({ kind, key: row.key, place: place.docPlace, ...(place.cwd ? { cwd: place.cwd } : {}) });
   const apply = (command: string, extra: Record<string, unknown>, before: DocGrid, row: DocRow) => run(async () => {
     await source.request(command, extra);
-    const after = await loadGrid(source, kind, place);
-    onGrid?.(after);
-    await reload();
+    // 読み直しは 1 回だけ（保存の知らせで始まった読み込みがあればそれを待つ）。結果をそのまま比べに使う
+    const after = await reload();
     const prev = before.rows.find(r => r.key === row.key);
-    const fresh = freshAgents().some((a: string) => {
-      const next = after.rows.find(r => r.key === row.key);
+    const fresh = Boolean(after) && freshAgents().some((a: string) => {
+      const next = after!.rows.find(r => r.key === row.key);
       return Boolean(prev?.cells?.[a]?.on) !== Boolean(next?.cells?.[a]?.on);
     });
     return t(fresh ? 'context.savedFresh' : 'context.saved');
@@ -130,12 +129,12 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
     if (!now && from && !confirmed.current.has(id)) { setAsk({ key: row.key, agent, from }); return; }
     if (now) confirmed.current.add(id);
     setAsk(null);
-    void apply('setDocAgent', { ...args(row), agent, on: !cell.on }, data, row);
+    return apply('setDocAgent', { ...args(row), agent, on: !cell.on }, data, row);
   };
   const toggleRow = (row: DocRow) => {
     if (row.rowLocked) return;
     setAsk(null);
-    void apply('setDocRow', { kind, key: row.key, on: Boolean(row.rowNextOn), place: place.docPlace, ...(place.cwd ? { cwd: place.cwd } : {}) }, data, row);
+    return apply('setDocRow', { kind, key: row.key, on: Boolean(row.rowNextOn), place: place.docPlace, ...(place.cwd ? { cwd: place.cwd } : {}) }, data, row);
   };
   const revert = (row: DocRow) => {
     if (!place.folder) return;
