@@ -8698,7 +8698,12 @@ function screenWork({ permissions, ...work }) { return work; }
 async function runningWork() {
   // 保持役に載っているターン（子が保持役に居る。切り替えの待ちの表示が使う。desktop/switch.cjs）
   const held = new Set([...runtime.turns.values()].filter(heldTurn).map(t => t.info.sessionId));
-  const turns = [...runtime.turns.values()].map((t) => ({ kind: "turn", ...t.info, ...(held.has(t.info.sessionId) ? { held: true } : {}) }));
+  // updateStops: 今更新すると引き継げない理由（更新の前の知らせ。画面は更新の促しと入れるボタンのそばに印を出す）。記録の欠けは裏で探り、欠けたら配り直す
+  const turns = [...runtime.turns.values()].map((t) => {
+    void probeRecord(t);
+    const stops = updateStopReason(t);
+    return { kind: "turn", ...t.info, ...(held.has(t.info.sessionId) ? { held: true } : {}), ...(stops ? { updateStops: stops } : {}) };
+  });
 
   const permissions = [...runtime.waiting].map(([id, w]) => ({
     id,
@@ -8827,6 +8832,13 @@ async function broadcastRunning({ poll = false } = {}) {
  * ターンの開始・終了・裏の作業・ジョブの変化は出来事で配る（broadcastRunning を直接呼ぶ）。この間隔は、記録の変化の見えるまでの遅れの上限
  */
 const RUNNING_POLL_MS = 4000;
+/**
+ * 走っているターンの記録の欠けを探り直す間隔（runningWork が裏で probeRecord を呼ぶ。docs/specs/host.md「記録の欠け」）。探りは保持役への空の読み直し 1 回で軽いが、
+ * 記録が上限に届くのは長いターンが何十 MB も出した後なので、running の見直し（RUNNING_POLL_MS）ごとには要らない。更新の門は間隔によらず読み直す
+ */
+const RECORD_PROBE_INTERVAL_MS = 15_000;
+/** バックエンドを呼んでから、更新で引き継げないか（updateStops）を判じ始めるまで。バックエンドが子を保持役に載せて札の口（control.holder）を渡すのは、呼んでから 1 秒ほど */
+const UPDATE_STOPS_SETTLE_MS = 5000;
 /** サブエージェントは走っている最中に増える。1本でも走っていれば（裏に残っていれば）定期的に見直し、変わっていれば配る。 */
 function syncRunningPoll() {
   const want = runtime.turns.size > 0 || runtime.background.size > 0 || shellBridge.sessionsWithJobs().length > 0;
@@ -11306,6 +11318,7 @@ async function launchTurn(ctx, dispatch = null) {
     ctx.dispatchStartedAt = performance.now();
   }
   ctx.backendInvoked = true;
+  ctx.backendInvokedAt = Date.now();
   return hooks.compact && backend.compact
     ? await backend.compact({ ...runArgs, trigger: hooks.compact })
     : await backend.runTurn(runArgs);
@@ -11567,6 +11580,59 @@ function heldTurn(turn) {
   return Boolean(ctx?.backendInvoked && turn.control?.holder && !turn.ended && turn.info.sessionId);
 }
 
+/** 札から付け直せるか（writeTurnCard の requireRestorable と同じ見方。札は置かない。running の updateStops が 4 秒ごとに見る） */
+function restorableCard(turn, ctx = turnContexts.get(turn)) {
+  if (!ctx) return false;
+  try {
+    const fields = restoreFields(heldTurnCard(ctx).card);
+    return Boolean(fields?.presentKey && fields.connectionTokens?.context);
+  } catch { return false; }
+}
+
+/**
+ * 付け直しに要る記録（ターンの印から後）が保持役の上限で欠けていないかを探る（docs/specs/host.md「記録の欠け」）。札の口が intact を持つバックエンド
+ * （Claude・fake の held。印の通番を正確に知っているもの）だけ。控えは turn.recordProbe = { at, lost, pending }。欠けは戻らないので、lost になったら探り直さない。
+ * 欠けたのを初めて見たら running を配り直す（画面の更新の印をすぐ出す）。fresh: true は前の結果の古さによらず読み直す（更新の門）。
+ * 戻りは欠けていれば false、欠けていなければ true、探れない・答えが無いときは null
+ */
+function probeRecord(turn, { fresh = false } = {}) {
+  const intact = turn?.control?.holder?.intact;
+  if (typeof intact !== 'function' || turn.ended) return Promise.resolve(null);
+  const probe = turn.recordProbe ??= { at: 0, lost: false, pending: null, last: null };
+  if (probe.lost) return Promise.resolve(false);
+  if (!probe.pending && !fresh && Date.now() - probe.at < RECORD_PROBE_INTERVAL_MS) return Promise.resolve(probe.last);
+  probe.pending ??= Promise.resolve().then(() => intact()).catch(() => null).then(result => {
+    probe.at = Date.now();
+    probe.pending = null;
+    probe.last = result;
+    if (result === false && !probe.lost) {
+      probe.lost = true;
+      console.log(`  ターンの記録が保持役の上限で欠けた（${turn.info.sessionId}）: このターンは更新で付け直せない`);
+      if (!turn.ended) void broadcastRunning();
+    }
+    return result;
+  });
+  return probe.pending;
+}
+
+/**
+ * 今更新すると、このターンは新しいサーバーへ引き継げないか（更新の前の知らせ。running のターンの updateStops）。理由の名前を返し、引き継げれば null。
+ * update-lock が断る条件と同じ: 付け直しに要る記録が欠けた（truncated）・保持役に居ない（unheld）・バックエンドが付け直せない（unadoptable）・札から作り直せない（card）。
+ * 記録の欠けのほかは、バックエンドを呼んでから UPDATE_STOPS_SETTLE_MS 経つまで判じない（子を保持役に載せて札の口を渡すまでの間に、印が一瞬出ないように）。
+ * 名前付きパイプで main とつながっていない起動（utilityProcess・npm start）は、更新でターンを引き継がない（main は preserveTurns を付けず、
+ * 走っているターンがあれば update-lock がまとめて断る）ので、記録の欠けのほかは付けない
+ */
+function updateStopReason(turn) {
+  if (turn.recordProbe?.lost) return 'truncated';
+  if (!mainLink) return null;
+  const ctx = turnContexts.get(turn);
+  if (!ctx?.backendInvoked || turn.ended || Date.now() - (ctx.backendInvokedAt ?? 0) < UPDATE_STOPS_SETTLE_MS) return null;
+  if (!heldTurn(turn)) return 'unheld';
+  if (!turn.backend?.adoptTurn) return 'unadoptable';
+  if (!restorableCard(turn, ctx)) return 'card';
+  return null;
+}
+
 /**
  * 札と付け直す元（core/adopt.mjs の source）から、走っているターン（runtime.turns の 1 件と ctx）を組み立てて登録する。
  * 起動時の後片付け（送信待ちの戻し・中断の記録）より前に呼ぶ。口を開き直すのと記録を流すのは、待ち受けの後の adoptTurn。
@@ -11734,6 +11800,7 @@ async function restoreTurn(card, source) {
     // 付け直すのはバックエンドを呼んだ後のターンだけ（L4）
     didStart: true,
     backendInvoked: true,
+    backendInvokedAt: Date.now(),
     // pleiad_context の口（contextBridge.open）は、待ち受けの後の adoptTurn が札のトークンで開き直す（外部 MCP は起こし直す。呼び出しの最中の分は戻らない。R15）
     runtimeContext: null,
     initialDelivered: fields.delivery.initialDelivered,
@@ -11784,6 +11851,9 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
     const drive = () => driveTurn(ctx, async () => {
       // 再生の終わりに 1 回ずつ（makeEmit が再生では走らせない分。§4.4）
       let replayed = false, settled = false;
+      // 子の始末がバックエンドへ移ったか（adoptTurn が最後まで済んだ。以後は Claude は held.finish で止め、Antigravity は会話の寿命で次の発言を待つ）。
+      // adoptTurn を呼んだだけでは移っていない: 記録の再生（欠け・読めない区切りのファイル）で、子に付ける前に投げうる
+      let handedOver = false;
       const settle = () => {
         if (settled) return;
         settled = true;
@@ -11852,6 +11922,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
           emit({ type: 'activity', state: 'stopping' });
         }
         const result = await backend.adoptTurn(ctx.runArgs);
+        handedOver = true;
         if (replayed) settle();
         console.log(`  ターンを付け直した（${sessionId}）: 記録 ${source.state.id}・ack ${source.acked ?? source.state.acked}`);
         return result;
@@ -11860,9 +11931,16 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
         console.error(`  ターンを付け直せなかった（${sessionId}）:`, String(err?.message ?? err));
         if (turn.compactTrigger) retryCompact = turn.compactTrigger;
         releaseContext();
-        source.dispose?.();   // 付け直しの待ちを外す（Codex は共有の app-server の frame を預かっている。バックエンドを呼ぶ前に諦めたとき）
         turn.abortReason = 'restart';
         emit({ type: 'turnResult', outcome: 'aborted' });
+        // 付け直せなかった子（待ち受けのポート・bot の配達の取り消し・adoptTurn の失敗）は、持ち主のいない CLI として残る（保持役は親がつながっている間、止めない）。
+        // 止めて記録を捨てる（holderSource の abandon。購読もやめる）。adoptTurn が途中まで付けてから投げても、生かしておく持ち主はいない
+        // （バックエンドが止め済みなら abandon は止められなかったと返すだけ）。Codex・OpenCode の展開した元（共有の子）は abandon を持たないので止めず、
+        // 付け直しの待ちだけ外す（共有の app-server の frame を預かっている）
+        if (!handedOver && typeof source.abandon === 'function') {
+          const exited = await source.abandon();
+          console.log(`  付け直せなかった子を${exited ? '止めた' : '止められなかった'}（${sessionId}・記録 ${source.state.id}）`);
+        } else source.dispose?.();
         return { sessionId };
       }
     });
@@ -11894,7 +11972,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
 /**
  * 起動で付け直すターンを読み、登録する（restoreTurn）。**条件を付けない**: 保持役に居る子のうち、札とターンの印を持つものを
  * 自分の分として拾う（core/adopt.mjs の readHolderSources）。utilityProcess 起動でも保持役を使う。
- * 付け直せない元は何もせず、起動時の restart の回復（中断）に任せる
+ * 付け直せない元は子を止めて記録を捨て（holderSource の abandon）、ターンは起動時の restart の回復（中断）に任せる
  */
 async function restoreAdoptedTurns() {
   const failed = err => {
@@ -11910,12 +11988,21 @@ async function restoreAdoptedTurns() {
       for (const child of children) if (child.alive) startupHeldChildren.set(child.id, child);
     },
   }).catch(failed) : [];
-  const adopted = [];
+  const adopted = [], abandoned = [];
   for (const source of sources) {
     const card = source.state.label;
     try { adopted.push({ card, source, ctx: await restoreTurn(card, source) }); }
-    catch (err) { source.dispose?.(); console.error(`  ターンを付け直せない（記録 ${source.id}）:`, String(err?.message ?? err)); }
+    catch (err) {
+      console.error(`  ターンを付け直せない（記録 ${source.id}）:`, String(err?.message ?? err));
+      // 付け直せない子は、持ち主のいないまま入力を待ち続ける。ここで止めて記録を捨てる（ターンは起動時の restart の回復が中断で締める）。
+      // Codex・OpenCode の展開した元（共有の子）は abandon を持たない。待つのは、後の taskStopUnconfirmed が止まった子を数えないため
+      if (typeof source.abandon === 'function') abandoned.push(source.abandon().then(exited => {
+        console.log(`  付け直せない子を${exited ? '止めた' : '止められなかった'}（記録 ${source.id}）`);
+      }));
+      else source.dispose?.();
+    }
   }
+  await Promise.all(abandoned);
   return adopted;
 }
 
@@ -14233,9 +14320,16 @@ mainPort.on("message", async ({ data }) => {
   }
   if (data?.type === 'wake') await schedule.check();
   if (data?.type === 'update-lock') {
+    // 付け直しに要る記録が保持役の上限で欠けたターンは、札が置けても新しいサーバーが付け直せない（docs/specs/host.md「記録の欠け」）。
+    // 今の状態を読み直してから判じる（探りは RECORD_PROBE_MS で打ち切る。答えが無いときは欠けとみなさない）
+    const truncated = new Set();
+    if (data.preserveTurns) {
+      await Promise.all([...runtime.turns.values()].map(async turn => { if (await probeRecord(turn, { fresh: true }) === false) truncated.add(turn); }));
+    }
     const turns = [...runtime.turns.values()];
-    const nonResumable = turns.filter(turn => !data.preserveTurns || !heldTurn(turn) ||
+    const nonResumable = turns.filter(turn => !data.preserveTurns || truncated.has(turn) || !heldTurn(turn) ||
       !turn.backend?.adoptTurn || !writeTurnCard(turn, undefined, { requireRestorable: true }));
+    const lost = nonResumable.filter(turn => truncated.has(turn)).length;
     const preserved = new Set(data.preserveTurns && !nonResumable.length ? turns.map(turn => turn.info.sessionId) : []);
     const preservedTasks = new Set(turns.filter(turn => preserved.has(turn.info.sessionId)).map(turn => {
       const ctx = turnContexts.get(turn);
@@ -14245,7 +14339,7 @@ mainPort.on("message", async ({ data }) => {
     const waits = blockingWaits().filter(wait => !wait.replayable || !preserved.has(wait.origin));
     // 断るときは何が止めているかを返す。画面に出さないと、見た目に何も動いていないのに更新できない理由が分からない
     const reason = nonResumable.length ? (data.preserveTurns
-      ? t('updateLock.nonResumable', { count: nonResumable.length })
+      ? (lost ? t('updateLock.truncated', { count: lost }) : t('updateLock.nonResumable', { count: nonResumable.length }))
       : t('updateLock.turns', { count: nonResumable.length }))
       : waits.length ? t('updateLock.approvals', { count: waits.length })
       : (data.preserveTurns ? agentTasks.blocksRestart(preservedTasks) : agentTasks.busy) ? t('updateLock.delegation')
