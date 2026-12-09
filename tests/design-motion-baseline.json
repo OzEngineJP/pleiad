@@ -1,0 +1,18 @@
+{
+  "about": "transition / animation の宣言に直書きした長さと曲線の件数（tests/lint-design.mjs の motionCounts）。増やさない。減らしたら node tests/lint-design.mjs --update-motion-baseline で下げる。",
+  "total": 62,
+  "files": {
+    "desktop/computer-overlay.css": 19,
+    "mobile/www/style.css": 2,
+    "web/agent-row.css": 1,
+    "web/browser-unify.mjs": 5,
+    "web/channels-side.css": 2,
+    "web/chrome-control.css": 2,
+    "web/context.css": 1,
+    "web/manage-panel.css": 1,
+    "web/style.css": 8,
+    "web/tools.css": 1,
+    "web/updates.css": 1,
+    "web/voice.css": 19
+  }
+}

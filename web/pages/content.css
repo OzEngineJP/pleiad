@@ -31,7 +31,7 @@
 .sk{animation:sk-in var(--dur) var(--ease-out) both}
 @keyframes sk-in{from{opacity:0}}
 @keyframes title-think{from{background-position:100% 0}to{background-position:0 0}}
-.sk .history-line,.shortcut .cnt{display:block;height:11px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--sk-a) 40%,var(--sk-b) 50%,var(--sk-a) 60%) 0 0/300% 100% no-repeat;animation:title-think 1.6s var(--ease-organic) infinite}
+.sk .history-line,.shortcut .cnt{display:block;height:11px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--sk-a) 40%,var(--sk-b) 50%,var(--sk-a) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
 .sk-doc{display:flex;flex-direction:column;gap:13px;padding-top:6px;max-width:960px}
 .sk-code{padding-bottom:8px}
 .sk-code .r{display:flex;align-items:center;gap:12px;height:21.6px}

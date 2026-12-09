@@ -134,6 +134,12 @@
   --dur-slow:560ms;           /* 枝の最小化・最大化 */
   --dur-branch:900ms;         /* 枝が伸びる線 */
   --dur-pill:360ms;           /* 終端ノードが横へ伸びて pill になる */
+  /* 繰り返し・合図の長さ（動きを減らす設定でも 0 にしない。止め方は各規則が決める） */
+  --dur-flash:1.2s;           /* 該当箇所へ飛んだときの強調（note-flash 系） */
+  --dur-glint:1.6s;           /* 待ちの光の流れ・題の「考え中」 */
+  --dur-pulse:1.1s;           /* 確認中の明滅 */
+  --dur-spin:1s;              /* 回る待ちの印 */
+  --dur-spin-slow:2s;         /* 大きく回る待ちの印 */
   --ease-out:cubic-bezier(.2,.7,.2,1);       /* 部品の出入り */
   --ease-organic:cubic-bezier(.65,0,.25,1);  /* 枝。ゆっくり始まり、ゆっくり止まる */
   /* ばね（応答の長さ・弾み）。JS は web/motion.mjs が読む。smooth は大きな面の出入りと幅、snappy は浮かぶ一覧だけ。
