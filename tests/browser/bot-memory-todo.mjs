@@ -183,8 +183,10 @@ try {
     assert.ok((await wakes()).some(item => item.id === wake.id));
     const botTab = panel.getByRole('tab', { name: botName, exact: true });
     await botTab.press('Enter');
-    for (const status of ['自分の番', '人の返事待ち', '子の作業待ち']) {
-      await panel.locator('.td-canvas > .td-item .td-meta > :visible').getByText(status, { exact: true }).waitFor();
+    // 自分の番は行の下の字、人の返事待ち（◆）と子の作業待ちは右の小さな印
+    await panel.locator('.td-canvas > .td-item .td-meta > :visible').getByText('自分の番', { exact: true }).waitFor();
+    for (const status of ['人の返事待ち（会話で答える）', '子の作業待ち']) {
+      await panel.locator('.td-canvas > .td-item .td-icons').getByRole('button', { name: status, exact: true }).waitFor();
     }
     await panel.locator('.td-canvas > .td-item').filter({ hasText: botWakeText }).getByText(/^時刻待ち/).waitFor();
     assert.equal(await panel.getByText(wakeText, { exact: true }).count(), 0);

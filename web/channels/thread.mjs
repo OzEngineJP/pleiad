@@ -421,6 +421,8 @@ export function createThread(host) {
     host: root, header: head.el, entry: head.todoButton, narrow, moreButton: head.moreButton, onChange: () => paintMore(),
     openTask: (taskId) => { todo.close(); host.background?.open(scope, `t:${taskId}`); },
     botForSession: (sessionId) => botOfSession(sessionId),
+    // 「会話で答える」: ToDo を閉じて、このスレッドの入力欄へ
+    answer: () => composer.focus(),
   });
   const syncTodo = () => todo?.load(S.threadId && S.ready ? activeSession() : null);
 

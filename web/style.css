@@ -2761,7 +2761,6 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .todo-pop[data-mode=edit][data-view=list][data-drag=on] .td-item{cursor:grab}
 .todo-pop[data-view=flow] .td-item{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:start;align-items:start;background:var(--surface-1);font-size:var(--fs-ui);padding:2px 0 5px 2px}
 .todo-pop[data-view=flow] .td-grip{display:none}
-.todo-pop[data-view=flow] .td-more{grid-area:1/3}
 .todo-pop[data-view=flow] .td-item[data-kind=doing]{background:var(--surface-sel)}
 .td-item.drag{background:var(--surface-paper)!important;box-shadow:0 8px 28px var(--shadow);z-index:5;cursor:grabbing!important}
 .td-item.aim{box-shadow:0 0 0 2px var(--line-blue)}
@@ -2783,11 +2782,32 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-item.just .ck-path{animation:td-draw var(--dur) var(--ease-out)}
 @keyframes td-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 .td-content{flex:1;min-width:0}
-.td-meta{display:flex;align-items:center;flex-wrap:wrap;column-gap:8px;padding:0 4px 4px;color:var(--ink-weak);font-size:var(--fs-xs);line-height:1.35}
+/* 題だけの行: 題（.td-open）を押すとページが開く。押せる範囲は行の全体（::after）、印と右の小さな印はその上に置く */
+.td-mark{position:relative;z-index:1}
+.td-open{display:flex;align-items:center;width:100%;min-width:0;min-height:30px;padding:0 4px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.td-open::after{content:"";position:absolute;inset:0;border-radius:var(--r-s)}
+.td-open:focus-visible{outline:none}
+.td-open:focus-visible::after{outline:2px solid var(--line-blue);outline-offset:-2px}
+.td-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4;transition:opacity var(--dur) var(--ease-out)}
+.td-item[data-kind=done] .td-title{opacity:.6;color:var(--ink-weak)}
+.td-item[data-kind=wait] .td-title{color:var(--ink-weak)}
+.todo-pop[data-mode=view] .td-item:hover{background:var(--surface-hover)}
+.todo-pop[data-view=flow][data-mode=view] .td-item:hover{background:var(--surface-sel)}
+.td-meta{position:relative;z-index:1;display:flex;align-items:center;flex-wrap:wrap;column-gap:8px;padding:0 4px 4px;color:var(--ink-weak);font-size:var(--fs-xs);line-height:1.35}
 .td-meta[hidden]{display:none}
-.td-owner{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.td-human::before{content:"◆";margin-inline-end:4px}
-.td-child{color:inherit;background:transparent;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.td-icons{position:relative;z-index:1;flex:none;display:inline-flex;align-items:center;gap:1px;margin:0 2px;color:var(--ink-weak);pointer-events:none}
+.td-icons button{pointer-events:auto}
+.td-ask,.td-ic{width:24px;height:24px;display:grid;place-items:center;border-radius:var(--r-pill);background:transparent;cursor:pointer;transition:background var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
+.td-ask{color:var(--ink-mark);font-size:11px;line-height:1}
+.td-ic{color:var(--ink-weak)}
+.td-ask:not(:disabled):hover,.td-ic:hover{background:var(--surface-2)}
+.td-ic:hover{color:var(--ink)}
+.td-ask:not(:disabled):active,.td-ic:active{transform:scale(.92)}
+.td-ask:disabled{opacity:.45;cursor:default}
+.td-ask[hidden],.td-ic[hidden],.td-owner[hidden]{display:none}
+.td-ic svg.i{width:14px;height:14px}
+.td-owner{width:22px;height:24px;display:grid;place-items:center}
+.td-owner :is(img,svg){width:14px;height:14px}
 .td-turn{color:var(--ink-weak)}.td-turn[hidden]{display:none}
 .td-wake{display:inline-flex;align-items:center;gap:4px}.td-wake-icon{display:inline-flex}.td-wake-icon .i{width:14px;height:14px}.td-wake[hidden],.td-wake-icon[hidden]{display:none}.td-wake-cancel{padding:0;border:0;background:transparent;color:inherit;text-decoration:underline;text-underline-offset:2px;font:inherit;cursor:pointer}.td-wake-cancel[hidden]{display:none}
 .td-wake-confirm{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:var(--fs-xs)}.td-wake-confirm[hidden]{display:none}.td-wake-confirm strong{font-weight:600;color:var(--ink)}.td-wake-confirm .btn{min-height:24px;padding:2px 8px;font-size:var(--fs-xs)}
@@ -2795,9 +2815,6 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-wake-actions:is(:hover,[aria-expanded=true]){background:var(--surface-2)}.td-wake-actions[hidden],.td-wake-menu[hidden]{display:none}
 .td-wake-menu{flex-basis:100%;padding-block:4px}.td-wake-cancel{min-height:24px}
 .td-item.td-indented::before{content:"";position:absolute;inset-block:2px;inset-inline-start:-8px;width:1px;background:var(--surface-3)}
-.td-text[aria-expanded]{cursor:pointer}
-.td-item.td-reading .td-text{-webkit-line-clamp:unset}
-.todo-pop[data-view=flow] .td-item.td-reading{height:auto!important;z-index:2;box-shadow:0 4px 14px var(--shadow)}
 .td-resize{position:absolute;z-index:6;background:transparent;touch-action:none;padding:0}
 .td-resize-width{top:0;bottom:18px;left:-5px;width:10px;cursor:ew-resize}
 .td-resize-height{left:18px;right:0;bottom:-5px;height:10px;cursor:ns-resize}
@@ -2809,24 +2826,16 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-resize:is(:hover,:focus-visible,.resizing)::after{opacity:1}
 .todo-pop:is(.max,.free) .td-resize{display:none}
 @media(max-width:700px){.todo-pop .td-resize{display:none}}
-.td-text{min-width:0;margin-block:5px;padding-inline:4px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;border-radius:6px;overflow-wrap:anywhere;transition:opacity var(--dur) var(--ease-out)}
-.td-text[hidden]{display:none}
-.td-rename{width:100%}
-.todo-pop[data-view=flow] .td-text{margin:6px 0 0;padding-inline:2px 6px}
-.todo-pop[data-mode=edit] .td-text{cursor:text}
-.todo-pop[data-mode=edit] .td-text:hover{background:var(--surface-2)}
-.td-item[data-kind=done] .td-text{opacity:.6;color:var(--ink-weak)}
-.td-item[data-kind=wait] .td-text{color:var(--ink-weak)}
-.td-rename{flex:1;min-width:0;margin:0 2px;padding:4px 6px;border-radius:6px;background:var(--surface-paper);color:var(--ink);font-size:inherit;line-height:1.4;user-select:text;-webkit-user-select:text}
-.td-rename:focus{outline:2px solid var(--line-blue);outline-offset:-1px}
-.todo-pop[data-view=flow] .td-rename{margin-top:3px}
-.td-foot{display:inline-flex;align-items:center;gap:4px;flex:none;margin:0 2px 0 6px}
-.td-foot[hidden]{display:none}
-.td-by{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap}
+/* フローの箱: 題は 2 行まで折り返す */
+.todo-pop[data-view=flow] .td-open{align-items:flex-start;padding:5px 6px 0 2px}
+.todo-pop[data-view=flow] .td-title{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.45}
+.todo-pop[data-view=flow] .td-icons{margin-top:3px}
+/* AI が変えた印: 行ではロゴだけ（名前は読み上げと title に） */
+.td-by{display:inline-flex;align-items:center;width:22px;height:24px;justify-content:center;color:var(--ink-weak)}
 .td-by[hidden]{display:none}
 .td-by .td-logo{display:inline-flex;line-height:0}
 .td-by .td-logo :is(img,svg){width:12px;height:12px}
-.todo-pop[data-mode=edit] .td-by>span:not(.td-logo),.todo-pop[data-view=flow] .td-by>span:not(.td-logo){display:none}
+.td-by>span:last-child{display:none}
 .td-badge{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 5px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);font:var(--fs-xs)/1 var(--font);cursor:pointer;font-variant-numeric:tabular-nums}
 .td-badge[hidden]{display:none}
 .td-badge svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -2834,12 +2843,6 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .todo-pop:is([data-mode=edit],[data-view=flow]) .td-badge:is(:hover,[aria-expanded=true]){background:var(--surface-3)}
 .td-badge.bump{animation:td-bump var(--dur) var(--ease-out)}
 @keyframes td-bump{from{transform:scale(1.4)}}
-.todo-pop[data-view=flow] .td-foot{grid-column:1/-1;margin:0 8px 0 3px;flex-direction:row-reverse}
-.todo-pop[data-view=flow] .td-badge{margin-right:auto}
-.td-more{flex:none;width:0;height:28px;overflow:hidden;display:grid;place-items:center;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);opacity:0;visibility:hidden;cursor:pointer;transition:width var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out),visibility var(--dur)}
-.td-more svg{width:16px;height:16px;flex:none}
-.todo-pop[data-mode=edit] .td-more{width:28px;opacity:1;visibility:visible}
-.td-more:hover,.td-more[aria-expanded=true]{background:var(--surface-3);color:var(--ink)}
 .td-port{position:absolute;left:50%;bottom:-8px;width:16px;height:16px;margin-left:-8px;cursor:crosshair;touch-action:none;opacity:0;pointer-events:none;transform:scale(.4);transition:opacity var(--dur) var(--ease-out),transform var(--dur) var(--ease-out)}
 .td-port::after{content:"";position:absolute;inset:-8px}
 .td-port svg{display:block;width:16px;height:16px}
@@ -2910,13 +2913,17 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .todo-pop[data-view=flow] .td-mark{width:34px}
   .todo-pop[data-view=flow][data-mode=view] .td-mark{height:32px}
   .td-mark svg{width:18px;height:18px}
-  .todo-pop[data-view=flow] .td-text{margin-top:7px}
-  .td-by>span:not(.td-logo){display:none}
-  .td-badge{height:44px;padding:0 8px;font-size:13px}
+  .td-open{min-height:44px}
+  .td-title{font-size:var(--fs-target)}
+  .td-ask,.td-ic{width:36px;height:36px}
+  .td-ask{font-size:13px}
+  .td-badge{height:36px;padding:0 8px;font-size:13px}
   .td-badge svg{width:14px;height:14px}
-  .todo-pop[data-view=flow] .td-badge{height:26px}
-  .todo-pop[data-mode=edit] .td-more{width:36px;height:44px}
-  .todo-pop[data-mode=edit][data-view=flow] .td-more{width:30px;height:36px}
+  .todo-pop[data-view=flow] .td-open{min-height:44px;padding:12px 2px 0}
+  .todo-pop[data-view=flow] .td-title{font-size:var(--fs-ui);line-height:1.35;-webkit-line-clamp:3}
+  .todo-pop[data-view=flow] .td-icons{margin-top:0}
+  .todo-pop[data-view=flow] :is(.td-owner,.td-child,.td-by,.td-badge){display:none}
+  .todo-pop[data-view=flow] .td-ask{width:28px;height:44px}
   .td-unlink{width:44px;height:44px;font-size:20px}
 }
 @media (prefers-reduced-motion:reduce){

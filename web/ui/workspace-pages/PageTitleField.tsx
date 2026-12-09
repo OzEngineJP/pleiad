@@ -10,7 +10,7 @@ export type TitleCommitEnd = 'enter' | 'blur';
  * While a committed value is not visible in `value` yet (or could not be saved), the typed text is kept.
  */
 export function PageTitleField({ value, label, placeholder, heading: Heading = 'h1', compact = false, readOnly = false,
-  id, inputRef, autoFocus = false, onCommit, onEnter, onCancel, onBlur, children }: {
+  id, inputRef, autoFocus = false, maxLength = 256, className, onCommit, onEnter, onCancel, onBlur, children }: {
   value: string;
   id?: string;
   label: string;
@@ -18,6 +18,10 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
   heading?: 'h1' | 'h2' | 'h3' | 'div';
   compact?: boolean;
   readOnly?: boolean;
+  /** `null` takes no limit (a ToDo's title has none). */
+  maxLength?: number | null;
+  /** Extra class on the heading, for a surface that sizes the title itself. */
+  className?: string;
   inputRef?: Ref<HTMLInputElement>;
   autoFocus?: boolean;
   onCommit?: (value: string, end: TitleCommitEnd) => void | Promise<unknown>;
@@ -36,7 +40,8 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
     if (!dirty) setDraft(value);
     else if (draft.trim() === value.trim()) setDirty(false);
   }, [value, dirty, draft]);
-  if (readOnly) return <Heading id={id} className={`wp-title-field${compact ? ' compact' : ''}`}>{value.trim() || placeholder}{children}</Heading>;
+  const headingClass = `wp-title-field${compact ? ' compact' : ''}${className ? ` ${className}` : ''}`;
+  if (readOnly) return <Heading id={id} className={headingClass}>{value.trim() || placeholder}{children}</Heading>;
 
   async function commit(end: TitleCommitEnd) {
     const next = draft.trim();
@@ -71,9 +76,9 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
     }
   }
 
-  return <Heading id={id} className={`wp-title-field${compact ? ' compact' : ''}`}>
+  return <Heading id={id} className={headingClass}>
     <Input ref={inputRef} className="wp-title-input" aria-label={label} placeholder={placeholder} value={draft}
-      maxLength={256} autoComplete="off" autoFocus={autoFocus}
+      maxLength={maxLength ?? undefined} autoComplete="off" autoFocus={autoFocus}
       onFocus={() => { skipBlur.current = false; }}
       onChange={event => { skipBlur.current = false; setDraft(event.currentTarget.value); setDirty(true); }}
       onCompositionStart={() => { composing.current = true; }}

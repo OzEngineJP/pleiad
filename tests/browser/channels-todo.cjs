@@ -83,7 +83,7 @@ async page => {
   await entry.click();
   const pop = page.locator('#chThread > .todo-pop');
   await until(() => pop.isVisible(), 'the ToDo surface opens inside the thread');
-  const texts = (await pop.locator('.td-canvas > .td-item .td-text').allTextContents()).map((x) => x.trim());
+  const texts = (await pop.locator('.td-canvas > .td-item .td-title').allTextContents()).map((x) => x.trim());
   check(texts.join('|') === 'SQL の集計を直す|テストを足す', 'the surface shows this thread\'s ToDo', texts);
   check(await entry.getAttribute('aria-expanded') === 'true', 'the entry shows it is open');
   await page.keyboard.press('Escape');
@@ -119,7 +119,7 @@ async page => {
   await dmEntry.click();
   const dmPop = page.locator('#channelsView > .todo-pop');
   await until(() => dmPop.isVisible(), 'the DM ToDo surface opens');
-  const dmTexts = (await dmPop.locator('.td-canvas > .td-item .td-text').allTextContents()).map((x) => x.trim());
+  const dmTexts = (await dmPop.locator('.td-canvas > .td-item .td-title').allTextContents()).map((x) => x.trim());
   check(dmTexts.join('|') === 'DM で頼まれたこと', 'the DM surface shows the DM conversation\'s ToDo', dmTexts);
   await page.keyboard.press('Escape');
   // チャンネルへ移ると DM の入口は外れ、チャンネルの頭には ToDo を出さない

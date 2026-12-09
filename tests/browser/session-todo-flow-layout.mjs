@@ -131,7 +131,8 @@ async function checkBacklog(page, { ids }, width, theme) {
   const done = ids.slice(0, finishedCount);
   const independent = ids.slice(finishedCount, -3);
   const linked = ids.slice(-3);
-  const floatColumns = width === 360 ? 2 : 3;
+  // 浮く窓のフローは 480px（題だけの並び）なので、広い画面でも 2 列
+  const floatColumns = 2;
   const maxColumns = width === 360 ? 2 : 4;
   for (const [size, columns] of [['float', floatColumns], ['max', maxColumns]]) {
     if (size === 'max') await panel(page).locator('.td-max').click();

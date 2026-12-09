@@ -365,7 +365,7 @@ export function mountClientChannels(ports) {
     createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
     createRoutingCandidateUsage, openRoutineDialog, createBotPage, createDeleteConfirmation, createThreadComposer,
     mountTodoControls, mountTodoRow,
-    createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
+    createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoPage, mountTodoEdges,
     mountTodoMap, mountTodoStack,
     transport, $, sessionStore, initialNativeRoute, nativeNavigation,
     voiceUi, channelActions, renderOutbox, narrowView, setDrawer, state,
@@ -468,7 +468,10 @@ export function mountClientChannels(ports) {
     // ToDo（スレッド・DM の頭。web/channels/thread.mjs・feed.mjs）: Chats の会話と同じ部品を、頭・面・入口だけ替えて作る。道具は後から読む（この下の定義より先に呼ばれるので、関数で包む）
     todo: (o) => {
       const inst = createSessionTodo({
-        mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountRename: mountTodoRename, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
+        mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountPage: mountTodoPage, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
+        // ページの「作った会話」: Chats の会話を開く口と、その題（題の無い会話は空にして既定の文言に任せる）
+        openSession: (sessionId) => nativeNavigation.open({ sessionId }),
+        sessionTitle: (sessionId) => { const title = state.sessions?.find(s => s.id === sessionId)?.title; return title && title !== '(no title)' ? title : ''; },
         ...o,
         invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
         // 要素の無い呼び出しは Chats の今の会話に落ちるので、右クリックのメニューと同じく ToDo が開いている会話を渡す

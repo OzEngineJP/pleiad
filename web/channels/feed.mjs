@@ -183,6 +183,8 @@ export function createFeed(host) {
       const bot = S.bots.get(S.channel?.botId);
       return bot?.dmSessionId === sessionId ? bot : null;
     },
+    // 「会話で答える」: ToDo を閉じて、DM の入力欄へ
+    answer: () => composer.focus(),
   });
   /** DM を見ている間だけ、その bot の DM の会話の ToDo を出す。ほかの面・チャンネルでは持たない */
   const syncTodo = () => {

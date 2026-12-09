@@ -1,0 +1,56 @@
+/* ToDo のページ（共通の Dialog の中に、データベースの行の詳細と同じ並び: バー / 題 / プロパティ / 本文）。幅 600px、⤢ で 880px。スマホは全画面 */
+.todo-page.shared-dialog{width:min(600px,calc(100vw - 2 * var(--sp-4)));max-height:calc(100dvh - 2 * var(--sp-4));margin:auto;padding:0;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 12px 48px var(--shadow);overflow:hidden;transition:width var(--dur) var(--ease-out),height var(--dur) var(--ease-out)}
+.todo-page.shared-dialog[open]{display:flex;flex-direction:column}
+.todo-page.big.shared-dialog{width:min(880px,calc(100vw - 2 * var(--sp-4)));height:calc(100dvh - 2 * var(--sp-4))}
+.todo-page>.shared-dialog-content{display:flex;flex:1;min-height:0;flex-direction:column;overflow:visible}
+.todo-page>.shared-dialog-content:focus{outline:0}
+.tdp-bar{display:flex;align-items:center;gap:var(--sp-1);min-height:var(--hit);padding:var(--sp-2) var(--sp-2) 0 var(--sp-3);color:var(--ink-weak);font-size:var(--fs-ui)}
+.tdp-crumb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tdp-gap{flex:1}
+.tdp-content{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding:var(--sp-1) var(--sp-6) var(--sp-5)}
+.tdp-title{margin:0;font-size:calc(var(--fs-xl) + var(--sp-3));font-weight:700;letter-spacing:-.03em;line-height:1.24;color:var(--ink-strong);overflow-wrap:anywhere}
+/* 題の欄はワークスペースのページと同じ枠の無い入力。pages.css は会話の画面では読まれないので、同じ指定をここに持つ */
+.tdp-title input.wp-title-input{display:block;width:100%;min-height:0;border:0;border-radius:0;padding:0;background:transparent;outline:none;font:inherit;letter-spacing:inherit;color:inherit}
+.tdp-title input.wp-title-input::placeholder{color:var(--ink-weak);opacity:1}
+.tdp-fields{margin:var(--sp-2) 0 var(--sp-3);display:grid;font-size:var(--fs-ui)}
+.tdp-fields>div{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--sp-2);align-items:start}
+.tdp-fields dt{display:flex;align-items:center;gap:var(--sp-2);min-width:0;min-height:var(--hit);color:var(--ink-weak)}
+.tdp-fields dt svg.i{flex:none;width:15px;height:15px}
+.tdp-fields dt>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tdp-dg{flex:none;width:15px;text-align:center;font-size:10px}
+.tdp-fields dd{min-width:0;margin:0}
+.tdp-cells{display:flex;flex-direction:column;min-width:0}
+.tdp-cell{display:flex;align-items:center;gap:var(--sp-1);width:100%;min-width:0;min-height:var(--hit);padding:0 var(--sp-2);border-radius:var(--r-s);background:transparent;color:var(--ink);text-align:left;transition:background var(--dur-fast) var(--ease-out)}
+.tdp-cell:hover{background:var(--surface-hover)}
+.tdp-cell>span:not(.td-pm,.tdp-kind,.tdp-logo){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tdp-cell.rel{color:var(--ink-blue)} /* allow-blue: 別の会話・成果物へ移るリンク */
+.tdp-cell.ask{color:var(--ink-mark)}
+.tdp-cell:disabled{opacity:.45;cursor:default}
+.tdp-cell:disabled:hover{background:transparent}
+.tdp-cell.static{cursor:default}
+.tdp-cell.static:hover{background:transparent}
+.tdp-cell.miss>span{color:var(--ink-weak)}
+.tdp-cell small{flex:none;color:var(--ink-weak);font-size:var(--fs-meta)}
+.tdp-cell .td-pm{flex:none;display:grid;place-items:center;width:20px;height:20px;margin-inline-start:calc(-1 * var(--sp-1));color:var(--ink-weak)}
+.tdp-cell .td-pm svg{width:13px;height:13px}
+.tdp-cell .td-pm[data-kind=doing]{color:var(--ink-blue)} /* allow-blue: 進行中の印（一覧の印と同じ青） */
+.tdp-cell[data-kind=done]>span:last-child{color:var(--ink-weak)}
+.tdp-kind{flex:none;display:grid;place-items:center;width:16px;height:16px;color:var(--ink-weak)}
+.tdp-kind svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tdp-logo{flex:none;display:grid;place-items:center}
+.tdp-logo .row-be{margin:0}
+.tdp-body{margin-top:var(--sp-4);border-radius:var(--r-s);font-size:var(--fs-body);line-height:1.7;overflow-wrap:anywhere;cursor:text}
+.tdp-body:focus-visible{outline:2px solid var(--line-blue);outline-offset:var(--sp-1)}
+.tdp-body .md-content>:first-child{margin-top:0}
+.tdp-body-empty{display:block;width:100%;min-height:var(--hit);margin-top:var(--sp-4);padding:0;background:transparent;color:var(--ink-weak);font-size:var(--fs-body);text-align:left;cursor:text}
+.tdp-body-empty:disabled{cursor:default}
+.tdp-src{display:block;width:100%;min-height:8em;margin-top:var(--sp-4);padding:0;border:0;background:transparent;resize:none;font:var(--fs-body)/1.7 var(--font);color:var(--ink);outline:none}
+
+@media (max-width:700px){
+  .todo-page.shared-dialog,.todo-page.big.shared-dialog{width:100%;max-width:none;height:100dvh;max-height:none;margin:0;border-radius:0;box-shadow:none}
+  .tdp-bar{padding:var(--sp-1) var(--sp-2)}
+  .tdp-content{padding:var(--sp-1) var(--sp-4) var(--sp-5)}
+}
+@media (prefers-reduced-motion:reduce){
+  .todo-page.shared-dialog{transition:none}
+}

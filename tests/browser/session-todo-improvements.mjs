@@ -83,33 +83,86 @@ try {
   }
   const panel = page => page.locator('body > main > .todo-pop');
   const row = (page, id) => panel(page).locator(`.td-item[data-id="${id}"]`);
-  const read = page => row(page, d).locator('.td-text');
+  const titleOf = (page, id) => row(page, id).locator('.td-title');
+  const opener = (page, id) => row(page, id).locator('.td-open');
+  const sheet = page => page.locator('dialog.todo-page');
+  const nameBox = page => sheet(page).getByRole('textbox', { name: '名前', exact: true });
+  const focused = locator => locator.evaluate(el => el === document.activeElement);
   const mode = (page, view) => panel(page).locator(`.td-seg [data-v="${view}"]`).click();
   const widthOf = page => panel(page).evaluate(el => el.offsetWidth);
+  const listed = async id => (await invoke('todos.list', {})).items.find(item => item.id === id);
+  // 題の無い項目は、本文の最初の「。」の手前を題として見せる
+  const derived = long.split('。')[0];
+  const answerLabel = '人の返事待ち（会話で答える）';
 
   const desktop = await openPanel(1280, 'light');
   await mode(desktop, 'list');
-  await read(desktop).locator('xpath=self::*[@aria-expanded="false"]').waitFor();
-  assert.equal(await read(desktop).textContent(), long);
-  assert.equal(await row(desktop, d).locator('.td-owner').textContent(), '山田');
-  assert.equal(await row(desktop, d).locator('.td-human').isVisible(), true);
-  assert.equal(await row(desktop, a).locator('.td-text').getAttribute('role'), null);
+  // 行は題だけ。右の小さな印: ◆（人の返事待ち）と担当
+  await titleOf(desktop, d).waitFor();
+  assert.equal(await titleOf(desktop, d).textContent(), derived);
+  assert.equal(await row(desktop, d).locator('.td-owner').getAttribute('aria-label'), '担当: 山田');
+  const ask = row(desktop, d).getByRole('button', { name: answerLabel, exact: true });
+  assert.equal(await ask.isEnabled(), true);
+  assert.equal(await row(desktop, a).getByRole('button', { name: answerLabel, exact: true }).count(), 0);
   assert.ok((await row(desktop, d).boundingBox()).x > (await row(desktop, c).boundingBox()).x);
   assert.equal((await row(desktop, f).boundingBox()).x, (await row(desktop, c).boundingBox()).x);
   await capture(desktop, 'light-1280-list');
-  const collapsed = await read(desktop).boundingBox();
-  await read(desktop).press('Enter');
-  assert.equal(await read(desktop).getAttribute('aria-expanded'), 'true');
-  assert.ok((await read(desktop).boundingBox()).height > collapsed.height);
-  await capture(desktop, 'light-1280-keyboard-expanded');
-  await read(desktop).press('Space');
-  assert.equal(await read(desktop).getAttribute('aria-expanded'), 'false');
+  // 題を押すとページが開く。題は名前の欄、本文は全文
+  await opener(desktop, d).click();
+  await sheet(desktop).waitFor();
+  assert.equal(await sheet(desktop).getAttribute('aria-label'), derived);
+  assert.equal(await nameBox(desktop).inputValue(), derived);
+  assert.equal((await sheet(desktop).locator('.tdp-body').innerText()).trim(), long);
+  assert.equal(await sheet(desktop).getByRole('button', { name: '◆ 会話で答える ↗', exact: true }).isEnabled(), true);
+  assert.equal(await opener(desktop, d).getAttribute('aria-expanded'), 'true');
+  await capture(desktop, 'light-1280-page');
+  await desktop.keyboard.press('Escape');
+  await sheet(desktop).waitFor({ state: 'detached' });
+  assert.equal(await panel(desktop).isVisible(), true);
+  assert.ok(await focused(opener(desktop, d)));
+  // 題はページで直す（Esc で戻す、Enter で保存）。本文はそのまま
+  await opener(desktop, a).click();
+  await nameBox(desktop).fill('一時的な名前');
+  await nameBox(desktop).press('Escape');
+  assert.equal(await nameBox(desktop).inputValue(), names[0]);
+  assert.equal(await sheet(desktop).isVisible(), true);
+  await nameBox(desktop).fill('要件を確かめる');
+  await nameBox(desktop).press('Enter');
+  await titleOf(desktop, a).filter({ hasText: '要件を確かめる' }).waitFor();
+  const renamed = await listed(a);
+  assert.deepEqual([renamed.title, renamed.text], ['要件を確かめる', names[0]]);
+  // 次の作業を押すと、同じページにその項目が出る。本文の無い項目は「本文を書く」から書き、Esc で保存して戻る
+  await sheet(desktop).locator('.tdp-cell').filter({ hasText: names[1] }).click();
+  const writeBody = sheet(desktop).getByRole('button', { name: '本文を書く', exact: true });
+  await writeBody.waitFor();
+  assert.equal(await nameBox(desktop).inputValue(), names[1]);
+  await writeBody.click();
+  const source = sheet(desktop).getByRole('textbox', { name: '本文', exact: true });
+  await source.fill('画面と保存の 2 つに分ける。');
+  await source.press('Escape');
+  await sheet(desktop).locator('.tdp-body').getByText('画面と保存の 2 つに分ける。', { exact: true }).waitFor();
+  const written = await listed(b);
+  assert.deepEqual([written.title, written.text], [names[1], '画面と保存の 2 つに分ける。']);
+  assert.equal(await titleOf(desktop, b).textContent(), names[1]);
+  await capture(desktop, 'light-1280-page-body');
+  // 状態の欄は 3 つから 1 つを選ぶメニュー。Esc はメニューだけを閉じる
+  await sheet(desktop).getByRole('button', { name: '状態: 完了', exact: true }).click();
+  const radios = desktop.getByRole('menuitemradio');
+  assert.deepEqual(await radios.locator('.lbl').allTextContents(), ['未着手', '進行中', '完了']);
+  assert.equal(await radios.filter({ hasText: '完了' }).getAttribute('aria-checked'), 'true');
+  await desktop.keyboard.press('Escape');
+  await radios.first().waitFor({ state: 'hidden' });
+  assert.equal(await sheet(desktop).isVisible(), true);
+  await desktop.keyboard.press('Escape');
+  await sheet(desktop).waitFor({ state: 'detached' });
+  assert.equal((await listed(b)).status, 'done');
   const resize = panel(desktop).locator('.td-resize-width');
   const defaultWidth = await widthOf(desktop);
   await resize.press('ArrowLeft');
   assert.equal(await widthOf(desktop), defaultWidth + 16);
   await mode(desktop, 'flow');
-  assert.equal(await widthOf(desktop), 640);
+  // フローは箱の地の無い題だけの並びなので、窓は 480px
+  assert.equal(await widthOf(desktop), 480);
   await mode(desktop, 'list');
   assert.equal(await widthOf(desktop), defaultWidth + 16);
   await desktop.reload();
@@ -139,25 +192,38 @@ try {
   const floating = await panel(desktop).boundingBox();
   await desktop.mouse.click(floating.x - 24, floating.y + 100);
   await panel(desktop).waitFor({ state: 'hidden' });
+  // ◆ は会話の入力欄で答える。パネルは閉じ、入力欄に入力の位置が来る
+  await showPanel(desktop, 1280);
+  await row(desktop, d).getByRole('button', { name: answerLabel, exact: true }).click();
+  await panel(desktop).waitFor({ state: 'hidden' });
+  await desktop.waitForFunction(() => document.activeElement?.id === 'prompt');
 
   const dark = await openPanel(1280, 'dark');
   await mode(dark, 'flow');
   await panel(dark).locator('.td-stack').waitFor();
   assert.equal(await panel(dark).locator('.td-stack').count(), 1);
+  // フローでも題を押すとページが開く。箱の並びは動かない
   const sibling = await row(dark, e).evaluate(el => el.style.transform);
-  await read(dark).click();
-  assert.equal(await read(dark).getAttribute('aria-expanded'), 'true');
+  await opener(dark, d).click();
+  await sheet(dark).waitFor();
   assert.equal(await row(dark, e).evaluate(el => el.style.transform), sibling);
-  await capture(dark, 'dark-1280-flow-expanded');
-  await read(dark).press('Space');
-  assert.equal(await read(dark).getAttribute('aria-expanded'), 'false');
-  const status = await invoke('todos.list', {});
-  assert.equal(status.items.find(item => item.id === d).status, 'todo');
+  await capture(dark, 'dark-1280-flow-page');
+  await dark.keyboard.press('Escape');
+  await sheet(dark).waitFor({ state: 'detached' });
+  // 見るだけの状態では、印を押しても状態は変わらず、ページも開かない
+  const viewMark = row(dark, d).locator('.td-mark');
+  assert.equal(await viewMark.getAttribute('aria-disabled'), 'true');
+  await viewMark.click({ force: true });
+  assert.equal(await sheet(dark).count(), 0);
+  assert.equal((await listed(d)).status, 'todo');
   await invoke('todos.update', { items: [{ id: e, taskId }] });
-  const child = row(dark, e).getByRole('button', { name: '子の会話 ↗' });
+  const child = row(dark, e).getByRole('button', { name: '子の会話', exact: true });
   await child.waitFor();
   await capture(dark, 'dark-1280-linked-task');
-  await child.click();
+  // ページの「子の会話」の欄から、子の会話を開く（ページは閉じる）
+  await opener(dark, e).click();
+  await sheet(dark).getByRole('button', { name: '会話を開く ↗', exact: true }).click();
+  await sheet(dark).waitFor({ state: 'detached' });
   await dark.locator('#workDialog').getByText(title, { exact: true }).first().waitFor();
   await invoke('todos.update', { items: [{ id: e, taskId: null, status: 'todo' }] });
   await dark.keyboard.press('Escape');
@@ -168,12 +234,26 @@ try {
   await mode(mobile, 'list');
   assert.equal(await panel(mobile).locator('.td-resize-width').isVisible(), false);
   await capture(mobile, 'light-360-list');
-  await read(mobile).click();
-  assert.equal(await read(mobile).getAttribute('aria-expanded'), 'true');
-  await capture(mobile, 'light-360-list-expanded');
+  // 幅の狭い画面では、ページは全幅で開き、「戻る」に入力の位置が来る
+  await opener(mobile, d).click();
+  const back = sheet(mobile).getByRole('button', { name: '戻る', exact: true });
+  await back.waitFor();
+  assert.ok(await focused(back));
+  assert.equal(await sheet(mobile).evaluate(el => el.offsetWidth), 360);
+  await capture(mobile, 'light-360-page');
+  await back.click();
+  await sheet(mobile).waitFor({ state: 'detached' });
+  assert.ok(await focused(opener(mobile, d)));
   const mobileDark = await openPanel(360, 'dark');
   await mode(mobileDark, 'flow');
   await capture(mobileDark, 'dark-360-flow');
+  // 狭い幅のフローでも、題を押すと全幅のページが開く
+  await opener(mobileDark, d).click();
+  const darkBack = sheet(mobileDark).getByRole('button', { name: '戻る', exact: true });
+  await darkBack.waitFor();
+  await capture(mobileDark, 'dark-360-page');
+  await darkBack.click();
+  await sheet(mobileDark).waitFor({ state: 'detached' });
 
   let count = 6;
   let previous = f;
@@ -233,7 +313,7 @@ try {
       if (count === 30) await capture(page, `dark-${size}-flow-${count}-overview`);
     }
   }
-  console.log('ToDo text, metadata, branches, resizing, and 10/15/30-item flows passed');
+  console.log('ToDo titles, page, metadata, branches, resizing, and 10/15/30-item flows passed');
 
   const { items: existing } = await invoke('todos.list', {});
   await invoke('todos.remove', { ids: existing.map(item => item.id) });
@@ -273,16 +353,17 @@ try {
   await capture(mobileDark, 'dark-360-independent-flow');
 
   await mode(mobileDark, 'list');
-  await first.locator('.td-text').click();
-  const rename = panel(mobileDark).locator('.td-rename');
-  await rename.fill('一時的な名前');
-  await rename.press('Escape');
-  await rename.waitFor({ state: 'detached' });
-  assert.equal((await invoke('todos.list', {})).items[0].text, firstText);
-  await first.locator('.td-text').click();
-  await rename.fill(`${firstText}（更新）`);
-  await rename.press('Enter');
+  const mobileBack = sheet(mobileDark).getByRole('button', { name: '戻る', exact: true });
+  await first.locator('.td-open').click();
+  await nameBox(mobileDark).fill('一時的な名前');
+  await nameBox(mobileDark).press('Escape');
+  assert.equal(await nameBox(mobileDark).inputValue(), firstText);
+  assert.equal((await invoke('todos.list', {})).items[0].title, firstText);
+  await nameBox(mobileDark).fill(`${firstText}（更新）`);
+  await nameBox(mobileDark).press('Enter');
   await first.getByText(`${firstText}（更新）`, { exact: true }).waitFor();
+  await mobileBack.click();
+  await sheet(mobileDark).waitFor({ state: 'detached' });
 
   const grip = await first.locator('.td-grip').boundingBox();
   const below = await second.boundingBox();
@@ -295,19 +376,26 @@ try {
   const deadline = Date.now() + 3_000;
   let saved;
   do {
-    saved = (await invoke('todos.list', {})).items[0].text;
+    saved = (await invoke('todos.list', {})).items[0].title;
     if (saved === secondText) break;
     await delay(50);
   } while (Date.now() < deadline);
   assert.equal(saved, secondText);
+  // つかんで動かした時はページを開かない
+  assert.equal(await sheet(mobileDark).count(), 0);
   console.log('ToDo renaming, Escape cancellation, and pointer reordering at 360px passed');
 
-  await first.locator('.td-more').click();
-  await mobileDark.getByRole('menuitem', { name: '削除' }).click();
+  // 削除はページの「その他の操作」から。消すとページも閉じる
+  const removeFromPage = async item => {
+    await item.locator('.td-open').click();
+    await sheet(mobileDark).getByRole('button', { name: 'その他の操作', exact: true }).click();
+    await mobileDark.getByRole('menuitem', { name: '削除' }).click();
+    await sheet(mobileDark).waitFor({ state: 'detached' });
+  };
+  await removeFromPage(first);
   await first.waitFor({ state: 'detached' });
   await mode(mobileDark, 'flow');
-  await second.locator('.td-more').click();
-  await mobileDark.getByRole('menuitem', { name: '削除' }).click();
+  await removeFromPage(second);
   await empty.waitFor();
   assert.equal(await switcher.isVisible(), false);
   assert.equal(await panel(mobileDark).getAttribute('data-view'), 'list');

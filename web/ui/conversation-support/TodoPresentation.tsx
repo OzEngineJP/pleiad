@@ -2,7 +2,6 @@ import { flushSync } from 'react-dom';
 import type { SurfaceRoot as Root } from '../components/MessageOverlays';
 import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../components/Button';
-import { Input } from '../components/Input';
 import { Tabs } from '../components/Tabs';
 
 type TodoTab = { id: string; label: string; title: string; closeLabel?: string };
@@ -27,20 +26,6 @@ export function mountTodoTabs(root: Root, panel: HTMLElement, label: string,
     if (tab.left < bounds.left) strip.scrollLeft -= Math.ceil(bounds.left - tab.left);
     else if (tab.right > bounds.right) strip.scrollLeft += Math.ceil(tab.right - bounds.right);
   };
-}
-
-export function mountTodoRename(root: Root, value: string, label: string, onFinish: (value: string | null) => void) {
-  let input: HTMLInputElement;
-  flushSync(() => root.render(<Input className="td-rename" autoComplete="off" aria-label={label} defaultValue={value}
-    ref={node => { if (node) input = node; }} onBlur={event => onFinish(event.currentTarget.value)}
-    onKeyDown={event => {
-      if (event.nativeEvent.isComposing) return;
-      if (event.key === 'Enter') { event.preventDefault(); onFinish(event.currentTarget.value); }
-      if (event.key === 'Escape') { event.stopPropagation(); onFinish(null); }
-    }} />));
-  input!.focus({ preventScroll: true });
-  input!.select();
-  return { read: () => input!.value, remove: () => root.unmount() };
 }
 
 type Rectangle = { x: number; y: number; w: number; h: number; className: string };
