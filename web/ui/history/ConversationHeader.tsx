@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
 import { MORE_PATH } from '../../icons.mjs';
 import type { createUiStore } from '../data/ui-store.mjs';
-import { setShown } from '../../motion.mjs';
+import { setShownOnChange } from '../shown-state.mjs';
 import { Shown, ShownButton } from '../components/Shown';
 import { DelayedWait } from '../components/DelayedWait';
 import type { SurfaceRoot } from '../components/MessageOverlays';
@@ -47,18 +47,9 @@ type BrowserView = { hidden: true } | ({ hidden: false; title: string; label: st
 
 // The work dialog moves the same button between its header and the holding area.
 export function presentBrowserEntry(root: SurfaceRoot, button: HTMLButtonElement) {
-  let wanted: boolean | undefined;
-  let settled = true;
-  let serial = 0;
   return (view: BrowserView) => {
-    const target = !view.hidden;
-    // Only start a fade when the button is not already (on its way) there; repeated updates must not restart it.
-    if (button.hidden === target && (wanted !== target || settled)) {
-      const mine = ++serial;
-      wanted = target;
-      settled = false;
-      void setShown(button, target, { kind: 'fast' }).then(() => { if (mine === serial) settled = true; });
-    }
+    // Repeated updates do not restart a fade (only a change of state does).
+    void setShownOnChange(button, !view.hidden, { kind: 'fast' });
     if (view.hidden) return;
     button.title = view.title;
     button.setAttribute('aria-label', view.label);

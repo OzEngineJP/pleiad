@@ -1,6 +1,5 @@
-import { useState, type ComponentProps } from 'react';
-import { Button } from '../components/Button';
-import { useShownMotion } from '../components/useShownMotion';
+import { useState } from 'react';
+import { ShownButton } from '../components/Shown';
 import { Input } from '../components/Input';
 import { SearchIcon, SettingsIcon } from './icons';
 import { settingsGroups, settingsPages } from '../../frame-settings.mjs';
@@ -9,11 +8,6 @@ import type { AppRoute, FrameState, SettingsEntry, Translate } from './types';
 interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus'> {
   translate: Translate;
   onNavigate: (route: AppRoute) => void;
-}
-
-/** 設定の左の列の 1 行。出し隠し（Plus への接続・検索の絞り込み）は動きを付けて切り替える（短い動き。キー入力のたびに重くしない） */
-function NavButton({ shown, ...props }: ComponentProps<typeof Button> & { shown: boolean }) {
-  return <Button {...props} ref={useShownMotion<HTMLButtonElement>(shown, { kind: 'fast' })} />;
 }
 
 export function SettingsNavigation({ route, settings, plus, translate: t, onNavigate }: Props) {
@@ -48,22 +42,22 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
         const keywords = id === 'plus'
           ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')] : [label];
         const warning = extension?.warning === true;
-        return <NavButton key={id} id={button} aria-controls={panel} shown={!hidden}
+        return <ShownButton key={id} id={button} aria-controls={panel} shown={!hidden} kind="fast"
           aria-pressed={route.path[0] === id && route.area === 'settings'}
           aria-label={warning ? extension?.warningLabel : undefined}
           className={matches(...keywords) ? undefined : 'setting-mismatch'}
           onClick={() => onNavigate({ area: 'settings', path: [id] })}>
           <SettingsIcon name={id} />{label}{warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
-        </NavButton>;
+        </ShownButton>;
       })}
       {entriesOf(group).map(entry =>
-        <NavButton key={entry.id} id={`frame-setting-${entry.id}`} aria-controls="frameSettingBody"
+        <ShownButton key={entry.id} id={`frame-setting-${entry.id}`} kind="fast" aria-controls="frameSettingBody"
           aria-pressed={route.path[0] === entry.id && route.area === 'settings'}
           shown={!entryHidden(entry) && matches(entry.label, ...(entry.sub ? [entry.sub] : []))}
           onClick={() => onNavigate({ area: 'settings', path: [entry.id] })}>
           <SettingsIcon name={entry.id} />
           {entry.sub ? <span className="settings-entry-text">{entry.label}<small>{entry.sub}</small></span> : entry.label}
-        </NavButton>)}
+        </ShownButton>)}
     </section>)}
   </nav>;
 }
