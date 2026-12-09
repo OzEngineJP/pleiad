@@ -150,15 +150,13 @@ export class RoutingSettingsError extends Error {
 /** 設定から外した項目。前の版で保存した prefs に残っていても、保存（strict）で断らずに読み捨てる */
 export const RETIRED_KEYS = Object.freeze(['staleMinutes', 'judgeByKind', 'escalateToQwen', 'escalateToCerebras']);
 
-/** 範囲ごとに置けない項目。自動選択・レベル・作業の種類はアカウント・この PC・フォルダー、判定はアカウント・この PC、使用量の方針はこの PC だけ */
-const HOST_ONLY_KEYS = Object.freeze(['avoidPercent', 'paceLimit']);
-const ACCOUNT_OR_HOST_KEYS = Object.freeze(['judge']);
+/** フォルダーの範囲に置けない項目。自動選択・レベル・作業の種類はこの PC・フォルダー、判定と使用量の方針はこの PC だけ（アカウントの範囲は無い） */
+const HOST_ONLY_KEYS = Object.freeze(['avoidPercent', 'paceLimit', 'judge']);
 
-/** その範囲へ書けない項目の名前（無ければ null）。scope は account・host・folder */
+/** その範囲へ書けない項目の名前（無ければ null）。scope は host・folder */
 export function routingScopeErrorKey(patch, scope) {
   const keys = Object.keys(patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {});
-  if (scope === 'folder') return keys.find(key => HOST_ONLY_KEYS.includes(key) || ACCOUNT_OR_HOST_KEYS.includes(key)) ?? null;
-  if (scope === 'account') return keys.find(key => HOST_ONLY_KEYS.includes(key)) ?? null;
+  if (scope === 'folder') return keys.find(key => HOST_ONLY_KEYS.includes(key)) ?? null;
   return null;
 }
 
@@ -331,8 +329,8 @@ export function pruneEfforts(rawEfforts, settings) {
  * 範囲（layer: { scope, folder }）の層へ patch（null の項目はその層から外す）を重ねた結果。prefs は読んだ設定（層つき）。
  * 層には「その層で変えた項目だけ」を置く（広い層・この PC から継いだ値は写さない）。効く値（広い層の値に重ねたもの）で全体を検証する。
  * 返すのは { own, settings }: own はその層へ保存する項目（無ければ空のオブジェクト。保存側は空なら層のキーごと外す）、settings は検証した効く値。
- * この PC の層に墓標（値が null の項目: アカウントの項目をこの PC では外す印）があれば、own に null のまま残す（効く値からは外す）。
- * 項目を変えるとその項目の墓標は外れ、null の項目（その項目の ↺）は項目も墓標も外す（アカウントの値が戻る）。
+ * この PC の層に墓標（値が null の項目。アカウントの層があった前の版が「アカウントの項目をこの PC では外す」印として書いた分）があれば、own に null のまま残す（効く値からは外す）。
+ * 項目を変えるとその項目の墓標は外れ、null の項目（その項目の ↺）は項目も墓標も外す（既定へ戻る。アカウントの層は無い）。
  * 不正なら RoutingSettingsError。check(changes, settings) は検証の後・manage(settings) は管理された構成で候補を絞る口（絞った段を層へも写す）
  */
 export function layerRouting(prefs, patch, layer, { check, manage } = {}) {
@@ -361,7 +359,7 @@ export function layerRouting(prefs, patch, layer, { check, manage } = {}) {
 }
 
 /**
- * 会話の作業フォルダー（本体のリポジトリへまとめたキー）で効く委譲の設定: この PC で効く値（アカウント → この PC）に、
+ * 会話の作業フォルダー（本体のリポジトリへまとめたキー）で効く委譲の設定: この PC で効く値（この PC → 既定。アカウントの層は持たない）に、
  * フォルダーの層の項目を重ねたもの（viewAt と同じ重ね方）。フォルダーの層に項目が無ければ undefined（呼ぶ側はこの PC で効く値をそのまま使う）。
  * manage は管理された構成で候補を絞る口
  */

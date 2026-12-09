@@ -12,8 +12,9 @@
 // オブジェクトがあるかどうかは意味を持つ（読み手は backends があれば backends[id]、無ければ頂の mode・model を読む）。
 // 表（SCOPE_TABLE）に無いキー（migrations・repoDefaults・内部の記録）は頂にだけあり、ここは触らない。
 // 解決は 会話 → F → H → A → 既定。
-// オブジェクトの設定（FIELD_KEYS。今は delegationRouting・autoCompaction）は、層ごとに「その層で変えた項目だけ」を持ち、読むときに A → H → F の順に
-// 項目ごとに重ねる（層のキーが空になれば、墓標を置かず層のキー自体を外して広い層を継ぐ）。前の版の、層にオブジェクト丸ごとを持つ形も同じに読める。
+// オブジェクトの設定（FIELD_KEYS。今は delegationRouting・autoCompaction）は、層ごとに「その層で変えた項目だけ」を持ち、読むときに表の範囲の
+// 広い方から（autoCompaction は A → H、delegationRouting は H → F）項目ごとに重ねる（層のキーが空になれば、墓標を置かず層のキー自体を外して広い層を継ぐ）。
+// 前の版の、層にオブジェクト丸ごとを持つ形も同じに読める。delegationRouting は A の層を持たない（アカウントにあった値は core/prefs-migrations.mjs が H へ移す）。
 //
 // このファイルは書かない: 設定を受け取って、層を書き換えた設定を返すだけ（書くのは core/store.mjs の決まった口）。
 import { isDeepStrictEqual } from 'node:util';
@@ -38,13 +39,14 @@ export const PER_BACKEND_KEYS = ['mode', 'model', 'effort', 'account'];
 const A = [ACCOUNT];
 const AH = [ACCOUNT, HOST];
 const AHF = [ACCOUNT, HOST, FOLDER];
+const HF = [HOST, FOLDER];
 const H = [HOST];
 const F = [FOLDER];
 
 /** prefs のキーごとに置ける範囲（docs/specs/host.md「設定の範囲」）。ここに無いキーは頂にだけ置く */
 export const SCOPE_TABLE = Object.freeze({
   locale: A, composerHistoryRecall: A, composerSuggestions: A, notifyEvents: A,
-  autoCompaction: AH, primaryHost: AH, delegationRouting: AHF, claudeAccount: AH,
+  autoCompaction: AH, primaryHost: AH, delegationRouting: HF, claudeAccount: AH,
   backend: AHF, model: AHF, effort: AHF, mode: AHF, account: AHF, backends: AHF,
   worktree: F,
   shellTool: H, contextRebuild: H, chromeIdleCloseMinutes: H, confirmAgentSites: H, confirmExternalLoads: H,
@@ -458,7 +460,8 @@ export function ownFields(prefs, key, { scope = HOST, folder } = {}) {
 /** 項目ごとに重ねるキーについて、その範囲より広い層（と既定）から継ぐ項目 */
 function inheritedFields(prefs, key, { scope = HOST } = {}) {
   const layers = layersOf(prefs);
-  return stackFields(FIELD_DEFAULTS[key], scope === ACCOUNT ? undefined : fieldsOf(layers.account, key), scope === FOLDER ? fieldsOf(layers.host, key) : undefined) ?? {};
+  const wide = scope !== ACCOUNT && SCOPE_TABLE[key].includes(ACCOUNT) ? fieldsOf(layers.account, key) : undefined;   // 表に A が無いキーは、A の層に値が残っていても継がない
+  return stackFields(FIELD_DEFAULTS[key], wide, scope === FOLDER ? fieldsOf(layers.host, key) : undefined) ?? {};
 }
 
 /**
