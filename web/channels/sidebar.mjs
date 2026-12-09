@@ -640,7 +640,6 @@ export function createSidebar(host, getTabs) {
         await load();
         if (disposed) return false;
         if (!S.stale) return true;
-        S.stale = false;
       }
       return false;
     },

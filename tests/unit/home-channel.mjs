@@ -66,6 +66,15 @@ export default async function (t) {
     const owlHome = pickHome({ id: 'b_owl' }, list);
     t.ok('一時チャットは bot の家に選ばない（ほかに入っているチャンネルが無ければ家は無い）', owlHome === null, JSON.stringify(owlHome));
     t.ok('pulse.channelId に一時チャットを指していても選ばない', pickHome({ id: 'b_owl', pulse: { channelId: home.id } }, list) === null);
+
+    // ---- 直したときの @ も、投稿と同じく書く側のワークスペースの bot だけを解く
+    const split = createChannelService({ dir: path.join(tmp, 'split'), now: () => (clock += 10),
+      listBots: async () => [{ id: 'b_mine', name: 'Owl' }, { id: 'b_team', name: 'Lynx', workspaceId: 'w_team' }] });
+    await split.start();
+    const inPersonal = (id, args) => registry.invoke(HUMAN, id, args, { ...deps, channels: split, actorWorkspaceId: null });
+    const said = await inPersonal('channels.post', { channelId: 'home', text: '@Owl 見て', clientId: 'home-00000010' });
+    const fixed = said.ok ? await inPersonal('channels.edit', { channelId: said.result.channelId, postId: said.result.id, text: '@Owl @Lynx 見て' }) : said;
+    t.ok('channels.edit の @ は、ほかのワークスペースの bot を解かない', fixed.ok && fixed.result.mentions.join() === 'b_mine', JSON.stringify([said.result?.mentions, fixed]));
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
   }

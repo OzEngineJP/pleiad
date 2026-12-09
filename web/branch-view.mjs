@@ -1,4 +1,4 @@
-import { el, svgEl } from "./dom.mjs";
+import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { runMark } from "./arc.mjs";
 
@@ -70,15 +70,15 @@ function revealBranch(row) {
   else if (box.top + height > bottom) log.scrollTop += box.top + height - bottom;
 }
 
-export function makeBranchRow(key, entries, selected, onPick, previous, renderTips) {
+/** @param renderRow `historyBodies.branchRow`: React draws the edges and the tips inside the row. */
+export function makeBranchRow(key, entries, selected, onPick, previous, renderRow) {
   const row = el("div", "branch-row");
   row.dataset.key = key;
   row.setAttribute("role", "group");
   row.setAttribute("aria-label", t("timeline.branch.pick"));
-  const track = el("div", "branch-track"), svg = svgEl("svg", { class: "branch-edges", "aria-hidden": "true" });
-  track.append(svg); row.append(track);
+  const paint = renderRow(row);
   const order = branchOrder(entries.map(e => e.id), selected, previous?.order);
-  const tips = order.map(id => {
+  const nodes = order.map(id => {
     const entry = entries.find(entry => entry.id === id);
     // 兄弟と名前がぶつかる枝（branches.distinguish が label を付けたもの）は、分岐後の最初の自分の発言と「枝 N · M 件」で見分ける
     const name = entry.label ? entry.excerpt ?? entry.label : entry.name;
@@ -88,46 +88,44 @@ export function makeBranchRow(key, entries, selected, onPick, previous, renderTi
     const label = entry.excerpt
       ? t("timeline.branch.switchToExcerpt", { name: entry.label, excerpt: entry.excerpt, count: entry.n })
       : t("timeline.branch.switchTo", { name, count: entry.n });
-    return { id, name, label, note, excerpt: Boolean(entry.excerpt) };
+    return { id, text: { id, name, label, note, excerpt: Boolean(entry.excerpt) }, x: 0, growth: null, growing: false, reveal: null };
   });
+  // The track's first child is the edges' svg; the tips follow in `order`.
+  const tipAt = index => row.firstElementChild?.children[index + 1];
   const pick = id => { if (!row.locked && id !== selected) onPick(id, row); };
   const navigate = (e, id) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
     const at = order.indexOf(id);
     const i = e.key === "Home" ? 0 : e.key === "End" ? order.length - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;
-    nodes[i].tip.focus();
+    tipAt(i)?.focus();
   };
-  renderTips(track, tips, selected, pick, navigate);
-  const nodes = order.map((id, index) => ({ id, tip: track.children[index + 1], x: 0, growth: null }));
   const step = () => Math.min(BRANCH.STEP, Math.max(64, (row.clientWidth - 48) / Math.max(1, nodes.length - 1)));
   const target = n => originX(row) + order.indexOf(n.id) * step();
+  let width = 0, edges = [];
+  const render = () => paint({
+    width, edges, selected, pick, navigate, locked: Boolean(row.locked),
+    tips: nodes.map(n => ({ ...n.text, x: n.x, growing: n.growing, reveal: n.reveal })),
+  });
   function draw() {
     const gap = step();
-    const width = Math.max(row.clientWidth, 48 + (nodes.length - 1) * gap);
+    width = Math.max(row.clientWidth, 48 + (nodes.length - 1) * gap);
     // 札の幅は並びの間隔に合わせる（最大 92px = 間隔 104 − 12）。詰まっていれば 64px
     row.style.setProperty("--tip-w", `${gap >= 76 ? gap - 12 : 64}px`);
-    track.style.width = `${width}px`;
-    svg.setAttribute("width", String(width));
-    svg.replaceChildren();
-    for (const n of nodes) {
-      n.tip.style.left = `${n.x}px`;
-      const p = svgEl("path", { d: curve({ x: originX(row), y: BRANCH.SPLIT }, { x: n.x, y: BRANCH.Y }), class: n.id === selected || n.growth != null ? "active" : "" });
-      p.dataset.session = n.id;
-      if (n.growth != null) {
-        p.setAttribute("pathLength", "1");
-        p.style.strokeDasharray = "1";
-        p.style.strokeDashoffset = String(1 - n.growth);
-      }
-      svg.append(p);
-    }
+    edges = nodes.map(n => ({
+      key: `to:${n.id}`, session: n.id, growth: n.growth,
+      d: curve({ x: originX(row), y: BRANCH.SPLIT }, { x: n.x, y: BRANCH.Y }),
+      className: n.id === selected || n.growth != null ? "active" : "",
+    }));
     const n = nodes.find(n => n.id === selected);
-    if (n) svg.append(svgEl("path", { class: "active branch-lower", d: curve({ x: n.x, y: BRANCH.Y }, { x: originX(row), y: BRANCH.HEIGHT }) }));
+    if (n) edges.push({ key: "lower", className: "active branch-lower", d: curve({ x: n.x, y: BRANCH.Y }, { x: originX(row), y: BRANCH.HEIGHT }) });
+    render();
   }
   row.layout = () => { if (!row.locked) for (const n of nodes) n.x = target(n); draw(); };
   row.snapshot = () => ({ order, positions: Object.fromEntries(nodes.map(n => [n.id, n.x])) });
-  row.lock = () => { row.locked = true; for (const n of nodes) n.tip.disabled = true; };
-  row.unlock = () => { row.locked = false; for (const n of nodes) n.tip.disabled = false; row.layout(); };
+  row.focusTip = (id, options) => tipAt(order.indexOf(id))?.focus(options);
+  row.lock = () => { row.locked = true; render(); };
+  row.unlock = () => { row.locked = false; row.layout(); };
   row.promote = async snapshot => {
     row.lock(); row.dataset.phase = "switching";
     row.scrollLeft = 0;
@@ -140,22 +138,22 @@ export function makeBranchRow(key, entries, selected, onPick, previous, renderTi
       draw();
     });
     row.dataset.phase = "idle"; row.unlock();
-    nodes.find(n => n.id === selected)?.tip.focus({ preventScroll: true });
+    row.focusTip(selected, { preventScroll: true });
   };
   row.grow = async id => {
     const n = nodes.find(n => n.id === id);
     if (!n) return;
     row.lock(); row.dataset.phase = "growing";
-    n.growth = 0; n.tip.classList.add("growing", "emerging"); n.tip.style.setProperty("--reveal", "0");
+    n.growth = 0; n.growing = true; n.reveal = 0;
     draw();
     revealBranch(row);
     await animateBranch(780, (e, t) => {
       n.growth = e;
-      n.tip.style.setProperty("--reveal", String(ease(Math.max(0, (t - .65) / .35))));
+      n.reveal = ease(Math.max(0, (t - .65) / .35));
       draw();
     });
     // Keep the completed edge blue while the target history is being prepared.
-    n.growth = 1; n.tip.classList.remove("growing");
+    n.growth = 1; n.growing = false;
     row.dataset.phase = "grown"; draw();
   };
   row.layout();
@@ -164,9 +162,9 @@ export function makeBranchRow(key, entries, selected, onPick, previous, renderTi
 
 // The spine is segmented around each group; no straight line runs behind a moving node.
 const spineGeometry = new WeakMap();
-export function layoutBranchSpine(thread) {
+export function layoutBranchSpine(thread, paint) {
   const svg = thread.firstElementChild?.classList.contains("spine") ? thread.firstElementChild : thread.querySelector(".spine");
-  if (!svg) return;
+  if (!svg || !paint) return;
   // Rows sit directly under the thread, also the way back to the parent chat in an unbranched one.
   // Walking the children avoids scanning every descendant of a long history.
   const rows = [...thread.children].filter(row => row.classList.contains("branch-row")).map(row => ({
@@ -182,14 +180,14 @@ export function layoutBranchSpine(thread) {
         item.top === previous.rows[i].top && item.width === previous.rows[i].width)) return;
   spineGeometry.set(svg, { rows, end, x });
 
-  const paths = [];
+  const segments = [];
   let y = 0;
   const segment = to => {
-    if (to > y) paths.push(svgEl("path", { d: curve({ x, y }, { x, y: to }) }));
+    if (to > y) segments.push(curve({ x, y }, { x, y: to }));
   };
   for (const { row, top } of rows) {
     row.layout(); segment(top + BRANCH.SPLIT); y = top + BRANCH.HEIGHT;
   }
   segment(Math.max(y, end));
-  svg.replaceChildren(...paths);
+  paint(svg, segments);
 }

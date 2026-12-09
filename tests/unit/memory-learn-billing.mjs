@@ -211,6 +211,9 @@ export default async function (t) {
     stoppedDuringTierKeepsCursor,
     pausedSameSinceBotDuringCallSkipsOnlyItsTier,
     legacyPathStopKeepsCursor,
+    partialStopCountsAsAsked,
+    resumedBotAfterSkipKeepsCursor,
+    sortOnlyRefusalDoesNotWarnOldStatements,
   ];
   for (const fn of cases) {
     try {
@@ -2366,6 +2369,113 @@ const orgAndPersonalRows = () => [
   { id: OWL, name: 'owl', plain: false, workspaceId: W_ORG, memory: memoryOf() },
   { id: FOX, name: 'fox', plain: false, memory: memoryOf() },
 ];
+
+/**
+ * PR #500 の後の指摘 2: 前の晩に断られた払い先が、今夜は問い合わせて通った後で片方の bot だけ止まった。
+ * 問い合わせは通っているので、断りの記録は消す
+ */
+async function partialStopCountsAsAsked(t) {
+  const rows = [
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  let refuse = true;
+  await withLearner(rows, {
+    defaultBackend: 'claude', backends: multiBackends(),
+    internalCall: async (req) => {
+      if (refuse) throw new PlusError({ status: 429, code: 'insufficient_balance' });
+      if (req.kind === 'learner') rows[1].memory.paused = true;
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      return { ...out, callId: 'call-partial' };
+    },
+  }, async ({ dir, learner, side }) => {
+    await createBotDm(dir, side, FOX, ['覚えて: FOX-ASKED は短く。']);
+    await pause(20);
+    await createBotDm(dir, side, BEAR, ['覚えて: BEAR-ASKED は丁寧に。']);
+    await learner.runNow();
+    assert.ok((await learner.status()).billingSkipped, '断られた晩は billingSkipped が付く');
+    refuse = false;
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped, null, '問い合わせて通ったら、途中で止めた束でも断りの記録を消す');
+  });
+  t.ok('途中で打ち切った束でも、問い合わせて通った払い先は断りの記録から外れる', true);
+}
+
+/**
+ * PR #500 の後の指摘 3: 止めた bot の書き込みを飛ばした直後に再開する（その間に同じ組の別の bot が止まる）と、
+ * 位置を進めてしまい学びを失う。飛ばした bot の位置は進めず、翌晩にもう一度送る
+ */
+async function resumedBotAfterSkipKeepsCursor(t) {
+  const rows = [
+    { id: FOX, name: 'fox', plain: false, memory: memoryOf({ backend: 'claude' }) },
+    { id: BEAR, name: 'bear', plain: false, memory: memoryOf({ backend: 'claude' }) },
+  ];
+  const calls = [];
+  let pauseOnCall = true;
+  await withLearner(rows, {
+    defaultBackend: 'claude', backends: multiBackends(),
+    internalCall: async (req) => {
+      calls.push(req);
+      if (req.kind === 'learner' && pauseOnCall) { pauseOnCall = false; rows[1].memory.paused = true; }
+      const out = await fake.internalTurn({ prompt: req.prompt, kind: req.kind });
+      if (req.kind !== 'learner') return { ...out, callId: 'call-' + calls.length };
+      const body = JSON.parse(out.text);
+      body.memories = [
+        { action: 'add', layer: BEAR, text: 'BEAR-SKIPPED は書かない。', sourceIndexes: [1] },
+        { action: 'add', layer: FOX, text: 'FOX-RESUME は書く。', sourceIndexes: [0] },
+      ];
+      return { text: JSON.stringify(body), callId: 'call-' + calls.length };
+    },
+  }, async ({ dir, learner, side, memory }) => {
+    const learnerCalls = () => calls.filter((call) => call.kind === 'learner');
+    await createBotDm(dir, side, FOX, ['覚えて: FOX-AGAIN は短く。']);
+    await pause(20);
+    await createBotDm(dir, side, BEAR, ['覚えて: BEAR-AGAIN は丁寧に。']);
+    const originalWrite = memory.write.bind(memory);
+    memory.write = async (...args) => {
+      const result = await originalWrite(...args);
+      // 飛ばされた bot が再開し、代わりに書いていた bot が止まる
+      if (args[0]?.layer === FOX) { rows[1].memory.paused = false; rows[0].memory.paused = true; }
+      return result;
+    };
+
+    await learner.runNow();
+    assert.equal(rows[1].memory.paused, false, '書き込みの途中で再開している');
+    rows[0].memory.paused = false;
+    await learner.runNow();
+    assert.equal(learnerCalls().length, 2, '飛ばした bot の発言は翌晩にもう一度送る');
+    assert.ok(statementsOf(learnerCalls()[1].prompt).some((item) => item.text.includes('BEAR-AGAIN')), '翌晩は飛ばした bot の発言を含む');
+  });
+  t.ok('書き込みを飛ばした bot が直後に再開しても、その位置は進めない', true);
+}
+
+/**
+ * PR #480 の後の指摘 3: 分け直しだけが断られても「古い発言は整理されないことがあります」は出さない。
+ * 整理（学び）でも断られたら、そこから数えて出す
+ */
+async function sortOnlyRefusalDoesNotWarnOldStatements(t) {
+  const baseNow = Date.now();
+  let offset = 0;
+  await withLearner(orgAndPersonalRows(), {
+    now: () => baseNow + offset,
+    internalCall: refusingCall([], (billing) => billing?.tenantId === W_ORG,
+      () => new PlusError({ status: 429, code: 'insufficient_balance' })),
+  }, async ({ learner, channels, memory }) => {
+    await memory.store.add({ layer: OWL, text: '組織の未振り分けの記憶', by: { kind: 'human' } });
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped?.org, 1, '分け直しの断りも「飛ばしています」には出す');
+    offset = 15 * DAY;
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped?.nearLookback, false, '分け直しだけの断りでは古い発言の注意を出さない');
+
+    await postBoth(channels, { personal: false });
+    await learner.runNow();
+    assert.equal((await learner.status()).billingSkipped?.nearLookback, false, '整理を飛ばし始めたばかりは出さない');
+    offset = 28 * DAY;
+    assert.equal((await learner.status()).billingSkipped?.nearLookback, true, '整理を飛ばし始めてから 14 日に迫ったら出す');
+  });
+  t.ok('古い発言の注意は、整理を飛ばしているときだけ出す', true);
+}
 
 /** 払い先ごとの呼び出し。断る払い先（isRefused）には refuse() が作る失敗を投げ、それ以外は fake に答えさせる */
 function refusingCall(calls, isRefused, refuse) {

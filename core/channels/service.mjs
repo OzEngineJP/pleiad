@@ -781,7 +781,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return { root: clone(root), idMap };
     },
 
-    async edit({ channelId, postId, text, state, presents, attachments, mentions, taint, failedWithBody, failure }, _author) {
+    async edit({ channelId, postId, text, state, presents, attachments, mentions, taint, failedWithBody, failure, actorWorkspaceId }, _author) {
       const post = await needPost(channelId, postId);
       if (post.deletedAt) throw new ChannelError('POST_NOT_FOUND', { id: String(postId) });
       const op = { op: 'edit', id: postId, at: now() };
@@ -789,7 +789,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (text !== undefined) {
         checkText(text, { allowEmpty: Boolean(presents?.length || post.presents?.length || attachments?.length || post.attachments?.length) });
         op.text = text;
-        op.mentions = mentions ?? await resolveMentions(text, post.author, await need(channelId));
+        op.mentions = mentions ?? await resolveMentions(text, post.author, await need(channelId), actorWorkspaceId);
       } else if (mentions !== undefined) op.mentions = mentions;
       if (state !== undefined) {
         if (!POST_STATES.includes(state)) throw invalid(`state must be one of ${POST_STATES.join(' / ')}`);

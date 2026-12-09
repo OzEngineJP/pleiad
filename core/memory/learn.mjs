@@ -905,7 +905,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     let changed = written.changed;
     let layerStopped = written.layerStopped;
     // 書く途中で OFF・停止・世代替わりになった: 位置を進めず、次の晩にこの束をもう一度扱う
-    if (written.stopped) return { changed, retiered: 0, stopped: true };
+    if (written.stopped) return { asked: true, changed, retiered: 0, stopped: true };
     let concernStopped = false;
     for (const change of (Array.isArray(answer.concerns) ? answer.concerns : []).slice(0, concerns.length)) {
       if (!['resolved', 'dropped'].includes(change?.status) || !Array.isArray(change.sourceIndexes)) continue;
@@ -924,11 +924,11 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       changed += brain.applyLoops(loop.botId, [{ op, id: loop.id, expect: loop }], { runId }).applied.length;
     }
     // 途中で OFF・停止・世代替わりになった: 位置を進めず、次の晩にこの束をもう一度扱う（concern・段の残りを取りこぼさない）
-    if (concernStopped) return { changed, retiered: 0, stopped: true };
+    if (concernStopped) return { asked: true, changed, retiered: 0, stopped: true };
     const tiered = tierBudget.left > 0 && picked.entries.length ? await applyTierChanges(answer.tiers, picked.entries, tierBudget, mayWrite, resolver, runId) : { retiered: 0, stopped: false, layerStopped: false };
-    if (tiered.stopped) return { changed, retiered: tiered.retiered, stopped: true };
-    if (layerStopped || tiered.layerStopped) return { changed, retiered: tiered.retiered, stopped: true };
-    return { changed, retiered: tiered.retiered };
+    if (tiered.stopped) return { asked: true, changed, retiered: tiered.retiered, stopped: true };
+    if (layerStopped || tiered.layerStopped) return { asked: true, changed, retiered: tiered.retiered, stopped: true };
+    return { asked: true, changed, retiered: tiered.retiered };
   }
 
   /** 静かになったスレッド: 要約と、その bot に長く残す記憶を同じ安いモデルの 1 ターンで作る。 */
@@ -1014,7 +1014,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
    * 読まなかった・問い合わせなかった払い先（中断・会話ごとの回・呼び出しの上限・14 日経過などで束が空）は前のまま残す。旧経路（learnBots なし）は群ごとの読み済みが分からないので、
    * 全部を読み切った回（会話ごとでなく・中断も上限もなかった回）だけ、断られなかった群を外す
    */
-  function nextBillingSkips({ refused, visited, resolved, scope, stopped, more }) {
+  function nextBillingSkips({ refused, learnRefused, learnVisited, visited, resolved, scope, stopped, more }) {
     const previous = normalizeBillingSkips(state.status.billingSkips) ?? {};
     const next = {};
     for (const [key, entry] of Object.entries(previous)) {
@@ -1026,7 +1026,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     for (const [key, code] of refused) {
       if (resolved && !resolved.payerBackends.has(key)) continue;
       const payer = payerOfRefusalKey(key);
-      next[key] = { kind: payer === 'personal' ? 'personal' : 'org', code, since: previous[key]?.since ?? now() };
+      let before = previous[key];
+      // 整理は通って分け直しだけが断られた: 前の「整理を飛ばしている」記録は終わっている
+      if (before && !before.sortOnly && learnVisited.has(key) && !learnRefused.has(key)) before = undefined;
+      // sortOnly は分け直しだけの断り。古い発言を取りこぼす心配は無い（billingSkippedView の nearLookback に数えない）
+      const sortOnly = !learnRefused.has(key) && (before ? before.sortOnly === true : true);
+      // 分け直しだけだった組が整理でも断られたら、整理を飛ばし始めたのは今
+      const since = before && (before.sortOnly === true) === sortOnly ? before.since : now();
+      next[key] = { kind: payer === 'personal' ? 'personal' : 'org', code, since, ...(sortOnly ? { sortOnly: true } : {}) };
     }
     return Object.keys(next).length ? next : null;
   }
@@ -1151,23 +1158,30 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
                 group.hadItems = true;
                 if (!(await mayWrite(gen))) { stopped = true; break; }
                 // 同じ since の bot が片方だけ止まっても世代は変わらないので、書き込みの直前にその層の bot が今も動いているかも確かめる
+                // この束で書き込みを飛ばした bot。直後に再開しても、位置は進めない（進めると飛ばした分の学びを失う）
+                const skippedLayers = new Set();
                 const batchMayWrite = async (layer) => {
                   if (!(await mayWrite(gen))) return false;
                   if (typeof layer !== 'string' || !prefs.learnBots) return true;
                   const fresh = (await readPrefs()).learnBots;
-                  return !fresh || fresh.has(layer) ? true : 'stopped';
+                  if (!fresh || fresh.has(layer)) return true;
+                  skippedLayers.add(layer);
+                  return 'stopped';
                 };
                 try {
                   const done = await processGroup(batch.items, prefs, batchMayWrite, tierBudget, runId, prefs.learnBots, group.billing, group.backend);
                   changed += done.changed;
                   retiered += done.retiered;
+                  // 実際に問い合わせて通った組だけを「訪れた」にする（問い合わせていない束で、断りの記録を消さない）
+                  if (done.asked) visited.add(group.key);
                   // 途中で止めた束は位置を進めない（次の晩にもう一度扱う）。進めると学びを取りこぼす。
                   // この組だけ今夜は打ち切り、ほかの組と振り分けは続ける。OFF・停止・世代替わりなら今までどおり実行を止める
                   if (done.stopped) {
+                    if (done.asked) calls++;
                     group.done = true;
                     if (!(await mayWrite(gen))) { stopped = true; break; }
                     const fresh = await readPrefs();
-                    const live = new Set(group.botIds.filter((id) => fresh.learnBots?.has(id)));
+                    const live = new Set(group.botIds.filter((id) => fresh.learnBots?.has(id) && !skippedLayers.has(id)));
                     if (live.size && live.size < group.botIds.length) {
                       commitCursor((id) => live.has(id));
                       await save();
@@ -1178,7 +1192,6 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
                   commitCursor();
                   await save();
                   calls++;
-                  visited.add(group.key);
                   if (!batch.full) group.done = true;
                 } catch (e) {
                   // 払い先が理由の止まり方だけ、この組を今回の実行から外し、カーソルを進めずほかの組を続ける
@@ -1241,6 +1254,9 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
           throw e;
         }
       }
+      // 整理（学び）で断られた組・通った組。この後の分け直しの結果と分けて記録する
+      const learnRefused = new Set(refused.keys());
+      const learnVisited = new Set(visited);
       // 最後に、渡す場面の振り分け（会話ごとの scoped の回は除く）。失敗は sortNight が握るので、夜の整理の失敗・停止にはならない
       if (!scope && !stopped && await mayWrite(gen)) {
         const sortPrefs = await readPrefs();
@@ -1254,7 +1270,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       state.status = { lastResult: result, runId, skip: scope ? state.status.skip : null,
         failure: state.status.failure === failureAtStart ? null : state.status.failure,
         halted: state.status.halted ?? null,
-        billingSkips: nextBillingSkips({ refused, visited, resolved: latestResolved, scope, stopped, more }) };
+        billingSkips: nextBillingSkips({ refused, learnRefused, learnVisited, visited, resolved: latestResolved, scope, stopped, more }) };
       await save();
       return { read, changed, retiered, sorted, deferred: deferred.size, ...(more ? { more: true } : {}) };
     })().finally(() => { running = null; });
@@ -1364,7 +1380,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
 
   /**
    * 払い先が理由で整理を飛ばしていることの見せ方。払い先の種類（個人・組織）ごとの数・断りのコード・飛ばし始めた時刻だけ
-   * （ワークスペースの ID・投稿の本文・秘密は持たない）。nearLookback は、飛ばし始めて読む範囲（14 日）に迫った・過ぎたとき true
+   * （ワークスペースの ID・投稿の本文・秘密は持たない）。nearLookback は、整理（分け直しだけの断りは除く）を飛ばし始めて読む範囲（14 日）に迫った・過ぎたとき true
    */
   function billingSkippedView(at) {
     const raw = Object.entries(state.status.billingSkips ?? {});
@@ -1381,11 +1397,12 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
     }
     const entries = [...byPayer.values()];
     const since = Math.min(...entries.map((entry) => entry.since));
+    const learnSince = Math.min(...raw.filter(([, entry]) => !entry.sortOnly).map(([, entry]) => entry.since));
     const personal = entries.filter((entry) => entry.kind === 'personal').length;
     return {
       count: entries.length, personal, org: entries.length - personal,
       codes: [...new Set(entries.flatMap((entry) => entry.codes))].sort(),
-      since, nearLookback: at - since >= LOOKBACK_MS - NEAR_LOOKBACK_MS,
+      since, nearLookback: at - learnSince >= LOOKBACK_MS - NEAR_LOOKBACK_MS,
     };
   }
 

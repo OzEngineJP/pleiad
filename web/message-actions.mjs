@@ -5,7 +5,8 @@ import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { openExternalLink } from './link-open.mjs';
-import { copyIcon, jumpIcon, forkIcon, editIcon, resendIcon, fileIcon, reportIcon } from './icons.mjs';
+import { copyIcon, jumpIcon, forkIcon, editIcon, resendIcon, fileIcon, reportIcon, linkIcon, reactIcon, replyIcon } from './icons.mjs';
+import { recentEmoji } from './emoji-picker.mjs';
 import { attachmentMessageIndex } from './timeline.mjs';
 
 export const COPIED_MS = 1200;
@@ -76,10 +77,15 @@ export async function copyToClipboard(text, button = null) {
  * part: 続きの発言（見出しの行の無い、同じ返答の後ろの部分）を右クリックしたとき。分岐の文言が「この発言から分岐」になる
  * touch: 時刻の行を先頭に置く（ホバーが無く、時刻を出す手段が押すことしか無いので）
  * icon は項目の左の絵（<svg> の字。メニューが描く）。メニューに出す側は項目へ icon を写す
- * @returns {{ key: string, label: string, icon?: string, sep?: boolean }[]}
+ * link: 「リンクをコピー」を置く（コピーの上。使えるかは呼び手が disabled で決める）。confirm は ✓ を見せてから閉じる項目
+ * reply: 返信の項目の字（先頭。チャンネル「スレッドで返信」・スレッド「この投稿に返信」・チャット「引用して返信」）。空なら置かない
+ * @returns {{ key: string, label: string, icon?: string, sep?: boolean, confirm?: boolean }[]}
  */
-export function messageMenuPlan({ kind = 'user', part = false, canFork = true, shell = false, source = false, editable = true } = {}) {
-  const items = [{ key: 'copy', label: kind === 'ai' ? t('chat.message.copyReply') : t('chat.message.copy'), icon: copyIcon }];
+export function messageMenuPlan({ kind = 'user', part = false, canFork = true, shell = false, source = false, editable = true, link = false, reply = '' } = {}) {
+  const items = [];
+  if (reply) items.push({ key: 'reply', label: reply, icon: replyIcon });
+  if (link) items.push({ key: 'linkCopy', label: t('chat.message.copyLink'), icon: linkIcon, confirm: true });
+  items.push({ key: 'copy', label: kind === 'ai' ? t('chat.message.copyReply') : t('chat.message.copy'), icon: copyIcon, ...(link ? { confirm: true } : {}) });
   if (shell) items.push({ key: 'toComposer', label: t('chat.system.copyToComposer'), icon: jumpIcon });
   if (canFork) items.push({ key: 'fork', label: part ? t('chat.message.forkPart') : t('chat.message.fork'), icon: forkIcon });
   if (kind === 'user') {
@@ -100,10 +106,37 @@ export const CHILD_MENU = Object.freeze({ canFork: false, editable: false });
 /** 触れる手段が押すことしか無い端末（ホバーが無い）か */
 export const hoverless = () => typeof matchMedia === 'function' && matchMedia('(hover:none)').matches;
 
+/** 発言のメニューを下からのシートで出すか（タッチと幅 700px 以下。docs/specs/remote-relay.md の狭い画面と同じ境） */
+export const menuAsSheet = () => hoverless() || (typeof matchMedia === 'function' && matchMedia('(max-width:700px)').matches);
+
+/** シート・タッチのメニューの見出し「時刻 · 送った人」（3 か所で同じ形）。マウスの浮きメニューは pointer（今のまま） */
+export function messageMenuTitle({ time = '', name = '', pointer }) {
+  return menuAsSheet() && time ? `${time} · ${name}` : pointer;
+}
+
+// よく使う絵文字: 絵文字の一覧が覚えている「最近」の先頭 5 つ。足りない分はこの順で埋める
+const QUICK_FALLBACK = ['👍', '✅', '👀', '🎉', '🙏'];
+const QUICK_COUNT = 5;
+
+/**
+ * メニューの頭の絵文字の列（よく使う 5 つ ＋ ほかの絵文字）。絵文字を付ける先がある所だけが置く（チャットの発言は置かない）
+ * @param {{ pick: (emoji: string) => void, more: () => void }} o
+ */
+export function reactionTools({ pick, more }) {
+  const list = [...new Set([...recentEmoji(), ...QUICK_FALLBACK])].slice(0, QUICK_COUNT);
+  return { tools: [
+    ...list.map(emoji => ({ label: t('chat.message.reactWith', { emoji }), icon: emoji, onClick: () => pick(emoji) })),
+    { label: t('chat.message.reactMore'), icon: reactIcon, onClick: () => more() },
+  ] };
+}
+
 // ---------------------------------------------------------------- 右クリック・キーボード
 
 // 今までのメニュー（ブラウザーの、リンク・ファイル・コードなどの）を優先する場所
 const OWN_MENU = 'a, [data-file-path], [data-file-menu], pre, code, .code-block, img, input, textarea, select, summary, .tc-details, .table-wrap';
+// 押しても縮めない所（道具・リアクション・発言のカード。押せば別のことが起きる）と、長押しと同じ動かしてよい距離（web/long-press.mjs）
+const PRESS_SKIP = 'button, .more-btn, .msg-ref, .reactions, [contenteditable="true"]';
+const PRESS_SLOP = 10;
 
 /**
  * 会話の列（root）の発言の右クリック・長押し・キーボード（Shift+F10・メニューキー）を受ける。
@@ -122,6 +155,26 @@ export function setupMessageMenu(root, { resolve, open }) {
     const keyboard = !e.clientX && !e.clientY;
     open(hit, { x: e.clientX, y: e.clientY, key: keyboard });
   });
+  // 長押しの手応え（タッチ）: 押している間、発言がゆっくり縮んで色が付く（.pressing）。動かした・離した・開いたら外す。
+  // 開いた後の色は呼び手の .menu-open が残す（シートの下でどの発言か分かるように）
+  let pressed = null;
+  const release = () => {
+    if (!pressed) return;
+    pressed.node.classList.remove('pressing');
+    pressed = null;
+  };
+  root.addEventListener('pointerdown', (e) => {
+    release();
+    if (e.pointerType !== 'touch' || e.isPrimary === false || own(e.target) || e.target?.closest?.(PRESS_SKIP)) return;
+    const node = resolve(e.target)?.m;
+    if (!node?.classList) return;
+    pressed = { node, x: e.clientX, y: e.clientY };
+    node.classList.add('pressing');
+  }, true);
+  root.addEventListener('pointermove', (e) => {
+    if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > PRESS_SLOP) release();
+  }, true);
+  for (const type of ['pointerup', 'pointercancel', 'contextmenu']) root.addEventListener(type, release, true);
   // Shift+F10・メニューキーは、ブラウザーが contextmenu を起こさないことがあるので自分でも受ける
   root.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || isComposingKey(e)) return;
@@ -138,9 +191,7 @@ export function createHistoryMessageActions(dependencies) {
   const { openMessageMenu, historyBodies } = dependencies;
   const headers = new WeakMap();
   function spine() {
-    const svg = svgEl("svg", { class: "spine", "aria-hidden": "true" });
-    svg.append(svgEl("path", { d: "M20,0 L20,0" }));
-    return svg;
+    return svgEl("svg", { class: "spine", "aria-hidden": "true" });   // 線は layoutBranchSpine が引く
   }
 
   // ---------------------------------------------------------------- 発言

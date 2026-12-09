@@ -3,7 +3,7 @@ import { useState, type ComponentProps, type ReactNode } from 'react';
 import { AttachmentListControl, MarkdownBody, ThinkingContents, UserMessageBody } from './MessageBody';
 import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutput';
 import { InterruptionContents, SystemMessage, TaskResult } from './SystemMessage';
-import { BranchTips, type BranchTip } from './BranchTips';
+import { BranchRow, type BranchRowProps } from './BranchRow';
 import { paintTerminalPreservingScroll } from '../../terminal.mjs';
 import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
 import { OriginFacts } from './OriginFacts';
@@ -32,7 +32,7 @@ import { t } from './history-text';
 
 interface Placement {
   key: number;
-  target: HTMLElement;
+  target: Element;
   content: ReactNode;
   afterCommit?: (root: HistoryRoot) => void;
 }
@@ -61,6 +61,8 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   const activeDeliveryFailures = new WeakSet<HTMLElement>();
   let pending: Placement[] = [];
   let liveTool: Placement[] | undefined;
+  const spines = new WeakMap<Element, (content: ReactNode) => void>();
+  let spineDraw = 0;
   let key = 0;
   let active = true;
   const render = (root: HistoryRoot, placements: Placement[]) => root.render(
@@ -77,7 +79,7 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       delete placement.afterCommit;
     }
   }
-  function projector(target: HTMLElement) {
+  function projector(target: Element) {
     let root: HistoryRoot | undefined;
     const id = key++;
     return (content: ReactNode) => {
@@ -118,8 +120,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     const affected = new Set<HistoryRoot>();
     for (const record of records) {
       for (const removed of record.removedNodes) {
-        if (!(removed instanceof HTMLElement) || removed.isConnected || released.has(removed)) continue;
-        const detached: Element[] = [removed];
+        // Elements of any namespace: the spine is an SVG element that holds a root of its own.
+        if (removed.nodeType !== 1 || removed.isConnected || released.has(removed)) continue;
+        const detached: Element[] = [removed as Element];
         while (detached.length) {
           const target = detached.pop()!;
           const root = attached.get(target);
@@ -186,9 +189,16 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     older(target: HTMLElement, kind: ComponentProps<typeof OlderHistory>['kind'], onRetry: () => void) {
       projector(target)(<OlderHistory kind={kind} onRetry={onRetry} />);
     },
-    tips(target: HTMLElement, tips: BranchTip[], selected: string, pick: (id: string) => void,
-      navigate: (event: KeyboardEvent, id: string) => void) {
-      projector(target)(<BranchTips tips={tips} selected={selected} pick={pick} navigate={navigate} />);
+    branchRow(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: BranchRowProps) => paint(<BranchRow {...props} />);
+    },
+    spine(target: SVGElement, segments: string[]) {
+      let paint = spines.get(target);
+      if (!paint || !attached.has(target)) spines.set(target, paint = projector(target));
+      // New elements on every redraw: `.spine path` transitions stroke and width, which a redraw must not animate.
+      const draw = spineDraw++;
+      paint(segments.map((d, i) => <path key={`${draw}:${i}`} d={d} />));
     },
     isActive: () => active,
     interruption(target: HTMLElement, props: ComponentProps<typeof InterruptionContents>, deferred = false) {

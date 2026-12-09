@@ -12,7 +12,8 @@ type References = Parameters<typeof withoutVisualizeReferences>[1];
 export function MarkdownBody({ text, references, className = 'body', raw }: {
   text: string; references?: References; className?: string; raw?: boolean;
 }) {
-  const html = renderMarkdown(raw ? withoutVisualizeReferences(text, references) : text, { t });
+  // 発言へのリンクは行き先の名前と引用カードにする（web/ui/history/MessageRefs.tsx）
+  const html = renderMarkdown(raw ? withoutVisualizeReferences(text, references) : text, { t, refs: true });
   const mount = useCallback((node: HTMLDivElement | null) => {
     if (node) mountRenderedMarkdown(node, html);
   }, [html]);

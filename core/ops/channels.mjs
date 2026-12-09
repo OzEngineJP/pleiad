@@ -662,7 +662,7 @@ export const channelOps = [
       const author = await ownPost(ctx, args);
       const sb = author.kind === 'bot' ? await boundBot(ctx) : null;
       if (author.kind === 'bot') await ctx.botEnablement?.requireEnabled();
-      return ctx.channels.edit({ ...args, ...(sb?.taint ? { taint: sb.taint } : {}) }, author);
+      return ctx.channels.edit({ ...args, actorWorkspaceId: ctx.actorWorkspaceId, ...(sb?.taint ? { taint: sb.taint } : {}) }, author);
     }),
   }),
   defineOp({

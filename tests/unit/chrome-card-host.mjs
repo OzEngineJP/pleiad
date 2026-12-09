@@ -116,6 +116,37 @@ export default withReactHistory(async function (t_) {
     t_.ok('ほかのホストのカード: そのホストの画面で操作するよう伝える', card.textContent.includes(t('chat.browserHandoff.connect.hostScreenOnly')));
   }
 
+  // ほかのホストのカード: resume / takeOver も持ち主のホストへ送り、手元へは送らない。宛先の hostId は引数に残さず、ルーターが外す
+  {
+    const { card, localSent, remoteSent } = await show(handoff('perm-resume-b', { reason: 'operate', state: 'operating' }), { hostId: 'host-b' });
+    t_.ok('ほかのホストのカード: ［戻す］（resume）を押せる', press(card, t('tabs:display.resume')));
+    await tick();
+    t_.ok('ほかのホストのカード: resume は手元へ送らず、持ち主のホストへ hostId を付けずに送る',
+      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'host-b' && remoteSent[0].command === 'chromeResume'
+      && !('hostId' in (remoteSent[0].args ?? {})),
+      JSON.stringify({ localSent, remoteSent }));
+  }
+  {
+    const { card, localSent, remoteSent } = await show(handoff('perm-takeover-b', { reason: 'operate', state: 'waiting' }), { hostId: 'host-b' });
+    t_.ok('ほかのホストのカード: takeOver を押せる', press(card, t('chat.browserHandoff.operate')) || press(card, t('chat.browserHandoff.operateOnPc')));
+    await tick();
+    t_.ok('ほかのホストのカード: takeOver は手元へ送らず、持ち主のホストへ hostId を付けずに送る',
+      localSent.length === 0 && remoteSent.length === 1 && remoteSent[0].hostId === 'host-b' && remoteSent[0].command === 'chromeTakeOver'
+      && !('hostId' in (remoteSent[0].args ?? {})),
+      JSON.stringify({ localSent, remoteSent }));
+  }
+
+  // ほかのホストのカード: 手順（chrome://inspect）はそのホストの PC の画面でするものと伝える。手元のカードは伝えない
+  {
+    const hostScreenOnly = t('chat.browserHandoff.connect.hostScreenOnly');
+    const { card } = await show(handoff('perm-setup-b', { state: 'setup' }), { hostId: 'host-b' });
+    t_.ok('ほかのホストの設定の手順のカード: そのホストの画面で操作するよう伝える', card.textContent.includes(hostScreenOnly));
+    const { card: manual } = await show(handoff('perm-setup-b2', { state: 'setup', enable: true }), { hostId: 'host-b' });
+    t_.ok('ほかのホストの手動の手順（オンにする案内の中）にも、そのホストの画面で操作するよう伝える', manual.textContent.includes(hostScreenOnly));
+    const { card: mine } = await show(handoff('perm-setup-local', { state: 'setup' }));
+    t_.ok('手元の設定の手順のカードには、ホストの画面だけと伝えない', !mine.textContent.includes(hostScreenOnly));
+  }
+
   // 持ち主が分からないカード: 手元へ送らず、失敗を見せる
   {
     const { card, localSent, remoteSent } = await show(handoff('perm-unknown', { state: 'setup', enable: true }), { hostOf: () => null });

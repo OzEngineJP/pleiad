@@ -290,6 +290,8 @@ export default async function (t) {
     /async loadFresh\(\)[\s\S]*?await load\(\)[\s\S]*?S\.stale/.test(sidebar)
     && /const fresh = sidebar\.loadFresh \? await sidebar\.loadFresh\(\)/.test(index)
     && /if \(fresh === false\) return;[\s\S]*?inWorkspace\?\.\(view\)/.test(index));
+  t.ok('loadFresh は stale を自分で下ろさない（読み込み中に付いた stale を、新しい一覧の印として消さない）',
+    !/async loadFresh\(\)[\s\S]*?S\.stale = false[\s\S]*?\n    \},/.test(sidebar));
   const side = read('web/side.mjs');
   t.ok('脇は置き場所の木だけ。待ち専用の区画は作らない', /buildPlaces\(wanted\)/.test(side) && /buildHomeStatuses/.test(side) && !/bot-waits|last\.order/.test(side));
   t.ok('bot の会話の印: 一覧が無くても会話の題からチャンネル名を取り、id は出さない', /botTitleParts\(s\)\.channel/.test(side) && !/s\.bot\.channelId \?\? |#\$\{s\.bot\.channelId/.test(side));

@@ -9,7 +9,7 @@
 // 動きを減らす設定では、線は伸ばさず文の下に静止して出す（文の強調）。
 
 const IGNORED = /[\s、。，．,.!?！？「」『』（）()・…~〜ー\-‐‑–—―"'“”‘’:：;；]/u;
-const EXCLUDED = 'pre, script, style, .vc-underlay, .vc-live, .vc-hint, [aria-hidden="true"]';
+const EXCLUDED = 'pre, script, style, .vc-underlay, .vc-live, .vc-hint, .msg-refs, [aria-hidden="true"]';
 const LOCATE_RETRY_MS = 150;
 const LOCATE_GIVE_UP_MS = 4000;
 const CHARS_PER_SEC = 6.5;      // 音が出そろうまでの見積もり（日本語の読み上げの速さ）

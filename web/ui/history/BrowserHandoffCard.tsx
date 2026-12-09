@@ -91,13 +91,13 @@ export function BrowserHandoffContents({ handoff: h, agent, status, busy, copied
     if (h.assist === 'enabling') body = working(t(C + 'enabling'));
     else if (h.enable && !failed) {
       body = <><ConnectQuestion question={t(C + 'enableQuestion')} explain={t(C + 'enableExplain')} />
-        <details className="bh-manual"><summary>{t(C + 'manual')}</summary>{steps}{note(t(C + 'auto'))}</details></>;
+        <details className="bh-manual"><summary>{t(C + 'manual')}</summary>{steps}{note(t(C + 'auto'))}{!onHostScreen && note(t(C + 'hostScreenOnly'))}</details></>;
       actions = <>{h.auto && <span className="bh-left">{t(C + 'enableAlways')}</span>}
         {decline(t('chat.approval.deny'))}{primary(t(C + 'enableAllow'), 'enable')}</>;
     } else {
       const permissionNote = permissionNotes[h.setupReason ?? ''];
       body = <><div className="bh-lead">{failed ? t(C + 'enableFailed') : t('settings.browser.agentBrowser.setup.status')}</div>
-        {note(t(C + (failed ? 'enableFailedNote' : 'auto')))}{steps}{permissionNote && note(t(C + permissionNote))}</>;
+        {note(t(C + (failed ? 'enableFailedNote' : 'auto')))}{steps}{!onHostScreen && note(t(C + 'hostScreenOnly'))}{permissionNote && note(t(C + permissionNote))}</>;
       actions = <>{decline()}{h.enable && failed && primary(t('settings.browser.agentBrowser.denied.retry'), 'enable')}</>;
     }
   } else if (h.state === 'consent') {

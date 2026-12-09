@@ -19,9 +19,9 @@ export function AuthResentContents(props: AuthHeadingProps) {
   return <><AuthFailureHeading {...props} /><div className="acts" role="status">{t('chat.authExpired.resent')}</div></>;
 }
 
-export function AuthFailureContents({ auth, agent = '', accountName = '', remote, phase, url, error,
+export function AuthFailureContents({ auth, agent = '', accountName = '', remote, elsewhere, phase, url, error,
   cancelPending, resendPending, copyLabel, focusAction, login, cancel, resend, reissue, copy }: {
-  auth: Parameters<typeof authFailureMessage>[0]; agent?: string; accountName?: string; remote?: boolean;
+  auth: Parameters<typeof authFailureMessage>[0]; agent?: string; accountName?: string; remote?: boolean; elsewhere?: boolean;
   phase: 'expired' | 'waiting' | 'resending' | 'resent' | 'manual';
   url?: string; error?: string; cancelPending?: boolean; resendPending?: boolean; copyLabel?: string;
   focusAction?: 'login' | 'cancel';
@@ -39,7 +39,9 @@ export function AuthFailureContents({ auth, agent = '', accountName = '', remote
   return <>
     <AuthFailureHeading auth={auth} agent={agent} accountName={accountName} />
     <div className={phase === 'expired' ? 'acts' : 'acts fade'} role="status">
-      {reissueAccount || reissueToken
+      {elsewhere
+        ? <span className="auth-fail-note">{t('remote.loginOnHost')}</span>
+        : reissueAccount || reissueToken
         ? <Button className="btn btn-primary" onClick={run(reissue)}>{reissueAccount ? t('chat.authExpired.openAccounts') : t('chat.authExpired.signInAgain')}</Button>
         : phase === 'expired' && (remote ? <span className="auth-fail-note">{t('remote.loginOnHost')}</span> : <>
           <Button ref={loginButton} className="btn btn-primary" onClick={run(login)}>{t('chat.authExpired.signInAgain')}</Button>{failed}
