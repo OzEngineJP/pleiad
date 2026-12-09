@@ -315,7 +315,6 @@
       "botOffLink": "Turn bots on in Settings › Hosts and devices › Bots",
       "enableTitle": "Turn on bots?",
       "enable": "Turn on",
-      "cancel": "Cancel",
       "changes": {
         "title": "Last organization",
         "scope": "These are the organization changes for this whole PC.",
@@ -730,7 +729,6 @@
         "cancel": "Cancel",
         "back": "Back",
         "next": "Next",
-        "close": "Close",
         "installPc": "Install Pleiad on the other PC",
         "scan": "Scan the QR code with Pleiad on your phone",
         "copy": "Copy",
@@ -1119,7 +1117,6 @@
     }
   },
   "agentAccounts": {
-    "close": "Close",
     "cancel": "Cancel",
     "deleteFailed": "Could not delete: {{error}}",
     "loading": "Loading…",
@@ -3568,7 +3565,6 @@
         "dialog": "Screenshot",
         "prev": "Previous screenshot",
         "next": "Next screenshot",
-        "close": "Close",
         "position": "Screenshot {{at}}/{{total}}",
         "size": "{{w}}×{{h}} (as sent to the agent)"
       },
@@ -4260,14 +4256,12 @@
       "next": "This conversation's working directory is now {{dest}} (from the next turn).",
       "other": "Sent to {{dest}}. The working directory was not changed."
     },
-    "close": "Close",
     "drop": {
       "label": "Dropped folder",
       "question": "What should happen to {{name}}?",
       "summaryExcluding": "{{summary}} (excluding {{excludes}})",
       "send": "Send as working directory",
       "attach": "Attach",
-      "cancel": "Cancel",
       "attachNote": "Attachments are up to 100 MB per file. Each file is attached separately; the folder isn't attached as a whole."
     },
     "busy": "Another folder is being sent.",

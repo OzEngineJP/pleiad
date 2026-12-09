@@ -12,7 +12,6 @@
 .rs-title{margin:0 0 6px;font-size:var(--fs-l);display:flex;align-items:center;gap:8px;flex:none}
 .rs-title svg.i{width:16px;height:16px;color:var(--ink-weak);flex:none}
 .rs-sp{flex:1}
-.rs-x{flex:none}
 .rs-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:0 -8px;padding:0 8px;scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
 
 /* ---- 欄（ラベル | 中身） */
@@ -57,7 +56,7 @@
 .dayp button.on{background:var(--surface-3);color:var(--ink);font-weight:600}
 
 /* ---- 足 */
-.rs-err{margin:8px 0 0;padding:8px 12px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink-strong);font-size:var(--fs-s);overflow-wrap:anywhere}
+.rs-err{margin:8px 0 0;color:var(--ink-strong);font-size:var(--fs-s);overflow-wrap:anywhere}
 .rs-err[hidden]{display:none}
 .routine-sheet .sheet-foot{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap;flex:none}
 .routine-sheet .sheet-foot .res{margin-right:auto;font-size:var(--fs-s);color:var(--ink-weak);display:inline-flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}

@@ -184,7 +184,6 @@
       "noBots": "No bots yet.",
       "memo": "House rules (notes)",
       "memoHint": "Short rules that every bot working in this channel reads each time.",
-      "cancel": "Cancel",
       "save": "Save",
       "failed": "Couldn't save: {{error}}"
     }
@@ -350,7 +349,6 @@
     "new": "New routine",
     "edit": "Edit",
     "openChannel": "Open channel",
-    "cancel": "Cancel",
     "create": "Create",
     "save": "Save",
     "delete": "Delete",

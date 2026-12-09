@@ -182,7 +182,7 @@ async page => {
   const ran = await calls('routines.run');
   check(ran.length === 1 && ran[0].args.dryRun === true && ran[0].args.routineId === 'r_1', 'routines.run は dryRun: true で呼ぶ');
   await shot('06-tried');
-  await page.locator('#rsCancel').click();
+  await page.locator('#routineSheet .dialog-close').click();
   await sheet.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => window.__rcalls.some(c => c.op === 'routines.delete'));
   check((await calls('routines.delete'))[0].args.routineId === 'r_1' && (await page.evaluate(() => window.__routines.length)) === 0, '取り消すと、試すために作った下書きを消す');

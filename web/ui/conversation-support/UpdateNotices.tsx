@@ -13,7 +13,9 @@ export function UpdateNotices({ notice, prompt, onNotes, onDismiss, onView, onLa
     <div className="update-notice" id="updateNotice" hidden={!notice.visible}>
       <span id="updateNoticeText">{notice.text}</span>
       <Button id="viewUpdateNotes" className="btn" onClick={onNotes}>{notice.notesLabel}</Button>
-      <Button id="dismissUpdateNotice" className="btn" onClick={onDismiss}>{notice.dismissLabel}</Button>
+      <Button id="dismissUpdateNotice" className="btn btn-icon dialog-close dialog-close-corner" aria-label={notice.dismissLabel} title={notice.dismissLabel} onClick={onDismiss}>
+        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+      </Button>
     </div>
     <div className="update-notice" id="updatePrompt" hidden={!prompt.visible}>
       <div className="update-line">
