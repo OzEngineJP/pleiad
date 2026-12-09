@@ -75,6 +75,14 @@ function coveredContracts(t) {
   t.ok("今の読みに無い id を含む行・本文が今の読みに無い行は残す", !dropped.has("claude:s:gone") && !dropped.has("claude:s:said"));
   t.ok("ネイティブの行でない・kind の付いた行・ユーザーの行は残す", !dropped.has("own:1") && !dropped.has("note") && !dropped.has("claude:s:u0"));
   t.ok("落とす行を選ぶだけで、渡した行を書き換えない", JSON.stringify(rows) === before && dropped.size === 1);
+  // ACP（Devin など）の読みは、今の読みの行を記録のライブの uuid の行へ当てて中身を更新する。今の読みの行は rows に別の行として残らず、
+  // その行が唯一のツール呼び出しの行なので落とさない（落とすと画面からツール呼び出しが消える）
+  const liveRows = [
+    { uuid: "claude:s:live-u", role: "user", text: "go" },
+    { uuid: "claude:s:live-a", role: "assistant", text: "", toolCalls: [call("c1")] },
+  ];
+  t.ok("今の読みの行が別の行として残っていなければ、ツール呼び出しの id が今の読みにあっても落とさない",
+    coveredRowIds(liveRows, fresh, rawOf).size === 0);
 }
 
 // 会話を開くたびの読み直し（同じ履歴）では保存の印を付けない。変わったときだけ付け、当て方は前の findIndex の当て方と同じ
