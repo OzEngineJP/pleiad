@@ -152,6 +152,46 @@ export default async function (t) {
       && text.includes(ja.split('\n\n')[0]) && text.includes('[[no-reply]]'), text);
   }
   ok('会話の種類が分からない呼び方は、これまでどおり案内を入れる', botInstructions(owl, 'ja') === ja && ja.includes('brain.wakeAdd') && botInstructions(owl, 'ja', { session: { kind: 'routine' } }) !== ja);
+  // ---- 前の投稿へのリンクの案内: {{origin}} は Pleiad が今のサーバーの住所で埋める（AI に推測させない）。取れないときは 1 行ごと出さない
+  const ORIGIN = 'http://127.0.0.1:56454';
+  const link = `${ORIGIN}/#pleiad/channels/channel/<channel-id>/<thread>?msg=<post>`;
+  const jaLink = botInstructions(owl, 'ja', { origin: ORIGIN }), enLink = botInstructions(owl, 'en', { origin: ORIGIN });
+  const jaLine = `人に前の投稿を見てほしいとき（返事待ちの件・前に聞いたこと）は、その投稿へのリンクを付ける: \`${link}\`（id は包みの channel-id・thread・post）。`;
+  const enLine = `When you want a person to look at an earlier post (a thread awaiting their reply, something you asked before), attach a link to that post: \`${link}\` (take the ids from the wrapper's channel-id, thread and post).`;
+  ok('住所があれば、前の投稿へのリンクの案内が 1 段落入り、{{origin}} は住所で埋まる（ja・en。リアクションの段落の次）',
+    jaLink.split('\n\n').length === 9 && jaLink.split('\n\n')[6] === jaLine && enLink.split('\n\n').length === 9 && enLink.split('\n\n')[6] === enLine
+    && !jaLink.includes('{{') && !enLink.includes('{{') && jaLink.split('\n\n')[5].includes('reaction="👍"') && jaLink.split('\n\n')[7].includes('brain.wakeAdd'), jaLink);
+  ok('その 1 段落を除けば、住所が無いときと同じバイト列（足したのは 1 段落だけ）', jaLink.split('\n\n').filter((_, i) => i !== 6).join('\n\n') === ja && enLink.split('\n\n').filter((_, i) => i !== 6).join('\n\n') === en);
+  ok('住所が取れない（null・空・省く）ときは、その 1 行ごと出さない。壊れたリンクの例（{{origin}}・住所なしの /#pleiad）を見せない',
+    [{ origin: null }, { origin: '' }, { origin: undefined }, {}].every((o) => botInstructions(owl, 'ja', o) === ja && botInstructions(owl, 'en', o) === en)
+    && !ja.includes('?msg=') && !ja.includes('{{origin}}') && !en.includes('?msg=') && !en.includes('#pleiad/channels'));
+  ok('同じ住所なら毎ターン同じバイト列。住所が変わったときだけ変わる', Array.from({ length: 3 }, () => botInstructions({ ...owl }, 'ja', { origin: ORIGIN })).every((s) => s === jaLink)
+    && botInstructions(owl, 'ja', { origin: 'http://127.0.0.1:7420' }).includes('`http://127.0.0.1:7420/#pleiad/channels/channel/<channel-id>/<thread>?msg=<post>`') && !botInstructions(owl, 'ja', { origin: 'http://127.0.0.1:7420' }).includes('56454'));
+  ok('スレッドも DM もルーティンのスレッドも、住所があればリンクの案内が入る（ターンの組み立ては host.origin の住所で埋める）', await (async () => {
+    const withOrigin = { ...host, origin: () => ORIGIN };
+    const dm = (await botTurnSetup({ host: withOrigin, bots, turn: { info: { sessionId: 's-bot' }, agentLocale: 'ja' } })).botInstructions;
+    const en2 = (await botTurnSetup({ host: withOrigin, bots, turn: { info: { sessionId: 's-bot' }, agentLocale: 'en' } })).botInstructions;
+    const rows = await Promise.all(['s-thread', 's-dm', 's-routine（スレッドあり）'].map(async (id) => (await botTurnSetup({ host: withOrigin, bots, turn: { info: { sessionId: id }, agentLocale: 'ja' } })).botInstructions));
+    return dm === jaLink && en2 === enLink && rows.every((s) => s === jaLink);
+  })());
+  ok('投稿の無い会話（スレッドなしのルーティンの試し実行・学習）と心拍には、住所があってもリンクの案内を入れない', await (async () => {
+    const withOrigin = { ...host, origin: () => ORIGIN };
+    sessions['s-pulse'] = { backend: 'claude', mode: 'default', cwd: '/work/a', bot: { botId: 'b_1', kind: 'pulse' } };
+    const rows = await Promise.all(['s-routine（スレッドなし。試しの実行）', 's-learner', 's-pulse'].map(async (id) => (await botTurnSetup({ host: withOrigin, bots, turn: { info: { sessionId: id }, agentLocale: 'ja' } })).botInstructions));
+    return rows.every((s) => !s.includes('?msg=') && !s.includes(ORIGIN));
+  })());
+  ok('組み込みの bot（plain）の会話にも入る。bot でない普通の会話には足さない（bot の指示そのものを渡さない）', await (async () => {
+    const withOrigin = { ...host, origin: () => ORIGIN };
+    const plainBot = { get: async () => ({ plain: true, id: 'b_plain', name: 'Agent' }) };
+    const text = (await botTurnSetup({ host: withOrigin, bots: plainBot, turn: { info: { sessionId: 's-bot' }, agentLocale: 'ja' } })).botInstructions;
+    return text.split('\n\n').includes(jaLine) && text === botInstructions({ plain: true }, 'ja', { origin: ORIGIN })
+      && (await botTurnSetup({ host: withOrigin, bots, turn: { info: { sessionId: 's-plain' }, agentLocale: 'ja' } })) === null;
+  })());
+  ok('host.origin が無い・null・空・例外のときは、リンクの案内を出さない（住所を推測しない）', await (async () => {
+    const hosts = [host, { ...host, origin: () => null }, { ...host, origin: () => '' }, { ...host, origin: () => { throw new Error('not listening'); } }];
+    const rows = await Promise.all(hosts.map(async (h) => (await botTurnSetup({ host: h, bots, turn: { info: { sessionId: 's-bot' }, agentLocale: 'ja' } })).botInstructions));
+    return rows.every((s) => s === ja && !s.includes('?msg='));
+  })());
   sessions['s-bot'].mode = 'bypass';
   ok('会話のモードが全部自動なら「すべてのフォルダー」', (await botTurnSetup({ host, bots, turn: { info: { sessionId: 's-bot', cwd: '/work/a' } } })).folders.all === true);
   ok('bot でない会話・bot が消えた会話・会話の id が無いターンは null',
