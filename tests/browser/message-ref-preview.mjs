@@ -1,0 +1,192 @@
+// 発言へのリンクの、入力欄の札（web/composer/ref-preview.mjs）と送った後の引用カード（web/ui/history/MessageRefs.tsx）を実ブラウザーで確かめる。
+//   - チャンネルの入力欄にリンクを貼ると、リンクの行の下に札が出て、2 行目は記号を抜いた 1 行の字になる
+//   - 変換の終わり（compositionend）を取りこぼしても、貼れば札が出る（変換中の印が残ったままにならない）
+//   - input を出さずに字を入れた（setRangeText）ときも札が出る
+//   - 引けなかった（つなぎ直しの途中など）札は下りるが、打ち直さなくても間を置いて引き直して出る
+//   - 送った後のカードの本文は Markdown として描く（太字・コード・箇条書きが要素になる）。4 行で切れる。
+//     本文の中の発言へのリンクは行き先の名前だけで、カードの中にカードを入れ子にしない
+// 実行: node tests/browser/message-ref-preview.mjs（先に npm run build:web。PW_CORE・PW_CHROMIUM は child-modal-rig.mjs に従う）
+//   SHOTS=<フォルダー> を付けると、1280・360・ダークの画面を撮る
+import fs from 'node:fs';
+import path from 'node:path';
+import { startRig, waitUntil, sleep } from '../lib/child-modal-rig.mjs';
+
+const results = [];
+const check = (ok, label, detail) => { if (!ok) throw new Error(`${label} ${JSON.stringify(detail ?? '')}`); results.push(label); };
+const shots = process.env.SHOTS ? path.resolve(process.env.SHOTS) : null;
+if (shots) fs.mkdirSync(shots, { recursive: true });
+
+const rig = await startRig({ tag: 'message-ref-preview' });
+try {
+  const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
+  await invoke('settings.set', { key: 'botEnabled', value: true });
+  const channel = await invoke('channels.create', { name: 'リンクの確認' });
+  const feedHash = '#pleiad/channels/channel/' + encodeURIComponent(channel.id);
+  const origin = `http://127.0.0.1:${rig.server.port}`;
+  const linkTo = (post) => `${origin}/${feedHash}/${encodeURIComponent(post.threadId ?? post.id)}?msg=${encodeURIComponent(post.id)}`;
+  const first = await invoke('channels.post', { channelId: channel.id, text: 'はじめの投稿です。' });
+  // 引用される投稿: 太字・コード・箇条書きと、別の発言へのリンク（カードの中では名前だけ）。4 行を超える
+  const quoted = await invoke('channels.post', { channelId: channel.id,
+    text: `**原因**は \`x\` です\n- 一つ目\n- 二つ目\n- 三つ目\n\n詳しくは ${linkTo(first)}\n\n最後の行です。` });
+  const link = linkTo(quoted);
+  const quoting = await invoke('channels.post', { channelId: channel.id, text: `見てください ${link}` });
+  // 引き直しを確かめる投稿（ほかのカードから引かれない）
+  const lone = await invoke('channels.post', { channelId: channel.id, text: '**あとで**出る投稿です。' });
+
+  const page = rig.page;
+  const consoleErrors = [];
+  page.on('console', (m) => { if (m.type() === 'error' && !/\b401\b/.test(m.text())) consoleErrors.push(m.text()); });
+  await page.goto(rig.url + feedHash, { waitUntil: 'load' });
+  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await page.locator(`#chFeed [data-post-id="${quoting.id}"]`).waitFor({ timeout: 30_000 });
+
+  // ---- 送った後のカード: 本文は Markdown
+  const cardBody = page.locator(`#chFeed [data-post-id="${quoting.id}"] msg-ref-card .ref-body`);
+  await cardBody.waitFor({ timeout: 15_000 });
+  await waitUntil(() => cardBody.evaluate((n) => Boolean(n.querySelector('strong'))), 'カードの本文が描かれる', 10_000);
+  const card = await cardBody.evaluate((n) => {
+    const cs = getComputedStyle(n);
+    return {
+      strong: [...n.querySelectorAll('strong')].map((x) => x.textContent),
+      code: [...n.querySelectorAll('code')].map((x) => x.textContent),
+      items: n.querySelectorAll('li').length,
+      names: n.querySelectorAll('msg-ref-name').length,
+      nested: n.querySelectorAll('msg-ref-card, .msg-refs').length,
+      text: n.textContent,
+      clamp: cs.webkitLineClamp,
+      clipped: n.scrollHeight > n.clientHeight + 1,
+      more: Boolean(n.closest('msg-ref-card')?.querySelector('.ref-more')),
+    };
+  });
+  check(card.strong.includes('原因'), 'カードの本文の太字は <strong> になる', card);
+  check(card.code.includes('x'), 'カードの本文のコードは <code> になる', card);
+  check(card.items === 3, 'カードの本文の箇条書きは <li> になる', card);
+  check(!card.text.includes('**') && !card.text.includes('`'), 'カードの本文に Markdown の記号が残らない', card.text);
+  check(card.names === 1, 'カードの本文の発言へのリンクは行き先の名前の札になる', card);
+  check(card.nested === 0, 'カードの中にカードを入れ子にしない', card);
+  check(card.clamp === '4' && card.clipped && card.more, 'カードの本文は 4 行で切り、続きを読むボタンを出す', card);
+
+  // ---- 入力欄の札
+  const promptId = 'chFeedPrompt';
+  const prompt = page.locator('#' + promptId);
+  const preview = page.locator(`#${promptId} msg-ref-preview`);
+  async function clear() {
+    await prompt.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await waitUntil(async () => (await preview.count()) === 0 && !(await prompt.evaluate((n) => n.value)), '入力欄が空になる', 5_000);
+  }
+  const paste = (text) => prompt.evaluate((n, text) => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', text);
+    n.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, text);
+  async function expectPreview(label) {
+    await waitUntil(async () => (await page.locator(`#${promptId} msg-ref-preview[data-state="ok"]`).count()) === 1, label, 5_000);
+    const text = await preview.evaluate((n) => n.textContent);
+    check(text.includes('原因は x です') && !text.includes('**'), `${label}（2 行目は記号を抜いた 1 行の字）`, text);
+  }
+
+  await clear();
+  await paste(link);
+  await expectPreview('リンクを貼ると入力欄に札が出る');
+  if (shots) await page.screenshot({ path: path.join(shots, 'preview-1280.png') });
+
+  // 変換の終わりを取りこぼした（compositionstart だけが来た）まま貼る
+  await clear();
+  await prompt.evaluate((n) => n.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })));
+  await paste(link);
+  await expectPreview('変換の終わりを取りこぼしても、貼れば札が出る');
+  await prompt.evaluate((n) => n.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })));
+  await sleep(100);
+
+  // input を出さずに字を入れる（下書きの差し込みなどと同じ口）
+  await clear();
+  await prompt.evaluate((n, text) => n.setRangeText(text, 0, 0), link);
+  await expectPreview('input を出さずに字を入れても札が出る');
+
+  // 引けなかった（つなぎ直しの途中など）札は下りるが、打ち直さなくても間を置いて引き直して出る。
+  // 別のページで、時計を進められるようにし、そのリンクの最初の読みだけ失敗させる
+  {
+    const retryPage = await rig.ctx.newPage();
+    try {
+      retryPage.on('pageerror', (e) => rig.pageErrors.push(e.message));
+      let failReads = 0;
+      await retryPage.routeWebSocket(/\/ws/, (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((data) => {
+          let frame = null;
+          try { frame = JSON.parse(String(data)); } catch { /* 文字でない */ }
+          if (failReads > 0 && frame?.command === 'invoke' && frame.args?.op === 'channels.read' && frame.args.args?.threadId === lone.id) {
+            failReads--;
+            ws.send(JSON.stringify({ kind: 'response', id: frame.id, ok: false, error: 'busy', code: 'BUSY' }));
+            return;
+          }
+          server.send(data);
+        });
+      });
+      await retryPage.clock.install();
+      await retryPage.goto(rig.url + feedHash, { waitUntil: 'load' });
+      await retryPage.evaluate(() => document.getElementById('onboardingDialog')?.close());
+      await retryPage.locator(`#chFeed [data-post-id="${lone.id}"]`).waitFor({ timeout: 30_000 });
+      const retryPrompt = retryPage.locator('#' + promptId);
+      failReads = 1;
+      await retryPrompt.evaluate((n, text) => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        n.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      }, linkTo(lone));
+      await waitUntil(async () => failReads === 0 && (await retryPage.locator(`#${promptId} msg-ref-preview`).count()) === 0, '引けなかった札は下りる', 10_000);
+      results.push('引けなかった札は下りる');
+      await retryPage.clock.fastForward(31_000);
+      await waitUntil(async () => (await retryPage.locator(`#${promptId} msg-ref-preview[data-state="ok"]`).count()) === 1, '間を置くと、打たなくても引き直して札が出る', 10_000);
+      results.push('間を置くと、打たなくても引き直して札が出る');
+      const text = await retryPage.locator(`#${promptId} msg-ref-preview`).evaluate((n) => n.textContent);
+      check(text.includes('あとで出る投稿です'), '引き直した札に中身が出る', text);
+    } finally { await retryPage.close(); }
+  }
+
+  // ---- 撮る: カード（1280）・360・ダーク
+  if (shots) {
+    const post = page.locator(`#chFeed [data-post-id="${quoting.id}"]`);
+    await post.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(shots, 'card-1280.png') });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await sleep(300);
+    await page.screenshot({ path: path.join(shots, 'preview-card-1280-dark.png') });
+    await page.emulateMedia({ colorScheme: 'light' });
+    const narrow = await rig.browser.newContext({ viewport: { width: 360, height: 760 }, isMobile: true, hasTouch: true, locale: 'ja-JP' });
+    try {
+      const small = await narrow.newPage();
+      await small.goto(rig.url + feedHash, { waitUntil: 'load' });
+      await small.evaluate(() => document.getElementById('onboardingDialog')?.close());
+      const smallPost = small.locator(`#chFeed [data-post-id="${quoting.id}"]`);
+      await smallPost.waitFor({ timeout: 30_000 });
+      await small.locator(`#chFeed [data-post-id="${quoting.id}"] msg-ref-card .ref-body strong`).waitFor({ timeout: 15_000 });
+      await smallPost.scrollIntoViewIfNeeded();
+      await small.screenshot({ path: path.join(shots, 'card-360.png') });
+      await small.locator('#' + promptId).evaluate((n, text) => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        n.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      }, link);
+      await small.locator(`#${promptId} msg-ref-preview[data-state="ok"]`).waitFor({ timeout: 10_000 });
+      await sleep(300);
+      await small.screenshot({ path: path.join(shots, 'preview-360.png') });
+      await small.emulateMedia({ colorScheme: 'dark' });
+      await sleep(300);
+      await small.screenshot({ path: path.join(shots, 'preview-360-dark.png') });
+    } finally { await narrow.close(); }
+  }
+
+  check(rig.pageErrors.length === 0, 'ページの例外が無い', rig.pageErrors);
+  for (const label of results) console.log(`OK ${label}`);
+  if (consoleErrors.length) console.log('console errors:', consoleErrors.slice(0, 5));
+  console.log(`message-ref-preview: ${results.length} checks passed`);
+} catch (error) {
+  for (const label of results) console.log(`OK ${label}`);
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await rig.close();
+}
