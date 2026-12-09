@@ -226,14 +226,14 @@ final class InteropTests: XCTestCase {
         XCTAssertEqual(401, try get(port, "\(pageApi)?token=\(px.token)", method: "POST", payload: "{}").status)
         XCTAssertEqual(403, try get(port, pageApi, headers: json + [("Origin", "https://other.example")], method: "POST", payload: "{}").status)
         XCTAssertEqual(400, try get(port, pageApi, headers: json + [("Origin", "http://127.0.0.1:\(port)")], method: "POST", payload: "{").status, "malformed JSON reaches the host")
-        let js = try get(port, "/client.mjs", headers: [("Cookie", cookie)])
+        let js = try get(port, "/generated/client.mjs", headers: [("Cookie", cookie)])
         XCTAssertEqual(200, js.status)
-        XCTAssertGreaterThan(js.body.count, 1000)
-        // the page load fetched the web/ shell as one bundle from the Node host and saved it; /client.mjs came from it
+        XCTAssertTrue(js.body.utf8String.contains("./assets/client-"))
+        // the page load fetched the web/ shell as one bundle from the Node host and saved it; /generated/client.mjs came from it
         let savedFile = InteropTests.dir!.appendingPathComponent("static/\(rec.hostId).bin")
         let saved = try StaticBundleCodec.decode(Bytes(try Data(contentsOf: savedFile)))
         XCTAssertEqual(saved.files["/index.html"]?.body, page.body, "index.html from the saved shell")
-        XCTAssertEqual(saved.files["/client.mjs"]?.body, js.body, "client.mjs from the saved shell")
+        XCTAssertEqual(saved.files["/generated/client.mjs"]?.body, js.body, "client.mjs from the saved shell")
         // the next page load asks again and the host answers 304: the held bundle serves it (a forwarded reply would carry
         // the host's own headers)
         let again = try get(port, "/", headers: [("Cookie", cookie), ("Accept", "text/html")])
@@ -275,7 +275,7 @@ final class InteropTests: XCTestCase {
         XCTAssertFalse(try px.resumeForeground(), "the proxy keeps its port (and so its origin)")
         XCTAssertEqual(port, px.port)
         waitState(device, rec.hostId, "connected")
-        XCTAssertEqual(200, try get(port, "/client.mjs", headers: [("Cookie", cookie)]).status)
+        XCTAssertEqual(200, try get(port, "/generated/client.mjs", headers: [("Cookie", cookie)]).status)
 
         // ---- revoke on the host: state revoked, the page shows the revoked notice
         InteropTests.send("revoke \(rec.deviceId)")
