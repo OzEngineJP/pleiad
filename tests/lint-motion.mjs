@@ -13,7 +13,8 @@
      animate   .animate(…)（Web Animations の直の呼び出し）
      reduced   matchMedia('(prefers-reduced-motion: …)') の判定（口の reducedMotion() に寄せる）
      literal   cubic-bezier(…) ・ duration: 数 ・ transition / animation に書いた長さ（240ms・.2s）
-   走査: web・mobile/www の .mjs・.cjs・.js・.ts・.tsx。web/vendor・型定義 .d.ts・口（MOUTH）は外す。
+   走査: web・mobile/www の .mjs・.cjs・.js・.ts・.tsx。web/vendor・ビルドの出力 web/generated・型定義 .d.ts・口（MOUTH）は外す。
+   （web/generated は名前にハッシュが付き、元の web/ui の手書きのソースを数え直すだけになる。CI はビルドしてから流すので、数えると毎回「基準に無いファイル」で落ちる）
    CSS の長さ・曲線の直書きは tests/lint-design.mjs の担当（この lint は JS に埋めた CSS の文字列と Web Animations の値だけ）。
 
    基準 tests/motion-baseline.json はファイル × 種類の件数。
@@ -31,7 +32,8 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const BASELINE_FILE = path.join(ROOT, 'tests', 'motion-baseline.json');
 const SCAN_DIRS = ['web', 'mobile/www'];
 const EXT = new Set(['.mjs', '.cjs', '.js', '.ts', '.tsx']);
-const SKIP_PREFIX = ['web/vendor/'];
+// web/generated は npm run build:web の出力（git に入れない）。実ブラウザーの確かめ（tests/browser/motion-switch.mjs）の前にビルドしても数えない
+const SKIP_PREFIX = ['web/vendor/', 'web/generated/'];
 export const KINDS = Object.freeze(['hidden', 'display', 'dialog', 'animate', 'reduced', 'literal']);
 
 /** 動きの口。ここだけは、切り替えと値の書き方を自分で持つので数えない */
