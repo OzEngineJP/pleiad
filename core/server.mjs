@@ -155,7 +155,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -4492,7 +4492,9 @@ function sendTo(frame, waiting) {
         if (wanted(ws, event)) scoped.push(ws);
       } else if (!waiting && isBrowserRemote(ws)) {
         sent = true;
-        ws.send(text);
+        // 通知の件数はホスト全体の数。共有ホストのメンバーの画面へは 0 にして送る（持ち主の PC の通知を数で漏らさない）
+        const forScope = eventForScope(event, browserConnections.get(ws));
+        ws.send(forScope === event ? text : secretMasker.json(JSON.stringify({ ...frame, event: forScope })));
       }
       continue;
     }
@@ -13739,7 +13741,8 @@ wss.on("connection", (ws, req) => {
           return reply(true, await plusSession.logout());
         case 'remotePcWorkspaces': {
           const { pcHostId, hostId: legacyHostId, tenantId, enabled } = args ?? {};
-          // 新しい画面はルーターの宛先 hostId と重ならない pcHostId で送る。古い画面の互換のため hostId も受ける
+          // 新しい画面はルーターの宛先 hostId と重ならない pcHostId で送る（ルーターは args.hostId を宛先として外すので、hostId では PC の ID が届かない）。
+          // hostId は、ルーターを通らない古い画面の互換のためだけに受ける
           const hostId = pcHostId !== undefined ? pcHostId : legacyHostId;
           if (!plusSession.snapshot().signedIn || typeof hostId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostId)) {
             return reply(false, t('remote.pcWorkspacesInvalid'));

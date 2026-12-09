@@ -277,6 +277,15 @@ export default async function test(t) {
       props.reissue();
       assert.equal(opened, 1); assert.equal(signedIn, 0);
       check('account auth-expired action opens account settings without pretending to start a login or resend');
+      let elsewhereProps;
+      paintAuthFailure(new Node('div'), { auth: { mode: 'cli' }, elsewhere: true, login: () => signedIn++, project: value => { elsewhereProps = value; } });
+      assert.equal(elsewhereProps.elsewhere, true);
+      assert.equal(signedIn, 0);
+      check('auth-expired row of another host conversation is projected as elsewhere (no login on this PC)');
+      let localProps;
+      paintAuthFailure(new Node('div'), { auth: { mode: 'cli' }, login: () => signedIn++, project: value => { localProps = value; } });
+      assert.equal(localProps.elsewhere, false);
+      check('auth-expired row of a local conversation is not elsewhere');
     }
   } finally {
     await i18n.setLanguage(originalLanguage);

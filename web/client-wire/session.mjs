@@ -48,6 +48,7 @@ export function wireSession() {
     get syncAuthDot() { return app.syncAuthDot; }, repaintSendFailures: app.repaintSendFailures, sys: app.sys, historyActions: app.historyActions, historyBodies: app.historyBodies,
     messageRow: app.messageRow, syncHistory: app.syncHistory, composerError: app.composerError, resendFrom: app.resendFrom, conversationRequests: app.conversationRequests, rewindSend: app.rewindSend,
     messageAttachments: app.messageAttachments, thread: app.thread, wrap: app.wrap, relayoutBranches: (...args) => app.relayoutBranches(...args), append: app.append,
+    hostOfSession: id => app.hostRouter?.hostOfSession(id) ?? 'local',
   });
   ({ agentConnections: app.agentConnections, connIsDefault: app.connIsDefault, setConnDefault: app.setConnDefault, askConnLists: app.askConnLists, connCounts: app.connCounts,
     askLogout: app.askLogout, revealAgentConns: app.revealAgentConns, closeAgentConns: app.closeAgentConns, toggleAgentConn: app.toggleAgentConn,
