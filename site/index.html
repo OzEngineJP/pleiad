@@ -128,8 +128,8 @@
     </div>
   </section>
 
-  <!-- 紹介の動画。ファイルは Cloudflare R2（media.pleiad.dev。リポジトリには入れない）に、言語 2 つ × テーマ 2 つの 4 本を置く。
-       main.js の initFilm が <html lang> と data-theme から 1 本を選び、画面に近づいたら読み込む。音を消して画面の中で流し、
+  <!-- 紹介の動画。ファイルは Cloudflare R2（media.pleiad.dev。リポジトリには入れない）に、言語 2 つ × テーマ 2 つ × 幅 2 つを置く。
+       main.js が <html lang>・data-theme・画面幅から 1 本を選び、画面に近づいたら読み込む。音を消して画面の中で流し、
        動きを減らす設定では流さない（再生のボタンで流せる）。テーマを替えたら、同じ位置から替えた方を流す -->
   <section class="film" aria-label="Pleiad の紹介の動画" data-i18n-attr="aria-label:film.aria">
     <div class="film-frame" data-reveal>

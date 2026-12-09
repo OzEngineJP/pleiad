@@ -21,10 +21,11 @@ const LG = {
   antigravity: { logo: brand('antigravity-icon-full-color.svg') },
 };
 
-// ヒーローの星図。WebGL が無ければ、テーマに合わせて焼いた一枚
+// ヒーローの星図。WebGL が無いか、暗いテーマの描画が遅いときは、テーマに合わせて焼いた一枚
 (async () => {
   const canvas = $('.sky');
-  if (!document.createElement('canvas').getContext('webgl2')) {
+  const useStill = () => {
+    $('.sky-labels')?.replaceChildren();
     const img = new Image();
     img.className = 'sky-still';
     img.alt = '';
@@ -32,6 +33,9 @@ const LG = {
     pick();
     onTheme(pick);
     canvas.replaceWith(img);
+  };
+  if (!document.createElement('canvas').getContext('webgl2')) {
+    useStill();
     return;
   }
   try {
@@ -40,6 +44,7 @@ const LG = {
       canvas,
       labelsEl: $('.sky-labels'),
       avoid: $('.hero-copy'),
+      onSlow: useStill,
       // 題は画面の模型の脇の行と同じ会話（文言は #strings の sky.*）
       labels: [
         { ...LG.antigravity, title: T['sky.coupon'], status: T['status.wait'], kind: 'wait' },
@@ -114,12 +119,15 @@ if (film) {
   const playBtn = $('.film-play', frame);
   const soundBtn = $('.film-sound', frame);
   const lang = root.lang.startsWith('en') ? 'en' : 'ja';
+  const narrow = matchMedia('(max-width: 720px)');
   const base = () => `${film.dataset.base}${lang}-${isDark() ? 'dark' : 'light'}`;
+  let fullSize = false;
+  const src = () => `${base()}${narrow.matches && !fullSize ? '-720' : ''}`;
   let loaded = false;
   let inView = false;
   let held = reduce; // 人が止めた（か、動きを減らす設定で初めから止めている）
   film.muted = true;
-  film.poster = `${base()}.webp`;
+  film.poster = `${src()}.webp`;
   const press = (btn, on) => btn.setAttribute('aria-pressed', String(on));
   press(playBtn, held);
   const sync = () => {
@@ -131,7 +139,7 @@ if (film) {
   const load = () => {
     const at = loaded ? film.currentTime : 0;
     film.preload = 'auto';
-    film.src = `${base()}.mp4`;
+    film.src = `${src()}.mp4`;
     loaded = true;
     if (at) film.addEventListener('loadedmetadata', () => { film.currentTime = at; }, { once: true });
     sync();
@@ -151,11 +159,19 @@ if (film) {
     film.muted = !film.muted;
     press(soundBtn, !film.muted);
   });
-  film.addEventListener('ended', () => { held = true; press(playBtn, true); });
-  onTheme(() => {
-    film.poster = `${base()}.webp`;
-    if (loaded) load();
+  film.addEventListener('error', () => {
+    if (!loaded || !narrow.matches || fullSize) return;
+    fullSize = true;
+    film.poster = `${src()}.webp`;
+    load();
   });
+  film.addEventListener('ended', () => { held = true; press(playBtn, true); });
+  const redraw = () => {
+    film.poster = `${src()}.webp`;
+    if (loaded) load();
+  };
+  narrow.addEventListener('change', redraw);
+  onTheme(redraw);
 }
 
 // 出現。見えたら .in を付け、enter を知らせる（下の図はそれを合図に動き出す）

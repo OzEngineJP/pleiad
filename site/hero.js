@@ -34,6 +34,9 @@ const N = Object.fromEntries(['ink', 'node', 'current', 'run', 'done', 'wait'].m
 const FADE_MS = 600;
 // 星雲は描く画素の半分の細かさで描いて引き伸ばす（筋はなめらかなので見分けが付かず、スマホの負担が 1/4 になる）
 const NEB_RES = 0.5;
+const PERF_SKIP_MS = 3500;
+const PERF_SAMPLE_MS = 2000;
+const PERF_MIN_FPS = 28;
 
 const KIND = { msg: 0, fork: 1, done: 2, run: 3, wait: 4, tip: 5 };
 const STEP = 0.34;
@@ -280,7 +283,7 @@ const compFrag = /* glsl */ `
 // docs/design-system.md §6 の弧。先端も尾も戻らない
 const theta = (t) => Math.PI * (t - (0.6 * 2.4 / (2 * Math.PI)) * Math.cos((2 * Math.PI * t) / 2.4) - (0.3 * 1.7 / (2 * Math.PI)) * Math.cos((2 * Math.PI * t) / 1.7 + 1.1));
 
-export function initSky({ canvas, labelsEl, labels, avoid }) {
+export function initSky({ canvas, labelsEl, labels, avoid, onSlow }) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const seed = Number(new URLSearchParams(location.search).get('seed')) || 5;
   const rand = rng(seed);
@@ -619,6 +622,19 @@ export function initSky({ canvas, labelsEl, labels, avoid }) {
   const clock = new THREE.Clock();
   let time = reduce ? 60 : 0;
   let running = false;
+  let degraded = false;
+  let perfDone = reduce;
+  let perfFrom = 0;
+  let perfFrames = 0;
+  let perfReadyAt = performance.now() + PERF_SKIP_MS;
+  const degrade = () => {
+    if (degraded) return;
+    degraded = true;
+    nebRT.dispose();
+    renderer.dispose();
+    renderer.forceContextLoss();
+    onSlow?.();
+  };
   const v = new THREE.Vector3();
   const tipPos = geo.attributes.position;
 
@@ -658,7 +674,10 @@ export function initSky({ canvas, labelsEl, labels, avoid }) {
   new MutationObserver(() => {
     readBg();
     const to = isDark() ? 1 : 0;
-    if (to !== mixTo) { mixFrom = mix; mixTo = to; fadeAt = performance.now(); }
+    if (to !== mixTo) {
+      mixFrom = mix; mixTo = to; fadeAt = performance.now();
+      if (to === 1) perfReadyAt = performance.now() + PERF_SKIP_MS;
+    }
     if (mix === mixTo) applyMix(); // 戻した直後など、溶かさずに済むときも背景の色は替える
     loop();
   }).observe(html, { attributes: true, attributeFilter: ['data-theme'] });
@@ -768,17 +787,35 @@ export function initSky({ canvas, labelsEl, labels, avoid }) {
       it.el.style.opacity = it.o.toFixed(3);
       it.el.style.transform = `translate3d(${it.x.toFixed(1)}px, ${it.y.toFixed(1)}px, 0)`;
     });
+
+    if (!perfDone) {
+      const now = performance.now();
+      if (mixTo !== 1) {
+        perfFrom = 0;
+        perfFrames = 0;
+      } else {
+        if (!perfFrom && now >= perfReadyAt) perfFrom = now;
+        if (perfFrom) {
+          perfFrames++;
+          const span = now - perfFrom;
+          if (span >= PERF_SAMPLE_MS) {
+            perfDone = true;
+            if ((perfFrames * 1000) / span < PERF_MIN_FPS) degrade();
+          }
+        }
+      }
+    }
   }
 
   function loop() {
-    if (running) return;
+    if (running || degraded) return;
     running = true;
     clock.getDelta();
     const tick = () => {
-      if (!visible || document.hidden) { running = false; return; }
+      if (!visible || document.hidden || degraded) { running = false; return; }
       frame();
       // 動きを減らす設定では一枚だけ描く（テーマを溶かしている間は描き続ける）
-      if (reduce && mix === mixTo) { running = false; return; }
+      if (degraded || (reduce && mix === mixTo)) { running = false; return; }
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
