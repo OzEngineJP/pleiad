@@ -425,6 +425,7 @@ details.scx-ply>summary:hover .n{color:var(--ink-blue)}
 .scx-kind .cx-opt{padding:6px 10px}
 .scx-kind .cx-opt:hover{background:var(--surface-2)}
 .scx-kind .cx-opt:is([aria-checked=true],[aria-pressed=true]){background:var(--surface-paper)}
+.scx-contents{display:contents}
 .scx-toast{position:sticky;bottom:12px;margin:0 auto;width:max-content;max-width:100%}
 
 /* ==================== Hooks（設定 › コンテキストのカード・追加のシート。web/hooks-card.mjs） ==================== */

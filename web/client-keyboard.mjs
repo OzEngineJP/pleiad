@@ -1,4 +1,5 @@
 import { isComposingKey } from './keyboard.mjs';
+import { closeDialog } from './motion.mjs';
 
 /**
  * @param {{ getWorkDialog: () => HTMLElement, hasWorkThread: () => boolean, getCurrentId: () => string | null,
@@ -36,7 +37,7 @@ export function watchShellBack({ isPreviewOpen, isSettingsOpen, isDrawerOpen, cl
     if (dialog) {
       e.preventDefault();
       if (typeof dialog.requestClose === "function") dialog.requestClose();
-      else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+      else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) closeDialog(dialog);
       return;
     }
     const pop = document.querySelector(".pop.menu, .pop:not([hidden])");

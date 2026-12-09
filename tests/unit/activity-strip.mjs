@@ -87,6 +87,8 @@ export default async function(t) {
     toolCards: new Map(), placeRow: (node, key) => ctx.append(node, key), onActivity() { ctx.syncStripVisible(); },
     ACTIVITY_LABEL: { running: 'working' }, clock: String, state: { bundle: null, busy: true }, syncStripVisible,
     syncWorkEntry: syncStripVisible,
+    // 動きの口（motion.mjs・shown-state.mjs）の身代わり: DOM の無い環境では、その場で hidden を替えるだけ
+    show: node => { node.hidden = false; }, setShownOnChange: (node, on) => { node.hidden = !on; },
   });
   vm.runInContext(`const pinned = new Set();\n${cutView('firstPinned')}\n${cutView('wrap')}\n${cutView('place')}\n${cutView('append')}\n${actor}\nthis.activity = activity;`, ctx);
   const a = ctx.activity;

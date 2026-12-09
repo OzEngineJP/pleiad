@@ -1,6 +1,7 @@
 // モバイル版の殻（mobile/android・mobile/ios の HostActivity が window.plyRemote を渡すとき）の補助と上端の帯。
 // U-5-1: デスクトップ側のサイドバーのリモート印（web/remote-badge.mjs）は撤去した。
 import { t } from './i18n.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { el, icon } from './dom.mjs';
 
 const ARROWS = 'M4 8h13l-3-3M20 16H7l3 3';
@@ -92,14 +93,14 @@ export function setupHostBar({ remote = globalThis.window?.plyRemote, doc = docu
     if (status !== undefined) view = badgeView(info, status);
     host.textContent = view.host;
     suffix.textContent = view.suffix ? `· ${view.suffix}` : '';
-    suffix.hidden = !view.suffix;
+    setShownOnChange(suffix, Boolean(view.suffix), { kind: 'fast' });
     badge.title = t('remote.backToHostsTitle', { host: view.host });
     badge.setAttribute('aria-label', `${t('remote.backToHosts')}: ${view.host}${view.suffix ? ` · ${view.suffix}` : ''}`);
     badge.dataset.state = view.state;
     if (sub) {
       subHost.textContent = view.host;
       subState.textContent = view.suffix ? ` · ${view.suffix}` : '';
-      subState.hidden = !view.suffix;
+      setShownOnChange(subState, Boolean(view.suffix), { kind: 'fast' });
       sub.title = badge.title;
       sub.setAttribute('aria-label', badge.getAttribute('aria-label'));
       sub.dataset.state = view.state;

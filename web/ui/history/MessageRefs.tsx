@@ -14,6 +14,7 @@ import { IMAGE_TILES, justOpenedMenu, knownPlace, openMessageRef, parseMessageLi
 import { markdownPlainLine, mountRenderedMarkdown, renderRefBody } from '../../render.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import { openExternalLink } from '../../link-open.mjs';
+import { reducedMotion, switchTiming } from '../../motion.mjs';
 import { imageIcon, linkIcon, openInBrowserIcon, trashIcon } from '../../icons.mjs';
 import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
@@ -37,15 +38,12 @@ const X_PATH = '<path d="M6 6l12 12M18 6L6 18"/>';
 /** ボットの顔の大きさ（web/channels/bot-icon.mjs の 20 の形） */
 const BOT_FACE_PX = 20;
 /** 「続きを読む」で広げる動き */
-const EXPAND_MS = 260;
-const EXPAND_EASE = 'cubic-bezier(.2,.7,.2,1)';
 /** 幅が測れないとき（隠れた所に描いた）に長いとみなす行数・字数 */
 const LONG_LINES = 4;
 const LONG_CHARS = 180;
 /** 読み込み途中のカードの棒の長さ */
 const BAR_WIDTHS = ['92%', '58%'];
 
-const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const bodyHtml = renderRefBody as (text: string) => string;
 const plainHead = markdownPlainLine as (text: string) => string;
 
@@ -223,7 +221,7 @@ function RefCard({ href, host }: { href: string; host: HTMLElement }) {
     flushSync(() => setOpen(true));
     const to = node?.offsetHeight ?? 0;
     if (node && to > from && node.animate && !reducedMotion()) {
-      node.animate([{ height: `${from}px`, overflow: 'hidden' }, { height: `${to}px`, overflow: 'hidden' }], { duration: EXPAND_MS, easing: EXPAND_EASE });
+      node.animate([{ height: `${from}px`, overflow: 'hidden' }, { height: `${to}px`, overflow: 'hidden' }], switchTiming('dur'));
     }
   };
 

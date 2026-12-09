@@ -9,6 +9,7 @@ import { fmt, t } from "./i18n.mjs";
 import { terminalView } from "./terminal.mjs";
 import { localTime, toolTimeShort, toolTimeLong, toolDuration } from "./server-clock.mjs";
 import { clock } from "./tool-bundle.mjs";
+import { show } from "./motion.mjs";
 import { delegateResult, delegateTaskId, isPlyDelegateToolName } from './delegate-result.mjs';
 import { isAutoRouting, parseRoutingFailure, pinnedFacts, routingFacts, routingLine } from './delegation-routing-view.mjs';
 import { COMPUTER_PREFIX, isComputerTool, computerToolName, computerVerb, computerInfo, reasonShort, reasonLong, shotsOf, openShotFrom, unverifiedText } from './computer-use.mjs';
@@ -644,7 +645,7 @@ function buildToolCall(name, input, opts) {
   let paneMain = null, paneInput = null, inputSlot = null, detailSlot = null;
   let bodyShellBuilt = false;
   card.toolRawOutput = el("div");
-  card.toolRawOutput.style.display = "contents";
+  card.toolRawOutput.className = "tc-contents";
   const buildBodyShell = () => {
     if (bodyShellBuilt) return;
     bodyShellBuilt = true;
@@ -653,7 +654,7 @@ function buildToolCall(name, input, opts) {
     paneInput = face.tab ? el("div", "tc-pane tc-pane-input") : paneMain;
     if (face.tab) {
       const slot = el("div");
-      slot.style.display = "contents";
+      slot.className = "tc-contents";
       slot.append(paneMain, paneInput);
       body.append(slot);
       card.paintToolTabs = projection.toolTabs(slot, {
@@ -866,7 +867,7 @@ function decorateComputerRow(node, info, result, deferred) {
     });
     const pane = node.querySelector(".tc-pane-main") ?? node.querySelector(".tc-details-body") ?? node;
     const target = el("div", "tc-computer-result");
-    target.style.display = "contents";
+    target.classList.add("tc-contents");
     pane.prepend(target);
     node.projectTool.toolResultDetails(target, { actions }, deferred);
   }
@@ -907,7 +908,7 @@ export function applyToolResult(node, result, deferred = false) {
   if (pending) {
     pending.remove();
     const shell = node.querySelector(".tc-details");
-    if (shell) shell.hidden = false;
+    if (shell) show(shell);
   }
   node.classList.remove("tc-error", "tc-done", "tc-running", "tc-waiting", "tc-stopped", "tc-unverified");
   if (node.dataset) node.dataset.stopReason = "";

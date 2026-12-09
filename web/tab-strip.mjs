@@ -1,5 +1,6 @@
 import { t } from './i18n.mjs';
-import { createSpring, reducedMotion } from './motion.mjs';
+import { createSpring, hide, reducedMotion, setShown } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 import { browserIconPaths as paths, tabFavicon } from './browser-icon-paths.mjs';
 
@@ -61,12 +62,12 @@ export function createTabStrip({ presentation, onPick = () => {}, onClose = () =
   const add = browserButton('plus', t('tabs:strip.new'), () => onNew()); add.classList.add('bu-new');
   const gap = document.createElement('span'); gap.className = 'bu-tabrow-gap'; gap.setAttribute('aria-hidden', 'true');
   const list = browserButton('chevron', t('tabs:strip.all'), () => (listState ? closeList(true) : openList())); list.classList.add('bu-list');
-  list.setAttribute('aria-haspopup', 'listbox'); list.setAttribute('aria-expanded', 'false'); list.hidden = true;
+  list.setAttribute('aria-haspopup', 'listbox'); list.setAttribute('aria-expanded', 'false'); hide(list);
   const closeLabel = t('tabs:address.closePanel');
   const panelClose = browserButton('close', closeLabel, () => onPanelClose?.()); panelClose.classList.add('bu-panel-close');
   if (shortcut?.label) panelClose.title = `${closeLabel}（${shortcut.label}）`;
   if (shortcut?.aria) panelClose.setAttribute('aria-keyshortcuts', shortcut.aria);
-  panelClose.hidden = !onPanelClose;
+  setShown(panelClose, Boolean(onPanelClose));
 
   let tabs = [], selected = null;
   const items = new Map();   // targetId → 生きているタブ
@@ -139,7 +140,7 @@ export function createTabStrip({ presentation, onPick = () => {}, onClose = () =
       const room = row.clientWidth - used, n = tabs.length;
       // ∨ を除いた幅で量る（∨ は入りきらないときだけ出すので、∨ の幅を引くと出たり消えたりを繰り返す）
       const over = (n ? TAB_MIN_ON + (n - 1) * TAB_MIN : 0) > room;
-      if (list.hidden === over) list.hidden = !over;
+      setShownOnChange(list, over, { kind: 'fast' });
       if (!over && listState) closeList(false);
       root.classList.toggle('bu-narrow', n > 0 && (over || room / n < NARROW_AT));
     }

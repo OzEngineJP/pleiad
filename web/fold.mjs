@@ -3,8 +3,8 @@
 // 畳んだ間は、畳む側（rest）の頭だけを覗かせ、その字そのものを下へ薄くする（CSS の mask。.fold-fade は色を持たない押せる面）。
 // シェブロンは本文の下の自分の行に置き（字は出さない）、開くと rest が伸び（240ms）、同じ行のまま上向きになる。閉じた側の高さは
 // CSS（.fold-rest の max-height と --fold-peek）が持つので、ここで測るのは開閉の間だけ。畳んだ部分は inert。
+import { reducedMotion as reduced } from './motion.mjs';
 let seq = 0;
-const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const scrollerOf = (node) => {
   for (let n = node?.parentElement; n; n = n.parentElement) {

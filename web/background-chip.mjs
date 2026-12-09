@@ -9,11 +9,10 @@ import { backendLogo } from './side.mjs';
 import { TERMINAL_PATHS } from './icons.mjs';
 import { backgroundSummary } from './background-model.mjs';
 import { agentLabel, agentShortLabel } from './agent-brands.mjs';
+import { reducedMotion } from './motion.mjs';
 
 /** 出入りの長さ（ms）。style.css の --dur と同じ */
 const OUT_MS = 240;
-// 画面を持たない読み込み（単体テスト。thread.mjs がこのファイルを読む）では matchMedia が無い
-const reduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 
 // エージェントは短い名前（エージェントの記述）、互換の接続先・端末は辞書の名前
 // i18n-dynamic: activity.bgKind.
@@ -72,7 +71,7 @@ export function createBackgroundChip(button) {
 
   // 動きが済んだらクラスを外す（残すと、並べ替えで要素を動かしたときに動きがもう一度走る）
   const animate = (node, cls) => {
-    if (reduced.matches) return;
+    if (reducedMotion()) return;
     node.classList.remove(cls); void node.offsetWidth; node.classList.add(cls);
     // 子（数の bump）の animationend も泡立って届くので、once にせず自分の終わりで外す
     const onEnd = (event) => {
@@ -122,7 +121,7 @@ export function createBackgroundChip(button) {
     for (const [kind, node] of byKind) {
       if (keep.has(kind)) continue;
       byKind.delete(kind);
-      if (!quiet && !reduced.matches) { node.classList.add('out'); setTimeout(() => node.remove(), OUT_MS); } else node.remove();
+      if (!quiet && !reducedMotion()) { node.classList.add('out'); setTimeout(() => node.remove(), OUT_MS); } else node.remove();
     }
     let previous = null;
     for (const g of summary.visible) {

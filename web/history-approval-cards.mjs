@@ -1,5 +1,6 @@
 import { t } from './i18n.mjs';
 import { el } from './dom.mjs';
+import { show } from './motion.mjs';
 import { approvalTarget } from './approval-summary.mjs';
 import { approvalApps, approvalHeading, approvalSaid, lockWaitBox, relayLabel } from './computer-use.mjs';
 import { approvalChange, changeHeading, changeWord, settingApprovalPresentation } from './setting-change.mjs';
@@ -40,7 +41,7 @@ export function createHistoryApprovalCards({
     const row = box.closest?.(".tc");
     box.remove();
     const shell = row?.querySelector(".tc-details");
-    if (shell && !row.querySelector(".tc-appr")) shell.hidden = false;
+    if (shell && !row.querySelector(".tc-appr")) show(shell);
   }
 
   /** この会話の computer.state に合わせて、走っているコンピューターの行を「別の会話（{題}）が操作中です。終わったら続けます」にする / 戻す */
@@ -126,7 +127,7 @@ export function createHistoryApprovalCards({
       if (row) {
         swapHeight(host, () => {
           m.remove();
-          if (details) { details.hidden = false; fadeIn(details); }
+          if (details) show(details);
           row.classList.remove('tc-waiting');
           if (ok) {
             const text = approvalSaid(scope, true, approval);
@@ -393,7 +394,7 @@ export function createHistoryApprovalCards({
       // カードを行に戻す。補足は「許可した」「常に許可した」、拒否は右端に弱い字で「拒否した」（失敗ではない。変更にも数えない）
       swapHeight(host, () => {
         box.remove();
-        details.hidden = false;
+        show(details);
         row.classList.remove("tc-waiting");
         const said = ok ? (forever ? t("chat.approval.allowedAlways") : t("chat.approval.allowed")) : "";
         row.updateToolHeading(parts => {
@@ -401,7 +402,6 @@ export function createHistoryApprovalCards({
           if (said) updated.push({ tag: 'span', className: 'tc-note', text: said });
           return updated;
         });
-        fadeIn(details);
         // 結果が確認より先に届いていたら（tc-done / tc-error）、終わった行に弧を付けない
         const finished = row.classList.contains("tc-done") || row.classList.contains("tc-error");
         if (ok) { if (!finished) markRunning(row); }
@@ -424,7 +424,7 @@ export function createHistoryApprovalCards({
     if (!box.isConnected) return;   // 答えて、もう行へ戻っている
     swapHeight(host, () => {
       box.remove();
-      if (details) { details.hidden = false; fadeIn(details); }
+      if (details) show(details);
       row.classList.remove("tc-waiting");
     });
     bundleOf(row)?.paint();
