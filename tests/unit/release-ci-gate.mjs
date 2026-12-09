@@ -464,7 +464,7 @@ export default async function (t) {
     const PR_ONLY_IF = "github.event_name == 'pull_request'";
     const onPush = job => job.if == null || job.if === "github.event_name != 'schedule'" || job.if === PUSH_ONLY_IF;
     const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
-    const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf', '47 21 * * *']]);
+    const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf', '47 21 * * *'], ['ui-thread-deck', '47 21 * * *']]);
     const unknown = Object.entries(testYml.jobs).filter(([id, job]) => {
       const cron = schedules.get(id);
       return cron ? job.if !== scheduledOrManual(cron) : !onPush(job) && job.if !== PR_ONLY_IF;
@@ -478,7 +478,7 @@ export default async function (t) {
       testJobs.every(([, job]) => job.needs === 'decision-ledger' || job.needs?.includes('decision-ledger')),
     JSON.stringify(testJobs.map(([id, job]) => [id, job.needs])));
     const triggers = testYml.on.schedule.map(entry => entry.cron).sort();
-    t.ok('週次の鍵束検査と毎晩の画面計測は別々に起動する', JSON.stringify(triggers) === JSON.stringify([...schedules.values()].sort()), triggers.join(' | '));
+    t.ok('週次の鍵束検査と毎晩の画面計測は別々に起動する', JSON.stringify(triggers) === JSON.stringify([...new Set(schedules.values())].sort()), triggers.join(' | '));
     // ci-gate が必須とするのは test-summary 1 つ。test-summary は push で回るほかのジョブ全部を needs に持ち、全部 success のときだけ走る（if なし）。
     // shard や matrix を変えても ci-gate は変えずに済み、ジョブを足して needs に入れ忘れたときはここで落ちる
     const summary = testYml.jobs['test-summary'];

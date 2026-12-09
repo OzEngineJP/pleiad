@@ -376,9 +376,7 @@ async (page, { url = 'http://127.0.0.1:7436/?token=thread-deck-test' } = {}) => 
   s = await dk();
   check(s.deck === 'feed' && near(s.feed.w, s.dl.w) && s.threadVis === 'hidden' && s.threadInert === true, 'the ✕ closes the thread and the feed gets the whole window back');
   check(await page.locator('#chFeedComposer .crow').isVisible() && await page.locator('#chFeed .post[data-open]').count() === 0, 'the feed composer opens again and no card is selected');
-  // 入力欄を空にした印はサーバーへ 1.5 秒遅れて保存される（ChannelComposer の SERVER_DRAFT_WAIT_MS）。
-  // その前に開き直すと、サーバーに残った古い下書きが戻るので、保存が終わるのを待つ
-  await sleep(2000);
+  // 空にした印は待たずにサーバーへ保存される。すぐ開き直しても、消した下書きは戻らない
   await open(A.id);
   await page.waitForFunction(() => document.getElementById('thPrompt').value === '', null, { timeout: 5000 }).catch(async () => {
     throw Error('reopening after the ✕ leaves a stale draft ' + JSON.stringify(await page.evaluate(() => document.getElementById('thPrompt').value)));
