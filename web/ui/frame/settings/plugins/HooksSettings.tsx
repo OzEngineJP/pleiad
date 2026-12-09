@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
+import { scopedReset } from '../../../patterns/SettingRow';
 // i18n-dynamic: hooks.matrix.runAria
 import { agentName, rememberAgentNames } from '../../../../agent-brands.mjs';
 import { freshAgents } from '../../../../context-matrix.mjs';
@@ -291,8 +292,10 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
               {row.group === 'admin' && <span className="cbadge">{t('hooks.scope.managed')}</span>}
               {own && row.group !== 'admin' && (row.scope === 'plugin' || row.scope === 'skill')
                 && <span className="cbadge">{row.scope === 'plugin' && row.plugin ? row.plugin : t(row.scope === 'skill' ? 'hooks.scope.skill' : 'hooks.scope.plugin', { name: row.skill ?? '' })}</span>}
-              {place.isFolder && row.overridden && <ChangedMark name={name} parentName={row.from ? baseName(row.from) : null}
-                onRevert={() => revert(row)} />}
+              {place.isFolder && row.overridden && <ChangedMark reset={scopedReset({
+                changed: true, scope: place.scope, scopes: place.scopes, name,
+                parentName: row.from ? baseName(row.from) : undefined, onReset: () => revert(row),
+              })} />}
             </span>
             <span className="p">{[rowSub(row), inherited ? inheritedFrom(row.from) : null].filter(Boolean).join(' · ')}</span>
           </span>

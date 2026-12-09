@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { formatSettingResetLabel, formatSettingSourceNote, SettingRow } from '../../web/ui/patterns/SettingRow';
+import { formatSettingResetLabel, formatSettingSourceNote, parentScopeOf, scopedReset, SettingRow } from '../../web/ui/patterns/SettingRow';
 
 vi.mock('../../web/i18n.mjs', () => ({
   t: (key: string, values: Record<string, string> = {}) => ({
@@ -12,6 +12,9 @@ vi.mock('../../web/i18n.mjs', () => ({
     'pattern.settingRow.resetToDefaultWithValue': '既定値に戻す（{{value}}）',
     'pattern.settingRow.resetToScope': '{{scope}}の値に戻す',
     'pattern.settingRow.resetToScopeWithValue': '{{scope}}の値に戻す（{{value}}）',
+    'pattern.settingRow.resetNamed': '{{name}}を{{action}}',
+    'pattern.scope.account': 'アカウント',
+    'pattern.scope.host': 'この PC',
   }[key]?.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name] ?? '') ?? key),
 }));
 
@@ -47,6 +50,26 @@ test('the reset button is icon-only, named and does not toggle the row', () => {
   fireEvent.click(reset);
   expect(onReset).toHaveBeenCalledTimes(1);
   expect(onChange).not.toHaveBeenCalled();
+});
+
+// 委譲・プラグインが共有する ↺ の決まり: 変えていなければ出さない、下の範囲は親の値に戻す、一番上だけ既定値に戻す
+test('scopedReset: no mark when unchanged, "back to the parent" below the top, "back to default" only at the top scope', () => {
+  const scopes = ['account', 'host', 'folder'] as const;
+  expect(parentScopeOf('account', scopes)).toBeNull();
+  expect(parentScopeOf('host', scopes)).toBe('account');
+  expect(parentScopeOf('folder', scopes)).toBe('host');
+  const onReset = vi.fn();
+  expect(scopedReset({ changed: false, scope: 'folder', scopes, onReset })).toBeUndefined();
+  expect(formatSettingResetLabel(scopedReset({ changed: true, scope: 'account', scopes, onReset })!)).toBe('既定値に戻す');
+  expect(formatSettingResetLabel(scopedReset({ changed: true, scope: 'host', scopes, onReset })!)).toBe('アカウントの値に戻す');
+  expect(formatSettingResetLabel(scopedReset({ changed: true, scope: 'folder', scopes, onReset })!)).toBe('この PC の値に戻す');
+  // 親の名前を画面が持っていればそれを使い、行の名前があれば読み上げに付ける
+  expect(formatSettingResetLabel(scopedReset({ changed: true, scope: 'folder', scopes, onReset, parentName: 'work' })!)).toBe('work の値に戻す');
+  expect(formatSettingResetLabel(scopedReset({ changed: true, scope: 'host', scopes, onReset, name: 'lint' })!)).toBe('lint をアカウントの値に戻す');
+  expect(formatSettingResetLabel(scopedReset({ changed: true, scope: 'host', scopes, onReset, name: '日報' })!)).toBe('日報をアカウントの値に戻す');
+  // 委譲の範囲（この PC が一番上）では、この PC が既定値に戻す・フォルダーがこの PC の値に戻す
+  expect(formatSettingResetLabel(scopedReset({ changed: true, scope: 'host', scopes: ['host', 'folder'], onReset })!)).toBe('既定値に戻す');
+  expect(formatSettingResetLabel(scopedReset({ changed: true, scope: 'folder', scopes: ['host', 'folder'], onReset })!)).toBe('この PC の値に戻す');
 });
 
 test('a toggle row switches from the row and from the switch, but not while disabled', () => {

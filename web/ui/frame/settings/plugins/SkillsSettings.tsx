@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
 import { Input, Textarea } from '../../../components/Input';
+import { SettingResetButton, scopedReset } from '../../../patterns/SettingRow';
 import { DocList } from './DocList';
 import { CONFIRM_MS, LoadState, WholeSwitch, useLoad, usePluginPlace, useStatus, type PluginsSource } from './shared';
 
@@ -64,6 +65,20 @@ function PleiadSkills({ source, place, run }: {
   });
   // アカウントの範囲では、この PC の上書きを除いたアカウントの層の値を見せる（上書きは注記で知らせる）
   const shownOn = (skill: Skill) => (layer === 'account' && skill.layers ? Boolean(skill.layers.account?.on) : skill.on);
+  // この PC の範囲で、アカウントの Skill にこの PC の層の上書き（入り切り・場所）があるときだけ、行に「アカウントの値に戻す」を出す
+  const rowReset = (skill: Skill) => {
+    if (layer !== 'host' || skill.source !== 'account') return undefined;
+    const onHere = typeof skill.layers?.host?.on === 'boolean';
+    const placesHere = skill.from?.places === 'host';
+    return scopedReset({
+      changed: onHere || placesHere, scope: place.scope, scopes: place.scopes, name: skill.name,
+      onReset: () => void run(async () => {
+        await invoke(source, 'context.setPleiadSkill', { name: skill.name, scope: 'host', on: null, ...(placesHere ? { places: null } : {}) });
+        await reload();
+        return t('context.scope.reverted', { from: t('pattern.scope.account') });
+      }),
+    });
+  };
   const toggle = (skill: Skill) => run(async () => {
     // アカウントの Skill をこの PC の範囲で切り替えるときは、この PC の層に入り切りだけを重ねる
     const writeLayer = skill.source === 'account' && layer === 'host' ? 'host' : layer;
@@ -137,6 +152,7 @@ function PleiadSkills({ source, place, run }: {
           skill.places === 'all' ? t('settings.plugins.skillPlacesAll') : t('settings.plugins.skillPlacesFolders', { n: skill.places.folders?.length ?? 0 }),
           note,
         ].filter(Boolean).join(' · ');
+        const reset = shadowed ? undefined : rowReset(skill);
         return <div key={skill.name}>
           <div className={`cx-row${on ? '' : ' off'}`} data-key={skill.name}>
             <span className="cx-open">
@@ -148,6 +164,7 @@ function PleiadSkills({ source, place, run }: {
                 <span className="p">{sub}</span>
               </span>
             </span>
+            {reset && <SettingResetButton reset={reset} />}
             {shadowed ? <span className="cx-sw0" aria-hidden="true" />
               : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'} name={skill.name} onToggle={() => toggle(skill)} />}
           </div>

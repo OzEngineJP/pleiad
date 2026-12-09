@@ -318,6 +318,19 @@ export default async function (t) {
       bulkKeys.length === 20 && bulkErr && codexOn(skBefore) === 0 && codexOn(skMid) === 0 && codexOn(skAfter) === 20 && bulkMs < 1500,
       JSON.stringify({ n: bulkKeys.length, err: bulkErr?.message, before: codexOn(skBefore), mid: codexOn(skMid), after: codexOn(skAfter), bulkMs }));
 
+    // この PC（全体）の段の ↺: 既定（表が無いときの動き）から変えた行だけ changedHere。place: 'default' の revertDocRows で、その行だけ既定へ戻す
+    const hereOf = (m, k) => m.rows.find((r) => r.key === k)?.changedHere === true;
+    const unchanged = skAfter.rows.find((r) => !bulkKeys.includes(r.key));
+    t.ok('この PC の段の changedHere: 変えた行だけ（触る前はどの行も無い・変えていない行には無い）',
+      bulkKeys.every((k) => !hereOf(skBefore, k)) && bulkKeys.every((k) => hereOf(skAfter, k)) && (!unchanged || !hereOf(skAfter, unchanged.key)) && skAfter.changes === 0,
+      JSON.stringify({ before: bulkKeys.filter((k) => hereOf(skBefore, k)).length, after: bulkKeys.filter((k) => hereOf(skAfter, k)).length, unchanged: unchanged?.key, changes: skAfter.changes }));
+    await client.cmd('revertDocRows', { kind: 'skill', keys: [bulkKeys[0]], place: 'default' });
+    const skReverted = await client.cmd('docMatrix', { kind: 'skill', place: 'default' });
+    t.ok('この PC の段の revertDocRows: 選んだ行だけ既定（Codex に渡さない）へ戻り、ほかの変えた行は残る',
+      !hereOf(skReverted, bulkKeys[0]) && skReverted.rows.find((r) => r.key === bulkKeys[0]).cells.codex.on === false
+      && bulkKeys.slice(1).every((k) => hereOf(skReverted, k)) && codexOn(skReverted) === 19,
+      JSON.stringify({ here0: hereOf(skReverted, bulkKeys[0]), on: codexOn(skReverted) }));
+
     // agent handler 側（ページネーション・maskTree・maxChars）も ops 経由で検査
     const opDocM = await registry.invoke(
       { by: 'agent', via: 'mcp', sessionId: 's1' },

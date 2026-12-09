@@ -103,7 +103,8 @@ function createLayers(defaults: Json, sources: Record<string, string> = {}, item
     }
     if (op === 'settings.get') return { value: {} };
     if (op === 'settings.set') {
-      layers[args.scope] = applyPatch(layers[args.scope], args.value, defaults);
+      // フォルダーの層で外した（null の）項目は、この PC の層の値を受け継ぐ（ホストの層の重ね方と同じ）
+      layers[args.scope] = applyPatch(layers[args.scope], args.value, defaults, args.scope === 'folder' ? layers.host : null);
       return { value: clone(layers[args.scope]), source: args.scope };
     }
     return { ok: true };
@@ -254,6 +255,51 @@ test('a level whose candidates were changed shows the same reset mark in its hea
   await waitFor(() => expect(resetButton(head())).not.toBeNull());
   fireEvent.click(resetButton(head())!);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.set', expect.objectContaining({ value: { tiers: null, efforts: null }, scope: 'host' })));
+});
+
+// α8 の報告: フォルダーでレベルの ↺ を押すと、この PC の候補ではなく既定の一部だけが残った。
+// フォルダーの ↺ は「この PC の値に戻す」で、親と同じになった項目は null（フォルダーの層から外して受け継ぐ）で送る
+test('in a folder, a level reset goes back to this PC (not the defaults) and drops the folder override once nothing else differs', async () => {
+  const hostTiers = { t1: ['codex:gpt-6', 'claude:opus'], t2: ['claude:opus'] };
+  const server = createServer({ settings: { tiers: hostTiers } });
+  const { layers, invoke } = createLayers(server.defaults, { host: 'host', folder: 'folder' }, {
+    host: { enabled: 'default', tiers: 'host' }, folder: { enabled: 'default', tiers: 'folder' },
+  });
+  layers.host.tiers = clone(hostTiers);
+  layers.folder.tiers = { ...clone(hostTiers), t1: ['claude:haiku'] };
+  await mount(server, { scope: invoke });
+  fireEvent.click(seg()[1]);
+  await waitFor(() => expect(order()).toEqual(['claude:haiku']));
+  const head = () => document.querySelector('.rt-tier-head')!;
+  await waitFor(() => expect(resetButton(head())).not.toBeNull());
+  // 一番上ではないので「既定値に戻す」ではなく「この PC の値に戻す」
+  expect(resetButton(head())!.getAttribute('aria-label')).toBe('pattern.settingRow.resetToScope');
+  fireEvent.click(resetButton(head())!);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.set', expect.objectContaining({
+    key: 'delegationRouting', value: { tiers: null, efforts: null }, scope: 'folder', folder: 'D:/work/a',
+  })));
+  // 画面の先回りの値も、既定ではなくこの PC の候補になる
+  await waitFor(() => expect(order()).toEqual(hostTiers.t1));
+  expect(order()).not.toEqual(DEFAULTS.tiers.t1);
+  expect(invoke.mock.calls.some(([op, args]) => op === 'settings.set' && (args as any).scope === 'host')).toBe(false);
+});
+
+test('in a folder, a level reset keeps the other level the folder still overrides', async () => {
+  const hostTiers = { t1: ['codex:gpt-6'], t2: ['claude:opus'] };
+  const server = createServer({ settings: { tiers: hostTiers } });
+  const { layers, invoke } = createLayers(server.defaults, { host: 'host', folder: 'folder' }, {
+    host: { enabled: 'default', tiers: 'host' }, folder: { enabled: 'default', tiers: 'folder' },
+  });
+  layers.host.tiers = clone(hostTiers);
+  layers.folder.tiers = { t1: ['claude:haiku'], t2: ['claude:sonnet'] };
+  await mount(server, { scope: invoke });
+  fireEvent.click(seg()[1]);
+  await waitFor(() => expect(order()).toEqual(['claude:haiku']));
+  fireEvent.click(resetButton(document.querySelector('.rt-tier-head')!)!);
+  // t2 はまだフォルダーの値なので、tiers はフォルダーに丸ごと残す（t1 だけこの PC の値）
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.set', expect.objectContaining({
+    value: { tiers: { t1: ['codex:gpt-6'], t2: ['claude:sonnet'] }, efforts: null }, scope: 'folder',
+  })));
 });
 
 test('a level that still matches the default shows no reset mark', async () => {

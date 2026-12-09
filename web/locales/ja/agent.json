@@ -1814,7 +1814,7 @@
       },
       "setPlyInstructions": {
         "summary": "Pleiad の指示を 1 つ変える。エージェントの振る舞いが変わるので、ユーザーの承認が要る。",
-        "action": "save（足す・変える）・toggle・toggleAgent（エージェントごと）・delete（自分で足したもの）・reset（既定の項目）・order・places・move（層のあいだで移す。人が画面で行うもので、エージェントからは使えない）。",
+        "action": "save（足す・変える）・toggle・toggleAgent（エージェントごと）・delete（自分で足したもの）・reset（既定の項目）・revert（その層の上書きを外して上の層を受け継ぐ。host はアカウント、account は既定）・order・places・move（層のあいだで移す。人が画面で行うもので、エージェントからは使えない）。",
         "to": "移し先の層（move）。account か host。",
         "leaveAccount": "アカウントからこの PC へ移し、ほかの PC から消すことを人が確かめた印（move・to が host。無ければ LEAVES_ACCOUNT で断り、何も変えない）。",
         "id": "項目の id（save で省くと足す）。",
@@ -1887,9 +1887,9 @@
         "on": "true でオン、false でオフ。"
       },
       "revertDocRows": {
-        "summary": "フォルダーで変えた指示・Skills の行を、上の設定（親のフォルダーか全体）へ戻す。戻すと外していた物がまた渡りうるので、ユーザーの承認が要る。",
+        "summary": "フォルダーで変えた指示・Skills の行を上の設定（親のフォルダーか全体）へ、この PC で変えた行を既定へ戻す。戻すと外していた物がまた渡りうるので、ユーザーの承認が要る。",
         "keys": "戻す項目のキーの並び（__workspace__・skill:<名前>・file:<パス>）。",
-        "place": "フォルダーのパス。"
+        "place": "フォルダーのパス。default はこの PC の段（Pleiad の表が無いときの動きに戻す）。"
       },
       "scopes": {
         "summary": "設定 › プラグインのフォルダーの一覧。保存したフォルダーごとに、見つかるか・上のフォルダー・変えた数（種類ごと）。"

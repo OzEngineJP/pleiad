@@ -394,7 +394,7 @@ test('フォルダーの範囲では足すボタンが無く、この場所で�
   const { container } = await open(source, 'audit');
   expect(container.querySelector('.cx-add')).toBeNull();
   expect(request.mock.calls.find(c => c[0] === 'hooksMatrix')?.[1]).toMatchObject({ cwd: 'D:/work/app' });
-  fireEvent.click(container.querySelector('[data-key="audit"] .rv') as HTMLElement);
+  fireEvent.click(container.querySelector('[data-key="audit"] .setting-row-reset') as HTMLElement);
   await waitFor(() => expect(calls('revertHookRow')).toEqual([{ cwd: 'D:/work/app', key: 'audit', revision: 'rev1' }]));
   expect((await screen.findByRole('status')).textContent).toContain('context.scope.reverted');
 });
