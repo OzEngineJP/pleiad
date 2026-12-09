@@ -14,6 +14,7 @@ import { lostText, CLAUDE_ROLES } from './compat-presets.mjs';
 import { KIND_LABEL } from './compat-presets.mjs';
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 export function createAgentAuthentication(dependencies) {
   const {
@@ -45,8 +46,8 @@ export function createAgentAuthentication(dependencies) {
       // ログインの途中は、取り直した結果で「待っている」を消さない（行が「ログイン」に戻り、URL の欄が消え、二重に始められてしまう）
       state.auth.set(b.id, loginRunning(b.id) && !st.loggedIn && !st.pending ? { ...st, pending: true } : st);
     }));
-    renderAuth();
     await dependencies.onboarding.refresh();
+    renderAuth();
     dependencies.noAgent?.sync();
   }
 
@@ -110,7 +111,7 @@ export function createAgentAuthentication(dependencies) {
   function renderAuth() {
     for (const id of authCancelling) if (!state.auth.get(id)?.pending) authCancelling.delete(id);
     for (const listener of authListeners) listener();
-    if (!state.backends.length) { $("authNeed").hidden = true; dependencies.syncAuthDot(); return; }
+    if (!state.backends.length) { void setShownOnChange($("authNeed"), false); dependencies.syncAuthDot(); return; }
     const need = state.backends.filter(b => {
       const st = state.auth.get(b.id) ?? {};
       return st.installed !== false && st.supported && !st.loggedIn && !st.pending && !st.unconfirmed;
@@ -118,7 +119,7 @@ export function createAgentAuthentication(dependencies) {
     const line = $("authNeed");
     // 使えるものが 1 つも無いと分かっているときは、その一言（押すと設定）。一部にだけログインが要るときは従来どおり
     const none = usableNow().count0;
-    line.hidden = !none && need.length === 0;
+    void setShownOnChange(line, none || need.length > 0);
     if (none) line.textContent = t("app.noUsableAgent");
     else if (need.length) {
       const names = need.join(t("app.listSeparator"));

@@ -6,6 +6,8 @@
 import { el, dialogCloseButton } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { HOOK_AGENTS, UNIFY_TARGETS, agentLabel, eventLabel } from './hooks-card.mjs';
+import { openDialog, closeDialog } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 const TOOL_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied']);
 function button(text, className = 'btn', onClick) {
@@ -84,14 +86,15 @@ export async function openPlyHookSheet({ cmd = undefined, request = cmd, hook = 
   document.querySelector('dialog.hk-sheet')?.remove();
   const dialog = el('dialog', 'mcp-sheet hk-sheet hk-ply-sheet');
   const form = el('form');
-  dialog.append(form, dialogCloseButton(() => dialog.close(), 'dialog-close-corner'));
+  dialog.append(form, dialogCloseButton(() => closeDialog(dialog), 'dialog-close-corner'));
   dialog.addEventListener('close', () => dialog.remove());
-  document.body.append(dialog);
+  // 付けるのは開く直前。最初の paint は文書に付く前なので、隠す欄は動かさずその場で隠れる
+  const present = () => { if (!dialog.isConnected) document.body.append(dialog); return openDialog(dialog); };
   const heading = el('h3', null, hook ? t('hooks.unify.sheetEdit') : t('hooks.unify.sheetAdd'));
   heading.tabIndex = -1;
   dialog.setAttribute('aria-label', heading.textContent);
   let full = hook;
-  if (hook) { try { full = await request('readPlyHook', { id: hook.id }); } catch (e) { form.append(heading, el('p', 'mcp-error', e.message)); dialog.showModal(); return; } }
+  if (hook) { try { full = await request('readPlyHook', { id: hook.id }); } catch (e) { form.append(heading, el('p', 'mcp-error', e.message)); present(); return; } }
   const scan = await request('scanHooks', { scope: 'user' }).catch(() => null);
   const events = scan?.events ?? {};
   const field = (text, control, ...notes) => { const box = el('div', 'mcp-field'), label = el('label', 'hk-label'); label.append(text, control); box.append(label, ...notes); return box; };
@@ -118,10 +121,11 @@ export async function openPlyHookSheet({ cmd = undefined, request = cmd, hook = 
   const overrides = initialOverrides(full);
   const overrideBox = el('div', 'mcp-field hk-overrides');
   const paintOverrides = () => {
-    overrideBox.replaceChildren();
     const others = boxes.filter(b => b.checked && b.value !== agent.value).map(b => b.value);
-    if (!others.length) { overrideBox.hidden = true; return; }
-    overrideBox.hidden = false;
+    // 隠すときは中身を残したまま薄くする（空の箱を見せない）
+    if (!others.length) { setShownOnChange(overrideBox, false); return; }
+    overrideBox.replaceChildren();
+    setShownOnChange(overrideBox, true);
     overrideBox.append(el('span', 'hk-label', t('hooks.unify.matcherOverrides')));
     for (const a of others) {
       const i = input(overrides[a] ?? '', t('hooks.unify.matcherAuto'), true);
@@ -191,7 +195,7 @@ export async function openPlyHookSheet({ cmd = undefined, request = cmd, hook = 
     ack.onchange = () => { save.disabled = !ack.checked; };
     save.onclick = async () => {
       save.disabled = true;
-      try { const view = await request('savePlyHook', { value: v }); dialog.close(); onSaved?.(view); }
+      try { const view = await request('savePlyHook', { value: v }); closeDialog(dialog); onSaved?.(view); }
       catch (e) { status.textContent = e.message; save.disabled = false; }
     };
     const a = el('div', 'mcp-acts');
@@ -200,7 +204,7 @@ export async function openPlyHookSheet({ cmd = undefined, request = cmd, hook = 
     heading.focus();
   }
   const formSubmit = form.onsubmit;
-  dialog.showModal();
+  present();
   heading.focus();
 }
 

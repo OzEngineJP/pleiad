@@ -9,6 +9,8 @@ import { codeBlock } from './render.mjs';
 import { copyIcon } from './icons.mjs';
 import { lineDiff, diffView } from './line-diff.mjs';
 import { loadReactEntry } from './react-entry.mjs';
+import { openDialog, closeDialog } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 export const HOOK_AGENTS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['antigravity', 'Antigravity']];
 /** Pleiad がそろえるときの渡し先（ネイティブの Hooks の表を持たず、Pleiad が Claude Code の形を真似て渡す Devin CLI・OpenCode・Grok Build を足す。core/hooks-config.mjs の UNIFY_TARGETS） */
@@ -137,9 +139,10 @@ export async function openHookSheet(ctx, opts = {}) {
   document.querySelector('dialog.hk-sheet')?.remove();
   const dialog = el('dialog', 'mcp-sheet hk-sheet');
   const form = el('form');
-  dialog.append(form, dialogCloseButton(() => dialog.close(), 'dialog-close-corner'));
+  dialog.append(form, dialogCloseButton(() => closeDialog(dialog), 'dialog-close-corner'));
   dialog.addEventListener('close', () => dialog.remove());
-  document.body.append(dialog);
+  // 付けるのは開く直前。最初の paint は文書に付く前なので、隠す欄は動かさずその場で隠れる（開く動きの中で欄が縮まない）
+  const present = () => { if (!dialog.isConnected) document.body.append(dialog); return openDialog(dialog); };
   const entry = opts.entry ?? null, editing = Boolean(entry);
   const scan = ctx.scan ?? (await send('scanHooks', { scope: 'user' }).catch(() => null));
   const events = scan?.order ?? [];
@@ -149,7 +152,7 @@ export async function openHookSheet(ctx, opts = {}) {
     catch (e) {
       dialog.setAttribute('aria-label', opts.remove ? t('hooks.sheet.deleteTitle') : t('hooks.sheet.editTitle'));
       const failed = el('p', 'mcp-error', e.message); failed.setAttribute('role', 'alert');
-      form.append(failed); dialog.showModal(); return;
+      form.append(failed); present(); return;
     }
   }
   const heading = el('h3', null, opts.remove ? t('hooks.sheet.deleteTitle') : editing ? t('hooks.sheet.editTitle') : t('hooks.add'));
@@ -207,7 +210,7 @@ export async function openHookSheet(ctx, opts = {}) {
   const slashNote = el('div', 'hk-slash');
   const slashFix = button(t('hooks.sheet.slashFix'), 'btn', () => { command.value = command.value.replace(/\\/g, '/'); paintSlash(); command.focus(); });
   slashNote.append(el('p', 'mcp-note cx-strong', t('hooks.sheet.slashAgy')), slashFix);
-  const paintSlash = () => { slashNote.hidden = !(state.agents.includes('antigravity') && command.value.includes('\\')); };
+  const paintSlash = () => { setShownOnChange(slashNote, state.agents.includes('antigravity') && command.value.includes('\\')); };
   command.oninput = paintSlash;
   const cmdField = field(t('hooks.sheet.command'), command, slashNote, el('p', 'mcp-note', t('hooks.sheet.commandNote')));
   // timeout / async。元の timeout が欄で扱えない値（文字列・小数・範囲外）なら欄は空にし、空のまま保存すれば元の値を残す
@@ -223,7 +226,7 @@ export async function openHookSheet(ctx, opts = {}) {
   const asyncField = field('async', asyncSelect);
   pair.append(timeoutField, asyncField);
   const timeoutNote = el('p', 'mcp-note', oddTimeout ? t('hooks.sheet.timeoutKept', { value: JSON.stringify(original.timeout) }) : '');
-  timeoutNote.hidden = !oddTimeout;
+  setShownOnChange(timeoutNote, oddTimeout);
   const asyncNote = el('p', 'mcp-note');
   // 書き先
   const scopeSelect = el('select'); scopeSelect.className = 'hk-input';
@@ -249,7 +252,7 @@ export async function openHookSheet(ctx, opts = {}) {
   function paint() {
     error.textContent = '';
     const agents = state.agents, ev = state.event, tool = TOOL_EVENTS.has(ev);
-    nameField.hidden = !agents.includes('antigravity');
+    setShownOnChange(nameField, agents.includes('antigravity'));
     name.disabled = editing && entry.agent !== 'antigravity';
     support.textContent = HOOK_AGENTS.map(([id, label]) => `${label}: ${supports(scan, id, ev) ? t('hooks.sheet.supported') : t('hooks.sheet.unsupported')}`).join(t('hooks.sheet.sep'));
     // matcher はエージェントごと。Antigravity はツールのイベントだけ（ほかは無視される）
@@ -265,18 +268,18 @@ export async function openHookSheet(ctx, opts = {}) {
       l.append(el('span', null, agentLabel(a)), i);
       matcherBox.append(l);
     }
-    matcherField.hidden = !agents.length;
+    setShownOnChange(matcherField, agents.length > 0);
     matcherNote.textContent = tool ? t('hooks.sheet.matcherTool') : t('hooks.sheet.matcherOther');
     const hasAgy = agents.includes('antigravity');
     asyncSelect.disabled = hasAgy;
     if (hasAgy) asyncSelect.value = 'false';
     asyncNote.textContent = hasAgy ? t('hooks.sheet.asyncAgy') : '';
-    asyncNote.hidden = !hasAgy;
+    setShownOnChange(asyncNote, hasAgy);
     paintSlash();
     const localOption = scopeSelect.querySelector('[value=local]');
     localOption.disabled = !(agents.length === 1 && agents[0] === 'claude');
     if (localOption.disabled && state.scope === 'local' && !editing) { state.scope = 'user'; scopeSelect.value = 'user'; }
-    baseField.hidden = state.scope === 'user';
+    setShownOnChange(baseField, state.scope !== 'user');
     paintWhere();
   }
   function paintWhere() {
@@ -328,7 +331,7 @@ export async function openHookSheet(ctx, opts = {}) {
     form.onsubmit = e => e.preventDefault();
     const box = el('div', 'hk-confirm');
     form.replaceChildren(heading, box);
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) present();
     box.append(el('p', 'cx-sub', t('hooks.confirm.loading')));
     const differences = [];
     const disposeDifferences = () => {
@@ -391,7 +394,7 @@ export async function openHookSheet(ctx, opts = {}) {
       try { result = await send('saveHooks', { items: ready.map(r => r.item), allowReformat: ready.some(r => r.allow?.checked) }); }
       catch (e) { status.textContent = e.message; paintGo(); return; }
       const failed = result.results.filter(r => !r.ok);
-      if (!failed.length) { dialog.close(); await ctx.onSaved?.(); return; }
+      if (!failed.length) { closeDialog(dialog); await ctx.onSaved?.(); return; }
       // 部分成功: 書けた先と書けなかった先を分けて見せる。書けた分は戻さない
       result.results.forEach((r, i) => ready[i].card.append(el('p', r.ok ? 'cx-sub' : 'cx-strong', r.ok ? t('hooks.confirm.written') : t('hooks.confirm.failed', { error: r.error }))));
       status.textContent = t('hooks.confirm.partial', { ok: result.results.length - failed.length, failed: failed.length });
@@ -410,6 +413,6 @@ export async function openHookSheet(ctx, opts = {}) {
 
   paint();
   paintTargets();
-  dialog.showModal();
+  present();
   heading.focus();
 }

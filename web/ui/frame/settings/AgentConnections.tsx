@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '../../components/Button';
+import { Shown } from '../../components/Shown';
 import { Input, Radio } from '../../components/Input';
 import { AuthLinkContents } from '../../components/AuthLinkContents';
 import { RunningMark } from '../../components/RunningMark';
@@ -426,7 +427,7 @@ function statusText(st: Auth, t: Translate) {
 /**
  * 設定 › エージェントの接続先の一覧。エージェントごとの行（状態・操作・SDK）と、
  * 開け閉めする接続先の一覧（CLI のログイン・アカウント・互換の接続先）を並べる。
- * 一覧の中身は ConnectionPanels（状態は web/ui/data/connections/ の controller と store）。開け閉めはカードごとに hidden で切り替え、木は作り直さない
+ * 一覧の中身は ConnectionPanels（状態は web/ui/data/connections/ の controller と store）。開け閉めはカードごとに Shown（hidden と薄れ）で切り替え、木は作り直さない
  */
 export function AgentConnections({ source, agent, live, t }: {
   source: AgentConnectionsSource; agent?: string; live: (text: string) => void; t: Translate;
@@ -483,7 +484,7 @@ export function AgentConnections({ source, agent, live, t }: {
   }, [agent, source]);
   useLayoutEffect(() => () => source.conn.closeAgentConns(), [source]);
 
-  return <div id="authSec" ref={sec} hidden={targets.length === 0}>
+  return <Shown id="authSec" ref={sec} shown={targets.length > 0}>
     {targets.length > 0 && <div className="agent-list">
       {cards.map(({ b, st, accounts, endpoints, hasConns }) => {
         const failed = !st.pending && state.authNote.get(b.id);
@@ -505,9 +506,9 @@ export function AgentConnections({ source, agent, live, t }: {
               {st.cliPath && <span className="path"
                 title={st.cliVersion ? t('settings.agents.cliVersion', { agent: b.label, version: st.cliVersion }) : undefined}>{st.cliPath}</span>}
             </div>}
-          {hasConns && <div className="agent-conn" hidden={!open}>
+          {hasConns && <Shown className="agent-conn" shown={open}>
             <ConnectionPanels b={b} st={st} accounts={accounts} endpoints={endpoints} source={source} t={t} />
-          </div>}
+          </Shown>}
           {failed && <div className="auth-note">{failed}</div>}
           {outFailed && <div className="auth-note" role="alert">{outFailed}</div>}
           {url && <div className="auth-links"><AuthLinkContents value={url} className="btn" /></div>}
@@ -515,5 +516,5 @@ export function AgentConnections({ source, agent, live, t }: {
         </article>;
       })}
     </div>}
-  </div>;
+  </Shown>;
 }

@@ -1,29 +1,23 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 348,
+  "total": 310,
   "byKind": {
-    "hidden": 297,
-    "display": 8,
-    "dialog": 17,
-    "animate": 13,
-    "reduced": 10,
+    "hidden": 276,
+    "display": 7,
+    "dialog": 6,
+    "animate": 11,
+    "reduced": 7,
     "literal": 3
   },
   "files": {
     "web/address-bar.mjs": {
       "hidden": 8
     },
-    "web/agent-connections.mjs": {
-      "hidden": 2
-    },
     "web/attach-menu.mjs": {
       "hidden": 2
     },
     "web/attachment-list.mjs": {
       "dialog": 2
-    },
-    "web/bot-enablement.mjs": {
-      "dialog": 1
     },
     "web/browser-tree.mjs": {
       "hidden": 2
@@ -108,15 +102,6 @@
     "web/composer/work-composer.mjs": {
       "hidden": 18
     },
-    "web/computer-settings.mjs": {
-      "hidden": 5
-    },
-    "web/connectors-fail.mjs": {
-      "display": 1
-    },
-    "web/context-matrix.mjs": {
-      "hidden": 1
-    },
     "web/context-strip.mjs": {
       "hidden": 5
     },
@@ -135,14 +120,6 @@
     "web/history-approval-cards.mjs": {
       "hidden": 3
     },
-    "web/hooks-card.mjs": {
-      "hidden": 6,
-      "dialog": 5
-    },
-    "web/hooks-unify-ui.mjs": {
-      "hidden": 2,
-      "dialog": 4
-    },
     "web/interrupt.mjs": {
       "hidden": 3
     },
@@ -150,13 +127,8 @@
       "dialog": 1,
       "reduced": 1
     },
-    "web/no-agent.mjs": {
-      "reduced": 1
-    },
     "web/onboarding.mjs": {
-      "hidden": 5,
-      "dialog": 1,
-      "reduced": 2
+      "hidden": 5
     },
     "web/outbox.mjs": {
       "hidden": 3
@@ -213,12 +185,8 @@
     "web/tool-bundle.mjs": {
       "animate": 2
     },
-    "web/ui/agents/AgentAccountsPanel.tsx": {
-      "hidden": 2
-    },
     "web/ui/agents/ClaudeAccountsPanel.tsx": {
-      "hidden": 2,
-      "animate": 2
+      "hidden": 1
     },
     "web/ui/channels/BotIdentity.tsx": {
       "display": 1
@@ -262,9 +230,6 @@
     },
     "web/ui/frame/SettingsNavigation.tsx": {
       "hidden": 1
-    },
-    "web/ui/frame/settings/AgentConnections.tsx": {
-      "hidden": 2
     },
     "web/ui/history/MessageRefs.tsx": {
       "animate": 1
