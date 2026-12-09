@@ -468,11 +468,11 @@ button.conn-lost:hover{color:var(--ink)}
 .bp-v{font-variant-numeric:tabular-nums}
 .bp-k{color:var(--ink-weak)}
 .bin-pick .cx-mono{font-size:var(--fs-xs);color:var(--ink-weak)}
-.tag{font-size:var(--fs-xs);color:var(--ink-weak)}
-.tag.pre{color:var(--ink-mark);font-weight:600}
-.tag.rec{color:var(--ink-blue);font-weight:600}
+.bin-pick .tag{font-size:var(--fs-xs);color:var(--ink-weak)}
+.bin-pick .tag.pre{color:var(--ink-mark);font-weight:600}
+.bin-pick .tag.rec{color:var(--ink-blue);font-weight:600}
 .bin-pick .st{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--ink-weak)}
-.bin-pick .st::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink-blue)}
+.bin-pick .st::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .bp-custom{margin:0 0 4px 22px;max-width:520px}
 .bp-res{display:flex;align-items:baseline;gap:8px;margin:4px 0 0 2px;font-size:var(--fs-s);color:var(--ink)}
 .bp-res.warn{color:var(--ink-strong)}
