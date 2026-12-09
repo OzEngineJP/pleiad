@@ -1,8 +1,8 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 519,
+  "total": 487,
   "byKind": {
-    "hidden": 431,
+    "hidden": 399,
     "display": 16,
     "dialog": 22,
     "animate": 14,
@@ -10,9 +10,6 @@
     "literal": 17
   },
   "files": {
-    "mobile/www/app.js": {
-      "hidden": 32
-    },
     "web/address-bar.mjs": {
       "hidden": 19
     },

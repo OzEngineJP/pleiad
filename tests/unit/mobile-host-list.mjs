@@ -11,6 +11,7 @@ export const title = 'モバイルの起動: 一覧なし・二重起動しな�
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const APP = read('mobile/www/app.js');
+const MOTION = read('mobile/www/motion.js');
 const HTML = read('mobile/www/index.html');
 
 function element(tag = 'div') {
@@ -70,10 +71,13 @@ async function runShell({ bootResults = [], plusState = null, pairLink = null } 
     Capacitor: { getPlatform: () => 'android', Plugins: { PleiadRemote: Remote, PleiadPlus: Plus } },
     scrollY: 0, innerWidth: 360, addEventListener() {},
   };
-  vm.runInNewContext(APP, {
-    window, document, console, Date, Map, Promise,
+  const sandbox = vm.createContext({
+    window, document, console, Date, Map, Promise, WeakMap,
     setTimeout: fn => { fn(); return 1; }, clearTimeout() {},
   });
+  // 切り替えの口（animate の無い DOM の身代わりなので、その場で切り替わる）
+  vm.runInContext(MOTION, sandbox);
+  vm.runInContext(APP, sandbox);
   const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
   await flush();
   return {
