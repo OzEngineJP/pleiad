@@ -468,7 +468,7 @@
         "signedOut": "ログインしていません",
         "signIn": "ログイン",
         "relogin": "もう一度ログインしてください",
-        "signingIn": "ブラウザーでログインしています…",
+        "signingIn": "ブラウザーでログインしてください",
         "cancel": "やめる",
         "signInFailed": "ログインできませんでした",
         "tryAgain": "もう一度",
@@ -1929,7 +1929,7 @@
       "signedIn": "ログイン済み",
       "signedOut": "ログインが必要",
       "expired": "ログインが必要（期限切れ）",
-      "pending": "ブラウザでログイン中",
+      "pending": "ブラウザーでログインしてください",
       "locked": "この起動では鍵を開けません",
       "error": "ログインの状態を確認できません"
     },
@@ -2110,7 +2110,7 @@
         "resend": "再送する"
       },
       "cancel": "取り消す",
-      "waiting": "claude.ai のログインを待っています…",
+      "waiting": "ブラウザーで claude.ai にログインしてください",
       "sending": "もう一度送っています…",
       "done": {
         "relogin": "✓ ログインし直して、もう一度送りました",
@@ -2365,7 +2365,6 @@
       "skipSending": "Chrome を使わずに続けるよう伝えています…",
       "skipFailed": "伝えられませんでした · {{error}}",
       "waited": "待って {{minutes}} 分",
-      "waitedNow": "待っています",
       "join": " · ",
       "setup": {
         "lead": "{{host}} の Chrome で、リモート デバッグをオンにしてください",
@@ -2514,7 +2513,7 @@
       "openAccounts": "接続先の設定を開く",
       "tokenUnnamed": "この接続先の claude.ai のログインが切れています。",
       "signInAgain": "ログインし直す",
-      "waiting": "ブラウザーでログインしてください…",
+      "waiting": "ブラウザーでログインしてください",
       "cancel": "やめる",
       "signedIn": "✓ ログインしました",
       "resent": "✓ ログインし直して、もう一度送りました",
@@ -3054,9 +3053,9 @@
       "loading": "会話の読み込みが完了してから更新してください。",
       "draftNoSession": "下書きを保存する会話を開いてから更新してください。"
     },
-    "connLost": "接続が切れました。再接続しています…",
-    "connLostRelay": "中継につながりません。再接続しています…",
-    "connLostHost": "ホストがオフラインです。再接続しています…",
+    "connLost": "接続が切れました",
+    "connLostRelay": "中継につながりません",
+    "connLostHost": "ホストがオフラインです",
     "reconnected": "再接続しました。",
     "reconnectedAt": "{{time}} に再接続しました。",
     "remotePaused": "Pleiad Plus が一時的に止まっています（再開を待っています）",
@@ -3092,7 +3091,7 @@
       "noHost": { "title": "使えるホストがありません", "body": "Pleiad を入れた PC でこのアカウントにログインし、設定 › リモートの「ほかの端末からの操作を許可する」をオンにすると、ここから使えます。", "action": "もう一度確かめる" },
       "hostOffline": { "title": "この PC の Pleiad が起動していません", "body": "PC で Pleiad を開くと、自動でつながります。", "action": "今すぐ確かめる" },
       "approve": { "title": "PC「{{host}}」で、このブラウザーの許可が要ります", "body": "「PC に許可を頼む」を押すと、その PC の画面に許可の窓と確認コードが出ます。PC で「許可する」を押してください。", "action": "PC に許可を頼む" },
-      "approving": { "title": "PC「{{host}}」の画面で、許可を待っています", "body": "PC の窓の確認コードが {{code}} なら、「許可する」を押してください。許可されると自動でつながります。" },
+      "approving": { "title": "PC「{{host}}」の画面で許可してください", "body": "PC の窓の確認コードが {{code}} なら、「許可する」を押してください。許可されると自動でつながります。" },
       "error": { "title": "つなげませんでした", "body": "ネットワークか Pleiad Plus の状態を確かめて、もう一度つないでください。", "action": "もう一度つなぐ" },
       "closed": { "title": "接続が止まりました", "body": "もう一度つなぐと、続きから使えます。", "action": "もう一度つなぐ" },
       "updatePc": { "title": "PC「{{host}}」の Pleiad を更新してください", "body": "この PC の Pleiad は古い版のため、ブラウザーから開けません。PC で Pleiad を最新の版に更新すると、ここからつながります。", "action": "もう一度確かめる" },
@@ -3870,7 +3869,7 @@
       "downloadingPercent": "ダウンロード中 · {{percent}}%"
     },
     "hint": {
-      "applying": "保存と更新の準備が終わるまでお待ちください。Pleiadが終了した後、更新を適用して自動で起動し直します。",
+      "applying": "Pleiadが終了した後、更新を適用して自動で起動し直します。",
       "noAutoUpdate": "この評価版は自動更新に対応していません。新しいインストーラーで更新してください。"
     },
     "store": {
@@ -5393,7 +5392,7 @@
       "group": "あなたの声（まとめ待ち）",
       "listening": "聞いています",
       "waiting": "まだ聞いています · あと {{seconds}} 秒で送ります",
-      "finishing": "文字にしています · まもなく送ります",
+      "finishing": "まもなく送ります",
       "sendNow": "いま送る",
       "cancel": "取り消す"
     },

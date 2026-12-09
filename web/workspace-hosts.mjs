@@ -39,6 +39,7 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
     id: local.id,
     name: local.name || t('composer.place.localName'),
     status: hostStatusText(stateOf(local.id) ?? 'ready', { local: true }),
+    state: stateOf(local.id) ?? 'ready',
     available: true,
     permitted: true,
   }];
@@ -51,6 +52,7 @@ export function pickerHosts({ local, remoteHosts = null, plusHosts = null, state
     items.push({
       id, name: name || id,
       status: hostStatusText(state, { noTransport: noTransport && state !== 'no-access' && state !== 'offline' }),
+      state,
       available: !noTransport && !NOT_MAINABLE.has(state),
       permitted: state !== 'no-access',
     });

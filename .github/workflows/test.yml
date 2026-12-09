@@ -142,6 +142,8 @@ jobs:
       - run: npm run build:web
       # test と同じく、落ちた suite だけを 1 回流し直す。worker 2 本は共有ランナーに合わせる。
       - run: node tests/run.mjs --jobs 2 --retry-failed 1 --shard 1/6 --timings temporary/test-timings.json
+      # 待ちの文言の lint は軽く、shard の分け方に依存させず PR の速い検査で必ず通す
+      - run: node tests/run.mjs --jobs 1 wait-text-lint
       - name: Upload test timings
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -180,7 +180,7 @@ export function PermissionCardContents({ title = '', tool = '', input, inputPrev
   const preview = (!inputLoaded ? inputPreview : undefined) ?? JSON.stringify(input ?? {}, null, 2);
   const code = <div className="code-block"><pre><code>{preview.length > 1200 && !inputLoaded ? preview.slice(0, 1200) + '\n…' : preview}</code></pre>
     {!done && !inputLoaded && loadInput && <Button className="btn btn-quiet approval-input-load" disabled={inputLoading}
-      onClick={() => loadInput()}>{inputLoading ? t('timeline.tool.inputLoading') : inputFailed
+      onClick={() => loadInput()}>{inputLoading ? <><span className="rm-skel" aria-hidden="true" /><span className="visually-hidden">{t('timeline.tool.inputLoading')}</span></> : inputFailed
         ? `${t('timeline.tool.inputFailed')} · ${t('timeline.tool.inputRetry')}` : t('dialog.work.showFull')}</Button>}
   </div>;
   const toggle = () => setExpanded(value => !value);

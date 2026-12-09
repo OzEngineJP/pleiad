@@ -276,13 +276,8 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
       }
       mk.classList.toggle("out", st.mark === "out");
     }
-    // 語: 「読み込み中…」（光る）→ 薄れる → 外す
-    let w = li._w;
-    if (!st?.words) { w?.remove(); li._w = null; }
-    else {
-      if (!w) { w = el("span", "sk-w pending-glint", t("common.loading")); li._st.append(w); li._w = w; }
-      w.classList.toggle("out", st.words === "out");
-    }
+    li._w?.remove();
+    li._w = null;
   };
 
   const paint = () => {

@@ -362,10 +362,10 @@ export default async function (t) {
   await wait(15);
   t.ok("届いた分から出す", names(pg).join() === "/alpha,/beta", names(pg).join());
   t.ok("見出しの件数は出ている行の数", headN(pg) === "2", headN(pg));
-  t.ok("読み込み中は見出しに弧と「読み込み中…」を載せ、見出しを留める",
+  t.ok("読み込み中は見出しに弧だけを載せ、見出しを留める",
     pg.list.querySelector(".head").classList.contains("sk-pin")
     && pg.list.querySelector(".head")?.querySelector(".sk-mk") !== null
-    && pg.list.querySelector(".head")?.querySelector(".sk-w")?.textContent === "読み込み中…");
+    && pg.list.querySelector(".head")?.querySelector(".sk-w") === null);
   t.ok("棒は読んだ割合（SKILL.md の数）", pg.list.querySelector(".sk-prog")?.style.getPropertyValue("--p") === "0.5",
     String(pg.list.querySelector(".sk-prog")?.style.getPropertyValue("--p")));
   t.ok("棒は一覧の最初の行（見出しの上）", pg.list.children[0].classList.contains("sk-prog"));
@@ -382,7 +382,7 @@ export default async function (t) {
 
   f1.push({ from: 4, skills: [], read: 4, total: 4, done: true });
   await wait(2);
-  t.ok("揃うと弧が ✓ に変わり、語は薄れ、棒は満ちる",
+  t.ok("揃うと弧が ✓ に変わり、棒は満ちる",
     pg.list.querySelector(".head")?.querySelector(".sk-ok") !== null && pg.list.querySelector(".sk-prog")?.style.getPropertyValue("--p") === "1",
     pg.list.querySelector(".head")?.querySelector(".sk-st")?.children.map((c) => c.className).join("|"));
   await wait(60);

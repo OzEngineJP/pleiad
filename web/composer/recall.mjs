@@ -125,6 +125,9 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     const item = active() ? items[idx] : null;
     const touchMode = touch();
     row.classList.remove('loading');
+    row.removeAttribute('aria-label');
+    pos.removeAttribute('aria-label');
+    pos.classList.remove('rm-skel');
     esc.hidden = touchMode;
     older.hidden = newer.hidden = close.hidden = !touchMode;
     row.classList.toggle('on', Boolean(item));
@@ -223,7 +226,10 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
 
   /** 待っている間の行（「読み込み中…」）。150ms 以内に読み終えたら出さない */
   function paintWait() {
-    pos.textContent = t('chat.recall.loading');
+    pos.textContent = '';
+    pos.classList.add('rm-skel');
+    pos.setAttribute('aria-label', t('chat.recall.loading'));
+    row.setAttribute('aria-label', t('chat.recall.loading'));
     from.textContent = ''; from.title = '';
     conv.hidden = true;
     esc.hidden = older.hidden = newer.hidden = close.hidden = true;

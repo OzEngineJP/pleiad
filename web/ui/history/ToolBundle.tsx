@@ -1,5 +1,6 @@
 import type { Ref } from 'react';
 import { Button } from '../components/Button';
+import { RunningMark } from '../components/RunningMark';
 import { ToolElapsed } from './ToolHeading';
 import { t } from './history-text';
 
@@ -55,6 +56,6 @@ export function ToolBundle({ computer, count, errors, open, more, summary, since
         event.preventDefault();
         event.stopPropagation();
         stopComputer();
-      }}>{stop.busy ? t('timeline.computer.bundle.stopping') : t('timeline.computer.bundle.stop')}</Button>}
+      }}>{stop.busy ? <><RunningMark title={t('timeline.computer.bundle.stopping')} /><span className="visually-hidden">{t('timeline.computer.bundle.stopping')}</span></> : t('timeline.computer.bundle.stop')}</Button>}
   </>;
 }

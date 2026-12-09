@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Button } from '../components/Button';
+import { RunningMark } from '../components/RunningMark';
 import { t } from './history-text';
 
 type Operation = 'retry' | 'edit' | 'cancel';
@@ -46,7 +47,9 @@ export function UnsentMessage({ kind, waiting, error, act }: UnsentMessageProps)
     {kind === 'failed' && <><b>{t('chat.delivery.failed')}</b>{error && ` · ${error}`}</>}
     {kind === 'unknown' && <><b>{t('outbox.status.unknown')}</b><span className="hint">{t('outbox.unknownHint')}</span></>}
     {kind === 'paused' && t('outbox.status.paused')}
-    {kind === 'queued' && queuedLabel(waiting)}
+    {kind === 'queued' && (waiting?.reason === 'preparing'
+      ? <><RunningMark title={t('outbox.preparing')} /><span className="visually-hidden">{t('outbox.preparing')}</span></>
+      : queuedLabel(waiting))}
     {operations.map(operation => {
       const action = act?.[operation];
       return action && <Button key={operation} className="btn" disabled={busy.includes(operation)}

@@ -23,7 +23,7 @@ export function ConnectorsFailure({ layout, cause, phase, error, done, focus, fi
     </>}
     <div className="acts" role="status">
       {phase === 'done' ? <span className="done">{done}</span> : <>
-        {(phase === 'sending' || phase === 'waiting') && <span className="wait"><RunMark /><span>
+        {(phase === 'sending' || phase === 'waiting') && <span className="wait"><RunMark /><span className={phase === 'sending' ? 'visually-hidden' : undefined}>
           {phase === 'sending' ? t('chat.connectorsFail.sending') : t('chat.connectorsFail.waiting')}
         </span></span>}
         {phase !== 'sending' && <Fragment key={phase}>
