@@ -18,6 +18,8 @@ import { t as i18nT, lang } from '../../i18n.mjs';
 import { announce } from '../../message-actions.mjs';
 import { baseName } from '../../path-names.mjs';
 import { placeLabel } from '../../workspace-hosts.mjs';
+import { createRecall } from '../../composer/recall.mjs';
+import { inputPrefs } from '../../composer/input-prefs.mjs';
 
 type Translate = (key: string, args?: Record<string, string>) => string;
 type WakeActions = { cancelWake: () => void; confirmWake: () => void };
@@ -26,8 +28,8 @@ type Loose = Record<string, any>;
 const compactNumber = (value: number) => `${Math.round(value / 1000)}k`;
 const compactTime = (at: number) => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 // 旧 .mjs の JSDoc 型は部品の側の型を狭く推論するので、スレッドの入力欄では緩い型で呼ぶ
-// composer.mjs と ch-composer.mjs は md-editor.mjs 経由で generated/react.mjs を読むので、束ねる側からは読めない。
-// 呼ぶ側（channels/thread.mjs）が kit で渡す
+// composer.mjs は md-editor.mjs 経由で generated/react.mjs を読むので、束ねる側からは読めない。
+// 呼ぶ側（channels/thread.mjs・channels/feed.mjs）が kit で渡す
 export type ThreadComposerKit = {
   buildComposer: (prefix: string) => HTMLElement;
   composerEls: (prefix: string, root: HTMLElement) => Loose;
@@ -37,7 +39,6 @@ export type ThreadComposerKit = {
 };
 const panel = panelRaw as unknown as (chip: HTMLElement, pop: HTMLElement, options: Loose) => Loose;
 
-const PREFIX = 'th';
 const SAVE_WAIT_MS = 400;
 const SERVER_DRAFT_WAIT_MS = 1500;
 const NOTE_CLEAR_MS = 6000;
@@ -63,9 +64,14 @@ function ThreadPlaceChip({ label, branch }: { label: string; branch: string }) {
   </>;
 }
 
+/** 素の div。根の入れ物と、入力欄の差し込み口に使う */
+function plainHost(): HTMLDivElement {
+  return document.createElement('div');
+}
+
 /** React の根を載せる、レイアウトに出ない入れ物（display: contents）。画面の部品の取り付けで共有する */
 export function contentsHost(): HTMLDivElement {
-  const container = document.createElement('div');
+  const container = plainHost();
   container.style.display = 'contents';
   return container;
 }
@@ -104,47 +110,6 @@ export function createComposerNotices(createRoot: MountRoot, t: Translate, actio
   };
 }
 
-type ComposerActions = {
-  submit: () => void;
-  fit: () => void;
-} & WakeActions;
-
-export function createChannelComposer(createRoot: MountRoot, id: string, skills: boolean, t: Translate, actions: ComposerActions) {
-  const container = contentsHost();
-  const root = createRoot(container);
-  const sendLabel = t('channels:feed.composer.send');
-  let form!: HTMLFormElement;
-  const elements: Partial<Record<'list' | 'skillList' | 'box' | 'input' | 'note' | 'send', HTMLElement>> = {};
-  const capture = (key: keyof typeof elements) => (node: HTMLElement | null) => { if (node) elements[key] = node; };
-  flushSync(() => root.render(
-    <form id={id} className="ch-composer" noValidate ref={node => { if (node) form = node; }}
-      onFocus={actions.fit} onSubmit={event => { event.preventDefault(); actions.submit(); }}>
-      <ul id={id + 'Mentions'} ref={capture('list')} className="mention-list" role="listbox" aria-label={t('channels:feed.mention.label')} hidden />
-      {skills && <ul id={id + 'Skills'} ref={capture('skillList')} className="clist ch-skill-list" role="listbox" aria-label={t('chat.composer.skills')} hidden />}
-      <div className="ch-box" ref={capture('box')} onPointerDown={event => {
-        if (!(event.target instanceof Element) || event.target.closest('button, .md-b, [contenteditable]')) return;
-        event.preventDefault();
-        elements.input?.focus();
-      }}>
-        <div id={id + 'Input'} ref={capture('input')} className="ch-input" aria-label={t('channels:feed.composer.label')}
-          aria-autocomplete="list" aria-haspopup="listbox" aria-controls={id + 'Mentions' + (skills ? ' ' + id + 'Skills' : '')} />
-        <div className="ch-row">
-          <span className="ch-note" ref={capture('note')} role="status" />
-          <Button type="submit" ref={capture('send')} className="btn btn-primary ch-send" title={sendLabel} aria-label={sendLabel}>
-            <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10 14M21 3l-7 18-4-7-7-4z" /></svg>
-          </Button>
-        </div>
-      </div>
-    </form>
-  ));
-  const notices = createComposerNotices(createRoot, t, actions);
-  form.prepend(notices.container);
-  return {
-    ...notices, ...elements, container, form,
-    destroy() { notices.destroy(); root.unmount(); container.remove(); },
-  };
-}
-
 export type ThreadPlaceState = {
   hostName: string;
   cwd: string;
@@ -169,6 +134,14 @@ export type ThreadPlaceState = {
 export type ThreadComposerOptions = {
   host: Loose;
   kit: ThreadComposerKit;
+  /** 部品の id の頭（スレッド 'th'・チャンネルの流れ 'chFeed'）。#thPrompt・#chFeedPrompt のように付く */
+  prefix?: string;
+  /** 欄の `!`（受ける bot の会話の作業場所で走らせる）。会話を持たない流れでは false */
+  shell?: boolean;
+  /** ↑ で呼び出す、自分が送った投稿（新しい順。at は ms）。無ければ ↑ の呼び出しは付けない */
+  recall?: () => { text: string; at: number }[];
+  /** 字の欄と送信の読み上げの名前（辞書のキー）。流れは「投稿の本文」「投稿」。省くとチャットと同じ「メッセージ」「送信」 */
+  labels?: { input: string; send: string };
   bucket?: () => string | null;
   candidates: () => Loose[];
   blockBots?: () => Loose[];
@@ -201,7 +174,8 @@ export type ThreadComposerOptions = {
   /** 子の数が変わりうる合図の購読（解除する関数を返す）。確かめを開いた時に購読し、閉じたときに解除される */
   watchChildren?: (changed: () => void) => () => void;
   schedules?: () => Loose[];
-  compact?: (sessionId: string) => Promise<void>;
+  /** 欄の /compact。無ければ /compact を特別に扱わない（流れは圧縮する会話を持たない） */
+  compact?: ((sessionId: string) => Promise<void>) | null;
   pending?: () => { id: string; text: string }[];
   withdrawPending?: (postId: string) => Promise<void>;
   sendPending?: (postId: string) => Promise<void>;
@@ -220,15 +194,31 @@ export type ThreadComposerOptions = {
 export function createThreadComposer(createRoot: MountRoot, {
   host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview,
   replyTo = () => null, onSend, receiver = () => null, session = () => null, sessionOf = null, skills = null, onStop = () => {},
-  stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {},
+  stopMark = () => ({}), readStopMark = () => null, liveChildren = () => 0, watchChildren, schedules = () => [], compact = null, pending = () => [], withdrawPending = async () => {}, sendPending = async () => {},
   edit: editHost = {}, nextActionScope, botOf, place: placeHandlers, placeState: placeSource, kit,
+  prefix: PREFIX = 'th', shell: useShell = true, recall: recallItems, labels,
 }: ThreadComposerOptions) {
   const t = i18nT;
   const { buildComposer, composerEls, createComposer, draftStore, persistDrafts } = kit;
   const form = buildComposer(PREFIX) as HTMLFormElement;
+  // 見た目はスレッドと流れで同じ（channels-thread.css の .th-composer）
   form.classList.add('th-composer');
   form.noValidate = true;
   const els = composerEls(PREFIX, form);
+  // 差し込み口: 字の欄のすぐ下（箱の中、チップの行の上）。投稿へのリンクのプレビューなど、入力欄に付く物をここへ置く。空なら場所を取らない
+  const slot = plainHost();
+  slot.className = 'composer-slot';
+  slot.id = `${PREFIX}ComposerSlot`;
+  els.prompt.after(slot);
+  // 読み上げの名前の差し替え（data-i18n-* も替えて、辞書を当て直したときに戻らないようにする）
+  if (labels) {
+    els.prompt.dataset.i18nAriaLabel = labels.input;
+    els.prompt.setAttribute('aria-label', t(labels.input));
+    els.send.dataset.i18nTitle = labels.send;
+    els.send.dataset.i18nAriaLabel = labels.send;
+    els.send.title = t(labels.send);
+    els.send.setAttribute('aria-label', t(labels.send));
+  }
   for (const part of UNUSED) if (els[part]) els[part].hidden = true;
   const meterId = els.contextMeter?.id;
   if (els.contextMeterPop) els.contextMeterPop.hidden = true;
@@ -363,6 +353,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   let draftKey: string | null = null, saveTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingWake: { body: Loose; botIds: string[] } | null = null, pendingEdit: Loose | null = null;
   let nextActions: Loose | undefined;
+  let recall: Loose | null = null;
   const sending = new Set<string>();
   const failures = new Map<string, string>();
   const busy = () => sending.has(draftKey ?? '');
@@ -409,13 +400,13 @@ export function createThreadComposer(createRoot: MountRoot, {
 
   const c = createComposer({
     canSubmit: () => !disabled,
-    els, prefix: PREFIX, t,
+    els, prefix: PREFIX, t, pill: true,
     attach: {
       host: channelAttachmentHost(host as never), bucket, owner: () => draftKey ?? '', accepts: () => !disabled, say, adopt,
       onChange: () => { dismissWake(); saveDraft(); paintHint(); },
     },
     wait: { runMark, onChange: () => syncSend() },
-    keys: [(e: KeyboardEvent) => mention.keydown(e), (e: KeyboardEvent) => blocks.keydown(e), (e: KeyboardEvent) => c.slash?.keydown(e), (e: KeyboardEvent) => nextActions?.keydown(e)],
+    keys: [(e: KeyboardEvent) => mention.keydown(e), (e: KeyboardEvent) => blocks.keydown(e), (e: KeyboardEvent) => c.slash?.keydown(e), (e: KeyboardEvent) => nextActions?.keydown(e), (e: KeyboardEvent) => Boolean(recall?.keydown(e))],
     onSubmit: () => submit(),
     onSchedule: () => c.sendMenu?.open(),
   });
@@ -432,7 +423,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     (presentResendBand as unknown as (...args: unknown[]) => unknown)(createRoot(new DocumentFragment()), note, row, actions)) as never;
   const edit = c.useEdit({
     mountBand: mountResendBand,
-    kind: 'reply', texts: { running: t('channels:thread.resend.running') }, announce: (text: string) => announce(text),
+    kind: 'reply', texts: { running: t('channels:thread.resend.running'), editorLabel: labels ? t(labels.input) : undefined }, announce: (text: string) => announce(text),
     host: {
       read: () => ({ text: input.value, attached: att.ordered(), editing: input.editor.snapshotEditing() }),
       write: ({ text, attached, editing }: Loose) => { c.shell?.reset?.(); att.restore(attached); input.editor.restoreDraft(text, editing); att.placeTail(); blocks.decorate(); c.fit(); paintHint(); },
@@ -463,7 +454,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     off: () => c.editor.inCode(),
   });
   // 欄の `!`: 受ける bot の、このスレッドの会話の作業場所で走らせる（結果は次の配達に付く。コマンド内の @ では宛先を替えない）
-  c.useShell({
+  if (useShell) c.useShell({
     availability: () => (session()?.sessionId ? { ok: true } : { ok: false, text: t('channels:thread.shellNoSession') }),
     where: () => ({ cwd: session()?.cwd ?? '' }),
     touch: () => matchMedia('(pointer:coarse)').matches,
@@ -527,7 +518,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   const attempts = new Map<string, { key: string; id: string }>();
   const clientIdOf = (owner: string, body: Loose, at: number | null) => {
     const key = JSON.stringify([body, at ?? null]);
-    if (attempts.get(owner)?.key !== key) attempts.set(owner, { key, id: `th-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` });
+    if (attempts.get(owner)?.key !== key) attempts.set(owner, { key, id: `${PREFIX}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` });
     return attempts.get(owner)!.id;
   };
   const versionOf = (text: string, items: Loose[]) => JSON.stringify([text ?? '', items ?? []]);
@@ -562,6 +553,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       if ((draftKey ?? '') !== owner) return;
       await onSend({ ...body, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
       attempts.delete(owner);
+      if (!at && (draftKey ?? '') === owner) recall?.sent(recalledText({ text: body.text, at: Date.now() }));
       const target = replyTo();
       if ((draftKey ?? '') !== owner || !target || target === body.answerTo) clearSent(owner, version);
     } catch (err: any) {
@@ -589,7 +581,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     const block = att.blockReason();
     if (block) { say(block); att.flash(); return; }
     // /compact: 宛先の bot の、このスレッドの会話を圧縮する（投稿にはしない）
-    if (!body.attachments.length && compactCommand(body.text, blockBots())) {
+    if (compact && !body.attachments.length && compactCommand(body.text, blockBots())) {
       const s = destSession();
       if (!s?.sessionId) { say(t('channels:thread.compactNoSession')); return; }
       const owner = draftKey ?? '';
@@ -620,7 +612,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     }
     await sendBody(body);
   }
-  input.addEventListener('input', () => { dismissWake(); if (els.settingsError.textContent && !busy()) say(''); paintHint(); saveDraftSoon(); });
+  input.addEventListener('input', () => { recall?.input(); dismissWake(); if (els.settingsError.textContent && !busy()) say(''); paintHint(); saveDraftSoon(); });
   input.addEventListener('blur', saveDraft);
   const onHidden = () => { if (document.visibilityState === 'hidden') saveDraft(); };
   document.addEventListener('visibilitychange', onHidden);
@@ -634,6 +626,23 @@ export function createThreadComposer(createRoot: MountRoot, {
   if (nextActionScope) nextActions = createNextActions({
     host, input, box: els.cbox, scope: nextActionScope, botOf,
     blocked: () => disabled || busy() || edit.active || pendingEdit || c.shell?.active || c.shell?.blocked || att.items.length > 0,
+  });
+
+  // ↑ で送った投稿を呼び出す（チャットの入力欄と同じ web/composer/recall.mjs。設定 › 入力のオン・オフに従う）。
+  // 並びは画面が持っている投稿から作るので、待ちの行（読み込み中）は出ない
+  // 会話の名前（sessionId・title）は持たない（同じスレッド・流れの中だけを呼び出すので「別の会話から」の印は出ない）
+  const recalledText = (item: Loose) => ({ sessionId: null, title: '', text: String(item.text ?? ''), at: new Date(item.at).toISOString() });
+  if (recallItems) recall = createRecall({
+    prompt: input, box: els.cbox, t,
+    enabled: () => inputPrefs(host.state?.prefs).historyRecall,
+    blocked: () => disabled || edit.active || Boolean(pendingEdit) || !list.hidden || Boolean(els.skillList && !els.skillList.hidden),
+    shell: () => Boolean(c.shell?.active),
+    load: async () => recallItems().filter(item => String(item.text ?? '').trim()).map(recalledText),
+    current: () => draftKey,
+    take: () => ({ text: input.value, attached: att.items, editing: input.editor.snapshotEditing() }),
+    restore: (d: Loose) => { att.restore(d?.attached); input.editor.restoreDraft(d?.text ?? '', d?.editing); att.placeTail(); blocks.decorate(); c.fit(); paintHint(); },
+    put: (item: Loose) => { att.restore([]); input.editor.restoreDraft(item.text, null); blocks.decorate(); c.fit(); paintHint(); },
+    touch: () => matchMedia('(pointer:coarse)').matches,
   });
 
   // ---- 上段の帯: 文脈のメーター（読むだけ）・自動圧縮の状態（読むだけ）
@@ -735,6 +744,9 @@ export function createThreadComposer(createRoot: MountRoot, {
     showReplyTarget: notices.showReplyTarget,
     hasOpenSuggestions: () => !list.hidden || Boolean(els.skillList && !els.skillList.hidden),
     el: form,
+    /** 差し込み口（字の欄のすぐ下）。入力欄に付くプレビューなどを入れる */
+    slot,
+    recall,
     nextActions,
     work: { strip: els.contextStrip, entry: els.workEntryButton, wrap: els.workEntry, usageChip: els.usageChip, runChip: els.modelChip, cwdChip: els.cwdChip },
     setContext,
@@ -750,6 +762,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     setDisabled(on: boolean, reason = '') {
       disabled = Boolean(on);
       input.disabled = disabled;
+      els.attach.disabled = disabled;
       form.classList.toggle('disabled', disabled);
       paintPlace();
       syncSend();
@@ -773,6 +786,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       if (key === draftKey) return;
       abortConfirm.close();
       dismissWake();
+      recall?.release();   // 呼び出した文を下書きとして残さない
       saveDraft();
       edit.reset();
       pendingEdit = null;
@@ -786,6 +800,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       if (!d && key) void loadServerDraft(key);
       say(failures.get(key ?? '') ?? '', true);
       failures.delete(key ?? '');
+      recall?.reset();
       syncSend();
       paintHint();
     },

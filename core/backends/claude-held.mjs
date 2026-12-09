@@ -19,7 +19,7 @@ import { bootEnv } from '../boot-env.mjs';
 import { runBackground, KEEP_MS } from '../process.mjs';
 import { unwrapCommandShim } from '../cli-installation.mjs';
 import { holderLink } from '../holder/link.mjs';
-import { ADOPT_TURN_MARK, holderSource } from '../adopt.mjs';
+import { ADOPT_TURN_MARK, holderSource, recordIntact } from '../adopt.mjs';
 
 const heldProcesses = new Set();
 /** Claude SDK の終了時処理に保持役の CLI を止めさせない。 */
@@ -194,7 +194,8 @@ export function createHeldCli({ mode, client = null, source = null, from = 1, on
       client.on('spawned', onSpawned);
       exit.then(() => client.off('spawned', onSpawned));
       client.spawn({ id, command: target.command, args: target.args, cwd: options.cwd, env: options.env, policy: 'claude-control', keepMs: KEEP_MS });
-      client.mark(id, ADOPT_TURN_MARK);
+      // 印は通番 1 と明示する（state.marks と同じ値。記録の欠けの探り recordIntact がこの値で読む）
+      client.mark(id, ADOPT_TURN_MARK, 1);
       onSpawn(source);
     }
     const onErr = frame => { if (frame.id === source.id) stderr.write(String(frame.chunk ?? '')); };
@@ -228,6 +229,10 @@ export function createHeldCli({ mode, client = null, source = null, from = 1, on
       if (seq === undefined) return;
       for (const [key, value] of seqOf) { if (value > seq) break; seqOf.delete(key); }
       source.ack(seq);
+    },
+    /** 付け直しに要る記録（ターンの印から後）が欠けていないか（core/adopt.mjs の recordIntact。true・false・null） */
+    intact() {
+      return source ? recordIntact(source.client, source.id, source.state.marks?.[ADOPT_TURN_MARK]) : Promise.resolve(null);
     },
     /** ターンの終わりの片付け。子が終わっていれば記録を捨て（release）、終わっていなければ木ごと止めてから捨てる */
     async finish({ waitMs = 5000 } = {}) {

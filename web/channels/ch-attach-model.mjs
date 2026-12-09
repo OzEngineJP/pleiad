@@ -1,4 +1,4 @@
-// チャンネル・スレッドの入力欄の添付と下書きの、DOM を触らない決まり（web/channels/ch-attachments.mjs・ch-composer.mjs が使う。
+// チャンネル・スレッドの入力欄の添付と下書きの、DOM を触らない決まり（web/channels/ch-attachments.mjs・ch-drafts.mjs が使う。
 // tests/unit/channels-composer-ui.mjs が直接確かめる）。添付の印・並べ方は Chats の入力欄（web/client.mjs の submit）と同じ。
 import { normalizeEditingState } from '../md-editing-state.mjs';
 import { attachmentLine, normalizeAttachmentPath } from '../timeline.mjs';
