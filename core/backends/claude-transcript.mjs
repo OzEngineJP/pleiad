@@ -13,8 +13,6 @@ export const TRANSCRIPT_CACHE_BYTES = 320 * 1024 * 1024;
 export const TRANSCRIPT_CACHE_ENTRIES = 16;
 // 全部読みの行の解釈を区切る長さ（ms）。この時間ごとに setImmediate でイベントループへ返す
 export const TRANSCRIPT_PARSE_SLICE_MS = 20;
-// 掃き出しの読み（bulk）が 1 回に読むバイト数。transcript 全体を Buffer にしない
-export const TRANSCRIPT_STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 // 追記かどうかの照合に使う窓: 先頭と末尾（書きかけの行を含む末尾）のバイト数
 const APPEND_WINDOW = 4096;
 const stamp = s => `${s.mtimeMs}:${s.size}:${s.ctimeMs}:${s.ino}:${s.dev}`;
@@ -162,50 +160,6 @@ export async function feedBufferLines(parser, buf, { offsets = true, sliceMs = T
 }
 
 /**
- * ファイルを chunk ごとに読んで行へ流す（掃き出し用。ファイル全体を 1 つの Buffer にしない）。
- * 数百 MB の transcript でも、同時に持つのは chunk と改行がまだ来ていない行の分だけ。
- * 行の切り方・feedTail の渡し方・バイト位置は feedBufferLines と同じ（偏りが出ないよう、同じ版の行を同じ解釈にする）。
- */
-export async function feedFileLines(parser, io, file, { offsets = true, sliceMs = TRANSCRIPT_PARSE_SLICE_MS, chunkBytes = TRANSCRIPT_STREAM_CHUNK_BYTES } = {}) {
-  const handle = await io.open(file, 'r');
-  try {
-    const chunk = Buffer.alloc(chunkBytes);
-    let parts = [];         // 改行がまだ来ていない行の前半（chunk をまたぐ行）
-    let partsBytes = 0;
-    let lineAt = 0;         // いま組み立てている行の、ファイルの中のバイト位置
-    let pos = 0;
-    let sliceStart = performance.now();
-    for (;;) {
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, pos);
-      if (!bytesRead) break;
-      const got = chunk.subarray(0, bytesRead);
-      let at = 0;
-      for (;;) {
-        const end = got.indexOf(0x0a, at);
-        if (end < 0) break;
-        const head = parts.length ? Buffer.concat([...parts, got.subarray(at, end)]) : got.subarray(at, end);
-        const bytes = partsBytes + (end - at);
-        parts = []; partsBytes = 0;
-        const line = head.toString('utf8');
-        offsets ? parser.feed(line, lineAt, bytes) : parser.feed(line);
-        lineAt += bytes + 1;
-        at = end + 1;
-        if (performance.now() - sliceStart >= sliceMs) {
-          await new Promise(resolve => setImmediate(resolve));
-          sliceStart = performance.now();
-        }
-      }
-      if (at < got.length) { parts.push(Buffer.from(got.subarray(at))); partsBytes += got.length - at; }
-      pos += bytesRead;
-    }
-    const line = parts.length ? Buffer.concat(parts).toString('utf8') : '';
-    offsets ? parser.feedTail(line, lineAt, partsBytes) : parser.feedTail(line);
-  } finally {
-    await handle.close().catch(() => {});
-  }
-}
-
-/**
  * selectMessages（SDK）が蒸留した message をそのまま返してきた分を、行のバイト位置から読み直して
  * 本物の message に戻す。戻した行のバイト数を返し、読めない・別の版に差し替わったときは -1
  * （呼び出し側はこの版をキャッシュせず、必要なら全部読み直す）。
@@ -304,9 +258,7 @@ export function stitchCompactions(entries) {
 export function createTranscriptReader({ projects, selectMessages, onUnreadable = async () => {},
   onSlimLeak = async () => {},
   io = fs, maxBytes = TRANSCRIPT_CACHE_BYTES, maxEntries = TRANSCRIPT_CACHE_ENTRIES,
-  sliceMs = TRANSCRIPT_PARSE_SLICE_MS, verifyAppend = false, bulk = false }) {
-  // bulk: 掃き出し用。何も保持せず（キャッシュしない）、ファイルを chunk で読む。ほかの読み（開く・検索）のキャッシュを押し出さない
-  if (bulk) maxEntries = 0;
+  sliceMs = TRANSCRIPT_PARSE_SLICE_MS, verifyAppend = false }) {
   const files = new Map(), recent = new Map(), pending = new Map(), busy = new Map();
   let bytes = 0;
   const discard = file => {
@@ -366,12 +318,6 @@ export function createTranscriptReader({ projects, selectMessages, onUnreadable 
 
         // offsets=true: 大きい行は蒸留して保持し、返す分だけ読み直す。false: 全部の行を保持（安全網）
         const parseWhole = async (offsets) => {
-          if (bulk && typeof io.open === 'function') {
-            const p = createSessionParser();
-            await feedFileLines(p, io, file, { offsets, sliceMs });
-            timing?.('transcript.extras', performance.now() - started);
-            return { parser: p, tracked: null, head: null, digest: null };
-          }
           const buf = await io.readFile(file);
           timing?.('transcript.read', performance.now() - started);
           const parsing = performance.now();
