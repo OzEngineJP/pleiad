@@ -417,19 +417,18 @@ export async function botContextContracts() {
   assert.equal(turns.at(-1).sessionId, 'user-native', 'User conversations keep their execution context');
 }
 
-// 引き継ぎは写しを作らず、保存済みの会話記録（conversations/<id>.json）を指す。
-// 旧形式の写し（handoff-<sha256>.json）の起動時の片付けは、どの会話にも対応しないものだけを消す
+// 引き継ぎは非公開の推論を除いた写し（handoff-<sha256>.json）を指す。ネイティブの会話が 2 ターン目以降も読むので、ターンが成功しても消さない。
+// 起動時の片付けは、どの会話にも対応しない写しだけを消す（会話が残っているものは、nativeId の有無に関わらず残す）
 export async function handoffCleanupContracts() {
   const fs = await import('node:fs/promises');
   const path = await import('node:path');
   const crypto = await import('node:crypto');
   const store = await import('../../core/store.mjs');
   const { closeConversations } = await import('../../core/conversations.mjs');
-  const legacyFileFor = id => path.join(store.dataDir, `handoff-${crypto.createHash('sha256').update(id).digest('hex')}.json`);
-  const recordFileFor = id => path.join(store.dataDir, 'conversations', `${id}.json`);
+  const fileFor = id => path.join(store.dataDir, `handoff-${crypto.createHash('sha256').update(id).digest('hex')}.json`);
   const exists = async file => fs.stat(file).then(() => true, () => false);
   const sessions = new Map();
-  let seq = 0, rowSeq = 0, promptHadRecordRef = false, recordHadHistory = false, legacyDuringTurn = false;
+  let seq = 0, rowSeq = 0, promptRef = null, copyDuringTurn = null;
   const native = { id: 'claude', capabilities: {},
     async getMessages(id) { return structuredClone(sessions.get(id) ?? []); },
     async getSession(id) { return sessions.has(id) ? { sessionId: id, title: id } : null; },
@@ -438,12 +437,10 @@ export async function handoffCleanupContracts() {
       const id = args.sessionId ?? `handoff-native-${++seq}`;
       if (!args.sessionId) args.emit({ type: 'session', sessionId: id, first: true });
       if (args.hostSessionId) {
-        const recordFile = recordFileFor(args.hostSessionId);
-        promptHadRecordRef ||= args.prompt.includes(recordFile);
-        legacyDuringTurn ||= await exists(legacyFileFor(args.hostSessionId));
-        const saved = JSON.parse(await fs.readFile(recordFile, 'utf8'));
-        recordHadHistory ||= saved.messages.some(m => m.uuid === 'old-handoff');
+        promptRef = args.prompt.includes(fileFor(args.hostSessionId)) ? fileFor(args.hostSessionId) : null;
+        copyDuringTurn = promptRef ? JSON.parse(await fs.readFile(promptRef, 'utf8')) : null;
       }
+      if (args.fail) throw new Error('handoff failed');
       const rows = sessions.get(id) ?? [];
       rows.push({ role: 'user', uuid: `hu${++rowSeq}`, text: args.prompt }, { role: 'assistant', uuid: `ha${rowSeq}`, text: 'done' });
       sessions.set(id, rows);
@@ -453,22 +450,25 @@ export async function handoffCleanupContracts() {
   const wrapped = wrapBackend(native);
   const base = { emit() {}, askPermission: async () => ({ behavior: 'deny' }) };
   const id = await createConversation(native, {});
-  Object.assign(await conversation(id), { messages: [{ role: 'user', uuid: 'old-handoff', text: 'kept handoff history' }], base: 1, nativeId: null, _dirty: true });
+  Object.assign(await conversation(id), { messages: [{ role: 'assistant', uuid: 'old-handoff', text: 'kept handoff history', thinking: 'private reasoning' }], base: 1, nativeId: null, _dirty: true });
 
   await wrapped.runTurn({ ...base, sessionId: id, prompt: 'continue handoff' });
-  assert.equal(promptHadRecordRef, true, '引き継ぎの文は会話記録のファイルを指す');
-  assert.equal(recordHadHistory, true, '引き継ぎの前に前のターンまでの記録を保存している');
-  assert.equal(legacyDuringTurn, false, 'handoff の写しは作らない');
-  assert.equal(await exists(legacyFileFor(id)), false, '成功後にも handoff の写しはない');
-  assert.equal(await exists(recordFileFor(id)), true, '会話記録のファイルは残る');
+  assert.equal(promptRef, fileFor(id), '引き継ぎの文は写しのファイルを指す');
+  assert.equal(copyDuringTurn.messages[0].text, 'kept handoff history', '写しに前のターンまでの発言が入る');
+  assert.equal(copyDuringTurn.messages[0].thinking, undefined, '写しに非公開の推論は入らない');
+  assert.ok((await conversation(id)).nativeId, '新しいネイティブの会話を採用している');
+  assert.equal(await exists(fileFor(id)), true, '成功したターンの後も写しは残る（2 ターン目以降も読む）');
 
-  // 旧形式の写しの起動時の片付け: どの会話にも対応しないものだけを外し、会話が残っているものはネイティブの会話の有無に関わらず残す
+  Object.assign(await conversation(id), { nativeId: null, base: (await conversation(id)).messages.length, _dirty: true });
+  await assert.rejects(wrapped.runTurn({ ...base, sessionId: id, prompt: 'failed handoff', fail: true }), { message: 'handoff failed' });
+  assert.equal(await exists(fileFor(id)), true, '失敗したターンの後も写しは残る');
+
+  // 既に溜まった写しの起動時の片付け: どの会話にも対応しないものだけを外し、会話が残っているものは nativeId の有無に関わらず残す
   const pending = await createConversation(native, {});
   Object.assign(await conversation(pending), { messages: [{ role: 'user', uuid: 'pending-handoff', text: 'pending history' }], base: 1, nativeId: null, _dirty: true });
   await createConversation(native, {});   // pending の変更を保存に通す
-  const adoptedFile = legacyFileFor(id), pendingFile = legacyFileFor(pending);
+  const adoptedFile = fileFor(id), pendingFile = fileFor(pending);
   const orphanFile = path.join(store.dataDir, `handoff-${crypto.createHash('sha256').update('no-such-conversation').digest('hex')}.json`);
-  await fs.writeFile(adoptedFile, '{}');
   await fs.writeFile(pendingFile, '{}');
   await fs.writeFile(orphanFile, '{}');
   await closeConversations();

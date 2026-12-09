@@ -49,11 +49,12 @@ function conversationIndexSaved(id, json) {
 
 /** 引き継ぎの文（HISTORY）が指す、履歴の写しのファイル（会話ごとに 1 つ。次の引き継ぎで書き直す） */
 const handoffPath = id => path.join(store.dataDir, `handoff-${crypto.createHash("sha256").update(id).digest("hex")}.json`);
+
 const HANDOFF_FILE = /^handoff-([0-9a-f]{64})\.json$/;
 const handoffHash = id => crypto.createHash("sha256").update(id).digest("hex");
 
 /**
- * 旧形式の引き継ぎの写しのうち、どの会話にも対応しないものだけを片付ける。
+ * 引き継ぎの写し（推論を除いた全文）のうち、どの会話にも対応しないものだけを片付ける（取りこぼしの掃除）。
  * 会話が残っているものは、その会話を引き継いだネイティブの会話のプロンプトが指しているので残す。
  */
 async function cleanupHandoffFiles(entries) {
@@ -1434,10 +1435,7 @@ export function wrapBackend(native) {
       const presents = (await wrapped.getPresents(id)).filter((p) => !r.contextSince || p.at >= r.contextSince);
       const messages = r.messages.slice(r.contextStart ?? 0).map(({ thinking, ...m }) => m);
       const transcript = JSON.stringify({ messages, presents });
-      const ref = sessionFilePath(id);
-      // ネイティブの会話は 2 ターン目以降もこの場所を読む。写しは作らず、前のターンまでの正本を先に保存して渡す
-      r._dirty = true;
-      await save();
+      const ref = handoffPath(id);
       // 試験的な機能「会話の区切りで、記録から組み立て直す」。切り替え・放置後の送信で立てた印（rebuild）があれば、
       // JSON の写しではなく、人の発言・索引・直近のやりとりに畳んだ引き継ぎを渡す。組み立てに失敗したら今の経路に戻す
       const rebuildMark = r.rebuild && typeof r.rebuild === 'object' ? r.rebuild : null;
@@ -1452,6 +1450,7 @@ export function wrapBackend(native) {
           // bot の会話では包み（channelEvent）を発言の代わりとして組み立てる
           const built = buildRebuildPackage({ messages: classifySystemMessages(messages), presents, taskNotices, ref, locale: args.locale, bot: Boolean(sessionMeta?.bot) });
           context = built.context;
+          await fs.writeFile(ref, transcript);
           // 組み立てが済んだだけでは区切りにしない。新しい会話を採用（session イベント）したときに complete を残す
           // （ターンの開始に失敗しても印が残るので、次の送信で重複せずにやり直せる）
           pendingRebuildComplete = { kind, phase: 'complete', stats: built.stats, ref,
@@ -1476,6 +1475,7 @@ export function wrapBackend(native) {
       }
       if (!r.nativeId) {
         if (context === null) {
+          await fs.writeFile(ref, transcript);
           context = transcript.length <= 60000 ? transcript : JSON.stringify({
             partial: true,
             instructionsPreview: messages.filter(m => m.role === "user").map(m => m.text).join("\n").slice(0, 20000),

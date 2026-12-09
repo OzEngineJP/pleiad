@@ -121,10 +121,7 @@ export default async function(t) {
     const row = (await c.cmd("listSessions")).find(s => s.id === child.sessionId);
     t.ok("restart retains metadata", row?.parent?.atMessage === at && row.parent.sessionId === id &&
       row.title === "persistent fork" && row.status === "fork check" && row.cwd === ROOT);
-    // 引き継ぎは記録のファイルを指す。その保存が失敗したら、ターンは始めずに画面へ伝える（記録の置き場を壁にして保存を失敗させる）
-    const handoff = path.join(scratch, "conversations", `${child.sessionId}.json`);
-    const handoffKept = await fs.readFile(handoff);
-    await fs.rm(handoff);
+    const handoff = path.join(scratch, `handoff-${crypto.createHash("sha256").update(child.sessionId).digest("hex")}.json`);
     await fs.mkdir(handoff);
     const failed = await c.runTurn({ sessionId: child.sessionId, prompt: "retry after failure" });
     t.ok("handoff write failure reaches UI", failed.outcome === "error" && failed.events.some(e => e.error));
@@ -133,7 +130,6 @@ export default async function(t) {
     t.ok("handoff failure records completion", Number.isFinite(failureCompletedAt) && afterFailure.completedAt === failureCompletedAt);
     t.ok("handoff failure preserves child history", JSON.stringify({ ...before, completedAt: failureCompletedAt }) === JSON.stringify(afterFailure));
     await fs.rmdir(handoff);
-    await fs.writeFile(handoff, handoffKept);
     const result = await c.runTurn({ sessionId: child.sessionId, prompt: "after restart" });
     t.ok("restart resumes child", result.outcome === "ok");
   } finally { c.close(); await server.stop(); }
