@@ -48,7 +48,7 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は `needs: [decision-ledger, test, safe-storage, ui, windows-revert, windows-forward]` で、push で回るほかのジョブが全部 `success` のときだけ走る（`if` を持たないので、落ちた・取り消された・飛ばされたジョブが 1 つでもあれば走らない）。
 `test` は `npm test` を shard ごとのジョブに分けている（Windows 6・ubuntu は Node の版ごとに 2）ので、shard の数や matrix を変えても `REQUIRED_JOBS` は直さなくてよい。
 PR では実行枠の取り合いを避けるため、`decision-ledger`・`ui`・ubuntu の 1/6 shard の `test-pr` だけを走らせ、全部の `test` shard・`safe-storage`・Windows の移行検査は push（`main`・`integ/stage2`・α のタグ）と手動に限る。
-週次・手動だけの `safe-storage-macos`・`ui-perf` と、PR だけの `test-pr` は push では `skipped` になる。`skipped` を許すのはこれだけ（`SKIPPED_ON_PUSH`）。
+週次・夜間・手動だけの `safe-storage-macos`・`ui-perf`・`ui-thread-deck` と、PR だけの `test-pr` は push では `skipped` になる。`skipped` を許すのはこれだけ（`SKIPPED_ON_PUSH`）。
 test.yml に push で回るジョブを足したら、`test-summary` の `needs` に入れる。`tests/unit/release-ci-gate.mjs` が test.yml を読んで、`needs` が push で回るほかのジョブ全部と一致するか、`test` の shard が (os, node) ごとに 1..N 欠けず揃うかを突き合わせるので、入れ忘れるとその commit の CI が赤くなり、そのままではリリースできない。
 入れ忘れたジョブが `success` 以外で終わっても、`reuse` にはならない（上の表）。
 

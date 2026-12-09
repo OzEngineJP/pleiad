@@ -374,16 +374,37 @@ export function createThreadComposer(createRoot: MountRoot, {
     persistDrafts();
     saveServerDraft();
   }
-  let serverTimer: ReturnType<typeof setTimeout> | null = null;
+  // サーバーの写しは、スレッド（key）ごとに「まだ書いていない最新の分」を 1 つ持つ。入力が止まって SERVER_DRAFT_WAIT_MS で書くが、
+  // 空にしたとき・スレッドを離れるとき・閉じるときは待たずに書く（待つ間に開き直すと、サーバーの古い写しが戻るため）。
+  // 書いている最中の分は serverWrites に控え、同じスレッドを開き直した読み込みは、その書き込みの終わりを待つ
+  const serverPending = new Map<string, { text: string; editing: Loose | null; at: number; timer: ReturnType<typeof setTimeout> | null }>();
+  const serverWrites = new Map<string, Promise<unknown>>();
+  const writeServerDraft = (key: string) => {
+    const next = serverPending.get(key);
+    if (!next) return;
+    if (next.timer) clearTimeout(next.timer);
+    serverPending.delete(key);
+    const write = host.invoke('drafts.save', { key, text: next.text, editing: next.editing, at: next.at }).catch(() => {});
+    serverWrites.set(key, write);
+    void write.finally(() => { if (serverWrites.get(key) === write) serverWrites.delete(key); });
+  };
+  const flushServerDrafts = () => { for (const key of [...serverPending.keys()]) writeServerDraft(key); };
   const saveServerDraft = () => {
-    if (serverTimer) clearTimeout(serverTimer);
     const key = draftKey;
-    if (!key || edit.active || pendingEdit) return;
-    const text = input.value, editing = input.editor.snapshotEditing();
-    serverTimer = setTimeout(() => { host.invoke('drafts.save', { key, text, editing, at: Date.now() }).catch(() => {}); }, SERVER_DRAFT_WAIT_MS);
+    if (!key) return;
+    const before = serverPending.get(key);
+    if (before?.timer) clearTimeout(before.timer);
+    serverPending.delete(key);
+    if (edit.active || pendingEdit) return;
+    const text = input.value;
+    const next = { text, editing: input.editor.snapshotEditing(), at: Date.now(), timer: null as ReturnType<typeof setTimeout> | null };
+    serverPending.set(key, next);
+    if (text.trim()) next.timer = setTimeout(() => writeServerDraft(key), SERVER_DRAFT_WAIT_MS); else writeServerDraft(key);
   };
   async function loadServerDraft(key: string) {
     if (!key || input.value.trim()) return;
+    await serverWrites.get(key);
+    if (draftKey !== key || input.value.trim()) return;
     const got = await host.invoke('drafts.load', { key }).catch(() => null);
     if (draftKey !== key || input.value.trim() || !got?.text) return;
     input.editor.restoreDraft(got.text, got.editing);
@@ -613,10 +634,12 @@ export function createThreadComposer(createRoot: MountRoot, {
     await sendBody(body);
   }
   input.addEventListener('input', () => { recall?.input(); dismissWake(); if (els.settingsError.textContent && !busy()) say(''); paintHint(); saveDraftSoon(); });
-  input.addEventListener('blur', saveDraft);
-  const onHidden = () => { if (document.visibilityState === 'hidden') saveDraft(); };
+  // 入力欄を離れる・画面が隠れる・閉じるときは、端末の写しと一緒にサーバーの写しも待たずに書く
+  const leave = () => { saveDraft(); flushServerDrafts(); };
+  input.addEventListener('blur', leave);
+  const onHidden = () => { if (document.visibilityState === 'hidden') leave(); };
   document.addEventListener('visibilitychange', onHidden);
-  addEventListener('pagehide', saveDraft);
+  addEventListener('pagehide', leave);
   els.cbox.addEventListener('pointerdown', (e: PointerEvent) => {
     if ((e.target as Element | null)?.closest('button, .md-b, [contenteditable], input, .clist')) return;
     e.preventDefault();
@@ -787,7 +810,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       abortConfirm.close();
       dismissWake();
       recall?.release();   // 呼び出した文を下書きとして残さない
-      saveDraft();
+      leave();
       edit.reset();
       pendingEdit = null;
       draftKey = key;
@@ -821,7 +844,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     bindDropZone: (zone: HTMLElement) => att.bindDropZone(zone),
     voiceSlot: () => c.voiceSlot(),
     destroy() {
-      saveDraft();
+      leave();
       abortConfirm.dispose();
       placePanel?.hide(false);
       placePopView?.dispose();
@@ -833,7 +856,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       stripWatch?.disconnect();
       stripPhone.removeEventListener('change', onStripPhoneChange);
       document.removeEventListener('visibilitychange', onHidden);
-      removeEventListener('pagehide', saveDraft);
+      removeEventListener('pagehide', leave);
       notices.destroy();
       c.destroy();
     },

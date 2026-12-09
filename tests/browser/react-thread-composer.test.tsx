@@ -51,7 +51,7 @@ function mountThreadComposer(overrides: Loose = {}) {
   const form = document.createElement('form');
   const cbox = document.createElement('div');
   const prompt = document.createElement('textarea') as HTMLTextAreaElement & Loose;
-  prompt.editor = { snapshotEditing: () => null, restoreDraft: () => {} };
+  prompt.editor = { snapshotEditing: () => null, restoreDraft: (text: string) => { prompt.value = text; } };
   const settingsError = document.createElement('span');
   const send = document.createElement('button');
   const attach = document.createElement('button');
@@ -119,7 +119,7 @@ function mountThreadComposer(overrides: Loose = {}) {
   };
 
   const host: Loose = {
-    invoke: vi.fn(async () => ({})),
+    invoke: overrides.invoke ?? vi.fn(async () => ({})),
     loadSkills,
     runShell: vi.fn(async (args: Loose) => { shellRuns.push(args); }),
     createComposerNotices: (t: any, actions: any) => createComposerNotices(createRoot, t, actions),
@@ -141,6 +141,7 @@ function mountThreadComposer(overrides: Loose = {}) {
 
   return {
     composer,
+    host,
     prompt,
     abort,
     fit,
@@ -492,6 +493,131 @@ test('thread (remote): a late read from a closed dialog does not change the mark
   expect(onStop).toHaveBeenCalledTimes(1);
   expect(onStop).toHaveBeenCalledWith({ 'b-owl': 222 });
   m.composer.destroy();
+});
+
+// ---------------------------------------------------------------- 下書きのサーバーの写し（消した下書きが戻らない）
+
+// drafts.save / drafts.load の代わり。hold を立てると save は gates を開けるまで終わらない（遅いサーバー）
+function fakeDraftServer(seed: Record<string, string> = {}) {
+  const store = new Map(Object.entries(seed));
+  const gates: Array<() => void> = [];
+  let hold = false;
+  const invoke = vi.fn(async (op: string, args: Loose) => {
+    if (op === 'drafts.save') {
+      if (hold) await new Promise<void>((resolve) => { gates.push(resolve); });
+      if (String(args.text ?? '').trim()) store.set(args.key, args.text); else store.delete(args.key);
+      return { saved: true };
+    }
+    if (op === 'drafts.load') return store.has(args.key) ? { text: store.get(args.key) } : null;
+    return {};
+  });
+  return { store, invoke, hold: (on: boolean) => { hold = on; }, release: () => { for (const open of gates.splice(0)) open(); } };
+}
+
+const saves = (invoke: ReturnType<typeof vi.fn>) => invoke.mock.calls.filter(([op]) => op === 'drafts.save').map(([, args]) => args);
+
+test('draft: typed text is written to the server after a pause, not on every key', async () => {
+  vi.useFakeTimers();
+  try {
+    const server = fakeDraftServer();
+    const m = mountThreadComposer({ invoke: server.invoke });
+    m.composer.setDraftKey('th:c1:p1');
+    m.prompt.value = '書きかけ';
+    m.composer.saveDraft();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(saves(server.invoke)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(saves(server.invoke).map((s) => s.text)).toEqual(['書きかけ']);
+    m.composer.destroy();
+  } finally { vi.useRealTimers(); }
+});
+
+test('draft: emptying the box is written to the server at once, without the pause', async () => {
+  vi.useFakeTimers();
+  try {
+    const server = fakeDraftServer({ 'th:c1:p1': '古い下書き' });
+    const m = mountThreadComposer({ invoke: server.invoke });
+    m.composer.setDraftKey('th:c1:p1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.prompt.value).toBe('古い下書き');
+    m.prompt.value = '';
+    m.composer.saveDraft();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.store.has('th:c1:p1')).toBe(false);
+    m.composer.destroy();
+  } finally { vi.useRealTimers(); }
+});
+
+test('draft: leaving the thread writes the pending text at once, and it survives typing in the next thread', async () => {
+  vi.useFakeTimers();
+  try {
+    const server = fakeDraftServer();
+    const m = mountThreadComposer({ invoke: server.invoke });
+    m.composer.setDraftKey('th:c1:p1');
+    m.prompt.value = '途中まで';
+    m.composer.saveDraft();
+    m.composer.setDraftKey('th:c1:p2');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.store.get('th:c1:p1')).toBe('途中まで');
+    m.prompt.value = '別のスレッド';
+    m.composer.saveDraft();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(server.store.get('th:c1:p1')).toBe('途中まで');
+    expect(server.store.get('th:c1:p2')).toBe('別のスレッド');
+    m.composer.destroy();
+  } finally { vi.useRealTimers(); }
+});
+
+test('draft: a draft emptied just before moving to another thread does not come back when you return', async () => {
+  vi.useFakeTimers();
+  try {
+    const server = fakeDraftServer({ 'th:c1:p1': '古い下書き' });
+    const m = mountThreadComposer({ invoke: server.invoke });
+    m.composer.setDraftKey('th:c1:p1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.prompt.value).toBe('古い下書き');
+    m.prompt.value = '';
+    m.composer.saveDraft();
+    m.composer.setDraftKey('th:c1:p2');
+    m.composer.setDraftKey('th:c1:p1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.prompt.value).toBe('');
+    m.composer.destroy();
+  } finally { vi.useRealTimers(); }
+});
+
+test('draft: returning while the write of the emptied draft is still in flight waits for it instead of reading the old copy', async () => {
+  vi.useFakeTimers();
+  try {
+    const server = fakeDraftServer({ 'th:c1:p1': '古い下書き' });
+    const m = mountThreadComposer({ invoke: server.invoke });
+    m.composer.setDraftKey('th:c1:p1');
+    await vi.advanceTimersByTimeAsync(0);
+    server.hold(true);
+    m.prompt.value = '';
+    m.composer.saveDraft();
+    m.composer.setDraftKey('th:c1:p2');
+    m.composer.setDraftKey('th:c1:p1');
+    await vi.advanceTimersByTimeAsync(0);
+    server.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.prompt.value).toBe('');
+    m.composer.destroy();
+  } finally { vi.useRealTimers(); }
+});
+
+test('draft: closing the thread writes the pending text at once', async () => {
+  vi.useFakeTimers();
+  try {
+    const server = fakeDraftServer();
+    const m = mountThreadComposer({ invoke: server.invoke });
+    m.composer.setDraftKey('th:c1:p1');
+    m.prompt.value = '閉じる前の下書き';
+    m.composer.saveDraft();
+    m.composer.destroy();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.store.get('th:c1:p1')).toBe('閉じる前の下書き');
+  } finally { vi.useRealTimers(); }
 });
 
 test('thread (local): without readStopMark the stop is immediate with the mark at open (nothing is awaited)', () => {

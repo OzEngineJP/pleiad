@@ -153,7 +153,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
             </span>}
             {linked ? <span className="cx-sw0" aria-hidden="true" /> : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'}
               name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : null}
-              onToggle={() => void change({ action: 'toggle', id: item.id, on: !on })} />}
+              onToggle={() => change({ action: 'toggle', id: item.id, on: !on })} />}
             <AgentStrip name={item.name}>
               {data.agents.map(a => {
                 if (linked) return <AgentChip key={a.id} agent={a.id} name={item.name}
@@ -163,7 +163,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
                 if (readOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
                   cell={{ locked: true, on: has, reason: 'readOnly', tip: t('settings.plugins.pcWide') }} />;
                 return <AgentChip key={a.id} agent={a.id} name={item.name} cell={{ on: has }}
-                  onToggle={() => void change({ action: 'toggleAgent', id: item.id, agent: a.id, on: !has })} />;
+                  onToggle={() => change({ action: 'toggleAgent', id: item.id, agent: a.id, on: !has })} />;
               })}
             </AgentStrip>
           </div>

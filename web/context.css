@@ -32,6 +32,12 @@
 .cx-sw:is([aria-checked=true],[aria-pressed=true],:checked),[role=switch][aria-checked=true]>.cx-sw{background:var(--fill-primary);color:var(--on-fill)}
 .cx-sw:is([aria-checked=true],[aria-pressed=true],:checked)::after,[role=switch][aria-checked=true]>.cx-sw::after{transform:translateX(14px)}
 .cx-sw:is(:disabled,[aria-disabled=true]){opacity:.5;cursor:not-allowed}
+/* 保存と読み直しを待っている間（usePendingToggle）。押した側へすぐ切り替わった上で、丸の位置に走っている印（RunningMark）を出し、押せない。
+   丸と同じ 14px・同じ色（--on-fill）。印を出す間は丸を隠す */
+.cx-sw[data-pending]{cursor:progress}
+.cx-sw[data-pending]::after{opacity:0;transition:none}
+.cx-sw>.run{position:absolute;top:3px;left:3px;color:currentColor;pointer-events:none}
+.cx-sw:is([aria-pressed=true])>.run{left:17px}
 
 /* 「エージェントに任せる／Pleiad がそろえる」。選んだ方が白へ持ち上がる（輪は描かない） */
 .cx-seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--surface-2);border-radius:var(--r-m)}
@@ -518,6 +524,10 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
 .cx-ag[aria-pressed=false] .mk{opacity:.4;filter:grayscale(1)}
 .cx-ag[aria-pressed=false]:hover .mk{opacity:.75}
 .cx-ag[aria-disabled=true]{cursor:not-allowed}
+/* 保存と読み直しを待っている間（usePendingToggle）。ロゴの上に走っている印を重ね、ロゴは薄くして、押せない */
+.cx-ag[data-pending]{cursor:progress}
+.cx-ag[data-pending] .mk{opacity:.3}
+.cx-ag>.run{position:absolute;inset:0;margin:auto;pointer-events:none}
 .cx-ag.none{visibility:hidden;cursor:default}
 /* そのエージェントでは使えない所（コネクターは Claude だけ）。面もロゴも無い短い線 */
 .cx-ag.na{cursor:default}

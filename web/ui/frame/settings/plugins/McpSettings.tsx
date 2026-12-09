@@ -129,12 +129,12 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   const saved = async () => { await reload(); return t('context.saved'); };
   const toggleRow = (row: Row) => {
     if (row.rowLocked || (!row.rowChangeableOn && row.rowRestore === null)) return;
-    void status.run(async () => {
+    return status.run(async () => {
       await source.request('setMcpRow', { name: row.key, on: !row.rowChangeableOn, ...where });
       return saved();
     });
   };
-  const writeCell = (row: Row, agent: string, on: boolean) => void status.run(async () => {
+  const writeCell = (row: Row, agent: string, on: boolean) => status.run(async () => {
     await source.request('setMcpAgent', { name: row.key, agent, on, ...where });
     return saved();
   });
@@ -143,7 +143,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
     // 持っていないエージェントへ広げる（他のエージェントの設定の MCP をつなぐ）ときだけ、名前ごとに 1 回確かめる
     const spreading = on && row.group === 'agent' && row.kind === 'config' && !(row.origins ?? []).includes(agent);
     if (spreading && !confirmed.current.has(row.key)) { setAsk({ key: row.key, agent }); return; }
-    writeCell(row, agent, on);
+    return writeCell(row, agent, on);
   };
   const confirmSpread = (row: Row) => {
     if (!ask) return;

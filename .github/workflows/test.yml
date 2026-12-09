@@ -257,6 +257,29 @@ jobs:
           name: react-ui-measurements
           path: temporary/react-perf/comparison/*.json
 
+  # スレッドと空間モデルを本物の画面で通す（tests/browser/thread-deck.mjs が thread-deck.cjs を流す）。
+  # 78 項目あって PR の ui の仕事（10 分）には重いので、毎晩ここで流す。ui-perf と分けるのは、
+  # ここが落ちても性能の基準の探し方（ui-perf の成功を見る）を巻き込まないため。
+  ui-thread-deck:
+    needs: decision-ledger
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: npm run build:web
+      - run: node tests/browser/thread-deck.mjs
+
   # 外部 MCP の秘密の暗号化を、本物の Electron の safeStorage で確かめる（tests/desktop/safe-storage-smoke.cjs）。
   # main ↔ utilityProcess の橋渡し（desktop/secret-bridge.cjs）を通して暗号化・復号が往復するか、
   # 暗号化できない環境（Linux で鍵束が無い = basic_text）では平文に切り替えて理由を出すかを見る。ウィンドウは出さない。

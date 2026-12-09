@@ -33,6 +33,7 @@ export function createDelegationPageOperations(transport) {
         const scoped = await settingsScope.get('delegationRouting');
         return {
           ...data, settings: scoped.value, defaults: scoped.default ?? data.defaults, scopeSource: scoped.source,
+          scopeItems: scoped.items ?? null,
           ...(scoped.version ? { version: scoped.version } : {}),
         };
       };
@@ -69,7 +70,7 @@ export function createDelegationPageOperations(transport) {
               const reply = await settingsScope.set('delegationRouting', patch, version ? { version } : {});
               revision++;
               const base = operation.store.getState().confirmed;
-              operation.confirm({ ...base, settings: reply.value, scopeSource: reply.source, ...(reply.version ? { version: reply.version } : {}) }, null, id);
+              operation.confirm({ ...base, settings: reply.value, scopeSource: reply.source, scopeItems: reply.items ?? base.scopeItems ?? null, ...(reply.version ? { version: reply.version } : {}) }, null, id);
             });
           } catch (error) {
             if (error?.code === STALE_SETTINGS) {

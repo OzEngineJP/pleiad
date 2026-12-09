@@ -94,11 +94,12 @@ function createServer(options: { settings?: Json; key?: Json; candidates?: Json[
 type Server = ReturnType<typeof createServer>;
 
 /** 範囲ごとの層（settings.get / settings.set の代わり）。source は層ごとの「どこから来た値か」 */
-function createLayers(defaults: Json, sources: Record<string, string> = {}) {
+function createLayers(defaults: Json, sources: Record<string, string> = {}, items: Record<string, Record<string, string>> = {}) {
   const layers: Record<string, Json> = { account: clone(defaults), host: clone(defaults), folder: clone(defaults) };
   const invoke = vi.fn(async (op: string, args: Record<string, any> = {}) => {
     if (op === 'settings.get' && args.key === 'delegationRouting') {
-      return { value: clone(layers[args.scope]), default: defaults, source: sources[args.scope] ?? 'default' };
+      return { value: clone(layers[args.scope]), default: defaults, source: sources[args.scope] ?? 'default',
+        ...(items[args.scope] ? { items: clone(items[args.scope]) } : {}) };
     }
     if (op === 'settings.get') return { value: {} };
     if (op === 'settings.set') {
@@ -219,6 +220,47 @@ test('the note on the switch row says where the value comes from: default, or in
   fireEvent.click(seg()[1]);
   await waitFor(() => expect(note()).toContain('pattern.settingRow.inheritedFrom'));
   expect(note()).not.toContain('pattern.settingRow.setIn');
+});
+
+// ---- 戻すマーク（↺）。設定の行と同じ部品で、今の範囲の層が持つ項目にだけ出る
+
+const resetButton = (within: Element | Document = document) => within.querySelector<HTMLButtonElement>('.setting-row-reset');
+
+test('the switch row shows the shared reset mark only when this scope holds its own value, and the mark drops that one item', async () => {
+  const server = createServer();
+  const { layers, invoke } = createLayers(server.defaults, { host: 'host', folder: 'host' }, {
+    host: { enabled: 'host', tiers: 'default' }, folder: { enabled: 'host', tiers: 'default' },
+  });
+  layers.host.enabled = false;
+  await mount(server, { scope: invoke, waitLoaded: false });
+  const row = () => document.querySelector('.nf-row')!;
+  await waitFor(() => expect(resetButton(row())).not.toBeNull());
+  expect(resetButton(row())!.getAttribute('aria-label')).toBe('pattern.settingRow.resetToDefault');
+  fireEvent.click(resetButton(row())!);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.set', { key: 'delegationRouting', value: { enabled: null }, scope: 'host', version: undefined }));
+  // フォルダーは、上（この PC）から継いでいる間は戻すものが無い
+  fireEvent.click(seg()[1]);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'folder' })));
+  await waitFor(() => expect(row().textContent).toContain('pattern.settingRow.inheritedFrom'));
+  expect(resetButton(row())).toBeNull();
+});
+
+test('a level whose candidates were changed shows the same reset mark in its head, and the mark sends only that level back to the default', async () => {
+  const server = createServer();
+  const { layers, invoke } = createLayers(server.defaults, { host: 'host' }, { host: { enabled: 'default', tiers: 'host' } });
+  layers.host.tiers = { ...layers.host.tiers, t1: ['claude:sonnet'] };
+  await mount(server, { scope: invoke });
+  const head = () => document.querySelector('.rt-tier-head')!;
+  await waitFor(() => expect(resetButton(head())).not.toBeNull());
+  fireEvent.click(resetButton(head())!);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.set', expect.objectContaining({ value: { tiers: null, efforts: null }, scope: 'host' })));
+});
+
+test('a level that still matches the default shows no reset mark', async () => {
+  const server = createServer();
+  const { invoke } = createLayers(server.defaults, { host: 'host' }, { host: { enabled: 'default', tiers: 'host' } });
+  await mount(server, { scope: invoke });
+  expect(resetButton(document.querySelector('.rt-tier-head')!)).toBeNull();
 });
 
 // ---- 思考の強さ
