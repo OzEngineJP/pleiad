@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
-import { TODO_TEXT_MAX } from '../../core/todos.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -15,7 +14,7 @@ const { chromium } = require(process.env.PW_CORE || (process.platform === 'win32
   ? 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core' : 'playwright-core'));
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-todo-improvements-'));
 const shots = process.env.TODO_SCREENSHOTS;
-const long = '画面を切り替えずに、会話の ToDo の全文を確認します。'.repeat(8).slice(0, TODO_TEXT_MAX);
+const long = '画面を切り替えずに、会話の ToDo の全文を確認します。'.repeat(8);
 let host, client, browser;
 try {
   host = await startServer({ dataDir: root, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: 'ja' } });

@@ -179,7 +179,8 @@ CREATE INDEX IF NOT EXISTS waiting_cards_origin ON waiting_cards (origin);
 /**
  * 会話の ToDo。持ち主は scope_kind・scope_id（今は 'session' と会話の ID だけ。後でプロジェクト・外のツールの
  * 課題にも広げられるように、会話の列にはしない）。after は先に終える項目の ID の配列、links は成果物のリンクの配列（どちらも JSON）。
- * external は担当・人の返事待ち・委譲との結び付けの JSON。todo_scopes は持ち主ごとの版（rev。書くたびに 1 つ上げ、ifRev の照合に使う）
+ * text は本文（Markdown）。external は担当・人の返事待ち・委譲との結び付け・題（title）・足した会話（origin）の JSON
+ * （題と足した会話は形式を上げずに足した項目。題だけの項目は text にも題を入れ、前の版でも読めるようにする）。todo_scopes は持ち主ごとの版（rev。書くたびに 1 つ上げ、ifRev の照合に使う）
  */
 export const TODOS_SQL = `
 CREATE TABLE IF NOT EXISTS todos (
@@ -724,6 +725,11 @@ export function todoTable(db) {
         ? prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.followUp.type') = ?").all(type)
         : prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.followUp.type') = ? AND json_extract(external, '$.followUp.botId') = ?").all(type, botId);
       return rows.map(r => ({ ...todoRow(r), scope: { kind: r.scope_kind, id: r.scope_id } }));
+    },
+    /** 人の返事待ち（external.humanWaiting。委譲の承認待ちは含まない）で、まだ終わっていない項目を、持ち主をまたいで */
+    humanWaiting() {
+      return prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.humanWaiting') = 1 AND status != 'done' ORDER BY scope_kind, scope_id, ord, created_at")
+        .all().map(r => ({ ...todoRow(r), scope: { kind: r.scope_kind, id: r.scope_id } }));
     },
     /** 会話の bot の脇の記録（session_fields の 'bot'）。無ければ null（core/bots/todo-scope.mjs の持ち主の判定に使う） */
     botOf(sessionId) {

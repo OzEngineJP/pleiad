@@ -10,7 +10,7 @@ import { TASK_ID_RE } from '../legacy-names.mjs';
 import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { byAgent } from './redact.mjs';
-import { TODO_LINKS_MAX, TODO_PATH_MAX, TODO_STATUSES, TODO_TITLE_MAX, TODO_URL_MAX, LINK_KINDS, todoCounts } from '../todos.mjs';
+import { TODO_LINKS_MAX, TODO_PATH_MAX, TODO_STATUSES, TODO_LINK_TITLE_MAX, TODO_URL_MAX, LINK_KINDS, todoCounts } from '../todos.mjs';
 import { todoScopeOf } from '../bots/todo-scope.mjs';
 
 const D = (id, key) => `agent:ops.todos.${id}.${key}`;
@@ -23,7 +23,7 @@ const linkInput = id => z.object({
   kind: z.enum(LINK_KINDS).optional(),
   path: z.string().max(TODO_PATH_MAX).optional(),
   url: z.string().max(TODO_URL_MAX).optional(),
-  title: z.string().max(TODO_TITLE_MAX).optional(),
+  title: z.string().max(TODO_LINK_TITLE_MAX).optional(),
 }).describe(D(id, 'link'));
 const status = id => z.enum(TODO_STATUSES).optional().describe(D(id, 'status'));
 const after = id => z.array(z.string().min(1).max(80)).optional().describe(D(id, 'after'));
@@ -39,9 +39,10 @@ const details = id => ({
 const linkOut = z.object({ id: z.string(), kind: z.enum(LINK_KINDS), path: z.string().optional(), url: z.string().optional(), title: z.string().optional() });
 const byOut = z.object({ kind: z.enum(['user', 'agent']), backend: z.string().optional() }).nullable();
 const itemOut = z.object({
-  id: z.string(), text: z.string(), status: z.enum(TODO_STATUSES), waiting: z.boolean(), after: z.array(z.string()), links: z.array(linkOut),
+  id: z.string(), title: z.string().nullable(), text: z.string(), status: z.enum(TODO_STATUSES), waiting: z.boolean(), after: z.array(z.string()), links: z.array(linkOut),
   assignee: z.string().nullable(), humanWaiting: z.boolean(), taskId: z.string().nullable(),
   taskIssue: z.enum(['failed', 'cancelled', 'interrupted']).nullable(),
+  origin: z.object({ sessionId: z.string() }).nullable(),
   followUp: z.object({ type: z.string() }).passthrough().nullable().optional(),
   order: z.number(), by: byOut, updatedBy: byOut, createdAt: z.number().nullable(), updatedAt: z.number().nullable(),
 });
@@ -158,7 +159,8 @@ export const todoOps = [
       sessionId: sessionId('add'),
       botId: botId('add'),
       items: z.array(z.object({
-        text: z.string().min(1).describe(D('add', 'text')),
+        title: z.string().optional().describe(D('add', 'title')),
+        text: z.string().optional().describe(D('add', 'text')),
         ...details('add'),
         status: status('add'), after: after('add'), links: links('add'),
         ref: z.string().min(1).max(40).optional().describe(D('add', 'ref')),
@@ -169,8 +171,11 @@ export const todoOps = [
     }),
     output: writeOut,
     surfaces: { ui: true, mcp: 'catalog', cli: true },
+    // 足した会話（external.origin）: AI は自分の会話、画面は開いている会話（anchor）。画面から bot の一覧へ足したときは無し
     handler: (ctx, { sessionId: given, botId: bot, items, before, ifRev: rev, result }) =>
-      write(ctx, given, result, (scope, by) => ctx.todos.add(scope, { entries: items, before, ifRev: rev, by }), bot),
+      write(ctx, given, result, (scope, by) => ctx.todos.add(scope, {
+        entries: items, before, ifRev: rev, by, origin: (byAgent(ctx) ? ctx.actor?.sessionId : scope.anchor) ?? null,
+      }), bot),
   }),
   defineOp({
     id: 'todos.update', summary: D('update', 'summary'), risk: 'write', riskReason: RISK_REASON, scope: 'session',
@@ -179,7 +184,8 @@ export const todoOps = [
       botId: botId('update'),
       items: z.array(z.object({
         id: z.string().min(1).max(80).describe(D('update', 'id')),
-        text: z.string().min(1).optional().describe(D('update', 'text')),
+        title: z.string().nullable().optional().describe(D('update', 'title')),
+        text: z.string().optional().describe(D('update', 'text')),
         ...details('update'),
         status: status('update'), after: after('update'), links: links('update'),
         addLinks: z.array(linkInput('update')).max(TODO_LINKS_MAX).optional().describe(D('update', 'addLinks')),
