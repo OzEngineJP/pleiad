@@ -414,7 +414,7 @@ test('branch tips keep their order, keyboard navigation and selection guard', ()
   const history = createHistoryBodies(container, () => createRoot(document.createDocumentFragment()));
   const pick = vi.fn();
   const entries = ['A', 'B', 'C'].map(id => ({ id, name: id, n: 1 }));
-  const branch = makeBranchRow('branch', entries, 'B', pick, { order: ['A', 'B', 'C'] }, history.tips);
+  const branch = makeBranchRow('branch', entries, 'B', pick, { order: ['A', 'B', 'C'] }, history.branchRow);
   container.append(branch);
   try {
     const [selected, first, last] = Array.from(container.getElementsByTagName('button'));
@@ -428,6 +428,42 @@ test('branch tips keep their order, keyboard navigation and selection guard', ()
     expect(document.activeElement).toBe(last);
     fireEvent.click(last);
     expect(pick).toHaveBeenCalledWith('C', branch);
+    // one edge to each tip and the blue one from the current branch back to the line
+    const edges = Array.from(branch.querySelectorAll('.branch-edges path'));
+    expect(edges.map(edge => edge.getAttribute('class'))).toEqual(['active', '', '', 'active branch-lower']);
+    (branch as any).lock();
+    expect([selected, first, last].every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+    fireEvent.click(last);
+    expect(pick).toHaveBeenCalledTimes(1);
+    (branch as any).unlock();
+    expect([selected, first, last].some(button => (button as HTMLButtonElement).disabled)).toBe(false);
+    (branch as any).focusTip('A');
+    expect(document.activeElement).toBe(first);
+  } finally {
+    history.dispose();
+  }
+});
+
+test('the spine is redrawn with new paths and released with its element', async () => {
+  const { container } = render(<div />);
+  const roots: { unmounted: boolean }[] = [];
+  const history = createHistoryBodies(container, () => {
+    const root = createRoot(document.createDocumentFragment()), state = { unmounted: false };
+    roots.push(state);
+    return { render: root.render.bind(root), unmount: () => { state.unmounted = true; root.unmount(); } };
+  });
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  container.append(svg);
+  try {
+    history.spine(svg, ['M20,0 L20,10', 'M20,20 L20,30']);
+    const [first, second] = Array.from(svg.children);
+    expect([first.namespaceURI, first.getAttribute('d'), second.getAttribute('d')])
+      .toEqual(['http://www.w3.org/2000/svg', 'M20,0 L20,10', 'M20,20 L20,30']);
+    history.spine(svg, ['M20,0 L20,40']);
+    expect(svg.children.length).toBe(1);
+    expect(svg.children[0]).not.toBe(first);
+    svg.remove();
+    await vi.waitFor(() => expect(roots.map(root => root.unmounted)).toEqual([true]));
   } finally {
     history.dispose();
   }
@@ -926,6 +962,16 @@ test('the auth controller displays its login URL and resends through the supplie
   fireEvent.click(button);
   expect(resend).toHaveBeenCalledWith({ auto: false });
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+});
+
+test('the auth failure of another host shows only the sign-in-on-the-host sentence, with no button of this PC', () => {
+  for (const auth of [{ mode: 'cli' }, { mode: 'account', name: 'A' }, { mode: 'token' }] as const) {
+    const view = render(<AuthFailureContents auth={auth} agent="Agent" elsewhere phase="expired"
+      login={vi.fn()} cancel={vi.fn()} resend={vi.fn()} reissue={vi.fn()} />);
+    expect(view.getByText(t('remote.loginOnHost'))).toBeTruthy();
+    expect(view.queryAllByRole('button')).toHaveLength(0);
+    view.unmount();
+  }
 });
 
 test.each([

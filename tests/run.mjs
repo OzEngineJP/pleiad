@@ -586,6 +586,9 @@ const SUITES = [
   './unit/server-api-keys.mjs',
   // 仮想のキー「Pleiad Plus」: 選べる使い道・useEndpoint の表・秘密に書かない・ログインの自動選択・credit_exhausted
   './unit/api-keys-plus.mjs',
+  // 組織の作業場所の仮想のキー「Pleiad Plus」: judge・computer・voice は券で /v2/proxy、個人は /v1 のまま、失敗は個人へ落とさない
+  './unit/api-keys-plus-workspace.mjs',
+  './unit/plus-billing-unavailable.mjs',
   // 設定 › 委譲「委譲先の自動選択に使うキー」が返す形（via・hasKey・keyRef・plus の状態。値・トークンは出さない）
   './unit/delegation-settings-plus.mjs',
   // 秘密情報と変数: 置き場（値を出さない・使えない名前・渡す場所の勝ち負け・worktree・.env・origin の照合・伏せる・Claude のシェルへ渡すファイル）
@@ -849,6 +852,8 @@ const SUITES = [
   './unit/message-peek.mjs',
   // 発言のメニュー（⋯・右クリック・キーボード）・長い発言の畳みを開く・送った直後の画像の枠
   './unit/message-actions.mjs',
+  // 発言へのリンク（今の住所 + ?msg=）の作り方・読み方・別の Pleiad と場所だけのリンクの見分け
+  './unit/message-refs.mjs',
   // 会話内検索（目次）を面ごとに持てる: 本体とダイアログの目次で keydown・シート・inert が混ざらない
   './unit/conversation-toc-instances.mjs',
   // 送り直し: 消えるものの見立て・帯の文・編集中の引用と変更の判定・巻き戻しの印と提示の切り取り

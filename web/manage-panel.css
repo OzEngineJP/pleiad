@@ -343,7 +343,9 @@ button.rm-row:hover { background:var(--surface-hover); }
 .mem-status strong:not(:first-child){margin-top:8px}
 .mem-status.warn strong{color:var(--ink-strong)}
 .mem-status .mp-note{margin-top:0}
-.mem-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.mem-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
+.mem-blocked{display:inline-flex;color:var(--ink-weak)}
+.mem-blocked svg{width:16px;height:16px}
 .mem-bots{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:var(--fs-s);color:var(--ink-weak)}
 .mem-bots[hidden]{display:none}
 #memoryHeading{margin-top:24px}

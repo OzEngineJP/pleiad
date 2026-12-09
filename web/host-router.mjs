@@ -183,9 +183,10 @@ export function createHostRouter({
           onWake('starting');
           try {
             // 1 回の送りで起こすのは 1 回まで
-            await connection.wake().catch(() => {});
-            // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する
-            await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
+            const woke = await connection.wake().catch(() => false);
+            // wake() が返った時点では、口はまだ ready でないことがある。上限つきで ready を待ってから判定する。
+            // 起こせなかった（false）ときは、待っても来ないので待たずに判定へ進む
+            if (woke !== false) await awaitReady(connection, wakeReadyLimitMs, { setTimer, clearTimer });
           } finally {
             onWake('ready');
           }
@@ -208,11 +209,15 @@ export function createHostRouter({
       if (SENDING.has(command)) {
         // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける（PC の土台なら起こさない）
         const local = hostConnections.hostConnection(localIdNow() || 'local');
+        const wasCloud = local.cloud;
         const waiting = settleForSend(local);
         if (waiting) {
           await waiting;
-          if (local.cloud && local.state !== HOST_READY) {
-            throw failureOf('local', local.state, { message: statusMessage(local.state) });
+          // 起こしている間に土台が PC へ移ったときは、送った文を PC へ黙って届けない（人が選んだのはクラウド）
+          const movedToPc = wasCloud && !local.cloud && local.state === HOST_READY;
+          if ((local.cloud && local.state !== HOST_READY) || movedToPc) {
+            const state = movedToPc ? 'cloud-stopped' : local.state;
+            throw failureOf('local', state, { message: statusMessage(state) });
           }
         }
       }

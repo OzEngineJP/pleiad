@@ -318,6 +318,7 @@
       "changes": {
         "title": "Last organization",
         "scope": "These are the organization changes for this whole PC.",
+        "scopeRemote": "Record of memory organization across the whole host this bot is on.",
         "absent": "No entry",
         "before": "Before · {{text}}",
         "after": "After · {{text}}",
@@ -2676,7 +2677,6 @@
       "reportBody": "Describe the problematic response, which AI CLI produced it, and why it is concerning. Include only the excerpts you choose to share. Remove personal information, credentials, and private project data before submitting. Pleiad does not attach conversation content automatically.",
       "copied": "Copied",
       "more": "Message actions",
-      "sentAt": "Sent at {{time}}",
       "sourceFor": "Which agent received it",
       "sourceTitle": "What was sent to the agent",
       "editResend": "Edit and resend",
@@ -2691,7 +2691,28 @@
       "sentByConversation": "the AI in \"{{title}}\"",
       "sentByAnother": "an AI in another conversation",
       "openSender": "Open",
-      "openSenderTitle": "Open the conversation that sent it"
+      "openSenderTitle": "Open the conversation that sent it",
+      "copyLink": "Copy link",
+      "linkCopied": "Link copied",
+      "linkUnavailable": "Messages here can't be linked",
+      "reactMore": "More emoji",
+      "reactWith": "React with {{emoji}}",
+      "replyQuote": "Quote and reply"
+    },
+    "refs": {
+      "deleted": "The original post was deleted",
+      "noAccess": "You don't have access to this message",
+      "otherPleiad": "A message in another Pleiad",
+      "elsewhere": "A message in another workspace",
+      "far": "Open the message in {{place}}",
+      "openExternal": "Open in your browser",
+      "readMore": "Read more",
+      "removePreview": "Remove preview",
+      "open": "Go to {{name}}'s message ({{place}})",
+      "images": "{{count}} images",
+      "image": "Image",
+      "thread": "Thread in {{channel}}",
+      "you": "You"
     },
     "resend": {
       "group": "Editing",

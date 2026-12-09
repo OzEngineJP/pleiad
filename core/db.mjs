@@ -744,6 +744,15 @@ export function todoTable(db) {
         prepared(db, 'DELETE FROM todo_scopes WHERE scope_kind = ? AND scope_id = ?').run(kind, id);
       });
     },
+    /** bot の持ち主と、その bot のスレッドの持ち主（`${botId}:${threadId}`）をまとめて消す。会話の持ち主は触らない */
+    removeBot(botId) {
+      const prefix = `${botId}:`;
+      transaction(db, () => {
+        for (const table of ['todos', 'todo_scopes']) {
+          prepared(db, `DELETE FROM ${table} WHERE (scope_kind = 'bot' AND scope_id = ?) OR (scope_kind = 'thread' AND substr(scope_id, 1, length(?)) = ?)`).run(botId, prefix, prefix);
+        }
+      });
+    },
     /** 委譲（taskId）を結んだ項目のある持ち主。thread の一覧も含む（会話ごとではない） */
     linkedScopes() {
       return prepared(db, "SELECT DISTINCT scope_kind AS kind, scope_id AS id FROM todos WHERE json_extract(external, '$.taskId') IS NOT NULL").all();

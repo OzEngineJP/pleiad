@@ -234,6 +234,8 @@ async function workspaceSwitchTests(t) {
     await second;
     release();
     await first;
+    t.ok('切り替えの世代は起動の時刻から数える（ホストを起動し直しても 0 から数え直して、画面の覚えている世代より小さくならない）',
+      raced[0].switchId > Date.now() - 24 * 60 * 60 * 1000, String(raced[0]?.switchId));
     t.ok('素早く 2 回切り替えたら、先の切り替えが後から返っても知らせは最後の 1 回だけ（古い答えで上書きしない）',
       raced.length === 1 && raced[0].tenantId === beta.tenantId && typeof raced[0].switchId === 'number'
       && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === beta.tenantId);
@@ -273,6 +275,35 @@ async function workspaceSwitchTests(t) {
       await code(pages.run('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '' })) === 'FORBIDDEN');
     await pages.run('selectWorkspace', { id: beta.tenantId });
     t.ok('メンバーの所に戻すと structure の印は消える', !('structure' in await pages.run('capabilities', {})));
+
+    // 先の切り替えが選びを書いて範囲を読んでいる間に、後の切り替えが始まって失敗したら、どちらの選びも残さず、先の前の選びへ戻す
+    {
+      let releaseFirst;
+      const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+      let reachFirst;
+      const firstReached = new Promise(resolve => { reachFirst = resolve; });
+      let heldFirst = false;
+      const chainSession = { status: session.status, client: { request: async (method, requestPath, options) => {
+        if (!heldFirst && requestPath === `/v1/tenants/${guest.tenantId}/workspace`) { heldFirst = true; reachFirst(); await firstGate; }
+        return session.client.request(method, requestPath, options);
+      } } };
+      const chained = [];
+      const chainPages = createPlusWorkspacePages({ session: chainSession, selection: createWorkspaceSelection({ file }),
+        lastConversation: id => last.get(id), onSwitch: switched => chained.push(switched) });
+      const before = JSON.parse(fs.readFileSync(file, 'utf8')).tenantId;
+      const firstSwitch = chainPages.run('selectWorkspace', { id: guest.tenantId });
+      await firstReached;
+      failing.add(`/v1/tenants/${acme.tenantId}/workspace`);
+      const lastSwitch = code(chainPages.run('selectWorkspace', { id: acme.tenantId }));
+      t.ok('後の切り替えが失敗したら誤りを返す', await lastSwitch === 'UNAVAILABLE');
+      failing.clear();
+      releaseFirst();
+      await firstSwitch.catch(() => null);
+      t.ok('先の切り替えの選びも残さず、先の前の選びへ戻り、切り替えの知らせも出ない',
+        JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === before && chained.length === 0
+        && (await chainPages.run('workspaces', {})).current === before,
+        JSON.stringify({ before, now: JSON.parse(fs.readFileSync(file, 'utf8')).tenantId, chained }));
+    }
 
     // 切り替えられないとき: 元の所のまま（保管も戻る）
     failing.add(`/v1/tenants/${acme.tenantId}/workspace`);

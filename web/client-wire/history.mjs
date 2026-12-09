@@ -10,7 +10,7 @@ import { createMainSessionRouting } from '../session-stream.mjs';
 import { createOperationNotices } from '../client-overlays.mjs';
 import { createConnectorLogin } from '../ui/data/connector-login.mjs';
 import { app } from '../client-app.mjs';
-import { installCodeCopy, installFoldControls, mountMermaid } from '../generated/react.mjs';
+import { installCodeCopy, installFoldControls, installMessageRefs, mountMermaid } from '../generated/react.mjs';
 import { installMarkdownMermaid } from '../md-mermaid-browser.mjs';
 import { t } from '../i18n.mjs';
 
@@ -20,6 +20,7 @@ Object.assign(app, { followBottom, connectorsLoginEvent, connectorsFailure });
 export function wireHistory() {
   installCodeCopy();
   installFoldControls();
+  installMessageRefs();
   installMarkdownMermaid(t, mountMermaid);
   /**
    * 操作の失敗・知らせは会話の流れに入れない。会話の中の出来事の行（sys）は、その会話のターンの失敗・履歴を読めない・

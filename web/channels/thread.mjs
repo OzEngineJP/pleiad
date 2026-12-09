@@ -1248,15 +1248,17 @@ export function createThread(host) {
     const more = postTool(node, 'more') ?? null;
     // 原文は、このスレッド（DM）で bot が受けた人の投稿だけ
     const received = p.author?.kind === 'human' && (S.channel?.kind === 'dm' || Object.keys(S.thread?.sessions ?? {}).length > 0);
-    const { items, title } = postMenu({
+    const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
+    const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
-      copyButton: postTool(node, 'copy') ?? null,
+      copyButton: postTool(node, 'copy') ?? null, channelId: S.channelId,
+      pick: (emoji) => react(p, emoji, true, had(emoji)),
       // 「この投稿に返信」: タッチは道具の列が ⋯ だけなので、ここが入口（広い画面でも同じ項目を置く）
       reply: threadReadOnly() || S.channel?.archivedAt ? null : () => selectAnswerTarget(p, more ?? anchor),
       replyLabel: t('channels:thread.replyToPost'),
       react: () => {
         const at = postTool(node, 'add') ?? anchor;
-        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human')) });
+        openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, had(emoji)) });
       },
       source: received ? () => showSource(p, more ?? anchor) : null,
       // ここから分岐: 根からこの投稿までを写した新しいスレッド（bot の会話もこの手前で分ける）
@@ -1269,7 +1271,7 @@ export function createThread(host) {
     host.showChannelMenu({ x, y, alignRight }, items, title, more ?? anchor, () => {
       more?.setAttribute('aria-expanded', 'false');
       node?.classList.remove('menu-open');
-    });
+    }, { ...opts, reveal: node });
   }
   // ---------------------------------------------------------------- 送り直し（Chats と同じ「編集中」の入力欄。web/composer/edit-mode.mjs）
   const resendId = () => `rs-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -1430,7 +1432,7 @@ export function createThread(host) {
     for (const { anchor, entries } of rows) {
       const node = postElement(anchor.id);
       if (!node) continue;
-      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (threadId) => host.navigate({ kind: 'channel', id: S.channelId, threadId }), undefined, host.projectTool.tips);
+      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (threadId) => host.navigate({ kind: 'channel', id: S.channelId, threadId }), undefined, host.projectTool.branchRow);
       row.classList.add('th-branch');
       node.after(row);
       row.layout();

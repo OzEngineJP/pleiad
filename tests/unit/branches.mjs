@@ -58,20 +58,22 @@ export default async function (t) {
   const activityTip = new N('span'); activityTip.classList.add('activity-tip'); activityTip.offsetTop = 36; active.append(activityTip);
   const thread = { firstElementChild: spine, lastElementChild: active, children: [spine, active],
     classList: { contains: () => false }, querySelectorAll: () => { throw Error('spine layout should not scan every descendant'); } };
-  layoutBranchSpine(thread);
-  const firstPath = spine.firstChild;
-  t.ok('稼働表示の節の点の中心で筋を終える（はみ出さない）', firstPath.getAttribute('d').endsWith('20,116'), firstPath.getAttribute('d'));
-  layoutBranchSpine(thread);
-  t.ok('位置が変わらなければ筋を描き直さない', spine.firstChild === firstPath);
+  // 描く口（実画面は historyBodies.spine）に渡る線の並びを受ける
+  const drawn = [];
+  const paint = (svg, segments) => { if (svg === spine) drawn.push(segments); };
+  layoutBranchSpine(thread, paint);
+  t.ok('稼働表示の節の点の中心で筋を終える（はみ出さない）', drawn[0]?.[0]?.endsWith('20,116'), drawn[0]?.[0]);
+  layoutBranchSpine(thread, paint);
+  t.ok('位置が変わらなければ筋を描き直さない', drawn.length === 1);
   active.offsetTop = 120;
-  layoutBranchSpine(thread);
-  t.ok('稼働表示が動いたら筋の終端を更新する', spine.firstChild !== firstPath && spine.firstChild.getAttribute('d').endsWith('20,136'));
+  layoutBranchSpine(thread, paint);
+  t.ok('稼働表示が動いたら筋の終端を更新する', drawn.length === 2 && drawn[1][0].endsWith('20,136'));
   // 枝の無い会話でも、親の会話へ戻る行があれば筋をその前後で区切る
   const back = new N('div'); back.classList.add('branch-row'); back.offsetTop = 40; back.clientWidth = 300;
   let laidOut = 0; back.layout = () => { laidOut++; };
   thread.children = [spine, back, active]; active.offsetTop = 300;
-  layoutBranchSpine(thread);
-  t.ok('枝の無い会話でも戻る行の前後で筋を区切る', laidOut === 1 && spine.children.length === 2);
+  layoutBranchSpine(thread, paint);
+  t.ok('枝の無い会話でも戻る行の前後で筋を区切る', laidOut === 1 && drawn.at(-1).length === 2);
 
   // ---- head / tail を印を付ける発言の添字にまとめる。同じ発言に集まれば 1 つの .jx
   const nk = nodeKeys(new Map([[3, [{ id: "a" }]], ["head", [{ id: "b" }]], ["tail", [{ id: "c" }]], [0, [{ id: "d" }]]]), 6);

@@ -36,8 +36,18 @@ function svg(name) {
 }
 
 const collapse = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+/** 発言へのリンクの部品（引用カード・行き先の名前。web/ui/history/MessageRefs.tsx が描く）。本文の字ではないので、探さない・印を付けない */
+const REF_CARDS = '.msg-refs';
+const REF_PARTS = `${REF_CARDS},msg-ref-name`;
 /** 検索・抜粋に使わない文字（コピーのボタンなど） */
-const usable = (node) => !node.parentElement?.closest('button,summary,.code-copy');
+const usable = (node) => !node.parentElement?.closest(`button,summary,.code-copy,${REF_PARTS}`);
+/** 要素の字（textContent と同じ並び）。引用カードの字は入れない */
+const bodyText = (target) => {
+  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+  let text = '';
+  while (walker.nextNode()) if (!walker.currentNode.parentElement?.closest(REF_CARDS)) text += walker.currentNode.nodeValue;
+  return text;
+};
 
 /**
  * @param {{ thread:HTMLElement|(() => HTMLElement|null), log:HTMLElement, nav:object, preview:object, narrow:MediaQueryList, button?:HTMLElement, entriesOf?:Function, openSheet:Function }} o
@@ -169,7 +179,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     return nodes;
   };
   /** 項目の本文（畳んだ 1 行）。作り直すまで覚える（一覧の描き直しのたびに全文を読まない） */
-  const entryText = (entry) => (entry.text ??= collapse(targets(entry).map((x) => x.textContent).join(' ')));
+  const entryText = (entry) => (entry.text ??= collapse(targets(entry).map(bodyText).join(' ')));
 
   // ---- 検索
   function clearMarks() {

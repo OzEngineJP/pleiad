@@ -1,9 +1,14 @@
 import { t, lang as uiLang } from '../i18n.mjs';
 import { tailInfo, penGlyph } from '../resend-band.mjs';
-import { messageMenuPlan, CHILD_MENU, copyToClipboard, reportAiContent, hoverless, setupMessageMenu, announce, writeClipboard } from '../message-actions.mjs';
+import { messageMenuPlan, CHILD_MENU, copyToClipboard, reportAiContent, setupMessageMenu, announce, writeClipboard,
+  messageMenuTitle, menuAsSheet } from '../message-actions.mjs';
+import { messageLink, copyMessageLink } from '../message-refs.mjs';
 import { ATTACHMENT_LINE, normalizeAttachmentPath, attachmentLine } from '../timeline.mjs';
 import { randomId, el } from '../dom.mjs';
 import { notify } from '../file-actions.mjs';
+
+// 「引用して返信」で入力欄に入れる、発言の頭の字数（長い返答は … で切る）
+const QUOTE_CHARS = 280;
 
 export function createMessageEditing(ports) {
   async function resendFrom(m, edit) {
@@ -41,9 +46,16 @@ export function createMessageEditing(ports) {
     const target = kind === 'ai' && !part ? ports.forkAtReplyEnd(m) : (m.dataset.uuid ? m : null);
     const canFork = Boolean(target) && ports.capsOf(ports.activeBackendId()).fork !== false;
     const command = kind === 'cmd' ? m.shellCommand?.() : null;
-    const plan = messageMenuPlan({ kind, part, canFork, shell: Boolean(command), source: kind === 'user', editable: Boolean(m.dataset.uuid), ...(m.closest('#workBody') ? CHILD_MENU : {}) });
+    const child = Boolean(m.closest('#workBody'));
+    // 子の会話（作業のダイアログ）の行は data-uuid を持たず、この会話の入力欄とも別なので、引用は置かずリンクは無効
+    const linkTarget = !child && m.dataset.uuid ? { sessionId: ports.current, uuid: m.dataset.uuid } : null;
+    const link = linkTarget ? messageLink(linkTarget) : null;
+    const plan = messageMenuPlan({ kind, part, canFork, shell: Boolean(command), source: kind === 'user', editable: Boolean(m.dataset.uuid),
+      link: true, reply: child ? '' : t('chat.message.replyQuote'), ...(child ? CHILD_MENU : {}) });
     const busy = ports.busy || Boolean(ports.retiredHere());
     const run = {
+      reply: () => quoteToComposer(ports.messageCopyText(m)),
+      linkCopy: () => copyMessageLink(linkTarget),
       copy: () => copyToClipboard(ports.messageCopyText(m), owner.querySelector(':scope > .who .who-copy')),
       toComposer: () => ports.copyShellToComposer(command),
       fork: () => ports.forkFrom(target, { pending: more }),
@@ -53,12 +65,17 @@ export function createMessageEditing(ports) {
         opener: more }),
       report: reportAiContent,
     };
-    const items = plan.map(p => (p.sep ? { sep: true } : { label: p.label, icon: p.icon, disabled: busy &&['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key] }));
-    // ホバーが無い端末は、時刻を出す手段が押すことしか無いので、メニューの先頭に置く
+    // 会話の発言には絵文字を付ける先が無いので、頭の絵文字の列は置かない（Channels の投稿だけ）
+    const items = plan.map(p => {
+      if (p.sep) return { sep: true };
+      const row = { label: p.label, icon: p.icon, disabled: busy && ['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key], ...(p.confirm ? { confirm: true } : {}) };
+      if (p.key === 'linkCopy' && !link) Object.assign(row, { disabled: true, title: t('chat.message.linkUnavailable') });
+      return row;
+    });
+    // シート・タッチは「時刻 · 送った人」（時刻を出す手段が押すことしか無いので）。マウスの浮きメニューは見出しなし（今のまま）
     const when = m.querySelector(':scope > .who .when')?.textContent ?? '';
-    const title = hoverless() && when
-      ? (user ? t('chat.message.sentAt', { time: when }) : `${when} · ${m.querySelector(':scope > .who > span:not(.row-be):not(.when)')?.textContent ?? ''}`)
-      : undefined;
+    const name = user ? t('chat.message.you') : (head ?? m).querySelector(':scope > .who > span:not(.row-be):not(.when)')?.textContent ?? '';
+    const title = messageMenuTitle({ time: when, name, pointer: undefined });
     let x = at.x, y = at.y, alignRight = false;
     if (at.via || at.key || (!x && !y)) {
       const r = (more ?? m).getBoundingClientRect();
@@ -67,10 +84,23 @@ export function createMessageEditing(ports) {
     ports.closeMenu();
     owner.classList.add('menu-open');
     more?.setAttribute('aria-expanded', 'true');
-    ports.showMenu(x, y, items, title, { alignRight, opener: more, onClose: () => {
+    // シートに隠れるなら、押した発言を上へ送る（reveal）
+    ports.showMenu(x, y, items, title, { alignRight, opener: more, sheet: menuAsSheet(), reveal: owner, className: 'msg-menu', onClose: () => {
       owner.classList.remove('menu-open');
       more?.setAttribute('aria-expanded', 'false');
     } });
+  }
+
+  /** 「引用して返信」: 発言の頭を Markdown の引用（> ）にして入力欄の終わりへ足す（「入力欄に写す」と同じ足し方） */
+  function quoteToComposer(text) {
+    const flat = String(text ?? '').trim();
+    const head = flat.length > QUOTE_CHARS ? `${flat.slice(0, QUOTE_CHARS).trimEnd()}…` : flat;
+    if (!head) return;
+    const quote = `${head.split(/\r?\n/).map(line => `> ${line}`.trimEnd()).join('\n')}\n\n`;
+    const prompt = ports.$('prompt');
+    ports.composerEditor.append(prompt.value && !prompt.value.endsWith('\n') ? `\n${quote}` : quote);
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    prompt.focus();
   }
 
   /** 送り直す発言の後ろの行（送り直すと消える範囲） */

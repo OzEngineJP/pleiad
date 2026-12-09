@@ -223,6 +223,52 @@ export default async function (t) {
     await action.onStart();
     t.ok('only starting wakes that cloud once', wakes.length === 1 && wakes[0] === 'cloud-x');
   }
+
+  // ---- 4d. 「起動する」を押して起きたら、開こうとした会話をそのまま開く。起きなかったら理由を出し、待つ間に別の会話へ移っていたら引き戻さない
+  {
+    const make = ({ woke, resolveAfterWake }) => {
+      const messages = [];
+      let awake = false;
+      const prepared = [];
+      const state = { current: null, sessions: [], busy: false, loadingSession: null };
+      const selection = createMainConversationSelection({
+        state,
+        html: { t: (key, args) => (args ? `${key}:${args.error}` : key) },
+        sys(text, options = {}) { messages.push({ text, action: options.action ?? null }); return {}; },
+        resolveConversationTarget: () => (awake && resolveAfterWake ? { kind: 'unknown' } : { kind: 'unavailable', state: 'cloud-stopped', hostId: 'cloud-x' }),
+        hostStatusMessage: s => `status-${s}`,
+        wakeHost: () => { awake = true; return Promise.resolve(woke); },
+        prepareHost: async hostId => { prepared.push(hostId); },
+        $: () => ({ open: false, close() {} }),
+        currentHostId: () => 'cloud-x',
+      });
+      return { messages, selection, state, prepared };
+    };
+    {
+      const { messages, selection, prepared } = make({ woke: true, resolveAfterWake: true });
+      await selection.openConversation('s-cloud', { hostId: 'cloud-x' });
+      const before = prepared.length;
+      await messages[0].action.onStart();
+      t.ok('起こした後は、口が使えるまで待ってから、開こうとした会話をもう一度開く',
+        prepared.length === before + 2 && messages.length === 2 && messages[1].text.startsWith('chat.sys.historyFailed'), JSON.stringify(messages.map(m => m.text)));
+    }
+    {
+      const { messages, selection, prepared } = make({ woke: false, resolveAfterWake: false });
+      await selection.openConversation('s-cloud', { hostId: 'cloud-x' });
+      const before = prepared.length;
+      await messages[0].action.onStart();
+      t.ok('起こせなかったときは、開き直さず止まったままの理由を出す',
+        prepared.length === before && messages.length === 2 && messages[1].text === 'chat.sys.historyFailed:status-cloud-stopped', JSON.stringify(messages.map(m => m.text)));
+    }
+    {
+      const { messages, selection, state, prepared } = make({ woke: true, resolveAfterWake: true });
+      await selection.openConversation('s-cloud', { hostId: 'cloud-x' });
+      state.current = 'other-session';
+      const before = prepared.length;
+      await messages[0].action.onStart();
+      t.ok('起こす間に別の会話へ移っていたら、その会話へ引き戻さない', messages.length === 1 && prepared.length === before + 1, JSON.stringify(messages.map(m => m.text)));
+    }
+  }
   // ---- 5. 古い会話リンクの解決（?open=&host=・#pleiad/hosts/...・通知・届かない時）
   {
     const linkHost = {

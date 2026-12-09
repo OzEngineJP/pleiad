@@ -297,6 +297,17 @@ function createRemoteHosts(deps) {
     const settings = readRemoteSettings(remoteDir);
     const deadline = Date.now() + CLOUD_OPEN_LIMIT_MS;
     let wakes = 0;
+    // 覚えていた cloudHostId が古い（クラウドが作り直された）ときに、別のクラウドを起こしてしまわない。
+    // 一覧にクラウドの行があるのに、この hostId がその中に無ければ、起こさずに止める（一覧が読めない・空なら今までどおり進む）
+    if (wake && workerRequest) {
+      let rows = null;
+      try { rows = (await workerRequest('plus-hosts', { fresh: true }))?.hosts; } catch {}
+      const clouds = (Array.isArray(rows) ? rows : []).filter(h => h?.kind === 'cloud');
+      if (clouds.length && !clouds.some(h => h.hostId === hostId)) {
+        rememberCloudHostId(rows);
+        throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
+      }
+    }
     let cloud = await inspectCloud({ fresh: true });
     while (cloud?.visible) {
       const { nextCloudAction } = await cloudDesktop();
@@ -338,7 +349,10 @@ function createRemoteHosts(deps) {
 
   /** Plus のホストの一覧から、クラウドのホストの ID を覚える（起こさない） */
   function rememberCloudHostId(hosts) {
-    const cloud = (Array.isArray(hosts) ? hosts : []).find(h => h?.kind === 'cloud' && HOST_ID.test(h?.hostId ?? ''));
+    const clouds = (Array.isArray(hosts) ? hosts : []).filter(h => h?.kind === 'cloud' && HOST_ID.test(h?.hostId ?? ''));
+    // 設定に覚えた ID が一覧にまだあればそれを使い、無ければ（作り直された）一覧の先頭に更新する
+    const saved = readRemoteSettings(remoteDir).cloudHostId;
+    const cloud = clouds.find(h => h.hostId === saved) ?? clouds[0];
     if (cloud) knownCloudHostId = cloud.hostId;
     return knownCloudHostId;
   }
@@ -348,8 +362,20 @@ function createRemoteHosts(deps) {
     return readRemoteSettings(remoteDir).cloudHostId ?? knownCloudHostId;
   }
 
+  /** 起こして開く処理の最中のもの（hostId ごと）。同じホストへの重なった起こしは、同じ 1 回を待たせる */
+  const wakeFlights = new Map();
+
   /** この hostId がクラウドのホストなら、必要な起こす・許可を済ませてから true。違えば false */
-  async function ensureCloudHost(hostId, { wake = false } = {}) {
+  function ensureCloudHost(hostId, { wake = false } = {}) {
+    if (!wake) return ensureCloudHostOnce(hostId, { wake });
+    const running = wakeFlights.get(hostId);
+    if (running) return running;
+    const flight = ensureCloudHostOnce(hostId, { wake }).finally(() => { if (wakeFlights.get(hostId) === flight) wakeFlights.delete(hostId); });
+    wakeFlights.set(hostId, flight);
+    return flight;
+  }
+
+  async function ensureCloudHostOnce(hostId, { wake = false } = {}) {
     let cloudId = cloudHostIdNow();
     if (!cloudId && workerRequest) {
       // まだ覚えていない: 一覧を読むだけ（GET）で確かめる。起こさない
