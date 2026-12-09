@@ -26,8 +26,8 @@ export const DATA_WRITES = [
     { name: 'status-renames.json', limit: 'STATUS_RENAME_MAX=200 件・STATUS_RENAME_RETENTION_MS=90 日（書くとき・読むときに古いものを落とす）', reason: '状態グループの人の改名・削除の記録。改名の時に届かなかったホストの旧名を、画面が直すために読む。statuses.json に混ぜると古い版が「状態の名前」として読むので別のファイルにした' },
     { name: 'prefs.broken-<時刻>.json / statuses.broken-<時刻>.json / statuses.workspaces.broken-<時刻>.json', limit: 'MAX_BROKEN=5（壊れたファイルを書く前に名前を変えて残す。超えたら古い物から消す）', reason: '壊れた設定ファイルを消さずに残す（調べる・手で戻すため。context-mcp-was.json と同じ決まり）。書き換えない' },
   ] },
-  { file: 'core/atomic-file.mjs', sites: 3, targets: [
-    { name: '(呼び出し側の書き込み先)', limit: '呼び出し側の許可に従う（writeAtomic・writeAtomicChunks は共通の土台）', reason: '一時ファイルに書いてから置き換える共通の部品。自分では書き先を決めない' },
+  { file: 'core/atomic-file.mjs', sites: 2, targets: [
+    { name: '(呼び出し側の書き込み先)', limit: '呼び出し側の許可に従う（writeAtomic は共通の土台）', reason: '一時ファイルに書いてから置き換える共通の部品。自分では書き先を決めない' },
   ] },
   { file: 'core/pleiad-account.mjs', sites: 1, targets: [
     { name: 'skills/.account/<名前>.json（アカウントの層の状態）/ skills-host/.state/<名前>.json（この PC の層の状態）', limit: 'STATE_LIMIT_BYTES=256KB（超えたファイルは読まない）。名前は skills・instructions の 2 つだけ', reason: 'Pleiad の Skills と指示の、アカウントの層とこの PC の層の選び（入れる・渡す場所・指示の項目）。ユーザーが数十個作る程度で、変更のたびに丸ごと書く' },
