@@ -49,6 +49,25 @@ function conversationIndexSaved(id, json) {
 
 /** 引き継ぎの文（HISTORY）が指す、履歴の写しのファイル（会話ごとに 1 つ。次の引き継ぎで書き直す） */
 const handoffPath = id => path.join(store.dataDir, `handoff-${crypto.createHash("sha256").update(id).digest("hex")}.json`);
+const HANDOFF_FILE = /^handoff-([0-9a-f]{64})\.json$/;
+const handoffHash = id => crypto.createHash("sha256").update(id).digest("hex");
+
+/**
+ * 使い終わった引き継ぎの写しを片付ける。残すのは、会話がまだネイティブの会話を持たず
+ * （送り直しでこの写しを使う）ものだけ。どの会話の写しとも分からないものは、もうどの会話からも指せないので外す。
+ */
+async function cleanupHandoffFiles(entries) {
+  let names;
+  try { names = await fs.readdir(store.dataDir); } catch { return; }
+  const owners = new Map(Object.keys(entries).map(id => [handoffHash(id), id]));
+  await Promise.all(names.map(async name => {
+    const match = HANDOFF_FILE.exec(name);
+    if (!match) return;
+    const owner = owners.get(match[1]);
+    if (owner && !entries[owner]?.nativeId) return;
+    await fs.rm(path.join(store.dataDir, name), { force: true }).catch(() => {});
+  }));
+}
 
 function sessionFilePath(id) {
   const safe = String(id).replace(/[^A-Za-z0-9._-]/g, "_");
@@ -111,6 +130,7 @@ async function all() {
       table.save(upserts);
       for (const [id, json] of upserts) indexSaved.set(id, json);
     }
+    await cleanupHandoffFiles(records);
     return records;
   })();
   return loading;
@@ -1406,6 +1426,7 @@ export function wrapBackend(native) {
     let checkpoint = Promise.resolve();
     let pendingDeliveryId = null;
     let pendingRebuildComplete = null;
+    let handoffRef = null;
     const reportRebuild = (info) => Promise.resolve(args.onContextRebuild?.(info)).catch(() => {});
     const promptDelivered = nativeMessageId => {
       if (typeof nativeMessageId === 'string' && !r.nativeId) { pendingDeliveryId = nativeMessageId; return; }
@@ -1432,6 +1453,7 @@ export function wrapBackend(native) {
           const built = buildRebuildPackage({ messages: classifySystemMessages(messages), presents, taskNotices, ref, locale: args.locale, bot: Boolean(sessionMeta?.bot) });
           context = built.context;
           await fs.writeFile(ref, transcript);
+          handoffRef = ref;
           // 組み立てが済んだだけでは区切りにしない。新しい会話を採用（session イベント）したときに complete を残す
           // （ターンの開始に失敗しても印が残るので、次の送信で重複せずにやり直せる）
           pendingRebuildComplete = { kind, phase: 'complete', stats: built.stats, ref,
@@ -1457,6 +1479,7 @@ export function wrapBackend(native) {
       if (!r.nativeId) {
         if (context === null) {
           await fs.writeFile(ref, transcript);
+          handoffRef = ref;
           context = transcript.length <= 60000 ? transcript : JSON.stringify({
             partial: true,
             instructionsPreview: messages.filter(m => m.role === "user").map(m => m.text).join("\n").slice(0, 20000),
@@ -1567,6 +1590,11 @@ export function wrapBackend(native) {
       }
       r._dirty = true;
       await save();
+      // 引き継ぎの写しは、新しいネイティブの会話へ採用が進んだターンが成功した時点で要らなくなる。
+      // 失敗したターンでは残し、次の送り直しが同じ写しを使えるようにする（消せなくてもターンは失敗にしない）。
+      if (!turnFailed && handoffRef && r.nativeId && r.nativeId !== before.nativeId) {
+        await fs.rm(handoffRef, { force: true }).catch(() => {});
+      }
     }
   };
   return wrapped;

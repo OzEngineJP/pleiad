@@ -70,7 +70,7 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/conversations.mjs', sites: 4, targets: [
     { name: 'conversations/<id>.json', limit: '会話の長さ（発言の数）', reason: '会話の本文。変更のたびに 1 会話分を丸ごと書く。索引（conversations）は行にした。本文を行へ移すのは別の作業', unbounded: true },
-    { name: 'handoff-<sha256>.json', limit: '会話の長さ（ターンの始まりごとに全文の写しを書き直す）', reason: '引き継ぎで読ませる全文の写し。会話ごとに 1 ファイル', unbounded: true },
+    { name: 'handoff-<sha256>.json', limit: '会話の長さ（送り直しに必要な間だけ。成功したターンの後と起動時の片付けで消す）', reason: '引き継ぎで読ませる全文の写し。新しいネイティブの会話ができたら消す一時ファイル', unbounded: true },
   ] },
   { file: 'core/history.mjs', sites: 4, targets: [
     { name: 'presents/<sessionId>.jsonl', limit: '提示物の件数（1 件は MAX_INLINE_BYTES=8MiB まで）', reason: '追記が主で、全体の書き換えは巻き戻し・添付の固定・分岐した子への写し（seedPresents）のときだけ。1 会話 1 ファイル', unbounded: true },
