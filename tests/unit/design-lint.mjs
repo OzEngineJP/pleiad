@@ -8,7 +8,7 @@
 import path from "node:path";
 import { existsSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { FONT_ROOTS, FONT_PAGES, isFontSource, lint, lintFonts, selftest, readFiles } from "../lint-design.mjs";
+import { FONT_ROOTS, FONT_PAGES, isFontSource, lint, lintFonts, selftest, readFiles, motionCounts, motionFiles, checkMotion } from "../lint-design.mjs";
 
 export const name = "design-lint";
 export const title = "web/ の CSS がデザインの規則を守っている";
@@ -54,4 +54,12 @@ export default function (t) {
   for (const v of violations.slice(0, 30)) t.note(`${path.relative(ROOT, v.file)}:${v.line}  [${v.rule}]  ${v.message}`);
   t.ok("UI が既定の書体を使う（例外はコード表示と機械の文字列）", violations.length === 0, `${violations.length} 件`);
   t.ok("書体の許可一覧に、使われなくなった項目が無い", unused.length === 0, unused.join(", "));
+
+  // 動きの直書き（Issue #184 段 2）。ファイルごとの件数が基準を超えない（減ったら --update-motion-baseline で下げる）
+  const counts = motionCounts(readFiles(motionFiles()));
+  const motion = checkMotion(counts);
+  for (const f of motion.fail) t.note(f);
+  for (const r of motion.reduced) t.note(`減った ${r}（node tests/lint-design.mjs --update-motion-baseline で基準を下げる）`);
+  t.ok("CSS の長さと曲線の直書きが基準より増えていない", motion.fail.length === 0, `${Object.values(counts).reduce((a, b) => a + b, 0)} 件`);
+  t.ok("web/pages の CSS も動きの検査の対象にある", motionFiles().some((f) => /web[\\/]pages[\\/]content\.css$/.test(f)));
 }
