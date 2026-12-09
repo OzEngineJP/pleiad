@@ -1,4 +1,5 @@
 import { createPortal, flushSync } from 'react-dom';
+import { hide as hideMotion, show as showMotion } from '../../motion.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import type { SurfaceRoot } from '../components/MessageOverlays';
@@ -17,6 +18,7 @@ export function mountMarkdownToolbar(root: SurfaceRoot, target: HTMLElement, pro
   let input: HTMLInputElement | null = null;
   let marks: ReadonlySet<string> = new Set();
   let link: LinkEditor | null = null;
+  let shown = false;
 
   function render() {
     flushSync(() => root.render(createPortal(
@@ -42,14 +44,19 @@ export function mountMarkdownToolbar(root: SurfaceRoot, target: HTMLElement, pro
   }
 
   return {
-    hide() { if (toolbar) toolbar.hidden = true; },
+    hide() {
+      if (!toolbar || !shown) return;
+      shown = false;
+      void hideMotion(toolbar, { kind: 'fast' });
+    },
     editingLink: () => link !== null,
     openLink(next: LinkEditor) { link = next; render(); input?.focus(); },
     show(next: ReadonlySet<string>, range: DOMRect) {
       marks = next;
       render();
       if (!toolbar) return;
-      toolbar.hidden = false;
+      // 選びなおすたびに出し直さない（出ていないときだけ、現れる動きを付ける）
+      if (!shown) { shown = true; void showMotion(toolbar, { kind: 'fast' }); }
       const host = target.getBoundingClientRect();
       const width = toolbar.offsetWidth;
       toolbar.style.left = `${Math.max(4, Math.min(range.left - host.left + range.width / 2 - width / 2, host.width - width - 4))}px`;

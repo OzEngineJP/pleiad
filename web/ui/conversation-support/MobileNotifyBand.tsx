@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { t } from '../../i18n.mjs';
+import { hide, show } from '../../motion.mjs';
 import { Button } from '../components/Button';
 import type { SurfaceRoot } from '../components/MessageOverlays';
 
@@ -23,14 +24,21 @@ function MobileNotifyBand({ onEnable, onLater }: BandActions) {
 
 export function createMobileNotifyBand(host: HTMLElement, createRoot: (host: HTMLElement) => SurfaceRoot) {
   let root: SurfaceRoot | undefined;
+  let version = 0;
+  let visible = false;
+  const clear = () => flushSync(() => root?.render(null));
   return (actions: BandActions | null) => {
+    const mine = ++version;
     if (actions) {
       const view = root ??= createRoot(host);
       flushSync(() => view.render(<MobileNotifyBand {...actions} />));
-      host.hidden = false;
+      if (!visible) { visible = true; void show(host); } // 呼ばれるたびに出し直さない
     } else {
-      host.hidden = true;
-      flushSync(() => root?.render(null));
+      visible = false;
+      const done = hide(host);
+      // 動かさずに隠れたときはその場で、薄くなる間は終わってから中身を片付ける（途中で出し直されたら片付けない）
+      if (host.hidden) clear();
+      else void done.then(() => { if (mine === version) clear(); });
     }
   };
 }

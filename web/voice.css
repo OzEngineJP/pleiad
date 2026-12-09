@@ -6,6 +6,7 @@
 .vc-host{position:relative}
 
 /* ---- 頭の通話ボタン: 通話していないときは無彩色の電話。通話中は --fill-primary の塗りのピルに受話器を置くアイコンと経過時間（同じ要素が 240ms で替わる） ---- */
+.vc-slot{display:contents}
 .vc-call{display:inline-flex;align-items:center;justify-content:center;flex:none;height:30px;min-width:30px;padding:0;gap:0;border-radius:var(--r-pill);color:var(--ink-weak);background:transparent;white-space:nowrap;
   transition:background-color var(--dur) var(--ease-out),color var(--dur) var(--ease-out),padding var(--dur) var(--ease-out),gap var(--dur) var(--ease-out)}
 .vc-call:hover{background:var(--surface-2);color:var(--ink)}
@@ -149,7 +150,7 @@
 .vc-dl .btn{padding:1px 10px;font-size:var(--fs-xs)}
 .m.user .body.vc-body,.vc-queued .m.user .body{transition:background-color var(--dur) var(--ease-out)}
 .vc-queued .m.user .body{background:var(--surface-1)}
-.vc-jump{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:6;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 14px;border-radius:var(--r-pill);background:var(--surface-1);box-shadow:0 8px 28px var(--shadow);font-size:var(--fs-s);color:var(--ink);white-space:nowrap}
+.vc-jump{position:absolute;left:50%;bottom:10px;translate:-50% 0;z-index:6;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 14px;border-radius:var(--r-pill);background:var(--surface-1);box-shadow:0 8px 28px var(--shadow);font-size:var(--fs-s);color:var(--ink);white-space:nowrap}
 .vc-jump:hover{background:var(--surface-3)}
 .vc-jump[hidden]{display:none}
 
