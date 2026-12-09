@@ -67,7 +67,9 @@ function sameItem(a, b, refsChanged, attachmentsChanged) {
   return !(b.m.role === "assistant" && refsChanged(b.m.text));
 }
 
-const compactionOf = (entries) => new Map((entries ?? []).filter(e => ["complete", "failed"].includes(e?.phase)).map(e => [e.id, JSON.stringify(e)]));
+// 要約の本文は比べない（開く返答は本文を運ばず hasSummary の印だけ。ライブの通知は本文つき。区切りの形は同じ）。要約が有るかどうかだけ比べる
+const compactionOf = (entries) => new Map((entries ?? []).filter(e => ["complete", "failed"].includes(e?.phase))
+  .map(({ summary, hasSummary, ...rest }) => [rest.id, JSON.stringify({ ...rest, summary: Boolean(summary || hasSummary) })]));
 
 /**
  * 静かな読み直しで、今の画面の行を先頭から何項目まで残せるか。

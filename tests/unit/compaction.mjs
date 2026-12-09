@@ -4,7 +4,7 @@ import { createContextBases } from '../../core/context-bases.mjs';
 import { backend as claude, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
 import { normalizeSdkMessage, createClaudeCompactDiagnostic, claudeCompactionsFromHistory } from '../../core/backends/claude-normalize.mjs';
 import { codexContextWindow, codexCompactionEvent, codexCompactionsFromHistory, threadToMessages } from '../../core/backends/codex.mjs';
-import { mergeCompactionHistory, attachCompactSummaries } from '../../core/compaction-history.mjs';
+import { mergeCompactionHistory, attachCompactSummaries, withoutSummaries, summaryOf } from '../../core/compaction-history.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -93,6 +93,13 @@ export default async function (t) {
     && partiallyObserved.map(x => x.at).join() === '1000000,400000,1000000');
   t.ok('要約を付ける経路でも、実測時刻が一部だけの圧縮の順序を保つ',
     attachCompactSummaries([], partiallyObserved).map(x => x.nativeId).join() === 'c1,c2,c3');
+  const summarized = [{ id: 'a', phase: 'complete', at: 1, summary: 'S-a' }, { id: 'b', phase: 'complete', at: 2 }, { id: 'c', phase: 'failed', at: 3, summary: '' }];
+  const stripped = withoutSummaries(summarized);
+  t.ok('開く返答用: 要約を持つ区切りは本文を外して hasSummary の印だけ残し、持たない区切りは同じものを返す',
+    !('summary' in stripped[0]) && stripped[0].hasSummary === true && stripped[0].id === 'a' && stripped[0].at === 1
+    && stripped[1] === summarized[1] && stripped[2] === summarized[2] && summarized[0].summary === 'S-a');
+  t.ok('要約の本文は区切りの id で探す（無い・空の区切りは null）',
+    summaryOf(summarized, 'a') === 'S-a' && summaryOf(summarized, 'b') === null && summaryOf(summarized, 'c') === null && summaryOf(summarized, 'zzz') === null && summaryOf(undefined, 'a') === null);
   const withMissing = mergeCompactionHistory(boundaries, [
     { id: 'older', phase: 'complete', at: 0 }, { id: 'later', phase: 'failed', at: 2_000_000 },
   ]);

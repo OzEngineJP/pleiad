@@ -1,6 +1,7 @@
 import { contextMetrics } from '../../conversation-usage.mjs';
-import { Fragment, type MouseEvent } from 'react';
+import { Fragment, useEffect, useState, type MouseEvent, type SyntheticEvent } from 'react';
 import { fmt } from '../../i18n.mjs';
+import { fetchCompactionSummary } from '../../compaction-summary.mjs';
 import { t } from './history-text';
 import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
@@ -122,10 +123,42 @@ export function CompactionBoundary(props: Parameters<typeof CompactionBoundaryCo
   return <div className="m compaction-boundary"><CompactionBoundaryContents {...props} /></div>;
 }
 
-export function CompactionBoundaryContents({ entry, retry, open }: {
-  entry: { phase: 'complete' | 'failed'; trigger?: string; beforeTokens?: number; afterTokens?: number; reason?: string; summary?: string };
+type CompactionEntry = { id?: string; phase: 'complete' | 'failed'; trigger?: string; beforeTokens?: number; afterTokens?: number; reason?: string; summary?: string; hasSummary?: boolean };
+
+/**
+ * 「要約を表示」。本文を持つ区切り（ライブの通知・古い画面への返答）はそのまま出し、
+ * 印だけの区切り（hasSummary。開く返答は本文を運ばない）は、開かれたときに /compaction-summary から取る。待つ間は動くマークだけ（文字は出さない）
+ */
+function CompactionSummary({ entry, sessionId, open }: { entry: CompactionEntry; sessionId?: string; open?: boolean }) {
+  const lazy = !entry.summary && Boolean(entry.hasSummary && entry.id && sessionId);
+  const [wanted, setWanted] = useState(Boolean(open));
+  const [attempt, setAttempt] = useState(0);
+  const key = `${sessionId}\n${entry.id}`;
+  const [body, setBody] = useState<{ key: string; attempt: number; text: string | null } | null>(null);
+  useEffect(() => {
+    if (!lazy || !wanted) return;
+    let live = true;
+    fetchCompactionSummary(sessionId!, entry.id!).then(
+      (text: string) => { if (live) setBody({ key, attempt, text }); },
+      () => { if (live) setBody({ key, attempt, text: null }); });
+    return () => { live = false; };
+  }, [lazy, wanted, key, attempt, sessionId, entry.id]);
+  const current = body && body.key === key && body.attempt === attempt ? body : null;
+  return <details open={open} onToggle={lazy ? (event: SyntheticEvent<HTMLDetailsElement>) => setWanted(event.currentTarget.open) : undefined}>
+    <summary>{t('compaction.showSummary')}</summary>
+    {!lazy ? <div className="summary-body">{entry.summary}</div>
+      : !wanted ? null
+      : current?.text != null ? <div className="summary-body">{current.text}</div>
+      : current ? <div className="summary-body"><Button onClick={() => { setBody(null); setAttempt(attempt + 1); }}>{t('compaction.retry')}</Button></div>
+      : <div className="summary-body"><RunningMark /></div>}
+  </details>;
+}
+
+export function CompactionBoundaryContents({ entry, retry, open, sessionId }: {
+  entry: CompactionEntry;
   retry?: () => void;
   open?: boolean;
+  sessionId?: string;
 }) {
   const failed = entry.phase === 'failed';
   const tokens = (value: number) => `${Math.round(value / 1000)}k`;
@@ -138,9 +171,7 @@ export function CompactionBoundaryContents({ entry, retry, open }: {
       {failed && retry && <Button onClick={() => retry()}>{t('compaction.retry')}</Button>}
     </div>
     {failed && entry.reason && <small>{entry.reason}</small>}
-    {!failed && entry.summary && <details open={open}><summary>{t('compaction.showSummary')}</summary>
-      <div className="summary-body">{entry.summary}</div>
-    </details>}
+    {!failed && (entry.summary || entry.hasSummary) && <CompactionSummary entry={entry} sessionId={sessionId} open={open} />}
   </>;
 }
 

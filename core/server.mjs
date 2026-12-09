@@ -101,7 +101,7 @@ import { createCompactionScheduler, idleCompactionGuards } from './compaction-sc
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
-import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
+import { mergeCompactionHistory, attachCompactSummaries, withoutSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
 import { createSessionList, eventForDesktop, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
@@ -3845,6 +3845,35 @@ handleRequest = async (req, res) => {
       const headers = { 'content-type':'application/json; charset=utf-8', 'cache-control': waiting ? 'private, no-store' : 'private, max-age=31536000, immutable', 'x-content-type-options':'nosniff',
         'content-security-policy':"sandbox; default-src 'none'", vary:'Accept-Encoding' };
       // 数 MiB の文字列は縮むので、受け手が gzip を受けるなら縮めて返す（中継越しの画面に効く。core/bulk-replies.mjs と同じ）
+      if (/\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''))) { buf = await gzipAsync(buf, { level: 6 }); headers['content-encoding'] = 'gzip'; }
+      res.writeHead(200, { ...headers, 'content-length':buf.length });
+      return res.end(req.method === 'HEAD' ? undefined : buf);
+    }
+    // 圧縮の区切りの要約の本文を 1 件ずつ返す。loadSession は（lazySummary の頼みには）本文を運ばず（hasSummary の印だけ）、
+    // 画面は「要約を表示」を開いたときだけここから取る。区切りの id は loadSession の compactions[].id。
+    // 要約は記録に書かれた後に変わらないので、見つかった本文は長く覚えさせてよい（見つからない 404 は覚えさせない）。画面の外では実行されない形（nosniff・sandbox）で、文字のまま返す
+    if (url.pathname === '/compaction-summary') {
+      const sessionId = url.searchParams.get('sessionId'), id = url.searchParams.get('id');
+      const valid = Boolean(sessionId) && Boolean(id) && id.length <= 512;
+      let found = null;
+      if (valid) {
+        try {
+          const backend = await resolveBackendForSession(sessionId).catch(() => null);
+          if (backend && !(await isInternalSessionId(sessionId))) {
+            const { compactSummaries } = await history.loadTranscript(sessionId, backend);
+            const nativeCompactions = backend.getCompactions ? await backend.getCompactions(sessionId).catch(() => []) : [];
+            const savedCompactions = await store.getCompactions(sessionId);
+            found = summaryOf(attachCompactSummaries(compactSummaries, mergeCompactionHistory(nativeCompactions, savedCompactions)), id);
+          }
+        } catch { found = null; }
+      }
+      if (found === null) {
+        res.writeHead(valid ? 404 : 400, { 'content-type':'text/plain; charset=utf-8', 'cache-control':'private, no-store', 'x-content-type-options':'nosniff' });
+        return res.end('not found');
+      }
+      let buf = Buffer.from(found, 'utf8');
+      const headers = { 'content-type':'text/plain; charset=utf-8', 'cache-control':'private, max-age=31536000, immutable', 'x-content-type-options':'nosniff',
+        'content-security-policy':"sandbox; default-src 'none'", vary:'Accept-Encoding' };
       if (/\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''))) { buf = await gzipAsync(buf, { level: 6 }); headers['content-encoding'] = 'gzip'; }
       res.writeHead(200, { ...headers, 'content-length':buf.length });
       return res.end(req.method === 'HEAD' ? undefined : buf);
@@ -14423,7 +14452,10 @@ wss.on("connection", (ws, req) => {
             const nativeCompactions = backend.getCompactions ? await timing.run('compactions', () => backend.getCompactions(sessionId).catch(() => [])) : [];
             const savedCompactions = await store.getCompactions(sessionId);
             // 圧縮の要約は発言として出さず、区切りの「要約を表示」に入れる
-            const compactions = attachCompactSummaries(compactSummaries, mergeCompactionHistory(nativeCompactions, savedCompactions));
+            const allCompactions = attachCompactSummaries(compactSummaries, mergeCompactionHistory(nativeCompactions, savedCompactions));
+            // lazySummary を付けた頼み（今の画面）には要約の本文を載せない。区切りの多い会話では要約だけで数 MB になる。
+            // 「要約を表示」を開いたときに GET /compaction-summary から取る。付けない頼み（古い画面）は今までどおり本文つき
+            const compactions = msg.args?.lazySummary === true ? withoutSummaries(allCompactions) : allCompactions;
             // 外で作った会話を Pleiad で続けた所（画面は「ここから Pleiad で続けています」を差す）
             const handoff = backend.handoffOf ? await timing.run('handoff', () => backend.handoffOf(sessionId).catch(() => null)) : null;
             const compactionData = { deletedBot: sidecar.deletedBot ?? null, compactions, contextWindow: read.turn?.contextWindow ?? sidecar.contextWindow ?? null,

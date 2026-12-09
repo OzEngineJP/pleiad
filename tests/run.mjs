@@ -987,6 +987,8 @@ const SUITES = [
   // ツール呼び出しの入力（input）の大きい文字列も、窓では頭だけの印にして運ぶ: 印の形・古い頼みは全文・差分と遡りの署名・開いたら /tool-input で全文
   './unit/tool-input-lazy.mjs',
   './unit/server-tool-input.mjs',
+  // 圧縮の区切りの要約の本文も、開く返答では運ばない（lazySummary）: 区切りは hasSummary の印だけ・開いたら /compaction-summary で本文
+  './unit/server-compaction-summary.mjs',
   // 返答の本文は 1 コマに 1 回だけ描く・流れの終わりでは描き切る・会話を切り替えたら別の会話へ描かない
   './unit/stream-frames.mjs',
   // 流れている返事は変わったブロックだけ描き直す（終わりの DOM は全文と同じ・確定したブロックは作り直さない・コピーの操作は確定してから）

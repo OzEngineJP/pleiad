@@ -111,7 +111,7 @@ export function browserCommandTarget(command, args, access = 'conversation') {
 }
 
 export function browserHttpResource(pathname, access = 'conversation') {
-  if (['/present-body', '/tool-input', '/local-file'].includes(pathname)) return 'conversation';
+  if (['/present-body', '/tool-input', '/compaction-summary', '/local-file'].includes(pathname)) return 'conversation';
   if (pathname === '/' || pathname === '/index.html' || pathname === '/auth-check' ||
       pathname === BUNDLE_PATH || /^\/bulk\/[a-f0-9]{32}$/.test(pathname)) return 'application';
   if (staticAssetPath(pathname)) return 'application';
