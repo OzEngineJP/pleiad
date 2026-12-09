@@ -39,6 +39,13 @@ export default async function (t) {
       return terms.size <= 48 && terms.has('headword0x') && terms.has('zephyrquill') && !terms.has('headword100x');
     })());
 
+    t.ok('relatedTerms の末尾の枠は「最後に出た順」: ログの途中で初めて出た語が、末尾の質問にもう一度出ても拾う', (() => {
+      const words = Array.from({ length: 65 }, (_, i) => `logword${i}x`);
+      words.splice(25, 0, 'zephyrquill');   // 異なる語の 26 番目に初めて出る
+      const terms = relatedTerms(`${words.join(' ')} 最後に zephyrquill を確認`, 48);
+      return terms.size <= 48 && terms.has('zephyrquill') && terms.has('logword0x') && !terms.has('logword40x') && terms.get('zephyrquill') === 2;
+    })());
+
     // ---- 2 つの道
     const sqliteFile = path.join(dir, 'a.sqlite');
     const sqliteModule = await import('node:sqlite').catch(() => null);

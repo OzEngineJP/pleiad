@@ -38,11 +38,18 @@ export function queryTerms(query) {
 const RELATED_SCAN_MAX = 20000;   // 文章から集める語の上限（とても長い文章でも、集める手間を抑える）
 /**
  * 文章から、記憶と突き合わせる語を取る。英数字の語（3 字以上・重み 2）と、日本語などの 3 文字の窓（ひらがなだけのものは除く・重み 1）。
- * 語が max を超えるときは、先頭の半分と末尾の半分を取る（長いログを貼って、末尾で質問したときに、質問にだけ出る語を落とさないため）
+ * 語が max を超えるときは、先頭の枠は「最初に出た順」、末尾の枠は「最後に出た順」で別々に取り、重複を除いて max に収める
+ * （長いログを貼って末尾で質問したとき、ログの途中で初めて出た語が質問にもう一度出ても、末尾の枠で拾うため）
  */
 export function relatedTerms(text, max = 48) {
-  const terms = new Map();
-  const add = (term, weight) => { if (terms.size < RELATED_SCAN_MAX && !terms.has(term)) terms.set(term, weight); };
+  const terms = new Map();   // 最初に出た順
+  const lastSeen = new Map();   // 最後に出た順（出るたびに末尾へ動かす。溜めすぎない）
+  const add = (term, weight) => {
+    if (terms.size < RELATED_SCAN_MAX && !terms.has(term)) terms.set(term, weight);
+    lastSeen.delete(term);
+    lastSeen.set(term, weight);
+    if (lastSeen.size > RELATED_SCAN_MAX) lastSeen.delete(lastSeen.keys().next().value);
+  };
   for (const word of fold(text).match(/[\p{L}\p{N}_]+/gu) ?? []) {
     if (ASCII_ONLY.test(word)) {
       if (word.length >= TRIGRAM && !STOP.has(word) && !/^\d+$/.test(word)) add(word, 2);
@@ -55,9 +62,11 @@ export function relatedTerms(text, max = 48) {
     }
   }
   if (terms.size <= max) return terms;
-  const keys = [...terms.keys()];
   const head = Math.ceil(max / 2);
-  return new Map([...keys.slice(0, head), ...keys.slice(keys.length - (max - head))].map((key) => [key, terms.get(key)]));
+  const picked = new Map([...terms].slice(0, head));
+  const tailKeys = [...lastSeen.keys()];
+  for (const key of tailKeys.slice(Math.max(0, tailKeys.length - (max - head)))) if (picked.size < max) picked.set(key, lastSeen.get(key));
+  return picked;
 }
 
 const RELATED_MIN_SCORE = 2;
