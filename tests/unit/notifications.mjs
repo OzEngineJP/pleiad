@@ -102,6 +102,66 @@ export default async function(t) {
     && quietOf('quiet-run')?.quiet === true && quietReady.find((e) => e.sessionId === 'quiet-run')?.quiet === true && quietOf('quiet-run').completedAt === 95
     && quietOf('loud-run') && !('quiet' in quietOf('loud-run')) && quietOf('broken') && !('quiet' in quietOf('broken')) && quietOf('plain') && !('quiet' in quietOf('plain')), JSON.stringify(quietEvents));
 
+  // bot のスレッドで、前のターンの完了 A（子を待って保留）がある間に、次のターンが投稿 B を残して終わる（2026-12-09 の重複）。
+  // server の endTurn はターンを手放す前に hold し、投稿の保存（onPostSaved）で finished を渡してから外す。
+  // その間に会話が空いた合図（changed）が先に来ても A を出さず、B で置き換えて 1 回だけ知らせる
+  const held = { child: false, turn: false };
+  const heldPrepared = [], heldReady = [], heldEvents = [];
+  const heldCompletions = createCompletionNotices({
+    busy: () => held.child || held.turn,
+    prepareChannelPost: async (_id, post) => { heldPrepared.push(post.postId); return { ...post, completedAt: post.postId === 'p_a' ? 110 : 130 }; },
+    ready: event => heldReady.push(event),
+    send: event => Boolean(heldEvents.push(event)),
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const postA = { channelId: 'c_dev', threadId: 'p_thread', postId: 'p_a' };
+  const postB = { ...postA, postId: 'p_b' };
+  held.child = true;
+  heldCompletions.finished('thread', 'ok', 100, { bot: 'thread', channelPost: postA, startedAt: 10 });
+  held.turn = true; held.child = false;
+  heldCompletions.changed('thread');
+  let release = heldCompletions.hold('thread');
+  held.turn = false;
+  heldCompletions.changed('thread'); heldCompletions.changed();
+  await settle();
+  t.ok('投稿待ちの印の間は、会話が空いた合図が先に来ても前のターンの完了を出さない', heldReady.length === 0 && heldEvents.length === 0 && heldPrepared.length === 0);
+  heldCompletions.finished('thread', 'ok', 120, { bot: 'thread', channelPost: postB, startedAt: 90 });
+  release();
+  await settle();
+  heldCompletions.changed('thread');
+  await settle();
+  t.ok('投稿の保存の後に外すと、新しい投稿で置き換えて 1 回だけ知らせる（行き先は新しい投稿・始まりは保留していたターン）',
+    heldReady.length === 1 && heldEvents.length === 1 && heldReady[0].channelPost.postId === 'p_b' && heldReady[0].startedAt === 10
+    && heldEvents[0].completedAt === 130 && heldPrepared.join() === 'p_b', JSON.stringify([heldReady, heldPrepared]));
+
+  // onPostSaved が来ない道（止めた・やり直す・失敗）: 印は bot の後始末の終わりで外れ、保留していた A を 1 回だけ出す。印は残らない
+  heldReady.length = 0; heldEvents.length = 0; heldPrepared.length = 0;
+  held.child = true;
+  heldCompletions.finished('thread', 'ok', 140, { bot: 'thread', channelPost: postA, startedAt: 20 });
+  held.child = false;
+  release = heldCompletions.hold('thread');
+  heldCompletions.changed('thread');
+  await settle();
+  const whileHeld = heldReady.length;
+  release(); release();
+  await settle();
+  heldCompletions.changed('thread');
+  await settle();
+  t.ok('投稿の保存の合図が来ずに外しても、保留していた完了を 1 回だけ出す（外すのは何度呼んでも 1 回）',
+    whileHeld === 0 && heldReady.length === 1 && heldEvents.length === 1 && heldReady[0].channelPost.postId === 'p_a' && heldPrepared.join() === 'p_a');
+  heldCompletions.finished('thread', 'error', 150, { bot: 'thread' });
+  t.ok('外した後は印が残らない（次の完了はすぐ知らせる）', heldEvents.length === 2 && heldEvents[1].outcome === 'error');
+
+  // 印を重ねたとき（同じ会話の 2 つのターンの後始末が重なる）は、全部外れるまで出さない
+  const stacked = [];
+  const stackedCompletions = createCompletionNotices({ busy: () => false, send: event => Boolean(stacked.push(event)) });
+  const first = stackedCompletions.hold('chat'), second = stackedCompletions.hold('chat');
+  stackedCompletions.finished('chat', 'ok', 160);
+  first();
+  const afterFirst = stacked.length;
+  second();
+  t.ok('重ねた印は全部外れてから 1 回だけ知らせる', afterFirst === 0 && stacked.length === 1 && stacked[0].completedAt === 160);
+
   const sent = [], opened = [];
   let requests = 0, click;
   class BrowserNotice {
