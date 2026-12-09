@@ -25,6 +25,7 @@
     "lint:i18n": "node tests/lint-i18n.mjs",
     "lint:decisions": "node scripts/lint-decisions.mjs",
     "lint:magic": "node tests/lint-magic-numbers.mjs",
+    "lint:motion": "node tests/lint-motion.mjs",
     "test:safe-storage": "electron tests/desktop/safe-storage-smoke.cjs",
     "test:identity-move": "node tests/desktop/identity-move.cjs",
     "predesktop": "npm run build:web",
