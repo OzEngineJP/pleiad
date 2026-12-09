@@ -43,6 +43,7 @@ import { loginCancelledError, loginTimeoutError } from "../auth/login-watch.mjs"
 import { stripInjectedContext } from "../system-messages.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { delegatedCompactThreshold } from '../compaction-settings.mjs';
+import { inspectCodexCli, probeCodexExecutable } from '../cli-installation.mjs';
 import { limitError } from './limit-error.mjs';
 
 const NL = String.fromCharCode(10);
@@ -2624,6 +2625,13 @@ async function restartExecutable() {
   initial.forgetModels();
 }
 backend.restartExecutable = restartExecutable;
+// 実行ファイルの選択（設定 › エージェント設定）。server はこの印のあるバックエンドを探し、id を直書きしない。
+// prefKey は設定の一覧（core/ops/settings.mjs の codexCliPath）が書く prefs のキー
+backend.cliSelection = {
+  prefKey: 'codexCliPath',
+  inspect: (options) => inspectCodexCli(options),
+  probe: (file) => probeCodexExecutable(file),
+};
 backend.accountRemove = async ({ account }) => {
   if (!account) throw new Error('A dedicated Codex account is required');
   const key = codexAccountKey(account);

@@ -6251,6 +6251,15 @@
       ]
     },
     {
+      "key": "codexCliPath",
+      "risk": "guarded",
+      "riskOf": false,
+      "writable": true,
+      "prefKeys": [
+        "codexCliPath"
+      ]
+    },
+    {
       "key": "compaction.auto",
       "risk": "write",
       "riskOf": false,
@@ -6560,6 +6569,13 @@
       "agent-bound-ask": "human-only=hidden",
       "agent-bound-never-full": "human-only=hidden",
       "agent-bound-readonly": "human-only=hidden"
+    },
+    "codexCliPath": {
+      "human": "guarded=allow",
+      "agent-unbound": "guarded=deny:NEEDS_UI",
+      "agent-bound-ask": "guarded=ask",
+      "agent-bound-never-full": "guarded=allow",
+      "agent-bound-readonly": "guarded=deny:READ_ONLY_MODE"
     },
     "compaction.auto": {
       "human": "write=allow",

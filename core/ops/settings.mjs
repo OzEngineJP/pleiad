@@ -293,6 +293,20 @@ export const settings = [
       return v;
     }, { nullable: true }),
     write: (ctx, v) => ctx.writes.chromeIdleCloseMinutes ? ctx.writes.chromeIdleCloseMinutes(v) : ctx.writes.pref('chromeIdleCloseMinutes', v) }),
+  // Codex の実行ファイル（設定 › エージェント設定）。機械に固有のパスで、選んだ先がエージェントとして動くので guarded。
+  // null は「自動」（core/cli-installation.mjs が候補から選ぶ）。書いた後の切り替え（保留・app-server の起こし直し）は savePref が進める
+  defineSetting({ key: 'codexCliPath', sync: false, summary: S('codexCliPath'), risk: 'guarded',
+    schema: z.string().nullable(), default: null, read: fromPrefs('codexCliPath'),
+    normalize: async (ctx, value) => {
+      if (value === null) return { after: null };
+      if (typeof value !== 'string' || !value.trim()) throw invalid(ctx, `codexCliPath: ${JSON.stringify(value)}`);
+      const probe = await ctx.host?.cliSelectionProbe?.();
+      if (!probe) return { after: value.trim() };
+      const probed = probe(value.trim());
+      if (!probed?.exists) throw invalid(ctx, `codexCliPath: ${value.trim()} does not exist`, t('codexCli.missing'));
+      return { after: probed.path ?? value.trim() };
+    },
+    write: (ctx, v) => ctx.writes.pref('codexCliPath', v) }),
   // 有効にする・全アプリの許可・常に許可を足す向きは関所を緩めるので guarded。
   // access（always・ask・off。設定 › コンピューターの操作）は enabled と allowAllApps から作る値で、渡すとその 2 つを書く（web/operation-access.mjs）
   defineSetting({ key: 'computerUse', sync: false, summary: S('computerUse'), risk: 'write', riskReason: NARROW_ABOUT,
