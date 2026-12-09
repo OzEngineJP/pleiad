@@ -2,6 +2,8 @@
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { ensureBrowserControlStyles } from './chrome-control.mjs';
+import { hide } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 /** Composition updates never insert text; only compositionend commits it once. */
 export function createCompositionInput(send) {
@@ -34,10 +36,10 @@ export function createPhoneInput({ surface, mountSheet, send = () => {}, getRect
   // A textarea cannot be type=password, so password fields get their own overlay (no prediction or keyboard learning).
   const secret = el('input', 'b2-phone-input'); secret.type = 'password'; secret.setAttribute('aria-label', t('control:keyboardInput'));
   secret.autocomplete = 'off'; secret.autocapitalize = 'off'; secret.spellcheck = false; secret.tabIndex = -1;
-  const note = el('div', 'b2-phone-note', t('control:passwordNote')); note.hidden = true; note.setAttribute('role', 'status');
+  const note = el('div', 'b2-phone-note', t('control:passwordNote')); hide(note); note.setAttribute('role', 'status');
   const fallback = el('div', 'b2-fallback'), fallbackInput = el('input'), fallbackDone = el('button', 'b2-action', t('control:done'));
-  fallbackInput.type = 'text'; fallbackInput.setAttribute('aria-label', t('control:keyboardInput')); fallbackDone.type = 'button'; fallback.append(fallbackInput, fallbackDone); fallback.hidden = true;
-  const sheet = el('div', 'b2-sheet'); sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true');
+  fallbackInput.type = 'text'; fallbackInput.setAttribute('aria-label', t('control:keyboardInput')); fallbackDone.type = 'button'; fallback.append(fallbackInput, fallbackDone); hide(fallback);
+  const sheet = el('div', 'b2-sheet'); hide(sheet); sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true');
   surface.append(overlay, secret); document.body.append(fallback, note, sheet);
   // pending: the dialog / file chooser / select still open on the page. Not shown while the video is view-only (the agent's tab before
   // take-over); refresh() shows it after take-over and hides it again if the tab goes back to the agent.
@@ -84,7 +86,7 @@ export function createPhoneInput({ surface, mountSheet, send = () => {}, getRect
   }
   function closeSheet(restore = true) {
     const visible = !sheet.hidden;
-    sheet.hidden = true;
+    setShownOnChange(sheet, false, { kind: 'fast' });
     const view = sheetView;
     sheetView = null;
     view?.dispose();
@@ -96,7 +98,7 @@ export function createPhoneInput({ surface, mountSheet, send = () => {}, getRect
     const back = sheet.hidden ? document.activeElement : previousFocus;
     closeSheet(false);
     previousFocus = back;
-    sheet.hidden = false;
+    setShownOnChange(sheet, true, { kind: 'fast' });
     sheet.setAttribute('aria-label', message.type === 'select' ? t('control:select') : message.type === 'file' ? t('control:file') : t('control:dialog'));
     const accept = () => { pending = null; closeSheet(); };
     const view = mountSheet(sheet, {
@@ -122,9 +124,9 @@ export function createPhoneInput({ surface, mountSheet, send = () => {}, getRect
     if (field && !['text', 'search', 'email', 'url', 'tel', 'number', 'textarea', 'password'].includes(field.type)) { active.blur(); return true; }
     if (field) {
       const next = field.type === 'password' ? secret : overlay; if (next !== active) active.blur(); active = next;
-      fallback.hidden = true; position(field); active.inputMode = field.inputMode || (field.type === 'number' ? 'decimal' : 'text'); active.enterKeyHint = field.enterKeyHint || ''; active.focus({ preventScroll: true });
-    } else { active.blur(); fallback.hidden = false; fallbackInput.focus({ preventScroll: true }); }
-    note.hidden = !(phone && active === secret && document.activeElement === secret); keyboard();
+      setShownOnChange(fallback, false, { kind: 'fast' }); position(field); active.inputMode = field.inputMode || (field.type === 'number' ? 'decimal' : 'text'); active.enterKeyHint = field.enterKeyHint || ''; active.focus({ preventScroll: true });
+    } else { active.blur(); setShownOnChange(fallback, true, { kind: 'fast' }); fallbackInput.focus({ preventScroll: true }); }
+    setShownOnChange(note, Boolean(phone && active === secret && document.activeElement === secret), { kind: 'fast' }); keyboard();
     return true;
   }
   const viewport = globalThis.visualViewport;
@@ -140,20 +142,20 @@ export function createPhoneInput({ surface, mountSheet, send = () => {}, getRect
   }
   if (viewport) { listen(viewport, 'resize', keyboard); listen(viewport, 'scroll', keyboard); }
   // The note sits above the keyboard only while a password field is being typed into.
-  listen(secret, 'focus', () => { note.hidden = !phone; keyboard(); });
-  listen(secret, 'blur', () => { note.hidden = true; });
-  listen(fallbackDone, 'click', () => { fallbackInput.blur(); fallback.hidden = true; focused = null; onPan(0); });
+  listen(secret, 'focus', () => { setShownOnChange(note, Boolean(phone), { kind: 'fast' }); keyboard(); });
+  listen(secret, 'blur', () => { setShownOnChange(note, false, { kind: 'fast' }); });
+  listen(fallbackDone, 'click', () => { fallbackInput.blur(); setShownOnChange(fallback, false, { kind: 'fast' }); focused = null; onPan(0); });
   return { element: overlay, secret, note, fallback, sheet, focus,
     blur() { active.blur(); },
-    beforeTap(point) { const field = fieldAt(fields, point); if (field) return focus(field); focused = null; active.blur(); fallbackInput.blur(); fallback.hidden = note.hidden = true; onPan(0); return true; },
+    beforeTap(point) { const field = fieldAt(fields, point); if (field) return focus(field); focused = null; active.blur(); fallbackInput.blur(); setShownOnChange(fallback, false, { kind: 'fast' }); setShownOnChange(note, false, { kind: 'fast' }); onPan(0); return true; },
     receive(message) {
       if (message?.type === 'fields') { fields = message.fields ?? []; if (focused) { focused = fields.find(field => field.id === focused.id) ?? null; if (focused) position(focused); } }
       else if (['dialog', 'select', 'file'].includes(message?.type)) { pending = message; if (!viewOnly()) showSheet(message); }
       else if (message?.type === 'dismiss') { pending = null; closeSheet(); }
-      else if (message?.type === 'keyboard' && !focused) { fallback.hidden = false; }
+      else if (message?.type === 'keyboard' && !focused) { setShownOnChange(fallback, true, { kind: 'fast' }); }
     },
     refresh() { if (viewOnly()) { if (!sheet.hidden) closeSheet(false); } else if (pending && sheet.hidden) showSheet(pending); },
-    reset() { fields = []; focused = null; pending = null; composition.reset(); closeSheet(false); active.blur(); fallbackInput.blur(); fallback.hidden = note.hidden = true; onPan(0); },
+    reset() { fields = []; focused = null; pending = null; composition.reset(); closeSheet(false); active.blur(); fallbackInput.blur(); setShownOnChange(fallback, false, { kind: 'fast' }); setShownOnChange(note, false, { kind: 'fast' }); onPan(0); },
     destroy() { alive = false; composition.reset(); closeSheet(false); for (const dispose of disposers) dispose(); overlay.remove(); secret.remove(); fallback.remove(); note.remove(); sheet.remove(); onPan(0); },
   };
 }

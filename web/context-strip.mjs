@@ -1,4 +1,6 @@
 import { dismissPopup } from './dismiss-popup.mjs';
+import { show as showMotion, hide } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { mountContextMeterMenu, mountContextStripMeter, mountContextStripStatus } from './generated/react.mjs';
 import { t, lang } from './i18n.mjs';
 
@@ -8,8 +10,10 @@ export const compactTime = at => new Date(at).toLocaleTimeString(lang, { hour: '
 export function createContextStrip({ state, isNarrow, canCompactHere, requestCompaction,
   cancelScheduledCompaction, openAutoCompactionSettings, paintMoreEntry }) {
   const $ = id => document.getElementById(id);
+  // 薄れている間は hidden がまだ false。開いているかは aria-expanded で持つ
+  const meterOpen = () => $('contextMeter').getAttribute('aria-expanded') === 'true';
   function closeMeterPop(focus = false) {
-    $('contextMeterPop').hidden = true;
+    hide($('contextMeterPop'), { kind: 'fast' });
     $('contextMeter').setAttribute('aria-expanded', 'false');
     if (focus) $('contextMeter').focus();
   }
@@ -54,9 +58,10 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
   }
   function syncStripVisible() {
     const strip = $('contextStrip');
-    strip.hidden = (isNarrow() || !contextShown) && (isNarrow() || $('usageChip').hidden) && $('workEntry').hidden;
+    const hidden = (isNarrow() || !contextShown) && (isNarrow() || $('usageChip').hidden) && $('workEntry').hidden;
+    setShownOnChange(strip, !hidden, { kind: 'fast' });
     strip.classList.toggle('compact', stripIsNarrow());
-    if (strip.hidden) closeMeterPop();
+    if (hidden) closeMeterPop();
   }
   /** 狭い画面（480px 以下）は、メーターを「文脈 ▬ 30% · ◷ 17:57」に縮め、数値と予約のキャンセルはメニューの頭へ移す。圧縮中・失敗はメーターの位置に出す */
   function paintContextStrip(fit = true) {
@@ -73,7 +78,7 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
     const wrap = $('contextMeterWrap'), meter = $('contextMeter');
     paintContextStatus ??= mountContextStripStatus($('contextStripStatus'));
     if (!show) {
-      wrap.hidden = true;
+      setShownOnChange(wrap, false, { kind: 'fast' });
       paintContextStatus({});
       $('contextStrip').removeAttribute('data-phase');
       syncStripVisible();
@@ -86,7 +91,7 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
     const amounts = usage ? { rate: Math.round(100 * usage.usedTokens / usage.windowTokens), used: compactNumber(usage.usedTokens), window: compactNumber(usage.windowTokens) } : null;
     // メーター: 文脈の使用量が分かるとき。狭い画面は予約だけでも出す（キャンセルの入口になる）。圧縮中・失敗は別の形に替わる
     const showMeter = Boolean((usage || (narrow && phase === 'scheduled')) && !(narrow && (phase === 'running' || phase === 'failed')));
-    wrap.hidden = !showMeter;
+    setShownOnChange(wrap, showMeter, { kind: 'fast' });
     if (!showMeter) closeMeterPop();
     if (showMeter) {
       const scheduled = phase === 'scheduled';
@@ -112,16 +117,16 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
   function bindContextMenu() {
     $('contextMeter').onclick = () => {
       const pop = $('contextMeterPop');
-      if (!pop.hidden) return closeMeterPop(true);
+      if (meterOpen()) return closeMeterPop(true);
       paintContextStripNow();
-      pop.hidden = false;
+      showMotion(pop, { kind: 'fast' });
       $('contextMeter').setAttribute('aria-expanded', 'true');
       pop.querySelector('button:not(:disabled)')?.focus();
     };
-    dismissPopup({ isOpen: () => !$('contextMeterPop').hidden, surfaces: () => [$('contextMeterPop')],
+    dismissPopup({ isOpen: meterOpen, surfaces: () => [$('contextMeterPop')],
       opener: () => $('contextMeter'), close: () => closeMeterPop(true) });
     document.addEventListener('keydown', event => {
-      if ($('contextMeterPop').hidden) return;
+      if (!meterOpen()) return;
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         const items = [...$('contextMeterPop').querySelectorAll('button:not(:disabled)')];
         const index = items.indexOf(document.activeElement);

@@ -8,6 +8,7 @@ import { hhmm } from "./client-format.mjs";
 import { svgEl } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { whenText } from "./schedule-times.mjs";
+import { setShownOnChange } from "./ui/shown-state.mjs";
 
 // i18n-dynamic: interrupt.label.
 // i18n-dynamic: interrupt.line.
@@ -320,16 +321,23 @@ export function createClientInterrupt(dependencies) {
     button.disabled = disabled;
     const note = dependencies.$('resumeNote');
     // 保留があれば、送った指示は保留の後ろに並ぶ（サーバーが保留を先に送り直す。sendMessage）
-    note.hidden = !noteText;
-    if (note.textContent !== noteText) note.textContent = noteText;
+    // 薄れる間は中身を残し、隠れてから空にする（出し直されていたら空にしない）
+    if (noteText) {
+      if (note.textContent !== noteText) note.textContent = noteText;
+      setShownOnChange(note, true, { kind: 'fast' });
+    } else {
+      const hiding = setShownOnChange(note, false, { kind: 'fast' });
+      const clear = () => { if (note.hidden && note.textContent) note.textContent = ''; };
+      if (note.hidden) clear(); else hiding.then(clear);
+    }
     // 書いていない間も高さは取っておく（書き始めたときに入力欄が跳ねない）
-    note.classList.toggle('quiet', !note.hidden && quiet);
+    note.classList.toggle('quiet', Boolean(noteText) && quiet);
     const placeholder = t('interrupt.placeholder');
     if (!dependencies.$('prompt').disabled) {
       if (resumePlaceholder) dependencies.$('prompt').placeholder = resumePlaceholder;
       else if (dependencies.$('prompt').placeholder === placeholder) dependencies.$('prompt').placeholder = dependencies.promptPlaceholder();
     }
-    if (button.hidden === show) { button.hidden = !show; dependencies.controls.fit(); }
+    if (button.hidden === show) { setShownOnChange(button, show, { kind: 'fast' }); dependencies.controls.fit(); }
     dependencies.syncSendMore();
     syncWorkResume();   // モーダルの子の「再開」も同じ流れで描き直す
   }
@@ -447,7 +455,7 @@ export function createClientInterrupt(dependencies) {
   function syncStopAndResume() {
     const running = isRunningHere();
     const stoppable = running || isWaitingHere();
-    dependencies.$("abort").hidden = !stoppable;
+    setShownOnChange(dependencies.$("abort"), stoppable, { kind: "fast" });
     // 応答が自然に終わった・別の会話に替わった・次の応答に入れ替わったら確かめも閉じる（止めるものが無い・開いた時のものと違うのに「中断する」を押せる状態を残さない）
     if (abortConfirm?.open && (!stoppable || dependencies.state.current !== askedSession || (askedTurn && turnMarkHere() !== askedTurn))) abortConfirm.close();
     // 受け付けた中断は、止まり終えるまで押し直せない。

@@ -13,6 +13,8 @@
 // 欄に字を入れる・添付を戻すのも呼び出し側（put）。ここは位置と行と、キーを取るかの判断だけを持つ。
 import { el, icon } from '../dom.mjs';
 import { fmt } from '../i18n.mjs';
+import { hide } from '../motion.mjs';
+import { setShownOnChange } from '../ui/shown-state.mjs';
 
 const HISTORY_ICON = 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2';
 const CONV_ICON = 'M4 5h16v11H9l-5 4z';
@@ -91,7 +93,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
   const conv = el('span', 'recall-conv');
   const convName = el('span');
   conv.append(icon(CONV_ICON), convName);
-  conv.hidden = true;
+  hide(conv); // まだ文書に付いていないので、動かさずにその場で隠すだけ
   const rowButton = (path, label, act) => {
     const b = el('button', 'recall-btn');
     b.type = 'button';
@@ -100,7 +102,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     b.append(icon(path));
     b.addEventListener('mousedown', (e) => e.preventDefault());
     b.onclick = act;
-    b.hidden = true;
+    hide(b); // まだ文書に付いていないので、動かさずにその場で隠すだけ
     return b;
   };
   const older = rowButton(OLDER_ICON, t('chat.recall.older'), () => stepUp());
@@ -116,7 +118,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
   open.append(icon(HISTORY_ICON));
   open.addEventListener('mousedown', (e) => e.preventDefault());
   open.onclick = () => { void up(); };
-  open.hidden = true;
+  hide(open); // まだ文書に付いていないので、動かさずにその場で隠すだけ
   prompt.insertAdjacentElement('afterend', open);
 
   const active = () => idx >= 0;
@@ -128,8 +130,8 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     row.removeAttribute('aria-label');
     pos.removeAttribute('aria-label');
     pos.classList.remove('rm-skel');
-    esc.hidden = touchMode;
-    older.hidden = newer.hidden = close.hidden = !touchMode;
+    setShownOnChange(esc, !touchMode, { kind: 'fast' });
+    for (const b of [older, newer, close]) setShownOnChange(b, touchMode, { kind: 'fast' });
     row.classList.toggle('on', Boolean(item));
     if (!item) { lastOther = false; paintOpen(); return; }
     pos.textContent = `${idx + 1} / ${items.length}`;
@@ -137,7 +139,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     from.textContent = when ? `· ${when}` : '';
     from.title = when;
     const other = Boolean(item.sessionId && item.sessionId !== current());
-    conv.hidden = !other;
+    setShownOnChange(conv, other, { kind: 'fast' });
     if (other) {
       const name = item.title || t('session.untitled');
       convName.textContent = name;
@@ -152,7 +154,7 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
   /** 履歴のボタン（タッチの画面だけ）。欄が空・呼び出していない・候補のボタンが出ていないときに、欄の右上に置く */
   function paintOpen() {
     const show = touch() && enabled() && !blocked() && !prompt.readOnly && !active() && !waiting && !String(prompt.value ?? '').length && !covered();
-    open.hidden = !show;
+    setShownOnChange(open, show, { kind: 'fast' });
     if (show) { open.style.top = `${prompt.offsetTop + 6}px`; prompt.dataset.recallOpen = '1'; }
     else delete prompt.dataset.recallOpen;
   }
@@ -231,8 +233,8 @@ export function createRecall({ prompt, box, t, enabled, blocked = () => false, s
     pos.setAttribute('aria-label', t('chat.recall.loading'));
     row.setAttribute('aria-label', t('chat.recall.loading'));
     from.textContent = ''; from.title = '';
-    conv.hidden = true;
-    esc.hidden = older.hidden = newer.hidden = close.hidden = true;
+    setShownOnChange(conv, false, { kind: 'fast' });
+    for (const b of [esc, older, newer, close]) setShownOnChange(b, false, { kind: 'fast' });
     row.classList.add('on', 'loading');
   }
 

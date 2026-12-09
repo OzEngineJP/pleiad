@@ -1,6 +1,7 @@
 import { shortPath } from './worktree-ui.mjs';
 import { t } from './i18n.mjs';
 import { whenText } from './schedule-times.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 export function createChatOutbox(ports, renderOutbox) {
   let scheduleActions, limitOp, schedules;
@@ -58,13 +59,14 @@ export function createChatOutbox(ports, renderOutbox) {
     const at = schedules.armed(ports.current);
     const chip = ports.$('armedChip'), note = ports.$('armedNote');
     const was = !chip.hidden;
-    chip.hidden = !at;
+    setShownOnChange(chip, Boolean(at), { kind: 'fast' });
     if (was !== Boolean(at)) ports.controls.fit();
-    if (!at) { if (note.dataset.armed) { note.hidden = true; delete note.dataset.armed; } return; }
+    if (!at) { if (note.dataset.armed) { setShownOnChange(note, false, { kind: 'fast' }); delete note.dataset.armed; } return; }
     ports.$('armedText').textContent = whenText(at);
     note.dataset.armed = '1';
-    note.hidden = false; note.classList.remove('quiet');
+    note.classList.remove('quiet');
     note.textContent = t('schedule.armedNoteEdit', { when: whenText(at) });
+    setShownOnChange(note, true, { kind: 'fast' });
   }
 
   function receiveSchedules(ev) {

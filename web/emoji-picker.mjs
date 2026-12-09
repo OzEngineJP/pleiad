@@ -7,6 +7,7 @@ import { el, icon } from "./dom.mjs";
 import { runMark } from "./arc.mjs";
 import { dismissPopup } from "./dismiss-popup.mjs";
 import { t } from "./i18n.mjs";
+import { show, hide } from "./motion.mjs";
 
 const RECENT_KEY = "pleiad-emoji-recent";
 const RECENT_MAX = 16;
@@ -63,7 +64,7 @@ function getPickerElement() {
     p = document.createElement("div");
     p.id = "iconPop";
     p.className = "pop emoji-picker-pop";
-    p.hidden = true;
+    hide(p); // まだ文書に付いていないので、動かさずにその場で隠すだけ
     document.body.append(p);
   }
   return p;
@@ -130,7 +131,7 @@ export async function openEmojiPicker({
     container.append(p);
   }
 
-  p.hidden = false;
+  show(p, { kind: "fast" });
   p.setAttribute("role", "dialog");
   if (title) p.setAttribute("aria-label", title);
   else p.removeAttribute("aria-label");
@@ -143,7 +144,7 @@ export async function openEmojiPicker({
   const close = () => {
     if (isClosed) return;
     isClosed = true;
-    p.hidden = true;
+    hide(p, { kind: "fast" });
     dispose?.();
     dispose = null;
     if (activePicker === self) {

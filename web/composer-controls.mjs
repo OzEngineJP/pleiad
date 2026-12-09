@@ -23,6 +23,8 @@ import { defaultModeOf } from "./mode-defaults.mjs";
 import { agentLogo } from "./side.mjs";
 import { runMark } from "./arc.mjs";
 import { percentText } from "./header-usage.mjs";
+import { show, hide } from "./motion.mjs";
+import { setShownOnChange } from "./ui/shown-state.mjs";
 
 /** 一覧の「既定」の札 */
 const DEFAULT_TAG = () => t("chat.model.default");
@@ -141,14 +143,17 @@ let openPanel = null;   // 同時に開くのは 1 枚だけ
  * onHide は閉じたとき（Esc・面の外・チップ・選んで閉じた、のどれでも）
  */
 export function panel(chip, pop, { align = "left", render, onShow, onHide, width: wantWidth = 360, when, flip = false, initialFocus, beforeShow }) {
+  // 開いているか。隠す動きの間は hidden がまだ外れているので、自分で持つ（開いている間だけ true）
+  let opened = !pop.hidden;
   const self = {
     chip, pop,
-    get open() { return !pop.hidden; },
+    get open() { return opened; },
     show(focus = true) {
       if (openPanel && openPanel !== self) openPanel.hide(false);
       openPanel = self;
       beforeShow?.();
-      pop.hidden = false;
+      opened = true;
+      show(pop, { kind: "fast" });
       chip.setAttribute("aria-expanded", "true");
       views.delete(pop);   // モデルの面は開くたびに 1 段目から
       render();
@@ -157,8 +162,9 @@ export function panel(chip, pop, { align = "left", render, onShow, onHide, width
       if (focus) ((initialFocus ? pop.querySelector(initialFocus) : null) ?? pop.querySelector('[aria-selected="true"]') ?? pop.querySelector(".cpath") ?? pop.querySelector("input:not([type=range]):not(:disabled), button:not(:disabled), [tabindex='0']"))?.focus();
     },
     hide(returnFocus = true) {
-      if (pop.hidden) return;
-      pop.hidden = true;
+      if (!opened) return;
+      opened = false;
+      hide(pop, { kind: "fast" });
       chip.setAttribute("aria-expanded", "false");
       if (openPanel === self) openPanel = null;
       onHide?.();
@@ -166,7 +172,7 @@ export function panel(chip, pop, { align = "left", render, onShow, onHide, width
     },
     /** チップの上に浮かせる。幅は画面に収め、チップの端に揃える（右のチップは右端） */
     place() {
-      if (pop.hidden) return;
+      if (!opened) return;
       const r = chip.getBoundingClientRect();
       const vw = document.documentElement.clientWidth || window.innerWidth;
       const width = Math.min(typeof wantWidth === "function" ? wantWidth() : wantWidth, vw - 16);
@@ -326,7 +332,7 @@ export function folderBrowser({ listFolders, box, err, onChoose, onAt = () => {}
     const mine = ++seq;
     const prev = box.querySelector(".crumb") ? at : null;
     move(dir);
-    box.hidden = false;
+    setShownOnChange(box, true, { kind: "fast" });
     box.setAttribute("aria-busy", "true");
     let r;
     try { r = await listFolders(dir); }
@@ -1009,11 +1015,11 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
   const cwdName = el("span", "v");
   // ブランチ（作業場所が git のときだけ）。狭いときは fitRow が最初に削る
   const gitBranch = el("span", "git-br");
-  gitBranch.hidden = true;
+  hide(gitBranch); // まだ文書に付いていないので、動かさずにその場で隠すだけ
   // worktree のとき: アイコンを枝分かれにし、名前の後ろに「· worktree」（狭いと最初に畳む）
   const folderGlyph = glyph(FOLDER), splitGlyph = branchGlyph();
   const splitSuffix = el("span", "wt-sfx");
-  splitSuffix.hidden = true;
+  hide(splitSuffix);
   // 別の会話も書き込み中なのは、チップには出さず作業ディレクトリの面の中だけで知らせる（title と読み上げには足す）
   chips.cwd.append(folderGlyph, cwdName, splitSuffix, gitBranch, glyph(CARET));
   chips.cwd.lastChild.classList.add("caret");
@@ -1066,8 +1072,15 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     chips.cwd.title = cwd ? (d.place ? t("composer.place.chipTitle", { place: placeName }) : t("composer.cwd.chipTitle", { cwd })) : t("chat.composer.cwd");
     if (split) chips.cwd.title = `${chips.cwd.title} · ${t("worktree.chipTitle", { origin: split.origin })}`;
     chips.cwd.classList.toggle("wt", Boolean(split));
-    splitSuffix.hidden = !split;
-    splitSuffix.textContent = split ? `· ${t("worktree.chipSuffix")}` : "";
+    // 薄れる間は中身を残し、隠れてから空にする（出し直されていたら空にしない）
+    const settle = (node, on, fill, clear) => {
+      if (on) { fill(); setShownOnChange(node, true, { kind: "fast" }); return; }
+      const hiding = setShownOnChange(node, false, { kind: "fast" });
+      const done = () => { if (node.hidden) clear(); };
+      if (node.hidden) done(); else hiding.then(done);
+    };
+    const fillGit = (nodes) => gitBranch.replaceChildren(...nodes);
+    settle(splitSuffix, Boolean(split), () => { splitSuffix.textContent = `· ${t("worktree.chipSuffix")}`; }, () => { splitSuffix.textContent = ""; });
     const busy = d.worktreeBusy ?? null;
     // 確認中（'checking'）・取得失敗（'failed'）は、確定した「書き込み中」とも「なし」とも別に出す
     const check = busy ? "confirmed" : d.worktreeCheck ?? "confirmed";
@@ -1080,8 +1093,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     if (d.cwdDisabled && d.lockedNote) addNote(chips.cwd, d.lockedNote);
     // ブランチ。名前は title と読み上げにも足す
     const gitName = d.git ? (d.git.branch ?? (d.git.head ? t("git.detached", { hash: d.git.head }) : "")) : "";
-    gitBranch.hidden = !gitName || Boolean(split);
-    gitBranch.replaceChildren(...(gitName ? [branchGlyph(), gitName] : []));
+    settle(gitBranch, Boolean(gitName && !split), () => fillGit([branchGlyph(), gitName]), () => fillGit([]));
     if (gitName) {
       chips.cwd.title = `${chips.cwd.title} · ${t("git.chipBranch", { branch: gitName })}`;
       chips.cwd.setAttribute("aria-label", `${chips.cwd.getAttribute("aria-label")} · ${t("git.chipBranch", { branch: gitName })}`);
