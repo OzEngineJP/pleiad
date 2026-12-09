@@ -4035,6 +4035,10 @@
       "syncRestarted": {
         "named": "Sync was started over on {{name}}",
         "plain": "Sync was started over"
+      },
+      "memoryHalt": {
+        "named": "The nightly memory organizer stopped ({{reason}}). Choose an agent that can run it",
+        "plain": "The nightly memory organizer stopped. Choose an agent that can run it"
       }
     },
     "place": {
@@ -4042,7 +4046,8 @@
       "channel": "#{{channel}}",
       "chat": "Chats › {{title}}",
       "remote": "Settings › Remote",
-      "plus": "Settings › Pleiad Plus"
+      "plus": "Settings › Pleiad Plus",
+      "memory": "Settings › Bots › Memory agent"
     },
     "outcome": {
       "allowed": "Approved",

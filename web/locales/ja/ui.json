@@ -3932,6 +3932,10 @@
       "syncRestarted": {
         "named": "{{name}} で同期が始め直されました",
         "plain": "同期が始め直されました"
+      },
+      "memoryHalt": {
+        "named": "夜の記憶の整理が止まりました（{{reason}}）。使えるエージェントを選び直してください",
+        "plain": "夜の記憶の整理が止まりました。使えるエージェントを選び直してください"
       }
     },
     "place": {
@@ -3939,7 +3943,8 @@
       "channel": "#{{channel}}",
       "chat": "チャット › {{title}}",
       "remote": "設定 › リモート",
-      "plus": "設定 › Pleiad Plus"
+      "plus": "設定 › Pleiad Plus",
+      "memory": "設定 › bot › 記憶のエージェント"
     },
     "outcome": {
       "allowed": "承認済み",
