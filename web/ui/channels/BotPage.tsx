@@ -120,7 +120,6 @@ function BotPageInner({ host, mountPoints, bind }: {
   bind: (bridge: InternalBridge) => void;
 }) {
   const [visible, setVisible] = useState(false);
-  const [remote, setRemote] = useState(false);
   const [botId, setBotId] = useState<string | null>(null);
   const [bot, setBot] = useState<Loose | null>(null);
   const [draft, setDraft] = useState<{ step: number; name: string; color: number; persona: string; hostId: string } | null>(null);
@@ -552,7 +551,6 @@ function BotPageInner({ host, mountPoints, bind }: {
     S.memory?.setBot(null);
     flushSync(() => {
       setVisible(false);
-      setRemote(false);
       setBotId(null);
       setRoutingData(null);
       setDraft(null);
@@ -574,7 +572,6 @@ function BotPageInner({ host, mountPoints, bind }: {
         host.botFocus = null;
         flushSync(() => {
           setVisible(true);
-          setRemote(S.hostId !== 'local');
         });
         void openBot(view.id).then(() => {
           if (view.memory && S.visible && S.id === view.id) {
@@ -783,8 +780,6 @@ function BotPageInner({ host, mountPoints, bind }: {
 
   const everyMin = bot?.pulse?.everyMin ?? 10;
   const intervalOptions = [...new Set([5, 10, 15, 30, 60, everyMin])].sort((a, b) => a - b);
-  // この PC の「bot をオンにする」。OFF の間は記憶の自動整理の行を出さない（リモートの bot はこの PC の設定を読まない）
-  const botsOn = useBotsEnabled(visible && !remote ? host.memoryOps : undefined);
   const learnOn = bot?.memory?.autoLearn === true && bot?.memory?.paused !== true;
   const learnAt = bot?.memory?.at || '02:00';
   const learnAtOptions = useMemo(() => [...new Set([...HOURS, learnAt])].sort(), [learnAt]);
@@ -796,6 +791,9 @@ function BotPageInner({ host, mountPoints, bind }: {
 
   const routineHostId = normalizeRoutineHost(host, stateRef.current.hostId ?? 'local');
   const routineUnavailable = routineHostUnavailable(host, routineHostId);
+  // 記憶の整理は、その bot があるホストのものを読み書きする。OFF のホストでは記憶の自動整理の行を出さない
+  const memoryOps = routineHostId === 'local' ? host.memoryOps : host.memoryOpsFor?.(routineHostId);
+  const botsOn = useBotsEnabled(visible ? memoryOps : undefined);
   const topTarget = visible && !gone && !creating ? mountPoints.getTop() : null;
   const topControls = topTarget && createPortal(<>
     <Input ref={nameRef} id="botName" className="bp-name" type="text" maxLength={64} autoComplete="off" spellCheck={false}
@@ -1047,7 +1045,7 @@ function BotPageInner({ host, mountPoints, bind }: {
           <div className="bp-blk bp-memory">
             <h4 ref={memHeadRef} tabIndex={-1}>{t('channels:bot.memory.title')}</h4>
             <div ref={memorySlotRef} />
-            {visible && !remote && <MemoryOrganizer host={host} t={t} />}
+            {visible && memoryOps && <MemoryOrganizer key={routineHostId} host={host} operations={memoryOps} remote={routineHostId !== 'local'} t={t} />}
             {botsOn !== false && <div className="bp-memory-settings">
               <div className="bp-kvr bp-learn">
                 <span className="k">{t('channels:bot.memory.autoLearn')}</span>

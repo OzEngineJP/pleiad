@@ -316,6 +316,7 @@
       "changes": {
         "title": "前回の整理",
         "scope": "この PC 全体の整理の記録です。",
+        "scopeRemote": "この bot があるホスト全体の整理の記録です。",
         "absent": "項目なし",
         "before": "変更前　{{text}}",
         "after": "変更後　{{text}}",
