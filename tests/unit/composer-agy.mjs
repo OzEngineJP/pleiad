@@ -117,6 +117,15 @@ export default async function (t) {
     JSON.stringify(stopsUnknown));
   const stopsKnown = effortStops(efforts, "");
   t.ok("既定の段が分かれば、それが今の段", stopsKnown.current === "high" && stopsKnown.def === "high" && !stopsKnown.unset, JSON.stringify(stopsKnown));
+  // 棒は右へ高くなる。Grok の CLI は強い順（xhigh → low）で返すので、弱い順に並べ直す（既定・今の段は名前で引く）
+  const grokOrder = effortStops({ "": { resolvesTo: "high" }, xhigh: {}, high: {}, medium: {}, low: {} }, "low");
+  t.ok("強い順で来た段は弱い順に並べる（右へ行くほど強い）。既定・今の段は名前のまま",
+    JSON.stringify(grokOrder.stops) === '["low","medium","high","xhigh"]' && grokOrder.def === "high" && grokOrder.current === "low",
+    JSON.stringify(grokOrder));
+  const grokMinimal = effortStops({ "": {}, max: {}, xhigh: {}, high: {}, medium: {}, low: {}, minimal: {}, none: {} }, "");
+  t.ok("none・minimal も語彙に入る", JSON.stringify(grokMinimal.stops) === '["none","minimal","low","medium","high","xhigh","max"]', JSON.stringify(grokMinimal));
+  const odd = effortStops({ "": {}, turbo: {}, high: {}, low: {} }, "");
+  t.ok("語彙の外の段を含むときは元の順のまま", JSON.stringify(odd.stops) === '["turbo","high","low"]', JSON.stringify(odd));
   t.ok("既定の段が分からず既定に従うときは、チップに段を書かない", modelChipLabel({ "": { label: "既定に従う" } }, "", { "": {}, low: {} }, "") === "既定に従う");
   const ids = modelRowIds(m, "gemini-3.8-flash-low");
   t.ok("一覧は系統ごとに 1 行で、選んでいる段違いの id がその系統を代表する",

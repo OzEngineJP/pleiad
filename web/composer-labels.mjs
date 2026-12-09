@@ -1,6 +1,10 @@
 // 入力欄の設定のチップ・一覧に出す字を決める関数（DOM を触らない。tests/unit/composer-labels.mjs から直接呼ぶ）。
 // 画面の組み立ては web/composer-controls.mjs、仕様は docs/design-system.md「入力欄の設定」。
 import { t } from "./i18n.mjs";
+import { EFFORT_LEVELS } from "./delegation-effort.mjs";
+
+/** エフォートの棒の並び（弱い → 強い）。委譲の語彙（EFFORT_LEVELS）より下に、段を持つ一部のエージェントの none・minimal */
+const EFFORT_RANK = Object.freeze(["none", "minimal", ...EFFORT_LEVELS]);
 
 /**
  * モデルの表示。'' は実際に当たるモデルの名前にする（resolvesTo）。分からなければ '' の行の名前（「既定に従う」など）
@@ -30,10 +34,13 @@ export function modelDisplayName(models, id) {
  * エフォートの段。efforts は core/effort.mjs の effortOptions の形。
  * 既定の段が分からない（resolvesTo が無い）ときは「既定」の段を作らない（本当の段ではないため）。
  * そのとき値が ''（既定に従う）なら unset: スライダーのつまみはどの段も指さない
+ * 棒は右へ高くなる（弱い → 強い）。段が全部既知の語彙なら、元の順に関わらず弱い順に並べる（Grok の CLI は
+ * xhigh → low の強い順で返すので、そのまま描くと右へ行くほど弱くなる）。語彙の外の段を含むときは元の順のまま
  * @returns {{ stops: string[], def: string|null, current: string, unset: boolean }}
  */
 export function effortStops(efforts, value) {
-  const levels = Object.keys(efforts ?? {}).filter((k) => k !== "");
+  const keys = Object.keys(efforts ?? {}).filter((k) => k !== "");
+  const levels = keys.every((k) => EFFORT_RANK.includes(k)) ? keys.sort((a, b) => EFFORT_RANK.indexOf(a) - EFFORT_RANK.indexOf(b)) : keys;
   const raw = efforts?.[""]?.resolvesTo ?? null;
   const def = raw && levels.includes(raw) ? raw : null;
   if (!levels.length) return { stops: [], def: null, current: "", unset: false };
