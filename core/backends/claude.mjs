@@ -572,6 +572,9 @@ function buildToolServer(ctx, { createSdkMcpServer, tool }) {
  * Workflow は子が更に多段のエージェントを組む道具、ScheduleWakeup は /loop 用、ReportFindings は code-review 用、ListAgents は SendMessage の宛先の一覧で、
  * いずれも子の仕事（依頼元へ結果を返す）には要らない。AskUserQuestion・Agent・Bash・PowerShell は残す。
  */
+/** 同梱の Claude Code CLI が読むプロンプトキャッシュの TTL（"5m" | "1h"）。未指定の既定は、サブスクが枠内なら 1 時間・API キーなら 5 分 */
+export const PROMPT_CACHE_TTL_ENV = 'CLAUDE_CODE_PROMPT_CACHE_TTL';
+export const DELEGATED_CHILD_PROMPT_CACHE_TTL = '5m';
 export const DELEGATED_CHILD_DISALLOWED_TOOLS = ['Workflow', 'ScheduleWakeup', 'ReportFindings', 'ListAgents'];
 /** エージェントのシェルのツールを切る会話で外すもの（pleiad_shell だけにする）。TOOL_HINTS の shape: 'shell'（記述の shellTools と同じ名前） */
 export const NATIVE_SHELL_TOOLS = Object.freeze(Object.keys(TOOL_HINTS).filter((name) => TOOL_HINTS[name].shape === 'shell'));
@@ -1390,7 +1393,11 @@ export const backend = {
     // 次の発言の候補を頼むターンは CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION も付ける。付けないと CLI は使用枠の警告（allowed_warning。週次 95% など）の間、
     // 候補を黙って作らない（付けると警告の間も作る。上限に達した rejected では作らない）。利用者の設定 promptSuggestionEnabled より Pleiad の設定 › 入力を優先する
     const claudeExtraEnv = { CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0", ...(autoCompactWindow ? { [AUTO_COMPACT_WINDOW_ENV]: String(autoCompactWindow) } : {}),
-      ...(promptSuggestions ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}) };
+      ...(promptSuggestions ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}),
+      // 委譲の子だけ、プロンプトキャッシュの TTL を 5 分にする。子は数分でターンを終えることが多く、1 時間のキャッシュ書き込み（2 倍。5 分は 1.25 倍）は
+      // 使われないまま払うだけになる（直近 7 日の実ログで、子だけ 5 分にすると全体の重み付き費用が約 8% 下がる）。
+      // 人の返事を 5〜60 分待つ bot・通常の会話は既定（1 時間）のまま。利用者が process.env に同名を置いていればそちらを優先する
+      ...(delegatedChild && !String(process.env[PROMPT_CACHE_TTL_ENV] ?? '').trim() ? { [PROMPT_CACHE_TTL_ENV]: DELEGATED_CHILD_PROMPT_CACHE_TTL } : {}) };
     const createSdkQuery = async () => {
       if (finished) return null;
       try {
