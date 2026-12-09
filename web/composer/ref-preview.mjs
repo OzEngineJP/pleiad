@@ -60,6 +60,12 @@ function rowLinks(row) {
       if (n.nodeType === 3) { seg.push({ node: n }); continue; }
       if (n.nodeType !== 1) continue;
       if (n.tagName === 'BR') { flushSeg(); continue; }
+      if (n.matches('.md-ref-link')) {
+        flushSeg();
+        const url = n.dataset.url ?? '';
+        if (url) out.push({ href: url, nocard: isAngle(n.dataset.mdText ?? ''), mute: () => { n.dataset.mdText = `<${url}>`; } });
+        continue;
+      }
       if (n.matches(SKIP)) {
         flushSeg();
         const url = n.tagName === 'A' ? (n.dataset.url ?? '') : '';

@@ -15,6 +15,9 @@ import { attachmentHtml } from './user-message.mjs';
 import { richFromClipboard } from './html-paste.mjs';
 import { baseName } from './file-reference.mjs';
 import { createMarkdownToolbar } from './generated/react.mjs';
+import { findUrls } from './url-detect.mjs';
+import { parseMessageLink, knownPlace, resolvePlace, shortAddress } from './message-refs.mjs';
+import { LINK_PATH } from './icons.mjs';
 import {
   markdownToDoc, docToMarkdown, layoutMarkdown, snapshotEditing, restoreEditing, replaceMarkdownRange, mergeRuns, runsText, runsLength, newMark, normalizeRows, ensureShape, emptyBlock,
   caret, isCollapsed, orderSel, deleteSelection, insertText, enter, backspaceAtStart, deleteAtEnd, insertAtom, removeAtoms, newAtom,
@@ -27,6 +30,17 @@ import { lineIndent, indentCss, itemMarker, itemBullet } from './md-structure.mj
 const X = 'M6 6l12 12M18 6L6 18';
 const RETRY = 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2';
 const KINDS = new Set(['p', 'h', 'ul', 'ol', 'quote', 'cont', 'code', 'att']);
+const LINK_CHIP = '.md-ref-link';
+
+function messageLinkHits(text) {
+  const out = [];
+  for (const hit of findUrls(text)) {
+    if (!parseMessageLink(hit.url)) continue;
+    const angled = text[hit.start - 1] === '<' && text[hit.end] === '>';
+    out.push({ start: angled ? hit.start - 1 : hit.start, end: angled ? hit.end + 1 : hit.end, url: hit.url });
+  }
+  return out;
+}
 
 const HTML_BLOCK = /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TR|UL)$/;
 
@@ -103,6 +117,7 @@ export function createMarkdownEditor(root, o) {
     for (const n of node.childNodes) {
       if (n.nodeType === 3) { const text = nodeText(n); if (text) out.push({ text, marks }); continue; }
       if (n.nodeType !== 1 || n.tagName === 'BR') continue;
+      if (n.dataset.mdText !== undefined) { out.push({ text: n.dataset.mdText, marks }); continue; }
       const tag = n.tagName;
       const m = tag === 'STRONG' || tag === 'B' ? markFor(n, 'strong') : tag === 'EM' || tag === 'I' ? markFor(n, 'em')
         : tag === 'CODE' ? markFor(n, 'code') : tag === 'A' ? markFor(n, 'link') : null;
@@ -194,7 +209,27 @@ export function createMarkdownEditor(root, o) {
 
   // ------------------------------------------------------------ 選択の対応
   const blockOf = (node) => { let n = node; while (n && n.parentNode !== root) n = n.parentNode; return n && n.parentNode === root ? n : null; };
-  const textLen = (div) => { const r = document.createRange(); r.selectNodeContents(div); return r.toString().length; };
+
+  // 行の中の札（発言リンク）。見えている字ではなく、元の URL の字数で数える
+  function* chipsIn(div) {
+    const walker = document.createTreeWalker(div, NodeFilter.SHOW_ELEMENT, { acceptNode: (n) => n.matches(LINK_CHIP) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP });
+    for (let chip; (chip = walker.nextNode());) yield chip;
+  }
+  // 範囲（行の頭から）の字数。Range の字に、範囲に丸ごと入る札の「元の字数 - 見えている字数」を足す
+  const rangeLen = (div, r) => {
+    let len = r.toString().length;
+    for (const chip of chipsIn(div)) if (r.comparePoint(chip, chip.childElementCount) === 0) len += (chip.dataset.mdText ?? '').length - chip.textContent.length;
+    return len;
+  };
+  const textLen = (div) => { const r = document.createRange(); r.selectNodeContents(div); return rangeLen(div, r); };
+
+  function measureDomPosition(div, node, off) {
+    const r = document.createRange();
+    r.setStart(div, 0);
+    const chip = (node.nodeType === 1 ? node : node.parentElement)?.closest(LINK_CHIP);
+    if (chip && div.contains(chip)) r.setEndAfter(chip); else r.setEnd(node, off);
+    return rangeLen(div, r);
+  }
 
   function domToPos(node, off) {
     const divs = blockDivs();
@@ -208,10 +243,7 @@ export function createMarkdownEditor(root, o) {
     const b = divs.indexOf(div);
     if (b < 0) return null;
     if (div.dataset.k === 'att') return { b, v: 0 };
-    const r = document.createRange();
-    r.setStart(div, 0);
-    r.setEnd(node, off);
-    return { b, v: r.toString().length };
+    return { b, v: measureDomPosition(div, node, off) };
   }
 
   function posToDom(pos, after = false) {
@@ -225,7 +257,7 @@ export function createMarkdownEditor(root, o) {
       // 書けない塊（入力欄の bot の宛先。web/channels/mention-blocks.mjs）の中には置かない: 塊の頭なら手前、中・尻なら後ろへ
       const isl = n.parentElement?.closest('[contenteditable="false"]');
       if (isl && isl !== div && div.contains(isl)) {
-        const len = isl.textContent.length;
+        const len = isl.dataset.mdText !== undefined ? isl.dataset.mdText.length : isl.textContent.length;
         if (pos.v <= acc) return [isl.parentNode, [...isl.parentNode.childNodes].indexOf(isl)];
         if (pos.v <= acc + len) {
           const next = isl.nextSibling;
@@ -281,7 +313,66 @@ export function createMarkdownEditor(root, o) {
   };
 
   // ------------------------------------------------------------ DOM に描く
-  function appendRuns(div, runs) {
+  // 札・ボタンの部品は、ここの 2 つ（span・glyph）から作る（web/dom.mjs の el・icon を呼ぶのはここだけ）
+  const span = (cls, text) => el('span', cls, text);
+  const glyph = (d) => { const svg = icon(d); svg.setAttribute('aria-hidden', 'true'); return svg; };
+
+  function finishRefChip(chip, place) {
+    const name = chip.lastElementChild;
+    if (!name) return;
+    name.classList.remove('ld');
+    name.removeAttribute('aria-hidden');
+    name.textContent = place;
+    chip.setAttribute('aria-label', t('chat.refs.link', { place }));
+  }
+
+  function fillRefChip(chip, url) {
+    const ref = parseMessageLink(url);
+    const fallback = ref ? shortAddress(ref) : url;
+    chip.setAttribute('aria-label', t('chat.refs.link', { place: fallback }));
+    const settle = (place) => {
+      if (chip.dataset.url !== url) return;
+      finishRefChip(chip, place || fallback);
+    };
+    if (!ref || !ref.here || ref.elsewhere) { settle(null); return; }
+    const known = knownPlace(ref);
+    if (known) { settle(known); return; }
+    try {
+      const entry = resolvePlace(ref);
+      if (entry.value !== undefined) { settle(entry.value); return; }
+      entry.promise.then((place) => { if (chip.isConnected) settle(place); }, () => { if (chip.isConnected) settle(null); });
+    } catch { settle(null); }
+  }
+
+  function createRefChip(source, url) {
+    const chip = span('md-ref-link msg-link');
+    chip.contentEditable = 'false';
+    chip.dataset.mdText = source;
+    chip.dataset.url = url;
+    chip.title = url;
+    chip.setAttribute('role', 'link');
+    const name = span('msg-link-name ld', '');
+    name.setAttribute('aria-hidden', 'true');
+    chip.append(glyph(LINK_PATH), name);
+    fillRefChip(chip, url);
+    return chip;
+  }
+
+  /** text を、字と札の並び（文字列と札の要素）に分ける。append・replaceWith へそのまま渡せる */
+  function linkParts(text, hits = messageLinkHits(text)) {
+    if (!hits.length) return [text];
+    const parts = [];
+    let at = 0;
+    for (const hit of hits) {
+      if (hit.start > at) parts.push(text.slice(at, hit.start));
+      parts.push(createRefChip(text.slice(hit.start, hit.end), hit.url));
+      at = hit.end;
+    }
+    if (at < text.length) parts.push(text.slice(at));
+    return parts;
+  }
+
+  function appendRuns(div, runs, { links = true } = {}) {
     let stack = [];   // { mark, node }
     let parent = div;
     for (const r of runs) {
@@ -299,7 +390,7 @@ export function createMarkdownEditor(root, o) {
         stack.push({ mark: m, node });
         parent = node;
       }
-      parent.append(document.createTextNode(r.text));
+      parent.append(...(links && !r.marks.some((m) => m.t === 'code' || m.t === 'link') ? linkParts(r.text) : [r.text]));
     }
   }
 
@@ -324,7 +415,7 @@ export function createMarkdownEditor(root, o) {
       body?.classList.add('md-att-body');
       // 出どころは札に触れたときの説明に。同じ名前の札にだけ、見分けの付くフォルダーを添える（web/composer-layout.mjs の attachFolderHints）
       if (body && (info.from === 'host' || info.from === 'device')) body.title = info.from === 'host' ? t('chat.attach.fromHost', { path: info.path }) : t('chat.attach.fromDevice', { name: info.name });
-      if (info.hint) div.querySelector('figcaption, a')?.append(el('span', 'md-att-dir', info.hint));
+      if (info.hint) div.querySelector('figcaption, a')?.append(span('md-att-dir', info.hint));
       // 外す × は札の右上。ポインターを置いたとき・札にフォーカスがあるときだけ出す（触る端末では常に。style.css）
       (div.querySelector('figure') ?? div).append(actions(['remove', t('chat.attach.remove'), X]));
       return;
@@ -336,24 +427,24 @@ export function createMarkdownEditor(root, o) {
       // ホストが取りに行っている画像（貼り付けの HTML）。進み具合は分からないので細い棒の中を光が往復する
       box.dataset.state = 'importing';
       box.title = t('chat.paste.importingTitle', { name: pend.name, host: pend.host ?? '' });
-      box.append(el('span', 'md-att-up-name', pend.name));
-      if (pend.host) box.append(el('span', 'md-att-up-host', pend.host));
-      box.append(el('span', 'md-att-up-pct', t('chat.paste.importing')), el('span', 'md-att-up-bar'), actions(['cancel', t('chat.attach.cancel'), X]));
+      box.append(span('md-att-up-name', pend.name));
+      if (pend.host) box.append(span('md-att-up-host', pend.host));
+      box.append(span('md-att-up-pct', t('chat.paste.importing')), span('md-att-up-bar'), actions(['cancel', t('chat.attach.cancel'), X]));
       div.append(box);
       return;
     }
     if (pend.state === 'sending') box.title = t('chat.attach.sendingTitle', { name: pend.name, size: formatBytes(pend.size ?? 0) });
-    box.append(el('span', 'md-att-up-name', pend.name));
+    box.append(span('md-att-up-name', pend.name));
     if (pend.state === 'sending') {
-      const pct = el('span', 'md-att-up-pct', t('chat.attach.sending', { percent: pend.percent ?? 0 }));
+      const pct = span('md-att-up-pct', t('chat.attach.sending', { percent: pend.percent ?? 0 }));
       pct.setAttribute('role', 'status');
-      const bar = el('span', 'md-att-up-bar');
+      const bar = span('md-att-up-bar');
       bar.style.setProperty('--p', `${pend.percent ?? 0}%`);
       box.append(pct, bar, actions(['cancel', t('chat.attach.cancel'), X]));
     } else {
       // 理由は 1 行で切れることがある。全文は札の説明（title）に
       box.title = `${pend.name}\n${t('chat.composerAtt.failed', { error: pend.error ?? '' })}`;
-      box.append(el('span', 'md-att-up-err', t('chat.composerAtt.failed', { error: pend.error ?? '' })), actions(['retry', t('chat.composerAtt.retry'), RETRY], ['remove', t('chat.attach.remove'), X]));
+      box.append(span('md-att-up-err', t('chat.composerAtt.failed', { error: pend.error ?? '' })), actions(['retry', t('chat.composerAtt.retry'), RETRY], ['remove', t('chat.attach.remove'), X]));
     }
     div.append(box);
   }
@@ -363,14 +454,14 @@ export function createMarkdownEditor(root, o) {
    * 色の無い字で、ポインターを置くと面が出る（無彩の面に --ink-blue の字は載せない。docs/design-system.md）
    */
   function actions(...items) {
-    const box = el('span', 'md-att-acts');
+    const box = span('md-att-acts');
     for (const [act, label, d] of items) {
       const b = el('button', 'btn btn-icon md-att-act');
       b.type = 'button';
       b.dataset.act = act;
       b.title = label;
       b.setAttribute('aria-label', label);
-      b.append(icon(d));
+      b.append(glyph(d));
       box.append(b);
     }
     return box;
@@ -393,7 +484,7 @@ export function createMarkdownEditor(root, o) {
     }
     if (b.kind === 'h') div.dataset.l = String(Math.min(4, /#+/.exec(b.marker)?.[0].length ?? 1));
     if (b.kind === 'code') div.spellcheck = false;
-    if (b.runs.length) appendRuns(div, b.runs); else div.append(document.createElement('br'));
+    if (b.runs.length) appendRuns(div, b.runs, { links: b.kind !== 'code' && !plain() }); else div.append(document.createElement('br'));
     return div;
   }
 
@@ -401,7 +492,7 @@ export function createMarkdownEditor(root, o) {
     const src = b.src ? `${b.src.id}:${b.src.i}` : '';
     if (b.kind === 'att') return `att|${src}|${b.raw}|${b.path ?? ''}|${b.pid ?? ''}|${b.path ? '' : opts.pending(b.pid)?.state ?? (resolvedPids.has(b.pid) ? 'r' : 'x')}`;
     const body = () => { let k = keyMemo.get(b); if (k === undefined) { k = `|${JSON.stringify(b.runs.map(r => [r.text, r.marks.map(m => [m.id, m.t, m.d, m.url])]))}`; keyMemo.set(b, k); } return k; };
-    return `${b.kind}|${b.marker}|${b.pad ? 1 : 0}|${src}${body()}`;
+    return `${b.kind}|${b.marker}|${b.pad ? 1 : 0}|${plain() ? 1 : 0}|${src}${body()}`;
   };
 
   // ---- 行の飾り（字下げ・項目の記号・引用の線・コードの角）。どれも前後の行で決まる（親の項目・番号・引用の深さ）ので、
@@ -494,6 +585,68 @@ export function createMarkdownEditor(root, o) {
     root.dataset.empty = String(empty);
   }
 
+  function decorateLinks({ force = false } = {}) {
+    if (plain() || composing || endTimer !== null || root.getAttribute('contenteditable') !== 'true') return;
+    const sel = getSel();
+    const hadSel = Boolean(sel);
+    // 入力欄にいるのに今のカーソルが文書の中に読めないときは、どこで打っているか分からないので、離れるまで札にしない
+    if (!force && !hadSel && hasFocus()) return;
+    const start = hadSel ? root.selectionStart : 0, end = hadSel ? root.selectionEnd : 0;
+    const caretAt = !force && hadSel && start === end ? sel?.s ?? null : null;
+    let changed = false;
+    const rows = blockDivs();
+    for (const row of rows) {
+      if (row.dataset.k === 'code' || row.dataset.k === 'att') continue;
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      let n;
+      while ((n = walker.nextNode())) if (!n.parentElement?.closest('code, a, .mb, .md-ref-link')) nodes.push(n);
+      for (const node of nodes) {
+        let hits = messageLinkHits(node.nodeValue);
+        // カーソルが URL の中・すぐ後ろにある間は、まだ打っている途中として字のまま置く（文書の位置で見る。DOM のノードは描き直しで替わる）
+        if (caretAt && hits.length && rows[caretAt.b] === row) {
+          const base = measureDomPosition(row, node, 0);
+          // URL の尻の記号（? や . など）は URL に数えない読み方なので、空白までを「打っている途中」に含める
+          const text = node.nodeValue;
+          hits = hits.filter((hit) => {
+            let tail = hit.end;
+            while (tail < text.length && !/\s/.test(text[tail])) tail++;
+            return !(base + hit.start <= caretAt.v && caretAt.v <= base + tail);
+          });
+        }
+        if (!hits.length) continue;
+        node.replaceWith(...linkParts(node.nodeValue, hits));
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    flush();
+    if (hadSel) root.setSelectionRange(start, end);
+  }
+
+  function refChipRange(chip) {
+    const parent = chip?.parentNode;
+    if (!parent) return null;
+    const start = domToPos(parent, [...parent.childNodes].indexOf(chip));
+    if (!start) return null;
+    const len = (chip.dataset.mdText ?? '').length;
+    return { s: start, e: { b: start.b, v: start.v + len } };
+  }
+
+  function refChipAtCaret(direction) {
+    const sel = getSel();
+    if (!sel || !isCollapsed(sel)) return null;
+    const row = blockDivs()[sel.s.b];
+    if (!row) return null;
+    for (const chip of chipsIn(row)) {
+      const range = refChipRange(chip);
+      if (!range) continue;
+      if (direction < 0 && range.e.b === sel.s.b && range.e.v === sel.s.v) return { chip, range };
+      if (direction > 0 && range.s.b === sel.s.b && range.s.v === sel.s.v) return { chip, range };
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------ 状態の反映
   function report() {
     const next = atomsNow();
@@ -559,6 +712,7 @@ export function createMarkdownEditor(root, o) {
         history.push(st, 'format');
         report();
         syncEmpty();
+        decorateLinks();
         return;
       }
     }
@@ -568,6 +722,7 @@ export function createMarkdownEditor(root, o) {
     history.push(st, reason);
     syncEmpty();
     report();
+    decorateLinks();
   }
 
   // ------------------------------------------------------------ イベント
@@ -696,6 +851,7 @@ export function createMarkdownEditor(root, o) {
       // 1 字の打鍵（ふつうの経路）は選択だけを見る。文書は構造の操作に入るときだけ読む
       const sel = data.includes('\n') ? null : getSel();
       if (sel && !(outside && data)) {
+        if (isCollapsed(sel) && /^[A-Za-z0-9]$/.test(data) && refChipAtCaret(-1)) return done(insertText(st(), ` ${data}`), 'type');
         if (isCollapsed(sel) || singleBlockRange(sel)) return;   // 打った字はブラウザーに任せる（input で読み直し、整形を見る）
       }
       const s = st();
@@ -754,6 +910,15 @@ export function createMarkdownEditor(root, o) {
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
     if (mod || e.altKey) return;
     if (selAtom !== null) { atomKeydown(e); return; }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      const hit = refChipAtCaret(e.key === 'Backspace' ? -1 : 1);
+      if (hit) {
+        e.preventDefault();
+        const cur = getState();
+        apply(deleteSelection({ blocks: cur.blocks, sel: hit.range }), 'delete');
+      }
+      return;
+    }
     // 箇条書き・番号の行の Tab / Shift+Tab は字下げ。字下げできない場所では止めず、フォーカスは今までどおり動く
     if (e.key === 'Tab') {
       const next = plain() ? null : indentList(getState(), e.shiftKey ? -1 : 1);
@@ -765,6 +930,15 @@ export function createMarkdownEditor(root, o) {
     const sel = getSel();
     if (!sel || !isCollapsed(sel)) return;
     const divs = blockDivs();
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const hit = refChipAtCaret(e.key === 'ArrowLeft' ? -1 : 1);
+      if (hit) {
+        e.preventDefault();
+        const at = e.key === 'ArrowLeft' ? hit.range.s : hit.range.e;
+        setDomSel(caret(at.b, at.v));
+        return;
+      }
+    }
     const cur = divs[sel.s.b];
     if (!cur || cur.dataset.k === 'att') return;
     const len = textLen(cur);
@@ -821,11 +995,20 @@ export function createMarkdownEditor(root, o) {
   }
 
   root.addEventListener('pointerdown', (e) => {
+    const link = e.target.closest?.(LINK_CHIP);
+    if (link) {
+      e.preventDefault();
+      root.focus();
+      const range = refChipRange(link);
+      if (range) setDomSel(caret(range.e.b, range.e.v));
+      clearAtomSel();
+      return;
+    }
     const att = e.target.closest?.('.md-att');
     if (att && !e.target.closest('button, a')) { e.preventDefault(); root.focus(); selectAtom(blockDivs().indexOf(att)); return; }
     clearAtomSel();
   });
-  root.addEventListener('blur', () => { clearAtomSel(); if (!bar?.editingLink()) hideBar(); });
+  root.addEventListener('blur', () => { decorateLinks({ force: true }); clearAtomSel(); if (!bar?.editingLink()) hideBar(); });
 
   // ------------------------------------------------------------ コピー・切り取り・貼り付け
   root.addEventListener('copy', (e) => {
@@ -875,6 +1058,7 @@ export function createMarkdownEditor(root, o) {
     const sel = getSel();
     if (sel) lastSel = sel;
     if (selAtom !== null && !root.classList.contains('md-atom-sel')) clearAtomSel();
+    decorateLinks();
     requestAnimationFrame(updateBar);
   };
   document.addEventListener('selectionchange', onSelectionChange);

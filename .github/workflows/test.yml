@@ -190,6 +190,7 @@ jobs:
       - run: node tests/browser/workspace-switch-isolation.mjs
       - run: node tests/browser/long-press-scroll.mjs
       - run: node tests/browser/message-ref-preview.mjs
+      - run: node tests/browser/composer-link-chip.mjs
       - name: Open a conversation
         run: |
           log=$(mktemp)

@@ -1527,6 +1527,7 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) code{background:var(--surface-2);border-radius:var(--r-s);padding:.05em .4em;font:.92em var(--font-mono)}
 .md-b.md-code code{background:none;padding:0}
 :is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) a.md-link{color:var(--ink-blue);text-decoration:underline;cursor:text}
+:is(#prompt,#thPrompt,#chFeedPrompt,#wkPrompt) .md-ref-link{color:var(--ink-blue);text-decoration:underline;cursor:default;border-radius:var(--r-s)}
 /* 添付（原子）。送信後と同じ見た目（.msg-att-img / .msg-att-file）を、字の間のブロックとして置く。押すと拡大・右パネル */
 .md-b.md-att{display:block;margin:4px 0;user-select:none;-webkit-user-select:none;border-radius:var(--r-s);cursor:default}
 .md-b.md-att+.md-b.md-att{margin-top:0}
