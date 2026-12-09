@@ -17,7 +17,7 @@
 // 受け取り済みの位置から続ける（トンネルはストリームを持ち越さないので、再開はこの層で行う）。
 // 終わったら、入にしていれば送り先をその会話の作業フォルダーにする（client.mjs の onDone。未送信の会話はその場で、送信済みは次のターンから）。
 import { t, fmt } from './i18n.mjs';
-import { el, svgEl } from './dom.mjs';
+import { el, svgEl, dialogCloseButton } from './dom.mjs';
 import { createCombo } from './combo.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { createAttachmentOperations } from './attachment-operations.mjs';
@@ -537,9 +537,7 @@ export function renderUpload(box, up, { recent, close }) {
     line.append(...slot(t(`upload.applied.${r.applied}`, { dest: SLOT }), el('code', 'fu-path', r.dest)));
     line.title = r.dest;
     done.append(line);
-    const go = el('div', 'fu-go');
-    go.append(button(t('upload.close'), '', () => { up.reset(); close(); }));
-    done.append(go);
+    done.append(dialogCloseButton(() => { up.reset(); close(); }, 'dialog-close-corner'));
     box.append(done);
   }
 }
@@ -567,8 +565,8 @@ export function askDroppedFolder(info, doc = document) {
       dlg.close();
     };
     const send = button(t('upload.drop.send'), 'btn-primary', () => finish('send'));
-    acts.append(send, button(t('upload.drop.attach'), 'btn-quiet', () => finish('attach')), button(t('upload.drop.cancel'), '', () => finish(null)));
-    dlg.append(q, sub, acts, el('p', 'cnote fu-sub', t('upload.drop.attachNote')));
+    acts.append(send, button(t('upload.drop.attach'), 'btn-quiet', () => finish('attach')));
+    dlg.append(dialogCloseButton(() => finish(null), 'dialog-close-corner'), q, sub, acts, el('p', 'cnote fu-sub', t('upload.drop.attachNote')));
     dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(null); });
     doc.body.append(dlg);
     dlg.showModal();

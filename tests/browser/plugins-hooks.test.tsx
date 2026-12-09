@@ -273,7 +273,7 @@ test('登録の編集は readPlyHook で読み直した値から始め、削除�
   const dialog = await waitFor(() => { const d = document.querySelector('dialog.hk-ply-sheet'); expect(d).not.toBeNull(); return d as HTMLDialogElement; });
   await waitFor(() => expect(Array.from(dialog.querySelectorAll('input.hk-input')).some(i => (i as HTMLInputElement).value === 'node fresh.mjs')).toBe(true));
   expect(calls('readPlyHook')).toEqual([{ id: 'audit' }]);
-  fireEvent.click(Array.from(dialog.querySelectorAll('.mcp-acts .btn')).find(b => b.textContent === 'mcp.cancel') as HTMLElement);
+  fireEvent.click(dialog.querySelector('.dialog-close') as HTMLElement);
   expect(document.querySelector('dialog.hk-ply-sheet')).toBeNull();
   // 削除: 1 度目は確かめの行を出すだけ
   fireEvent.click(container.querySelectorAll('.hk-peek .acts .btn')[1] as HTMLElement);

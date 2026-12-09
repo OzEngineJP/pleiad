@@ -84,7 +84,9 @@ export function DatabasePopover({ anchor, label, modal = false, onClose, childre
   const content = <OverlayContainer.Provider value={container}>{children}</OverlayContainer.Provider>;
   return createPortal(modal ? <dialog className="workspace-db workspace-db-popover workspace-db-modal" aria-label={label}
     ref={dialog} onCancel={event => { event.preventDefault(); onClose(true); }}>
-    <header><h2>{label}</h2><DatabaseButton aria-label={t('workspacePages.actions.closeNamed', { name: label })} onClick={() => onClose(true)}>×</DatabaseButton></header>
+    <header><h2>{label}</h2><DatabaseButton aria-label={t('workspacePages.actions.closeNamed', { name: label })} onClick={() => onClose(true)}>
+      <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+    </DatabaseButton></header>
     {content}
   </dialog> : <div className="workspace-db workspace-db-popover" role="dialog"
     aria-label={label} tabIndex={-1} ref={panel}>{content}</div>, document.body);

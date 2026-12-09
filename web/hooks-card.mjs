@@ -3,7 +3,7 @@
 // 実行するのは各エージェント。Pleiad は元の設定ファイル（core/hooks-config.mjs）を読み、利用者が明示した編集だけを書く。
 //   行の詳細（peekHook）: 出どころ・定義の単位・状態と、伏せ字の定義。Antigravity は名前単位の enabled のスイッチも詳細に置く
 // 追加・編集のシート（openHookSheet）は command 型だけ。書く前に、書き先ごとの差分を確かめる（書き直しが要る TOML はそこで許可を取る）。
-import { el } from './dom.mjs';
+import { el, dialogCloseButton } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { codeBlock } from './render.mjs';
 import { copyIcon } from './icons.mjs';
@@ -137,7 +137,7 @@ export async function openHookSheet(ctx, opts = {}) {
   document.querySelector('dialog.hk-sheet')?.remove();
   const dialog = el('dialog', 'mcp-sheet hk-sheet');
   const form = el('form');
-  dialog.append(form);
+  dialog.append(form, dialogCloseButton(() => dialog.close(), 'dialog-close-corner'));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   const entry = opts.entry ?? null, editing = Boolean(entry);
@@ -149,7 +149,7 @@ export async function openHookSheet(ctx, opts = {}) {
     catch (e) {
       dialog.setAttribute('aria-label', opts.remove ? t('hooks.sheet.deleteTitle') : t('hooks.sheet.editTitle'));
       const failed = el('p', 'mcp-error', e.message); failed.setAttribute('role', 'alert');
-      form.append(failed, button(t('mcp.cancel'), 'btn', () => dialog.close())); dialog.showModal(); return;
+      form.append(failed); dialog.showModal(); return;
     }
   }
   const heading = el('h3', null, opts.remove ? t('hooks.sheet.deleteTitle') : editing ? t('hooks.sheet.editTitle') : t('hooks.add'));
@@ -241,7 +241,7 @@ export async function openHookSheet(ctx, opts = {}) {
   const error = el('p', 'mcp-error'); error.setAttribute('role', 'alert');
   const acts = el('div', 'mcp-acts');
   const go = button(t('hooks.sheet.review'), 'btn btn-primary'); go.type = 'submit';
-  acts.append(button(t('mcp.cancel'), 'btn', () => dialog.close()), go);
+  acts.append(go);
   const sheetParts = [heading, lead, agentField, nameField, eventField, matcherField, cmdField, pair, timeoutNote, asyncNote, scopeField, baseField, where, foot, error, acts];
   form.append(...sheetParts);
 
@@ -402,7 +402,6 @@ export async function openHookSheet(ctx, opts = {}) {
     function actsOf(primary) {
       const a = el('div', 'mcp-acts');
       if (back) a.append(button(t('hooks.confirm.back'), 'btn', () => { disposeDifferences(); back(); }));
-      a.append(button(t('mcp.cancel'), 'btn', () => dialog.close()));
       if (primary) a.append(primary);
       return a;
     }
