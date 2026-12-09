@@ -147,7 +147,7 @@ export default withReactHistory(async function (t) {
   t.ok('詳細は readonly: toolCards に登録せず、委譲のカードに「開く」を付けない',
     readonly.includes('readonly: true') && row.includes('if (c.id && (!readonly || linkCards)) toolCardMap().set') && row.includes('if (!readonly || linkCards) linkDelegateCard'));
   // 閉じたカードの中身（面・詳細・端末）は、主の会話でも開くまで描かない。描くと 1 画面ぶんのカードごとに React の portal（約 10 個）と
-  // その上の 80 個ほどのイベント登録が要り、長い会話を開くときの固まりの半分を占めた（temporary/impl-1209/open-freeze/report.md）
+  // その上の 150 個ほどのイベント登録が要り、長い会話を開くときの固まりの半分を占めた（スマホ相当で長いタスクの合計 1.2 秒 → 0.6 秒）
   t.ok('履歴のツールカードは、読むだけでなくても閉じた中身を開くまで描かない（deferInput: true）',
     (row.match(/deferInput: true/g) ?? []).length === 2 && !row.includes('deferInput: readonly'), row);
   t.ok('接続先の一文は描いている会話で引く', row.includes('noteEndpointFailure(card, c.result, sessionId)') && task.includes('sessionId: item.childId'));
