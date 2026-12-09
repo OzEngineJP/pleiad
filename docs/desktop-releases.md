@@ -18,18 +18,18 @@ Pleiad の画面・サーバー・Electron を一つの `package.json.version` �
 `-alpha.N` の付いた版は α（統合ブランチの試しを、受け取ると決めた人にだけ配る版。下の「α 版」）。番号は今までの β・安定版の最新より PATCH を上げた `X.Y.(Z+1)-alpha.N`、タグは `alpha-v` + バージョン（`alpha-v0.49.1-alpha.1`）。
 
 `releases/<version>.json` がリリースノートの正本。バージョン・公開日・見出し・利用者への影響を記載する。
-`npm run release:prepare` はアプリ内の `web/release-info.json` と公開用 `temporary/release-notes.md` を生成する。
+`npm run release:prepare` はアプリ内の `web/release-info.json`（起動で読む最初の 5 版）・`web/release-info-full.json`（設定を開いたときに読む全版）と公開用 `temporary/release-notes.md` を生成する。
 版上げは **`node scripts/release-bump.mjs <版>`（`npm run release:bump -- <版>`）の 1 本**で行う。版は人が決めて引数で渡す（スクリプトは決めない）。
-番号は package.json の 1 か所と package-lock.json の 2 か所（先頭と `packages[""]`）。`npm test` も `web/release-info.json` を作り直すので、番号と原稿が食い違ったままでは落ちる。
+番号は package.json の 1 か所と package-lock.json の 2 か所（先頭と `packages[""]`）。`npm test` もこの 2 ファイルを作り直すので、番号と原稿が食い違ったままでは落ちる。
 `0.12.0-beta.10` を出すときは、この順で行う。
 1. `releases/0.12.0-beta.10.json` の原稿を書く（直前の版の形に合わせる）。無ければ、スクリプトが雛形を置いて止まる（書いてから同じコマンドをもう一度）。別の場所で書いた原稿は `--notes <file>` で取り込む。
 2. `node scripts/release-bump.mjs 0.12.0-beta.10` を打つ。スクリプトは、次を順に行う。
    - 前提の検査: ブランチが main・作業ツリーが clean（原稿だけ未追跡でよい）・origin/main より遅れていない・版が今までの最新より新しい・タグ `v0.12.0-beta.10` がローカルにも origin にも無い。1 つでも外れたら何も書かずに止まる。
    - `--from <ブランチ>` を付けたときは、最初に統合したブランチを main に早送りする（`git fetch` → そのブランチが origin/main を含み main の先にあることを確かめる → `git merge --ff-only`）。含んでいなければ止まり、main は動かさない。早送りしたあとに止まったら main は元の位置へ戻る。`--dry-run` では動かさない。
    - package.json・package-lock.json の版を書き換える（CRLF のファイルは CRLF のまま）。
-   - `npm run release:prepare` で `web/release-info.json` を作り直し、`node scripts/release-info.mjs --require-new-notes` で原稿を検査する（直前の版と同じ原稿なら止まる）。
+   - `npm run release:prepare` で `web/release-info.json`・`web/release-info-full.json` を作り直し、`node scripts/release-info.mjs --require-new-notes` で原稿を検査する（直前の版と同じ原稿なら止まる）。
    - 速い確認（`node tests/run.mjs release-ci-gate`）を流す。
-   - 版・原稿・生成物の 4 ファイルだけを commit し（題は `<版>: <原稿の見出し>`。`--subject`・`--trailer` で変えられる）、タグ `v0.12.0-beta.10` を付ける。
+   - 版・原稿・生成物の 5 ファイルだけを commit し（題は `<版>: <原稿の見出し>`。`--subject`・`--trailer` で変えられる）、タグ `v0.12.0-beta.10` を付ける。
    - 途中で失敗したら、版と生成物は元に戻る（commit もタグも作らない）。
 3. 既定では push しない。表示された `git push --atomic origin main v0.12.0-beta.10` を打つ（main とタグが一緒に通るか一緒に落ちる）。`--push` を付けたときだけ、スクリプトが送る。送ると `Evaluation release` が起動し、同じ commit の CI の結果を待って公開する。push しないで終わると、スクリプトは「main が origin/main より N commit 進んでいる」と大きく警告し、送る命令とやめる手順（`git tag -d` と `git reset --hard origin/main`）を出す。このまま置かない（別の会話が main から worktree を切ると、確認前の変更が混ざる）。既定で push しないのは、タグの push が公開を始める最後の人の判断だから（[決定](decisions/release-authorization.md)）。
 `--dry-run` は前提の検査だけ（何も書かない）。`--offline` は origin を見ない（一時の clone での練習用）。
@@ -73,7 +73,7 @@ release 設定（`electron-builder.release.cjs`）だけが `plyRelease: true` �
 
 ### リリースノートの取り方
 
-- 入っている版以前: 同梱の `web/release-info.json`（`scripts/release-info.mjs` が `releases/<version>.json` から作る）。
+- 入っている版以前: 同梱の `web/release-info.json`（起動で読む最初の 5 版）と `web/release-info-full.json`（全版。設定 › バージョンと更新を開いたときだけ読む）。どちらも `scripts/release-info.mjs` が `releases/<version>.json` から作る。
 - 見つけた版・その間の版: 更新を確認するたびに GitHub の Releases の一覧（`/releases`）を 1 回読み、入っている版より新しく見つけた版までの本文を `state.releases`（`{version, date, title, body}`）にする。先行版（prerelease）のノートも、安定版だけを受け取る人に出す（途中でどんな変更があったかを見せるため）。一覧が取れない・空のときは、最新の版の本文だけの `state.notes` を使う。
 - 前に入っていた版: 版が替わった最初の起動で、前の版を `updates.json` の `previousVersion` に保存し、次の更新まで残す（同じ版の再起動では替えない。いまの版と同じ値は捨てる）。画面はこれで「今回の更新」の範囲を決める。新しく入れた人には無いので、見出し無しの一覧にする。
 - 版の並びは semver（先行版は同じ番号の正式な版より前。`beta.9 < beta.10` は数で比べる）。`web/versions.mjs` の `compareVersions` / `versionsBetween`。
@@ -509,9 +509,9 @@ betaから安定版へ戻しても古い版へ戻さず、現在より新しい�
 α の版は、その時点の β・安定版の最新から PATCH を 1 つ上げる（β が `0.49.0-beta.4` なら `0.49.1-alpha.1`、`0.49.1-alpha.2`…）。
 - α の利用者は、α より新しい β・安定版を自動で受け取る。main で `0.49.0-beta.5` が出ても α の `0.49.1-alpha.N` より古いので、α の利用者は動かない。main の β の X.Y.Z が α を越えたら（`0.49.1-beta.1` など）、α の利用者にも届く。次の α はその上の PATCH にする（`release-bump.mjs` が、今までの β・安定版の X.Y.Z より新しくない α を止める）。
 - 統合ブランチを main に入れた後の β は、α と同じ X.Y.Z の `-beta.1`（`0.49.1-beta.1`）にする。semver では `alpha` < `beta` なので、どの α より新しく、α の利用者もそのまま β へ移る。
-- α の原稿（`releases/<版>.json`）は統合ブランチと一緒に main に入るが、β・安定版のアプリ内のリリースノート（`web/release-info.json`）には載せない。統合後の β の原稿で、α で入った変更をまとめる。
-- α 自身の `web/release-info.json`（α の画面で見る「新しいこと」）には、α の原稿が入る（`scripts/release-info.mjs` が、版が α のときだけ α の原稿を含める）。統合ブランチの `package.json`・`package-lock.json`・`web/release-info.json` は、どれも α の版になっている。
-- **統合ブランチを main に入れるときは、この 3 ファイルは main 側を取る。** 衝突を統合ブランチ側で解くと、main の版が α のまま残り、`web/release-info.json` にも α の原稿が残る。main 側を取ったうえで、`npm run release:prepare` などの既存の手順で作り直し、統合ブランチの版を持ち込まない（`release-bump.mjs --from integ/*` の β は、版上げが作り直すので起きない）。漏れは `scripts/release-main-guard.mjs` が止める。`test.yml` の `decision-ledger` が、base が main の PR と main への push のときだけ呼ぶ（統合ブランチ自身の CI と α のリリースは呼ばない）。
+- α の原稿（`releases/<版>.json`）は統合ブランチと一緒に main に入るが、β・安定版のアプリ内のリリースノート（`web/release-info.json`・`web/release-info-full.json`）には載せない。統合後の β の原稿で、α で入った変更をまとめる。
+- α 自身の `web/release-info.json`・`web/release-info-full.json`（α の画面で見る「新しいこと」）には、α の原稿が入る（`scripts/release-info.mjs` が、版が α のときだけ α の原稿を含める）。統合ブランチの `package.json`・`package-lock.json`・`web/release-info.json`・`web/release-info-full.json` は、どれも α の版になっている。
+- **統合ブランチを main に入れるときは、この 4 ファイルは main 側を取る。** 衝突を統合ブランチ側で解くと、main の版が α のまま残り、`web/release-info.json`・`web/release-info-full.json` にも α の原稿が残る。main 側を取ったうえで、`npm run release:prepare` などの既存の手順で作り直し、統合ブランチの版を持ち込まない（`release-bump.mjs --from integ/*` の β は、版上げが作り直すので起きない）。漏れは `scripts/release-main-guard.mjs` が止める。`test.yml` の `decision-ledger` が、base が main の PR と main への push のときだけ呼ぶ（統合ブランチ自身の CI と α のリリースは呼ばない）。
 
 ### 出す前の確かめ
 

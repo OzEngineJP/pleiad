@@ -12,6 +12,7 @@ import path from 'node:path';
 import { NAMESPACES } from '../web/i18n-namespaces.mjs';
 
 export const BUNDLED_SOURCES = '/generated/bundled-sources.json';
+export const RELEASE_INFO_FULL = '/release-info-full.json';
 
 // import / export … from、import('…')、import '…'、new URL('…', import.meta.url)、new Worker('…')、<script src>・<link href>、
 // '/x.mjs' や './x.mjs' の形の文字列。テンプレートリテラルは、変数を含まない文字列だけを読む
@@ -88,6 +89,7 @@ export function omitFromBundle(files) {
   try { bundled = JSON.parse(String(list?.body ?? '[]')); } catch { bundled = []; }
   return new Set([
     ...(list ? [BUNDLED_SOURCES] : []),
+    ...(files.some(f => f.path === RELEASE_INFO_FULL) ? [RELEASE_INFO_FULL] : []),
     ...unreadBundledSources(files, bundled),
     ...unusedDictionaries(files),
   ]);

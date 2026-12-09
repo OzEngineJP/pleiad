@@ -443,6 +443,44 @@ button.conn-lost:hover{color:var(--ink)}
 .agent-meta .acct{overflow-wrap:anywhere}
 .agent-meta .sep{color:var(--ink-weak)}
 .agent-meta .path{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
+/* Codex の実行ファイル: 版はパスの行に出し、候補はその場で開く。待ちの字は置かず、弧・衛星の印で示す */
+.agent-meta .ver{color:var(--ink);font-variant-numeric:tabular-nums}
+.agent-meta .arr{color:var(--ink-weak)}
+.agent-meta .warn,.agent-meta .hint{color:var(--ink-strong)}
+.agent-meta .run{align-self:center}
+.agent-meta .tag{font-size:var(--fs-xs)}
+.agent-meta.flash{animation:agent-row-flash var(--dur-slow) var(--ease-organic)}
+.agent-meta .pi{display:inline-flex;align-items:baseline;gap:6px;min-width:0}
+@media (max-width:700px){
+  .agent-meta .pi{order:9;flex-basis:100%}
+  .agent-meta .pi>.sep{display:none}
+}
+.agent-meta .bin-more{font-size:var(--fs-s);padding:1px 8px;color:var(--ink-blue);margin-left:-2px}
+.agent-meta .bin-more[aria-expanded=true]{background:var(--surface-2)}
+.bin-fold{margin:4px 0 0 28px}
+.bin-pick{display:flex;flex-direction:column;gap:0;font-size:var(--fs-s);padding:2px 0 8px}
+.bin-pick label{display:flex;align-items:flex-start;gap:8px;min-width:0;cursor:pointer;overflow-wrap:anywhere;padding:5px 0;min-height:var(--hit)}
+.bin-pick input[type=radio]{margin:3px 0 0;accent-color:var(--ink-blue);flex:none;width:14px;height:14px;cursor:pointer}
+.bin-pick input[type=radio]:disabled{cursor:default}
+.bin-pick label:has(input:disabled){cursor:default;color:var(--ink-weak)}
+.bp-main{display:flex;flex-direction:column;min-width:0}
+.bp-t{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px;color:var(--ink)}
+.bp-v{font-variant-numeric:tabular-nums}
+.bp-k{color:var(--ink-weak)}
+.bin-pick .cx-mono{font-size:var(--fs-xs);color:var(--ink-weak)}
+.bin-pick .tag{font-size:var(--fs-xs);color:var(--ink-weak)}
+.bin-pick .tag.pre{color:var(--ink-mark);font-weight:600}
+.bin-pick .tag.rec{color:var(--ink-blue);font-weight:600}
+.bin-pick .st{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--ink-weak)}
+.bin-pick .st::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.bp-custom{margin:0 0 4px 22px;max-width:520px}
+.bp-res{display:flex;align-items:baseline;gap:8px;margin:4px 0 0 2px;font-size:var(--fs-s);color:var(--ink)}
+.bp-res.warn{color:var(--ink-strong)}
+.bp-act{margin:0 0 6px 22px;display:flex;flex-wrap:wrap;gap:4px}
+.bp-act .btn{font-size:var(--fs-s);padding:3px 12px}
+.bin-fold .mp-confirm{margin:6px 0 4px 22px}
+.bin-fold .mp-confirm .btn{font-size:var(--fs-s);padding:3px 12px}
+@media (max-width:700px){.bin-fold{margin-left:0}}
 /* 「アカウントと接続先」の節。管理の面（.mp-panel）を節ごとの枠に入れるので、面側の地と見出し・閉じる・冒頭の説明は脱ぐ */
 .agent-conn{margin:12px 0 2px;padding:4px 0 2px 28px}
 .conn-sec .mp-panel{margin-top:0;padding:0;background:transparent;border-radius:0}

@@ -65,6 +65,9 @@ const BASE_KEYS = Object.freeze([
   'memoryLearnBackend', 'memoryLearnAt', 'memoryLearnPaused', 'memoryAutoLearn', 'memoryLearnFrom', 'plyInstructions', 'addedContext',
 ]);
 
+/** 表からアカウントの層を外したキー（この試験を書いた時点ではアカウントにも置けた）。乱数の例を作るときだけ、前の表と同じ数の値を引く */
+const RETIRED_ACCOUNT = Object.freeze(['delegationRouting']);
+
 function stream(rand) {
   const pick = (list) => list[Math.floor(rand() * list.length)];
   const chance = (p) => rand() < p;
@@ -126,7 +129,12 @@ function legacyCase(g, i) {
   if (g.chance(0.1)) {
     preexisting = true;
     const account = {};
-    for (const key of TOP_KEYS) if (SCOPE_TABLE[key].includes(ACCOUNT) && key !== 'backends' && g.forKey(key).chance(0.2)) account[key] = g.forKey(key).pick(VALUES);
+    // 委譲の設定は表からアカウントの層を外した（RETIRED_ACCOUNT）。乱数の流れを変えないため（上の BASE_KEYS と同じ考え）、前と同じ数だけ引いて、層には入れない
+    for (const key of TOP_KEYS) {
+      if (!(SCOPE_TABLE[key].includes(ACCOUNT) || RETIRED_ACCOUNT.includes(key)) || key === 'backends' || !g.forKey(key).chance(0.2)) continue;
+      const value = g.forKey(key).pick(VALUES);
+      if (SCOPE_TABLE[key].includes(ACCOUNT)) account[key] = value;
+    }
     if (g.chance(0.3)) account.backends = { claude: { model: 'wide' } };
     const host = {};
     for (const key of TOP_KEYS) if (SCOPE_TABLE[key].includes(HOST) && key !== 'backends' && g.forKey(key).chance(0.2)) host[key] = g.forKey(key).value();
@@ -529,8 +537,12 @@ export default async function (t) {
   // この PC の層で「外す」印（値が null の項目）になり、層から組み直した値が頂と同じになる。印は頂に書かない（前の版は頂だけを読む）
   {
     const POOL = ['a', 'b', 'c', 'd', 'e'];
-    for (const KEY of FIELD_KEYS) {
-      // 層に持つ項目の値の形: 委譲の設定は何でもよく、自動圧縮は入切（{ enabled }）だけ（数は層に置かない）
+    // アカウント → この PC に項目を継ぐのはアカウントの層を持つキーだけ（今は autoCompaction。委譲の設定は この PC → フォルダーで、アカウントの層は読まない）
+    const A_KEYS = FIELD_KEYS.filter((key) => SCOPE_TABLE[key].includes(ACCOUNT));
+    t.ok('項目ごとに重ねるキーのうち、アカウントの層を持つのは autoCompaction だけ（委譲の設定は持たない）', sameJson(A_KEYS, ['autoCompaction']) && FIELD_KEYS.includes('delegationRouting')
+      && sameJson(SCOPE_TABLE.delegationRouting, [HOST, FOLDER]), JSON.stringify(SCOPE_TABLE.delegationRouting));
+    for (const KEY of A_KEYS) {
+      // 層に持つ項目の値の形: 自動圧縮は入切（{ enabled }）だけ（数は層に置かない）
       const V = (v) => (KEY === 'autoCompaction' ? { enabled: Boolean(v) } : v);
       const empty = migrated({}, []);
       const withAccount = (value) => withScopedValue(empty, KEY, value, undefined, { scope: ACCOUNT });
@@ -594,28 +606,27 @@ export default async function (t) {
       }
       c.report({ ok: (name, ok, detail) => t.ok(`墓標 ${KEY}（乱数 ${CASES} 例）: ${name}`, ok, detail) });
     }
-    // 委譲の設定の書き込み口（applyRoutingSettings と同じ）: 墓標を残し、項目を変える・↺ すると、その項目の墓標が消える。墓標の項目は効く値から外れる
+    // 委譲の設定の書き込み口（applyRoutingSettings と同じ・この PC → フォルダー）: 層にはその層で変えた項目だけを置き、項目を null で書くとその項目だけが外れて既定が効く。
+    // アカウントの層は持たない（アカウント → この PC の項目の継承と墓標は autoCompaction が持つ。上の墓標の繰り返し）
     {
-      const account = withScopedValue(migrated({}, []), 'delegationRouting', { enabled: false, avoidPercent: 50 }, undefined, { scope: ACCOUNT });
-      const prefs = importTop({ ...account, delegationRouting: { paceLimit: 2 } }).prefs;
-      const save = (p, patch) => {
-        const { own, settings } = layerRouting(p, patch, { scope: HOST });
-        return { settings, prefs: withScopedValue(p, 'delegationRouting', Object.keys(own).length ? own : null, undefined, { scope: HOST }) };
+      const base = withScopedValue(migrated({}, []), 'delegationRouting', { enabled: false, avoidPercent: 50, paceLimit: 2 }, undefined, { scope: HOST });
+      const save = (p, patch, where = { scope: HOST }) => {
+        const { own, settings } = layerRouting(p, patch, where);
+        return { own, settings, prefs: withScopedValue(p, 'delegationRouting', Object.keys(own).length ? own : null, undefined, where) };
       };
-      const viaOther = save(prefs, { paceLimit: 3 });
-      t.ok('墓標（委譲の設定）: ほかの項目を書き換えても墓標は残り、効く値はアカウントの墓標の項目を継がない（enabled・avoidPercent は既定）',
-        sameJson(layersOf(viaOther.prefs).host.delegationRouting, { paceLimit: 3, enabled: null, avoidPercent: null })
-          && viaOther.settings.enabled === true && viaOther.settings.avoidPercent === 80 && viaOther.settings.paceLimit === 3
-          && sameJson(viaOther.prefs.delegationRouting, { paceLimit: 3 }));
-      const viaSet = save(prefs, { enabled: true });
-      t.ok('墓標（委譲の設定）: 墓標の項目に値を書くと、その項目の墓標は値になる（ほかの墓標は残る）',
-        sameJson(layersOf(viaSet.prefs).host.delegationRouting, { paceLimit: 2, enabled: true, avoidPercent: null }) && sameJson(viaSet.prefs.delegationRouting, { enabled: true, paceLimit: 2 }));
-      const viaReset = save(prefs, { avoidPercent: null });
-      t.ok('墓標（委譲の設定）: 項目に null を書く（その項目の ↺）と、墓標が消えてアカウントの値が戻る（ほかの墓標は残る）',
-        sameJson(layersOf(viaReset.prefs).host.delegationRouting, { paceLimit: 2, enabled: null }) && viaReset.settings.avoidPercent === 50 && viaReset.settings.enabled === true
-          && sameJson(viaReset.prefs.delegationRouting, { avoidPercent: 50, paceLimit: 2 }));
-      const accountWrite = layerRouting(prefs, { avoidPercent: 70 }, { scope: ACCOUNT });
-      t.ok('墓標（委譲の設定）: アカウントの範囲の書き込みには墓標を持ち込まない', !Object.values(accountWrite.own).includes(null) && accountWrite.own.avoidPercent === 70 && accountWrite.own.enabled === false);
+      const viaOther = save(base, { paceLimit: 3 });
+      t.ok('委譲の設定の書き込み: ほかの項目を書き換えても、この PC の層の項目は変わらず、頂も同じ',
+        sameJson(layersOf(viaOther.prefs).host.delegationRouting, { enabled: false, avoidPercent: 50, paceLimit: 3 })
+          && viaOther.settings.enabled === false && viaOther.settings.avoidPercent === 50 && viaOther.settings.paceLimit === 3
+          && sameJson(viaOther.prefs.delegationRouting, { enabled: false, avoidPercent: 50, paceLimit: 3 }));
+      const viaReset = save(base, { avoidPercent: null });
+      t.ok('委譲の設定の書き込み: 項目に null を書く（その項目の ↺）と、その項目だけが層から外れて既定が効く（墓標は置かない）',
+        sameJson(layersOf(viaReset.prefs).host.delegationRouting, { enabled: false, paceLimit: 2 }) && viaReset.settings.avoidPercent === 80 && viaReset.settings.enabled === false
+          && sameJson(viaReset.prefs.delegationRouting, { enabled: false, paceLimit: 2 }));
+      const inFolder = save(base, { enabled: true }, { scope: FOLDER, folder: 'D:/r' });
+      t.ok('委譲の設定の書き込み: フォルダーの層には変えた項目だけが入り、効く値はこの PC の値に重なる（この PC の層・頂は変わらない）',
+        sameJson(inFolder.own, { enabled: true }) && inFolder.settings.enabled === true && inFolder.settings.avoidPercent === 50 && inFolder.settings.paceLimit === 2
+          && sameJson(layersOf(inFolder.prefs).host.delegationRouting, { enabled: false, avoidPercent: 50, paceLimit: 2 }) && sameJson(inFolder.prefs.delegationRouting, base.delegationRouting));
     }
   }
 
@@ -649,6 +660,7 @@ export default async function (t) {
     t.ok('層を書く口の検査: この PC は頂から（setPref）・置けない範囲・フォルダーの無い folder・知らない範囲は投げる',
       /host scope/.test(thrown(() => withScopedValue(prefs, 'model', 'x', undefined, { scope: HOST })) ?? '')
         && /cannot be set/.test(thrown(() => withScopedValue(prefs, 'worktree', true, undefined, { scope: ACCOUNT })) ?? '')
+        && /cannot be set/.test(thrown(() => withScopedValue(prefs, 'delegationRouting', { enabled: false }, undefined, { scope: ACCOUNT })) ?? '')
         && /cannot be set/.test(thrown(() => withScopedValue(prefs, 'shellTool', {}, undefined, { scope: FOLDER, folder: 'D:/a' })) ?? '')
         && /needs a folder/.test(thrown(() => withScopedValue(prefs, 'model', 'x', undefined, { scope: FOLDER })) ?? '')
         && /unknown/.test(thrown(() => withScopedValue(prefs, 'model', 'x', undefined, { scope: 'galaxy' })) ?? ''));
@@ -1012,22 +1024,28 @@ export default async function (t) {
     t.ok('実在するフォルダーなら agent も新しい行を作れる', ok.ok && f.state.prefs.scopes.folders[R]?.worktree === true, JSON.stringify(ok));
   }
   {
-    // 委譲の設定は帯で選んだ範囲へ書く。アカウント・フォルダーへ書いても、この PC・ほかの範囲の層は変わらない
+    // 委譲の設定は帯で選んだ範囲（この PC・フォルダー）へ書く。フォルダーへ書いても、この PC の層は変わらない。アカウントの範囲は無い
     const f = start();
+    await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { enabled: false }, scope: HOST });
     const beforeHost = structuredClone(f.state.prefs.scopes.host.delegationRouting);
-    const accountSet = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { enabled: false }, scope: ACCOUNT });
-    t.ok('委譲の設定をアカウントの範囲へ書くとアカウントの層に入り、この PC・フォルダーの層は変わらない',
-      accountSet.ok && f.state.prefs.scopes.account.delegationRouting?.enabled === false
-        && sameJson(f.state.prefs.scopes.host.delegationRouting, beforeHost) && Object.keys(f.state.prefs.scopes.folders).length === 0,
-      JSON.stringify([accountSet, f.state.prefs.scopes]));
-    const beforeAccount = structuredClone(f.state.prefs.scopes.account.delegationRouting);
+    const beforeAll = structuredClone(f.state.prefs);
+    const writesBefore = f.log.writes.length;
+    const accountCalls = await Promise.all([
+      invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { enabled: true }, scope: ACCOUNT }),
+      invoke(f, human, 'settings.get', { key: 'delegationRouting', scope: ACCOUNT }),
+      invoke(f, human, 'settings.reset', { key: 'delegationRouting', scope: ACCOUNT }),
+    ]);
+    const accountList = await invoke(f, human, 'settings.list', { scope: ACCOUNT });
+    t.ok('委譲の設定はアカウントの範囲を持たない: set・get・reset は INVALID で何も書かず、アカウントの範囲の一覧にも出ない',
+      accountCalls.every((r) => r.code === 'INVALID') && accountList.ok && !accountList.result.settings.some((s) => s.key === 'delegationRouting')
+        && sameJson(f.state.prefs, beforeAll) && f.log.writes.length === writesBefore, JSON.stringify([accountCalls.map((r) => [r.code, r.error]), accountList.result?.settings?.map((s) => s.key)]));
     const folderSet = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { table: { trivial: ['t2', 't2', 't3'] } }, scope: FOLDER, folder: R });
-    t.ok('委譲の種類 × 難しさをフォルダーの範囲へ書ける（アカウント・この PC の層は変わらない）',
+    t.ok('委譲の種類 × 難しさをフォルダーの範囲へ書ける（この PC の層は変わらない）',
       folderSet.ok && f.state.prefs.scopes.folders[R]?.delegationRouting?.table?.trivial?.join() === 't2,t2,t3'
-        && sameJson(f.state.prefs.scopes.account.delegationRouting, beforeAccount) && sameJson(f.state.prefs.scopes.host.delegationRouting, beforeHost),
+        && sameJson(f.state.prefs.scopes.host.delegationRouting, beforeHost),
       JSON.stringify([folderSet, f.state.prefs.scopes.folders[R]?.delegationRouting]));
-    // フォルダーの層には変えた項目だけが入る（上の層から継いだ値は写さない。avoidPercent・paceLimit・judge・enabled が層に居ない）
-    t.ok('フォルダーの層には、そこで変えた項目（table）だけが入り、この PC・アカウントから継いだ値は写らない',
+    // フォルダーの層には変えた項目だけが入る（この PC から継いだ値は写さない。avoidPercent・paceLimit・judge・enabled が層に居ない）
+    t.ok('フォルダーの層には、そこで変えた項目（table）だけが入り、この PC から継いだ値は写らない',
       sameJson(Object.keys(f.state.prefs.scopes.folders[R].delegationRouting), ['table']), JSON.stringify(f.state.prefs.scopes.folders[R].delegationRouting));
     const folderSeen = (await invoke(f, human, 'settings.get', { key: 'delegationRouting', scope: FOLDER, folder: R })).result;
     t.ok('フォルダーの値はこの PC の値に重なって読め、フォルダーに書いた項目だけが自分の層の値',
@@ -1047,15 +1065,13 @@ export default async function (t) {
       policySet.ok && policyReset.ok && !Object.hasOwn(f.state.prefs.scopes.host.delegationRouting ?? {}, 'paceLimit')
         && f.state.prefs.scopes.host.delegationRouting?.avoidPercent === 50,
       JSON.stringify([policySet, policyReset, f.state.prefs.scopes.host.delegationRouting]));
-    const accountPolicy = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { avoidPercent: 60 }, scope: ACCOUNT });
     const folderPolicy = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { paceLimit: 1.5 }, scope: FOLDER, folder: R });
     const folderJudge = await invoke(f, human, 'settings.set', { key: 'delegationRouting', value: { judge: 'none' }, scope: FOLDER, folder: R });
-    t.ok('使用量の方針はアカウント・フォルダーへ書けず、判定モデルはフォルダーへ書けない（何も書かない）',
-      accountPolicy.code === 'INVALID' && folderPolicy.code === 'INVALID' && folderJudge.code === 'INVALID'
-        && f.state.prefs.scopes.account.delegationRouting?.avoidPercent === undefined
+    t.ok('使用量の方針・判定モデルはフォルダーへ書けない（何も書かない）',
+      folderPolicy.code === 'INVALID' && folderJudge.code === 'INVALID'
         && f.state.prefs.scopes.folders[R]?.delegationRouting?.paceLimit === undefined
         && f.state.prefs.scopes.folders[R]?.delegationRouting?.judge === undefined,
-      JSON.stringify([accountPolicy, folderPolicy, folderJudge]));
+      JSON.stringify([folderPolicy, folderJudge]));
   }
   {
     // 行が上限まであるとき、新しいフォルダーの行は人・agent とも断り、古い行を押し出さない。ある行は書き直せる
@@ -1116,51 +1132,52 @@ export default async function (t) {
     t.ok('guarded の設定（delegationRouting）の reset は、束縛なしの agent に NEEDS_UI', routing.code === 'NEEDS_UI' && f.state.prefs.scopes.host.delegationRouting?.avoidPercent === 50, JSON.stringify(routing));
     const routingAccount = await invoke(f, bound('ask'), 'settings.reset', { key: 'delegationRouting', scope: HOST });
     t.ok('承認カードには、この PC の範囲では範囲の注記を出さない（前の版と同じカード）', routingAccount.pending === true && !('note' in f.log.approvals.at(-1).change), JSON.stringify(f.log.approvals.at(-1)?.change));
+    const cardsBefore = f.log.approvals.length;
     const wide = await invoke(f, bound('ask'), 'settings.set', { key: 'delegationRouting', value: { enabled: false }, scope: ACCOUNT });
-    const card = f.log.approvals.at(-1);
-    t.ok('アカウントの範囲へ書く承認カードには、範囲の注記（ほかの PC にも効く）が付く。まだ書かない', wide.pending === true && card.op === 'settings.set'
-      && typeof card.change.note === 'string' && card.change.note.length > 0 && f.state.prefs.scopes.account.delegationRouting === undefined, JSON.stringify(card?.change));
+    t.ok('委譲の設定はアカウントの範囲を持たない: 承認カードを出さずに INVALID で、アカウントの層へ何も書かない',
+      wide.code === 'INVALID' && f.log.approvals.length === cardsBefore && f.state.prefs.scopes.account.delegationRouting === undefined, JSON.stringify(wide));
     const same = await invoke(f, unbound, 'settings.reset', { key: 'composer.suggestions' });
     t.ok('値の変わらない reset は write（承認なし）で、changed: false', same.ok && same.result.changed === false, JSON.stringify(same));
   }
   {
-    // 委譲の設定は、層ごとに「その層で変えた項目だけ」を持ち、読むときに アカウント → この PC を項目ごとに重ねる
+    // 委譲の設定は、層ごとに「その層で変えた項目だけ」を持ち、読むときに この PC → フォルダーを項目ごとに重ねる（アカウントの層は無い）
     const blank = () => fakeServer(migrated({ locale: 'ja', backend: 'claude' }, ['locale', 'backend']));
     const setAt = (f, scope, value, extra = {}) => invoke(f, human, 'settings.set', { key: 'delegationRouting', value, scope, ...extra });
     const getAt = async (f, scope, extra = {}) => (await invoke(f, human, 'settings.get', { key: 'delegationRouting', scope, ...extra })).result;
     const hostLayer = (f) => f.state.prefs.scopes.host.delegationRouting;
-    const accountLayer = (f) => f.state.prefs.scopes.account.delegationRouting;
+    const folderLayer = (f) => f.state.prefs.scopes.folders[R]?.delegationRouting;
     const top = (f) => f.state.prefs.delegationRouting;
     {
       const f = blank();
-      const wide = await setAt(f, ACCOUNT, { enabled: false });
-      const own = await setAt(f, HOST, { avoidPercent: 60 });
-      t.ok('この PC で方針だけ変えると、この PC の層には変えた項目だけが入る（アカウントの値を写して固めない）',
-        wide.ok && own.ok && sameJson(hostLayer(f), { avoidPercent: 60 }) && sameJson(accountLayer(f), { enabled: false }), JSON.stringify(f.state.prefs.scopes));
-      const seen = await getAt(f, HOST);
-      t.ok('この PC で効く値は、アカウントの項目にこの PC の項目を重ねたもの（頂も同じ）',
-        seen.value.enabled === false && seen.value.avoidPercent === 60 && sameJson(top(f), { enabled: false, avoidPercent: 60 }), JSON.stringify([seen, top(f)]));
-      await setAt(f, ACCOUNT, { enabled: true });
-      const follow = await getAt(f, HOST);
-      t.ok('アカウントの項目を変えると、この PC の層に無い項目はそれに従う（継承が切れない）',
-        follow.value.enabled === true && follow.value.avoidPercent === 60 && sameJson(hostLayer(f), { avoidPercent: 60 }) && top(f).enabled === true, JSON.stringify([follow, hostLayer(f)]));
-      await setAt(f, ACCOUNT, { enabled: false });
+      const own = await setAt(f, HOST, { enabled: false, avoidPercent: 60 });
+      t.ok('この PC で方針を変えると、この PC の層には変えた項目だけが入り、頂（この PC で効く値）も同じ',
+        own.ok && sameJson(hostLayer(f), { enabled: false, avoidPercent: 60 }) && sameJson(top(f), { enabled: false, avoidPercent: 60 }), JSON.stringify([f.state.prefs.scopes, top(f)]));
+      const inFolder = await setAt(f, FOLDER, { enabled: true }, { folder: R });
+      const seen = await getAt(f, FOLDER, { folder: R });
+      t.ok('フォルダーの層には変えた項目だけが入り、読むとこの PC の値にフォルダーの項目を重ねたもの（この PC の層・頂は変わらない）',
+        inFolder.ok && sameJson(folderLayer(f), { enabled: true }) && seen.value.enabled === true && seen.value.avoidPercent === 60
+          && sameJson(hostLayer(f), { enabled: false, avoidPercent: 60 }) && sameJson(top(f), { enabled: false, avoidPercent: 60 }), JSON.stringify([seen, f.state.prefs.scopes]));
+      await setAt(f, HOST, { avoidPercent: 70 });
+      const follow = await getAt(f, FOLDER, { folder: R });
+      t.ok('この PC の項目を変えると、フォルダーの層に無い項目はそれに従う（継承が切れない）',
+        follow.value.enabled === true && follow.value.avoidPercent === 70 && sameJson(folderLayer(f), { enabled: true }) && top(f).avoidPercent === 70, JSON.stringify([follow, folderLayer(f)]));
       const back = await setAt(f, HOST, { avoidPercent: null });
       const after = await getAt(f, HOST);
-      t.ok('↺（その項目だけ null）: この PC の層のキーごと外れ（墓標を置かない）、アカウントの値が効く',
-        back.ok && !Object.hasOwn(f.state.prefs.scopes.host, 'delegationRouting') && sameJson(accountLayer(f), { enabled: false })
-          && after.value.enabled === false && after.value.avoidPercent === 80 && top(f)?.enabled === false, JSON.stringify([f.state.prefs.scopes, after, top(f)]));
+      t.ok('↺（その項目だけ null）: この PC の層からその項目だけが外れ（墓標を置かない）、既定が効く',
+        back.ok && sameJson(hostLayer(f), { enabled: false }) && after.value.enabled === false && after.value.avoidPercent === 80 && sameJson(top(f), { enabled: false }), JSON.stringify([f.state.prefs.scopes, after, top(f)]));
       t.ok('書いた後の頂を取り込み直しても層は変わらない（層から組んだ頂と一致する）', importTop(f.state.prefs) === null);
       const again = await setAt(f, HOST, { avoidPercent: 60, paceLimit: 2 });
       const part = await setAt(f, HOST, { avoidPercent: null });
-      t.ok('項目が残っていれば、残りの項目だけがこの PC の層に残る', again.ok && part.ok && sameJson(hostLayer(f), { paceLimit: 2 }), JSON.stringify(hostLayer(f)));
+      t.ok('項目が残っていれば、残りの項目だけがこの PC の層に残る', again.ok && part.ok && sameJson(hostLayer(f), { enabled: false, paceLimit: 2 }), JSON.stringify(hostLayer(f)));
       const whole = await invoke(f, human, 'settings.reset', { key: 'delegationRouting', scope: HOST });
-      t.ok('settings.reset（この PC）は層のキーごと外し、アカウントの値が効く', whole.ok && !Object.hasOwn(f.state.prefs.scopes.host, 'delegationRouting') && top(f)?.enabled === false, JSON.stringify([whole, f.state.prefs.scopes.host]));
+      const defaults = await getAt(f, HOST);
+      t.ok('settings.reset（この PC）は層のキーごと外し、既定が効く（出どころは default）',
+        whole.ok && !Object.hasOwn(f.state.prefs.scopes.host, 'delegationRouting') && defaults.source === DEFAULT && defaults.value.avoidPercent === 80, JSON.stringify([whole, f.state.prefs.scopes.host, defaults]));
     }
     {
-      // 項目ごとの ↺（settings.reset の item）は、その項目の値も墓標もその項目だけ外す。委譲の画面（delegationRouting）も自動圧縮の画面（compaction.auto）も同じ引数
+      // 項目ごとの ↺（settings.reset の item）は、その項目の値も墓標もその項目だけ外す。アカウント → この PC の項目の継承と墓標は自動圧縮の画面（compaction.auto）が持つ。
+      // 委譲の設定は、この PC の層に持つ項目を外す
       const cases = [
-        { key: 'delegationRouting', pref: 'delegationRouting', account: { avoidPercent: 60, paceLimit: 2 }, host: { enabled: false }, items: ['avoidPercent', 'paceLimit'], back: { avoidPercent: 60 } },
         { key: 'compaction.auto', pref: 'autoCompaction', account: { claude: { enabled: false }, codex: { enabled: false } }, host: { enabled: false }, items: ['claude', 'codex'], back: { claude: { enabled: false } } },
       ];
       for (const c of cases) {
@@ -1188,16 +1205,18 @@ export default async function (t) {
         t.ok(`項目の ↺ ${c.key}: この PC の値の項目を外すと、層のキーごと無くなる`,
           own.ok && !Object.hasOwn(f.state.prefs.scopes.host, c.pref), JSON.stringify(f.state.prefs.scopes.host));
       }
-    }
-    {
-      // アカウントだけが持つ項目をこの PC で既定に戻すこと（墓標になって消えない）
       const f = blank();
-      await setAt(f, ACCOUNT, { enabled: false });
-      await setAt(f, HOST, { avoidPercent: 60 });
-      await setAt(f, HOST, { avoidPercent: null });
-      const seen = await getAt(f, HOST);
-      t.ok('この PC に方針だけある状態で ↺ しても、アカウントの値は消えない（この PC の層は null でなく無い）',
-        hostLayer(f) === undefined && !Object.hasOwn(f.state.prefs.scopes.host, 'delegationRouting') && accountLayer(f)?.enabled === false && seen.value.enabled === false && seen.source === ACCOUNT, JSON.stringify([f.state.prefs.scopes, seen]));
+      await setAt(f, HOST, { enabled: false, avoidPercent: 60, paceLimit: 2 });
+      const got = (await invoke(f, human, 'settings.get', { key: 'delegationRouting', scope: HOST })).result;
+      t.ok('項目の ↺ delegationRouting: settings.get の items は、この PC の層に持つ項目の出どころ（host）を返し、↺ に渡す名前になる',
+        got.items?.enabled === 'host' && got.items.avoidPercent === 'host' && got.items.paceLimit === 'host', JSON.stringify(got.items));
+      const one = await invoke(f, human, 'settings.reset', { key: 'delegationRouting', scope: HOST, item: 'avoidPercent' });
+      t.ok('項目の ↺ delegationRouting: item を付けると、その項目だけ外れ、ほかの項目は残る（既定が効く）',
+        one.ok && one.result.changed === true && sameJson(hostLayer(f), { enabled: false, paceLimit: 2 }) && f.log.writes.at(-1)[4] === 'avoidPercent'
+          && (await getAt(f, HOST)).value.avoidPercent === 80, JSON.stringify([one, f.state.prefs.scopes.host]));
+      await invoke(f, human, 'settings.reset', { key: 'delegationRouting', scope: HOST, item: 'enabled' });
+      const last = await invoke(f, human, 'settings.reset', { key: 'delegationRouting', scope: HOST, item: 'paceLimit' });
+      t.ok('項目の ↺ delegationRouting: 層の項目が無くなれば、層のキーごと無くなる', last.ok && !Object.hasOwn(f.state.prefs.scopes.host, 'delegationRouting'), JSON.stringify(f.state.prefs.scopes.host));
     }
     {
       // 前の版が書いた形（層にオブジェクト丸ごと）は、読んでも値が変わらず、取り込み直しても動かない
@@ -1205,15 +1224,17 @@ export default async function (t) {
       const base = migrated({ locale: 'ja', backend: 'claude', delegationRouting: full }, ['locale', 'backend']);
       t.ok('前の版: この PC の層に丸ごとあれば、頂と同じに読め、取り込み直しても変わらない',
         sameJson(composeTop(base).delegationRouting, full) && sameJson(hostLayer({ state: { prefs: base } }), full) && importTop(base) === null && sameJson(viewAt(base, HOST).delegationRouting, full), JSON.stringify(base.scopes));
+      // アカウントの層に値が残っていても（移行より前の版が書いたもの）、委譲の設定の読み・取り込みはその層を見ない
       const both = { ...base, scopes: { ...base.scopes, account: { ...base.scopes.account, delegationRouting: { enabled: true, avoidPercent: 70, paceLimit: 1.5 } } } };
-      t.ok('前の版: アカウントにも丸ごとあり、この PC の層も丸ごとなら、この PC の値が効いたまま（値が変わらない）',
-        sameJson(composeTop(both).delegationRouting, full) && importTop(both) === null, JSON.stringify(composeTop(both)));
+      t.ok('アカウントの層に値が残っていても読まない: この PC の値が効いたまま（値が変わらない）',
+        sameJson(composeTop(both).delegationRouting, full) && sameJson(viewAt(both, HOST).delegationRouting, full) && importTop(both) === null, JSON.stringify(composeTop(both)));
       const f = fakeServer(both);
       const edit = await setAt(f, HOST, { avoidPercent: 55 });
-      t.ok('前の版の層に重ねて書いても、ほかの項目の値は変わらない', edit.ok && sameJson(top(f), { ...full, avoidPercent: 55 }) && sameJson(hostLayer(f), { ...full, avoidPercent: 55 }), JSON.stringify(top(f)));
-      const tomb = { ...base, scopes: { ...base.scopes, account: { ...base.scopes.account, delegationRouting: { enabled: false } }, host: { ...base.scopes.host, delegationRouting: null } } };
-      delete tomb.delegationRouting;
-      t.ok('前の版の墓標（この PC の層が null）は、頂に無いまま読め、取り込み直しても動かない', composeTop(tomb).delegationRouting === undefined && importTop(tomb) === null, JSON.stringify(composeTop(tomb)));
+      t.ok('層に重ねて書いても、ほかの項目の値は変わらない', edit.ok && sameJson(top(f), { ...full, avoidPercent: 55 }) && sameJson(hostLayer(f), { ...full, avoidPercent: 55 }), JSON.stringify(top(f)));
+      const noHost = { ...both, scopes: { ...both.scopes, host: withoutKeys(both.scopes.host, ['delegationRouting']) } };
+      delete noHost.delegationRouting;
+      t.ok('この PC の層が無いとき、アカウントの層に残った値は効かない（頂にも出ない）。取り込み直しても動かない',
+        composeTop(noHost).delegationRouting === undefined && viewAt(noHost, HOST).delegationRouting === undefined && importTop(noHost) === null, JSON.stringify(composeTop(noHost)));
     }
   }
   {
