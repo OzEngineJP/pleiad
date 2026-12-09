@@ -11,6 +11,8 @@ import { createPageTabs } from './page-tabs.mjs';
 import { createBrowserTree } from './browser-tree.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { browserShortcutLabel } from './header-entries.mjs';
+import { hide } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 /** メニューの行のアイコン（タブの列・アドレスバーと同じ線の絵） */
 const menuIcon = kind => { const svg = browserIcon(kind); svg.classList.add('i'); return svg; };
@@ -55,7 +57,7 @@ const css = `
 .bu-tab-pick:focus-visible{outline:none!important}.bu-tab:has(>.bu-tab-pick:focus-visible){box-shadow:inset 0 0 0 2px var(--line-blue)}
 .bu-tab-pick{display:flex;align-items:center;gap:8px;min-width:0;flex:1;height:100%;padding:0;text-align:left}
 .bu-tab-title{overflow:hidden;white-space:nowrap;flex:1;font-size:12px;mask-image:linear-gradient(to right,#000 calc(100% - 18px),transparent)}
-.bu-favicon{width:16px;height:16px;flex:none}.bu-loading{animation:bu-pulse 1s ease-in-out infinite alternate}@keyframes bu-pulse{to{opacity:.3}}
+.bu-favicon{width:16px;height:16px;flex:none}.bu-loading{animation:bu-pulse var(--dur-pulse) ease-in-out infinite alternate}@keyframes bu-pulse{to{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.bu-loading{animation:none;opacity:.55}}
 /* Tab close: a 16px glyph in a 22px circle, 6px from the right edge. Hover 14% / press 22% of the text colour. */
 .bu-tab-close{width:22px;height:22px;margin-left:2px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;padding:0}
@@ -80,7 +82,7 @@ const css = `
 .bu-alltabs li[aria-current=true] .t{font-weight:700;color:var(--ink-blue)}.bu-alltabs li .bu-favicon{color:var(--ink-weak)}
 .bu-alltabs li.none{color:var(--ink-weak);cursor:default}.bu-alltabs li.none:hover{background:none}
 .bu-toolbar{position:relative;display:flex;align-items:center;gap:2px;height:46px;padding:0 6px;background:var(--bu-bar);min-width:0}
-.bu-omni{display:flex;align-items:center;flex:1;min-width:0;gap:8px;height:34px;border-radius:17px;margin:0 4px;padding:0 4px 0 12px;background:var(--bu-omni);cursor:text}
+.bu-omni{position:relative;display:flex;align-items:center;flex:1;min-width:0;gap:8px;height:34px;border-radius:17px;margin:0 4px;padding:0 4px 0 12px;background:var(--bu-omni);cursor:text}
 .bu-omni.bu-file{padding-left:4px;gap:4px}.bu-tree{width:28px;height:26px;border-radius:13px}.bu-tree svg{width:17px;height:17px}
 .bu-crumbs{flex:1;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;white-space:nowrap;font-size:13.5px;cursor:text}
 .bu-crumb{flex:none;min-width:0;padding:3px 5px;border-radius:6px;line-height:18px}.bu-current{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;font-weight:600;cursor:text!important}
@@ -93,7 +95,7 @@ const css = `
 .bu-external{width:28px;height:26px;border-radius:13px;flex:none;margin-left:2px}.bu-external svg{width:16px;height:16px}
 .bu-address-input{width:100%;min-width:0;flex:1;border:0;outline:0;background:none;color:var(--ink);font:inherit;font-size:13px;padding:0 8px;height:100%}
 .bu-editing .bu-omni,.bu-omni:has(:focus-visible){box-shadow:none;outline:2px solid var(--line-blue);outline-offset:1px}
-.bu-editing .bu-omni{background:var(--surface-paper)}
+.bu-editing .bu-omni{background:var(--surface-paper)}.bu-toolbar:not(.bu-editing) .bu-address-input,.bu-editing .bu-tree,.bu-editing .bu-external{position:absolute;pointer-events:none}.bu-toolbar:not(.bu-editing) .bu-address-input{left:0;top:0}
 /* One ring only: no outlines inside the pill. Kept after .bu-chrome button:focus-visible (same specificity (0,2,1)). */
 .bu-omni button:focus-visible,.bu-omni input:focus-visible,.bu-crumbs:focus-visible{outline:none}
 .bu-suggestions,.bu-address-error{position:absolute;z-index:20;top:43px;left:8px;right:8px;background:var(--surface-paper);border-radius:var(--r-m);box-shadow:0 4px 16px var(--shadow);padding:6px}
@@ -121,7 +123,7 @@ const css = `
 .browser-unify #filePreview[data-panel=chrome-window] .file-preview-content{padding:0;overflow:hidden;display:flex;flex-direction:column}
 .browser-unify .cp.bu-panel{display:flex;flex-direction:column;flex:1;min-height:0;gap:0;padding:0}
 .browser-unify .bu-panel>.cp-screen{flex:1;min-height:0;border:0;border-radius:0;margin:0 0 0 var(--bu-tree-width)}
-.bu-tab.bu-flash{animation:bu-flash .9s ease-out}@keyframes bu-flash{0%,40%{background:color-mix(in srgb,var(--line-blue) 22%,transparent)}}
+.bu-tab.bu-flash{animation:bu-flash var(--dur-flash) ease-out}@keyframes bu-flash{0%,40%{background:color-mix(in srgb,var(--line-blue) 22%,transparent)}}
 @media(prefers-reduced-motion:reduce){.bu-tab.bu-flash{animation:none;outline:2px solid var(--line-blue);outline-offset:-2px}}
 .bu-agent{display:grid;place-items:center;flex:none;width:14px;height:14px}
 .bu-agent .run svg{width:12.32px;height:12.32px;stroke-width:1.7}
@@ -136,7 +138,7 @@ const css = `
 .bu-conv .clist{z-index:30}
 .bu-tabrow .bu-tabs{align-self:stretch}
 /* 2px loading line under the address bar (PC and phone): shown once a wait passes 150 ms, until the tab supplies its content or fails. */
-.bu-load{position:absolute;left:0;right:20%;bottom:0;height:2px;background:var(--line-blue);animation:bu-load .8s ease-in-out infinite alternate}
+.bu-load{position:absolute;left:0;right:20%;bottom:0;height:2px;background:var(--line-blue);animation:bu-load var(--dur-pulse) ease-in-out infinite alternate}
 @keyframes bu-load{to{right:0}}
 @media(prefers-reduced-motion:reduce){.bu-load{animation:none}}
 /* First load of an isolated HTML / visualization page: one plane over the frame (their content is not ours to draw). */
@@ -152,7 +154,7 @@ const css = `
 .dl-btn,.bu-more{position:relative}.dl-btn.on{background:var(--surface-3)}
 .dl-ring{position:absolute;inset:0;width:100%!important;height:100%!important;transform:rotate(-90deg);pointer-events:none}
 .dl-ring circle{fill:none;stroke-width:2}.dl-ring .tr{stroke:var(--line)}
-.dl-ring .pg{stroke:var(--ink-blue);stroke-linecap:round;transition:stroke-dashoffset .25s linear}
+.dl-ring .pg{stroke:var(--ink-blue);stroke-linecap:round;transition:stroke-dashoffset var(--dur) linear}
 .dl-dot{position:absolute;right:5px;top:5px;width:7px;height:7px;border-radius:50%;background:var(--ink-blue);pointer-events:none}
 .dl-pop{position:absolute;z-index:31;right:8px;width:320px;max-width:calc(100% - 16px);max-height:280px;overflow:auto;padding:6px;border-radius:12px;background:var(--surface-paper);box-shadow:0 0 0 1px var(--line),0 8px 24px var(--shadow)}
 .dl-row{position:relative;display:flex;align-items:center;gap:2px;border-radius:8px;min-height:48px;padding-right:4px}
@@ -166,7 +168,7 @@ const css = `
 .dl-row.bad .dl-sub{color:var(--ink-danger)}
 .dl-row .bu-icon{width:30px;height:30px;color:var(--ink-weak)}.dl-row .bu-icon svg{width:14px;height:14px}
 .dl-bar{position:absolute;left:36px;right:40px;bottom:4px;height:2px;border-radius:1px;background:var(--line);overflow:hidden}
-.dl-bar i{display:block;height:100%;background:var(--ink-blue);transition:width .25s linear}
+.dl-bar i{display:block;height:100%;background:var(--ink-blue);transition:width var(--dur) linear}
 @media (prefers-reduced-motion:reduce){.dl-bar i,.dl-ring .pg{transition:none}}
 .dl-sheet{position:absolute;left:0;right:0;top:0;bottom:0;z-index:40;background:var(--surface-paper);color:var(--ink);display:flex;flex-direction:column}
 .dl-sheet-head{display:flex;align-items:center;height:52px;padding:0 4px 0 16px;font-weight:600;font-size:17px;flex:none}.dl-sheet-head span{flex:1}
@@ -405,13 +407,13 @@ export function createBrowserUnify(deps = {}) {
     return result;
   }
   // ---- 読み込み線・タブの印・骨組み（PC もスマホも。待ちが 150ms を超えたら出し、中身が届くか失敗するまで続ける。古い応答では下ろさない） ----
-  const loadLine = document.createElement('div'); loadLine.className = 'bu-load'; loadLine.hidden = true;
+  const loadLine = document.createElement('div'); loadLine.className = 'bu-load'; hide(loadLine);
   let loadTicket = null, loadShowTimer = 0, loadCutTimer = 0, loadShown = false;
   function beginLoad(ticket) {
     clearTimeout(loadShowTimer); clearTimeout(loadCutTimer);
-    loadTicket = { sessionId:session(), ...ticket }; loadShown = false; loadLine.hidden = true;
+    loadTicket = { sessionId:session(), ...ticket }; loadShown = false; setShownOnChange(loadLine, false, { kind: 'fast' });
     const captured = loadTicket;
-    loadShowTimer = setTimeout(() => { if (loadTicket === captured) { loadShown = true; loadLine.hidden = false; paint(); } }, loadDelay);
+    loadShowTimer = setTimeout(() => { if (loadTicket === captured) { loadShown = true; setShownOnChange(loadLine, true, { kind: 'fast' }); paint(); } }, loadDelay);
     // 応答が無いまま続く待ちは、この上限で失敗とみなす（長い待ちでも見た目は変えない）
     loadCutTimer = setTimeout(() => { if (loadTicket === captured) giveUp(captured); }, loadLimit);
     return loadTicket;
@@ -419,7 +421,7 @@ export function createBrowserUnify(deps = {}) {
   function clearLoading(ticket = null) {
     if (ticket && loadTicket !== ticket) return;
     clearTimeout(loadShowTimer); clearTimeout(loadCutTimer);
-    const was = loadShown; loadTicket = null; loadShown = false; loadLine.hidden = true;
+    const was = loadShown; loadTicket = null; loadShown = false; setShownOnChange(loadLine, false, { kind: 'fast' });
     if (was) paint();
   }
   /** 上限まで待っても届かなかった。線と印を止め、最初の読み込みなら「読み込めませんでした」を出す（読み直しは前の中身を残す） */
@@ -574,29 +576,30 @@ export function createBrowserUnify(deps = {}) {
   const convOptions = () => convList().map(row => ({ value: row.sessionId, label: row.label }));
   const conv = createCombo({ ariaLabel: t('browser.chromeWindow.pickConversation'), cls: 'bu-conv', strict: true, options: convOptions,
     onCommit: id => onPickConv(id) });
-  const convRun = runMark(); convRun.hidden = true; conv.root.prepend(convRun);
+  const convRun = runMark(); hide(convRun); conv.root.prepend(convRun);
   /** 上の行の切替を今の状態にする（選ぶ会話・動いている印） */
   function paintSwitch() {
     if (!enabled) return;
     const shown = session(), convs = convList();
-    conv.root.hidden = convs.length < 2;
+    setShownOnChange(conv.root, convs.length >= 2);
     if (convs.length >= 2) conv.set(shown);
     const running = shown ? windowsTbl?.operating?.(shown) === true : false;
-    convRun.hidden = !running;
+    setShownOnChange(convRun, running, { kind: 'fast' });
   }
   const tabRow = document.createElement('div'); tabRow.className = 'bu-tabrow';
   tabRow.append(conv.root, ...strip.items);
   const root = document.createElement('div'); root.className = 'bu-chrome'; root.append(tabRow, address.root);
   address.root.append(loadLine);
   // ---- スマホの一覧（[N]）: 上段は閉じる・会話の切替・＋。カードは選んだ会話のタブだけ ----
-  const overview = document.createElement('div'); overview.className = 'bu-overview'; overview.hidden = true;
+  const overview = document.createElement('div'); overview.className = 'bu-overview'; hide(overview);
   const ovConv = createCombo({ ariaLabel: t('browser.chromeWindow.pickConversation'), cls: 'bu-conv', strict: true, options: convOptions,
     onCommit: id => onPickConv(id) });
   root.append(overview, downloads.pop, downloads.sheet);
-  let badge = null, overviewContent = null;
+  // 一覧を開いているか。隠す動きの間は hidden がまだ外れているので、hidden ではなくここで持つ
+  let badge = null, overviewContent = null, overviewOn = false;
   const thumbnail = ({ sessionId, targetId }) => operations.address({ sessionId, input: '', targetId, thumbnail: true });
   function paintOverview() {
-    if (overview.hidden) return;
+    if (!overviewOn) return;
     const convs = convList();
     if (convs.length >= 2) ovConv.set(session());
     const shown = session();
@@ -608,7 +611,7 @@ export function createBrowserUnify(deps = {}) {
       onClose: tab => {
         void navigate('close', { targetId: tab.targetId }).then(result => {
           if (result?.blocked || session() !== tab.sessionId) return;
-          if (overview.hidden) showOverview();
+          if (!overviewOn) showOverview();
           else paintOverview();
         }).catch(failed);
       },
@@ -617,12 +620,13 @@ export function createBrowserUnify(deps = {}) {
     else overviewContent = deps.mountBrowserOverview(overview, props);
   }
   function closeOverview() {
-    overview.hidden = true;
-    overviewContent?.dispose(); overviewContent = null;
+    overviewOn = false;
+    // 中身は、隠れ終わってから外す（薄くなる間は見えたまま。その間に開き直したら、そのまま使う）
+    setShownOnChange(overview, false).then(() => { if (!overviewOn) { overviewContent?.dispose(); overviewContent = null; } });
   }
   function showOverview() {
-    if (!overview.hidden) { closeOverview(); paintControl(); return; }
-    overview.hidden = false;
+    if (overviewOn) { closeOverview(); paintControl(); return; }
+    overviewOn = true; setShownOnChange(overview, true);
     downloads.close();
     paintControl(); paintOverview();
   }
@@ -632,9 +636,9 @@ export function createBrowserUnify(deps = {}) {
     const c = control();
     // 人が触っているタブは会話ごとに数える（anyHuman）。PC は別のタブを見ていても「AI に戻す」は消えない。
     // スマホは「II あなたが操作中 [AI に戻す]」を人のタブを開いている間だけ出す（一覧を開いている間も出さない。承認済み 2026-11-08）
-    const shown = phoneQuery.matches ? (c.held.holder === 'human' && overview.hidden) : (c.anyHuman && c.store !== 'paused');
+    const shown = phoneQuery.matches ? (c.held.holder === 'human' && !overviewOn) : (c.anyHuman && c.store !== 'paused');
     // AI のタブを見ている間は、「<名前> が Chrome を操作中 [引き継ぐ]」を出し続ける（人が引き継ぐと、上の「あなたが操作中 [AI に戻す]」になる。同じ高さで入れ替わる）
-    if (c.viewOnly) badge?.update({ visible:overview.hidden, mode:'ai', name:deps.agentName?.(c.sessionId) || '' });
+    if (c.viewOnly) badge?.update({ visible:!overviewOn, mode:'ai', name:deps.agentName?.(c.sessionId) || '' });
     else badge?.update({ visible:shown, mode:'human' });
     chrome()?.refreshInput?.();   // 見るだけの間は確認・ファイル選び・選択の窓を出さず、引き継いだら開いたままのものを出す
   }
@@ -656,7 +660,7 @@ export function createBrowserUnify(deps = {}) {
   function reloadPage() { const tab = current(); if (!discard(tab)) return;
     if (tab?.mode === 'chrome' && tab.chromeId && !viewOnlyTab(tab.sessionId, tab.chromeId)) chromeNavigate({ sessionId:tab.sessionId, targetId:tab.chromeId, action:'reload' }).catch(failed);
     pages.reload(tab); }
-  const updateBar = document.createElement('div'); updateBar.className = 'bu-page-update-bar'; updateBar.hidden = true;
+  const updateBar = document.createElement('div'); updateBar.className = 'bu-page-update-bar'; hide(updateBar);
   root.append(updateBar);
   const pageStatus = deps.mountBrowserPageStatus({ bar: updateBar, page: pageHost, reload: reloadPage });
   /** 題（?title）は表示だけで文書の違いではない */
@@ -671,8 +675,9 @@ export function createBrowserUnify(deps = {}) {
         showMenu(x, y, [{ label:t('tabs:tree.new'), onClick:() => navigate('new', { input:item.id }).catch(failed) }, ...tabMenu(target)]); } });
     explorer?.show(tab, sessionId);
     // 映像の中のファイル・フォルダーのページは、映像の中のバーが受け持つ（HTML は中にバーを出せないので、ここに出す。P10）
-    updateBar.hidden = !tab?.local || !tab.pending || (tab.mode === 'chrome' && tab.page?.kind !== 'html');
-    pageStatus.updatePending(!updateBar.hidden);
+    const updateShown = Boolean(tab?.local && tab.pending && !(tab.mode === 'chrome' && tab.page?.kind !== 'html'));
+    setShownOnChange(updateBar, updateShown, { kind: 'fast' });
+    pageStatus.updatePending(updateShown);
     for (const [id, entry] of frames) entry.frame.hidden = id !== tab?.targetId || tab?.mode === 'chrome';
     if (!tab?.local) { local = null; chrome()?.mountPage?.(null); return; }
     let entry = frames.get(tab.targetId), began = false;   // began: この描き直しで読み直しを始めた（始めた待ちを下で下ろさない）

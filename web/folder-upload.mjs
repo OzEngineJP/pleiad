@@ -19,6 +19,7 @@
 import { t, fmt } from './i18n.mjs';
 import { el, svgEl, dialogCloseButton } from './dom.mjs';
 import { createCombo } from './combo.mjs';
+import { openDialog, closeDialog } from './motion.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { createAttachmentOperations } from './attachment-operations.mjs';
 
@@ -562,14 +563,14 @@ export function askDroppedFolder(info, doc = document) {
       if (decision !== undefined) return;
       decision = v;
       dlg.addEventListener('close', () => { dlg.remove(); resolve(decision); }, { once: true });
-      dlg.close();
+      closeDialog(dlg);
     };
     const send = button(t('upload.drop.send'), 'btn-primary', () => finish('send'));
     acts.append(send, button(t('upload.drop.attach'), 'btn-quiet', () => finish('attach')));
     dlg.append(dialogCloseButton(() => finish(null), 'dialog-close-corner'), q, sub, acts, el('p', 'cnote fu-sub', t('upload.drop.attachNote')));
     dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(null); });
     doc.body.append(dlg);
-    dlg.showModal();
+    openDialog(dlg);
     send.focus();
   });
 }

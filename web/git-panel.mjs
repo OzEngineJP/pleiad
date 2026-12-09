@@ -8,6 +8,8 @@ import { t, fmt } from './i18n.mjs';
 import { bindGitPanelShortcut } from './file-preview.mjs';
 import { branchLabel, changeText, filesText } from './git-view.mjs';
 import { createLeftovers } from './worktree-ui.mjs';
+import { reducedMotion as reduced } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 import { createPrsRow } from './git-prs.mjs';
 import { layoutGraph, rangeNodes, WT_KEY } from './git-graph.mjs';
 
@@ -22,7 +24,6 @@ const stateOfFile = (v) => (typeof v === 'string' && v.length === 1 && 'MADUR'.i
 const splitPath = (p) => { const i = p.lastIndexOf('/'); return i < 0 ? ['', p] : [p.slice(0, i), p.slice(i + 1)]; };
 const FT = { js: 'JS', mjs: 'JS', cjs: 'JS', ts: 'TS', md: 'M↓', css: '#', json: '{}', html: '<>' };
 const ftOf = (p) => { const ext = p.split('.').pop(); return Object.hasOwn(FT, ext) ? FT[ext] : '··'; };
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // 選んだ形（ツリー / 一覧、インライン / 左右、折り返し）は覚える
 const PREFS_KEY = 'ply.git.view';
@@ -86,7 +87,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   if (title) title.className = 'gp-br';
   const tabs = document.createElement('div'); tabs.className = 'gp-tabs';
   tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', t('git.tabs'));
-  const toastHost = document.createElement('div'); toastHost.style.display = 'contents';
+  const toastHost = document.createElement('div'); toastHost.className = 'gp-toast-host';
   let branchView, tabView, headerEntry, noticeView;
   // 頭の PR の行（この会話と、委譲した子の会話の PR）。道具の列のタブの上に置く
   let prsView;
@@ -168,7 +169,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   function paintTabs() {
     drawHeader();
     root.id = 'gp-panel'; root.setAttribute('aria-labelledby', `gp-tab-${st.tab}`);
-    tabs.hidden = Boolean(st.diff) && matchMedia('(max-width:760px)').matches;
+    setShownOnChange(tabs, !(Boolean(st.diff) && matchMedia('(max-width:760px)').matches), { kind: 'fast' });
   }
 
   // ---------------------------------------------------------------- 変更タブ

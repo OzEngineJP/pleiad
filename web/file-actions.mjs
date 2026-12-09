@@ -5,6 +5,8 @@
 // 出さないだけでなく、サーバーも断る（core/server.mjs の revealPath / openPath）。
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
+import { hide } from './motion.mjs';
 import { folderIcon, openInBrowserIcon, copyIcon, downloadIcon, fileIcon, closeIcon } from './icons.mjs';
 
 const isHtml = path => /\.html?$/i.test(String(path ?? ''));
@@ -71,7 +73,7 @@ let toastMs = TOAST_MS;
 // toastHover はポインターが載っている間、toastFocus はフォーカスが中にある間。toastBack はフォーカスが入る前に居た所
 let toastTimer, toastHover = false, toastFocus = false, toastBack = null;
 function hideToast(box) {
-  clearTimeout(toastTimer); toastHover = toastFocus = false; box.hidden = true;
+  clearTimeout(toastTimer); toastHover = toastFocus = false; setShownOnChange(box, false, { kind: 'fast' });
   box.classList.remove('has-action');
   box.querySelector('.file-toast-action')?.remove();
 }
@@ -82,6 +84,7 @@ function armToast(box) {
 }
 function createToast() {
   const box = el('div', 'file-toast');
+  hide(box);   // 出すのは notify（作った直後は隠れていて、出すときに動く）
   // 読み上げるのは文だけ（✕ の名前まで読ませない）ので、role は文の側に付ける
   const text = el('span', 'file-toast-text'); text.setAttribute('role', 'status');
   const close = el('button', 'btn btn-icon file-toast-close'); close.type = 'button'; close.innerHTML = closeIcon;
@@ -129,7 +132,7 @@ export function notify(text, action = null, { ms = TOAST_MS } = {}) {
     box.insertBefore(act, box.querySelector('.file-toast-close'));
     box.classList.add('has-action');
   }
-  box.hidden = false;
+  setShownOnChange(box, true, { kind: 'fast' });
   armToast(box);
 }
 

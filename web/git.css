@@ -55,6 +55,7 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 /* タブ（Chats / Channels と同じ部品） */
 .gp-tabs{display:flex;gap:2px;padding:3px;background:var(--surface-3);border-radius:var(--r-pill);width:100%}
 .gp-tabs[hidden]{display:none}
+.gp-toast-host{display:contents}
 .gp-tab{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;background:transparent;border-radius:var(--r-pill);padding:4px 6px;font:inherit;font-size:13px;color:var(--ink-weak);cursor:pointer;white-space:nowrap;
   transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 .gp-tab:hover{color:var(--ink)}

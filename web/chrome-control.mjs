@@ -7,6 +7,8 @@
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { ARC_PATH } from './run-arc-path.mjs';
+import { hide } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 /** Called only by the unified browser; legacy control remains unchanged. */
 export function ensureBrowserControlStyles() {
@@ -23,7 +25,7 @@ export function ensureBrowserControlStyles() {
 /* Row while the AI tab is shown: same height as the human row; the video stays view-only until the button is pressed */
 .b2-action.primary{font-weight:600}
 .b2-action:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
-.b2-action.nudge{animation:b2-nudge .9s ease-out}
+.b2-action.nudge{animation:b2-nudge var(--dur-flash) ease-out}
 @keyframes b2-nudge{0%,40%{background:color-mix(in srgb,var(--line-blue) 26%,transparent);box-shadow:0 0 0 2px var(--line-blue)}}
 /* On phones, use one row: pause mark, “You are in control”, and “Return to AI” (approved 2026-11-08; temporary/mockups/phone-browser-header.html .bu-held). */
 @media(max-width:600px){
@@ -35,7 +37,7 @@ export function ensureBrowserControlStyles() {
  .b2-control .b2-grow{display:block;flex:1}
  .b2-control .b2-action{height:36px;padding:0 14px;border:1px solid var(--line);background:var(--surface-paper);color:var(--ink);font-weight:600}
 }
-.b2-input-surface{position:relative;overflow:hidden;touch-action:none;outline:none}.b2-input-surface:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}.b2-ripple{position:absolute;pointer-events:none;width:28px;height:28px;margin:-14px;border-radius:50%;box-shadow:0 0 0 2px var(--line-blue);animation:b2-ripple 550ms var(--ease-out,ease-out) forwards;z-index:3}
+.b2-input-surface{position:relative;overflow:hidden;touch-action:none;outline:none}.b2-input-surface:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}.b2-ripple{position:absolute;pointer-events:none;width:28px;height:28px;margin:-14px;border-radius:50%;box-shadow:0 0 0 2px var(--line-blue);animation:b2-ripple var(--dur-slow) var(--ease-out,ease-out) forwards;z-index:3}
 @keyframes b2-ripple{from{opacity:.8;transform:scale(.4)}to{opacity:0;transform:scale(1.6)}}
 .b2-phone-input{position:absolute;z-index:4;border:0;padding:0;margin:0;resize:none;opacity:.01;background:transparent;color:transparent;caret-color:transparent;font-size:16px;pointer-events:none;outline:none}
 .b2-phone-note{position:fixed;z-index:96;left:8px;right:8px;bottom:8px;padding:6px 10px;border-radius:8px;background:var(--surface-1);box-shadow:0 4px 16px var(--shadow);color:var(--ink-weak);font-size:12px;line-height:1.5;text-align:center;pointer-events:none}
@@ -57,9 +59,9 @@ export function createControlBadge({ mount, mountContent, onResume = () => {}, o
   ensureBrowserControlStyles();
   const element = el('div', 'b2-control');
   element.setAttribute('role', 'status');
-  element.hidden = true;
+  hide(element);
   element.dataset.mode = 'human';
-  let ai = false, name = '', busy = false, nudged = false, nudgeTimer = 0, destroyed = false;
+  let visibleNow = false, ai = false, name = '', busy = false, nudged = false, nudgeTimer = 0, destroyed = false;
   async function onPress() {
     if (busy) return;
     busy = true;
@@ -77,7 +79,8 @@ export function createControlBadge({ mount, mountContent, onResume = () => {}, o
   return {
     element,
     update({ visible = false, mode = 'human', name: nextName = '' } = {}) {
-      element.hidden = !visible;
+      visibleNow = Boolean(visible);
+      setShownOnChange(element, visibleNow, { kind: 'fast' });
       const nextAi = mode === 'ai';
       if (nextAi === ai && nextName === name) return;
       ai = nextAi;
@@ -87,12 +90,12 @@ export function createControlBadge({ mount, mountContent, onResume = () => {}, o
       nudged = false;
       paint();
     },
-    /** 見るだけの映像に触れた。[引き継ぐ] を短く強調する（続けて触れても 0.9 秒の間は重ねない） */
+    /** 見るだけの映像に触れた。[引き継ぐ] を短く強調する（続けて触れても 1.2 秒（--dur-flash）の間は重ねない） */
     nudge() {
-      if (!ai || element.hidden || nudged) return;
+      if (!ai || !visibleNow || nudged) return;
       nudged = true;
       paint();
-      nudgeTimer = setTimeout(() => { nudged = false; paint(); }, 900);
+      nudgeTimer = setTimeout(() => { nudged = false; paint(); }, 1200);
     },
     destroy() { destroyed = true; clearTimeout(nudgeTimer); content.dispose(); element.remove(); },
   };
@@ -138,7 +141,7 @@ export function createChromeControlView({ mountBanner, mountRings, resume, getNa
 
   // 一時停止中の帯（会話の中。「一時停止中 · あなたが Chrome で操作しています」）
   // 帯は role=status にしない（アドレスバーの札が同じことを示すので、二重にしない）
-  const banner = el('div', 'cc-banner'); banner.hidden = true;
+  const banner = el('div', 'cc-banner'); hide(banner);
   const bannerContent = mountBanner(banner, bannerProps());
 
   // 映像の上に重ねる層（親が position: relative の枠に入れる）。押した位置の輪だけを出す
@@ -148,7 +151,7 @@ export function createChromeControlView({ mountBanner, mountRings, resume, getNa
 
   function paint() {
     const state = current?.state ?? null;
-    banner.hidden = state !== 'paused' || !showBanner;
+    setShownOnChange(banner, state === 'paused' && Boolean(showBanner), { kind: 'fast' });
     overlay.dataset.state = state ?? '';
     if (state) bannerContent.update(bannerProps());
   }

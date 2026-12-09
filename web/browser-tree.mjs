@@ -1,6 +1,7 @@
 import { createTree } from './tree.mjs';
 import { t } from './i18n.mjs';
-import { createSpring } from './motion.mjs';
+import { createSpring, exchange } from './motion.mjs';
+import { setShownOnChange } from './ui/shown-state.mjs';
 
 /**
  * The explorer belongs to the pane, so navigating a page does not recreate it.
@@ -73,7 +74,7 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
     const want = visible ? 1 : 0;
     if (want !== reveal.target) { if (animate) reveal.to(want); else reveal.set(want); }
     paint();
-    resize.hidden = narrow; close.hidden = !narrow;
+    setShownOnChange(resize, !narrow, { kind: 'fast' }); setShownOnChange(close, narrow, { kind: 'fast' });
     resize.setAttribute('aria-valuemin', '160'); resize.setAttribute('aria-valuemax', String(Math.min(320, host.clientWidth * .4)));
     resize.setAttribute('aria-valuenow', String(Math.round(width)));
   }
@@ -88,8 +89,10 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
   // 大きさの変化ではその場で置く（ResizeObserver の記録を animate に渡さない）
   const layoutWatch = new ResizeObserver(() => layout()); layoutWatch.observe(host);
   const chromeRow = host.querySelector('.bu-chrome'); if (chromeRow) layoutWatch.observe(chromeRow);
+  let failedOn = false;   // 「読み込めませんでした」を出しているか。変わるときだけ入れ替える（読み直しのたびに点滅させない）
   function setFailed(on) {
-    failed.hidden = !on; list.hidden = on; locate.disabled = collapse.disabled = on;
+    if (on !== failedOn) { failedOn = on; exchange(on ? list : failed, on ? failed : list, { kind: 'fast' }); }
+    locate.disabled = collapse.disabled = on;
     // 読めなかったパスの欄に、前のパスのツリーと名前を残さない
     if (on) { title.textContent = ''; tree.setNodes([]); }
   }
