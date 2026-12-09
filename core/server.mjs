@@ -4046,14 +4046,14 @@ async function conversationTitleOf(sessionId) {
 // workspaceId: そのワークスペースの会話だけ（個人は null。省けば全部）。browserScope があればブラウザー版の範囲が先
 // externalLimit・automated: 外で作った会話を何件まで出すか・自動で走った会話も出すか（画面の一覧。core/session-list.mjs の list）。
 // 画面の一覧は、足りなければ古い方を読み足してから返す（EXTERNAL_LOAD_WAIT_MS まで待ち、間に合わなければ今ある分を返して、読み足しは続ける）。
-// allExternal: 検索の一覧。外の会話を全部読む（待たない。読み足した分は次の検索から入る）
+// 検索の索引の一覧（sessionSearch の listSessions）は、読み込み済みの分だけを返す。外の会話を古い方まで読み足すのは、
+// 人が最初に外の会話を探したとき（loadExternalForSearch）だけにして、起動の 3 秒後の裏の索引づくりでは読み足さない
 const EXTERNAL_LOAD_WAIT_MS = 4000;
 const EXTERNAL_LIMIT_MAX = 100_000;
-async function sessionList({ limit = 100, track = true, includeInternal = false, everyTag = false, browserScope = null, workspaceId, externalLimit = 0, automated = false, allExternal = false } = {}) {
+async function sessionList({ limit = 100, track = true, includeInternal = false, everyTag = false, browserScope = null, workspaceId, externalLimit = 0, automated = false } = {}) {
   await startSessionView();
   const scoped = browserScope ? browserWorkspaceKey(browserScope) : workspaceId;
-  if (allExternal) sessionView.ensureAll().catch(() => {});
-  else if (externalLimit > 0) {
+  if (externalLimit > 0) {
     let timer;
     await Promise.race([
       sessionView.ensureExternal(externalLimit, { automated, workspaceId: scoped }).catch(() => {}),
@@ -4075,7 +4075,7 @@ async function sessionList({ limit = 100, track = true, includeInternal = false,
  */
 const sessionSearch = createHostSessionSearch({
   file: path.join(store.dataDir, SEARCH_INDEX_FILE),
-  listSessions: () => sessionList({ limit: 500, track: false, allExternal: true }),
+  listSessions: () => sessionList({ limit: 500, track: false }),
   resolveBackend: resolveBackendForSession,
   workspaceOf: id => sessionView.workspaceOf(id),
   onError: (id, err) => console.error(`  セッション検索の読み込みに失敗${id ? ` (${id})` : ''}:`, String(err?.message ?? err)),
@@ -6016,9 +6016,18 @@ async function createStatusGroup(status, actor, workspaceId = null) {
   return { status: name };
 }
 
+/**
+ * 人が探すときに、外で作った会話を古い方まで全部読み込み始める（待たない。読み足した分は次の検索から入る）。
+ * 起動の 3 秒後の裏の索引づくりはこれを呼ばない（数万件の外の会話を起動直後に読み足さない）。Pleiad の会話だけを探すときは要らない
+ */
+function loadExternalForSearch(input) {
+  if (input?.filters?.origin === 'pleiad') return;
+  startSessionView().then(() => sessionView.ensureAll()).catch(() => {});
+}
+
 // 操作の一覧（core/ops/）の handler へ渡す、サーバーの状態への口
 const opsApp = {
-  searchSessions: (input) => sessionSearch.search(input),
+  searchSessions: (input) => { loadExternalForSearch(input); return sessionSearch.search(input); },
   // 一時チャットの流れ（sessions.roots）: bot の会話・委譲の子・未送信を除いた会話を新しい順に。頭は検索の写しから（会話の本文を読み直さない）
   // workspaceId（2 つ目）は opsAppIn が渡す（そのワークスペースの会話だけ）
   sessionRoots: async ({ before, limit = ROOTS_DEFAULT } = {}, workspaceId = undefined) => {
@@ -6068,7 +6077,7 @@ const opsApp = {
 /** そのワークスペースに狭めた opsApp（core/ops/workspace-scope.mjs の narrow が ctx.app に重ねる）。undefined は狭めない */
 const opsAppIn = (workspaceId) => workspaceId === undefined ? opsApp : {
   ...opsApp,
-  searchSessions: (input) => sessionSearch.search(input, { workspaceId }),
+  searchSessions: (input) => { loadExternalForSearch(input); return sessionSearch.search(input, { workspaceId }); },
   sessionRoots: (input) => opsApp.sessionRoots(input, workspaceId),
   sentMessages: (input) => opsApp.sentMessages(input, workspaceId),
   running: (input) => opsApp.running(input, workspaceId),
@@ -13106,6 +13115,16 @@ async function resumeWritableSession(sessionId, { onSettled, actor = null } = {}
 }
 
 /**
+ * 閲覧だけの会話か（Pleiad の外で作った会話。Pleiad から続けられない）。
+ * どのエージェントの会話かの覚え（meta.backend）は、開く・検索の索引が付けるまで無い。覚えが無い会話（一度も開いていない外の会話を
+ * ops で名指しで呼ぶ経路）も通すと書き込みが抜けるので、覚えが無いときは閲覧用を持つ全エージェントへ聞く（記録 1 行を引くだけで、起動も書き込みもしない）
+ */
+function isViewOnlySession(sessionId, backendId) {
+  if (backendId) return Boolean(sessionBackend(backendId)?.isViewOnly?.(sessionId));
+  return listBackends().some(backend => backend.isViewOnly?.(sessionId));
+}
+
+/**
  * 送信を受け付ける（画面の送信・送信予定の時刻・「今すぐ送る」が同じ入口）。
  * 中断した会話に新しい指示を送ったら、中断で保留になった未送信を先に並びのまま送り直す（再開と同じ）。
  * 戻さないと新しい指示は保留の後ろで順番を待ち続ける。画面は「保留中の N 件の後にこの指示で続けます」と出している
@@ -13116,7 +13135,7 @@ async function withWritableSession(sessionId, fn) {
   assertBackendAllowed(meta.backend);
   if (meta.deletedBot) throw new OpError('READ_ONLY', t('session.deletedBotReadOnly'));
   // Pleiad の外で作った Antigravity の会話は閲覧だけ（docs/specs/host.md）。送る・題を替える・圧縮する等は断る
-  if (meta.backend && sessionBackend(meta.backend)?.isViewOnly?.(sessionId)) throw new OpError('READ_ONLY', t('session.viewOnly'));
+  if (isViewOnlySession(sessionId, meta.backend)) throw new OpError('READ_ONLY', t('session.viewOnly'));
   // 確実な旧内部会話はもう書けない（Issue #180。送る・題を替える・圧縮する等の会話操作は全部ここを通る）。
   // ネイティブ id の直接指定も、その id を持つ Pleiad の会話の印まで辿って断る
   if (await isInternalSessionId(sessionId)) throw new OpError('SESSION_NOT_FOUND', t('session.notFound'));

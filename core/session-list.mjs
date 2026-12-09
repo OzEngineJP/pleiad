@@ -3,6 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 const NORMAL_LIMIT = 100;
 const NATIVE_LIST_LIMIT = 500;
 export const SESSION_LIST_RECONCILE_MS = 10_000;
+/** 外の会話を全部読む（検索のため）ときの、読む範囲を倍にして読み直す回と回の間。1 回ごとに主スレッドを他の処理へ譲る */
+export const EXTERNAL_DEEPEN_GAP_MS = 2000;
+const defaultPause = ms => new Promise(resolve => { setTimeout(resolve, ms).unref?.(); });
 const compare = (a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0) || a.tie - b.tie;
 const modifiedAt = row => {
   const at = typeof row?.lastModified === 'number' ? row.lastModified : Date.parse(row?.lastModified);
@@ -23,14 +26,15 @@ export function eventForDesktop(event, { workspaceOf, desktopWorkspace }) {
 
 // Rebuildable view of the two saved conversation sources. An entry is replaced, never
 // mutated after publication, so the WebSocket can reuse its presentation and fingerprint.
-export function createSessionList({ backends, backendOf, compose, isInternal, checkPlace, onExternalChange, onPlaceChange }) {
+export function createSessionList({ backends, backendOf, compose, isInternal, checkPlace, onExternalChange, onPlaceChange,
+  deepenGapMs = EXTERNAL_DEEPEN_GAP_MS, pause = defaultPause }) {
   const side = new Map();
   const managed = new Map();
   const owners = new Map();
   // depth: 今までにバックエンドへ頼んだ件数の最大。exhausted: その件数で全部を読み切った（これより古い会話は無い）
   const native = new Map(backends.map(b => [b.id, {
     backend: b, rows: new Map(), recent: new Set(), current: null, edits: new Map(),
-    depth: NATIVE_LIST_LIMIT, exhausted: false, deepening: null,
+    depth: NATIVE_LIST_LIMIT, exhausted: false, deepening: null, loadingAll: null,
   }]));
   const entries = new Map();
   const ordered = [];
@@ -254,12 +258,24 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     return source.deepening;
   }
 
-  async function deepenUntil(source, enough) {
+  // gapMs: 2 回目からは、前の回との間を空けてから読む（人が待っていない読み足し用。待っている画面の読み足しは空けない）
+  async function deepenUntil(source, enough, gapMs = 0) {
+    let rounds = 0;
     while (!source.exhausted && !enough()) {
+      if (rounds++ > 0 && gapMs > 0) {
+        await pause(gapMs);
+        if (source.exhausted || enough()) return;
+      }
       const before = source.depth;
       try { await deepen(source); } catch { return; }
       if (source.depth === before) return;
     }
+  }
+
+  /** 源 1 つを最後まで読み足す。同じ源で走っているものがあればそれを待つ（呼ぶたびに別の読み足しを起こさない） */
+  function loadAll(source) {
+    source.loadingAll ??= deepenUntil(source, () => false, deepenGapMs).finally(() => { source.loadingAll = null; });
+    return source.loadingAll;
   }
 
   const externalSources = () => [...native.values()].filter(({ backend }) => backend.listsExternal);
@@ -371,9 +387,12 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       await Promise.all(externalSources().map(source => deepenUntil(source,
         () => (externalCounts({ automated, workspaceId }).get(source.backend.id) ?? 0) >= count)));
     },
-    /** 検索のために、外で作った会話をすべて読み込む（読み切れば何もしない） */
+    /**
+     * 検索のために、外で作った会話をすべて読み込む（読み切れば何もしない）。人が最初に外の会話を探したときに呼ぶ（起動時は呼ばない）。
+     * 読む範囲を倍にして読み直す回の間は EXTERNAL_DEEPEN_GAP_MS 空ける（数万件でも、1 回の占有を短く区切って主スレッドを譲る）
+     */
     async ensureAll() {
-      await Promise.all(externalSources().map(source => deepenUntil(source, () => false)));
+      await Promise.all(externalSources().map(loadAll));
     },
     /** 一覧の終わりの先に、まだ読めていない外の会話があるか（画面が続きを自動で読むかの判断） */
     externalMore(externalLimit, { automated = false, workspaceId } = {}) {

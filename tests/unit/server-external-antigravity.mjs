@@ -33,6 +33,9 @@ export default async function (t) {
   const recent = new Date(Date.now() - 3600_000).toISOString().replace("T", " ").replace("Z", "+00:00");
   insert.run("ext-human", "ターミナルで進めた作業", "", 12, recent, uris, null, null, 0);
   insert.run("ext-internal", "内部の会話", "", 3, recent, uris, "pleiad-internal", null, 0);
+  // 開く前の確かめ用（1 つ断ると、その操作が覚えを付けてしまうので、操作ごとに別の会話を使う）
+  insert.run("ext-fresh-compact", "まだ開いていない会話 1", "", 5, recent, uris, null, null, 0);
+  insert.run("ext-fresh-title", "まだ開いていない会話 2", "", 5, recent, uris, null, null, 0);
   db.close();
   const before = await fs.readFile(dbFile);
 
@@ -48,6 +51,14 @@ export default async function (t) {
   });
   const c = await open({ port: server.port, token: server.token });
   try {
+    // 開く前（一覧にも出さず、loadSession もしていない。どのエージェントの会話かの覚えがまだ無い）に、ops の経路で名指しで書こうとしても断る。
+    // 画面の送信（WS の sendMessage）は先にエージェントを決めるので、覚えが無くても断れていた。覚えを前提にした判定だけが抜けていた
+    const early = await failure(c.cmd("compactConversation", { sessionId: "ext-fresh-compact" }));
+    t.ok("開く前の外の会話の圧縮（ops の経路）も READ_ONLY で断る", early?.code === "READ_ONLY", `${early?.code} ${early?.message}`);
+    const earlyTitle = await failure(c.cmd("suggestTitle", { sessionId: "ext-fresh-title" }));
+    t.ok("開く前の外の会話の題の提案も READ_ONLY で断る", earlyTitle?.code === "READ_ONLY", `${earlyTitle?.code} ${earlyTitle?.message}`);
+    t.ok("断っても agy の記録（要約の DB）は書き換えない", (await fs.readFile(dbFile)).equals(before));
+
     const hidden = await c.cmd("listSessions", {});
     t.ok("externalLimit を付けなければ、外の会話は出さない", !hidden.some((row) => row.id === "ext-human"), hidden.map((row) => row.id).join());
 

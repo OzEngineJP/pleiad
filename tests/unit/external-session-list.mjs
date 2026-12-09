@@ -2,12 +2,13 @@
 // 件数は Pleiad の会話の 100 件とは別にエージェントごとに数え、足りなければ古い方を読み足し、読み切れば止まること。
 // 自動で走った会話は数えず出さないこと。浅い読み直しが読み足した分を捨てないこと。Pleiad で続けた会話が外の印を保つこと。
 import assert from 'node:assert/strict';
-import { createSessionList } from '../../core/session-list.mjs';
+import { createSessionList, EXTERNAL_DEEPEN_GAP_MS } from '../../core/session-list.mjs';
 
 export const name = 'external-session-list';
-export const title = '外で作った会話の一覧: 件数は別に数える・古い方を読み足す・自動で走った会話は出さない・Pleiad で続けても印が残る';
+export const title = '外で作った会話の一覧: 件数は別に数える・古い方を読み足す・自動で走った会話は出さない・Pleiad で続けても印が残る・数万件でも起動では読み足さず探すときだけ間を空けて読む';
 
 const TOTAL = 650;
+const MANY = 30_000;   // 外の会話が数万件ある PC
 const at = i => 2_000_000 - i * 1000;   // 新しい順に i が増える
 
 function fakeAgent(id, rows) {
@@ -20,7 +21,7 @@ function fakeAgent(id, rows) {
   };
 }
 
-async function build(backend, { managed = [], side = {} } = {}) {
+async function build(backend, { managed = [], side = {}, pause } = {}) {
   const backends = new Map([[backend.id, backend]]);
   let changed = 0;
   let notify;
@@ -32,6 +33,7 @@ async function build(backend, { managed = [], side = {} } = {}) {
     checkPlace: async () => true,
     onExternalChange: () => { changed++; },
     onPlaceChange: () => {},
+    ...(pause ? { pause } : {}),
   });
   await view.initialize(side, async (callback) => { notify = callback; });
   for (const [id, record] of managed) notify(id, record, undefined);
@@ -135,4 +137,52 @@ export default async function (t) {
   const flat = await build(plainAgent);
   await flat.view.ensureExternal(100);
   t.ok('外の会話を持たないエージェントは読み足さない・続きも無い', plainAgent.asked.length === 1 && flat.view.externalMore(0) === false, plainAgent.asked.join());
+
+  // ---- 外の会話が数万件: 起動では読み足さない。人が探したとき（ensureAll）だけ、読む範囲を倍にして、回と回の間を空けて読む
+  // 検索の索引の一覧（起動の 3 秒後。core/server.mjs の sessionSearch の listSessions）は list({ limit: 500 }) で、読み込み済みの分しか見ない。
+  // 前の版は、この一覧が ensureAll を呼び、数万件を読み切るまで間を空けずに読み続けた（起動直後の主スレッドを、1 つの塊で握った）
+  const manyRows = Array.from({ length: MANY }, (_, i) => ({
+    sessionId: `m${i}`, title: `外 ${i}`, lastModified: at(i), origin: { by: 'external', place: 'terminal' },
+  }));
+  const pauses = [];
+  const pauseCalls = ms => { pauses.push(ms); return Promise.resolve(); };
+  const many = fakeAgent('antigravity', manyRows);
+  const big = await build(many, { pause: pauseCalls });
+  t.ok('起動の読みは 500 件だけ', many.asked.join() === '500' && big.view.list({ limit: 500 }).length === 500, many.asked.join());
+  const listed = big.view.list({ limit: 500 });
+  t.ok('起動の 3 秒後の検索の一覧は、読み込み済みの分だけで、読み足さない（外の会話が 3 万件あっても）',
+    listed.length === 500 && many.asked.join() === '500' && pauses.length === 0, `${listed.length} ${many.asked.join()}`);
+  t.ok('まだ読み切っていないので、続きがある', big.view.externalMore(10) === true);
+
+  await big.view.ensureAll();
+  t.ok('探したとき（ensureAll）は、読む範囲を倍にして読み切るまで読み足す（3 万件）',
+    many.asked.join() === '500,1000,2000,4000,8000,16000,32000' && big.view.list({ limit: 100_000 }).length === MANY, many.asked.join());
+  t.ok('読み直しの回と回の間（5 回）に、EXTERNAL_DEEPEN_GAP_MS を空けて主スレッドを譲る（最初の回の前は空けない）',
+    pauses.length === 5 && pauses.every(ms => ms === EXTERNAL_DEEPEN_GAP_MS) && EXTERNAL_DEEPEN_GAP_MS > 0, pauses.join());
+  t.ok('読み切れば続きは無い', big.view.externalMore(100_000) === false);
+
+  // 同時に何度探しても、読み足しは 1 本にまとまる（読み直しの回を重ねない）
+  const shared = fakeAgent('antigravity', manyRows);
+  const sharedPauses = [];
+  const crowd = await build(shared, { pause: ms => { sharedPauses.push(ms); return Promise.resolve(); } });
+  await Promise.all([crowd.view.ensureAll(), crowd.view.ensureAll(), crowd.view.ensureAll()]);
+  t.ok('同時に 3 回 ensureAll しても、読む回は 1 本分（500 → 32000 の 6 回）、間も 5 回だけ',
+    shared.asked.join() === '500,1000,2000,4000,8000,16000,32000' && sharedPauses.length === 5, `${shared.asked.join()} / ${sharedPauses.length}`);
+  await crowd.view.ensureAll();
+  t.ok('読み切った後の ensureAll は読みに行かない・間も空けない', shared.asked.length === 7 && sharedPauses.length === 5, `${shared.asked.length} / ${sharedPauses.length}`);
+
+  // 画面の読み足し（ensureExternal。人が一覧の続きを待っている）は、間を空けない
+  const screen = fakeAgent('antigravity', manyRows);
+  const screenPauses = [];
+  const waiting = await build(screen, { pause: ms => { screenPauses.push(ms); return Promise.resolve(); } });
+  await waiting.view.ensureExternal(3000);
+  t.ok('画面の読み足し（3000 件まで）は間を空けずに読む', screen.asked.join() === '500,1000,2000,4000' && screenPauses.length === 0, `${screen.asked.join()} / ${screenPauses.length}`);
+
+  // 間にほかの回が読み切ってしまったら、残りの間・読みは省く
+  const raced = fakeAgent('antigravity', manyRows.slice(0, 700));
+  const racedPauses = [];
+  const racing = await build(raced, { pause: ms => { racedPauses.push(ms); return Promise.resolve(); } });
+  await racing.view.ensureAll();
+  t.ok('途中で読み切れば、そこで止まる（700 件: 500 → 1000 の 1 回で終わり、間は空けない）',
+    raced.asked.join() === '500,1000' && racedPauses.length === 0 && racing.view.externalMore(100_000) === false, `${raced.asked.join()} / ${racedPauses.length}`);
 }
