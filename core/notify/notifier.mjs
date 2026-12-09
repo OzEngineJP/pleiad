@@ -50,13 +50,17 @@ export function createPushNotifier({ devices, presence, send, host, now = Date.n
     }
   }
 
+  // 送った・送らなかった（理由）を端末ごとに 1 行残す。題・本文は書かない
   function toEach(kind, input, fn) {
     const t = now();
     const sent = [];
+    const about = input.sessionId ? ` session ${input.sessionId}` : '';
     for (const device of devices()) {
       const verdict = decideSend({ kind, device, sessionId: input.sessionId, completedAt: input.completedAt, durationMs: input.durationMs, presence: presence.entries(), now: t, shortTurnMs });
-      if (!verdict.send) continue;
-      if (fn(device)) sent.push(device.id);
+      if (!verdict.send) { log(`push ${kind}: skipped (${verdict.reason}) device ${device.id}${about}`); continue; }
+      const ok = fn(device);
+      log(`push ${kind}: ${ok ? 'sent' : 'not delivered'} device ${device.id}${about}`);
+      if (ok) sent.push(device.id);
     }
     return sent;
   }
