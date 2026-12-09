@@ -105,7 +105,7 @@ export default async function (t) {
   const clientSrc = fs.readFileSync(new URL('../../web/ui/data/conversation-drafts.mjs', import.meta.url), 'utf8');
   const noteFn = clientSrc.slice(clientSrc.indexOf('function setDraftNote('), clientSrc.indexOf('function loadDraft('));
   t.ok('保存の失敗の一行は failed のときだけ出し、字はそのときに入れる（読み上げのため）',
-    /\$\("draftFail"\)\.hidden = !failed/.test(noteFn) && /\$\("draftFailText"\)\.textContent = failed \? t\("chat\.draft\.saveFailedNote"\) : ""/.test(noteFn)
+    /setShownOnChange\(fail, failed/.test(noteFn) && /failText\.textContent = t\("chat\.draft\.saveFailedNote"\)/.test(noteFn) && /failText\.textContent = ""/.test(noteFn)
       && /\$\("draftFailRetry"\)\.onclick = \(\) => \{ \$\("prompt"\)\.focus\(\); saveDraft\(\)/.test(clientSrc));
   const locales = ['ja', 'en'].map((l) => JSON.parse(fs.readFileSync(new URL(`../../web/locales/${l}/ui.json`, import.meta.url), 'utf8')).chat.draft);
   t.ok('文言（下書きを保存できなかった一行・再試行）は ja・en の辞書にある', locales.every((d) => d.saveFailedNote && d.retry));
