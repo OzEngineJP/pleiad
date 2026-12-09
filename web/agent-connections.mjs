@@ -46,8 +46,8 @@ export function createAgentAuthentication(dependencies) {
       // ログインの途中は、取り直した結果で「待っている」を消さない（行が「ログイン」に戻り、URL の欄が消え、二重に始められてしまう）
       state.auth.set(b.id, loginRunning(b.id) && !st.loggedIn && !st.pending ? { ...st, pending: true } : st);
     }));
-    await dependencies.onboarding.refresh();
-    renderAuth();
+    // 案内の窓（refresh が決める）を先に出し、その後に auth の行を描く。refresh が失敗しても行は必ず描く
+    try { await dependencies.onboarding.refresh(); } finally { renderAuth(); }
     dependencies.noAgent?.sync();
   }
 
