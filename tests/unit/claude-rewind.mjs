@@ -98,4 +98,21 @@ export default async function (t) {
       t.ok("巻き戻しを頼んでいないターンの失敗は今までどおり（失敗として見せる）", error && !error.rewindRejected && events.some(e => e.type === "turnResult" && e.outcome === "error"));
     } finally { restore(); }
   }
+  {
+    // transcript が消えた会話の resume は、CLI が `No conversation found with session ID` で断る。プロンプトを渡す前の失敗なので、呼び出し側が記録から引き継いで 1 回やり直せる
+    const { restore } = fakeSdk({ fail: new Error("Claude Code returned an error result: No conversation found with session ID: native-1") });
+    try {
+      const { events, error } = await run();
+      t.ok("resume の断りは nativeUnusable で呼び出し側へ返す（引き継いでやり直す）", error?.nativeUnusable === true && error.undelivered === true, String(error?.message));
+      t.ok("その断りは画面に失敗として見せない（やり直しの結果だけを見せる）", !events.some(e => e.type === "turnResult"), JSON.stringify(events.filter(e => e.type === "turnResult")));
+    } finally { restore(); }
+  }
+  {
+    // 新しい会話（resume なし）の同じ文面は断りではない。普通の失敗のまま
+    const { restore } = fakeSdk({ fail: new Error("No conversation found with session ID: x") });
+    try {
+      const { events, error } = await run({ sessionId: null });
+      t.ok("resume を付けていないターンには nativeUnusable を付けない", error && !error.nativeUnusable && events.some(e => e.type === "turnResult" && e.outcome === "error"));
+    } finally { restore(); }
+  }
 }

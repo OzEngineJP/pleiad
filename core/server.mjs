@@ -8525,6 +8525,14 @@ const opsSessionWork = {
   // 上へ巻いたときの遡り（older）。長い子を開くたびに全部（数百件・数 MB）を運んで組み直さないため。無ければ今までどおり全部
   readSubagent: async (sessionId, agentId, window = null) => {
     const started = performance.now();   // serverMs: 画面の会話を開く印（history-open）が、要求から返事までの待ちと分けて残す
+    // transcript が消えた子は、親の会話の記録に残る委譲ツールの結果だけを返す（空のカードにしない。内容が無い印は missingContent）
+    const recordedToolId = typeof agentId === 'string' && agentId.startsWith('record:') ? agentId.slice('record:'.length) : null;
+    if (recordedToolId) {
+      const hit = await recordedSubagentCall(sessionId, recordedToolId);
+      const text = typeof hit?.result?.text === 'string' ? hit.result.text : '';
+      return { agentId, sessionId, origin: recordedToolId, prompt: hit?.prompt ?? null, missingContent: true,
+        messages: text ? [{ role: 'assistant', text, at: hit?.at ?? null }] : [], serverMs: Math.round(performance.now() - started) };
+    }
     const backend = await resolveBackendForSession(sessionId);
     if (!backend?.getSubagentMessages) return { agentId, sessionId, messages: [], serverMs: Math.round(performance.now() - started) };
     const raw = await backend.getSubagentMessages(sessionId, agentId, { limit: 500 }).catch(() => []);
@@ -8555,10 +8563,15 @@ const opsSessionWork = {
   // 会話の中の委譲ツールのカードから、それが生んだサブエージェントを引く（終わってターンの一覧から外れた子を開くため）
   findSubagent: async (sessionId, toolId) => {
     const backend = await resolveBackendForSession(sessionId);
-    if (!backend?.listSubagents || !backend.getSubagentOrigin) return { agentId: null };
-    for (const id of await backend.listSubagents(sessionId).catch(() => [])) {
-      if (await backend.getSubagentOrigin(sessionId, id).catch(() => null) === toolId) return { agentId: id, ...(await subagentStateOf(backend, sessionId, id)) };
+    if (backend?.listSubagents && backend.getSubagentOrigin) {
+      for (const id of await backend.listSubagents(sessionId).catch(() => [])) {
+        if (await backend.getSubagentOrigin(sessionId, id).catch(() => null) === toolId) return { agentId: id, ...(await subagentStateOf(backend, sessionId, id)) };
+      }
     }
+    // ネイティブの記録に子が残っていなくても、親の会話の委譲ツールの結果があればカードを開ける（中身は読めない印付き）
+    const recorded = await recordedSubagentCall(sessionId, toolId);
+    if (recorded) return { agentId: `record:${toolId}`, missingContent: true,
+      status: recorded.result ? (recorded.result.isError ? 'failed' : 'completed') : null, startedAt: recorded.at, endedAt: recorded.result ? recorded.at : null };
     return { agentId: null };
   },
   // 会話のサブエージェントの一覧（生んだ委譲ツールの id と、分かれば状態・依頼の最初の行）。
@@ -8572,6 +8585,20 @@ const opsSessionWork = {
       ...(await subagentStateOf(backend, sessionId, id)) })));
   },
 };
+/** 親の会話の記録にある委譲ツールの呼び出し。transcript が消えたサブエージェントの、結果と依頼の出どころ */
+async function recordedSubagentCall(sessionId, toolId) {
+  if (!sessionId || !toolId) return null;
+  const record = await conversation(sessionId).catch(() => null);
+  for (const message of [...(record?.messages ?? [])].reverse()) {
+    for (const call of message.toolCalls ?? []) {
+      if (call?.id !== toolId) continue;
+      const input = call.input && typeof call.input === 'object' ? call.input : {};
+      const prompt = input.prompt ?? input.task ?? input.description ?? null;
+      return { result: call.result ?? null, prompt: typeof prompt === 'string' ? prompt : null, at: message.at ?? null };
+    }
+  }
+  return null;
+}
 /** サブエージェントの見出し: 最初の発言の最初の行（120 字まで。読めなければ null） */
 async function subagentHeading(backend, sessionId, id) {
   if (typeof backend.getSubagentMessages !== 'function') return null;
@@ -11721,7 +11748,7 @@ function bindTurnContext(ctx) {
 async function recordContextRebuild(turn, info) {
   const sessionId = turn.info.sessionId;
   if (!sessionId || !info?.kind) return;
-  const entry = { id: crypto.randomUUID(), at: (turn.userSentAt ?? Date.now()) - 1, kind: info.kind, phase: info.phase,
+  const entry = { id: typeof info.id === 'string' && info.id ? info.id : crypto.randomUUID(), at: (turn.userSentAt ?? Date.now()) - 1, kind: info.kind, phase: info.phase,
     ...(info.reason ? { reason: info.reason } : {}), ...(info.stats ? { stats: info.stats } : {}), ...(info.ref ? { ref: info.ref } : {}),
     ...(Number.isFinite(info.beforeTokens) ? { beforeTokens: info.beforeTokens } : {}),
     ...(Number.isFinite(info.afterTokens) ? { afterTokens: info.afterTokens } : {}),

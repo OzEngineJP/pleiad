@@ -26,7 +26,7 @@ export function createHistoryBoundaries(dependencies) {
    * エージェントが前の会話を受け付けず、記録を新しい会話へ引き継いで送り直した区切り（kind: recover。docs/specs/host.md）は、その旨の 1 行にする
    */
   function rebuildBoundary(entry) {
-    const m = block('m compaction-boundary rebuild-boundary');
+    const m = block(`m compaction-boundary rebuild-boundary${entry.phase === 'start' ? ' rebuild-running' : ''}`);
     historyBodies.rebuild(m, { entry, open: anchor => dependencies.filePreview.open({ path: entry.ref, line: null }, anchor) });
     return m;
   }
@@ -81,8 +81,12 @@ export function createHistoryBoundaries(dependencies) {
   /** 記録からの組み立て直しの区切り（contextRebuild イベント）。ほかの会話の分は捨てる */
   function acceptRebuild(event) {
     if (event.sessionId !== state.current) return;
-    if (event.phase === 'start') state.rebuildPhase = event;
-    else if (event.phase === 'complete' || event.phase === 'failed') {
+    if (event.phase === 'start') {
+      state.rebuildPhase = event;
+      const index = state.rebuilds.findIndex(item => item.id === event.id);
+      if (index >= 0) state.rebuilds[index] = event; else state.rebuilds.push(event);
+      paintCompactions();
+    } else if (event.phase === 'complete' || event.phase === 'failed') {
       state.rebuildPhase = null;
       const index = state.rebuilds.findIndex(item => item.id === event.id);
       if (index >= 0) state.rebuilds[index] = event; else state.rebuilds.push(event);

@@ -633,10 +633,6 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
-    "ui:contextRebuild.running": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
     "ui:dialog.tasks.status.cancelling": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"

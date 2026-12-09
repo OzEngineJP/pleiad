@@ -623,6 +623,7 @@ export function createClientWorkDetail(dependencies) {
     const origin = data.origin ?? item.origin;
     const prompt = data.prompt ?? requestOf(origin);
     const next = joined ? { messages: joined.messages, base: joined.base } : { messages: data.messages ?? [], base: Number.isInteger(data.base) ? data.base : 0 };
+    if (data.missingContent) next.missingContent = true;
     // 手前を足した境目（loadSubOlder）は、窓の中に残る分だけ持ち越す（前からある行のまとまりと鍵を変えない）
     next.splits = (held?.splits ?? []).filter(at => at > next.base);
     // モデルは記録から分かることがある（一覧の配信より先に読めたとき）
@@ -641,7 +642,7 @@ export function createClientWorkDetail(dependencies) {
     const focus = into ? markFocus(body, document.activeElement) : null;
     if (into) marks.bottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     const th = dependencies.readonlyThread(next.messages, { backend: item.backend, prompt: next.base ? null : prompt, live: item.live, item,
-      sessionId: item.parentId, base: next.base, reuse: true, into, splits: next.splits });
+      sessionId: item.parentId, base: next.base, reuse: true, into, splits: next.splits, missingContent: Boolean(next.missingContent) });
     if (view) Object.assign(view, { sub: next, subThread: th, subPrompt: prompt });
     // 変わった行にフォーカスがあったときだけ、作り直した行の同じ場所へ戻す（残った行のフォーカスはそのまま）
     if (focus && !body.contains(document.activeElement)) restoreFocus(body, focus);

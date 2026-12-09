@@ -1576,6 +1576,11 @@ export const backend = {
       else if (modelRejected) emit({ type: 'turnResult', outcome: 'error', error: hide(modelRejected.message ?? 'model_not_found'), kind: 'model', pristine: !produced });
       else if (heldResult) emit(heldResult);
     } catch (err) {
+      // transcript の無い会話の resume は、プロンプトを渡す前に `No conversation found with session ID` で断られる。
+      // 失敗として見せず、呼び出し側（conversations.mjs）が記録を新しい会話へ引き継いで 1 度だけ送り直す。繰り返し再試行しない
+      // CLI が stdin のプロンプトを読んだ後に断ることもあるので、promptSent ではなく「CLI から何も届かないうち」（セッションが始まる前）で見分ける
+      const missingResume = Boolean(sessionId && !sawMessage && !stop && !signal?.signal?.aborted
+        && /No conversation found with session ID/i.test(String(err?.message ?? err)));
       // 巻き戻しを伴うターンが、CLI から何も届かないうちに失敗した（resume の拒否。`Resume rejected by --resume-drops-turn:` の文面は SDK の例外に載るとは限らないので、
       // 文面には頼らない）か、拒否の文そのものが来たときは、失敗として見せず呼び出し側（conversations.mjs）がホスト管理に落として 1 度だけ送り直す。繰り返し再試行しない
       if (rewind && sessionId && !stop && !signal?.signal?.aborted && (!sawMessage || /Resume rejected by --resume-drops-turn/.test(String(err?.message ?? '')))) {
@@ -1601,9 +1606,10 @@ export const backend = {
         if (keychain) { message = keychain.message; connectorsError = keychain.connectorsError; ownDirKeychain = true; }
       }
       const modelFailed = !auth && (modelRejected || isClaudeModelError(err?.message ?? err));
-      emit({ type: "turnResult", outcome: "error", error: message, ...(auth ? { kind: 'auth', pristine: !produced, ...(connectorsError ? { connectorsError } : {}) } : modelFailed ? { kind: 'model', pristine: !produced } : {}) });
+      if (!missingResume) emit({ type: "turnResult", outcome: "error", error: message, ...(auth ? { kind: 'auth', pristine: !produced, ...(connectorsError ? { connectorsError } : {}) } : modelFailed ? { kind: 'model', pristine: !produced } : {}) });
       const thrown = ownDirKeychain || (endpoint && errOut?.message && message !== errOut.message) ? Object.assign(new Error(message), connectorsError ? { connectorsError } : {}) : errOut;
-      throw promptSent ? thrown : undelivered(thrown);
+      if (missingResume && thrown && typeof thrown === 'object') thrown.nativeUnusable = true;
+      throw promptSent && !missingResume ? thrown : undelivered(thrown);
     } finally {
       clearStopTimer();
       await flag?.dispose(); await envFile?.dispose(); await mcpFile?.dispose();
