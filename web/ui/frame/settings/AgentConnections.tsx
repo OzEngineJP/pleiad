@@ -277,7 +277,6 @@ function CodexCliSection({ st, source, t }: { st: Auth; source: AgentConnections
     previousEffective.current = effectiveKey;
   }, [effectiveKey]);
 
-  if (!cli) return null;
   const candidates = status?.candidates ?? [];
   const selectedListed = status?.selected ? candidates.find(row => sameExePath(row.path, status.selected)) : null;
   const serverChoice = !status || status.mode === 'auto' ? 'auto' : selectedListed?.path ?? 'custom';
@@ -303,6 +302,8 @@ function CodexCliSection({ st, source, t }: { st: Auth; source: AgentConnections
     }, CUSTOM_PROBE_MS);
     return () => clearTimeout(timer);
   }, [custom, checked, cli]);
+
+  if (!cli) return null;
 
   async function choose(key: string) {
     if (disabled) return;
@@ -345,7 +346,7 @@ function CodexCliSection({ st, source, t }: { st: Auth; source: AgentConnections
       </span>
       {warnMissing && <span className="warn">{t('codexCli.missingRow')}</span>}
       {!warnMissing && status?.unreadableSelected && <span className="warn">{t('codexCli.unreadable')}</span>}
-      {showNewer && <span className="hint">{t('codexCli.newer', { version: status?.newerVersion })}</span>}
+      {showNewer && <span className="hint">{t('codexCli.newer', { version: status?.newerVersion ?? '' })}</span>}
       {status && <button type="button" className="btn bin-more" aria-expanded={open} disabled={!status.selectable && !open}
         onClick={() => setOpen(value => !value)}>{open ? t('codexCli.change') : t('codexCli.others', { count: more })}</button>}
     </div>
