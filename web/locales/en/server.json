@@ -149,6 +149,7 @@
   },
   "session": {
     "deletedBotReadOnly": "This bot was deleted. This conversation is read only and cannot be continued.",
+    "viewOnly": "Antigravity conversations created outside Pleiad are view-only. They cannot be continued from Pleiad.",
     "running": "This session is running.",
     "required": "A session is required.",
     "notFound": "Session not found.",

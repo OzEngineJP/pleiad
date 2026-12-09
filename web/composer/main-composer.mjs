@@ -83,10 +83,19 @@ export function createMainComposer(ports) {
   /** 実行状態から見た目を合わせる。走っている本数ではなく「この画面が走っているか」で決める。 */
   function syncRunState() {
     const here = ports.isRunningHere();
-    const deletedBot = ports.sessions.find(x => x.id === ports.current)?.deletedBot;
-    ports.$('deletedBotNotice').hidden = !deletedBot;
-    ports.$('deletedBotNotice').textContent = deletedBot ? t('deletedBotReadOnly') : '';
+    const row = ports.sessions.find(x => x.id === ports.current);
+    const deletedBot = row?.deletedBot;
+    // Pleiad の外で作った Antigravity の会話は閲覧用。理由を入力欄の上に出し、入力欄は消さずに薄くして送れなくする
+    const viewOnly = !deletedBot && Boolean(row?.viewOnly);
+    const notice = deletedBot ? t('deletedBotReadOnly') : viewOnly ? ports.retiredHere() : '';
+    ports.$('deletedBotNotice').hidden = !notice;
+    ports.$('deletedBotNotice').textContent = notice;
     ports.$('composer').hidden = Boolean(deletedBot);
+    ports.$('composer').classList.toggle('view-only', viewOnly);
+    // 入力を閉じる（開き直しや切り替えで外れても、ここで閉じ直す）。閲覧用でなくなったら、ここで閉じた分だけ開ける
+    const prompt = ports.$('prompt');
+    if (viewOnly) { prompt.disabled = true; prompt.dataset.viewOnly = ''; }
+    else if (prompt.dataset.viewOnly !== undefined) { delete prompt.dataset.viewOnly; prompt.disabled = false; }
     ports.voiceUi.sync();
     ports.nav.syncRunning();
     // エージェント・作業ディレクトリは実行中も次のターンの分を予約できる（チップは無効にしない）

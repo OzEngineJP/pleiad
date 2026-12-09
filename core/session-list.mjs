@@ -4,6 +4,10 @@ const NORMAL_LIMIT = 100;
 const NATIVE_LIST_LIMIT = 500;
 export const SESSION_LIST_RECONCILE_MS = 10_000;
 const compare = (a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0) || a.tie - b.tie;
+const modifiedAt = row => {
+  const at = typeof row?.lastModified === 'number' ? row.lastModified : Date.parse(row?.lastModified);
+  return Number.isFinite(at) ? at : null;
+};
 
 /**
  * デスクトップの画面へ渡す sessionsChanged の知らせ。今いるワークスペースの会話でなければ、行（session）を外して一覧の取り直しの合図だけにする。
@@ -23,7 +27,11 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
   const side = new Map();
   const managed = new Map();
   const owners = new Map();
-  const native = new Map(backends.map(b => [b.id, { backend: b, rows: new Map(), recent: new Set(), current: null, edits: new Map() }]));
+  // depth: 今までにバックエンドへ頼んだ件数の最大。exhausted: その件数で全部を読み切った（これより古い会話は無い）
+  const native = new Map(backends.map(b => [b.id, {
+    backend: b, rows: new Map(), recent: new Set(), current: null, edits: new Map(),
+    depth: NATIVE_LIST_LIMIT, exhausted: false, deepening: null,
+  }]));
   const entries = new Map();
   const ordered = [];
   const places = new Map();
@@ -73,6 +81,9 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     if (record) {
       backend = backendOf(record.backend);
       info = managedInfo(id, record, meta);
+      // Pleiad で続けた後も、元が外で作った会話なら印を残す（作った場所は変わらない）
+      const origin = externalOriginOf(id, record);
+      if (origin) info = { ...info, origin };
     } else {
       for (const source of native.values()) {
         if (source.rows.has(id) && visible(id, source.backend)) {
@@ -123,6 +134,18 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     return true;
   }
 
+  // 一度見えた「外で作った」印は覚えておく（元の行が読み込みの範囲から外れても消えない）
+  const heldOrigins = new Map();
+  function externalOriginOf(id, record) {
+    for (const nativeId of [id, ...idsOf(record)]) {
+      for (const source of native.values()) {
+        const origin = source.rows.get(nativeId)?.origin;
+        if (origin?.by === 'external') { heldOrigins.set(id, origin); return origin; }
+      }
+    }
+    return heldOrigins.get(id) ?? null;
+  }
+
   function managedInfo(id, record, meta = {}) {
     const info = record.info ?? {};
     const field = key => Object.hasOwn(meta, key) ? meta[key] : info[key];
@@ -145,7 +168,8 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
   async function reconcileSource(source, limit) {
     const next = await source.backend.listNativeSessions(limit);
     const incoming = new Map(next.filter(row => row?.sessionId).map(row => [row.sessionId, row]));
-    const recent = new Set([...incoming.keys()].slice(0, NORMAL_LIMIT));
+    // 画面の初めの 100 件は Pleiad の会話（印の無い行）だけで数える。外で作った会話は別に数える（list の externalLimit）
+    const recent = new Set([...incoming].filter(([, row]) => !row.origin).map(([id]) => id).slice(0, NORMAL_LIMIT));
     // A backend without a reliable snapshot contract may silently return a partial
     // view. Keep previously observed rows in that case. Tombstones still win.
     if (!source.backend.nativeListReliable) {
@@ -153,6 +177,20 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
         if (incoming.has(id)) continue;
         incoming.set(id, previous);
         if (source.recent.has(id)) recent.add(id);
+      }
+    }
+    // 古い会話を読み足したあと、ふだんの読み直し（浅い読み）で、その分を捨てない。
+    // 浅い読みが届く最も古い行より古い行だけを残す（それより新しい行は、浅い読みが正本）
+    if (limit >= source.depth) {
+      source.depth = limit;
+      source.exhausted = next.length < limit;
+    } else if (next.length >= limit) {
+      let floor = Infinity;
+      for (const row of incoming.values()) floor = Math.min(floor, modifiedAt(row) ?? Infinity);
+      for (const [id, previous] of source.rows) {
+        if (incoming.has(id)) continue;
+        const at = modifiedAt(previous);
+        if (at !== null && at <= floor) incoming.set(id, previous);
       }
     }
     for (const [id, edit] of source.edits) {
@@ -167,7 +205,12 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     source.rows = incoming;
     source.recent = recent;
     let changed = membershipChanged;
-    for (const id of dirty) if (update(id)) changed = true;
+    for (const id of dirty) {
+      if (update(id)) changed = true;
+      // Pleiad で続けた会話は、元の行の印（外で作った）が後から届くことがある
+      const owner = owners.get(id);
+      if (owner && owner !== id && update(owner)) changed = true;
+    }
     return changed;
   }
 
@@ -181,6 +224,44 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       });
     }
     return source.current;
+  }
+
+  // 読み込みの範囲を倍にして読み直す（1 つの源に 1 本だけ。ふだんの読み直しが走っていれば終わりを待つ）
+  function deepen(source) {
+    source.deepening ??= (async () => {
+      while (source.current) await source.current.catch(() => {});
+      source.current = reconcileSource(source, source.depth * 2).then(changed => {
+        if (changed) onExternalChange();
+      }).finally(() => {
+        source.current = null;
+        source.edits.clear();
+      });
+      await source.current;
+    })().finally(() => { source.deepening = null; });
+    return source.deepening;
+  }
+
+  async function deepenUntil(source, enough) {
+    while (!source.exhausted && !enough()) {
+      const before = source.depth;
+      try { await deepen(source); } catch { return; }
+      if (source.depth === before) return;
+    }
+  }
+
+  const externalSources = () => [...native.values()].filter(({ backend }) => backend.listsExternal);
+
+  /** 源ごとの、一覧に出せる「外で作った会話」の数（Pleiad が持った会話・内部の会話は数えない。automated: 自動で走った会話も数える） */
+  function externalCounts({ automated = false, workspaceId } = {}) {
+    const counts = new Map();
+    for (const entry of ordered) {
+      const origin = entry.row.origin;
+      if (!origin || entry.hidden || listedIndependentlyOfNativeHistory(entry.id)) continue;
+      if (origin.by === 'automated' && !automated) continue;
+      if (workspaceId !== undefined && workspaceOf(entry.id) !== workspaceId) continue;
+      counts.set(entry.row.backend, (counts.get(entry.row.backend) ?? 0) + 1);
+    }
+    return counts;
   }
 
   let ready = false;
@@ -247,15 +328,44 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
       return rows;
     },
     workspaceOf,
-    list({ limit = NORMAL_LIMIT, includeInternal = false, workspaceId } = {}) {
+    /**
+     * 画面の一覧。externalLimit: 外で作った会話を、エージェントごとに新しい方から何件まで出すか（Pleiad の会話の 100 件とは別に数える）。
+     * automated: 人が打たずに走った会話（codex exec・claude -p など）も、その数に入れて出す。limit が NORMAL_LIMIT より大きければ、読み込んだ全部
+     */
+    list({ limit = NORMAL_LIMIT, includeInternal = false, workspaceId, externalLimit = 0, automated = false } = {}) {
+      const shown = new Map();
       return ordered.filter(entry => {
         const id = entry.id;
         if (!includeInternal && entry.hidden) return false;
         if (workspaceId !== undefined && workspaceOf(id) !== workspaceId) return false;
         if (listedIndependentlyOfNativeHistory(id)) return true;
-        const source = native.get(entry.row.backend);
-        return limit > NORMAL_LIMIT || source?.recent.has(id);
+        if (limit > NORMAL_LIMIT) return true;
+        const origin = entry.row.origin;
+        if (origin) {
+          if (origin.by === 'automated' && !automated) return false;
+          const count = shown.get(entry.row.backend) ?? 0;
+          shown.set(entry.row.backend, count + 1);
+          return count < externalLimit;
+        }
+        return native.get(entry.row.backend)?.recent.has(id);
       }).map(entry => entry.row);
+    },
+    /**
+     * 外で作った会話を、エージェントごとに count 件まで一覧へ出せるよう、足りなければ古い方を読み足す（読み切れば止まる）。
+     * 読み足した行は onExternalChange（sessionsChanged）で画面へ知らせる
+     */
+    async ensureExternal(count, { automated = false, workspaceId } = {}) {
+      await Promise.all(externalSources().map(source => deepenUntil(source,
+        () => (externalCounts({ automated, workspaceId }).get(source.backend.id) ?? 0) >= count)));
+    },
+    /** 検索のために、外で作った会話をすべて読み込む（読み切れば何もしない） */
+    async ensureAll() {
+      await Promise.all(externalSources().map(source => deepenUntil(source, () => false)));
+    },
+    /** 一覧の終わりの先に、まだ読めていない外の会話があるか（画面が続きを自動で読むかの判断） */
+    externalMore(externalLimit, { automated = false, workspaceId } = {}) {
+      const counts = externalCounts({ automated, workspaceId });
+      return externalSources().some(source => !source.exhausted || (counts.get(source.backend.id) ?? 0) > externalLimit);
     },
     get(id) {
       return entries.get(id)?.row;

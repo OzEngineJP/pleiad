@@ -18,6 +18,7 @@ import { adoptHome, agyRestricted, antigravityAgentOwners, antigravitySkipsNativ
 import { nativeInstructionEntries } from "../context-session.mjs";
 import { MAX_TIMER_MS } from "../timer-limit.mjs";
 import * as transcript from "./antigravity-store.mjs";
+import { getExternalAntigravity, listExternalAntigravity } from "./antigravity-external.mjs";
 import { AGY_LEVELS, agyTarget, buildAgyModels, defaultLabelFromLog, parseAgyModels } from "./antigravity-models.mjs";
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { writeAtomic } from "../atomic-file.mjs";
@@ -1308,13 +1309,23 @@ export const backend = {
   // `agy` に一覧も履歴も無い（サブコマンドを実機で確認）。Pleiad の控えが唯一の情報源。
 
   nativeListReliable: true,
+  // Pleiad の外のターミナルで人が使った会話は、agy の要約 DB から読む（antigravity-external.mjs。閲覧用で、続けられない）
+  listsExternal: true,
   async listSessions({ limit = 100, strict = false } = {}) {
-    return transcript.listRecords({ limit, strict });
+    const rows = await transcript.listRecords({ limit, strict });
+    if (!strict) return rows;
+    const external = listExternalAntigravity({ limit, strict, isOwn: transcript.hasRecord });
+    return rows.length ? [...rows, ...external] : external;
   },
 
   async getSession(sessionId) {
     const record = await transcript.getRecord(sessionId);
-    return record ? transcript.toRow(record) : null;
+    return record ? transcript.toRow(record) : getExternalAntigravity(sessionId, { isOwn: transcript.hasRecord });
+  },
+
+  /** Pleiad の外のターミナルで作った会話は閲覧だけ（agy の記録を Pleiad から書き足さない）。Pleiad が控えた会話は続けられる */
+  isViewOnly(sessionId) {
+    return !transcript.hasRecord(sessionId) && Boolean(getExternalAntigravity(sessionId, { isOwn: transcript.hasRecord }));
   },
 
   searchTranscript: 'antigravity',

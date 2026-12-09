@@ -42,6 +42,12 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 - 会話の一覧・検索・一時チャットの流れ・送信済みの呼び出し・実行中の一覧・委譲のタスクの一覧（依頼元の会話で決める）は、呼んだ主体のワークスペースの会話だけを返す（画面と束縛されない CLI は選んでいるワークスペース、AI は自分の会話のワークスペース、ブラウザー版はその窓のワークスペース）。AI が別のワークスペースの会話を `sessionId` などで名指す・送り先が別のワークスペースの会話へ転送されると、無い会話と同じ `SESSION_NOT_FOUND`、別のワークスペースの会話から委譲したタスクを名指すと `TASK_NOT_FOUND` を返す。この PC の画面へ送る会話の変わりの知らせは、別のワークスペースの会話の中身を載せない。
 - この隔ては、操作の入口（`pleiad_control`・`/api/ops`・画面）を通る読み書きに効く。シェルを使える AI がデータ置き場の DB を直に読むことは防がない。
 - ワークスペースごとに、デスクトップの主の枠で最後に開いた会話をデータ置き場の workspace-last.json に覚え、`workspaces`・`selectWorkspace` が `lastSessionId` で返す。消した会話は外す。
+- Pleiad の外で Claude Code・Codex・Antigravity が作った会話の履歴は、エージェントが自分で持つ履歴から読むだけで、書き換えない。会話の一覧は管理対象の会話にこの履歴を合わせ、行に作成元 `origin`（`by` が `pleiad`・`external`・`automated`、`place` が `terminal`・`app`・`vscode`・`unknown`）を付ける。作成元は履歴の頭だけから決める（`core/external-origin.mjs`。Claude は最初の発言の entrypoint、Codex は rollout の originator と source）。
+- 人が打たずに走った会話（`codex exec`・`claude -p` など）は `automated` として一覧に出さず、検索と作成元の絞り込みだけで届く。Pleiad が起こした会話は Pleiad の会話として一覧に出す。
+- 外の会話は新しい順に先頭から読み、`listSessions` の `externalLimit`（上限 100000）で頼んだ件数だけ返す。続きがあれば返事に `externalMore` を付け、頼む件数は画面が 1 ページずつ広げる。読む深さは源ごとに倍にして、古い会話を落とさず、取り直しは差分で返す。
+- Pleiad で続けた会話は、続けたあとも作成元を覚える。Claude は続けた最初の発言を `handoff { beforeMessageId }` として履歴の読み出しに返す。Codex には印を付けない。
+- Antigravity の外の会話は、要約の SQLite（`conversation_summaries`。`core/backends/antigravity-external.mjs`）から人が使った会話だけを読む。題・作業ディレクトリ・最後の更新・ステップ数だけを出し、本文は読まない。閲覧用（`viewOnly`）で、送信・題の変更・圧縮・分岐などの書き込みは `READ_ONLY` で断る。
+- 外の会話の「一覧から外す」は `deleteSession` を使い、Pleiad 側の記録だけを消す。エージェント側の履歴と DB には触れない。
 
 ## 操作・シェル・秘密情報
 

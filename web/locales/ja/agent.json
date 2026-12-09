@@ -921,6 +921,7 @@
         "query": "空白=AND、\"…\"=完全一致（大小・全半角を区別）。空=絞り込みのみ。",
         "filters": "絞り込み。",
         "backends": "エージェント id。省略=全員。",
+        "origin": "作成元。pleiad=Pleiad で作った会話、external=Pleiad の外で作った会話（人が打たずに走った会話を含む）。省略=すべて。",
         "cwd": "作業パスの完全一致。",
         "status": "状態名。null=状態なし。",
         "since": "更新≧日時（ISO/epoch ms）。",

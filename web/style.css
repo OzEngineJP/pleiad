@@ -1361,6 +1361,8 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 @keyframes bgc-chip-in{from{opacity:0;transform:translateY(4px)}}
 @media (prefers-reduced-motion:reduce){.bg-chip.enter,.bgc-slot.in,.bgc-more.in,.bgc-n.bump,.bgc-more.bump{animation:none}.bgc-slot.out{animation:none;opacity:0}}
 .cbox{background:var(--surface-1);border-radius:var(--r-l);padding:2px 4px 4px;min-width:0}
+/* 閲覧用の会話（Pleiad から続けられない。docs/specs/web.md）。入力欄は残し、薄くして押せないことを見せる */
+.composer.view-only .cbox{opacity:.5}
 /* 字の欄（web/md-editor.mjs）。Markdown をその場で整える編集欄。1 行から始め、中身に合わせて伸ばす。上限はマウス 10 行・タッチ 6 行で、
    その先は中でスクロール（client.mjs の fitPrompt が max-height を決める）。1 行 = 1 ブロック（.md-b）。記号は見せず、種類は見た目で表す */
 :is(#prompt,#thPrompt,#wkPrompt){position:relative;width:100%;display:block;background:transparent;border-radius:var(--r-m);padding:9px 12px 3px;line-height:1.6;

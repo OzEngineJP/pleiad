@@ -27,6 +27,15 @@
 .context-strip-text .run { margin-right:6px; vertical-align:middle; }
 .mw.compaction-boundary .m { background:var(--surface-1); border-radius:var(--r-m); padding:12px 16px; color:var(--ink); }
 .mw.compaction-boundary .node:before { background:var(--surface-0); outline:1px solid var(--line); }
+/* 外で作った会話を Pleiad で続けた所（docs/specs/web.md）。面も線も持たない 1 行。節だけ青（今いる枝と同じ色）。字は節の高さに合わせる */
+.mw.handoff .mw-gutter::before { background:var(--line-blue); }
+.m.handoff-line { font-size:var(--fs-meta); color:var(--ink-weak); line-height:1.5; padding-top:7px; margin-bottom:14px; }
+/* 外で作った会話の頭。会話の一番上の弱い 1 行（作成元の場所）と、閲覧用の会話の「記録から分かること」の表 */
+.origin-line { display:flex; align-items:center; gap:8px; margin:2px 0 18px var(--gut,72px); min-height:22px; font-size:var(--fs-s); color:var(--ink-weak); }
+.origin-line .row-be { flex:none; }
+.m .facts { display:grid; grid-template-columns:max-content 1fr; gap:4px 16px; margin:0; font-size:var(--fs-s); color:var(--ink-weak); }
+.m .facts dd { margin:0; color:var(--ink); overflow-wrap:anywhere; }
+@media (max-width:700px) { .origin-line { font-size:var(--fs-meta); } }
 .compaction-boundary .boundary-line { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; font-size:var(--fs-s); }
 .compaction-boundary .boundary-line strong { font-weight:600; }
 .compaction-boundary .boundary-tokens { color:var(--ink-weak); }

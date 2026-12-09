@@ -51,6 +51,7 @@ import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { claudeOwnDirEnv } from "../claude-connectors-auth.mjs";
 import { OWN_DIR } from "../claude-own-dir.mjs";
 import { createNativeListMemo, projectsStamp } from "../claude-native-list.mjs";
+import { createClaudeOrigins } from "../external-origin.mjs";
 import { limitError, markLimit, limitOf } from "./limit-error.mjs";
 
 const NL = String.fromCharCode(10);
@@ -692,6 +693,9 @@ const nativeListMemo = createNativeListMemo({
   stamp: () => projectsStamp(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')),
 });
 
+// 会話の作成元は記録の先頭の entrypoint（core/external-origin.mjs）。置き場は SDK と同じ projects
+const claudeOrigins = createClaudeOrigins({ projects: () => transcriptSource.projects() });
+
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 const subagentFiles = new Map();   // "sessionId/agentId" -> transcript のパス。置き場は変わらない
 const subagentReads = new Map();   // "sessionId/agentId" -> { stamp, size, ino, dev, head, tail, tailStart, windowStart, window, parser, version, bytes }。running の配信が 4 秒ごとに読みに来る
@@ -922,6 +926,8 @@ export const backend = {
   // 能力の印と性質は core/backends/agent-marks.mjs（公開文書も同じデータから作る）
   capabilities: CAPABILITY_STATES.claude,
   traits: AGENT_TRAITS.claude,
+  // Pleiad の外で作った会話を、一覧の読み込みの範囲を広げて読み足せる（core/session-list.mjs。作成元の印は originOf / 行の origin）
+  listsExternal: true,
 
   // 親側の Task の説明を拾ってサブエージェントの見出しにする（server.mjs）。
   // ツール名はバックエンドごとに違うので、ここで宣言する。
@@ -1688,8 +1694,28 @@ export const backend = {
       if (strict && (!Array.isArray(rows) || rows.some(row => !row?.sessionId))) throw new Error('Incomplete Claude session list');
       return rows;
     };
-    const rows = strict ? await nativeListMemo.get(limit, api, fromSdk) : await fromSdk();
-    return rows.map(toRow).filter(Boolean);
+    const rows = (strict ? await nativeListMemo.get(limit, api, fromSdk) : await fromSdk()).map(toRow).filter(Boolean);
+    // 作成元（外で作った・人が打たずに走った会話にだけ origin を付ける。Pleiad が作った会話は付けない）。読めなければ付けずに一覧は返す
+    if (strict && rows.length) {
+      const origins = await claudeOrigins.lookup(rows.map(row => row.sessionId)).catch(() => new Map());
+      for (const row of rows) {
+        const origin = origins.get(row.sessionId);
+        if (origin && origin.by !== 'pleiad') row.origin = origin;
+      }
+    }
+    return rows;
+  },
+
+  /** 会話の作成元（外で作った会話なら { by, place }。Pleiad が作った会話・分からないときは null）。Pleiad で続けた会話の行にも残すために引く */
+  async originOf(sessionId) {
+    const origin = (await claudeOrigins.lookup([sessionId]).catch(() => new Map())).get(sessionId);
+    return origin && origin.by !== 'pleiad' ? origin : null;
+  },
+
+  /** 外で作った会話を Pleiad で続けた最初の発言（{ beforeMessageId }）。外で作っていない・まだ続けていないときは null */
+  async handoffOf(sessionId) {
+    if (!sessionId || !(await this.originOf(sessionId))) return null;
+    return claudeOrigins.handoff(sessionId).catch(() => null);
   },
 
   async getSession(sessionId) {

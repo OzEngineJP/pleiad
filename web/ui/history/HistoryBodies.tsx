@@ -6,6 +6,7 @@ import { InterruptionContents, SystemMessage, TaskResult } from './SystemMessage
 import { BranchTips, type BranchTip } from './BranchTips';
 import { paintTerminalPreservingScroll } from '../../terminal.mjs';
 import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
+import { OriginFacts } from './OriginFacts';
 import { AuthFailureContents, AuthResentContents } from './AuthFailure';
 import { ConnectorsFailure, type ConnectorsFailureProps } from './ConnectorsFailure';
 import { SecretRequestContents } from './SecretRequestCard';
@@ -409,6 +410,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     },
     rebuild(target: HTMLElement, props: ComponentProps<typeof RebuildBoundaryContents>) {
       mount([{ key: key++, target, content: <RebuildBoundaryContents {...props} /> }]);
+    },
+    originFacts(target: HTMLElement, props: ComponentProps<typeof OriginFacts>) {
+      mount([{ key: key++, target, content: <OriginFacts {...props} /> }]);
     },
     auth(target: HTMLElement) {
       const paint = projector(target);

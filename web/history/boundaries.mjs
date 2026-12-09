@@ -4,14 +4,18 @@ import { paintHistoryBoundaries } from '../history-boundaries.mjs';
 import { createClosedQuestions } from '../history-closed-questions.mjs';
 import { t } from '../i18n.mjs';
 import { hhmm } from '../client-format.mjs';
+import { relTime } from '../dom.mjs';
+import { paintOriginHead } from '../origin-head.mjs';
 
 export function createHistoryBoundaries(dependencies) {
   const {
     $, canCompactHere, fitPrompt, historyBodies, paintContextStrip, paintedFloor, requestCompaction, state,
     submit, thread,
   } = dependencies;
+  /** 区切り・頭の行の入れ物（発言の外の、この画面が置く行はここで作る） */
+  const block = className => el('div', className);
   function compactionBoundary(entry, open) {
-    const m = el('div', 'm compaction-boundary');
+    const m = block('m compaction-boundary');
     historyBodies.compaction(m, { entry, open, retry: entry.phase === 'failed' && canCompactHere() ? requestCompaction : undefined });
     return m;
   }
@@ -22,8 +26,15 @@ export function createHistoryBoundaries(dependencies) {
    * エージェントが前の会話を受け付けず、記録を新しい会話へ引き継いで送り直した区切り（kind: recover。docs/specs/host.md）は、その旨の 1 行にする
    */
   function rebuildBoundary(entry) {
-    const m = el('div', 'm compaction-boundary rebuild-boundary');
+    const m = block('m compaction-boundary rebuild-boundary');
     historyBodies.rebuild(m, { entry, open: anchor => dependencies.filePreview.open({ path: entry.ref, line: null }, anchor) });
+    return m;
+  }
+
+  /** 外で作った会話を Pleiad で続けた所の 1 行（docs/specs/web.md）。面を持たない弱い字 */
+  function handoffBoundary() {
+    const m = block('m handoff-line');
+    m.textContent = t('session.origin.continued');
     return m;
   }
 
@@ -35,9 +46,18 @@ export function createHistoryBoundaries(dependencies) {
 
   function paintCompactions() {
     paintHistoryBoundaries({
-      thread, floor: paintedFloor(), compactions: state.compactions, rebuilds: state.rebuilds,
-      append: dependencies.append, compactionBoundary, rebuildBoundary,
+      thread, floor: paintedFloor(), compactions: state.compactions, rebuilds: state.rebuilds, handoff: state.handoff,
+      append: dependencies.append, compactionBoundary, rebuildBoundary, handoffBoundary,
     });
+    // 外で作った会話の頭（今の会話の一覧の行から。一覧に無い会話では出さない）
+    const row = state.sessions?.find(item => item.id === state.current);
+    if (row && dependencies.agentLogo) {
+      paintOriginHead({
+        thread, floor: paintedFloor(), row, label: dependencies.labelOf?.(row.backend) ?? row.backend, logo: dependencies.agentLogo,
+        append: dependencies.append, relative: relTime, block,
+        paintFacts: (target, facts) => historyBodies.originFacts(target, { facts }),
+      });
+    }
     closedQuestions.paint();
   }
 

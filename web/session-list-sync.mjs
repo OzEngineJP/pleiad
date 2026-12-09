@@ -38,7 +38,7 @@ function applyPatch(rows, { rows: changes = [], removed = [], existingOnly = fal
 export function createSessionListRefresh({
   actions, publishRows, publishStatuses, publishPrefs, publishBackends, publishRunning,
   hasBackends, beforeSnapshot = () => undefined, timeoutMs = REFRESH_REPLY_TIMEOUT_MS,
-  list = createSessionListSync(),
+  list = createSessionListSync(), onExternalLoading = () => {},
 }) {
   const wait = { timeoutMs };
   let active = null;
@@ -47,10 +47,13 @@ export function createSessionListRefresh({
   let generation = 0;
   let disposed = false;
   let onNextList = null;
+  let externalLoading = false;
+  let replies = 0;   // 一覧の返事を受けた回数（読み足しが返事なしで終わったかを見る）
 
   async function listSessions(current) {
     const ask = async () => {
       const reply = await actions.listSessions(list.args(), wait);
+      if (current()) replies++;
       return current() ? list.apply(reply) : [];
     };
     try { return await ask(); }
@@ -114,9 +117,28 @@ export function createSessionListRefresh({
     return run.listed;
   }
 
+  /** 一覧の終わりまで来たら、外で作った会話を 1 ページぶん古い方へ広げて取り直す（読み込む間は loading。二重には頼まない） */
+  async function loadMoreExternal() {
+    if (disposed || externalLoading || !list.externalMore?.()) return;
+    externalLoading = true;
+    list.widenExternal();
+    onExternalLoading();
+    const before = replies;
+    try {
+      await refresh({ listedOnly: true });
+      // 返事が来なかった（取れなかった）ときは、次の一覧の返事まで続きを頼まない（失敗のまま連打しない）
+      if (replies === before) list.holdExternal?.();
+    } finally {
+      externalLoading = false;
+      if (!disposed) onExternalLoading();
+    }
+  }
+
   return {
     refresh,
     patch: list.patch,
+    loadMoreExternal,
+    externalState: () => ({ more: list.externalMore?.() ?? false, loading: externalLoading }),
     onNextList(fn) { onNextList = fn; },
     scheduleRefresh() {
       if (disposed) return Promise.resolve();
@@ -141,10 +163,19 @@ export function createSessionListRefresh({
   };
 }
 
-export function createSessionListSync() {
+/** Pleiad の外で作った会話を、初めにエージェントごとに何件まで頼むか。一覧の終わりまでスクロールするたびに、この件数ずつ古い方へ広げる */
+export const EXTERNAL_PAGE = 20;
+
+/**
+ * externalPage: Pleiad の外で作った会話も一覧に頼むときの、1 回に広げる件数（0 なら頼まない。ほかのホストの一覧は 0）。
+ * 頼む件数は広げるだけで戻さない（docs/specs/web.md）
+ */
+export function createSessionListSync({ externalPage = 0 } = {}) {
   let since = null;
   let base = new Map();
   let order = [];
+  let externalLimit = externalPage;
+  let externalMore = false;
   const snapshots = new Set();
   const view = () => order.map((id) => {
     const row = base.get(id);
@@ -169,10 +200,17 @@ export function createSessionListSync() {
       return applyPatch(rows, delta);
     },
     /** listSessions に添える引数 */
-    args: () => (since ? { delta: true, since } : { delta: true }),
+    args: () => ({ delta: true, ...(since ? { since } : {}), ...(externalLimit ? { externalLimit } : {}) }),
+    /** 一覧の終わりの先に、まだ読めていない外の会話があるか（直前の返事の externalMore） */
+    externalMore: () => externalMore,
+    /** 外の会話を頼む件数を 1 ページぶん広げる（次の args から） */
+    widenExternal() { if (externalPage > 0) externalLimit += externalPage; },
+    /** 読み足しに失敗したとき、次の返事が来るまで続きは頼まない（失敗のまま連打しない） */
+    holdExternal() { externalMore = false; },
     /** 返事を手元の写しに当てて、画面に渡す行の並びを返す。組み立てられなければ写しを捨てて投げる（次は全部を頼む） */
     apply(reply) {
       try {
+        externalMore = Boolean(reply && !Array.isArray(reply) && reply.externalMore === true);
         if (Array.isArray(reply)) {
           reset();
           base = new Map(reply.map((row) => [row.id, row]));
@@ -296,6 +334,8 @@ export function mountSessionSidebar(ports) {
     onMoveGroup: (root, status) => ports.moveGroup(root, status),
     onListContext: (x, y) => ports.showSidebarMenu(x, y, [ports.newGroupItem()]),
     onSettings: () => ports.openSettings(),
+    // 一覧の終わりまで来た（Pleiad の外で作った古い会話を読み足す）
+    onMoreExternal: () => ports.loadMoreExternal?.(),
     cwdNow: () => state.cwd,
     visible: () => !document.body.classList.contains("settings") && (ports.narrowView.matches ? ports.drawerOpen() : !document.documentElement.classList.contains("side-closed")),
   });
@@ -336,6 +376,7 @@ export function mountSessionSidebar(ports) {
       runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
       pendingRows: ports.pendingRows, pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
+      external: ports.externalState?.() ?? null,
     });
     ports.syncResumeStrip();
     ports.syncResume();
@@ -360,7 +401,9 @@ export function createClientSessionList(ports) {
   } = ports;
 
   const sessionList = createSessionListRefresh({
-    list: ports.list,
+    // この PC の一覧だけ、Pleiad の外で作った会話も頼む（ほかのホストの一覧は頼まない。web/remote-session-lists.mjs）
+    list: ports.list ?? createSessionListSync({ externalPage: EXTERNAL_PAGE }),
+    onExternalLoading: () => renderSessions(),
     actions: sidebarActions,
     hasBackends: () => state.backends.length > 0,
     beforeSnapshot: () => ({
@@ -450,7 +493,7 @@ export function createClientSessionList(ports) {
       ports.loadDraft();
       Object.assign(state, {
         messages: [], base: 0, contextWindow: null, compactionAt: null, compactionPhase: null, compactions: [],
-        rebuilds: [], rebuildPhase: null,
+        rebuilds: [], rebuildPhase: null, handoff: null,
       });
       ports.closedQuestions.replace();
       ports.paintContextStrip();

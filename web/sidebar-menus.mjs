@@ -3,6 +3,7 @@ import { branchLabel } from './git-view.mjs';
 import { resolvedModel, modelRowIds } from './composer-labels.mjs';
 import { compatModelText } from './compat-models.mjs';
 import { changeRows } from './change-log.mjs';
+import { externalPlace } from './row-origin.mjs';
 
 export function createSidebarMenus({
   side, writes, sidebarActions, sessions, statuses, currentId, showGitEntry, gitData, openGit,
@@ -60,6 +61,8 @@ export function createSidebarMenus({
     let vocab = null, efforts = null, conns = null;
     let waitingVisible = false;
     const known = side.statusChoices();   // 脇の見出しと同じ候補（web/side.mjs の statusChoices）
+    const external = Boolean(externalPlace(s));   // Pleiad の外で作った会話。消さずに、一覧から外すだけ
+    const view = Boolean(s.viewOnly);
     const parentId = s.parent?.sessionId;
     const parent = parentId ? sessions().find(row => row.id === parentId) : null;
     // 枝の行き来。親があるか子がある行だけ。家族は開いている間に取り寄せる（メニューは同期で組む）
@@ -77,6 +80,8 @@ export function createSidebarMenus({
       ...(lead.length && s.id === currentId() ? [] : [{ label: t("session.menu.open"), onClick: () => openConversation(s.id) }]),
       ...(parentId ? [{ label: t("session.menu.openParent"), hint: parent ? rowLabel(parent).slice(0, 20) : "", onClick: () => openConversation(parentId) }] : []),
       ...(hasKin ? [{ label: t("session.menu.branches"), sub: kinItems }] : []),
+      // 閲覧用の会話（Pleiad の外の Antigravity）は続けられないので、題・圧縮・分岐・モード・モデル・努力量の項目は並べない（承認したモック）
+      ...(view ? [] : [
       { label: t("session.menu.rename"), sub: () => [
         { input: { placeholder: t("session.menu.newTitle"), value: s.title === "(no title)" ? "" : s.title,
           onCommit: (v) => commitTitle(s.id, v, "menu") } },
@@ -87,6 +92,7 @@ export function createSidebarMenus({
       ...(!capsOf(s.nextSettings?.backend ?? s.backend).compact ? [] : [{ label: t('compaction.disableConversation'), checked: Boolean(s.autoCompactionOff),
         onClick: () => sidebarActions.setAutoCompaction(s.id, !s.autoCompactionOff)
           .then(({ off }) => { patch({ rows: [{ id: s.id, autoCompactionOff: off }], existingOnly: true }); paintSidebar(); }).catch(error => showRowCompactionError(s, error, true)) }]),
+      ]),
       { label: t("session.menu.changeStatus"), hint: s.status ?? t("session.status.none"), sub: () => [
         { input: { placeholder: t("session.menu.newStatus"), onCommit: (v) => setStatusOf(s.id, v) } },
         ...known.map((k) => ({ label: k, checked: k === s.status, onClick: () => setStatusOf(s.id, k) })),
@@ -94,9 +100,10 @@ export function createSidebarMenus({
         { label: t("session.menu.clearStatus"), onClick: () => setStatusOf(s.id, "") },
       ] },
       // 会話の設定を誰がいつ変えたか（AI が変えた状態・タイトルもここで辿れる。会話の中には行を出さない）
-      { label: t("changeLog.menu"), onClick: () => showChangeLog(s) },
-      ...(capsOf(s.backend).fork === false ? [] : [{ label: t("session.menu.forkTail"), disabled: Boolean(s.deletedBot), onClick: () => forkTail(s.id) }]),
+      ...(view ? [] : [{ label: t("changeLog.menu"), onClick: () => showChangeLog(s) }]),
+      ...(view || capsOf(s.backend).fork === false ? [] : [{ label: t("session.menu.forkTail"), disabled: Boolean(s.deletedBot), onClick: () => forkTail(s.id) }]),
       ...groupItems(s),
+      ...(view ? [] : [
       { sep: true },
       { label: t("session.menu.mode"), pending: !vocab && waitingVisible, hint: vocab?.modes[mode]?.label ?? mode, sub: () =>
         Object.entries(vocab?.modes ?? {}).map(([id, m]) => ({
@@ -124,13 +131,14 @@ export function createSidebarMenus({
           onClick: () => sidebarActions.setTurnSettings(s.id, { effort, rememberEffort: true })
             .then(refresh).catch(e => sideNote(t("session.menu.effortFailed", { error: e.message }))),
         })) },
+      ]),
       // サイドバーの全操作メニューにも git の入口を残す。
       ...(s.id === currentId() && showGitEntry() && gitData() ? [{ label: t('git.entry'), hint: branchLabel(gitData()), onClick: openGit }] : []),
       { label: t("session.menu.copyCwd"), hint: s.cwd ?? "", hintTitle: s.cwd, onClick: () => copy(s.cwd, t("session.menu.cwdCopied"), t("session.menu.cwdCopyFailed")) },
       { label: t("session.menu.copyId"), onClick: () => copy(s.id, t("session.menu.idCopied"), t("session.menu.idCopyFailed")) },
       ...(s.unsent ? [{ label: t("session.menu.deleteUnsent"), sub: () => [
         { label: t("session.menu.deleteWithDraft"), onClick: () => deleteSessionRow(s) },
-      ] }] : [{ label: t("session.menu.delete"), onClick: () => confirmDeleteSession(s, x, y) }]),
+      ] }] : [{ label: external ? t("session.menu.removeFromList") : t("session.menu.delete"), onClick: () => confirmDeleteSession(s, x, y) }]),
     ];
     return items;
     };
@@ -171,10 +179,12 @@ export function createSidebarMenus({
   /** 送った会話を消す前の確かめ。戻せないことと、エージェント側の会話の記録は残ることを書く */
   function confirmDeleteSession(s, x, y) {
     const title = s.title && s.title !== "(no title)" ? s.title : t("session.untitled");
+    // Pleiad の外で作った会話は、Pleiad の一覧から外すだけ（エージェント側の記録は消えない）
+    const external = Boolean(externalPlace(s));
     showSidebarMenu(x, y, [
       { label: t('pending.cancel'), onClick: () => {} },
-      { label: t('session.menu.deleteConfirm'), onClick: () => deleteSessionRow(s, 'deleteSession') },
-    ], { text: t('pending.deleteSessionConfirm', { title }), wrap: true });
+      { label: external ? t('session.menu.removeFromListConfirm') : t('session.menu.deleteConfirm'), onClick: () => deleteSessionRow(s, 'deleteSession') },
+    ], { text: external ? t('pending.removeFromListConfirm', { title, agent: labelOf(s.backend) }) : t('pending.deleteSessionConfirm', { title }), wrap: true });
   }
 
   function confirmDeleteStatus(st, count, x, y) {
