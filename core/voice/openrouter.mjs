@@ -84,7 +84,7 @@ export async function postOpenRouter(config, path, body, options) {
     const signal = options.signal ? AbortSignal.any([options.signal, timeout.signal]) : timeout.signal;
     let authorization;
     try {
-      authorization = config.authorization ? await config.authorization() : `Bearer ${config.apiKey}`;
+      authorization = config.authorization ? await config.authorization({ model: body?.model }) : `Bearer ${config.apiKey}`;
     } catch (cause) {
       clearTimeout(timer);
       throw new VoiceHttpError('authorization unavailable', 'permanent', { cause });
@@ -93,7 +93,7 @@ export async function postOpenRouter(config, path, body, options) {
     try {
       response = await fetchImpl(url, {
         method: 'POST',
-        headers: { Authorization: authorization, 'Content-Type': 'application/json', 'X-Title': 'Pleiad' },
+        headers: { ...(config.headers?.() ?? {}), Authorization: authorization, 'Content-Type': 'application/json', 'X-Title': 'Pleiad' },
         body: payload,
         signal,
       });
@@ -110,9 +110,9 @@ export async function postOpenRouter(config, path, body, options) {
       // 中継の誤り: 本文の error.code で扱いを決める（本文そのものは誤りの文に入れない）
       const err = plusError(await response.text().catch(() => ''));
       const code = err.code, retryAfter = response.headers.get('retry-after');
-      if (response.status === 401 && code === 'unauthenticated' && !retriedAuth) {
+      if (response.status === 401 && (code === 'unauthenticated' || code === 'ticket_expired') && !retriedAuth) {
         retriedAuth = true;
-        try { await config.authorization({ force: true }); }
+        try { await config.authorization({ force: true, model: body?.model }); }
         catch (cause) { throw new VoiceHttpError('authorization unavailable', 'permanent', { cause }); }
         continue;
       }
