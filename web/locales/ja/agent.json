@@ -1197,6 +1197,7 @@
       "SETTING_NOT_FOUND": "設定「{{key}}」はありません。settings.list で探してください。",
       "TASK_NOT_FOUND": "委譲のタスク「{{id}}」が見つかりません。",
       "sessionRequired": "sessionId を指定してください（この会話を指す場合を除き、省けません）。",
+      "humanOnlyMove": "指示を層のあいだで移す操作は、人が画面で行います（エージェントからは使えません）。",
       "chromeDownloadOwnSession": "ダウンロードの一覧は、自分の会話の分だけ読めます。sessionId を省くか、自分の会話の ID を渡してください。",
       "chromeUnsupported": "エージェントのブラウザー（Chrome）は、この OS・この環境ではまだ使えません。",
       "chromeNoWindow": "引き継げる Chrome のウィンドウがありません（この会話はまだブラウザーを使っていないか、ウィンドウが閉じられています）。",
@@ -1811,7 +1812,9 @@
       },
       "setPlyInstructions": {
         "summary": "Pleiad の指示を 1 つ変える。エージェントの振る舞いが変わるので、ユーザーの承認が要る。",
-        "action": "save（足す・変える）・toggle・toggleAgent（エージェントごと）・delete（自分で足したもの）・reset（既定の項目）・order。",
+        "action": "save（足す・変える）・toggle・toggleAgent（エージェントごと）・delete（自分で足したもの）・reset（既定の項目）・order・places・move（層のあいだで移す。人が画面で行うもので、エージェントからは使えない）。",
+        "to": "移し先の層（move）。account か host。",
+        "leaveAccount": "アカウントからこの PC へ移し、ほかの PC から消すことを人が確かめた印（move・to が host。無ければ LEAVES_ACCOUNT で断り、何も変えない）。",
         "id": "項目の id（save で省くと足す）。",
         "name": "項目の名前（save）。",
         "body": "指示の本文（save）。",

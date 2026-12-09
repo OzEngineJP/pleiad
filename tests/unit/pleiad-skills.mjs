@@ -11,7 +11,7 @@ import { createPleiadSkills, parseSkill, serializeSkill, normalizeState, skillsI
 import { createLayerFiles, createStateFiles, placesMatch, STATE_LIMIT_BYTES } from '../../core/pleiad-account.mjs';
 import {
   AGENTS, normalizePlyInstructions, normalizeAccountInstructions, layerInstructions, changeHostInstructions, changeAccountInstructions,
-  resolvePlyInstructions, turnInstructions, withAdded, migrateRetiredDefaultInstructionsFile,
+  resolvePlyInstructions, turnInstructions, withAdded, migrateRetiredDefaultInstructionsFile, moveInstruction,
 } from '../../core/pleiad-instructions.mjs';
 import { normalizeScope } from '../../core/secrets.mjs';
 import { createSyncTargets } from '../../core/plus/sync/targets.mjs';
@@ -299,6 +299,32 @@ export default async function (t) {
     t.ok('アカウントの項目は、この PC からは消せない（アカウントの層で消す）', Boolean(delAccountItem));
     const resetStub = changeHostInstructions(stubbed, account, { action: 'reset', id: 'u-team' }, 'ja');
     t.ok('札の reset は札を外す（アカウントの値に戻る）', !resetStub.some((i) => i.id === 'u-team'));
+
+    // 自分で足した指示を、この PC の層とアカウントの層のあいだで移す（moveInstruction）
+    const toAccount = moveInstruction(oldHost, account, { id: 'u-a1b2c3', to: 'account' });
+    const movedItem = toAccount.account.find((i) => i.id === 'u-a1b2c3');
+    t.ok('アカウントに移す: アカウントの層へ全欄が入り、この PC の層から消える（受け手が先・元の並びは保つ）',
+      movedItem && movedItem.name === '前の自分の指示' && movedItem.body === '本文' && movedItem.on === true
+      && !toAccount.host.some((i) => i.id === 'u-a1b2c3') && toAccount.account.map((i) => i.id).join() === 'todos,u-team,u-a1b2c3'
+      && toAccount.host.map((i) => i.id).join() === oldHost.filter((i) => i.id !== 'u-a1b2c3').map((i) => i.id).join());
+    t.ok('アカウントに移す: 切っていた指示は切のまま移る', moveInstruction([{ ...oldHost.find((i) => i.id === 'u-a1b2c3'), on: false }], [], { id: 'u-a1b2c3', to: 'account' }).account[0].on === false);
+    const leaveWithout = await fails(async () => moveInstruction(toAccount.host, toAccount.account, { id: 'u-a1b2c3', to: 'host' }));
+    const leaveWithoutHost = moveInstruction(oldHost.filter((i) => i.id !== 'u-a1b2c3'), [...account, movedItem], { id: 'u-a1b2c3', to: 'host', leaveAccount: true });
+    t.ok('この PC だけにする: leaveAccount が無ければ LEAVES_ACCOUNT で止まり何も変えない', Boolean(leaveWithout) && leaveWithout.code === 'LEAVES_ACCOUNT');
+    t.ok('この PC だけにする: leaveAccount が true ならこの PC の層へ全欄が入り、アカウントの層から消える',
+      leaveWithoutHost.host.some((i) => i.id === 'u-a1b2c3' && i.body === '本文') && !leaveWithoutHost.account.some((i) => i.id === 'u-a1b2c3')
+      && leaveWithoutHost.account.length === account.length);
+    // この PC に「入れる・切る」だけの札があるアカウントの項目は、札を全欄の項目で置き換える（札が残って二重にならない）
+    const leaveStub = moveInstruction(stubbed, account, { id: 'u-team', to: 'host', leaveAccount: true });
+    t.ok('この PC だけにする: この PC の札は全欄の項目に置き換わり、重複しない・札の on を引き継ぐ',
+      leaveStub.host.filter((i) => i.id === 'u-team').length === 1 && leaveStub.host.find((i) => i.id === 'u-team').body === 'チームの本文'
+      && leaveStub.host.find((i) => i.id === 'u-team').on === false && !leaveStub.account.some((i) => i.id === 'u-team'));
+    t.ok('移せない: 既定の項目・存在しない id・すでにアカウントにある項目をアカウントへ・この PC だけの項目を PC へ',
+      Boolean(await fails(async () => moveInstruction(oldHost, account, { id: 'todos', to: 'account' })))
+      && Boolean(await fails(async () => moveInstruction(oldHost, account, { id: 'u-none01', to: 'account' })))
+      && Boolean(await fails(async () => moveInstruction(oldHost, account, { id: 'u-team', to: 'account' })))
+      && Boolean(await fails(async () => moveInstruction(oldHost, account, { id: 'u-a1b2c3', to: 'host', leaveAccount: true })))
+      && Boolean(await fails(async () => moveInstruction(oldHost, account, { id: 'u-a1b2c3', to: 'elsewhere' }))));
 
     // 渡す場所の重ね
     const placeHost = changeHostInstructions(oldHost, account, { action: 'places', id: 'u-team', places: { folders: [proj] } }, 'ja');

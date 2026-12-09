@@ -138,6 +138,27 @@ export default async function (t) {
       && !Object.hasOwn((await prefs()).plyInstructions.items.find(i => i.id === 'todos'), 'body'));
     await c.cmd('setPlyInstructions', { action: 'delete', id: mine.id });
 
+    // ---- 自分で足した指示を、この PC の層とアカウントの層のあいだで移す
+    const movable = (await c.cmd('setPlyInstructions', { action: 'save', name: '移す指示', body: '- 移す本文。', target: 'all', agents: [...AGENTS], scope: 'host' })).items.find(i => i.name === '移す指示');
+    const accountItems = async () => JSON.parse(await fs.readFile(path.join(scratch, 'skills', '.account', 'instructions.json'), 'utf8').catch(() => '{"items":[]}')).items;
+    const hostItems = async () => (await prefs()).plyInstructions.items;
+    t.ok('移す前: この PC の層だけにあり、アカウントの層には無い', movable?.layer?.host === true && movable.layer.account === false
+      && (await hostItems()).some(i => i.id === movable.id) && !(await accountItems()).some(i => i.id === movable.id));
+    state = await c.cmd('setPlyInstructions', { action: 'move', id: movable.id, to: 'account', scope: 'host' });
+    t.ok('アカウントに移す: アカウントの層へ全欄が入り、この PC の層から消える（画面の値は layer.account）',
+      state.items.find(i => i.id === movable.id)?.layer?.account === true && (await accountItems()).find(i => i.id === movable.id)?.body === '- 移す本文。'
+      && !(await hostItems()).some(i => i.id === movable.id));
+    const refused = await c.cmd('setPlyInstructions', { action: 'move', id: movable.id, to: 'host', scope: 'account' }).then(() => null, e => e);
+    t.ok('この PC だけにする: 確認（leaveAccount）が無ければ LEAVES_ACCOUNT で断り、何も変えない', refused?.code === 'LEAVES_ACCOUNT',
+      JSON.stringify({ code: refused?.code, message: refused?.message }));
+    t.ok('断ったあとも、アカウントの層に残りこの PC の層には増えない', (await accountItems()).some(i => i.id === movable.id) && !(await hostItems()).some(i => i.id === movable.id));
+    state = await c.cmd('setPlyInstructions', { action: 'move', id: movable.id, to: 'host', leaveAccount: true, scope: 'account' });
+    t.ok('leaveAccount を付ければこの PC の層へ戻り、アカウントの層から消える', state.items.find(i => i.id === movable.id)?.layer?.account === false
+      && (await hostItems()).find(i => i.id === movable.id)?.body === '- 移す本文。' && !(await accountItems()).some(i => i.id === movable.id));
+    const moveBuiltin = await c.cmd('setPlyInstructions', { action: 'move', id: 'todos', to: 'account', scope: 'host' }).then(() => null, e => e);
+    t.ok('既定の項目は移せない', Boolean(moveBuiltin));
+    await c.cmd('setPlyInstructions', { action: 'delete', id: movable.id, scope: 'host' });
+
     // ---- 振り分けを無効にすると連動の項目を入れない。pleiad_agents の instructions も「backend を必ず書く」文に替わる
     const before = await ask(sid);
     await c.cmd('setDelegationRouting', { settings: { enabled: false } });

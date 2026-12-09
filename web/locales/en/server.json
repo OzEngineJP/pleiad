@@ -1431,7 +1431,10 @@
     "notFound": "That instruction does not exist.",
     "builtinDelete": "Default instructions can't be deleted. Turn them off with the switch.",
     "tooMany": "You can have up to {{count}} instructions.",
-    "accountItem": "An account-layer instruction cannot be deleted on this PC. Turn it off with its switch, or delete it in the account layer."
+    "accountItem": "An account-layer instruction cannot be deleted on this PC. Turn it off with its switch, or delete it in the account layer.",
+    "builtinMove": "Default instructions can't be moved. Only instructions you added can be moved.",
+    "notMovable": "This instruction can't be moved to that layer. Reopen the screen.",
+    "leavesAccount": "Moving this instruction from your account to this PC removes it from your other PCs. Confirm that before moving it."
   },
   "plySkills": {
     "invalid": "Cannot read the change to the Pleiad Skill.",
