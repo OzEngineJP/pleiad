@@ -31,7 +31,8 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const BASELINE_FILE = path.join(ROOT, 'tests', 'motion-baseline.json');
 const SCAN_DIRS = ['web', 'mobile/www'];
 const EXT = new Set(['.mjs', '.cjs', '.js', '.ts', '.tsx']);
-const SKIP_PREFIX = ['web/vendor/'];
+// web/generated は npm run build:web の出力（git に入れない）。実ブラウザーの確かめ（tests/browser/motion-switch.mjs）の前にビルドしても数えない
+const SKIP_PREFIX = ['web/vendor/', 'web/generated/'];
 export const KINDS = Object.freeze(['hidden', 'display', 'dialog', 'animate', 'reduced', 'literal']);
 
 /** 動きの口。ここだけは、切り替えと値の書き方を自分で持つので数えない */
