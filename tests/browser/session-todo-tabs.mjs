@@ -157,7 +157,9 @@ try {
       await newItem.fill('独立リストに保存する');
       await newItem.press('Enter');
       await panel.getByText('独立リストに保存する', { exact: true }).filter({ visible: true }).waitFor();
-      assert.equal((await invoke('todoLists.list', { listId: created.id })).items[0].text, '独立リストに保存する');
+      // 入力欄から足した項目は題だけ（本文は空）
+      const [saved] = (await invoke('todoLists.list', { listId: created.id })).items;
+      assert.deepEqual([saved.title, saved.text], ['独立リストに保存する', '']);
       await panel.getByRole('button', { name: '「試験用の独立リスト」を閉じる' }).click();
       await panel.getByRole('tab', { name: 'この会話', selected: true }).waitFor();
     }

@@ -73,7 +73,9 @@ export default async function (t) {
       { id: 'todo_2', text: '長'.repeat(1000), status: 'todo', updatedAt: now }];
     const tail = todoContext({ items });
     t.ok('会話の補足に次の一手と番号が入る', tail.text.includes('(todo_1) [todo] 返事待ち'));
-    t.ok('長い既存項目は本文を切らず番号だけを渡す', tail.text.includes('(todo_2) [todo]') && !tail.text.includes('長') && estimateTokens(tail.text) <= 300);
+    t.ok('長い既存項目は本文の全部でなく、本文から作った題（一覧と同じ）を渡す', tail.text.includes(`(todo_2) [todo] ${'長'.repeat(30)}…`) && !tail.text.includes('長'.repeat(31)) && estimateTokens(tail.text) <= 300);
+    t.ok('題のある項目は題を渡し、本文は渡さない', todoContext({ items: [{ id: 'todo_3', title: '付けた題', text: '本文の詳しい説明', status: 'todo', updatedAt: now }] }).text.includes('(todo_3) [todo] 付けた題')
+      && !todoContext({ items: [{ id: 'todo_3', title: '付けた題', text: '本文の詳しい説明', status: 'todo', updatedAt: now }] }).text.includes('本文の詳しい説明'));
     t.ok('同じ項目を続けて渡すと空になる', todoContext({ items, previous: tail.versions }).text === null);
     {
       // 項目の数に上限は無い。完了が数百件あっても、末尾の文も届けた版（versions）も件数に比例して伸びない

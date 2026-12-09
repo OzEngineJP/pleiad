@@ -1473,6 +1473,8 @@ const SUITES = [
   // 通知の一覧（ベルのボタン）: 重複しない・見ている会話は既読・既読の整合・あなた待ちの決着・再起動で残る・上限・削除で消える・出来事から作る規則
   // 会話の ToDo: 保存・操作・会話の削除で消える・形式 3 → 4 の移行
   './unit/session-todos.mjs',
+  // ToDo の題と本文: 本文から作る題・題は external.title に足すだけ（形式 8 のまま）・前の版との行き来・字数の上限なし・origin・返事待ち
+  './unit/todo-title.mjs',
   './unit/workspace-data.mjs',
   // この PC のページ: サインインなしの個人のワークスペース・AI の読み書き・組織の会話での拒否・Plus との移動（途中の失敗・やり直し・読むだけ）
   './unit/workspace-local-pages.mjs',

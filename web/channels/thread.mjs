@@ -467,6 +467,8 @@ export function createThread(host) {
     presentEntry: (view) => setEntry('todo', view), onChange: () => paintMore(),
     openTask: (taskId) => { todo.close(); host.background?.open(scope, `t:${taskId}`); },
     botForSession: (sessionId) => botOfSession(sessionId),
+    // 「会話で答える」: ToDo を閉じて、このスレッドの入力欄へ
+    answer: () => composer.focus(),
   });
   const syncTodo = () => todo?.load(S.threadId && S.ready ? activeSession() : null);
 

@@ -1,9 +1,13 @@
 // 会話の ToDo。会話ごとの「やること」の並びと、項目の間の「先に終える」関係（after）、成果物のリンク。
 // 画面（人）と AI（pleiad_control の todos.*）が同じ道具で読み書きする。保存は pleiad.db の todos・todo_scopes（core/db.mjs の todoTable）。
-//   createTodos({ dataDir, now, onChange }) → { list, add, update, remove, checkLinks, close }
+//   createTodos({ dataDir, now, onChange }) → { list, add, update, remove, checkLinks, humanWaits, close }
 //   書く操作は持ち主（scope）の版（rev）を 1 つ上げ、onChange({ scope, rev, items, changed, by }) を呼ぶ（サーバーが画面へ配る）。
 //   ifRev を渡すと、今の版と違えば CONFLICT で断る（画面の編集が、AI の書き込みを知らずに上書きしない）。
 // 並び = 先に終える順（order の小さい順）。after に循環は作らせない。「待ち」は保存しない（未着手で、after のどれかが完了していない）
+// 項目は題（title。一覧の 1 行に出す短い名前。一行）と本文（text。Markdown で、項目を開いたときに出す）を持つ。どちらか一方は要る。
+// 題が無い項目の見せる題は web/todo-title.mjs が本文から作る（作った題は保存しない）。長さに上限は置かない。
+// 保存の形（データの形式 8 のまま）: 題は external.title、足した会話は external.origin に足すだけ。題だけの項目は text にも題を入れる
+// （前の版は external の知らない欄を残したまま text を一覧に出すので、題が見える）。読むときは「題があり text が題と同じ」を本文なしと読み替える
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { isTaskId } from './legacy-names.mjs';
@@ -19,8 +23,8 @@ export const LINK_KINDS = Object.freeze(['file', 'dir', 'url']);
 export const TODO_LINKS_MAX = 20;
 export const TODO_PATH_MAX = 4096;
 export const TODO_URL_MAX = 2048;
-export const TODO_TITLE_MAX = 200;
-export const TODO_TEXT_MAX = 200;
+/** リンクの題（links[].title）の長さ。項目の題・本文には上限を置かない */
+export const TODO_LINK_TITLE_MAX = 200;
 
 const RAND = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const rand = n => Array.from(crypto.randomBytes(n), b => RAND[b % RAND.length]).join('');
@@ -62,7 +66,7 @@ export function normalizeLink(link) {
   let kind = link.kind;
   if (!kind) kind = url ? 'url' : /^https?:\/\//i.test(filePath) ? 'url' : /[\\/]$/.test(filePath) ? 'dir' : 'file';
   if (!LINK_KINDS.includes(kind)) throw invalid(`link kind must be one of ${LINK_KINDS.join(', ')}`);
-  const title = typeof link.title === 'string' ? link.title.trim().slice(0, TODO_TITLE_MAX) : '';
+  const title = typeof link.title === 'string' ? link.title.trim().slice(0, TODO_LINK_TITLE_MAX) : '';
   const out = { id: typeof link.id === 'string' && /^l_[0-9a-z]{4,}$/.test(link.id) ? link.id : newLinkId(), kind };
   if (kind === 'url') {
     const value = url || filePath;
@@ -76,20 +80,38 @@ export function normalizeLink(link) {
   return out;
 }
 
-const cleanText = text => {
-  const value = String(text ?? '').replace(/\s+/g, ' ').trim();
-  if (!value) throw invalid('text is empty');
-  return value;
-};
-const cleanItemText = text => {
-  const value = cleanText(text);
-  if ([...value].length > TODO_TEXT_MAX) throw invalid(`text must be at most ${TODO_TEXT_MAX} characters`);
-  return value;
-};
+/** 一行の文（題・担当）。改行も含めて空白を 1 つに詰める */
+const oneLine = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+/** 題。空・空白だけなら null（題を外す） */
+const cleanTitle = title => oneLine(title) || null;
+/** 本文（Markdown）。改行を LF にそろえ、前後の空白だけ落とす（中の改行・字下げは残す）。題だけの項目では '' */
+const cleanBody = text => String(text ?? '').replace(/\r\n?/g, '\n').trim();
+/** 題か本文のどちらかが要る */
+const requireContent = item => { if (!item.title && !item.text) throw invalid('an item needs a title or a text'); };
+
+/** 保存の行 → 中で扱う形（題を external.title から item.title へ。題だけの項目の text は '' に読み替える） */
+export function fromStored(row) {
+  const { title: stored, ...rest } = row.external ?? {};
+  const title = typeof stored === 'string' && stored ? stored : null;
+  const external = row.external ? (Object.keys(rest).length ? rest : null) : row.external;
+  return { ...row, title, text: title && row.text === title ? '' : row.text, external };
+}
+/** 中で扱う形 → 保存の行（題は external.title へ。本文が空なら text に題を入れる） */
+export function toStored(item) {
+  const { title, ...rest } = item;
+  const external = { ...(rest.external ?? {}) };
+  delete external.title;
+  if (title) external.title = title;
+  return { ...rest, text: rest.text || title || '', external: Object.keys(external).length ? external : null };
+}
 function setDetails(item, input, checkTask = () => {}) {
   const details = { ...item.external };
   if (input.followUp !== undefined) details.followUp = input.followUp;
-  if (input.assignee !== undefined) details.assignee = input.assignee ? cleanText(input.assignee) : null;
+  if (input.assignee !== undefined) {
+    const assignee = input.assignee ? oneLine(input.assignee) : null;
+    if (input.assignee && !assignee) throw invalid('assignee is empty');
+    details.assignee = assignee;
+  }
   if (input.humanWaiting !== undefined) details.humanWaiting = input.humanWaiting === true;
   if (input.taskId !== undefined && input.taskId !== (details.taskId ?? null)) {
     if (input.taskId !== null && !isTaskId(input.taskId)) throw invalid('taskId must identify a delegated task');
@@ -122,12 +144,13 @@ const cleanLinks = links => {
   return links.map(normalizeLink);
 };
 
-/** 出す形（waiting を足し、内部の列を省く） */
+/** 出す形（waiting を足し、内部の列を省く）。title は無ければ null、origin は足した会話（{ sessionId }。分からなければ null） */
 function view(items) {
   const byId = new Map(items.map(t => [t.id, t]));
-  return items.map(t => ({ id: t.id, text: t.text, status: t.status, waiting: waitingOf(t, byId), after: t.after.filter(id => byId.has(id)),
+  return items.map(t => ({ id: t.id, title: t.title ?? null, text: t.text, status: t.status, waiting: waitingOf(t, byId), after: t.after.filter(id => byId.has(id)),
     assignee: t.external?.assignee ?? null, humanWaiting: Boolean(t.external?.humanWaiting || t.external?.taskWaiting),
     taskId: t.external?.taskId ?? null, taskIssue: taskProblems.has(t.external?.taskStatus) ? t.external.taskStatus : null,
+    origin: t.external?.origin ?? null,
     ...(t.external?.followUp ? { followUp: t.external.followUp } : {}),
     links: t.links, order: t.order, by: t.by ?? null, updatedBy: t.updatedBy ?? null, createdAt: t.createdAt ?? null, updatedAt: t.updatedAt ?? null }));
 }
@@ -173,7 +196,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     if (typeof id !== 'string' || !id) throw invalid('scope id is required');
     return { kind, id };
   };
-  const read = scope => { const t = open(); return { rev: t.rev(scope.kind, scope.id), items: t.list(scope.kind, scope.id) }; };
+  const read = scope => { const t = open(); return { rev: t.rev(scope.kind, scope.id), items: t.list(scope.kind, scope.id).map(fromStored) }; };
   const guard = (scope, ifRev) => {
     const current = read(scope);
     if (ifRev !== undefined && ifRev !== null && ifRev !== current.rev) throw new TodoError('CONFLICT', `the list changed (rev ${current.rev}, expected ${ifRev})`, { rev: current.rev });
@@ -189,7 +212,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
   const commit = (scope, previous, items, removed, changed, by) => {
     const cycle = cycleIn(items);
     if (cycle) throw new TodoError('CYCLE', `"after" would make a loop (at ${cycle})`, { id: cycle });
-    const rev = open().replace(scope.kind, scope.id, items, removed);
+    const rev = open().replace(scope.kind, scope.id, items.map(toStored), removed);
     const out = { rev, items: view(items) };
     let eventScope = scope;
     if (scope.kind === 'thread') {
@@ -247,7 +270,9 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       if (!item) throw new TodoError('NOT_FOUND', `no item ${c.id}`, { id: c.id });
       const before = { ...item };
       const previousIndex = next.indexOf(item);
-      if (c.text !== undefined && c.text !== item.text) item.text = cleanItemText(c.text);
+      if (c.text !== undefined) item.text = cleanBody(c.text);
+      if (c.title !== undefined) item.title = cleanTitle(c.title);
+      if (c.text !== undefined || c.title !== undefined) requireContent(item);
       if (c.status !== undefined) item.status = cleanStatus(c.status);
       setDetails(item, c, taskChecker(scope));
       syncItem(scope, item);
@@ -265,7 +290,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       item.updatedAt = at;
       item.updatedBy = by;
       const action = before.status !== item.status ? (item.status === 'done' ? 'done' : item.status === 'doing' ? 'started' : 'reopened')
-        : c.before !== undefined && c.text === undefined && c.after === undefined && c.links === undefined && !c.addLinks && !c.removeLinks ? 'moved' : 'updated';
+        : c.before !== undefined && c.text === undefined && c.title === undefined && c.after === undefined && c.links === undefined && !c.addLinks && !c.removeLinks ? 'moved' : 'updated';
       changed.push({ id: item.id, action });
     }
     return { next, changed };
@@ -314,10 +339,10 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     },
 
     /**
-     * 足す。entries: [{ text, status?, after?, links?, ref? }]。ref は同じ呼び出しの中で after から指す仮の名前。
-     * before: この ID の前に入れる（無ければ末尾）
+     * 足す。entries: [{ title?, text?, status?, after?, links?, ref? }]（title か text のどちらかは要る）。ref は同じ呼び出しの中で after から指す仮の名前。
+     * before: この ID の前に入れる（無ければ末尾）。origin: 足した会話の sessionId（external.origin に残す。後の update では変えない）
      */
-    add(scope, { entries, before = null, ifRev, by }) {
+    add(scope, { entries, before = null, ifRev, by, origin = null }) {
       const s = scopeOf(scope);
       if (!Array.isArray(entries) || !entries.length) throw invalid('items is empty');
       const { items } = guard(s, ifRev);
@@ -329,8 +354,13 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
         known.set(id, id);
         return { id, entry: e };
       });
-      const added = fresh.map(({ id, entry }) => ({ id, text: cleanItemText(entry.text), status: cleanStatus(entry.status ?? 'todo'),
-        after: afterIds(entry.after ?? [], known, id), links: cleanLinks(entry.links ?? []), order: 0, by, updatedBy: by, createdAt: at, updatedAt: at }));
+      const added = fresh.map(({ id, entry }) => {
+        const item = { id, text: cleanBody(entry.text), title: cleanTitle(entry.title), status: cleanStatus(entry.status ?? 'todo'),
+          after: afterIds(entry.after ?? [], known, id), links: cleanLinks(entry.links ?? []), order: 0, by, updatedBy: by, createdAt: at, updatedAt: at,
+          ...(typeof origin === 'string' && origin ? { external: { origin: { sessionId: origin } } } : {}) };
+        requireContent(item);
+        return item;
+      });
       for (let i = 0; i < added.length; i++) {
         setDetails(added[i], fresh[i].entry, taskChecker(s));
         syncItem(s, added[i]);
@@ -344,8 +374,8 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     },
 
     /**
-     * 変える。changes: [{ id, text?, status?, after?, links?, addLinks?, removeLinks?, before? }]。
-     * before は並べ替え（この ID の前へ。null なら末尾）。項目ごとに順に当てる
+     * 変える。changes: [{ id, title?, text?, status?, after?, links?, addLinks?, removeLinks?, before? }]。
+     * title の ''・null は題を外す（本文も空なら断る）。before は並べ替え（この ID の前へ。null なら末尾）。項目ごとに順に当てる
      */
     update(scope, { changes, ifRev, by }) {
       const s = scopeOf(scope);
@@ -387,6 +417,15 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
         try { ok = exists(l.path); if (ok && l.kind === 'dir') ok = fs.statSync(l.path).isDirectory(); } catch { ok = false; }
         return { id: l.id, exists: ok };
       }) };
+    },
+
+    /**
+     * 人の返事待ち（項目に付けた humanWaiting。委譲の承認待ちは含まない）で、まだ終わっていない項目を、持ち主をまたいで
+     * （サーバーが起動時と変更のたびに、横の帯・通知の印を決めるのに使う）。読むだけ
+     */
+    humanWaits() {
+      return open().humanWaiting().map(fromStored).map(t => ({ scope: t.scope, id: t.id, title: t.title, text: t.text, status: t.status,
+        origin: t.external?.origin ?? null, updatedAt: t.updatedAt ?? null }));
     },
 
     /** DB の接続を離す（テストの後片付け） */
