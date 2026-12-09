@@ -8,6 +8,7 @@ import { openExternalLink } from './link-open.mjs';
 import { copyIcon, jumpIcon, forkIcon, editIcon, resendIcon, fileIcon, reportIcon, linkIcon, reactIcon, replyIcon } from './icons.mjs';
 import { recentEmoji } from './emoji-picker.mjs';
 import { attachmentMessageIndex } from './timeline.mjs';
+import { PRESS_HINT, PRESS_HINT_END } from './long-press.mjs';
 
 export const COPIED_MS = 1200;
 export function aiReportUrl() {
@@ -134,9 +135,8 @@ export function reactionTools({ pick, more }) {
 
 // 今までのメニュー（ブラウザーの、リンク・ファイル・コードなどの）を優先する場所
 const OWN_MENU = 'a, [data-file-path], [data-file-menu], pre, code, .code-block, img, input, textarea, select, summary, .tc-details, .table-wrap';
-// 押しても縮めない所（道具・リアクション・発言のカード。押せば別のことが起きる）と、長押しと同じ動かしてよい距離（web/long-press.mjs）
+// 押しても縮めない所（道具・リアクション・発言のカード。押せば別のことが起きる）
 const PRESS_SKIP = 'button, .more-btn, .msg-ref, .reactions, [contenteditable="true"]';
-const PRESS_SLOP = 10;
 
 /**
  * 会話の列（root）の発言の右クリック・長押し・キーボード（Shift+F10・メニューキー）を受ける。
@@ -155,26 +155,24 @@ export function setupMessageMenu(root, { resolve, open }) {
     const keyboard = !e.clientX && !e.clientY;
     open(hit, { x: e.clientX, y: e.clientY, key: keyboard });
   });
-  // 長押しの手応え（タッチ）: 押している間、発言がゆっくり縮んで色が付く（.pressing）。動かした・離した・開いたら外す。
+  // 長押しの手応え（タッチ）: 指を止めて少し経つと（web/long-press.mjs の合図。スクロールの指には来ない）、発言がゆっくり縮んで
+  // 色が付く（.pressing）。合図の終わり（離した・動かした・スクロールした）と、開いたとき（contextmenu）に外す。
   // 開いた後の色は呼び手の .menu-open が残す（シートの下でどの発言か分かるように）
   let pressed = null;
   const release = () => {
-    if (!pressed) return;
-    pressed.node.classList.remove('pressing');
+    pressed?.classList.remove('pressing');
     pressed = null;
   };
-  root.addEventListener('pointerdown', (e) => {
+  root.addEventListener(PRESS_HINT, (e) => {
     release();
-    if (e.pointerType !== 'touch' || e.isPrimary === false || own(e.target) || e.target?.closest?.(PRESS_SKIP)) return;
+    if (own(e.target) || e.target?.closest?.(PRESS_SKIP)) return;
     const node = resolve(e.target)?.m;
     if (!node?.classList) return;
-    pressed = { node, x: e.clientX, y: e.clientY };
+    pressed = node;
     node.classList.add('pressing');
-  }, true);
-  root.addEventListener('pointermove', (e) => {
-    if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > PRESS_SLOP) release();
-  }, true);
-  for (const type of ['pointerup', 'pointercancel', 'contextmenu']) root.addEventListener(type, release, true);
+  });
+  root.addEventListener(PRESS_HINT_END, release);
+  root.addEventListener('contextmenu', release, true);
   // Shift+F10・メニューキーは、ブラウザーが contextmenu を起こさないことがあるので自分でも受ける
   root.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || isComposingKey(e)) return;

@@ -20,19 +20,24 @@ export function createDelegationPageOperations(transport) {
       await request('setApiKeyUse', { use: 'judge:routing', id });
       await request('invoke', { op: 'apiKeys.check', args: { id } }).catch(() => null);
     },
-    /** @param {{ get: (key: string) => Promise<any>, set: (key: string, value: unknown) => Promise<any> } | null} settingsScope */
+    /** @param {{ scope?: string, get: (key: string) => Promise<any>, set: (key: string, value: unknown) => Promise<any> } | null} settingsScope */
     createEditor(settingsScope = null) {
-      const apply = (data, patch) => ({ ...data, settings: applyPatch(data.settings, patch, data.defaults) });
+      // 下の範囲で項目を外す（null）と親の値を継ぐので、画面の先回りの値も既定ではなく親の値にする
+      const apply = (data, patch) => ({ ...data, settings: applyPatch(data.settings, patch, data.defaults, data.parentSettings) });
       const operation = createSaveOperation(null, apply);
       let sequence = 0;
       let revision = 0;
       let requestId = 0;
-      /** 選んだ範囲の層の値と、その層の版（保存に付けて送る）。範囲が無い（古い口）ときは、この PC の層の読みそのまま */
+      /**
+       * 選んだ範囲の層の値と、その層の版（保存に付けて送る）。範囲が無い（古い口）ときは、この PC の層の読みそのまま。
+       * フォルダーの範囲では、親（この PC で効く値 = delegationRouting の読み）を parentSettings に残す（↺ で親の値に戻すため）
+       */
       const withSettings = async data => {
         if (!settingsScope?.get) return data;
         const scoped = await settingsScope.get('delegationRouting');
         return {
           ...data, settings: scoped.value, defaults: scoped.default ?? data.defaults, scopeSource: scoped.source,
+          parentSettings: settingsScope.scope === 'folder' ? data.settings : null,
           scopeItems: scoped.items ?? null,
           ...(scoped.version ? { version: scoped.version } : {}),
         };

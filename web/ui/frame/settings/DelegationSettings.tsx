@@ -9,7 +9,7 @@ import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
 import { Input, Textarea } from '../../components/Input';
 import { DelayedWait } from '../../components/DelayedWait';
-import { SettingRow, type SettingSource } from '../../patterns/SettingRow';
+import { SettingRow, scopedReset, type SettingSource } from '../../patterns/SettingRow';
 import type { createDelegationPageOperations } from '../../data/delegation-page-settings.mjs';
 import type { Translate } from '../types';
 import { useSettingScope } from '../settings-scope';
@@ -355,26 +355,38 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
     : origin === 'default' ? { kind: 'default' }
       : origin === scope ? { kind: 'local', scopeName: scopeName(scope) }
         : { kind: 'inherited', scopeName: scopeName(origin) };
-  // ↺ は今の範囲の層がその項目を持つときだけ。押すとその層からその項目だけを外す（広い範囲の値、無ければ既定へ戻る）
+  // ↺ は今の範囲の層がその項目を持つときだけ（scopedReset の決まり: 下の範囲は親の値に戻す、一番上だけ既定に戻す）
   const ownsItem = (...names: string[]) => items ? names.some(name => items[name] === scope) : rowSource?.kind === 'local';
-  const enableReset = settings && ownsItem('enabled')
-    ? { onReset: () => save({ enabled: null }), targetScope: folderScope ? scopeName('host') : undefined }
-    : undefined;
+  const scopes = settingScope?.scopes ?? (['host', 'folder'] as const);
+  // 戻り先: 親の範囲があれば親で効く値（フォルダーならこの PC の値）、一番上なら既定
+  const parent = folderScope && data?.parentSettings ? data.parentSettings : null;
+  const target = parent ?? data?.defaults;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  // 有効の行は 1 項目なので、外せば親（無ければ既定）を継ぐ
+  const enableReset = settings ? scopedReset({
+    changed: ownsItem('enabled'), scope, scopes,
+    onReset: () => save({ enabled: null }),
+  }) : undefined;
+  // レベルの行は tiers・efforts の中の 1 段。層は tiers・efforts を丸ごと持つので、その段だけ戻り先の値にして、
+  // 層の値が親と同じになればその項目ごと外す（親の値を継ぐ）。段を外したまま送ると、外した段が親ではなく既定で埋まる
   const levelReset = (tier: string) => {
-    if (!settings || !ownsItem('tiers', 'efforts')) return undefined;
-    const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    const defaultList = data.defaults.tiers?.[tier];
-    if (!defaultList) return undefined;
-    const changed = !same(settings.tiers?.[tier], defaultList) || !same(settings.efforts?.[tier], data.defaults.efforts?.[tier]);
-    if (!changed) return undefined;
-    return { onReset: () => {
-      const efforts = { ...settings.efforts };
-      if (data.defaults.efforts?.[tier] === undefined) delete efforts[tier]; else efforts[tier] = data.defaults.efforts[tier];
-      save({
-        tiers: diffFromDefaults({ ...settings.tiers, [tier]: defaultList }, data.defaults.tiers),
-        efforts: diffFromDefaults(efforts, data.defaults.efforts),
-      });
-    } };
+    if (!settings || !target || !ownsItem('tiers', 'efforts')) return undefined;
+    const targetList = target.tiers?.[tier];
+    if (!targetList) return undefined;
+    const changed = !same(settings.tiers?.[tier], targetList) || !same(settings.efforts?.[tier], target.efforts?.[tier]);
+    return scopedReset({
+      changed, scope, scopes,
+      onReset: () => {
+        const tiers = { ...settings.tiers, [tier]: targetList };
+        const efforts = { ...settings.efforts };
+        if (target.efforts?.[tier] === undefined) delete efforts[tier]; else efforts[tier] = target.efforts[tier];
+        if (!parent) {
+          save({ tiers: diffFromDefaults(tiers, data.defaults.tiers), efforts: diffFromDefaults(efforts, data.defaults.efforts) });
+          return;
+        }
+        save({ tiers: same(tiers, parent.tiers) ? null : tiers, efforts: same(efforts, parent.efforts) ? null : efforts });
+      },
+    });
   };
   const judgeOptions = settings ? [...new Set<string>([data.defaults.judge, settings.judge])]
     .filter(judge => judge && judge !== 'none') : [];

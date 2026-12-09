@@ -5,6 +5,7 @@ import { MarkdownContent } from '../../../components/MarkdownContent';
 import { Button } from '../../../components/Button';
 import { RunningMark } from '../../../components/RunningMark';
 import { ConfirmDialog } from '../../../patterns/ConfirmDialog';
+import { SettingResetButton, scopedReset } from '../../../patterns/SettingRow';
 import { Input, Textarea } from '../../../components/Input';
 import { ChoiceButton } from './controls';
 import { DocList, docTokenTotal, type DocGrid } from './DocList';
@@ -22,7 +23,9 @@ type Target = typeof TARGETS[number];
 
 type Item = {
   id: string; name: string; body: string; target: Target; on: boolean; tag: 'default' | 'linked' | 'custom';
-  modified?: boolean; agents: string[]; layer?: { account?: boolean; host?: boolean; accountOn?: boolean | null; from?: Record<string, string> };
+  modified?: boolean; agents: string[];
+  // changed: その層で上の値から変えているか（account は既定から、host はアカウントの層から）
+  layer?: { account?: boolean; host?: boolean; accountOn?: boolean | null; from?: Record<string, string>; changed?: { account?: boolean; host?: boolean } };
 };
 type State = { items: Item[]; agents: { id: string; label: string }[]; routing?: boolean; total: number; heading?: string };
 type Draft = { id: string | null; name: string; body: string; target: Target; agents: string[] };
@@ -68,7 +71,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   const hostOverride = (i: Item) => accountView && Boolean(i.layer?.account) && i.layer?.from?.on === 'host';
   const accountOn = (i: Item) => (accountView && typeof i.layer?.accountOn === 'boolean' ? i.layer.accountOn : i.on);
   const hostOnlyCustom = (i: Item) => accountView && i.tag === 'custom' && !i.layer?.account;
-  // アカウントの範囲では、アカウントの層が内容を書き換えた既定の行だけ「編集済み」「既定に戻す」を出す
+  // アカウントの範囲では、アカウントの層が内容を書き換えた既定の行だけ「編集済み」を出す（戻すのは行の ↺）
   const modifiedHere = (i: Item) => Boolean(i.modified) && (!accountView
     || ['name', 'body', 'target', 'agents'].some(f => i.layer?.from?.[f] === 'account'));
   // アカウントの範囲では、この PC にしか無い指示は畳みの中へ分ける（アカウントの層には無く、ここでは変えられない）
@@ -99,6 +102,19 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
     if (from < 0 || to < 0 || to >= ids.length) return;
     ids.splice(to, 0, ...ids.splice(from, 1));
     void change({ action: 'order', ids });
+  };
+  // 行の ↺。その範囲で変えた行だけに出す。この PC はアカウントの層を、アカウントは既定を受け継ぐ（revert）
+  const rowReset = (item: Item) => {
+    if (readOnly || item.tag === 'linked') return undefined;
+    const from = accountView ? t('pattern.settingRow.default') : t('pattern.scope.account');
+    return scopedReset({
+      changed: Boolean(accountView ? item.layer?.changed?.account : item.layer?.changed?.host),
+      scope: place.scope, scopes: place.scopes, name: item.name,
+      onReset: () => void status.run(async () => {
+        setData(await source.request('setPlyInstructions', { action: 'revert', id: item.id, scope: writeScope }));
+        return t('context.scope.reverted', { from });
+      }),
+    });
   };
   const askDelete = (id: string) => {
     if (armed !== id) {
@@ -136,6 +152,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
           override ? (item.on ? t('settings.plugins.hostOverrideOn') : t('settings.plugins.hostOverrideOff')) : ''].filter(Boolean).join(' · ');
         const open = opened.has(item.id);
         const index = movable.findIndex(i => i.id === item.id);
+        const reset = rowReset(item);
         return <div key={item.id} className={`cx-item${arrived === item.id ? ' sk-arrive' : ''}`}>
           <div className={`cx-row ag${off ? ' off' : ''}`} data-id={item.id}>
             <Button className="cx-open" aria-expanded={open} onClick={() => toggleOpen(item.id)}>
@@ -144,6 +161,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
                 <span className="p">{sub}</span>
               </span>
             </Button>
+            {reset && <SettingResetButton reset={reset} />}
             {!readOnly && !linked && <span className="tmove">
               <Button className="tbtn" disabled={index <= 0} aria-label={t('settings.plugins.moveUp', { name: item.name })}
                 title={t('settings.plugins.moveUpShort')} onClick={() => move(item.id, -1)}>↑</Button>
@@ -173,7 +191,6 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
               {linked && <Button className="cx-link" onClick={() => source.openDelegation?.()}>{t('context.ply.gotoDelegation')}</Button>}
               {!linked && !readOnly && <>
                 <Button className="btn btn-quiet" onClick={() => setDraft({ id: item.id, name: item.name, body: item.body, target: item.target, agents: [...item.agents] })}>{t('context.ply.edit')}</Button>
-                {item.tag === 'default' && modifiedHere(item) && <Button className="btn" onClick={() => void change({ action: 'reset', id: item.id })}>{t('context.ply.reset')}</Button>}
                 {item.tag === 'custom' && !accountView && !item.layer?.account && <Button className="btn" disabled={moving !== null} aria-busy={moving === item.id}
                   aria-label={t('settings.plugins.moveToAccountAria', { name: item.name })} onClick={() => void moveLayer(item, 'account')}>
                   {moving === item.id && <RunningMark />}{t('settings.plugins.moveToAccount')}

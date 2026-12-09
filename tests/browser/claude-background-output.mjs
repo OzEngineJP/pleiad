@@ -79,6 +79,14 @@ try {
   check(!/\x1b|\[32m/.test(v1.text), '端末の色の制御文字を出さない', v1.text.slice(-120));
   check(v1.status.includes('稼働中') && /出力は末尾のみ（全体 \d[\d.,]* KB）/.test(v1.status), '状態の行は稼働中と、末尾だけのときの全体の大きさ', v1.status);
   check(v1.stop && v1.cursor, '走っている間は［停止］と端末のカーソル', v1);
+  // 端末は題の行のすぐ下から、面の幅いっぱい・残りの高さいっぱい（浮いたカードと影にしない）
+  const layout = await page.evaluate(() => {
+    const body = document.getElementById('workBody').getBoundingClientRect();
+    const term = document.querySelector('#workBody .tc-term').getBoundingClientRect();
+    const host = document.querySelector('#workBody .work-command-presentation');
+    return { top: Math.round(term.top - body.top), bottom: Math.round(body.bottom - term.bottom), width: +(term.width / body.width).toFixed(3), shadow: getComputedStyle(host).boxShadow };
+  });
+  check(layout.top < 48 && layout.bottom < 24 && layout.width > 0.9 && layout.shadow === 'none', '端末は題の下から面の幅と残りの高さいっぱいに広がり、影の付いたカードにしない', layout);
 
   // 末尾にいれば末尾を追う
   await page.evaluate(() => { const t = document.querySelector('#workBody .tc-term'); t.scrollTop = t.scrollHeight; });

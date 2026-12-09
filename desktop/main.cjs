@@ -860,13 +860,22 @@ async function boot() {
       : null,
     flush: flushLifecycleDrafts,
     lock: async leaseId => {
-      if (linked && serverReady?.appVersion !== app.getVersion()) throw new Error(t('lifecycle.serverVersionPending', {
-        desktop: app.getVersion(), server: serverReady?.appVersion || t('lifecycle.unknownVersion'),
-      }));
-      if (quitting || exitInProgress || crashRestarting || serverSwitch?.replacing) throw new Error(t('update.busy'));
-      const result = await workerRequest('update-lock', { leaseId, preserveTurns: Boolean(linked) });
-      if (!result.ok) throw new Error(linked
-        ? t('lifecycle.blocked', { reason: result.reason }) : t('update.blocked', { reason: result.reason }));
+      // 断ったときは、止めている会話（{ sessionId, title }）を更新の状態に載せて設定の画面へ送る（IPC のエラーは message しか運ばない）。
+      // 通ったとき・ほかの理由で断ったときは、前の回の会話を消す
+      let blockers = [];
+      try {
+        if (linked && serverReady?.appVersion !== app.getVersion()) throw new Error(t('lifecycle.serverVersionPending', {
+          desktop: app.getVersion(), server: serverReady?.appVersion || t('lifecycle.unknownVersion'),
+        }));
+        if (quitting || exitInProgress || crashRestarting || serverSwitch?.replacing) throw new Error(t('update.busy'));
+        const result = await workerRequest('update-lock', { leaseId, preserveTurns: Boolean(linked) });
+        if (!result.ok) {
+          blockers = Array.isArray(result.sessions) ? result.sessions : [];
+          throw new Error(linked ? t('lifecycle.blocked', { reason: result.reason }) : t('update.blocked', { reason: result.reason }));
+        }
+      } finally {
+        if (blockers.length || updates.state.blockers?.length) updates.patch({ blockers });
+      }
     },
     unlock: leaseId => worker.postMessage({ type: 'update-unlock', leaseId }),
     stop: (action, id) => action === 'install' ? updates.command('install', id) : installUpdate('restart', id),
@@ -964,6 +973,8 @@ ipcMain.handle('pleiad:login-item', (event, action, value) => {
 ipcMain.handle('pleiad:update', async (event, action, value) => {
   trusted(event);
   if (!updates) return { version: app.getVersion(), enabled: false, phase: 'unavailable', channel: defaultChannel(app.getVersion()) };
+  // 前の回に更新を止めていた会話は、入れ直すときに消す（今回も止められたら lifecycle の lock が載せ直す）
+  if (action === 'install' && updates.state.blockers?.length) updates.patch({ blockers: [] });
   if (action !== 'status' && lifecycle?.busy)
     throw new Error(lifecycle.stopping ? t('lifecycle.inProgress') : t('update.busy'));
   try {

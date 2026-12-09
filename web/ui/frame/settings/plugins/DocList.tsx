@@ -5,6 +5,7 @@ import { freshAgents } from '../../../../context-matrix.mjs';
 import { joinLockReasons, lockReasonText } from '../../../../lock-tip.mjs';
 import { Button } from '../../../components/Button';
 import { Input, Radio } from '../../../components/Input';
+import { scopedReset } from '../../../patterns/SettingRow';
 import { DocPeek, shortPath } from './DocPeek';
 import {
   AgentChip, AgentStrip, ChangedMark, LoadState, NoFolder, WholeSwitch, baseName, inheritedFrom, useBrands, useLoad,
@@ -110,6 +111,8 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
     </>;
   }
   const args = (row: DocRow) => ({ kind, key: row.key, place: place.docPlace, ...(place.cwd ? { cwd: place.cwd } : {}) });
+  // 指示ファイル・Skills の決まりにはアカウントの層が無い（アカウントの範囲も この PC の層を見せて書く）。層の一番上は この PC
+  const docScopes = place.scopes.filter(scope => scope !== 'account');
   const apply = (command: string, extra: Record<string, unknown>, before: DocGrid, row: DocRow) => run(async () => {
     await source.request(command, extra);
     // 読み直しは 1 回だけ（保存の知らせで始まった読み込みがあればそれを待つ）。結果をそのまま比べに使う
@@ -136,15 +139,20 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
     setAsk(null);
     return apply('setDocRow', { kind, key: row.key, on: Boolean(row.rowNextOn), place: place.docPlace, ...(place.cwd ? { cwd: place.cwd } : {}) }, data, row);
   };
+  // フォルダーはその場所の決まりを外して上（親のフォルダー・この PC）を受け継ぐ。この PC（とアカウント）は、Pleiad で変えた分を外して既定に戻す
   const revert = (row: DocRow) => {
-    if (!place.folder) return;
-    const from = inheritedFrom(row.from);
+    const from = place.folder ? inheritedFrom(row.from) : t('pattern.settingRow.default');
     void run(async () => {
-      await source.request('revertDocRows', { kind, keys: [row.key], place: place.folder });
+      await source.request('revertDocRows', { kind, keys: [row.key], place: place.docPlace });
       await reload();
       return t('context.scope.reverted', { from });
     });
   };
+  const rowReset = (row: DocRow) => scopedReset({
+    changed: Boolean(row.changedHere), scope: place.scope, scopes: docScopes, name: row.name,
+    parentName: place.isFolder && row.from ? baseName(row.from) : undefined,
+    onReset: () => revert(row),
+  });
   /** 同じ名前の Skill のどれを使うか。この範囲の種類の設定（prefer）へ保存する */
   const choose = (row: DocRow, path: string) => void run(async () => {
     const view = await source.request('contextSettings', place.cwd ? { cwd: place.cwd } : {});
@@ -198,8 +206,7 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
             <span className="t">
               <span className="nl">
                 <Button className="cx-tog nm" aria-expanded={open} onClick={() => toggleOpen(row.key)}>{row.name}</Button>
-                {place.isFolder && row.changedHere && <ChangedMark name={row.name} parentName={row.from ? baseName(row.from) : null}
-                  onRevert={() => revert(row)} />}
+                {row.changedHere && <ChangedMark reset={rowReset(row)} />}
               </span>
               {sub && <span className="p">{sub}</span>}
             </span>

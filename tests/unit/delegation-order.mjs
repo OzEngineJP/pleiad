@@ -19,4 +19,11 @@ export default async function (t) {
   t.ok('既定の順序へ戻したときは null、変えた段だけを送る', same === null && Object.keys(changed).join() === 't1');
   const settings = applyPatch(defaults, { tiers: changed }, defaults);
   t.ok('段のパッチはほかの段を保って重なる', settings.tiers.t1.join() === 'fake:c,fake:a,fake:b' && settings.tiers.t2.join() === defaults.tiers.t2.join());
+  // フォルダーの範囲で項目を外す（null）と、既定ではなく親（この PC で効く値）を受け継ぐ（α8: レベル 1 が既定の一部だけになった）
+  const parent = { ...defaults, tiers: { ...defaults.tiers, t1: ['fake:b'] } };
+  const inherited = applyPatch(settings, { tiers: null }, defaults, parent);
+  const fallback = applyPatch(settings, { tiers: null }, defaults);
+  t.ok('null の項目は、親があれば親の値、無ければ既定の値になる', inherited.tiers.t1.join() === 'fake:b' && fallback.tiers.t1.join() === original.join());
+  inherited.tiers.t1.push('fake:x');
+  t.ok('受け継いだ値は親の写しで、親を書き換えない', parent.tiers.t1.join() === 'fake:b');
 }

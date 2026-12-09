@@ -7,7 +7,8 @@
       "resetToDefault": "既定値に戻す",
       "resetToDefaultWithValue": "既定値に戻す（{{value}}）",
       "resetToScope": "{{scope}}の値に戻す",
-      "resetToScopeWithValue": "{{scope}}の値に戻す（{{value}}）"
+      "resetToScopeWithValue": "{{scope}}の値に戻す（{{value}}）",
+      "resetNamed": "{{name}}を{{action}}"
     },
     "scope": {
       "workspace": "ワークスペース",
@@ -417,6 +418,8 @@
       "confirmBody": "会話と下書きを保存してPleiadを再起動します。",
       "confirmInstall": "保存して再起動",
       "later": "あとで",
+      "blockers": "止めている会話",
+      "blockerUntitled": "無題の会話",
       "channel": "配布チャネル",
       "channelStable": "正式版",
       "channelBeta": "ベータ",
@@ -1859,7 +1862,6 @@
       "edit": "編集",
       "delete": "削除",
       "deleteConfirm": "もう一度押して削除",
-      "reset": "既定に戻す",
       "gotoDelegation": "設定 › 委譲で変える →",
       "sheet": {
         "addTitle": "指示を追加",

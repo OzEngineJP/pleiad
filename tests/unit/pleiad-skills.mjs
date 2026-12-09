@@ -377,6 +377,23 @@ export default async function (t) {
     t.ok('アカウントの層の reset は項目ごと外す（既定を継ぐ）', !acc6.some((i) => i.id === 'todos') && acc6.some((i) => i.id === 'u-team'));
     t.ok('渡す場所の形が違えば断る', Boolean(await fails(async () => changeAccountInstructions(acc3, { action: 'places', id: acc3[0].id, places: { folders: [] } }, 'ja'))));
 
+    // 戻す（revert）: その層の上書きを外して上の層を受け継ぐ。画面の ↺ を出すかは layer.changed（その層で上から変えたか）
+    const changedOf = (host, acc, id) => layerInstructions(host, acc).find((i) => i.id === id).layer.changed;
+    t.ok('layer.changed: アカウントが既定を変えた項目だけアカウントの変更・自分で足した項目は変更に数えない',
+      changedOf(oldHost, account, 'todos').account === true && changedOf(oldHost, account, 'u-team').account === false && changedOf(oldHost, [], 'todos').account === false);
+    t.ok('layer.changed: この PC の札・本文・入れ直し（pin）は変更・何も選んでいなければ変更ではない',
+      changedOf(stubbed, account, 'u-team').host === true && changedOf(savedBody, account, 'todos').host === true
+      && changedOf(pinned, account, 'todos').host === true && changedOf(oldHost, account, 'todos').host === false && changedOf(oldHost, account, 'u-team').host === false);
+    const revBody = changeHostInstructions(savedBody, account, { action: 'revert', id: 'todos' }, 'ja');
+    const revBodyEff = effOf(revBody, account, 'todos');
+    t.ok('この PC の revert（既定の項目）: 上書きを外し、本文・入り切りはアカウントの値になる',
+      revBodyEff.body === 'アカウントで直した本文' && revBodyEff.on === false && revBodyEff.layer.changed.host === false && revBodyEff.layer.from.body === 'account', JSON.stringify(revBodyEff.layer));
+    const revStub = changeHostInstructions(stubbed, account, { action: 'revert', id: 'u-team' }, 'ja');
+    t.ok('この PC の revert（アカウントの項目）: 札を外してアカウントの値を受け継ぐ', !revStub.some((i) => i.id === 'u-team') && effOf(revStub, account, 'u-team').on === true);
+    t.ok('この PC の revert: 存在しない項目は断る', Boolean(await fails(async () => changeHostInstructions(oldHost, account, { action: 'revert', id: 'u-none01' }, 'ja'))));
+    const revAcc = changeAccountInstructions(account, { action: 'revert', id: 'todos' }, 'ja');
+    t.ok('アカウントの revert: 既定の項目は項目ごと外して既定に戻る（ほかの項目は残る）', !revAcc.some((i) => i.id === 'todos') && revAcc.some((i) => i.id === 'u-team'));
+
     // ---- 同期: アカウントの層だけ運ぶ
     const syncData = path.join(tmp, 'sync');
     const sk = createPleiadSkills(syncData);

@@ -20,6 +20,13 @@ export default function (t) {
     writeFileSync(path.join(root, 'web', 'a.mjs'), 'panel.hidden = true;\n');
     writeFileSync(baselineFile, JSON.stringify({ files: { 'web/a.mjs': { hidden: 1 } } }));
     t.ok('基準と同じ件数は通る', lintRepo({ root, baselineFile }).problems.length === 0);
+    // ビルドの出力（npm run build:web → web/generated。名前にハッシュが付く）と web/vendor は数えない。CI はビルドしてから流す（#643 の後に main が赤くなった）
+    mkdirSync(path.join(root, 'web', 'generated', 'assets'), { recursive: true });
+    mkdirSync(path.join(root, 'web', 'vendor'));
+    writeFileSync(path.join(root, 'web', 'generated', 'assets', 'Settings-CsmSLIZP.mjs'), 'a.hidden = true;\nb.animate([], { duration: 240 });\n');
+    writeFileSync(path.join(root, 'web', 'vendor', 'lib.mjs'), 'a.hidden = true;\n');
+    t.ok('ビルドの出力（web/generated）と web/vendor は数えない', lintRepo({ root, baselineFile }).problems.length === 0);
+    for (const dir of ['generated', 'vendor']) rmSync(path.join(root, 'web', dir), { recursive: true, force: true });
     writeFileSync(path.join(root, 'web', 'a.mjs'), 'panel.hidden = true;\nother.hidden = false;\n');
     t.ok('hidden を増やすと落ちる', lintRepo({ root, baselineFile }).problems.length === 1);
     writeFileSync(path.join(root, 'web', 'a.mjs'), 'panel.hidden = true;\nel.animate([], { duration: 240 });\n');

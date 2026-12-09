@@ -7704,6 +7704,23 @@ function docRowMarks({ kind, entries, rawConfig, docAgents, matrixCwd, home, dev
 }
 
 /**
+ * この PC（全体）の段で、Pleiad の表が既定から変えた行の key。既定は表（context-agents.json の defaults[kind]）が無いときの動き
+ * （旧い設定か、エージェントそれぞれの設定）。表は初めて触ったときに全部の行の基準を写すので、保存の有無ではなく行の見かけで比べる
+ */
+function docDefaultChanges({ kind, entries, rawConfig, docAgents, home, devinImportsStopped, matrix }) {
+  if (!docAgents.defaults?.[kind]) return new Set();
+  const without = structuredClone(docAgents);
+  delete without.defaults[kind];
+  const base = buildDocMatrix({ kind, entries, legacyConfig: rawConfig, docAgentsConfig: without, cwd: null, home, devinImportsStopped });
+  const rowOf = (m, key) => (key === WORKSPACE_SUMMARY_KEY ? m.summaryRow : m.byKey.get(key));
+  const changed = new Set();
+  for (const key of [WORKSPACE_SUMMARY_KEY, ...matrix.rows.map((r) => r.key)]) {
+    if (docRowSig(matrix.agents, rowOf(matrix, key)) !== docRowSig(matrix.agents, rowOf(base, key))) changed.add(key);
+  }
+  return changed;
+}
+
+/**
  * 場所の表（context-agents.json の places[pk][kind]）から、消しても見かけが変わらない規則を消す。全部消えたら場所の種類ごと消す。
  * 触ったときに写した基準が残ると、全体の設定を変えても下の場所へ届かない（受け継ぐ値と同じ上書きは持たない）。
  * まとめの行（__workspace__）は、作業場所の行すべての見かけが変わらないときだけ消す。表に出ていない名前の規則は残す
@@ -8050,7 +8067,9 @@ const opsContext = {
         }
       }
     }
-    const markOf = (key) => ({ changedHere: marks.here.has(key), ruleFrom: marks.from.get(key) ?? null, elsewhere: elsewhere.get(key) ?? [] });
+    // この PC の段では、既定（表が無いときの動き）から変えた行を「ここで変えた」にする（↺ で既定に戻せる行）。変えた数（changes）には足さない
+    const here = pk ? marks.here : docDefaultChanges({ kind, entries: scan.entries, rawConfig, docAgents, home: scan.home, devinImportsStopped, matrix });
+    const markOf = (key) => ({ changedHere: here.has(key), ruleFrom: marks.from.get(key) ?? null, elsewhere: elsewhere.get(key) ?? [] });
     return {
       kind, cwd: scan.cwd, home: scan.home, root: scan.root,
       touched: matrix.touched, agentsPlace: matrix.agentsPlace, legacyPlace: matrix.legacyPlace,
@@ -8096,12 +8115,39 @@ const opsContext = {
     settingsChanged(['context.default'], actor);
     return { ok: true, defaults: nextCfg.config.defaults, pruned: nextCfg.pruned, ...(where ? { place: where } : {}) };
   },
-  // 場所の行を受け継ぐ値へ戻す（「戻す」）。表の規則を消し、消して見かけが変わる名前は受け継ぐ規則を写す。Skills の選んだ写し（prefer）も戻す
+  // 場所の行を受け継ぐ値へ戻す（「戻す」）。表の規則を消し、消して見かけが変わる名前は受け継ぐ規則を写す。Skills の選んだ写し（prefer）も戻す。
+  // place が 'default' なら、この PC（全体）の段の行を既定（表が無いときの動き）へ戻す
   revertDocRows: async ({ kind, keys, place } = {}, actor) => {
     if (!DOC_KINDS.includes(kind)) throw new OpError('INVALID', t('context.settings.unknownKind'));
     const list = [...new Set(Array.isArray(keys) ? keys : [])];
     if (!list.length) throw new OpError('INVALID', t('context.settings.docTargetRequired'));
-    if (!place || place === 'default') throw new OpError('INVALID', t('context.settings.placeRequired'));
+    if (!place) throw new OpError('INVALID', t('context.settings.placeRequired'));
+    if (place === 'default') {
+      // この PC（全体）の段: 表の規則を消して既定（表が無いときの動き）へ。消しても見かけが既定に戻らない名前は、既定の見かけの規則を写す
+      const { scan, devinImportsStopped } = await docScanContext({ kind, place: 'default' });
+      await contextAgents.mutate(async (cfg) => {
+        const holder = cfg.defaults?.[kind];
+        if (!holder) return cfg;
+        const legacyConfig = await contextSettings.read();
+        const build = (c) => buildDocMatrix({ kind, entries: scan.entries, legacyConfig, docAgentsConfig: c, cwd: null, home: scan.home, devinImportsStopped });
+        const without = structuredClone(cfg);
+        delete without.defaults[kind];
+        const base = build(without);
+        const rowOf = (m, k) => (k === WORKSPACE_SUMMARY_KEY ? m.summaryRow : m.byKey.get(k));
+        for (const k of list) delete holder.agents[k];
+        const now = build(cfg);
+        for (const k of list) {
+          const want = rowOf(base, k);
+          if (!want || docRowSig(base.agents, rowOf(now, k)) === docRowSig(base.agents, want)) continue;
+          const { was: _w, ...rule } = want.rule ?? { off: [], spread: [] };
+          holder.agents[k] = { off: [...(rule.off ?? [])], spread: [...(rule.spread ?? [])] };
+        }
+        return cfg;
+      });
+      // Skills の選んだ写し（prefer）は全体では旧い設定の側にあり、既定の一部として比べているので、ここでは触らない
+      settingsChanged(['context.default'], actor);
+      return { ok: true, place: 'default' };
+    }
     const where = await scanDirectory(place);
     const pk = pathKey(where);
     const { scan, matrixCwd, devinImportsStopped } = await docScanContext({ kind, cwd: where, place: where });
@@ -10171,9 +10217,12 @@ sweepOpencodeEnvFiles(store.dataDir, { olderThanMs: 24 * 60 * 60_000, except: ad
 await outbox.recover({ adopted: new Map(adopting.map(a => [a.ctx.sessionId, new Set(Object.keys(a.ctx.card.steers))])) });
 bootStage('adopt');
 // 前の起動で走っていたのに終わりが記録されていないターン（落ちた・強制終了）を、会話の中断（reason: restart）として残す
+// interruptedAtStart: 中断として残した会話。その会話の委譲の子は、保持役のジョブが残っていても付け直さない（ターンの途中で止まった）
+const interruptedAtStart = new Set();
 {
   const recovered = await store.recoverInterruptedTurns(Date.now(), { except: new Set([...adopting.map(a => a.ctx.sessionId), ...restoringAgentDecisions.keys()]) })
     .catch(err => { console.error("  中断の記録に失敗:", String(err?.message ?? err)); return []; });
+  for (const id of recovered) interruptedAtStart.add(id);
   if (recovered.length) console.log(`  前の起動で終わらなかったターン ${recovered.length} 件を中断として残した`);
 }
 // 前の起動で待っていた承認・質問はメモリにしか無く、再起動で消えた。通知の一覧のあなた待ちも決着させる
@@ -10554,6 +10603,12 @@ function syncTodoTasks() {
   try { sessionTodos.syncTasks(); } catch (error) { console.error('Could not update linked to-dos:', error.message); }
 }
 
+// 前のサーバーが保持役に残した pleiad_shell のジョブは、ここで 1 回だけ読む（委譲の子を付け直すかを決めるのと、後の shellBridge.restore の両方に使う）
+const heldShellJobs = await shellJobHolder.adoptable().catch(err => { console.error('  pleiad_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; });
+// 返答を終えて、保持役のジョブ（終わりをまだ処理していないもの）だけを待っていた委譲の子の会話。
+// ターンの途中で止まった会話（interruptedAtStart）と、ターンごと付け直す会話（adopting）は除く
+const heldWaitingSessions = new Set(heldShellJobs.filter(item => item.held.unsettled).map(item => item.card.sessionId)
+  .filter(id => !interruptedAtStart.has(id) && !adopting.some(a => a.ctx.sessionId === id)));
 let delegatedQueueReady = false;
 agentTasks = await createAgentTasks({
   resumeQueued: Boolean(hostedPort && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION === APP_VERSION),
@@ -10561,6 +10616,8 @@ agentTasks = await createAgentTasks({
   dataDir: store.dataDir,
   // 付け直す委譲の子のタスクは、起動の復元で interrupted にしない（結果の確定は adoptChild が引き継ぐ。docs/specs/host.md S8）
   adopting: adopting.flatMap(a => a.ctx.taskId ? [a.ctx.taskId] : []),
+  // 保持役のジョブだけを待っていた子も interrupted にしない（結果の確定は、pleiad_shell のジョブを引き取るところで引き継ぐ）
+  adoptingSessions: heldWaitingSessions,
   stopUnconfirmed: taskStopUnconfirmed,
   reportUnconfirmedStop: task => recordTaskStops([{ ...task, stopUnconfirmed: true }], 'restart'),
   recoverNotice: async task => isRemoteOwner(task.parentSessionId) ? 'unknown'
@@ -12887,60 +12944,72 @@ async function endTurn(turn, emit, { record = true } = {}) {
     turn.closedQuestions = [];
     await recordClosedQuestions(turn.info.sessionId, items);
   }
-  // Retain turnEnd in snapshots already being read, then release the turn.
-  emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
-  runtime.turns.delete(turn.key);
-  sharedTurns.clear(turn.key);
-  codexCliTurnFinished();
-  syncWaitingBlocking();
-  // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
-  for (const [id, notice] of [...liveNotices]) {
-    if (notice.owner !== turn.info.sessionId) continue;
-    liveNotices.delete(id);
-    if (notice.redeliver) notice.redeliver();
-    else agentTasks?.renotify(notice.items).catch(() => {});
-  }
-  // 子のターンに渡した追加指示のうち、渡った合図が来ないまま終わったものは読まれたか分からない（読まれていれば合図が先に来ている）。
-  // 待機へ戻して次のターンで送る。子の結果を確定する execute がこの後に返るので、結果の記録より先に戻る。
-  // 画面には、渡っていない発言を下げる
-  if (turn.info.sessionId) {
-    await agentTasks?.settleSteers(turn.info.sessionId).catch(() => {});
-    for (const [id, sent] of [...liveInstructions]) {
-      if (sent.sessionId !== turn.info.sessionId) continue;
-      liveInstructions.delete(id);
-      for (const iid of sent.instructionIds ?? [id]) emitGlobal({ type: 'userMessage.dropped', sessionId: sent.sessionId, messageId: `task-send-${iid}` });
-    }
-  }
-  agentBrowserEndpoints?.endTurn(turn.info.sessionId || turn.key);
-  // このターンで agent-browser を呼ばなかったなら、ターンの初めに書いた設定の置き場を消す。先に起こしたまま使わなかったデーモンも止める
-  if (agentBrowserEndpoints && turn.browserRelayId) settleBrowserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: turn.browserRelayId, busy: agentBrowserBusy }).catch(() => {});
-  chromeHandoffs?.turnChanged(turn.info.sessionId || turn.key, false);
-  // ロックの解放、止めた印・このターンの拒否の消去、main への後始末（押したままの入力を離し、オーバーレイを消す）
-  if (computerLock.endTurn(turn.presentKey)) computerDriver?.turnEnded(turn.presentKey);
-  notifyFree(turn.key);
-  syncRunningPoll();
-  // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
-  settleAll('turnEnded', turn.info.sessionId);
-  broadcastRunning();
-  // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
-  worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
   // 空いている間の自動圧縮（idle）は利用者の作業ではないので、完了として知らせない
   // 夜の整理・心拍の隠れた会話（learner・pulse）は、完了も失敗も知らせない（失敗は memory.learnStatus・bot のページで見える）
   const notifyCompletion = !delegated && !HIDDEN_BOT_KINDS.has(botKind) && turn.compactTrigger !== 'idle';
   // スレッド・DM・ルーティンの実行の正常完了は、そのターンの投稿が残ったときだけ、投稿を付けて知らせる（黙って終えた・投稿が消えたなら知らせない）
   const notifyChannelPost = turn.outcome === 'ok' && POSTING_BOT_KINDS.has(botKind);
-  const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
-    { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
-  if (notifyCompletion && !notifyChannelPost) finishNotice();
-  settingApprovals?.changed();
-  // bot の会話なら、ターンの投稿を確定し、たまった出来事を渡す（ターンを手放した後。待たない）
-  // ログイン切れ（auth）は bot・ルーティンには今までどおりの失敗として渡す（止めた・中断ではない）
-  if (!requeued) {
-    const finishing = botHost?.onTurnEnd(turn, { outcome: turn.outcome, interrupted: interrupted?.reason === 'auth' ? null : interrupted, requeued,
-      onPostSaved: notifyCompletion && notifyChannelPost && !turn.compactTrigger && !turn.compaction
-        ? post => post ? finishNotice(post) : completionNotices.changed(turn.info.sessionId)
-        : undefined });
-    if (botHost?.enablement.finishing(turn.info.sessionId)) await finishing;
+  // ターンを手放してから、このターンの完了（finished）を渡すまでの間は、前のターンの保留中の知らせを出さない。
+  // bot のスレッド・DM・ルーティンは返事の投稿の保存（onPostSaved）を待ってから渡すので、その間に会話が空いた合図（changed）で
+  // 古い知らせが出て、新しい知らせが置き換えずに 2 つ目になっていた。外すのは渡した後か、渡さずに終わったとき（finally）
+  const releaseNotice = turn.info.sessionId && !requeued && notifyCompletion ? completionNotices.hold(turn.info.sessionId) : () => {};
+  let noticeHandedOver = false;
+  try {
+    // Retain turnEnd in snapshots already being read, then release the turn.
+    emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
+    runtime.turns.delete(turn.key);
+    sharedTurns.clear(turn.key);
+    codexCliTurnFinished();
+    syncWaitingBlocking();
+    // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
+    for (const [id, notice] of [...liveNotices]) {
+      if (notice.owner !== turn.info.sessionId) continue;
+      liveNotices.delete(id);
+      if (notice.redeliver) notice.redeliver();
+      else agentTasks?.renotify(notice.items).catch(() => {});
+    }
+    // 子のターンに渡した追加指示のうち、渡った合図が来ないまま終わったものは読まれたか分からない（読まれていれば合図が先に来ている）。
+    // 待機へ戻して次のターンで送る。子の結果を確定する execute がこの後に返るので、結果の記録より先に戻る。
+    // 画面には、渡っていない発言を下げる
+    if (turn.info.sessionId) {
+      await agentTasks?.settleSteers(turn.info.sessionId).catch(() => {});
+      for (const [id, sent] of [...liveInstructions]) {
+        if (sent.sessionId !== turn.info.sessionId) continue;
+        liveInstructions.delete(id);
+        for (const iid of sent.instructionIds ?? [id]) emitGlobal({ type: 'userMessage.dropped', sessionId: sent.sessionId, messageId: `task-send-${iid}` });
+      }
+    }
+    agentBrowserEndpoints?.endTurn(turn.info.sessionId || turn.key);
+    // このターンで agent-browser を呼ばなかったなら、ターンの初めに書いた設定の置き場を消す。先に起こしたまま使わなかったデーモンも止める
+    if (agentBrowserEndpoints && turn.browserRelayId) settleBrowserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: turn.browserRelayId, busy: agentBrowserBusy }).catch(() => {});
+    chromeHandoffs?.turnChanged(turn.info.sessionId || turn.key, false);
+    // ロックの解放、止めた印・このターンの拒否の消去、main への後始末（押したままの入力を離し、オーバーレイを消す）
+    if (computerLock.endTurn(turn.presentKey)) computerDriver?.turnEnded(turn.presentKey);
+    notifyFree(turn.key);
+    syncRunningPoll();
+    // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
+    settleAll('turnEnded', turn.info.sessionId);
+    broadcastRunning();
+    // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
+    worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
+    const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
+      { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
+    if (notifyCompletion && !notifyChannelPost) { finishNotice(); releaseNotice(); }
+    settingApprovals?.changed();
+    // bot の会話なら、ターンの投稿を確定し、たまった出来事を渡す（ターンを手放した後。待たない）
+    // ログイン切れ（auth）は bot・ルーティンには今までどおりの失敗として渡す（止めた・中断ではない）
+    if (!requeued) {
+      const awaitsPost = notifyCompletion && notifyChannelPost && !turn.compactTrigger && !turn.compaction;
+      const finishing = botHost?.onTurnEnd(turn, { outcome: turn.outcome, interrupted: interrupted?.reason === 'auth' ? null : interrupted, requeued,
+        onPostSaved: awaitsPost
+          ? post => { try { if (post) finishNotice(post); else completionNotices.changed(turn.info.sessionId); } finally { releaseNotice(); } }
+          : undefined });
+      // 投稿の保存の合図（onPostSaved）は止めた・やり直す・失敗したときには来ない。その道でも、bot の後始末が終われば印を外す
+      if (awaitsPost && finishing) { noticeHandedOver = true; void Promise.resolve(finishing).then(releaseNotice, releaseNotice); }
+      if (botHost?.enablement.finishing(turn.info.sessionId)) await finishing;
+    }
+  } finally {
+    if (!noticeHandedOver) releaseNotice();
   }
   // 利用者の送信でも、委譲の完了通知などで始まったターンでも予約する。圧縮のターンの後は予約し直さない
   if (record && turn.outcome === 'ok' && !turn.compactTrigger && !turn.compaction
@@ -13147,6 +13216,26 @@ function waitFree(id, ms) {
  */
 function awaitedBackground(sessionId) {
   return (runtime.background.get(sessionId)?.tasks ?? []).some((x) => x.waitable === true || (x.kind !== "shell" && x.kind !== "terminal"));
+}
+
+/** 新しいサーバーへ引き継げない裏の作業（保持役に載っていない pleiad_shell のジョブと、保持しないバックエンドの裏の作業）がある会話か */
+function unheldBackground(sessionId) {
+  const work = runtime.background.get(sessionId);
+  return shellBridge.jobs(sessionId).some(job => job.running && job.listed && !job.held) || Boolean(work && !getBackend(work.backend)?.holdsBackground?.());
+}
+
+/**
+ * 返答を終えて、保持役に載った pleiad_shell のジョブだけを待っている委譲の子か（更新・再起動を止めない。docs/specs/host.md「保持役と再起動」）。
+ * finishChild が待つもののうち、ジョブのほかに残っているもの（ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせ・孫）が無いときだけ true。
+ * 新しいサーバーは起動で子を付け直し（agentTasks の adoptingSessions）、ジョブの終わりを子へ届けて結果を確定する
+ */
+function childWaitsOnHeldJobs(task) {
+  const id = task.sessionId;
+  if (!id || task.status !== 'running' || sessionBusy(id) || agentTasks.joining(task.taskId) || outbox.busySessions().includes(id)) return false;
+  if (runtime.background.has(id) || shellEndWaiting(id)) return false;
+  if (agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification))) return false;
+  const running = shellBridge.jobs(id).filter(job => job.running);
+  return running.length > 0 && running.every(job => job.held);
 }
 
 /** 委譲の結果にする子の返答（agent-tasks.mjs の finalReply。Stop フックの続きの一言は飛ばす）。無ければ空文字 */
@@ -13522,7 +13611,20 @@ const schedule = createSchedule({ file: path.join(store.dataDir, 'schedule.json'
 // 規則 ③: 起動の処理が復元の処理。ジョブのプロセスと出力（output・list で読む分）は保持役の子の記録にある。
 // onJobStart が running の配り（schedule を使う）と見張り（sessionCommands）を使うので、どちらも作った後に呼ぶ
 {
-  const heldJobs = await shellJobHolder.adoptable().catch(err => { console.error('  pleiad_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; });
+  const heldJobs = heldShellJobs;
+  // 返答を終えて保持役のジョブだけを待っていた委譲の子は、結果の確定をここで引き継ぐ。下の restore がジョブの終わりを子へ届け、子の返答で結果が決まる。
+  // restore より先に置く（終わりの知らせで始まる子のターンの出来事を、実行の控え（trackChild）が受ける）
+  for (const { taskId, sessionId } of agentTasks.waitingAdoptions()) {
+    const jobsSince = Math.min(...heldJobs.filter(item => item.card.sessionId === sessionId && item.held.unsettled).map(item => item.card.startedAt));
+    agentTasks.adoptRun(taskId, async (task, signal) => {
+      const execution = newExecution();
+      execution.touched = true;
+      // 前のサーバーが依頼元へ知らせた待ちの回を続ける（ジョブより後に始まった回だけ。新しい待ちとして知らせ直さない）
+      if (Number.isFinite(task.backgroundNotice?.since) && task.backgroundNotice.since >= jobsSince) execution.shellWaitingSince = task.backgroundNotice.since;
+      const release = trackChild(task, signal, execution);
+      try { return await finishChild(task, signal, execution, 'ok', await adoptedWorktree(task)); } finally { release(); }
+    });
+  }
   const restoredJobs = shellBridge.restore(heldJobs);
   if (heldJobs.length) console.log(`  pleiad_shell のジョブ ${restoredJobs} 件を復元した（保持役の記録 ${heldJobs.length} 件のうち、古い ${heldJobs.length - restoredJobs} 件は捨てた）`);
   bootStage('shell');
@@ -15135,6 +15237,7 @@ mainPort.on("message", async ({ data }) => {
   }
   if (data?.type === 'wake') await schedule.check();
   if (data?.type === 'update-lock') {
+    const UPDATE_LOCK_TITLE_MS = 1500;
     // 付け直しに要る記録が保持役の上限で欠けたターンは、札が置けても新しいサーバーが付け直せない（docs/specs/host.md「記録の欠け」）。
     // 今の状態を読み直してから判じる（探りは RECORD_PROBE_MS で打ち切る。答えが無いときは欠けとみなさない）
     const truncated = new Set();
@@ -15152,23 +15255,38 @@ mainPort.on("message", async ({ data }) => {
     }).filter(Boolean));
     // Native approvals are replayed from the holder. A server-side tool callback is not.
     const waits = blockingWaits().filter(wait => !wait.replayable || !preserved.has(wait.origin));
-    // 断るときは何が止めているかを返す。画面に出さないと、見た目に何も動いていないのに更新できない理由が分からない
-    const reason = nonResumable.length ? (data.preserveTurns
+    // 委譲の子。返答を終えて保持役のジョブだけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHeldJobs）。
+    // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
+    const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: Boolean(data.preserveTurns) });
+    const onBackground = blockers.length > 0 && blockers.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
+    const steering = outbox.busySessions().filter(id => !preserved.has(id));
+    const switchingIds = [...switching].filter(id => !runtime.turns.has(id));
+    const backgroundIds = data.preserveTurns ? [...new Set([...runtime.background.keys(), ...shellBridge.sessionsWithJobs()])].filter(unheldBackground) : [];
+    // 断るときは何が止めているかを、理由と、止めている会話（開けるように id と題名）で返す。画面に出さないと、見た目に何も動いていないのに更新できない理由が分からない
+    // 子の行は、動いている子ならその子の会話、完了の知らせを渡している最中なら届け先（依頼元）の会話を指す
+    const [reason, sessions] = nonResumable.length ? [data.preserveTurns
       ? (lost ? t('updateLock.truncated', { count: lost }) : t('updateLock.nonResumable', { count: nonResumable.length }))
-      : t('updateLock.turns', { count: nonResumable.length }))
-      : waits.length ? t('updateLock.approvals', { count: waits.length })
-      : (data.preserveTurns ? agentTasks.blocksRestart(preservedTasks) : agentTasks.busy) ? t('updateLock.delegation')
-      : outbox.busySessions().some(id => !preserved.has(id)) ? t('updateLock.steer')
-      : [...switching].some(id => !runtime.turns.has(id)) || forking.size ? t('updateLock.switching')
-      : data.preserveTurns && ([...runtime.background.values()].some(work => !getBackend(work.backend)?.holdsBackground?.()) ||
-        shellBridge.sessionsWithJobs().some(id => shellBridge.jobs(id).some(job => job.running && !job.held)))
-        ? t('updateLock.background')
-      : null;
+      : t('updateLock.turns', { count: nonResumable.length }), nonResumable.map(turn => turn.info.sessionId)]
+      : waits.length ? [t('updateLock.approvals', { count: waits.length }), waits.map(wait => wait.payload?.sessionId ?? wait.origin)]
+      : blockers.length ? [onBackground ? t('updateLock.background') : t('updateLock.delegation'),
+        blockers.map(b => (b.settling ? b.parentSessionId : b.sessionId) ?? b.parentSessionId)]
+      : steering.length ? [t('updateLock.steer'), steering]
+      : switchingIds.length || forking.size ? [t('updateLock.switching'), [...switchingIds, ...forking]]
+      : backgroundIds.length ? [t('updateLock.background'), backgroundIds]
+      : [null, []];
     const ok = updateGate.acquire(Boolean(reason), {
       preservedTurns: data.preserveTurns ? turns.length : 0, owner: data.leaseId,
     });
     if (ok) lifecycleLeaseId = data.leaseId ?? null;
-    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other') });
+    // 題名は会話の題名、無ければ委譲の題名。読むのに手間取っても断りの返事は待たせない（UPDATE_LOCK_TITLE_MS で空のまま返す。画面は既定の名前で出す）
+    const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
+    const titleOf = sessionId => new Promise(resolve => {
+      const timer = setTimeout(resolve, UPDATE_LOCK_TITLE_MS, '');
+      void conversationTitleOf(sessionId).catch(() => '').then(title => { clearTimeout(timer); resolve(title); });
+    });
+    const blocking = ok ? [] : await Promise.all([...new Set(sessions.filter(id => typeof id === 'string' && id))].slice(0, 20)
+      .map(async sessionId => ({ sessionId, title: (await titleOf(sessionId)) || taskTitles.get(sessionId) || '' })));
+    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other'), sessions: blocking });
   }
   if (data?.type === 'update-unlock') {
     updateGate.release(data.leaseId);

@@ -3,7 +3,9 @@ import { t } from '../../i18n.mjs';
 
 /** @typedef {{ version?: string, phase: string, enabled?: boolean, store?: boolean, error?: string,
  * lastChecked?: string, target?: string, progress?: number,
- * channel?: string, releases?: object[], notice?: boolean, previousVersion?: string, notes?: string }} State */
+ * channel?: string, releases?: object[], notice?: boolean, previousVersion?: string, notes?: string,
+ * blockers?: UpdateBlocker[] }} State */
+/** 更新を断ったときに止めていた会話（サーバーの update-lock の sessions を desktop/main.cjs が載せる。docs/specs/host.md「更新の前の知らせ」） @typedef {{ sessionId: string, title?: string }} UpdateBlocker */
 /** @typedef {{ version?: string, releases?: object[] }} ReleaseInfo */
 /** @typedef {{ channel: string }} Preferences */
 
@@ -19,13 +21,15 @@ import { t } from '../../i18n.mjs';
  * hasUpdate: (available: boolean) => void,
  * focusSettings: () => void,
  * presentNotices: (value: import('../conversation-support/UpdateNotices').UpdateNoticesProps) => void,
+ * openConversation?: (sessionId: string) => void,
  * }} options
  */
-export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', fullReleaseInfoUrl, open, lock, hasUpdate, focusSettings, presentNotices }) {
+export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', fullReleaseInfoUrl, open, lock, hasUpdate, focusSettings, presentNotices, openConversation }) {
   const store = createStore(() => ({
     info: /** @type {ReleaseInfo | null} */ (null),
     state: /** @type {State | null} */ (null),
-    busy: false, installing: false, failure: '', notesRequest: 0,
+    // failedAction: failure を出した操作（'install' のときだけ、更新を止めている会話 state.blockers を断りの文に添える）
+    busy: false, installing: false, failure: '', failedAction: '', notesRequest: 0,
     // 今更新すると引き継げない、動いている会話（running のターンの updateStops。setRunningTurns が置く）。更新の促しと入れるボタンのそばに印で出す
     stops: { count: 0, truncated: 0 },
   }));
@@ -88,13 +92,13 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
     const { busy, state } = store.getState();
     if (busy || !desktop?.update || disposed) return;
     const at = eventVersion;
-    store.setState({ busy: true, failure: '', installing: name === 'install' });
+    store.setState({ busy: true, failure: '', failedAction: '', installing: name === 'install' });
     publish();
     try {
       const next = await desktop.update(name, name === 'install' ? state?.target : value);
       if (!disposed && at === eventVersion) receive(next);
     } catch (error) {
-      if (!disposed) store.setState({ failure: String(error.message).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') });
+      if (!disposed) store.setState({ failure: String(error.message).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''), failedAction: name });
     } finally {
       if (!disposed) { store.setState({ busy: false, installing: false }); publish(); }
     }
@@ -142,6 +146,8 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
   let displayedNotes = 0;
   return {
     getSnapshot: store.getState, subscribe: store.subscribe, action, loadFullNotes,
+    /** 更新を止めている会話を開く（題名の一覧から）。開く口が無い画面では何もしない @param {string} sessionId */
+    openConversation(sessionId) { if (sessionId && !disposed) openConversation?.(sessionId); },
     get applying() { return isApplying(); },
     get remote() { return remote && !desktop?.update; },
     get desktop() { return Boolean(desktop?.update); },

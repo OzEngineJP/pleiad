@@ -18,6 +18,8 @@ export type SettingReset = {
   disabled?: boolean;
   /** 独自の読み上げ名・ツールチップを指定するときのみ渡す。 */
   label?: string;
+  /** 一覧の行の名前。同じ節に ↺ が並ぶとき、読み上げ名を「（名前）を〜に戻す」にして見分けられるようにする。 */
+  name?: string;
 };
 
 export type SettingToggle = {
@@ -49,9 +51,9 @@ export type SettingRowProps = {
 
 const INTERACTIVE = 'button, a, input, select, textarea, label';
 
-// 英字で終わるスコープ名（この PC など）の直後に日本語の助詞が続くときだけ空白を入れる。
+// 英字で終わるスコープ名・行の名前（この PC・CLAUDE.md など）の直後に日本語の助詞が続くときだけ空白を入れる。
 function formatJaSpacing(text: string): string {
-  return text.replace(/([!-~])(の|から|で)/g, '$1 $2');
+  return text.replace(/([!-~])(の|から|で|を)/g, '$1 $2');
 }
 
 export function formatSettingSourceNote(source: SettingSource): string {
@@ -65,17 +67,45 @@ export function formatSettingSourceNote(source: SettingSource): string {
   }
 }
 
-export function formatSettingResetLabel(reset: Pick<SettingReset, 'targetScope' | 'targetValue' | 'label'>): string {
+export function formatSettingResetLabel(reset: Pick<SettingReset, 'targetScope' | 'targetValue' | 'label' | 'name'>): string {
   if (reset.label) return reset.label;
-  if (reset.targetScope) {
-    const raw = reset.targetValue
+  const action = reset.targetScope
+    ? formatJaSpacing(reset.targetValue
       ? t('pattern.settingRow.resetToScopeWithValue', { scope: reset.targetScope, value: reset.targetValue })
-      : t('pattern.settingRow.resetToScope', { scope: reset.targetScope });
-    return formatJaSpacing(raw);
-  }
-  return reset.targetValue
-    ? t('pattern.settingRow.resetToDefaultWithValue', { value: reset.targetValue })
-    : t('pattern.settingRow.resetToDefault');
+      : t('pattern.settingRow.resetToScope', { scope: reset.targetScope }))
+    : reset.targetValue
+      ? t('pattern.settingRow.resetToDefaultWithValue', { value: reset.targetValue })
+      : t('pattern.settingRow.resetToDefault');
+  return reset.name ? formatJaSpacing(t('pattern.settingRow.resetNamed', { name: reset.name, action })) : action;
+}
+
+/** 範囲の並び（上から）で、scope のすぐ上の範囲。一番上なら null。 */
+export function parentScopeOf<S extends string>(scope: S, scopes: readonly S[]): S | null {
+  const at = scopes.indexOf(scope);
+  return at > 0 ? scopes[at - 1] : null;
+}
+
+/**
+ * 範囲のある設定の ↺ を、どの画面でも同じ決まりで作る（委譲・プラグイン）。
+ *   - その範囲で変えていない（changed が false）なら出さない
+ *   - 上に親の範囲があれば「（親）の値に戻す」= その範囲の上書きを消して親を受け継ぐ。onReset はそう作る
+ *   - 一番上の範囲だけ「既定値に戻す」
+ * parentName は親の範囲の表示名を画面が持っているときに渡す（省くと pattern.scope の名前）。
+ */
+export function scopedReset<S extends string>({ changed, scope, scopes, onReset, parentName, targetValue, disabled, name }: {
+  changed: boolean; scope: S; scopes: readonly S[]; onReset: () => void;
+  parentName?: string; targetValue?: string; disabled?: boolean; name?: string;
+}): SettingReset | undefined {
+  if (!changed) return undefined;
+  const parent = parentScopeOf(scope, scopes);
+  return {
+    onReset,
+    // i18n-dynamic: pattern.scope.
+    ...(parent ? { targetScope: parentName ?? t(`pattern.scope.${parent}`) } : {}),
+    ...(targetValue ? { targetValue } : {}),
+    ...(disabled ? { disabled } : {}),
+    ...(name ? { name } : {}),
+  };
 }
 
 function ResetIcon() {

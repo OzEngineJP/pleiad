@@ -166,18 +166,18 @@ test('Skills: この PC の同名の Skill が覆っていても、アカウン�
   expect(row.querySelector('.cx-sw')).toBeNull();
 });
 
-test('指示: アカウントの範囲では、この PC の上書きを除いた値でスイッチを出し、この PC で直した既定に「既定に戻す」を出さない', async () => {
+test('指示: アカウントの範囲では、この PC の上書きを除いた値でスイッチを出し、↺（既定値に戻す）はアカウントで変えた行だけに出す', async () => {
   band.current = ACCOUNT;
   const base = { ...plyState.items[0], tag: 'default', modified: true };
   const state = { ...plyState, items: [
     // この PC で切に上書き（アカウントの層は入）
-    { ...base, id: 'o', name: '上書きされた決まり', on: false, layer: { account: true, host: true, accountOn: true, from: { on: 'host' } } },
+    { ...base, id: 'o', name: '上書きされた決まり', on: false, layer: { account: true, host: true, accountOn: true, from: { on: 'host' }, changed: { account: false, host: true } } },
     // アカウントも切で、この PC も切（アカウントの層の値は切。重ねた値の逆ではない）
-    { ...base, id: 'p', name: '両方切の決まり', on: false, layer: { account: true, host: true, accountOn: false, from: { on: 'host' } } },
+    { ...base, id: 'p', name: '両方切の決まり', on: false, layer: { account: true, host: true, accountOn: false, from: { on: 'host' }, changed: { account: true, host: false } } },
     // この PC で本文を直した既定（アカウントの層は触っていない）
-    { ...base, id: 'm', name: 'この PC で直した既定', on: true, layer: { account: false, host: true, accountOn: null, from: { on: 'default', body: 'host' } } },
+    { ...base, id: 'm', name: 'この PC で直した既定', on: true, layer: { account: false, host: true, accountOn: null, from: { on: 'default', body: 'host' }, changed: { account: false, host: true } } },
     // アカウントの層が本文を直した既定
-    { ...base, id: 'u', name: 'アカウントで直した既定', on: true, layer: { account: true, host: false, from: { on: 'default', body: 'account' } } },
+    { ...base, id: 'u', name: 'アカウントで直した既定', on: true, layer: { account: true, host: false, from: { on: 'default', body: 'account' }, changed: { account: true, host: false } } },
   ] };
   const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
   const { container } = render(<InstructionsSettings source={source} />);
@@ -191,11 +191,36 @@ test('指示: アカウントの範囲では、この PC の上書きを除い�
   expect(both.className).toContain('off');
   fireEvent.click(both.querySelector('.cx-sw') as HTMLElement);
   await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'p', on: true, scope: 'account' }));
+  // 一番上の範囲なので「既定値に戻す」。この PC だけで変えた行（o・m）には出さない
+  const resetOf = (id: string) => container.querySelector(`[data-id="${id}"] .setting-row-reset`);
+  expect(resetOf('o')).toBeNull();
+  expect(resetOf('m')).toBeNull();
+  expect(resetOf('p')?.getAttribute('aria-label')).toBe('pattern.settingRow.resetNamed');
+  fireEvent.click(resetOf('u') as HTMLElement);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'revert', id: 'u', scope: 'account' }));
+  // 行の中の「既定に戻す」（下の範囲でも既定へ戻していたボタン）は無くした
   for (const id of ['m', 'u']) fireEvent.click(container.querySelector(`[data-id="${id}"] .cx-open`) as HTMLElement);
-  const resets = [...container.querySelectorAll('.cx-peek .btn')].filter(b => b.textContent === 'context.ply.reset');
-  expect(resets).toHaveLength(1);
+  expect([...container.querySelectorAll('.cx-peek .btn')].filter(b => b.textContent === 'context.ply.reset')).toHaveLength(0);
   expect(container.querySelector('[data-id="m"]')?.textContent).toContain('context.ply.badge.default');
   expect(container.querySelector('[data-id="u"]')?.textContent).toContain('context.ply.badge.modified');
+});
+
+test('指示: この PC の範囲では、この PC で変えた行だけに「アカウントの値に戻す」を出し、action revert・scope host で書く', async () => {
+  band.current = HOST;
+  const base = { ...plyState.items[0], tag: 'default', modified: true };
+  const state = { ...plyState, items: [
+    { ...base, id: 'o', name: '上書きされた決まり', on: false, layer: { account: true, host: true, accountOn: true, from: { on: 'host' }, changed: { account: false, host: true } } },
+    { ...base, id: 'u', name: 'アカウントで直した既定', on: true, layer: { account: true, host: false, from: { on: 'default', body: 'account' }, changed: { account: true, host: false } } },
+  ] };
+  const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText('上書きされた決まり');
+  expect(container.querySelector('[data-id="u"] .setting-row-reset')).toBeNull();
+  const reset = container.querySelector('[data-id="o"] .setting-row-reset') as HTMLElement;
+  expect(reset.getAttribute('title')).toBe('pattern.settingRow.resetNamed');
+  fireEvent.click(reset);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'revert', id: 'o', scope: 'host' }));
+  expect((await screen.findByRole('status')).textContent).toContain('context.scope.reverted');
 });
 
 test('指示: アカウントの範囲では書き込みに scope account を付け、この PC だけの custom は畳みの中へ分ける（スイッチを持たない）', async () => {
@@ -404,20 +429,52 @@ test('受け継ぎの表示: フォルダーで変えていない行は「この
   const edited = container.querySelector('[data-key="edited"]') as HTMLElement;
   expect(inherited.textContent).toContain('settings.plugins.fromHost');
   expect(inherited.querySelector('.cbadge.changed')).toBeNull();
-  expect(inherited.querySelector('.rv')).toBeNull();
+  expect(inherited.querySelector('.setting-row-reset')).toBeNull();
   expect(edited.querySelector('.cbadge.changed')).not.toBeNull();
-  fireEvent.click(edited.querySelector('.rv') as HTMLElement);
+  // 戻すは設定の行と同じ ↺（SettingResetButton）。前の文字の ↺ は使わない
+  expect(edited.querySelector('.rv')).toBeNull();
+  fireEvent.click(edited.querySelector('.setting-row-reset') as HTMLElement);
   await waitFor(() => expect(request).toHaveBeenCalledWith('revertDocRows', { kind: 'skill', keys: ['edited'], place: FOLDER }));
   expect(request.mock.calls.filter(c => c[0] === 'revertDocRows')).toHaveLength(1);
 });
 
-test('この PC の範囲では、受け継ぎの印も戻すも出さない', async () => {
+test('この PC の範囲（ファイルの指示・Skill の一番上の段）では、変えた行だけに ↺ を出し、既定の段（place default）を戻す', async () => {
+  for (const scope of [HOST, ACCOUNT]) {
+    band.current = scope;
+    const { source, request } = makeSource({ docMatrix: () => docGrid([docRow('a', { changedHere: true }), docRow('b')]), revertDocRows: () => ({}) });
+    const view = render(<SkillsSettings source={source} />);
+    await screen.findByText('a');
+    expect(view.container.querySelector('[data-key="b"] .setting-row-reset')).toBeNull();
+    expect(view.container.querySelector('[data-key="b"] .cbadge.changed')).toBeNull();
+    fireEvent.click(view.container.querySelector('[data-key="a"] .setting-row-reset') as HTMLElement);
+    await waitFor(() => expect(request).toHaveBeenCalledWith('revertDocRows', { kind: 'skill', keys: ['a'], place: 'default' }));
+    view.unmount();
+  }
+});
+
+test('Skills: この PC の範囲で、アカウントの Skill をこの PC で変えた行だけに「アカウントの値に戻す」を出し、この PC の層の上書きを外す', async () => {
   band.current = HOST;
-  const { source } = makeSource({ docMatrix: () => docGrid([docRow('a', { changedHere: true })]) });
+  const rows = [
+    { name: 'over', description: 'd', source: 'account', on: false, places: 'all', from: { on: 'host', places: 'account' }, layers: { account: { on: true }, host: { on: false } } },
+    { name: 'wide', description: 'd', source: 'account', on: true, places: { folders: ['D:/a'] }, from: { on: 'host', places: 'host' }, layers: { account: { on: true }, host: { on: true } } },
+    { name: 'plain', description: 'd', source: 'account', on: true, places: 'all', from: { on: 'account', places: 'default' }, layers: { account: { on: true }, host: null } },
+    { name: 'mine', description: 'd', source: 'host', on: true, places: 'all', from: { on: 'host', places: 'default' }, layers: { account: null, host: { on: true } } },
+  ];
+  const { source, request } = makeSource({
+    docMatrix: () => docGrid([]),
+    invoke: ({ op }: any) => (op === 'context.pleiadSkills' ? { skills: rows } : 'ok'),
+  });
   const { container } = render(<SkillsSettings source={source} />);
-  await screen.findByText('a');
-  expect(container.querySelector('.cbadge.changed')).toBeNull();
-  expect(container.querySelector('.rv')).toBeNull();
+  await screen.findByText('over');
+  const resetOf = (name: string) => container.querySelector(`.cx-pleiad-skills [data-key="${name}"] .setting-row-reset`) as HTMLElement | null;
+  expect(resetOf('plain')).toBeNull();
+  expect(resetOf('mine')).toBeNull();
+  fireEvent.click(resetOf('over') as HTMLElement);
+  await waitFor(() => expect(request.mock.calls.some(c => c[1]?.op === 'context.setPleiadSkill')).toBe(true));
+  expect(request.mock.calls.find(c => c[1]?.op === 'context.setPleiadSkill')?.[1]?.args).toEqual({ name: 'over', scope: 'host', on: null });
+  fireEvent.click(resetOf('wide') as HTMLElement);
+  await waitFor(() => expect(request.mock.calls.filter(c => c[1]?.op === 'context.setPleiadSkill')).toHaveLength(2));
+  expect(request.mock.calls.filter(c => c[1]?.op === 'context.setPleiadSkill')[1][1].args).toEqual({ name: 'wide', scope: 'host', on: null, places: null });
 });
 
 test('フォルダーが 0 件でも落ちず、どの画面も読み書きしない', async () => {
@@ -465,10 +522,10 @@ test('外部 MCP: 追加は PC 全体の範囲だけ。フォルダーでは変�
   expect(second.container.querySelector('.cx-add')).toBeNull();
   const rows = second.container.querySelector('.cx-list')!.querySelectorAll('.cx-row');
   expect(rows).toHaveLength(2);
-  expect(rows[0].querySelector('.rv')).not.toBeNull();
-  expect(rows[1].querySelector('.rv')).toBeNull();
+  expect(rows[0].querySelector('.setting-row-reset')).not.toBeNull();
+  expect(rows[1].querySelector('.setting-row-reset')).toBeNull();
   expect(rows[1].textContent).toContain('settings.plugins.fromHost');
-  fireEvent.click(rows[0].querySelector('.rv') as HTMLElement);
+  fireEvent.click(rows[0].querySelector('.setting-row-reset') as HTMLElement);
   await waitFor(() => expect(inFolder.request).toHaveBeenCalledWith('setContextSettings', { place: FOLDER, cwd: FOLDER, kind: 'mcp', revertRows: ['one'] }));
 });
 
@@ -508,8 +565,8 @@ test('Hooks: 追加は PC 全体の範囲だけ。フォルダーで変えた行
   expect(second.container.querySelector('.cx-add')).toBeNull();
   const rows = second.container.querySelector('.cx-list')!.querySelectorAll('.cx-row');
   expect(rows).toHaveLength(2);
-  expect(rows[1].querySelector('.rv')).toBeNull();
-  fireEvent.click(rows[0].querySelector('.rv') as HTMLElement);
+  expect(rows[1].querySelector('.setting-row-reset')).toBeNull();
+  fireEvent.click(rows[0].querySelector('.setting-row-reset') as HTMLElement);
   await waitFor(() => expect(inFolder.request).toHaveBeenCalledWith('revertHookRow', { cwd: FOLDER, key: 'h1', revision: 'r1' }));
 });
 
