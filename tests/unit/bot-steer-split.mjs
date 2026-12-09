@@ -250,7 +250,7 @@ export default async function (t) {
         && first.state === 'done' && !first.failure && !first.failedWithBody, JSON.stringify(turnPosts(w)));
     }
 
-    // ---- リアクション: どの投稿にも turn があり、付けたリアクションは同じ会話へ届く
+    // ---- リアクション: どの投稿にも turn があり、付けたリアクションは同じ会話へ届く（人のリアクションは起こして走っているターンへ途中送信するので、積んだまま残る人でない者のもので確かめる）
     {
       const w = world();
       await w.d.turnExtras(w.turn);
@@ -260,8 +260,8 @@ export default async function (t) {
       w.d.onTurnEvent(w.turn, { type: 'text.delta', text: BODY_B });
       await tick();
       const second = turnPosts(w)[1];
-      await w.d.onReacted(first, w.channel, { emoji: '🎉', on: true, by: { kind: 'human' } });
-      await w.d.onReacted(second, w.channel, { emoji: '🎉', on: true, by: { kind: 'human' } });
+      await w.d.onReacted(first, w.channel, { emoji: '🎉', on: true, by: { kind: 'bot', botId: 'b_other' } });
+      await w.d.onReacted(second, w.channel, { emoji: '🎉', on: true, by: { kind: 'bot', botId: 'b_other' } });
       const reactions = (await inboxOf(w, 's1')).filter((i) => i.reaction);
       t.ok('リアクション: 確定した投稿・新しい投稿のどちらに付けても、同じ会話（s1）に届く（どちらの投稿にも turn がある）',
         first.turn?.sessionId === 's1' && second.turn?.sessionId === 's1'

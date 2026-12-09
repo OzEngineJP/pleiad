@@ -1,7 +1,8 @@
 // bot の投稿へのリアクションと、黙って終えたターン。本物のチャンネルのサービスに身代わりの会話・バックエンドをつなぐ。LLM は使わない。
-//   リアクション: 問いかけの投稿に 👍 → その bot が起き、包みに reaction="👍"。付けたのが人でも、ほかの bot・Chats の AI でも同じ（付けた者ごとに 1 回）。
-//                 答えでないリアクション・同じ者の 2 度目・DM での bot・AI のリアクションは起こさず、次に起きたときに渡す。bot 専用の予算は無い。
-//                 外したリアクションは渡さない。自分のリアクションは渡さない。DM の投稿も同じだが、DM では bot のリアクションで起こさない。
+//   リアクション: bot の投稿に人が付けたリアクションは、絵文字や投稿の中身（問いかけか）によらずその bot が起き、包みに reaction="💖"。
+//                 同じ人の同じ投稿への重ね押し・付け外し（短い間）では何度も起こさない。人でない者（ほかの bot・Chats の AI）のリアクションは起こさず、次に渡す。
+//                 休み中の bot・止めたスレッドは起こさず、次に渡す。外したリアクションは起こさず渡さない。自分のリアクションは渡さない。人の投稿へのリアクションは bot へ渡さない。
+//                 届け先の会話が見つからなくて渡せないときは、理由を ID だけでログに残す。
 //   黙る: 文章なし・[[no-reply]] だけ・「（なし）」のような括弧だけの一言で終えたターンは投稿を残さない。本当の返事は消さない。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -9,13 +10,12 @@ import path from 'node:path';
 import { open, sleep } from '../lib/ws-client.mjs';
 import { startServer } from '../lib/server.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
-import { createDispatcher, QUIET_REACTIONS } from '../../core/bots/dispatch.mjs';
+import { createDispatcher, QUIET_REACTIONS, REACTION_WAKE_WINDOW_MS } from '../../core/bots/dispatch.mjs';
 import { isSilentReply, stripSilentMark, SILENT_MARK } from '../../core/bots/silence.mjs';
-import { answerOf, asksQuestion } from '../../core/bots/reactions.mjs';
 import { unrepresentedActivity, vanishedTurnPost } from '../../web/channels/post.mjs';
 
 export const name = 'bot-reactions-silence';
-export const title = 'bot の投稿へのリアクション（問いへの答えは人・bot・AI のどれでも起こす（DM の bot・AI は起こさない）・ほかは次に渡す・付け外しと連打）と、黙って終えたターン（印・括弧だけの一言は投稿しない）';
+export const title = 'bot の投稿への人のリアクション（絵文字・投稿の中身によらず起こす・重ね押しと外しでは起こさない・休み中と止めたスレッドと人でない者は次に渡す・渡せないときは理由をログに残す）と、黙って終えたターン（印・括弧だけの一言は投稿しない）';
 
 const until = async (fn, { ms = 5000, label = '' } = {}) => {
   const end = Date.now() + ms;
@@ -33,60 +33,6 @@ export default async function (t) {
     t.ok('黙ったことを表すだけの文: 空・印・括弧だけの短い一言・省略の記号', silent.every(isSilentReply), JSON.stringify(silent.filter((s) => !isSilentReply(s))));
     t.ok('本当の返事は黙ったことにしない（括弧の外の字・改行・URL・@・長いもの・かぎ括弧・疑問符・絵文字）', spoken.every((s) => !isSilentReply(s)), JSON.stringify(spoken.filter(isSilentReply)));
     t.ok('印は本文から外す（前後の空白も）', stripSilentMark(`了解しました。 ${SILENT_MARK}`) === '了解しました。' && stripSilentMark('a') === 'a');
-    t.ok('答えのリアクション: 承諾と断り（肌の色・異体字・性別の印を外して比べる）。ほかは答えではない',
-      ['👍', '👍🏽', '✅', '✔️', '👌', '🙆‍♂️', '⭕'].every((e) => answerOf(e) === 'yes') && ['👎', '❌', '🙅‍♀️', '🚫'].every((e) => answerOf(e) === 'no')
-      && ['🎉', '😂', '👀', '❤️', ''].every((e) => answerOf(e) === null));
-    t.ok('問いかけの投稿: 疑問符か、問いの言い回しで終わる行',
-      ['main に入れてよいですか？', 'Shall I merge it?', 'main に入れてよいか', 'このまま進めてもいいですか', '方針を 2 つ考えました。\nどちらにしますか。'].every(asksQuestion)
-      && !['マージしました。', 'URL: https://example.com/?a=1', '```\nif (a?.b) run()\n```', '> 入れてよい？\n入れました。', '`a ? b : c` を直しました'].some(asksQuestion));
-    const reactionAskYes = [
-      '今夜出してよければ、この投稿に 👍 をください。',
-      '進めてよければ 👍 を下さい。',
-      '問題なければ 👍 で教えてください。',
-      'この方針でよければ ✅ をお願いします。',
-      'OK なら 👍 を付けて',
-      '不要なら 👎 を押して',
-      '決めたら 👌 で返して',
-      '準備ができたら 👍 でリアクションして',
-      'この方針でよければ 👍🏻 をお願いします。',
-      '問題なければ ✔️ で知らせて',
-      '中止なら 🙅‍♀️ を押して',
-      'React with 👍 to proceed.',
-      'Please react 👍 to approve.',
-      'Give a thumbs up 👍 to merge.',
-      'Respond with 👍 or 👎.',
-      '進めてよければ 👍 を付けると進めます。',
-      '問題なければ 👍 を押せば進めます。',
-      'Reply 👍 to confirm.',
-      '👍 or 👎 to approve',
-    ];
-    const reactionAskNo = [
-      '✅ テスト通過',
-      '✅ テストが通りました。\n❌ 1 件失敗しました。',
-      '👍 ありがとうございます。',
-      '👍',
-      '✅\nお願いします',
-      '✅ バグを見つけて直しました。',
-      '✅ 繰り返して確認しました。',
-      '✅ React build passed.',
-      '```\nよければ 👍 をください\n```',
-      '`よければ 👍 をください`',
-      '> よければ 👍 をください\n了解しました。',
-      '🎉 をください',
-      // 完了報告: 行頭の絵文字の後に普通の文が続くだけ（絵文字が依頼の目的語ではない）
-      '✅ 確認をお願いします',
-      '✅ 修正しました。ご確認ください。',
-      '✅ 対応完了。レビューをお願いします。',
-      '❌ 失敗: 原因を教えてください',
-      '⭕ 対応済み。お知らせください',
-      '✅ マージ済み。リアクション機能を実装しました。',
-      '💯 …リアクションをいただけました',
-      '💯 で完了。確認をお願いします',
-    ];
-    t.ok('問いかけの投稿: 答えの絵文字とリアクション依頼が同じ行にある',
-      reactionAskYes.every(asksQuestion), JSON.stringify(reactionAskYes.filter((s) => !asksQuestion(s))));
-    t.ok('完了の一覧・絵文字だけ・別行・コードや引用の中のリアクション依頼では起こさない',
-      reactionAskNo.every((s) => !asksQuestion(s)), JSON.stringify(reactionAskNo.filter(asksQuestion)));
   }
 
   // ================================================================ 本物のチャンネルのサービスと身代わりの会話
@@ -99,6 +45,7 @@ export default async function (t) {
   const sessions = {};
   const started = [];     // runTurn に渡った { sessionId, prompt }
   const turns = new Map();
+  const clock = { skew: 0 };   // 重ね押しの窓を超えるために、試験が進める
   let d = null;
   const channels = createChannelService({
     dir: path.join(tmp, 'channels'), listBots: async () => BOTS,
@@ -132,7 +79,7 @@ export default async function (t) {
     ensureDmSession: async () => ({ sessionId: 's_dm' }),
   };
   const memory = { turnContext: async () => ({ notes: [], memRev: 0, delivered: [], snapshotDue: false }) };
-  d = createDispatcher({ channels, bots, memory, host });
+  d = createDispatcher({ channels, bots, memory, host, now: () => Date.now() + clock.skew });
   await channels.start();
   await d.start();
 
@@ -159,7 +106,7 @@ export default async function (t) {
     const [question] = await turnPosts(channel.id, root.id);
     t.ok('前提: bot の問いかけがターンの投稿になる', question?.text === '準備ができました。main に入れてよいですか？' && question.state === 'done', JSON.stringify(question));
 
-    // ---- 問いへの人の答え（👍）は bot を起こす
+    // ---- 問いかけの投稿への人の 👍 は bot を起こす
     await channels.react({ channelId: channel.id, postId: question.id, emoji: '👍', on: true }, human);
     const second = await nextStart(1, '👍 で Owl が起きる');
     t.ok('問いかけの投稿に人が 👍 → その bot の同じ会話が起きる', second.sessionId === first.sessionId, second.sessionId);
@@ -172,12 +119,12 @@ export default async function (t) {
     t.ok('リアクションだけで起きて黙ったターンは、消した投稿（「削除された投稿」）も残さない（見せるものができるまで投稿を作らない）',
       (await allTurnPosts(channel.id, root.id)).length === 1, JSON.stringify(await allTurnPosts(channel.id, root.id)));
 
-    // ---- 同じ人の 2 度目の答え・答えでないリアクション・自分のリアクションは起こさない
+    // ---- 同じ人の同じ投稿への続けての別の絵文字（重ね押し）・自分のリアクションは起こさない
     await channels.react({ channelId: channel.id, postId: question.id, emoji: '✅', on: true }, human);
     await channels.react({ channelId: channel.id, postId: question.id, emoji: '🎉', on: true }, human);
     await channels.react({ channelId: channel.id, postId: question.id, emoji: '👀', on: true }, { kind: 'bot', botId: 'b_owl' });
     await quietWait();
-    t.ok('同じ投稿への人の 2 度目の答え（✅）・🎉・自分の 👀 では起きない', started.length === 2, JSON.stringify(started.map((s) => s.sessionId)));
+    t.ok('同じ投稿への人の続けての ✅・🎉 と自分の 👀 では起きない', started.length === 2, JSON.stringify(started.map((s) => s.sessionId)));
     const quiet = (await d.inbox.list({ sessionId: first.sessionId, status: 'pending' })).filter((i) => i.reaction);
     t.ok('起こさないリアクションは次に渡す出来事として待つ（自分のリアクションは積まない）', quiet.length === 2 && quiet.every((i) => i.reaction.quiet)
       && !quiet.some((i) => i.reaction.byKey === 'bot:b_owl'), JSON.stringify(quiet));
@@ -191,23 +138,18 @@ export default async function (t) {
     t.ok('外したリアクションは取り消し、付け直しても 1 件のまま。起きない', started.length === 2 && after.length === 1
       && after[0].reaction.emoji === '✅' && after[0].reaction.quiet, JSON.stringify(after));
 
-    // ---- ほかの bot の 👍 は、人が先に起こした投稿でも起こす（付けた者ごとに 1 回）。待っていた人の ✅ も一緒に渡る
+    // ---- ほかの bot の 👍・✅ は起こさない（人のリアクションだけが起こす）。次に起きたとき（人の @）に、待っていたリアクションがまとめて渡る
     await channels.react({ channelId: channel.id, postId: question.id, emoji: '👍', on: true }, { kind: 'bot', botId: 'b_lynx' });
-    const third = await nextStart(2, 'Lynx の 👍 で Owl が起きる');
-    t.ok('問いかけの投稿にほかの bot が 👍 → 人が先に起こした後でも、その bot の同じ会話が起きる', third.sessionId === first.sessionId
-      && third.prompt.includes('reaction="👍"') && third.prompt.includes('from="🐺 Lynx (bot)"') && third.prompt.includes('reaction="✅"'), third.prompt);
-    await finish(third, ['（なし）']);
-
-    // ---- 同じ bot の 2 度目の答えは起こさない。次に起きたとき（人の @）に、待っていたリアクションがまとめて渡る
     await channels.react({ channelId: channel.id, postId: question.id, emoji: '✅', on: true }, { kind: 'bot', botId: 'b_lynx' });
     await channels.react({ channelId: channel.id, postId: question.id, emoji: '🎉', on: true }, human);
     await channels.react({ channelId: channel.id, postId: question.id, emoji: '🎉', on: false }, human);
     await quietWait();
-    t.ok('同じ bot の 2 度目の答え（✅）では起きない', started.length === 3, JSON.stringify(started.map((s) => s.sessionId)));
+    t.ok('ほかの bot の 👍・✅ では起きず、次に渡す出来事として待つ', started.length === 2
+      && (await d.inbox.list({ sessionId: first.sessionId, status: 'pending' })).filter((i) => i.reaction?.byKey === 'bot:b_lynx' && i.reaction.quiet).length === 2);
     await channels.post({ channelId: channel.id, threadId: root.id, text: '@Owl ついでにタグも' }, human);
-    const fourth = await nextStart(3, '@ で Owl が起きる');
+    const fourth = await nextStart(2, '@ で Owl が起きる');
     t.ok('次に起きたとき、待っていたリアクションが包みで渡る（外した 🎉 は渡らない）', fourth.prompt.includes('reaction="✅"')
-      && fourth.prompt.includes('from="🐺 Lynx (bot)"') && !fourth.prompt.includes('🎉') && fourth.prompt.includes('ついでにタグも'), fourth.prompt);
+      && fourth.prompt.includes('reaction="👍"') && fourth.prompt.includes('from="🐺 Lynx (bot)"') && !fourth.prompt.includes('🎉') && fourth.prompt.includes('ついでにタグも'), fourth.prompt);
     t.ok('渡したリアクションは待ちから外れる', (await d.inbox.list({ sessionId: first.sessionId, status: 'pending' })).length === 0);
 
     // ---- 黙る印・本当の返事
@@ -215,28 +157,42 @@ export default async function (t) {
     const posts3 = await turnPosts(channel.id, root.id);
     t.ok('文章の後ろの印だけを外し、本当の返事は残す', posts3.length === 2 && posts3.at(-1).text === 'タグを付けました。', JSON.stringify(posts3.at(-1)));
     await channels.post({ channelId: channel.id, threadId: root.id, text: '@Owl 確認だけ' }, human);
-    const fifth = await nextStart(4, '@ で Owl が起きる');
+    const fifth = await nextStart(3, '@ で Owl が起きる');
     await finish(fifth, [SILENT_MARK]);
     t.ok('印だけで終えたターンは投稿を残さない', (await turnPosts(channel.id, root.id)).length === 2);
     // 人の @ で起きたターンは「…」を先に出す（作業中が見える）。黙って終えたら取り下げ、「削除された投稿」の行を残さない
     t.ok('人の @ で起きて黙ったターンは、消した投稿（「削除された投稿」）も残さない', (await allTurnPosts(channel.id, root.id)).length === 2, JSON.stringify(await allTurnPosts(channel.id, root.id)));
     await channels.post({ channelId: channel.id, threadId: root.id, text: '@Owl 件数は？' }, human);
-    const sixth = await nextStart(5, '@ で Owl が起きる');
+    const sixth = await nextStart(4, '@ で Owl が起きる');
     await finish(sixth, ['（なし）ではなく、見つかったのは 3 件です']);
     t.ok('括弧で始まっても続きのある返事は消さない', (await turnPosts(channel.id, root.id)).at(-1)?.text === '（なし）ではなく、見つかったのは 3 件です');
     // channels.post で返事を入れた後に「(no reply)」で終えた: 書いた返事だけが残る
     await channels.post({ channelId: channel.id, threadId: root.id, text: '@Owl まとめて' }, human);
-    const seventh = await nextStart(6, '@ で Owl が起きる');
+    const seventh = await nextStart(5, '@ で Owl が起きる');
     await channels.post({ channelId: channel.id, threadId: root.id, text: 'まとめました: 3 件', bySession: seventh.sessionId }, { kind: 'bot', botId: 'b_owl' });
     await finish(seventh, ['(no reply)']);
     t.ok('channels.post で書いた返事の後ろに、黙る一言を足さない', (await turnPosts(channel.id, root.id)).at(-1)?.text === 'まとめました: 3 件', JSON.stringify((await turnPosts(channel.id, root.id)).at(-1)));
 
-    // ---- 問いかけでない投稿への 👍 は起こさない（次に渡す）
+    // ---- 問いかけでない投稿への 💖 でも、人が付ければ bot が起きる（絵文字・投稿の中身で分けない）
     const statement = (await turnPosts(channel.id, root.id)).find((p) => p.text === 'タグを付けました。');
-    await channels.react({ channelId: channel.id, postId: statement.id, emoji: '👍', on: true }, human);
+    const beforeLove = started.length;
+    await channels.react({ channelId: channel.id, postId: statement.id, emoji: '💖', on: true }, human);
+    const loved = await nextStart(beforeLove, '問いかけでない投稿への 💖 で Owl が起きる');
+    t.ok('問いかけでない投稿への人の 💖 で bot が起き、包みに reaction="💖"・付けた人・投稿の書き出しが入る', loved.sessionId === first.sessionId
+      && loved.prompt.includes('reaction="💖"') && loved.prompt.includes(`post="${statement.id}"`) && loved.prompt.includes('from="あなた"') && loved.prompt.includes('タグを付けました。'), loved.prompt);
+    // 重ね押し: 同じ人が同じ投稿へ別の絵文字を足す・付け外しを繰り返しても、起こすのは 1 回だけ。外した操作では起こさない
+    for (const [emoji, on] of [['🎉', true], ['💖', false], ['💖', true], ['💖', false], ['💖', true], ['🎉', false]]) {
+      await channels.react({ channelId: channel.id, postId: statement.id, emoji, on }, human);
+    }
     await quietWait();
-    t.ok('問いかけでない投稿への 👍 は起こさない（次に渡す）', started.length === 7
-      && (await d.inbox.list({ sessionId: first.sessionId, status: 'pending' })).some((i) => i.postId === statement.id && i.reaction?.quiet));
+    t.ok('同じ人の重ね押し・付け外しの繰り返しでは、もう起きない（外した操作でも起きない）', started.length === beforeLove + 1, JSON.stringify(started.map((s2) => s2.sessionId)));
+    await finish(loved, ['（なし）']);
+    // 短い間を過ぎたら、同じ人の次のリアクションはまた起こす
+    clock.skew += REACTION_WAKE_WINDOW_MS + 1000;
+    await channels.react({ channelId: channel.id, postId: statement.id, emoji: '🔥', on: true }, human);
+    const later = await nextStart(beforeLove + 1, '短い間を過ぎた 🔥 で Owl が起きる');
+    t.ok('重ね押しをまとめる短い間を過ぎれば、同じ人のリアクションでまた起きる', later.sessionId === first.sessionId && later.prompt.includes('reaction="🔥"'), later.prompt);
+    await finish(later, ['（なし）']);
 
     // ---- 疑問符の無いリアクション依頼の投稿への 👍 で bot が起きる
     const reqRoot = await channels.post({ channelId: channel.id, text: '@Owl 公開の準備ができたら教えて' }, human);
@@ -267,7 +223,7 @@ export default async function (t) {
     await quietWait();
     t.ok('止めたスレッドの問いへの 👍 では起きない', started.length === stoppedCount);
 
-    // ---- 人でない者（bot・Chats の AI）のリアクションも、人と同じに起こす（bot 専用の予算・使用量では止めない）。前の版が保存した budget が残っていても読まない
+    // ---- 人でない者（bot・Chats の AI）のリアクションでは起こさない（次に渡す。bot 同士が起こし合わない）。人のリアクションで起きたとき一緒に渡る
     const root3 = await channels.post({ channelId: channel.id, text: '@Owl 三つ目' }, human);
     const ninth = await nextStart(started.length, '@ で Owl が起きる');
     await finish(ninth, ['タグを打ってよいですか？']);
@@ -275,20 +231,16 @@ export default async function (t) {
     const systemPosts = async () => (await channels.read({ channelId: channel.id, limit: 100 })).posts.filter((p) => p.author?.kind === 'system').length
       + (await channels.read({ channelId: channel.id, threadId: root3.id, limit: 100 })).posts.filter((p) => p.author?.kind === 'system').length;
     const notices = await systemPosts();
+    const beforeNonHuman = started.length;
     await channels.react({ channelId: channel.id, postId: q3.id, emoji: '👍', on: true }, { kind: 'bot', botId: 'b_lynx' });
-    const tenth = await nextStart(started.length, 'ほかの bot の 👍 で Owl が起きる');
-    t.ok('ほかの bot の 👍 でも起きる（予算で止めない。お知らせも出さない）', tenth.sessionId === ninth.sessionId && tenth.prompt.includes('reaction="👍"') && tenth.prompt.includes('from="🐺 Lynx (bot)"')
-      && (await systemPosts()) === notices, tenth.prompt);
-    await finish(tenth, ['（なし）']);
     await channels.react({ channelId: channel.id, postId: q3.id, emoji: '✅', on: true }, { kind: 'agent', sessionId: 's_chat' });
-    const eleventh = await nextStart(started.length, 'Chats の AI の ✅ で Owl が起きる');
-    t.ok('Chats の AI の ✅ でも起きる（付けた者ごとに 1 回）', eleventh.sessionId === ninth.sessionId && eleventh.prompt.includes('reaction="✅"'), eleventh.prompt);
-    await finish(eleventh, ['（なし）']);
+    await quietWait();
+    t.ok('ほかの bot・Chats の AI のリアクションでは起きない（お知らせも出さない）', started.length === beforeNonHuman && (await systemPosts()) === notices);
     await channels.react({ channelId: channel.id, postId: q3.id, emoji: '👍', on: true }, human);
-    const twelfth = await nextStart(started.length, '人の 👍 で Owl が起きる');
-    t.ok('AI の答えが先に起こした投稿でも人の 👍 はまた起こす', twelfth.sessionId === ninth.sessionId
-      && twelfth.prompt.includes('reaction="👍"') && twelfth.prompt.includes('from="あなた"'), twelfth.prompt);
-    await finish(twelfth, ['（なし）']);
+    const tenth = await nextStart(beforeNonHuman, '人の 👍 で Owl が起きる');
+    t.ok('人の 👍 で起き、待っていた bot・AI のリアクションも一緒に渡る', tenth.sessionId === ninth.sessionId && tenth.prompt.includes('from="あなた"')
+      && tenth.prompt.includes('from="🐺 Lynx (bot)"') && tenth.prompt.includes('reaction="✅"'), tenth.prompt);
+    await finish(tenth, ['（なし）']);
 
     // ---- 起こさないリアクションは会話ごとに上限まで
     const s1 = first.sessionId;
@@ -297,7 +249,37 @@ export default async function (t) {
     }
     t.ok(`起こさずに待たせるリアクションは会話ごとに ${QUIET_REACTIONS} 件まで`, (await d.inbox.list({ sessionId: s1, status: 'pending' })).filter((i) => i.reaction?.quiet).length === QUIET_REACTIONS);
 
-    // ---- DM: bot の問いかけへの 👍 で DM の会話が起きる
+    // ---- 休み中（使用量の上限）の bot は起こさず、次に渡す
+    const root4 = await channels.post({ channelId: channel.id, text: '@Lynx 下調べして' }, human);
+    const lynxRun = await nextStart(started.length, '@ で Lynx が起きる');
+    d.onTurnEvent(lynxRun.turn, { type: 'text.delta', text: '下調べができました。' });
+    d.onTurnEvent(lynxRun.turn, { type: 'text.end' });
+    turns.delete(lynxRun.sessionId);
+    d.onTurnEvent(lynxRun.turn, { type: 'turnResult', outcome: 'limited', error: 'Individual quota reached. Resets in 3h.' });
+    await d.onTurnEnd(lynxRun.turn, { outcome: 'limited', interrupted: { reason: 'limit', resetsAt: Date.now() + 3 * 3600_000 } });
+    await quietWait();
+    const lynxPost = (await turnPosts(channel.id, root4.id)).find((p) => p.text === '下調べができました。');
+    t.ok('前提: Lynx は使用量の上限で休み中', Boolean(lynxPost) && Boolean(d.restingUntil(BOTS[1])), JSON.stringify(lynxPost));
+    const beforeRest = started.length;
+    await channels.react({ channelId: channel.id, postId: lynxPost.id, emoji: '💖', on: true }, human);
+    await quietWait();
+    t.ok('休み中の bot は人のリアクションでも起きず、次に渡す出来事として待つ', started.length === beforeRest
+      && (await d.inbox.list({ sessionId: lynxRun.sessionId, status: 'pending' })).some((i) => i.postId === lynxPost.id && i.reaction?.emoji === '💖' && i.reaction.quiet));
+
+    // ---- 届け先の会話が見つからないリアクションは、理由と ID だけをログに残す（本文・個人の情報は書かない）
+    {
+      const logged = [];
+      const original = console.error;
+      console.error = (...a) => { logged.push(a.map(String).join(' ')); };
+      try {
+        await d.onReacted({ id: 'p_orphan_post', channelId: channel.id, threadId: 'p_no_such_thread', author: { kind: 'bot', botId: 'b_owl' }, text: 'SECRET-BODY', reactions: {} },
+          await channels.get({ channelId: channel.id }), { emoji: '💖', on: true, by: { kind: 'human' } });
+      } finally { console.error = original; }
+      const line = logged.find((l) => l.includes('p_orphan_post'));
+      t.ok('届け先の会話が見つからないリアクションは、理由と ID をログに残す（本文は書かない）', Boolean(line) && line.includes('reaction') && /no[- ]?session|not found|missing/i.test(line) && !line.includes('SECRET-BODY'), JSON.stringify(logged));
+    }
+
+    // ---- DM: bot の問いかけへの人の 🙆 で DM の会話が起きる
     const dm = await channels.createDm({ bot: BOTS[0] });
     BOTS[0].dmChannelId = dm.id;
     sessions.s_dm = { bot: { botId: 'b_owl', kind: 'dm', channelId: dm.id, threadId: null, memRev: 0, snapshotDue: false, delivered: [], postCursor: null } };
@@ -439,9 +421,9 @@ export default async function (t) {
       const doneThenDeleted = { ...spoke, deletedAt: Date.now(), text: '' };
       t.ok('書き終えた bot の投稿を後から消したもの（state が残る）は、隠さない', !vanishedTurnPost(doneThenDeleted));
 
-      // ---- inbox を通らないターン（委譲通知など）でも、pending な quiet リアクションを相乗りで渡す
+      // ---- inbox を通らないターン（委譲通知など）でも、pending な quiet リアクション（人でない者のもの）を相乗りで渡す
       const [noticeTargetPost] = await turnPosts(channel.id, thRoot.id);
-      await channels.react({ channelId: channel.id, postId: noticeTargetPost.id, emoji: '👍', on: true }, human);
+      await channels.react({ channelId: channel.id, postId: noticeTargetPost.id, emoji: '👍', on: true }, { kind: 'bot', botId: 'b_lynx' });
       const quietBefore = await until(async () => {
         const list = (await d.inbox.list({ sessionId: sid, status: 'pending' })).filter((i) => i.postId === noticeTargetPost.id && i.reaction?.quiet);
         return list.length ? list : null;
@@ -453,7 +435,7 @@ export default async function (t) {
         const extra = await d.turnExtras(turn);
         return { turn, extra };
       };
-      const hasThumb = (notes) => notes.some((n) => n.includes('reaction="👍"') && n.includes(`post="${noticeTargetPost.id}"`) && n.includes('from="あなた"'));
+      const hasThumb = (notes) => notes.some((n) => n.includes('reaction="👍"') && n.includes(`post="${noticeTargetPost.id}"`));
 
       // 失敗（渡った合図の前）→ delivering から pending に戻る
       const failedInternal = await startInternal();
@@ -496,11 +478,11 @@ export default async function (t) {
       await finish({ turn: afterSent.turn, sessionId: sid }, [SILENT_MARK]);
 
       // delivering 中に外されたリアクションは、ターン失敗で pending に戻った後、次のターンで渡さずに片付く
-      await channels.react({ channelId: channel.id, postId: noticeTargetPost.id, emoji: '🎉', on: true }, human);
+      await channels.react({ channelId: channel.id, postId: noticeTargetPost.id, emoji: '🎉', on: true }, { kind: 'bot', botId: 'b_lynx' });
       await until(async () => (await d.inbox.list({ sessionId: sid, status: 'pending' })).some((i) => i.reaction?.emoji === '🎉'), { label: 'party reaction queued' });
       const partyTurn = await startInternal();
       t.ok('別の quiet リアクション（🎉）も相乗りする', partyTurn.extra.notes.some((n) => n.includes('reaction="🎉"')));
-      await channels.react({ channelId: channel.id, postId: noticeTargetPost.id, emoji: '🎉', on: false }, human);
+      await channels.react({ channelId: channel.id, postId: noticeTargetPost.id, emoji: '🎉', on: false }, { kind: 'bot', botId: 'b_lynx' });
       turns.delete(sid);
       await d.onTurnEnd(partyTurn.turn, { outcome: 'error' });
       const afterUnreact = await startInternal();
