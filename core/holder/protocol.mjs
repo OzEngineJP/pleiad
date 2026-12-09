@@ -11,7 +11,8 @@
 //   ack     { id, seq }  アプリのループで処理し終えた最後の行               overflow{ id, reason: 'record' | 'line', first?, bytes? }（記録から落ちた分・長すぎて捨てた行）
 //   mark    { id, name, seq? } / unmark { id, name }  印（seq の既定は次の行）  attached{ id, ...<子の状態>, from }（attach の答え。この後に控えの渡し直し・記録の続き・exit が続く）
 //   label   { id, label }  札を置き直す（不透明な JSON）                    detached{ id?, children: [<子の状態>] }（detach の答え。この時点で転送は止まっている）
-//   replay  { id, from, to, reqId }  記録の一部を読み直す                   replay  { id, reqId, lines: [[seq, line]], done, first?, last?, truncated? }
+//   replay  { id, from, to, reqId, maxBytes? }  記録の一部を読み直す        replay  { id, reqId, lines: [[seq, line]], done, first?, last?, truncated? }
+//           （maxBytes = 1 回の答えの量の目安。超えたら途中で done にする。少なくとも 1 行は返す。古い保持役は読み捨てて全部返す）
 //   detach  { id? }  手を離す（id 無しは全部）                              bye     { reason: 'replaced' | 'closing' }
 //   release { id }  終わった子の記録を捨てる / shutdown {}  子を木ごと止めて終わる
 //   bye     { reason }
@@ -37,8 +38,20 @@ export const DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MAX_FRAME_BYTES = 64 * 1024 * 1024;
 export const HELLO_MAX_BYTES = 64 * 1024;
 export const DEFAULT_HELLO_TIMEOUT_MS = 5000;
-/** 子ごとの記録の上限（超えたら古い行から捨てて truncated） */
+/**
+ * 子ごとの記録のうち、メモリに置く分の上限。逃がし場所（spoolDir）が無ければ、これが記録の上限（超えたら古い行から捨てて truncated）。
+ * 逃がし場所があれば、超えた分は古い行からファイルへ逃がし、記録の上限は DEFAULT_MAX_SPOOL_BYTES になる
+ */
 export const DEFAULT_MAX_RECORD_BYTES = 32 * 1024 * 1024;
+/**
+ * 逃がし場所があるときの、子ごとの記録（メモリとファイルの合計）の上限。付け直しは実行中のターンの印から後を全部読み直すので、
+ * 長い・出力の多いターン（Claude の stream-json は部分出力を含む）でも欠けない大きさにする。超えたら古い行から捨てて truncated
+ */
+export const DEFAULT_MAX_SPOOL_BYTES = 1024 * 1024 * 1024;
+/** 逃がす先のファイル 1 つの大きさの目安。中の行が全部捨てられたファイルから消す（終わらない子の記録がディスクに溜まり続けないように） */
+export const DEFAULT_SPOOL_SEGMENT_BYTES = 16 * 1024 * 1024;
+/** サーバーが付け直しで記録を読み直すとき、1 回の replay で受け取る量の目安（全部を 1 つの答えで受けると、記録の大きさだけメモリに載る） */
+export const REPLAY_PAGE_BYTES = 8 * 1024 * 1024;
 /** 親へ流す途中の、書いたまま溜まっている量の上限。超えたら drain まで記録から送らない（親が読まなくても保持役のメモリは増えない） */
 export const DEFAULT_HIGH_WATER_BYTES = 4 * 1024 * 1024;
 /** 子が 1 つも生きておらず、親が 10 分つながっていなければ終わる（design.md §4.2） */
@@ -68,6 +81,14 @@ export function holderPipeName(dataDir, { protocol = HOLDER_PROTOCOL, platform =
  */
 export function holderFilePath(root, dataDir, { protocol = HOLDER_PROTOCOL, platform, user } = {}) {
   return path.join(root, 'run', `holder-${holderKey(dataDir, { platform, user })}-v${protocol}.json`);
+}
+
+/**
+ * 保持役が記録を逃がすフォルダー（実行場所の run\。名前と秘密のファイルと同じ場所・同じキー）。中身はその保持役だけが使い、
+ * 次に待ち受けた保持役が前の残りを消す
+ */
+export function holderSpoolDir(root, dataDir, { protocol = HOLDER_PROTOCOL, platform, user } = {}) {
+  return path.join(root, 'run', `holder-${holderKey(dataDir, { platform, user })}-v${protocol}.spool`);
 }
 
 /** 保持役の起動口（core/holder/main.mjs）の環境変数 */

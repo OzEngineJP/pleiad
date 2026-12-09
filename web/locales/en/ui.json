@@ -3979,6 +3979,10 @@
     "updated": "Updated to Pleiad {{version}}",
     "promptReady": "Pleiad {{target}} is ready to install",
     "promptAvailable": "Pleiad {{target}} is available",
+    "stopsTurns_one": "{{count}} running conversation can't carry over an update. You can update after it finishes",
+    "stopsTurns_other": "{{count}} running conversations can't carry over an update. You can update after they finish",
+    "stopsTruncated_one": "{{count}} running conversation can't carry over an update because its long turn outgrew the record limit. You can update after the turn ends",
+    "stopsTruncated_other": "{{count}} running conversations can't carry over an update because their long turns outgrew the record limit. You can update after the turns end",
     "notesFailed": "Couldn't load the release notes.",
     "restartedForUpdate": "The update disconnected voice calls, computer use, and viewers. Reconnect if needed."
   },

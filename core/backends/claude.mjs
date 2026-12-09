@@ -42,7 +42,7 @@ import { createTurnTracker, createInputQueue, createInputCloser, createHostCalls
 import { COMPUTER_CALL_TIMEOUT_SEC, COMPUTER_SERVER, computerPrompt, isComputerTool } from "./computer-delivery.mjs";
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { promptHash } from "../turn-card.mjs";
-import { ADOPT_TURN_MARK } from "../adopt.mjs";
+import { ADOPT_TURN_MARK, replayLines } from "../adopt.mjs";
 import { createHeldCli, heldPlan, cliVersion } from "./claude-held.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
 import { SHELL_SERVER, CALL_TIMEOUT_MS } from "../shell-bridge.mjs";
@@ -1145,10 +1145,11 @@ export const backend = {
     const backendCard = () => ({ held: true, costBase, flag: flag ? path.basename(flag.file) : null, envFile: envFile ? path.basename(envFile.file) : null, mcpFile: mcpFile ? path.basename(mcpFile.file) : null,
       ...(ownDir ? { connectorsMode: OWN_DIR } : {}),
       steers: pendingSteers.map(p => ({ id: p.id, uuid: p.uuid, hash: p.hash, sawResult: p.sawResult })), pushed: tracker.pending });
-    // 札を保持役の子に置く口（server の touchCard が、札の中身が変わるたびに呼ぶ）。最初の 1 回は子を起こした直後・付け直した直後に置く
+    // 札を保持役の子に置く口（server の touchCard が、札の中身が変わるたびに呼ぶ）。最初の 1 回は子を起こした直後・付け直した直後に置く。
+    // intact は、付け直しに要る記録が保持役の上限で欠けていないか（server の更新の前の知らせと更新の門が見る。docs/specs/host.md「記録の欠け」）
     const bindHolder = () => {
       if (!control || !held?.source) return;
-      control.holder = { label: card => held.source.client.label(held.id, card) };
+      control.holder = { label: card => held.source.client.label(held.id, card), intact: () => held.intact() };
       control.backendCard = backendCard;
       control.touch?.();
     };
@@ -1389,7 +1390,7 @@ export const backend = {
     // 付け直し: 印から ack まで（旧サーバーが処理し終えた分）を読み直し、実行中のスナップショット・途中送信の控え・裏の作業・使用量を作る。
     // 読み直しの失敗は投げる（server の adoptTurn が restart の中断にする）
     if (adopt) {
-      if (acked >= mark) for (const [, line] of await adopt.source.replay(mark, acked)) {
+      if (acked >= mark) for await (const [, line] of replayLines(adopt.source, mark, acked)) {
         const m = parseLine(line);
         if (m && !SDK_CONSUMED.has(m.type)) await handle(m, true);
       }

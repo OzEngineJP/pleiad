@@ -179,6 +179,7 @@ export function wireConversation() {
     syncRunState: app.syncRunState,
     get syncWorkEntry() { return app.syncWorkEntry; },
     get taskIndex() { return app.taskIndex; },
+    get updatesUi() { return app.updatesUi; },
     get worktreeTurnsChanged() { return app.worktreeTurnsChanged; },
   });
   ({
