@@ -168,12 +168,12 @@ jobs:
         run: npm run test:web
       - if: matrix.part == 'ui'
         run: node tests/browser/react-stage1-drafts.mjs
-      # 速さの比べの自分の shard を測って保存する（判定はしない）。α では測れなくても公開は止めない（判定の release-ui-perf が、足りない shard を警告にする）
+      # 速さの比べの自分の shard を測って保存する（判定はしない）。α でも測定の印が欠ければ release-ui-perf が止まる（速さの判定だけは警告にする）
       - name: Measure UI performance (shard)
         id: compare-web-shard
         if: matrix.part == 'compare'
         continue-on-error: ${{ startsWith(env.RELEASE_TAG, 'alpha-') }}
-        run: npm run compare:web -- --shard ${{ matrix.shard }}
+        run: node scripts/compare-react-perf.mjs --shard ${{ matrix.shard }}
       - name: Upload UI measurements (shard)
         if: always() && matrix.part == 'compare'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -182,7 +182,7 @@ jobs:
           path: temporary/react-perf/comparison/*.json
   # 速さの比べ（compare:web）の判定。release-tests の 3 つの shard が測った block を集め、1 本で測ったときと同じ判定をする（scripts/compare-react-perf.mjs --judge）。
   # 測らないので Linux の小さな runner で足りる（npm ci も要らない）。試験の束が落ちても判定は出す（どこが遅いかを残す）。
-  # α では警告にとどめる（落ちても公開は止めない）。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md「α 版」）
+  # α では速さの判定の失敗は警告にとどめるが、測定の欠けは止める。β・正式版は今までどおり落ちたら止める（docs/desktop-releases.md「α 版」）
   release-ui-perf:
     needs: [source, ci-gate, release-tests]
     if: ${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.decision != 'reuse' && (github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main') }}
@@ -219,7 +219,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.16"
-      # 1 つも上がっていなくても、ここでは止めない（判定が「shard が足りない」と落ち、α では警告にする）
+      # 1 つも上がっていなくても、ここでは止めない。次の確認で測定の欠けを（α でも）はっきり落とす
       - name: Collect the shard measurements
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -227,15 +227,17 @@ jobs:
           pattern: release-react-ui-shard-*
           merge-multiple: true
           path: temporary/react-perf/comparison
+      - name: Check shard measurements are complete
+        run: node scripts/compare-react-perf.mjs --check-shards
       - name: Compare UI performance
         id: compare-web
         continue-on-error: ${{ startsWith(env.RELEASE_TAG, 'alpha-') }}
-        run: npm run compare:web -- --judge
+        run: node scripts/compare-react-perf.mjs --judge
       - name: Report UI performance excess as a warning (alpha)
         if: always() && steps.compare-web.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')
         run: |
           echo "::warning title=compare:web exceeded (alpha, not blocking)::compare:web failed for $RELEASE_TAG. Alpha releases only warn; see the release-react-ui-measurements artifact."
-          printf '### compare:web exceeded (alpha: warning only)\n\n%s: the UI performance comparison exceeded its limits or a shard was not measured. Alpha does not block publishing. Details: comparison.json in the release-react-ui-measurements artifact.\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          printf '### compare:web exceeded (alpha: warning only)\n\n%s: the UI performance comparison exceeded its limits. Alpha does not block publishing. Details: comparison.json in the release-react-ui-measurements artifact.\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload UI measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
