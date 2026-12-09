@@ -1127,6 +1127,7 @@ const SUITES = [
   './unit/server-agent-account-restart.mjs',
   './unit/antigravity-accounts.mjs',
   './unit/antigravity-refusal-hang.mjs',
+  './unit/antigravity-instruction-resend.mjs',
   './unit/antigravity-account-login.mjs',
   './unit/antigravity-logout.mjs',
   './unit/claude-accounts.mjs',
