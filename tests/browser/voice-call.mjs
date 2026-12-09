@@ -124,6 +124,11 @@ const shot = async (page, name) => {
 let lastPage = null;
 // 読み上げ中でも聞いている（話して止める。いつも入っている）ので、読み上げ中は speaking-live。この試験では speaking として扱う
 const msOf = async (page, scope) => { const v = await page.locator(`${scope} .vc-micwrap`).first().getAttribute('data-ms'); return v === 'speaking-live' ? 'speaking' : v; };
+// 700px 以下は頭の通話ボタンが隠れ、入力欄にも無い（2026-12-09）。上の ⋮ のメニューの［通話を始める］から始める（一覧に載る前の新しい会話でも ⋮ は出る）
+async function startCallFromMenu(page) {
+  await page.locator('#sessionMore').click();
+  await page.getByRole('menuitem', { name: '通話を始める' }).click();
+}
 async function until(fn, label, ms = 30000) {
   const end = Date.now() + ms;
   let last;
@@ -297,7 +302,10 @@ try {
     const { page, context } = await newPage(scenario === 'steer' ? { on: scenarioBrowser, width: 360, height: 760, scheme: 'dark', beeps: true } : { on: scenarioBrowser, beeps: true });
     await page.evaluate(() => document.getElementById('newSession').click());
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
-    await page.locator(CHAT_CALL).click();
+    if (scenario === 'steer') {
+      check(!(await page.locator(CHAT_CALL).isVisible()) && await page.locator('#sessionMore').isVisible(), '360 幅の新しい会話（一覧に載る前）: 頭の通話ボタンは隠れ、⋮ は出る（通話の入口）');
+      await startCallFromMenu(page);
+    } else await page.locator(CHAT_CALL).click();
     const rows = page.locator('#thread .mw:not(.vc-live) .m.user');
     const label = (i) => rows.nth(i).locator('.outbox-status').innerText().catch(() => '');
     if (scenario === 'steer') {
@@ -454,7 +462,7 @@ try {
     // 続けて 2 回: 同じ行が「続けて 2 回」に更新され、手がかりと［設定を開く］が付く。通話を終えたら消える（360・ダーク）
     failAll(500);
     const { page, context } = await newPage({ on: browserFar, width: 360, height: 760, scheme: 'dark' });
-    await page.locator(CHAT_CALL).click();
+    await startCallFromMenu(page);
     await until(async () => await page.locator('#thread .vc-ghost').count(), 'first miss', 30000);
     await until(async () => (await page.locator('#thread .vc-ghost').count()) === 0, 'first miss folded', 20000);
     await until(async () => /続けて 2 回/.test(await ghostText(page)), 'second miss', 30000);
@@ -651,8 +659,17 @@ try {
   // ===== 360・動きを減らす =====
   {
     const { page, context } = await newPage({ width: 360, height: 760, reduced: true });
-    await page.evaluate(() => document.querySelector('.vc-call')?.click());
+    // スマホ幅: 頭の通話ボタンは隠れ、入力欄にも通話のボタンは無い。上の ⋮ のメニューの［通話を始める］から始める（⋮ は会話を開いているときに出る）
+    const { sessionId: narrowId } = await admin.cmd('newSession', { backend: 'fake', cwd: scratch });
+    await page.evaluate((id) => { location.hash = `#pleiad/chats/${id}`; }, narrowId);
+    await page.locator('#sessionMore').waitFor({ state: 'visible' });
+    check(!(await page.locator(CHAT_CALL).isVisible()) && (await page.locator('#composer .vc-pillcall, #composer .vc-call').count()) === 0, '360 幅: 頭の通話ボタンは隠れ、入力欄に通話のボタンは無い');
+    await page.locator('#sessionMore').click();
+    await page.getByRole('menuitem', { name: '通話を始める' }).click();
     await until(async () => (await msOf(page, '#composer')) === 'listening', 'narrow listening');
+    await page.locator('#sessionMore').click();
+    check(await page.getByRole('menuitem', { name: /^通話を終える/ }).isVisible(), '通話中の ⋮ のメニューは［通話を終える（経過時間）］');
+    await page.keyboard.press('Escape');
     check(await page.locator('#composer .vc-micwrap').isVisible() && await page.locator('#composer .vc-spk').isVisible(), '360 幅でも入力欄にマイクとスピーカー');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
     check(!overflow, '360 幅で横にはみ出さない');
@@ -666,7 +683,7 @@ try {
   // ===== 360・ダーク（動きあり）と 1280 ダークの Chats =====
   {
     const { page, context } = await newPage({ width: 360, height: 760, scheme: 'dark' });
-    await page.evaluate(() => document.querySelector('.vc-call')?.click());
+    await startCallFromMenu(page);
     await until(async () => (await msOf(page, '#composer')) === 'hearing', 'dark hearing', 30000);
     await until(async () => (await page.locator('#thread .vc-live .lw').count()) > 0, 'dark live words', 20000);
     await shot(page, 'chat-hearing-360-dark');

@@ -3028,7 +3028,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
    頭の行は置かない。左上に ≡、右上に ⋮（スレッドは ✕ も）を履歴の上に浮かせる。頭そのものに下地は敷かない（2026-12-09 に紙の色から透明への階調を
    やめた。帯が残って本文が上まで届かなかった）。履歴の字と重なっても読めるよう、≡・⋮・✕ と題の下の行（⇄ ホスト名など）だけを
    「最新へ」と同じ浮く面（--surface-float・影・丸。web/conversation-nav.css）に載せる。影を 64px で切らないよう頭の overflow は見せる。
-   題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ（通話は丸い入力欄の右端にも出す）。通話中の札（.vc-call.on）は頭に残す。
+   題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ（丸い入力欄の右端の通話は 2026-12-09 に外した）。通話中の札（.vc-call.on）は頭に残す。
    頭の z-index は 1 のまま。ログの中の札（コードの写し・投稿の操作・最新へ・地図など）の z-index は .log-frame の isolation
    （web/conversation-nav.css）に閉じるので、いくつでも頭の下に描かれる。1 より上げると、会話を覆う設定のページ（.settings-view、z-index:1）の上に出る */
 @media (max-width:700px){
@@ -3056,10 +3056,10 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .cbox[data-pill]:has(> .crow > :is(.abort,.resume):not([hidden])) :is(#prompt,#thPrompt,#chFeedPrompt){--pill-pr:calc(96px - 88px * var(--pill-t))}
   .cbox[data-pill] :is(#prompt,#thPrompt,#chFeedPrompt)[data-empty=true]::before{left:var(--pill-pl);right:var(--pill-pr);top:calc(13px - 4px * var(--pill-t))}
   .cbox[data-pill=closed] :is(#prompt,#thPrompt,#chFeedPrompt){min-height:52px}
-  /* チップの行は箱の下端に重ねる。丸の間は ＋・中断・再開・通話だけが押せる（ほかは字の欄を押したことにする） */
+  /* チップの行は箱の下端に重ねる。丸の間は ＋・中断・再開だけが押せる（ほかは字の欄を押したことにする） */
   .cbox[data-pill] > .crow{position:absolute;left:4px;right:4px;bottom:4px;height:var(--hit);z-index:1}
   .cbox[data-pill=closed] > .crow{pointer-events:none}
-  .cbox[data-pill=closed] > .crow > :is(.attach-plus,.abort,.resume),.cbox[data-pill=closed] .vc-pillcall{pointer-events:auto}
+  .cbox[data-pill=closed] > .crow > :is(.attach-plus,.abort,.resume){pointer-events:auto}
   /* 丸のままの再開は、480px 以下と同じく 44px の箱に印だけを置く（「保留中の N 件を送って再開」は右端の 2 つぶんの余白に収まらず、
      字の欄に重なる。名前は title・aria-label に残り、広げると言葉が出る）。送信の ▾ も丸の間は場所を取らない
      （481px 以上では ▾ の幅だけ中断・再開が左へずれて、字の欄に重なる） */
@@ -3068,11 +3068,9 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .cbox[data-pill=closed] > .crow > .resume:is(:hover,:active){background:var(--surface-2)}
   .cbox[data-pill=closed] > .crow > .resume svg.i{width:var(--icon);height:var(--icon)}
   .cbox[data-pill=closed] > .crow > .resume span{display:none}
-  /* 広がるとチップは 6px 下から浮かび、通話は消えて送信が出る */
+  /* 広がるとチップは 6px 下から浮かび、送信が出る */
   .cbox[data-pill] > .crow > :is(.chip,.draft-saved,.send-more){opacity:var(--pill-t);transform:translateY(calc(6px - 6px * var(--pill-t)))}
   .cbox[data-pill] > .crow > .send{opacity:var(--pill-t);transform:scale(calc(.6 + .4 * var(--pill-t)))}
   .cbox[data-pill] .recall-open{opacity:var(--pill-t)}
-  .cbox[data-pill] .vc-pillcall:not([hidden]){display:grid;place-items:center;position:absolute;right:0;bottom:0;width:var(--hit);height:var(--hit);
-    opacity:calc(1 - var(--pill-t));transform:scale(calc(1 - .4 * var(--pill-t)))}
-  .cbox[data-pill=closed]:not(.pill-moving) > .crow > :is(.chip,.draft-saved,.send,.send-more),.cbox[data-pill=closed]:not(.pill-moving) .recall-open,.cbox[data-pill=open]:not(.pill-moving) .vc-pillcall{visibility:hidden}
+  .cbox[data-pill=closed]:not(.pill-moving) > .crow > :is(.chip,.draft-saved,.send,.send-more),.cbox[data-pill=closed]:not(.pill-moving) .recall-open{visibility:hidden}
 }

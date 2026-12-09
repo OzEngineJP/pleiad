@@ -222,6 +222,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
       const mine = ++seq;
       denied = null;
       starting = true;
+      startedAt = 0;   // 前の通話の始まりを、つないでいる間の時間に使わない
       refresh();
       try {
         // AudioContext は通話の開始時に作って resume しておく（最初の音で作ると遅れる・ブロックされる）

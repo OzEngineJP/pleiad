@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react';
 import { DEFAULTS, type normalizeVoiceSettings } from '../../../../core/voice/settings.mjs';
+import { shellPassesVoice } from '../../../remote-shell.mjs';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
+import { Button } from '../../components/Button';
+import { DelayedWait } from '../../components/DelayedWait';
 import { Input } from '../../components/Input';
 import { DatabaseSelect as Select } from '../../components/WorkspaceDatabaseControls';
 import { SettingRow } from '../../patterns/SettingRow';
@@ -20,17 +23,27 @@ const modelFields = [
 
 export function VoiceSettings({ source, t }: { source: ReturnType<typeof createDeviceSettings>['voice']; t: Translate }) {
   const [message, setMessage] = useState('');
+  const [retrying, setRetrying] = useState(false);
   const busy = useRef(false);
   const { value, refresh } = useDeviceSettingsPage(source, async () => {
     const [result, keys] = await Promise.all([
-      source.read().then(status => ({ status, error: '' }), error => ({ status: null, error: error.message as string })),
+      source.read().then(status => ({ status, error: '' }), error => ({ status: null, error: String(error?.message || error) })),
       source.listKeys().catch(() => null),
     ]);
     return { ...result, keys };
   }, source.unavailable === undefined);
   if (source.unavailable !== undefined) return <p className="mp-note">{source.unavailable}</p>;
-  const status = value?.status;
+  // 通話の音声を運べない古いモバイルのアプリ。PC 側の設定では直らないので、どこを直すかを先頭に出す（web/remote-shell.mjs）
+  const appUpdate = shellPassesVoice() ? null : <p className="mp-note">{t('voice.settings.appUpdate')}</p>;
+  const waiting = <DelayedWait label={t('pending.loading')}><span className="history-line" aria-hidden="true" /></DelayedWait>;
+  // 読めるまでは待ちの動きだけ出す（空のページにしない）
+  if (value === undefined) return <>{appUpdate}{waiting}</>;
+  const status = value.status;
   const settings: Settings | undefined = status?.settings;
+  async function retry() {
+    setRetrying(true);
+    try { await refresh(); } finally { setRetrying(false); }
+  }
   async function save(patch: VoicePatch) {
     if (busy.current) return;
     busy.current = true;
@@ -40,7 +53,8 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
   }
 
   return <>
-    {settings && value && <>
+    {appUpdate}
+    {settings && <>
       <OpenRouterSettings source={source} t={t} keys={value.keys} voice={status} refresh={refresh} onMessage={setMessage} />
       <section className="nf-section"><div className="nf-card">
         <SettingRow className="nf-row" label={t('voice.settings.models.language')}>
@@ -62,6 +76,8 @@ export function VoiceSettings({ source, t }: { source: ReturnType<typeof createD
         </SettingRow>)}
       </div></section>
     </>}
-    <p className="mp-state vc-status" role="status">{value?.error ? t('voice.settings.loadFailed', { error: value.error }) : message}</p>
+    <p className="mp-state vc-status" role="status">{settings ? message : t('voice.settings.loadFailed', { error: value.error || t('app.noReply') })}</p>
+    {/* 読めなかったときは、その場でやり直せるようにする（空のページのまま残さない） */}
+    {!settings && (retrying ? waiting : <div role="alert"><Button className="btn" onClick={() => void retry()}>{t('pending.retry')}</Button></div>)}
   </>;
 }

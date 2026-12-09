@@ -18,6 +18,8 @@ export const MIC_OFF_PATHS = [
   'M9 9v2a3 3 0 0 0 5 2.2M15 10V6a3 3 0 0 0-5.6-1.5',
   'M5 11a7 7 0 0 0 11 5.7M19 11a7 7 0 0 1-.6 2.8M12 18v3',
 ];
+/** 通話の受話器。頭の行の通話ボタン（VoiceControls.tsx）と ⋮ の［通話を始める］（web/conversation-usage.mjs の conversationIcon('call')）で同じ形にする */
+export const PHONE_PATH = 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z';
 
 /** 「聞き取れなかった」の行頭の印（斜線のマイク。送られた発言ではないと分かる） */
 export function micOffMark(label) {

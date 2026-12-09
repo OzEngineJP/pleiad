@@ -12,13 +12,22 @@ const preserveFocus = keepFocus as unknown as (root: HTMLElement, wanted: string
 
 export function useDeviceSettingsPage<T>(source: Source, load: () => Promise<T>, enabled = true) {
   const revision = useRef(0);
+  // 開いている間の区切り。閉じた・source が替わった後に届いた結果は出さない
+  const epoch = useRef(0);
+  // まだ何も出していないうちは、後から読み直しが始まっていても、届いた結果を出す。
+  // 出来事（Plus の状態など）が読み終わるより速く続くと、どの結果も古い扱いで捨てられ、ページが空のまま残るため
+  const shown = useRef(false);
   const [value, setValue] = useState<T>();
   const reload = useRef(load);
   reload.current = load;
   const refresh = useRef(async () => {
     const at = ++revision.current;
+    const era = epoch.current;
     const next = await reload.current();
-    if (at === revision.current) setValue(next);
+    if (era === epoch.current && (at === revision.current || !shown.current)) {
+      shown.current = true;
+      setValue(next);
+    }
   }).current;
   useEffect(() => {
     if (!enabled) return;
@@ -26,7 +35,7 @@ export function useDeviceSettingsPage<T>(source: Source, load: () => Promise<T>,
     const unsubscribe = source.onChange(event => {
       if ('read' in source || !event || ['apiKeysChanged', 'plusStatus'].includes(event.type)) void refresh();
     });
-    return () => { revision.current++; unsubscribe(); };
+    return () => { epoch.current++; revision.current++; unsubscribe(); };
   }, [source, enabled, refresh]);
   return { value, refresh };
 }

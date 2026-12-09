@@ -2,7 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import type { SurfaceRoot } from '../components/MessageOverlays';
 import type { ReactNode } from 'react';
-import { MIC_OFF_PATHS } from '../../voice/view.mjs';
+import { MIC_OFF_PATHS, PHONE_PATH } from '../../voice/view.mjs';
 
 type Slot = {
   header: HTMLElement;
@@ -40,8 +40,6 @@ function Microphone({ muted }: { muted: boolean }) {
   return <Icon>{muted ? MIC_OFF_PATHS.map(d => <path key={d} d={d} />) : <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>}</Icon>;
 }
 
-const PHONE_PATH = 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z';
-
 export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actions, labels: Labels) {
   const makeSlot = () => {
     const element = slot.header.ownerDocument.createElement('div');
@@ -66,10 +64,7 @@ export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actio
         <span className="vc-tm">{on ? time : ''}</span>
       </Button>, header)}
       {createPortal(<>
-        {/* スマホの丸い入力欄の右端の通話（web/composer/pill.mjs。広がると送信に替わる）。通話中は頭の行の時間の札で切る */}
-        <Button className="btn btn-icon vc-pillcall" hidden={callHidden || on} title={callLabel} aria-label={callLabel} onClick={actions.call}>
-          <Icon><path d={PHONE_PATH} /></Icon>
-        </Button>
+        {/* 入力欄に通話を始めるボタンは置かない（2026-12-09 に丸い入力欄から外した）。始めるのは頭の行の通話か ⋮ のメニュー */}
         <Button className="vc-btn vc-spk vc-callonly" aria-pressed={speakerMuted} aria-label={speakerLabel} title={speakerLabel} onClick={actions.speaker}><Speaker muted={speakerMuted} /></Button>
         <span className="vc-micwrap vc-callonly" data-ms={micState}>
           <Button className="vc-btn vc-mic" aria-pressed={micPressed} aria-label={micLabel} title={micLabel} onClick={actions.mic}>

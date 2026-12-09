@@ -190,7 +190,9 @@ export function createConversationPanels(dependencies) {
   function paintMoreEntry() {
     // ToDo の未確認の変更（AI が変えた項目）も、狭い画面では ⋮ の点で知らせる（web/session-todo.mjs）
     const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (repository.git?.dirty ?? 0) > 0 || dependencies.sessionTodo.hasUnseen());
-    updateHeaderEntry('more', { changed });
+    // 「…」は一覧に載っている会話だけ（脇の行の「…」と同じメニュー）。700px 以下は新しい会話でも出す。通話の入口が ⋮ だけのため（2026-12-09）
+    const listed = state.sessions.some(x => x.id === state.current);
+    updateHeaderEntry('more', { hidden: !listed && !narrowView.matches, changed });
   }
 
   async function refreshContextInfo({ force = false } = {}) {
@@ -283,25 +285,30 @@ export function createConversationPanels(dependencies) {
     paint(); sheet.open();
   }
 
+  /** s が無い（一覧に載る前の新しい会話。700px 以下だけ開く）ときは、会話に依らない項目（通話・ブラウザー・使用量）だけ */
   function openConversationMenu(s, r) {
     const used = dependencies.headerUsage.currentPercent();
-    const supported = capsOf(s.backend).compact;
+    const supported = Boolean(s && capsOf(s.backend).compact);
     // 700px 以下は頭の行に題・検索・右の欄の入口が無い。題（押すと変えられる。✦ も）をメニューの頭に、検索を先頭に置く
     const phone = dependencies.narrowView?.matches;
+    // 通話: 700px 以下は頭の通話ボタンが隠れ、入力欄にも無い（2026-12-09）。ボタンが出るとき（web/voice の menuItem が返すとき）だけ、同じ名前と動きの項目にする
+    const call = phone ? dependencies.callEntry?.() ?? null : null;
     const items = conversationMenuItems({
-      search: phone && { label: t('nav.toc.search'), onClick: () => dependencies.toc?.open($('sessionMore')) },
+      phone: Boolean(phone),
+      search: phone && Boolean(s) && { label: t('nav.toc.search'), onClick: () => dependencies.toc?.open($('sessionMore')) },
       todo: Boolean(state.current) && dependencies.sessionTodo.sessionId() === state.current && { label: dependencies.sessionTodo.label(), hint: dependencies.sessionTodo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => dependencies.sessionTodo.open() },
+      call,
       plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
       git: Boolean(state.current && repository.git) && { label: repository.git.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
       browser: browserEntry?.available() && { label: chromeLink === 'connected' || chromeWindows.has(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
       usage: { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => dependencies.headerUsage.open($('sessionMore')) },
-      compact: { label: t('compaction.short'), disabled: !supported,
+      compact: Boolean(s) && { label: t('compaction.short'), disabled: !supported,
         note: supported ? '' : t('compaction.agentManaged', { agent: labelOf(s.backend) }),
         hint: contextMetrics(conversationContext()).percent == null ? null : () => menuMeter(contextMetrics(conversationContext()).percent), onClick: openCompactionSheet },
       // 作業場所の面にコピーが無いため、この入口を残す。
-      copy: { label: t('session.menu.copyCwd'), onClick: () => dependencies.copy(s.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')) },
+      copy: Boolean(s) && { label: t('session.menu.copyCwd'), onClick: () => dependencies.copy(s.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')) },
     });
-    showMenu(r.right, r.bottom + 4, items, phone ? dependencies.menuTitle?.() ?? null : null, { alignRight: true });
+    showMenu(r.right, r.bottom + 4, items, phone && s ? dependencies.menuTitle?.() ?? null : null, { alignRight: true });
   }
 
   function browserEvent(ev) {
