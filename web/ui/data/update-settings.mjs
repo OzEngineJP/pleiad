@@ -13,6 +13,7 @@ import { t } from '../../i18n.mjs';
  * desktop?: { update?: (action: string, value?: string | Preferences) => Promise<State>, onUpdate?: (listen: (state: State) => void) => (() => void) },
  * remote?: boolean,
  * releaseInfoUrl?: URL | string,
+ * fullReleaseInfoUrl?: URL | string,
  * open: () => void,
  * lock: (applying: boolean) => void,
  * hasUpdate: (available: boolean) => void,
@@ -20,7 +21,7 @@ import { t } from '../../i18n.mjs';
  * presentNotices: (value: import('../conversation-support/UpdateNotices').UpdateNoticesProps) => void,
  * }} options
  */
-export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', open, lock, hasUpdate, focusSettings, presentNotices }) {
+export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', fullReleaseInfoUrl, open, lock, hasUpdate, focusSettings, presentNotices }) {
   const store = createStore(() => ({
     info: /** @type {ReleaseInfo | null} */ (null),
     state: /** @type {State | null} */ (null),
@@ -119,9 +120,25 @@ export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl =
       }
     }
   })();
+  let fullNotesPromise = null;
+  /** 設定を開いたときだけ、全部のリリースノートを読み替える。起動で読む小さい一覧が取れていれば、失敗しても画面はそのまま使える */
+  function loadFullNotes() {
+    if (!fullReleaseInfoUrl || disposed) return Promise.resolve();
+    fullNotesPromise ??= (async () => {
+      try {
+        const response = await fetch(fullReleaseInfoUrl, { signal: stopped.signal });
+        if (!response.ok) throw new Error(t('updates.notesFailed'));
+        const info = await response.json();
+        if (!disposed) store.setState({ info });
+      } catch {
+        fullNotesPromise = null;
+      }
+    })();
+    return fullNotesPromise;
+  }
   let displayedNotes = 0;
   return {
-    getSnapshot: store.getState, subscribe: store.subscribe, action,
+    getSnapshot: store.getState, subscribe: store.subscribe, action, loadFullNotes,
     get applying() { return isApplying(); },
     get remote() { return remote && !desktop?.update; },
     get desktop() { return Boolean(desktop?.update); },
