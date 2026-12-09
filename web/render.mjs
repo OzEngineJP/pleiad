@@ -529,7 +529,7 @@ function updateWhen(card) {
  *        at・startedAt: 始まりの時刻（サーバーの時計か ISO）/ endAt: 終わりの時刻
  *        lazyInput: input が頭だけのときの { sessionId, id, sig, size?, change? }（web/tool-input-lazy.mjs の lazyInputOf）。
  *          行は頭だけの input で描き、開かれたら全文を取って開いた中身を描き直す。change は行の右端の量をサーバーが全文から数えたもの
- *        deferInput: 閉じたカードの中身（入力の面・差分/コマンドの詳細・端末）を、行を開くまで描かない（子の会話のモーダル。見た目は変わらない）
+ *        deferInput: 閉じたカードの中身（入力の面・差分/コマンドの詳細・端末）を、行を開くまで描かない（履歴の行は主の会話も子の会話のモーダルも。見た目は変わらない）
  * @returns {HTMLElement}
  */
 export function renderToolCall(name, input, opts) {
@@ -642,7 +642,7 @@ function buildToolCall(name, input, opts) {
     }
     selectPane(card, card.toolSelected ?? "main");
   };
-  // 閉じたカードがたくさん並ぶ筋（o.deferInput。子の会話のモーダル）は、カードの中身（入力の面・差分/コマンドの詳細・端末）を開いたときに描く。
+  // 閉じたカードがたくさん並ぶ筋（o.deferInput。履歴の行は主の会話・子の会話のモーダルとも）は、カードの中身（入力の面・差分/コマンドの詳細・端末）を開いたときに描く。
   // 入力の JSON とコマンドの色分け（codeBlock）は、150 件のツール行では開く時間の 3 割ほどを占める。閉じた中身は見えないので、
   // 閉じている間に渡されたものは最後の 1 つだけ覚え、開いたらその内容で 1 度だけ描く（見た目・中身は今までと同じ）
   let paintInputNow = null, paintDetailNow = null, paintTerminalNow = null;
