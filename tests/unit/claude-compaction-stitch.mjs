@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
-import { stitchCompactions } from '../../core/backends/claude-transcript.mjs';
+import { stitchCompactions, hydrateSlim } from '../../core/backends/claude-transcript.mjs';
 import { backend } from '../../core/backends/claude.mjs';
 import { mergeMessages } from '../../core/conversations.mjs';
 
@@ -99,4 +99,32 @@ export default async function (t) {
   const based = { nativeId: 'n2', base: 1, messages: [{ uuid: 'host', role: 'user', text: 'kept' }, { ...prefixed('c'), uuid: 'claude:n2:c' }] };
   mergeMessages(based, [row('b'), row('c')], 'claude');
   t.ok('引き継ぎの前の区間（base）は動かさない', based.messages[0].uuid === 'host' && based.messages.map(m => m.uuid).join() === 'host,claude:n2:b,claude:n2:c');
+
+  // 蒸留した行の読み直し: まとめて読み、選び直しでは覚えた行を読み直さない
+  const hdir = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-hydrate-'));
+  try {
+    const file = path.join(hdir, 'h.jsonl');
+    const lines = Array.from({ length: 40 }, (_, i) => JSON.stringify({ uuid: `r${i}`, type: 'assistant', message: { role: 'assistant', content: `body ${i}` } }));
+    await fs.writeFile(file, lines.join('\n') + '\n');
+    const index = new Map();
+    let offset = 0;
+    const slimRows = lines.map((line, i) => {
+      const slim = { role: 'assistant', content: 'slim' };
+      index.set(slim, { offset, len: Buffer.byteLength(line) });
+      offset += Buffer.byteLength(line) + 1;
+      return { uuid: `r${i}`, message: slim };
+    });
+    let opens = 0, reads = 0;
+    const io = { open: async (f, mode) => { opens++; const h = await fs.open(f, mode); return { read: (...a) => { reads++; return h.read(...a); }, close: () => h.close() }; } };
+    const done = new WeakMap();
+    const first = await hydrateSlim(io, file, slimRows, index, done);
+    t.ok('蒸留した行を本物の message に戻す（まとめて読んでも順と中身は同じ）', first > 0 && reads === 40 && slimRows.every((m, i) => m.message.content === `body ${i}`));
+    const again = slimRows.map(m => ({ uuid: m.uuid, message: [...index.keys()][+m.uuid.slice(1)] }));
+    const second = await hydrateSlim(io, file, again, index, done);
+    t.ok('選び直しでは覚えた行を読み直さない（ファイルを開きもしない）', second === first && reads === 40 && opens === 1 && again.every((m, i) => m.message.content === `body ${i}`));
+    const swapped = [{ uuid: 'other', message: [...index.keys()][0] }];
+    t.ok('別の行に差し替わっていたら -1（呼び出し側は読み直す）', await hydrateSlim(io, file, swapped, index, new WeakMap()) === -1);
+  } finally {
+    await fs.rm(hdir, { recursive: true, force: true });
+  }
 }
