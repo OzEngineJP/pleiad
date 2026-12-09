@@ -438,8 +438,10 @@ export const contextOps = [
   defineOp({
     id: 'context.setPlyInstructions', summary: 'agent:ops.context.setPlyInstructions.summary', risk: 'guarded',
     input: z.object({
-      action: z.enum(['save', 'toggle', 'toggleAgent', 'delete', 'reset', 'order', 'places']).describe(D('setPlyInstructions', 'action')),
+      action: z.enum(['save', 'toggle', 'toggleAgent', 'delete', 'reset', 'order', 'places', 'move']).describe(D('setPlyInstructions', 'action')),
       scope: scopeArg.optional().describe(D('setPlyInstructions', 'scope')),
+      to: scopeArg.optional().describe(D('setPlyInstructions', 'to')),
+      leaveAccount: z.boolean().optional().describe(D('setPlyInstructions', 'leaveAccount')),
       places: placesArg.nullable().optional().describe(D('setPlyInstructions', 'places')),
       id: z.string().max(100).optional().describe(D('setPlyInstructions', 'id')),
       name: z.string().max(200).optional().describe(D('setPlyInstructions', 'name')),
@@ -453,6 +455,7 @@ export const contextOps = [
     }),
     approvalWords: 'context',
     confirm: async (ctx, { reason: _r, ...action }) => {
+      if (action.action === 'move' && byAgent(ctx)) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.humanOnlyMove'));
       const before = await ctx.context.plyInstructionItems(action.scope);
       let after = null;
       try { after = await ctx.context.previewPlyInstructions(action); } catch { after = null; }
@@ -461,7 +464,10 @@ export const contextOps = [
     },
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'set-instructions'] } },
     legacyCommand: 'setPlyInstructions',
-    handler: (ctx, { reason: _r, ...action }) => run(ctx, () => ctx.context.setPlyInstructions(action, ctx.actor)),
+    handler: (ctx, { reason: _r, ...action }) => {
+      if (action.action === 'move' && byAgent(ctx)) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.humanOnlyMove'));
+      return run(ctx, () => ctx.context.setPlyInstructions(action, ctx.actor));
+    },
   }),
   defineOp({
     id: 'context.pleiadSkills', summary: 'agent:ops.context.pleiadSkills.summary', risk: 'read',

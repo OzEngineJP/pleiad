@@ -170,6 +170,11 @@
       "account": "Account",
       "workspace": "Workspace"
     },
+    "scopeTitle": {
+      "account": "{{name}} · Account",
+      "host": "{{name}} · This PC",
+      "folder": "{{name}} · Folder"
+    },
     "plugins": {
       "noFolder": "There is no folder to set up",
       "fromHost": "This PC's setting",
@@ -184,7 +189,10 @@
       "moveDownShort": "Down",
       "close": "Close",
             "accountReach": "This is account scope, so Plus sync also reaches agents on your other PCs",
-      "hostOnlyInstruction": "This instruction only exists on this PC. Switch it in the This PC scope",
+      "hostOnlyFold": "This PC only ({{n}})",
+      "moveToAccount": "Move to account",
+      "moveToAccountAria": "Move {{name}} to your account",
+      "moveToHostAria": "Keep {{name}} on this PC only",
       "accountUnsupported": "External MCP and Hooks are configured for this PC and folders",
       "hostOverrideOn": "Turned on for this PC",
       "hostOverrideOff": "Turned off for this PC",

@@ -176,6 +176,12 @@ export default async function (t) {
     t.ok('人は承認なし（scope は省けば この PC）', insHuman.ok && d6.log.writes.at(-1)[1] === 'host');
     const insBad = await call(human, 'context.setPlyInstructions', { action: 'toggle', id: 'todos', on: true, scope: 'cloud' }, d6);
     t.ok('層の名前が違えば断る', insBad.ok === false);
+    // 層のあいだで移す（move）は人の画面だけ。AI からは承認の札も出さずに断る
+    const moveAi = await call(ask, 'context.setPlyInstructions', { action: 'move', id: 'u-abc123', to: 'account', scope: 'host' }, d6);
+    const writesBefore = d6.log.writes.length;
+    t.ok('指示の移動は AI からは断る（承認の札を出さない・書かない）', moveAi.ok === false && !moveAi.pending && d6.log.writes.length === writesBefore, JSON.stringify(moveAi));
+    const moveHuman = await call(human, 'context.setPlyInstructions', { action: 'move', id: 'u-abc123', to: 'account', scope: 'host' }, d6);
+    t.ok('指示の移動は人なら承認なしで書く（action move のまま渡る）', moveHuman.ok === true && d6.log.writes.at(-1)[2] === 'move', JSON.stringify(moveHuman));
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

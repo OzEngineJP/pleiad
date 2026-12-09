@@ -131,7 +131,7 @@ interface ScopedHeadingProps {
   /** ページ全体で選んだ範囲を分け合うときの組。無ければこの項目だけの範囲 */
   pages?: ScopePages;
   /** 範囲を分け合う項目が 2 つ以上あるページの帯の題（分類の名前）。無ければ帯はこの項目の見出し */
-  pageTitle?: ReactNode;
+  pageTitle?: ReactNode | ((current: { scope: SettingScope }) => ReactNode);
   /** 帯の右に出すもの（フォルダーの範囲の「変更 n 件・戻す」など）。帯を出す項目のものだけが使われる */
   bandActions?: (current: { scope: SettingScope; folder?: string }) => ReactNode;
   /** 項目の ID と、ページの中の並び（帯は、本文が範囲を読む最初の項目に出す） */
@@ -182,9 +182,11 @@ export function ScopedSection({ scopes, source, folders, title, icon, heading, p
   const context = useMemo(() => ({ value, claim }), [value, claim]);
   const slot = useContext(BandSlotContext);
   const showBand = claimedHere && holder;
+  // 帯の題は範囲ごとに変えられる（bandActions と同じく、範囲を受け取る関数でも渡せる）
+  const bandTitle = typeof pageTitle === 'function' ? pageTitle({ scope }) : pageTitle;
   const band = showBand
     ? <ScopeHeaderBar className="settings-scope-band" scopes={scopes} scope={scope} onScopeChange={next => choose({ scope: next })}
-      title={pageTitle ?? title} icon={pageTitle ? undefined : icon}
+      title={bandTitle ?? title} icon={bandTitle ? undefined : icon}
       folders={folders.folders} selectedFolderId={folder}
       onSelectFolder={next => choose({ folderId: next })}
       onAddFolderPath={path => { folders.add(path); choose({ folderId: path }); }}
@@ -198,7 +200,7 @@ export function ScopedSection({ scopes, source, folders, title, icon, heading, p
   const placed = slot === undefined ? band : band && slot ? createPortal(band, slot) : null;
   return <ScopeContext.Provider value={context}>
     {placed}
-    {showBand ? pageTitle && heading : heading}
+    {showBand ? bandTitle && heading : heading}
     {children}
   </ScopeContext.Provider>;
 }

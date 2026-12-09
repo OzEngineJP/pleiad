@@ -24,6 +24,10 @@ const IN_FOLDER = { scope: 'folder' as const, folder: FOLDER };
 const NO_FOLDER = { scope: 'folder' as const };
 
 beforeEach(() => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  }
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
 });
@@ -194,7 +198,7 @@ test('指示: アカウントの範囲では、この PC の上書きを除い�
   expect(container.querySelector('[data-id="u"]')?.textContent).toContain('context.ply.badge.modified');
 });
 
-test('指示: アカウントの範囲では書き込みに scope account を付け、この PC だけの custom は非活性で出す', async () => {
+test('指示: アカウントの範囲では書き込みに scope account を付け、この PC だけの custom は畳みの中へ分ける（スイッチを持たない）', async () => {
   band.current = ACCOUNT;
   const state = { ...plyState, items: [
     { ...plyState.items[0], id: 'a', name: 'アカウントの決まり', layer: { account: true, host: false } },
@@ -203,19 +207,139 @@ test('指示: アカウントの範囲では書き込みに scope account を付
   const { source, request } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
   const { container } = render(<InstructionsSettings source={source} />);
   await screen.findByText('アカウントの決まり');
-  const hostRow = container.querySelector('[data-id="h"]') as HTMLElement;
+  // アカウントの行は主の一覧、この PC だけの行は閉じた畳みの中（主の一覧の並べ替えにも入らない）
+  const fold = container.querySelector('details.cx-fold.cx-host-only') as HTMLDetailsElement;
+  expect(fold.open).toBe(false);
+  expect(fold.querySelector('summary')?.textContent).toBe('settings.plugins.hostOnlyFold');
+  const hostRow = fold.querySelector('[data-id="h"]') as HTMLElement;
   expect(hostRow.textContent).toContain('この PC だけの決まり');
-  expect(hostRow.textContent).toContain('pattern.scope.host');
-  const hostSwitch = hostRow.querySelector('.cx-sw') as HTMLElement;
-  expect(hostSwitch.getAttribute('aria-disabled')).toBe('true');
-  expect(hostSwitch.getAttribute('data-tip')).toBe('settings.plugins.hostOnlyInstruction');
-  expect([...hostRow.querySelectorAll('.tmove .tbtn')].every(b => (b as HTMLButtonElement).disabled)).toBe(true);
-  fireEvent.click(hostSwitch);
-  expect(request.mock.calls.some(c => c[0] === 'setPlyInstructions' && c[1]?.id === 'h')).toBe(false);
-  fireEvent.click(hostRow.querySelector('.cx-open') as HTMLElement);
-  expect(hostRow.parentElement?.textContent).not.toContain('context.ply.edit');
+  expect(container.querySelectorAll('.cx-list > .cx-item [data-id="h"]')).toHaveLength(0);
+  expect(hostRow.querySelector('.cx-sw')).toBeNull();
+  expect(hostRow.querySelector('.tmove')).toBeNull();
+  // アカウントの範囲ではアカウントの印を重ねない
+  expect(container.querySelector('[data-id="a"]')?.textContent).not.toContain('pattern.scope.account');
+  expect(container.querySelector('[data-id="a"] .tmove .tbtn')).not.toBeNull();
   fireEvent.click(container.querySelector('[data-id="a"] .cx-sw') as HTMLElement);
   await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'toggle', id: 'a', on: false, scope: 'account' }));
+  expect(request.mock.calls.some(c => c[0] === 'setPlyInstructions' && c[1]?.id === 'h')).toBe(false);
+});
+
+test('指示: アカウントの範囲で、この PC だけの指示が無ければ畳みを出さない', async () => {
+  band.current = ACCOUNT;
+  const state = { ...plyState, items: [{ ...plyState.items[0], layer: { account: true, host: false } }] };
+  const { source } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]) });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText('共通の決まり');
+  expect(container.querySelector('.cx-host-only')).toBeNull();
+});
+
+test('指示: 「アカウントに移す」は action move・to account で書き、移しているあいだは押し直せず、文言は変えない', async () => {
+  band.current = ACCOUNT;
+  const before = { ...plyState, items: [
+    { ...plyState.items[0], id: 'a', name: 'アカウントの決まり', layer: { account: true, host: false } },
+    { ...plyState.items[0], id: 'h', name: 'この PC だけの決まり', layer: { account: false, host: true } },
+    { ...plyState.items[0], id: 'k', name: 'もう一つの決まり', layer: { account: false, host: true } },
+  ] };
+  const after = { ...before, items: before.items.map(i => (i.id === 'h' ? { ...i, layer: { account: true, host: false } } : i)) };
+  let release: (v: unknown) => void = () => {};
+  const pending = new Promise(resolve => { release = resolve; });
+  const { source, request } = makeSource({
+    plyInstructions: () => before, docMatrix: () => docGrid([]),
+    setPlyInstructions: () => pending,
+  });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText('アカウントの決まり');
+  const fold = container.querySelector('details.cx-host-only') as HTMLDetailsElement;
+  fold.open = true;
+  const buttons = () => [...fold.querySelectorAll('button')].filter(b => b.textContent === 'settings.plugins.moveToAccount') as HTMLButtonElement[];
+  expect(buttons()).toHaveLength(2);
+  expect(buttons()[0].getAttribute('aria-label')).toBe('settings.plugins.moveToAccountAria');
+  fireEvent.click(buttons()[0]);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'move', id: 'h', to: 'account', scope: 'account' }));
+  // 待っているあいだ: 押した要素の中で回る印だけが増え、文言は同じ。どの移すボタンも押し直せない
+  await waitFor(() => expect(buttons()[0].getAttribute('aria-busy')).toBe('true'));
+  expect(buttons()[0].querySelector('.run')).not.toBeNull();
+  expect(buttons()[0].textContent).toBe('settings.plugins.moveToAccount');
+  expect(buttons().every(b => b.disabled)).toBe(true);
+  fireEvent.click(buttons()[0]);
+  fireEvent.click(buttons()[1]);
+  expect(request.mock.calls.filter(c => c[0] === 'setPlyInstructions')).toHaveLength(1);
+  release(after);
+  // 移し終えたら畳みの外（アカウントの一覧）へ出て、着いた印（sk-arrive）が付く
+  await waitFor(() => expect(container.querySelector('.cx-host-only [data-id="h"]')).toBeNull());
+  expect(container.querySelector('.cx-list > .cx-item.sk-arrive [data-id="h"]')).not.toBeNull();
+});
+
+test('指示: 畳みを開いたかどうかは、移したあいだも画面を開いているあいだ覚えている', async () => {
+  band.current = ACCOUNT;
+  const state = { ...plyState, items: [
+    { ...plyState.items[0], id: 'a', layer: { account: true, host: false } },
+    { ...plyState.items[0], id: 'h', name: 'この PC だけの決まり', layer: { account: false, host: true } },
+    { ...plyState.items[0], id: 'k', name: 'もう一つの決まり', layer: { account: false, host: true } },
+  ] };
+  const after = { ...state, items: state.items.map(i => (i.id === 'h' ? { ...i, layer: { account: true, host: false } } : i)) };
+  const { source } = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => after });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText('この PC だけの決まり', { selector: '.nm' }).catch(() => null);
+  const fold = () => container.querySelector('details.cx-host-only') as HTMLDetailsElement;
+  await waitFor(() => expect(fold()).not.toBeNull());
+  expect(fold().open).toBe(false);
+  fold().open = true;
+  fireEvent(fold(), new Event('toggle'));
+  const first = [...fold().querySelectorAll('button')].find(b => b.textContent === 'settings.plugins.moveToAccount') as HTMLElement;
+  fireEvent.click(first);
+  await waitFor(() => expect(container.querySelector('.cx-host-only [data-id="h"]')).toBeNull());
+  expect(fold().open).toBe(true);
+  expect(fold().querySelector('summary')?.textContent).toBe('settings.plugins.hostOnlyFold');
+});
+
+test('指示: 「この PC だけにする」は確認の窓を出し、確かめたら leaveAccount を付けて書く（取り消しでは書かない）', async () => {
+  band.current = ACCOUNT;
+  const before = { ...plyState, items: [{ ...plyState.items[0], id: 'u-1', name: 'アカウントの決まり', tag: 'custom' as const, layer: { account: true, host: false } }] };
+  const after = { ...before, items: [{ ...before.items[0], layer: { account: false, host: true } }] };
+  const { source, request } = makeSource({ plyInstructions: () => before, docMatrix: () => docGrid([]), setPlyInstructions: () => after });
+  const { container } = render(<InstructionsSettings source={source} />);
+  await screen.findByText('アカウントの決まり');
+  fireEvent.click(container.querySelector('[data-id="u-1"] .cx-open') as HTMLElement);
+  const leave = await waitFor(() => screen.getByLabelText('settings.plugins.moveToHostAria'));
+  fireEvent.click(leave);
+  // 窓が出るだけで、まだ書かない
+  const dialog = await waitFor(() => document.querySelector('.confirm-dialog') as HTMLElement);
+  expect(dialog.textContent).toContain('secrets.leave.title');
+  expect(request.mock.calls.some(c => c[0] === 'setPlyInstructions')).toBe(false);
+  fireEvent.click(dialog.querySelector('button[type="submit"]') as HTMLElement);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyInstructions', { action: 'move', id: 'u-1', to: 'host', leaveAccount: true, scope: 'account' }));
+  await waitFor(() => expect(document.querySelector('.confirm-dialog')).toBeNull());
+});
+
+test('指示: この PC の範囲の custom は「アカウントに移す」を出し、フォルダーの範囲には移す操作が無い', async () => {
+  const state = { ...plyState, items: [
+    { ...plyState.items[0], id: 'u-h', name: 'この PC の決まり', tag: 'custom' as const, layer: { account: false, host: true } },
+    { ...plyState.items[0], id: 'u-a', name: 'アカウントの決まり', tag: 'custom' as const, layer: { account: true, host: false } },
+  ] };
+  band.current = HOST;
+  const host = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]), setPlyInstructions: () => state });
+  const hostView = render(<InstructionsSettings source={host.source} />);
+  await screen.findByText('この PC の決まり');
+  expect(hostView.container.querySelector('.cx-host-only')).toBeNull();
+  // アカウントの層にもある行には、この PC の範囲でも移す操作を出さない
+  fireEvent.click(hostView.container.querySelector('[data-id="u-a"] .cx-open') as HTMLElement);
+  expect(hostView.container.querySelectorAll('[aria-label="settings.plugins.moveToAccountAria"]')).toHaveLength(0);
+  fireEvent.click(hostView.container.querySelector('[data-id="u-h"] .cx-open') as HTMLElement);
+  const peek = (hostView.container.querySelector('[data-id="u-h"]') as HTMLElement).parentElement!.querySelector('.cx-peek') as HTMLElement;
+  expect([...peek.querySelectorAll('.btn')].map(b => b.textContent)).toEqual(['context.ply.edit', 'settings.plugins.moveToAccount', 'context.ply.delete']);
+  fireEvent.click(peek.querySelector('[aria-label="settings.plugins.moveToAccountAria"]') as HTMLElement);
+  await waitFor(() => expect(host.request).toHaveBeenCalledWith('setPlyInstructions', { action: 'move', id: 'u-h', to: 'account', scope: 'host' }));
+  hostView.unmount();
+
+  band.current = IN_FOLDER;
+  const folder = makeSource({ plyInstructions: () => state, docMatrix: () => docGrid([]) });
+  const folderView = render(<InstructionsSettings source={folder.source} />);
+  await screen.findByText('この PC の決まり');
+  expect(folderView.container.querySelector('.cx-host-only')).toBeNull();
+  fireEvent.click(folderView.container.querySelector('[data-id="u-h"] .cx-open') as HTMLElement);
+  expect(folderView.container.textContent).not.toContain('settings.plugins.moveToAccount');
+  expect(folderView.container.textContent).not.toContain('secrets.leave.confirm');
 });
 
 test('指示: この PC だけの custom は、この PC の範囲ではそのまま切り替えられる', async () => {

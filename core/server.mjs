@@ -115,7 +115,7 @@ import { claudeSdkVersion } from './claude-sdk.mjs';
 import { scanContext, skillList } from './context-scan.mjs';
 import { createSkillRuns } from './skills-progressive.mjs';
 import { acceptsPlyContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
-import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, normalizeAccountInstructions, normalizePlyInstructions, migrateRetiredDefaultInstructionsFile, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
+import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePlyInstructions, migrateRetiredDefaultInstructionsFile, screenState as plyInstructionsScreen, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
 import { createLayerFiles } from './pleiad-account.mjs';
 import { createPleiadSkills, skillsItem } from './pleiad-skills.mjs';
 import { DEFAULT_OWNERS, ROOT_KINDS, containsPath, normalizeKind, pathKey, pruneInherited, resolveConfig, scanDirectory, setKindValue } from './context-settings.mjs';
@@ -2397,6 +2397,10 @@ const effectivePlyInstructions = () => layerInstructions(plyInstructionsCache, a
 const plyInstructionsState = () => plyInstructionsScreen(effectivePlyInstructions(), currentLocale(), { routing: routingSettingsCache.enabled });
 /** 1 つの変更を、どちらの層へ入れるか決める（action.scope: account / host（既定））。保存はしない。重ねた後の並びも返す */
 function planPlyInstructions(action) {
+  if (action?.action === 'move') {
+    const moved = moveInstruction(plyInstructionsCache, accountInstructionsCache, { id: action.id, to: action.to, leaveAccount: action.leaveAccount });
+    return { scope: 'move', ...moved, effective: layerInstructions(moved.host, moved.account) };
+  }
   const { scope = 'host', ...rest } = action ?? {};
   if (scope === 'account') {
     const account = changeAccountInstructions(accountInstructionsCache, rest, currentLocale());
@@ -8152,7 +8156,29 @@ const opsContext = {
   setPlyInstructions: async (action, actor) => {
     await loadAccountInstructions();
     const { scope: _scope, ...rest } = action ?? {};
-    if (action?.scope === 'account') {
+    if (action?.action === 'move') {
+      // 層のあいだで移す。受け取る側に先に書き、そのあとで元を外す（途中で止まっても指示が消えない。重なった間は同じ id が 2 つの層にあるだけ）
+      const args = { id: action.id, to: action.to, leaveAccount: action.leaveAccount };
+      const wrap = (fn) => { try { return fn(); } catch (e) { throw e?.code ? new OpError(e.code, e.message) : e; } };
+      const first = wrap(() => moveInstruction(plyInstructionsCache, accountInstructionsCache, args));
+      if (action.to === 'account') {
+        let next = null;
+        await pleiadLayerFiles.account.update('instructions', (cur) => {
+          next = wrap(() => moveInstruction(plyInstructionsCache, normalizeAccountInstructions(cur), args)).account;
+          return { items: next };
+        });
+        accountInstructionsCache = next;
+        await applyPlyInstructions(first.host);
+      } else {
+        await applyPlyInstructions(first.host);
+        let next = null;
+        await pleiadLayerFiles.account.update('instructions', (cur) => {
+          next = normalizeAccountInstructions(cur).filter(i => i.id !== action.id);
+          return { items: next };
+        });
+        accountInstructionsCache = next;
+      }
+    } else if (action?.scope === 'account') {
       // 読み直してから変える（同期で届いた変更を上書きしない）。保存した値で今の層を置き換える
       let next = null;
       await pleiadLayerFiles.account.update('instructions', (cur) => {

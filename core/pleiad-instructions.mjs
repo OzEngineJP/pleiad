@@ -438,6 +438,37 @@ export function changeAccountInstructions(account, args, locale) {
 }
 
 /**
+ * 自分で足した指示を、層のあいだで移す（秘密情報の層の移動と同じ決まり）。既定の項目は移せない。
+ *   to: 'account' … この PC の層の項目を、アカウントの層へ（全部の欄を持って上がる。ほかの PC にも渡る）
+ *   to: 'host'    … アカウントの層の項目を、この PC の層へ（重ねた今の値を全部の欄で持つ札なしの項目になる）。ほかの PC からは消えるので、
+ *                    leaveAccount: true が無ければ LEAVES_ACCOUNT で断る（何も変えない）
+ * 同じ id のまま移る。移した先に同じ id が先にあれば（札など）置き換える。
+ * @returns { host, account } 変えたあとの 2 つの層（保存する形）
+ */
+export function moveInstruction(host, account, { id, to, leaveAccount } = {}) {
+  if (typeof id !== 'string' || (to !== 'account' && to !== 'host')) throw new Error(t('plyInstructions.invalid'));
+  if (isBuiltin(id)) throw new Error(t('plyInstructions.builtinMove'));
+  const eff = layerInstructions(host, account).find(i => i.id === id);
+  if (!eff) throw new Error(t('plyInstructions.notFound'));
+  const { layer, ...value } = eff;
+  const full = {};
+  for (const f of [...CONTENT_FIELDS, 'on', 'places']) if (value[f] !== undefined) full[f] = value[f];
+  const item = { id, ...full };
+  if (to === 'account') {
+    const own = host.find(i => i.id === id);
+    if (layer.account || !own || isStub(own)) throw new Error(t('plyInstructions.notMovable'));
+    if (account.length >= MAX_ITEMS) throw new Error(t('plyInstructions.tooMany', { count: MAX_ITEMS }));
+    return { host: host.filter(i => i.id !== id), account: [...account, { ...item, on: own.on !== false, ...(own.places !== undefined ? { places: own.places } : {}) }] };
+  }
+  if (!layer.account) throw new Error(t('plyInstructions.notMovable'));
+  if (leaveAccount !== true) throw Object.assign(new Error(t('plyInstructions.leavesAccount')), { code: 'LEAVES_ACCOUNT' });
+  const at = host.findIndex(i => i.id === id);
+  const nextHost = host.map(i => ({ ...i }));
+  if (at >= 0) nextHost[at] = item; else nextHost.push(item);
+  return { host: nextHost, account: account.filter(i => i.id !== id) };
+}
+
+/**
  * アカウントの層の状態ファイル（instructions.json）から、廃止した既定の指示を 1 回だけ外す。
  * ファイルが無ければ undefined（update に書かせない）。済んだ印は同じファイルの migrations に残し、ほかの欄は残す。
  */

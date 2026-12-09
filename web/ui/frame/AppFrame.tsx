@@ -318,8 +318,9 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
             {section.scopes
               ? <ScopedSection scopes={section.scopes} source={scopeSource} folders={folders} pages={scopePages} id={section.id} index={index}
                 bandActions={section.bandActions}
+                // i18n-dynamic: ui:settings.scopeTitle.
                 pageTitle={(groupSize.get(section.scopes.join(',')) ?? 0) > 1 && category
-                  ? <h3 className="settings-heading">{t(category[1])}</h3> : undefined}
+                  ? ({ scope }) => <h3 className="settings-heading">{t(`settings.scopeTitle.${scope}`, { name: t(category[1]) })}</h3> : undefined}
                 title={heading(false)} icon={icon} heading={heading(true)}>
                 {section.body}
               </ScopedSection>

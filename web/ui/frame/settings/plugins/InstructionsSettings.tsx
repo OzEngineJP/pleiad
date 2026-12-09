@@ -3,6 +3,8 @@ import { t, fmt } from '../../../../i18n.mjs';
 import { estimateTokens } from '../../../../token-estimate.mjs';
 import { MarkdownContent } from '../../../components/MarkdownContent';
 import { Button } from '../../../components/Button';
+import { RunningMark } from '../../../components/RunningMark';
+import { ConfirmDialog } from '../../../patterns/ConfirmDialog';
 import { Input, Textarea } from '../../../components/Input';
 import { ChoiceButton } from './controls';
 import { DocList, docTokenTotal, type DocGrid } from './DocList';
@@ -37,6 +39,13 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   const [armed, setArmed] = useState<string | null>(null);
   const [fileRows, setFileRows] = useState(0);
   const [fileTokens, setFileTokens] = useState(0);
+  // 層のあいだで移している行（押した所の中で印が回る。移しているあいだは押せない）と、移したあとに入ってくる行
+  const [moving, setMoving] = useState<string | null>(null);
+  const [arrived, setArrived] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<Item | null>(null);
+  // 「この PC だけの指示」の畳みを開いているか。ページを開いているあいだだけ覚える
+  const [foldOpen, setFoldOpen] = useState(false);
+  const movingRef = useRef(false);
   const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (armTimer.current) clearTimeout(armTimer.current); }, []);
   if (place.noFolder) return <NoFolder />;
@@ -52,8 +61,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
     if (!next.delete(id)) next.add(id);
     return next;
   });
-  // アカウントの範囲でも、この PC だけの custom 行は一覧に出す。アカウントの層へは書けないので非活性にする
-  const visibleItems = data?.items ?? [];
+  const allItems = data?.items ?? [];
   const accountView = place.scope === 'account';
   // アカウントの範囲では、この PC の上書き（from.on が host）を除いたアカウントの層の値を見せる。
   // アカウントの層の値は API の layer.accountOn（アカウントに行が無い・古いサーバーのときは重ねた値）
@@ -63,7 +71,27 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   // アカウントの範囲では、アカウントの層が内容を書き換えた既定の行だけ「編集済み」「既定に戻す」を出す
   const modifiedHere = (i: Item) => Boolean(i.modified) && (!accountView
     || ['name', 'body', 'target', 'agents'].some(f => i.layer?.from?.[f] === 'account'));
-  const movable = visibleItems.filter(i => i.tag !== 'linked' && !hostOnlyCustom(i));
+  // アカウントの範囲では、この PC にしか無い指示は畳みの中へ分ける（アカウントの層には無く、ここでは変えられない）
+  const hostOnlyItems = allItems.filter(hostOnlyCustom);
+  const visibleItems = accountView ? allItems.filter(i => !hostOnlyCustom(i)) : allItems;
+  const movable = visibleItems.filter(i => i.tag !== 'linked');
+  /** 自分で足した指示を、アカウントの層とこの PC の層のあいだで移す。移しているあいだは同じ操作を受けない */
+  const moveLayer = async (item: Item, to: 'account' | 'host') => {
+    if (movingRef.current) return false;
+    movingRef.current = true;
+    setMoving(item.id);
+    try {
+      const ok = await change({ action: 'move', id: item.id, to, ...(to === 'host' ? { leaveAccount: true } : {}) });
+      if (ok) {
+        setOpened(prev => { const next = new Set(prev); next.delete(item.id); return next; });
+        setArrived(to === 'account' && accountView ? item.id : null);
+      }
+      return ok;
+    } finally {
+      movingRef.current = false;
+      setMoving(null);
+    }
+  };
   const move = (id: string, by: number) => {
     const ids = movable.map(i => i.id);
     const from = ids.indexOf(id);
@@ -101,8 +129,6 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
         const on = accountOn(item);
         const off = !on || (linked && !data.routing);
         const override = hostOverride(item);
-        const hostOnly = hostOnlyCustom(item);
-        const hostOnlyTip = hostOnly ? t('settings.plugins.hostOnlyInstruction') : '';
         const badge = item.tag === 'default'
           ? (modifiedHere(item) ? t('context.ply.badge.modified') : t('context.ply.badge.default'))
           : linked ? t('context.ply.badge.linked') : '';
@@ -110,23 +136,23 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
           override ? (item.on ? t('settings.plugins.hostOverrideOn') : t('settings.plugins.hostOverrideOff')) : ''].filter(Boolean).join(' · ');
         const open = opened.has(item.id);
         const index = movable.findIndex(i => i.id === item.id);
-        return <div key={item.id} className="cx-item">
+        return <div key={item.id} className={`cx-item${arrived === item.id ? ' sk-arrive' : ''}`}>
           <div className={`cx-row ag${off ? ' off' : ''}`} data-id={item.id}>
             <Button className="cx-open" aria-expanded={open} onClick={() => toggleOpen(item.id)}>
               <span className="t">
-                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}{item.layer?.account && <span className="cbadge">{t('pattern.scope.account')}</span>}{hostOnly && <span className="cbadge" data-tip={hostOnlyTip} title={hostOnlyTip}>{t('pattern.scope.host')}</span>}</span>
+                <span className="nm">{item.name}{badge && <span className="cbadge">{badge}</span>}{item.layer?.account && !accountView && <span className="cbadge">{t('pattern.scope.account')}</span>}</span>
                 <span className="p">{sub}</span>
               </span>
             </Button>
             {!readOnly && !linked && <span className="tmove">
-              <Button className="tbtn" disabled={hostOnly || index <= 0} aria-label={t('settings.plugins.moveUp', { name: item.name })}
+              <Button className="tbtn" disabled={index <= 0} aria-label={t('settings.plugins.moveUp', { name: item.name })}
                 title={t('settings.plugins.moveUpShort')} onClick={() => move(item.id, -1)}>↑</Button>
-              <Button className="tbtn" disabled={hostOnly || index < 0 || index >= movable.length - 1}
+              <Button className="tbtn" disabled={index < 0 || index >= movable.length - 1}
                 aria-label={t('settings.plugins.moveDown', { name: item.name })} title={t('settings.plugins.moveDownShort')}
                 onClick={() => move(item.id, 1)}>↓</Button>
             </span>}
             {linked ? <span className="cx-sw0" aria-hidden="true" /> : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'}
-              name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : hostOnly ? hostOnlyTip : null}
+              name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : null}
               onToggle={() => void change({ action: 'toggle', id: item.id, on: !on })} />}
             <AgentStrip name={item.name}>
               {data.agents.map(a => {
@@ -134,8 +160,6 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
                   cell={{ locked: true, on: Boolean(data.routing), reason: 'linked' }} />;
                 if (!on) return <AgentChip key={a.id} agent={a.id} cell={null} name={item.name} />;
                 const has = item.agents.includes(a.id);
-                if (hostOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
-                  cell={{ locked: true, on: has, reason: 'readOnly', tip: hostOnlyTip }} />;
                 if (readOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
                   cell={{ locked: true, on: has, reason: 'readOnly', tip: t('settings.plugins.pcWide') }} />;
                 return <AgentChip key={a.id} agent={a.id} name={item.name} cell={{ on: has }}
@@ -147,9 +171,15 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
             <MarkdownContent className="body" source={item.body} translate={t} />
             <div className="acts">
               {linked && <Button className="cx-link" onClick={() => source.openDelegation?.()}>{t('context.ply.gotoDelegation')}</Button>}
-              {!linked && !readOnly && !hostOnly && <>
+              {!linked && !readOnly && <>
                 <Button className="btn btn-quiet" onClick={() => setDraft({ id: item.id, name: item.name, body: item.body, target: item.target, agents: [...item.agents] })}>{t('context.ply.edit')}</Button>
                 {item.tag === 'default' && modifiedHere(item) && <Button className="btn" onClick={() => void change({ action: 'reset', id: item.id })}>{t('context.ply.reset')}</Button>}
+                {item.tag === 'custom' && !accountView && !item.layer?.account && <Button className="btn" disabled={moving !== null} aria-busy={moving === item.id}
+                  aria-label={t('settings.plugins.moveToAccountAria', { name: item.name })} onClick={() => void moveLayer(item, 'account')}>
+                  {moving === item.id && <RunningMark />}{t('settings.plugins.moveToAccount')}
+                </Button>}
+                {item.tag === 'custom' && accountView && item.layer?.account && <Button className="btn" disabled={moving !== null}
+                  aria-label={t('settings.plugins.moveToHostAria', { name: item.name })} onClick={() => setLeaving(item)}>{t('secrets.leave.confirm')}</Button>}
                 {item.tag === 'custom' && (place.scope === 'account' || !item.layer?.account) && <Button className="btn" onClick={() => askDelete(item.id)}>{armed === item.id ? t('context.ply.deleteConfirm') : t('context.ply.delete')}</Button>}
               </>}
             </div>
@@ -162,6 +192,23 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
             }} />}
         </div>;
       })}
+      {accountView && hostOnlyItems.length > 0 && <details className="cx-fold cx-host-only" open={foldOpen} onToggle={e => setFoldOpen(e.currentTarget.open)}>
+        <summary>{t('settings.plugins.hostOnlyFold', { n: hostOnlyItems.length })}</summary>
+        <div className="cx-block">
+          {hostOnlyItems.map(item => <div key={item.id} className="cx-item">
+            <div className="cx-row" data-id={item.id}>
+              <span className="t">
+                <span className="nm">{item.name}</span>
+                <span className="p">{t(`context.ply.target.${item.target}`)}</span>
+              </span>
+              <Button className="btn btn-quiet" disabled={moving !== null} aria-busy={moving === item.id}
+                aria-label={t('settings.plugins.moveToAccountAria', { name: item.name })} onClick={() => void moveLayer(item, 'account')}>
+                {moving === item.id && <RunningMark />}{t('settings.plugins.moveToAccount')}
+              </Button>
+            </div>
+          </div>)}
+        </div>
+      </details>}
       {!readOnly && !draft?.id && (draft
         ? <InstructionForm draft={draft} state={data} heading={heading} onChange={setDraft}
           onSave={async value => {
@@ -176,6 +223,10 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
     </div>}
     {data && data.total > HEAVY_TOKENS && <p className="cx-sub">{t('context.ply.heavy')}</p>}
     {status.node}
+    {leaving && <ConfirmDialog title={t('secrets.leave.title')} confirmLabel={t('secrets.leave.confirm')} danger
+      confirmDisabled={moving !== null} message={t('secrets.leave.message', { name: leaving.name })}
+      onClose={() => { if (!movingRef.current) setLeaving(null); }}
+      onConfirm={() => { const item = leaving; void moveLayer(item, 'host').then(() => setLeaving(null)); }} />}
     {fileRows > 0 && <div className="cx-sec">
       <h5 className="n">{t('settings.plugins.docsTitle')}</h5>
       {fileTokens > 0 && <span className="r">{t('context.matrix.tokensTotal', { n: fmt.number(fileTokens) })}</span>}

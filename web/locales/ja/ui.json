@@ -167,6 +167,11 @@
       "account": "アカウント",
       "workspace": "ワークスペース"
     },
+    "scopeTitle": {
+      "account": "アカウントの{{name}}",
+      "host": "この PC の{{name}}",
+      "folder": "フォルダーの{{name}}"
+    },
     "plugins": {
       "noFolder": "設定するフォルダーがありません",
       "fromHost": "この PC の設定",
@@ -181,7 +186,10 @@
       "moveDownShort": "下へ",
       "close": "閉じる",
             "accountReach": "アカウントの範囲なので、Plus の同期でほかの PC のエージェントにも届きます",
-      "hostOnlyInstruction": "この PC だけの指示です。切り替えは「この PC」の範囲で行います",
+      "hostOnlyFold": "この PC だけの指示（{{n}}）",
+      "moveToAccount": "アカウントに移す",
+      "moveToAccountAria": "{{name}} をアカウントに移す",
+      "moveToHostAria": "{{name}} をこの PC だけにする",
       "accountUnsupported": "外部 MCP と Hooks は、この PC とフォルダーで設定します",
       "hostOverrideOn": "この PC では入にしています",
       "hostOverrideOff": "この PC では切にしています",
