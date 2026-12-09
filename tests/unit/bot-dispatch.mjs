@@ -1697,7 +1697,7 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
           w.sessions.s1.backend = backend;
           w.d.bots.instructions = (bot) => `PERSONA(${bot.persona ?? ''})`;
           // 指示が会話の始めにしか効かないエージェントか（本物は traits.instructionsAtStart。core/bots/service.mjs）
-          w.d.bots.instructionsAtStart = (id) => id === 'antigravity';
+          w.d.bots.instructionsAtStart = (id) => id === 'antigravity' || id === 'claude';
           return w;
         };
         const begin = async (w) => (await w.d.turnExtras({ ...w.turn, info: { sessionId: 's1' } })).notes;
@@ -1719,13 +1719,29 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
         t.ok('E1-2: 渡る前に終わったターンの次も、新しい人格をまた渡す（渡ったと分かるまでハッシュを進めない）', retry.some((n) => n.includes('PERSONA(二つ目)')), JSON.stringify(retry));
         await deliver(w);
         t.ok('E1-2: 渡った後はハッシュが進み、次のターンは足さない', (await begin(w)).every((n) => !n.includes('PERSONA(')));
-        // Claude・Codex は毎ターンの引数で届くので、この文は足さない
-        const other = mk(undefined);
+        // Claude も、最初のターンの system prompt を CLI が記録して使い回すので、直した人格は同じ経路（末尾の知らせ）で届く
+        {
+          const c = mk('claude');
+          const owlC = await c.d.bots.get({ botId: 'b_1' });
+          owlC.persona = '一つ目';
+          t.ok('E1-2（Claude）: 最初のターンは人格の更新の文を足さない（人格は最初の system prompt で渡る）', (await begin(c)).every((n) => !n.includes('PERSONA(')));
+          await deliver(c);
+          t.ok('E1-2（Claude）: 同じ人格のあいだは次のターンも知らせが出ない', (await begin(c)).every((n) => !n.includes('PERSONA(')));
+          await deliver(c);
+          owlC.persona = '二つ目';
+          const changedC = await begin(c);
+          t.ok('E1-2（Claude）: 人格を直した次のターンに、新しい人格が末尾の知らせ（pleiad-turn-context）で届く',
+            changedC[0]?.startsWith('<pleiad-turn-context>') && changedC[0].includes('PERSONA(二つ目)') && !changedC.join('').includes('PERSONA(一つ目)'), JSON.stringify(changedC));
+          await deliver(c);
+          t.ok('E1-2（Claude）: 届いた後は、同じ人格のあいだ知らせが出ない', (await begin(c)).every((n) => !n.includes('PERSONA(')));
+        }
+        // Codex は毎ターンの collaborationMode で届くので、この文は足さない
+        const other = mk('codex');
         const owl2 = await other.d.bots.get({ botId: 'b_1' });
         owl2.persona = '一つ目';
         await begin(other); await deliver(other);
         owl2.persona = '二つ目';
-        t.ok('E1-2: Antigravity 以外の会話には人格の更新の文を足さない（Claude は毎ターン組み直し、Codex は毎ターン collaborationMode で渡る）', (await begin(other)).every((n) => !n.includes('PERSONA(')) && !('personaKey' in other.sessions.s1.bot));
+        t.ok('E1-2: 指示が始めにしか効かないエージェント以外の会話には人格の更新の文を足さない（Codex は毎ターン collaborationMode で渡る）', (await begin(other)).every((n) => !n.includes('PERSONA(')) && !('personaKey' in other.sessions.s1.bot));
       }
     }
     }
