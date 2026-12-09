@@ -51,7 +51,7 @@ function lockReason(r: ConnectorAccount): string | null {
 }
 
 export function ConnectorAccounts({ accounts, source, cwd, reload, run }: {
-  accounts: ConnectorAccount[]; source: PluginsSource; cwd?: string; reload: () => Promise<void>;
+  accounts: ConnectorAccount[]; source: PluginsSource; cwd?: string; reload: () => Promise<unknown>;
   run: (action: () => Promise<string | void>) => Promise<boolean>;
 }) {
   const [busy, setBusy] = useState<Set<string>>(new Set());

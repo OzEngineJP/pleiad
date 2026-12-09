@@ -5,6 +5,7 @@ import { brandMark } from '../../../../context-tabs.mjs';
 import { ensureLockTips, joinLockReasons, lockAriaLabel, lockReasonText, spokenLockReason } from '../../../../lock-tip.mjs';
 import { useSettingScope } from '../../settings-scope';
 import { Button } from '../../../components/Button';
+import { RunningMark } from '../../../components/RunningMark';
 import { TriSwitch } from './controls';
 
 /** プラグインの節が使う口。コマンドは今までの人の画面と同じもの（ゲートは変えない） */
@@ -43,32 +44,66 @@ export function usePluginPlace() {
 }
 export type PluginPlace = ReturnType<typeof usePluginPlace>;
 
-/** 読み込み。範囲・設定の変更・ログインの結果で読み直す。古い読み込みの結果は捨てる */
+/**
+ * 読み込み。範囲・設定の変更・ログインの結果で読み直す。古い読み込みの結果は捨てる。
+ * 保存した側が呼ぶ reload() は、設定の変更の知らせ（保存が済んだ後に出る）で始まった読み込みが走っていれば、
+ * それを待つだけにする（知らせと読み直しが重なっても、一覧の走査は 1 回で済む）。ほかの走っている読み込みは
+ * 保存より前に始まったかもしれないので、それが終わった後にもう 1 回だけ読む（待っている呼び出しは全員同じ 1 回を待つ）。
+ * 返り値は読めた値（失敗・捨てられたときは null）
+ */
 export function useLoad<T>(source: PluginsSource, load: () => Promise<T>, deps: readonly unknown[], enabled = true) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const ticket = useRef(0);
   const loader = useRef(load);
   loader.current = load;
-  const reload = useCallback(async () => {
+  const running = useRef<Promise<T | null> | null>(null);
+  const runningByEvent = useRef(false);
+  const queued = useRef<Promise<T | null> | null>(null);
+  const start = useCallback((byEvent: boolean): Promise<T | null> => {
     const mine = ++ticket.current;
-    try {
-      const next = await loader.current();
-      if (mine === ticket.current) { setData(next); setError(null); }
-    } catch (e) {
-      if (mine === ticket.current) setError(e as Error);
-    }
+    const job: Promise<T | null> = (async () => {
+      try {
+        const next = await loader.current();
+        if (mine !== ticket.current) return null;
+        setData(next); setError(null);
+        return next;
+      } catch (e) {
+        if (mine === ticket.current) setError(e as Error);
+        return null;
+      }
+    })();
+    running.current = job;
+    runningByEvent.current = byEvent;
+    void job.finally(() => { if (running.current === job) running.current = null; });
+    return job;
   }, []);
+  const request = useCallback((byEvent: boolean): Promise<T | null> => {
+    const current = running.current;
+    if (!current) return start(byEvent);
+    if (!byEvent && runningByEvent.current) return current;
+    if (!queued.current) {
+      const again: Promise<T | null> = current.then(() => {
+        if (queued.current !== again) return null;
+        queued.current = null;
+        return start(false);
+      });
+      queued.current = again;
+    }
+    return queued.current;
+  }, [start]);
+  const reload = useCallback(() => request(false), [request]);
   useEffect(() => {
+    running.current = null; queued.current = null;
     if (!enabled) { ticket.current += 1; setData(null); setError(null); return undefined; }
     void reload();
-    return () => { ticket.current += 1; };
+    return () => { ticket.current += 1; running.current = null; queued.current = null; };
   }, [enabled, reload, ...deps]);
   useEffect(() => source.subscribe?.(event => {
     if (!enabled) return;
     if (event?.type === 'settingsChanged' || event?.type === 'claudeAccountsChanged'
-      || (event?.type === 'mcpAuth' && (event.phase === 'done' || event.phase === 'error'))) void reload();
-  }), [source, reload, enabled]);
+      || (event?.type === 'mcpAuth' && (event.phase === 'done' || event.phase === 'error'))) void request(true);
+  }), [source, request, enabled]);
   return { data, error, reload, setData };
 }
 
@@ -125,12 +160,43 @@ export function LockGlyph({ tip, pass }: { tip?: string | null; pass?: boolean }
 export type SwitchState = 'true' | 'mixed' | 'false';
 export type SwitchNext = 'off' | 'restore' | 'on';
 
+/**
+ * 押した直後から保存と読み直しが終わるまでの「待ち」。プラグインの画面のトグル（行のスイッチ・エージェントの
+ * アイコン）はすべてここを通る。待っている間は押した側がすぐ切り替わった見た目（optimistic）で回る印を出し、
+ * 押せない。onToggle が返す Promise が終われば、本当の値（読み直した結果）に戻る。失敗しても、
+ * 値は変わらないので元の位置に戻る（失敗の知らせは呼び出し側の useStatus().run が出す）。
+ * onToggle が Promise を返さないときは待ちを出さない
+ */
+export function usePendingToggle<S>(onToggle: (() => unknown) | undefined, flipped: S) {
+  const [pending, setPending] = useState<{ value: S } | null>(null);
+  const busy = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const click = useCallback(() => {
+    if (busy.current || !onToggle) return;
+    const result = onToggle();
+    if (!result || typeof (result as Promise<unknown>).then !== 'function') return;
+    busy.current = true;
+    setPending({ value: flipped });
+    const done = () => { busy.current = false; if (alive.current) setPending(null); };
+    (result as Promise<unknown>).then(done, done);
+  }, [onToggle, flipped]);
+  return { pending, click };
+}
+
+/** 待っている間の、トグルの上の回る印（共通の RunningMark） */
+function PendingMark() {
+  return <RunningMark />;
+}
+
 /** 行の全体のスイッチ。一部だけオンなら横棒、押しても残る鍵つきのオンがあれば小さな鍵 */
 export function WholeSwitch({ state, next, name, fixed, fixedReason, disabledReason, onToggle }: {
   state: SwitchState; next: SwitchNext; name: string; fixed?: boolean; fixedReason?: string | null;
-  disabledReason?: string | null; onToggle: () => void;
+  disabledReason?: string | null; onToggle: () => void | Promise<unknown>;
 }) {
   useEffect(() => { if (disabledReason || fixedReason) ensureLockTips(); }, [disabledReason, fixedReason]);
+  const { pending, click } = usePendingToggle<SwitchState>(onToggle, next === 'off' ? 'false' : 'true');
+  const shown = pending ? pending.value : state;
   const stateText = t(`context.rowSwitch.state.${state}`);
   if (disabledReason) {
     return <TriSwitch state={state} aria-disabled="true"
@@ -139,9 +205,10 @@ export function WholeSwitch({ state, next, name, fixed, fixedReason, disabledRea
       {fixed && <LockGlyph />}
     </TriSwitch>;
   }
-  return <TriSwitch state={state} onClick={onToggle}
+  return <TriSwitch state={shown} onClick={click} aria-busy={pending ? true : undefined} data-pending={pending ? '' : undefined}
     aria-label={t('context.rowSwitch.aria', { name, state: stateText, next: t(`context.rowSwitch.next.${next}`) })}>
-    {fixed && <LockGlyph tip={fixedReason} pass />}
+    {pending && <PendingMark />}
+    {fixed && !pending && <LockGlyph tip={fixedReason} pass />}
     {fixed && fixedReason && <span hidden>{spokenLockReason(fixedReason)}</span>}
   </TriSwitch>;
 }
@@ -158,10 +225,11 @@ export interface ChipCell {
 
 /** エージェントごとのアイコン（押すとそのエージェントで使う・使わない）。cell が null なら空き */
 export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.agentAria', onToggle, mixed }: {
-  agent: string; cell: ChipCell | null; name: string; ariaLabelKey?: string; onToggle?: () => void; mixed?: boolean;
+  agent: string; cell: ChipCell | null; name: string; ariaLabelKey?: string; onToggle?: () => void | Promise<unknown>; mixed?: boolean;
 }) {
   const label = agentName(agent);
   useEffect(() => { if (cell?.locked) ensureLockTips(); }, [cell?.locked]);
+  const { pending, click } = usePendingToggle<boolean>(onToggle, !cell?.on);
   if (!cell) return <span className="cx-ag none" aria-hidden="true" />;
   const base = t(ariaLabelKey, { agent: label, name });
   if (cell.locked) {
@@ -171,9 +239,12 @@ export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.ag
       <AgentMark agent={agent} /><LockGlyph />
     </Button>;
   }
-  return <Button className={`cx-ag be-${agent}`} data-agent={agent} aria-pressed={mixed ? 'mixed' : cell.on}
-    aria-label={base} title={label} onClick={onToggle}>
+  return <Button className={`cx-ag be-${agent}`} data-agent={agent}
+    aria-pressed={pending ? pending.value : mixed ? 'mixed' : cell.on}
+    aria-busy={pending ? true : undefined} data-pending={pending ? '' : undefined}
+    aria-label={base} title={label} onClick={onToggle ? click : undefined}>
     <AgentMark agent={agent} />
+    {pending && <PendingMark />}
   </Button>;
 }
 

@@ -64,7 +64,7 @@ function PleiadSkills({ source, place, run }: {
   });
   // アカウントの範囲では、この PC の上書きを除いたアカウントの層の値を見せる（上書きは注記で知らせる）
   const shownOn = (skill: Skill) => (layer === 'account' && skill.layers ? Boolean(skill.layers.account?.on) : skill.on);
-  const toggle = (skill: Skill) => void run(async () => {
+  const toggle = (skill: Skill) => run(async () => {
     // アカウントの Skill をこの PC の範囲で切り替えるときは、この PC の層に入り切りだけを重ねる
     const writeLayer = skill.source === 'account' && layer === 'host' ? 'host' : layer;
     await invoke(source, 'context.setPleiadSkill', { name: skill.name, scope: writeLayer, on: !shownOn(skill) });
