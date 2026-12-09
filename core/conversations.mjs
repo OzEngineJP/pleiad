@@ -503,11 +503,18 @@ function copyRows(value) {
  */
 export function coveredRowIds(rows, recent, rawOf) {
   const fresh = new Set(recent.map(m => m.uuid).filter(Boolean));
-  const calls = new Set(), texts = [], thoughts = [];
+  const texts = [], thoughts = [];
   for (const m of recent) {
-    for (const call of m.toolCalls ?? []) if (call?.id) calls.add(call.id);
     if (m.role === "assistant" && m.text) texts.push(m.text);
     if (m.role === "assistant" && m.thinking) thoughts.push(m.thinking);
+  }
+  // 今の読みの行として rows に残っている行（生の uuid が今の読みにある行）が持つツール呼び出しの id。
+  // 今の読みに同じ id があっても、その行が記録の行に当たって（Devin など ACP は、ライブの uuid の記録の行へ中身を更新する）
+  // rows に今の読みの行として残っていないなら、この行がそのツール呼び出しの唯一の行。落とすと画面からツール呼び出しが消える
+  const calls = new Set();
+  for (const m of rows) {
+    if (m.role !== "assistant" || !m.uuid || !m.toolCalls?.length || !fresh.has(rawOf(m.uuid))) continue;
+    for (const call of m.toolCalls) if (call?.id) calls.add(call.id);
   }
   const dropped = new Set();
   for (const m of rows) {
