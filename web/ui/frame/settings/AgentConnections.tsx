@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '../../components/Button';
+import { Input, Radio } from '../../components/Input';
 import { AuthLinkContents } from '../../components/AuthLinkContents';
 import { RunningMark } from '../../components/RunningMark';
 import type { Translate } from '../types';
@@ -347,15 +348,15 @@ function CodexCliSection({ st, source, t }: { st: Auth; source: AgentConnections
       {warnMissing && <span className="warn">{t('codexCli.missingRow')}</span>}
       {!warnMissing && status?.unreadableSelected && <span className="warn">{t('codexCli.unreadable')}</span>}
       {showNewer && <span className="hint">{t('codexCli.newer', { version: status?.newerVersion ?? '' })}</span>}
-      {status && <button type="button" className="btn bin-more" aria-expanded={open} disabled={!status.selectable && !open}
-        onClick={() => setOpen(value => !value)}>{open ? t('codexCli.change') : t('codexCli.others', { count: more })}</button>}
+      {status && <Button type="button" className="btn bin-more" aria-expanded={open} disabled={!status.selectable && !open}
+        onClick={() => setOpen(value => !value)}>{open ? t('codexCli.change') : t('codexCli.others', { count: more })}</Button>}
     </div>
     {status && <div className="bin-fold"><div className={`mp-fold${open ? ' open' : ''}`}><div className="mp-fold-in">
       {!status.selectable && <p className="mp-note">{t('codexCli.envOverride')}</p>}
       {cli.error && <p className="mp-state" role="alert">{cli.error}</p>}
       <div className="bin-pick" role="radiogroup" aria-label={t('codexCli.aria')}>
         <label>
-          <input type="radio" name="codex-cli-pick" value="auto" checked={checked === 'auto'} disabled={disabled} onChange={() => void choose('auto')} />
+          <Radio name="codex-cli-pick" value="auto" checked={checked === 'auto'} disabled={disabled} onChange={() => void choose('auto')} />
           <span className="bp-main"><span className="bp-t">
             <span>{t('codexCli.auto')}</span>
             {status.automatic?.version && <span className="bp-v">{status.automatic.version}</span>}
@@ -366,7 +367,7 @@ function CodexCliSection({ st, source, t }: { st: Auth; source: AgentConnections
           {status.automatic && <span className="cx-mono">{status.automatic.pathDisplay || status.automatic.path}</span>}</span>
         </label>
         {candidates.map(row => <label key={row.path}>
-          <input type="radio" name="codex-cli-pick" value={row.path} checked={checked !== 'custom' && sameExePath(checked, row.path)} disabled={disabled} onChange={() => void choose(row.path)} />
+          <Radio name="codex-cli-pick" value={row.path} checked={checked !== 'custom' && sameExePath(checked, row.path)} disabled={disabled} onChange={() => void choose(row.path)} />
           <span className="bp-main"><span className="bp-t">
             {row.version && <span className="bp-v">{row.version}</span>}
             {/* i18n-dynamic: ui:codexCli.source. */}
@@ -377,14 +378,14 @@ function CodexCliSection({ st, source, t }: { st: Auth; source: AgentConnections
           <span className="cx-mono">{row.pathDisplay || row.path}</span></span>
         </label>)}
         <label>
-          <input type="radio" name="codex-cli-pick" value="custom" checked={checked === 'custom'} disabled={disabled} onChange={() => void choose('custom')} />
+          <Radio name="codex-cli-pick" value="custom" checked={checked === 'custom'} disabled={disabled} onChange={() => void choose('custom')} />
           <span className="bp-main"><span className="bp-t"><span>{t('codexCli.custom')}</span>
             {!status.pending && serverChoice === 'custom' && <span className="st">{t('codexCli.inUse')}</span>}
           </span></span>
         </label>
         <div className="bp-custom">
           <span className="cpath-wrap">
-            <input className="cpath" type="text" spellCheck={false} autoComplete="off" aria-label={t('codexCli.pathAria')}
+            <Input className="cpath" type="text" spellCheck={false} autoComplete="off" aria-label={t('codexCli.pathAria')}
               placeholder={status.automatic?.path || 'codex'} value={custom} disabled={disabled}
               aria-invalid={customMissing || undefined}
               onFocus={() => { if (checked !== 'custom') setChoice('custom'); }}
@@ -398,13 +399,13 @@ function CodexCliSection({ st, source, t }: { st: Auth; source: AgentConnections
           </div>}
         </div>
         {status.pending && running > 0 && <div className="bp-act">
-          <button type="button" className="btn" data-act="switch-now" disabled={status.switching} onClick={() => setConfirming(true)}>{t('codexCli.switchNow')}</button>
+          <Button type="button" className="btn" data-act="switch-now" disabled={status.switching} onClick={() => setConfirming(true)}>{t('codexCli.switchNow')}</Button>
         </div>}
         {confirming && status.pending && running > 0 && <div className="mp-confirm" role="group">
           <p className="q">{t('codexCli.confirm', { count: running })}</p>
           <div className="acts">
-            <button type="button" className="btn" data-act="cancel" onClick={() => setConfirming(false)}>{t('codexCli.cancel')}</button>
-            <button type="button" className="btn btn-primary" data-act="do-switch" onClick={() => { setConfirming(false); void cli.switchNow().catch(() => {}); }}>{t('codexCli.confirmGo')}</button>
+            <Button type="button" className="btn" data-act="cancel" onClick={() => setConfirming(false)}>{t('codexCli.cancel')}</Button>
+            <Button type="button" className="btn btn-primary" data-act="do-switch" onClick={() => { setConfirming(false); void cli.switchNow().catch(() => {}); }}>{t('codexCli.confirmGo')}</Button>
           </div>
         </div>}
       </div>
