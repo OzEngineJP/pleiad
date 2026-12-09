@@ -38,7 +38,9 @@ export const KINDS = Object.freeze(['hidden', 'display', 'dialog', 'animate', 'r
 /** 動きの口。ここだけは、切り替えと値の書き方を自分で持つので数えない */
 export const MOUTH = Object.freeze(['web/motion.mjs']);
 /** 固定の例外。ファイル → { 種類: 理由 }。基準ではなく、決めた事項（理由は 1 行で書く） */
-export const FIXED_EXCEPTIONS = Object.freeze({});
+export const FIXED_EXCEPTIONS = Object.freeze({
+  'web/ui/components/useShownMotion.ts': { hidden: '初めて描くときは、動かす前の状態（hidden）をその場で置くだけで、出入りの動きは付けない' },
+});
 
 const DIALOG_NAME = String.raw`[\w$.?]*(?:[dD]ialog|dlg|[mM]odal|[sS]heet|[pP]opover)\w*`;
 const PATTERNS = Object.freeze({

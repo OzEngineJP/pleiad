@@ -1,10 +1,10 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 727,
+  "total": 717,
   "byKind": {
-    "hidden": 603,
+    "hidden": 600,
     "display": 19,
-    "dialog": 53,
+    "dialog": 46,
     "animate": 17,
     "reduced": 17,
     "literal": 18
@@ -192,9 +192,6 @@
     "web/conversation-toc.mjs": {
       "hidden": 5
     },
-    "web/conversation-usage.mjs": {
-      "dialog": 3
-    },
     "web/delegation-settings.mjs": {
       "hidden": 7
     },
@@ -223,8 +220,7 @@
       "reduced": 1
     },
     "web/header-usage.mjs": {
-      "hidden": 5,
-      "dialog": 1
+      "hidden": 5
     },
     "web/history-approval-cards.mjs": {
       "hidden": 7
@@ -396,9 +392,6 @@
     "web/ui/conversation-support/MobileNotifyBand.tsx": {
       "hidden": 2
     },
-    "web/ui/conversation-support/ResumeStrip.tsx": {
-      "hidden": 2
-    },
     "web/ui/conversation-support/UpdateNotices.tsx": {
       "hidden": 5
     },
@@ -489,9 +482,6 @@
     "web/ui/side-tools/BrowserPageStatus.tsx": {
       "hidden": 3
     },
-    "web/ui/side-tools/ChromeProfilePill.tsx": {
-      "hidden": 1
-    },
     "web/ui/side-tools/ChromeSurface.tsx": {
       "hidden": 7
     },
@@ -517,8 +507,7 @@
       "hidden": 1
     },
     "web/ui/side-tools/conversation-panels.mjs": {
-      "hidden": 1,
-      "dialog": 3
+      "hidden": 1
     },
     "web/ui/side-tools/filePresentation.tsx": {
       "hidden": 1
