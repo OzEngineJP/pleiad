@@ -651,7 +651,7 @@
         "loading": "Loading workspaces…",
         "failed": "Close and reopen workspace settings to try again",
         "shareConfirmTitle": "Share this PC with the organization",
-        "shareConfirmBody": "Share only a PC dedicated to organization work. Sharing this PC with \"{{name}}\" lets organization members use AI on this PC. Choose only a PC without personal files or credentials.",
+        "shareConfirmBody": "Share only a PC dedicated to organization work. Sharing this PC with \"{{name}}\" lets organization members use AI on this PC (members can use it only in a version that supports this feature; the sharing setting is kept until then). Choose only a PC without personal files or credentials.",
         "shareConfirmAction": "Share"
       },
       "locked": "Can't connect to the relay because the saved secrets can't be read.",

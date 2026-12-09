@@ -1,7 +1,7 @@
 // Durable acceptance is separate from execution. A lost backend acknowledgement
 // is never retried automatically: the original may already have been consumed.
 import { t } from './i18n.mjs';
-import { sameActor } from './remote/shared-host.mjs';
+import { actorFromArgs, sameActor } from './remote/shared-host.mjs';
 export function createMessageQueue({ store, active, start, changed, delivered, applyReserved = null, prepare = null, discard = null }) {
   const locks = new Map();
   const workers = new Map();
@@ -144,8 +144,9 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
             waits.set(id, { reason: 'turn' });
             return update(id, item.id, { status: 'queued', dispatch: null, error: null, connectorsError: null }, accepted && !starting ? 'sent' : starting && !accepted ? 'queued' : 'sending');
           }
-          if (outcome === 'paused') {
-            return update(id, item.id, { status: 'paused', dispatch: null, error: null, connectorsError: null }, accepted && !starting ? 'sent' : starting && !accepted ? 'queued' : 'sending');
+          // hostRemoved: メンバーの項目だが共有先から外れている（または共有中と確かめられない）。保留にし、始めた人以外の再開では戻さない
+          if (outcome === 'paused' || outcome === 'hostRemoved') {
+            return update(id, item.id, { status: 'paused', ...(outcome === 'hostRemoved' ? { held: 'hostRemoved' } : {}), dispatch: null, error: null, connectorsError: null }, accepted && !starting ? 'sent' : starting && !accepted ? 'queued' : 'sending');
           }
           if (outcome === 'undelivered' && starting && !accepted) {
             return update(id, item.id, { status: 'failed', error: t('queue.undelivered') }, 'queued');
@@ -295,7 +296,11 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
             item.status = 'sent';
             recovered.push(item);
           }
-          if (item.status === 'queued' && !steers && !keepQueued && !item.args.settings) item.status = 'paused';
+          if (item.status === 'queued' && !steers && !keepQueued && !item.args.settings) {
+            item.status = 'paused';
+            // メンバーの項目は、再起動で保留にしたあとも始めた人のもの（持ち主のまとめ再開で持ち主の項目にしない）
+            if (actorFromArgs(item.args)) item.held = 'hostRemoved';
+          }
         }
         await save(id, items);
         for (const item of recovered) {
