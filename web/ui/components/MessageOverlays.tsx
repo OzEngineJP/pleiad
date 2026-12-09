@@ -22,7 +22,7 @@ export function createMenuPresentation(createSurfaceRoot: () => SurfaceRoot,
     close,
     isOpenFor: (target: HTMLElement) => active?.opener === target,
     open(x: number, y: number, items: MenuItem[], title?: MenuTitle,
-      opts: { opener?: OverlayOpener; alignRight?: boolean; onClose?: () => void; sheet?: boolean; className?: string } = {}) {
+      opts: { opener?: OverlayOpener; alignRight?: boolean; onClose?: () => void; sheet?: boolean; reveal?: HTMLElement | null; className?: string } = {}) {
       close();
       const opener = opts.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
       const target = typeof opener === 'function' ? opener() : opener;
@@ -32,7 +32,7 @@ export function createMenuPresentation(createSurfaceRoot: () => SurfaceRoot,
       const paint = (next: MenuItem[], heading: MenuTitle | undefined) => flushSync(() => root.render(<Menu
         label={target?.getAttribute('aria-label') ?? undefined} anchor={{ x, y, alignRight: opts.alignRight }}
         items={next} title={heading} opener={opts.opener} container={container} onClose={close} labels={labels}
-        variant={opts.sheet ? 'sheet' : undefined} className={opts.className} />));
+        variant={opts.sheet ? 'sheet' : undefined} reveal={opts.reveal} className={opts.className} />));
       paint(items, title);
       return (next: MenuItem[], heading = title) => {
         if (active?.root === root && !document.activeElement?.matches('.pop.menu :is(input, textarea, [contenteditable])')) paint(next, heading);

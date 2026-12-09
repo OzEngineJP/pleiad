@@ -41,11 +41,27 @@ type Props = {
   labels?: MenuLabels;
   /** 'sheet' docks the menu to the bottom edge with a grab handle (touch and narrow screens). Off by default. */
   variant?: 'sheet';
+  /** With the sheet: when the sheet covers this element as it opens, scroll it up just above the sheet. Off by default. */
+  reveal?: HTMLElement | null;
   className?: string;
 };
 
 const CONFIRM_MS = 520;
 const SHEET_CLOSE_PX = 70;
+const SHEET_GAP_PX = 12;
+
+// Scroll the nearest scrolling ancestor of `node` so that it ends just above `panel`.
+// The panel is still sliding in, so measure where it will rest (take its slide offset out).
+function scrollAbove(node: HTMLElement, panel: HTMLElement) {
+  const slide = new DOMMatrixReadOnly(getComputedStyle(panel).transform).m42;
+  const hidden = node.getBoundingClientRect().bottom - (panel.getBoundingClientRect().top - slide);
+  if (hidden <= 0) return;
+  let scroller = node.parentElement;
+  while (scroller && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) {
+    scroller = scroller.parentElement;
+  }
+  scroller?.scrollBy({ top: hidden + SHEET_GAP_PX, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+}
 
 function Decoration({ value }: { value: Content }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -70,7 +86,7 @@ export function Menu(props: Props) {
 
 type Submenu = { key: string | number; trigger: HTMLButtonElement; focusRequest: number };
 
-function MenuLevel({ label, title, items, anchor, onClose, opener, container, onChoose, focusRequest, variant, className,
+function MenuLevel({ label, title, items, anchor, onClose, opener, container, onChoose, focusRequest, variant, reveal, className,
   labels = { loading: 'Loading…', input: 'Input' } }: Props & {
   onChoose: () => void;
   focusRequest?: number;
@@ -83,6 +99,16 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
   const cancel = () => clearTimeout(timer.current);
   useEffect(() => () => { clearTimeout(timer.current); clearTimeout(confirmTimer.current); }, []);
   const sheet = variant === 'sheet' && !anchor.beside;
+  const grabZone = useRef<HTMLDivElement>(null);
+  // Measure on the next frame, once the sheet has its place.
+  useEffect(() => {
+    if (!sheet || !reveal) return;
+    const frame = requestAnimationFrame(() => {
+      const panel = grabZone.current?.closest<HTMLElement>('.pop.menu');
+      if (panel && reveal.isConnected) scrollAbove(reveal, panel);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sheet, reveal]);
   const activeKey = (item: MenuItem, index: number) => 'key' in item ? item.key ?? index : index;
   const active = submenu && items.find((item, index) => activeKey(item, index) === submenu.key);
   const subItem = active && 'label' in active ? active : null;
@@ -207,7 +233,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
           delay(anchor.beside ? onClose : () => setSubmenu(null), 250);
         }
       }}>
-      {sheet && <div className="sheet-grab-zone" aria-hidden="true" onPointerDown={dragSheet}><div className="sheet-grab" /></div>}
+      {sheet && <div ref={grabZone} className="sheet-grab-zone" aria-hidden="true" onPointerDown={dragSheet}><div className="sheet-grab" /></div>}
       {titleText && <div className={wraps ? 'head wrap' : 'head'}>{titleText}</div>}
       {items.map((item, index) => {
         const key = activeKey(item, index);

@@ -36,8 +36,8 @@ export function postMenu({ post, t, name, time, copyButton = null, react, pick =
   const run = { reply: () => reply?.(), linkCopy: () => copyMessageLink(target), copy: () => copyToClipboard(post.text ?? '', copyButton),
     source: () => source?.(), fork: () => fork?.(), edit: () => edit?.(), resend: () => resend?.(), report: reportAiContent };
   const items = [
-    // 頭の絵文字の列（よく使う 5 つ ＋ ほかの絵文字）。付けたものは「最近」の先頭へ
-    reactionTools({ pick: pick ? (emoji) => { rememberEmoji(emoji); pick(emoji); } : null, more: react }),
+    // 頭の絵文字の列（よく使う 5 つ ＋ ほかの絵文字）。付けたものは「最近」の先頭へ。付ける先が無い投稿には置かない
+    ...(pick ? [reactionTools({ pick: (emoji) => { rememberEmoji(emoji); pick(emoji); }, more: react })] : []),
     ...plan.map((p) => {
       if (p.sep) return { sep: true };
       const row = { label: p.label, icon: p.icon, onClick: run[p.key], ...(p.confirm ? { confirm: true } : {}) };

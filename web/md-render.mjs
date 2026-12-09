@@ -1,7 +1,8 @@
 // Chats とページ本文で共有する Markdown の表示。原文は信用せず、葉のテキストと属性を出力時にエスケープする。
 import { fileReference, looksLikePath, findWindowsPaths, baseName, dirName, WINDOWS_PATH_SOURCE } from './file-reference.mjs';
 import { URL_SOURCE, bareUrl, wholeUrl } from './url-detect.mjs';
-import { moreIcon } from './icons.mjs';
+import { linkIcon, moreIcon } from './icons.mjs';
+import { MAX_REF_CARDS, readMessageLink } from './message-link.mjs';
 import { parseStructure, codeRoles, listClass, markerExtra, lineIndent, nestDepth } from './md-structure.mjs';
 import { highlightMentions, paintChecklist } from './md-decorations.mjs';
 const keyLabel = (key) => key;
@@ -234,7 +235,7 @@ function inline(src, options, depth = 0, noLink = false) {
       const u = noLink ? null : bareUrl(g.url);
       if (!u) handled = false;
       else {
-        out.push(urlAnchor(u, esc(u)));
+        out.push(refAnchor(u, null, options) ?? urlAnchor(u, esc(u)));
         re.lastIndex = m.index + u.length;
       }
     } else if (g.win !== undefined) {
@@ -340,7 +341,71 @@ function link(isImg, label, href, title, options, depth, noLink = false, nocard 
   if (u === null) return `<span class="md-link-blocked" title="${esc(t("timeline.link.blocked"))}">${inner}</span>`;
   const file = fileReference(raw);
   if (file) return fileAnchor(file, inner, "", fileHref?.(file) ?? u, tt);
-  return `<a class="md-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"${tt}${nocard ? " data-nocard" : ""}>${inner}</a>`;
+  const named = String(label).trim() !== raw.trim();
+  return (noLink ? null : refAnchor(u, named ? inner : null, options, nocard, tt))
+    ??`<a class="md-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"${tt}${nocard ? " data-nocard" : ""}>${inner}</a>`;
+}
+
+// ---------------------------------------------------------------- 発言へのリンク（refs を渡したときだけ）
+// 本文の中の Pleiad の発言へのリンク（web/message-link.mjs）。字が URL そのものなら、住所の代わりに行き先の名前の札
+// （<msg-ref-name>）を置く。発言を指すリンクの下には引用カード（<msg-ref-card>）の置き場を作る。中身を引いて描くのは
+// web/ui/history/MessageRefs.tsx（custom element）。カードは 1 つの発言に MAX_REF_CARDS まで（頭から数える）。
+// 同じ発言の 2 回目・<URL> の書き方（data-nocard。入力欄の ✕ で外したもの）・場所だけのリンクには出さない
+
+/** カードの置き場の印。文の字はエスケープ済みなので、本文から同じ印は作れない */
+const REF_MARK = /<!--msgref:(\d+)-->/g;
+
+/** refs の設定を、1 回の描画で使う入れ物にする。seen（Set）を渡すと、区切って描く複数の区間で数を通しで数える */
+function refsState(refs) {
+  if (!refs) return null;
+  return { list: [], seen: refs instanceof Set ? refs : new Set() };
+}
+
+/** 発言へのリンク。inner が null なら行き先の名前の札を中に置く。Pleiad の発言へのリンクでなければ null */
+function refAnchor(u, inner, options, nocard = false, tt = "") {
+  const refs = options.refs;
+  if (!refs || !/^https?:/i.test(u)) return null;
+  const ref = readMessageLink(u);
+  if (!ref) return null;
+  let mark = "";
+  if (!nocard && ref.card && !refs.seen.has(ref.key) && refs.seen.size < MAX_REF_CARDS) {
+    refs.seen.add(ref.key);
+    mark = `<!--msgref:${refs.list.push(u) - 1}-->`;
+  }
+  const label = inner ?? `<msg-ref-name data-href="${esc(u)}">${linkIcon}<span class="msg-link-name ld" aria-hidden="true"></span></msg-ref-name>`;
+  return `<a class="md-link${inner === null ? " msg-link" : ""}" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"` +
+    `${inner === null ? "" : tt}${nocard ? " data-nocard" : ""}>${label}</a>${mark}`;
+}
+
+const refBox = (hrefs, tag, br = false) =>
+  `<${tag} class="msg-refs"${br ? " data-br" : ""}>${hrefs.map((h) => `<msg-ref-card data-href="${esc(h)}"></msg-ref-card>`).join("")}</${tag}>`;
+
+const takeRefs = (html, options, hrefs) => html.replace(REF_MARK, (_, n) => { hrefs.push(options.refs.list[Number(n)]); return ""; });
+
+/**
+ * 段落のカード: そのリンクを書いた行（<br> で区切った 1 まとまり）のすぐ下。行の終わりの <br> をカードの箱に置き換える（行の区切りを兼ねる）。
+ * 最後の行なら、段落の後ろ（詰めたリストの項目では項目の終わり）
+ */
+function paraWithRefs(s, options, tight) {
+  if (!options.refs || !s.includes("<!--msgref:")) return tight ? s : `<p>${s}</p>`;
+  const lines = s.split("<br>");
+  let out = "", tail = [];
+  lines.forEach((line, i) => {
+    const hrefs = [];
+    out += takeRefs(line, options, hrefs);
+    if (i === lines.length - 1) tail = hrefs;
+    else out += hrefs.length ? refBox(hrefs, "span", true) : "<br>";
+  });
+  if (tight) return out + (tail.length ? refBox(tail, "span") : "");
+  return `<p>${out}</p>${tail.length ? refBox(tail, "div") : ""}`;
+}
+
+/** 見出し・表のカード: その塊の後ろ */
+function blockWithRefs(html, options) {
+  if (!options.refs || !html.includes("<!--msgref:")) return html;
+  const hrefs = [];
+  const clean = takeRefs(html, options, hrefs);
+  return clean + refBox(hrefs, "div");
 }
 
 // -------------------------------------------------------------------- ブロック
@@ -425,16 +490,16 @@ function blockHtml(node, options, tight = false) {
   switch (node.t) {
     case "para": {
       const s = inline(node.rows.map((r) => r.text).join("\n").replace(/[ \t]+$/gm, ""), options);
-      return tight ? s : `<p>${s}</p>`;
+      return paraWithRefs(s, options, tight);
     }
-    case "heading": return `<h${node.level}>${inline(node.text, options)}</h${node.level}>`;
+    case "heading": return blockWithRefs(`<h${node.level}>${inline(node.text, options)}</h${node.level}>`, options);
     case "hr": return "<hr>";
     case "code": {
       const lang = (node.info.split(/[ \t]/)[0] ?? "").slice(0, 30);
       const code = codeBlock(node.rows.map((r) => r.text).join("\n"), lang, options.copy !== false);
       return mermaid && node.closed && lang.toLowerCase() === "mermaid" ? `<md-mermaid>${code}</md-mermaid>` : code;
     }
-    case "table": return tableHtml(node, options);
+    case "table": return blockWithRefs(tableHtml(node, options), options);
     case "bq": return `<blockquote>${blocksHtml(node.children, options)}</blockquote>`;
     case "list": return listHtml(node, options);
     default: return "";
@@ -463,13 +528,15 @@ function structureOf(src) {
  * @param {string} src 生の markdown（信用しない）
  * @param {{t?: (key: string, values?: Record<string, unknown>) => string, document?: Document,
  *   mentionNames?: string[], mentionBots?: {id?: string, name?: string, color?: number}[], checklist?: boolean,
- *   fileHref?: (ref: {path: string, line?: number | null}) => string, mermaid?: boolean, deferImages?: boolean}} options
+ *   fileHref?: (ref: {path: string, line?: number | null}) => string, mermaid?: boolean, deferImages?: boolean,
+ *   refs?: boolean | Set<string>}} options refs: 発言へのリンクを行き先の名前にし、引用カードの置き場を作る（発言の本文だけ）。
+ *   Set を渡すと、区切って描く複数の区間でカードの数を通しで数える
  * @returns {string} エスケープ済みの HTML。メンションとチェックリストは渡された Document の未接続の要素で描く。
  */
-export function renderMarkdown(src, { t = keyLabel, document, mentionNames = [], mentionBots = [], checklist = false, fileHref, mermaid = true, deferImages = false } = {}) {
+export function renderMarkdown(src, { t = keyLabel, document, mentionNames = [], mentionBots = [], checklist = false, fileHref, mermaid = true, deferImages = false, refs = false } = {}) {
   const st = structureOf(src);
   if (!st) return "";
-  const options = { t, fileHref, mermaid, deferImages };
+  const options = { t, fileHref, mermaid, deferImages, refs: refsState(refs) };
   const html = st.root.children.map(node => topHtml(node, options)).join("");
   if (!document || (!mentionNames.length && !checklist)) return html;
   const template = document.createElement('template');
@@ -483,10 +550,10 @@ export function renderMarkdown(src, { t = keyLabel, document, mentionNames = [],
  * renderMarkdown と同じ描画を、一番外のブロックごとに分けて返す（自分の発言。段落の境目で畳むため。リストは途中で切らない）。
  * @returns {{html: string, lines: number}[]} lines は見た目の行数の見積もり（blockLines）
  */
-export function renderMarkdownBlocks(src, { t = keyLabel } = {}) {
+export function renderMarkdownBlocks(src, { t = keyLabel, refs = false } = {}) {
   const st = structureOf(src);
   if (!st) return [];
-  const options = { t, mermaid: true };
+  const options = { t, mermaid: true, refs: refsState(refs) };
   return st.root.children.map(node => ({ html: topHtml(node, options), lines: blockLines(node, st.src, st.lines) }));
 }
 

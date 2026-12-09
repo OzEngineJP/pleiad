@@ -62,8 +62,8 @@ export default async function (t) {
   const drawn = (items) => rows(items).every(item => typeof item.icon === 'string' && item.icon.startsWith('<svg') && !/<(circle|rect|line|polyline)/.test(item.icon));
   const everyPlan = [{ kind: 'user', source: true }, { kind: 'ai' }, { kind: 'cmd', shell: true }];
   t.ok("発言のメニューの並びの全項目に絵がある", everyPlan.every(args => messageMenuPlan(args).filter(p => !p.sep).every(p => typeof p.icon === 'string' && p.icon.includes('<path'))));
-  const withActions = (kind) => postMenu({ post: { author: { kind }, text: 'private content' }, t: (key) => key, name: 'me', time: '', react: () => {},
-    reply: () => {}, source: () => {}, fork: () => {}, edit: () => {}, resend: () => {} }).items;
+  const withActions = (kind, more = {}) => postMenu({ post: { author: { kind }, text: 'private content' }, t: (key) => key, name: 'me', time: '', react: () => {},
+    pick: () => {}, reply: () => {}, source: () => {}, fork: () => {}, edit: () => {}, resend: () => {}, ...more }).items;
   t.ok("Channels の投稿のメニュー（返信・リンクをコピー・コピー・分岐・編集・再送信・原文・報告）の全行に絵がある（Menu が描ける path だけ）",
     ['human', 'bot'].every(kind => rows(withActions(kind)).length >= 4 && drawn(withActions(kind))));
   t.ok("頭は絵文字の列（よく使う 5 つ ＋ ほかの絵文字）、続いて返信・リンクをコピー", (() => {
@@ -77,8 +77,8 @@ export default async function (t) {
     const reply = rows(items)[0].icon, react = tools(items).at(-1).icon;
     return reply === replyIcon && reply.includes(REPLY_PATH) && REACT_PATHS.every(d => react.includes(d));
   })());
-  t.ok("絵文字を付けられない所は、絵文字の列を隠さずに無効で出す",
-    tools(withActions('human')).every(item => item.disabled === true && item.title) && tools(postMenu({ post: { author: { kind: 'human' } }, t: (key) => key, name: '', time: '', react: () => {}, pick: () => {} }).items).every(item => !item.disabled));
+  t.ok("絵文字を付ける先が無い所は、絵文字の列を置かない（無効の列も置かない）",
+    !withActions('human', { pick: null }).some(item => item.tools) && tools(withActions('human')).every(item => !item.disabled));
   t.ok("リンクにできない投稿（場所が分からない）は、リンクをコピーを隠さずに無効にする",
     rows(withActions('human'))[1].disabled === true && rows(postMenu({ post: { id: 'p', channelId: 'c', author: { kind: 'human' } }, t: (key) => key, name: '', time: '', react: () => {}, reply: () => {} }).items)[1].disabled !== true);
   t.ok("コピーの絵は共通のコピーの絵", messageMenuPlan({ kind: 'user' })[0].icon === copyIcon);

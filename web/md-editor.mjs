@@ -176,7 +176,7 @@ export function createMarkdownEditor(root, o) {
   function sanitize() {
     // ふつうの打鍵は、行の中身が変わっただけ（root の直下は行と行の間の飾りだけ）。全部を見るのは、行の外の字・<br>・空の欄があるときだけ
     const rows = blockDivs().length;
-    if (root.childNodes.length !== rows + root.querySelectorAll(':scope > [data-md-aside]').length || !rows) {
+    if (root.childNodes.length !== rows + [...root.children].filter(isAside).length || !rows) {
       let stray = null;
       for (const n of [...root.childNodes]) {
         if (n.nodeType === 1 && (n.classList.contains('md-b') || isAside(n))) { stray = null; continue; }

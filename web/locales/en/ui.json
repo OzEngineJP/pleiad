@@ -2698,13 +2698,14 @@
       "linkUnavailable": "Messages here can't be linked",
       "reactMore": "More emoji",
       "reactWith": "React with {{emoji}}",
-      "reactUnavailable": "Reactions on conversation messages aren't available yet",
       "replyQuote": "Quote and reply"
     },
     "refs": {
       "deleted": "The original post was deleted",
       "noAccess": "You don't have access to this message",
       "otherPleiad": "A message in another Pleiad",
+      "elsewhere": "A message in another workspace",
+      "far": "Open the message in {{place}}",
       "openExternal": "Open in your browser",
       "readMore": "Read more",
       "removePreview": "Remove preview",

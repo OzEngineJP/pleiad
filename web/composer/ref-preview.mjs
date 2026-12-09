@@ -1,21 +1,20 @@
 // 入力欄に貼った発言へのリンクのプレビュー（札）。リンクを貼った行のすぐ下に出す。
-// 決まりは送った後の引用カードと同じ（web/message-refs.mjs の paintMessageRefs）: 3 つまで・同じリンクは最初の 1 つ・
+// 決まりは送った後の引用カードと同じ（web/md-render.mjs の refAnchor）: 3 つまで・同じリンクは最初の 1 つ・
 // <URL> の書き方（[名前](<URL>) も）は出さない・場所だけのリンクは出さない・コードの中は見ない。
 // 札は文書の外の飾り: 行（.md-b）の間に置く contenteditable=false の要素（data-md-aside。web/md-editor.mjs は行として読まない）。
+// 札の中身は React の部品（<msg-ref-preview>。web/ui/history/MessageRefs.tsx）。ここは置く場所と ✕ の動きだけ持つ。
 // 中身はサーバーから引く（引いた分は送った後のカードと使い回す）。引くまでは流れる棒（字では知らせない）。
 // ✕ はプレビューだけを外す: 貼った字を <URL> の書き方に変える（リンクの字は残り、送った後もカードにならない）。元に戻すで戻る。
-import { el, icon } from '../dom.mjs';
-import { t } from '../i18n.mjs';
 import { findUrls } from '../url-detect.mjs';
-import { MAX_CARDS, messageRefMini, messageRefMiniLoading, parseMessageLink, resolveMessageRef } from '../message-refs.mjs';
+import { MAX_CARDS, parseMessageLink } from '../message-refs.mjs';
 
-const X_PATH = 'M6 6l12 12M18 6L6 18';
 /** 引けなかったリンク（通信の失敗）を引き直すまでの間（打つたびに引き直さない） */
 const RETRY_MS = 30_000;
 /** 出ていく動きの長さ（web/style.css の .md-b.md-att.leave と同じ） */
 const LEAVE_MS = 160;
 /** 札の中を読まない所: コード・リンクの印（別に読む）・bot の宛先の塊 */
 const SKIP = 'code, a, .mb';
+const TAG = 'msg-ref-preview';
 
 const isAngle = (url) => url.startsWith('<') && url.endsWith('>');
 
@@ -85,7 +84,7 @@ export function setupRefPreview(input, { off = () => false } = {}) {
   const failed = new Map();
   let composing = false, frame = 0, first = true;
 
-  const rows = () => [...input.querySelectorAll(':scope > .md-b')].filter((r) => r.dataset.k !== 'code' && r.dataset.k !== 'att');
+  const rows = () => [...input.children].filter((r) => r.classList.contains('md-b') && r.dataset.k !== 'code' && r.dataset.k !== 'att');
 
   /** 札を出すリンク: [{ row, refs }]（文書の順。数え方は送った後のカードと同じ） */
   function plan() {
@@ -116,42 +115,26 @@ export function setupRefPreview(input, { off = () => false } = {}) {
     setTimeout(() => card.remove(), LEAVE_MS);
   }
 
+  /** 札の要素（部品の登録がまだなら null。登録されたら置き直す） */
   function makeCard(ref, animate) {
-    const card = el('div', `md-ref-pv${animate ? ' enter' : ''}`);
+    const Card = customElements.get(TAG);
+    if (!Card) {
+      customElements.whenDefined(TAG).then(schedule);
+      return null;
+    }
+    const card = new Card();
+    card.className = `md-ref-pv${animate ? ' enter' : ''}`;
     card.dataset.mdAside = '';
     card.dataset.key = ref.key;
     card.contentEditable = 'false';
-    const up = el('div', 'md-att-up');
-    const x = el('button', 'btn btn-icon md-att-act');
-    x.type = 'button';
-    x.tabIndex = -1;
-    x.dataset.act = 'unref';
-    x.title = t('chat.refs.removePreview');
-    x.setAttribute('aria-label', t('chat.refs.removePreview'));
-    x.append(icon(X_PATH));
-    const acts = el('span', 'md-att-acts');
-    acts.append(x);
-    const entry = resolveMessageRef(ref);
-    if (entry.value) {
-      card.dataset.state = 'ok';
-      up.append(messageRefMini(ref, entry.value), acts);
-    } else {
-      card.dataset.state = 'loading';
-      up.append(messageRefMiniLoading(ref), acts);
-      entry.promise.then((value) => {
-        if (live.get(ref.key) !== card) return;
-        const mini = messageRefMini(ref, value);
-        mini.classList.add('arrive');
-        up.firstElementChild.replaceWith(mini);
-        card.dataset.state = 'ok';
-      }, () => {
-        failed.set(ref.key, Date.now());
-        if (live.get(ref.key) !== card) return;
-        live.delete(ref.key);
-        leave(card);
-      });
-    }
-    card.append(up);
+    card.href = ref.href;
+    card.onRemove = () => unref(ref.key);
+    card.onFail = () => {
+      failed.set(ref.key, Date.now());
+      if (live.get(ref.key) !== card) return;
+      live.delete(ref.key);
+      leave(card);
+    };
     if (animate) card.addEventListener('animationend', (e) => { if (e.target === card) card.classList.remove('enter'); });
     return card;
   }
@@ -167,7 +150,11 @@ export function setupRefPreview(input, { off = () => false } = {}) {
       let at = row;
       for (const ref of refs) {
         let card = live.get(ref.key);
-        if (!card) { card = makeCard(ref, !first); live.set(ref.key, card); }
+        if (!card) {
+          card = makeCard(ref, !first);
+          if (!card) continue;
+          live.set(ref.key, card);
+        }
         if (at.nextSibling !== card) at.after(card);
         at = card;
       }
@@ -192,14 +179,8 @@ export function setupRefPreview(input, { off = () => false } = {}) {
   input.addEventListener('input', schedule);
   // 下書きを入れた・送って空にしたとき（input を出さずに行を描き直す）も合わせる
   new MutationObserver(schedule).observe(input, { childList: true });
-  // 札を押してもキャレットを動かさない。✕ は click で外す
+  // 札を押してもキャレットを動かさない（✕ は札の部品が click で受ける）
   input.addEventListener('mousedown', (e) => { if (e.target.closest?.('.md-ref-pv')) e.preventDefault(); });
-  input.addEventListener('click', (e) => {
-    const card = e.target.closest?.('.md-ref-pv');
-    if (!card || card.parentNode !== input) return;
-    e.preventDefault();
-    if (e.target.closest('[data-act="unref"]')) unref(card.dataset.key);
-  });
   schedule();
   return { sync };
 }

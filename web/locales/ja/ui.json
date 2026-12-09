@@ -2646,13 +2646,14 @@
       "linkUnavailable": "ここの発言はリンクにできません",
       "reactMore": "ほかの絵文字",
       "reactWith": "{{emoji}} を付ける",
-      "reactUnavailable": "会話の発言には、まだリアクションを付けられません",
       "replyQuote": "引用して返信"
     },
     "refs": {
       "deleted": "元の投稿は削除されました",
       "noAccess": "見る権限が無い発言です",
       "otherPleiad": "別の Pleiad の発言",
+      "elsewhere": "別のワークスペースの発言",
+      "far": "{{place}} の発言を開く",
       "openExternal": "外のブラウザーで開く",
       "readMore": "続きを読む",
       "removePreview": "プレビューを外す",

@@ -12,7 +12,6 @@ import { renderReactions, addButton } from './reactions.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
-import { paintMessageRefs } from '../message-refs.mjs';
 import { REPLY_PATH } from '../icons.mjs';
 import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
@@ -391,14 +390,15 @@ export function fillPost(root, post, ctx, keep = null) {
   } else {
     // 通常の会話の Markdown（style.css の .body）に揃える（承認済み 2026-11-27）。システム行（.post.sys）は小さい字のまま
     if (info.kind !== 'system') body.classList.add('body');
+    // 発言へのリンクは行き先の名前と引用カード（web/ui/history/MessageRefs.tsx）。添付で分かれた本文でも、数え方は投稿 1 件で 1 つ
+    const refs = info.kind !== 'system' ? new Set() : false;
     body.innerHTML = post.attachments?.length
-      ? attachedBodyHtml(post.text ?? '', post.attachments, (s) => ctx.host.renderAssistantMarkdown(s))
-      : ctx.host.renderAssistantMarkdown(post.text ?? '');
+      ? attachedBodyHtml(post.text ?? '', post.attachments, (s) => ctx.host.renderAssistantMarkdown(s, undefined, refs))
+      : ctx.host.renderAssistantMarkdown(post.text ?? '', undefined, refs);
     const names = (post.mentions ?? []).map((m) => (m === 'you' ? t('channels:feed.you') : ctx.bots.get(m)?.name));
     if (post.mentions?.includes('you')) names.push('you');
     highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)));
     if (post.turn) paintChecklist(body, post.state === 'working');
-    if (info.kind !== 'system') paintMessageRefs(body);
   }
   main.append(body);
   if (!post.deletedAt && info.kind === 'human' && post.attachments?.length) {

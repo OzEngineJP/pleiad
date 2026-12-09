@@ -23,7 +23,7 @@ import { notify } from '../file-actions.mjs';
 import { threadDraftKey } from './ch-attach-model.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
-import { announce, keepAboveSheet } from '../message-actions.mjs';
+import { announce } from '../message-actions.mjs';
 import { replyExcerpt } from './reply-excerpt.mjs';
 import { makeBranchRow } from '../branch-view.mjs';
 import { penGlyph } from '../resend-band.mjs';
@@ -1213,8 +1213,7 @@ export function createThread(host) {
     host.showChannelMenu({ x, y, alignRight }, items, title, more ?? anchor, () => {
       more?.setAttribute('aria-expanded', 'false');
       node?.classList.remove('menu-open');
-    }, opts);
-    keepAboveSheet(node);
+    }, { ...opts, reveal: node });
   }
   // ---------------------------------------------------------------- 送り直し（Chats と同じ「編集中」の入力欄。web/composer/edit-mode.mjs）
   const resendId = () => `rs-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;

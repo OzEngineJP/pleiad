@@ -62,8 +62,12 @@ export function wireFrame() {
   app.hostStartup = createHostStartupOperations({ request: app.localRequestHost, transport: app.transport, hostConnections: app.hostConnections });
   app.conversationSupport = createConversationSupportOperations(app.requestHost);
   // 発言へのリンクと引用カード（web/message-refs.mjs）。中身はこの PC のサーバーから読み、押すとアプリの中で移る。
-  // ほかの PC の会話・チャンネルを見ている間はリンクにしない（住所がこの PC の id を指してしまう）
+  // ほかの PC の会話・チャンネルを見ている間はリンクにしない（住所がこの PC の id を指してしまう）。
+  // Plus のブラウザーではリンクに今のワークスペース（?workspace=）を入れ、開いた側がそのワークスペースで探す
+  let plusWorkspace = null;
+  app.plusBrowser?.loadSession({ quiet: true }).then((session) => { plusWorkspace = session?.tenant?.id ?? null; }, () => {});
   configureMessageRefs({
+    workspace: () => plusWorkspace,
     invoke: (op, args) => app.conversationSupport.invoke(op, args),
     navigate: (address) => app.nativeNavigation?.open(address),
     local: (target) => (target?.sessionId ? (app.hostRouter?.currentHostId ?? LOCAL_HOST) : (app.nativeAddress?.hostId ?? LOCAL_HOST)) === LOCAL_HOST,

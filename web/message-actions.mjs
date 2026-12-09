@@ -119,36 +119,16 @@ const QUICK_FALLBACK = ['👍', '✅', '👀', '🎉', '🙏'];
 const QUICK_COUNT = 5;
 
 /**
- * メニューの頭の絵文字の列（よく使う 5 つ ＋ ほかの絵文字）。pick が無い所（チャットの発言）は、隠さずに無効で出す
- * @param {{ pick?: ((emoji: string) => void) | null, more?: (() => void) | null }} o
+ * メニューの頭の絵文字の列（よく使う 5 つ ＋ ほかの絵文字）。絵文字を付ける先がある所だけが置く（チャットの発言は置かない）
+ * @param {{ pick: (emoji: string) => void, more: () => void }} o
  */
-export function reactionTools({ pick = null, more = null } = {}) {
+export function reactionTools({ pick, more }) {
   const list = [...new Set([...recentEmoji(), ...QUICK_FALLBACK])].slice(0, QUICK_COUNT);
-  const off = !pick;
-  const title = off ? t('chat.message.reactUnavailable') : undefined;
   return { tools: [
-    ...list.map(emoji => ({ label: t('chat.message.reactWith', { emoji }), icon: emoji, disabled: off, title, onClick: () => pick?.(emoji) })),
-    { label: t('chat.message.reactMore'), icon: reactIcon, disabled: off, title, onClick: () => more?.() },
+    ...list.map(emoji => ({ label: t('chat.message.reactWith', { emoji }), icon: emoji, onClick: () => pick(emoji) })),
+    { label: t('chat.message.reactMore'), icon: reactIcon, onClick: () => more() },
   ] };
 }
-
-/**
- * シートが押した発言を隠すなら、流れを上へ送って見えるようにする（開いた次のコマで測る）
- * @param {HTMLElement | null | undefined} node
- */
-export function keepAboveSheet(node) {
-  if (!node || !menuAsSheet()) return;
-  requestAnimationFrame(() => {
-    const sheet = document.querySelector('.pop.menu.menu-sheet');
-    if (!sheet || !node.isConnected) return;
-    const hidden = node.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top;
-    if (hidden <= 0) return;
-    let scroller = node.parentElement;
-    while (scroller && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
-    scroller?.scrollBy({ top: hidden + SHEET_GAP, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
-  });
-}
-const SHEET_GAP = 12;
 
 // ---------------------------------------------------------------- 右クリック・キーボード
 

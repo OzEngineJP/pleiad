@@ -1,7 +1,7 @@
 import { t, lang as uiLang } from '../i18n.mjs';
 import { tailInfo, penGlyph } from '../resend-band.mjs';
 import { messageMenuPlan, CHILD_MENU, copyToClipboard, reportAiContent, setupMessageMenu, announce, writeClipboard,
-  reactionTools, messageMenuTitle, menuAsSheet, keepAboveSheet } from '../message-actions.mjs';
+  messageMenuTitle, menuAsSheet } from '../message-actions.mjs';
 import { messageLink, copyMessageLink } from '../message-refs.mjs';
 import { ATTACHMENT_LINE, normalizeAttachmentPath, attachmentLine } from '../timeline.mjs';
 import { randomId, el } from '../dom.mjs';
@@ -65,16 +65,13 @@ export function createMessageEditing(ports) {
         opener: more }),
       report: reportAiContent,
     };
-    const items = [
-      // 頭の絵文字の列。会話の発言にはまだ付けられない（付ける先がサーバーに無い）ので、隠さずに無効で出す
-      reactionTools(),
-      ...plan.map(p => {
-        if (p.sep) return { sep: true };
-        const row = { label: p.label, icon: p.icon, disabled: busy && ['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key], ...(p.confirm ? { confirm: true } : {}) };
-        if (p.key === 'linkCopy' && !link) Object.assign(row, { disabled: true, title: t('chat.message.linkUnavailable') });
-        return row;
-      }),
-    ];
+    // 会話の発言には絵文字を付ける先が無いので、頭の絵文字の列は置かない（Channels の投稿だけ）
+    const items = plan.map(p => {
+      if (p.sep) return { sep: true };
+      const row = { label: p.label, icon: p.icon, disabled: busy && ['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key], ...(p.confirm ? { confirm: true } : {}) };
+      if (p.key === 'linkCopy' && !link) Object.assign(row, { disabled: true, title: t('chat.message.linkUnavailable') });
+      return row;
+    });
     // シート・タッチは「時刻 · 送った人」（時刻を出す手段が押すことしか無いので）。マウスの浮きメニューは見出しなし（今のまま）
     const when = m.querySelector(':scope > .who .when')?.textContent ?? '';
     const name = user ? t('chat.message.you') : (head ?? m).querySelector(':scope > .who > span:not(.row-be):not(.when)')?.textContent ?? '';
@@ -87,11 +84,11 @@ export function createMessageEditing(ports) {
     ports.closeMenu();
     owner.classList.add('menu-open');
     more?.setAttribute('aria-expanded', 'true');
-    ports.showMenu(x, y, items, title, { alignRight, opener: more, sheet: menuAsSheet(), className: 'msg-menu', onClose: () => {
+    // シートに隠れるなら、押した発言を上へ送る（reveal）
+    ports.showMenu(x, y, items, title, { alignRight, opener: more, sheet: menuAsSheet(), reveal: owner, className: 'msg-menu', onClose: () => {
       owner.classList.remove('menu-open');
       more?.setAttribute('aria-expanded', 'false');
     } });
-    keepAboveSheet(owner);
   }
 
   /** 「引用して返信」: 発言の頭を Markdown の引用（> ）にして入力欄の終わりへ足す（「入力欄に写す」と同じ足し方） */

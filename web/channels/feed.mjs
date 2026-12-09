@@ -23,7 +23,6 @@ import { headingButton } from './routine-entry.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
 import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
-import { keepAboveSheet } from '../message-actions.mjs';
 import { findPostByPaging, flashPost } from './post-navigation.mjs';
 import { liveRun, usageArg, runVocab } from './agent-run.mjs';
 
@@ -448,8 +447,7 @@ export function createFeed(host) {
     });
     // 開いている間は押した投稿に色を残し、シートに隠れるなら上へ送る
     node?.classList.add('menu-open');
-    host.showChannelMenu({ x, y, alignRight }, items, title, node?.querySelector('.post-tool.more') ?? anchor, () => node?.classList.remove('menu-open'), opts);
-    keepAboveSheet(node);
+    host.showChannelMenu({ x, y, alignRight }, items, title, node?.querySelector('.post-tool.more') ?? anchor, () => node?.classList.remove('menu-open'), { ...opts, reveal: node });
   }
 
   // 右クリック・長押し（web/long-press.mjs が contextmenu を起こす）・Shift+F10・メニューキーで同じメニュー（Chats の発言と同じ口）
