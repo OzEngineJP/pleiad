@@ -4992,7 +4992,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "a8d6efd1cc46"
+      "input": "a513a6f9e01b"
     },
     {
       "id": "sessions.send",
@@ -6740,7 +6740,7 @@
   "mcp": [
     {
       "name": "search_sessions",
-      "input": "6fe2dc757ff5"
+      "input": "36015eb3000d"
     },
     {
       "name": "get_session",

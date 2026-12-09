@@ -922,7 +922,7 @@
         "query": "Search words. Spaces mean AND (each word may match the title, status, place or any message). A \"quoted\" phrase is one word and is case- and width-sensitive. Empty returns the filtered list.",
         "filters": "Filters.",
         "backends": "Agent ids (ids from agents.list). Omit for all.",
-        "origin": "Where it was created. pleiad = created in Pleiad; external = created outside Pleiad (including runs where nobody typed). Omit for all.",
+        "origin": "Where created",
         "cwd": "Exact working directory.",
         "status": "Status name. null means no status. Omit to not filter.",
         "since": "Conversations updated at or after this time (ISO string or epoch ms).",
