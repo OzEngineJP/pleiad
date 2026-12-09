@@ -502,6 +502,8 @@ const SUITES = [
   // スレッドの会話の木は 1 回の要求にまとめる（会話の数だけ agentTasks を出さない。Issue #466）
   './unit/task-tree-batch.mjs',
   './unit/work-support-lifecycle.mjs',
+  // 通知から別のワークスペースのチャンネル・スレッドを開くときは、先にその所へ切り替える（開いたまま書いても安全網に断られない）
+  './unit/notice-workspace-switch.mjs',
   './unit/server-running-slim.mjs',
   './unit/task-instructions.mjs',
   // 委譲した子の詳細: ツールだけの発言を本文が来るまで 1 つにまとめる・変更の記録の行（新しい順・項目・誰がの訳）

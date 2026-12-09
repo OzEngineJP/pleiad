@@ -1,4 +1,5 @@
 import { randomId } from '../../dom.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '../../current-workspace.mjs';
 import { t as translate } from '../../i18n.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 
@@ -200,6 +201,52 @@ export function mountMainConversationDrafts(ports) {
    * 後で current が null に戻ったとき（開いていた会話が消された等）に古い字が欄に戻ってくる
    */
   function dropBlankDraft() { drafts.discard(""); }
+
+  // 新しい会話の欄の下書き（キー ""）は、ワークスペースごとに持つ。今の "" がどのワークスペースの分か（owner。個人は ""）と、
+  // ほかのワークスペースの分（parked）を端末に残す。切り替えたら今の "" を前のワークスペースへ預け、新しいワークスペースの分を "" に戻す
+  const blankBookKey = "pleiad-blank-drafts-v1";
+  function readBlankBook() {
+    try {
+      const book = JSON.parse(storage.getItem(blankBookKey) ?? "null");
+      if (book && typeof book === "object") {
+        return { owner: typeof book.owner === "string" ? book.owner : null, parked: book.parked && typeof book.parked === "object" ? book.parked : {} };
+      }
+    } catch { /* 読めなければ預けた分は無いものとする */ }
+    return { owner: null, parked: {} };
+  }
+  function writeBlankBook(book) {
+    try { storage.setItem(blankBookKey, JSON.stringify(book)); } catch { /* 預けられなくても今の欄は残る */ }
+  }
+  /** 今の "" の持ち主がまだ決まっていなければ、今のワークスペースにする（起動して最初にワークスペースが読めたとき） */
+  function claimBlankDraft(workspaceId) {
+    const book = readBlankBook();
+    if (book.owner === null) writeBlankBook({ ...book, owner: workspaceId ?? "" });
+  }
+  /**
+   * ワークスペースを切り替えたときに呼ぶ（web/client-wire/session.mjs。作成・送信が終わってから、会話を開き直す前）。
+   * 新しい会話の欄にいれば、欄の字を先に "" へ書いてから預け、新しいワークスペースの分を欄に読み込む
+   */
+  function switchBlankDraft(workspaceId) {
+    const next = workspaceId ?? "";
+    const book = readBlankBook();
+    if (book.owner === next) return;
+    if (state.current === null) saveDraft().catch(() => {});
+    const parked = { ...book.parked };
+    if (book.owner !== null) {
+      const blank = drafts.get("");
+      const { creationRequest: _request, ...value } = blank ?? {};
+      if (value.text || value.attached?.length) parked[book.owner] = { ...value, dirty: false };
+      else delete parked[book.owner];
+    }
+    const restored = parked[next];
+    delete parked[next];
+    drafts.discard("");
+    if (restored) persistDraft("", { ...restored, dirty: true }).catch(() => {});
+    writeBlankBook({ owner: next, parked });
+    if (state.current === null) loadDraft();
+  }
+  if (currentWorkspaceReady()) claimBlankDraft(currentWorkspaceId());
+  onCurrentWorkspace(workspaceId => { if (currentWorkspaceReady()) claimBlankDraft(workspaceId); });
   /**
    * 下書きの保存の状態。state は saving | saved | failed | restored。保存できている間は何も出さず、失敗だけを
    * 行の空き（「保存できませんでした … · 再試行」）に出す。700px 以下は行に出さず、チップの行の上の一行（#draftFail）に出す
@@ -237,6 +284,6 @@ export function mountMainConversationDrafts(ports) {
 
   return {
     drafts, saveDraftSoon, flushDraft, saveDraft, persistDraft,
-    dropBlankDraft, loadDraft,
+    dropBlankDraft, loadDraft, switchBlankDraft,
   };
 }

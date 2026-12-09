@@ -3607,6 +3607,8 @@ const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession,
     emitGlobal({ type: 'sessionsChanged', sessionId: null, workspaceSwitch: { workspaceId: tenantId, lastSessionId, switchId } });
     emitGlobal({ type: 'botsChanged' });
     emitGlobal({ type: 'channelsChanged' });
+    // ルーティンの一覧も所で絞る（routines.list）。欄の無い知らせは、受け口（web/channels/routine-store.mjs）が一覧を読み直すだけ
+    emitGlobal({ type: 'routinesChanged' });
     relearnWorkspaceKind();
   },
   // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。Origin はブラウザー版と同じ（collab が許す所）
@@ -8964,8 +8966,12 @@ const opsBelongings = {
   bot: async (id) => (await botHost?.opsDeps().bots.get({ botId: id }).catch(() => null)) ?? null,
   bots: async () => (await botHost?.opsDeps().bots.list().catch(() => null)) ?? [],
   channel: async (id) => {
-    const ws = await botHost?.opsDeps().channels.workspaceOf(id).catch(() => undefined);
-    return ws === undefined ? null : { workspaceId: ws };
+    const channels = botHost?.opsDeps().channels;
+    const ws = await channels?.workspaceOf(id).catch(() => undefined);
+    if (ws === undefined) return null;
+    // 一時チャット（home）は個人のものだが、人の画面はどのワークスペースでも出す（人の書き込みの安全網は home を断らない）
+    const home = ws === null && (await channels.home?.().catch(() => null))?.id === id;
+    return home ? { workspaceId: null, home: true } : { workspaceId: ws };
   },
   // ルーティンの持ち主は、動かす bot（plain なら投稿先のチャンネル）で決まる（core/routines/workspace.mjs）
   routine: async (id) => (await botHost?.opsDeps().routines.get({ routineId: id }).catch(() => null)) ?? null,

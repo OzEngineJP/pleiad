@@ -600,13 +600,50 @@ export function createSidebar(host, getTabs) {
     if (!view || view.id === 'new') return false;
     const at = view.hostId ?? 'local';
     try {
-      if (view.kind === 'bot') return Boolean(await invokeAt(at, 'bots.get', { botId: view.id }));
-      if (view.kind === 'routine') return Boolean(await invokeAt(at, 'routines.get', { routineId: view.id }));
-      if (view.kind !== 'channel' || !await invokeAt(at, 'channels.get', { channelId: view.id })) return false;
-      if (!view.threadId) return true;
-      const thread = await invokeAt(at, 'channels.read', { channelId: view.id, threadId: view.threadId, limit: 1 });
-      return Boolean(thread?.posts?.length);
+      if (view.kind === 'bot') { if (!await invokeAt(at, 'bots.get', { botId: view.id })) return false; }
+      else if (view.kind === 'routine') { if (!await invokeAt(at, 'routines.get', { routineId: view.id })) return false; }
+      else {
+        if (view.kind !== 'channel' || !await invokeAt(at, 'channels.get', { channelId: view.id })) return false;
+        if (view.threadId) {
+          const thread = await invokeAt(at, 'channels.read', { channelId: view.id, threadId: view.threadId, limit: 1 });
+          if (!thread?.posts?.length) return false;
+        }
+      }
     } catch { return false; }
+    // bots.get・channels.get・routines.get はワークスペースで絞らない。覚えていた場所（前のワークスペースで開いたもの）を開き直さないよう、今の所の一覧にあるかも見る
+    return inCurrentWorkspace(view);
+  }
+  async function inCurrentWorkspace(view) {
+    if (!S.loaded) await load();
+    if (view?.kind === 'routine') {
+      const store = getRoutineStore(host, view.hostId ?? 'local');
+      if (!store.loaded) await store.refresh();
+    }
+    return inWorkspace(view);
+  }
+  /**
+   * The view is still in this workspace's loaded lists. The host filters channels.list, bots.list and routines.list by the selected
+   * workspace, so a channel, a bot or a routine of another workspace is not here (channels.get, bots.get and routines.get do not filter).
+   */
+  function inWorkspace(view) {
+    const at = view?.hostId ?? 'local';
+    if (view?.kind === 'bot') return S.bots.some(bot => (bot.hostId ?? 'local') === at && bot.id === view.id);
+    if (view?.kind === 'channel') return S.channels.some(channel => (channel.hostId ?? 'local') === at && channel.id === view.id);
+    if (view?.kind === 'routine') return Boolean(getRoutineStore(host, at).get(view.id));
+    return true;
+  }
+
+  /**
+   * The lists of the workspace selected now. A load already under way answers the old workspace (load() returns it and marks
+   * the answer stale), so wait for it and read again while the answer was stale. false when the lists could not be read.
+   */
+  async function loadFresh() {
+    for (let tries = 0; tries < 3; tries += 1) {
+      await load();
+      if (disposed) return false;
+      if (!S.stale) return true;
+    }
+    return false;
   }
 
   const RELOAD_ON = new Set(['channelsChanged', 'channelPost', 'channelRead', 'channelThread', 'botsChanged']);
@@ -619,30 +656,32 @@ export function createSidebar(host, getTabs) {
     hide() { S.view = null; useRoutineStore('local'); paint(); },
     sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined);paintDots(); if (S.stale) load(); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
-    defaultView, openDefault, validView,
+    defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
     /**
-     * The view is still in this workspace's loaded lists. The host filters channels.list and bots.list by the selected
-     * workspace, so a channel or a bot of another workspace is not here (channels.get and bots.get do not filter).
+     * ワークスペースを切り替えた（web/channels/index.mjs）。選んでいる行の印を外し、ルーティンの一覧を前のワークスペースのまま残さない
+     * （すぐ空にして読み直す。サーバーも routinesChanged を送るが、届くまで前の一覧から一時停止・再開を押せないように）
      */
-    inWorkspace(view) {
-      const at = view?.hostId ?? 'local';
-      if (view?.kind === 'bot') return S.bots.some(bot => (bot.hostId ?? 'local') === at && bot.id === view.id);
-      if (view?.kind === 'channel') return S.channels.some(channel => (channel.hostId ?? 'local') === at && channel.id === view.id);
-      return true;
+    async forgetWorkspace() {
+      S.view = null;
+      useRoutineStore('local');
+      paint();
+      await routineStore.reload();
     },
-    load,
     /**
-     * The lists of the workspace selected now. A load already under way answers the old workspace (load() returns it and marks
-     * the answer stale), so wait for it and read again while the answer was stale. false when the lists could not be read.
+     * 再読み込みで開いたこの PC の場所（覚えていた場所・URL）が、今のワークスペースの一覧にあるか。新しい一覧を読んでから答える。
+     * 一覧を読めないとき・ほかのホストの場所は null（分からないので閉じない）
      */
-    async loadFresh() {
-      for (let tries = 0; tries < 3; tries += 1) {
-        await load();
-        if (disposed) return false;
-        if (!S.stale) return true;
+    async belongsToWorkspace(view) {
+      if (!view?.id || view.id === 'new' || (view.hostId && view.hostId !== 'local')) return null;
+      if (view.kind === 'channel' && view.id === 'home') return true;
+      if (!await loadFresh()) return null;
+      if (view.kind === 'routine') {
+        const store = getRoutineStore(host, 'local');
+        if (!store.loaded) await store.refresh();
       }
-      return false;
+      return disposed ? null : inWorkspace(view);
     },
+    load, loadFresh,
     /** ルーティンの見出しを開く（閉じたレールの時計から。中身は次の描き直しで出る） */
     openRoutines() { setRoutinesOpen(true); },
     dispose() {

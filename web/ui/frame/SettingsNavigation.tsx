@@ -16,7 +16,7 @@ interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus'> {
   /** 幅が狭い（左の列が引き出し）。分類を押しても引き出しを閉じず、項目を選ばせる */
   narrow?: boolean;
   onListChange?: (open: boolean) => void;
-  /** 今開いているワークスペースの名前（検索欄の下に出す） */
+  /** 今開いているワークスペースの名前（下の段の見出し。個人は「個人」） */
   workspaceName?: string;
 }
 
@@ -89,48 +89,58 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
     const found = shown.filter(link => matches(link.keywords));
     return { category, label: t(heading), links, first: shown[0]?.id, empty: !shown.length, found: found.length > 0 };
   });
+  // 左の列は 2 段。上の段はアカウントとこの PC に保存する分類（運営者も上に入る）、下の段は今のワークスペースの分類だけ。
+  // 段の見出しは今の見出しの部品（.settings-workspace-name）で、区切りは間だけ（線・地の色は使わない）
+  const upper = categories.filter(entry => entry.category !== 'workspace');
+  const lower = categories.filter(entry => entry.category === 'workspace');
+  const showing = (entry: typeof categories[number]) => !entry.empty && (!term || entry.found);
+  const renderCategory = ({ category, label, links, first, empty, found }: typeof categories[number]) => {
+    const expanded = term ? found : category === active && collapsedFor !== category;
+    const linksId = `settings-category-${category}-links`;
+    return <div className="settings-category" key={category} hidden={empty || (Boolean(term) && !found)}>
+      {/* 開いている分類の印は aria-current。aria-pressed にすると、設定を開いたときの焦点（web/onboarding.mjs）が分類へ行く */}
+      <Button id={`settings-category-${category}`} className="settings-category-button"
+        aria-current={category === active ? 'true' : undefined} aria-expanded={expanded} aria-controls={linksId}
+        onClick={() => {
+          if (category === active) { setCollapsedFor(collapsedFor === category ? undefined : category); return; }
+          if (!first) return;
+          setCollapsedFor(undefined);
+          onNavigate({ area: 'settings', path: settingsNavPath(first) });
+          // 引き出しでは、分類を選んだら閉じずに中の項目を選ばせる
+          if (narrow) onListChange?.(true);
+        }}>
+        <SettingsCategoryIcon name={category} /><span className="settings-category-name">{label}</span>
+        <ChevronIcon className="settings-category-arrow" />
+      </Button>
+      <div className={expanded ? 'settings-links' : 'settings-links shut'} id={linksId} inert={!expanded}>
+        <div>
+          {links.map(link => {
+            const pressed = open === link.entryId && (!link.sectionId || (openSection ?? openFirstSection) === link.sectionId);
+            const isCurrent = current ? current === link.id : pressed;
+            return <Button key={link.id} id={link.button} aria-controls={link.panel} className={matches(link.keywords)
+              ? 'settings-link' : 'settings-link setting-mismatch'}
+              aria-pressed={pressed} aria-current={isCurrent ? 'location' : undefined}
+              aria-label={link.warning} hidden={link.hidden}
+              ref={node => { if (node) buttons.current.set(link.id, node); else buttons.current.delete(link.id); }}
+              onClick={() => jump(link.id)}>
+              {link.sub ? <span className="settings-entry-text">{link.label}<small>{link.sub}</small></span> : link.label}
+              {link.warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
+            </Button>;
+          })}
+        </div>
+      </div>
+    </div>;
+  };
   return <nav className="settings-menu" id="settingsNav" ref={nav} aria-label={t('app.settings')}>
     <label className="settings-search"><SearchIcon />
       <Input type="search" id="settingsSearch" value={query} onChange={event => setQuery(event.target.value)}
         aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')} />
     </label>
-    {workspaceName && <div className="settings-workspace-name">{workspaceName}</div>}
-    {categories.map(({ category, label, links, first, empty, found }) => {
-      const expanded = term ? found : category === active && collapsedFor !== category;
-      const linksId = `settings-category-${category}-links`;
-      return <div className="settings-category" key={category} hidden={empty || (Boolean(term) && !found)}>
-        {/* 開いている分類の印は aria-current。aria-pressed にすると、設定を開いたときの焦点（web/onboarding.mjs）が分類へ行く */}
-        <Button id={`settings-category-${category}`} className="settings-category-button"
-          aria-current={category === active ? 'true' : undefined} aria-expanded={expanded} aria-controls={linksId}
-          onClick={() => {
-            if (category === active) { setCollapsedFor(collapsedFor === category ? undefined : category); return; }
-            if (!first) return;
-            setCollapsedFor(undefined);
-            onNavigate({ area: 'settings', path: settingsNavPath(first) });
-            // 引き出しでは、分類を選んだら閉じずに中の項目を選ばせる
-            if (narrow) onListChange?.(true);
-          }}>
-          <SettingsCategoryIcon name={category} /><span className="settings-category-name">{label}</span>
-          <ChevronIcon className="settings-category-arrow" />
-        </Button>
-        <div className={expanded ? 'settings-links' : 'settings-links shut'} id={linksId} inert={!expanded}>
-          <div>
-            {links.map(link => {
-              const pressed = open === link.entryId && (!link.sectionId || (openSection ?? openFirstSection) === link.sectionId);
-              const isCurrent = current ? current === link.id : pressed;
-              return <Button key={link.id} id={link.button} aria-controls={link.panel} className={matches(link.keywords)
-                ? 'settings-link' : 'settings-link setting-mismatch'}
-                aria-pressed={pressed} aria-current={isCurrent ? 'location' : undefined}
-                aria-label={link.warning} hidden={link.hidden}
-                ref={node => { if (node) buttons.current.set(link.id, node); else buttons.current.delete(link.id); }}
-                onClick={() => jump(link.id)}>
-                {link.sub ? <span className="settings-entry-text">{link.label}<small>{link.sub}</small></span> : link.label}
-                {link.warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
-              </Button>;
-            })}
-          </div>
-        </div>
-      </div>;
-    })}
+    {upper.some(showing) && <div className="settings-workspace-name" data-settings-group="account">{t('app.frame.settingsAccountGroup')}</div>}
+    {upper.map(renderCategory)}
+    {/* 名前がまだ読めないときは、空の見出しで間（列の gap 2 つぶん = 24px）だけを残す（中身が空なので読み上げにも出ない） */}
+    {lower.some(showing) && <div className={workspaceName ? 'settings-workspace-name settings-group-gap' : 'settings-workspace-name'}
+      data-settings-group="workspace">{workspaceName}</div>}
+    {lower.map(renderCategory)}
   </nav>;
 }
