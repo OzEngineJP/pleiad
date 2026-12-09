@@ -79,7 +79,7 @@ test.yml に push で回るジョブを足したら、`test-summary` の `needs`
 | 依存 | 同じ lockfile から `npm ci`。release だけ、その後に koffi の arm64 の本体を `--force` で足す。`windows` ジョブは（判定を待たずに）毎回、足した後の `node_modules` で、`koffi`・`node-pty` を読めるかと、`computer-native`（本物の koffi の構造体の配置）・`desktop-updates`（配布の手順のスクリプト）の 2 本を回す |
 | `TEMP`・`TMP` | release はテストの一時ファイルを `RUNNER_TEMP` の下に分けている。テストの置き場の違いで、配布物には入らない。`release-tests`（全部のテスト）と `windows` の短い検査の両方に効く |
 | runner の image | どちらも `windows-latest`。image の版までは揃えない |
-| shard | CI は `npm test` を（Windows は 6 つの）shard に分けて並べる。`release-tests`（`fallback` のとき）は、`npm test` を 2 つの shard（`--shard 1/2`・`2/2`）、画面の検査（`test:web`・下書き）、速さの比べ（`compare:web --shard 1/3`〜`3/3`）の 6 つの束に並べ、`release-ui-perf` が 3 つの測りを集めて 1 本で測ったときと同じ判定をする（`compare:web --judge`。1 本のときは α で約 70 分、束 3 つ（画面の検査に `compare:web` を含めた）ときは約 34 分かかった）。suite の集合は同じ（全 suite がちょうど 1 つの shard に入る。`tests/unit/runner-contract.mjs`）。どの束か判定が落ちても `publish` は走らない（α の速さの比べだけは警告で、公開を止めない） |
+| shard | CI は `npm test` を（Windows は 6 つの）shard に分けて並べる。`release-tests`（`fallback` のとき）は、`npm test` を 2 つの shard（`--shard 1/2`・`2/2`）、画面の検査（`test:web`・下書き）、速さの比べ（`compare:web --shard 1/3`〜`3/3`）の 6 つの束に並べ、`release-ui-perf` が 3 つの測りを集めて 1 本で測ったときと同じ判定をする（`compare:web --judge`。1 本のときは α で約 70 分、束 3 つ（画面の検査に `compare:web` を含めた）ときは約 34 分かかった）。suite の集合は同じ（全 suite がちょうど 1 つの shard に入る。`tests/unit/runner-contract.mjs`）。どの束か判定が落ちても `publish` は走らない（α では速さの比べの判定だけは警告で公開を止めないが、測定の欠けは止める） |
 
 署名・ビルド・配布物の検査（`build-evaluation.ps1` の署名の確認、`release-artifacts.mjs`、アップロードしたものの SHA-256 の照合）は今までどおり release で行う。
 
