@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { isComposingKey } from '../../keyboard.mjs';
-import { Input } from '../components/Input';
+import { Input, Textarea } from '../components/Input';
+
+/** Fits a one-line title area to its text, so a long title wraps and is seen whole. */
+function fit(area: HTMLTextAreaElement) {
+  area.style.height = 'auto';
+  area.style.height = `${area.scrollHeight}px`;
+}
 
 export type TitleCommitEnd = 'enter' | 'blur';
 
@@ -10,7 +16,7 @@ export type TitleCommitEnd = 'enter' | 'blur';
  * While a committed value is not visible in `value` yet (or could not be saved), the typed text is kept.
  */
 export function PageTitleField({ value, label, placeholder, heading: Heading = 'h1', compact = false, readOnly = false,
-  id, inputRef, autoFocus = false, maxLength = 256, className, onCommit, onEnter, onCancel, onBlur, children }: {
+  id, inputRef, autoFocus = false, maxLength = 256, className, wrap = false, onCommit, onEnter, onCancel, onBlur, children }: {
   value: string;
   id?: string;
   label: string;
@@ -22,6 +28,11 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
   maxLength?: number | null;
   /** Extra class on the heading, for a surface that sizes the title itself. */
   className?: string;
+  /**
+   * The title wraps over several lines and grows with them instead of scrolling sideways (a ToDo's title has no
+   * length limit). Enter still commits, a pasted line break becomes a space, and `inputRef` is not used.
+   */
+  wrap?: boolean;
   inputRef?: Ref<HTMLInputElement>;
   autoFocus?: boolean;
   onCommit?: (value: string, end: TitleCommitEnd) => void | Promise<unknown>;
@@ -35,6 +46,17 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
   const committed = useRef<{ value: string } | null>(null);
   const composing = useRef(false);
   const skipBlur = useRef(false);
+  const area = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => { if (area.current) fit(area.current); }, [draft, readOnly]);
+  // A wider or narrower page changes where the title wraps
+  useLayoutEffect(() => {
+    const node = area.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    let width = node.clientWidth;
+    const observer = new ResizeObserver(() => { if (node.clientWidth !== width) { width = node.clientWidth; fit(node); } });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [wrap, readOnly]);
   useEffect(() => {
     if (committed.current?.value === value.trim()) committed.current = null;
     if (!dirty) setDraft(value);
@@ -58,7 +80,7 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
     }
   }
 
-  function keyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function keyDown(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
     if (event.key !== 'Enter' && event.key !== 'Escape') return;
     if (event.key === 'Escape') event.stopPropagation();
     if (composing.current || isComposingKey(event.nativeEvent)) return;
@@ -76,15 +98,20 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
     }
   }
 
+  const field = {
+    className: 'wp-title-input', 'aria-label': label, placeholder, value: draft,
+    maxLength: maxLength ?? undefined, autoComplete: 'off', autoFocus,
+    onFocus: () => { skipBlur.current = false; },
+    onCompositionStart: () => { composing.current = true; },
+    onCompositionEnd: () => { composing.current = false; },
+    onKeyDown: keyDown,
+    onBlur: () => { if (!composing.current && !skipBlur.current) void commit('blur'); onBlur?.(); },
+  };
+  const change = (text: string) => { skipBlur.current = false; setDraft(text); setDirty(true); };
   return <Heading id={id} className={headingClass}>
-    <Input ref={inputRef} className="wp-title-input" aria-label={label} placeholder={placeholder} value={draft}
-      maxLength={maxLength ?? undefined} autoComplete="off" autoFocus={autoFocus}
-      onFocus={() => { skipBlur.current = false; }}
-      onChange={event => { skipBlur.current = false; setDraft(event.currentTarget.value); setDirty(true); }}
-      onCompositionStart={() => { composing.current = true; }}
-      onCompositionEnd={() => { composing.current = false; }}
-      onKeyDown={keyDown}
-      onBlur={() => { if (!composing.current && !skipBlur.current) void commit('blur'); onBlur?.(); }} />
+    {wrap
+      ? <Textarea ref={area} rows={1} {...field} onChange={event => change(event.currentTarget.value.replace(/\r?\n/g, ' '))} />
+      : <Input ref={inputRef} {...field} onChange={event => change(event.currentTarget.value)} />}
     {children}
   </Heading>;
 }

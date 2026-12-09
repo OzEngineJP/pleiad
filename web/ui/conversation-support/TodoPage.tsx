@@ -3,11 +3,13 @@ import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Glyph } from '../components/Glyph';
+import { Textarea } from '../components/Input';
 import { MarkdownContent } from '../components/MarkdownContent';
 import type { SurfaceRoot } from '../components/MessageOverlays';
 import type { OverlayOpener } from '../components/useOverlay';
 import { PageTitleField } from '../workspace-pages/PageTitleField';
 import { LinkIcon, TodoMark } from './TodoMenu';
+import { Nodes } from './WorkDetailHead';
 import { backIcon, closeIcon, collapseIcon, expandIcon, linkIcon, moreIcon } from '../../icons.mjs';
 import { t } from '../../i18n.mjs';
 import { isComposingKey } from '../../keyboard.mjs';
@@ -57,13 +59,6 @@ function Field({ icon, name, children }: { icon: keyof typeof ICON | 'diamond'; 
     <dt>{icon === 'diamond' ? <span className="tdp-dg" aria-hidden="true">◆</span> : <Glyph markup={ICON[icon]} />}<span>{name}</span></dt>
     <dd>{children}</dd>
   </div>;
-}
-
-/** A DOM node made outside React (the agent's logo) placed as it is. */
-function NodeSlot({ node }: { node: Node }) {
-  const slot = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => { slot.current?.replaceChildren(node.cloneNode(true)); }, [node]);
-  return <span ref={slot} className="tdp-logo" aria-hidden="true" />;
 }
 
 function Chip({ chip }: { chip: TodoPageChip }) {
@@ -133,7 +128,7 @@ function TodoPage({ view, onHost }: { view: TodoPageView; onHost: (dialog: HTMLD
       target.blur();
       return false;
     }
-    if (target instanceof HTMLInputElement && target.classList.contains('wp-title-input') && target.value.trim() !== view.title.trim()) {
+    if (target instanceof HTMLTextAreaElement && target.classList.contains('wp-title-input') && target.value.trim() !== view.title.trim()) {
       setTitleKey(key => key + 1);
       return false;
     }
@@ -143,7 +138,7 @@ function TodoPage({ view, onHost }: { view: TodoPageView; onHost: (dialog: HTMLD
 
   let body: ReactNode;
   if (editing) {
-    body = <textarea ref={area} className="tdp-src" aria-label={t('todo.page.body')} defaultValue={view.body}
+    body = <Textarea ref={area} className="tdp-src" aria-label={t('todo.page.body')} defaultValue={view.body}
       onInput={event => grow(event.currentTarget)} onBlur={event => saveBody(event.currentTarget)} />;
   } else if (!view.body.trim()) {
     body = <Button ref={node => { bodyView.current = node; }} className="tdp-body-empty" disabled={view.readOnly} onClick={edit}>
@@ -182,7 +177,7 @@ function TodoPage({ view, onHost }: { view: TodoPageView; onHost: (dialog: HTMLD
     </div>
     <div className="tdp-content" ref={content}>
       <PageTitleField key={`${view.id}:${titleKey}`} heading="h2" className="tdp-title" value={view.title} label={t('todo.page.name')}
-        maxLength={null} readOnly={view.readOnly}
+        maxLength={null} wrap readOnly={view.readOnly}
         onEnter={() => (document.activeElement as HTMLElement | null)?.blur()}
         onCommit={title => { if (title) view.onTitle(title); else setTitleKey(key => key + 1); }} />
       <dl className="tdp-fields">
@@ -194,7 +189,10 @@ function TodoPage({ view, onHost }: { view: TodoPageView; onHost: (dialog: HTMLD
           </Button>
         </Field>
         {view.owner && <Field icon="person" name={t('todo.page.owner')}>
-          <span className="tdp-cell static">{view.owner.logo && <NodeSlot node={view.owner.logo} />}<span>{view.owner.name}</span></span>
+          <span className="tdp-cell static">
+            {view.owner.logo && <span className="tdp-logo" aria-hidden="true"><Nodes nodes={[view.owner.logo]} /></span>}
+            <span>{view.owner.name}</span>
+          </span>
         </Field>}
         {view.human && <Field icon="diamond" name={t('todo.page.human')}>
           <Button className="tdp-cell ask" disabled={!view.answer} onClick={view.answer}><span>{t('todo.page.answer')}</span></Button>

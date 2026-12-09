@@ -197,6 +197,23 @@ try {
   await row(desktop, d).getByRole('button', { name: answerLabel, exact: true }).click();
   await panel(desktop).waitFor({ state: 'hidden' });
   await desktop.waitForFunction(() => document.activeElement?.id === 'prompt');
+  // 題には字数の上限が無い。ページの題は折り返して高さが伸び、欄の中で切れずに全部見える（ここから先の d は長い題で撮る）
+  const longTitle = '古い手順で作った項目では本文の最初の文がそのまま題になるので、題がとても長くなることがあり、その場合でもページの題は折り返して全部が見えるようにする';
+  await invoke('todos.update', { items: [{ id: d, title: longTitle }] });
+  const titleFits = page => nameBox(page).evaluate(el => ({
+    whole: el.scrollHeight <= el.clientHeight + 1,
+    lines: el.clientHeight / (parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.2),
+  }));
+  await showPanel(desktop, 1280);
+  await titleOf(desktop, d).filter({ hasText: longTitle }).waitFor();
+  await opener(desktop, d).click();
+  await sheet(desktop).waitFor();
+  assert.equal(await nameBox(desktop).inputValue(), longTitle);
+  const fitDesktop = await titleFits(desktop);
+  assert.ok(fitDesktop.whole && fitDesktop.lines >= 1.8, JSON.stringify(fitDesktop));
+  await capture(desktop, 'light-1280-page-long-title');
+  await desktop.keyboard.press('Escape');
+  await sheet(desktop).waitFor({ state: 'detached' });
 
   const dark = await openPanel(1280, 'dark');
   await mode(dark, 'flow');
@@ -207,6 +224,7 @@ try {
   await opener(dark, d).click();
   await sheet(dark).waitFor();
   assert.equal(await row(dark, e).evaluate(el => el.style.transform), sibling);
+  assert.ok((await titleFits(dark)).whole);
   await capture(dark, 'dark-1280-flow-page');
   await dark.keyboard.press('Escape');
   await sheet(dark).waitFor({ state: 'detached' });
@@ -240,6 +258,9 @@ try {
   await back.waitFor();
   assert.ok(await focused(back));
   assert.equal(await sheet(mobile).evaluate(el => el.offsetWidth), 360);
+  // 狭い幅では題がもっと多くの行に折り返す
+  const fitMobile = await titleFits(mobile);
+  assert.ok(fitMobile.whole && fitMobile.lines > fitDesktop.lines, JSON.stringify([fitMobile, fitDesktop]));
   await capture(mobile, 'light-360-page');
   await back.click();
   await sheet(mobile).waitFor({ state: 'detached' });
@@ -251,6 +272,7 @@ try {
   await opener(mobileDark, d).click();
   const darkBack = sheet(mobileDark).getByRole('button', { name: '戻る', exact: true });
   await darkBack.waitFor();
+  assert.ok((await titleFits(mobileDark)).whole);
   await capture(mobileDark, 'dark-360-page');
   await darkBack.click();
   await sheet(mobileDark).waitFor({ state: 'detached' });

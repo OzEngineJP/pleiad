@@ -9,9 +9,10 @@
 .tdp-gap{flex:1}
 .tdp-content{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding:var(--sp-1) var(--sp-6) var(--sp-5)}
 .tdp-title{margin:0;font-size:calc(var(--fs-xl) + var(--sp-3));font-weight:700;letter-spacing:-.03em;line-height:1.24;color:var(--ink-strong);overflow-wrap:anywhere}
-/* 題の欄はワークスペースのページと同じ枠の無い入力。pages.css は会話の画面では読まれないので、同じ指定をここに持つ */
-.tdp-title input.wp-title-input{display:block;width:100%;min-height:0;border:0;border-radius:0;padding:0;background:transparent;outline:none;font:inherit;letter-spacing:inherit;color:inherit}
-.tdp-title input.wp-title-input::placeholder{color:var(--ink-weak);opacity:1}
+/* 題の欄はワークスペースのページと同じ枠の無い入力。pages.css は会話の画面では読まれないので、同じ指定をここに持つ。
+   ToDo の題には字数の上限が無いので、折り返して高さが伸びる（PageTitleField の wrap） */
+.tdp-title .wp-title-input{display:block;width:100%;min-height:0;margin:0;border:0;border-radius:0;padding:0;background:transparent;outline:none;font:inherit;letter-spacing:inherit;color:inherit;resize:none;overflow:hidden;overflow-wrap:anywhere}
+.tdp-title .wp-title-input::placeholder{color:var(--ink-weak);opacity:1}
 .tdp-fields{margin:var(--sp-2) 0 var(--sp-3);display:grid;font-size:var(--fs-ui)}
 .tdp-fields>div{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--sp-2);align-items:start}
 .tdp-fields dt{display:flex;align-items:center;gap:var(--sp-2);min-width:0;min-height:var(--hit);color:var(--ink-weak)}

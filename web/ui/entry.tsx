@@ -131,11 +131,6 @@ export function createTodoMenu(host: HTMLElement, onClose: () => void) {
   return presentTodoMenu(createRoot(document.createDocumentFragment()), host, onClose);
 }
 
-/** A fresh root every time: the page unmounts when it closes, and an unmounted root cannot be used again. */
-export function mountTodoPage() {
-  return presentTodoPage(createRoot(document.createDocumentFragment()));
-}
-
 export function mountWorkDialog(host: HTMLDialogElement, labels: WorkDialogLabels, setFolded: (folded: boolean) => void) {
   const root = createRoot(host);
   let waiting = false;
@@ -475,6 +470,8 @@ function mountAt<Args extends unknown[], Result>(present: (root: ReturnType<type
 export const mountLatestButton = mountDetached(presentLatestButton);
 export const mountResendBand = mountDetached(presentResendBand);
 export const mountMermaid = mountDetached(presentMermaid);
+// A fresh root every time: the page unmounts when it closes, and an unmounted root cannot be used again
+export const mountTodoPage = mountDetached(presentTodoPage);
 export const installCodeCopy = () => registerCodeCopy(createRoot);
 export const installFoldControls = () => registerFoldControls(createRoot);
 export const mountOpenDelegate = mountAt((root, props: ComponentProps<typeof OpenDelegate>) => {

@@ -145,6 +145,8 @@ try {
     await page.emulateMedia({ colorScheme, reducedMotion: width === 360 ? 'reduce' : 'no-preference' });
     await page.goto(base + `bot/${botId}`);
     await memory.getByText('課金の集計は利用開始日でそろえる', { exact: true }).waitFor();
+    // 最初の束（decision）が出た直後は、ほかの束がまだ描かれていないことがある。5 つ揃うまで待ってから並びを見る
+    await until(async () => (await folders.count()) === 5, 'all five memory folders');
     assert.deepEqual(await folders.evaluateAll(nodes => nodes.map(node => node.dataset.folder)), ['decision', 'pref', 'share', 'note', 'stop']);
     assert.equal(await memory.getByText(wakeText, { exact: true }).count(), 0);
     const pref = memory.locator('[data-folder=pref]');

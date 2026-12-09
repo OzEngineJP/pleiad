@@ -55,7 +55,6 @@ function markSvg(kind) {
 }
 /** 印の SVG を host に入れる（ToDo の印と同じ形・描き方。入力欄の「/」の読み込みの ✓ も使う） */
 export function setMark(host, kind) { host.innerHTML = markSvg(kind); }
-const PERSON_ICON = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/></svg>';
 /** 担当の文字が、ロゴのあるエージェントの id・名前・短い名前と同じなら、その id（大文字・小文字は見ない）。無ければ null */
 function assigneeAgent(name) {
   const key = name?.trim().toLowerCase();
@@ -213,7 +212,7 @@ export function createSessionTodo(o) {
     const part = (selector) => node.querySelector(selector);
     node._p = {
       mark: part('.td-mark'), open: part('.td-open'), title: part('.td-title'), meta: part('.td-meta'),
-      ask: part('.td-ask'), owner: part('.td-owner'), task: part('.td-child'), issue: part('.td-task-issue'),
+      ask: part('.td-ask'), owner: part('.td-owner'), ownerLogo: part('.td-owner-logo'),task: part('.td-child'), issue: part('.td-task-issue'),
       turn: part('.td-turn'), wake: part('.td-wake'), wakeIcon: part('.td-wake-icon'),
       wakeTime: part('.td-wake time'), wakeText: part('.td-wake-text'),
       wakeActions: part('.td-wake-actions'),
@@ -262,7 +261,7 @@ export function createSessionTodo(o) {
     p.wakeBack.onclick = confirming ? (event) => { event.stopPropagation(); showWakeAction(it.id, 'menu'); } : null;
     p.wakeDo.onclick = confirming ? (event) => { event.stopPropagation(); void cancelWake(it, wake); } : null;
   }
-  /** 担当の印: ロゴのあるエージェントならそのロゴ、それ以外（人の名前など）は人の形 */
+  /** 担当の印: ロゴのあるエージェントならそのロゴ、それ以外（人の名前など）は行の型にある人の形 */
   function fillOwner(p, it) {
     const name = it.assignee ?? '';
     p.owner.hidden = !name;
@@ -272,9 +271,10 @@ export function createSessionTodo(o) {
     if (p.owner._who === name) return;
     p.owner._who = name;
     const agent = assigneeAgent(name);
-    if (agent && o.logo) p.owner.replaceChildren(o.logo(agent));
-    else if (name) p.owner.innerHTML = PERSON_ICON;
-    else p.owner.replaceChildren();
+    const logo = agent && o.logo ? o.logo(agent) : null;
+    p.ownerLogo.firstChild?.remove();
+    if (logo) p.ownerLogo.append(logo);
+    p.owner.toggleAttribute('data-agent', Boolean(logo));
   }
   function fillFoot(p, it) {
     fillOwner(p, it);

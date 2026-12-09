@@ -38,7 +38,10 @@ export function mountTodoRow(root: SurfaceRoot, labels: Labels) {
       <Button className="td-ic td-child" hidden>
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9" /><path d="m15 11 4 4-4 4" /></svg>
       </Button>
-      <span className="td-owner" role="img" hidden />
+      <span className="td-owner" role="img" hidden>
+        <svg className="i td-person" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5" /><path d="M5 19.5a7 7 0 0 1 14 0" /></svg>
+        <span className="td-owner-logo" />
+      </span>
       <span className="td-by" role="img" hidden><span className="td-logo" /><span /></span>
       <Button className="td-badge" hidden aria-haspopup="dialog" aria-expanded={false}>
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>

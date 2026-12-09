@@ -52,6 +52,8 @@ async page => {
   await later.click({ timeout: 5000 }).catch(() => {});
   await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1 && document.getElementById('channelsView'));
   const rpc = (op, args) => page.evaluate(([o, a]) => window.__rpc(o, a), [op, args]);
+  // 画面は URL の hash（#pleiad/channels/channel/<id>）で開く。旧 channels:show の DOM イベントは受けなくなった（web/channels/index.mjs の legacyEvents: false）
+  const openChannel = (id) => page.evaluate((h) => { location.hash = h; }, '#pleiad/channels/channel/' + encodeURIComponent(id));
 
   // ---- 準備: bot・チャンネル・スレッド 2 本（本物の操作で）
   const bots = (await rpc('bots.list')).bots ?? [];
@@ -68,7 +70,7 @@ async page => {
   const todoCount = (sid) => rpc('todos.list', { sessionId: sid }).then((r) => (r.items ?? []).length);
 
   // ================================================================ スレッド
-  await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
+  await openChannel(ch.id);
   await page.locator(`#chFeed .post[data-post-id="${A.id}"] .thread-summary`).click();
   await page.locator('#chThread .post').first().waitFor();
   const entry = page.locator('#chThread .th-todo');
@@ -105,14 +107,15 @@ async page => {
   const dmId = (await rpc('bots.list')).bots.find((b) => b.id === owl.id).dmChannelId;
   check(dmId, 'the bot has a DM channel');
   await page.locator('#chThread .th-close').click().catch(() => {});
-  await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), dmId);
-  await page.locator('#channelsView > .top').waitFor();
-  const dmEntry = page.locator('#channelsView > .top > .ch-todo');
+  await openChannel(dmId);
+  // 流れが出ている間、流れの見出し（.top）は流れの板（#chFeed）の頭にある（web/channels/deck.mjs の placeTop）
+  await page.locator('#chFeed > .top.ch-top').waitFor();
+  const dmEntry = page.locator('#chFeed > .top > .ch-todo');
   check(await dmEntry.count() === 1 && !(await dmEntry.isVisible()), 'the DM ToDo entry is hidden until the DM conversation exists');
   await rpc('channels.post', { channelId: dmId, text: 'こんにちは' });
   await until(async () => (await rpc('bots.list')).bots.find((b) => b.id === owl.id).dmSessionId, 'DM session');
   await until(() => dmEntry.isVisible(), 'the DM ToDo entry shows once the DM conversation exists');
-  check(await page.locator('#channelsView > .top > .ch-more').count() === 0, 'the DM header has no ⋯');
+  check(await page.locator('#chFeed > .top > .ch-more').count() === 0, 'the DM header has no ⋯');
   const dmSession = (await rpc('bots.list')).bots.find((b) => b.id === owl.id).dmSessionId;
   await rpc('todos.add', { sessionId: dmSession, items: [{ text: 'DM で頼まれたこと' }] });
   await until(async () => /0\/1/.test(await dmEntry.getAttribute('aria-label')), 'the DM entry shows its count');
@@ -123,7 +126,7 @@ async page => {
   check(dmTexts.join('|') === 'DM で頼まれたこと', 'the DM surface shows the DM conversation\'s ToDo', dmTexts);
   await page.keyboard.press('Escape');
   // チャンネルへ移ると DM の入口は外れ、チャンネルの頭には ToDo を出さない
-  await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
+  await openChannel(ch.id);
   await until(async () => !(await dmEntry.isVisible()), 'the DM entry goes away on a channel');
   check(await page.locator('#chFeed > .top > .ch-todo').count() === 0, 'a channel head has no ToDo entry');
 
