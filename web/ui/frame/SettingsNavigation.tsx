@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
+import { ShownButton } from '../components/Shown';
 import { Input } from '../components/Input';
 import { ChevronIcon, SearchIcon, SettingsCategoryIcon } from './icons';
 import { settingsGroups } from '../../frame-settings.mjs';
@@ -117,15 +118,15 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
           {links.map(link => {
             const pressed = open === link.entryId && (!link.sectionId || (openSection ?? openFirstSection) === link.sectionId);
             const isCurrent = current ? current === link.id : pressed;
-            return <Button key={link.id} id={link.button} aria-controls={link.panel} className={matches(link.keywords)
+            return <ShownButton key={link.id} id={link.button} aria-controls={link.panel} className={matches(link.keywords)
               ? 'settings-link' : 'settings-link setting-mismatch'}
               aria-pressed={pressed} aria-current={isCurrent ? 'location' : undefined}
-              aria-label={link.warning} hidden={link.hidden}
+              aria-label={link.warning} shown={!link.hidden} kind="fast"
               ref={node => { if (node) buttons.current.set(link.id, node); else buttons.current.delete(link.id); }}
               onClick={() => jump(link.id)}>
               {link.sub ? <span className="settings-entry-text">{link.label}<small>{link.sub}</small></span> : link.label}
               {link.warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
-            </Button>;
+            </ShownButton>;
           })}
         </div>
       </div>

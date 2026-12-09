@@ -3,6 +3,7 @@ import { fmt } from '../../i18n.mjs';
 import { text } from '../../pages/bridge.mjs';
 import { connectGit } from '../../pages/git-data.mjs';
 import { Button } from '../components/Button';
+import { Shown } from '../components/Shown';
 import { createGitPanelViews } from '../side-tools/gitPresentation';
 import { GitBranch, type GitBranchProps } from '../side-tools/GitPanelHeader';
 import type { CreateRoot } from '../side-tools/mountContent';
@@ -37,9 +38,9 @@ export function GitPage({ revision, finish, reread, createRoot, views: suppliedV
       <div className="git-page-tools-slot" ref={toolbar} />
     </div>
     <div className="git-page-body-slot" ref={body} />
-    <div className="git-page-foot" hidden={!at}>
+    <Shown className="git-page-foot" shown={Boolean(at)}>
       {at && <span>{text('gitFetched', { time:fmt.time(at) })}</span>}
       <Button className="btn btn-line" onClick={reread}>{text('reload')}</Button>
-    </div>
+    </Shown>
   </div>;
 }

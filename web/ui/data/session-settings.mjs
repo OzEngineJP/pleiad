@@ -4,6 +4,10 @@ import { branchIcon } from '../../icons.mjs';
 import { resolvedModel } from '../../composer-controls.mjs';
 import { compatModelText } from '../../compat-models.mjs';
 import { createSaveOperation } from './save-operation.mjs';
+import { setShownOnChange } from '../shown-state.mjs';
+
+/** 予約の帯と、その中の札の出し隠し。描き直しのたびに呼ばれるので、変わるときだけ短く動かす（Issue #184） */
+const showNote = (node, on) => setShownOnChange(node, on, { kind: 'fast' });
 
 /** The ordered nextSettings events own the confirmed fields. This holds local choices only. */
 export function createSessionSettings({ request, changed, generation, notConnected }) {
@@ -206,10 +210,10 @@ export function mountMainSessionSettings(ports) {
     // 走っているターンが無いときは、次に送るメッセージがそのまま新しい設定で動き、チップも新しい値を出している。
     // 帯は「今のターンには効かない」ことを伝えるためのものなので、走っているターン（と裏の作業待ち）があるときだけ出す
     const show = pendingWorktree || Boolean(next) && (ports.isRunningHere() || behind);
-    $("nextSettings").hidden = !show;
+    showNote($("nextSettings"), show);
     if (!show) {
-      $("applySettings").hidden = true;
-      $("nextSettingsBehind").hidden = true;
+      showNote($("applySettings"), false);
+      showNote($("nextSettingsBehind"), false);
       $("nextSettings").classList.remove("wt-compact");
       paintHandoffNote(s, null);
       return;
@@ -221,7 +225,7 @@ export function mountMainSessionSettings(ports) {
     $("cancelSettings").setAttribute('aria-label', $("cancelSettings").title);
     // ［今すぐ変える］は走っているターンがあるときだけ（裏だけを待っている間は止めない。送ったメッセージは差し込み、予約は次のターンへ）
     const applyNow = !pendingWorktree && Boolean(next) && !behind && ports.isRunningHere();
-    $("applySettings").hidden = !applyNow;
+    showNote($("applySettings"), applyNow);
     // i18n-dynamic: chat.next.applyLive
     // i18n-dynamic: chat.next.applyStop
     if (applyNow) $("applySettings").title = t(reservedAppliesLive(s, next) ? 'chat.next.applyLive' : 'chat.next.applyStop');
@@ -231,13 +235,13 @@ export function mountMainSessionSettings(ports) {
       mark.setAttribute('aria-hidden', 'true');
       $("nextSettingsText").replaceChildren(mark, el('span', null, t('worktree.pendingSame')));
       $("nextSettings").classList.add('wt-compact');
-      $("nextSettingsBehind").hidden = true;
+      showNote($("nextSettingsBehind"), false);
       paintHandoffNote(s, null);
       return;
     }
     if (!next) $("nextSettings").classList.remove("wt-compact");
     // 予約は次のターンから効くので、そう書く（docs/specs/host.md）
-    $("nextSettingsBehind").hidden = !behind;
+    showNote($("nextSettingsBehind"), behind);
     if (behind) $("nextSettingsBehind").textContent = t("chat.next.behindNote");
     if (next) {
       // 項目は「名前: 値」（値だけ太字）。変わったものだけを、エージェント → モデル → エフォート → 承認モードの順に（docs/design-system.md「作業中の設定の変更」）
@@ -265,9 +269,9 @@ export function mountMainSessionSettings(ports) {
         || !nextEndpoint && next.account !== undefined && next.account !== (s.claudeAccount ?? "");
       if (connChanged) item("endpoint", nextEndpoint ? ports.endpointLabel(nextEndpoint) : ports.accountLabel(next.account ?? s.claudeAccount ?? "", next.backend));
       if (!items.length) {
-        $("nextSettings").hidden = true;
-        $("applySettings").hidden = true;
-        $("nextSettingsBehind").hidden = true;
+        showNote($("nextSettings"), false);
+        showNote($("applySettings"), false);
+        showNote($("nextSettingsBehind"), false);
         $("nextSettings").classList.remove("wt-compact");
         $("nextSettingsText").replaceChildren();
         paintHandoffNote(s, null);
@@ -305,7 +309,7 @@ export function mountMainSessionSettings(ports) {
   function paintHandoffNote(s, next) {
     const box = $("nextHandoff");
     const switching = Boolean(next?.backend) && next.backend !== s?.backend;
-    box.hidden = !switching;
+    showNote(box, switching);
     if (!switching) { box.replaceChildren(); delete box.dataset.key; return; }
     const from = labelOf(s.backend), to = labelOf(next.backend);
     // 同じ切り替えなら作り直さない（開いた「詳しく」を閉じない）

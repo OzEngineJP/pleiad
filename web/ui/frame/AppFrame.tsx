@@ -12,6 +12,7 @@ import { categoryOf, hasContract, registeredCategory, rowHidden, settingsNavPath
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { TabList, TabPanel } from '../components/Tabs';
+import { useShownMotion } from '../components/useShownMotion';
 import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SettingsIcon, SolidRailIcon } from './icons';
 import { settingsGroups, settingsPages } from '../../frame-settings.mjs';
 import './settings-frame.css';
@@ -204,6 +205,7 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
         body: bodyOf(rowId, rowId === active ? route.path.slice(1) : []) };
     }).filter(section => section.body);
   const solo = category ? undefined : active ? bodyOf(active, route.path.slice(1)) : undefined;
+  const soloBody = useShownMotion<HTMLElement>(Boolean(solo));
   const page = useMemo(() => ({
     plus, plusSections, workspace: currentWorkspace, onExternal,
     openSettings: (setting: string) => onNavigate({ area: 'settings', path: [setting] }),
@@ -333,7 +335,7 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
           : nodes;
       })}
     </div>}
-    <section id="frameSettingBody" className="settings-lane" hidden={!solo}>
+    <section id="frameSettingBody" className="settings-lane" ref={soloBody}>
       <SettingsSectionJumpContext.Provider value={jump}>{solo}</SettingsSectionJumpContext.Provider>
     </section>
   </PlusPageContext.Provider>;
@@ -412,6 +414,7 @@ export function AppFrame(props: AppFrameProps) {
   const List = area?.List ?? (route.area === 'chats' || route.area === 'channels' ? props.nativeLists?.[route.area] : undefined);
   const Body = area?.Body;
   const empty = t('app.frame.emptyPages');
+  const areaView = useShownMotion<HTMLDivElement>(Boolean(Body) || Boolean(pageArea));
   return <>
     {createPortal(<Rail {...props} areas={areas.filter(item => (!item.requiresPlus || props.plus.connected) && (item.id !== 'pages' || props.pagesReady))} />, outlets.rail)}
     {createPortal(<ListHeader {...props} label={label} />, outlets.header)}
@@ -419,7 +422,7 @@ export function AppFrame(props: AppFrameProps) {
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>
       {List ? <List {...section} /> : <p>{empty}</p>}
     </section>, outlets.list)}
-    {createPortal(<TabPanel as="section" id="appAreaView" aria-label={label} hidden={!Body && !pageArea}>
+    {createPortal(<TabPanel as="section" id="appAreaView" aria-label={label} ref={areaView}>
       {!area?.providesHeader && <div className="settings-top">{opener}<h2>{label}</h2></div>}
       <div id="appAreaBodies" className="frame-body">
         {Body ? <Body {...section} listOpener={area?.providesHeader ? opener : undefined} />

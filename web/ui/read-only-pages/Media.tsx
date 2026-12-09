@@ -4,7 +4,7 @@ import { blockedOrigin, externalOrigin } from '../../browser-confirm-policy.mjs'
 import { t } from '../../i18n.mjs';
 import { api, text } from '../../pages/bridge.mjs';
 import { browserEmbedded, readPdf, unavailablePreview } from '../../pages/media.mjs';
-import { Button } from '../components/Button';
+import { Shown, ShownButton } from '../components/Shown';
 import { PdfPreview } from '../side-tools/PdfPreview';
 import { PageError } from './Error';
 import type { PageFile } from './model';
@@ -12,6 +12,13 @@ import type { PageFile } from './model';
 export type FinishRead = (error?: unknown) => void;
 
 const translate = (key: string, values?: Record<string, unknown>) => String(t(key, values));
+
+function BlockedNotice({ count, external, load }: { count: number; external: boolean; load: () => void }) {
+  return <Shown className="html-blocked" shown={count > 0}>
+    <span role="status">{text('blocked.count', { count })}</span>
+    <ShownButton shown={external} kind="fast" onClick={load}>{text('blocked.loadOnce')}</ShownButton>
+  </Shown>;
+}
 
 export function HtmlPage({ file, finish }: { file: PageFile; finish: FinishRead }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -45,13 +52,10 @@ export function HtmlPage({ file, finish }: { file: PageFile; finish: FinishRead 
   }, []);
   if (browserEmbedded) return <p className="limit-note">{String(unavailablePreview())}</p>;
   return <>
-    <div className="html-blocked" hidden={!blocked.size}>
-      <span role="status">{text('blocked.count', { count:blocked.size })}</span>
-      <Button hidden={![...blocked.values()].some(externalOrigin)} onClick={() => {
-        for (const origin of blocked.values()) if (externalOrigin(origin) && allowed.current.size < 50) allowed.current.add(origin);
-        setAttempt(value => value + 1);
-      }}>{text('blocked.loadOnce')}</Button>
-    </div>
+    <BlockedNotice count={blocked.size} external={[...blocked.values()].some(externalOrigin)} load={() => {
+      for (const origin of blocked.values()) if (externalOrigin(origin) && allowed.current.size < 50) allowed.current.add(origin);
+      setAttempt(value => value + 1);
+    }} />
     {url && <iframe ref={frame} className="html-preview" title={file.name} src={url} referrerPolicy="no-referrer"
       sandbox="allow-scripts allow-same-origin allow-downloads allow-forms allow-modals allow-popups allow-pointer-lock" />}
   </>;

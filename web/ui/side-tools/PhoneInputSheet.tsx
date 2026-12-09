@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
+import { useShownMotion } from '../components/useShownMotion';
 
 type Message =
   | { type: 'dialog'; dialogType: string; message: string; defaultPrompt?: string }
@@ -34,6 +35,8 @@ export function PhoneInputSheet({ message, onAnswer, onCancel }: PhoneInputSheet
   const field = useRef<HTMLInputElement>(null);
   const choices = useRef(new Map<number, HTMLInputElement>());
   const [error, setError] = useState('');
+  const cancelHidden = message.type === 'dialog' && message.dialogType === 'alert';
+  useShownMotion<HTMLButtonElement>(!cancelHidden, { kind: 'fast', ref: cancel });
   const [busy, setBusy] = useState<'done' | 'cancel' | null>(null);
   const submitting = useRef(false);
   useLayoutEffect(() => { done.current?.focus(); }, []);
@@ -72,11 +75,11 @@ export function PhoneInputSheet({ message, onAnswer, onCancel }: PhoneInputSheet
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.preventDefault();
-      (cancel.current?.hidden ? done.current : cancel.current)?.click();
+      (cancelHidden ? done.current : cancel.current)?.click();
     }
     if (event.key === 'Tab') {
       const ordered = [field.current, ...(message.type === 'select' ? (message.options ?? []).map(option => choices.current.get(option.index)) : []),
-        cancel.current, done.current].filter(node => node && !node.hidden && !node.disabled);
+        cancelHidden ? null : cancel.current, done.current].filter(node => node && !node.hidden && !node.disabled);
       const end = event.shiftKey ? ordered[0] : ordered.at(-1);
       if (document.activeElement === end) {
         event.preventDefault();
@@ -89,7 +92,7 @@ export function PhoneInputSheet({ message, onAnswer, onCancel }: PhoneInputSheet
   const choiceType = message.type === 'select' && message.multiple ? 'checkbox' : 'radio';
   return <div className="b2-sheet-body" onKeyDown={onKeyDown}>
     <Button ref={cancel} className="btn btn-icon dialog-close dialog-close-corner" aria-label={t('dialog.close')} title={t('dialog.closeEsc')}
-      hidden={message.type === 'dialog' && message.dialogType === 'alert'} disabled={busy === 'cancel'} onClick={() => void answer('cancel')}>
+      disabled={busy === 'cancel'} onClick={() => void answer('cancel')}>
       <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
     </Button>
     <h2 className="b2-sheet-title">{title}</h2>

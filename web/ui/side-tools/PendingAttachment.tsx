@@ -1,7 +1,13 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, type ComponentProps } from 'react';
 import { frameSize, SLOW_MS } from '../../attachment-frame.mjs';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
+import { useShownMotion } from '../components/useShownMotion';
+
+function ZoomButton({ ready, ...props }: { ready: boolean } & ComponentProps<typeof Button>) {
+  const ref = useShownMotion<HTMLButtonElement>(ready, { kind: 'fast' });
+  return <Button className="msg-att-zoom" ref={ref} {...props} />;
+}
 
 export function PendingAttachment({ frame }: { frame: HTMLElement }) {
   const { src = '', name = '', path } = frame.dataset;
@@ -50,7 +56,7 @@ export function PendingAttachment({ frame }: { frame: HTMLElement }) {
           setPhase('loading');
         }}>{t('chat.attach.imageRetry')}</Button>
       </span>
-      : <Button className="msg-att-zoom" title={zoom} aria-label={zoom} hidden={!ready}>
+      : <ZoomButton ready={ready} title={zoom} aria-label={zoom}>
         <img key={source} src={source} alt={name} data-file-path={path || undefined}
           onError={() => setPhase('failed')} onLoad={({ currentTarget: image }) => {
             if (!originalSize) {
@@ -59,6 +65,6 @@ export function PendingAttachment({ frame }: { frame: HTMLElement }) {
             }
             setPhase('ready');
           }} />
-      </Button>}
+      </ZoomButton>}
   </>;
 }
