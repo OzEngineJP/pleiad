@@ -245,7 +245,7 @@ function preTag(version: string | undefined, t: Translate) {
 }
 
 /** Codex の実行ファイルの行と、候補を選ぶ折り畳み（恒久策 E。自動の選び方は恒久策 D） */
-function CodexCliSection({ st, source, t }: { st: Auth; source: AgentConnectionsSource; t: Translate }) {
+function CodexCliSection({ st, source, backend, t }: { st: Auth; source: AgentConnectionsSource; backend: RowAgent; t: Translate }) {
   const cli = source.codexCli;
   const status = cli?.status ?? null;
   const [open, setOpen] = useState(false);
@@ -386,7 +386,7 @@ function CodexCliSection({ st, source, t }: { st: Auth; source: AgentConnections
         <div className="bp-custom">
           <span className="cpath-wrap">
             <Input className="cpath" type="text" spellCheck={false} autoComplete="off" aria-label={t('codexCli.pathAria')}
-              placeholder={status.automatic?.path || 'codex'} value={custom} disabled={disabled}
+              placeholder={status.automatic?.path || backend.id} value={custom} disabled={disabled}
               aria-invalid={customMissing || undefined}
               onFocus={() => { if (checked !== 'custom') setChoice('custom'); }}
               onChange={event => { setChoice('custom'); setCustom(event.target.value); }} />
@@ -497,8 +497,8 @@ export function AgentConnections({ source, agent, live, t }: {
         return <article className={`agent-card${open ? ' open' : ''}`} data-agent={b.id} key={b.id}
           ref={node => { if (node) cardNodes.current.set(b.id, node); else cardNodes.current.delete(b.id); }}>
           <AgentRow backend={b} st={st} near={plan.near} hasConns={hasConns} open={open} source={source} t={t} />
-          {b.id === 'codex' && source.codexCli
-            ? <CodexCliSection st={st} source={source} t={t} />
+          {b.capabilities?.cliSelection && source.codexCli
+            ? <CodexCliSection st={st} source={source} backend={b} t={t} />
             : (accountMeta || st.cliPath) && <div className="agent-meta">
               {accountMeta && <span className="acct">{st.account}</span>}
               {accountMeta && st.cliPath && <span className="sep">·</span>}

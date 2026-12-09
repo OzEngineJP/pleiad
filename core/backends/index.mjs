@@ -191,6 +191,8 @@ export function describeBackends() {
       suggestTitle: typeof b.suggestTitle === "function",
       // ターンの外の裏の作業を止められるか（codex のバックグラウンド端末。§2.7）
       stopBackground: typeof b.stopBackground === "function",
+      // 実行ファイルを設定で選べるか（設定 › エージェント設定の選択。どのエージェントかは画面は知らない）
+      cliSelection: Boolean(b.cliSelection),
       backgroundDetails: typeof b.getBackgroundTask === "function",
       subagents: Boolean(b.capabilities?.subagents && typeof b.listSubagents === "function"),
       // 次の発言の候補。'native' はターンの中で届く、covered は Pleiad が suggestNext で後から作る。
