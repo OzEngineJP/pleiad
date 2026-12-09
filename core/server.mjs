@@ -139,6 +139,7 @@ import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection } from './plus/model-connection.mjs';
 import { conversationBilling } from './plus/turn-billing.mjs';
+import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
@@ -955,10 +956,12 @@ const voiceSecrets = createSecretStore({ file: path.join(store.dataDir, 'voice-s
 voiceSecrets.migrate().catch(() => {});
 const apiKeySecrets = createSecretStore({ file: path.join(store.dataDir, 'api-key-secrets.json'), cipher: secretCipher });
 apiKeySecrets.migrate().catch(() => {});
+// Plus のモデルの券の口はターンの配線の所で作る。API キーの口からは遅れて参照する（起動中は null）
+let pleiadAgentPlus = null;
 const apiKeys = createApiKeys({
   dataDir: store.dataDir, secrets: apiKeySecrets, legacy: { compat: compatSecrets, voice: voiceSecrets }, endpoints: () => compatEndpoints,
   // 仮想のキー「Pleiad Plus」。plusConfig・plusSession は下で作るので遅れて結ぶ
-  plus: { apiBase: () => plusConfig.apiBase, session: () => plusSession },
+  plus: { apiBase: () => plusConfig.apiBase, session: () => plusSession, model: () => pleiadAgentPlus },
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   onChange: change => apiKeysChanged(change),
 });
@@ -997,8 +1000,14 @@ secrets.init().then(refreshSecretMask).catch(() => {});
 apiKeys.init().catch(() => {});
 // 通話モード（core/voice/、docs/specs/web.md）。使う OpenRouter のキーは設定 › API キーで選んだもの（ホストだけが持つ。画面へは返さない）。
 // 音声は /voice-ws（バイナリ）で受け渡し、読み上げは emitGlobal の text.delta から作る
+// 通話が見ている会話・スレッドのワークスペースへ、音声認識と読み上げを付ける（core/voice/billing.mjs）。
+// スレッドはチャンネルのワークスペース（会話は会話の workspaceId。記録が読めなければ unavailable で止める）
+const voiceBilling = createVoiceBilling({
+  sessionBilling: sessionId => proxyBilling(sessionId, 'voice'),
+  channelWorkspace: async channelId => botHost?.opsDeps().channels.workspaceOf(channelId),
+});
 const voiceHost = createVoiceHost({
-  dataDir: store.dataDir, endpoint: () => apiKeys.useEndpoint('voice'), keyStorage: () => apiKeySecrets.status(),
+  dataDir: store.dataDir, endpoint: async (target, workspace) => apiKeys.useEndpoint('voice', await voiceBilling(target, workspace)), keyStorage: () => apiKeySecrets.status(),
   getPrefs: () => store.getPrefs(), uiLang: () => currentLocale(), t,
   // bot の会話が属するスレッド（スレッドの通話が読み上げる会話を決める）
   resolveThread: async (sessionId) => {
@@ -1689,7 +1698,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   if (name === 'pleiad_task_list') return agentTaskReply(name, remoteDelegation.presentList(await agentTasks.call(owner, name, args, turn.ac.signal, lng)));
   // 委譲先の自動選択（docs/specs/host.md「委譲先の自動選択」）。backend を省けばここで選ぶ。
   // 選んだ後は、書いた backend と同じく下の承認の強さの判定・承認カードを通る
-  if (name === 'pleiad_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'));
+  if (name === 'pleiad_delegate') args = await routeDelegation(args, lng, path.resolve(turn.info.cwd ?? process.cwd(), typeof args.cwd === 'string' ? args.cwd : '.'), owner);
   // pleiad_task_send の backend・model・effortと account。何も変えないうちに確かめ、エージェントを替えるなら下の承認の強さの判定を通す
   let settings = name === 'pleiad_task_send' && TASK_SETTINGS.some(k => args[k] !== undefined) ? await taskSettingsPlan(owner, args, lng, turn) : null;
   // 子の承認モードは「親の強さまで継ぐ、それを超えない」（core/modes.mjs）。
@@ -2177,7 +2186,7 @@ async function remoteDelegate({ device, requester, args, signal, lng, owner, val
   if (clean.isolate !== undefined && typeof clean.isolate !== 'boolean') throw new Error(agentT(lng, 'tasks.isolateInvalid'));
   // 作業場所はホストのパスとホストの規則で解釈する（省けばホストのホーム）。端末の cwd は使わない
   const cwd = path.resolve(os.homedir(), typeof clean.cwd === 'string' && clean.cwd.trim() ? clean.cwd : '.');
-  const routed = await routeDelegation(clean, lng, cwd).catch(err => {
+  const routed = await routeDelegation(clean, lng, cwd, owner).catch(err => {
     if (err.code === 'MANAGED_BACKEND_DENIED') throw new AgentError(err.code, err.message);
     throw err;
   });
@@ -2345,7 +2354,7 @@ function planPlyInstructions(action) {
   const host = changeHostInstructions(plyInstructionsCache, accountInstructionsCache, rest, currentLocale());
   return { scope, host, effective: layerInstructions(host, accountInstructionsCache) };
 }
-const routingEndpoint = () => apiKeys.useEndpoint(JUDGE_USE);
+const routingEndpoint = (billing = null) => apiKeys.useEndpoint(JUDGE_USE, billing);
 /** API キー・割り当てが変わったとき（core/api-keys.mjs の onChange）。使う側の画面と通話のキーを更新する */
 async function apiKeysChanged(change = {}) {
   emitGlobal({ type: 'apiKeysChanged', autoPlus: change.autoPlus === true, sessionId: null });
@@ -2427,7 +2436,7 @@ const ROUTING_USAGE_AUTO = process.env.PLEIAD_ROUTING_USAGE !== 'off';
  * kind を確かめ、backend が無ければ委譲先を選ぶ。返すのは agentTasks.call に渡す引数（routing・account を足したもの）。
  * cwd は委譲先の作業場所（モデルの一覧は場所の設定で変わりうるので、選んだモデルをそこで確かめ直す）
  */
-async function routeDelegation(args, lng, cwd) {
+async function routeDelegation(args, lng, cwd, ownerSession = null) {
   assertBackendAllowed(args.backend);
   const settings = await routingSettingsFor(cwd);
   if (!kindOrder(settings).includes(args.kind)) throw new Error(agentT(lng, 'routing.kindRequired', { kinds: kindList(lng, settings.kinds) }));
@@ -2461,9 +2470,11 @@ async function routeDelegation(args, lng, cwd) {
   const kindEntry = kindAt(settings, args.kind);
   const row = settings.table[args.kind];
   const sameLevel = row.length === 3 && row.every(level => level === row[0]);
+  // ほかの端末から任された分（ownerSession はこのホストの会話ではなく記録が無い）は、この後ホストに作る子の会話と同じ個人に付ける
+  const judgeBilling = ownerSession && !isRemoteOwner(ownerSession) ? await proxyBilling(ownerSession, 'judge') : null;
   const [judged] = await Promise.all([
     sameLevel ? { judge: 'none', signals: null, probabilities: null, fallback: 'same_level' }
-      : judgeDifficulty({ kind: kindEntry?.name || args.kind, task: args.task, judge: settings.judge, endpointOf: routingEndpoint }),
+      : judgeDifficulty({ kind: kindEntry?.name || args.kind, task: args.task, judge: settings.judge, endpointOf: () => routingEndpoint(judgeBilling) }),
     // 起動直後でまだ一度も取れていない、または古ければ取り直し、判定と同じだけ待つ
     routingUsage.ensureFresh(JUDGE_TIMEOUT_MS),
   ]);
@@ -3847,7 +3858,8 @@ server.on("upgrade", (req, socket, head) => {
     const via = local || handle !== undefined ? null : remote.deviceInfo(req.headers['x-pleiad-device']);
     const allowed = (handle === undefined || browserScope) && voiceAllowed({ local, via, browserScope });
     if (!allowed) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
-    return voiceHost.upgrade(req, socket, head);
+    // 新しいチャット（会話がまだ無い）の通話の払い先は、この接続で会話を作ると入る作業場所（createSession と同じ決め方）
+    return voiceHost.upgrade(req, socket, head, { workspace: async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true }) });
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
@@ -9721,6 +9733,16 @@ const computerLock = createComputerLock({
   onArm: owner => computerDriver?.arm(owner),
   onStop: owner => computerDriver?.stop(owner),
 });
+// judge・computer・voice の料金の払い先（会話の属するワークスペース）と使った人（最後にターンを始めた共有ホストのメンバー）。
+// 券が取れなければ個人の口へは落とさない（core/api-keys.mjs の plusEndpoint）
+async function proxyBilling(sessionId, purpose) {
+  const actor = await sessionLastActor(sessionId);
+  const meta = await store.get(sessionId).catch(() => null);
+  return conversationBilling(conversationWorkspaceLookup, sessionId, {
+    actorUid: actor?.uid, bot: Boolean(meta?.bot), routine: Boolean(meta?.bot?.routineId), purpose,
+  });
+}
+
 const computerBridge = computerDriver ? createComputerBridge({
   // 偽の driver（試験）は Windows の偽のアプリを返すので、OS に依らず Windows の文と検査にする（hostCapabilities と同じ）
   driver: computerDriver, lock: computerLock, shots: computerShots, askPermission, translate: t, platform: computerDriver.kind === 'fake' ? 'win32' : process.platform,
@@ -9735,7 +9757,7 @@ const computerBridge = computerDriver ? createComputerBridge({
     },
   },
   // wait_until の問い。キーは設定 › コンピューターの操作で人が選んだもの（computer:decider。Pleiad Plus か OpenRouter のキー）。選ぶまでは via が null で、画面を送らない
-  decider: { route: () => apiKeys.useRoute('computer:decider') },
+  decider: { route: async ctx => apiKeys.useRoute('computer:decider', await proxyBilling(ctx?.sessionId, 'computer')) },
 }) : null;
 // 物理の Esc（main が離す・隠すまで済ませて知らせる）。ロックの持ち主と、貸し借りでつながるターン全部に止めた印を付ける
 computerDriver?.onEscape(owner => computerLock.escape(owner));
@@ -11003,7 +11025,7 @@ function makeBotHost() {
 }
 // ターンの外で起きたことをバックエンドから受け取る口（docs/specs/host.md）。
 // codex（バックグラウンド端末）が使う
-const pleiadAgentPlus = createPlusModelConnection({
+pleiadAgentPlus = createPlusModelConnection({
   apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
   runtime: cloudRuntime, identity: () => remote.store.peekIdentity(),
 });

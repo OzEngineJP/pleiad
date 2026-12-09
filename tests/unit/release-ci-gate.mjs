@@ -505,8 +505,9 @@ export default async function (t) {
     t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
     t.ok('test.yml の npm test の脚は、自分の shard だけを走らせる（--shard matrix.shard/matrix.shards）', testSteps.some(r => /^node tests\/run\.mjs .*--shard \$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}/.test(r)), testSteps.join(' | '));
     const conc = testYml.concurrency;
-    t.ok('test.yml: main への push は後の push で取り消さない（cancel-in-progress は PR だけ）', String(conc['cancel-in-progress']) === "${{ github.event_name == 'pull_request' }}", String(conc['cancel-in-progress']));
-    t.ok('test.yml: push と手動はイベントと commit ごと・PR は PR ごと・定期実行は cron ごと', conc.group === "test-${{ github.event_name }}-${{ github.event.schedule || (github.event_name == 'pull_request' && github.ref) || github.sha }}", String(conc.group));
+    const SUPERSEDABLE = "github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/integ/'))";
+    t.ok('test.yml: 後の push で取り消すのは PR と統合ブランチ（integ/*）の push だけ（main・α のタグは取り消さない）', String(conc['cancel-in-progress']) === `\${{ ${SUPERSEDABLE} }}`, String(conc['cancel-in-progress']));
+    t.ok('test.yml: PR は PR ごと・統合ブランチの push はブランチごと・ほかの push と手動はイベントと commit ごと・定期実行は cron ごと', conc.group === `test-\${{ github.event_name }}-\${{ github.event.schedule || ((${SUPERSEDABLE}) && github.ref) || github.sha }}`, String(conc.group));
     const skipped = Object.entries(testYml.jobs).filter(([, job]) => !onPush(job)).map(([id, job]) => job.name ?? id);
     t.ok('SKIPPED_ON_PUSH は test.yml が push で飛ばすジョブと一致', JSON.stringify(skipped.sort()) === JSON.stringify([...SKIPPED_ON_PUSH].sort()), skipped.join(' | '));
 

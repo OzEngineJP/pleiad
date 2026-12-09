@@ -319,6 +319,7 @@
       "changes": {
         "title": "Last organization",
         "scope": "These are the organization changes for this whole PC.",
+        "scopeRemote": "Record of memory organization across the whole host this bot is on.",
         "absent": "No entry",
         "before": "Before · {{text}}",
         "after": "After · {{text}}",

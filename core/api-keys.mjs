@@ -182,24 +182,50 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
     baseUrl: use === 'voice' ? voiceBaseUrl(env) : openRouterApiBase(env),
     authorization: async () => `Bearer ${key}`,
   });
-  function plusEndpoint(use, session) {
+  const plusModel = () => (typeof plus?.model === 'function' ? plus.model() : plus?.model) ?? null;
+  const PLUS_PROXY_PURPOSE = { [JUDGE_USE]: 'judge', 'computer:decider': 'computer', voice: 'voice' };
+  const coded = (code, message) => Object.assign(new Error(message ?? code), { code });
+  function plusEndpoint(use, session, billing = null) {
     const snap = session.snapshot?.() ?? {};
-    const base = `${plusApiBase()}/v1/proxy/${use === 'voice' ? 'voice' : 'openrouter'}`;
+    const modelLink = plusModel();
+    const workspace = Boolean(billing?.tenantId) || billing?.unavailable === true || modelLink?.cloud === true;
+    const tenantId = billing?.tenantId ?? modelLink?.tenantId ?? null;
+    const purpose = PLUS_PROXY_PURPOSE[use];
+    const base = `${plusApiBase()}/${workspace ? 'v2' : 'v1'}/proxy/${use === 'voice' ? 'voice' : 'openrouter'}`;
+    const lastTickets = new Map();   // model -> 最後に受け取った券（force のときに、そのモデルの券だけを捨てる）
     return {
       kind: 'plus', baseUrl: base, uid: snap.uid ?? snap.account?.uid ?? null,
-      // ID トークンは送るたびに取る（期限があるので覚えない）。取れなければ「キーが無い」と同じ扱い（PLUS_SIGNED_OUT）
+      ...(workspace ? { tenantId, headers: () => ({ 'x-pleiad-tenant': tenantId }) } : {}),
+      // 払う先を読めない送り先は、個人（tenantId なし）と同じものとして扱わせない（通話が続けてよいかを比べる）
+      ...(billing?.unavailable ? { unavailable: true } : {}),
+      // 個人の作業場所は今までどおり ID トークン。組織（とクラウドのホスト）では用途・モデル・使った人を示す券を取る。
+      // 券が取れないときは個人の口へ落とさない（どちらへ付くかを曖昧にしない）
       authorization: async (opts = {}) => {
-        try { return `Bearer ${await session.getIdToken({ force: opts?.force === true })}`; }
-        catch (e) { throw e instanceof ApiKeyError ? e : new ApiKeyError('PLUS_SIGNED_OUT'); }
+        if (!workspace) {
+          try { return `Bearer ${await session.getIdToken({ force: opts?.force === true })}`; }
+          catch (e) { throw e instanceof ApiKeyError ? e : new ApiKeyError('PLUS_SIGNED_OUT'); }
+        }
+        if (billing?.unavailable) throw coded('workspace_unavailable', 'This workspace is not available');
+        if (!modelLink) throw coded('plus_update_waiting', 'Waiting for the Plus update to use this workspace');
+        if (typeof opts?.model !== 'string' || !opts.model) throw coded('model_required', 'A model is required for a workspace model ticket');
+        if (opts.force === true && lastTickets.has(opts.model)) {
+          modelLink.invalidate(lastTickets.get(opts.model));
+          lastTickets.delete(opts.model);
+        }
+        const ticket = await modelLink.authorization(opts.model, opts.signal ?? null, {
+          ...(billing ?? {}), tenantId, purpose, source: billing?.source ?? 'conversation',
+        });
+        lastTickets.set(opts.model, ticket.key);
+        return `Bearer ${ticket.key}`;
       },
-      creditBlocked: () => plusCreditBlocked(),
+      creditBlocked: () => workspace ? false : plusCreditBlocked(),
       credit: () => (plusResetAt ? { resetAt: plusResetAt } : null),
       noteCredit: resetAt => { if (resetAt) plusResetAt = String(resetAt); },
       refreshAccount: async () => { await session.status?.({ refresh: true }).catch(() => {}); },
     };
   }
   /** 使う側（通話・自動選択）が送る口。null か { kind: 'openrouter'|'plus', baseUrl, authorization } */
-  async function endpointFor(use) {
+  async function endpointFor(use, billing = null) {
     await ensure();
     if (!USES.includes(use)) return null;
     if (!migrated()) {
@@ -213,7 +239,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       if (!session) return null;
       // ログアウト・free・disabled・state off・maintenance は「キーが無い」と同じ扱い
       if (plusUnavailable(session)) return null;
-      return plusEndpoint(use, session);
+      return plusEndpoint(use, session, billing);
     }
     const key = await keyValue(id).catch(() => null);
     return key ? openEndpoint(use, key, id) : null;
@@ -414,20 +440,20 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       return id && id !== PLUS_KEY_ID ? keyValue(id) : null;
     },
     /** 使う側が送る口（baseUrl・authorization）を返す。使わない・条件を満たさなければ null。詳しくは endpointFor */
-    async useEndpoint(use) { return endpointFor(use); },
+    async useEndpoint(use, billing = null) { return endpointFor(use, billing); },
     /**
      * 使う側の「どう送るか」。{ via: 'plus'|'key'|null, endpoint, reason }。
      * plus を選んでいて使えないとき via は 'plus'・endpoint は null・reason は logged_out / maintenance / not_plus。
      * 上限（credit）は endpoint が返り、endpoint.creditBlocked() が true になる（送る前に断る側が見る）。使わない・キー未登録は via null
      */
-    async useRoute(use) {
+    async useRoute(use, billing = null) {
       await ensure();
       if (!USES.includes(use)) return { via: null, endpoint: null, reason: null };
       if (migrated() && state.uses[use] === PLUS_KEY_ID) {
         const reason = plusUnavailable(plusSession());
-        return { via: 'plus', endpoint: reason ? null : plusEndpoint(use, plusSession()), reason };
+        return { via: 'plus', endpoint: reason ? null : plusEndpoint(use, plusSession(), billing), reason };
       }
-      const endpoint = await endpointFor(use);
+      const endpoint = await endpointFor(use, billing);
       return { via: endpoint ? 'key' : null, endpoint, reason: null };
     },
     /** 使うキーが選ばれているか（値は読まない）。保留中は古い置き場に値があるか */
