@@ -4,7 +4,8 @@
 //   Plus は ?workspace= を持ち、今と違うワークスペースのリンクはそのワークスペースのページを開き直す
 // - 本文の中のリンクは、住所の代わりに行き先の名前（「#リリース のスレッド」・会話の題）を出す。引けないときだけ短い住所
 // - カードの中身はサーバーの読む操作（sessions.read・channels.read）から引く。消えた・見る権限が無い・別の Pleiad はそれぞれの札。
-//   スレッドを遡っても見つからない古い返信は「消えた」とは言わず、開けば移れる札にする（id で 1 件を引く口が無いため）
+//   スレッドを遡っても見つからない古い返信は「消えた」とは言わず、開けば移れる札にする（id で 1 件を引く口が無いため）。
+//   引くのに失敗した（通信・知らない答え）ときも、カードを消さずに同じ札にする
 import { t, fmt } from './i18n.mjs';
 import { announce, writeClipboard } from './message-actions.mjs';
 import { MAX_REF_CARDS, buildMessageLink, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
@@ -217,16 +218,18 @@ async function readRef(ref) {
   } catch (error) {
     const state = failedState(ref, error);
     if (state) return state;
-    throw error;
+    // 通信の失敗・知らない答え: カードを黙って消さず、開けば移れる札にする（retry: 覚えずに、次に描くときに引き直す）
+    console.warn('[message-refs] could not read the linked message', errorCode(error) ?? error?.message ?? error);
+    return { state: 'far', place: knownPlace(ref) ?? shortAddress(ref), retry: true };
   }
 }
 
-/** 引いた分をしばらく使い回す入れ物。通信の失敗などは覚えず、次に描くときに引き直す */
+/** 引いた分をしばらく使い回す入れ物。通信の失敗など（retry の札も）は覚えず、次に描くときに引き直す */
 function remember(map, key, read) {
   const hit = map.get(key);
   if (hit && (hit.value === undefined || Date.now() - hit.at < CACHE_MS)) return hit;
   const entry = { at: Date.now(), value: undefined, promise: null };
-  entry.promise = read().then((value) => { entry.value = value; entry.at = Date.now(); return value; },
+  entry.promise = read().then((value) => { entry.value = value; entry.at = value?.retry ? 0 : Date.now(); return value; },
     (error) => { if (map.get(key) === entry) map.delete(key); throw error; });
   map.set(key, entry);
   return entry;
@@ -234,7 +237,7 @@ function remember(map, key, read) {
 
 /**
  * リンクの指す発言の中身（同じリンクのカード・入力欄の札で 1 回だけ引く）。
- * value.state: ok・gone（消えた）・deny（見られない）・ext（別の Pleiad）・elsewhere（違うワークスペース）・far（古くて引けない。開けば移れる）
+ * value.state: ok・gone（消えた）・deny（見られない）・ext（別の Pleiad）・elsewhere（違うワークスペース）・far（古くて引けない・引くのに失敗した。開けば移れる）
  */
 export function resolveMessageRef(ref) {
   return remember(cache, ref.key, () => readRef(ref));

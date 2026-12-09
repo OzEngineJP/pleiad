@@ -5,7 +5,7 @@ import { t } from '../i18n.mjs';
 import { createChatVoiceSender } from '../voice/chat-send.mjs';
 
 export function createChatVoice(ports) {
-  let voiceDelivery, voiceUi, submitVoiceText;
+  let voiceDelivery, voiceUi, submitVoiceText, chatCall = null;
 
   const voiceWraps = new WeakMap();
 
@@ -25,7 +25,7 @@ export function createChatVoice(ports) {
   }
 
   function mountVoice() {
-    voiceUi.mount({
+    chatCall = voiceUi.mount({
       id: 'chat',
       canStart: () => !ports.retiredHere(),
       header: document.querySelector('body > main > header.top'), headerBefore: ports.$('todoEntry'),
@@ -74,5 +74,8 @@ export function createChatVoice(ports) {
     });
   }
 
-  return { initVoiceDelivery, initVoice, mountVoice, initVoiceSender };
+  /** Chats の会話の ⋮ に出す通話の項目（{ label, onClick }。出さないときは null。web/ui/side-tools/conversation-panels.mjs） */
+  const callEntry = () => chatCall?.menuItem() ?? null;
+
+  return { initVoiceDelivery, initVoice, mountVoice, initVoiceSender, callEntry };
 }

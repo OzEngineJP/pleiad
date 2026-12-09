@@ -29,6 +29,13 @@ export function remoteHostDisplay(remote, fallback = '') {
 export const inMobileShell = (remote = globalThis.window?.plyRemote) => remoteInfo(remote)?.shell === 'mobile';
 
 /**
+ * この窓から通話の音声（/voice-ws）がホストへ届くか。デスクトップのリモートの窓（core/remote/device-proxy.mjs）とローカル・ブラウザーは通す。
+ * モバイルのアプリは、殻のプロキシ（DeviceProxy.kt・DeviceProxy.swift）が /voice-ws を通す版だけが plyRemote.voice を付ける。
+ * 付けていない古いアプリは /voice-ws を 404 で断るので、マイクを求めずに「アプリを更新する」と知らせる（web/voice/index.mjs・設定 › 通話）
+ */
+export const shellPassesVoice = (remote = globalThis.window?.plyRemote) => !inMobileShell(remote) || remote.voice === true;
+
+/**
  * モバイル版の殻の上端の帯と状態の文言。
  * まだ受け取っていない（無い）間は「接続しています…」を添える。知らない状態はつながっているとみなす
  */

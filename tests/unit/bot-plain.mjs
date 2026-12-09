@@ -75,6 +75,9 @@ export default async function (t) {
     await until(async () => (await plainPosts(root, agent.id)).length === 2, { label: 'instructions' });
     const instr = (await plainPosts(root, agent.id))[1].text;
     t.ok('ターンの指示に人格を入れない（組み込みの bot の見出し）', !instr.includes('調べ物') && instr.includes('人格は持ちません'), instr.slice(0, 200));
+    // サーバーが自分の住所（今のサーバーの origin）で、前の投稿へのリンクの案内を埋める（server.mjs の localOrigin → bots-host → botTurnSetup）
+    t.ok('ターンの指示に、前の投稿へのリンクの案内が今のサーバーの住所で入る（{{origin}} が残らない）',
+      instr.includes(`\`http://127.0.0.1:${server.port}/#pleiad/channels/channel/<channel-id>/<thread>?msg=<post>\``) && !instr.includes('{{origin}}'), instr.slice(-900));
     await settled(root);
     await call('channels.post', { channelId: dev.id, threadId: root.id, text: 'notes:', to: agent.id });
     await until(async () => (await plainPosts(root, agent.id)).length === 3, { label: 'notes' });

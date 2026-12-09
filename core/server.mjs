@@ -11203,6 +11203,8 @@ function makeBotHost() {
     },
     getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
     routeBotSession, botSlots, routingHistory,
+    // bot の指示の、投稿へのリンクの案内に埋める今のサーバーの住所（待ち受ける前など、取れないときは null で、その案内を出さない）
+    origin: () => { try { return localOrigin(); } catch { return null; } },
     botRoutingView: bot => delegationRoutingState(bot),
     refreshBotRouting: () => (ROUTING_USAGE_AUTO ? routingUsage.refresh() : Promise.resolve()),
     // bot のアカウントを検査する側（checkModelEffort）は、引けないアカウントを投げて断る。会話・心拍の側は、投げずに使えないバックエンドを受ける

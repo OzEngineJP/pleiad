@@ -98,6 +98,19 @@ export default async function (t) {
   } });
   const loose = await resolveMessageRef(parseMessageLink(ORIGIN.replace(':7777', ':8888') + '/#pleiad/channels/channel/ch-1/th-1?msg=x', ORIGIN)).promise;
   t.ok('番号の違うループバックで見つからないときは、別の Pleiad の札（消えたと言わない）', loose.state === 'ext', JSON.stringify(loose));
+  // 引くのに失敗した（通信・知らない答え）: 投げてカードを黙って消さず、開けば移れる札にする。その札は覚えずに、次に描くときに引き直す
+  let failing = true;
+  const steady = fake(() => ({ posts: [{ id: 'flaky', at: 1, author: { kind: 'human' }, text: '中身' }], nextBefore: null }));
+  configureMessageRefs({ local: () => true, workspace: () => null, invoke: async (op, args) => {
+    if (op === 'channels.read' && failing) throw Object.assign(new Error('relay'), { code: 'RELAY_TIMEOUT' });
+    return steady(op, args);
+  } });
+  const flaky = parseMessageLink(ORIGIN + '/#pleiad/channels/channel/ch-1/th-1?msg=flaky', ORIGIN);
+  const failed = await resolveMessageRef(flaky).promise.catch((error) => ({ threw: String(error?.message ?? error) }));
+  t.ok('引くのに失敗しても投げずに、開けば移れる札（far）にする', failed.state === 'far' && Boolean(failed.place), JSON.stringify(failed));
+  failing = false;
+  const retried = await resolveMessageRef(flaky).promise.catch((error) => ({ threw: String(error?.message ?? error) }));
+  t.ok('失敗の札は覚えず、次に描くときに引き直す', retried.state === 'ok' && retried.text === '中身', JSON.stringify(retried));
 
   // ---- 本文のリンクの名前（住所の代わりに行き先の名前）
   configureMessageRefs({ local: () => true, workspace: () => null, sessionTitle: (id) => (id === 'sess-1' ? '週次の振り返り' : null),

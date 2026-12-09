@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { remoteInfo, badgeView, inMobileShell } from '../../web/remote-shell.mjs';
+import { remoteInfo, badgeView, inMobileShell, shellPassesVoice } from '../../web/remote-shell.mjs';
 import { readClient } from '../lib/cut-source.mjs';
 
 export const name = 'mobile-shell';
@@ -180,6 +180,17 @@ export default async function (t) {
     && inMobileShell({ hostId: 'h', shell: 'mobile', platform: 'ios' }) && !inMobileShell({ hostId: 'h', shell: 'desktop' })
     && !inMobileShell({ shell: 'mobile' }) && !inMobileShell(undefined));
   t.ok('殻の状態の名前はバッジの状態と同じ（revoked）', badgeView(info, { state: 'revoked' }).state === 'revoked');
+  // 通話（2026-12-09）: 殻のプロキシは /voice-ws も通す（前は /ws 以外の WebSocket を 404 にして、スマホから通話が始まらなかった）。
+  // 通す版の殻は plyRemote.voice: true を付け、付いていない古い殻では web が通話の代わりにアプリの更新を案内する
+  const proxySwift = read('mobile/ios/remote-core/Sources/PleiadRemote/DeviceProxy.swift');
+  const iosShell = read('mobile/ios/App/App/plyremote.js');
+  t.ok('殻のプロキシ（Android・iOS）は /ws と /voice-ws の WebSocket を通し、通す殻は plyRemote.voice: true を付ける',
+    /val WS_PATHS = setOf\("\/ws", "\/voice-ws"\)/.test(proxyKt) && /if \(path !in WS_PATHS\) return writeSimple\(out, 404/.test(proxyKt)
+      && /WS_PATHS: Set<String> = \["\/ws", "\/voice-ws"\]/.test(proxySwift) && /if !DeviceProxy\.WS_PATHS\.contains\(path\) \{ return writeSimple\(out, 404/.test(proxySwift)
+      && /voice: true,/.test(script) && /voice: true,/.test(iosShell));
+  t.ok('shellPassesVoice: voice の無い古いモバイルの殻だけ false。新しい殻・デスクトップの窓・plyRemote の無い画面は true',
+    !shellPassesVoice({ hostId: 'h', shell: 'mobile' }) && shellPassesVoice({ hostId: 'h', shell: 'mobile', voice: true })
+      && shellPassesVoice({ hostId: 'h', shell: 'desktop' }) && shellPassesVoice(undefined));
 
   // ---- 平文はループバックだけ・バックアップしない
   const nsc = read(`${APP}/res/xml/network_security_config.xml`);

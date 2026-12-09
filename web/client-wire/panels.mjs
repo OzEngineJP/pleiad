@@ -64,6 +64,7 @@ export function wirePanels() {
     conversationContext: (...args) => app.conversationContext(...args), canCompactHere: app.canCompactHere, requestCompaction: app.requestCompaction, cancelScheduledCompaction: app.cancelScheduledCompaction, historyActions: app.historyActions,
     renderSessions: app.renderSessions,
     get headerUsage() { return app.headerUsage; }, capsOf: app.capsOf, get copy() { return app.copy; },
+    callEntry: () => app.chatVoice?.callEntry() ?? null,
   });
   ({ panels: app.panels, reportPanelError: app.reportPanelError, filePreview: app.filePreview,
     rightPane: app.rightPane } = app.conversationPanels);

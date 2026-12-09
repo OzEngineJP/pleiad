@@ -91,7 +91,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
   transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 .btn:hover{background:var(--surface-2);color:var(--ink)}
 .btn:disabled{opacity:.4;cursor:not-allowed}
-.btn-quiet{color:var(--ink);background:var(--surface-2)}        /* 拒否・中断のような、押せるが主張しないもの */
+.btn-quiet{color:var(--ink);background:var(--surface-2)}        /* 拒否・停止のような、字の、押せるが主張しないもの（入力欄の中断は面なしで .abort） */
 .btn-quiet:hover{background:var(--surface-3)}
 .btn-primary{background:var(--fill-primary);color:var(--on-fill);font-weight:600}
 .btn-primary:hover{background:var(--fill-primary-hover);color:var(--on-fill)}
@@ -821,38 +821,38 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .msg-att-file span{min-width:0;overflow-wrap:anywhere}
 .msg-att-file[aria-current=true]{background:var(--surface-3)}
 @media (max-width:700px){.msg-att-img{max-width:min(220px,100%)}.msg-att-zoom img{max-width:min(220px,100%)}}
-/* 長い発言の畳み（web/fold.mjs、docs/design-system.md「長い発言の畳み」）。畳む境目は foldIndex（約 8 行・段落と添付の境目）。
-   畳んだ吹き出しは境目から 2 行分（56px）だけ続きを覗かせ、吹き出しの下端までを透明 → 面の色（--surface-2）のフェードにする。
-   シェブロンはフェードの上に重ね、下に不透明な帯は作らない。フェードは 2 枚重ねて下端 14px ほどをほぼ面の色まで溶かし、シェブロンと本文の字が重ならないようにする。
-   開くと rest が伸び（240ms）、シェブロンは吹き出しの下端（30px の余白）で上向きになって畳む。reduced-motion では --dur が 0 */
+/* 長い発言の畳み（web/fold.mjs、docs/design-system.md「長い発言の畳み」。承認済み 2026-12-10）。畳む境目は foldIndex（約 8 行・段落と添付の境目）。
+   チャットの吹き出し・チャンネルとスレッドの発言・委譲の「依頼」が、この 1 組だけを使う（置き場所ごとの規則は持たない）。
+   畳んだ間は境目から 2 行分（56px。--fold-peek で置き場所が替えられる）だけ続きを覗かせ、その字そのものを下へ薄くする（mask）。
+   背景の色を知らないので、吹き出し・ホバーの面・ダークのどこでも同じに溶ける。--fold-k は 1 で畳み・0 で全部見える。
+   開くときは最初の 120ms で消え、閉じるときは 120ms 待ってから戻る。シェブロンは本文の下の自分の行で、字の頭にそろえる。
+   開いても同じ行のまま上向きになるだけで、字に重ならない。開くと rest が伸びる（240ms）。reduced-motion では --dur が 0 */
+@property --fold-k{syntax:'<number>';inherits:false;initial-value:1}
 .fold{position:relative}
 .fold-controls{display:contents}
-.fold-rest{position:relative;overflow:hidden;max-height:56px;transition:max-height var(--dur) var(--ease-out)}
+.fold-rest{
+  --fold-k:1;
+  position:relative;overflow:hidden;max-height:var(--fold-peek,56px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 56px),rgb(0 0 0/calc(1 - var(--fold-k) * .5)) calc(100% - 28px),rgb(0 0 0/calc(1 - var(--fold-k) * .88)) calc(100% - 14px),rgb(0 0 0/calc(1 - var(--fold-k))) 100%);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 56px),rgb(0 0 0/calc(1 - var(--fold-k) * .5)) calc(100% - 28px),rgb(0 0 0/calc(1 - var(--fold-k) * .88)) calc(100% - 14px),rgb(0 0 0/calc(1 - var(--fold-k))) 100%);
+  transition:max-height var(--dur) var(--ease-out),--fold-k var(--dur-fast) var(--ease-out) var(--dur-fast)}
+.fold.expanded>.fold-rest{--fold-k:0;transition:max-height var(--dur) var(--ease-out),--fold-k var(--dur-fast) var(--ease-out)}
 .fold-rest>:last-child{margin-bottom:0}
-.fold-fade{position:absolute;left:0;right:0;bottom:0;height:56px;cursor:pointer;transition:opacity var(--dur-fast) var(--ease-out)}
-.fold.expanded>.fold-controls>.fold-fade{opacity:0;pointer-events:none}
-.fold:not(.expanded)>.fold-controls>.fold-fade{transition-delay:var(--dur-fast)}
-.fold-row{position:absolute;left:var(--fold-x,11px);bottom:4px;z-index:1;display:flex;height:24px;align-items:center}
+/* 押せる面: 薄くなった所とシェブロンの行。色は持たない */
+.fold-fade{position:absolute;left:0;right:0;bottom:0;height:82px;cursor:pointer}
+.fold.expanded>.fold-controls>.fold-fade{pointer-events:none}
+.fold-row{position:relative;z-index:1;display:flex;height:24px;align-items:center;margin-top:2px}
 .fold-btn{display:inline-flex;align-items:center;justify-content:center;height:24px;min-width:24px;padding:0 5px;margin-left:-5px;border-radius:var(--r-pill);
   background:transparent;color:var(--ink);transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 .fold-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transition:transform var(--dur) var(--ease-out)}
 .fold.expanded .fold-btn{color:var(--ink-weak)}
 .fold.expanded .fold-btn svg{transform:rotate(180deg)}
 .fold-btn:hover,.fold:has(>.fold-controls>.fold-fade:hover) .fold-btn{background:var(--surface-3);color:var(--ink)}
-@media (hover:none){.fold-btn{height:32px;min-width:36px}}
+@media (hover:none){.fold-btn{height:32px;min-width:36px}.fold-row{height:32px}}
 .fold.fold-fit>.fold-controls>:is(.fold-fade,.fold-row){display:none}
-.fold.fold-fit>.fold-rest{max-height:none}
-/* 自分の発言の吹き出し（.body）と、委譲の「依頼」（バックグラウンドの詳細の吹き出し・開いた委譲カードの中）が同じ部品 */
-.m.user .body.fold{overflow:hidden;padding-bottom:0;transition:padding-bottom var(--dur) var(--ease-out)}
-.m.user .body.fold.expanded{padding-bottom:30px}
-.m.user .body.fold.fold-fit{overflow:visible;padding-bottom:9px}
-.m.user .body.fold>.fold-controls>.fold-fade{background:linear-gradient(to bottom,transparent,var(--surface-2)) center bottom/100% 50% no-repeat,linear-gradient(to bottom,transparent,var(--surface-2))}
-.rt-request.fold{padding-bottom:0;transition:padding-bottom var(--dur) var(--ease-out);--fold-x:5px}
-.rt-request.fold.expanded{padding-bottom:26px}
-.rt-request.fold.fold-fit{padding-bottom:0}
-.rt-request.fold>.fold-controls>.fold-fade{background:linear-gradient(to bottom,transparent,var(--surface-paper)) center bottom/100% 50% no-repeat,linear-gradient(to bottom,transparent,var(--surface-paper))}
-.rt-request.fold>.fold-rest{max-height:calc(4lh + 28px)}
-.rt-request.fold.fold-fit>.fold-rest{max-height:none}
+.fold.fold-fit>.fold-rest{max-height:none;-webkit-mask-image:none;mask-image:none}
+/* 委譲の「依頼」（バックグラウンドの詳細・開いた委譲カードの中）は 4 行を覗かせる。紙の面の上なので、押したときの面は 1 段だけ濃くする */
+.rt-request{--fold-peek:calc(4lh + 28px)}
 .rt-request.fold .fold-btn:hover,.rt-request.fold:has(>.fold-controls>.fold-fade:hover) .fold-btn{background:var(--surface-1)}
 /* 発言の下の弱い字の行（📎 N ▾）。原文は ⋯ のメニューからモーダルで見る */
 .msg-tools{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;padding-top:2px;max-width:680px}
@@ -1645,10 +1645,12 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .send{width:34px;height:34px;border-radius:50%;padding:0;margin-left:4px;flex:none}   /* 唯一の塗り */
 .send svg.i{width:17px;height:17px}
 .crow .btn-icon{flex:none}
-/* 中断。全幅で同じ形: 塗りの四角（15×15）を、送信と同じ高さの角丸の面に置く（34px。タッチは送信に合わせて 36px・スマホは 44px）。
-   面は .btn-quiet（--surface-2、ホバー・押下で --surface-3）。名前は aria-label と title（字は出さない） */
+/* 中断。全幅で同じ形（承認済み 2026-12-09）: 面を出さず、灰色（--ink-weak。＋・▾ と同じ）の塗りの四角を置く（PC 12px・スマホ 14px）。
+   押せる箱は送信と同じ高さ（34px。タッチは送信に合わせて 36px・スマホは 44px）。触れると --surface-2 の角丸の地が出て、押すと --surface-3 に一段濃くなる
+   （四角は --ink）。地と色は .btn の素の見た目（.btn-quiet を付けない）。名前は aria-label と title（字は出さない） */
 .abort{flex:none;width:34px;height:34px;padding:0;border-radius:var(--r-s)}
-.abort svg.i{display:block;width:15px;height:15px;fill:currentColor;stroke:none}
+.abort svg.i{display:block;width:12px;height:12px;fill:currentColor;stroke:none}
+.abort:active{background:var(--surface-3);color:var(--ink)}
 /* 子の会話のモーダルで、入力欄が無い子（ホストに任せた根）に、入力欄の位置へ出す中断だけの行。形は入力欄の中断と同じ */
 .work-stop-only{display:flex;justify-content:flex-end;padding:8px 18px calc(8px + env(safe-area-inset-bottom,0px))}
 /* 再開。中断と同じ位置・同じ薄い面。再生の三角と字（480px 以下は三角だけ） */
@@ -2308,8 +2310,8 @@ main.dropping #log{background:var(--surface-1)}
 @media (prefers-reduced-motion:reduce){.sched{transition:none}}
 /* 遅れて送った送信予定の発言の下の一言（「9:00 の予定を 9:32 に送りました」） */
 .m.user .sent-late{margin-top:2px;font-size:var(--fs-xs);color:var(--ink-weak)}
-/* 送信の円の右の ▾（web/send-menu.mjs）。円と同じ高さで、面は付けない。480px 以下は出さない（長押しで下からシート） */
-.send-more{flex:none;width:20px;height:34px;padding:0;margin-left:1px;border-radius:var(--r-pill);display:inline-flex;align-items:center;justify-content:center;color:var(--ink-weak);transition:background-color var(--dur-fast) var(--ease-out)}
+/* 送信の円の右の ▾（web/send-menu.mjs）。円と同じ高さで、面は付けない（ブラウザーの既定の地を出さないよう transparent）。480px 以下は出さない（長押しで下からシート） */
+.send-more{flex:none;width:20px;height:34px;padding:0;margin-left:1px;border-radius:var(--r-pill);background:transparent;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-weak);transition:background-color var(--dur-fast) var(--ease-out)}
 .send-more:hover,.send-more[aria-expanded=true]{background:var(--surface-2);color:var(--ink)}
 .send-more svg.i{width:13px;height:13px}
 /* 日時を指定した送信の時刻のチップ（編集で戻したときの「◷ 10/4（日）9:00 ×」） */
@@ -2601,6 +2603,8 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .crow > .resume{min-height:var(--hit)}
   .work-stop-only{padding:4px 4px calc(8px + env(safe-area-inset-bottom,0px))}
   .work-stop-only > .abort{width:var(--hit);height:var(--hit);min-width:var(--hit);min-height:var(--hit)}
+  /* 中断の四角はスマホで 14px（PC は 12px） */
+  .abort svg.i{width:14px;height:14px}
   .chip{height:var(--hit);font-size:var(--fs-ui)}
   .chip svg.i{width:var(--icon);height:var(--icon)}
   .chip svg.caret{width:var(--icon-s);height:var(--icon-s)}
@@ -3024,7 +3028,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
    頭の行は置かない。左上に ≡、右上に ⋮（スレッドは ✕ も）を履歴の上に浮かせる。頭そのものに下地は敷かない（2026-12-09 に紙の色から透明への階調を
    やめた。帯が残って本文が上まで届かなかった）。履歴の字と重なっても読めるよう、≡・⋮・✕ と題の下の行（⇄ ホスト名など）だけを
    「最新へ」と同じ浮く面（--surface-float・影・丸。web/conversation-nav.css）に載せる。影を 64px で切らないよう頭の overflow は見せる。
-   題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ（通話は丸い入力欄の右端にも出す）。通話中の札（.vc-call.on）は頭に残す。
+   題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ（丸い入力欄の右端の通話は 2026-12-09 に外した）。通話中の札（.vc-call.on）は頭に残す。
    頭の z-index は 1 のまま。ログの中の札（コードの写し・投稿の操作・最新へ・地図など）の z-index は .log-frame の isolation
    （web/conversation-nav.css）に閉じるので、いくつでも頭の下に描かれる。1 より上げると、会話を覆う設定のページ（.settings-view、z-index:1）の上に出る */
 @media (max-width:700px){
@@ -3052,10 +3056,10 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .cbox[data-pill]:has(> .crow > :is(.abort,.resume):not([hidden])) :is(#prompt,#thPrompt,#chFeedPrompt){--pill-pr:calc(96px - 88px * var(--pill-t))}
   .cbox[data-pill] :is(#prompt,#thPrompt,#chFeedPrompt)[data-empty=true]::before{left:var(--pill-pl);right:var(--pill-pr);top:calc(13px - 4px * var(--pill-t))}
   .cbox[data-pill=closed] :is(#prompt,#thPrompt,#chFeedPrompt){min-height:52px}
-  /* チップの行は箱の下端に重ねる。丸の間は ＋・中断・再開・通話だけが押せる（ほかは字の欄を押したことにする） */
+  /* チップの行は箱の下端に重ねる。丸の間は ＋・中断・再開だけが押せる（ほかは字の欄を押したことにする） */
   .cbox[data-pill] > .crow{position:absolute;left:4px;right:4px;bottom:4px;height:var(--hit);z-index:1}
   .cbox[data-pill=closed] > .crow{pointer-events:none}
-  .cbox[data-pill=closed] > .crow > :is(.attach-plus,.abort,.resume),.cbox[data-pill=closed] .vc-pillcall{pointer-events:auto}
+  .cbox[data-pill=closed] > .crow > :is(.attach-plus,.abort,.resume){pointer-events:auto}
   /* 丸のままの再開は、480px 以下と同じく 44px の箱に印だけを置く（「保留中の N 件を送って再開」は右端の 2 つぶんの余白に収まらず、
      字の欄に重なる。名前は title・aria-label に残り、広げると言葉が出る）。送信の ▾ も丸の間は場所を取らない
      （481px 以上では ▾ の幅だけ中断・再開が左へずれて、字の欄に重なる） */
@@ -3064,11 +3068,9 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .cbox[data-pill=closed] > .crow > .resume:is(:hover,:active){background:var(--surface-2)}
   .cbox[data-pill=closed] > .crow > .resume svg.i{width:var(--icon);height:var(--icon)}
   .cbox[data-pill=closed] > .crow > .resume span{display:none}
-  /* 広がるとチップは 6px 下から浮かび、通話は消えて送信が出る */
+  /* 広がるとチップは 6px 下から浮かび、送信が出る */
   .cbox[data-pill] > .crow > :is(.chip,.draft-saved,.send-more){opacity:var(--pill-t);transform:translateY(calc(6px - 6px * var(--pill-t)))}
   .cbox[data-pill] > .crow > .send{opacity:var(--pill-t);transform:scale(calc(.6 + .4 * var(--pill-t)))}
   .cbox[data-pill] .recall-open{opacity:var(--pill-t)}
-  .cbox[data-pill] .vc-pillcall:not([hidden]){display:grid;place-items:center;position:absolute;right:0;bottom:0;width:var(--hit);height:var(--hit);
-    opacity:calc(1 - var(--pill-t));transform:scale(calc(1 - .4 * var(--pill-t)))}
-  .cbox[data-pill=closed]:not(.pill-moving) > .crow > :is(.chip,.draft-saved,.send,.send-more),.cbox[data-pill=closed]:not(.pill-moving) .recall-open,.cbox[data-pill=open]:not(.pill-moving) .vc-pillcall{visibility:hidden}
+  .cbox[data-pill=closed]:not(.pill-moving) > .crow > :is(.chip,.draft-saved,.send,.send-more),.cbox[data-pill=closed]:not(.pill-moving) .recall-open{visibility:hidden}
 }
