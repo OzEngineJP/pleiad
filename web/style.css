@@ -821,38 +821,38 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .msg-att-file span{min-width:0;overflow-wrap:anywhere}
 .msg-att-file[aria-current=true]{background:var(--surface-3)}
 @media (max-width:700px){.msg-att-img{max-width:min(220px,100%)}.msg-att-zoom img{max-width:min(220px,100%)}}
-/* 長い発言の畳み（web/fold.mjs、docs/design-system.md「長い発言の畳み」）。畳む境目は foldIndex（約 8 行・段落と添付の境目）。
-   畳んだ吹き出しは境目から 2 行分（56px）だけ続きを覗かせ、吹き出しの下端までを透明 → 面の色（--surface-2）のフェードにする。
-   シェブロンはフェードの上に重ね、下に不透明な帯は作らない。フェードは 2 枚重ねて下端 14px ほどをほぼ面の色まで溶かし、シェブロンと本文の字が重ならないようにする。
-   開くと rest が伸び（240ms）、シェブロンは吹き出しの下端（30px の余白）で上向きになって畳む。reduced-motion では --dur が 0 */
+/* 長い発言の畳み（web/fold.mjs、docs/design-system.md「長い発言の畳み」。承認済み 2026-12-10）。畳む境目は foldIndex（約 8 行・段落と添付の境目）。
+   チャットの吹き出し・チャンネルとスレッドの発言・委譲の「依頼」が、この 1 組だけを使う（置き場所ごとの規則は持たない）。
+   畳んだ間は境目から 2 行分（56px。--fold-peek で置き場所が替えられる）だけ続きを覗かせ、その字そのものを下へ薄くする（mask）。
+   背景の色を知らないので、吹き出し・ホバーの面・ダークのどこでも同じに溶ける。--fold-k は 1 で畳み・0 で全部見える。
+   開くときは最初の 120ms で消え、閉じるときは 120ms 待ってから戻る。シェブロンは本文の下の自分の行で、字の頭にそろえる。
+   開いても同じ行のまま上向きになるだけで、字に重ならない。開くと rest が伸びる（240ms）。reduced-motion では --dur が 0 */
+@property --fold-k{syntax:'<number>';inherits:false;initial-value:1}
 .fold{position:relative}
 .fold-controls{display:contents}
-.fold-rest{position:relative;overflow:hidden;max-height:56px;transition:max-height var(--dur) var(--ease-out)}
+.fold-rest{
+  --fold-k:1;
+  position:relative;overflow:hidden;max-height:var(--fold-peek,56px);
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 56px),rgb(0 0 0/calc(1 - var(--fold-k) * .5)) calc(100% - 28px),rgb(0 0 0/calc(1 - var(--fold-k) * .88)) calc(100% - 14px),rgb(0 0 0/calc(1 - var(--fold-k))) 100%);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 56px),rgb(0 0 0/calc(1 - var(--fold-k) * .5)) calc(100% - 28px),rgb(0 0 0/calc(1 - var(--fold-k) * .88)) calc(100% - 14px),rgb(0 0 0/calc(1 - var(--fold-k))) 100%);
+  transition:max-height var(--dur) var(--ease-out),--fold-k var(--dur-fast) var(--ease-out) var(--dur-fast)}
+.fold.expanded>.fold-rest{--fold-k:0;transition:max-height var(--dur) var(--ease-out),--fold-k var(--dur-fast) var(--ease-out)}
 .fold-rest>:last-child{margin-bottom:0}
-.fold-fade{position:absolute;left:0;right:0;bottom:0;height:56px;cursor:pointer;transition:opacity var(--dur-fast) var(--ease-out)}
-.fold.expanded>.fold-controls>.fold-fade{opacity:0;pointer-events:none}
-.fold:not(.expanded)>.fold-controls>.fold-fade{transition-delay:var(--dur-fast)}
-.fold-row{position:absolute;left:var(--fold-x,11px);bottom:4px;z-index:1;display:flex;height:24px;align-items:center}
+/* 押せる面: 薄くなった所とシェブロンの行。色は持たない */
+.fold-fade{position:absolute;left:0;right:0;bottom:0;height:82px;cursor:pointer}
+.fold.expanded>.fold-controls>.fold-fade{pointer-events:none}
+.fold-row{position:relative;z-index:1;display:flex;height:24px;align-items:center;margin-top:2px}
 .fold-btn{display:inline-flex;align-items:center;justify-content:center;height:24px;min-width:24px;padding:0 5px;margin-left:-5px;border-radius:var(--r-pill);
   background:transparent;color:var(--ink);transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 .fold-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;transition:transform var(--dur) var(--ease-out)}
 .fold.expanded .fold-btn{color:var(--ink-weak)}
 .fold.expanded .fold-btn svg{transform:rotate(180deg)}
 .fold-btn:hover,.fold:has(>.fold-controls>.fold-fade:hover) .fold-btn{background:var(--surface-3);color:var(--ink)}
-@media (hover:none){.fold-btn{height:32px;min-width:36px}}
+@media (hover:none){.fold-btn{height:32px;min-width:36px}.fold-row{height:32px}}
 .fold.fold-fit>.fold-controls>:is(.fold-fade,.fold-row){display:none}
-.fold.fold-fit>.fold-rest{max-height:none}
-/* 自分の発言の吹き出し（.body）と、委譲の「依頼」（バックグラウンドの詳細の吹き出し・開いた委譲カードの中）が同じ部品 */
-.m.user .body.fold{overflow:hidden;padding-bottom:0;transition:padding-bottom var(--dur) var(--ease-out)}
-.m.user .body.fold.expanded{padding-bottom:30px}
-.m.user .body.fold.fold-fit{overflow:visible;padding-bottom:9px}
-.m.user .body.fold>.fold-controls>.fold-fade{background:linear-gradient(to bottom,transparent,var(--surface-2)) center bottom/100% 50% no-repeat,linear-gradient(to bottom,transparent,var(--surface-2))}
-.rt-request.fold{padding-bottom:0;transition:padding-bottom var(--dur) var(--ease-out);--fold-x:5px}
-.rt-request.fold.expanded{padding-bottom:26px}
-.rt-request.fold.fold-fit{padding-bottom:0}
-.rt-request.fold>.fold-controls>.fold-fade{background:linear-gradient(to bottom,transparent,var(--surface-paper)) center bottom/100% 50% no-repeat,linear-gradient(to bottom,transparent,var(--surface-paper))}
-.rt-request.fold>.fold-rest{max-height:calc(4lh + 28px)}
-.rt-request.fold.fold-fit>.fold-rest{max-height:none}
+.fold.fold-fit>.fold-rest{max-height:none;-webkit-mask-image:none;mask-image:none}
+/* 委譲の「依頼」（バックグラウンドの詳細・開いた委譲カードの中）は 4 行を覗かせる。紙の面の上なので、押したときの面は 1 段だけ濃くする */
+.rt-request{--fold-peek:calc(4lh + 28px)}
 .rt-request.fold .fold-btn:hover,.rt-request.fold:has(>.fold-controls>.fold-fade:hover) .fold-btn{background:var(--surface-1)}
 /* 発言の下の弱い字の行（📎 N ▾）。原文は ⋯ のメニューからモーダルで見る */
 .msg-tools{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;padding-top:2px;max-width:680px}
