@@ -10,3 +10,14 @@
 
 - To sign out, press "Sign out" on the "CLI login" card under "Connections".
 - To stop a sign-in in progress, press "Cancel".
+
+## Choosing the executable
+
+In Settings › "Agents", the Codex row has a "Codex executable" section where you choose which codex Pleiad launches.
+
+- "Auto (newest stable version)" uses the newest stable codex installed on the PC (prereleases such as alpha or beta are not picked).
+- You can pick one of the detected candidates (PATH, standalone install, npm, the Codex app, and so on), or enter a full path with "Choose a path".
+- The switch happens once running Codex conversations finish (until then it shows "Switch pending" and keeps using the current executable). To switch immediately, press "Switch now", which interrupts running conversations.
+- If the `PLEIAD_CODEX_BIN` environment variable is set, it takes precedence and the executable cannot be chosen from the screen.
+
+This setting applies only to this PC.

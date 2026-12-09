@@ -56,7 +56,8 @@ test.yml に push で回るジョブを足したら、`test-summary` の `needs`
 
 - test.yml の `npm test` の脚（shard ごとの `node tests/run.mjs --jobs 2 --retry-failed 1 --shard k/N`）と、release の fallback の全部のテスト（`release-tests`。3 つの束に並べる。下の「環境の差」の shard の行）は、**落ちた suite だけを新しい worker で 1 回流し直す**。通ればそのジョブは success で終わるので、この照合は何も変えずに `reuse` と読む（ジョブの結論だけを見る。警告の注釈は結論を変えない）。2 回目も落ちたジョブは `failure` で、今までどおり赤。
 - 流し直したことは、ジョブの警告の注釈（`::warning`）とジョブのまとめ（step summary）に、どの suite が 1 回目のどの判定で落ちたかと一緒に残る。`test-timings-*` の成果物の `suites[].retried` にも入る。リリースの前後で気になったら、test.yml の run のまとめを見る。
-- test.yml の `concurrency` は、PR だけ古い run を止める。main への push と手動の起動は、group を commit ごとに分けて取り消さない（タグを打った commit の run が後の push で `cancelled` になって `fallback` に落ち、release が全部のテストを回し直すのを避ける）。
+- test.yml の `concurrency` は、PR と統合ブランチ（`integ/*`）への push で古い run を止める。main と α のタグの push・手動の起動は、group を commit ごとに分けて取り消さない（タグを打った commit の run が後の push で `cancelled` になって `fallback` に落ち、release が全部のテストを回し直すのを避ける）。
+- 統合ブランチは先端の commit の run だけを最後まで走らせるので、途中の commit には CI の結果が残らないことがある（α の `ci-gate` はタグの run を読むので影響しない）。古い commit の run を再実行すると同じ group になり、走っている先端の run が止まる。
 - `--shard` の分け方は、OS ごとの重みの表（`tests/suite-weights.win32.json`・`tests/suite-weights.linux.json`）で決まる。重みは分け方のためだけで、表が古くても全部の suite がちょうど 1 つの shard に入ることは変わらない（偏ると 1 つの shard が長くなるだけ。更新は [dev-verification.md](dev-verification.md)）。
 
 ## 待ち方

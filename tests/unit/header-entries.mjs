@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { t as translate, setLanguage } from '../../web/i18n.mjs';
+import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { makeEnv } from '../lib/window-env.mjs';
@@ -15,7 +16,8 @@ export const name = 'header-entries';
 export const title = '会話の頭の行: 目次と右の欄のボタン・近道と開け閉め・角の印（人が触っているタブがあれば ⏸、エージェントの操作中は弧）';
 
 export default async function (t) {
-  const { presentBrowserEntry } = await loadReactView(new URL('../../web/ui/history/ConversationHeader.tsx', import.meta.url));
+  const headerView = await loadReactView(new URL('../../web/ui/history/ConversationHeader.tsx', import.meta.url));
+  const { presentBrowserEntry } = headerView;
   const env = makeEnv();
   const roots = [];
   function setupBrowserEntry(options) {
@@ -25,8 +27,19 @@ export default async function (t) {
     const present = presentBrowserEntry(root, options.button);
     return bindBrowserEntry({ ...options, present: view => flushSync(() => present(view)) });
   }
+  // 題の行の共通部品（ConversationHeader）を描いて、頭の行の入口の要素を返す
+  function renderHeader(store) {
+    const header = document.createElement('div');
+    const root = createRoot(document.createElement('div'));
+    roots.push(root);
+    const noop = () => {};
+    const translations = { subscribe: () => noop, todoLabel: () => 'ToDo', tocLabel: () => '目次', moreLabel: () => 'その他', changedLabel: () => '変更あり', forkLabel: () => '分岐' };
+    const actions = { todo: noop, toc: noop, browser: noop, more: noop };
+    flushSync(() => root.render(createElement(headerView.ConversationHeader, { store, header, actions, translations })));
+    return header;
+  }
   try {
-    return await body(t, setupBrowserEntry);
+    return await body(t, setupBrowserEntry, renderHeader);
   } finally {
     for (const root of roots) root.unmount();
     await new Promise(resolve => setImmediate(resolve));
@@ -34,7 +47,7 @@ export default async function (t) {
   }
 }
 
-async function body(t, setupBrowserEntry) {
+async function body(t, setupBrowserEntry, renderHeader) {
   {
     await setLanguage('ja');
     assert.equal(translate('tabs:strip.open', { count:2 }), 'ブラウザーを開く（2 個のタブ）');
@@ -198,21 +211,39 @@ async function body(t, setupBrowserEntry) {
   }
 
   // ---- 頭の行の並び
-  const header = fs.readFileSync(new URL('../../web/ui/history/ConversationHeader.tsx', import.meta.url), 'utf8');
-  assert.doesNotMatch(header, /id="(contextEntry|gitEntry)"/, 'プラグイン・git の入口は頭の行に置かない（＋の新しいタブから行く）');
-  const order = ['id="todoEntry"', 'id="tocEntry"', 'id="browserEntry"'].map((id) => header.indexOf(id));
-  assert(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'ToDo・目次・右の欄のボタンの順');
-  for (const id of ['todoEntry', 'tocEntry', 'browserEntry']) assert.match(header, new RegExp(`id="${id}"[^>]*className=.*'?(?:btn btn-icon)`), `${id} は 30px のアイコンボタン`);
-  assert.match(header, /id="tocEntry"[^>]*hidden=\{toc\.hidden\} aria-controls="filePreview"\s+aria-expanded=\{toc\.expanded\} aria-keyshortcuts="Control\+F"/, '目次は発言がある会話でだけ出し、開閉の ARIA と Ctrl+F を持つ');
+  //   入口のボタンは題の行の共通部品（web/ui/history/ConversationHeader.tsx）が描く。チャットは既定の id（todoEntry など）、
+  //   チャンネルのスレッドは専用の id（thTodoEntry など）で同じ部品を使う。部品を描いて、並びと属性を DOM で見る
+  const css = fs.readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
+  {
+    const entrySrc = fs.readFileSync(new URL('../../web/ui/entry.tsx', import.meta.url), 'utf8');
+    const threadHeaderSrc = fs.readFileSync(new URL('../../web/ui/channels/ThreadHeader.tsx', import.meta.url), 'utf8');
+    assert.match(entrySrc, /<ConversationHeader store=\{store\} header=\{header\} subtitle=\{subtitle\} actions=\{actions\} translations=\{translations\} \/>/, 'チャットの頭の行は共通部品を既定の id で描く');
+    assert.match(threadHeaderSrc, /<ConversationHeader store=\{store\} header=\{entries\} actions=\{actions\} translations=\{translations\} ids=\{THREAD_IDS\.header\} \/>/, 'スレッドの頭の行も同じ部品で描く');
+    const { createUiStore } = await import('../../web/ui/data/ui-store.mjs');
+    const store = createUiStore();
+    const head = renderHeader(store);
+    const pick = (id) => head.querySelector(`#${id}`);
+    assert.deepEqual([...head.querySelectorAll('button')].map((button) => button.id), ['todoEntry', 'tocEntry', 'browserEntry', 'sessionMore'], 'ToDo・目次・右の欄のボタン・⋮ の順');
+    assert.equal(head.querySelector('#contextEntry, #gitEntry'), null, 'プラグイン・git の入口は頭の行に置かない（＋の新しいタブから行く）');
+    assert.equal(pick('chromeEntry'), null, '頭の行のブラウザー入口は地球の一つ');
+    for (const id of ['todoEntry', 'tocEntry', 'browserEntry']) assert.ok(pick(id).classList.contains('btn') && pick(id).classList.contains('btn-icon'), `${id} は 30px のアイコンボタン`);
+    assert.match(css, /\n\.btn-icon\{width:30px;height:30px;/, 'アイコンボタンは 30px');
+    const toc = pick('tocEntry');
+    assert.ok(toc.hidden, '目次は発言が無い会話では出さない');
+    flushSync(() => store.setState({ toc: { hidden: false, expanded: true } }));
+    assert.ok(!toc.hidden && toc.getAttribute('aria-controls') === 'filePreview' && toc.getAttribute('aria-expanded') === 'true' && toc.getAttribute('aria-keyshortcuts') === 'Control+F',
+      '目次は発言がある会話でだけ出し、開閉の ARIA と Ctrl+F を持つ');
+    const browser = pick('browserEntry');
+    assert.ok(browser.hidden, 'ブラウザーは使えない画面では出さない');
+    flushSync(() => store.setState({ browser: { ...store.getState().browser, hidden: false, label: 'ブラウザー', title: 'ブラウザー', shortcut: 'Control+Shift+B' } }));
+    assert.ok(!browser.hidden && browser.getAttribute('aria-controls') === 'filePreview' && browser.getAttribute('aria-expanded') === 'false',
+      'ブラウザーは使える画面でだけ出し、開閉の ARIA を揃える');
+  }
   // 目次は履歴の移動（web/history/navigation.mjs）、通話の置き場所は通話の入口（web/composer/chat-voice.mjs）が受け持つ
   const navigation = fs.readFileSync(new URL('../../web/history/navigation.mjs', import.meta.url), 'utf8');
   const chatVoice = fs.readFileSync(new URL('../../web/composer/chat-voice.mjs', import.meta.url), 'utf8');
   assert.match(navigation, /createConversationToc\(\{[^}]*button: \$\('tocEntry'\)/, '目次のボタンを目次につなぐ');
   assert.match(chatVoice, /headerBefore: (?:ports\.)?\$\('todoEntry'\)/, '通話のボタンは ToDo の前（通話・ToDo・目次・右の欄の順）');
-  assert.match(header, /id="browserEntry"[^>]*hidden=\{browser\.hidden\}/, 'ブラウザーは使える画面でだけ出す');
-  assert.doesNotMatch(header, /id="chromeEntry"/, '頭の行のブラウザー入口は地球の一つ');
-  assert.match(header, /id="browserEntry"[^>]*aria-controls="filePreview"\s+aria-expanded=\{browser\.expanded\}/, '開閉の ARIA を揃える');
-  const css = fs.readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.entry-dot\{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;color:var\(--ink-strong\);background:currentColor;box-shadow:0 0 0 2px var\(--surface-paper\)/);
   assert.doesNotMatch(css, /\.ctxlink\.ply/, 'Pleiad が管理しているときの青い字はやめた');
   t.ok('頭の行: 通話・ToDo・目次・右の欄のボタンを同じアイコンボタンで並べ、変更ありの点は 7px の強い字', true);
