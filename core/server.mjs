@@ -12209,58 +12209,70 @@ async function endTurn(turn, emit, { record = true } = {}) {
     turn.closedQuestions = [];
     await recordClosedQuestions(turn.info.sessionId, items);
   }
-  // Retain turnEnd in snapshots already being read, then release the turn.
-  emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
-  runtime.turns.delete(turn.key);
-  syncWaitingBlocking();
-  // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
-  for (const [id, notice] of [...liveNotices]) {
-    if (notice.owner !== turn.info.sessionId) continue;
-    liveNotices.delete(id);
-    if (notice.redeliver) notice.redeliver();
-    else agentTasks?.renotify(notice.items).catch(() => {});
-  }
-  // 子のターンに渡した追加指示のうち、渡った合図が来ないまま終わったものは読まれたか分からない（読まれていれば合図が先に来ている）。
-  // 待機へ戻して次のターンで送る。子の結果を確定する execute がこの後に返るので、結果の記録より先に戻る。
-  // 画面には、渡っていない発言を下げる
-  if (turn.info.sessionId) {
-    await agentTasks?.settleSteers(turn.info.sessionId).catch(() => {});
-    for (const [id, sent] of [...liveInstructions]) {
-      if (sent.sessionId !== turn.info.sessionId) continue;
-      liveInstructions.delete(id);
-      for (const iid of sent.instructionIds ?? [id]) emitGlobal({ type: 'userMessage.dropped', sessionId: sent.sessionId, messageId: `task-send-${iid}` });
-    }
-  }
-  agentBrowserEndpoints?.endTurn(turn.info.sessionId || turn.key);
-  // このターンで agent-browser を呼ばなかったなら、ターンの初めに書いた設定の置き場を消す。先に起こしたまま使わなかったデーモンも止める
-  if (agentBrowserEndpoints && turn.browserRelayId) settleBrowserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: turn.browserRelayId, busy: agentBrowserBusy }).catch(() => {});
-  chromeHandoffs?.turnChanged(turn.info.sessionId || turn.key, false);
-  // ロックの解放、止めた印・このターンの拒否の消去、main への後始末（押したままの入力を離し、オーバーレイを消す）
-  if (computerLock.endTurn(turn.presentKey)) computerDriver?.turnEnded(turn.presentKey);
-  notifyFree(turn.key);
-  syncRunningPoll();
-  // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
-  settleAll('turnEnded', turn.info.sessionId);
-  broadcastRunning();
-  // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
-  worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
   // 空いている間の自動圧縮（idle）は利用者の作業ではないので、完了として知らせない
   // 夜の整理・心拍の隠れた会話（learner・pulse）は、完了も失敗も知らせない（失敗は memory.learnStatus・bot のページで見える）
   const notifyCompletion = !delegated && !HIDDEN_BOT_KINDS.has(botKind) && turn.compactTrigger !== 'idle';
   // スレッド・DM・ルーティンの実行の正常完了は、そのターンの投稿が残ったときだけ、投稿を付けて知らせる（黙って終えた・投稿が消えたなら知らせない）
   const notifyChannelPost = turn.outcome === 'ok' && POSTING_BOT_KINDS.has(botKind);
-  const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
-    { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
-  if (notifyCompletion && !notifyChannelPost) finishNotice();
-  settingApprovals?.changed();
-  // bot の会話なら、ターンの投稿を確定し、たまった出来事を渡す（ターンを手放した後。待たない）
-  // ログイン切れ（auth）は bot・ルーティンには今までどおりの失敗として渡す（止めた・中断ではない）
-  if (!requeued) {
-    const finishing = botHost?.onTurnEnd(turn, { outcome: turn.outcome, interrupted: interrupted?.reason === 'auth' ? null : interrupted, requeued,
-      onPostSaved: notifyCompletion && notifyChannelPost && !turn.compactTrigger && !turn.compaction
-        ? post => post ? finishNotice(post) : completionNotices.changed(turn.info.sessionId)
-        : undefined });
-    if (botHost?.enablement.finishing(turn.info.sessionId)) await finishing;
+  // ターンを手放してから、このターンの完了（finished）を渡すまでの間は、前のターンの保留中の知らせを出さない。
+  // bot のスレッド・DM・ルーティンは返事の投稿の保存（onPostSaved）を待ってから渡すので、その間に会話が空いた合図（changed）で
+  // 古い知らせが出て、新しい知らせが置き換えずに 2 つ目になっていた。外すのは渡した後か、渡さずに終わったとき（finally）
+  const releaseNotice = turn.info.sessionId && !requeued && notifyCompletion ? completionNotices.hold(turn.info.sessionId) : () => {};
+  let noticeHandedOver = false;
+  try {
+    // Retain turnEnd in snapshots already being read, then release the turn.
+    emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
+    runtime.turns.delete(turn.key);
+    syncWaitingBlocking();
+    // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
+    for (const [id, notice] of [...liveNotices]) {
+      if (notice.owner !== turn.info.sessionId) continue;
+      liveNotices.delete(id);
+      if (notice.redeliver) notice.redeliver();
+      else agentTasks?.renotify(notice.items).catch(() => {});
+    }
+    // 子のターンに渡した追加指示のうち、渡った合図が来ないまま終わったものは読まれたか分からない（読まれていれば合図が先に来ている）。
+    // 待機へ戻して次のターンで送る。子の結果を確定する execute がこの後に返るので、結果の記録より先に戻る。
+    // 画面には、渡っていない発言を下げる
+    if (turn.info.sessionId) {
+      await agentTasks?.settleSteers(turn.info.sessionId).catch(() => {});
+      for (const [id, sent] of [...liveInstructions]) {
+        if (sent.sessionId !== turn.info.sessionId) continue;
+        liveInstructions.delete(id);
+        for (const iid of sent.instructionIds ?? [id]) emitGlobal({ type: 'userMessage.dropped', sessionId: sent.sessionId, messageId: `task-send-${iid}` });
+      }
+    }
+    agentBrowserEndpoints?.endTurn(turn.info.sessionId || turn.key);
+    // このターンで agent-browser を呼ばなかったなら、ターンの初めに書いた設定の置き場を消す。先に起こしたまま使わなかったデーモンも止める
+    if (agentBrowserEndpoints && turn.browserRelayId) settleBrowserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: turn.browserRelayId, busy: agentBrowserBusy }).catch(() => {});
+    chromeHandoffs?.turnChanged(turn.info.sessionId || turn.key, false);
+    // ロックの解放、止めた印・このターンの拒否の消去、main への後始末（押したままの入力を離し、オーバーレイを消す）
+    if (computerLock.endTurn(turn.presentKey)) computerDriver?.turnEnded(turn.presentKey);
+    notifyFree(turn.key);
+    syncRunningPoll();
+    // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
+    settleAll('turnEnded', turn.info.sessionId);
+    broadcastRunning();
+    // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
+    worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
+    const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
+      { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
+    if (notifyCompletion && !notifyChannelPost) { finishNotice(); releaseNotice(); }
+    settingApprovals?.changed();
+    // bot の会話なら、ターンの投稿を確定し、たまった出来事を渡す（ターンを手放した後。待たない）
+    // ログイン切れ（auth）は bot・ルーティンには今までどおりの失敗として渡す（止めた・中断ではない）
+    if (!requeued) {
+      const awaitsPost = notifyCompletion && notifyChannelPost && !turn.compactTrigger && !turn.compaction;
+      const finishing = botHost?.onTurnEnd(turn, { outcome: turn.outcome, interrupted: interrupted?.reason === 'auth' ? null : interrupted, requeued,
+        onPostSaved: awaitsPost
+          ? post => { try { if (post) finishNotice(post); else completionNotices.changed(turn.info.sessionId); } finally { releaseNotice(); } }
+          : undefined });
+      // 投稿の保存の合図（onPostSaved）は止めた・やり直す・失敗したときには来ない。その道でも、bot の後始末が終われば印を外す
+      if (awaitsPost && finishing) { noticeHandedOver = true; void Promise.resolve(finishing).then(releaseNotice, releaseNotice); }
+      if (botHost?.enablement.finishing(turn.info.sessionId)) await finishing;
+    }
+  } finally {
+    if (!noticeHandedOver) releaseNotice();
   }
   // 利用者の送信でも、委譲の完了通知などで始まったターンでも予約する。圧縮のターンの後は予約し直さない
   if (record && turn.outcome === 'ok' && !turn.compactTrigger && !turn.compaction
