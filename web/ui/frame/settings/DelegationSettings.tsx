@@ -355,7 +355,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
     .filter(judge => judge && judge !== 'none') : [];
   const judgeName = (judge: string) => judge === 'none' ? t('routing.settings.judgeNone') : judge;
   const candidates = data?.candidates ?? [];
-  // 判定に使うキーは、使う PC ごとの割り当て（この PC の範囲だけで選ぶ）。アカウント・フォルダーの範囲では選ばせず、警告も出さない
+  // 判定に使うキーは、使う PC ごとの割り当て（この PC の範囲だけで選ぶ）。フォルダーの範囲では選ばせず、警告も出さない
   const lacksKey = hostScope && settings?.judge !== 'none' && !data?.key?.hasKey;
   // 使用量・インストール・アカウントをまだ読んでいない間（起動の直後）は、候補は「使えない」のではなく「未確認」。
   // 「使える候補がありません」を出さず、場所取りの骨組みで待つ（docs/design-system.md「待ちの文言を出さない」）
@@ -402,7 +402,6 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
       {hostScope && <section className="mp-panel rt-keys" ref={keyCard}>
         <KeyChoices data={data} keyList={keys} source={source} changed={refresh} failed={saveFailed} selectControl={keySelectControl} t={t} />
       </section>}
-      {scope === 'account' && <section className="mp-panel rt-keys-note"><p className="mp-note">{t('routing.settings.keyPerPc')}</p></section>}
       <div className="rt-advanced">
         <div>
           <div className="rt-sub-head"><h3 ref={levelsHeading} tabIndex={-1}>{t('routing.settings.levelsTitle')}</h3></div>
@@ -420,38 +419,36 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
           <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} />
           <h3 className="rt-sub-title">{t('routing.settings.tableTitle')}</h3>
           <KindTable data={data} source={source} save={save} t={t} />
-          {scope !== 'account' && <>
-            <h3 className="rt-sub-title">{t('routing.settings.policyTitle')}</h3>
-            <div className="rt-policy">
-              {([
-                ['avoidPercent', t('routing.settings.avoid'), t('routing.settings.avoidUnit'), 1, 100, 1, 'avoidValue'],
-                ['paceLimit', t('routing.settings.pace'), t('routing.settings.paceUnit'), 0.1, 10, 0.1, 'paceValue'],
-              ] as const).map(([key, label, unit, min, max, step, valueKey]) => {
-                const value = settings[key];
-                const defaultValue = data.defaults[key];
-                const changed = value !== defaultValue;
-                const resetLabel = t('pattern.settingRow.resetToDefaultWithValue', { value: t(`routing.settings.${valueKey}`, { value: String(defaultValue) }) });
-                return <label className="mp-field rt-number" key={key}>
-                  <span>{label}</span>
-                  <span className="rt-number-row">
-                    <CommitField value={String(value)} commit={next => {
-                      const number = Number(next);
-                      if (hostScope && Number.isFinite(number)) save({ [key]: number === defaultValue ? null : number });
-                    }}>{(current, change, commit) => <Input type="number" min={min} max={max} step={step} value={current}
-                      disabled={!hostScope}
-                      onChange={event => change(event.currentTarget.value)} onBlur={commit} onKeyDown={event => {
-                        if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
-                      }} />}</CommitField>
-                    <span className="rt-unit">{unit}</span>
-                    {changed && <Button className="btn btn-icon rt-reset-field" aria-label={resetLabel} title={resetLabel}
-                      disabled={!hostScope} onClick={() => save({ [key]: null })}>
-                      <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></svg>
-                    </Button>}
-                  </span>
-                </label>;
-              })}
-            </div>
-          </>}
+          <h3 className="rt-sub-title">{t('routing.settings.policyTitle')}</h3>
+          <div className="rt-policy">
+            {([
+              ['avoidPercent', t('routing.settings.avoid'), t('routing.settings.avoidUnit'), 1, 100, 1, 'avoidValue'],
+              ['paceLimit', t('routing.settings.pace'), t('routing.settings.paceUnit'), 0.1, 10, 0.1, 'paceValue'],
+            ] as const).map(([key, label, unit, min, max, step, valueKey]) => {
+              const value = settings[key];
+              const defaultValue = data.defaults[key];
+              const changed = value !== defaultValue;
+              const resetLabel = t('pattern.settingRow.resetToDefaultWithValue', { value: t(`routing.settings.${valueKey}`, { value: String(defaultValue) }) });
+              return <label className="mp-field rt-number" key={key}>
+                <span>{label}</span>
+                <span className="rt-number-row">
+                  <CommitField value={String(value)} commit={next => {
+                    const number = Number(next);
+                    if (hostScope && Number.isFinite(number)) save({ [key]: number === defaultValue ? null : number });
+                  }}>{(current, change, commit) => <Input type="number" min={min} max={max} step={step} value={current}
+                    disabled={!hostScope}
+                    onChange={event => change(event.currentTarget.value)} onBlur={commit} onKeyDown={event => {
+                      if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+                    }} />}</CommitField>
+                  <span className="rt-unit">{unit}</span>
+                  {changed && <Button className="btn btn-icon rt-reset-field" aria-label={resetLabel} title={resetLabel}
+                    disabled={!hostScope} onClick={() => save({ [key]: null })}>
+                    <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></svg>
+                  </Button>}
+                </span>
+              </label>;
+            })}
+          </div>
         </div>
       </div>
     </>}

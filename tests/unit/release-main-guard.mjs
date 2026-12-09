@@ -1,5 +1,5 @@
 // main に入る版が α でないことの確かめ（scripts/release-main-guard.mjs、docs/desktop-releases.md「α 版」）。
-//   - 3 ファイル（package.json・package-lock.json・web/release-info.json）のどれかに α の版が入っていれば止める
+//   - 4 ファイル（package.json・package-lock.json・web/release-info.json・web/release-info-full.json）のどれかに α の版が入っていれば止める
 //   - test.yml は、base が main の PR と main への push のときだけ呼ぶ（統合ブランチ自身の PR は呼ばない）
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,7 +20,7 @@ const info = (v, ...others) => ({ version: v, releases: [v, ...others].map((vers
 const beta = { pkg: { version: '0.49.1-beta.1' }, lock: lock('0.49.1-beta.1'), info: info('0.49.1-beta.1', '0.49.0-beta.6') };
 
 export default async function (t) {
-  t.ok('β の版で揃った 3 ファイルは通る（安定版も）', mainAlphaErrors(beta).length === 0 && mainAlphaErrors({ pkg: { version: '1.0.0' }, lock: lock('1.0.0'), info: info('1.0.0') }).length === 0);
+  t.ok('β の版で揃った 4 ファイルは通る（安定版も）', mainAlphaErrors(beta).length === 0 && mainAlphaErrors({ pkg: { version: '1.0.0' }, lock: lock('1.0.0'), info: info('1.0.0') }).length === 0);
   const alphaPkg = mainAlphaErrors({ ...beta, pkg: { version: '0.49.1-alpha.1' } });
   t.ok('package.json の版が α なら止める', alphaPkg.length > 0 && alphaPkg[0].includes('package.json') && alphaPkg[0].includes('0.49.1-alpha.1'), alphaPkg.join(' | '));
   t.ok('package-lock.json の版が α（ルートでも packages[""] でも）なら止める',
@@ -38,21 +38,22 @@ export default async function (t) {
       fs.writeFileSync(path.join(work, 'package.json'), JSON.stringify(pkg));
       fs.writeFileSync(path.join(work, 'package-lock.json'), JSON.stringify(l));
       fs.writeFileSync(path.join(work, 'web', 'release-info.json'), JSON.stringify(i));
+      fs.writeFileSync(path.join(work, 'web', 'release-info-full.json'), JSON.stringify(i));
     };
     const run = () => spawnSync(process.execPath, [GUARD, '--root', work], { encoding: 'utf8', windowsHide: true });
     put(beta);
     const ok = run();
     t.ok('CLI: main の形（β の版）は終了コード 0', ok.status === 0 && ok.stdout.includes('α ではありません'), `${ok.status} ${ok.stdout}${ok.stderr}`);
-    put({ pkg: { version: '0.49.1-alpha.1' }, lock: lock('0.49.1-alpha.1'), info: info('0.49.1-alpha.1', '0.49.0-beta.6') });
+    put({ pkg: { version: '0.49.1-alpha.1' }, lock: lock('0.49.1-alpha.1'), info: info('0.49.1-alpha.1', '0.49.0-beta.6'), fullInfo: info('0.49.1-alpha.1', '0.49.0-beta.6') });
     const bad = run();
-    t.ok('CLI: 統合ブランチの形（α の版）は終了コード 1 で、::error:: に 3 ファイルと直し方を出す',
-      bad.status === 1 && ['package.json', 'package-lock.json', 'release-info.json', 'main 側'].every((s) => bad.stderr.includes(s)) && bad.stderr.includes('::error::'), `${bad.status} ${bad.stderr}`);
+    t.ok('CLI: 統合ブランチの形（α の版）は終了コード 1 で、::error:: に 4 ファイルと直し方を出す',
+      bad.status === 1 && ['package.json', 'package-lock.json', 'release-info.json', 'release-info-full.json', 'main 側'].every((s) => bad.stderr.includes(s)) && bad.stderr.includes('::error::'), `${bad.status} ${bad.stderr}`);
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 
   // 実物のこのリポジトリ: 今の版がどうであれ CLI が読める（α なら止め、そうでなければ通す）。判定は mainAlphaErrors と一致する
   const here = spawnSync(process.execPath, [GUARD], { encoding: 'utf8', cwd: ROOT, windowsHide: true });
   const readHere = (f) => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8')); } catch { return null; } };
-  const expected = mainAlphaErrors({ pkg: readHere('package.json'), lock: readHere('package-lock.json'), info: readHere('web/release-info.json') }).length ? 1 : 0;
+  const expected = mainAlphaErrors({ pkg: readHere('package.json'), lock: readHere('package-lock.json'), info: readHere('web/release-info.json'), fullInfo: readHere('web/release-info-full.json') }).length ? 1 : 0;
   t.ok('実物のリポジトリ: CLI の終了コードは mainAlphaErrors と一致する', here.status === expected, `${here.status} ${here.stderr}`);
 
   // test.yml: decision-ledger の中の 1 ステップ。push と、base が main の PR だけで走る（統合ブランチ宛て・手動・定期は飛ばす）

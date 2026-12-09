@@ -436,7 +436,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   async function paintPdf(ticket, mount) {
     const current = generation;
     if (!pdfDoc) {
-      const assets = new URL('./vendor/pdfjs/', import.meta.url);
+      const assetRoot = import.meta.url.includes('/generated/assets/') ? '../../' : './';
+      const assets = new URL(`${assetRoot}vendor/pdfjs/`, import.meta.url);
       const pdfModule = new URL('build/pdf.mjs', assets).href;
       const pdf = await import(/* @vite-ignore */ pdfModule);
       if (ticket !== paintId || current !== generation) return;
@@ -593,14 +594,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   };
   const failed = error => notify(fileActionErrorMessage(error));
   /** ファイルを開く入口（リンク・パスのチップ・ツリー・ファイルのカード・添付・コンテキストの「開く」）。Pleiad のページで開く（ページの口がまだ無ければ右パネル） */
-  function activate(ref, element, base) {
+  function activate(ref, element, base, sessionId) {
     if (!unified) {
       const loading = ensureBrowser?.(element);
       if (loading) return loading.then(ready => {
-        if (ready && !signal.aborted) return activate(ref, element, base);
+        if (ready && !signal.aborted) return activate(ref, element, base, sessionId);
       }).catch(failed);
     }
-    if (unifiedEnabled()) return openPage(ref, whereFrom({ path:ref.path, element, base }), element).catch(failed);
+    if (unifiedEnabled()) return openPage(ref, whereFrom({ path:ref.path, element, base, sessionId }), element).catch(failed);
     return open(ref, element, base);
   }
   /**
@@ -914,8 +915,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       panel.remove();
     },
     configureBrowserUnify, tabMenu,
-    /** 右パネルでファイルを開く（拡大表示の「右パネルで開く」） */
-    open: (ref, element) => activate(ref, element),
+    /** 右パネルでファイルを開く（拡大表示の「右パネルで開く」）。
+     *  リンクの要素が無い呼び出し（ToDo の成果物）は、開く会話を options.sessionId で渡す（無ければ今の画面の会話） */
+    open: (ref, element, options) => activate(ref, element, undefined, options?.sessionId),
     /** ファイルの操作メニュー（拡大表示・会話の画像・ページの行の ⋯） */
     menu, reveal: (target) => osAction('revealPath', target),
     /** 元の HTML を既定のブラウザーで開く（可視化のページ・タブの外で開く印） */
