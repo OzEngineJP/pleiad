@@ -114,6 +114,7 @@ import type { WorkspaceTransport } from './data/workspace-http';
 import { createWorkspaceClient, type WorkspaceClient } from './workspace-pages/workspace-client';
 import type { PlusEntrance } from './workspace-pages/tree/PlaceDialogs';
 import { openExternalLink } from '../link-open.mjs';
+import { setShownOnChange } from './shown-state.mjs';
 import { sectionUrls } from './frame/settings/plus-page';
 import { StorageBanner } from './storage/StorageBanner';
 import { createStorageOpener, createWorkspaceSettingsOpener } from './storage/open-storage';
@@ -197,7 +198,10 @@ export function createNoAgentPresentation(host: HTMLElement, fixed: Pick<NoAgent
   const root = createRoot(host);
   host.classList.add('setup');
   return (view: Omit<NoAgentView, 'agents' | 'kit'>) => {
-    host.hidden = !view.visible;
+    // 出るときは、離れる動き（leave）が先に薄くしているので、その後は口を通さずに隠す。それ以外は口で出し隠す
+    if (!view.visible && host.classList.contains('leave')) {
+      host.hidden = true;
+    } else void setShownOnChange(host, view.visible);
     host.classList.toggle('leave', view.leaving);
     root.render(<NoAgent {...view} {...fixed} />);
   };
@@ -258,7 +262,7 @@ export function renderOutbox(target: HTMLElement, entries: ComponentProps<typeof
   }
   const now = Date.now();
   flushSync(() => root.render(<ScheduledOutbox entries={entries} actions={actions} now={now} />));
-  target.hidden = !actions || entries.length === 0;
+  void setShownOnChange(target, Boolean(actions) && entries.length > 0);
 }
 export { createSideToolOperations } from './data/side-tools.mjs';
 

@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmt } from '../../../i18n.mjs';
+import { reducedMotion } from '../../../motion.mjs';
 import { updateProgress, updateStopsLabel, type createUpdateSettings } from '../../data/update-settings.mjs';
 import { UpdateStops } from '../icons';
 import { Button } from '../../components/Button';
+import { useShownMotion } from '../../components/useShownMotion';
 import { Switch } from '../../components/Switch';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import type { Translate } from '../types';
@@ -11,7 +13,7 @@ import { createReleaseNotesState, ReleaseNotes, scrollToReleaseHeading } from '.
 type Source = ReturnType<typeof createUpdateSettings>;
 const phases = new Set(['idle', 'checking', 'current', 'available', 'downloading', 'downloaded', 'installing', 'error', 'unavailable']);
 const histories = new WeakMap<Source, ReturnType<typeof createReleaseNotesState>>();
-const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduceMotion = () => reducedMotion();
 
 function UpdateHistory({ source, info, state, notesRequest }: { source: Source } & Pick<
   ReturnType<Source['getSnapshot']>, 'info' | 'state' | 'notesRequest'
@@ -48,11 +50,6 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   useEffect(() => {
     if (state?.phase !== 'downloaded') setConfirm(false);
   }, [state?.phase]);
-  useLayoutEffect(() => {
-    if (focus.current === 'confirm' && confirm) confirmButton.current?.focus();
-    if (focus.current === 'install' && !confirm) installButton.current?.focus();
-    focus.current = null;
-  }, [confirm]);
 
   const phase = state?.phase ?? 'idle';
   const { applying, downloading, progressing, progress, stage } = updateProgress(state ?? { phase }, installing, t);
@@ -75,6 +72,23 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     showLast = Boolean(lastChecked) && !state.target;
   }
   const working = busy || ['checking', 'downloading', 'installing'].includes(phase);
+  // 出し隠しは切り替えの口に通す。フォーカスを移す効果は、出し終えた（hidden が外れた）あとに走らせたいので、これらより後に置く
+  const statusLine = useShownMotion<HTMLParagraphElement>(Boolean(status));
+  const lastLine = useShownMotion<HTMLSpanElement>(showLast);
+  const progressBar = useShownMotion<HTMLDivElement>(progressing);
+  const noteLine = useShownMotion<HTMLParagraphElement>(Boolean(note));
+  const checkShown = Boolean(state?.enabled) && !confirming && !['available', 'downloading', 'installing'].includes(phase);
+  const checkButton = useShownMotion<HTMLButtonElement>(checkShown, { kind: 'fast' });
+  const downloadButton = useShownMotion<HTMLButtonElement>(phase === 'available', { kind: 'fast' });
+  useShownMotion<HTMLButtonElement>(phase === 'downloaded' && !confirming && !applying, { kind: 'fast', ref: installButton });
+  const confirmRow = useShownMotion<HTMLSpanElement>(confirming, { kind: 'fast' });
+  const prefsRow = useShownMotion<HTMLDivElement>(Boolean(state?.enabled));
+  const experimentalRow = useShownMotion<HTMLDivElement>(Boolean(state?.enabled));
+  useLayoutEffect(() => {
+    if (focus.current === 'confirm' && confirm) confirmButton.current?.focus();
+    if (focus.current === 'install' && !confirm) installButton.current?.focus();
+    focus.current = null;
+  }, [confirm]);
   // 更新を断ったときに止めていた会話（desktop/main.cjs が更新の状態に載せる）。断りの文の下に題名を並べ、押すとその会話を開く
   const blockers = refused ? (state?.blockers ?? []).filter(blocker => blocker?.sessionId) : [];
   const channel = state?.channel === 'alpha' || state?.channel === 'beta' ? state.channel : 'stable';
@@ -94,14 +108,14 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
   return <>
     <div className="t-head"><div className="t-id">
       <p className="t-ver">Pleiad {state?.version || info?.version || ''}</p>
-      <p className={strong ? 't-status strong' : 't-status'} hidden={!status} role={alert ? 'alert' : 'status'} aria-live={alert ? 'assertive' : 'polite'}>
-        <span>{status}</span><span className="t-last" hidden={!showLast}>{showLast ? lastChecked : ''}</span>
+      <p className={strong ? 't-status strong' : 't-status'} ref={statusLine} role={alert ? 'alert' : 'status'} aria-live={alert ? 'assertive' : 'polite'}>
+        <span>{status}</span><span className="t-last" ref={lastLine}>{showLast ? lastChecked : ''}</span>
       </p>
-      <div className={applying || progress === null ? 't-bar ind' : 't-bar'} role="progressbar" hidden={!progressing}
+      <div className={applying || progress === null ? 't-bar ind' : 't-bar'} role="progressbar" ref={progressBar}
         aria-label={downloading && !applying ? t('settings.updates.downloadProgress') : stage} aria-valuenow={downloading && !applying ? progress ?? undefined : undefined}>
         <i style={{ width: downloading && !applying && progress !== null ? `${progress}%` : undefined }} />
       </div>
-      <p className="t-note" hidden={!note}>{note}</p>
+      <p className="t-note" ref={noteLine}>{note}</p>
       {blockers.length > 0 && <div className="t-blockers" id="updateBlockers">
         <p className="t-blockers-label" id="updateBlockersLabel">{t('settings.updates.blockers')}</p>
         <ul aria-labelledby="updateBlockersLabel">{blockers.map(blocker => <li key={blocker.sessionId}>
@@ -112,22 +126,20 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     </div><div className="t-acts">
       {/* 入れる前に、今更新すると引き継げない会話が動いていることを印で示す（説明は title と aria-label。docs/specs/host.md「更新の前の知らせ」） */}
       {phase === 'downloaded' && !applying && <UpdateStops id="updateStops" label={updateStopsLabel(stops)} />}
-      <Button className={phase === 'downloaded' ? 'btn' : 'btn btn-quiet'} disabled={working}
-        hidden={!state?.enabled || confirming || ['available', 'downloading', 'installing'].includes(phase)}
+      <Button className={phase === 'downloaded' ? 'btn' : 'btn btn-quiet'} disabled={working} ref={checkButton}
         onClick={() => void source.action('check')}>{phase === 'error' ? t('updates.retry') : t('settings.updates.check')}</Button>
-      <Button className="btn btn-primary" disabled={working} hidden={phase !== 'available'}
+      <Button className="btn btn-primary" disabled={working} ref={downloadButton}
         onClick={() => void source.action('download')}>{t('settings.updates.download')}</Button>
       <Button className="btn btn-primary" ref={installButton} disabled={working}
-        hidden={phase !== 'downloaded' || confirming || applying}
         onClick={() => { focus.current = 'confirm'; setConfirm(true); }}>{t('settings.updates.install')}</Button>
-      <span id="updateConfirm" hidden={!confirming}>
+      <span id="updateConfirm" ref={confirmRow}>
         <Button className="btn btn-quiet" disabled={working} onClick={() => { focus.current = 'install'; setConfirm(false); }}>{t('settings.updates.later')}</Button>
         <Button className="btn btn-primary" ref={confirmButton} disabled={working}
           onClick={() => { setConfirm(false); void source.action('install'); }}>{t('settings.updates.confirmInstall')}</Button>
       </span>
     </div></div>
     <p className="t-docs"><a className="md-link" href="https://pleiad.dev/docs/" target="_blank" rel="noopener noreferrer">{t('settings.updates.docs')}</a></p>
-    <div className="t-prefs" hidden={!state?.enabled}>
+    <div className="t-prefs" ref={prefsRow}>
       <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
         <span className="rm-lbl">{t('settings.updates.channel')}</span>
         <div className="seg" role="group" aria-label={t('settings.updates.channel')}>
@@ -138,7 +150,7 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
         </div>
       </div>
     </div>
-    <div className="t-sec t-exp" hidden={!state?.enabled}><h3>{t('settings.updates.experimental')}</h3>
+    <div className="t-sec t-exp" ref={experimentalRow}><h3>{t('settings.updates.experimental')}</h3>
       <div className={working ? 'rm-mrow off' : 'rm-mrow'}>
         <span className="rm-lbl">{t('settings.updates.alpha')}</span>
         <Switch aria-label={t('settings.updates.alpha')} aria-disabled={working} checked={channel === 'alpha'} onClick={toggleAlpha} />

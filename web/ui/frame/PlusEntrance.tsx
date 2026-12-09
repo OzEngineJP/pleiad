@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
+import { setShownOnChange } from '../shown-state.mjs';
 import type { Translate } from './types';
 import './plus-entrance.css';
 
@@ -47,13 +48,24 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
 export function mountPlusEntrance({ translate, createRoot }: {
   translate: Translate; createRoot: (host: HTMLElement) => { render: (node: ReactNode) => void };
 }) {
-  const host = document.body.appendChild(document.createElement('div'));
+  const host = document.createElement('div');
   host.className = 'plus-entrance';
-  host.hidden = true;
+  // 文書に付ける前に隠す（付く前の部品は動かさず、その場で隠れる）
+  void setShownOnChange(host, false);
+  document.body.appendChild(host);
   const root = createRoot(host);
+  let turn = 0;
   return (screen: EntranceScreen | null) => {
+    const mine = ++turn;
     document.documentElement.classList.toggle('plus-entrance-open', screen !== null);
-    host.hidden = screen === null;
-    flushSync(() => root.render(screen && <PlusEntrance screen={screen} translate={translate} />));
+    if (screen === null) {
+      // 後ろの通常の画面は先に見せ、入口は薄くなりながら消える。消えるまで中身は残し、消え終えてから外す
+      void setShownOnChange(host, false).then(() => {
+        if (mine === turn) flushSync(() => root.render(null));
+      });
+      return;
+    }
+    void setShownOnChange(host, true);
+    flushSync(() => root.render(<PlusEntrance screen={screen} translate={translate} />));
   };
 }

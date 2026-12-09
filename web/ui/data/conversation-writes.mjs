@@ -3,7 +3,8 @@ import { createOpenGate } from '../../child-route.mjs';
 import { html as formatted, escText } from '../../client-format.mjs';
 import { retainPlan } from '../../history-sync.mjs';
 import { isInterrupted, interruptReadPoint } from '../../interrupt.mjs';
-import { motionDuration, EASING, forkPending } from '../../branch-view.mjs';
+import { forkPending } from '../../branch-view.mjs';
+import { show, closeDialog } from '../../motion.mjs';
 import { ACTIVITY_LABEL } from '../../live-turn.mjs';
 import { commonPrefix } from '../../branches.mjs';
 import { createSaveOperation } from './save-operation.mjs';
@@ -847,7 +848,7 @@ export function createMainConversationSelection(ports) {
     const route = resolvedHost && resolvedHost !== 'local' ? null : childRoute(id, state.sessions);
     const dialog = $('workDialog');
     if (!route) {
-      if (dialog.open) dialog.close();
+      if (dialog.open) void closeDialog(dialog);
       const sameHost = !resolvedHost || resolvedHost === (ports.currentHostId?.() ?? 'local');
       if (jump && id === state.current && sameHost && !state.loadingSession) {
         if (ports.narrowView.matches) ports.setDrawer(false);
@@ -867,8 +868,10 @@ export function createMainConversationSelection(ports) {
     }
     const requested = sessionStore.tasks(taskIds).catch(() => []);
     if (state.current !== route.root) {
-      if (dialog.open) dialog.close();   // 別の根の会話のモーダルを残さない
+      // 別の根の会話のモーダルを残さない。閉じる動きは読み込みと並べ、このあとモーダルを開き直す前に閉じ終わらせる
+      const closing = dialog.open ? closeDialog(dialog) : null;
       await select(route.root, { keepDrawer, viaOpen: true });
+      await closing;
       if (ticket.stale() || state.current !== route.root) return false;
     }
     if (!route.taskId) return false;
@@ -1059,7 +1062,7 @@ export function createMainConversationSelection(ports) {
     const groups = ports.placeJunctions({ snapshots });
     const moving = transition ? groups.find(r => r.dataset.key === transition.key) : null;
     if (transition) {
-      for (const node of res.added) node.animate([{ opacity: .15 }, { opacity: 1 }], { duration: motionDuration(420), easing: EASING });
+      for (const node of res.added) void show(node);   // 切り替えの口: 薄いところから現れる（動きを減らす設定では 0）
     }
     if (ports.panels.isContextOpen()) ports.refreshContextInfo().catch(() => {});
     if (ports.rightPane.isOpen() || $('workDialog').open) ports.refreshTaskChromeWindows();

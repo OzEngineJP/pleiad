@@ -2,6 +2,7 @@ import { randomId } from '../../dom.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '../../current-workspace.mjs';
 import { t as translate } from '../../i18n.mjs';
 import { createSaveOperation } from './save-operation.mjs';
+import { setShownOnChange } from '../shown-state.mjs';
 
 const storageKey = 'pleiad-drafts-v1';
 const delay = 400;
@@ -255,11 +256,16 @@ export function mountMainConversationDrafts(ports) {
   function setDraftNote(st) {
     const b = $("draftSaved");
     const failed = st === "failed";
-    b.textContent = failed ? t("chat.draft.saveFailed") : "";
-    b.hidden = !failed;
+    const fail = $("draftFail"), failText = $("draftFailText");
     b.dataset.state = st;
-    $("draftFail").hidden = !failed;
-    $("draftFailText").textContent = failed ? t("chat.draft.saveFailedNote") : "";
+    // 隠す動きの間は字を残し、動きが終わって（まだ失敗が戻っていなければ）から空にする
+    if (failed) {
+      b.textContent = t("chat.draft.saveFailed");
+      failText.textContent = t("chat.draft.saveFailedNote");
+    }
+    const settle = () => { if (b.dataset.state !== "failed" && b.hidden) { b.textContent = ""; failText.textContent = ""; } };
+    void setShownOnChange(b, failed, { kind: "fast" }).then(settle);
+    void setShownOnChange(fail, failed, { kind: "fast" });
   }
   function loadDraft() {
     const d = drafts.get(draftKey());

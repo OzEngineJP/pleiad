@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { mermaidImage } from '../../md-mermaid.mjs';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
+import { useExchangedWith } from '../components/useShownMotion';
 
 type Image = { svg: string; width: number; height: number };
 type Result = Image | { reason: string };
@@ -27,6 +28,13 @@ function DiagramDialog({ image, labels, opener, onClose }: {
   </Dialog>;
 }
 
+// The rendered picture and the source (`pre` and its copy button) take turns in the block.
+// The source elements exist while this is unmounted (no picture), and are shown again then.
+function MermaidPreview({ source, showSource, children }: { source: HTMLElement[]; showSource: boolean; children: ReactNode }) {
+  const preview = useExchangedWith<HTMLDivElement>(source, showSource);
+  return <div ref={preview} className="md-mermaid-preview">{children}</div>;
+}
+
 function MermaidDiagram({ targets, result, labels, error }: {
   targets: Targets; result: Result; labels: Labels; error: string;
 }) {
@@ -39,12 +47,8 @@ function MermaidDiagram({ targets, result, labels, error }: {
   const { host, block, actions, pre, copy } = targets;
   useLayoutEffect(() => {
     block.classList.toggle('md-mermaid-ready', available);
-    pre.hidden = copy.hidden = !showSource;
-    return () => {
-      block.classList.remove('md-mermaid-ready');
-      pre.hidden = copy.hidden = false;
-    };
-  }, [block, pre, copy, available, showSource]);
+    return () => block.classList.remove('md-mermaid-ready');
+  }, [block, available]);
   useLayoutEffect(() => { if (!available) setExpanded(false); }, [available]);
 
   if (!image) return createPortal(<div className="md-mermaid-error" role="status">{error}</div>, host);
@@ -59,9 +63,9 @@ function MermaidDiagram({ targets, result, labels, error }: {
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>
       </Button>
     </>, actions)}
-    {createPortal(<div className="md-mermaid-preview" hidden={showSource}>
+    {createPortal(<MermaidPreview source={[pre, copy]} showSource={showSource}>
       <img className="md-mermaid-image" alt={labels.diagram} {...mermaidImage(image)} />
-    </div>, block)}
+    </MermaidPreview>, block)}
     {expanded && <DiagramDialog image={image} labels={labels} opener={expand.current} onClose={() => setExpanded(false)} />}
   </>;
 }

@@ -1,4 +1,5 @@
 import { Button } from '../components/Button';
+import { useShownMotion } from '../components/useShownMotion';
 
 export type PreviewConfirmationNoticeProps = {
   summary: string;
@@ -10,9 +11,10 @@ export type PreviewConfirmationNoticeProps = {
 };
 
 export function PreviewConfirmationNotice({ summary, loadLabel, settingsLabel, canLoad, onLoad, onSettings }: PreviewConfirmationNoticeProps) {
+  const load = useShownMotion<HTMLButtonElement>(canLoad, { kind: 'fast' });
   return <>
     <span role="status">{summary}</span>
-    <Button hidden={!canLoad} onClick={onLoad}>{loadLabel}</Button>
+    <Button ref={load} onClick={onLoad}>{loadLabel}</Button>
     <Button onClick={onSettings}>{settingsLabel}</Button>
   </>;
 }

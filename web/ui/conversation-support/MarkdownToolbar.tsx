@@ -1,4 +1,5 @@
 import { createPortal, flushSync } from 'react-dom';
+import { setShownOnChange } from '../shown-state.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import type { SurfaceRoot } from '../components/MessageOverlays';
@@ -20,7 +21,7 @@ export function mountMarkdownToolbar(root: SurfaceRoot, target: HTMLElement, pro
 
   function render() {
     flushSync(() => root.render(createPortal(
-      <div className="md-bar" role="toolbar" aria-label={props.label} ref={node => { toolbar = node; }}
+      <div className="md-bar" role="toolbar" hidden aria-label={props.label} ref={node => { toolbar = node; }}
         onMouseDown={event => { if (event.target !== input) event.preventDefault(); }}>
         {props.actions.map(action => <Button key={action.type} className={action.className}
           data-mark={action.type} aria-label={action.label} aria-pressed={marks.has(action.type)}
@@ -42,14 +43,15 @@ export function mountMarkdownToolbar(root: SurfaceRoot, target: HTMLElement, pro
   }
 
   return {
-    hide() { if (toolbar) toolbar.hidden = true; },
+    hide() { void setShownOnChange(toolbar, false, { kind: 'fast' }); },
     editingLink: () => link !== null,
     openLink(next: LinkEditor) { link = next; render(); input?.focus(); },
     show(next: ReadonlySet<string>, range: DOMRect) {
       marks = next;
       render();
       if (!toolbar) return;
-      toolbar.hidden = false;
+      // 選びなおすたびに出し直さない（出ていないときだけ、現れる動きを付ける。作ったばかりのものは hidden で始まる）
+      void setShownOnChange(toolbar, true, { kind: 'fast' });
       const host = target.getBoundingClientRect();
       const width = toolbar.offsetWidth;
       toolbar.style.left = `${Math.max(4, Math.min(range.left - host.left + range.width / 2 - width / 2, host.width - width - 4))}px`;

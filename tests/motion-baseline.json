@@ -1,13 +1,13 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 633,
+  "total": 519,
   "byKind": {
-    "hidden": 536,
-    "display": 17,
-    "dialog": 26,
-    "animate": 15,
-    "reduced": 21,
-    "literal": 18
+    "hidden": 431,
+    "display": 16,
+    "dialog": 22,
+    "animate": 14,
+    "reduced": 19,
+    "literal": 17
   },
   "files": {
     "mobile/www/app.js": {
@@ -326,147 +326,34 @@
     "web/ui/components/Menu.tsx": {
       "reduced": 1
     },
-    "web/ui/composer/HeaderUsage.tsx": {
-      "hidden": 2
-    },
-    "web/ui/conversation-support/ConnectionNotice.tsx": {
-      "hidden": 3
-    },
-    "web/ui/conversation-support/LatestButton.tsx": {
-      "hidden": 2
-    },
     "web/ui/conversation-support/MarkdownToolbar.tsx": {
-      "hidden": 3
-    },
-    "web/ui/conversation-support/MobileNotifyBand.tsx": {
-      "hidden": 2
-    },
-    "web/ui/conversation-support/UpdateNotices.tsx": {
-      "hidden": 5
+      "hidden": 1
     },
     "web/ui/conversation-support/VoiceControls.tsx": {
-      "hidden": 9,
-      "display": 1
-    },
-    "web/ui/conversation-support/mountWorkSupport.tsx": {
-      "dialog": 2
-    },
-    "web/ui/data/conversation-drafts.mjs": {
       "hidden": 2
-    },
-    "web/ui/data/conversation-writes.mjs": {
-      "dialog": 2,
-      "animate": 1
-    },
-    "web/ui/data/session-settings.mjs": {
-      "hidden": 10
     },
     "web/ui/entry.tsx": {
-      "hidden": 2
+      "hidden": 1
     },
     "web/ui/frame/AppFrame.tsx": {
-      "hidden": 2,
       "reduced": 1
-    },
-    "web/ui/frame/PlusEntrance.tsx": {
-      "hidden": 2
     },
     "web/ui/frame/PlusSettingsEntry.tsx": {
       "reduced": 1
     },
     "web/ui/frame/SettingsNavigation.tsx": {
-      "hidden": 2
+      "hidden": 1
     },
     "web/ui/frame/settings/AgentConnections.tsx": {
       "hidden": 2
-    },
-    "web/ui/frame/settings/UpdateSettings.tsx": {
-      "hidden": 10,
-      "reduced": 1
-    },
-    "web/ui/history/ContextUsage.tsx": {
-      "hidden": 1
-    },
-    "web/ui/history/ConversationHeader.tsx": {
-      "hidden": 8
-    },
-    "web/ui/history/ConversationTitle.tsx": {
-      "hidden": 1
-    },
-    "web/ui/history/HistoryBodies.tsx": {
-      "hidden": 1
-    },
-    "web/ui/history/MermaidDiagram.tsx": {
-      "hidden": 3
     },
     "web/ui/history/MessageRefs.tsx": {
       "animate": 1,
       "reduced": 1,
       "literal": 1
     },
-    "web/ui/history/PermissionCard.tsx": {
-      "hidden": 1
-    },
-    "web/ui/history/ResendBand.tsx": {
-      "hidden": 2
-    },
-    "web/ui/history/RunningToolControls.tsx": {
-      "hidden": 1
-    },
-    "web/ui/history/ToolBundle.tsx": {
-      "hidden": 2
-    },
-    "web/ui/history/ToolLog.tsx": {
-      "hidden": 3
-    },
-    "web/ui/read-only-pages/GitPage.tsx": {
-      "hidden": 1
-    },
-    "web/ui/read-only-pages/Media.tsx": {
-      "hidden": 2
-    },
     "web/ui/read-only-pages/entry.tsx": {
       "hidden": 1
-    },
-    "web/ui/side-tools/BrowserOverview.tsx": {
-      "hidden": 2
-    },
-    "web/ui/side-tools/BrowserPageStatus.tsx": {
-      "hidden": 3
-    },
-    "web/ui/side-tools/ChromeSurface.tsx": {
-      "hidden": 7
-    },
-    "web/ui/side-tools/ContextInstructions.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/FilePreviewContent.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/FilePreviewPane.tsx": {
-      "hidden": 8
-    },
-    "web/ui/side-tools/FileTreeRow.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/PendingAttachment.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/PhoneInputSheet.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/PreviewConfirmationNotice.tsx": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/conversation-panels.mjs": {
-      "hidden": 1
-    },
-    "web/ui/side-tools/filePresentation.tsx": {
-      "hidden": 1
-    },
-    "web/ui/workspace-pages/database/Reorder.tsx": {
-      "reduced": 1,
-      "literal": 1
     },
     "web/ui/workspace-pages/database/Transfer.tsx": {
       "hidden": 1
