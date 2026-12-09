@@ -477,16 +477,37 @@ export function mergeMessages(record, recent, backend) {
   });
   const used = new Set();
   let changed = false;
-  for (const { m, raw } of rows) {
+  // 当たらなかった行は、後ろに当たった行があれば、前の行（当たった行・差した行）の直後に差す（記録に無かった古い行を元の位置へ戻す。
+  // 圧縮の前の返答を後から取り込む場合）。後ろに当たった行が無ければ今までどおり末尾へ足す。同じ位置への差し込みは読んだ順
+  for (const row of rows) {
+    const { m, raw } = row;
     const at = m.uuid ? firstUnused(used, byUuid.get(m.uuid), raw.uuid !== m.uuid ? byUuid.get(raw.uuid) : null)
       : firstUnused(used, byText.get(m.role)?.get(m.text));
-    if (at < 0) { segment.push(m); used.add(segment.length - 1); changed = true; continue; }
+    if (at < 0) continue;
     used.add(at);
+    row.at = at;
+  }
+  const lastMatched = rows.findLastIndex(row => row.at !== undefined);
+  const firstMatched = rows.findIndex(row => row.at !== undefined);
+  const inserts = new Map();
+  let after = -1;
+  for (const [i, { m, at }] of rows.entries()) {
+    if (at === undefined) {
+      if (i > lastMatched) { segment.push(m); changed = true; continue; }
+      // 先頭より前の行（まだ前に当たった行が無い）は、最初に当たった行の手前
+      const key = after >= 0 ? after : rows[firstMatched].at - 1;
+      if (!inserts.has(key)) inserts.set(key, []);
+      inserts.get(key).push(m);
+      changed = true;
+      continue;
+    }
+    after = at;
     m.uuid = segment[at].uuid;
     if (!sameJson(m, segment[at])) { segment[at] = m; changed = true; }
   }
   if (!changed) return;
-  record.messages = [...record.messages.slice(0, record.base), ...segment];
+  const placed = inserts.size ? segment.flatMap((old, i) => [...(i === 0 && inserts.has(-1) ? inserts.get(-1) : []), old, ...(inserts.get(i) ?? [])]) : segment;
+  record.messages = [...record.messages.slice(0, record.base), ...placed];
   record._dirty = true;
 }
 

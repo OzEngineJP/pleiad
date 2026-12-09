@@ -373,7 +373,7 @@ export function createHistoryPane(hooks) {
       const cards = (m.toolCalls ?? []).map((c) => {
         const projection = historyBodies;
         const card = renderToolCall(c.name, c.input, { id: c.id, at: c.at, startedAt: c.startedAt, endAt: c.endAt,
-          lazyInput: lazyInputOf(c, sessionId), projectTool: projection, deferred: true, deferInput: readonly });   // 読むだけの筋（子の会話のモーダル）は、閉じたカードの入力の中身を開くまで描かない
+          lazyInput: lazyInputOf(c, sessionId), projectTool: projection, deferred: true, deferInput: true });   // 閉じたカードの入力の中身（面・詳細・端末）は、開くまで描かない（主の会話も。開くときの React の反映が会話の長さによらず重いため）
         if (c.result) {
           // endAt（正規化が tool_result の時刻を持つとき）を結果に乗せて渡す。畳んだ仮の発言は result.at（サーバーの時計）が既にある
           const res = c.result && typeof c.result === 'object' ? { ...c.result, at: c.endAt ?? c.result.at } : c.result;
@@ -383,7 +383,7 @@ export function createHistoryPane(hooks) {
         if (c.id && (!readonly || linkCards)) toolCardMap().set(c.id, card);
         return card;
       });
-      if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null, { projectTool: historyBodies, deferred: true, deferInput: readonly }));
+      if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null, { projectTool: historyBodies, deferred: true, deferInput: true }));
       node.append(...toolNodes(cards, subagentToolsOf(m.backend ?? backend ?? activeBackendId())));
       if (m.text) historyBodies.assistant(node, m.text, refs);
     }

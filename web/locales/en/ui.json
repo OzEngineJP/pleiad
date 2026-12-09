@@ -315,7 +315,6 @@
       "botOffLink": "Turn bots on in Settings › Hosts and devices › Bots",
       "enableTitle": "Turn on bots?",
       "enable": "Turn on",
-      "cancel": "Cancel",
       "changes": {
         "title": "Last organization",
         "scope": "These are the organization changes for this whole PC.",
@@ -652,7 +651,7 @@
         "loading": "Loading workspaces…",
         "failed": "Close and reopen workspace settings to try again",
         "shareConfirmTitle": "Share this PC with the organization",
-        "shareConfirmBody": "Share only a PC dedicated to organization work. Sharing this PC with \"{{name}}\" lets organization members use AI on this PC. Choose only a PC without personal files or credentials.",
+        "shareConfirmBody": "Share only a PC dedicated to organization work. Sharing this PC with \"{{name}}\" lets organization members use AI on this PC (members can use it only in a version that supports this feature; the sharing setting is kept until then). Choose only a PC without personal files or credentials.",
         "shareConfirmAction": "Share"
       },
       "locked": "Can't connect to the relay because the saved secrets can't be read.",
@@ -730,7 +729,6 @@
         "cancel": "Cancel",
         "back": "Back",
         "next": "Next",
-        "close": "Close",
         "installPc": "Install Pleiad on the other PC",
         "scan": "Scan the QR code with Pleiad on your phone",
         "copy": "Copy",
@@ -1119,7 +1117,6 @@
     }
   },
   "agentAccounts": {
-    "close": "Close",
     "cancel": "Cancel",
     "deleteFailed": "Could not delete: {{error}}",
     "loading": "Loading…",
@@ -3567,7 +3564,6 @@
         "dialog": "Screenshot",
         "prev": "Previous screenshot",
         "next": "Next screenshot",
-        "close": "Close",
         "position": "Screenshot {{at}}/{{total}}",
         "size": "{{w}}×{{h}} (as sent to the agent)"
       },
@@ -4259,14 +4255,12 @@
       "next": "This conversation's working directory is now {{dest}} (from the next turn).",
       "other": "Sent to {{dest}}. The working directory was not changed."
     },
-    "close": "Close",
     "drop": {
       "label": "Dropped folder",
       "question": "What should happen to {{name}}?",
       "summaryExcluding": "{{summary}} (excluding {{excludes}})",
       "send": "Send as working directory",
       "attach": "Attach",
-      "cancel": "Cancel",
       "attachNote": "Attachments are up to 100 MB per file. Each file is attached separately; the folder isn't attached as a whole."
     },
     "busy": "Another folder is being sent.",

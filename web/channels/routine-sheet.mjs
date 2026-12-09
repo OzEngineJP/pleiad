@@ -24,7 +24,6 @@ import * as M from './routine-model.mjs';
 const SHIELD = 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z';
 const WARN = ['M12 3.5l9.5 16.5h-19z', 'M12 10v4.5M12 17.2v.3'];
 const CARET = 'M7 10l5 5 5-5';
-const CLOSE = 'M6 6l12 12M18 6L6 18';
 const GLYPH = (d) => glyph(d);
 
 const message = (e) => (e && typeof e === 'object' && 'message' in e ? e.message : String(e));
@@ -138,14 +137,14 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
 
   // ---- DOM
   const surface = host.openRoutineDialog({
-    title: t('channels:routines.title'), cancel: t('channels:routines.cancel'),
+    title: t('channels:routines.title'),
     save: isNew ? t('channels:routines.create') : t('channels:routines.save'), tryRun: t('channels:routines.try.button'),
     name: t('channels:routines.name.label'), namePlaceholder: t('channels:routines.name.placeholder'),
     state: t('channels:routines.state.label'), trigger: t('channels:routines.when.label'),
     who: t('channels:routines.who.label'), prompt: t('channels:routines.prompt.label'),
     promptPlaceholder: t('channels:routines.prompt.placeholder'), mode: t('channels:routines.mode.label'),
     timeout: t('channels:routines.timeout.label'),
-  }, isNew, CLOCK, CLOSE, {
+  }, isNew, CLOCK, {
     dismiss() {
       if (modePanel.open) modePanel.hide();
       else closeSheet();

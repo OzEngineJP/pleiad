@@ -410,8 +410,7 @@
 .workspace-db-import-summary dd { margin: 0; overflow-wrap: anywhere; }
 .workspace-db-import-preview { border-collapse: separate; border-spacing: var(--sp-1); text-align: start; }
 .workspace-db-import-preview :is(th, td) { padding: var(--sp-1) var(--sp-2); white-space: nowrap; border-radius: var(--r-s); }
-.workspace-db-import-preview th { background: var(--surface-3); }
-.workspace-db-import-preview td { background: var(--surface-1); }
+.workspace-db-import-preview th { color: var(--ink-weak); font-weight: 600; }
 .workspace-db-menu, .workspace-db-fields, .workspace-db-choice, .workspace-db-choice-list, .workspace-db-options {
   display: grid;
   gap: var(--sp-2);

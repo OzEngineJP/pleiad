@@ -505,7 +505,6 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       // step 3: 完了
       o.body = [doneBody(wz.doneName)];
       o.sig = wz.doneName;
-      o.next = { label: t('settings.remote.wizard.close'), onclick: () => cancelWizard() };
     }
     wizard.render(o);
   }
