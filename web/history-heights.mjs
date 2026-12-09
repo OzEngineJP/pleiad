@@ -13,6 +13,8 @@
 // 確定する行の数は会話の長さによらず、いま見ている所の周りの分だけ。それより遠い行は仮の高さのまま残る。
 // 確定で見ている行より上の高さが変わったら、基準の行の位置が動かないよう #log の scrollTop を補正する。
 // 末尾にいるなら、補正ではなく末尾に合わせ直す。
+// 投稿へ送る間（hold）は、送り先の上下を先に確定してから、送り終わるまで確定を止める。scrollTop を書くと、
+// 送る途中の滑らかなスクロールが止まり、末尾にいたときは末尾へ引き戻してしまうため（チャンネルのスレッドの ?msg= のリンク）。
 // 今の形は docs/design-system.md（スクロール）と docs/design.md（長い履歴の実寸の確定）
 export const READY = "height-ready";
 export const TAIL_SCREENS = 2;      // 開いた直後に確定する末尾の量（#log の高さの倍数）
@@ -46,6 +48,8 @@ export function createHeightSettler({
   const refreshBusy = () => { const now = active && (frameQueued || idleQueued); if (now !== busy) { busy = now; onBusy?.(now); } };
   // scrollTop は画面の 1px に丸められる。補正のたびに丸めた分（端数）が積もって位置がずれないよう、丸めきれなかった分は次の補正に足す
   let carry = 0;
+  // 送り先の行（hold の間だけ）。確定の基準にし、末尾へは合わせ直さない。間は、コマ・手の空いたときの確定を止める
+  let held = null;
 
   const isSettled = row => row.classList.contains(readyClass);
 
@@ -64,8 +68,9 @@ export function createHeightSettler({
   function settle(rows) {
     rows = rows.filter(row => row.isConnected && !isSettled(row));
     if (!rows.length) return;
-    const pinEnd = atBottom();
-    const anchor = pinEnd ? null : anchorRow(allRows());
+    const focus = held?.isConnected ? held : null;
+    const pinEnd = !focus && atBottom();
+    const anchor = focus ?? (pinEnd ? null : anchorRow(allRows()));
     const anchorTop = anchor?.getBoundingClientRect().top;
     for (const row of rows) row.classList.add(readyClass);
     void rows.at(-1).offsetHeight;
@@ -92,14 +97,15 @@ export function createHeightSettler({
   }
 
   /**
-   * 見えている範囲の上下 reach 画面以内の、まだ確定していない行を、中央に近い順に返す。
+   * 見えている範囲（around を渡したらその行）の上下 reach 画面以内の、まだ確定していない行を、中央に近い順に返す。
    * 行は上から順に並んでいるので、範囲の端は二分探索で見つけ、範囲の中だけ数える（レイアウトを読むのは log2(件数) + 範囲の行数回）
    */
-  function unsettledWithin(reach) {
+  function unsettledWithin(reach, around = null) {
     const rows = allRows();
     if (!rows.length) return [];
     const box = log.getBoundingClientRect();
-    const from = box.top - reach * box.height, to = box.bottom + reach * box.height, center = box.top + box.height / 2;
+    const at = around?.getBoundingClientRect() ?? box;
+    const from = at.top - reach * box.height, to = at.bottom + reach * box.height, center = (at.top + at.bottom) / 2;
     let a = 0, b = rows.length;
     while (a < b) { const mid = (a + b) >> 1; if (rows[mid].getBoundingClientRect().bottom > from) b = mid; else a = mid + 1; }
     const found = [];
@@ -140,7 +146,7 @@ export function createHeightSettler({
   }
 
   function scheduleFrame() {
-    if (!active || frameQueued) return;
+    if (!active || held || frameQueued) return;
     frameQueued = true;
     refreshBusy();
     const at = version;
@@ -149,7 +155,7 @@ export function createHeightSettler({
 
   /** 手が空いたとき: 少し遠くの行を近い順に idleBatch 行ずつ確定する。近くの行が残っている間は待つ */
   function scheduleIdle() {
-    if (!active || idleQueued) return;
+    if (!active || held || idleQueued) return;
     idleQueued = true;
     refreshBusy();
     const at = version;
@@ -181,12 +187,36 @@ export function createHeightSettler({
       if (sync) frameWork();
       else scheduleFrame();
     },
+    /**
+     * 投稿へ送るとき: 送り先の行の上下 nearReach 画面以内をその場で確定し（送り先の位置を保つ）、返す関数を呼ぶまで確定を止める。
+     * 送り先の近くの高さは送る前に決まり、送る途中の scrollTop は誰も書かない。返す関数は送り終えたときに 1 回呼ぶ
+     */
+    hold(row) {
+      held = row;
+      version++;
+      frameQueued = idleQueued = false;
+      refreshBusy();
+      for (let pass = 0; pass < 16; pass++) {
+        const list = unsettledWithin(nearReach, row);
+        if (!list.length) break;
+        settle(list);
+      }
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        if (held !== row) return;
+        held = null;
+        scheduleFrame();
+      };
+    },
     /** 会話を切り替える・描き直すとき */
     cancel,
   };
 
   function cancel() {
     version++;
+    held = null;
     active = false;
     frameQueued = idleQueued = false;
     refreshBusy();
