@@ -362,6 +362,8 @@ export function AppFrame(props: AppFrameProps) {
   const workspaceName = currentWorkspace
     ? (currentWorkspace.name || (currentWorkspace.kind === 'personal' ? (workspaceState.displayName || workspaceState.email || '') : ''))
     : workspaceEntrySub;
+  // 設定の左の列の下の段の見出し。個人は「個人」（アカウントの名前は上の段の「アカウント」と紛れる）。ページの上の帯は workspaceName のまま
+  const navWorkspaceName = currentWorkspace?.kind === 'personal' ? props.translate('settings.remote.workspaces.personal') : workspaceName;
   const { route, translate: t, outlets, onNavigate, onListChange, narrow } = props;
   const areas = [
     { id: 'chats', label: t('channels:side.face.chats'), icon: <ChatIcon /> },
@@ -413,7 +415,7 @@ export function AppFrame(props: AppFrameProps) {
   return <>
     {createPortal(<Rail {...props} areas={areas.filter(item => (!item.requiresPlus || props.plus.connected) && (item.id !== 'pages' || props.pagesReady))} />, outlets.rail)}
     {createPortal(<ListHeader {...props} label={label} />, outlets.header)}
-    {createPortal(<SettingsNavigation {...props} settings={settings} current={current} onJump={onJump} workspaceName={workspaceName || undefined} />, outlets.settingsNav)}
+    {createPortal(<SettingsNavigation {...props} settings={settings} current={current} onJump={onJump} workspaceName={navWorkspaceName || undefined} />, outlets.settingsNav)}
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>
       {List ? <List {...section} /> : <p>{empty}</p>}
     </section>, outlets.list)}

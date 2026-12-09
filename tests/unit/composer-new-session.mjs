@@ -292,6 +292,29 @@ export default async function (t) {
   t.ok('欄の字が作った会話の下書きとして保存される', saved?.args.text === 'あいう', JSON.stringify(saved?.args));
   t.ok('"" の仮置きは消える（後で current が null に戻っても古い字が出ない）', !drafts.get('') && !JSON.parse(storage.get('pleiad-drafts-v1') ?? '[]').some(([k]) => k === ''));
 
+  // ---------------------------------------------------------------- 新しい会話の欄の下書きは、ワークスペースごと
+  {
+    const book = () => JSON.parse(storage.get('pleiad-blank-drafts-v1') ?? 'null');
+    const opened = state.current;
+    state.current = null;
+    prompt.value = '';
+    storage.set('pleiad-blank-drafts-v1', JSON.stringify({ owner: '', parked: {} }));
+    type('個人で書きかけ');
+    context.switchBlankDraft('ws-acme');
+    t.ok('切り替えると、新しい会話の欄の下書きを前のワークスペースへ預け、欄を空にする',
+      prompt.value === '' && !drafts.get('') && book()?.owner === 'ws-acme' && book()?.parked['']?.text === '個人で書きかけ', JSON.stringify(book()));
+    type('Acme で書きかけ');
+    context.switchBlankDraft(null);
+    t.ok('元のワークスペースへ戻すと、その下書きが欄に戻る（離れるワークスペースの分も預ける）',
+      prompt.value === '個人で書きかけ' && drafts.get('')?.text === '個人で書きかけ' && book()?.owner === '' && book()?.parked['ws-acme']?.text === 'Acme で書きかけ' && !book()?.parked[''], JSON.stringify(book()));
+    context.switchBlankDraft(null);
+    t.ok('同じワークスペースへの切り替えでは欄に触らない', prompt.value === '個人で書きかけ' && drafts.get('')?.text === '個人で書きかけ');
+    drafts.discard('');
+    storage.delete('pleiad-blank-drafts-v1');
+    prompt.value = '';
+    state.current = opened;
+  }
+
   // ---------------------------------------------------------------- 作っている間の送信
   prompt.value = '';
   const making2 = run('startNew()');

@@ -6,6 +6,9 @@ let ready = false;
 // scope を持つ埋め込みなど、待つ一覧が無い画面だけが declareNoWorkspaceSwitcher() で送ってよいと印を付ける。
 let noSwitcher = false;
 const listeners = new Set();
+// 登録された切り替え（enterWorkspace が選び直すのに使う）と、開いた先のために今切り替えている行の id
+let switcher = null;
+let entering = null;
 
 function read(workspaces) {
   const state = workspaces?.getState?.();
@@ -16,6 +19,7 @@ function read(workspaces) {
 /** workspace-pages の切り替えを登録する。client ごとに 1 回呼ばれる。戻り値で登録を外せる */
 export function watchCurrentWorkspace(workspaces) {
   noSwitcher = false;
+  switcher = workspaces ?? null;
   const update = () => {
     // 一覧を読み終えるまで（loading）は「個人」と決めつけない。答えられなかった（unavailable）ときも、
     // 個人か組織か分からないので ready にしない（workspaceClaim は {} のまま、ほかのホストへは送らない）。
@@ -31,7 +35,48 @@ export function watchCurrentWorkspace(workspaces) {
     for (const listener of [...listeners]) listener(current);
   };
   update();
-  return workspaces?.subscribe?.(update) ?? (() => {});
+  const off = workspaces?.subscribe?.(update) ?? (() => {});
+  return () => {
+    off();
+    if (switcher === workspaces) switcher = null;
+  };
+}
+
+const sameWorkspace = (a, b) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase();
+
+/** 切り替えの知らせ（pleiad:workspace-switched）が、開いた先のために enterWorkspace が始めたものか。受け手は既定の画面を開かない（開いた先を開くのは呼んだ側） */
+export function enteringWorkspace(workspaceId) {
+  return entering !== null && typeof workspaceId === 'string' && sameWorkspace(workspaceId, entering);
+}
+
+/**
+ * 開こうとしている bot・チャンネル・スレッドのワークスペース（組織の workspaceId。個人は null）へ、画面の選択を合わせる。
+ * サーバーは人の書き込みでも、選んでいる所の外の bot・チャンネル・ルーティン・記憶なら断る（core/server.mjs の
+ * refuseOutsideHumanWrite）。通知や一覧から別の所のスレッドを開いたまま返信・リアクション・既読にできるよう、開く前に切り替える。
+ * 戻り値: 開いてよいか。切り替えを持たない画面・まだ読めない選択は、分からないので今までどおり開く（true）。
+ * 選べる一覧に無い所（もう入っていない組織）と、切り替えに失敗したときは false
+ */
+export async function enterWorkspace(workspaceId) {
+  const wanted = typeof workspaceId === 'string' && workspaceId ? workspaceId : null;
+  if (noSwitcher || !switcher) return true;
+  const workspaces = switcher;
+  if (!ready) {
+    try { await workspaces.ready?.(); } catch { /* 読めなければ下で今までどおり開く */ }
+  }
+  if (switcher !== workspaces || !ready) return true;
+  if (sameWorkspace(current, wanted)) return true;
+  const item = workspaces.getState?.()?.items?.find((x) => (wanted
+    ? x?.kind !== 'personal' && sameWorkspace(x?.id, wanted)
+    : x?.kind === 'personal'));
+  if (!item) return false;
+  entering = item.id;
+  try {
+    await workspaces.select(item.id);
+  } finally {
+    if (entering === item.id) entering = null;
+  }
+  const after = workspaces.getState?.();
+  return after?.current === item.id && !after?.failed;
 }
 
 /** 今のワークスペース（個人は null。まだ読めていないときも null） */

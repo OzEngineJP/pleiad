@@ -430,8 +430,13 @@ test('the browser fallback splits account and workspace, keeping usage and stora
   const wsPage = props.outlets.settingsBody.querySelector('#workspacePanel') as HTMLElement;
   expect([...wsPage.querySelectorAll<HTMLElement>('[data-workspace-group]')].map(el => el.dataset.workspaceGroup))
     .toEqual(['overview', 'members', 'hosts', 'policy', 'usage', 'storage', 'admin']);
-  // 左の列と上の帯の両方に、開いているワークスペース名が出る
-  expect(props.outlets.settingsNav.querySelector('.settings-workspace-name')?.textContent).toBe('Production team');
+  // 左の列は 2 段。上の段の見出しは「アカウントとこの PC」、下の段（ワークスペースの分類だけ）の見出しと上の帯に、開いているワークスペース名が出る
+  const groupHeadings = () => [...props.outlets.settingsNav.querySelectorAll<HTMLElement>('[data-settings-group]')]
+    .map(el => [el.dataset.settingsGroup, el.textContent]);
+  expect(groupHeadings()).toEqual([['account', 'app.frame.settingsAccountGroup'], ['workspace', 'Production team']]);
+  const workspaceHeading = props.outlets.settingsNav.querySelector('[data-settings-group="workspace"]')!;
+  expect(workspaceHeading.nextElementSibling?.querySelector('.settings-category-button')?.id).toBe('settings-category-workspace');
+  expect(workspaceHeading.nextElementSibling?.nextElementSibling).toBeNull();
   expect(props.outlets.settingsHeader.querySelector('.settings-top-workspace')?.textContent).toBe('Production team');
   await open('#workspacePanel', 'app.frame.storage');
   expect(plusSections).toHaveBeenLastCalledWith('storage', undefined, 'ws-o');
@@ -447,6 +452,8 @@ test('the browser fallback splits account and workspace, keeping usage and stora
     plusSections,
     workspaces: ws('personal'),
   });
+  // 個人のワークスペースでは、下の段の見出しは「個人」
+  expect(groupHeadings()).toEqual([['account', 'app.frame.settingsAccountGroup'], ['workspace', 'settings.remote.workspaces.personal']]);
   expect([...wsPage.querySelectorAll<HTMLElement>('[data-workspace-group]')].map(el => el.dataset.workspaceGroup))
     .toEqual(['overview', 'hosts', 'policy', 'usage', 'storage']);
   expect(wsPage.querySelector('#plusWorkspaceMembers')).toBeNull();
@@ -648,7 +655,7 @@ test('settings list seven categories with their items, one Pleiad Plus item unde
   const route = { area: 'settings', path: ['setup'] };
   const { props, update } = renderFrame({ route, settings, plus });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  // 1 段目は 7 つの分類（運営者の項目が無いので、運営者の分類は出さない）。まとまりの見出しは無い
+  // 1 段目は 7 つの分類（運営者の項目が無いので、運営者の分類は出さない）。段の見出しは見出しの役割を持たない（読み上げの見出しの並びを増やさない）
   expect(shownCategories(menu)).toEqual(sevenCategories);
   expect(within(menu).queryAllByRole('heading')).toEqual([]);
   // 分類には見出しの印（線の絵）が付く
@@ -853,7 +860,9 @@ test('settings with a legacy Plus contract sort account vs workspace items, show
   const { props, update } = renderFrame({ route, settings, plus: { ...signedIn, operator: true } });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
   // 古い形の契約（category なし）でも、アカウントはアカウント、使用量・ストレージ・組織はワークスペース、運営者は運営者に振り分ける
-  expect(shownCategories(menu)).toEqual([...sevenCategories, 'app.frame.operatorGroup']);
+  // 運営者の分類は上の段（アカウントとこの PC）に入り、ワークスペースの分類だけが下の段に残る
+  expect(shownCategories(menu)).toEqual([...sevenCategories.filter(name => name !== 'settings.category.workspace'),
+    'app.frame.operatorGroup', 'settings.category.workspace']);
   expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account']);
   expect(categoryLinks(menu, 'workspace')).toEqual(['frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
   expect(categoryLinks(menu, 'operator')).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);

@@ -518,6 +518,67 @@ export default async function (t) {
     t.ok('画面（チームを選んでいる）: memory.search はチームの層だけ', !JSON.stringify(await run(HUMAN, 'memory.search', { query: 'note' }, screenDeps)).includes('my note'));
     t.ok('画面は、名指した id を断らない（開いている部屋・bot はそのまま読める）', (await run(HUMAN, 'channels.get', { channelId: meRoom.result.id }, screenDeps)).ok);
 
+    // ---- 人の書き込みの安全網: 切り替えの前に開いていた画面などから、今のワークスペースの外の bot・brain・チャンネル・ルーティン・記憶の層へ
+    // id を指して書くと、無いものと同じに断る（書き込みは走らない）。読むのは断らない。今のワークスペースの中と一時チャット（home）には今までどおり書ける
+    const homeRoom = await channels.ensureHome();
+    // サーバー（core/server.mjs の opsBelongings）と同じく、一時チャットは個人のものだが home の印を付ける
+    const homeAware = { ...belongings, channel: async (id) => (id === homeRoom.id ? { workspaceId: null, home: true } : belongings.channel(id)) };
+    const humanScreen = (ws) => ({ ...deps, routines: routinesDep, actorWorkspaceId: ws,
+      narrow: createFixedScopeNarrow({ workspaceId: ws, belongings: homeAware, locale: 'ja', delegation: undefined, access: async () => () => true }) });
+    const onTeam = (id, args) => run(HUMAN, id, args, humanScreen(TEAM));
+    const onMe = (id, args) => run(HUMAN, id, args, humanScreen(null));
+    const writeCounts = () => JSON.stringify([writes, rw]);
+    const countsBefore = writeCounts();
+    const outsideHuman = {
+      post: await onTeam('channels.post', { channelId: meRoom.result.id, text: 'STALE-SCREEN-POST' }),
+      purpose: await onTeam('channels.update', { channelId: meRoom.result.id, purpose: 'STALE' }),
+      bot: await onTeam('bots.update', { botId: 'b_me', persona: 'STALE' }),
+      brain: await onTeam('brain.loopAdd', { botId: 'b_me', text: 'STALE-LOOP' }),
+      routine: await onTeam('routines.update', { routineId: 'r_me', name: 'stale' }),
+      pause: await onTeam('routines.pause', { routineId: 'r_me' }),
+      memory: await onTeam('memory.write', { layer: 'b_me', text: 'STALE-NOTE', why: 'x', sources: [] }),
+    };
+    const codes = Object.fromEntries(Object.entries(outsideHuman).map(([k, v]) => [k, v.code]));
+    t.ok('人の画面（チームを選んでいる）: 個人の部屋・bot・brain・ルーティン・記憶の層へ id を指して書くと、無いものと同じ CHANNEL_NOT_FOUND・BOT_NOT_FOUND・ROUTINE_NOT_FOUND',
+      JSON.stringify(codes) === JSON.stringify({ post: 'CHANNEL_NOT_FOUND', purpose: 'CHANNEL_NOT_FOUND', bot: 'BOT_NOT_FOUND', brain: 'BOT_NOT_FOUND',
+        routine: 'ROUTINE_NOT_FOUND', pause: 'ROUTINE_NOT_FOUND', memory: 'BOT_NOT_FOUND' }), JSON.stringify(codes));
+    t.ok('人の画面: 断ったときは何も書かれない（投稿・チャンネル・bot・brain・ルーティン・記憶）', writeCounts() === countsBefore
+      && !JSON.stringify(await asMe('channels.read', { channelId: meRoom.result.id })).includes('STALE-SCREEN-POST')
+      && (await channels.get({ channelId: meRoom.result.id })).purpose !== 'STALE', writeCounts());
+    const notFoundText = (await onTeam('channels.post', { channelId: 'c_none_such', text: 'x' })).error;
+    t.ok('人の画面: ほかの所の部屋の断りは、無いチャンネルの断りと同じ文（在ることを明かさない）',
+      typeof notFoundText === 'string' && outsideHuman.post.error?.replace(meRoom.result.id, 'X') === notFoundText.replace('c_none_such', 'X'), JSON.stringify([outsideHuman.post, notFoundText]));
+    const insideHuman = {
+      post: await onTeam('channels.post', { channelId: teamRoom.result.id, text: 'TEAM-SCREEN-POST' }),
+      routine: await onTeam('routines.update', { routineId: 'r_team', name: 'ok' }),
+      memory: await onTeam('memory.write', { layer: 'b_team', text: 'team screen note', why: 'x', sources: [] }),
+      home: await onTeam('channels.post', { channelId: homeRoom.id, text: 'HOME-FROM-TEAM' }),
+      bot: await onTeam('bots.update', { botId: 'b_team', persona: 'TEAM-PERSONA' }),
+    };
+    t.ok('人の画面: 今のワークスペースの部屋・ルーティン・記憶の層・bot と、一時チャット（home）には今までどおり書ける（断りすぎない）',
+      insideHuman.post.ok && insideHuman.routine.ok && insideHuman.memory.ok && insideHuman.home.ok && insideHuman.bot.ok, JSON.stringify(insideHuman));
+    const readsHuman = [
+      await onTeam('channels.read', { channelId: meRoom.result.id }), await onTeam('bots.get', { botId: 'b_me' }),
+      await onTeam('routines.get', { routineId: 'r_me' }), await onTeam('brain.view', { botId: 'b_me' }),
+    ];
+    t.ok('人の画面: 読むのは断らない（個人の部屋・bot・ルーティン・brain を id で読める）', readsHuman.every((out) => out.ok), JSON.stringify(readsHuman.map((out) => out.code ?? 'ok')));
+    const fromMe = { post: await onMe('channels.post', { channelId: teamRoom.result.id, text: 'STALE-FROM-ME' }),
+      routine: await onMe('routines.run', { routineId: 'r_team' }), memory: await onMe('memory.write', { layer: 'b_team', text: 'STALE', why: 'x', sources: [] }) };
+    t.ok('人の画面（個人を選んでいる）: チームの部屋・ルーティン・記憶の層への書き込みも同じく断る。個人の部屋と一時チャットには書ける',
+      fromMe.post.code === 'CHANNEL_NOT_FOUND' && fromMe.routine.code === 'ROUTINE_NOT_FOUND' && fromMe.memory.code === 'BOT_NOT_FOUND'
+      && (await onMe('channels.post', { channelId: meRoom.result.id, text: 'ME-SCREEN-POST' })).ok
+      && (await onMe('channels.post', { channelId: homeRoom.id, text: 'HOME-FROM-ME' })).ok, JSON.stringify(fromMe));
+    // 束縛されない口（CLI・HTTP）の人も、選んでいるワークスペースで同じに断る（createOpsNarrow）
+    const cliDeps = { ...deps, routines: routinesDep, narrow: createOpsNarrow({ locale: 'ja', belongings: homeAware,
+      workspaceOfActor: async (actor) => (actor.by === 'human' ? TEAM : sessionOwner[actor.sessionId] ?? null),
+      access: async (ws) => (id) => Object.hasOwn(sessionOwner, id) && sessionOwner[id] === ws,
+      sessionsFor: () => ({ list: () => [], get: async () => null }), appFor: () => ({}) }) };
+    const cliOut = await run(HUMAN, 'channels.post', { channelId: meRoom.result.id, text: 'STALE-CLI' }, cliDeps);
+    const cliRoutine = await run(HUMAN, 'routines.update', { routineId: 'r_me', name: 'stale' }, cliDeps);
+    const cliRead = await run(HUMAN, 'channels.read', { channelId: meRoom.result.id }, cliDeps);
+    t.ok('CLI・HTTP の口の人も、選んでいるワークスペースの外への書き込みは断り、読むのは断らない',
+      cliOut.code === 'CHANNEL_NOT_FOUND' && cliRoutine.code === 'ROUTINE_NOT_FOUND' && cliRead.ok, JSON.stringify([cliOut, cliRoutine, cliRead.code]));
+
     // ---- memory.write・edit の sources[].channelId（記憶の出どころの投稿のチャンネル）: ほかの所・無いチャンネルは、ほかの op と同じ CHANNEL_NOT_FOUND
     // 本物の記憶サービス（出どころを実物のチャンネルで確かめる）で試す。ほかの所の人の投稿を根拠にして書けてしまうと、その所のチャンネルの在る・無い・引用の当たり外れが分かる
     // 記憶の層の id は「b_ + 小文字英数 6 字以上」の形でないと使えない（b_me・b_team は短くて通らない）ので、この節だけの bot を足す

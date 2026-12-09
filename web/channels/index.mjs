@@ -8,6 +8,7 @@ import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
 import { renderAssistantMarkdown } from '../render.mjs';
+import { enteringWorkspace } from '../current-workspace.mjs';
 // bot・Channels・ルーティンの画面の入口（docs/specs/host.md「画面の口」）。
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
 // 下の「部品の一覧」へ 1 か所ずつ足す（client.mjs には触らない）。
@@ -345,17 +346,59 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     document.addEventListener('channels:show', event => host.navigate(event.detail), { signal });
     document.addEventListener('channels:routine', event => host.openRoutine(event.detail), { signal });
   }
-  // ワークスペースを切り替えたら、開いている bot・チャンネルのスレッドがその所に無ければ閉じる（一覧は新しい所で読み直す）
-  document.addEventListener?.('pleiad:workspace-switched', async () => {
-    const view = host.currentView();
-    if (!view) return;
-    // 読み込み中なら load() は前のワークスペースの一覧を返す。新しい一覧を読み終えてから、開いているスレッドを判断する
-    const fresh = sidebar.loadFresh ? await sidebar.loadFresh() : await sidebar.load?.();
-    if (signal.aborted) return;
-    // 一覧を読めなかったときは、古い一覧で閉じない（次の一覧の知らせで読み直す）
-    if (fresh === false) return;
-    if (!sidebar.inWorkspace?.(view) || !await sidebar.validView(view)) api.hide();
+  // 前のワークスペースで開いたもの（bot のページ・チャンネル・スレッド・ルーティンの編集）を、面に関係なく閉じ、最後の場所の記憶
+  // （lastView・app.lastChannelAddress・pleiad-view・pleiad-bot-view）を消す。面は替えない（チャットの面の会話は web/client-wire/session.mjs が替える）
+  function closeWorkspaceViews() {
+    displayRevision++;
+    cancelRequestedView();
+    keepDrawerFor = null;
+    beforeRoutine = null;
+    lastView = null;
+    host.forgetViews?.();
+    routines.dismiss();
+    viewHostId = null;
+    each('hide');
+  }
+  // bot の面にいれば、新しいワークスペースの一番上（脇の既定の行: 最初の bot の DM・最初のチャンネル）を開く。
+  // 新しい一覧を読み終えてから決める（読み込み中の一覧は前のワークスペースのもの）。読めなければ何も開かない（前のものを開かない）
+  async function openWorkspaceTop() {
+    const revision = displayRevision;
+    const current = () => !signal.aborted && revision === displayRevision && tabs.tab === 'channels';
+    if (!current() || access?.checking) return;   // 設定を確かめている途中なら、その確かめが記憶の消えた後の既定を開く
+    if (!await sidebar.loadFresh?.()) return;
+    await sidebar.openDefault({ current });
+  }
+  let lastSwitchId = 0;
+  document.addEventListener?.('pleiad:workspace-switched', async (event) => {
+    // 切り替えた窓には、自分の答えとサーバーが全員へ送る知らせの両方が届く。番号で 2 回目を捨てる（web/client-wire/session.mjs と同じ）
+    const switchId = event?.detail?.switchId;
+    if (typeof switchId === 'number') {
+      if (switchId <= lastSwitchId) return;
+      lastSwitchId = switchId;
+    }
+    closeWorkspaceViews();
+    const routinesReloaded = sidebar.forgetWorkspace?.();
+    // 通知などから別のワークスペースのチャンネル・スレッドを開くための切り替え（web/current-workspace.mjs の enterWorkspace）なら、
+    // 一番上は開かない。開いた先は、切り替えの後に呼んだ側が開く（ここで開くと、その後の開いた先と取り合う）
+    if (!enteringWorkspace(event?.detail?.workspaceId)) await openWorkspaceTop();
+    await routinesReloaded;
   }, { signal });
+  // 再読み込みで最初に開いた場所（覚えていた場所・URL）が、今のワークスペースのものでなければ閉じて一番上を開く。
+  // 開いた後に確かめる（確かめる間の文言は出さない）。人がほかへ動いていれば何もしない
+  let startupChecked = false;
+  async function checkStartupView(view) {
+    const belongs = await sidebar.belongsToWorkspace?.(view);
+    if (belongs !== false || signal.aborted || tabs.tab !== 'channels' || !sameView(lastView, view)) return;
+    closeWorkspaceViews();
+    await openWorkspaceTop();
+  }
+  const noteStartup = host.noteView;
+  host.noteView = (view) => {
+    noteStartup(view);
+    if (startupChecked || !view?.id) return;
+    startupChecked = true;
+    void checkStartupView(view);
+  };
   return api;
 }
 
@@ -394,6 +437,8 @@ export function mountClientChannels(ports) {
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
+    // ワークスペースを切り替えた: bot の面の最後の場所の記憶を消す（web/view-address.mjs の forgetChannelViews）
+    forgetViews: () => ports.forgetChannelViews?.(),
     voice: voiceUi,
     ...channelActions,
     onOpenView: () => { if (narrowView.matches) setDrawer(false); },

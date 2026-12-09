@@ -286,12 +286,17 @@ export default async function (t) {
   t.ok('受ける出来事', ['channelsChanged', 'channelPost', 'channelRead', 'channelThread', 'botsChanged'].every((e) => sidebar.includes(`'${e}'`)));
   t.ok('チャンネル・DM・bot の作成は Channels の移動口を使う', /host\.navigate\(detail\)/.test(sidebar) && /kind: 'bot', id: 'new'/.test(sidebar) && /b\.dmChannelId/.test(sidebar));
   t.ok('web/client.mjs・core/server.mjs には依存を足していない', !/client\.mjs|server\.mjs/.test(sidebar + read('web/channels/side-model.mjs')));
-  t.ok('切り替えの後は、読み込み中の古い一覧で判断せず、新しい一覧を読み終えてからスレッドを閉じる（読めなければ閉じない）',
-    /async loadFresh\(\)[\s\S]*?await load\(\)[\s\S]*?S\.stale/.test(sidebar)
-    && /const fresh = sidebar\.loadFresh \? await sidebar\.loadFresh\(\)/.test(index)
-    && /if \(fresh === false\) return;[\s\S]*?inWorkspace\?\.\(view\)/.test(index));
+  t.ok('切り替えたら、面に関係なく前のワークスペースで開いたものを閉じ、最後の場所の記憶を消す（今の画面が無いチャットの面でも）',
+    /'pleiad:workspace-switched'[\s\S]*?closeWorkspaceViews\(\);/.test(index)
+    && /function closeWorkspaceViews\(\) \{[\s\S]*?lastView = null;[\s\S]*?host\.forgetViews\?\.\(\);[\s\S]*?routines\.dismiss\(\);[\s\S]*?each\('hide'\);/.test(index)
+    && !/function closeWorkspaceViews\(\) \{[^}]*tabs\.set\(/.test(index));
+  t.ok('bot の面の一番上は、読み込み中の古い一覧で決めず、新しい一覧を読み終えてから開く（読めなければ開かない）',
+    /async function loadFresh\(\)[\s\S]*?await load\(\)[\s\S]*?S\.stale/.test(sidebar)
+    && /if \(!await sidebar\.loadFresh\?\.\(\)\) return;\s*await sidebar\.openDefault\(\{ current \}\);/.test(index));
   t.ok('loadFresh は stale を自分で下ろさない（読み込み中に付いた stale を、新しい一覧の印として消さない）',
-    !/async loadFresh\(\)[\s\S]*?S\.stale = false[\s\S]*?\n    \},/.test(sidebar));
+    !/async function loadFresh\(\)[\s\S]*?S\.stale = false[\s\S]*?\n  \}/.test(sidebar));
+  t.ok('覚えていた場所は、今のワークスペースの一覧にあるかも見てから開き直す（bots.get・channels.get・routines.get は絞らない）',
+    /return inCurrentWorkspace\(view\);/.test(sidebar) && /if \(view\?\.kind === 'routine'\) return Boolean\(getRoutineStore\(host, at\)\.get\(view\.id\)\);/.test(sidebar));
   const side = read('web/side.mjs');
   t.ok('脇は置き場所の木だけ。待ち専用の区画は作らない', /buildPlaces\(wanted\)/.test(side) && /buildHomeStatuses/.test(side) && !/bot-waits|last\.order/.test(side));
   t.ok('bot の会話の印: 一覧が無くても会話の題からチャンネル名を取り、id は出さない', /botTitleParts\(s\)\.channel/.test(side) && !/s\.bot\.channelId \?\? |#\$\{s\.bot\.channelId/.test(side));
