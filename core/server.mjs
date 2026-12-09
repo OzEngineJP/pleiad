@@ -4617,6 +4617,8 @@ async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCO
   if (OPERATION_ACCESS_PREFS.has(key)) applyOperationAccess(prefs);
   // この PC の通知（設定 › 通知）の材料も配り直す
   if (key === NOTIFY_PREF && !quiet) await notifyChanged();
+  // Codex の実行ファイル: 書いたら保留を置き、走っている会話が無ければ切り替える（設定の一覧・画面の選択のどちらからでも同じ）
+  if (key === 'codexCliPath') await planCodexCliSwitch(value);
   return prefs;
 }
 
@@ -4683,8 +4685,15 @@ function prefsSaved(prefs, { quiet = false } = {}) {
 // 走っている Codex の会話がある間は切り替えを保留し、終わったところで共有の app-server を止めて、次の利用で新しい実行ファイルを起こす
 const codexCli = { pending: null, switching: null };
 
+/** 実行ファイルの選択（cliSelection）を持つバックエンド。どのエージェントかは core/backends/ 側だけが知る */
+function cliSelectionBackend() {
+  return listBackends().find((backend) => backend?.cliSelection) ?? null;
+}
+
 function runningCodexConversations() {
-  return [...runtime.turns.entries()].filter(([, turn]) => turn.backend?.id === 'codex' || turn.info?.backend === 'codex').map(([id]) => id);
+  const backendId = cliSelectionBackend()?.id;
+  if (!backendId) return [];
+  return [...runtime.turns.entries()].filter(([, turn]) => turn.backend?.id === backendId || turn.info?.backend === backendId).map(([id]) => id);
 }
 
 function publicCodexExecutable(row) {
@@ -4733,7 +4742,7 @@ function applyCodexCliSwitch() {
   const work = (async () => {
     await emitCodexCliStatus().catch(() => {});
     try {
-      await getBackend('codex')?.restartExecutable?.();
+      await cliSelectionBackend()?.restartExecutable?.();
     } finally {
       codexCli.pending = null;
       codexCli.switching = null;
@@ -4754,17 +4763,19 @@ async function codexCliSelect({ path: input = null } = {}) {
   const current = await codexCliStatus();
   if (!current.selectable) throw new Error(t('codexCli.envOverride'));
   const chosen = typeof input === 'string' && input.trim() ? input.trim() : null;
-  let desired = null;
-  if (chosen) {
-    const probed = probeCodexExecutable(chosen);
-    if (!probed.exists) throw new Error(t('codexCli.missing'));
-    desired = probed.path;
-  }
-  await savePref('codexCliPath', desired, 'codex');
-  codexCli.pending = { path: desired, automatic: !desired };
+  // 検査（probe）と保存は設定の一覧（core/ops/settings.mjs の codexCliPath）と同じ道を通る。書いた後の保留・切り替えは savePref が進める
+  const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local: true }, 'settings.set', { key: 'codexCliPath', value: chosen }, opsDeps(locale.lang));
+  if (!r.ok) throw new Error(r.error);
+  return codexCliStatus();
+}
+
+/** codexCliPath を書いた後の副作用（savePref から呼ぶ）: 保留を置き、走っている会話が無ければすぐ切り替える */
+async function planCodexCliSwitch(desired) {
+  if (!cliSelectionBackend()) return;
+  const value = typeof desired === 'string' && desired.trim() ? desired.trim() : null;
+  codexCli.pending = { path: value, automatic: !value };
   if (!runningCodexConversations().length) await applyCodexCliSwitch();
   else await emitCodexCliStatus().catch(() => {});
-  return codexCliStatus();
 }
 
 async function codexCliSwitchNow() {
@@ -8866,6 +8877,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       changePlyInstructions: (action) => changeHostInstructions(plyInstructionsCache, accountInstructionsCache, action, currentLocale()),
       // フォルダーの範囲のキー（本体のリポジトリへまとめたパス。新しい会話の既定を引くときと同じ）
       folderKey: (folder) => repoDefaultKey(folder),
+      // 実行ファイルの選択を持つバックエンドの probe（設定 codexCliPath の検査。core/backends/ 側の知識）
+      cliSelectionProbe: () => cliSelectionBackend()?.cliSelection?.probe ?? null,
       // サインイン時の起動（OS の登録。main に頼む。core/login-item.mjs）
       loginItem: { get: () => loginItem.get() },
     },

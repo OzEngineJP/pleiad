@@ -84,7 +84,11 @@
     "pageEnv": "ui-internal",
     "pageOpen": "ui-internal",
     "pageResolve": "ui-internal",
-    "pageWatch": "ui-internal"
+    "pageWatch": "ui-internal",
+    "codexCliStatus": "ui-internal",
+    "codexCliProbe": "ui-internal",
+    "codexCliSelect": "ui-internal",
+    "codexCliSwitchNow": "ui-internal"
   },
   "todoMax": 0,
   "setPrefAllowed": 2
