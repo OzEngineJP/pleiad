@@ -4098,6 +4098,10 @@ async function isExistingDirectory(dirPath) {
   try { return await Promise.race([stat, timeout]); } finally { clearTimeout(timer); }
 }
 
+// 一覧の行に載せる自動圧縮の予約時刻（中身は下の saveCompactionSchedule・restoreCompactionSchedule が入れる）。
+// 一覧の組み立て（compose）が読むので、sessionView より前に宣言する。起動の途中（後ろの top-level await の間）に
+// 通知などから一覧が作られると、後ろで宣言していたときは一時的な死角（TDZ）で例外になっていた（tests/unit/server-boot-order.mjs）
+let savedCompactionTimes = new Map();
 const sessionView = createSessionList({
   backends: listBackends(),
   backendOf: sessionBackend,
@@ -12998,7 +13002,6 @@ const COMPACTION_SCHEDULE_FILE = path.join(store.dataDir, 'compaction-schedule.j
 // 見えている予約をファイルに写す。同じティック内の連続変更は 1 回にまとめ、書き込みは順に行う
 let compactionSaveTimer = null;
 let compactionSaveChain = Promise.resolve();
-let savedCompactionTimes = new Map();
 function saveCompactionSchedule() {
   if (compactionSaveTimer) return;
   compactionSaveTimer = setTimeout(() => {
