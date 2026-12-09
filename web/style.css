@@ -2068,6 +2068,12 @@ main.dropping #log{background:var(--surface-1)}
 #workBody{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 18px 18px 8px;display:flex;flex-direction:column;gap:8px}
 #workBody>*{flex:0 0 auto}
 #workBody>.work-head,#workBody>pre,#workBody>.work-location{margin-left:14px}
+/* 裏のコマンドの詳細（WorkCommandDetail）。題の行のすぐ下から、状態の 1 行（見出しの補足と同じ弱い字）と、
+   残りの幅と高さいっぱいの端末を並べる。端末の見た目はチャットのカードと同じ .tc-term で、長い出力は端末の中だけを巻く */
+#workBody>.work-command-presentation{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:6px;margin-left:14px}
+.work-command-meta{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;font-size:var(--fs-xs);color:var(--ink-weak);min-width:0}
+.work-command-presentation>.tc-term{flex:1 1 auto;min-height:120px;max-height:none}
+.work-command-presentation>.work-head{flex:none;margin-top:0}
 /* 詳細の会話はメインパネルの筋と同じ部品。筋は高さに追従する 1 本の線（枝は無い） */
 .bg-thread{max-width:none}
 .bg-thread .spine line{stroke:var(--line);stroke-width:var(--hair)}
