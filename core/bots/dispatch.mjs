@@ -384,7 +384,9 @@ ${text}`;
     const addressed = triggers.some((p) => !heardIds.has(p.id));
     const suggestionRequest = nextActionRequest(items, posts, channel, sb?.botId);
     const attachments = triggers.flatMap((p) => Array.isArray(p.attachments) ? p.attachments.map((a) => ({ ...a })) : []);
-    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'), triggers, attachments, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
+    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'),
+      // 人が書いた投稿の本文だけ（関係する記憶を引く手掛かり。bot の発言・心拍の理由は含めない）
+      humanText: triggers.filter((p) => p.author?.kind === 'human').map((p) => p.text ?? '').join('\n'), triggers, attachments, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
   }
 
   // ------------------------------------------------------------ 起こす
@@ -1154,7 +1156,7 @@ ${text}`;
     if (!release) { deferForUpdate(sessionId, seen); return; }
     try {
       await inbox.mark(ids, 'delivering');
-      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, cursor: built.cursor, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
+      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
       // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける
@@ -1446,7 +1448,8 @@ ${text}`;
         // 作業場所は会話の cwd（このターンの cwd。無ければ保存済みの会話の cwd）。無い会話は「この作業場所で」の記憶を受けない
         let cwd = turn.info?.cwd ?? null;
         if (!cwd) { try { cwd = (await host.store.get(sessionId))?.cwd ?? null; } catch { /* 読めなければ作業場所なし */ } }
-        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale });
+        // 人の発言（チャンネルの人の投稿。会話の画面から人が書いたターンは、その本文）に関係する記憶を 3 件まで足す
+        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale, text: pre?.humanText ?? '' });
         rec.tail = tail;
         notes = tail.notes ?? [];
       } catch (e) { log('could not build the turn tail:', errText(e)); }

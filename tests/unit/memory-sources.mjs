@@ -279,7 +279,7 @@ export default async function (t) {
     t.ok('S-1(e): 人の行を AI が書き換えると、by は書き換えた AI・origBy は元の人（log.jsonl の記録にも両方残る）', viaBot.by.botId === OTHER && viaBot.origBy.kind === 'human'
       && (() => { const r = svc.store.recordsSince(0).findLast((x) => x.id === line && x.op === 'edit'); return r.by.botId === OTHER && r.origBy.kind === 'human'; })());
     const manySourceEntry = await svc.write({ layer: BOT, text: '出どころを多く持つ記憶', sources: g }, owl, ctx);
-    const extraOldSources = Array.from({ length: 11 }, () => ({ ...manySourceEntry.sources[0] }));
+    const extraOldSources = Array.from({ length: 11 }, (_, i) => ({ ...manySourceEntry.sources[0], quote: `${manySourceEntry.sources[0].quote}（${i + 1}）` })); // 同じ引用は store.edit が重ねないので、引用を変えて 12 件にする
     await svc.store.edit({ id: manySourceEntry.id, sources: extraOldSources, by: owl });
     const savedSourcesBeforeEdit = svc.store.get(manySourceEntry.id).sources;
     const manySourceEdit = await svc.edit({ id: manySourceEntry.id, text: '出どころを多く持つ記憶を直した', sources: neutral }, owl, ctx);
@@ -288,6 +288,37 @@ export default async function (t) {
       && manySourceEdit.sources.at(-1).quote === Q_NEUTRAL);
     t.ok('実在しない発言の引用は edit でも引き続き拒否する', await code(() => svc.edit({ id: manySourceEntry.id, text: '一致しない引用で直す', sources: [post('p_neutral01', '実際には書かれていない引用です')] }, owl, ctx)) === 'MEMORY_SOURCE:quote');
     svc.stop();
+
+    // ---- 事実と置き場所（use = fact）だけは、AI 自身の発言（自分の投稿）を出どころに書ける。ふるまいの決まりは承認なしで毎回渡るので、人の発言が要る
+    const svcF = createMemoryService({ dataDir: path.join(data, 'fact'), channels });
+    await svcF.start();
+    const ownPost = [post('p_bot0001', Q_BOT)];
+    const factText = 'ローンチ動画はスレッド A で作った。置き場所は共有ドライブの Pleiad フォルダー';
+    const factWritten = await svcF.write({ layer: BOT, text: factText, use: 'fact', sources: ownPost }, owl, ctx);
+    t.ok('事実と置き場所（fact）は、bot 自身の投稿だけを出どころに書ける', factWritten.use === 'fact' && factWritten.by.botId === BOT && factWritten.sources.length === 1 && factWritten.sources[0].postId === 'p_bot0001');
+    t.ok('自分の発言だけを根拠にした記憶は、始めに渡す段（always・workspace）には置かれない（人の発言の根拠が無いので standard）',
+      (await svcF.write({ layer: BOT, text: 'レポートの原稿は reports フォルダーにある', use: 'fact', tier: 'always', sources: ownPost }, owl, ctx)).tier === 'standard');
+    t.ok('会話の assistant の発言（自分の発言）も fact の出どころにできる', (await svcF.write({ layer: BOT, text: '分割した PR の一覧は PR 番号の表にまとめた', use: 'fact', sources: [message('a1', 'では PR を小さく分けます')] }, owl, ctx)).use === 'fact');
+    t.ok('ふるまいの決まり（rule・scene・ラベルなし）は、bot の投稿だけを出どころにすると MEMORY_SOURCE:noHuman で断られる',
+      await code(() => svcF.write({ layer: BOT, text: '返事は必ず三行で書く', use: 'rule', sources: ownPost }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
+      && await code(() => svcF.write({ layer: BOT, text: 'この案件は金曜に出さない', use: 'scene', sources: ownPost }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
+      && await code(() => svcF.write({ layer: BOT, text: '返事は必ず四行で書く', sources: ownPost }, owl, ctx)) === 'MEMORY_SOURCE:noHuman');
+    t.ok('fact でも出どころが無い・taint のある投稿・実物に無い引用は断られる（自分の発言が要る）',
+      await code(() => svcF.write({ layer: BOT, text: '資料はどこかにある', use: 'fact', sources: [] }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
+      && await code(() => svcF.write({ layer: BOT, text: '外から来た文の置き場所', use: 'fact', sources: [post('p_tainted', Q_TAINT)] }, owl, ctx)) === 'MEMORY_SOURCE:tainted'
+      && await code(() => svcF.write({ layer: BOT, text: '作っていないものの置き場所', use: 'fact', sources: [post('p_bot0001', '投稿に書いていない引用です')] }, owl, ctx)) === 'MEMORY_SOURCE:quote');
+    t.ok('fact は置き場所を URL・パスで書ける。認証情報・鍵つきの URL は断る。fact 以外の URL は今までどおり断る',
+      (await svcF.write({ layer: BOT, text: '動画の置き場所は https://drive.example.com/folders/pleiad-launch', use: 'fact', sources: ownPost }, owl, ctx)).use === 'fact'
+      && await code(() => svcF.write({ layer: BOT, text: '台帳は https://example.com/sheet?token=abc123 にある', use: 'fact', sources: ownPost }, owl, ctx)) === 'MEMORY_REJECTED:url'
+      && await code(() => svcF.write({ layer: BOT, text: '管理画面は https://admin:secret@example.com/ にある', use: 'fact', sources: ownPost }, owl, ctx)) === 'MEMORY_REJECTED:url'
+      && await code(() => svcF.write({ layer: BOT, text: '資料は https://example.com/spec にある', use: 'rule', sources: [post('p_human01', Q_FRI)] }, owl, ctx)) === 'MEMORY_REJECTED:url');
+    t.ok('自分の発言だけを根拠にした fact を、人の発言の根拠なしにふるまいの決まり・始めに渡す段へ付け替えることはできない（抜け道を塞ぐ）',
+      await code(() => svcF.edit({ id: factWritten.id, use: 'rule' }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
+      && await code(() => svcF.edit({ id: factWritten.id, tier: 'always' }, owl, ctx)) === 'MEMORY_SOURCE:noHuman'
+      && (await svcF.edit({ id: factWritten.id, use: 'fact', org: 'bot' }, owl, ctx)).org === 'bot');
+    t.ok('人の発言を足して本文を直すなら、ふるまいの決まりに付け替えられる',
+      (await svcF.edit({ id: factWritten.id, text: 'デプロイは金曜に出さない（週末に直せない）', use: 'rule', sources: [post('p_human01', Q_FRI)] }, owl, ctx)).use === 'rule');
+    svcF.stop();
 
     // ops: 人が書いた行の本文を AI が書き換えるのは承認（guarded）
     const svc2 = createMemoryService({ dataDir: path.join(data3, 'ops'), channels });

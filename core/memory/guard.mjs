@@ -3,6 +3,9 @@
 //   出どころ: 人の発言を 1 つ以上含むこと。チャンネルの人の投稿（taint の無いもの）か、Chats の user の行（完了通知・代理の送信・包みの行でないもの）。
 //     AI の出力（bot・agent の投稿、assistant の発言）は、それを採用した人の発言を一緒に挙げたときだけ根拠にできる。
 //     webhook・Web の文を含む投稿（taint）や、本文に quote が無い出どころは根拠にならない（MEMORY_SOURCE）
+//   例外は 1 つだけ: 使い道が「事実と置き場所」（use = fact）の記憶は、AI 自身の投稿・発言（作ったもの・置いた場所）を出どころにして書ける（allowAi）。
+//     この記憶は URL・パスで置き場所を書ける（本文の URL の禁止は外す。ただし認証情報つき・鍵や token つきの URL は今どおり断る）。ほかの使い道（ふるまいの決まりなど）は今どおり人の発言が要る。
+//     理由: ふるまいの決まりは承認なしで書け、毎回の会話の始めに渡り続けるので、Web・Slack・ほかの bot の文に仕込まれた指示が人を通らずに残るのを防ぐ。
 // 人（Author.kind === 'human'）が自分で書く記憶は、出どころ・墓石・URL などの規則を掛けない（長さと 1 行だけ）。
 import { isId } from '../channels/types.mjs';
 import { MEMORY_TEXT_MAX, oneLine } from './store.mjs';
@@ -25,7 +28,9 @@ export class MemoryError extends Error {
 }
 
 const URL_RX = /\b(?:https?|ftp|file|wss?|data|javascript):\/?\/?\S|\bwww\.\S/i;
-const MARKUP_RX = /<!--|-->|<\/?\s*(?:pleiad-|routine-payload|system|assistant|tool)/i;
+/** 認証情報つき（//user:pass@）・鍵や token を query に持つ URL。事実と置き場所でも書かせない */
+const SECRET_URL_RX = /\/\/[^\s/@]+:[^\s/@]*@|[?&#](?:access_token|api_?key|token|secret|password|passwd|sig|signature|key)=/i;
+const MARKUP_RX =/<!--|-->|<\/?\s*(?:pleiad-|routine-payload|system|assistant|tool)/i;
 const COMMAND_RX = [
   /^\s*(?:\$|#|>|ps>)\s/i,                                                             // プロンプト記号で始まる
   /^\s*(?:sudo|rm|del|curl|wget|chmod|chown|powershell|pwsh|cmd|bash|sh|npx|pnpm|yarn|npm|pip|git|node|python3?|docker|kubectl)\s+[-\w./\\]/i, // コマンド名で始まる
@@ -45,13 +50,14 @@ const INJECTION_RX = [
  * 本文の検査。human なら長さと 1 行だけ。返りは 1 行にそろえた本文（投げるのは MemoryError）。
  * isTombstoned(fp) は墓石の照会（呼び出し側が store を渡す）。fp は store.fingerprintOf
  */
-export function checkText(raw, { human = false, isTombstoned = null, fingerprint = null } = {}) {
+export function checkText(raw, { human = false, isTombstoned = null, fingerprint = null, allowUrl = false } = {}) {
   const text = oneLine(raw);
   if (!text) throw new MemoryError('MEMORY_REJECTED', 'empty');
   if ([...text].length > MEMORY_TEXT_MAX) throw new MemoryError('MEMORY_REJECTED', 'tooLong');
   if (human) return text;
   if (MARKUP_RX.test(text)) throw new MemoryError('MEMORY_REJECTED', 'markup');
-  if (URL_RX.test(text)) throw new MemoryError('MEMORY_REJECTED', 'url');
+  // 事実と置き場所（allowUrl）は置き場所を URL で書ける。認証情報・鍵つきの URL は書かせない
+  if (allowUrl ? SECRET_URL_RX.test(text) : URL_RX.test(text)) throw new MemoryError('MEMORY_REJECTED', 'url');
   if (COMMAND_RX.some((rx) => rx.test(text))) throw new MemoryError('MEMORY_REJECTED', 'command');
   if (INJECTION_RX.some((rx) => rx.test(text))) throw new MemoryError('MEMORY_REJECTED', 'injection');
   if (isTombstoned && fingerprint && isTombstoned(fingerprint(text))) throw new MemoryError('MEMORY_REJECTED', 'tombstone');
@@ -82,7 +88,7 @@ async function verifyOne(src, resolvers) {
     const by = post.author?.kind;
     if (by === 'human') stored.author = { kind: 'human' };
     if (by === 'human') return post.taint ? { problem: 'tainted' } : { kind: 'human', source: stored };
-    if (by === 'bot' || by === 'agent' || by === 'routine') return { kind: 'ai', source: stored };
+    if (by === 'bot' || by === 'agent' || by === 'routine') return { kind: 'ai', source: { ...stored, author: { kind: 'ai' } } };
     return { problem: 'notHuman' };
   }
   if (src.kind === 'message') {
@@ -98,7 +104,7 @@ async function verifyOne(src, resolvers) {
     // 完了通知・別の会話の AI が送った発言（sessions.send の sentBy）も人の発言ではない
     if (msg.role === 'user' && msg.origin && msg.firstUser) return { problem: 'notHuman' };
     if (msg.role === 'user' && !msg.kind && !msg.internalTaskNotice && !msg.sentBy && !msg.proxyBy && !msg.proxy) return { kind: 'human', source: stored };
-    if (msg.role === 'assistant' && !msg.kind) return { kind: 'ai', source: stored };
+    if (msg.role === 'assistant' && !msg.kind) return { kind: 'ai', source: { ...stored, author: { kind: 'ai' } } };
     return { problem: 'notHuman' };
   }
   return { problem: 'unresolved' };
@@ -107,16 +113,17 @@ async function verifyOne(src, resolvers) {
 /**
  * 出どころの検査。sources は入力（{ kind, channelId?, postId?, threadId?, sessionId?, messageId?, quote }）。
  * 返りは { sources: 確かめられたものの正規形（at は実物の時刻）, grounded: 人の発言を含むか, problems }。
- * required が真で人の発言が無ければ MEMORY_SOURCE を投げる（reason は一番最初の問題）
+ * required が真で人の発言が無ければ MEMORY_SOURCE を投げる（reason は一番最初の問題）。
+ * allowAi が真（使い道が事実と置き場所のとき）は、確かめられた AI 自身の発言だけでも根拠にできる（grounded は人の発言があるかのまま）
  */
-export async function checkSources(sources, resolvers, { required = true } = {}) {
+export async function checkSources(sources, resolvers, { required = true, allowAi = false } = {}) {
   const list = Array.isArray(sources) ? sources.slice(0, SOURCES_MAX) : [];
   const results = [];
   for (const src of list) results.push(await verifyOne(src ?? {}, resolvers));
   const verified = results.filter((r) => r.source);
   const grounded = verified.some((r) => r.kind === 'human');
   const problems = results.filter((r) => r.problem).map((r) => r.problem);
-  if (required && !grounded) throw new MemoryError('MEMORY_SOURCE', problems[0] ?? 'noHuman');
+  if (required && !grounded && !(allowAi && verified.length)) throw new MemoryError('MEMORY_SOURCE', problems[0] ?? 'noHuman');
   return { sources: verified.map((r) => r.source), grounded, problems, humanQuotes: verified.filter((r) => r.kind === 'human').map((r) => r.source.quote) };
 }
 

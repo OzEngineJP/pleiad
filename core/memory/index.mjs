@@ -5,7 +5,7 @@
 //
 // createMemoryIndex({ file, loadSqlite, log }) → {
 //   sync(entries, hash)                          … 正本の写しを渡す。hash が前と違えば索引を作り直す（sqlite を使うときだけ重い）
-//   search({ query, layers?, limit, accept? })            … 語を AND で（3 文字未満の語は LIKE）。MemoryEntry[]（順位順）
+//   search({ query, layers?, limit, accept? })            … どれかの語に当たれば返し、当たった語の多い順（3 文字未満の語は LIKE）。MemoryEntry[]（順位順）
 //   related({ text, layers?, exclude?, limit, accept? })  … 文章に関係する記憶（スレッドの作業場所の候補など）。{ entry, score }[]
 //     accept(entry) … 呼び出し側の絞り込み（保存だけ・ほかの作業場所の記憶を外す）。順位づけと件数の上限の前に外すので、外した分で件数が減らない
 //   mode(): 'sqlite' | 'scan' | 'unknown'        … 今どちらの道か（テスト・診断用）
@@ -58,7 +58,10 @@ const hayOf = (entry) => ({ text: fold(entry.text), why: fold(entry.why ?? '') }
 const occurrences = (hay, term) => { let n = 0; for (let i = hay.indexOf(term); i >= 0 && n < 5; i = hay.indexOf(term, i + term.length)) n++; return n; };
 const byRecency = (a, b) => (b.updatedAt - a.updatedAt) || (b.at - a.at) || (a.id < b.id ? -1 : 1);
 
-/** AND 検索の最後の絞り込みと順位。全部の語を含むものだけ。本文での一致を理由での一致より重く */
+/** 1 語に当たったときの基本点。当たった語の数が多いものを、出現回数の多さより先に並べる（出現回数の点は 1 語で最大 5 × 3 + 5 = 20 点） */
+const TERM_HIT_SCORE = 100;
+
+/** 検索の最後の絞り込みと順位。どれかの語に当たれば返し、当たった語が多いものを先に、同じなら本文での一致を理由での一致より重く */
 export function rankSearch(entries, terms) {
   if (!terms.length) return [];
   return entries.map((entry) => {
@@ -66,10 +69,9 @@ export function rankSearch(entries, terms) {
     let score = 0;
     for (const t of terms) {
       const inText = occurrences(hay.text, t), inWhy = occurrences(hay.why, t);
-      if (!inText && !inWhy) return null;
-      score += inText * 3 + inWhy;
+      if (inText || inWhy) score += TERM_HIT_SCORE + inText * 3 + inWhy;
     }
-    return { entry, score };
+    return score ? { entry, score } : null;
   }).filter(Boolean).sort((a, b) => (b.score - a.score) || byRecency(a.entry, b.entry));
 }
 
@@ -149,13 +151,16 @@ export function createMemoryIndex({ file, loadSqlite = defaultLoadSqlite, log = 
   function candidateIds({ match, likes, layers }) {
     if (state !== 'sqlite' || !db) return null;
     try {
-      const where = [];
-      const params = [];
-      if (match) { where.push('mem MATCH ?'); params.push(match); }
-      for (const like of likes) { where.push('(text LIKE ? ESCAPE \'\\\' OR why LIKE ? ESCAPE \'\\\')'); params.push(likePattern(like), likePattern(like)); }
-      if (layers?.length) { where.push(`layer IN (${layers.map(() => '?').join(',')})`); params.push(...layers); }
-      const sql = `SELECT id FROM mem${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`;
-      return new Set(db.prepare(sql).all(...params).map((r) => r.id));
+      // どれかの語に当たれば候補。FTS の MATCH は OR で LIKE と束ねられないので、別々に引いて合わせる
+      const layerWhere = layers?.length ? ` AND layer IN (${layers.map(() => '?').join(',')})` : '';
+      const layerParams = layers?.length ? layers : [];
+      const ids = new Set();
+      if (match) for (const r of db.prepare(`SELECT id FROM mem WHERE mem MATCH ?${layerWhere}`).all(match, ...layerParams)) ids.add(r.id);
+      for (const like of likes) {
+        const sql = `SELECT id FROM mem WHERE (text LIKE ? ESCAPE '\\' OR why LIKE ? ESCAPE '\\')${layerWhere}`;
+        for (const r of db.prepare(sql).all(likePattern(like), likePattern(like), ...layerParams)) ids.add(r.id);
+      }
+      return ids;
     } catch (e) {
       // 実行時に壊れた。次の sync で作り直す（それまで今回は走査で答える）
       log(`memory index: search failed (${e?.message ?? e}); it is rebuilt on the next sync`);
@@ -189,7 +194,7 @@ export function createMemoryIndex({ file, loadSqlite = defaultLoadSqlite, log = 
       await ensureOpen();
       const long = terms.filter((t) => [...t].length >= TRIGRAM);
       const short = terms.filter((t) => [...t].length < TRIGRAM);
-      const ids = candidateIds({ match: long.length ? long.map(ftsPhrase).join(' AND ') : null, likes: short, layers });
+      const ids = candidateIds({ match: long.length ? long.map(ftsPhrase).join(' OR ') : null, likes: short, layers });
       return rankSearch(pick(ids, layers, accept), terms).slice(0, limit).map((r) => r.entry);
     },
 

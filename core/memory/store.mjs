@@ -11,6 +11,8 @@
 //   k（種類）・w（重み 1〜3）・st（状態）は任意（無い行は strength.mjs の既定）。tier（段 always/workspace/archive）・ws（作業場所。
 //   スラッシュ形・末尾なし・500 字まで）も任意で、無い行は未振り分け（公開の欄は tier / workspace）。知らないキーは捨てずに、書き直しでもそのまま残す
 //   （新しい版が足した欄を古い版が読んで書き直しても消さないため。版の印 v1 は変えない）。
+//   使い道のラベルも任意: use（rule/scene/fact/dated）・org（human/bot）・exp（期日 YYYY-MM-DD）・ref（置き場所。issue:/msg:/post:）・scn（場面）。
+//   段・種類には新しい値を足さず、渡し方（段）は use から決める（tierOfUse）。使った時刻は md ではなく DB の memory_state（kind memory.use）に持つ。
 //   人が markdown を直接直したら、次に読むとき（sync）に差分を人の変更として log.jsonl に記録する。
 //
 // log.jsonl の 1 行: { rev, at, op: 'add'|'edit'|'forget'|'unforget', layer, id, text, fp, by, via?, entry? }
@@ -32,6 +34,14 @@ import { newId, isId, isAuthor, authorKey } from '../channels/types.mjs';
 import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 
 export const MEMORY_TEXT_MAX = 300;
+/** 使った時刻の記録（memory_state の kind） */
+const USE_KIND = 'memory.use';
+const USE_SINCE_KIND = 'memory.use-since';
+const USE_SINCE_ID = 'since';
+/** 使った時刻を書き直す最短の間隔（1 時間。検索のたびに DB を書かないため） */
+const USE_WRITE_GAP = 3_600_000;
+/** 出どころ 1 件の同一判定の鍵（発言・投稿の場所と引用） */
+const sourceKey = (s) => JSON.stringify([s?.kind, s?.sessionId, s?.messageId, s?.channelId, s?.postId, s?.quote]);
 
 /** 段。always = いつも渡す・workspace = その作業場所の会話にだけ渡す・archive = 保存だけ。段なし = 未振り分け（従来どおり） */
 export const MEMORY_TIERS = ['always', 'workspace', 'standard', 'archive'];
@@ -56,16 +66,40 @@ const HEADER = (layer) => `<!-- pleiad-memory v1 layer=${layer} -->`;
 // JSON の中の < と > は \u003c \u003e にする（-->  が本文に入っても、行末のコメントを閉じない）
 const metaJson = (value) => JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 
-/** メタの JSON のうち、この版が読むキー。ほかは extraMeta に入れて、書き直しで戻す */
-const META_KEYS = new Set(['id', 'at', 'up', 'by', 'ob', 'why', 'src', 'k', 'w', 'st', 'tier', 'ws']);
+/** 使い道のラベル（使い道の軸）。rule = いつものふるまい・scene = 場面のふるまい・fact = 事実と置き場所・dated = 期限つき。
+ *  無い記憶は今の段だけで扱う（段が正本。古い版でも段だけで動くよう、新しい値は段・種類には足さず、新しいキーで持つ） */
+export const MEMORY_USES = ['rule', 'scene', 'fact', 'dated'];
+export const isUse = (value) => MEMORY_USES.includes(value);
+/** 使い道から渡し方（段）を決める。段が正本で、古い版も段だけで動く。rule → いつも・scene → 作業場所が分かれば workspace・ほかは standard */
+export const tierOfUse = (use, { hasWorkspace = false } = {}) => (use === 'rule' ? 'always' : use === 'scene' && hasWorkspace ? 'workspace' : 'standard');
+/** 話の軸。human = 人の話・bot = bot の話 */
+export const MEMORY_ORGS = ['human', 'bot'];
+export const isOrg = (value) => MEMORY_ORGS.includes(value);
+/** 期日（YYYY-MM-DD。実在する日だけ） */
+export const isExpires = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+export const REF_MAX = 200;
+/** 置き場所の形（Issue・会話の発言・投稿のどれか。任意の URL は入れない） */
+export const isRef = (value) => typeof value === 'string' && value.length <= REF_MAX
+  && /^(issue:[\w.-]+\/[\w.-]+#\d{1,9}|msg:[\w-]+\/[\w-]+|post:[\w-]+\/[\w-]+)$/.test(value);
+export const SCENE_MAX = 200;
+/** 場面の中身（会社・作業の種類。作業場所は workspace に持つ） */
+export const isScene = (value) => typeof value === 'string' && value.length >= 1 && value.length <= SCENE_MAX && !/[\r\n\0]/.test(value);
 
-/** 種類・重み・状態・段・作業場所（どれも任意）。正しくない値は無いものとして読む */
+/** メタの JSON のうち、この版が読むキー。ほかは extraMeta に入れて、書き直しで戻す */
+const META_KEYS = new Set(['id', 'at', 'up', 'by', 'ob', 'why', 'src', 'k', 'w', 'st', 'tier', 'ws', 'use', 'org', 'exp', 'ref', 'scn']);
+
+/** 種類・重み・状態・段・作業場所・使い道・話の軸・期日・置き場所・場面（どれも任意）。正しくない値は無いものとして読む */
 const tagsOf = (value) => ({
   ...(isMemoryKind(value?.kind) ? { kind: value.kind } : {}),
   ...(isWeight(value?.weight) ? { weight: value.weight } : {}),
   ...(isMemoryStatus(value?.status) ? { status: value.status } : {}),
   ...(isTier(value?.tier) ? { tier: value.tier } : {}),
   ...(isWorkspace(value?.workspace) ? { workspace: value.workspace } : {}),
+  ...(isUse(value?.use) ? { use: value.use } : {}),
+  ...(isOrg(value?.org) ? { org: value.org } : {}),
+  ...(isExpires(value?.expires) ? { expires: value.expires } : {}),
+  ...(isRef(value?.ref) ? { ref: value.ref } : {}),
+  ...(isScene(value?.scene) ? { scene: value.scene } : {}),
 });
 
 /** 本文だけから決める id（メタの無い手書きの行用。同じ本文は同じ id なので、読むたびに変わらない） */
@@ -97,7 +131,8 @@ export function parseLayer(markdown, layer) {
       updatedAt: Number.isFinite(meta?.up) ? meta.up : Number.isFinite(meta?.at) ? meta.at : 0,
       by: isAuthor(meta?.by) ? meta.by : { kind: 'human' },
       ...(isAuthor(meta?.ob) ? { origBy: meta.ob } : {}),
-      ...tagsOf({ kind: meta?.k, weight: meta?.w, status: meta?.st, tier: meta?.tier, workspace: meta?.ws }),
+      ...tagsOf({ kind: meta?.k, weight: meta?.w, status: meta?.st, tier: meta?.tier, workspace: meta?.ws,
+        use: meta?.use, org: meta?.org, expires: meta?.exp, ref: meta?.ref, scene: meta?.scn }),
       ...(Object.keys(extra).length ? { extraMeta: extra } : {}),
       hadMeta: Boolean(meta),
     });
@@ -112,6 +147,8 @@ export function renderLayer(layer, entries, title) {
     id: e.id, at: e.at, up: e.updatedAt, by: e.by, ...(e.origBy ? { ob: e.origBy } : {}), ...(e.why ? { why: e.why } : {}), src: e.sources ?? [],
     ...(e.kind ? { k: e.kind } : {}), ...(e.weight ? { w: e.weight } : {}), ...(e.status ? { st: e.status } : {}),
     ...(e.tier ? { tier: e.tier } : {}), ...(e.workspace ? { ws: e.workspace } : {}),
+    ...(e.use ? { use: e.use } : {}), ...(e.org ? { org: e.org } : {}), ...(e.expires ? { exp: e.expires } : {}),
+    ...(e.ref ? { ref: e.ref } : {}), ...(e.scene ? { scn: e.scene } : {}),
   })} -->`);
   return `${HEADER(layer)}\n# ${title}\n\n${lines.join('\n')}${lines.length ? '\n' : ''}`;
 }
@@ -152,6 +189,13 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
   const openJournal = () => {
     if (!handle) { handle = openData(path.dirname(dir)); journal = memoryStateTable(handle.db); }
     return journal;
+  };
+
+  // 使った時刻は md ではなく DB の memory_state（kind memory.use・id = 記憶の id・値 = ms）に 1 件 1 行で持つ（毎回本文を書き換えないため）
+  let uses = null;
+  const useMap = () => {
+    if (!uses) { try { uses = new Map(Object.entries(openJournal().ofKind(USE_KIND)).filter(([, at]) => Number.isFinite(at))); } catch { uses = new Map(); } }
+    return uses;
   };
 
   /** 変更・読み込みを 1 本に並べる */
@@ -306,7 +350,7 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
     get: (id) => { for (const list of cache.values()) { const e = list.find((x) => x.id === id); if (e) return publicEntry(e); } return null; },
     layers: () => [...cache.keys()],
     rev: () => rev,
-    close() { handle?.release(); handle = null; journal = null; ready = false; },
+    close() { handle?.release(); handle = null; journal = null; uses = null; ready = false; },
     // bot 削除では「忘れる」の取り消しも残さない。
     purgeLayer: (layer) => serial(async () => {
       if (!isLayer(layer)) throw new Error('invalid bot memory layer');
@@ -320,6 +364,7 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
         : next.slice(0, -1).map(r => ['memory.log', String(r.rev), r]);
       const purge = next.at(-1);
       changes.push(['memory.log', String(purge.rev), purge], ['memory.log.meta', 'migrated', true]);
+      for (const entry of cache.get(layer) ?? []) { changes.push([USE_KIND, entry.id, undefined]); uses?.delete(entry.id); }
       const legacy = await fs.readFile(logFile).catch(e => { if (e.code !== 'ENOENT') throw e; return null; });
       if (legacy) changes.push(['memory.log.meta', 'legacyHash', crypto.createHash('sha256').update(legacy).digest('hex')]);
       openJournal().save(changes);
@@ -338,13 +383,13 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
     hash: () => crypto.createHash('sha256').update(JSON.stringify([...cache.keys()].sort().map((l) => [l, cache.get(l).map((e) => [e.id, e.text, e.why ?? '', e.updatedAt, e.tier ?? '', e.workspace ?? ''])]))).digest('hex'),
 
     /** 追加。by は発言者、via は書いた会話。entry は id・at 以外が入った形 */
-    add: ({ layer, text, why, sources = [], by, via, unique = false, kind, weight, status, tier, workspace, runId, reason }) => serial(async () => {
+    add: ({ layer, text, why, sources = [], by, via, unique = false, kind, weight, status, tier, workspace, use, org, expires, ref, scene, runId, reason }) => serial(async () => {
       await ensureReady(); await syncNow();
       // 同じ文を同時に 2 回書いても、直列化の中で見れば後の 1 つは弾ける（呼び出し側の事前の検査は直列化の外）
       if (unique && (cache.get(layer) ?? []).some((e) => fingerprintOf(e.text) === fingerprintOf(text))) return { duplicate: true };
       const at = now();
       const entry = { id: newId('memory', at), layer, text: oneLine(text), ...(why ? { why } : {}), sources, at, updatedAt: at, by,
-        ...tagsOf({ kind, weight, status, tier, workspace }), hadMeta: true };
+        ...tagsOf({ kind, weight, status, tier, workspace, use, org, expires, ref, scene }), hadMeta: true };
       const previous = cache.get(layer) ?? [];
       const record = { op: 'add', layer, id: entry.id, text: entry.text, fp: fingerprintOf(entry.text), by, ...(via ? { via } : {}),
         ...(runId ? { runId, reason, after: keptEntry(entry) } : {}) };
@@ -357,7 +402,7 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
 
     /** 本文・理由・出どころ・種類・重み・状態・段・作業場所を直す。種類・重み・状態・段・作業場所は null で外す（undefined は触らない）。
      *  段・作業場所だけの直し（振り分け）は updatedAt を進めない（記憶の強さ・並び・「直した」の表示を、振り分けで動かさないため）。無い id は null */
-    edit: ({ id, text, why, sources, by, via, kind, weight, status, tier, workspace, migration, reason, runId, ifCurrent }) => serial(async () => {
+    edit: ({ id, text, why, sources, by, via, kind, weight, status, tier, workspace, use, org, expires, ref, scene, migration, reason, runId, ifCurrent }) => serial(async () => {
       await ensureReady(); await syncNow();
       for (const [layer, list] of cache) {
         const i = list.findIndex((e) => e.id === id);
@@ -367,15 +412,19 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
         // by は今の本文を書いた者なので、本文が変わるときだけ替える（理由・種類・重みだけの直しや同じ本文の直しで、
         // AI が人の行を自分の行にしてしまわないため。そうすると次から承認なしで本文を書き換えられる）。直した者は log.jsonl の by に残る
         const textChanged = text !== undefined && oneLine(text) !== old.text;
-        const placementOnly = [text, why, sources, kind, weight, status].every((v) => v === undefined) && (tier !== undefined || workspace !== undefined);
+        // 段・作業場所・使い道などのラベルだけの直しは「付け直し」で、updatedAt を進めない
+        const placementOnly = [text, why, sources, kind, weight, status].every((v) => v === undefined)
+          && [tier, workspace, use, org, expires, ref, scene].some((v) => v !== undefined);
         const entry = {
           ...old,
           ...(text !== undefined ? { text: oneLine(text) } : {}),
           ...(why !== undefined ? (why ? { why } : { why: undefined }) : {}),
-          sources: sources ? [...old.sources, ...sources] : old.sources,
+          // 足す出どころのうち、すでにある同じ発言・投稿（同じ引用）は重ねない（見直しが保存済みの出どころを出し直しても増えない）
+          sources: sources ? [...old.sources, ...sources.filter((s) => !old.sources.some((o) => sourceKey(o) === sourceKey(s)))] : old.sources,
           updatedAt: placementOnly ? old.updatedAt : now(), by: textChanged ? by : old.by,
         };
-        for (const [key, value] of [['kind', kind], ['weight', weight], ['status', status], ['tier', tier], ['workspace', workspace]]) {
+        for (const [key, value] of [['kind', kind], ['weight', weight], ['status', status], ['tier', tier], ['workspace', workspace],
+          ['use', use], ['org', org], ['expires', expires], ['ref', ref], ['scene', scene]]) {
           if (value === null) delete entry[key];
           else if (value !== undefined) Object.assign(entry, tagsOf({ [key]: value }));
         }
@@ -476,8 +525,8 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
       return null;
     },
 
-    /** 忘れる（墓石を残す）。無い id は null */
-    forget: ({ id, by, via }) => serial(async () => {
+    /** 忘れる（墓石を残す）。無い id は null。tombstone: false は夜の整理の自動の消去用（墓石を残さない。記録の entry は残すので unforget では戻せる）。使った時刻の記録も消す */
+    forget: ({ id, by, via, tombstone = true, reason }) => serial(async () => {
       await ensureReady(); await syncNow();
       for (const [layer, list] of cache) {
         const old = list.find((e) => e.id === id);
@@ -485,11 +534,39 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
         cache.set(layer, list.filter((e) => e !== old));
         await writeLayer(layer);
         const fp = fingerprintOf(old.text);
-        const rec = await appendLog({ op: 'forget', layer, id, text: old.text, fp, by, ...(via ? { via } : {}), entry: keptEntry(old) });
-        return { entry: publicEntry(old), rev: rec.rev, fp };
+        const rec = await appendLog({ op: 'forget', layer, id, text: old.text, ...(tombstone ? { fp } : {}), by, ...(via ? { via } : {}), ...(reason ? { reason } : {}), entry: keptEntry(old) });
+        uses?.delete(id);
+        try { openJournal().save([[USE_KIND, id, undefined]]); } catch { /* 使った時刻の記録は無くても困らない */ }
+        return { entry: publicEntry(old), rev: rec.rev, fp: tombstone ? fp : null };
       }
       return null;
     }),
+
+    /** 使った時刻（検索で返した・関係する記憶として渡した）を残す。ms。USE_WRITE_GAP 以内の重ねての記録は書かない。書いた id の配列を返す */
+    markUsed(ids, at = now()) {
+      const map = useMap();
+      const changes = [];
+      for (const id of new Set(ids)) {
+        if (typeof id !== 'string' || !known.has(id)) continue;
+        if (at - (map.get(id) ?? 0) < USE_WRITE_GAP) continue;
+        map.set(id, at);
+        changes.push([USE_KIND, id, at]);
+      }
+      if (changes.length) { try { openJournal().save(changes); } catch { for (const [, id] of changes) map.delete(id); return []; } }
+      return changes.map(([, id]) => id);
+    },
+    /** 使った時刻の一覧（id → ms）。記録の無い記憶は含まれない */
+    usedAt: () => new Map(useMap()),
+    /** 使った時刻を数え始めた時刻（初めて聞かれたときに 1 行だけ残す）。それ以前の「使われていない」は数えない（導入前から使われていた記憶を、導入直後に消さないため） */
+    usedSince(at = now()) {
+      try {
+        const table = openJournal();
+        const saved = table.get(USE_SINCE_KIND, USE_SINCE_ID);
+        if (Number.isFinite(saved)) return saved;
+        table.save([[USE_SINCE_KIND, USE_SINCE_ID, at]]);
+      } catch { /* 残せなければ今を返す（消すのは次に聞かれたときまで先へ延びる） */ }
+      return at;
+    },
 
     /** 忘れたものを戻す（人の操作の取り消しとして記録）。墓石も外す。戻せるもの（最後の操作が forget）が無ければ null */
     unforget: ({ id, by, via }) => serial(async () => {

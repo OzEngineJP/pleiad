@@ -37,7 +37,10 @@
 //   archiveLegacyPromises(): Promise<string[]>・placements(migration): Promise<{ id, from, to }[]>
 //       … 前者は上の約束の移行を今すぐもう一度行う（何度でも同じ。振り分けの最初に呼ぶ）。後者は一括移行が変えた段・作業場所の前後（取り消しの材料）
 //   rev(): number                                                 … log.jsonl の最後の rev
-//   turnContext({ bot, session, sessionId?, channelId?, cwd?, now?, locale? }):   … bot の会話だけに渡す（ふつうの会話には記憶を渡さない）
+//   使い道などのラベル（write・edit の use / org / expires / ref / scene。store.mjs）… 渡し方（段）は use から決める（段が正本）。edit は null で外せる。ラベルだけの直しは updatedAt を進めない
+//   forgetAuto({ ids, reason }) / forgettable({ layers }) … 夜の整理の自動の消去（墓石を残さない）と、その対象（期日を過ぎた・弱くなって 1 か月使われない）
+//   list・search の各行は strength・faded に加え、lastUsedAt（検索・関係する記憶で使った時刻。DB の memory.use）と handedAtStart（会話の始めに渡すか）を持つ
+//   turnContext({ bot, session, sessionId?, channelId?, cwd?, text?, now?, locale? }):   … bot の会話だけに渡す（ふつうの会話には記憶を渡さない）。text は人の発言で、あれば関係する記憶を 3 件まで足す
 //       Promise<{ notes: string[], memRev: number, delivered: string[], snapshotDue: boolean, omitted?: { untiered, always, workspace } }>
 //       … bot は Bot（id）、session は sidecar の SessionBot（memRev・snapshotDue・delivered）。notes は memoryCoreEnvelope（snapshotDue のときだけ）と
 //         turnContextEnvelope（毎ターン）の並び。返りの memRev・delivered・snapshotDue を dispatch が sidecar に書き戻す。dispatch.turnExtras がこれを返す
@@ -47,11 +50,11 @@
 import path from 'node:path';
 import { agentT } from '../i18n.mjs';
 import { canonicalWorkspace, slashPath } from '../git-root.mjs';
-import { createMemoryStore, fingerprintOf, isLayer, isTier, isWorkspace, oneLine } from './store.mjs';
+import { createMemoryStore, fingerprintOf, isLayer, isTier, isWorkspace, oneLine, isUse, isOrg, isExpires, isRef, isScene, tierOfUse } from './store.mjs';
 import { createMemoryIndex } from './index.mjs';
 import { MemoryError, checkText, checkSources, sourceResolvers, capWeight } from './guard.mjs';
-import { strengthOf, FADED_BELOW } from './strength.mjs';
-import { foldDelta, pickTieredCore, coreFitCounts, coreSnapshot, turnContext as turnContextText, sameWorkspace, fitEntries, SEARCH_MAX, SEARCH_TOTAL_TOKENS } from './tail.mjs';
+import { strengthOf, isFaded, isForgettable, FADED_BELOW } from './strength.mjs';
+import { foldDelta, pickTieredCore, coreFitCounts, coreSnapshot, turnContext as turnContextText, sameWorkspace, fitEntries, SEARCH_MAX, SEARCH_TOTAL_TOKENS, RELATED_MAX } from './tail.mjs';
 
 export { MemoryError };
 
@@ -65,10 +68,27 @@ const IMPORTANCE_REVERT_MIGRATION = 'memory-importance-revert';
 /** 保存だけの記憶か（会話・検索・夜の整理の AI へ渡さない。一覧には出る） */
 const archived = (entry) => entry?.tier === 'archive';
 
-/** 外へ出す行に今の強さを付ける（保存はしない。小数 2 桁） */
-const withStrength = (entry, at) => {
-  const strength = strengthOf(entry, at);
-  return { ...entry, strength: Math.round(strength * 100) / 100, faded: strength < FADED_BELOW };
+/** 今日の日付（UTC。期日 expires と比べる） */
+const dayOf = (at) => new Date(at).toISOString().slice(0, 10);
+/** 期日を過ぎているか（期日の当日は過ぎていない） */
+const pastDue = (entry, at) => Boolean(entry.expires) && entry.expires < dayOf(at);
+
+/** 外へ出す行に今の強さ・使った時刻・会話の始めに渡すか（handedAtStart）を付ける（保存はしない。強さは小数 2 桁）。used は store.usedAt()（id → ms） */
+const withStrength = (entry, at, used = new Map()) => {
+  const lastUsedAt = used.get(entry.id) ?? null;
+  const strength = strengthOf(entry, at, { recalledAt: lastUsedAt ?? 0 });
+  const faded = strength < FADED_BELOW;
+  const handedAtStart = !faded && !archived(entry) && entry.kind !== 'promise' && (entry.tier === 'always' || entry.tier === 'workspace');
+  return { ...entry, strength: Math.round(strength * 100) / 100, faded, handedAtStart, lastUsedAt };
+};
+
+/** 関係する記憶として渡してよいか（始めに渡す記憶・保存だけ・約束・薄れたもの・期日を過ぎたものは外す。仕様・出来事の記憶が毎ターン入らないよう、使い道が決まった事実・場面のふるまいと、まだ見直していない段なしの記憶だけ） */
+const relatable = (here, at, used) => (entry) => {
+  if (archived(entry) || entry.kind === 'promise' || pastDue(entry, at)) return false;
+  if (isFaded(entry, at, { recalledAt: used.get(entry.id) ?? 0 })) return false;
+  if (entry.use === 'rule' || entry.use === 'dated') return false;
+  if (entry.tier === 'workspace' && !sameWorkspace(entry.workspace, here)) return false;
+  return true;
 };
 
 /** 会話の作業場所（here）から見える記憶か。保存だけ（archive）は見えない。「この作業場所で」は here と同じ作業場所のものだけ（here が無ければ見えない）。
@@ -200,14 +220,31 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
     return hidden;
   };
 
+  /** 使い道・話の軸・期日・置き場所・場面の検査。渡されたものだけを返す（allowNull なら null は「外す」）。形が合わなければ MEMORY_REJECTED（reason は項目名） */
+  const labelsOf = (input, { allowNull = false } = {}) => {
+    const checks = { use: isUse, org: isOrg, expires: isExpires, ref: isRef, scene: isScene };
+    const out = {};
+    for (const [key, valid] of Object.entries(checks)) {
+      const value = input[key];
+      if (value === undefined) continue;
+      if (value === null) { if (!allowNull) continue; out[key] = null; continue; }
+      if (!valid(value)) throw rejected(key);
+      out[key] = value;
+    }
+    return out;
+  };
+
   /** 出どころの検査（人でなければ必須）。返りは { sources: 確かめた出どころ, humanQuotes: そのうち人の発言の引用 } */
-  async function verified(sources, author, ctx) {
+  async function verified(sources, author, ctx, { allowAi = false } = {}) {
     const resolvers = sourceResolvers({ channels, sessions: ctx?.sessions, botOfSession: ctx?.botOfSession });
     const human = isHuman(author);
     if (human && !sources?.length) return { sources: [], humanQuotes: [] };
-    const out = await checkSources(sources, resolvers, { required: !human });
+    const out = await checkSources(sources, resolvers, { required: !human, allowAi });
     return { sources: out.sources, humanQuotes: out.humanQuotes };
   }
+
+  /** 保存済みの出どころが AI 自身の発言だけか（AI の発言を示す印 author.kind = ai があり、人の発言が 1 つも無い）。印の無い古い行は人の発言が根拠だったので、false */
+  const aiGrounded = (sources) => Array.isArray(sources) && sources.some((s) => s?.author?.kind === 'ai') && !sources.some((s) => s?.author?.kind === 'human');
 
   const service = {
     async purgeBot(botId) {
@@ -227,7 +264,8 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
     async list({ layer } = {}) {
       await catchUp();
       const at = now();
-      return (layer ? store.entries(layer) : store.entries()).map((e) => withStrength(e, at));
+      const used = store.usedAt();
+      return (layer ? store.entries(layer) : store.entries()).map((e) => withStrength(e, at, used));
     },
     async get({ id } = {}) {
       await catchUp();
@@ -243,7 +281,11 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const scoped = workspace !== undefined || sessionCwd !== undefined;
       const hits = await index.search({ query, ...(scope ? { layers: scope } : {}), limit: max,
         accept: e => !archived(e) && (!scoped || !e.workspace || sameWorkspace(e.workspace, place)) });
-      return fitEntries(hits, { max, perItem: RESULT_TOKENS, total: SEARCH_TOTAL_TOKENS }).map((e) => withStrength(e, at));
+      const found = fitEntries(hits, { max, perItem: RESULT_TOKENS, total: SEARCH_TOTAL_TOKENS });
+      // 検索で返した記憶は「使った」ことにする（薄れた記憶も、使われれば戻る。DB の memory.use）
+      store.markUsed(found.map((e) => e.id), at);
+      const used = store.usedAt();
+      return found.map((e) => withStrength(e, at, used));
     },
 
     // スレッドの場所が決まる前に、投稿の一部と重なる記憶を bot の層から拾う。
@@ -262,24 +304,30 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       needLayer(layer);
       await catchUp();
       const place = placeOf(workspace);
-      const fit = coreFitCounts(store.entries(layer).filter((e) => !archived(e)), { workspace: place, now: now() });
+      const fit = coreFitCounts(store.entries(layer).filter((e) => !archived(e)), { workspace: place, now: now(), usedAt: store.usedAt() });
       return { layer, workspace: place, ...fit };
     },
 
-    async write({ layer, text, why, sources, kind, weight, status, tier, workspace } = {}, author, ctx = {}) {
+    async write({ layer, text, why, sources, kind, weight, status, tier: givenTier, workspace, use, org, expires, ref, scene } = {}, author, ctx = {}) {
       needLayer(layer);
       await catchUp();
       const human = isHuman(author);
       if (!human && kind === 'promise') throw promiseRefusal();
-      const clean = checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf });
-      const note = why == null || why === '' ? undefined : checkText(why, { human, isTombstoned: null }).slice(0, 300);
-      const proven = await verified(sources, author, ctx);
-      const effectiveTier = human || tier === 'always' || tier === 'workspace' ? tier : 'standard';
+      const labels = labelsOf({ use, org, expires, ref, scene });
+      // 使い道だけ渡されたら、渡し方（段）はそこから決める（段が正本）。bot の話（org = bot）は始めに渡さない
+      const tier = givenTier ?? (labels.use ? tierOfUse(labels.use, { hasWorkspace: Boolean(workspace) }) : undefined);
+      // 事実と置き場所（use = fact）だけは、AI 自身の発言を出どころにでき、置き場所を URL で書ける（ほかの使い道は今どおり人の発言が要る）
+      const fact = labels.use === 'fact';
+      const clean = checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf, allowUrl: fact });
+      const note = why == null || why === '' ? undefined : checkText(why, { human, isTombstoned: null, allowUrl: fact }).slice(0, 300);
+      const proven = await verified(sources, author, ctx, { allowAi: fact });
+      // 始めに渡る段（always・workspace）は、人の発言の根拠があるときだけ。AI 自身の発言だけを根拠にした記憶は standard
+      const effectiveTier = human || ((tier === 'always' || tier === 'workspace') && proven.humanQuotes.length) ? tier : 'standard';
       const place = workspace ?? (effectiveTier === 'standard' && !human ? await hereOf(ctx) : undefined);
       const placement = await newPlacement({ tier: effectiveTier, workspace: place }, ctx);
       const fp = fingerprintOf(clean);
       if (store.entries(layer).some((e) => fingerprintOf(e.text) === fp)) throw new MemoryError('MEMORY_REJECTED', 'duplicate');
-      const tags = { kind, weight: capWeight(weight, { human, kind, humanQuotes: proven.humanQuotes }), status, ...placement };
+      const tags = { kind, weight: capWeight(weight, { human, kind, humanQuotes: proven.humanQuotes }), status, ...placement, ...labels };
       const added = await store.add({ layer, text: clean, why: note, sources: proven.sources, by: author, via: ctx.sessionId, unique: true, runId: ctx.runId, reason: note, ...tags });
       if (added.duplicate) throw new MemoryError('MEMORY_REJECTED', 'duplicate');
       const { entry } = added;
@@ -287,33 +335,42 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       return entry;
     },
 
-    async edit({ id, text, why, sources, kind, weight, status, tier, workspace } = {}, author, ctx = {}) {
+    async edit({ id, text, why, sources, kind, weight, status, tier, workspace, use, org, expires, ref, scene } = {}, author, ctx = {}) {
       await catchUp();
       const old = store.get(id);
       if (!old) throw notFound(id);
       const human = isHuman(author);
+      const labels = labelsOf({ use, org, expires, ref, scene }, { allowNull: true });
       // 直した結果が約束になる（今が約束のままの直しも含む）なら、人でなければ書かない。保存だけへ寄せる直し（段だけ archive）は通す
       const resultKind = kind === undefined ? old.kind : kind;
-      const onlyArchiving = tier === 'archive' && [text, why, sources, kind, weight, status, workspace].every((v) => v === undefined);
+      const onlyArchiving = tier === 'archive' && [text, why, sources, kind, weight, status, workspace, ...Object.values(labels)].every((v) => v === undefined);
       if (!human && resultKind === 'promise' && !onlyArchiving) throw promiseRefusal();
       const protectedPlacement = !human && ctx.runId && (store.lastPlacedBy(id) ?? old.by)?.kind === 'human';
       const placement = protectedPlacement ? {} : await editedPlacement({ tier, workspace }, old, ctx);
       const placing = tier != null || workspace !== undefined;
-      const clean = text === undefined ? undefined : checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf });
-      const note = why === undefined ? undefined : why === '' ? '' : checkText(why, { human, isTombstoned: null }).slice(0, 300);
-      // AI が本文を変えるときは、新しく書くときと同じく人の発言の根拠が要る
+      // 直した後の使い道。事実と置き場所（fact）のときだけ、AI 自身の発言が根拠になり、置き場所を URL で書ける
+      const useAfter = labels.use === undefined ? old.use : (labels.use ?? undefined);
+      const fact = useAfter === 'fact';
+      const clean = text === undefined ? undefined : checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf, allowUrl: fact });
+      const note = why === undefined ? undefined : why === '' ? '' : checkText(why, { human, isTombstoned: null, allowUrl: fact }).slice(0, 300);
+      // AI が本文を変えるときは、新しく書くときと同じく人の発言の根拠が要る（fact なら AI 自身の発言でもよい）
       // sources は今回追加する分だけ照合し、store.edit が保存済みの出どころを残したまま追記する
-      const proven = clean !== undefined && clean !== old.text ? await verified(sources, author, ctx) : { sources: [], humanQuotes: [] };
+      const proven = clean !== undefined && clean !== old.text ? await verified(sources, author, ctx, { allowAi: fact }) : { sources: [], humanQuotes: [] };
+      // AI 自身の発言だけを根拠にした記憶を、ふるまいの決まり（fact 以外）に付け替えるには、人の発言の根拠が要る（承認なしの決まりを人を通さずに作る抜け道を塞ぐ）
+      if (!human && aiGrounded(old.sources) && !proven.humanQuotes.length
+        && ((!fact && useAfter !== undefined) || placement.tier === 'always' || placement.tier === 'workspace')) throw new MemoryError('MEMORY_SOURCE', 'noHuman');
       if (clean !== undefined && clean !== old.text) {
         const fp = fingerprintOf(clean);
         if (store.entries(old.layer).some((e) => e.id !== id && fingerprintOf(e.text) === fp)) throw new MemoryError('MEMORY_REJECTED', 'duplicate');
       }
       const cappedWeight = capWeight(weight, { human, kind: kind ?? old.kind ?? null, humanQuotes: proven.humanQuotes });
       // 段・作業場所だけの依頼で何も変わらないときは、記録も updatedAt も動かさない
+      // ラベル（使い道など）が今と同じなら、変えない扱い
+      const changedLabels = Object.fromEntries(Object.entries(labels).filter(([key, value]) => (value ?? undefined) !== old[key]));
       const others = [clean, note, kind, cappedWeight, status].some((v) => v !== undefined) || proven.sources.length > 0;
-      if (placing && !others && !Object.keys(placement).length) return old;
+      if ((placing || Object.keys(labels).length) && !others && !Object.keys(placement).length && !Object.keys(changedLabels).length) return old;
       const done = await store.edit({ id, text: clean, why: note, sources: proven.sources.length ? proven.sources : undefined, by: author, via: ctx.sessionId,
-        kind, weight: cappedWeight, status, runId: ctx.runId, reason: note, ...placement });
+        kind, weight: cappedWeight, status, runId: ctx.runId, reason: note, ...placement, ...changedLabels });
       if (!done) throw notFound(id);
       announce(done.entry.layer);
       return done.entry;
@@ -365,6 +422,45 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       return done.entry;
     },
 
+    /**
+     * 夜の整理の自動の消去。墓石を残さず（人が忘れさせたときだけ残す）、変更記録の entry は残すので unforget で戻せる。
+     * ids は消す記憶の id。reason は記録に残す理由（overturned / expired / unused）。消した記憶の { id, layer, reason } を返す
+     */
+    async forgetAuto({ ids = [], reason } = {}) {
+      await catchUp();
+      const out = [];
+      for (const id of ids) {
+        const layer = store.get(id)?.layer;
+        if (!layer) continue;
+        const done = await withLayer(layer, () => store.forget({ id, by: { kind: 'system' }, tombstone: false, reason }));
+        if (!done) continue;
+        announce(layer);
+        out.push({ id, layer, reason });
+      }
+      return out;
+    },
+
+    /**
+     * 自動で消してよい記憶（layers の中）。期日（expires）を過ぎたもの・覆された（overturned: 呼び出し側が渡す id）・弱くなってから 1 か月使われていないもの。
+     * 人が書いた行は、弱くならず（薄れない）、期日があっても自動では消さない（kept に数える）。返りは { forget: [{ id, layer, reason }], kept }
+     */
+    async forgettable({ layers = [] } = {}) {
+      await catchUp();
+      const at = now();
+      const used = store.usedAt();
+      const since = store.usedSince(at);   // 使われたかを数え始めた時刻より前は「使われていない」に数えない
+      const forget = [];
+      let kept = 0;
+      for (const layer of layers) {
+        for (const entry of store.entries(layer)) {
+          const human = entry.by?.kind === 'human' || entry.origBy?.kind === 'human';
+          if (pastDue(entry, at)) { if (human) kept++; else forget.push({ id: entry.id, layer, reason: 'expired' }); continue; }
+          if (!human && entry.kind !== 'promise' && isForgettable(entry, at, { recalledAt: Math.max(used.get(entry.id) ?? 0, since) })) forget.push({ id: entry.id, layer, reason: 'unused' });
+        }
+      }
+      return { forget, kept };
+    },
+
     /** 忘れた直後で戻せる記憶の写し（無ければ null）。unforget の前に、見える層か確かめるのに使う */
     async forgotten({ id } = {}) {
       await catchUp();
@@ -395,7 +491,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
     },
     rev: () => store.rev(),
 
-    async turnContext({ bot, session = {}, sessionId = null, channelId = null, cwd = null, now: at = now(), locale = localeOf() } = {}) {
+    async turnContext({ bot, session = {}, sessionId = null, channelId = null, cwd = null, text = '', now: at = now(), locale = localeOf() } = {}) {
       await catchUp();
       const layers = bot?.id ? [bot.id] : [];
       const rev = store.rev();
@@ -413,7 +509,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       if (due) {
         // 核の写しが今の全体を含むので、差分は要らない。保存だけ（archive）は入れない。入りきらなかった数は返りの omitted に（段ごと）
         const live = (layer) => store.entries(layer).filter((e) => !archived(e));
-        const core = pickTieredCore(bot?.id ? live(bot.id) : [], { workspace: here, locale });
+        const core = pickTieredCore(bot?.id ? live(bot.id) : [], { workspace: here, locale, now: at, usedAt: store.usedAt() });
         const snapshot = coreSnapshot({ core, locale });
         if (snapshot) notes.push(snapshot);
         delivered = core.ids;
@@ -425,8 +521,18 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
         delta = folded.items;
         delivered = [...delivered, ...folded.skipped, ...delta.filter((d) => d.kind !== 'forget').map((d) => d.id)];
       }
+      // 人の発言に関係する記憶（RELATED_MAX 件まで）。始めに渡したもの・この会話で渡し済みのものは繰り返さない。渡したものは「使った」ことにする
+      let related = [];
+      if (bot?.id && typeof text === 'string' && text.trim()) {
+        await ensureIndex();
+        const used = store.usedAt();
+        const hits = await index.related({ text, layers: [bot.id], exclude: delivered, limit: RELATED_MAX * 2, accept: relatable(here, at, used) });
+        related = fitEntries(hits.map((hit) => hit.entry), { max: RELATED_MAX, perItem: RESULT_TOKENS, total: RELATED_MAX * RESULT_TOKENS });
+        store.markUsed(related.map((e) => e.id), at);
+        delivered = [...delivered, ...related.map((e) => e.id)];
+      }
       delivered = [...new Set(delivered)].slice(-DELIVERED_MAX);
-      notes.push(turnContextText({ now: at, delta, locale }));
+      notes.push(turnContextText({ now: at, delta, related, locale }));
       return { notes, memRev: rev, delivered, snapshotDue: false, ...(omitted ? { omitted } : {}) };
     },
   };

@@ -64,7 +64,9 @@ export default async function (t) {
       const y = ids(await viaScan.search({ query: q, limit: 8 }));
       t.ok(`検索「${q}」は sqlite と走査で同じ結果`, JSON.stringify(x) === JSON.stringify(y), `${x} / ${y}`);
     }
-    t.ok('語は AND（全部を含むものだけ）', ids(await viaScan.search({ query: '日本語 レビュー' })).join() === 'm_a00004' && (await viaScan.search({ query: '存在しない言葉' })).length === 0);
+    const orHits = ids(await viaScan.search({ query: '日本語 レビュー' }));
+    t.ok('語は OR（1 つでも含めば出し、多く含むものを先に並べる）', orHits[0] === 'm_a00004' && orHits.length >= 1 && (await viaScan.search({ query: '存在しない言葉' })).length === 0, orHits.join());
+    t.ok('OR でも sqlite と走査は同じ並び', JSON.stringify(ids(await viaSqlite.search({ query: '日本語 レビュー' }))) === JSON.stringify(orHits));
     t.ok('3 文字未満の語（PR・Go）は部分一致の走査で引ける', ids(await viaScan.search({ query: 'PR' })).includes('m_a00001') && ids(await viaScan.search({ query: 'go' })).includes('m_a00005'));
     t.ok('理由（why）の語でも引け、本文の一致のほうが先に出る', ids(await viaScan.search({ query: '週末' })).join() === 'm_a00002');
     t.ok('層で絞れる', ids(await viaScan.search({ query: '日本語', layers: ['b_owl12345'] })).join() === 'm_a00004' && ids(await viaScan.search({ query: '日本語', layers: [OTHER] })).join() === 'm_a00006');
