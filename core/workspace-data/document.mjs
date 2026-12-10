@@ -1,9 +1,11 @@
 import * as Y from 'yjs';
 import { fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, WorkspaceError } from '../workspace-data-core/validation.mjs';
+import { isNotetakerAttrs, notetakerText } from '../notetaker/record.mjs';
 
 const textBlocks = new Set(['paragraph', 'heading', 'checklistItem', 'codeBlock', 'mermaid', 'toggleTitle']);
 const containers = new Set(['bulletList', 'orderedList', 'listItem', 'blockquote', 'pageToggle', 'pageCallout']);
-const atoms = new Set(['horizontalRule', 'hardBreak', 'childPage', 'markdownTable', 'databaseView', 'image', 'file']);
+// notetaker: ノートテイカー（記録の形は core/notetaker/record.mjs。メモ・文字起こし・要約は attrs の JSON に持つ）
+const atoms = new Set(['horizontalRule', 'hardBreak', 'childPage', 'markdownTable', 'databaseView', 'image', 'file', 'notetaker']);
 const inline = node => ['text', 'hardBreak'].includes(node?.type);
 /** The block types this version reads and writes. Plus can hold newer ones; those are carried through untouched (never edited here). */
 export const knownBlockTypes = new Set([...textBlocks, ...containers, ...atoms]);
@@ -39,6 +41,7 @@ function validateAttrs(type, attrs) {
       && Array.isArray(rows) && rows.every(row => Array.isArray(row) && row.length === header.length && row.every(isText))
       && Array.isArray(align) && align.length === header.length && align.every(a => [null, 'left', 'center', 'right'].includes(a)), 'Invalid Markdown table');
   }
+  if (type === 'notetaker') requireValue(isNotetakerAttrs(attrs), 'Invalid notetaker');
 }
 
 export function validateNode(node, depth = 0) {
@@ -450,5 +453,6 @@ export function blockText(node) {
   if (node.type === 'hardBreak') return '\n';
   if (node.type === 'markdownTable') return [node.attrs.header, ...node.attrs.rows].flat().join(' ');
   if (node.type === 'file' || node.type === 'image') return [node.attrs.name, node.attrs.alt].filter(Boolean).join(' ');
+  if (node.type === 'notetaker') return notetakerText(node.attrs).replace(/\n/g, ' ');
   return node.content.map(blockText).join(containers.has(node.type) ? ' ' : '');
 }

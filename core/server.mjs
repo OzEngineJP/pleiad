@@ -4009,6 +4009,8 @@ server.on("upgrade", (req, socket, head) => {
     const via = local || handle !== undefined ? null : remote.deviceInfo(req.headers['x-pleiad-device']);
     const allowed = (handle === undefined || browserScope) && voiceAllowed({ local, via, browserScope });
     if (!allowed) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
+    // ノートテイカー（?mode=notes）は この PC のページだけで使うので、払い先はいつも個人（core/voice/notes-session.mjs）
+    if (url.searchParams.get("mode") === "notes") return voiceHost.upgrade(req, socket, head, { notes: true });
     // 新しいチャット（会話がまだ無い）の通話の払い先は、この接続で会話を作ると入る作業場所（createSession と同じ決め方）
     return voiceHost.upgrade(req, socket, head, { workspace: async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true }) });
   }

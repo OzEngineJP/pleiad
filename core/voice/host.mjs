@@ -1,6 +1,6 @@
 // 通話モードのホスト側の口（core/server.mjs が 1 つ作る）。docs/specs/web.md「構成」。
 //
-//   upgrade(req, socket, head)  /voice-ws への接続（トークンは呼び出し側が確かめ済み）。音声はバイナリ、制御は JSON。/ws とは別の口（音声の高頻度のバイナリを、
+//   upgrade(req, socket, head)  /voice-ws への接続（トークンは呼び出し側が確かめ済み）。?mode=notes はノートテイカー（notes-session.mjs。払う先は個人）。音声はバイナリ、制御は JSON。/ws とは別の口（音声の高頻度のバイナリを、
 //                               大きなイベントの JSON と同じ口に混ぜない）。受ける接続は呼び出し側（core/server.mjs の voiceAllowed）が決める。鍵はこのホストが持ったまま
 //   onEvent(event)              server.mjs の emitGlobal から全部の出来事を受け、通話が見ている会話（chat = 会話の id、thread = そのスレッドの bot の会話）の
 //                               text.delta・text.end・tool.start・userMessage・turnEnd だけを通話へ渡す（tool.start は名前だけ。引数・コマンド・ファイル名は通話へ渡さない。待ちの実況の種類を決めるため）。まだ見ていない会話の直近 3 秒は覚えておき、見始めたら渡す
@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { createVoiceSession } from './session.mjs';
+import { createNotesSession } from './notes-session.mjs';
 import { createVoiceUsage } from './usage.mjs';
 import { normalizeVoiceSettings } from './settings.mjs';
 import { ACK_COUNT, TOOL_KINDS } from './wait-voice.mjs';
@@ -37,8 +38,10 @@ const THREAD_CACHE = 256;
 export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+  // ノートテイカーは要約の材料（文字起こしの全文。3 時間で数百 KB）を 1 通で送るので、上限を大きくした別の口
+  const notesWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   const sessions = new Set();
-  const sockets = new Map();   // 通話 -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
+  const sockets = new Map();   // 通話・ノートテイカー -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
 
   // 送り先は呼ぶたびに引き直す（覚えると、読めなかった一回や会話の移った先が残る）。呼ぶのは通話の開始・見る先の変更・キーの変更・設定の状態だけ。
   // workspace は、その接続で新しい会話を作ると入る作業場所（会話がまだ無い通話の払い先）
@@ -111,6 +114,31 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
     if (!dispatch(ev)) remember(ev);
   }
 
+  // ---- ノートテイカーの接続（core/voice/notes-session.mjs）。払う先はいつも個人（この PC のページだけで使う。会話も作業場所も無い）
+  function connectNotes(ws) {
+    const session = createNotesSession({
+      send: (o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); },
+      close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
+      log,
+      now,
+      hello: async () => {
+        const settings = normalizeVoiceSettings((await getPrefs()).voice);
+        const ep = await getEndpoint(null, undefined);
+        session.endpointIdentity = identityOf(ep);
+        const exhausted = ep?.kind === 'plus' && ep.creditBlocked?.();
+        return {
+          settings, config: exhausted ? null : configOf(ep),
+          ...(exhausted ? { startError: { code: 'credit_exhausted', resetAt: ep.credit?.().resetAt ?? null } } : {}),
+          uiLang: uiLang(), usage, todayNotesSeconds: (await usage.today()).notesSeconds,
+        };
+      },
+    });
+    sockets.set(session, ws);
+    ws.on('message', (data, isBinary) => { session.onMessage(isBinary ? data : data.toString(), isBinary).catch(() => {}); });
+    ws.on('close', () => { session.close(); sockets.delete(session); });
+    ws.on('error', () => {});
+  }
+
   // ---- 接続
   function connect(ws, { workspace } = {}) {
     const send = (o) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(o)); };
@@ -166,7 +194,8 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   return {
     /** server.on('upgrade') から。トークンと「この接続に通話を許すか」（この PC の画面・ペアリング済み端末・ブラウザー範囲 remote）は呼び出し側が確かめ済み */
     upgrade(req, socket, head, connection) {
-      wss.handleUpgrade(req, socket, head, (ws) => connect(ws, connection));
+      if (connection?.notes) notesWss.handleUpgrade(req, socket, head, (ws) => connectNotes(ws));
+      else wss.handleUpgrade(req, socket, head, (ws) => connect(ws, connection));
     },
     onEvent,
     /** 設定 › 通話に出す状態。キーそのものは返さない */
@@ -208,7 +237,7 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       } catch (e) { log('voice.check_failed', { error: redactKey(String(e?.message ?? e), apiKey).slice(0, 120) }); return 'unreachable'; }
     },
     usage,
-    async close() { for (const s of sessions) s.close(); await usage.flush().catch(() => {}); wss.close(); },
+    async close() { for (const s of sockets.keys()) s.close(); for (const s of sessions) s.close(); await usage.flush().catch(() => {}); wss.close(); notesWss.close(); },
     /** テスト用 */
     get sessionCount() { return sessions.size; },
   };

@@ -8,7 +8,7 @@
 //     { type: 'busy', on, last }                        まだ文字が出そろっていない（話している・区切って認識を待っている）。まとめ待ちは、これが閉じるまで送らない。last = ここまでに振った発話の番号の最大
 //                                                       （まとめ待ちを取り消したとき、認識を待っていた分の確定が後から届いても、last までの番号は捨てる）
 //     { type: 'partial', utt, text }                    片をつないだ途中の文字（前の片と重なった頭を除いたもの）。確定で置き換わる
-//     { type: 'final', utt, text, ... }                 発話全体を 1 回で認識した文字（投機の再利用を含む）。区切った順に出る
+//     { type: 'final', utt, text, startMs, endMs, ... } 発話全体を 1 回で認識した文字（投機の再利用を含む）。区切った順に出る。startMs・endMs は入れた音声の頭からの位置（ノートテイカーの行の時刻）
 //     { type: 'drop', utt }                             声が短い・文字が空（雑音）。途中の文字があれば消す
 //     { type: 'error', utt, code, kind, status }        全体の認識が失敗（途中の文字が無いとき）
 // 片が失敗したら（予備も 429 など）、その発話の残りの途中経過はあきらめて確定を待つ。重なりが見つからなかったときも同じ（二重に読むより安全）。
@@ -192,12 +192,12 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       const text = result ? String(result.text ?? '').trim() : '';
       if (result && !meaningful(text)) { emit({ type: 'drop', utt: l.id }); return; }
       if (result) {
-        emit({ type: 'final', utt: l.id, text, reason: utt.reason, audioMs: Math.round(utt.endMs - utt.startMs), voicedMs: Math.round(utt.voicedMs),
+        emit({ type: 'final', utt: l.id, text, reason: utt.reason, startMs: utt.startMs, endMs: utt.endMs, audioMs: Math.round(utt.endMs - utt.startMs), voicedMs: Math.round(utt.voicedMs),
           model: result.model, route: result.route, speculative: Boolean(used), tookMs: now() - startedAt, speechEndToFinalMs: now() - lastVoiceAt });
         return;
       }
       // 失敗。出した途中経過があれば、それを確定させる（途中の行が確定せずに残らないように）
-      if (l.text) emit({ type: 'final', utt: l.id, text: l.text, reason: utt.reason, degraded: true, speechEndToFinalMs: now() - lastVoiceAt });
+      if (l.text) emit({ type: 'final', utt: l.id, text: l.text, reason: utt.reason, startMs: utt.startMs, endMs: utt.endMs, degraded: true, speechEndToFinalMs: now() - lastVoiceAt });
       else emit({ type: 'error', utt: l.id, code: 'stt', kind: error?.kind ?? 'transient', status: error?.status ?? null, rateLimited: Boolean(error?.rateLimited),
         ...(error?.code ? { upstream: error.code, resetAt: error.resetAt ?? null } : {}) });
     }

@@ -11,7 +11,9 @@ const dayKey = (at) => {
   const d = new Date(at);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const blank = () => ({ callSeconds: 0, sttSeconds: 0, ttsChars: 0 });
+// notesSeconds: ノートテイカーの文字起こしの長さ（通話の callSeconds とは別の上限。core/voice/notes-session.mjs）
+const blank = () => ({ callSeconds: 0, sttSeconds: 0, ttsChars: 0, notesSeconds: 0 });
+const KEYS = Object.keys(blank());
 
 export function createVoiceUsage({ file, now = Date.now, delayMs = WRITE_DELAY_MS }) {
   let days = null;
@@ -51,7 +53,7 @@ export function createVoiceUsage({ file, now = Date.now, delayMs = WRITE_DELAY_M
       await load();
       const key = dayKey(now());
       const row = days[key] = { ...blank(), ...(days[key] ?? {}) };
-      for (const k of ['callSeconds', 'sttSeconds', 'ttsChars']) if (Number.isFinite(delta?.[k]) && delta[k] > 0) row[k] += delta[k];
+      for (const k of KEYS) if (Number.isFinite(delta?.[k]) && delta[k] > 0) row[k] += delta[k];
       schedule();
     },
     flush,

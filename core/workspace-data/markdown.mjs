@@ -2,6 +2,7 @@ import { parseStructure } from '../../web/md-structure.mjs';
 import { parseInline, serializeRuns } from '../../web/md-doc.mjs';
 import { isText, requireValue } from '../workspace-data-core/validation.mjs';
 import { safeLink } from './document.mjs';
+import { clock, speakerName } from '../notetaker/record.mjs';
 
 const text = value => ({ type: 'text', text: value });
 const tick = String.fromCharCode(96);
@@ -141,6 +142,21 @@ export function writeMarkdown(blocks, { pageLink = id => 'pleiad-page:' + id,
         return table ? render(table) : '[Database view](pleiad-database:' + attrs.databaseId + '/' + attrs.viewId + ')';
       }
       case 'toggleTitle': return inline();
+      // ノートテイカー: 見出し・要約（ToDo はチェックリスト）・メモ・文字起こし（時刻と話し手）。節の名前は言語に寄せない
+      case 'notetaker': {
+        const plain = value => inlineMarkdown([{ type: 'text', text: String(value ?? '').replace(/\r?\n/g, ' ') }]);
+        const name = key => speakerName(attrs.transcript, key);
+        const parts = [attrs.title ? '**' + plain(attrs.title) + '**' : ''];
+        for (const section of attrs.summary?.sections ?? []) {
+          parts.push(section.items.map(item => (section.kind === 'todos' ? '- [' + (item.done ? 'x' : ' ') + '] ' : '- ')
+            + plain(item.text) + (item.owner ? ' (@' + plain(name(item.owner)) + ')' : '')).join('\n'));
+        }
+        const memo = (attrs.memo ?? []).filter(row => row.text);
+        if (memo.length) parts.push(memo.map(row => (row.checked === undefined ? '- ' : '- [' + (row.checked ? 'x' : ' ') + '] ') + plain(row.text)).join('\n'));
+        const rows = attrs.transcript?.rows ?? [];
+        if (rows.length) parts.push(rows.map(row => clock(row.at) + ' ' + plain(name(row.speaker)) + ': ' + plain(row.text)).join('  \n'));
+        return parts.filter(Boolean).join('\n\n');
+      }
       default: return nested();
     }
   }
