@@ -1,6 +1,4 @@
-import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { panelIcon } from './icons.mjs';
 
 const storageKey = 'pleiad.todoTabs';
 const conversation = { type: 'conversation', key: 'conversation' };
@@ -21,39 +19,17 @@ function saved() {
 function save(value) {
   try { localStorage.setItem(storageKey, JSON.stringify(value)); } catch { /* Storage is optional. */ }
 }
-function button(className, content, fn) {
-  const b = el('button', className, content);
-  b.type = 'button';
-  b.onclick = fn;
-  return b;
-}
 const boardInfo = board => [board.workspaceName, board.viewName].filter(Boolean).join(' · ');
-let nextPanel = 0;
 
-export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, login, mountTabs, botRef }) {
-  const panelId = `todo-tab-panel-${++nextPanel}`;
-  const bar = el('div', 'td-tabs');
-  const rail = el('div', 'td-tabrail-host');
-  rail.style.display = 'contents';
-  const panel = el('div', 'td-tab-panel');
-  panel.id = panelId;
-  panel.setAttribute('role', 'tabpanel');
-  const alternate = el('div', 'td-tab-content');
-  const chooser = el('section', 'td-tab-chooser');
-  chooser.id = `${panelId}-chooser`;
-  chooser.setAttribute('aria-labelledby', `${panelId}-chooser-title`);
-  chooser.hidden = true;
-  const add = button('td-tab-tool', '＋', () => toggleChooser('add', add));
-  const all = button('td-tab-tool', '', () => toggleChooser('all', all));
-  all.innerHTML = panelIcon;
-  for (const [control, name] of [[add, 'addTab'], [all, 'allTabs']]) {
-    control.title = label(name);
-    control.setAttribute('aria-label', control.title);
-    control.setAttribute('aria-controls', chooser.id);
-    control.setAttribute('aria-expanded', 'false');
-  }
-  bar.append(rail, all, add);
-  panel.append(stage, addWrap, alternate);
+/**
+ * The tabs of the ToDo panel. The bar, the tab panel and the chooser are drawn with the rest of the panel
+ * (web/ui/conversation-support/TodoControls.tsx); this wires them and switches what the panel shows.
+ */
+export function createTodoTabs({ invoke, showNative, frame, openLink, login, mountTabs, botRef }) {
+  const { rail, panel, alternate, chooser, addTab: add, allTabs: all } = frame;
+  const panelId = panel.id;
+  add.onclick = () => toggleChooser('add', add);
+  all.onclick = () => toggleChooser('all', all);
 
   let sessionId, tabRefs = [], active = conversation, mode = '', opener = null, directBotMode = false;
   let bot = null;
@@ -72,16 +48,18 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     return samePage && info.viewName ? `${info.title} · ${info.viewName}` : info.title;
   }
   const tabs = () => directBotMode ? [bot] : [conversation, ...(bot ? [bot] : []), ...tabRefs];
-  const activeButton = () => rail.querySelector('[aria-selected="true"]');
+  /** 選んでいるタブのボタン（タブの帯を描くたびに覚え直す） */
+  let activeButton = () => null;
   const { drawTabRail, presentBoard, picker } = mountTabs(rail, alternate, chooser, panel, label('lists'),
     id => { const ref = tabs().find(tab => tab.key === id); if (ref) activate(ref, { focus: true }); },
     id => { const ref = tabRefs.find(tab => tab.key === id); if (ref) remove(ref); });
   function drawTabs() {
-    drawTabRail(tabs().map(ref => {
+    const selected = drawTabRail(tabs().map(ref => {
       const name = nameOf(ref), info = titles.get(ref.key);
       return { id: ref.key, label: name, title: info ? [info.title, boardInfo(info)].filter(Boolean).join(' · ') : name,
         closeLabel: ref === conversation || ref.type === 'bot' ? undefined : t('todoTabs.closeNamed', { name }) };
     }), active.key, requestFocus);
+    activeButton = () => selected;
     all.hidden = directBotMode || tabRefs.length === 0;
     add.hidden = directBotMode;
     requestFocus = false;
@@ -421,5 +399,5 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     if (mode === 'board' || mode === 'add') showChooser(mode);
   }
 
-  return { bar, panel, chooser, load, loadBot, showOwnTab, closeChooser, refresh, plusStatus };
+  return { load, loadBot, showOwnTab, closeChooser, refresh, plusStatus };
 }

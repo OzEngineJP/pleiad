@@ -53,20 +53,34 @@ test('search results update through the shared store and call the current histor
   expect(store.getState().sidebarSearch.rows).toEqual([]);
 });
 
-test('the ToDo controls preserve the edit form and flow controls in their original hosts', () => {
-  const root = createRoot(document.createElement('div'));
-  const form = document.createElement('div');
-  const zoom = document.createElement('div');
-  const fold = document.createElement('div');
-  const empty = document.createElement('div');
-  act(() => mountTodoControls(root, { add: form, zoom, fold, empty }, key => key));
-  const input = form.querySelector<HTMLInputElement>('form input')!;
-  expect(input.form?.className).toBe('td-add');
-  expect(input.closest('.td-addclip')?.hasAttribute('inert')).toBe(true);
-  expect(zoom.querySelectorAll('button')).toHaveLength(3);
-  expect(fold.querySelector('button')?.hidden).toBe(true);
-  expect(empty.querySelector('button')?.textContent).toBe('todo.add');
+test('the ToDo panel keeps its parts in their places and switches the maximise button', () => {
+  const root = createRoot(document.createDocumentFragment());
+  const host = document.createElement('div');
+  host.append(document.createElement('header'));
+  let frame!: ReturnType<typeof mountTodoControls>;
+  act(() => { frame = mountTodoControls(root, host, key => key); });
+  // Added after what the host already has: the veil, then the hidden dialog
+  expect([...host.children].map(node => node.className)).toEqual(['', 'veil todo-veil', 'pop todo-pop']);
+  expect(frame.root.hidden).toBe(true);
+  expect(frame.addInput.form).toBe(frame.addForm);
+  expect(frame.addForm.className).toBe('td-add');
+  expect(frame.addClip.hasAttribute('inert')).toBe(true);
+  expect(frame.zoom.querySelectorAll('button')).toHaveLength(3);
+  expect(frame.foldBtn.hidden).toBe(true);
+  expect(frame.emptyAdd.textContent).toBe('todo.add');
+  expect([...frame.stage.children]).toEqual([frame.nativeStatus, frame.body, frame.foldBtn, frame.bar]);
+  expect([...frame.panel.children]).toEqual([frame.stage, frame.addWrap, frame.alternate]);
+  expect(frame.addTab.getAttribute('aria-controls')).toBe(frame.chooser.id);
+  expect([...frame.resize.keys()]).toEqual(['width', 'height', 'both']);
+  expect(frame.maxBtn.getAttribute('aria-label')).toBe('todo.max');
+  frame.root.hidden = false;
+  act(() => frame.setMax(true));
+  expect(frame.maxBtn.getAttribute('aria-label')).toBe('todo.restore');
+  expect(frame.root.hidden).toBe(false);
+  act(() => frame.renderArtifacts({ label: 'arts', show: 'show', empty: 'none', groups: [] }));
+  expect(frame.body.lastElementChild?.textContent).toBe('none');
   act(() => root.unmount());
+  expect(host.children).toHaveLength(1);
 });
 
 test('a delegated browser window targets the child and keeps its close button disabled while busy', () => {

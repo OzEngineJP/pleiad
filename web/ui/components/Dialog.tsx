@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { OverlayContainer, useOverlay, type OverlayOpener } from './useOverlay';
 import { dismissPopup } from '../../dismiss-popup.mjs';
@@ -62,6 +62,11 @@ export function DialogClose({ onClose }: { onClose: () => void }) {
   return <Button className="btn btn-icon dialog-close" aria-label={t('dialog.close')} title={t('dialog.closeEsc')} onClick={onClose}>
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
   </Button>;
+}
+
+/** A non-modal panel that its owner shows, places and closes itself (no native dialog, no outside dismissal). */
+export function DialogPanel(props: Omit<ComponentProps<'div'>, 'role'>) {
+  return <div {...props} role="dialog" />;
 }
 
 /** Opens a mounted native dialog whose descendants remain available to injected panels. */

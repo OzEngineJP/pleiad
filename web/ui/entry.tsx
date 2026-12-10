@@ -62,6 +62,7 @@ import * as todoPresentation from './conversation-support/TodoPresentation';
 import { mountTodoBoard as presentTodoBoard } from './conversation-support/TodoBoard';
 import { mountTodoChooser } from './conversation-support/TodoChooser';
 import { mountMarkdownToolbar } from './conversation-support/MarkdownToolbar';
+import { mountMarkdownAttachment as presentMarkdownAttachment } from './conversation-support/MarkdownAttachment';
 import { mountPlusApproval as presentPlusApproval } from './frame/settings/PlusApproval';
 import { mountRemoteApproval as presentRemoteApproval } from './frame/settings/RemoteApproval';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
@@ -124,14 +125,11 @@ export function mountVoiceControls(...args: Parameters<typeof presentVoiceContro
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
 }
 
-export function mountTodoRow(host: HTMLElement, labels: Parameters<typeof presentTodoRow>[1]) {
-  return presentTodoRow(createRoot(host), labels);
-}
+/** One ToDo row at the end of parent (its own root, so each row unmounts on its own). */
+export const mountTodoRow = mountDetached(presentTodoRow);
 
-/** The ToDo head and its portals; the deliverables view (drawn with the returned renderArtifacts) goes at the end of `arts` (the ToDo body). */
-export function mountTodoControls(host: HTMLElement, hosts: Parameters<typeof presentTodoControls>[1], t: Parameters<typeof presentTodoControls>[2]) {
-  return { renderArtifacts: presentTodoControls(createRoot(host), hosts, t) };
-}
+/** The whole ToDo panel at the end of host; the deliverables view (drawn with the returned renderArtifacts) goes at the end of the body. */
+export const mountTodoControls = mountDetached(presentTodoControls);
 
 export function createTodoMenu(host: HTMLElement, onClose: () => void) {
   return presentTodoMenu(createRoot(document.createDocumentFragment()), host, onClose);
@@ -569,6 +567,8 @@ export function mountAuthLinks(host: HTMLElement, value: string, className: stri
 export const mountPlusApproval = mountDetached(presentPlusApproval);
 export const mountRemoteApproval = mountDetached(presentRemoteApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
+/** The upload box and the controls of one attachment in the Markdown editor (a fresh root per attachment) */
+export const mountMarkdownAttachment = mountDetached(presentMarkdownAttachment);
 export const createMobileNotifyBand = (host: HTMLElement) => presentMobileNotifyBand(host, createRoot);
 export function mountTodoTabs(
   rail: HTMLElement, board: HTMLElement, chooser: HTMLElement, ...args: Parameters<typeof todoPresentation.mountTodoTabs> extends [unknown, ...infer Args] ? Args : never
@@ -581,7 +581,7 @@ export function mountTodoTabs(
 }
 export const mountTodoMap = mountAt(todoPresentation.mountTodoMap);
 export const mountTodoEdges = mountAt(todoPresentation.mountTodoEdges);
-export const mountTodoStack = mountAt(todoPresentation.mountTodoStack);
+export const mountTodoStack = mountDetached(todoPresentation.mountTodoStack);
 export const mountRecentSearch = mountDetached(searchSurfaces.mountRecentSearch);
 export const mountSidebarFilter = (host: HTMLElement) => searchSurfaces.mountSidebarFilter(createRoot(host));
 export const mountLinkStatus = mountDetached(presentLinkStatus);
