@@ -70,6 +70,7 @@ export function createSessionSettings({ request, changed, generation, notConnect
 export function nextSettingsFields(event, previous) {
   const patch = { nextSettings: event.nextSettings };
   if (typeof event.worktreePending === 'boolean') patch.worktreePending = event.worktreePending;
+  if (event.contextLimit !== undefined) patch.contextLimit = event.contextLimit;
   if (event.applied === true && event.nextSettings == null && previous) {
     for (const key of ['backend', 'model', 'effort', 'mode', 'cwd']) {
       if (previous[key] !== undefined) patch[key] = previous[key];

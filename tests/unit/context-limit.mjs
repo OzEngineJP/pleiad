@@ -1,0 +1,89 @@
+// 会話・候補ごとに選べる自動圧縮の線（コンテキスト）の計算。
+//   - core/compaction-settings.mjs: 検証・モデルの長さへの丸め・Claude の窓（線 + 33,000）・bot の組み立て直しの線（線 − 5 万）
+//   - core/backends/claude-models.mjs: 一覧の行のモデルの長さ（"with 1M context" の説明・値の [1m]）
+//   - core/bots/routing.mjs・core/delegation-routing.mjs: 候補ごとの線（contexts）の丸め・引き継ぎ
+//   - web/context-limit.mjs: 行に渡す形（既定・自動で管理・長さ不明）とメーターの分母
+import { AUTO_COMPACT_WINDOW_ENV, BOT_CONTEXT_LIMIT_DEFAULT, CONTEXT_LIMIT_MIN, CONTEXT_LIMIT_UNKNOWN_CAP,
+  botContextLimit, botRebuildTokens, contextLimitWindow, effectiveContextLimit, validContextLimit } from '../../core/compaction-settings.mjs';
+import { contextTokensOf, tokensFromSize } from '../../core/backends/claude-models.mjs';
+import { botCandidateContext, validateBotRouting } from '../../core/bots/routing.mjs';
+import { contextLimitFor, pruneContexts } from '../../core/delegation-routing.mjs';
+import { BOT_CONTEXT_DEFAULT, contextRange, contextTarget, meterLine, modelContextTokens, withContext } from '../../web/context-limit.mjs';
+
+export const name = 'context-limit';
+export const title = 'コンテキスト（自動圧縮の線）: 検証・丸め・Claude の窓・bot の線・候補ごとの値・メーターの分母';
+
+export default async function (t) {
+  // ---- 検証と丸め ----
+  t.ok('線は 70,000 以上 1,000 万以下の整数だけ受ける', validContextLimit(70_000) && validContextLimit(10_000_000) && validContextLimit(123_457)
+    && !validContextLimit(69_999) && !validContextLimit(10_000_001) && !validContextLimit(200_000.5) && !validContextLimit('200000') && !validContextLimit(null));
+  t.ok('選んでいなければ null（今までの値のまま）', effectiveContextLimit(null, 1_000_000) === null && effectiveContextLimit(50_000, 1_000_000) === null);
+  t.ok('モデルの長さを超える線は、その長さに丸める', effectiveContextLimit(900_000, 200_000) === 200_000 && effectiveContextLimit(150_000, 200_000) === 150_000);
+  t.ok('モデルの長さが分からなければ 40 万に丸める', effectiveContextLimit(900_000, null) === CONTEXT_LIMIT_UNKNOWN_CAP && effectiveContextLimit(300_000, null) === 300_000);
+
+  // ---- Claude の窓 ----
+  t.ok('Claude の窓 = 線 + 33,000（CLI の閾値は窓 − 33,000）', contextLimitWindow(200_000, 1_000_000, {}) === '233000' && contextLimitWindow(500_001, 1_000_000, {}) === '533001',
+    String(contextLimitWindow(200_000, 1_000_000, {})));
+  t.ok('線がモデルの長さ以上なら渡さない（CLI の既定のままで足りる）', contextLimitWindow(1_000_000, 1_000_000, {}) === null && contextLimitWindow(900_000, 200_000, {}) === null);
+  t.ok('選んでいなければ渡さない', contextLimitWindow(null, 1_000_000, {}) === null);
+  t.ok('利用者が環境変数に同名を置いていれば渡さない', contextLimitWindow(200_000, 1_000_000, { [AUTO_COMPACT_WINDOW_ENV]: '150000' }) === null);
+  t.ok('下限の線でも CLI の窓の下限（10 万）に収まる', Number(contextLimitWindow(CONTEXT_LIMIT_MIN, 1_000_000, {})) >= 100_000, String(contextLimitWindow(CONTEXT_LIMIT_MIN, 1_000_000, {})));
+
+  // ---- bot ----
+  t.ok('bot の既定の線は 20 万', BOT_CONTEXT_LIMIT_DEFAULT === 200_000 && botContextLimit(undefined) === 200_000 && botContextLimit(300_000) === 300_000 && botContextLimit(1) === 200_000);
+  t.ok('bot の組み立て直しの線 = 選んだ線 − 5 万（既定の 20 万なら 15 万で同じ）', botRebuildTokens({ minTokens: 150_000 }, 200_000) === 150_000 && botRebuildTokens({ minTokens: 150_000 }, 400_000) === 350_000);
+  t.ok('選んでいなければ設定の値のまま。下限は 7 万', botRebuildTokens({ minTokens: 123_000 }, null) === 123_000 && botRebuildTokens({ minTokens: 150_000 }, 70_000) === 70_000 && botRebuildTokens({ minTokens: 150_000 }, 100_000) === 70_000);
+
+  // ---- モデルの一覧の長さ ----
+  t.ok('"1M" / "200k" をトークン数にする', tokensFromSize('1M') === 1_000_000 && tokensFromSize('200k') === 200_000 && tokensFromSize('1.5m') === 1_500_000 && tokensFromSize('x') === null);
+  t.ok('説明の "with 1M context" から長さを読む', contextTokensOf({ value: 'opus[1m]', description: 'Opus 5.5 with 1M context · test' }) === 1_000_000);
+  t.ok('説明に無ければ値の末尾の [1m] から読む', contextTokensOf({ value: 'claude-fable-5-1[1m]', description: 'Fable 5.1 · test' }) === 1_000_000);
+  t.ok('どちらも無ければ null', contextTokensOf({ value: 'sonnet', description: 'Sonnet 5.5 · test' }) === null);
+
+  // ---- bot の候補ごとの線 ----
+  const base = { levels: [{ id: 'level_1', name: 'a' }, { id: 'level_2', name: 'b' }], tiers: { level_1: ['claude:opus', 'codex:'], level_2: ['claude:sonnet'] }, efforts: {} };
+  const ok = validateBotRouting({ ...base, contexts: { level_1: { 'claude:opus': 300_000, 'gone:x': 100_000 }, level_2: {} } });
+  t.ok('候補の線は、その候補があるものだけ残す（空のレベルは持たない）', JSON.stringify(ok?.contexts) === JSON.stringify({ level_1: { 'claude:opus': 300_000 } }), JSON.stringify(ok?.contexts));
+  t.ok('壊れた線（70,000 未満・整数でない）が 1 つでもあれば拒む', validateBotRouting({ ...base, contexts: { level_1: { 'claude:opus': 5 } } }) === null
+    && validateBotRouting({ ...base, contexts: { level_1: { 'claude:opus': 200_000.5 } } }) === null);
+  t.ok('選んでいなければ contexts を持たない', validateBotRouting(base) && !('contexts' in validateBotRouting(base)));
+  t.ok('候補の線を引く（level の順で最初の 1 つ・無ければ null）', botCandidateContext(ok, 'claude:opus') === 300_000 && botCandidateContext(ok, 'codex:') === null && botCandidateContext(null, 'x') === null);
+
+  // ---- 委譲の候補ごとの線 ----
+  const settings = { levels: [{ id: 'fast' }, { id: 'deep' }], tiers: { fast: ['claude:haiku'], deep: ['claude:opus'] } };
+  const pruned = pruneContexts({ fast: { 'claude:haiku': 100_000, 'claude:opus': 100_000 }, gone: { x: 100_000 }, deep: {} }, settings);
+  t.ok('段に無い候補・レベルと空の行を落とす', JSON.stringify(pruned) === JSON.stringify({ fast: { 'claude:haiku': 100_000 } }), JSON.stringify(pruned));
+  t.ok('何も残らなければ undefined', pruneContexts({ gone: { x: 100_000 } }, settings) === undefined && pruneContexts(null, settings) === undefined);
+  t.ok('子へ渡す線は、選んだものだけ（選んでいなければ null = 自動）', contextLimitFor({ settings: { contexts: pruned }, tier: 'fast', candidate: 'claude:haiku' }) === 100_000
+    && contextLimitFor({ settings: { contexts: pruned }, tier: 'fast', candidate: 'claude:opus' }) === null
+    && contextLimitFor({ settings: {}, tier: 'fast', candidate: 'claude:haiku' }) === null);
+
+  // ---- 行に渡す形（web） ----
+  const models = { '': { resolvesTo: 'opus' }, opus: { contextTokens: 1_000_000 }, sonnet: {} };
+  t.ok('モデルの長さは一覧から。既定の行は解決先の値', modelContextTokens(models, 'opus') === 1_000_000 && modelContextTokens(models, '') === 1_000_000 && modelContextTokens(models, 'sonnet') === null);
+  const conv = contextTarget({ models, model: 'opus', agent: { id: 'claude', capabilities: { autoCompactWindow: true } } });
+  t.ok('会話の既定の線はモデルの長さ', conv.defaultValue === 1_000_000 && conv.managed === null && conv.modelTokens === 1_000_000, JSON.stringify(conv));
+  t.ok('bot の既定は 20 万、委譲は「自動」（既定の点なし）', contextTarget({ kind: 'bot', models, model: 'opus' }).defaultValue === BOT_CONTEXT_DEFAULT
+    && contextTarget({ kind: 'delegation', models, model: 'opus' }).defaultValue === null);
+  t.ok('線を受け取れないエージェントは「○○ が自動で管理」の選べない行', contextTarget({ models, model: '', agent: { id: 'antigravity', label: 'Antigravity', capabilities: { autoCompactWindow: false } } }).managed === 'Antigravity'
+    && contextTarget({ models, model: '', agent: { id: 'x', capabilities: { autoCompactWindow: true } } }).managed === null
+    && contextTarget({ models, model: '', agent: { id: 'x' } }).managed === null);
+  const unknown = contextTarget({ models, model: 'sonnet' });
+  t.ok('モデルの長さが分からなければ 40 万までの行にし、測った値があればそれを使う', contextRange(unknown).max === 400_000 && unknown.modelTokens === null
+    && contextTarget({ models, model: 'sonnet', measured: 272_000 }).modelTokens === 272_000 && contextRange(contextTarget({ models, model: 'sonnet', measured: 272_000 })).max === 272_000);
+  t.ok('行の範囲は 70k から。目盛りは 100k・200k・400k', contextRange(conv).min === 70_000 && contextRange(conv).ticks.join() === '100000,200000,400000');
+  t.ok('壊れた選びは「選んでいない」として扱う', contextTarget({ models, model: 'opus', value: -5 }).value === null && contextTarget({ models, model: 'opus', value: 300_000 }).value === 300_000);
+
+  // ---- 候補ごとの線の更新（web） ----
+  const w1 = withContext({}, 'fast', 'claude:haiku', 100_000);
+  t.ok('候補に値を入れる', JSON.stringify(w1) === JSON.stringify({ fast: { 'claude:haiku': 100_000 } }));
+  t.ok('入れ直しても元は変えない', Object.keys(w1.fast).length === 1 && JSON.stringify(withContext(w1, 'fast', 'codex', 150_000).fast) === JSON.stringify({ 'claude:haiku': 100_000, codex: 150_000 }) && Object.keys(w1.fast).length === 1);
+  t.ok('null で外し、空の行は残さない', JSON.stringify(withContext(w1, 'fast', 'claude:haiku', null)) === '{}');
+
+  // ---- メーターの分母 ----
+  t.ok('選んだ線があればそれ。モデルの長さを超えなければ', meterLine({ limit: 150_000, windowTokens: 1_000_000 }) === 150_000);
+  t.ok('選んでいなければ、会話はモデルの長さ・bot は 20 万', meterLine({ windowTokens: 1_000_000 }) === 1_000_000 && meterLine({ windowTokens: 1_000_000, bot: true }) === 200_000);
+  t.ok('選んだ線がモデルの長さより長ければ、モデルの長さ（実際に動く長さ）', meterLine({ limit: 900_000, windowTokens: 200_000 }) === 200_000 && meterLine({ windowTokens: 100_000, bot: true }) === 100_000);
+  t.ok('モデルの長さが分からなければ線をそのまま。どちらも無ければ null', meterLine({ limit: 300_000 }) === 300_000 && meterLine({ bot: true }) === 200_000 && meterLine({}) === null);
+  t.ok('壊れた線は無視する', meterLine({ limit: 0, windowTokens: 200_000 }) === 200_000 && meterLine({ limit: 1.5, windowTokens: 200_000 }) === 200_000);
+}

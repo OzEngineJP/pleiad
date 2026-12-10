@@ -1838,6 +1838,10 @@ button.prow:disabled:hover{background:transparent}
 .cpop .chead.inlist{padding:8px 8px 2px 34px}
 /* エフォートの行（右へ高くなる棒。1 つの role=slider。既定の段は棒の下に小さな点） */
 .prow.erow{cursor:default}
+/* コンテキストの行（範囲の欄 web/controls/range-field.css）: 一言が出て 2 段になっても、アイコン・見出しは 1 段目にそろえる */
+.prow.rrow{align-items:flex-start}
+.prow.rrow>.ic,.prow.rrow>.end{height:var(--row)}
+.prow.rrow>.lb{line-height:var(--row)}
 .eslider{position:relative;flex:1 1 auto;min-width:96px;align-self:stretch;cursor:pointer;touch-action:pan-y;border-radius:var(--r-s);-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 /* フォーカスの輪は 2px --line-blue・外側 1px、:focus-visible だけ（マウス・タッチで押しただけでは出さない） */
 .eslider:focus{outline:none;box-shadow:none}

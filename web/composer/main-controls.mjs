@@ -5,6 +5,7 @@ import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
 import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { createCloudLink, pleiadAgentHint } from '../pleiad-agent-hint.mjs';
+import { contextTarget } from '../context-limit.mjs';
 
 export function createMainControls(ports) {
   let controls;
@@ -181,7 +182,7 @@ export function createMainControls(ports) {
     const workingDirectory = vocabCwd(s, chosen);
     const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
       chosen?.mode, chosen?.reset, chosen?.effort, s?.backend, s?.mode, s?.nextSettings?.mode,
-      s?.effort, s?.nextSettings?.effort, prefs.mode, prefs.model, ports.capsOf(bid).accounts, ports.capsOf(bid).compatEndpoints,
+      s?.effort, s?.nextSettings?.effort, s?.contextLimit, chosen?.contextLimit, prefs.mode, prefs.model, ports.capsOf(bid).accounts, ports.capsOf(bid).compatEndpoints,
       ports.switched?.sessionId === id ? ports.switched?.model : null, document.documentElement.lang]);
     return ports.sessionStore.updateHeader(key, current => paintComposerHeader({
       s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current, list,
@@ -260,6 +261,12 @@ export function createMainControls(ports) {
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
           switched: ports.switched && ports.switched.sessionId === ports.current && !ports.answeredByChosen(ports.switched.model) ? { label: modelDisplayName(ports.models ?? {}, ports.switched.model) } : null,
           efforts: effortsReady ? ports.efforts : {}, effortsPending: !effortsReady, effort: ports.effort, effortDisabled: !effortsReady || ports.effortDisabled,
+          // コンテキスト（自動圧縮の線）。選んだ値は会話の contextLimit（予約を通さない。web/context-limit.mjs）
+          context: contextTarget({
+            kind: "conversation", agent: ports.backends.find((b) => b.id === bid), models: modelsReady ? ports.models : {}, model: ports.model,
+            measured: ports.current ? ports.contextWindow?.windowTokens : null, loading: !modelsReady,
+            value: choice.draft && Object.hasOwn(choice.draft, "contextLimit") ? choice.draft.contextLimit : choice.session?.contextLimit,
+          }),
           accounts: ports.accountShown ? accountOptions(ports.usageSource.get(bid)?.quota) : null, account: ports.account,
           endpoint: endpointView(bid),
           modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady, mode: ports.mode,
@@ -298,6 +305,8 @@ export function createMainControls(ports) {
           warmEfforts(moved ? { endpoint, account, model: "" } : { account });
         },
         effort: (effort) => { ports.effort = effort; controls.paint(); ports.chooseSettings({ effort, rememberEffort: true }); },
+        // 自動圧縮の線。null は選んでいない（既定に戻す）。次のターンの頭から効く（core/server.mjs の reserveTurnSettings）
+        context: (contextLimit) => { ports.chooseSettings({ contextLimit }); },
         mode: (v) => {
           ports.mode = v;
           controls.paint();

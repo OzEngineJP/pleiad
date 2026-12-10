@@ -4,6 +4,7 @@
 // 値の読みは「予約中の選択 → 次のターンの予約 → 子の行」の順（メインの composerSelection と同じ）。変えると次のターンから効く。
 // アカウントと互換の接続先もメインと同じ面に出す（server の reserveTurnSettings が会話ごとに受ける。次のターンから効く）。
 import { effortsKeyOf } from '../composer-vocab.mjs';
+import { contextTarget } from '../context-limit.mjs';
 
 /**
  * @param {object} h client.mjs が渡す持ち分
@@ -26,6 +27,7 @@ import { effortsKeyOf } from '../composer-vocab.mjs';
  * @param {(childId: string) => void} h.repaint 値が届いた・変わったので描き直す
  * @param {(error: string, kind?: 'mode') => void} h.fail 保存できなかった理由（kind は承認モードのとき 'mode'）
  * @param {() => object} h.empty エフォートの段が無いときの代わり
+ * @param {(childId: string) => number|null} [h.measured] 前のターンで測った窓（モデルの一覧に長さが無いとき）
  */
 export function createWorkControls(h) {
   const asked = new Set();   // 取りに行った語彙・エフォートの鍵（失敗しても同じ鍵を取り続けない）
@@ -46,6 +48,8 @@ export function createWorkControls(h) {
       model: pick('model', row?.model, item?.model),
       effort: pick('effort', row?.effort, item?.effort),
       mode: pick('mode', row?.mode, ''),
+      // 自動圧縮の線は null（選んでいない）がありうるので、pick（'' に寄せる）を通さない。予約を通さず会話に直接書く
+      contextLimit: chosen && Object.hasOwn(chosen, 'contextLimit') ? chosen.contextLimit : row?.contextLimit ?? null,
     };
     // 重ねた選択は、行がその値になったら外す（行より先に見せていただけ。ずっと重ねると、ほかで変わった値を隠してしまう）
     const mine = local.get(childId);
@@ -88,6 +92,8 @@ export function createWorkControls(h) {
       backends: h.backends(), backend: s.backend, backendSwitchable: false,
       models, modelsPending: !vocab, model: s.model,
       efforts, effortsPending: !ready, effort: s.effort, effortDisabled: !ready || Object.keys(efforts).length <= 1,
+      context: contextTarget({ kind: 'conversation', agent: h.backends().find((b) => b.id === s.backend), models, model: s.model,
+        measured: h.measured?.(childId) ?? null, value: s.contextLimit, loading: !vocab }),
       accounts: s.backend ? h.accounts(s.backend, s.account, s.model || models['']?.resolvesTo) : null, account: s.account,
       endpoint: s.backend ? h.endpointView(s.backend, s.endpoint) : null,
       modes, modesPending: !vocab, mode: s.mode || (Object.keys(modes)[0] ?? ''),
@@ -119,6 +125,8 @@ export function createWorkControls(h) {
     cwd: (childId, v) => choose(childId, { cwd: v }, { cwd: v }),
     model: (childId, v) => choose(childId, { model: v, rememberModel: true }, { model: v }),
     effort: (childId, v) => choose(childId, { effort: v, rememberEffort: true }, { effort: v }),
+    // 自動圧縮の線。null は選んでいない（既定・自動に戻す）
+    context: (childId, v) => choose(childId, { contextLimit: v }, { contextLimit: v }),
     mode: (childId, v) => {
       local.set(childId, { ...local.get(childId), mode: v });
       h.repaint(childId);

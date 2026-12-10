@@ -325,12 +325,13 @@ export const conversationOps = [
       rememberEffort: z.boolean().optional().describe(D('setTurnSettings', 'remember')),
       rememberMode: z.boolean().optional().describe(D('setTurnSettings', 'remember')),
       autoPick: z.boolean().optional().describe(D('setTurnSettings', 'autoPick')),
+      contextLimit: z.number().int().min(70_000).max(10_000_000).nullable().optional().describe(D('setTurnSettings', 'contextLimit')),
     }),
     output: z.object({ backend: z.string(), model: z.string(), effort: z.string(), mode: z.string().optional(), cwd: z.string().optional() }).passthrough().nullable(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'next'], positional: ['sessionId'] } },
     legacyCommand: 'setTurnSettings',
     handler: (ctx, args) => {
-      humanOnlyFields(ctx, args, ['mode', 'account', 'endpoint', 'rememberModel', 'rememberEffort', 'rememberMode', 'worktreePending', 'autoPick']);
+      humanOnlyFields(ctx, args, ['mode', 'account', 'endpoint', 'rememberModel', 'rememberEffort', 'rememberMode', 'worktreePending', 'autoPick', 'contextLimit']);
       return fromHost(() => ctx.conversations.setTurnSettings({ ...args, sessionId: targetOf(ctx, args.sessionId) }));
     },
   }),

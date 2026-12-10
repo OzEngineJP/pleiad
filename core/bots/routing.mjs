@@ -1,4 +1,5 @@
 import { candidateId, EFFORT_LEVELS, LEVEL_ID, parseCandidate } from '../delegation-routing.mjs';
+import { validContextLimit } from '../compaction-settings.mjs';
 import { modeFor, modePosition, resolveDelegatedMode } from '../modes.mjs';
 
 /** bot の保存したモードを、別の候補（child）のモードへ写す。保存値は modeFor で今の語彙に直してから比べる（'' は既定、語彙に無い値は控えめなもの） */
@@ -44,12 +45,27 @@ export function updateBotRouting(bot, patch) {
   routing.tiers[level] = [replacement, ...alternatives];
   delete routing.efforts[level][previous];
   routing.efforts[level][replacement] = next.effort || '';
+  // 候補ごとの線も、先頭の候補の入れ替えに付いていく（入れ替えた先に前の線を引き継ぐ）
+  if (routing.contexts?.[level] && Object.hasOwn(routing.contexts[level], previous)) {
+    const value = routing.contexts[level][previous];
+    delete routing.contexts[level][previous];
+    if (!Object.hasOwn(routing.contexts[level], replacement)) routing.contexts[level][replacement] = value;
+  }
   return { ...next, routing };
+}
+
+/** bot の候補（level の順で最初に見つかったもの）に選んである自動圧縮の線。選んでいなければ null（bot の既定の線に従う） */
+export function botCandidateContext(settings, candidate) {
+  for (const { id } of settings?.levels ?? []) {
+    const v = settings.contexts?.[id]?.[candidate];
+    if (validContextLimit(v)) return v;
+  }
+  return null;
 }
 
 export function validateBotRouting(input) {
   if (!Array.isArray(input?.levels) || !input.levels.length || input.levels.length > 10) return null;
-  const levels = [], tiers = {}, efforts = {};
+  const levels = [], tiers = {}, efforts = {}, contexts = {};
   const seen = new Set();
   for (const level of input.levels) {
     const id = level?.id;
@@ -60,10 +76,13 @@ export function validateBotRouting(input) {
       || candidates.some(c => !parseCandidate(c, { allowDefault: true }))) return null;
     const strength = Object.entries(input.efforts?.[id] ?? {}).filter(([key]) => key === '*' || candidates.includes(key));
     if (strength.some(([, value]) => value !== '' && !EFFORT_LEVELS.includes(value))) return null;
+    const limits = Object.entries(input.contexts?.[id] ?? {}).filter(([key]) => candidates.includes(key));
+    if (limits.some(([, value]) => !validContextLimit(value))) return null;
     levels.push({ id, name: level.name });
     seen.add(id);
     tiers[id] = [...candidates];
     efforts[id] = Object.fromEntries(strength);
+    if (limits.length) contexts[id] = Object.fromEntries(limits);
   }
-  return Object.values(tiers).some(list => list.length) ? { levels, tiers, efforts } : null;
+  return Object.values(tiers).some(list => list.length) ? { levels, tiers, efforts, ...(Object.keys(contexts).length ? { contexts } : {}) } : null;
 }

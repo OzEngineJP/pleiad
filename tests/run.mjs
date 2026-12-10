@@ -775,6 +775,8 @@ const SUITES = [
   './unit/composer-pending-choice.mjs',
   // 子の会話のモーダルの入力欄のチップ（web/composer/work-controls.mjs）: アカウント・互換の接続先を子の値で出し、次のターンの予約へ流す
   './unit/work-controls.mjs',
+  // コンテキスト（自動圧縮の線）: 検証・丸め・Claude の窓・bot の線・候補ごとの値・メーターの分母
+  './unit/context-limit.mjs',
   // 入力欄の待ち（web/composer-wait.mjs）: 会話を開く・初めての接続・読み込みの失敗・作成中の送信の予約
   './unit/composer-wait.mjs',
   // 入力欄の ↑ の呼び出し（web/composer/recall.mjs）: 送ったときは並びを読み直さず（送信の準備と取り合う）、送った文を先頭に足す・同じ文は 1 つ

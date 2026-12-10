@@ -34,7 +34,7 @@ const KIND_DESC_MAX = 300;
 const KINDS_MAX = 30;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** 送る値が「既定との差の全体」（サーバーが丸ごと置き換える）の項目。重ねる先は今の値ではなく既定（段の既定に戻した行が残らないように） */
-const REPLACED = new Set(['efforts']);
+const REPLACED = new Set(['efforts', 'contexts']);
 
 export function applyPatch(settings, patch, defaults) {
   const next = structuredClone(settings);

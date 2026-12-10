@@ -33,7 +33,7 @@ import { normalizeComputerUse } from './computer-use/policy.mjs';
 import { appendFileSync, statSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
+import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { channelThreadScopes } from './bots/todo-scope.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
@@ -97,7 +97,8 @@ import { createSlotLimits, slotKey, slotAccount } from './slot-limits.mjs';
 import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
-import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase } from './compaction-settings.mjs';
+import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase,
+  validContextLimit, effectiveContextLimit, contextLimitWindow, botRebuildTokens } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
@@ -2644,7 +2645,7 @@ async function delegationRoutingState(bot = null) {
   // （画面は「使えない」「使える候補がありません」を出さず、場所取りの表示にする）
   const usageRead = Object.keys(usage).length > 0;
   if (bot) {
-    const defaults = { ...botRoutingDefaults(bot), tiers: {}, efforts: {}, table: {} };
+    const defaults = { ...botRoutingDefaults(bot), tiers: {}, efforts: {}, contexts: {}, table: {} };
     // placeholder: 作ったときの仮の候補（人が選んでいない）。画面の「＋ 候補を追加」は、これだけのうちは末尾に足さず置き換える
     return { settings, version: String(bot.updatedAt ?? 0), defaults, placeholder: botRoutingPlaceholder(bot), conversationEfforts, candidates, usageRead, accounts: await routingAccounts(usage), endpoints: await routingEndpointRows(endpointStates) };
   }
@@ -3773,6 +3774,8 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     mode: extra.mode ?? "default",
     model: extra.model ?? "",
     effort: extra.effort ?? "",
+    // 選んだ自動圧縮の線（トークン。1 トークン刻みの整数）。選んでいなければ null（今までの値）
+    contextLimit: validContextLimit(extra.contextLimit) ? extra.contextLimit : null,
     nextSettings: extra.nextSettings ?? null,
     // エージェントとモデルを自動で選ぶ会話の設定（{ on, manual, result }）。選んでいなければ null
     autoPick: extra.autoPick ?? null,
@@ -3847,7 +3850,7 @@ const sessionView = createSessionList({
 
 const LIST_FIELDS = new Set([
   'backend', 'title', 'status', 'statusChangedAt', 'completedAt', 'contextWindow', 'compacted', 'autoCompactionOff',
-  'interrupted', 'readAt', 'parent', 'ungrouped', 'delegation', 'routing', 'mode', 'model', 'effort', 'nextSettings', 'autoPick',
+  'interrupted', 'readAt', 'parent', 'ungrouped', 'delegation', 'routing', 'mode', 'model', 'effort', 'contextLimit', 'nextSettings', 'autoPick',
   'worktreePending', 'claudeAccount', 'compatEndpoint', 'agentLocale', 'unsent', 'bot', 'deletedBot', 'draft',
   'history', 'cwd', 'lastModified', 'createdAt',
 ]);
@@ -4058,21 +4061,26 @@ async function knownModelNames(backend, cwd, endpointId = '') {
   const names = Object.keys(models).filter(id => id && !models[id]?.hidden).slice(0, 30);
   return names.join(', ') || '-';
 }
+/** モデル名の末尾の窓の指定（'opus[1m]' の [1m]、'[200k]'） */
+const CONTEXT_SUFFIX = /\[\d+[mk]\]$/i;
 /** 固定の委譲で受け付けた明示モデルの注意。一覧で断らない代わりに、一覧に無いこと・確かめられなかったことを依頼元へ返す */
 // i18n-dynamic: agent:delegation.modelNotInList
 // i18n-dynamic: agent:delegation.modelListUnverified
 async function fixedModelWarning(backend, model, cwd, endpointId, lng) {
   if (!model) return null;
   let verified = false, known = false, names = null;
+  // 'opus[1m]' のような窓の指定つきの名前（\[\d+[mk]\]）は、指定を除いた名前の行と同じものとして扱う
+  const base = model.replace(CONTEXT_SUFFIX, '');
+  const listed = (ids) => ids.includes(model) || ids.includes(base);
   if (endpointId) {
     const row = await endpointRow(endpointId).catch(() => null);
     const ids = Array.isArray(row?.models) ? row.models.filter(id => typeof id === 'string' && id) : [];
-    if (ids.length) { verified = true; known = ids.includes(model); names = ids.slice(0, 30); }
+    if (ids.length) { verified = true; known = listed(ids); names = ids.slice(0, 30); }
   } else {
     const models = await backend.models(cwd).catch(() => null);
     const ids = models && typeof models === 'object' ? Object.keys(models).filter(Boolean) : [];
     if (ids.length) {
-      verified = true; known = ids.includes(model);
+      verified = true; known = listed(ids);
       names = ids.filter(id => !models[id]?.hidden).slice(0, 30);
     }
   }
@@ -5249,6 +5257,14 @@ function effectiveCompaction(prefs) {
   try { return normalizeCompactionSettings(prefs.autoCompaction ?? {}); } catch { return normalizeCompactionSettings(); }
 }
 
+/**
+ * 会話の「ここまで育ったら区切る」線（トークン）。bot は選んだ線 − 5 万（選んでいなければ設定の 15 万。既定の線 20 万と同じ）、
+ * ほかの会話は設定の値（選んだ線は CLI の自動圧縮だけに渡し、放置の圧縮の線は変えない）
+ */
+function compactionMinTokens(meta) {
+  return meta?.bot ? botRebuildTokens(compactionSettings, meta.contextLimit) : compactionSettings.minTokens;
+}
+
 /** この PC で効く自動圧縮の設定を入れ替える。save があれば、入れ替えてから保存し、失敗したら元に戻す */
 async function useCompaction(settings, save) {
   const previousSettings = compactionSettings;
@@ -6055,6 +6071,19 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
   const explicit = { ...args };
   if (!sessionId) throw new Error(t('session.required'));
   if (args.autoPick !== undefined) return setAutoPick(args);
+  // 自動圧縮の線（コンテキスト）は予約を通さず、会話に直接書く（次のターンの頭で読む）。ほかの設定と一緒に来たら、残りを予約へ回す
+  if (args.contextLimit !== undefined) {
+    const { contextLimit, ...rest } = args;
+    if (contextLimit !== null && !validContextLimit(contextLimit)) throw new Error(t('settings.contextLimitInvalid'));
+    await settingsWrites.get(sessionId)?.catch(() => {});
+    const meta = await store.get(sessionId);
+    if (!meta) throw new Error(t('session.notFound'));
+    await store.setSessionData(sessionId, 'contextLimit', contextLimit, { durable: true });
+    // 開いている画面へ（一覧の行は予約の通知で更新するので、同じ通知に載せる）
+    emitGlobal({ type: 'nextSettings', sessionId, nextSettings: meta.nextSettings ?? null, contextLimit });
+    if (Object.keys(rest).every(key => key === 'sessionId')) return meta.nextSettings ?? null;
+    return reserveTurnSettings(rest, { delegated, limitSwitch });
+  }
   if (forking.has(sessionId) || switching.has(sessionId) && !runtime.turns.has(sessionId) && !preparingSends.has(sessionId)) throw new Error(t('session.preparingSettings'));
   const work = (settingsWrites.get(sessionId) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const source = refuseRetired(await resolveBackendForSession(sessionId));
@@ -10010,8 +10039,10 @@ agentTasks = await createAgentTasks({
     if (auto && model !== args.model) throw new Error(agentT(lng, 'routing.modelUnavailable', { model: args.model, backend: backend.id }));
     // 自動の振り分け・人が選び直した委譲の子の強さは、上書き → 段の既定 → そのモデルに合わせる。
     // 振り分けでは断らず、モデルが持たない強さは合わせて記録に残す。固定の委譲は依頼元が書いた値のまま（検証する）
-    const { effort, decided } = auto ? await routedEffort({ settings: await routingSettingsFor(cwd), tier: manual ? args.routing.effortTier ?? null : args.routing.tier ?? null,
-      candidate: candidateId(backend.id, model, accountKind(backend) && !endpoint ? account || null : null, endpoint || null), backend, model, cwd, endpoint })
+    const routedSettings = auto ? await routingSettingsFor(cwd) : null;
+    const routedTier = auto ? (manual ? args.routing.effortTier ?? null : args.routing.tier ?? null) : null;
+    const routedCandidate = auto ? candidateId(backend.id, model, accountKind(backend) && !endpoint ? account || null : null, endpoint || null) : null;
+    const { effort, decided } = auto ? await routedEffort({ settings: routedSettings, tier: routedTier, candidate: routedCandidate, backend, model, cwd, endpoint })
       : { effort: args.effort !== undefined
       ? await validateEffort(backend, args.effort, model, cwd, await endpointRow(endpoint), { allowUnlistedModel: true })
       : await resolveEffort(null, undefined, backend, model, cwd, await endpointRow(endpoint)) };
@@ -10050,6 +10081,9 @@ agentTasks = await createAgentTasks({
       await chromeProfiles?.inherit(owner, sessionId);
       await store.setMode(sessionId, mode); await store.setModel(sessionId, model);
       await store.setSessionData(sessionId, 'effort', effort);
+      // 候補に選んである自動圧縮の線（コンテキスト）。選んでいなければ書かない（子の線は今までどおり自動で決める）
+      const childLimit = auto ? contextLimitFor({ settings: routedSettings, tier: routedTier ?? effortTierFor({ settings: routedSettings, candidate: routedCandidate }), candidate: routedCandidate }) : null;
+      if (childLimit) await store.setSessionData(sessionId, 'contextLimit', childLimit, { durable: true });
       // 端末の AI から任された子は、出どころ（どの端末の・どの会話の AI か。画面の「⇄ <端末> の AI から」）と、依頼元の承認モードを残す
       await store.setSessionData(sessionId, 'delegation', { taskId, parentSessionId: owner, manager: 'ply',
         ...(remoteReq ? { remote: { deviceId: remoteReq.deviceId, deviceName: remoteReq.deviceName, sessionId: remoteReq.sessionId, title: remoteReq.title, mode: remoteReq.mode,
@@ -10661,7 +10695,7 @@ async function maybeRebuildForSend(sessionId, backend) {
   const last = toMs(meta.completedAt);
   const bot = Boolean(meta.bot);
   const kind = rebuildTrigger({ bot, idle: Number.isFinite(last) && Date.now() - last >= minutes * 60_000,
-    usedTokens: meta.contextWindow?.usedTokens, minTokens: compactionSettings.minTokens, rebuilds: meta.rebuilds });
+    usedTokens: meta.contextWindow?.usedTokens, minTokens: compactionMinTokens(meta), rebuilds: meta.rebuilds });
   if (!kind) return;
   if (await backend.markForRebuild?.(sessionId, { kind, beforeTokens: meta.contextWindow?.usedTokens })) {
     // 組み立て直しでは記憶の写し・ToDo・ほかのスレッドの一覧はネイティブの会話に残らない。
@@ -11298,9 +11332,23 @@ async function beginTurn(ctx) {
 async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   if (!backend.capabilities?.autoCompactWindow || !sessionId) return null;
   const meta = await store.get(sessionId);
-  // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける
-  if (!meta.delegation) return meta.bot ? botCompactPlan(compactionSettings)?.window ?? null : null;
+  // 人が選んだ線（コンテキスト）。選んでいなければ今までの値。モデルの長さ以上（CLI の既定で足りる）なら渡さない
+  const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : null;
+  const tokens = line ? await modelContextTokens(backend, model, cwd, meta) : null;
+  const chosen = line ? contextLimitWindow(line, tokens) : null;
+  // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける。選んだ線があれば、組み立て直しの線もそれに揃う
+  if (!meta.delegation) {
+    if (meta.bot) return line ? (chosen ? botCompactPlan({ ...compactionSettings, minTokens: botRebuildTokens(compactionSettings, effectiveContextLimit(line, tokens)) })?.window ?? null : null)
+      : botCompactPlan(compactionSettings)?.window ?? null;
+    return chosen;
+  }
   turn.contextBaseKey = { cwd, model: model || '' };
+  // 委譲の子で線を選んであれば、固定の部分 + 空きの見積もりの代わりにその線を使う（記録は残さない）
+  if (chosen) {
+    const changed = await agentTasks?.compaction(sessionId, null).catch(() => null);
+    if (changed) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: changed });
+    return chosen;
+  }
   const own = meta.contextBase?.tokens;
   const base = validContextBase(own) ? { tokens: own, source: 'own' } : contextBases.estimate(turn.contextBaseKey);
   const plan = delegatedCompactPlan(compactionSettings, base);
@@ -11308,6 +11356,18 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   const changed = await agentTasks?.compaction(sessionId, recorded).catch(() => null);
   if (changed) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: changed });
   return plan?.window ?? null;
+}
+
+/**
+ * いま使うモデルの長さ（トークン）。モデルの一覧の contextTokens（Claude の「… with 1M context」・[1m]）→ 前のターンで測った窓
+ * （contextWindow.windowTokens）の順。分からなければ null（呼ぶ側は 40 万に丸める）
+ */
+async function modelContextTokens(backend, model, cwd, meta) {
+  const models = await backend.models(cwd, { passive: true }).catch(() => null);
+  const listed = models?.[model ?? '']?.contextTokens;
+  if (Number.isInteger(listed) && listed > 0) return listed;
+  const measured = meta?.contextWindow?.windowTokens;
+  return Number.isInteger(measured) && measured > 0 ? measured : null;
 }
 
 /** 委譲の子の新しい会話の最初の返答が出した固定の部分（contextBase）を、子自身の値と直近の値に残す */
@@ -12189,7 +12249,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
     if (compactionScheduler.revision(id) === turn.compactionRevision && !runtime.turns.has(id)
         && !queued.some(m => !['sent', 'cancelled'].includes(m.status))
         && compactionSettings.enabled && row?.enabled && turn.backend.capabilities?.compact
-        && usage?.usedTokens >= compactionSettings.minTokens && !meta.autoCompactionOff
+        && usage?.usedTokens >= compactionMinTokens(meta) && !meta.autoCompactionOff
         && !await rebuildSuppressesIdleCompaction(meta, turn.backend.id)
         && !blockingWaits().some(w => w.payload.sessionId === id))
       compactionScheduler.schedule(id, turn.backend.id, row.delayMinutes * 60_000,
@@ -12305,7 +12365,7 @@ const compactionScheduler = createCompactionScheduler({
       && !await rebuildSuppressesIdleCompaction(meta, backend?.id)
       && !queued.some(m => !['sent', 'cancelled'].includes(m.status))
       && compactionSettings.enabled && row?.enabled && backend?.capabilities?.compact
-      && meta.contextWindow?.usedTokens >= compactionSettings.minTokens
+      && meta.contextWindow?.usedTokens >= compactionMinTokens(meta)
       && !blockingWaits().some(w => w.payload.sessionId === id);
   },
   compact: async (id, _sessionId, current) => {
@@ -12988,10 +13048,10 @@ wss.on("connection", (ws, req) => {
       if (!shape || !raw || typeof raw !== 'object' || Array.isArray(raw)) return raw ?? {};
       return Object.fromEntries(Object.entries(raw).filter(([k]) => Object.hasOwn(shape, k)));
     };
-    const viaOp = async (id, second, { shape = (r) => r, withDeps = d => d } = {}) => {
+    const viaOp = async (id, second, { shape = (r) => r, withDeps = d => d, keepNull = [] } = {}) => {
       const then = typeof second === 'function' ? second : shape;
       const input = typeof second === 'function' || second === undefined ? known(id, msg.args)
-        : Object.fromEntries(Object.entries(second ?? {}).filter(([, v]) => v !== null && v !== undefined));
+        : Object.fromEntries(Object.entries(second ?? {}).filter(([k, v]) => v !== undefined && (v !== null || keepNull.includes(k))));
       // 操作が投げても必ず返事をする。返事が無いと画面の cmd は待ち続け、一覧の取り直し（refresh）が後の分まで止まる
       try {
         const r = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, id, input, { ...withDeps(opsDeps(locale.lang)), scanLock: wsScanLock, chromeNavigate: args => browserUnifyWs.navigate(args, { by:browserUnifyWs.clientId(ws), client:ws }) });
@@ -13399,7 +13459,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('agents.list', args);
 
         case "setTurnSettings":
-          return await viaOp('sessions.setTurnSettings', args);
+          return await viaOp('sessions.setTurnSettings', args, { keepNull: ['contextLimit'] });
         // 帯の［今すぐ変える］。作業中の予約を今のターンへ効かせる（applyTurnSettingsNow）
         case "applyTurnSettingsNow":
           return await viaOp('sessions.applyTurnSettings', args);

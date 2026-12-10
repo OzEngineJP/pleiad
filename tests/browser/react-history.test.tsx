@@ -538,39 +538,53 @@ test('system notices preserve closed details, timestamps and URL-only links', ()
 
 const contextInfo = {
   usage: { usedTokens: 60000, windowTokens: 200000 },
-  auto: { enabled: true, minTokens: 150000 },
+  auto: { enabled: true },
   compact: true,
 };
 
-test('context usage shows known graphs, thresholds and scheduled compaction', () => {
+test('context usage shows one graph against the compaction line, the model length and scheduled compaction', () => {
   const view = render(<ContextUsage info={{ ...contextInfo, scheduled: '12:34' }} />);
   const bars = () => view.queryAllByRole('img');
-  expect(bars()).toHaveLength(2);
+  // 線を選んでいなければ、分母はモデルの長さ（200k）。グラフは 1 本で、モデルの長さは 1 行で添える
+  expect(bars()).toHaveLength(1);
   expect(bars()[0].querySelector('i')?.style.width).toBe('30%');
+  expect(view.getByText(t('composer.context.modelLength', { value: '200k' }))).toBeTruthy();
   expect(view.getByText(t('compaction.scheduled', { time: '12:34' }))).toBeTruthy();
   view.rerender(<ContextUsage info={{ ...contextInfo, usage: null }} />);
   expect(bars()).toHaveLength(0);
-  expect(view.getAllByText(t('usage.unknown'))).toHaveLength(2);
+  expect(view.getAllByText(t('usage.unknown'))).toHaveLength(1);
   view.rerender(<ContextUsage info={{ ...contextInfo, session: { autoCompactionOff: true } }} />);
   expect(bars()).toHaveLength(1);
   expect(view.getByText(t('compaction.autoOff'))).toBeTruthy();
 });
 
-test.each([150000, 164000, 220000])('compaction graph caps the rate at 100%% with %i used tokens', usedTokens => {
+test('context usage graph uses the selected line (and the bot default of 200k) as its denominator', () => {
+  const usage = { usedTokens: 100000, windowTokens: 1000000 };
+  const view = render(<ContextUsage info={{ ...contextInfo, usage, session: { contextLimit: 400000 } }} />);
+  expect(view.queryAllByRole('img')[0].querySelector('i')?.style.width).toBe('25%');
+  expect(view.getByText(t('composer.context.modelLength', { value: '1M' }))).toBeTruthy();
+  view.rerender(<ContextUsage info={{ ...contextInfo, usage, session: { bot: { id: 'b' } } }} />);
+  expect(view.queryAllByRole('img')[0].querySelector('i')?.style.width).toBe('50%');
+  // 選んだ線がモデルの長さより長ければ、モデルの長さまで
+  view.rerender(<ContextUsage info={{ ...contextInfo, usage: { usedTokens: 100000, windowTokens: 200000 }, session: { contextLimit: 900000 } }} />);
+  expect(view.queryAllByRole('img')[0].querySelector('i')?.style.width).toBe('50%');
+});
+
+test.each([200000, 220000])('compaction graph caps the rate at 100%% with %i used tokens', usedTokens => {
   const info = { ...contextInfo, usage: { ...contextInfo.usage, usedTokens } };
   const view = render(<ContextUsage info={info} />);
-  const graph = view.getByText(t('compaction.automatic')).parentElement!;
+  const graph = view.getByText(t('compaction.contextUsage')).parentElement!;
   const bar = graph.querySelector('[role="img"]')!;
   expect(graph.querySelector('.value')?.textContent).toBe('100%');
   expect(bar.querySelector('i')?.style.width).toBe('100%');
   expect(bar.getAttribute('aria-label')).toBe(t('compaction.meterLabel', {
-    rate: 100, used: fmt.number(usedTokens), window: fmt.number(150000),
+    rate: 100, used: fmt.number(usedTokens), window: fmt.number(200000),
   }));
   expect(graph.querySelectorAll('small')).toHaveLength(1);
 });
 
 test('compaction graph shows the remaining token even when the rate rounds to 100%', () => {
-  const info = { ...contextInfo, usage: { ...contextInfo.usage, usedTokens: 149999 } };
+  const info = { ...contextInfo, usage: { ...contextInfo.usage, usedTokens: 199999 } };
   const view = render(<ContextUsage info={info} />);
   expect(view.getByText(t('compaction.remaining', { tokens: fmt.number(1) }))).toBeTruthy();
 });

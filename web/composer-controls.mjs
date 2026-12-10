@@ -21,6 +21,8 @@ import { botIcon } from "./channels/bot-icon.mjs";
 import { defaultModeOf } from "./mode-defaults.mjs";
 import { agentLogo } from "./side.mjs";
 import { percentText } from "./header-usage.mjs";
+import { createRangeField, formatTokens } from "./controls/range-field.mjs";
+import { contextRange, runningNote } from "./context-limit.mjs";
 
 /** 一覧の「既定」の札 */
 const DEFAULT_TAG = () => t("chat.model.default");
@@ -423,6 +425,7 @@ const CHECK = "M5 12.5l4.5 4.5L19 7.5";
 const SEARCH = ["M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z", "M20 20l-4.2-4.2"];
 const CUBE = ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5M12 12v9"];
 const GAUGE = ["M4 18a8 8 0 1 1 16 0", "M12 18l4-5"];
+const LAYERS = ["M4 8l8-4 8 4-8 4z", "M4 12l8 4 8-4", "M4 16l8 4 8-4"];
 const CHART = "M5 19V11M12 19V5M19 19v-6";
 const PLUG = "M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5";
 /** 面 -> { view, q }（view は top / agent / conn / model / mode。q はモデルの検索の字） */
@@ -638,7 +641,10 @@ function topView(ctx) {
   rows.push(navRow({ key: "nav:model", ic: glyph(...CUBE), label: t("composer.model.title"), value: modelValue, onClick: () => go("model") }));
   // エフォート（行の中の棒）
   rows.push(effortRow(d, on.effort, ctx.effortControl));
+  // コンテキスト（自動圧縮の線。エフォートの下）
+  if (on.context) rows.push(contextRow(d, on.context));
   const follow = ctx.effortControl?.follow;
+  const contextFollow = d.context && !d.context.managed && !d.context.loading ? ctx.contextControl?.follow : null;
   // 承認モード（常に最後）
   if (d.modesPending) rows.push(navRow({ key: "nav:mode", ic: glyph(SHIELD), label: t("chat.composer.mode"), value: "…" }));
   else if (Object.keys(d.modes ?? {}).length) {
@@ -649,7 +655,11 @@ function topView(ctx) {
       onClick: d.modeDisabled || !on.mode ? null : () => go("mode") }));
   }
   const out = [plist(rows)];
-  if (follow) out.push(plist([optRow({ key: "effort:conversation", sel: follow.selected, name: follow.label, onPick: follow.pick })]));
+  const follows = [];
+  if (follow) follows.push(optRow({ key: "effort:conversation", sel: follow.selected, name: follow.label, onPick: follow.pick }));
+  // 委譲の候補: コンテキストは自動で決める（選んでいないときに ✓。効かせ方はエフォートの「会話の既定に従う」と同じ）
+  if (contextFollow) follows.push(optRow({ key: "context:auto", sel: contextFollow.selected, name: contextFollow.label, onPick: contextFollow.pick }));
+  if (follows.length) out.push(plist(follows));
   if (ctx.footer) out.push(ctx.footer());
   return out;
 }
@@ -942,6 +952,50 @@ function effortRow(d, onPick, control) {
   slider.addEventListener("pointercancel", () => { if (!drag) return; drag = null; paint(at); });
   paint(at);
   r.append(slider, value, endMark(""));
+  return r;
+}
+
+/** 直前に丸めたときの一言（選んだ後の描き直しで消えないよう、少しの間だけ持つ） */
+let contextNote = null;
+/**
+ * コンテキストの行（自動圧縮の線。web/controls/range-field.mjs の棒と右の字）。d.context（web/context-limit.mjs の contextTarget）が無ければ出さない。
+ * 選んだ値は onPick(整数) で、選んでいない形（既定・自動）に戻すときは onPick(null)。
+ * 線を受け取れないエージェントは「○○ が自動で管理」の選べない行、モデルの一覧を待っている間は「読み込み中…」。
+ */
+function contextRow(d, onPick) {
+  const c = d.context;
+  if (!c) return null;
+  const r = el("div", "prow erow rrow");
+  r.append(icon(glyph(...LAYERS)), el("span", "lb", t("composer.context.label")));
+  if (c.managed != null || c.loading) {
+    r.setAttribute("aria-disabled", "true");
+    const why = c.managed != null ? t("composer.context.managed", { agent: c.managed }) : t("composer.context.loading");
+    const v = el("span", "evalue none", why);
+    v.title = why;
+    r.append(v, endMark(""));
+    return r;
+  }
+  const delegation = c.kind === "delegation";
+  const { min, max, ticks } = contextRange(c);
+  const field = createRangeField({
+    label: t("composer.context.label"), numLabel: t("composer.context.numLabel"),
+    min, max, ticks, value: c.value, defaultValue: c.defaultValue,
+    // 選んでいないとき: 委譲は「自動」、モデルの長さが分からない会話は「既定」（実行時に丸める）
+    emptyText: delegation ? t("composer.context.auto") : t("composer.context.unknownDefault"),
+    emptyHint: delegation ? t("composer.context.auto") : t("composer.context.unknownDefault"),
+    startValue: delegation ? 170_000 : undefined,
+    defaultMark: t("composer.context.defMark"),
+    messages: {
+      invalid: (b) => t("composer.context.range", b),
+      clamped: (b) => t("composer.context.clamped", b),
+    },
+    onCommit: (v, info) => { contextNote = info?.note ? { text: info.note, at: Date.now() } : null; onPick(v); },
+  });
+  const track = field.el.querySelector(".ui-range-track");
+  if (track) track.dataset.key = "context";
+  const note = contextNote && Date.now() - contextNote.at < 6000 ? contextNote.text : runningNote(c, formatTokens);
+  if (note) field.setMessage(note);
+  r.append(field.el, endMark(""));
   return r;
 }
 

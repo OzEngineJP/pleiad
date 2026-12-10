@@ -32,7 +32,14 @@ import { agentT } from '../i18n.mjs';
 import { modePosition, scopeRank, cautiousMode, defaultMode, modeFor } from '../modes.mjs';
 import { workPlace } from '../../web/work-place.mjs';
 import { folderKey } from './store.mjs';
-import { botCandidates, botRoutingSettings, resolveBotRoutingMode } from './routing.mjs';
+import { botCandidateContext, botCandidates, botRoutingSettings, resolveBotRoutingMode } from './routing.mjs';
+
+/** bot の会話が走る候補（切り替え先の候補、無ければ先頭の候補）に選んである自動圧縮の線。組み込みの bot・選んでいなければ null */
+function botSessionContext(bot, candidate = null) {
+  if (bot.plain || !bot.routing) return null;
+  const settings = botRoutingSettings(bot);
+  return botCandidateContext(settings, candidate ?? botCandidates(settings)[0]);
+}
 import { WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { isThreadOrDmConversation, isChannelThreadConversation } from '../channels/types.mjs';
 
@@ -179,6 +186,8 @@ export function createBotSessions({ host, now = Date.now } = {}) {
         await store.setMeta(sessionId, { ...info, backend: backend.id, unsent: true });
         await store.setMode(sessionId, mode); await store.setModel(sessionId, model);
         await store.setSessionData(sessionId, 'effort', effort);
+        const limit = botSessionContext(bot, selection?.candidate);
+        if (limit) await store.setSessionData(sessionId, 'contextLimit', limit, { durable: true });
         await store.setSessionData(sessionId, 'agentLocale', lang());
         const account = target ? target.account : bot.account;
         if (takesAccount(backend) && account) await store.setSessionData(sessionId, 'claudeAccount', account);
@@ -194,11 +203,15 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       return { sessionId, backend: backend.id, model, effort, cwd, mode };
     },
 
-    async retarget(sessionId, { candidate, target }) {
+    async retarget(sessionId, { candidate, target, bot = null }) {
       const meta = await host.store.get(sessionId);
       await host.store.setMode(sessionId, target.mode);
       await host.store.setModel(sessionId, target.model);
       await host.store.setSessionData(sessionId, 'effort', target.effort);
+      if (bot) {
+        const limit = botSessionContext(bot, candidate);
+        if ((meta.contextLimit ?? null) !== limit) await host.store.setSessionData(sessionId, 'contextLimit', limit, { durable: true });
+      }
       await host.store.setSessionData(sessionId, 'bot', { ...meta.bot, routingCandidate: candidate }, { durable: true });
     },
 
@@ -206,6 +219,9 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       if (bot.plain) return false;   // 組み込みの bot の会話の設定は、スレッドごとに人が選んだもの（bot の既定を持たない）
       const base = host.getBackend(bot.backend);
       const meta = await host.store.get(sessionId);
+      // 候補ごとの自動圧縮の線は、切り替え先の候補の会話にも揃える（次のターンから効く）
+      const limit = botSessionContext(bot, meta.bot?.routingCandidate);
+      if ((meta.contextLimit ?? null) !== limit) await host.store.setSessionData(sessionId, 'contextLimit', limit, { durable: true });
       if (botCandidates(botRoutingSettings(bot)).slice(1).includes(meta.bot?.routingCandidate)) {
         const mode = resolveBotRoutingMode(bot.mode, base, host.getBackend(meta.backend));
         if (mode && meta.mode !== mode) await host.store.setMode(sessionId, mode);

@@ -69,5 +69,15 @@ export default async function(t) {
     await client.runTurn({ sessionId, prompt: 'echo:reset' });
     assert.equal((await get()).effort, '');
     t.ok('予約の永続化・適用・引き継ぎ・取り消し・既定への復帰', true);
+    // 自動圧縮の線: 1 トークン刻みの整数を会話に保ち、null で未選択へ戻す。範囲外は断る
+    await assert.rejects(client.cmd('setTurnSettings', { sessionId, contextLimit: 69_999 }));
+    const lineMark = client.mark();
+    await client.cmd('setTurnSettings', { sessionId, contextLimit: 123_457 });
+    assert.equal((await get()).contextLimit, 123_457);
+    // 開いている画面の一覧の行は予約の通知で更新するので、線の変更も同じ通知で届く
+    await client.waitFor(e => e.type === 'nextSettings' && e.sessionId === sessionId && e.contextLimit === 123_457, { from: lineMark });
+    await client.cmd('setTurnSettings', { sessionId, contextLimit: null });
+    assert.equal((await get()).contextLimit ?? null, null);
+    t.ok('自動圧縮の線を会話に保ち、null で未選択へ戻す', true);
   } finally { client?.close(); await server?.stop(); await fs.rm(dataDir, { recursive: true, force: true }); }
 }
