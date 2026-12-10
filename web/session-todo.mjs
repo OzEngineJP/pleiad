@@ -11,10 +11,8 @@ import { createTodoTabs } from './session-todo-tabs.mjs';
 // - 書き換えは todos.* の操作（ifRev 付き）だけ。返った一覧をそのまま映す。AI の変更は todosChanged で届き、
 //   見ている間は 1.2 秒光らせて「Claude が完了」などの印を出す。閉じている間は入口に未確認の点を出す
 // 計算（配置・依存の正規化）は web/session-todo-model.mjs
-import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { reducedMotion, solveSpring, springPreset } from './motion.mjs';
-import { expandIcon, collapseIcon, historyIcon } from './icons.mjs';
 import { todoBody, todoTitle } from './todo-title.mjs';
 import { onTodoReveal, peekTodoReveal, takeTodoReveal } from './todo-reveal.mjs';
 import { agentLabel, agentShortLabel, brandedAgents } from './agent-brands.mjs';
@@ -116,61 +114,20 @@ export function createSessionTodo(o) {
   const K = () => (narrow.matches ? K_NARROW : K_WIDE);
 
   /* ---- 枠（幕・面）---- */
-  const veil = el('div', 'veil todo-veil');
-  const root = el('div', 'pop todo-pop');
-  root.setAttribute('role', 'dialog');
-  root.setAttribute('aria-label', t('todo.title'));
-  root.hidden = true;
-  host.append(veil, root);
-
-  const grab = el('div', 'sheet-grab');
-  const head = el('div', 'td-head');
-  const stage = el('div', 'td-stage');
-  const body = el('div', 'td-body');
-  const emptyEl = el('div', 'td-empty');
-  const canvasHost = el('div');
-  canvasHost.style.display = 'contents';
-  const canvas = o.mountCanvas(canvasHost, startCanvasGesture);
-  const svg = svgEl('svg', { class: 'td-edges', 'aria-hidden': 'true' });
-  canvas.append(svg);
-  body.append(emptyEl, canvasHost);
-  // フローの下端の帯: 拡大縮小と位置の手がかりを、中身の上に重ねず不透明な帯に入れる（モックの重なりを直した形）
-  const bar = el('div', 'td-bar');
-  const mapEl = el('div', 'td-map'); mapEl.setAttribute('aria-hidden', 'true');
-  const zoom = el('div', 'td-zoom'); zoom.setAttribute('role', 'group'); zoom.setAttribute('aria-label', t('todo.zoom.label'));
-  bar.append(mapEl, zoom);
-  stage.append(body);
-  const addWrap = el('div', 'td-addwrap');
+  // 面の骨組み（頭・タブの帯・中身・追加の欄・選ぶ画面・大きさの取っ手）は React が描く。ここは振る舞いだけを付ける
+  const frame = o.mountControls(host, t);
+  const { veil, root, stage, body, emptyEl, canvasHost, mapEl, addWrap, countEl, seg, editBtn, editLt, maxBtn, closeBtn,
+    emptyAdd, foldBtn, zOut, zIn, zFit, addClip, addForm, addInput, nativeStatus } = frame;
+  const { canvas, svg, measBox } = o.mountCanvas(canvasHost, startCanvasGesture);
   // 成果物の表示（頭の「成果物」）は中身の末尾に描く。リスト・フローの間は空
-  const renderArtifacts = o.mountControls(head, { empty: emptyEl, zoom, add: addWrap, fold: stage, arts: body }, t)?.renderArtifacts ?? (() => {});
-  const countEl = head.querySelector('.td-count');
-  const seg = head.querySelector('.td-seg');
-  const editBtn = head.querySelector('.td-edit');
-  const editLt = editBtn.querySelector('.lb > span');
-  const maxBtn = head.querySelector('.td-max');
-  const closeBtn = head.querySelector('.td-close');
-  const emptyAdd = emptyEl.querySelector('button');
-  const foldBtn = stage.querySelector('.td-fold');
-  const zOut = zoom.querySelector('.z-out');
-  const zIn = zoom.querySelector('.z-in');
-  const zFit = zoom.querySelector('.z-fit');
-  const addClip = addWrap.querySelector('.td-addclip');
-  const addForm = addWrap.querySelector('.td-add');
-  const addInput = addForm.querySelector('input');
-  stage.append(bar);
-  const nativeStatus = el('p', 'td-tab-state td-native-status');
-  nativeStatus.setAttribute('role', 'status');
-  nativeStatus.hidden = true;
-  stage.prepend(nativeStatus);
+  const renderArtifacts = frame.renderArtifacts;
   const invoke = async (op, args = {}) => {
     const response = await o.invoke(op, args);
     return response?.result ?? response;
   };
   let directBotOwner = null;
-  const tabs = createTodoTabs({ invoke, stage, addWrap, showNative,
+  const tabs = createTodoTabs({ invoke, frame, showNative,
     openLink: o.openLink, login: o.login, mountTabs: o.mountTabs, botRef: () => o.botForSession?.(conversationId) ?? directBotOwner });
-  root.append(grab, head, tabs.bar, tabs.panel, tabs.chooser);
-  root.dataset.mode = 'view';
 
   /* ---- 状態 ---- */
   let localItems = [];
@@ -216,6 +173,8 @@ export function createSessionTodo(o) {
   let linkPath = null;
   const drawGraph = o.mountEdges(svg, (key, path) => path ? edgeEls.set(key, path) : edgeEls.delete(key), path => { linkPath = path; });
   const drawMap = o.mountMap(mapEl);
+  /** 位置の手がかりの「見えている範囲」の四角（手がかりを描いていなければ null） */
+  let mapView = null;
   const stackEls = new Map();
   let mapBox = null, mapOn = false;
 
@@ -228,29 +187,17 @@ export function createSessionTodo(o) {
   const MB = () => (flowView() ? (mapOn ? Math.max(K().MB, K().MAPH + 12) : K().MB) : 0);
 
   /* ---- 行・箱の要素 ---- */
-  function itemEl(cls) {
-    const node = el('div', cls);
-    node._unmount = o.mountRow(node, { answer: t('todo.row.answer'),
-      wakeConfirm: t('todo.wake.confirm'), wakeBack: t('todo.wake.back'), wakeCancel: t('todo.wake.doCancel') });
-    const part = (selector) => node.querySelector(selector);
-    node._p = {
-      mark: part('.td-mark'), open: part('.td-open'), title: part('.td-title'), meta: part('.td-meta'),
-      ask: part('.td-ask'), owner: part('.td-owner'), ownerLogo: part('.td-owner-logo'),task: part('.td-child'), issue: part('.td-task-issue'),
-      turn: part('.td-turn'), wake: part('.td-wake'), wakeIcon: part('.td-wake-icon'),
-      wakeTime: part('.td-wake time'), wakeText: part('.td-wake-text'),
-      wakeActions: part('.td-wake-actions'),
-      wakeMenu: part('.td-wake-menu'), wakeCancel: part('.td-wake-cancel'), wakeConfirm: part('.td-wake-confirm'),
-      wakeBack: part('.td-wake-back'), wakeDo: part('.td-wake-do'), origin: part('.td-origin'),
-      by: part('.td-by'), byLogo: part('.td-logo'), byText: part('.td-by > span:last-child'),
-      badge: part('.td-badge'), badgeN: part('.td-badge > span'),
-    };
-    node._p.wakeIcon.innerHTML = historyIcon;
+  const rowLabels = { answer: t('todo.row.answer'),
+    wakeConfirm: t('todo.wake.confirm'), wakeBack: t('todo.wake.back'), wakeCancel: t('todo.wake.doCancel') };
+  /** 行を parent の末尾に作る（id が無ければ測り役）。部品は node._p、外すのは node._unmount */
+  function itemEl(parent, id) {
+    const { node, parts, unmount } = o.mountRow(parent, rowLabels, id);
+    node._unmount = unmount;
+    node._p = parts;
     return node;
   }
-  const meas = itemEl('td-item td-meas');
-  meas.setAttribute('aria-hidden', 'true'); meas.inert = true;
-  // 高さ 0 の箱で包む（1 件も無いとき、見えない測り役が面の下にはみ出してスクロールバーを出さない。offsetHeight は切られても測れる）
-  const measBox = el('div', 'td-meas-box'); measBox.append(meas); canvas.append(measBox);
+  // 高さ 0 の箱（td-meas-box）に入れる（1 件も無いとき、見えない測り役が面の下にはみ出してスクロールバーを出さない。offsetHeight は切られても測れる）
+  const meas = itemEl(measBox);
   let wakeAction = null;
   const wakeRequests = new Set();
   function showWakeAction(id, step) {
@@ -476,7 +423,7 @@ export function createSessionTodo(o) {
   function buildMap() {
     mapBox = null;
     const L = S.L;
-    if (!L || !flowView()) { setMapOn(false); drawMap(); return; }
+    if (!L || !flowView()) { setMapOn(false); mapView = drawMap(); return; }
     const k = K(), B = L.B, pd = 10, vw = B.x1 - B.x0 + 2 * pd, vh = B.y1 - B.y0 + 2 * pd, s = Math.min(k.MAPW / vw, k.MAPH / vh);
     const rects = [];
     for (const it of S.items) {
@@ -484,7 +431,7 @@ export function createSessionTodo(o) {
       if (r && r.o !== 0) rects.push({ ...r, className: it.status === 'doing' ? 'mb doing' : 'mb' });
     }
     for (const id of L.stacks.keys()) rects.push({ ...L.R.get(id), className: 'mb' });
-    drawMap({ width: vw * s, height: vh * s, viewBox: `${B.x0 - pd} ${B.y0 - pd} ${vw} ${vh}`, rects });
+    mapView = drawMap({ width: vw * s, height: vh * s, viewBox: `${B.x0 - pd} ${B.y0 - pd} ${vw} ${vh}`, rects });
     mapBox = { x: B.x0 - pd, y: B.y0 - pd, s };
   }
   function setMapOn(on) {
@@ -501,7 +448,7 @@ export function createSessionTodo(o) {
     const y1low = (vp.h - K().MB - OY - V.y) / V.z;
     const fits = x0 <= B.x0 + 2 && x1 >= B.x1 - 2 && y0 <= B.y0 + 2 && y1low >= B.y1 - 2;
     setMapOn(!fits && vp.w > 0);
-    const mv = mapEl.querySelector('.mv');
+    const mv = mapView;
     if (!mv) return;
     void all;
     mv.setAttribute('x', x0); mv.setAttribute('y', y0); mv.setAttribute('width', Math.max(0, x1 - x0)); mv.setAttribute('height', Math.max(0, y1 - y0));
@@ -510,7 +457,7 @@ export function createSessionTodo(o) {
     e.preventDefault(); e.stopPropagation();
     if (!mapBox) return;
     const go = (ev) => {
-      const r = mapEl.firstChild.getBoundingClientRect(), vp = liveVp(), cx = mapBox.x + (ev.clientX - r.left) / mapBox.s, cy = mapBox.y + (ev.clientY - r.top) / mapBox.s;
+      const r = mapView.ownerSVGElement.getBoundingClientRect(), vp = liveVp(), cx = mapBox.x + (ev.clientX - r.left) / mapBox.s, cy = mapBox.y + (ev.clientY - r.top) / mapBox.s;
       setV({ x: vp.w / 2 - OX - cx * V.z, y: (vp.h - MB()) / 2 - OY - cy * V.z, z: V.z }, 'user');
     };
     const up = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
@@ -635,13 +582,11 @@ export function createSessionTodo(o) {
     for (const [id, count] of L.stacks) {
       let stackEl = stackEls.get(id);
       if (!stackEl) {
-        const stackHost = el('div', 'support-host');
-        const view = o.mountStack(stackHost, () => { S.expand = true; refresh(); });
+        const view = o.mountStack(canvas, () => { S.expand = true; refresh(); });
         stackEl = view.render(t('todo.stack', { n: count }), statusLabel('done'));
-        stackEl._stack = { host: stackHost, view };
-        canvas.append(stackHost);
+        stackEl._stack = view;
         stackEls.set(id, stackEl);
-      } else stackEl._stack.view.render(t('todo.stack', { n: count }), statusLabel('done'));
+      } else stackEl._stack.render(t('todo.stack', { n: count }), statusLabel('done'));
       const to = L.R.get(id);
       moves.push([stackEl, stackEl._r || { ...to, o: 0 }, to]);
       stackEl._dead = false;
@@ -669,12 +614,11 @@ export function createSessionTodo(o) {
       tw = null;
       for (const [id, node] of stackEls) if (node._dead) { removeStack(node); stackEls.delete(id); }
       // 畳み終えた項目の要素は外す（開くときに作り直す）
-      for (const [id, node] of els) if (node.inert && !node._drag && node.classList.contains('gone')) { els.delete(id); node._unmount(); node.remove(); }
+      for (const [id, node] of els) if (node.inert && !node._drag && node.classList.contains('gone')) { els.delete(id); node._unmount(); }
     });
   }
   function removeStack(node) {
-    node._stack.view.remove();
-    node._stack.host.remove();
+    node._stack.remove();
   }
   function paint(it) {
     const node = els.get(it.id), p = node._p, kind = kindOf(it, S.hasDependencies);
@@ -703,7 +647,7 @@ export function createSessionTodo(o) {
     return entryUnseen() && !isOpen ? `${base} · ${t('todo.unseen')}` : base;
   }
   function addNode(it) {
-    const node = itemEl('td-item'); node.setAttribute('role', 'listitem'); node.dataset.id = it.id; canvas.append(node); els.set(it.id, node);
+    const node = itemEl(canvas, it.id); els.set(it.id, node);
     paint(it);
     return node;
   }
@@ -711,7 +655,7 @@ export function createSessionTodo(o) {
     // 要素は描くとき（apply）に、見える項目の分だけ作る。ここでは今ある要素を塗り直すだけ
     const ids = new Set();
     for (const it of S.items) { ids.add(it.id); if (els.has(it.id)) paint(it); }
-    for (const [id, node] of els) if (!ids.has(id)) { els.delete(id); node.style.transition = 'opacity 120ms'; node.style.opacity = '0'; node.style.pointerEvents = 'none'; setTimeout(() => { node._unmount(); node.remove(); }, 130); }
+    for (const [id, node] of els) if (!ids.has(id)) { els.delete(id); node.style.transition = 'opacity 120ms'; node.style.opacity = '0'; node.style.pointerEvents = 'none'; setTimeout(() => node._unmount(), 130); }
     const st = stats();
     const unavailable = listScope(S.session) && S.rev < 0;
     countEl.textContent = !boardActive && st.n ? `${st.done}/${st.n}` : '';
@@ -915,7 +859,7 @@ export function createSessionTodo(o) {
   });
 
   function highlightIncoming() {
-    const hovered = canvas.querySelector('.td-item:hover');
+    const hovered = [...els.values()].find((node) => node.matches(':hover'));
     const focused = document.activeElement?.closest('.td-item');
     for (const edge of S.L?.E ?? []) {
       edgeEls.get(edge.key)?.classList.toggle('highlight', edge.b === hovered?.dataset.id || edge.b === focused?.dataset.id);
@@ -1008,7 +952,7 @@ export function createSessionTodo(o) {
     menu = null;
     previous.view.close();
     previous.button?.setAttribute('aria-expanded', 'false');
-    root.querySelectorAll('.td-badge[aria-expanded=true]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    for (const node of els.values()) if (node._p.badge.getAttribute('aria-expanded') === 'true') node._p.badge.setAttribute('aria-expanded', 'false');
   }
   function menuFor(key, button, inside) {
     const wasOpen = menu?.key === key;
@@ -1222,7 +1166,7 @@ export function createSessionTodo(o) {
   const sizeKey = 'pleiad.sessionTodo.sizes';
   let sizes = {};
   try { sizes = JSON.parse(localStorage.getItem(sizeKey)) ?? {}; } catch { /* storage unavailable */ }
-  const resizeHandles = new Map();
+  const resizeHandles = frame.resize;
   const dimensionLimits = () => ({
     width: Math.max(1, host.clientWidth - 36),
     height: Math.max(1, host.clientHeight - header.offsetTop - header.offsetHeight - 12),
@@ -1253,18 +1197,7 @@ export function createSessionTodo(o) {
     try { localStorage.setItem(sizeKey, JSON.stringify(sizes)); } catch { /* storage unavailable */ }
     apply(false);
   }
-  for (const axis of ['width', 'height', 'both']) {
-    const handle = el(axis === 'both' ? 'button' : 'div', `td-resize td-resize-${axis}`);
-    if (axis === 'both') handle.type = 'button';
-    else {
-      handle.tabIndex = 0;
-      handle.setAttribute('role', 'separator');
-      handle.setAttribute('aria-orientation', axis === 'width' ? 'vertical' : 'horizontal');
-      // i18n-dynamic: todo.resize.
-      handle.setAttribute('aria-label', t(`todo.resize.${axis}`));
-    }
-    resizeHandles.set(axis, handle);
-    root.append(handle);
+  for (const [axis, handle] of frame.resize) {
     const view = () => flowView() ? 'flow' : 'list';
     handle.ondblclick = () => storeSize(view(), null);
     handle.onkeydown = e => {
@@ -1307,12 +1240,7 @@ export function createSessionTodo(o) {
   const placeTop = () => { root.style.setProperty('--td-top', `${header.offsetTop + header.offsetHeight}px`); };
   const setFrame = (r) => { root.classList.add('free'); root.style.left = `${r.l}px`; root.style.top = `${r.t}px`; root.style.width = `${r.w}px`; root.style.height = `${r.h}px`; };
   const clearFrame = () => { root.classList.remove('free'); root.style.left = root.style.top = root.style.width = root.style.height = ''; };
-  function setMaxButton() {
-    maxBtn.innerHTML = isMax ? collapseIcon : expandIcon;
-    const l = isMax ? t('todo.restore') : t('todo.max');
-    maxBtn.title = l; maxBtn.setAttribute('aria-label', l);
-  }
-  setMaxButton();
+  const setMaxButton = () => frame.setMax(isMax);
   function flashUnseen() {
     for (const id of [...unseen]) { unseen.delete(id); flash(id); }
   }
@@ -1429,7 +1357,7 @@ export function createSessionTodo(o) {
     if (edit) setEdit(false, false, false);
     badges.clear(); unseen.clear(); flowCamera = null;
     S.items = []; S.rev = -1; S.hasDependencies = S.autoFlow = false; S.view = 'auto'; S.expand = false; S.L = null;
-    for (const node of els.values()) { node._unmount(); node.remove(); }
+    for (const node of els.values()) node._unmount();
     els.clear();
     edges.clear();
     drawGraph([]);

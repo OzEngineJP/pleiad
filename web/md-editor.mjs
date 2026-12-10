@@ -14,7 +14,7 @@ import { formatBytes } from './folder-upload.mjs';
 import { attachmentHtml } from './user-message.mjs';
 import { richFromClipboard } from './html-paste.mjs';
 import { baseName } from './file-reference.mjs';
-import { createMarkdownToolbar } from './generated/react.mjs';
+import { createMarkdownToolbar, mountMarkdownAttachment } from './generated/react.mjs';
 import { findUrls } from './url-detect.mjs';
 import { parseMessageLink, knownPlace, resolvePlace, shortAddress } from './message-refs.mjs';
 import { LINK_PATH } from './icons.mjs';
@@ -313,7 +313,7 @@ export function createMarkdownEditor(root, o) {
   };
 
   // ------------------------------------------------------------ DOM に描く
-  // 札・ボタンの部品は、ここの 2 つ（span・glyph）から作る（web/dom.mjs の el・icon を呼ぶのはここだけ）
+  // 発言への札の部品は、ここの 2 つ（span・glyph）から作る（web/dom.mjs の el・icon を呼ぶのはここだけ）。添付の札の操作と進み具合は React（mountMarkdownAttachment）
   const span = (cls, text) => el('span', cls, text);
   const glyph = (d) => { const svg = icon(d); svg.setAttribute('aria-hidden', 'true'); return svg; };
 
@@ -404,10 +404,32 @@ export function createMarkdownEditor(root, o) {
     return null;
   }
 
+  // 札ごとの React の箱は、札の div が入力欄の直下から外れたら外す（描き直し・置き換え・利用者の削除・元に戻す）。
+  // 外れたかは root の直下の出入りで知り、同じ処理の中のまとめた出入りは 1 回の点検にまとめる。入力欄を閉じるとき（destroy）は全部外す
+  const atoms = new Set();
+  function dropAtom(div) { atoms.delete(div); div._atom?.unmount(); div._atom = null; }
+  let sweepQueued = false;
+  function queueSweep() {
+    if (sweepQueued) return;
+    sweepQueued = true;
+    queueMicrotask(() => { sweepQueued = false; for (const div of atoms) if (div.parentNode !== root) dropAtom(div); });
+  }
+  const atomWatch = new MutationObserver(queueSweep);
+  atomWatch.observe(root, { childList: true });
+
+  /**
+   * 添付の札を描く。共有の添付の表示（attachmentHtml）の上に、外す × とフォルダーの手がかりを React で足す。
+   * 送っている途中・取り込み中・失敗の札は React の箱（div._atom で描き直すと、進み具合だけが変わる）
+   */
   function fillAtom(div, b) {
+    if (div._atom) dropAtom(div);
     div.replaceChildren();
     div.dataset.state = 'ok';
     const info = atomInfo(b);
+    const atom = div._atom = mountMarkdownAttachment();
+    const draw = atom.render;
+    atoms.add(div);
+    queueSweep();
     if (info) {
       div.innerHTML = attachmentHtml({ kind: info.kind === 'image' ? 'image' : 'file', path: info.path, dataUri: info.path ? undefined : info.dataUri, captionParams: { name: info.name } });
       div.querySelector('img')?.setAttribute('draggable', 'false');
@@ -415,57 +437,32 @@ export function createMarkdownEditor(root, o) {
       body?.classList.add('md-att-body');
       // 出どころは札に触れたときの説明に。同じ名前の札にだけ、見分けの付くフォルダーを添える（web/composer-layout.mjs の attachFolderHints）
       if (body && (info.from === 'host' || info.from === 'device')) body.title = info.from === 'host' ? t('chat.attach.fromHost', { path: info.path }) : t('chat.attach.fromDevice', { name: info.name });
-      if (info.hint) div.querySelector('figcaption, a')?.append(span('md-att-dir', info.hint));
       // 外す × は札の右上。ポインターを置いたとき・札にフォーカスがあるときだけ出す（触る端末では常に。style.css）
-      (div.querySelector('figure') ?? div).append(actions(['remove', t('chat.attach.remove'), X]));
+      draw({ div, placed: { caption: info.hint ? div.querySelector('figcaption, a') : null, hint: info.hint, frame: div.querySelector('figure') ?? div,
+        actions: [{ act: 'remove', label: t('chat.attach.remove'), path: X }] } });
       return;
     }
     const pend = opts.pending(b.pid) ?? { name: '', state: 'failed', error: t('chat.composerAtt.cancelled') };
     div.dataset.state = pend.state === 'sending' || pend.state === 'importing' ? pend.state : 'failed';
-    const box = el('div', 'md-att-up');
-    if (pend.state === 'importing') {
-      // ホストが取りに行っている画像（貼り付けの HTML）。進み具合は分からないので細い棒の中を光が往復する
-      box.dataset.state = 'importing';
-      box.title = t('chat.paste.importingTitle', { name: pend.name, host: pend.host ?? '' });
-      box.append(span('md-att-up-name', pend.name));
-      if (pend.host) box.append(span('md-att-up-host', pend.host));
-      box.append(span('md-att-up-pct', t('chat.paste.importing')), span('md-att-up-bar'), actions(['cancel', t('chat.attach.cancel'), X]));
-      div.append(box);
-      return;
-    }
-    if (pend.state === 'sending') box.title = t('chat.attach.sendingTitle', { name: pend.name, size: formatBytes(pend.size ?? 0) });
-    box.append(span('md-att-up-name', pend.name));
-    if (pend.state === 'sending') {
-      const pct = span('md-att-up-pct', t('chat.attach.sending', { percent: pend.percent ?? 0 }));
-      pct.setAttribute('role', 'status');
-      const bar = span('md-att-up-bar');
-      bar.style.setProperty('--p', `${pend.percent ?? 0}%`);
-      box.append(pct, bar, actions(['cancel', t('chat.attach.cancel'), X]));
-    } else {
-      // 理由は 1 行で切れることがある。全文は札の説明（title）に
-      box.title = `${pend.name}\n${t('chat.composerAtt.failed', { error: pend.error ?? '' })}`;
-      box.append(span('md-att-up-err', t('chat.composerAtt.failed', { error: pend.error ?? '' })), actions(['retry', t('chat.composerAtt.retry'), RETRY], ['remove', t('chat.attach.remove'), X]));
-    }
-    div.append(box);
+    draw({ div, upload: uploadView(pend) });
   }
 
-  /**
-   * 札の操作（キャンセル・外す・再試行）。アイコンだけのボタンで、名前は title と aria-label に持たせる。
-   * 色の無い字で、ポインターを置くと面が出る（無彩の面に --ink-blue の字は載せない。docs/design-system.md）
-   */
-  function actions(...items) {
-    const box = span('md-att-acts');
-    for (const [act, label, d] of items) {
-      const b = el('button', 'btn btn-icon md-att-act');
-      b.type = 'button';
-      b.dataset.act = act;
-      b.title = label;
-      b.setAttribute('aria-label', label);
-      b.append(glyph(d));
-      box.append(b);
-    }
-    return box;
+  /** 送っている途中・取り込み中・失敗の札の中身 */
+  function uploadView(pend) {
+    const cancel = { act: 'cancel', label: t('chat.attach.cancel'), path: X };
+    // ホストが取りに行っている画像（貼り付けの HTML）。進み具合は分からないので細い棒の中を光が往復する
+    if (pend.state === 'importing') return { state: 'importing', title: t('chat.paste.importingTitle', { name: pend.name, host: pend.host ?? '' }),
+      name: pend.name, host: pend.host, status: t('chat.paste.importing'), actions: [cancel] };
+    if (pend.state === 'sending') return { state: 'sending', title: t('chat.attach.sendingTitle', { name: pend.name, size: formatBytes(pend.size ?? 0) }),
+      name: pend.name, status: t('chat.attach.sending', { percent: pend.percent ?? 0 }), percent: pend.percent ?? 0, actions: [cancel] };
+    // 理由は 1 行で切れることがある。全文は札の説明（title）に
+    const failed = t('chat.composerAtt.failed', { error: pend.error ?? '' });
+    return { state: 'failed', title: `${pend.name}\n${failed}`, name: pend.name, status: failed,
+      actions: [{ act: 'retry', label: t('chat.composerAtt.retry'), path: RETRY }, { act: 'remove', label: t('chat.attach.remove'), path: X }] };
   }
+
+  /** 仮の ID の添付の札（段落と同じく root の直下にある） */
+  const attDiv = (pid) => [...root.children].find((n) => n.classList.contains('md-att') && n.dataset.pid === String(pid));
 
   function renderBlock(b) {
     const div = document.createElement('div');
@@ -1212,15 +1209,12 @@ export function createMarkdownEditor(root, o) {
     },
     /** 送っている途中の添付の進み具合・失敗を描き直す */
     updatePending(pid) {
-      const div = root.querySelector(`.md-att[data-pid="${CSS.escape(String(pid))}"]`);
+      const div = attDiv(pid);
       if (!div) return;
       const p = opts.pending(pid);
       const same = div.dataset.state === (p?.state === 'sending' || p?.state === 'importing' ? p.state : 'failed');
-      if (same && p?.state === 'sending') {
-        const pct = p.percent ?? 0;
-        const label = div.querySelector('.md-att-up-pct'), bar = div.querySelector('.md-att-up-bar');
-        if (label) label.textContent = t('chat.attach.sending', { percent: pct });
-        bar?.style.setProperty('--p', `${pct}%`);
+      if (same && p?.state === 'sending' && div._atom) {
+        div._atom.render({ div, upload: uploadView(p) });
         return;
       }
       const blocks = readDoc();
@@ -1252,7 +1246,7 @@ export function createMarkdownEditor(root, o) {
           } else history.rewrite((state) => removeAtomsTidy(state, pred));
           done();
         };
-        const div = root.querySelector(`.md-att[data-pid="${CSS.escape(String(pid))}"]`);
+        const div = attDiv(pid);
         if (!div || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) { finish(); return; }
         div.classList.add('leave');
         setTimeout(finish, 170);
@@ -1310,7 +1304,12 @@ export function createMarkdownEditor(root, o) {
       markGalleries();
     },
     /** 入力欄を外すとき。文書全体に付けた見張りを外す */
-    destroy() { document.removeEventListener('selectionchange', onSelectionChange); bar?.destroy(); },
+    destroy() {
+      document.removeEventListener('selectionchange', onSelectionChange);
+      bar?.destroy();
+      atomWatch.disconnect();
+      for (const div of [...atoms]) dropAtom(div);
+    },
   };
   root.editor = editor;
 
