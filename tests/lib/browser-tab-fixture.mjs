@@ -108,7 +108,7 @@ export function mountBrowserTreeFrame(root, actions) {
   close.onclick = actions.close;
   locate.onclick = actions.locate;
   collapse.onclick = actions.collapse;
-  const list = document.createElement('div'); list.className = 'tree bu-explorer-list';
+  const list = document.createElement('div'); list.className = 'tree bu-explorer-list'; list.hidden = false;   // 本物の要素と同じに、最初は出ている（代役の hidden の既定は undefined）
   const failed = document.createElement('div'); failed.className = 'bu-explorer-failed'; failed.hidden = true;
   const message = document.createElement('p'); message.textContent = t('filePreview.treeLoadFailed');
   const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = t('filePreview.treeRetry'); retry.onclick = actions.retry;
