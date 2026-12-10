@@ -695,7 +695,7 @@
         "heard": "A post marked `heard=\"true\"` is from a person who did not @ you, and the other bots in the thread received it too (a post that quotes your post with `>` and @-mentions another bot also reaches you in this form; the quote is a request to you, so if there is no `to`, answer the instruction in the quote; the posts written after it, such as another bot's answer, may follow). Answer if it is meant for you or you have something of your own to add. If another bot has already answered or it is not for you, you may finish without writing anything. If the wrapper has `to`, the post continues the conversation with that bot (a reply to it or a quote of it); unless you are named in it or have an essential correction, finish without writing anything (if you must write something, make the whole text `[[no-reply]]`).",
       "silent": "If you have nothing to say, finish without writing any text. If you must write something, make the whole text `[[no-reply]]` (a reply that is only this mark, or only a short phrase in parentheses such as \"(none)\", is not posted). Do not announce your silence with text such as \"(none)\" or \"(no reply)\".",
       "reaction": "A wrapper marked `reaction=\"👍\"` is a reaction that `from` put on your post (`post`); the body is the start of that post. When a person puts a reaction on your post you are woken, whatever the emoji and whatever the post says. You decide whether to reply, react back or stay silent. Repeated presses and toggles by the same person within a short time arrive as one wake. Reactions from other bots and AIs do not wake you; they arrive together the next time you wake.",
-      "msgLink": "When you want a person to look at an earlier post (a thread awaiting their reply, something you asked before), attach a link to that post: `{{origin}}/#pleiad/channels/channel/<channel-id>/<thread>?msg=<post>` (take the ids from the wrapper's channel-id, thread and post).",
+      "msgLink": "When you want a person to look at an earlier post (a thread awaiting their reply, something you asked before), attach a link to that post: `{{origin}}/#pleiad/channels/channel/<channel-id>/<thread>?msg=<post>` (take the ids from the wrapper's channel-id, thread and post; links to your own posts are in \"Posts you wrote in this thread\" at the end of the turn).",
       "mainWip": "In a shared repository, do not pile work-in-progress commits on main. Work in a worktree (a separate working folder) and bring changes into main only right before you push (your other threads and the people share the same main).",
       "wake": "When you need to wake later (check at a time, look again after something), reserve it with `brain.wakeAdd` instead of a timer inside the conversation (Cron, sleep, ScheduleWakeup, and the like). Pleiad keeps the reservation, so you wake in this conversation at that time even while no turn of yours is running (timers inside a conversation do not fire while the turn is stopped). List them with `brain.wakeList` and cancel with `brain.wakeCancel`."
     },
@@ -2360,6 +2360,10 @@
       "doing": "doing: {{text}}",
       "more": "{{n}} more active within 3 days (see channels.threads)",
       "gone": "No longer listed (finished or gone stale): {{ids}}"
+    },
+    "ownPosts": {
+      "heading": "Posts you wrote in this thread (up to the previous turn; to point a person at an earlier post, paste its link here instead of writing it again):",
+      "line": "- {{where}} \"{{head}}\""
     },
     "personaUpdated": "Your persona instructions have been updated. From now on, follow the instructions below in place of the persona and usage instructions given at the start of this conversation:\n{{persona}}",
     "childHostsFailed": "Could not set allowed child hosts for {{bot}}, so no reply was started: {{error}}",
