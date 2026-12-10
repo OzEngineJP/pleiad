@@ -32,6 +32,7 @@ import { penGlyph, saveTail } from '../resend-band.mjs';
 import { removePost, watchRemovals, maskPending, shownRows } from './post-removal.mjs';
 import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs';
 import { liveRun, usageArg, runVocab } from './agent-run.mjs';
+import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -112,7 +113,9 @@ export function createFeed(host) {
   const postEls = posts.nodes;
   const activity = el('div');
   const mountActivity = (node) => { if (activity.parentNode !== node) node.append(activity); };
-  const archiveOf = (channel) => (channel?.kind === 'channel' ? channel.threadFolders?.groups?.archive ?? [] : []);
+  // アーカイブしたスレッド（根の投稿の id）。流れには出さない。読み込んだ後のスレッドの知らせ（statusId）で増減する
+  const archived = new Set();
+  const isArchived = (id) => S.channel?.kind === 'channel' && (archived.has(id) || S.threads[id]?.statusId === ARCHIVE_STATUS);
   let archiveRevision = 0;
   let archivePostChanges = null;
   const dmActivity = () => S.channel?.kind === 'dm' && paintActivity(activity, S.threads.null, S.posts, ctx);
@@ -332,6 +335,7 @@ export function createFeed(host) {
     const seq = ++S.seq;
     archiveRevision += 1;
     archivePostChanges = null;
+    archived.clear();
     S.loadingOlder = null;
     S.ready = false;
     S.queue = [];
@@ -422,8 +426,9 @@ export function createFeed(host) {
       return;
     }
     const viewAtSend = host.currentView?.() ?? null;
-    // 脇を状態で絞っているなら、新しいスレッドにその状態を付ける（web/new-item-defaults.mjs。DM のスレッドには状態の見出しが無い）
-    const { status } = dm ? {} : creationDefaults(host.side?.filter ?? {}, {}, 'thread');
+    // 脇を状態で絞っているなら、新しいスレッドにその状態を付ける（web/new-item-defaults.mjs）。チャットの状態を持つのは一時チャットのスレッドだけ
+    // （チャンネルのスレッドの状態はワークスペースの別の組。DM のスレッドには状態が無い）
+    const { status } = dm || !S.channel?.home ? {} : creationDefaults(host.side?.filter ?? {}, {}, 'thread');
     const made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(typeof status === 'string' && status ? { status } : {}) });
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
@@ -654,7 +659,7 @@ export function createFeed(host) {
   function onPost(ev) {
     const { op, post: p } = ev;
     if (!p) return;
-    if (!p.threadId && archiveOf(S.channel).includes(p.id)) return;
+    if (!p.threadId && isArchived(p.id)) return;
     if (!p.threadId && archivePostChanges) archivePostChanges.set(p.id, ev);
     // 取り下げた返信（スレッドの送り直し）は、要約の行の件数から外す（数え直しは次の読み込み）。
     // 流れに直接並ぶ投稿（DM の bot が黙って終えたターンの「…」・送り直した投稿）は列から外す
@@ -693,7 +698,7 @@ export function createFeed(host) {
     try {
       const page = await host.invoke('channels.read', { channelId: S.id, channelFeed: true, feedThrough: S.feedThrough });
       if (seq !== S.seq || revision !== archiveRevision) return;
-      const hidden = new Set(archiveOf(S.channel));
+      const hidden = { has: (id) => isArchived(id) };
       const stick = nearBottom();
       const before = new Map([...postEls].map(([id, node]) => [id, node.getBoundingClientRect().top]));
       const logTop = log.getBoundingClientRect().top;
@@ -743,11 +748,8 @@ export function createFeed(host) {
     if (ev.removed === S.id) { S.seq += 1; S.id = null; S.hostId = null; S.channel = null; root.hidden = true; composer.setDraftKey(null); clearHead(); if (emptyNote) emptyNote.hidden = false; return; }
     if (ev.channel?.id !== S.id) return;
     if (!S.ready) { S.queue.push(ev); return; }
-    const was = new Set(archiveOf(S.channel));
     S.channel = ev.channel;
     paintHead();
-    const archive = archiveOf(S.channel);
-    if (archive.length !== was.size || archive.some((id) => !was.has(id))) refreshArchive();
   }
 
   const events = {
@@ -769,7 +771,12 @@ export function createFeed(host) {
     channelThread: (ev) => {
       if (!isHere(ev.channelId) || !ev.thread) return;
       if (!S.ready) { S.queue.push(ev); return; }
+      const wasArchived = isArchived(ev.threadId);
       S.threads[ev.threadId] = ev.thread;
+      if (ev.thread.statusId === ARCHIVE_STATUS) archived.add(ev.threadId);
+      else archived.delete(ev.threadId);
+      // アーカイブへ移した・戻した: 流れから外す・流れへ戻す
+      if (ev.threadId != null && wasArchived !== isArchived(ev.threadId)) void refreshArchive();
       if (ev.threadId == null) {
         const stick = nearBottom();
         if (S.posts.length) dmActivity();
@@ -815,7 +822,7 @@ export function createFeed(host) {
 
   return {
     revealPost,
-    isArchivedThread: (id) => archiveOf(S.channel).includes(id),
+    isArchivedThread: (id) => isArchived(id),
     panelSession,
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#chFeed')) return null;

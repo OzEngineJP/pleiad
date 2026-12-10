@@ -128,7 +128,12 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
     let data;
     try { data = JSON.parse(raw); } catch (e) { throw new Error(`cannot read channels/index.json (${e.message}); check whether it is damaged: ${indexFile}`); }
     if (data?.version !== 1 || !Array.isArray(data.channels)) throw new Error(`channels/index.json has version ${data?.version}, which this Pleiad cannot read: ${indexFile}`);
-    return (index = { version: 1, channels: data.channels, reads: data.reads && typeof data.reads === 'object' ? data.reads : {} });
+    return (index = {
+      version: 1, channels: data.channels, reads: data.reads && typeof data.reads === 'object' ? data.reads : {},
+      // スレッドの状態の組（ワークスペースごと）と、フォルダーから読み替えた印。古い版は知らない欄を読まない（version は 1 のまま）
+      ...(data.threadStatuses && typeof data.threadStatuses === 'object' && !Array.isArray(data.threadStatuses) ? { threadStatuses: data.threadStatuses } : {}),
+      ...(Number.isFinite(data.threadStatusVersion) ? { threadStatusVersion: data.threadStatusVersion } : {}),
+    });
   }
   async function saveIndex(next) {
     await fs.mkdir(dir, { recursive: true });
@@ -200,6 +205,22 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
         return idx;
       });
     }),
+    /** スレッドの状態の組 { sets: { [ワークスペースの鍵]: ThreadStatus[] }, version }（version は読み替えの印。無ければ 0） */
+    statusSets: () => serial('index', async () => {
+      const idx = await loadIndex();
+      return { sets: structuredClone(idx.threadStatuses ?? {}), version: idx.threadStatusVersion ?? 0 };
+    }),
+    /** 状態の組を読み → 変える → 保存する。fn は { sets, version } の写しを受け取り、新しい値（または undefined で保存しない）を返す */
+    async updateStatusSets(fn) {
+      let result;
+      await mutateIndex((idx) => {
+        const next = fn({ sets: structuredClone(idx.threadStatuses ?? {}), version: idx.threadStatusVersion ?? 0 });
+        result = next ?? { sets: idx.threadStatuses ?? {}, version: idx.threadStatusVersion ?? 0 };
+        if (next) { idx.threadStatuses = next.sets; idx.threadStatusVersion = next.version; }
+        return idx;
+      });
+      return structuredClone(result);
+    },
     allReadStates: () => serial('index', async () => structuredClone((await loadIndex()).reads)),
     readState: (channelId) => serial('index', async () => ({ ...emptyRead(), ...(await loadIndex()).reads[channelId] })),
     async setReadState(channelId, { readAt, mentionAt }) {

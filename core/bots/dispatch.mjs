@@ -804,7 +804,9 @@ ${text}`;
       await host.store.setSessionData(child.sessionId, 'bot', sb, { durable: true });
     }
     if (Object.keys(children).length) await channels.threads.update(channelId, root.id, { sessions: Object.fromEntries(Object.entries(children).map(([botId, c]) => [botId, c.sessionId])) });
-    if (th?.status) await channels.setThreadStatus({ channelId, threadId: root.id, status: th.status }, { kind: 'human' }).catch(() => {});
+    // 状態は分かれた先へも写す（チャンネルは状態の組の id。アーカイブは写さない。一時チャットは状態の名前）
+    if (th?.statusId && th.statusId !== 'archive') await channels.setThreadStatus({ channelId, threadId: root.id, statusId: th.statusId }, { kind: 'human' }).catch(() => {}); // i18n-ignore: 予約の id
+    else if (!th?.statusId && th?.status) await channels.setThreadStatus({ channelId, threadId: root.id, status: th.status }, { kind: 'human' }).catch(() => {});
     return { channelId, threadId: root.id };
   }
 

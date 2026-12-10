@@ -202,11 +202,11 @@ export default async function (t) {
       JSON.stringify({ renameCalls, status: sBStayAfter?.status }));
     await cB.cmd('setStatus', { sessionId: sBStay.sessionId, status: '' });
 
-    // ---- 6) チャンネルのスレッドの状態も statuses.rename（と修復）で移る
+    // ---- 6) 一時チャットのスレッドの状態も statuses.rename（と修復）で移る（チャンネルのスレッドはワークスペースの別の組で、ここでは動かない）
     await cA.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     await cB.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
-    const chA = await cA.cmd('invoke', { op: 'channels.create', args: { name: 'thread-rename-a' } });
-    const postA = await cA.cmd('invoke', { op: 'channels.post', args: { channelId: chA.id, text: 'スレッドの根' } });
+    const postA = await cA.cmd('invoke', { op: 'channels.post', args: { channelId: 'home', text: 'スレッドの根' } });
+    const chA = { id: postA.channelId };
     await cA.cmd('invoke', { op: 'channels.setThreadStatus', args: { channelId: chA.id, threadId: postA.id, status: '旧スレッド' } });
     await sleep(20);
     await cA.cmd('invoke', { op: 'statuses.rename', args: { from: '旧スレッド', to: '新スレッド' } });
@@ -225,8 +225,8 @@ export default async function (t) {
       !pageAAfterDel?.threads?.[0]?.status, JSON.stringify(pageAAfterDel?.threads?.[0]));
 
     // 別ホストのスレッドに旧名が残っていたときも、復帰の 1 回で直り、2 回目は送り直さない
-    const chB = await cB.cmd('invoke', { op: 'channels.create', args: { name: 'thread-rename-b' } });
-    const postB = await cB.cmd('invoke', { op: 'channels.post', args: { channelId: chB.id, text: '別ホストのスレッド' } });
+    const postB = await cB.cmd('invoke', { op: 'channels.post', args: { channelId: 'home', text: '別ホストのスレッド' } });
+    const chB = { id: postB.channelId };
     await cB.cmd('invoke', { op: 'channels.setThreadStatus', args: { channelId: chB.id, threadId: postB.id, status: '旧スレッド修復' } });
     studioState = 'offline';
     await reloadSidebar();

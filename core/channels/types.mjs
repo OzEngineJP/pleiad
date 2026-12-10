@@ -89,7 +89,10 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   deletedBot?: { id: string, name: string },            // 削除した bot の由来。ほかの生存 bot の会話・投稿は制限しない
  *   stopped: null | { by: Author, at: number },           // [止める]。人が次に書くまで新しく起こさない
  *   origin?: { channelId: string, threadId: string },     // bot が自分のスレッドからチャンネルの流れへ @ を書いて新しくできたスレッドの、起こした元。[止める] は origin で結ばれた派生のスレッドにも届く
- *   status?: string,                                      // 利用者の状態（脇の「状態」の並べ方のグループ。会話の status と同じ器。60 字まで）
+ *   status?: string,                                      // 一時チャットのスレッドの利用者の状態（会話の status と同じ器。60 字まで）。チャンネルのスレッドでは前の版の値で、読み替えた後は読まない
+ *   statusId?: string,                                    // チャンネル（一時チャット・DM を除く）のスレッドの状態。ワークスペースの状態の組の id、'archive' はアーカイブ、無い = 状態なし
+ *   prevStatusId?: string,                                // アーカイブする前の状態（戻すときの行き先。無い = 状態なし）
+ *   statusAt?: number,                                    // 状態を変えた時刻（ボードの「最後の動き」の並び）
  *   readAt?: number,                                      // このスレッドを読んだ時刻（脇の行の未読。進める向きにだけ動く）
  *   title?: string,                                       // 人が付けたスレッドの題（120 字まで。無ければ根の投稿の最初の行）
  *   updatedAt: number }} ThreadState */
