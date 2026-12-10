@@ -44,6 +44,11 @@ export function describeNotification(n, t, titleOf = () => '') {
     const line = n.title ? t('inbox.line.syncRestarted.named', { name: n.title }) : t('inbox.line.syncRestarted.plain');
     return { icon: 'wait', line, place: t('inbox.place.sync'), outcome: '', open: true };
   }
+  // 夜の記憶の整理が止まった（title は理由。直すのは設定 › bot で、記憶に使うエージェントを選び直す）
+  if (n.kind === 'wait' && n.ask === 'memoryHalt') {
+    const line = n.title ? t('inbox.line.memoryHalt.named', { reason: n.title }) : t('inbox.line.memoryHalt.plain');
+    return { icon: 'wait', line, place: t('inbox.place.memory'), outcome: '', open: true };
+  }
   let line;
   // ToDo の人の返事待ち: 1 行目は項目の題をそのまま出す（題は core/notification-sources.mjs の syncTodoWaits が入れる）
   if (n.kind === 'wait' && n.ask === 'todo') line = n.todoTitle || t('inbox.line.todo.plain');

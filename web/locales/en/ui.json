@@ -4158,6 +4158,10 @@
       },
       "todo": {
         "plain": "A to-do needs your reply"
+      },
+      "memoryHalt": {
+        "named": "The nightly memory organizer stopped ({{reason}}). Choose an agent that can run it",
+        "plain": "The nightly memory organizer stopped. Choose an agent that can run it"
       }
     },
     "place": {
@@ -4165,7 +4169,8 @@
       "channel": "#{{channel}}",
       "chat": "Chats › {{title}}",
       "remote": "Settings › Remote",
-      "sync": "Settings › Settings sync"
+      "sync": "Settings › Settings sync",
+      "memory": "Settings › Bots › Memory agent"
     },
     "outcome": {
       "allowed": "Approved",

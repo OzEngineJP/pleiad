@@ -88,6 +88,12 @@ export default async function (tt) {
     d = describeNotification({ ...todoWait, target: { sessionId: 's9', channelId: 'c1', threadId: 't1' }, channelName: 'design', threadTitle: 'ヘッダーの余白' }, t);
     tt.ok('bot のスレッドの ToDo の返事待ちは、場所が #チャンネル › スレッドの題', d.place === '#design › ヘッダーの余白', JSON.stringify(d));
 
+    d = describeNotification({ id: 'n15', kind: 'wait', ask: 'memoryHalt', title: 'learner: no usable candidate', at: 1, unread: true, target: { settings: 'memory' } }, t);
+    tt.ok('夜の記憶の整理が止まったら、理由と直す場所（設定 › bot）を表示する。設定の面 memory を開く',
+      d.line === '夜の記憶の整理が止まりました（learner: no usable candidate）。使えるエージェントを選び直してください' && d.icon === 'wait' && d.open === true
+      && d.place === '設定 › bot › 記憶のエージェント' && notificationTarget({ ask: 'memoryHalt', target: { settings: 'memory' } }).settings === 'memory'
+      && describeNotification({ id: 'n16', kind: 'wait', ask: 'memoryHalt', title: '', at: 1, unread: true, target: { settings: 'memory' } }, t).line === '夜の記憶の整理が止まりました。使えるエージェントを選び直してください', JSON.stringify(d));
+
     d = describeNotification({ id: 'n8', kind: 'wait', ask: 'syncApproval', count: 1, title: 'lap', at: 1, unread: true, target: { settings: 'sync' } }, t);
     tt.ok('新しい PC 1 台が同期の許可を待つと、名前と設定への入口を表示する', d.line === 'lap が同期の許可を待っています' && d.icon === 'wait' && d.place === '設定 › 設定同期' && d.open === true, JSON.stringify(d));
     d = describeNotification({ id: 'n9', kind: 'wait', ask: 'syncApproval', count: 2, title: 'lap', at: 1, unread: true, target: { settings: 'sync' } }, t);
