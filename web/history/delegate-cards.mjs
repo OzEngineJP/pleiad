@@ -283,17 +283,18 @@ export function createDelegateCards(dependencies) {
   /** 内訳の「やり直し」の行（このタスクを人が別の候補でやり直したもの）。タスクの一覧が変わるたびに書き直す */
   function paintRetried(card) {
     const box = card.querySelector('.rt-retried');
-    if (!box) return;
+    if (!box) return false;
     const retries = allTasks().filter(x => (x.routing?.retry?.of ?? x.retryOf) === card.dataset.taskId);
     // 4 秒ごとの放送で変わっていなければ触らない（「開く」のフォーカスを奪わない）
     const sig = retries.map(x => `${x.taskId}:${x.status}:${x.model}:${x.account ?? ''}`).join();
-    if (box.dataset.sig === sig) return;
+    if (box.dataset.sig === sig) return true;
     box.dataset.sig = sig;
     showRetriedTasks(box, retries.map(task => ({
       id: task.taskId, icon: routingLogo(task.backend), state: TASK_STATUS[task.status] ?? task.status ?? '',
       name: routingNames.model(task.backend, task.model, task.account ?? '') || task.model || labelOf(task.backend),
       open: () => openWork('t:' + task.taskId, cardCtx.get(card)?.scope ?? null, { from: 'card' }),
     })), t);
+    return true;
   }
 
   /** タスクの一覧が変わったら、会話の中の委譲カードを追いつかせる（記録が後から届いたカード・やり直しの行） */
@@ -303,14 +304,22 @@ export function createDelegateCards(dependencies) {
 
   function paintDelegateCardsIn(root, scope) {
     const missing = [];
+    const retriedCards = new Set();
     for (const card of root.querySelectorAll('.tc[data-task-id]')) {
-      if (card.dataset.routed) { repaintRouteTarget(card); paintRetried(card); }
+      if (card.dataset.routed) { repaintRouteTarget(card); if (paintRetried(card)) retriedCards.add(card.dataset.taskId); }
       else decorateDelegateCard(card);
       // 始まって終わるまでが running の配信の間に収まった委譲は、会話の分を読んだ後に増えている。カードの分だけ 1 度読む
       const id = card.dataset.taskId;
       if ((scope || (dependencies.taskRoot && dependencies.taskRoot === state.current)) && !askedTasks.has(id) && !taskById(id)) {
         askedTasks.add(id);
         missing.push(id);
+      }
+    }
+    // やり直した子（このカードのタスクの別の候補での再実行）は、骨組みにだけあるうちは行の中身を読む（内訳の「やり直し」の行に要る）
+    if (scope || (dependencies.taskRoot && dependencies.taskRoot === state.current)) {
+      if (retriedCards.size) for (const x of allTasks({ outline: true })) {
+        const of = x.routing?.retry?.of ?? x.retryOf;
+        if (x.stub && retriedCards.has(of) && !askedTasks.has(x.taskId)) { askedTasks.add(x.taskId); missing.push(x.taskId); }
       }
     }
     paintDelegateStates(root, scope);

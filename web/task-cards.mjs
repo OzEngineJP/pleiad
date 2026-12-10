@@ -30,12 +30,13 @@ export function treeSessions(sessionId, rows) {
  * running が届いたとき、読み直す行の id。この会話の木に入る行のうち、まだ持っていないもの（新しい委譲）と、
  * running から外れたもの（終わって通知が届いた。終わった後の状態・時刻を読む）。prevLive は前の running の行（taskId → 行）
  */
-export function tasksToFetch({ cards, live = [], prevLive = new Map(), sessionId }) {
-  const sessions = treeSessions(sessionId, [...cards.values(), ...live, ...prevLive.values()]);
+export function tasksToFetch({ cards, live = [], prevLive = new Map(), sessionId, outline = new Map() }) {
+  // outline: 木の骨組み（まだ全部の行は読んでいない）。どの会話の木に入るかの判断にだけ使う
+  const sessions = treeSessions(sessionId, [...cards.values(), ...outline.values(), ...live, ...prevLive.values()]);
   const now = new Set(live.map(r => r.taskId));
   const ids = new Set();
   for (const r of live) if (sessions.has(r.parentSessionId) && !cards.has(r.taskId)) ids.add(r.taskId);
-  for (const [id, r] of prevLive) if (!now.has(id) && (cards.has(id) || sessions.has(r.parentSessionId))) ids.add(id);
+  for (const [id, r] of prevLive) if (!now.has(id) && (cards.has(id) || outline.has(id) || sessions.has(r.parentSessionId))) ids.add(id);
   return [...ids];
 }
 
@@ -46,13 +47,15 @@ export function staleTasks(rows, live = []) {
 }
 
 /** One index for the main conversation, work dialog and channel threads. */
-export function createTaskIndex({ taskTree, taskTrees, tasks, invalidateTaskTrees }) {
+export function createTaskIndex({ taskTree, taskTrees, taskOutlines, tasks, invalidateTaskTrees }) {
   const owners = new Map();
   const listeners = new Set();
   const roots = new Map();
   let live = new Map();
   let merged = new Map();
   let disposed = false;
+  // 骨組みだけで行の中身をまだ読んでいない子（stub: true）。merged に無いものだけ。publish のたびに作り直す
+  let stubs = null;
 
   function publish() {
     const cards = new Map();
@@ -60,7 +63,22 @@ export function createTaskIndex({ taskTree, taskTrees, tasks, invalidateTaskTree
       if (!older(row, cards.get(row.taskId))) cards.set(row.taskId, row);
     }
     merged = new Map(mergeTasks(cards, [...live.values()]).map(row => [row.taskId, row]));
+    stubs = null;
     for (const fn of listeners) fn();
+  }
+
+  /**
+   * 骨組みの行から、全部の行をまだ持たない子の行を作る。running の配信・読んだ全部の行があれば merged に入るので、
+   * ここに出るのは骨組みしか持たない行だけ（走っている印は骨組みの状態で出し、中身は見えている行だけを id で読む）
+   */
+  function stubRows() {
+    if (stubs) return stubs;
+    stubs = new Map();
+    for (const root of roots.values()) for (const row of root.outline?.values() ?? []) {
+      if (merged.has(row.taskId) || stubs.has(row.taskId)) continue;
+      stubs.set(row.taskId, { ...row, stub: true });
+    }
+    return stubs;
   }
 
   function older(row, previous) {
@@ -114,7 +132,7 @@ export function createTaskIndex({ taskTree, taskTrees, tasks, invalidateTaskTree
     const targets = [...new Set(list)].filter(root => root && roots.get(root.id) === root && (force || (!root.loaded && !root.pending)));
     if (!targets.length) return Promise.resolve();
     const previous = new Map(targets.map(root => [root, new Map(root.rows)]));
-    const request = readTrees(targets.map(root => root.id)).catch(() => null).then(groups => {
+    const request = readTrees(targets.map(root => root.id), { refresh: force }).catch(() => null).then(groups => {
       if (!groups) return;
       const stalePlan = new Map();
       for (const root of targets) {
@@ -133,11 +151,35 @@ export function createTaskIndex({ taskTree, taskTrees, tasks, invalidateTaskTree
 
   const load = (root, force = false) => loadMany([root], force);
 
+  /**
+   * 木の骨組みだけを読む（補助パネルを閉じている間。全部の行は、パネルに出す行・カードの行を id で読む）。
+   * 全部の行を読んでいる最中の会話は読まない（読み直しの force は、全部の行を読み終えた会話でも骨組みを読む＝閉じている間に増えた子を拾う）。骨組みを返せない相手（古いホスト）は全部の行が返るが、骨組みとして使える
+   */
+  function loadOutline(list, force = false) {
+    if (!taskOutlines) return loadMany(list);
+    const targets = [...new Set(list)].filter(root => root && roots.get(root.id) === root && !root.pending && (force || (!root.loaded && !root.outlined && !root.outlining)));
+    if (!targets.length) return Promise.resolve();
+    const request = taskOutlines(targets.map(root => root.id), { refresh: force }).catch(() => null).then(groups => {
+      if (!groups) return;
+      for (const root of targets) {
+        if (roots.get(root.id) !== root || root.outlining !== request) continue;
+        const rows = groups.get(root.id);
+        if (!Array.isArray(rows)) continue;
+        root.outline = new Map(rows.map(row => [row.taskId, row]));
+        root.outlined = true;
+      }
+      publish();
+    }).finally(() => { for (const root of targets) if (root.outlining === request) root.outlining = null; });
+    for (const root of targets) root.outlining = request;
+    return request;
+  }
+
   return {
-    all: () => [...merged.values()],
-    get: id => merged.get(id),
+    // outline: true なら、全部の行をまだ読んでいない子の骨組みの行（stub: true）も含める（入口の数・パネルの一覧）
+    all: ({ outline = false } = {}) => outline ? [...merged.values(), ...stubRows().values()] : [...merged.values()],
+    get: (id, { outline = false } = {}) => merged.get(id) ?? (outline ? stubRows().get(id) : undefined),
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    watch(ids, listener, { load: loadInitially = true } = {}) {
+    watch(ids, listener, { load: loadInitially = true, outline = false } = {}) {
       if (disposed) throw new Error('Task index is disposed');
       const owner = Symbol();
       const watched = new Set(ids.filter(Boolean));
@@ -148,13 +190,13 @@ export function createTaskIndex({ taskTree, taskTrees, tasks, invalidateTaskTree
       for (const id of watched) {
         let root = roots.get(id);
         if (!root) {
-          root = { id, rows: new Map(), pending: null, loaded: false };
+          root = { id, rows: new Map(), pending: null, loaded: false, outline: null, outlined: false, outlining: null };
           roots.set(id, root);
         }
-        if (loadInitially && !root.loaded) toLoad.push(root);
+        if ((loadInitially || outline) && !root.loaded) toLoad.push(root);
       }
       // 会話の数だけ要求しない。開いたスレッドの会話の木は 1 回にまとめる（Issue #466）
-      if (toLoad.length) void loadMany(toLoad);
+      if (toLoad.length) void (loadInitially ? loadMany(toLoad) : loadOutline(toLoad));
       return () => {
         if (!owners.delete(owner)) return;
         listeners.delete(notify);
@@ -177,13 +219,17 @@ export function createTaskIndex({ taskTree, taskTrees, tasks, invalidateTaskTree
       for (const id of requested) {
         const root = roots.get(id);
         if (!root) continue;
-        const list = wanted.filter(x => !known || root.rows.has(x));
+        const list = wanted.filter(x => !known || root.rows.has(x) || root.outline?.has(x));
         if (list.length) plan.set(root, new Set(list));
       }
       return refreshRows(plan);
     },
     refresh(ids = [...roots.keys()]) {
       return loadMany(ids.map(id => roots.get(id)).filter(Boolean), true);
+    },
+    /** 木の骨組みを読み直す（全部の行は読まない） */
+    refreshOutline(ids = [...roots.keys()]) {
+      return loadOutline(ids.map(id => roots.get(id)).filter(Boolean), true);
     },
     update(rows = []) {
       if (disposed) return;
@@ -196,7 +242,7 @@ export function createTaskIndex({ taskTree, taskTrees, tasks, invalidateTaskTree
       for (const row of previous.values()) if (!live.has(row.taskId)) invalidateTaskTrees(row);
       const plan = new Map();
       for (const root of roots.values()) {
-        const ids = tasksToFetch({ cards: root.rows, live: rows, prevLive: previous, sessionId: root.id });
+        const ids = tasksToFetch({ cards: root.rows, live: rows, prevLive: previous, sessionId: root.id, outline: root.outline ?? undefined });
         if (ids.length) plan.set(root, new Set(ids));
       }
       if (plan.size) void refreshRows(plan);
@@ -285,6 +331,7 @@ export function createClientTaskCards(dependencies) {
     taskIndex = createTaskIndex({
       taskTree: id => dependencies.sessionStore.taskTree(id),
       taskTrees: ids => dependencies.sessionStore.taskTrees(ids),
+      taskOutlines: ids => dependencies.sessionStore.taskOutlines(ids),
       tasks: ids => dependencies.sessionStore.tasks(ids),
       invalidateTaskTrees: item => dependencies.sessionStore.invalidateTaskTrees(item),
     });
@@ -321,17 +368,19 @@ export function createClientTaskCards(dependencies) {
     if (dependencies.state.current !== id || !id) return;
     watchTaskRoot(id);
     askedTasks.clear();
-    return taskIndex.refresh([id]);
+    // 木の全部の行は、パネルを開いていても読まない。入口の数・一覧の構造に要る骨組みだけ読み、
+    // 全部の行は、パネルに出している行・会話の中のカードの行を id で読む
+    return taskIndex.refreshOutline([id]);
   }
 
   function watchSessions(ids, { force = false } = {}) {
     if (ids.length !== channelTaskRoots.length || ids.some(id => !channelTaskRoots.includes(id))) {
       const previous = releaseChannelTasks;
       channelTaskRoots = ids;
-      releaseChannelTasks = taskIndex.watch(ids, undefined, { load: !force });
+      releaseChannelTasks = taskIndex.watch(ids, undefined, { load: false, outline: !force });
       previous?.();
     }
-    if (force) void taskIndex.refresh(ids);
+    if (force) void taskIndex.refreshOutline(ids);
     notifyWatchers();
   }
 

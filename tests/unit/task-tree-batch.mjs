@@ -94,4 +94,6 @@ export default async function (t) {
   t.ok('分けて読んでも、会話ごとの行（孫まで）は全部そろう', many.every((id) => groups.get(id)?.length === 2) && groups.get('m149')[1].taskId === 'm149-2');
   await store.taskTrees(many);
   t.ok('一度読んだ会話は、まとめて読んでも要求しない', calls.length === 2, String(calls.length));
+  await store.taskTrees(many, { refresh: true });
+  t.ok('読み直しの指定は控えを使わず読み直す（開いたパネルで増えた子を拾う）', calls.length === 4, String(calls.length));
 }

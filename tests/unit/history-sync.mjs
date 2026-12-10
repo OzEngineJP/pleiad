@@ -3,7 +3,7 @@
 //   - 画面の syncHistory（ターンの終わり）と静かな読み直しが、持っている履歴の続きだけを頼む
 // サーバーを起動して量を測る確認は tests/unit/server-history-diff.mjs
 import { createSessionStore } from "../../web/session-store.mjs";
-import { readHistoryUpdate, syncRequest, serveFrom, joinReply, messageSig, presentSig, TAIL, WINDOW_MESSAGES, WINDOW_BYTES } from "../../web/history-sync.mjs";
+import { readHistoryUpdate, syncRequest, serveFrom, joinReply, messageSig, presentSig, TAIL, WINDOW_MESSAGES, OPEN_MESSAGES, WINDOW_BYTES } from "../../web/history-sync.mjs";
 
 export const name = "history-sync";
 export const title = "loadSession の差分: 合うときだけ続きを返し、つないだ結果は全量と同じ。合わなければ全量";
@@ -110,6 +110,12 @@ export default async function (t) {
     s.calls.length === 1 && s.calls[0].args.lazy === true && s.calls[0].args.tail === WINDOW_MESSAGES
     && s.calls[0].args.from === 1988 && s.calls[0].args.presentFrom === 19
     && typeof s.calls[0].args.check === "number" && typeof s.calls[0].args.presentCheck === "number");
+  {
+    const opened = [];
+    const store = createSessionStore({ cmd: async (command, args) => { opened.push(args); return serveFrom(clone(server), args); } });
+    await store.loadHistory({ sessionId: 's' }, null, { window: true, bulk: true, open: true });
+    t.ok("会話を開く最初の 1 回（open）は最初の画面に要る件数だけ頼む", opened.length === 1 && opened[0].tail === OPEN_MESSAGES && OPEN_MESSAGES < WINDOW_MESSAGES);
+  }
   t.ok("差分でつないだ結果は、全量と同じ（発言・提示）", s.kind === 'saved'
     && same(s.data.messages, server.messages) && same(s.data.presents, server.presents));
 

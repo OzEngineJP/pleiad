@@ -51,12 +51,28 @@ if (hostMode) {
     return data;
   };
   await import('../../core/server.mjs');
-} else {
-  await run();
 }
 
 function bodyText(index) {
   return `Visible-history fixture body ${index}.`;
+}
+
+// 長い会話（チャットの切り替えの場面）と、返信の多いスレッド（スレッドの場面）の本文。番号で見分ける
+const LONG_CHAT_MESSAGES = 60;
+const longChatText = index => `Long chat message ${index}.`;
+const THREAD_REPLIES = 60;
+const replyText = index => `Thread reply ${index}. ${'The quick brown fox jumps over the lazy dog. '.repeat(4)}`;
+// 最初の画面に要る数（web/history-sync.mjs の OPEN_MESSAGES・web/channels/thread.mjs の FIRST_PAGE）。これより多く運んだら落とす
+const FIRST_SCREEN = 24;
+
+async function seedLongChat(data, cwd) {
+  const id = randomUUID(), now = Date.now(), at = new Date(now).toISOString();
+  const info = { sessionId: id, title: 'Fixture long chat', cwd, createdAt: at, lastModified: now + 1 };
+  const messages = Array.from({ length: LONG_CHAT_MESSAGES }, (_, index) => ({
+    uuid: randomUUID(), role: index % 2 ? 'assistant' : 'user', text: longChatText(index), backend: 'fake', at, sent: true,
+  }));
+  await fs.writeFile(path.join(data, 'conversations', `${id}.json`), JSON.stringify({ messages }));
+  return { id, session: { ...info, backend: 'fake' }, conversation: { backend: 'fake', nativeId: null, base: 1, segments: [], info } };
 }
 
 async function seed(data, cwd) {
@@ -81,6 +97,9 @@ async function seed(data, cwd) {
     const messages = [{ uuid: randomUUID(), role: 'assistant', text: bodyText(index), backend: 'fake', at, sent: true }];
     await fs.writeFile(path.join(data, 'conversations', `${id}.json`), JSON.stringify({ messages }));
   }
+  const long = await seedLongChat(data, cwd);
+  sessions[long.id] = long.session;
+  conversations[long.id] = long.conversation;
   // 会話の一覧に載るだけの古い会話（中身は空）。一覧を開いていない間は、この行を端末へ送らない（LIST_WINDOW より十分多く）
   ids.archive = Array.from({ length: ARCHIVE_COUNT }, (_, index) => {
     const id = randomUUID(), info = { sessionId: id, title: `Fixture archive ${index}`, cwd, createdAt: at, lastModified: now - 100_000 - index };
@@ -92,7 +111,7 @@ async function seed(data, cwd) {
     'sessions.json': sessions, 'conversations.json': conversations, 'agent-tasks.json': tasks, 'fake-subagents.json': natives,
     'prefs.json': { memoryAutoLearn: false, composerSuggestions: false, externalHistoryAutoDiscover: false },
   }).map(([file, value]) => fs.writeFile(path.join(data, file), JSON.stringify(value))));
-  return ids;
+  return Object.assign(ids, { longChat: long.id });
 }
 
 async function record(page, log) {
@@ -170,6 +189,56 @@ function expectVisibleHistory(scene, ids, visible = []) {
   }
 }
 
+// 返事を遅らせる口。頼みを送った時点で「この要求の返事」を覚え、返事の WS フレームが届いても画面の受け口には release まで渡さない
+// （CDP の記録には届いた時点で載る。画面だけが遅れて受け取る＝遅れて着く返事を作る）
+const gateScript = () => {
+  const Native = window.WebSocket;
+  const gate = window.__gate = {
+    spec: null, ids: new Set(), queue: [],
+    hold(spec) { gate.spec = spec; },
+    release() { const run = gate.queue.splice(0); gate.ids.clear(); for (const fn of run) fn(); return run.length; },
+  };
+  const wrap = fn => function (event) {
+    let held = false;
+    try { const frame = JSON.parse(event.data); held = frame.kind === 'response' && gate.ids.has(frame.id); } catch { /* 本文でない */ }
+    if (held) gate.queue.push(() => fn.call(this, event)); else fn.call(this, event);
+  };
+  const onmessage = Object.getOwnPropertyDescriptor(Native.prototype, 'onmessage');
+  window.WebSocket = class extends Native {
+    send(data) {
+      try {
+        const frame = JSON.parse(data), spec = gate.spec;
+        if (spec && frame.command) {
+          const name = frame.args?.op ?? frame.command, args = frame.args?.args ?? frame.args ?? {};
+          if (name === spec.name && args[spec.key] === spec.value && !(spec.without ?? []).some(key => args[key])) {
+            gate.ids.add(frame.id); gate.spec = null;
+          }
+        }
+      } catch { /* 本文でない */ }
+      return super.send(data);
+    }
+    addEventListener(type, fn, options) { return super.addEventListener(type, type === 'message' && typeof fn === 'function' ? wrap(fn) : fn, options); }
+    get onmessage() { return onmessage.get.call(this); }
+    set onmessage(fn) { onmessage.set.call(this, typeof fn === 'function' ? wrap(fn) : fn); }
+  };
+};
+
+function sentAfter(scene, mark, id) {
+  return scene.requests.slice(mark).filter(row => JSON.stringify(row.args ?? {}).includes(id));
+}
+
+/** スレッドを開く最初の読みは、最初の画面に要る返信だけ（手前の返信の本文は運ばない） */
+function expectThreadFirstScreen(scene, threadId, replies) {
+  const reads = scene.requests.filter(row => row.name === 'channels.read' && row.args?.threadId === threadId && !row.args.before);
+  assert.equal(reads.length, 1, 'one first thread read');
+  assert.ok(reads[0].reply?.ok);
+  assert.ok(reads[0].args.limit <= FIRST_SCREEN, `thread first read asked for ${reads[0].args.limit} replies`);
+  const raw = [...scene.events.map(row => row.raw), ...scene.requests.map(row => row.reply?.raw ?? '')];
+  for (let index = 1; index <= replies - FIRST_SCREEN; index++) {
+    assert.ok(raw.every(frame => !frame.includes(`Thread reply ${index}. `)), `hidden thread reply ${index} delivered`);
+  }
+}
+
 function rawFrames(scene) {
   return [...scene.events.map(row => row.raw), ...scene.requests.map(row => row.reply?.raw ?? '')];
 }
@@ -197,7 +266,17 @@ function expectPage(scene, ids, all) {
     .filter(text => raw.some(frame => frame.includes(text)));
   assert.equal(headings.length, CHILD_ROWS_PER_PARENT, 'headings of children past the per-parent limit were read');
   assert.ok(raw.every(frame => !frame.includes(nativeHeading(HIDDEN_NATIVE_PARENT, 0))), 'native heading of a parent off the page was read');
-  assert.ok(!scene.requests.some(row => ['sessions.subagents', 'agentTasks', 'delegation.tasks'].includes(row.name)));
+  assert.ok(!scene.requests.some(row => ['sessions.subagents', 'delegation.tasks'].includes(row.name)));
+  // 開いたら、木の全部ではなく見えている行の分（taskIds 指定）か骨組み（outline）だけを読む
+  expectNoFullTree(scene);
+  const tasks = scene.requests.filter(row => row.name === 'agentTasks');
+  assert.ok(tasks.every(row => row.args?.outline || (Array.isArray(row.args?.taskIds) && row.args.taskIds.length <= CHILD_LIST_PAGE)), 'only the skeleton or the visible rows are read on open');
+}
+
+/** 補助パネルを閉じている間・木の全部を読む要求（tree の全行・ids 指定なしの行の中身）は出さない。骨組み（outline）と見えている行の指定だけ */
+function expectNoFullTree(scene) {
+  const full = scene.requests.filter(row => row.name === 'agentTasks' && !row.args?.outline && !Array.isArray(row.args?.taskIds));
+  assert.deepEqual(full.map(row => row.args), [], 'the whole child tree was read');
 }
 
 async function run() {
@@ -243,6 +322,7 @@ async function run() {
       await assertEventually(() => scene.requests.some(row => row.name === name && matches(row) && row.reply?.ok),
         () => `expected an acknowledged ${name} (sent: ${scene.requests.map(row => row.name).join(', ') || 'none'})`);
     };
+    await page.addInitScript(gateScript);
     await page.addInitScript(() => {
       // 再接続を起こして終わりを待つための印（接続を握る・ready を数える）。画面の動きは変えない
       const Original = window.WebSocket;
@@ -252,7 +332,8 @@ async function run() {
           super(...args);
           if (new URL(args[0], location.href).pathname !== '/ws') return;
           window.__socket = this;
-          this.addEventListener('message', event => {
+          // 返事を握る印（gateScript）の外で数える（ready の知らせは握らない）
+          EventTarget.prototype.addEventListener.call(this, 'message', event => {
             if (typeof event.data === 'string' && event.data.slice(0, 90).includes('"ready"')) window.__ready++;
           });
         }
@@ -260,8 +341,6 @@ async function run() {
     });
     const listCalls = scene => scene.requests.filter(row => row.name === 'listSessions');
     const smallList = row => Number.isInteger(row.args?.window) && row.args.window > 0 && row.args.window <= 50 && row.args.keep?.includes(ids[0]);
-    const listBytes = scene => scene.http.filter(row => row.path === '/bulk/').reduce((sum, row) => sum + row.bytes, 0)
-      + listCalls(scene).reduce((sum, row) => sum + (row.reply?.bytes ?? 0), 0);
     const expectNoArchiveContent = scene => assert.deepEqual(scene.requests.filter(row =>
       ['loadSession', 'listMessages', 'watchSession'].includes(row.name) && ids.archive.includes(row.args?.sessionId)), [], 'archive conversation read');
 
@@ -270,8 +349,14 @@ async function run() {
       await page.goto(`${proxy.url}#pleiad/chats/${ids[0]}`);
       await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
       await waitReply(scene, 'listSessions');
+      await page.locator('#workEntryButton').waitFor();
+      await page.waitForTimeout(1000); // wait: let startup reads that are wrongly issued arrive
+      assert.equal(await dialog.isVisible(), false);
     });
     expectVisibleHistory(initial, ids, [0]);
+    // 起動（補助パネルは閉じている）: 子の木の全部は読まない。入口の数に要る骨組みだけ
+    expectNoFullTree(initial);
+    assert.ok(initial.requests.some(row => row.name === 'agentTasks' && row.args?.outline), 'the closed panel reads the skeleton for its count');
     expectNoArchiveContent(initial);
     assert.ok(listCalls(initial).length >= 1 && listCalls(initial).every(smallList), `initial list must ask for a small list: ${JSON.stringify(listCalls(initial).map(row => row.args))}`);
 
@@ -285,7 +370,9 @@ async function run() {
     expectVisibleHistory(listOpen, ids, [0]);
     expectNoArchiveContent(listOpen);
     assert.ok(listCalls(listOpen).some(row => !('window' in (row.args ?? {}))), 'opening the list must ask for the whole list');
-    assert.ok(listBytes(listOpen) > listBytes(initial), 'the whole list is larger than the small list');
+    // 大きさ（バイト数）の大小は比べない: 返事の本体は別の HTTP（/bulk/）で届き、CDP の受信量の記録がシーンの終わりに間に合うかは環境で揺れる。
+    // 全体の一覧は「窓を付けずに頼む」ことと、古い会話の行が描かれること（上の waitFor）で確かめる。小さい一覧は大きな返事を要らない
+    assert.ok(!initial.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'the small list must not need a large reply');
 
     // つなぎ直し: 引き出しを閉じていれば、最後に見ていた会話だけを読み直し、一覧は小さく頼み直す
     await page.keyboard.press('Escape');
@@ -300,7 +387,7 @@ async function run() {
     expectVisibleHistory(reconnect, ids, [0]);
     expectNoArchiveContent(reconnect);
     assert.ok(listCalls(reconnect).length >= 1 && listCalls(reconnect).every(smallList), `reconnect list must be small: ${JSON.stringify(listCalls(reconnect).map(row => row.args))}`);
-    assert.ok(listBytes(reconnect) < listBytes(listOpen), 'reconnect must not fetch the whole list again');
+    assert.ok(!reconnect.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'reconnect must not fetch the whole list again');
     assert.deepEqual([...new Set(reconnect.requests.filter(row => row.name === 'loadSession').map(row => row.args.sessionId))], [ids[0]]);
 
     // 前面に戻す: 何も変わっていなければ、会話も一覧も読み直さない（印と既読に要る分だけ）
@@ -407,7 +494,75 @@ async function run() {
     for (const row of reopened.requests.filter(row => row.name === 'agentTasks' && row.args?.tree)) {
       assert.deepEqual([row.args.sessionId ?? row.args.sessionIds].flat(), [ids[0]], 'reopening re-read the tree of a conversation not in view');
     }
-    console.log('remote visible history: initial, list open, reconnect, foreground, list, scroll, detail, back, wide and reopened scenes passed');
+
+    // ---- スレッド・チャット（最初の画面に要る分だけ読む。見えなくなった相手の返事は画面を変えない）
+    const invoke = (op, args) => client.cmd('invoke', { op, args });
+    await invoke('settings.set', { key: 'botEnabled', value: true });
+    const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
+    const channel = await invoke('channels.create', { name: 'Fixture channel', members: [bot.id] });
+    const threadA = await invoke('channels.post', { channelId: channel.id, text: 'Fixture thread A root' });
+    const threadB = await invoke('channels.post', { channelId: channel.id, text: 'Fixture thread B root' });
+    for (let index = 1; index <= THREAD_REPLIES; index++) {
+      await invoke('channels.post', { channelId: channel.id, threadId: threadA.id, text: replyText(index) });
+    }
+    for (let index = 1; index <= 3; index++) {
+      await invoke('channels.post', { channelId: channel.id, threadId: threadB.id, text: `Other thread reply ${index}.` });
+    }
+    const threadHash = root => `#pleiad/channels/channel/${encodeURIComponent(channel.id)}/${encodeURIComponent(root.id)}`;
+    const go = hash => page.evaluate(next => { location.hash = next; }, hash);
+    const replyRows = () => page.locator('#chThread .th-replies [data-post-id]');
+    const threadText = () => page.locator('#chThread .th-replies').innerText();
+
+    const threadOpen = await capture.scope(async scene => {
+      await go(threadHash(threadA));
+      await replyRows().first().waitFor();
+      await waitReply(scene, 'channels.read', row => row.args?.threadId === threadA.id && !row.args.before);
+      await page.locator('#chThread .th-replies').getByText(`Thread reply ${THREAD_REPLIES}. `).waitFor();
+    });
+    expectThreadFirstScreen(threadOpen, threadA.id, THREAD_REPLIES);
+    assert.ok(await replyRows().count() <= FIRST_SCREEN, 'first screen renders only the first page');
+
+    const older = await capture.scope(async scene => {
+      await page.evaluate(() => { document.querySelector('#chThread .th-log').scrollTop = 0; });
+      await waitReply(scene, 'channels.read', row => row.args?.threadId === threadA.id && Boolean(row.args.before));
+      await page.locator('#chThread .th-replies').getByText('Thread reply 1. ').waitFor();
+    });
+    assert.ok(older.requests.every(row => row.name !== 'channels.read' || row.args.threadId === threadA.id), 'older read stays on the open thread');
+
+    // B の最初の読みの返事を遅らせたまま A へ戻り、あとから着いた B の返事が A の画面・購読・要求を動かさないこと
+    const lateReply = await capture.scope(async scene => {
+      await page.evaluate(spec => window.__gate.hold(spec), { name: 'channels.read', key: 'threadId', value: threadB.id, without: ['before'] });
+      await go(threadHash(threadB));
+      await waitReply(scene, 'channels.read', row => row.args?.threadId === threadB.id && !row.args.before);
+      assert.equal(await page.evaluate(() => window.__gate.queue.length), 1, 'the thread B reply is held in the page');
+      await go(threadHash(threadA));
+      await page.locator('#chThread .th-replies').getByText(`Thread reply ${THREAD_REPLIES}. `).waitFor();
+      const mark = scene.requests.length;
+      assert.equal(await page.evaluate(() => window.__gate.release()), 1);
+      await page.waitForTimeout(500); // wait: let a wrongly-applied late reply paint and send follow-ups
+      assert.ok(!(await threadText()).includes('Other thread reply'), 'late reply painted on the old screen');
+      assert.deepEqual(sentAfter(scene, mark, threadB.id), [], 'follow-up requests for the thread that is no longer shown');
+      const watches = scene.requests.filter(row => row.name === 'watchSession' && row.args?.threadId);
+      assert.equal(watches.at(-1)?.args.threadId, threadA.id, 'the thread subscription follows the visible thread');
+    });
+    assert.ok(lateReply.requests.length > 0);
+
+    // チャットへ移る: スレッドの購読を外し、会話は最近の最初の画面の分だけ読む
+    const chat = await capture.scope(async scene => {
+      await go(`#pleiad/chats/${ids.longChat}`);
+      await page.locator('#thread').getByText(longChatText(LONG_CHAT_MESSAGES - 1), { exact: true }).waitFor();
+      await waitReply(scene, 'loadSession', row => row.args?.sessionId === ids.longChat);
+    });
+    const loads = chat.requests.filter(row => row.name === 'loadSession' && row.args?.sessionId === ids.longChat);
+    assert.equal(loads.length, 1, 'one chat load');
+    assert.ok(loads[0].args.tail <= FIRST_SCREEN, `chat first load asked for ${loads[0].args.tail} messages`);
+    const chatRaw = [...chat.events.map(row => row.raw), ...chat.requests.map(row => row.reply?.raw ?? '')];
+    for (let index = 0; index < LONG_CHAT_MESSAGES - FIRST_SCREEN; index++) {
+      assert.ok(chatRaw.every(frame => !frame.includes(`"${longChatText(index)}"`)), `hidden chat message ${index} delivered`);
+    }
+    assert.deepEqual(chat.requests.filter(row => row.name === 'watchSession' && row.args?.threadId), [], 'a thread subscription was opened for the chat');
+    assert.deepEqual(chat.reads.filter(row => ids.includes(row.sessionId)), [], 'host opened an unrelated transcript');
+    console.log('remote visible history: initial, list open, reconnect, foreground, list, scroll, detail, back, wide, reopened, thread and chat scenes passed');
   } finally {
     await browser?.close();
     await device?.closeAll();
@@ -439,3 +594,6 @@ async function assertEventually(check, describe, ms = 10_000) {
     await pause(25); // wait: allow DevTools to deliver the next frame
   }
 }
+
+// 定数・補助関数をすべて定義した後で流す（上で流すと const の初期化の前に触る）
+if (!hostMode) await run();
