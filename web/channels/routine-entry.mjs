@@ -3,7 +3,7 @@
 import { el, svgEl } from '../dom.mjs';
 import { t, fmt } from '../i18n.mjs';
 import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from './routine-store.mjs';
-import { foldRow } from './fold-row.mjs';
+import { foldRow } from '../generated/react.mjs';
 import { dayKind, triggerText, lastFailed, sortForSide } from './routine-model.mjs';
 
 export const CLOCK = 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2';

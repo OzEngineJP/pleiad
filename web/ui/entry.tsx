@@ -18,7 +18,9 @@ import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { mountWorkspacePlace as presentWorkspacePlace } from './composer/WorkspacePlacePop';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
-import { contentsHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
+import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
+import { ReactionAddButton, ReactionRow } from './channels/Reactions';
+import { FoldRow, type FoldRowApi } from './channels/FoldRow';
 import { ThreadHeader, THREAD_IDS, type ThreadCrumb, type ThreadHeaderActions, type ThreadHeaderParts, type ThreadHeaderTranslations } from './channels/ThreadHeader';
 import { createBotPage as mountBotPage } from './channels/BotPage';
 import { createDeleteConfirmation as mountDeleteConfirmation } from './channels/BotDeleteDialog';
@@ -228,6 +230,37 @@ export type MountRoot = typeof createRoot;
 export const createChannelPosts = mountPosts.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
 export const createThreadComposer = mountThreadComposer.bind(null, createRoot);
+export { withReaction } from './channels/reaction-model.mjs';
+
+/** リアクションの行。.reactions の要素そのものを React の取り付け先にし、中の札だけを React が描く（スマホの格子の配置を変えない） */
+export function renderReactions(post: Parameters<typeof ReactionRow>[0]['post'], options: Omit<Parameters<typeof ReactionRow>[0], 'post'>) {
+  const host = plainHost();
+  host.className = 'reactions';
+  flushSync(() => createRoot(host).render(<ReactionRow post={post} {...options} />));
+  return host;
+}
+
+/** ホバーの道具の＋。器は display:contents なので、既存の道具の列の間隔は変わらない */
+export function addReactionButton(post: Parameters<typeof ReactionAddButton>[0]['post'],
+  onToggle: Parameters<typeof ReactionAddButton>[0]['onToggle'], className?: string) {
+  const host = contentsHost();
+  flushSync(() => createRoot(host).render(<ReactionAddButton post={post} onToggle={onToggle} className={className} />));
+  return host;
+}
+
+/**
+ * bot のページの畳んだ行。中身は React で作り、呼ぶ側が今までどおり details そのものを挿せるように返す
+ * （この部品は React の出入りを持たず、開閉は details の動きのまま）
+ */
+export function foldRow({ id, title }: { id?: string; title: string }) {
+  const host = contentsHost();
+  const mounted: { api?: FoldRowApi } = {};
+  flushSync(() => createRoot(host).render(<FoldRow id={id} title={title} ready={(next) => { mounted.api = next; }} />));
+  const api = mounted.api;
+  if (!api?.el || !api.body) throw new Error('fold row did not mount');
+  return { el: api.el, body: api.body, setValue: api.setValue };
+}
+
 // 取り付け先は #channelsBody（呼ぶ側が渡す）。その親の #channelsView と、その直下の .top（流れの見出し）はそこから辿る
 export const createBotPage = (host: Parameters<typeof mountBotPage>[1], body: HTMLElement | null) => mountBotPage(createRoot, host, {
   body,

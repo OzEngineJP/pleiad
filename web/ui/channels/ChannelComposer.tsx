@@ -65,7 +65,7 @@ function ThreadPlaceChip({ label, branch }: { label: string; branch: string }) {
 }
 
 /** 素の div。根の入れ物と、入力欄の差し込み口に使う */
-function plainHost(): HTMLDivElement {
+export function plainHost(): HTMLDivElement {
   return document.createElement('div');
 }
 
