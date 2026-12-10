@@ -171,16 +171,20 @@ export const sessionWorkOps = [
     summary: 'agent:ops.sessions.subagentPage.summary',
     risk: 'read',
     scope: 'session',
-    input: z.object({ sessionIds: z.array(z.string().min(1).max(200)).max(CHILD_LIST_PAGE).describe(D('subagentPage', 'sessionIds')) }),
+    input: z.object({
+      sessionIds: z.array(z.string().min(1).max(200)).max(CHILD_LIST_PAGE).describe(D('subagentPage', 'sessionIds')),
+      offsets: z.record(z.string().min(1).max(200), z.number().int().min(0).max(100_000)).optional().describe(D('subagentPage', 'offsets')),
+    }),
     output: z.object({ parents: z.array(z.object({ sessionId: z.string(), total: z.number(), children: z.array(z.object({
       agentId: z.string(), origin: z.string().nullable(), description: z.string().nullable(),
       status: z.string().nullable(), startedAt: z.unknown(), endedAt: z.unknown(),
     })) })) }),
     surfaces: { ui: true, mcp: false, cli: false },
-    // 読むのは、親 CHILD_LIST_PAGE 件 × 子 CHILD_ROWS_PER_PARENT 件の行の見出し・状態・origin まで（本文は読まない）
-    handler: async (ctx, { sessionIds }) => ({
+    // 読むのは、親 CHILD_LIST_PAGE 件 × 子 CHILD_ROWS_PER_PARENT 件の行の見出し・状態・origin まで（本文は読まない）。
+    // offsets は親ごとの続きの位置（読み込んだ最後の子の行が画面に入ったときに、次の CHILD_ROWS_PER_PARENT 件を読む）
+    handler: async (ctx, { sessionIds, offsets }) => ({
       parents: await Promise.all([...new Set(sessionIds)].map(async id => {
-        const { total, children } = await ctx.sessionWork.subagentPage(id, CHILD_ROWS_PER_PARENT);
+        const { total, children } = await ctx.sessionWork.subagentPage(id, CHILD_ROWS_PER_PARENT, offsets?.[id] ?? 0);
         return { sessionId: id, total, children: children.map(({ agentId, origin, description, status, startedAt, endedAt }) => ({
           agentId, origin: origin ?? null, description: description ?? null, status: status ?? null, startedAt: startedAt ?? null, endedAt: endedAt ?? null })) };
       })),

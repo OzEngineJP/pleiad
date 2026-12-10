@@ -6,8 +6,8 @@
 //   2. run() の最後の場面の後に `const x = await capture.scope(async scene => { 操作; 見える結果か waitReply(scene, …) を待つ })`。
 //   3. `expectVisibleHistory(x, ids, [画面に出している fixture の番号])` で、それ以外の本文の要求・配信・ホストの読み取りが 0 件かを見る。
 //      一覧の要求は expectPage のように、要求の件数・引数の範囲・返事のバイト数の上限で見る。
-//      画面に出す行の見出し・状態・origin は読んでよい（一覧の子の行は畳まずに親の下に出るので、ページの親の先頭
-//      CHILD_ROWS_PER_PARENT 件の子の行は見えている）。その先の発言（本文）とページの外の親の子は読まない。
+//      画面に出す行の見出し・状態・origin は読んでよい（一覧の子の行は畳まずに親の下に出る。ページの親の子は先頭
+//      CHILD_ROWS_PER_PARENT 件、読み込んだ最後の子の行が巻いて見えたら次の分）。発言（本文）とページの外の親の子は読まない。
 //   直す前のコードで落ちることを 1 回確かめてから入れる（待ちを外した写しで流すと、どの検査が効くかが分かる）。
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -24,7 +24,8 @@ import { open } from '../lib/ws-client.mjs';
 
 // Native children (subagents) of the delegated fixtures. The first line of the first message is the row
 // heading the list may read; the second line is body text that must never reach the screen.
-const NATIVE_PARENT = 2, HIDDEN_NATIVE_PARENT = CHILD_LIST_PAGE + 2;
+// The native parent is the last parent on the page, so its last read child row starts below the fold.
+const NATIVE_PARENT = CHILD_LIST_PAGE + 1, HIDDEN_NATIVE_PARENT = CHILD_LIST_PAGE + 2;
 const nativeCount = index => ({ [NATIVE_PARENT]: CHILD_ROWS_PER_PARENT + 2, [HIDDEN_NATIVE_PARENT]: 1 })[index] ?? 0;
 const nativeHeading = (index, k) => `Native heading ${index}-${String(k).padStart(3, '0')}`;
 const nativeBody = (index, k) => `Native body ${index}-${String(k).padStart(3, '0')}.`;
@@ -244,6 +245,8 @@ async function run() {
       let count = 0;
       await assertEventually(async () => (count = await rows.count()) === CHILD_LIST_PAGE + CHILD_ROWS_PER_PARENT,
         () => `expected ${CHILD_LIST_PAGE + CHILD_ROWS_PER_PARENT} rows, got ${count}`);
+      // Let the list observe its rows (two frames) so a read of the next children would have started.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     });
     expectVisibleHistory(list, ids, [0]);
     expectPage(list, ids.slice(2, 2 + CHILD_LIST_PAGE), ids);
@@ -252,6 +255,28 @@ async function run() {
       'native rows show the first line of their request');
     assert.ok(titles.every(text => !text.includes(`agent-${NATIVE_PARENT}-`)), 'a native row fell back to its id');
     assert.ok(!list.requests.some(row => row.name === 'agentTaskInstructions' || row.args?.slot === 'modal'));
+
+    // Scrolling the last read child row of the parent into view reads the next children (row fields only),
+    // until every child of that parent is listed as before.
+    const scrolled = await capture.scope(async scene => {
+      const all = CHILD_LIST_PAGE + nativeCount(NATIVE_PARENT);
+      let count = 0;
+      await assertEventually(async () => {
+        await page.locator('#workList').evaluate(list => { list.scrollTop = list.scrollHeight; });
+        return (count = await rows.count()) === all;
+      }, () => `expected ${all} rows after scrolling to the end, got ${count} (asked: ${scene.requests.filter(row => row.name === 'sessions.subagentPage').length})`);
+    });
+    expectVisibleHistory(scrolled, ids, [0]);
+    const more = scrolled.requests.filter(row => row.name === 'sessions.subagentPage');
+    assert.equal(more.length, 1, 'one read for the rest of the children');
+    assert.deepEqual(more[0].args, { sessionIds: [ids[NATIVE_PARENT]], offsets: { [ids[NATIVE_PARENT]]: CHILD_ROWS_PER_PARENT } });
+    assert.deepEqual(more[0].reply.data.parents[0].children.map(child => child.description).sort(),
+      Array.from({ length: nativeCount(NATIVE_PARENT) - CHILD_ROWS_PER_PARENT }, (_, k) => nativeHeading(NATIVE_PARENT, k)));
+    assert.ok(rawFrames(scrolled).every(frame => !frame.includes(nativeHeading(HIDDEN_NATIVE_PARENT, 0))), 'native heading of a parent off the page was read');
+    const allTitles = await rows.allInnerTexts();
+    assert.equal(allTitles.filter(text => text.includes(`Native heading ${NATIVE_PARENT}-`)).length, nativeCount(NATIVE_PARENT),
+      'every child of the parent is listed after scrolling');
+    await page.locator('#workList').evaluate(list => { list.scrollTop = 0; });
 
     const selected = await capture.scope(async scene => {
       await pressChild(3);
@@ -298,7 +323,7 @@ async function run() {
     for (const row of reopened.requests.filter(row => row.name === 'agentTasks' && row.args?.tree)) {
       assert.deepEqual([row.args.sessionId ?? row.args.sessionIds].flat(), [ids[0]], 'reopening re-read the tree of a conversation not in view');
     }
-    console.log('remote visible history: list, detail, back, wide and reopened scenes passed');
+    console.log('remote visible history: list, scroll, detail, back, wide and reopened scenes passed');
   } finally {
     await browser?.close();
     await device?.closeAll();

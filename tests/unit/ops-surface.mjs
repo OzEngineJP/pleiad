@@ -383,7 +383,7 @@ export default async function (t) {
     'context.docMatrix': [{ kind: 'instruction' }],
     'hooks.read': [{ agent: 'claude', scope: 'user', loc: { event: 'PreToolUse', group: 0, handler: 0 } }], 'hooks.readPly': [{ id: 'h-1' }],
     'git.diff': [{ path: 'a' }], 'sessions.readSubagent': [{ sessionId: 's1', agentId: 'a' }], 'sessions.background': [{ sessionId: 's1', taskId: 't' }],
-    'sessions.subagents': [{ sessionId: 's1', toolId: 'x' }], 'sessions.subagentPage': [{ sessionIds: ['s1'] }],
+    'sessions.subagents': [{ sessionId: 's1', toolId: 'x' }], 'sessions.subagentPage': [{ sessionIds: ['s1'] }, { sessionIds: ['s1'], offsets: { s1: 20 } }],
     'channels.get': [{ channelId: 'c_000000000aaaaaa' }], 'channels.read': [{ channelId: 'c_000000000aaaaaa' }], 'channels.search': [{ query: 'こんにちは' }],
     'channels.wakePreview': [{ channelId: 'c_000000000aaaaaa', text: '@everyone' }],
     'channels.deliveries': [{ channelId: 'c_000000000aaaaaa', postId: 'p_000000000aaaaaa' }],
