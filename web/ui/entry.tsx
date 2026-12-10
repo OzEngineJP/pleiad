@@ -70,7 +70,7 @@ import { mountPlusApproval as presentPlusApproval } from './frame/settings/PlusA
 import { mountRemoteApproval as presentRemoteApproval } from './frame/settings/RemoteApproval';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
-import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripStatus } from './history/ContextUsage';
+import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripStatus, ContextUsage } from './history/ContextUsage';
 import type { ComponentProps, ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
@@ -299,6 +299,17 @@ export function renderOutbox(target: HTMLElement, entries: ComponentProps<typeof
   void setShownOnChange(target, Boolean(actions) && entries.length > 0);
 }
 export { createSideToolOperations } from './data/side-tools.mjs';
+
+/** 使用量の面の読むだけの形（文脈のグラフと注記。スレッドの bot の会話。操作は出さない） */
+export function mountContextUsage(target: HTMLElement) {
+  const root = createRoot(target);
+  return {
+    paint(info: ComponentProps<typeof ContextUsage>['info']) {
+      flushSync(() => root.render(<ContextUsage info={info} />));
+    },
+    dispose: () => root.unmount(),
+  };
+}
 
 export function mountCompactionControls(target: HTMLElement) {
   const root = createRoot(target);

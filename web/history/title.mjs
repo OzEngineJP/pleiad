@@ -1,6 +1,7 @@
 import { createConversationTitleSaves } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
 import { compactTime } from '../context-strip.mjs';
+import { contextInfoOf } from '../conversation-usage.mjs';
 import { pickMode } from '../mode-defaults.mjs';
 
 export function createHistoryTitle(dependencies) {
@@ -64,12 +65,10 @@ export function createHistoryTitle(dependencies) {
 
   function conversationContext() {
     const session = state.sessions.find(s => s.id === state.current);
-    const auto = state.prefs.autoCompaction;
     const backend = selectedBackend();
-    const key = state.backends.find(b => b.id === backend)?.idleCompaction;
-    return { usage: state.contextWindow, auto: { ...auto, enabled: auto?.enabled && auto?.[key]?.enabled }, session,
+    return contextInfoOf({ usage: state.contextWindow, auto: state.prefs.autoCompaction, backend: state.backends.find(b => b.id === backend), session,
       compact: canCompactHere(), agent: labelOf(backend),
-      scheduled: state.compactionAt ? compactTime(state.compactionAt) : null };
+      scheduled: state.compactionAt ? compactTime(state.compactionAt) : null });
   }
 
   async function suggestTitle(id) {
