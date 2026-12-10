@@ -13,13 +13,14 @@ import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as pause } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { createRelay } from '../../relay/server.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
-import { CHILD_LIST_PAGE } from '../../web/background-model.mjs';
-import { startServer, waitForTestHolders } from '../lib/server.mjs';
+import { CHILD_LIST_PAGE } from '../../web/background-model.mjs';import { startServer, waitForTestHolders } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
+const ARCHIVE_COUNT = 150;   // 一覧に載るだけの古い会話の数（seed）。run() は下で読み込みの途中に走るので、定数は先に宣言する
 const hostMode = process.argv.includes('--host');
 if (hostMode) {
   // Observe fixture transcripts at the host's filesystem boundary, including
@@ -60,6 +61,13 @@ async function seed(data, cwd) {
     const messages = [{ uuid: randomUUID(), role: 'assistant', text: bodyText(index), backend: 'fake', at, sent: true }];
     await fs.writeFile(path.join(data, 'conversations', `${id}.json`), JSON.stringify({ messages }));
   }
+  // 会話の一覧に載るだけの古い会話（中身は空）。一覧を開いていない間は、この行を端末へ送らない（LIST_WINDOW より十分多く）
+  ids.archive = Array.from({ length: ARCHIVE_COUNT }, (_, index) => {
+    const id = randomUUID(), info = { sessionId: id, title: `Fixture archive ${index}`, cwd, createdAt: at, lastModified: now - 100_000 - index };
+    sessions[id] = { ...info, backend: 'fake' };
+    conversations[id] = { backend: 'fake', nativeId: null, base: 1, segments: [], info };
+    return id;
+  });
   await Promise.all(Object.entries({
     'sessions.json': sessions, 'conversations.json': conversations, 'agent-tasks.json': tasks,
     'prefs.json': { memoryAutoLearn: false, composerSuggestions: false, externalHistoryAutoDiscover: false },
@@ -105,7 +113,7 @@ async function record(page, log) {
     if (!['http:', 'https:'].includes(url.protocol)) return;
     const linked = bulk.get(url.pathname.split('/').at(-1));
     const row = { path: url.pathname.startsWith('/bulk/') ? '/bulk/' : url.pathname,
-      sessionId: linked?.args?.sessionId, bytes: 0 };
+      sessionId: linked?.args?.sessionId, command: linked?.name, bytes: 0 };
     active.http.push(row);
     http.set(requestId, row);
   });
@@ -131,7 +139,7 @@ function expectVisibleHistory(scene, ids, visible = []) {
   const content = new Set(['loadSession', 'loadSubagent', 'sessions.readSubagent', 'agentTaskTimeline', 'listMessages']);
   assert.deepEqual(scene.reads.filter(row => hidden.has(row.sessionId)), [], 'host opened hidden transcripts');
   assert.deepEqual(scene.requests.filter(row => content.has(row.name) && hidden.has(row.args?.sessionId)), [], 'hidden history requested');
-  assert.deepEqual(scene.http.filter(row => row.path === '/bulk/' && !allowed.has(row.sessionId)), [], 'hidden or unlinked bulk response');
+  assert.deepEqual(scene.http.filter(row => row.path === '/bulk/' && row.command !== 'listSessions' && !allowed.has(row.sessionId)), [], 'hidden or unlinked bulk response');
   const raw = [...scene.events.map(row => row.raw), ...scene.requests.map(row => row.reply?.raw ?? '')];
   for (const [index, id] of ids.entries()) {
     if (hidden.has(id)) assert.ok(raw.every(frame => !frame.includes(bodyText(index))), `hidden body delivered for fixture ${index}`);
@@ -192,8 +200,82 @@ async function run() {
       await assertEventually(() => scene.requests.some(row => row.name === name && matches(row) && row.reply?.ok),
         () => `expected an acknowledged ${name} (sent: ${scene.requests.map(row => row.name).join(', ') || 'none'})`);
     };
-    await page.goto(`${proxy.url}#pleiad/chats/${ids[0]}`);
-    await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+    await page.addInitScript(() => {
+      // 再接続を起こして終わりを待つための印（接続を握る・ready を数える）。画面の動きは変えない
+      const Original = window.WebSocket;
+      window.__ready = 0;
+      window.WebSocket = class extends Original {
+        constructor(...args) {
+          super(...args);
+          if (new URL(args[0], location.href).pathname !== '/ws') return;
+          window.__socket = this;
+          this.addEventListener('message', event => {
+            if (typeof event.data === 'string' && event.data.slice(0, 90).includes('"ready"')) window.__ready++;
+          });
+        }
+      };
+    });
+    const listCalls = scene => scene.requests.filter(row => row.name === 'listSessions');
+    const smallList = row => Number.isInteger(row.args?.window) && row.args.window > 0 && row.args.window <= 50 && row.args.keep?.includes(ids[0]);
+    const listBytes = scene => scene.http.filter(row => row.path === '/bulk/').reduce((sum, row) => sum + row.bytes, 0)
+      + listCalls(scene).reduce((sum, row) => sum + (row.reply?.bytes ?? 0), 0);
+    const expectNoArchiveContent = scene => assert.deepEqual(scene.requests.filter(row =>
+      ['loadSession', 'listMessages', 'watchSession'].includes(row.name) && ids.archive.includes(row.args?.sessionId)), [], 'archive conversation read');
+
+    // 起動: 引き出しを閉じた画面は、会話の一覧も小さく（先頭・今の会話とその親子だけ）頼む
+    const initial = await capture.scope(async scene => {
+      await page.goto(`${proxy.url}#pleiad/chats/${ids[0]}`);
+      await page.locator('#thread').getByText(bodyText(0), { exact: true }).waitFor();
+      await waitReply(scene, 'listSessions');
+    });
+    expectVisibleHistory(initial, ids, [0]);
+    expectNoArchiveContent(initial);
+    assert.ok(listCalls(initial).length >= 1 && listCalls(initial).every(smallList), `initial list must ask for a small list: ${JSON.stringify(listCalls(initial).map(row => row.args))}`);
+
+    // 会話の一覧を開く: ここで初めて全部を頼む（骨組みのあと、届いたら描く）。見えない会話の中身は読まない
+    const sidebarRow = title => page.locator('#groups .row', { hasText: title }).first();
+    const listOpen = await capture.scope(async scene => {
+      assert.equal(await sidebarRow('Fixture archive 0').isVisible(), false, 'archive row must not be in the closed list');
+      await page.locator('#openSidebar').evaluate(element => element.click());
+      await sidebarRow('Fixture archive 0').waitFor({ state: 'visible' });
+    });
+    expectVisibleHistory(listOpen, ids, [0]);
+    expectNoArchiveContent(listOpen);
+    assert.ok(listCalls(listOpen).some(row => !('window' in (row.args ?? {}))), 'opening the list must ask for the whole list');
+    assert.ok(listBytes(listOpen) > listBytes(initial), 'the whole list is larger than the small list');
+
+    // つなぎ直し: 引き出しを閉じていれば、最後に見ていた会話だけを読み直し、一覧は小さく頼み直す
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
+    const reconnect = await capture.scope(async scene => {
+      const expected = await page.evaluate(() => { const next = window.__ready + 1; window.__socket.close(); return next; });
+      await page.waitForFunction(count => window.__ready >= count, expected, { timeout: 25_000 });
+      await waitReply(scene, 'listSessions');
+      await waitReply(scene, 'loadSession', row => row.args?.sessionId === ids[0]);
+      await pause(800); // wait: let the rest of the reconnect requests finish before judging the scene
+    });
+    expectVisibleHistory(reconnect, ids, [0]);
+    expectNoArchiveContent(reconnect);
+    assert.ok(listCalls(reconnect).length >= 1 && listCalls(reconnect).every(smallList), `reconnect list must be small: ${JSON.stringify(listCalls(reconnect).map(row => row.args))}`);
+    assert.ok(listBytes(reconnect) < listBytes(listOpen), 'reconnect must not fetch the whole list again');
+    assert.deepEqual([...new Set(reconnect.requests.filter(row => row.name === 'loadSession').map(row => row.args.sessionId))], [ids[0]]);
+
+    // 前面に戻す: 何も変わっていなければ、会話も一覧も読み直さない（印と既読に要る分だけ）
+    await pause(2500); // wait: let the reconnect's own retries (backoff) settle so they are not counted as the foreground return
+    const foreground = await capture.scope(async () => {
+      await page.evaluate(() => {
+        Object.defineProperties(document, { hidden: { get: () => window.__hidden, configurable: true },
+          visibilityState: { get: () => window.__hidden ? 'hidden' : 'visible', configurable: true } });
+        window.__hidden = true; document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await pause(300); // wait: the hidden page must stay quiet before it comes back
+      await page.evaluate(() => { window.__hidden = false; document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+      await pause(1500); // wait: a foreground return must not start a refetch; give it time to (wrongly) start one
+    });
+    expectVisibleHistory(foreground, ids, [0]);
+    assert.deepEqual(foreground.requests.filter(row => ['listSessions', 'loadSession', 'listMessages', 'sessions.list'].includes(row.name)), [], 'foreground return refetched the list or the conversation');
+    assert.equal(foreground.http.filter(row => row.path === '/bulk/').length, 0, 'foreground return fetched a large reply');
+    assert.ok(foreground.requests.length <= 2, `foreground return sent ${foreground.requests.map(row => row.name).join(', ')}`);
 
     const list = await capture.scope(async scene => {
       await openList();
@@ -240,7 +322,6 @@ async function run() {
 }
 
 async function assertEventually(check, describe) {
-  const { setTimeout: pause } = await import('node:timers/promises');
   const deadline = performance.now() + 10_000; // wait: commands over the loopback relay
   while (!check()) {
     if (performance.now() >= deadline) assert.fail(describe());
