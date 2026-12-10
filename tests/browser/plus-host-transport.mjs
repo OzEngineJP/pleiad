@@ -183,8 +183,11 @@ test('a Plus fixed release exchanges chat commands with a real OSS PC', {
   await page.evaluate(async metadata => {
     const startup = new URL(document.querySelector(metadata).content, location.href);
     const { createClientTransport } = await import(new URL('./transport.mjs', startup));
-    const { plusHost, requestHost } = createClientTransport({ protocolVersion: 4, message: key => key });
+    const { plusBrowser, plusHost, requestHost } = createClientTransport({ protocolVersion: 4, message: key => key });
     window.fixture = { plusHost, requestHost };
+    // 画面と同じく、入口（web/plus-entrance.mjs）がログインを確かめてから通常の読み込みを始める
+    await plusBrowser.loadSession({ quiet: true });
+    plusBrowser.admitSession();
     void plusHost.connect();
   }, metadata);
   const waitForState = async state => {
