@@ -407,7 +407,7 @@ async function run() {
     for (const row of reopened.requests.filter(row => row.name === 'agentTasks' && row.args?.tree)) {
       assert.deepEqual([row.args.sessionId ?? row.args.sessionIds].flat(), [ids[0]], 'reopening re-read the tree of a conversation not in view');
     }
-    console.log('remote visible history: list, scroll, detail, back, wide and reopened scenes passed');
+    console.log('remote visible history: initial, list open, reconnect, foreground, list, scroll, detail, back, wide and reopened scenes passed');
   } finally {
     await browser?.close();
     await device?.closeAll();
