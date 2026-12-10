@@ -109,20 +109,54 @@ export async function countCommits(root, from, to = 'HEAD') {
   return r.ok ? Number(r.stdout.trim()) || 0 : null;
 }
 
-/** コミットの hash（40 桁か 64 桁の 16 進）か、refs/heads/ の完全なブランチ名。オプションに化けない形だけ（rev-list へ渡す前の確かめ） */
-const SAFE_REV = /^(?:[0-9a-f]{40}|[0-9a-f]{64}|refs\/heads\/[^\s\\~^:?*[\]-][^\s\\~^:?*[\]]*)$/;
+/** コミットの hash（40 桁か 64 桁の 16 進）か、refs/heads/・refs/remotes/ の完全な名前。オプションに化けない形だけ（rev-list へ渡す前の確かめ） */
+const SAFE_REV = /^(?:[0-9a-f]{40}|[0-9a-f]{64}|refs\/(?:heads|remotes)\/[^\s\\~^:?*[\]-][^\s\\~^:?*[\]]*)$/;
 export const isSafeRev = (rev) => typeof rev === 'string' && SAFE_REV.test(rev) && !rev.includes('..') && !rev.includes('@{') && !rev.endsWith('/') && !rev.endsWith('.lock');
+
+/**
+ * リモート追跡ブランチの一覧と、branch（ローカルのブランチ名）の upstream を 1 本の for-each-ref で読む。
+ * 戻り: { remotes: [{ ref, oid }]（`<remote>/HEAD` の別名は除く）, upstream: 'refs/remotes/…' | null }。読めなければ null
+ */
+export async function remoteRefs(root, branch = null) {
+  const patterns = ['refs/remotes', ...(branch && isSafeRev(`refs/heads/${branch}`) ? [`refs/heads/${branch}`] : [])];
+  const r = await readGit(root, ['for-each-ref', '--format=%(objectname) %(refname) %(upstream)', ...patterns]);
+  if (!r.ok) return null;
+  const remotes = [];
+  let upstream = null;
+  for (const line of r.stdout.split('\n')) {
+    const [oid, ref, up] = line.trim().split(' ');
+    if (!oid || !ref) continue;
+    if (ref.startsWith('refs/heads/')) { if (up && isSafeRev(up)) upstream = up; continue; }
+    if (!/\/HEAD$/.test(ref) && isSafeRev(ref)) remotes.push({ ref, oid });
+  }
+  return { remotes, upstream };
+}
+
+/** tip を含むリモート追跡ブランチ（`for-each-ref --contains`）。[{ ref, oid }]。読めなければ null */
+export async function remotesContaining(root, tip) {
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(String(tip ?? ''))) return null;
+  const r = await readGit(root, ['for-each-ref', '--contains', tip, '--format=%(objectname) %(refname)', 'refs/remotes']);
+  if (!r.ok) return null;
+  return r.stdout.split('\n').map(line => line.trim().split(' ')).filter(([oid, ref]) => oid && ref && !/\/HEAD$/.test(ref)).map(([oid, ref]) => ({ ref, oid }));
+}
+
+/** a と b の分岐点（無ければ・失敗は null） */
+export async function mergeBase(root, a, b) {
+  const r = await readGit(root, ['merge-base', a, b]);
+  return r.ok && r.stdout.trim() ? r.stdout.trim() : null;
+}
 
 /**
  * tip から辿れて、from のどれからも辿れないコミットの数（`rev-list --count tip --not from...`）。0 なら tip は from のどれかの祖先（同じコミットを含む）。
  * isAncestor を from ごとに呼ぶ代わりに 1 本で済ませる（Windows は git の起動が主スレッドを止める）。
  * from に 'HEAD' を含めると、root（cwd）の HEAD を指す。解決できない名前・コミットが 1 つでもあれば git が失敗するので null（呼び出す側は個別の確かめに戻る）。
+ * remotes: true なら、すべてのリモート追跡ブランチ（`--remotes`）も from に加える（どこにも無いコミットがあるかを 1 本で確かめる）。
  * 数が違う形（from が無い・hash でも refs/heads/ でも HEAD でもない）は起こさず null
  */
-export async function countUnreachable(root, tip, from) {
+export async function countUnreachable(root, tip, from, { remotes = false } = {}) {
   const safe = (rev) => rev === 'HEAD' || isSafeRev(rev);
   if (!safe(tip) || tip === 'HEAD' || !Array.isArray(from) || !from.length || !from.every(safe)) return null;
-  const r = await readGit(root, ['rev-list', '--count', tip, '--not', ...from]);
+  const r = await readGit(root, ['rev-list', '--count', tip, '--not', ...from, ...(remotes ? ['--remotes'] : [])]);
   if (!r.ok) return null;
   const n = Number(r.stdout.trim());
   return Number.isInteger(n) && n >= 0 ? n : null;

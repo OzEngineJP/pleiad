@@ -1726,7 +1726,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
             createdAt: Date.now(), updatedAt: Date.now(), status: 'queued', notification: 'none',
             result: '', error: null, instructions: [], instructionRevision: 0,
             queue: [(args.context ? agentT(locale, 'tasks.withContext', { task: args.task, context: args.context }) : args.task)
-              + (prepared.worktree ? agentT(locale, 'tasks.worktreeInstruction', { path: prepared.worktree.path, branch: prepared.worktree.branch, origin: prepared.worktree.origin }) : '')] };
+              + (prepared.worktree ? agentT(locale, 'tasks.worktreeInstruction', { path: prepared.worktree.path, branch: prepared.worktree.branch, origin: prepared.worktree.origin, tmp: prepared.worktree.tmp ?? `${prepared.worktree.path}.tmp` }) : '')] };
           records[taskId] = row; bySession.set(row.sessionId, row); index.add(row);
           try { await write([taskId]); } catch (e) { failed(e, 'delegate', taskId); throw refused(locale); }
           touched(); return view(row);
