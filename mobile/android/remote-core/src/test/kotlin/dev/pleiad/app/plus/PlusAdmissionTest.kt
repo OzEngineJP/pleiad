@@ -12,7 +12,11 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class PlusAdmissionTest {
     @Test fun hostIdMustMatchTheListedPublicKeyBeforeConnecting() {
@@ -150,12 +154,21 @@ class PlusAdmissionTest {
                     throw PlusApiError(403, "sso_required")
                 }
             })
+        // Wait on the statuses the link reports, not on the count of asks: an ask is counted on the worker
+        // while the state is still "connecting", and the failure becomes "host-offline" later on the loop.
+        val settled = CopyOnWriteArrayList<String>()
+        val threeFailures = CountDownLatch(3)
+        link.onStatus { s ->
+            if (s.state != "connecting" && s.state != "stopped") {
+                settled += s.state
+                threeFailures.countDown()
+            }
+        }
         try {
             link.start()
-            val end = System.currentTimeMillis() + 3_000
-            while (asked < 3 && System.currentTimeMillis() < end) Thread.sleep(20)
-            assertEquals("sso_required keeps retrying as host-offline", true, asked >= 3)
-            assertEquals("host-offline", link.state)
+            assertTrue("three failed asks reported", threeFailures.await(10, TimeUnit.SECONDS))
+            assertEquals("sso_required keeps retrying as host-offline", listOf("host-offline", "host-offline", "host-offline"), settled.take(3))
+            assertTrue(asked >= 3)
         } finally {
             link.stop()
             loop.shutdown()
