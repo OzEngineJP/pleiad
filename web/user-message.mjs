@@ -139,11 +139,12 @@ const unitHtml = u => (u.kind === 'md' ? u.html : `<div class="msg-atts">${u.ite
  * @returns {{ html: string, attachments: number, placed: number, folded: boolean }} placed は本文の中の印を置き換えた数。
  * 畳むときは、畳む側を .fold-rest に入れる（畳みの部品は paintUserBody が付ける。web/fold.mjs）
  */
-export function userBodyHtml(text, presents = [], { markdown = true, refs = false } = {}) {
+export function userBodyHtml(text, presents = [], { markdown = true, refs = false, fold = true } = {}) {
   if (!markdown) return { html: plainTextHtml(text), attachments: 0, placed: 0, folded: false };
   const segments = placeAttachments(text, presents);
-  const units = bodyUnits(segments, refs && (refs instanceof Set ? refs : new Set()));
-  const cut = foldIndex(units);
+  const units = bodyUnits(segments, refs === 'names' ? refs : refs && (refs instanceof Set ? refs : new Set()));
+  // fold: false は吹き出しの 8 行の畳みを使わない（引用カードは共通の畳み web/fold.mjs に全体を任せる）
+  const cut = fold ? foldIndex(units) : -1;
   const shown = cut < 0 ? units : units.slice(0, cut);
   let html = shown.map(unitHtml).join('');
   if (cut >= 0) html += `<div class="fold-rest">${units.slice(cut).map(unitHtml).join('')}</div>`;
@@ -151,9 +152,31 @@ export function userBodyHtml(text, presents = [], { markdown = true, refs = fals
   return { html, attachments: attachments.length, placed: attachments.filter(s => !s.trailing).length, folded: cut >= 0 };
 }
 
+/** 投稿の添付（Post.attachments）を、札・画像の描き方の部品（attachmentHtml）が読む形にする */
+export const presentOf = (a) => ({ kind: a.kind === 'image' ? 'image' : 'file', path: a.path, captionParams: { name: a.name }, size: a.size, origin: a.origin });
+
+/**
+ * 添付つきの投稿の本文の HTML。本文の `[添付] パス` の行は、その位置で添付（画像は縮小、ほかは札）に置き換わる（Chats の自分の発言と同じ。
+ * placeAttachments）。印の無い添付は本文の後ろに並ぶ。文字の区間は renderMarkdown（bot の返事と同じ描き方）
+ * @param {string} text 投稿の本文（原文）
+ * @param {object[]} attachments Post.attachments
+ * @param {(text: string) => string} renderMarkdown エスケープ済みの HTML を返す
+ */
+export function attachedBodyHtml(text, attachments, renderMarkdown) {
+  let html = '', run = [];
+  const flush = () => { if (run.length) html += `<div class="msg-atts">${run.map(attachmentHtml).join('')}</div>`; run = []; };
+  for (const seg of placeAttachments(text, attachments.map(presentOf))) {
+    if (seg.type === 'attachment') { run.push(seg.present); continue; }
+    flush();
+    if (seg.text.trim()) html += renderMarkdown(seg.text);
+  }
+  flush();
+  return html;
+}
+
 /** 吹き出し（.body）に自分の発言を描く。原文は dataset.raw に持つ（履歴との突き合わせ・添付の突き合わせが読む） */
-export function paintUserBody(body, text, presents = [], { markdown = true } = {}) {
-  const r = userBodyHtml(text, presents, { markdown, refs: true });
+export function paintUserBody(body, text, presents = [], { markdown = true, refs = true, fold = true } = {}) {
+  const r = userBodyHtml(text, presents, { markdown, refs, fold });
   body.fold?.destroy();
   mountUserBody(body, r);
   body.dataset.raw = String(text ?? '');

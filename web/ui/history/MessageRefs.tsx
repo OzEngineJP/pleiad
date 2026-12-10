@@ -1,30 +1,39 @@
 // 発言へのリンクの見た目（中身を引くのは web/message-refs.mjs）。
 // - <msg-ref-name>: 本文のリンクの字。住所の代わりに行き先の名前（会話の題・「#名前 のスレッド」）。引けない・別の Pleiad のときだけ短い住所
-// - <msg-ref-card>: リンクを書いた行のすぐ下の引用カード。本文は 4 行で切り、「続きを読む」でその場に広げる。
-//   読み込み途中は場所だけ先に出し、ほかは流れる棒（字では知らせない）
+// - <msg-ref-card>: リンクを書いた行のすぐ下の引用カード。本文と図は普段の発言と同じ部品で描き、共通の畳み（web/fold.mjs）に一緒に入れる
+//   （畳んだ高さは委譲の「依頼」と同じ。字のないシェブロンで開く）。読み込み途中は場所だけ先に出し、ほかは流れる棒（字では知らせない）
 // - <msg-ref-preview>: 入力欄に貼ったリンクの札（web/composer/ref-preview.mjs が行の間に置く）。✕ でプレビューだけ外す
 // md-render.mjs が本文の HTML にタグを書き、ここで React の部品を載せる（コードのコピーと同じ載せ方）。
-// カードの本文は普段の発言と同じ Markdown の描き方（太字・コード・箇条書き・リンク・画像）。ただし発言へのリンクは行き先の名前だけにし、
-// カードの中にカードを入れ子にしない。図（mermaid）は描かずコードのまま。@ の印・検索の当たりの印は付けない。
-// 入力欄の札の 2 行目は 1 行の字（同じ描き方から記号を抜いた字）
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { flushSync } from 'react-dom';
+// カードの本文は普段の発言と同じ描き方（web/quote-body.mjs）。ただし発言へのリンクは行き先の名前だけにし、カードの中にカードを入れ子にしない。
+// @ の印・検索の当たりの印は付けない。図・画像の提示は履歴と同じ PresentContents（HistoryBodies の present と同じ枠）。
+// 入力欄の札の 2 行目は 1 行の字（同じ描き方から記号を抜いた字）。図だけの発言は棒グラフの印と図の題
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { MountRoot } from '../entry';
-import { IMAGE_TILES, justOpenedMenu, knownPlace, openMessageRef, parseMessageLink, resolveMessageRef, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
-import { markdownPlainLine, mountRenderedMarkdown, renderRefBody } from '../../render.mjs';
+import { justOpenedMenu, knownPlace, openMessageRef, parseMessageLink, resolveMessageRef, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { markdownPlainLine } from '../../render.mjs';
+import { paintQuoteBody } from '../../quote-body.mjs';
+import { mountFold } from '../../fold.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import { openExternalLink } from '../../link-open.mjs';
-import { reducedMotion, switchTiming } from '../../motion.mjs';
-import { imageIcon, linkIcon, openInBrowserIcon, trashIcon } from '../../icons.mjs';
+import { imageIcon, linkIcon, openInBrowserIcon, trashIcon, visualizeIcon } from '../../icons.mjs';
 import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
+import { FoldControls } from './FoldControls';
+import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
 import { t } from './history-text';
 
 type Loose = Record<string, any>;
 type Ref = Loose & { href: string; key: string; host: string; here: boolean; elsewhere: boolean; sessionId?: string };
 type RefValue = {
   state: 'ok' | 'gone' | 'deny' | 'ext' | 'elsewhere' | 'far';
-  name?: string; avatar?: string; bot?: Loose; at?: number; chat?: boolean; place?: string; text?: string; images?: string[]; host?: string;
+  name?: string; avatar?: string; bot?: Loose; at?: number; chat?: boolean; place?: string; text?: string; host?: string;
+  /** 自分の発言・あなたの投稿（添付をその位置に置く描き方） */
+  human?: boolean;
+  attachments?: Loose[];
+  /** 発言に結び付いた図・画像など（履歴と同じ形） */
+  presents?: (PresentEvent & Loose)[];
+  /** 本文の中の、保存済みの図に結び付いた可視化の参照の行（字で出さない） */
+  references?: string[];
   /** 引くのに失敗した札（far）。覚えずに、次に引くときに読み直す */
   retry?: boolean;
 };
@@ -37,18 +46,14 @@ const resolveName = resolvePlace as (ref: Ref) => Entry<string | null>;
 const X_PATH = '<path d="M6 6l12 12M18 6L6 18"/>';
 /** ボットの顔の大きさ（web/channels/bot-icon.mjs の 20 の形） */
 const BOT_FACE_PX = 20;
-/** 「続きを読む」で広げる動き */
-/** 幅が測れないとき（隠れた所に描いた）に長いとみなす行数・字数 */
-const LONG_LINES = 4;
-const LONG_CHARS = 180;
 /** 読み込み途中のカードの棒の長さ */
 const BAR_WIDTHS = ['92%', '58%'];
 
-const bodyHtml = renderRefBody as (text: string) => string;
-const plainHead = markdownPlainLine as (text: string) => string;
+const plainHead = markdownPlainLine as (text: string, references?: string[]) => string;
+type Fold = ReturnType<typeof mountFold>;
 
-/** カードの本文の中の、押して使うもの（リンク・コードのコピー）。押しても元の発言へは移らない */
-const BODY_CONTROLS = '.ref-body :is(a, button, md-code-copy)';
+/** カードの本文・図の中の、押して使うもの（リンク・コードのコピー・図・画像の拡大・畳みの操作）。押しても元の発言へは移らない */
+const BODY_CONTROLS = '.ref-text :is(a, button, md-code-copy, .present, .msg-att-zoom, .fold-fade, .fold-row)';
 
 /**
  * 中身を引く（同じリンクは 1 回だけ。載せた部品の href は変わらない）。arrived は待ってから届いた（出てくる動きを付ける）。引けなければ failed。
@@ -148,34 +153,61 @@ function LoadingCard({ target }: { target: Ref }) {
   </div>;
 }
 
-function Images({ images }: { images: string[] }) {
-  return <div className="ref-imgs" role="img" aria-label={t('chat.refs.images', { count: images.length })}>
-    {images.slice(0, IMAGE_TILES).map((src, index) => <span key={src} className="ref-img">
-      <img src={src} alt="" loading="lazy" decoding="async" />
-      {index === IMAGE_TILES - 1 && images.length > IMAGE_TILES ? <span className="ref-img-more">+{images.length - IMAGE_TILES}</span> : null}
-    </span>)}
+/** 図・画像 1 件。履歴の present（web/ui/history/HistoryBodies.tsx）と同じ枠と中身 */
+function PresentFigure({ event }: { event: PresentEvent }) {
+  const [card, setCard] = useState<HTMLElement | null>(null);
+  const kind = presentKind(event);
+  const visualize = kind === 'visualization' && !event.truncated && !event.error;
+  const className = [`present present-${kind}`, visualize && 'visualize-seamless', visualize && event.mode === 'wide' && 'visualize-wide']
+    .filter(Boolean).join(' ');
+  return <figure className={className} ref={setCard}>{card && <PresentContents event={event} card={card} />}</figure>;
+}
+
+/** 畳みの測り直し。中身（図・画像）が後から届いて高さが変わったとき、畳むか・畳まないかをもう一度決める */
+function remeasure(host: HTMLElement, rest: HTMLElement, fold: Fold) {
+  // 開いている間・開閉の動きの途中（高さが途中の値）は測らない
+  if (fold.isOpen() || !rest.isConnected || !rest.clientHeight || rest.getAnimations().length) return;
+  host.classList.remove('fold-fit');
+  const needed = rest.scrollHeight > rest.clientHeight + 1;
+  host.classList.toggle('fold-fit', !needed);
+  rest.inert = needed;
+}
+
+/** 本文と図・画像。全体を共通の畳み（web/fold.mjs）に入れる */
+function QuoteText({ value }: { value: RefValue }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [fold, setFold] = useState<Fold | null>(null);
+  const mount = useCallback((rest: HTMLDivElement | null) => {
+    const host = rest?.parentElement;
+    if (!rest || !host) return;
+    // 測るのは自分で（共通の測りは、畳む動きの途中の高さを「収まる」と取り違えるため。見えるようになった時・中身の高さが変わった時に測る）
+    const control = mountFold(host, rest);
+    setFold(control);
+    const content = rest.firstElementChild;
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => remeasure(host, rest, control)) : null;
+    watch?.observe(rest);
+    if (content) watch?.observe(content);
+    return () => { watch?.disconnect(); control.destroy(); };
+  }, []);
+  // 本文は普段の発言と同じ載せ方（web/quote-body.mjs）
+  useLayoutEffect(() => {
+    if (body.current) paintQuoteBody(body.current, value);
+  }, [value]);
+  const presents = value.presents ?? [];
+  return <div className="ref-text">
+    <div className="ref-rest" ref={mount}>
+      <div className="ref-content">
+        <div ref={body} className="ref-body md-content" />
+        {presents.length ? <div className="ref-presents">{presents.map((event, index) => <PresentFigure key={index} event={event} />)}</div> : null}
+      </div>
+    </div>
+    {fold && <div className="fold-controls"><FoldControls fold={fold} more={t('chat.message.showMore')} less={t('chat.message.showLess')} /></div>}
   </div>;
 }
 
 function RefCard({ href, host }: { href: string; host: HTMLElement }) {
   const [ref] = useState(() => parseMessageLink(href) as Ref | null);
   const { value, arrived, failed } = useResolved<RefValue>(() => (ref ? resolveRef(ref) : null));
-  const body = useRef<HTMLDivElement>(null);
-  const [long, setLong] = useState(false);
-  const [open, setOpen] = useState(false);
-  const text = value?.state === 'ok' ? value.text ?? '' : '';
-  const html = useMemo(() => (text ? bodyHtml(text) : ''), [text]);
-
-  // 本文は普段の発言と同じ載せ方（web/ui/history/MessageBody.tsx の MarkdownBody）
-  useLayoutEffect(() => {
-    if (body.current) mountRenderedMarkdown(body.current, html);
-  }, [html]);
-  // 4 行で切れたかは描いた後に測る（幅が無いときは元の字の行数・字数で見積もる）
-  useLayoutEffect(() => {
-    const node = body.current;
-    if (!node || open) return;
-    setLong(node.clientHeight ? node.scrollHeight > node.clientHeight + 1 : text.split('\n').length > LONG_LINES || text.length > LONG_CHARS);
-  }, [html, open]);
 
   if (!ref || failed) return null;
   if (!value) return <LoadingCard target={ref} />;
@@ -213,19 +245,7 @@ function RefCard({ href, host }: { href: string; host: HTMLElement }) {
     </div>;
   }
 
-  const expand = (e: MouseEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const node = body.current;
-    const from = node?.offsetHeight ?? 0;
-    flushSync(() => setOpen(true));
-    const to = node?.offsetHeight ?? 0;
-    if (node && to > from && node.animate && !reducedMotion()) {
-      node.animate([{ height: `${from}px`, overflow: 'hidden' }, { height: `${to}px`, overflow: 'hidden' }], switchTiming('dur'));
-    }
-  };
-
-  return <div className={`msg-ref${open ? ' open' : ''}${arrive}`} role="link" tabIndex={0} data-link={ref.href}
+  return <div className={`msg-ref${arrive}`} role="link" tabIndex={0} data-link={ref.href}
     aria-label={t('chat.refs.open', { name: value.name, place: value.place })} onClick={go} onKeyDown={enter}>
     <div className="ref-head">
       <Avatar value={value} />
@@ -233,9 +253,7 @@ function RefCard({ href, host }: { href: string; host: HTMLElement }) {
       <span className="ref-time">{whenText(value.at)}</span>
       {value.place ? <Place chat={value.chat} place={value.place} /> : null}
     </div>
-    {html ? <div ref={body} className="ref-body md-content" /> : null}
-    {html && long && !open ? <Button className="ref-more" onClick={expand}>{t('chat.refs.readMore')}</Button> : null}
-    {value.images?.length ? <Images images={value.images} /> : null}
+    <QuoteText value={value} />
   </div>;
 }
 
@@ -267,14 +285,19 @@ function RefPreview({ href, host, round, onRemove, onFail }: PreviewProps) {
       {status.host ? <span className="md-att-up-host ref-host">{status.host}</span> : null}
     </div>;
   } else {
-    const head = plainHead(String(value.text ?? ''));
+    const head = plainHead(String(value.text ?? ''), value.references);
+    // 字が無い発言の 2 行目: 図は棒グラフの印と図の題、画像・添付は画像の印
+    const figure = (value.presents ?? []).find((p) => presentKind(p) === 'visualization');
+    const attached = (value.attachments?.length ?? 0) > 0 || (value.presents ?? []).some((p) => presentKind(p) === 'image');
     mini = <div className={`ref-mini${arrive}`}>
       <div className="ref-l1">
         <Avatar value={value} />
         <span className="ref-name">{value.name}</span>
         {value.place ? <Place chat={value.chat} place={value.place} /> : null}
       </div>
-      <div className="ref-l2">{head || (value.images?.length ? <><Glyph markup={imageIcon} />{t('chat.refs.image')}</> : null)}</div>
+      <div className="ref-l2">{head || (figure
+        ? <><Glyph markup={visualizeIcon} />{figure.caption ?? ''}</>
+        : attached ? <><Glyph markup={imageIcon} />{t('chat.refs.image')}</> : null)}</div>
     </div>;
   }
   return <div className="md-att-up">

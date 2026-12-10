@@ -4822,6 +4822,21 @@
       "input": "f2ed4d0a6ace"
     },
     {
+      "id": "sessions.messageBody",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "a257e3fab7b3"
+    },
+    {
       "id": "sessions.new",
       "risk": "write",
       "riskOf": false,

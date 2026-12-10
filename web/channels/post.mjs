@@ -7,7 +7,7 @@ import { fmt, t } from '../i18n.mjs';
 import { runMark } from '../arc.mjs';
 import { durationText } from '../chrome-control.mjs';
 import { backendLogo } from '../side.mjs';
-import { placeAttachments, attachmentHtml, paintUserBody, showAttachmentList, attachmentImageSrc } from '../user-message.mjs';
+import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
 import { renderReactions, addButton } from './reactions.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
@@ -67,27 +67,8 @@ export function authorInfo(author, ctx) {
 /** 札・一覧の「誰が」に出す名前 */
 export const nameOfAuthor = (author, ctx) => authorInfo(author, ctx).name;
 
-/** 投稿の添付（Post.attachments）を、札・画像の描き方の部品（web/user-message.mjs の attachmentHtml）が読む形にする */
-const presentOf = (a) => ({ kind: a.kind === 'image' ? 'image' : 'file', path: a.path, captionParams: { name: a.name }, size: a.size, origin: a.origin });
-
-/**
- * 添付つきの投稿の本文の HTML。本文の `[添付] パス` の行は、その位置で添付（画像は縮小、ほかは札）に置き換わる（Chats の自分の発言と同じ。
- * web/user-message.mjs の placeAttachments）。印の無い添付は本文の後ろに並ぶ。文字の区間は renderMarkdown（bot の返事と同じ描き方）
- * @param {string} text 投稿の本文（原文）
- * @param {object[]} attachments Post.attachments
- * @param {(text: string) => string} renderMarkdown エスケープ済みの HTML を返す
- */
-export function attachedBodyHtml(text, attachments, renderMarkdown) {
-  let html = '', run = [];
-  const flush = () => { if (run.length) html += `<div class="msg-atts">${run.map(attachmentHtml).join('')}</div>`; run = []; };
-  for (const seg of placeAttachments(text, attachments.map(presentOf))) {
-    if (seg.type === 'attachment') { run.push(seg.present); continue; }
-    flush();
-    if (seg.text.trim()) html += renderMarkdown(seg.text);
-  }
-  flush();
-  return html;
-}
+// 添付つきの本文の描き方は web/user-message.mjs（引用カードと共有）。試験・呼び出し元のために、ここからも出す
+export { attachedBodyHtml };
 
 /** 添付や本文の画像を押すと大きく見る（Chats の会話と同じライトボックス。host.openImage）。log は投稿の列 */
 export function wireAttachmentZoom(log, host) {

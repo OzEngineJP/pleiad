@@ -77,6 +77,28 @@ export function buildItems(messages, presents, base = 0, presentBase = 0) {
     .concat(untimed);
 }
 
+/** 発言の本文の下に出す提示の種類（worktree・設定の跡・Chrome の行などの「出来事の行」は含めない） */
+const BODY_PRESENT_KINDS = new Set(["visualization", "image", "html", "text", "file"]);
+
+/**
+ * AI の発言 1 件に付いた提示（引用カードが本文の下に出す）。{ p: 提示, pi: 記録の通し番号 } の並び。
+ * visualize は参照の行で結び付いた提示（buildItems と同じ結び付け）。ほかの AI の提示は、その発言から次の発言までの間に出たもの。
+ * 人の発言・見つからない発言・出来事の行は空
+ */
+export function presentsOfMessage(messages, presents, messageId) {
+  const at = messages.findIndex(m => m.uuid === messageId);
+  if (at < 0 || messages[at].role !== "assistant") return [];
+  const items = buildItems(messages, presents);
+  const start = items.findIndex(it => it.kind === "msg" && it.mi === at);
+  const out = [];
+  for (let k = start + 1; k < items.length && items[k].kind !== "msg"; k++) {
+    const { p, pi } = items[k];
+    if (p.by === "human" || !BODY_PRESENT_KINDS.has(p.kind ?? "text")) continue;
+    out.push({ p, pi });
+  }
+  return out;
+}
+
 /**
  * 発言に結び付いた human の present（発言の添字 → present の並び）。画面はこれを発言の本文の位置に取り込む（web/user-message.mjs）。
  * items は buildItems の結果

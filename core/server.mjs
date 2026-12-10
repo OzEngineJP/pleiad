@@ -244,7 +244,8 @@ import { browserAccessOf } from '../web/operation-access.mjs';
 import { computerUsePrefs, validComputerUse } from '../web/computer-prefs.mjs';
 import { computerUseCapability } from './computer-use-capability.mjs';
 import { streamEvents } from "../web/session-stream.mjs";
-import { serveHistory, subagentToolSet, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
+import { serveHistory, subagentToolSet, stubPresent, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
+import { presentsOfMessage } from "../web/timeline.mjs";
 import { hash53 } from "../web/hash53.mjs";
 import { digestOf } from "../web/outline.mjs";
 import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, subscribeConversationIndex } from "./conversations.mjs";
@@ -6314,6 +6315,15 @@ const opsSessions = {
     id = owner ?? id;
     const backend = await resolveBackendForSession(id);
     return backend ? (await history.loadTranscript(id, backend)).messages : null;
+  },
+  // 引用カード用: 発言 1 件と、その発言に付いた提示（大きい中身は印だけ。画面が /present-body で取る）。会話が無ければ null、発言が無ければ { message: null }
+  messageBody: async (id, messageId) => {
+    if (await internalConversationOwner(id)) return null;
+    const backend = await resolveBackendForSession(id);
+    if (!backend) return null;
+    const { messages, presents } = await history.loadTranscript(id, backend);
+    const message = messages.find((m) => m.uuid === messageId) ?? null;
+    return { message, presents: presentsOfMessage(messages, presents, messageId).map(({ p, pi }) => stubPresent(p, pi)) };
   },
   setTitle: async (id, title, { actor, reason, backend } = {}) => changeTitle(await pickBackend(id, backend), id, title, { actor, reason: reasonOf(reason) }),
   setStatus: async (id, status, { actor, reason, alone, backend } = {}) => changeStatus(await pickBackend(id, backend), id, status, { actor, reason: reasonOf(reason), alone }),
