@@ -13729,10 +13729,10 @@ async function prepareQueuedSend(sessionId, item) {
 function sendSettings(value) {
   if (value === undefined) return undefined;
   const limits = { backend: 40, model: 200, effort: 40, mode: 60, endpoint: 200, account: 200, cwd: 8192 };
-  if (!value || typeof value !== 'object' || typeof value.worktreePending !== 'boolean') throw new Error(t('turn.reservedInvalid'));
+  if (!value || typeof value !== 'object' || typeof value.worktreePending !== 'boolean') throw new Error(t('turn.sendSettingsInvalid'));
   const settings = {};
   for (const [key, limit] of Object.entries(limits)) {
-    if (typeof value[key] !== 'string' || value[key].length > limit) throw new Error(t('turn.reservedInvalid'));
+    if (typeof value[key] !== 'string' || value[key].length > limit) throw new Error(t('turn.sendSettingsInvalid'));
     settings[key] = value[key];
   }
   assertBackendAllowed(settings.backend);
