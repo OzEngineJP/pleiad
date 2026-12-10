@@ -30,6 +30,7 @@ function createSide(options) {
     }
     const node = new N(part.tag ?? 'button');
     node.className = part.className ?? 'row-more';
+    if (part.tag && part.title) node.title = part.title;
     if (part.menu) node.onclick = () => part.open(node);
     else node.append(...part.children.map(partNode));
     return node;
@@ -276,6 +277,42 @@ export default async function (t) {
         t.ok('チャンネル見出しを畳める', find(root, n => n.dataset.sideKey === 'section:channels').children[0].getAttribute('aria-expanded') === 'false');
       }
       t.ok('状態の絞り込みでは空のチャンネルを出さない', !prefs.filter || !find(root, n => n.dataset.sideKey === 'chsec:z'));
+    } finally { d.restore(); }
+  }
+
+  // ---- チャンネルの長い名前（docs/design-system.md「スレッドの行」）。名前は 2 行で切れても全文をツールチップに持ち、
+  //      bot の面の絞り込みの「長い名前をすべて表示」で #groups.full-names を切り替え、端末に残す
+  for (const prefs of [{}, { fullNames: true }]) {
+    const d = installDom(prefs);
+    try {
+      const seen = {};
+      const side = createSide({ mountSidebarFilter: () => (props) => { seen.value = props; } });
+      side.setDirectory({ channels: [{ id: 'a', name: 'とても長いチャンネルの名前', kind: 'channel' }] });
+      side.render([], { statuses: [{ status: 'A' }], threads: [{ id: 'thread:a:t1', title: 'とても長いスレッドの題', thread: { channelId: 'a', threadId: 't1' }, status: 'A', lastModified: 1000 }] });
+      side.setFace('channels');
+      const root = d.els.get('groups');
+      const on = Boolean(prefs.fullNames);
+      t.ok(`保存した切り替え（${on ? 'オン' : 'オフ'}）を #groups.full-names に映す`, root.classList.contains('full-names') === on);
+      const channel = find(root, n => n.dataset.sideKey === 'chsec:a');
+      const face = channel && find(channel, n => n.classList.contains('channel-thread-face'));
+      t.ok('チャンネルの名前に全文のツールチップ', find(face, n => n.classList.contains('grp-name'))?.getAttribute('title') === 'とても長いチャンネルの名前');
+      const row = channel && rowOf(channel, 'thread:a:t1');
+      t.ok('スレッドの題に全文のツールチップ', find(row, n => n.classList.contains('row-t'))?.getAttribute('title') === 'とても長いスレッドの題');
+      // 絞り込みは React の NotionFilter（mountSidebarFilter）。描くたびに渡る kinds・value を覚え、onChange を直に呼ぶ
+      const display = () => seen.value.kinds.find((k) => k.id === 'display');
+      const shown = () => seen.value.value.some((c) => c.kind === 'display' && c.values.includes('fullNames'));
+      const toggle = display()?.options.find((o) => o.value === 'fullNames');
+      t.ok('bot の面の絞り込みに「長い名前をすべて表示」があり、今の値を条件で示す',
+        toggle?.label === '長い名前をすべて表示' && shown() === on);
+      const others = seen.value.value.filter((c) => c.kind !== 'display');
+      seen.value.onChange(on ? others : [...others, { kind: 'display', values: ['fullNames'] }]);
+      const saved = JSON.parse(localStorage.getItem('pleiad-side'));
+      t.ok('押すと切り替わり、端末に残す', root.classList.contains('full-names') === !on && Boolean(saved.fullNames) === !on
+        && shown() === !on, JSON.stringify(saved));
+      t.ok('絞り込みの状態としては数えない（ほかの絞り込みの値を変えない）',
+        side.filter.backends.length === 0 && side.filter.dir == null && side.filter.status === undefined && !side.filter.period);
+      side.setFace('chats');
+      t.ok('チャットの面の絞り込みには出さない', !display());
     } finally { d.restore(); }
   }
 
