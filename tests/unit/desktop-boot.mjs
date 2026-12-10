@@ -143,6 +143,7 @@ async function start({ env = {}, packaged = false, primaryInstance = true, choic
     './chrome-pill.cjs': { attachChromePill: (worker, options) => { calls.chromePillOptions = options; return listens(calls, 'chromePill')(worker); } },
     './chrome-os/index.cjs': { createChromeOs: () => ({ reconceal: () => { calls.reconceals = (calls.reconceals ?? 0) + 1; }, closeAllAgents: () => { calls.closeAlls = (calls.closeAlls ?? 0) + 1; if (calls.failCloseAll) throw new Error('boom'); return 0; } }), attachChromeOs: listens(calls) },
     './computer-overlay.cjs': { attachComputerOverlay: listens(calls) },
+    './system-audio.cjs': { enableSystemAudioFeatures: () => {}, attachSystemAudio: () => ({ allowsPermission: () => false }) },
     './agent-browser-bin.cjs': { prepareAgentBrowserBin: () => '' },
     './shell-env.cjs': { applyLoginShellEnv: options => { calls.bootSteps.push('shell-env:start'); return shellEnv({ env, options }).then(result => { calls.bootSteps.push('shell-env:done'); return result; }); } },
     './notifications.cjs': { createDesktopNotifications: () => notice => { calls.notification = notice; } },
