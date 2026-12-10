@@ -21,8 +21,9 @@
 //   split        マイクの行も声で分けるか。'them'（相手だけ。既定）| 'all'（全員）
 //   origin       ブロックの出どころが通話のとき { kind: 'call', thread, call?, channel?, org? }（無ければこの PC で録った）。
 //                  thread は、PC が閉じていた間に直った・消えた投稿を、次に同期したときに追うため
-//   voices       声の特徴（音ではない）の置き場所 { v: 1, model, dim, ref }。1 行 dim 個の数を、行の id ごとに、ref の別のファイルに置く
-//                  （ページの文書には入れない）。分け直しに使い、文字起こしを消すと一緒に消す（clearedRecording）
+//   voices       声の特徴（音ではない）の置き場所 { v: 1, model, dim, ref }。1 行 dim 個の数を、行の id ごとに、この PC のデータの場所の
+//                  notetaker-voices/<ref>.json に置く（ページの文書にも同期にも入れない。core/voice/notes-voices.mjs）。
+//                  分け直しに使い、文字起こしを消す・ブロックを消すと一緒に消す（clearedRecording）
 
 export const NOTETAKER_LIMITS = Object.freeze({
   title: 200,
@@ -174,7 +175,7 @@ export function renameSpeaker(transcript, key, name) {
 export const setSelf = (transcript, key) => SPEAKER_KEY.test(key) ? { ...(transcript ?? emptyTranscript()), me: key } : transcript;
 
 /**
- * 声で話し手を分けた結果を当てる（差し込み口。この版では呼ぶ所は無い）。assignments = { [rowId]: speakerKey }。
+ * 声で話し手を分けた結果を当てる（core/notetaker/diarize.mjs の applyPlan が、名前と「自分」の扱いを足して使う）。assignments = { [rowId]: speakerKey }。
  * マイクの行にも PC の音の行にも当てられ、何度でも当て直せる（分け直す・「相手だけ」に戻すと、マイクの行を selfKey に当て直す）。
  * 鍵はマイクの群が m1・m2…、PC の音の群が p1・p2… の形にし、名前は renameSpeaker で付ける。当てない行は今の話し手のまま
  */

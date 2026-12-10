@@ -69,6 +69,9 @@ button.nt-who:hover,button.nt-who[aria-expanded="true"]{background:var(--surface
 .nt-skel{display:block}
 .nt-skel span{display:block;height:11px;margin-block:6px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-3) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
 .nt-skel:not(.nt-skel-flat) span:first-child{height:15px;width:min(120px,40%)!important}
+/* 話者を分け直している間の、話し手の場所取り */
+.nt-ln>.nt-who-skel{width:2.6em;padding-top:.3em}
+.nt-who-skel span{margin-block:0}
 
 /* 幅が狭いブロック（スマホ・狭い列）: 時刻と話者は文の上の行に並べる */
 @container nt (max-width:460px){

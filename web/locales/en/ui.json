@@ -6269,6 +6269,22 @@
       "setSelf": "Make this person me",
       "resetName": "Reset the name",
       "renameSpeaker": "Rename {{name}}",
+      "setSelfNote": "Swap with the current “Me”",
+      "split": "Split speakers",
+      "splits": { "them": "Others only", "all": "Everyone" },
+      "splitNotes": { "them": "Voices on the mic stay as “Me”", "all": "Also split people in the room by their voice on the mic" },
+      "splitting": "Re-splitting speakers",
+      "splitError": {
+        "title": "Couldn't split the speakers",
+        "detail": "The transcript stays as Me and Them.",
+        "credit": "Check your OpenRouter balance or your Plus allowance. The transcript stays as Me and Them."
+      },
+      "consent": {
+        "title": "This PC couldn't keep up with splitting the speakers",
+        "detail": "Send the others' audio (and the mic audio for Everyone) to OpenRouter to split it. This is charged like transcription. The audio is discarded once split and not kept.",
+        "yes": "Send and split",
+        "no": "Don't split"
+      },
       "micOnly": "Recording the microphone only",
       "micOnlyWhy": {
         "remote": "A window connected to another PC cannot record the PC's sound (the other side's voice).",

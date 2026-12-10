@@ -114,6 +114,8 @@ export async function startServer({ env = {}, dataDir, timeoutMs = 90_000, entry
       PLEIAD_OPENROUTER_API: "http://127.0.0.1:9",
       // 通話モード（core/voice/）の OpenRouter へは送らない。通話を確かめるテストは偽の送り先（tests/lib/fake-openrouter.mjs）を渡す
       PLEIAD_VOICE_API: "http://127.0.0.1:9",
+      // ノートテイカーの話者を分けるモデル（core/voice/voiceprint.mjs）を取りに行かない（約 28 MB）
+      PLEIAD_VOICE_MODEL: "off",
       // worktree（git worktree）は作らない。cwd がこのリポジトリのテストが <リポジトリ>.pleiad に作業場所を残すため。
       // 確かめるテスト（server-worktree）は一時のリポジトリを cwd にして "on" を渡す
       PLEIAD_WORKTREES: "off",
