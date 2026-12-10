@@ -339,7 +339,10 @@ export function createMemoryList(host, { lookup, openSource }) {
     if (retier && tier !== (entry.tier ?? 'standard')) args.tier = tier;
     if (placeTouched) args.workspace = ws;
     if (use === 'dated' && S.draftExp !== (entry.expires ?? '')) args.expires = S.draftExp || null;
-    if (retier && use !== 'scene' && entry.workspace && (entry.tier === 'workspace' || tier === 'always')) args.workspace = null;
+    // 期限つきから外すときは期日も外す（残すと、期日が過ぎたとき使い道を問わず夜の整理で消される）。
+    if (use !== useOf(entry) && use !== 'dated' && entry.expires) args.expires = null;
+    // 作業場所は検査が null を受け付けないので、空文字で外す（service の edit が、作業場所に限らない段への変更で外す）。
+    if (retier && use !== 'scene' && entry.workspace && (entry.tier === 'workspace' || tier === 'always')) args.workspace = '';
     if (!Object.keys(args).length) { stopEditing(); return; }
     try {
       const done = await host.invoke('memory.edit', { id: entry.id, ...args });

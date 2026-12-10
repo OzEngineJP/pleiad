@@ -281,6 +281,41 @@ try {
   await until(async () => (await archivedOf())?.tier === 'always', 'archived row becomes always');
   assert.equal((await archivedOf()).use, 'rule');
   console.log('アーカイブの行の使い道を「いつものふるまい」に変えると、段は always になる');
+
+  // 期限つきから外すと期日も外れる。場面のふるまい（作業場所つき）から外すと、保存が通って作業場所も外れる。
+  await call('memory.write', { layer: botId, kind: 'note', use: 'scene', workspace: 'D:/dev/pleiad-memory-ui-scene', text: '作業場所つきの場面メモ' });
+  const listed = async text => (await call('memory.list', { layer: botId })).find(row => row.text === text);
+  const sceneBefore = await listed('作業場所つきの場面メモ');
+  assert.equal(sceneBefore.use, 'scene');
+  assert.equal(sceneBefore.tier, 'workspace');
+  assert.ok(sceneBefore.workspace);
+  const datedBefore = await listed('ダウンロードのブラウザー別検証メモ');
+  assert.equal(datedBefore.use, 'dated');
+  assert.ok(datedBefore.expires);
+  await page.goto(base + `bot/${botId}`);
+  const changeUse = async (folder, text, use) => {
+    const toggle = memory.locator(`[data-folder=${folder}]`);
+    await toggle.waitFor();
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+    await memory.locator(`[data-folder=${folder}][aria-expanded=true]`).waitFor();
+    await memory.getByText(text, { exact: true }).click();
+    const row = memory.locator(`.mem[data-id="${(await listed(text)).id}"]`);
+    await row.locator('[data-act=edit]').click();
+    await row.locator('select.memtier').selectOption(use);
+    await row.getByRole('button', { name: '保存', exact: true }).click();
+    await memory.locator('.mem-err:not(:empty)').waitFor({ timeout: 1500 }).then(
+      async () => assert.fail(`保存に失敗: ${await memory.locator('.mem-err').textContent()}`), () => {});
+  };
+  await changeUse('dated', 'ダウンロードのブラウザー別検証メモ', 'fact');
+  await until(async () => (await listed('ダウンロードのブラウザー別検証メモ'))?.use === 'fact', 'dated row becomes fact');
+  assert.ok(!(await listed('ダウンロードのブラウザー別検証メモ')).expires);
+  console.log('期限つきの行を「事実と置き場所」に変えると、期日が外れる');
+  await changeUse('scene', '作業場所つきの場面メモ', 'rule');
+  await until(async () => (await listed('作業場所つきの場面メモ'))?.tier === 'always', 'scene row becomes always');
+  const sceneAfter = await listed('作業場所つきの場面メモ');
+  assert.equal(sceneAfter.use, 'rule');
+  assert.ok(!sceneAfter.workspace);
+  console.log('作業場所つきの場面のふるまいを「いつものふるまい」に変えると、保存が通り、段は always・作業場所は外れる');
 } finally {
   try {
     await browser?.close();
