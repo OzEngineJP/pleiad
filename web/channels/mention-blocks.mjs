@@ -10,7 +10,7 @@ import { isComposingKey } from '../keyboard.mjs';
 import { t } from '../i18n.mjs';
 
 const fold = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
-// `@` の直前に来てよい字（行頭・空白・日本語・開き括弧・読点。mention-complete.mjs の mentionToken と同じ）
+// `@` の直前に来てよい字（行頭・空白・日本語・開き括弧・読点。web/ui/channels/mention-model.mjs の mentionToken と同じ）
 const BEFORE = /[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}（(「『、。，,]/u;
 // 名前の直後に来てよい字（core/channels/mentions.mjs と同じ。`_` と `-` は名前の続き）
 const isBoundaryAfter = (ch) => ch === undefined || (!/[_-]/.test(ch) && /[\s\p{P}\p{S}]/u.test(ch));
