@@ -12,7 +12,8 @@ const dayKey = (at) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 // notesSeconds: ノートテイカーの文字起こしの長さ（通話の callSeconds とは別の上限。core/voice/notes-session.mjs）
-const blank = () => ({ callSeconds: 0, sttSeconds: 0, ttsChars: 0, notesSeconds: 0 });
+// summaries: ノートテイカーの要約を作った回数（1 日の上限）
+const blank = () => ({ callSeconds: 0, sttSeconds: 0, ttsChars: 0, notesSeconds: 0, summaries: 0 });
 const KEYS = Object.keys(blank());
 
 export function createVoiceUsage({ file, now = Date.now, delayMs = WRITE_DELAY_MS }) {

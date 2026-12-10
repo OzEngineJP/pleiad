@@ -695,6 +695,7 @@ const SUITES = [
   './unit/desktop-system-audio.mjs',
   // ノートテイカー: 記録の形・行の足し方・話し手の差し込み口・要約の取り込み・録る→止める→要約の流れ（偽の接続と録音）
   './unit/notetaker.mjs',
+  './unit/notes-session.mjs',
   // OS にサインインしたら起動する設定: 登録するパス・引数（版に依らない exe と --hidden）・OS の実際の状態・古いパスの直し・使えない構成（偽の electron。本物の Run には書かない）
   './unit/desktop-login-item.mjs',
   // 内部名を変える前の版が残した更新の置き場（%LOCALAPPDATA%\agent-host-updater）の片付け: 今の置き場と同名なら消さない・データには触れない

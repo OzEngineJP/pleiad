@@ -166,9 +166,9 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
     if (panel.summary === 'working') return <div className="nt-skel" role="status" aria-label={t(`${base}summaryWorking`)}>{[40, 90, 75, 60, 85].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>;
     if (panel.summary === 'error') {
       const code = panel.summaryError ?? 'upstream';
-      const known = ['short', 'empty', 'plus', 'parse'].includes(code) ? code : 'upstream';
+      const known = ['short', 'empty', 'plus', 'parse', 'limit'].includes(code) ? code : 'upstream';
       return <div className="nt-pane-note"><b>{t(`${base}summaryError.${known}.title`)}</b><span>{t(`${base}summaryError.${known}.detail`)}</span>
-        {!readOnly && !['short', 'empty', 'plus'].includes(known) && <Button className="btn btn-quiet" onClick={() => void controller.current?.summarize()}>{t(`${base}retry`)}</Button>}</div>;
+        {!readOnly && !['short', 'empty', 'plus', 'limit'].includes(known) && <Button className="btn btn-quiet" onClick={() => void controller.current?.summarize()}>{t(`${base}retry`)}</Button>}</div>;
     }
     if (!a.summary) return <p className="nt-empty">{recording || panel.phase === 'stopping' ? t(`${base}summaryAfter`) : t(`${base}summaryEmpty`)}</p>;
     const names = { decisions: t(`${base}decisions`), todos: t(`${base}todos`), topics: t(`${base}topics`) };

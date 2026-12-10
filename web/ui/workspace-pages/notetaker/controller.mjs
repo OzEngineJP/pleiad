@@ -7,7 +7,9 @@ import { createRecorder, systemAudioAvailable } from './recorder.mjs';
 
 const STOP_WAIT_MS = 20_000;      // 「止めた」の返事を待つ上限（出そろわなくても、届いた分で終える）
 const SUMMARY_WAIT_MS = 120_000;  // 要約の返事を待つ上限
-const QUEUE_FRAMES = 60;          // 接続の準備が整うまでに溜める音の枠（約 5 秒）
+const FLUSH_MS = 15_000;         // 届いた行をページの本文へまとめて書く間隔
+const FLUSH_ROWS = 20;            // これだけ行がたまったら間隔を待たずに書く
+const QUEUE_FRAMES = 60;         // 接続の準備が整うまでに溜める音の枠（約 5 秒）
 
 /**
  * @typedef {{ phase: 'idle' | 'starting' | 'recording' | 'stopping', summary: 'idle' | 'working' | 'error', summaryError: string | null,
@@ -33,7 +35,16 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
   let ready = null, readyReject = null, stopped = null, summaryWait = null, queue = [], disposed = false, sessionId = 0;
 
   const publish = (patch) => { state = { ...state, ...patch }; if (!disposed) onState(state); };
-  const patchRecording = () => write({ transcript }, 'notetaker:transcript');
+  // 記録（transcript）は 1 つの属性なので、書くたびに全体が書き直される。行ごとに書くと、長い会議で更新の合計が行数の 2 乗で増える
+  // （2,000 行で約 334 MB）。15 秒ごと・20 行たまるごとにまとめて書き、止めたとき・離れるときは finish の最後の書き込みが残りを書き切る
+  let unwritten = 0, flushTimer = null;
+  const clearFlush = () => { if (flushTimer !== null) { clearTimer(flushTimer); flushTimer = null; } };
+  const flushRows = () => { clearFlush(); if (!unwritten || !transcript) return; unwritten = 0; write({ transcript }, 'notetaker:transcript'); };
+  const patchRecording = () => {
+    unwritten++;
+    if (unwritten >= FLUSH_ROWS) { flushRows(); return; }
+    flushTimer ??= setTimer(flushRows, FLUSH_MS);
+  };
 
   function onJson(msg) {
     switch (msg?.t) {
@@ -87,7 +98,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     const current = attrs();
     transcript = current.transcript ?? emptyTranscript();
     baseMs = current.durationMs ?? 0;
-    queue = []; rowSeq = 0;
+    queue = []; rowSeq = 0; unwritten = 0; clearFlush();
     publish({ phase: 'starting', error: null, summaryError: null, limit: null, level: 0, speaking: { mic: false, system: false }, system: 'off' });
     let connected = false;
     recorder = makeRecorder({
@@ -136,6 +147,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       await wait;   // 話している途中の分が確定して、届き終わるまで
     }
     if (wasRecording) {
+      clearFlush(); unwritten = 0;   // 残りはこの書き込みに全部入る
       const duration = baseMs + Math.max(0, now() - startedClock);
       write({ transcript, endedAt: new Date(now()).toISOString(), durationMs: Math.round(duration) }, 'notetaker:stop');
       // 画面の attrs は書いた直後にはまだ古い。止めた直後の要約は、いま書いた分から作る（summarize の終わりで捨てる）
@@ -190,6 +202,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
   /** ブロックを外す・ページを離れるとき。録っていれば止めて、届いた分までを残す（要約は作らない） */
   async function dispose() {
     if (state.phase === 'recording') await finish(false);
+    flushRows();   // 止めている途中でも、書いていない分があれば残す
     disposed = true; sessionId++;
     await recorder?.stop();
     link?.close(); link = null;

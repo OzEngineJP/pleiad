@@ -16,7 +16,8 @@ function harness({ attrs = {}, summaryReply, startError } = {}) {
   const current = { ...attrs };
   let view = { ...current };
   const writes = [], sent = [], audio = [], states = [];
-  let handlers = null, closed = 0, recorderStops = 0;
+  let handlers = null, closed = 0, recorderStops = 0, timerSeq = 0;
+  const timers = new Map();
   const makeLink = (h) => {
     handlers = h;
     return {
@@ -42,9 +43,11 @@ function harness({ attrs = {}, summaryReply, startError } = {}) {
     token: 'tok', nameOf: (record, key) => speakerName(record, key), uiLanguage: () => 'ja',
     onState: state => states.push(state),
     now: () => clockMs, makeLink, makeRecorder, systemAvailable: () => true,
-    setTimer: () => 0, clearTimer: () => {},
+    // 数秒ごとのまとめ書きだけを時計で動かす（待ち時間の長いタイマーは動かさない）
+    setTimer: (fn, ms) => { const id = ++timerSeq; timers.set(id, { fn, ms }); return id; }, clearTimer: (id) => { timers.delete(id); },
   });
-  return { note, current, writes, sent, audio, states, advance: ms => { clockMs += ms; }, emit: msg => handlers.onJson(msg),
+  const flushTimers = () => { for (const [id, { fn, ms }] of [...timers]) if (ms < 16_000 && timers.delete(id)) fn(); };
+  return { note, current, writes, sent, audio, states, advance: ms => { clockMs += ms; }, emit: msg => handlers.onJson(msg), flushTimers, timers,
     stats: () => ({ closed, recorderStops }) };
 }
 
@@ -117,6 +120,7 @@ export default async function (t) {
     h.emit({ t: 'row', source: 'mic', startMs: 500, endMs: 1500, text: ' こんにちは ' });
     h.emit({ t: 'row', source: 'system', startMs: 2000, endMs: 4000, text: 'よろしくお願いします' });
     h.emit({ t: 'row', source: 'system', startMs: 5000, endMs: 5500, text: '   ' });
+    h.flushTimers();
     t.ok('届いた行は話し手の既定つきで記録へ足す（空の行は足さない）', h.current.transcript.rows.length === 2 && h.current.transcript.rows[0].text === 'こんにちは' && h.current.transcript.rows[1].speaker === 'p1');
     h.advance(90_000);
     await h.note.stop();
@@ -126,6 +130,7 @@ export default async function (t) {
     await new Promise(resolve => setTimeout(resolve, 5));   // 画面が描き直されて、attrs が追いつく
     await h.note.start();
     h.emit({ t: 'row', source: 'mic', startMs: 100, endMs: 900, text: '続きです' });
+    h.flushTimers();
     t.ok('続けて録ると、前の長さの後ろに足す', h.current.transcript.rows.length === 3 && h.current.transcript.rows[2].at === 90_100);
     await h.note.dispose();
     t.ok('ページを離れると、録っていれば止めて届いた分を残す（要約は作らない）', h.current.durationMs >= 90_000 && h.sent.filter(m => m.t === 'summarize').length === 1);
@@ -159,6 +164,37 @@ export default async function (t) {
     h.emit({ t: 'error', code: 'credit_exhausted', fatal: true });
     await new Promise(resolve => setTimeout(resolve, 20));
     t.ok('致命的な失敗（残高なし）は録るのを終えて知らせる', h.note.state.phase === 'idle' && h.note.state.error?.code === 'credit_exhausted' && typeof h.current.endedAt === 'string');
+  }
+  // --- 文字起こしの書き込みをまとめる（行ごとに全体を書き直すと、長い会議で更新の合計が 2 乗で増える）
+  {
+    const h = harness();
+    await h.note.start();
+    const transcriptWrites = () => h.writes.filter(([, key]) => key === 'notetaker:transcript').length;
+    for (let i = 0; i < 5; i++) h.emit({ t: 'row', source: 'mic', startMs: i * 1000, endMs: i * 1000 + 500, text: `発言 ${i}` });
+    t.ok('行が届いても、その場では書かない（数秒の待ちか行数がたまるまで）', transcriptWrites() === 0 && h.timers.size === 1);
+    h.flushTimers();
+    t.ok('待ちが終わると、たまった分を 1 回で書く', transcriptWrites() === 1 && h.current.transcript.rows.length === 5);
+    for (let i = 0; i < 45; i++) h.emit({ t: 'row', source: 'system', startMs: 10_000 + i * 1000, endMs: 10_500 + i * 1000, text: `返事 ${i}` });
+    t.ok('行が 20 たまるごとに、待たずに書く（45 行で 2 回。残りの 5 行は待ち）', transcriptWrites() === 3 && h.current.transcript.rows.length === 45 && h.timers.size === 1, String(transcriptWrites()));
+    h.advance(60_000);
+    await h.note.stop();
+    t.ok('止めたら残りも書き切る（待ちのタイマーは捨てる）', h.writes.some(([patch, key]) => key === 'notetaker:stop' && patch.transcript.rows.length === 50));
+    t.ok('止めた後に、遅れて書く分は残らない', ![...h.timers.values()].some(({ ms }) => ms < 16_000));
+  }
+  {
+    const h = harness();
+    await h.note.start();
+    h.emit({ t: 'row', source: 'mic', startMs: 0, endMs: 500, text: '離れる直前の発言' });
+    await h.note.dispose();
+    t.ok('ページを離れるときも、書いていない分を書き切る', h.current.transcript.rows.length === 1 && h.current.transcript.rows[0].text === '離れる直前の発言' && ![...h.timers.values()].some(({ ms }) => ms < 16_000));
+  }
+  {
+    const h = harness();
+    await h.note.start();
+    h.emit({ t: 'row', source: 'mic', startMs: 0, endMs: 500, text: '接続が切れる前の発言' });
+    h.emit({ t: 'error', code: 'credit_exhausted', fatal: true });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    t.ok('致命的な失敗で終えるときも、届いた分は残る', h.current.transcript.rows.length === 1);
   }
   {
     const h = harness({ startError: Object.assign(new Error('denied'), { reason: 'denied' }) });

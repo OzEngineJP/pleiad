@@ -15,7 +15,7 @@
 .nt-ctl .wp-icon{width:var(--icon-s);height:var(--icon-s)}
 .nt-rec{display:inline-flex;align-items:center;gap:var(--sp-2)}
 .nt-dot{position:relative;isolation:isolate;display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;overflow:hidden;background:var(--surface-2);color:var(--ink-strong)}
-.nt-dot .nt-fill{position:absolute;inset:0;border-radius:50%;background:var(--fill-primary);color:var(--on-fill);transform:scale(calc(.5 + var(--lvl,0) * .5));opacity:calc(.22 + var(--lvl,0) * .5);transition:transform .08s linear,opacity .08s linear}
+.nt-dot .nt-fill{position:absolute;inset:0;border-radius:50%;background:var(--fill-primary);color:var(--on-fill);transform:scale(calc(.5 + var(--lvl,0) * .5));opacity:calc(.22 + var(--lvl,0) * .5);transition:transform var(--dur-meter) linear,opacity var(--dur-meter) linear}
 .nt-dot .wp-icon{position:relative;z-index:1;width:12px;height:12px}
 .nt-tm{min-width:3.2em;font-size:var(--fs-s);font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink-strong)}
 

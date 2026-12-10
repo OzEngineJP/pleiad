@@ -20,6 +20,10 @@ import { createSummary } from '../notetaker/summary.mjs';
 /** 1 回に録れる長さ（分）と 1 日（この PC の日付）に録れる長さ（分）。費用の安全弁 */
 export const NOTES_SESSION_MINUTES = 180;
 export const NOTES_DAILY_MINUTES = 360;
+/** 要約の回数の上限: 1 つの接続・同時・1 日（この PC の日付）。作り直しを続けても費用が青天井にならない安全弁 */
+export const NOTES_SUMMARY_PER_CONNECTION = 10;
+export const NOTES_SUMMARY_PARALLEL = 1;
+export const NOTES_SUMMARY_PER_DAY = 60;
 export const CHANNELS = Object.freeze(['mic', 'system']);
 /** 会議の区切り: 息継ぎで行が割れないよう無音を長めに待ち、片と投機は使わない */
 export const NOTES_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 900, speculativeSilenceMs: 0, pieces: null });
@@ -40,6 +44,7 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
   const transcribers = new Map();   // 'mic' | 'system' -> transcriber
   let recordedMs = 0, lastTick = 0, timer = null;
   const summaries = new Map();      // id -> AbortController
+  let summaryCount = 0;
 
   const onStt = (source) => (ev) => {
     if (closed) return;
@@ -72,7 +77,7 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
       for (const source of CHANNELS) transcribers.set(source, createTranscriber({ client, language, cut: NOTES_CUT, now, log, emit: onStt(source) }));
       recording = true;
       lastTick = now();
-      timer = setInterval(tick, tickMs);
+      timer = setInterval(() => { tick().catch(() => {}); }, tickMs);
       timer.unref?.();
     }
     started = true;
@@ -81,15 +86,18 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
     log('notes.start', { transcribe, sttModel: settings.sttModel });
   };
 
-  function tick() {
+  async function tick() {
     if (!recording) return;
     const t = now();
     const delta = t - lastTick;
     lastTick = t;
     recordedMs += delta;
-    ctx.usage.add({ notesSeconds: delta / 1000 }).catch(() => {});
+    // 1 日の上限は、台帳に足した今日の合計（同時に録っているほかの接続の分も入る）で見る。録り始めの値だけで見ると、2 本を同時に録るとそれぞれが上限まで録れてしまう
+    let usedToday = 0;
+    try { await ctx.usage.add({ notesSeconds: delta / 1000 }); usedToday = (await ctx.usage.today()).notesSeconds; } catch { usedToday = ctx.todayNotesSeconds + recordedMs / 1000; }
+    if (!recording) return;
     const reason = recordedMs >= NOTES_SESSION_MINUTES * 60_000 ? 'session'
-      : ctx.todayNotesSeconds + recordedMs / 1000 >= NOTES_DAILY_MINUTES * 60 ? 'daily' : null;
+      : usedToday >= NOTES_DAILY_MINUTES * 60 ? 'daily' : null;
     if (reason) { send({ t: 'limit', reason }); log('notes.limit', { reason }); void stop(); }
   }
 
@@ -112,6 +120,15 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
 
   async function summarize(id, input) {
     if (typeof id !== 'string' || id.length > 64 || !input || typeof input !== 'object') return;
+    // 要約だけの接続（transcribe:false）も費用がかかるので、1 つの接続の回数・同時の数・1 日の回数に上限を付ける
+    if (summaries.size >= NOTES_SUMMARY_PARALLEL || summaryCount >= NOTES_SUMMARY_PER_CONNECTION
+      || (await ctx.usage.today()).summaries >= NOTES_SUMMARY_PER_DAY) {
+      log('notes.summary_limit', { count: summaryCount });
+      if (!closed) send({ t: 'summary-error', id, code: 'limit' });
+      return;
+    }
+    summaryCount++;
+    ctx.usage.add({ summaries: 1 }).catch(() => {});
     const abort = new AbortController();
     summaries.set(id, abort);
     try {
