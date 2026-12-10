@@ -3,7 +3,7 @@
 // 古いホストは window を知らずに全部を返し、画面はどちらの返事も同じに扱う。
 // 返す行（元の並びのまま）:
 //   - 先頭から size 件（いちばん最近動いたもの。端末の起動時に「いちばん新しい会話」を開く元）
-//   - 未読の完了・中断した会話（開いた脇の ≡ の印の数に入る）
+//   - 未読の完了・中断した会話（開いた脇の ≡ の印の数に入る）。ただし、親が一覧にある委譲された子は除く（脇の一覧に出ず、数えないため）
 //   - keep の会話（今開いている・開いていた会話）と、その親の鎖、その根の下の子すべて（子の一覧・親の引き）
 //   - 返す行すべての親の鎖（親が無い子は一覧で根として出てしまうので、親は必ず付ける）
 
@@ -33,7 +33,10 @@ export function windowRows(rows, { size, keep = [] } = {}) {
     children.get(parent).push(row.id);
   }
   const include = new Set();
-  rows.forEach((row, index) => { if (index < limit || needsAttention(row)) include.add(row.id); });
+  // 脇の一覧に出ない行（親が一覧にある委譲された子。web/sidebar-rows.mjs の listed）は、未読・中断でも数えない・出さない。
+  // 実データでは未読の 7 割以上がこの子で、数えると小さい一覧が全部に近くなる
+  const hiddenChild = row => Boolean(row.delegation) && !row.delegation.remote && byId.has(row.delegation.parentSessionId);
+  rows.forEach((row, index) => { if (index < limit || (needsAttention(row) && !hiddenChild(row))) include.add(row.id); });
   const wanted = (Array.isArray(keep) ? keep : []).filter(id => typeof id === 'string' && byId.has(id)).slice(0, 20);
   for (const id of wanted) include.add(id);
   const ancestors = id => {
