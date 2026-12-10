@@ -11,6 +11,12 @@
 /** 切り替え中に、ほかのホストの一覧を待つ長さ（ミリ秒）。越えたホストの行は後から足す */
 export const SWITCH_HOST_WAIT_MS = 2000;
 
+/**
+ * 切り替えを始めてから、揃うのを待つ上限（ミリ秒）。越えたら残りの受け手を待たずに出す（受け手の読み直しが止まっても、画面を帯のままにしない）。
+ * 受け手のいちばん長い待ち（会話の一覧の sessions.search の打ち切り 10 秒。web/client-wire/session.mjs）に合わせる
+ */
+export const SWITCH_SETTLE_LIMIT_MS = 10000;
+
 /** @typedef {'idle'|'asking'|'loading'|'closing'|'failed'} SwitchPhase */
 
 let doc = typeof document === 'undefined' ? null : document;
@@ -18,6 +24,7 @@ let snapshot = Object.freeze({ phase: /** @type {SwitchPhase} */ ('idle'), to: /
 let seq = 0;
 let holds = new Set();
 let settleTimer = 0;
+let limitTimer = 0;
 const listeners = new Set();
 
 function publish(next) {
@@ -38,6 +45,7 @@ export const switchHostWaitMs = () => (snapshot.phase === 'asking' || snapshot.p
 /** 試験用: 描く先の document を差し替え、状態を最初に戻す */
 export function resetWorkspaceSwitch(nextDoc = typeof document === 'undefined' ? null : document) {
   clearTimeout(settleTimer);
+  clearTimeout(limitTimer);
   unmount();
   doc = nextDoc;
   holds = new Set();
@@ -73,11 +81,19 @@ function arrive(mine) {
 export function beginWorkspaceSwitch(to) {
   if (!doc) return;
   clearTimeout(settleTimer);
+  clearTimeout(limitTimer);
   seq += 1;
   holds = new Set();
   if (doc.documentElement) delete doc.documentElement.dataset.wsArrive;
   mount();
   publish({ phase: 'asking', to: to ?? null, seq });
+  // 安全弁: 上限を越えても揃わなければ、残りの hold を待たずに出す。次の切り替えに替わっていたら（番号が違えば）何もしない
+  const mine = seq;
+  limitTimer = setTimeout(() => {
+    if (mine !== seq || (snapshot.phase !== 'asking' && snapshot.phase !== 'loading')) return;
+    holds = new Set();
+    settle();
+  }, SWITCH_SETTLE_LIMIT_MS);
 }
 
 /** ホストが切り替えを終えて、知らせ（pleiad:workspace-switched）を出す直前。受け手が数に入れ終えたら、読み直しの終わりを待つ */
@@ -116,6 +132,8 @@ function checkSoon() {
 }
 
 function settle() {
+  clearTimeout(settleTimer);
+  clearTimeout(limitTimer);
   const mine = seq;
   unmount();
   arrive(mine);
@@ -126,6 +144,7 @@ function settle() {
 export function failWorkspaceSwitch() {
   if (!doc || snapshot.phase === 'idle') return;
   clearTimeout(settleTimer);
+  clearTimeout(limitTimer);
   seq += 1;
   holds = new Set();
   unmount();
