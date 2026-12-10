@@ -4,6 +4,7 @@ import { Radio } from '../components/Input';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { RunningMark } from '../components/RunningMark';
 import { Switch } from '../components/Switch';
+import { useShownMotion } from '../components/useShownMotion';
 import { ContextState, type ContextStatus } from './ContextFindings';
 import { type SideToolsTranslation } from './translations';
 
@@ -25,12 +26,13 @@ type Section = { title: string; owner: string; managed: boolean; hint?: string; 
   settings?: () => void };
 
 function DefinitionChoice({ choice, translate: t }: { choice: Choice; translate: SideToolsTranslation }) {
+  const options = useShownMotion<HTMLDivElement>(choice.open);
   return <>
     <div className="ln"><span>{choice.summary}</span>
       <Button className="btn" id={choice.id + '-change'} aria-expanded={choice.open} aria-controls={choice.id} onClick={choice.toggle}>{t('mcp.change')}</Button>
     </div>
     {choice.nextTurn && <div className="p">{choice.nextTurn}</div>}
-    <div className="cx-choice" id={choice.id} hidden={!choice.open} role="radiogroup" aria-label={choice.label}>
+    <div className="cx-choice" id={choice.id} ref={options} role="radiogroup" aria-label={choice.label}>
       {choice.options.map(option => <label key={option.path}>
         <Radio name={choice.id + '-pick'} checked={option.selected} disabled={option.disabled} onChange={option.select} />
         <span>{option.label}</span><span className="cx-mono">{option.folder}</span>

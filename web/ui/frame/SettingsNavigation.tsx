@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button } from '../components/Button';
+import { ShownButton } from '../components/Shown';
 import { Input } from '../components/Input';
 import { SearchIcon, SettingsIcon } from './icons';
 import { settingsGroups, settingsPages } from '../../frame-settings.mjs';
@@ -42,22 +42,22 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
         const keywords = id === 'plus'
           ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')] : [label];
         const warning = extension?.warning === true;
-        return <Button key={id} id={button} aria-controls={panel}
+        return <ShownButton key={id} id={button} aria-controls={panel} shown={!hidden} kind="fast"
           aria-pressed={route.path[0] === id && route.area === 'settings'}
           aria-label={warning ? extension?.warningLabel : undefined}
-          hidden={hidden} className={matches(...keywords) ? undefined : 'setting-mismatch'}
+          className={matches(...keywords) ? undefined : 'setting-mismatch'}
           onClick={() => onNavigate({ area: 'settings', path: [id] })}>
           <SettingsIcon name={id} />{label}{warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
-        </Button>;
+        </ShownButton>;
       })}
       {entriesOf(group).map(entry =>
-        <Button key={entry.id} id={`frame-setting-${entry.id}`} aria-controls="frameSettingBody"
+        <ShownButton key={entry.id} id={`frame-setting-${entry.id}`} kind="fast" aria-controls="frameSettingBody"
           aria-pressed={route.path[0] === entry.id && route.area === 'settings'}
-          hidden={entryHidden(entry) || !matches(entry.label, ...(entry.sub ? [entry.sub] : []))}
+          shown={!entryHidden(entry) && matches(entry.label, ...(entry.sub ? [entry.sub] : []))}
           onClick={() => onNavigate({ area: 'settings', path: [entry.id] })}>
           <SettingsIcon name={entry.id} />
           {entry.sub ? <span className="settings-entry-text">{entry.label}<small>{entry.sub}</small></span> : entry.label}
-        </Button>)}
+        </ShownButton>)}
     </section>)}
   </nav>;
 }

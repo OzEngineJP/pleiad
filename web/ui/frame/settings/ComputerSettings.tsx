@@ -2,6 +2,7 @@ import { useId, useState, useSyncExternalStore } from 'react';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { appLocation } from '../../../computer-settings.mjs';
 import { Button } from '../../components/Button';
+import { useShownMotion } from '../../components/useShownMotion';
 import type { Translate } from '../types';
 import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings';
 
@@ -14,6 +15,7 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
   const enabledControl = useId();
   const allowAllControl = useId();
   const supported = capabilities?.computerUse?.supported !== false;
+  const body = useShownMotion<HTMLDivElement>(supported && computer.enabled);
   const { value: keys, refresh } = useDeviceSettingsPage(source, () => source.listKeys().catch(() => null), supported);
   const save: typeof source.save = change => {
     setError('');
@@ -30,7 +32,7 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
     {supported ? <p className="rm-state">{t('settings.computer.enableNote')}</p>
       // i18n-dynamic: settings.computer.unsupported.
       : <p className="rm-state rm-strong cu-unsupported" role="status">{t(`settings.computer.unsupported.${capabilities?.computerUse?.reason ?? 'desktop'}`)}</p>}
-    <div className="cu-body" hidden={!supported || !computer.enabled}>
+    <div className="cu-body" ref={body}>
       <div className="rm-switch cu-switch"><label className="rm-switch-label" htmlFor={allowAllControl}>{allowAll}</label>
         <Button id={allowAllControl} className="cx-sw" role="switch" aria-label={allowAll} aria-checked={computer.allowAllApps}
           onClick={() => void save(value => ({ ...value, allowAllApps: !computer.allowAllApps }))} />

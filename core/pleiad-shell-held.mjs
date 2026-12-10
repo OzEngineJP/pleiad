@@ -48,6 +48,7 @@ export function readPlyShellCard(card) {
  *   drive({ onOutput(stream, text, replay), signal }) … 印から記録を読み、終わりの結果を返す（{ already: true, ...result }・runHostShell と同じ形）
  *     replay は ack 済みの出力（ジョブの outputBuffer に足すだけで、画面へ流し直さない）。signal の中断で子へ stop を書く
  *   finished()  … 終わりを処理し終えた（出力の行を ack し、購読をやめる。記録は output・list のために残す）
+ *   unsettled   … 終わりをまだ処理していない（server の起動が、このジョブだけを待っていた委譲の子を付け直すかを決める）
  *   release()   … 記録を捨てる（JOBS_KEPT から溢れたとき）
  *   label(job)  … 札を置き直す（止めた理由）
  */
@@ -59,6 +60,8 @@ function heldJob(source) {
   return {
     id: source.id,
     get alive() { return source.state.alive !== false; },
+    /** 終わりをまだ処理していない（走っている・終わったが ack より後に行が残る）。起動で拾うと終わりの知らせを会話へ出す */
+    get unsettled() { return source.state.alive !== false || (Number.isInteger(source.state.acked) ? source.state.acked : 0) < (Number.isInteger(source.state.seq) ? source.state.seq : 0); },
     async drive({ onOutput, signal }) {
       const acked = source.state.acked ?? 0;
       const from = source.state.marks?.[PLY_SHELL_MARK] ?? 1;

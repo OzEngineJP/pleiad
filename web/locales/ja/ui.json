@@ -277,6 +277,8 @@
       "confirmInstall": "保存して再起動",
       "later": "あとで",
       "beta": "先行版も受け取る",
+      "blockers": "止めている会話",
+      "blockerUntitled": "無題の会話",
       "experimental": "試験的な機能",
       "alpha": "α 版を受け取る",
       "alphaConfirm": {
@@ -741,6 +743,17 @@
           "never": "自動で閉じない",
           "minutes_other": "{{count}} 分",
           "hours_other": "{{count}} 時間"
+        },
+        "windowReuse": {
+          "label": "ボットとルーティンの Chrome のウィンドウ",
+          "bot": "同じボットの会話で使い回す",
+          "routine": "同じルーティンの実行で使い回す",
+          "conversation": "会話ごとに新しく開く",
+          "note": "使い回すと、前の会話がウィンドウを使い終えていれば、新しいウィンドウを開かずにそのウィンドウとタブを引き継ぎます。前の会話がターン中・あなたが操作中のときは引き継ぎません。Pleiad の画面で始めた会話は、いつも会話ごとのウィンドウです。"
+        },
+        "windowBackground": {
+          "label": "新しいウィンドウを裏で開く",
+          "note": "macOS で新しいウィンドウを開いたとき、それまで使っていたアプリに前面を戻します。Windows ではウィンドウをいつも画面の外に隠して開きます。"
         },
         "denied": {
           "status": "Chrome で許可されませんでした",
@@ -3936,6 +3949,10 @@
       "syncRestarted": {
         "named": "{{name}} で同期が始め直されました",
         "plain": "同期が始め直されました"
+      },
+      "memoryHalt": {
+        "named": "夜の記憶の整理が止まりました（{{reason}}）。使えるエージェントを選び直してください",
+        "plain": "夜の記憶の整理が止まりました。使えるエージェントを選び直してください"
       }
     },
     "place": {
@@ -3943,7 +3960,8 @@
       "channel": "#{{channel}}",
       "chat": "チャット › {{title}}",
       "remote": "設定 › リモート",
-      "plus": "設定 › Pleiad Plus"
+      "plus": "設定 › Pleiad Plus",
+      "memory": "設定 › bot › 記憶のエージェント"
     },
     "outcome": {
       "allowed": "承認済み",
@@ -5348,12 +5366,14 @@
       "sentOnLeave": "通話を終えたとき、まとめ待ちだった言葉を、話していた会話へ送りました",
       "start": "通話を始められませんでした ·",
       "startTimeout": "通話の準備が整いませんでした",
+      "appUpdate": "このスマホの Pleiad アプリは古いため通話できません ·",
       "plusLimit": "今月の Pleiad Plus の上限に達したため、通話を始められません。",
       "plusAccount": "このアカウントでは公式の中継を使えません"
     },
     "settings": {
       "intro": "声で話しかけると、聞き取って会話へ送り、返事を読み上げます。聞き取りと読み上げは、Pleiad Plus または選んだ OpenRouter のキーで行います。",
       "loadFailed": "読み込めませんでした: {{error}}",
+      "appUpdate": "このスマホの Pleiad アプリは、通話に対応していない古い版です。ストアで Pleiad を最新版に更新すると、このスマホから通話を始められます（PC の設定はそのままで構いません）。",
       "saved": "保存しました",
       "failed": "保存できませんでした: {{error}}",
       "key": {

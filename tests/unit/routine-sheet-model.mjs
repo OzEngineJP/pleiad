@@ -61,6 +61,8 @@ export default async function (t) {
   t.ok('ルーティンから下書きを作ると、直さない限り同じ内容。直すと違う', sameDraft(d1, fromRoutine(routine)) && !sameDraft({ ...d1, prompt: '別' }, fromRoutine(routine)));
   d1.trigger.at = '08:00';
   t.ok('下書きはルーティンと領域を共有しない（直しても元は変わらない）', routine.trigger.at === '23:00');
+  t.ok('通知: 新しい下書きは毎回（all）・ルーティンの値を引き継ぐ・無い（前の版）・知らない値は all・保存する欄に入る', base().notify === 'all' && fromRoutine({ ...routine, notify: 'off' }).notify === 'off'
+    && d1.notify === 'all' && fromRoutine({ ...routine, notify: 'loud' }).notify === 'all' && fieldsOf({ ...base(), notify: 'attention' }).notify === 'attention' && fieldsOf({ ...base(), notify: 'x' }).notify === 'all');
 
   // ---- cron
   const c = parseCron('*/15 9-17 * * 1-5');

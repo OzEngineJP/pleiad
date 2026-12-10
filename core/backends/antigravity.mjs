@@ -14,7 +14,7 @@
 import { cliCommand, spawnCli } from "../cli-installation.mjs";
 import { AgyAcp, MIN_ACP_VERSION, agyLaunchProfile, agyLogoutOffer, assertFileStorage, offersLogout, prepareAgyLogs, tooOldAcp, FILE_STORAGE_MARKER } from "./antigravity-acp.mjs";
 import { DEFAULT_LOGIN_METHOD, LOGIN_TIMEOUT_MS, accountHome, authenticateInBrowser, hasAgyToken, loginAgyAccount } from "./antigravity-accounts.mjs";
-import { adoptHome, agyRestricted, antigravityAgentOwners, antigravitySkipsNativeInstructions, prepareAgent, sweep, sweepHeldHomes, systemPromptAppend } from "./antigravity-context.mjs";
+import { adoptHome, agyRestricted, antigravityAgentOwners, antigravitySkipsNativeInstructions, instructionsDue, instructionsSettled, prepareAgent, sweep, sweepHeldHomes, systemPromptAppend } from "./antigravity-context.mjs";
 import { nativeInstructionEntries } from "../context-session.mjs";
 import { MAX_TIMER_MS } from "../timer-limit.mjs";
 import * as transcript from "./antigravity-store.mjs";
@@ -195,6 +195,8 @@ const entriesOf = account => [...new Set(live.values())].filter(entry => entry.k
 function newEntry(conversationId, fields = {}) {
   return { conversationId, client: null, held: null, keys: null, home: null, hookRuns: null, cleanup: () => {}, mcpTokens: [], mcpServers: [],
     permissionMode: "", reviewNoticed: false, mcpChecked: false, behind: null, idleTimer: null, turn: null, sessionId: null,
+    // 発言の前に足す指示を最後に正常に終えたターンの記録（antigravity-context.mjs の instructionsSettled）。付け直した agy は持たない（次のターンで送り直す）
+    instructed: null,
     caps: null, modeId: null, modelId: null, config: [], commands: [],
     get pid() { return this.client?.pid ?? null; },
     kill() { closeEntry(this); },
@@ -521,7 +523,7 @@ const digest = (value) => (value == null ? null : crypto.createHash("sha256").up
  * 起動時にしか渡せないもの（Pleiad のコンテキスト・ブラウザー・Hooks・pleiad_computer・pleiad_control・bot の人格）の印。起動時と違う渡し方になる次のターンは agy を起こし直す。
  * トークンを含むものは頭の文字列ではなくダイジェストで持つ: 保持役に載せた agy の札（server の takeCard）にそのまま置いても秘密が出ず、付け直した先が同じ印で比べられる
  */
-function keysOf({ contextKey, contextShape, browserEnv, hooksShape, computerKey, agentsKey = null, browserKey, controlKey, botKey, secretsKey = null, useAgent = false, profileKey = "default", yolo = false }) {
+function keysOf({ contextKey, contextShape, browserEnv, hooksShape, computerKey, agentsKey = null, browserKey, controlKey, botKey, secretsKey = null, visualizeKey = null, useAgent = false, profileKey = "default", yolo = false }) {
   return { context: digest(contextKey), shape: contextShape ?? null, browser: browserEnv?.AGENT_BROWSER_CONFIG ?? null, hooks: hooksShape ?? null,
     computer: digest(computerKey), agents: digest(agentsKey), browserTool: digest(browserKey), control: digest(controlKey), bot: botKey ?? null,
     // custom: Skills・MCP を止める会話（agent 定義 pleiad-context）で動いているか。ターンが注入で読み替える口の判定にも使う（agent.md の本文は再開で持ち越されるため印に入れない）
@@ -531,7 +533,9 @@ function keysOf({ contextKey, contextShape, browserEnv, hooksShape, computerKey,
     // 起動の型（agyLaunchProfile）。アカウントごとに環境・引数が変わる将来のための区別（今は 'default' だけ）
     profile: profileKey,
     // 秘密情報と変数。値はハッシュだけ（札に残る）。無い会話は今までと同じ印
-    ...(secretsKey ? { secrets: digest(secretsKey) } : {}) };
+    ...(secretsKey ? { secrets: digest(secretsKey) } : {}),
+    // Visualize の説明（システムプロンプトに入る。会話の言語で変わる）。無い会話は今までと同じ印
+    ...(visualizeKey ? { visualize: digest(visualizeKey) } : {}) };
 }
 /**
  * agy 自身が認証・接続先に読む環境変数（Gemini CLI と同じ名前）。秘密情報と変数に同じ名前があっても agy のプロセスには入れない
@@ -809,14 +813,15 @@ export const backend = {
     const secretsKey = Object.keys(secretsEnv).length || secretsRuntime?.instructions ? JSON.stringify([secretsEnv, secretsRuntime?.instructions ?? '']) : null;
     const computerInstructions = computerPrompt(computerRuntime, { locale: contextRuntime?.locale ?? locale, agent: 'antigravity' });
     const agentLocale = contextRuntime?.locale ?? locale;
-    const agentPrompt = [contextRuntime?.prompt, browserInstructions, computerInstructions, controlRuntime?.instructions,
+    // 会話の間に変わらない指示（Visualize の説明を含む）は起動時のシステムプロンプト（制限した会話は agent.md）で渡す。変われば印（keys）で起こし直す
+    const agentPrompt = [contextRuntime?.prompt, visualizeInstructions, browserInstructions, computerInstructions, controlRuntime?.instructions,
       controlRuntime?.instructions && agentT(agentLocale, 'antigravity.controlDelivery'), secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n');
-    const useAgent = Boolean(contextRuntime || browserInstructions || agentRuntime || computerRuntime || controlRuntime || secretsRuntime?.instructions || botInstructions);
+    const useAgent = Boolean(contextRuntime || visualizeInstructions || browserInstructions || agentRuntime || computerRuntime || controlRuntime || secretsRuntime?.instructions || botInstructions);
     const owners = antigravityAgentOwners(contextRuntime);
     // Skills・MCP を止める会話だけ agent 定義（--agent pleiad-context）で動かす。それ以外は systemPrompt で渡す。
     // Pleiad の中継はどちらも session/new・resume・load の mcpServers で渡す（応答の前に preload される。issue #256）
     const restricted = useAgent && agyRestricted(owners);
-    const keys = keysOf({ contextKey, contextShape, browserEnv, hooksShape, computerKey, agentsKey, browserKey, controlKey, botKey, secretsKey, useAgent: restricted, profileKey: profile.key, yolo });
+    const keys = keysOf({ contextKey, contextShape, browserEnv, hooksShape, computerKey, agentsKey, browserKey, controlKey, botKey, secretsKey, visualizeKey: visualizeInstructions, useAgent: restricted, profileKey: profile.key, yolo });
 
     // ---- 会話の agy（1 会話 = 1 プロセス）。生きていて印が合えば使い回す
     let entry = !adopt && conversationId ? live.get(conversationId) : null;
@@ -1015,6 +1020,7 @@ export const backend = {
     };
 
     let outcome = 'ok', error = null, response = null, result = null;
+    let instructed = null;   // このターンの発言の前に足す指示の判定（{ sessionId, hash, sent }）。正常に終えたときだけ entry.instructed に確定する
     try {
       check();
       if (adopt) {
@@ -1145,11 +1151,15 @@ export const backend = {
               ...(scanError ? { error: scanError } : {}), ...(scanDiagnostics ? { diagnostics: scanDiagnostics } : {}), ...(scanLimited ? { limited: true } : {}) }
           : null;
         const injectedText = injected.map((e) => agentT(locale, 'context.instructionsFrom', { path: e.path, scope: e.appliesTo ?? agentT(locale, 'context.allDirectories'), content: e.content })).join('\n\n') || null;
-        // pleiad_agents の説明と Pleiad の指示は発言の本文の前に毎ターン足す。控えに残すのは人が書いた分だけ（sent）。
-        // ツールの説明を短くした pleiad_delegate の使い方（kind の一覧・引数の決まり）もここで渡す
-        const promptText = [injectedText, agentRuntime?.instructions ?? addedInstructions,
+        // 作業場所の指示ファイル・Pleiad の指示・pleiad_agents の説明は発言の本文の前に足す。控えに残すのは人が書いた分だけ（sent）。
+        // ツールの説明を短くした pleiad_delegate の使い方（kind の一覧・引数の決まり）もここで渡す。
+        // 毎ターンは足さない: この agy でまだ送っていない・内容が変わった・送ってから一定のターン数のときだけ（antigravity-context.mjs の instructionsDue）
+        const block = [injectedText, agentRuntime?.instructions ?? addedInstructions,
           agentRuntime && agentT(agentLocale, 'antigravity.delegationDelivery'),
-          agentRuntime?.delegateGuide && agentT(agentLocale, 'antigravity.delegateGuide', { guide: agentRuntime.delegateGuide }), visualizeInstructions, sent].filter(Boolean).join('\n\n');
+          agentRuntime?.delegateGuide && agentT(agentLocale, 'antigravity.delegateGuide', { guide: agentRuntime.delegateGuide })].filter(Boolean).join('\n\n');
+        const blockHash = block ? digest(block) : null;
+        instructed = { sessionId: conversationId, hash: blockHash, sent: instructionsDue(entry.instructed, { sessionId: conversationId, hash: blockHash }) };
+        const promptText = [instructed.sent ? block : null, sent].filter(Boolean).join('\n\n');
         steered = createAcpSteer({ client, sessionId: conversationId, emit, ready: () => prompting && !closing && !fatal && !local.signal.aborted,
           onSent: () => {}, confirmOnAccept: true, onCall: () => control?.persistSteer?.() ?? control?.touch?.() });
         if (control) { control.handle = { sessionId: conversationId, get conversationId() { return conversationId; } }; control.steer = (item) => steered.steer(item); control.steerConfirms = true; }
@@ -1262,7 +1272,11 @@ export const backend = {
       const dead = !entry?.client?.alive || retracted || stuckLimit || (outcome === 'aborted' && Boolean(fatal)) || outcome === 'error' && ['AGY_GONE', 'AGY_FILE_STORAGE_UNSUPPORTED'].includes(error?.code);
       if (entry) {
         if (dead || retracted) { closeEntry(entry); release(conversationId, entry); }
-        else { live.set(conversationId, entry); armIdle(conversationId, entry); }
+        else {
+          // 送った指示の記録は、正常に終えたターンだけ確定する（中断・失敗したターンの次は同じ判定をやり直す）
+          if (outcome === 'ok' && instructed) entry.instructed = instructionsSettled(entry.instructed, instructed);
+          live.set(conversationId, entry); armIdle(conversationId, entry);
+        }
       }
       if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.holder = null; control.backendCard = null; control.recordDelegate = null; }
     }
@@ -1401,7 +1415,8 @@ export const backend = {
       if (old) { emit({ type: "compaction", phase: "failed", trigger, ...boundary, reason: t("antigravity.errors.acpTooOld", { version: old, min: MIN_ACP_VERSION }) }); return { sessionId }; }
       const existing = live.get(sessionId);
       if (existing?.turn) throw new Error(t("antigravity.errors.notConnected"));
-      if (existing) { closeEntry(existing); release(sessionId, existing); existing.cleanup?.(); }
+      // 会話の agy を畳む。次のターンは新しい agy（entry）で起こすので、発言の前に足す指示の記録（entry.instructed）も消え、圧縮の後に送り直す
+      if (existing) { existing.instructed = null; closeEntry(existing); release(sessionId, existing); existing.cleanup?.(); }
       if (profile.guard) {
         await accountHome(account, store.dataDir);
         if (!(await hasAgyToken(account, store.dataDir).catch(() => false))) throw Object.assign(new Error(t('accounts.backend.notLoggedIn', { agent: 'Antigravity' })), { code: 'AGY_NOT_LOGGED_IN' });

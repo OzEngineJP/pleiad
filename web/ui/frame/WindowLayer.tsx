@@ -1,6 +1,7 @@
 import { flushSync } from 'react-dom';
 import { useCallback, type PointerEvent as ReactPointerEvent } from 'react';
 import { Button } from '../components/Button';
+import { useShownMotion } from '../components/useShownMotion';
 import type { SurfaceRoot } from '../components/MessageOverlays';
 
 const paths = {
@@ -48,6 +49,7 @@ function WindowButton({ kind, symbol, label, className, onClick }: {
 
 function Window({ view, labels, actions }: { view: WindowView; labels: Labels; actions: Actions }) {
   const { id, label, state, x, y, w, h, zIndex, front, max, min, behind, paused } = view;
+  const stateLabel = useShownMotion<HTMLSpanElement>(Boolean(state), { kind: 'fast' });
   const bodyRef = useCallback((node: HTMLDivElement | null) => { actions.body(id, node); }, [id, actions]);
   return <div role="group" aria-label={label} data-host={id} className={`win${front ? ' front' : ''}${max ? ' max' : ''}${min ? ' min' : ''}`}
     data-behind={behind ? '' : undefined} data-paused={paused ? '' : undefined}
@@ -59,7 +61,7 @@ function Window({ view, labels, actions }: { view: WindowView; labels: Labels; a
       <WindowButton kind="min" symbol="back" label={labels.back} className="back" onClick={() => actions.minimize(id)} />
       <svg className="i s" viewBox="0 0 24 24"><path d={paths.swap} /></svg>
       <span className="host" title={label}>{label}</span>
-      <span className="state" hidden={!state}>{state}</span>
+      <span className="state" ref={stateLabel}>{state}</span>
       <span className="sp" />
       <WindowButton kind="min" symbol="min" label={labels.minimize} className="mn" onClick={() => actions.minimize(id)} />
       <WindowButton kind="max" symbol={max ? 'restore' : 'max'} label={max ? labels.restore : labels.maximize}

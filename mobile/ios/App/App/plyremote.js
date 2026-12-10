@@ -16,6 +16,9 @@
   const post = (type, extra) => bridge.postMessage(JSON.stringify(Object.assign({ type }, extra || {})));
   const api = Object.freeze({
     hostId: info.hostId, hostName: info.hostName, relay: info.relay, device: info.device, shell: 'mobile',
+    // This app's proxy carries a call's audio (/voice-ws, DeviceProxy.swift). Older apps lack it, and web/remote-badge.mjs
+    // shellPassesVoice() tells their users to update instead of failing the call.
+    voice: true,
     status: () => Promise.resolve(last),
     onStatus: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     retry: () => { post('retry'); return Promise.resolve(); },

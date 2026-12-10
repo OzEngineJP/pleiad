@@ -1,6 +1,6 @@
 // ルーティンの編集のシート（W5。承認済みのモック 06、docs/specs/host.md「ルーティン」）。
 // 白い <dialog>#routineSheet（広い画面は浮く面、狭い画面は全画面）。いつ（毎日・毎週・間隔・cron・イベント・webhook）・
-// 誰が（bot）・どこで（チャンネル）・何を（指示）・承認モード（入力欄と同じ選択）・承認待ちの期限・［試しに動かす］［取り消す］［作る］。
+// 誰が（bot）・どこで（チャンネル）・何を（指示）・承認モード（入力欄と同じ選択）・承認待ちの期限・知らせ（core/routines/notice.mjs）・［試しに動かす］［取り消す］［作る］。
 // 操作はすべて routines.* を host.invoke で呼ぶ（新しい WS コマンドは足さない）。一覧は routine-store.mjs。出来事 routinesChanged で脇・見出し・bot のページが更新される。
 //
 // 開く入口は host.openRoutine。detail: { routineId } で編集 / { channelId?, botId? } で新規。
@@ -8,6 +8,7 @@
 //
 // ［試しに動かす］は保存してある内容で走る（routines.run { dryRun: true } は routineId を取る）。新しい下書きは、一時停止のまま作ってから走らせ、
 // 取り消すと消す（作るを押したら再開）。保存済みのルーティンは、直した内容を先に保存してから走らせる。
+// i18n-dynamic: channels:routines.notify.
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { remoteInfo } from '../remote-badge.mjs';
@@ -136,7 +137,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     state: t('channels:routines.state.label'), trigger: t('channels:routines.when.label'),
     who: t('channels:routines.who.label'), prompt: t('channels:routines.prompt.label'),
     promptPlaceholder: t('channels:routines.prompt.placeholder'), mode: t('channels:routines.mode.label'),
-    timeout: t('channels:routines.timeout.label'),
+    timeout: t('channels:routines.timeout.label'), notify: t('channels:routines.notify.label'),
   }, isNew, CLOCK, CLOSE, {
     dismiss() {
       if (modePanel.open) modePanel.hide();
@@ -217,6 +218,11 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   const timeoutRow = el('div', 'row2');
   timeoutRow.append(el('span', null, t('channels:routines.timeout.before')), timeoutChip.btn, el('span', null, t('channels:routines.timeout.after')));
   fld('timeout', timeoutRow);
+
+  // 知らせ
+  const notifyChip = chipButton('rsNotifyChip');
+  find('#rsNotifyRow').append(notifyChip.btn);
+  const notifyNote = find('#rsNotifyNote');
 
   // 足
   const err = find('.rs-err');
@@ -322,6 +328,11 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   }
   function paintTimeout() {
     labelOf(timeoutChip, document.createTextNode(M.minutesText(D.approvalTimeoutMin, t)));
+  }
+  function paintNotify() {
+    labelOf(notifyChip, t(`channels:routines.notify.${D.notify}.main`));
+    notifyChip.btn.dataset.value = D.notify;
+    notifyNote.textContent = t(`channels:routines.notify.${D.notify}.sub`);
   }
   function paintState() {
     if (isNew) return;
@@ -446,6 +457,10 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     const list = M.TIMEOUT_MINUTES.includes(D.approvalTimeoutMin) ? M.TIMEOUT_MINUTES : [...M.TIMEOUT_MINUTES, D.approvalTimeoutMin].sort((a, b) => a - b);
     return list.map((m) => ({ key: `timeout:${m}`, main: M.minutesText(m, t), on: m === D.approvalTimeoutMin, pick: () => { D.approvalTimeoutMin = m; paintTimeout(); } }));
   } });
+  chooser(notifyChip, { title: t('channels:routines.notify.label'), width: 300, items: () => M.NOTIFY_LEVELS.map((level) => ({
+    key: `notify:${level}`, main: t(`channels:routines.notify.${level}.main`), sub: t(`channels:routines.notify.${level}.sub`), on: level === D.notify,
+    pick: () => { D.notify = level; paintNotify(); },
+  })) });
   const closePops = () => { closeChoices(); modePanel.hide(false); };
 
   // ---- bot を替えたとき: 語彙（承認モード）を読み、モードを整える
@@ -665,6 +680,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   paintBot();
   paintChannel();
   paintTimeout();
+  paintNotify();
   paintWhen();
   paintDelete();
   paintState();

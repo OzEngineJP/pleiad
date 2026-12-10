@@ -1,5 +1,6 @@
 import { t } from '../../../i18n.mjs';
 import { useEffect, useRef, useState } from 'react';
+import { reducedMotion, switchTiming } from '../../../motion.mjs';
 import { moveItem } from '../../../reorder.mjs';
 import { Menu } from '../../components/Menu';
 import { DatabaseButton } from '../../components/WorkspaceDatabaseControls';
@@ -97,7 +98,7 @@ type DragCommit = (dimension: ReorderDimension, id: string, to: number) => void;
 
 /**
  * Pointer reordering for the database table. The cells of the dragged row/column become the moving empty place,
- * a small ghost follows the pointer, and the surrounding cells slide for 240 ms. This mirrors web/reorder.mjs;
+ * a small ghost follows the pointer, and the surrounding cells slide for the shared switch duration. This mirrors web/reorder.mjs;
  * the table needs the column-aware, cell-based variant because a tr cannot carry a transform consistently.
  */
 export function useTableReorder({ root, idsFor, commit, endAllowed }: {
@@ -139,7 +140,8 @@ export function useTableReorder({ root, idsFor, commit, endAllowed }: {
       });
       const nodes = [...zone.getElementsByTagName(dimension === 'row' ? 'tr' : '*')]
         .filter(node => node instanceof HTMLElement && node.dataset[dataKey] !== undefined) as HTMLElement[];
-      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const reduced = reducedMotion();
+      const { duration, easing } = switchTiming('dur');
       let live = true;
       let moved = false;
       let to = from;
@@ -195,7 +197,7 @@ export function useTableReorder({ root, idsFor, commit, endAllowed }: {
           if (!entry) continue;
           const index = ids.indexOf(entry);
           const delta = (after[entry] ?? 0) - (before[entry] ?? 0);
-          node.style.transition = reduced ? 'none' : 'transform 240ms cubic-bezier(.2,.7,.2,1)';
+          node.style.transition = reduced ? 'none' : `transform ${duration}ms ${easing}`;
           node.style.transform = delta ? `translate${horizontal ? 'X' : 'Y'}(${delta}px)` : '';
         }
       }

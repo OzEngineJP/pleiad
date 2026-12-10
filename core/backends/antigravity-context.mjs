@@ -28,7 +28,7 @@
 //     → 下の TOOLS で明示する
 //   - カスタムエージェントは、`inheritCustomizations: true` でもワークスペースの AGENTS.md / GEMINI.md を
 //     読み込まない（既定のエージェントは読み込む）
-//     → そのファイルは Pleiad が探索して発言の前に足して渡す（core/backends/antigravity.mjs。issue #107）
+//     → そのファイルは Pleiad が探索して発言の前に足して渡す（core/backends/antigravity.mjs。issue #107。毎ターンではなく instructionsDue の回だけ）
 //   - agy 1.5.23 は MCP のツールを、説明と引数の定義（inputSchema の JSON）の大きさが小さい順に、全部のサーバーを
 //     合わせて約 57〜59 KB まで宣言し、残りは直接のツールにも遅延の一覧にも出さずに落とす（制限の有無によらない。
 //     サーバーを分けても枠は共有。2026-12-04 に gateway を偽装して実測）。外部 MCP が多いと、説明の長い pleiad_delegate（約 6 KB）や
@@ -122,6 +122,27 @@ export function relayMcpServers({ env = {}, contextEnabled = false, agentsEnable
 /** 制限した会話（ネイティブの Skills・MCP を止める）か。このときだけ agent 定義（--agent pleiad-context）を使う */
 export function agyRestricted(owners = {}) {
   return owners.skill === 'ply' || owners.mcp === 'ply';
+}
+
+/** 発言の前に足す指示を、最後に送ったターンから数えて何ターン目に送り直すか（長い会話で指示が薄れるのを防ぐ安全弁） */
+export const INSTRUCTIONS_RESEND_TURNS = 10;
+
+/**
+ * 発言の前に足す指示（作業場所の指示ファイル・Pleiad の指示・委譲の説明）を、このターンに足すか。hash はこのターンの指示のハッシュ（無ければ null）。
+ * state は同じ agy（entry）で最後に正常に終えたターンの記録 { sessionId, hash, since }（since は送らずに終えたターンの数）。
+ * 起こし直し・/compact の後の agy は entry ごと新しいので state が無い。足すのは、この agy・この会話でまだ送っていない・前に送ったものと違う・
+ * 送ってから INSTRUCTIONS_RESEND_TURNS ターン目のとき
+ */
+export function instructionsDue(state, { sessionId, hash }) {
+  if (!hash) return false;
+  if (!state || state.sessionId !== sessionId || state.hash !== hash) return true;
+  return state.since + 1 >= INSTRUCTIONS_RESEND_TURNS;
+}
+
+/** 正常に終えたターンの後の記録（sent はこのターンに足したか）。中断・失敗したターンでは呼ばない（次のターンは同じ判定をやり直す） */
+export function instructionsSettled(state, { sessionId, hash, sent }) {
+  if (sent || !hash) return { sessionId, hash: hash ?? null, since: 0 };
+  return { sessionId, hash, since: (state?.since ?? 0) + 1 };
 }
 
 /** システムプロンプトに足す本文（agent.md の本文と同じ組み立て。ACP の _meta.antigravity.systemPrompt.append に渡す） */

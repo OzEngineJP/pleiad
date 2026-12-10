@@ -29,6 +29,7 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 - `npm run test:e2e` は本物の LLM を呼ぶので、実サービスとの接続を確かめる変更でだけ流す。文書だけの変更は内容と `git diff --check` の確認でよい。
 - 試験・画面の確かめでつまずいたら、先に `docs/dev-verification.md`。
 
+- 画面の切り替え（出る・消える・開く・閉じる）は `web/motion.mjs` の口を通し、動きの値はトークンから読む。口の外の書き方と直書きを増やさない（`tests/lint-motion.mjs`。直し方は失敗の文言と `docs/design-system.md` §8「切り替えには動きを付ける」）。
 - 待ちは出来事（終わり・応答・状態の変化）で待つ。裸の `setTimeout` の数・`Date.now() + 数`・`sleep(数)`・再試行の数を増やさない（`tests/lint-magic-numbers.mjs`。残す期限・上限は名前を付けるか行末に `// wait: <何を守るか>`。止まったら失敗の文言に従う）。
 
 ## 画面の確かめ
