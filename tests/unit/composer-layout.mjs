@@ -125,19 +125,35 @@ export default async function (t) {
   t.ok('デスクトップ版のサイドバーリモート印・Plus の浮く窓のスタイルは無い',
     !/#sidebar > \.remote-badge/.test(css) && !/\.remote-pop\b/.test(css) && !/\.win-layer\b/.test(css));
   t.ok('簡易ブラウザーの行の輪は内側に描く（一覧のスクロールの箱の端で切れていた）', /\.cbrowse \.copt:focus-visible\{outline-offset:-2px\}/.test(css));
-  // ---- 700px 以下の浮かせた頭と丸い入力欄（承認済み 2026-12-09。見た目は temporary の前後の画像で確かめた）
+  // ---- 700px 以下の浮かせた頭と丸い入力欄（承認済み 2026-12-10。見た目は temporary の前後の画像で確かめる）
   const navCss = fs.readFileSync(new URL('../../web/conversation-nav.css', import.meta.url), 'utf8');
   const threadJs = fs.readFileSync(new URL('../../web/channels/thread.mjs', import.meta.url), 'utf8');
+  const feedJs = fs.readFileSync(new URL('../../web/channels/feed.mjs', import.meta.url), 'utf8');
+  const threadCss = fs.readFileSync(new URL('../../web/channels-thread.css', import.meta.url), 'utf8');
+  const feedCss = fs.readFileSync(new URL('../../web/channels-feed.css', import.meta.url), 'utf8');
   t.ok('浮かせた頭（≡・⋮・✕）は z-index:1 で、ログの中の札（コードの写し・最新へ・地図など）は .log-frame の isolation に閉じるので頭の下に潜らない',
     /@media \(max-width:700px\)\{\s*main > \.top,\.ch-thread \.th-top\{position:absolute;z-index:1;/.test(css)
       && /\n\.log-frame\{[^}]*position:relative;isolation:isolate/.test(navCss)
       && /<div class="log-frame" id="logFrame"/.test(html) && threadJs.includes("el('div', 'log-frame th-frame')"));
-  // 2026-12-09: 頭の階調（紙の色 → 透明）が帯として残り、本文が上端まで届かなかった。帯をやめ、ボタンだけを「最新へ」と同じ浮く面に載せる
+  // 2026-12-10: 頭には 64px・0.9 始まりのグラデーションを戻す。100% の平らな帯は置かず、小さな丸いボタンは影でなくグラデーションで浮かせる
   const mobileHead = css.match(/@media \(max-width:700px\)\{\s*main > \.top,\.ch-thread \.th-top\{[^}]*\}/)?.[0] ?? '';
-  t.ok('浮かせた頭は下地を敷かない（本文が上端まで届く）。≡・⋮・✕ は --surface-float の浮く面と影で、字の上でも読める',
-    /background:transparent/.test(mobileHead) && !/gradient/.test(mobileHead)
-      && /:is\(main > \.top,\.ch-thread \.th-top\) :is\(\.side-opener,\.more-btn,\.th-close\),\s*main > \.top \.title-sub:has\(> :not\(\[hidden\]\)\)\{background:var\(--surface-float\);box-shadow:0 8px 28px var\(--shadow\)/.test(css)
-      && /:is\(\.log-frame,main > \.top,\.th-top\)\{--surface-float:/.test(navCss));
+  t.ok('浮かせた頭は 64px・0.9 始まりの共通の薄れ方のグラデーション。≡・⋮・✕ は --surface-float の浮く面で、影は付けない',
+    /background:linear-gradient\(var\(--scrim-stops\)\)/.test(mobileHead) && !/background:transparent/.test(mobileHead)
+      && /:is\(main > \.top,\.ch-thread \.th-top\) :is\(\.side-opener,\.more-btn,\.th-close\),\s*main > \.top \.title-sub:has\(> :not\(\[hidden\]\)\)\{background:var\(--surface-float\);box-shadow:none/.test(css)
+      && /:is\(\.log-frame,main > \.top,\.th-top,\.composer\)\{--surface-float:/.test(navCss));
+  const tokenCss = fs.readFileSync(new URL('../../web/tokens.css', import.meta.url), 'utf8');
+  t.ok('グラデーションは共通の 2 つの変数（始まりの不透明度 0.9 と薄れ方）で、100% の平らな帯を持たない',
+    /--scrim-a:\.9/.test(tokenCss) && /--scrim-stops:color-mix/.test(tokenCss)
+      && /transparent 100%/.test(tokenCss) && !/--scrim-stops:[^;]*100% 100%/.test(tokenCss));
+  t.ok('チャット・スレッド・チャンネルの流れの入力欄は履歴に重ね、下のグラデーションは丸い入力欄の上端で切り替える',
+    /:is\(#composer,\.th-composer\)\{position:absolute;left:0;right:0;bottom:0;pointer-events:none;\s*background:linear-gradient\(to top,var\(--scrim-stops\)\) top\/100% var\(--composer-pill-top,0px\) no-repeat/.test(css)
+      && /linear-gradient\(var\(--scrim-solid\),var\(--scrim-solid\)\) bottom\/100% calc\(100% - var\(--composer-pill-top,0px\)\) no-repeat/.test(css)
+      && threadJs.includes('watchComposerOverlay({') && feedJs.includes('watchComposerOverlay({')
+      && /padding-bottom:calc\(12px \+ var\(--composer-h,0px\)\)/.test(threadCss) && /padding-bottom:calc\(12px \+ var\(--composer-h,0px\)\)/.test(feedCss));
+  t.ok('最新へと作業ボタンは浮く面の色を保ち、影は付けない',
+    /\.nav-latest\{[^}]*background:var\(--surface-float\);color:var\(--ink\);box-shadow:none/.test(navCss)
+      && /\.strip-chip\{[^}]*background:var\(--surface-float\);[^}]*box-shadow:none/.test(css)
+      && /\.bg-chip\{background:var\(--surface-float\)\}/.test(css));
   t.ok('丸のままの再開は 44px の箱に印だけ（言葉は右端の 2 つぶんの余白に収まらない）。名前は aria-label に残る',
     /\.cbox\[data-pill=closed\] > \.crow > \.resume\{width:var\(--hit\);height:var\(--hit\);padding:0/.test(css)
       && /\.cbox\[data-pill=closed\] > \.crow > \.resume span\{display:none\}/.test(css)

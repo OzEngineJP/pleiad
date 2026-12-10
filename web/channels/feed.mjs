@@ -16,6 +16,7 @@ import { fillPost, dayText, authorInfo, wireAttachmentZoom, vanishedTurnPost, pa
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
+import { watchComposerOverlay } from '../composer/overlay.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { feedDraftKey } from './ch-attach-model.mjs';
@@ -269,6 +270,8 @@ export function createFeed(host) {
   // ---------------------------------------------------------------- 投稿の列
   const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
   const toBottom = () => { log.scrollTop = log.scrollHeight; jump.hidden = true; };
+  // 入力欄は流れの下端に重ねる。高さを --composer-h に入れて、末尾の余白と「新しい投稿」をチャット・スレッドと同じ規則で上げる
+  watchComposerOverlay({ frame: root, composer: composer.el, pill: composer.composer.els.cbox, log, atBottom: nearBottom });
 
   function paintAll() {
     const running = dmActivity();

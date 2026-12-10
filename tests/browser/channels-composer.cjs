@@ -172,6 +172,37 @@ async page => {
   check(reply.threadId === first.id && reply.attachments?.length === 1, 'the thread reply stores its attachment');
   check(await page.evaluate(() => document.getElementById('chFeedComposerInput').value).then((v) => v.includes('下書きのテキスト')), 'the feed draft is untouched by the thread');
 
+  // ---- 入力欄は本文に重なる（承認済み 2026-12-10）: 帯は 0、末尾の余白は入力欄の高さ、空いた所は本文へ届く
+  const overlayOf = async ({ composer, box, log, frame }) => await page.evaluate(({ composer, box, log, frame }) => {
+    const q = (s) => document.querySelector(s);
+    const c = q(composer), b = q(box), l = q(log), f = q(frame);
+    const cs = getComputedStyle(c), ls = getComputedStyle(l);
+    const r = c.getBoundingClientRect(), br = b.getBoundingClientRect();
+    const x = Math.max(8, Math.floor(br.left - 10));
+    const y = Math.floor(br.top) - 1;
+    const hit = document.elementFromPoint(x, y);
+    return {
+      absolute: cs.position === 'absolute', through: cs.pointerEvents === 'none', gradient: cs.backgroundImage.includes('linear-gradient'),
+      h: Math.ceil(c.offsetHeight), varH: parseFloat(getComputedStyle(f).getPropertyValue('--composer-h')),
+      pad: parseFloat(ls.paddingBottom), hitInsideLog: Boolean(hit && l.contains(hit)), x, y, hit: hit && (hit.id || hit.className || hit.tagName),
+      pillTop: parseFloat(getComputedStyle(c).getPropertyValue('--composer-pill-top')), pillOffset: Math.ceil(br.top - r.top),
+    };
+  }, { composer, box, log, frame });
+  const threadOverlay = await overlayOf({ composer: '#thComposer', box: '#thCbox', log: '#chThread .th-log', frame: '#chThread .th-frame' });
+  check(threadOverlay.absolute && threadOverlay.through && threadOverlay.gradient, 'the thread composer overlays the history with the shared scrim');
+  check(Math.abs(threadOverlay.varH - threadOverlay.h) <= 1 && Math.abs(threadOverlay.pad - (threadOverlay.h + 12)) <= 2, 'the thread log bottom padding follows the composer height');
+  check(Math.abs(threadOverlay.pillTop - threadOverlay.pillOffset) <= 1, 'the thread scrim starts at the pill input top');
+  check(threadOverlay.hitInsideLog, 'the empty overlay area of the thread reaches the history');
+  await show(ch.id);
+  await page.waitForFunction((n) => !document.querySelector('#chFeed .ch-loading') && document.getElementById('channelsPageTitle').textContent === `#${n}`, 'attach' + suffix);
+  const feedOverlay = await overlayOf({ composer: '#chFeedComposer', box: '#chFeedCbox', log: '#chFeed .ch-log', frame: '#chFeed' });
+  check(feedOverlay.absolute && feedOverlay.through && feedOverlay.gradient, 'the feed composer overlays the history with the shared scrim');
+  check(Math.abs(feedOverlay.varH - feedOverlay.h) <= 1 && Math.abs(feedOverlay.pad - (feedOverlay.h + 12)) <= 2, 'the feed log bottom padding follows the composer height');
+  check(Math.abs(feedOverlay.pillTop - feedOverlay.pillOffset) <= 1, 'the feed scrim starts at the pill input top');
+  check(feedOverlay.hitInsideLog, 'the empty overlay area of the feed reaches the history');
+  await show(ch.id, first.id);
+  await page.locator('#thPrompt').waitFor();
+
   // ---- 送っている途中の添付があるうちは送らない（欠けた添付を前提に bot が動き出さないように）。届いたら送れる
   await page.evaluate(() => { window.__stall = true; });
   await page.locator('#thPrompt').click();

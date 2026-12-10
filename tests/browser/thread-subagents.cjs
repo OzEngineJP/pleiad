@@ -97,6 +97,13 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   // 帯の右端には ToDo の札なども並ぶので、右端そのものではなく「入力欄の幅の中で、入力欄の上」を見る
   const aligned = ({ chip, box, width }) => chip.bottom <= box.top && chip.right <= box.right + 1 && chip.left >= box.left && box.right <= width;
   check(aligned(await position()), 'the subagent chip sits above the text box inside its width');
+  const chipPaint = await page.evaluate(() => {
+    const chip = document.querySelector('#thWorkEntryButton');
+    const strip = chip?.closest('.composer-strip');
+    const cs = getComputedStyle(chip); const ss = strip && getComputedStyle(strip);
+    return { chipShadow: cs.boxShadow, chipColor: cs.color, stripBg: ss?.backgroundColor, stripShadow: ss?.boxShadow };
+  });
+  check(chipPaint.chipShadow === 'none' && chipPaint.stripShadow === 'none' && chipPaint.stripBg === 'rgba(0, 0, 0, 0)', 'the work chip keeps the floating color with no shadow and the strip has no band');
   const threadUnread = async (id) => (await rpc('channels.threads', { channelId: ch.id })).threads.find((row) => row.threadId === id)?.unread;
   await until(async () => (await threadUnread(A.id)) === false, 'opened thread is read');
   check(await threadUnread(B.id) === true, 'the feed and newer thread leave the older thread unread');
