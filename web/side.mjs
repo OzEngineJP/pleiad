@@ -220,6 +220,8 @@ function loadPrefs(workspaceId = null) {
     sort: p.sort === "recent" ? "recent" : "relevance",
     // 前の版の "home"（チャット見出しの畳み）と chMore・statusMore は読まない。次の保存で消える
     chCollapsed: new Set((Array.isArray(p.chCollapsed) ? p.chCollapsed : []).filter((k) => k !== "home")),
+    // チャンネルの名前を 2 行で切らずに全部出す（端末ごと）
+    fullNames: p.fullNames === true,
   };
 }
 
@@ -292,6 +294,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
   let statusWorkspace = currentWorkspaceId();
   const prefs = loadPrefs(statusWorkspace);
+  let fullNames = prefs.fullNames;              // チャンネルの名前を 2 行で切らずに全部出す（channels-side.css の #groups.full-names）
+  root.classList.toggle("full-names", fullNames);
   let frame = null;
   let wait = null;
   const openRow = (id, jump, hostId = null) => {
@@ -340,6 +344,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const addTo = (parent, ...nodes) => plan.add(parent, ...nodes);
   const deferred = (key, size, create, item) => plan.leaf(key, size, create, item);
   const rowPart = (tag, className, ...children) => ({ tag, className, children });
+  /** 2 行で切れる名前。切れても全文はツールチップで読める */
+  const namePart = (className, label) => ({ ...rowPart("span", className, label), title: label });
   const rowMenuPart = (label, open) => ({
     menu: label,
     title: t("sidebar.menuKey", { label }),
@@ -472,6 +478,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         sort: sortMode,
         collapsed: inPersonal ? [...collapsed] : personal.collapsed,
         chCollapsed: [...chCollapsed],
+        ...(fullNames ? { fullNames: true } : {}),
         // 消えたセッションの id は溜めない（一覧を受け取る前は間引かない）
         expanded: last.sessions.length ? [...expanded].filter((id) => last.sessions.some((s) => s.id === id)) : [...expanded],
       }, statusWorkspace, { status: filter.status, collapsed: [...collapsed] });
@@ -776,7 +783,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const activityMark = activityMarkNode(markState);
     if (activityMark) glyph.append(activityMark);
     const title = titleOf(s) || t("session.untitled");
-    const text = rowPart("span", "row-t", title);
+    const text = placement ? namePart("row-t", title) : rowPart("span", "row-t", title);
     const when = el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified));
     const folderLabel = placement && s.cwd ? (s.workFolders
       ? t("sidebar.workFolders", { count: s.workFolders.length }) : shortDir(s.worktree?.origin ?? s.cwd)) : "";
@@ -952,6 +959,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const node = el('div', `grp-head channel-thread-face ${cls}`);
       treeItem(node, id, isChannel ? level : level + 1, { expanded: toggle ? !closed : undefined, open, expand: toggle, menu });
       const title = el('span', isChannel ? 'grp-name chsec-name' : 'grp-name', label);
+      title.title = label;
       // ホスト名は CSS の ::after（data-host）で添える。狭い画面では 2 行目へ回す。
       // 読み上げには aria-label で入れる（::after の字は textContent に無いため。U-4-3）
       if (host) {
@@ -1751,6 +1759,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (filter.period) out.push({ kind: "period", values: [String(filter.period)] });
     if (filter.origin) out.push({ kind: "origin", values: [filter.origin] });
     if (hostFilter() != null) out.push({ kind: "host", values: [hostFilter()] });
+    if (fullNames) out.push({ kind: "display", values: ["fullNames"] });
     if (searchBox.value.trim()) {
       if (scope.speaker !== "any") out.push({ kind: "speaker", values: [scope.speaker] });
       const include = [...(scope.delegated ? ["delegated"] : []), ...(scope.tools ? ["tools"] : [])];
@@ -1766,6 +1775,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     filter.period = 0;
     filter.origin = null;
     filter.host = null;             // 条件に host が無ければ「すべて」（ほかの絞り込みを変えても、選んだ値は次の条件で戻る）
+    fullNames = false;
     // 語が空のときは、語にだけ効く条件（話者・含む）は出てこない。消さずに前の値を残す
     if (searchBox.value.trim()) {
       scope.speaker = "any";
@@ -1784,7 +1794,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         scope.delegated = condition.values.includes("delegated");
         scope.tools = condition.values.includes("tools");
       }
+      else if (condition.kind === "display") fullNames = condition.values.includes("fullNames");
     }
+    root.classList.toggle("full-names", fullNames);
     save();
     render();
   }
@@ -1794,7 +1806,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function filterKinds() {
     const cache = filterKindsCache;
     const hosts = hostsNow();
-    if (cache && cache.sessions === last.sessions && cache.threads === last.threads && cache.statuses === last.statuses
+    if (cache && cache.face === face && cache.sessions === last.sessions && cache.threads === last.threads && cache.statuses === last.statuses
       && cache.labels === last.backendLabels && cache.hosts === hosts && cache.host === filter.host && cache.origin === filter.origin
       && cache.desktop === Boolean(globalThis.plyDesktop) && cache.lang === lang) return cache.value;
     const dirs = new Map();
@@ -1825,8 +1837,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         { value: "delegated", label: t("sidebar.filter.includeDelegated") },
         { value: "tools", label: t("sidebar.filter.includeTools") },
       ] },
+      // 2 行で切れるチャンネル・フォルダー・スレッドの名前を全部出す。bot の面だけ
+      ...(face === "channels" ? [{ id: "display", label: t("sidebar.filter.display"), options: [
+        { value: "fullNames", label: t("sidebar.filter.fullNames") },
+      ] }] : []),
     ];
-    filterKindsCache = { sessions: last.sessions, threads: last.threads, statuses: last.statuses, labels: last.backendLabels,
+    filterKindsCache = { face, sessions: last.sessions, threads: last.threads, statuses: last.statuses, labels: last.backendLabels,
       hosts, host: filter.host, origin: filter.origin, desktop: Boolean(globalThis.plyDesktop), lang, value };
     return value;
   }

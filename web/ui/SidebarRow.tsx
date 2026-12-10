@@ -5,6 +5,7 @@ import { BRANCH_CIRCLES, BRANCH_PATH } from '../icons.mjs';
 export type RowPart = HTMLElement | SVGElement | {
   tag: 'div' | 'span';
   className: string;
+  title?: string;
   children: (RowPart | string)[];
 } | {
   menu: string;
@@ -53,7 +54,7 @@ function renderPart(part: RowPart | string, index: number): ReactNode {
     </svg>
   </Button>;
   const Tag = part.tag;
-  return <Tag key={index} className={part.className}>{part.children.map(renderPart)}</Tag>;
+  return <Tag key={index} className={part.className} title={part.title}>{part.children.map(renderPart)}</Tag>;
 }
 
 export const SidebarRow = memo(function SidebarRow({ parts }: { parts: RowPart[] }) {

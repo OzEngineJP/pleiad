@@ -514,6 +514,25 @@ export default async function (t) {
         && (await call(HUMAN, 'channels.update', { channelId: made.id, memo: '人が書いた決まり' })).ok === true
         && (await call(agent('s_chat'), 'channels.update', { channelId: made.id, memo: '' })).ok === true && asked.length === memoMark);
 
+      // 通知（notify）: 人はどちらの向きも承認なし。AI が切る（静かな向き）のだけ承認。入れる向き・同じ値は承認なし
+      const notifyMark = asked.length;
+      t.ok('notify: 既定（未設定）は通知する扱い。人が切る・入れるのは承認なし', (await reviewChannels.get({ channelId: made.id })).notify === undefined
+        && (await call(HUMAN, 'channels.update', { channelId: made.id, notify: false })).ok === true && (await reviewChannels.get({ channelId: made.id })).notify === false
+        && (await call(HUMAN, 'channels.update', { channelId: made.id, notify: true })).ok === true && (await reviewChannels.get({ channelId: made.id })).notify === true && asked.length === notifyMark);
+      const notifyAsk = await call(agent('s_chat'), 'channels.update', { channelId: made.id, notify: false });
+      t.ok('notify: AI が通知を切るのは承認（notify の before・after の行）。許可前は変わらない', notifyAsk.pending === true && asked.length === notifyMark + 1
+        && asked.at(-1).change.rows.some((r) => r.path === 'notify' && r.before === true && r.after === false) && (await reviewChannels.get({ channelId: made.id })).notify === true);
+      await asked.at(-1).proceed();
+      t.ok('notify: 許可されたら切れる。切れたままの false・入れる向き（true）は AI でも承認なし', (await reviewChannels.get({ channelId: made.id })).notify === false
+        && (await call(agent('s_chat'), 'channels.update', { channelId: made.id, notify: false })).ok === true && asked.length === notifyMark + 1
+        && (await call(agent('s_chat'), 'channels.update', { channelId: made.id, notify: true })).ok === true && asked.length === notifyMark + 1
+        && (await reviewChannels.get({ channelId: made.id })).notify === true);
+      const badNotify = await call(HUMAN, 'channels.update', { channelId: made.id, notify: 'off' });
+      t.ok('notify: 真偽値でなければ INVALID', badNotify.ok === false && badNotify.code === 'INVALID', JSON.stringify(badNotify));
+      let serviceRefused = false;
+      try { await reviewChannels.update({ channelId: made.id, notify: 0 }, { kind: 'human' }); } catch { serviceRefused = true; }
+      t.ok('notify: サービスも真偽値でなければ断る', serviceRefused && (await reviewChannels.get({ channelId: made.id })).notify === true);
+
       // bot 専用の使用量の仕組み（予算）は無い。channels.get は予算も今日の使用も返さず、update に渡すと知らない引数として INVALID（承認も求めず、何も変えない）
       const noBudget = await reviewChannels.get({ channelId: made.id });
       t.ok('予算は無い: channels.get は budget も spentToday も返さない', noBudget.budget === undefined && noBudget.spentToday === undefined, JSON.stringify(noBudget));

@@ -3841,7 +3841,9 @@
       "host": "Host",
       "allHosts": "All hosts",
       "thisPc": "This PC",
-      "hostCreate": "Create in {{host}}"
+      "hostCreate": "Create in {{host}}",
+      "display": "Display",
+      "fullNames": "Show long names in full"
     },
     "emoji": {
       "title": "Icon for \"{{status}}\"",
