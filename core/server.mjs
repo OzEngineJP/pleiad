@@ -8753,6 +8753,18 @@ const opsSessionWork = {
   },
   // 会話のサブエージェントの一覧（生んだ委譲ツールの id と、分かれば状態・依頼の最初の行）。
   // description は、ターンの外に出た子（委譲した子の会話の孫）を一覧に残す画面が、見出しにする
+  // 作業の一覧の 1 ページに出す親の子の行。行に出すもの（見出し・状態・origin）だけを、offset 件目から rows 件まで読む。
+  // 見出しは subagentHeading（最初の 5 件の発言の最初の行）。その範囲の外の子は読まず、数（total）だけ返す
+  subagentPage: async (sessionId, rows, offset = 0) => {
+    const backend = await resolveBackendForSession(sessionId);
+    if (!backend?.listSubagents) return { total: 0, children: [] };
+    const ids = await backend.listSubagents(sessionId).catch(() => []);
+    const children = await Promise.all(ids.slice(offset, offset + rows).map(async (id) => ({ agentId: id,
+      origin: backend.getSubagentOrigin ? await backend.getSubagentOrigin(sessionId, id).catch(() => null) : null,
+      description: await subagentHeading(backend, sessionId, id),
+      ...(await subagentStateOf(backend, sessionId, id)) })));
+    return { total: ids.length, children };
+  },
   subagents: async (sessionId) => {
     const backend = await resolveBackendForSession(sessionId);
     if (!backend?.listSubagents) return [];

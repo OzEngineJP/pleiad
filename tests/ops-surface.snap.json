@@ -5259,6 +5259,21 @@
       "input": "f964bf5419f3"
     },
     {
+      "id": "sessions.subagentPage",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "cd3cd182969f"
+    },
+    {
       "id": "sessions.subagents",
       "risk": "read",
       "riskOf": false,
