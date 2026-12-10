@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from 'react';
 import { isComposingKey } from '../../keyboard.mjs';
+import { onWorkspaceSwitch, workspaceSwitchSnapshot } from '../../workspace-switch-gate.mjs';
 import { Button } from '../components/Button';
 import { Popover } from '../components/Popover';
 import { ConfirmDialog } from '../patterns/ConfirmDialog';
@@ -9,6 +10,9 @@ import type { FrameState, Translate } from './types';
 
 /** ワークスペースの名前の長さの上限（Plus が受ける上限と同じ） */
 const nameLimit = 100;
+
+/** 揃ったときにアイコンから散る粒の並び（角度は web/workspace-switch.css が --i から決める） */
+const burst = [0, 1, 2, 3, 4, 5];
 
 /** 答えが無い間だけ、確かめ直す間隔（ミリ秒。最後の値を繰り返す）。答えが来たら止まる */
 const retryDelays = [3_000, 10_000, 30_000];
@@ -85,9 +89,13 @@ function Switcher({ switcher, translate: t, notify, plusSections, onExternal }: 
   // 選ぶとメニューは閉じるので、切り替えられなかったことは短い知らせで伝える（失敗が変わったときだけ。言葉の関数が変わっても出し直さない）
   useEffect(() => { if (state.failed) notify?.(t('app.frame.switchWorkspaceFailed')); }, [state.failed]);
 
+  // 切り替えの途中は、押した次のコマから行き先の頭文字にして、弧が回る。揃ったら弾んで粒が散り、失敗したら元に戻って小さく揺れる
+  const sw = useSyncExternalStore(onWorkspaceSwitch, workspaceSwitchSnapshot);
   const current = state.items.find(item => item.id === state.current);
   if (state.status !== 'ready' || !current) return null;
   const account = state.displayName || state.email || '';
+  const going = sw.phase === 'asking' || sw.phase === 'loading' ? state.items.find(item => item.id === sw.to) : undefined;
+  const mark = going ?? current;
   const shown = nameOf(current, account);
   const close = () => setTrigger(null);
   // 矢印・Home・End で行を順に回る（共通の Menu と同じ）。並びは描いた順
@@ -143,9 +151,15 @@ function Switcher({ switcher, translate: t, notify, plusSections, onExternal }: 
 
   return <>
     <Button className="side-pm workspace-trigger" aria-haspopup="menu" aria-expanded={trigger !== null}
-      aria-label={t('app.frame.switchWorkspace', { name: shown })} title={shown}
+      aria-label={t('app.frame.switchWorkspace', { name: shown })} title={shown} data-switch={sw.phase === 'idle' ? undefined : sw.phase}
       onClick={event => setTrigger(event.currentTarget)}>
-      {initialOf(current, account) || '?'}
+      {initialOf(mark, account) || '?'}
+      {(sw.phase === 'asking' || sw.phase === 'loading' || sw.phase === 'closing') && <svg className="workspace-ring" viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="21" />
+      </svg>}
+      {sw.phase === 'closing' && <span className="workspace-burst" aria-hidden="true">
+        {burst.map(index => <i key={index} style={{ '--i': index } as CSSProperties} />)}
+      </span>}
     </Button>
     {trigger && <Popover role="menu" className="pop menu workspace-menu" label={t('app.frame.workspace')}
       anchor={{ x: 0, y: 0, beside: trigger }} opener={trigger} onClose={close} initialFocus={checked} focusOnOpen onKeyDown={keys}>

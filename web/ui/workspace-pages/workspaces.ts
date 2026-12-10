@@ -1,4 +1,5 @@
 import { validDisplayName } from '../../plus-profile.mjs';
+import { beginWorkspaceSwitch, failWorkspaceSwitch, workspaceSwitchAnswered } from '../../workspace-switch-gate.mjs';
 import type { WorkspaceTransport } from '../data/workspace-http';
 
 export type WorkspaceGroup = 'personal' | 'organization' | 'shared';
@@ -166,6 +167,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     const items = made && !state.items.some(item => item.id === current) ? [...state.items, { ...made, id: current }] : state.items;
     set({ current, items });
     advance();
+    workspaceSwitchAnswered();
     announceSwitch(current, lastSessionId, switchId);
     await pending; // a read started before the switch answers the old list
     void refresh();
@@ -178,6 +180,8 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     const mine = chosen += 1;
     asked = id;
     set({ failed: false });
+    // 押した次のコマから、前のワークスペースの画面を行き先の帯に替える（web/workspace-switch-gate.mjs）。失敗したら元の画面に戻す
+    beginWorkspaceSwitch(id);
     try {
       const answer = await transport.requestWorkspace('selectWorkspace', { id }) as Switched;
       if (mine !== chosen) return; // chosen again meanwhile: the later choice decides what shows, and an older answer is dropped
@@ -186,6 +190,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
     } catch {
       if (mine !== chosen) return;
       asked = undefined;
+      failWorkspaceSwitch();
       set({ failed: true });
     }
   }

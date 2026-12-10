@@ -9,6 +9,7 @@ import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
 import { renderAssistantMarkdown } from '../render.mjs';
 import { enteringWorkspace } from '../current-workspace.mjs';
+import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 // bot・Channels・ルーティンの画面の入口（docs/specs/host.md「画面の口」）。
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
 // 下の「部品の一覧」へ 1 か所ずつ足す（client.mjs には触らない）。
@@ -376,12 +377,18 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       if (switchId <= lastSwitchId) return;
       lastSwitchId = switchId;
     }
-    closeWorkspaceViews();
-    const routinesReloaded = sidebar.forgetWorkspace?.();
-    // 通知などから別のワークスペースのチャンネル・スレッドを開くための切り替え（web/current-workspace.mjs の enterWorkspace）なら、
-    // 一番上は開かない。開いた先は、切り替えの後に呼んだ側が開く（ここで開くと、その後の開いた先と取り合う）
-    if (!enteringWorkspace(event?.detail?.workspaceId)) await openWorkspaceTop();
-    await routinesReloaded;
+    // 一覧・ルーティン・開き直しが終わるまで、前のワークスペースの画面を帯で覆っておく（web/workspace-switch-gate.mjs）
+    const release = holdWorkspaceSwitch('channels', event?.detail?.workspaceId);
+    try {
+      closeWorkspaceViews();
+      const routinesReloaded = sidebar.forgetWorkspace?.();
+      // 通知などから別のワークスペースのチャンネル・スレッドを開くための切り替え（web/current-workspace.mjs の enterWorkspace）なら、
+      // 一番上は開かない。開いた先は、切り替えの後に呼んだ側が開く（ここで開くと、その後の開いた先と取り合う）
+      if (!enteringWorkspace(event?.detail?.workspaceId)) await openWorkspaceTop();
+      await routinesReloaded;
+    } finally {
+      release();
+    }
   }, { signal });
   // 再読み込みで最初に開いた場所（覚えていた場所・URL）が、今のワークスペースのものでなければ閉じて一番上を開く。
   // 開いた後に確かめる（確かめる間の文言は出さない）。人がほかへ動いていれば何もしない

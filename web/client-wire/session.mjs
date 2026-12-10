@@ -13,6 +13,7 @@ import { createAgentAuthentication, createConnectionChoices } from '../agent-con
 import { createComposerUsage } from '../ui/data/client-settings.mjs';
 import { reopenAfterWorkspaceSwitch } from '../workspace-switch.mjs';
 import { currentWorkspaceId, currentWorkspaceReady } from '../current-workspace.mjs';
+import { holdWorkspaceSwitch } from '../workspace-switch-gate.mjs';
 import { app } from '../client-app.mjs';
 
 /** 口が connecting のままのとき、検索を待つ長さ（sessions.search の打ち切り 10 秒に合わせる） */
@@ -258,6 +259,8 @@ export function wireSession() {
       lastWorkspaceSwitchId = switchId;
     }
     const mine = ++workspaceSwitchRun;
+    // 読み直しと開き直しが終わるまで、前のワークスペースの画面を帯で覆っておく（web/workspace-switch-gate.mjs）。次の切り替えに替わったら外す
+    const release = holdWorkspaceSwitch('chat', event.detail?.workspaceId);
     void (async () => {
       await app.clientSessionList.refresh();
       if (mine !== workspaceSwitchRun) return;
@@ -273,7 +276,7 @@ export function wireSession() {
       } else {
         await app.startNew({ keepDrawer: true, lazy: true });
       }
-    })().catch(() => {});
+    })().catch(() => {}).finally(release);
   });
 }
 /** 会話の書き込み（新しい会話の作成・分岐の移り）が終わるまで待つ。stale が true になったら（次の切り替えが来た）待つのをやめる */
