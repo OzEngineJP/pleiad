@@ -7,6 +7,7 @@ import { createMainControls } from '../../web/composer/main-controls.mjs';
 import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 
 export const name = 'agent-accounts-ui';
 export const title = 'Account request cache, composer account policy and client synchronization keep stale responses apart (the panel itself: tests/browser/react-agent-accounts.test.tsx)';
@@ -100,7 +101,27 @@ export default async function test(t) {
         loadAccounts: backend => { const response = deferred(); accountReads.push({ backend, ...response }); return response.promise; },
         compatEndpoints: { load: async () => [] },
       };
-      const controls = createMainControls(ports);
+      // 組織のワークスペースを選んだまま（前の suite が残した状態と同じ）、transport の無い ports で作っても落ちない。
+      // 入力欄のゲートが手元のサーバーへ問い合わせ、transport が無くても reject を外へ漏らさない（漏れると unhandled rejection で worker ごと落ちる）
+      const workspaceState = { status: 'ready', current: 'org-1', items: [{ id: 'personal', kind: 'personal' }, { id: 'org-1', kind: 'organization' }] };
+      const workspaceListeners = new Set();
+      const unwatchWorkspace = watchCurrentWorkspace({ getState: () => workspaceState, subscribe: fn => { workspaceListeners.add(fn); return () => workspaceListeners.delete(fn); } });
+      const leaked = [];
+      const onRejection = error => leaked.push(String(error?.message ?? error));
+      process.on('unhandledRejection', onRejection);
+      let controls;
+      try {
+        controls = createMainControls(ports);
+        await tick(); await tick();
+      } finally {
+        process.off('unhandledRejection', onRejection);
+        // ほかの suite と、この後の判定のために個人へ戻す（このモジュールは画面全体で 1 つの状態を持つ）
+        workspaceState.current = 'personal';
+        for (const fn of [...workspaceListeners]) fn();
+        unwatchWorkspace();
+      }
+      assert.deepEqual(leaked, []);
+      check('composer controls built while an organization workspace is selected and no transport exists do not leak a rejection');
       controls.mountControls();
       const old = controls.syncTopbar(); await tick();
       assert.equal(accountReads.length, 1);

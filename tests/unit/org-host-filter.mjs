@@ -118,17 +118,30 @@ export default async function (t) {
       subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     };
     const unwatch = watchCurrentWorkspace(store);
-    let desktop = true;
-    const gate = createWorkspaceHostGate({ request: () => new Promise(() => {}), enabled: () => desktop, onChange: () => {}, target: null });
-    t.ok('選択が読めるまでは、組織かもしれないので作成を遅らせる', gate.active === true);
-    status = 'ready';
-    for (const fn of [...listeners]) fn();
-    t.ok('個人のワークスペースでは作成を遅らせない', gate.active === false);
-    selected = 'org-1';
-    for (const fn of [...listeners]) fn();
-    t.ok('組織では、ホストの答えが届く前から作成を遅らせる', gate.active === true && gate.value === null);
-    desktop = false;
-    t.ok('ブラウザー版（土台がクラウド）では今のまま', gate.active === false);
-    unwatch();
+    try {
+      let desktop = true;
+      const gate = createWorkspaceHostGate({ request: () => new Promise(() => {}), enabled: () => desktop, onChange: () => {}, target: null });
+      t.ok('選択が読めるまでは、組織かもしれないので作成を遅らせる', gate.active === true);
+      status = 'ready';
+      for (const fn of [...listeners]) fn();
+      t.ok('個人のワークスペースでは作成を遅らせない', gate.active === false);
+      selected = 'org-1';
+      for (const fn of [...listeners]) fn();
+      t.ok('組織では、ホストの答えが届く前から作成を遅らせる', gate.active === true && gate.value === null);
+      desktop = false;
+      t.ok('ブラウザー版（土台がクラウド）では今のまま', gate.active === false);
+
+      // 問い合わせが同期で投げても（transport がまだ無い等）、load は reject せず、絞らない（null）
+      let changed = 0;
+      const throwing = createWorkspaceHostGate({ request: () => { throw new TypeError('no transport'); }, enabled: () => true, onChange: () => { changed++; }, target: null });
+      const settled = await throwing.load().then(() => 'resolved', (error) => `rejected: ${error?.message}`);
+      t.ok('問い合わせが同期で投げても load は reject せず、ホストを絞らない', settled === 'resolved' && throwing.value === null && changed === 1, JSON.stringify({ settled, changed }));
+    } finally {
+      // このモジュールは画面全体で 1 つの状態を持つ。組織を選んだまま残すと、同じ worker の後の suite が組織の扱いになる。個人に戻しておく
+      status = 'ready';
+      selected = 'personal';
+      for (const fn of [...listeners]) fn();
+      unwatch();
+    }
   }
 }
