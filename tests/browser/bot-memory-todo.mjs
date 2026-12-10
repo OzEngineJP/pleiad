@@ -255,6 +255,24 @@ try {
     await panel.waitFor({ state: 'hidden' });
     console.log(`${suffix}: 記憶の開閉、予約、会話と bot のタブを確認`);
   }
+
+  // アーカイブの段の行は、人が本文だけを直しても段が変わらない（使い道を変えていないので段を送らない）。
+  await call('memory.write', { layer: botId, kind: 'note', use: 'fact', tier: 'archive', text: 'アーカイブに置いた古い手順メモ' });
+  const archivedOf = async () => (await call('memory.list', { layer: botId })).find(row => row.text.startsWith('アーカイブに置いた古い手順メモ'));
+  assert.equal((await archivedOf()).tier, 'archive');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(base + `bot/${botId}`);
+  await memory.locator('[data-folder=idle]').waitFor();
+  await memory.locator('[data-folder=idle]').press('Space');
+  await memory.getByText('アーカイブに置いた古い手順メモ', { exact: true }).click();
+  const archivedRow = memory.locator(`.mem[data-id="${(await archivedOf()).id}"]`);
+  await archivedRow.locator('[data-act=edit]').click();
+  await archivedRow.locator('input.memedit').fill('アーカイブに置いた古い手順メモ（直した）');
+  await archivedRow.getByRole('button', { name: '保存', exact: true }).click();
+  await memory.getByText('アーカイブに置いた古い手順メモ（直した）', { exact: true }).waitFor();
+  const edited = (await call('memory.list', { layer: botId })).find(row => row.text === 'アーカイブに置いた古い手順メモ（直した）');
+  assert.equal(edited?.tier, 'archive');
+  console.log('アーカイブの行の本文だけを直しても、段はアーカイブのまま');
 } finally {
   try {
     await browser?.close();

@@ -171,7 +171,6 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .mem .memtier,.mem .memws{background:var(--surface-1);color:var(--ink);border-radius:var(--r-s);padding:3px 8px;font:400 var(--fs-xs)/1.55 var(--font);outline:none}
 .mem .memws[hidden],.mem .memexp[hidden]{display:none}
 .mem .memws{flex:1;min-width:140px}
-.mem .memws[hidden]{display:none}
 .mem .memtier:focus-visible,.mem .memws:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
 
 
