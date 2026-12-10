@@ -29,6 +29,19 @@ export default async function (t) {
   t.ok('未読の完了・中断した会話は、先頭の外でも入る（読んだものは入らない）',
     JSON.stringify(got) === JSON.stringify(['s0', 's1', 's2', 's150', 's152', 's153']), got.join());
 
+  // 親が一覧にある委譲された子は脇の一覧に出ない（web/sidebar-rows.mjs の listed）ので、未読・中断でも入れない。
+  // 実データ（9,202 件）では未読 7,610 のうち 7,213 がこの子で、入れると小さい一覧が 7,975 件になっていた
+  const hiddenKids = make(200, {
+    s140: { completedAt: 10 },
+    s150: { completedAt: 10, delegation: { parentSessionId: 's140' } },
+    s151: { interrupted: true, delegation: { parentSessionId: 's140' } },
+    s152: { completedAt: 10, delegation: { parentSessionId: 'gone', remote: false } },
+    s153: { completedAt: 10, delegation: { parentSessionId: 's140', remote: true } },
+  });
+  const gotKids = ids(windowRows(hiddenKids, { size: 3 }));
+  t.ok('親が一覧にある委譲された子は、未読・中断でも入れない（親が無い子・端末の AI から任された子は入る）',
+    JSON.stringify(gotKids) === JSON.stringify(['s0', 's1', 's2', 's140', 's152', 's153']), gotKids.join());
+
   const kept = ids(windowRows(all, { size: 3, keep: ['s100', 'nope', 7] }));
   t.ok('keep の会話は先頭の外でも入る・無い id と文字でないものは無視する', JSON.stringify(kept) === JSON.stringify(['s0', 's1', 's2', 's100']), kept.join());
 
