@@ -139,7 +139,7 @@ import { secretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
-import { createPlusModelConnection } from './plus/model-connection.mjs';
+import { createPlusModelConnection, PLUS_FALLBACK_MODEL_IDS } from './plus/model-connection.mjs';
 import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
 import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
@@ -971,7 +971,7 @@ let pleiadAgentPlus = null;
 const apiKeys = createApiKeys({
   dataDir: store.dataDir, secrets: apiKeySecrets, legacy: { compat: compatSecrets, voice: voiceSecrets }, endpoints: () => compatEndpoints,
   // 仮想のキー「Pleiad Plus」。plusConfig・plusSession は下で作るので遅れて結ぶ
-  plus: { apiBase: () => plusConfig.apiBase, session: () => plusSession, model: () => pleiadAgentPlus },
+  plus: { apiBase: () => plusConfig.apiBase, session: () => plusSession, model: () => pleiadAgentPlus, version: () => APP_VERSION },
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   onChange: change => apiKeysChanged(change),
 });
@@ -2411,10 +2411,15 @@ routing: () => routingSettingsCache.enabled });
 // 設定は prefs.json の delegationRouting（未設定の項目は既定値）。自動選択に使うキーは設定 › API キー（core/api-keys.mjs）で選んだもの
 // （uses の judge:routing。判定のモデルは OpenRouter でキーは 1 つ）で、画面へは hasKey と選んだキーの id（keyRef）だけ返す。選ぶまでは何も送らない
 // 前の版の判定の項目（judgeByKind・escalateToQwen・escalateToCerebras）とクリエイティブの段（tv）は読むときに今の形へ直し、次に保存するときに書き直す
+const managedDefaultCandidates = PLUS_FALLBACK_MODEL_IDS.map(model => `pleiad-agent:${model}`);
 function managedRoutingSettings(settings) {
   if (!managedBackendIds) return settings;
-  return { ...settings, tiers: Object.fromEntries(Object.entries(settings.tiers).map(([tier, candidates]) =>
-    [tier, candidates.filter(candidate => backendAllowed(parseCandidate(candidate)?.backend))])) };
+  return { ...settings, tiers: Object.fromEntries(Object.entries(settings.tiers).map(([tier, candidates]) => {
+    const allowed = candidates.filter(candidate => backendAllowed(parseCandidate(candidate)?.backend));
+    // 管理下のクラウドで選べるのは Pleiad Agent だけ。既定の段（他社の候補）が全部落ちたときは、
+    // Plus のモデルを低い段から順に試せるようにしておく（強さは段の既定が付ける）
+    return [tier, allowed.length ? allowed : managedDefaultCandidates];
+  })) };
 }
 let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store.getPrefs()).delegationRouting));
 // Pleiad の指示（core/pleiad-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ前の版の addedContext（委譲の指示のスイッチ）から作る

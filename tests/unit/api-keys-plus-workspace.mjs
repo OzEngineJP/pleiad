@@ -87,6 +87,32 @@ export default async function (t) {
     }
     t.ok('unavailable の 3 用途は券も ID トークンも取らない', issued.length === before + 1);
 
+    // 管理下のクラウド: Plus へのサインインも uses の割り当ても無くても、judge はランタイムの券で /v2/proxy へ行く。
+    // 券には払う組織と用途が載り、送った側の版は x-pleiad-client に出る
+    const cloudDir = path.join(root, 'cloud');
+    await fs.mkdir(cloudDir);
+    const cloudIssued = [];
+    const cloudLink = {
+      cloud: true,
+      tenantId: ORG,
+      authorization: async (model, signal, billing) => {
+        cloudIssued.push({ model, billing });
+        return { key: 'cloud-ticket', headers: { 'x-pleiad-tenant': billing.tenantId } };
+      },
+      invalidate: () => {},
+    };
+    const signedOut = { snapshot: () => ({ signedIn: false }), status: async () => ({ signedIn: false }) };
+    const cloudKeys = createApiKeys({ dataDir: cloudDir, secrets,
+      plus: { apiBase: () => API, session: () => signedOut, model: () => cloudLink, version: () => '0.49.1-test' } });
+    await cloudKeys.init();
+    const cloudJudge = await cloudKeys.useEndpoint('judge:routing', { tenantId: ORG, actorUid: 'member-2', purpose: 'judge', source: 'conversation' });
+    t.ok('クラウド: 割り当て・サインインが無くても judge の口がある', Boolean(cloudJudge));
+    t.ok('クラウド: judge は /v2/proxy で組織の券を取る', cloudJudge.baseUrl === `${API}/v2/proxy/openrouter`
+      && (await cloudJudge.authorization({ model: 'perplexity/pplx-decider-v1.2' })) === 'Bearer cloud-ticket'
+      && cloudIssued.at(-1)?.billing?.tenantId === ORG && cloudIssued.at(-1)?.billing?.purpose === 'judge');
+    t.ok('クラウド: 判定の送り側の版をヘッダーに載せる', cloudJudge.headers?.()['x-pleiad-client'] === 'desktop/0.49.1-test');
+    t.ok('クラウド: judge 以外（wait_until の問い）は勝手に送らない', (await cloudKeys.useEndpoint('computer:decider', { tenantId: ORG, purpose: 'computer' })) === null);
+
     // 券の口を持たない古い構成でも、組織では個人の口へ落とさない
     const oldDir = path.join(root, 'old');
     await fs.mkdir(oldDir);
