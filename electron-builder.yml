@@ -20,6 +20,9 @@ npmRebuild: false
 asarUnpack:
   - node_modules/koffi/**/*.node
   - node_modules/@koromix/**/*.node
+  # ノートテイカーの話者を分ける（core/voice/voiceprint.mjs）。.node と横の共有ライブラリ（onnxruntime・sherpa-onnx-c-api）を一緒に外へ出す。
+  # モデルのファイルは入れない（初めて使うときに決まった所から取り、sha256 を確かめる）
+  - node_modules/sherpa-onnx-*/**
 directories:
   output: dist-desktop
 files:

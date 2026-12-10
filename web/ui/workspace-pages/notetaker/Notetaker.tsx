@@ -9,7 +9,7 @@ import { clearedRecording, clock, renameSpeaker, selfKey, setSelf, speakerKeys, 
 import { Icon } from '../Icon';
 import type { Block } from '../model';
 import { below } from '../tree/PageMenu';
-import { createNotetaker } from './controller.mjs';
+import { createNotetaker, forgetVoices, splitOf } from './controller.mjs';
 import { systemAudioReason } from './recorder.mjs';
 import './notetaker.css';
 
@@ -21,12 +21,15 @@ type Summary = { sections: { kind: 'decisions' | 'todos' | 'topics'; items: Item
 type Memo = { text: string; checked?: boolean }[];
 type Tab = 'summary' | 'memo' | 'transcript';
 type Panel = { phase: 'idle' | 'starting' | 'recording' | 'stopping'; summary: 'idle' | 'working' | 'error'; summaryError: string | null;
-  error: { code: string } | null; system: 'on' | 'lost' | 'off'; level: number; speaking: { mic: boolean; system: boolean }; limit: 'session' | 'daily' | null; startedAt: number | null };
+  error: { code: string } | null; system: 'on' | 'lost' | 'off'; level: number; speaking: { mic: boolean; system: boolean }; limit: 'session' | 'daily' | null; startedAt: number | null;
+  splitting: 'all' | 'mic' | null; consent: boolean; splitError: string | null };
 
 // i18n-dynamic: ui:workspacePages.notetaker.
 const FORMATS = ['auto', 'team', 'standup', 'sales', 'custom'] as const;
 const LANGUAGES = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'] as const;
-const NO_PANEL: Panel = { phase: 'idle', summary: 'idle', summaryError: null, error: null, system: 'off', level: 0, speaking: { mic: false, system: false }, limit: null, startedAt: null };
+const SPLIT_CHOICES = ['them', 'all'] as const;
+const NO_PANEL: Panel = { phase: 'idle', summary: 'idle', summaryError: null, error: null, system: 'off', level: 0, speaking: { mic: false, system: false }, limit: null, startedAt: null,
+  splitting: null, consent: false, splitError: null };
 
 const token = () => new URL(location.href).searchParams.get('token') ?? '';
 const uiLanguage = () => lang;
@@ -49,7 +52,7 @@ function useDraft<T>(value: T) {
 
 export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Record<string, unknown>, key?: string) => void }) {
   const a = attrs as Attrs & { title?: string; memo?: Memo; transcript?: Transcript; summary?: Summary; format?: string; formatNote?: string;
-    startedAt?: string; durationMs?: number; language?: string };
+    startedAt?: string; durationMs?: number; language?: string; split?: string; voices?: { ref?: string } | null };
   const readOnly = !write;
   const latest = useRef({ attrs: a, write });
   latest.current = { attrs: a, write };
@@ -90,7 +93,8 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
     const timer = setInterval(() => setNow(Date.now()), 500); // wait: 録音中の時計の表示を進める間隔（出来事ではなく時間そのものを見せる）
     return () => clearInterval(timer);
   }, [panel.phase]);
-  useEffect(() => { if (panel.summary === 'working') setTab('summary'); }, [panel.summary]);
+  const summarizing = panel.summary === 'working' || panel.splitting === 'all' || panel.consent;
+  useEffect(() => { if (summarizing) setTab('summary'); }, [summarizing]);
   useEffect(() => {
     if (memoFocus === undefined) return;
     memoRows.current.get(memoFocus)?.focus();
@@ -99,8 +103,10 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
 
   const transcript = a.transcript;
   const rows = transcript?.rows ?? [];
+  const split = splitOf(a) as (typeof SPLIT_CHOICES)[number];
   const recording = panel.phase === 'recording';
-  const busy = panel.phase !== 'idle' || panel.summary === 'working';
+  // 止めた直後に分けている間（summarizing）は、要約もまだ（要約の場所取りを出す）
+  const busy = panel.phase !== 'idle' || summarizing || panel.splitting !== null;
   const elapsed = (a.durationMs ?? 0) + (recording && panel.startedAt ? Math.max(0, now - panel.startedAt) : 0);
   const reason = systemAudioReason();
   const base = 'workspacePages.notetaker.';
@@ -115,6 +121,7 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
     if (code) return { title: t(`${base}error.${ERRORS.has(code) ? code : 'start'}.title`), detail: t(`${base}error.${ERRORS.has(code) ? code : 'start'}.detail`) };
     if (panel.limit) return { title: t(`${base}limit.${panel.limit}`), detail: '' };
     if (recording && panel.system === 'lost') return { title: t(`${base}systemLost`), detail: t(`${base}systemLostDetail`) };
+    if (panel.splitError) return { title: t(`${base}splitError.title`), detail: t(`${base}splitError.${panel.splitError === 'credit_exhausted' ? 'credit' : 'detail'}`) };
     if (!readOnly && !busy && reason && !rows.length) return { title: t(`${base}micOnly`), detail: t(`${base}micOnlyWhy.${reason}`) };
     return null;
   }
@@ -134,17 +141,31 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
       ] },
       { label: t(`${base}language`), hint: language === 'auto' ? t(`${base}languageAuto`) : languageName(language, lang),
         sub: (): MenuItem[] => picks('language', ['auto', ...LANGUAGES] as const, language, value => value === 'auto' ? t(`${base}languageAuto`) : languageName(value, lang)) },
+      ...(!busy ? [{ label: t(`${base}split`), hint: t(`${base}splits.${split}`), sub: (): MenuItem[] => SPLIT_CHOICES.map(value => ({
+        label: t(`${base}splits.${value}`), note: t(`${base}splitNotes.${value}`), radio: true, checked: value === split,
+        onClick: () => void controller.current?.resplit(value) })) }] : []),
       ...(rows.length && !busy ? [{ sep: true } as MenuItem, { label: t(`${base}clear`), danger: true, sub: (): MenuItem[] => [
-        { label: t(`${base}clearConfirm`), danger: true, onClick: () => write?.(clearedRecording(), 'notetaker:clear') }] }] : []),
+        { label: t(`${base}clearConfirm`), danger: true, onClick: clear }] }] : []),
     ];
+  }
+
+  /** 文字起こしを消す。声の特徴（この PC に置いた数）も一緒に消す（⑫） */
+  function clear() {
+    const ref = a.voices?.ref;
+    write?.(clearedRecording(), 'notetaker:clear');
+    if (ref) void forgetVoices({ ref, token: token() });
   }
 
   function renameItems(key: string): MenuItem[] {
     const self = selfKey(transcript) === key;
     const named = Boolean(transcript?.speakers?.[key]?.name);
+    // マイクの行だけの人（同席）は、マイクにいちばん大きく入った人を「自分」にしたのが違っていたら選び直せる（⑪）
+    const room = rows.some(row => row.speaker === key) && rows.every(row => row.speaker !== key || row.source === 'mic');
     return [
       { input: { placeholder: t(`${base}speakerName`), value: named ? speakerText(transcript!, key) : '', onCommit: value => write?.({ transcript: renameSpeaker(transcript, key, value) }, 'notetaker:speaker') } },
-      ...(!self ? [{ label: t(`${base}setSelf`), onClick: () => write?.({ transcript: setSelf(transcript, key) }, 'notetaker:speaker') }] : []),
+      ...(!self ? [room
+        ? { label: t(`${base}me`), note: t(`${base}setSelfNote`), onClick: () => write?.({ transcript: setSelf(transcript, key) }, 'notetaker:speaker') }
+        : { label: t(`${base}setSelf`), onClick: () => write?.({ transcript: setSelf(transcript, key) }, 'notetaker:speaker') }] : []),
       ...(named ? [{ label: t(`${base}resetName`), onClick: () => write?.({ transcript: renameSpeaker(transcript, key, '') }, 'notetaker:speaker') }] : []),
     ];
   }
@@ -163,7 +184,7 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
   }
 
   function summaryPane() {
-    if (panel.summary === 'working') return <div className="nt-skel" role="status" aria-label={t(`${base}summaryWorking`)}>{[40, 90, 75, 60, 85].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>;
+    if (summarizing) return <div className="nt-skel" role="status" aria-label={t(`${base}summaryWorking`)}>{[40, 90, 75, 60, 85].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>;
     if (panel.summary === 'error') {
       const code = panel.summaryError ?? 'upstream';
       const known = ['short', 'empty', 'plus', 'parse', 'limit'].includes(code) ? code : 'upstream';
@@ -217,18 +238,23 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
       ? <div className="nt-skel nt-skel-flat" role="status" aria-label={t(`${base}listening`)}>{[70, 90, 55].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>
       : <p className="nt-empty">{t(`${base}transcriptEmpty`)}</p>;
     const speakers = speakerKeys(transcript);
+    // マイクの行を分け直している間は、その行の話し手を場所取りの明暗にする（字は出さない。design-system §2.8）
+    const resplitting = panel.splitting === 'mic';
     return <div className="nt-tx" data-who={speakers.length > 0 || undefined}>{rows.map(row => <div className="nt-ln" key={row.id}
       ref={node => { if (node) lines.current.set(row.id, node); else lines.current.delete(row.id); }} data-mark={mark === row.id || undefined}>
-      <span className="nt-ts">{clock(row.at)}</span>{speakerButton(row.speaker)}<span className="nt-text">{row.text}</span>
+      <span className="nt-ts">{clock(row.at)}</span>
+      {resplitting && row.source === 'mic' ? <span className="nt-who nt-skel nt-skel-flat nt-who-skel" aria-hidden="true"><span /></span> : speakerButton(row.speaker)}
+      <span className="nt-text">{row.text}</span>
     </div>)}
       {recording && (panel.speaking.mic || panel.speaking.system) && <div className="nt-ln" aria-hidden="true"><span className="nt-ts" /><span className="nt-band" /></div>}
     </div>;
   }
 
+  const spin = <svg className="nt-spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 1-9 9" /></svg>;
   const tabs = [
-    { id: 'summary', label: <>{panel.summary === 'working' && <svg className="nt-spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 1-9 9" /></svg>}{t(`${base}tabs.summary`)}</> },
+    { id: 'summary', label: <>{summarizing && spin}{t(`${base}tabs.summary`)}</> },
     { id: 'memo', label: t(`${base}tabs.memo`) },
-    { id: 'transcript', label: t(`${base}tabs.transcript`) },
+    { id: 'transcript', label: <>{panel.splitting === 'mic' && <svg className="nt-spin" viewBox="0 0 24 24" role="status" aria-label={t(`${base}splitting`)}><path d="M12 3a9 9 0 1 1-9 9" /></svg>}{t(`${base}tabs.transcript`)}</> },
   ];
   const when = a.startedAt ? new Date(a.startedAt).toLocaleString(uiLanguage(), { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
@@ -255,6 +281,12 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
           onClick={event => setMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>
       </div>}
     </div>
+    {/* 送るかを聞くカード（モーダルではない。ほかの操作は止めない）。答えるまで分けるのを待つ */}
+    {panel.consent && !readOnly && <div className="nt-alert" role="alert">
+      <div className="nt-msg"><b>{t(`${base}consent.title`)}</b><span>{t(`${base}consent.detail`)}</span></div>
+      <Button className="btn btn-quiet" onClick={() => controller.current?.answerConsent(false)}>{t(`${base}consent.no`)}</Button>
+      <Button className="btn btn-primary" onClick={() => controller.current?.answerConsent(true)}>{t(`${base}consent.yes`)}</Button>
+    </div>}
     {note && <div className="nt-alert" role={panel.error ? 'alert' : 'status'}><div className="nt-msg"><b>{note.title}</b>{note.detail && <span>{note.detail}</span>}</div></div>}
     <TabPanel id={panelId} className="nt-body" aria-label={t(`${base}tabs.${tab}`)} tabIndex={0}>
       {tab === 'summary' ? summaryPane() : tab === 'memo' ? memoPane() : transcriptPane()}

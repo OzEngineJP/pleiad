@@ -10,6 +10,8 @@ import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { createVoiceSession } from './session.mjs';
 import { createNotesSession } from './notes-session.mjs';
+import { createVoiceprint } from './voiceprint.mjs';
+import { createVoicesStore } from './notes-voices.mjs';
 import { createVoiceUsage } from './usage.mjs';
 import { normalizeVoiceSettings } from './settings.mjs';
 import { ACK_COUNT, TOOL_KINDS } from './wait-voice.mjs';
@@ -40,8 +42,12 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   // ノートテイカーは要約の材料（文字起こしの全文。3 時間で数百 KB）を 1 通で送るので、上限を大きくした別の口
   const notesWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+  // ノートテイカーの話者を分ける部品（声の特徴を PC の中で取る）と、特徴の置き場所。接続どうしで分け合う。
+  // PLEIAD_VOICE_MODEL=off はモデルを取りに行かない（テスト。分ける部品は使えない扱いになる）
+  const voiceprint = env.PLEIAD_VOICE_MODEL === 'off' ? null : createVoiceprint({ dir: path.join(dataDir, 'voice-models'), log, now });
+  const voices = createVoicesStore({ dir: path.join(dataDir, 'notetaker-voices'), log });
   const sessions = new Set();
-  const sockets = new Map();   // 通話・ノートテイカー -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
+  const sockets = new Map();  // 通話・ノートテイカー -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
 
   // 送り先は呼ぶたびに引き直す（覚えると、読めなかった一回や会話の移った先が残る）。呼ぶのは通話の開始・見る先の変更・キーの変更・設定の状態だけ。
   // workspace は、その接続で新しい会話を作ると入る作業場所（会話がまだ無い通話の払い先）
@@ -121,6 +127,8 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       close: () => { try { ws.close(1000); } catch { /* 閉じていた */ } },
       log,
       now,
+      voiceprint,
+      voices,
       hello: async () => {
         const settings = normalizeVoiceSettings((await getPrefs()).voice);
         const ep = await getEndpoint(null, undefined);

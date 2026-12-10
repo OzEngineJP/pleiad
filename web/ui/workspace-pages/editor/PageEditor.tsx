@@ -22,6 +22,7 @@ import { attachmentIdOf, deleteAttachmentWithUndo } from './delete-attachment';
 import type { Notice } from '../delete-page';
 import { MarkdownTable } from './MarkdownTable';
 import { Notetaker } from '../notetaker/Notetaker';
+import { forgetBlockVoices } from '../notetaker/controller.mjs';
 import { Popover } from './Popover';
 import { SharedMarkdown } from './SharedMarkdown';
 import { isStorageLimit } from '../../../../core/plus/storage.mjs';
@@ -673,6 +674,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       <Button type="button" onClick={() => {
         void store.edit(id, current => current.blocks.some(block => block.attrs?.blockId === operations.blockId)
           ? [{ type: 'delete', blockId: operations.blockId }] : []);
+        // ノートテイカーなら、この PC に置いた声の特徴（数。音ではない）も消す
+        void forgetBlockVoices({ blocks: doc.blocks, blockId: operations.blockId, token: new URL(location.href).searchParams.get('token') ?? '' });
         setOperations(undefined);
       }}>{t('workspacePages.actions.delete')}</Button>
       {/* 画像・ファイルのブロックだけの、もう 1 つの削除。ブロックを消し、添付も Plus のごみ箱へ移す（通常の「削除」はブロックだけ。

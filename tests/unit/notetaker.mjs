@@ -3,7 +3,8 @@ import { addPost, addRow, applySpeakers, clearedRecording, clock, defaultSpeaker
   removePost, renameSpeaker, selfKey, setSelf, speakerLabel, speakerName } from '../../core/notetaker/record.mjs';
 import { parseSummary, summaryRequest } from '../../core/notetaker/summary.mjs';
 import { createPageDocument, insertBlock, setBlockAttributes } from '../../core/workspace-data/document.mjs';
-import { createNotetaker } from '../../web/ui/workspace-pages/notetaker/controller.mjs';
+import { applyPlan, clusterVoices, planSpeakers, unit } from '../../core/notetaker/diarize.mjs';
+import { createNotetaker, forgetBlockVoices, forgetVoices, lastSplit, rememberSplit, splitOf } from '../../web/ui/workspace-pages/notetaker/controller.mjs';
 
 export const name = 'notetaker';
 export const title = 'ノートテイカー: 記録の形・話し手の差し込み口・要約の取り込み・録る→止める→要約の流れ';
@@ -11,7 +12,7 @@ export const title = 'ノートテイカー: 記録の形・話し手の差し�
 const row = (id, at, source, text, speaker = defaultSpeaker(source)) => ({ id, at, end: at + 1000, source, speaker, text });
 
 /** 偽の接続と録音。サーバーの返事（ready・stopped・summary）は送った直後に返す */
-function harness({ attrs = {}, summaryReply, startError } = {}) {
+function harness({ attrs = {}, summaryReply, startError, voice, diarizeReply } = {}) {
   let clockMs = 1_700_000_000_000;
   const current = { ...attrs };
   let view = { ...current };
@@ -25,7 +26,8 @@ function harness({ attrs = {}, summaryReply, startError } = {}) {
       send: (msg) => {
         sent.push(msg);
         if (msg.t === 'hello') queueMicrotask(() => h.onJson({ t: 'ready', language: 'ja' }));
-        if (msg.t === 'stop') h.onJson({ t: 'stopped' });
+        if (msg.t === 'stop') h.onJson({ t: 'stopped', ...(voice ? { voice } : {}) });
+        if (msg.t === 'diarize' && diarizeReply) queueMicrotask(() => h.onJson(diarizeReply(msg)));
         if (msg.t === 'summarize') queueMicrotask(() => h.onJson(summaryReply ? summaryReply(msg) : { t: 'summary', id: msg.id, summary: { v: 1, sections: [] } }));
       },
       sendAudio: (channel, pcm) => audio.push([channel, pcm.length]),
@@ -205,6 +207,155 @@ export default async function (t) {
     const h = harness({ attrs: { transcript: { v: 1, rows: [row('a', 0, 'mic', 'x')], speakers: {}, me: 'm1' }, durationMs: 120_000 } });
     await h.note.summarize();
     t.ok('録り直さなくても、今の記録から要約を作り直せる', h.current.summary?.v === 1 && h.sent.some(m => m.t === 'hello' && m.transcribe === false));
+  }
+
+  // --- 話者を分ける: 声の特徴のまとめ方（数だけ。音は扱わない）
+  const A = unit([1, 0.05, 0, 0]), A2 = unit([1, -0.05, 0.02, 0]), B = unit([0, 1, 0.05, 0]), B2 = unit([0.03, 1, 0, 0]), C = unit([0.3, 0, 1, 0]);
+  t.ok('似た声は同じ群、違う声は別の群（番号は最初に出た順）',
+    clusterVoices([{ e: A, d: 2000 }, { e: B, d: 2500 }, { e: A2, d: 3000 }, { e: B2, d: 2000 }]).join() === '0,1,0,1');
+  t.ok('1 秒に満たない行は、いちばん近い群へ寄せる', clusterVoices([{ e: A, d: 2000 }, { e: B, d: 2500 }, { e: A2, d: 3000 }, { e: B2, d: 2000 }, { e: unit([1, 0.2, 0, 0]), d: 400 }]).join() === '0,1,0,1,0');
+  t.ok('声の合計が 4 秒に満たない群は、いちばん近い大きな群へ寄せる',
+    clusterVoices([{ e: A, d: 2000 }, { e: A2, d: 3000 }, { e: B, d: 2500 }, { e: B2, d: 2000 }, { e: C, d: 1500 }]).join() === '0,0,1,1,0');
+  t.ok('行が無ければ空', clusterVoices([]).length === 0);
+  {
+    const voices = new Map([['m-a', { e: A, d: 3000, l: 0.05 }], ['m-b', { e: B, d: 3000, l: 0.4 }], ['m-a2', { e: A2, d: 3000, l: 0.06 }], ['m-b2', { e: B2, d: 3000, l: 0.5 }],
+      ['s-a', { e: A, d: 3000 }], ['s-b', { e: B, d: 3000 }], ['s-a2', { e: A2, d: 3000 }], ['s-b2', { e: B2, d: 3000 }]]);
+    const rows = [['m-a', 'mic'], ['m-b', 'mic'], ['m-a2', 'mic'], ['m-b2', 'mic'], ['s-a', 'system'], ['s-b', 'system'], ['s-a2', 'system'], ['s-b2', 'system']]
+      .map(([id, source]) => ({ id, source, speaker: defaultSpeaker(source) }));
+    const them = planSpeakers({ rows, voices, split: 'them' });
+    t.ok('相手だけ: マイクの行は全部「自分」、PC の音の行は相手ごとに分ける', ['m-a', 'm-b', 'm-a2', 'm-b2'].every(id => them.assign[id] === 'm1')
+      && them.assign['s-a'] === 'p1' && them.assign['s-b'] === 'p2' && them.assign['s-a2'] === 'p1' && them.me === null && !them.resetMic);
+    const all = planSpeakers({ rows, voices, split: 'all' });
+    t.ok('全員: マイクにいちばん大きく入った声が「自分」（m1）、ほかは同席', all.assign['m-b'] === 'm1' && all.assign['m-b2'] === 'm1' && all.assign['m-a'] === 'm2' && all.me === 'm1' && all.resetMic);
+    t.ok('PC の音は変えない（pc: false）', !('s-a' in planSpeakers({ rows, voices, split: 'all', pc: false }).assign));
+    const kept = planSpeakers({ rows: [{ id: 'old', source: 'system', speaker: 'p2', old: true }, { id: 's-a', source: 'system', speaker: 'p1' }, { id: 's-b', source: 'system', speaker: 'p1' }],
+      voices: new Map([['old', { e: B2, d: 3000 }], ['s-a', { e: A, d: 5000 }], ['s-b', { e: B, d: 4000 }]]), split: 'them' });
+    t.ok('続けて録ると、前の行の鍵を引き継ぎ（前の行は動かさない）、新しい声には次の番号', kept.assign['s-b'] === 'p2' && kept.assign['s-a'] === 'p3' && !('old' in kept.assign));
+    let named = renameSpeaker(renameSpeaker(emptyTranscript(), 'm2', '佐藤'), 'p1', '田中');
+    named = { ...setSelf(addRow(named, row('m-a', 0, 'mic', '同席の声')), 'm2') };
+    const applied = applyPlan(named, { assign: { 'm-a': 'm1' }, me: 'm1', resetMic: true });
+    t.ok('マイクを分け直すと、マイク側の名前と「自分」の入れ替えを外す（相手の名前は残す）',
+      applied.me === 'm1' && !applied.speakers.m2 && speakerName(applied, 'p1') === '田中' && applied.rows[0].speaker === 'm1');
+  }
+
+  // --- 話者を分ける: 最後に選んだものが新しいブロックの既定（⑩）
+  {
+    const store = new Map();
+    const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+    t.ok('何も選んでいなければ 相手だけ', lastSplit(storage) === 'them' && lastSplit(undefined) === 'them');
+    rememberSplit('all', storage);
+    rememberSplit('nobody', storage);
+    t.ok('選んだものを覚え、知らない値は覚えない', lastSplit(storage) === 'all');
+    t.ok('ブロックの今の選択: 決めていればそれ、録った後で未決なら 相手だけ、まだ録っていなければ最後に選んだもの',
+      splitOf({ split: 'them' }, storage) === 'them' && splitOf({ transcript: { rows: [row('a', 0, 'mic', 'x')] } }, storage) === 'them' && splitOf({}, storage) === 'all');
+  }
+
+  // --- 話者を分ける: 止めた後に分ける（⑧）
+  const REF = '0123abcd-0123-4abc-8abc-0123456789ab';
+  const voicesOf = { v: 1, model: 'fake', dim: 4, ref: REF };
+  const splitReply = msg => ({ t: 'diarized', id: msg.id, plan: { assign: Object.fromEntries(msg.rows.filter(r => r.source === 'system').map((r, i) => [r.id, i ? 'p2' : 'p1'])), me: null, resetMic: false }, voices: voicesOf });
+  const recordTwo = async (h) => {
+    await h.note.start();
+    h.emit({ t: 'row', source: 'mic', startMs: 0, endMs: 900, text: 'はじめます', vid: 'v0' });
+    h.emit({ t: 'row', source: 'system', startMs: 1000, endMs: 3000, text: 'よろしくお願いします', vid: 'v1' });
+    h.emit({ t: 'row', source: 'system', startMs: 4000, endMs: 6000, text: '別の人です', vid: 'v2' });
+    h.advance(90_000);
+  };
+  {
+    const h = harness({ voice: 'ok', diarizeReply: splitReply });
+    await recordTwo(h);
+    await h.note.stop();
+    const ask = h.sent.find(m => m.t === 'diarize');
+    t.ok('止めると、行と声の印を送って分けてもらう（既定は 相手だけ・前の行は無い）',
+      ask && ask.split === 'them' && ask.mic === 'keep' && ask.pc === true && ask.cloud === false && ask.rows.length === 3 && ask.rows[1].vid === 'v1' && !ask.rows.some(r => r.old));
+    const split = h.writes.find(([, key]) => key === 'notetaker:split')?.[0];
+    t.ok('返ってきた案を記録に当て、声の特徴の置き場所と選択を書く', split?.transcript.rows[2].speaker === 'p2' && split.voices.ref === REF && split.split === 'them');
+    t.ok('分けている間は待ちの印（all）を出し、終わると消える', h.states.some(s => s.splitting === 'all') && h.note.state.splitting === null);
+    const summary = h.sent.find(m => m.t === 'summarize');
+    t.ok('要約は分けた後の話し手で作る', h.sent.indexOf(ask) < h.sent.indexOf(summary) && summary.input.rows[2].speaker === 'p2' && 'p2' in summary.input.names);
+  }
+  {
+    const h = harness({ voice: 'ok', diarizeReply: msg => ({ t: 'diarize-error', id: msg.id, code: 'failed' }) });
+    await recordTwo(h);
+    await h.note.stop();
+    t.ok('分けられなくても記録は 自分・相手 のまま残り、理由を出して要約へ進む',
+      h.note.state.splitError === 'failed' && h.current.transcript.rows.every(r => r.speaker === defaultSpeaker(r.source)) && h.current.summary?.v === 1);
+  }
+  {
+    const h = harness({ voice: 'none', diarizeReply: splitReply });
+    await recordTwo(h);
+    await h.note.stop();
+    t.ok('ホストが特徴を取れない（none）なら分けない', !h.sent.some(m => m.t === 'diarize') && h.current.summary?.v === 1);
+  }
+  for (const yes of [true, false]) {
+    const h = harness({ voice: 'cloud', diarizeReply: splitReply });
+    await recordTwo(h);
+    const stopping = h.note.stop();
+    for (let i = 0; i < 20 && !h.note.state.consent; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    const asked = h.note.state.consent;
+    h.note.answerConsent(yes);
+    await stopping;
+    const ask = h.sent.find(m => m.t === 'diarize');
+    t.ok(yes ? 'PC で追いつかなければ、送ってよいかを聞き、同意したら OpenRouter で分ける' : '同意しなければ送らず、自分・相手 のまま要約へ進む',
+      asked && !h.note.state.consent && (yes ? ask?.cloud === true && h.current.transcript.rows[2].speaker === 'p2' : !ask && h.current.summary?.v === 1));
+  }
+
+  // --- 話者を分ける: 録った後に選び直す（⑫）
+  const roomRecord = () => {
+    let record = emptyTranscript();
+    record = addRow(record, row('a', 0, 'mic', '自分の声', 'm1'));
+    record = addRow(record, row('b', 3000, 'mic', '同席の声', 'm2'));
+    record = addRow(record, row('c', 6000, 'system', '相手の声', 'p1'));
+    return setSelf(renameSpeaker(record, 'm2', '佐藤'), 'm2');
+  };
+  {
+    const h = harness({ attrs: { transcript: roomRecord(), split: 'all', voices: voicesOf, durationMs: 120_000 } });
+    await h.note.resplit('them');
+    const [patch] = h.writes.at(-1);
+    t.ok('相手だけに変えると、その場でマイクの行を全部「自分」に戻す（接続しない）',
+      patch.split === 'them' && patch.transcript.rows.filter(r => r.source === 'mic').every(r => r.speaker === 'm1') && patch.transcript.me === 'm1' && !patch.transcript.speakers.m2
+      && patch.transcript.rows[2].speaker === 'p1' && !h.sent.length);
+  }
+  {
+    const h = harness({ attrs: { transcript: roomRecord(), split: 'them', voices: voicesOf, durationMs: 120_000 },
+      diarizeReply: msg => ({ t: 'diarized', id: msg.id, plan: { assign: { a: 'm1', b: 'm2' }, me: 'm1', resetMic: true }, voices: voicesOf }) });
+    await h.note.resplit('all');
+    const ask = h.sent.find(m => m.t === 'diarize');
+    const [patch, key] = h.writes.at(-1);
+    t.ok('全員に変えると、残した特徴でマイクの行だけを分け直す（音は送らない）',
+      h.sent.some(m => m.t === 'hello' && m.transcribe === false) && ask?.mic === 'fresh' && ask.pc === false && ask.voices.ref === REF && ask.rows.every(r => r.old && !r.vid));
+    t.ok('分け直した結果と選択を書き、接続を閉じる', key === 'notetaker:split' && patch.split === 'all' && patch.transcript.rows[1].speaker === 'm2' && h.stats().closed >= 1
+      && h.states.some(s => s.splitting === 'mic') && h.note.state.splitting === null);
+  }
+  {
+    const h = harness({ attrs: { transcript: roomRecord(), split: 'them', durationMs: 120_000 } });
+    await h.note.resplit('all');
+    t.ok('特徴が残っていなければ、選択だけ変える（次に録る分から全員で分ける）', h.writes.length === 1 && h.writes[0][0].split === 'all' && !h.writes[0][0].transcript && !h.sent.length);
+  }
+  {
+    const h = harness({ attrs: { transcript: roomRecord(), durationMs: 120_000 } });
+    await h.note.resplit('them');
+    t.ok('今と同じものを選ぶと、記録は変えず選択だけ残す', h.writes.length === 1 && Object.keys(h.writes[0][0]).join() === 'split');
+  }
+
+  // --- 話者を分ける: 声の特徴を消す（文字起こしを消す・ブロックを消す。⑫）
+  {
+    const sent = [];
+    let closed = 0;
+    const makeLink = ({ onJson }) => ({ connect: async () => {}, send: msg => { sent.push(msg); queueMicrotask(() => onJson({ t: 'voices-deleted', ref: msg.ref })); }, close: () => { closed++; } });
+    await forgetVoices({ ref: REF, token: 'tok', makeLink, setTimer: () => 0 });
+    t.ok('置き場所を消すよう頼み、返事で閉じる', sent.length === 1 && sent[0].t === 'voices-delete' && sent[0].ref === REF && closed === 1);
+    const failing = () => ({ connect: async () => { throw new Error('offline'); }, send: () => {}, close: () => { closed++; } });
+    await forgetVoices({ ref: REF, token: 'tok', makeLink: failing, setTimer: () => 0 });
+    t.ok('繋がらなくても投げない', closed === 2);
+    const blocks = [{ type: 'notetaker', attrs: { blockId: 'b1', voices: { ref: REF } } }, { type: 'paragraph', attrs: { blockId: 'b2' } }];
+    sent.length = 0;
+    await forgetBlockVoices({ blocks, blockId: 'b1', token: 'tok', makeLink, setTimer: () => 0 });
+    t.ok('ノートテイカーのブロックを消すと、その特徴も消す', sent.length === 1 && sent[0].ref === REF);
+    sent.length = 0;
+    const copies = [...blocks, { type: 'notetaker', attrs: { blockId: 'b3', voices: { ref: REF } } }];
+    t.ok('複製したブロックが同じ置き場所を指していれば消さない・ほかの種類は見ない',
+      forgetBlockVoices({ blocks: copies, blockId: 'b1', token: 'tok', makeLink }) === undefined && forgetBlockVoices({ blocks, blockId: 'b2', token: 'tok', makeLink }) === undefined && !sent.length);
   }
 
   // --- ページの文書（本物の検証）。null は「その項目を消す」ので、録り始めの endedAt: null や、消去の差分（clearedRecording）が通る

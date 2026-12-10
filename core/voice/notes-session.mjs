@@ -7,15 +7,32 @@
 //   バイナリ  [チャンネル(1 バイト: 0 = マイク、1 = PC の音)][16kHz s16le モノラル]
 //   { t: 'stop' }                          録るのを終える。話している途中の分も確定させ、出そろったら stopped
 //   { t: 'summarize', id, input }          要約を作る（core/notetaker/summary.mjs の input）
+//   { t: 'diarize', id, split, rows, mic, pc, voices?, cloud? }  話者を分ける（下の「話者を分ける」）
+//   { t: 'voices-delete', ref }            声の特徴の置き場所を消す（文字起こしを消した・ブロックを消した）。hello の前でも受ける
 // 下り（ホスト → 画面）
 //   ready { limits: { sessionMinutes, dailyMinutes, usedTodaySeconds }, transcribe }
-//   speaking { source, on } / row { source, startMs, endMs, text } / stopped / limit { reason: 'session'|'daily' }
+//   speaking { source, on } / row { source, startMs, endMs, text, vid? } / stopped { voice } / limit { reason: 'session'|'daily' }
 //   summary { id, summary } / summary-error { id, code: 'short'|'empty'|'plus'|'upstream'|'parse' }
+//   diarized { id, plan: { assign, me, resetMic }, voices: { v, model, dim, ref } | null } / diarize-error { id, code } / voices-deleted { ref }
 //   error { code, fatal?, kind?, status? }（聞き取りの失敗は kind と HTTP の status だけ。本文は渡さない）
+//
+// 話者を分ける（ページのノートテイカー ⑧・⑩〜⑫。core/notetaker/diarize.mjs）
+//   録っている間、確定した行の音から声の特徴（192 個の数）を PC の中で取り（voiceprint.mjs）、行には印 vid だけを付けて返す。画面へ数は渡さない。
+//   音はメモリーにだけ置き、切り替え先（OpenRouter）へ送るかが決まったら捨てる。ファイルには書かない。
+//   stopped の voice: 'ok' = PC の中で分けられる / 'cloud' = PC で動かせない・追いつかなかった。同意があれば OpenRouter で分けられる / 'none' = 分けられない
+//   diarize の rows = 文字起こしの全部の行 { id, source, speaker, vid?, old? }（old = この録音より前の行）。mic: 'keep' | 'fresh'（マイクの行を分け直す）、
+//   pc: false = PC の音の行は変えない、voices = ブロックの置き場所（前に録った分の特徴）、cloud: true = 人が同意したので OpenRouter で分ける。
+//   分けた特徴は、行の id ごとにこの PC の notetaker-voices/<ref>.json に置き（notes-voices.mjs）、置き場所を voices で返す（画面がブロックに書く）
 import { createSttClient, createTranscriber } from './stt.mjs';
 import { DEFAULT_CUT } from './cutter.mjs';
+import { rmsOfS16 } from './pcm.mjs';
 import { languageOf } from './settings.mjs';
 import { createSummary } from '../notetaker/summary.mjs';
+import { planSpeakers } from '../notetaker/diarize.mjs';
+import { SPLITS } from '../notetaker/record.mjs';
+import { VOICE_MODEL } from './voiceprint.mjs';
+import { CLOUD_DIM, CLOUD_MAX_MS, CLOUD_VOICE_MODEL, cloudVoices } from './notes-cloud.mjs';
+import { isVoicesRef } from './notes-voices.mjs';
 
 /** 1 回に録れる長さ（分）と 1 日（この PC の日付）に録れる長さ（分）。費用の安全弁 */
 export const NOTES_SESSION_MINUTES = 180;
@@ -30,30 +47,124 @@ export const NOTES_CUT = Object.freeze({ ...DEFAULT_CUT, endSilenceMs: 900, spec
 const TICK_MS = 5000;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const FATAL_UPSTREAM = new Set(['credit_exhausted', 'not_plus', 'account_disabled']);
+/** PC の中で分けるのが追いつかないとみなす境（1 行の特徴取りの p95・溜まった行の数・止めた後に掛かる時間。越えたら OpenRouter へ送るかを聞く） */
+export const VOICE_SLOW_P95_MS = 5000;
+export const VOICE_SLOW_PENDING = 3;
+export const VOICE_DRAIN_MS = 10_000;
+const ROW_ID = /^[a-z0-9-]{1,40}$/i;
+const VID = /^v[0-9a-z]{1,10}$/;
+const sleep = ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.(); });
+
+/**
+ * 録っている間の声の特徴と音（メモリーだけ）。行が確定するたびに take し、順に特徴を取る。
+ * @param {{ voiceprint: object|null, now: () => number, log: Function }} d
+ */
+function createVoiceTrack({ voiceprint, now, log }) {
+  let seq = 0;
+  const vectors = new Map();   // vid -> { e, l, d }
+  const audio = new Map();     // vid -> { source, pcm, l, d }（切り替え先へ送るときだけ使う。送るかが決まったら捨てる）
+  const audioMs = { mic: 0, system: 0 };
+  const overflow = { mic: false, system: false };
+  const queue = [];
+  const latencies = [];
+  let available = Boolean(voiceprint), readyAt = 0, maxPending = 0, running = null;
+  const ready = voiceprint ? voiceprint.ready().then(ok => { if (ok) readyAt = now(); else { available = false; queue.length = 0; } return ok; }, () => { available = false; return false; })
+    : Promise.resolve(false);
+
+  function pump() {
+    running ??= (async () => {
+      try {
+        if (!(await ready)) return;
+        while (queue.length && available) {
+          await new Promise(resolve => setImmediate(resolve));   // 1 行ずつ。ほかの接続・行の送りを止めない
+          const item = queue.shift();
+          if (!item) break;
+          let e = null;
+          try { e = voiceprint.embed(item.pcm); }
+          catch (error) { log('notes.voice_failed', { error: String(error?.message ?? error).slice(0, 200) }); available = false; queue.length = 0; break; }
+          latencies.push(now() - Math.max(item.at, readyAt));
+          if (e) vectors.set(item.vid, { e, l: item.l, d: item.d });
+        }
+      } finally { running = null; }
+    })();
+  }
+
+  return {
+    vectors, audio,
+    get count() { return seq; },
+    /** 確定した行の音を受け、印を返す */
+    take(source, ev) {
+      const vid = 'v' + (++seq).toString(36);
+      const pcm = ev.pcm;
+      const l = rmsOfS16(pcm);
+      const d = Number.isFinite(ev.voicedMs) ? ev.voicedMs : Math.max(0, ev.endMs - ev.startMs);
+      const ms = pcm.length / 32;
+      if (!overflow[source] && audioMs[source] + ms <= CLOUD_MAX_MS) { audio.set(vid, { source, pcm, l, d }); audioMs[source] += ms; }
+      else if (!overflow[source]) { overflow[source] = true; log('notes.voice_audio_cap', { source }); }
+      if (available) {
+        queue.push({ vid, pcm, l, d, at: now() });
+        if (readyAt) maxPending = Math.max(maxPending, queue.length);
+        pump();
+      }
+      return vid;
+    },
+    /** 録り終えた。出そろうのを待ち（上限 VOICE_DRAIN_MS）、分け方を決める。canCloud = 切り替え先へ送れる（キーがある） */
+    async settle(canCloud) {
+      if (!seq || !voiceprint) return 'none';   // 分ける部品が無い（PLEIAD_VOICE_MODEL=off）なら分けない
+      const drained = await Promise.race([(async () => { if (!(await ready)) return false; while (running) await running; return true; })(), sleep(VOICE_DRAIN_MS).then(() => false)]);
+      if (!drained) queue.length = 0;
+      const sorted = [...latencies].sort((a, b) => a - b);
+      const p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0;
+      const slow = p95 > VOICE_SLOW_P95_MS || maxPending >= VOICE_SLOW_PENDING;
+      const local = available && drained && !slow;
+      log('notes.voice_settled', { rows: seq, vectors: vectors.size, p95, maxPending, drained, available });
+      if (local) { audio.clear(); return 'ok'; }
+      const usedSources = new Set([...audio.values()].map(item => item.source));
+      if (canCloud && audio.size && ![...usedSources].some(source => overflow[source])) return 'cloud';
+      audio.clear();
+      return drained && vectors.size ? 'ok' : 'none';
+    },
+    close() { available = false; queue.length = 0; audio.clear(); },
+  };
+}
+
+/** 画面から来た分ける材料の行を、決まった形に整える */
+function diarizeRows(rows) {
+  return (Array.isArray(rows) ? rows : []).slice(0, 8000).flatMap(row =>
+    row && typeof row.id === 'string' && ROW_ID.test(row.id) && ['mic', 'system', 'file', 'call'].includes(row.source) && typeof row.speaker === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(row.speaker)
+      ? [{ id: row.id, source: row.source, speaker: row.speaker, old: row.old === true, ...(typeof row.vid === 'string' && VID.test(row.vid) ? { vid: row.vid } : {}) }] : []);
+}
 
 /**
  * @param {object} d
  * @param {(o: object) => void} d.send
  * @param {() => void} d.close
  * @param {() => Promise<{ settings: object, config: object|null, uiLang: string, usage: object, todayNotesSeconds: number, startError?: object }>} d.hello
- * @param {{ stt?: object, summarize?: Function }} [d.clients]  テスト用の差し替え
+ * @param {{ ready: () => Promise<boolean>, embed: (pcm: Uint8Array) => Float32Array|null, model: string, dim: number }|null} [d.voiceprint]  声の特徴を取る部品（voiceprint.mjs）。null は分けない
+ * @param {{ read: Function, write: Function, remove: Function }|null} [d.voices]  声の特徴の置き場所（notes-voices.mjs）
+ * @param {{ stt?: object, summarize?: Function, cloud?: Function }} [d.clients]  テスト用の差し替え
  */
-export function createNotesSession({ send, close, hello, log = () => {}, now = Date.now, clients = {}, tickMs = TICK_MS }) {
+export function createNotesSession({ send, close, hello, log = () => {}, now = Date.now, clients = {}, tickMs = TICK_MS, voiceprint = null, voices = null }) {
   let ctx = null;
   let started = false, closed = false, recording = false, stopping = null;
   const transcribers = new Map();   // 'mic' | 'system' -> transcriber
   let recordedMs = 0, lastTick = 0, timer = null;
   const summaries = new Map();      // id -> AbortController
   let summaryCount = 0;
+  let track = null;                 // 録っている間の声の特徴（createVoiceTrack）
+  let language = '';
+  let diarizing = null;             // 分けている途中の AbortController（同時に 1 つ）
 
   const onStt = (source) => (ev) => {
     if (closed) return;
     switch (ev.type) {
       case 'speaking': send({ t: 'speaking', source, on: ev.on }); break;
-      case 'final':
+      case 'final': {
         if (!Number.isFinite(ev.startMs) || !Number.isFinite(ev.endMs)) break;
-        send({ t: 'row', source, startMs: Math.round(ev.startMs), endMs: Math.round(ev.endMs), text: ev.text });
+        const vid = track && ev.pcm?.length ? track.take(source, ev) : null;
+        send({ t: 'row', source, startMs: Math.round(ev.startMs), endMs: Math.round(ev.endMs), text: ev.text, ...(vid ? { vid } : {}) });
         break;
+      }
       case 'error':
         if (ev.upstream && FATAL_UPSTREAM.has(ev.upstream)) { send({ t: 'error', code: ev.upstream, ...(ev.resetAt ? { resetAt: ev.resetAt } : {}), fatal: true }); end(); close(); }
         else send({ t: 'error', code: ev.rateLimited ? 'stt-busy' : 'stt', kind: ev.kind ?? null, status: Number.isInteger(ev.status) ? ev.status : null });
@@ -69,12 +180,14 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
     const transcribe = msg.transcribe !== false;
     if (transcribe && ctx.todayNotesSeconds >= NOTES_DAILY_MINUTES * 60) { send({ t: 'error', code: 'daily-limit', fatal: true }); close(); return; }
     const { settings, uiLang, usage } = ctx;
-    const language = typeof msg.language === 'string' && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(msg.language) ? msg.language.split('-')[0] : languageOf(settings, uiLang);
+    language = typeof msg.language === 'string' && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(msg.language) ? msg.language.split('-')[0] : languageOf(settings, uiLang);
     if (transcribe) {
+      // 話者を分ける部品は録り始めに温める（初めての PC ではモデルを取り込む。行はその間も並べておく）
+      track = voiceprint ? createVoiceTrack({ voiceprint, now, log }) : null;
       // 2 本は別々に区切る（話し手の境目で行が割れる）。モデルの混み具合（429 の冷まし）は 1 本の送り手で分け合う
       const client = clients.stt ?? createSttClient({ config: ctx.config, model: settings.sttModel, fallbackModel: settings.sttFallbackModel, language, now, log,
         onSeconds: (sttSeconds) => { usage.add({ sttSeconds }).catch(() => {}); } });
-      for (const source of CHANNELS) transcribers.set(source, createTranscriber({ client, language, cut: NOTES_CUT, now, log, emit: onStt(source) }));
+      for (const source of CHANNELS) transcribers.set(source, createTranscriber({ client, language, cut: NOTES_CUT, keepPcm: Boolean(track), now, log, emit: onStt(source) }));
       recording = true;
       lastTick = now();
       timer = setInterval(() => { tick().catch(() => {}); }, tickMs);
@@ -113,9 +226,54 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
         for (const stt of transcribers.values()) stt.finish();
         await Promise.all([...transcribers.values()].map(stt => stt.drain()));
       }
-      if (!closed) send({ t: 'stopped' });
+      const voice = track ? await track.settle(Boolean(ctx.config) || Boolean(clients.cloud)) : 'none';
+      if (!closed) send({ t: 'stopped', voice });
     })();
     return stopping;
+  }
+
+  /** 話者を分ける（上の「話者を分ける」）。分けた案と、特徴の置き場所を返す */
+  async function diarize(msg) {
+    const id = msg.id;
+    if (typeof id !== 'string' || id.length > 64) return;
+    if (diarizing) { send({ t: 'diarize-error', id, code: 'busy' }); return; }
+    const split = SPLITS.includes(msg.split) ? msg.split : 'them';
+    const rows = diarizeRows(msg.rows);
+    const mic = msg.mic === 'fresh' ? 'fresh' : 'keep';
+    const pc = msg.pc !== false;
+    const cloud = msg.cloud === true;
+    const given = msg.voices && typeof msg.voices === 'object' ? msg.voices : null;
+    const ref = isVoicesRef(given?.ref) ? given.ref : null;
+    const abort = new AbortController();
+    diarizing = abort;
+    try {
+      let info, fresh = new Map();
+      if (cloud) {
+        if (!track || (!ctx.config && !clients.cloud)) throw Object.assign(new Error('cloud unavailable'), { code: 'cloud' });
+        const material = rows.flatMap(row => row.vid && track.audio.has(row.vid) ? [{ id: row.id, ...track.audio.get(row.vid) }] : []);
+        if (!material.length) throw Object.assign(new Error('no audio'), { code: 'empty' });
+        // 送るのは、PC の音（相手どうしを分ける）と、全員のときだけマイク
+        fresh = await (clients.cloud ?? cloudVoices)(ctx.config, material, { sources: split === 'all' ? ['system', 'mic'] : ['system'], language, signal: abort.signal, log });
+        info = { model: CLOUD_VOICE_MODEL, dim: CLOUD_DIM };
+      } else {
+        // 前に録った分の特徴と同じモデルで読む（置き場所が無ければ、この PC の中のモデル）
+        info = given?.model === CLOUD_VOICE_MODEL && given.dim === CLOUD_DIM ? { model: CLOUD_VOICE_MODEL, dim: CLOUD_DIM }
+          : { model: voiceprint?.model ?? VOICE_MODEL.id, dim: voiceprint?.dim ?? VOICE_MODEL.dim };
+        for (const row of rows) { const voice = row.vid && track?.vectors.get(row.vid); if (voice) fresh.set(row.id, voice); }
+      }
+      const known = ref && voices ? voices.read(ref, info) : new Map();
+      for (const [rowId, voice] of fresh) known.set(rowId, voice);
+      const plan = planSpeakers({ rows, voices: known, split, mic, pc });
+      let placed = null;
+      if (voices && known.size) placed = { v: 1, ...info, ref: voices.write(ref, info, known, new Set(rows.map(row => row.id))) };
+      else if (voices && ref) voices.remove(ref);
+      track?.audio.clear();   // 送るかが決まったので、音は捨てる
+      log('notes.diarized', { rows: rows.length, voices: known.size, split, mic, cloud });
+      if (!closed) send({ t: 'diarized', id, plan, voices: placed });
+    } catch (error) {
+      log('notes.diarize_failed', { code: error?.code ?? 'failed', status: error?.status ?? null });
+      if (!closed) send({ t: 'diarize-error', id, code: ['cloud', 'empty', 'credit_exhausted'].includes(error?.code) ? error.code : 'failed' });
+    } finally { diarizing = null; }
   }
 
   async function summarize(id, input) {
@@ -152,6 +310,8 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
     closed = true;
     for (const stt of transcribers.values()) stt.close();
     for (const abort of summaries.values()) abort.abort();
+    diarizing?.abort();
+    track?.close();
   }
 
   return {
@@ -174,6 +334,11 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
         case 'hello': if (!started && !ctx) await setup(msg).catch((e) => { log('notes.start_failed', { error: String(e?.message ?? e).slice(0, 200) }); if (!closed) { send({ t: 'error', code: 'start', fatal: true }); close(); } }); break;
         case 'stop': if (started) await stop(); break;
         case 'summarize': if (started) await summarize(msg.id, msg.input); break;
+        case 'diarize': if (started) await diarize(msg); break;
+        case 'voices-delete':
+          // 消すだけなのでキーも hello も要らない（キーを外した後でも、ブロックを消せば特徴も消える）
+          if (voices && isVoicesRef(msg.ref)) { voices.remove(msg.ref); send({ t: 'voices-deleted', ref: msg.ref }); }
+          break;
       }
     },
     close() { end(); },

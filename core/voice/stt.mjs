@@ -86,7 +86,9 @@ export function createSttClient({ config, model, fallbackModel = '', language = 
 /**
  * @param {{ client: { transcribe: Function }, emit: (event: object) => void, language?: string, cut?: object, now?: () => number, log?: Function }} deps
  */
-export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut = DEFAULT_CUT, now = Date.now, log = () => {} }) {
+export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut = DEFAULT_CUT, keepPcm = false, now = Date.now, log = () => {} }) {
+  // keepPcm: 確定に、その発話の音（16kHz s16le）を付ける。ノートテイカーが声の特徴を取るため（音そのものは残さない）
+  const pcmOf = (utt) => (keepPcm ? { pcm: utt.pcm } : {});
   let discardedUpTo = 0;           // discard() の時点までに振った発話の番号。この番号までの partial・final・drop・error は出さない
   const emit = (event) => { if (event.utt !== undefined && event.utt <= discardedUpTo) return; emitRaw(event); };
   const cutter = createUtteranceCutter(cut, STT_SAMPLE_RATE);
@@ -193,11 +195,11 @@ export function createTranscriber({ client, emit: emitRaw, language = 'ja', cut 
       if (result && !meaningful(text)) { emit({ type: 'drop', utt: l.id }); return; }
       if (result) {
         emit({ type: 'final', utt: l.id, text, reason: utt.reason, startMs: utt.startMs, endMs: utt.endMs, audioMs: Math.round(utt.endMs - utt.startMs), voicedMs: Math.round(utt.voicedMs),
-          model: result.model, route: result.route, speculative: Boolean(used), tookMs: now() - startedAt, speechEndToFinalMs: now() - lastVoiceAt });
+          model: result.model, route: result.route, speculative: Boolean(used), tookMs: now() - startedAt, speechEndToFinalMs: now() - lastVoiceAt, ...pcmOf(utt) });
         return;
       }
       // 失敗。出した途中経過があれば、それを確定させる（途中の行が確定せずに残らないように）
-      if (l.text) emit({ type: 'final', utt: l.id, text: l.text, reason: utt.reason, startMs: utt.startMs, endMs: utt.endMs, degraded: true, speechEndToFinalMs: now() - lastVoiceAt });
+      if (l.text) emit({ type: 'final', utt: l.id, text: l.text, reason: utt.reason, startMs: utt.startMs, endMs: utt.endMs, voicedMs: Math.round(utt.voicedMs), degraded: true, speechEndToFinalMs: now() - lastVoiceAt, ...pcmOf(utt) });
       else emit({ type: 'error', utt: l.id, code: 'stt', kind: error?.kind ?? 'transient', status: error?.status ?? null, rateLimited: Boolean(error?.rateLimited),
         ...(error?.code ? { upstream: error.code, resetAt: error.resetAt ?? null } : {}) });
     }
