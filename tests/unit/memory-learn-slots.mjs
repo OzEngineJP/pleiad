@@ -73,6 +73,11 @@ export default async function (t) {
         if (how === 'unavailable') throw Object.assign(new Error('Antigravity cannot run internal calls separately from conversations'), { code: 'INTERNAL_UNAVAILABLE' });
         if (how === 'limited') throw Object.assign(new Error('Individual quota reached'), { backendLimit: { resetsAt: at + 3 * HOUR } });
         if (how === 'aborted') return { aborted: true, reason: 'stopped', callId: 'c' };
+        if (prompt.startsWith('<pleiad-memory-review>')) {
+          const line = prompt.split('\n').find((part) => part.startsWith('Memories: '));
+          const items = JSON.parse(line.slice('Memories: '.length));
+          return { text: JSON.stringify({ items: items.map((item) => ({ id: item.id, use: 'rule', org: 'human', reason: '振り分け' })) }), callId: `call-${backend.id}` };
+        }
         const statements = statementsOf(prompt);
         return { text: JSON.stringify({ memories: statements.map((item) => ({ action: 'add', layer: OWL, text: `覚えた: ${item.text}`.slice(0, 80), kind: 'pref', weight: 3, sourceIndexes: [item.index] })) }),
           callId: `call-${backend.id}` };
@@ -97,7 +102,7 @@ export default async function (t) {
     behave.agy = 'unavailable';
     const done = await learner.runNow();
     let status = await learner.status();
-    t.ok('1: 先頭が INTERNAL_UNAVAILABLE なら、次の候補（codex）で走り切る', called.join(',') === 'agy,codex' && done.changed >= 1, JSON.stringify({ called, done }));
+    t.ok('1: 先頭が INTERNAL_UNAVAILABLE なら、次の候補（codex）で走り切る', called.join(',') === 'agy,codex,agy,codex' && done.changed >= 1 && done.sorted >= 1, JSON.stringify({ called, done }));
     t.ok('1: 止まらない（halted・failure なし）・通知も置かない', !status.halted && !status.failure && posted().length === 0, JSON.stringify({ status, notices }));
     t.ok('1: 使えない候補は上限の記録には載せない', !heldOf(candidates[0]) && !heldOf(candidates[1]));
     t.ok('1: 記憶は書けている', (await memory.list({ layer: OWL })).length >= 1);
@@ -109,7 +114,7 @@ export default async function (t) {
       emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
     side.set(chat, { backend: 'fake', lastModified: Date.now(), bot: { botId: OWL, kind: 'dm' } });
     const skipped = await learner.runNow();
-    t.ok('2: 上限で止まっている候補は呼ばずに飛ばす（codex だけ呼ぶ）', called.join(',') === 'codex' && skipped.read >= 1, JSON.stringify({ called, skipped }));
+    t.ok('2: 上限で止まっている候補は呼ばずに飛ばす（codex だけ呼ぶ）', called.join(',') === 'codex,codex' && skipped.read >= 1, JSON.stringify({ called, skipped }));
 
     reset();
     behave.agy = 'limited';
@@ -117,7 +122,7 @@ export default async function (t) {
       emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
     side.set(chat, { backend: 'fake', lastModified: Date.now() + 1, bot: { botId: OWL, kind: 'dm' } });
     const switched = await learner.runNow();
-    t.ok('2: 呼んで上限が返ったら、その枠を記録して同じ実行のうちに次の候補へ進む', called.join(',') === 'agy,codex' && switched.read >= 1
+    t.ok('2: 呼んで上限が返ったら、その枠を記録して同じ実行のうちに次の候補へ進む', called.join(',') === 'agy,codex,codex' && switched.read >= 1
       && heldOf(candidates[0])?.until === at + 3 * HOUR, JSON.stringify({ called, switched, held: heldOf(candidates[0]) }));
     t.ok('2: 上限は失敗に数えない', !(await learner.status()).failure && !(await learner.status()).halted);
 
@@ -163,7 +168,7 @@ export default async function (t) {
     called.length = 0;
     const retried = await learner.learnNow();
     t.ok('5: 「もう一度」で止まりが解け、通知を消して、使える候補で走る',
-      notices.at(-1) === null && retried.read >= 1 && called.join(',') === 'agy,codex' && !(await learner.status()).halted, JSON.stringify({ retried, called, notices }));
+      notices.at(-1) === null && retried.read >= 1 && called.join(',') === 'agy,codex,agy,codex' && !(await learner.status()).halted, JSON.stringify({ retried, called, notices }));
 
     // ---- 6. 枠を設定で決めている bot（memory.backend）は、切り替えない 1 枠だけ
     reset();

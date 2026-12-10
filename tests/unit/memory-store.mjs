@@ -2,7 +2,7 @@
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createMemoryStore, fingerprintOf, parseLayer, renderLayer, derivedId, oneLine } from '../../core/memory/store.mjs';
+import { createMemoryStore, fingerprintOf, parseLayer, renderLayer, derivedId, oneLine, tierOfUse, MEMORY_TIERS } from '../../core/memory/store.mjs';
 
 export const name = 'memory-store';
 export const title = '記憶の正本: markdown・手で壊した行・手書きの直し・墓石・rev・再起動';
@@ -15,12 +15,14 @@ const BOT_AUTHOR = { kind: 'bot', botId: BOT };
 const readLog = async (dir) => (await fs.readFile(path.join(dir, 'log.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 export default async function (t) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-store-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-store-'));
+  const dir = path.join(root, 'memory');
+  const opened = new Set();
   try {
     let clock = 1_000;
     const now = () => ++clock;
     const titleOf = (layer) => (layer === OTHER ? 'もう 1 つの bot' : 'この bot だけ');
-    const open = () => createMemoryStore({ dir, now, titleOf });
+    const open = () => { const next = createMemoryStore({ dir, now, titleOf }); opened.add(next); return next; };
     const store = open();
     await store.init();
     t.ok('空の置き場から始められる（rev 0・記憶なし）', store.rev() === 0 && store.entries().length === 0);
@@ -62,7 +64,9 @@ export default async function (t) {
     t.ok('戻したものを重ねて戻せない', (await store.unforget({ id: b.entry.id, by: HUMAN })) === null);
 
     // ---- 手で壊した行・手書き（アプリが止まっている間も）
-    const restartDir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-store-hand-'));
+    const restartRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-store-hand-'));
+    const restartDir = path.join(restartRoot, 'memory');
+    const restartStores = [];
     try {
       await fs.mkdir(path.join(restartDir, 'bots'), { recursive: true });
       const handwritten = [
@@ -76,6 +80,7 @@ export default async function (t) {
       await fs.writeFile(path.join(restartDir, 'bots', `${OTHER}.md`), handwritten);
       let tick = 5_000;
       const hand = createMemoryStore({ dir: restartDir, now: () => ++tick, titleOf });
+      restartStores.push(hand);
       const changed = await hand.init();
       const list = hand.entries(OTHER);
       t.ok('メタの無い行・壊れた行も本文だけ「出どころ不明の人の記憶」として読む', list.length === 3 && list[0].text === '手で足した行（メタなし）' && list[1].text === 'メタが壊れた行' && list.every((e) => e.by.kind === 'human'));
@@ -87,6 +92,7 @@ export default async function (t) {
       })() && (await fs.readFile(path.join(restartDir, 'bots', `${OTHER}.md`), 'utf8')).includes('"id":"m_h'));
       const rev0 = hand.rev();
       const second = createMemoryStore({ dir: restartDir, now: () => ++tick, titleOf });
+      restartStores.push(second);
       const none = await second.init();
       t.ok('もう一度読んでも記録は増えない（冪等）', second.rev() === rev0 && none.length === 0 && second.entries(OTHER).length === 3);
 
@@ -99,7 +105,8 @@ export default async function (t) {
       t.ok('手で消した行は墓石になる', second.isTombstoned(fingerprintOf('メタが壊れた行')));
       t.ok('変わっていなければ sync は何もしない', (await second.sync()).length === 0);
     } finally {
-      await fs.rm(restartDir, { recursive: true, force: true });
+      for (const item of restartStores) item.close();
+      await fs.rm(restartRoot, { recursive: true, force: true });
     }
 
     // ---- 再起動: 同じ置き場を開き直す
@@ -151,7 +158,69 @@ export default async function (t) {
     t.ok('同じ書き手の直しでは origBy は変わらない（最初の人のまま）', sameAgain.entry.origBy.kind === 'human');
     const noOrig = await damaged.add({ layer: OTHER, text: 'bot の行', by: BOT_AUTHOR });
     t.ok('書き手が替わらない直しには origBy が付かない', !('origBy' in (await damaged.edit({ id: noOrig.entry.id, text: 'bot の行 2', by: BOT_AUTHOR })).entry));
+
+    // ---- 使い道のラベル（use・org・exp・ref・scn）・自動の消去（墓石なし）・使った時刻・古い版との互換
+    const labelRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-store-label-'));
+    const labelStores = [];
+    try {
+      const labelDir = path.join(labelRoot, 'memory');
+      await fs.mkdir(path.join(labelDir, 'bots'), { recursive: true });
+      // 古い版の行（新しいキーなし）と、さらに新しい版が足した知らないキー（future）の行を並べておく
+      const legacyLine = `- 古い版の行 <!-- {"id":"m_0legacy00001","at":1,"up":1,"by":{"kind":"human"},"src":[],"tier":"always"} -->`;
+      const futureLine = `- 知らないキーのある行 <!-- {"id":"m_0future00001","at":2,"up":2,"by":{"kind":"human"},"src":[],"use":"fact","future":{"x":1}} -->`;
+      await fs.writeFile(path.join(labelDir, 'bots', `${BOT}.md`), [`<!-- pleiad-memory v1 layer=${BOT} -->`, '# この bot だけ', '', legacyLine, futureLine, ''].join('\n'));
+      let tock = 100_000;
+      const open2 = () => { const next = createMemoryStore({ dir: labelDir, now: () => ++tock, titleOf }); labelStores.push(next); return next; };
+      const ls = open2();
+      await ls.init();
+      t.ok('新しいキーの無い古い行も読め、ラベルは付かない（段はそのまま）', ls.get('m_0legacy00001').tier === 'always' && !('use' in ls.get('m_0legacy00001')));
+      t.ok('知らないキー（future）のある行の use は読める', ls.get('m_0future00001').use === 'fact');
+      const tagged = await ls.edit({ id: 'm_0future00001', use: 'rule', org: 'bot', by: BOT_AUTHOR });
+      t.ok('ラベルだけの直しは updatedAt を進めず、本文の書き手も替えない', tagged.entry.use === 'rule' && tagged.entry.org === 'bot' && tagged.entry.updatedAt === 2 && tagged.entry.by.kind === 'human');
+      const mdText = await fs.readFile(path.join(labelDir, 'bots', `${BOT}.md`), 'utf8');
+      t.ok('書き直しても知らないキーが残り、版の印は v1 のまま', mdText.includes('"future":{"x":1}') && mdText.startsWith(`<!-- pleiad-memory v1 layer=${BOT} -->`));
+      t.ok('段・種類に新しい値は足さない（古い版が段だけで動く）', MEMORY_TIERS.join() === 'always,workspace,standard,archive' && !('tier' in ls.get('m_0future00001')) && !('kind' in ls.get('m_0future00001')));
+
+      const labelled = await ls.add({ layer: BOT, text: '期限つきの行', by: HUMAN, use: 'dated', org: 'human', expires: '2026-12-31', ref: 'msg:s1/u1', scene: 'acme の作業', tier: 'standard' });
+      const back2 = open2(); await back2.init();
+      const got = back2.get(labelled.entry.id);
+      t.ok('use・org・expires・ref・scene は md に往復する', got.use === 'dated' && got.org === 'human' && got.expires === '2026-12-31' && got.ref === 'msg:s1/u1' && got.scene === 'acme の作業');
+      const bad = await ls.add({ layer: BOT, text: '正しくないラベルの行', by: HUMAN, use: 'bogus', org: 'x', expires: '2026-02-30', ref: 'https://example.com/a', scene: '' });
+      t.ok('正しくないラベル（use・org・実在しない日・任意の URL・空の場面）は無いものとして捨てる', !['use', 'org', 'expires', 'ref', 'scene'].some((k) => k in bad.entry));
+      const cleared = await ls.edit({ id: labelled.entry.id, use: null, expires: null, by: HUMAN });
+      t.ok('null で外せる', !('use' in cleared.entry) && !('expires' in cleared.entry) && cleared.entry.org === 'human');
+      t.ok('tierOfUse: rule → always・scene → 作業場所が分かれば workspace・ほかは standard',
+        tierOfUse('rule') === 'always' && tierOfUse('scene', { hasWorkspace: true }) === 'workspace' && tierOfUse('scene') === 'standard' && tierOfUse('fact') === 'standard' && tierOfUse('dated') === 'standard');
+
+      // 自動の消去は墓石を残さない（同じ言い回しを後から書ける）。記録の entry は残るので戻せる
+      const auto = await ls.forget({ id: bad.entry.id, by: { kind: 'system' }, tombstone: false, reason: '期日が過ぎた' });
+      const autoLog = ls.recordsSince(0).findLast((r) => r.op === 'forget' && r.id === bad.entry.id);
+      t.ok('tombstone: false は墓石を残さず、理由と消した記憶の全体を記録に残す', auto.fp === null && !ls.isTombstoned(fingerprintOf(bad.entry.text)) && autoLog.reason === '期日が過ぎた' && !('fp' in autoLog) && autoLog.entry.text === bad.entry.text);
+      t.ok('墓石の無い消去でも、同じ文をまた書ける', (await ls.add({ layer: BOT, text: bad.entry.text, by: HUMAN, unique: true })).duplicate !== true);
+      t.ok('墓石の無い消去は戻せる', (await ls.unforget({ id: bad.entry.id, by: HUMAN }))?.entry.text === bad.entry.text);
+      const human = await ls.forget({ id: cleared.entry.id, by: HUMAN });
+      t.ok('人の「忘れる」は今までどおり墓石を残す', human.fp === fingerprintOf(cleared.entry.text) && ls.isTombstoned(human.fp));
+
+      // 使った時刻（memory_state の memory.use）
+      const hour = 3_600_000;
+      const base = 1_000_000_000;
+      const target = 'm_0legacy00001';
+      t.ok('使った記憶の id が返り、無い id は数えない', ls.markUsed([target, 'm_nothing0001'], base).join() === target && ls.usedAt().get(target) === base);
+      t.ok('1 時間以内の重ねての記録は書かない', ls.markUsed([target], base + hour - 1).length === 0 && ls.usedAt().get(target) === base);
+      t.ok('1 時間を過ぎれば更新する', ls.markUsed([target], base + hour).join() === target && ls.usedAt().get(target) === base + hour);
+      t.ok('数え始めた時刻は初めて聞かれたときの 1 回だけ残る', ls.usedSince(5_000) === 5_000 && ls.usedSince(9_000) === 5_000);
+      ls.close();
+      const re = open2(); await re.init();
+      t.ok('開き直しても使った時刻・数え始めた時刻が残る', re.usedAt().get(target) === base + hour && re.usedSince(9_999) === 5_000);
+      await re.forget({ id: target, by: { kind: 'system' }, tombstone: false });
+      t.ok('消した記憶の使った時刻は残さない', !re.usedAt().has(target));
+      re.close();
+    } finally {
+      for (const item of labelStores) item.close();
+      await fs.rm(labelRoot, { recursive: true, force: true });
+    }
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    for (const item of opened) item.close();
+    await fs.rm(root, { recursive: true, force: true });
   }
 }
