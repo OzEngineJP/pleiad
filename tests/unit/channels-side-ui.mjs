@@ -161,8 +161,11 @@ export default async function (t) {
       'mountResendBand', 'mountContextStripMeter', 'mountContextStripStatus', 'renderOutbox',
       'mountContextMeterMenu', 'mountThreadHeader', 'conversationMenuTitle',
       'createMemoryPageOperations', 'createHostMemoryPageOperations', 'openChannelSettings',
+      'renderReactions', 'addReactionButton', 'withReaction',
     ];
-    const stubCode = stubNames.map(n => `export const ${n} = () => ({});`).join('\n');
+    // 畳んだ行は呼ぶ側が el・body を使うので、器だけ同じ形で返す
+    const stubCode = stubNames.map(n => `export const ${n} = () => ({});`).join('\n')
+      + '\nexport const foldRow = ({ id }) => { const el = document.createElement("details"); if (id) el.id = id; const body = document.createElement("div"); el.append(body); return { el, body, setValue: () => {} }; };';
     const bundled = await build({
       entryPoints: [fileURLToPath(new URL('../../web/channels/index.mjs', import.meta.url))],
       bundle: true,

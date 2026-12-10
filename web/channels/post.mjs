@@ -8,7 +8,7 @@ import { runMark } from '../arc.mjs';
 import { durationText } from '../chrome-control.mjs';
 import { backendLogo } from '../side.mjs';
 import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
-import { renderReactions, addButton } from './reactions.mjs';
+import { renderReactions, addReactionButton } from '../generated/react.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
@@ -436,7 +436,7 @@ export function fillPost(root, post, ctx, keep = null) {
     tools.setAttribute('aria-label', t('channels:feed.tools'));
     const quick = iconButton('quick', t('channels:feed.quick', { emoji: '👍' }), document.createTextNode('👍'));
     quick.onclick = () => ctx.actions.quick(post, '👍');
-    const add = addButton(post, (emoji, on, had) => ctx.actions.react(post, emoji, on, had), 'post-tool add');
+    const add = addReactionButton(post, (emoji, on, had) => ctx.actions.react(post, emoji, on, had), 'post-tool add');
     // 吹き出し: 流れでは「スレッドで返信」（スレッドを開く）、スレッドの中では「この投稿に返信」（返信先を選ぶ）。字は持ち主（ctx.actions.replyLabel）が決める
     const reply = iconButton('reply', ctx.actions.replyLabel?.() ?? t('channels:feed.reply'), replyIcon());
     reply.onclick = () => ctx.actions.openThread(post, reply);

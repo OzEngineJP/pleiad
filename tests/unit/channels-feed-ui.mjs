@@ -2,7 +2,7 @@
 // 描画・キー操作・出来事での更新は tests/browser/channels.cjs（実ブラウザー）。
 import { readFileSync } from 'node:fs';
 import { mentionToken, filterCandidates } from '../../web/channels/mention-complete.mjs';
-import { pillsOf, withReaction, isMine } from '../../web/channels/reactions.mjs';
+import { pillsOf, withReaction, isMine } from '../../web/ui/channels/reaction-model.mjs';
 import { whenText, dayText, unrepresentedActivity } from '../../web/channels/post.mjs';
 import { findMentionBlocks } from '../../web/channels/mention-blocks.mjs';
 import { findPostByPaging } from '../../web/channels/post-navigation.mjs';
@@ -86,7 +86,7 @@ export default async function (t) {
   t.ok('書き込みは channels.* の操作（invoke）だけ。新しい WS コマンドは足さない',
     /invoke\('channels\.post'/.test(feed) && /invoke\('channels\.react'/.test(feed) && /invoke\('channels\.read'/.test(feed) && !/host\.cmd\(/.test(feed));
   t.ok('流れの受ける出来事', ['channelPost', 'channelReaction', 'channelThread', 'channelRead', 'channelsChanged', 'botsChanged'].every((e) => feed.includes(e)));
-  t.ok('web/client.mjs・core/server.mjs には依存を足していない', !/client\.mjs|server\.mjs/.test(feed + read('web/channels/post.mjs') + read('web/channels/reactions.mjs')));
+  t.ok('web/client.mjs・core/server.mjs には依存を足していない', !/client\.mjs|server\.mjs/.test(feed + read('web/channels/post.mjs') + read('web/ui/channels/reaction-model.mjs')));
 
   // ---- スマホのスレッド・投稿の見た目（承認済み 2026-11-27）
   const postJs = read('web/channels/post.mjs');
