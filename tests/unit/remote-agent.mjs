@@ -21,7 +21,8 @@ import { hostViewCursor, joinHostView, hostTreeRows, mergeHostTree, hostRowStale
 import { injectTaskInstructions, instructionView, INSTRUCTION_FIELDS } from '../../web/task-instructions.mjs';
 import { streamMessages } from '../../web/stream-messages.mjs';
 import { createCardRoll } from '../../web/card-roll.mjs';
-import { AGENT_OPS, AGENT_LIMITS, REMOTE_TASK_FIELDS, remoteOwnerId, parseRemoteOwner, normalizeRequester, relayReceipt } from '../../core/remote/agent-protocol.mjs';
+import { AGENT_OPS, AGENT_LIMITS, REMOTE_TASK_FIELDS, remoteOwnerId, parseRemoteOwner, normalizeRequester, normalizeRequesterBilling, relayReceipt } from '../../core/remote/agent-protocol.mjs';
+import { openRaw, dbPath, conversationTable } from '../../core/db.mjs';
 
 export const name = 'remote-agent';
 export const title = '端末の AI からの委譲の口（/agent）: 許可・防火壁・委譲と状態・承認モード・上限・承認の中継と人の答え・取り消し';
@@ -44,6 +45,14 @@ export default async function (t) {
     const bad = normalizeRequester({ title: 'x' });
     const weak = normalizeRequester({ sessionId: 's', mode: { scope: 'root', autonomy: 'always', enforced: 'yes' } });
     return bad === null && weak.mode.scope === 'workspace' && weak.mode.autonomy === 'ask' && weak.mode.enforced === false;
+  })());
+  t.ok('払う先の正規化: 無ければ載せない（古い端末）・null は個人・文字列は組織・壊れた値と払えない印は unavailable', (() => {
+    const of = billing => normalizeRequester({ sessionId: 's', ...(billing === undefined ? {} : { billing }) })?.billing;
+    return of(undefined) === undefined && normalizeRequesterBilling(undefined) === null
+      && JSON.stringify(of({ workspaceId: null })) === '{"workspaceId":null}'
+      && JSON.stringify(of({ workspaceId: ' org-1 ' })) === '{"workspaceId":"org-1"}'
+      && [null, 'oops', [], {}, { workspaceId: '' }, { workspaceId: 3 }, { workspaceId: 'a\nb' }, { workspaceId: 'x'.repeat(201) }, { workspaceId: 'org', unavailable: true }]
+        .every(b => JSON.stringify(of(b)) === '{"unavailable":true}');
   })());
   t.ok('受領証は承認の ID・タスク・道具・入力に結ばれる', (() => {
     const a = relayReceipt({ id: '1', taskId: 't', toolName: 'x', input: { a: 1 }, salt: 's' });
@@ -423,6 +432,37 @@ export default async function (t) {
     t.ok('終わった子を起こし直す send は、一覧にこのホストが無ければ NOT_ALLOWED', chSendOut.ok === false && chSendOut.code === 'NOT_ALLOWED', JSON.stringify(chSendOut));
     const chSendIn = await aCh.call('send', { taskId: chOk.result.task.taskId, message: 'echo:CH_AGAIN' }, reqCh([ownHostId]));
     t.ok('一覧にこのホストが入っていれば、終わった子も起こし直せる', chSendIn.ok && chSendIn.result.instruction?.text === 'echo:CH_AGAIN', JSON.stringify(chSendIn).slice(0, 200));
+    // ---- 払う先（依頼元の会話の組織）: 子の会話をその組織の作業場所に置く。載せない古い端末・壊れた値は個人（組織へは置かない）
+    {
+      const lapBill = await pair('laptop-bill', 'desktop');
+      const aBill = await agent(lapBill);
+      const workspaceOf = async sessionId => {
+        for (const end = Date.now() + 5000; Date.now() < end; await sleep(100)) {
+          const db = openRaw(dbPath(dataDir), { readOnly: true });
+          try {
+            const row = conversationTable(db).loadAll()[sessionId];
+            if (row) return row.info?.workspaceId ?? null;
+          } finally { db.close(); }
+        }
+        return undefined;
+      };
+      const billCase = async (label, billing) => {
+        const r = await aBill.call('delegate', { kind: 'mechanical', backend: 'fake', task: `echo:${label}`, title: label },
+          { ...requesterOf(`conv-${label}`), ...(billing === undefined ? {} : { billing }) });
+        const row = r.ok ? (await hostRows()).find(x => x.taskId === r.result.task.taskId) : null;
+        if (r.ok) await aBill.next(e => e.t === 'task' && e.task.taskId === r.result.task.taskId && e.task.status === 'completed', 15_000, `${label} の子の完了`);
+        const listed = (await cmd('listSessions')).some(s => s.id === row?.sessionId);
+        return { ok: r.ok, sessionId: row?.sessionId ?? null, workspaceId: row?.sessionId ? await workspaceOf(row.sessionId) : undefined, listed, raw: JSON.stringify(r).slice(0, 200) };
+      };
+      const org = await billCase('ORG', { workspaceId: 'org-x' });
+      t.ok('組織の会話からの委譲: 子の会話はその組織の作業場所に置かれ、個人の一覧には出ない', org.ok && org.workspaceId === 'org-x' && org.listed === false, JSON.stringify(org));
+      const personal = await billCase('PERSONAL', { workspaceId: null });
+      t.ok('個人の会話からの委譲（払う先 null）: 子の会話は個人', personal.ok && personal.workspaceId === null && personal.listed === true, JSON.stringify(personal));
+      const legacy = await billCase('LEGACY', undefined);
+      t.ok('払う先を載せない古い端末: これまでどおり個人に置いて受ける', legacy.ok && legacy.workspaceId === null && legacy.listed === true, JSON.stringify(legacy));
+      const broken = await billCase('BROKEN', 'oops');
+      t.ok('壊れた払う先は組織へ置かない（受けて、子は個人。判定は払う先が分からないとして止まる）', broken.ok && broken.workspaceId === null, JSON.stringify(broken));
+    }
     const sync1 = await (async () => { await a0.send({ t: 'sync', taskIds: [taskId] }); return a0.next(e => e.t === 'relays', 5000, 'sync の答え'); })();
     t.ok('sync でタスクの今の状態と、待っている中継する承認の一覧が返る', Boolean(sync1) && a0.events.filter(e => e.t === 'task' && e.task.taskId === taskId).length >= 3);
 

@@ -1,6 +1,6 @@
 // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）: 払うワークスペースは会話の記録の値だけ、出どころの優先、使った人は文字列だけ。
 import assert from 'node:assert/strict';
-import { turnBilling, conversationBilling } from '../../core/plus/turn-billing.mjs';
+import { turnBilling, conversationBilling, requesterTurnBilling } from '../../core/plus/turn-billing.mjs';
 import { RUN_ARG_PLUMBING } from '../../core/backends/contract.mjs';
 
 export const name = 'plus-turn-billing';
@@ -50,4 +50,14 @@ export default async function (t) {
   assert.equal((await conversationBilling(lookup, 'org', { workspaceId: 'forged', unavailable: true })).tenantId, W, '呼び側の workspaceId・unavailable は読まない');
   assert.ok(!('unavailable' in await conversationBilling(lookup, 'org', { unavailable: true })));
   t.ok('会話の記録が読めない・無いときは個人へ寄せず unavailable。記録があって workspaceId が無い会話だけ個人', true);
+
+  // ほかの端末の会話から任された分（ホストに依頼元の記録は無い）: 端末が載せた払う先から決める
+  assert.equal(requesterTurnBilling(undefined, { purpose: 'judge' }), null, '載せない古い端末は null（呼ぶ側はこれまでどおり個人）');
+  assert.equal(requesterTurnBilling(null), null);
+  assert.deepEqual(requesterTurnBilling({ workspaceId: W }, { purpose: 'judge' }), { tenantId: W, purpose: 'judge', source: 'conversation' });
+  assert.deepEqual(requesterTurnBilling({ workspaceId: null }, { purpose: 'judge' }), { tenantId: null, purpose: 'judge', source: 'conversation' });
+  assert.deepEqual(requesterTurnBilling({ unavailable: true }, { purpose: 'judge' }), { tenantId: null, purpose: 'judge', source: 'conversation', unavailable: true });
+  assert.equal(requesterTurnBilling({ workspaceId: W }, { workspaceId: 'forged', unavailable: true }).tenantId, W, '呼び側の workspaceId・unavailable は読まない');
+  assert.ok(!('unavailable' in requesterTurnBilling({ workspaceId: W }, { unavailable: true })));
+  t.ok('ほかの端末から任された分は、端末が載せた払う先（組織・個人）で払い、払えない印は止め、載せない古い端末は個人のまま', true);
 }
