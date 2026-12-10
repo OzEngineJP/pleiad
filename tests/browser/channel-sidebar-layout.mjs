@@ -33,6 +33,21 @@ try {
   const folderId = organized.threadFolders.folders[0].id;
   await invoke('channels.organizeThreads', { channelId: channel.id, action: 'moveThread', folderId, threadId: inFolder.id });
 
+  /** 行の中の部品の箱と、見えているか（display・visibility・opacity）。⋮ と時刻の入れ替えを待つ間も同じ物差しで測れるよう、ページに置く */
+  const installMeasure = context => context.addInitScript(() => {
+    window.__layoutMeasure = node => {
+      const box = n => { if (!n) return null; const r = n.getBoundingClientRect(); const s = getComputedStyle(n); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, shown: s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0.5, display: s.display, opacity: s.opacity }; };
+      const lines = n => { if (!n) return 0; const s = getComputedStyle(n); return Math.round(n.getBoundingClientRect().height / parseFloat(s.lineHeight)); };
+      const name = node.querySelector(':scope > .grp-name, .row-t');
+      return {
+        row: box(node), name: box(name), nameLines: lines(name), clipped: name ? name.scrollHeight > name.clientHeight + 1 : false, title: name?.getAttribute('title'), text: name?.textContent,
+        mark: box(node.querySelector('.channel-thread-mark, .one-mark')), when: box(node.querySelector('.row-when')), more: box(node.querySelector(':scope > .row-more')),
+        workWhen: box(node.querySelector('.thread-work-when')), hovered: node.matches(':hover'),
+      };
+    };
+  });
+  await installMeasure(rig.ctx);
+  const measure = locator => locator.evaluate(node => window.__layoutMeasure(node));
   await page.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(short.id));
   const row = key => page.locator(`[data-key="${key}"][role="treeitem"]`);
   const face = row(`c:${channel.id}`);
@@ -45,30 +60,23 @@ try {
   await row(`s:thread:${channel.id}:${inFolder.id}`).waitFor();
   await page.mouse.move(0, 0);
 
-  /** 行の中の部品の箱と、見えているか（display・visibility・opacity） */
-  const measure = (locator) => locator.evaluate(node => {
-    const box = n => { if (!n) return null; const r = n.getBoundingClientRect(); const s = getComputedStyle(n); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, shown: s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0.5, display: s.display }; };
-    const lines = n => { if (!n) return 0; const s = getComputedStyle(n); return Math.round(n.getBoundingClientRect().height / parseFloat(s.lineHeight)); };
-    const name = node.querySelector(':scope > .grp-name, .row-t');
-    return {
-      row: box(node), name: box(name), nameLines: lines(name), clipped: name ? name.scrollHeight > name.clientHeight + 1 : false, title: name?.getAttribute('title'), text: name?.textContent,
-      mark: box(node.querySelector('.channel-thread-mark, .one-mark')), when: box(node.querySelector('.row-when')), more: box(node.querySelector(':scope > .row-more')),
-      workWhen: box(node.querySelector('.thread-work-when')),
-    };
-  });
   const near = (a, b, label, tolerance = 1) => assert.ok(Math.abs(a - b) <= tolerance, `${label}: ${a} と ${b}`);
-  /** ⋮ と時刻の入れ替え（不透明度の移り変わり）が終わるまで待つ。行は描き直されることがあるので、毎回 data-key で引き直す */
+  /** ⋮ と時刻の入れ替え（不透明度の移り変わり）が終わった行を測る。
+   *  チャンネルの頭の行は一覧を描き直すたびに作り直され、作り直した直後の行にはまだ :hover が付いていない。
+   *  確かめてから別の呼び出しで測ると、その間の描き直しで外れるので、入れ替えが終わったのを見たフレームで測った値を返す */
   const settle = async (key, moreShown) => {
     const selector = `[data-key="${key}"][role="treeitem"]`;
-    const opacities = () => page.evaluate(selector => [':scope > .row-more', '.row-when']
-      .map(part => { const node = document.querySelector(selector)?.querySelector(part); return node ? getComputedStyle(node).opacity : null; }), selector);
+    const read = () => page.evaluate(selector => { const node = document.querySelector(selector); return node && window.__layoutMeasure(node); }, selector);
     try {
-      await page.waitForFunction(([selector, shown]) => [':scope > .row-more', '.row-when'].every((part, i) => {
-        const node = document.querySelector(selector)?.querySelector(part);
-        return !node || getComputedStyle(node).opacity === ((i === 0) === shown ? '1' : '0');
-      }), [selector, moreShown], { polling: 'raf' });
+      const settled = await page.waitForFunction(([selector, shown]) => {
+        const node = document.querySelector(selector);
+        const m = node && window.__layoutMeasure(node);
+        if (!m || (shown && !m.hovered)) return false;
+        return (!m.more || m.more.opacity === (shown ? '1' : '0')) && (!m.when || m.when.opacity === (shown ? '0' : '1')) && m;
+      }, [selector, moreShown], { polling: 'raf' });
+      return await settled.jsonValue();
     } catch (error) {
-      throw new Error(`⋮ と時刻の入れ替えが終わらない（row-more・row-when の不透明度: ${JSON.stringify(await opacities())}）`, { cause: error });
+      throw new Error(`⋮ と時刻の入れ替えが終わらない（${JSON.stringify(await read())}）`, { cause: error });
     }
   };
 
@@ -86,8 +94,7 @@ try {
   near(m.when.height, 32, '1 行目の高さは 1 行の行と同じ');
 
   await face.hover();
-  await settle(`c:${channel.id}`, true);
-  const hovered = await measure(face);
+  const hovered = await settle(`c:${channel.id}`, true);
   assert.ok(hovered.more.shown && !hovered.when.shown, 'ホバー中は件数の場所に ⋮ を入れ替えて出す');
   near(hovered.more.right, hovered.when.right, '⋮ と件数の右端をそろえる');
   near(hovered.more.top, hovered.row.top, '⋮ は 1 行目にそろえる');
@@ -101,8 +108,7 @@ try {
   await longRow.locator('.unread-mark').waitFor({ state: 'detached' });
   await markedRow.click();
   await page.mouse.move(0, 0);
-  await settle(`s:thread:${channel.id}:${marked.id}`, false);
-  m = await measure(markedRow);
+  m = await settle(`s:thread:${channel.id}:${marked.id}`, false);
   assert.ok(m.when.shown && !m.more.shown, '選んだ行もホバーするまで時刻を出す');
   m = await measure(longRow);
   assert.equal(m.mark.display, 'none', '印の無いスレッドの行は印の幅を取らない');
@@ -136,12 +142,14 @@ try {
 
   // ---- 360 幅のタッチ（引き出し）
   const touch = await rig.browser.newContext({ viewport: { width: 360, height: 760 }, hasTouch: true, isMobile: true, locale: 'ja-JP' });
+  await installMeasure(touch);
   try {
     const phone = await touch.newPage();
     phone.setDefaultTimeout(8000);
     await phone.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(short.id));
-    const opener = await phone.waitForFunction(() => ['chOpenSidebar', 'openSidebar'].find(id => document.getElementById(id)?.offsetParent));
-    await phone.locator(`#${await opener.jsonValue()}`).tap();
+    // チャンネルの面が出るまでは Chats の #openSidebar も見えているが、出たあとは面に覆われる。
+    // 画面の visibleOpener（web/sidebar-drawer.mjs）と同じく inert の中の ≡ は数えず、面が出てからその頭の ≡ を押す
+    await phone.locator('#channelsView:not([inert]) #chOpenSidebar').tap();
     const phoneRow = key => phone.locator(`[data-key="${key}"][role="treeitem"]`);
     await phoneRow(`s:thread:${channel.id}:${long.id}`).waitFor();
     m = await measure(phoneRow(`c:${channel.id}`));
