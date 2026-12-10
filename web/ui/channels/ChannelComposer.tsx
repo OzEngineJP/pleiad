@@ -278,7 +278,8 @@ export function createThreadComposer(createRoot: MountRoot, {
     <ul id={`${PREFIX}Mentions`} ref={node => { if (node) list = node; }} className="mention-list"
       role="listbox" aria-label={t('channels:feed.mention.label')} hidden />
   ));
-  els.cbox.before(notices.container, mentionWrap);
+  els.cbox.before(notices.container);
+  els.cbox.prepend(mentionWrap);   // 箱（position:relative）の中。候補は箱の左端・すぐ上に出る（form の端からでは、広い画面で箱から離れる）
   const input = els.prompt;
   input.setAttribute('aria-controls', list.id);
 
