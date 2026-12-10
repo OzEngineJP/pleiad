@@ -10,10 +10,44 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
-import { encodeBundle, BUNDLE_KEY_HEADER, BUNDLE_MAX_BYTES } from './remote/static-bundle.mjs';
+import { encodeBundle, BUNDLE_KEY_HEADER, BUNDLE_MAX_BYTES, STATIC_FILES_PREFIX } from './remote/static-bundle.mjs';
 
 const gzip = promisify(zlib.gzip);
 const NAME_RE = /^[A-Za-z0-9._-]+$/;
+const FILE_PATH_RE = /^\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+/** 画面の入口と、そこから相対 URL でたどる依存を同じビルドの下に置く。 */
+export function versionStaticDocument(body, build) {
+  const prefix = STATIC_FILES_PREFIX + build;
+  return Buffer.from(String(body)
+    .replace(/(<(?:link|script)\b[^>]*?\b(?:href|src)=")(\/[^/"][^"]*)"/g, '$1' + prefix + '$2"')
+    .replace(/(<script type="importmap">)([\s\S]*?)(<\/script>)/g, (_match, start, map, end) =>
+      start + map.replace(/(:\s*")(\/[^/"][^"]*)"/g, '$1' + prefix + '$2"') + end));
+}
+
+/** 別のビルドの URL では現行のファイルを配らない。 */
+export function staticFilePath(pathname, build) {
+  const prefix = STATIC_FILES_PREFIX + build;
+  if (!pathname.startsWith(prefix + '/')) return null;
+  const pathnameInBuild = pathname.slice(prefix.length);
+  if (!FILE_PATH_RE.test(pathnameInBuild) || pathnameInBuild.split('/').some(part => part === '.' || part === '..')) return null;
+  return pathnameInBuild;
+}
+
+export async function writeStaticFile(req, res, body, type, cacheControl) {
+  const headers = {
+    'cache-control': cacheControl, 'content-type': type,
+    'x-content-type-options': 'nosniff', vary: 'accept-encoding',
+  };
+  const acceptsGzip = String(req.headers['accept-encoding'] ?? '').split(',').some(item =>
+    /^\s*gzip\s*(?:;\s*q=(?:1(?:\.0+)?|0\.\d*[1-9]\d*)\s*)?$/i.test(item));
+  if (body.length >= 1024 && acceptsGzip) {
+    body = await gzip(body);
+    headers['content-encoding'] = 'gzip';
+  }
+  res.writeHead(200, { ...headers, 'content-length': body.length });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
 
 async function walk(root, rel = '') {
   const out = [];

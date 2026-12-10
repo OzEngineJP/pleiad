@@ -1,6 +1,5 @@
-// 画面の殻（web/ の静的ファイル一式）を 1 本に束ねる形（docs/specs/remote-relay.md）。
-// ホスト（core/static-bundle.mjs）が作り、端末のプロキシ（device-proxy.mjs・Android の DeviceProxy.kt・iOS の DeviceProxy.swift）が
-// 保存して、窓の静的ファイルの要求に自分で答える。版（key）が変わったときだけ取り直す。
+// 端末へ配る画面ファイルの取り決め（docs/specs/remote-relay.md）。
+// 新しい端末は HTML に個別配信を指定する。旧端末は下記の一括配信を使い、版（key）が変わったときに取り直す。
 //
 // 形（ビッグエンディアン）:
 //   "PLSB" | u32 見出しの長さ | 見出し（UTF-8 の JSON） | 本文を files の順につないだもの
@@ -16,6 +15,9 @@ import crypto from 'node:crypto';
 import { BUNDLE_FORMAT } from '../../web/remote/browser-wire.mjs';
 
 export { BUNDLE_PATH, BUNDLE_FORMAT, BUNDLE_KEY_HEADER, BUNDLE_MAX_BYTES } from '../../web/remote/browser-wire.mjs';
+export const STATIC_FILES_HEADER = 'x-pleiad-static-files';
+export const STATIC_FILES_PREFIX = '/_static/';
+export const isStaticDocument = pathname => pathname === '/' || pathname === '/index.html';
 const MAGIC = Buffer.from('PLSB', 'latin1');
 const KEY_RE = /^[0-9a-f]{64}$/;
 const PATH_RE = /^\/[A-Za-z0-9._\-/]+$/;
