@@ -8,7 +8,7 @@ import { runMark } from '../arc.mjs';
 import { durationText } from '../chrome-control.mjs';
 import { backendLogo, unreadMark } from '../side.mjs';
 import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
-import { renderReactions, addReactionButton, threadFoot } from '../generated/react.mjs';
+import { renderReactions, addReactionButton, threadFoot, personFace, getSelfPerson } from '../generated/react.mjs';
 import { clampPreview } from './preview-clamp.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
@@ -60,8 +60,14 @@ export function dayText(at, now = Date.now()) {
 export function authorInfo(author, ctx) {
   switch (author?.kind) {
     case 'human': {
-      const name = t('channels:feed.you');
-      return { kind: 'human', name, avatar: [...name][0] ?? '?', backend: null, you: true };
+      // 人の投稿は author.uid の人。uid の無い投稿（今までの投稿）・自分の uid はホストのオーナー、つまり今の自分の名前と顔。
+      // ログインしていなければ「あなた」。ほかの人は名簿（ctx.person。無ければ「メンバー」）
+      const self = getSelfPerson();
+      const uid = typeof author.uid === 'string' && author.uid ? author.uid : null;
+      const you = !uid || uid === self.uid;
+      const person = you ? null : ctx?.person?.(uid) ?? null;
+      const name = you ? self.name || t('channels:feed.you') : person?.name || t('channels:feed.unknownPerson');
+      return { kind: 'human', name, avatar: [...name][0] ?? '?', backend: null, you, uid, avatarVersion: person?.avatarVersion };
     }
     case 'bot': {
       const bot = ctx.bots.get(author.botId);
@@ -81,6 +87,13 @@ export function authorInfo(author, ctx) {
 
 /** 札・一覧の「誰が」に出す名前 */
 export const nameOfAuthor = (author, ctx) => authorInfo(author, ctx).name;
+
+/** 自分（ホストのオーナー）の顔。投稿の顔と同じ人の顔の部品で、チャンネルの頭のメンバー・声の仮の行が使う */
+export function selfFace(className) {
+  const face = personFace({ name: authorInfo({ kind: 'human' }).name, className });
+  face.setAttribute('aria-hidden', 'true');
+  return face;
+}
 
 // 添付つきの本文の描き方は web/user-message.mjs（引用カードと共有）。試験・呼び出し元のために、ここからも出す
 export { attachedBodyHtml };
@@ -326,7 +339,11 @@ export function fillPost(root, post, ctx, keep = null) {
   root.className = `post${post.deletedAt ? ' deleted' : ''}${info.you ? ' mine' : ''}${info.kind === 'system' ? ' sys' : ''}${notice?.kind === 'limitSwitched' ? ' trace' : ''}`;
   root.dataset.postId = post.id;
   root.dataset.author = info.kind;
-  const av = info.kind === 'bot' ? botIcon(ctx.bots.get(post.author.botId), 'post-av') : el('span', `post-av${info.you ? ' you' : ''}`, info.avatar);
+  // 顔: bot は定義のアイコン、人は人の顔の部品（画像があれば画像、無ければ名前の 1 字。見た目は今の .post-av.you）。
+  // 人の顔は前に描いた器を渡して同じ根で描き直す（読んだ画像を捨てない）
+  const av = info.kind === 'bot' ? botIcon(ctx.bots.get(post.author.botId), 'post-av')
+    : info.kind === 'human' ? personFace({ uid: info.uid ?? undefined, name: info.name, avatarVersion: info.avatarVersion, className: 'post-av you' }, root.firstElementChild)
+      : el('span', 'post-av', info.avatar);
   av.setAttribute('aria-hidden', 'true');
   const main = el('div', 'post-main');
 

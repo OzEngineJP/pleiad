@@ -12,7 +12,7 @@ import { el } from '../dom.mjs';
 import { TODO_ICON } from '../session-todo.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { t } from '../i18n.mjs';
-import { fillPost, dayText, whenText, authorInfo, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
+import { fillPost, dayText, whenText, authorInfo, selfFace, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch } from '../generated/react.mjs';
 import { boardGroups, moveTarget } from './board-model.mjs';
@@ -287,7 +287,7 @@ export function createFeed(host) {
     members.title = t('channels:feed.members', { names: who.join(t('channels:feed.reactionSep')) });
     members.setAttribute('role', 'img');
     members.setAttribute('aria-label', members.title);
-    members.append(el('span', 'ch-av you', youInitial()), ...memberBots().map((b) => botIcon(b, 'ch-av')));
+    members.append(selfFace('ch-av you'), ...memberBots().map((b) => botIcon(b, 'ch-av')));
     x(members);
     if (!ch.archivedAt) x(headingButton(host, ch, S.hostId ?? 'local'));   // ［ルーティン n］（W5）
     if (dmBot) x(todoEntry);

@@ -3,7 +3,7 @@ import { plusSectionVisible } from '../../../frame-settings.mjs';
 import { inMobileShell } from '../../../remote-shell.mjs';
 import { Button } from '../../components/Button';
 import { Dialog, DialogClose } from '../../components/Dialog';
-import { AccountFace } from '../AccountFace';
+import { PersonFace } from '../../parts/PersonFace';
 import { AvatarControls } from '../AvatarFlow';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { WorkspaceItem } from '../../workspace-pages/workspaces';
@@ -47,7 +47,7 @@ export function PlusAccountRow({ displayName, email, provider, avatar, t }: { di
   const shown = displayName?.trim() || email?.trim() || '';
   const showEmailBelow = Boolean(displayName?.trim() && email?.trim() && displayName.trim() !== email.trim());
   return <div className={avatar ? 'rm-row avatar-row' : 'rm-row'} id="plusAccountRow">
-    <AccountFace name={shown} className={avatar ? 'rm-av avatar-lg' : 'rm-av'}
+    <PersonFace name={shown} className={avatar ? 'rm-av avatar-lg' : 'rm-av'}
       src={avatar && avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} />
     <span className="rm-rt">
       <span className="rm-nm rm-strong">{shown}</span>

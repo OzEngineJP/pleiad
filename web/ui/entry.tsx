@@ -19,6 +19,7 @@ import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
 import { mountWorkspacePlace as presentWorkspacePlace } from './composer/WorkspacePlacePop';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
+import { getSelfPerson, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
 import { ReactionAddButton, ReactionRow } from './channels/Reactions';
 import { ThreadFoot } from './channels/ThreadFoot';
 import { ChannelBoard, type ChannelBoardProps } from './channels/ChannelBoard';
@@ -240,6 +241,48 @@ export function renderReactions(post: Parameters<typeof ReactionRow>[0]['post'],
   const host = plainHost();
   host.className = 'reactions';
   flushSync(() => createRoot(host).render(<ReactionRow post={post} {...options} />));
+  return host;
+}
+
+/** 今の自分（ホストのオーナーの名前・uid。web/ui/parts/PersonFace.tsx） */
+export { getSelfPerson };
+
+// 人の顔の取り付け（投稿の行・チャンネルの頭のメンバー）。投稿の行は mjs が描き直すたびに作り直し、外した根を unmount しない。
+// 根ごとに自分の知らせを受けると捨てた行が残り続けるので、器は弱い参照で持ち、自分が替わったときは画面にある器だけを描き直す。
+// 器が捨てられれば根も一緒に消える（消えた参照は、描き直すときと数が増えたときに払う）
+const personFaces = new WeakMap<Element, { root: ReturnType<typeof createRoot>; props: PersonFaceProps }>();
+const personFaceRefs = new Set<WeakRef<HTMLElement>>();
+let personFaceSweepAt = 256;
+const paintPersonFace = (root: ReturnType<typeof createRoot>, props: PersonFaceProps) => root.render(<PersonFaceView self={getSelfPerson()} {...props} />);
+function sweepPersonFaces(paint: boolean) {
+  for (const ref of personFaceRefs) {
+    const host = ref.deref();
+    const mounted = host && personFaces.get(host);
+    if (!host || !mounted) personFaceRefs.delete(ref);
+    // 知らせは AccountMenu の effect の中から来るので、flushSync にしない（React が描いている間は同期で描けない）
+    else if (paint && host.isConnected) paintPersonFace(mounted.root, mounted.props);
+  }
+}
+subscribeSelfPerson(() => sweepPersonFaces(true));
+
+/**
+ * 人の顔（docs/design-system.md「人の顔」）を描いた器（display: contents）を返す。reuse に前に返した器を渡すと、
+ * 同じ根で描き直して返す（読み込んだ画像を捨てない。描き直すたびに 1 字へ戻らない）
+ */
+export function personFace(props: PersonFaceProps, reuse?: Element | null): HTMLElement {
+  const known = reuse instanceof HTMLElement ? personFaces.get(reuse) : undefined;
+  const host = known ? reuse as HTMLElement : contentsHost();
+  const root = known?.root ?? createRoot(host);
+  host.dataset.personFace = '';
+  personFaces.set(host, { root, props });
+  if (!known) {
+    personFaceRefs.add(new WeakRef(host));
+    if (personFaceRefs.size > personFaceSweepAt) {
+      sweepPersonFaces(false);
+      personFaceSweepAt = Math.max(256, personFaceRefs.size * 2);
+    }
+  }
+  flushSync(() => paintPersonFace(root, props));
   return host;
 }
 

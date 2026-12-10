@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
 import { Menu, type MenuItem } from '../components/Menu';
-import { AccountFace } from './AccountFace';
+import { PersonFace, setSelfPerson } from '../parts/PersonFace';
 import { avatarSrc, useAvatarFlow } from './AvatarFlow';
 import { AccountIcon, BellIcon, GearIcon, ImageIcon, LoginIcon, LogoutIcon, OperatorIcon, PlanIcon, SolidRailIcon } from './icons';
 import {
@@ -70,6 +70,11 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
     : plus.connected && plus.avatarVersion !== undefined ? avatar : undefined;
   const src = hasMobileBridge ? mobile.src : avatarSrc(plus, imageActions);
   const flow = useAvatarFlow({ actions: imageActions, name: shown, src, t });
+  // 投稿の顔と名前（人の顔の部品）が使う「自分」。ここが自分の顔の名前と画像を決めている所なので、ここから載せる
+  const selfUid = (hasMobileBridge ? mobileState?.uid : plus.uid) || undefined;
+  useEffect(() => {
+    setSelfPerson(effectiveConnected ? { uid: selfUid, name: shown || undefined, src, url: imageActions?.url } : {});
+  }, [effectiveConnected, selfUid, shown, src, imageActions]);
   // 操作の行にはすべてアイコンを付ける（メールの見出しはメニューの title で、行ではない）。共通の Menu の icon に React の svg を渡す
   const items: MenuItem[] = [];
   const openSettings = { label: t('app.settings'), icon: <GearIcon />, onClick: () => onNavigate({ area: 'settings', path: [accountEntry ?? 'plus'] }) };
@@ -115,12 +120,12 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
     <Button className="side-account" id="sideAvatar" aria-haspopup="menu" aria-expanded={trigger !== null}
       aria-label={name} title={name} onClick={event => setTrigger(event.currentTarget)}>
       {effectiveConnected
-        ? <AccountFace name={shown} src={src} className="side-av" />
+        ? <PersonFace name={shown} src={src} className="side-av" />
         : <SolidRailIcon name="account" />}
     </Button>
     {flow.element}
     {trigger && <Menu label={t('app.frame.account')} title={!effectiveConnected ? undefined : imageActions
-      ? <span className="account-menu-head"><AccountFace name={shown} src={src} className="avatar-lg" />
+      ? <span className="account-menu-head"><PersonFace name={shown} src={src} className="avatar-lg" />
         <span className="account-menu-who"><span className="account-menu-name">{shown}</span>{effectiveDisplayName && <span className="account-menu-mail">{effectiveEmail}</span>}</span></span>
       : { text: effectiveEmail, wrap: true }}
       items={items} anchor={{ x: 0, y: 0, beside: trigger }} opener={trigger} onClose={() => setTrigger(null)} />}
