@@ -150,6 +150,8 @@ const SUITES = [
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
   './unit/workspace-switch.mjs',
+  // ワークスペースの切り替え中の帯の安全弁（web/workspace-switch-gate.mjs）: hold が外れないまま止まっても上限の時間で出す
+  './unit/workspace-switch-gate.mjs',
   './unit/server-session-list-delta.mjs',
   // 起動の順（core/server.mjs）: 会話の一覧の組み立てが起動の途中で後ろの宣言を読まない（0.49.1-alpha.8 のチャットの一覧が出ない不具合）
   './unit/server-boot-order.mjs',
