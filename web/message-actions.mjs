@@ -5,7 +5,7 @@ import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { openExternalLink } from './link-open.mjs';
-import { copyIcon, jumpIcon, forkIcon, editIcon, resendIcon, fileIcon, reportIcon, linkIcon, reactIcon, replyIcon } from './icons.mjs';
+import { copyIcon, jumpIcon, forkIcon, editIcon, editTextIcon, resendIcon, fileIcon, reportIcon, linkIcon, reactIcon, replyIcon, trashIcon } from './icons.mjs';
 import { recentEmoji } from './emoji-picker.mjs';
 import { attachmentMessageIndex } from './timeline.mjs';
 import { PRESS_HINT, PRESS_HINT_END } from './long-press.mjs';
@@ -80,9 +80,11 @@ export async function copyToClipboard(text, button = null) {
  * icon は項目の左の絵（<svg> の字。メニューが描く）。メニューに出す側は項目へ icon を写す
  * link: 「リンクをコピー」を置く（コピーの上。使えるかは呼び手が disabled で決める）。confirm は ✓ を見せてから閉じる項目
  * reply: 返信の項目の字（先頭。チャンネル「スレッドで返信」・スレッド「この投稿に返信」・チャット「引用して返信」）。空なら置かない
- * @returns {{ key: string, label: string, icon?: string, sep?: boolean, confirm?: boolean }[]}
+ * inline: 「編集」（その場で本文を直す。Channels の自分の投稿）を、直す・送り直すの組の先頭に置く
+ * remove: 「削除」を最後に置く（danger。自分の発言は区切りの後、返答は報告と同じ組）。チャットは置かない（既定 false）
+ * @returns {{ key: string, label: string, icon?: string, sep?: boolean, confirm?: boolean, danger?: boolean }[]}
  */
-export function messageMenuPlan({ kind = 'user', part = false, canFork = true, shell = false, source = false, editable = true, link = false, reply = '' } = {}) {
+export function messageMenuPlan({ kind = 'user', part = false, canFork = true, shell = false, source = false, editable = true, link = false, reply = '', inline = false, remove = false } = {}) {
   const items = [];
   if (reply) items.push({ key: 'reply', label: reply, icon: replyIcon });
   if (link) items.push({ key: 'linkCopy', label: t('chat.message.copyLink'), icon: linkIcon, confirm: true });
@@ -90,11 +92,15 @@ export function messageMenuPlan({ kind = 'user', part = false, canFork = true, s
   if (shell) items.push({ key: 'toComposer', label: t('chat.system.copyToComposer'), icon: jumpIcon });
   if (canFork) items.push({ key: 'fork', label: part ? t('chat.message.forkPart') : t('chat.message.fork'), icon: forkIcon });
   if (kind === 'user') {
-    // 編集・再送信は、保存済み（uuid が分かっている）の発言だけ
-    if (editable) items.push({ key: 'sep', sep: true }, { key: 'edit', label: t('chat.message.editResend'), icon: editIcon }, { key: 'resend', label: t('chat.message.resend'), icon: resendIcon });
-    if (source) items.push(...(editable ? [] : [{ key: 'sep', sep: true }]), { key: 'source', label: t('chat.message.showSource'), icon: fileIcon });
+    const fix = [];
+    if (inline) fix.push({ key: 'editPost', label: t('chat.message.edit'), icon: editTextIcon });
+    // 編集して再送信・再送信は、保存済み（uuid が分かっている）の発言だけ
+    if (editable) fix.push({ key: 'edit', label: t('chat.message.editResend'), icon: editIcon }, { key: 'resend', label: t('chat.message.resend'), icon: resendIcon });
+    if (source) fix.push({ key: 'source', label: t('chat.message.showSource'), icon: fileIcon });
+    if (fix.length) items.push({ key: 'sep', sep: true }, ...fix);
   }
   if (kind === 'ai') items.push({ key: 'sep', sep: true }, { key: 'report', label: t('chat.message.reportAi'), icon: reportIcon });
+  if (remove) items.push(...(kind === 'ai' ? [] : [{ key: 'sep', sep: true }]), { key: 'delete', label: t('chat.message.delete'), icon: trashIcon, danger: true });
   return items;
 }
 

@@ -198,6 +198,10 @@ export default async function (t) {
     await quietSources.observe(post({ id: 'p_q1', threadId: 'p_quiet' }));
     await quietSources.observe(post({ id: 'p_q2', threadId: 'p_loud' }));
     t.ok('@あなた: mentionQuiet が true のスレッド（ルーティンの通知オフ）は載せない・ほかのスレッドは載せる', !inbox.list({ filter: 'mention' }).items.some((x) => x.target.postId === 'p_q1') && inbox.list({ filter: 'mention' }).items.some((x) => x.target.postId === 'p_q2'));
+    // 消した投稿を指す @ の通知は外す（ほかの投稿の通知は残す）
+    await sources.observe({ type: 'channelPost', channelId: 'c_dev', op: 'delete', post: { id: 'p_q2', channelId: 'c_dev', threadId: 'p_loud', deletedAt: clock + 2000, text: '' } });
+    t.ok('@あなた: 投稿を消すと、その投稿を指す通知を外す（ほかの投稿の通知は残す）', !inbox.list({ filter: 'mention' }).items.some((x) => x.target.postId === 'p_q2')
+      && inbox.list({ filter: 'mention' }).items.some((x) => x.target.postId === 'p_m1'));
     await sources.observe({ type: 'channelsChanged', channel: { id: 'c_dev', archivedAt: 5 } });
     t.ok('channelsChanged でアーカイブされたチャンネルの行は消える', inbox.list({ limit: 100 }).items.every((x) => x.target.channelId !== 'c_dev'));
     await sources.sessionRemoved('chat');

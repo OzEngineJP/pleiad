@@ -549,6 +549,10 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "ui:chat.resend.titlePost": {
+      "kind": "state",
+      "reason": "待ちではなく、入力欄がチャンネルの投稿を直している状態を示す帯の見出し（承認済みのモック message-edit-delete の文言。同じ帯の title・titleReply と揃える）"
+    },
     "ui:chat.resend.titleReply": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
