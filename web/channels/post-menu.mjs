@@ -28,9 +28,10 @@ import { rememberEmoji } from '../emoji-picker.mjs';
  * @param {(() => void)|null} [o.resend] 再送信（同じ）
  * @param {(() => void)|null} [o.editPost] 編集（その場で本文を直す。あなたの投稿だけ）
  * @param {(() => void)|null} [o.remove] 削除（あなたの投稿と、個人のチャンネルの bot の投稿。最後に赤で置く）
+ * @param {{ head?: object[], tail?: object[] }|null} [o.thread] スレッドの根の項目（head は絵文字の後、tail はコピーの後）
  * @returns {{ items: object[], title: string|undefined, opts: { sheet: boolean, className: string } }}
  */
-export function postMenu({ post, t, name, time, copyButton = null, react, pick = null, channelId = null, reply = null, replyLabel = null, source = null, fork = null, edit = null, resend = null, editPost = null, remove = null }) {
+export function postMenu({ post, t, name, time, copyButton = null, react, pick = null, channelId = null, reply = null, replyLabel = null, source = null, fork = null, edit = null, resend = null, editPost = null, remove = null, thread = null }) {
   const kind = post.author?.kind === 'human' ? 'user' : post.author?.kind === 'bot' ? 'ai' : 'cmd';
   const target = { channelId: post.channelId ?? channelId, threadId: post.threadId ?? null, postId: post.id };
   const link = target.channelId ? messageLink(target) : null;
@@ -42,13 +43,16 @@ export function postMenu({ post, t, name, time, copyButton = null, react, pick =
   const items = [
     // 頭の絵文字の列（よく使う 5 つ ＋ ほかの絵文字）。付けたものは「最近」の先頭へ。付ける先が無い投稿には置かない
     ...(pick ? [reactionTools({ pick: (emoji) => { rememberEmoji(emoji); pick(emoji); }, more: react })] : []),
-    ...plan.map((p) => {
-      if (p.sep) return { sep: true };
+    // スレッドの根: 状態・アーカイブ・タイトル（web/channels/thread-menu.mjs）を絵文字の後へ、区切ってから投稿の項目
+    ...(thread?.head?.length ? [...thread.head, { sep: true }] : []),
+    ...plan.flatMap((p) => {
+      if (p.sep) return [{ sep: true }];
       const row = { label: p.label, icon: p.icon, onClick: run[p.key], ...(p.confirm ? { confirm: true } : {}), ...(p.danger ? { danger: true } : {}) };
       if (p.key === 'reply' && replyLabel) row.key = 'thread-reply';
       // ほかの PC・中継の先の投稿はリンクにできない。隠さずに無効にする
       if (p.key === 'linkCopy' && !link) Object.assign(row, { disabled: true, title: t('chat.message.linkUnavailable') });
-      return row;
+      // スレッドの根: 作業ディレクトリ・セッション ID のコピーは、コピーの後へ
+      return p.key === 'copy' && thread?.tail?.length ? [row, ...thread.tail] : [row];
     }),
   ];
   // シート・タッチは「時刻 · 送った人」（時刻を出す手段が押すことしか無いので）。マウスの浮きメニューは送った人

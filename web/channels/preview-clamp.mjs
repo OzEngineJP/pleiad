@@ -1,0 +1,67 @@
+// 流れの根の投稿の先見せ（docs/design-system.md「チャンネルの流れ」）。本文を約 3 行で切り、下端を透明へ溶かす（.post-body.preview.cut）。
+// 3 行より前に画像・コード・表・引用が来たら、その塊を 1 行強だけ見せて切る（3.5 行まで）。切った本文を押すとスレッドを開く。
+// 測るのは並べた後（幅で行数が変わるので、幅が変わったら測り直す）。
+
+const BLOCK = 'pre, table, blockquote, img, video, iframe, figure, .att-image, .code-block, .md-table';
+const DEPTH = 4;
+const LINES = 3;
+const BLOCK_LINES = 3.5;
+const BLOCK_PEEK = 1.25;   // 塊の頭を見せる行数
+const PRE_PAD = 12;        // コードの枠の上の余白（1 行目の字まで）
+
+/** 文書の順で最初の塊（浅い所だけ見る） */
+function firstBlock(node, depth = 0) {
+  for (const child of node.children) {
+    if (child.matches(BLOCK)) return child;
+    if (depth < DEPTH) {
+      const inner = firstBlock(child, depth + 1);
+      if (inner) return inner;
+    }
+  }
+  return null;
+}
+
+function measure(body) {
+  if (!body.isConnected || !body.clientWidth) return;
+  const style = getComputedStyle(body);
+  const lh = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.6;
+  let limit = lh * LINES;
+  const block = firstBlock(body);
+  if (block) {
+    const top = block.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    if (top < limit) limit = Math.min(lh * BLOCK_LINES, top + lh * BLOCK_PEEK + (block.tagName === 'PRE' ? PRE_PAD : 0));
+  }
+  const cut = body.scrollHeight > limit + 2;
+  body.classList.toggle('cut', cut);
+  if (cut) body.style.setProperty('--preview-h', `${Math.round(limit)}px`);
+  else body.style.removeProperty('--preview-h');
+}
+
+const widths = new WeakMap();
+const observer = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+  for (const entry of entries) {
+    const body = entry.target;
+    if (!body.isConnected) { observer.unobserve(body); continue; }
+    const width = Math.round(entry.contentRect.width);
+    if (widths.get(body) === width) continue;
+    widths.set(body, width);
+    measure(body);
+  }
+}) : null;
+
+/**
+ * 本文を先見せにする。open は切った本文を押したときに呼ぶ（リンク・画像・ボタン・選んだ字の上は除く）
+ * @param {HTMLElement} body .post-body
+ * @param {() => void} open
+ */
+export function clampPreview(body, open) {
+  body.classList.add('preview');
+  body.addEventListener('click', (event) => {
+    if (!body.classList.contains('cut')) return;
+    if (event.target.closest?.('a, button, img, video, iframe, input, summary, .present')) return;
+    if (String(window.getSelection?.() ?? '')) return;
+    open();
+  });
+  if (observer) observer.observe(body);
+  else requestAnimationFrame(() => measure(body));
+}
