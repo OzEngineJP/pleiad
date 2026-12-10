@@ -149,9 +149,11 @@ export const DATA_WRITES = [
   { file: 'core/voice/usage.mjs', sites: 1, targets: [
     { name: 'voice-usage.json', limit: 'KEEP_DAYS=31 日分（1 日 3 つの数）。書くたびに古い日を捨てる', reason: '通話の使用量の台帳（費用の安全弁。docs/specs/web.md）。数秒にまとめて書く。固定の小ささ' },
   ] },
-  { file: 'core/voice/notes-voices.mjs', sites: 2, targets: [
-    { name: 'notetaker-voices/<ref>.json（書く途中は同じ場所の .<UUID>.part）', limit: 'ノートテイカーのブロックごとに 1 ファイル。1 ファイルは NOTETAKER_LIMITS.rows=8000 行まで（1 行は 192 個の数で約 1KB、多くておよそ 9MB）',
-      reason: '話者を分けるための声の特徴（埋め込みの数値）だけを残す。音は書かない。ページの文書にも同期にも入れず、この PC にだけ置く。書くのは録音を止めたときと分け直したときに、そのブロックの 1 ファイルだけ（一時ファイルに書き終えてから名前を変える）' },
+  { file: 'core/voice/notes-voices.mjs', sites: 4, targets: [
+    { name: 'notetaker-voices/<ref>.json（書く途中は同じ場所の .<UUID>.part）', limit: 'ノートテイカーのブロックごとに 1 ファイル（書くたびに新しい ref にし、どのブロックにも指されなくなった古いファイルは整理が SWEEP_GRACE_MS=8 日続けて確かめてから消す）。1 ファイルは NOTETAKER_LIMITS.rows=8000 行まで（1 行は 192 個の数で約 1KB、多くておよそ 9MB）',
+      reason: '話者を分けるための声の特徴（埋め込みの数値）と、書いたときのブロックの場所だけを残す。音は書かない。ページの文書にも同期にも入れず、この PC にだけ置く。書くのは録音を止めたときと分け直したときに、新しい 1 ファイルだけ（一時ファイルに書き終えてから名前を変える。前のファイルは書き換えない）' },
+    { name: 'notetaker-voices/.sweep.json', limit: '指されていないと分かった声の特徴のファイルの数（1 件は ref と時刻）。消したファイルと、また指されたファイルの行は次の整理で落とす',
+      reason: '整理（起動の 5 分後と 24 時間ごと）の覚え。指されていない状態が続いた長さを数えるため。整理のたびに丸ごと書くが、行は消す前のファイルの数より増えない' },
   ] },
   { file: 'core/voice/voiceprint.mjs', sites: 2, targets: [
     { name: 'voice-models/<VOICE_MODEL.file>（取り込み中は同じ場所の .<UUID>.part）', limit: 'VOICE_MODEL の 1 ファイル（約 28MB。maxBytes=64MB を超えたら取り込みをやめる）。sha256 が合うときだけ置き、置いた後は書き換えない',
