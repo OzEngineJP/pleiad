@@ -145,6 +145,23 @@ export default async function (t) {
   await flat.view.ensureExternal(100);
   t.ok('外の会話を持たないエージェントは読み足さない・続きも無い', plainAgent.asked.length === 1 && flat.view.externalMore(0) === false, plainAgent.asked.join());
 
+  // ---- 時刻の読めない行（agy の要約 DB で last_modified_time が読めない行は lastModified: null。源は新しい順の最後に並べる）
+  // 前の版は、浅い読み直しで読み足した時刻の無い行を落とし、次の読み足しで戻していた（一覧で点滅する）
+  const agyRows = Array.from({ length: 1000 }, (_, i) => ({
+    sessionId: `n${i}`, title: `外 ${i}`, lastModified: i < 300 ? at(i) : null, origin: { by: 'external', place: 'terminal' },
+  }));
+  const agy = fakeAgent('antigravity', agyRows);
+  const timeless = await build(agy);
+  const timelessCount = () => timeless.view.list({ externalLimit: 10_000 }).filter(external).length;
+  await timeless.view.ensureExternal(1000);
+  t.ok('読み足しで、時刻の読めない古い行まで読む', timelessCount() === 1000 && agy.asked.join() === '500,1000', `${timelessCount()} ${agy.asked.join()}`);
+  await timeless.view.reconcile();
+  t.ok('浅い読み直しのあとも、読み足した時刻の読めない行を落とさない（一覧で点滅しない）', timelessCount() === 1000, String(timelessCount()));
+  agyRows.splice(0, 300);   // 時刻の読める行が消え、浅い読みは時刻の読めない行だけで埋まる
+  await timeless.view.reconcile();
+  t.ok('浅い読みに時刻の読める行が無ければ、消えた時刻の読める行は残さない（古い行を全部残さない）',
+    timelessCount() === 700 && !timeless.view.list({ externalLimit: 10_000 }).some(row => row.lastModified !== null), String(timelessCount()));
+
   // ---- 外の会話が数万件: 起動では読み足さない。人が探したとき（ensureAll）だけ、読む範囲を倍にして、回と回の間を空けて読む
   // 検索の索引の一覧（起動の 3 秒後。core/server.mjs の sessionSearch の listSessions）は list({ limit: 500 }) で、読み込み済みの分しか見ない。
   // 前の版は、この一覧が ensureAll を呼び、数万件を読み切るまで間を空けずに読み続けた（起動直後の主スレッドを、1 つの塊で握った）
