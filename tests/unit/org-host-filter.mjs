@@ -14,7 +14,7 @@ import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 export const name = 'org-host-filter';
 export const title = '組織につないでいない PC を使わせない・絞り込みを作る物の初期値に引き継ぐ';
 
-const ORG = { name: 'Oz Engine', localShared: false, hosts: [{ id: 'pc-org', name: 'Desk', kind: 'pc', status: 'online' }] };
+const ORG = { name: 'Acme Studio', localShared: false, hosts: [{ id: 'pc-org', name: 'Desk', kind: 'pc', status: 'online' }] };
 
 function place({ workspace = () => null, plusHosts = () => null, remoteHosts = () => null } = {}) {
   const caps = { features: { childHosts: true }, hostName: 'Studio' };
@@ -57,7 +57,7 @@ export default async function (t) {
     const list = pickerHosts({ local: { id: 'local', name: 'Studio' }, remoteHosts: { 'pc-home': { name: 'Home' } }, workspace: ORG });
     const by = Object.fromEntries(list.map((h) => [h.id, h]));
     t.ok('組織につないだホストは使える', by['pc-org'].available !== false && !by['pc-org'].tip);
-    t.ok('組織につないでいないホストは隠さず、使えない行に理由と吹き出しを付ける', by['pc-home'].available === false && by['pc-home'].status === tr('composer.place.status.notInWorkspace') && by['pc-home'].tip === tr('composer.place.workspaceTip', { workspace: 'Oz Engine' }), by['pc-home']);
+    t.ok('組織につないでいないホストは隠さず、使えない行に理由と吹き出しを付ける', by['pc-home'].available === false && by['pc-home'].status === tr('composer.place.status.notInWorkspace') && by['pc-home'].tip === tr('composer.place.workspaceTip', { workspace: 'Acme Studio' }), by['pc-home']);
     t.ok('つないでいないこの PC は一覧の最後で、「つなぐ」を持つ', list.at(-1).id === 'local' && list.at(-1).available === false && Boolean(list.at(-1).connect) && !by['pc-home'].connect);
     const denied = pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, pcNotAllowed: true } }).at(-1);
     t.ok('個人の PC を許可していない組織では、ボタンを出さず理由だけ', denied.status === tr('composer.place.status.pcNotAllowed') && !denied.connect);
@@ -72,9 +72,9 @@ export default async function (t) {
     t.ok('組織の既定は、使える組織のホストの先頭', defaultMainHost(list, { localId: 'local', workspace: ORG }) === 'pc-org');
     t.ok('前に選んだホストが使えればそれ', defaultMainHost(pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, hosts: [...ORG.hosts, { id: 'pc-2', kind: 'pc', status: 'online' }] } }), { localId: 'local', workspace: ORG, preferred: 'pc-2' }) === 'pc-2');
     t.ok('前に選んだホストが組織につないでいなければ使わない', defaultMainHost(list, { localId: 'local', workspace: ORG, preferred: 'local' }) === 'pc-org');
-    const cloudOnly = { name: 'Oz Engine', localShared: false, hosts: [{ id: 'cloud-9', kind: 'cloud', status: 'stopped' }] };
+    const cloudOnly = { name: 'Acme Studio', localShared: false, hosts: [{ id: 'cloud-9', kind: 'cloud', status: 'stopped' }] };
     t.ok('止まっている組織のクラウドも既定にする（送れば起こす）', defaultMainHost(pickerHosts({ local: { id: 'local' }, workspace: cloudOnly }), { localId: 'local', workspace: cloudOnly }) === 'cloud-9');
-    const placeholder = { name: 'Oz Engine', localShared: false, hosts: [{ id: 'cloud:oz', kind: 'cloud', status: 'none' }] };
+    const placeholder = { name: 'Acme Studio', localShared: false, hosts: [{ id: 'cloud:acme', kind: 'cloud', status: 'none' }] };
     t.ok('実 ID の無い仮のクラウドの行は既定にしない（未選択）', defaultMainHost(pickerHosts({ local: { id: 'local' }, workspace: placeholder, canOpen: (id) => !id.startsWith('cloud:') }), { localId: 'local', workspace: placeholder }) === null);
     t.ok('個人のワークスペースは手元', defaultMainHost(pickerHosts({ local: { id: 'local' } }), { localId: 'local', workspace: null }) === 'local');
   }
@@ -114,7 +114,7 @@ export default async function (t) {
     const listeners = new Set();
     const store = {
       getState: () => ({ status, current: selected,
-        items: [{ id: 'personal', kind: 'personal' }, { id: 'org-1', kind: 'organization', name: 'Oz Engine' }] }),
+        items: [{ id: 'personal', kind: 'personal' }, { id: 'org-1', kind: 'organization', name: 'Acme Studio' }] }),
       subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     };
     const unwatch = watchCurrentWorkspace(store);
