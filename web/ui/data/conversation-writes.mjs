@@ -270,7 +270,7 @@ export function createConversationOperations({
         if (!current()) return null;
         if (watched.empty === true) return { messages: [], presents: [], streamCursor: 0, draft: watched.draft };
       }
-      return reads.loadHistory({ sessionId: id, live: true, watch: true }, previous, { window: true, bulk: true, current });
+      return reads.loadHistory({ sessionId: id, live: true, watch: true }, previous, { window: true, bulk: true, open: true, current });
     },
   });
 
@@ -934,7 +934,7 @@ export function createMainConversationSelection(ports) {
       }
       const history = empty ? { messages: [], presents: [], streamCursor: 0, draft } : loadHistory({ sessionId: id, live: true, watch: true },
           quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
-          { window: true, bulk: true, current: () => state.displayLoad === load });
+          { window: true, bulk: true, open: true, current: () => state.displayLoad === load });
       beginHistoryWait(wait);
       data = await history;
       probe?.load(data);
@@ -1204,7 +1204,7 @@ export function createMainConversationSelection(ports) {
     state.displayLoad = load;
     let painted = false;
     try {
-      const data = await loadHistory({ sessionId: id, live: true, watch: true }, null, { window: true, bulk: true });
+      const data = await loadHistory({ sessionId: id, live: true, watch: true }, null, { window: true, bulk: true, open: true });
       const target = data?.messages ?? [];
       // 窓のときは通し番号がずれるので、共通の行を残さず描き直す
       let keep = state.base || data.base ? 0 : commonPrefix(state.messages, target);

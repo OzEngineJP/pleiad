@@ -54,6 +54,8 @@ import { createScrollFollow } from '../scroll-follow.mjs';
 import { createHeightSettler } from '../history-heights.mjs';
 
 const PAGE = 50;
+/** 開く最初の 1 回に読む返信の数。最初の画面に要る分だけ（手前は上へ戻ったときに PAGE ずつ足す） */
+const FIRST_PAGE = 20;
 const NEAR_BOTTOM = 80;
 // 末尾へ送ったあとの合わせ直し: 高さが 30 コマ（約 0.5 秒）変わらなければ落ち着いたとみなす。続けるのは最長 300 コマ（約 5 秒）
 const SETTLE_CALM_FRAMES = 30;
@@ -518,6 +520,13 @@ export function createThread(host) {
   let readTimer = null, readSent = 0;
   const watching = () => pageBody.classList.contains('channels') && deck.state !== 'feed'
     && (host.isForeground?.() ?? document.visibilityState !== 'hidden');
+  // 見ていない間に接続が戻ったとき、ToDo の読み直しを見えるようになるまで先送りした印
+  let staleTodo = false;
+  function flushStaleTodo() {
+    if (!staleTodo) return;
+    staleTodo = false;
+    todo?.reconnected();
+  }
   function markRead() {
     host.completionPresenceChanged?.();
     clearTimeout(readTimer);
@@ -1096,7 +1105,7 @@ export function createThread(host) {
     firstPost.show({ loading: t('channels:thread.loading'), loadingKind: 'thread' });
     try {
       const [page, channel] = await Promise.all([
-        host.invoke('channels.read', { channelId, threadId, limit: PAGE }),
+        host.invoke('channels.read', { channelId, threadId, limit: FIRST_PAGE }),
         host.invoke('channels.get', { channelId }).catch(() => null),
         loadBots(),
       ]);
@@ -1135,12 +1144,23 @@ export function createThread(host) {
       if (seq === S.seq) focusOnOpen();
       requestAnimationFrame(flushReveal);
       paintBranches();
+      requestAnimationFrame(() => { if (seq === S.seq) fillFirstScreen(); });
     } catch (err) {
       probe.cancel();
       if (seq !== S.seq) return;
       firstPost.show({ error: { message: t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
         retryLabel: t('channels:feed.retry'), retry: load } });
     }
+  }
+
+  // 最初に読んだ分が画面に収まって巻けないときは、手前を足す（巻けないと scroll の出来事が来ず、手前を読む入口が無くなる）
+  function fillFirstScreen() {
+    if (!S.ready || !S.nextBefore || S.loadingOlder || !watching()) return;
+    if (log.scrollHeight - log.clientHeight >= 240) return;
+    const cursor = S.nextBefore;
+    const loading = loadOlder();
+    // 読めなかったとき（カーソルが動かない）は繰り返さない
+    if (loading) void loading.then(() => { if (S.nextBefore !== cursor) requestAnimationFrame(fillFirstScreen); });
   }
 
   function loadOlder() {
@@ -1760,7 +1780,7 @@ export function createThread(host) {
   }
 
   return {
-    foregroundChanged() { syncWatch(); if (watching()) { markRead(); void composer.nextActions.load(); } },
+    foregroundChanged() { syncWatch(); if (watching()) { flushStaleTodo(); markRead(); void composer.nextActions.load(); } },
     completionScope() {
       return S.ready && S.threadId && watching() && nearBottom()
         ? { channelId: S.channelId, threadId: S.threadId, shownAt: shownReadPosition(S.posts) } : null;
@@ -1771,6 +1791,7 @@ export function createThread(host) {
       if (view?.kind !== 'channel') { if (S.threadId) close(); return; }
       if (S.threadId && (view.id !== S.channelId || !view.threadId)) close();
       S.channelId = view.id;
+      if (watching()) flushStaleTodo();
       void composer.nextActions.load();
     },
     hide() { usage?.show({}); composer.setContext(null); composer.nextActions.refresh(); }, // スレッドは開いたまま
@@ -1786,13 +1807,18 @@ export function createThread(host) {
     /** 予定（schedule.json）が動いた: このスレッドへの返信の予定の行を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
-    reconnected() { todo?.reconnected(); syncWatch({ force: true }); void composer.nextActions.load(); },
+    reconnected() {
+      // 見ていないスレッドの ToDo は読まない。見えるようになったとき（flushStaleTodo）に読み直す
+      if (watching()) todo?.reconnected(); else staleTodo = true;
+      syncWatch({ force: true });
+      void composer.nextActions.load();
+    },
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#chThread')) return null;
       return { sessionId: activeSession(), at: undefined };
     },
     panelSession: () => activeSession(),
-    sideTabChanged() { syncUsage(); syncContext(); syncWatch(); void composer.nextActions.load(); },
+    sideTabChanged() { syncUsage(); syncContext(); syncWatch(); if (watching()) flushStaleTodo(); void composer.nextActions.load(); },
     /** テスト・ほかの部品が見る */
     get state() { return { deck: deck.state, threadId: S.threadId, channelId: S.channelId }; },
   };

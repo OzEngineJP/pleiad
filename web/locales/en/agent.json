@@ -1544,6 +1544,7 @@
         "parentSessionIds": "Give several requesting conversation ids at once (same handling as parentSessionId, at most 100).",
         "tree": "Use with parentSessionId. Also include tasks that child conversations delegated in turn.",
         "taskIds": "Return only these task ids (at most 100).",
+        "outline": "For the UI. Use with tree to return skeleton rows only (parent/child, status, title, times).",
         "status": "Filter by status (queued, running, completed, and so on).",
         "limit": "Number of rows to return (default 20, max 100)."
       },

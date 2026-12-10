@@ -1,7 +1,7 @@
 import { createCandidateQueries } from './candidate-queries.mjs';
 import { createAccountRequestCache } from './account-utils.mjs';
 import { createEffortsLoader, modelsRequest, vocabKey } from './composer-vocab.mjs';
-import { syncRequest, joinReply, WINDOW_MESSAGES, WINDOW_BYTES } from './history-sync.mjs';
+import { syncRequest, joinReply, OPEN_MESSAGES, WINDOW_MESSAGES, WINDOW_BYTES } from './history-sync.mjs';
 import { createUsageSource } from './usage.mjs';
 import { createSessionLoads } from './session-stream.mjs';
 import { noteOlderLoad } from './history-open.mjs';
@@ -122,52 +122,77 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   const gitStatus = candidates('gitStatus', ([args]) => request('gitStatus', args), { staleTime: 2_000, gcTime: 60_000 });
   const folders = candidates('folders', path => request('listDirs', { path }), { staleTime: 0, gcTime: 0 });
   const gitRoots = new Map();
-  const taskTrees = createAccountRequestCache({ read: id => request('agentTasks', { sessionId: id, tree: true }), accept: Array.isArray });
-  // まとめて読んでいる間の控え（id -> その会話の行の約束）。同じ会話を二重に読まない
-  const taskTreeLoads = new Map();
-  // つなぎ直した後に、つなぎ直す前の要求の答えを覚えないための世代（id ごとの版も見る）
-  let taskTreeGeneration = 0;
-  const taskTreeVersion = new Map();
   const lineages = createAccountRequestCache({ read: id => request('lineage', { sessionId: id }), accept: result => Boolean(result) });
   let header = null;
 
   /**
-   * いくつかの会話の木を、まだ持っていない分だけ 1 回の要求でまとめて読む。返すのは id -> 行の Map。
-   * スレッドは会話が多く、開くたびに会話の数だけ agentTasks を出していた（Issue #466）
+   * 会話の子の木の読み口。extra は agentTasks に足す引数（outline: 木の骨組みだけの行）。
+   * 木の全部の行（trees）と骨組み（outlines）は別の控えにする（骨組みの行は短く、全部の行の代わりにはならない）
    */
-  function readTaskTrees(ids) {
-    const unique = [...new Set(ids.filter(Boolean))];
-    if (!unique.length) return Promise.resolve(new Map());
-    if (restricted()) return Promise.resolve(new Map(unique.map(id => [id, null])));
-    const done = new Map(), need = [], waiting = new Map();
-    for (const id of unique) {
-      if (taskTrees.cache.has(id)) done.set(id, Promise.resolve(taskTrees.cache.get(id)));
-      else if (taskTreeLoads.has(id)) waiting.set(id, taskTreeLoads.get(id));
-      else need.push(id);
+  function createTreeReader(extra = {}) {
+    const cache = createAccountRequestCache({ read: id => request('agentTasks', { sessionId: id, tree: true, ...extra }), accept: Array.isArray });
+    // まとめて読んでいる間の控え（id -> その会話の行の約束）。同じ会話を二重に読まない
+    const loads = new Map();
+    // つなぎ直した後に、つなぎ直す前の要求の答えを覚えないための世代（id ごとの版も見る）
+    let generation = 0;
+    const version = new Map();
+
+    /**
+     * いくつかの会話の木を、まだ持っていない分だけ 1 回の要求でまとめて読む。返すのは id -> 行の Map。
+     * スレッドは会話が多く、開くたびに会話の数だけ agentTasks を出していた（Issue #466）
+     */
+    function read(ids) {
+      const unique = [...new Set(ids.filter(Boolean))];
+      if (!unique.length) return Promise.resolve(new Map());
+      if (restricted()) return Promise.resolve(new Map(unique.map(id => [id, null])));
+      const done = new Map(), need = [], waiting = new Map();
+      for (const id of unique) {
+        if (cache.cache.has(id)) done.set(id, Promise.resolve(cache.cache.get(id)));
+        else if (loads.has(id)) waiting.set(id, loads.get(id));
+        else need.push(id);
+      }
+      const startedIn = generation, versions = new Map(need.map(id => [id, version.get(id) ?? 0]));
+      if (need.length) {
+        // 1 回の要求で根に指定できるのは 100 会話まで（delegation.tasks の上限）。それを超えるスレッドは分けて読む
+        const chunks = [];
+        for (let offset = 0; offset < need.length; offset += 100) chunks.push(need.slice(offset, offset + 100));
+        const request_ = Promise.all(chunks.map(chunk => request('agentTasks', { sessionIds: chunk, tree: true, ...extra }).then(rows => {
+          const grouped = Array.isArray(rows) ? groupTaskTreeRows(chunk, rows) : null;
+          // 読んでいる間に捨てられた会話の答えは覚えない（つなぎ直し・その会話の変更）
+          if (grouped && startedIn === generation) for (const id of chunk) {
+            if ((version.get(id) ?? 0) === versions.get(id)) cache.cache.set(id, grouped.get(id) ?? []);
+          }
+          return grouped;
+        }).catch(() => null))).then(results => {
+          const merged = new Map();
+          for (const grouped of results) if (grouped) for (const [id, rows] of grouped) merged.set(id, rows);
+          return merged;
+        }).finally(() => { for (const id of need) loads.delete(id); });
+        for (const id of need) loads.set(id, request_.then(grouped => grouped?.get(id) ?? null));
+      }
+      const all = new Map([...done, ...waiting]);
+      for (const id of need) all.set(id, loads.get(id));
+      return Promise.all([...all].map(async ([id, promise]) => [id, await promise])).then(entries => new Map(entries));
     }
-    const generation = taskTreeGeneration, versions = new Map(need.map(id => [id, taskTreeVersion.get(id) ?? 0]));
-    if (need.length) {
-      // 1 回の要求で根に指定できるのは 100 会話まで（delegation.tasks の上限）。それを超えるスレッドは分けて読む
-      const chunks = [];
-      for (let offset = 0; offset < need.length; offset += 100) chunks.push(need.slice(offset, offset + 100));
-      const request_ = Promise.all(chunks.map(chunk => request('agentTasks', { sessionIds: chunk, tree: true }).then(rows => {
-        const grouped = Array.isArray(rows) ? groupTaskTreeRows(chunk, rows) : null;
-        // 読んでいる間に捨てられた会話の答えは覚えない（つなぎ直し・その会話の変更）
-        if (grouped && generation === taskTreeGeneration) for (const id of chunk) {
-          if ((taskTreeVersion.get(id) ?? 0) === versions.get(id)) taskTrees.cache.set(id, grouped.get(id) ?? []);
+
+    return {
+      cache, read,
+      reset() { cache.invalidate(); loads.clear(); generation++; },
+      invalidate(task) {
+        if (!task) { generation++; loads.clear(); return cache.invalidate(); }
+        for (const id of cache.keys()) {
+          if (id === task.parentSessionId || cache.cache.get(id)?.some(row =>
+            row.taskId === task.taskId || (row.sessionId && row.sessionId === task.parentSessionId))) {
+            version.set(id, (version.get(id) ?? 0) + 1);
+            cache.invalidate(id);
+          }
         }
-        return grouped;
-      }).catch(() => null))).then(results => {
-        const merged = new Map();
-        for (const grouped of results) if (grouped) for (const [id, rows] of grouped) merged.set(id, rows);
-        return merged;
-      }).finally(() => { for (const id of need) taskTreeLoads.delete(id); });
-      for (const id of need) taskTreeLoads.set(id, request_.then(grouped => grouped?.get(id) ?? null));
-    }
-    const all = new Map([...done, ...waiting]);
-    for (const id of need) all.set(id, taskTreeLoads.get(id));
-    return Promise.all([...all].map(async ([id, promise]) => [id, await promise])).then(entries => new Map(entries));
+      },
+    };
   }
+
+  const trees = createTreeReader();
+  const outlines = createTreeReader({ outline: true });
 
   function invalidateVocab(backend) {
     models.invalidate(key => !backend || JSON.parse(key)[0] === backend);
@@ -194,9 +219,9 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
 
   // The caller owns the stream subscription and replay buffer. Each open needs its own
   // delivery position, so completed history replies are not reused for another open.
-  async function loadHistory(args, prev = null, { window = false, bulk = false, current = () => true } = {}) {
+  async function loadHistory(args, prev = null, { window = false, bulk = false, open = false, current = () => true } = {}) {
     // lazySummary: 圧縮の区切りの要約の本文は運ばせない（「要約を表示」を開いたときに /compaction-summary から取る。web/compaction-summary.mjs）
-    const extra = window ? { lazy: true, lazyInput: true, lazySummary: true, tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES } : {};
+    const extra = window ? { lazy: true, lazyInput: true, lazySummary: true, tail: open ? OPEN_MESSAGES : WINDOW_MESSAGES, tailBytes: WINDOW_BYTES } : {};
     const delta = prev ? syncRequest(prev.messages, prev.presents, { base: prev.base ?? 0, presentBase: prev.presentBase ?? 0 }) : null;
     const opened = data => ({ ...data, base: Number.isInteger(data?.base) ? data.base : 0, presentBase: Number.isInteger(data?.presentBase) ? data.presentBase : 0 });
     const data = await request('loadSession', { ...args, ...extra, ...delta }, { bulk });
@@ -217,7 +242,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     reconnect() {
       header = null;
       modes.invalidate(); invalidateVocab(); worktrees.invalidate(); gitStatus.invalidate(); folders.invalidate(); usageReads.invalidate();
-      gitRoots.clear(); taskTrees.invalidate(); taskTreeLoads.clear(); taskTreeGeneration++; lineages.invalidate();
+      gitRoots.clear(); trees.reset(); outlines.reset(); lineages.invalidate();
     },
     connections,
     gitStatus: (args, { cwd = args.cwd, fresh = false } = {}) => gitStatus.get([{ ...args, fresh }, cwd ?? ''], { refresh: fresh }),
@@ -230,18 +255,14 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
         return affects(args, value, gitRoots.get(args.cwd));
       });
     },
-    taskTree: id => restricted() ? Promise.resolve(null) : taskTrees.get(id),
+    taskTree: id => restricted() ? Promise.resolve(null) : trees.cache.get(id),
     // いくつかの会話の木を 1 回に読む（id -> 行の Map）。持っている分は読み直さない
-    taskTrees: ids => readTaskTrees(ids),
+    taskTrees: ids => trees.read(ids),
+    // いくつかの会話の木の骨組み（taskId・親・子の会話・状態・題・時刻だけの短い行）を 1 回に読む。補助パネルを閉じている間の入口の数に使う
+    taskOutlines: ids => outlines.read(ids),
     invalidateTaskTrees(task) {
-      if (!task) { taskTreeGeneration++; taskTreeLoads.clear(); return taskTrees.invalidate(); }
-      for (const id of taskTrees.keys()) {
-        if (id === task.parentSessionId || taskTrees.cache.get(id)?.some(row =>
-          row.taskId === task.taskId || (row.sessionId && row.sessionId === task.parentSessionId))) {
-          taskTreeVersion.set(id, (taskTreeVersion.get(id) ?? 0) + 1);
-          taskTrees.invalidate(id);
-        }
-      }
+      trees.invalidate(task);
+      outlines.invalidate(task);
     },
     tasks: async ids => restricted() || !ids.length ? [] : await request('agentTasks', { taskIds: ids }) ?? [],
     lineage: id => restricted() ? Promise.resolve(null) : lineages.get(id),

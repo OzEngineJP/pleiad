@@ -165,7 +165,8 @@ export function createMessageRows(dependencies) {
     }
     const notice = parseTaskNotice(text);
     if (!notice) return sysFold(t('chat.sys.taskResumed'), text || null, at, deferred);
-    const task = dependencies.taskById(notice.taskId);
+    // 木の全部の行は補助パネルを開くまで読まない。骨組みの行（題・エージェント）でも、題と開く先は出せる
+    const task = dependencies.taskById(notice.taskId, { outline: true });
     const first = notice.task.split(/\r?\n/).find(Boolean) ?? '';
     const title = task ? backgroundTitle(task) : [...first].slice(0, 40).join('');
     const backend = task?.backend || notice.backend;
