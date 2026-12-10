@@ -3,7 +3,7 @@ import { clock } from "./tool-bundle.mjs";
 import { resolvedModel } from "./composer-controls.mjs";
 import { modelDisplayName } from "./composer-labels.mjs";
 import { satMark } from "./arc.mjs";
-import { backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from "./background-model.mjs";
+import { taskTree, backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from "./background-model.mjs";
 import { hostRowRunning } from "./host-view.mjs";
 import { createBackgroundChip } from "./background-chip.mjs";
 import { backendLogo } from "./side.mjs";
