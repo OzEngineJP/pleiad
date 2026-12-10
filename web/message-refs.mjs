@@ -9,17 +9,15 @@
 import { t, fmt } from './i18n.mjs';
 import { announce, writeClipboard } from './message-actions.mjs';
 import { MAX_REF_CARDS, buildMessageLink, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
-import { presentImg } from './render.mjs';
+import { codeFenceMask } from './render.mjs';
 import { ATTACHMENT_LINE } from './timeline.mjs';
 
 export { shortAddress };
 
 /** 1 つの発言に出すカードの数 */
 export const MAX_CARDS = MAX_REF_CARDS;
-/** カードに並べる画像の数（超えた分は最後の画像に +N） */
-export const IMAGE_TILES = 3;
-/** カードに読む本文の字数（4 行で切って見せ、「続きを読む」で全部） */
-const BODY_CHARS = 4000;
+/** 画像として並べる添付の拡張子（ほかは札） */
+const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg)$/i;
 /** channels.read の 1 回に読む数（サーバーの上限） */
 const READ_PAGE = 100;
 /** スレッドの返信を遡る回数の上限（READ_PAGE × この数より古い返信は、開けば移れる札にする） */
@@ -118,16 +116,25 @@ function botDirectory() {
   return bots;
 }
 
-/** 本文から `[添付] パス` の行を抜いて、画像のパスと残りの字に分ける */
-function splitAttachments(text) {
-  const images = [], lines = [];
-  for (const line of String(text ?? '').split('\n')) {
-    const mark = ATTACHMENT_LINE.exec(line.trim());
-    if (mark) images.push(mark[1].trim());
-    else lines.push(line);
-  }
-  return { images, text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
+/** 本文の `[添付] パス` の行（コードの中を除く）を、描き方の部品（web/user-message.mjs）が読む添付の形にする。本文はそのまま使う（行の位置に置く） */
+function attachmentsOf(text) {
+  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const fenced = codeFenceMask(lines);
+  const out = [];
+  lines.forEach((line, i) => {
+    const mark = fenced[i] ? null : ATTACHMENT_LINE.exec(line.trim());
+    if (!mark) return;
+    const path = mark[1].trim();
+    out.push({ kind: IMAGE_EXT.test(path) ? 'image' : 'file', path, name: path.split(/[\\/]/).pop() });
+  });
+  return out;
 }
+
+/** 提示（図・画像など）に、本文を取りに行く会話の id を足す（印の付いた本文は /present-body から取る。web/present-lazy.mjs） */
+const withSession = (p, sessionId) => (p?.lazy && sessionId ? { ...p, lazy: { ...p.lazy, sessionId } } : p);
+
+/** 本文の中の可視化の参照の行のうち、保存された図に結び付いたもの（字で出さず、図を描く） */
+const referencesOf = (presents) => presents.map((p) => p?.reference).filter((r) => typeof r === 'string');
 
 const initial = (name) => [...String(name ?? '').trim()][0] ?? '?';
 
@@ -153,19 +160,21 @@ const channelLabel = (channel) => (channel?.kind === 'dm' ? (channel?.name ?? ''
 const postPlace = (channel, threadId) => (threadId ? t('chat.refs.thread', { channel: channelLabel(channel) }) : channelLabel(channel));
 
 async function readChat(ref) {
-  const [read, row] = await Promise.all([
-    ports.invoke('sessions.read', { sessionId: ref.sessionId, messageId: ref.uuid, before: 0, after: 0, maxChars: BODY_CHARS }),
+  // 本文は字数で切らず全部（畳みは見せ方の共通の畳み）。図などの提示も同じ口で受ける（sessions.messageBody）
+  const [message, row] = await Promise.all([
+    ports.invoke('sessions.messageBody', { sessionId: ref.sessionId, messageId: ref.uuid }),
     ports.invoke('sessions.get', { sessionId: ref.sessionId }).catch(() => null),
   ]);
-  const message = read?.messages?.find((m) => m.uuid === ref.uuid) ?? read?.messages?.[0];
-  if (!message) return { state: 'gone' };
-  const { images, text } = splitAttachments(message.text);
+  if (!message?.uuid) return { state: 'gone' };
   const user = message.role === 'user';
   const name = user ? t('chat.refs.you') : (ports.agentName(row?.backend) || row?.backend || initial(row?.title));
+  const presents = (message.presents ?? []).map((p) => withSession(p, ref.sessionId));
+  const text = String(message.text ?? '');
   return {
-    state: 'ok', name, avatar: initial(name), at: message.at, chat: true,
+    state: 'ok', name, avatar: initial(name), at: message.at, chat: true, human: user,
     place: row?.title || ports.sessionTitle(ref.sessionId) || '',
-    text: message.truncated ? `${text}…` : text, images: images.map((p) => presentImg(p)),
+    text: message.truncated ? `${text}…` : text,
+    attachments: user ? attachmentsOf(text) : [], presents, references: referencesOf(presents),
   };
 }
 
@@ -190,12 +199,11 @@ async function readPost(ref) {
   // 遡りきれなかった（とても古い返信）: 消えたとは限らないので、開けば移れる札にする
   if (!post) return { state: 'far', place: postPlace(channel, ref.threadId && ref.postId && ref.postId !== ref.threadId ? ref.threadId : null) };
   if (post.deletedAt) return { state: 'gone' };
-  const { images, text } = splitAttachments(post.text);
-  const attached = (post.attachments ?? []).filter((a) => a.kind === 'image').map((a) => a.path);
+  const presents = (post.presents ?? []).map((p) => withSession(p, post.turn?.sessionId));
   return {
-    state: 'ok', ...postAuthor(post.author, directory), at: post.at, chat: false,
+    state: 'ok', ...postAuthor(post.author, directory), at: post.at, chat: false, human: post.author?.kind === 'human',
     place: postPlace(channel, post.threadId),
-    text, images: [...new Set([...attached, ...images])].map((p) => presentImg(p)),
+    text: String(post.text ?? ''), attachments: post.attachments ?? [], presents, references: referencesOf(presents),
   };
 }
 

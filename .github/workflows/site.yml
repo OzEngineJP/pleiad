@@ -1,0 +1,49 @@
+# 公開サイト（pleiad.dev。site/）の確かめ。英語の辞書の突き合わせ・組み立て・デザインの決まり（枠線・動き・文言）の lint。
+# lint の中身は site/tools/lint-*.mjs。lint-negative.mjs は、lint が違反を本当に拾うことを見本（site/tools/fixtures/）で確かめる。
+# リリースの ci-gate（scripts/release-ci-gate.mjs）が見るのは test.yml だけなので、このワークフローはリリースを待たせない。
+name: site
+
+on:
+  pull_request:
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/docs/package-lock.json
+      - name: 英語の辞書の突き合わせ
+        run: node site/tools/check-i18n.mjs
+      # 使い方の文書（site/docs）の依存を npm ci して組む。Releases は GITHUB_TOKEN で引く（取れなければ build-site.mjs の予備に落ちる）
+      - name: サイトを組む
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node site/tools/build-site.mjs --out "$RUNNER_TEMP/site"
+      - name: 枠線の決まり
+        run: node site/tools/lint-border.mjs
+      - name: 動きの決まり
+        run: node site/tools/lint-motion.mjs
+      - name: 文言の決まり
+        run: node site/tools/lint-words.mjs
+      - name: lint が違反を拾うことの確かめ
+        run: node site/tools/lint-negative.mjs

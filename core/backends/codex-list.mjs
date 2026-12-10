@@ -7,6 +7,32 @@ import { LINE_OVERFLOW, HISTORY_TIMEOUT_MS } from './codex-history.mjs';
 // caller's count; no assumed preview size or transport limit is baked in here.
 const pageSizes = new WeakMap();
 
+// sourceKinds（どの作り手の thread を頼むか）を知らない版の app-server が拒んだ時刻。接続ごと。
+// 拒まれたら付けずに頼み直し、SOURCE_KINDS_RETRY_MS 経ったらもう一度付けて頼む（app-server が新しくなったら戻る）
+const kindsRejectedAt = new WeakMap();
+export const SOURCE_KINDS_RETRY_MS = 10 * 60_000;
+
+/**
+ * sourceKinds を付けた thread/list。app-server が応答で拒んだ（JSON-RPC のエラー。code が数）ときは、拒みの形によらず付けずに頼み直す。
+ * 頼み直しも失敗すれば、最初の失敗を投げて覚えない（sourceKinds のせいではない）。応答の無い失敗（時間切れ・行の溢れ・切断）は頼み直さない。
+ * 知らない欄を黙って無視する版は見分けられず、既定の作り手（対話の会話）だけが返る（一覧が狭いだけで、壊れはしない）
+ */
+export async function listThreadsOfKinds(rpc, { sourceKinds, now = Date.now, ...options } = {}) {
+  const rejectedAt = kindsRejectedAt.get(rpc);
+  if (rejectedAt !== undefined && now() - rejectedAt < SOURCE_KINDS_RETRY_MS) return listThreads(rpc, options);
+  try {
+    const rows = await listThreads(rpc, { ...options, sourceKinds });
+    kindsRejectedAt.delete(rpc);
+    return rows;
+  } catch (error) {
+    if (typeof error?.code !== 'number') throw error;
+    let rows;
+    try { rows = await listThreads(rpc, options); } catch { throw error; }
+    kindsRejectedAt.set(rpc, now());
+    return rows;
+  }
+}
+
 export async function listThreads(rpc, { limit = 100, strict = false, ...params } = {}) {
   const rows = [];
   const seen = new Set();

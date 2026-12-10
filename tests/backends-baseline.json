@@ -25,8 +25,6 @@
     "core/usage-migrations.mjs": 1,
     "scripts/copy-data-dir.mjs": 1,
     "scripts/zero-downtime/stage1-7/s5-real-backend.mjs": 5,
-    "site/main.js": 3,
-    "site/tools/check-i18n.mjs": 2,
     "web/agent-connections.mjs": 5,
     "web/composer-controls.mjs": 1,
     "web/delegation-routing-view.mjs": 1,

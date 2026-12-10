@@ -39,6 +39,8 @@ export const READ_SIDE_DEFAULT = 4;
 export const READ_CHARS_DEFAULT = 2_000;
 export const READ_CHARS_MAX = 8_000;
 export const READ_TOTAL_MAX = 40_000;
+/** sessions.messageBody: 引用カードに返す 1 件の本文の字数の上限（画面は共通の畳みで切るので、字数では切らない。異常に大きい発言だけ守る） */
+export const MESSAGE_BODY_MAX = 200_000;
 /** sessions.get の変更の記録（新しい方から）の件数 */
 export const GET_CHANGES = 10;
 
@@ -316,6 +318,30 @@ export const sessionOps = [
       if (messages === null) throw missing(ctx, id);
       try { return { sessionId: id, ...readWindow(messages, window) }; }
       catch (e) { if (e instanceof OpError && e.code === 'MESSAGE_NOT_FOUND') throw new OpError('MESSAGE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MESSAGE_NOT_FOUND', { id: window.messageId })); throw e; }
+    },
+  }),
+
+  // 画面の引用カード専用。発言 1 件の全文と、その発言に付いた提示（visualize・画像・HTML）を返す。bot・CLI には出さない（本文は sessions.read）
+  defineOp({
+    id: 'sessions.messageBody',
+    summary: 'agent:ops.sessions.messageBody.summary',
+    risk: 'read',
+    scope: 'session',
+    input: z.object({
+      sessionId: sessionId('messageBody'),
+      messageId: z.string().min(1).max(200).describe(D('messageBody', 'messageId')),
+    }),
+    output: z.object({ uuid: z.string().nullable(), role: z.string(), at: z.string().nullable(), text: z.string(), truncated: z.boolean(),
+      presents: z.array(z.record(z.string(), z.unknown())) }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: async (ctx, { sessionId: id, messageId }) => {
+      const found = await ctx.sessions.messageBody(id, messageId);
+      if (found === null) throw missing(ctx, id);
+      if (!found.message) throw new OpError('MESSAGE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MESSAGE_NOT_FOUND', { id: messageId }));
+      const { message, presents } = found;
+      const full = String(message.text ?? '');
+      const text = full.slice(0, MESSAGE_BODY_MAX);
+      return { uuid: message.uuid ?? null, role: message.role, at: message.at ?? null, text, truncated: text.length < full.length, presents };
     },
   }),
 

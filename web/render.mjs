@@ -41,12 +41,6 @@ export function renderAssistantStreamBlocks(src, cache, final) {
 
 export function mountRenderedMarkdown(node, html) { node.innerHTML = html; }
 
-/**
- * 引用カードの本文（web/ui/history/MessageRefs.tsx）。普段の発言と同じ描き方で、発言へのリンクは行き先の名前だけにする
- * （カードの中にカードを入れ子にしない）。図（mermaid）は描かずコードのまま
- */
-export const renderRefBody = (source) => markdown.renderMarkdown(source, { t, refs: 'names', mermaid: false });
-
 // 描いた HTML から字だけ取る。属性の中の < > は esc 済みなので、タグは < から > までで切れる
 const BLOCK_EDGE = /<\/?(?:p|li|pre|br|blockquote|h[1-6]|td|th)\b[^>]*>/gi;
 const NAMED_ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -57,11 +51,14 @@ const entityChar = (whole, name) => {
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
 };
 
-/** 本文を 1 行の字にする（入力欄の札の 2 行目）。同じ描き方で描いてから字だけ取る（**・` などの記号を出さない）。塊の境目は空白 1 つ */
-export function markdownPlainLine(source) {
+/**
+ * 本文を 1 行の字にする（入力欄の札の 2 行目）。普段の発言と同じ描き方（保存済みの可視化の参照の行は除き、発言へのリンクは名前だけ）で
+ * 描いてから字だけ取る（**・` などの記号を出さない）。塊の境目は空白 1 つ
+ */
+export function markdownPlainLine(source, references) {
   const text = String(source ?? '');
   if (!text.trim()) return '';
-  return renderRefBody(text)
+  return renderAssistantMarkdown(text, references, 'names')
     .replace(/<span class="code-lang">[^<]*<\/span>/g, '')
     .replace(BLOCK_EDGE, ' ')
     .replace(/<[^>]*>/g, '')

@@ -244,7 +244,8 @@ import { browserAccessOf } from '../web/operation-access.mjs';
 import { computerUsePrefs, validComputerUse } from '../web/computer-prefs.mjs';
 import { computerUseCapability } from './computer-use-capability.mjs';
 import { streamEvents } from "../web/session-stream.mjs";
-import { serveHistory, subagentToolSet, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
+import { serveHistory, subagentToolSet, stubPresent, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
+import { presentsOfMessage } from "../web/timeline.mjs";
 import { hash53 } from "../web/hash53.mjs";
 import { digestOf } from "../web/outline.mjs";
 import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, subscribeConversationIndex } from "./conversations.mjs";
@@ -4172,16 +4173,21 @@ async function conversationTitleOf(sessionId) {
 // 人が最初に外の会話を探したとき（loadExternalForSearch）だけにして、起動の 3 秒後の裏の索引づくりでは読み足さない
 const EXTERNAL_LOAD_WAIT_MS = 4000;
 const EXTERNAL_LIMIT_MAX = 100_000;
-async function sessionList({ limit = 100, track = true, includeInternal = false, everyTag = false, browserScope = null, workspaceId, externalLimit = 0, automated = false } = {}) {
+// externalWait: 読み足しを待つか。画面の最初の一覧（差分の印 since を持たない頼み）は待たずに今ある分を返し、読み足した分は sessionsChanged で届ける
+// （外の会話が多い PC の起動直後に、一覧の初描きを最大 EXTERNAL_LOAD_WAIT_MS 遅らせない）。一覧の終わりで続きを頼む読み足しは待つ
+async function sessionList({ limit = 100, track = true, includeInternal = false, everyTag = false, browserScope = null, workspaceId, externalLimit = 0, automated = false, externalWait = true } = {}) {
   await startSessionView();
   const scoped = browserScope ? browserWorkspaceKey(browserScope) : workspaceId;
   if (externalLimit > 0) {
-    let timer;
-    await Promise.race([
-      sessionView.ensureExternal(externalLimit, { automated, workspaceId: scoped }).catch(() => {}),
-      new Promise(resolve => { timer = setTimeout(resolve, EXTERNAL_LOAD_WAIT_MS); timer.unref?.(); }),
-    ]);
-    clearTimeout(timer);
+    const loading = sessionView.ensureExternal(externalLimit, { automated, workspaceId: scoped }).catch(() => {});
+    if (externalWait) {
+      let timer;
+      await Promise.race([
+        loading,
+        new Promise(resolve => { timer = setTimeout(resolve, EXTERNAL_LOAD_WAIT_MS); timer.unref?.(); }),
+      ]);
+      clearTimeout(timer);
+    }
   }
   const rows = everyTag
     ? (await sessionView.everyTag()).filter(row => scoped === undefined || sessionView.workspaceOf(row.id) === scoped)
@@ -6314,6 +6320,15 @@ const opsSessions = {
     id = owner ?? id;
     const backend = await resolveBackendForSession(id);
     return backend ? (await history.loadTranscript(id, backend)).messages : null;
+  },
+  // 引用カード用: 発言 1 件と、その発言に付いた提示（大きい中身は印だけ。画面が /present-body で取る）。会話が無ければ null、発言が無ければ { message: null }
+  messageBody: async (id, messageId) => {
+    if (await internalConversationOwner(id)) return null;
+    const backend = await resolveBackendForSession(id);
+    if (!backend) return null;
+    const { messages, presents } = await history.loadTranscript(id, backend);
+    const message = messages.find((m) => m.uuid === messageId) ?? null;
+    return { message, presents: presentsOfMessage(messages, presents, messageId).map(({ p, pi }) => stubPresent(p, pi)) };
   },
   setTitle: async (id, title, { actor, reason, backend } = {}) => changeTitle(await pickBackend(id, backend), id, title, { actor, reason: reasonOf(reason) }),
   setStatus: async (id, status, { actor, reason, alone, backend } = {}) => changeStatus(await pickBackend(id, backend), id, status, { actor, reason: reasonOf(reason), alone }),
@@ -14267,7 +14282,9 @@ wss.on("connection", (ws, req) => {
           };
           return await viaOp('sessions.list', args === undefined ? undefined : input, {
             withDeps: deps => ({ ...deps, sessions: { ...deps.sessions, rows: async () => {
-              const rows = browserScope ? await sessionList({ track: false, browserScope, ...shown }) : await deps.sessions.rows(shown);
+              // 差分の印（since）の無い頼み = 画面の最初の一覧。外の会話の読み足しは待たない（sessionList の externalWait）
+              const listed = { ...shown, externalWait: since !== undefined };
+              const rows = browserScope ? await sessionList({ track: false, browserScope, ...listed }) : await deps.sessions.rows(listed);
               const slim = rows.map(sessionListPresentation);
               return delta === true ? listDeltas.reply(ws, slim, { since }) : slim;
             } } }),

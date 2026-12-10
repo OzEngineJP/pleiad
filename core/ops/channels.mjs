@@ -160,12 +160,12 @@ async function homeArgs(ctx, args, { make = false } = {}) {
 const notFound = (ctx, id) => new OpError('CHANNEL_NOT_FOUND', agentT(ctx.locale, 'ops.errors.CHANNEL_NOT_FOUND', { id }));
 /**
  * 一覧・索引・検索で見せてよいチャンネルか（持ち主のワークスペースを欄にしたチャンネルを受ける）。主体のワークスペースのものだけ。
- * 一時チャット（home）は、人の画面ならどのワークスペースでも出る（今の動き）。AI は個人のワークスペースだけ
+ * 一時チャット（home）も、選んでいるワークスペースが個人のときだけ。人の画面も AI の呼び出しも同じ
  */
 const channelFilter = (ctx) => {
   const scope = ctx.workspaceScope;
   if (!scope) return undefined;
-  return (channel) => (channel.home ? !scope.enforce || scope.workspaceId === null : scope.channelVisible(channel));
+  return (channel) => (channel.home ? scope.workspaceId === null : scope.channelVisible(channel));
 };
 /** 組み込みの bot の呼び名（to・botId の 'plain'。チャンネルのスレッドの「bot なし」）。人だけが選べ、無ければ作る */
 const PLAIN = 'plain';

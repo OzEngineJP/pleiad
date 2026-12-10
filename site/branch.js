@@ -5,8 +5,8 @@
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const BRANCH = { X: 20, SPLIT: 16, Y: 96, HEIGHT: 176, STEP: 104 };
 const EASING = 'cubic-bezier(.22,.72,.18,1)';
-// 筋の節（.msg::before）の中心の y。styles.css の top: 11px + 半径 3.5
-const NODE_Y = 14.5;
+// 筋の節（.msg::before）の中心の y。screen.css の top: 12px + 半径 3.5
+const NODE_Y = 15.5;
 
 function curve(a, b) {
   const h = (b.y - a.y) * .48;
@@ -153,7 +153,7 @@ export function mountBranch(fork, { swap }) {
   thread.prepend(spine);
   let geometry = '';
   function layoutSpine() {
-    const rows = fork.hidden ? [] : [fork];
+    const rows = fork.classList.contains('is-on') ? [fork] : [];
     let end = thread.offsetHeight;
     for (const m of thread.children) if (m.classList.contains('msg') && m.offsetHeight > 0) end = m.offsetTop + NODE_Y;
     const key = [...rows.map((r) => `${r.offsetTop}:${r.clientWidth}`), end].join('|');
@@ -177,7 +177,7 @@ export function mountBranch(fork, { swap }) {
 
   let fade = null;
   function place(entries, selected, previous) {
-    fork.hidden = false;
+    fork.classList.add('is-on');
     thread.classList.add('is-branched');
     return makeBranchRow(fork, entries, selected, previous);
   }
@@ -185,7 +185,7 @@ export function mountBranch(fork, { swap }) {
     fade?.cancel(); fade = null;
     actions.classList.remove('is-shown'); button.classList.remove('is-hover');
     if (after) place([FORK, SOURCE], FORK.id);
-    else { fork.hidden = true; fork.replaceChildren(); thread.classList.remove('is-branched'); }
+    else { fork.classList.remove('is-on'); fork.replaceChildren(); thread.classList.remove('is-branched'); }
     swap(after);
     layoutSpine();
   }
