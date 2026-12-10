@@ -40,15 +40,19 @@ let pageObserver = null;
 const waiting = new WeakMap();
 const MARGIN = 800;
 
-const watching = (root) => new IntersectionObserver(function onNear(entries) {
-  for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
-    this.unobserve(entry.target);
-    const fn = waiting.get(entry.target);
-    waiting.delete(entry.target);
-    fn?.();
-  }
-}, { root, rootMargin: `${MARGIN}px 0px` });
+// コールバックの this には頼らない（呼び方によっては undefined）。作った observer を変数で持つ
+const watching = (root) => {
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      const fn = waiting.get(entry.target);
+      waiting.delete(entry.target);
+      fn?.();
+    }
+  }, { root, rootMargin: `${MARGIN}px 0px` });
+  return observer;
+};
 
 /**
  * node がスクロールの面（#log。その外にある node は画面全体）の margin 分まで近づいたら、1 度だけ run を呼ぶ。見える前に取り始めて、見えたときには出来上がっているようにする。

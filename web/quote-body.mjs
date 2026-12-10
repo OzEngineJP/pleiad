@@ -3,7 +3,7 @@
 // - ほかの返事・投稿: bot の返事と同じ Markdown。保存済みの可視化の参照の行は字で出さない（図は同じカードの下に描く）
 // - 発言へのリンクは行き先の名前だけ（引用カードの中に引用カードを入れ子にしない）
 import { renderAssistantMarkdown } from './render.mjs';
-import { attachedBodyHtml, paintUserBody, presentOf } from './user-message.mjs';
+import { paintRepliedBody, paintUserBody, presentOf } from './user-message.mjs';
 
 /**
  * @param {HTMLElement} node 本文を入れる枠
@@ -16,7 +16,5 @@ export function paintQuoteBody(node, value) {
     paintUserBody(node, text, attachments.map(presentOf), { refs: 'names', fold: false });
     return;
   }
-  node.classList.remove('md-user');
-  const render = (source) => renderAssistantMarkdown(source, value.references, 'names');
-  node.innerHTML = attachments.length ? attachedBodyHtml(text, attachments, render) : render(text);
+  paintRepliedBody(node, text, attachments, (source) => renderAssistantMarkdown(source, value.references, 'names'));
 }

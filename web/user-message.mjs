@@ -184,6 +184,17 @@ export function paintUserBody(body, text, presents = [], { markdown = true, refs
   return r;
 }
 
+/**
+ * 返事・投稿（人以外）の本文を、添付をその位置に置いて描く（引用カードが使う。吹き出しの畳みは使わない）。書き込みは自分の発言と同じ口
+ * @param {HTMLElement} body @param {string} text @param {object[]} attachments Post.attachments
+ * @param {(text: string) => string} render エスケープ済みの HTML を返す
+ */
+export function paintRepliedBody(body, text, attachments, render) {
+  body.fold?.destroy();
+  mountUserBody(body, { html: attachments.length ? attachedBodyHtml(text, attachments, render) : render(text), folded: false });
+  body.classList.remove('md-user');
+}
+
 /** @param {HTMLElement} body @param {{html: string, folded: boolean}} content */
 function mountUserBody(body, { html, folded }) {
   body.innerHTML = folded ? html + '<history-fold-controls class="fold-controls"></history-fold-controls>' : html;
