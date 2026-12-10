@@ -477,7 +477,7 @@ export function createClientSessionList(ports) {
       // 同じ PC のほかの窓にも届く。切り替えた窓と同じ開き直しの道へ流す（ブラウザー版・リモートの窓は自分の所の鍵が
       // 違うので流さない。切り替えた窓自身は switchId で重複を捨てる）
       const detail = workspaceSwitchDetail(event.workspaceSwitch);
-      if (detail && desktopHost() && typeof document !== 'undefined') {
+      if (detail && (desktopHost() || globalThis.window?.plyRemote) && typeof document !== 'undefined') {
         document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail }));
       }
     }

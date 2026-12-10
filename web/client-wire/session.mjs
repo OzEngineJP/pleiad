@@ -272,9 +272,9 @@ export function wireSession() {
       if (currentWorkspaceReady()) app.mainConversationDrafts?.switchBlankDraft?.(currentWorkspaceId());
       const reopen = reopenAfterWorkspaceSwitch(app.state.sessions, event.detail?.lastSessionId);
       if (reopen) {
-        await app.openConversation(reopen, { keepDrawer: true });
+        await app.openConversation(reopen);
       } else {
-        await app.startNew({ keepDrawer: true, lazy: true });
+        await app.startNew({ lazy: true });
       }
     })().catch(() => {}).finally(release);
   });
