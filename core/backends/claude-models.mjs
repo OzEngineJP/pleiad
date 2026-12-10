@@ -54,6 +54,21 @@ export function labelOf(row) {
   return labelFromId(row?.resolvedModel) ?? row?.displayName ?? row?.value ?? "";
 }
 
+/** '1M' / '200k' / '1m' → トークン数（1M = 1,000,000）。読めなければ null */
+export function tokensFromSize(text) {
+  const m = /^(\d+(?:\.\d+)?)\s*([mk])$/i.exec(String(text ?? "").trim());
+  if (!m) return null;
+  return Math.round(Number(m[1]) * (m[2].toLowerCase() === "m" ? 1_000_000 : 1_000));
+}
+
+/** 一覧の行のモデルの長さ（トークン）。説明の「… with 1M context」→ 値の末尾の [1m] の順に読む。読めなければ null */
+export function contextTokensOf(row) {
+  const head = String(row?.description ?? "").split(" · ")[0].trim();
+  const described = /\bwith\s+(\d+(?:\.\d+)?[MK])\s+context$/i.exec(head)?.[1];
+  const suffixed = /\[(\d+[mk])\]$/i.exec(String(row?.value ?? ""))?.[1];
+  return tokensFromSize(described ?? suffixed);
+}
+
 function entryOf(row, efforts, preferredEffort) {
   const family = familyOf(row.resolvedModel ?? row.value);
   const noteKey = family ?? (/mythos/i.test(String(row.resolvedModel ?? row.value ?? "")) ? "mythos" : null);
@@ -66,6 +81,7 @@ function entryOf(row, efforts, preferredEffort) {
     note: NOTES[noteKey] ?? String(row.description ?? "").split(" · ").slice(1).join(" · "),
     efforts: levels,
     defaultEffort: levels.includes(effort) ? effort : null,
+    ...(contextTokensOf(row) ? { contextTokens: contextTokensOf(row) } : {}),
   };
 }
 
@@ -122,7 +138,7 @@ export function buildClaudeModels({ rows, efforts = {}, preferred = null, prefer
     ?? match(out, listed, fallback?.resolvedModel);
   if (target) {
     const t = out[target];
-    Object.assign(out[""], { resolvesTo: target, efforts: t.efforts, defaultEffort: t.defaultEffort });
+    Object.assign(out[""], { resolvesTo: target, efforts: t.efforts, defaultEffort: t.defaultEffort, ...(t.contextTokens ? { contextTokens: t.contextTokens } : {}) });
   }
   return out;
 }

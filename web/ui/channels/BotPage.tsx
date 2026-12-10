@@ -394,9 +394,9 @@ function BotPageInner({ host, mountPoints, bind }: {
     const serial = ++S.routingSerial;
     void queue(async () => {
       try {
-        const { levels, tiers, efforts } = next;
+        const { levels, tiers, efforts, contexts } = next;
         const version = S.routingData?.version;
-        const result = await host.invoke('bots.setRouting', { botId: id, settings: { levels, tiers, efforts }, ...(version ? { version } : {}) });
+        const result = await host.invoke('bots.setRouting', { botId: id, settings: { levels, tiers, efforts, ...(contexts && Object.keys(contexts).length ? { contexts } : {}) }, ...(version ? { version } : {}) });
         const { routingVersion, ...updatedBot } = result;
         if (routingVersion && S.id === id) {
           const withVersion = { ...S.routingData, version: routingVersion };
@@ -932,6 +932,7 @@ function BotPageInner({ host, mountPoints, bind }: {
               modelsOf={routingModels}
               modelName={(backend, model, account = '') => stateRef.current.vocabCache.get(JSON.stringify([backend, account, botCwd(bot), '']))?.models?.[model]?.label}
               agents={() => backends().map(b => b.id).filter(id => id !== 'fake')}
+              agentOf={id => backends().find(b => b.id === id) ?? null}
               reloadAgents={() => host.reloadRoutingAgents?.()}
               openAccount={host.openRoutingAccount}
               openConns={host.openRoutingConnections}

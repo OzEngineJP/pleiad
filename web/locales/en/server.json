@@ -214,6 +214,7 @@
   "settings": {
     "modeUnavailable": "The selected approval mode is not available.",
     "autoPickInvalid": "autoPick must be true or false.",
+    "contextLimitInvalid": "Context (the auto-compaction line) must be an integer of 70,000 tokens or more, or null.",
     "autoPickUnavailable": "Choosing the agent and model automatically is only for your own conversations (not bots or delegated children).",
     "endpointInvalid": "Invalid endpoint.",
     "endpointNotRegistered": "The selected endpoint is not registered.",

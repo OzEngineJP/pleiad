@@ -12,6 +12,7 @@ import { createHistoryBodies } from './history/HistoryBodies';
 import { ScheduledOutbox } from './history/ScheduledOutbox';
 import { ConversationHeader, presentBrowserEntry, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { AuthLinkContents } from './components/AuthLinkContents';
+import { RangeField, type RangeFieldProps } from './components/RangeField';
 import { ContextInstructions } from './side-tools/ContextInstructions';
 import { mountHeaderUsage as presentHeaderUsage } from './composer/HeaderUsage';
 import { mountAgentCard as presentAgentCard } from './composer/AgentCard';
@@ -274,6 +275,14 @@ export function mountCompactionControls(target: HTMLElement) {
     },
     dispose: () => root.unmount(),
   };
+}
+
+/**
+ * 入力欄の設定の面の「コンテキスト」の行（web/composer-controls.mjs）に範囲の欄を取り付ける。
+ * 面は選ぶたびに行ごと描き直され、host は外れる。欄はタイマーも外への購読も持たないので、外れた host の根は片付けを要さず回収される。
+ */
+export function mountRangeField(host: HTMLElement, props: RangeFieldProps) {
+  flushSync(() => createRoot(host).render(<RangeField {...props} />));
 }
 
 export function mountContextStripMeter(target: HTMLElement) {

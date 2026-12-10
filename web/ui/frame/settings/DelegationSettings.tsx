@@ -23,7 +23,7 @@ type Kind = { id: string; name?: string; desc?: string };
 type MenuItem = { label: string; hint?: string; checked?: boolean; onClick: () => void } | { sep: true };
 
 export interface DelegationSettingsSource extends Pick<LevelOptions, 'labelOf' | 'modelName'
-  | 'agents' | 'reloadAgents' | 'recheckEndpoint' | 'loadEfforts' | 'workingDirectory'> {
+  | 'agents' | 'agentOf' | 'reloadAgents' | 'recheckEndpoint' | 'loadEfforts' | 'workingDirectory'> {
   operations: Operations;
   /** 古い画面からの保存を断られたときの知らせ（最新の設定に読み直したあと） */
   notify: (text: string) => void;
@@ -156,6 +156,7 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision, leve
       modelsOf={source.modelsOf as RoutingLevelsProps['modelsOf']}
       modelName={source.modelName}
       agents={source.agents}
+      agentOf={source.agentOf}
       reloadAgents={source.reloadAgents}
       openConns={source.openConns}
       openAccount={source.openAccount}

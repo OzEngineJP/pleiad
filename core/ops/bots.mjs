@@ -199,6 +199,7 @@ export const botOps = [
         levels: z.array(z.object({ id: z.string(), name: z.string() })).max(10),
         tiers: z.record(z.string(), z.array(z.string()).max(20)),
         efforts: z.record(z.string(), z.record(z.string(), z.string())),
+        contexts: z.record(z.string(), z.record(z.string(), z.number().int())).optional(),
       }).describe(D('setRouting', 'settings')),
       version: z.string().max(80).optional().describe(D('setRouting', 'version')),
     }),

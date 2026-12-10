@@ -7,12 +7,15 @@ import { EFFORT_LEVELS, candidateEffort, tierEffort, withEffort } from '../../de
 import { createReorder, moveItem } from '../../reorder.mjs';
 import { ROLES_BY_AGENT, KIND, KIND_LABEL } from '../../compat-presets.mjs';
 import { diffFromDefaults } from '../../routing-patch.mjs';
+import { contextTarget, contextRange, runningNote, withContext } from '../../context-limit.mjs';
+import { formatTokens } from '../../controls/tokens.mjs';
 import { resolvedModel, effortStops, modelRowIds, holdsDefault, splitModelRows } from '../../composer-labels.mjs';
 import { compatModelLabel, modelCandidates, searchModels, resolveTyped, moreText, ONE_M_TITLE } from '../../compat-models.mjs';
 import { isComposingKey } from '../../keyboard.mjs';
 import { percentText } from '../../header-usage.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
+import { RangeField } from '../components/RangeField';
 import { Popover, type OverlayAnchor } from '../components/Popover';
 import { BackendMark } from '../composer/AgentCard';
 import { SettingResetButton, type SettingReset } from '../patterns/SettingRow';
@@ -29,6 +32,8 @@ export type RoutingLevelsProps = {
   modelsOf: (backend: string, account?: string, options?: { refresh?: boolean }) => Promise<Loose>;
   modelName: (backend: string, model: string, account?: string) => string | undefined;
   agents?: () => string[];
+  /** エージェントの id から、その能力（自動圧縮の線を受け取れるか）を引く */
+  agentOf?: (id: string) => Loose | null;
   /** 候補の面を開くたびに、エージェントの一覧を読み直す（失敗・空でも、見たことのあるエージェントは消えない） */
   reloadAgents?: () => Promise<unknown> | unknown;
   openConns?: ((backend: string) => void) | null;
@@ -57,6 +62,7 @@ const CHECK = 'M5 12.5l4.5 4.5L19 7.5';
 const SEARCH = ['M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z', 'M20 20l-4.2-4.2'];
 const CUBE = ['M12 3l8 4.5v9L12 21l-8-4.5v-9z', 'M4 7.5l8 4.5 8-4.5M12 12v9'];
 const GAUGE = ['M4 18a8 8 0 1 1 16 0', 'M12 18l4-5'];
+const LAYERS = ['M4 8l8-4 8 4-8 4z', 'M4 12l8 4 8-4', 'M4 16l8 4 8-4'];
 const PLUG = 'M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5';
 const CLOSE_PATH = 'M6 6l12 12M18 6L6 18';
 const CHEV_SMALL = 'M3 4.5l3 3 3-3';
@@ -204,6 +210,7 @@ type PickerProps = {
   modelsOf: (backend: string, account?: string, options?: { refresh?: boolean }) => Promise<Loose>;
   modelName: (backend: string, model: string, account?: string) => string | undefined;
   agents: () => string[];
+  agentOf: (id: string) => Loose | null;
   reloadAgents: () => Promise<unknown> | unknown;
   store: PickerStore;
   openConns?: ((backend: string) => void) | null;
@@ -211,8 +218,9 @@ type PickerProps = {
   workingDirectory: () => string;
   allowDefault: boolean;
   portalContainer?: HTMLElement | null;
-  saveCandidate: (tier: string, before: string | null, id: string, effort: string | undefined, adding: boolean, position: number) => void;
+  saveCandidate: (tier: string, before: string | null, id: string, effort: string | undefined, adding: boolean, position: number, context?: number) => void;
   selectEffort: (tier: string, candidate: string, value: string | undefined) => void;
+  selectContext: (tier: string, candidate: string, value: number | null) => void;
   onCandidateChanged: (nextId: string) => void;
   onClose: (focus?: boolean) => void;
 };
@@ -220,8 +228,8 @@ type PickerProps = {
 type PickerView = 'top' | 'agent' | 'conn' | 'model';
 
 function CandidatePickerPopover({
-  tier, candidate: initialCandidate, position, opener, data, labelOf, modelsOf, modelName, agents, reloadAgents, store, openConns,
-  loadEfforts, workingDirectory, allowDefault, portalContainer, saveCandidate, selectEffort, onCandidateChanged, onClose,
+  tier, candidate: initialCandidate, position, opener, data, labelOf, modelsOf, modelName, agents, agentOf, reloadAgents, store, openConns,
+  loadEfforts, workingDirectory, allowDefault, portalContainer, saveCandidate, selectEffort, selectContext, onCandidateChanged, onClose,
 }: PickerProps) {
   const adding = initialCandidate === null;
   const [currentCandidate, setCurrentCandidate] = useState<string>(initialCandidate ?? '');
@@ -229,6 +237,8 @@ function CandidatePickerPopover({
   const [q, setQ] = useState('');
   const [draft, setDraft] = useState('');
   const [draftEffort, setDraftEffort] = useState<string | undefined>(undefined);
+  const [draftContext, setDraftContext] = useState<number | undefined>(undefined);
+  const contextNote = useRef<{ key: string; text: string; at: number } | null>(null);
   const [catalog, setCatalog] = useState<Map<string, Loose>>(() => new Map(store.catalog));
   const [catalogFailed, setCatalogFailed] = useState<Set<string>>(() => new Set());
   const [effortPending, setEffortPending] = useState(false);
@@ -350,6 +360,7 @@ function CandidatePickerPopover({
       const firstBackend = backendIds()[0];
       setDraft(firstBackend ? candidateOf(firstBackend, '', '') : '');
       setDraftEffort(undefined);
+      setDraftContext(undefined);
     }
     const nextFailed = new Set<string>();
     void (async () => {
@@ -497,6 +508,53 @@ function CandidatePickerPopover({
 
   const { stops, def, current: stopCurrent } = effortStops(finalEfforts, effort.value ?? '');
   const effortAt = stops.indexOf(stopCurrent);
+
+  /** 候補ごとの自動圧縮の線。bot の既定は 200k、委譲は「自動」（選んだ候補だけが入る） */
+  const contextKind = allowDefault ? 'bot' : 'delegation';
+  const savedContext = (data.settings.contexts?.[tier]?.[id] ?? null) as number | null;
+  const agent = agentOf(backend);
+  const context: Loose = contextTarget({ kind: contextKind, key: `${contextKind}:${tier}:${adding ? 'new' : id}`,
+    agent: agent ? { ...agent, label: labelOf(backend) } : null, models: currentModels, model,
+    known: epRow?.options?.contextTokens ?? null, value: adding ? draftContext ?? null : savedContext, loading: catalogPending });
+
+  function pickContext(v: number | null) {
+    if (adding) setDraftContext(v ?? undefined);
+    else if (savedContext !== (v ?? null)) selectContext(tier, currentCandidate, v);
+  }
+
+  /** コンテキスト（自動圧縮の線）の行。範囲の欄は RangeField。線を受け取れないエージェントは選べない行、一覧を待つ間は骨組み */
+  function renderContextRow() {
+    const lb = t('composer.context.label');
+    if (context.managed != null || context.loading) {
+      const why = context.managed != null ? t('composer.context.managed', { agent: context.managed }) : t('composer.context.loading');
+      return <div className="prow erow rrow" data-key="nav:context" aria-disabled="true">
+        <span className="ic"><Glyph paths={LAYERS} /></span>
+        <span className="lb">{lb}</span>
+        {context.managed == null
+          ? <span className="evalue none rm-skel" role="status" aria-label={why} />
+          : <span className="evalue none" title={why}>{why}</span>}
+        <span className="end" aria-hidden="true" />
+      </div>;
+    }
+    const delegation = context.kind === 'delegation';
+    const { min, max, ticks } = contextRange(context);
+    const note = contextNote.current;
+    const mine = note != null && note.key === context.key && Date.now() - note.at < 6000;
+    return <div className="prow erow rrow">
+      <span className="ic"><Glyph paths={LAYERS} /></span>
+      <span className="lb">{lb}</span>
+      <RangeField key={context.key} label={lb} numLabel={t('composer.context.numLabel')} dataKey="context"
+        min={min} max={max} ticks={ticks} value={context.value} defaultValue={context.defaultValue}
+        emptyText={delegation ? t('composer.context.auto') : t('composer.context.unknownDefault')}
+        emptyHint={delegation ? t('composer.context.auto') : t('composer.context.unknownDefault')}
+        startValue={delegation ? 170_000 : undefined}
+        defaultMark={t('composer.context.defMark')}
+        message={(mine && note ? note.text : '') || runningNote(context, formatTokens)}
+        messages={{ invalid: b => t('composer.context.range', b), clamped: b => t('composer.context.clamped', b) }}
+        onCommit={(v, info) => { contextNote.current = info?.note ? { key: context.key, text: info.note, at: Date.now() } : null; pickContext(v); }} />
+      <span className="end" aria-hidden="true" />
+    </div>;
+  }
 
   function renderEffortRow() {
     if (!stops.length || effortDisabled) {
@@ -650,16 +708,20 @@ function CandidatePickerPopover({
         <NavRow k="nav:model" icon={<Glyph paths={CUBE} />} label={t('composer.model.title')} value={modelValue}
           onClick={() => { setView('model'); setQ(''); }} />
         {renderEffortRow()}
+        {renderContextRow()}
       </div>
-      {adjustable && <div className="plist">
-        <OptRow k="effort:conversation" sel={effort.own === ''} name={t('routing.effort.followConversation')}
-          onPick={() => pickEffort('')} />
+      {(adjustable || (contextKind === 'delegation' && !context.managed && !context.loading)) && <div className="plist">
+        {adjustable && <OptRow k="effort:conversation" sel={effort.own === ''} name={t('routing.effort.followConversation')}
+          onPick={() => pickEffort('')} />}
+        {/* 委譲の候補: コンテキストは自動で決める（選んでいないときに ✓。効かせ方はエフォートの「会話の既定に従う」と同じ） */}
+        {contextKind === 'delegation' && !context.managed && !context.loading && <OptRow k="context:auto" sel={context.value == null}
+          name={t('composer.context.autoRow')} onPick={() => pickContext(null)} />}
       </div>}
       {adding && <Button type="button" className="prow rt-picker-confirm" data-key="confirm"
         disabled={confirmDisabled} aria-disabled={confirmDisabled ? 'true' : undefined}
         onClick={() => {
           onClose(false);
-          saveCandidate(tier, null, id, draftEffort, true, position);
+          saveCandidate(tier, null, id, draftEffort, true, position, draftContext);
         }}>
         {t('routing.settings.candidateConfirm')}
       </Button>}
@@ -697,7 +759,7 @@ function CandidatePickerPopover({
 
 export function RoutingLevels({
   data, save, showMenu, labelOf, modelsOf, modelName,
-  agents = () => [], reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint,
+  agents = () => [], agentOf = () => null, reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint,
   loadEfforts, announceOrder = () => {}, refreshUsage = async () => {}, workingDirectory = () => '',
   allowDefault = false, minCandidates = 0, portalContainer, levelReset,
 }: RoutingLevelsProps) {
@@ -773,6 +835,7 @@ export function RoutingLevels({
 
   const saveNested = (key: string, value: Loose) => save({ [key]: diffFromDefaults(value, data.defaults[key]) });
   const saveEfforts = (efforts: Loose) => saveNested('efforts', efforts);
+  const contextsPatch = (contexts: Loose) => diffFromDefaults(contexts, data.defaults.contexts ?? {});
   const saveLevels = (list: { id: string; name?: string }[], extra: Loose = {}) =>
     save({ levels: diffFromDefaults(list, data.defaults.levels), ...extra });
 
@@ -950,7 +1013,7 @@ export function RoutingLevels({
     setPendingFocus('lvsel');
   };
 
-  const saveCandidate = useCallback((tier: string, before: string | null, id: string, effort: string | undefined, adding: boolean, position: number) => {
+  const saveCandidate = useCallback((tier: string, before: string | null, id: string, effort: string | undefined, adding: boolean, position: number, context?: number) => {
     const list = (data.settings.tiers[tier] ?? []) as string[];
     const duplicate = id !== before && list.includes(id);
     if (!id || duplicate || (!adding && !list.includes(before ?? ''))) return;
@@ -962,9 +1025,16 @@ export function RoutingLevels({
     let efforts = data.settings.efforts;
     if (replaced && replaced !== id) efforts = withEffort(efforts, tier, replaced, undefined);
     efforts = withEffort(efforts, tier, id, effort);
+    // 線はモデルを替えても付いていく（選んだ長さを、替えた先で実行時にモデルの長さへ丸める）
+    const beforeContexts: Loose = data.settings.contexts ?? {};
+    const carried = adding ? context : beforeContexts[tier]?.[before ?? ''];
+    let contexts = beforeContexts;
+    if (replaced && replaced !== id) contexts = withContext(contexts, tier, replaced, null);
+    contexts = withContext(contexts, tier, id, carried);
     save({
       tiers: diffFromDefaults({ ...data.settings.tiers, [tier]: next }, data.defaults.tiers),
       efforts: diffFromDefaults(efforts, data.defaults.efforts),
+      ...(same(contexts, beforeContexts) ? {} : { contexts: contextsPatch(contexts) }),
     });
     if (adding) {
       setPendingFocus(`picker|${tier}|${next.length - 1}`);
@@ -978,6 +1048,10 @@ export function RoutingLevels({
 
   const selectCandidateEffort = useCallback((tier: string, candidate: string, value: string | undefined) => {
     saveEfforts(withEffort(data.settings.efforts, tier, candidate, value));
+  }, [data, save]);
+
+  const selectCandidateContext = useCallback((tier: string, candidate: string, value: number | null) => {
+    save({ contexts: contextsPatch(withContext(data.settings.contexts ?? {}, tier, candidate, value)) });
   }, [data, save]);
 
   const list = lv ? ((data.settings.tiers[lv] ?? []) as string[]) : [];
@@ -1165,6 +1239,7 @@ export function RoutingLevels({
       modelsOf={modelsOf}
       modelName={modelName}
       agents={agents}
+      agentOf={agentOf}
       reloadAgents={reloadAgents}
       store={pickerStore.current}
       openConns={openConns}
@@ -1174,6 +1249,7 @@ export function RoutingLevels({
       portalContainer={portalContainer}
       saveCandidate={saveCandidate}
       selectEffort={selectCandidateEffort}
+      selectContext={selectCandidateContext}
       onCandidateChanged={nextId => setOpenPicker(prev => prev ? { ...prev, candidate: nextId } : null)}
       onClose={() => setOpenPicker(null)} />}
   </div>;

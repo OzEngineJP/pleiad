@@ -774,6 +774,8 @@ export async function inheritSettings(sourceId, childId) {
       // 会話の言語（エージェントに渡す文の言語。core/server.mjs）。分岐・切り替えた先も同じ言語で続ける（履歴と同じ言語のまま）
       agentLocale: source.agentLocale || undefined,
       contextSession: structuredClone(source.contextSession ?? null),
+      // 自動圧縮の線（コンテキスト）。選んでいれば、分岐した先も同じ線で続ける
+      contextLimit: Number.isInteger(source.contextLimit) ? source.contextLimit : undefined,
       // エージェントとモデルを自動で選ぶ設定。分岐した先も同じ設定で続ける（選んだ結果は引き継ぎ、次のターンで確かめ直す）
       autoPick: source.autoPick ? structuredClone(source.autoPick) : undefined,
     });
@@ -795,7 +797,7 @@ export const dataDir = DIR;
 /** Host-only data. 書き込みはその場で行い、書けなければ投げる（durable は互換のために残す。意味は変わらない） */
 export async function setSessionData(sessionId, field, value, { durable = false } = {}) {
   void durable;
-  if (!sessionId || !["draft", "nextSettings", "outbox", "effort", "contextSession", "delegation", "taskNotices", "relayed", "deliveries", "ungrouped", "claudeAccount", "compatEndpoint", "agentLocale", "routing", "compactions", "rebuilds", "externalMarks", "contextWindow", "autoCompactionOff", "compacted", "hookRuns", "shellPending", "shellExits", "shellKept", "shellAlwaysAllow", "pleiadAgentAlwaysAllow", "computerApps", "rewind", "scheduledSends", "bot", "botStartFailures", "deletedBot", "antigravityFailures", "contextBase", "chromeProfile", "prs", "worktreePending", "selectedSettings", "autoPick", "creationReady", "taskLink", "taskLinkStatus", "closedQuestions", "sessionNotes", "childHosts", "lastActor"].includes(field)) throw new Error(t("store.invalidSessionField"));
+  if (!sessionId || !["draft", "nextSettings", "outbox", "effort", "contextLimit", "contextSession", "delegation", "taskNotices", "relayed", "deliveries", "ungrouped", "claudeAccount", "compatEndpoint", "agentLocale", "routing", "compactions", "rebuilds", "externalMarks", "contextWindow", "autoCompactionOff", "compacted", "hookRuns", "shellPending", "shellExits", "shellKept", "shellAlwaysAllow", "pleiadAgentAlwaysAllow", "computerApps", "rewind", "scheduledSends", "bot", "botStartFailures", "deletedBot", "antigravityFailures", "contextBase", "chromeProfile", "prs", "worktreePending", "selectedSettings", "autoPick", "creationReady", "taskLink", "taskLinkStatus", "closedQuestions", "sessionNotes", "childHosts", "lastActor"].includes(field)) throw new Error(t("store.invalidSessionField"));
   return exclusive(async () => {
     const all = await load();
     const before = all[sessionId];

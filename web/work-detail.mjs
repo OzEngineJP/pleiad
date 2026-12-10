@@ -1,4 +1,5 @@
 import { compactNumber } from "./context-strip.mjs";
+import { meterLine } from "./context-limit.mjs";
 import { batchTerminalUpdates } from "./terminal.mjs";
 import { captureViewState, restoreViewState } from "./view-state.mjs";
 import { markFocus, restoreFocus, FOLLOW_MIN_MS } from "./detail-follow.mjs";
@@ -371,8 +372,9 @@ export function createClientWorkDetail(dependencies) {
       retry: canCompact && phase?.phase === 'failed' ? () => compactFromDialog(id) : undefined };
     // 狭い形では、圧縮中・失敗はメーターの位置に状態のチップを出す（メインと同じ）
     if (hasUsage && !(dependencies.workComposer.narrow && parts.phase)) {
-      const rate = Math.round(100 * usage.usedTokens / usage.windowTokens);
-      parts.amounts = { rate, used: compactNumber(usage.usedTokens), window: compactNumber(usage.windowTokens) };
+      const line = meterLine({ limit: dependencies.workControls.selection(id).contextLimit, windowTokens: usage.windowTokens });
+      const rate = Math.round(100 * usage.usedTokens / line);
+      parts.amounts = { rate, used: compactNumber(usage.usedTokens), window: compactNumber(line) };
       parts.label = [t('compaction.meterLabel', parts.amounts), t('compaction.openActions')].join(t('compaction.spokenJoin'));
     }
     dependencies.workComposer.setContext(parts);

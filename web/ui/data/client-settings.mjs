@@ -278,6 +278,8 @@ export function createClientSettings(dependencies) {
         : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
       // 候補に足せるのは有効なエージェント（試験用の fake は出さない）
       agents: () => state.backends.map((b) => b.id).filter((id) => id !== 'fake'),
+      // 線（自動圧縮）を受け取れないエージェントを、候補の「コンテキスト」の行で選べない行にするため
+      agentOf: (id) => state.backends.find((b) => b.id === id) ?? null,
       // 候補の面を開くたびにエージェントの一覧を取り直す（最初の 1 回だけだと、後から入れたエージェントが出てこない）
       reloadAgents: () => reloadBackends?.() ?? null,
       // 保存を古い画面から断られたときの知らせ（ほかの窓・AI が先に変えていた）

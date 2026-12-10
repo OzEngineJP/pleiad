@@ -3652,6 +3652,20 @@
       "loading": "読み込み中…",
       "failed": "取得できませんでした"
     },
+    "context": {
+      "label": "コンテキスト",
+      "numLabel": "コンテキスト（トークン数）",
+      "defMark": "（既定）",
+      "range": "{{min}} から {{max}} までの整数にしてください",
+      "clamped": "{{min}} から {{max}} までの整数にしてください。{{value}} にしました",
+      "auto": "自動",
+      "autoRow": "コンテキストは自動で決める",
+      "unknownDefault": "既定",
+      "managed": "{{agent}} が自動で管理",
+      "loading": "読み込み中…",
+      "running": "このモデルの長さ {{value}} で動きます",
+      "modelLength": "モデルの長さ {{value}}"
+    },
     "mode": {
       "dangerTitle": "承認モード: 確認なし・制限なし",
       "chipAria": "承認モード: {{mode}}",
@@ -4867,7 +4881,6 @@
     "graphTokens": "{{used}} / {{window}} トークン",
     "short": "コンテキスト",
     "now": "今すぐ圧縮",
-    "automatic": "自動圧縮",
     "remaining": "自動圧縮まで残り {{tokens}} トークン",
     "autoOff": "自動圧縮はオフ",
     "context": "コンテキスト",
@@ -4910,7 +4923,7 @@
     "otherConversationFailed": "「{{title}}」の圧縮操作を完了できませんでした: {{error}}",
     "autoEnabled": "放置した会話を自動で圧縮する",
     "perAgent": "エージェント別の自動圧縮",
-    "fixedValues": "対象にする大きさ（15 万トークン）、委譲の子の圧縮までの空き（10 万トークン）、離れてからの待ち時間（Claude Code は 50 分、ほかは 25 分）は固定で、変えられません",
+    "fixedValues": "自動圧縮の線（コンテキスト）は、会話・候補ごとにモデルの選択の「コンテキスト」で選べます。選んでいなければ今までの値（対象にする大きさ 15 万トークン）のままです。委譲の子の圧縮までの空き（10 万トークン）、離れてからの待ち時間（Claude Code は 50 分、ほかは 25 分）は固定で、変えられません",
     "saveFailed": "自動圧縮の設定を保存できませんでした：{{error}}"
   },
   "contextRebuild": {

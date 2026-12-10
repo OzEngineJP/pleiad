@@ -11,6 +11,7 @@ import { startServer, ROOT } from "../lib/server.mjs";
 import { open, sleep } from "../lib/ws-client.mjs";
 import { HIDDEN_BOT_KINDS } from "../../core/channels/types.mjs";
 import { cutFunction } from "../lib/cut-source.mjs";
+import { validContextLimit } from "../../core/compaction-settings.mjs";
 
 export const name = "cwd-recent-places";
 export const title = "最近の場所の候補: Pleiadで使った実在フォルダーのみ・委譲やネイティブ一覧や消えた場所を除外";
@@ -85,6 +86,7 @@ export default async function (t) {
     agentLocaleOf: () => null,
     toMs: (v) => (typeof v === "number" ? v : null),
     HIDDEN_BOT_KINDS,
+    validContextLimit,
   });
   vm.runInContext(rowCode, rowCtx);
 

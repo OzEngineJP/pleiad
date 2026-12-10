@@ -13,7 +13,7 @@ export function diffFromDefaults(value, defaults) {
 }
 
 /** 送る値が「既定との差の全体」（サーバーが丸ごと置き換える）の項目。重ねる先は今の値ではなく既定（段の既定に戻した行が残らないように） */
-const REPLACED = new Set(['efforts']);
+const REPLACED = new Set(['efforts', 'contexts']);
 
 /**
  * 委譲の設定にパッチを重ねた見え方（null はその範囲の値を外す = 親の範囲の値、親が無ければ既定。オブジェクトは項目ごとに重ねる）。
