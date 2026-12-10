@@ -131,6 +131,24 @@ export default async function (t) {
       await fresh.confirmWorkspaces();
       st.signedIn = true;
       t.ok('ログインしていなければ読まない（共有中と確かめられない側に倒れる）', callsTo(plus, 'GET', '/v1/hosts').length === callsBeforeSignedOut && seen.length === 2);
+
+      // 起動の直後: ログイン済みでも契約（account）をまだ読めていない。読み終えるのを待ってから一覧を読む（待たずに戻ると 1 通目が断られる）
+      plus.state.hosts[identity.hostId].workspaces = [{ tenantId: TENANT_A, kind: 'organization', shared: true }];
+      let accountLoaded = false;
+      let statusCalls = 0;
+      const lateSession = {
+        ...session,
+        snapshot: () => ({ signedIn: true, account: accountLoaded ? st.account : null }),
+        status: async () => { statusCalls++; await sleep(30); accountLoaded = true; return { signedIn: true }; },
+      };
+      const seenLate = [];
+      const late = createPlusHost({
+        session: lateSession, store: remote.store, appVersion: 'test', hostName: () => nameNow,
+        plusDevices: () => devicesNow, retryMs: 40, log: () => {}, onWorkspacesChanged: ids => seenLate.push(ids),
+      });
+      await late.confirmWorkspaces();
+      t.ok('起動の直後で契約を読めていなくても、confirmWorkspaces は契約の読み込みを待って共有先を読む',
+        statusCalls === 1 && seenLate.at(-1)?.join() === TENANT_A, JSON.stringify({ statusCalls, seenLate }));
     }
 
     // ---- 同期の公開鍵（syncPublicKey）: 前の版の api（受け入れの v2 を知らない）には、載せずに登録済みなら PATCH で足し、

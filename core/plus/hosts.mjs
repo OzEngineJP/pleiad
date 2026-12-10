@@ -278,6 +278,10 @@ export function createPlusHost({ session, store, appVersion = '', platform = pro
     if (host.state === 'registered') return recheck();
     if (reading) return reading;
     reading = (async () => {
+      // 起動やサインインの直後は、ログイン済みでも契約（account）をまだ読めていない。読み終えるのを待ってから決める
+      // （待たずに戻ると、直後の 1 通目が「共有先と確かめられない」で断られる）
+      const first = session.snapshot?.() ?? {};
+      if (first.signedIn === true && !first.account && typeof session.status === 'function') await session.status({ refresh: true }).catch(() => {});
       if (!eligible()) return;
       const hostId = host.hostId ?? (await store.peekIdentity().catch(() => null))?.hostId ?? null;
       if (!hostId) return;
