@@ -17,6 +17,9 @@ const KNOWN_UNTRAILERED = new Set([
   // PR #375 was merged on GitHub before its branch contained the latest main;
   // the merge commit itself adjusted the ledger limits without the required trailers.
   'add6972317e59129bf512890f80c9e6207b88c0b',
+  // PR #730 was merged the same way: its branch predated a main-side change to the
+  // ledger limits, so the merge commit combined both edits without the trailers.
+  '708dd48d855f4dc3828effa0580b8ee1d11b3282',
 ]);
 const decisionHeadings = ['決定', '理由', '守り方'];
 const MAX_DECISION_LINES = 35;

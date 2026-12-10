@@ -254,6 +254,37 @@ export function createClientWorkSupport(dependencies) {
     childSubagents.update(items.filter(item => item.source === 'task' && visible.has(item.key)));
   }
 
+  let childTails = null;
+
+  /** 作業の一覧の、key の行（無ければ null） */
+  function workRow(key) {
+    return dependencies.$('workList').querySelector(`[data-key="${CSS.escape(key)}"]`);
+  }
+
+  /**
+   * 子をまだ読み切っていない親ごとに、読み込んだ最後の子の行を見張る。その行が一覧の中で画面に入ったら（巻いて見えたら）、
+   * その親の次の CHILD_ROWS_PER_PARENT 件の行を読む。見えるまでは読まない
+   */
+  function watchChildTails(items) {
+    childTails?.disconnect();
+    childTails = null;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const tails = new Map();
+    for (const item of items) {
+      if (item.source === 'native' && item.parentSessionId && childSubagents.remaining(item.parentSessionId)) tails.set(item.parentSessionId, item.key);
+    }
+    if (!tails.size) return;
+    const list = dependencies.$('workList'), parents = new Map();
+    const observer = new IntersectionObserver(records => {
+      for (const record of records) if (record.isIntersecting && parents.has(record.target)) childSubagents.more(parents.get(record.target));
+    }, { root: list });
+    for (const [parent, key] of tails) {
+      const row = workRow(key);
+      if (row) { parents.set(row, parent); observer.observe(row); }
+    }
+    childTails = observer;
+  }
+
   function backgroundItems(scope = null) {
     const roots = scope ? [...scope.sessions()] : [dependencies.state.current];
     return workItems({
@@ -451,6 +482,7 @@ export function createClientWorkSupport(dependencies) {
       select: selectBackground, showMore: () => { bg.shownEnded += 10; renderBackground(); } });
     dependencies.$('workSplit').classList.toggle('showing', bg.narrowDetail && Boolean(bg.selected));
     restoreChildSubagents(items, groups);
+    watchChildTails(items);
     if (narrowWork.matches && !bg.narrowDetail) {
       if (bg.view || dependencies.$('workBody').dataset.paneKind) dependencies.openDetail(null);
       return;
@@ -520,9 +552,12 @@ export function createClientWorkSupport(dependencies) {
     dependencies.refreshTaskChromeWindows();
     renderBackground();
     bg.press = null;
-    if (scope) dependencies.watchSessions([...scope.sessions()]);
+    // 閉じている間に始まって終わった子孫の委譲も一覧に出すため、見えている会話（今の会話か、範囲の会話）の委譲の木だけを読み直す。
+    // 中身（発言）は読まない。木は会話ごとに覚えていて、配信・つなぎ直しで古くなった会話の分だけが実際に取りに行く
+    if (scope) dependencies.watchSessions([...scope.sessions()], { force: true });
+    else void dependencies.loadTaskCards(dependencies.state.current);
     if (typeof key !== 'string') dependencies.$('workList').scrollTop = 0;
-    else dependencies.$('workList').querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+    else workRow(key)?.scrollIntoView({ block: 'nearest' });
   }
 
   let presentWorkDetailHead;
@@ -626,7 +661,7 @@ export function createClientWorkSupport(dependencies) {
   }
 
   function bindDialogClose() {
-    dependencies.$('workDialog').addEventListener('close', () => { dependencies.disposeModalChild(); dependencies.workComposer?.hide(); workSide.end(); childSubagents.close(); bg.view?.command?.dispose(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); dependencies.flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; dependencies.modalToc.reset(); dependencies.closeModalPane(); delete dependencies.$('workBody').dataset.paneKind; dependencies.syncModalWatch(); });
+    dependencies.$('workDialog').addEventListener('close', () => { dependencies.disposeModalChild(); dependencies.workComposer?.hide(); workSide.end(); childSubagents.close(); childTails?.disconnect(); childTails = null; bg.view?.command?.dispose(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); dependencies.flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; dependencies.modalToc.reset(); dependencies.closeModalPane(); delete dependencies.$('workBody').dataset.paneKind; dependencies.syncModalWatch(); });
   }
 
   let sessionTodo;

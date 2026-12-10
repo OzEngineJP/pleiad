@@ -1,5 +1,4 @@
-// 画面の殻を端末に持つ（docs/specs/remote-relay.md）。束の形（core/remote/static-bundle.mjs）、
-// ホストの口（core/static-bundle.mjs・GET /static-bundle）、端末内プロキシの保存と配り（core/remote/static-cache.mjs・device-proxy.mjs）。
+// 端末の画面ファイルの個別配信と、旧端末向けの束（docs/specs/remote-relay.md）。
 // 中継をこのプロセスで、fake バックエンドのサーバーを別プロセスで立てる。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -7,15 +6,16 @@ import path from 'node:path';
 import http from 'node:http';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { createRelay } from '../../relay/server.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
-import { encodeBundle, decodeBundle, bundleKey } from '../../core/remote/static-bundle.mjs';
+import { encodeBundle, decodeBundle, bundleKey, STATIC_FILES_HEADER } from '../../core/remote/static-bundle.mjs';
 import { createStaticBundle } from '../../core/static-bundle.mjs';
 
 export const name = 'remote-static-bundle';
-export const title = '画面の殻を端末に持つ: 束の形と検証・ホストの /static-bundle（認証・304・縮め・開発中の読み直し）・端末の保存と配り・古いホストと古いアプリ';
+export const title = 'リモート画面の個別配信・中継を通る要求数とバイト数・旧ホストと旧端末との互換';
 
 const SECRET = crypto.randomBytes(32).toString('base64url');
 const MIME = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
@@ -29,10 +29,11 @@ function within(p, ms, label) {
 }
 const throws = fn => { try { fn(); return null; } catch (e) { return e; } };
 
-function request(port, pathname, { method = 'GET', headers = {}, timeoutMs = 15_000 } = {}) {
+function request(port, pathname, { method = 'GET', headers = {}, timeoutMs = 15_000, onFirstByte } = {}) {
   return within(new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, method, path: pathname, agent: false, headers }, res => {
       const parts = [];
+      if (onFirstByte) res.once('data', onFirstByte);
       res.on('data', c => parts.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
       res.on('error', reject);
@@ -43,21 +44,27 @@ function request(port, pathname, { method = 'GET', headers = {}, timeoutMs = 15_
 }
 
 /** プロキシがホストへ流した要求（パスと応答の状態）を記録する。チャネルを張り直したら付け直す */
-function recordHostRequests(proxy, { rewrite = p => p } = {}) {
+function recordHostRequests(proxy) {
   const seen = [];
   const ch = proxy.link.channel;
   const orig = ch.openHttp.bind(ch);
+  const simulate = { holdBundle: true, legacyHost: false };
   ch.openHttp = opts => {
-    const entry = { path: opts.path, status: null, acceptEncoding: opts.headers?.['accept-encoding'] ?? null, contentEncoding: null };
+    const entry = { path: opts.path, bodyBytes: 0 };
     seen.push(entry);
-    const stream = orig({ ...opts, path: rewrite(opts.path) });
-    stream.on('response', h => {
-      entry.status = h?.status ?? null;
-      entry.contentEncoding = Object.entries(h?.headers ?? {}).find(([k]) => k.toLowerCase() === 'content-encoding')?.[1] ?? null;
-    });
+    if (simulate.holdBundle && opts.path.startsWith('/static-bundle')) {
+      // If a regression starts waiting for the bundle, its response never arrives.
+      const withheld = new EventEmitter();
+      withheld.end = withheld.reset = () => {};
+      return withheld;
+    }
+    const headers = { ...opts.headers };
+    if (simulate.legacyHost) delete headers[STATIC_FILES_HEADER];
+    const stream = orig({ ...opts, headers });
+    stream.on('data', chunk => { entry.bodyBytes += chunk.length; });
     return stream;
   };
-  return seen;
+  return { seen, simulate };
 }
 
 function waitConnected(device, hostId, ms = 10_000) {
@@ -171,122 +178,64 @@ export default async function (t) {
         return (await within(pairing, 15_000, 'ペアリング')).hostId;
       }
 
-      // ---- 新しいアプリ × 新しいホスト: 1 回目は束を取り、以後は端末から配る
       const deviceDir = path.join(scratch, 'device');
       const device = newDevice(deviceDir);
       const hostId = await pairDevice(device);
       const proxy = await within(device.open(hostId), 10_000, 'プロキシを開く');
       await waitConnected(device, hostId);
-      const seen = recordHostRequests(proxy);
-      const root = await request(proxy.port, `/?token=${proxy.token}`, { headers: { accept: 'text/html' } });
+      const { seen, simulate } = recordHostRequests(proxy);
+      const navigate = `/?token=${proxy.token}`;
+      let firstBytePaths;
+      const root = await request(proxy.port, navigate, {
+        headers: { accept: 'text/html', 'accept-encoding': 'gzip' },
+        timeoutMs: 5000,
+        onFirstByte: () => { firstBytePaths = seen.map(entry => entry.path); },
+      });
+      t.ok('束の応答を止めても HTML の最初のバイトが届く。そこまでに中継を通る要求は HTML の 1 件',
+        root.status === 200 && firstBytePaths?.join(',') === '/', JSON.stringify(firstBytePaths));
       const setCookie = [root.headers['set-cookie'] ?? []].flat().join('\n');
-      t.ok('最初の読み込み: ホストへは束の 1 本だけ（have なし・gzip で）流し、画面は束の index.html',
-        seen.length === 1 && seen[0].path === '/static-bundle?have=' && seen[0].status === 200
-        && seen[0].acceptEncoding === 'gzip' && seen[0].contentEncoding === 'gzip'
-        && root.status === 200 && root.body.equals(hostBundle.files.get('/index.html').body), JSON.stringify(seen));
-      t.ok('端末が配るときも ?token= で HttpOnly・SameSite=Strict の Cookie（プロキシのトークン）を返し、ホストのトークンは出ない',
-        /pleiad_remote_token=[^;]+; HttpOnly; SameSite=Strict; Path=\//.test(setCookie) && !setCookie.includes('pleiad_token') && !root.body.includes(server.token), setCookie);
-      const saved = path.join(deviceDir, 'static', `${hostId}.bin`);
-      t.ok('束は端末の置き場にホストごとに保存される', decodeBundle(await fs.readFile(saved)).key === hostBundle.key);
+      const html = zlib.gunzipSync(root.body).toString();
+      t.ok('HTML は圧縮し、再利用せず、ホストの秘密を含めない',
+        root.headers['cache-control'] === 'no-store' && root.headers['content-encoding'] === 'gzip'
+        && /pleiad_remote_token=[^;]+; HttpOnly; SameSite=Strict; Path=\//.test(setCookie)
+        && !setCookie.includes('pleiad_token') && !html.includes(server.token));
+      const script = /src="(\/_static\/[^/]+\/generated\/client\.mjs)"/.exec(html)?.[1];
+      const prefix = script?.split('/').slice(0, 3).join('/');
+      t.ok('HTML にあるスクリプト・スタイル・import map の URL は同じ版',
+        Boolean(prefix) && html.includes(`href="${prefix}/style.css"`) && html.includes(`"i18next": "${prefix}/vendor/i18next.mjs"`));
       const cookie = `pleiad_remote_token=${encodeURIComponent(proxy.token)}`;
-      const asset = await request(proxy.port, '/generated/client.mjs', { headers: { cookie } });
-      const dict = await request(proxy.port, '/locales/ja/ui.json', { headers: { cookie } });
-      const head = await request(proxy.port, '/generated/client.mjs', { method: 'HEAD', headers: { cookie } });
-      t.ok('読み込みの後の静的ファイル（js・辞書・HEAD）はホストへ流さず端末から返す',
-        seen.length === 1 && asset.status === 200 && asset.body.equals(generatedClientFile) && asset.headers['content-type'] === 'text/javascript; charset=utf-8'
-        && dict.status === 200 && dict.headers['content-type'] === 'application/json; charset=utf-8' && head.status === 200 && head.body.length === 0
-        && Number(head.headers['content-length']) === generatedClientFile.length && !asset.headers['set-cookie'], JSON.stringify(seen));
-      const styles = [...root.body.toString().matchAll(/href="(\/generated\/[^" ]+\.css)"/g)].map(match => match[1]);
-      const assets = ['/generated/react.mjs', '/generated/store.mjs', ...styles];
-      const fromDevice = await Promise.all(assets.map(file => request(proxy.port, file, { headers: { cookie } })));
-      t.ok('React の入口と CSS も保存した束から端末が配る', styles.length > 0 && seen.length === 1 &&
-        fromDevice.every((response, i) => response.status === 200 && hostBundle.files.has(assets[i]) &&
-          response.body.equals(hostBundle.files.get(assets[i]).body)));
-      const noCookie = await request(proxy.port, '/generated/client.mjs');
-      const badCookie = await request(proxy.port, '/generated/client.mjs', { headers: { cookie: 'pleiad_remote_token=wrong' } });
-      t.ok('端末から配るものもプロキシのトークンが無い・違えば 401', noCookie.status === 401 && badCookie.status === 401 && seen.length === 1);
-      const withQuery = await request(proxy.port, '/client.mjs?v=2', { headers: { cookie } });
-      const preview = await request(proxy.port, '/file-preview?path=x', { headers: { cookie } });
-      const missing = await request(proxy.port, '/not-in-bundle.mjs', { headers: { cookie } });
-      t.ok('束に無いもの・クエリの付いたもの（/file-preview など）はホストへ流す',
-        seen.slice(1).map(s => s.path).join(',') === '/client.mjs?v=2,/file-preview?path=x,/not-in-bundle.mjs'
-        && withQuery.status === 200 && preview.status !== 200 && missing.status === 404, JSON.stringify(seen));
-      const mermaidPath = '/vendor/mermaid/mermaid-12.4.0.min.js';
-      const mermaid = await request(proxy.port, mermaidPath, { headers: { cookie } });
-      t.ok('Mermaid は初回の束に含めず、図が必要なときだけ端末からホストに要求できる',
-        !hostBundle.files.has(mermaidPath) && seen.at(-1)?.path === mermaidPath && mermaid.status === 200
-        && mermaid.body.equals(await fs.readFile(path.join(ROOT, 'web', mermaidPath.slice(1)))));
+      const filesForFrame = [script, `${prefix}/style.css`];
+      const needed = await Promise.all(filesForFrame.map(file => request(proxy.port, file, { headers: { cookie } })));
+      const deliveredBytes = seen.reduce((sum, entry) => sum + entry.bodyBytes, 0);
+      t.ok('HTML と要求した画面ファイル 2 件だけを中継する。バイト数は 3 応答の本文の合計',
+        seen.length === 3 && filesForFrame.every(file => seen.some(entry => entry.path === file))
+        && needed.every(response => response.status === 200) && needed[0].body.equals(generatedClientFile)
+        && needed[1].body.equals(hostBundle.files.get('/style.css').body)
+        && seen[0].bodyBytes === root.body.length
+        && deliveredBytes === root.body.length + needed[0].body.length + needed[1].body.length
+        && deliveredBytes < gzipped.body.length, `${JSON.stringify(seen)}, bundle=${gzipped.body.length}`);
+      const withoutCookie = await request(proxy.port, script);
+      const stale = await request(proxy.port, '/_static/previous/generated/client.mjs', { headers: { cookie } });
+      const head = await request(proxy.port, script, { method: 'HEAD', headers: { cookie } });
+      t.ok('版の付いたファイルも認証が必要。異なる版には現行ファイルを返さず HEAD の本文は 0 バイト',
+        withoutCookie.status === 401 && stale.status === 404 && head.status === 200 && !head.body.length
+        && Number(head.headers['content-length']) === generatedClientFile.length);
 
-      const reload = await request(proxy.port, `/?token=${proxy.token}`, { headers: { accept: 'text/html' } });
-      const last = seen.at(-1);
-      t.ok('読み込み直すたびに版だけ確かめ、同じなら 304（往復 1 回・本文なし）',
-        last.path === `/static-bundle?have=${hostBundle.key}` && last.status === 304 && reload.status === 200, JSON.stringify(last));
+      // Older hosts drop the capability header at their forwarding boundary.
+      simulate.legacyHost = true;
+      const oldHostRoot = await request(proxy.port, navigate);
+      const oldHostAsset = await request(proxy.port, '/generated/client.mjs', { headers: { cookie } });
+      t.ok('新端末と旧ホストは通常の HTML と個別 URL で開く',
+        oldHostRoot.status === 200 && oldHostRoot.body.equals(hostBundle.files.get('/index.html').body)
+        && oldHostAsset.status === 200 && oldHostAsset.body.equals(generatedClientFile));
 
-      // ---- ポートが変わっても（新しいプロキシ・新しいトークン）、保存した束を使う
-      await within(device.closeAll(), 5000, 'アプリを閉じる（線も止める）');
-      await device.store.updateHost(hostId, { port: 0 });
-      const device2 = newDevice(deviceDir);
-      const proxy2 = await within(device2.open(hostId), 10_000, '開き直す');
-      await waitConnected(device2, hostId);
-      const seen2 = recordHostRequests(proxy2);
-      const root2 = await request(proxy2.port, `/?token=${proxy2.token}`, { headers: { accept: 'text/html' } });
-      t.ok('開き直して origin（ポート）が変わっても、保存した束の版を見せて 304 で済む',
-        proxy2.port !== proxy.port && seen2.length === 1 && seen2[0].path === `/static-bundle?have=${hostBundle.key}` && seen2[0].status === 304
-        && root2.body.equals(hostBundle.files.get('/index.html').body), `${proxy.port}->${proxy2.port} ${JSON.stringify(seen2)}`);
-
-      // ---- 版が変わったら必ず取り直す（保存した束が別の版）
-      const stale = encodeBundle([{ path: '/index.html', type: MIME['.html'], body: Buffer.from('old ui') }, { path: '/client.mjs', type: MIME['.mjs'], body: Buffer.from('old') }]);
-      await within(device2.closeAll(), 5000, 'アプリを閉じる（線も止める）');
-      await fs.writeFile(saved, stale.body);
-      const device3 = newDevice(deviceDir);
-      const proxy3 = await within(device3.open(hostId), 10_000, '開き直す');
-      await waitConnected(device3, hostId);
-      const seen3 = recordHostRequests(proxy3);
-      const root3 = await request(proxy3.port, `/?token=${proxy3.token}`, { headers: { accept: 'text/html' } });
-      const asset3 = await request(proxy3.port, '/client.mjs', { headers: { cookie: `pleiad_remote_token=${encodeURIComponent(proxy3.token)}` } });
-      t.ok('保存した束の版がホストと違えば、その場で取り直して新しい画面を返し、保存も差し替える',
-        seen3[0]?.path === `/static-bundle?have=${stale.key}` && seen3[0].status === 200 && !root3.body.includes('old ui')
-        && asset3.body.equals(clientFile) && decodeBundle(await fs.readFile(saved)).key === hostBundle.key, JSON.stringify(seen3));
-
-      // ---- 保存が壊れていたら使わない（取り直す）
-      await within(device3.closeAll(), 5000, 'アプリを閉じる（線も止める）');
-      const broken = Buffer.from(await fs.readFile(saved)); broken[broken.length - 1] ^= 0xff;
-      await fs.writeFile(saved, broken);
-      const device4 = newDevice(deviceDir);
-      const proxy4 = await within(device4.open(hostId), 10_000, '開き直す');
-      await waitConnected(device4, hostId);
-      const seen4 = recordHostRequests(proxy4);
-      const root4 = await request(proxy4.port, `/?token=${proxy4.token}`, { headers: { accept: 'text/html' } });
-      t.ok('保存した束が壊れていれば持っていないものとして取り直す', seen4[0]?.path === '/static-bundle?have=' && seen4[0].status === 200 && root4.status === 200, JSON.stringify(seen4));
-
-      // ---- 新しいアプリ × 古いホスト（束の口が無く 404）: 今までどおり 1 本ずつ流す
-      await within(device4.closeAll(), 5000, 'アプリを閉じる（線も止める）');
-      const device5 = newDevice(deviceDir);
-      const proxy5 = await within(device5.open(hostId), 10_000, '開き直す');
-      await waitConnected(device5, hostId);
-      // 古いホストは /static-bundle を知らず、ふつうの静的ファイルとして探して 404 を返す。同じ形の口の無いパスに差し替えて試す
-      const seen5 = recordHostRequests(proxy5, { rewrite: p => p.replace('/static-bundle', '/static-bundle-unknown') });
-      const root5 = await request(proxy5.port, `/?token=${proxy5.token}`, { headers: { accept: 'text/html' } });
-      const asset5 = await request(proxy5.port, '/client.mjs', { headers: { cookie: `pleiad_remote_token=${encodeURIComponent(proxy5.token)}` } });
-      t.ok('束の口が無いホスト（404）では、画面も静的ファイルも今までどおりホストから 1 本ずつ取る',
-        seen5.map(s => `${s.path.split('?')[0]}:${s.status}`).join(',') === '/static-bundle:404,/:200,/client.mjs:200'
-        && root5.status === 200 && asset5.body.equals(clientFile), JSON.stringify(seen5));
-
-      // ---- 古いアプリ（束を持たないプロキシ）× 新しいホスト: 今までどおり
-      await within(device5.closeAll(), 5000, 'アプリを閉じる（線も止める）');
-      const device6 = newDevice(deviceDir, { staticCacheFile: null });
-      const proxy6 = await within(device6.open(hostId), 10_000, '開き直す');
-      await waitConnected(device6, hostId);
-      const seen6 = recordHostRequests(proxy6);
-      const root6 = await request(proxy6.port, `/?token=${proxy6.token}`, { headers: { accept: 'text/html' } });
-      const asset6 = await request(proxy6.port, '/client.mjs', { headers: { cookie: `pleiad_remote_token=${encodeURIComponent(proxy6.token)}` } });
-      t.ok('束を知らないプロキシ（古いアプリ）は新しいホストから今までどおり 1 本ずつ取れる',
-        seen6.map(s => `${s.path}:${s.status}`).join(',') === '/:200,/client.mjs:200' && root6.body.equals(hostBundle.files.get('/index.html').body)
-        && asset6.body.equals(clientFile), JSON.stringify(seen6));
-
-      // ---- 忘れると束も消える
-      await within(device6.remove(hostId), 5000, 'ホストを忘れる');
-      t.ok('ホストを忘れると、そのホストの束も消える', await fs.stat(saved).then(() => false, () => true));
+      // An already shipped device asks for the bundle and sends the stored key on its next open.
+      simulate.holdBundle = false;
+      const oldDevice = await request(proxy.port, '/static-bundle?have=', { headers: { cookie, 'accept-encoding': 'gzip' } });
+      const oldDeviceReload = await request(proxy.port, `/static-bundle?have=${hostBundle.key}`, { headers: { cookie } });
+      t.ok('旧端末と新ホストは従来の束と 304 で開く',
+        oldDevice.status === 200 && oldDevice.headers['content-encoding'] === 'gzip'
+        && zlib.gunzipSync(oldDevice.body).equals(full.body) && oldDeviceReload.status === 304 && !oldDeviceReload.body.length);
     } finally {
       for (const d of devices) await within(d.closeAll(), 5000, 'プロキシを閉じる').catch(e => t.note(e.message));
       c.close();

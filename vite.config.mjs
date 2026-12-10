@@ -44,18 +44,6 @@ export default defineConfig(({ mode }) => {
         const relative = path.relative(source, target);
         if (browserModules.has(relative)) return { id: `/${relative}`, external: true };
       },
-      transform(code, id) {
-        // BrandIcon の既定の src（'/brand/pleiad-icon.svg'）と、href に直接書いた形の両方を対象にする
-        const mark = 'href="/brand/pleiad-icon.svg#mark"';
-        const literal = "'/brand/pleiad-icon.svg'";
-        if (distribution === source || !id.endsWith('.tsx') || !(code.includes(mark) || code.includes(literal))) return;
-        // In the standalone build, Vite emits the existing SVG under the
-        // release prefix. The host serves the original URL in desktop builds.
-        const asset = path.relative(path.dirname(id), path.join(source, 'brand/pleiad-icon.svg')).split(path.sep).join('/');
-        const url = JSON.stringify(asset + '?no-inline');
-        const resolved = `new URL(${url}, import.meta.url).href`;
-        return code.replaceAll(mark, `href={${resolved} + '#mark'}`).replaceAll(literal, resolved);
-      },
       renderChunk(code, chunk) {
         // 下の output.paths は assets/ の中の chunk（generated/assets/*.mjs）を前提に ../../ と書く。
         // generated/ の直下に出す入口（store.mjs）は 1 つ浅いので ../ にする。../../ のままだと、
@@ -104,6 +92,20 @@ export default defineConfig(({ mode }) => {
         }
         const styles = [...css].map(file => `<link rel="stylesheet" href="/generated/${file}">`).join('\n');
         await writeFile(path.join(outDir, 'styles.links'), styles);
+        if (distribution === source) {
+          // Preload the entry's static imports only. Dynamic imports still wait for their caller.
+          const imported = new Set();
+          function collectImports(file) {
+            if (imported.has(file)) return;
+            if (!file.startsWith('/') && bundle[file]?.type !== 'chunk') return;
+            imported.add(file);
+            for (const dep of bundle[file]?.imports ?? []) collectImports(dep);
+          }
+          collectImports(manifest[entries.client].file);
+          const startup = [...imported].map(file => file.startsWith('/') ? file : '/generated/' + file)
+            .map(href => `<link rel="modulepreload" href="${href}">`).join('\n');
+          await writeFile(path.join(outDir, 'startup.links'), startup);
+        }
         if (distribution !== source) {
           await cp(source, distribution, {
             recursive: true,

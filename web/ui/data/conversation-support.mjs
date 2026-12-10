@@ -10,7 +10,7 @@ export function createConversationSupportOperations(request) {
     chromeWindows: sessionId => invoke('browser.chromeWindows', { sessionId }),
     findSubagent: (sessionId, toolId) => request('findSubagent', { sessionId, toolId }),
     subagents: (sessionId, limit) => invoke('sessions.subagents', { sessionId, limit }),
-    subagentPages: sessionIds => invoke('sessions.subagentPage', { sessionIds }),
+    subagentPages: (sessionIds, offsets) => invoke('sessions.subagentPage', offsets ? { sessionIds, offsets } : { sessionIds }),
     compact: sessionId => request('compactConversation', { sessionId }),
     cancelTask: taskId => request('cancelAgentTask', { taskId }),
     abort: (sessionId, turn) => request('abort', turn ? { sessionId, turn } : { sessionId }),

@@ -137,11 +137,20 @@ const timeValue = value => new Date(value ?? 0).getTime() || 0;
 
 /** The most parents the work list asks about in one request (one page of rows). */
 export const CHILD_LIST_PAGE = 10;
+/**
+ * The native children read per parent at a time. Their rows are drawn under the parent (never folded):
+ * the page reads the first ones, and when the last read row of a parent comes on screen, more() reads
+ * the next ones. Only their heading, status and origin are read.
+ */
+export const CHILD_ROWS_PER_PARENT = 20;
 
 /**
  * Reads the archived native children of finished local delegations while the dialog is open.
- * subagentPages asks once per page for the IDs only. subagents is the older per-parent read.
- * @param {{ subagents?: (sessionId: string, limit: number) => any, subagentPages?: (sessionIds: string[]) => any,
+ * subagentPages asks once per page for the row fields of the first CHILD_ROWS_PER_PARENT children
+ * (heading, status, origin; never their messages), and more(parent) for the next ones of one parent.
+ * subagents is the older per-parent read.
+ * @param {{ subagents?: (sessionId: string, limit: number) => any,
+ *   subagentPages?: (sessionIds: string[], offsets?: Record<string, number>) => any,
  *   changed: () => void, now?: () => number, scheduleFrame?: ((fn: () => void) => void) | null }} options
  */
 export function createChildSubagentIndex({ subagents, subagentPages, changed, now = Date.now, scheduleFrame = null }) {
@@ -181,27 +190,63 @@ export function createChildSubagentIndex({ subagents, subagentPages, changed, no
       const id = task.sessionId;
       const before = history.get(id);
       const updatedAt = task.updatedAt ?? null;
-      const save = (rows, failed) => {
+      const save = (rows, total, failed) => {
         if (disposed) return;
-        history.set(id, { updatedAt, rows, failed, at: now() });
+        history.set(id, { updatedAt, rows, total, failed, at: now() });
       };
-      const request = page ? page.then(result => ({ subagents: result.parents.find(parent => parent.sessionId === id)?.children }))
-        : Promise.resolve().then(() => subagents(id, 100));
+      const request = page ? page.then(result => {
+        const parent = result.parents.find(row => row.sessionId === id);
+        return { subagents: parent?.children, total: parent?.total };
+      }) : Promise.resolve().then(() => subagents(id, 100));
       const read = request.then(result => {
-        const rows = (result?.subagents ?? []).filter(agent => agent?.agentId).map(agent => ({
-          ...agent, id: agent.agentId, sessionId: id, backend: task.backend,
-          description: agent.description || agent.agentId, status: agent.status ?? 'completed',
-        }));
-        save(rows, false);
-      }, () => save(before?.rows ?? [], true)).finally(() => {
+        const rows = rowsOf(result?.subagents, id, task.backend);
+        // 読み直しは先頭の分だけ。巻いて読んだ続きの行は、消さずに残す（行が消えない）
+        const fresh = new Set(rows.map(row => row.id));
+        const kept = (before?.rows ?? []).filter(row => !fresh.has(row.id));
+        save([...rows, ...kept], Number.isFinite(result?.total) ? result.total : rows.length, false);
+      }, () => save(before?.rows ?? [], before?.total ?? before?.rows.length ?? 0, true)).finally(() => {
         pending.delete(id);
         if (active) { changedSoon(); fill(); }
       });
       pending.set(id, read);
     }
   }
+  const rowsOf = (list, sessionId, backend) => (list ?? []).filter(agent => agent?.agentId).map(agent => ({
+    ...agent, id: agent.agentId, sessionId, backend,
+    description: agent.description || agent.agentId, status: agent.status ?? 'completed',
+  }));
+  const remaining = sessionId => {
+    const entry = history.get(sessionId);
+    return entry && !entry.failed ? Math.max(0, (entry.total ?? 0) - entry.rows.length) : 0;
+  };
   return {
     update(rows) { if (!disposed) { tasks = rows; active = true; fill(); } },
+    /** Children of this parent not read yet (the list reads them when the last read row comes on screen). */
+    remaining,
+    /** Reads the next CHILD_ROWS_PER_PARENT rows of one parent (row fields only). */
+    more(sessionId) {
+      if (!active || !subagentPages || pending.has(sessionId) || !remaining(sessionId)) return;
+      const entry = history.get(sessionId);
+      // 失敗した続きは、30 秒は頼み直さない（描き直すたびに頼まない）
+      if (entry.moreFailedAt && now() - entry.moreFailedAt < 30_000) return;
+      const task = tasks.find(row => row.sessionId === sessionId);
+      const read = Promise.resolve().then(() => subagentPages([sessionId], { [sessionId]: entry.rows.length })).then(result => {
+        const parent = result?.parents?.find(row => row.sessionId === sessionId);
+        if (disposed || history.get(sessionId) !== entry) return;
+        if (!parent) throw new Error('no subagent page');
+        const known = new Set(entry.rows.map(row => row.id));
+        const rows = rowsOf(parent.children, sessionId, task?.backend ?? entry.rows[0]?.backend).filter(row => !known.has(row.id));
+        // 続きが空なら、数が減った（子が消えた）ので、読んだ分を全部とする
+        const total = rows.length && Number.isFinite(parent.total) ? parent.total : entry.rows.length + rows.length;
+        history.set(sessionId, { ...entry, rows: [...entry.rows, ...rows], total, moreFailedAt: 0 });
+      }).catch(() => {
+        if (!disposed && history.get(sessionId) === entry) history.set(sessionId, { ...entry, moreFailedAt: now() });
+      }).finally(() => {
+        pending.delete(sessionId);
+        if (active) { changedSoon(); fill(); }
+      });
+      pending.set(sessionId, read);
+    },
     rows(sessionId, live) {
       for (const agent of live) {
         if (agent.sessionId === sessionId && agent.origin && agent.description) names.set(`${sessionId}:${agent.origin}`, agent.description);
@@ -264,6 +309,8 @@ export function workItems({ roots, tasks, subagents = [], past = [], commands = 
           items.push(child);
           item.childCount++;
         }
+        // まだ読んでいない子（巻いて最後の行が見えたら読む）も、子の数には入れる
+        item.childCount += childSubagents?.remaining?.(task.sessionId) ?? 0;
         continue;
       }
       const descendants = hostTreeRows(task.taskId, task.remoteSessionId, hostTree.get(task.taskId), hostKey);

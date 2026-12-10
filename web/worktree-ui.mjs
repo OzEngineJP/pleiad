@@ -78,7 +78,8 @@ export function createLeftovers({ keep, ask, unask, archive, restore, discard, c
   }
 
   // i18n-dynamic: worktree.left.fail.
-  const failText = (why) => t(`worktree.left.fail.${['busy', 'links', 'changed', 'archive', 'unowned', 'attached', 'artifacts', 'unknown'].includes(why) ? why : 'other'}`);
+  const failText = (why) => t(`worktree.left.fail.${why === 'unregistered-git' ? 'gitDir'
+    : ['busy', 'links', 'changed', 'archive', 'unowned', 'attached', 'artifacts', 'unknown', 'unmerged', 'dirty'].includes(why) ? why : 'other'}`);
   // i18n-dynamic: worktree.left.reason.
   const reasonText = (row) => row.reason ? t(`worktree.left.reason.${row.reason}`) : '';
 
@@ -88,6 +89,15 @@ export function createLeftovers({ keep, ask, unask, archive, restore, discard, c
   function actions(row) {
     const current = stateOf.get(row.id) ?? (row.kept ? kept() : idle);
     const busy = pending.has(row.id);
+    // 台帳の外（Issue #728）: 片付けるだけ（退避・残す・取り込みは台帳の項目が要る）。消してよいときだけ消え、残したら理由を出す
+    if (row.reason === 'stray' && discard) return {
+      ...current, busy, reason: reasonText(row),
+      cleanup: () => run(row, async () => {
+        const result = await discard(row).catch(() => null);
+        if (result?.action === 'removed') return { kind: 'done', message: t('worktree.left.retried') };
+        return failed(result?.why ?? (result?.kind === 'unmerged' && result?.info?.dirty > 0 ? 'dirty' : result?.kind));
+      }),
+    };
     if (current.kind === 'idle' || current.kind === 'fail') return {
       ...current, busy, canAsk: Boolean(row.mergeSessionId), reason: reasonText(row), canRetry: Boolean(row.canRetry && discard),
       retry: row.canRetry && discard ? () => run(row, async () => {

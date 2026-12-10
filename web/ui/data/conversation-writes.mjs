@@ -75,11 +75,11 @@ export function createConversationWrites(transport, outbox) {
     },
     isSending: id => send.store.getState().operations.some(item => item.id === id && item.status === 'saving'),
     settleSend: send.settle,
-    async accept(message) {
+    async accept(message, options = timeout) {
       const { sessionId } = message;
       const before = outbox?.outboxes.get(sessionId);
       const generation = transport.generation;
-      const item = await requestConversationMessage(request, message, timeout);
+      const item = await requestConversationMessage(request, message, options);
       // A notification or targeted read may already have supplied a newer list.
       if (outbox && generation === transport.generation && outbox.outboxes.get(sessionId) === before &&
           !before?.some(message => message.id === item.id)) {
@@ -564,7 +564,7 @@ export function createMainConversationSelection(ports) {
    * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
    * 最初の送信（chat-delivery の resolveSession が creatingSession ?? startNew() で作る）まで待つ。何も入れずに閉じれば何も残らない
    */
-  async function startNew({ status = null, cwd = "", backend, changes, childHosts, keepDrawer = false, retryRequest, lazy = false } = {}) {
+  async function startNew({ status = null, cwd = "", backend, changes, childHosts, keepDrawer = false, retryRequest, lazy = false, onCreated } = {}) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
@@ -628,6 +628,7 @@ export function createMainConversationSelection(ports) {
     ports.creatingSession = (async () => {
       try {
         const result = await conversationWrites.create(creationRequest);
+        onCreated?.(result.session);
         ports.noteSessionHost?.(result.sessionId, creationHost);
         side.keep(status);
         // 別のホストで作った会話の行は手元の一覧に入れない（手元の一覧は手元の会話だけ。入れると手元の会話に見え、メインの固定の判定も揺れる）

@@ -6,6 +6,8 @@
 //   2. run() の最後の場面の後に `const x = await capture.scope(async scene => { 操作; 見える結果か waitReply(scene, …) を待つ })`。
 //   3. `expectVisibleHistory(x, ids, [画面に出している fixture の番号])` で、それ以外の本文の要求・配信・ホストの読み取りが 0 件かを見る。
 //      一覧の要求は expectPage のように、要求の件数・引数の範囲・返事のバイト数の上限で見る。
+//      画面に出す行の見出し・状態・origin は読んでよい（一覧の子の行は畳まずに親の下に出る。ページの親の子は先頭
+//      CHILD_ROWS_PER_PARENT 件、読み込んだ最後の子の行が巻いて見えたら次の分）。発言（本文）とページの外の親の子は読まない。
 //   直す前のコードで落ちることを 1 回確かめてから入れる（待ちを外した写しで流すと、どの検査が効くかが分かる）。
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -16,9 +18,19 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { createRelay } from '../../relay/server.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
-import { CHILD_LIST_PAGE } from '../../web/background-model.mjs';
+import { CHILD_LIST_PAGE, CHILD_ROWS_PER_PARENT } from '../../web/background-model.mjs';
 import { startServer, waitForTestHolders } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+
+// Native children (subagents) of the delegated fixtures. The first line of the first message is the row
+// heading the list may read; the second line is body text that must never reach the screen.
+// The native parent is the last parent on the page, so its last read child row starts below the fold.
+const NATIVE_PARENT = CHILD_LIST_PAGE + 1, HIDDEN_NATIVE_PARENT = CHILD_LIST_PAGE + 2;
+const nativeCount = index => ({ [NATIVE_PARENT]: CHILD_ROWS_PER_PARENT + 2, [HIDDEN_NATIVE_PARENT]: 1 })[index] ?? 0;
+const nativeHeading = (index, k) => `Native heading ${index}-${String(k).padStart(3, '0')}`;
+const nativeBody = (index, k) => `Native body ${index}-${String(k).padStart(3, '0')}.`;
+// The fixture child that delegates a grandchild while the dialog is closed.
+const GRAND_PARENT = 4;
 
 const hostMode = process.argv.includes('--host');
 if (hostMode) {
@@ -63,14 +75,20 @@ async function seedLongChat(data, cwd) {
 async function seed(data, cwd) {
   const ids = Array.from({ length: CHILD_LIST_PAGE + 3 }, () => randomUUID());
   const now = Date.now(), at = new Date(now).toISOString();
-  const sessions = {}, conversations = {}, tasks = {};
+  const sessions = {}, conversations = {}, tasks = {}, natives = {};
   await fs.mkdir(path.join(data, 'conversations'), { recursive: true });
   for (const [index, id] of ids.entries()) {
     const title = index ? `Fixture child ${index}` : 'Fixture parent';
     const info = { sessionId: id, title, cwd, createdAt: at, lastModified: now - index };
     const taskId = index > 1 ? `ply-task-${randomUUID()}` : null;
+    // The grandchild's parent continues a native session, so its turn reaches the fake agent as written.
+    const nativeId = nativeCount(index) || index === GRAND_PARENT ? `n-${id}` : null;
+    if (nativeId) natives[nativeId] = Array.from({ length: nativeCount(index) }, (_, k) => ({
+      id: `agent-${index}-${k}`, toolUseId: `tool-${index}-${k}`, status: 'completed', startedAt: now - 60_000, endedAt: now - 30_000,
+      messages: [{ uuid: randomUUID(), role: 'user', text: `${nativeHeading(index, k)}\n${nativeBody(index, k)}`, at }],
+    }));
     sessions[id] = { ...info, backend: 'fake', ...(taskId && { delegation: { taskId, parentSessionId: ids[0] } }) };
-    conversations[id] = { backend: 'fake', nativeId: null, base: 1, segments: [], info };
+    conversations[id] = { backend: 'fake', nativeId, base: 1, segments: nativeId ? [{ backend: 'fake', nativeId }] : [], info };
     if (taskId) tasks[taskId] = { taskId, sessionId: id, parentSessionId: ids[0], backend: 'fake', title,
       task: title, manager: 'ply', status: 'completed', notification: 'sent', cwd, createdAt: now - index, updatedAt: now - index };
     const messages = [{ uuid: randomUUID(), role: 'assistant', text: bodyText(index), backend: 'fake', at, sent: true }];
@@ -80,7 +98,7 @@ async function seed(data, cwd) {
   sessions[long.id] = long.session;
   conversations[long.id] = long.conversation;
   await Promise.all(Object.entries({
-    'sessions.json': sessions, 'conversations.json': conversations, 'agent-tasks.json': tasks,
+    'sessions.json': sessions, 'conversations.json': conversations, 'agent-tasks.json': tasks, 'fake-subagents.json': natives,
     'prefs.json': { memoryAutoLearn: false, composerSuggestions: false, externalHistoryAutoDiscover: false },
   }).map(([file, value]) => fs.writeFile(path.join(data, file), JSON.stringify(value))));
   return Object.assign(ids, { longChat: long.id });
@@ -151,9 +169,13 @@ function expectVisibleHistory(scene, ids, visible = []) {
   assert.deepEqual(scene.reads.filter(row => hidden.has(row.sessionId)), [], 'host opened hidden transcripts');
   assert.deepEqual(scene.requests.filter(row => content.has(row.name) && hidden.has(row.args?.sessionId)), [], 'hidden history requested');
   assert.deepEqual(scene.http.filter(row => row.path === '/bulk/' && !allowed.has(row.sessionId)), [], 'hidden or unlinked bulk response');
-  const raw = [...scene.events.map(row => row.raw), ...scene.requests.map(row => row.reply?.raw ?? '')];
+  const raw = rawFrames(scene);
   for (const [index, id] of ids.entries()) {
     if (hidden.has(id)) assert.ok(raw.every(frame => !frame.includes(bodyText(index))), `hidden body delivered for fixture ${index}`);
+    // No scene opens a native child, so their messages past the heading line never travel.
+    for (let k = 0; k < nativeCount(index); k++) {
+      assert.ok(raw.every(frame => !frame.includes(nativeBody(index, k))), `native child body delivered for fixture ${index}-${k}`);
+    }
   }
 }
 
@@ -207,20 +229,38 @@ function expectThreadFirstScreen(scene, threadId, replies) {
   }
 }
 
-function expectPage(scene, ids) {
+function rawFrames(scene) {
+  return [...scene.events.map(row => row.raw), ...scene.requests.map(row => row.reply?.raw ?? '')];
+}
+
+// One list request per page. It may read the row fields (heading, status, origin) of at most
+// CHILD_ROWS_PER_PARENT native children per parent on the page, and nothing of parents off the page.
+function expectPage(scene, ids, all) {
   const pages = scene.requests.filter(row => row.name === 'sessions.subagentPage');
   assert.equal(pages.length, 1);
   const [page] = pages;
   assert.deepEqual(page.args.sessionIds, ids);
   assert.ok(page.reply?.ok);
-  assert.deepEqual(page.reply.data.parents.map(parent => parent.sessionId), ids);
-  assert.ok(page.reply.bytes <= 256 * CHILD_LIST_PAGE, 'empty native listings must fit their metadata budget');
+  const parents = page.reply.data.parents;
+  assert.deepEqual(parents.map(parent => parent.sessionId), ids);
+  const children = parents.flatMap(parent => parent.children);
+  assert.ok(parents.every(parent => parent.children.length <= CHILD_ROWS_PER_PARENT), 'children per parent stay within the page');
+  assert.ok(page.reply.bytes <= 256 * parents.length + 512 * children.length, `list reply ${page.reply.bytes} B exceeds its row budget`);
+  const native = parents.find(parent => parent.sessionId === all[NATIVE_PARENT]);
+  assert.equal(native.total, nativeCount(NATIVE_PARENT));
+  assert.equal(native.children.length, CHILD_ROWS_PER_PARENT);
+  assert.ok(native.children.every(child => /^Native heading /.test(child.description ?? '') && child.origin && child.status === 'completed'),
+    'visible native rows carry their heading, origin and status');
+  const raw = rawFrames(scene);
+  const headings = Array.from({ length: nativeCount(NATIVE_PARENT) }, (_, k) => nativeHeading(NATIVE_PARENT, k))
+    .filter(text => raw.some(frame => frame.includes(text)));
+  assert.equal(headings.length, CHILD_ROWS_PER_PARENT, 'headings of children past the per-parent limit were read');
+  assert.ok(raw.every(frame => !frame.includes(nativeHeading(HIDDEN_NATIVE_PARENT, 0))), 'native heading of a parent off the page was read');
   assert.ok(!scene.requests.some(row => ['sessions.subagents', 'delegation.tasks'].includes(row.name)));
-  // 開いたら、見えている行の分だけ行の中身を読む（木の全部ではない）
+  // 開いたら、木の全部ではなく見えている行の分（taskIds 指定）か骨組み（outline）だけを読む
   expectNoFullTree(scene);
   const tasks = scene.requests.filter(row => row.name === 'agentTasks');
-  assert.ok(tasks.length > 0, 'opening the panel reads the rows it shows');
-  assert.ok(tasks.every(row => Array.isArray(row.args?.taskIds) && row.args.taskIds.length <= CHILD_LIST_PAGE), 'only the visible rows are read on open');
+  assert.ok(tasks.every(row => row.args?.outline || (Array.isArray(row.args?.taskIds) && row.args.taskIds.length <= CHILD_LIST_PAGE)), 'only the skeleton or the visible rows are read on open');
 }
 
 /** 補助パネルを閉じている間・木の全部を読む要求（tree の全行・ids 指定なしの行の中身）は出さない。骨組み（outline）と見えている行の指定だけ */
@@ -238,7 +278,7 @@ async function run() {
     await Promise.all([fs.mkdir(cwd), fs.mkdir(home)]);
     const ids = await seed(data, cwd);
     server = await startServer({ dataDir: data, entry: fileURLToPath(import.meta.url), args: ['--host'],
-      env: { PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime'), VISIBLE_HISTORY_LOG: log,
+      env: { PLEIAD_BACKENDS: 'fake', PLEIAD_FAKE_SUBAGENTS: path.join(data, 'fake-subagents.json'), PLEIAD_RUNTIME_ROOT: path.join(scratch, 'runtime'), VISIBLE_HISTORY_LOG: log,
         HOME: home, USERPROFILE: home, CODEX_HOME: home, CLAUDE_CONFIG_DIR: home, PLEIAD_SCAN_HOME: home, PLEIAD_LOCALE: 'en' } });
     client = await open(server);
     await client.cmd('authLogin', { backend: 'fake' });
@@ -287,13 +327,44 @@ async function run() {
     const list = await capture.scope(async scene => {
       await openList();
       await waitList();
-      assert.equal(await rows.count(), CHILD_LIST_PAGE);
       assert.equal(await detail.isVisible(), false);
       await waitReply(scene, 'sessions.subagentPage');
+      // The parent rows of the page, plus the native children drawn under the one parent that has them.
+      let count = 0;
+      await assertEventually(async () => (count = await rows.count()) === CHILD_LIST_PAGE + CHILD_ROWS_PER_PARENT,
+        () => `expected ${CHILD_LIST_PAGE + CHILD_ROWS_PER_PARENT} rows, got ${count}`);
+      // Let the list observe its rows (two frames) so a read of the next children would have started.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     });
     expectVisibleHistory(list, ids, [0]);
-    expectPage(list, ids.slice(2, 2 + CHILD_LIST_PAGE));
+    expectPage(list, ids.slice(2, 2 + CHILD_LIST_PAGE), ids);
+    const titles = await rows.allInnerTexts();
+    assert.equal(titles.filter(text => text.includes(`Native heading ${NATIVE_PARENT}-`)).length, CHILD_ROWS_PER_PARENT,
+      'native rows show the first line of their request');
+    assert.ok(titles.every(text => !text.includes(`agent-${NATIVE_PARENT}-`)), 'a native row fell back to its id');
     assert.ok(!list.requests.some(row => row.name === 'agentTaskInstructions' || row.args?.slot === 'modal'));
+
+    // Scrolling the last read child row of the parent into view reads the next children (row fields only),
+    // until every child of that parent is listed as before.
+    const scrolled = await capture.scope(async scene => {
+      const all = CHILD_LIST_PAGE + nativeCount(NATIVE_PARENT);
+      let count = 0;
+      await assertEventually(async () => {
+        await page.locator('#workList').evaluate(list => { list.scrollTop = list.scrollHeight; });
+        return (count = await rows.count()) === all;
+      }, () => `expected ${all} rows after scrolling to the end, got ${count} (asked: ${scene.requests.filter(row => row.name === 'sessions.subagentPage').length})`);
+    });
+    expectVisibleHistory(scrolled, ids, [0]);
+    const more = scrolled.requests.filter(row => row.name === 'sessions.subagentPage');
+    assert.equal(more.length, 1, 'one read for the rest of the children');
+    assert.deepEqual(more[0].args, { sessionIds: [ids[NATIVE_PARENT]], offsets: { [ids[NATIVE_PARENT]]: CHILD_ROWS_PER_PARENT } });
+    assert.deepEqual(more[0].reply.data.parents[0].children.map(child => child.description).sort(),
+      Array.from({ length: nativeCount(NATIVE_PARENT) - CHILD_ROWS_PER_PARENT }, (_, k) => nativeHeading(NATIVE_PARENT, k)));
+    assert.ok(rawFrames(scrolled).every(frame => !frame.includes(nativeHeading(HIDDEN_NATIVE_PARENT, 0))), 'native heading of a parent off the page was read');
+    const allTitles = await rows.allInnerTexts();
+    assert.equal(allTitles.filter(text => text.includes(`Native heading ${NATIVE_PARENT}-`)).length, nativeCount(NATIVE_PARENT),
+      'every child of the parent is listed after scrolling');
+    await page.locator('#workList').evaluate(list => { list.scrollTop = 0; });
 
     const selected = await capture.scope(async scene => {
       await pressChild(3);
@@ -316,6 +387,30 @@ async function run() {
     });
     expectVisibleHistory(wide, ids, [0, 3]);
     assert.ok(wide.requests.some(row => row.name === 'loadSession' && row.args.sessionId === ids[3]));
+
+    // While the dialog is closed, a child on the page delegates a grandchild that starts and finishes.
+    // Reopening the list must show it under that child (without reading any hidden history).
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    const grandTitle = 'Fixture grandchild';
+    let grand;
+    await capture.scope(async () => {
+      grand = await delegate(client, ids[GRAND_PARENT], grandTitle);
+      let grandStatus;
+      await assertEventually(async () => (grandStatus = (await client.cmd('agentTasks')).find(row => row.taskId === grand.taskId)?.status) === 'completed',
+        () => `grandchild task did not complete (status ${grandStatus})`, 30_000);
+    });
+    const reopened = await capture.scope(async () => {
+      await openList();
+      await waitList();
+      await rows.getByText(grandTitle, { exact: true }).waitFor({ timeout: 15_000 }); // wait: list rows after reopening
+    });
+    expectVisibleHistory(reopened, ids, [0]);
+    // Reopening may re-read the delegation tree, but only of the open conversation (never of others).
+    for (const row of reopened.requests.filter(row => row.name === 'agentTasks' && row.args?.tree)) {
+      assert.deepEqual([row.args.sessionId ?? row.args.sessionIds].flat(), [ids[0]], 'reopening re-read the tree of a conversation not in view');
+    }
 
     // ---- スレッド・チャット（最初の画面に要る分だけ読む。見えなくなった相手の返事は画面を変えない）
     const invoke = (op, args) => client.cmd('invoke', { op, args });
@@ -384,7 +479,7 @@ async function run() {
     }
     assert.deepEqual(chat.requests.filter(row => row.name === 'watchSession' && row.args?.threadId), [], 'a thread subscription was opened for the chat');
     assert.deepEqual(chat.reads.filter(row => ids.includes(row.sessionId)), [], 'host opened an unrelated transcript');
-    console.log('remote visible history: list, detail, back, wide, thread and chat scenes passed');
+    console.log('remote visible history: list, scroll, detail, back, wide, reopened, thread and chat scenes passed');
   } finally {
     await browser?.close();
     await device?.closeAll();
@@ -396,10 +491,22 @@ async function run() {
   }
 }
 
-async function assertEventually(check, describe) {
+/** Runs pleiad_delegate in a turn of the given conversation through the fake agent and returns { taskId }. */
+async function delegate(client, sessionId, title) {
+  const prompt = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { backend: 'fake', kind: 'mechanical', title, task: 'echo:grandchild done' } });
+  const mark = client.mark();
+  await client.cmd('runTurn', { sessionId, prompt });
+  let row;
+  await assertEventually(async () => (row = (await client.cmd('agentTasks')).find(task => task.parentSessionId === sessionId && task.title === title)),
+    () => `no delegated task from the turn: ${JSON.stringify(client.since(mark).filter(e => e.sessionId === sessionId)
+      .map(e => ({ type: e.type, text: e.text ?? e.message ?? e.error })))?.slice(0, 1500)}`, 30_000);
+  return row;
+}
+
+async function assertEventually(check, describe, ms = 10_000) {
   const { setTimeout: pause } = await import('node:timers/promises');
-  const deadline = performance.now() + 10_000; // wait: commands over the loopback relay
-  while (!check()) {
+  const deadline = performance.now() + ms; // wait: commands over the loopback relay
+  while (!(await check())) {
     if (performance.now() >= deadline) assert.fail(describe());
     await pause(25); // wait: allow DevTools to deliver the next frame
   }

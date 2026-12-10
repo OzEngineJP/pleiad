@@ -15,7 +15,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import org.junit.AfterClass
-import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -149,13 +149,12 @@ class InteropTest {
         assertEquals(401, get(port, "$pageApi?token=${px.token}", method = "POST", body = "{}").first)
         assertEquals(403, get(port, pageApi, headers = json + ("Origin" to "https://other.example"), method = "POST", body = "{}").first)
         assertEquals("malformed JSON reaches the host", 400, get(port, pageApi, headers = json, method = "POST", body = "{").first)
-        val (st2, _, js) = get(port, "/generated/client.mjs", headers = mapOf("Cookie" to cookie))
+        val clientPath = Regex("""src="(/_static/[^/]+/generated/client\.mjs)"""").find(String(body))!!.groupValues[1]
+        val (st2, _, js) = get(port, clientPath, headers = mapOf("Cookie" to cookie))
         assertEquals(200, st2)
         assertTrue(String(js).contains("./assets/client-"))
-        // the page load fetched the web/ shell as one bundle from the Node host and saved it; /generated/client.mjs came from it
-        val saved = StaticBundleCodec.decode(File(dir, "static/${rec.hostId}.bin").readBytes())
-        assertArrayEquals("index.html from the saved shell", saved.files["/index.html"]!!.body, body)
-        assertArrayEquals("client.mjs from the saved shell", saved.files["/generated/client.mjs"]!!.body, js)
+        assertEquals("no-store", hs["cache-control"])
+        assertFalse("HTML and its script open without saving a bundle", File(dir, "static/${rec.hostId}.bin").exists())
         assertEquals("the host's internal MCP routes are blocked", 403, get(port, "/mcp/agents", headers = mapOf("Cookie" to cookie)).first)
 
         // ---- /ws through the proxy: `ready` arrives (early message kept), then a command round trip

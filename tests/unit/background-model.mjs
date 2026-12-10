@@ -1,6 +1,6 @@
 import { taskTitle } from '../../core/task-title.mjs';
 import { setAgentBrands } from '../../web/agent-brands.mjs';
-import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows, workItems, createChildSubagentIndex, CHILD_LIST_PAGE } from '../../web/background-model.mjs';
+import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows, workItems, createChildSubagentIndex, CHILD_LIST_PAGE, CHILD_ROWS_PER_PARENT } from '../../web/background-model.mjs';
 
 export const name = 'background-model';
 export const title = 'バックグラウンドのタイトル・集計・子孫の順序・入口の種類のまとめ';
@@ -145,11 +145,50 @@ export default async function(t) {
   paged.update(pageTasks);
   for (let i = 0; i < 8; i++) await Promise.resolve();
   t.ok('ページ単位: 返事を待つ間は次の要求を重ねない', pages.length === 1);
-  pageAnswers[0]({ parents: pageTasks.slice(0, CHILD_LIST_PAGE).map(x => ({ sessionId: x.sessionId, children: [{ agentId: `n-${x.sessionId}` }] })) });
+  pageAnswers[0]({ parents: pageTasks.slice(0, CHILD_LIST_PAGE).map(x => ({ sessionId: x.sessionId, total: 1,
+    children: [{ agentId: `n-${x.sessionId}`, origin: `tool-${x.sessionId}`, description: `heading ${x.sessionId}`, status: 'completed' }] })) });
   for (let i = 0; i < 8; i++) await Promise.resolve();
   t.ok('ページ単位: 返事の子は親ごとに行になる', paged.rows('p0', []).map(x => x.id).join() === 'n-p0');
+  t.ok('ページ単位: 行の見出しは id ではなく返事の見出し', paged.rows('p0', [])[0].description === 'heading p0');
+  t.ok('ページ単位: origin が付くので、走っていたときの見出しで上書きできる',
+    paged.rows('p0', [{ sessionId: 'p0', origin: 'tool-p0', description: 'live heading' }])[0].description === 'live heading');
   paged.update(pageTasks);
   for (let i = 0; i < 8; i++) await Promise.resolve();
   t.ok('ページ単位: 読み終えた親は読み直さず、残りだけ問い合わせる', pages.length === 2 && pages[1].join() === `p${CHILD_LIST_PAGE},p${CHILD_LIST_PAGE + 1}`);
   paged.dispose();
+
+  // ---- 子が CHILD_ROWS_PER_PARENT 件を超える親: 最初は先頭の分だけ、more で次の分を読む（行は消えない）
+  const asks = [], replies = [];
+  const tail = createChildSubagentIndex({
+    subagentPages: (ids, offsets) => { asks.push({ ids, offsets }); return new Promise(resolve => replies.push(resolve)); },
+    changed: () => {}, scheduleFrame: fn => fn(),
+  });
+  const qChild = k => ({ agentId: `q-${k}`, origin: `tool-q-${k}`, description: `heading q-${k}`, status: 'completed' });
+  const answer = (from, to, total = 22) => replies.shift()({ parents: [{ sessionId: 'q', total,
+    children: Array.from({ length: to - from }, (_, i) => qChild(from + i)) }] });
+  const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  tail.update([{ sessionId: 'q', status: 'completed', updatedAt: 1 }]);
+  await settle();
+  answer(0, CHILD_ROWS_PER_PARENT);
+  await settle();
+  t.ok('続き: 最初は先頭の分だけ読み、残りの数を持つ',
+    asks.length === 1 && !asks[0].offsets && tail.rows('q', []).length === CHILD_ROWS_PER_PARENT && tail.remaining('q') === 2);
+  tail.more('q');
+  tail.more('q');
+  await settle();
+  t.ok('続き: more は読んだ数を offset にして 1 回だけ頼む', asks.length === 2 && asks[1].ids.join() === 'q' && asks[1].offsets.q === CHILD_ROWS_PER_PARENT);
+  answer(CHILD_ROWS_PER_PARENT, 22);
+  await settle();
+  t.ok('続き: 続きの行が足され、残りは 0', tail.rows('q', []).length === 22 && tail.remaining('q') === 0
+    && tail.rows('q', []).at(-1).description === 'heading q-21');
+  tail.more('q');
+  await settle();
+  t.ok('続き: 読み切った親には頼まない', asks.length === 2);
+  tail.update([{ sessionId: 'q', status: 'completed', updatedAt: 2 }]);
+  await settle();
+  answer(0, CHILD_ROWS_PER_PARENT);
+  await settle();
+  t.ok('続き: 親が変わって先頭を読み直しても、巻いて読んだ行は消えない',
+    asks.length === 3 && !asks[2].offsets && tail.rows('q', []).length === 22 && tail.remaining('q') === 0);
+  tail.dispose();
 }

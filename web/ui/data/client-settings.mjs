@@ -141,6 +141,7 @@ export function createClientSettings(dependencies) {
     }
     // Pleiad Plus のアカウントの状態（設定 › Pleiad Plus）
     if (ev.type === 'plusStatus') {
+      if (ev.backendsChanged) void reloadBackends();
       sessionTodo.onEvent(ev);
       plusSettings.event(ev); remoteSettings.event(ev); paintSideFoot();
       if (state.backends.some(b => b.id === agentConnections.openAgent && b.defaultConnectionLabel)) renderAuth();
@@ -158,6 +159,7 @@ export function createClientSettings(dependencies) {
   }
 
   function reconnectSettings() {
+    if (state.backends.some(b => b.automaticDelegation === false)) void reloadBackends();
     // 開く前から承認待ちがあれば、ここでダイアログに出す
     if (!plusBrowser) remoteSettings.refresh();
     // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
@@ -277,7 +279,7 @@ export function createClientSettings(dependencies) {
       openAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
         : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
       // 候補に足せるのは有効なエージェント（試験用の fake は出さない）
-      agents: () => state.backends.map((b) => b.id).filter((id) => id !== 'fake'),
+      agents: () => state.backends.filter(b => b.id !== 'fake' && b.automaticDelegation !== false).map(b => b.id),
       // 線（自動圧縮）を受け取れないエージェントを、候補の「コンテキスト」の行で選べない行にするため
       agentOf: (id) => state.backends.find((b) => b.id === id) ?? null,
       // 候補の面を開くたびにエージェントの一覧を取り直す（最初の 1 回だけだと、後から入れたエージェントが出てこない）
