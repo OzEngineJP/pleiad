@@ -17,7 +17,7 @@ import { parseCsv } from '../../core/workspace-data/transfer.mjs';
 import { parseMarkdown, writeMarkdown } from '../../core/workspace-data/markdown.mjs';
 import { fromBase64, toBase64 } from '../../core/workspace-data-core/validation.mjs';
 import { createDb, dbPath, openRaw } from '../../core/db.mjs';
-import { DATA_SCHEMA, ensureDataSchemaSync } from '../../core/data-schema.mjs';
+import { DATA_SCHEMA, ensureDataSchemaSync, openData } from '../../core/data-schema.mjs';
 
 export const name = 'workspace-data';
 export const title = 'ページ・データベースの保存、参照、移行、共同編集';
@@ -510,10 +510,25 @@ function trashTests(t, dir) {
     s.deletePage({ id: binned.id, ifRevision: binnedBody.page.revision });
     const seen = [];
     const withTransfer = openWorkspaceStore(dir, at('2026-11-30T00:00:00Z'));
-    try { withTransfer.transfer.eachPageBlocks(blocks => seen.push(JSON.stringify(blocks))); } finally { withTransfer.close(); }
+    let walked;
+    try { walked = withTransfer.transfer.eachPageBlocks(blocks => seen.push(JSON.stringify(blocks))); } finally { withTransfer.close(); }
     assert.ok(seen.some(text => text.includes('live-marker')));
     assert.ok(seen.some(text => text.includes('trash-marker')));
+    assert.equal(walked.skipped, 0);
+    assert.equal(walked.pages, seen.length);
     t.ok('ページのブロックを全部たどるとき、ごみ箱のページ（戻せる）も含める（声の特徴の片付けが消さないため）', true);
+
+    // 読めないごみ箱の中身があれば、黙って飛ばさずに数えて返す（呼ぶ側はその回を「分からない」にする）
+    const brokenId = uuid();
+    const rawTrash = sql => { const raw = openData(dir); try { sql(raw.db); } finally { raw.release(); } };
+    rawTrash(db => db.prepare('INSERT INTO workspace_trash (id, deleted_at, payload) VALUES (?, ?, ?)').run(brokenId, '2026-11-30T00:00:00.000Z', 'not a payload'));
+    const afterBroken = openWorkspaceStore(dir, at('2026-11-30T00:00:00Z'));
+    let partial;
+    try { partial = afterBroken.transfer.eachPageBlocks(() => {}); } finally { afterBroken.close(); }
+    rawTrash(db => db.prepare('DELETE FROM workspace_trash WHERE id = ?').run(brokenId));
+    assert.equal(partial.skipped, 1);
+    assert.equal(partial.pages, walked.pages);
+    t.ok('ページのブロックをたどるとき、読めないごみ箱の中身は数えて返す（黙って飛ばさない）', true);
 
     const projects = s.createDatabase({ title: '案件', properties: [] }).database;
     const items = s.createDatabase({ title: '項目', properties: [] }).database;

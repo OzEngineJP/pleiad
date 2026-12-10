@@ -141,15 +141,23 @@ export async function cloudVoices(config, rows, { sources, language, signal, log
     // 切れ目は CLOUD_PARALLEL 本ずつ同時に送り（長い会議でも待ちを短く）、つなぐのは話した順
     const chunks = cloudChunks(own, { maxMs, overlapMs });
     const answers = new Array(chunks.length);
-    let next = 0, failed = false;
-    await Promise.all(Array.from({ length: Math.min(CLOUD_PARALLEL, chunks.length) }, async () => {
-      while (next < chunks.length && !failed) {
-        const index = next++;
-        signal?.throwIfAborted();
-        try { answers[index] = await cloudSpeakers(config, chunks[index], { language, signal, log }); }
-        catch (error) { failed = true; throw error; }   // 1 つ落ちたら残りは送らない（分けた結果は全部そろったときだけ使う）
-      }
-    }));
+    // 1 つ落ちたら、送っている途中のほかの切れ目も止め、残りは送らない（分けた結果は全部そろったときだけ使う。無駄な費用を掛けない）
+    const stop = new AbortController();
+    const onAbort = () => stop.abort(signal.reason);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    let next = 0;
+    try {
+      await Promise.all(Array.from({ length: Math.min(CLOUD_PARALLEL, chunks.length) }, async () => {
+        while (next < chunks.length && !stop.signal.aborted) {
+          const index = next++;
+          try { answers[index] = await cloudSpeakers(config, chunks[index], { language, signal: stop.signal, log }); }
+          catch (error) { stop.abort(error); throw error; }
+        }
+      }));
+      // 止められた（呼んだ側の signal）なら、そろっていない答えでつながない
+      stop.signal.throwIfAborted();
+    } finally { signal?.removeEventListener('abort', onAbort); }
     const global = new Map();
     let count = 0;
     for (const answer of answers) linkSpeakers(global, answer, () => count++);

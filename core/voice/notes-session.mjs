@@ -8,7 +8,7 @@
 //   バイナリ  [チャンネル(1 バイト: 0 = マイク、1 = PC の音)][16kHz s16le モノラル]
 //   { t: 'stop' }                          録るのを終える。話している途中の分も確定させ、出そろったら stopped
 //   { t: 'summarize', id, input }          要約を作る（core/notetaker/summary.mjs の input）
-//   { t: 'diarize', id, split, rows, mic, pc, voices?, cloud?, owner? }  話者を分ける（下の「話者を分ける」）
+//   { t: 'diarize', id, split, rows, mic, pc, voices?, cloud?, consent?, owner? }  話者を分ける（下の「話者を分ける」）
 //   { t: 'cloud-decline' }                 OpenRouter へ送らないと人が答えた。送るための音をすぐ捨てる
 // 下り（ホスト → 画面）
 //   ready { limits: { sessionMinutes, dailyMinutes, usedTodaySeconds }, transcribe }
@@ -24,8 +24,9 @@
 //   stopped の voice: 'ok' = PC の中で分けられる / 'cloud' = PC で動かせない・追いつかなかった。同意があれば OpenRouter で分けられる / 'none' = 分けられない。
 //   'cloud' の後は、diarize（cloud: true）・cloud-decline・CLOUD_HOLD_MS の過ぎ・接続の終わりのどれかで音を捨てる。
 //   diarize の rows = 文字起こしの全部の行 { id, source, speaker, vid?, old? }（old = この録音より前の行）。mic: 'keep' | 'fresh'（マイクの行を分け直す）、
-//   pc: false = PC の音の行は変えない、voices = ブロックの置き場所（前に録った分の特徴）、cloud: true = 人が同意したので OpenRouter で分ける、
-//   owner = ブロックの場所 { place, page, block, tenant? }（特徴のファイルの整理が、まだ指されているかを確かめる先）。
+//   pc: false = PC の音の行は変えない、voices = ブロックの置き場所（前に録った分の特徴）、cloud: true = OpenRouter で分ける
+//   （consent: true の印と、止めたときの voice が 'cloud' で cloud-decline が来ていないことをサーバーでも確かめ、欠ければ送らずに diarize-error cloud）、
+//   owner = ブロックの場所 { place, page, block, tenant? }（特徴のファイルの整理が、消してよいかを決める手がかり）。
 //   新しく取った特徴があれば、行の id ごとにこの PC の notetaker-voices/<新しい ref>.json に置き（notes-voices.mjs）、置き場所を voices で返す（画面がブロックに書く）
 import { createSttClient, createTranscriber } from './stt.mjs';
 import { DEFAULT_CUT } from './cutter.mjs';
@@ -55,6 +56,11 @@ const FATAL_UPSTREAM = new Set(['credit_exhausted', 'not_plus', 'account_disable
 export const VOICE_SLOW_P95_MS = 5000;
 export const VOICE_SLOW_PENDING = 3;
 export const VOICE_DRAIN_MS = 10_000;
+/**
+ * 特徴を取るのを待つ行の音の合計の上限（約 19 MB）。越えたら、この録音では PC の中で分けるのをやめて待ちを捨てる
+ * （初めてのモデルの取り込み・遅い PC で、メモリーが増え続けないように。音を持っていれば OpenRouter へ送る提案に回る）
+ */
+export const VOICE_QUEUE_MAX_MS = 10 * 60_000;
 /** これだけの行を境の内で取れたら、PC の中で間に合っているとみなし、送るための音を捨てる */
 export const VOICE_PROVEN_ROWS = 8;
 /** OpenRouter へ送るかを聞いてから、答えを待って音を持つ上限（過ぎたら捨てる。送るときの答えは diarize-error empty になる） */
@@ -75,16 +81,18 @@ const p95Of = (values) => {
  *   - PC の中で間に合うと分かったら（VOICE_PROVEN_ROWS 行を境の内で取れた）、持っていた音を捨て、以後も持たない
  *   - 合計が CLOUD_KEEP_MS を越えたら持つのをやめる（送る提案は出さない）
  * @param {{ voiceprint: object|null, now: () => number, log: Function, keep: Set<string> }} d  keep = 送るかもしれない出どころ
+ * 書き出しは試験のため（上限の CLOUD_KEEP_MS・VOICE_QUEUE_MAX_MS を、録音の接続を通さずに確かめる）
  */
-function createVoiceTrack({ voiceprint, now, log, keep }) {
+export function createVoiceTrack({ voiceprint, now, log, keep }) {
   let seq = 0;
   const vectors = new Map();   // vid -> { e, l, d }
   const audio = new Map();     // vid -> { source, pcm, l, d }（切り替え先へ送るときだけ使う。送るかが決まったら捨てる）
   let audioMs = 0, overflow = false, proven = false, dropped = keep.size === 0;
   const queue = [];
   const latencies = [];
-  let available = Boolean(voiceprint), readyAt = 0, maxPending = 0, running = null;
-  const ready = voiceprint ? voiceprint.ready().then(ok => { if (ok) readyAt = now(); else { available = false; queue.length = 0; } return ok; }, () => { available = false; return false; })
+  let available = Boolean(voiceprint), readyAt = 0, maxPending = 0, running = null, queuedMs = 0;
+  const clearQueue = () => { queue.length = 0; queuedMs = 0; };
+  const ready = voiceprint ? voiceprint.ready().then(ok => { if (ok) readyAt = now(); else { available = false; clearQueue(); } return ok; }, () => { available = false; clearQueue(); return false; })
     : Promise.resolve(false);
 
   const slowNow = () => p95Of(latencies) > VOICE_SLOW_P95_MS || maxPending >= VOICE_SLOW_PENDING;
@@ -101,12 +109,13 @@ function createVoiceTrack({ voiceprint, now, log, keep }) {
         while (queue.length && available) {
           const item = queue.shift();
           if (!item) break;
+          queuedMs = Math.max(0, queuedMs - item.pcm.length / 32);
           let e = null;
           try { e = await voiceprint.embed(item.pcm); }
           catch (error) {
             // 子が落ちた・固まった。サーバーは動いたまま、この録音では PC の中で分けるのをやめる（音を持っていれば OpenRouter へ送る提案に回る）
             log('notes.voice_failed', { code: error?.code ?? 'failed', error: String(error?.message ?? error).slice(0, 200) });
-            available = false; queue.length = 0; break;
+            available = false; clearQueue(); break;
           }
           latencies.push(now() - Math.max(item.at, readyAt));
           if (e) vectors.set(item.vid, { e, l: item.l, d: item.d });
@@ -132,8 +141,12 @@ function createVoiceTrack({ voiceprint, now, log, keep }) {
       }
       if (available) {
         queue.push({ vid, pcm, l, d, at: now() });
+        queuedMs += ms;
         if (readyAt) maxPending = Math.max(maxPending, queue.length);
-        pump();
+        if (queuedMs > VOICE_QUEUE_MAX_MS) {
+          log('notes.voice_failed', { code: 'backlog', pending: queue.length });
+          available = false; clearQueue();
+        } else pump();
       }
       return vid;
     },
@@ -141,7 +154,7 @@ function createVoiceTrack({ voiceprint, now, log, keep }) {
     async settle() {
       if (!seq || !voiceprint) { drop('none'); return 'none'; }   // 分ける部品が無い（PLEIAD_VOICE_MODEL=off）なら分けない
       const drained = await Promise.race([(async () => { if (!(await ready)) return false; while (running) await running; return true; })(), sleep(VOICE_DRAIN_MS).then(() => false)]);
-      if (!drained) queue.length = 0;
+      if (!drained) clearQueue();
       const slow = slowNow();
       const local = available && drained && !slow;
       log('notes.voice_settled', { rows: seq, vectors: vectors.size, p95: p95Of(latencies), maxPending, drained, available, proven, kept: audio.size });
@@ -152,7 +165,7 @@ function createVoiceTrack({ voiceprint, now, log, keep }) {
     },
     /** 送らないと決まった（人が断った・答えが来ない・分け終えた） */
     drop,
-    close() { available = false; queue.length = 0; drop('closed'); },
+    close() { available = false; clearQueue(); drop('closed'); },
   };
 }
 
@@ -183,6 +196,8 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
   let language = '';
   let diarizing = null;             // 分けている途中の AbortController（同時に 1 つ）
   let holdTimer = null;             // OpenRouter へ送るかの答えを待つ間の上限
+  // 止めたときの分け方（track.settle の答え）。OpenRouter へ送るのは、これが 'cloud' で、人が断っておらず、画面が同意の印を付けたときだけ
+  let settled = null, declined = false;
 
   const onStt = (source) => (ev) => {
     if (closed) return;
@@ -259,6 +274,7 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
         await Promise.all([...transcribers.values()].map(stt => stt.drain()));
       }
       const voice = track ? await track.settle() : 'none';
+      settled = voice;
       // 送るかの答えを待つ間だけ音を持つ（答えが来なければ捨てる）
       if (voice === 'cloud') { holdTimer = setTimeout(() => track?.drop('timeout'), CLOUD_HOLD_MS); holdTimer.unref?.(); }
       if (!closed) send({ t: 'stopped', voice });
@@ -285,6 +301,8 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
       let info, fresh = new Map();
       if (cloud) {
         clearTimeout(holdTimer);
+        // 送ってよいかをサーバーでも確かめる: 止めた答えが 'cloud'（送る提案を出した）・人が断っていない・同意の印がある。どれかが欠ければ送らない
+        if (settled !== 'cloud' || declined || msg.consent !== true) throw Object.assign(new Error('cloud not agreed'), { code: 'cloud' });
         if (!track || (!ctx.config && !clients.cloud)) throw Object.assign(new Error('cloud unavailable'), { code: 'cloud' });
         const material = rows.flatMap(row => row.vid && track.audio.has(row.vid) ? [{ id: row.id, ...track.audio.get(row.vid) }] : []);
         if (!material.length) throw Object.assign(new Error('no audio'), { code: 'empty' });
@@ -306,11 +324,12 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
       let placed = ref && typeof given.model === 'string' && Number.isInteger(given.dim) ? { v: 1, model: given.model.slice(0, 80), dim: given.dim, ref } : null;
       if (voices && fresh.size && known.size) placed = { v: 1, ...info, ref: voices.write(info, known, new Set(rows.map(row => row.id)), owner) };
       track?.drop('diarized');   // 送るかが決まったので、音は捨てる
+      if (cloud) settled = null; // 送るのは 1 回だけ
       log('notes.diarized', { rows: rows.length, voices: known.size, fresh: fresh.size, split, mic, cloud });
       if (!closed) send({ t: 'diarized', id, plan, voices: placed });
     } catch (error) {
       log('notes.diarize_failed', { code: error?.code ?? 'failed', status: error?.status ?? null });
-      if (cloud) track?.drop('failed');   // 送り直す道は無いので、音は持ち続けない
+      if (cloud) { track?.drop('failed'); settled = null; }   // 送り直す道は無いので、音は持ち続けない
       if (!closed) send({ t: 'diarize-error', id, code: ['cloud', 'empty', 'credit_exhausted', 'elsewhere'].includes(error?.code) ? error.code : 'failed' });
     } finally { diarizing = null; }
   }
@@ -376,7 +395,7 @@ export function createNotesSession({ send, close, hello, log = () => {}, now = D
         case 'summarize': if (started) await summarize(msg.id, msg.input); break;
         case 'diarize': if (started) await diarize(msg); break;
         // 人が「送らない」と答えた。送るための音をすぐ捨てる
-        case 'cloud-decline': clearTimeout(holdTimer); track?.drop('declined'); break;
+        case 'cloud-decline': clearTimeout(holdTimer); declined = true; track?.drop('declined'); break;
       }
     },
     close() { end(); },

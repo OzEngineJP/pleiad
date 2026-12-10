@@ -11,7 +11,7 @@ import { WebSocketServer } from 'ws';
 import { createVoiceSession } from './session.mjs';
 import { createNotesSession } from './notes-session.mjs';
 import { createVoiceprint } from './voiceprint.mjs';
-import { createVoicesStore } from './notes-voices.mjs';
+import { createVoicesStore, voicesRefsIn } from './notes-voices.mjs';
 import { createVoiceUsage } from './usage.mjs';
 import { normalizeVoiceSettings } from './settings.mjs';
 import { ACK_COUNT, TOOL_KINDS } from './wait-voice.mjs';
@@ -276,6 +276,15 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
     },
     /** 特徴のファイルを今すぐ整理する（テスト用） */
     sweepVoices: sweep,
+    /**
+     * Plus へ書く値（ブロック・ページの中身）に出てくる ref のうち、この PC にあるファイルをずっと残す（notes-voices.mjs の pin）。
+     * 書く前に呼ぶ。pin できなければ投げる（書かせない: 書いた後で整理が消すと、Plus のブロックが指す特徴が無くなる）
+     */
+    pinVoicesIn(value) {
+      let pinned = 0;
+      for (const ref of voicesRefsIn(value)) if (voices.has(ref) && voices.pin(ref)) pinned++;
+      return pinned;
+    },
     /** テスト用 */
     get sessionCount() { return sessions.size; },
   };

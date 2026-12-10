@@ -177,7 +177,7 @@ import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, c
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
-import { voicesRefsOfBlocks } from './voice/notes-voices.mjs';
+import { voicesReferenceCheckOf } from './voice/notes-voices.mjs';
 import { voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
 import { createPlyHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
@@ -1028,38 +1028,14 @@ const voiceHost = createVoiceHost({
   },
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   // ノートテイカーの声の特徴のファイルが、まだどこかのブロックに指されているか（core/voice/notes-voices.mjs の整理）。
-  // この PC のページ（ゴミ箱の中も）は一度に全部読む。Plus のページは、書いたときの場所（owner）のページを、今選んでいるワークスペースのときだけ読む。
-  // 確かめられないもの（owner の無い古いファイル・ほかのワークスペース・ログアウト中・読めない）は null（消さない）
+  // この PC のページ（ゴミ箱の中も）を一度に全部読み、1 つでも読めなければこの回は何も消さない。
+  // 消してよい（false）のは、この PC で書いたファイルが、この PC のどこにも指されていないときだけ（voicesReferenceCheck）。
+  // Plus で書いたファイル・owner の無いファイルは消さない（Plus のゴミ箱は読めない。Plus へ出ていく ref は pinVoicesForPlus が pin する）
   voicesReferenced: async () => {
     if (!localPages) return null;
-    let refs = null;
-    const localRefs = () => {
-      if (refs) return refs;
-      const local = localPages();
-      try {
-        const found = new Set();
-        local.transfer.eachPageBlocks(blocks => voicesRefsOfBlocks(blocks, found));
-        refs = found;
-      } finally { local.close(); }
-      return refs;
-    };
-    let tenant;
-    const currentTenant = async () => {
-      tenant ??= workspacePagesBackend.run('workspaces', {}).then(list => list?.current ?? null, () => null);
-      return tenant;
-    };
-    return async ({ ref, owner }) => {
-      if (localRefs().has(ref)) return true;
-      if (owner?.place === 'pc') return false;
-      if (owner?.place !== 'plus' || !owner.tenant || owner.tenant !== await currentTenant()) return null;
-      try {
-        const page = await workspacePagesBackend.run('getPage', { id: owner.page });
-        return voicesRefsOfBlocks(page?.blocks).has(ref);
-      } catch (error) {
-        // ページが無い（消えた）ときだけ false。ワークスペースが読めない NOT_FOUND（'Plus workspace unavailable'）は分からない扱い
-        return error?.code === 'NOT_FOUND' && !/workspace/i.test(String(error?.message ?? '')) ? false : null;
-      }
-    };
+    const local = localPages();
+    try { return voicesReferenceCheckOf(local, (line, fields) => console.log(`  ${line} ${JSON.stringify(fields)}`)); }
+    finally { local.close(); }
   },
 });
 const mcpOAuth = createMcpOAuth({ secrets: mcpSecrets, lockDir: path.join(store.dataDir, 'mcp-locks'),
@@ -3677,12 +3653,15 @@ const REVIEW_CLOSED_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PAT
 // ページ・データベースの画面の呼び出しは、このホストの Plus ログインで Plus へ中継する（core/plus/workspace-pages.mjs）。
 // place: 'pc' を付けた呼び出しは、この PC に置くページ（個人のワークスペースのこの PC の分）へ。クラウドのホストには PC が無い
 const localPages = BOOT_ENV.PLEIAD_KIND === 'cloud' ? null : () => openWorkspaceStore(store.dataDir);
-const pageMoves = localPages ? createPageMoves({ session: plusSession, openLocal: localPages }) : undefined;
+// Plus へ送る操作の入力に、この PC のノートテイカーの声の特徴の ref があれば、送る前に pin する（整理が消さない。core/voice/notes-voices.mjs）。
+// ページを Plus へ移す・Plus のページへブロックを書く（画面・AI）のどれも、この 3 つの中継を通る
+const pinVoicesForPlus = (_operation, input) => { voiceHost.pinVoicesIn(input); };
+const pageMoves = localPages ? createPageMoves({ session: plusSession, openLocal: localPages, onPlusWrite: pinVoicesForPlus }) : undefined;
 // デスクトップで選んでいるワークスペース（plus-workspace.json）と、ワークスペースごとの前に開いていた会話（workspace-last.json）。
 // 選びはページだけでなく、この PC で作る会話・bot と、一覧・検索の範囲にも効く
 const workspaceSelection = createWorkspaceSelection({ file: path.join(store.dataDir, 'plus-workspace.json') });
 const lastConversations = createLastConversations({ file: path.join(store.dataDir, 'workspace-last.json') });
-const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession,
+const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, onWrite: pinVoicesForPlus,
   selection: workspaceSelection, lastConversation: workspaceId => lastConversations.get(workspaceId),
   // ワークスペースを切り替えたら、画面の一覧（会話・bot・チャンネル）に取り直しの知らせを出す。既存の受け口
   // （web/session-list-sync.mjs・web/channels/sidebar.mjs・web/ui/channels/BotPage.tsx）がそのまま読み直す。
@@ -7207,7 +7186,7 @@ async function markReads(reads) {
 
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
 const workspaceOperations = createWorkspaceOperations({
-  session: plusSession, local: localPages ?? undefined, moves: pageMoves,
+  session: plusSession, local: localPages ?? undefined, moves: pageMoves, onPlusWrite: pinVoicesForPlus,
   defaultPlace: pageDefaultPlace && (async () => pageDefaultPlace.get()),
   async workspaceOf(id) {
     if (!await resolveBackendForSession(id)) return null;

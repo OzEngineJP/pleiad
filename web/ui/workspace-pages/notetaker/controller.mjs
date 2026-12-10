@@ -279,7 +279,9 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     }
     publish({ splitting: 'all', splitError: null });
     try {
-      const reply = await askSplit({ split, rows: splitRows(justRecorded.transcript), mic: 'keep', pc: true, voices: current.voices ?? null, cloud });
+      const reply = await askSplit({ split, rows: splitRows(justRecorded.transcript), mic: 'keep', pc: true, voices: current.voices ?? null, cloud,
+        // 人が送ることに同意した印（ホストも、これと止めたときの答えを確かめてから送る）
+        ...(cloud ? { consent: true } : {}) });
       if (disposed || !justRecorded) return;
       // 答えを待つ間に人が名前を変えたかもしれないので、画面の記録が追いついていればそちらに当てる
       const latest = attrs().transcript;

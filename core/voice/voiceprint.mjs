@@ -80,8 +80,9 @@ function runnerEnv(env = process.env) {
 }
 
 /**
- * 子プロセス（voiceprint-runner.mjs）を起こし、頼みごとを 1 つずつ送る口。子が死んだら、待っている頼みはすべて code 'crash' で失敗する。
- * @param {{ runner: URL|string, onExit: (info: { code: number|null, signal: string|null }) => void }} d
+ * 子プロセス（voiceprint-runner.mjs）を起こし、頼みごとを 1 つずつ送る口。子が死んだら、待っている頼みはすべて code 'crash' で失敗する
+ * （時間切れでこちらが止めたときは、その理由 reason（'slow' など）で失敗し、onExit にも reason を渡す。'crash' に上書きしない）。
+ * @param {{ runner: URL|string, onExit: (info: { code: number|null, signal: string|null, reason?: string }) => void }} d
  */
 function startRunner({ runner, onExit }) {
   // fork と同じ（同じ実行ファイルを Node として起こし、IPC の口を付ける）。生の child_process は口（core/process.mjs）からだけ使う
@@ -89,7 +90,7 @@ function startRunner({ runner, onExit }) {
     env: runnerEnv(), serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
   });
   const pending = new Map();
-  let seq = 0, alive = true;
+  let seq = 0, alive = true, killedFor = null;
   child.on('message', (message) => {
     const wait = pending.get(message?.id);
     if (!wait) return;
@@ -101,9 +102,9 @@ function startRunner({ runner, onExit }) {
   const died = (code, signal) => {
     if (!alive) return;
     alive = false;
-    for (const wait of pending.values()) { clearTimeout(wait.timer); wait.reject(fail('crash', `voiceprint runner exited (${code ?? signal})`)); }
+    for (const wait of pending.values()) { clearTimeout(wait.timer); wait.reject(fail(killedFor ?? 'crash', `voiceprint runner exited (${code ?? signal})`)); }
     pending.clear();
-    onExit({ code, signal });
+    onExit({ code, signal, ...(killedFor ? { reason: killedFor } : {}) });
   };
   child.on('exit', died);
   child.on('error', () => died(null, 'error'));
@@ -115,7 +116,13 @@ function startRunner({ runner, onExit }) {
       if (!alive) return Promise.reject(fail('crash', 'voiceprint runner is not running'));
       const id = ++seq;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pending.delete(id); reject(fail(code === 'load' ? 'slow' : code, `voiceprint ${t} timed out`)); child.kill(); }, limitMs);
+        const timer = setTimeout(() => {
+          const reason = code === 'load' ? 'slow' : code;
+          pending.delete(id);
+          killedFor ??= reason;
+          reject(fail(reason, `voiceprint ${t} timed out`));
+          child.kill();
+        }, limitMs);
         timer.unref?.();
         pending.set(id, { resolve, reject, timer, code });
         child.send({ t, id, ...body });
@@ -129,10 +136,11 @@ function startRunner({ runner, onExit }) {
  * 声の特徴を取る部品（PC に 1 つ。ノートテイカーの接続どうしで分け合う）。中身は子プロセス（voiceprint-runner.mjs）で動かす。
  * 順番: 部品（sherpa-onnx-node）を読めるかを先に確かめ、読めたときだけモデル（約 28 MB）を取りに行く（読めない OS では取りに行かない）。
  * 子が落ちたら unavailable（RETRY_AFTER_MS の間は試し直さない）。しばらく使わなければ子を止め、次に使うときに起こし直す（モデルは置いたまま）。
- * @param {{ dir: string, model?: typeof VOICE_MODEL, fetch?: typeof fetch, module?: string, runner?: URL|string, idleMs?: number, log?: Function, now?: () => number }} d
- *   module = 子が読む部品（テストは同じ形の偽物の道を渡す）、runner = 子のスクリプト
+ * 1 行の特徴取りが embedLimitMs を超えたら子を止め、unavailable（理由は 'slow'。落ちた 'crash' とは分ける）。
+ * @param {{ dir: string, model?: typeof VOICE_MODEL, fetch?: typeof fetch, module?: string, runner?: URL|string, idleMs?: number, embedLimitMs?: number, log?: Function, now?: () => number }} d
+ *   module = 子が読む部品（テストは同じ形の偽物の道を渡す）、runner = 子のスクリプト、embedLimitMs = 試験で短くする
  */
-export function createVoiceprint({ dir, model = VOICE_MODEL, fetch: fetchImpl, module = SHERPA_MODULE, runner = RUNNER, idleMs = IDLE_MS, log = () => {}, now = Date.now }) {
+export function createVoiceprint({ dir, model = VOICE_MODEL, fetch: fetchImpl, module = SHERPA_MODULE, runner = RUNNER, idleMs = IDLE_MS, embedLimitMs = EMBED_LIMIT_MS, log = () => {}, now = Date.now }) {
   let child = null, preparing = null, failedAt = 0, failure = null, idleTimer = null;
 
   const markFailed = (code, error) => { failure = code; failedAt = now(); log('voiceprint.unavailable', { code, error: String(error?.message ?? error).slice(0, 200) }); };
@@ -144,10 +152,10 @@ export function createVoiceprint({ dir, model = VOICE_MODEL, fetch: fetchImpl, m
 
   async function prepare() {
     const started = now();
-    const made = startRunner({ runner, onExit: ({ code, signal }) => {
+    const made = startRunner({ runner, onExit: ({ code, signal, reason }) => {
       if (child !== made) return;
       child = null;
-      markFailed('crash', `exited (${code ?? signal})`);
+      markFailed(reason ?? 'crash', `exited (${code ?? signal})`);
     } });
     try {
       await made.call('probe', { module }, { limitMs: LOAD_LIMIT_MS });
@@ -184,7 +192,7 @@ export function createVoiceprint({ dir, model = VOICE_MODEL, fetch: fetchImpl, m
       if (!child?.alive && !(await voiceprint.ready())) return null;
       if (!child) throw fail('crash', 'voiceprint runner is not running');
       // 写してから送る（行の音が大きな受け口の一部なら、送るときに受け口ごと写されるので）
-      const { e } = await child.call('embed', { pcm: new Uint8Array(pcm) }, { limitMs: EMBED_LIMIT_MS, code: 'slow' });
+      const { e } = await child.call('embed', { pcm: new Uint8Array(pcm) }, { limitMs: embedLimitMs, code: 'slow' });
       idle();
       return e ? unit(e) : null;
     },

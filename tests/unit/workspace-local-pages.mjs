@@ -12,6 +12,9 @@ import { relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { openWorkspaceStore } from '../../core/workspace-data/index.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
 import { createPageMover, REUSED } from '../../core/workspace-data/move.mjs';
+import { openData } from '../../core/data-schema.mjs';
+import { createVoiceHost } from '../../core/voice/host.mjs';
+import { createVoicesStore, SWEEP_GRACE_MS, voicesOwner, voicesReferenceCheckOf } from '../../core/voice/notes-voices.mjs';
 
 export const name = 'workspace-local-pages';
 export const title = 'この PC のページ: サインインなしの個人のワークスペース・AI の読み書き・組織の会話での拒否・Plus との移動';
@@ -647,6 +650,120 @@ async function hostStopTests(t, pcDir, plusDir) {
     titled(pcDir, '割り込もうとするページ').length === 0 && moves.status().running === null);
 }
 
+/**
+ * The notetaker's voice files (core/voice/notes-voices.mjs) and pages leaving for Plus: the cleanup never removes a file a block
+ * still points at. The host pins the refs of anything it writes to Plus before the write (onPlusWrite), and the cleanup says
+ * "not referenced" only for a file written on this PC that no page here (trash included) points at, all pages read.
+ * The host and the cleanup are the real ones (core/voice/host.mjs with the check core/server.mjs gives it).
+ */
+async function voiceSweepTests(t, pcDir, plusDir, dataDir) {
+  const plus = fakePlus(plusDir);
+  const clock = { at: Date.now() };
+  const host = createVoiceHost({ dataDir, endpoint: async () => null, getPrefs: async () => ({}), uiLang: () => 'ja', t: key => key,
+    resolveThread: async () => null, env: { PLEIAD_VOICE_MODEL: 'off' }, now: () => clock.at,
+    voicesReferenced: async () => withStore(pcDir, store => voicesReferenceCheckOf(store)) });
+  try {
+    const voicesDir = path.join(dataDir, 'notetaker-voices');
+    const voices = createVoicesStore({ dir: voicesDir });
+    const info = { model: 'fake', dim: 4 };
+    const write = owner => voices.write(info, new Map([['r1', { e: Float32Array.from([1, 0, 0, 0]), l: 0.1, d: 100 }]]), null, owner);
+    const pcOwner = page => ({ place: 'pc', page, block: 'b1' });
+    const notetaker = ref => ({ type: 'notetaker', attrs: { voices: { v: 1, ...info, ref } } });
+    const pageWith = (dir, title, ref) => withStore(dir, store => {
+      const page = store.createPage({ title });
+      store.editBlocks({ id: page.id, ifRevision: page.revision, edits: [{ type: 'insert', block: notetaker(ref) }] });
+      return page;
+    });
+    const owned = ref => 'owner' in JSON.parse(fs.readFileSync(path.join(voicesDir, `${ref}.json`), 'utf8'));
+    // Pages deleted on this PC stay in its trash for 7 days; a delete made 8 days later empties it
+    const emptyTrash = () => {
+      const store = openWorkspaceStore(pcDir, { clock: () => new Date(Date.now() + 8 * 24 * 60 * 60_000) });
+      try { const page = store.createPage({ title: 'ごみ箱を空にする' }); store.deletePage({ id: page.id, ifRevision: page.revision }); }
+      finally { store.close(); }
+    };
+
+    const moved = write(pcOwner('p-moved'));          // its page is moved to Plus
+    const blockOut = write(pcOwner('p-block'));       // its block is copied into a Plus page and the PC page deleted
+    const unreached = write(pcOwner('p-unreached'));  // its page is moved while Plus cannot be reached
+    const stays = write(pcOwner('p-stays'));          // its page stays on this PC
+    const copied = write(pcOwner('p-copied'));        // its block is copied to another page here and the first page deleted
+    const orphan = write(pcOwner('p-orphan'));        // nothing points at it
+    const plusOwned = write({ place: 'plus', page: 'p-plus', block: 'b1' });
+    const otherTenant = write({ place: 'plus', page: 'p-team', block: 'b1', tenant: 'team-1' });
+    const ownerless = write(null);
+
+    const movedPage = pageWith(pcDir, '声の特徴を持つページ', moved);
+    const blockPage = pageWith(pcDir, 'ブロックを Plus へ写すページ', blockOut);
+    const unreachedPage = pageWith(pcDir, 'Plus に届かないときに移すページ', unreached);
+    pageWith(pcDir, 'この PC に残るページ', stays);
+    const original = pageWith(pcDir, '複製元のページ', copied);
+    pageWith(pcDir, '複製先のページ', copied);
+    withStore(pcDir, store => store.deletePage({ id: original.id, ifRevision: store.getPage({ id: original.id }).revision }));
+
+    // The host's wiring (core/server.mjs): every Plus write goes through onPlusWrite first, and a failed pin stops the write
+    const onPlusWrite = (_operation, input) => { host.pinVoicesIn(input); };
+    let reachable = true;
+    const given = [];
+    const relayOf = options => {
+      given.push(options.onWrite);
+      return { run: async (operation, input) => {
+        await options.onWrite?.(operation, input);
+        if (!reachable) throw await offline();
+        return plus.remote(operation, input);
+      } };
+    };
+    const session = { status: async () => ({ signedIn: true, uid: 'user' }),
+      client: { async request() { return { tenants: [{ id: randomUUID(), kind: 'personal', name: 'Mine', role: 'owner' }] }; } } };
+    const moves = createPageMoves({ session, openLocal: () => openWorkspaceStore(pcDir), relayOf, onPlusWrite });
+
+    await moves.move({ pageIds: [movedPage.id], to: 'plus', requestId: randomUUID() });
+    t.ok('PC から Plus へ移すとき、移動は Plus の中継に onPlusWrite を渡し、ブロックが指す声の特徴のファイルを書く前に pin する（owner を外す）',
+      given.length > 0 && given.every(onWrite => onWrite === onPlusWrite) && titled(plusDir, '声の特徴を持つページ').length === 1
+      && !owned(moved) && owned(stays) && owned(orphan));
+
+    // A block copied into a Plus page through the relay (the screen's and the AI's Plus writes), then the PC page deleted
+    const plusPage = withStore(plusDir, store => store.createPage({ title: 'ブロックを受ける Plus のページ' }));
+    await relayOf({ onWrite: onPlusWrite }).run('editBlocks', { id: plusPage.id, edits: [{ type: 'insert', block: notetaker(blockOut) }] });
+    withStore(pcDir, store => store.deletePage({ id: blockPage.id, ifRevision: store.getPage({ id: blockPage.id }).revision }));
+    t.ok('Plus のページへブロックを書くときも、書く前に pin する', !owned(blockOut));
+
+    reachable = false;
+    const failed = await moves.move({ pageIds: [unreachedPage.id], to: 'plus', requestId: randomUUID() }).catch(error => error);
+    reachable = true;
+    t.ok('Plus に届かないときは移らず、ページはこの PC に残る', failed instanceof Error && titled(pcDir, 'Plus に届かないときに移すページ').length === 1);
+
+    emptyTrash();
+    const check = await withStore(pcDir, store => voicesReferenceCheckOf(store));
+    const verdicts = Object.fromEntries(Object.entries({ moved, blockOut, unreached, stays, copied, orphan, plusOwned, otherTenant, ownerless })
+      .map(([label, ref]) => [label, check({ ref, owner: voicesOwner(JSON.parse(fs.readFileSync(path.join(voicesDir, `${ref}.json`), 'utf8')).owner) })]));
+    t.ok('整理の判定: この PC のページが指していれば true、pin したもの・Plus やほかのワークスペースで書いたもの・owner の無いものは null、誰も指していない pc のものだけ false',
+      JSON.stringify(verdicts) === JSON.stringify({ moved: null, blockOut: null, unreached: true, stays: true, copied: true, orphan: false,
+        plusOwned: null, otherTenant: null, ownerless: null }), JSON.stringify(verdicts));
+
+    clock.at += SWEEP_GRACE_MS + 1000;
+    await host.sweepVoices();
+    clock.at += SWEEP_GRACE_MS;
+    await host.sweepVoices();
+    const left = Object.fromEntries(Object.entries({ moved, blockOut, unreached, stays, copied, orphan, plusOwned, otherTenant, ownerless })
+      .map(([label, ref]) => [label, voices.has(ref)]));
+    t.ok('整理を続けても、Plus へ移した・Plus へ写した・Plus に届かなかった・複製して元を消した・Plus で書いたファイルは残り、誰も指していないファイルだけが消える',
+      JSON.stringify(left) === JSON.stringify({ moved: true, blockOut: true, unreached: true, stays: true, copied: true, orphan: false,
+        plusOwned: true, otherTenant: true, ownerless: true }), JSON.stringify(left));
+
+    // A page here that cannot be read makes the whole round "not sure": nothing is removed
+    const lost = write(pcOwner('p-lost'));
+    const raw = openData(pcDir);
+    try { raw.db.prepare('INSERT INTO workspace_trash (id, deleted_at, payload) VALUES (?, ?, ?)').run(randomUUID(), new Date().toISOString(), 'not a payload'); }
+    finally { raw.release(); }
+    const partial = await withStore(pcDir, store => voicesReferenceCheckOf(store));
+    clock.at += SWEEP_GRACE_MS + 1000;
+    await host.sweepVoices();
+    clock.at += SWEEP_GRACE_MS;
+    await host.sweepVoices();
+    t.ok('この PC のページが 1 つでも読めなければ、その回は誰も指していない pc のファイルも消さない', partial({ ref: lost, owner: pcOwner('p-lost') }) === null && voices.has(lost));
+  } finally { await host.close(); }
+}
+
 export default async function (t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-local-pages-'));
   const dir = name => { const at = path.join(root, name); fs.mkdirSync(at); return at; };
@@ -658,6 +775,7 @@ export default async function (t) {
     await moveOpTests(t, dir('op-pc'), dir('op-plus'));
     await hostStopTests(t, dir('stop-pc'), dir('stop-plus'));
     await httpTests(t, dir('http-pc'));
+    await voiceSweepTests(t, dir('voice-pc'), dir('voice-plus'), dir('voice-data'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -1,12 +1,14 @@
 // ノートテイカーの声の特徴（音ではない）の置き場所。この PC のデータの場所の notetaker-voices/<ref>.json に、分けた回ごとに 1 つ。
 // ページの文書にも同期にも入れない（ブロックの attrs には置き場所 voices = { v, model, dim, ref } だけを書く。core/notetaker/record.mjs）。
 // 中身: { v: 1, model, dim, owner?, rows: { [行の id]: { e: 数の並び（Float32 の base64）, l: 声の大きさ, d: 声のあった ms } } }
-//   owner = 書いたときのブロックの場所 { place: 'pc' | 'plus', page, block, tenant? }（整理で、まだ指されているかを確かめる先）
+//   owner = 書いたときのブロックの場所 { place: 'pc' | 'plus', page, block, tenant? }（整理で消してよいかの手がかり。無ければ消さない）
 //
 // 書くたびに新しい ref にする（前のファイルは書き換えない・消さない）。ブロックの複製・取り消し・ほかの PC との同期で、
 // 同じ ref を 2 つのブロックが指していても、片方の分け直しがもう片方の特徴を壊さない。
 // 消すのは整理（sweep）だけ: どのブロックにも指されていないと SWEEP_GRACE_MS 続けて分かったファイルを消す
 // （ページの取り消しが効く 7 日より長く待つ。ページ・ブロックを消した・文字起こしを消した・ほかの PC や AI が消した、のどれでも同じ道で片付く）。
+// 「指されていない」と言い切れるのは、この PC で書いたファイルが、この PC のページ（ゴミ箱も）を全部読んで見つからないときだけ
+// （voicesReferenceCheck）。Plus へ出ていく ref は、出す前に pin して（owner を外して）ずっと残す。
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -43,7 +45,46 @@ export function voicesRefsOfBlocks(blocks, into = new Set()) {
   return into;
 }
 
-const encode = vector => Buffer.from(Float32Array.from(vector).buffer).toString('base64');
+const REF_IN_TEXT = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
+/**
+ * 値（入れ子の object・配列・文字列。JSON の文字列や Markdown の中も）に出てくる ref の形の文字を全部集める。
+ * Plus へ書く前に、この PC の特徴のファイルを pin するため（ほかの id を多めに拾っても、この PC に無い ref は何もしない）
+ */
+export function voicesRefsIn(value, into = new Set()) {
+  const stack = [value], seen = new Set();
+  while (stack.length) {
+    const item = stack.pop();
+    if (typeof item === 'string') { for (const found of item.matchAll(REF_IN_TEXT)) into.add(found[0].toLowerCase()); continue; }
+    if (!item || typeof item !== 'object' || seen.has(item) || ArrayBuffer.isView(item)) continue;
+    seen.add(item);
+    if (Array.isArray(item)) { for (const child of item) stack.push(child); continue; }
+    for (const [key, child] of Object.entries(item)) { stack.push(key, child); }
+  }
+  return into;
+}
+
+/**
+ * 整理の判定（core/server.mjs が使う）。refs = この PC のページ（ゴミ箱の中も）が指している ref、complete = その全部を読めたか。
+ * false（消してよい）は、この PC で書いたファイル（owner.place = 'pc'）が、全部読めたこの PC のどこにも指されていないときだけ。
+ * Plus で書いたファイル・owner の無いファイル（古いもの・pin したもの）・読めないページがあった回は null（消さない）。
+ * Plus のページは確かめない（Plus のゴミ箱は読めないので、指されていないと言い切れない）
+ */
+export function voicesReferenceCheck({ refs, complete }) {
+  return ({ ref, owner }) => refs.has(ref) ? true : complete && owner?.place === 'pc' ? false : null;
+}
+
+/**
+ * この PC のページの店（core/workspace-data の openWorkspaceStore）を一度に全部たどって、整理の判定を作る（core/server.mjs が使う）。
+ * 読めないページ・ゴミ箱の中身が 1 つでもあれば、その回は「全部読めた」としない（false を出さない）
+ */
+export function voicesReferenceCheckOf(pages, log = () => {}) {
+  const refs = new Set();
+  const { skipped } = pages.transfer.eachPageBlocks(blocks => voicesRefsOfBlocks(blocks, refs));
+  if (skipped) log('notes.voices_sweep_partial', { skipped });
+  return voicesReferenceCheck({ refs, complete: skipped === 0 });
+}
+
+const encode = vector =>Buffer.from(Float32Array.from(vector).buffer).toString('base64');
 function decode(text, dim) {
   const bytes = Buffer.from(String(text), 'base64');
   if (bytes.length !== dim * 4) return null;
@@ -94,6 +135,20 @@ export function createVoicesStore({ dir, log = () => {}, now = Date.now }) {
       writeAtomic(file(target), JSON.stringify({ v: 1, model, dim, ...(placed ? { owner: placed } : {}), rows }));
       log('notes.voices_written', { rows: count });
       return target;
+    },
+    /**
+     * ずっと残す印を付ける（owner を外して書き直す。owner の無いファイルは整理で消さない）。
+     * この PC の外（Plus）へ ref を書く前に呼ぶ: ページを Plus へ移した・Plus のページへブロックを書いた、のどれでも。無いファイルは false
+     */
+    pin(ref) {
+      if (!isVoicesRef(ref)) return false;
+      const json = readJson(file(ref));
+      if (!json || typeof json !== 'object') return false;
+      if (!('owner' in json)) return true;
+      const { owner: _owner, ...rest } = json;
+      writeAtomic(file(ref), JSON.stringify(rest));
+      log('notes.voices_pinned', {});
+      return true;
     },
     /**
      * 整理: どのブロックにも指されていないファイルを消す。isReferenced(item) は true（指されている）| false（指されていない）| null（分からない。消さない）。
