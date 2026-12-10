@@ -141,13 +141,13 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
      * いくつかの会話の木を、まだ持っていない分だけ 1 回の要求でまとめて読む。返すのは id -> 行の Map。
      * スレッドは会話が多く、開くたびに会話の数だけ agentTasks を出していた（Issue #466）
      */
-    function read(ids) {
+    function read(ids, { refresh = false } = {}) {
       const unique = [...new Set(ids.filter(Boolean))];
       if (!unique.length) return Promise.resolve(new Map());
       if (restricted()) return Promise.resolve(new Map(unique.map(id => [id, null])));
       const done = new Map(), need = [], waiting = new Map();
       for (const id of unique) {
-        if (cache.cache.has(id)) done.set(id, Promise.resolve(cache.cache.get(id)));
+        if (!refresh && cache.cache.has(id)) done.set(id, Promise.resolve(cache.cache.get(id)));
         else if (loads.has(id)) waiting.set(id, loads.get(id));
         else need.push(id);
       }
@@ -257,9 +257,9 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
     },
     taskTree: id => restricted() ? Promise.resolve(null) : trees.cache.get(id),
     // いくつかの会話の木を 1 回に読む（id -> 行の Map）。持っている分は読み直さない
-    taskTrees: ids => trees.read(ids),
+    taskTrees: (ids, options) => trees.read(ids, options),
     // いくつかの会話の木の骨組み（taskId・親・子の会話・状態・題・時刻だけの短い行）を 1 回に読む。補助パネルを閉じている間の入口の数に使う
-    taskOutlines: ids => outlines.read(ids),
+    taskOutlines: (ids, options) => outlines.read(ids, options),
     invalidateTaskTrees(task) {
       trees.invalidate(task);
       outlines.invalidate(task);

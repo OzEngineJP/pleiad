@@ -3,7 +3,7 @@ import { clock } from "./tool-bundle.mjs";
 import { resolvedModel } from "./composer-controls.mjs";
 import { modelDisplayName } from "./composer-labels.mjs";
 import { satMark } from "./arc.mjs";
-import { taskTree, backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from "./background-model.mjs";
+import { CHILD_LIST_PAGE, taskTree, backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from "./background-model.mjs";
 import { hostRowRunning } from "./host-view.mjs";
 import { createBackgroundChip } from "./background-chip.mjs";
 import { backendLogo } from "./side.mjs";
@@ -462,11 +462,15 @@ export function createClientWorkSupport(dependencies) {
   function fetchShownRows(items, groups) {
     const shown = new Set(groups.flatMap(group => group.rows.map(row => row.key)));
     if (bg.selected) shown.add(bg.selected);
-    const ids = items.filter(x => x.stub && shown.has(x.key) && !bg.asked.has(x.taskId)).map(x => x.taskId);
+    // running の短い行・骨組みの行は、どちらも依頼の本文を持たない。見えている行だけを id で読む
+    const ids = items.filter(x => x.source === 'task' && shown.has(x.key) && !bg.asked.has(x.taskId)
+      && (x.stub || typeof x.task !== 'string')).map(x => x.taskId);
     if (!ids.length) return;
     for (const id of ids) bg.asked.add(id);
     const roots = bg.scope ? [...bg.scope.sessions()] : [dependencies.state.current].filter(Boolean);
-    void dependencies.taskIndex.fetch(ids, { roots }).catch(() => {});
+    for (let offset = 0; offset < ids.length; offset += CHILD_LIST_PAGE) {
+      void dependencies.taskIndex.fetch(ids.slice(offset, offset + CHILD_LIST_PAGE), { roots }).catch(() => {});
+    }
   }
 
   /** 一覧を更新し、選択が変わったときに詳細を読み直す。 */

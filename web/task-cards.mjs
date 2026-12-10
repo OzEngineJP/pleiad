@@ -6,7 +6,6 @@ import { t } from "./i18n.mjs";
 // その上に running の行を重ねる。
 
 const LIVE = new Set(['queued', 'running', 'cancelling']);
-const OUTLINE_LIVE = new Set(['queued', 'running', 'cancelling', 'waiting']);
 const UNDELIVERED = new Set(['none', 'pending', 'delivering']);
 
 /** 会話の分の行（cards: taskId → 行）に running の行を重ねる。running にしか無い行（読む前に始まった委譲）も含める */
@@ -69,14 +68,14 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, tasks, inva
   }
 
   /**
-   * 骨組みの行から、全部の行をまだ持たない子の行を作る。走っている行は running の配信が持つのでここには出さない
-   * （骨組みを読んだ後に終わった子を、走っているように見せない）
+   * 骨組みの行から、全部の行をまだ持たない子の行を作る。running の配信・読んだ全部の行があれば merged に入るので、
+   * ここに出るのは骨組みしか持たない行だけ（走っている印は骨組みの状態で出し、中身は見えている行だけを id で読む）
    */
   function stubRows() {
     if (stubs) return stubs;
     stubs = new Map();
     for (const root of roots.values()) for (const row of root.outline?.values() ?? []) {
-      if (merged.has(row.taskId) || stubs.has(row.taskId) || OUTLINE_LIVE.has(row.status)) continue;
+      if (merged.has(row.taskId) || stubs.has(row.taskId)) continue;
       stubs.set(row.taskId, { ...row, stub: true });
     }
     return stubs;
@@ -133,7 +132,7 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, tasks, inva
     const targets = [...new Set(list)].filter(root => root && roots.get(root.id) === root && (force || (!root.loaded && !root.pending)));
     if (!targets.length) return Promise.resolve();
     const previous = new Map(targets.map(root => [root, new Map(root.rows)]));
-    const request = readTrees(targets.map(root => root.id)).catch(() => null).then(groups => {
+    const request = readTrees(targets.map(root => root.id), { refresh: force }).catch(() => null).then(groups => {
       if (!groups) return;
       const stalePlan = new Map();
       for (const root of targets) {
@@ -154,13 +153,13 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, tasks, inva
 
   /**
    * 木の骨組みだけを読む（補助パネルを閉じている間。全部の行は、パネルに出す行・カードの行を id で読む）。
-   * 全部の行を読み終えた会話・読んでいる最中の会話は読まない。骨組みを返せない相手（古いホスト）は全部の行が返るが、骨組みとして使える
+   * 全部の行を読んでいる最中の会話は読まない（読み直しの force は、全部の行を読み終えた会話でも骨組みを読む＝閉じている間に増えた子を拾う）。骨組みを返せない相手（古いホスト）は全部の行が返るが、骨組みとして使える
    */
   function loadOutline(list, force = false) {
     if (!taskOutlines) return loadMany(list);
-    const targets = [...new Set(list)].filter(root => root && roots.get(root.id) === root && !root.loaded && !root.pending && (force || (!root.outlined && !root.outlining)));
+    const targets = [...new Set(list)].filter(root => root && roots.get(root.id) === root && !root.pending && (force || (!root.loaded && !root.outlined && !root.outlining)));
     if (!targets.length) return Promise.resolve();
-    const request = taskOutlines(targets.map(root => root.id)).catch(() => null).then(groups => {
+    const request = taskOutlines(targets.map(root => root.id), { refresh: force }).catch(() => null).then(groups => {
       if (!groups) return;
       for (const root of targets) {
         if (roots.get(root.id) !== root || root.outlining !== request) continue;
@@ -369,9 +368,8 @@ export function createClientTaskCards(dependencies) {
     if (dependencies.state.current !== id || !id) return;
     watchTaskRoot(id);
     askedTasks.clear();
-    // 補助パネル（子の木を出す所）を閉じている間は、木の全部の行を読まない。入口の数に要る骨組みだけ読み、
-    // 全部の行は、パネルに出す行・会話の中のカードの行を id で読む。開いている間は今までどおり木を読み直す
-    if (dependencies.$('workDialog').open) return taskIndex.refresh([id]);
+    // 木の全部の行は、パネルを開いていても読まない。入口の数・一覧の構造に要る骨組みだけ読み、
+    // 全部の行は、パネルに出している行・会話の中のカードの行を id で読む
     return taskIndex.refreshOutline([id]);
   }
 
@@ -382,7 +380,7 @@ export function createClientTaskCards(dependencies) {
       releaseChannelTasks = taskIndex.watch(ids, undefined, { load: false, outline: !force });
       previous?.();
     }
-    if (force) void taskIndex.refresh(ids);
+    if (force) void taskIndex.refreshOutline(ids);
     notifyWatchers();
   }
 
