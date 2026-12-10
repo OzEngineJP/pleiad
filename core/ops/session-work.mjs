@@ -10,6 +10,7 @@
 //   stopBackground は write（裏の処理を 1 本止めるだけ。会話もターンも消えない）。他の会話のものも止められるので、読み取りの会話からは断る（sessions.abort と同じ）。
 //   setGrouped は write（一覧の見え方だけ）。
 import { z } from 'zod';
+import { CHILD_LIST_PAGE } from '../../web/background-model.mjs';
 import { agentT, t } from '../i18n.mjs';
 import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
 import { defineOp, OpError } from './registry.mjs';
@@ -162,6 +163,21 @@ export const sessionWorkOps = [
       if (toolId) return ctx.sessionWork.findSubagent(id, toolId);
       const page = pageOf(ctx, await ctx.sessionWork.subagents(id), { limit: n, cursor: c });
       return { total: page.total, subagents: maskTree(page.items), next: page.next };
+    }),
+  }),
+
+  defineOp({
+    id: 'sessions.subagentPage',
+    summary: 'agent:ops.sessions.subagentPage.summary',
+    risk: 'read',
+    scope: 'session',
+    input: z.object({ sessionIds: z.array(z.string().min(1).max(200)).max(CHILD_LIST_PAGE).describe(D('subagentPage', 'sessionIds')) }),
+    output: z.object({ parents: z.array(z.object({ sessionId: z.string(), children: z.array(z.object({ agentId: z.string() })) })) }),
+    surfaces: { ui: true, mcp: false, cli: false },
+    handler: async (ctx, { sessionIds }) => ({
+      parents: await Promise.all([...new Set(sessionIds)].map(async id => ({
+        sessionId: id, children: (await ctx.sessionWork.subagentMetadata(id)).map(({ agentId }) => ({ agentId })),
+      }))),
     }),
   }),
 

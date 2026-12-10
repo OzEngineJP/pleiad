@@ -8706,6 +8706,14 @@ const opsSessionWork = {
   },
   // 会話のサブエージェントの一覧（生んだ委譲ツールの id と、分かれば状態・依頼の最初の行）。
   // description は、ターンの外に出た子（委譲した子の会話の孫）を一覧に残す画面が、見出しにする
+  subagentMetadata: async (sessionId) => {
+    const backend = await resolveBackendForSession(sessionId);
+    if (!backend?.listSubagents) return [];
+    const ids = await backend.listSubagents(sessionId).catch(() => []);
+    // Archived rows can use the ID until opened. Reading the heading, origin or
+    // status can open a transcript on some backends.
+    return ids.slice(0, 100).map(agentId => ({ agentId }));
+  },
   subagents: async (sessionId) => {
     const backend = await resolveBackendForSession(sessionId);
     if (!backend?.listSubagents) return [];

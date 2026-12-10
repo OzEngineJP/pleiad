@@ -1,6 +1,6 @@
 import { taskTitle } from '../../core/task-title.mjs';
 import { setAgentBrands } from '../../web/agent-brands.mjs';
-import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows, workItems, createChildSubagentIndex } from '../../web/background-model.mjs';
+import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows, workItems, createChildSubagentIndex, CHILD_LIST_PAGE } from '../../web/background-model.mjs';
 
 export const name = 'background-model';
 export const title = 'バックグラウンドのタイトル・集計・子孫の順序・入口の種類のまとめ';
@@ -130,4 +130,26 @@ export default async function(t) {
   frames.shift()();
   t.ok('追いついた描き直しにも最後の 1 本が入る', seen.join() === '1/1/1/0,1/1/1/1');
   archive.dispose();
+
+  // ---- 一覧のページ単位の読み出し: 出す行の分だけを 1 回の要求でまとめ、1 ページを超えない
+  const pages = [], pageAnswers = [];
+  const paged = createChildSubagentIndex({
+    subagentPages: ids => { pages.push(ids); return new Promise(resolve => pageAnswers.push(resolve)); },
+    changed: () => {}, scheduleFrame: fn => fn(),
+  });
+  const pageTasks = Array.from({ length: CHILD_LIST_PAGE + 2 }, (_, i) => ({ sessionId: `p${i}`, status: 'completed', updatedAt: 1 }));
+  paged.update([{ sessionId: 'live', status: 'running' }, { sessionId: 'host', host: true, status: 'completed' }, ...pageTasks]);
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  t.ok('ページ単位: 動いている子・ホストの行を除き、1 ページ分を 1 回で問い合わせる',
+    pages.length === 1 && pages[0].join() === pageTasks.slice(0, CHILD_LIST_PAGE).map(x => x.sessionId).join());
+  paged.update(pageTasks);
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  t.ok('ページ単位: 返事を待つ間は次の要求を重ねない', pages.length === 1);
+  pageAnswers[0]({ parents: pageTasks.slice(0, CHILD_LIST_PAGE).map(x => ({ sessionId: x.sessionId, children: [{ agentId: `n-${x.sessionId}` }] })) });
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  t.ok('ページ単位: 返事の子は親ごとに行になる', paged.rows('p0', []).map(x => x.id).join() === 'n-p0');
+  paged.update(pageTasks);
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  t.ok('ページ単位: 読み終えた親は読み直さず、残りだけ問い合わせる', pages.length === 2 && pages[1].join() === `p${CHILD_LIST_PAGE},p${CHILD_LIST_PAGE + 1}`);
+  paged.dispose();
 }

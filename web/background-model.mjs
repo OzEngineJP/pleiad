@@ -135,8 +135,16 @@ const taskMarks = { queued: 'running', running: 'running', cancelling: 'running'
 const hostKey = id => `hs:${id}`;
 const timeValue = value => new Date(value ?? 0).getTime() || 0;
 
-/** Reads the archived native children of finished local delegations while the dialog is open. */
-export function createChildSubagentIndex({ subagents, changed, now = Date.now, scheduleFrame = null }) {
+/** The most parents the work list asks about in one request (one page of rows). */
+export const CHILD_LIST_PAGE = 10;
+
+/**
+ * Reads the archived native children of finished local delegations while the dialog is open.
+ * subagentPages asks once per page for the IDs only. subagents is the older per-parent read.
+ * @param {{ subagents?: (sessionId: string, limit: number) => any, subagentPages?: (sessionIds: string[]) => any,
+ *   changed: () => void, now?: () => number, scheduleFrame?: ((fn: () => void) => void) | null }} options
+ */
+export function createChildSubagentIndex({ subagents, subagentPages, changed, now = Date.now, scheduleFrame = null }) {
   const history = new Map(), pending = new Map(), names = new Map();
   let tasks = [];
   let active = false;
@@ -157,20 +165,29 @@ export function createChildSubagentIndex({ subagents, changed, now = Date.now, s
 
   function fill() {
     if (!active) return;
-    for (const task of tasks) {
-      if (pending.size >= 4) break;
+    if (subagentPages && pending.size) return;
+    const targets = tasks.filter(task => {
       const id = task.sessionId;
-      if (!id || task.host || liveTasks.has(task.status) || pending.has(id)) continue;
+      if (!id || task.host || liveTasks.has(task.status) || pending.has(id)) return false;
       const before = history.get(id);
       const updatedAt = task.updatedAt ?? null;
       const age = now() - (before?.at ?? 0);
-      if (before?.updatedAt === updatedAt && !(before.failed && age > 30_000)
-        && !(before.rows.some(subagentLive) && age > 15_000)) continue;
+      return before?.updatedAt !== updatedAt || (before.failed && age > 30_000)
+        || (before.rows.some(subagentLive) && age > 15_000);
+    }).slice(0, subagentPages ? CHILD_LIST_PAGE : Math.max(0, 4 - pending.size));
+    if (!targets.length) return;
+    const page = subagentPages && Promise.resolve().then(() => subagentPages(targets.map(task => task.sessionId)));
+    for (const task of targets) {
+      const id = task.sessionId;
+      const before = history.get(id);
+      const updatedAt = task.updatedAt ?? null;
       const save = (rows, failed) => {
         if (disposed) return;
         history.set(id, { updatedAt, rows, failed, at: now() });
       };
-      const read = Promise.resolve().then(() => subagents(id, 100)).then(result => {
+      const request = page ? page.then(result => ({ subagents: result.parents.find(parent => parent.sessionId === id)?.children }))
+        : Promise.resolve().then(() => subagents(id, 100));
+      const read = request.then(result => {
         const rows = (result?.subagents ?? []).filter(agent => agent?.agentId).map(agent => ({
           ...agent, id: agent.agentId, sessionId: id, backend: task.backend,
           description: agent.description || agent.agentId, status: agent.status ?? 'completed',

@@ -3,7 +3,7 @@ import { clock } from "./tool-bundle.mjs";
 import { resolvedModel } from "./composer-controls.mjs";
 import { modelDisplayName } from "./composer-labels.mjs";
 import { satMark } from "./arc.mjs";
-import { taskTree, backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from "./background-model.mjs";
+import { backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from "./background-model.mjs";
 import { hostRowRunning } from "./host-view.mjs";
 import { createBackgroundChip } from "./background-chip.mjs";
 import { backendLogo } from "./side.mjs";
@@ -145,17 +145,22 @@ export function createClientWorkSupport(dependencies) {
   }
 
   let workSide;
+  let narrowWork;
 
   function mountListSide() {
+    narrowWork = matchMedia("(max-width:700px)");
     // 作業のダイアログの一覧の開け閉め（web/work-side.mjs）。ボタンの名前は ◆ の有無で替わるので、HTML の data-i18n には置かない。
     // 右の欄の幅の測り直しは filePreview（後で作る）へ。Ctrl+B はダイアログが開いている間、この一覧を開け閉めする（脇には効かない）
     workSide = createWorkSide({
       dialog: dependencies.$("workDialog"), openButton: dependencies.$("workOpenList"), closeButton: dependencies.$("workCloseList"),
-      width: () => innerWidth, duration: () => motionDuration(240), steps: () => matchMedia("(max-width:700px)").matches,
+      width: () => innerWidth, duration: () => motionDuration(240), steps: () => narrowWork.matches,
       store: { get: () => { try { return localStorage.getItem(SIDE_STORE); } catch { return null; } }, set: v => localStorage.setItem(SIDE_STORE, v) },
       relayout: () => { if (dependencies.filePreview.mounted() === dependencies.$("workDialog")) dependencies.filePreview.layout(); },
     });
     dependencies.$("workDialog").addEventListener("file-preview:layout", e => workSide.layout(e.detail.open));
+    narrowWork.addEventListener('change', () => {
+      if (dependencies.$('workDialog').open) renderBackground();
+    });
     return { workSide };
   }
 
@@ -240,11 +245,13 @@ export function createClientWorkSupport(dependencies) {
 
   let childSubagents;
 
-  function restoreChildSubagents() {
+  function restoreChildSubagents(items, groups) {
     if (dependencies.runtime?.conversationOnly || !dependencies.$('workDialog').open) return;
-    const roots = new Set(bg.scope?.sessions() ?? []);
-    if (dependencies.state.current) roots.add(dependencies.state.current);
-    childSubagents.update([...roots].flatMap(id => taskTree(dependencies.allTasks(), id).map(({ task }) => task)));
+    if (narrowWork.matches && bg.narrowDetail) { childSubagents.close(); return; }
+    items ??= dialogItems();
+    groups ??= workListGroups(items);
+    const visible = new Set(groups.flatMap(group => group.rows.map(row => row.key)));
+    childSubagents.update(items.filter(item => item.source === 'task' && visible.has(item.key)));
   }
 
   function backgroundItems(scope = null) {
@@ -422,9 +429,15 @@ export function createClientWorkSupport(dependencies) {
     const { live, ended, waiting } = workDialogState(items);
     workDialog.setWaiting(waiting);
     dependencies.$('workCount').textContent = t('dialog.work.count', { live, ended });
-    paintWorkList({ groups: workListGroups(items), selected: bg.selected, empty: t('dialog.work.none'),
+    const groups = workListGroups(items);
+    paintWorkList({ groups, selected: bg.selected, empty: t('dialog.work.none'),
       select: selectBackground, showMore: () => { bg.shownEnded += 10; renderBackground(); } });
     dependencies.$('workSplit').classList.toggle('showing', bg.narrowDetail && Boolean(bg.selected));
+    restoreChildSubagents(items, groups);
+    if (narrowWork.matches && !bg.narrowDetail) {
+      if (bg.view || dependencies.$('workBody').dataset.paneKind) dependencies.openDetail(null);
+      return;
+    }
     let item = items.find(x => x.key === bg.selected) ?? null;
     // Keep an open command's last output when it leaves the running list.
     if (!item && bg.view?.item.group === 'command' && bg.view.key === bg.selected) item = { ...bg.view.item, live: false };
@@ -487,10 +500,7 @@ export function createClientWorkSupport(dependencies) {
     dependencies.refreshTaskChromeWindows();
     renderBackground();
     bg.press = null;
-    restoreChildSubagents();
-    // 配信の間に始まって終わった子孫の委譲も一覧に出すため、会話の分を読み直す
-    if (scope) dependencies.watchSessions([...scope.sessions()], { force: true });
-    else void dependencies.loadTaskCards(dependencies.state.current);
+    if (scope) dependencies.watchSessions([...scope.sessions()]);
     if (typeof key !== 'string') dependencies.$('workList').scrollTop = 0;
     else dependencies.$('workList').querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
   }
@@ -521,7 +531,7 @@ export function createClientWorkSupport(dependencies) {
       status: statusText(item), waiting: Boolean(item.waiting),
       elapsed: item.hostOffline ? (item.hostUntil ? t('dialog.work.hostOfflineUntil', { time: dependencies.clockOf(item.hostUntil) }) : t('dialog.work.hostOfflineThread')) : elapsedText(item),
       backLabel: t('dialog.work.backToList'),
-      back: () => { bg.narrowDetail = false; dependencies.$('workSplit').classList.remove('showing'); },
+      back: () => { bg.narrowDetail = false; renderBackground(); },
       entries: workDetailEntries, remote: canOpenHost ? { label: t('dialog.work.openOnHost'), open: () => dependencies.openOnHost(item) } : null, stop,
     });
   }
@@ -558,7 +568,7 @@ export function createClientWorkSupport(dependencies) {
     /** history は過去のツールカードから findSubagent で引き直した子。 */
     bg = { scope: null, selected: null, extra: new Map(), history: new Map(), finding: new Set(), notFound: new Set(), view: null, narrowDetail: false, shownEnded: 10, press: null };
     childSubagents = createChildSubagentIndex({
-      subagents: dependencies.conversationSupport.subagents,
+      subagentPages: dependencies.conversationSupport.subagentPages,
       changed: () => {
         syncWorkEntry();
         if (dependencies.$('workDialog').open) renderBackground();
