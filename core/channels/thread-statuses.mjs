@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { ARCHIVE_STATUS, STATUS_COUNT_MAX, STATUS_NAME_MAX, isReservedStatusName, sameStatusName } from '../../web/channels/thread-statuses.mjs';
 
-/** 読み替えの印（index.json の threadStatusVersion）。これ以上なら読み替え済み */
+/** 読み替えの印（channels/thread-statuses.json の threadStatusVersion。index.json の外に置く）。これ以上なら読み替え済み */
 export const THREAD_STATUS_VERSION = 1;
 /** 前の版のフォルダーの、直下と末尾のアーカイブの器の id */
 const ROOT_FOLDER = 'root';

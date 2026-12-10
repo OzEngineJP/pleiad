@@ -87,14 +87,35 @@ export default async function (t) {
     await first.threads.update(a, roots[3], { status: 'あとで' });
     await first.close();
 
-    // 前の版の形に戻す: 読み替えの印と組を外し、フォルダーとアーカイブを書く
+    // 前の版の形に戻す: 読み替えの印と組（index.json の外のファイル）を外し、フォルダーとアーカイブを書く
     const file = path.join(dir, 'index.json');
+    const statusFile = path.join(dir, 'thread-statuses.json');
     const raw = JSON.parse(await fs.readFile(file, 'utf8'));
-    delete raw.threadStatuses;
-    delete raw.threadStatusVersion;
+    await fs.rm(statusFile, { force: true });
     const legacy = { folders: [{ id: 'f_doing', name: '作業中' }], groups: { root: [roots[0]], f_doing: [roots[1]], archive: [roots[2]] }, restore: { [roots[2]]: { folderId: 'f_doing' } } };
     raw.channels = raw.channels.map((c) => (c.id === a ? { ...c, threadFolders: legacy } : c));
     await fs.writeFile(file, JSON.stringify(raw));
+
+    // 1 件目の読み替えの書き込みを失敗させる: 組は書くが印は書かず、次の起動でやり直す
+    let failOnce = true;
+    const flaky = createChannelService({
+      dir, now: () => ++clock, listBots: () => [],
+      wrapThreadStoreForTest: (s) => {
+        const update = s.update;
+        s.update = (...args) => {
+          if (failOnce && args[2]?.statusId !== undefined) { failOnce = false; return Promise.reject(new Error('disk full (test)')); }
+          return update(...args);
+        };
+        return s;
+      },
+    });
+    const quiet = console.error;
+    console.error = () => {};
+    try { await flaky.start(); } finally { console.error = quiet; }
+    const half = JSON.parse(await fs.readFile(statusFile, 'utf8'));
+    t.ok('1 件でも書けなければ印を書かない（組は書く）', !failOnce && half.threadStatusVersion === 0
+      && half.threadStatuses['']?.map((x) => x.name).join() === '作業中,あとで', JSON.stringify(half));
+    await flaky.close();
 
     const second = createChannelService({ dir, now: () => ++clock, listBots: () => [] });
     await second.start();
@@ -106,7 +127,8 @@ export default async function (t) {
       && rows.get(roots[2]).statusId === 'archive' && rows.get(roots[2]).restoreTo === 'f_doing' && rows.get(roots[3]).statusId === later?.id);
     t.ok('アーカイブは流れに出ない', !(await second.read({ channelId: a, channelFeed: true })).posts.some((p) => p.id === roots[2]));
     const saved = JSON.parse(await fs.readFile(file, 'utf8'));
-    t.ok('前の版のフォルダーはそのまま残す（古い版に戻しても読める）・印を書く', saved.threadStatusVersion === 1
+    t.ok('前の版のフォルダーはそのまま残す（古い版に戻しても読める）・印は index.json の外に書く',
+      JSON.parse(await fs.readFile(statusFile, 'utf8')).threadStatusVersion === 1 && !('threadStatusVersion' in saved) && !('threadStatuses' in saved)
       && JSON.stringify(saved.channels.find((c) => c.id === a).threadFolders) === JSON.stringify(legacy));
     // 印があれば 2 回目は読み替えない（その後に人が動かしたものを戻さない）
     await second.organizeThreads({ channelId: a, action: 'moveThread', threadId: roots[1], statusId: '' });
@@ -116,6 +138,18 @@ export default async function (t) {
     const again = (await third.threadIndex({ channelId: a, all: true })).threads.find((r) => r.threadId === roots[1]);
     t.ok('読み替えは 1 回だけ（人が動かした状態を戻さない）', !again.statusId);
     await third.close();
+
+    // 前の版が index.json を書き直す（{ version, channels, reads } だけを残す 41672c0d2 の形）。組・印・スレッドの状態は消えない
+    const before = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ version: before.version, channels: before.channels, reads: before.reads }, null, 2));
+    const fourth = createChannelService({ dir, now: () => ++clock, listBots: () => [] });
+    await fourth.start();
+    const kept = await fourth.get({ channelId: a });
+    const keptRows = new Map((await fourth.threadIndex({ channelId: a, all: true })).threads.map((r) => [r.threadId, r]));
+    t.ok('前の版が index.json を書き直しても、状態の組は残る', kept.threadStatuses.map((x) => x.name).join() === '作業中,あとで', JSON.stringify(kept.threadStatuses));
+    t.ok('前の版が index.json を書き直しても、各スレッドの状態は残る', !keptRows.get(roots[1]).statusId && keptRows.get(roots[2]).statusId === 'archive'
+      && keptRows.get(roots[3]).statusId === later?.id);
+    await fourth.close();
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
   }

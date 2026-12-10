@@ -21,6 +21,7 @@ import { createFeedSkills } from './feed-skills.mjs';
 import { notify } from '../file-actions.mjs';
 import { threadMenuItems, threadWrites, threadActs } from './thread-menu.mjs';
 import { threadDraftKey } from './ch-attach-model.mjs';
+import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
 import { announce } from '../message-actions.mjs';
@@ -520,7 +521,7 @@ export function createThread(host) {
     if (S.channel?.kind === 'channel' && S.threadId && Array.isArray(S.channel.threadStatuses)) {
       const id = S.threadId;
       const row = { threadId: id, statusId: S.thread?.statusId ?? '', title: threadTitle(), cwd: S.thread?.initialCwd ?? null, sessions: S.thread?.sessions ?? {} };
-      if (row.statusId && row.statusId !== 'archive' && !S.channel.threadStatuses.some((s) => s.id === row.statusId)) row.statusId = '';
+      if (row.statusId && row.statusId !== ARCHIVE_STATUS && !S.channel.threadStatuses.some((s) => s.id === row.statusId)) row.statusId = '';
       const { head: top, tail } = threadMenuItems({ t, row, statuses: S.channel.threadStatuses, writable: !S.channel.archivedAt,
         act: threadActs(paneWrites, id, { notify, botName: (botId) => S.bots.get(botId)?.name ?? botId }) });
       items.push({ sep: true }, ...top, { sep: true }, ...tail);

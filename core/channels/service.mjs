@@ -150,10 +150,11 @@ function checkText(text, { allowEmpty = false } = {}) {
   return text;
 }
 
-export function createChannelService({ dir, emit = () => {}, hooks = {}, now = Date.now, listBots = null } = {}) {
+export function createChannelService({ dir, emit = () => {}, hooks = {}, now = Date.now, listBots = null, wrapThreadStoreForTest = null } = {}) {
   const store = createChannelStore({ dir, now });
   const deleting = new Set();
-  const threadStore = createThreadStore({ dir, now, beforeWrite: requireWritableChannel });
+  // wrapThreadStoreForTest: 試験がスレッドの保存の失敗を混ぜる差し替え口（受け取った store を返す）
+  const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, beforeWrite: requireWritableChannel }));
   const timers = new Set();
 
   const bots = async () => { try { return (await listBots?.()) ?? []; } catch { return []; } };
@@ -266,7 +267,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   // ---- スレッドの状態（ワークスペースに 1 組。一時チャット・DM のスレッドは持たない。web/channels/thread-statuses.mjs）
   const usesStatusSet = (channel) => channel?.kind === 'channel' && !channel.home;
   const setKeyOf = (channel) => statusSetKey(workspaceOfChannel(channel, []));
-  /** 前の版のフォルダー・アーカイブ・スレッドの状態の名前を、状態の組とスレッドの statusId へ読み替える（1 回だけ。印は index.json） */
+  /** 前の版のフォルダー・アーカイブ・スレッドの状態の名前を、状態の組とスレッドの statusId へ読み替える（1 回だけ。印は thread-statuses.json） */
   let migrating = null;
   function ensureStatuses() {
     migrating ??= migrateStatuses().catch((e) => { migrating = null; throw e; });
@@ -279,9 +280,13 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     const states = (await threadStore.list()).filter((th) => ids.has(th.channelId));
     const { sets } = await store.statusSets();
     const plan = planStatusMigration({ channels, states, sets, keyOf: setKeyOf });
-    // スレッドを先に書き、組と印は最後に書く（途中で止まっても、次に起動したときに同じ結果へやり直せる）
+    // スレッドを先に書き、組と印は最後に書く。1 件でも書けなければ、組だけ書いて印は書かない（次に起動したときに読み替えをやり直す。
+    // 書けたスレッドは statusId を持つので飛ばし、組は同じ名前の状態を同じ id で引き継ぐので、やり直しても同じ結果になる）。
+    // 失敗は投げない（チャンネルの一覧・読み込みを止めない）。この起動の間は読み替えを繰り返さない
+    let failed = 0;
     for (const p of plan.patches) {
       await threadStore.update(p.channelId, p.threadId, { statusId: p.statusId, ...(p.prevStatusId ? { prevStatusId: p.prevStatusId } : {}) }).catch((e) => {
+        failed++;
         console.error('  channels: スレッドの状態の読み替えに失敗:', p.channelId, p.threadId, String(e?.message ?? e));
       });
     }
@@ -290,8 +295,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       const merged = { ...plan.sets };
       // 読み替えの間に足された状態（ほかの呼び出し）も落とさない
       for (const [key, list] of Object.entries(cur.sets)) for (const s of list) if (!(merged[key] ??= []).some((x) => x.id === s.id)) merged[key].push(s);
-      return { sets: merged, version: THREAD_STATUS_VERSION };
+      return { sets: merged, version: failed ? cur.version : THREAD_STATUS_VERSION };
     });
+    if (failed) console.error(`  channels: スレッドの状態の読み替えで ${failed} 件書けなかったため、次の起動でやり直します`);
   }
   async function statusSetOf(channel) {
     await ensureStatuses();
