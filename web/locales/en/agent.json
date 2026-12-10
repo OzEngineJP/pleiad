@@ -938,7 +938,7 @@
         "hitsPerSession": "Matching messages returned per conversation. Default 1, max 10."
       },
       "list": {
-        "summary": "List conversations, newest first, with filters and paging. To search their text, use search_sessions.",
+        "summary": "List conversations, newest first, with filters and paging. Like the sidebar, it leaves out conversations that ran without a person typing (codex exec, claude -p). To search their text, or to find those, use search_sessions.",
         "backend": "Filter by agent id (an id from agents.list).",
         "cwd": "Filter by working folder (that folder and everything under it).",
         "status": "Filter by status. An empty string means conversations without a status.",

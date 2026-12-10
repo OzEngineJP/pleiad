@@ -16,6 +16,12 @@ const PLEIAD = Object.freeze({ by: 'pleiad' });
 const external = (place) => ({ by: 'external', place });
 const automated = (place = 'terminal') => ({ by: 'automated', place });
 
+/**
+ * 人が打たずに走った会話か（作成元 origin を見る）。一覧には出さない会話の判定で、画面の一覧（core/session-list.mjs）と
+ * AI が読む一覧（core/ops/sessions.mjs の sessions.list）が同じこれで外す。検索と作成元の絞り込みでは外さない
+ */
+export const isAutomatedOrigin = (origin) => origin?.by === 'automated';
+
 /** Claude の entrypoint -> 作成元。entrypoint の無い古い記録は「Pleiad の外」（place: unknown） */
 export function claudeOrigin(entrypoint) {
   const ep = String(entrypoint ?? '').toLowerCase();
