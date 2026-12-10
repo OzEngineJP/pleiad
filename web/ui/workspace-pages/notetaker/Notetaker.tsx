@@ -212,7 +212,10 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
   }
 
   function transcriptPane() {
-    if (!transcript || !rows.length) return <p className="nt-empty">{recording ? t(`${base}listening`) : t(`${base}transcriptEmpty`)}</p>;
+    // 聞き取りの待ち（まだ 1 行も届いていない間）は字を出さず、場所取りの明暗で表す。言葉は読み上げにだけ残す（design-system §2.8）
+    if (!transcript || !rows.length) return recording || panel.phase === 'stopping'
+      ? <div className="nt-skel nt-skel-flat" role="status" aria-label={t(`${base}listening`)}>{[70, 90, 55].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>
+      : <p className="nt-empty">{t(`${base}transcriptEmpty`)}</p>;
     const speakers = speakerKeys(transcript);
     return <div className="nt-tx" data-who={speakers.length > 0 || undefined}>{rows.map(row => <div className="nt-ln" key={row.id}
       ref={node => { if (node) lines.current.set(row.id, node); else lines.current.delete(row.id); }} data-mark={mark === row.id || undefined}>
@@ -243,7 +246,10 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
             style={{ '--lvl': panel.level } as React.CSSProperties}><span className="nt-dot" aria-hidden="true"><span className="nt-fill" /><Icon name="mic" /></span><span className="nt-tm">{clock(elapsed)}</span></span>
           <Button className="btn btn-quiet nt-stop" onClick={() => void controller.current?.stop()}><Icon name="stop" />{t(`${base}stop`)}</Button>
         </> : <Button className="btn btn-primary nt-start" disabled={busy} onClick={() => void controller.current?.start()}>
-          <Icon name="mic" />{panel.phase === 'starting' ? t(`${base}starting`) : panel.phase === 'stopping' ? t(`${base}stopping`) : rows.length ? t(`${base}resume`) : t(`${base}start`)}
+          {panel.phase === 'starting' || panel.phase === 'stopping'
+            // 準備・停止の待ちは字を出さず、弧の印で表す（ボタンの字は変えない）。言葉は読み上げにだけ残す（design-system §2.8）
+            ? <svg className="nt-spin" viewBox="0 0 24 24" role="status" aria-label={t(`${base}${panel.phase}`)}><path d="M12 3a9 9 0 1 1-9 9" /></svg>
+            : <Icon name="mic" />}{rows.length ? t(`${base}resume`) : t(`${base}start`)}
         </Button>}
         <Button className="btn wp-icon-button" aria-label={t(`${base}menu`)} aria-haspopup="menu" disabled={recording}
           onClick={event => setMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>

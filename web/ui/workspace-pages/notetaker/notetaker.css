@@ -68,7 +68,7 @@ button.nt-who:hover,button.nt-who[aria-expanded="true"]{background:var(--surface
 /* 要約を作っている間の帯（.wp-loading と同じ帯を、中身の位置に置く） */
 .nt-skel{display:block}
 .nt-skel span{display:block;height:11px;margin-block:6px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-3) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
-.nt-skel span:first-child{height:15px;width:min(120px,40%)!important}
+.nt-skel:not(.nt-skel-flat) span:first-child{height:15px;width:min(120px,40%)!important}
 
 /* 幅が狭いブロック（スマホ・狭い列）: 時刻と話者は文の上の行に並べる */
 @container nt (max-width:460px){
