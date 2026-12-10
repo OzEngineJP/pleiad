@@ -180,7 +180,8 @@ body.channels #cbox .recall-open{display:none}
 .ch-wake-count{flex:1;min-width:140px;font-weight:600}
 
 /* ---- @ の候補（web/style.css の .clist と同じ面。slash-skills の #skillList と同じ位置） */
-.mention-list{position:absolute;left:var(--ch-pad,16px);bottom:calc(100% - 2px);z-index:20;min-width:260px;max-width:calc(100% - 2 * var(--ch-pad,16px));max-height:240px;overflow-y:auto;list-style:none;margin:0;padding:6px;
+/* 入力欄の箱（.cbox。position:relative）の中に置き、箱の左端・すぐ上に揃える（箱は列の幅で中央に寄るので、入力欄の幅からは測らない） */
+.mention-list{position:absolute;left:0;bottom:calc(100% + 6px);z-index:20;min-width:min(260px,100%);max-width:100%;max-height:240px;overflow-y:auto;list-style:none;margin:0;padding:6px;
   background:var(--surface-paper);border-radius:var(--r-m);box-shadow:0 8px 28px var(--shadow);font-size:var(--fs-s)}
 .mention-list[hidden]{display:none}
 .mention-list .head{padding:2px 10px 4px;font-size:var(--fs-xs);color:var(--ink-weak);letter-spacing:.06em;cursor:default}
@@ -276,7 +277,7 @@ body.channels #cbox .recall-open{display:none}
   .post.sys .post-head{grid-column:1;min-height:0}
   .ch-purpose{display:none}
   .top.ch-top h2{flex:1;max-width:none}
-  .mention-list{right:var(--ch-pad);min-width:0}
+  .mention-list{right:0;min-width:0}
   .ch-settings{padding:16px}
 }
 @media (max-width:700px) and (hover:none){
