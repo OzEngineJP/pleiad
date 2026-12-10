@@ -30,9 +30,10 @@ import { removePost, watchRemovals, maskPending, shownRows } from './post-remova
 import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs';
 import { createDeck } from './deck.mjs';
 import { createChildHostsCache, childHostsView as buildChildHostsView } from './child-hosts.mjs';
-import { mountThreadHeader as defaultMountThreadHeader } from '../generated/react.mjs';
+import { mountThreadHeader as defaultMountThreadHeader, mountContextUsage } from '../generated/react.mjs';
 import { adoptOpenSidebar } from '../open-sidebar-mark.mjs';
-import { conversationIcon } from '../conversation-usage.mjs';
+import { conversationMenuItems, contextInfoOf, contextMetrics, createConversationSheet, menuMeter } from '../conversation-usage.mjs';
+import { compactTime } from '../context-strip.mjs';
 import { isComposingKey, isMac, shortcutAria, shortcutLabel } from '../keyboard.mjs';
 import { createConversationNav } from '../conversation-nav-view.mjs';
 import { watchComposerOverlay } from '../composer/overlay.mjs';
@@ -352,6 +353,7 @@ export function createThread(host) {
   const contextStore = createThreadContextStore();
   const syncComposerStrip = () => composer.syncStripVisible();
   const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: syncComposerStrip });
+  let usageRunShown = false;   // 使用量の札が引く bot の実行先があるか（スマホの ⋮ の「使用量」を出すか）
   root.append(head.el, frame, composer.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
@@ -496,16 +498,19 @@ export function createThread(host) {
   function openThreadMenu(button) {
     const call = head.entries.querySelector('.vc-call');
     const browser = head.store.getState().browser;
-    const items = [{ label: t('nav.toc.search'), icon: conversationIcon('search'), onClick: () => toc.open(button) }];
-    if (!browser.hidden) items.push({ label: browser.label, icon: conversationIcon('browser'), onClick: () => toggleBrowser(button) });
-    if (todo?.sessionId()) {
-      items.push({ label: todo.label(), icon: conversationIcon('todo'), hint: todo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => todo.open() });
-    }
-    if (call && !call.hidden) {
-      const icon = call.querySelector('.vc-ci svg')?.cloneNode(true);
-      icon?.setAttribute('class', 'conversation-menu-icon');
-      items.push({ label: call.getAttribute('aria-label') ?? '', icon, onClick: () => call.click() });
-    }
+    // 項目の並びと絵は Chats の狭い画面の「⋮」と同じ部品（web/conversation-usage.mjs の conversationMenuItems）。
+    // 使用量・コンテキストは、スマホで入力欄の上の帯に出さない分（web/style.css）をここで見せる
+    const percent = usage?.currentPercent();
+    const info = contextInfo();
+    const items = conversationMenuItems({
+      phone: true,
+      search: { label: t('nav.toc.search'), onClick: () => toc.open(button) },
+      browser: !browser.hidden && { label: browser.label, onClick: () => toggleBrowser(button) },
+      todo: Boolean(todo?.sessionId()) && { label: todo.label(), hint: todo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => todo.open() },
+      call: Boolean(call && !call.hidden) && { label: call.getAttribute('aria-label') ?? '', onClick: () => call.click() },
+      usage: usageRunShown && { label: t('usage.header.title'), hint: percent == null ? null : () => menuMeter(percent), onClick: () => usage.open(button) },
+      compact: Boolean(info) && { label: t('compaction.short'), hint: contextMetrics(info).percent == null ? null : () => menuMeter(contextMetrics(info).percent), onClick: () => openContextSheet(button) },
+    });
     const channel = S.channel?.home ? t('channels:side.home') : `# ${S.channel?.name ?? ''}`;
     const r = button.getBoundingClientRect();
     host.showMenu(r.right, r.bottom + 4, items, narrow.matches ? head.menuTitle(channel, () => host.closeMenu?.()) : null, { alignRight: true });
@@ -693,18 +698,60 @@ export function createThread(host) {
     // 札・文脈の目盛りが引く bot の会話の行（一覧を閉じて一部だけ読んでいる間は無いことがある。届くと sessionsRefreshed が描き直す）
     if (shown) void host.ensureListRows?.(Object.values(S.thread?.sessions ?? {}));
     const run = shown ? runOf(bot) : null;
+    usageRunShown = Boolean(run);
     if (run) vocab.want(run);
     const models = run ? vocab.models(run) : null;
     usage?.show(usageArg(run, models));
     paintRunChip(runChip, { bot, run, models, backendLabel: run ? backendLabelOf(host, run.backend) : '' });
   }
+  // ⋮ の「コンテキスト」の面が読む、いま入力欄の上の帯（スマホでは出さない）が引いている bot の会話の文脈。複数の bot がいても、帯と同じ 1 体
+  let contextNow = null;
+  let contextSheetPaint = null;
+  function setContextNow(next) {
+    contextNow = next;
+    composer.setContext(next);
+    contextSheetPaint?.();
+  }
   function syncContext() {
-    if (!threadShown()) { composer.setContext(null); return; }
+    if (!threadShown()) { setContextNow(null); return; }
     const target = pickThreadContextTarget({ thread: S.thread, posts: S.posts, bots: S.bots });
-    if (!target) { composer.setContext(null); return; }
+    if (!target) { setContextNow(null); return; }
     void host.ensureListRows?.([target.sessionId]);   // 行が届くと sessionsRefreshed がここを呼び直す
     const context = contextStore.read(target.sessionId, host.state?.sessions ?? []);
-    composer.setContext({ target, context });
+    setContextNow({ target, context });
+  }
+  /** 使用量の面（ContextUsage）へ渡す形。Chats と同じ組み立て（conversationMenuItems の「コンテキスト」の項目と面）。出す値が無ければ null */
+  function contextInfo() {
+    const context = contextNow?.context;
+    if (!context || !(context.usage || context.compactionAt)) return null;
+    const sessionId = contextNow.target.sessionId;
+    const row = host.state?.sessions?.find((s) => s.id === sessionId);
+    const backendId = row?.backend || contextNow.target.bot?.backend || '';
+    const backend = host.state?.backends?.find((b) => b.id === backendId);
+    return contextInfoOf({
+      usage: context.usage, auto: host.state?.prefs?.autoCompaction, backend,
+      session: { autoCompactionOff: row?.autoCompactionOff, contextLimit: context.limit, bot: context.bot },
+      compact: Boolean(backend?.capabilities?.compact), agent: backend?.label ?? backendId,
+      scheduled: context.compactionAt ? compactTime(context.compactionAt) : null,
+    });
+  }
+  /** ⋮ の「コンテキスト」: Chats と同じシート（createConversationSheet）に、読むだけの文脈の使用量。bot が複数のときは、帯と同じ bot の名前を題に添える */
+  function openContextSheet(button) {
+    const opened = contextNow?.target;
+    const subject = opened?.multiBot ? opened.bot?.name : '';
+    const sheet = createConversationSheet([subject, t('compaction.short')].filter(Boolean).join(' · '), button);
+    const usageView = mountContextUsage(sheet.body);
+    const paint = () => {
+      const info = contextInfo();
+      if (!info || contextNow.target.sessionId !== opened?.sessionId) { sheet.dismiss(); return; }
+      usageView.paint(info);
+    };
+    contextSheetPaint = paint;
+    sheet.dialog.addEventListener('close', () => {
+      if (contextSheetPaint === paint) contextSheetPaint = null;
+      usageView.dispose();
+    }, { once: true });
+    paint(); sheet.open();
   }
 
   /**
@@ -1100,7 +1147,8 @@ export function createThread(host) {
     todo?.load(null);
     readSent = 0;
     usage?.show({});
-    composer.setContext(null);
+    usageRunShown = false;
+    setContextNow(null);
     host.background?.watch([]);
     paintSubs();
   }
@@ -1883,7 +1931,8 @@ export function createThread(host) {
     S.seq++;
     S.threadId = null;
     usage?.show({});
-    composer.setContext(null);
+    usageRunShown = false;
+    setContextNow(null);
     composer.nextActions.refresh();
     syncWatch();   // 閉じたら書きかけの流しを外す
     streams.forget();
@@ -1908,7 +1957,7 @@ export function createThread(host) {
       S.channelId = view.id;
       void composer.nextActions.load();
     },
-    hide() { usage?.show({}); composer.setContext(null); composer.nextActions.refresh(); }, // スレッドは開いたまま
+    hide() { usage?.show({}); usageRunShown = false; setContextNow(null); composer.nextActions.refresh(); }, // スレッドは開いたまま
     sessionsRefreshed() {
       contextStore.onSessionsRefreshed(host.state?.sessions ?? []);
       if (S.ready && S.threadId) { syncUsage(); syncContext(); }
