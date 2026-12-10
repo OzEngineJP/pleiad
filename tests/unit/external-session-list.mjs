@@ -72,6 +72,13 @@ export default async function (t) {
   t.ok('初めに読んだ分の外の会話は 500 件のうち数えた分', loaded === within(500, 'external'), `${loaded}`);
   t.ok('読み切っていないので、続きがある', view.externalMore(10_000) === true);
   t.ok('出す分より読み込んだ分が多ければ、続きがある', view.externalMore(5) === true);
+  const beforeOrg = agent.asked.length;
+  await view.ensureExternal(loaded + 20, { workspaceId: 'ws-team' });
+  t.ok('組織のワークスペースでは外の会話の読み足しを始めない', agent.asked.length === beforeOrg, agent.asked.join());
+  t.ok('組織のワークスペースでは外の会話の続きは無い（一覧にも出ない）',
+    view.externalMore(10_000, { workspaceId: 'ws-team' }) === false
+    && view.list({ workspaceId: 'ws-team', externalLimit: 10_000 }).filter(external).length === 0);
+  t.ok('個人のワークスペースでは今までどおり続きがある', view.externalMore(10_000, { workspaceId: null }) === true);
   await view.ensureExternal(loaded + 20);
   t.ok('足りなければ読む範囲を倍にして読み足す', agent.asked.at(-1) === 1000 && agent.asked.length === 2, agent.asked.join());
   t.ok('読み足した分が画面へ知らされる', changes() >= 1);

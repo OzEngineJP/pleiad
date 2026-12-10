@@ -384,6 +384,8 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
      * 読み足した行は onExternalChange（sessionsChanged）で画面へ知らせる
      */
     async ensureExternal(count, { automated = false, workspaceId } = {}) {
+      // 外で作った会話は workspaceId を持たず個人扱いなので、組織のワークスペースでは読み足しを始めない
+      if (workspaceId !== null && workspaceId !== undefined) return;
       await Promise.all(externalSources().map(source => deepenUntil(source,
         () => (externalCounts({ automated, workspaceId }).get(source.backend.id) ?? 0) >= count)));
     },
@@ -394,8 +396,10 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     async ensureAll() {
       await Promise.all(externalSources().map(loadAll));
     },
-    /** 一覧の終わりの先に、まだ読めていない外の会話があるか（画面が続きを自動で読むかの判断） */
+    /** 一覧の終わりの先に、まだ読めていない外の会話があるか（画面が続きを読み足すかの判断） */
     externalMore(externalLimit, { automated = false, workspaceId } = {}) {
+      // 組織のワークスペースに出る外の会話は無いので、続きは無いものとして画面に読み足させない
+      if (workspaceId !== null && workspaceId !== undefined) return false;
       const counts = externalCounts({ automated, workspaceId });
       return externalSources().some(source => !source.exhausted || (counts.get(source.backend.id) ?? 0) > externalLimit);
     },

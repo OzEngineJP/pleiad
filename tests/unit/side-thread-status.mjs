@@ -486,6 +486,33 @@ export default async function (t) {
       context.state.draft.status === 'B' && calls.some((c) => c[0] === 'renderSessions'), JSON.stringify(calls));
   }
 
+  // ---- Pleiad の外で作った会話: 個人の一覧でも、最初に終わりが見えているだけでは続きを読まない。スクロールで終わりへ来たときだけ読む
+  {
+    const d = installDom();
+    const oldRaf = globalThis.requestAnimationFrame;
+    const frames = [];
+    globalThis.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
+    try {
+      const more = [];
+      const side = createSide({ onMoreExternal: () => more.push('more') });
+      const root = d.els.get('groups');
+      root.scrollTop = 0;
+      root.clientHeight = 500;
+      root.scrollHeight = 480;   // 初めから終わりが見えている短い一覧
+      side.render([{ id: 'ext1', title: '外の会話', status: 'A', backend: 'fake', lastModified: 3000 }], { externalMore: true });
+      while (frames.length) frames.shift()();
+      t.ok('個人のワークスペースでも、一覧が短いだけでは外の会話の続きを自動で読まない', more.length === 0, more.join());
+      root.scrollTop = 740;
+      root.clientHeight = 500;
+      root.scrollHeight = 1200;
+      root.dispatchEvent({ type: 'scroll' });
+      t.ok('終わりまでスクロールしたときは続きを読む', more.length === 1, more.join());
+    } finally {
+      if (oldRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = oldRaf;
+      d.restore();
+    }
+  }
+
   // ---- 「状態を変更」の候補は、脇の見出しと同じもの・同じ順だけ（side.statusChoices。docs/design-system.md §4.1「状態の候補」）
   for (const prefs of [{}, { filter: { status: 'A' } }, { filter: { backends: ['codex'] } }]) {
     const d = installDom(prefs);

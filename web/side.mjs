@@ -285,10 +285,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   root.addEventListener("scroll", () => { scrollTopNow = root.scrollTop; moreExternalAtEnd(); }, { ...listen, passive: true });
   /**
    * 一覧の終わりまでスクロールしたら、Pleiad の外で作った古い会話を読み足す（待つ間は骨組みの棒 3 本。字は出さない）。
-   * 一覧が短くて動かない（終わりが初めから見えている）ときは、描いた後にも確かめる（render の末尾）
+   * 外の会話は個人のワークスペースのものなので、組織のワークスペースでは読み足さない
    */
   function moreExternalAtEnd() {
-    if (!onMoreExternal || !last.externalMore || last.externalLoading || searchOn || face !== "chats" || !isVisible()) return;
+    if (!onMoreExternal || !last.externalMore || last.externalLoading || searchOn || face !== "chats" || !isVisible() || statusWorkspace !== null) return;
     if (root.scrollTop + root.clientHeight >= root.scrollHeight - EXTERNAL_END_PX) onMoreExternal();
   }
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
@@ -607,8 +607,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (last.threadsPending) addTo(plan.tree, sideSkeleton('thread-index-wait'));
     else if (last.externalLoading) addTo(plan.tree, sideSkeleton('external-wait'));
     showPlan();
-    // 一覧が短くて終わりが初めから見えているときも読み足す（描いた後の配置が決まってから見る）
-    if (last.externalMore && !last.externalLoading) requestAnimationFrame(moreExternalAtEnd);
     const selection = logicalItems.find(entry => entry.item.selected);
     if (selection && selection.item.key !== lastSelection) reveal(selection);
     else {
