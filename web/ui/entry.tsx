@@ -691,7 +691,11 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
   // 範囲を持つ設定の項目（帯）が読み書きする口。ブラウザー版でも同じ（Plus の有無に関わらない）
   const scope = sources.scope;
   if (store && scope) store.setState(({ frame }) => ({ frame: { ...frame, settingsScope: scope } }));
-  const actions = plus ? { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } } : undefined;
+  // プロフィール画像の操作も同じ口（core の WS）。Plus が画像を持たない版なら、面が avatarVersion を見て出さない
+  const actions = plus ? {
+    signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); },
+    ...(plus.source.avatar && { avatar: plus.source.avatar }),
+  } : undefined;
   if (store && actions) store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
   // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
   return () => store?.setState(({ frame }) => ({

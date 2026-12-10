@@ -110,7 +110,7 @@ function Rail({ areas, route, plus, plusSections, settings, accountActions, tran
     <AccountMenu plus={plus} translate={t} onNavigate={onNavigate} onExternal={onExternal}
       accountEntry={settings.find(entry => entry.contract && entry.loadBody && registeredCategory(entry) === 'account')?.id}
       operatorEntry={settings.find(entry => entry.contract && entry.loadBody && entry.group === 'operator')?.id}
-      signIn={accountActions?.signIn} signOut={accountActions?.signOut} />
+      signIn={accountActions?.signIn} signOut={accountActions?.signOut} avatar={accountActions?.avatar} />
     <div className="rail-tools" id="railTools">
       <Button className="btn btn-icon" id="railSearch" title={t('app.searchTitle', { key: shortcutLabel('F', { shift: true }) })}
         aria-label={t('app.search')}><SearchIcon /></Button>

@@ -15,19 +15,22 @@ import type { Translate } from '../types';
 type Source = ReturnType<typeof createPlusSettings>;
 type Billing = Parameters<typeof billingContracts>[0];
 type Account = {
-  email?: string; displayName?: string; provider?: string; status?: string; plan?: { id?: string; name?: string }; billing?: Billing;
+  email?: string; displayName?: string; provider?: string; avatarVersion?: number | null; googlePhoto?: boolean; status?: string; plan?: { id?: string; name?: string }; billing?: Billing;
   usage?: { credits?: number; resetAt?: string }; limits?: { creditsPerMonth?: number };
 };
 type Status = {
-  account?: Account; reachable?: boolean; signedIn?: boolean; needsUpdate?: boolean; state?: string; email?: string;
+  uid?: string; account?: Account; reachable?: boolean; signedIn?: boolean; needsUpdate?: boolean; state?: string; email?: string;
   login?: { phase?: string }; error?: { code?: string }; host?: { state?: string; notice?: string };
   urls?: { account?: string; profile?: string }; billingConfig?: { plan?: Parameters<typeof offerRows>[0] };
 };
 
 export type PlusSettingsOptions = { source: Source; openExternal: (url: string) => void };
 
-function AccountRow({ account, t }: { account: Account; t: Translate }) {
-  return <PlusAccountRow displayName={account.displayName} email={account.email} provider={account.provider} t={t} />;
+function AccountRow({ account, uid, avatar, t }: { account: Account; uid?: string; avatar?: Source['avatar']; t: Translate }) {
+  // 画像の口は、Plus が版を返した（画像を持つ）ときだけ
+  const image = avatar && uid && account.avatarVersion !== undefined
+    ? { actions: avatar, uid, version: account.avatarVersion, googlePhoto: account.googlePhoto === true } : undefined;
+  return <PlusAccountRow displayName={account.displayName} email={account.email} provider={account.provider} avatar={image} t={t} />;
 }
 
 /** 設定 › アカウント。プロフィール・ログイン状態・ログアウト・この PC の接続だけを出す（使用量・ストレージはワークスペースへ移した）。 */
@@ -42,7 +45,7 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
   const warning = status.reachable === false && (account || !status.signedIn) && <p className="rm-warn">{t('settings.remote.failed')}</p>;
   if (status.needsUpdate) return <>{warning}<p className="rm-warn">{t('settings.plus.needsUpdate')}</p></>;
   if (status.state === 'maintenance') return <>{warning}<p className="rm-warn">{t('settings.plus.maintenance')}</p>
-    {status.signedIn && account && <>{heading}<AccountRow account={account} t={t} /></>}</>;
+    {status.signedIn && account && <>{heading}<AccountRow account={account} uid={status.uid} t={t} /></>}</>;
   if (phase === 'waiting' || phase === 'finishing') return <>{warning}<p className="rm-wait" role="status">
     <RemoteSpinner /><span>{t('settings.plus.signingIn')}</span></p>
     <div className="rm-acts"><Button className="btn" data-fk="cancel" onClick={() => source.send('plusLoginCancel')}>{t('settings.plus.cancel')}</Button></div></>;
@@ -56,7 +59,7 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
   const mobile = inMobileShell();
   const manageUrl = mobile ? status.urls?.profile : status.urls?.account;
   const summary = <section id="plusAccount">{warning}{heading}
-    {(account || status.email) && <AccountRow account={account ?? { email: status.email }} t={t} />}
+    {(account || status.email) && <AccountRow account={account ?? { email: status.email }} uid={status.uid} avatar={source.avatar} t={t} />}
   </section>;
   if (account?.status === 'disabled') return <>{summary}
     <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{signOut}</div><PlusOperatorRow t={t} /></>;

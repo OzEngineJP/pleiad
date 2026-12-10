@@ -88,6 +88,15 @@ export default async function (t) {
     t.ok('リモートと同じ接続は、ファイルのプレビュー（会話を確かめる）とスクリーンショットを通す',
       browserHttpResource('/file-preview', 'remote') === 'conversation' &&
       browserHttpResource('/computer-shot/' + 'a'.repeat(32) + '.jpg', 'remote') === 'application');
+    // プロフィール画像（/plus-avatar/<uid>?v=<版>）: 版は query なので、道の検査には現れない
+    const avatarPath = (uid) => new URL(`/plus-avatar/${uid}?v=1700000000000`, 'http://x').pathname;
+    t.ok('リモートと同じ接続は、アカウントのプロフィール画像（/plus-avatar/<uid>。?v= の付いた形も）を通す',
+      browserHttpResource(avatarPath('uid_1-A'), 'remote') === 'application' && browserHttpResource('/plus-avatar/' + 'a'.repeat(128), 'remote') === 'application');
+    t.ok('会話だけの接続は、プロフィール画像を断る',
+      browserHttpResource(avatarPath('uid_1-A')) === null && browserHttpResource(avatarPath('uid_1-A'), 'conversation') === null);
+    t.ok('プロフィール画像の口は uid の形だけ（空・長すぎる・道を抜ける文字・奥の道は通さない）',
+      ['/plus-avatar/', '/plus-avatar', '/plus-avatar/' + 'a'.repeat(129), '/plus-avatar/a/b', '/plus-avatar/a%2Fb', '/plus-avatar/..', '/plus-avatar/a.b', '/plus-avatar//x']
+        .every(p => browserHttpResource(p, 'remote') === null));
     t.ok('どちらも、ほかの口（MCP・CLI・ページ）は通さない',
       ['/mcp/agents', '/ops', '/pages/x'].every(p => browserHttpResource(p, 'remote') === null));
   }
@@ -97,6 +106,8 @@ export default async function (t) {
     const server = fs.readFileSync(new URL('../../core/server.mjs', import.meta.url), 'utf8');
     t.ok('ホストは自分がクラウドホストのときだけ、起動の組織と照らす',
       /browserAccess\(scope, \{\s*cloudTenantId: BOOT_ENV\.PLEIAD_KIND === 'cloud' \? cloudRuntime\.tenantId/.test(server));
+    t.ok('プロフィール画像の口は、手元の接続とリモートと同じ接続だけ（会話だけの接続には届かない）',
+      /url\.pathname\.startsWith\('\/plus-avatar\/'\) && \(!browserScope \|\| browserRemote\) && await serveAvatar\(/.test(server));
     t.ok('場所の制限は残る: ブラウザーの接続は手元の接続にしない', /const local = !browserScope && isLocalRequest\(req\);/.test(server));
     t.ok('命令の仕切りに範囲を渡す', /browserCommandTarget\(msg\.command, args, browserRemote \? 'remote' : 'conversation'\)/.test(server));
     t.ok('READY で画面に範囲を伝える', /browserAccess: browserRemote \? 'remote' : 'conversation'/.test(server));

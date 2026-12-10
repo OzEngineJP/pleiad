@@ -1,6 +1,7 @@
 import { t } from './i18n.mjs';
 import { billingText } from './plus-billing.mjs';
 import { desktopHost, openExternalLink } from './link-open.mjs';
+import { desktopAvatarActions } from './plus-avatar.mjs';
 
 /** Plus account and sync state shared by the settings page and app-level approval. */
 export function createPlusSettings({ request, getPrefs = () => ({}),
@@ -210,9 +211,17 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
     return pending;
   }
 
+  // プロフィール画像の操作（アカウントのメニュー・設定のアカウントの行）。変えた版は plusStatus の出来事でも届くが、待たずに今の状態へ書く
+  const avatar = desktopAvatarActions(request, avatarVersion => {
+    if (!status?.account || !Object.hasOwn(status.account, 'avatarVersion')) return;
+    status = { ...status, account: { ...status.account, avatarVersion } };
+    paint();
+  });
+
   paint();
   return {
     getSnapshot: () => snapshot,
+    avatar,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     refresh, event, reconnected, send, askRebind, cancelRebind, retryPlan, hostReregister, dismissAutoNotice,
     decideApproval, publishApproval: paint,
