@@ -156,7 +156,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -1306,12 +1306,14 @@ async function sessionLastActor(sessionId) {
   lastTurnActors.set(sessionId, norm);
   return norm;
 }
-const sharedRecheckMs = Number(process.env.PLEIAD_SHARED_RECHECK_MS);
+const sharedRecheckEnv = Number(process.env.PLEIAD_SHARED_RECHECK_MS);
+// 共有先の見直しの間隔。組織の会話の送信は、この間隔より新しく確かめた共有先ならそのまま使う（requireWorkspaceHost）
+const sharedRecheckMs = Number.isFinite(sharedRecheckEnv) && sharedRecheckEnv > 0 ? sharedRecheckEnv : SHARED_RECHECK_MS;
 const sharedRecheck = createSharedRecheck({
   ledger: sharedTurns,
   hasPending: () => queuedSharedSessions.size > 0 || sharedWsConnections.size > 0,
   recheck: () => plusHost.recheck(),
-  ...(Number.isFinite(sharedRecheckMs) && sharedRecheckMs > 0 ? { intervalMs: sharedRecheckMs } : {}),
+  intervalMs: sharedRecheckMs,
 });
 const closeRemovedSharedConnections = gone => {
   remote.closeSharedWorkspaces(gone);
@@ -1345,14 +1347,20 @@ async function memberWorkspaceShared(workspace) {
   await plusHost.confirmWorkspaces();
   return sharedTurns.isShared(workspace) && !sharedTurns.isRemoved(workspace);
 }
+/**
+ * 組織の会話を動かしてよいホストか。クラウドのホストはその組織のものか。PC のホストは、共有中と見直しの間隔より新しく
+ * 確かめてあればそのまま通し（Plus を待たない）、確かめていない・古いときだけ読み直す。読み直せなければ断る
+ */
 async function requireWorkspaceHost(workspaceId) {
   if (!workspaceId) return;
-  if (!cloudRuntime.tenantId) await plusHost.confirmWorkspaces();
   const wanted = workspaceId.toLowerCase();
-  const allowed = cloudRuntime.tenantId
-    ? cloudRuntime.tenantId.toLowerCase() === wanted
-    : sharedTurns.isShared(wanted) && !sharedTurns.isRemoved(wanted);
-  if (!allowed) throw Object.assign(new Error(t('remote.workspaceHostRequired')), { code: 'HOST_NOT_IN_WORKSPACE' });
+  if (cloudRuntime.tenantId) {
+    if (cloudRuntime.tenantId.toLowerCase() === wanted) return;
+  } else {
+    if (!sharedTurns.isSharedFresh(wanted, sharedRecheckMs)) await plusHost.confirmWorkspaces();
+    if (sharedTurns.isSharedFresh(wanted, sharedRecheckMs)) return;
+  }
+  throw Object.assign(new Error(t('remote.workspaceHostRequired')), { code: 'HOST_NOT_IN_WORKSPACE' });
 }
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION,
@@ -14920,17 +14928,19 @@ wss.on("connection", (ws, req) => {
         // Allocate the host identity before the native engine has a first turn.
         case "newSession": {
           const { includeSession, requestId, workspaceId, ...request } = args ?? {};
-          const target = resolveStatusWorkspace({ scope: browserScope, claimed: local ? undefined : workspaceId, local });
-          if (!target.ok) return reply(false, target.code, target.code);
+          // ブラウザー版はその窓の所、workspaceId を渡した端末はその所に作る。渡さない接続（画面・中継越しの端末の今の版）は
+          // 前と同じく関所の値（opts.workspaceId）か、無ければデスクトップで選んでいる所（個人にはしない）
+          const claimed = local ? undefined : workspaceId;
+          const target = browserScope || claimed !== undefined ? resolveStatusWorkspace({ scope: browserScope, claimed, local }) : null;
+          if (target && !target.ok) return reply(false, target.code, target.code);
           if (requestId != null && (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{8,80}$/.test(requestId))) {
             return reply(false, t('queue.idConflict'));
           }
           return await viaOp('sessions.new', request, {
-            withDeps: deps => ({
+            withDeps: deps => target || requestId ? {
               ...deps, conversations: { ...deps.conversations,
-                // ワークスペースは関所が決めた値（ブラウザー版はその窓の、デスクトップは選んでいる所）
-                create: input => createSession({ ...input, requestId }, target.workspaceId) },
-            }),
+                create: (input, opts) => createSession({ ...input, requestId }, target ? target.workspaceId : opts?.workspaceId) },
+            } : deps,
             shape: async result => {
               if (includeSession !== true) return result;
               const meta = await store.get(result.sessionId);
