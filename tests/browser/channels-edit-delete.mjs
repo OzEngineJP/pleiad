@@ -133,6 +133,10 @@ try {
     await menuFor(page, list, id);
     await pick(page, '削除');
     const at = Date.now();
+    // 押した所のポインターが、あとから出る知らせ（画面の下）の上に残ると、知らせは「載っている間は閉じない」ので 6 秒が始まらない
+    // （幅の狭い窓では、メニューの最後の行を押した位置が知らせの位置と重なる。メニューが動き終わる前に押すかで変わるので、環境で揺れる）。
+    // 人は押した後に手を離す。ここでも知らせの外へ動かして、6 秒の時計が止まらないようにする
+    await page.mouse.move(1, 1);
     if (keepsRow) await waitUntil(async () => (await page.locator(postSel(list, id)).textContent()).includes('削除された投稿') || null, `${id}: the row stays as 削除された投稿`, 5000);
     else await waitUntil(async () => !(await shownRow(page, list, id)) || null, `${id}: the row goes away`, 5000);
     assert.equal((await stored(id, threadId))?.deletedAt, undefined, 'nothing is sent while the toast is up');
