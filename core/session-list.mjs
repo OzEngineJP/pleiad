@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isAutomatedOrigin } from './external-origin.mjs';
 
 const NORMAL_LIMIT = 100;
 const NATIVE_LIST_LIMIT = 500;
@@ -291,7 +292,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     for (const entry of ordered) {
       const origin = entry.row.origin;
       if (!origin || entry.hidden || listedIndependentlyOfNativeHistory(entry.id)) continue;
-      if (origin.by === 'automated' && !automated) continue;
+      if (isAutomatedOrigin(origin) && !automated) continue;
       if (workspaceId !== undefined && workspaceOf(entry.id) !== workspaceId) continue;
       counts.set(entry.row.backend, (counts.get(entry.row.backend) ?? 0) + 1);
     }
@@ -376,7 +377,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
         if (limit > NORMAL_LIMIT) return true;
         const origin = entry.row.origin;
         if (origin) {
-          if (origin.by === 'automated' && !automated) return false;
+          if (isAutomatedOrigin(origin) && !automated) return false;
           const count = shown.get(entry.row.backend) ?? 0;
           shown.set(entry.row.backend, count + 1);
           return count < externalLimit;

@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { isInternalConversationMeta } from '../channels/types.mjs';
+import { isAutomatedOrigin } from '../external-origin.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { CHILD_HOSTS_MAX, normalizeChildHosts } from '../remote/agent-protocol.mjs';
 
@@ -70,7 +71,7 @@ export const listRowOf = (row) => ({
 });
 
 /**
- * 絞り込みとページ送り。rows は会話の一覧（server.mjs の sessionList。まだ送っていない下書きは除く）。
+ * 絞り込みとページ送り。rows は会話の一覧（server.mjs の sessionList。まだ送っていない下書きと、自動で走った会話は除く）。
  * cursor は直前の最後の行の（更新時刻・id）。そこより後ろから返すので、間に会話が増えても重複・取りこぼしが出にくい。
  */
 export function pageSessions(rows, { backend, cwd, status, parent, query, includeDelegated = true, limit = LIST_DEFAULT, cursor } = {}) {
@@ -81,6 +82,8 @@ export function pageSessions(rows, { backend, cwd, status, parent, query, includ
   const picked = rows.filter((r) => r && !r.unsent)
     // 旧内部会話（心拍・学習の隠れた会話。Issue #180）は includeDelegated と独立に常に外す
     .filter((r) => !isInternalConversationMeta(r))
+    // 自動で走った会話（codex exec・claude -p など）は、画面の一覧と同じ判定で外す。探すときは sessions.search（作成元の絞り込みも）
+    .filter((r) => !isAutomatedOrigin(r.origin))
     .filter((r) => !backend || r.backend === backend)
     .filter((r) => status === undefined || (r.status ?? null) === (status === '' ? null : status))
     .filter((r) => !parent || parentIdOf(r) === parent)
