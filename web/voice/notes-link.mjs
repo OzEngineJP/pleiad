@@ -1,7 +1,7 @@
 // ノートテイカーの接続（/voice-ws?mode=notes。core/voice/notes-session.mjs）。
 // 上り: JSON の制御（hello・stop・summarize）と音声のバイナリ [録り方 1 バイト（0 = マイク、1 = PC の音）][16kHz s16le]。下り: JSON だけ。
 // 作り方は通話の接続（web/voice/link.mjs）と同じ（createHostSocket。切れても自動では繋ぎ直さない）。
-import { createHostSocket } from '../../../remote/browser-view.mjs';
+import { createHostSocket } from '../remote/browser-view.mjs';
 
 export const CHANNELS = Object.freeze({ mic: 0, system: 1 });
 

@@ -693,6 +693,8 @@ const SUITES = [
   './unit/desktop-plus-link.mjs',
   // ノートテイカーの PC の音: 画面が開けた数秒の間の 1 回だけ主画面＋loopback で答える・ほかは断る・Linux は開けない・macOS の機能の切り替え（偽の electron）
   './unit/desktop-system-audio.mjs',
+  // ノートテイカー: 記録の形・行の足し方・話し手の差し込み口・要約の取り込み・録る→止める→要約の流れ（偽の接続と録音）
+  './unit/notetaker.mjs',
   // OS にサインインしたら起動する設定: 登録するパス・引数（版に依らない exe と --hidden）・OS の実際の状態・古いパスの直し・使えない構成（偽の electron。本物の Run には書かない）
   './unit/desktop-login-item.mjs',
   // 内部名を変える前の版が残した更新の置き場（%LOCALAPPDATA%\agent-host-updater）の片付け: 今の置き場と同名なら消さない・データには触れない

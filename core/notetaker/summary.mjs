@@ -1,12 +1,11 @@
-// ノートテイカーの要約（docs/specs/workspace-pages.md「ノートテイカー」）。文字起こしを OpenRouter の決まったモデルへ送り、
+// ノートテイカーの要約（ページのノートテイカー）。文字起こしを OpenRouter の決まったモデルへ送り、
 // 決まったこと・ToDo・話したことを、根拠の行の id 付きで受け取る。送るのは core/voice/notes-session.mjs（払う先は聞き取りと同じ）。
 import { postOpenRouter } from '../voice/openrouter.mjs';
-import { clock, NOTETAKER_LIMITS, SECTION_KINDS } from './record.mjs';
+import { clock, MIN_SUMMARY_MS, NOTETAKER_LIMITS, SECTION_KINDS } from './record.mjs';
 
 /** 要約に使うモデル（レポートの決め ④。速さと費用で選んだ。選ぶ画面は出さない） */
 export const SUMMARY_MODEL = 'google/gemini-3.8-flash';
-/** これより短い会議は要約しない（中身が足りず、作り話になりやすい） */
-export const MIN_SUMMARY_MS = 60_000;
+export { MIN_SUMMARY_MS };
 const HEADERS_TIMEOUT_MS = 60_000;
 const MAX_INPUT_CHARS = 400_000;
 

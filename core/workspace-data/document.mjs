@@ -187,7 +187,10 @@ export function duplicateBlock(doc, id, at) {
 export function setBlockAttributes(doc, id, changes) {
   requireValue(isObject(changes) && !Object.hasOwn(changes, 'blockId'), 'Invalid attribute changes');
   const { element } = findBlock(doc, id);
-  validateAttrs(element.nodeName, { ...element.getAttributes(), ...changes });
+  // null はその項目を消す指定なので、消えた後の形で確かめる（null のまま確かめると、日付などの任意の項目が「不正」になる）
+  const merged = { ...element.getAttributes(), ...changes };
+  for (const [key, value] of Object.entries(merged)) if (value === null) delete merged[key];
+  validateAttrs(element.nodeName, merged);
   doc.transact(() => {
     for (const [key, value] of Object.entries(changes)) {
       if (value === null) element.removeAttribute(key);

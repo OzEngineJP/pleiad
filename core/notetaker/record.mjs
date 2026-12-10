@@ -1,4 +1,4 @@
-// ノートテイカーのブロック（notetaker）の記録の形。docs/specs/workspace-pages.md「ノートテイカー」。
+// ノートテイカーのブロック（notetaker）の記録の形。ページのノートテイカー。
 // ページの本文の検証（core/workspace-data/document.mjs）・Markdown への書き出し・画面（web/ui/workspace-pages/notetaker）が使う。Node の部品は読まない（画面も読む）。
 //
 // ブロックの attrs（すべて JSON。録っている途中・要約を作っている途中は画面だけの状態で、記録には残さない）
@@ -37,7 +37,9 @@ export const NOTETAKER_LIMITS = Object.freeze({
   ref: 120,            // 投稿・スレッド・人の id
   voiceDim: 4096,
 });
-export const FORMATS = Object.freeze(['auto', 'team', 'standup', 'sales', 'custom']);
+/** これより短い会議は要約しない（中身が足りず、作り話になりやすい。画面も、要約の入口を出すか決めるのに読む） */
+export const MIN_SUMMARY_MS = 60_000;
+export const FORMATS =Object.freeze(['auto', 'team', 'standup', 'sales', 'custom']);
 export const SOURCES = Object.freeze(['mic', 'system', 'file', 'call']);
 export const SECTION_KINDS = Object.freeze(['decisions', 'todos', 'topics']);
 export const SPLITS = Object.freeze(['them', 'all']);

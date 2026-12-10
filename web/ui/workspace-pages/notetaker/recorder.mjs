@@ -44,6 +44,14 @@ export function systemAudioAvailable() {
   return Boolean(w.plyDesktop?.systemAudio?.supported && !w.plyRemote);
 }
 
+/** PC の音を取れない理由（画面が伝える）。取れる窓なら null。remote = リモートの窓、linux = Linux のデスクトップ版（Issue #738）、browser = ブラウザー版（Issue #739） */
+export function systemAudioReason() {
+  const w = /** @type {any} */ (globalThis);
+  if (systemAudioAvailable()) return null;
+  if (w.plyRemote) return 'remote';
+  return w.plyDesktop ? 'linux' : 'browser';
+}
+
 async function openMic() {
   if (!navigator.mediaDevices?.getUserMedia) throw new CaptureError('unavailable');
   const constraints = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } };

@@ -20,6 +20,9 @@ export type Block = {
     header?: string[]; rows?: string[][]; align?: ('left' | 'center' | 'right' | null)[];
     pageId?: string; attachmentId?: string; url?: string; name?: string; alt?: string;
     databaseId?: string; viewId?: string; display?: 'inline' | 'full' | 'linked';
+    // notetaker (the shape is core/notetaker/record.mjs; null removes a key)
+    title?: string | null; memo?: unknown; transcript?: unknown; summary?: unknown; format?: string | null; formatNote?: string | null;
+    startedAt?: string | null; endedAt?: string | null; durationMs?: number | null; split?: string | null; origin?: unknown; voices?: unknown;
   };
   content?: Block[];
   text?: string;
