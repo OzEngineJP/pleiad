@@ -65,9 +65,9 @@ try {
   await page.locator(`#chFeed [data-post-id="${other.id}"] .thread-summary`).waitFor();
 
   await page.evaluate(() => { window.__holdPost = true; });
-  await page.locator('#chFeedComposerInput').click();
+  await page.locator('#chFeedPrompt').click();
   await page.evaluate((text) => document.execCommand('insertText', false, text), postText);
-  assert.equal(await page.evaluate(() => document.getElementById('chFeedComposerInput').value), postText);
+  assert.equal(await page.evaluate(() => document.getElementById('chFeedPrompt').value), postText);
   await page.keyboard.press('Control+Enter');
   await page.waitForFunction(() => window.__heldPosts.length === 1, null, { timeout: 8000 });
 
@@ -93,7 +93,7 @@ try {
   await page.locator('#chThread .th-close').click();
   await page.waitForURL((url) => url.hash === feedHash);
   const quickText = '@Owl echo:すぐ開く';
-  await page.locator('#chFeedComposerInput').click();
+  await page.locator('#chFeedPrompt').click();
   await page.keyboard.press('Control+A');
   await page.evaluate((text) => document.execCommand('insertText', false, text), quickText);
   await page.keyboard.press('Control+Enter');
