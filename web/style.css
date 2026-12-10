@@ -1373,9 +1373,9 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 /* 字の欄の直後の差し込み口（web/ui/channels/ChannelComposer.tsx の slot。発言のリンクのプレビューなど、ほかの部品が中身を入れる）。空なら場所を取らない */
 .composer-slot{min-width:0}
 .composer-slot:empty{display:none}
-:is(#composer,.th-composer){position:absolute;left:0;right:0;bottom:0;pointer-events:none;
-  background:linear-gradient(to top,var(--scrim-stops)) top/100% var(--composer-pill-top,0px) no-repeat,
-    linear-gradient(var(--scrim-solid),var(--scrim-solid)) bottom/100% calc(100% - var(--composer-pill-top,0px)) no-repeat}
+:is(#composer,.th-composer){position:absolute;left:0;right:0;bottom:0;pointer-events:none;--composer-pill-top:0px;
+  background:linear-gradient(to top,var(--scrim-stops)) top/100% var(--composer-pill-top) no-repeat,
+    linear-gradient(var(--scrim-solid),var(--scrim-solid)) bottom/100% calc(100% - var(--composer-pill-top)) no-repeat}
 :is(#composer,.th-composer) > :not(.context-strip),:is(#composer,.th-composer) > .context-strip > *{pointer-events:auto}
 /* 箱の下の余白（--cpad-b）の押し分けは残す。細い隙間に履歴の字の切れ端が覗くと散らかるので、見た目は上の 0.9 の地の色で塞ぐ */
 :is(#composer,.th-composer)::after{content:"";position:absolute;left:0;right:0;bottom:0;height:var(--cpad-b);pointer-events:auto}

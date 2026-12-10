@@ -146,8 +146,8 @@ export default async function (t) {
     /--scrim-a:\.9/.test(tokenCss) && /--scrim-stops:color-mix/.test(tokenCss)
       && /transparent 100%/.test(tokenCss) && !/--scrim-stops:[^;]*100% 100%/.test(tokenCss));
   t.ok('チャット・スレッド・チャンネルの流れの入力欄は履歴に重ね、下のグラデーションは丸い入力欄の上端で切り替える',
-    /:is\(#composer,\.th-composer\)\{position:absolute;left:0;right:0;bottom:0;pointer-events:none;\s*background:linear-gradient\(to top,var\(--scrim-stops\)\) top\/100% var\(--composer-pill-top,0px\) no-repeat/.test(css)
-      && /linear-gradient\(var\(--scrim-solid\),var\(--scrim-solid\)\) bottom\/100% calc\(100% - var\(--composer-pill-top,0px\)\) no-repeat/.test(css)
+    /:is\(#composer,\.th-composer\)\{position:absolute;left:0;right:0;bottom:0;pointer-events:none;--composer-pill-top:0px;\s*background:linear-gradient\(to top,var\(--scrim-stops\)\) top\/100% var\(--composer-pill-top\) no-repeat/.test(css)
+      && /linear-gradient\(var\(--scrim-solid\),var\(--scrim-solid\)\) bottom\/100% calc\(100% - var\(--composer-pill-top\)\) no-repeat/.test(css)
       && threadJs.includes('watchComposerOverlay({') && feedJs.includes('watchComposerOverlay({')
       && /padding-bottom:calc\(12px \+ var\(--composer-h,0px\)\)/.test(threadCss) && /padding-bottom:calc\(12px \+ var\(--composer-h,0px\)\)/.test(feedCss));
   t.ok('最新へと作業ボタンは浮く面の色を保ち、影は付けない',
