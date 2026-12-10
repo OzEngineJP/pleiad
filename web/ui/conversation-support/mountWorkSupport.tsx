@@ -2,6 +2,7 @@ import { flushSync } from 'react-dom';
 import type { ReactNode } from 'react';
 import { createChildSubagentIndex, groupByOwner, visibleRows } from '../../background-model.mjs';
 import { t } from '../../i18n.mjs';
+import { closeDialog, openDialog } from '../../motion.mjs';
 import { createWorkDetail, createWorkHostTree } from '../../work-detail.mjs';
 import { createWorkSide, workDialogState } from '../../work-side.mjs';
 import { DelayedWait } from '../components/DelayedWait';
@@ -124,6 +125,7 @@ export function mountWorkSupport(options: WorkOptions) {
   let endedLimit = 10;
   let disposed = false;
   let opened = false;
+  let closing = false;
   let narrowDetail = false;
   node('workTitle').textContent = t('dialog.work.title');
 
@@ -170,6 +172,7 @@ export function mountWorkSupport(options: WorkOptions) {
   function onClose() {
     if (!opened) return;
     opened = false;
+    closing = false;
     unwatch?.();
     unwatch = null;
     void detail.close();
@@ -177,9 +180,13 @@ export function mountWorkSupport(options: WorkOptions) {
     statusRoot.render(null);
     side.end();
   }
+  // 閉じる動きの間は片付けを待つ（動きの終わりの dialog.close() で来る close イベントが onClose を呼ぶ）。動かさない環境は、その場で閉じて片付ける
   function close() {
+    if (dialog.open) {
+      void closeDialog(dialog);
+      if (dialog.open) { closing = true; return; }
+    }
     onClose();
-    if (dialog.open) dialog.close();
   }
   dialog.addEventListener('close', onClose);
 
@@ -189,8 +196,12 @@ export function mountWorkSupport(options: WorkOptions) {
       if (!opened) {
         endedLimit = 10;
         side.begin();
-        dialog.showModal();
+        void openDialog(dialog);
         opened = true;
+      } else if (closing) {
+        // 閉じる動きの途中で開き直した: 今の見た目から開く側へ返す
+        closing = false;
+        void openDialog(dialog);
       }
       scope = roots ?? null;
       narrowDetail = Boolean(key);
@@ -208,6 +219,7 @@ export function mountWorkSupport(options: WorkOptions) {
     dispose() {
       if (disposed) return;
       close();
+      onClose(); // 閉じる動きの途中でも、片付けはここで済ませる
       disposed = true;
       dialog.removeEventListener('close', onClose);
       void detail.dispose();

@@ -58,7 +58,7 @@ import { createUpdateGate } from './update-gate.mjs';
 import { ensureDataSchema, usedBeforeOf } from './data-schema.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
-import { eventsNotice, noticeResultParts } from './task-notice-events.mjs';
+import { buildCompletionNotice } from './task-notice-events.mjs';
 import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
@@ -204,6 +204,7 @@ import { computerPrompt } from './backends/computer-delivery.mjs';
 import { agentLevel, canPick } from '../web/agent-usable.mjs';
 import { browserEnvironment, browserInstruction, forgetBrowserEnvironment, discardBrowserEnvironment, settleBrowserEnvironment, sweepBrowserEnvironments, chromeRelayBrowser, locateAgentBrowser } from './agent-browser.mjs';
 import { createChromeWindowCloser, resolveChromeIdleMs } from './chrome/close-window.mjs';
+import { chromeWindowGroup, resolveChromeWindowBackground, resolveChromeWindowReuse } from './chrome/window-reuse.mjs';
 import { delegatedChromeTarget as resolveDelegatedChromeTarget, delegatedChromeWindows } from './chrome/delegation.mjs';
 import { createChromeLoginGroups } from './chrome/login-groups.mjs';
 import { resumeFromPill } from './chrome/pill-resume.mjs';
@@ -526,11 +527,16 @@ const chromeProfiles = chromeConnection ? createProfileChoice({
 }) : null;
 // 委譲の子のログイン待ちの束ね（askPermission）。束ねの鍵の材料は更新を越えて持ち越す（下の carryExtra）
 const chromeLoginGroups = createChromeLoginGroups({ changed: () => chromeRelay?.touch() });
+// 会話の Chrome の窓の使い回しと開き方（設定の chromeWindowReuse・chromeWindowBackground。core/chrome/window-reuse.mjs）
+const CHROME_WINDOW_PREFS = new Set(['chromeWindowReuse', 'chromeWindowBackground']);
+let chromeWindowReuse = resolveChromeWindowReuse((await store.getPrefs()).chromeWindowReuse);
+let chromeWindowBackground = resolveChromeWindowBackground((await store.getPrefs()).chromeWindowBackground);
 // エージェントのブラウザーは PC の Chrome の絞り込みの中継（core/chrome/relay.mjs）だけ。Electron の main がいるデスクトップ版だけで、確認は下の browserSiteApprovals
 const chromeRelay = chromeConnection
   ? createChromeRelay({ connection: chromeConnection, os: chromeOs, locate: chromeLocate, authorize: (request, signal) => browserSiteApprovals(request, signal), deniedMessage: () => t('permission.browserSiteDenied'), log: line => console.log(`  ${line}`),
     profileFor: id => chromeProfiles?.profileFor(id) ?? null, profileUsed: (id, profile) => chromeProfiles?.used(id, profile),
     profileAllowed: key => chromeProfiles?.allows(key) ?? true,
+    windowGroup: id => chromeWindowGroup(store.peek(id)?.bot, chromeWindowReuse), background: () => chromeWindowBackground,
     carryExtra: {
       snapshot: () => ({ profiles: chromeProfiles?.pending() ?? [], logins: chromeLoginGroups.snapshot() }),
       restore: extra => { chromeProfiles?.restorePending(extra.profiles); chromeLoginGroups.restore(extra.logins); },
@@ -1395,6 +1401,11 @@ const inboxSources = createNotificationSources({
   inbox, store, viewing: sessionId => notifyPresence.showing(sessionId), titleOf: sessionId => conversationTitleOf(sessionId),
   channels: () => botHost?.opsDeps().channels ?? null, bots: () => botHost?.opsDeps().bots ?? null,
   hiddenKinds: HIDDEN_BOT_KINDS, log: line => console.error(`  ${line}`),
+  // チャンネルの通知を切ったら @あなた も載せない。切っていなければルーティンの notify に従う
+  mentionQuiet: async (channelId, threadId) => {
+    if ((await botHost?.opsDeps().channels.get({ channelId }).catch(() => null))?.notify === false) return true;
+    return await botHost?.routineNoticeQuiet({ channelId, threadId, kind: 'mention' }) ?? false;
+  },
 });
 // 新しい PC が同期の鍵を待っている（v2）: 承認を待つ申し込みがあれば、あなた待ちの行を 1 つ置く（PC の組が版）
 plusSync.onChange(({ approvals }) => {
@@ -3838,6 +3849,10 @@ async function isExistingDirectory(dirPath) {
   try { return await Promise.race([stat, timeout]); } finally { clearTimeout(timer); }
 }
 
+// 一覧の行に載せる自動圧縮の予約時刻（中身は下の saveCompactionSchedule・restoreCompactionSchedule が入れる）。
+// 一覧の組み立て（compose）が読むので、sessionView より前に宣言する。起動の途中（後ろの top-level await の間）に
+// 通知などから一覧が作られると、後ろで宣言していたときは一時的な死角（TDZ）で例外になっていた（tests/unit/server-boot-order.mjs）
+let savedCompactionTimes = new Map();
 const sessionView = createSessionList({
   backends: listBackends(),
   backendOf: sessionBackend,
@@ -4418,10 +4433,23 @@ const completionNotices = createCompletionNotices({
     const post = await channels.completePost({ ...address, sessionId, completedAt });
     return post ? { ...address, title, completedAt: post.completedAt } : null;
   },
+  // チャンネルの通知を切った（channel.notify === false）会話の完了・失敗は知らせない（承認・質問の待ちと未読の印は別の道なので残る）。
+  // ルーティンの実行の完了・失敗は、ルーティンの notify で知らせを止めることがある（core/routines/notice.mjs）
+  quietOf: async (sessionId, { outcome, channelPost, bot }) => {
+    const sb = (await store.get(sessionId).catch(() => null))?.bot;
+    const channelId = channelPost?.channelId ?? sb?.channelId;
+    if (channelId && (await botHost?.opsDeps().channels.get({ channelId }).catch(() => null))?.notify === false) return true;
+    if (bot !== 'routine') return false;
+    if (sb?.kind !== 'routine') return false;
+    return await botHost?.routineNoticeQuiet({ routineId: sb.routineId ?? null, channelId: channelPost?.channelId ?? sb.channelId,
+      threadId: channelPost?.threadId ?? sb.threadId, kind: outcome === 'error' ? 'failed' : 'done' }) === true;
+  },
   // 落ち着いた時点で、画面が居なくてもスマホへ 1 回（委譲の子の完了は endTurn が渡さない。依頼元の完了に含む）
-  ready: ({ sessionId, outcome, completedAt, startedAt, uuid, channelPost }) => {
-    void inboxSources.completion({ sessionId, outcome, completedAt, uuid, channelPost });
+  // quiet（チャンネルの通知を切った・ルーティンの notify で止めた）なら受信箱・スマホへ出さない。イベントのトリガ（onSessionDone）は止めない
+  ready: ({ sessionId, outcome, completedAt, startedAt, uuid, channelPost, quiet }) => {
+    if (!quiet) void inboxSources.completion({ sessionId, outcome, completedAt, uuid, channelPost });
     if (channelPost) {
+      if (quiet) return;
       const { channelId, threadId, title } = channelPost;
       pushNotifier.finished({ sessionId: channelNoticeId({ channelId, threadId }), target: channelNoticeId(channelPost),
         outcome, completedAt, startedAt, title });
@@ -4433,7 +4461,7 @@ const completionNotices = createCompletionNotices({
       // スレッド・DM・ルーティンの完了は投稿の行き先を付けた上の経路で送る。
       // 隠れた会話（夜の整理・心拍）は失敗も送らない（endTurn が finished を呼ばないのでここへは来ないが、念のため）
       if (HIDDEN_BOT_KINDS.has(meta?.bot?.kind)) return;
-      if (meta?.bot && outcome !== 'error') return;
+      if (quiet || (meta?.bot && outcome !== 'error')) return;
       pushNotifier.finished({ sessionId, outcome, completedAt, startedAt, title: await conversationTitleOf(sessionId) });
     }).catch(() => {});
   },
@@ -4454,7 +4482,14 @@ async function savePref(key, value, backendId, { quiet = false, scope = HOST_SCO
   if (OPERATION_ACCESS_PREFS.has(key)) applyOperationAccess(prefs);
   // この PC の通知（設定 › 通知）の材料も配り直す
   if (key === NOTIFY_PREF && !quiet) await notifyChanged();
+  if (CHROME_WINDOW_PREFS.has(key)) applyChromeWindowPrefs(prefs);
   return prefs;
+}
+
+/** 会話の Chrome の窓の使い回しと開き方の設定。中継は毎回この値を読む（次に窓を開く・引き継ぐときから効く） */
+function applyChromeWindowPrefs(prefs) {
+  chromeWindowReuse = resolveChromeWindowReuse(prefs.chromeWindowReuse);
+  chromeWindowBackground = resolveChromeWindowBackground(prefs.chromeWindowBackground);
 }
 
 /**
@@ -4498,6 +4533,7 @@ async function resetPrefs(keys, backendId, where, { actor } = {}) {
     chromeIdleMs = resolveChromeIdleMs(prefs.chromeIdleCloseMinutes);
     if (chromeIdleMs !== null) void sweepChromeIdleWindows();
   }
+  if (keys.some(key => CHROME_WINDOW_PREFS.has(key))) applyChromeWindowPrefs(prefs);
   prefsSaved(prefs);
   if (keys.includes(NOTIFY_PREF)) await notifyChanged();
   return prefs;
@@ -8727,7 +8763,12 @@ function screenWork({ permissions, ...work }) { return work; }
 async function runningWork() {
   // 保持役に載っているターン（子が保持役に居る。切り替えの待ちの表示が使う。desktop/switch.cjs）
   const held = new Set([...runtime.turns.values()].filter(heldTurn).map(t => t.info.sessionId));
-  const turns = [...runtime.turns.values()].map((t) => ({ kind: "turn", ...t.info, ...(held.has(t.info.sessionId) ? { held: true } : {}) }));
+  // updateStops: 今更新すると引き継げない理由（更新の前の知らせ。画面は更新の促しと入れるボタンのそばに印を出す）。記録の欠けは裏で探り、欠けたら配り直す
+  const turns = [...runtime.turns.values()].map((t) => {
+    void probeRecord(t);
+    const stops = updateStopReason(t);
+    return { kind: "turn", ...t.info, ...(held.has(t.info.sessionId) ? { held: true } : {}), ...(stops ? { updateStops: stops } : {}) };
+  });
 
   const permissions = [...runtime.waiting].map(([id, w]) => ({
     id,
@@ -8856,6 +8897,13 @@ async function broadcastRunning({ poll = false } = {}) {
  * ターンの開始・終了・裏の作業・ジョブの変化は出来事で配る（broadcastRunning を直接呼ぶ）。この間隔は、記録の変化の見えるまでの遅れの上限
  */
 const RUNNING_POLL_MS = 4000;
+/**
+ * 走っているターンの記録の欠けを探り直す間隔（runningWork が裏で probeRecord を呼ぶ。docs/specs/host.md「記録の欠け」）。探りは保持役への空の読み直し 1 回で軽いが、
+ * 記録が上限に届くのは長いターンが何十 MB も出した後なので、running の見直し（RUNNING_POLL_MS）ごとには要らない。更新の門は間隔によらず読み直す
+ */
+const RECORD_PROBE_INTERVAL_MS = 15_000;
+/** バックエンドを呼んでから、更新で引き継げないか（updateStops）を判じ始めるまで。バックエンドが子を保持役に載せて札の口（control.holder）を渡すのは、呼んでから 1 秒ほど */
+const UPDATE_STOPS_SETTLE_MS = 5000;
 /** サブエージェントは走っている最中に増える。1本でも走っていれば（裏に残っていれば）定期的に見直し、変わっていれば配る。 */
 function syncRunningPoll() {
   const want = runtime.turns.size > 0 || runtime.background.size > 0 || shellBridge.sessionsWithJobs().length > 0;
@@ -9535,9 +9583,12 @@ sweepOpencodeEnvFiles(store.dataDir, { olderThanMs: 24 * 60 * 60_000, except: ad
 await outbox.recover({ adopted: new Map(adopting.map(a => [a.ctx.sessionId, new Set(Object.keys(a.ctx.card.steers))])) });
 bootStage('adopt');
 // 前の起動で走っていたのに終わりが記録されていないターン（落ちた・強制終了）を、会話の中断（reason: restart）として残す
+// interruptedAtStart: 中断として残した会話。その会話の委譲の子は、保持役のジョブが残っていても付け直さない（ターンの途中で止まった）
+const interruptedAtStart = new Set();
 {
   const recovered = await store.recoverInterruptedTurns(Date.now(), { except: new Set([...adopting.map(a => a.ctx.sessionId), ...restoringAgentDecisions.keys()]) })
     .catch(err => { console.error("  中断の記録に失敗:", String(err?.message ?? err)); return []; });
+  for (const id of recovered) interruptedAtStart.add(id);
   if (recovered.length) console.log(`  前の起動で終わらなかったターン ${recovered.length} 件を中断として残した`);
 }
 // 前の起動で待っていた承認・質問はメモリにしか無く、再起動で消えた。通知の一覧のあなた待ちも決着させる
@@ -9575,41 +9626,8 @@ async function recordTaskNotice(sessionId, prompt) {
 /** 完了通知の委譲先の名前（backend:model。アカウントがあれば backend@account:model。候補の一覧と同じ形） */
 const candidateNoticeName = target => candidateId(target?.backend ?? '', target?.model ?? '', target?.account || null);
 
-/**
- * 完了通知の本文。1 件は今までの文。2 件以上は 1 つにまとめ、taskId ごとの節を完了の早い順に並べる。
- * 結果は 1 件 16000 字まで（まとめたときは全体で 16000 字ほどに分ける。切った分は pleiad_task_status の offset で読める）
- */
-function completionNotice(lng, tasks) {
-  const stops = tasks.filter(task => task.limit).map(task => limitNotice(lng, task.limit));
-  tasks = tasks.filter(task => !task.limit);
-  if (!tasks.length) return stops.join('\n');
-  const limit = tasks.length > 1 ? Math.max(2000, Math.floor(16000 / tasks.length)) : 16000;
-  const parts = [...tasks].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0)).map(task => ({
-    taskId: task.taskId, backend: task.backend, status: task.status, task: task.title || task.taskId,
-    // 「結果」「エラー」の段落は、子が止まっていて最後の回がその結果を書いたときだけ
-    ...noticeResultParts(lng, task, limit),
-    // 人が委譲先を変えてやり直したタスクは、依頼元のエージェントが作ったものではないので一行添える
-    retry: task.routing?.retry?.of ? agentT(lng, 'delegation.noticeRetry', { of: task.routing.retry.of }) : '',
-    // 仕事を始める前に断られた委譲先を自動で替えたなら、元の委譲先と理由・実際に走った委譲先を 1 行ずつ添える
-    // i18n-dynamic: agent:delegation.noticeRerouted
-    rerouted: (task.routing?.attempts ?? []).flatMap((attempt, i, all) => attempt.continued ? [] : [agentT(lng,
-      attempt.outcome === 'limited' ? 'delegation.noticeReroutedLimited' : 'delegation.noticeReroutedError',
-      { from: candidateNoticeName(attempt.target), to: candidateNoticeName(all[i + 1]?.target ?? task.routing.target) })]).join(''),
-    rejections: rejectionNotice(lng, task.rejections),
-    // まだ届けていない出来事（子の回の終わり・人が子へ直接送った指示）を起きた順に並べ、今の子の状態を添える
-    events: eventsNotice(lng, task),
-    // 子の worktree の 1 行（ブランチの差・ファイル数）。worktree を切らない子には何も載せない
-    workspace: workspaceNotice(lng, task),
-  }));
-  const completed = parts.length === 1 ? agentT(lng, 'delegation.notice', parts[0])
-    : agentT(lng, 'delegation.noticeBatch', { count: parts.length, sections: parts.map(part => agentT(lng, 'delegation.noticeSection', part)).join('') });
-  return [...stops, completed].join('\n');
-}
-
-function limitNotice(lng, limit) {
-  const resetsAt = limitResetsAt(limit?.resetsAt);
-  return resetsAt ? agentT(lng, 'delegation.noticeLimit', { time: clockText(resetsAt) }) : agentT(lng, 'delegation.noticeLimitUnknown');
-}
+/** 完了通知の本文（組み立ては core/task-notice-events.mjs の buildCompletionNotice。server.mjs 内の道具だけを渡す） */
+const completionNotice = (lng, tasks) => buildCompletionNotice(lng, tasks, { rejectionNotice, workspaceNotice, candidateNoticeName });
 
 /**
  * 完了通知を、走っているターンへ途中送信（control.steer）で渡す。人間の発言ではないので、outbox は通さず
@@ -9948,6 +9966,12 @@ function syncTodoTasks() {
   try { sessionTodos.syncTasks(); } catch (error) { console.error('Could not update linked to-dos:', error.message); }
 }
 
+// 前のサーバーが保持役に残した pleiad_shell のジョブは、ここで 1 回だけ読む（委譲の子を付け直すかを決めるのと、後の shellBridge.restore の両方に使う）
+const heldShellJobs = await shellJobHolder.adoptable().catch(err => { console.error('  pleiad_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; });
+// 返答を終えて、保持役のジョブ（終わりをまだ処理していないもの）だけを待っていた委譲の子の会話。
+// ターンの途中で止まった会話（interruptedAtStart）と、ターンごと付け直す会話（adopting）は除く
+const heldWaitingSessions = new Set(heldShellJobs.filter(item => item.held.unsettled).map(item => item.card.sessionId)
+  .filter(id => !interruptedAtStart.has(id) && !adopting.some(a => a.ctx.sessionId === id)));
 let delegatedQueueReady = false;
 agentTasks = await createAgentTasks({
   resumeQueued: Boolean(hostedPort && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION === APP_VERSION),
@@ -9955,6 +9979,8 @@ agentTasks = await createAgentTasks({
   dataDir: store.dataDir,
   // 付け直す委譲の子のタスクは、起動の復元で interrupted にしない（結果の確定は adoptChild が引き継ぐ。docs/specs/host.md S8）
   adopting: adopting.flatMap(a => a.ctx.taskId ? [a.ctx.taskId] : []),
+  // 保持役のジョブだけを待っていた子も interrupted にしない（結果の確定は、pleiad_shell のジョブを引き取るところで引き継ぐ）
+  adoptingSessions: heldWaitingSessions,
   stopUnconfirmed: taskStopUnconfirmed,
   reportUnconfirmedStop: task => recordTaskStops([{ ...task, stopUnconfirmed: true }], 'restart'),
   recoverNotice: async task => isRemoteOwner(task.parentSessionId) ? 'unknown'
@@ -10524,6 +10550,8 @@ function makeBotHost() {
     reserveBotStart: () => updateGate.locked ? null : updateGate.enter(),
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
     internalCall: internalCalls.call,
+    // スレッドの最初の返事の後に付ける AI の題（✦ ボタンと同じ処理。会話の id から { title } を返す）
+    suggestTitle: (sessionId) => suggestTitleOf({ sessionId }),
     approveThreadCwd: async ({ channelId, threadId, bot, cwd, signal, onOpen }) => {
       const answer = await askPermission({
         toolName: 'channels.wake', title: agentT(currentLocale(), 'channel.initialCwd.approval', { bot: bot.name, cwd }),
@@ -10537,6 +10565,8 @@ function makeBotHost() {
     },
     getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
     routeBotSession, botSlots, routingHistory,
+    // 夜の整理が止まった（halted）知らせ。続いている状態のあなた待ち（名前 memoryLearn）に 1 行だけ。null で消す
+    memoryHaltNotice: row => inbox.standing('memoryLearn', row),
     botRoutingView: bot => delegationRoutingState(bot),
     refreshBotRouting: () => (ROUTING_USAGE_AUTO ? routingUsage.refresh() : Promise.resolve()),
     // bot のアカウントを検査する側（checkModelEffort）は、引けないアカウントを投げて断る。会話・心拍の側は、投げずに使えないバックエンドを受ける
@@ -10960,6 +10990,8 @@ async function prepareTurn(args, hooks, compactionRevision) {
     compactTrigger: hooks.compact ?? null,
     compactionRevision,
     userInitiated: !hooks.internal && !hooks.compact,
+    // Pleiad が人の代わりに送った定型文（Chrome を戻した続き・再開の文）のターン。人が打った本文として関連記憶の検索に使わない（bots/dispatch.mjs turnExtras）
+    notTyped: args.notTyped === true,
     // Pleiad が起こした内部のターン（子の完了の知らせなど）の入力。人の発言と違い stream.user に残らないので、
     // bot が使用量の上限で候補を替えたとき、同じ入力を次の候補の送信待ちへ移すために控える（bots/dispatch.mjs onTurnEnd）。
     // ledgerNotice = 委譲の台帳が配送を持っている（onAccepted がある）。promptAccepted が立つまでは、台帳が持ち主
@@ -11397,6 +11429,7 @@ async function launchTurn(ctx, dispatch = null) {
     ctx.dispatchStartedAt = performance.now();
   }
   ctx.backendInvoked = true;
+  ctx.backendInvokedAt = Date.now();
   return hooks.compact && backend.compact
     ? await backend.compact({ ...runArgs, trigger: hooks.compact })
     : await backend.runTurn(runArgs);
@@ -11658,6 +11691,59 @@ function heldTurn(turn) {
   return Boolean(ctx?.backendInvoked && turn.control?.holder && !turn.ended && turn.info.sessionId);
 }
 
+/** 札から付け直せるか（writeTurnCard の requireRestorable と同じ見方。札は置かない。running の updateStops が 4 秒ごとに見る） */
+function restorableCard(turn, ctx = turnContexts.get(turn)) {
+  if (!ctx) return false;
+  try {
+    const fields = restoreFields(heldTurnCard(ctx).card);
+    return Boolean(fields?.presentKey && fields.connectionTokens?.context);
+  } catch { return false; }
+}
+
+/**
+ * 付け直しに要る記録（ターンの印から後）が保持役の上限で欠けていないかを探る（docs/specs/host.md「記録の欠け」）。札の口が intact を持つバックエンド
+ * （Claude・fake の held。印の通番を正確に知っているもの）だけ。控えは turn.recordProbe = { at, lost, pending }。欠けは戻らないので、lost になったら探り直さない。
+ * 欠けたのを初めて見たら running を配り直す（画面の更新の印をすぐ出す）。fresh: true は前の結果の古さによらず読み直す（更新の門）。
+ * 戻りは欠けていれば false、欠けていなければ true、探れない・答えが無いときは null
+ */
+function probeRecord(turn, { fresh = false } = {}) {
+  const intact = turn?.control?.holder?.intact;
+  if (typeof intact !== 'function' || turn.ended) return Promise.resolve(null);
+  const probe = turn.recordProbe ??= { at: 0, lost: false, pending: null, last: null };
+  if (probe.lost) return Promise.resolve(false);
+  if (!probe.pending && !fresh && Date.now() - probe.at < RECORD_PROBE_INTERVAL_MS) return Promise.resolve(probe.last);
+  probe.pending ??= Promise.resolve().then(() => intact()).catch(() => null).then(result => {
+    probe.at = Date.now();
+    probe.pending = null;
+    probe.last = result;
+    if (result === false && !probe.lost) {
+      probe.lost = true;
+      console.log(`  ターンの記録が保持役の上限で欠けた（${turn.info.sessionId}）: このターンは更新で付け直せない`);
+      if (!turn.ended) void broadcastRunning();
+    }
+    return result;
+  });
+  return probe.pending;
+}
+
+/**
+ * 今更新すると、このターンは新しいサーバーへ引き継げないか（更新の前の知らせ。running のターンの updateStops）。理由の名前を返し、引き継げれば null。
+ * update-lock が断る条件と同じ: 付け直しに要る記録が欠けた（truncated）・保持役に居ない（unheld）・バックエンドが付け直せない（unadoptable）・札から作り直せない（card）。
+ * 記録の欠けのほかは、バックエンドを呼んでから UPDATE_STOPS_SETTLE_MS 経つまで判じない（子を保持役に載せて札の口を渡すまでの間に、印が一瞬出ないように）。
+ * 名前付きパイプで main とつながっていない起動（utilityProcess・npm start）は、更新でターンを引き継がない（main は preserveTurns を付けず、
+ * 走っているターンがあれば update-lock がまとめて断る）ので、記録の欠けのほかは付けない
+ */
+function updateStopReason(turn) {
+  if (turn.recordProbe?.lost) return 'truncated';
+  if (!mainLink) return null;
+  const ctx = turnContexts.get(turn);
+  if (!ctx?.backendInvoked || turn.ended || Date.now() - (ctx.backendInvokedAt ?? 0) < UPDATE_STOPS_SETTLE_MS) return null;
+  if (!heldTurn(turn)) return 'unheld';
+  if (!turn.backend?.adoptTurn) return 'unadoptable';
+  if (!restorableCard(turn, ctx)) return 'card';
+  return null;
+}
+
 /**
  * 札と付け直す元（core/adopt.mjs の source）から、走っているターン（runtime.turns の 1 件と ctx）を組み立てて登録する。
  * 起動時の後片付け（送信待ちの戻し・中断の記録）より前に呼ぶ。口を開き直すのと記録を流すのは、待ち受けの後の adoptTurn。
@@ -11825,6 +11911,7 @@ async function restoreTurn(card, source) {
     // 付け直すのはバックエンドを呼んだ後のターンだけ（L4）
     didStart: true,
     backendInvoked: true,
+    backendInvokedAt: Date.now(),
     // pleiad_context の口（contextBridge.open）は、待ち受けの後の adoptTurn が札のトークンで開き直す（外部 MCP は起こし直す。呼び出しの最中の分は戻らない。R15）
     runtimeContext: null,
     initialDelivered: fields.delivery.initialDelivered,
@@ -11875,6 +11962,9 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
     const drive = () => driveTurn(ctx, async () => {
       // 再生の終わりに 1 回ずつ（makeEmit が再生では走らせない分。§4.4）
       let replayed = false, settled = false;
+      // 子の始末がバックエンドへ移ったか（adoptTurn が最後まで済んだ。以後は Claude は held.finish で止め、Antigravity は会話の寿命で次の発言を待つ）。
+      // adoptTurn を呼んだだけでは移っていない: 記録の再生（欠け・読めない区切りのファイル）で、子に付ける前に投げうる
+      let handedOver = false;
       const settle = () => {
         if (settled) return;
         settled = true;
@@ -11943,6 +12033,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
           emit({ type: 'activity', state: 'stopping' });
         }
         const result = await backend.adoptTurn(ctx.runArgs);
+        handedOver = true;
         if (replayed) settle();
         console.log(`  ターンを付け直した（${sessionId}）: 記録 ${source.state.id}・ack ${source.acked ?? source.state.acked}`);
         return result;
@@ -11951,9 +12042,16 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
         console.error(`  ターンを付け直せなかった（${sessionId}）:`, String(err?.message ?? err));
         if (turn.compactTrigger) retryCompact = turn.compactTrigger;
         releaseContext();
-        source.dispose?.();   // 付け直しの待ちを外す（Codex は共有の app-server の frame を預かっている。バックエンドを呼ぶ前に諦めたとき）
         turn.abortReason = 'restart';
         emit({ type: 'turnResult', outcome: 'aborted' });
+        // 付け直せなかった子（待ち受けのポート・bot の配達の取り消し・adoptTurn の失敗）は、持ち主のいない CLI として残る（保持役は親がつながっている間、止めない）。
+        // 止めて記録を捨てる（holderSource の abandon。購読もやめる）。adoptTurn が途中まで付けてから投げても、生かしておく持ち主はいない
+        // （バックエンドが止め済みなら abandon は止められなかったと返すだけ）。Codex・OpenCode の展開した元（共有の子）は abandon を持たないので止めず、
+        // 付け直しの待ちだけ外す（共有の app-server の frame を預かっている）
+        if (!handedOver && typeof source.abandon === 'function') {
+          const exited = await source.abandon();
+          console.log(`  付け直せなかった子を${exited ? '止めた' : '止められなかった'}（${sessionId}・記録 ${source.state.id}）`);
+        } else source.dispose?.();
         return { sessionId };
       }
     });
@@ -11985,7 +12083,7 @@ async function adoptTurn(card, source, ctx = null, { abandon = null, onConnectio
 /**
  * 起動で付け直すターンを読み、登録する（restoreTurn）。**条件を付けない**: 保持役に居る子のうち、札とターンの印を持つものを
  * 自分の分として拾う（core/adopt.mjs の readHolderSources）。utilityProcess 起動でも保持役を使う。
- * 付け直せない元は何もせず、起動時の restart の回復（中断）に任せる
+ * 付け直せない元は子を止めて記録を捨て（holderSource の abandon）、ターンは起動時の restart の回復（中断）に任せる
  */
 async function restoreAdoptedTurns() {
   const failed = err => {
@@ -12001,12 +12099,21 @@ async function restoreAdoptedTurns() {
       for (const child of children) if (child.alive) startupHeldChildren.set(child.id, child);
     },
   }).catch(failed) : [];
-  const adopted = [];
+  const adopted = [], abandoned = [];
   for (const source of sources) {
     const card = source.state.label;
     try { adopted.push({ card, source, ctx: await restoreTurn(card, source) }); }
-    catch (err) { source.dispose?.(); console.error(`  ターンを付け直せない（記録 ${source.id}）:`, String(err?.message ?? err)); }
+    catch (err) {
+      console.error(`  ターンを付け直せない（記録 ${source.id}）:`, String(err?.message ?? err));
+      // 付け直せない子は、持ち主のいないまま入力を待ち続ける。ここで止めて記録を捨てる（ターンは起動時の restart の回復が中断で締める）。
+      // Codex・OpenCode の展開した元（共有の子）は abandon を持たない。待つのは、後の taskStopUnconfirmed が止まった子を数えないため
+      if (typeof source.abandon === 'function') abandoned.push(source.abandon().then(exited => {
+        console.log(`  付け直せない子を${exited ? '止めた' : '止められなかった'}（記録 ${source.id}）`);
+      }));
+      else source.dispose?.();
+    }
   }
+  await Promise.all(abandoned);
   return adopted;
 }
 
@@ -12184,58 +12291,70 @@ async function endTurn(turn, emit, { record = true } = {}) {
     turn.closedQuestions = [];
     await recordClosedQuestions(turn.info.sessionId, items);
   }
-  // Retain turnEnd in snapshots already being read, then release the turn.
-  emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
-  runtime.turns.delete(turn.key);
-  syncWaitingBlocking();
-  // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
-  for (const [id, notice] of [...liveNotices]) {
-    if (notice.owner !== turn.info.sessionId) continue;
-    liveNotices.delete(id);
-    if (notice.redeliver) notice.redeliver();
-    else agentTasks?.renotify(notice.items).catch(() => {});
-  }
-  // 子のターンに渡した追加指示のうち、渡った合図が来ないまま終わったものは読まれたか分からない（読まれていれば合図が先に来ている）。
-  // 待機へ戻して次のターンで送る。子の結果を確定する execute がこの後に返るので、結果の記録より先に戻る。
-  // 画面には、渡っていない発言を下げる
-  if (turn.info.sessionId) {
-    await agentTasks?.settleSteers(turn.info.sessionId).catch(() => {});
-    for (const [id, sent] of [...liveInstructions]) {
-      if (sent.sessionId !== turn.info.sessionId) continue;
-      liveInstructions.delete(id);
-      for (const iid of sent.instructionIds ?? [id]) emitGlobal({ type: 'userMessage.dropped', sessionId: sent.sessionId, messageId: `task-send-${iid}` });
-    }
-  }
-  agentBrowserEndpoints?.endTurn(turn.info.sessionId || turn.key);
-  // このターンで agent-browser を呼ばなかったなら、ターンの初めに書いた設定の置き場を消す。先に起こしたまま使わなかったデーモンも止める
-  if (agentBrowserEndpoints && turn.browserRelayId) settleBrowserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: turn.browserRelayId, busy: agentBrowserBusy }).catch(() => {});
-  chromeHandoffs?.turnChanged(turn.info.sessionId || turn.key, false);
-  // ロックの解放、止めた印・このターンの拒否の消去、main への後始末（押したままの入力を離し、オーバーレイを消す）
-  if (computerLock.endTurn(turn.presentKey)) computerDriver?.turnEnded(turn.presentKey);
-  notifyFree(turn.key);
-  syncRunningPoll();
-  // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
-  settleAll('turnEnded', turn.info.sessionId);
-  broadcastRunning();
-  // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
-  worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
   // 空いている間の自動圧縮（idle）は利用者の作業ではないので、完了として知らせない
   // 夜の整理・心拍の隠れた会話（learner・pulse）は、完了も失敗も知らせない（失敗は memory.learnStatus・bot のページで見える）
   const notifyCompletion = !delegated && !HIDDEN_BOT_KINDS.has(botKind) && turn.compactTrigger !== 'idle';
   // スレッド・DM・ルーティンの実行の正常完了は、そのターンの投稿が残ったときだけ、投稿を付けて知らせる（黙って終えた・投稿が消えたなら知らせない）
   const notifyChannelPost = turn.outcome === 'ok' && POSTING_BOT_KINDS.has(botKind);
-  const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
-    { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
-  if (notifyCompletion && !notifyChannelPost) finishNotice();
-  settingApprovals?.changed();
-  // bot の会話なら、ターンの投稿を確定し、たまった出来事を渡す（ターンを手放した後。待たない）
-  // ログイン切れ（auth）は bot・ルーティンには今までどおりの失敗として渡す（止めた・中断ではない）
-  if (!requeued) {
-    const finishing = botHost?.onTurnEnd(turn, { outcome: turn.outcome, interrupted: interrupted?.reason === 'auth' ? null : interrupted, requeued,
-      onPostSaved: notifyCompletion && notifyChannelPost && !turn.compactTrigger && !turn.compaction
-        ? post => post ? finishNotice(post) : completionNotices.changed(turn.info.sessionId)
-        : undefined });
-    if (botHost?.enablement.finishing(turn.info.sessionId)) await finishing;
+  // ターンを手放してから、このターンの完了（finished）を渡すまでの間は、前のターンの保留中の知らせを出さない。
+  // bot のスレッド・DM・ルーティンは返事の投稿の保存（onPostSaved）を待ってから渡すので、その間に会話が空いた合図（changed）で
+  // 古い知らせが出て、新しい知らせが置き換えずに 2 つ目になっていた。外すのは渡した後か、渡さずに終わったとき（finally）
+  const releaseNotice = turn.info.sessionId && !requeued && notifyCompletion ? completionNotices.hold(turn.info.sessionId) : () => {};
+  let noticeHandedOver = false;
+  try {
+    // Retain turnEnd in snapshots already being read, then release the turn.
+    emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
+    runtime.turns.delete(turn.key);
+    syncWaitingBlocking();
+    // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
+    for (const [id, notice] of [...liveNotices]) {
+      if (notice.owner !== turn.info.sessionId) continue;
+      liveNotices.delete(id);
+      if (notice.redeliver) notice.redeliver();
+      else agentTasks?.renotify(notice.items).catch(() => {});
+    }
+    // 子のターンに渡した追加指示のうち、渡った合図が来ないまま終わったものは読まれたか分からない（読まれていれば合図が先に来ている）。
+    // 待機へ戻して次のターンで送る。子の結果を確定する execute がこの後に返るので、結果の記録より先に戻る。
+    // 画面には、渡っていない発言を下げる
+    if (turn.info.sessionId) {
+      await agentTasks?.settleSteers(turn.info.sessionId).catch(() => {});
+      for (const [id, sent] of [...liveInstructions]) {
+        if (sent.sessionId !== turn.info.sessionId) continue;
+        liveInstructions.delete(id);
+        for (const iid of sent.instructionIds ?? [id]) emitGlobal({ type: 'userMessage.dropped', sessionId: sent.sessionId, messageId: `task-send-${iid}` });
+      }
+    }
+    agentBrowserEndpoints?.endTurn(turn.info.sessionId || turn.key);
+    // このターンで agent-browser を呼ばなかったなら、ターンの初めに書いた設定の置き場を消す。先に起こしたまま使わなかったデーモンも止める
+    if (agentBrowserEndpoints && turn.browserRelayId) settleBrowserEnvironment({ bridge: agentBrowserEndpoints, dataDir: store.dataDir, sessionId: turn.browserRelayId, busy: agentBrowserBusy }).catch(() => {});
+    chromeHandoffs?.turnChanged(turn.info.sessionId || turn.key, false);
+    // ロックの解放、止めた印・このターンの拒否の消去、main への後始末（押したままの入力を離し、オーバーレイを消す）
+    if (computerLock.endTurn(turn.presentKey)) computerDriver?.turnEnded(turn.presentKey);
+    notifyFree(turn.key);
+    syncRunningPoll();
+    // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
+    settleAll('turnEnded', turn.info.sessionId);
+    broadcastRunning();
+    // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
+    worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
+    const finishNotice = channelPost => completionNotices.finished(turn.info.sessionId, turn.outcome, completedAt,
+      { startedAt: turn.startedAtMs, bot: botKind, uuid: turn.lastUuid, channelPost });
+    if (notifyCompletion && !notifyChannelPost) { finishNotice(); releaseNotice(); }
+    settingApprovals?.changed();
+    // bot の会話なら、ターンの投稿を確定し、たまった出来事を渡す（ターンを手放した後。待たない）
+    // ログイン切れ（auth）は bot・ルーティンには今までどおりの失敗として渡す（止めた・中断ではない）
+    if (!requeued) {
+      const awaitsPost = notifyCompletion && notifyChannelPost && !turn.compactTrigger && !turn.compaction;
+      const finishing = botHost?.onTurnEnd(turn, { outcome: turn.outcome, interrupted: interrupted?.reason === 'auth' ? null : interrupted, requeued,
+        onPostSaved: awaitsPost
+          ? post => { try { if (post) finishNotice(post); else completionNotices.changed(turn.info.sessionId); } finally { releaseNotice(); } }
+          : undefined });
+      // 投稿の保存の合図（onPostSaved）は止めた・やり直す・失敗したときには来ない。その道でも、bot の後始末が終われば印を外す
+      if (awaitsPost && finishing) { noticeHandedOver = true; void Promise.resolve(finishing).then(releaseNotice, releaseNotice); }
+      if (botHost?.enablement.finishing(turn.info.sessionId)) await finishing;
+    }
+  } finally {
+    if (!noticeHandedOver) releaseNotice();
   }
   // 利用者の送信でも、委譲の完了通知などで始まったターンでも予約する。圧縮のターンの後は予約し直さない
   if (record && turn.outcome === 'ok' && !turn.compactTrigger && !turn.compaction
@@ -12311,7 +12430,6 @@ const COMPACTION_SCHEDULE_FILE = path.join(store.dataDir, 'compaction-schedule.j
 // 見えている予約をファイルに写す。同じティック内の連続変更は 1 回にまとめ、書き込みは順に行う
 let compactionSaveTimer = null;
 let compactionSaveChain = Promise.resolve();
-let savedCompactionTimes = new Map();
 function saveCompactionSchedule() {
   if (compactionSaveTimer) return;
   compactionSaveTimer = setTimeout(() => {
@@ -12441,6 +12559,26 @@ function waitFree(id, ms) {
  */
 function awaitedBackground(sessionId) {
   return (runtime.background.get(sessionId)?.tasks ?? []).some((x) => x.waitable === true || (x.kind !== "shell" && x.kind !== "terminal"));
+}
+
+/** 新しいサーバーへ引き継げない裏の作業（保持役に載っていない pleiad_shell のジョブと、保持しないバックエンドの裏の作業）がある会話か */
+function unheldBackground(sessionId) {
+  const work = runtime.background.get(sessionId);
+  return shellBridge.jobs(sessionId).some(job => job.running && job.listed && !job.held) || Boolean(work && !getBackend(work.backend)?.holdsBackground?.());
+}
+
+/**
+ * 返答を終えて、保持役に載った pleiad_shell のジョブだけを待っている委譲の子か（更新・再起動を止めない。docs/specs/host.md「保持役と再起動」）。
+ * finishChild が待つもののうち、ジョブのほかに残っているもの（ターン・合流・送信待ち・バックエンドの裏の作業・終わりの知らせ・孫）が無いときだけ true。
+ * 新しいサーバーは起動で子を付け直し（agentTasks の adoptingSessions）、ジョブの終わりを子へ届けて結果を確定する
+ */
+function childWaitsOnHeldJobs(task) {
+  const id = task.sessionId;
+  if (!id || task.status !== 'running' || sessionBusy(id) || agentTasks.joining(task.taskId) || outbox.busySessions().includes(id)) return false;
+  if (runtime.background.has(id) || shellEndWaiting(id)) return false;
+  if (agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification))) return false;
+  const running = shellBridge.jobs(id).filter(job => job.running);
+  return running.length > 0 && running.every(job => job.held);
 }
 
 /** 委譲の結果にする子の返答（agent-tasks.mjs の finalReply。Stop フックの続きの一言は飛ばす）。無ければ空文字 */
@@ -12650,7 +12788,8 @@ async function continueAfterHandoff(sessionId, kind, messageId) {
   // i18n-dynamic: browserHandoff.continue.
   const prompt = t(`browserHandoff.continue.${kind === 'connected' ? 'connected' : 'resumed'}`, { lng });
   // 委譲の子では「Chrome を戻した続き」の名札にし、完了通知のきっかけにする（人の指示には数えない）
-  return outbox.accept(sessionId, messageId, { prompt, ...(agentTasks.isChild(sessionId) ? { byHandoff: true } : {}) });
+  // notTyped = 人が打った本文ではない定型文（bot の記憶の「発言に関係する記憶」の検索に使わない）。履歴の名札には影響しない
+  return outbox.accept(sessionId, messageId, { prompt, notTyped: true, ...(agentTasks.isChild(sessionId) ? { byHandoff: true } : {}) });
 }
 
 // 再開を受け付けている最中の会話（二度押し・別の端末からの再開で二重に送らない）。
@@ -12695,7 +12834,7 @@ async function resumeWritableSession(sessionId, { onSettled } = {}) {
     // i18n-dynamic: resume.prompt.
     const prompt = t(`resume.prompt.${interrupted.reason}`, { lng });
     // 委譲の子では、完了通知のきっかけを「再開」にする
-    const item = await outbox.accept(sessionId, crypto.randomUUID(), { prompt, ...(agentTasks.isChild(sessionId) ? { byResume: true } : {}) });
+    const item = await outbox.accept(sessionId, crypto.randomUUID(), { prompt, notTyped: true, ...(agentTasks.isChild(sessionId) ? { byResume: true } : {}) });
     sent = [item.id];
     return { sent: 'text', count: 1 };
   } finally {
@@ -12799,7 +12938,20 @@ const schedule = createSchedule({ file: path.join(store.dataDir, 'schedule.json'
 // 規則 ③: 起動の処理が復元の処理。ジョブのプロセスと出力（output・list で読む分）は保持役の子の記録にある。
 // onJobStart が running の配り（schedule を使う）と見張り（sessionCommands）を使うので、どちらも作った後に呼ぶ
 {
-  const heldJobs = await shellJobHolder.adoptable().catch(err => { console.error('  pleiad_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; });
+  const heldJobs = heldShellJobs;
+  // 返答を終えて保持役のジョブだけを待っていた委譲の子は、結果の確定をここで引き継ぐ。下の restore がジョブの終わりを子へ届け、子の返答で結果が決まる。
+  // restore より先に置く（終わりの知らせで始まる子のターンの出来事を、実行の控え（trackChild）が受ける）
+  for (const { taskId, sessionId } of agentTasks.waitingAdoptions()) {
+    const jobsSince = Math.min(...heldJobs.filter(item => item.card.sessionId === sessionId && item.held.unsettled).map(item => item.card.startedAt));
+    agentTasks.adoptRun(taskId, async (task, signal) => {
+      const execution = newExecution();
+      execution.touched = true;
+      // 前のサーバーが依頼元へ知らせた待ちの回を続ける（ジョブより後に始まった回だけ。新しい待ちとして知らせ直さない）
+      if (Number.isFinite(task.backgroundNotice?.since) && task.backgroundNotice.since >= jobsSince) execution.shellWaitingSince = task.backgroundNotice.since;
+      const release = trackChild(task, signal, execution);
+      try { return await finishChild(task, signal, execution, 'ok', await adoptedWorktree(task)); } finally { release(); }
+    });
+  }
   const restoredJobs = shellBridge.restore(heldJobs);
   if (heldJobs.length) console.log(`  pleiad_shell のジョブ ${restoredJobs} 件を復元した（保持役の記録 ${heldJobs.length} 件のうち、古い ${heldJobs.length - restoredJobs} 件は捨てた）`);
   bootStage('shell');
@@ -14324,9 +14476,17 @@ mainPort.on("message", async ({ data }) => {
   }
   if (data?.type === 'wake') await schedule.check();
   if (data?.type === 'update-lock') {
+    const UPDATE_LOCK_TITLE_MS = 1500;
+    // 付け直しに要る記録が保持役の上限で欠けたターンは、札が置けても新しいサーバーが付け直せない（docs/specs/host.md「記録の欠け」）。
+    // 今の状態を読み直してから判じる（探りは RECORD_PROBE_MS で打ち切る。答えが無いときは欠けとみなさない）
+    const truncated = new Set();
+    if (data.preserveTurns) {
+      await Promise.all([...runtime.turns.values()].map(async turn => { if (await probeRecord(turn, { fresh: true }) === false) truncated.add(turn); }));
+    }
     const turns = [...runtime.turns.values()];
-    const nonResumable = turns.filter(turn => !data.preserveTurns || !heldTurn(turn) ||
+    const nonResumable = turns.filter(turn => !data.preserveTurns || truncated.has(turn) || !heldTurn(turn) ||
       !turn.backend?.adoptTurn || !writeTurnCard(turn, undefined, { requireRestorable: true }));
+    const lost = nonResumable.filter(turn => truncated.has(turn)).length;
     const preserved = new Set(data.preserveTurns && !nonResumable.length ? turns.map(turn => turn.info.sessionId) : []);
     const preservedTasks = new Set(turns.filter(turn => preserved.has(turn.info.sessionId)).map(turn => {
       const ctx = turnContexts.get(turn);
@@ -14334,23 +14494,38 @@ mainPort.on("message", async ({ data }) => {
     }).filter(Boolean));
     // Native approvals are replayed from the holder. A server-side tool callback is not.
     const waits = blockingWaits().filter(wait => !wait.replayable || !preserved.has(wait.origin));
-    // 断るときは何が止めているかを返す。画面に出さないと、見た目に何も動いていないのに更新できない理由が分からない
-    const reason = nonResumable.length ? (data.preserveTurns
-      ? t('updateLock.nonResumable', { count: nonResumable.length })
-      : t('updateLock.turns', { count: nonResumable.length }))
-      : waits.length ? t('updateLock.approvals', { count: waits.length })
-      : (data.preserveTurns ? agentTasks.blocksRestart(preservedTasks) : agentTasks.busy) ? t('updateLock.delegation')
-      : outbox.busySessions().some(id => !preserved.has(id)) ? t('updateLock.steer')
-      : [...switching].some(id => !runtime.turns.has(id)) || forking.size ? t('updateLock.switching')
-      : data.preserveTurns && ([...runtime.background.values()].some(work => !getBackend(work.backend)?.holdsBackground?.()) ||
-        shellBridge.sessionsWithJobs().some(id => shellBridge.jobs(id).some(job => job.running && !job.held)))
-        ? t('updateLock.background')
-      : null;
+    // 委譲の子。返答を終えて保持役のジョブだけを待っている子は、新しいサーバーが引き継ぐので止めない（childWaitsOnHeldJobs）。
+    // 残った子が全部、ターンの無いまま引き継げない裏の作業を待っているだけなら、理由は裏の作業と言う
+    const blockers = agentTasks.restartBlockers({ preservedTasks, handover: childWaitsOnHeldJobs, preserve: Boolean(data.preserveTurns) });
+    const onBackground = blockers.length > 0 && blockers.every(b => !b.settling && b.sessionId && !sessionBusy(b.sessionId) && unheldBackground(b.sessionId));
+    const steering = outbox.busySessions().filter(id => !preserved.has(id));
+    const switchingIds = [...switching].filter(id => !runtime.turns.has(id));
+    const backgroundIds = data.preserveTurns ? [...new Set([...runtime.background.keys(), ...shellBridge.sessionsWithJobs()])].filter(unheldBackground) : [];
+    // 断るときは何が止めているかを、理由と、止めている会話（開けるように id と題名）で返す。画面に出さないと、見た目に何も動いていないのに更新できない理由が分からない
+    // 子の行は、動いている子ならその子の会話、完了の知らせを渡している最中なら届け先（依頼元）の会話を指す
+    const [reason, sessions] = nonResumable.length ? [data.preserveTurns
+      ? (lost ? t('updateLock.truncated', { count: lost }) : t('updateLock.nonResumable', { count: nonResumable.length }))
+      : t('updateLock.turns', { count: nonResumable.length }), nonResumable.map(turn => turn.info.sessionId)]
+      : waits.length ? [t('updateLock.approvals', { count: waits.length }), waits.map(wait => wait.payload?.sessionId ?? wait.origin)]
+      : blockers.length ? [onBackground ? t('updateLock.background') : t('updateLock.delegation'),
+        blockers.map(b => (b.settling ? b.parentSessionId : b.sessionId) ?? b.parentSessionId)]
+      : steering.length ? [t('updateLock.steer'), steering]
+      : switchingIds.length || forking.size ? [t('updateLock.switching'), [...switchingIds, ...forking]]
+      : backgroundIds.length ? [t('updateLock.background'), backgroundIds]
+      : [null, []];
     const ok = updateGate.acquire(Boolean(reason), {
       preservedTurns: data.preserveTurns ? turns.length : 0, owner: data.leaseId,
     });
     if (ok) lifecycleLeaseId = data.leaseId ?? null;
-    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other') });
+    // 題名は会話の題名、無ければ委譲の題名。読むのに手間取っても断りの返事は待たせない（UPDATE_LOCK_TITLE_MS で空のまま返す。画面は既定の名前で出す）
+    const taskTitles = new Map(blockers.filter(b => !b.settling && b.sessionId && b.title).map(b => [b.sessionId, b.title]));
+    const titleOf = sessionId => new Promise(resolve => {
+      const timer = setTimeout(resolve, UPDATE_LOCK_TITLE_MS, '');
+      void conversationTitleOf(sessionId).catch(() => '').then(title => { clearTimeout(timer); resolve(title); });
+    });
+    const blocking = ok ? [] : await Promise.all([...new Set(sessions.filter(id => typeof id === 'string' && id))].slice(0, 20)
+      .map(async sessionId => ({ sessionId, title: (await titleOf(sessionId)) || taskTitles.get(sessionId) || '' })));
+    mainPort.postMessage({ type: 'update-lock', id: data.id, ok, reason: ok ? null : reason || t('updateLock.other'), sessions: blocking });
   }
   if (data?.type === 'update-unlock') {
     updateGate.release(data.leaseId);

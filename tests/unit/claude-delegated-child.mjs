@@ -10,6 +10,8 @@ export const title = 'Claude の委譲の子: 使わない組み込みの道具�
 export default async function (t) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ply-claude-child-'));
   const prevConfig = process.env.CLAUDE_CONFIG_DIR;
+  const prevTtl = process.env.CLAUDE_CODE_PROMPT_CACHE_TTL;
+  delete process.env.CLAUDE_CODE_PROMPT_CACHE_TTL;
   let restoreSdk = null;
   try {
     process.env.CLAUDE_CONFIG_DIR = dir;
@@ -35,11 +37,20 @@ export default async function (t) {
     t.ok('pleiad_control の指示を渡さない（MCP は残す）', !options.systemPrompt.append.includes('CONTROL-GUIDE'));
     t.ok('指示は append に 1 回だけ入る', options.systemPrompt.append.split('AGENTS-GUIDE').length === 2);
 
+    t.ok('委譲の子の env は prompt cache TTL を 5m にする', options.env?.CLAUDE_CODE_PROMPT_CACHE_TTL === '5m', options.env?.CLAUDE_CODE_PROMPT_CACHE_TTL);
+
     await run({ agentRuntime, controlRuntime: { url: 'http://127.0.0.1:1/mcp/control', headers: {}, instructions: 'CONTROL-GUIDE', env: {} }, visualizeInstructions: 'VIZ-GUIDE' });
+    t.ok('親の会話（通常の会話・bot）は prompt cache TTL を指定しない（既定の 1 時間のまま）', !('CLAUDE_CODE_PROMPT_CACHE_TTL' in options.env));
     t.ok('親の会話は道具を外さない', !options.disallowedTools);
     t.ok('親の会話は pleiad_control と可視化の指示を渡す', Object.keys(mcpConf).some(k => k.includes('control'))
       && options.systemPrompt.append.includes('CONTROL-GUIDE') && options.systemPrompt.append.includes('VIZ-GUIDE'));
+
+    // 利用者が process.env に置いた値は、子でも上書きしない（plain の経路）
+    process.env.CLAUDE_CODE_PROMPT_CACHE_TTL = '1h';
+    await run({ delegatedChild: true, agentRuntime, controlRuntime: { url: 'http://127.0.0.1:1/mcp/control', headers: {}, instructions: null, env: {} } });
+    t.ok('process.env に prompt cache TTL があれば委譲の子でも上書きしない', options.env.CLAUDE_CODE_PROMPT_CACHE_TTL === '1h', options.env.CLAUDE_CODE_PROMPT_CACHE_TTL);
   } finally {
+    if (prevTtl === undefined) delete process.env.CLAUDE_CODE_PROMPT_CACHE_TTL; else process.env.CLAUDE_CODE_PROMPT_CACHE_TTL = prevTtl;
     restoreSdk?.();
     if (prevConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prevConfig;
     await fsp.rm(dir, { recursive: true, force: true });

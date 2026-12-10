@@ -28,14 +28,19 @@ export default async function (t) {
   const host = env.side;
   const root = createRoot(host);
   const oldFetch = globalThis.fetch;
-  let push, release, notices, next = base;
-  const calls = [];
+  let push, release, notices, next = base, refuse = null;
+  const calls = [], opened = [];
   const desktop = {
     onUpdate: fn => { push = state => flushSync(() => fn(state)); },
-    update: (name, value) => { calls.push([name, value]); return name === 'status' ? Promise.resolve(base) : new Promise(resolve => { release = () => resolve(next); }); },
+    update: (name, value) => {
+      calls.push([name, value]);
+      if (refuse) { const error = refuse; refuse = null; return Promise.reject(error); }
+      return name === 'status' ? Promise.resolve(base) : new Promise(resolve => { release = () => resolve(next); });
+    },
   };
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ version: '1.0.0', releases: [] }) });
-  const source = createUpdateSettings({ desktop, open() {}, lock() {}, hasUpdate() {}, focusSettings() {}, presentNotices: view => { notices = view; } });
+  const source = createUpdateSettings({ desktop, open() {}, lock() {}, hasUpdate() {}, focusSettings() {}, presentNotices: view => { notices = view; },
+    openConversation: sessionId => opened.push(sessionId) });
   const click = node => flushSync(() => node.click());
   const settle = async () => {
     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
@@ -71,9 +76,28 @@ export default async function (t) {
     source.setPageOpen(false);
     push(dlState);
     t.ok('Downloaded: the conversation shows the ready prompt and can defer it', notices.prompt.visible && !notices.prompt.progressing);
+
+    // ---- 更新の前の知らせ（docs/specs/host.md「更新の前の知らせ」）: running のターンの updateStops を数え、文字ではなく印（ラベルは読み上げと title）で出す
+    t.ok('Update stops: nothing is flagged without running turns that would stop', notices.prompt.stops === '');
+    source.setRunningTurns([{ sessionId: 'a', updateStops: 'unheld' }, { sessionId: 'b' }, { sessionId: 'c', updateStops: 'card' }]);
+    const turnsLabel = translate('updates.stopsTurns', { count: 2 });
+    t.ok('Update stops: turns that would stop are counted into the prompt label', notices.prompt.stops === turnsLabel && turnsLabel !== 'updates.stopsTurns');
+    source.setRunningTurns([{ sessionId: 'a', updateStops: 'truncated' }, { sessionId: 'c', updateStops: 'card' }]);
+    const truncatedLabel = translate('updates.stopsTruncated', { count: 1 });
+    t.ok('Update stops: a truncated record wins the label (it cannot be fixed by waiting for a reconnect)', notices.prompt.stops === truncatedLabel && truncatedLabel !== turnsLabel);
+    const present = notices;
+    source.setRunningTurns([{ sessionId: 'c', updateStops: 'card' }, { sessionId: 'a', updateStops: 'truncated' }]);
+    t.ok('Update stops: the same counts do not repaint', notices === present);
     notices.onLater();
     t.ok('The defer action hides the ready prompt', !notices.prompt.visible);
     source.setPageOpen(true);
+    await settle();
+    const icon = host.querySelector('#updateStops');
+    t.ok('Update stops: the settings page shows an icon beside the install button with the label for screen readers',
+      icon?.getAttribute('role') === 'img' && icon.getAttribute('aria-label') === truncatedLabel && icon.getAttribute('title') === truncatedLabel
+      && icon.closest('.t-acts') && !icon.textContent.trim());
+    flushSync(() => source.setRunningTurns([]));
+    t.ok('Update stops: the icon goes away when nothing would stop', !host.querySelector('#updateStops') && notices.prompt.stops === '');
     const beforeDl = calls.length;
     t.ok('Downloaded: all switches are enabled and rows are not dimmed', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false' && !nodes[id].disabled && !nodes[id].parentElement.classList.contains('off')));
     next = { ...base, phase: 'idle', target: null, channel: 'beta', autoDownload: true };
@@ -157,6 +181,30 @@ export default async function (t) {
     t.ok('A progress notification without the list keeps the previous list', found(nodes.releaseHistory, '.rn-gh').length >= 1 && found(nodes.releaseHistory, '.rn-title').some(n => n.textContent === '新しい版'));
     push({ ...base, phase: 'current', releases: [] });
     t.ok('An explicit empty list drops it', found(nodes.releaseHistory, '.rn-title').every(n => n.textContent !== '新しい版'));
+
+    // ---- 更新を断ったときに止めていた会話（docs/specs/host.md「更新の前の知らせ」）: 断りの文の下に題名を並べ、押すとその会話を開く
+    const blockers = [{ sessionId: 'child-1', title: 'エミュレータを待つ子' }, { sessionId: 'child-2' }];
+    const reason = '委譲した作業か、その完了の知らせを親の会話へ届ける処理が終わっていません';
+    push({ ...base, phase: 'downloaded', target: '1.1.0', blockers });
+    t.ok('Blockers: nothing is listed before an install is refused', !host.querySelector('#updateBlockers'));
+    refuse = new Error(`Error invoking remote method 'pleiad:update': Error: ${reason}`);
+    await source.action('install');
+    await settle();
+    const list = host.querySelector('#updateBlockers');
+    const titles = [...host.querySelectorAll('#updateBlockers .t-blocker')];
+    t.ok('Blockers: a refused install shows the reason and lists the conversations that stop it',
+      row.textContent.includes(reason) && list?.querySelector('ul')?.getAttribute('aria-labelledby') === 'updateBlockersLabel'
+      && host.querySelector('#updateBlockersLabel')?.textContent === translate('settings.updates.blockers') && translate('settings.updates.blockers') !== 'settings.updates.blockers');
+    t.ok('Blockers: each one shows its title, or the default name when it has none',
+      titles.length === 2 && titles[0].textContent === 'エミュレータを待つ子' && titles[1].textContent === translate('settings.updates.blockerUntitled')
+      && translate('settings.updates.blockerUntitled') !== 'settings.updates.blockerUntitled');
+    click(titles[0]);
+    t.ok('Blockers: pressing a title opens that conversation', opened.length === 1 && opened[0] === 'child-1');
+    // ほかの操作の失敗には添えない（前の断りの一覧が、関係のない失敗の下に残らない）
+    refuse = new Error('確認できませんでした');
+    await source.action('check');
+    await settle();
+    t.ok('Blockers: a failure of another action does not list them', row.textContent.includes('確認できませんでした') && !host.querySelector('#updateBlockers'));
   } finally {
     flushSync(() => root.unmount());
     source.dispose();

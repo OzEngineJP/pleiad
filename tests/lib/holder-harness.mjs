@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createHolder } from '../../core/holder/holder.mjs';
 import { HolderClient } from '../../core/holder/client.mjs';
-import { holderPipeName, holderFilePath } from '../../core/holder/protocol.mjs';
+import { holderPipeName, holderFilePath, holderSpoolDir } from '../../core/holder/protocol.mjs';
 
 export const FAKE_CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'holder-fake-child.mjs');
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -30,19 +30,23 @@ export function isAlive(pid) {
 /** 偽の子を起こす spawn の引数 */
 export const fakeChild = (id, mode, ...args) => ({ id, command: process.execPath, args: [FAKE_CHILD, mode, ...args.map(String)], env: process.env, policy: 'none' });
 
-/** 保持役を立てる（実行場所の置き場・データ置き場は一時フォルダー。パイプの名前はそこから決まるので並行しても重ならない） */
-export async function startHolder(options = {}) {
+/**
+ * 保持役を立てる（実行場所の置き場・データ置き場は一時フォルダー。パイプの名前はそこから決まるので並行しても重ならない）。
+ * spool: true なら、記録を逃がすフォルダー（本番と同じ run\holder-….spool）を渡す
+ */
+export async function startHolder({ spool = false, ...options } = {}) {
   const dir = tempDir();
   const dataDir = path.join(dir, 'data');
   const root = path.join(dir, 'runtime');
   const file = holderFilePath(root, dataDir);
   const pipe = holderPipeName(dataDir);
+  const spoolDir = spool ? holderSpoolDir(root, dataDir) : null;
   const logs = [];
-  const holder = createHolder({ pipe, file, appVersion: '9.9.9', log: line => logs.push(line), idleMs: 0, exitGraceMs: 300, ...options });
+  const holder = createHolder({ pipe, file, spoolDir, appVersion: '9.9.9', log: line => logs.push(line), idleMs: 0, exitGraceMs: 300, ...options });
   await holder.listen();
   const clients = new Set();
   return {
-    holder, dir, dataDir, root, file, pipe, logs, secret: holder.secret,
+    holder, dir, dataDir, root, file, pipe, spoolDir, logs, secret: holder.secret,
     /** 握手の済んだクライアント。events に出来事が溜まる */
     async connect(clientOptions = {}) {
       const client = new HolderClient({ pipe, secret: holder.secret, appVersion: '1.0.0', ...clientOptions });

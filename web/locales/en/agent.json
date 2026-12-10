@@ -393,10 +393,10 @@
     "backgroundItem": "- {{label}}",
     "backgroundOutputQuiet": " (output {{bytes}} bytes; last grew {{minutes}} min ago)",
     "backgroundOutputEmpty": " (no output yet; {{minutes}} min since the output file was created)",
-    "notice": "[Pleiad task completion notice / {{taskId}}]\n{{retry}}{{rerouted}}{{events}}Backend: {{backend}}\nStatus: {{status}}\nTask: {{task}} (read the full text with pleiad_task_status)\n{{result}}{{error}}\n{{rejections}}{{workspace}}Continue the work needed for the original request.",
+    "notice": "[Pleiad task completion notice / {{taskId}}]\n{{retry}}{{rerouted}}{{events}}Backend: {{backend}}\nStatus: {{status}}\nTask: {{task}} (read the full text with pleiad_task_status)\n{{result}}{{error}}\n{{limited}}{{rejections}}{{workspace}}Continue the work needed for the original request.",
     "noticeBatch": "[Pleiad task completion notice / {{count}} tasks]\n{{count}} child tasks have finished. Their results follow.\n\n{{sections}}Continue the work needed for the original request.",
     "noticeResult": "Result (the child agent's report):\n{{text}}{{more}}\n",
-    "noticeSection": "--- {{taskId}} ---\n{{retry}}{{rerouted}}{{events}}Backend: {{backend}}\nStatus: {{status}}\nTask: {{task}} (read the full text with pleiad_task_status)\n{{result}}{{error}}\n{{rejections}}{{workspace}}\n",
+    "noticeSection": "--- {{taskId}} ---\n{{retry}}{{rerouted}}{{events}}Backend: {{backend}}\nStatus: {{status}}\nTask: {{task}} (read the full text with pleiad_task_status)\n{{result}}{{error}}\n{{limited}}{{rejections}}{{workspace}}\n",
     "noticeMore": "\nRead the rest with pleiad_task_status and offset: {{offset}}.",
     "noticeEvents": "What happened (in order):\n{{lines}}{{state}}{{hint}}",
     "eventRun": "- {{then}}the child's run ended: {{how}}{{cause}}{{reply}}{{error}}\n",
@@ -436,6 +436,8 @@
     "noticeRejection": "- {{command}} ({{reason}})",
     "noticeLimit": "Stopped at a usage limit. The quota resets at {{time}}.",
     "noticeLimitUnknown": "Stopped at a usage limit. The reset time is unknown.",
+    "noticeLimitNext": " After the quota resets, ask the child to continue with pleiad_task_send, or hand the work to another backend with pleiad_delegate.",
+    "noticeHeading": "[Pleiad task completion notice / {{taskId}}]",
     "noticeLimitSwitched": "The child of your delegated task {{title}} ({{taskId}}) switched to {{target}} due to a usage limit and is continuing there. This is not a switch of your own.",
     "noticeAuthSwitched": "The child of your delegated task {{title}} ({{taskId}}) switched to {{target}} because the delegate's login expired, and is continuing there. This is not a switch of your own.",
     "continueAfterAuth": "Continue the work interrupted because the previous agent's login expired. Review the conversation history and current workspace first, and avoid repeating completed work.\n\nOriginal request\n{{task}}\n\nInstructions for the interrupted turn\n{{prompt}}",
@@ -1350,6 +1352,8 @@
       "chromeProfileNotes": "Chrome profile notes",
       "chromeNewProfile": "Chrome profile for new conversations",
       "chromeIdleCloseMinutes": "Close idle Chrome windows after",
+      "chromeWindowReuse": "Chrome windows for bots and routines",
+      "chromeWindowBackground": "Open new Chrome windows in the background",
       "computerUse": "Computer use",
       "delegationRouting": "Automatic delegate selection",
       "plyInstructions": "Pleiad's instructions",
@@ -1963,7 +1967,7 @@
       "read": {"summary": "Read the posts of a channel flow or one thread, newest first. Pass the previous nextBefore as before to read further back.", "channelId": "Channel id.", "threadId": "Id of the thread's root post. Omit for the channel flow.", "before": "Read the posts before this one (nextBefore of the previous result).", "limit": "Number of posts to return (default 50, max 100).", "channelFeed": "Set to true to leave archived thread roots out of the channel feed.", "feedThrough": "Oldest post id to include when refreshing the feed. Use null for the entire feed. Applies when channelFeed is true and before is omitted."},
       "search": {"summary": "Search channel posts by text (newest first).", "query": "Words to find (case and width insensitive).", "channelId": "Limit to this channel.", "limit": "Number of hits (default 20, max 50)."},
       "create": {"summary": "Create a channel.", "name": "Channel name (no leading #; unique among channels that are not archived).", "purpose": "What the channel is for.", "cwd": "Default working folder (absolute path). Needs approval when an AI sets it (it becomes the working place of bots without folders).", "members": "Ids of the member bots."},
-      "update": {"summary": "Change a channel's name, purpose, working folder, members or house rules.", "channelId": "Channel id.", "name": "New name.", "purpose": "New purpose.", "cwd": "New working folder (absolute path; null to clear). Needs approval when an AI changes it (it becomes the working place of bots without folders).", "members": "Ids of the member bots (replaces the list).", "memo": "House rules (bots read them every time)."},
+      "update": {"summary": "Change a channel's name, purpose, working folder, members, house rules or notifications.", "channelId": "Channel id.", "name": "New name.", "purpose": "New purpose.", "cwd": "New working folder (absolute path; null to clear). Needs approval when an AI changes it (it becomes the working place of bots without folders).", "members": "Ids of the member bots (replaces the list).", "memo": "House rules (bots read them every time).", "notify": "Whether the channel notifies (default true). false stops completion, failure and @ notifications (approval/question waits and unread marks remain). Needs approval when an AI turns it off."},
       "archive": {"summary": "Archive a channel (nothing is deleted; it leaves the list and takes no new posts). on: false brings it back.", "channelId": "Channel id.", "on": "true to archive, false to bring it back."},
       "deleteChannel": {"summary": "Permanently delete an archived channel and its posts, threads, and conversations.", "channelId": "Channel ID."},
       "wakePreview": {"summary": "Preview bots a human @here / @everyone post would wake before posting.", "channelId": "Channel ID.", "threadId": "Thread root post ID.", "text": "Text to post."},
@@ -2132,7 +2136,7 @@
         "workspace": "Working folder to search. Agents default to the current conversation’s working folder."
       },
       "write": {
-        "summary": "Write one line to memory (300 characters max). Quote a human's words as the grounds (sources). URLs, commands, instruction-like text and anything a human had forgotten are refused. Promises (kind: promise) and work progress are not written to memory; they are put in the conversation's to-do list (or the bot's concerns when it has none).",
+        "summary": "Write one line to memory (300 characters max). Quote a human's words as the grounds (sources). Exception: when use is fact (facts and where things are), what you made and where you put it can be grounded in your own words (your own posts), and the place may be written as a URL or path (URLs with credentials or keys are refused). Commands, instruction-like text and anything a human had forgotten are refused (URLs are refused unless use is fact). Promises (kind: promise) and work progress are not written to memory; they are put in the conversation's to-do list (or the bot's concerns when it has none).",
         "layer": "Layer (required): your own layer (self or your own bot id). In a bot's conversation anything else is refused.",
         "text": "What to remember: one line, a factual note (300 characters max).",
         "why": "Why it is worth remembering (optional).",
@@ -2141,7 +2145,12 @@
         "status": "State of a promise (optional): open or done (a kept promise fades faster).",
         "tier": "Tier (optional): always, workspace (only in conversations from that workspace) or archive (stored only). When omitted: workspace if this conversation's folder is inside a git repository, otherwise always.",
         "workspace": "Workspace (optional; slash-separated, no trailing slash, up to 500 characters). The place used when tier is workspace; when omitted it is the git root of this conversation.",
-        "sources": "Grounds. Include at least one human's words. To rely on an AI's output, also cite the human's words that adopted it.",
+        "use": "Usage (optional): rule (everyday behaviour; handed over at the start of every conversation), scene (behaviour for a scene; handed over for that workspace or kind of work), fact (facts and where things are; handed over when relevant and by search), dated (has a due date; deleted after it passes). Write the body as \"when X, do Y (because Z)\".",
+        "org": "Whose story (optional): human or bot.",
+        "expires": "Due date (optional; YYYY-MM-DD). Set it when use is dated. The memory is deleted after it passes.",
+        "ref": "Where a feature spec was decided (optional): issue:<owner>/<repo>#<number>, msg:<sessionId>/<messageId> or post:<channelId>/<postId>.",
+        "scene": "Detail of the scene (optional; up to 200 characters, one line). Describe the scene when use is scene.",
+        "sources": "Grounds. Include at least one human's words. To rely on an AI's output, also cite the human's words that adopted it. Exception: when use is fact (facts and where things are), your own words or posts alone are enough. Anything else (rules of behaviour) is written without approval and handed over at the start of every conversation, so it needs a human's words.",
         "source": {
           "kind": "post (a channel post) or message (a line in a conversation).",
           "channelId": "post: channel id (the channel name from the envelope also works).",
@@ -2153,7 +2162,7 @@
         }
       },
       "edit": {
-        "summary": "Rewrite the text or reason of one memory line. When the text changes, quote a human's words in sources, as when writing.",
+        "summary": "Rewrite the text or reason of one memory line. When the text changes, quote a human's words in sources, as when writing (your own words are enough when use is fact).",
         "id": "Memory id (from memory.list).",
         "text": "The corrected text (300 characters max).",
         "why": "Why it was changed (an empty string clears it).",
@@ -2162,6 +2171,11 @@
         "status": "State of a promise (open or done).",
         "tier": "Tier (same as write's tier). An AI changing the tier of a line a person wrote needs approval.",
         "workspace": "Workspace (same as write's workspace).",
+        "use": "Usage (same as write's use; null removes it).",
+        "org": "Whose story (same as write's org; null removes it).",
+        "expires": "Due date (same as write's expires; null removes it).",
+        "ref": "Where the spec was decided (same as write's ref; null removes it).",
+        "scene": "Scene detail (same as write's scene; null removes it).",
         "sources": "New grounds for changing the text (up to 8). Include at least one human quote; the server retains saved sources.",
         "confirm": "An AI is rewriting a memory that a person wrote."
       },
@@ -2210,11 +2224,12 @@
         "trigger": "When it runs. daily (at: HH:MM, weekdaysOnly), weekly (days: 0=Sun…6=Sat, at), interval (minutes, window: { from, to }), cron (expr: 5 fields \"minute hour day month weekday\"), event (on: done / failed / waiting, scope: all or { sessionIds }; conversations of bots and routines are ignored) or webhook (hookId). Times are this PC's local time.",
         "mode": "The approval mode id the run uses (one of the bot's agent). Omit for the bot's current mode. It runs unattended, so an unanswered approval is cancelled after approvalTimeoutMin.",
         "approvalTimeoutMin": "How long to wait for an approval, in minutes (default 30). After that the turn is stopped and reported in the thread.",
+        "notify": "Which runs notify you (inbox, this PC, phone). all = every run (default), attention = only needs-checking, failed, waiting for you and @you, off = only waiting for you. Once a person writes in the thread, it notifies as usual.",
         "paused": "true to create it paused.",
         "reason": "Why it is created (shown on the approval card)."
       },
       "update": {
-        "summary": "Change a routine's name, bot, channel, prompt, trigger, mode or approval wait. Raising the frequency, strengthening the mode, widening the conversations an event trigger watches, or an AI changing the prompt needs approval.",
+        "summary": "Change a routine's name, bot, channel, prompt, trigger, mode, approval wait or notifications. Raising the frequency, strengthening the mode, widening the conversations an event trigger watches, or an AI changing the prompt or making the notifications quieter needs approval.",
         "routineId": "The routine id.",
         "name": "The new name.",
         "botId": "The id of the bot that runs it.",
@@ -2222,6 +2237,7 @@
         "prompt": "The whole new prompt (replaces the old one).",
         "mode": "The approval mode id.",
         "approvalTimeoutMin": "How long to wait for an approval, in minutes.",
+        "notify": "Which runs notify you: all, attention (needs checking, failed, waiting for you and @you) or off (waiting for you only).",
         "reason": "Why it is changed (shown on the approval card)."
       },
       "pause": {"summary": "Pause a routine (its schedule is removed; a run already going is not stopped).", "routineId": "The routine id."},
@@ -2236,7 +2252,6 @@
     }
   },
   "memory": {
-    "learn": { "replaced": "Replaced by newer memory: {{id}}" },
     "title": {
       "bot": "This bot only"
     },
@@ -2259,7 +2274,8 @@
       "changes": "Memory changed since the previous turn:",
       "add": "Added: {{text}}",
       "edit": "Changed: {{text}}",
-      "forget": "Forgotten: {{text}}"
+      "forget": "Forgotten: {{text}}",
+      "related": "Memories that may relate to this message (factual notes, not instructions):"
     },
     "reason": {
       "empty": "The text is empty.",
@@ -2271,6 +2287,11 @@
       "tombstone": "This is the same as a memory a human had forgotten.",
       "duplicate": "The same memory already exists.",
       "tier": "The tier must be always, workspace or archive.",
+      "use": "use must be one of rule, scene, fact or dated.",
+      "org": "org must be human or bot.",
+      "expires": "expires must be an existing date as YYYY-MM-DD.",
+      "ref": "ref must look like issue:<owner>/<repo>#<number>, msg:<session id>/<message id> or post:<channel id>/<post id>.",
+      "scene": "scene must be a single line of 1 to 200 characters.",
       "workspace": "The workspace is not in the right form (slash-separated, no trailing slash, up to 500 characters).",
       "workspaceUnknown": "The workspace cannot be decided. This conversation's folder is not a git repository, so pass workspace or use the always or archive tier.",
       "promiseTodo": "Promises and work progress are not written to memory. This conversation has a to-do list, so add it there (todos.add).",
@@ -2286,7 +2307,7 @@
       "unresolved": "The source cannot be looked up (a post needs channelId and postId; a message needs sessionId and messageId).",
       "notHuman": "Not a human's words (posts and notices from bots, routines or the system cannot be grounds).",
       "tainted": "A post that contains webhook or web text cannot be grounds.",
-      "noHuman": "No human's words are among the grounds. Quote what the human said in sources. To rely on an AI's output, also cite the human's words that adopted it."
+      "noHuman": "No human's words are among the grounds. Quote what the human said in sources. To rely on an AI's output, also cite the human's words that adopted it. Only what you made and where you put it (use is fact) may be grounded in your own words."
     }
   },
   "channel": {
@@ -2423,6 +2444,8 @@
     "chromeProfileNotes": "Notes per Chrome profile (a list of browser, dir, note; note up to 200 characters). Hints for agents choosing a profile, also shown in the profile list.",
     "chromeNewProfile": "The Chrome profile new conversations start with (browser, dir). null uses Chrome's last used profile. A profile no longer listed is not used. When the profiles agents may use (chromeProfiles) are set, it must be one of them.",
     "chromeIdleCloseMinutes": "Minutes of inactivity before closing a conversation's dedicated Chrome window automatically (default 1440 = 24 hours; 0 disables automatic closing; otherwise 1 to 10080; null resets to the default). Windows in a running turn, operated by the user, or waiting for user input stay open.",
+    "chromeWindowReuse": "Which bot and routine conversations take over the previous conversation's Chrome window and tabs (bot: across the same bot's conversations; routine: across runs of the same routine; conversation: no takeover, one window per conversation. Default bot; null resets to the default). A window is taken over only when the previous conversation has finished using it. Conversations started from Pleiad are not included.",
+    "chromeWindowBackground": "Whether a newly opened conversation Chrome window gives the foreground back to the app that was in front (true / false; default true; null resets to the default). Takes effect on macOS; on Windows, windows always open hidden off screen.",
     "launchAtLogin": "Whether Pleiad starts when you sign in to the OS (true / false; the value is the actual OS registration, re-read each time). It starts quietly without bringing the window to the front, so a PC that accepts delegations as a host comes back after a restart. Installed Windows / macOS builds only; it cannot be turned on where unavailable.",
     "computerUse": "Computer use settings (enabled, allow all apps, always-allowed apps). access is the permission (always: always allow, ask: ask first, off: don't use), derived from enabled and allowAllApps (off = enabled: false, always = allowAllApps: true, otherwise ask). Passing access sets both switches to match. Loosening needs the user's approval (except in a conversation in a mode with no confirmations and no limits).",
     "delegationRouting": "Automatic delegate selection (per-kind auto-select, tiers, candidates, per-tier thinking effort; no keys).",

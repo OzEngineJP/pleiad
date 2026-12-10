@@ -5,6 +5,7 @@ import { fmt } from '../../i18n.mjs';
 import { t } from './history-text';
 import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
+import { Shown } from '../components/Shown';
 
 interface ContextInfo {
   usage?: { usedTokens?: number; windowTokens?: number } | null;
@@ -85,7 +86,7 @@ export function ContextMeterMenu({ amounts, narrow, scheduled, time, disabled, c
   const heading = [amounts && t('compaction.menuTokens', amounts), scheduled && t('compaction.scheduled', { time })]
     .filter(Boolean).join(' · ');
   return <>
-    {narrow && <div className="head wrap" role="presentation" hidden={!heading}>{heading}</div>}
+    {narrow && <Shown className="head wrap" role="presentation" shown={Boolean(heading)}>{heading}</Shown>}
     {narrow && scheduled && <Button className="li meter-cancel" role="menuitem" onClick={cancel}>
       {t('compaction.cancelAt', { time })}</Button>}
     <Button className="li" role="menuitem" id={prefix ? prefix + 'MeterCompact' : 'meterCompact'} disabled={disabled} title={reason} onClick={compact}>{t('compaction.compactNow')}</Button>

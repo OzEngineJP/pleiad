@@ -1,24 +1,36 @@
 import { createPortal, flushSync } from 'react-dom';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
+import { useShownMotion } from '../components/useShownMotion';
 import type { CreateRoot } from './mountContent';
 
 export type BrowserPageState = { loading: boolean; failed: boolean };
 type Options = { bar: HTMLElement; page: HTMLElement; reload: () => void };
+
+function PagePlane({ plane }: { plane: BrowserPageState }) {
+  const loading = useShownMotion<HTMLDivElement>(plane.loading);
+  const failed = useShownMotion<HTMLParagraphElement>(plane.failed);
+  return <>
+    <div className="bu-page-sk" ref={loading} aria-hidden="true"><span className="history-line" /></div>
+    <p className="bu-page-failed" ref={failed} role="alert">{plane.failed && t('pages:errors.read-failed')}</p>
+  </>;
+}
+
+function PageStatus({ pending, plane, page, reload }: { pending: boolean; plane: BrowserPageState; page: HTMLElement; reload: () => void }) {
+  const update = useShownMotion<HTMLButtonElement>(pending);
+  return <>
+    <span role="status">{pending && t('tabs:display.updated')}</span>
+    <Button className="bu-page-update" ref={update} onClick={reload}>{t('tabs:display.update')}</Button>
+    {createPortal(<PagePlane plane={plane} />, page)}
+  </>;
+}
 
 export function mountBrowserPageStatus(createRoot: CreateRoot, { bar, page, reload }: Options) {
   const root = createRoot(bar);
   let pending = false;
   let plane: BrowserPageState = { loading: false, failed: false };
   function render() {
-    flushSync(() => root.render(<>
-      <span role="status">{pending && t('tabs:display.updated')}</span>
-      <Button className="bu-page-update" hidden={!pending} onClick={reload}>{t('tabs:display.update')}</Button>
-      {createPortal(<>
-        <div className="bu-page-sk" hidden={!plane.loading} aria-hidden="true"><span className="history-line" /></div>
-        <p className="bu-page-failed" hidden={!plane.failed} role="alert">{plane.failed && t('pages:errors.read-failed')}</p>
-      </>, page)}
-    </>));
+    flushSync(() => root.render(<PageStatus pending={pending} plane={plane} page={page} reload={reload} />));
   }
   render();
   return {

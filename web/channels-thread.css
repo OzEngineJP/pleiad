@@ -119,7 +119,7 @@
 }
 /* 「編集済み」は進捗を同じ投稿で書き換えるので出さない（作業中・あなた待ちの行は返事の場所に出す） */
 .ch-thread .post[data-author=bot] .post-edited{display:none}
-.ch-thread .post.flash,.ch-feed .post.flash{animation:th-flash 1.2s var(--ease-out)}
+.ch-thread .post.flash,.ch-feed .post.flash{animation:th-flash var(--dur-flash) var(--ease-out)}
 @keyframes th-flash{from{background:var(--surface-sel)}}
 @media (prefers-reduced-motion:reduce){
   .ch-thread .post.flash,.ch-feed .post.flash{animation:none;background:var(--surface-sel)}

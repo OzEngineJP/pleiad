@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { bootEnv } from '../boot-env.mjs';
 import { dataDirFromEnv } from '../paths.cjs';
 import { holderLink } from '../holder/link.mjs';
-import { ADOPT_TURN_MARK, holderSource, replayRecord } from '../adopt.mjs';
+import { ADOPT_TURN_MARK, holderSource, recordIntact, replayRecord } from '../adopt.mjs';
 import { stripSecretsEnv } from '../legacy-names.mjs';
 
 const FAKE_AGENT = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));
@@ -33,7 +33,7 @@ export async function spawnHeld({ sessionId, cwd, start }) {
   const env = stripSecretsEnv({ ...process.env });
   delete env.ELECTRON_RUN_AS_NODE;
   client.spawn({ id, command: process.execPath, args: [FAKE_AGENT], cwd: cwd || undefined, env, policy: 'none', keepMs: 10 * 60_000 });
-  client.mark(id, ADOPT_TURN_MARK);
+  client.mark(id, ADOPT_TURN_MARK, 1);
   source.write(lineOf({ type: 'start', sessionId, cwd, ...start }));
   return source;
 }
@@ -93,9 +93,10 @@ export async function driveHeld({ source, record, emit, askPermission, signal, c
     if (Number(process.env.PLEIAD_FAKE_STEER_CONFIRM_MS) > 0) control.steerConfirms = true;
     control.onReady?.();
   }
-  // 札を保持役の子に置く口（サーバーの touchCard が札の中身が変わるたびに呼ぶ）。最初の 1 回は今置く（落ちたときの付け直しの元）
+  // 札を保持役の子に置く口（サーバーの touchCard が札の中身が変わるたびに呼ぶ）。最初の 1 回は今置く（落ちたときの付け直しの元）。
+  // intact は付け直しに要る記録が欠けていないか（claude.mjs の bindHolder と同じ）
   if (control && source.client) {
-    control.holder = { label: card => source.client.label(source.id, card) };
+    control.holder = { label: card => source.client.label(source.id, card), intact: () => recordIntact(source.client, source.id, mark) };
     control.touch?.();
   }
 

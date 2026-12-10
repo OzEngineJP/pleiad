@@ -203,13 +203,13 @@ async function body(t, setupBrowserEntry) {
   const order = ['id="todoEntry"', 'id="tocEntry"', 'id="browserEntry"'].map((id) => header.indexOf(id));
   assert(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'ToDo・目次・右の欄のボタンの順');
   for (const id of ['todoEntry', 'tocEntry', 'browserEntry']) assert.match(header, new RegExp(`id="${id}"[^>]*className=.*'?(?:btn btn-icon)`), `${id} は 30px のアイコンボタン`);
-  assert.match(header, /id="tocEntry"[^>]*hidden=\{toc\.hidden\} aria-controls="filePreview"\s+aria-expanded=\{toc\.expanded\} aria-keyshortcuts="Control\+F"/, '目次は発言がある会話でだけ出し、開閉の ARIA と Ctrl+F を持つ');
+  assert.match(header, /id="tocEntry"[^>]*shown=\{!toc\.hidden\}[^>]*aria-controls="filePreview"\s+aria-expanded=\{toc\.expanded\} aria-keyshortcuts="Control\+F"/, '目次は発言がある会話でだけ出し、開閉の ARIA と Ctrl+F を持つ');
   // 目次は履歴の移動（web/history/navigation.mjs）、通話の置き場所は通話の入口（web/composer/chat-voice.mjs）が受け持つ
   const navigation = fs.readFileSync(new URL('../../web/history/navigation.mjs', import.meta.url), 'utf8');
   const chatVoice = fs.readFileSync(new URL('../../web/composer/chat-voice.mjs', import.meta.url), 'utf8');
   assert.match(navigation, /createConversationToc\(\{[^}]*button: \$\('tocEntry'\)/, '目次のボタンを目次につなぐ');
   assert.match(chatVoice, /headerBefore: (?:ports\.)?\$\('todoEntry'\)/, '通話のボタンは ToDo の前（通話・ToDo・目次・右の欄の順）');
-  assert.match(header, /id="browserEntry"[^>]*hidden=\{browser\.hidden\}/, 'ブラウザーは使える画面でだけ出す');
+  assert.match(header, /id="browserEntry"[^>]*shown=\{!browser\.hidden\}/, 'ブラウザーは使える画面でだけ出す');
   assert.doesNotMatch(header, /id="chromeEntry"/, '頭の行のブラウザー入口は地球の一つ');
   assert.match(header, /id="browserEntry"[^>]*aria-controls="filePreview"\s+aria-expanded=\{browser\.expanded\}/, '開閉の ARIA を揃える');
   const css = fs.readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');

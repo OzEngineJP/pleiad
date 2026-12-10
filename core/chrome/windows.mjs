@@ -77,8 +77,9 @@ async function waitFor(check, totalMs, pollMs) {
  * @param [deps.profileUsed]  (会話の id, { browser, dir }) 選んでいない会話の最初の窓を開いたプロフィール（会話に覚えさせる）
  * @param [deps.profileAllowed] ('chrome:<フォルダー名>' | null) → 使ってよいプロフィールか（設定の chromeProfiles。null に false を返すのは範囲を絞っているとき）。
  *                             絞っているときは、範囲の中と分かるプロフィールでしか窓を開かない（プロフィールの分からない createTarget の窓に落とさない）
+ * @param [deps.background]   () → 裏で開くか（設定の chromeWindowBackground）。隠す層の無い OS（macOS）で、新しい窓が取った前面を開く前の前面へ返す
  */
-export function createChromeWindows({ os, locate, log = () => {}, random = () => crypto.randomBytes(8).toString('hex'), timing = {}, profileFor = () => null, profileUsed = () => {}, profileAllowed = () => true }) {
+export function createChromeWindows({ os, locate, log = () => {}, random = () => crypto.randomBytes(8).toString('hex'), timing = {}, profileFor = () => null, profileUsed = () => {}, profileAllowed = () => true, background = () => true }) {
   const time = { ...DEFAULT_TIMING, ...timing };
   // 確かめ専用の User Data（PLEIAD_CHROME_USER_DATA）。人がプロフィールを開こうとしたときに開く見える窓にも同じ値を渡し、
   // 利用者の既定の Chrome に窓を開かない
@@ -129,6 +130,14 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
     if (!concealed) log('chrome-windows: conceal failed');
     if (before && await os.yieldForeground(ref, { to: before })) log('chrome-windows: gave the foreground back');
     return concealed;
+  }
+
+  /** 裏で開く（設定）: 隠す層の無い OS で、新しい窓が前面を取っていたら開く前の前面（before）へ返す。隠す OS では hide が返す */
+  async function giveBack(ref, before, features) {
+    if (features.conceal || !ref || !before) return;
+    let wanted = true;
+    try { wanted = background() !== false; } catch { wanted = true; }
+    if (wanted && await os.yieldForeground(ref, { to: before }).catch(() => false)) log('chrome-windows: gave the foreground back');
   }
 
   /** 題に nonce を持つタブ（開いた窓の最初のタブ）。上りの全タブの URL は、ここで比べて捨てる */
@@ -323,6 +332,7 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
       }
       // 隠す層の無い OS（macOS）: 窓は見えたまま使う。引き継ぎ（control.mjs）で前に出せるように、題の nonce で窓だけ覚える
       if (!features.conceal && features.raise) ref = await waitFor(() => os.findWindowByNonce(nonce), time.hwndWaitMs, time.hwndPollMs);
+      await giveBack(ref, before, features);
       // 大きさを決める。最大化のまま開いた窓（前回の最大化がプロフィールに残っている chrome.exe の最初の窓）には、先に通常へ戻してから大きさを送る（normalize）。
       // 通常に戻った窓は Chrome が保存していた画面の中の位置へ動くので、隠し直してから印（token）を作る。Chrome が後から動かした分は、層の見張りが隠し直す
       await normalize(cdp, windowId);
@@ -356,6 +366,7 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
       await closeOpened(cdp, ref, targetId);
       throw error;
     }
+    await giveBack(ref, before, features);   // Chrome が遅れて前に出たとき（chrome の起動の後の activate）。前面がこの窓でなければ何もしない
     return { targetId, windowId };
   }
 
@@ -463,6 +474,30 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
       if (!record) return;
       entry.windows.delete(windowId);
       if (record.ref) os.release(record.ref).catch(() => {});
+      changed();
+    },
+
+    /**
+     * 窓をほかの会話が引き継げるか（中継の takeOver。同じボット・ルーティンの次の会話）: 窓があり、引き継ぎ中（見える形）でなく、
+     * 受ける会話のプロフィール（選んだもの・新しい会話の既定）があれば、窓が全部そのプロフィール
+     */
+    canHandOver(from, to) {
+      const source = entries.get(from);
+      if (!source?.windows.size || source.revealed) return false;
+      const want = wantedProfile(to);
+      return !want || [...source.windows.values()].every(record => record.profile === want);
+    },
+
+    /** 窓の記録を、まだ窓の無い会話へ移す（窓の持ち主は 1 つの会話）。受ける会話がプロフィールを選んでいなければ、窓のプロフィールを覚えさせる */
+    handOver(from, to) {
+      const source = entries.get(from);
+      if (!source?.windows.size || from === to) return;
+      const target = entryOf(to);
+      for (const [windowId, record] of source.windows) target.windows.set(windowId, record);
+      source.windows.clear();
+      const dir = [...target.windows.values()].find(record => record.role === 'main' && record.profile)?.profile
+        ?? [...target.windows.values()].find(record => record.profile)?.profile ?? null;
+      if (dir && !wantedProfile(to)) { try { profileUsed(to, { browser: 'chrome', dir }); } catch { /* 覚えられなくても窓は使える */ } }
       changed();
     },
 

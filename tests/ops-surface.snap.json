@@ -1621,7 +1621,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "82d73789eaf1"
+      "input": "a72856f9dce0"
     },
     {
       "id": "channels.wake",
@@ -3566,7 +3566,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "00a83b4af01c"
+      "input": "4571cc31f56a"
     },
     {
       "id": "memory.forget",
@@ -3763,7 +3763,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "0535211dc94f"
+      "input": "406f91a5af42"
     },
     {
       "id": "notifications.count",
@@ -4092,7 +4092,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "29ce6382d1e4"
+      "input": "c3fe04bb0f37"
     },
     {
       "id": "routines.delete",
@@ -4265,7 +4265,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "fea14d9d33fa"
+      "input": "7596e579e00f"
     },
     {
       "id": "secrets.answerRequest",
@@ -6212,6 +6212,24 @@
       ]
     },
     {
+      "key": "chromeWindowBackground",
+      "risk": "write",
+      "riskOf": false,
+      "writable": true,
+      "prefKeys": [
+        "chromeWindowBackground"
+      ]
+    },
+    {
+      "key": "chromeWindowReuse",
+      "risk": "write",
+      "riskOf": false,
+      "writable": true,
+      "prefKeys": [
+        "chromeWindowReuse"
+      ]
+    },
+    {
       "key": "claudeAccount",
       "risk": "human-only",
       "riskOf": false,
@@ -6523,6 +6541,20 @@
       "agent-bound-ask": "write=allow guarded=ask",
       "agent-bound-never-full": "write=allow guarded=allow",
       "agent-bound-readonly": "write=deny:READ_ONLY_MODE guarded=deny:READ_ONLY_MODE"
+    },
+    "chromeWindowBackground": {
+      "human": "write=allow",
+      "agent-unbound": "write=allow",
+      "agent-bound-ask": "write=allow",
+      "agent-bound-never-full": "write=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
+    },
+    "chromeWindowReuse": {
+      "human": "write=allow",
+      "agent-unbound": "write=allow",
+      "agent-bound-ask": "write=allow",
+      "agent-bound-never-full": "write=allow",
+      "agent-bound-readonly": "write=deny:READ_ONLY_MODE"
     },
     "claudeAccount": {
       "human": "human-only=allow",

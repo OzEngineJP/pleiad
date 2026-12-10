@@ -12,6 +12,7 @@ type Site = { origin: string; agent?: string; profile?: string; mode?: 'always' 
 type Prefs = {
   confirmExternalLoads?: boolean; confirmAgentSites?: boolean;
   chromeIdleCloseMinutes?: number;
+  chromeWindowReuse?: WindowReuse; chromeWindowBackground?: boolean;
   externalSitePermissions?: Site[]; agentSitePermissions?: Site[];
   chromeNewProfile?: ProfileRef; chromeProfileNotes?: (ProfileRef & { note: string })[];
 };
@@ -19,6 +20,11 @@ type ChromeState = { state: string; reason?: string; enableReason?: string; prod
 type Snapshot = { prefs: Prefs; chromeCapability: boolean | 'available' | 'unsupported' | null; chromeWaiting: readonly string[]; hostRevision?: number };
 type ChromeAction = 'chromeConnect' | 'chromeDisconnect' | 'chromeEnable' | 'chromeConsent' | 'chromeRaiseDialog';
 type PermissionKey = 'externalSitePermissions' | 'agentSitePermissions';
+// 会話の Chrome の窓の使い回し（core/chrome/window-reuse.mjs と同じ値・既定）
+type WindowReuse = 'conversation' | 'routine' | 'bot';
+const WINDOW_REUSE: readonly WindowReuse[] = ['bot', 'routine', 'conversation'];
+const DEFAULT_WINDOW_REUSE: WindowReuse = 'bot';
+const normalizeWindowReuse = (value?: string): WindowReuse => WINDOW_REUSE.find(v => v === value) ?? DEFAULT_WINDOW_REUSE;
 const chromeAddress = 'chrome://inspect/#remote-debugging';
 const DEFAULT_IDLE_MINUTES = 1440;
 const PRESET_IDLE_MINUTES = [5, 15, 30, 60, 180, 360, 720, 1440, 0] as const;
@@ -65,9 +71,11 @@ function Switch({ label, checked, onChange }: { label: string; checked: boolean;
   </label>;
 }
 
-function ChromeConnection({ chrome, idleCloseMinutes, waiting, saveIdleClose, command, t }: {
+function ChromeConnection({ chrome, idleCloseMinutes, waiting, saveIdleClose, windowReuse, windowBackground, saveReuse, saveBackground, command, t }: {
   chrome: ChromeState; idleCloseMinutes: number; waiting: readonly string[];
   saveIdleClose: (minutes: number) => void;
+  windowReuse: WindowReuse; windowBackground: boolean;
+  saveReuse: (value: WindowReuse) => void; saveBackground: (value: boolean) => void;
   command: BrowserSettingsOptions['source']['command']; t: Translate;
 }) {
   const [error, setError] = useState('');
@@ -163,6 +171,15 @@ function ChromeConnection({ chrome, idleCloseMinutes, waiting, saveIdleClose, co
         </Select>
       </label>
       <p className="browser-setting-note browser-idle-close-note">{t('settings.browser.agentBrowser.idleClose.note')}</p>
+      <label className="browser-setting"><span>{t(k + 'windowReuse.label')}</span>
+        <Select className="browser-window-reuse-select" aria-label={t(k + 'windowReuse.label')}
+          value={windowReuse} onChange={event => saveReuse(normalizeWindowReuse(event.currentTarget.value))}>
+          {WINDOW_REUSE.map(value => <option key={value} value={value}>{t(k + 'windowReuse.' + value)}</option>)}
+        </Select>
+      </label>
+      <p className="browser-setting-note">{t(k + 'windowReuse.note')}</p>
+      <Switch label={t(k + 'windowBackground.label')} checked={windowBackground} onChange={saveBackground} />
+      <p className="browser-setting-note">{t(k + 'windowBackground.note')}</p>
     </>}
     <p className="browser-setting-note browser-chrome-error" role="status">{error}</p>
   </section>;
@@ -304,6 +321,8 @@ export function BrowserSettings({ available, source, getAgentLabel, focusConfirm
     </section>
     {available && chromeCapability && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting}
       idleCloseMinutes={normalizeIdleMinutes(prefs.chromeIdleCloseMinutes)} saveIdleClose={value => save('chromeIdleCloseMinutes', value)}
+      windowReuse={normalizeWindowReuse(prefs.chromeWindowReuse)} windowBackground={prefs.chromeWindowBackground !== false}
+      saveReuse={value => save('chromeWindowReuse', value)} saveBackground={value => save('chromeWindowBackground', value)}
       command={source.command} t={t} />}
     {showProfiles && <section className="browser-confirm-settings browser-profile-setting">
       <h3 ref={profilesRef} tabIndex={-1}>{t(pk + 'title')}</h3><p className="browser-setting-note">{t(pk + 'description')}</p>

@@ -1,4 +1,5 @@
 import { Button } from '../components/Button';
+import { useShownMotion } from '../components/useShownMotion';
 
 export type ChromeProfilePillProps = {
   profile: { label: string; note: string; title: string; accessibleLabel: string; busy: string | null; open: boolean } | null;
@@ -6,6 +7,7 @@ export type ChromeProfilePillProps = {
 };
 
 export function ChromeProfilePill({ profile, onOpen }: ChromeProfilePillProps) {
+  const noteRef = useShownMotion<HTMLSpanElement>(Boolean(profile?.note));
   if (!profile) return null;
   const { label, note, title, accessibleLabel, busy, open } = profile;
   return <Button className="btn cp-profile-btn pf" aria-haspopup="menu" aria-expanded={open}
@@ -18,7 +20,7 @@ export function ChromeProfilePill({ profile, onOpen }: ChromeProfilePillProps) {
       </svg>
     </span>
     <span className="cp-profile-text t">
-      <span className="cp-profile-name">{label}</span><span className="cp-profile-note weak" hidden={!note}>{note}</span>
+      <span className="cp-profile-name">{label}</span><span ref={noteRef} className="cp-profile-note weak">{note}</span>
     </span>
     <span className="cp-profile-chev-wrap">
       <svg className="i chev cp-profile-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>

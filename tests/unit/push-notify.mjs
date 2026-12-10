@@ -126,6 +126,7 @@ export default async function (t) {
   ];
   const sent = [];
   const sentAt = [];
+  const logs = [];
   let nowMs = 2_000_000;
   const pres = createPresence({ now: () => nowMs });
   let online = true;
@@ -134,6 +135,7 @@ export default async function (t) {
     send: (id, b, ttl) => { if (!online) return false; sent.push({ id, ttl, notice: openNotice(keys[id], { hostId: HOST, deviceId: id }, b) }); return true; },
     host: () => ({ hostId: HOST, hostName: 'main-pc' }),
     onSent: (id, at) => sentAt.push([id, at]),
+    log: line => logs.push(line),
   });
   const reset = () => { sent.length = 0; sentAt.length = 0; };
 
@@ -187,6 +189,11 @@ export default async function (t) {
   t.ok('PC がその会話を見ていれば承認も送らない', sent.length === 0);
   notifier.finished({ sessionId: 's5', outcome: 'ok', completedAt: nowMs, startedAt: nowMs - 100_000, title: '見ている' });
   t.ok('見ている会話の完了も送らない', sent.length === 0);
+  t.ok('送った・送らなかった（理由: 30 秒未満・古すぎる・見ている間など）を端末ごとに 1 行ずつ残す。題は書かない',
+    ['push done: sent device dPhone session s2', 'push done: skipped (kind-off) device dTablet session s2',
+      'push done: skipped (short) device dPhone session s3', 'push done: skipped (stale) device dPhone session s3',
+      'push done: skipped (viewing) device dPhone session s5'].every(line => logs.includes(line))
+    && !logs.some(line => ['完了した会話', '短い', '古い', '見ている'].some(title => line.includes(title))), logs);
 
   // 設定の変更・ホスト側の停止
   targets[0].muted = true;

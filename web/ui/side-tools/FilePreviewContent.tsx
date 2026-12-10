@@ -3,6 +3,7 @@ import type { markdownContent, parseTable } from '../../file-preview-content.mjs
 import { ToolIcon } from './ToolIcon';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
+import { useShownMotion } from '../components/useShownMotion';
 import { untranslated, type SideToolsTranslation } from './translations';
 
 type DirectoryItem = { kind: string; name: string; path: string; size: number };
@@ -95,6 +96,7 @@ function RenderedDocument({ file, render, renderMarkdown, loadAsset, onNote, onD
   const host = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  useShownMotion<HTMLDivElement>(status === 'ready', { ref: host });
   useEffect(() => {
     const element = host.current;
     if (!element) return;
@@ -119,7 +121,7 @@ function RenderedDocument({ file, render, renderMarkdown, loadAsset, onNote, onD
     return () => { lifetime.abort(); if (content) content.remove(); };
   }, [file, loadAsset, onNote, onDocumentRead, render, renderMarkdown]);
   return <>
-    <div ref={host} hidden={status !== 'ready'}>
+    <div ref={host}>
       {renderMarkdown && <div><article className="body file-preview-document" ref={article} /></div>}
     </div>
     {status === 'loading' && <DelayedWait label={t('filePreview.loading')}>{t('filePreview.loading')}</DelayedWait>}

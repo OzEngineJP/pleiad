@@ -13,6 +13,12 @@ import { resolveClientLocale } from '../../i18n.mjs';
 /** @typedef {ReturnType<typeof computerUsePrefs>} ComputerPrefs */
 
 /**
+ * 設定 › 通話の状態を待つ上限（ミリ秒）。中継越しで返事が来ないまま空のページにせず、
+ * 読めなかったことと「再試行」を出す（web/ui/frame/settings/VoiceSettings.tsx）
+ */
+const VOICE_READ_TIMEOUT_MS = 15_000;
+
+/**
  * @param {{
  * transport: Transport,
  * connection: ReturnType<typeof import('./settings-connection.mjs').createSettingsConnection>,
@@ -68,7 +74,8 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
     const status = await request('setRemoteResident', patch);
     if (revision === residentVersion && status?.resident) shared.setState({ resident: status.resident });
   }
-  const invoke = (op, args = {}) => request('invoke', { op, args });
+  /** @param {string} op @param {Record<string, unknown>} [args] @param {{ timeoutMs?: number }} [options] */
+  const invoke = (op, args = {}, options) => request('invoke', { op, args }, options);
   const keys = {
     listKeys: () => apiKeyList(request),
     loginPlus: connection.operations.plusLogin,
@@ -144,7 +151,7 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
     },
     voice: {
       ...keys, unavailable: voiceUnavailable,
-      read: () => invoke('voice.status'),
+      read: () => invoke('voice.status', {}, { timeoutMs: VOICE_READ_TIMEOUT_MS }),
       /** @param {Record<string, string | number | boolean | null>} value */
       save: value => invoke('settings.set', { key: 'voice', value }),
     },

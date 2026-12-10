@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { authOutOf, learnEnabledOf } from '../../../memory-model.mjs';
 import { botIcon } from '../../../channels/bot-icon.mjs';
 import { Button } from '../../components/Button';
+import { useShownMotion } from '../../components/useShownMotion';
 import type { createMemoryPageOperations } from '../../data/memory-page-settings.mjs';
 import type { Translate } from '../types';
 
@@ -123,6 +124,11 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   const failed = learnEnabledOf(status, prefs) && !status?.running
     && (status === null || status?.failure || status?.halted || authOut);
   const showDirectory = directory.bots.length > 0;
+  const heading = useShownMotion<HTMLHeadingElement>(Boolean(enabled) || showDirectory);
+  const options = useShownMotion<HTMLDivElement>(Boolean(enabled));
+  const organizeStatus = useShownMotion<HTMLDivElement>(Boolean(failed), { kind: 'fast' });
+  const organizeActions = useShownMotion<HTMLDivElement>(Boolean(failed), { kind: 'fast' });
+  const botDirectory = useShownMotion<HTMLDivElement>(showDirectory);
 
   useEffect(() => {
     let mounted = true;
@@ -177,11 +183,11 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
         finally { setEnabledSaving(false); }
       }} />
     <p className="mp-note" id="botEnableSaved" role="status">{enabledError && t('settings.memory.act.saveFailed')}</p>
-    <h3 id="memoryHeading" hidden={!enabled && !showDirectory}>{t('settings.memory.title')}</h3>
-    <div id="memoryOptions" className="mp-feature" hidden={!enabled}>
+    <h3 id="memoryHeading" ref={heading}>{t('settings.memory.title')}</h3>
+    <div id="memoryOptions" className="mp-feature" ref={options}>
       <p className="mp-note" id="memoryMovedToBots">{t('settings.memory.movedToBots')}</p>
-      <div className="mem-status" role="status" hidden={!failed}>{failed && t('settings.memory.status.organizeFailed')}</div>
-      <div className="mem-actions" hidden={!failed}>
+      <div className="mem-status" role="status" ref={organizeStatus}>{failed && t('settings.memory.status.organizeFailed')}</div>
+      <div className="mem-actions" ref={organizeActions}>
         <Button className="btn" disabled={saving} onClick={async () => {
           setSaving(true);
           setFeedback('');
@@ -197,7 +203,7 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
       interrupted={status?.failure || status?.halted || status?.lastResult?.stopped === 'halted'
         ? 'settings.memory.status.organizeFailed'
         : status?.lastResult?.stopped === 'off' ? 'settings.memory.changes.stoppedOff' : ''} />
-    <div className="mem-bots" hidden={!showDirectory}>
+    <div className="mem-bots" ref={botDirectory}>
       <span>{t('settings.memory.bots')}</span>
       <span className="mem-bot-list">
         {directory.bots.map((bot: { id: string; name: string }) => <Button className="mem-bot" key={bot.id} onClick={() => source.openBot(bot.id)}>

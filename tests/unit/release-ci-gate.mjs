@@ -460,12 +460,15 @@ export default async function (t) {
   // ===== test.yml・evaluation-release.yml との突き合わせ =====
   {
     const testYml = parse(await fs.readFile(path.join(ROOT, WORKFLOW_PATH), 'utf8'));
-    const onPush = job => job.if == null || job.if === "github.event_name != 'schedule'";
+    const PUSH_ONLY_IF = "github.event_name != 'schedule' && github.event_name != 'pull_request'";
+    const PR_ONLY_IF = "github.event_name == 'pull_request'";
+    const onPush = job => job.if == null || job.if === "github.event_name != 'schedule'" || job.if === PUSH_ONLY_IF;
     const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
-    const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf', '47 21 * * *']]);
+    // 毎晩の画面計測は、直前版の決定・3 つの shard の測定・判定の 3 つのジョブが同じ cron で走る
+    const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf-reference', '47 21 * * *'], ['ui-perf-measure', '47 21 * * *'], ['ui-perf', '47 21 * * *']]);
     const unknown = Object.entries(testYml.jobs).filter(([id, job]) => {
       const cron = schedules.get(id);
-      return cron ? job.if !== scheduledOrManual(cron) : !onPush(job);
+      return cron ? job.if !== scheduledOrManual(cron) : !onPush(job) && job.if !== PR_ONLY_IF;
     }).map(([id]) => id);
     t.ok('test.yml の各ジョブの if は、push で走るかを判定できる形', unknown.length === 0, unknown.join(', '));
     const ledger = testYml.jobs['decision-ledger'];
@@ -476,7 +479,38 @@ export default async function (t) {
       testJobs.every(([, job]) => job.needs === 'decision-ledger' || job.needs?.includes('decision-ledger')),
     JSON.stringify(testJobs.map(([id, job]) => [id, job.needs])));
     const triggers = testYml.on.schedule.map(entry => entry.cron).sort();
-    t.ok('週次の鍵束検査と毎晩の画面計測は別々に起動する', JSON.stringify(triggers) === JSON.stringify([...schedules.values()].sort()), triggers.join(' | '));
+    t.ok('週次の鍵束検査と毎晩の画面計測は別々に起動する', JSON.stringify(triggers) === JSON.stringify([...new Set(schedules.values())].sort()), triggers.join(' | '));
+    // 毎晩の画面計測（compare:web）は、block を 3 つの shard に分けて測り、そろってから 1 本と同じ判定をする。直前版は 1 回だけ決めて全部に渡す。
+    // 直前版を探す ui-perf-reference は、判定のジョブの名前（ui-perf）が通った定期実行を探す
+    {
+      const reference = testYml.jobs['ui-perf-reference'];
+      const measure = testYml.jobs['ui-perf-measure'];
+      const judge = testYml.jobs['ui-perf'];
+      const perfRun = job => job?.steps?.find(s => /node scripts\/compare-react-perf\.mjs/.test(s.run ?? ''));
+      const shardRun = perfRun(measure);
+      const judgeRun = perfRun(judge);
+      const download = judge?.steps?.find(s => String(s.uses ?? '').startsWith('actions/download-artifact'));
+      const upload = measure?.steps?.find(s => String(s.uses ?? '').startsWith('actions/upload-artifact'));
+      const lookup = reference?.steps?.find(s => s.id === 'perf-reference')?.run ?? '';
+      t.ok('毎晩の画面計測は 3 つの shard（1/3・2/3・3/3）で測り、名前に matrix の式を入れない（push で飛ばしたときの名前を SKIPPED_ON_PUSH と照らせる）',
+        JSON.stringify(measure?.strategy?.matrix?.shard) === JSON.stringify(['1/3', '2/3', '3/3']) && measure.name === 'ui-perf-measure'
+        && shardRun?.run === 'node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --shard ${{ matrix.shard }}' && shardRun.env?.PERF_REFERENCE === '${{ needs.ui-perf-reference.outputs.sha }}'
+        && upload?.if === 'always()' && upload.with?.name === 'react-ui-shard-${{ strategy.job-index }}', JSON.stringify([measure?.strategy, measure?.name, shardRun, upload]));
+      t.ok('毎晩の画面計測の判定は、3 つの shard と同じ直前版で、集めた測定だけを読んで判定する',
+        JSON.stringify(judge?.needs) === JSON.stringify(['decision-ledger', 'ui-perf-reference', 'ui-perf-measure']) && JSON.stringify(measure?.needs) === JSON.stringify(['decision-ledger', 'ui-perf-reference'])
+        && judgeRun?.run === 'node scripts/compare-react-perf.mjs "$PERF_REFERENCE" --judge' && judgeRun.env?.PERF_REFERENCE === '${{ needs.ui-perf-reference.outputs.sha }}'
+        && download?.with?.pattern === 'react-ui-shard-*' && download.with['merge-multiple'] === true && download.with.path === 'temporary/react-perf/comparison'
+        && judge.steps.indexOf(download) < judge.steps.indexOf(judgeRun), JSON.stringify([judge?.needs, judgeRun, download]));
+      // 長い返事の重さ（perf:stream-reply）は分ける前と同じく ui-perf の中で、判定が落ちても走る。ui-perf の成功は両方が通ったこと
+      const stream = judge?.steps?.find(s => s.run === 'npm run perf:stream-reply');
+      const setup = judge?.steps?.filter(s => s.run === 'npm ci' || /playwright-core\/cli\.js install/.test(s.run ?? '')) ?? [];
+      t.ok('長い返事の重さの検査は判定のジョブの中で、判定の後に always() で走る（画面を組むので npm ci と Chromium を入れる）',
+        stream?.if === 'always()' && judge.steps.indexOf(judgeRun) < judge.steps.indexOf(stream) && setup.length === 2
+        && setup.every(s => judge.steps.indexOf(s) < judge.steps.indexOf(stream)), JSON.stringify([stream, setup]));
+      t.ok('直前版は、判定のジョブ（ui-perf）が通った定期実行から 1 回だけ決める', reference?.outputs?.sha === '${{ steps.perf-reference.outputs.sha }}'
+        && lookup.includes('select(.name == "ui-perf" and .conclusion == "success")') && (judge?.name ?? 'ui-perf') === 'ui-perf'
+        && JSON.stringify(reference.permissions) === JSON.stringify({ actions: 'read' }), lookup);
+    }
     // ci-gate が必須とするのは test-summary 1 つ。test-summary は push で回るほかのジョブ全部を needs に持ち、全部 success のときだけ走る（if なし）。
     // shard や matrix を変えても ci-gate は変えずに済み、ジョブを足して needs に入れ忘れたときはここで落ちる
     const summary = testYml.jobs['test-summary'];
@@ -488,7 +522,12 @@ export default async function (t) {
     for (const m of testYml.jobs.test.strategy.matrix.include) groups.set(`${m.os} / node ${m.node}`, [...(groups.get(`${m.os} / node ${m.node}`) ?? []), m]);
     const broken = [...groups].filter(([, ms]) => ms.some(m => m.shards !== ms.length) || JSON.stringify(ms.map(m => m.shard).sort((a, b) => a - b)) !== JSON.stringify(ms.map((_, i) => i + 1))).map(([k]) => k);
     t.ok('test の shard は (os, node) ごとに 1..shards が揃い、重ならない', groups.size > 0 && broken.length === 0, broken.join(', ') || [...groups.keys()].join(' | '));
-    t.ok('test.yml は main の push で走る', testYml.on.push.branches.includes('main'));
+    t.ok('test.yml は main と integ/stage2 の push で走る', JSON.stringify(testYml.on.push.branches) === JSON.stringify(['main', 'integ/stage2']), JSON.stringify(testYml.on.push.branches));
+    const prTest = testYml.jobs['test-pr'];
+    const prSteps = prTest?.steps.map(s => s.run).filter(Boolean) ?? [];
+    t.ok('PR の test-pr は PR だけで走る ubuntu の 1/6 shard 1 本で、名前を固定する', prTest?.if === PR_ONLY_IF && prTest?.name === 'test-pr' && prTest?.['runs-on'] === 'ubuntu-latest' && !prTest?.strategy
+      && prSteps.some(r => /^node tests\/run\.mjs --jobs 2 --retry-failed 1 --shard 1\/6 --timings /.test(r)), JSON.stringify([prTest?.if, prTest?.name, prTest?.['runs-on'], prTest?.strategy, prSteps]));
+    t.ok('PR では全部の test shard・safe-storage・Windows の移行検査を走らせない（push と手動だけ）', ['test', 'safe-storage', 'windows-revert', 'windows-forward'].every(id => testYml.jobs[id]?.if === PUSH_ONLY_IF), JSON.stringify(['test', 'safe-storage', 'windows-revert', 'windows-forward'].map(id => [id, testYml.jobs[id]?.if])));
     // α（統合ブランチの commit）は main の push の run を持たないので、α のタグ（alpha-v…）の push でも同じ試験を回し、ci-gate がその run を使い回す。β・正式版のタグでは回さない（main の run を使う）
     t.ok('test.yml は α のタグ（alpha-v…）の push でも走る。v のタグ（β・正式版）では走らない', JSON.stringify(testYml.on.push.tags) === JSON.stringify(['alpha-v[0-9]*']), JSON.stringify(testYml.on.push));
     const mainGuard = ledger?.steps.find(step => /release-main-guard\.mjs/.test(step.run ?? ''));
@@ -511,13 +550,16 @@ export default async function (t) {
     t.ok('照合のジョブのトークンは github.token（秘密を渡さない）', JSON.stringify(gate.steps).includes('${{ github.token }}') && !JSON.stringify(gate).includes('secrets.'));
     const ACTOR_IF = "(github.actor == github.repository_owner || contains(fromJSON(vars.PLY_RELEASE_ACTORS || '[]'), github.actor)) && (github.event_name == 'push' || github.ref == 'refs/heads/main')";
     // ビルドの windows と mac（CPU ごと。PLY_MAC_RELEASE が on のときだけ）は照合を待たずに並んで走る（署名・公証を CI の結果と重ねる）。
-    // 公開してよいかは publish が全部を待って決める: 照合が success、reuse でなければ release-tests が success、windows が success、mac・mac-smoke が success か skipped。
+    // 公開してよいかは publish が全部を待って決める: 照合が success、reuse でなければ release-tests と速さの比べの判定（release-ui-perf）が success、windows が success、mac・mac-smoke が success か skipped。
     // mac・mac-smoke は skipped でも publish が走れる形に包むので、ほかが通ったことは publish が自分で確かめる
     const mac = rel.jobs.mac;
     const macSmoke = rel.jobs['mac-smoke'];
     const releaseTests = rel.jobs['release-tests'];
+    const uiPerf = rel.jobs['release-ui-perf'];
     const sourceJob = rel.jobs.source;
-    const PUBLISH_IF = `\${{ !cancelled() && needs.source.result == 'success' && needs.ci-gate.result == 'success' && (needs.ci-gate.outputs.decision == 'reuse' || needs.release-tests.result == 'success') && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') && ${ACTOR_IF} }}`;
+    const PUBLISH_IF = `\${{ !cancelled() && needs.source.result == 'success' && needs.ci-gate.result == 'success' && (needs.ci-gate.outputs.decision == 'reuse' || (needs.release-tests.result == 'success' && needs.release-ui-perf.result == 'success')) && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && (needs.mac-smoke.result == 'success' || needs.mac-smoke.result == 'skipped') && ${ACTOR_IF} }}`;
+    // 速さの比べの判定は、試験の束が落ちても走る（!cancelled()）。照合が通り reuse でないときだけ
+    const UI_PERF_IF = `\${{ !cancelled() && needs.ci-gate.result == 'success' && needs.ci-gate.outputs.decision != 'reuse' && ${ACTOR_IF} }}`;
     // サイトの組み直し（site/README.md）は秘密を使うので、書く権限を持つ publish から分け、publish が通ったときだけ走る
     const siteRebuild = rel.jobs['site-rebuild'];
     const SITE_REBUILD_IF = `\${{ !cancelled() && needs.publish.result == 'success' && ${ACTOR_IF} }}`;
@@ -525,16 +567,17 @@ export default async function (t) {
     // ただし α（alpha-v のタグ）では起こさない（Plus のアプリは β・安定版だけを配る。docs/desktop-releases.md「α 版」）
     const plusRelease = rel.jobs['plus-app-release'];
     const PLUS_RELEASE_IF = `\${{ !cancelled() && needs.publish.result == 'success' && !startsWith(inputs.tag || github.ref_name, 'alpha-') && ${ACTOR_IF} }}`;
-    t.ok('ジョブはタグの解決・照合・テスト・ビルド・macOS の検査・公開・サイトの組み直し・Plus への通知だけ（足したら下の権限・秘密・動かせる人の判定に入れる）', JSON.stringify(Object.keys(rel.jobs).sort()) === JSON.stringify(['ci-gate', 'mac', 'mac-smoke', 'plus-app-release', 'publish', 'release-tests', 'site-rebuild', 'source', 'windows']), JSON.stringify(Object.keys(rel.jobs)));
-    t.ok('どのジョブも動かせるのは、持ち主と PLY_RELEASE_ACTORS の人の、タグの push か main からの手動実行だけ', sourceJob?.if === ACTOR_IF && gate.if === ACTOR_IF && windows.if === ACTOR_IF && publishJob.if === PUBLISH_IF && mac.if === `${ACTOR_IF} && vars.PLY_MAC_RELEASE == 'on'` && macSmoke.if === `${ACTOR_IF} && vars.PLY_MAC_RELEASE == 'on'` && releaseTests.if === `${ACTOR_IF} && needs.ci-gate.outputs.decision != 'reuse'` && siteRebuild?.if === SITE_REBUILD_IF && plusRelease?.if === PLUS_RELEASE_IF, JSON.stringify([gate.if, windows.if, publishJob.if, mac.if, macSmoke.if, releaseTests.if, siteRebuild?.if, plusRelease?.if]));
+    t.ok('ジョブはタグの解決・照合・テスト・速さの比べの判定・ビルド・macOS の検査・公開・サイトの組み直し・Plus への通知だけ（足したら下の権限・秘密・動かせる人の判定に入れる）', JSON.stringify(Object.keys(rel.jobs).sort()) === JSON.stringify(['ci-gate', 'mac', 'mac-smoke', 'plus-app-release', 'publish', 'release-tests', 'release-ui-perf', 'site-rebuild', 'source', 'windows']), JSON.stringify(Object.keys(rel.jobs)));
+    t.ok('どのジョブも動かせるのは、持ち主と PLY_RELEASE_ACTORS の人の、タグの push か main からの手動実行だけ', sourceJob?.if === ACTOR_IF && gate.if === ACTOR_IF && windows.if === ACTOR_IF && publishJob.if === PUBLISH_IF && mac.if === `${ACTOR_IF} && vars.PLY_MAC_RELEASE == 'on'` && macSmoke.if === `${ACTOR_IF} && vars.PLY_MAC_RELEASE == 'on'` && releaseTests.if === `${ACTOR_IF} && needs.ci-gate.outputs.decision != 'reuse'` && uiPerf?.if === UI_PERF_IF && siteRebuild?.if === SITE_REBUILD_IF && plusRelease?.if === PLUS_RELEASE_IF, JSON.stringify([gate.if, windows.if, publishJob.if, mac.if, macSmoke.if, releaseTests.if, uiPerf?.if, siteRebuild?.if, plusRelease?.if]));
     t.ok('Plus への通知は publish だけを待ち、権限を何も持たず、checkout せず、使う秘密は PLUS_ACTIONS_TOKEN だけ（publish と同じ release の環境）', plusRelease?.needs === 'publish' && JSON.stringify(plusRelease.permissions) === '{}' && !plusRelease.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout'))
       && JSON.stringify(JSON.stringify(plusRelease).match(/secrets\.\w+/g)) === JSON.stringify(['secrets.PLUS_ACTIONS_TOKEN']) && plusRelease.environment === publishJob.environment, JSON.stringify(plusRelease));
     t.ok('Plus への通知は起こせなくても公開を失敗にしない（警告だけ）', /::warning::PLUS_ACTIONS_TOKEN/.test(plusRelease?.steps?.[0]?.run ?? '') && !/exit 1/.test(plusRelease?.steps?.[0]?.run ?? ''));
     t.ok('タグの解決（source）は何も待たず、照合・ビルド（windows・mac）・macOS の検査は source だけを待って並んで走る（照合を待たない）。全部のテストは照合の後で、reuse 以外のすべてで回る（空・想定外の値でも省かない）', sourceJob?.needs == null && [gate, windows, mac, macSmoke].every(job => job.needs === 'source') && JSON.stringify(releaseTests.needs) === JSON.stringify(['source', 'ci-gate']), JSON.stringify([sourceJob?.needs, gate.needs, windows.needs, mac.needs, macSmoke.needs, releaseTests.needs]));
-    t.ok('publish は全部を待つ（タグの解決・照合・テスト・windows・mac・macOS の検査）', JSON.stringify(publishJob.needs) === JSON.stringify(['source', 'ci-gate', 'release-tests', 'windows', 'mac', 'mac-smoke']), JSON.stringify(publishJob.needs));
+    t.ok('速さの比べの判定は、release-tests の全部の束（3 つの測定の shard を含む）が終わるのを待つ', JSON.stringify(uiPerf?.needs) === JSON.stringify(['source', 'ci-gate', 'release-tests']), JSON.stringify(uiPerf?.needs));
+    t.ok('publish は全部を待つ（タグの解決・照合・テスト・速さの比べの判定・windows・mac・macOS の検査）', JSON.stringify(publishJob.needs) === JSON.stringify(['source', 'ci-gate', 'release-tests', 'release-ui-perf', 'windows', 'mac', 'mac-smoke']), JSON.stringify(publishJob.needs));
     t.ok('mac と mac-smoke は CPU ごとのジョブで、片方が落ちたらもう片方も止める', [mac, macSmoke].every(job => JSON.stringify(job.strategy?.matrix?.arch) === JSON.stringify(['x64', 'arm64']) && job.strategy['fail-fast'] === true && job['runs-on'] === mac['runs-on']) && mac.env.PLY_MAC_ARCH === '${{ matrix.arch }}');
-    t.ok('書く権限は publish だけ（ほかのジョブは contents: read）', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) && [sourceJob, windows, mac, macSmoke, releaseTests].every(job => JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read' })));
-    t.ok('秘密を使うのはビルド（windows・mac）だけ。タグの解決・macOS の検査・全部のテストは秘密を使わない（release の環境も持たない）', [sourceJob, macSmoke, releaseTests].every(job => !JSON.stringify(job).includes('secrets.') && job.environment == null) && windows.environment === 'release' && mac.environment === 'release');
+    t.ok('書く権限は publish だけ（ほかのジョブは contents: read）', JSON.stringify(publishJob.permissions) === JSON.stringify({ contents: 'write' }) && [sourceJob, windows, mac, macSmoke, releaseTests, uiPerf].every(job => JSON.stringify(job.permissions) === JSON.stringify({ contents: 'read' })));
+    t.ok('秘密を使うのはビルド（windows・mac）だけ。タグの解決・macOS の検査・全部のテスト・速さの比べの判定は秘密を使わない（release の環境も持たない）', [sourceJob, macSmoke, releaseTests, uiPerf].every(job => !JSON.stringify(job).includes('secrets.') && job.environment == null) && windows.environment === 'release' && mac.environment === 'release');
     t.ok('publish は秘密を使わない', !JSON.stringify(publishJob).includes('secrets.'));
     t.ok('サイトの組み直しは publish だけを待ち、権限を何も持たず、checkout しない', siteRebuild?.needs === 'publish' && JSON.stringify(siteRebuild.permissions) === '{}' && !siteRebuild.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout')), JSON.stringify(siteRebuild));
     t.ok('サイトの組み直しが使う秘密は CF_SITE_DEPLOY_HOOK だけ（publish と同じ release の環境）', JSON.stringify(JSON.stringify(siteRebuild).match(/secrets\.\w+/g)) === JSON.stringify(['secrets.CF_SITE_DEPLOY_HOOK']) && siteRebuild.environment === publishJob.environment, JSON.stringify(siteRebuild?.environment));
@@ -552,18 +595,39 @@ export default async function (t) {
     const fullTest = releaseTests.steps.find(s => s.run === 'node tests/run.mjs --jobs 2 --retry-failed 1 --shard ${{ matrix.shard }}');
     t.ok('release-tests は全部のテストを（test.yml と同じく落ちた suite だけ 1 回流し直して）自分の shard だけ回す', fullTest != null && fullTest.if === "matrix.part == 'tests'", JSON.stringify(fullTest));
     // 逃げ道（ci-gate が reuse にならないとき）。1 本のジョブだと全部の試験 約 36 分 + compare:web 約 31 分 + 前後で約 70 分かかった（0.49.1-alpha.2）。
-    // 試験を shard 2 つ + 画面の検査の 3 つの束に並べ、一番長い束（compare:web）で時間が決まる。全 suite がちょうど 1 つの shard に入ることは runner-contract が確かめる
+    // 3 つの束（試験の shard 2 つ + 画面の検査と compare:web）にしても、compare:web の束が約 34 分で全体を決めていた（α の run 48282019582）。
+    // compare:web は block で 3 つの shard に分けて測り（scripts/compare-react-perf.mjs --shard）、release-ui-perf がそろえて 1 本と同じ判定をする（--judge）。
+    // 全 suite がちょうど 1 つの shard に入ることは runner-contract が、6 つの block がちょうど 1 つの shard に入ることは react-perf-results が確かめる
     const parts = releaseTests.strategy?.matrix?.include ?? [];
     const testShards = parts.filter(m => m.part === 'tests').map(m => m.shard).sort();
-    t.ok('release-tests は 3 つの束（試験の shard 1/2・2/2 と画面の検査 ui）に分かれ、1 つ落ちても残りを流す', releaseTests.strategy?.['fail-fast'] === false && parts.length === 3 && JSON.stringify(testShards) === JSON.stringify(['1/2', '2/2']) && parts.filter(m => m.part === 'ui').length === 1, JSON.stringify(releaseTests.strategy));
-    t.ok('release-tests の束は名前に束の名前が入る（どの束が落ちたか分かる）', releaseTests.name === 'release-tests (${{ matrix.label }})' && parts.every(m => typeof m.label === 'string' && m.label !== ''), String(releaseTests.name));
-    const uiOnly = releaseTests.steps.filter(s => /playwright-core\/cli\.js install|npm run test:web|react-stage1-drafts|npm run compare:web/.test(s.run ?? '') || s.uses?.startsWith('actions/upload-artifact'));
-    t.ok('画面の検査（playwright・test:web・下書き・compare:web・測定の保存）は ui の束だけで回し、試験の束では回さない', uiOnly.length === 5 && uiOnly.every(s => String(s.if ?? '').includes("matrix.part == 'ui'")), JSON.stringify(uiOnly.map(s => [s.run ?? s.uses, s.if])));
-    const compareWeb = releaseTests.steps.find(s => s.run === 'npm run compare:web');
-    const compareWarn = releaseTests.steps.find(s => /::warning/.test(s.run ?? '') && /compare:web/.test(s.run ?? ''));
+    const compareShards = parts.filter(m => m.part === 'compare').map(m => m.shard).sort();
+    t.ok('release-tests は 6 つの束（試験の shard 1/2・2/2、画面の検査 ui、速さの比べの shard 1/3・2/3・3/3）に分かれ、1 つ落ちても残りを流す', releaseTests.strategy?.['fail-fast'] === false && parts.length === 6 && JSON.stringify(testShards) === JSON.stringify(['1/2', '2/2'])
+      && parts.filter(m => m.part === 'ui').length === 1 && JSON.stringify(compareShards) === JSON.stringify(['1/3', '2/3', '3/3']), JSON.stringify(releaseTests.strategy));
+    t.ok('release-tests の束は名前に束の名前が入る（どの束が落ちたか分かる）', releaseTests.name === 'release-tests (${{ matrix.label }})' && parts.every(m => typeof m.label === 'string' && m.label !== '') && new Set(parts.map(m => m.label)).size === parts.length, String(releaseTests.name));
+    const browserSteps = releaseTests.steps.filter(s => /playwright-core\/cli\.js install|npm run test:web|react-stage1-drafts|compare-react-perf\.mjs/.test(s.run ?? '') || s.uses?.startsWith('actions/upload-artifact'));
+    const stepIf = s => String(s.if ?? '');
+    t.ok('画面の検査（test:web・下書き）は ui の束だけ、速さの比べの測定と保存は compare の束だけ、Chromium の準備はその 2 つだけで回し、試験の束では回さない', browserSteps.length === 5
+      && browserSteps.every(s => !stepIf(s).includes("'tests'") && (stepIf(s).includes("matrix.part == 'ui'") || stepIf(s).includes("matrix.part == 'compare'")))
+      && browserSteps.filter(s => /npm run test:web|react-stage1-drafts/.test(s.run ?? '')).every(s => s.if === "matrix.part == 'ui'")
+      && browserSteps.filter(s => /compare-react-perf\.mjs/.test(s.run ?? '') || s.uses).every(s => stepIf(s).includes("matrix.part == 'compare'") && !stepIf(s).includes("'ui'")), JSON.stringify(browserSteps.map(s => [s.run ?? s.uses, s.if])));
+    const measureShard = releaseTests.steps.find(s => /compare-react-perf\.mjs/.test(s.run ?? ''));
+    const shardUpload = releaseTests.steps.find(s => s.uses?.startsWith('actions/upload-artifact'));
+    t.ok('compare の束は自分の shard を測って保存するだけ（判定しない）。落ちても測れた分を上げる', measureShard?.run === 'node scripts/compare-react-perf.mjs --shard ${{ matrix.shard }}' && measureShard.if === "matrix.part == 'compare'"
+      && shardUpload?.if === "always() && matrix.part == 'compare'" && shardUpload.with?.name === 'release-react-ui-shard-${{ strategy.job-index }}' && shardUpload.with.path === 'temporary/react-perf/comparison/*.json', JSON.stringify([measureShard, shardUpload]));
     t.ok('release-tests の 1 つの束の上限は 75 分（1 本のときのまま。遅い runner で切れて公開が止まるのを避ける）', releaseTests['timeout-minutes'] === 75, String(releaseTests['timeout-minutes']));
+    // 判定は release-ui-perf。3 つの shard の測定を 1 つの保存先に集めてから、1 本で測ったときと同じ判定をする
+    const collect = uiPerf?.steps?.find(s => String(s.uses ?? '').startsWith('actions/download-artifact'));
+    const checkShards = uiPerf?.steps?.find(s => s.run === 'node scripts/compare-react-perf.mjs --check-shards');
+    const compareWeb = uiPerf?.steps?.find(s => s.run === 'node scripts/compare-react-perf.mjs --judge');
+    const compareWarn = uiPerf?.steps?.find(s => /::warning/.test(s.run ?? '') && /compare:web/.test(s.run ?? ''));
+    const judgeUpload = uiPerf?.steps?.find(s => String(s.uses ?? '').startsWith('actions/upload-artifact'));
+    t.ok('速さの比べの判定は、3 つの shard の測定を集めてから判定し、結果を release-react-ui-measurements に残す', collect?.with?.pattern === 'release-react-ui-shard-*' && collect.with['merge-multiple'] === true && collect.with.path === 'temporary/react-perf/comparison'
+      && uiPerf.steps.indexOf(collect) < uiPerf.steps.indexOf(checkShards) && uiPerf.steps.indexOf(checkShards) < uiPerf.steps.indexOf(compareWeb)
+      && judgeUpload?.if === 'always()' && judgeUpload.with?.name === 'release-react-ui-measurements', JSON.stringify([collect, checkShards, judgeUpload]));
+    t.ok('shard の測定が欠けたときは α でも判定のジョブを落とす', checkShards != null && checkShards['continue-on-error'] == null, JSON.stringify(checkShards));
     t.ok('compare:web が基準を越えても、止めるのは α 以外だけ（α は警告に残して公開を続ける）', compareWeb != null && compareWeb.id != null
-      && compareWeb['continue-on-error'] === "${{ startsWith(env.RELEASE_TAG, 'alpha-') }}" && compareWarn != null && compareWarn.if === `always() && matrix.part == 'ui' && steps.${compareWeb.id}.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')`, JSON.stringify([compareWeb, compareWarn]));
+      && compareWeb['continue-on-error'] === "${{ startsWith(env.RELEASE_TAG, 'alpha-') }}" && measureShard?.['continue-on-error'] === "${{ startsWith(env.RELEASE_TAG, 'alpha-') }}" && collect?.['continue-on-error'] === true
+      && compareWarn != null && compareWarn.if === `always() && steps.${compareWeb.id}.outcome == 'failure' && startsWith(env.RELEASE_TAG, 'alpha-')`, JSON.stringify([compareWeb, measureShard, collect, compareWarn]));
     const macSmokeRuns = macSmoke.steps.map(s => s.run ?? '').join('\n');
     const macBuildRuns = mac.steps.map(s => s.run ?? '').join('\n');
     t.ok('macOS の環境の検査（Release environment smoke・Keychain の検査）は mac-smoke に置き、mac のビルドには置かない', /require\('node-pty'\)/.test(macSmokeRuns) && /npm run test:safe-storage/.test(macSmokeRuns) && !/node-pty|test:safe-storage|tests\/run\.mjs/.test(macBuildRuns));
@@ -594,18 +658,18 @@ export default async function (t) {
     const validateRun = job => job.steps.find(s => s.name === 'Validate release source')?.run ?? '';
     const resolveRun = sourceJob?.steps?.find(s => s.id === 'resolve')?.run ?? '';
     t.ok('source のジョブはタグを 1 回だけ commit に解いて outputs.sha に出し、タグの push のときは github.sha とも照らす', sourceJob?.outputs?.sha === '${{ steps.resolve.outputs.sha }}' && /rev-parse --verify --quiet "refs\/tags\/\$RELEASE_TAG\^\{commit\}"/.test(resolveRun) && /GITHUB_EVENT_NAME.*push.*GITHUB_SHA\^\{commit\}/.test(resolveRun) && /sha=\$sha.*GITHUB_OUTPUT/.test(resolveRun) && /Expected release tag/.test(resolveRun), resolveRun);
-    const pinnedJobs = [gate, releaseTests, windows, mac, macSmoke, publishJob];
+    const pinnedJobs = [gate, releaseTests, uiPerf, windows, mac, macSmoke, publishJob];
     t.ok('ほかのジョブはどれも source の commit を SOURCE_SHA で受け取る', pinnedJobs.every(job => job.env?.SOURCE_SHA === '${{ needs.source.outputs.sha }}'), JSON.stringify(pinnedJobs.map(job => job.env?.SOURCE_SHA)));
     t.ok('github.sha でタグを照らすのは source だけ（ほかのジョブは SOURCE_SHA に揃える）', Object.entries(rel.jobs).every(([id, job]) => id === 'source' || !/GITHUB_SHA|github\.sha/.test(JSON.stringify(job))));
     t.ok('ci-gate は --sha "$SOURCE_SHA" を渡す（タグが動いていたら照合しない）', /release-ci-gate\.mjs --tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA"/.test(gate.steps.find(s => s.id === 'gate')?.run ?? ''));
-    t.ok('ビルド・検査・テスト・公開の「Validate release source」は、checkout とタグの両方が source の commit と同じかを確かめる', [releaseTests, windows, mac, macSmoke, publishJob].every(job => {
+    t.ok('ビルド・検査・テスト・速さの比べの判定・公開の「Validate release source」は、checkout とタグの両方が source の commit と同じかを確かめる', [releaseTests, uiPerf, windows, mac, macSmoke, publishJob].every(job => {
       const text = validateRun(job);
       const powershell = text.includes('(git rev-parse HEAD) -cne $env:SOURCE_SHA') && text.includes('(git rev-parse "refs/tags/$($env:RELEASE_TAG)^{commit}") -cne $env:SOURCE_SHA');
       const bash = text.includes('[ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]') && text.includes('[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA" ]');
       return powershell || bash;
     }));
     t.ok('ビルド・macOS の検査は照合（CI_SHA）を待たない', [windows, mac, macSmoke].every(job => !/CI_SHA/.test(JSON.stringify(job))));
-    t.ok('全部のテストと公開のジョブは、照合した commit と checkout が同じかを確かめる', [releaseTests, publishJob].every(job => /CI_SHA/.test(validateRun(job)) && /needs\.ci-gate\.outputs\.sha/.test(job.env.CI_SHA)));
+    t.ok('全部のテスト・速さの比べの判定・公開のジョブは、照合した commit と checkout が同じかを確かめる', [releaseTests, uiPerf, publishJob].every(job => /CI_SHA/.test(validateRun(job)) && /needs\.ci-gate\.outputs\.sha/.test(job.env.CI_SHA)));
     t.ok('公開のジョブは、照合した commit が source の commit と同じかも確かめる', /\$env:CI_SHA -cne \$env:SOURCE_SHA/.test(validateRun(publishJob)));
     // 配布物に付けた「組んだ commit」の印（source-commit.txt）を、publish が source の commit と照らしてから公開する
     const recordStep = job => job.steps.findIndex(s => s.name === 'Record build commit');
@@ -622,7 +686,7 @@ export default async function (t) {
     t.ok('source のジョブは α のタグのときだけ release-alpha-guard.mjs を、source の commit と origin/main で回す', alphaGuard?.if === "startsWith(env.RELEASE_TAG, 'alpha-')" && /--tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA" --repo "\$GITHUB_REPOSITORY" --base origin\/main/.test(alphaGuard.run) && alphaGuard.env?.GITHUB_TOKEN === '${{ github.token }}' && alphaGuard.env?.SOURCE_SHA === '${{ steps.resolve.outputs.sha }}', JSON.stringify(alphaGuard));
     // α（docs/desktop-releases.md「α 版」）: v のタグは今までどおり main にある commit だけ。alpha-v のタグは main からの手動実行だけで、
     // origin の integ/* にある commit、かつ α を知るソース（desktop/release-channel.cjs がタグと package.json の版を照らす）だけ
-    const sourceJobs = [releaseTests, windows, mac, macSmoke, publishJob];
+    const sourceJobs = [releaseTests, uiPerf, windows, mac, macSmoke, publishJob];
     t.ok('どの「Validate release source」も、v のタグは main にあるか（merge-base --is-ancestor HEAD origin/main）を確かめる', sourceJobs.every(job => /'\^v\\d\+.*\(-beta\\\.\\d\+\)\?\$'|\^v\[0-9\]\+.*\(-beta\\\.\[0-9\]\+\)\?\$/.test(validateRun(job)) && /merge-base --is-ancestor HEAD origin\/main/.test(validateRun(job))), JSON.stringify(sourceJobs.map(validateRun)));
     t.ok('どの「Validate release source」も、alpha-v のタグは手動実行（workflow_dispatch）・origin の integ/* にある commit・release-channel.cjs の照合を求め、ほかの形は止める', sourceJobs.every(job => {
       const text = validateRun(job);

@@ -33,6 +33,19 @@ export default async function (t) {
       return terms.has('pnpm') && terms.has('monorepo') && terms.has('本番デ') && !terms.has('the') && !terms.has('2026') && ![...terms.keys()].some((k) => /^[ぁ-ん]+$/.test(k));
     })());
 
+    t.ok('relatedTerms は語が多いとき、先頭と末尾の両方から取る（長いログの末尾にだけ出る固有名詞を落とさない）', (() => {
+      const head = Array.from({ length: 200 }, (_, i) => `headword${i}x`).join(' ');
+      const terms = relatedTerms(`${head} 最後に zephyrquill を確認`, 48);
+      return terms.size <= 48 && terms.has('headword0x') && terms.has('zephyrquill') && !terms.has('headword100x');
+    })());
+
+    t.ok('relatedTerms の末尾の枠は「最後に出た順」: ログの途中で初めて出た語が、末尾の質問にもう一度出ても拾う', (() => {
+      const words = Array.from({ length: 65 }, (_, i) => `logword${i}x`);
+      words.splice(25, 0, 'zephyrquill');   // 異なる語の 26 番目に初めて出る
+      const terms = relatedTerms(`${words.join(' ')} 最後に zephyrquill を確認`, 48);
+      return terms.size <= 48 && terms.has('zephyrquill') && terms.has('logword0x') && !terms.has('logword40x') && terms.get('zephyrquill') === 2;
+    })());
+
     // ---- 2 つの道
     const sqliteFile = path.join(dir, 'a.sqlite');
     const sqliteModule = await import('node:sqlite').catch(() => null);
@@ -64,7 +77,9 @@ export default async function (t) {
       const y = ids(await viaScan.search({ query: q, limit: 8 }));
       t.ok(`検索「${q}」は sqlite と走査で同じ結果`, JSON.stringify(x) === JSON.stringify(y), `${x} / ${y}`);
     }
-    t.ok('語は AND（全部を含むものだけ）', ids(await viaScan.search({ query: '日本語 レビュー' })).join() === 'm_a00004' && (await viaScan.search({ query: '存在しない言葉' })).length === 0);
+    const orHits = ids(await viaScan.search({ query: '日本語 レビュー' }));
+    t.ok('語は OR（1 つでも含めば出し、多く含むものを先に並べる）', orHits[0] === 'm_a00004' && orHits.length >= 1 && (await viaScan.search({ query: '存在しない言葉' })).length === 0, orHits.join());
+    t.ok('OR でも sqlite と走査は同じ並び', JSON.stringify(ids(await viaSqlite.search({ query: '日本語 レビュー' }))) === JSON.stringify(orHits));
     t.ok('3 文字未満の語（PR・Go）は部分一致の走査で引ける', ids(await viaScan.search({ query: 'PR' })).includes('m_a00001') && ids(await viaScan.search({ query: 'go' })).includes('m_a00005'));
     t.ok('理由（why）の語でも引け、本文の一致のほうが先に出る', ids(await viaScan.search({ query: '週末' })).join() === 'm_a00002');
     t.ok('層で絞れる', ids(await viaScan.search({ query: '日本語', layers: ['b_owl12345'] })).join() === 'm_a00004' && ids(await viaScan.search({ query: '日本語', layers: [OTHER] })).join() === 'm_a00006');

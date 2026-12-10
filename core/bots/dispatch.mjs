@@ -68,7 +68,7 @@
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { agentT } from '../i18n.mjs';
-import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, isThreadOrDmConversation } from '../channels/types.mjs';
+import { authorKey, channelEnvelope, channelThreadEnvelope, channelEventRows, turnContextEnvelope, innerEnvelope, POSTING_BOT_KINDS, isChannelThreadConversation, isThreadOrDmConversation } from '../channels/types.mjs';
 import { todoContext, WORK_NOTES_VERSION } from '../brain/inner.mjs';
 import { collectRows, otherThreadsContext } from './other-threads.mjs';
 import { todoScopeOf } from './todo-scope.mjs';
@@ -138,6 +138,9 @@ export function writtenParts(parts, { limited = false, limitError = '' } = {}) {
 export const QUIET_REACTIONS = 20;
 /** チャンネルの「ここでの決まり」を bot へ渡す長さの上限（字）。保存の上限（LIMITS.memo = 4000）より短く、超えたぶんは channels.get で読ませる */
 const MEMO_PROMPT_CHARS = 2000;
+const TYPED_TEXT_EDGE = 1000;   // 人が会話の画面から打った本文を関連記憶の検索へ渡すとき、先頭と末尾からそれぞれ取る字数
+/** 長い文章は先頭と末尾だけ（先頭が長いログで、質問が末尾にある文章でも、末尾の語が検索に届く） */
+const headAndTail = (text, edge) => { const chars = [...String(text)]; return chars.length <= edge * 2 ? chars.join('') : `${chars.slice(0, edge).join('')}\n${chars.slice(-edge).join('')}`; };
 const PRESENT_MAX = 8;
 const PRESENT_BYTES = 1_000_000;
 // バックエンドが入力を受け取ったあとにしか出せない出来事（core/server.mjs の ANSWER_EVENTS と同じ）。最初のものが「渡った」の目印
@@ -172,6 +175,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const threadStates = new Map();  // threadKey → 最後に書いた ThreadState.state と live の印
   const creating = new Map();      // threadKey/botId → スレッドの会話を作っている最中
   const choosingCwd = new Map();   // threadKey → 同じスレッドの最初の問い合わせ
+  const titling = new Set();       // 題を付けている最中のスレッド（threadKey。同じプロセスでの二重の生成を止める）
   const stoppedKeys = new Set();   // 止めたスレッド（canStart の同期の判定用。人が書いたら外す）
   const failedKeys = new Set();    // 最後のターンが失敗で終わったスレッド
   const followers = new Map();     // sessionId → その会話のターンが終わったら、ほかの bot に聞かせる処理（@ の無い人の投稿）
@@ -384,7 +388,9 @@ ${text}`;
     const addressed = triggers.some((p) => !heardIds.has(p.id));
     const suggestionRequest = nextActionRequest(items, posts, channel, sb?.botId);
     const attachments = triggers.flatMap((p) => Array.isArray(p.attachments) ? p.attachments.map((a) => ({ ...a })) : []);
-    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'), triggers, attachments, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
+    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'),
+      // 人が書いた投稿の本文だけ（関係する記憶を引く手掛かり。bot の発言・心拍の理由は含めない）
+      humanText: triggers.filter((p) => p.author?.kind === 'human').map((p) => p.text ?? '').join('\n'), triggers, attachments, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
   }
 
   // ------------------------------------------------------------ 起こす
@@ -1154,7 +1160,7 @@ ${text}`;
     if (!release) { deferForUpdate(sessionId, seen); return; }
     try {
       await inbox.mark(ids, 'delivering');
-      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, cursor: built.cursor, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
+      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
       // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける
@@ -1446,13 +1452,18 @@ ${text}`;
         // 作業場所は会話の cwd（このターンの cwd。無ければ保存済みの会話の cwd）。無い会話は「この作業場所で」の記憶を受けない
         let cwd = turn.info?.cwd ?? null;
         if (!cwd) { try { cwd = (await host.store.get(sessionId))?.cwd ?? null; } catch { /* 読めなければ作業場所なし */ } }
-        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale });
+        // 人の発言（チャンネルの人の投稿。会話の画面から人が書いたターンは、その本文）に関係する記憶を 3 件まで足す
+        // チャンネルの配送（pre）があればその人の投稿。無ければ、人が会話の画面から書いたターンの本文（Pleiad の内部のターン・代理送信・
+        // Pleiad が人の代わりに送る定型文（Chrome を戻した続き・再開。notTyped）は空）。長い本文は先頭と末尾を渡す（末尾の質問に出る語を落とさない）
+        const typed = turn.userInitiated !== false && !turn.notTyped ? turn.stream?.user : null;
+        const typedText = !pre && typed && !typed.sentBy && !typed.sentByHandoff && !typed.sentByResume && typeof typed.text === 'string' ? headAndTail(typed.text, TYPED_TEXT_EDGE) : '';
+        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale, text: pre ? pre.humanText ?? '' : typedText });
         rec.tail = tail;
         notes = tail.notes ?? [];
       } catch (e) { log('could not build the turn tail:', errText(e)); }
     }
     // 指示が会話の始めにしか効かないエージェント（traits.instructionsAtStart。Antigravity は、会話を続けるときに人格（エージェント定義）を
-    // 渡し直しても、最初の指示のまま動く。実機の確認。2026-10-03）。
+    // 渡し直しても、最初の指示のまま動く。実機の確認。2026-10-03）。Claude も、最初のターンの system prompt を CLI が記録して使い回すので同じ
     // 人格を直した後の最初のターンに、新しい人格を末尾の文脈として渡す（会話の始めに渡した人格はこれに置き換わる）。
     // 会話が最後に受け取った人格のハッシュは、渡った（commit）ときに sidecar へ残す
     try {
@@ -1912,6 +1923,38 @@ ${text}`;
     await updateSidecar(sessionId, (sb) => ({ ...sb, snapshotDue: true, delivered: [], todoVersions: {}, botTodoVersions: {}, otherThreadsVersions: {} }));
   }
 
+  /**
+   * スレッドの題を AI で 1 回だけ付ける（最初の返事が終わったとき。承認済み 2026-12-09）。会話はそのターンを走らせた sessionId。
+   * ThreadState.titleSource が無いスレッドだけが対象（人の題・人が消した・付けた・失敗は対象外）。付ける前に 'pending' で予約するので、
+   * 二重に呼ばれても・失敗しても繰り返さない。書く直前にもう一度確かめ、生成中に人が題を付けた・消したなら人を残す。失敗は黙る。
+   */
+  async function titleThread(channelId, threadId, sessionId) {
+    const key = threadKeyOf(channelId, threadId);
+    if (!key || !host.suggestTitle || titling.has(key) || closed) return;
+    titling.add(key);
+    try {
+      if (stoppedKeys.has(key) || !await allowed()) return;
+      const before = await channels.threads.get(channelId, threadId);
+      if (!before || before.title || before.titleSource || before.stopped) return;
+      let claimed = false;
+      await channels.threads.update(channelId, threadId, (cur) => {
+        if (cur.title || cur.titleSource || cur.stopped) return {};
+        claimed = true;
+        return { titleSource: 'pending' };
+      });
+      if (!claimed) return;
+      let title = '';
+      try { title = String((await host.suggestTitle(sessionId))?.title ?? '').trim(); }
+      catch (e) { log('could not title the thread:', errText(e)); }
+      // 'pending' のままのときだけ書く（人が付けた・消した = 'human' なら何もしない）
+      await channels.threads.update(channelId, threadId, (cur) => {
+        if (cur.titleSource !== 'pending' || cur.title) return {};
+        return closed || !title ? { titleSource: 'failed' } : { aiTitle: title };
+      });
+    } catch (e) { log('could not write the thread title:', errText(e)); }
+    finally { titling.delete(key); }
+  }
+
   async function onTurnEnd(turn, { outcome, interrupted, onPostSaved } = {}) {
     const sessionId = turn?.info?.sessionId;
     const rec = sessionId ? active.get(sessionId) : null;
@@ -1925,7 +1968,7 @@ ${text}`;
       if (sessionId && turn.compactTrigger) await pump(sessionId);
       return;
     }
-    let woke = null, reply = null, post = null, nextSession = null, retry = false, switched = null;
+    let woke = null, reply = null, post = null, nextSession = null, retry = false, switched = null, titleSession = null;
     const limited = outcome === 'limited';
     try {
       rec.ended = true;
@@ -2006,6 +2049,8 @@ ${text}`;
       if (ok && !interrupted && !rec.waiting.size && reply && rec.suggestionRequest) {
         host.onNextActionReply?.({ request: rec.suggestionRequest, reply: post, turn, finishedAt: now() });
       }
+      // 題を付ける対象: この返事が目に見える投稿になって、正常に終わった（前の投稿の返事で代えたものは数えない。置き換えられた会話・止めたスレッドも付けない）
+      titleSession = ok && !interrupted && !limited && !retry && !rec.stopped && !rec.superseded && reply && isChannelThreadConversation(rec) ? sessionId : null;
       // 途中送信で前の投稿を確定していて、最後の投稿に返事が無いとき（何も言わずに終えた・まだ投稿が無い）は、前の投稿の返事を呼んだ bot へ返す
       if (!reply && rec.priorReply && (ok || state === 'failed') && !rec.stopped && !limited) reply = rec.priorReply;
       const key = threadKeyOf(rec.channelId, rec.threadId);
@@ -2018,6 +2063,8 @@ ${text}`;
       for (const [id, live] of [...liveSteers]) if (live.sessionId === sessionId) { liveSteers.delete(id); inbox.mark(live.ids, 'pending').catch(() => {}); }
     }
     await refreshThread(rec.channelId, rec.threadId);
+    // 待たない（次のターンへ配るのを題の生成で遅らせない）。失敗は黙って、根の投稿から作る題のまま
+    if (titleSession) void titleThread(rec.channelId, rec.threadId, titleSession);
     const completionPost = post ?? rec.priorPost;
     if (!rec.stopped && !retry) onPostSaved?.(completionPost ? {
       channelId: rec.channelId, threadId: rec.threadId, postId: completionPost.id,

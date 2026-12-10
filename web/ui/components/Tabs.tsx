@@ -5,7 +5,7 @@ export function TabList(props: Omit<ComponentProps<'div'>, 'role'>) {
   return <div {...props} role="tablist" />;
 }
 
-export function TabPanel({ as: Tag = 'div', ...props }: Omit<ComponentProps<'div'>, 'role' | 'ref'> & { as?: 'div' | 'section' }) {
+export function TabPanel({ as: Tag = 'div', ...props }: Omit<ComponentProps<'div'>, 'role'> & { as?: 'div' | 'section' }) {
   return <Tag {...props} role="tabpanel" />;
 }
 

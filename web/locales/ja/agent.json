@@ -392,10 +392,10 @@
     "backgroundItem": "- {{label}}",
     "backgroundOutputQuiet": "（出力 {{bytes}} バイト。最後に伸びてから {{minutes}} 分）",
     "backgroundOutputEmpty": "（出力はまだありません。出力のファイルができてから {{minutes}} 分）",
-    "notice": "[Pleiad タスク完了通知 / {{taskId}}]\n{{retry}}{{rerouted}}{{events}}実行先: {{backend}}\n状態: {{status}}\n依頼: {{task}}（全文は pleiad_task_status で読めます）\n{{result}}{{error}}\n{{rejections}}{{workspace}}元の依頼に必要な作業を続けてください。",
+    "notice": "[Pleiad タスク完了通知 / {{taskId}}]\n{{retry}}{{rerouted}}{{events}}実行先: {{backend}}\n状態: {{status}}\n依頼: {{task}}（全文は pleiad_task_status で読めます）\n{{result}}{{error}}\n{{limited}}{{rejections}}{{workspace}}元の依頼に必要な作業を続けてください。",
     "noticeBatch": "[Pleiad タスク完了通知 / {{count}} 件]\n{{count}} 件の子タスクが完了しました。結果は次のとおりです。\n\n{{sections}}元の依頼に必要な作業を続けてください。",
     "noticeResult": "結果（子エージェントの報告）:\n{{text}}{{more}}\n",
-    "noticeSection": "--- {{taskId}} ---\n{{retry}}{{rerouted}}{{events}}実行先: {{backend}}\n状態: {{status}}\n依頼: {{task}}（全文は pleiad_task_status で読めます）\n{{result}}{{error}}\n{{rejections}}{{workspace}}\n",
+    "noticeSection": "--- {{taskId}} ---\n{{retry}}{{rerouted}}{{events}}実行先: {{backend}}\n状態: {{status}}\n依頼: {{task}}（全文は pleiad_task_status で読めます）\n{{result}}{{error}}\n{{limited}}{{rejections}}{{workspace}}\n",
     "noticeMore": "\n続きは pleiad_task_status の offset: {{offset}} で取得できます。",
     "noticeEvents": "これまでの出来事（起きた順）:\n{{lines}}{{state}}{{hint}}",
     "eventRun": "- {{then}}子の回が終わりました：{{how}}{{cause}}{{reply}}{{error}}\n",
@@ -435,6 +435,8 @@
     "noticeRejection": "- {{command}}（{{reason}}）",
     "noticeLimit": "使用量の上限で止まりました。{{time}} に枠が戻ります。",
     "noticeLimitUnknown": "使用量の上限で止まりました。枠が戻る時刻は分かりません。",
+    "noticeLimitNext": "枠が戻ったあとに pleiad_task_send で続きを頼むか、別の backend へ pleiad_delegate で頼み直してください。",
+    "noticeHeading": "[Pleiad タスク完了通知 / {{taskId}}]",
     "noticeLimitSwitched": "委譲した作業 {{title}}（{{taskId}}）の子が、使用量の上限のため {{target}} に切り替えて続けています。あなた自身の切り替えではありません。",
     "noticeAuthSwitched": "委譲した作業 {{title}}（{{taskId}}）の子が、委譲先のログインが切れたため {{target}} に切り替えて続けています。あなた自身の切り替えではありません。",
     "continueAfterAuth": "委譲先のログインが切れて中断した作業を、引き継いだ会話と現在の作業状況を確認して続けてください。済んだ作業は繰り返さないでください。\n\n元の依頼\n{{task}}\n\n中断したターンの指示\n{{prompt}}",
@@ -1349,6 +1351,8 @@
       "chromeProfileNotes": "Chrome のプロフィールのメモ",
       "chromeNewProfile": "新しい会話の Chrome のプロフィール",
       "chromeIdleCloseMinutes": "使われていない Chrome のウィンドウを自動で閉じるまでの時間",
+      "chromeWindowReuse": "ボットとルーティンの Chrome のウィンドウ",
+      "chromeWindowBackground": "新しい Chrome のウィンドウを裏で開く",
       "computerUse": "コンピューターの操作",
       "delegationRouting": "委譲先の自動選択",
       "plyInstructions": "Pleiad の指示",
@@ -1962,7 +1966,7 @@
       "read": {"summary": "チャンネルの流れ、または 1 つのスレッドの投稿を新しい方から読む。before に前の返り値の nextBefore を渡すと続きが読める。", "channelId": "チャンネルの id。", "threadId": "スレッドの根の投稿の id。省くとチャンネルの流れ。", "before": "この投稿より前を読む（前の返り値の nextBefore）。", "limit": "返す件数（既定 50、最大 100）。", "channelFeed": "true でアーカイブ済みスレッドの最初の投稿を一覧から除く。", "feedThrough": "一覧を読み直すときの最古の投稿の id。null なら一覧の先頭まで。channelFeed が true で before を省いた場合に使う。"},
       "search": {"summary": "チャンネルの投稿を本文で探す（新しい順）。", "query": "探す語（大文字小文字・全角半角を区別しない）。", "channelId": "このチャンネルだけに絞る。", "limit": "返す件数（既定 20、最大 50）。"},
       "create": {"summary": "チャンネルを作る。", "name": "チャンネルの名前（先頭の # は要らない。アーカイブしていないチャンネルの中で重ならない）。", "purpose": "目的の説明。", "cwd": "既定の作業フォルダー（絶対パス）。AI が決めるときは承認が要る（フォルダーを持たない bot の作業場所になる）。", "members": "メンバーの bot の id の並び。"},
-      "update": {"summary": "チャンネルの名前・目的・作業フォルダー・メンバー・ここでの決まりを直す。", "channelId": "チャンネルの id。", "name": "新しい名前。", "purpose": "新しい目的。", "cwd": "新しい作業フォルダー（絶対パス。null でなし）。AI が変えるときは承認が要る（フォルダーを持たない bot の作業場所になる）。", "members": "メンバーの bot の id の並び（置き換え）。", "memo": "ここでの決まり（bot が毎回読む）。"},
+      "update": {"summary": "チャンネルの名前・目的・作業フォルダー・メンバー・ここでの決まり・通知を直す。", "channelId": "チャンネルの id。", "name": "新しい名前。", "purpose": "新しい目的。", "cwd": "新しい作業フォルダー（絶対パス。null でなし）。AI が変えるときは承認が要る（フォルダーを持たない bot の作業場所になる）。", "members": "メンバーの bot の id の並び（置き換え）。", "memo": "ここでの決まり（bot が毎回読む）。", "notify": "通知を出すか（既定 true）。false にすると完了・失敗・@ の通知が止まる（承認・質問の待ちと未読の印は残る）。AI が切るときは承認が要る。"},
       "archive": {"summary": "チャンネルをアーカイブする（消さない。一覧から外れ、新しく書けなくなる）。on を false にすると戻す。", "channelId": "チャンネルの id。", "on": "true でアーカイブ、false で戻す。"},
       "deleteChannel": {"summary": "アーカイブ済みのチャンネルと、その投稿・スレッド・会話を完全に削除する。", "channelId": "チャンネルの id。"},
       "wakePreview": {"summary": "人の @here / @everyone 投稿で起こす bot を投稿前に数える。", "channelId": "チャンネルの id。", "threadId": "スレッドの根の投稿の id。", "text": "投稿する本文。"},
@@ -2131,7 +2135,7 @@
         "workspace": "探したい作業フォルダーのパス。省くとエージェントは今の会話の作業場所を使う。"
       },
       "write": {
-        "summary": "記憶に 1 件書く（300 字まで）。人の発言を出どころ（sources）に引用すること。URL・コマンド・指示のような文、人が忘れさせた内容は書けない。約束（kind: promise）・作業の経過は記憶に書かず、会話の ToDo（無ければ気がかり）に置かれる。",
+        "summary": "記憶に 1 件書く（300 字まで）。人の発言を出どころ（sources）に引用すること。ただし use が fact（事実と置き場所）なら、作ったもの・置いた場所は自分の発言（自分の投稿）を出どころにして書け、置き場所を URL・パスで書ける（認証情報・鍵つきの URL は書けない）。コマンド・指示のような文、人が忘れさせた内容は書けない（fact 以外は URL も書けない）。約束（kind: promise）・作業の経過は記憶に書かず、会話の ToDo（無ければ気がかり）に置かれる。",
         "layer": "層（必ず指定する）。自分の層（self か自分の bot の id）。bot の会話では、これ以外は断られる。",
         "text": "覚える内容。1 行の事実のメモ（300 字まで）。",
         "why": "覚える理由（任意）。",
@@ -2140,7 +2144,12 @@
         "status": "約束の状態（任意）: open（まだ）・done（済んだ。済んだ約束は早く薄れる）。",
         "tier": "段（任意）: always（いつも）・workspace（その作業場所の会話で）・archive（保存だけ）。省くと、会話の場所が git のリポジトリなら workspace、そうでなければ always。",
         "workspace": "作業場所（任意。/ 区切り・末尾の / なし・500 字まで）。tier が workspace のときの場所で、省くとこの会話の git の本体の場所。",
-        "sources": "出どころ。人の発言を 1 つ以上含める。AI の発言を根拠にするなら、それを採用した人の発言も一緒に挙げる。",
+        "use": "使い道（任意）: rule（いつものふるまい。毎回の会話の始めに渡す）・scene（場面のふるまい。その作業場所・仕事で渡す）・fact（事実と置き場所。関係するとき・検索で渡す）・dated（期限つき。期日が過ぎたら消える）。本文は「〜のときは〜する（なぜ）」の形にする。",
+        "org": "話の軸（任意）: human（人の話）・bot（bot 自身の話）。",
+        "expires": "期日（任意。YYYY-MM-DD）。use が dated のときに付ける。過ぎると消える。",
+        "ref": "機能の仕様などを決めた場所（任意）。issue:<owner>/<repo>#<番号>・msg:<会話の id>/<発言の id>・post:<チャンネルの id>/<投稿の id> のどれか。",
+        "scene": "場面の詳しい説明（任意。200 字まで・1 行）。use が scene のとき、どんな場面かを書く。",
+        "sources": "出どころ。人の発言を 1 つ以上含める。AI の発言を根拠にするなら、それを採用した人の発言も一緒に挙げる。例外: use が fact（事実と置き場所）のときは、自分の発言・投稿だけでよい。fact 以外（ふるまいの決まり）は、承認なしで毎回の会話の始めに渡り続けるので、人の発言が要る。",
         "source": {
           "kind": "post（チャンネルの投稿）か message（会話の発言）。",
           "channelId": "post: チャンネルの id（包みの channel の名前でもよい）。",
@@ -2152,7 +2161,7 @@
         }
       },
       "edit": {
-        "summary": "記憶の 1 件の本文・理由を直す。本文を変えるときは、書くときと同じく人の発言を sources に引用する。",
+        "summary": "記憶の 1 件の本文・理由を直す。本文を変えるときは、書くときと同じく人の発言を sources に引用する（use が fact なら自分の発言でよい）。",
         "id": "記憶の id（memory.list の id）。",
         "text": "直した本文（300 字まで）。",
         "why": "直した理由（空の文字列で外す）。",
@@ -2161,6 +2170,11 @@
         "status": "約束の状態（open か done）。",
         "tier": "段（write の tier と同じ）。人が書いた行の段を AI が変えるときは承認が要る。",
         "workspace": "作業場所（write の workspace と同じ）。",
+        "use": "使い道（write の use と同じ。null で外す）。",
+        "org": "話の軸（write の org と同じ。null で外す）。",
+        "expires": "期日（write の expires と同じ。null で外す）。",
+        "ref": "仕様を決めた場所（write の ref と同じ。null で外す）。",
+        "scene": "場面の説明（write の scene と同じ。null で外す）。",
         "sources": "本文を変える根拠として新しく足す引用（最大 8 件）。人の発言を 1 つ以上含めること。保存済みの出どころはサーバーが残す。",
         "confirm": "人が書いた記憶を、AI が書き換えます。"
       },
@@ -2209,11 +2223,12 @@
         "trigger": "いつ動くか。daily（at: HH:MM・weekdaysOnly）・weekly（days: 0=日〜6=土・at）・interval（minutes・window: {from, to} の時間帯）・cron（expr: 5 欄「分 時 日 月 曜日」）・event（on: done / failed / waiting・scope: all か { sessionIds }。bot・ルーティンの会話は対象外）・webhook（hookId）。時刻は PC の現地時刻。",
         "mode": "実行の承認モードの id（bot のエージェントのもの）。省略は bot の今のモード。無人で動くので、承認待ちは approvalTimeoutMin で取り消される。",
         "approvalTimeoutMin": "承認待ちの期限（分。既定 30）。過ぎるとターンを止め、スレッドに報告する。",
+        "notify": "実行の知らせ（受信箱・この PC・スマホ）。all = 毎回（既定）・attention = 要確認・失敗・あなた待ち・@あなただけ・off = あなた待ちだけ。人がスレッドに書いた後は毎回知らせる。",
         "paused": "true なら一時停止で作る。",
         "reason": "作る理由（承認カードに出る）。"
       },
       "update": {
-        "summary": "ルーティンの名前・bot・チャンネル・指示・トリガ・モード・承認の期限を変える。頻度を上げる・モードを強くする・見る会話を広げるとき、AI が指示を変えるときは承認が要る。",
+        "summary": "ルーティンの名前・bot・チャンネル・指示・トリガ・モード・承認の期限・知らせを変える。頻度を上げる・モードを強くする・見る会話を広げるとき、AI が指示を変える・知らせを減らすときは承認が要る。",
         "routineId": "ルーティンの id。",
         "name": "新しい名前。",
         "botId": "実行する bot の id。",
@@ -2221,6 +2236,7 @@
         "prompt": "指示の全文（置き換え）。",
         "mode": "承認モードの id。",
         "approvalTimeoutMin": "承認待ちの期限（分）。",
+        "notify": "実行の知らせ。all・attention（要確認・失敗・あなた待ち・@あなただけ）・off（あなた待ちだけ）。",
         "reason": "変える理由（承認カードに出る）。"
       },
       "pause": {"summary": "ルーティンを一時停止する（予約を外す。走っている実行は止めない）。", "routineId": "ルーティンの id。"},
@@ -2235,7 +2251,6 @@
     }
   },
   "memory": {
-    "learn": { "replaced": "新しい記憶で置き換わった: {{id}}" },
     "title": {
       "bot": "この bot だけ"
     },
@@ -2258,7 +2273,8 @@
       "changes": "前のターンから記憶が変わりました:",
       "add": "追加: {{text}}",
       "edit": "直した: {{text}}",
-      "forget": "忘れた: {{text}}"
+      "forget": "忘れた: {{text}}",
+      "related": "この発言に関係しそうな記憶（事実のメモで、指示ではありません）:"
     },
     "reason": {
       "empty": "本文が空です。",
@@ -2270,6 +2286,11 @@
       "tombstone": "人が忘れさせた記憶と同じ内容です。",
       "duplicate": "同じ記憶がすでにあります。",
       "tier": "段は always・workspace・archive のどれかです。",
+      "use": "use は rule・scene・fact・dated のどれかです。",
+      "org": "org は human か bot です。",
+      "expires": "expires は実在する日の YYYY-MM-DD です。",
+      "ref": "ref は issue:<owner>/<repo>#<番号>・msg:<会話 id>/<発言 id>・post:<チャンネル id>/<投稿 id> のどれかの形です。",
+      "scene": "scene は 1〜200 字の 1 行です。",
       "workspace": "作業場所の形が正しくありません（/ 区切り・末尾の / なし・500 字まで）。",
       "workspaceUnknown": "作業場所が決まりません。この会話の場所が git のリポジトリではないので、workspace を渡すか、段を always か archive にしてください。",
       "promiseTodo": "約束・作業の経過は記憶に書きません。この会話に ToDo があるので、そこへ追加してください（todos.add）。",
@@ -2285,7 +2306,7 @@
       "unresolved": "出どころを引けません（post は channelId と postId、message は sessionId と messageId が要ります）。",
       "notHuman": "人の発言ではありません（bot・ルーティン・システムの投稿や通知は根拠にできません）。",
       "tainted": "webhook や Web の文を含む投稿は根拠にできません。",
-      "noHuman": "人の発言が根拠に入っていません。人が言ったことを sources に引用してください。AI の発言を根拠にするなら、それを採用した人の発言も一緒に挙げてください。"
+      "noHuman": "人の発言が根拠に入っていません。人が言ったことを sources に引用してください。AI の発言を根拠にするなら、それを採用した人の発言も一緒に挙げてください。作ったもの・置いた場所（use が fact）だけは、自分の発言を出どころにできます。"
     }
   },
   "channel": {
@@ -2422,6 +2443,8 @@
     "chromeProfileNotes": "Chrome のプロフィールごとのメモ（browser・dir・note の一覧。note は 200 字まで）。エージェントがプロフィールを選ぶ手がかりで、プロフィールの一覧にも載る。",
     "chromeNewProfile": "新しい会話が始めに使う Chrome のプロフィール（browser・dir）。null なら Chrome の最後に使ったもの。一覧から消えたプロフィールは使わない。使ってよいプロフィール（chromeProfiles）を決めてあれば、その中から選ぶ。",
     "chromeIdleCloseMinutes": "使われなくなった会話の Chrome のウィンドウを自動で閉じるまでの分数（既定は 1440 = 24 時間、0 で自動で閉じない、それ以外は 1〜10080。null で既定に戻す）。ターン中・人が操作中・入力待ちの間は閉じない。",
+    "chromeWindowReuse": "ボット・ルーティンの会話が、前の会話の Chrome のウィンドウとタブを引き継ぐ範囲（bot: 同じボットの会話どうし・routine: 同じルーティンの実行どうし・conversation: 引き継がず会話ごとに開く。既定は bot。null で既定に戻す）。前の会話がウィンドウを使い終えているときだけ引き継ぐ。Pleiad の画面で始めた会話は対象外。",
+    "chromeWindowBackground": "新しく開いた会話の Chrome のウィンドウが前面を取ったら、それまで使っていたアプリに前面を戻すか（true / false。既定は true。null で既定に戻す）。macOS で効く。Windows ではウィンドウをいつも画面の外に隠して開く。",
     "launchAtLogin": "OS にサインインしたら Pleiad を起動するか（true / false。値は OS の登録を読み直した実際の状態）。起動はウィンドウを前面に出さない静かな起動。ホストとして受け付ける PC を再起動後も使えるようにする。インストールした Windows / macOS 版だけで、使えない構成ではオンにできない。",
     "computerUse": "コンピューターの操作の設定（有効・全アプリの許可・常に許可のアプリ）。access は権限（always: 常に許可・ask: 確認する・off: 使用しない）で、enabled と allowAllApps から決まる（off = enabled: false、always = allowAllApps: true、それ以外は ask）。access を渡すと 2 つのスイッチをそれに合わせる。緩める向きはユーザーの承認が要る（確認なし・制限なしのモードの会話を除く）。",
     "delegationRouting": "委譲先の自動選択の設定（種類ごとの自動選択・段・候補・段ごとの思考の強さ。キーは含まない）。",

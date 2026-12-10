@@ -80,6 +80,11 @@ export default async function (tt) {
     tt.ok('始め直しの完了後は、始め直した PC の名前と設定への入口を表示する',
       d.line === 'tablet で同期が始め直されました' && d.icon === 'wait' && d.place === '設定 › Pleiad Plus' && d.open === true
       && describeNotification({ id: 'n14', kind: 'wait', ask: 'syncRestarted', title: '', at: 1, unread: true, target: { settings: 'plus' } }, t).line === '同期が始め直されました', JSON.stringify(d));
+    d = describeNotification({ id: 'n15', kind: 'wait', ask: 'memoryHalt', title: 'learner: no usable candidate', at: 1, unread: true, target: { settings: 'memory' } }, t);
+    tt.ok('夜の記憶の整理が止まったら、理由と直す場所（設定 › bot）を表示する。設定の面 memory を開く',
+      d.line === '夜の記憶の整理が止まりました（learner: no usable candidate）。使えるエージェントを選び直してください' && d.icon === 'wait' && d.open === true
+      && d.place === '設定 › bot › 記憶のエージェント' && notificationTarget({ ask: 'memoryHalt', target: { settings: 'memory' } }).settings === 'memory'
+      && describeNotification({ id: 'n16', kind: 'wait', ask: 'memoryHalt', title: '', at: 1, unread: true, target: { settings: 'memory' } }, t).line === '夜の記憶の整理が止まりました。使えるエージェントを選び直してください', JSON.stringify(d));
 
     tt.ok('同期の通知（許可待ち・始め直し）は Plus の面を開く（面の中の区画は指さない）',
       notificationTarget({ ask: 'syncApproval', target: { settings: 'plus' } }).pane === undefined

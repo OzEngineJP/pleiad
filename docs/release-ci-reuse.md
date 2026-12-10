@@ -41,13 +41,14 @@ CI が赤ければ公開しない。使える成功が無ければ、今まで�
 - `head_branch` が `main` でなく、**判定するタグの名前そのもの**であること（タグの push の run の `head_branch` はタグの名前になる）。別の α のタグ・`main`・統合ブランチ・PR の run は、同じ commit でも使わない。API の問い合わせは `branch=` で絞らず（タグ名での絞り込みの動きに頼らない）、commit と `push` で絞った run を 1 件ずつ `head_branch` で確かめる。
 - `decision-ledger` の `release-main-guard`（main に α の版を入れない検査）は、main への push と main 向けの PR だけで呼ぶ（α のタグの push では、α の版を持つ commit なので飛ばす）。
 
-そのほか（同じ commit・同じ workflow・`push`・同じリポジトリ・`test-summary`・最新の attempt・赤の扱い・読み直し・待ち方）は変わらない。タグ push の CI は 1 タグにつき 1 回で、統合ブランチへの push のたびには回らない。
-α の bump の commit は統合ブランチに直接入り、それ自体の CI を持たない。このため、この commit の CI はタグを送った時に初めて回る（`release-bump.mjs --push` が commit とタグを `--atomic` で一緒に送る）。
+そのほか（同じ commit・同じ workflow・`push`・同じリポジトリ・`test-summary`・最新の attempt・赤の扱い・読み直し・待ち方）は変わらない。タグ push の CI は 1 タグにつき 1 回で、`integ/stage2` 以外の統合ブランチへの push のたびには回らない。
+α の bump の commit は統合ブランチに直接入る。`integ/stage2` 以外ならそれ自体の CI を持たないので、この commit の CI はタグを送った時に初めて回る（`release-bump.mjs --push` が commit とタグを `--atomic` で一緒に送る）。
 使い回せるのは、`test.yml` が α のタグで起きる版（この変更が統合ブランチに入った後の commit）から。それより前の commit のタグには run が無く、5 分待って `fallback` になる（`release-tests` が全部回す）。
 
-必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は `needs: [test, safe-storage]` で、main の push で回るほかのジョブ（`test` の shard 全部と、`safe-storage` の 3 本）が全部 `success` のときだけ走る（`if` を持たないので、落ちた・取り消された・飛ばされたジョブが 1 つでもあれば走らない）。
+必須のジョブ（`REQUIRED_JOBS`）は `test-summary` の 1 つだけ。test.yml の `test-summary` は `needs: [decision-ledger, test, safe-storage, ui, windows-revert, windows-forward]` で、push で回るほかのジョブが全部 `success` のときだけ走る（`if` を持たないので、落ちた・取り消された・飛ばされたジョブが 1 つでもあれば走らない）。
 `test` は `npm test` を shard ごとのジョブに分けている（Windows 6・ubuntu は Node の版ごとに 2）ので、shard の数や matrix を変えても `REQUIRED_JOBS` は直さなくてよい。
-週次・手動だけの `safe-storage-macos` は push では `skipped` になる。`skipped` を許すのはこれだけ（`SKIPPED_ON_PUSH`）。
+PR では実行枠の取り合いを避けるため、`decision-ledger`・`ui`・ubuntu の 1/6 shard の `test-pr` だけを走らせ、全部の `test` shard・`safe-storage`・Windows の移行検査は push（`main`・`integ/stage2`・α のタグ）と手動に限る。
+週次の `safe-storage-macos` と毎晩の速さの比べ（`ui-perf-reference`・`ui-perf-measure`・`ui-perf`）は定期・手動だけ、`test-pr` は PR だけで、push では `skipped` になる。`skipped` を許すのはこれだけ（`SKIPPED_ON_PUSH`）。matrix の `ui-perf-measure` は、飛ばすと `name` の式が展開されないまま API に出るので、式を入れない名前にしてある。
 test.yml に push で回るジョブを足したら、`test-summary` の `needs` に入れる。`tests/unit/release-ci-gate.mjs` が test.yml を読んで、`needs` が push で回るほかのジョブ全部と一致するか、`test` の shard が (os, node) ごとに 1..N 欠けず揃うかを突き合わせるので、入れ忘れるとその commit の CI が赤くなり、そのままではリリースできない。
 入れ忘れたジョブが `success` 以外で終わっても、`reuse` にはならない（上の表）。
 
@@ -78,7 +79,7 @@ test.yml に push で回るジョブを足したら、`test-summary` の `needs`
 | 依存 | 同じ lockfile から `npm ci`。release だけ、その後に koffi の arm64 の本体を `--force` で足す。`windows` ジョブは（判定を待たずに）毎回、足した後の `node_modules` で、`koffi`・`node-pty` を読めるかと、`computer-native`（本物の koffi の構造体の配置）・`desktop-updates`（配布の手順のスクリプト）の 2 本を回す |
 | `TEMP`・`TMP` | release はテストの一時ファイルを `RUNNER_TEMP` の下に分けている。テストの置き場の違いで、配布物には入らない。`release-tests`（全部のテスト）と `windows` の短い検査の両方に効く |
 | runner の image | どちらも `windows-latest`。image の版までは揃えない |
-| shard | CI は `npm test` を（Windows は 6 つの）shard に分けて並べる。`release-tests`（`fallback` のとき）は、`npm test` を 2 つの shard（`--shard 1/2`・`2/2`）と、画面の検査（`test:web`・下書き・`compare:web`）の 3 つの束に並べる（1 本のときは α で約 70 分かかった）。suite の集合は同じ（全 suite がちょうど 1 つの shard に入る。`tests/unit/runner-contract.mjs`）。どの束が落ちても `publish` は走らない |
+| shard | CI は `npm test` を（Windows は 6 つの）shard に分けて並べる。`release-tests`（`fallback` のとき）は、`npm test` を 2 つの shard（`--shard 1/2`・`2/2`）、画面の検査（`test:web`・下書き）、速さの比べ（`compare:web --shard 1/3`〜`3/3`）の 6 つの束に並べ、`release-ui-perf` が 3 つの測りを集めて 1 本で測ったときと同じ判定をする（`compare:web --judge`。1 本のときは α で約 70 分、束 3 つ（画面の検査に `compare:web` を含めた）ときは約 34 分かかった）。suite の集合は同じ（全 suite がちょうど 1 つの shard に入る。`tests/unit/runner-contract.mjs`）。どの束か判定が落ちても `publish` は走らない（α では速さの比べの判定だけは警告で公開を止めないが、測定の欠けは止める） |
 
 署名・ビルド・配布物の検査（`build-evaluation.ps1` の署名の確認、`release-artifacts.mjs`、アップロードしたものの SHA-256 の照合）は今までどおり release で行う。
 

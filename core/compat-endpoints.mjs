@@ -876,11 +876,13 @@ export function isCodexCompatProviderId(id) {
  * Codex の thread/start・thread/resume に足す上書き（互換の接続先の会話）。
  * 鍵は experimental_bearer_token（JSON-RPC の stdin で渡る。argv・環境に出ない）か http_headers の api-key（Azure）。
  * recordedProvider = 会話に記録された provider id。再開はこの名前で行い、定義の中身（URL・鍵）は今の接続先のものを入れる
- * （Codex は記録と違う id での再開を断る）。providerKey = 中身が変わったかを見る印（計算した id。名前とは別に持つ）
+ * （Codex は記録と違う id での再開を断る）。providerKey = 中身が変わったかを見る印（計算した id。名前とは別に持つ）。
+ * model = このターンに送るモデル。一覧の情報で画像を扱えると分かっていない（vision が真でない）ときは view_image を閉じる
  */
-export function codexCompatThread(endpoint, { recordedProvider } = {}) {
+export function codexCompatThread(endpoint, { recordedProvider, model } = {}) {
   const providerKey = codexProviderId(endpoint);
   const id = isCodexCompatProviderId(recordedProvider) ? recordedProvider : providerKey;
+  const selectedModel = model || endpoint.roles?.main || '';
   const provider = {
     name: endpoint.name,
     base_url: endpoint.baseUrl,
@@ -897,6 +899,9 @@ export function codexCompatThread(endpoint, { recordedProvider } = {}) {
       [`model_providers.${id}`]: provider,
       // 互換の先は Responses のネイティブ web_search を持たないことが多い（送ると 400 になる先がある）
       web_search: 'disabled',
+      // 画像を扱えると分かっていないモデルでは、ローカルの画像を読む道具を出さない。
+      // function_call_output の画像の配列を受け付けない互換の先で、1 度画像を読むと以後のターンも全部落ちるため
+      ...(endpoint.modelInfo?.[selectedModel]?.vision === true ? {} : { 'features.view_image': false }),
       ...(endpoint.options?.contextTokens ? { model_context_window: endpoint.options.contextTokens } : {}),
     },
   };
