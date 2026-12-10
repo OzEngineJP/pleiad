@@ -240,7 +240,7 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
     /// else's PC) never gets the uid or the email; the plan stays because the side menu shows it.
     private func accountState() -> JSON {
         let state = PleiadShell.plus?.stateJson() ?? .object([:])
-        return via == "plus" ? state : state.with("uid", nil).with("email", nil)
+        return via == "plus" ? state : state.with("uid", nil).with("email", nil).with("avatarVersion", nil).with("googlePhoto", nil)
     }
 
     /// Ask before a Plus account action from a host that is not connected via Plus: such a host may be another
@@ -338,6 +338,28 @@ final class HostViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 }
             }
             if via == "plus" { run() } else { confirmPlusAction(reqId, ShellTexts.plusHostOpenBillingConfirm, declined: ["error": .string("unavailable")], action: run) }
+        // The profile image, only on a host reached through Plus (on another host the page doesn't see this account).
+        case "account.avatar.image":
+            let version = (m["version"] as? NSNumber)?.int64Value
+            guard via == "plus", let plus = PleiadShell.plus, let version else { return replyTo(reqId, ["src": .null]) }
+            HostViewController.worker.async { [weak self] in
+                let src = plus.avatarImage(plus.currentUid(), version)
+                DispatchQueue.main.async { self?.replyTo(reqId, ["src": src.map { JSON.string($0) } ?? JSON.null]) }
+            }
+        case "account.avatar.set", "account.avatar.google", "account.avatar.delete":
+            guard via == "plus", let plus = PleiadShell.plus else { return replyTo(reqId, ["status": .int(403)]) }
+            let which = m["type"] as? String, image = m["image"] as? String
+            HostViewController.worker.async { [weak self] in
+                let uid = plus.currentUid()
+                let result = PlusAvatar.result {
+                    switch which {
+                    case "account.avatar.set": return try plus.avatarSet(uid, image)
+                    case "account.avatar.google": return try plus.avatarGoogle(uid)
+                    default: return try plus.avatarDelete(uid)
+                    }
+                }
+                DispatchQueue.main.async { self?.replyTo(reqId, result) }
+            }
         case "pair.open":
             onOpenPair?()
         default: break

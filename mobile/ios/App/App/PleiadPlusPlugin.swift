@@ -19,6 +19,10 @@ final class PleiadPlusPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "login", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "logout", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openAccount", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "avatarSet", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "avatarGoogle", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "avatarDelete", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "avatarImage", returnType: CAPPluginReturnPromise),
     ]
 
     override func load() {
@@ -62,6 +66,40 @@ final class PleiadPlusPlugin: CAPPlugin, CAPBridgedPlugin {
             UIApplication.shared.open(url) { ok in
                 ok ? call.resolve() : call.reject("couldn't open the browser", "unreachable")
             }
+        }
+    }
+
+    // ── the profile image: { avatarVersion } or { status } (web/plus-avatar.mjs avatarFailure reads it) ──
+
+    @objc func avatarSet(_ call: CAPPluginCall) {
+        let uid = call.getString("uid"), image = call.getString("image")
+        avatarCall(call) { try $0.avatarSet(uid, image) }
+    }
+
+    @objc func avatarGoogle(_ call: CAPPluginCall) {
+        let uid = call.getString("uid")
+        avatarCall(call) { try $0.avatarGoogle(uid) }
+    }
+
+    @objc func avatarDelete(_ call: CAPPluginCall) {
+        let uid = call.getString("uid")
+        avatarCall(call) { try $0.avatarDelete(uid) }
+    }
+
+    /// { src }: the image as a data: URL, null when it can't be shown (the page keeps the initial).
+    @objc func avatarImage(_ call: CAPPluginCall) {
+        let uid = call.getString("uid"), version = call.getInt("version").map(Int64.init)
+        guard let plus = PleiadShell.plus, let version else { return call.resolve(["src": NSNull()]) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let src = plus.avatarImage(uid, version)
+            call.resolve(["src": src.map { $0 as Any } ?? NSNull()])
+        }
+    }
+
+    private func avatarCall(_ call: CAPPluginCall, _ run: @escaping (PlusManager) throws -> Int64?) {
+        guard let plus = PleiadShell.plus else { return call.resolve(["status": 0]) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            call.resolve(ShellBridge.foundationObject(PlusAvatar.result { try run(plus) }))
         }
     }
 

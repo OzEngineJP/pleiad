@@ -153,6 +153,45 @@ function statusOfCode(code) {
 }
 
 /**
+ * スマホのアプリの中（plyRemote.account.avatar）の口。殻が Plus を呼び、結果を { avatarVersion } か { status }（Plus の
+ * HTTP の状態。届かないときは 0）で返す。画像は殻が読んで data: の URL（{ src }）で渡すので、url は読み終えた版だけを返す
+ * （読み終えるまでは空。顔は名前の 1 字のまま）。読むのは load。
+ * @param {{ image: (version: number) => Promise<any>, set: (image: string) => Promise<any>, google: () => Promise<any>, remove: () => Promise<any> }} bridge
+ * @param {(avatarVersion: number | null) => void} changed  変えたあと（殻の状態の知らせを待たずに表示を変える）
+ */
+export function mobileAvatarActions(bridge, changed) {
+  /** uid:版 → data: の URL */
+  const images = new Map();
+  const call = async run => {
+    let result;
+    try { result = await run(); } catch { throw new AvatarError('failed'); }
+    // 殻の返事が来ない（時間切れの null）・形が違うときも失敗
+    if (!result || typeof result !== 'object' || typeof result.status === 'number' || !('avatarVersion' in result)) {
+      throw avatarFailure(result?.status);
+    }
+    changed(avatarVersionOf(result.avatarVersion) ?? null);
+  };
+  return {
+    url: (uid, version) => images.get(`${uid}:${version}`) ?? '',
+    /** uid の version の画像を読んで data: の URL を返す（読めなければ undefined。顔は 1 字のまま） */
+    load: async (uid, version) => {
+      const key = `${uid}:${version}`;
+      if (images.has(key)) return images.get(key);
+      const result = await Promise.resolve().then(() => bridge.image(version)).catch(() => null);
+      const src = typeof result?.src === 'string' && /^data:image\/(webp|jpeg|png);base64,/.test(result.src) ? result.src : undefined;
+      if (src) images.set(key, src);
+      return src;
+    },
+    set: async image => {
+      const base64 = await blobBase64(image);
+      return call(() => bridge.set(base64));
+    },
+    google: () => call(() => bridge.google()),
+    remove: () => call(() => bridge.remove()),
+  };
+}
+
+/**
  * ブラウザー版（Plus が配る画面）の口。同じオリジンの /session/account/avatar を CSRF の札付きで呼び、/session/avatars/ から読む。
  * @param {{ loadSession: () => Promise<{ account: { csrf: string } }> }} plusBrowser
  * @param {{ fetch?: typeof fetch, changed: (avatarVersion: number | null) => void }} options

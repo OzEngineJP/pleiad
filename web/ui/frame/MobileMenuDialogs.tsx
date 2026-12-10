@@ -1,9 +1,12 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { fmt } from '../../i18n.mjs';
+import { avatarVersionOf, mobileAvatarActions } from '../../plus-avatar.mjs';
 import { Button } from '../components/Button';
 import { Dialog, DialogClose } from '../components/Dialog';
 import { SettingRow } from '../patterns/SettingRow';
-import type { Translate } from './types';
+import { AccountFace } from './AccountFace';
+import { AvatarControls } from './AvatarFlow';
+import type { AvatarActions, Translate } from './types';
 
 export interface MobilePlusState {
   plus?: string;
@@ -21,6 +24,18 @@ export interface MobilePlusState {
   billingSupport?: boolean;
   profileAvailable?: boolean;
   error?: string | null;
+  /** プロフィール画像の版（null: 画像なし）。この Plus・この殻が画像を持たない、または Plus を通さないホストでは無い */
+  avatarVersion?: number | null;
+  /** ログインの Google の写真を写せる */
+  googlePhoto?: boolean;
+}
+
+/** 殻のプロフィール画像の口（Android の HostActivity・iOS の plyremote.js）。古い殻には無い */
+export interface MobileAvatarBridge {
+  image: (version: number) => Promise<{ src?: string | null } | null>;
+  set: (image: string) => Promise<{ avatarVersion?: number | null; status?: number } | null>;
+  google: () => Promise<{ avatarVersion?: number | null; status?: number } | null>;
+  remove: () => Promise<{ avatarVersion?: number | null; status?: number } | null>;
 }
 
 export interface MobileNotifyState {
@@ -39,6 +54,7 @@ export interface MobileRemoteBridge {
     openAccount: () => Promise<unknown>;
     billingAction: (action: 'purchase' | 'restore' | 'refresh') => Promise<{ result?: string } | null>;
     openBilling: (index?: number) => Promise<unknown>;
+    avatar?: MobileAvatarBridge;
   };
   notify?: {
     state: () => Promise<MobileNotifyState | null>;
@@ -47,6 +63,33 @@ export interface MobileRemoteBridge {
     openSettings?: () => void;
   };
   openPair?: () => Promise<unknown>;
+}
+
+/**
+ * スマホのアプリの中のプロフィール画像。殻の状態が版を持つ（画像を持つ Plus を通したホスト）ときだけ口を返し、
+ * 画像は殻から data: の URL で読む。読めるまで・読めないときは src が無い（顔は名前の 1 字のまま）。
+ * 版が替わったあいだは前の画像を出しておく（AccountFace と同じ）。changed は変えた直後の版（殻の知らせを待たない）。
+ */
+export function useMobileAvatar(remote: MobileRemoteBridge | undefined, state: MobilePlusState | null,
+  changed: (avatarVersion: number | null) => void): { actions?: AvatarActions & { load: (uid: string, version: number) => Promise<string | undefined> }; src?: string } {
+  const bridge = remote?.account?.avatar;
+  const changedRef = useRef(changed);
+  changedRef.current = changed;
+  const actions = useMemo(() => bridge ? mobileAvatarActions(bridge, (version: number | null) => changedRef.current(version)) : undefined, [bridge]);
+  const uid = state?.login === 'in' && typeof state.uid === 'string' && state.uid ? state.uid : undefined;
+  const known = Boolean(actions && uid && state?.avatarVersion !== undefined);
+  const version = known ? avatarVersionOf(state?.avatarVersion) : undefined;
+  const [loaded, setLoaded] = useState<{ uid: string; src: string }>();
+  useEffect(() => {
+    if (!actions || !uid || typeof version !== 'number') return;
+    let alive = true;
+    void actions.load(uid, version).then((src: string | undefined) => { if (alive && src) setLoaded({ uid, src }); });
+    return () => { alive = false; };
+  }, [actions, uid, version]);
+  return {
+    actions: known ? actions : undefined,
+    src: typeof version === 'number' && loaded && loaded.uid === uid ? loaded.src : undefined,
+  };
 }
 
 export function getMobileRemote(): MobileRemoteBridge | undefined {
@@ -61,27 +104,34 @@ export function hasMobilePlan(s?: MobilePlusState | null): boolean {
 const CONTRACT_STATES = new Set(['active', 'canceling', 'past_due']);
 const DATE_KEYS: Record<string, string> = { active: 'renewsAt', canceling: 'endsAt', past_due: 'graceEndsAt' };
 
-export function MobileAccountDialog({ state, remote, t, onOpenPlan, onClose }: {
+export function MobileAccountDialog({ state, remote, t, onOpenPlan, onClose, avatar }: {
   state: MobilePlusState;
   remote: MobileRemoteBridge;
   t: Translate;
   onOpenPlan?: () => void;
   onClose: () => void;
+  /** プロフィール画像の口と、読めた画像（useMobileAvatar）。口が無ければ名前の 1 字だけで、操作も出さない */
+  avatar?: { actions?: AvatarActions; src?: string };
 }) {
   const titleId = useId();
-  const initial = Array.from((state.displayName || state.email || '?').trim())[0]?.toUpperCase() || '?';
+  const name = state.displayName || state.email || '';
   const providerLabel = state.provider === 'google.com'
     ? t('settings.plus.providerGoogle')
     : state.provider === 'apple.com' ? t('settings.plus.providerApple') : '';
   return <Dialog className="confirm-dialog" label={t('app.frame.account')} labelledBy={titleId} onClose={onClose}>
     <header className="hs-dialog-head"><h2 id={titleId}>{t('app.frame.account')}</h2><DialogClose onClose={onClose} /></header>
     <div className="hs-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'center', textAlign: 'center' }}>
-      <span className="side-av" style={{ width: '48px', height: '48px', fontSize: '20px' }} aria-hidden="true">{initial}</span>
+      <AccountFace name={name} src={avatar?.src} className="side-av" style={{ width: '48px', height: '48px', fontSize: '20px' }} />
       <div>
         {state.displayName && <div style={{ fontWeight: 600 }}>{state.displayName}</div>}
         <div className="rm-weak">{state.email || ''}</div>
         {providerLabel && <div className="rm-weak">{providerLabel}</div>}
       </div>
+      {/* 中身の幅の箱に入れて、画像の操作（設定の行の右へ寄せる部品）を真ん中に置く */}
+      {avatar?.actions && <div style={{ display: 'flex' }}>
+        <AvatarControls actions={avatar.actions} hasImage={state.avatarVersion !== null} googlePhoto={state.googlePhoto === true}
+          name={name} src={avatar.src} t={t} />
+      </div>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
         {onOpenPlan && hasMobilePlan(state) && <Button className="btn btn-primary" onClick={() => { onClose(); onOpenPlan(); }}>Pleiad Plus</Button>}
         {state.profileAvailable !== false && (

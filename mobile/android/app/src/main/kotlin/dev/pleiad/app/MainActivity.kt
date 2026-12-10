@@ -2,9 +2,13 @@ package dev.pleiad.app
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
+import android.webkit.ValueCallback
 import android.webkit.WebView
+import androidx.activity.result.contract.ActivityResultContracts
 import com.getcapacitor.BridgeActivity
+import com.getcapacitor.BridgeWebChromeClient
 import com.getcapacitor.BridgeWebViewClient
 
 /**
@@ -21,6 +25,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(PleiadPlusPlugin::class.java)
         super.onCreate(savedInstanceState)
         keepFirstPageListeners()
+        pickPhotosWithSystemPicker()
         takeOpenLink(intent)
         takePairLink(intent)
         takeOpenPair(intent)
@@ -49,6 +54,38 @@ class MainActivity : BridgeActivity() {
                 super.onPageStarted(view, url, favicon)
             }
         })
+    }
+
+    private var photoCallback: ValueCallback<Array<Uri>>? = null
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        photoCallback?.onReceiveValue(uri?.let { arrayOf(it) })
+        photoCallback = null
+    }
+
+    /**
+     * The shell's profile-picture input opens the system photo picker (PhotoPick); every other file input keeps
+     * Capacitor's chooser. Capacitor sets its chrome client while building the bridge, so this replaces it with a
+     * subclass that only takes over the image-only case.
+     */
+    private fun pickPhotosWithSystemPicker() {
+        bridge.webView.webChromeClient = object : BridgeWebChromeClient(bridge) {
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams,
+            ): Boolean {
+                if (!PhotoPick.wants(fileChooserParams)) return super.onShowFileChooser(webView, filePathCallback, fileChooserParams)
+                photoCallback?.onReceiveValue(null)
+                photoCallback = filePathCallback
+                return try {
+                    pickPhoto.launch(PhotoPick.request())
+                    true
+                } catch (_: Exception) {
+                    photoCallback = null
+                    false
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

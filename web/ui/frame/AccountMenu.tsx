@@ -5,7 +5,7 @@ import { AccountFace } from './AccountFace';
 import { avatarSrc, useAvatarFlow } from './AvatarFlow';
 import { AccountIcon, BellIcon, GearIcon, ImageIcon, LoginIcon, LogoutIcon, OperatorIcon, PlanIcon, SolidRailIcon } from './icons';
 import {
-  getMobileRemote, hasMobilePlan, MobileAccountDialog, MobileNotifyDialog, MobilePlanDialog, type MobilePlusState,
+  getMobileRemote, hasMobilePlan, MobileAccountDialog, MobileNotifyDialog, MobilePlanDialog, type MobilePlusState, useMobileAvatar,
 } from './MobileMenuDialogs';
 import { operatorUrl } from './settings/plus-page';
 import type { AppRoute, AvatarActions, FrameState, Translate } from './types';
@@ -61,9 +61,14 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
 
   // 名前を出す所（丸の頭文字と名前）は、本人が決めた表示名があればそれ、無ければ（古い Plus）メール。メールそのものを見せるメニューの見出しは、そのまま
   const shown = effectiveConnected ? (effectiveDisplayName || effectiveEmail) : '';
-  // 画像の入口は、Plus が版を返した（画像を持つ）ときだけ。モバイルの殻の状態には版が無いので出さない
-  const imageActions = !hasMobileBridge && plus.connected && plus.avatarVersion !== undefined ? avatar : undefined;
-  const src = avatarSrc(plus, imageActions);
+  // スマホのアプリの中は、殻が版を返したとき（画像を持つ Plus を通したホスト）だけ、殻の口で読み書きする
+  const mobile = useMobileAvatar(hasMobileBridge ? remote : undefined, mobileState,
+    avatarVersion => setMobileState(s => s && { ...s, avatarVersion }));
+  // 画像の入口は、Plus が版を返した（画像を持つ）ときだけ
+  const imageActions = hasMobileBridge
+    ? (effectiveConnected ? mobile.actions : undefined)
+    : plus.connected && plus.avatarVersion !== undefined ? avatar : undefined;
+  const src = hasMobileBridge ? mobile.src : avatarSrc(plus, imageActions);
   const flow = useAvatarFlow({ actions: imageActions, name: shown, src, t });
   // 操作の行にはすべてアイコンを付ける（メールの見出しはメニューの title で、行ではない）。共通の Menu の icon に React の svg を渡す
   const items: MenuItem[] = [];
@@ -75,6 +80,7 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
       if (hasMobilePlan(mobileState)) {
         items.push({ label: 'Pleiad Plus', icon: <PlanIcon />, onClick: () => setSheet('plan') });
       }
+      if (imageActions) items.push({ label: t('app.frame.avatar.change'), icon: <ImageIcon />, onClick: flow.pickFile });
       items.push({ label: t('settings.plus.manage'), icon: <AccountIcon />, onClick: () => setSheet('account') });
       if (remote?.notify?.update) {
         items.push({ label: t('notify.mobile.title'), icon: <BellIcon />, onClick: () => setSheet('notify') });
@@ -119,7 +125,8 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
       : { text: effectiveEmail, wrap: true }}
       items={items} anchor={{ x: 0, y: 0, beside: trigger }} opener={trigger} onClose={() => setTrigger(null)} />}
     {sheet === 'account' && remote && mobileState && (
-      <MobileAccountDialog state={mobileState} remote={remote} t={t} onOpenPlan={() => setSheet('plan')} onClose={() => setSheet(null)} />
+      <MobileAccountDialog state={mobileState} remote={remote} t={t} onOpenPlan={() => setSheet('plan')} onClose={() => setSheet(null)}
+        avatar={imageActions ? { actions: imageActions, src } : undefined} />
     )}
     {sheet === 'plan' && remote && mobileState && (
       <MobilePlanDialog state={mobileState} remote={remote} t={t} onClose={() => setSheet(null)} />

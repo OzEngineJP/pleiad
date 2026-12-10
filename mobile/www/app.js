@@ -385,9 +385,12 @@
       billingWaiting = false;
       billingRequest = null;
       acctSheet(false);
+      avatarSheetsClose();
       if (isShown($('plusPlan'))) show('boot');
     }
+    if (pstate?.uid !== next.uid) faceCache.clear();
     pstate = next;
+    loadFace();
     if (next.billing?.state === 'pending' || contractStates.includes(next.billing?.state)) billingWaiting = false;
     paintPlus();
     paintBootControls();
@@ -550,7 +553,7 @@
     const loggedIn = s.login === 'in';
     setShown(circle, loggedIn);
     if (loggedIn) {
-      circle.textContent = (s.email || '?').charAt(0).toUpperCase();
+      paintFace(circle, s, faceSrc());
       circle.setAttribute('aria-label', s.email || t('plus.account'));
     }
     const msg = (key, cls) => {
@@ -594,7 +597,9 @@
     if (open) {
       if (s?.login !== 'in') return;
       setShown($('acctPlus'), !!hasPlan(s));
-      $('acctAvatar').textContent = (s.email || '?').charAt(0).toUpperCase();
+      paintFace($('acctAvatar'), s, faceSrc());
+      setShown($('acctImage'), avatarOn(s));
+      setShown($('acctImageDelete'), avatarOn(s) && s.avatarVersion !== null);
       $('acctEmail').textContent = s.email || '';
       const prov = s.provider === 'google.com' ? t('plus.google') : s.provider === 'apple.com' ? t('plus.apple') : '';
       $('acctProvider').textContent = prov;
@@ -602,6 +607,312 @@
     }
     setShown($('acctSheet'), open);
   }
+
+  // ── Pleiad Plus のプロフィール画像 ──
+  // 流れと文言はデスクトップ（web/ui/frame/AvatarFlow.tsx・web/plus-avatar.mjs の mobileAvatarActions）と同じ。
+  // 顔は 1 字の丸の上に画像を重ねる。画像は Plus.avatarImage（data: の URL）を uid:版 ごとに覚え、新しい版を読む間は前の画像のまま。
+  // 画像の口を持たない Plus（状態に avatarVersion が無い）は 1 字のままで、操作も出さない。
+
+  const Avatar = window.shellAvatar;
+  /** uid:版 → data: の URL（読めなかった版は undefined） */
+  const faceCache = new Map();
+  let face = { uid: null, src: undefined };
+  let faceLoading = null;
+
+  function avatarOn(s) {
+    return !!(Plus?.avatarSet && Avatar && s?.login === 'in' && s.uid && s.avatarVersion !== undefined);
+  }
+
+  function faceSrc() {
+    const s = pstate;
+    return avatarOn(s) && s.avatarVersion !== null && face.uid === s.uid ? face.src : undefined;
+  }
+
+  /** el を 1 字の丸にし、src があれば上に画像を重ねる（読めない画像は外して 1 字に戻す）。同じ中身なら描き直さない */
+  function paintFace(el, s, src) {
+    const letter = (s?.email || '?').charAt(0).toUpperCase();
+    const key = `${letter}|${src || ''}`;
+    if (el.dataset.face === key) return;
+    el.dataset.face = key;
+    el.replaceChildren(letter);
+    if (!src) return;
+    const img = document.createElement('img');
+    img.alt = '';
+    img.onerror = () => { img.remove(); };
+    img.src = src;
+    el.append(img);
+  }
+
+  function paintFaces() {
+    const s = pstate;
+    if (s?.login !== 'in') return;
+    paintFace($('plusAccount'), s, faceSrc());
+    if (isShown($('acctSheet'))) acctSheet(true);
+  }
+
+  function loadFace() {
+    const s = pstate;
+    if (!avatarOn(s) || typeof s.avatarVersion !== 'number') {
+      face = { uid: s?.uid ?? null, src: undefined };
+      return;
+    }
+    const uid = s.uid;
+    const version = s.avatarVersion;
+    const key = `${uid}:${version}`;
+    if (face.uid !== uid) face = { uid, src: undefined };
+    if (faceCache.has(key)) { face = { uid, src: faceCache.get(key) }; return; }
+    if (faceLoading === key) return;
+    faceLoading = key;
+    Promise.resolve().then(() => Plus.avatarImage({ uid, version })).catch(() => null).then(result => {
+      if (faceLoading === key) faceLoading = null;
+      const src = typeof result?.src === 'string' && /^data:image\/(webp|jpeg|png);base64,/.test(result.src) ? result.src : undefined;
+      faceCache.set(key, src);
+      if (pstate?.uid !== uid || pstate.avatarVersion !== version) return;
+      face = { uid, src };
+      paintFaces();
+    });
+  }
+
+  /** 変えたあと: 殻の状態の知らせを待たずに表示を変える */
+  function avatarChanged(uid, version) {
+    if (pstate?.uid !== uid) return;
+    pstate = { ...pstate, avatarVersion: version };
+    loadFace();
+    paintFaces();
+  }
+
+  /** 殻の返事 { avatarVersion } か { status }（Plus の HTTP の状態。届かないときは 0）。失敗は { code } を投げる */
+  async function avatarCall(uid, run) {
+    let result;
+    try { result = await run(); } catch { throw { code: 'failed' }; }
+    if (!result || typeof result !== 'object' || typeof result.status === 'number' || !('avatarVersion' in result)) {
+      throw { code: Avatar.failure(result?.status) };
+    }
+    const v = result.avatarVersion;
+    avatarChanged(uid, Number.isSafeInteger(v) && v > 0 ? v : null);
+  }
+
+  // i18n-dynamic: avatar.errors.
+  const avatarError = e => t(`avatar.errors.${e?.code || 'failed'}`) || t('avatar.errors.failed');
+
+  function setError(el, text) {
+    el.textContent = text;
+    setShown(el, !!text);
+  }
+
+  // 選び方（ファイル・Google の写真）
+  let googleBusy = false;
+
+  function avatarPick(open) {
+    if (open) {
+      if (!avatarOn(pstate)) return;
+      setShown($('avatarPickGoogle'), pstate.googlePhoto === true);
+      $('avatarPickGoogle').disabled = googleBusy;
+      acctSheet(false);
+    }
+    setShown($('avatarPick'), open);
+  }
+
+  function useGoogle() {
+    const uid = pstate?.uid;
+    avatarPick(false);
+    acctSheet(true);
+    if (!uid || googleBusy) return;
+    googleBusy = true;
+    avatarCall(uid, () => Plus.avatarGoogle({ uid }))
+      .catch(e => { if (pstate?.uid === uid) toast(avatarError(e)); })
+      .finally(() => { googleBusy = false; });
+  }
+
+  // 位置合わせ。選んだ画像を丸の中に収め、ずらす（ドラッグ・矢印）・大きさ（つまみ）を決めて保存すると 256×256 に縮めて送る
+  const FRAME = 320;
+  const KEY_STEP = 0.02;
+  let crop = null;
+
+  function drawCrop() {
+    const context = $('avatarCanvas').getContext('2d');
+    if (!context) return;
+    context.clearRect(0, 0, FRAME, FRAME);
+    if (!crop?.image) return;
+    const { dx, dy, width, height } = Avatar.previewRect(crop.image, crop.view, FRAME);
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(crop.image, dx, dy, width, height);
+    // 丸の外は暗くして、書き出される所を見せる
+    context.save();
+    context.fillStyle = 'rgb(0 0 0 / 0.45)';
+    context.beginPath();
+    context.rect(0, 0, FRAME, FRAME);
+    context.arc(FRAME / 2, FRAME / 2, FRAME * (0.5 - Avatar.MASK_INSET), 0, Math.PI * 2);
+    context.fill('evenodd');
+    context.restore();
+  }
+
+  function paintCropControls() {
+    const ready = !!crop?.image;
+    const saving = !!crop?.saving;
+    $('avatarZoom').disabled = !ready || saving;
+    $('avatarCropSave').disabled = !ready || saving;
+    $('avatarCropCancel').disabled = saving;
+  }
+
+  function cropMove(x, y, zoom = crop.view.zoom) {
+    if (!crop?.image) return;
+    crop.view = { zoom: Avatar.clampZoom(zoom), ...Avatar.clampPan({ x, y }, crop.image, zoom) };
+    $('avatarZoom').value = String(crop.view.zoom);
+    drawCrop();
+  }
+
+  function cropOpen(file) {
+    const s = pstate;
+    if (!avatarOn(s)) return;
+    const mine = { uid: s.uid, image: null, view: { zoom: Avatar.ZOOM.initial, x: 0, y: 0 }, drag: null, saving: false };
+    crop = mine;
+    const zoom = $('avatarZoom');
+    zoom.min = String(Avatar.ZOOM.min);
+    zoom.max = String(Avatar.ZOOM.max);
+    zoom.step = String(Avatar.ZOOM.step);
+    zoom.value = String(Avatar.ZOOM.initial);
+    $('avatarCanvas').setAttribute('aria-label', t('avatar.cropHint', { name: s.email || '' }));
+    setError($('avatarCropError'), '');
+    paintCropControls();
+    drawCrop();
+    acctSheet(false);
+    setShown($('avatarCrop'), true);
+    createImageBitmap(file).then(made => {
+      if (crop !== mine) { made.close?.(); return; }
+      mine.image = made;
+      paintCropControls();
+      drawCrop();
+    }, () => { if (crop === mine) setError($('avatarCropError'), avatarError({ code: 'image' })); });
+  }
+
+  function cropClose({ back = true, force = false } = {}) {
+    if (!crop || (crop.saving && !force)) return;
+    crop.image?.close?.();
+    crop = null;
+    setShown($('avatarCrop'), false);
+    if (back) acctSheet(true);
+  }
+
+  async function cropSave() {
+    const c = crop;
+    if (!c?.image || c.saving) return;
+    c.saving = true;
+    setError($('avatarCropError'), '');
+    paintCropControls();
+    try {
+      const image = await Avatar.base64(await Avatar.encode(c.image, c.view));
+      await avatarCall(c.uid, () => Plus.avatarSet({ uid: c.uid, image }));
+      c.saving = false;
+      if (crop === c) cropClose();
+    } catch (e) {
+      c.saving = false;
+      if (crop !== c) return;
+      setError($('avatarCropError'), avatarError(e));
+      paintCropControls();
+    }
+  }
+
+  // 削除の確かめ。画像 → 名前の 1 字、を絵で見せる
+  let deleting = null;
+
+  function deleteOpen() {
+    const s = pstate;
+    if (!avatarOn(s) || s.avatarVersion === null) return;
+    deleting = { uid: s.uid, busy: false };
+    paintFace($('avatarDeleteFrom'), s, faceSrc());
+    paintFace($('avatarDeleteTo'), s);
+    setError($('avatarDeleteError'), '');
+    $('avatarDeleteOk').disabled = false;
+    $('avatarDeleteCancel').disabled = false;
+    acctSheet(false);
+    setShown($('avatarDelete'), true);
+  }
+
+  function deleteClose({ back = true, force = false } = {}) {
+    if (!deleting || (deleting.busy && !force)) return;
+    deleting = null;
+    setShown($('avatarDelete'), false);
+    if (back) acctSheet(true);
+  }
+
+  async function deleteRun() {
+    const d = deleting;
+    if (!d || d.busy) return;
+    d.busy = true;
+    $('avatarDeleteOk').disabled = true;
+    $('avatarDeleteCancel').disabled = true;
+    setError($('avatarDeleteError'), '');
+    try {
+      await avatarCall(d.uid, () => Plus.avatarDelete({ uid: d.uid }));
+      d.busy = false;
+      if (deleting === d) deleteClose();
+    } catch (e) {
+      d.busy = false;
+      if (deleting !== d) return;
+      setError($('avatarDeleteError'), avatarError(e));
+      $('avatarDeleteOk').disabled = false;
+      $('avatarDeleteCancel').disabled = false;
+    }
+  }
+
+  /** アカウントが変わった・ログアウトした: 開いている画像のシートを全部閉じる（送っている途中の結果は avatarChanged が uid で捨てる） */
+  function avatarSheetsClose() {
+    if (isShown($('avatarPick'))) avatarPick(false);
+    cropClose({ back: false, force: true });
+    deleteClose({ back: false, force: true });
+  }
+
+  function avatarBack() {
+    if (isShown($('avatarCrop'))) cropClose();
+    else if (isShown($('avatarDelete'))) deleteClose();
+    else if (isShown($('avatarPick'))) { avatarPick(false); acctSheet(true); }
+    else return false;
+    return true;
+  }
+
+  $('acctImageChange').onclick = () => avatarPick(true);
+  $('acctImageDelete').onclick = deleteOpen;
+  $('avatarPickBack').onclick = () => avatarBack();
+  $('avatarPickCancel').onclick = () => avatarBack();
+  $('avatarPickFile').onclick = () => { avatarPick(false); $('avatarFile').click(); };
+  $('avatarPickGoogle').onclick = useGoogle;
+  // 選ぶ窓を閉じただけ（選ばなかった）ならアカウントのシートへ戻る
+  $('avatarFile').addEventListener('cancel', () => acctSheet(true));
+  $('avatarFile').onchange = event => {
+    const picked = event.currentTarget.files?.[0];
+    event.currentTarget.value = ''; // 同じファイルをもう一度選べるように
+    if (picked) cropOpen(picked);
+    else acctSheet(true);
+  };
+  $('avatarCropBack').onclick = () => cropClose();
+  $('avatarCropCancel').onclick = () => cropClose();
+  $('avatarCropSave').onclick = () => { cropSave(); };
+  $('avatarZoom').oninput = event => { if (crop) cropMove(crop.view.x, crop.view.y, Number(event.currentTarget.value)); };
+  const canvas = $('avatarCanvas');
+  canvas.addEventListener('pointerdown', event => {
+    if (!crop?.image) return;
+    canvas.setPointerCapture?.(event.pointerId);
+    crop.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, view: crop.view };
+  });
+  canvas.addEventListener('pointermove', event => {
+    const start = crop?.drag;
+    if (!start || start.id !== event.pointerId) return;
+    const size = canvas.getBoundingClientRect().width || FRAME;
+    cropMove(start.view.x + (event.clientX - start.x) / size, start.view.y + (event.clientY - start.y) / size, start.view.zoom);
+  });
+  const dragEnd = event => { if (crop?.drag?.id === event.pointerId) crop.drag = null; };
+  canvas.addEventListener('pointerup', dragEnd);
+  canvas.addEventListener('pointercancel', dragEnd);
+  canvas.addEventListener('keydown', event => {
+    const step = { ArrowLeft: [-KEY_STEP, 0], ArrowRight: [KEY_STEP, 0], ArrowUp: [0, -KEY_STEP], ArrowDown: [0, KEY_STEP] }[event.key];
+    if (!step || !crop?.image) return;
+    event.preventDefault();
+    cropMove(crop.view.x + step[0], crop.view.y + step[1]);
+  });
+  $('avatarDeleteBack').onclick = () => deleteClose();
+  $('avatarDeleteCancel').onclick = () => deleteClose();
+  $('avatarDeleteOk').onclick = () => { deleteRun(); };
 
   // ── wiring ──
 
@@ -613,6 +924,7 @@
   $('acctLogout').onclick = () => { acctSheet(false); Plus?.logout().catch(() => {}); };
 
   Plugins.App?.addListener?.('backButton', () => {
+    if (avatarBack()) return;
     if (isShown($('acctSheet'))) acctSheet(false);
     else if (isShown($('plusPlan'))) $('plusPlanBack').click();
     else if (isShown($('notify'))) show('boot');

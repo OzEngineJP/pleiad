@@ -10,6 +10,7 @@ import dev.pleiad.app.plus.PlusAccount
 import dev.pleiad.app.plus.PlusApi
 import dev.pleiad.app.plus.PlusApiError
 import dev.pleiad.app.plus.PlusAuth
+import dev.pleiad.app.plus.PlusAvatar
 import dev.pleiad.app.plus.PlusConfig
 import dev.pleiad.app.plus.PlusSession
 import dev.pleiad.app.plus.PlusStorePending
@@ -313,6 +314,64 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         }
     }
 
+    /** Run an authenticated Plus call, refreshing the ID token once on a 401 (as getPlus / postPlus). Blocking: call from a worker. */
+    private fun <T> withToken(call: (String) -> T): T {
+        val first = idToken() ?: throw PairError("plus-signed-out")
+        return try { call(first) }
+        catch (e: PlusApiError) {
+            if (e.status != 401 || e.code == "reauth_required") throw e
+            call(currentIdToken() ?: throw PairError("plus-signed-out"))
+        }
+    }
+
+    // ── the profile image: the same Plus calls as the desktop (core/plus/avatar.mjs) ──
+
+    @Volatile private var avatarCache: Pair<String, String>? = null
+
+    /** Make the base64 image (the page cropped and encoded it) [uid]'s image. Returns the new version. Throws PlusApiError. */
+    fun avatarSet(uid: String?, base64: String?): Long? {
+        val bytes = PlusAvatar.bytes(base64) ?: throw PlusApiError(400, "bad_request")
+        return avatarSend(uid, "PUT", "/v1/account/avatar", bytes, "application/octet-stream")
+    }
+
+    /** Copy the Google photo once (409 when there is none). */
+    fun avatarGoogle(uid: String?): Long? = avatarSend(uid, "POST", "/v1/account/avatar/google", "{}".toByteArray(), "application/json; charset=utf-8")
+
+    fun avatarDelete(uid: String?): Long? = avatarSend(uid, "DELETE", "/v1/account/avatar", null, "application/octet-stream")
+
+    private fun avatarSend(uid: String?, method: String, path: String, bytes: ByteArray?, type: String): Long? {
+        if (uid == null || uid != currentUid()) throw PlusApiError(401, "unauthenticated")
+        val o = try {
+            withToken { t -> PlusApi.sendAuthed(Http.client, apiBase, t, clientTag, method, path, bytes, type) }
+        } catch (_: PairError) {
+            throw PlusApiError(401, "unauthenticated")
+        }
+        val version = PlusAvatar.savedVersion(o)
+        session.noteAvatar(uid, version)
+        emit()
+        return version
+    }
+
+    /**
+     * The signed-in [uid]'s image at [version] as a data: URL (the last one read is kept), or null when it can't be
+     * shown (none, signed out, another account, the network) — the page keeps the initial then.
+     */
+    fun avatarImage(uid: String?, version: Long): String? {
+        if (!PlusAvatar.validUid(uid) || uid != currentUid() || version < 1) return null
+        val key = "$uid:$version"
+        avatarCache?.let { if (it.first == key) return it.second }
+        return try {
+            val bytes = withToken { t -> PlusApi.getBytesAuthed(Http.client, apiBase, t, clientTag, PlusAvatar.path(uid!!, version), PlusAvatar.MAX_BYTES) }
+            PlusAvatar.dataUrl(bytes)?.also { avatarCache = key to it }
+        } catch (e: PlusApiError) {
+            log("avatar: http ${e.status} ${e.code}".trim())
+            null
+        } catch (e: Exception) {
+            log("avatar: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
     /** The caller's own personal workspace (the cloud host a phone boots into lives there). */
     fun personalTenantId(): String? {
         val rows = getPlus("/v1/tenants").optJSONArray("tenants") ?: return null
@@ -430,7 +489,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
             else -> "out"
         }
         val account: PlusAccount? = session.account
-        return JSONObject()
+        val o = JSONObject()
             .put("plus", plus)
             .put("login", login)
             .put("uid", session.record()?.uid ?: JSONObject.NULL)
@@ -445,6 +504,11 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
             .put("email", account?.email ?: session.record()?.email ?: JSONObject.NULL)
             .put("provider", account?.provider ?: JSONObject.NULL)
             .put("error", flowError ?: session.error ?: JSONObject.NULL)
+        // The profile image: only when this Plus tells it (an older one leaves both out; the page keeps the initial)
+        if (account?.avatarKnown == true) {
+            o.put("avatarVersion", account.avatarVersion ?: JSONObject.NULL).put("googlePhoto", account.googlePhoto)
+        }
+        return o
     }
 
     private fun emit() {
