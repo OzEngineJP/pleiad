@@ -147,9 +147,7 @@
 - `web/bot-enablement.mjs`
 - `web/channels/agent-run.mjs`
 - `web/channels/bot-icon.mjs`
-- `web/channels/cwd-field.mjs`
 - `web/channels/deck.mjs`
-- `web/channels/feed-settings.mjs`
 - `web/channels/feed-skills.mjs`
 - `web/channels/feed.mjs`
 - `web/channels/fold-row.mjs`

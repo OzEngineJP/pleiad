@@ -41,9 +41,8 @@ import { createSideTabs } from './side-tabs.mjs';
 import { createFeed } from './feed.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
-import { openChannelSettings } from './feed-settings.mjs';
 import { remoteHostDisplay, remoteInfo } from '../remote-shell.mjs';
-import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, createHostMemoryPageOperations, createMemoryPageOperations } from '../generated/react.mjs';
+import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, openChannelSettings as defaultOpenChannelSettings, createHostMemoryPageOperations, createMemoryPageOperations } from '../generated/react.mjs';
 
 /** WS の出来事のうち、この画面が受けるもの（core/protocol.mjs の EVENTS）。ほかの出来事も部品の onEvent には全部届く（permission など） */
 export const CHANNEL_EVENTS = new Set([
@@ -81,7 +80,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   parts.push((host.createDeleteConfirmation ?? defaultCreateDeleteConfirmation)(host));
   host.openChannelSettings = async (channel, returnTo) => {
     const got = channel.kind === 'dm' ? null : await host.invokeOn(channel?.hostId, 'bots.list', {});
-    return openChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
+    return defaultOpenChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
   };
   // 見ている場所（web/view-address.mjs）。部品が host.noteView で知らせ、Channels の側へ戻ったときに知らせ直せるよう最後の 1 つを持つ
   let lastView = null;
