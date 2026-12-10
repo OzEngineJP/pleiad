@@ -91,14 +91,13 @@ try {
   await ordinaryRow.dragTo(ungrouped.locator('.grp-head'));
   await ungrouped.locator(`[data-session="${ordinary}"]`).waitFor();
   await page.locator('#faceChannels').click();
+  // チャンネルは 1 行だけ。スレッドの行は脇に出さない（チャンネルの画面の投稿・ボードで見る）
   const channelSection = viewport.locator(`[data-side-key="chsec:${channel.id}"]`);
-  await channelSection.getByText('Fixture thread', { exact: true }).waitFor();
-  await channelSection.locator('.chsec-chev').click();
-  await channelSection.getByText('Fixture thread', { exact: true }).waitFor({ state: 'detached' });
-  await channelSection.locator('.chsec-chev').click();
-  await channelSection.getByText('Fixture thread', { exact: true }).waitFor();
+  await channelSection.waitFor();
+  assert.equal(await channelSection.getByText('Fixture thread', { exact: true }).count(), 0);
   await viewport.press('End');
-  const lastBot = viewport.getByText('Synthetic bot 127', { exact: true });
+  // bot は作った時刻→id の文字の順（web/channels/bot-model.mjs）。同時刻の偽の bot では sidebar-bot-99 が最後
+  const lastBot = viewport.getByText('Synthetic bot 99', { exact: true });
   await lastBot.waitFor();
   assert((await viewport.locator('.botsec-head').count()) <= 40);
   await viewport.press('Shift+F10');

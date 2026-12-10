@@ -93,9 +93,11 @@ try {
   const openThread = async (page, mobile) => {
     const sideOpen = () => page.evaluate(() => document.documentElement.classList.contains('side-open'));
     if (mobile && !(await sideOpen())) { await page.locator('#openSidebar').click(); await page.waitForTimeout(400); }
-    const row = `[data-side-key="chsec:${channel.id}"] .row[data-thread]`;
+    // 脇にはチャンネルの 1 行だけ。行を押してチャンネルを開き、スレッドは URL で開く
+    const row = `[data-side-key="chsec:${channel.id}"] .chsec-head`;
     await page.waitForFunction(s => document.querySelector(s), row, { timeout: 20_000 });
     await page.evaluate(s => document.querySelector(s).click(), row);
+    await page.evaluate(([id, thread]) => { location.hash = `#pleiad/channels/channel/${encodeURIComponent(id)}/${encodeURIComponent(thread)}`; }, [channel.id, root.id]);
     await page.waitForFunction(() => document.getElementById('thPrompt')?.getBoundingClientRect().width > 0, null, { timeout: 20_000 });
     await page.waitForTimeout(300);
   };
@@ -176,7 +178,7 @@ try {
     check(side.length > 0 && side.every(r => r.h >= 44 && r.title === '16px'), 'スマホ: 脇の行は 44px 以上・題は 16px', side);
 
     // スレッドの入力欄の候補
-    await openThread(page, true);   // スレッドの行を押すと引き出しは閉じる
+    await openThread(page, true);   // チャンネルの行を押すと引き出しは閉じる
     await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
     const th = await slashEdges(page, 'th');
     check(th.list.l === th.cbox.l && th.list.r === th.cbox.r, 'スマホ: スレッドの候補の左右端は入力欄の箱と同じ', th);

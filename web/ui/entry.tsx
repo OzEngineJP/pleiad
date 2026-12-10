@@ -20,6 +20,9 @@ import { mountWorkspacePlace as presentWorkspacePlace } from './composer/Workspa
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
 import { ReactionAddButton, ReactionRow } from './channels/Reactions';
+import { ThreadFoot } from './channels/ThreadFoot';
+import { ChannelBoard, type ChannelBoardProps } from './channels/ChannelBoard';
+import { LayoutSegment, ViewSegment, type ChannelViewSwitchProps } from './channels/ChannelViewSwitch';
 import { FoldRow, type FoldRowApi } from './channels/FoldRow';
 import { ThreadHeader, THREAD_IDS, type ThreadCrumb, type ThreadHeaderActions, type ThreadHeaderParts, type ThreadHeaderTranslations } from './channels/ThreadHeader';
 import { createBotPage as mountBotPage } from './channels/BotPage';
@@ -238,6 +241,49 @@ export function renderReactions(post: Parameters<typeof ReactionRow>[0]['post'],
   host.className = 'reactions';
   flushSync(() => createRoot(host).render(<ReactionRow post={post} {...options} />));
   return host;
+}
+
+/** 流れの根の投稿の足元（返信の要約と状態の札）。器は .post-foot の行。要約も札も無ければ null */
+export function threadFoot(props: ComponentProps<typeof ThreadFoot>) {
+  if (!props.count && !props.chip) return null;
+  const host = plainHost();
+  host.className = 'post-foot';
+  flushSync(() => createRoot(host).render(<ThreadFoot {...props} />));
+  return host;
+}
+
+/** チャンネルのボード（docs/design-system.md「チャンネルのボード」）。器は #chFeed の中の .bd-host。key はチャンネル（替わるとアーカイブの開閉を畳み直す） */
+export function createChannelBoard() {
+  const host = plainHost();
+  host.className = 'bd-host';
+  const root = createRoot(host);
+  return {
+    el: host,
+    render(props: ChannelBoardProps, key: string) { flushSync(() => root.render(<ChannelBoard key={key} {...props} />)); },
+  };
+}
+
+/** チャンネルの頭の切り替え: ［投稿｜ボード］（view）と並べ方（layout）。頭の別々の場所に置くので器を 2 つ返す */
+export function createChannelViewSwitch() {
+  const view = plainHost();
+  view.className = 'seg ch-view-seg';
+  view.setAttribute('role', 'group');
+  view.setAttribute('aria-label', t('channels:board.view.label'));
+  const layout = plainHost();
+  layout.className = 'ch-lay-seg';
+  layout.setAttribute('role', 'group');
+  layout.setAttribute('aria-label', t('channels:board.layout.label'));
+  const root = createRoot(view);
+  return {
+    view,
+    layout,
+    render(props: ChannelViewSwitchProps) {
+      layout.classList.toggle('seg', !props.narrow);
+      layout.classList.toggle('lay-off', props.view !== 'board');
+      layout.inert = props.view !== 'board';
+      flushSync(() => root.render(<><ViewSegment {...props} />{createPortal(<LayoutSegment {...props} />, layout)}</>));
+    },
+  };
 }
 
 /** ホバーの道具の＋。器は display:contents なので、既存の道具の列の間隔は変わらない */

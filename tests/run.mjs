@@ -1543,6 +1543,10 @@ const SUITES = [
   // 会話を開く行き先（web/child-route.mjs）: 委譲の子・孫は根をメインに・子をモーダルに。保存した id の読み替え
   './unit/child-route.mjs',
   './unit/channels-threads-index.mjs',
+  // スレッドの状態の組（ワークスペースごと）: 前の版のフォルダー・アーカイブ・状態の名前の読み替えと、組の操作
+  './unit/channels-thread-statuses.mjs',
+  // チャンネルのボード: 列の並び・振り分け・印・状態の並べ替え・表示の記憶
+  './unit/channels-board-model.mjs',
   './unit/sidebar-width.mjs',
   './unit/home-channel.mjs',
   './unit/bot-plain.mjs',

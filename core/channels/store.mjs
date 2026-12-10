@@ -1,5 +1,7 @@
 // チャンネル・DM の定義と既読（index.json）、チャンネルごとの追記だけの操作の記録（<channelId>.jsonl）とその畳み込み（S1）。
 //   <data>/channels/index.json       { version: 1, channels: Channel[], reads: { [channelId]: { readAt, mentionAt } } }
+//   <data>/channels/thread-statuses.json { version: 1, threadStatuses: { [ワークスペースの鍵]: ThreadStatus[] }, threadStatusVersion }
+//                                     … index.json の外に置く（前の版が index.json を書き直しても消えない）
 //   <data>/channels/<channelId>.jsonl 1 行 1 操作（ChannelOp。post・edit・delete・react）。読むときに畳んで投稿の並びにする
 // index.json は writeAtomic で全体を置き換える（全体で 1 つの直列化キュー）。.jsonl は fs.appendFile（チャンネルごとの直列化キュー）。
 // ルーティンが毎日書くチャンネルでも、1 投稿の保存が 1 行の追記で済む。
@@ -130,6 +132,27 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
     if (data?.version !== 1 || !Array.isArray(data.channels)) throw new Error(`channels/index.json has version ${data?.version}, which this Pleiad cannot read: ${indexFile}`);
     return (index = { version: 1, channels: data.channels, reads: data.reads && typeof data.reads === 'object' ? data.reads : {} });
   }
+
+  // スレッドの状態の組（ワークスペースごと）と、フォルダーから読み替えた印は index.json の外（thread-statuses.json）に置く。
+  // 前の版は index.json を { version, channels, reads } だけで書き直すので、同じファイルに置くと 1 回で組も印も消える
+  const statusFile = path.join(dir, 'thread-statuses.json');
+  let statusSetsData = null;
+  async function loadStatusSets() {
+    if (statusSetsData) return statusSetsData;
+    let raw;
+    try { raw = await fs.readFile(statusFile, 'utf8'); }
+    catch (e) { if (e?.code === 'ENOENT') return (statusSetsData = { sets: {}, version: 0 }); throw e; }
+    let data;
+    try { data = JSON.parse(raw); } catch (e) { throw new Error(`cannot read channels/thread-statuses.json (${e.message}); check whether it is damaged: ${statusFile}`); }
+    if (data?.version !== 1) throw new Error(`channels/thread-statuses.json has version ${data?.version}, which this Pleiad cannot read: ${statusFile}`);
+    const sets = data.threadStatuses && typeof data.threadStatuses === 'object' && !Array.isArray(data.threadStatuses) ? data.threadStatuses : {};
+    return (statusSetsData = { sets, version: Number.isFinite(data.threadStatusVersion) ? data.threadStatusVersion : 0 });
+  }
+  async function saveStatusSets(next) {
+    await fs.mkdir(dir, { recursive: true });
+    await writeAtomic(statusFile, JSON.stringify({ version: 1, threadStatuses: next.sets, threadStatusVersion: next.version }, null, 2));
+    statusSetsData = next;
+  }
   async function saveIndex(next) {
     await fs.mkdir(dir, { recursive: true });
     await writeAtomic(indexFile, JSON.stringify(next, null, 2));
@@ -199,6 +222,15 @@ export function createChannelStore({ dir, now = Date.now } = {}) {
         delete idx.reads[id];
         return idx;
       });
+    }),
+    /** スレッドの状態の組 { sets: { [ワークスペースの鍵]: ThreadStatus[] }, version }（version は読み替えの印。無ければ 0）。thread-statuses.json */
+    statusSets: () => serial('statuses', async () => structuredClone(await loadStatusSets())),
+    /** 状態の組を読み → 変える → 保存する。fn は { sets, version } の写しを受け取り、新しい値（または undefined で保存しない）を返す */
+    updateStatusSets: (fn) => serial('statuses', async () => {
+      const cur = await loadStatusSets();
+      const next = fn(structuredClone(cur));
+      if (next) await saveStatusSets({ sets: next.sets, version: next.version });
+      return structuredClone(next ?? cur);
     }),
     allReadStates: () => serial('index', async () => structuredClone((await loadIndex()).reads)),
     readState: (channelId) => serial('index', async () => ({ ...emptyRead(), ...(await loadIndex()).reads[channelId] })),

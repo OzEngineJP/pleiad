@@ -141,6 +141,10 @@ try {
 
   // --- チャット（#thread .mw-body）: これまでどおり広がる ---
   const turn = await rig.client.runTurn({ backend: 'fake', cwd: rig.work, prompt: `steps:${JSON.stringify({ steps: [{ text: `図にしました。\n${wide}\n下の段落です。` }] })}` });
+  // 根を開き直すと最後に見ていた場所へ戻る。bot のチャンネルのままだと脇は bot の面で、チャットの行（data-session）が無い。
+  // 先にチャットの会話を開いてから根を開き直す（チャットの面とその会話へ戻る）
+  await page.goto(`${rig.url}#pleiad/chats/${turn.sessionId}`, { waitUntil: `load` });
+  await page.waitForFunction(() => !document.body.classList.contains('channels'));
   await openPage(rig);
   await page.goto(`${rig.url}#pleiad/chats/${turn.sessionId}`, { waitUntil: `load` });
   const chat = { name: 'chat', card: '#thread .present-visualization', lane: '.mw-body' };

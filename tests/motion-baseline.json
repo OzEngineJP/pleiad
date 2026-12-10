@@ -1,11 +1,11 @@
 {
   "about": "tests/lint-motion.mjs の基準。ファイル × 種類の、口（web/motion.mjs）の外の切り替え・動きの値の直書きの件数。増やせない。置き換えて減ったら node tests/lint-motion.mjs --update-baseline で下げる（Issue #184）",
-  "total": 205,
+  "total": 199,
   "byKind": {
-    "hidden": 179,
+    "hidden": 178,
     "display": 5,
     "dialog": 2,
-    "animate": 10,
+    "animate": 5,
     "reduced": 6,
     "literal": 3
   },
@@ -28,7 +28,7 @@
       "literal": 1
     },
     "web/channels/feed.mjs": {
-      "hidden": 13,
+      "hidden": 12,
       "reduced": 1,
       "literal": 1
     },
@@ -110,9 +110,6 @@
     },
     "web/side-panel.mjs": {
       "hidden": 1
-    },
-    "web/side.mjs": {
-      "animate": 5
     },
     "web/sidebar-drawer.mjs": {
       "hidden": 1

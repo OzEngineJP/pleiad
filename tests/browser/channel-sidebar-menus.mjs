@@ -31,7 +31,6 @@ try {
   await invoke('todos.add', { sessionId: botTurn.sessionId, items: [{ text: '削除対象の ToDo' }] });
   await invoke('todos.add', { sessionId: chatId, items: [{ text: '残す ToDo' }] });
   const channelRow = row(`c:${channel.id}`);
-  const threadRow = row(`s:thread:${channel.id}:${post.id}`);
   await page.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(channel.id));
   const feed = page.locator('#chFeed');
   await feed.getByText('echo:メニュー確認', { exact: true }).first().waitFor();
@@ -40,8 +39,10 @@ try {
 
   await openDots(channelRow);
   await item('チャンネルの設定').waitFor();
-  const channelLabels = ['チャンネルの設定', 'アーカイブ', 'フォルダーを作る'];
+  // スレッドはサイドバーに出さない。チャンネルの ⋮ は設定とアーカイブだけ（状態はチャンネルの中で扱う）
+  const channelLabels = ['チャンネルの設定', 'アーカイブ'];
   assert.deepEqual(await labels(), channelLabels);
+  assert.equal(await page.locator(`[data-key^="s:thread:${channel.id}:"]`).count(), 0);
   await capture('A');
   await item('チャンネルの設定').click();
   const settings = page.locator('.ch-settings[open]');
@@ -54,25 +55,6 @@ try {
   await channelRow.click({ button: 'right' });
   await item('チャンネルの設定').waitFor();
   assert.deepEqual(await labels(), channelLabels);
-  await item('フォルダーを作る').click();
-  const folderInput = page.locator('.shared-menu-child input');
-  await folderInput.fill('確認用フォルダー');
-  await folderInput.press('Enter');
-  await page.getByText('確認用フォルダー', { exact: true }).first().waitFor();
-
-  await openDots(threadRow);
-  await item('作業ディレクトリをコピー').waitFor();
-  const threadLabels = ['移動', '作業ディレクトリをコピー', 'セッション ID をコピー'];
-  assert.deepEqual(await labels(), threadLabels);
-  const pathHint = menu.locator('.shared-menu-path');
-  assert.equal(await pathHint.getAttribute('title'), rig.work);
-  assert.ok(await pathHint.evaluate(node => node.scrollWidth > node.clientWidth));
-  assert.ok((await menu.boundingBox()).width < 350);
-  await capture('C');
-  await closeMenu();
-  await threadRow.click({ button: 'right' });
-  await item('セッション ID をコピー').waitFor();
-  assert.deepEqual(await labels(), threadLabels);
   await closeMenu();
 
   await openDots(channelRow);
@@ -100,7 +82,7 @@ try {
   await deletion.waitFor();
   assert.match(await deletion.innerText(), /元に戻せません。.*チャンネル、投稿、スレッド、その会話/s);
   await capture('delete-confirmation');
-  await deletion.getByRole('button', { name: 'やめる' }).click();
+  await page.keyboard.press('Escape');   // 共通の ConfirmDialog は × と Esc で閉じる（「やめる」のボタンは無い）
   await deletion.waitFor({ state: 'hidden' });
   assert.ok((await invoke('channels.get', { channelId: channel.id })).archivedAt);
   await channelRow.click({ button: 'right' });
@@ -130,7 +112,7 @@ try {
   await openDots(row(`s:${chatId}`));
   await item('状態を変更').waitFor();
   assert.deepEqual(rig.pageErrors, []);
-  console.log('Channel settings, folder creation, archive/restore, permanent deletion, DM settings, sidebar menu parity, and Chat status menu passed.');
+  console.log('Channel settings, archive/restore, permanent deletion, DM settings, sidebar menu parity, and Chat status menu passed.');
 } finally {
   await rig.close();
   console.log(`Test server stopped (port ${rig.server.port}).`);

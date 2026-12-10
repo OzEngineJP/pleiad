@@ -211,8 +211,9 @@ export default async function (t) {
       const progress = await until(async () => (await call('channels.read', address)).posts
         .find(p => p.turn && p.state === 'working'), { label: '途中の返信' });
       if (!visible) {
-        const archived = await call('channels.organizeThreads', { ...address, action: 'moveThread', folderId: 'archive' });
-        t.ok('応答中のスレッドをアーカイブに移動できる', archived.threadFolders.groups.archive.includes(thread.id));
+        await call('channels.organizeThreads', { ...address, action: 'moveThread', statusId: 'archive' });
+        const moved = (await call('channels.threads', { channelId: dev.id, all: true })).threads.find(x => x.threadId === thread.id);
+        t.ok('応答中のスレッドをアーカイブに移動できる', moved?.statusId === 'archive');
       }
       await call('channels.markRead', { ...address, at: progress.at });
       if (visible) await host.cmd('presence', { slot: 'channel', sessionId: channelNoticeId(address), visible, shownAt: progress.at });
@@ -226,11 +227,9 @@ export default async function (t) {
         row.unread === !visible && row.threadTitle.includes(gate) && row.at === completed?.completedAt
         && row.at === event.completedAt && completed.completedAt > progress.at, JSON.stringify(row));
       if (!visible) {
-        const channel = await call('channels.get', { channelId: row.target.channelId });
         const index = await call('channels.threads', { channelId: row.target.channelId, all: true });
         t.ok('完了後もアーカイブに残り、通知のスレッドは未読になる',
-          channel.threadFolders.groups.archive.includes(row.target.threadId)
-          && index.threads.some(x => x.threadId === row.target.threadId && x.unread));
+          index.threads.some(x => x.threadId === row.target.threadId && x.statusId === 'archive' && x.unread));
       }
     }
     await host.cmd('presence', { slot: 'channel', sessionId: null, visible: false });

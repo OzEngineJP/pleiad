@@ -65,3 +65,9 @@ export const editIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><
 export const editTextIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 11h12M4 16h8"/></svg>';
 export const resendIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg>';
 export const reportIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>';
+// チャンネルの表示の切り替え（docs/design-system.md「チャンネルのボード」）: 投稿（点と行）・ボード（枠と高さの違う棒）・列・縦の一覧
+export const postsViewIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>';
+export const boardViewIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"/><path d="M8 7v8M12 7v4M16 7v10"/></svg>';
+export const colsLayoutIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M9 4v16M15 4v16"/></svg>';
+export const rowsLayoutIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M3 9.5h18M3 15h18"/></svg>';
+export const plusIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';

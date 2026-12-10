@@ -1,6 +1,6 @@
 // スマホ幅の引き出し（脇）が、狭い画面と大きな文字（Android の文字の拡大）で崩れないことの実ブラウザーの確かめ:
 //   - 引き出しは画面の横幅いっぱい（≤700px）。デスクトップ幅（1280）の脇は今までどおりの幅で、全幅にならない
-//   - 行（チャンネルの見出し・bot の見出し・スレッドの行）が縦に重ならない
+//   - 行（チャンネルの行・bot の見出し）が縦に重ならない。脇にスレッドの行は出さない
 //   - チャンネル名・bot 名は 1 行で、はみ出すときは「…」。1 文字ずつ折り返さない（ホスト名の添え字は名前とは別の行）
 //   - 右の印・件数・「…」が名前から奪う幅は一定の上限まで
 //   - ✕・Esc で閉じる
@@ -143,20 +143,14 @@ const measure = (page) => page.evaluate(() => {
     range.selectNodeContents(n);
     return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
   };
-  const columns = [...document.querySelectorAll('#groups .channel-thread-row')].filter(visible).map((n) => {
-    const mark = n.querySelector('.one-mark');
-    return {
-      title: box(n.querySelector('.row-t')), titleLines: lineCount(n.querySelector('.row-t')),
-      work: box(n.querySelector('.thread-work')), when: box(n.querySelector('.row-when')), mark: box(mark),
-      whenText: (() => { const w = n.querySelector('.row-when'); return w ? { scroll: w.scrollWidth, client: w.clientWidth, font: getComputedStyle(w).fontSize } : null; })(),
-      markEmpty: mark ? mark.childNodes.length === 0 : null,
-      more: box(n.querySelector('.row-more')), row: box(n),
-      whenOpacity: (() => { const w = n.querySelector('.row-when'); return w ? Number(getComputedStyle(w).opacity) : 0; })(),
-      moreOpacity: (() => { const w = n.querySelector('.row-more'); return w && getComputedStyle(w).visibility !== 'hidden' ? Number(getComputedStyle(w).opacity) : 0; })(),
-    };
-  });
+  // チャンネルの行の右の列（印 28px・⋮）。スレッドの行は脇に出さないので数だけ見る
+  const columns = [...document.querySelectorAll('#groups .channel-thread-face')].filter(visible).map((n) => ({
+    name: box(n.querySelector(':scope > .grp-name')), nameLines: lineCount(n.querySelector(':scope > .grp-name')),
+    mark: box(n.querySelector(':scope > .channel-thread-mark')), more: box(n.querySelector(':scope > .row-more')), row: box(n),
+  }));
+  const threadRows = document.querySelectorAll('#groups [data-key^="s:thread:"]').length;
   const sidebar = document.getElementById('sidebar').getBoundingClientRect();
-  return { overlaps, spill, names, columns, sidebar: { left: Math.round(sidebar.left), width: Math.round(sidebar.width) }, inner: innerWidth };
+  return { overlaps, spill, names, columns, threadRows, sidebar: { left: Math.round(sidebar.left), width: Math.round(sidebar.width) }, inner: innerWidth };
 });
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-drawer-narrow-'));
@@ -181,7 +175,7 @@ try {
   }
   const bots = [];
   for (const name of BOT_NAMES) bots.push(await invoke('bots.create', { name, backend: 'fake' }));
-  // 1 つ目のチャンネルを PC の脇と同じ中身にする（フォルダー・保留・アーカイブ）
+  // 1 つ目のチャンネルを PC の脇と同じ中身にする（状態・アーカイブ）。脇にはチャンネルの 1 行だけが出る
   const c0 = channels[0];
   const extra = [];
   for (let i = 0; i < 3; i++) {
@@ -189,11 +183,7 @@ try {
     await invoke('channels.post', { channelId: c0.id, threadId: id, text: '返信' });
     extra.push(id);
   }
-  const organized = await invoke('channels.organizeThreads', { channelId: c0.id, action: 'createFolder', name: '案件A' });
-  const folderId = organized.threadFolders.folders[0].id;
-  await invoke('channels.organizeThreads', { channelId: c0.id, action: 'moveThread', threadId: extra[0], folderId });
-  await invoke('channels.organizeThreads', { channelId: c0.id, action: 'moveThread', threadId: extra[1], folderId });
-  await invoke('channels.organizeThreads', { channelId: c0.id, action: 'moveThread', threadId: extra[2], folderId: 'archive' });
+  await invoke('channels.organizeThreads', { channelId: c0.id, action: 'moveThread', threadId: extra[2], statusId: 'archive' });
   await invoke('channels.setThreadStatus', { channelId: c0.id, threadId: extra[0], status: '保留' });
   // 1 本は既読にして、印の無い行を作る。bot に 1 往復させて、作業場所（フォルダー名）のある行を作る
   await invoke('channels.markRead', { channelId: c0.id, threadId: c0FirstThread });
@@ -232,8 +222,6 @@ try {
     await page.locator('#faceChannels').click();
     await page.waitForSelector('#groups .channel-thread-face');
     await page.waitForSelector('#groups .botsec-head');
-    await page.locator('#groups .thread-channel .chsec-chev').first().click();
-    await page.waitForSelector('#groups .channel-thread-row');
     await addHostLabels(page);
     // 開く動き（transition）と札の付け直しが終わるまで、時間ではなく出来事で待つ
     await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
@@ -256,21 +244,12 @@ try {
     check(wrapped.length === 0, `名前は 1 行（1 文字ずつ折り返さない）${at}`, wrapped);
     const slim = m.names.filter(n => n.text.length >= 3 && n.width < 72);
     check(slim.length === 0, `名前に最低限の幅が残る${at}`, slim);
-    const emptyMarks = m.columns.filter((c) => c.markEmpty);
-    check(emptyMarks.length > 0 && emptyMarks.every((c) => c.mark.width === 0), `空の印の列は 0 幅${at}`, emptyMarks.map((c) => c.mark?.width));
-    const whenClipped = m.columns.filter((c) => c.whenText && c.whenText.scroll > c.whenText.client + 1);
-    check(whenClipped.length === 0, `時刻は切れない${at}`, whenClipped.map((c) => ({ text: c.whenText, when: c.when, more: c.more })));
-    const whenOnMenu = m.columns.filter((c) => c.when && c.more && c.when.right > c.more.left + 1 && c.whenOpacity > 0.5 && c.moreOpacity > 0.5);
-    check(whenOnMenu.length === 0, `時刻はメニューと重ならない${at}`, whenOnMenu.map((c) => ({ when: c.when, more: c.more })));
-    if (phone) {
-      const row = m.columns[0];
-      check(Boolean(row) && row.titleLines >= 1 && row.titleLines <= 2, `スレッドの題は最大 2 行${at}`, row?.titleLines);
-      check(Boolean(row) && row.when && row.when.width > 0 && row.when.left >= row.title.right - 1
-        && row.when.top >= row.row.top && row.when.bottom <= row.row.bottom,
-        `スレッドの時刻は題と同じ行の右${at}`, row && { when: row.when, title: row.title, row: row.row });
-      const worked = m.columns.filter((c) => c.work && c.work.width > 0);
-      check(worked.length > 0 && worked.every((c) => c.work.top >= c.title.bottom - 1), `フォルダー名は題の下${at}`, worked.map((c) => ({ work: c.work, title: c.title })));
-    }
+    check(m.threadRows === 0, `脇にスレッドの行を出さない${at}`, m.threadRows);
+    const markOnMenu = m.columns.filter((c) => c.mark && c.more && c.mark.right > c.more.left + 1);
+    check(m.columns.length > 0 && markOnMenu.length === 0, `印は ⋮ と重ならない${at}`, markOnMenu.map((c) => ({ mark: c.mark, more: c.more })));
+    const nameOnMark = m.columns.filter((c) => c.name && c.mark && c.name.right > c.mark.left + 1);
+    check(nameOnMark.length === 0, `名前は印と重ならない${at}`, nameOnMark.map((c) => ({ name: c.name, mark: c.mark })));
+    if (phone) check(m.columns.every((c) => c.row.height >= 44), `タッチのチャンネルの行は 44px 以上${at}`, m.columns.map((c) => c.row.height));
     if (phone && width === 412) {
       const head = await page.evaluate(() => {
         const h = document.querySelector('#groups .thread-channel .chsec-head');

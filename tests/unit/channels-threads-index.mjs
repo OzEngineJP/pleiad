@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { ChannelError, createChannelService, THREADS_PER_CHANNEL } from '../../core/channels/service.mjs';
 import { applyThreadPatch, emptyThread, threadTitle } from '../../core/channels/threads.mjs';
-import { ARCHIVE_FOLDER, ROOT_FOLDER, threadGroups } from '../../web/channels/thread-folders.mjs';
 
 export const name = 'channels-threads-index';
 export const title = 'スレッドの索引: チャンネルごとの最近のスレッド・件数・未読・状態・スレッドの既読';
@@ -66,21 +65,29 @@ export default async function (t) {
     t.ok('channelId でそのチャンネルだけ', (await service.threadIndex({ channelId: b })).threads.map((x) => x.threadId).join() === bRoot);
     t.ok('知らないチャンネルは断る', await codeOf(() => service.threadIndex({ channelId: 'c_nope' })) === 'CHANNEL_NOT_FOUND');
 
-    // ---- 状態
+    // ---- 状態（チャンネルのスレッドはワークスペースの状態の組。会話の状態とは別）
     const st = await service.setThreadStatus({ channelId: a, threadId: roots[2], status: 'レビュー' }, HUMAN);
-    t.ok('状態を付けると索引に出る・出来事 channelThread', st.status === 'レビュー' && (await service.threadIndex({ channelId: a })).threads.find((x) => x.threadId === roots[2]).status === 'レビュー'
-      && events.some((e) => e.type === 'channelThread' && e.threadId === roots[2] && e.thread.status === 'レビュー'));
+    const statusIdOfRow = async (threadId, channelId = a) => (await service.threadIndex({ channelId, all: true })).threads.find((x) => x.threadId === threadId)?.statusId;
+    t.ok('無い名前を付けると組に状態ができ、索引に id で出る・出来事 channelThread', st.status === 'レビュー' && Boolean(st.statusId)
+      && (await service.get({ channelId: a })).threadStatuses.map((s) => s.name).join() === 'レビュー'
+      && await statusIdOfRow(roots[2]) === st.statusId
+      && events.some((e) => e.type === 'channelThread' && e.threadId === roots[2] && e.thread.statusId === st.statusId));
+    t.ok('同じワークスペースの別のチャンネルにも同じ組が配られる', (await service.get({ channelId: b })).threadStatuses.some((s) => s.id === st.statusId));
     await service.setThreadStatus({ channelId: a, threadId: roots[2], status: '' }, HUMAN);
-    t.ok('空にすると外れる', !('status' in (await service.threadIndex({ channelId: a })).threads.find((x) => x.threadId === roots[2])));
+    t.ok('空にすると外れる', !await statusIdOfRow(roots[2]));
     t.ok('根でない投稿・知らない投稿は断る', await codeOf(() => service.setThreadStatus({ channelId: a, threadId: 'p_nope', status: 'x' }, HUMAN)) === 'POST_NOT_FOUND');
+    t.ok('組に無い statusId は断る', await codeOf(() => service.setThreadStatus({ channelId: a, threadId: roots[2], statusId: 'nope' }, HUMAN)) === 'INVALID');
     // 状態だけ付いた（返信の無い）根も、状態を持つのでスレッドとして出る
-    await service.setThreadStatus({ channelId: a, threadId: roots[6], status: 'あとで' }, HUMAN);
-    t.ok('状態を持つ根は返信が無くても索引に出る', (await service.threadIndex({ channelId: a, all: true })).threads.some((x) => x.threadId === roots[6] && x.status === 'あとで' && x.count === 0));
-    // 人がスレッドを始める投稿に状態を付けられる（脇の状態の絞り込みを引き継ぐ）。返信・bot の投稿には付けられない
-    const started = (await service.post({ channelId: b, text: '状態つきの根', status: '作業中' }, HUMAN)).id;
-    t.ok('人がスレッドを始める投稿の status は、そのスレッドの状態になる', (await service.threadIndex({ channelId: b, all: true })).threads.some((x) => x.threadId === started && x.status === '作業中'));
+    const later6 = await service.setThreadStatus({ channelId: a, threadId: roots[6], status: 'あとで' }, HUMAN);
+    t.ok('状態を持つ根は返信が無くても索引に出る', (await service.threadIndex({ channelId: a, all: true })).threads.some((x) => x.threadId === roots[6] && x.statusId === later6.statusId && x.count === 0));
+    // 人がスレッドを始める投稿に状態を付けられる。チャンネルでは組にある名前だけ（会話の状態の絞り込みから状態を作らない）
+    const started = (await service.post({ channelId: b, text: '状態つきの根', status: 'レビュー' }, HUMAN)).id;
+    const unknown = (await service.post({ channelId: b, text: '知らない状態の根', status: '作業中' }, HUMAN)).id;
+    t.ok('人がスレッドを始める投稿の status は、組にあればそのスレッドの状態になる', await statusIdOfRow(started, b) === st.statusId);
+    t.ok('組に無い名前では状態を作らない', !await statusIdOfRow(unknown, b) && !(await service.get({ channelId: b })).threadStatuses.some((s) => s.name === '作業中'));
     t.ok('返信・bot の投稿の status は断る', await codeOf(() => service.post({ channelId: b, threadId: started, text: 'x', status: '作業中' }, HUMAN)) === 'INVALID'
       && await codeOf(() => service.post({ channelId: b, text: 'x', status: '作業中' }, BOT)) === 'INVALID');
+    t.ok('固定の名前（アーカイブ）はアーカイブへ移す', (await service.setThreadStatus({ channelId: b, threadId: unknown, status: 'アーカイブ' }, HUMAN)).statusId === 'archive');
 
     // ---- 題（根の投稿は変えない）
     const titled = await service.setThreadTitle({ channelId: a, threadId: roots[3], title: '  依存の  更新 ' }, HUMAN);
@@ -124,34 +131,47 @@ export default async function (t) {
     await service.withdraw({ channelId: a, postIds: [direct.id] });
 
     const organize = (action, args = {}) => service.organizeThreads({ channelId: a, action, ...args });
-    const ordered = async (channel) => {
-      const { threads } = await service.threadIndex({ channelId: a, all: true });
-      return new Map([...threadGroups(channel.threadFolders, threads)].map(([id, members]) => [id, members.map(row => row.threadId)]));
+    // 状態ごとのスレッドの id（索引から。'' = 状態なし）
+    const grouped = async (svc = service) => {
+      const { threads } = await svc.threadIndex({ channelId: a, all: true, everyRoot: true });
+      const map = new Map();
+      for (const row of threads) map.set(row.statusId ?? '', [...(map.get(row.statusId ?? '') ?? []), row.threadId]);
+      return map;
     };
-    t.ok('フォルダー情報のないチャンネルでは全件が直下に出る', (await ordered({})).get(ROOT_FOLDER).length === 7);
-    const created = await organize('createFolder', { name: 'First' });
-    const first = created.threadFolders.folders[0].id;
-    const second = (await organize('createFolder', { name: 'Second' })).threadFolders.folders[1].id;
-    await organize('renameFolder', { folderId: first, name: 'Renamed' });
+    const names = (channel) => channel.threadStatuses.map((s) => s.name).join();
+    t.ok('everyRoot では返信も状態も無い根も出る（取り下げた投稿は出ない）', (await service.threadIndex({ channelId: a, all: true, everyRoot: true })).threads.length === roots.length);
+    const created = await organize('createStatus', { name: 'First', icon: '🚧' });
+    const first = created.changed.status.id;
+    const second = (await organize('createFolder', { name: 'Second' })).changed.status.id;
+    await organize('renameStatus', { statusId: first, name: 'Renamed' });
     const reordered = await organize('moveFolder', { folderId: second, beforeId: first });
-    t.ok('フォルダーの作成・改名・並べ替え', reordered.threadFolders.folders.map(folder => folder.name).join() === 'Second,Renamed');
-    await organize('moveThread', { threadId: roots[6], folderId: first });
-    const inserted = await organize('moveThread', { threadId: roots[3], folderId: first, beforeId: roots[6] });
-    t.ok('直下からフォルダーへ移して間に挿入', (await ordered(inserted)).get(first).join() === [roots[3], roots[6]].join());
+    t.ok('状態の作成・改名・並べ替え（前の版の名前でも同じ）', names(reordered) === 'レビュー,あとで,Second,Renamed'
+      && reordered.threadStatuses.find((s) => s.id === first).icon === '🚧');
+    t.ok('アイコンを変え・外せる', (await organize('setStatusIcon', { statusId: first, icon: '' })).threadStatuses.find((s) => s.id === first).icon === undefined
+      && (await organize('setStatusIcon', { statusId: first, icon: '✅' })).threadStatuses.find((s) => s.id === first).icon === '✅');
+    t.ok('同じ名前・固定の名前・空の名前は断る', await codeOf(() => organize('createStatus', { name: 'renamed' })) === 'INVALID'
+      && await codeOf(() => organize('createStatus', { name: 'アーカイブ' })) === 'INVALID'
+      && await codeOf(() => organize('renameStatus', { statusId: first, name: '状態なし' })) === 'INVALID');
+    await organize('moveThread', { threadId: roots[6], statusId: first });
+    await organize('moveThread', { threadId: roots[3], folderId: first });
+    t.ok('スレッドを状態へ移す', (await grouped()).get(first).sort().join() === [roots[3], roots[6]].sort().join());
 
-    const archive = () => organize('moveThread', { threadId: roots[6], folderId: ARCHIVE_FOLDER });
+    const archive = () => organize('moveThread', { threadId: roots[6], statusId: 'archive' });
     await service.threads.update(a, roots[6], { sessions: { b_owl: 's_active' }, state: 'working' });
-    t.ok('応答中もアーカイブへ移せる', (await ordered(await archive())).get(ARCHIVE_FOLDER).includes(roots[6]));
+    await archive();
+    t.ok('応答中もアーカイブへ移せる', (await grouped()).get('archive').includes(roots[6]));
     await organize('restoreThread', { threadId: roots[6] });
+    t.ok('アーカイブから前の状態へ戻せる', (await grouped()).get(first).includes(roots[6]));
     await service.threads.update(a, roots[6], { state: 'waiting', live: { b_owl: 'waiting' } });
-    const archived = await archive();
-    t.ok('あなた待ちもアーカイブへ移せる', (await ordered(archived)).get(ARCHIVE_FOLDER).includes(roots[6]));
+    await archive();
+    t.ok('あなた待ちもアーカイブへ移せる', (await grouped()).get('archive').includes(roots[6])
+      && (await service.threadIndex({ channelId: a, all: true })).threads.find((r) => r.threadId === roots[6]).restoreTo === first);
     const readFeed = (args = {}) => service.read({ channelId: a, channelFeed: true, ...args });
     const newest = await readFeed({ limit: 2 });
     t.ok('Feed excludes archived roots before limiting results, and default reads retain them',
       newest.posts.map(p => p.id).join() === [roots[4], roots[5]].join()
       && (await service.read({ channelId: a, limit: 1 })).posts[0]?.id === roots[6]);
-    await organize('moveThread', { threadId: newest.nextBefore, folderId: ARCHIVE_FOLDER });
+    await organize('moveThread', { threadId: newest.nextBefore, statusId: 'archive' });
     const older = await readFeed({ before: newest.nextBefore, limit: 2 });
     t.ok('Archived cursor still resolves to the original boundary',
       older.posts.map(p => p.id).join() === [roots[2], roots[3]].join());
@@ -162,31 +182,36 @@ export default async function (t) {
     t.ok('An open feed gets the restored post in timeline order',
       (await readFeed({ feedThrough: newest.nextBefore })).posts.map(p => p.id).join() === [roots[4], roots[5]].join());
     await service.threads.update(a, roots[6], { state: 'working', live: { b_owl: 'working' } });
-    t.ok('アーカイブ内で作業を再開しても所属が変わらない',
-      (await ordered(await service.get({ channelId: a }))).get(ARCHIVE_FOLDER).includes(roots[6]));
+    t.ok('アーカイブ内で作業を再開しても所属が変わらない', (await grouped()).get('archive').includes(roots[6]));
     const reader = createChannelService({ dir: path.join(tmp, 'channels') });
     try {
       await reader.start();
       const saved = (await reader.list()).find(channel => channel.id === a);
       const index = await reader.threadIndex({ channelId: a, all: true });
-      t.ok('保存を読み直してもアーカイブ・並び・既存の状態が残る',
-        (await ordered(saved)).get(ARCHIVE_FOLDER).join() === roots[6]
-        && index.threads.find(row => row.threadId === roots[6]).status === 'あとで'
-        && saved.threadFolders.folders[0].id === second
-        && archived.threadFolders.restore[roots[6]].folderId === first);
+      t.ok('保存を読み直してもアーカイブ・並び・戻り先が残る',
+        (await grouped(reader)).get('archive').join() === roots[6]
+        && names(saved) === 'レビュー,あとで,Second,Renamed'
+        && index.threads.find(row => row.threadId === roots[6]).restoreTo === first);
       t.ok('アーカイブしたスレッドを検索と直接読み取りで開ける',
         (await reader.search({ channelId: a, query: '仕事 6' })).hits.some(hit => hit.threadId === roots[6] && hit.postId === roots[6])
         && (await reader.read({ channelId: a, threadId: roots[6] })).posts[0]?.id === roots[6]);
     } finally {
       await reader.close();
     }
-    const restored = await organize('restoreThread', { threadId: roots[6] });
-    t.ok('アーカイブから元の位置へ戻せる', (await ordered(restored)).get(first).join() === [roots[3], roots[6]].join());
-    await organize('moveThread', { threadId: roots[6], folderId: second });
-    const atRoot = await organize('moveThread', { threadId: roots[6], folderId: ROOT_FOLDER, beforeId: roots[2] });
-    t.ok('別のフォルダーを経由して直下に移せる', (await ordered(atRoot)).get(ROOT_FOLDER).includes(roots[6])
-      && !(await ordered(atRoot)).get(second).length);
-    for (const threadId of roots) await organize('moveThread', { threadId, folderId: ARCHIVE_FOLDER });
+    await organize('restoreThread', { threadId: roots[6] });
+    t.ok('アーカイブから元の状態へ戻せる', (await grouped()).get(first).sort().join() === [roots[3], roots[6]].sort().join());
+    await organize('moveThread', { threadId: roots[6], statusId: second });
+    await organize('moveThread', { threadId: roots[6], folderId: 'root' });
+    t.ok('別の状態を経由して状態なしへ移せる', (await grouped()).get('').includes(roots[6]) && !(await grouped()).get(second));
+
+    // 状態を消すと、その状態のスレッドは状態なしへ。返った removed で元に戻せる
+    const removed = (await organize('deleteStatus', { statusId: first })).changed.removed;
+    t.ok('状態を消すとスレッドは状態なしへ移り、どれを動かしたかが返る', removed.status.name === 'Renamed' && removed.index === 3
+      && removed.threads.map((x) => x.threadId).join() === roots[3] && (await grouped()).get('').includes(roots[3]));
+    const back = await organize('restoreStatus', { status: removed.status, index: removed.index, threads: removed.threads });
+    t.ok('消した状態を同じ id・位置に戻し、スレッドも戻る', names(back) === 'レビュー,あとで,Second,Renamed' && back.threadStatuses[3].id === first
+      && (await grouped()).get(first).join() === roots[3]);
+    for (const threadId of roots) await organize('moveThread', { threadId, statusId: 'archive' });
     const empty = await readFeed();
     t.ok('A feed with every thread archived is empty and has no next page', !empty.posts.length && !empty.nextBefore);
   } finally {
