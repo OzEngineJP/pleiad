@@ -68,7 +68,7 @@ export function createPlusAvatar({ session }) {
       if (!UID.test(uid ?? '') || !(session.snapshot?.()?.signedIn)) return null;
       const v = /^\d{1,16}$/.test(version ?? '') ? version : null;
       try {
-        const { bytes, contentType } = await session.client.request('GET', `/v1/avatars/${uid}${v ? `?v=${v}` : ''}`, { binary: true });
+        const { bytes, contentType } = await session.client.request('GET', `/v1/avatars/${uid}${v ? `?v=${v}` : ''}`, { binary: true, maxBytes: AVATAR_MAX_BYTES });
         const type = avatarType(bytes);
         if (!type || bytes.length > AVATAR_MAX_BYTES || !contentType.startsWith(type)) return null;
         const account = session.snapshot().account;

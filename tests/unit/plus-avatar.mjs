@@ -3,7 +3,7 @@ import {
   cropRect, desktopAvatarActions, previewRect,
 } from '../../web/plus-avatar.mjs';
 import { avatarBytes, avatarType, createPlusAvatar, serveAvatar } from '../../core/plus/avatar.mjs';
-import { PlusError } from '../../core/plus/client.mjs';
+import { PlusError, createPlusClient } from '../../core/plus/client.mjs';
 
 export const name = 'plus-avatar';
 export const title = 'プロフィール画像: 切り抜きの計算・失敗の種類・デスクトップ版とブラウザー版の口・core の検査と HTTP の口';
@@ -117,6 +117,38 @@ export default async function (t) {
   t.ok('read: Plus が画像でない物を返したら null', await mismatch.read('u1', '1') === null);
   status = { signedIn: true, uid: 'u1', account: { uid: 'u1', avatarVersion: 10 } };
   t.ok('read: 自分の画像の版が変わっていたら、古い版は覚えさせない', (await avatar.read('u1', '9')).current === false);
+
+  t.ok('read: 本文の上限を Plus の client に渡す', requests.some(([method, , options]) => method === 'GET' && options.binary === true && options.maxBytes === AVATAR_MAX_BYTES));
+
+  // Plus の client: 上限を超える本文は、全部読む前にやめる
+  const clientWith = (response) => createPlusClient({ config: { apiBase: 'http://plus.test' }, getIdToken: async () => 'id', fetchFn: async () => response() });
+  const streamOf = (chunks, headers = {}) => {
+    const state = { pulled: 0, cancelled: false };
+    const body = new ReadableStream({
+      pull(controller) {
+        if (state.pulled >= chunks.length) return controller.close();
+        controller.enqueue(chunks[state.pulled++]);
+      },
+      cancel() { state.cancelled = true; },
+    });
+    return { state, response: () => new Response(body, { status: 200, headers: { 'content-type': 'image/webp', ...headers } }) };
+  };
+  const chunk = new Uint8Array(32 * 1024);
+  const declared = streamOf([chunk, chunk, chunk, chunk, chunk, chunk], { 'content-length': String(6 * chunk.length) });
+  const refusedDeclared = await failureOf(() => clientWith(declared.response).request('GET', '/v1/avatars/u1', { binary: true, maxBytes: AVATAR_MAX_BYTES }));
+  t.ok('client: Content-Length が上限を超えるなら、本文を読まずに止めて too_large（6 個のうち、流れの先読みの 1 個まで）', refusedDeclared instanceof PlusError && refusedDeclared.code === 'too_large'
+    && declared.state.pulled <= 1 && declared.state.cancelled === true, JSON.stringify({ code: refusedDeclared?.code, ...declared.state }));
+  const undeclared = streamOf(Array.from({ length: 100 }, () => chunk));
+  const refusedStream = await failureOf(() => clientWith(undeclared.response).request('GET', '/v1/avatars/u1', { binary: true, maxBytes: AVATAR_MAX_BYTES }));
+  t.ok('client: Content-Length が無くても、上限を超えた時点で読むのをやめる（100 個のうち最初の数個だけ）', refusedStream?.code === 'too_large'
+    && undeclared.state.pulled <= 6 && undeclared.state.cancelled === true, JSON.stringify({ code: refusedStream?.code, ...undeclared.state }));
+  const tinyBody = streamOf([webp], { 'content-length': String(webp.length) });
+  const readSmall = await clientWith(tinyBody.response).request('GET', '/v1/avatars/u1', { binary: true, maxBytes: AVATAR_MAX_BYTES });
+  t.ok('client: 上限の内なら今までどおり { bytes, contentType }', Buffer.from(readSmall.bytes).equals(webp) && readSmall.contentType === 'image/webp');
+  const exact = streamOf([new Uint8Array(AVATAR_MAX_BYTES)]);
+  t.ok('client: ちょうど上限の本文は通す', (await clientWith(exact.response).request('GET', '/v1/avatars/u1', { binary: true, maxBytes: AVATAR_MAX_BYTES })).bytes.length === AVATAR_MAX_BYTES);
+  const tooBigForAvatar = createPlusAvatar({ session: { ...session, client: { request: (...args) => clientWith(declared.response).request(...args) } } });
+  t.ok('read: 上限を超える本文は null（誤りにしない）', await tooBigForAvatar.read('u1', '1') === null);
 
   // HTTP の口
   const serve = async (method, path) => {

@@ -7,9 +7,10 @@
 /* 大きい顔（メニューの頭・設定の行・削除の確かめ）。side-av・rm-av の無い所でも丸になるよう、形と地の色もここで持つ */
 .account-face.avatar-lg { display: grid; place-items: center; flex: none; inline-size: 48px; block-size: 48px; border-radius: 50%;
   background: var(--surface-2); color: var(--ink-strong); font-weight: 700; font-size: var(--fs-title); }
-/* 設定の行は、狭い幅でメールが 1 字ずつに折れないよう、ボタンを次の行へ回す */
-#plusAccountRow { flex-wrap: wrap; }
-#plusAccountRow .rm-rt { flex: 1 1 10rem; }
+/* 画像の操作が付く設定の行（avatar-row。画像に対応していない Plus では付かず、今の行のまま）だけ、
+   狭い幅でメールが 1 字ずつに折れないよう、ボタンを次の行へ回す */
+.avatar-row { flex-wrap: wrap; }
+.avatar-row .rm-rt { flex: 1 1 10rem; }
 
 .account-menu-head { display: flex; align-items: center; gap: var(--sp-3); min-inline-size: 0; }
 .account-menu-who { display: flex; flex-direction: column; min-inline-size: 0; }

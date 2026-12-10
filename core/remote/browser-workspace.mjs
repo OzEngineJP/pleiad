@@ -118,6 +118,9 @@ export function browserHttpResource(pathname, access = 'conversation') {
   if (access === 'remote') {
     if (pathname === '/file-preview') return 'conversation';
     if (/^\/computer-shot\/[0-9a-f]{32}\.jpg$/.test(pathname)) return 'application';
+    // The account's profile image (core/plus/avatar.mjs serveAvatar; the version `?v=` is in the query, not the path).
+    // Only the host owner's remote window shows the owner's own Plus account, so a conversation-only window never gets it.
+    if (/^\/plus-avatar\/[A-Za-z0-9_-]{1,128}$/.test(pathname)) return 'application';
   }
   return null;
 }

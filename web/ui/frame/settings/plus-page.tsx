@@ -46,7 +46,7 @@ export interface PlusAvatar { actions: AvatarActions; uid: string; version: numb
 export function PlusAccountRow({ displayName, email, provider, avatar, t }: { displayName?: string; email?: string; provider?: string; avatar?: PlusAvatar; t: Translate }) {
   const shown = displayName?.trim() || email?.trim() || '';
   const showEmailBelow = Boolean(displayName?.trim() && email?.trim() && displayName.trim() !== email.trim());
-  return <div className="rm-row" id="plusAccountRow">
+  return <div className={avatar ? 'rm-row avatar-row' : 'rm-row'} id="plusAccountRow">
     <AccountFace name={shown} className={avatar ? 'rm-av avatar-lg' : 'rm-av'}
       src={avatar && avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} />
     <span className="rm-rt">
