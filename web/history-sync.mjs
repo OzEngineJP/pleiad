@@ -212,6 +212,8 @@ const earlierOf = (messages, start, tools = null) => {
 /** 会話を開くときに運ぶ発言の件数・大きさの目安（画面が頼み、サーバーが丸める） */
 export const WINDOW_MESSAGES = 50;
 export const WINDOW_BYTES = 256 * 1024;
+/** 会話を開く最初の 1 回に運ぶ件数。最初の画面に要る分だけ（手前は上へ戻ったときに WINDOW_MESSAGES ずつ足す） */
+export const OPEN_MESSAGES = 20;
 /** 窓の発言は、大きさの上限に当たっても最低これだけは運ぶ */
 const MIN_WINDOW = 6;
 /** 頼みの上限（壊れた・悪意のある引数でも全部を数えない） */

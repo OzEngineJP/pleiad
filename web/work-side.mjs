@@ -3,7 +3,7 @@ import { clock } from "./tool-bundle.mjs";
 import { resolvedModel } from "./composer-controls.mjs";
 import { modelDisplayName } from "./composer-labels.mjs";
 import { satMark } from "./arc.mjs";
-import { taskTree, backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from "./background-model.mjs";
+import { CHILD_LIST_PAGE, taskTree, backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from "./background-model.mjs";
 import { hostRowRunning } from "./host-view.mjs";
 import { createBackgroundChip } from "./background-chip.mjs";
 import { backendLogo } from "./side.mjs";
@@ -198,7 +198,7 @@ export function createClientWorkSupport(dependencies) {
     const roots = [...scope.sessions()];
     for (const root of roots) owners.set(root, root);
     for (const root of roots) {
-      for (const { task } of taskTree(dependencies.allTasks(), root)) if (task.sessionId && !owners.has(task.sessionId)) owners.set(task.sessionId, root);
+      for (const { task } of taskTree(dependencies.allTasks({ outline: true }), root)) if (task.sessionId && !owners.has(task.sessionId)) owners.set(task.sessionId, root);
     }
     return owners;
   }
@@ -289,7 +289,8 @@ export function createClientWorkSupport(dependencies) {
     const roots = scope ? [...scope.sessions()] : [dependencies.state.current];
     return workItems({
       roots,
-      tasks: dependencies.allTasks(),
+      // 全部の行をまだ読んでいない子（stub）は、骨組みの行で数える（閉じている間の入口の数・パネルの行の数）
+      tasks: dependencies.allTasks({ outline: true }),
       subagents: (dependencies.state.work.subagents ?? []).filter(agent => agent.sessionId || (!scope && dependencies.belongsHere(agent))),
       past: [...bg.history.values()],
       commands: backgroundHere(scope).map(({ task, entry, owner }) => ({ task, entry, owner, kindLabel: KIND_SUB[task.kind] ?? KIND_SUB.other })),
@@ -409,7 +410,8 @@ export function createClientWorkSupport(dependencies) {
       add(item.kindLabel);
       add(item.task?.cwd, 'mono');
     } else {
-      add(modelText(item), 'bg-model');
+      // 骨組みだけの行（stub）は、モデル・待っている指示の欄を空けておく（行の中身が届いたら描き直す）
+      if (!item.stub) add(modelText(item), 'bg-model');
       add(statusText(item), item.waiting ? 'bg-waiting' : undefined);
       if (item.hostOffline) add(item.hostUntil ? t('dialog.work.hostOfflineRow', { time: dependencies.clockOf(item.hostUntil) }) : t('chat.approval.relay.hostOffline'));
       else if (item.hostStale) add(item.hostUntil ? t('dialog.work.hostStaleRow', { time: dependencies.clockOf(item.hostUntil) }) : t('dialog.work.hostStaleRowNoTime'));
@@ -453,6 +455,24 @@ export function createClientWorkSupport(dependencies) {
     return groups;
   }
 
+  /**
+   * パネルに出している行のうち、全部の行をまだ読んでいない子（stub）を id で読む。出していない行（「さらに N 件」の先）は読まない。
+   * 読めたら index が描き直す。同じ行は開いている間に 1 度だけ頼む
+   */
+  function fetchShownRows(items, groups) {
+    const shown = new Set(groups.flatMap(group => group.rows.map(row => row.key)));
+    if (bg.selected) shown.add(bg.selected);
+    // running の短い行・骨組みの行は、どちらも依頼の本文を持たない。見えている行だけを id で読む
+    const ids = items.filter(x => x.source === 'task' && shown.has(x.key) && !bg.asked.has(x.taskId)
+      && (x.stub || typeof x.task !== 'string')).map(x => x.taskId);
+    if (!ids.length) return;
+    for (const id of ids) bg.asked.add(id);
+    const roots = bg.scope ? [...bg.scope.sessions()] : [dependencies.state.current].filter(Boolean);
+    for (let offset = 0; offset < ids.length; offset += CHILD_LIST_PAGE) {
+      void dependencies.taskIndex.fetch(ids.slice(offset, offset + CHILD_LIST_PAGE), { roots }).catch(() => {});
+    }
+  }
+
   /** 一覧を更新し、選択が変わったときに詳細を読み直す。 */
   function renderBackground({ skipDetailRead = false } = {}) {
     const items = dialogItems();
@@ -461,6 +481,7 @@ export function createClientWorkSupport(dependencies) {
     workDialog.setWaiting(waiting);
     dependencies.$('workCount').textContent = t('dialog.work.count', { live, ended });
     const groups = workListGroups(items);
+    fetchShownRows(items, groups);
     paintWorkList({ groups, selected: bg.selected, empty: t('dialog.work.none'),
       select: selectBackground, showMore: () => { bg.shownEnded += 10; renderBackground(); } });
     dependencies.$('workSplit').classList.toggle('showing', bg.narrowDetail && Boolean(bg.selected));
@@ -473,6 +494,8 @@ export function createClientWorkSupport(dependencies) {
     let item = items.find(x => x.key === bg.selected) ?? null;
     // Keep an open command's last output when it leaves the running list.
     if (!item && bg.view?.item.group === 'command' && bg.view.key === bg.selected) item = { ...bg.view.item, live: false };
+    // 全部の行をまだ読んでいない子は、行が届いてから詳細を開く（届いたら index が描き直す）
+    if (item?.stub) return;
     if (!bg.view || bg.view.key !== item?.key) return dependencies.openDetail(item);
     // 同じ項目。見出し（状態・経過時間）だけ更新し、動いている子は続きを読み直す
     bg.view.item = item;
@@ -508,6 +531,7 @@ export function createClientWorkSupport(dependencies) {
     bg.press = { from: press?.from ?? (scope ? 'thread' : typeof key === 'string' ? 'other' : 'list'), at: press?.at ?? performance.now() };
     bg.scope = scope;
     bg.shownEnded = 10;
+    bg.asked.clear();
     if (typeof key === 'string') {
       const rows = dialogItems().filter(x => x.group === 'agent' && !(x.rootLive ?? x.live));
       let root = 0;
@@ -601,7 +625,7 @@ export function createClientWorkSupport(dependencies) {
       other: t("dialog.work.kind.other"),
     };
     /** history は過去のツールカードから findSubagent で引き直した子。 */
-    bg = { scope: null, selected: null, extra: new Map(), history: new Map(), finding: new Set(), notFound: new Set(), view: null, narrowDetail: false, shownEnded: 10, press: null };
+    bg = { scope: null, selected: null, extra: new Map(), history: new Map(), finding: new Set(), notFound: new Set(), view: null, narrowDetail: false, shownEnded: 10, press: null, asked: new Set() };
     childSubagents = createChildSubagentIndex({
       subagentPages: dependencies.conversationSupport.subagentPages,
       changed: () => {
