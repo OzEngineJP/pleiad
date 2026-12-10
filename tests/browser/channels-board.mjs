@@ -205,6 +205,14 @@ try {
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
   await page.locator('.bd-host .bd-list[data-narrow=true]').waitFor();
   await page.locator('#channelsView .top .ch-lay-more').waitFor();
+  {
+    const head = await page.evaluate(() => {
+      const h = document.querySelector('#channelsView .top.ch-top h2'), s = document.querySelector('#channelsView .top .ch-view-seg');
+      return { cut: h.scrollWidth > h.clientWidth, nameBottom: h.getBoundingClientRect().bottom, segTop: s.getBoundingClientRect().top };
+    });
+    assert.equal(head.cut, false, '360 幅でもチャンネル名を切らない');
+    assert.ok(head.segTop >= head.nameBottom - 1, '［投稿｜ボード］は名前の下の段');
+  }
   const hit = await card(b).locator('.bd-more').boundingBox();
   assert.ok(hit && hit.width >= 44 && hit.height >= 44, '狭い幅のカードの ⋮ は 44px');
   if (shots) {

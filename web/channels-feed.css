@@ -430,6 +430,10 @@ button.bd-col-head{cursor:pointer}
 /* ---- 狭い幅。行はカードの形に戻し（題は 2 行まで・⋮ は常に出す）、押す所は 44px */
 @media (max-width:700px){
   .ch-view-seg button{padding:6px 12px;font-size:var(--fs-meta)}
+  /* ［投稿｜ボード］は名前の下の段へ回し、名前を縮めない（::after が 1 段目を閉じる。ほかの項目は 1 段目のまま） */
+  .top.ch-top:has(> .ch-view-seg){flex-wrap:wrap;row-gap:var(--sp-1)}
+  .top.ch-top:has(> .ch-view-seg)::after{content:"";order:1;flex-basis:100%;height:0}
+  .top.ch-top > .ch-view-seg{order:2}
   .bd-cols,.bd-list{padding:4px 10px 16px}
   .bd-col{width:min(280px,calc(100cqw - 48px))}
   .bd-card,.bd-card.row{display:block;padding:12px 14px}
