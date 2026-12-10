@@ -213,6 +213,17 @@ function connect() {
   });
 }
 
+/**
+ * つないだ直後に、この口で開いている会話（main の枠）を宣言する。開いていなければ空で宣言する。
+ * 宣言しない接続にはサーバーが全部の会話の流れ（文字の書きかけ）を送るので、会話を開く前・一覧だけの間も
+ * 開いている会話の分だけに絞らせる（core/server.mjs の watchDeclared）。会話を開けば loadSession の watch が上書きする
+ */
+function declareMainWatch() {
+  const router = app.hostRouter;
+  const sessionId = router ? (router.matchesCurrent('local', router.currentSessionId) ? router.currentSessionId : '') : app.state?.current || '';
+  app.transport.request('watchSession', { sessionId }).catch(() => {});
+}
+
 function onHostMessage(m) {
     if (m.kind === "ready") {
       // 通話モード（/voice-ws）に対応した接続か（この PC の画面・ペアリング済みの端末・範囲 remote のブラウザー。docs/specs/web.md）
@@ -255,6 +266,7 @@ function onHostMessage(m) {
       app.channelPresence.reset();
       app.channelPresence.report(true);
       app.detail.reconnect();
+      declareMainWatch();
       return restoreConversationAtStartup({
         wanted: app.reconnectListWindow(),   // 一覧を小さく頼み直し、通知で開く会話を keep に入れる（web/client-wire/lists.mjs）
         initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,

@@ -4607,18 +4607,23 @@ function giveUp() {
 // 見る会話は接続ごとに 2 枠: main（メインの画面の会話）と modal（作業のダイアログで開いている子の会話）。
 // どちらかの枠に当たる分を送る。絞るのは main を宣言した接続だけ（wanted の先頭）。main を宣言していない接続は
 // 今までどおり全部届くので、modal の枠だけを宣言しても絞りは変わらない（後から main を宣言した時点で modal の枠も効き始める）
+// main を空で宣言した接続（会話を開いていない画面・開いている会話が別のホストの口。watchDeclared）は「どの会話も見ていない」として絞る。
+// 空の宣言は前は「宣言なし」と同じ扱いで全部の流れが届き、一覧だけの画面にも 1 回の返事で約 1,000 件・135 KB が流れていた。
+// 宣言を送らない古い画面には、今までどおり全部届く
 // 3 つ目の枠 thread: スレッドの画面が開いているスレッド（{ channelId, threadId }。会話の id ではない）。
 // そのスレッドに書いている途中の bot の会話の書きかけ（THREAD_STREAM_EVENTS）だけを、この枠の接続へ足して送る（保存は今のまま）。
 // 枠を宣言していない接続への配信は変わらない（中継のスマホも、スレッドを開いた接続だけが増える）。
 const watching = new WeakMap();        // ws -> sessionId（main の枠）
 const watchingModal = new WeakMap();   // ws -> sessionId（modal の枠）
 const watchingThread = new WeakMap();  // ws -> { channelId, threadId }（thread の枠）
+const watchDeclared = new WeakSet();   // main の枠を一度でも宣言した接続（空の宣言も含む）
 const WATCH_EXEMPT = new Set(["turnEnd"]);
 // thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ。使用量はターンの終わりの会話の一覧の更新で読む）。ほかの会話の分は増えない
 const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "compaction", "contextRebuild"]);
 /** slot: 'modal' なら modal の枠、それ以外は main の枠。sessionId が空ならその枠を外す */
 function setWatch(ws, slot, sessionId) {
   const map = slot === "modal" ? watchingModal : watching;
+  if (map === watching) watchDeclared.add(ws);
   if (typeof sessionId === "string" && sessionId) map.set(ws, sessionId); else map.delete(ws);
 }
 /** thread の枠: channelId と threadId の両方が文字のときだけ登録し、足りなければ外す。登録できたら true */
@@ -4628,7 +4633,7 @@ function setWatchThread(ws, channelId, threadId) {
   return false;
 }
 function wanted(ws, event) {
-  if (!watching.has(ws) || !event?.sessionId || !streamEvents.has(event.type) || WATCH_EXEMPT.has(event.type)) return true;
+  if (!watchDeclared.has(ws) || !event?.sessionId || !streamEvents.has(event.type) || WATCH_EXEMPT.has(event.type)) return true;
   if (watching.get(ws) === event.sessionId || watchingModal.get(ws) === event.sessionId) return true;
   const slot = watchingThread.get(ws);
   if (!slot || !THREAD_SLOT_EVENTS.has(event.type)) return false;
@@ -5720,6 +5725,26 @@ async function subagentState(t, sessionId, agentId) {
   const s = await t.backend.getSubagentState(sessionId, agentId).catch(() => null);
   if (!s || !SUBAGENT_STATUS.has(s.status)) return null;
   return { status: s.status, startedAt: s.startedAt ?? null, endedAt: s.endedAt ?? null };
+}
+
+/**
+ * 実行中一覧に出す子の要約 { messages, said, lastAt, model }。4 秒ごとに全部の子へ聞くので、
+ * バックエンドの任意メソッド getSubagentSummary（中身を全部読まずに答える）を先に使う。
+ * 無い・読めない（null）ときは、これまでどおり最後の 200 件を読んで数える
+ */
+async function subagentSummary(backend, sessionId, agentId) {
+  const s = typeof backend.getSubagentSummary === "function"
+    ? await backend.getSubagentSummary(sessionId, agentId).catch(() => null) : null;
+  if (s && Number.isInteger(s.messages)) {
+    return { messages: s.messages, said: s.said ?? null, lastAt: s.lastAt ?? null, model: s.model ?? null };
+  }
+  const msgs = await backend.getSubagentMessages(sessionId, agentId, { limit: 200 }).catch(() => []);
+  return {
+    messages: msgs.length,
+    said: msgs.map((m) => m.text).find(Boolean) ?? null,
+    lastAt: msgs.at(-1)?.at ?? null,
+    model: msgs.findLast((m) => m.model)?.model ?? null,
+  };
 }
 
 /**
@@ -9530,11 +9555,12 @@ async function runningWork() {
     // listSubagents は前のターンまでの分も返す。このターンで生まれた分だけを載せる
     const ids = (await t.backend.listSubagents(sessionId).catch(() => [])).filter((id) => !t.pastSubagents.has(id));
     return Promise.all(ids.map(async (agentId) => {
-      const msgs = await t.backend.getSubagentMessages(sessionId, agentId, { limit: 200 }).catch(() => []);
-      const last = msgs[msgs.length - 1];
+      // 一覧が使うのは発言の数・最後の時刻・最初の発言の頭・最後のモデルだけ。中身を全部読まずに答えられる
+      // バックエンド（getSubagentSummary）はそれを使い、無い・読めないときは発言を読んで数える
+      const summary = await subagentSummary(t.backend, sessionId, agentId);
       // 依頼文（親の委譲ツールの説明）を優先し、無ければ本人の最初の発言を見出しにする。
       // 依頼文は生んだ委譲ツールの id で引く。listSubagents の並びは起動順ではないので、順番では当てない
-      const said = msgs.map((m) => m.text).find(Boolean);
+      const said = summary.said;
       const origin = await subagentOrigin(t, sessionId, agentId);
       const hint = t.taskHints.get(origin);
       const state = await subagentState(t, sessionId, agentId);
@@ -9546,11 +9572,11 @@ async function runningWork() {
         // 生んだ委譲ツールの tool_use id。画面はこれで会話の中のツールカードと結ぶ
         origin: origin ?? null,
         // 答えたモデル。記録（Claude は assistant 行の message.model）を先に見て、無ければ依頼のときの指定。どちらも無ければ null（親と同じ）
-        model: msgs.findLast((m) => m.model)?.model ?? hint?.model ?? null,
-        messages: msgs.length,
+        model: summary.model ?? hint?.model ?? null,
+        messages: summary.messages,
         description: (hint?.label || said || "").slice(0, 120) || null,
         saying: said ? said.slice(0, 120) : null,
-        lastAt: last?.at ?? null,
+        lastAt: summary.lastAt,
         // 状態を返せないバックエンド・分からない子は null（web は印を出さず、count は走っている側に数える）
         status: state?.status ?? null,
         startedAt: state?.startedAt ?? null,
@@ -14828,7 +14854,7 @@ wss.on("connection", (ws, req) => {
           // watch: この接続がいま開いている会話（sendTo の watching）。読み出しを待つ前に決める。
           // 以後の流れはこの会話の分だけが届き、読み出しの間に来た分は streamCursor で重複を除く
           if (msg.args?.watch) {
-            if (sessionId) watching.set(ws, sessionId); else watching.delete(ws);
+            setWatch(ws, "main", sessionId);
             if (!browserScope || browserRemote) browserUnifyWs.snapshot(ws, sessionId);
           }
           if (!sessionId) return reply(true, { messages: [], presents: [] });

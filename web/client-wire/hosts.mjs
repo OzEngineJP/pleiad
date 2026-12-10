@@ -39,6 +39,11 @@ export function wireHosts({ protocolVersion }) {
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
+          // 開いている会話（main の枠）を宣言する。このホストの会話を開いていなければ空で宣言し、
+          // 全部の会話の流れ（文字の書きかけ）を受けないようにする（core/server.mjs の watchDeclared）
+          const router = app.hostRouter;
+          const watched = router?.matchesCurrent(hostId, router.currentSessionId) ? router.currentSessionId : '';
+          connection.command('watchSession', { sessionId: watched }).catch(() => {});
         } else if (state !== 'ready' && prevState === 'ready') {
           app.approvals?.disconnectHost?.(hostId);
         }
