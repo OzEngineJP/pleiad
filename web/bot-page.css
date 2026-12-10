@@ -118,14 +118,13 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .mem-results{margin:0;padding:0 8px;color:var(--ink-weak);font-size:var(--fs-xs)}
 .mem-results[hidden],.mem-records[hidden]{display:none}
 .mem-folder-toggle,.mem-record{width:100%;border:0;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
-.mem-folder-toggle{min-height:48px;display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:var(--r-m);transition:background-color var(--dur-fast) var(--ease-out)}
+.mem-folder-toggle{min-height:48px;display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:baseline;align-content:center;column-gap:8px;padding:7px 9px;border-radius:var(--r-m);transition:background-color var(--dur-fast) var(--ease-out)}
 .mem-folder-toggle:hover,.mem-folder-toggle[aria-expanded="true"]{background:var(--surface-1)}
 .mem-control:focus-visible,.mem-folder-toggle:focus-visible,.mem-record:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
-.mem-count{margin-left:auto;color:var(--ink-weak);font-variant-numeric:tabular-nums;font-size:var(--fs-xs)}
-.mem-fname{flex:1;min-width:0;display:flex;flex-direction:column}
-.mem-fline{display:flex;align-items:baseline;gap:8px}
-.mem-fsub{font-size:var(--fs-xs);line-height:1.6;color:var(--ink-weak)}
-.mem-pocket{position:relative;height:30px;flex:0 0 32px}
+.mem-count{grid-column:3;grid-row:1;color:var(--ink-weak);font-variant-numeric:tabular-nums;font-size:var(--fs-xs)}
+.mem-fname{grid-column:2;grid-row:1;min-width:0}
+.mem-fsub{grid-column:2/4;grid-row:2;font-size:var(--fs-xs);line-height:1.6;color:var(--ink-weak)}
+.mem-pocket{grid-column:1;grid-row:1/3;align-self:center;position:relative;height:30px}
 .mem-pocket::before,.mem-pocket::after,.mem-sheet{position:absolute;content:"";display:block}
 .mem-pocket::before{inset:7px 1px 3px;background:var(--surface-3);border-radius:4px 5px 4px 4px}
 .mem-pocket::after{inset:12px 0 2px;background:var(--surface-thumb);border-radius:3px 5px 4px 4px;transform-origin:bottom}
@@ -169,7 +168,7 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .mem .mem-kind.mem-tier{background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
 .mem .mem-place{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:2px}
 .mem .memtier,.mem .memws{background:var(--surface-1);color:var(--ink);border-radius:var(--r-s);padding:3px 8px;font:400 var(--fs-xs)/1.55 var(--font);outline:none}
-.mem .memws[hidden],.mem .memexp[hidden]{display:none}
+.mem .memws[hidden]{display:none}
 .mem .memws{flex:1;min-width:140px}
 .mem .memtier:focus-visible,.mem .memws:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
 

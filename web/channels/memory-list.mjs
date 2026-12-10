@@ -133,31 +133,25 @@ export function createMemoryList(host, { lookup, openSource }) {
     const box = el('span', 'mem-place');
     const select = el('select', 'fin memtier');
     select.setAttribute('aria-label', t('channels:memory.useLabel'));
-    for (const value of USES) {
-      const option = el('option', '', t(`channels:memory.use.${value}`));
-      option.value = value;
-      select.append(option);
-    }
+    for (const value of USES) select.add(new Option(t(`channels:memory.use.${value}`), value));
     select.value = S.draftUse;
-    const ws = el('input', 'fin memws');
-    ws.type = 'text';
-    ws.maxLength = WORKSPACE_MAX;
-    ws.autocomplete = 'off';
-    ws.placeholder = t('channels:memory.workspacePlaceholder');
-    ws.setAttribute('aria-label', t('channels:memory.workspaceLabel'));
-    ws.value = S.draftWs;
-    const exp = el('input', 'fin memws memexp');
-    exp.type = 'date';
-    exp.setAttribute('aria-label', t('channels:memory.expiresLabel'));
-    exp.value = S.draftExp;
-    const sync = () => { ws.hidden = select.value !== 'scene'; exp.hidden = select.value !== 'dated'; };
+    // 作業場所（場面のふるまい）と期日（期限つき）は 1 つの欄を使い回す。使い道に合わせて type・説明・値を切り替える。
+    const field = el('input', 'fin memws');
+    field.maxLength = WORKSPACE_MAX;
+    field.autocomplete = 'off';
+    const sync = () => {
+      const use = select.value;
+      field.hidden = use !== 'scene' && use !== 'dated';
+      field.type = use === 'dated' ? 'date' : 'text';
+      field.placeholder = use === 'scene' ? t('channels:memory.workspacePlaceholder') : '';
+      field.setAttribute('aria-label', t(use === 'dated' ? 'channels:memory.expiresLabel' : 'channels:memory.workspaceLabel'));
+      field.value = use === 'dated' ? S.draftExp : use === 'scene' ? S.draftWs : '';
+    };
     select.addEventListener('change', () => { S.draftUse = select.value; sync(); });
-    ws.addEventListener('input', () => { S.draftWs = ws.value; });
-    exp.addEventListener('input', () => { S.draftExp = exp.value; });
-    ws.addEventListener('keydown', onKey);
-    exp.addEventListener('keydown', onKey);
+    field.addEventListener('input', () => { if (select.value === 'dated') S.draftExp = field.value; else S.draftWs = field.value; });
+    field.addEventListener('keydown', onKey);
     sync();
-    box.append(select, ws, exp);
+    box.append(select, field);
     return box;
   }
 
@@ -278,11 +272,9 @@ export function createMemoryList(host, { lookup, openSource }) {
       const pocket = el('span', 'mem-pocket');
       pocket.setAttribute('aria-hidden', 'true');
       pocket.append(el('span', 'mem-sheet'));
-      const name = el('span', 'mem-fname');
-      const line = el('span', 'mem-fline');
-      line.append(el('span', null, t(`channels:memory.use.${key}`)), el('span', 'mem-count', t('channels:memory.count', { n: entries.length })));
-      name.append(line, el('span', 'mem-fsub', t(`channels:memory.useSub.${key}`)));
-      button.append(pocket, name);
+      button.append(pocket, el('span', 'mem-fname', t(`channels:memory.use.${key}`)),
+        el('span', 'mem-count', t('channels:memory.count', { n: entries.length })),
+        el('span', 'mem-fsub', t(`channels:memory.useSub.${key}`)));
       button.onclick = () => {
         const expandedKey = query ? `search:${key}` : key;
         if (opened.has(expandedKey)) opened.delete(expandedKey);
