@@ -1446,6 +1446,8 @@ const SUITES = [
   './unit/bot-instructions.mjs',
   // ほかのスレッド・DM で進めている自分の作業の一覧（行・作業中は全部・溢れは件数・差分）と todos.list { botId: 'self' }
   './unit/bot-other-threads.mjs',
+  // このスレッド・DM に自分が書いた投稿のリンクの一覧（自分の投稿だけ・差分・組み立て直しの後は直近の数件・住所が無いときは id）
+  './unit/bot-own-posts.mjs',
   // スレッドの bot の ToDo は「bot とスレッド」の持ち物（#462）: 候補の切り替えで会話が変わっても同じ一覧・委譲の反映・別の bot と混ざらない・チャンネル削除・形式 6 → 7 の移行
   './unit/bot-thread-todos.mjs',
   // ルーティンが立てたスレッドの会話も普通のスレッドと同じ: ToDo の持ち主・削除・配り・気がかり・末尾の bot の ToDo・形式 7 → 8 の移行
