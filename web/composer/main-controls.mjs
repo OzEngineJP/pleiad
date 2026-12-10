@@ -4,6 +4,8 @@ import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
 import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { createWorkspacePlace } from '../workspace-place.mjs';
+import { createWorkspaceHostGate } from '../workspace-host-gate.mjs';
+import { workspaceReadyWithin } from '../current-workspace.mjs';
 import { createHostConnections } from '../host-connection.mjs';
 import { remoteHostDisplay } from '../remote-shell.mjs';
 import { contextTarget } from '../context-limit.mjs';
@@ -181,6 +183,7 @@ export function createMainControls(ports) {
     ports.setRemoteOrigin(s?.delegation?.remote, ports.modes?.[s?.mode]?.label);
     if (s?.title && s.title !== "(no title)") ports.rememberTitle(s.id, s.title);
     const id = ports.current;
+    syncPlaceNotice();
     ports.$("cwdChip").classList.toggle("saving", ports.turnSettings.operations(id)
       .some(item => item.status === 'saving' && Object.hasOwn(item.patch, 'cwd')));
     // 新しい会話の欄（まだ会話が無い）と、作ったばかりの会話（startNew が予約を流し終えるまで）は、そこで選んだ設定を見せる。
@@ -253,8 +256,70 @@ export function createMainControls(ports) {
 
   const baseHost = () => ports.plusHost?.status?.host ?? null;
   const connections = ports.hostConnections ?? createHostConnections({ localHostId: () => baseHost()?.id ?? '', local: ports.transport, plus: ports.plusHost ?? null });
+  // 組織のワークスペースでは、その組織につないだホストだけを使える（デスクトップの手元だけで絞る。ほかはサーバーが確かめる）
+  const gate = createWorkspaceHostGate({
+    request: (command, args) => ports.transport.request(command, args),
+    enabled: () => !baseHost() && !ports.runtime?.conversationOnly,
+    onChange: () => { controls?.paint(); syncPlaceNotice(); },
+  });
+  /** 送ろうとして止めた会話（その会話にいる間は、前の会話の案内を出し続ける） */
+  let attemptedFor = null;
+
+  /** 「この PC をつなぐ」: 設定のこの PC のワークスペースの一覧を開き、その組織のチェックに焦点を当てる */
+  function connectThisPc() {
+    const id = gate.value?.id;
+    void ports.settingsConnection.openSettings('remote', id ? ['workspaces', id] : []);
+  }
+
+  /** 入力欄の上の案内（.conn-note）。新しい会話で使えるホストが無い・前の会話の PC がつないでいない（送ろうとしたとき） */
+  function syncPlaceNotice() {
+    const status = ports.connStatus;
+    if (!status?.setPlaceNotice) return;
+    const ws = gate.value;
+    const reason = ws ? place.blockReason : null;
+    const sid = ports.current || null;
+    if (attemptedFor !== sid) attemptedFor = null;
+    if (reason === 'unset') {
+      status.setPlaceNotice(ws.pcNotAllowed
+        ? { id: 'pcNotAllowed', params: { workspace: ws.name } }
+        : { id: 'noWorkspaceHost', params: { workspace: ws.name }, action: 'connect', run: connectThisPc });
+      return;
+    }
+    if (reason === 'outside' && attemptedFor === sid && sid) {
+      // 「この PC をつなぐ」は、会話の PC がこの PC のときだけ（ほかの PC は、その PC の設定でつなぐ）
+      const here = place.mainHostId === place.place().localHostId;
+      status.setPlaceNotice({ id: 'notInWorkspace', params: { workspace: ws.name, pc: place.mainHostName },
+        ...(ws.pcNotAllowed || !here ? {} : { action: 'connect', run: connectThisPc }) });
+      return;
+    }
+    status.setPlaceNotice(null);
+  }
+
+  /**
+   * 送る前に確かめる。組織につないだホストが無い・前の会話の PC がつないでいないときは送らず、
+   * 案内を出して焦点を案内へ移し（「つなぐ」は次の Tab）、揺らして知らせる（送るボタンは押せたまま）
+   */
+  function placeHold() {
+    const reason = gate.value ? place.blockReason : null;
+    if (!reason) return false;
+    attemptedFor = ports.current || null;
+    syncPlaceNotice();
+    // 案内は React が描く（tabIndex -1 を持つ）。描き終えてから焦点を移す
+    requestAnimationFrame(() => {
+      const target = ports.$('connNote');
+      if (!target || target.hidden) return;
+      target.focus();
+      target.classList.remove('pending-bounce');
+      void target.offsetWidth;
+      target.classList.add('pending-bounce');
+      target.addEventListener('animationend', () => target.classList.remove('pending-bounce'), { once: true });
+    });
+    return true;
+  }
+
   const place = createWorkspacePlace({
     connections,
+    workspace: () => gate.value,
     // Plus のブラウザーでは、最初につないだホスト（土台のクラウド）を実 ID の 1 行にする（Plus の一覧の同じホストと重ならない）
     localHost: () => ({
       id: baseHost()?.id || 'local',
@@ -275,8 +340,9 @@ export function createMainControls(ports) {
     sessionId: () => ports.current ?? '',
     getDraftChildHosts: () => ports.draft?.childHosts ?? [],
     setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
-    repaint: () => controls?.paint(),
+    repaint: () => { controls?.paint(); syncPlaceNotice(); },
   });
+  void gate.load();
 
   function mountControls() {
     controls = ports.chatComposer.useControls({
@@ -307,7 +373,11 @@ export function createMainControls(ports) {
           // エージェントが 1 つしか無ければ選ぶ口を出さない
           backendSwitchable: ports.backends.length > 1,
           autoPick: choice.autoPick,
-          agentView: (id) => { const b = ports.backends.find((x) => x.id === id); return b ? ports.agentRows.condensed(ports.rowAgent(b)) : null; },
+          agentView: (id) => {
+            const b = ports.backends.find((x) => x.id === id);
+            if (b?.requiresPlusSignIn) return { usable: false, status: t('settings.agents.loggedOut') };
+            return b ? ports.agentRows.condensed(ports.rowAgent(b)) : null;
+          },
           agentHint: null,
           models: modelsReady ? ports.models : {}, modelsPending: !modelsReady, model: ports.model,
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
@@ -342,6 +412,7 @@ export function createMainControls(ports) {
         openPlace: () => { void place.refresh(); },
         mainHost: (id) => place.selectMain(id),
         childHost: (id, allowed) => place.toggleChild(id, allowed),
+        connectHost: () => connectThisPc(),
         wake: () => { void place.wake(); },
         worktreeSplit: () => ports.startWorktree(),
         worktreeBack: () => ports.backFromWorktree(),
@@ -412,6 +483,15 @@ export function createMainControls(ports) {
   return {
     chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
     mainHostId: () => place.mainHostId,
+    placeHold,
+    defaultHost: () => place.defaultHostId,
+    blockedHost: (hostId) => place.blockedHost(hostId),
+    presetDraftHost: (hostId) => place.presetDraftMain(hostId),
+    // 組織では、新しい会話の欄を開くだけでサーバーに下書きを作らない（作るのは最初の送信。どのホストで作るかは送るときに決まり、
+    // 先に手元へ作ると、つないでいない PC の「前の会話」に見えてしまう）
+    deferDraft: () => gate.active,
+    // 起動のとき: 個人か組織かが読めるまで少しだけ待って決める（読めなければ組織かもしれないので作らない）
+    deferDraftSettled: async () => (await workspaceReadyWithin(1500), gate.active),
     warmHosts: () => place.warmHosts(),
     applyNewChildHosts: (sessionId, hosts, options) => place.applyNewSession(sessionId, hosts, options),
     settleChildHosts: (sessionId) => place.settle(sessionId),

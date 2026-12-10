@@ -102,11 +102,16 @@ export function wirePanels() {
     get hostConnections() { return app.hostConnections; }, get ownHostId() { return app.ownHostId; },
     hostStateOf: (id) => app.hostConnections?.hostStateIfOpen?.(id) ?? undefined,
     desktop: () => Boolean(globalThis.plyDesktop),
+    // 作る入口の初期値（web/new-item-defaults.mjs）と、組織につないでいないホスト（web/workspace-place.mjs）
+    defaultHost: () => (app.defaultHost ? app.defaultHost() : 'local'),
+    blockedHost: (hostId) => Boolean(app.blockedHost?.(hostId)),
+    defaultBackend: () => app.state.backendId ?? null,
     get lastChannelAddress() { return app.lastChannelAddress; }, get listLoaded() { return app.listLoaded; }, get openLightbox() { return app.openLightbox; },
     get channelPresence() { return app.channelPresence; }, get setupComposerUsage() { return app.setupComposerUsage; },
     // 開いて最新が見えるまでの印（web/history-open.mjs）。会話だけの窓は、ほかの印（recordWaiting）と同じく出さない
     get recordHistoryOpen() { return app.runtime?.conversationOnly || !app.slowClient ? null : (entry) => app.slowClient.recordHistoryOpen(entry); },
     get settingsConnection() { return app.settingsConnection; }, get showSidebarMenu() { return app.showSidebarMenu; },
+    get ensureListRows() { return app.ensureListRows; },
   }));
   ({ notificationInbox: app.notificationInbox } = mountClientNotificationInbox({
     uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, $: app.$, state: app.state,

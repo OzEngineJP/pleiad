@@ -90,6 +90,12 @@
   /* -- 影。浮いているもの（候補一覧・設定メニュー）にだけ。青みを持たせて地に馴染ませる -- */
   --shadow:rgba(58,73,158,.16);
 
+  /* -- 地の色で覆うグラデーション（スクリム）。小さな丸いボタンは影で浮かせず、地の色の薄れで本文と隔てる。
+        上の頭と入力欄の下で同じ 2 つ（始まりの不透明度 --scrim-a と薄れ方 --scrim-stops）を使う。承認済み 2026-12-10 -- */
+  --scrim-a:.9;
+  --scrim-stops:color-mix(in srgb,var(--surface-paper) calc(var(--scrim-a)*100%),transparent) 0%,color-mix(in srgb,var(--surface-paper) calc(var(--scrim-a)*94%),transparent) 25%,color-mix(in srgb,var(--surface-paper) calc(var(--scrim-a)*78%),transparent) 45%,color-mix(in srgb,var(--surface-paper) calc(var(--scrim-a)*52%),transparent) 62%,color-mix(in srgb,var(--surface-paper) calc(var(--scrim-a)*24%),transparent) 78%,color-mix(in srgb,var(--surface-paper) calc(var(--scrim-a)*8%),transparent) 90%,transparent 100%;
+  --scrim-solid:color-mix(in srgb,var(--surface-paper) calc(var(--scrim-a)*100%),transparent);
+
   /* -- 通話の光（--glow-*）。通話中のメインの背景（web/voice.css の .vc-aurora）だけ。面は無彩色という規則の例外で、radial-gradient の色と濃さにだけ使う（lint-design が場所を絞る）。
         --glow-ink-* は通話中だけ弱い字・リンクを 1 段濃く（ダークは明るく）して、光の上でも 4.5:1 を保つ。承認済み 2026-10-06（docs/design-system.md「通話モード」） -- */
   --glow-1:#4b63e8;--glow-2:#b04ee6;--glow-strength:.40;

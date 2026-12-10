@@ -1366,29 +1366,29 @@ button.present-lazy{width:100%;border:0;font:inherit;color:inherit;cursor:pointe
 /* ---- 入力欄（design-system.md「入力欄と上端」） ----
    1 つの角丸の箱（--surface-1・--r-l）の中に、送る前の添付 → 字の欄 → チップと送信の行を入れる。デスクトップもスマホも同じ */
 .composer{--cpad-l:18px;--cpad-r:18px;--cpad-b:12px;flex:none;padding:4px var(--cpad-r) var(--cpad-b) var(--cpad-l);min-width:0;position:relative}   /* 候補（.clist）を入力欄の上に浮かせる基準 */
-/* 会話の入力欄は履歴（.log-frame）の下端に重ねる。履歴は main の下端まで伸び、入力欄の空いた所（帯の左・箱の左右と下）から透けて見える。
-   空いた所は押しても選んでも履歴に届く（pointer-events は見える部品だけ）。#log の末尾の余白と「最新へ」は、入力欄の高さ（--composer-h。client.mjs が
-   ResizeObserver で測る）だけ上げる */
+/* 会話・スレッド・チャンネルの流れの入力欄は履歴の下端に重ねる。履歴は画面の下端まで伸び、入力欄の空いた所（帯の左・箱の左右）から透けて見える。
+   空いた所は押しても選んでも履歴に届く（pointer-events は見える部品だけ）。履歴の末尾の余白と「最新へ」は、入力欄の高さ（--composer-h。
+   web/composer/overlay.mjs が ResizeObserver で測る）だけ上げる。丸い入力欄の上端より上は共通の薄れ方（--scrim-stops）のグラデーション、
+   丸い入力欄の左右と下は始まりの不透明度（--scrim-a）の地の色で覆う。100% の平らな帯は置かない（承認済み 2026-12-10） */
 /* 字の欄の直後の差し込み口（web/ui/channels/ChannelComposer.tsx の slot。発言のリンクのプレビューなど、ほかの部品が中身を入れる）。空なら場所を取らない */
 .composer-slot{min-width:0}
 .composer-slot:empty{display:none}
-#composer{position:absolute;left:0;right:0;bottom:0;pointer-events:none}
-#composer > :not(.context-strip),#contextStrip > *{pointer-events:auto}
-/* 箱の下の余白（--cpad-b）は紙で塞ぐ。細い隙間に履歴の字の切れ端が覗くと散らかる（スマホは 8px）。左右の余白の履歴は箱の下端でそろって切れる */
-#composer::after{content:"";position:absolute;left:0;right:0;bottom:0;height:var(--cpad-b);background:var(--surface-paper);pointer-events:auto}
-/* 面の無い字の部品（帯の作業ボタン・帯の状態の字・欄の上の一行）は、透けた履歴の字と重ならないよう紙の面に置く */
-#composer :is(.bg-chip,.context-strip-status,.composer-note,.conn-note,.resume-note,.settings-error:not(:empty)){background:var(--surface-paper)}
-#composer .bg-chip:is(:hover,:focus-visible){background:var(--surface-2)}
-#composer .context-strip-status{border-radius:var(--r-pill);padding:0 4px}
+:is(#composer,.th-composer){position:absolute;left:0;right:0;bottom:0;pointer-events:none;--composer-pill-top:0px;
+  background:linear-gradient(to top,var(--scrim-stops)) top/100% var(--composer-pill-top) no-repeat,
+    linear-gradient(var(--scrim-solid),var(--scrim-solid)) bottom/100% calc(100% - var(--composer-pill-top)) no-repeat}
+:is(#composer,.th-composer) > :not(.context-strip),:is(#composer,.th-composer) > .context-strip > *{pointer-events:auto}
+/* 箱の下の余白（--cpad-b）の押し分けは残す。細い隙間に履歴の字の切れ端が覗くと散らかるので、見た目は上の 0.9 の地の色で塞ぐ */
+:is(#composer,.th-composer)::after{content:"";position:absolute;left:0;right:0;bottom:0;height:var(--cpad-b);pointer-events:auto}
+:is(#composer,.th-composer) .context-strip-status{border-radius:var(--r-pill);padding:0 4px}
 /* 入力欄の上の 1 本の帯（:is(#contextStrip,#thContextStrip,#wkContextStrip)。compaction.css）の右端: バックグラウンドの入口（web/background-chip.mjs）。
    帯のチップは見た目 28px・押せる範囲 36px（::before で上下 4px 広げる）。種類ごとのロゴを 6px 空けて並べ、数は右下、承認待ちは右上の ◆ */
 .work-entry{display:flex;flex:none;margin-left:auto;min-width:0}
 .work-entry[hidden]{display:none}
-.strip-chip{position:relative;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:0;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink-weak);
+.strip-chip{position:relative;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:0;border-radius:var(--r-pill);background:var(--surface-float);color:var(--ink-weak);box-shadow:none;
   font:inherit;font-size:var(--fs-xs);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 .strip-chip::before{content:"";position:absolute;inset:-4px -2px}
 .strip-chip:hover{background:var(--surface-2);color:var(--ink)}
-.bg-chip{background:transparent}
+.bg-chip{background:var(--surface-float)}
 .bg-chip:is(:hover,:focus-visible){background:var(--surface-2);color:var(--ink)}
 .bgc-run{display:inline-flex}
 .bgc-run:empty{display:none}
@@ -1638,6 +1638,9 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .conn-note[data-kind=stale] b,.conn-note[data-kind=stop] b,.conn-note[data-kind=host] b{display:block;font-weight:600;color:var(--ink-strong)}
 .conn-note .conn-result{margin-top:4px;color:var(--ink-weak)}
 .conn-note[data-kind=stale] .btn,.conn-note[data-kind=stop] .btn,.conn-note[data-kind=host] .btn{margin-left:auto;flex:none;font-size:var(--fs-s);color:var(--ink-blue)}
+/* 組織のホストが無いのに送ろうとした: 案内を揺らして知らせる */
+.conn-note.pending-bounce{animation:pending-bounce var(--dur) var(--ease-out)}
+@media (prefers-reduced-motion:reduce){.conn-note.pending-bounce{animation:none}}
 /* ホストにつなぐ前の待ち（起動中・確認中）。切れた一行と違い、脇の幅によらず入力欄の上に 1 か所だけ出す */
 .conn-note[data-kind=wait]{color:var(--ink-weak)}
 .conn-note .btn[aria-disabled=true]{cursor:progress}
@@ -3029,19 +3032,20 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .menu-title-row .title-field input{flex:1 1 auto;min-width:0;height:var(--hit);padding:0 8px;border-radius:var(--r-m);background:transparent;font-size:var(--fs-title);font-weight:600;text-overflow:ellipsis}
 .menu-title-row .title-field input:focus{outline:none;background:var(--surface-2)}
 
-/* ---- スマホの頭と丸い入力欄（承認済み 2026-12-09。temporary/mockups/composer-header-unify.html、docs/design-system.md「入力欄と上端」） ----
-   頭の行は置かない。左上に ≡、右上に ⋮（スレッドは ✕ も）を履歴の上に浮かせる。頭そのものに下地は敷かない（2026-12-09 に紙の色から透明への階調を
-   やめた。帯が残って本文が上まで届かなかった）。履歴の字と重なっても読めるよう、≡・⋮・✕ と題の下の行（⇄ ホスト名など）だけを
-   「最新へ」と同じ浮く面（--surface-float・影・丸。web/conversation-nav.css）に載せる。影を 64px で切らないよう頭の overflow は見せる。
-   題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ（丸い入力欄の右端の通話は 2026-12-09 に外した）。通話中の札（.vc-call.on）は頭に残す。
+/* ---- スマホの頭と丸い入力欄（承認済み 2026-12-10。temporary/mockups/input-gap-1210/input-gap.html、docs/design-system.md「入力欄と上端」） ----
+   頭の行は置かない。左上に ≡、右上に ⋮（スレッドは ✕ も）を履歴の上に浮かせる。頭は 64px を共通の薄れ方（--scrim-stops）の
+   地の色のグラデーションで覆う（2026-12-09 の透明な頭へ、2026-12-10 にグラデーションを戻した。以前やめたものと違い、100% の平らな帯は置かない）。
+   ≡・⋮・✕ と題の下の行（⇄ ホスト名など）は「最新へ」と同じ浮く面（--surface-float・丸。web/conversation-nav.css）に載せるが、影は付けない。
+   浮かせるのは影ではなく、このグラデーションと入力欄の下のグラデーション。題・✦・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ
+   （丸い入力欄の右端の通話は 2026-12-09 に外した）。通話中の札（.vc-call.on）は頭に残す。
    頭の z-index は 1 のまま。ログの中の札（コードの写し・投稿の操作・最新へ・地図など）の z-index は .log-frame の isolation
    （web/conversation-nav.css）に閉じるので、いくつでも頭の下に描かれる。1 より上げると、会話を覆う設定のページ（.settings-view、z-index:1）の上に出る */
 @media (max-width:700px){
   main > .top,.ch-thread .th-top{position:absolute;z-index:1;top:0;left:0;right:0;height:64px;min-height:0;padding:8px var(--sp-1) 0;align-items:flex-start;pointer-events:none;
-    background:transparent;overflow:visible}
+    background:linear-gradient(var(--scrim-stops));overflow:visible}
   main > .top :is(button,a),.ch-thread .th-top :is(button,a){pointer-events:auto}
   :is(main > .top,.ch-thread .th-top) :is(.side-opener,.more-btn,.th-close),
-  main > .top .title-sub:has(> :not([hidden])){background:var(--surface-float);box-shadow:0 8px 28px var(--shadow);border-radius:var(--r-pill)}
+  main > .top .title-sub:has(> :not([hidden])){background:var(--surface-float);box-shadow:none;border-radius:var(--r-pill)}
   :is(main > .top,.ch-thread .th-top) :is(.side-opener,.more-btn,.th-close):hover{background:var(--surface-float-hover)}
   main > .top .title-sub:has(> :not([hidden])){height:32px;padding:0 12px}
   main > .top > #tocEntry,.ch-thread .th-entries > :is(#thTodoEntry,#thTocEntry,#thBrowserEntry),:is(main > .top,.ch-thread .th-entries) .vc-call:not(.on){display:none}

@@ -425,10 +425,12 @@ export function mountClientChannels(ports) {
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
     commandMsg, showMenu, closeMenu, showChannelMenu, showMessageSource, historyPresent,
-    hostConnections, ownHostId, hostStateOf, desktop,
+    hostConnections, ownHostId, hostStateOf, desktop, defaultHost, blockedHost, defaultBackend,
   } = ports;
 
   let chatsRepainted = false;
+  // 画面に出ている会話の行を一覧に足す（一覧を閉じて一部だけ読んでいる間。web/session-list-sync.mjs の createListRowsEnsure）。足したら true
+  const ensureListRows = (ids) => ports.ensureListRows?.(ids) ?? Promise.resolve(false);
   const botEnablement = createBotEnablement((op, args, options) => transport.request('invoke', { op, args }, options));
   const hostMemoryOps = new Map();   // ほかのホストの記憶の整理の口。画面が読み直しを繰り返さないよう、ホストごとに同じものを渡す
   // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/specs/host.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
@@ -442,6 +444,8 @@ export function mountClientChannels(ports) {
     plusHosts: () => plusHost?.status?.hosts ?? null,
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
+    // 作る入口の初期値（脇の絞り込みを引き継ぐ。web/new-item-defaults.mjs）
+    defaultHost: () => defaultHost?.() ?? 'local', blockedHost: (id) => Boolean(blockedHost?.(id)), defaultBackend: () => defaultBackend?.() ?? null,
     lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
     // ワークスペースを切り替えた: bot の面の最後の場所の記憶を消す（web/view-address.mjs の forgetChannelViews）
     forgetViews: () => ports.forgetChannelViews?.(),
@@ -456,6 +460,7 @@ export function mountClientChannels(ports) {
     recordHistoryOpen: () => ports.recordHistoryOpen,
     permissionCard: (ev, into) => (ev.kind === 'question' ? questionCard(ev, into) : permissionCard(ev, into)),   // 質問も同じ口（bot の質問）
     openSession: (id) => nativeNavigation.open({ sessionId: id }),
+    ensureListRows,
     completionPresenceChanged: () => queueMicrotask(() => ports.channelPresence.report()),
     isForeground: watchingNow,
     // 見ている場所が替わった（Channels の面・スレッドの開閉）・Chats の側へ戻った
@@ -527,11 +532,14 @@ export function mountClientChannels(ports) {
       const inst = createSessionTodo({
         mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountPage: mountTodoPage, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
         // 作った会話（ページの「作った会話」・bot の行の「スレッド名 ↗」）: bot のスレッドの会話はそのスレッドへ、それ以外は Chats の会話を開く
-        openSession: (sessionId) => {
+        // 一覧を閉じて一部だけ読んでいる間は、行が無いと bot のスレッドの会話を Chats で開いてしまうので、先に行を足してもらう
+        openSession: async (sessionId) => {
+          if (!state.sessions?.some(s => s.id === sessionId)) await ensureListRows([sessionId]);
           const bot = state.sessions?.find(s => s.id === sessionId)?.bot;
           return nativeNavigation.open(bot?.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { sessionId });
         },
         sessionTitle: (sessionId) => originTitle(state, sessionId),
+        ensureRows: ensureListRows,
         ...o,
         invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
         // 要素の無い呼び出しは Chats の今の会話に落ちるので、右クリックのメニューと同じく ToDo が開いている会話を渡す

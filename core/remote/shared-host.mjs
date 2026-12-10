@@ -88,10 +88,11 @@ export function eventForScope(event, scope) {
  * ターンが終わったら clear(鍵)。ホストが外されたら takeFor(外されたワークスペース) で該当の鍵を取り出す。
  * 始めた人は送信待ちの項目の args（actorUid・actorWorkspace。サーバーだけが入れる）か、委譲の子の依頼元の記録から来る
  */
-export function createSharedTurnLedger() {
+export function createSharedTurnLedger({ now = Date.now } = {}) {
   const starters = new Map();
   const removed = new Set();
   const shared = new Set();
+  let syncedAt = -Infinity;   // 共有先の一覧を最後に読めた時刻（この起動の中で一度も読めていなければ -Infinity）
   const norm = id => (typeof id === 'string' ? id.toLowerCase() : '');
   return {
     start(turnKey, starter) {
@@ -115,6 +116,7 @@ export function createSharedTurnLedger() {
     },
     /** 今の共有先の一覧を反映する。共有先に戻ったワークスペースは「外された」から外す */
     syncShared(workspaceIds) {
+      syncedAt = now();
       shared.clear();
       for (const raw of workspaceIds ?? []) {
         const ws = norm(raw);
@@ -127,6 +129,14 @@ export function createSharedTurnLedger() {
     isRemoved(workspaceId) { const ws = norm(workspaceId); return Boolean(ws && removed.has(ws)); },
     /** 今共有している組織ワークスペースか */
     isShared(workspaceId) { const ws = norm(workspaceId); return Boolean(ws && shared.has(ws)); },
+    /**
+     * 共有中と maxAgeMs より新しい一覧で確かめてあるか（外された知らせはすぐ効く）。
+     * 偽なら確かめ直してから決める（共有していない・古い・一度も読めていないもの）
+     */
+    isSharedFresh(workspaceId, maxAgeMs) {
+      const ws = norm(workspaceId);
+      return Boolean(ws && shared.has(ws) && !removed.has(ws) && now() - syncedAt < maxAgeMs);
+    },
     /** 外されたワークスペースのメンバーが始めたターンの鍵を取り出す（取り出したものは記録から消す） */
     takeFor(workspaceIds) {
       const gone = new Set([...(workspaceIds ?? [])].map(norm).filter(Boolean));

@@ -1263,7 +1263,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "88044904e06c"
+      "input": "07877a43fe41"
     },
     {
       "id": "channels.get",
@@ -1393,7 +1393,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "49f3bdc65941"
+      "input": "4f7045986e01"
     },
     {
       "id": "channels.react",
@@ -5257,6 +5257,21 @@
       },
       "legacyCommand": "stopBackground",
       "input": "f964bf5419f3"
+    },
+    {
+      "id": "sessions.subagentPage",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "cd3cd182969f"
     },
     {
       "id": "sessions.subagents",

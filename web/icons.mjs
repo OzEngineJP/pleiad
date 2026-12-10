@@ -61,5 +61,7 @@ export const replyIcon = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">
 export const reactIcon = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${REACT_PATHS.map(d => `<path d="${d}"/>`).join('')}</svg>`;
 export const forkIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0zM4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0zM16 9a2 2 0 1 0 4 0 2 2 0 1 0-4 0z"/><path d="M6 7v10M18 11c0 4-6 3-12 6"/></svg>';
 export const editIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>';
+// その場で本文を直す（Channels の投稿の「編集」）: 文の行。鉛筆（編集して再送信）と見分ける。表の「テキスト」の列と同じ形
+export const editTextIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 11h12M4 16h8"/></svg>';
 export const resendIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg>';
 export const reportIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>';

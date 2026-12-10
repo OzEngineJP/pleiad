@@ -123,8 +123,10 @@ export function channelWorkspaceId(channel, botWorkspaceOf = () => undefined) {
  *   todoVersions?: Record<string,string>,                 // 会話の ToDo を項目ごとに最後に渡した版（差分だけ渡す。圧縮・巻き戻しで空に）
  *   botTodoVersions?: Record<string,string>,              // bot の ToDo（全スレッド共通）を最後に渡した版（同上）
  *   otherThreadsVersions?: Record<string,string>,         // 「ほかのスレッドで進めている作業」の行を最後に渡した版（同上。core/bots/other-threads.mjs）
+ *   ownPostsCursor?: string|null,                         // 「このスレッドに書いた投稿」のリンクを最後に渡した自分の投稿の id（null・無しなら直近の数件。圧縮・組み立て直しで null に。core/bots/own-posts.mjs）
  *   delivered: string[],                                  // この写しの後に渡した記憶の id（圧縮で空に）
  *   postCursor: string|null,                              // このスレッドの投稿をどこまで渡したか
+ *   changesAt?: number|null,                              // 渡した投稿の直し・削除を、どの時刻まで伝えたか（無ければ次に渡すときを基準にするだけ。core/bots/dispatch.mjs の buildPrompt）
  *   memoKey?: string,                                     // チャンネルの「ここでの決まり」を最後に渡したときの全文のハッシュ（変わったときだけ渡す。決まりが空なら ''）
  *   personaKey?: string }} SessionBot */                 // Antigravity の会話が最後に受け取った人格のハッシュ（直したら次のターンに新しい人格を渡す）
 
@@ -237,9 +239,11 @@ const attrs = (obj) => Object.entries(obj).filter(([, v]) => v !== null && v !==
  * heard: `heard="true"`。あなたに @ していない人の投稿で、スレッドのほかの bot（宛先）も受けている（その bot の投稿を `>` で引用して別の bot へ @ した投稿は、引用元の bot にこの形で届く。to は付かない）。返事をするかは bot が決める
  * to: `to="🦉 Owl (bot)"`。聞こえた投稿（heard）が、その bot との話の続き（その bot への返事・引用）であること。bot の名前だけを入れる
  * reaction: `reaction="👍"`。from が、この bot の投稿（post）にそのリアクションを付けた（本文はリアクションの説明と投稿の書き出し）
+ * edited: `edited="true"`。前に届けた投稿（post）を from が直した。本文は直した後の全文、at は直した時刻
+ * deleted: `deleted="true"`。前に届けた投稿（post）を消した。本文は空、at は消した時刻
  */
-export function channelEnvelope({ channel, channelId, thread, post, from, at, reply, heard, to, reaction, text }) {
-  return `<${CHANNEL_TAG}${attrs({ channel, 'channel-id': channelId, thread, post, from, reply, heard, to, reaction, at })}>${escapeBody(text)}</${CHANNEL_TAG}>`;
+export function channelEnvelope({ channel, channelId, thread, post, from, at, reply, heard, to, reaction, edited, deleted, text }) {
+  return `<${CHANNEL_TAG}${attrs({ channel, 'channel-id': channelId, thread, post, from, reply, heard, to, reaction, edited, deleted, at })}>${escapeBody(text)}</${CHANNEL_TAG}>`;
 }
 /** 初回に渡す、スレッドのそれまでの投稿。posts は channelEnvelope の引数の並び */
 export function channelThreadEnvelope({ channel, channelId, thread, posts }) {

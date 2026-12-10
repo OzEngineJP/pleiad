@@ -540,22 +540,41 @@ export function createThreadComposer(createRoot: MountRoot, {
     return attempts.get(owner)!.id;
   };
   const versionOf = (text: string, items: Loose[]) => JSON.stringify([text ?? '', items ?? []]);
-  function clearSent(owner: string, version: string) {
+  /**
+   * 送る分を欄から取る（押した瞬間に空にする。チャットの入力欄と同じ）。channels.post の応答は bot を起こし終えてから返り、
+   * 遠隔の窓では往復も足されるので、応答を待って消すと、スレッドに載った後も送った字が欄に残る。
+   * 取った分は送れなかったときに putBack で戻す。押した後に書き換えていたら（version が違う）取らない
+   */
+  function takeSent(version: string) {
+    if (versionOf(input.value, c.attach.items) !== version) return null;
+    const taken = { text: input.value, attached: c.attach.items, editing: input.editor.snapshotEditing() };
+    input.value = '';
+    att.clear();
+    dismissWake();
+    saveDraft();
+    paintHint();
+    c.fit();
+    return taken;
+  }
+  /** 送れなかった分を持ち主の下書きへ戻す。取った後に書き足していたら、戻す分を先頭に置き、書き足した分は後ろに残す */
+  function putBack(owner: string, taken: Loose) {
+    const join = (rest: string) => (rest.trim() ? `${taken.text}\n\n${rest}` : taken.text);
     if ((draftKey ?? '') === owner) {
-      if (versionOf(input.value, c.attach.items) !== version) return;
-      input.value = '';
-      att.clear();
-      dismissWake();
-      saveDraft();
-      paintHint();
+      const rest = input.value, restAttached = c.attach.items;
+      att.restore([...taken.attached, ...restAttached]);
+      input.editor.restoreDraft(join(rest), rest.trim() || restAttached.length ? null : taken.editing);
+      att.placeTail();
+      blocks.decorate();
       c.fit();
+      paintHint();
+      saveDraft();
       return;
     }
     const d = draftStore().get(owner);
-    if (!d || versionOf(d.text, d.attached) !== version) return;
-    if (d.edit) draftStore().set(owner, { text: '', attached: [], at: Date.now(), edit: d.edit }); else draftStore().delete(owner);
+    const text = join(d?.text ?? '');
+    draftStore().set(owner, { ...d, text, attached: [...taken.attached, ...(d?.attached ?? [])], editing: d?.text?.trim() ? null : taken.editing, at: Date.now() });
     persistDrafts();
-    if (owner) host.invoke('drafts.save', { key: owner, text: '', at: Date.now() }).catch(() => {});
+    if (owner) host.invoke('drafts.save', { key: owner, text, at: Date.now() }).catch(() => {});
   }
   async function sendBody(body: Loose, confirmedWake?: string[] | null, at: number | null = null) {
     const owner = draftKey ?? '';
@@ -566,15 +585,16 @@ export function createThreadComposer(createRoot: MountRoot, {
     syncSend();
     wakeButton.disabled = true;
     say('');
+    let taken: Loose | null = null;
     try {
       if (host.botEnablement && !await host.botEnablement.request(input)) return;
       if ((draftKey ?? '') !== owner) return;
+      taken = takeSent(version);
       await onSend({ ...body, ...(confirmedWake ? { confirmedWake } : {}), clientId, ...(at ? { at } : {}) });
       attempts.delete(owner);
       if (!at && (draftKey ?? '') === owner) recall?.sent(recalledText({ text: body.text, at: Date.now() }));
-      const target = replyTo();
-      if ((draftKey ?? '') !== owner || !target || target === body.answerTo) clearSent(owner, version);
     } catch (err: any) {
+      if (taken) putBack(owner, taken);
       const msg = t('channels:feed.composer.failed', { error: err?.message ?? String(err) });
       if ((draftKey ?? '') === owner) { dismissWake(); say(msg, true); } else failures.set(owner, msg);
     } finally {
@@ -831,11 +851,12 @@ export function createThreadComposer(createRoot: MountRoot, {
       if (pendingEdit) {
         const saved = pendingEdit;
         pendingEdit = null;
-        edit.restore(saved, (id: string) => editHost.target?.(id) ?? null);
+        // 2 つ目は、その場で直していたか（{ save: true }）。見立ての形が違う
+        edit.restore(saved, (id: string, was: Loose) => editHost.target?.(id, was) ?? null);
         return;
       }
       if (!edit.active) return;
-      const found = editHost.target?.(edit.id);
+      const found = editHost.target?.(edit.id, edit.tail);
       if (!found) edit.targetLost(); else edit.setTail(found.tail);
     },
     bindDropZone: (zone: HTMLElement) => att.bindDropZone(zone),

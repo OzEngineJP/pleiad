@@ -890,6 +890,13 @@ export function createClientWorkDetail(dependencies) {
       .finally(() => { mc.instrBusy = false; if (mc.instrAgain && dependencies.modalChild === mc) { mc.instrAgain = false; refreshModalInstructions(); } });
   }
 
+  function readVisibleInstructions(item) {
+    // These messages are part of the visible child timeline. A revision of zero
+    // means the task has no additional instructions to place in that timeline.
+    return item.instructionRevision === 0 ? { instructions: [] }
+      : dependencies.conversationSupport.instructions(item.taskId);
+  }
+
   /**
    * onEvent から。モーダルの子の会話の出来事なら、この実例へ流す（true で処理済み）。
    * 主が同じ会話を開いているときは主が描く（呼ぶ側が見る）。承認の覚え（state.waitingCards）は全体のまま、カードの置き場だけここで決める
@@ -1138,7 +1145,7 @@ export function createClientWorkDetail(dependencies) {
     try {
       const [data, instr] = await Promise.all([
         dependencies.loadHistory({ sessionId: id, live: true }, null, { window: true, bulk: true }),   // 主の openConversation と同じく大きい返事は WS の外（bulk）で受ける
-        dependencies.conversationSupport.instructions(item.taskId),
+        readVisibleInstructions(item),
       ]);
       if (!alive()) return;
       owner.probe?.load(data);
@@ -1189,7 +1196,7 @@ export function createClientWorkDetail(dependencies) {
     const [data, instructionData] = await Promise.all([
       full ? dependencies.conversationSupport.childTimeline(item.childId)
         : dependencies.loadHistory({ sessionId: item.childId, live: true }, prev, { window: true, bulk: true }),
-      dependencies.conversationSupport.instructions(item.taskId),
+      readVisibleInstructions(item),
     ]);
     probe?.load(data);
     marks.readAt = performance.now();

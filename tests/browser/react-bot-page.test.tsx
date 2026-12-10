@@ -13,6 +13,7 @@ import { createBotEnablement } from '../../web/bot-enablement.mjs';
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
 beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   if (!HTMLDialogElement.prototype.showModal) {
     HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
     HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
@@ -401,8 +402,13 @@ test('remote and local bot pages both show the routine block and publish row', a
 
 // 流れの入力欄（createThreadComposer）の代わり。見出しの試験なので、使われる所だけ形を合わせて残りは何もしない
 function stubComposer() {
+  const form = document.createElement('form');
+  const cbox = document.createElement('div');
+  cbox.className = 'cbox';
+  form.append(cbox);
   const base: Loose = {
-    el: document.createElement('form'),
+    el: form,
+    composer: { els: { cbox } },
     work: { usageChip: document.createElement('span'), wrap: document.createElement('div') },
     nextActions: { load: () => {}, refresh: () => {} },
   };

@@ -75,11 +75,11 @@ export function createConversationWrites(transport, outbox) {
     },
     isSending: id => send.store.getState().operations.some(item => item.id === id && item.status === 'saving'),
     settleSend: send.settle,
-    async accept(message) {
+    async accept(message, options = timeout) {
       const { sessionId } = message;
       const before = outbox?.outboxes.get(sessionId);
       const generation = transport.generation;
-      const item = await requestConversationMessage(request, message, timeout);
+      const item = await requestConversationMessage(request, message, options);
       // A notification or targeted read may already have supplied a newer list.
       if (outbox && generation === transport.generation && outbox.outboxes.get(sessionId) === before &&
           !before?.some(message => message.id === item.id)) {
@@ -564,7 +564,7 @@ export function createMainConversationSelection(ports) {
    * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
    * 最初の送信（chat-delivery の resolveSession が creatingSession ?? startNew() で作る）まで待つ。何も入れずに閉じれば何も残らない
    */
-  async function startNew({ status = null, cwd = "", backend, changes, childHosts, keepDrawer = false, retryRequest, lazy = false } = {}) {
+  async function startNew({ status = null, cwd = "", backend, hostId, changes, childHosts, keepDrawer = false, retryRequest, lazy = false, onCreated } = {}) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
@@ -590,6 +590,8 @@ export function createMainConversationSelection(ports) {
       : null;
     state.current = null;
     ports.watchTaskRoot(null);
+    // hostId: 脇の絞り込みから引き継ぐメインのホスト（web/new-item-defaults.mjs）。渡されたときだけ下書きの選択を置き換える
+    if (hostId !== undefined && !retryRequest) ports.presetDraftHost?.(hostId);
     // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
     const previousRequest = !source ? ports.drafts.get('')?.creationRequest : null;
     const creationHost = ports.mainHostId?.() ?? 'local';
@@ -628,6 +630,7 @@ export function createMainConversationSelection(ports) {
     ports.creatingSession = (async () => {
       try {
         const result = await conversationWrites.create(creationRequest);
+        onCreated?.(result.session);
         ports.noteSessionHost?.(result.sessionId, creationHost);
         side.keep(status);
         // 別のホストで作った会話の行は手元の一覧に入れない（手元の一覧は手元の会話だけ。入れると手元の会話に見え、メインの固定の判定も揺れる）
@@ -845,7 +848,13 @@ export function createMainConversationSelection(ports) {
     }
     if (resolvedHost) ports.noteSessionHost?.(id, resolvedHost);
     const ticket = openGate.begin();
-    const route = resolvedHost && resolvedHost !== 'local' ? null : childRoute(id, state.sessions);
+    const localHost = !resolvedHost || resolvedHost === 'local';
+    // 一覧を閉じている間（小さい一覧）に行がまだ無い会話は、行を頼んでから行き先を決める（委譲の子なら根の会話の上のモーダルで開く）
+    if (localHost && ports.ensureListRows && !state.sessions.some(s => s.id === id)) {
+      await ports.ensureListRows([id]);
+      if (ticket.stale()) return false;
+    }
+    const route = localHost ? childRoute(id, state.sessions) : null;
     const dialog = $('workDialog');
     if (!route) {
       if (dialog.open) void closeDialog(dialog);

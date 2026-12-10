@@ -87,6 +87,11 @@ export default async function (t) {
     await fetch(url).catch(() => {});
     t.ok('Plus にサインインできる', await until(async () => (await client.cmd('plusStatus')).signedIn === true, 10_000));
     await invoke('settings.set', { key: 'botEnabled', value: true });
+    // 組織の会話は、その組織につないだホストでだけ動く（Plus の台帳の共有先で決まる）。この PC を A・B につなぐ
+    let ownHost = null;
+    await until(() => (ownHost = Object.values(plus.state.hosts).find((host) => host.uid === ACCOUNT.uid) ?? null), 10_000);
+    if (!ownHost) throw new Error('この PC が Plus に登録されない');
+    ownHost.workspaces = [TEAM_A, TEAM_B].map((tenantId) => ({ tenantId, kind: 'organization', shared: true }));
 
     // 個人・A・B に同じ状態を付け、器とアイコンも別々に作る
     await restartTo(PERSONAL, 'personal');

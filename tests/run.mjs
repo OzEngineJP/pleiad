@@ -122,7 +122,7 @@ const SUITES = [
   './unit/url-links.mjs',
   // パスの自動リンク・画像の所在・ファイルの操作メニュー・OS で開く口（OS の窓は開かない）
   './unit/file-actions.mjs',
-  // 短い知らせ（notify）: ✕ で消せる・載せている間とフォーカスが中にある間は消えない・離れたら 4 秒を数え直す
+  // 短い知らせ（notify）: ✕ で消せる・載せている間とフォーカスが中にある間は消えない・離れたら 4 秒を数え直す・閉じた合図（onClose）
   './unit/toast.mjs',
   // 右パネルの枠（web/side-panel.mjs）: モードごとの部品・渡さない部品は隠す・可視化の ⋯
   './unit/side-panel.mjs',
@@ -149,6 +149,7 @@ const SUITES = [
   './unit/history-open.mjs',
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
+  './unit/session-list-window.mjs',
   './unit/workspace-switch.mjs',
   // ワークスペースの切り替え中の帯の安全弁（web/workspace-switch-gate.mjs）: hold が外れないまま止まっても上限の時間で出す
   './unit/workspace-switch-gate.mjs',
@@ -325,6 +326,8 @@ const SUITES = [
   './unit/worktree-remove-script.mjs',
   // worktree の片付けの改修: cherry-pick・rebase の取り込み判定・無視された生成物を残す・リンクを外せなければ消さない（一時リポジトリ）
   './unit/worktrees-cleanup.mjs',
+  // worktree の残り（Issue #728）: origin/<base>・upstream・取り込み先のリモートでの取り込みの判定・squash の PR（gh の代わり）・広げた生成物・作業のメモの置き場・台帳の外（人が押したときだけ）・終わった子の会話を全部戻す・本体から・1 つの失敗で止めない・残した理由。未コミット・手元だけのコミット・使用中は残る（一時リポジトリと手元の bare）
+  './unit/worktrees-leftovers.mjs',
   // worktree の自動の片付けが起こす git を減らした分: 束ねた判定が昔の判定（1 つずつ）と同じ・変わっていなければ 0 本（index の書き換えでも外れない）・取り込めば消える・カウンターと記録・only は指した場所だけ（一時リポジトリ）
   './unit/worktree-sweep-lean.mjs',
   // worktree（サーバー越し）: ぶつかりの判定・明示的な作成（予約・取り消し・戻す）・委譲の isolate・完了通知と pleiad_task_status の作業場所の行・取り込み後の片付け・退避と作り直し
@@ -1446,6 +1449,8 @@ const SUITES = [
   './unit/bot-instructions.mjs',
   // ほかのスレッド・DM で進めている自分の作業の一覧（行・作業中は全部・溢れは件数・差分）と todos.list { botId: 'self' }
   './unit/bot-other-threads.mjs',
+  // このスレッド・DM に自分が書いた投稿のリンクの一覧（自分の投稿だけ・差分・組み立て直しの後は直近の数件・住所が無いときは id）
+  './unit/bot-own-posts.mjs',
   // スレッドの bot の ToDo は「bot とスレッド」の持ち物（#462）: 候補の切り替えで会話が変わっても同じ一覧・委譲の反映・別の bot と混ざらない・チャンネル削除・形式 6 → 7 の移行
   './unit/bot-thread-todos.mjs',
   // ルーティンが立てたスレッドの会話も普通のスレッドと同じ: ToDo の持ち主・削除・配り・気がかり・末尾の bot の ToDo・形式 7 → 8 の移行
@@ -1478,6 +1483,8 @@ const SUITES = [
   './unit/bot-next-actions.mjs',
   // bot の投稿へのリアクション（問いへの答えは人・bot・AI のどれでも起こす・bot と AI は DM では起こさない・ほかは次に渡す）と、黙って終えたターン（印・括弧だけの一言は投稿しない）
   './unit/bot-reactions-silence.mjs',
+  // 人が直した・消した投稿の印（起こさない・次に届けるときに edited / deleted の包みで先に並べる・一度だけ・自分の投稿には付けない）
+  './unit/bot-edited-marks.mjs',
   // 人の途中送信で bot のターンの投稿を分ける細かい場合（今の投稿を本文のまま確定・続きは新しい投稿。bot・AI・聞こえた投稿・リアクションは分けない・止める・失敗・返事の @・呼んだ bot への返事）と、実サーバーの並び・channelPost
   './unit/bot-steer-split.mjs',
   // @ の無い投稿の宛先と、聞こえた投稿の手がかり（引用した bot が宛先・無ければ最後に話した bot。宛先の名前を包みの to に付ける）
@@ -1537,12 +1544,22 @@ const SUITES = [
   './unit/channels-feed-ui.mjs',
   // 入力欄を Chats に揃えた分: 送る本文と添付の印・書きかけの保存と上限・添付つきの投稿の描き方・配線。画面の打鍵は tests/browser/channels-composer.cjs
   './unit/channels-composer-ui.mjs',
+  // チャンネル・スレッドの入力欄は押した瞬間に送った字を消し、送れなければ戻す（応答は bot を起こし終えてから返るので待たない）。B1_BROWSER_TEST=1（tests/browser/channels-send-clears.mjs）
+  './unit/channels-send-clears.mjs',
+  // 投稿の削除（承認済み 2026-12-11）: すぐ消して 6 秒の間は元に戻せる・知らせが閉じてからホストへ送る・送れなければ戻す・末尾の消えた投稿は畳む
+  './unit/post-removal.mjs',
+  // 投稿の編集・削除を本物の画面で（自分の投稿は直せて消せる・bot の投稿は消すだけ・編集済みの印・元に戻す・6 秒後に送る）。B1_BROWSER_TEST=1（tests/browser/channels-edit-delete.mjs）
+  './unit/channels-edit-delete.mjs',
   // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
   './unit/channels-agent-run.mjs',
   // スレッドの入力欄の文脈メーター・自動圧縮の状態（承認済み 2026-12-05）: 複数 bot 時の選び方・状態統合・読み取り専用ビュー・配線
   './unit/channels-thread-context.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs
   './unit/bot-page-model.mjs',
+  // 組織につないでいない PC を使わせない・サイドバーの絞り込みを作る物の初期値に引き継ぐ（承認済み 2026-12-11）
+  './unit/org-host-filter.mjs',
+  // 組織の会話の関所が新しい共有先の確かめを使い回す・中継越しの端末の新しい会話は選んでいる所に作る
+  './unit/org-host-gate.mjs',
   // 作業場所の判定（web/work-place.mjs）: 中か外かのパス比較（Windows・UNC・`..`）・理由・core の pickCwd と web の「各 bot の動く場所」が同じ答え・既定のモードの選び方が core と同じ
   './unit/work-place.mjs',
   // 流れの入力欄の「/」候補（web/channels/feed-skills.mjs）: 宛先の bot（@ か呼べるメンバー）・動く場所ごとの取得と名前でのまとめ・見出しと行頭の顔・印の安定

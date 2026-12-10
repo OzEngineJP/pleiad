@@ -20,7 +20,8 @@ const rig = await startRig({ tag: 'message-ref-preview' });
 try {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
-  const channel = await invoke('channels.create', { name: 'リンクの確認' });
+  const bot = await invoke('bots.create', { name: 'Owl', backend: 'fake' });
+  const channel = await invoke('channels.create', { name: 'リンクの確認', members: [bot.id] });
   const feedHash = '#pleiad/channels/channel/' + encodeURIComponent(channel.id);
   const origin = `http://127.0.0.1:${rig.server.port}`;
   const linkTo = (post) => `${origin}/${feedHash}/${encodeURIComponent(post.threadId ?? post.id)}?msg=${encodeURIComponent(post.id)}`;
@@ -87,6 +88,38 @@ try {
   await waitUntil(async () => (await foldState()).expanded === 'false', 'もう一度押すと畳む', 5_000);
   await waitUntil(async () => { const s = await foldState(); return s.folded && s.clipped && s.rest === folded.rest; }, '畳むと元の高さに戻る（動きの後）', 5_000)
     .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await foldState())}`); });
+
+  // ---- 横幅: 札は本文（Markdown）が使える幅いっぱいまで広がる（固定の上限で止めない）
+  const widths = await page.evaluate((id) => {
+    const holder = document.querySelector(`#chFeed [data-post-id="${id}"]`);
+    const refCard = holder.querySelector('.msg-ref').getBoundingClientRect().width;
+    const refs = holder.querySelector('.msg-refs').getBoundingClientRect().width;
+    return { refCard, refs };
+  }, quoting.id);
+  check(widths.refs > 520 && Math.abs(widths.refCard - widths.refs) < 1, '札の幅は本文の幅いっぱい（固定の上限で止めない）', widths);
+
+  // ---- 開いたカードは、新しい発言が届いても・一覧が描き直されても開いたまま（閉じるのは人が閉じたときだけ）
+  await foldHost.locator('.fold-btn').click();
+  await waitUntil(async () => (await foldState()).expanded === 'true', '開き直す', 5_000);
+  await page.evaluate(() => { document.querySelector('#chFeed msg-ref-card .ref-text').dataset.sameNode = '1'; });
+  const arrived = await invoke('channels.post', { channelId: channel.id, text: '新しい投稿が届きました。' });
+  await page.locator(`#chFeed [data-post-id="${arrived.id}"]`).waitFor({ timeout: 15_000 });
+  await sleep(500);
+  const afterArrival = await foldState();
+  check(afterArrival.expanded === 'true' && !afterArrival.clipped, '開いたカードは、新しい発言が届いても開いたまま', afterArrival);
+  // 一覧の描き直しでカードの部品が作り直されても（元の要素が外れても）開いたまま。閉じるのは押したときだけ
+  await page.evaluate((id) => {
+    const holder = document.querySelector(`#chFeed [data-post-id="${id}"]`);
+    const card = holder.querySelector('msg-ref-card');
+    const clone = card.cloneNode(false);
+    card.replaceWith(clone);
+  }, quoting.id);
+  await waitUntil(async () => (await foldHost.count()) === 1 && (await foldState()).expanded === 'true',
+    'カードの部品が作り直されても、開いたまま', 10_000)
+    .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await foldState().catch(() => null))}`); });
+  results.push('開いたカードは、描き直しで部品が作り直されても開いたまま');
+  await foldHost.locator('.fold-btn').click();
+  await waitUntil(async () => (await foldState()).expanded === 'false', '押せば閉じる（人が閉じたときだけ閉じる）', 5_000);
 
   // ---- 入力欄の札
   const promptId = 'chFeedPrompt';

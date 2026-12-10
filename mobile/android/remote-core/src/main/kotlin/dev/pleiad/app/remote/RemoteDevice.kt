@@ -8,7 +8,6 @@ package dev.pleiad.app.remote
 //                      makes a new one; a record without key, written by an older version, uses deviceKey)
 //   <dir>/hosts.json   { version: 1, hosts: [{ hostId, hostName, label, relayUrl, hostPublicKey, deviceId, port,
 //                        pairedAt, lastConnectedAt, revokedAt, reapproveAt? }] }   (no secrets; same shape as the desktop's hosts.json)
-//   <dir>/static/<hostId>.bin  the host's web/ shell as last confirmed (StaticCache.kt, docs/specs/remote-relay.md)
 
 import java.io.File
 import org.json.JSONArray
@@ -368,7 +367,7 @@ class RemoteDevice(
         val rec = store.host(hostId, via)
         val px = DeviceProxy(
             loop, creds, store.keyFor(hostId, via) ?: store.identity(), rec?.port ?: 0, app, name, "mobile", backoff, connectTimeoutMs, requestWaitMs, texts, log,
-            staticCacheFile(hostId), if (via == "plus") plusIdToken else null, if (via == "plus") plusReadmit else null,
+            if (via == "plus") plusIdToken else null, if (via == "plus") plusReadmit else null,
             if (via == "plus") plusTicket else null,
         )
         px.onStatus { s ->

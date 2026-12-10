@@ -12,6 +12,7 @@ import { searchHostList } from '../../sidebar-search.mjs';
 import { createMemoryList } from '../../channels/memory-list.mjs';
 import { botIcon as botIconNode } from '../../channels/bot-icon.mjs';
 import * as M from '../../channels/bot-model.mjs';
+import { creationDefaults } from '../../new-item-defaults.mjs';
 import { Button } from '../components/Button';
 import { Input, Select, Textarea } from '../components/Input';
 import { Switch } from '../components/Switch';
@@ -26,6 +27,7 @@ import { MORE_PATH } from '../../icons.mjs';
 import { normalizeRoutineHost, routineHostUnavailable } from '../../channels/routine-store.mjs';
 
 type Loose = Record<string, any>;
+type BotDraft = { step: number; name: string; color: number; persona: string; hostId: string; folders: { path: string; access: string }[]; backend?: string };
 const botIcon = botIconNode as (bot: unknown, className: string, variant?: number | null) => Node;
 
 const SHIELD = ['M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z'];
@@ -122,7 +124,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const [visible, setVisible] = useState(false);
   const [botId, setBotId] = useState<string | null>(null);
   const [bot, setBot] = useState<Loose | null>(null);
-  const [draft, setDraft] = useState<{ step: number; name: string; color: number; persona: string; hostId: string } | null>(null);
+  const [draft, setDraft] = useState<BotDraft | null>(null);
   const [obFocus, setObFocus] = useState(false);
   const [obRevision, setObRevision] = useState(0);
   const [createBusy, setCreateBusy] = useState(false);
@@ -141,6 +143,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const [modeOpen, setModeOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState(false);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [draftFolderOpen, setDraftFolderOpen] = useState(false);
   const [connTick, setConnTick] = useState(0);
   const [modelsRevision, setModelsRevision] = useState(0);
 
@@ -153,6 +156,7 @@ function BotPageInner({ host, mountPoints, bind }: {
   const memHeadRef = useRef<HTMLHeadingElement>(null);
   const modeChipRef = useRef<HTMLButtonElement>(null);
   const addFolderRef = useRef<HTMLButtonElement>(null);
+  const draftAddFolderRef = useRef<HTMLButtonElement>(null);
   const memorySlotRef = useRef<HTMLDivElement>(null);
   const openTodoRef = useRef<HTMLButtonElement>(null);
   const todoEntryRef = useRef<HTMLButtonElement>(null);
@@ -162,7 +166,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     hostId: null as string | null,
     visible: false,
     bot: null as Loose | null,
-    draft: null as { step: number; name: string; color: number; persona: string; hostId: string } | null,
+    draft: null as BotDraft | null,
     gone: false,
     bots: new Map<string, Loose>(),
     channels: new Map<string, Loose>(),
@@ -444,6 +448,7 @@ function BotPageInner({ host, mountPoints, bind }: {
     setModeOpen(false);
     setColorOpen(false);
     setFolderPickerOpen(false);
+    setDraftFolderOpen(false);
     stateRef.current.directTodo?.close();
   }, []);
 
@@ -465,7 +470,12 @@ function BotPageInner({ host, mountPoints, bind }: {
 
     if (id === 'new') {
       S.bot = null;
-      const d = M.newDraft([...S.bots.values()]);   // hostId は 'local' から（U-4-3。2 つ以上のホストのときだけ 1 段目に選択が出る）
+      // 初期値は脇の絞り込みから（ホスト・フォルダー・エージェント）。選べないホストなら選べる最初のホスト（U-4-3。2 つ以上のホストのときだけ 1 段目に選択が出る）
+      const preset: Loose = creationDefaults({ ...(host.side?.filter ?? {}), host: host.side?.filteredHost ?? null },
+        { defaultHost: host.defaultHost?.() ?? 'local', defaultBackend: host.defaultBackend?.() ?? null, blockedHost: (id: string) => Boolean(host.blockedHost?.(id)) }, 'bot');
+      const usable = createHosts().filter(h => h.askable);
+      const at = usable.find(h => h.id === preset.hostId) ?? usable[0];
+      const d = M.newDraft([...S.bots.values()], { ...preset, hostId: at?.id ?? 'local' });
       S.draft = d;
       S.memory?.setBot(null);
       setBot(null);
@@ -673,17 +683,34 @@ function BotPageInner({ host, mountPoints, bind }: {
   const colorNames = useMemo(() => COLOR_KEYS.map(key => t(key)), []);
 
   // 作るホストの一覧（U-4-3。脇の検索・一覧と同じまとめ方。先頭はこの PC）
+  // 組織のワークスペースで、その組織につないでいないホストは使えない行にする（隠さない）
   const createHosts = () => searchHostList({
     local: { id: 'local', name: host.localHost?.()?.name ?? '', state: host.hostStateOf?.('local') ?? 'ready' },
     ownHostId: host.ownHostId?.() ?? '',
     plusHosts: host.plusHosts?.() ?? [],
     remoteHosts: host.remoteHosts?.() ?? {},
     stateOf: (id: string) => host.hostStateOf?.(id),
-  });
+  }).map((h: { id: string; name: string; state: string; askable: boolean }) => (host.blockedHost?.(h.id) ? { ...h, askable: false } : h));
   // local の名前は生の値を見る（searchHostList の行は名無しだと name に id が入り、item.name では空が取れない）
   const createHostLabel = (item: { id: string; name: string }) => (item.id === 'local' ? host.localHost?.()?.name : item.name) || t('sidebar.filter.thisPc');
 
   // 作成フロー（3 段）
+  // 下書きを直す（作るときに読む stateRef の下書きと、画面の写しの両方へ）
+  const editDraft = (patch: Partial<BotDraft>) => {
+    const d = stateRef.current.draft;
+    if (!d) return;
+    Object.assign(d, patch);
+    setDraft(cur => (cur ? { ...cur, ...patch } : cur));
+  };
+  const draftFolders = (draft?.folders ?? []).map(({ path, access }) => {
+    const accessLabel = access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro');
+    return {
+      path, accessLabel,
+      toggleLabel: t('channels:bot.folders.toggleAria', { path, access: accessLabel }),
+      removeLabel: t('channels:bot.folders.removeAria', { path }),
+    };
+  });
+
   const goStep = (step: number) => {
     const d = stateRef.current.draft;
     if (!d || createBusy || (step > 1 && !d.name.trim())) return;
@@ -704,15 +731,16 @@ function BotPageInner({ host, mountPoints, bind }: {
       if (host.botEnablement && !await host.botEnablement.request()) return;
       // 作るホスト（U-4-3）。ほかのホストならその口へ（ホストをまたいで操作しない）
       const at = d.hostId ?? 'local';
-      const backend = backends().find(b => b.id === host.state?.backendId)?.id ?? backends()[0]?.id;
-      const made = at === 'local' ? await host.invoke('bots.create', {
+      // エージェントは脇で絞り込んだもの（無ければ既定）
+      const backend = backends().find(b => b.id === d.backend)?.id ?? backends().find(b => b.id === host.state?.backendId)?.id ?? backends()[0]?.id;
+      const call = (op: string, args: Loose) => (at === 'local' ? host.invoke(op, args) : host.invokeOn(at, op, args));
+      let made = await call('bots.create', {
         name: trimmed, color: d.color,
-        ...(backend ? { backend } : {}),
-        ...(d.persona.trim() ? { persona: d.persona } : {}),
-      }) : await host.invokeOn(at, 'bots.create', {
-        name: trimmed, color: d.color,      // backend はそのホストの既定に任せる
+        ...(at === 'local' && backend ? { backend } : {}),   // ほかのホストでは backend はそのホストの既定に任せる
         ...(d.persona.trim() ? { persona: d.persona } : {}),
       });
+      // 触れてよいフォルダーは作った後に付ける（bots.create には欄が無い）
+      if (d.folders?.length) made = { ...made, ...await call('bots.update', { botId: made.id, folders: d.folders }) };
       if (at === 'local') stateRef.current.bots.set(made.id, made);
       if (stateRef.current.draft === d) {
         const where = made.dmChannelId ? { kind: 'channel', id: made.dmChannelId } : { kind: 'bot', id: made.id };
@@ -898,7 +926,22 @@ function BotPageInner({ host, mountPoints, bind }: {
           }}
           go={goStep}
           create={() => { void createBot(); }}
-          hostPick={id => { setObFocus(false); setDraft({ ...draft, hostId: id }); }}
+          hostPick={id => { setObFocus(false); editDraft({ hostId: id }); }}
+          folders={<>
+            <span className="bp-ob-l bp-ob-folderlabel">{t('channels:bot.folders.title')}</span>
+            <div className="bp-folders bp-ob-folders">
+              <BotFolders folders={draftFolders} unlimited={false}
+                allLabel={t('channels:bot.folders.all')} emptyLabel={t('channels:bot.folders.none')}
+                toggleTitle={t('channels:bot.folders.toggle')} removeTitle={t('channels:bot.folders.remove')}
+                toggle={path => { setObFocus(false); editDraft({ folders: M.toggleAccess(stateRef.current.draft?.folders ?? [], path) }); }}
+                remove={path => { setObFocus(false); editDraft({ folders: M.removeFolder(stateRef.current.draft?.folders ?? [], path) }); }} />
+            </div>
+            <Button ref={draftAddFolderRef} type="button" className="btn bp-addfolder"
+              aria-haspopup="dialog" aria-expanded={draftFolderOpen}
+              onClick={() => { setObFocus(false); setDraftFolderOpen(open => !open); }}>
+              <Glyph paths={FOLDER_ADD} />{t('channels:bot.folders.add')}
+            </Button>
+          </>}
           pick={color => {
             if (!stateRef.current.draft) return;
             stateRef.current.draft.color = color;
@@ -931,7 +974,7 @@ function BotPageInner({ host, mountPoints, bind }: {
               labelOf={backendLabel}
               modelsOf={routingModels}
               modelName={(backend, model, account = '') => stateRef.current.vocabCache.get(JSON.stringify([backend, account, botCwd(bot), '']))?.models?.[model]?.label}
-              agents={() => backends().map(b => b.id).filter(id => id !== 'fake')}
+              agents={() => backends().filter(b => b.id !== 'fake' && b.automaticDelegation !== false).map(b => b.id)}
               agentOf={id => backends().find(b => b.id === id) ?? null}
               reloadAgents={() => host.reloadRoutingAgents?.()}
               openAccount={host.openRoutingAccount}
@@ -1121,6 +1164,28 @@ function BotPageInner({ host, mountPoints, bind }: {
         }}
         browse={(box, errEl, onChoose) => folderBrowser({
           listFolders: host.listFolders, box, err: errEl, onChoose, closed: () => !folderPickerOpen,
+        })}
+      />}
+
+      {draftFolderOpen && draftAddFolderRef.current && draft && <FolderPicker
+        opener={draftAddFolderRef.current}
+        close={() => setDraftFolderOpen(false)}
+        chooseFolder={chooseFolder}
+        labels={{
+          title: t('channels:bot.folders.add'), placeholder: t('channels:bot.folders.placeholder'),
+          path: t('channels:bot.folders.inputLabel'), choose: t('composer.cwd.choose'),
+        }}
+        pick={path => editDraft({ folders: M.addFolder(stateRef.current.draft?.folders ?? [], path) })}
+        check={async path => {
+          try {
+            const result = await host.listFolders(path);
+            return result.path || path;
+          } catch (error: any) {
+            throw Error(error.code === 'ENOENT' ? t('composer.cwd.notFound') : messageOf(error));
+          }
+        }}
+        browse={(box, errEl, onChoose) => folderBrowser({
+          listFolders: host.listFolders, box, err: errEl, onChoose, closed: () => !draftFolderOpen,
         })}
       />}
     </section>

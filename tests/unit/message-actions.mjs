@@ -2,8 +2,8 @@
 import { messageMenuPlan, setupMessageMenu, COPIED_MS, aiReportUrl, CHILD_MENU } from "../../web/message-actions.mjs";
 import { frameSize, pendingImageHtml, SLOW_MS } from "../../web/attachment-frame.mjs";
 import { revealFold } from "../../web/fold.mjs";
-import { postMenu } from "../../web/channels/post-menu.mjs";
-import { copyIcon, replyIcon, reactIcon, REPLY_PATH, REACT_PATHS } from "../../web/icons.mjs";
+import { postMenu, postFixes } from "../../web/channels/post-menu.mjs";
+import { copyIcon, replyIcon, reactIcon, REPLY_PATH, REACT_PATHS, editIcon, editTextIcon } from "../../web/icons.mjs";
 import { PRESS_HINT, PRESS_HINT_END } from "../../web/long-press.mjs";
 
 export const name = "message-actions";
@@ -82,6 +82,43 @@ export default async function (t) {
     !withActions('human', { pick: null }).some(item => item.tools) && tools(withActions('human')).every(item => !item.disabled));
   t.ok("リンクにできない投稿（場所が分からない）は、リンクをコピーを隠さずに無効にする",
     rows(withActions('human'))[1].disabled === true && rows(postMenu({ post: { id: 'p', channelId: 'c', author: { kind: 'human' } }, t: (key) => key, name: '', time: '', react: () => {}, reply: () => {} }).items)[1].disabled !== true);
+  // ---- 編集（その場で直す）・削除（承認済み 2026-12-11。モック message-edit-delete）
+  t.ok("自分の投稿: 返信・リンク・コピー・分岐 ／ 編集・編集して再送信・再送信・原文 ／ 削除（最後）",
+    keys(messageMenuPlan({ kind: 'user', source: true, link: true, reply: 'r', inline: true, remove: true })) === "reply,linkCopy,copy,fork,sep,editPost,edit,resend,source,sep,delete");
+  t.ok("流れの自分の投稿（送り直しなし）: 編集の後に区切り、削除",
+    keys(messageMenuPlan({ kind: 'user', canFork: false, editable: false, inline: true, remove: true })) === "copy,sep,editPost,sep,delete");
+  t.ok("bot の投稿: 報告と削除は同じ組（間に区切りを置かない）。編集は置かない",
+    keys(messageMenuPlan({ kind: 'ai', canFork: false, inline: true, remove: true })) === "copy,sep,report,delete");
+  t.ok("削除は赤（danger）で、ショートカットを持たない。チャットの既定には出さない", (() => {
+    const del = messageMenuPlan({ kind: 'user', remove: true }).find((p) => p.key === 'delete');
+    return del?.danger === true && !('shortcut' in del) && !messageMenuPlan({ kind: 'user' }).some((p) => p.key === 'delete' || p.key === 'editPost');
+  })());
+  t.ok("「編集」と「編集して再送信」は違う絵（文の行と鉛筆）", (() => {
+    const plan = messageMenuPlan({ kind: 'user', inline: true });
+    const inline = plan.find((p) => p.key === 'editPost'), resend = plan.find((p) => p.key === 'edit');
+    return inline.icon === editTextIcon && resend.icon === editIcon && editTextIcon !== editIcon;
+  })());
+  const fixedMenu = (kind) => postMenu({ post: { id: 'p', channelId: 'c', author: { kind }, text: 'x' }, t: (key) => key, name: 'me', time: '', react: () => {},
+    reply: () => {}, editPost: () => {}, remove: () => {} }).items;
+  t.ok("Channels の投稿のメニュー: 編集・削除の行にも絵があり、削除は赤", ['human', 'bot'].every((kind) => drawn(fixedMenu(kind)))
+    && rows(fixedMenu('human')).at(-1).danger === true && rows(fixedMenu('bot')).at(-1).danger === true);
+  // 行の字は共通の t（言語の束）で引くので、行は絵で見分ける
+  t.ok("bot の投稿には、編集を渡されても置かない（直せない）",
+    !rows(fixedMenu('bot')).some((row) => row.icon === editTextIcon) && rows(fixedMenu('human')).some((row) => row.icon === editTextIcon));
+  t.ok("編集・削除の行は渡した口を呼ぶ", (() => {
+    const called = [];
+    const items = postMenu({ post: { id: 'p', author: { kind: 'human' } }, t: (key) => key, name: '', time: '', react: () => {},
+      editPost: () => called.push('edit'), remove: () => called.push('delete') }).items;
+    for (const row of rows(items)) if (row.icon === editTextIcon || row.danger) row.onClick();
+    return called.join() === 'edit,delete';
+  })());
+  const me = { author: { kind: 'human' } }, bot = { author: { kind: 'bot', botId: 'b' } };
+  const fixes = (post, channel = {}, readOnly = false) => JSON.stringify(postFixes({ post, channel, readOnly }));
+  t.ok("直す・消すを置くか: 自分は両方、bot は削除だけ、システムは無し",
+    fixes(me) === '{"edit":true,"remove":true}' && fixes(bot) === '{"edit":false,"remove":true}' && fixes({ author: { kind: 'system' } }) === '{"edit":false,"remove":false}');
+  t.ok("組織のチャンネル・アーカイブ済み・読み取り専用・消えた投稿には置かない",
+    [fixes(me, { workspaceId: 'w' }), fixes(bot, { workspaceId: 'w' }), fixes(me, { archivedAt: 1 }), fixes(me, {}, true), fixes({ ...me, deletedAt: 1 }), JSON.stringify(postFixes({ post: null }))]
+      .every((got) => got === '{"edit":false,"remove":false}'));
   t.ok("コピーの絵は共通のコピーの絵", messageMenuPlan({ kind: 'user' })[0].icon === copyIcon);
   t.ok("コピーの印は 1.2 秒", COPIED_MS === 1200);
 

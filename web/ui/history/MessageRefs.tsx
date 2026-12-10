@@ -39,6 +39,17 @@ type RefValue = {
 };
 type Entry<T> = { value?: T; promise: Promise<T> };
 
+// カードを開いた状態は、描き直しで部品が作り直されても残す。発言の id とリンクを鍵にする
+// （同じ発言に同じリンクのカードは 1 枚だけ。web/md-render.mjs の refs.seen）。
+const openFolds = new Map<string, true>();
+
+/** このカードを載せた発言を鍵にする。チャットの発言は data-uuid、チャンネル・スレッドの投稿は data-post-id */
+function foldKeyOf(host: HTMLElement, href: string) {
+  const holder = host.closest<HTMLElement>('[data-uuid],[data-post-id]');
+  const id = holder?.dataset.uuid ?? holder?.dataset.postId;
+  return id ? `${id}\n${href}` : null;
+}
+
 const botIcon = botIconNode as (bot: unknown, className: string, variant?: number | null) => Node;
 const resolveRef = resolveMessageRef as (ref: Ref) => Entry<RefValue>;
 const resolveName = resolvePlace as (ref: Ref) => Entry<string | null>;
@@ -174,7 +185,7 @@ function remeasure(host: HTMLElement, rest: HTMLElement, fold: Fold) {
 }
 
 /** 本文と図・画像。全体を共通の畳み（web/fold.mjs）に入れる */
-function QuoteText({ value }: { value: RefValue }) {
+function QuoteText({ value, foldKey }: { value: RefValue; foldKey: () => string | null }) {
   const body = useRef<HTMLDivElement>(null);
   const [fold, setFold] = useState<Fold | null>(null);
   const mount = useCallback((rest: HTMLDivElement | null) => {
@@ -182,13 +193,21 @@ function QuoteText({ value }: { value: RefValue }) {
     if (!rest || !host) return;
     // 測るのは自分で（共通の測りは、畳む動きの途中の高さを「収まる」と取り違えるため。見えるようになった時・中身の高さが変わった時に測る）
     const control = mountFold(host, rest);
+    const remember = control.subscribe(() => {
+      const key = foldKey();
+      if (!key) return;
+      if (control.isOpen()) openFolds.set(key, true);
+      else openFolds.delete(key);
+    });
+    const key = foldKey();
+    if (key && openFolds.has(key)) control.open(false);
     setFold(control);
     const content = rest.firstElementChild;
     const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => remeasure(host, rest, control)) : null;
     watch?.observe(rest);
     if (content) watch?.observe(content);
-    return () => { watch?.disconnect(); control.destroy(); };
-  }, []);
+    return () => { remember(); watch?.disconnect(); control.destroy(); };
+  }, [foldKey]);
   // 本文は普段の発言と同じ載せ方（web/quote-body.mjs）
   useLayoutEffect(() => {
     if (body.current) paintQuoteBody(body.current, value);
@@ -207,6 +226,7 @@ function QuoteText({ value }: { value: RefValue }) {
 
 function RefCard({ href, host }: { href: string; host: HTMLElement }) {
   const [ref] = useState(() => parseMessageLink(href) as Ref | null);
+  const foldKey = useCallback(() => foldKeyOf(host, href), [host, href]);
   const { value, arrived, failed } = useResolved<RefValue>(() => (ref ? resolveRef(ref) : null));
 
   if (!ref || failed) return null;
@@ -253,7 +273,7 @@ function RefCard({ href, host }: { href: string; host: HTMLElement }) {
       <span className="ref-time">{whenText(value.at)}</span>
       {value.place ? <Place chat={value.chat} place={value.place} /> : null}
     </div>
-    <QuoteText value={value} />
+    <QuoteText value={value} foldKey={foldKey} />
   </div>;
 }
 

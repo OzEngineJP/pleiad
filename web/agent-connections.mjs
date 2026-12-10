@@ -41,7 +41,7 @@ export function createAgentAuthentication(dependencies) {
     // unsettled: 使えると分かっているエージェントは読み直さない（裏の確かめ直しが、CLI を起こすのは「まだ変わりうるもの」だけ）
     const levels = unsettled ? usableNow().levels : null;
     const targets = levels ? state.backends.filter((b) => !state.auth.has(b.id) || levels.get(b.id)?.level !== 'usable') : state.backends;
-    await Promise.all(targets.map(async (b) => {
+    await Promise.all(targets.filter(b => !b.requiresPlusSignIn).map(async (b) => {
       const st = await settingsOperations.authStatus(b.id).catch((e) => ({ supported: false, error: e.message }));
       // ログインの途中は、取り直した結果で「待っている」を消さない（行が「ログイン」に戻り、URL の欄が消え、二重に始められてしまう）
       state.auth.set(b.id, loginRunning(b.id) && !st.loggedIn && !st.pending ? { ...st, pending: true } : st);
@@ -90,7 +90,7 @@ export function createAgentAuthentication(dependencies) {
     return { id: b.id, label: b.label, capabilities: b.capabilities, installUrl: st?.installUrl, installCommand: st?.installCommand };
   };
   /** いま使えるエージェントの見立て（0 件かどうかの判定は 1 か所: web/agent-usable.mjs） */
-  const usableNow = () => usableReport({ agents: state.backends, auth: state.auth, endpoints: confirmedEndpoints });
+  const usableNow = () => usableReport({ agents: state.backends.filter(b => !b.requiresPlusSignIn), auth: state.auth, endpoints: confirmedEndpoints });
   /** 空の会話の中の「使えるエージェントがありません」（setupNoAgent で作る。作る前の描き直しでは触らない） */
 
   const agentRows = createRowKit({

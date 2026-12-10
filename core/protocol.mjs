@@ -89,6 +89,7 @@ export const COMMANDS = new Set([
   'plusAvatarGoogle',     // {} -> { avatarVersion }。Google の写真を 1 回だけ写して置く（無ければ conflict）。人だけ
   'plusAvatarDelete',     // {} -> { avatarVersion: null }。プロフィール画像を消す。人だけ
   'remotePcWorkspaces',   // { pcHostId, tenantId?, enabled? } -> { workspaces } (互換: hostId)
+  'workspaceHosts',       // {} -> { workspaceId, localShared, pcNotAllowed, hosts }（組織のワークスペースで使えるホスト。ホストの画面だけ）
   'presence',             // { visible, sessionId } -> 'ok'。見ている会話を知らせる（変わるたびと 1 分ごと）
   'notifyStatus',         // {} -> { pc: { done, reply, failed }, devices: [{ id, name, platform, connected, notify: { registered, enabled, muted, lastSentAt } }], relayConnected }
   'setNotifyPc',          // { done?, reply?, failed? } -> notifyStatus。notifyStatus イベントで全接続へ

@@ -183,6 +183,8 @@ jobs:
       - run: node tests/browser/channels-thread-older.mjs
       - run: node tests/browser/channels-thread-msg-link.mjs
       - run: node tests/browser/channels-thread-worklog-cards.mjs
+      - run: node tests/browser/channels-send-clears.mjs
+      - run: node tests/browser/channels-edit-delete.mjs
       - run: node tests/browser/thread-open-latest.mjs
       - run: node tests/browser/thread-visualize-widen.mjs
       - run: node tests/browser/visualize-keep-state.mjs
@@ -191,6 +193,7 @@ jobs:
       - run: node tests/browser/long-press-scroll.mjs
       - run: node tests/browser/message-ref-preview.mjs
       - run: node tests/browser/composer-link-chip.mjs
+      - run: node tests/browser/remote-visible-history.mjs
       - name: Open a conversation
         run: |
           log=$(mktemp)

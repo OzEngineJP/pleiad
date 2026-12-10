@@ -89,6 +89,7 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     rotateRefresh: false,     // 真なら refresh_token を替える
     passwordUsers: {},        // email -> { password, uid }。POST /v1/accounts:signInWithPassword（Firebase の signInWithPassword の代わり。審査用ホストの自動ログイン）
     down: false,              // 真の間は全部の口が接続を切る
+    delayMs: {},              // "METHOD pathname" -> ミリ秒。その口の応答を遅らせる（Plus との往復の時間を装う）
     calls: [],                // { method, path, client, auth, admission, ticket }
     proxy: {},                // pathname -> { status?, body?, headers? } | async (req, body) => 同じ形。中継の口の応答（未設定は 404）
     hosts: {},                // hostId -> { hostId, publicKey, name, platform, online, lastSeenAt, syncPublicKey, createdAt, deviceCount, uid }
@@ -198,6 +199,8 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     state.calls.push({ method: req.method, path: url.pathname + url.search, client: req.headers['x-pleiad-client'] ?? null, auth: req.headers.authorization ?? null,
       admission: req.headers['x-pleiad-admission'] ?? null, ticket: req.headers['x-pleiad-sync-ticket'] ? true : false });
     if (state.down) { req.socket.destroy(); return; }
+    const delay = state.delayMs?.[`${req.method} ${url.pathname}`];
+    if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
 
     for (const r of routes) {
       if (r.method !== req.method) continue;

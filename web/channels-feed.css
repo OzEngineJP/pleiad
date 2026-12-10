@@ -6,8 +6,9 @@
 .ch-feed{display:flex;flex-direction:column;min-width:0;min-height:0}
 #channelsBody > .ch-feed{position:absolute;inset:0}
 .ch-feed[hidden]{display:none}
-/* 本文と入力欄は Chats と同じ 760px の列（--col。style.css）の中央。列より狭い幅では左右に最小の余白だけ */
-.ch-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px max(10px,calc((100% - var(--col)) / 2)) 12px;scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
+/* 本文と入力欄は Chats と同じ 760px の列（--col。style.css）の中央。列より狭い幅では左右に最小の余白だけ。
+   入力欄は流れの下端に重ねるので、末尾の余白は 12px に入力欄の高さ（--composer-h）を足す（チャットと同じ規則。承認済み 2026-12-10） */
+.ch-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px max(10px,calc((100% - var(--col)) / 2)) 12px;padding-bottom:calc(12px + var(--composer-h,0px));scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
 .ch-log:focus-visible{outline:none}
 .ch-day{display:flex;justify-content:center;margin:8px 0 2px}
 .ch-day span{font-size:var(--fs-xs);color:var(--ink-weak);padding:1px 10px;border-radius:var(--r-pill);background:var(--surface-1)}
@@ -15,8 +16,8 @@
 .ch-empty-feed{margin:40px 24px;line-height:1.8}
 .ch-failed{margin:32px 18px;display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--ink-weak);font-size:var(--fs-s);text-align:center}
 .ch-failed p{margin:0}
-.ch-jump{position:absolute;left:50%;bottom:calc(var(--ch-composer-h,96px) + 8px);transform:translateX(-50%);z-index:4;padding:5px 14px;border-radius:var(--r-pill);
-  background:var(--fill-primary);color:var(--on-fill);font-size:var(--fs-s);box-shadow:0 4px 16px var(--shadow);cursor:pointer}
+.ch-jump{position:absolute;left:50%;bottom:calc(var(--composer-h,0px) + 8px);transform:translateX(-50%);z-index:4;padding:5px 14px;border-radius:var(--r-pill);
+  background:var(--fill-primary);color:var(--on-fill);font-size:var(--fs-s);box-shadow:none;cursor:pointer}
 .ch-jump:hover{background:var(--fill-primary-hover)}
 .ch-jump[hidden]{display:none}
 
@@ -62,6 +63,8 @@
 .post-body > :last-child{margin-bottom:0}
 :is(.post-body,.md-content) .mention{color:var(--ink-blue);font-weight:600}
 .post-deleted{color:var(--ink-weak);font-style:italic}
+/* 編集済みの印は本文の最後の文に続ける（web/channels/post.mjs の appendAtEnd） */
+.post-body .post-edited{margin-left:4px;white-space:nowrap;font-style:normal;font-weight:400}
 .post.deleted .post-av{opacity:.5}
 /* bot のターンの投稿・ルーティンの実行の根の状態（回る弧・◆・✕）。緑の ✓ で成功と見せない */
 /* 行の高さを 16px に決め、弧（14px）・顔（16px）・字・点を同じ中心線にそろえる */
@@ -264,7 +267,7 @@ body.channels #cbox .recall-open{display:none}
 .where-row .why{grid-column:2 / 4;margin-top:-2px;font-size:11px;color:var(--ink-weak);line-height:1.5}
 
 @media (max-width:700px){
-  .ch-log{padding:2px 18px 10px 24px}
+  .ch-log{padding:2px 18px 10px 24px;padding-bottom:calc(12px + var(--composer-h,0px))}
   /* スマホはアイコンの縦の列をやめ、名前の行に 20px のアイコンを並べる。本文は左 24px・右 18px の全幅（Chats と同じ。承認済み 2026-11-27） */
   .post{grid-template-columns:20px minmax(0,1fr);column-gap:6px;row-gap:0;padding:6px 0 2px;margin-bottom:14px}
   .post-main{display:contents}

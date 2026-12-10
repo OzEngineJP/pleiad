@@ -137,14 +137,23 @@ async function describeFiles(ctx, list) {
   return files;
 }
 
-/** 自分の投稿だけ直せる・消せる（人は人の投稿、bot はその bot の投稿、AI はその会話の投稿） */
-async function ownPost(ctx, args) {
+/**
+ * 自分の投稿だけ直せる・消せる（人は人の投稿、bot はその bot の投稿、AI はその会話の投稿）。
+ * botPostByHuman: 人は bot の投稿も消せる（直せない）。組織のチャンネルでは、投稿に「誰が書いたか」が載るまで断る
+ */
+async function ownPost(ctx, args, { botPostByHuman = false } = {}) {
   const author = await authorOf(ctx);
   const post = await run(ctx, () => ctx.channels.getPost({ channelId: args.channelId, postId: args.postId }));
   if (!post || post.deletedAt) throw new OpError('POST_NOT_FOUND', agentT(ctx.locale, 'ops.errors.POST_NOT_FOUND', { id: args.postId }));
-  if (authorKey(post.author) !== authorKey(author)) throw new OpError('NOT_YOUR_POST', agentT(ctx.locale, 'ops.errors.NOT_YOUR_POST', { id: args.postId }));
-  return author;
+  if (authorKey(post.author) === authorKey(author)) return { author, post };
+  const humanOnBot = botPostByHuman && author.kind === 'human' && post.author?.kind === 'bot'
+    && (await run(ctx, () => ctx.channels.workspaceOf(args.channelId))) === null;
+  if (!humanOnBot) throw new OpError('NOT_YOUR_POST', agentT(ctx.locale, 'ops.errors.NOT_YOUR_POST', { id: args.postId }));
+  return { author, post };
 }
+
+/** 本文の @ のうち、bot を指すもの（自分・みんな・ここにいる bot は除く） */
+const botMentions = (ids) => [...new Set(ids ?? [])].filter((id) => !['you', 'here', 'everyone'].includes(id));
 
 /**
  * 一時チャットの呼び名（channelId: 'home'）を実体の id へ解く。make: 無ければ作る（人の投稿。最初に bot へ話しかけたとき）。
@@ -527,10 +536,11 @@ export const channelOps = [
       to: z.string().min(1).max(80).optional().describe(D('post', 'to')),
       clientId: z.string().min(8).max(100).optional().describe(D('post', 'clientId')),
       answerTo: z.string().min(1).max(100).optional().describe(D('post', 'answerTo')),
+      status: z.string().trim().max(THREAD_STATUS_MAX).optional().describe(D('post', 'status')),
     }),
     output: z.unknown(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'post'], positional: ['channelId', 'text'] } },
-    handler: async (ctx, { state, threadId, attachments, confirmedWake, to, clientId, answerTo, ...input }) => {
+    handler: async (ctx, { state, threadId, attachments, confirmedWake, to, clientId, answerTo, status, ...input }) => {
       await ctx.botEnablement?.requireEnabled();
       const author = await authorOf(ctx);
       const args = await homeArgs(ctx, input, { make: author.kind === 'human' });
@@ -540,6 +550,11 @@ export const channelOps = [
       if (answerTo) {
         if (author.kind !== 'human') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'answerTo is only for a human post' }));
         args.answerTo = answerTo;
+      }
+      // 新しいスレッドの状態（脇の状態の絞り込みを引き継ぐ。web/new-item-defaults.mjs）。人が流れへ書く投稿だけ
+      if (status) {
+        if (author.kind !== 'human' || threadId) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'status is only for a human post that starts a thread' }));
+        args.status = status;
       }
       // 宛先のチップ（to）は人だけ。bot・AI は本文の @ で呼ぶ（強さの確認が @ を数える）
       if (to && author.kind !== 'human') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'to is only for a human post; write @name in the text instead' }));
@@ -659,23 +674,61 @@ export const channelOps = [
   defineOp({
     id: 'channels.edit', summary: D('edit', 'summary'), risk: 'write',
     riskReason: 'Edits only the caller\'s own post (a human their own, a bot its own, an agent its own conversation\'s)',
-    input: z.object({ channelId: channelId('edit'), postId: postId('edit'), text: z.string().min(1).max(LIMITS.text).describe(D('edit', 'text')) }),
+    input: z.object({
+      channelId: channelId('edit'), postId: postId('edit'),
+      // 本文は空でもよいのは、人が添付を残して直すときだけ（下で確かめる）
+      text: z.string().max(LIMITS.text).describe(D('edit', 'text')),
+      attachments: z.array(z.object({ path: z.string().min(1), name: z.string().optional(), mime: z.string().optional() })).max(LIMITS.attachments).optional().describe(D('edit', 'attachments')),
+    }),
     output: z.unknown(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'edit'], positional: ['channelId', 'postId', 'text'] } },
     handler: async (ctx, args) => run(ctx, async () => {
-      const author = await ownPost(ctx, args);
+      const { author, post } = await ownPost(ctx, args);
+      // 添付を差し替えられるのは人だけ（画面の「編集」）。bot・エージェントは本文だけ直す
+      if (author.kind !== 'human' && args.attachments !== undefined) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'only a person can change the attachments of a post' }));
+      if (!args.text.trim() && !(args.attachments ?? post.attachments ?? []).length) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'text must not be empty' }));
       const sb = author.kind === 'bot' ? await boundBot(ctx) : null;
       if (author.kind === 'bot') await ctx.botEnablement?.requireEnabled();
-      return ctx.channels.edit({ ...args, actorWorkspaceId: ctx.actorWorkspaceId, ...(sb?.taint ? { taint: sb.taint } : {}) }, author);
+      if (author.kind !== 'human') return ctx.channels.edit({ ...args, actorWorkspaceId: ctx.actorWorkspaceId, ...(sb?.taint ? { taint: sb.taint } : {}) }, author);
+      // 人が直しただけでは bot を起こさない（前に届いた bot には、次に届けるときに edited の包みで伝える）。
+      // 直して @ を足したときは、足した bot だけ起こす。チャンネルのメンバーでなければ、channels.post と同じく先にメンバーへ足す
+      const channel = await ctx.channels.get({ channelId: args.channelId });
+      const added = botMentions(await ctx.channels.mentionsOf(args.text, author, { channelId: args.channelId, actorWorkspaceId: ctx.actorWorkspaceId }))
+        .filter((id) => !(post.mentions ?? []).includes(id));
+      let addedMembers = [];
+      if (added.length && channel.kind === 'channel' && !channel.home) {
+        const outside = added.filter((id) => !(channel.members ?? []).includes(id));
+        if (outside.length) {
+          await ctx.botEnablement?.requireEnabled();
+          try {
+            await ctx.channels.update({ channelId: channel.id, members: [...(channel.members ?? []), ...outside] }, author);
+            addedMembers = outside;
+          } catch { /* 足せなくても直しは通す（@ の宛先はメンバーでなくても解ける） */ }
+        }
+      }
+      // 添付は送り直し（channels.resend）と同じく、読めるファイルか確かめて大きさ・種類を付ける。渡さなければ添付は今のまま
+      const { attachments, ...rest } = args;
+      const files = attachments === undefined ? undefined : attachments.length ? await describeFiles(ctx, attachments) : [];
+      const saved = await ctx.channels.edit({ ...rest, ...(files !== undefined ? { attachments: files } : {}), actorWorkspaceId: ctx.actorWorkspaceId }, author);
+      const wake = [];
+      for (const botId of added.filter((id) => (saved.mentions ?? []).includes(id))) {
+        const r = await Promise.resolve(ctx.wake?.({ channelId: args.channelId, postId: args.postId, botId })).catch(() => null);
+        wake.push({ botId, status: r?.woken ? 'woken' : 'notWoken' });
+      }
+      return { ...saved, ...(wake.length ? { wake } : {}), ...(addedMembers.length ? { addedMembers } : {}) };
     }),
   }),
   defineOp({
     id: 'channels.delete', summary: D('delete', 'summary'), risk: 'write',
-    riskReason: 'Deletes only the caller\'s own post (the thread keeps its shape with a "deleted" row), so unlike deleting someone else\'s data it cannot widen what an agent can do',
+    riskReason: 'Deletes only the caller\'s own post, or, for a person, a bot\'s post outside an organization\'s channel (the thread keeps its shape with a "deleted" row and the text stays in the log), so it cannot widen what an agent can do',
     input: z.object({ channelId: channelId('delete'), postId: postId('delete') }),
     output: z.unknown(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'delete'], positional: ['channelId', 'postId'] } },
-    handler: async (ctx, args) => run(ctx, async () => { await ctx.channels.remove(args, await ownPost(ctx, args)); return { deleted: true }; }),
+    handler: async (ctx, args) => run(ctx, async () => {
+      const { author } = await ownPost(ctx, args, { botPostByHuman: true });
+      await ctx.channels.remove(args, author);
+      return { deleted: true };
+    }),
   }),
   defineOp({
     id: 'channels.react', summary: D('react', 'summary'), risk: 'write', modeGate: false,

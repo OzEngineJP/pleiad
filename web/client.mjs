@@ -259,14 +259,14 @@ function onHostMessage(m) {
       app.channelPresence.report(true);
       app.detail.reconnect();
       return restoreConversationAtStartup({
-        wanted: app.mobileNotify.takeOpenTarget(),
+        wanted: app.reconnectListWindow(),   // 一覧を小さく頼み直し、通知で開く会話を keep に入れる（web/client-wire/lists.mjs）
         initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
         currentId: () => app.state.current, sessions: () => app.state.sessions,
         listReady: () => app.listLoaded.sessions, openGate: app.openGate,
         isDelegated: id => app.sessionStore.isDelegated(id),
         onFirstList: listener => app.sessionList.onNextList(listener),
         refreshList: () => app.refresh({ sharePending: true, listedOnly: true }), loadThreadIndex: app.loadThreadIndex,
-        mobile: () => Boolean(app.plusBrowser) || browserEmbedded || app.inMobileShell(), lazyNew: () => Boolean(app.plusBrowser) || browserEmbedded, chatsVisible: () => app.channelsUi.tab === 'chats',
+        mobile: () => Boolean(app.plusBrowser) || browserEmbedded || app.inMobileShell(), lazyNew: async () => Boolean(app.plusBrowser) || browserEmbedded || Boolean(await app.deferDraftSettled?.()), chatsVisible: () => app.channelsUi.tab === 'chats',
         newest: app.mostRecentSession, select: app.select, startNew: app.startNew, openHostSession: app.openConversation, openNotification: app.openNotificationTarget,
         historyFailed: () => app.composerWait.mode === 'failed', disconnected: () => t('app.disconnected'),
         startFrame: options => app.frame.start(options),

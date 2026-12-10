@@ -7,7 +7,6 @@ import Foundation
 //                      Keychain (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly); tests use FileVault.
 //   <dir>/hosts.json   { version: 1, hosts: [{ hostId, hostName, label, relayUrl, hostPublicKey, deviceId, port,
 //                        pairedAt, lastConnectedAt, revokedAt }] }   (no secrets; same shape as the desktop's and Android's)
-//   <dir>/static/<hostId>.bin  the host's web/ shell as last confirmed (StaticCache.swift, docs/specs/remote-relay.md)
 
 /// Where the secrets live, as one opaque blob. The app's implementation is the Keychain (stage 2).
 public protocol SecretVault {
@@ -445,7 +444,7 @@ public final class RemoteDevice {
         let keyPair = try (store.keyFor(hostId, via: via) ?? store.identity())
         let px = DeviceProxy(loop: loop, creds: creds, keyPair: keyPair, wantPort: rec?.port ?? 0, app: app, name: name,
                              shell: "mobile", backoff: backoff, connectTimeoutMs: connectTimeoutMs, requestWaitMs: requestWaitMs,
-                             texts: texts, log: log, staticCacheFile: staticCacheFile(hostId),
+                             texts: texts, log: log,
                              plusIdToken: via == "plus" ? plusIdToken : nil,
                              plusReadmit: via == "plus" ? plusReadmit : nil,
                              plusTicket: via == "plus" ? plusTicket : nil)

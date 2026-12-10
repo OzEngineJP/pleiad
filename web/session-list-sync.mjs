@@ -7,6 +7,7 @@ import { createRemoteSessionLists } from './remote-session-lists.mjs';
 import { childRoute } from './child-route.mjs';
 import { desktopHost } from './link-open.mjs';
 import { workspaceSwitchDetail } from './workspace-switch.mjs';
+import { creationDefaults } from './new-item-defaults.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
 
@@ -134,8 +135,19 @@ export function createSessionListRefresh({
     }
   }
 
+  /** 一覧を開いた・ワークスペースを切り替えた。いまの行が小さい一覧なら、全部を頼み直す（骨組みを出したまま。届いたら描く） */
+  function widen({ refetch = true } = {}) {
+    const small = list.partial?.() ?? false;   // 広げる前に見る（広げたあとは常に「全部」扱い）
+    list.widen?.();
+    if (!refetch || disposed || !small) return Promise.resolve();
+    return refresh({ listedOnly: true });
+  }
+
   return {
     refresh,
+    widen,
+    partial: () => list.partial?.() ?? false,
+    reconnected: () => list.reconnected?.(),
     patch: list.patch,
     loadMoreExternal,
     externalState: () => ({ more: list.externalMore?.() ?? false, loading: externalLoading }),
@@ -166,12 +178,40 @@ export function createSessionListRefresh({
 /** Pleiad の外で作った会話を、初めにエージェントごとに何件まで頼むか。一覧の終わりまでスクロールするたびに、この件数ずつ古い方へ広げる */
 export const EXTERNAL_PAGE = 20;
 
+/** 一覧が見えていない間に頼む、先頭の件数（このほかに未読・今の会話・その親子が入る。core/session-list-window.mjs） */
+export const LIST_WINDOW = 30;
+
+/**
+ * 一覧を閉じている間（小さい一覧）も、画面に出している会話（開いたスレッド・DM の会話、通知で開く会話、承認待ちの札の会話など）の行を手元に置く。
+ * ids を keep に足し（remember。次の小さい一覧からも入る）、手元にまだ行が無い id があれば一覧を頼み直す。
+ * 同じ id の頼み直しは 1 回まで（消えた会話・一覧に出ない会話で頼み直しを繰り返さない）。全部の一覧を受けているときは頼み直さない。
+ * 返す Promise は、頼み直したなら一覧が届いてから true、頼み直さなかったなら false で解ける
+ */
+export function createListRowsEnsure({ remember, partial, has, refresh }) {
+  const asked = new Set();
+  return function ensure(ids) {
+    const wanted = [...new Set(ids ?? [])].filter((id) => typeof id === 'string' && id);
+    for (const id of wanted) remember(id);
+    if (!wanted.length || !partial()) return Promise.resolve(false);
+    const missing = wanted.filter((id) => !has(id) && !asked.has(id));
+    if (!missing.length) return Promise.resolve(false);
+    for (const id of missing) asked.add(id);
+    return Promise.resolve(refresh()).then(() => true, () => false);
+  };
+}
+
 /**
  * externalPage: Pleiad の外で作った会話も一覧に頼むときの、1 回に広げる件数（0 なら頼まない。ほかのホストの一覧は 0）。
  * 頼む件数は広げるだけで戻さない（docs/specs/web.md）
+ * window: 一覧を開いていない間（active() が true）だけ、小さい一覧（先頭の size 件・未読・keep の会話とその親子。core/session-list-window.mjs）
+ * を頼む。一覧を開いた（active() が false で頼んだ）あとは、つなぎ直すまで全部を頼む（広げるだけで戻さない）。
+ * 古いホストは window を知らず全部を返す。返事の形は同じなので、画面は区別せずに受ける
  */
-export function createSessionListSync({ externalPage = 0 } = {}) {
+export function createSessionListSync({ externalPage = 0, window: windowing = null } = {}) {
   let since = null;
+  let widened = false;
+  let partial = false;   // 今の写しが小さい一覧（window）の返事か
+  let askedWindow = false;
   let base = new Map();
   let order = [];
   let externalLimit = externalPage;
@@ -200,7 +240,20 @@ export function createSessionListSync({ externalPage = 0 } = {}) {
       return applyPatch(rows, delta);
     },
     /** listSessions に添える引数 */
-    args: () => ({ delta: true, ...(since ? { since } : {}), ...(externalLimit ? { externalLimit } : {}) }),
+    args() {
+      askedWindow = Boolean(windowing) && !widened && windowing.active();
+      if (windowing && !askedWindow) widened = true;
+      return {
+        delta: true, ...(since ? { since } : {}), ...(externalLimit ? { externalLimit } : {}),
+        ...(askedWindow ? { window: windowing.size ?? LIST_WINDOW, keep: windowing.keep() } : {}),
+      };
+    },
+    /** 今の行が小さい一覧か（画面は一覧を開くときに、全部を頼み直すまで骨組みを出す） */
+    partial: () => partial && !widened,
+    /** 次の頼みから全部を頼む（一覧を開いた・ワークスペースを切り替えた） */
+    widen() { widened = true; },
+    /** つなぎ直した。次はまた、一覧を開いていなければ小さい一覧から */
+    reconnected() { widened = false; },
     /** 一覧の終わりの先に、まだ読めていない外の会話があるか（直前の返事の externalMore） */
     externalMore: () => externalMore,
     /** 外の会話を頼む件数を 1 ページぶん広げる（次の args から） */
@@ -215,6 +268,7 @@ export function createSessionListSync({ externalPage = 0 } = {}) {
           reset();
           base = new Map(reply.map((row) => [row.id, row]));
           order = reply.map((row) => row.id);
+          partial = false;
           return view();
         }
         if (!reply || typeof reply !== 'object' || !Array.isArray(reply.rows)) throw new Error('session list: bad reply');
@@ -238,6 +292,7 @@ export function createSessionListSync({ externalPage = 0 } = {}) {
         }
         const rows = view();
         since = reply.seq ?? null;
+        partial = askedWindow;
         return rows;
       } catch (e) {
         reset();
@@ -297,6 +352,11 @@ export function mountSessionSidebar(ports) {
     { label: t('session.menu.copyId'), onClick: () => ports.copy(s.id, t('session.menu.idCopied'), t('session.menu.idCopyFailed')) },
   ], s.title || t('session.untitled'));
 
+  /** 会話の一覧が画面に出ているか（設定を開いていない・狭い画面は引き出しが開いている・広い画面は脇を閉じていない） */
+  function listVisible() {
+    return !document.body.classList.contains("settings") && (ports.narrowView.matches ? ports.drawerOpen() : !document.documentElement.classList.contains("side-closed"));
+  }
+
   const side = createSide({
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
     mountRecentSearch, mountSidebarFilter, searchHosts,
@@ -306,7 +366,7 @@ export function mountSessionSidebar(ports) {
       const thread = threadOfRow(id);
       if (thread) return ports.nativeNavigation.open(thread);
       ports.channelsUi.setTab('chats');
-      return id == null ? ports.startNew(state.draft) : ports.openFromSearch(id, jump, hostId);
+      return id == null ? ports.startNew({ ...state.draft, lazy: Boolean(ports.deferDraft?.()) }) : ports.openFromSearch(id, jump, hostId);
     },
     onNavigate: address => ports.nativeNavigation.open(address),
     // ほかのホストのチャンネルは住所（URL）に載らないので hostId を添えて native の道へ（U-4-3）
@@ -318,7 +378,14 @@ export function mountSessionSidebar(ports) {
     // 本文まで探す。画面は新しい WS コマンドを足さず、操作の一覧の sessions.search を汎用の invoke で呼ぶ（core/ops/sessions.mjs）
     onSearch: sidebarActions.search,
     // 新しいチャットは会話の面で始める（Channels の面を見ていたら戻す）
-    onNew: (o) => { ports.channelsUi.setTab('chats'); return ports.startNew(o); },
+    // 絞り込み（ホスト・作業ディレクトリ・エージェント・状態）を初期値に引き継ぐ（web/new-item-defaults.mjs）。見出しの ＋ は状態を上書きする
+    onNew: (o = {}) => {
+      ports.channelsUi.setTab('chats');
+      const preset = creationDefaults({ ...side.filter, host: side.filteredHost },
+        { defaultHost: ports.defaultHost?.() ?? 'local', defaultBackend: ports.defaultBackend?.() ?? null, blockedHost: ports.blockedHost }, 'chat');
+      // 組織では欄を開くだけにし、会話は最初の送信で作る（web/composer/main-controls.mjs の deferDraft）
+      return ports.startNew({ ...preset, status: preset.status ?? null, lazy: Boolean(ports.deferDraft?.()), ...o });
+    },
     onSetStatus: (id, status) => setSessionSidebarRowStatus(id, status, {
       state, keep: status => side.keep(status), renderSessions, setThreadStatusOf, setStatusOf: ports.setStatusOf,
     }),
@@ -336,8 +403,9 @@ export function mountSessionSidebar(ports) {
     onSettings: () => ports.openSettings(),
     // 一覧の終わりまで来た（Pleiad の外で作った古い会話を読み足す）
     onMoreExternal: () => ports.loadMoreExternal?.(),
-    cwdNow: () => state.cwd,
-    visible: () => !document.body.classList.contains("settings") && (ports.narrowView.matches ? ports.drawerOpen() : !document.documentElement.classList.contains("side-closed")),
+    defaultHost: ports.defaultHost,
+    visible: listVisible,
+    onVisible: () => ports.widenList?.(),
   });
 
   // ---- 脇のスレッドの行（channels.threads の索引。web/side.mjs の置き場所の木）
@@ -371,7 +439,7 @@ export function mountSessionSidebar(ports) {
     ports.workComposer?.paintControls();
     paintSidebar({
       side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
-      sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: listLoaded.sessions, threadsLoaded: threadIndex.loaded,
+      sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: listLoaded.sessions && !ports.listPartial?.(), threadsLoaded: threadIndex.loaded,
       currentId: state.current, currentHostId: ports.currentHostId?.() ?? 'local', route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
       runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
@@ -384,7 +452,7 @@ export function mountSessionSidebar(ports) {
 
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
-    loadThreadIndex, renderSessions, remoteLists,
+    loadThreadIndex, renderSessions, remoteLists, listVisible,
     onChannelEvent(ev, replay) {
       threadIndex.onEvent(ev);
       return ports.channelsUi.onEvent(ev, replay);
@@ -402,7 +470,7 @@ export function createClientSessionList(ports) {
 
   const sessionList = createSessionListRefresh({
     // この PC の一覧だけ、Pleiad の外で作った会話も頼む（ほかのホストの一覧は頼まない。web/remote-session-lists.mjs）
-    list: ports.list ?? createSessionListSync({ externalPage: EXTERNAL_PAGE }),
+    list: ports.list ?? createSessionListSync({ externalPage: EXTERNAL_PAGE, window: ports.listWindow }),
     onExternalLoading: () => renderSessions(),
     actions: sidebarActions,
     hasBackends: () => state.backends.length > 0,
@@ -477,7 +545,7 @@ export function createClientSessionList(ports) {
       // 同じ PC のほかの窓にも届く。切り替えた窓と同じ開き直しの道へ流す（ブラウザー版・リモートの窓は自分の所の鍵が
       // 違うので流さない。切り替えた窓自身は switchId で重複を捨てる）
       const detail = workspaceSwitchDetail(event.workspaceSwitch);
-      if (detail && desktopHost() && typeof document !== 'undefined') {
+      if (detail && (desktopHost() || globalThis.window?.plyRemote) && typeof document !== 'undefined') {
         document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail }));
       }
     }

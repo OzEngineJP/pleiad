@@ -54,6 +54,7 @@
     "revealPath": "host-screen-only",
     "openPath": "host-screen-only",
     "openDefault": "host-screen-only",
+    "workspaceHosts": "host-screen-only",
     "authLogin": "human-only",
     "authLogout": "human-only",
     "authSubmit": "human-only",

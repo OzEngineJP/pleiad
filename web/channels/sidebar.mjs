@@ -21,6 +21,7 @@ import { searchHostList } from '../sidebar-search.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, hostInWorkspace, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
 import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
+import { creationDefaults } from '../new-item-defaults.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -223,7 +224,8 @@ export function createSidebar(host, getTabs) {
         const hosts = hostList();
         const answers = await Promise.all(hosts.map(fetchHost));
         if (disposed) return;
-        S.hosts = hosts;
+        // 組織につないでいないホストに印を付ける（脇の絞り込みの候補は、前の会話があるときだけ残す。web/side.mjs の hostsNow）
+        S.hosts = hosts.map((h) => (host.blockedHost?.(h.id) ? { ...h, workspaceBlocked: true } : h));
         // 今の PC の口がまだ答えない（つながっていない）ときは、持っている一覧を消さない。つながったら読み直す
         if (answers.find((a) => a.hostId === 'local')?.unreached) {
           S.stale = true;
@@ -414,7 +416,10 @@ export function createSidebar(host, getTabs) {
     createOpener = () => document.getElementById(openerId)?.focus();
     reveal();
     S.creating = true;
-    S.createHost = 'local';
+    // 脇のホストの絞り込みを引き継ぐ（組織につないでいないホストなら組織の既定。web/new-item-defaults.mjs）
+    const wanted = creationDefaults({ host: side?.filteredHost ?? null },
+      { defaultHost: host.defaultHost?.() ?? 'local', blockedHost: (id) => Boolean(host.blockedHost?.(id)) }, 'channel').hostId;
+    S.createHost = wanted && S.hosts.some((h) => h.id === wanted && h.askable !== false) ? wanted : 'local';
     S.createError = '';
     paintCreate();
     channelForm.querySelector('.cs-new input')?.focus();
@@ -433,7 +438,7 @@ export function createSidebar(host, getTabs) {
           label: createHostLabel(h.id),
           radio: true,
           checked: h.id === S.createHost,
-          disabled: !h.askable,
+          disabled: !h.askable || Boolean(h.workspaceBlocked),
           onClick: () => {
             S.createHost = h.id;
             button.dataset.host = h.id;

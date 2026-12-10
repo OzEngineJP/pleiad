@@ -446,16 +446,18 @@ export default async function (t) {
         }
         return undefined;
       };
-      const billCase = async (label, billing) => {
+      const billCase = async (label, billing, end = 'completed') => {
         const r = await aBill.call('delegate', { kind: 'mechanical', backend: 'fake', task: `echo:${label}`, title: label },
           { ...requesterOf(`conv-${label}`), ...(billing === undefined ? {} : { billing }) });
         const row = r.ok ? (await hostRows()).find(x => x.taskId === r.result.task.taskId) : null;
-        if (r.ok) await aBill.next(e => e.t === 'task' && e.task.taskId === r.result.task.taskId && e.task.status === 'completed', 15_000, `${label} の子の完了`);
+        const done = r.ok ? await aBill.next(e => e.t === 'task' && e.task.taskId === r.result.task.taskId && e.task.status === end, 15_000, `${label} の子の終わり（${end}）`) : null;
         const listed = (await cmd('listSessions')).some(s => s.id === row?.sessionId);
-        return { ok: r.ok, sessionId: row?.sessionId ?? null, workspaceId: row?.sessionId ? await workspaceOf(row.sessionId) : undefined, listed, raw: JSON.stringify(r).slice(0, 200) };
+        return { ok: r.ok, sessionId: row?.sessionId ?? null, workspaceId: row?.sessionId ? await workspaceOf(row.sessionId) : undefined, listed, error: done?.task?.error ?? null, raw: JSON.stringify(r).slice(0, 200) };
       };
-      const org = await billCase('ORG', { workspaceId: 'org-x' });
-      t.ok('組織の会話からの委譲: 子の会話はその組織の作業場所に置かれ、個人の一覧には出ない', org.ok && org.workspaceId === 'org-x' && org.listed === false, JSON.stringify(org));
+      // このホストは org-x につないでいない（Plus にログインしていない）ので、子の会話は org-x に置かれるが動かない
+      const org = await billCase('ORG', { workspaceId: 'org-x' }, 'failed');
+      t.ok('組織の会話からの委譲: 子の会話はその組織の作業場所に置かれ、個人の一覧には出ない（その組織につないでいないホストでは、子は動かずに失敗で返る）',
+        org.ok && org.workspaceId === 'org-x' && org.listed === false && /組織のワークスペースにつながっていません/.test(String(org.error)), JSON.stringify(org));
       const personal = await billCase('PERSONAL', { workspaceId: null });
       t.ok('個人の会話からの委譲（払う先 null）: 子の会話は個人', personal.ok && personal.workspaceId === null && personal.listed === true, JSON.stringify(personal));
       const legacy = await billCase('LEGACY', undefined);

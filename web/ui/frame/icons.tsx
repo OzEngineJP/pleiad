@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { brandLogoUrl } from '../../brand-marks.mjs';
 
 export function ChatIcon() {
   return <svg className="side-face-ico side-face-chat" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path className="sf-body" d="M3.4 2.5h9.2A2.9 2.9 0 0 1 15.5 5.4v4.2a2.9 2.9 0 0 1-2.9 2.9H7.6l-3.3 2.4c-.5.35-1.1 0-1.1-.6v-1.8A2.9 2.9 0 0 1 .5 9.6V5.4A2.9 2.9 0 0 1 3.4 2.5Z"/><circle className="sf-dot" cx="4.9" cy="7.5" r="1.15"/><circle className="sf-dot" cx="8" cy="7.5" r="1.15"/><circle className="sf-dot" cx="11.1" cy="7.5" r="1.15"/></svg>;
@@ -82,7 +83,7 @@ export function RoutineIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.8"/></svg>;
 }
 
-export function BrandIcon({ src = '/brand/pleiad-icon.svg' }: { src?: string } = {}) {
+export function BrandIcon({ src = brandLogoUrl('pleiad-icon.svg') }: { src?: string } = {}) {
   return <svg className="pm-mk" viewBox="0 0 96 96" aria-hidden="true"><use href={src + '#mark'}/></svg>;
 }
 

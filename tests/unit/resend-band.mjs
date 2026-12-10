@@ -1,10 +1,10 @@
 // 送り直しの見立て（web/resend-band.mjs）と、入力欄の「編集中」の純粋な部分（web/composer/edit-mode.mjs）。見た目と動き・キーは tests/browser/message-actions.cjs
-import { tailInfo, tailLines, sendLabels } from "../../web/resend-band.mjs";
+import { tailInfo, tailLines, sendLabels, saveTail, EDIT_TEXT_PATH, PEN_PATH } from "../../web/resend-band.mjs";
 import { quoteOf, changedFrom, mergeContent } from "../../web/composer/edit-mode.mjs";
 import { removedSummary, applyRewindMark, markIsLive, nativeUuid, keptPresentIndexes } from "../../core/rewind.mjs";
 
 export const name = "resend-band";
-export const title = "送り直し: 消えるものの件数・走っている返答・ファイルの変更 / 帯の文とボタンの名前 / 編集中の引用・変更の判定・書きかけの合流 / 巻き戻しの印と提示の切り取り";
+export const title = "送り直し: 消えるものの件数・走っている返答・ファイルの変更 / 帯の文とボタンの名前 / その場の編集の［保存］の帯 / 編集中の引用・変更の判定・書きかけの合流 / 巻き戻しの印と提示の切り取り";
 
 const user = (uuid, extra = {}) => ({ role: "user", uuid, text: uuid, at: "2026-10-03T10:00:00Z", ...extra });
 const ai = (uuid, extra = {}) => ({ role: "assistant", uuid, text: uuid, at: "2026-10-03T10:00:00Z", ...extra });
@@ -37,6 +37,15 @@ export default async function(t) {
   t.ok("走っていれば［止めて送り直す］、そうでなければ［送り直す］", sendLabels(info({ running: true, any: true })).label !== sendLabels(info({ saved: 1, any: true })).label);
   t.ok("読み上げには消えるものが付く", sendLabels(info({ saved: 2, users: 1, any: true })).aria !== sendLabels(info({ saved: 2, users: 1, any: true })).label);
   t.ok("消えるものが無ければ読み上げはボタンの名前のまま", sendLabels(info()).aria === sendLabels(info()).label);
+
+  // ---- その場で直す（Channels の投稿の「編集」）: 帯は［保存］だけ。消えるもの・止まるものは無い
+  const save = saveTail("Ada、Bo");
+  t.ok("その場の編集は消えるものが無く、薄くする行も無い（any: false）", save.save === true && save.any === false && save.saved === 0 && save.running === false);
+  t.ok("ボタンは［保存］で、読み上げも同じ", sendLabels(save).label === "保存" && sendLabels(save).aria === "保存");
+  t.ok("読んだ bot がいれば 2 行目に「次に届けるときに伝える」", tailLines(save).length === 1 && tailLines(save)[0].startsWith("Ada、Bo には")
+    && tailLines(save)[0].includes("次に届けるときに直したことを伝えます"));
+  t.ok("読んだ bot がいなければ 2 行目は無い", tailLines(saveTail()).length === 0 && tailLines(saveTail(null)).length === 0);
+  t.ok("その場の編集の印は字の行（鉛筆とは違う形）", EDIT_TEXT_PATH !== PEN_PATH && EDIT_TEXT_PATH.startsWith("M4 6h16"));
 
   // ---- 編集中の引用・変更の判定・書きかけの合流
   t.ok("引用は添付の印の行と空行を飛ばした先頭の 1 行", quoteOf("\n[添付] /a/b.png\n  本題です  \n続き") === "本題です");

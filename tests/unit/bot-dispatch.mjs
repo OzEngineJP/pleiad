@@ -3059,12 +3059,18 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
     await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx notes:' });
     const g2 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, lynx, 'done')[1] ?? null; }, { label: 'G 2 回目' });
     const notes2 = JSON.parse(g2.text);
-    t.ok('2 回目は核の写しもほかのスレッドの一覧も繰り返さず、末尾（時刻）だけ。キャッシュの並び（人格・核・履歴・末尾）を壊さない', notes2.length === 1&& notes2[0].startsWith('<pleiad-turn-context>') && !notes2[0].includes('PR は小さく'), g2.text);
+    // 自分がこのスレッドに書いた投稿のリンク（core/bots/own-posts.mjs）。前のターンまでの自分の返事の id を、住所 + ?msg= で渡す
+    const ownOf = (notes) => notes.find((n) => n.startsWith('<pleiad-inner kind="tail"') && n.includes('あなたがこのスレッドに書いた投稿')) ?? '';
+    const msgIds = (note) => [...note.matchAll(/\?msg=([^\s&]+)/g)].map((m) => m[1]);
+    t.ok('2 回目は核の写しもほかのスレッドの一覧も繰り返さず、末尾（時刻）と、前のターンの自分の投稿のリンクだけ。キャッシュの並び（人格・核・履歴・末尾）を壊さない',
+      notes2.length === 2 && notes2[0].startsWith('<pleiad-turn-context>') && !notes2[0].includes('PR は小さく')
+      && JSON.stringify(msgIds(ownOf(notes2))) === JSON.stringify([g1.id]) && ownOf(notes2).includes(`/#pleiad/channels/channel/${dev.id}/${rootG.id}?msg=${g1.id}`), g2.text);
     await settled(rootG);
     await call('memory.write', { layer: lynx.id, text: '金曜に本番へ出さない', tier: 'always', sources: [] });
     await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx notes:' });
     const g3 = await until(async () => { const r = await read(dev.id, rootG.id); return botPost(r, lynx, 'done')[2] ?? null; }, { label: 'G 3 回目' });
-    t.ok('記憶の差分（前のターンの後に増えたもの）は末尾に出る', JSON.parse(g3.text).length === 1 && JSON.parse(g3.text)[0].includes('金曜に本番へ出さない'), g3.text);
+    t.ok('記憶の差分（前のターンの後に増えたもの）は末尾に出る', JSON.parse(g3.text).length === 2 && JSON.parse(g3.text)[0].includes('金曜に本番へ出さない'), g3.text);
+    t.ok('自分の投稿のリンクは差分だけ（前に渡した投稿は繰り返さない）', JSON.stringify(msgIds(ownOf(JSON.parse(g3.text)))) === JSON.stringify([g2.id]), g3.text);
     await settled(rootG);
     const sessionG = (await threadOf(rootG)).sessions[lynx.id];
     await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx compact' });
@@ -3074,8 +3080,10 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
       await call('channels.post', { channelId: dev.id, threadId: rootG.id, text: '@Lynx notes:' });
       const g5 = await until(async () => botPost(await read(dev.id, rootG.id), lynx, 'done')[4] ?? null, { label: 'G 5 回目' });
       const n = JSON.parse(g5.text);
-      return n.length === 3 && n[0].startsWith('<pleiad-memory-core>') && n[0].includes('PR は小さく') && n[0].includes('金曜に本番へ出さない')
-        && n[2].startsWith('<pleiad-inner kind="tail"') && n[2].includes('あなたがほかのスレッドで進めている作業');   // ほかのスレッドの一覧も、始まり・圧縮の後は全部取り直す
+      const own = msgIds(ownOf(n));
+      return n.length === 4 && n[0].startsWith('<pleiad-memory-core>') && n[0].includes('PR は小さく') && n[0].includes('金曜に本番へ出さない')
+        && n[2].startsWith('<pleiad-inner kind="tail"') && n[2].includes('あなたがほかのスレッドで進めている作業')   // ほかのスレッドの一覧も、始まり・圧縮の後は全部取り直す
+        && own.length === 4 && own[0] === g1.id && own[2] === g3.id;   // 自分の投稿のリンクも、圧縮の後は直近の数件を渡し直す（組み立て直した会話は前の id を知らない）
     })());
     t.ok('人格は並びの最後に毎ターン同じ（変わるのは末尾だけ）', await (async () => {
       await settled(rootG);
@@ -3129,7 +3137,8 @@ for (const begun of [null, 'thinking', 'tool', 'text', 'quota']) {
 
       await call('channels.post', { channelId: ops.id, threadId: three.root.id, text: '@Fox notes:' });
       const again = await until(async () => (await foxPosts(three.root))[1] ?? null, { label: 'fox 2 回目' });
-      t.ok('2 回目は一覧も bot の ToDo も繰り返さない（時刻の末尾だけ）', !tailOf(again) && !botTodoOf(again) && JSON.parse(again.text).length === 1, again.text);
+      t.ok('2 回目は一覧も bot の ToDo も繰り返さない（時刻の末尾と、前のターンの自分の投稿のリンクだけ）', !tailOf(again) && !botTodoOf(again) && JSON.parse(again.text).length === 2
+        && JSON.stringify(msgIds(ownOf(JSON.parse(again.text)))) === JSON.stringify([three.reply.id]), again.text);
       await idleOps(three.root);
 
       await call('todos.add', { sessionId: sessionTwo, items: [{ text: '報告を書く', status: 'doing' }] });

@@ -145,17 +145,22 @@ export function createClientWorkSupport(dependencies) {
   }
 
   let workSide;
+  let narrowWork;
 
   function mountListSide() {
+    narrowWork = matchMedia("(max-width:700px)");
     // 作業のダイアログの一覧の開け閉め（web/work-side.mjs）。ボタンの名前は ◆ の有無で替わるので、HTML の data-i18n には置かない。
     // 右の欄の幅の測り直しは filePreview（後で作る）へ。Ctrl+B はダイアログが開いている間、この一覧を開け閉めする（脇には効かない）
     workSide = createWorkSide({
       dialog: dependencies.$("workDialog"), openButton: dependencies.$("workOpenList"), closeButton: dependencies.$("workCloseList"),
-      width: () => innerWidth, duration: () => motionDuration(240), steps: () => matchMedia("(max-width:700px)").matches,
+      width: () => innerWidth, duration: () => motionDuration(240), steps: () => narrowWork.matches,
       store: { get: () => { try { return localStorage.getItem(SIDE_STORE); } catch { return null; } }, set: v => localStorage.setItem(SIDE_STORE, v) },
       relayout: () => { if (dependencies.filePreview.mounted() === dependencies.$("workDialog")) dependencies.filePreview.layout(); },
     });
     dependencies.$("workDialog").addEventListener("file-preview:layout", e => workSide.layout(e.detail.open));
+    narrowWork.addEventListener('change', () => {
+      if (dependencies.$('workDialog').open) renderBackground();
+    });
     return { workSide };
   }
 
@@ -240,11 +245,44 @@ export function createClientWorkSupport(dependencies) {
 
   let childSubagents;
 
-  function restoreChildSubagents() {
+  function restoreChildSubagents(items, groups) {
     if (dependencies.runtime?.conversationOnly || !dependencies.$('workDialog').open) return;
-    const roots = new Set(bg.scope?.sessions() ?? []);
-    if (dependencies.state.current) roots.add(dependencies.state.current);
-    childSubagents.update([...roots].flatMap(id => taskTree(dependencies.allTasks(), id).map(({ task }) => task)));
+    if (narrowWork.matches && bg.narrowDetail) { childSubagents.close(); return; }
+    items ??= dialogItems();
+    groups ??= workListGroups(items);
+    const visible = new Set(groups.flatMap(group => group.rows.map(row => row.key)));
+    childSubagents.update(items.filter(item => item.source === 'task' && visible.has(item.key)));
+  }
+
+  let childTails = null;
+
+  /** 作業の一覧の、key の行（無ければ null） */
+  function workRow(key) {
+    return dependencies.$('workList').querySelector(`[data-key="${CSS.escape(key)}"]`);
+  }
+
+  /**
+   * 子をまだ読み切っていない親ごとに、読み込んだ最後の子の行を見張る。その行が一覧の中で画面に入ったら（巻いて見えたら）、
+   * その親の次の CHILD_ROWS_PER_PARENT 件の行を読む。見えるまでは読まない
+   */
+  function watchChildTails(items) {
+    childTails?.disconnect();
+    childTails = null;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const tails = new Map();
+    for (const item of items) {
+      if (item.source === 'native' && item.parentSessionId && childSubagents.remaining(item.parentSessionId)) tails.set(item.parentSessionId, item.key);
+    }
+    if (!tails.size) return;
+    const list = dependencies.$('workList'), parents = new Map();
+    const observer = new IntersectionObserver(records => {
+      for (const record of records) if (record.isIntersecting && parents.has(record.target)) childSubagents.more(parents.get(record.target));
+    }, { root: list });
+    for (const [parent, key] of tails) {
+      const row = workRow(key);
+      if (row) { parents.set(row, parent); observer.observe(row); }
+    }
+    childTails = observer;
   }
 
   function backgroundItems(scope = null) {
@@ -422,9 +460,16 @@ export function createClientWorkSupport(dependencies) {
     const { live, ended, waiting } = workDialogState(items);
     workDialog.setWaiting(waiting);
     dependencies.$('workCount').textContent = t('dialog.work.count', { live, ended });
-    paintWorkList({ groups: workListGroups(items), selected: bg.selected, empty: t('dialog.work.none'),
+    const groups = workListGroups(items);
+    paintWorkList({ groups, selected: bg.selected, empty: t('dialog.work.none'),
       select: selectBackground, showMore: () => { bg.shownEnded += 10; renderBackground(); } });
     dependencies.$('workSplit').classList.toggle('showing', bg.narrowDetail && Boolean(bg.selected));
+    restoreChildSubagents(items, groups);
+    watchChildTails(items);
+    if (narrowWork.matches && !bg.narrowDetail) {
+      if (bg.view || dependencies.$('workBody').dataset.paneKind) dependencies.openDetail(null);
+      return;
+    }
     let item = items.find(x => x.key === bg.selected) ?? null;
     // Keep an open command's last output when it leaves the running list.
     if (!item && bg.view?.item.group === 'command' && bg.view.key === bg.selected) item = { ...bg.view.item, live: false };
@@ -487,12 +532,12 @@ export function createClientWorkSupport(dependencies) {
     dependencies.refreshTaskChromeWindows();
     renderBackground();
     bg.press = null;
-    restoreChildSubagents();
-    // 配信の間に始まって終わった子孫の委譲も一覧に出すため、会話の分を読み直す
+    // 閉じている間に始まって終わった子孫の委譲も一覧に出すため、見えている会話（今の会話か、範囲の会話）の委譲の木だけを読み直す。
+    // 中身（発言）は読まない。木は会話ごとに覚えていて、配信・つなぎ直しで古くなった会話の分だけが実際に取りに行く
     if (scope) dependencies.watchSessions([...scope.sessions()], { force: true });
     else void dependencies.loadTaskCards(dependencies.state.current);
     if (typeof key !== 'string') dependencies.$('workList').scrollTop = 0;
-    else dependencies.$('workList').querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+    else workRow(key)?.scrollIntoView({ block: 'nearest' });
   }
 
   let presentWorkDetailHead;
@@ -521,7 +566,7 @@ export function createClientWorkSupport(dependencies) {
       status: statusText(item), waiting: Boolean(item.waiting),
       elapsed: item.hostOffline ? (item.hostUntil ? t('dialog.work.hostOfflineUntil', { time: dependencies.clockOf(item.hostUntil) }) : t('dialog.work.hostOfflineThread')) : elapsedText(item),
       backLabel: t('dialog.work.backToList'),
-      back: () => { bg.narrowDetail = false; dependencies.$('workSplit').classList.remove('showing'); },
+      back: () => { bg.narrowDetail = false; renderBackground(); },
       entries: workDetailEntries, remote: canOpenHost ? { label: t('dialog.work.openOnHost'), open: () => dependencies.openOnHost(item) } : null, stop,
     });
   }
@@ -558,7 +603,7 @@ export function createClientWorkSupport(dependencies) {
     /** history は過去のツールカードから findSubagent で引き直した子。 */
     bg = { scope: null, selected: null, extra: new Map(), history: new Map(), finding: new Set(), notFound: new Set(), view: null, narrowDetail: false, shownEnded: 10, press: null };
     childSubagents = createChildSubagentIndex({
-      subagents: dependencies.conversationSupport.subagents,
+      subagentPages: dependencies.conversationSupport.subagentPages,
       changed: () => {
         syncWorkEntry();
         if (dependencies.$('workDialog').open) renderBackground();
@@ -596,7 +641,7 @@ export function createClientWorkSupport(dependencies) {
   }
 
   function bindDialogClose() {
-    dependencies.$('workDialog').addEventListener('close', () => { dependencies.disposeModalChild(); dependencies.workComposer?.hide(); workSide.end(); childSubagents.close(); bg.view?.command?.dispose(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); dependencies.flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; dependencies.modalToc.reset(); dependencies.closeModalPane(); delete dependencies.$('workBody').dataset.paneKind; dependencies.syncModalWatch(); });
+    dependencies.$('workDialog').addEventListener('close', () => { dependencies.disposeModalChild(); dependencies.workComposer?.hide(); workSide.end(); childSubagents.close(); childTails?.disconnect(); childTails = null; bg.view?.command?.dispose(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); dependencies.flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; dependencies.modalToc.reset(); dependencies.closeModalPane(); delete dependencies.$('workBody').dataset.paneKind; dependencies.syncModalWatch(); });
   }
 
   let sessionTodo;
