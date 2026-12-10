@@ -1,0 +1,105 @@
+// Plus（managed）のモデルの口の一時的な失敗（429・502・503）を、中継（relayModel）が Agent へヘッダを書く前にだけやり直す。
+// Plus 自身の断り（credit_exhausted など）と、ストリームを受け始めた後の失敗はやり直さない。
+// Pleiad Agent の実体（固定のモデル）を使い、Plus の口への fetch だけ差し替える
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
+import { managedFailure, managedFailureBody, managedRetryWait } from '../../core/backends/pleiad-agent-retry.mjs';
+
+export const name = 'pleiad-agent-retry';
+export const title = 'Plus のモデルの口の一時的な失敗をやり直す（429→200・502×3・credit_exhausted・ストリームの途中）';
+
+const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+
+export default async function (t) {
+  // ---- 判断（純粋な関数）
+  const wait = (status, code, retryAfterMs = null, attempt = 0) => managedRetryWait({ status, code, retryAfterMs, upstreamStatus: null }, attempt);
+  t.ok('上流の 429 は Retry-After の秒だけ待つ', wait(429, 'upstream_rate_limited', 2000) === 2000);
+  t.ok('Retry-After が無ければ短い待ち（回ごとに倍）', wait(502, 'upstream_error') === 1000 && wait(502, 'upstream_error', null, 1) === 2000);
+  t.ok('2 回やり直したら止める', wait(503, null, null, 2) === null);
+  t.ok('Retry-After が長すぎるときは待たずに失敗を返す', wait(429, 'upstream_rate_limited', 60_000) === null);
+  t.ok('Plus 自身の 429（credit_exhausted・rate_limited）はやり直さない',
+    wait(429, 'credit_exhausted') === null && wait(429, 'rate_limited') === null);
+  t.ok('503 model_unavailable（提供元が無い）はやり直さない', wait(503, 'model_unavailable') === null);
+  t.ok('400・401 はやり直さない', wait(400, null) === null && wait(401, 'unauthenticated') === null);
+  const parsed = await managedFailure(json(502, { error: { code: 'upstream_error', message: 'secret-in-body sk-or-xyz', upstreamStatus: 429 } }, { 'retry-after': '2' }));
+  assert.deepEqual(parsed, { status: 502, code: 'upstream_error', retryAfterMs: 2000, upstreamStatus: 429 });
+  const sent = managedFailureBody(parsed);
+  t.ok('Agent へ渡す本文は status・code・upstreamStatus・Retry-After だけ（本文の message は渡さない）',
+    !sent.includes('secret') && JSON.parse(sent).error.code === 'upstream_error' && JSON.parse(sent).error.retryAfterSeconds === 2, sent);
+
+  // ---- 中継（本物の Pleiad Agent と固定のモデル。Plus の口への fetch を差し替える）
+  const fixture = await startPleiadAgentFixture({ token: 'retry-key', reply: () => 'ok' });
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-retry-'));
+  const saved = {};
+  for (const key of Object.keys(fixture.env)) saved[key] = process.env[key];
+  const realFetch = globalThis.fetch;
+  const url = new URL(fixture.model.baseUrl + '/chat/completions');
+  let script = [];
+  let calls = 0;
+  globalThis.fetch = (input, init) => {
+    if (String(input) !== url.href) return realFetch(input, init);
+    calls++;
+    const next = script.shift();
+    return next ? Promise.resolve(next()) : realFetch(input, init);
+  };
+  const run = async (steps) => {
+    script = steps;
+    calls = 0;
+    try { return { result: await backend.internalTurn({ prompt: 'hello', model: 'fixture', cwd: scratch }) }; }
+    catch (error) { return { error }; }
+  };
+  let backend;
+  try {
+    Object.assign(process.env, fixture.env, { PLEIAD_AGENT_MODEL: '', PLEIAD_AGENT_BASE_URL: '', PLEIAD_AGENT_API_KEY: '' });
+    ({ backend } = await import('../../core/backends/pleiad-agent.mjs'));
+    backend.attachHost({
+      pleiadAgentModelKey: async () => null,
+      pleiadAgentPlus: {
+        url,
+        async models() { return { fixture: { label: 'Fixture', vision: false, context: 32_000 } }; },
+        async authorization() { return { key: 'retry-key', headers: {} }; },
+      },
+    });
+
+    const limited = await run([() => json(429, { error: { code: 'upstream_rate_limited', message: 'busy', upstreamStatus: 429 } })]);
+    t.ok('上流の 429 の次の 200 で、ターンは成功する（送ったのは 2 回）', !limited.error && (limited.result?.text ?? limited.result) === 'ok' && calls === 2,
+      `${limited.error?.message} calls=${calls}`);
+
+    const bad = () => json(502, { error: { code: 'upstream_error', upstreamStatus: 429 } }, { 'retry-after': '0' });
+    const down = await run([bad, bad, bad]);
+    t.ok('502 が続くと 2 回やり直して（計 3 回）失敗を返す', down.error && calls === 3 && !down.error.plusStop, `${down.error?.message} calls=${calls}`);
+
+    const busy = () => json(429, { error: { code: 'upstream_rate_limited' } }, { 'retry-after': '0' });
+    const crowded = await run([busy, busy, busy]);
+    t.ok('上流の 429 で諦めても、Plus の断り（plusStop）にしない', crowded.error && calls === 3 && !crowded.error.plusStop,
+      `${crowded.error?.message} calls=${calls}`);
+
+    const credit = await run([() => json(429, { error: { code: 'credit_exhausted', message: 'used up' } }, { 'retry-after': '0' })]);
+    t.ok('credit_exhausted はやり直さず、Plus の断りとして code を持ち帰る',
+      credit.error?.plusStop === true && credit.error.code === 'credit_exhausted' && credit.error.status === 429 && calls === 1,
+      `${credit.error?.message} code=${credit.error?.code} calls=${calls}`);
+
+    const broken = () => {
+      let sentOnce = false;
+      const stream = new ReadableStream({
+        pull(controller) {
+          if (!sentOnce) {
+            sentOnce = true;
+            controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"par"}}]}\n\n'));
+          } else controller.error(new Error('connection reset mid-stream'));
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    const midway = await run([broken]);
+    t.ok('ストリームを受け始めた後の失敗はやり直さない（送ったのは 1 回）', midway.error && calls === 1, `${midway.error?.message} calls=${calls}`);
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    await fixture.close();
+    await fs.rm(scratch, { recursive: true, force: true });
+  }
+}
