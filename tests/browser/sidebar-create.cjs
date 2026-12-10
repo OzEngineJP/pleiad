@@ -66,33 +66,36 @@ async page => {
   check((await sent('channels.create')).some(m => m.args.args?.name === name), 'Enter で channels.create に名前を渡す');
   check(await page.locator('#groups .cs-new').count() === 0, '作ると欄は閉じる');
   await page.waitForFunction(n => document.querySelector('.channels-view .top h2')?.textContent.includes(n), name);
-  check(await heading.locator('xpath=..').locator('.chsec-chev').count() === 1
-    && await heading.locator('xpath=../..').locator('.channel-archive-head').count() === 1,
-    '空のチャンネルにも開閉とアーカイブがある');
+  const channelHead = heading.locator('xpath=..');
+  check(await channelHead.locator('.chsec-chev, .fam-chev').count() === 0
+    && await heading.locator('xpath=../..').locator('.channel-archive-head, .row[data-thread]').count() === 0
+    && await channelHead.getAttribute('aria-expanded') === null,
+    'チャンネルは 1 行で、開閉・スレッド・アーカイブの行は無い');
   await shot('02-created');
 
-  const channelHead = heading.locator('xpath=..');
   const channelKey = await channelHead.getAttribute('data-key');
   const waitForChannelControls = visible => page.waitForFunction(({ key, visible }) => {
     const head = [...document.querySelectorAll('.thread-channel .chsec-head')].find(n => n.dataset.key === key);
     if (!head) return false;
-    return getComputedStyle(head.querySelector('.chsec-ic')).opacity === (visible ? '0' : '1')
-      && getComputedStyle(head.querySelector('.fam-chev')).opacity === (visible ? '1' : '0')
-      && getComputedStyle(head.querySelector('.row-more')).visibility === (visible ? 'visible' : 'hidden');
+    return getComputedStyle(head.querySelector('.chsec-ic')).opacity === '1'
+      && getComputedStyle(head.querySelector('.row-more')).opacity === (visible ? '1' : '0');
   }, { key: channelKey, visible });
-  await channelHead.locator('.chsec-chev').click();
-  await channelHead.locator('.chsec-chev').click();
+  await page.locator('#q').focus();
+  await waitForChannelControls(false);
+  await channelHead.hover();
   await waitForChannelControls(true);
-  await page.locator('#q').click();
-  check(await channelHead.evaluate(n => n.classList.contains('is-active')), '開閉したチャンネルは木の移動先として残る');
+  await page.mouse.move(900, 400);
   await waitForChannelControls(false);
   await page.locator('#groups').focus();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowLeft');
+  for (let i = 0; i < 40; i++) {
+    const key = await page.evaluate(() => document.getElementById(document.getElementById('groups').getAttribute('aria-activedescendant'))?.dataset.key);
+    if (key === channelKey) break;
+    await page.keyboard.press('ArrowDown');
+  }
   await waitForChannelControls(true);
   await page.locator('#q').focus();
   await waitForChannelControls(false);
-  results.push('チャンネルの矢印とメニューはホバー中とキーボード操作時だけ見え、離れると # に戻る');
+  results.push('チャンネルの ⋮ はホバー中とキーボード操作時だけ見え、# は動かない');
 
   // ---- 同じ名前: 理由が欄の下に出て、打った字は残る。Esc で閉じて ＋ へ戻る
   await add.click();

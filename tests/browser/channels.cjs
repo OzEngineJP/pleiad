@@ -271,7 +271,7 @@ async page => {
   await channelRow.locator('.row-more').click();
   const channelMenu = page.getByRole('menu').last();
   const channelMenuText = await channelMenu.textContent();
-  check(channelMenuText.includes('アーカイブ') && channelMenuText.includes('フォルダーを作る'), 'the channel row menu offers archive and folder creation');
+  check(channelMenuText.includes('アーカイブ') && !channelMenuText.includes('フォルダーを作る'), 'the channel row menu offers archive and no folder creation (statuses live in the channel)');
   await channelMenu.getByText('チャンネルの設定', { exact: true }).click();
   const dlg = page.locator('dialog.ch-settings');
   await dlg.waitFor({ state: 'visible' });

@@ -1,8 +1,8 @@
 // スマホの幅の引き出し（脇。web/client.mjs の initSidebar・の置き場所の木）の実ブラウザーの確かめ:
-//   - どの区画も件数で絞らずに全部を出す。同じ状態の会話 12 件・スレッド 9 件のチャンネルがすべて並び、「ほか N 件」「表示を減らす」は無い
+//   - どの区画も件数で絞らずに全部を出す。同じ状態の会話 12 件がすべて並び、「ほか N 件」「表示を減らす」は無い。スレッド 9 件のチャンネルは 1 行だけ（スレッドの行は出さない）
 //   - 前の版が保存した好み（chMore・statusMore）が残っていても崩れず、次の保存で消える
-//   - 状態の見出し・チャンネルの開閉・行の「…」・フィルターを押しても閉じない
-//   - 会話の行・チャンネルの名前・チャンネルの新規スレッド・スレッドの行を押すと閉じる。新規スレッドは流れの入力欄に居場所を置く
+//   - 状態の見出し・行の「…」・フィルターを押しても閉じない
+//   - 会話の行・チャンネルの名前・チャンネルの新規スレッドを押すと閉じる。新規スレッドは流れの入力欄に居場所を置く
 // 実行: node tests/browser/drawer-stays-open.mjs（PW_CORE・PW_CHROMIUM で替えられる）
 // 本物のサーバー（fake のバックエンド・一時のデータ置き場・別ポート）だけと話す。会話 12 件（同じ状態）と返信のあるスレッド 9 件のチャンネルを WS で作る
 import fs from 'node:fs';
@@ -123,10 +123,7 @@ try {
   await page.waitForTimeout(300);
   check(await isOpen(), 'bot の面へ切り替えても脇は開いたまま');
   await page.locator(chan).waitFor();
-  check(await count(threadRows) === THREADS, `チャンネルのスレッド ${THREADS} 件がすべて並ぶ`, await count(threadRows));
-  await tapKeeps(page.locator(`${chan} > .grp-head .chsec-chev`), 'チャンネルの開閉');
-  await tapKeeps(page.locator(`${chan} > .grp-head .chsec-chev`), 'チャンネルの開閉（戻す）');
-  check(await count(threadRows) === THREADS, 'チャンネルを開き直してもスレッドが全部並ぶ');
+  check(await count(threadRows) === 0, 'チャンネルのスレッドは脇に並べない（チャンネルの画面で見る）', await count(threadRows));
   await page.locator(`${chan} > .grp-head .chsec-name`).click();
   await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
   check(true, 'チャンネルの名前を押すと閉じる');
@@ -137,10 +134,6 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(150);
   }
-  await openDrawer();
-  await page.locator(threadRows).last().click();   // 前の版なら畳まれていた、いちばん古いスレッド
-  await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
-  check(true, 'スレッドの行を押すと閉じる');
 
   check(errors.length === 0, '画面の例外なし', errors);
   await ctx.close();

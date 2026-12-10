@@ -330,13 +330,13 @@ export default async function (t) {
     triggerMenu('dev');
     triggerMenu('design');
     triggerMenu('old-design');
-    const localItems = threadFolderItems(menuContexts.get('c1'), () => {});
-    const remoteItems = threadFolderItems(menuContexts.get('c2'), () => {});
-    const remoteArchivedItems = threadFolderItems(menuContexts.get('c3'), () => {});
-    t.ok('この PC のチャンネルの見出しメニューは設定・アーカイブ・フォルダー作成を持つ',
+    const localItems = threadFolderItems(menuContexts.get('c1'));
+    const remoteItems = threadFolderItems(menuContexts.get('c2'));
+    const remoteArchivedItems = threadFolderItems(menuContexts.get('c3'));
+    t.ok('この PC のチャンネルの見出しメニューは設定・アーカイブだけ（フォルダー作成は無い）',
       localItems.some((x) => x.label === translate('channels:side.channelSettings'))
       && localItems.some((x) => x.label === translate('channels:side.archiveChannel'))
-      && localItems.some((x) => x.label === translate('channels:side.createFolder')));
+      && localItems.length === 2);
     t.ok('ほかのホストのチャンネルの見出しメニューは「開く」だけ（通常・アーカイブとも）',
       remoteItems.length === 1 && remoteItems[0].label === translate('channels:routines.openChannel')
       && remoteArchivedItems.length === 1 && remoteArchivedItems[0].label === translate('channels:routines.openChannel'));
@@ -349,8 +349,8 @@ export default async function (t) {
     // organizeThreads は行の hostId を引き継ぐ
     const reqs = [];
     const actions = createChannelActions((cmd, payload) => { reqs.push({ cmd, ...payload }); return Promise.resolve({}); });
-    await actions.organizeThreads({ channelId: 'c1', action: 'createFolder', name: 'A' });
-    await actions.organizeThreads({ channelId: 'c2', hostId: 'studio', action: 'createFolder', name: 'B' });
+    await actions.organizeThreads({ channelId: 'c1', action: 'moveThread', threadId: 't1', statusId: 'archive' });
+    await actions.organizeThreads({ channelId: 'c2', hostId: 'studio', action: 'moveThread', threadId: 't2', statusId: 'archive' });
     t.ok('organizeThreads は手元なら hostId なし、ほかのホストなら外側の hostId 付きで送る',
       reqs[0].op === 'channels.organizeThreads' && !('hostId' in reqs[0]) && !('hostId' in reqs[0].args)
       && reqs[1].op === 'channels.organizeThreads' && reqs[1].hostId === 'studio' && !('hostId' in reqs[1].args), JSON.stringify(reqs));
