@@ -428,7 +428,8 @@ export default async function (t) {
   // ---- マイクの権限（Electron・macOS・Android。実機の確認はできていない）
   {
     const main = read('desktop/main.cjs');
-    t.ok('Electron: マイクは本体の画面（メインフレーム・同じ origin）の音声入力（media で audio だけ）に限って許可する。映像・ほかの枠・ほかの権限は断る', /own && \(permission === 'clipboard-sanitized-write' \|\| audioOnly\)/.test(main)
+    // 例外はノートテイカーの PC の音（画面が開けた数秒の間の画面の取り込み 1 回。desktop/system-audio.cjs と tests/unit/desktop-system-audio.mjs）
+    t.ok('Electron: マイクは本体の画面（メインフレーム・同じ origin）の音声入力（media で audio だけ）に限って許可する。映像・ほかの枠・ほかの権限は断る', /own && \(permission === 'clipboard-sanitized-write' \|\| audioOnly \|\| systemAudio\.allowsPermission\(permission, details\)\)/.test(main)
       && /permission === 'media' && Array\.isArray\(details\.mediaTypes\)[^\n]*every\(type => type === 'audio'\)/.test(main) && /details\.isMainFrame && new URL\(details\.requestingUrl\)\.origin === origin/.test(main));
     t.ok('macOS: NSMicrophoneUsageDescription と audio-input の entitlement（electron-builder の既定の entitlement を含めて）', /NSMicrophoneUsageDescription/.test(read('electron-builder.yml')) && /entitlements: build\/entitlements\.mac\.plist/.test(read('electron-builder.yml'))
       && /com\.apple\.security\.device\.audio-input/.test(read('build/entitlements.mac.plist')) && /allow-jit/.test(read('build/entitlements.mac.plist')));

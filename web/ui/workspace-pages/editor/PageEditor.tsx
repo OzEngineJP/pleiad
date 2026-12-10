@@ -21,6 +21,7 @@ import { Attachment, uploadAttachment } from './Attachments';
 import { attachmentIdOf, deleteAttachmentWithUndo } from './delete-attachment';
 import type { Notice } from '../delete-page';
 import { MarkdownTable } from './MarkdownTable';
+import { Notetaker } from '../notetaker/Notetaker';
 import { Popover } from './Popover';
 import { SharedMarkdown } from './SharedMarkdown';
 import { isStorageLimit } from '../../../../core/plus/storage.mjs';
@@ -454,6 +455,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       }
       case 'horizontalRule': return <hr />;
       case 'markdownTable': return <MarkdownTable attrs={attrs} write={readOnly ? undefined : patch => attributes(patch, blockId + ':table')} />;
+      case 'notetaker': return <Notetaker attrs={attrs} write={readOnly ? undefined : (patch, key) => attributes(patch as Block['attrs'], key ? `${blockId}:${key}` : undefined)} />;
       case 'image':
       case 'file': return <Attachment attrs={attrs} image={type === 'image'} client={client} pageId={id} />;
       case 'childPage': {

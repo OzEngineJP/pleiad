@@ -19,8 +19,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await sleep(10); } return fn(); }
 
 /** /voice-ws へつなぐ。受けた JSON・バイナリを溜める */
-async function voiceSocket({ port, token, headers = {} }) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/voice-ws?token=${token}`, { headers });
+async function voiceSocket({ port, token, headers = {}, query = '' }) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/voice-ws?token=${token}${query}`, { headers });
   const json = [], audio = [];
   ws.on('message', (data, isBinary) => { if (isBinary) audio.push(Buffer.from(data)); else json.push(JSON.parse(data.toString())); });
   const closed = new Promise((res) => ws.on('close', (code) => res(code)));
@@ -69,6 +69,18 @@ export default async function (t) {
     t.ok('/voice-ws: 登録に無い端末の名乗りも 403', stranger.status === 403, String(stranger.message));
     const noScope = await voiceSocket({ port: server.port, token: server.token, headers: { [BROWSER_SCOPE_HEADER]: 'not-a-handle' } }).catch((e) => e);
     t.ok('/voice-ws: ブラウザー範囲の札が無効・使用済みなら、この PC からでも 403（札が先）', noScope.status === 403, String(noScope.message));
+    // ノートテイカー（?mode=notes）の入口は通話より狭い: この PC の窓とペアリング済みの端末だけ。ブラウザー範囲の接続は 403（クラウドの PC で払い先があいまいになるため）
+    const notesLocal = await voiceSocket({ port: server.port, token: server.token, query: '&mode=notes' }).catch((e) => e);
+    t.ok('/voice-ws?mode=notes: この PC の窓は入れる（要約だけの hello に ready が返る）', notesLocal.ws && (notesLocal.send({ t: 'hello', transcribe: false }), await waitFor(() => notesLocal.json.some((m) => m.t === 'ready'))), String(notesLocal.message));
+    notesLocal.ws?.close();
+    const notesBadToken = await voiceSocket({ port: server.port, token: 'wrong', query: '&mode=notes' }).catch((e) => e);
+    t.ok('/voice-ws?mode=notes: トークンが違えば 401', notesBadToken.status === 401, String(notesBadToken.message));
+    const notesRelayed = await voiceSocket({ port: server.port, token: server.token, headers: { 'x-forwarded-for': '10.0.0.5' }, query: '&mode=notes' }).catch((e) => e);
+    t.ok('/voice-ws?mode=notes: 端末の印が無い中継越しは 403', notesRelayed.status === 403, String(notesRelayed.message));
+    const notesStranger = await voiceSocket({ port: server.port, token: server.token, headers: { 'x-forwarded-for': '10.0.0.5', 'x-pleiad-device': 'no-such-device' }, query: '&mode=notes' }).catch((e) => e);
+    t.ok('/voice-ws?mode=notes: 登録に無い端末の名乗りも 403', notesStranger.status === 403, String(notesStranger.message));
+    const notesScope = await voiceSocket({ port: server.port, token: server.token, headers: { [BROWSER_SCOPE_HEADER]: 'not-a-handle' }, query: '&mode=notes' }).catch((e) => e);
+    t.ok('/voice-ws?mode=notes: ブラウザー範囲の札が無効なら、この PC からでも 403', notesScope.status === 403, String(notesScope.message));
     // 通話を受ける接続の線引き（/ws の ready.voice と /voice-ws が同じ判定）
     t.ok('voiceAllowed: この PC の画面・中継越しのペアリング済み端末・範囲 remote のブラウザーは通話できる',
       voiceAllowed({ local: true }) && voiceAllowed({ via: { id: 'd1' } }) && voiceAllowed({ browserLevel: 'remote' }));

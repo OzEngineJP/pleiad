@@ -92,9 +92,11 @@ mac:
     - Contents/Helpers/pleiad-computer-helper
   icon: desktop/icon.icns
   category: public.app-category.productivity
-  # 通話モード（docs/specs/web.md）のマイク。説明文と、署名・公証した版の entitlement（audio-input）。Mac の実機では確かめていない
+  # 通話モード（docs/specs/web.md）とノートテイカー（docs/specs/workspace-pages.md）のマイク、ノートテイカーの PC の音（desktop/system-audio.cjs）。
+  # 説明文と、署名・公証した版の entitlement（audio-input）。Mac の実機では確かめていない
   extendInfo:
-    NSMicrophoneUsageDescription: Pleiad uses the microphone only during a voice call you start, to talk to your agent.
+    NSMicrophoneUsageDescription: Pleiad uses the microphone only during a voice call or a meeting recording you start.
+    NSAudioCaptureUsageDescription: Pleiad records your computer's audio only during a meeting recording you start, to transcribe the other participants.
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   # 1 つずつ署名するのはコード（Mach-O）だけにする。@electron/osx-sign は「バイナリらしい」データのファイルも 1 つずつ署名し、

@@ -81,4 +81,10 @@ contextBridge.exposeInMainWorld('plyDesktop', {
   },
   // 画面のリンクを既定のブラウザーで開く（web/link-open.mjs）。この窓（ローカル）にだけ出す
   openExternal: url => ipcRenderer.invoke('pleiad:open-external', url),
+  // ノートテイカーの PC の音（desktop/system-audio.cjs）。arm() の後の数秒の間に getDisplayMedia を呼ぶと、選択なしで PC の出力の音が取れる。
+  // Windows と macOS だけ。この窓（ローカル）にだけ出す
+  systemAudio: {
+    supported: process.platform === 'win32' || process.platform === 'darwin',
+    arm: () => ipcRenderer.invoke('pleiad:system-audio-arm'),
+  },
 });

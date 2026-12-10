@@ -1268,6 +1268,26 @@
     "ui:worktree.checkingTitle": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:workspacePages.notetaker.starting": {
+      "kind": "aria",
+      "reason": "読み上げにだけ使う（録り始めの準備中は、ボタンの弧の印の role=\"status\" の名前。画面に字は出さない）"
+    },
+    "ui:workspacePages.notetaker.stopping": {
+      "kind": "aria",
+      "reason": "読み上げにだけ使う（止めている間は、ボタンの弧の印の role=\"status\" の名前。画面に字は出さない）"
+    },
+    "ui:workspacePages.notetaker.listening": {
+      "kind": "aria",
+      "reason": "読み上げにだけ使う（文字起こしがまだ空の間の場所取りの role=\"status\" の名前。画面には場所取りの明暗だけを出す）"
+    },
+    "ui:workspacePages.notetaker.recording": {
+      "kind": "state",
+      "reason": "録音している状態の名札（相手に録っていると分かる必要がある。録音中の丸の role=\"status\" の名前）"
+    },
+    "ui:workspacePages.notetaker.error.daily-limit.title": {
+      "kind": "refusal",
+      "reason": "今日の録音の上限に達して録れない理由（失敗・拒否の理由なので残す）"
     }
   },
   "hardcoded": []

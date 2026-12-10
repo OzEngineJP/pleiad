@@ -1,0 +1,87 @@
+/* ノートテイカーのブロック（モック page-notetaker.html の .nt の写し）。共通部品（.btn・Tabs・Menu）の見た目は変えず、並べ方だけ足す */
+.wp-notetaker{position:relative;container:nt/inline-size}
+.nt-head{display:flex;align-items:center;gap:0 var(--sp-2);min-height:var(--hit)}
+.nt-title{flex:0 1 auto;min-width:0;width:auto;field-sizing:content;max-width:100%;padding:0;border:0;outline:none;background:transparent;font:inherit;font-weight:600;font-size:var(--fs-title);line-height:1.35;color:var(--ink-strong);text-overflow:ellipsis}
+.nt-title::placeholder{color:var(--ink-weak);font-weight:400}
+.nt-when{color:var(--ink-weak);font-size:var(--fs-ui);font-variant-numeric:tabular-nums;white-space:nowrap}
+.nt-bar{display:flex;align-items:center;gap:var(--sp-1) var(--sp-2);flex-wrap:wrap;margin-top:var(--sp-1)}
+.nt-tabs{display:flex;align-items:center;gap:var(--sp-1);min-width:0}
+.nt-tab{display:inline-flex;align-items:center;flex:none;min-height:var(--hit);padding-inline:var(--sp-2);border-radius:var(--r-pill);background:transparent;font-size:var(--fs-ui);color:var(--ink);white-space:nowrap;cursor:pointer;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.nt-tab:hover{background:var(--surface-hover)}
+.nt-tab[aria-selected="true"]{background:var(--surface-sel);color:var(--ink-blue);font-weight:600} /* allow-blue: 選んでいるタブ（開いているページと同じ） */
+.nt-spin{width:13px;height:13px;margin-inline-end:6px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;animation:nt-spin var(--dur-spin) linear infinite}
+@keyframes nt-spin{to{transform:rotate(360deg)}}
+.nt-ctl{display:flex;align-items:center;gap:var(--sp-1);margin-inline-start:auto}
+.nt-ctl .wp-icon{width:var(--icon-s);height:var(--icon-s)}
+.nt-rec{display:inline-flex;align-items:center;gap:var(--sp-2)}
+.nt-dot{position:relative;isolation:isolate;display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;overflow:hidden;background:var(--surface-2);color:var(--ink-strong)}
+.nt-dot .nt-fill{position:absolute;inset:0;border-radius:50%;background:var(--fill-primary);color:var(--on-fill);transform:scale(calc(.5 + var(--lvl,0) * .5));opacity:calc(.22 + var(--lvl,0) * .5);transition:transform var(--dur-meter) linear,opacity var(--dur-meter) linear}
+.nt-dot .wp-icon{position:relative;z-index:1;width:12px;height:12px}
+.nt-tm{min-width:3.2em;font-size:var(--fs-s);font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink-strong)}
+
+.nt-body{margin-top:var(--sp-2);min-height:120px;border-radius:var(--r-m);background:var(--surface-1);padding:var(--sp-3) var(--sp-4) var(--sp-4);overflow:hidden}
+.nt-body:focus-visible{outline:2px solid var(--fill-primary);outline-offset:2px}
+.nt-empty{margin:0;color:var(--ink-weak)}
+
+/* できないとき（太字の一文と弱い理由。色は付けない） */
+.nt-alert{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-1) var(--sp-3);margin-top:var(--sp-2);padding:var(--sp-2) 0}
+.nt-msg{flex:1;min-width:12em}
+.nt-msg b{display:block;color:var(--ink-strong);font-size:var(--fs-body)}
+.nt-msg span{display:block;color:var(--ink-weak);font-size:var(--fs-ui)}
+.nt-pane-note{display:grid;gap:var(--sp-2);justify-items:start;padding-block:var(--sp-3)}
+.nt-pane-note b{color:var(--ink-strong)}
+.nt-pane-note span{color:var(--ink-weak);font-size:var(--fs-ui);margin-top:-6px}
+
+/* 要約 */
+.nt-sum h4{margin:var(--sp-3) 0 var(--sp-1);font-size:var(--fs-l);line-height:1.35;color:var(--ink-strong)}
+.nt-sum>section:first-child h4{margin-top:0}
+.nt-sum ul{margin:0;padding-inline-start:1.5em}
+.nt-sum ul.nt-todo{list-style:none;padding-inline-start:0}
+.nt-sum li{padding-block:1px}
+.nt-sum ul.nt-todo li{display:flex;align-items:flex-start;gap:var(--sp-2)}
+.nt-sum ul.nt-todo .nt-text{flex:1;min-width:0}
+.nt-sum .ui-checkbox,.nt-memo .ui-checkbox{flex:none;align-self:center}
+button.nt-cite{display:inline-grid;place-items:center;min-width:1.45em;min-height:0;height:1.45em;margin-inline-start:3px;padding:0 3px;border-radius:var(--r-s);background:transparent;vertical-align:.32em;font-size:var(--fs-meta);font-weight:600;line-height:1;color:var(--ink-blue);font-variant-numeric:tabular-nums;cursor:pointer} /* allow-blue: 根拠の番号（リンクの青） */
+button.nt-cite:hover{background:var(--surface-sel)}
+
+/* 話者のラベル（押すと名前を付ける） */
+.nt-who,button.nt-who{color:var(--ink-weak);font-size:var(--fs-ui);font-weight:600}
+button.nt-who{display:inline-block;min-height:0;max-width:100%;padding:.08em var(--sp-1) 0;margin-inline-start:calc(-1 * var(--sp-1));border-radius:var(--r-s);background:transparent;line-height:inherit;text-align:start;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+button.nt-who:hover,button.nt-who[aria-expanded="true"]{background:var(--surface-sel);color:var(--ink)}
+.nt-text button.nt-who{margin-inline-start:0;font-size:.94em;color:var(--ink-strong);background:var(--surface-sel)}
+.nt-text button.nt-who:hover{background:var(--surface-3)}
+
+/* メモ */
+.nt-memo-row{display:flex;align-items:baseline;gap:var(--sp-2);padding-block:2px}
+.nt-memo-row input:not(.ui-checkbox){flex:1;min-width:0;padding:2px 0;border:0;outline:none;background:transparent;font:inherit;color:inherit}
+.nt-memo-row input::placeholder{color:var(--ink-weak)}
+.nt-memo-row input:checked+input{color:var(--ink-weak);text-decoration:line-through}
+
+/* 文字起こし */
+.nt-tx{display:grid;gap:2px}
+.nt-ln{display:grid;grid-template-columns:3.2em 4.4em minmax(0,1fr);gap:var(--sp-3);padding:2px var(--sp-2);margin-inline:calc(-1 * var(--sp-2));border-radius:var(--r-s)}
+.nt-ln>.nt-who{align-self:start;justify-self:start;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-top:.08em}
+.nt-ts{color:var(--ink-weak);font-size:var(--fs-meta);font-variant-numeric:tabular-nums;padding-top:.22em}
+.nt-ln[data-mark]{background:var(--surface-sel)}
+.nt-band{grid-column:2 / -1;display:block;height:11px;margin-block:6px;width:12%;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-3) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
+
+/* 要約を作っている間の帯（.wp-loading と同じ帯を、中身の位置に置く） */
+.nt-skel{display:block}
+.nt-skel span{display:block;height:11px;margin-block:6px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-3) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think var(--dur-glint) var(--ease-organic) infinite}
+.nt-skel:not(.nt-skel-flat) span:first-child{height:15px;width:min(120px,40%)!important}
+
+/* 幅が狭いブロック（スマホ・狭い列）: 時刻と話者は文の上の行に並べる */
+@container nt (max-width:460px){
+  .nt-head{flex-wrap:wrap}
+  .nt-title{flex:1 1 0}
+  .nt-when{order:3;flex-basis:100%;margin-top:-2px}
+  .nt-ln{display:block;padding-block:4px}
+  .nt-ln>.nt-ts,.nt-ln>.nt-who{display:inline-block;vertical-align:baseline;margin-inline-end:var(--sp-2);padding:0}
+  button.nt-who{max-width:12em}
+  .nt-ln>.nt-text{display:block}
+  .nt-band{width:30%}
+}
+@media (prefers-reduced-motion:reduce){
+  .nt-spin,.nt-band,.nt-skel span{animation:none}
+  .nt-tab,.nt-dot .nt-fill,button.nt-who{transition:none}
+}
