@@ -49,6 +49,21 @@ try {
     await page.mouse.move(p.x + 6, p.y + 6, { steps: 2 });
     await page.mouse.move(q.x, q.y, { steps: 8 });
   };
+  // 画面が送った頼みを、読み込みごとに 1 から記録する（tests/browser/remote-visible-history.mjs と同じ見方: op と args だけ）
+  await page.addInitScript(() => {
+    const sent = window.__sent = [];
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      try {
+        const frame = JSON.parse(data);
+        if (frame.command) sent.push({ name: frame.args?.op ?? frame.command, args: frame.args?.args ?? frame.args ?? {} });
+      } catch { /* 本文でない */ }
+      return send.call(this, data);
+    };
+  });
+  const sentNow = () => page.evaluate(() => window.__sent.slice());
+  const feedReads = (rows) => rows.filter((r) => r.name === 'channels.read' && r.args.channelId === channel.id && !r.args.threadId);
+  const feedMarks = (rows) => rows.filter((r) => r.name === 'channels.markRead' && r.args.channelId === channel.id && !r.args.threadId);
   await page.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(channel.id));
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
   await page.locator('#chFeed .post').first().waitFor();
@@ -136,6 +151,17 @@ try {
   assert.equal(await group('archive').locator('.bd-disc').getAttribute('aria-expanded'), 'false', 'アーカイブは畳んで始める');
   assert.equal(await seg.locator('button.on').getAttribute('data-view'), 'board', '再読み込みの後もボード');
 
+  // ---- ボードで開いたチャンネルは、投稿の本文を頼まず、既読も送らない。カードは目次の要約（返信の数）から描く
+  await page.waitForFunction(() => window.__sent.some((r) => r.name === 'channels.threads'));
+  await page.waitForTimeout(800);   // 既読は 300ms 置いて送るので、それより長く待って何も出ないことを見る
+  {
+    const rows = await sentNow();
+    assert.deepEqual(feedReads(rows), [], 'ボードの間はチャンネルの投稿の本文を頼まない');
+    assert.deepEqual(feedMarks(rows), [], 'ボードを見ただけでは既読を送らない');
+    assert.ok(!rows.some((r) => r.name === 'channels.read'), 'ボードの間はどのスレッドの本文も頼まない');
+    assert.match(await card(c).locator('.bd-n').first().textContent(), /1/, '返信の数は目次の要約から出す');
+  }
+
   // ---- 状態の削除は確かめずに動かし、元に戻せる
   await group(doing.id).locator('.bd-sec-head').hover();
   await group(doing.id).locator('.bd-ib').click();
@@ -145,11 +171,32 @@ try {
   await group(doing.id).waitFor({ state: 'detached' });
   await toast.locator('.file-toast-action').click();
   await group(doing.id).waitFor();
+  {
+    const rows = await sentNow();
+    assert.deepEqual(feedReads(rows), [], '状態を変えても、チャンネルの投稿の本文は頼まない');
+    assert.deepEqual(feedMarks(rows), [], '状態を変えても既読は送らない');
+  }
 
-  // ---- 投稿へ戻すと投稿の列と入力欄が戻る
+  // ---- カードを開くと、そのスレッドだけを読み、そのスレッドだけを既読にする
+  await card(c).locator('.bd-t').click();
+  await page.waitForFunction((id) => window.__sent.some((r) => r.name === 'channels.read' && r.args.threadId === id), c);
+  await page.waitForFunction((id) => window.__sent.some((r) => r.name === 'channels.markRead' && r.args.threadId === id), c);
+  {
+    const rows = await sentNow();
+    assert.deepEqual(feedReads(rows), [], 'スレッドを開いても、チャンネルの投稿の本文は頼まない');
+    assert.deepEqual(feedMarks(rows), [], 'スレッドを開いても、チャンネルの投稿一覧は既読にしない');
+    assert.deepEqual([...new Set(rows.filter((r) => r.name === 'channels.read').map((r) => r.args.threadId))], [c], '読むのは開いたスレッドだけ');
+  }
+
+  // ---- 投稿へ戻すと投稿の列と入力欄が戻り、そこで初めて投稿を読んで既読にする
   await seg.locator('[data-view=posts]').click();
   await page.locator('#chFeed .ch-log').waitFor({ state: 'visible' });
   assert.equal(await page.locator('.bd-host').isVisible(), false, '投稿のときはボードを隠す');
+  await page.locator('#chFeed .post', { hasText: 'ボードの根 A' }).waitFor();
+  assert.equal(feedReads(await sentNow()).length, 1, '投稿へ戻したときに投稿を 1 回読む');
+  // スレッドを開いている間（デッキが分かれている間）は、今までどおり投稿一覧を既読にしない。閉じると付く
+  await page.evaluate((id) => { location.hash = '#pleiad/channels/channel/' + encodeURIComponent(id); }, channel.id);
+  await page.waitForFunction((id) => window.__sent.some((r) => r.name === 'channels.markRead' && r.args.channelId === id && !r.args.threadId), channel.id);
 
   // ---- 360 幅: 並べ方を選んでいなければ縦。並べ方は ⋮ のメニュー
   await page.evaluate(() => localStorage.setItem('pleiad-channel-view', JSON.stringify({ view: 'board' })));
