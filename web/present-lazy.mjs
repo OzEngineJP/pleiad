@@ -34,16 +34,15 @@ export function fetchPresentBody(url) {
   return hit;
 }
 
-let observer = null;
+// 面ごとに 1 つ: #log の中は #log をスクロールの面に、その外（チャンネルの引用カードなど）は画面全体を面にする
+let logObserver = null;
+let pageObserver = null;
 const waiting = new WeakMap();
+const MARGIN = 800;
 
-/**
- * node がスクロールの面（#log）の margin 分まで近づいたら、1 度だけ run を呼ぶ。見える前に取り始めて、見えたときには出来上がっているようにする。
- * IntersectionObserver が無い環境（試験の簡易 DOM）は、すぐ呼ぶ。表示が外れたら戻り値で監視を外す
- */
-export function whenNear(node, run, { margin = 800 } = {}) {
-  if (typeof IntersectionObserver === "undefined" || typeof document === "undefined") { run(); return; }
-  observer ??= new IntersectionObserver((entries) => {
+// コールバックの this には頼らない（呼び方によっては undefined）。作った observer を変数で持つ
+const watching = (root) => {
+  const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
       observer.unobserve(entry.target);
@@ -51,7 +50,20 @@ export function whenNear(node, run, { margin = 800 } = {}) {
       waiting.delete(entry.target);
       fn?.();
     }
-  }, { root: document.getElementById("log"), rootMargin: `${margin}px 0px` });
+  }, { root, rootMargin: `${MARGIN}px 0px` });
+  return observer;
+};
+
+/**
+ * node がスクロールの面（#log。その外にある node は画面全体）の margin 分まで近づいたら、1 度だけ run を呼ぶ。見える前に取り始めて、見えたときには出来上がっているようにする。
+ * IntersectionObserver が無い環境（試験の簡易 DOM）は、すぐ呼ぶ。表示が外れたら戻り値で監視を外す
+ */
+export function whenNear(node, run) {
+  if (typeof IntersectionObserver === "undefined" || typeof document === "undefined") { run(); return; }
+  const log = document.getElementById("log");
+  let observer;
+  if (log && node.closest?.("#log")) observer = logObserver ??= watching(log);
+  else observer = pageObserver ??= watching(null);
   waiting.set(node, run);
   observer.observe(node);
   return () => {

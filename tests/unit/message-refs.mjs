@@ -112,6 +112,36 @@ export default async function (t) {
   const retried = await resolveMessageRef(flaky).promise.catch((error) => ({ threw: String(error?.message ?? error) }));
   t.ok('失敗の札は覚えず、次に描くときに引き直す', retried.state === 'ok' && retried.text === '中身', JSON.stringify(retried));
 
+  // ---- 図・長い本文: カードは sessions.messageBody の全文と提示（図）を受け取り、字数では切らない
+  const longText = '長い本文\n'.repeat(1500) + 'visualize{"path":"/p/chart.html","title":"売上"}';
+  const reference = 'visualize{"path":"/p/chart.html","title":"売上"}';
+  const figure = { kind: 'visualization', caption: '売上', reference, lazy: { i: 3, content: 9000 } };
+  const chatCalls = [];
+  configureMessageRefs({ local: () => true, workspace: () => null, agentName: () => 'Claude', invoke: async (op, args) => {
+    chatCalls.push(op);
+    if (op === 'sessions.messageBody') return { uuid: args.messageId, role: 'assistant', at: 5, text: longText, truncated: false, presents: [figure] };
+    if (op === 'sessions.get') return { title: '週次の振り返り', backend: 'claude' };
+    throw new Error(`unexpected ${op}`);
+  } });
+  const figureCard = await resolveMessageRef(parseMessageLink(ORIGIN + '/#pleiad/chats/sess-fig?msg=u-fig', ORIGIN)).promise;
+  t.ok('会話の発言は本文を字数で切らず全文を受け取る', figureCard.state === 'ok' && figureCard.text === longText && !chatCalls.includes('sessions.read'), String(figureCard.text?.length));
+  t.ok('図は会話の id を足した印付きで受け取る（本文は見える近くで /present-body から取る）',
+    figureCard.presents?.length === 1 && figureCard.presents[0].lazy.sessionId === 'sess-fig' && figureCard.presents[0].lazy.i === 3, JSON.stringify(figureCard.presents));
+  t.ok('保存された図に結び付いた参照の行を、字で出さない行として持つ', isDeepStrictEqual(figureCard.references, [reference]), JSON.stringify(figureCard.references));
+  configureMessageRefs({ local: () => true, workspace: () => null, invoke: async (op, args) => {
+    if (op === 'sessions.messageBody') return { uuid: args.messageId, role: 'user', at: 5, text: '見て\n[添付] /up/a.png\n[添付] /up/b.txt\n```\n[添付] /up/c.png\n```', truncated: true, presents: [] };
+    return { title: '題' };
+  } });
+  const mine = await resolveMessageRef(parseMessageLink(ORIGIN + '/#pleiad/chats/sess-img?msg=u-img', ORIGIN)).promise;
+  t.ok('自分の発言の添付は本文の位置のまま、コードの中の印は添付にしない', mine.human === true
+    && isDeepStrictEqual(mine.attachments.map((a) => [a.kind, a.path]), [['image', '/up/a.png'], ['file', '/up/b.txt']]) && mine.text.endsWith('…'), JSON.stringify(mine));
+  const postFigure = { kind: 'visualization', caption: '図', reference, lazy: { i: 0, content: 5000 } };
+  configureMessageRefs({ local: () => true, workspace: () => null, invoke: fake(() => ({
+    posts: [{ id: 'with-figure', at: 1, author: { kind: 'bot', botId: 'b' }, text: '結果です', presents: [postFigure], turn: { sessionId: 'turn-sess' } }], nextBefore: null })) });
+  const postCard = await resolveMessageRef(parseMessageLink(ORIGIN + '/#pleiad/channels/channel/ch-1/with-figure?msg=with-figure', ORIGIN)).promise;
+  t.ok('チャンネルの投稿の図は、その返答の会話の id を足して受け取る', postCard.state === 'ok' && postCard.presents?.[0]?.lazy?.sessionId === 'turn-sess'
+    && postCard.human === false && postCard.text === '結果です', JSON.stringify(postCard));
+
   // ---- 本文のリンクの名前（住所の代わりに行き先の名前）
   configureMessageRefs({ local: () => true, workspace: () => null, sessionTitle: (id) => (id === 'sess-1' ? '週次の振り返り' : null),
     invoke: fake(() => ({ posts: [] })) });

@@ -961,6 +961,11 @@
         "after": "messageId より後の件数（既定 4、最大 20）。",
         "maxChars": "1 件の最大字数（既定 2000・最大 8000）。全体は 40000 字まで。"
       },
+      "messageBody": {
+        "summary": "画面の引用カード用。発言 1 件の全文と、その発言に付いた提示（visualize・画像・HTML）を返す。",
+        "sessionId": "会話の id。",
+        "messageId": "発言の id（uuid）。"
+      },
       "setTitle": {
         "summary": "会話の題を変える。変更の記録に、変えた主体と理由が残る。",
         "sessionId": "会話の id。省くとこの会話。",
