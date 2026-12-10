@@ -122,7 +122,7 @@ const SUITES = [
   './unit/url-links.mjs',
   // パスの自動リンク・画像の所在・ファイルの操作メニュー・OS で開く口（OS の窓は開かない）
   './unit/file-actions.mjs',
-  // 短い知らせ（notify）: ✕ で消せる・載せている間とフォーカスが中にある間は消えない・離れたら 4 秒を数え直す
+  // 短い知らせ（notify）: ✕ で消せる・載せている間とフォーカスが中にある間は消えない・離れたら 4 秒を数え直す・閉じた合図（onClose）
   './unit/toast.mjs',
   // 右パネルの枠（web/side-panel.mjs）: モードごとの部品・渡さない部品は隠す・可視化の ⋯
   './unit/side-panel.mjs',
@@ -149,6 +149,7 @@ const SUITES = [
   './unit/history-open.mjs',
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
+  './unit/session-list-window.mjs',
   './unit/workspace-switch.mjs',
   // ワークスペースの切り替え中の帯の安全弁（web/workspace-switch-gate.mjs）: hold が外れないまま止まっても上限の時間で出す
   './unit/workspace-switch-gate.mjs',
@@ -1482,6 +1483,8 @@ const SUITES = [
   './unit/bot-next-actions.mjs',
   // bot の投稿へのリアクション（問いへの答えは人・bot・AI のどれでも起こす・bot と AI は DM では起こさない・ほかは次に渡す）と、黙って終えたターン（印・括弧だけの一言は投稿しない）
   './unit/bot-reactions-silence.mjs',
+  // 人が直した・消した投稿の印（起こさない・次に届けるときに edited / deleted の包みで先に並べる・一度だけ・自分の投稿には付けない）
+  './unit/bot-edited-marks.mjs',
   // 人の途中送信で bot のターンの投稿を分ける細かい場合（今の投稿を本文のまま確定・続きは新しい投稿。bot・AI・聞こえた投稿・リアクションは分けない・止める・失敗・返事の @・呼んだ bot への返事）と、実サーバーの並び・channelPost
   './unit/bot-steer-split.mjs',
   // @ の無い投稿の宛先と、聞こえた投稿の手がかり（引用した bot が宛先・無ければ最後に話した bot。宛先の名前を包みの to に付ける）
@@ -1543,6 +1546,10 @@ const SUITES = [
   './unit/channels-composer-ui.mjs',
   // チャンネル・スレッドの入力欄は押した瞬間に送った字を消し、送れなければ戻す（応答は bot を起こし終えてから返るので待たない）。B1_BROWSER_TEST=1（tests/browser/channels-send-clears.mjs）
   './unit/channels-send-clears.mjs',
+  // 投稿の削除（承認済み 2026-12-11）: すぐ消して 6 秒の間は元に戻せる・知らせが閉じてからホストへ送る・送れなければ戻す・末尾の消えた投稿は畳む
+  './unit/post-removal.mjs',
+  // 投稿の編集・削除を本物の画面で（自分の投稿は直せて消せる・bot の投稿は消すだけ・編集済みの印・元に戻す・6 秒後に送る）。B1_BROWSER_TEST=1（tests/browser/channels-edit-delete.mjs）
+  './unit/channels-edit-delete.mjs',
   // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
   './unit/channels-agent-run.mjs',
   // スレッドの入力欄の文脈メーター・自動圧縮の状態（承認済み 2026-12-05）: 複数 bot 時の選び方・状態統合・読み取り専用ビュー・配線

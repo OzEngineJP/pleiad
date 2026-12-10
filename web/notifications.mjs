@@ -101,16 +101,22 @@ export function createCompletionNotifications({ host = window, openSession, open
 }
 
 /** Open a notification through the owning conversation, channel or settings surface. */
-export function createNotificationNavigation({ openSession, jumpToMessage, openSessionMessage = null, openChannel, openSettings, closeDrawer, resolveSession = () => null, openFailed = () => {}, enterWorkspaceOf = async () => true }) {
+export function createNotificationNavigation({ openSession, jumpToMessage, openSessionMessage = null, openChannel, openSettings, closeDrawer, resolveSession = () => null, ensureSession = () => null, openFailed = () => {}, enterWorkspaceOf = async () => true }) {
   let active = null;
   let disposed = false;
-  function open(value, options = {}) {
+  /**
+   * ensureSession(id) は、手元の一覧にその会話の行が無いとき（一覧を閉じている間の小さい一覧）に行を頼む Promise を返す（要らなければ null）。
+   * 届いてから行き先（bot の会話ならスレッド）を決め直す
+   */
+  function open(value, { listed = false, ...options } = {}) {
     if (!value || disposed) return Promise.resolve(false);
     let target = typeof value === 'string'
       ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : channelNoticeAddress(value) ?? { sessionId: value }
       : value;
     if (!target.settings && !target.channelId && target.sessionId && (!target.hostId || target.hostId === 'local')) {
       const place = resolveSession(target.sessionId);
+      const asking = !place && !listed ? ensureSession(target.sessionId) : null;
+      if (asking) return Promise.resolve(asking).then(() => open(value, { ...options, listed: true }));
       if (place?.channelId) target = { ...target, ...place };
       else if (place?.bot) {
         openFailed();
@@ -186,6 +192,12 @@ export function createClientCompletionNotifications(ports) {
 export function createNotificationEvents(ports) {
   const { completionNotifications, inbox, mobile, settings } = ports;
   const sessionFor = event => ports.state.sessions.find(session => session.id === event.sessionId);
+  // 一覧を閉じている間（小さい一覧）に行がまだ無い会話は、行を頼んでから知らせる（子の完了を出さない・bot の会話はスレッドを行き先にする・題を出すため）
+  const withSession = (event, fn) => {
+    const session = sessionFor(event);
+    if (session || !ports.ensureListRows) { fn(session); return; }
+    void ports.ensureListRows([event.sessionId]).then(() => fn(sessionFor(event)));
+  };
   return {
     inboxChanged(event) {
       // ToDo の人の返事待ち（あなた待ちの行と一緒にそろう）は、脇の「回答待ち」と頭の ◆ へ渡す
@@ -197,14 +209,14 @@ export function createNotificationEvents(ports) {
     completion(event, replay) {
       if (event.type === 'notifyStatus') return true;
       if (event.type !== 'completionReady') return false;
-      completionNotifications.completed(event, sessionFor(event), replay);
+      withSession(event, session => completionNotifications.completed(event, session, replay));
       // 隠れた bot の作業は、スマホの通知案内を出すための完了として数えない。
       if (event.outcome !== 'error' && !event.bot) void mobile().completed(replay);
       return true;
     },
     permission(event, replay) {
       if (event.type !== 'permission') return false;
-      completionNotifications.waiting(event, sessionFor(event), replay);
+      withSession(event, session => completionNotifications.waiting(event, session, replay));
       return true;
     },
     reconnected() {
@@ -234,6 +246,7 @@ export function mountNotificationNavigation(ports) {
       if (!bot) return null;
       return bot.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { bot: true };
     },
+    ensureSession: id => !ports.ensureListRows || ports.state.sessions.some(session => session.id === id) ? null : ports.ensureListRows([id]),
     openFailed: () => notify(t('notify.openFailed')),
     // このホストのチャンネルの持ち主（channels.get はワークスペースで絞らない。DM は bot の持ち主）へ画面の選択を合わせる。
     // ほかのホストの行と、読めなかったときは今までどおり開く（書けなければ、書いたときにサーバーが断る）

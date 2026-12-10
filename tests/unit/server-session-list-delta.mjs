@@ -236,6 +236,19 @@ export default async function (t) {
     const bad = await send('listSessions', { delta: true, limit: 'x' });
     t.ok('操作の入力は今までどおり確かめる', bad.ok === false, JSON.stringify(bad).slice(0, 200));
 
+    // 一覧が見えていない間の小さい一覧（window）。keep の会話と、その親は先頭の外でも入る。window を知らない古い頼み方は全部のまま
+    const windowed = await local.cmd('listSessions', { delta: true, window: 5, keep: [ids[250]] });
+    const windowIds = windowed.rows.map((r) => r.id);
+    t.ok('window は小さい一覧（先頭・keep）だけ返す', windowed.full === true && windowed.rows.length < 40 && windowIds.includes(ids[250]) && !windowIds.includes(ids[260]) && windowIds.includes(ids[0]),
+      `${windowed.rows.length} ${windowIds.slice(0, 8)}`);
+    const keepChild = await local.cmd('listSessions', { delta: true, window: 5, keep: [ids[299]] });
+    const keepIds = new Set(keepChild.rows.map((r) => r.id));
+    t.ok('keep が子なら、親と、その根の下の子すべてが入る', keepIds.has(ids[0]) && keepIds.has(ids[299]) && keepIds.has(ids[201]) && !keepIds.has(ids[260]), String(keepChild.rows.length));
+    const windowedNext = await local.cmd('listSessions', { delta: true, since: windowed.seq, window: 5, keep: [ids[250]] });
+    t.ok('小さい一覧の次の差分は、変わらなければ空', windowedNext.full === false && windowedNext.rows.length === 0 && windowedNext.removed.length === 0, JSON.stringify(windowedNext).slice(0, 200));
+    const widened = await local.cmd('listSessions', { delta: true, since: windowedNext.seq });
+    t.ok('window なしで頼み直すと、足りない行を全部受け取る（差分）', widened.full === false && widened.rows.length + windowed.rows.length >= N - 1, `${widened.rows.length} ${windowed.rows.length}`);
+
     const { sessionId } = await local.cmd('newSession', { backend: 'fake', cwd: dir });
     await local.cmd('switchBackend', { sessionId, backend: 'antigravity' });
     const switched = (await local.cmd('listSessions')).filter(row => row.id === sessionId);

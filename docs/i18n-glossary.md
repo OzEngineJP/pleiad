@@ -280,6 +280,11 @@
 | 代わりに送る（bot がユーザーの代わりに他の会話へ送る） | send on your behalf |
 | （顔）が考えている（スレッドで返事を書き出す前の bot。前に bot の顔を並べ、主語にする） | (faces) thinking |
 | 止める（スレッドの作業を止める） | Stop |
+| 編集（投稿をその場で直す。メニューの項目。「編集して再送信」とは別） / 保存（その帯のボタン） | Edit / Save |
+| （編集済み）（本文の末尾の印） / {{時刻}} に編集（その印の title） | (edited) / Edited at {{time}} |
+| {{bot}} には、次に届けるときに直したことを伝えます（編集の帯の 2 行目） | {{bot}} will be told about the change the next time it gets this thread |
+| 削除（投稿。確かめは出さない） / 投稿を削除しました / 元に戻す（6 秒の知らせ） | Delete / Post deleted / Undo |
+| 削除された投稿（後ろに投稿が続くときに残す行） | This post was deleted |
 | 同期をリセット（Pleiad Plus の同期。ボタン・操作名） | Reset sync |
 | 同期のリセット（同上の名詞形） | sync reset / reset sync |
 | 鍵を持つ PC がありません | No PC has the sync key |

@@ -27,6 +27,8 @@ const BUILT_IN_MODELS = [
   { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash', reasoning_efforts: ['low', 'medium', 'high'] },
   { id: 'z-ai/glm-5.3-flash', name: 'GLM 5.3 Flash', reasoning_efforts: ['low', 'medium', 'high'] },
 ];
+/** Plus の一覧が読めないときの fallback と同じモデル。管理下のクラウドの自動委譲の既定候補に使う */
+export const PLUS_FALLBACK_MODEL_IDS = Object.freeze(BUILT_IN_MODELS.map(row => row.id));
 
 /** 券を取る前に止めた理由（code: workspace_mismatch・plus_update_waiting・workspace_unavailable・pc_identity_missing・pc_removed・pc_not_registered） */
 export class PlusModelError extends Error {

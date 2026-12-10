@@ -7,7 +7,7 @@ import { N } from '../lib/dom-stub.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 
 export const name = 'toast';
-export const title = '短い知らせは ✕ で消せて、載せている間・フォーカスが中にある間は消えない（DOM の代役）';
+export const title = '短い知らせは ✕ で消せて、載せている間・フォーカスが中にある間は消えない・閉じた合図（onClose）はボタン以外で閉じたとき 1 度だけ（DOM の代役）';
 
 /** 時計の代役。advance で進めた分だけタイマーが鳴る */
 function fakeClock() {
@@ -143,6 +143,42 @@ export default async function (t) {
     notify('操作なしに戻す');
     t.ok('通常の notify へ戻すと 2 要素だけになる', box.children.length === 2 && !box.classList.contains('has-action'));
     clock.advance(4000);
+
+    // 閉じた合図（onClose）: 投稿の削除は、6 秒の知らせがボタンを押されずに閉じたときにホストへ送る
+    const closed = [];
+    const undo = () => closed.push('undo');
+    notify('投稿を削除しました', { label: '元に戻す', onClick: undo }, { ms: 6000, onClose: () => closed.push('timeout') });
+    clock.advance(5999);
+    t.ok('ms を渡すとその時間まで出たまま（閉じた合図もまだ）', box.hidden === false && closed.length === 0);
+    clock.advance(1);
+    t.ok('時間切れで閉じると onClose を 1 度だけ呼ぶ', box.hidden === true && closed.join() === 'timeout');
+    clock.advance(60000);
+    t.ok('閉じたあとに重ねて呼ばない', closed.join() === 'timeout');
+
+    closed.length = 0;
+    notify('投稿を削除しました', { label: '元に戻す', onClick: undo }, { ms: 6000, onClose: () => closed.push('closed') });
+    box.querySelector('.file-toast-action').click();
+    clock.advance(60000);
+    t.ok('操作ボタン（元に戻す）で閉じたときは onClose を呼ばない', closed.join() === 'undo');
+
+    closed.length = 0;
+    notify('投稿を削除しました', { label: '元に戻す', onClick: undo }, { ms: 6000, onClose: () => closed.push('x') });
+    close.click();
+    t.ok('✕ で閉じたら onClose を呼ぶ', closed.join() === 'x');
+
+    closed.length = 0;
+    notify('一つ目を削除しました', { label: '元に戻す', onClick: undo }, { ms: 6000, onClose: () => closed.push('first') });
+    notify('二つ目を削除しました', { label: '元に戻す', onClick: undo }, { ms: 6000, onClose: () => closed.push('second') });
+    t.ok('次の知らせに替わったら、前の onClose をその場で呼ぶ', closed.join() === 'first' && box.hidden === false);
+    clock.advance(5999);
+    t.ok('次の知らせは自分の 6 秒を数える', box.hidden === false && closed.join() === 'first');
+    clock.advance(1);
+    t.ok('次の知らせが閉じたら、その onClose を呼ぶ', closed.join() === 'first,second');
+    notify('ふつうの知らせ');
+    clock.advance(3999);
+    t.ok('次の notify は既定の 4 秒に戻る', box.hidden === false);
+    clock.advance(1);
+    t.ok('既定の 4 秒で消え、onClose を渡していなければ何も呼ばない', box.hidden === true && closed.join() === 'first,second');
   } finally {
     clock.restore();
     document.body = saved.body; document.querySelector = saved.querySelector;

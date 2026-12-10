@@ -851,11 +851,12 @@ export function createThreadComposer(createRoot: MountRoot, {
       if (pendingEdit) {
         const saved = pendingEdit;
         pendingEdit = null;
-        edit.restore(saved, (id: string) => editHost.target?.(id) ?? null);
+        // 2 つ目は、その場で直していたか（{ save: true }）。見立ての形が違う
+        edit.restore(saved, (id: string, was: Loose) => editHost.target?.(id, was) ?? null);
         return;
       }
       if (!edit.active) return;
-      const found = editHost.target?.(edit.id);
+      const found = editHost.target?.(edit.id, edit.tail);
       if (!found) edit.targetLost(); else edit.setTail(found.tail);
     },
     bindDropZone: (zone: HTMLElement) => att.bindDropZone(zone),

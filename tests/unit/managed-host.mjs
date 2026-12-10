@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { createRelay } from '../../relay/server.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
 import { createRemoteAgentService } from '../../core/remote/agent-service.mjs';
+import { route } from '../../core/delegation-routing.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 
@@ -77,8 +78,12 @@ export default async function (t) {
     await denied('設定の既定を他社バックエンドに変更できない', cmd('setPref', { key: 'backend', value: 'fake' }));
     await denied('委譲ルーティングに他社バックエンドを追加できない', cmd('setDelegationRouting', { settings: { tiers: { t1: ['fake:fake-model'] } } }));
     const routing = await cmd('setDelegationRouting', { settings: { enabled: false } });
-    t.ok('委譲ルーティングの画面から他社候補を除き、設定の更新はできる',
-      Object.values(routing.settings.tiers).every(candidates => candidates.every(candidate => candidate.startsWith('pleiad-agent:'))));
+    t.ok('委譲ルーティングの画面から他社候補を除き、どの段も空にせず設定の更新はできる',
+      Object.values(routing.settings.tiers).every(candidates => candidates.length > 0 && candidates.every(candidate => candidate.startsWith('pleiad-agent:'))));
+    // 段が空でなく、使用量の記録が無い Pleiad Agent でも実際に選べる（空の段のままだと「利用可能なターゲットがありません」になる）
+    const pickedFor = kind => route({ kind, settings: routing.settings, usage: { 'pleiad-agent': { available: true, checkedAt: null, windows: [], models: {}, accountModels: {}, freeModels: {}, accountable: false } } }).routing?.target;
+    t.ok('管理下ホストの自動委譲は Pleiad Agent を選べる（候補が空にならない）',
+      Object.keys(routing.settings.table).every(kind => pickedFor(kind)?.backend === 'pleiad-agent'));
     await denied('保存済みの他社バックエンドを使うルーティンを起動できない', invoke('routines.run', { routineId: 'old-routine' }));
     await denied('試しの実行も他社バックエンドを拒む', invoke('routines.run', { routineId: 'old-routine', dryRun: true }));
     await denied('操作の直接呼び出しでも他社バックエンドを拒む', invoke('agents.models', { backend: 'fake' }));

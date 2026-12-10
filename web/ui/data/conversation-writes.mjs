@@ -848,7 +848,13 @@ export function createMainConversationSelection(ports) {
     }
     if (resolvedHost) ports.noteSessionHost?.(id, resolvedHost);
     const ticket = openGate.begin();
-    const route = resolvedHost && resolvedHost !== 'local' ? null : childRoute(id, state.sessions);
+    const localHost = !resolvedHost || resolvedHost === 'local';
+    // 一覧を閉じている間（小さい一覧）に行がまだ無い会話は、行を頼んでから行き先を決める（委譲の子なら根の会話の上のモーダルで開く）
+    if (localHost && ports.ensureListRows && !state.sessions.some(s => s.id === id)) {
+      await ports.ensureListRows([id]);
+      if (ticket.stale()) return false;
+    }
+    const route = localHost ? childRoute(id, state.sessions) : null;
     const dialog = $('workDialog');
     if (!route) {
       if (dialog.open) void closeDialog(dialog);
