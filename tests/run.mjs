@@ -1534,6 +1534,8 @@ const SUITES = [
   './unit/channels-threads-index.mjs',
   // スレッドの状態の組（ワークスペースごと）: 前の版のフォルダー・アーカイブ・状態の名前の読み替えと、組の操作
   './unit/channels-thread-statuses.mjs',
+  // チャンネルのボード: 列の並び・振り分け・印・状態の並べ替え・表示の記憶
+  './unit/channels-board-model.mjs',
   './unit/sidebar-width.mjs',
   './unit/home-channel.mjs',
   './unit/bot-plain.mjs',

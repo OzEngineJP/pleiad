@@ -25,6 +25,19 @@
     "failed": "Could not delete: {{error}}"
   },
   "plain": { "name": "Agent" },
+  "board": {
+    "label": "Thread board",
+    "archive": "Archive",
+    "addStatus": "Add status",
+    "groupMenu": "{{name}} menu",
+    "moveLeft": "Move left",
+    "moveRight": "Move right",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "statusDeleted": "Deleted \"{{name}}\"",
+    "view": { "label": "View", "posts": "Posts", "board": "Board" },
+    "layout": { "label": "Layout", "cols": "Columns", "list": "List" }
+  },
   "side": {
     "channelSettings": "Channel settings",
     "dmSettings": "Direct message settings",
