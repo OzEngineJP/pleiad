@@ -315,12 +315,19 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
     }
 
     /** Run an authenticated Plus call, refreshing the ID token once on a 401 (as getPlus / postPlus). Blocking: call from a worker. */
-    private fun <T> withToken(call: (String) -> T): T {
-        val first = idToken() ?: throw PairError("plus-signed-out")
-        return try { call(first) }
+    private fun <T> withToken(expectedUid: String? = null, call: (String) -> T): T {
+        fun token(force: Boolean): String {
+            val value = if (expectedUid == null) {
+                if (force) currentIdToken() else idToken()
+            } else {
+                session.idTokenForUid(config?.refreshUrl, expectedUid, force)
+            }
+            return value ?: throw PairError("plus-signed-out")
+        }
+        return try { call(token(force = false)) }
         catch (e: PlusApiError) {
             if (e.status != 401 || e.code == "reauth_required") throw e
-            call(currentIdToken() ?: throw PairError("plus-signed-out"))
+            call(token(force = true))
         }
     }
 
@@ -342,7 +349,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
     private fun avatarSend(uid: String?, method: String, path: String, bytes: ByteArray?, type: String): Long? {
         if (uid == null || uid != currentUid()) throw PlusApiError(401, "unauthenticated")
         val o = try {
-            withToken { t -> PlusApi.sendAuthed(Http.client, apiBase, t, clientTag, method, path, bytes, type) }
+            withToken(uid) { t -> PlusApi.sendAuthed(Http.client, apiBase, t, clientTag, method, path, bytes, type) }
         } catch (_: PairError) {
             throw PlusApiError(401, "unauthenticated")
         }
