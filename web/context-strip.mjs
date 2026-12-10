@@ -91,7 +91,7 @@ export function createContextStrip({ state, isNarrow, canCompactHere, requestCom
     $('contextStrip').dataset.phase = phase ?? '';
     const time = state.compactionAt ? compactTime(state.compactionAt) : '';
     // 分母は自動圧縮の線（会話・bot ごとに選べる）。モデルの長さではない
-    const row = state.sessions.find(s => s.id === state.current);
+    const row = state.sessions?.find(s => s.id === state.current);
     const line = usage ? meterLine({ limit: row?.contextLimit, windowTokens: usage.windowTokens, bot: Boolean(row?.bot) }) : null;
     const amounts = usage && line ? { rate: Math.round(100 * usage.usedTokens / line), used: compactNumber(usage.usedTokens), window: compactNumber(line) } : null;
     // メーター: 文脈の使用量が分かるとき。狭い画面は予約だけでも出す（キャンセルの入口になる）。圧縮中・失敗は別の形に替わる
