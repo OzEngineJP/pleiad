@@ -341,8 +341,6 @@ async function run() {
     });
     const listCalls = scene => scene.requests.filter(row => row.name === 'listSessions');
     const smallList = row => Number.isInteger(row.args?.window) && row.args.window > 0 && row.args.window <= 50 && row.args.keep?.includes(ids[0]);
-    const listBytes = scene => scene.http.filter(row => row.path === '/bulk/').reduce((sum, row) => sum + row.bytes, 0)
-      + listCalls(scene).reduce((sum, row) => sum + (row.reply?.bytes ?? 0), 0);
     const expectNoArchiveContent = scene => assert.deepEqual(scene.requests.filter(row =>
       ['loadSession', 'listMessages', 'watchSession'].includes(row.name) && ids.archive.includes(row.args?.sessionId)), [], 'archive conversation read');
 
@@ -372,7 +370,9 @@ async function run() {
     expectVisibleHistory(listOpen, ids, [0]);
     expectNoArchiveContent(listOpen);
     assert.ok(listCalls(listOpen).some(row => !('window' in (row.args ?? {}))), 'opening the list must ask for the whole list');
-    assert.ok(listBytes(listOpen) > listBytes(initial), 'the whole list is larger than the small list');
+    // 大きさ（バイト数）の大小は比べない: 返事の本体は別の HTTP（/bulk/）で届き、CDP の受信量の記録がシーンの終わりに間に合うかは環境で揺れる。
+    // 全体の一覧は「窓を付けずに頼む」ことと、古い会話の行が描かれること（上の waitFor）で確かめる。小さい一覧は大きな返事を要らない
+    assert.ok(!initial.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'the small list must not need a large reply');
 
     // つなぎ直し: 引き出しを閉じていれば、最後に見ていた会話だけを読み直し、一覧は小さく頼み直す
     await page.keyboard.press('Escape');
@@ -387,7 +387,7 @@ async function run() {
     expectVisibleHistory(reconnect, ids, [0]);
     expectNoArchiveContent(reconnect);
     assert.ok(listCalls(reconnect).length >= 1 && listCalls(reconnect).every(smallList), `reconnect list must be small: ${JSON.stringify(listCalls(reconnect).map(row => row.args))}`);
-    assert.ok(listBytes(reconnect) < listBytes(listOpen), 'reconnect must not fetch the whole list again');
+    assert.ok(!reconnect.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'reconnect must not fetch the whole list again');
     assert.deepEqual([...new Set(reconnect.requests.filter(row => row.name === 'loadSession').map(row => row.args.sessionId))], [ids[0]]);
 
     // 前面に戻す: 何も変わっていなければ、会話も一覧も読み直さない（印と既読に要る分だけ）
