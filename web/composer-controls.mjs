@@ -659,7 +659,7 @@ function topView(ctx) {
   // エフォート（行の中の棒）
   rows.push(effortRow(d, on.effort, ctx.effortControl));
   // コンテキスト（自動圧縮の線。エフォートの下）
-  if (on.context) rows.push(contextRow(d, on.context));
+  if (on.context) rows.push(contextRow(d, on.context, Boolean(ctx.quietWait)));
   const follow = ctx.effortControl?.follow;
   const contextFollow = d.context && !d.context.managed && !d.context.loading ? ctx.contextControl?.follow : null;
   // 承認モード（常に最後）
@@ -973,12 +973,13 @@ let contextNote = null;
  * 選んだ値は onPick(整数) で、選んでいない形（既定・自動）に戻すときは onPick(null)。
  * 線を受け取れないエージェントは「○○ が自動で管理」の選べない行、モデルの一覧を待っている間は「読み込み中…」。
  */
-function contextRow(d, onPick) {
+function contextRow(d, onPick, quiet = false) {
   const c = d.context;
   if (!c) return null;
   const r = settingRow("prow erow rrow", LAYERS, t("composer.context.label"));
   if (c.managed != null || c.loading) {
-    return unavailableRow(r, c.managed != null ? t("composer.context.managed", { agent: c.managed }) : t("composer.context.loading"));
+    // 待ちの一言を出さない面（設定 › 委譲の候補の面）は、エフォートの行と同じく骨組みにして、一言は読み上げの名前にだけ残す
+    return unavailableRow(r, c.managed != null ? t("composer.context.managed", { agent: c.managed }) : t("composer.context.loading"), c.managed == null && quiet);
   }
   const delegation = c.kind === "delegation";
   const { min, max, ticks } = contextRange(c);
