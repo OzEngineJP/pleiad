@@ -30,6 +30,7 @@ function createSide(options) {
     }
     const node = new N(part.tag ?? 'button');
     node.className = part.className ?? 'row-more';
+    if (part.tag && part.title) node.title = part.title;
     if (part.menu) node.onclick = () => part.open(node);
     else node.append(...part.children.map(partNode));
     return node;
@@ -276,6 +277,46 @@ export default async function (t) {
         t.ok('チャンネル見出しを畳める', find(root, n => n.dataset.sideKey === 'section:channels').children[0].getAttribute('aria-expanded') === 'false');
       }
       t.ok('状態の絞り込みでは空のチャンネルを出さない', !prefs.filter || !find(root, n => n.dataset.sideKey === 'chsec:z'));
+    } finally { d.restore(); }
+  }
+
+  // ---- チャンネルの長い名前（docs/design-system.md「スレッドの行」）。名前は 2 行で切れても全文をツールチップに持ち、
+  //      bot の面の絞り込みの「長い名前をすべて表示」で #groups.full-names を切り替え、端末に残す
+  for (const prefs of [{}, { fullNames: true }]) {
+    const d = installDom(prefs);
+    try {
+      const side = createSide({});
+      side.setDirectory({ channels: [{ id: 'a', name: 'とても長いチャンネルの名前', kind: 'channel' }] });
+      side.render([], { statuses: [{ status: 'A' }], threads: [{ id: 'thread:a:t1', title: 'とても長いスレッドの題', thread: { channelId: 'a', threadId: 't1' }, status: 'A', lastModified: 1000 }] });
+      side.setFace('channels');
+      const root = d.els.get('groups');
+      const on = Boolean(prefs.fullNames);
+      t.ok(`保存した切り替え（${on ? 'オン' : 'オフ'}）を #groups.full-names に映す`, root.classList.contains('full-names') === on);
+      const channel = find(root, n => n.dataset.sideKey === 'chsec:a');
+      const face = channel && find(channel, n => n.classList.contains('channel-thread-face'));
+      t.ok('チャンネルの名前に全文のツールチップ', find(face, n => n.classList.contains('grp-name'))?.getAttribute('title') === 'とても長いチャンネルの名前');
+      const row = channel && rowOf(channel, 'thread:a:t1');
+      t.ok('スレッドの題に全文のツールチップ', find(row, n => n.classList.contains('row-t'))?.getAttribute('title') === 'とても長いスレッドの題');
+      const pop = d.els.get('filterPop');
+      // 絞り込みの欄（input）は空の値から始まる。dom-stub の要素は value を持たないので足す
+      const create = document.createElement;
+      const openFilter = () => {
+        pop.hidden = true;
+        document.createElement = (tag) => Object.assign(create.call(document, tag), tag === 'input' ? { value: '' } : {});
+        try { d.els.get('filterBtn').onclick({ stopPropagation() {} }); } finally { document.createElement = create; }
+      };
+      openFilter();
+      const toggle = find(pop, n => 'fullNames' in n.dataset);
+      t.ok('bot の面の絞り込みに「長い名前をすべて表示」があり、今の値を押下状態で示す',
+        toggle?.textContent.includes('長い名前をすべて表示') && toggle.getAttribute('aria-pressed') === String(on));
+      toggle.onclick();
+      const saved = JSON.parse(localStorage.getItem('pleiad-side'));
+      t.ok('押すと切り替わり、端末に残す', root.classList.contains('full-names') === !on && Boolean(saved.fullNames) === !on
+        && find(pop, n => 'fullNames' in n.dataset)?.getAttribute('aria-pressed') === String(!on), JSON.stringify(saved));
+      t.ok('絞り込みの状態としては数えない（絞り込みの印を付けない）', !d.els.get('filterBtn').classList.contains('on'));
+      side.setFace('chats');
+      openFilter();
+      t.ok('チャットの面の絞り込みには出さない', !find(pop, n => 'fullNames' in n.dataset));
     } finally { d.restore(); }
   }
 

@@ -181,6 +181,27 @@ export default async function (t) {
     const routineFail = await until(async () => (await list()).items.find((x) => x.kind === 'failed' && x.target.threadId === failing.root.id), { ms: 20_000, label: 'ルーティンの失敗の行' });
     t.ok('ルーティンの失敗は今までどおり失敗の行（実行のスレッドを指す・未読）になる', routineFail.unread === true && routineFail.target.channelId === ops.id, JSON.stringify(routineFail));
 
+    // ---- チャンネルの通知を切る（notify: false）: 完了・失敗・@あなた は一覧に載らず、completionReady は quiet（スマホ・この PC にも出さない）
+    const hush = await call('channels.create', { name: 'hush', members: [owl.id] });
+    await call('channels.update', { channelId: hush.id, notify: false });
+    // 失敗の completionReady には投稿（channelPost）が付かない（会話の bot の居場所でチャンネルを引く）。始めてから来たものを outcome で見る
+    const hushTurn = async (text, outcome) => {
+      const started = host.mark();
+      await call('channels.post', { channelId: hush.id, text });
+      return until(() => host.since(started).find((e) => e.type === 'completionReady' && e.bot === 'thread' && e.outcome === outcome), { ms: 20_000, label: `通知を切ったチャンネルの completionReady（${outcome}）` });
+    };
+    const hushEvents = [await hushTurn('@Owl echo:@あなた 静かに', 'ok'), await hushTurn('@Owl fail', 'error')];
+    t.ok('通知を切ったチャンネルの完了・失敗は completionReady に quiet: true が付く（スマホ・PC の通知を出さない）', hushEvents.every((e) => e.quiet === true), JSON.stringify(hushEvents));
+    await call('channels.update', { channelId: hush.id, notify: true });
+    const loudFrom = host.mark();
+    const loud = await call('channels.post', { channelId: hush.id, text: '@Owl echo:@あなた また知らせて' });
+    const loudEvent = await until(() => host.since(loudFrom).find((e) => e.type === 'completionReady' && e.channelPost?.threadId === loud.id), { ms: 20_000, label: '通知を戻した completionReady' });
+    const loudMention = await until(async () => (await list({ filter: 'mention' })).items.find((x) => x.target.threadId === loud.id), { ms: 20_000, label: '通知を戻した @あなた' });
+    t.ok('通知を入れ直すと、完了は quiet なしで知らせ、@あなた も一覧に載る', !('quiet' in loudEvent) && loudMention.unread === true, JSON.stringify([loudEvent, loudMention]));
+    // 後から入れた知らせが載った時点で、切っていた間の分はもう載らない
+    const hushRows = (await call('notifications.list', { limit: 100 })).items.filter((x) => x.target.channelId === hush.id && x.target.threadId !== loud.id);
+    t.ok('通知を切っていた間の完了・失敗・@あなた は通知の一覧に載らない', hushRows.length === 0, JSON.stringify(hushRows));
+
     // ---- 作業中に見たスレッドは、離れていれば完了時に未読に戻る
     for (const visible of [false, true]) {
       const gate = visible ? 'stay' : 'leave';

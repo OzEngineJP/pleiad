@@ -3747,7 +3747,9 @@
       "host": "ホスト",
       "allHosts": "すべてのホスト",
       "thisPc": "この PC",
-      "hostCreate": "{{host}} に作る"
+      "hostCreate": "{{host}} に作る",
+      "display": "表示",
+      "fullNames": "長い名前をすべて表示"
     },
     "emoji": {
       "title": "「{{status}}」のアイコン",
