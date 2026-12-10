@@ -8,10 +8,10 @@ import { presentResendBand } from '../history/ResendBand';
 import { mountWorkspacePlace } from '../composer/WorkspacePlacePop';
 import { panel as panelRaw } from '../../composer-controls.mjs';
 import { buildThreadContextView } from '../../channels/thread-context.mjs';
-import { setupMentionComplete } from '../../channels/mention-complete.mjs';
+import { mountMentionList } from './MentionList';
 import { setupMentionBlocks } from '../../channels/mention-blocks.mjs';
 import { channelAttachmentHost } from '../../channels/ch-attachments.mjs';
-import { createNextActions } from '../../channels/next-actions.mjs';
+import { createNextActions } from './NextActions';
 import { compactCommand, firstMentioned, parsePlan, scanSkills } from '../../channels/feed-skills.mjs';
 import { runMark } from '../../arc.mjs';
 import { t as i18nT, lang } from '../../i18n.mjs';
@@ -273,11 +273,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   const { wakeCard, wakeText, wakeButton } = notices;
   const mentionWrap = contentsHost();
   const mentionRoot = createRoot(mentionWrap);
-  let list!: HTMLUListElement;
-  flushSync(() => mentionRoot.render(
-    <ul id={`${PREFIX}Mentions`} ref={node => { if (node) list = node; }} className="mention-list"
-      role="listbox" aria-label={t('channels:feed.mention.label')} hidden />
-  ));
+  const { list, attach: attachMention } = mountMentionList(mentionRoot, { id: `${PREFIX}Mentions`, label: t('channels:feed.mention.label') });
   els.cbox.before(notices.container);
   els.cbox.prepend(mentionWrap);   // 箱（position:relative）の中。候補は箱の左端・すぐ上に出る（form の端からでは、広い画面で箱から離れる）
   const input = els.prompt;
@@ -433,7 +429,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     onSchedule: () => c.sendMenu?.open(),
   });
   const att = c.attach;
-  const mention = setupMentionComplete({ input, list, candidates: candidates as never, idPrefix: `${PREFIX}-mention`, backendLabel, onChange: () => paintHint() });
+  const mention = attachMention({ input, candidates: candidates as never, idPrefix: `${PREFIX}-mention`, backendLabel, onChange: () => paintHint() });
   const blocks = setupMentionBlocks({ input, bots: blockBots as never });
   c.useSchedule({
     context: () => ({ available: Boolean(input.value.trim() || att.items.length) && !disabled }),
@@ -648,7 +644,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   });
 
   if (nextActionScope) nextActions = createNextActions({
-    host, input, box: els.cbox, scope: nextActionScope, botOf,
+    createRoot, strip: plainHost(), host, input, box: els.cbox, scope: nextActionScope as never, botOf: botOf as never,
     blocked: () => disabled || busy() || edit.active || pendingEdit || c.shell?.active || c.shell?.blocked || att.items.length > 0,
   });
 
@@ -854,6 +850,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       statusRoot?.unmount();
       mentionRoot.unmount();
       mentionWrap.remove();
+      nextActions?.destroy();
       stripWatch?.disconnect();
       stripPhone.removeEventListener('change', onStripPhoneChange);
       document.removeEventListener('visibilitychange', onHidden);

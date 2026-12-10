@@ -1,0 +1,172 @@
+// 入力欄の「@」の補完（bot とメンバー）。web/slash-skills.mjs の「/」の補完と同じ判定・同じキー・同じ面で作る。
+// キー: ↑↓ で選び、Enter / Tab / クリックで確定、Esc で閉じる。Ctrl+Enter は送信のまま（keydown が false を返す）。
+// 確定すると `@名前 ` まで入り、続けて本文を打てる。判定は mention-model.mjs。
+// 一覧（ul.mention-list）は入力欄の箱の中の左端のすぐ上に出る（位置は web/channels-feed.css。PR #710）。ul は早くから置き、入力欄の配線は attach で後から足す。
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import type { CSSProperties, RefObject } from 'react';
+import type { MountRoot } from '../entry';
+import { botColorVar as colorVar } from '../../channels/bot-icon.mjs';
+import { flushSync } from 'react-dom';
+import { isComposingKey } from '../../keyboard.mjs';
+import { t } from '../../i18n.mjs';
+import { BackendMark } from '../composer/AgentCard';
+import { BotFace } from './BotFace';
+import { filterCandidates as filter, mentionToken as token } from './mention-model.mjs';
+
+type Candidate = { id: string; name: string; icon: string; backend?: string | null; you?: boolean; glyph?: boolean; hint?: string; color?: number };
+type Token = { query: string; start: number; end: number };
+const mentionToken = token as unknown as (value: string, caret?: number, end?: number) => Token | null;
+const filterCandidates = filter as unknown as (candidates: Candidate[], query: string) => Candidate[];
+
+const botColorVar = colorVar as unknown as (bot: unknown) => string;
+
+type State = {
+  open: boolean;
+  items: Candidate[];
+  active: number;
+  /** 描くたびに増える。選んだ行を見える所へ寄せる処理の合図 */
+  paints: number;
+  idPrefix: string;
+  backendLabel: (backend: string) => string;
+  pick: (index: number) => void;
+};
+
+function Item({ c, index, state, activeRef }: { c: Candidate; index: number; state: State; activeRef: RefObject<HTMLLIElement | null> }) {
+  const on = index === state.active;
+  // あなた・@here・@everyone は bot ではない。色の顔にせず、灰色の丸に字（頭文字・@）を置く
+  const isBot = !c.you && !c.glyph;
+  // click だと blur が先に走る。mousedown で取る（slash-skills と同じ）
+  return <li ref={on ? activeRef : undefined} className={`it${on ? ' on' : ''}`} id={`${state.idPrefix}-option-${index}`} role="option" aria-selected={on} data-id={c.id}
+    data-bot={isBot ? '1' : undefined}
+    style={isBot ? ({ '--bot-color': botColorVar(c) } as CSSProperties) : undefined}
+    onMouseDown={(event) => { event.preventDefault(); state.pick(index); }}>
+    {isBot ? <BotFace bot={c} className="mention-av" decorative /> : <span className="mention-av you" aria-hidden="true">{c.icon}</span>}
+    <span className="lbl">{c.name}</span>
+    {c.backend && <BackendMark id={c.backend} label={state.backendLabel(c.backend)} />}
+    {c.hint && <span className="hint">{c.hint}</span>}
+  </li>;
+}
+
+function MentionUl({ id, label, store, listRef }: { id: string; label: string; store: Store; listRef: (node: HTMLUListElement | null) => void }) {
+  const state = useSyncExternalStore(store.subscribe, store.get);
+  const active = useRef<HTMLLIElement | null>(null);
+  useLayoutEffect(() => {
+    if (state.open) active.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [state.open, state.paints]);
+  return <ul id={id} ref={listRef} className="mention-list" role="listbox" aria-label={label} hidden={!state.open}>
+    {state.open && <>
+      <li className="head" role="presentation">{t('channels:feed.mention.head')}</li>
+      {state.items.map((c, i) => <Item key={c.id} c={c} index={i} state={state} activeRef={active} />)}
+    </>}
+  </ul>;
+}
+
+type Store = { get: () => State; subscribe: (fn: () => void) => () => void };
+
+export type MentionListOptions = {
+  /** 候補の ul の id と、読み上げの名前 */
+  id: string;
+  label: string;
+};
+
+export type MentionAttach = {
+  /** 編集欄（value・selectionStart / End・setRangeText を持つ。web/md-editor.mjs） */
+  input: HTMLTextAreaElement;
+  /** 今の候補（毎回呼ぶ） */
+  candidates: () => Candidate[];
+  /** 候補の要素の id の接頭辞（流れとスレッドの入力欄が同じ画面に並ぶので、重ならないようにする） */
+  idPrefix?: string;
+  backendLabel?: (backend: string) => string;
+  /** 候補を挿入して値が変わった */
+  onChange?: () => void;
+};
+
+/** 候補の ul を root に描く。ul（list）はすぐ使える。入力欄との配線は attach で足す */
+export function mountMentionList(root: ReturnType<MountRoot>, { id, label }: MentionListOptions) {
+  let state: State = { open: false, items: [], active: 0, paints: 0, idPrefix: 'mention', backendLabel: (b) => b, pick: () => {} };
+  const listeners = new Set<() => void>();
+  const store: Store = { get: () => state, subscribe: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; } };
+  let list!: HTMLUListElement;
+  const set = (patch: Partial<State>) => {
+    state = { ...state, ...patch };
+    flushSync(() => listeners.forEach((fn) => fn()));
+  };
+  flushSync(() => root.render(<MentionUl id={id} label={label} store={store} listRef={(node) => { if (node) list = node; }} />));
+
+  function attach({ input, candidates, idPrefix = 'mention', backendLabel = (b) => b, onChange = () => {} }: MentionAttach) {
+    let items: Candidate[] = [], active = 0;
+    const at = () => mentionToken(input.value, input.selectionStart ?? undefined, input.selectionEnd ?? undefined);
+    const isOpen = () => state.open;
+
+    const close = () => {
+      if (!isOpen()) return;
+      items = [];
+      set({ open: false, items: [] });
+      input.removeAttribute('aria-activedescendant');
+    };
+
+    const paint = () => {
+      set({ open: true, items, active, paints: state.paints + 1, idPrefix, backendLabel, pick: commit });
+      input.setAttribute('aria-activedescendant', `${idPrefix}-option-${active}`);
+    };
+
+    const sync = () => {
+      const found = at();
+      if (!found) return close();
+      const next = filterCandidates(candidates(), found.query);
+      if (!next.length) return close();
+      if (next.length !== items.length || next.some((c, i) => c.id !== items[i]?.id)) active = 0;
+      items = next;
+      paint();
+    };
+
+    function commit(i: number) {
+      const c = items[i];
+      const found = at();
+      if (!c || !found) return close();
+      const suffix = input.value.slice(found.end);
+      const insertion = `@${c.name}${/^\s/.test(suffix) ? '' : ' '}`;
+      if (typeof input.setRangeText === 'function') input.setRangeText(insertion, found.start, found.end, 'end');
+      else input.value = input.value.slice(0, found.start) + insertion + suffix;
+      const caret = found.start + insertion.length + (/^\s/.test(suffix) ? 1 : 0);
+      close();
+      input.focus?.();
+      input.setSelectionRange?.(caret, caret);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      onChange();
+    }
+
+    input.addEventListener('input', sync);
+    input.addEventListener('focus', sync);
+    input.addEventListener('click', sync);
+    input.addEventListener('keyup', (e) => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) sync(); });
+    input.addEventListener('blur', () => { setTimeout(close, 120); });
+
+    /** 候補が開いている間のキーを取る。取ったら true（呼び出し側は以降を処理しない） */
+    const keydown = (e: KeyboardEvent) => {
+      if (isComposingKey(e)) return false;
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      if (!isOpen()) return false;
+      if (!at()) { close(); return false; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!items.length) return true;
+        active = (active + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        paint();
+        return true;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        if (!items.length) return false;
+        e.preventDefault();
+        commit(active);
+        return true;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); close(); return true; }
+      return false;
+    };
+
+    return { keydown, close, isOpen, sync };
+  }
+
+  return { list, attach };
+}

@@ -153,8 +153,6 @@
 - `web/channels/index.mjs`
 - `web/channels/memory-list.mjs`
 - `web/channels/mention-blocks.mjs`
-- `web/channels/mention-complete.mjs`
-- `web/channels/next-actions.mjs`
 - `web/channels/post.mjs`
 - `web/channels/routine-entry.mjs`
 - `web/channels/routine-sheet.mjs`

@@ -31,6 +31,12 @@ const inferVariant = (className) => {
   return 32;
 };
 
+/** 顔の形（大きさ・色・3 つの path）。DOM で作る createBotIcon と React の BotFace（web/ui/channels/BotFace.tsx）が同じ値を使う */
+export function botFaceSpec(bot, className, variant = null) {
+  const size = FACES[variant] ? variant : inferVariant(className);
+  return { size, color: botColorVar(bot), ...FACES[size] };
+}
+
 /** 色の顔。bot の色（1〜8）を --bot-color に置き、大きさに合わせて 16・20・32 の画素合わせの形を選ぶ。絵文字・画像の保存値は読まない */
 export function botIcon(bot, className, variant = null) {
   return createBotIcon(document, bot, className, variant);
@@ -46,8 +52,7 @@ export function createBotIcon(doc, bot, className, variant = null) {
   if (className) root.className = className;
   root.classList.add('bot-face-icon');
   root.style.setProperty('--bot-color', botColorVar(bot));
-  const size = FACES[variant] ? variant : inferVariant(className);
-  const face = FACES[size];
+  const { size, ...face } = botFaceSpec(bot, className, variant);
   root.style.setProperty('--face-px', `${size}px`);
   const svg = svgEl('svg', { class: 'bot-face-svg', viewBox: face.viewBox, 'aria-hidden': 'true', focusable: 'false' });
   svg.append(

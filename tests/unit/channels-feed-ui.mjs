@@ -1,7 +1,7 @@
 // チャンネルの流れの部品（web/channels/）の、画面を持たない判定: @ の補完（トークンの取り方・候補の絞り込み）・リアクションの札と手元の先取り・日と時刻の文言・配線。
 // 描画・キー操作・出来事での更新は tests/browser/channels.cjs（実ブラウザー）。
 import { readFileSync } from 'node:fs';
-import { mentionToken, filterCandidates } from '../../web/channels/mention-complete.mjs';
+import { mentionToken, filterCandidates } from '../../web/ui/channels/mention-model.mjs';
 import { pillsOf, withReaction, isMine } from '../../web/ui/channels/reaction-model.mjs';
 import { whenText, dayText, unrepresentedActivity } from '../../web/channels/post.mjs';
 import { findMentionBlocks } from '../../web/channels/mention-blocks.mjs';
