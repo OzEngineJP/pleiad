@@ -358,6 +358,9 @@ async function run() {
     expectNoFullTree(initial);
     assert.ok(initial.requests.some(row => row.name === 'agentTasks' && row.args?.outline), 'the closed panel reads the skeleton for its count');
     expectNoArchiveContent(initial);
+    // つないだら主の監視先を宣べる（空でもよい）。宣べない接続には、すべての会話の流れの細かい知らせが届き続ける
+    assert.ok(initial.requests.some(row => row.name === 'watchSession' && !row.args?.slot && typeof row.args?.sessionId === 'string'), `the device must declare its main watch on connect: ${JSON.stringify(initial.requests.filter(row => row.name === 'watchSession').map(row => row.args))}`);
+    // 古いサーバーでは空の宣べは監視を外すだけ（今までどおり全部届く）。新しいサーバーでは、開くまで流れの知らせを止める
     assert.ok(listCalls(initial).length >= 1 && listCalls(initial).every(smallList), `initial list must ask for a small list: ${JSON.stringify(listCalls(initial).map(row => row.args))}`);
 
     // 会話の一覧を開く: ここで初めて全部を頼む（骨組みのあと、届いたら描く）。見えない会話の中身は読まない
@@ -386,6 +389,7 @@ async function run() {
     });
     expectVisibleHistory(reconnect, ids, [0]);
     expectNoArchiveContent(reconnect);
+    assert.ok(reconnect.requests.some(row => row.name === 'watchSession' && !row.args?.slot && typeof row.args?.sessionId === 'string'), 'the device must declare its main watch again after reconnecting');
     assert.ok(listCalls(reconnect).length >= 1 && listCalls(reconnect).every(smallList), `reconnect list must be small: ${JSON.stringify(listCalls(reconnect).map(row => row.args))}`);
     assert.ok(!reconnect.http.some(row => row.path === '/bulk/' && row.command === 'listSessions'), 'reconnect must not fetch the whole list again');
     assert.deepEqual([...new Set(reconnect.requests.filter(row => row.name === 'loadSession').map(row => row.args.sessionId))], [ids[0]]);

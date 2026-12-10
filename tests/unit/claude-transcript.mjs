@@ -254,6 +254,54 @@ export default async function (t) {
     const replacedSub = await backend.getSubagentMessages(SUB, agentId, {});
     t.ok('サブエージェントの縮んだ版も全部読み直す', replacedSub.length === 1 && replacedSub[0].text === 'replaced');
 
+    // 実行中一覧の要約（getSubagentSummary）は、大きい行を読み直さずに getSubagentMessages(limit 200) と同じ 4 つの値を返す。
+    // 蒸留した行でも数が変わらないよう、大きい tool_use（name）・thinking だけの行・大きい本文・大きい結果を混ぜる
+    {
+      const SUM = '00000000-1111-4111-8111-00000000000e';
+      const sumId = 'summary01';
+      const sumDir = path.join(project, SUM, 'subagents');
+      await fs.mkdir(sumDir, { recursive: true });
+      const sumFile = path.join(sumDir, `agent-${sumId}.jsonl`);
+      await fs.writeFile(sumFile.replace(/\.jsonl$/, '.meta.json'), JSON.stringify({ toolUseId: 'toolu_sum' }));
+      let k = 0, prevUuid = null;
+      const at = () => new Date(Date.UTC(2026, 9, 1, 0, 0, k)).toISOString();
+      const row = (type, message) => { const uuid = `m${++k}`; const r = { type, uuid, parentUuid: prevUuid, sessionId: SUM, timestamp: at(), message }; prevUuid = uuid; return r; };
+      const sumRows = [row('user', { role: 'user', content: 'しらべて ' + 'q'.repeat(1500) })];
+      for (let i = 0; sumRows.length < 260; i++) {
+        sumRows.push(row('assistant', { role: 'assistant', id: `a${i}`, model: i % 3 ? 'claude-sonnet-5-5' : 'claude-haiku-5-5', content: [{ type: 'thinking', thinking: 'h'.repeat(i % 2 ? 2000 : 5), signature: 's'.repeat(800) }] }));
+        sumRows.push(row('assistant', { role: 'assistant', id: `a${i}`, model: 'claude-sonnet-5-5', content: [{ type: 'tool_use', id: `tu${i}`, name: i % 2 ? 'Write' : 'Read', input: { file_path: `/x/${i}`, content: 'w'.repeat(i % 2 ? 2500 : 10) } }] }));
+        sumRows.push(row('user', { role: 'user', content: [{ type: 'tool_result', tool_use_id: `tu${i}`, content: 'r'.repeat(i % 2 ? 3000 : 20) }] }));
+        if (i % 4 === 0) sumRows.push(row('assistant', { role: 'assistant', id: `b${i}`, model: 'claude-opus-5-5', content: [{ type: 'text', text: `手順 ${i} ` + 't'.repeat(i % 8 ? 30 : 1800) }] }));
+      }
+      await fs.writeFile(sumFile, jsonl(sumRows));
+      const expected = async () => {
+        const msgs = await backend.getSubagentMessages(SUM, sumId, { limit: 200 });
+        return { messages: msgs.length, said: msgs.map(m => m.text).find(Boolean)?.slice(0, 120) ?? null, lastAt: msgs.at(-1)?.at ?? null, model: msgs.findLast(m => m.model)?.model ?? null };
+      };
+      const first = await backend.getSubagentSummary(SUM, sumId);
+      const want = await expected();
+      t.ok('子の要約は getSubagentMessages(limit 200) から数えた値と同じ', JSON.stringify(first) === JSON.stringify(want), JSON.stringify({ first, want }));
+      // 変わらない記録の要約は、開いて読み直さない（stat だけ）
+      const counted = { open: 0, readFile: 0 };
+      const original = { open: fs.open, readFile: fs.readFile };
+      fs.open = async (...a) => { counted.open++; return original.open(...a); };
+      fs.readFile = async (...a) => { counted.readFile++; return original.readFile(...a); };
+      let again;
+      try { again = await backend.getSubagentSummary(SUM, sumId); } finally { Object.assign(fs, original); }
+      t.ok('変わらない記録の要約はファイルを読まない', counted.open === 0 && counted.readFile === 0 && JSON.stringify(again) === JSON.stringify(first), JSON.stringify(counted));
+      // 追記の後も同じ値（差分だけ読み、大きい行を読み直さない）
+      await fs.appendFile(sumFile, jsonl([row('assistant', { role: 'assistant', id: 'z', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'おわり' }] })]));
+      const appendedCount = { open: 0, readFile: 0 };
+      fs.open = async (...a) => { appendedCount.open++; return original.open(...a); };
+      fs.readFile = async (...a) => { appendedCount.readFile++; return original.readFile(...a); };
+      let appended;
+      try { appended = await backend.getSubagentSummary(SUM, sumId); } finally { Object.assign(fs, original); }
+      const wantAppended = await expected();
+      t.ok('追記の後の要約も getSubagentMessages から数えた値と同じ', JSON.stringify(appended) === JSON.stringify(wantAppended) && appended.lastAt !== first.lastAt,JSON.stringify({ appended, wantAppended }));
+      t.ok('追記の後の要約は、差分を読む 1 回だけ開き、全部は読み直さない', appendedCount.open === 1 && appendedCount.readFile === 0, JSON.stringify(appendedCount));
+      t.ok('見つからない子の要約は null', await backend.getSubagentSummary(SUM, 'missing01') === null);
+    }
+
     // 大きい行は蒸留して持ち、返す分だけ行のバイト位置から読み直す。
     // 同じ版を 2 回読み、追記をはさんで 3 回目を読む。毎回全部読み直しと同じ結果になること
     const BIG = '00000000-1111-4111-8111-00000000000c';

@@ -106,6 +106,55 @@ export default async function (t) {
       t.ok("main を宣言すると絞られ、modal の枠の会話だけが並んで届く", deltas(lone, from, y) === 0 && deltas(lone, from, x) > 0, JSON.stringify({ x: deltas(lone, from, x), y: deltas(lone, from, y) }));
     } finally { lone.close(); }
 
+    // ---- main を空で宣言した接続（会話を開いていない画面・開いている会話が別のホストの口）は、どの会話の流れも受けない ----
+    // 完了（turnEnd）と流れ以外の出来事は、宣言していない接続と同じだけ届く（一覧・通知が古くならない）
+    const idle = await open({ port: server.port, token: server.token });
+    try {
+      t.ok("空の watchSession は ok を返す", await idle.cmd("watchSession", { sessionId: "" }) === "ok");
+      const nonStream = (c, f) => c.since(f).filter((e) => !streamEvents.has(e.type) && e.type !== "reply");
+      const countsOf = (list) => list.reduce((m, e) => { const k = e.sessionId ? `${e.type}@${e.sessionId === y ? "y" : "?"}` : e.type; m[k] = (m[k] || 0) + 1; return m; }, {});
+      await runner.cmd("plusStatus").catch(() => {});
+      await Promise.all([idle.cmd("listSessions"), runner.cmd("listSessions")]);
+      from = idle.mark(); runFrom = runner.mark();
+      await runner.cmd("runTurn", { ...turn, prompt: "echo:どの会話も開いていない接続への返答", sessionId: y });
+      await Promise.all([endOf(idle, y, from), endOf(runner, y, runFrom)]);
+      await sleep(100);
+      t.ok("空で宣言した接続には、どの会話の本文の流れも届かない",
+        idle.since(from).filter((e) => streamEvents.has(e.type) && e.type !== "turnEnd" && e.sessionId).length === 0,
+        JSON.stringify(idle.since(from).filter((e) => streamEvents.has(e.type)).map((e) => e.type)));
+      t.ok("空で宣言した接続にも完了（turnEnd）は届く", idle.since(from).some((e) => e.type === "turnEnd" && e.sessionId === y));
+      t.ok("宣言していない接続には今までどおり本文の流れが届く", deltas(runner, runFrom, y) > 0, String(deltas(runner, runFrom, y)));
+      const forIdle = countsOf(nonStream(idle, from)), forRunner = countsOf(nonStream(runner, runFrom));
+      t.ok("空で宣言した接続にも、流れ以外の出来事が宣言していない接続と同じだけ届く", JSON.stringify(forIdle) === JSON.stringify(forRunner), JSON.stringify({ forIdle, forRunner }));
+
+      // 空の main に modal の枠を重ねると、その会話の流れだけが届く
+      await idle.cmd("watchSession", { sessionId: x, slot: "modal" });
+      from = idle.mark();
+      await runner.cmd("runTurn", { ...turn, prompt: "echo:空の main のときの modal の返答", sessionId: x });
+      await runner.cmd("runTurn", { ...turn, prompt: "echo:空の main のときのほかの返答", sessionId: y });
+      await Promise.all([endOf(idle, x, from), endOf(idle, y, from)]);
+      await sleep(50);
+      t.ok("空の main でも modal の枠の会話の流れは届き、ほかは届かない", deltas(idle, from, x) > 0 && deltas(idle, from, y) === 0, JSON.stringify({ x: deltas(idle, from, x), y: deltas(idle, from, y) }));
+
+      // loadSession の watch で空を宣言しても同じ（開いていた会話を閉じた画面）
+      await idle.cmd("watchSession", { sessionId: null, slot: "modal" });
+      await idle.cmd("loadSession", { sessionId: y, live: true, watch: true });
+      await idle.cmd("loadSession", { sessionId: "", watch: true });
+      from = idle.mark();
+      await runner.cmd("runTurn", { ...turn, prompt: "echo:閉じた後の返答", sessionId: y });
+      await endOf(idle, y, from);
+      await sleep(50);
+      t.ok("loadSession の空の watch の後も、本文の流れは届かない", deltas(idle, from, y) === 0, String(deltas(idle, from, y)));
+
+      // null の watchSession は宣言の取り下げ（見張りを外す）。宣言していない接続と同じく、全部の会話の流れが届く形に戻る
+      await idle.cmd("watchSession", { sessionId: null });
+      from = idle.mark();
+      await runner.cmd("runTurn", { ...turn, prompt: "echo:取り下げた後の返答", sessionId: y });
+      await endOf(idle, y, from);
+      await sleep(50);
+      t.ok("null で宣言を取り下げると、本文の流れがまた届く", deltas(idle, from, y) > 0, String(deltas(idle, from, y)));
+    } finally { idle.close(); }
+
     // ---- 一覧の使い回し: 変えた直後の一覧に載る ----
     await runner.cmd("listSessions");
     await runner.cmd("setTitle", { sessionId: x, title: "付け直したタイトル" });
