@@ -143,7 +143,7 @@ export function createBotHost(deps) {
   };
   const channels = createChannelService({
     // 組み込みの bot（plain。チャンネルのスレッドの「bot なし」）は名前で呼べない（@ の候補・一時チャットの宛先に入れない）
-    dir: path.join(dataDir, 'channels'), emit, listBots: async () => (await bots.list()).filter((b) => !b.plain),
+    dir: path.join(dataDir, 'channels'), emit, listBots: async () => (await bots.list()).filter((b) => !b.plain), ownerUid: deps.ownerUid,
     hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost,
       posted: async (...args) => withPost(args[0], args[0].author, async () => {
         if (!await enablement.allowed()) return;

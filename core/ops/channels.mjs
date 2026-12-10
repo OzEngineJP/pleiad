@@ -19,7 +19,8 @@
 // bot が自分のスレッドへ書いた返事は、そのターンの最初の 1 件がターンの投稿に入り、2 件目からは新しい投稿（決めるのは dispatch.claimPost）。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
-import { authorKey, HIDDEN_BOT_KINDS } from '../channels/types.mjs';
+import { authorKey, HIDDEN_BOT_KINDS, isOwnHumanPost } from '../channels/types.mjs';
+import { SHARED_HOST_DECLARED } from '../remote/shared-host.mjs';
 import { ChannelError, HOME_ALIAS, LIMITS, THREADS_PER_CHANNEL_MAX } from '../channels/service.mjs';
 import { THREAD_STATUS_MAX, THREAD_TITLE_MAX } from '../channels/threads.mjs';
 import { groupTargets, expandGroups } from '../channels/group-mentions.mjs';
@@ -68,10 +69,13 @@ async function refuseReadOnlyElsewhere(ctx, where) {
   throw new OpError('READ_ONLY_MODE', agentT(ctx.locale, 'ops.errors.READ_ONLY_CHANNEL', { id: ctx.op?.id ?? 'channels' }));
 }
 
-/** 操作の主体 → 投稿の発言者。隠れた会話（心拍・夜の整理）は断る */
+/**
+ * 操作の主体 → 投稿の発言者。隠れた会話（心拍・夜の整理）は断る。
+ * 人は、共有ホストのメンバーの画面なら uid を付ける（ctx.actorUid。オーナーの uid は service が投稿のときに入れる）
+ */
 export async function authorOf(ctx) {
   const { actor } = ctx;
-  if (actor?.by === 'human') return { kind: 'human' };
+  if (actor?.by === 'human') return typeof ctx.actorUid === 'string' && ctx.actorUid ? { kind: 'human', uid: ctx.actorUid } : { kind: 'human' };
   if (!actor?.sessionId) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
   await refuseHidden(ctx);
   const bot = await ctx.botOfSession?.(actor.sessionId);
@@ -138,13 +142,18 @@ async function describeFiles(ctx, list) {
 }
 
 /**
- * 自分の投稿だけ直せる・消せる（人は人の投稿、bot はその bot の投稿、AI はその会話の投稿）。
- * botPostByHuman: 人は bot の投稿も消せる（直せない）。組織のチャンネルでは、投稿に「誰が書いたか」が載るまで断る
+ * 自分の投稿だけ直せる・消せる（人はその人の投稿、bot はその bot の投稿、AI はその会話の投稿）。
+ * 人の投稿は author.uid で本人を確かめる（isOwnHumanPost。uid の無い投稿はホストのオーナーのもの。宣言が OFF の間はオーナー 1 人なので、人の投稿は今までどおり全部直せる）。
+ * botPostByHuman: 人は bot の投稿も消せる（直せない）。組織のチャンネルでは断る（bot の投稿を消せる人を役割で決めるのは後の段）
  */
 async function ownPost(ctx, args, { botPostByHuman = false } = {}) {
   const author = await authorOf(ctx);
   const post = await run(ctx, () => ctx.channels.getPost({ channelId: args.channelId, postId: args.postId }));
   if (!post || post.deletedAt) throw new OpError('POST_NOT_FOUND', agentT(ctx.locale, 'ops.errors.POST_NOT_FOUND', { id: args.postId }));
+  if (author.kind === 'human' && post.author?.kind === 'human') {
+    if (isOwnHumanPost(post.author, author, { ownerUid: ctx.ownerUid?.() ?? null, membersCanPost: ctx.membersCanPost ?? SHARED_HOST_DECLARED })) return { author, post };
+    throw new OpError('NOT_YOUR_POST', agentT(ctx.locale, 'ops.errors.NOT_YOUR_POST', { id: args.postId }));
+  }
   if (authorKey(post.author) === authorKey(author)) return { author, post };
   const humanOnBot = botPostByHuman && author.kind === 'human' && post.author?.kind === 'bot'
     && (await run(ctx, () => ctx.channels.workspaceOf(args.channelId))) === null;
@@ -762,7 +771,12 @@ export const channelOps = [
     output: z.unknown(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'mark-read'], positional: ['channelId'] } },
     // at は今を超えない（既読の位置は進める向きにしか動かないので、未来の時刻を 1 回入れられると、そのチャンネルの未読の印が二度と付かなくなる）
-    handler: (ctx, { channelId: id, threadId, at }) => run(ctx, async () => { await refuseHidden(ctx); return ctx.channels.markRead({ channelId: id, threadId, at: Math.min(at ?? Date.now(), Date.now()) }); }),
+    // メンバーの画面（ctx.actorUid）の既読は、その人の表へ（オーナーの既読・通知は動かさない。第 2 段 A3）
+    handler: (ctx, { channelId: id, threadId, at }) => run(ctx, async () => {
+      await refuseHidden(ctx);
+      const uid = ctx.actor?.by === 'human' && typeof ctx.actorUid === 'string' && ctx.actorUid ? ctx.actorUid : undefined;
+      return ctx.channels.markRead({ channelId: id, threadId, at: Math.min(at ?? Date.now(), Date.now()), ...(uid ? { uid } : {}) });
+    }),
   }),
   defineOp({
     id: 'channels.stopThread', summary: D('stopThread', 'summary'), risk: 'write', modeGate: false,
