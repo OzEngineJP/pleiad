@@ -73,6 +73,8 @@ export const delegationOps = [
       parentSessionIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'parentSessionIds')),
       tree: z.boolean().optional().describe(D('tasks', 'tree')),
       taskIds: z.array(z.string().max(200)).max(TASKS_MAX).optional().describe(D('tasks', 'taskIds')),
+      // 画面だけが使う（tree と一緒）。木の骨組みの行（親子・状態・題・時刻・エージェントだけ）を返す。補助パネルを閉じている間の入口の数に使う
+      outline: z.boolean().optional().describe(D('tasks', 'outline')),
       status: z.string().max(40).optional().describe(D('tasks', 'status')),
       limit: z.number().int().min(1).max(TASKS_MAX).optional().describe(D('tasks', 'limit')),
     }),
@@ -89,6 +91,14 @@ export const delegationOps = [
     uiHandler: (ctx, { status, ...pick }) => {
       const rows = selectTasks(ctx, pick).filter((r) => !status || r.status === status);
       if (!pick.tree && !pick.taskIds) return rows;
+      // 骨組み: 親子・状態・題・時刻・エージェント・やり直し元だけ（古いホストは outline を知らず全部の行を返すが、骨組みとしても使える）
+      if (pick.outline) {
+        return rows.map((r) => ({
+          taskId: r.taskId, title: r.title ?? null, status: r.status, backend: r.backend ?? null, host: r.host ?? null,
+          parentSessionId: r.parentSessionId ?? null, sessionId: r.sessionId ?? null, remoteSessionId: r.remoteSessionId ?? null,
+          createdAt: r.createdAt ?? null, updatedAt: r.updatedAt ?? null, ...(r.routing?.retry?.of ?? r.retryOf ? { retryOf: r.routing?.retry?.of ?? r.retryOf } : {}),
+        }));
+      }
       return rows.map(({ result, resultOffset, resultLength, nextOffset, rejections, ...r }) => r);
     },
   }),

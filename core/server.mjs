@@ -160,6 +160,7 @@ import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './
 import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
+import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
@@ -1041,6 +1042,8 @@ let plusEntrance = false;
 const plusConfig = createPlusConfig({ env: process.env, dataDir: store.dataDir, appVersion: APP_VERSION, log: line => console.log(`  ${line}`),
   optIn: () => plusEntrance });
 const plusSession = createPlusSession({ config: plusConfig, secrets: plusSecrets, openExternal, appVersion: APP_VERSION, lang: () => currentLocale() });
+// アカウントのプロフィール画像（設定・変更・削除は人だけの WS コマンド、読むのは HTTP の /plus-avatar/<uid>）
+const plusAvatar = createPlusAvatar({ session: plusSession });
 
 /** pleiad://plus/enable|disable からの印を、この PC だけの prefs.plus.entrance に書き、状態を送り直す */
 async function setPlusEntrance(on) {
@@ -3825,6 +3828,8 @@ handleRequest = async (req, res) => {
     res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-length': body.length });
     return res.end(req.method === 'HEAD' ? undefined : body);
   }
+  // Plus のアカウントのプロフィール画像（core/plus/avatar.mjs）。画面の <img> が、見えている顔の分だけ読む
+  if (url.pathname.startsWith('/plus-avatar/') && (!browserScope || browserRemote) && await serveAvatar(plusAvatar, req, res, url)) return;
 
   const versionedStatic = !browserScope && url.pathname.startsWith(STATIC_FILES_PREFIX);
   const documentWithVersion = !browserScope && isStaticDocument(url.pathname) && req.headers[STATIC_FILES_HEADER] === '1';
@@ -14232,6 +14237,13 @@ wss.on("connection", (ws, req) => {
           return reply(true, await plusSession.cancelLogin());
         case 'plusLogout':
           return reply(true, await plusSession.logout());
+        // プロフィール画像。画像は画面が切り抜いた base64（100 KB まで）。人だけ
+        case 'plusAvatarSet':
+          return reply(true, await plusAvatar.set({ image: msg.args?.image }));
+        case 'plusAvatarGoogle':
+          return reply(true, await plusAvatar.google());
+        case 'plusAvatarDelete':
+          return reply(true, await plusAvatar.remove());
         case 'remotePcWorkspaces': {
           const { pcHostId, hostId: legacyHostId, tenantId, enabled } = args ?? {};
           // 新しい画面はルーターの宛先 hostId と重ならない pcHostId で送る（ルーターは args.hostId を宛先として外すので、hostId では PC の ID が届かない）。
@@ -14678,7 +14690,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.resume', args);
 
         case 'agentTasks':
-          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds });
+          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds, outline: args?.outline });
         case 'agentTaskInstructions':
           return await viaOp('delegation.instructions', args);
         case 'cancelAgentTask':

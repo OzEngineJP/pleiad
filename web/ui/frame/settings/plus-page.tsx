@@ -3,9 +3,11 @@ import { plusSectionVisible } from '../../../frame-settings.mjs';
 import { inMobileShell } from '../../../remote-shell.mjs';
 import { Button } from '../../components/Button';
 import { Dialog, DialogClose } from '../../components/Dialog';
+import { AccountFace } from '../AccountFace';
+import { AvatarControls } from '../AvatarFlow';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { WorkspaceItem } from '../../workspace-pages/workspaces';
-import type { FrameState, Translate } from '../types';
+import type { AvatarActions, FrameState, Translate } from '../types';
 
 /** 運営者の画面（Plus の運営者だけ）。ブラウザー版もデスクトップ版も外のブラウザーで開く。 */
 export const operatorUrl = 'https://account.pleiad.dev/admin/tenant-billing';
@@ -38,16 +40,22 @@ function ChevronMark() {
 }
 
 /** アカウントの行。表示名があれば名前を先頭に出し、メールとログイン方法を添える。 */
-export function PlusAccountRow({ displayName, email, provider, t }: { displayName?: string; email?: string; provider?: string; t: Translate }) {
+/** avatar: プロフィール画像の口と今の版・uid（Plus が画像を持つときだけ。無ければ名前の 1 字のまま、操作も出さない） */
+export interface PlusAvatar { actions: AvatarActions; uid: string; version: number | null; googlePhoto: boolean }
+
+export function PlusAccountRow({ displayName, email, provider, avatar, t }: { displayName?: string; email?: string; provider?: string; avatar?: PlusAvatar; t: Translate }) {
   const shown = displayName?.trim() || email?.trim() || '';
   const showEmailBelow = Boolean(displayName?.trim() && email?.trim() && displayName.trim() !== email.trim());
-  return <div className="rm-row" id="plusAccountRow">
-    <span className="rm-av">{Array.from(shown)[0]?.toUpperCase() || '?'}</span>
+  return <div className={avatar ? 'rm-row avatar-row' : 'rm-row'} id="plusAccountRow">
+    <AccountFace name={shown} className={avatar ? 'rm-av avatar-lg' : 'rm-av'}
+      src={avatar && avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} />
     <span className="rm-rt">
       <span className="rm-nm rm-strong">{shown}</span>
       {showEmailBelow && <span className="rm-sub">{email}</span>}
       {provider === 'google.com' && <span className="rm-sub">{t('settings.plus.providerGoogle')}</span>}
     </span>
+    {avatar && <AvatarControls actions={avatar.actions} hasImage={avatar.version !== null} googlePhoto={avatar.googlePhoto} name={shown} t={t}
+      src={avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} />}
   </div>;
 }
 

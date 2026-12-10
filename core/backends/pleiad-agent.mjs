@@ -16,6 +16,7 @@ import { createHookRunner } from './opencode-hooks.mjs';
 import { computerResult, computerToolInput, isComputerTool, mcpText } from './computer-delivery.mjs';
 import { PlusError } from '../plus/client.mjs';
 import { PlusModelError } from '../plus/model-connection.mjs';
+import { managedFailure, managedFailureBody, managedRetryWait, waitForRetry } from './pleiad-agent-retry.mjs';
 
 const ID = 'pleiad-agent';
 const require = createRequire(import.meta.url);
@@ -177,34 +178,46 @@ async function relayModel(frame, config, getKey, write, signal, onManagedError) 
     return;
   }
   if (config.managed && frame.body.stream !== true) throw new Error('Plus requires streaming');
-  const authorization = config.managed ? await getKey(signal) : { key: await getKey(signal) };
-  const { key } = authorization;
-  const headers = { 'content-type': 'application/json', ...authorization.headers };
   const body = { ...frame.body };
   // OpenRouter and the Plus proxy use the reasoning object.
   if (config.openRouter && body.reasoning_effort) {
     body.reasoning = { effort: body.reasoning_effort };
     delete body.reasoning_effort;
   }
-  if (config.protocol === 'anthropic') {
-    headers['anthropic-version'] = '2023-06-01';
+  let response, key, failure = null;
+  // Plus の一時的な失敗（429・502・503）は、Agent へヘッダを書く前にだけここでやり直す（理由は pleiad-agent-retry.mjs の冒頭）
+  for (let attempt = 0; ; attempt++) {
+    const authorization = config.managed ? await getKey(signal) : { key: await getKey(signal) };
+    key = authorization.key;
+    const headers = { 'content-type': 'application/json', ...authorization.headers };
+    if (config.protocol === 'anthropic') {
+      headers['anthropic-version'] = '2023-06-01';
+    }
+    if (key) {
+      const auth = config.auth ?? (config.protocol === 'anthropic' ? 'x-api-key' : 'bearer');
+      if (auth === 'bearer') headers.authorization = 'Bearer ' + key;
+      else if (auth === 'x-api-key' || auth === 'api-key') headers[auth] = key;
+    }
+    response = await fetch(config.url, { method: 'POST', headers,
+      body: JSON.stringify(body), signal, redirect: 'error' });
+    if (response.status === 401 && config.managed) getKey.invalidate?.(key);
+    failure = null;
+    if (!config.managed || response.ok || signal.aborted) break;
+    failure = await managedFailure(response);
+    const wait = managedRetryWait(failure, attempt);
+    if (wait == null) break;
+    await waitForRetry(wait, signal);
   }
-  if (key) {
-    const auth = config.auth ?? (config.protocol === 'anthropic' ? 'x-api-key' : 'bearer');
-    if (auth === 'bearer') headers.authorization = 'Bearer ' + key;
-    else if (auth === 'x-api-key' || auth === 'api-key') headers[auth] = key;
+  // Plus 中継の課金・権限の断り（402/403/429）は状態と code だけを持ち帰る。上流の混雑（upstream_rate_limited）は Plus の断りではない
+  if (failure && !signal.aborted && [402, 403, 429].includes(failure.status) && failure.code !== 'upstream_rate_limited') {
+    onManagedError?.({ status: failure.status, ...(failure.code ? { code: failure.code } : {}) });
   }
-  const response = await fetch(config.url, { method: 'POST', headers,
-    body: JSON.stringify(body), signal, redirect: 'error' });
-  if (response.status === 401 && config.managed) getKey.invalidate?.(key);
-  // Plus 中継の課金・権限エラー（402/403/429）は状態コードだけを持ち帰る（本文は鍵が混ざりうるため読まない）。
-  if (config.managed && !signal.aborted && (response.status === 402 || response.status === 403 || response.status === 429)) {
-    onManagedError?.({ status: response.status });
-  }
-  // The body of an upstream error can include credentials. Send only the status.
+  // The body of an upstream error can include credentials. Send only the status and, for Plus, the safe fields.
   await write({ type: 'model.headers', id: frame.id, status: response.status,
-    headers: { 'content-type': response.headers.get('content-type') || 'application/json' } });
-  if (response.ok && response.body) {
+    headers: { 'content-type': failure ? 'application/json' : response.headers.get('content-type') || 'application/json' } });
+  if (failure) {
+    await write({ type: 'model.chunk', id: frame.id, data: Buffer.from(managedFailureBody(failure)).toString('base64') });
+  } else if (response.ok && response.body) {
     const decoder = new TextDecoder();
     let pending = '';
     async function chunk(value, final = false) {

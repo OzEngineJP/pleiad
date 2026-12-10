@@ -129,6 +129,7 @@ export function wireRuntime() {
     get syncWorkResume() { return app.syncWorkResume; },
     get syncWorkUsage() { return app.syncWorkUsage; },
     get taskById() { return app.taskById; },
+    get taskIndex() { return app.taskIndex; },
     get taskWaiting() { return app.taskWaiting; },
     get uiStore() { return app.uiStore; },
     get unsentLocal() { return app.unsentLocal; },

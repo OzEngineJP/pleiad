@@ -194,3 +194,18 @@ test('viewing another host does not alter the URL hash, browser history, or back
   await vi.waitFor(() => expect(applied.filter(r => r.path.includes('c_local')).length).toBeGreaterThanOrEqual(2));
   expect(applied.some(r => r.path.includes('c_remote'))).toBe(false);
 });
+
+test('the profile image version rides on the frame state: absent for an older Plus, null for no image, a number once set', () => {
+  const older = startFrame();
+  older.frame.plus({ ...account(), uid: 'u1' });
+  expect(older.plus()).not.toHaveProperty('avatarVersion');
+  const none = startFrame();
+  none.frame.plus({ ...account({ avatarVersion: null }), uid: 'u1' });
+  expect(none.plus()).toMatchObject({ uid: 'u1', avatarVersion: null, googlePhoto: false });
+  const set = startFrame();
+  set.frame.plus({ ...account({ avatarVersion: 4, googlePhoto: true }), uid: 'u1' });
+  expect(set.plus()).toMatchObject({ uid: 'u1', avatarVersion: 4, googlePhoto: true });
+  const bad = startFrame();
+  bad.frame.plus({ ...account({ avatarVersion: '4' }), uid: 'u1' });
+  expect(bad.plus()).not.toHaveProperty('avatarVersion');
+});

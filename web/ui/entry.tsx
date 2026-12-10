@@ -70,7 +70,7 @@ import { mountPlusApproval as presentPlusApproval } from './frame/settings/PlusA
 import { mountRemoteApproval as presentRemoteApproval } from './frame/settings/RemoteApproval';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
-import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripStatus } from './history/ContextUsage';
+import { CompactionControls, ContextMeterMenu, ContextStripMeter, ContextStripStatus, ContextUsage } from './history/ContextUsage';
 import type { ComponentProps, ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
@@ -299,6 +299,17 @@ export function renderOutbox(target: HTMLElement, entries: ComponentProps<typeof
   void setShownOnChange(target, Boolean(actions) && entries.length > 0);
 }
 export { createSideToolOperations } from './data/side-tools.mjs';
+
+/** 使用量の面の読むだけの形（文脈のグラフと注記。スレッドの bot の会話。操作は出さない） */
+export function mountContextUsage(target: HTMLElement) {
+  const root = createRoot(target);
+  return {
+    paint(info: ComponentProps<typeof ContextUsage>['info']) {
+      flushSync(() => root.render(<ContextUsage info={info} />));
+    },
+    dispose: () => root.unmount(),
+  };
+}
 
 export function mountCompactionControls(target: HTMLElement) {
   const root = createRoot(target);
@@ -691,7 +702,11 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
   // 範囲を持つ設定の項目（帯）が読み書きする口。ブラウザー版でも同じ（Plus の有無に関わらない）
   const scope = sources.scope;
   if (store && scope) store.setState(({ frame }) => ({ frame: { ...frame, settingsScope: scope } }));
-  const actions = plus ? { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } } : undefined;
+  // プロフィール画像の操作も同じ口（core の WS）。Plus が画像を持たない版なら、面が avatarVersion を見て出さない
+  const actions = plus ? {
+    signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); },
+    ...(plus.source.avatar && { avatar: plus.source.avatar }),
+  } : undefined;
   if (store && actions) store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
   // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
   return () => store?.setState(({ frame }) => ({

@@ -9,6 +9,7 @@ import { readLegacyFrameRoute } from './view-address.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
 import { externalUrl, plusEntryCategory, plusSectionEntryId } from './plus-settings-contract.mjs';
 import { signOutPlus } from './plus-account.mjs';
+import { avatarVersionOf, browserAvatarActions } from './plus-avatar.mjs';
 import { validDisplayName } from './plus-profile.mjs';
 import { settingsPages } from './frame-settings.mjs';
 import { createFirstScreen } from './plus-first-screen.mjs';
@@ -141,7 +142,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   function syncPlus(plus, learned = false) {
     const before = frame().plus;
     const same = plus.available === before.available && plus.connected === before.connected && plus.email === before.email &&
-      plus.displayName === before.displayName && plus.operator === before.operator && plus.settings === before.settings;
+      plus.displayName === before.displayName && plus.operator === before.operator && plus.settings === before.settings &&
+      plus.uid === before.uid && plus.avatarVersion === before.avatarVersion && plus.googlePhoto === before.googlePhoto;
     if (same && !learned) return;
     if (!same) update({ plus });
     const route = frame().route;
@@ -266,7 +268,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       console.error(error);
     });
   };
-  if (plusBrowser) update({ accountActions: { signOut } });
+  // プロフィール画像の変更・削除（web/plus-avatar.mjs）。保存できたら GET /session を読み直さず、表示の版だけ変える
+  const avatarChanged = avatarVersion => {
+    const plus = frame().plus;
+    if (plus.connected && plus.avatarVersion !== undefined) syncPlus({ ...plus, avatarVersion });
+  };
+  if (plusBrowser) update({ accountActions: { signOut, avatar: browserAvatarActions(plusBrowser, { changed: avatarChanged }) } });
   // 本当に外へ出る行（運営者の画面・請求の戻り先・退会など）。デスクトップ版・埋め込みは既定のブラウザーへ、ブラウザー版はこの窓で移る
   const openLink = url => {
     if (desktopHost() || window.plyRemote?.shell === 'desktop' || window.top !== window) openExternalLink(url);
@@ -418,13 +425,17 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       const displayName = connected ? validDisplayName(status.account?.displayName) : undefined;
       const operator = connected && (status.account?.operator === true || status.operator === true);
       const account = connected ? status.uid ?? email : null;
+      // プロフィール画像の版（GET /v1/account・GET /session の avatarVersion）。返さない古い Plus では欄ごと持たない（画像の入口を出さない）
+      const uid = connected && typeof status.uid === 'string' ? status.uid : undefined;
+      const avatarVersion = uid ? avatarVersionOf(status.account?.avatarVersion) : undefined;
+      const avatar = avatarVersion !== undefined ? { uid, avatarVersion, googlePhoto: status.account?.googlePhoto === true } : {};
       if (account !== plusAccount) pendingPlusNavigation = null;
       settings ??= account !== null && account === plusAccount ? frame().plus.settings : undefined;
       plusAccount = account;
       // 状態が最初に届いたときだけ、同じ値でも「ページを閉じるか」を見直す
       const learned = status != null && !plusKnown;
       if (status != null) plusKnown = true;
-      syncPlus({ available, connected, email, ...(displayName && { displayName }), operator, settings }, learned);
+      syncPlus({ available, connected, email, ...(displayName && { displayName }), operator, settings, ...avatar }, learned);
       if (connected && loadPlusNavigation && !settings && !pendingPlusNavigation) {
         const pending = pendingPlusNavigation = loadPlusNavigation();
         void pending.then(settings => {
