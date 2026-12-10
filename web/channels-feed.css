@@ -314,7 +314,8 @@ body.channels #cbox .recall-open{display:none}
 
 /* ==================== チャンネルのボード（web/ui/channels/ChannelBoard.tsx・ChannelViewSwitch.tsx。docs/design-system.md「チャンネルのボード」） ====================
    投稿の列・入力欄と同じ #chFeed の中に置き、[data-view=board] で入れ替える。列・節の面は明: 面 1・暗: 面 2、重ねている間は面 3。カードは一段明るい面 */
-.ch-feed[data-view=board] > :not(.bd-host){display:none}
+/* 頭（.top）はデッキが流れの面の中へ移すことがあるので残す */
+.ch-feed[data-view=board] > :not(.bd-host,.top){display:none}
 .ch-feed:not([data-view=board]) > .bd-host{display:none}
 .bd-host{flex:1;min-height:0;display:flex}
 .bd-wrap{position:relative;flex:1;min-width:0;min-height:0;display:flex}
