@@ -316,6 +316,80 @@ final class PlusManager {
         }
     }
 
+    /// Run an authenticated Plus call, refreshing the ID token once on a 401 (as getPlus / postPlus). Blocking: call from a worker.
+    private func withToken<T>(_ call: (String) throws -> T) throws -> T {
+        guard let first = idToken() else { throw PairError("plus-signed-out") }
+        do { return try call(first) }
+        catch let e as PlusApiError {
+            guard e.status == 401 && e.code != "reauth_required" else { throw e }
+            guard let again = currentIdToken() else { throw PairError("plus-signed-out") }
+            return try call(again)
+        }
+    }
+
+    // ── the profile image: the same Plus calls as the desktop (core/plus/avatar.mjs) ──
+
+    private let avatarLock = NSLock()
+    private var avatarCache: (key: String, url: String)?
+
+    /// Make the base64 image (the page cropped and encoded it) uid's image. Returns the new version. Throws PlusApiError.
+    func avatarSet(_ uid: String?, _ base64: String?) throws -> Int64? {
+        guard let bytes = PlusAvatar.bytes(base64) else { throw PlusApiError(400, "bad_request") }
+        return try avatarSend(uid, "PUT", "/v1/account/avatar", bytes, "application/octet-stream")
+    }
+
+    /// Copy the Google photo once (409 when there is none).
+    func avatarGoogle(_ uid: String?) throws -> Int64? {
+        try avatarSend(uid, "POST", "/v1/account/avatar/google", Data("{}".utf8), "application/json; charset=utf-8")
+    }
+
+    func avatarDelete(_ uid: String?) throws -> Int64? {
+        try avatarSend(uid, "DELETE", "/v1/account/avatar", nil, "application/octet-stream")
+    }
+
+    private func avatarSend(_ uid: String?, _ method: String, _ path: String, _ body: Data?, _ type: String) throws -> Int64? {
+        guard let uid, uid == currentUid() else { throw PlusApiError(401, "unauthenticated") }
+        let o: JSON
+        do {
+            o = try withToken { t in
+                try PlusApi.sendAuthed(apiBase, idToken: t, clientTag: clientTag, method: method, path: path, body: body, contentType: type)
+            }
+        } catch is PairError {
+            throw PlusApiError(401, "unauthenticated")
+        }
+        let version = PlusAvatar.savedVersion(o)
+        session.noteAvatar(uid: uid, version: version)
+        emit()
+        return version
+    }
+
+    /// The signed-in uid's image at version as a data: URL (the last one read is kept), or nil when it can't be
+    /// shown (none, signed out, another account, the network) — the page keeps the initial then.
+    func avatarImage(_ uid: String?, _ version: Int64) -> String? {
+        guard PlusAvatar.validUid(uid), let uid, uid == currentUid(), version >= 1 else { return nil }
+        let key = "\(uid):\(version)"
+        avatarLock.lock()
+        let cached = avatarCache
+        avatarLock.unlock()
+        if let cached, cached.key == key { return cached.url }
+        do {
+            let bytes = try withToken { t in
+                try PlusApi.getBytesAuthed(apiBase, idToken: t, clientTag: clientTag, path: PlusAvatar.path(uid, version), maxBytes: PlusAvatar.MAX_BYTES)
+            }
+            guard let url = PlusAvatar.dataUrl(bytes) else { return nil }
+            avatarLock.lock()
+            avatarCache = (key, url)
+            avatarLock.unlock()
+            return url
+        } catch let e as PlusApiError {
+            log("avatar: http \(e.status) \(e.code)".trimmingCharacters(in: .whitespaces))
+            return nil
+        } catch {
+            log("avatar: \(type(of: error))")
+            return nil
+        }
+    }
+
     /// The caller's own personal workspace (the cloud host a phone boots into lives there).
     func personalTenantId() throws -> String? {
         for row in try getPlus("/v1/tenants")["tenants"]?.array ?? [] {
@@ -454,7 +528,7 @@ final class PlusManager {
         else if session.signedIn() { login = "in" }
         else { login = "out" }
         let account = session.account
-        return [
+        let state: JSON = [
             "plus": .string(plus),
             "login": .string(login),
             "uid": session.record().map { .string($0.uid) } ?? .null,
@@ -470,6 +544,11 @@ final class PlusManager {
             "provider": (account?.provider).map { .string($0) } ?? .null,
             "error": (flowError ?? session.error).map { .string($0) } ?? .null,
         ]
+        // The image only when this Plus tells it (an older one doesn't: the page keeps the initial and offers nothing).
+        guard let account, account.avatarKnown else { return state }
+        // JSON.null, not nil: nil would drop the key ("no image" must still say null)
+        let version: JSON = account.avatarVersion.map { JSON.int($0) } ?? JSON.null
+        return state.with("avatarVersion", Optional(version)).with("googlePhoto", JSON.bool(account.googlePhoto))
     }
 
     /// 中継を使えるアカウント（プラグインの list/open が読む）。

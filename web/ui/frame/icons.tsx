@@ -116,6 +116,44 @@ export function AccountIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19c1.2-3.2 3.6-4.8 6.5-4.8s5.3 1.6 6.5 4.8"/></svg>;
 }
 
+/** プロフィール画像の部品用。カメラ（顔の角の札）・画像・ファイル・ごみ箱・小さく・大きく・→（削除の絵）・▾（開くボタン） */
+export function CameraIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>;
+}
+
+export function ImageIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>;
+}
+
+export function FileIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8m8 4H8m8 4H8"/></svg>;
+}
+
+export function TrashIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>;
+}
+
+export function MinusIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>;
+}
+
+export function PlusIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>;
+}
+
+export function ArrowRightIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>;
+}
+
+/** Google の写真を使う（人の輪郭） */
+export function UserIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>;
+}
+
+export function DownIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>;
+}
+
 /** この PC・ホスト（画面と台） */
 export function HostIcon() {
   return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.2"/><path d="M6 14h4M8 11v3"/></svg>;

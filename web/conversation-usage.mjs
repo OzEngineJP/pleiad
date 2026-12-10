@@ -24,6 +24,15 @@ export function contextMetrics({ usage, auto, session, compact } = {}) {
   };
 }
 
+/**
+ * 使用量の面（ContextUsage・CompactionControls）に渡す形。Chats の会話もスレッドの bot の会話も、この組み立てを使う。
+ * auto は設定の自動圧縮、backend はその会話のエージェントの行（idleCompaction がエージェントごとの設定の鍵）
+ */
+export function contextInfoOf({ usage, auto, backend, session, compact, agent, scheduled }) {
+  const key = backend?.idleCompaction;
+  return { usage, auto: { ...auto, enabled: auto?.enabled && auto?.[key]?.enabled }, session, compact, agent, scheduled: scheduled ?? null };
+}
+
 const paths = {
   todo: ['M3.5 7l2.2 2.2L9.5 5M13 7.5h7.5M3.5 16.5l2.2 2.2 3.8-4.2M13 17h7.5'],
   plugins: ['M9 3v4m6-4v4M6 7h12v3.5a6 6 0 0 1-12 0zM12 16.5V21'],

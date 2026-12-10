@@ -1008,11 +1008,11 @@ export function wrapBackend(native) {
       if (r.nativeId) await tolerateMissing(() => native[method](r.nativeId, value));
     };
   }
-  for (const method of ["listSubagents", "getSubagentMessages", "getSubagentOrigin", "getSubagentState"]) {
+  for (const method of ["listSubagents", "getSubagentMessages", "getSubagentSummary", "getSubagentOrigin", "getSubagentState"]) {
     if (native[method]) wrapped[method] = async (id, ...args) => {
       const entries = await all();
       const r = entries[id];
-      if (r && !r.nativeId) return method === "getSubagentOrigin" || method === "getSubagentState" ? null : [];
+      if (r && !r.nativeId) return method === "listSubagents" || method === "getSubagentMessages" ? [] : null;
       return native[method](r?.nativeId ?? id, ...args);
     };
   }

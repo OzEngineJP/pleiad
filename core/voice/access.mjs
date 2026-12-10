@@ -10,3 +10,13 @@ export function voiceAllowed({ local = false, via = null, browserLevel } = {}) {
   if (browserLevel !== undefined) return browserLevel === 'remote';
   return Boolean(local || via);
 }
+
+/**
+ * ノートテイカー（/voice-ws?mode=notes）を受ける接続か。この PC のページだけで使い、払い先はいつも個人なので、
+ * ブラウザーの接続（browserLevel があるもの。組織のクラウドの PC に入った owner・admin も含む）は断る。
+ * 受けるのは、この PC の画面（local）と、ペアリング済みの端末（via）だけ。voiceAllowed を通った後に重ねて使う
+ */
+export function notesAllowed({ local = false, via = null, browserLevel } = {}) {
+  if (browserLevel !== undefined) return false;
+  return Boolean(local || via);
+}

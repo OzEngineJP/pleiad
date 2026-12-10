@@ -44,6 +44,8 @@ const SUITES = [
   './unit/plus-entrance.mjs',
   // 表示名（ctx.profileChanged）: 値の検査・ワークスペースの一覧・コメントの自分の作者名（名前が無い古い Plus ではメール）
   './unit/plus-profile.mjs',
+  // プロフィール画像: 切り抜きの計算・失敗の種類・デスクトップ版とブラウザー版の口・core の検査と HTTP の口
+  './unit/plus-avatar.mjs',
   './unit/plus-verify.mjs',
   './unit/review-plus-login.mjs',
   // 券（core/plus/tickets.mjs）: 取り方・確かめ方・公開鍵の覚え・jti の一度きり
@@ -53,6 +55,8 @@ const SUITES = [
   // ターンの料金の宛て先（core/plus/turn-billing.mjs・料金 v2）
   './unit/plus-turn-billing.mjs',
   './unit/plus-billing-passthrough.mjs',
+  // Plus のモデルの口の一時的な失敗（429・502・503）を中継がやり直す（core/backends/pleiad-agent-retry.mjs）
+  './unit/pleiad-agent-retry.mjs',
   // Plus の操作（plus.status・voice.status・delegation.routing）: agent には uid・メールを出さない
   './unit/plus-ops-identity.mjs',
   // 設定 › Pleiad Plus（web/plus-settings-source.mjs と React の設定ページ）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）
@@ -691,6 +695,11 @@ const SUITES = [
   './unit/desktop-exit-dialog.mjs',
   // pleiad://plus/enable|disable リンクの解析（desktop/plus-link.cjs。desktop-exit-dialog が argv と second-instance の通しを見る）
   './unit/desktop-plus-link.mjs',
+  // ノートテイカーの PC の音: 画面が開けた数秒の間の 1 回だけ主画面＋loopback で答える・ほかは断る・Linux は開けない・macOS の機能の切り替え（偽の electron）
+  './unit/desktop-system-audio.mjs',
+  // ノートテイカー: 記録の形・行の足し方・話し手の差し込み口・要約の取り込み・録る→止める→要約の流れ（偽の接続と録音）
+  './unit/notetaker.mjs',
+  './unit/notes-session.mjs',
   // OS にサインインしたら起動する設定: 登録するパス・引数（版に依らない exe と --hidden）・OS の実際の状態・古いパスの直し・使えない構成（偽の electron。本物の Run には書かない）
   './unit/desktop-login-item.mjs',
   // 内部名を変える前の版が残した更新の置き場（%LOCALAPPDATA%\agent-host-updater）の片付け: 今の置き場と同名なら消さない・データには触れない
@@ -1328,6 +1337,8 @@ const SUITES = [
   './unit/mobile-host-list.mjs',
   // 殻の切り替えの口（mobile/www/motion.js）: 隠す動きの間の isShown・変わるときだけ動かす・入れ替え・動きを減らす設定
   './unit/mobile-motion.mjs',
+  // 殻のプロフィール画像（mobile/www/avatar.js・app.js）: デスクトップと同じ切り抜き・顔の重ね方・変える・Google の写真・削除
+  './unit/mobile-avatar.mjs',
   './unit/ios-shell.mjs',
   // モバイルのアイコン・スプラッシュ: 置いてある PNG が SVG からの再生成と一致・テーマアイコンと暗いスプラッシュの宣言
   './unit/mobile-icons.mjs',

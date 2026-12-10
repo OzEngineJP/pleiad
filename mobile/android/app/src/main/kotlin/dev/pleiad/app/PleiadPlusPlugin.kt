@@ -9,7 +9,9 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import dev.pleiad.app.plus.PlusAvatar
 import java.util.concurrent.Executors
+import org.json.JSONObject
 
 @CapacitorPlugin(name = "PleiadPlus")
 class PleiadPlusPlugin : Plugin() {
@@ -79,6 +81,40 @@ class PleiadPlusPlugin : Plugin() {
     fun openBilling(call: PluginCall) {
         val url = if (call.getString("uid") == plus.currentUid()) plus.billingLink(call.getInt("index")) else null
         if (url == null) call.reject("billing unavailable", "unavailable") else openTab(url, call)
+    }
+
+    // The profile image (the same Plus calls as the desktop). Each answers { avatarVersion } (null: no image) or
+    // { status } (the Plus api's HTTP status; 0 when it could not be reached) — the page maps the status to its message.
+
+    @PluginMethod
+    fun avatarSet(call: PluginCall) {
+        val uid = call.getString("uid")
+        val image = call.getString("image")
+        avatarCall(call) { plus.avatarSet(uid, image) }
+    }
+
+    @PluginMethod
+    fun avatarGoogle(call: PluginCall) {
+        val uid = call.getString("uid")
+        avatarCall(call) { plus.avatarGoogle(uid) }
+    }
+
+    @PluginMethod
+    fun avatarDelete(call: PluginCall) {
+        val uid = call.getString("uid")
+        avatarCall(call) { plus.avatarDelete(uid) }
+    }
+
+    /** { src }: the image as a data: URL, or null (the page keeps the initial). */
+    @PluginMethod
+    fun avatarImage(call: PluginCall) {
+        val uid = call.getString("uid")
+        val version = (call.data.opt("version") as? Number)?.toLong() ?: 0L
+        worker.execute { call.resolve(JSObject().put("src", plus.avatarImage(uid, version) ?: JSONObject.NULL)) }
+    }
+
+    private fun avatarCall(call: PluginCall, run: () -> Long?) {
+        worker.execute { call.resolve(JSObject(PlusAvatar.result(run).toString())) }
     }
 
     private fun openTab(url: String, call: PluginCall) {

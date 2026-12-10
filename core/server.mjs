@@ -160,6 +160,7 @@ import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './
 import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
+import { createPlusAvatar, serveAvatar } from './plus/avatar.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
@@ -176,7 +177,7 @@ import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, c
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
-import { voiceAllowed as voiceAccess } from './voice/access.mjs';
+import { voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
 import { createPlyHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
@@ -1041,6 +1042,8 @@ let plusEntrance = false;
 const plusConfig = createPlusConfig({ env: process.env, dataDir: store.dataDir, appVersion: APP_VERSION, log: line => console.log(`  ${line}`),
   optIn: () => plusEntrance });
 const plusSession = createPlusSession({ config: plusConfig, secrets: plusSecrets, openExternal, appVersion: APP_VERSION, lang: () => currentLocale() });
+// アカウントのプロフィール画像（設定・変更・削除は人だけの WS コマンド、読むのは HTTP の /plus-avatar/<uid>）
+const plusAvatar = createPlusAvatar({ session: plusSession });
 
 /** pleiad://plus/enable|disable からの印を、この PC だけの prefs.plus.entrance に書き、状態を送り直す */
 async function setPlusEntrance(on) {
@@ -3825,6 +3828,8 @@ handleRequest = async (req, res) => {
     res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-length': body.length });
     return res.end(req.method === 'HEAD' ? undefined : body);
   }
+  // Plus のアカウントのプロフィール画像（core/plus/avatar.mjs）。画面の <img> が、見えている顔の分だけ読む
+  if (url.pathname.startsWith('/plus-avatar/') && (!browserScope || browserRemote) && await serveAvatar(plusAvatar, req, res, url)) return;
 
   const versionedStatic = !browserScope && url.pathname.startsWith(STATIC_FILES_PREFIX);
   const documentWithVersion = !browserScope && isStaticDocument(url.pathname) && req.headers[STATIC_FILES_HEADER] === '1';
@@ -4015,6 +4020,12 @@ server.on("upgrade", (req, socket, head) => {
     const via = local || handle !== undefined ? null : remote.deviceInfo(req.headers['x-pleiad-device']);
     const allowed = (handle === undefined || browserScope) && voiceAllowed({ local, via, browserScope });
     if (!allowed) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
+    // ノートテイカー（?mode=notes）は この PC のページだけで使うので、払い先はいつも個人（core/voice/notes-session.mjs）。
+    // ブラウザーの接続（クラウドの PC に入った owner・admin を含む）は、払い先があいまいになるので断る（core/voice/access.mjs）
+    if (url.searchParams.get("mode") === "notes") {
+      if (!notesAccess({ local, via, browserLevel: browserScope ? browserLevel(browserScope) : undefined })) { socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return socket.destroy(); }
+      return voiceHost.upgrade(req, socket, head, { notes: true });
+    }
     // 新しいチャット（会話がまだ無い）の通話の払い先は、この接続で会話を作ると入る作業場所（createSession と同じ決め方）
     return voiceHost.upgrade(req, socket, head, { workspace: async () => browserScope ? browserWorkspaceKey(browserScope) : desktopWorkspaceId({ wait: true }) });
   }
@@ -4607,18 +4618,28 @@ function giveUp() {
 // 見る会話は接続ごとに 2 枠: main（メインの画面の会話）と modal（作業のダイアログで開いている子の会話）。
 // どちらかの枠に当たる分を送る。絞るのは main を宣言した接続だけ（wanted の先頭）。main を宣言していない接続は
 // 今までどおり全部届くので、modal の枠だけを宣言しても絞りは変わらない（後から main を宣言した時点で modal の枠も効き始める）
+// main を空で宣言した接続（会話を開いていない画面・開いている会話が別のホストの口。watchDeclared）は「どの会話も見ていない」として絞る。
+// 空の宣言は前は「宣言なし」と同じ扱いで全部の流れが届き、一覧だけの画面にも 1 回の返事で約 1,000 件・135 KB が流れていた。
+// 宣言を送らない古い画面には、今までどおり全部届く。sessionId を null で送ると宣言を取り下げ、全部届く形に戻る（見張りを外す）
 // 3 つ目の枠 thread: スレッドの画面が開いているスレッド（{ channelId, threadId }。会話の id ではない）。
 // そのスレッドに書いている途中の bot の会話の書きかけ（THREAD_STREAM_EVENTS）だけを、この枠の接続へ足して送る（保存は今のまま）。
 // 枠を宣言していない接続への配信は変わらない（中継のスマホも、スレッドを開いた接続だけが増える）。
 const watching = new WeakMap();        // ws -> sessionId（main の枠）
 const watchingModal = new WeakMap();   // ws -> sessionId（modal の枠）
 const watchingThread = new WeakMap();  // ws -> { channelId, threadId }（thread の枠）
+const watchDeclared = new WeakSet();   // main の枠を一度でも宣言した接続（空の宣言も含む）
 const WATCH_EXEMPT = new Set(["turnEnd"]);
 // thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ。使用量はターンの終わりの会話の一覧の更新で読む）。ほかの会話の分は増えない
 const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "compaction", "contextRebuild"]);
-/** slot: 'modal' なら modal の枠、それ以外は main の枠。sessionId が空ならその枠を外す */
+/**
+ * slot: 'modal' なら modal の枠、それ以外は main の枠。sessionId が空ならその枠を外す。
+ * main の枠は、文字（空の '' も含む）なら宣言、null・省略なら宣言そのものを取り下げる（宣言しない接続と同じく全部届く。前の版の「見張りを外す」と同じ）
+ */
 function setWatch(ws, slot, sessionId) {
   const map = slot === "modal" ? watchingModal : watching;
+  if (map === watching) {
+    if (typeof sessionId === "string") watchDeclared.add(ws); else watchDeclared.delete(ws);
+  }
   if (typeof sessionId === "string" && sessionId) map.set(ws, sessionId); else map.delete(ws);
 }
 /** thread の枠: channelId と threadId の両方が文字のときだけ登録し、足りなければ外す。登録できたら true */
@@ -4628,7 +4649,7 @@ function setWatchThread(ws, channelId, threadId) {
   return false;
 }
 function wanted(ws, event) {
-  if (!watching.has(ws) || !event?.sessionId || !streamEvents.has(event.type) || WATCH_EXEMPT.has(event.type)) return true;
+  if (!watchDeclared.has(ws) || !event?.sessionId || !streamEvents.has(event.type) || WATCH_EXEMPT.has(event.type)) return true;
   if (watching.get(ws) === event.sessionId || watchingModal.get(ws) === event.sessionId) return true;
   const slot = watchingThread.get(ws);
   if (!slot || !THREAD_SLOT_EVENTS.has(event.type)) return false;
@@ -5720,6 +5741,26 @@ async function subagentState(t, sessionId, agentId) {
   const s = await t.backend.getSubagentState(sessionId, agentId).catch(() => null);
   if (!s || !SUBAGENT_STATUS.has(s.status)) return null;
   return { status: s.status, startedAt: s.startedAt ?? null, endedAt: s.endedAt ?? null };
+}
+
+/**
+ * 実行中一覧に出す子の要約 { messages, said, lastAt, model }。4 秒ごとに全部の子へ聞くので、
+ * バックエンドの任意メソッド getSubagentSummary（中身を全部読まずに答える）を先に使う。
+ * 無い・読めない（null）ときは、これまでどおり最後の 200 件を読んで数える
+ */
+async function subagentSummary(backend, sessionId, agentId) {
+  const s = typeof backend.getSubagentSummary === "function"
+    ? await backend.getSubagentSummary(sessionId, agentId).catch(() => null) : null;
+  if (s && Number.isInteger(s.messages)) {
+    return { messages: s.messages, said: s.said ?? null, lastAt: s.lastAt ?? null, model: s.model ?? null };
+  }
+  const msgs = await backend.getSubagentMessages(sessionId, agentId, { limit: 200 }).catch(() => []);
+  return {
+    messages: msgs.length,
+    said: msgs.map((m) => m.text).find(Boolean) ?? null,
+    lastAt: msgs.at(-1)?.at ?? null,
+    model: msgs.findLast((m) => m.model)?.model ?? null,
+  };
 }
 
 /**
@@ -9531,11 +9572,12 @@ async function runningWork() {
     // listSubagents は前のターンまでの分も返す。このターンで生まれた分だけを載せる
     const ids = (await t.backend.listSubagents(sessionId).catch(() => [])).filter((id) => !t.pastSubagents.has(id));
     return Promise.all(ids.map(async (agentId) => {
-      const msgs = await t.backend.getSubagentMessages(sessionId, agentId, { limit: 200 }).catch(() => []);
-      const last = msgs[msgs.length - 1];
+      // 一覧が使うのは発言の数・最後の時刻・最初の発言の頭・最後のモデルだけ。中身を全部読まずに答えられる
+      // バックエンド（getSubagentSummary）はそれを使い、無い・読めないときは発言を読んで数える
+      const summary = await subagentSummary(t.backend, sessionId, agentId);
       // 依頼文（親の委譲ツールの説明）を優先し、無ければ本人の最初の発言を見出しにする。
       // 依頼文は生んだ委譲ツールの id で引く。listSubagents の並びは起動順ではないので、順番では当てない
-      const said = msgs.map((m) => m.text).find(Boolean);
+      const said = summary.said;
       const origin = await subagentOrigin(t, sessionId, agentId);
       const hint = t.taskHints.get(origin);
       const state = await subagentState(t, sessionId, agentId);
@@ -9547,11 +9589,11 @@ async function runningWork() {
         // 生んだ委譲ツールの tool_use id。画面はこれで会話の中のツールカードと結ぶ
         origin: origin ?? null,
         // 答えたモデル。記録（Claude は assistant 行の message.model）を先に見て、無ければ依頼のときの指定。どちらも無ければ null（親と同じ）
-        model: msgs.findLast((m) => m.model)?.model ?? hint?.model ?? null,
-        messages: msgs.length,
+        model: summary.model ?? hint?.model ?? null,
+        messages: summary.messages,
         description: (hint?.label || said || "").slice(0, 120) || null,
         saying: said ? said.slice(0, 120) : null,
-        lastAt: last?.at ?? null,
+        lastAt: summary.lastAt,
         // 状態を返せないバックエンド・分からない子は null（web は印を出さず、count は走っている側に数える）
         status: state?.status ?? null,
         startedAt: state?.startedAt ?? null,
@@ -14227,6 +14269,13 @@ wss.on("connection", (ws, req) => {
           return reply(true, await plusSession.cancelLogin());
         case 'plusLogout':
           return reply(true, await plusSession.logout());
+        // プロフィール画像。画像は画面が切り抜いた base64（100 KB まで）。人だけ
+        case 'plusAvatarSet':
+          return reply(true, await plusAvatar.set({ image: msg.args?.image }));
+        case 'plusAvatarGoogle':
+          return reply(true, await plusAvatar.google());
+        case 'plusAvatarDelete':
+          return reply(true, await plusAvatar.remove());
         case 'remotePcWorkspaces': {
           const { pcHostId, hostId: legacyHostId, tenantId, enabled } = args ?? {};
           // 新しい画面はルーターの宛先 hostId と重ならない pcHostId で送る（ルーターは args.hostId を宛先として外すので、hostId では PC の ID が届かない）。
@@ -14673,7 +14722,7 @@ wss.on("connection", (ws, req) => {
           return await viaOp('sessions.resume', args);
 
         case 'agentTasks':
-          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds });
+          return await viaOp('delegation.tasks', { parentSessionId: args?.sessionId, parentSessionIds: args?.sessionIds, tree: args?.tree, taskIds: args?.taskIds, outline: args?.outline });
         case 'agentTaskInstructions':
           return await viaOp('delegation.instructions', args);
         case 'cancelAgentTask':
@@ -14829,7 +14878,8 @@ wss.on("connection", (ws, req) => {
           // watch: この接続がいま開いている会話（sendTo の watching）。読み出しを待つ前に決める。
           // 以後の流れはこの会話の分だけが届き、読み出しの間に来た分は streamCursor で重複を除く
           if (msg.args?.watch) {
-            if (sessionId) watching.set(ws, sessionId); else watching.delete(ws);
+            // 会話の無い読み込み（新しい会話の空の画面）は「どの会話も見ていない」の宣言（取り下げではない）
+            setWatch(ws, "main", typeof sessionId === "string" ? sessionId : "");
             if (!browserScope || browserRemote) browserUnifyWs.snapshot(ws, sessionId);
           }
           if (!sessionId) return reply(true, { messages: [], presents: [] });

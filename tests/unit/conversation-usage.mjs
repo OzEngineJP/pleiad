@@ -3,13 +3,19 @@ import { N } from '../lib/dom-stub.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { createRoot } from 'react-dom/client';
-import { contextMetrics, conversationMenuItems, menuMeter } from '../../web/conversation-usage.mjs';
+import { contextInfoOf, contextMetrics, conversationMenuItems, menuMeter } from '../../web/conversation-usage.mjs';
 import { setupHeaderUsage } from '../../web/header-usage.mjs';
 import { PHONE_PATH } from '../../web/voice/view.mjs';
 
 export const name = 'conversation-usage';
 export const title = 'スマホの会話: メニューの入口・アイコン・バーと圧縮の情報';
 export default async function(t) {
+  const shared = contextInfoOf({ usage: { used: 10 }, auto: { enabled: true, codex: { enabled: false } },
+    backend: { idleCompaction: 'codex' }, session: 's1', compact: true, agent: 'Codex' });
+  assert.equal(shared.auto.enabled, false, '接続先の自動圧縮が無ければ自動は無効');
+  assert.equal(shared.scheduled, null);
+  assert.equal(contextInfoOf({ auto: { enabled: true, codex: { enabled: true } }, backend: { idleCompaction: 'codex' } }).auto.enabled, true);
+  t.ok('会話のコンテキストの情報は、チャットとスレッドで同じ組み立て（contextInfoOf）を使う', true);
   const previous = globalThis.document, previousWindow = globalThis.window, previousMedia = globalThis.matchMedia;
   let env, ui;
   globalThis.document = { createElement: tag => new N(tag), createElementNS: (_ns, tag) => new N(tag) };

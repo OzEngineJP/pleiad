@@ -1544,6 +1544,7 @@
         "parentSessionIds": "依頼元の会話の id を複数まとめて指定する（parentSessionId と同じ扱い。最大 100）。",
         "tree": "parentSessionId と一緒に使う。子の会話がさらに委譲した子孫のタスクも含める。",
         "taskIds": "このタスクの id だけを返す（最大 100）。",
+        "outline": "画面用。tree と一緒に使い、親子・状態・題・時刻だけの骨組みの行を返す。",
         "status": "状態で絞る（queued・running・completed など）。",
         "limit": "返す件数（既定 20、最大 100）。"
       },

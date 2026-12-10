@@ -90,15 +90,34 @@ export type PlusSectionOpen = (section: 'organization' | 'billing' | 'storage', 
  * アイコンの列のいちばん下の丸（アカウントのメニュー）の「ログイン」「ログアウト」。
  * デスクトップ版は両方、Plus が配る画面（ブラウザー版）はログアウトだけを登録する（ログインは入口の画面が受け持つ）。
  */
-export interface AccountActions { signIn?: () => void; signOut?: () => void }
+export interface AccountActions { signIn?: () => void; signOut?: () => void; avatar?: AvatarActions }
+
+/**
+ * Plus のアカウントのプロフィール画像の口（web/plus-avatar.mjs）。デスクトップ版は core の WS と /plus-avatar/、
+ * ブラウザー版は Plus の /session/account/avatar と /session/avatars/ を使う。失敗は AvatarError（code）で投げる。
+ */
+export interface AvatarActions {
+  /** 見せる画像の URL（版付き。同じ版のあいだは覚えておける） */
+  url: (uid: string, version: number) => string;
+  /** 切り抜いた画像（256×256 の WebP か JPEG、100 KB まで）を自分の画像にする */
+  set: (image: Blob) => Promise<void>;
+  /** ログインに使った Google の写真を写す */
+  google: () => Promise<void>;
+  remove: () => Promise<void>;
+}
 
 export interface FrameState {
   nativeLists?: NativeLists;
   route: AppRoute;
   areas: readonly FrameArea[];
   settings: readonly SettingsEntry[];
-  /** displayName: the name the person chose (or Plus's default). Absent for an older Plus; then the email is what the frame shows. */
-  plus: { available: boolean; connected: boolean; email: string; displayName?: string; operator: boolean; settings?: PlusSettingsNavigation };
+  /**
+   * displayName: the name the person chose (or Plus's default). Absent for an older Plus; then the email is what the frame shows.
+   * avatarVersion: the profile image's version (null: none). Absent when this Plus has no profile images; then no image entry shows.
+   * googlePhoto: the sign-in carries a Google photo that can be copied.
+   */
+  plus: { available: boolean; connected: boolean; email: string; displayName?: string; operator: boolean; settings?: PlusSettingsNavigation;
+    uid?: string; avatarVersion?: number | null; googlePhoto?: boolean };
   /** True once this screen has a way to reach the Plus pages. Until then Pages stay out of the rail, even when signed in. */
   pagesReady: boolean;
   /** 登録されていれば、Pleiad Plus のページの「使用状況と請求」「組織」がこれで開く。無ければ既定の外部リンクを開く。 */

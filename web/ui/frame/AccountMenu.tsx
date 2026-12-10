@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
 import { Menu, type MenuItem } from '../components/Menu';
-import { AccountIcon, BellIcon, GearIcon, LoginIcon, LogoutIcon, OperatorIcon, PlanIcon, SolidRailIcon } from './icons';
+import { AccountFace } from './AccountFace';
+import { avatarSrc, useAvatarFlow } from './AvatarFlow';
+import { AccountIcon, BellIcon, GearIcon, ImageIcon, LoginIcon, LogoutIcon, OperatorIcon, PlanIcon, SolidRailIcon } from './icons';
 import {
-  getMobileRemote, hasMobilePlan, MobileAccountDialog, MobileNotifyDialog, MobilePlanDialog, type MobilePlusState,
+  getMobileRemote, hasMobilePlan, MobileAccountDialog, MobileNotifyDialog, MobilePlanDialog, type MobilePlusState, useMobileAvatar,
 } from './MobileMenuDialogs';
 import { operatorUrl } from './settings/plus-page';
-import type { AppRoute, FrameState, Translate } from './types';
+import type { AppRoute, AvatarActions, FrameState, Translate } from './types';
 
 interface Props {
   plus: FrameState['plus'];
@@ -20,6 +22,8 @@ interface Props {
   /** ログインはデスクトップ版だけ、ログアウトはデスクトップ版とブラウザー版（Plus が配る画面）に渡る。渡らなければ、その行は出さない。 */
   signIn?: () => void;
   signOut?: () => void;
+  /** プロフィール画像の口（Plus が画像を持つときだけ）。渡らない・Plus の状態に版が無いときは、画像の行も画像も出さない。 */
+  avatar?: AvatarActions;
 }
 
 /**
@@ -27,7 +31,7 @@ interface Props {
  * 押すとアカウントのメニューが開く。モバイルのアプリの中（plyRemote.shell === 'mobile'）では
  * 端末の殻から渡されたログイン・ログアウト・アカウント・プラン・通知を同じメニューに載せる。
  */
-export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accountEntry, operatorEntry, signIn, signOut }: Props) {
+export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accountEntry, operatorEntry, signIn, signOut, avatar }: Props) {
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const [sheet, setSheet] = useState<'account' | 'plan' | 'notify' | null>(null);
   const remote = getMobileRemote();
@@ -55,6 +59,17 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
   const mobileCanSignIn = Boolean(hasMobileBridge && remote?.account && (!mobileState || mobileState.plus !== 'off'));
   const mobileBlocked = mobileState?.plus === 'maintenance' || mobileState?.plus === 'update';
 
+  // 名前を出す所（丸の頭文字と名前）は、本人が決めた表示名があればそれ、無ければ（古い Plus）メール。メールそのものを見せるメニューの見出しは、そのまま
+  const shown = effectiveConnected ? (effectiveDisplayName || effectiveEmail) : '';
+  // スマホのアプリの中は、殻が版を返したとき（画像を持つ Plus を通したホスト）だけ、殻の口で読み書きする
+  const mobile = useMobileAvatar(hasMobileBridge ? remote : undefined, mobileState,
+    avatarVersion => setMobileState(s => s && { ...s, avatarVersion }));
+  // 画像の入口は、Plus が版を返した（画像を持つ）ときだけ
+  const imageActions = hasMobileBridge
+    ? (effectiveConnected ? mobile.actions : undefined)
+    : plus.connected && plus.avatarVersion !== undefined ? avatar : undefined;
+  const src = hasMobileBridge ? mobile.src : avatarSrc(plus, imageActions);
+  const flow = useAvatarFlow({ actions: imageActions, name: shown, src, t });
   // 操作の行にはすべてアイコンを付ける（メールの見出しはメニューの title で、行ではない）。共通の Menu の icon に React の svg を渡す
   const items: MenuItem[] = [];
   const openSettings = { label: t('app.settings'), icon: <GearIcon />, onClick: () => onNavigate({ area: 'settings', path: [accountEntry ?? 'plus'] }) };
@@ -65,6 +80,7 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
       if (hasMobilePlan(mobileState)) {
         items.push({ label: 'Pleiad Plus', icon: <PlanIcon />, onClick: () => setSheet('plan') });
       }
+      if (imageActions) items.push({ label: t('app.frame.avatar.change'), icon: <ImageIcon />, onClick: flow.pickFile });
       items.push({ label: t('settings.plus.manage'), icon: <AccountIcon />, onClick: () => setSheet('account') });
       if (remote?.notify?.update) {
         items.push({ label: t('notify.mobile.title'), icon: <BellIcon />, onClick: () => setSheet('notify') });
@@ -86,6 +102,7 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
   } else if (plus.connected) {
     if (plus.operator) items.push({ label: t('app.frame.operator'), icon: <OperatorIcon />,
       onClick: () => operatorEntry ? onNavigate({ area: 'settings', path: [operatorEntry] }) : onExternal(operatorUrl) });
+    if (imageActions) items.push({ label: t('app.frame.avatar.change'), icon: <ImageIcon />, onClick: flow.pickFile });
     items.push(openSettings);
     if (signOut) items.push({ sep: true }, { label: t('settings.plus.signOut'), icon: <LogoutIcon />, onClick: signOut });
   } else if (signIn) {
@@ -93,20 +110,23 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
   }
   // Plus が使えない・メニューに入れるものが無いときは、入口ごと出さない（脇の下の行を出さなかったときと同じ）
   if (!effectiveAvailable || items.length === 0) return null;
-  // 名前を出す所（丸の頭文字と名前）は、本人が決めた表示名があればそれ、無ければ（古い Plus）メール。メールそのものを見せるメニューの見出しは、そのまま
-  const shown = effectiveConnected ? (effectiveDisplayName || effectiveEmail) : '';
   const name = effectiveConnected ? shown : t('app.frame.account');
   return <>
     <Button className="side-account" id="sideAvatar" aria-haspopup="menu" aria-expanded={trigger !== null}
       aria-label={name} title={name} onClick={event => setTrigger(event.currentTarget)}>
       {effectiveConnected
-        ? <span className="side-av" aria-hidden="true">{Array.from(shown.trim())[0]?.toUpperCase() || '?'}</span>
+        ? <AccountFace name={shown} src={src} className="side-av" />
         : <SolidRailIcon name="account" />}
     </Button>
-    {trigger && <Menu label={t('app.frame.account')} title={effectiveConnected ? { text: effectiveEmail, wrap: true } : undefined}
+    {flow.element}
+    {trigger && <Menu label={t('app.frame.account')} title={!effectiveConnected ? undefined : imageActions
+      ? <span className="account-menu-head"><AccountFace name={shown} src={src} className="avatar-lg" />
+        <span className="account-menu-who"><span className="account-menu-name">{shown}</span>{effectiveDisplayName && <span className="account-menu-mail">{effectiveEmail}</span>}</span></span>
+      : { text: effectiveEmail, wrap: true }}
       items={items} anchor={{ x: 0, y: 0, beside: trigger }} opener={trigger} onClose={() => setTrigger(null)} />}
     {sheet === 'account' && remote && mobileState && (
-      <MobileAccountDialog state={mobileState} remote={remote} t={t} onOpenPlan={() => setSheet('plan')} onClose={() => setSheet(null)} />
+      <MobileAccountDialog state={mobileState} remote={remote} t={t} onOpenPlan={() => setSheet('plan')} onClose={() => setSheet(null)}
+        avatar={imageActions ? { actions: imageActions, src } : undefined} />
     )}
     {sheet === 'plan' && remote && mobileState && (
       <MobilePlanDialog state={mobileState} remote={remote} t={t} onClose={() => setSheet(null)} />

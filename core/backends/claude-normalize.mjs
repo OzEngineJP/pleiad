@@ -634,7 +634,9 @@ const distillBlock = (b) => {
   if (b.type === "text") return marked({ type: "text", text: typeof b.text === "string" ? distillText(b.text) : b.text });
   if (b.type === "tool_result") return marked({ type: "tool_result", tool_use_id: b.tool_use_id, is_error: b.is_error,
     content: typeof b.content === "string" ? distillText(b.content) : null });
-  if (b.type === "tool_use") return marked({ type: "tool_use", id: b.id });
+  // name と thinking の頭は、読み直さずに数える要約（subagentSummary）が発言の数を変えないように残す
+  if (b.type === "tool_use") return marked({ type: "tool_use", id: b.id, name: b.name });
+  if (b.type === "thinking") return marked({ type: "thinking", thinking: typeof b.thinking === "string" ? distillText(b.thinking) : b.thinking });
   return marked({ type: b.type });
 };
 const distillMessage = (m) => {

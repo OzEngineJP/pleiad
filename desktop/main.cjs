@@ -1,6 +1,6 @@
 const { adoptLegacyEnv, legacyBootEnv } = require('../core/legacy-names.mjs');
 adoptLegacyEnv(process.env);
-const { app, BrowserWindow, shell, dialog, ipcMain, Notification, nativeTheme, safeStorage, session, nativeImage, Menu, screen, powerMonitor, crashReporter } = require('electron');
+const { app, BrowserWindow, shell, dialog, ipcMain, Notification, nativeTheme, safeStorage, session, nativeImage, Menu, screen, powerMonitor, crashReporter, desktopCapturer } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
@@ -53,6 +53,9 @@ const { loadMac } = require('./computer/mac.cjs');
 const { createChromeOs, attachChromeOs } = require('./chrome-os/index.cjs');
 const { attachChromePill } = require('./chrome-pill.cjs');
 const { createWorkerMessages } = require('./worker-messages.cjs');
+// ノートテイカーの PC の音（desktop/system-audio.cjs）。macOS の loopback は起動の前に機能の切り替えが要る
+const { attachSystemAudio, enableSystemAudioFeatures } = require('./system-audio.cjs');
+enableSystemAudioFeatures({ app, platform: process.platform });
 let computerService;
 // コンピューターの操作中のオーバーレイと Esc（docs/specs/desktop.md）。画面を撮る・入力する側（desktop/computer）はこの overlay を受け取って使う
 const { attachComputerOverlay } = require('./computer-overlay.cjs');
@@ -746,12 +749,15 @@ async function boot() {
   });
   // 権限は断るのが基本。navigator.clipboard.writeText も権限要求（clipboard-sanitized-write）を通るので、
   // これだけは Pleiad 自身の画面（埋め込みの枠ではなく本体）に限って通す。断るとコピーのボタンが効かない。
-  // 通話モード（docs/specs/web.md）のマイクも同じ決まり: 本体の画面（メインフレーム・同じ origin）の音声入力（media で audio だけ。映像は断る）に限って通す
+  // 通話モード（docs/specs/web.md）のマイクも同じ決まり: 本体の画面（メインフレーム・同じ origin）の音声入力（media で audio だけ。映像は断る）に限って通す。
+  // 例外はノートテイカーの PC の音（desktop/system-audio.cjs）: 画面が直前に開けた数秒の間の、画面の取り込み 1 回だけ
+  const systemAudio = attachSystemAudio({ ipcMain, desktopCapturer, contents: window.webContents, trusted, platform: process.platform, log,
+    isOwn: frame => { try { return Boolean(frame) && frame === window.webContents.mainFrame && new URL(frame.url).origin === origin; } catch { return false; } } });
   window.webContents.session.setPermissionRequestHandler((_contents, permission, callback, details) => {
     let own = false;
     try { own = details.isMainFrame && new URL(details.requestingUrl).origin === origin; } catch {}
     const audioOnly = permission === 'media' && Array.isArray(details.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'audio');
-    callback(own && (permission === 'clipboard-sanitized-write' || audioOnly));
+    callback(own && (permission === 'clipboard-sanitized-write' || audioOnly || systemAudio.allowsPermission(permission, details)));
   });
   window.on('close', event => {
     if (quitting) return;

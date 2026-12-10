@@ -31,9 +31,10 @@ import { removePost, watchRemovals, maskPending, shownRows } from './post-remova
 import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs';
 import { createDeck } from './deck.mjs';
 import { createChildHostsCache, childHostsView as buildChildHostsView } from './child-hosts.mjs';
-import { mountThreadHeader as defaultMountThreadHeader } from '../generated/react.mjs';
+import { mountThreadHeader as defaultMountThreadHeader, mountContextUsage } from '../generated/react.mjs';
 import { adoptOpenSidebar } from '../open-sidebar-mark.mjs';
-import { conversationIcon } from '../conversation-usage.mjs';
+import { conversationMenuItems, contextInfoOf, contextMetrics, createConversationSheet, menuMeter } from '../conversation-usage.mjs';
+import { compactTime } from '../context-strip.mjs';
 import { isComposingKey, isMac, shortcutAria, shortcutLabel } from '../keyboard.mjs';
 import { createConversationNav } from '../conversation-nav-view.mjs';
 import { watchComposerOverlay } from '../composer/overlay.mjs';
@@ -58,6 +59,8 @@ import { createScrollFollow } from '../scroll-follow.mjs';
 import { createHeightSettler } from '../history-heights.mjs';
 
 const PAGE = 50;
+/** 開く最初の 1 回に読む返信の数。最初の画面に要る分だけ（手前は上へ戻ったときに PAGE ずつ足す） */
+const FIRST_PAGE = 20;
 const NEAR_BOTTOM = 80;
 // 末尾へ送ったあとの合わせ直し: 高さが 30 コマ（約 0.5 秒）変わらなければ落ち着いたとみなす。続けるのは最長 300 コマ（約 5 秒）
 const SETTLE_CALM_FRAMES = 30;
@@ -353,6 +356,7 @@ export function createThread(host) {
   const contextStore = createThreadContextStore();
   const syncComposerStrip = () => composer.syncStripVisible();
   const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: syncComposerStrip });
+  let usageRunShown = false;   // 使用量の札が引く bot の実行先があるか（スマホの ⋮ の「使用量」を出すか）
   root.append(head.el, frame, composer.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
@@ -499,16 +503,19 @@ export function createThread(host) {
   function openThreadMenu(button) {
     const call = head.entries.querySelector('.vc-call');
     const browser = head.store.getState().browser;
-    const items = [{ label: t('nav.toc.search'), icon: conversationIcon('search'), onClick: () => toc.open(button) }];
-    if (!browser.hidden) items.push({ label: browser.label, icon: conversationIcon('browser'), onClick: () => toggleBrowser(button) });
-    if (todo?.sessionId()) {
-      items.push({ label: todo.label(), icon: conversationIcon('todo'), hint: todo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => todo.open() });
-    }
-    if (call && !call.hidden) {
-      const icon = call.querySelector('.vc-ci svg')?.cloneNode(true);
-      icon?.setAttribute('class', 'conversation-menu-icon');
-      items.push({ label: call.getAttribute('aria-label') ?? '', icon, onClick: () => call.click() });
-    }
+    // 項目の並びと絵は Chats の狭い画面の「⋮」と同じ部品（web/conversation-usage.mjs の conversationMenuItems）。
+    // 使用量・コンテキストは、スマホで入力欄の上の帯に出さない分（web/style.css）をここで見せる
+    const percent = usage?.currentPercent();
+    const info = contextInfo();
+    const items = conversationMenuItems({
+      phone: true,
+      search: { label: t('nav.toc.search'), onClick: () => toc.open(button) },
+      browser: !browser.hidden && { label: browser.label, onClick: () => toggleBrowser(button) },
+      todo: Boolean(todo?.sessionId()) && { label: todo.label(), hint: todo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => todo.open() },
+      call: Boolean(call && !call.hidden) && { label: call.getAttribute('aria-label') ?? '', onClick: () => call.click() },
+      usage: usageRunShown && { label: t('usage.header.title'), hint: percent == null ? null : () => menuMeter(percent), onClick: () => usage.open(button) },
+      compact: Boolean(info) && { label: t('compaction.short'), hint: contextMetrics(info).percent == null ? null : () => menuMeter(contextMetrics(info).percent), onClick: () => openContextSheet(button) },
+    });
     // スレッドの状態・アーカイブ・題・作業ディレクトリ・セッション ID（流れの根の投稿の ⋯ と同じ項目。web/channels/thread-menu.mjs）
     if (S.channel?.kind === 'channel' && S.threadId && Array.isArray(S.channel.threadStatuses)) {
       const id = S.threadId;
@@ -540,6 +547,13 @@ export function createThread(host) {
   let readTimer = null, readSent = 0;
   const watching = () => pageBody.classList.contains('channels') && deck.state !== 'feed'
     && (host.isForeground?.() ?? document.visibilityState !== 'hidden');
+  // 見ていない間に接続が戻ったとき、ToDo の読み直しを見えるようになるまで先送りした印
+  let staleTodo = false;
+  function flushStaleTodo() {
+    if (!staleTodo) return;
+    staleTodo = false;
+    todo?.reconnected();
+  }
   function markRead() {
     host.completionPresenceChanged?.();
     clearTimeout(readTimer);
@@ -705,18 +719,60 @@ export function createThread(host) {
     // 札・文脈の目盛りが引く bot の会話の行（一覧を閉じて一部だけ読んでいる間は無いことがある。届くと sessionsRefreshed が描き直す）
     if (shown) void host.ensureListRows?.(Object.values(S.thread?.sessions ?? {}));
     const run = shown ? runOf(bot) : null;
+    usageRunShown = Boolean(run);
     if (run) vocab.want(run);
     const models = run ? vocab.models(run) : null;
     usage?.show(usageArg(run, models));
     paintRunChip(runChip, { bot, run, models, backendLabel: run ? backendLabelOf(host, run.backend) : '' });
   }
+  // ⋮ の「コンテキスト」の面が読む、いま入力欄の上の帯（スマホでは出さない）が引いている bot の会話の文脈。複数の bot がいても、帯と同じ 1 体
+  let contextNow = null;
+  let contextSheetPaint = null;
+  function setContextNow(next) {
+    contextNow = next;
+    composer.setContext(next);
+    contextSheetPaint?.();
+  }
   function syncContext() {
-    if (!threadShown()) { composer.setContext(null); return; }
+    if (!threadShown()) { setContextNow(null); return; }
     const target = pickThreadContextTarget({ thread: S.thread, posts: S.posts, bots: S.bots });
-    if (!target) { composer.setContext(null); return; }
+    if (!target) { setContextNow(null); return; }
     void host.ensureListRows?.([target.sessionId]);   // 行が届くと sessionsRefreshed がここを呼び直す
     const context = contextStore.read(target.sessionId, host.state?.sessions ?? []);
-    composer.setContext({ target, context });
+    setContextNow({ target, context });
+  }
+  /** 使用量の面（ContextUsage）へ渡す形。Chats と同じ組み立て（conversationMenuItems の「コンテキスト」の項目と面）。出す値が無ければ null */
+  function contextInfo() {
+    const context = contextNow?.context;
+    if (!context || !(context.usage || context.compactionAt)) return null;
+    const sessionId = contextNow.target.sessionId;
+    const row = host.state?.sessions?.find((s) => s.id === sessionId);
+    const backendId = row?.backend || contextNow.target.bot?.backend || '';
+    const backend = host.state?.backends?.find((b) => b.id === backendId);
+    return contextInfoOf({
+      usage: context.usage, auto: host.state?.prefs?.autoCompaction, backend,
+      session: { autoCompactionOff: row?.autoCompactionOff, contextLimit: context.limit, bot: context.bot },
+      compact: Boolean(backend?.capabilities?.compact), agent: backend?.label ?? backendId,
+      scheduled: context.compactionAt ? compactTime(context.compactionAt) : null,
+    });
+  }
+  /** ⋮ の「コンテキスト」: Chats と同じシート（createConversationSheet）に、読むだけの文脈の使用量。bot が複数のときは、帯と同じ bot の名前を題に添える */
+  function openContextSheet(button) {
+    const opened = contextNow?.target;
+    const subject = opened?.multiBot ? opened.bot?.name : '';
+    const sheet = createConversationSheet([subject, t('compaction.short')].filter(Boolean).join(' · '), button);
+    const usageView = mountContextUsage(sheet.body);
+    const paint = () => {
+      const info = contextInfo();
+      if (!info || contextNow.target.sessionId !== opened?.sessionId) { sheet.dismiss(); return; }
+      usageView.paint(info);
+    };
+    contextSheetPaint = paint;
+    sheet.dialog.addEventListener('close', () => {
+      if (contextSheetPaint === paint) contextSheetPaint = null;
+      usageView.dispose();
+    }, { once: true });
+    paint(); sheet.open();
   }
 
   /**
@@ -1112,7 +1168,8 @@ export function createThread(host) {
     todo?.load(null);
     readSent = 0;
     usage?.show({});
-    composer.setContext(null);
+    usageRunShown = false;
+    setContextNow(null);
     host.background?.watch([]);
     paintSubs();
   }
@@ -1130,7 +1187,7 @@ export function createThread(host) {
     firstPost.show({ loading: t('channels:thread.loading'), loadingKind: 'thread' });
     try {
       const [page, channel] = await Promise.all([
-        host.invoke('channels.read', { channelId, threadId, limit: PAGE }),
+        host.invoke('channels.read', { channelId, threadId, limit: FIRST_PAGE }),
         host.invoke('channels.get', { channelId }).catch(() => null),
         loadBots(),
       ]);
@@ -1170,12 +1227,23 @@ export function createThread(host) {
       if (seq === S.seq) focusOnOpen();
       requestAnimationFrame(flushReveal);
       paintBranches();
+      requestAnimationFrame(() => { if (seq === S.seq) fillFirstScreen(); });
     } catch (err) {
       probe.cancel();
       if (seq !== S.seq) return;
       firstPost.show({ error: { message: t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
         retryLabel: t('channels:feed.retry'), retry: load } });
     }
+  }
+
+  // 最初に読んだ分が画面に収まって巻けないときは、手前を足す（巻けないと scroll の出来事が来ず、手前を読む入口が無くなる）
+  function fillFirstScreen() {
+    if (!S.ready || !S.nextBefore || S.loadingOlder || !watching()) return;
+    if (log.scrollHeight - log.clientHeight >= 240) return;
+    const cursor = S.nextBefore;
+    const loading = loadOlder();
+    // 読めなかったとき（カーソルが動かない）は繰り返さない
+    if (loading) void loading.then(() => { if (S.nextBefore !== cursor) requestAnimationFrame(fillFirstScreen); });
   }
 
   function loadOlder() {
@@ -1895,7 +1963,8 @@ export function createThread(host) {
     S.seq++;
     S.threadId = null;
     usage?.show({});
-    composer.setContext(null);
+    usageRunShown = false;
+    setContextNow(null);
     composer.nextActions.refresh();
     syncWatch();   // 閉じたら書きかけの流しを外す
     streams.forget();
@@ -1907,7 +1976,7 @@ export function createThread(host) {
   }
 
   return {
-    foregroundChanged() { syncWatch(); if (watching()) { markRead(); void composer.nextActions.load(); } },
+    foregroundChanged() { syncWatch(); if (watching()) { flushStaleTodo(); markRead(); void composer.nextActions.load(); } },
     completionScope() {
       return S.ready && S.threadId && watching() && nearBottom()
         ? { channelId: S.channelId, threadId: S.threadId, shownAt: shownReadPosition(S.posts) } : null;
@@ -1918,9 +1987,10 @@ export function createThread(host) {
       if (view?.kind !== 'channel') { if (S.threadId) close(); return; }
       if (S.threadId && (view.id !== S.channelId || !view.threadId)) close();
       S.channelId = view.id;
+      if (watching()) flushStaleTodo();
       void composer.nextActions.load();
     },
-    hide() { usage?.show({}); composer.setContext(null); composer.nextActions.refresh(); }, // スレッドは開いたまま
+    hide() { usage?.show({}); usageRunShown = false; setContextNow(null); composer.nextActions.refresh(); }, // スレッドは開いたまま
     sessionsRefreshed() {
       contextStore.onSessionsRefreshed(host.state?.sessions ?? []);
       if (S.ready && S.threadId) { syncUsage(); syncContext(); }
@@ -1933,13 +2003,18 @@ export function createThread(host) {
     /** 予定（schedule.json）が動いた: このスレッドへの返信の予定の行を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
-    reconnected() { todo?.reconnected(); syncWatch({ force: true }); void composer.nextActions.load(); },
+    reconnected() {
+      // 見ていないスレッドの ToDo は読まない。見えるようになったとき（flushStaleTodo）に読み直す
+      if (watching()) todo?.reconnected(); else staleTodo = true;
+      syncWatch({ force: true });
+      void composer.nextActions.load();
+    },
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#chThread')) return null;
       return { sessionId: activeSession(), at: undefined };
     },
     panelSession: () => activeSession(),
-    sideTabChanged() { syncUsage(); syncContext(); syncWatch(); void composer.nextActions.load(); },
+    sideTabChanged() { syncUsage(); syncContext(); syncWatch(); if (watching()) flushStaleTodo(); void composer.nextActions.load(); },
     /** テスト・ほかの部品が見る */
     get state() { return { deck: deck.state, threadId: S.threadId, channelId: S.channelId }; },
   };

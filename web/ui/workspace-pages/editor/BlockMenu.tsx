@@ -16,6 +16,7 @@ const choices = [
   ['checklistItem', t('workspacePages.editor.checklist'), 'check', t('workspacePages.views.list'), t('workspacePages.editor.checklistHint'), 'todo check'],
   ['image', t('workspacePages.editor.image'), 'upload', t('workspacePages.editor.media'), t('workspacePages.editor.imageHint'), 'image'],
   ['file', t('workspacePages.editor.file'), 'upload', t('workspacePages.editor.media'), t('workspacePages.editor.fileHint'), 'file'],
+  ['notetaker', t('workspacePages.notetaker.title'), 'mic', t('workspacePages.editor.media'), t('workspacePages.notetaker.hint'), 'notetaker meeting minutes record'],
   ['codeBlock', t('workspacePages.editor.code'), 'code', t('workspacePages.editor.media'), t('workspacePages.editor.codeHint'), 'code'],
   ['mermaid', t('workspacePages.editor.mermaid'), 'code', t('workspacePages.editor.media'), t('workspacePages.editor.mermaidHint'), 'mermaid diagram'],
   ['markdownTable', t('workspacePages.editor.markdownTable'), 'table', t('workspacePages.editor.tablesAndDatabases'), t('workspacePages.editor.markdownTableHint'), 'markdown table'],
@@ -33,6 +34,7 @@ export function makeBlock(type: BlockChoice): Block {
     case 'blockquote': return { type, content: [paragraph()] };
     case 'checklistItem': return { type, attrs: { checked: false }, content: [] };
     case 'markdownTable': return { type, attrs: { header: [t('workspacePages.editor.item'), t('workspacePages.editor.content')], rows: [['', '']], align: [null, null] } };
+    case 'notetaker': return { type, attrs: {} };
     default: return { type, content: [] };
   }
 }

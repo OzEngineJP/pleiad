@@ -85,6 +85,9 @@ export const COMMANDS = new Set([
   'plusLogin',            // {} -> { started: true }。外のブラウザーでログインを始める。人だけ
   'plusLoginCancel',      // {} -> PlusStatus。進行中のログインをやめる。人だけ
   'plusLogout',           // {} -> PlusStatus。人だけ
+  'plusAvatarSet',        // { image: base64（256×256 の WebP か JPEG、100 KB まで） } -> { avatarVersion }。プロフィール画像を置く・替える。人だけ
+  'plusAvatarGoogle',     // {} -> { avatarVersion }。Google の写真を 1 回だけ写して置く（無ければ conflict）。人だけ
+  'plusAvatarDelete',     // {} -> { avatarVersion: null }。プロフィール画像を消す。人だけ
   'remotePcWorkspaces',   // { pcHostId, tenantId?, enabled? } -> { workspaces } (互換: hostId)
   'workspaceHosts',       // {} -> { workspaceId, localShared, pcNotAllowed, hosts }（組織のワークスペースで使えるホスト。ホストの画面だけ）
   'presence',             // { visible, sessionId } -> 'ok'。見ている会話を知らせる（変わるたびと 1 分ごと）
@@ -200,7 +203,7 @@ export const COMMANDS = new Set([
   "resume",          // { sessionId } -> { sent: "outbox"|"text", count }。中断した会話を続ける（保留・送れなかった未送信を送り直す。無ければ理由ごとの文を送る）。実行中（SESSION_RUNNING）・中断していない（NOT_INTERRUPTED）・結果不明の未送信がある（OUTBOX_UNKNOWN）会話は断る
   "listSessions",
   "loadSession",     // 履歴（本文 + present）を読み直す。outline: true は系譜の照合用に骨だけ返す（本文・ツール名つき）。outline: { digest: true } は本文を運ばず、本文とツール名の指紋と人の発言の抜粋だけを返す。watch: true はこの接続が開いた会話として登録する（下の watchSession）。from・check・presentFrom・presentCheck を付けると、持っている先頭が合うときだけ続きを返す
-  "watchSession",    // { sessionId, slot? } 開いている会話を登録し直す。登録した接続には、流れの出来事をその会話の分だけ送る（turnEnd は全部）。slot は main（既定）か modal（作業のダイアログが映す子の会話）。窓口ごとに 1 つ、sessionId が null なら空にする。slot: 'thread' は { channelId, threadId }（スレッドの画面が開いているスレッド。どちらかが空なら外す）で、そのスレッドの bot の書きかけ（text.delta・text.end・tool.start）をこの接続へ足して送り、いま書いている途中の分は返事の threadStream に載せる
+  "watchSession",    // { sessionId, slot? } 開いている会話を登録し直す。登録した接続には、流れの出来事をその会話の分だけ送る（turnEnd は全部）。slot は main（既定）か modal（作業のダイアログが映す子の会話）。窓口ごとに 1 つ、sessionId が null なら空にする（main の枠の null は宣言の取り下げで、全部届く形に戻る。'' は「どの会話も見ていない」の宣言で、流れの出来事は届かない）。slot: 'thread' は { channelId, threadId }（スレッドの画面が開いているスレッド。どちらかが空なら外す）で、そのスレッドの bot の書きかけ（text.delta・text.end・tool.start）をこの接続へ足して送り、いま書いている途中の分は返事の threadStream に載せる
   "newSession",      // 空の会話を作り sessionId を返す。includeSession: true なら一覧と同じ会話の行も返す。draft は送らず下書きとして保存する
   "saveDraft",
   "deleteUnsentSession",

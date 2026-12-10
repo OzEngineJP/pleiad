@@ -40,6 +40,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import dev.pleiad.app.plus.PlusAvatar
 import dev.pleiad.app.remote.DeviceProxy
 import dev.pleiad.app.remote.DownloadFileName
 import dev.pleiad.app.remote.LinkPolicy
@@ -132,6 +133,10 @@ class HostActivity : ComponentActivity() {
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         fileCallback?.onReceiveValue(pickedUris(r.resultCode, r.data)?.toTypedArray())
+        fileCallback = null
+    }
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        fileCallback?.onReceiveValue(uri?.let { arrayOf(it) })
         fileCallback = null
     }
 
@@ -298,6 +303,10 @@ class HostActivity : ComponentActivity() {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = callback
                 return try {
+                    if (PhotoPick.wants(params)) {
+                        pickPhoto.launch(PhotoPick.request())
+                        return true
+                    }
                     val intent = params.createIntent()
                     // Some WebView versions leave EXTRA_ALLOW_MULTIPLE off createIntent() even for MODE_OPEN_MULTIPLE
                     if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
@@ -552,6 +561,26 @@ class HostActivity : ComponentActivity() {
                         else confirmPlusAction(reqId, getString(R.string.plus_host_open_billing_confirm), JSONObject().put("error", "unavailable"), run)
                     }
                 }
+                // The profile image (MobileAccountDialog). Only a host connected via Plus (the same account) may read or
+                // change it; accountState() leaves the image out for the others, so their menu never offers it.
+                "account.avatar.image" -> {
+                    val version = (msg?.opt("version") as? Number)?.toLong() ?: 0L
+                    if (route != "plus") replyTo(reqId, JSONObject().put("src", JSONObject.NULL))
+                    else worker.execute { replyTo(reqId, JSONObject().put("src", plus.avatarImage(plus.currentUid(), version) ?: JSONObject.NULL)) }
+                }
+                "account.avatar.set", "account.avatar.google", "account.avatar.delete" -> {
+                    if (route != "plus") replyTo(reqId, JSONObject().put("status", 403))
+                    else worker.execute {
+                        val uid = plus.currentUid()
+                        replyTo(reqId, PlusAvatar.result {
+                            when (type) {
+                                "account.avatar.set" -> plus.avatarSet(uid, msg?.optString("image"))
+                                "account.avatar.google" -> plus.avatarGoogle(uid)
+                                else -> plus.avatarDelete(uid)
+                            }
+                        })
+                    }
+                }
                 "pair.open" -> runOnUiThread {
                     startActivity(
                         Intent(this, MainActivity::class.java)
@@ -573,7 +602,7 @@ class HostActivity : ComponentActivity() {
      * The Plus state the page may see. A host that is not connected via Plus (an own relay, which may be someone
      * else's PC) never gets the uid or the email; the plan stays because the side menu shows it.
      */
-    private fun accountState(): JSONObject = plus.stateJson().apply { if (route != "plus") { remove("uid"); remove("email") } }
+    private fun accountState(): JSONObject = plus.stateJson().apply { if (route != "plus") { remove("uid"); remove("email"); remove("avatarVersion"); remove("googlePhoto") } }
 
     /**
      * Ask before a Plus account action from a host that is not connected via Plus: such a host may be another
@@ -635,6 +664,13 @@ class HostActivity : ComponentActivity() {
     openAccount: () => ask('account.open'),
     billingAction: (action) => ask('account.billingAction', { action }),
     openBilling: (index) => ask('account.openBilling', index === undefined ? {} : { index }),
+    // The profile image: image() → { src } (a data: URL or null); set / google / remove → { avatarVersion } or { status }
+    avatar: Object.freeze({
+      image: (version) => ask('account.avatar.image', { version }),
+      set: (image) => ask('account.avatar.set', { image }),
+      google: () => ask('account.avatar.google'),
+      remove: () => ask('account.avatar.delete'),
+    }),
   });
   const api = Object.freeze({
     hostId: info.hostId, hostName: info.hostName, relay: info.relay, device: info.device, shell: 'mobile',

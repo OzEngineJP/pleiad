@@ -222,13 +222,21 @@ public struct PlusAccount {
     public var billing: JSON? = nil
     public var plan: JSON? = nil
     public var limits: JSON? = nil
+    /// This Plus tells the profile image (an older one doesn't; the page then keeps the initial).
+    public var avatarKnown: Bool = false
+    /// The image's version; nil when there is none.
+    public var avatarVersion: Int64? = nil
+    /// The Google photo can be copied.
+    public var googlePhoto: Bool = false
 
     public static func from(_ o: JSON) -> PlusAccount {
-        PlusAccount(email: o["email"]?.string ?? "",
-                    provider: (o["provider"]?.string).flatMap { $0.isEmpty ? nil : $0 },
-                    status: (o["status"]?.string).flatMap { $0.isEmpty ? nil : $0 },
-                    devicesPerHost: o["limits"]?["devicesPerHost"].flatMap { $0.int.map(Int.init) },
-                    billing: o["billing"], plan: o["plan"], limits: o["limits"])
+        let avatar = PlusAvatar.versionOf(o)
+        return PlusAccount(email: o["email"]?.string ?? "",
+                           provider: (o["provider"]?.string).flatMap { $0.isEmpty ? nil : $0 },
+                           status: (o["status"]?.string).flatMap { $0.isEmpty ? nil : $0 },
+                           devicesPerHost: o["limits"]?["devicesPerHost"].flatMap { $0.int.map(Int.init) },
+                           billing: o["billing"], plan: o["plan"], limits: o["limits"],
+                           avatarKnown: avatar.known, avatarVersion: avatar.version, googlePhoto: o["googlePhoto"]?.bool ?? false)
     }
 }
 
@@ -274,6 +282,32 @@ public enum PlusHttp {
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             req.httpBody = form.data(using: .utf8)
         }
+        let body = try perform(req, timeout: timeout)
+        // Only an empty body is {}. A 200 that is not JSON (a proxy's HTML page) throws, as JSONObject(text) does on
+        // Android: read as {}, the host list would look read and empty and the Plus pairings would be forgotten.
+        guard !body.isEmpty else { return .object([:]) }
+        return try JSON.parse(Bytes(body))
+    }
+
+    /// A raw body (or none) in, the body's bytes out (the profile image). More than maxBytes back is a 413.
+    /// Throws PlusApiError on a non-2xx, the URLError otherwise.
+    public static func requestBytes(_ method: String, _ url: String, headers: [String: String] = [:], body: Data? = nil,
+                                    contentType: String? = nil, maxBytes: Int = Int.max, timeout: TimeInterval = 30) throws -> Data {
+        guard let u = URL(string: url) else { throw PlusApiError(0, "bad_url") }
+        var req = URLRequest(url: u, timeoutInterval: timeout)
+        req.httpMethod = method
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let body {
+            req.setValue(contentType ?? "application/octet-stream", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+        }
+        let out = try perform(req, timeout: timeout)
+        if out.count > maxBytes { throw PlusApiError(413, "too_large") }
+        return out
+    }
+
+    /// Sends the request and waits; returns the 2xx body. Throws PlusApiError on a non-2xx, the URLError otherwise.
+    private static func perform(_ req: URLRequest, timeout: TimeInterval) throws -> Data {
         let sem = DispatchSemaphore(value: 0)
         var out: (Data?, URLResponse?, Error?) = (nil, nil, nil)
         let task = URLSession.shared.dataTask(with: req) { d, r, e in out = (d, r, e); sem.signal() }
@@ -296,10 +330,7 @@ public enum PlusHttp {
             }
             throw PlusApiError(status, code, detail, body: parsed)
         }
-        // Only an empty body is {}. A 200 that is not JSON (a proxy's HTML page) throws, as JSONObject(text) does on
-        // Android: read as {}, the host list would look read and empty and the Plus pairings would be forgotten.
-        guard !body.isEmpty else { return .object([:]) }
-        return try JSON.parse(Bytes(body))
+        return body
     }
 }
 
@@ -376,6 +407,22 @@ public enum PlusApi {
     /// GET <apiBase><path> with the ID token (workspace and cloud-host calls). Throws PlusApiError.
     public static func getAuthed(_ apiBase: String, idToken: String, clientTag: String, path: String) throws -> JSON {
         try PlusHttp.request("GET", "\(apiBase)\(path)", headers: apiHeaders(clientTag, ["Authorization": "Bearer \(idToken)"]))
+    }
+
+    /// method <apiBase><path> with the ID token and a raw body (or none). The profile image calls:
+    /// PUT /v1/account/avatar (the image bytes), POST /v1/account/avatar/google ({}), DELETE /v1/account/avatar.
+    /// Throws PlusApiError.
+    public static func sendAuthed(_ apiBase: String, idToken: String, clientTag: String, method: String, path: String,
+                                  body: Data?, contentType: String = "application/octet-stream") throws -> JSON {
+        let out = try PlusHttp.requestBytes(method, "\(apiBase)\(path)", headers: apiHeaders(clientTag, ["Authorization": "Bearer \(idToken)"]),
+                                            body: body, contentType: contentType)
+        guard !out.isEmpty else { return .object([:]) }
+        return try JSON.parse(Bytes(out))
+    }
+
+    /// GET <apiBase><path> with the ID token for bytes (the profile image); more than maxBytes is a 413. Throws PlusApiError.
+    public static func getBytesAuthed(_ apiBase: String, idToken: String, clientTag: String, path: String, maxBytes: Int) throws -> Data {
+        try PlusHttp.requestBytes("GET", "\(apiBase)\(path)", headers: apiHeaders(clientTag, ["Authorization": "Bearer \(idToken)"]), maxBytes: maxBytes)
     }
 
     /// GET /v1/hosts with the current account token.
@@ -462,6 +509,16 @@ public final class PlusSession {
         failures = 0
         retryAt = 0
         lock.unlock()
+    }
+
+    /// The image was changed or removed just now (the version the api gave back): the next state shows it without
+    /// reading /v1/account again. Only for the signed-in uid (a sign-out or another account in between drops it).
+    public func noteAvatar(uid: String, version: Int64?) {
+        lock.lock(); defer { lock.unlock() }
+        guard store.load()?.uid == uid, var a = accountValue else { return }
+        a.avatarKnown = true
+        a.avatarVersion = version
+        accountValue = a
     }
 
     public func signOut() {

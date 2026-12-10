@@ -124,7 +124,7 @@
     "web/channels/thread.mjs dom el": 30,
     "web/channels/thread.mjs dom getElementById": 4,
     "web/channels/thread.mjs dom innerHTML": 1,
-    "web/channels/thread.mjs dom querySelector": 22,
+    "web/channels/thread.mjs dom querySelector": 21,
     "web/channels/thread.mjs dom querySelectorAll": 11,
     "web/channels/thread.mjs dom replaceChildren": 3,
     "web/chrome-control.mjs dom document.head": 1,

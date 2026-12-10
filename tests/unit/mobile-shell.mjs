@@ -89,8 +89,8 @@ export default async function (t) {
   const androidEn = read(`${APP}/res/values/strings.xml`);
   const androidJa = read(`${APP}/res/values-ja/strings.xml`);
   const confirmTexts = ['plus_host_logout_confirm', 'plus_host_billing_confirm', 'plus_host_open_billing_confirm'];
-  t.ok('Android: Plus を通さないホスト（route != plus）では state から uid と email を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
-    /private fun accountState\(\): JSONObject = plus\.stateJson\(\)\.apply \{ if \(route != "plus"\) \{ remove\("uid"\); remove\("email"\) \} \}/.test(host)
+  t.ok('Android: Plus を通さないホスト（route != plus）では state から uid・email・プロフィール画像を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
+    /private fun accountState\(\): JSONObject = plus\.stateJson\(\)\.apply \{ if \(route != "plus"\) \{ remove\("uid"\); remove\("email"\); remove\("avatarVersion"\); remove\("googlePhoto"\) \} \}/.test(host)
       && (host.match(/remove\("email"\)/g) || []).length === 1
       && /\.put\("email", account\?\.email/.test(read(`${APP}/kotlin/dev/pleiad/app/PlusManager.kt`))
       && /"account\.state" -> replyTo\(reqId, accountState\(\)\)/.test(host)
@@ -106,8 +106,8 @@ export default async function (t) {
       && (host.match(/intent\.getStringExtra\(EXTRA_VIA\) \?: device\.routeFor\(hostId\) \?: "own"/g) || []).length >= 2
       && !/route != "own"/.test(host));
   const iosHost = read('mobile/ios/App/App/HostViewController.swift');
-  t.ok('iOS: Plus を通さないホスト（via != plus）では state から uid と email を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
-    /return via == "plus" \? state : state\.with\("uid", nil\)\.with\("email", nil\)/.test(iosHost)
+  t.ok('iOS: Plus を通さないホスト（via != plus）では state から uid・email・プロフィール画像を除き、ログアウト・課金・支払いの前に確認を挟む。Plus のホストは今までどおり',
+    /return via == "plus" \? state : state\.with\("uid", nil\)\.with\("email", nil\)\.with\("avatarVersion", nil\)\.with\("googlePhoto", nil\)/.test(iosHost)
       && (iosHost.match(/\.with\("email", nil\)/g) || []).length === 1
       && /"email": \(account\?\.email\)/.test(read('mobile/ios/App/App/PlusManager.swift'))
       && /replyTo\(reqId, accountState\(\)\)/.test(iosHost)

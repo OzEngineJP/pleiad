@@ -307,6 +307,39 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
         return json(res, 200, state.accounts[uid]);
       }
     }
+    // プロフィール画像（PUT・DELETE /v1/account/avatar、POST /v1/account/avatar/google、GET /v1/avatars/{uid}）。accounts[uid].avatarVersion を持つ account だけが対象
+    // state.avatars[uid] = { bytes, type }。Google の写真は state.googlePhoto（Buffer）があるときだけ写せる
+    if (url.pathname.startsWith('/v1/account/avatar') || url.pathname.startsWith('/v1/avatars/')) {
+      const uid = uidOf(req);
+      if (!uid) return json(res, 401, { error: { code: 'unauthenticated', message: 'no token' } });
+      state.avatars ??= {};
+      const account = state.accounts[uid] ?? (state.accounts[uid] = accountOf(uid));
+      const changed = (bytes, type) => {
+        if (bytes) state.avatars[uid] = { bytes, type }; else delete state.avatars[uid];
+        account.avatarVersion = bytes ? (account.avatarVersion ?? 0) + 1 : null;
+        return json(res, 200, { avatarVersion: account.avatarVersion });
+      };
+      const kind = bytes => bytes.subarray(0, 4).toString('latin1') === 'RIFF' ? 'image/webp' : bytes[0] === 0xff ? 'image/jpeg' : null;
+      if (url.pathname === '/v1/account/avatar' && req.method === 'PUT') {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        if (!bytes.length || bytes.length > 102400 || !kind(bytes)) return err(res, 400, 'bad_request', 'avatar');
+        return changed(bytes, kind(bytes));
+      }
+      if (url.pathname === '/v1/account/avatar' && req.method === 'DELETE') return changed(null);
+      if (url.pathname === '/v1/account/avatar/google' && req.method === 'POST') {
+        if (!state.googlePhoto) return err(res, 409, 'conflict', 'no google photo');
+        return changed(state.googlePhoto, kind(state.googlePhoto));
+      }
+      const found = /^\/v1\/avatars\/([^/]+)$/.exec(url.pathname);
+      if (found && req.method === 'GET') {
+        const image = state.avatars[found[1]];
+        if (!image) return err(res, 404, 'not_found', 'not found');
+        res.writeHead(200, { 'content-type': image.type, 'content-length': image.bytes.length });
+        return res.end(image.bytes);
+      }
+    }
     // 券の発行（POST /v1/tickets/challenge・POST /v1/tickets）。前の版の api には無い
     if ((url.pathname === '/v1/tickets/challenge' || url.pathname === '/v1/tickets') && req.method === 'POST' && !oldApi()) {
       return ticketRoute(req, res, url);

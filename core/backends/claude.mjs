@@ -722,59 +722,101 @@ const dropSubagent = (key) => {
 async function readSubagentEntries(sessionId, agentId, { limit = 0 } = {}) {
   if (!SAFE_ID.test(String(sessionId ?? "")) || !SAFE_ID.test(String(agentId ?? ""))) return null;
   const key = `${sessionId}/${agentId}`;
+  return serialSubagent(key, () => readSubagentEntriesNow(sessionId, agentId, key, { limit }));
+}
+
+/** 同じ子の読みを直列にする（差分の追記状態を並行に触らない） */
+function serialSubagent(key, work) {
   const prev = subagentBusy.get(key) ?? Promise.resolve();
-  const run = prev.then(() => readSubagentEntriesNow(sessionId, agentId, key, { limit }), () => readSubagentEntriesNow(sessionId, agentId, key, { limit }));
+  const run = prev.then(work, work);
   const marker = run.catch(() => {});
   subagentBusy.set(key, marker);
   marker.finally(() => { if (subagentBusy.get(key) === marker) subagentBusy.delete(key); });
   return run;
 }
 
+// 実行中一覧（runningWork）が 4 秒ごとに聞く、子の要約で数える行。getSubagentMessages(limit 200) と同じ窓
+const SUBAGENT_SUMMARY_LIMIT = 200;
+
+/**
+ * 子の要約 { messages, said, lastAt, model }。実行中一覧が使うのはこの 4 つだけなので、
+ * 蒸留した行のまま数え、大きい行をディスクから読み直さない（tool_use の name と thinking の頭は蒸留でも残る）。
+ * 記録が変わっていなければ前の要約を返す。読めなければ null（呼び出し側が getSubagentMessages へ落とす）
+ */
+async function readSubagentSummary(sessionId, agentId) {
+  if (!SAFE_ID.test(String(sessionId ?? "")) || !SAFE_ID.test(String(agentId ?? ""))) return null;
+  const key = `${sessionId}/${agentId}`;
+  return serialSubagent(key, async () => {
+    try {
+      const state = await loadSubagentState(sessionId, agentId, key);
+      if (!state) return null;
+      if (state.summary?.stamp === state.stamp) return state.summary.value;
+      const msgs = transcriptToMessages(state.parser.finish({ limit: SUBAGENT_SUMMARY_LIMIT }), { includeNested: true });
+      const value = { messages: msgs.length, said: msgs.map((m) => m.text).find(Boolean)?.slice(0, 120) ?? null,
+        lastAt: msgs.at(-1)?.at ?? null, model: msgs.findLast((m) => m.model)?.model ?? null };
+      state.summary = { stamp: state.stamp, value };
+      return value;
+    } catch {
+      subagentFiles.delete(key);
+      dropSubagent(key);
+      return null;
+    }
+  });
+}
+
+/** 子の transcript を見つけ、差分を読んで解釈器の状態を返す。見つからなければ null。読めなければ throw */
+async function loadSubagentState(sessionId, agentId, key) {
+  if (!subagentFiles.has(key)) {
+    const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
+    for (const dir of await fs.readdir(projects)) {
+      const base = path.join(projects, dir, sessionId, "subagents");
+      // 孫のエージェントは subagents/<親>/ の下に入る
+      const found = (await fs.readdir(base, { recursive: true }).catch(() => []))
+        .find((f) => path.basename(f) === `agent-${agentId}.jsonl`);
+      if (found) { subagentFiles.set(key, path.join(base, found)); break; }
+    }
+  }
+  const file = subagentFiles.get(key);
+  if (!file) return null;
+  const stat = await fs.stat(file);
+  const stamp = `${stat.mtimeMs}:${stat.size}`;
+  let state = subagentReads.get(key);
+  if (state?.stamp !== stamp) {
+    const delta = await readAppendedText(fs, file, stat, state);
+    if (delta && feedAppended(state.parser,
+        delta.chunk.subarray(state.tailStart - state.windowStart), state.tailStart)) {
+      Object.assign(state, trackTailAfterAppend(state, stat.size, delta.chunk, state.parser.tail), { stamp, size: stat.size });
+      subagentBytes += state.parser.kept - state.bytes;
+      state.bytes = state.parser.kept;
+      subagentReads.delete(key);
+      subagentReads.set(key, state);
+      while (subagentReads.size && (subagentReads.size > 24 || subagentBytes > SUBAGENT_CACHE_BYTES)) {
+        dropSubagent(subagentReads.keys().next().value);   // 追記で育っても上限を守る
+      }
+    } else {
+      dropSubagent(key);
+      const buf = await fs.readFile(file);
+      // 行の解釈は区切ってイベントループへ返す。版と形の検査は解釈器が feed で畳み込む
+      const parser = createSubagentParser();
+      await feedBufferLines(parser, buf);
+      if (parser.invalid) await recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'subagent-shape', detectedVersion: parser.version });
+      state = { file, stamp, size: stat.size, ino: stat.ino, dev: stat.dev,
+        head: trackHead(buf), ...trackTail(buf), parser, version: parser.version, bytes: parser.kept };
+      subagentReads.set(key, state);
+      subagentBytes += parser.kept;
+      while (subagentReads.size && (subagentReads.size > 24 || subagentBytes > SUBAGENT_CACHE_BYTES)) {
+        dropSubagent(subagentReads.keys().next().value);   // 古いものから捨てる
+      }
+    }
+  }
+  return state;
+}
+
 async function readSubagentEntriesNow(sessionId, agentId, key, { limit }) {
   try {
-    if (!subagentFiles.has(key)) {
-      const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
-      for (const dir of await fs.readdir(projects)) {
-        const base = path.join(projects, dir, sessionId, "subagents");
-        // 孫のエージェントは subagents/<親>/ の下に入る
-        const found = (await fs.readdir(base, { recursive: true }).catch(() => []))
-          .find((f) => path.basename(f) === `agent-${agentId}.jsonl`);
-        if (found) { subagentFiles.set(key, path.join(base, found)); break; }
-      }
-    }
-    const file = subagentFiles.get(key);
-    if (!file) return null;
-    const stat = await fs.stat(file);
-    const stamp = `${stat.mtimeMs}:${stat.size}`;
-    let state = subagentReads.get(key);
-    if (state?.stamp !== stamp) {
-      const delta = await readAppendedText(fs, file, stat, state);
-      if (delta && feedAppended(state.parser,
-          delta.chunk.subarray(state.tailStart - state.windowStart), state.tailStart)) {
-        Object.assign(state, trackTailAfterAppend(state, stat.size, delta.chunk, state.parser.tail), { stamp, size: stat.size });
-        subagentBytes += state.parser.kept - state.bytes;
-        state.bytes = state.parser.kept;
-        subagentReads.delete(key);
-        subagentReads.set(key, state);
-        while (subagentReads.size && (subagentReads.size > 24 || subagentBytes > SUBAGENT_CACHE_BYTES)) {
-          dropSubagent(subagentReads.keys().next().value);   // 追記で育っても上限を守る
-        }
-      } else {
-        dropSubagent(key);
-        const buf = await fs.readFile(file);
-        // 行の解釈は区切ってイベントループへ返す。版と形の検査は解釈器が feed で畳み込む
-        const parser = createSubagentParser();
-        await feedBufferLines(parser, buf);
-        if (parser.invalid) await recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'subagent-shape', detectedVersion: parser.version });
-        state = { file, stamp, size: stat.size, ino: stat.ino, dev: stat.dev,
-          head: trackHead(buf), ...trackTail(buf), parser, version: parser.version, bytes: parser.kept };
-        subagentReads.set(key, state);
-        subagentBytes += parser.kept;
-        while (subagentReads.size && (subagentReads.size > 24 || subagentBytes > SUBAGENT_CACHE_BYTES)) {
-          dropSubagent(subagentReads.keys().next().value);   // 古いものから捨てる
-        }
-      }
-    }
+    const state = await loadSubagentState(sessionId, agentId, key);
+    if (!state) return null;
+    const file = state.file;
     const metaText = await fs.readFile(file.replace(/\.jsonl$/, ".meta.json"), "utf8").catch(() => null);
     let meta = null;
     if (metaText !== null) {
@@ -1842,6 +1884,14 @@ export const backend = {
       ?? await loadClaudeSdk().then((api) => api.getSubagentMessages(sessionId, agentId, { limit })).catch(() => []);
     // サブエージェント側のメッセージは parent_tool_use_id を持つので、落とさずに読む
     return transcriptToMessages(raw, { includeNested: true });
+  },
+
+  /**
+   * 実行中一覧に出す子の要約（発言の数・最後の時刻・最初の発言の頭・最後のモデル）。
+   * 大きな行を読み直さず、記録が変わらなければ前の答えを返す。読めなければ null
+   */
+  async getSubagentSummary(sessionId, agentId) {
+    return readSubagentSummary(sessionId, agentId);
   },
 
   /**

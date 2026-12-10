@@ -7,6 +7,8 @@
 import assert from 'node:assert/strict';
 import { startRig, waitUntil } from '../lib/child-modal-rig.mjs';
 
+const FIRST_PAGE = 20;   // web/channels/thread.mjs の FIRST_PAGE（開くときに読む返信の数）
+const OLDER_PAGE = 50;   // 同 PAGE（上へさかのぼるときに足す数）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hashOf = (channelId, threadId) => `#pleiad/channels/channel/${encodeURIComponent(channelId)}${threadId ? `/${encodeURIComponent(threadId)}` : ''}`;
 
@@ -24,7 +26,7 @@ async function quiet(rig, ms = 1200, max = 8000) {
 // 数えた channels.read の中身（threadId・before・limit）。要らない読みをしたかを、数だけでなく中身で見る
 const readsOf = (wire) => wire.ops['channels.read']?.calls ?? [];
 const feedReads = (wire) => readsOf(wire).filter((a) => !a.threadId);                        // チャンネルの流れの読み
-const pageReads = (wire) => readsOf(wire).filter((a) => a.threadId && a.limit === 50 && a.before === undefined);  // スレッドの最初のページ
+const pageReads = (wire) => readsOf(wire).filter((a) => a.threadId && a.limit === FIRST_PAGE && a.before === undefined);  // スレッドの最初のページ（最初の画面に要る分だけ）
 const siblingReads = (wire) => readsOf(wire).filter((a) => a.threadId && a.limit >= 100);     // 兄弟のスレッドを 100 件ずつ
 
 async function seed(rig, { replies }) {
@@ -67,13 +69,13 @@ const rowsOf = (rig) => rig.page.evaluate(() => ({
 {
   const rig = await startRig({ tag: 'thread-reads-plain' });
   try {
-    const { channel, root } = await seed(rig, { replies: 50 });
-    const wire = await openThread(rig, channel, root, { expectReplies: 50 });
+    const { channel, root } = await seed(rig, { replies: FIRST_PAGE });
+    const wire = await openThread(rig, channel, root, { expectReplies: FIRST_PAGE });
     const rows = await rowsOf(rig);
     assert.deepEqual(feedReads(wire), [], '分岐が無いのにチャンネルの流れを読んでいる');
     assert.deepEqual(siblingReads(wire), [], '兄弟のスレッドを読んでいる');
     assert.equal(pageReads(wire).length, 1, `スレッドの最初のページの読みが 1 回でない（${pageReads(wire).length} 回）`);
-    assert.equal(rows.replies, 50, '返信 50 件が並ぶ');
+    assert.equal(rows.replies, FIRST_PAGE, `返信 ${FIRST_PAGE} 件が並ぶ`);
     assert.equal(rows.branches, 0, '分岐が無ければ分岐の行は出ない');
     assert.deepEqual(rig.pageErrors, [], `ページのエラー: ${rig.pageErrors.join(' / ')}`);
     console.log('ok: 分岐なし', { reads: readsOf(wire) });
@@ -117,14 +119,14 @@ const rowsOf = (rig) => rig.page.evaluate(() => ({
   const rig = await startRig({ tag: 'thread-reads-older' });
   try {
     const { channel, root } = await seed(rig, { replies: 110 });
-    await openThread(rig, channel, root, { expectReplies: 50 });
+    await openThread(rig, channel, root, { expectReplies: FIRST_PAGE });
     await rig.page.evaluate(() => {
       window.__bodies = new Map([...document.querySelectorAll('#chThread .th-replies [data-post-id]')]
         .map((n) => [n.dataset.postId, n.querySelector('.post-body')]));
     });
     rig.wire.reset();
     await rig.page.evaluate(() => { document.querySelector('#chThread .th-log').scrollTop = 0; });
-    await waitUntil(async () => (await rig.page.evaluate(() => document.querySelectorAll('#chThread .th-replies [data-post-id]').length)) === 100,
+    await waitUntil(async () => (await rig.page.evaluate(() => document.querySelectorAll('#chThread .th-replies [data-post-id]').length)) === FIRST_PAGE + OLDER_PAGE,
       'older rows added', 30_000, 100);
     await quiet(rig);
     const wire = rig.wire.snapshot();
