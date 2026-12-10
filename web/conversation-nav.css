@@ -6,9 +6,9 @@
 /* 会話（#log）を包む相対位置の入れ物。最新へ・地図は #log の外に重ねて、スクロールで動かない。
    重ねる部品の z-index はこの中に閉じる（isolation）。閉じないと、会話を覆う設定のページ（style.css の .settings-view、z-index:1）の上に出る */
 .log-frame{flex:1;min-height:0;position:relative;isolation:isolate}
-:is(.log-frame,main > .top,.th-top){--surface-float:var(--surface-paper);--surface-float-hover:var(--surface-1)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) :is(.log-frame,main > .top,.th-top){--surface-float:var(--surface-1);--surface-float-hover:var(--surface-3)}}
-:root[data-theme="dark"] :is(.log-frame,main > .top,.th-top){--surface-float:var(--surface-1);--surface-float-hover:var(--surface-3)}
+:is(.log-frame,main > .top,.th-top,.composer){--surface-float:var(--surface-paper);--surface-float-hover:var(--surface-1)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) :is(.log-frame,main > .top,.th-top,.composer){--surface-float:var(--surface-1);--surface-float-hover:var(--surface-3)}}
+:root[data-theme="dark"] :is(.log-frame,main > .top,.th-top,.composer){--surface-float:var(--surface-1);--surface-float-hover:var(--surface-3)}
 .log-frame > #log{height:100%}   /* 入れ物は block（flex にすると、長い会話を開く時間が伸びた）。#log の flex:1 は効かないので高さで満たす */
 .log-frame > #log:focus-visible{outline:2px solid var(--line-blue);outline-offset:-3px}
 
@@ -23,7 +23,7 @@
 
 /* ---- C 最新へ。直径 34px の丸。会話の右下（地図の左、入力欄の上）。入力欄は履歴の下端に重なるので、その高さ（--composer-h）だけ上げる ---- */
 .nav-latest{position:absolute;z-index:7;right:44px;bottom:calc(14px + var(--composer-h,0px));height:34px;width:34px;padding:0;display:flex;align-items:center;justify-content:center;gap:6px;
-  background:var(--surface-float);color:var(--ink);box-shadow:0 8px 28px var(--shadow);border-radius:var(--r-pill);cursor:pointer;
+  background:var(--surface-float);color:var(--ink);box-shadow:none;border-radius:var(--r-pill);cursor:pointer;
   transition:background var(--dur-fast) var(--ease-out),width var(--dur) var(--ease-out);animation:nav-rise var(--dur) var(--ease-out)}
 .nav-latest:hover{background:var(--surface-float-hover)}
 /* 作業のダイアログには地図（右端の目盛り）が無いので、右端の寄せは狭い画面と同じ */

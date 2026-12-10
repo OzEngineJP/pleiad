@@ -28,7 +28,7 @@
 /* ---- 流れの板（スレッドと並ぶとき）。見出しの目的は畳み、入力欄は押すまで 1 行（動いている間も畳んだまま。スマホの丸い入力欄は丸の形が勝つ） */
 .deck > .ch-feed > .top{flex:none}
 .deck:not([data-deck=feed]) > .ch-feed .ch-purpose{display:none}
-.deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within,:has(> .cbox[data-pill])){padding-bottom:6px}
+.deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within,:has(> .cbox[data-pill])){--cpad-b:6px}
 .deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within,:has(> .cbox[data-pill])) :is(.crow,.ch-hint,.recall-row){display:none}
 .deck:is([data-deck=split],[data-deck=solo],.moving) #chFeedComposer:not(:focus-within,:has(> .cbox[data-pill])) #chFeedPrompt{max-height:calc(1.6em + 12px);overflow:hidden}
 /* 開いているスレッドの根の投稿（選択中）。面は選択の色（ポインターを載せた投稿の色と分ける。載せても変えない）、
@@ -66,8 +66,9 @@
 .th-shell-where{margin:8px 0 2px 46px;font-size:var(--fs-xs);color:var(--ink-weak)}
 /* 分岐: 枝の頭の「分岐元」の一行。分けた投稿の直後の行は Chats の .branch-row */
 .th-branch-from{margin:6px 0 2px 46px;font-size:var(--fs-xs);color:var(--ink-weak)}
-/* 投稿の列の入れ物（会話の移動の部品が重なる。web/conversation-nav.css の .log-frame）。地図の筋の分だけ右を空ける */
-.th-frame > .th-log{height:100%;padding-right:34px}
+/* 投稿の列の入れ物（会話の移動の部品が重なる。web/conversation-nav.css の .log-frame）。地図の筋の分だけ右を空ける。
+   入力欄は履歴の下端に重ねるので、末尾の余白は 12px に入力欄の高さ（--composer-h）を足す（チャットと同じ規則。承認済み 2026-12-10） */
+.th-frame > .th-log{height:100%;padding-right:34px;padding-bottom:calc(12px + var(--composer-h,0px))}
 .th-log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px 10px 12px;scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
 .th-log:focus-visible{outline:none}
 /* 画面の外の投稿の行は、見えるまでレイアウトしない（会話の .mw と同じ扱い。web/style.css）。
@@ -184,7 +185,6 @@
 
 /* 一覧（#workDialog）の bot ごとの見出し: アイコンと名前 */
 .bg-bot{display:flex;align-items:center;gap:6px}
-.th-jump{bottom:calc(var(--ch-composer-h,96px) + 56px)}
 
 /* ---- 狭い幅。スレッドだけが全画面（幅 900px 未満は solo）。題の行は出さず、左上に ≡、右上に ⋮ と ✕ を浮かせる
    （題・✦・「# チャンネル」・検索・ブラウザー・ToDo・通話は ⋮ のメニューへ。浮かせる形は style.css の「スマホの頭」。承認済み 2026-12-09） */
@@ -192,7 +192,7 @@
   .th-crumb{display:none}
   .th-entries{margin-left:auto}
   #thMore:not([hidden]){display:inline-flex}
-  .th-log,.th-frame > .th-log{padding:56px 18px 10px 24px}   /* 上は浮いた頭の高さ */
+  .th-log,.th-frame > .th-log{padding:56px 18px 10px 24px;padding-bottom:calc(12px + var(--composer-h,0px))}   /* 上は浮いた頭の高さ */
   .th-rdiv{margin:0 0 10px}
   .th-worklog{margin-top:8px}
   .post-tail{font-size:var(--fs-body);line-height:1.7}

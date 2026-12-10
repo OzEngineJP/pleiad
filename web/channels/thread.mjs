@@ -33,6 +33,7 @@ import { adoptOpenSidebar } from '../open-sidebar-mark.mjs';
 import { conversationIcon } from '../conversation-usage.mjs';
 import { isComposingKey, isMac, shortcutAria, shortcutLabel } from '../keyboard.mjs';
 import { createConversationNav } from '../conversation-nav-view.mjs';
+import { watchComposerOverlay } from '../composer/overlay.mjs';
 import { createConversationRail } from '../conversation-rail.mjs';
 import { createRailTipPresentation } from '../generated/react.mjs';
 import { createConversationToc } from '../conversation-toc.mjs';
@@ -421,6 +422,11 @@ export function createThread(host) {
     },
   });
   createConversationRail({ frame, log, thread: log, nav, narrow, createTip: createRailTipPresentation });
+  // 入力欄は履歴の下端に重ねる。高さを --composer-h に入れて、末尾の余白・最新へ・末尾の判定をチャットと同じ規則で上げる
+  watchComposerOverlay({
+    frame, composer: composer.el, pill: composer.composer.els.cbox, log, atBottom: nearBottom,
+    onHeight: (px) => nav.setBottomInset(px),
+  });
   narrow.addEventListener('change', () => paintPlaceholder());
   const toc = createConversationToc({
     thread: log, log, nav, preview: host.filePreview, narrow, button: head.tocButton, presentEntry: (view) => setEntry('toc', view),
