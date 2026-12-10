@@ -178,7 +178,11 @@ export function wireSession() {
     // Pleiad の外で作った会話の読み足し（一覧の終わりまで来たとき）。一覧の受け手（app.sessionList）は後で作る
     externalState: () => app.sessionList?.externalState(),
     loadMoreExternal: () => app.sessionList?.loadMoreExternal(),
+    // 見えない間は小さい一覧だけを頼む（core/session-list-window.mjs）。開いたら全部へ広げ、届くまで骨組みを出す
+    listPartial: () => app.sessionList?.partial() ?? false,
+    widenList: () => { app.sessionList?.widen().catch(() => {}); },
   });
+  app.listVisible = app.sessionSidebar.listVisible;
   app.remoteSessionLists = app.sessionSidebar.remoteLists;
   ({ sidebarActions: app.sidebarActions, channelActions: app.channelActions, side: app.side, listLoaded: app.listLoaded, threadIndex: app.threadIndex, loadThreadIndex: app.loadThreadIndex } = app.sessionSidebar);
   ({ contextMenu: app.contextMenu, showMessageSource: app.showMessageSource, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
@@ -234,6 +238,7 @@ export function wireSession() {
     get syncRunState() { return app.syncRunState; }, get loadDraft() { return app.loadDraft; },
     get revealMessage() { return app.revealMessage; }, get narrowView() { return app.narrowView; },
     get taskById() { return app.taskById; }, get taskIndex() { return app.taskIndex; },
+    get ensureListRows() { return app.ensureListRows; },
     get backgroundItems() { return app.backgroundItems; }, get openWork() { return app.openWork; },
     get bg() { return app.bg; }, get waitDetailSettled() { return app.waitDetailSettled; },
     get historyWaitId() { return app.historyWaitId; }, set historyWaitId(value) { app.historyWaitId = value; }, get branchSnapshots() { return app.branchSnapshots; },
@@ -268,6 +273,8 @@ export function wireSession() {
     // 読み直しと開き直しが終わるまで、前のワークスペースの画面を帯で覆っておく（web/workspace-switch-gate.mjs）。次の切り替えに替わったら外す
     const release = holdWorkspaceSwitch('chat', event.detail?.workspaceId);
     void (async () => {
+      // 切り替えた先で開き直す会話は小さい一覧に入っていないことがある。全部を頼む
+      app.sessionList.widen({ refetch: false });
       await app.clientSessionList.refresh();
       if (mine !== workspaceSwitchRun) return;
       // 新しい会話を作っている・送っている（作成の約束）・分岐を移っている（state.busy）間は、startNew・select が何もせずに戻る。
