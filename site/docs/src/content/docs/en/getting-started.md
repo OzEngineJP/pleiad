@@ -40,6 +40,8 @@ How sign-in proceeds differs per agent:
 - OpenCode's free models work without signing in; sign in when you want to connect other providers.
 - When you are using Pleiad from a phone or another PC, sign in on the PC where Pleiad runs (the host).
 
+- On the desktop app too, if you are signed in to Pleiad Plus, you can pick Pleiad Agent from the default list of agents. When you sign out, it stays in the list but can't be selected (no restart needed). If the agent list is set by an environment variable (`PLEIAD_BACKENDS`), that list takes precedence.
+
 See [Agents](./agents/) for the list of agents Pleiad can connect to.
 
 ## Start your first conversation
@@ -75,6 +77,27 @@ The switch at the top of the sidebar picks one of two lists.
 
 - **Chats**: ordinary conversations only.
 - **Bots**: routines, bots (with their DM threads underneath), and channels. Ask a bot to do something from a DM or a channel in this list.
+
+Chats, threads, and bots you create while the sidebar list is filtered by host, working folder, agent, and so on inherit that filter. A new item never disappears from the list right after you create it. When you filter by several agents, the default agent is used if it is among them; otherwise the first one.
+
+## Organization workspaces and PCs
+
+A conversation in an organization workspace runs only on PCs connected to that organization (and the organization's cloud PCs). In the input's host list, a PC that isn't connected shows as an unavailable row, "Not connected to this workspace". Press "Connect" on the row to open Settings › "Hosts and devices" › "Connection to this PC" › "Workspaces this PC uses", with that organization's checkbox focused.
+
+- When no host is usable, the host chip reads "Choose a host" and shows "No usable host" with "Connect this PC". The button is not shown for organizations that don't allow personal PCs.
+- If the PC of an earlier conversation isn't connected to the organization, sending shows "This conversation's PC is not connected to <organization>". A conversation can't be moved to another host.
+- Right after launch or sign-in, Pleiad checks only after it has finished reading your Plus subscription, so the first message is no longer rejected with "This PC is not shared".
+
+On a cloud PC, Pleiad Agent is included among the automatic-delegation candidates (the list is never empty, so delegation works). The cost of judging how hard a task is, to choose where to delegate, is charged to the organization that owns the cloud PC. Automatic delegation on the desktop app is unchanged.
+
+## Edit or delete a post
+
+In channels and threads, use the menu on your own post ("⋯") to edit or delete it later.
+
+- **Edit**: change the text in the band above the input and press "Save". An edited post shows "(edited)"; hover to see when. Editing alone doesn't wake a bot — only a bot you newly `@`-mention in the edit is woken.
+- **Delete**: the post disappears immediately without a confirmation, and "Post deleted" with "Undo" shows for about 6 seconds. Press it in that time to restore the post. If there are posts after it, a "Deleted post" row remains. Deleting a root post keeps the thread's replies.
+- **What bots see**: a bot that read the post gets a mark that it was edited or deleted the next time something is delivered to it.
+- **Whose posts**: you can edit and delete your own posts. A bot's post can be deleted but not edited. In an organization channel, neither is offered until the post records who wrote it.
 
 ## Archive or delete a channel
 
