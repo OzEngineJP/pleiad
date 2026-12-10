@@ -11660,6 +11660,8 @@ async function prepareTurn(args, hooks, compactionRevision) {
     compactTrigger: hooks.compact ?? null,
     compactionRevision,
     userInitiated: !hooks.internal && !hooks.compact,
+    // Pleiad が人の代わりに送った定型文（Chrome を戻した続き・再開の文）のターン。人が打った本文として関連記憶の検索に使わない（bots/dispatch.mjs turnExtras）
+    notTyped: args.notTyped === true,
     // Pleiad が起こした内部のターン（子の完了の知らせなど）の入力。人の発言と違い stream.user に残らないので、
     // bot が使用量の上限で候補を替えたとき、同じ入力を次の候補の送信待ちへ移すために控える（bots/dispatch.mjs onTurnEnd）。
     // ledgerNotice = 委譲の台帳が配送を持っている（onAccepted がある）。promptAccepted が立つまでは、台帳が持ち主
@@ -13452,7 +13454,8 @@ async function continueAfterHandoff(sessionId, kind, messageId) {
   const prompt = t(`browserHandoff.continue.${kind === 'connected' ? 'connected' : 'resumed'}`, { lng });
   // 委譲の子では「Chrome を戻した続き」の名札にし、完了通知のきっかけにする（人の指示には数えない）
   const actor = await sessionLastActor(sessionId);
-  return outbox.accept(sessionId, messageId, { prompt, ...(agentTasks.isChild(sessionId) ? { byHandoff: true } : {}), ...actorArgs(actor) });
+  // notTyped = 人が打った本文ではない定型文（bot の記憶の「発言に関係する記憶」の検索に使わない）。履歴の名札には影響しない
+  return outbox.accept(sessionId, messageId, { prompt, notTyped: true, ...(agentTasks.isChild(sessionId) ? { byHandoff: true } : {}), ...actorArgs(actor) });
 }
 
 // 再開を受け付けている最中の会話（二度押し・別の端末からの再開で二重に送らない）。
@@ -13499,7 +13502,7 @@ async function resumeWritableSession(sessionId, { onSettled, actor = null } = {}
     // i18n-dynamic: resume.prompt.
     const prompt = t(`resume.prompt.${interrupted.reason}`, { lng });
     // 委譲の子では、完了通知のきっかけを「再開」にする
-    const item = await outbox.accept(sessionId, crypto.randomUUID(), { prompt, ...(agentTasks.isChild(sessionId) ? { byResume: true } : {}), ...(starter ?? {}) });
+    const item = await outbox.accept(sessionId, crypto.randomUUID(), { prompt, notTyped: true, ...(agentTasks.isChild(sessionId) ? { byResume: true } : {}), ...(starter ?? {}) });
     sent = [item.id];
     return { sent: 'text', count: 1 };
   } finally {

@@ -183,6 +183,7 @@ export default async function (t) {
     const third = createMemoryService({ dataDir, channels, now: tick });
     await third.start();
     t.ok('外した約束は次の起動でもう一度 archive にしない', (await third.get({ id: oldPromise.id })).tier === undefined && (await third.get({ id: botPromise.id })).tier === 'always');
+    third.stop();   // 使った時刻の記録で保存の DB を開くので、閉じてから一時フォルダーを消す
 
     // ---- archive は turnContext（核の写し・差分・関係する記憶）・search に出ない。list・get には出る
     const live = createMemoryService({ dataDir: path.join(root, 'deliver'), channels, now: tick });

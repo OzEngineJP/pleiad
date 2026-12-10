@@ -135,7 +135,8 @@ export default async function (t) {
     t.ok('エピソード要約はその bot のワークスペースを払い先にする', true);
 
     // 渡す場面の振り分け（sort）も、記憶を持つ bot のワークスペースごとに分ける。
-    // 夜の整理が write した記憶には既定の段が付くので、段なしの行は正本へ直接足す
+    // ここでは新しく足した行だけを数えるため、最初の夜の整理が見直した分の呼び出しは除く
+    calls.length = 0;
     await memory.store.add({ layer: OWL, text: '組織の進捗は一行ずつ伝える決まり', by: { kind: 'human' } });
     await memory.store.add({ layer: FOX, text: '個人の返事は結論を最初に書く決まり', by: { kind: 'human' } });
     await learner.learnNow();
@@ -1076,7 +1077,7 @@ async function sortUsesEachBotBackendAndSplitsByBackend(t) {
     const run = await learner.runNow();
     assert.equal(run.sorted, 4, '4 件すべて振り分けられる');
     const sortCalls = calls.filter((c) => c.kind === 'sort');
-    assert.equal(sortCalls.length, 3, '組織×Plus・組織×Claude・個人×Claude の 3 束に分かれる');
+    assert.equal(sortCalls.length, 4, '組織×Plus・組織×Claude・個人の bot ごとの Claude の 4 束に分かれる');
 
     const plusSorts = sortCalls.filter((c) => c.backend?.id === 'pleiad-agent');
     const claudeSorts = sortCalls.filter((c) => c.backend?.id === 'claude');
@@ -1086,15 +1087,17 @@ async function sortUsesEachBotBackendAndSplitsByBackend(t) {
     assert.ok(plusBodies.includes('組織の Plus 向け記憶'), 'Plus の束に OWL の記憶が入る');
     assert.ok(!plusBodies.includes('個人の') && !plusBodies.includes('組織の Claude'), 'Plus の束に他接続先の記憶を混ぜない');
 
-    assert.equal(claudeSorts.length, 2, 'Claude 側は組織の束と個人の束の 2 回');
+    assert.equal(claudeSorts.length, 3, 'Claude 側は組織の束と個人の bot ごとの束の 3 回');
     const orgClaude = claudeSorts.find((c) => c.billing?.tenantId === W_ORG);
-    const personalClaude = claudeSorts.find((c) => c.billing && c.billing.tenantId === null);
+    const personalClaude = claudeSorts.filter((c) => c.billing && c.billing.tenantId === null);
     assert.ok(orgClaude, '組織の Claude bot は Claude で呼ばれる');
     assert.ok(sortItemsOf(orgClaude.prompt).every((i) => i.body.includes('組織の Claude')));
-    assert.ok(personalClaude, '個人の bot は Claude で呼ばれ、先頭 bot の Plus に引きずられない');
-    const personalBodies = sortItemsOf(personalClaude.prompt).map((i) => i.body).join('\n');
-    assert.ok(personalBodies.includes('個人の Claude 明示記憶') && personalBodies.includes('個人の既定接続先記憶'),
-      '同じ個人×Claude（明示と既定）はまとめて Claude で呼ばれる');
+    assert.equal(personalClaude.length, 2, '個人の 2 つの bot は、同じ払い先と接続先でも持ち主ごとに分ける');
+    const personalBodies = personalClaude.map((c) => sortItemsOf(c.prompt).map((i) => i.body).join('\n'));
+    assert.ok(personalBodies.some((body) => body.includes('個人の Claude 明示記憶')) && personalBodies.some((body) => body.includes('個人の既定接続先記憶')),
+      '個人の明示と既定はどちらも Claude で呼ばれる');
+    assert.ok(personalBodies.every((body) => !(body.includes('個人の Claude 明示記憶') && body.includes('個人の既定接続先記憶'))),
+      '別の bot の記憶を同じ束へ混ぜない');
   });
   t.ok('振り分けは記憶を持つ bot の接続先で呼び、払い先と接続先ごとに分ける', true);
 }
@@ -1202,8 +1205,9 @@ async function refusalKeyDistinguishesBackends(t) {
     plusFails = false;
     offset = 16 * DAY;
     await memory.store.add({ layer: OWL, text: 'Plus 担当の回復後の記憶', by: { kind: 'human' } });
+    const plusSortsBefore = calls.filter((c) => c.kind === 'sort' && c.backend?.id === 'pleiad-agent').length;
     await learner.runNow();
-    assert.equal(calls.filter((c) => c.kind === 'sort' && c.backend?.id === 'pleiad-agent').length, 1, '回復後は Plus の振り分けが通る');
+    assert.equal(calls.filter((c) => c.kind === 'sort' && c.backend?.id === 'pleiad-agent').length, plusSortsBefore + 1, '回復後は Plus の振り分けが通る');
     assert.equal((await learner.status()).billingSkipped, null, 'Plus 側が通ったら billingSkipped を消す');
   });
   t.ok('断りの鍵は払い先と接続先を区別し、別接続先の振り分けを止めず Plus の飛ばし記録も消さない', true);

@@ -141,6 +141,9 @@ export const QUIET_REACTIONS = 20;
 export const REACTION_WAKE_WINDOW_MS = 60_000;
 /** チャンネルの「ここでの決まり」を bot へ渡す長さの上限（字）。保存の上限（LIMITS.memo = 4000）より短く、超えたぶんは channels.get で読ませる */
 const MEMO_PROMPT_CHARS = 2000;
+const TYPED_TEXT_EDGE = 1000;   // 人が会話の画面から打った本文を関連記憶の検索へ渡すとき、先頭と末尾からそれぞれ取る字数
+/** 長い文章は先頭と末尾だけ（先頭が長いログで、質問が末尾にある文章でも、末尾の語が検索に届く） */
+const headAndTail = (text, edge) => { const chars = [...String(text)]; return chars.length <= edge * 2 ? chars.join('') : `${chars.slice(0, edge).join('')}\n${chars.slice(-edge).join('')}`; };
 const PRESENT_MAX = 8;
 const PRESENT_BYTES = 1_000_000;
 // バックエンドが入力を受け取ったあとにしか出せない出来事（core/server.mjs の ANSWER_EVENTS と同じ）。最初のものが「渡った」の目印
@@ -389,7 +392,9 @@ ${text}`;
     const addressed = triggers.some((p) => !heardIds.has(p.id));
     const suggestionRequest = nextActionRequest(items, posts, channel, sb?.botId);
     const attachments = triggers.flatMap((p) => Array.isArray(p.attachments) ? p.attachments.map((a) => ({ ...a })) : []);
-    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'), triggers, attachments, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
+    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'),
+      // 人が書いた投稿の本文だけ（関係する記憶を引く手掛かり。bot の発言・心拍の理由は含めない）
+      humanText: triggers.filter((p) => p.author?.kind === 'human').map((p) => p.text ?? '').join('\n'), triggers, attachments, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
   }
 
   // ------------------------------------------------------------ 起こす
@@ -1407,7 +1412,7 @@ ${text}`;
     if (!release) { deferForUpdate(sessionId, seen); return; }
     try {
       await inbox.mark(ids, 'delivering');
-      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, cursor: built.cursor, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
+      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
       // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける
@@ -1704,7 +1709,12 @@ ${text}`;
         // 作業場所は会話の cwd（このターンの cwd。無ければ保存済みの会話の cwd）。無い会話は「この作業場所で」の記憶を受けない
         let cwd = turn.info?.cwd ?? null;
         if (!cwd) { try { cwd = (await host.store.get(sessionId))?.cwd ?? null; } catch { /* 読めなければ作業場所なし */ } }
-        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale });
+        // 人の発言（チャンネルの人の投稿。会話の画面から人が書いたターンは、その本文）に関係する記憶を 3 件まで足す
+        // チャンネルの配送（pre）があればその人の投稿。無ければ、人が会話の画面から書いたターンの本文（Pleiad の内部のターン・代理送信・
+        // Pleiad が人の代わりに送る定型文（Chrome を戻した続き・再開。notTyped）は空）。長い本文は先頭と末尾を渡す（末尾の質問に出る語を落とさない）
+        const typed = turn.userInitiated !== false && !turn.notTyped ? turn.stream?.user : null;
+        const typedText = !pre && typed && !typed.sentBy && !typed.sentByHandoff && !typed.sentByResume && typeof typed.text === 'string' ? headAndTail(typed.text, TYPED_TEXT_EDGE) : '';
+        const tail = await memory.turnContext({ bot, session: sb, sessionId, channelId, cwd, locale: turn.agentLocale, text: pre ? pre.humanText ?? '' : typedText });
         rec.tail = tail;
         notes = tail.notes ?? [];
       } catch (e) { log('could not build the turn tail:', errText(e)); }
