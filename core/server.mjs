@@ -66,10 +66,10 @@ import path from "node:path";
 import { writeAtomic } from './atomic-file.mjs';
 import os from "node:os";
 import { readLocalFile } from "./local-files.mjs";
-import { createStaticBundle } from './static-bundle.mjs';
+import { createStaticBundle, staticFilePath, versionStaticDocument, writeStaticFile } from './static-bundle.mjs';
 import { omitFromBundle } from './static-bundle-omit.mjs';
 import { publishedWebFile } from './published-web.mjs';
-import { BUNDLE_PATH } from './remote/static-bundle.mjs';
+import { BUNDLE_PATH, STATIC_FILES_HEADER, STATIC_FILES_PREFIX, isStaticDocument } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
   browserCommandTarget, browserHttpResource, browserAccess,
   STATUS_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
@@ -3367,12 +3367,22 @@ const MIME = {
   ".json": "application/json; charset=utf-8",
 };
 
+// 配布物のビルドは固定。開発中はプロセスごとの URL とし、編集したファイルを次の GET で読み直す。
+const staticBuild = BUILD && !process.env.PLEIAD_WEB_DIR ? BUILD : null;
+const staticRevision = staticBuild ?? crypto.randomBytes(12).toString('hex');
+const staticCacheControl = staticBuild ? 'private, max-age=31536000, immutable' : 'no-store';
+
 /** 配る index.html に版を書き込む。web/client.mjs が ready の版と比べ、違えば 1 回だけ読み直す（docs/specs/desktop.md） */
-async function stampBuild(body) {
+async function stampBuild(body, withPreloads = false) {
   const styles = await fs.readFile(path.join(WEB, 'generated', 'styles.links'), 'utf8');
+  const preloads = withPreloads ? await fs.readFile(path.join(WEB, 'generated', 'startup.links'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  }) : '';
   return Buffer.from(String(body)
     .replace('<meta name="pleiad-build" content="">', `<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ''}">`)
-    .replace('<!-- pleiad-react-styles -->', () => styles));
+    .replace('<!-- pleiad-react-styles -->', () => styles)
+    .replace('</head>', () => preloads ? preloads + '\n</head>' : '</head>'));
 }
 const staticBundle = createStaticBundle({
   webDir: WEB, mime: MIME, include: publishedWebFile,
@@ -3779,7 +3789,7 @@ handleRequest = async (req, res) => {
     res.writeHead(204, { "cache-control": "no-store" });
     return res.end();
   }
-  // 画面の殻の束（端末のプロキシが版ごとに保存して自分で配る。docs/specs/remote-relay.md）
+  // 画面の殻の束（古い端末とブラウザーの中継が版ごとに保存して自分で配る。新しい端末は /_static/ で 1 本ずつ取る。docs/specs/remote-relay.md）
   if (url.pathname === BUNDLE_PATH) return staticBundle.handle(req, res, url);
   // WS の外で渡す大きい返事（core/bulk-replies.mjs）。トークンの認証は上で済んでいる
   if (await bulkReplies.handle(req, res, url, browserPartition(browserScope))) return;
@@ -3793,7 +3803,12 @@ handleRequest = async (req, res) => {
     return res.end(req.method === 'HEAD' ? undefined : body);
   }
 
-  const name = url.pathname === "/" ? "/index.html" : url.pathname;
+  const versionedStatic = !browserScope && url.pathname.startsWith(STATIC_FILES_PREFIX);
+  const documentWithVersion = !browserScope && isStaticDocument(url.pathname) && req.headers[STATIC_FILES_HEADER] === '1';
+  const name = versionedStatic ? staticFilePath(url.pathname, staticRevision) : url.pathname === "/" ? "/index.html" : url.pathname;
+  if (versionedStatic && (!name || name.endsWith('.html'))) {
+    return sendStatus(req, res, 404, 'not found');
+  }
   try {
     if (url.pathname === "/local-file" || url.pathname === '/file-preview') {
       const sessions = await store.getAll();
@@ -3917,32 +3932,37 @@ handleRequest = async (req, res) => {
     }
     // PDF.js is loaded only when a PDF is opened. Expose its browser assets,
     // not arbitrary files from node_modules. Cookies protect these too.
-    const pdfAsset = /^\/vendor\/pdfjs\/(build\/(?:pdf|pdf.worker)\.mjs|(?:cmaps|standard_fonts|wasm)\/[a-zA-Z0-9_.-]+)$/.exec(url.pathname);
+    const pdfAsset = /^\/vendor\/pdfjs\/(build\/(?:pdf|pdf.worker)\.mjs|(?:cmaps|standard_fonts|wasm)\/[a-zA-Z0-9_.-]+)$/.exec(name);
     if (pdfAsset) {
       const packageRoot = path.dirname(fileURLToPath(import.meta.resolve('pdfjs-dist/package.json')));
       const body = await fs.readFile(path.join(packageRoot, pdfAsset[1]));
-      res.writeHead(200, { 'content-type':pdfAsset[1].endsWith('.mjs') ? 'text/javascript; charset=utf-8' : pdfAsset[1].endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream', 'x-content-type-options':'nosniff' });
+      const type = pdfAsset[1].endsWith('.mjs') ? MIME['.mjs'] : pdfAsset[1].endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream';
+      if (versionedStatic) return await writeStaticFile(req, res, body, type, staticCacheControl);
+      res.writeHead(200, { 'content-type': type, 'x-content-type-options':'nosniff' });
       return res.end(body);
     }
     // i18next は依存の無い 1 ファイルの ESM。画面は import map の "i18next" でここを読む（web/index.html）
-    if (url.pathname === '/vendor/i18next.mjs') {
+    if (name === '/vendor/i18next.mjs') {
       const body = await fs.readFile(fileURLToPath(import.meta.resolve('i18next')));
+      if (versionedStatic) return await writeStaticFile(req, res, body, MIME['.mjs'], staticCacheControl);
       res.writeHead(200, { 'content-type':'text/javascript; charset=utf-8', 'x-content-type-options':'nosniff' });
       return res.end(body);
     }
     const rel = path.normalize(name).split(path.sep).filter(Boolean).join(path.sep);
     const file = path.join(WEB, rel);
     if (!file.startsWith(WEB + path.sep) || !publishedWebFile(rel.split(path.sep).join('/'))) throw new Error("outside published web/");
+    const type = MIME[path.extname(file)];
+    if (versionedStatic && !type) return sendStatus(req, res, 404, 'not found');
     let body = await fs.readFile(file);
     // 画面を配った版（stampBuild）
-    if (rel === 'index.html') body = await stampBuild(body);
-    const headers = { "content-type": MIME[path.extname(file)] ?? "application/octet-stream" };
+    if (rel === 'index.html') body = await stampBuild(body, documentWithVersion);
     if (tokenOk(viaQuery)) {
       // HttpOnly なので JS からは読めない。SameSite=Strict で他サイトからは送られない
-      headers["set-cookie"] =
-        `${COOKIE_NAME}=${encodeURIComponent(viaQuery)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`;
+      res.setHeader("set-cookie", `${COOKIE_NAME}=${encodeURIComponent(viaQuery)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`);
     }
-    res.writeHead(200, headers);
+    if (documentWithVersion) return await writeStaticFile(req, res, versionStaticDocument(body, staticRevision), type, 'no-store');
+    if (versionedStatic) return await writeStaticFile(req, res, body, type, staticCacheControl);
+    res.writeHead(200, { "content-type": type ?? "application/octet-stream" });
     res.end(body);
   } catch {
     res.writeHead(404).end("not found");
