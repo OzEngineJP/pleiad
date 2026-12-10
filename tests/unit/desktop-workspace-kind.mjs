@@ -106,6 +106,11 @@ export default async function (t) {
 
     // ---- 組織を選んでいる間: 作った会話にその所が付き、一覧と検索はその所の会話だけ
     const teamConv = (await client.cmd('newSession', { backend: 'fake', cwd: dir })).sessionId;
+    // 組織の会話は、その組織につないだホストでだけ送れる（Plus の台帳の共有先で決まる）
+    let ownHost = null;
+    await until(() => (ownHost = Object.values(plus.state.hosts).find(host => host.uid === ACCOUNT.uid) ?? null), 10_000);
+    if (!ownHost) throw new Error('この PC が Plus に登録されない');
+    ownHost.workspaces = [{ tenantId: TEAM, kind: 'organization', shared: true }];
     await turn(teamConv, `echo:${WORD} team`);
     const teamList = await listed();
     t.ok('組織の所で作った会話は、その所の一覧に並ぶ（個人の会話は並べない）', teamList.includes(teamConv) && !teamList.includes(personalConv), teamList.join());

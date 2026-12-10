@@ -57,6 +57,7 @@ export const HUMAN_ONLY = Object.freeze({
 export const HOST_ONLY_COMMANDS = new Set([
   'setRemoteSettings', 'remotePairingStart', 'remotePairingCancel', 'remotePairingApprove', 'remotePairingDeny', 'plusHostRebind',
   'plusBillingRefresh', 'plusSettingsLink', 'plusLogin', 'plusLoginCancel', 'plusLogout', 'chatGptConnection', 'remotePlusRequestsResume', 'remotePcWorkspaces',
+  'workspaceHosts',
 ]);
 export const HUMAN_ONLY_COMMANDS = new Set(Object.values(HUMAN_ONLY).flatMap((x) => x.commands));
 export const HUMAN_ONLY_SETTINGS = new Set(Object.values(HUMAN_ONLY).flatMap((x) => x.settings));

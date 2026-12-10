@@ -1547,6 +1547,10 @@ const SUITES = [
   './unit/channels-thread-context.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs
   './unit/bot-page-model.mjs',
+  // 組織につないでいない PC を使わせない・サイドバーの絞り込みを作る物の初期値に引き継ぐ（承認済み 2026-12-11）
+  './unit/org-host-filter.mjs',
+  // 組織の会話の関所が新しい共有先の確かめを使い回す・中継越しの端末の新しい会話は選んでいる所に作る
+  './unit/org-host-gate.mjs',
   // 作業場所の判定（web/work-place.mjs）: 中か外かのパス比較（Windows・UNC・`..`）・理由・core の pickCwd と web の「各 bot の動く場所」が同じ答え・既定のモードの選び方が core と同じ
   './unit/work-place.mjs',
   // 流れの入力欄の「/」候補（web/channels/feed-skills.mjs）: 宛先の bot（@ か呼べるメンバー）・動く場所ごとの取得と名前でのまとめ・見出しと行頭の顔・印の安定

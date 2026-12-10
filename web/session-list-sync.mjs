@@ -7,6 +7,7 @@ import { createRemoteSessionLists } from './remote-session-lists.mjs';
 import { childRoute } from './child-route.mjs';
 import { desktopHost } from './link-open.mjs';
 import { workspaceSwitchDetail } from './workspace-switch.mjs';
+import { creationDefaults } from './new-item-defaults.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
 
@@ -306,7 +307,7 @@ export function mountSessionSidebar(ports) {
       const thread = threadOfRow(id);
       if (thread) return ports.nativeNavigation.open(thread);
       ports.channelsUi.setTab('chats');
-      return id == null ? ports.startNew(state.draft) : ports.openFromSearch(id, jump, hostId);
+      return id == null ? ports.startNew({ ...state.draft, lazy: Boolean(ports.deferDraft?.()) }) : ports.openFromSearch(id, jump, hostId);
     },
     onNavigate: address => ports.nativeNavigation.open(address),
     // ほかのホストのチャンネルは住所（URL）に載らないので hostId を添えて native の道へ（U-4-3）
@@ -318,7 +319,14 @@ export function mountSessionSidebar(ports) {
     // 本文まで探す。画面は新しい WS コマンドを足さず、操作の一覧の sessions.search を汎用の invoke で呼ぶ（core/ops/sessions.mjs）
     onSearch: sidebarActions.search,
     // 新しいチャットは会話の面で始める（Channels の面を見ていたら戻す）
-    onNew: (o) => { ports.channelsUi.setTab('chats'); return ports.startNew(o); },
+    // 絞り込み（ホスト・作業ディレクトリ・エージェント・状態）を初期値に引き継ぐ（web/new-item-defaults.mjs）。見出しの ＋ は状態を上書きする
+    onNew: (o = {}) => {
+      ports.channelsUi.setTab('chats');
+      const preset = creationDefaults({ ...side.filter, host: side.filteredHost },
+        { defaultHost: ports.defaultHost?.() ?? 'local', defaultBackend: ports.defaultBackend?.() ?? null, blockedHost: ports.blockedHost }, 'chat');
+      // 組織では欄を開くだけにし、会話は最初の送信で作る（web/composer/main-controls.mjs の deferDraft）
+      return ports.startNew({ ...preset, status: preset.status ?? null, lazy: Boolean(ports.deferDraft?.()), ...o });
+    },
     onSetStatus: (id, status) => setSessionSidebarRowStatus(id, status, {
       state, keep: status => side.keep(status), renderSessions, setThreadStatusOf, setStatusOf: ports.setStatusOf,
     }),
@@ -336,7 +344,7 @@ export function mountSessionSidebar(ports) {
     onSettings: () => ports.openSettings(),
     // 一覧の終わりまで来た（Pleiad の外で作った古い会話を読み足す）
     onMoreExternal: () => ports.loadMoreExternal?.(),
-    cwdNow: () => state.cwd,
+    defaultHost: ports.defaultHost,
     visible: () => !document.body.classList.contains("settings") && (ports.narrowView.matches ? ports.drawerOpen() : !document.documentElement.classList.contains("side-closed")),
   });
 

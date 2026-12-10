@@ -188,6 +188,8 @@ export function createChatDelivery(ports) {
       if (ports.shellComposer.active) return ports.runShellFromComposer();
       if (ports.shellComposer.blocked) return ports.shellComposer.flash();
       if (ports.composerWait.held) { ports.composerWait.point(); return; }
+      // 組織につないだホストが無い・この会話の PC がつないでいない: 送らず、入力欄の上の案内へ焦点を移す
+      if (ports.placeHold?.()) return;
       const upBlock = ports.uploadBlockReason();
       if (upBlock) { ports.notify(upBlock); ports.flashAttachEntry(); return; }
     }

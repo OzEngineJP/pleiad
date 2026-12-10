@@ -76,6 +76,11 @@ export default async function (t) {
     // 状態だけ付いた（返信の無い）根も、状態を持つのでスレッドとして出る
     await service.setThreadStatus({ channelId: a, threadId: roots[6], status: 'あとで' }, HUMAN);
     t.ok('状態を持つ根は返信が無くても索引に出る', (await service.threadIndex({ channelId: a, all: true })).threads.some((x) => x.threadId === roots[6] && x.status === 'あとで' && x.count === 0));
+    // 人がスレッドを始める投稿に状態を付けられる（脇の状態の絞り込みを引き継ぐ）。返信・bot の投稿には付けられない
+    const started = (await service.post({ channelId: b, text: '状態つきの根', status: '作業中' }, HUMAN)).id;
+    t.ok('人がスレッドを始める投稿の status は、そのスレッドの状態になる', (await service.threadIndex({ channelId: b, all: true })).threads.some((x) => x.threadId === started && x.status === '作業中'));
+    t.ok('返信・bot の投稿の status は断る', await codeOf(() => service.post({ channelId: b, threadId: started, text: 'x', status: '作業中' }, HUMAN)) === 'INVALID'
+      && await codeOf(() => service.post({ channelId: b, text: 'x', status: '作業中' }, BOT)) === 'INVALID');
 
     // ---- 題（根の投稿は変えない）
     const titled = await service.setThreadTitle({ channelId: a, threadId: roots[3], title: '  依存の  更新 ' }, HUMAN);
