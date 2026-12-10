@@ -144,7 +144,7 @@ export function createMemoryList(host, { lookup, openSource }) {
       field.hidden = use !== 'scene' && use !== 'dated';
       field.type = use === 'dated' ? 'date' : 'text';
       field.placeholder = use === 'scene' ? t('channels:memory.workspacePlaceholder') : '';
-      field.setAttribute('aria-label', t(use === 'dated' ? 'channels:memory.expiresLabel' : 'channels:memory.workspaceLabel'));
+      field.setAttribute('aria-label', use === 'dated' ? t('channels:memory.expiresLabel') : t('channels:memory.workspaceLabel'));
       field.value = use === 'dated' ? S.draftExp : use === 'scene' ? S.draftWs : '';
     };
     select.addEventListener('change', () => { S.draftUse = select.value; sync(); });
@@ -233,9 +233,9 @@ export function createMemoryList(host, { lookup, openSource }) {
       row ??= focused.closest('.mem-record')?.closest('.mem')?.dataset.id;
     }
     const state = S.own;
-    results.hidden = !query;
-    if (state.entries == null || state.error) {
-      results.hidden = true;
+    const unavailable = state.entries == null || state.error;
+    results.hidden = unavailable || !query;
+    if (unavailable) {
       core.replaceChildren(el('div', 'mem-empty', state.error || t('channels:memory.loading')));
       return;
     }
