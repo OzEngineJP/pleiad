@@ -500,7 +500,10 @@ export function createClientWorkSupport(dependencies) {
     dependencies.refreshTaskChromeWindows();
     renderBackground();
     bg.press = null;
-    if (scope) dependencies.watchSessions([...scope.sessions()]);
+    // 閉じている間に始まって終わった子孫の委譲も一覧に出すため、見えている会話（今の会話か、範囲の会話）の委譲の木だけを読み直す。
+    // 中身（発言）は読まない。木は会話ごとに覚えていて、配信・つなぎ直しで古くなった会話の分だけが実際に取りに行く
+    if (scope) dependencies.watchSessions([...scope.sessions()], { force: true });
+    else void dependencies.loadTaskCards(dependencies.state.current);
     if (typeof key !== 'string') dependencies.$('workList').scrollTop = 0;
     else dependencies.$('workList').querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
   }

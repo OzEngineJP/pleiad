@@ -291,7 +291,7 @@ export default async function (t) {
       worktree: async () => ({ worktree: { path: 'C:/r', head: 'abc1234', committed: { files: [], total: { files: 0, add: 0, del: 0 } }, uncommitted: { files: [], total: { files: 0, add: 0, del: 0 } }, ...secret } }) },
     sessionWork: { backgroundTasks: async () => [{ id: 't', kind: 'shell', label: 'l', ...secret }], background: async () => ({ task: { id: 't', status: 'running', output: 'o', ...secret } }),
       subagents: async () => [{ agentId: 'a', origin: 'o', status: null, ...secret }],
-      subagentMetadata: async () => [{ agentId: 'a', ...secret }], findSubagent: async () => ({ agentId: null }),
+      subagentPage: async () => ({ total: 1, children: [{ agentId: 'a', origin: null, description: null, status: null, ...secret }] }), findSubagent: async () => ({ agentId: null }),
       readSubagent: async () => ({ agentId: 'a', sessionId: 's1', origin: null, prompt: 'p', messages: [{ role: 'user', text: 'x', at: null, ...secret }] }) },
     files: { listDirs: async () => ({ path: 'C:/', parent: null, dirs: ['a'], files: [], truncated: false, roots: [], ...secret }) },
     remote: { status: async () => ({ enabled: false, connection: { ...secret }, devices: [], ...secret }) },

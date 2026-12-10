@@ -10,7 +10,7 @@
 //   stopBackground は write（裏の処理を 1 本止めるだけ。会話もターンも消えない）。他の会話のものも止められるので、読み取りの会話からは断る（sessions.abort と同じ）。
 //   setGrouped は write（一覧の見え方だけ）。
 import { z } from 'zod';
-import { CHILD_LIST_PAGE } from '../../web/background-model.mjs';
+import { CHILD_LIST_PAGE, CHILD_ROWS_PER_PARENT } from '../../web/background-model.mjs';
 import { agentT, t } from '../i18n.mjs';
 import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
 import { defineOp, OpError } from './registry.mjs';
@@ -172,12 +172,18 @@ export const sessionWorkOps = [
     risk: 'read',
     scope: 'session',
     input: z.object({ sessionIds: z.array(z.string().min(1).max(200)).max(CHILD_LIST_PAGE).describe(D('subagentPage', 'sessionIds')) }),
-    output: z.object({ parents: z.array(z.object({ sessionId: z.string(), children: z.array(z.object({ agentId: z.string() })) })) }),
+    output: z.object({ parents: z.array(z.object({ sessionId: z.string(), total: z.number(), children: z.array(z.object({
+      agentId: z.string(), origin: z.string().nullable(), description: z.string().nullable(),
+      status: z.string().nullable(), startedAt: z.unknown(), endedAt: z.unknown(),
+    })) })) }),
     surfaces: { ui: true, mcp: false, cli: false },
+    // 読むのは、親 CHILD_LIST_PAGE 件 × 子 CHILD_ROWS_PER_PARENT 件の行の見出し・状態・origin まで（本文は読まない）
     handler: async (ctx, { sessionIds }) => ({
-      parents: await Promise.all([...new Set(sessionIds)].map(async id => ({
-        sessionId: id, children: (await ctx.sessionWork.subagentMetadata(id)).map(({ agentId }) => ({ agentId })),
-      }))),
+      parents: await Promise.all([...new Set(sessionIds)].map(async id => {
+        const { total, children } = await ctx.sessionWork.subagentPage(id, CHILD_ROWS_PER_PARENT);
+        return { sessionId: id, total, children: children.map(({ agentId, origin, description, status, startedAt, endedAt }) => ({
+          agentId, origin: origin ?? null, description: description ?? null, status: status ?? null, startedAt: startedAt ?? null, endedAt: endedAt ?? null })) };
+      })),
     }),
   }),
 

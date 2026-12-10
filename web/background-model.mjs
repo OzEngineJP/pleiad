@@ -137,10 +137,16 @@ const timeValue = value => new Date(value ?? 0).getTime() || 0;
 
 /** The most parents the work list asks about in one request (one page of rows). */
 export const CHILD_LIST_PAGE = 10;
+/**
+ * The most native children read per parent on that page. Their rows are drawn under the parent
+ * (never folded), so each one is on screen and its heading, status and origin may be read.
+ */
+export const CHILD_ROWS_PER_PARENT = 20;
 
 /**
  * Reads the archived native children of finished local delegations while the dialog is open.
- * subagentPages asks once per page for the IDs only. subagents is the older per-parent read.
+ * subagentPages asks once per page for the row fields of the first CHILD_ROWS_PER_PARENT children
+ * (heading, status, origin; never their messages). subagents is the older per-parent read.
  * @param {{ subagents?: (sessionId: string, limit: number) => any, subagentPages?: (sessionIds: string[]) => any,
  *   changed: () => void, now?: () => number, scheduleFrame?: ((fn: () => void) => void) | null }} options
  */

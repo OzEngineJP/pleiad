@@ -145,9 +145,13 @@ export default async function(t) {
   paged.update(pageTasks);
   for (let i = 0; i < 8; i++) await Promise.resolve();
   t.ok('ページ単位: 返事を待つ間は次の要求を重ねない', pages.length === 1);
-  pageAnswers[0]({ parents: pageTasks.slice(0, CHILD_LIST_PAGE).map(x => ({ sessionId: x.sessionId, children: [{ agentId: `n-${x.sessionId}` }] })) });
+  pageAnswers[0]({ parents: pageTasks.slice(0, CHILD_LIST_PAGE).map(x => ({ sessionId: x.sessionId, total: 1,
+    children: [{ agentId: `n-${x.sessionId}`, origin: `tool-${x.sessionId}`, description: `heading ${x.sessionId}`, status: 'completed' }] })) });
   for (let i = 0; i < 8; i++) await Promise.resolve();
   t.ok('ページ単位: 返事の子は親ごとに行になる', paged.rows('p0', []).map(x => x.id).join() === 'n-p0');
+  t.ok('ページ単位: 行の見出しは id ではなく返事の見出し', paged.rows('p0', [])[0].description === 'heading p0');
+  t.ok('ページ単位: origin が付くので、走っていたときの見出しで上書きできる',
+    paged.rows('p0', [{ sessionId: 'p0', origin: 'tool-p0', description: 'live heading' }])[0].description === 'live heading');
   paged.update(pageTasks);
   for (let i = 0; i < 8; i++) await Promise.resolve();
   t.ok('ページ単位: 読み終えた親は読み直さず、残りだけ問い合わせる', pages.length === 2 && pages[1].join() === `p${CHILD_LIST_PAGE},p${CHILD_LIST_PAGE + 1}`);
