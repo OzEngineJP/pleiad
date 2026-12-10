@@ -235,7 +235,8 @@ export default async function (t) {
     });
     ct = await open({ port: term.port, token: term.token });
     const toolResult = r => { const e = r.events.findLast(x => x.type === 'tool.result'); return { isError: Boolean(e?.isError), text: e?.text ?? '', json: (() => { try { return JSON.parse(e?.text); } catch { return null; } })() }; };
-    let sid = null;
+    // 依頼元は Pleiad が持つ会話（記録がある。払う先を記録から決める）
+    let sid = (await ct.cmd('newSession', { backend: 'fake', cwd: ROOT })).sessionId ?? null;
     const delegate = async () => {
       const r = await ct.runTurn({ ...(sid ? { sessionId: sid } : { backend: 'fake', cwd: ROOT }),
         prompt: prompt('pleiad_delegate', { host: 'plus-desk', kind: 'mechanical', backend: 'fake', task: 'echo:VIA_PLUS', title: 'Plus 経由で任せる' }) }, { ms: 60_000 });
@@ -251,6 +252,8 @@ export default async function (t) {
     const call = invoked.find(c => c.op === 'delegate');
     t.ok('ホストの口に、その端末から delegate の依頼が届く（依頼文と依頼元の会話）',
       call?.deviceId === deviceId && call.args.task === 'echo:VIA_PLUS' && call.requester?.sessionId === sid, JSON.stringify(call ?? null).slice(0, 200));
+    t.ok('依頼元の会話の払う先（個人の会話は workspaceId: null）が依頼に載る',
+      JSON.stringify(call?.requester?.billing) === '{"workspaceId":null}', JSON.stringify(call?.requester ?? null).slice(0, 300));
 
     // ---- 読む操作 remote.status（画面の remoteStatus と同じ）に、端末の側の AI の線の状態がホストごとに載る
     const rs = await ct.cmd('remoteStatus');

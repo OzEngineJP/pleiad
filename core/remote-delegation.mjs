@@ -144,12 +144,15 @@ class DelegationError extends Error {
  * @param deps.deliverNotice async (ownerSessionId, build(lng) => 文) => 'ok' | 'requeue' | 'error'。依頼元の会話へ内部のターンで知らせる（無音の通知と同じ道）
  * @param deps.now           () => ms。時計（試験で偽物にする）
  * @param deps.childHostsOf  async (依頼元の会話) => hostId の配列 | null。「子にも許可」のホスト（孫の委譲は根の会話の一覧）。null は一覧の制限なし。既定は制限なし
- * @param deps.offlineMinutes        ホストがこの分数オフラインのままなら、走っている子のある依頼元へ知らせる（0 で知らせない）
+ * @param deps.billingOf     async (依頼元の会話) => { workspaceId: string|null } | { unavailable: true } | null。依頼元の会話の AI の料金の払い先
+ *                           （ホストの難しさの判定と、ホストに作る子の会話の作業場所に使う）。null は送らない（古い端末と同じ = ホストは個人に付ける）。
+ *                           読めない（例外）ときは unavailable を送る（個人へ寄せない）
+ * @param deps.offlineMinutes       ホストがこの分数オフラインのままなら、走っている子のある依頼元へ知らせる（0 で知らせない）
  * @param deps.offlineRepeatMinutes  同じオフラインが続くとき、最初の通知からこの分数あけて、もう 1 回だけ知らせる
  * @param deps.syncWaitMs            つながり直した後、追いつきの答え（synced）を待つ上限
  */
 export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async () => '', cards = null, changed = () => {}, locale = () => 'en', log = () => {},
-  deliverNotice = async () => 'ok', now = Date.now, childHostsOf = async () => null,
+  deliverNotice = async () => 'ok', now = Date.now, childHostsOf = async () => null, billingOf = async () => null,
   offlineMinutes = Number(process.env.PLEIAD_OFFLINE_MINUTES ?? 10), offlineRepeatMinutes = Number(process.env.PLEIAD_OFFLINE_REPEAT_MINUTES ?? 60),
   syncWaitMs = 20_000 }) {
   const open = new Map();         // `${hostId}:${relayId}` → { cardId, hostId, relayId, taskId, receipt }
@@ -221,11 +224,14 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
    */
   async function requesterOf(owner, turn, lng, childHosts = undefined, hostName = '') {
     const hosts = childHosts === undefined ? await readChildHosts(owner, lng, hostName) : childHosts;
+    // 料金の払い先。古いホストは知らない項目を捨てる（= 従来どおり個人に付く）。読めなければ個人と言わず unavailable を送る
+    const billing = await billingOf(owner).catch(() => ({ unavailable: true }));
     return {
       sessionId: owner, title: (await titleOf(owner).catch(() => '')) || '', locale: lng,
       backend: turn?.backend?.id ?? '', mode: modePosition(turn?.backend?.modes?.()[turn?.info?.mode]),
       // 一覧の制限がある会話だけ載せる（無ければ載せない = 古いホストと同じ形）
       ...(Array.isArray(hosts) ? { childHosts: hosts } : {}),
+      ...(billing ? { billing } : {}),
     };
   }
 
