@@ -45,7 +45,8 @@ try {
     listBackends: () => [fake],
     resolveModel: async () => '', resolveEffort: async () => '',
     // 内部呼出し（Issue #180）: 会話を作らない。fake の internalTurn が台本の返事を返す
-    internalCall: async ({ kind, prompt }) => { calls++; kinds.push(kind); return { ...(await fake.internalTurn({ prompt })), callId: `call-${calls}` }; },
+    // 夜の最後の見直し（kind = sort）は、ラベルの無い新しい記憶があれば呼ばれる。ここでは何も付けない空の答えを返し、記憶の書き込みの数え方には入れない
+    internalCall: async ({ kind, prompt }) => { if (kind === 'sort') return { text: '{"items":[]}', callId: 'sort-call' }; calls++; kinds.push(kind); return { ...(await fake.internalTurn({ prompt })), callId: `call-${calls}` }; },
   };
   // 前の版が残した学習の隠れた会話。新経路はもう消さない（一覧・検索から外すだけ。Issue #180）
   const oldLearners = Array.from({ length: 25 }, (_, i) => `old-learner-${i}`);
@@ -144,6 +145,7 @@ try {
   await channels.post({ channelId: channel.id, text: '見積もりは来週の月曜までに出します。今後、見出しに飾りは付けないでほしい。', mentions: [OWL] }, { kind: 'human' });
   const prompts = [];
   host.internalCall = async ({ kind, prompt }) => {
+    if (kind === 'sort') return { text: '{"items":[]}', callId: 'sort-call' }; // 夜の見直し（kind: sort）は、この節の数に入れない
     prompts.push(prompt);
     const statements = JSON.parse(prompt.split('\n').find((part) => part.startsWith('Human statements: '))?.slice('Human statements: '.length) ?? '[]');
     const index = statements.at(-1)?.index ?? 0;

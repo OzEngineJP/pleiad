@@ -1228,16 +1228,19 @@ export const backend = {
         return learned && layer ? [{ action: 'add', layer, text: learned, sourceIndexes: [item.index] }] : [];
       }) }), usage };
     }
-    // 段の無い記憶の振り分け（<pleiad-memory-sort>）: 本文の言葉だけで決める固定の台本（保存だけ → 保存だけ / この作業場所 → 作業場所 / それ以外 → いつも）。
-    // 本文に「判断不能」とあれば答えを返さない（段なしのままになる）
-    if (p.startsWith('<pleiad-memory-sort>')) {
+    // 記憶の見直し（<pleiad-memory-review>）: 本文の言葉だけで決める固定の台本（済み・終わった → 期限つき / この作業場所・このプロジェクト → 場面のふるまい /
+    // 置き場所・にある → 事実と置き場所 / 仕様 → 仕様の 1 行（fact）/ それ以外 → いつものふるまい）。本文に「判断不能」とあれば答えを返さない（ラベルなしのままになる）
+    if (p.startsWith('<pleiad-memory-review>')) {
       const line = p.split('\n').find((part) => part.startsWith('Memories: '));
       const memories = JSON.parse(line?.slice('Memories: '.length) ?? '[]');
       return { text: JSON.stringify({ items: memories.flatMap((item) => {
         const body = String(item.body ?? '');
         if (body.includes('判断不能')) return [];
-        const tier = /保存だけ|済み|終わった/.test(body) ? 'archive' : /この作業場所|このプロジェクト/.test(body) ? 'workspace' : 'always';
-        return [{ id: item.id, tier, reason: tier }];
+        if (/済み|終わった/.test(body)) return [{ id: item.id, use: 'dated', org: 'bot', expires: '2099-12-31', reason: 'dated' }];
+        if (/この作業場所|このプロジェクト/.test(body)) return [{ id: item.id, use: 'scene', org: 'bot', scene: 'このプロジェクトの作業', reason: 'scene' }];
+        if (/置き場所|にある/.test(body)) return [{ id: item.id, use: 'fact', org: 'bot', reason: 'fact' }];
+        if (/仕様/.test(body)) return [{ id: item.id, use: 'fact', org: 'bot', spec: true, reason: 'spec' }];
+        return [{ id: item.id, use: 'rule', org: 'human', reason: 'rule' }];
       }) }), usage };
     }
     // 静かなスレッドの要約（<pleiad-memory-episode>）: 最初の人の発言を要約にし、覚えて: を候補にする
