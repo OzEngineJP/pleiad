@@ -21,7 +21,7 @@ const windowMs = 60_000;
 
 /**
  * @param {{
- *   plusBrowser: { loadSession(options?: { quiet?: boolean }): Promise<any> },
+ *   plusBrowser: { loadSession(options?: { quiet?: boolean }): Promise<any>, admitSession?(): void },
  *   location: Location, history: History, fetch: typeof fetch,
  *   storage?: () => Storage | undefined, now?: () => number,
  *   present: (screen: EntranceScreen | null) => void,
@@ -149,6 +149,8 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
         return error.status === 401 ? loggedOut() : settingFailure(error);
       }
     }
+    // ログイン済みと決まった。ここから通常の読み込み（quiet でない。401 で「期限切れ」の印を付けて読み直す）を始めてよい
+    plusBrowser.admitSession?.();
     present(null);
     return session;
   }

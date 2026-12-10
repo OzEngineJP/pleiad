@@ -139,7 +139,7 @@ import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
 import { createPlusModelConnection } from './plus/model-connection.mjs';
-import { conversationBilling } from './plus/turn-billing.mjs';
+import { conversationBilling, requesterTurnBilling } from './plus/turn-billing.mjs';
 import { createVoiceBilling } from './voice/billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
@@ -244,7 +244,8 @@ import { browserAccessOf } from '../web/operation-access.mjs';
 import { computerUsePrefs, validComputerUse } from '../web/computer-prefs.mjs';
 import { computerUseCapability } from './computer-use-capability.mjs';
 import { streamEvents } from "../web/session-stream.mjs";
-import { serveHistory, subagentToolSet, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
+import { serveHistory, subagentToolSet, stubPresent, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
+import { presentsOfMessage } from "../web/timeline.mjs";
 import { hash53 } from "../web/hash53.mjs";
 import { digestOf } from "../web/outline.mjs";
 import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, subscribeConversationIndex } from "./conversations.mjs";
@@ -2255,7 +2256,9 @@ async function remoteDelegate({ device, requester, args, signal, lng, owner, val
   if (clean.isolate !== undefined && typeof clean.isolate !== 'boolean') throw new Error(agentT(lng, 'tasks.isolateInvalid'));
   // 作業場所はホストのパスとホストの規則で解釈する（省けばホストのホーム）。端末の cwd は使わない
   const cwd = path.resolve(os.homedir(), typeof clean.cwd === 'string' && clean.cwd.trim() ? clean.cwd : '.');
-  const routed = await routeDelegation(clean, lng, cwd, owner).catch(err => {
+  // 料金の払い先は依頼元の会話のもの（端末が送る。古い端末は送らない = 個人）。難しさの判定と、この後ホストに作る子の会話の作業場所に使う
+  const billing = remoteRequesterBilling(requester);
+  const routed = await routeDelegation(clean, lng, cwd, owner, billing).catch(err => {
     if (err.code === 'MANAGED_BACKEND_DENIED') throw new AgentError(err.code, err.message);
     throw err;
   });
@@ -2272,7 +2275,8 @@ async function remoteDelegate({ device, requester, args, signal, lng, owner, val
   const row = await agentTasks.call(owner, 'pleiad_delegate', {
     ...routed, cwd, isolate: verdict.isolate, ...(decided.mode ? { mode: decided.mode } : {}),
     remote: { deviceId: device.id, deviceName: device.name, sessionId: requester.sessionId, title: requester.title, locale: lng, mode: requester.mode,
-      ...(Array.isArray(requester.childHosts) ? { childHosts: requester.childHosts } : {}) },
+      ...(Array.isArray(requester.childHosts) ? { childHosts: requester.childHosts } : {}),
+      ...(typeof billing?.workspaceId === 'string' ? { workspaceId: billing.workspaceId } : {}) },
   }, signal, lng);
   // 子を作っている間に、許可を切る・取り消す・すべて止めるが入っていたら、できた子を止めて断る（端末は子の ID を知らないまま、誰も追わない子を走らせない）
   if (!valid()) { await agentTasks.cancel(row.taskId).catch(() => {}); throw new AgentError('NOT_ALLOWED', agentT(lng, 'delegation.remote.cutOff')); }
@@ -2507,9 +2511,10 @@ const ROUTING_USAGE_AUTO = process.env.PLEIAD_ROUTING_USAGE !== 'off';
 
 /**
  * kind を確かめ、backend が無ければ委譲先を選ぶ。返すのは agentTasks.call に渡す引数（routing・account を足したもの）。
- * cwd は委譲先の作業場所（モデルの一覧は場所の設定で変わりうるので、選んだモデルをそこで確かめ直す）
+ * cwd は委譲先の作業場所（モデルの一覧は場所の設定で変わりうるので、選んだモデルをそこで確かめ直す）。
+ * remoteBilling はほかの端末から任された分の払い先（remoteRequesterBilling。null は個人）
  */
-async function routeDelegation(args, lng, cwd, ownerSession = null) {
+async function routeDelegation(args, lng, cwd, ownerSession = null, remoteBilling = null) {
   assertBackendAllowed(args.backend);
   const settings = await routingSettingsFor(cwd);
   if (!kindOrder(settings).includes(args.kind)) throw new Error(agentT(lng, 'routing.kindRequired', { kinds: kindList(lng, settings.kinds) }));
@@ -2543,8 +2548,11 @@ async function routeDelegation(args, lng, cwd, ownerSession = null) {
   const kindEntry = kindAt(settings, args.kind);
   const row = settings.table[args.kind];
   const sameLevel = row.length === 3 && row.every(level => level === row[0]);
-  // ほかの端末から任された分（ownerSession はこのホストの会話ではなく記録が無い）は、この後ホストに作る子の会話と同じ個人に付ける
-  const judgeBilling = ownerSession && !isRemoteOwner(ownerSession) ? await proxyBilling(ownerSession, 'judge') : null;
+  // ほかの端末から任された分（ownerSession はこのホストの会話ではなく記録が無い）は、端末が送った依頼元の会話の払い先に付ける
+  // （この後ホストに作る子の会話と同じ所）。古い端末は送らないので個人。端末が読めなかった（unavailable）ときは判定を止める
+  const judgeBilling = !ownerSession ? null
+    : isRemoteOwner(ownerSession) ? requesterTurnBilling(remoteBilling, { purpose: 'judge' })
+    : await proxyBilling(ownerSession, 'judge');
   const [judged] = await Promise.all([
     sameLevel ? { judge: 'none', signals: null, probabilities: null, fallback: 'same_level' }
       : judgeDifficulty({ kind: kindEntry?.name || args.kind, task: args.task, judge: settings.judge, endpointOf: () => routingEndpoint(judgeBilling) }),
@@ -4172,16 +4180,21 @@ async function conversationTitleOf(sessionId) {
 // 人が最初に外の会話を探したとき（loadExternalForSearch）だけにして、起動の 3 秒後の裏の索引づくりでは読み足さない
 const EXTERNAL_LOAD_WAIT_MS = 4000;
 const EXTERNAL_LIMIT_MAX = 100_000;
-async function sessionList({ limit = 100, track = true, includeInternal = false, everyTag = false, browserScope = null, workspaceId, externalLimit = 0, automated = false } = {}) {
+// externalWait: 読み足しを待つか。画面の最初の一覧（差分の印 since を持たない頼み）は待たずに今ある分を返し、読み足した分は sessionsChanged で届ける
+// （外の会話が多い PC の起動直後に、一覧の初描きを最大 EXTERNAL_LOAD_WAIT_MS 遅らせない）。一覧の終わりで続きを頼む読み足しは待つ
+async function sessionList({ limit = 100, track = true, includeInternal = false, everyTag = false, browserScope = null, workspaceId, externalLimit = 0, automated = false, externalWait = true } = {}) {
   await startSessionView();
   const scoped = browserScope ? browserWorkspaceKey(browserScope) : workspaceId;
   if (externalLimit > 0) {
-    let timer;
-    await Promise.race([
-      sessionView.ensureExternal(externalLimit, { automated, workspaceId: scoped }).catch(() => {}),
-      new Promise(resolve => { timer = setTimeout(resolve, EXTERNAL_LOAD_WAIT_MS); timer.unref?.(); }),
-    ]);
-    clearTimeout(timer);
+    const loading = sessionView.ensureExternal(externalLimit, { automated, workspaceId: scoped }).catch(() => {});
+    if (externalWait) {
+      let timer;
+      await Promise.race([
+        loading,
+        new Promise(resolve => { timer = setTimeout(resolve, EXTERNAL_LOAD_WAIT_MS); timer.unref?.(); }),
+      ]);
+      clearTimeout(timer);
+    }
   }
   const rows = everyTag
     ? (await sessionView.everyTag()).filter(row => scoped === undefined || sessionView.workspaceOf(row.id) === scoped)
@@ -6314,6 +6327,15 @@ const opsSessions = {
     id = owner ?? id;
     const backend = await resolveBackendForSession(id);
     return backend ? (await history.loadTranscript(id, backend)).messages : null;
+  },
+  // 引用カード用: 発言 1 件と、その発言に付いた提示（大きい中身は印だけ。画面が /present-body で取る）。会話が無ければ null、発言が無ければ { message: null }
+  messageBody: async (id, messageId) => {
+    if (await internalConversationOwner(id)) return null;
+    const backend = await resolveBackendForSession(id);
+    if (!backend) return null;
+    const { messages, presents } = await history.loadTranscript(id, backend);
+    const message = messages.find((m) => m.uuid === messageId) ?? null;
+    return { message, presents: presentsOfMessage(messages, presents, messageId).map(({ p, pi }) => stubPresent(p, pi)) };
   },
   setTitle: async (id, title, { actor, reason, backend } = {}) => changeTitle(await pickBackend(id, backend), id, title, { actor, reason: reasonOf(reason) }),
   setStatus: async (id, status, { actor, reason, alone, backend } = {}) => changeStatus(await pickBackend(id, backend), id, status, { actor, reason: reasonOf(reason), alone }),
@@ -10001,6 +10023,29 @@ async function proxyBilling(sessionId, purpose) {
   });
 }
 
+/**
+ * 別のホストへ任せるときに送る、依頼元の会話の料金の払い先（core/remote/agent-protocol.mjs の normalizeRequesterBilling の形）。
+ * 会話の workspaceId（個人は null）。クラウドのホストで会話に workspaceId が無いときは、そのホストの組織（ターンの料金と同じ所）。
+ * 記録が無い・組織が分からないときは unavailable（個人と言わない）
+ */
+async function requesterBilling(sessionId) {
+  const row = await conversationWorkspaceLookup(sessionId);
+  if (!row.found) return { unavailable: true };
+  if (row.workspaceId) return { workspaceId: row.workspaceId };
+  if (BOOT_ENV.PLEIAD_KIND !== 'cloud') return { workspaceId: null };
+  return cloudRuntime.tenantId ? { workspaceId: cloudRuntime.tenantId } : { unavailable: true };
+}
+
+/**
+ * ほかの端末から任された委譲の、ホストでの払い先（requester.billing）。古い端末は送らないので null（従来どおり個人。ホストに作る子の会話も個人）。
+ * クラウドのホストは、どの端末からの依頼もそのホストの組織に付ける（ターンの料金と同じ。端末の値で別の組織へ移さない）ので null。
+ * 端末の値は払い先の候補でしかない。Plus は券を出すとき、PC の持ち主がその組織のメンバーかを確かめる（メンバーでなければ判定は止まり、難しさは mid）
+ */
+function remoteRequesterBilling(requester) {
+  if (BOOT_ENV.PLEIAD_KIND === 'cloud') return null;
+  return requester?.billing ?? null;
+}
+
 const computerBridge = computerDriver ? createComputerBridge({
   // 偽の driver（試験）は Windows の偽のアプリを返すので、OS に依らず Windows の文と検査にする（hostCapabilities と同じ）
   driver: computerDriver, lock: computerLock, shots: computerShots, askPermission, translate: t, platform: computerDriver.kind === 'fake' ? 'win32' : process.platform,
@@ -10626,6 +10671,7 @@ const remoteDelegation = createRemoteDelegation({
   bridge: remoteAgentBridge, tasks: () => agentTasks, agentT, titleOf: async id => (await store.get(id)).title ?? '', cards: remoteCards,
   locale: () => currentLocale(), changed: () => permissionsChanged(), log: line => console.log(`  ${line}`),
   childHostsOf: owner => effectiveChildHosts(owner, id => store.get(id)),
+  billingOf: owner => requesterBilling(owner),
   // ホストが落ちたままのとき・つながり直したときの、依頼元の会話への知らせ（無音の通知と同じ道）
   deliverNotice: async (owner, build) => {
     if (isRemoteOwner(owner)) return 'ok';
@@ -10773,7 +10819,10 @@ agentTasks = await createAgentTasks({
     }
     const info = { title: args.title, cwd, createdAt: Date.now(), lastModified: Date.now() };
     let sessionId;
-    const workspaceId = await conversationWorkspaceId(owner);
+    // 子の会話は依頼元の会話と同じ作業場所に置く（子のターンの料金もそこに付く）。ほかの端末から任された子は、端末が送った
+    // 依頼元の会話の作業場所（remoteDelegate が remote.workspaceId に入れる。送らない古い端末・個人の会話は個人）
+    const workspaceId = remoteReq ? (typeof remoteReq.workspaceId === 'string' && remoteReq.workspaceId ? remoteReq.workspaceId : null)
+      : await conversationWorkspaceId(owner);
     try { sessionId = await createConversation(backend, workspaceId ? { ...info, workspaceId } : info); }
     catch (e) { if (worktree) await worktreeHost.abandon(worktree.id).catch(() => {}); throw e; }
     if (worktree) await worktreeHost.worktrees.update(worktree.id, { sessionId }).catch(() => {});
@@ -10908,7 +10957,8 @@ agentTasks = await createAgentTasks({
       return { sessionId: oldSessionId, backend: backend.id, model, effort, cwd, mode, routing, rollback };
     }
     const info = { title: task.title ?? null, cwd, createdAt: Date.now(), lastModified: Date.now() };
-    const workspaceId = await conversationWorkspaceId(owner);
+    // 新しい子も依頼元の会話の作業場所。ほかの端末から任された子は依頼元の会話がこのホストに無いので、失敗した子の会話の作業場所を継ぐ
+    const workspaceId = await conversationWorkspaceId(isRemoteOwner(owner) ? oldSessionId : owner);
     const sessionId = await createConversation(backend, workspaceId ? { ...info, workspaceId } : info);
     try {
       await store.setMeta(sessionId, { ...info, backend: backend.id, unsent: true });
@@ -14267,7 +14317,9 @@ wss.on("connection", (ws, req) => {
           };
           return await viaOp('sessions.list', args === undefined ? undefined : input, {
             withDeps: deps => ({ ...deps, sessions: { ...deps.sessions, rows: async () => {
-              const rows = browserScope ? await sessionList({ track: false, browserScope, ...shown }) : await deps.sessions.rows(shown);
+              // 差分の印（since）の無い頼み = 画面の最初の一覧。外の会話の読み足しは待たない（sessionList の externalWait）
+              const listed = { ...shown, externalWait: since !== undefined };
+              const rows = browserScope ? await sessionList({ track: false, browserScope, ...listed }) : await deps.sessions.rows(listed);
               const slim = rows.map(sessionListPresentation);
               return delta === true ? listDeltas.reply(ws, slim, { since }) : slim;
             } } }),

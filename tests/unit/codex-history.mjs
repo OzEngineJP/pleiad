@@ -13,7 +13,7 @@ import { EventEmitter } from 'node:events';
 import { CodexRpc } from '../../core/backends/codex-rpc.mjs';
 import { HeldAppServer, CODEX_CHILD } from '../../core/backends/codex-held.mjs';
 import { readThread, readThreadTail, stripImageData, resetHistoryState, HISTORY_TIMEOUT_MS, LINE_OVERFLOW, RPC_TIMEOUT } from '../../core/backends/codex-history.mjs';
-import { listThreads } from '../../core/backends/codex-list.mjs';
+import { listThreads, listThreadsOfKinds, SOURCE_KINDS_RETRY_MS } from '../../core/backends/codex-list.mjs';
 
 export const name = 'codex-history';
 export const title = 'Codex の履歴の読み出し: 画像の base64 を運ばないページ読み・上限超えと時間切れで待ち続けない・保持役の overflow で依頼を失敗にする';
@@ -265,6 +265,56 @@ export default async function (t) {
     const repeated = { request: async () => ({ data: [rows[0]], nextCursor: 'same' }) };
     assert.deepEqual(await listThreads(repeated), [rows[0]], 'a repeated cursor cannot loop forever or duplicate rows');
     t.ok('large thread lists retry smaller pages at the same cursor, preserve the requested count and stop on timeout', true);
+  }
+
+  // ---- 5b. sourceKinds を知らない版の app-server: 拒みの形によらず付けずに頼み直す・頼み直しも落ちれば覚えない・時間が経てば付け直す
+  {
+    const rows = [{ id: 'thread-a' }, { id: 'thread-b' }];
+    // reject: sourceKinds を付けた依頼への応答のエラー（null なら受ける）。plain: 付けない依頼が失敗するときのエラー
+    const server = ({ reject = null, plain = null } = {}) => {
+      const calls = [];
+      return { calls, async request(method, params) {
+        calls.push('sourceKinds' in params ? 'kinds' : 'plain');
+        if ('sourceKinds' in params && reject) throw reject;
+        if (!('sourceKinds' in params) && plain) throw plain;
+        return { data: rows, nextCursor: null };
+      } };
+    };
+    let clock = 1_000;
+    const now = () => clock;
+    const ask = rpc => listThreadsOfKinds(rpc, { limit: 10, sortDirection: 'desc', sourceKinds: ['cli', 'exec'], now });
+
+    const known = server();
+    assert.deepEqual(await ask(known), rows);
+    assert.deepEqual(known.calls, ['kinds'], 'a server that knows sourceKinds is asked once');
+
+    // -32602 でも、文面に sourceKinds を含まない別の拒み（-32600 など）でも頼み直す
+    const odd = server({ reject: Object.assign(new Error('codex -32600: Invalid request'), { code: -32600 }) });
+    assert.deepEqual(await ask(odd), rows);
+    assert.deepEqual(odd.calls, ['kinds', 'plain'], 'any JSON-RPC rejection falls back without sourceKinds');
+    assert.deepEqual(await ask(odd), rows);
+    assert.deepEqual(odd.calls, ['kinds', 'plain', 'plain'], 'the rejection is remembered for this connection');
+    clock += SOURCE_KINDS_RETRY_MS;
+    assert.deepEqual(await ask(odd), rows);
+    assert.deepEqual(odd.calls, ['kinds', 'plain', 'plain', 'kinds', 'plain'], 'after a while sourceKinds is tried again (updated app-server)');
+    const updated = server();
+    assert.deepEqual(await ask(updated), rows);
+    assert.deepEqual(updated.calls, ['kinds'], 'another connection is not affected by the remembered rejection');
+
+    // 頼み直しも落ちる（sourceKinds のせいではない）なら、最初の失敗を投げて覚えない
+    const broken = server({ reject: Object.assign(new Error('codex -32603: internal'), { code: -32603 }), plain: Object.assign(new Error('codex -32603: internal'), { code: -32603 }) });
+    await assert.rejects(ask(broken), { code: -32603 });
+    await assert.rejects(ask(broken), { code: -32603 });
+    assert.deepEqual(broken.calls, ['kinds', 'plain', 'kinds', 'plain'], 'a failure unrelated to sourceKinds is not remembered');
+
+    // 応答の無い失敗（時間切れ・行の溢れ）は頼み直さない
+    for (const code of [RPC_TIMEOUT, LINE_OVERFLOW]) {
+      const silent = server({ reject: Object.assign(new Error(code), { code }) });
+      await assert.rejects(ask(silent), { code });
+      assert.deepEqual(silent.calls.slice(0, 1), ['kinds']);
+      assert.ok(!silent.calls.includes('plain'), `${code} is not retried without sourceKinds`);
+    }
+    t.ok('sourceKinds を拒む app-server: 拒みの形によらず付けずに頼み直す・関係ない失敗は覚えない・時間が経てば付け直す', true);
   }
 
   // ---- 6. HeldAppServer は自分の子の reason: line だけを渡す

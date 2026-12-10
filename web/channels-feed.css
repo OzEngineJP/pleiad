@@ -180,7 +180,8 @@ body.channels #cbox .recall-open{display:none}
 .ch-wake-count{flex:1;min-width:140px;font-weight:600}
 
 /* ---- @ の候補（web/style.css の .clist と同じ面。slash-skills の #skillList と同じ位置） */
-.mention-list{position:absolute;left:var(--ch-pad,16px);bottom:calc(100% - 2px);z-index:20;min-width:260px;max-width:calc(100% - 2 * var(--ch-pad,16px));max-height:240px;overflow-y:auto;list-style:none;margin:0;padding:6px;
+/* 入力欄の箱（.cbox。position:relative）の中に置き、箱の左端・すぐ上に揃える（箱は列の幅で中央に寄るので、入力欄の幅からは測らない） */
+.mention-list{position:absolute;left:0;bottom:calc(100% + 6px);z-index:20;min-width:min(260px,100%);max-width:100%;max-height:240px;overflow-y:auto;list-style:none;margin:0;padding:6px;
   background:var(--surface-paper);border-radius:var(--r-m);box-shadow:0 8px 28px var(--shadow);font-size:var(--fs-s)}
 .mention-list[hidden]{display:none}
 .mention-list .head{padding:2px 10px 4px;font-size:var(--fs-xs);color:var(--ink-weak);letter-spacing:.06em;cursor:default}
@@ -218,6 +219,8 @@ body.channels #cbox .recall-open{display:none}
 /* ---- メモ・設定（見出しの ⋯。追加・編集のシートと同じ白い dialog） */
 .ch-settings{position:fixed;inset:0;margin:auto;max-height:calc(100dvh - 48px);width:min(560px,calc(100vw - 32px));padding:24px;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 8px 28px var(--shadow);overflow:auto}
 .ch-settings::backdrop{background:var(--surface-veil)}
+/* 共通の Dialog（web/ui/channels/ChannelSettingsDialog.tsx）の中身の箱では巻かず、今までどおりダイアログ全体で巻く（作業フォルダーの面 .cs-pop が中身の箱で切れない） */
+.ch-settings > .shared-dialog-content{overflow:visible}
 .cs-form{display:flex;flex-direction:column;gap:14px}
 .cs-title{margin:0;padding-right:var(--hit);font-size:var(--fs-xl)}
 .cs-field{display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -236,7 +239,7 @@ body.channels #cbox .recall-open{display:none}
 .cs-error{margin:0;min-height:0;color:var(--ink-strong);font-size:var(--fs-s);font-weight:600}
 .cs-error:empty{display:none}
 .cs-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
-/* 既定の作業フォルダー（web/channels/cwd-field.mjs）。パスの表示 + ［フォルダーを選ぶ…］ + 浮かぶ候補（.cs-pop）、その下に bot ごとの動く場所（.where）。
+/* 既定の作業フォルダー（web/ui/channels/ChannelSettingsDialog.tsx）。パスの表示 + ［フォルダーを選ぶ…］ + 浮かぶ候補（.cs-pop）、その下に bot ごとの動く場所（.where）。
    bot のページの「フォルダーを足す」の部品（.cpath・.caction・.cbrowse）を使う */
 .folder-row{display:flex;gap:8px;align-items:center;position:relative}
 .folder-row .cpath{flex:1;min-width:0;width:auto;display:block;border-radius:var(--r-m);padding:7px 12px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -276,7 +279,7 @@ body.channels #cbox .recall-open{display:none}
   .post.sys .post-head{grid-column:1;min-height:0}
   .ch-purpose{display:none}
   .top.ch-top h2{flex:1;max-width:none}
-  .mention-list{right:var(--ch-pad);min-width:0}
+  .mention-list{right:0;min-width:0}
   .ch-settings{padding:16px}
 }
 @media (max-width:700px) and (hover:none){

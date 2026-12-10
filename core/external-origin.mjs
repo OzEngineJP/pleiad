@@ -70,15 +70,22 @@ function* jsonLines(text) {
   }
 }
 
-/** Claude の記録の先頭から entrypoint を探す。見つからなければ undefined（まだ発言が無い記録は null を返す） */
+/**
+ * Claude の記録の先頭から entrypoint を探す。
+ * 発言（user・assistant の行）があるのに entrypoint が無い古い記録は ''（Pleiad の外・場所は分からない）。
+ * まだ発言の行が無い記録（書きかけ。summary・file-history-snapshot の行だけ）は null で、決めずにあとで読み直す
+ */
 export function claudeEntrypointOf(head) {
   if (!head) return null;
+  let spoke = false;
   for (const entry of jsonLines(head)) {
     if (typeof entry?.entrypoint === 'string' && entry.entrypoint) return entry.entrypoint;
+    if (entry?.type === 'user' || entry?.type === 'assistant') spoke = true;
   }
   // 1 行目が head より長いと完全な行が無い。entrypoint は発言の行の先頭近くに書かれるので、字面から拾う
   const m = /"entrypoint":"([^"\\]{1,40})"/.exec(head);
-  return m ? m[1] : '';
+  if (m) return m[1];
+  return spoke || /"type":"(?:user|assistant)"/.test(head) ? '' : null;
 }
 
 export function codexMetaOf(head) {

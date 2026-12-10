@@ -39,6 +39,8 @@ def used_text():
         t = (SITE / name).read_text(encoding="utf-8")
         if name.endswith(".html"):
             t = re.sub(r"<svg.*?</svg>", "", t, flags=re.S)
+            # JS が使う文言（<script type="application/json">）は字として残し、ほかの script と style は落とす
+            t = re.sub(r"<script[^>]*application/json[^>]*>(.*?)</script>", r" \1 ", t, flags=re.S)
             t = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", t, flags=re.S)
             t = html.unescape(re.sub(r"<[^>]+>", " ", t))
         text += t

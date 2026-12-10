@@ -962,6 +962,11 @@
         "after": "Number of messages after messageId (default 4, max 20).",
         "maxChars": "Maximum characters per message (default 2000, max 8000). The whole result holds at most 40000 characters of text."
       },
+      "messageBody": {
+        "summary": "For the screen's quote card. Returns the full text of one message and the presents attached to it (visualize, images, HTML).",
+        "sessionId": "The conversation id.",
+        "messageId": "The message id (uuid)."
+      },
       "setTitle": {
         "summary": "Change a conversation's title. The change log records who changed it and why.",
         "sessionId": "The conversation id. Defaults to this conversation.",

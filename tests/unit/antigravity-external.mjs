@@ -59,6 +59,27 @@ export default async function (t) {
       && getExternalAntigravity('c-own', { file, isOwn: id => id === 'c-own' }) === null && getExternalAntigravity('c-none', { file }) === null && getExternalAntigravity('', { file }) === null);
     t.ok('DB は書き換えない', (await fs.stat(file)).mtimeMs === before);
 
+    // ---- 頁で読む（全行を読まない）。Pleiad の会話で 1 頁が埋まっても、次の頁から件数を満たす
+    const paged = path.join(home, 'paged.db');
+    const big = new DatabaseSync(paged);
+    big.exec(`create table conversation_summaries (
+      conversation_id text primary key, title text, preview text, step_count integer, last_modified_time text,
+      workspace_uris text, agent_name text, parent_conversation_id text, nesting_depth integer)`);
+    const put = big.prepare('insert into conversation_summaries values (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const at = i => new Date(Date.UTC(2026, 11, 8) - i * 60_000).toISOString().replace('T', ' ').replace('Z', '+00:00');
+    const id = i => `p-${String(i).padStart(4, '0')}`;
+    for (let i = 0; i < 300; i++) put.run(id(i), `会話 ${i}`, '', 1, at(i), '[]', null, null, 0);
+    put.run('p-nulltime', '時刻の無い会話', '', 1, null, '[]', null, null, 0);
+    big.close();
+    const ownFirst = new Set(Array.from({ length: 100 }, (_, i) => id(i)));
+    const seen = [];
+    const pageRows = listExternalAntigravity({ file: paged, limit: 5, isOwn: sid => { seen.push(sid); return ownFirst.has(sid); } });
+    t.ok('Pleiad の会話が頁を越えて続いても、その次から新しい順に件数を満たす', pageRows.map(row => row.sessionId).join() === [100, 101, 102, 103, 104].map(id).join(), pageRows.map(row => row.sessionId).join());
+    t.ok('件数を満たしたら、残りの行は読まない', seen.length === 105, String(seen.length));
+    const everyRow = listExternalAntigravity({ file: paged, limit: Number.MAX_SAFE_INTEGER });
+    t.ok('全部を頼めば、頁を重ねて全行を重複なく返す（時刻の無い行は最後）', everyRow.length === 301 && new Set(everyRow.map(row => row.sessionId)).size === 301
+      && everyRow.at(-1).sessionId === 'p-nulltime' && everyRow.at(-1).lastModified === null, `${everyRow.length} ${everyRow.at(-1)?.sessionId}`);
+
     // ---- 読めない DB
     const broken = path.join(home, 'broken.db');
     await fs.writeFile(broken, 'これは SQLite ではありません'.repeat(40));

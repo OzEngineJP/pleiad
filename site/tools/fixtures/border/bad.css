@@ -1,0 +1,15 @@
+/* border */
+.a { border: 1px solid #ddd; }
+/* border (一部の辺) */
+.b { border-bottom: 1px solid var(--line); }
+/* border (-width/-style/-color) */
+.c { border-top-width: 2px; border-left-color: red; border-style: solid; }
+/* outline: フォーカスの外 */
+.d { outline: 1px solid #ccc; }
+/* ring-shadow */
+.e { box-shadow: inset 0 0 0 1px var(--line); }
+.f { --shadow-card: 0 0 0 2px #fff, 0 8px 24px rgba(0,0,0,.1); }
+/* line-shadow */
+.g { box-shadow: 0 1px 0 #ddd; }
+.h { box-shadow: inset 0 -1px 0 var(--line); }
+@media (max-width: 600px) { .i { border-right: 1px dashed #999; } }

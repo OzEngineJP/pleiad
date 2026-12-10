@@ -3,7 +3,7 @@
 //   - 変換の終わり（compositionend）を取りこぼしても、貼れば札が出る（変換中の印が残ったままにならない）
 //   - input を出さずに字を入れた（setRangeText）ときも札が出る
 //   - 引けなかった（つなぎ直しの途中など）札は、送った後のカードと同じく開けば移れる札のまま残り、打ち直さなくても間を置いて引き直して中身が出る
-//   - 送った後のカードの本文は Markdown として描く（太字・コード・箇条書きが要素になる）。4 行で切れる。
+//   - 送った後のカードの本文は Markdown として描く（太字・コード・箇条書きが要素になる）。共通の畳みで 4 行ぶんの高さに畳まれ、字の無い矢印で開く。
 //     本文の中の発言へのリンクは行き先の名前だけで、カードの中にカードを入れ子にしない
 // 実行: node tests/browser/message-ref-preview.mjs（先に npm run build:web。PW_CORE・PW_CHROMIUM は child-modal-rig.mjs に従う）
 //   SHOTS=<フォルダー> を付けると、1280・360・ダークの画面を撮る
@@ -54,17 +54,39 @@ try {
       nested: n.querySelectorAll('msg-ref-card, .msg-refs').length,
       text: n.textContent,
       clamp: cs.webkitLineClamp,
-      clipped: n.scrollHeight > n.clientHeight + 1,
-      more: Boolean(n.closest('msg-ref-card')?.querySelector('.ref-more')),
     };
   });
+  const foldHost = page.locator(`#chFeed [data-post-id="${quoting.id}"] msg-ref-card .ref-text`);
+  const foldState = () => foldHost.evaluate((n) => {
+    const rest = n.querySelector('.fold-rest');
+    const btn = n.querySelector('.fold-btn');
+    return {
+      folded: n.classList.contains('fold') && !n.classList.contains('expanded') && !n.classList.contains('fold-fit'),
+      clipped: rest.scrollHeight > rest.clientHeight + 1,
+      btn: Boolean(btn), expanded: btn?.getAttribute('aria-expanded'), btnText: btn?.textContent.trim(),
+      rest: rest.clientHeight,
+    };
+  });
+  await waitUntil(async () => (await foldState()).folded, 'カードの本文が畳まれる', 10_000);
+  const folded = await foldState();
   check(card.strong.includes('原因'), 'カードの本文の太字は <strong> になる', card);
   check(card.code.includes('x'), 'カードの本文のコードは <code> になる', card);
   check(card.items === 3, 'カードの本文の箇条書きは <li> になる', card);
   check(!card.text.includes('**') && !card.text.includes('`'), 'カードの本文に Markdown の記号が残らない', card.text);
   check(card.names === 1, 'カードの本文の発言へのリンクは行き先の名前の札になる', card);
   check(card.nested === 0, 'カードの中にカードを入れ子にしない', card);
-  check(card.clamp === '4' && card.clipped && card.more, 'カードの本文は 4 行で切り、続きを読むボタンを出す', card);
+  check(card.clamp === 'none' || card.clamp === '', 'カードの本文は行数では切らない（字の途中で切らない）', card);
+  check(folded.folded && folded.clipped && folded.btn && folded.expanded === 'false' && folded.btnText === '',
+    'カードの本文は共通の畳みで高さだけ切り、字の無い矢印で開く（「続きを読む」の字は出さない）', folded);
+  await foldHost.locator('.fold-btn').click();
+  await waitUntil(async () => (await foldState()).expanded === 'true', '矢印を押すとその場で開く', 5_000);
+  await waitUntil(async () => { const s = await foldState(); return s.rest > folded.rest && !s.clipped; }, '開くと畳んだ高さより高くなる（動きの後）', 5_000);
+  const opened = await foldState();
+  check(!opened.clipped, '開くと本文が全部見える', { folded, opened });
+  await foldHost.locator('.fold-btn').click();
+  await waitUntil(async () => (await foldState()).expanded === 'false', 'もう一度押すと畳む', 5_000);
+  await waitUntil(async () => { const s = await foldState(); return s.folded && s.clipped && s.rest === folded.rest; }, '畳むと元の高さに戻る（動きの後）', 5_000)
+    .catch(async (error) => { throw new Error(`${error.message} ${JSON.stringify(await foldState())}`); });
 
   // ---- 入力欄の札
   const promptId = 'chFeedPrompt';

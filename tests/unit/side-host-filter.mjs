@@ -5,7 +5,7 @@ import { createSide as createSidebar } from '../../web/side.mjs';
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createSidebar as createChannelsSidebar } from '../../web/channels/sidebar.mjs';
-import { openChannelSettings } from '../../web/channels/feed-settings.mjs';
+import { channelSettingsArgs, saveChannelSettings } from '../../web/channels/channel-settings-model.mjs';
 import { createRoutineStore, getRoutineStore } from '../../web/channels/routine-store.mjs';
 import { createSidebarMenus } from '../../web/sidebar-menus.mjs';
 import { mergeHostScoped } from '../../web/host-scoped-merge.mjs';
@@ -376,32 +376,19 @@ export default async function (t) {
         ? actionsForHost.invokeOn(viewHostId, op, args)
         : actionsForHost.invoke(op, args)),
     };
-    // openChannelSettings（DM）: studio 表示中に手元 DM を保存 → hostId なし（手元）へ送る。逆も
-    const prevBody = document.body;
-    const body = new N('body');
-    document.body = body;
-    const origCreateElement = document.createElement;
-    document.createElement = (tag) => {
-      const node = origCreateElement(tag);
-      if (tag === 'dialog') { node.showModal = () => {}; node.close = () => {}; }
-      return node;
-    };
-    try {
-      const localDlg = openChannelSettings({ host, channel: { id: 'dm1', kind: 'dm', name: 'Owl', hostId: 'local', memo: '' }, bots: [] });
-      localDlg.children[0].onsubmit({ preventDefault() {} });
-      await Promise.resolve();
+    // チャンネルの設定（DM）の保存: studio 表示中に手元 DM を保存 → hostId なし（手元）へ送る。逆も
+    {
+      const dmForm = (channel) => ({ name: channel.name, purpose: '', cwd: '', members: [], memo: channel.memo, notify: true });
+      const localDm = { id: 'dm1', kind: 'dm', name: 'Owl', hostId: 'local', memo: '' };
+      await saveChannelSettings(host, localDm, channelSettingsArgs(localDm, dmForm(localDm)));
       viewHostId = null;
-      const remoteDlg = openChannelSettings({ host, channel: { id: 'dm2', kind: 'dm', name: 'Fox', hostId: 'studio', memo: '' }, bots: [] });
-      remoteDlg.children[0].onsubmit({ preventDefault() {} });
-      await Promise.resolve();
+      const remoteDm = { id: 'dm2', kind: 'dm', name: 'Fox', hostId: 'studio', memo: '' };
+      await saveChannelSettings(host, remoteDm, channelSettingsArgs(remoteDm, dmForm(remoteDm)));
       const updates = sent.filter((s) => s.op === 'channels.update');
       t.ok('ほかのホストを開いたまま手元の DM 設定を保存すると手元へ送り、逆も外側の hostId でそのホストへ送る',
         updates.length === 2
         && !('hostId' in updates[0]) && !('hostId' in updates[0].args) && updates[0].args.channelId === 'dm1'
         && updates[1].hostId === 'studio' && !('hostId' in updates[1].args) && updates[1].args.channelId === 'dm2', JSON.stringify(updates));
-    } finally {
-      document.createElement = origCreateElement;
-      document.body = prevBody;
     }
 
     // ルーティンの読み込みはホストごと。ほかのホストを開いていても、手元は手元・studio は studio へ送る

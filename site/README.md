@@ -7,11 +7,13 @@ node site/tools/check-i18n.mjs                 # 辞書と各ページの突き�
 node site/tools/build-site.mjs                 # _site/ に組む（--out <dir> で変える。--offline で GitHub を引かない）
 npm ci --prefix site/docs                      # 文書の依存（build-site.mjs も、無ければ入れる）
 python -m http.server 8799 --directory _site   # http://127.0.0.1:8799/ ・/download/ ・/en/ ・/en/download/ ・/docs/ ・/docs/en/
+node site/tools/site-server.mjs --port 8799    # 組まずに正本をその場で配る（目で見る・撮る用。/docs/ とリンクの焼き込みは無し）
+node site/tools/lint-site.mjs                  # デザインの決まりの lint（枠線・動き・文言と、lint 自身の確かめ）
 ```
 
 `site/` を直接配ると日本語だけが見える（言語の切り替えと英語は生成物にだけある）。公開は Cloudflare Workers の静的アセット（https://pleiad.dev/）。main への push で、Cloudflare がリポジトリの根でビルドコマンド `node site/tools/check-i18n.mjs && node site/tools/build-site.mjs` を走らせ（検査が落ちたら公開しない）、デプロイコマンド `npx wrangler deploy --config site/wrangler.jsonc` で `_site` を配る。
 
-- `index.html`・`styles.css`・`main.js`: ページと、スクロールで場面を切り替えるアプリ画面の再現。`plus/index.html`・`plus.js`: Pleiad Plus のページと、機能のカルーセル。
+- `index.html`・`styles.css`・`main.js`: トップのページ。`screen.css`・`screen.js`: スクロールで場面を切り替えるアプリ画面の再現。`plus/index.html`・`plus.js`: Pleiad Plus のページと、機能のカルーセル。
 - 訳す要素には `data-i18n="キー"`（中身を置き換える。`<br>` や `<span class="nw">` を含めてよい）か、`data-i18n-attr="属性:キー;属性:キー"` を付け、英語を `locales/en.json` に書く。値の `{claude}` `{openai}` `{antigravity}` は各ロゴの `<img>` になる。
 - JS が使う文言（星図の状態・状態の印・スマホの「許可した」など）は `index.html` の `<script id="strings">` に置く。英語は `en.json` の `strings`。分岐の札の文言は `<template>` の `data-i18n`。JS の中に文言を書かない（check が落とす）。
 - ダウンロードのリンクはビルドのときに GitHub の Releases（API）から焼き込む。`data-release="キー"` の要素の href を置き換える（`version` だけは中身を「v0.31.1 · 日付」にする）。キーは `win-x64`・`win-arm64`・`mac-arm64`・`mac-x64`・`android`・`notes`・`all`。デスクトップは先行版を除いた最新の `vX.Y.Z`、Android は最新の `android-v*` の `.apk`。取れないとき（API の失敗・ファイルが無い・`--offline`）は Releases の一覧に向ける。環境変数 `GITHUB_TOKEN` があれば使う（無くても公開の API で足りる）。main への push のビルドはリリースの公開より先に走るので、Evaluation release の `publish` が通った後に、別のジョブ `site-rebuild`（権限も checkout も持たない）が Cloudflare のデプロイフック（`release` 環境のシークレット `CF_SITE_DEPLOY_HOOK`）を呼んで組み直す。呼べなかったときはジョブに警告が出て、次の main への push までリンクが前の版のまま。
@@ -30,3 +32,7 @@ python -m http.server 8799 --directory _site   # http://127.0.0.1:8799/ ・/down
 - WebGL が無い環境では `assets/sky.webp`（星図を焼いた一枚）を出す。`assets/og.png`（日本語）・`assets/og-en.png`（英語）は共有用の画像。どれも星図の形や見出しを変えたら撮り直す（窓 1200×630、`.hero-copy .cta, .hero-copy .meta, .nav-links` を隠し、`.hero` の高さを 630px にして、星図が落ち着いた所を撮る）。
 - 書体は使う字だけに削った woff2（`assets/fonts/`、OFL）。文言（`index.html`・`download/index.html`・`main.js`・`locales/en.json`）を変えたら `python site/tools/subset-fonts.py` で作り直す。
 - 動きは `prefers-reduced-motion` で止まる。
+- 明るい・暗いのテーマはトップのページだけにある。`theme.js` が head で `<html data-theme>` を決め（`?theme=` → 前に選んだ値（localStorage の `pl-theme`）→ OS の設定）、ナビのボタン（`main.js`）が view transition で画面ごと溶かして替える。色は `app-tokens.css`（`packages/design-tokens/tokens.css` の写し。ビルドが写す）と `styles.css` の `:root[data-theme="dark"]`。`/plus/`・`/download/` は明るいまま（共有の部品は `var(--トークン, 明るい値)` で書く）。暗いテーマの星図の焼いた一枚は `assets/sky-dark.webp`（`assets/sky.webp` と同じ撮り方で、地は `#0d0e13`）。暗いテーマの描画が 28fps を下回る端末では、WebGL を止めてこの一枚に替える。
+- ロゴは各社の公式の配布ファイルを `assets/brand/` に置き、色を塗り替えない。明暗で別のファイルがあるものは `.lg-l`（明るい）と `.lg-d`（暗い）の対で置く。各社の商標の断りは足元の `.foot-tm`。
+- ヒーローの下の紹介の動画は、リポジトリに入れず Cloudflare R2 のバケット `pleiad-media`（https://media.pleiad.dev/ ）に置く。`launch/<版>/launch-{ja,en}-{light,dark}.mp4` と同じ名前の `.webp`（ポスター）に加え、スマホ幅では `launch-{ja,en}-{light,dark}-720.mp4` と `-720.webp` を使う。`main.js` が `<html lang>`・`data-theme`・幅（720px 以下で 720p）から 1 本を選ぶ。差し替えるときは版のフォルダーを替え（`Cache-Control: immutable` で配るので、同じ名前で上書きしない）、`index.html` の `data-base`・`poster` と `en.json` の `film.poster` を新しい版に直す。
+- デザインの決まりは lint で守る（`tools/lint-*.mjs`、CI は `.github/workflows/site.yml`）。`lint-border`: 枠線と線を描く影を引かない。`lint-motion`: 状態で変わる見た目には transition か animation を付け、`display` の出し入れは 0fr/1fr・`@starting-style`・`allow-discrete` で動かし、長さは 60〜1200ms。`lint-words`: 文言の決まり（言い過ぎ・待たせる字・「Fig.」など）。わけがあって外すときは、その行に `/* lint-<名前>: ok 理由 */` を書く（理由が無いと落ちる）。`lint-negative` は、各 lint が `tools/fixtures/` の悪い見本を拾うことを確かめる。

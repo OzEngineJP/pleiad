@@ -20,6 +20,7 @@ import { mergeHostScoped } from '../host-scoped-merge.mjs';
 import { searchHostList } from '../sidebar-search.mjs';
 import { planStatusRepair } from '../status-rename-repair.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, hostInWorkspace, onCurrentWorkspace, workspaceClaim } from '../current-workspace.mjs';
+import { switchHostWaitMs } from '../workspace-switch-gate.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -100,11 +101,17 @@ export function createSidebar(host, getTabs) {
     }).filter((h) => h.id === 'local' || hostInWorkspace(h, workspaceId));
   };
   const hostName = (hostId) => (hostId === 'local' ? localHostName() : S.hosts.find((h) => h.id === hostId)?.name ?? hostId);
+  // ワークスペースを切り替えている間（web/workspace-switch-gate.mjs）は、遅いホストを短い待ちで切り上げて、先に出す。切り上げたホストの行は、
+  // 覆いが外れた後の読み直し（cutShort）で後から足す
+  let cutShort = false;
   const withTimeout = (promise) => {
     let timer = 0;
+    const switching = switchHostWaitMs();
     return Promise.race([
       promise.finally(() => clearTimeout(timer)),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), HOST_WAIT_MS); }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => { if (switching !== null) cutShort = true; reject(new Error('timeout')); }, switching ?? HOST_WAIT_MS);
+      }),
     ]);
   };
   /** 1 ホストの一覧。届かない・つながっていないホストは読みに行かず「届かなかった」にする（一覧から消え、1 行で出る） */
@@ -239,6 +246,10 @@ export function createSidebar(host, getTabs) {
         if (!disposed && !S.loaded) paint();
       } finally {
         loading = null;
+        if (cutShort) {
+          cutShort = false;
+          reloadSoon();
+        }
         if (reloadAfterReady) {
           reloadAfterReady = false;
           if (!disposed) load();

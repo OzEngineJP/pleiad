@@ -132,6 +132,12 @@ scenario('Plus startup metadata selects the host adapter while the desktop uses 
     fetch: async path => json(path === '/session' ? { ...basicAccount, appApi: { browser: 1 } } : { release, api: { browser: 1 } }),
   });
   assert.equal(plus.transport, plus.plusHost);
+  // 起動の入口（web/plus-entrance.mjs）を通るまで、quiet でない読み込みは始めない。入口は quiet で読み、ログイン済みなら admitSession を呼ぶ
+  const early = plus.plusBrowser.loadSession();
+  assert.equal(await Promise.race([early, new Promise(done => setTimeout(() => done('pending'), 15))]), 'pending');
+  assert.equal((await plus.plusBrowser.loadSession({ quiet: true })).tenant.id, team.id);
+  plus.plusBrowser.admitSession();
+  assert.equal((await early).tenant.id, team.id);
   assert.equal((await plus.plusBrowser.loadSession()).tenant.id, team.id);
   await assert.rejects(plus.requestHost('listSessions'), { commandRejected: true });
 });

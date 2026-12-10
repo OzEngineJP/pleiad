@@ -2,7 +2,7 @@
    - 文の中のリンク（.msg-link）: 今のリンクの色・下線のまま、前にリンクの印。字は行き先の名前（引けないときだけ短い住所）。
      名前を引く間は字の代わりに流れる棒
    - 引用カード（.msg-refs > .msg-ref）: リンクを書いた行のすぐ下。面は 1 段明るい地（投稿にマウスを乗せた・自分の吹き出しの中では紙の地）。
-     本文は 4 行で切り、「続きを読む」でその場に広げる。読み込み途中は場所だけ先に出し、ほかは流れる棒（字では知らせない）
+     本文と図は共通の畳み（4 行分）に一緒に入れ、字のないシェブロンで開く。読み込み途中は場所だけ先に出し、ほかは流れる棒（字では知らせない）
    - 入力欄の札（.ref-mini）: 画像・ファイルの札（.md-att-up）の中身を、送った人・場所・本文の頭にしたもの */
 .msg-link svg.i{width:1.05em;height:1.05em;vertical-align:-.17em;margin-right:.2em}
 .msg-link-name{overflow-wrap:anywhere}
@@ -19,9 +19,9 @@ msg-ref-card{display:contents}
 .m.user .msg-ref{background:var(--surface-paper)}
 @media (hover:hover){
   .post:hover .msg-ref,.post:focus-within .msg-ref{background:var(--surface-paper)}
-  .msg-refs .msg-ref:is([data-link],.ext):hover{background:var(--surface-sel)}
+  .msg-refs .msg-ref:is([data-link],.ext):hover:not(:has(.fold-fade:hover,.fold-row:hover,.ref-presents:hover)){background:var(--surface-sel)}
 }
-.msg-ref:is([data-link],.ext):active{transform:scale(.985)}
+.msg-ref:is([data-link],.ext):active:not(:has(.fold-fade:active,.fold-row:active,.ref-presents:active)){transform:scale(.985)}
 .msg-ref:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
 
 .ref-head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0;font-size:var(--fs-ui);line-height:1.4}
@@ -44,16 +44,22 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
   .msg-refs .msg-ref:is([data-link],.ext):hover svg.ci .sf-dot{fill:var(--surface-sel)}
 }
 
-/* 本文は普段の発言と同じ Markdown（.md-content）。4 行で切る（段落・箇条書きをまたいで数える） */
-.ref-body{margin-top:4px;font-size:var(--fs-body);line-height:1.6;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden}
-.msg-ref.open .ref-body{display:block;-webkit-line-clamp:unset;line-clamp:none}
-.ref-more{display:block;margin-top:2px;padding:2px 0;background:transparent;cursor:pointer;font-size:var(--fs-s);font-weight:600;color:var(--ink-blue)} /* allow-blue: リンク（その場で広げる） */
-.ref-more:hover{text-decoration:underline}
-
-.ref-imgs{display:flex;gap:6px;margin-top:8px}
-.ref-img{position:relative;width:72px;height:54px;border-radius:var(--r-s);overflow:hidden;flex:none;line-height:0;background:var(--surface-2)}
-.ref-img img{display:block;width:100%;height:100%;object-fit:cover}
-.ref-img-more{position:absolute;inset:0;display:grid;place-items:center;background:var(--surface-veil);box-shadow:inset 0 0 0 54px var(--surface-veil);color:var(--on-fill);font-weight:650;font-size:var(--fs);line-height:1}
+/* 本文と図・画像は普段の発言と同じ描き方（.md-content・.present）で、共通の畳み（style.css の .fold）に一緒に入れる。
+   畳んだ高さは委譲の「依頼」と同じ 4 行分（--fold-peek）。図だけの高さの上限・畳みの規則は持たない */
+.ref-text{--fold-peek:calc(4lh + 28px);margin-top:4px;font-size:var(--fs-body);line-height:1.6}
+.ref-body{overflow-wrap:anywhere}
+.ref-body:empty{display:none}
+.ref-presents{margin-top:10px}
+.ref-body:empty+.ref-presents{margin-top:0}
+.ref-presents .present+.present{margin-top:8px}
+/* 畳みの枠（overflow:hidden）の中なので、図は枠の幅に合わせ、はみ出す飾り（負の余白・外側の輪・広げる）は付けない */
+.msg-ref .ref-presents .present-visualization.visualize-seamless{margin:0}
+.msg-ref .ref-presents .present-visualization.visualize-seamless:is(:hover,:focus-within,.point){box-shadow:none}
+:is(.col-lane,#thread .mw-body) .msg-ref .present-tools .visualize-widen{display:none}
+/* 畳みの手がかり（薄くなった所・シェブロン）を押している間は、カードの「押したら移る」面にしない。シェブロンの面はカードの面の 1 段上 */
+.msg-ref .fold-btn:hover,.msg-ref .fold:has(>.fold-controls>.fold-fade:hover) .fold-btn{background:var(--surface-2)}
+.m.user .msg-ref .fold-btn:hover,.m.user .msg-ref .fold:has(>.fold-controls>.fold-fade:hover) .fold-btn,
+.post:hover .msg-ref .fold-btn:hover,.post:hover .msg-ref .fold:has(>.fold-controls>.fold-fade:hover) .fold-btn{background:var(--surface-1)}
 
 /* 消えた・見る権限が無い・別の Pleiad・違うワークスペース・古くて引けない: 印と弱い字の 1 行。
    消えた・見る権限が無いは押しても移らない。別の Pleiad は外のブラウザーで開き、違うワークスペース・古くて引けないは開けば移る */
@@ -98,11 +104,10 @@ svg.ci .sf-dot{fill:var(--surface-paper)}
 .md-ref-pv[data-state=ok]:is(:hover,:focus-within) .md-att-acts{opacity:1}
 @media (hover:none){.md-ref-pv[data-state=ok] .md-att-acts{opacity:1}}
 
-/* スマホ: 場所は名前の下の行へ。「続きを読む」は押しやすい高さ */
+/* スマホ: 場所は名前の下の行へ */
 @media (max-width:700px){
   .ref-head .ref-src{flex-basis:100%;padding-left:26px}
   .ref-head .ref-time+.ref-src::before,.ref-head .ref-name+.ref-src::before{content:none}
-  .ref-more{min-height:36px;font-size:var(--fs-ui)}
 }
 @media (prefers-reduced-motion:reduce){
   .msg-ref.arrive>*,.ref-mini.arrive,.ref-bar,.msg-link-name.ld,.md-ref-pv.enter,.md-ref-pv.leave{animation:none}

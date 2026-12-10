@@ -39,3 +39,18 @@ export async function conversationBilling(lookup, id, o = {}) {
   if (!row?.found) return turnBilling({ ...rest, workspaceId: null, unavailable: true });
   return turnBilling({ ...rest, workspaceId: row.workspaceId });
 }
+
+/**
+ * ほかの端末の会話から任された分（ホストに依頼元の会話の記録は無い）の料金の払い先。端末が依頼に載せた払う先
+ * （core/remote/agent-protocol.mjs の normalizeRequesterBilling の形）から決める。載っていない（古い端末）は null で、
+ * 呼ぶ側はこれまでどおり個人として扱う。unavailable は個人へ寄せずに止める。組織は Plus が券を出すときに PC の持ち主が
+ * その組織に入っているかを確かめるので、端末の値は払う先の候補にしかならない
+ * @param {{ workspaceId?: string|null, unavailable?: true }|null|undefined} billing
+ * @param {Parameters<typeof turnBilling>[0]} [o]  workspaceId・unavailable 以外
+ */
+export function requesterTurnBilling(billing, o = {}) {
+  if (!billing) return null;
+  const { workspaceId: _ignored, unavailable: _unused, ...rest } = o ?? {};
+  if (billing.unavailable === true) return turnBilling({ ...rest, workspaceId: null, unavailable: true });
+  return turnBilling({ ...rest, workspaceId: typeof billing.workspaceId === 'string' ? billing.workspaceId : null });
+}

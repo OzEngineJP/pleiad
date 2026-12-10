@@ -205,6 +205,91 @@ try {
   assert.equal(await page.evaluate(() => location.hash), channelHash(acme.channel.id));
   console.log('OK reload: a saved view from the previous workspace is closed, one from the current workspace stays');
 
+  // 5b. 切り替えの途中の画面（web/workspace-switch-gate.mjs）: 押した次のコマから、前のワークスペースのものを 1 コマも見せず、
+  //     読み込み中の帯に替える。揃ったら覆いが外れて新しいものが出る。失敗したら元の画面に戻して知らせる
+  // beforeClick: メニューを開いた後、選ぶ直前に呼ぶ（開いている間は前のものが見えていてよいので、見張りはここから数える）
+  const pick = async (name, beforeClick) => {
+    const menu = page.getByRole('menu', { name: 'ワークスペース' });
+    await page.locator('.side-rail > .workspace-trigger').click();
+    await menu.waitFor();
+    await beforeClick?.();
+    await menu.getByRole('menuitemradio', { name: new RegExp(name) }).click();
+  };
+  const holdSelect = async () => {
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await page.route('**/workspace-data/selectWorkspace', async route => { await held; await route.continue(); });
+    return release;
+  };
+  // 前のワークスペースの文字が 1 コマでも見えたら記録する（画面の上のどの面も。隠した（visibility）ものは見えない）。
+  // 帯に替えている間（html[data-ws-veil]）は、新しいワークスペースのものも含めて、面の字が 1 つでも見えたら記録する（揃う前に一部だけ出さない）
+  const watchLeaks = marker => page.evaluate(source => {
+    const pattern = new RegExp(source);
+    const faces = ['#groups', '#channelsSide', '#chFeed', '#chThread', '#channelsBody', '#channelsPageTitle', '#logFrame', '#conversationTitle'];
+    window.plyLeaks = [];
+    window.plyLeakFrames = 0;
+    window.plyLeakStop = false;
+    // 数えるのは、ワークスペースの行を押してから（押す前の、メニューを開いている間は前のものが見えていてよい）
+    let counting = false;
+    document.addEventListener('click', event => { if (event.target.closest?.('.workspace-options')) counting = true; }, { capture: true, once: true });
+    const frame = () => {
+      if (counting) window.plyLeakFrames += 1;
+      for (const selector of counting ? faces : []) {
+        for (const node of document.querySelectorAll(`${selector} *`)) {
+          const text = (node.textContent ?? '').trim();
+          const veiled = document.documentElement.hasAttribute('data-ws-veil');
+          if (node.children.length || !text || (!veiled && !pattern.test(text))) continue;
+          const rect = node.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0 && getComputedStyle(node).visibility !== 'hidden') window.plyLeaks.push(`${selector}: ${text.slice(0, 40)} (veiled ${veiled}, frame ${window.plyLeakFrames}, switch ${document.querySelector('.side-rail > .workspace-trigger')?.getAttribute('data-switch')})`);
+        }
+      }
+      if (!window.plyLeakStop) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }, marker.source);
+  const leaks = () => page.evaluate(() => { window.plyLeakStop = true; return { leaks: window.plyLeaks, frames: window.plyLeakFrames }; });
+
+  //    成功: 答えを止めている間も、帯に替わっていて、前の Acme のものは見えない。レールの頭文字は行き先に替わる
+  await goto(channelHash(acme.channel.id));
+  await page.locator(`#chFeed [data-post-id="${acme.post.id}"]`).waitFor();
+  const before = (await page.locator('.side-rail > .workspace-trigger').innerText()).trim();
+  const releaseSelect = await holdSelect();
+  await pick('Personal', () => watchLeaks(/acme/i));
+  await page.waitForFunction(() => document.querySelector('.side-rail > .workspace-trigger')?.getAttribute('data-switch') === 'asking');
+  assert.equal(await page.locator('html').getAttribute('data-ws-veil'), 'channels', 'the bot screen is replaced by bands');
+  assert.equal(await page.locator('.ws-sw-veil:visible').count(), 2, 'the side list and the right screen are covered by bands');
+  assert.ok(await page.locator('.ws-sw-veil:visible .history-line').count() > 0, 'the veil is made of the loading bands');
+  assert.equal(await page.locator('.ws-sw-veil').evaluateAll(nodes => nodes.every(node => node.innerText === '')), true, 'no wait text is shown');
+  assert.notEqual((await page.locator('.side-rail > .workspace-trigger').innerText()).trim(), before, 'the rail initial is the destination while asking');
+  releaseSelect();
+  await triggerIs(page, 'Personal');
+  await page.unroute('**/workspace-data/selectWorkspace');
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-ws-veil') && !document.documentElement.hasAttribute('data-ws-arrive'));
+  assert.equal(await page.locator('.ws-sw-veil:visible').count(), 0, 'the bands are gone once everything arrived');
+  await hashIs(personalTop);
+  const shownAfter = await leaks();
+  assert.deepEqual(shownAfter.leaks, [], 'no frame shows the previous workspace while switching');
+  assert.ok(shownAfter.frames > 0);
+  assert.equal(await page.locator('html').getAttribute('data-ws-veil'), null);
+  console.log('OK switching: the previous workspace never shows, the bands cover it and it all arrives at once');
+
+  //    失敗: 帯は外れて元の画面（Acme のチャンネル）に戻り、いつもの知らせが出る。レールの頭文字も元に戻る
+  await choose('Acme');
+  await goto(channelHash(acme.channel.id));
+  await page.locator(`#chFeed [data-post-id="${acme.post.id}"]`).waitFor();
+  await page.route('**/workspace-data/selectWorkspace', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'INTERNAL', message: 'failed' }) }));
+  await pick('Personal');
+  await page.getByText('ワークスペースを切り替えられませんでした').waitFor();
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-ws-veil'));
+  assert.equal(await page.locator('.ws-sw-veil:visible').count(), 0, 'the bands are gone after the failure');
+  await page.unroute('**/workspace-data/selectWorkspace');
+  // 返した 500 は、ブラウザーが画面の記録に出す（この試験が起こした誤りなので、最後の「誤りが無い」の確かめから外す）
+  errors.splice(0, errors.length, ...errors.filter(message => !/status of 500/.test(message)));
+  await triggerIs(page, 'Acme');
+  assert.equal(await page.locator(`#chFeed [data-post-id="${acme.post.id}"]:visible`).count(), 1, 'the original screen is back');
+  assert.equal((await page.locator('.side-rail > .workspace-trigger').innerText()).trim(), before);
+  console.log('OK switching failure: the original screen comes back and the usual notice shows');
+
   // 6. スマホ: 通知はどのワークスペースの分も届く。個人を選んだまま Acme のスレッドの通知を押すと、Acme へ切り替えてから開き、
   //    そのまま返信・リアクション・既読ができる（サーバーは人の書き込みでも、選んでいる所の外のチャンネルなら断る）
   await choose('Personal');

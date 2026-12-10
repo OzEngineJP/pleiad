@@ -1,4 +1,4 @@
-import { buildItems, attachmentMessageIndex } from "../../web/timeline.mjs";
+import { buildItems, attachmentMessageIndex, presentsOfMessage } from "../../web/timeline.mjs";
 
 export const name = "attachment-order";
 export const title = "添付画像が送信元の発言の直後に残る";
@@ -35,4 +35,14 @@ export default async function(t) {
   const viz={kind:"visualization",by:"ai",path:"D:/x.html",at:"2026-09-11T12:58:53.000Z"};  // 2 番目と 3 番目の発言の間の時刻
   const ordered=buildItems(numericMessages,[viz]);
   t.ok("発言が ms・提示が ISO でも時刻で並ぶ", ordered.findIndex(i=>i.kind==="present") === 2);
+
+  // 引用カードが本文の下に出す提示: AI の発言に結び付いた visualize と、次の発言までに出た提示だけ（人の添付・出来事の行は含めない）
+  const ref='visualize{"path":"D:/x.html","title":"図"}';
+  const quoted=[{uuid:"q0",role:"user",text:"図にして",at},{uuid:"q1",role:"assistant",text:`これです\n${ref}`,at:"2026-09-11T12:59:00.000Z"},{uuid:"q2",role:"user",text:"ありがとう",at:"2026-09-11T13:05:00.000Z"}];
+  const figure={kind:"visualization",by:"ai",path:"D:/x.html",reference:ref,at:"2026-09-11T12:59:01.000Z"};
+  const event={kind:"worktree",by:"ai",at:"2026-09-11T12:59:02.000Z"};
+  const keys=(id,list)=>presentsOfMessage(quoted,list,id).map(({pi})=>pi).join();
+  t.ok("AI の発言に結び付いた図を、記録の通し番号つきで返す", keys("q1",[figure])==="0");
+  t.ok("出来事の行（worktree など）は本文の下に出さない", keys("q1",[figure,event])==="0");
+  t.ok("人の発言・無い発言は空", keys("q0",[figure])==="" && keys("zz",[figure])==="");
 }

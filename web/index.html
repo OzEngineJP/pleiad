@@ -30,6 +30,7 @@
 <link rel="stylesheet" href="/chrome-control.css">
 <link rel="stylesheet" href="/settings-trace.css">
 <link rel="stylesheet" href="/channels-side.css">
+<link rel="stylesheet" href="/workspace-switch.css">
 <link rel="stylesheet" href="/channels-feed.css">
 <link rel="stylesheet" href="/channels-thread.css">
 <link rel="stylesheet" href="/bot-page.css">
@@ -115,6 +116,8 @@
       <section class="cs-sec" data-sec="routines"></section>
       <section class="cs-sec" data-sec="channels"></section>
     </div>
+    <!-- ワークスペースを切り替えている間の読み込み中の帯（web/workspace-switch-gate.mjs・web/workspace-switch.css）。ふだんは出ない -->
+    <div class="ws-sw-veil ws-sw-side" aria-hidden="true"><div class="side-skeleton"><div class="side-skel-row"><i class="history-line"></i><i class="history-line"></i></div><div class="side-skel-row"><i class="history-line"></i><i class="history-line"></i></div><div class="side-skel-row"><i class="history-line"></i><i class="history-line"></i></div><div class="side-skel-row"><i class="history-line"></i><i class="history-line"></i></div><div class="side-skel-row"><i class="history-line"></i><i class="history-line"></i></div><div class="side-skel-row"><i class="history-line"></i><i class="history-line"></i></div><div class="side-skel-row"><i class="history-line"></i><i class="history-line"></i></div><div class="side-skel-row"><i class="history-line"></i><i class="history-line"></i></div></div></div>
     <div id="appFrameSettingsNavMount"></div>
     <div id="appFrameListMount"></div>
     <div class="pop" id="iconPop" hidden></div>
@@ -176,7 +179,7 @@
            700px 以下は 2 行で、題の下に「⇄ ホスト名」（モバイル版の殻・リモートの窓の狭い幅。web/remote-shell.mjs）・
            「↖ 依頼元の会話」・「⇄ 端末の AI から」を弱い字で並べる -->
       <div class="title-col">
-        <span id="conversationTitle"></span>
+        <span id="conversationTitle"></span><i class="history-line ws-sw-title-line" aria-hidden="true"></i>
         <div class="title-sub" id="titleSub"></div>
       </div>
       <!-- 頭の行のアイコン（docs/design-system.md「会話の頭の行のアイコン」）。通話・ToDo・目次・右の欄の開け閉めの順に同じ大きさで並べる（通話のボタンは web/voice が ToDo の前に差し込む） -->
@@ -187,7 +190,7 @@
     <div id="storageBannerHost"></div>
     <!-- 稼働表示（考えている・経過時間）は会話の筋の末尾の節として client.mjs が描く。固定の帯は置かない -->
     <!-- 会話を包む入れ物。最新へ・地図（web/conversation-nav-view.mjs）を #log の外に重ねる -->
-    <div class="log-frame" id="logFrame"><div id="noAgent" hidden></div><div id="log"><div id="historyWait"></div><div class="thread" id="thread"></div></div></div>
+    <div class="log-frame" id="logFrame"><div id="noAgent" hidden></div><div id="log"><div id="historyWait"></div><div class="thread" id="thread"></div></div><div class="ws-sw-veil ws-sw-chat" aria-hidden="true"><div class="history-wait-skeleton"><div class="m history-skeleton"><div class="history-lines"><span class="history-line"></span><span class="history-line"></span></div></div><div class="m history-skeleton"><div class="history-lines"><span class="history-line"></span><span class="history-line"></span><span class="history-line"></span></div></div><div class="m history-skeleton"><div class="history-lines"><span class="history-line"></span><span class="history-line"></span></div></div></div></div></div>
 
     <p id="deletedBotNotice" class="deleted-bot-notice" role="status" hidden></p>
     <form class="composer" id="composer">
@@ -277,10 +280,11 @@
     <section class="channels-view" id="channelsView" aria-labelledby="channelsPageTitle" inert>
       <header class="top">
         <button type="button" class="btn btn-icon side-toggle side-opener" id="chOpenSidebar" data-shortcut="B" data-i18n-title="app.openSidebarTitle" aria-controls="sidebar" aria-keyshortcuts="Control+B"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-        <h2 id="channelsPageTitle" data-i18n="channels:side.tabs.channels"></h2>
+        <h2 id="channelsPageTitle" data-i18n="channels:side.tabs.channels"></h2><i class="history-line ws-sw-title-line" aria-hidden="true"></i>
       </header>
       <!-- チャンネルの流れ・スレッド・bot のページ・ルーティンの編集は、各パッケージがこの中に作る -->
       <div class="ch-body" id="channelsBody"><p class="ch-empty" data-i18n="channels:feed.empty"></p></div>
+      <div class="ws-sw-veil ws-sw-channels" aria-hidden="true"><div class="history-wait-skeleton"><div class="m history-skeleton"><div class="history-lines"><span class="history-line"></span><span class="history-line"></span></div></div><div class="m history-skeleton"><div class="history-lines"><span class="history-line"></span><span class="history-line"></span><span class="history-line"></span></div></div><div class="m history-skeleton"><div class="history-lines"><span class="history-line"></span><span class="history-line"></span></div></div></div></div>
     </section>
   </main>
 

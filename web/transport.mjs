@@ -63,10 +63,17 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   // sessionStorage は、使えない設定では触るだけで例外になる。使うときに取る（取れなければ読み直さない）。
   storage = () => globalThis.window?.sessionStorage,
   workspaceStorage = () => globalThis.window?.localStorage,
+  // entrance: 起動の入口（web/plus-entrance.mjs）がログインを確かめ、admit() を呼ぶまで、quiet でない読み込み（loadSession と、
+  // それを通る loadScope・workspaceRequest など）を始めない。入口より先に走った部品（左の列のワークスペースの切り替えが起動時に読む
+  // client など）の 401 が、ログアウト中・ログインの途中に「期限切れ」の印を付けて読み直すのを防ぐ。印はログイン中の 401 にだけ付く
+  entrance = false,
 } = {}) {
   const query = new URLSearchParams(location.search);
   let session;
   let workspace;
+  let admit = () => {};
+  /** @type {Promise<void> | null} */
+  let admitted = entrance ? new Promise(resolve => { admit = resolve; }) : null;
 
   // ログインの期限が切れた（401）とき、同じ画面を 1 回だけ読み直す。入口（web/plus-entrance.mjs）が Google のログインを黙って確かめて
   // （アカウントのログインが残っていれば）このページへ戻してくれるので、画面の中でログインを持ち直す必要は無い。
@@ -104,6 +111,8 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   }
 
   function loadSession({ quiet } = {}) {
+    // 入口がログインを確かめるまでは待つ（ログインしていなければ、入口の画面が覆ったまま終わらない）
+    if (admitted && !quiet) return admitted.then(() => loadSession());
     session ??= (async () => {
       const release = releaseStartup.exec(startup)?.[1];
       if (!release) throw new Error('Invalid Plus startup URL');
@@ -167,7 +176,13 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   }
 
   // writable: ページ・データベースの書き込みも同じ口（クッキー + CSRF）で送る。読み手（plus-workspace.mjs）が見て、書く操作を開く
-  return { loadSession, loadScope, workspaceRequest, syncRequest, databaseTicket, writable: true };
+  /** 入口がログイン済みと確かめた。待たせていた読み込みを始める（entrance が無ければ何もしない） */
+  function admitSession() {
+    admitted = null;
+    admit();
+  }
+
+  return { loadSession, loadScope, workspaceRequest, syncRequest, databaseTicket, admitSession, writable: true };
 }
 
 /**
@@ -357,7 +372,8 @@ const notifyReply = (reply) => { for (const listener of replyWatch.listeners) li
 export function createClientTransport({ document = globalThis.document, location = globalThis.location,
   protocolVersion, fetch: send, ...options }) {
   const startup = document?.querySelector('meta[name="pleiad-plus-startup"]');
-  const plusBrowser = startup ? createPlusBrowserTransport(startup.content, location, send) : null;
+  // 起動は必ず入口（web/client-wire/frame.mjs の enterPlus）を通るので、入口の判定まで quiet でない読み込みを待たせる
+  const plusBrowser = startup ? createPlusBrowserTransport(startup.content, location, send, { entrance: true }) : null;
   const watched = (opts) => createTransport({ ...opts, onReply: notifyReply });
   const plusHost = plusBrowser ? createPlusHostTransport({ createTransport: watched, plusBrowser, protocolVersion, fetch: send, ...options }) : null;
   const transport = plusHost ?? watched({ ...options, fetchBulk });

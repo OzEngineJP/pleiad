@@ -404,9 +404,8 @@ export const ALLOWED = [
   { file: 'core/computer-use/apps.mjs', ids: ['claude', 'codex'], reason: 'computer-use が起動したと見なす CLI の実行ファイル名（プロセス名との照合）' },
   { file: 'core/ops/mcp.mjs', ids: ['claude', 'codex', 'devin'], reason: 'MCP の操作が扱える形式（core/mcp-config.mjs と同じ 3 形式）' },
   { file: 'core/hooks-agents.mjs', ids: ['grok', 'devin'], reason: 'compat: Claude の設定の Hooks を自分で取り込むエージェントの取り込みの止め方（Grok の互換・Devin の取り込み）' },
-  { file: 'site/main.js', ids: ['claude', 'codex'], reason: 'デモの描画のためのチップの表（対応エージェントの名簿ではない）' },
-  { file: 'site/tools/build-site.mjs', ids: ['claude', 'antigravity'], reason: 'サイトのロゴの素材名（openai はロゴのファイル名でエージェントの id ではない）' },
-  { file: 'site/tools/check-i18n.mjs', ids: ['claude', 'antigravity'], reason: '英語版の {name} 置き換えの素材名（openai はロゴのファイル名でエージェントの id ではない）' },
+  { file: 'site/main.js', ids: ['claude', 'codex', 'antigravity'], reason: 'ヒーローの星図に浮かべる札のロゴ（デモの絵。対応エージェントの名簿ではない）' },
+  { file: 'site/tools/build-site.mjs', ids: ['claude', 'antigravity', 'opencode', 'devin', 'grok'], reason: '辞書の {名前} を展開する各社のロゴの素材（Codex は openai、Pleiad は pleiad の名で置くので id とずれる）' },
 ];
 
 const same = (a, b) => a.size === b.size && [...a].every(x => b.has(x));

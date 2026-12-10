@@ -1,0 +1,20 @@
+.btn { transition: background .2s var(--ease), color .2s; }
+.btn:hover { background: #eee; color: #000; }
+.card { transition: all .3s ease; }
+.card.is-open { opacity: 1; transform: none; }
+.tile { transition: background-color .25s; }
+.tile.lit { background: red; }
+.nav-dl { transition: opacity .3s, transform .3s, visibility 0s; }
+.nav:not(.show-dl) .nav-dl { opacity: 0; transform: translateY(-6px); visibility: hidden; }
+.acc { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .3s; }
+.acc.is-open { grid-template-rows: 1fr; }
+.pop { transition: opacity .2s, display .2s allow-discrete; }
+.pop.is-open { display: block; opacity: 1; }
+.glow { animation: pulse 2.4s infinite; }
+.glow:hover { opacity: .5; }
+.skip:hover { color: red; } /* lint-motion: ok 試験用の例外。見た目の変化が意図的に即時 */
+:root[data-theme="dark"] { --bg: #000; }
+@keyframes pulse { from { opacity: .4; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+}

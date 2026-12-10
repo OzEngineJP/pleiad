@@ -6,7 +6,7 @@
 //   - delegation.*: 本文を載せない一覧・offset で読む結果
 import { registry } from '../../core/ops/index.mjs';
 import { OpError } from '../../core/ops/registry.mjs';
-import { LIST_DEFAULT, LIST_MAX, READ_CHARS_DEFAULT, READ_CHARS_MAX, READ_SIDE_MAX, READ_TOTAL_MAX, decodeCursor, listRowOf, pageSessions, readWindow } from '../../core/ops/sessions.mjs';
+import { MESSAGE_BODY_MAX, LIST_DEFAULT, LIST_MAX, READ_CHARS_DEFAULT, READ_CHARS_MAX, READ_SIDE_MAX, READ_TOTAL_MAX, decodeCursor, listRowOf, pageSessions, readWindow } from '../../core/ops/sessions.mjs';
 import { settings } from '../../core/ops/settings.mjs';
 import { taskRow } from '../../core/ops/delegation.mjs';
 
@@ -88,6 +88,7 @@ export default async function (t) {
     list: async () => rows,
     get: async (id) => (id === 'a' || id === 'me' ? { row: row(id, { mode: 'default', model: 'smart', effort: '' }), children: ['c'], history: Array.from({ length: 12 }, (_, i) => ({ at: `2026-10-0${1 + (i % 9)}T00:00:00Z`, by: i === 11 ? 'agent' : 'human', ...(i === 11 ? { via: 'mcp', bySession: 'me' } : {}), field: 'title', from: `t${i}`, to: `t${i + 1}`, reason: null })) } : null),
     read: async (id) => (id === 'a' ? all : null),
+    messageBody: async (id, messageId) => (id !== 'a' ? null : { message: all.find((m) => m.uuid === messageId) ?? (messageId === 'big' ? { uuid: 'big', role: 'assistant', text: 'あ'.repeat(MESSAGE_BODY_MAX + 5), at: null } : null), presents: [{ kind: 'visualization', i: 0 }] }),
     setTitle: async (id, title, opts) => { calls.push(['title', id, title, opts]); },
     setStatus: async (id, status, opts) => { calls.push(['status', id, status, opts]); return ['k']; },
   };
@@ -109,6 +110,13 @@ export default async function (t) {
   t.ok('sessions.read の無い会話は SESSION_NOT_FOUND、無い発言は MESSAGE_NOT_FOUND', (await run(human, 'sessions.read', { sessionId: 'z' })).code === 'SESSION_NOT_FOUND'
     && (await run(human, 'sessions.read', { sessionId: 'a', messageId: 'zz' })).code === 'MESSAGE_NOT_FOUND');
   t.ok('上限を超える入力は INVALID', (await run(human, 'sessions.read', { sessionId: 'a', after: 99 })).code === 'INVALID');
+  const body = await run(human, 'sessions.messageBody', { sessionId: 'a', messageId: 'm5' });
+  t.ok('sessions.messageBody は 1 件の全文と提示（図）を返す', body.ok && body.result.uuid === 'm5' && body.result.truncated === false && body.result.presents.length === 1, JSON.stringify(body.result));
+  const huge = await run(human, 'sessions.messageBody', { sessionId: 'a', messageId: 'big' });
+  t.ok('異常に大きい発言だけ上限で切り、切ったと知らせる', huge.ok && huge.result.text.length === MESSAGE_BODY_MAX && huge.result.truncated === true);
+  t.ok('messageBody の無い会話・無い発言は SESSION_NOT_FOUND・MESSAGE_NOT_FOUND', (await run(human, 'sessions.messageBody', { sessionId: 'z', messageId: 'm5' })).code === 'SESSION_NOT_FOUND'
+    && (await run(human, 'sessions.messageBody', { sessionId: 'a', messageId: 'zz' })).code === 'MESSAGE_NOT_FOUND');
+  t.ok('messageBody は画面だけの操作（AI・CLI の口には出さない）', !registry.ops.find((o) => o.id === 'sessions.messageBody').surfaces.mcp && !registry.ops.find((o) => o.id === 'sessions.messageBody').surfaces.cli);
 
   const own = await run(agent('me'), 'sessions.setTitle', { title: '  新しい題  ', reason: '整理' });
   t.ok('AI は sessionId を省けば自分の会話の題を変える（前後の空白は削る）', own.ok && own.result.sessionId === 'me' && own.result.title === '新しい題' && calls[0].join('|').startsWith('title|me|新しい題'), JSON.stringify(calls[0]));
