@@ -30,13 +30,14 @@
 //   emit({ type: 'notificationsChanged', unread, waiting }) … 件数が変わったとき（画面のベルの数。リモートの端末にも届く）
 //   行（公開）: { id, seq, kind, at, unread, resolvedAt?, outcome?, target: { sessionId?, uuid?, channelId?, threadId?, postId?, settings? },
 //                actor?: { kind: 'bot' | 'agent', name, icon? },
-//                ask?: 'approval' | 'question' | 'device' | 'syncApproval' | 'syncRecovery' | 'syncRestarted', count?, title?,
+//                ask?: 'approval' | 'question' | 'device' | 'syncApproval' | 'syncRecovery' | 'syncRestarted' | 'memoryHalt', count?, title?,
 //                channelName?, home?: true（一時チャット）, threadTitle?,
 //                todo?: { id, scope: { kind, id } }, todoTitle? }
-//     target.settings: 開く設定の面（'sync' / 'remote'）
+//     target.settings: 開く設定の面（'sync' / 'remote' / 'memory'）
 //   ask: 'todo' は ToDo の項目が人の返事を待っている（external.humanWaiting。返事待ちにした時刻 humanWaitingAt を持つ項目だけ）。dedupeKey は `todo:<持ち主の種類>:<持ち主の id>:<項目の id>:<載せた時刻>`。
 //   ToDo の表が正本なので起動時の決着から外し、返事待ちが外れたら 'answered' で決着させる（core/notification-sources.mjs の todoWaits）。
 //   前の版が起動時に古い返事待ちへ載せた行は、起動して最初の集め直しの前に消す（adoptTodoWaits）
+//   止まりを解く（もう一度・再有効化）と消える。core/memory/learn.mjs）
 //   ask: 'device' は新しい端末が PC の画面の承認を待っている（dedupeKey は `wait:device:<申し込みの id>`、title は端末の名前、
 //   target.settings は 'remote'）
 import crypto from 'node:crypto';

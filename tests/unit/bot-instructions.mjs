@@ -1,6 +1,6 @@
 // bot の人格の文と触れてよいフォルダーを、3 つのバックエンドへ渡す形。LLM も本物の CLI も呼ばない（tests/unit/control-delivery.mjs と同じ作り）:
 //   - 人格の文は決定的（毎ターン同じバイト列。時刻・件数を入れない）で、人格・名前・アイコンを直したときだけ変わる
-//   - Claude: systemPrompt.append の最後（snapshot: false）・additionalDirectories・組み込みの自動メモリを切る設定。Codex: 毎ターンの turn/start の collaborationMode（developerInstructions には入れない）・sandboxPolicy の writableRoots。
+//   - Claude: systemPrompt.append の最後（snapshot は付けない。読めないファイルで欠けたターンだけ snapshot: false）・additionalDirectories・組み込みの自動メモリを切る設定。Codex: 毎ターンの turn/start の collaborationMode（developerInstructions には入れない）・sandboxPolicy の writableRoots。
 //     Antigravity: エージェント定義の本文・--add-dir と、人格のハッシュによる起こし直しの判定（別プロセス）
 //   - 「すべてのフォルダー」は書き込みの範囲を限れないモードだけ（Claude の Bypass・Codex の Bypass・Antigravity）。Codex の full は選択が有効のまま
 import fs from 'node:fs/promises';
@@ -207,21 +207,23 @@ export default async function (t) {
   const folders = folderPlan(owl, ask, '/work/a');
   const first = await claudeTurn({ botInstructions: ja, botFolders: folders, controlRuntime: { url: 'http://127.0.0.1:1/mcp/control', headers: { Authorization: 'Bearer x' }, instructions: 'CONTROL-INSTRUCTIONS', env: {} } });
   const appended = first?.systemPrompt?.append ?? '';
-  // E1-2: CLI は最初のターンのシステムプロンプトを記録して使い回す（既定）。bot の会話は記録せず毎ターン組み直すので、人格を直すと動いている会話に届く
-  ok('Claude: bot の会話は systemPrompt.snapshot: false（人格を直した会話にも次のターンから届く）', first?.systemPrompt?.snapshot === false, JSON.stringify(first?.systemPrompt).slice(0, 120));
+  // CLI は最初のターンのシステムプロンプトを記録して使い回す（既定）。bot の会話もそのまま使い回す（snapshot を付けない）。
+  // 人格を直したときは、次のターンの末尾の知らせで届く（core/bots/dispatch.mjs の personaKey。tests/unit/bot-dispatch.mjs）
+  ok('Claude: bot の会話は systemPrompt に snapshot を付けない（最初のターンの記録を使い回す）', first?.systemPrompt && !('snapshot' in first.systemPrompt), JSON.stringify(first?.systemPrompt).slice(0, 120));
   // E1-1: 組み込みの自動メモリを切る（「覚えて」が本物のホームの ~/.claude/projects/…/memory に書かれない）
   ok('Claude: bot の会話は組み込みの自動メモリを切る（settings.autoMemoryEnabled: false）', first?.settings?.autoMemoryEnabled === false, JSON.stringify(first?.settings));
+  ok('Claude: 指示は最初のターンに記録されるエージェントの印（traits.instructionsAtStart）を持つ（直した人格は末尾の知らせで渡る）', claude.traits?.instructionsAtStart === true, JSON.stringify(claude.traits));
   ok('Claude: 人格の文は systemPrompt.append の最後', appended.endsWith(ja) && appended.indexOf('CONTROL-INSTRUCTIONS') < appended.indexOf(ja), appended.slice(-200));
   ok('Claude: cwd 以外のフォルダーを additionalDirectories に', first.additionalDirectories?.join() === '/work/b,/docs', JSON.stringify(first.additionalDirectories));
   const second = await claudeTurn({ botInstructions: botInstructions({ ...owl }, 'ja'), botFolders: folders });
   ok('Claude: 同じ bot の次のターンも同じバイト列（キャッシュを壊さない）', JSON.stringify(second.systemPrompt) === JSON.stringify((await claudeTurn({ botInstructions: ja, botFolders: folders })).systemPrompt) && second.systemPrompt.append === ja);
   const edited = await claudeTurn({ botInstructions: botInstructions({ ...owl, persona: '朝型' }, 'ja'), botFolders: folders });
-  ok('Claude: 人格を直したターンから変わる', edited.systemPrompt.append !== ja && edited.systemPrompt.append.includes('朝型'));
+  ok('Claude: 人格を直した後の append は新しい人格になる（記録のない会話・新しい会話はこれが届く。使い回す会話は末尾の知らせで届く）', edited.systemPrompt.append !== ja && edited.systemPrompt.append.includes('朝型'));
   const plainClaude = await claudeTurn({});
   ok('Claude: bot でなければ何も足さない（systemPrompt も additionalDirectories も無い）', !plainClaude.systemPrompt && !('additionalDirectories' in plainClaude));
   const chatWithContext = await claudeTurn({ controlRuntime: { url: 'http://127.0.0.1:1/mcp/control', headers: { Authorization: 'Bearer x' }, instructions: 'CONTROL-INSTRUCTIONS', env: {} } });
   ok('Claude: bot でない会話は snapshot も自動メモリの設定も変えない（Chats の挙動のまま）', chatWithContext.systemPrompt && !('snapshot' in chatWithContext.systemPrompt) && !plainClaude.settings && !chatWithContext.settings, JSON.stringify([chatWithContext.systemPrompt, chatWithContext.settings]));
-  ok('Claude: 同じ人格の次のターンは snapshot も自動メモリの設定も同じ（キャッシュの並びを変えない）', JSON.stringify(second.systemPrompt) === JSON.stringify((await claudeTurn({ botInstructions: ja, botFolders: folders })).systemPrompt) && second.systemPrompt.snapshot === false && JSON.stringify(second.settings) === JSON.stringify(first.settings));
+  ok('Claude: 同じ人格の次のターンは snapshot も自動メモリの設定も同じ（キャッシュの並びを変えない）', JSON.stringify(second.systemPrompt) === JSON.stringify((await claudeTurn({ botInstructions: ja, botFolders: folders })).systemPrompt) && !('snapshot' in second.systemPrompt) && JSON.stringify(second.settings) === JSON.stringify(first.settings));
   // 読めないファイルがあって指示・Skills が欠けたターン（contextRuntime.partial）は、bot でなくても記録させない。
   // 最初のターンで欠けると、欠けた一覧と「読めなかった」の知らせが会話の終わりまで使い回される（2026-12-06 の実機の確認）
   const contextTurn = partial => claudeTurn({ contextRuntime: { owners: { instruction: 'agents', skill: 'agents', mcp: 'agents' }, mcp: { named: false, suppress: [] }, docs: null,
@@ -229,6 +231,9 @@ export default async function (t) {
   const [partialTurn, wholeTurn] = [await contextTurn(true), await contextTurn(false)];
   ok('Claude: 読めないファイルで欠けたターンは systemPrompt.snapshot: false（次のターンに読めれば届く）', partialTurn?.systemPrompt?.snapshot === false && partialTurn.systemPrompt.append.includes('CONTEXT-PROMPT'), JSON.stringify(partialTurn?.systemPrompt).slice(0, 120));
   ok('Claude: 欠けていないターンは snapshot を変えない（最初のターンを記録して使い回す既定のまま）', wholeTurn?.systemPrompt && !('snapshot' in wholeTurn.systemPrompt) && wholeTurn.systemPrompt.append.includes('CONTEXT-PROMPT'), JSON.stringify(wholeTurn?.systemPrompt).slice(0, 120));
+  const botPartial = await claudeTurn({ botInstructions: ja, botFolders: folders, contextRuntime: { owners: { instruction: 'agents', skill: 'agents', mcp: 'agents' }, mcp: { named: false, suppress: [] }, docs: null,
+    prompt: 'CONTEXT-PROMPT', partial: true, url: 'http://127.0.0.1:1/mcp/context', headers: { Authorization: 'Bearer x' } } });
+  ok('Claude: bot の会話でも、読めないファイルで欠けたターンは systemPrompt.snapshot: false', botPartial?.systemPrompt?.snapshot === false, JSON.stringify(botPartial?.systemPrompt).slice(0, 120));
   // S-9: ro のフォルダーの編集は Claude Code の deny ルール（disallowedTools）で断る。ro が無ければ付けない
   ok('S-9: Claude は ro のフォルダーの Edit（Write・NotebookEdit を含む）を disallowedTools の deny ルールで断る', first.disallowedTools?.join() === 'Edit(//docs/**)', JSON.stringify(first.disallowedTools));
   ok('S-9: deny ルールのパスは // で始まる絶対パス（Windows は C:\\a → //c/a にそろえる）', readOnlyDenyRules(['C:\\Users\\me\\docs\\', 'd:/x/y', '/work/b']).join() === 'Edit(//c/Users/me/docs/**),Edit(//d/x/y/**),Edit(//work/b/**)', readOnlyDenyRules(['C:\\Users\\me\\docs\\']).join());
