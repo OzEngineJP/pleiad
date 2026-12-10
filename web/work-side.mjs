@@ -256,6 +256,11 @@ export function createClientWorkSupport(dependencies) {
 
   let childTails = null;
 
+  /** 作業の一覧の、key の行（無ければ null） */
+  function workRow(key) {
+    return dependencies.$('workList').querySelector(`[data-key="${CSS.escape(key)}"]`);
+  }
+
   /**
    * 子をまだ読み切っていない親ごとに、読み込んだ最後の子の行を見張る。その行が一覧の中で画面に入ったら（巻いて見えたら）、
    * その親の次の CHILD_ROWS_PER_PARENT 件の行を読む。見えるまでは読まない
@@ -274,7 +279,7 @@ export function createClientWorkSupport(dependencies) {
       for (const record of records) if (record.isIntersecting && parents.has(record.target)) childSubagents.more(parents.get(record.target));
     }, { root: list });
     for (const [parent, key] of tails) {
-      const row = list.querySelector(`[data-key="${CSS.escape(key)}"]`);
+      const row = workRow(key);
       if (row) { parents.set(row, parent); observer.observe(row); }
     }
     childTails = observer;
@@ -532,7 +537,7 @@ export function createClientWorkSupport(dependencies) {
     if (scope) dependencies.watchSessions([...scope.sessions()], { force: true });
     else void dependencies.loadTaskCards(dependencies.state.current);
     if (typeof key !== 'string') dependencies.$('workList').scrollTop = 0;
-    else dependencies.$('workList').querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+    else workRow(key)?.scrollIntoView({ block: 'nearest' });
   }
 
   let presentWorkDetailHead;
