@@ -273,6 +273,14 @@ try {
   const edited = (await call('memory.list', { layer: botId })).find(row => row.text === 'アーカイブに置いた古い手順メモ（直した）');
   assert.equal(edited?.tier, 'archive');
   console.log('アーカイブの行の本文だけを直しても、段はアーカイブのまま');
+
+  // 使い道を人がはっきり変えたときは段を計算し直す（アーカイブの行を「いつものふるまい」にすると always で、アーカイブから外れる）。
+  await archivedRow.locator('[data-act=edit]').click();
+  await archivedRow.locator('select.memtier').selectOption('rule');
+  await archivedRow.getByRole('button', { name: '保存', exact: true }).click();
+  await until(async () => (await archivedOf())?.tier === 'always', 'archived row becomes always');
+  assert.equal((await archivedOf()).use, 'rule');
+  console.log('アーカイブの行の使い道を「いつものふるまい」に変えると、段は always になる');
 } finally {
   try {
     await browser?.close();

@@ -341,10 +341,9 @@ export function createMemoryList(host, { lookup, openSource }) {
     if (use !== (entry.use ?? useOf(entry))) args.use = use;
     // 使い道が今の行から変わらず、作業場所も触っていないときは、段（tier）を計算し直さない
     // （本文だけ直した人が、アーカイブの行や作業場所の無い workspace の行の段を変えてしまわないように）。
-    // アーカイブの行は、使い道を変えても段を動かさない。
     const placeTouched = use === 'scene' && ws !== (entry.workspace ?? '');
     const tier = use === 'rule' ? 'always' : use === 'scene' && ws ? 'workspace' : 'standard';
-    const retier = entry.tier !== 'archive' && (use !== useOf(entry) || placeTouched);
+    const retier = use !== useOf(entry) || placeTouched;
     if (retier && tier !== (entry.tier ?? 'standard')) args.tier = tier;
     if (placeTouched) args.workspace = ws;
     if (use === 'dated' && S.draftExp !== (entry.expires ?? '')) args.expires = S.draftExp || null;
