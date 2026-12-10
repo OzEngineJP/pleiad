@@ -13,7 +13,7 @@ import { RESET_CODE } from './frames.mjs';
 import { AGENT_PATH } from './agent-protocol.mjs';
 import { LOCALHOST_MARK } from '../isolated-origins.mjs';
 import { BROWSER_SCOPE_HEADER, forwardBrowserScope } from './browser-workspace.mjs';
-import { BUNDLE_PATH } from './static-bundle.mjs';
+import { BUNDLE_PATH, STATIC_FILES_HEADER, isStaticDocument } from './static-bundle.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
 import { VOICE_PATH } from '../voice/path.mjs';
 
@@ -202,6 +202,9 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
     if ((isolated || limit) && !validPort(pagePorts?.isolated)) return stream.reset(RESET_CODE.FORBIDDEN);
     if (isolated && !isIsolatedPagePath(checked.path)) return stream.reset(RESET_CODE.FORBIDDEN);
     const headers = requestHeaders(head.headers);
+    if (!scope && !isolated && isStaticDocument(checked.pathname) && head.headers?.[STATIC_FILES_HEADER] === '1') {
+      headers[STATIC_FILES_HEADER] = '1';
+    }
     if (scope && checked.pathname !== BUNDLE_PATH) delete headers['accept-encoding'];
     if (limit) headers['accept-encoding'] = 'identity';
     // このヘッダーは端末の HTTP 要求からは通さず、認証済みチャネルの頭からだけ作る。

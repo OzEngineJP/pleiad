@@ -193,13 +193,21 @@ export default async function (t) {
     const direct = await request(server.port, '/', { headers: { cookie: `pleiad_token=${encodeURIComponent(server.token)}` } });
     const root = await request(port, `/?token=${proxy.token}`, { headers: { accept: 'text/html' } });
     const setCookie = [root.headers['set-cookie'] ?? []].flat().join('\n');
-    t.ok('GET / でホストの画面がそのまま返る',
-      direct.status === 200 && root.status === 200 && root.body.equals(direct.body), `${root.status} ${root.body.length}`);
+    // 端末の窓には版付きの URL（/_static/<版>/…）と先読みの行が入る。それ以外はホストの画面そのまま
+    const withoutPreloads = html => html.replace(/<link rel="modulepreload"[^>]*>\n?/g, '');
+    const [, prefix, clientPath] = root.body.toString().match(/src="(\/_static\/[^/]+\/)((?:generated\/)?client\.mjs)"/) ?? [];
+    t.ok('GET / でホストの画面が返り、画面ファイルの URL だけが版付きになる',
+      direct.status === 200 && root.status === 200 && !!prefix
+      && withoutPreloads(root.body.toString().split(prefix).join('/')) === withoutPreloads(direct.body.toString()), `${root.status} ${prefix}`);
     t.ok('?token= で HttpOnly・SameSite=Strict の Cookie を返し、ホストの UI トークンは届かない',
       /pleiad_remote_token=[^;]+; HttpOnly; SameSite=Strict; Path=\//.test(setCookie) && !setCookie.includes('pleiad_token') && !root.body.includes(server.token), setCookie);
     const cookie = `pleiad_remote_token=${encodeURIComponent(proxy.token)}`;
     const asset = await request(port, '/client.mjs', { headers: { cookie } });
     t.ok('Cookie で静的ファイルも取れる（複数の断片）', asset.status === 200 && asset.body.equals(await fs.readFile(path.join(ROOT, 'web', 'client.mjs'))) && !asset.headers['set-cookie'], String(asset.status));
+    const [versioned, plainClient] = prefix
+      ? await Promise.all([request(port, prefix + clientPath, { headers: { cookie } }), request(port, '/' + clientPath, { headers: { cookie } })])
+      : [{ status: 0 }, { status: 0 }];
+    t.ok('版付きの URL でも同じ中身が取れる', versioned.status === 200 && plainClient.status === 200 && versioned.body.equals(plainClient.body), `${versioned.status} ${clientPath}`);
     const head = await request(port, '/', { method: 'HEAD', headers: { cookie } });
     t.ok('HEAD も通る', head.status === 200 && head.body.length === 0);
     const mcp = await request(port, '/mcp/agents', { headers: { cookie } });

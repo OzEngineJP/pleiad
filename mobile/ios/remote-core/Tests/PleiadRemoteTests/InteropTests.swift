@@ -226,20 +226,17 @@ final class InteropTests: XCTestCase {
         XCTAssertEqual(401, try get(port, "\(pageApi)?token=\(px.token)", method: "POST", payload: "{}").status)
         XCTAssertEqual(403, try get(port, pageApi, headers: json + [("Origin", "https://other.example")], method: "POST", payload: "{}").status)
         XCTAssertEqual(400, try get(port, pageApi, headers: json + [("Origin", "http://127.0.0.1:\(port)")], method: "POST", payload: "{").status, "malformed JSON reaches the host")
-        let js = try get(port, "/generated/client.mjs", headers: [("Cookie", cookie)])
+        let html = page.body.utf8String
+        let clientPath = try XCTUnwrap(html.range(of: #"/_static/[^/]+/generated/client\.mjs"#, options: .regularExpression))
+        let js = try get(port, String(html[clientPath]), headers: [("Cookie", cookie)])
         XCTAssertEqual(200, js.status)
         XCTAssertTrue(js.body.utf8String.contains("./assets/client-"))
-        // the page load fetched the web/ shell as one bundle from the Node host and saved it; /generated/client.mjs came from it
         let savedFile = InteropTests.dir!.appendingPathComponent("static/\(rec.hostId).bin")
-        let saved = try StaticBundleCodec.decode(Bytes(try Data(contentsOf: savedFile)))
-        XCTAssertEqual(saved.files["/index.html"]?.body, page.body, "index.html from the saved shell")
-        XCTAssertEqual(saved.files["/generated/client.mjs"]?.body, js.body, "client.mjs from the saved shell")
-        // the next page load asks again and the host answers 304: the held bundle serves it (a forwarded reply would carry
-        // the host's own headers)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: savedFile.path), "HTML and its script open without saving a bundle")
         let again = try get(port, "/", headers: [("Cookie", cookie), ("Accept", "text/html")])
         XCTAssertEqual(200, again.status)
         XCTAssertEqual(page.body, again.body)
-        XCTAssertEqual(["connection", "content-length", "content-type"], Set(again.headers.keys), "index.html from the held shell after a 304")
+        XCTAssertEqual("no-store", again.headers["cache-control"])
         XCTAssertEqual(403, try get(port, "/mcp/agents", headers: [("Cookie", cookie)]).status, "the host's internal MCP routes are blocked")
 
         // ---- /ws through the proxy: `ready` arrives (early message kept), then a command round trip

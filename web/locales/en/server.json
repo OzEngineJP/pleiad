@@ -182,6 +182,7 @@
   },
   "turn": {
     "reservedInvalid": "The scheduled settings can no longer be used. Choose again.",
+    "sendSettingsInvalid": "The settings for this message could not be determined. Please send it again.",
     "settingsStopTimeout": "The settings could not be changed right away. The scheduled changes are kept; wait a moment and try again.",
     "aborted": "Stopped.",
     "visualizationSaveFailed": "Could not save the visualization: {{error}}",

@@ -373,7 +373,11 @@ export function createMainControls(ports) {
           // エージェントが 1 つしか無ければ選ぶ口を出さない
           backendSwitchable: ports.backends.length > 1,
           autoPick: choice.autoPick,
-          agentView: (id) => { const b = ports.backends.find((x) => x.id === id); return b ? ports.agentRows.condensed(ports.rowAgent(b)) : null; },
+          agentView: (id) => {
+            const b = ports.backends.find((x) => x.id === id);
+            if (b?.requiresPlusSignIn) return { usable: false, status: t('settings.agents.loggedOut') };
+            return b ? ports.agentRows.condensed(ports.rowAgent(b)) : null;
+          },
           agentHint: null,
           models: modelsReady ? ports.models : {}, modelsPending: !modelsReady, model: ports.model,
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）

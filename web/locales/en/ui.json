@@ -1288,6 +1288,7 @@
     "wtLeftover": "Not removed",
     "wtBusy": "In use",
     "wtPlain": "Outside Pleiad",
+    "wtStray": "Not in the ledger",
     "committed": "Committed",
     "uncommitted": "Uncommitted",
     "wtNone": "No difference from the original branch and nothing uncommitted",
@@ -1369,6 +1370,7 @@
       "restoreFailed": "Could not restore it.",
       "retry": "Try again",
       "retried": "Removed.",
+      "cleanup": "Clean up",
       "reason": {
         "unmerged": "Not merged yet.",
         "busy": "Something is using it.",
@@ -1377,7 +1379,8 @@
         "failed": "Removal failed.",
         "stopped": "Automatic retries have stopped.",
         "kept": "Marked to keep.",
-        "unknown": "Its state cannot be checked."
+        "unknown": "Its state cannot be checked.",
+        "stray": "Shaped like a Pleiad worktree but missing from the ledger. Clean up removes it only when nothing would be lost (uncommitted changes and unmerged commits are kept)."
       },
       "fail": {
         "busy": "Something is using it, so it was not removed.",
@@ -1388,6 +1391,9 @@
         "attached": "A conversation is using it, so it was not removed.",
         "artifacts": "Non-disposable artifacts are present, so it was not removed.",
         "unknown": "Its state cannot be checked, so it was not removed.",
+        "unmerged": "It has commits that are not merged, so it was kept.",
+        "dirty": "It has uncommitted changes, so it was kept.",
+        "gitDir": "It holds a worktree that git no longer lists, so it was not removed.",
         "other": "It could not be removed."
       }
     },

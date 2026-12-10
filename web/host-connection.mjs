@@ -100,7 +100,9 @@ function commandFailure(hostId, error) {
   const code = error?.code;
   const state = code === 'HOST_NOT_ALLOWED' ? 'no-access' : code === 'HOST_OFFLINE' || code === 'OFFLINE' ? 'offline'
     : error?.commandRejected && /not connected|notConnected/i.test(String(error.message)) ? 'connecting' : 'error';
-  return failureOf(hostId, state, { code, message: error?.message });
+  return Object.assign(failureOf(hostId, state, { code, message: error?.message }), {
+    commandRejected: error?.commandRejected, noReply: error?.noReply,
+  });
 }
 
 async function localHttp(path, { method = 'GET', headers = {}, body = null, signal } = {}, send = globalThis.fetch) {

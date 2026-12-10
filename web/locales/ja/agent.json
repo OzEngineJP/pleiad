@@ -453,7 +453,7 @@
     "halted": "実行は中断されています",
     "aborted": "中断しました",
     "withContext": "{{task}}\n\n依頼元からのコンテキスト:\n{{context}}",
-    "worktreeInstruction": "\n\n---\nこの作業は git の worktree で行う。\nworktree: {{path}}（ブランチ {{branch}}。元の場所 {{origin}} から作った）\n作業はこの worktree の中だけで行う。元の場所（{{origin}}）の絶対パスに書かない。\n依存（node_modules など）は入っていない。必要なら自分で入れる。\n終わったら、変更をこのブランチにコミットする。元の場所への取り込みは依頼元がする。",
+    "worktreeInstruction": "\n\n---\nこの作業は git の worktree で行う。\nworktree: {{path}}（ブランチ {{branch}}。元の場所 {{origin}} から作った）\n作業はこの worktree の中だけで行う。元の場所（{{origin}}）の絶対パスに書かない。\n依存（node_modules など）は入っていない。必要なら自分で入れる。\n一回きりのスクリプト・ログ・途中の出力は {{tmp}} に置く（worktree と一緒に消える）。worktree の中と、その隣（置き場の直下）には置かない。残すものはリポジトリの決まりに従う。\n終わったら、変更をこのブランチにコミットする。元の場所への取り込みは依頼元がする。",
     "offsetInvalid": "offset は0以上の整数です",
     "secondsInvalid": "seconds は1〜30です",
     "remoteBadTaskId": "ホストの便りの taskId の形が不正です（手元のタスクと同じ ID も受けません）",
