@@ -301,8 +301,17 @@
     "search": "Search memories",
     "count": "{{n}}",
     "more": "Show more ({{n}} remaining)",
-    "folder": {
+    "kind": {
       "decision": "Decisions", "pref": "Preferences", "share": "Responsibilities", "note": "Notes", "stop": "Dropped"},
+    "use": {
+      "rule": "Everyday behaviour", "scene": "Contextual behaviour", "fact": "Facts and locations", "dated": "Dated", "idle": "Unused"},
+    "useSub": {
+      "rule": "Given at the start of every conversation", "scene": "Given at the start in that context", "fact": "Given only when relevant",
+      "dated": "Given when relevant until the date", "idle": "Not given at the start. Forgotten if unused"},
+    "useLabel": "Use",
+    "expiresLabel": "Due date",
+    "forgetAt": "forgotten on {{date}}",
+    "until": "until {{date}}",
     "tier": {
       "none": "Not decided yet",
       "standard": "Other",
@@ -310,7 +319,6 @@
       "workspace": "Important (this workspace)",
       "archive": "Not given"
     },
-    "tierLabel": "Importance",
     "workspaceLabel": "Workspace",
     "workspacePlaceholder": "Slash-separated place (e.g. D:/dev/app)",
     "loading": "Loading…",

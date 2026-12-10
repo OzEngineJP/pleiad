@@ -37,8 +37,8 @@ const entryOut = z.object({
   // 使い道（use）・話の軸（org）・期日（expires）・置き場所（ref）・場面（scene）。どれも任意（無い記憶は今の段だけで扱う）
   use: z.enum(MEMORY_USES).optional(), org: z.enum(MEMORY_ORGS).optional(), expires: z.string().optional(), ref: z.string().optional(), scene: z.string().optional(),
   strength: z.number().optional(), faded: z.boolean().optional(),
-  // 検索・関係する記憶として最後に使った時刻（ms。使っていなければ null）と、会話の始めに渡すか（画面が使う）
-  lastUsedAt: z.number().nullable().optional(), handedAtStart: z.boolean().optional(),
+  // 検索・関係する記憶として最後に使った時刻（ms。使っていなければ null）・会話の始めに渡すか・自動で消える時刻（ms。消えなければ null。画面が使う）
+  lastUsedAt: z.number().nullable().optional(), handedAtStart: z.boolean().optional(), forgetAt: z.number().nullable().optional(),
 });
 const tagInputs = (id) => ({
   kind: z.enum(MEMORY_KINDS).optional().describe(D(id, 'kind')),

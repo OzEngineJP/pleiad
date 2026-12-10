@@ -229,6 +229,33 @@ export default async function (t) {
     t.ok('関係する記憶が無ければ時刻だけ', (await ask(fresh, 'いま', { text: 'こんにちは、いい天気です' })).notes.length === 1 && !turnNote((await ask(fresh, 'いま', { text: 'こんにちは、いい天気です' })).notes).includes('関係する'));
     t.ok('人の発言が無い（text が空）ターンには添えない', !turnNote((await ask(fresh, 'いま', { text: '' })).notes).includes('関係する'));
 
+    // 薄れた記憶も、人の発言に関係するときは「関係する記憶」で渡す。渡したら使った時刻が残り、強さが数え直される
+    {
+      const quiet = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-tail-faded-'));
+      try {
+        let clock = AT;
+        const aged = createMemoryService({ dataDir: quiet, now: () => clock });
+        await aged.start();
+        const bot = { kind: 'bot', botId: BOT.id };
+        const old = (await aged.store.add({ layer: BOT.id, text: 'quokka-ledger の締め処理は月曜に回す', by: bot, kind: 'note', use: 'fact' })).entry;
+        const human = (await aged.store.add({ layer: BOT.id, text: 'wombat-ledger の締め処理は火曜に回す', by: HUMAN, kind: 'note', use: 'fact' })).entry;
+        clock = AT + 40 * 86_400_000;   // メモは 30 日で薄れる（人が書いた行は薄れない）
+        const shown = (await aged.list({ layer: BOT.id })).find((e) => e.id === old.id);
+        t.ok('40 日たった bot のメモは薄れて（faded）、始めには渡さない', shown.faded === true && shown.handedAtStart === false);
+        t.ok('薄れた行は消える日（forgetAt）を持つ。薄れた時刻の 30 日後（使った記録の数え始めより前は数えない）', Number.isFinite(shown.forgetAt) && shown.forgetAt > clock);
+        t.ok('人が書いた行は薄れず、消える日（forgetAt）を持たない', (await aged.list({ layer: BOT.id })).find((e) => e.id === human.id).forgetAt === null);
+        const ask = (text) => aged.turnContext({ bot: BOT, session: { snapshotDue: false, memRev: aged.rev(), delivered: [] }, text, now: clock, locale: 'ja' });
+        const hit = await ask('quokka-ledger の締め処理を見直したい');
+        t.ok('薄れた記憶も、人の発言に関係するときは関係する記憶として渡す', turnNote(hit.notes).includes('quokka-ledger の締め処理は月曜に回す') && hit.delivered.includes(old.id));
+        t.ok('関係しない発言では薄れた記憶を渡さない', !turnNote((await ask('こんにちは、いい天気です')).notes).includes('quokka-ledger'));
+        const again = (await aged.list({ layer: BOT.id })).find((e) => e.id === old.id);
+        t.ok('渡したら使った時刻が残り（markUsed）、薄れが数え直されて forgetAt が先へ延びる', again.lastUsedAt === clock && again.faded === false);
+        aged.stop();
+      } finally {
+        await fs.rm(quiet, { recursive: true, force: true });
+      }
+    }
+
     // 圧縮の後: 核の写しをもう一度・delivered は空から
     const afterCompact = await ask({ snapshotDue: true, memRev: rel.memRev, delivered: rel.delivered }, 'acme-web の本番デプロイ');
     t.ok('圧縮の完了後（snapshotDue）は核の写しをもう一度付ける', hasCore(afterCompact.notes) && afterCompact.notes[0].includes('金曜に出さない') && afterCompact.snapshotDue === false);

@@ -61,7 +61,7 @@ try {
     { text: '報告への返事を待つ', humanWaiting: true },
     { text: '再現手順を調べてもらう', taskId: 'ply-task-40000000-0000-4000-8000-000000000001' },
   ] });
-  await call('memory.write', { layer: botId, kind: 'decision', text: '課金の集計は利用開始日でそろえる' });
+  await call('memory.write', { layer: botId, kind: 'decision', use: 'rule', text: '課金の集計は利用開始日でそろえる' });
 
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const base = `http://127.0.0.1:${host.port}/?token=${host.token}#pleiad/channels/`;
@@ -69,9 +69,29 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   let withoutDm = true, sawBotWithoutDm = false;
+  const DAY = 86_400_000;
+  const idleRow = (id, text, forgetAt, by) => ({
+    id, layer: botId, text, kind: 'note', tier: 'standard', use: 'fact', sources: [], by, at: Date.now() - 90 * DAY, updatedAt: Date.now() - 90 * DAY,
+    strength: 0.2, faded: true, handedAtStart: false, lastUsedAt: null, forgetAt,
+  });
+  const idleRows = () => [
+    idleRow('m_idle_late', '古い検証メモ（遠い日に消える）', Date.now() + 20 * DAY, { kind: 'bot', botId }),
+    idleRow('m_idle_soon', '先月の調査メモ（もうすぐ消える）', Date.now() + 3 * DAY, { kind: 'bot', botId }),
+    idleRow('m_idle_kept', '人が直した古いメモ（消えない）', null, { kind: 'human' }),
+  ];
   await page.routeWebSocket(url => url.pathname === '/ws', browserSocket => {
     const serverSocket = browserSocket.connectToServer();
     serverSocket.onMessage(raw => {
+      // 記憶の一覧には、弱まって始めに渡さなくなった行（消える日が違う 2 件と、人が直して消えない 1 件）を足して返す。
+      if (String(raw).includes('"id":"m_')) {
+        const memoryFrame = JSON.parse(String(raw));
+        const list = memoryFrame.result?.result ?? memoryFrame.result;
+        if (Array.isArray(list) && list.some(row => String(row?.id).startsWith('m_')) && !list.some(row => row.id === 'm_idle_soon')) {
+          list.push(...idleRows());
+          browserSocket.send(JSON.stringify(memoryFrame));
+          return;
+        }
+      }
       if (!withoutDm) { browserSocket.send(raw); return; }
       const frame = JSON.parse(String(raw));
       const result = frame.result?.result ?? frame.result;
@@ -103,11 +123,11 @@ try {
   await later.click({ timeout: 2000 }).catch(() => {});
   const memory = page.locator('#botView .bp-memory');
   const folders = memory.locator('.mem-folder-toggle');
-  const decision = memory.locator('[data-folder=decision]');
-  await decision.waitFor();
-  assert.equal(await decision.getAttribute('aria-expanded'), 'true');
-  assert.equal(await folders.count(), 1);
-  console.log('記憶は「決めたこと」を初めに開き、空のフォルダーを隠す');
+  const rule = memory.locator('[data-folder=rule]');
+  await rule.waitFor();
+  assert.equal(await rule.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await folders.evaluateAll(nodes => nodes.map(node => node.dataset.folder)), ['rule', 'idle']);
+  console.log('記憶は「いつものふるまい」を初めに開き、空のポケットを隠す');
 
   const settingsEntry = page.getByRole('button', { name: 'ToDo を見る', exact: true });
   assert.ok(sawBotWithoutDm);
@@ -133,10 +153,10 @@ try {
   await call('channels.edit', { channelId: channel.id, postId: post.id, text: `@${botName} ダウンロードを後で見直してください` });
   const sessionId = await until(async () => (await call('channels.read', thread)).threads[0]?.sessions?.[botId], 'thread session');
   await call('todos.add', { sessionId, items: [{ text: '公開前の使用量を確かめる', status: 'doing' }] });
-  for (const [kind, text] of [
-    ['pref', '短い回答を先に書く'], ['share', '障害時は担当者と分担する'],
-    ['note', 'ダウンロードのブラウザー別検証メモ'], ['stop', '古い手順での手動集計をやめる'],
-  ]) await call('memory.write', { layer: botId, kind, text });
+  for (const [kind, use, text, extra] of [
+    ['pref', 'rule', '短い回答を先に書く'], ['share', 'fact', '障害時は担当者と分担する'],
+    ['note', 'dated', 'ダウンロードのブラウザー別検証メモ', { expires: '2027-01-31' }], ['stop', 'fact', '古い手順での手動集計をやめる'],
+  ]) await call('memory.write', { layer: botId, kind, use, text, ...extra });
 
   const pathOf = `channel/${channel.id}/${post.id}`;
   for (const [width, colorScheme] of [[1280, 'light'], [360, 'light'], [1280, 'dark'], [360, 'dark']]) {
@@ -145,15 +165,35 @@ try {
     await page.emulateMedia({ colorScheme, reducedMotion: width === 360 ? 'reduce' : 'no-preference' });
     await page.goto(base + `bot/${botId}`);
     await memory.getByText('課金の集計は利用開始日でそろえる', { exact: true }).waitFor();
-    assert.deepEqual(await folders.evaluateAll(nodes => nodes.map(node => node.dataset.folder)), ['decision', 'pref', 'share', 'note', 'stop']);
+    await memory.locator('[data-folder=dated]').waitFor();
+    assert.deepEqual(await memory.locator('.mem-fsub').allTextContents(), [
+      '毎回、会話の始めに渡す', '関係するときだけ渡す', '期日まで、関係するときに渡す', '始めには渡さない。使われないと消える',
+    ]);
     assert.equal(await memory.getByText(wakeText, { exact: true }).count(), 0);
-    const pref = memory.locator('[data-folder=pref]');
-    await pref.hover();
-    await pref.press('Space');
-    assert.equal(await pref.getAttribute('aria-expanded'), 'true');
-    await pref.press('Space');
-    assert.equal(await pref.getAttribute('aria-expanded'), 'false');
+    const fact = memory.locator('[data-folder=fact]');
+    await fact.hover();
+    await fact.press('Space');
+    assert.equal(await fact.getAttribute('aria-expanded'), 'true');
+    await fact.press('Space');
+    assert.equal(await fact.getAttribute('aria-expanded'), 'false');
+    // 使われていないポケットだけに消える日が出て、近い順に並ぶ。人が直した行（消えない）には日付を出さない。
+    const idle = memory.locator('[data-folder=idle]');
+    await idle.press('Space');
+    const idleRowsShown = memory.locator('section.mem-folder').filter({ has: page.locator('[data-folder=idle]') }).locator('.mem-record');
+    const idleTexts = await idleRowsShown.locator('.tx-text').allTextContents();
+    assert.deepEqual(idleTexts, ['先月の調査メモ（もうすぐ消える）', '古い検証メモ（遠い日に消える）', '人が直した古いメモ（消えない）']);
+    const idleOrigins = await idleRowsShown.locator('.mem-origin').allTextContents();
+    assert.match(idleOrigins[0], /^\d+\/\d+ に消える/);
+    assert.match(idleOrigins[1], /^\d+\/\d+ に消える/);
+    assert.doesNotMatch(idleOrigins[2], /に消える/);
+    assert.equal(await memory.locator('section.mem-folder').filter({ has: page.locator('[data-folder=rule]') }).locator('.mem-origin').filter({ hasText: '消える' }).count(), 0);
     await screenshot(`memory-${suffix}`, memory);
+    // 種類の名前（決めたこと）でも検索できる。
+    const find = memory.locator('input[type=search]');
+    await find.fill('決めたこと');
+    await memory.getByText('課金の集計は利用開始日でそろえる', { exact: true }).waitFor();
+    assert.equal(await memory.getByText('短い回答を先に書く', { exact: true }).count(), 0);
+    await find.fill('');
 
     await page.goto(base + pathOf);
     const view = page.locator('#chThread');
