@@ -65,7 +65,8 @@ export function openChannelSettings({ host, channel, bots, returnTo }) {
   }
   form.append(field(t('channels:feed.settings.memo'), memo, t('channels:feed.settings.memoHint')));
   // 通知: 切ると完了・失敗・@あなた の知らせ（通知の一覧・スマホ・この PC）が止まる。承認・質問の待ちと未読の印は残る。DM でも同じ
-  const notifyBox = createCheckbox({ checked: channel.notify !== false });
+  const initialNotify = channel.notify !== false;
+  const notifyBox = createCheckbox({ checked: initialNotify });
   form.append(field(t('channels:feed.settings.notifyOn'), notifyBox, t('channels:feed.settings.notifyHint'), 'cs-check'));
 
   const error = el('p', 'cs-error');
@@ -99,7 +100,8 @@ export function openChannelSettings({ host, channel, bots, returnTo }) {
   };
   form.onsubmit = (e) => {
     e.preventDefault();
-    const args = { channelId: channel.id, memo: memo.value, notify: notifyBox.checked };
+    const args = { channelId: channel.id, memo: memo.value };
+    if (notifyBox.checked !== initialNotify) args.notify = notifyBox.checked;
     if (!isDm) {
       Object.assign(args, { name: name.value.trim() || channel.name, purpose: purpose.value, cwd: cwd.value() || null, members: [...members] });
     }
