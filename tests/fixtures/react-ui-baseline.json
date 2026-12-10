@@ -756,7 +756,7 @@
     "web/side.mjs dom createElement": 1,
     "web/side.mjs dom createTextNode": 1,
     "web/side.mjs dom document.documentElement": 5,
-    "web/side.mjs dom el": 77,
+    "web/side.mjs dom el": 72,
     "web/side.mjs dom getElementById": 1,
     "web/side.mjs dom icon": 8,
     "web/side.mjs dom innerHTML": 2,

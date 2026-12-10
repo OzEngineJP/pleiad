@@ -208,9 +208,11 @@ function loadPrefs() {
       sort: p.sort === "recent" ? "recent" : "relevance",
       // 前の版の "home"（チャット見出しの畳み）と chMore・statusMore は読まない。次の保存で消える
       chCollapsed: new Set((Array.isArray(p.chCollapsed) ? p.chCollapsed : []).filter((k) => k !== "home")),
+      // チャンネルの名前を 2 行で切らずに全部出す（端末ごと）
+      fullNames: p.fullNames === true,
     };
   } catch {
-    return { filter: { backends: [], dir: null, status: undefined, period: 0 }, collapsed: new Set(), expanded: new Set(), sort: "relevance", chCollapsed: new Set() };
+    return { filter: { backends: [], dir: null, status: undefined, period: 0 }, collapsed: new Set(), expanded: new Set(), sort: "relevance", chCollapsed: new Set(), fullNames: false };
   }
 }
 
@@ -270,6 +272,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const listen = { signal: listeners.signal };
   const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
   const prefs = loadPrefs();
+  let fullNames = prefs.fullNames;              // チャンネルの名前を 2 行で切らずに全部出す（channels-side.css の #groups.full-names）
+  root.classList.toggle("full-names", fullNames);
   let frame = null;
   let wait = null;
   const openRow = (id, jump) => {
@@ -310,6 +314,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const addTo = (parent, ...nodes) => plan.add(parent, ...nodes);
   const deferred = (key, size, create, item) => plan.leaf(key, size, create, item);
   const rowPart = (tag, className, ...children) => ({ tag, className, children });
+  /** 2 行で切れる名前。切れても全文はツールチップで読める */
+  const namePart = (className, label) => ({ ...rowPart("span", className, label), title: label });
   const rowMenuPart = (label, open) => ({
     menu: label,
     title: t("sidebar.menuKey", { label }),
@@ -411,6 +417,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         sort: sortMode,
         collapsed: [...collapsed],
         chCollapsed: [...chCollapsed],
+        ...(fullNames ? { fullNames: true } : {}),
         // 消えたセッションの id は溜めない（一覧を受け取る前は間引かない）
         expanded: last.sessions.length ? [...expanded].filter((id) => last.sessions.some((s) => s.id === id)) : [...expanded],
       }));
@@ -632,7 +639,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const activityMark = activityMarkNode(markState);
     if (activityMark) glyph.append(activityMark);
     const title = titleOf(s) || t("session.untitled");
-    const text = rowPart("span", "row-t", title);
+    const text = placement ? namePart("row-t", title) : rowPart("span", "row-t", title);
     const when = el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified));
     const folderLabel = placement && s.cwd ? (s.workFolders
       ? t("sidebar.workFolders", { count: s.workFolders.length }) : shortDir(s.worktree?.origin ?? s.cwd)) : "";
@@ -804,6 +811,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const node = el('div', `grp-head channel-thread-face ${cls}`);
       treeItem(node, id, isChannel ? level : level + 1, { expanded: toggle ? !closed : undefined, open, expand: toggle, menu });
       const title = el('span', isChannel ? 'grp-name chsec-name' : 'grp-name', label);
+      title.title = label;
       title.onclick = open;
       const mark = el('span', 'channel-thread-mark');
       const count = el('span', 'row-when');
@@ -1974,12 +1982,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const counts = new Map();
     for (const s of [...last.sessions.filter((s) => !s.bot), ...last.threads]) { const k = statusKey(s); counts.set(k, (counts.get(k) ?? 0) + 1); }
     const pick = (f) => { f(); save(); render(); p.hidden = true; };
+    const head = (label) => body.append(el("div", "head", label));
     closeRecent();
     const paint = () => {
       const needle = q.value.trim().toLowerCase();
       const hit = (s) => !needle || s.toLowerCase().includes(needle);
       body.replaceChildren();
-      body.append(el("div", "head", t("sidebar.filter.agents")));
+      head(t("sidebar.filter.agents"));
       const agents = new Map(Object.entries(last.backendLabels ?? {}));
       for (const s of last.sessions) if (s.backend && !agents.has(s.backend)) agents.set(s.backend, agentTitle(s.backend));
       if (!needle) body.append(li(t("sidebar.filter.all"), null, !filter.backends.length, () => { filter.backends = []; save(); render(); paint(); }));
@@ -1992,7 +2001,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         }, agentLogo(id));
         b.dataset.backend = id; b.setAttribute("aria-pressed", String(on)); body.append(b);
       }
-      body.append(el("div", "head", t("chat.composer.cwd")));
+      head(t("chat.composer.cwd"));
       if (!needle) body.append(li(t("sidebar.filter.all"), null, filter.dir == null, () => pick(() => { filter.dir = null; })));
       for (const [d, n] of [...dirs].sort((a, b) => b[1] - a[1])) {
         if (!hit(d)) continue;
@@ -2000,31 +2009,45 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         b.title = d;
         body.append(b);
       }
-      body.append(el("div", "head", t("sidebar.filter.status")));
+      head(t("sidebar.filter.status"));
       if (!needle) body.append(li(t("sidebar.filter.all"), null, filter.status === undefined, () => pick(() => { filter.status = undefined; })));
       for (const st of groupOrder()) {
         if (!hit(st ?? t("session.status.none"))) continue;
         body.append(li(st ?? t("session.status.none"), String(counts.get(st) ?? 0), filter.status === st, () => pick(() => { filter.status = st; })));
       }
-      body.append(el("div", "head", t("sidebar.filter.period")));
+      head(t("sidebar.filter.period"));
       for (const days of PERIODS) {
         if (needle ? !days || !hit(periodLabel(days)) : false) continue;
         body.append(li(periodLabel(days), null, filter.period === days, () => pick(() => { filter.period = days; })));
       }
       // 語があるときだけ。語が無ければ意味が無いので出さない
       if (searchBox.value.trim()) {
-        body.append(el("div", "head", t("sidebar.filter.speaker")));
+        head(t("sidebar.filter.speaker"));
         for (const [who, label] of [["any", t("sidebar.filter.all")], ["user", t("sidebar.filter.speakerUser")], ["assistant", t("sidebar.filter.speakerAssistant")]]) {
           if (needle && (who === "any" || !hit(label))) continue;
           body.append(li(label, null, scope.speaker === who, () => pick(() => { scope.speaker = who; })));
         }
-        body.append(el("div", "head", t("sidebar.filter.include")));
+        head(t("sidebar.filter.include"));
         for (const [key, label] of [["delegated", t("sidebar.filter.includeDelegated")], ["tools", t("sidebar.filter.includeTools")]]) {
           if (!hit(label)) continue;
           const b = li(label, null, scope[key], () => { scope[key] = !scope[key]; render(); paint(); });
           b.setAttribute("aria-pressed", String(scope[key]));
           body.append(b);
         }
+      }
+      // 2 行で切れるチャンネル・フォルダー・スレッドの名前を全部出す。bot の面だけ
+      if (face === "channels" && hit(t("sidebar.filter.fullNames"))) {
+        head(t("sidebar.filter.display"));
+        const b = li(t("sidebar.filter.fullNames"), null, fullNames, () => {
+          fullNames = !fullNames;
+          root.classList.toggle("full-names", fullNames);
+          b.classList.toggle("on", fullNames);
+          b.setAttribute("aria-pressed", String(fullNames));
+          save();
+        });
+        b.dataset.fullNames = "";
+        b.setAttribute("aria-pressed", String(fullNames));
+        body.append(b);
       }
     };
     q.oninput = paint;

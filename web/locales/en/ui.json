@@ -3738,7 +3738,9 @@
       "speakerAssistant": "AI",
       "include": "Include",
       "includeDelegated": "Delegated and bot conversations",
-      "includeTools": "Tool inputs"
+      "includeTools": "Tool inputs",
+      "display": "Display",
+      "fullNames": "Show long names in full"
     },
     "emoji": {
       "title": "Icon for \"{{status}}\"",

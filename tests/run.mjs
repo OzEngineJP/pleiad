@@ -1192,6 +1192,7 @@ const SUITES = [
   './unit/server-codex-recorded-provider.mjs',
   // bot の互換の接続先。会話・ルーティン・委譲が接続先で走り、消したら止まる
   './unit/server-bot-compat.mjs',
+  './unit/server-bot-notyped.mjs',
   './unit/server-delegation-compat.mjs',
   './unit/server-setup-endpoint-only.mjs',
   './unit/server-setup-check-failed.mjs',

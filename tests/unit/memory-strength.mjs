@@ -56,12 +56,14 @@ export default async function (t) {
   t.ok('書き直した形を読み戻すと同じ', again[1].kind === 'promise' && again[1].weight === 3 && again[1].status === 'open' && again[1].extraMeta.future.x === 1 && again[0].text === '古い形の行');
 
   // ---- store: 種類・重みの追加と直し、忘れて戻しても知らないキーが残る
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-strength-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-strength-'));
+  const dir = path.join(root, 'memory');
+  const opened = new Set();
   try {
     await fs.mkdir(path.join(dir, 'bots'), { recursive: true });
     await fs.writeFile(path.join(dir, 'bots', `${OWL}.md`), md);
     let clock = NOW;
-    const open = () => createMemoryStore({ dir, now: () => ++clock, titleOf: () => 'あなたについて' });
+    const open = () => { const next = createMemoryStore({ dir, now: () => ++clock, titleOf: () => 'あなたについて' }); opened.add(next); return next; };
     const store = open();
     await store.init();
     t.ok('前の版の置き場（k・w の無い行）をそのまま開ける', store.entries(OWL).length === 4 && store.get('m_0old000000001').text === '古い形の行');
@@ -82,7 +84,8 @@ export default async function (t) {
     const back = await fs.readFile(path.join(dir, 'bots', `${OWL}.md`), 'utf8');
     t.ok('忘れて戻しても、種類・重み・知らないキーが残る', reread.get('m_0new000000001').kind === 'promise' && reread.get('m_0new000000001').weight === 2 && back.includes('"future":{"x":1}'));
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    for (const item of opened) item.close();
+    await fs.rm(root, { recursive: true, force: true });
   }
 
   // ---- 核の写し: 強さの順・薄れたものは外す・種類の頭
