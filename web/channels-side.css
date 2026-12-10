@@ -292,6 +292,10 @@
 .thread-channel [data-thread-drop="after"]::after{bottom:0}
 @keyframes thread-insert{from{transform:scaleX(.2)}}
 @media (max-width:700px),(pointer:coarse){
+  /* 引き出しの幅では右に印・件数・⋮（44px）が並ぶので、チャンネルの名前は 1 行にして省略する。
+     2 行に折り返すと、文字 1.3× の 8 文字の名前でも欄が数 px 足りずに折れる（フォントで差が出る）。
+     全文は title と、絞り込みの「長い名前をすべて表示」（#groups.full-names）で読める。スレッドの題・フォルダー名は 2 行のまま */
+  #groups:not(.full-names) .thread-channel .channel-thread-face.chsec-head > .grp-name{display:block;white-space:nowrap;-webkit-line-clamp:none}
   /* 字が 16px（見出し）・15px（フォルダー）になる分、1 行の高さを広げる */
   #groups .thread-channel .channel-thread-face{--thread-lh:21px}
   #groups .thread-channel .channel-folder-head{--thread-lh:20px}
