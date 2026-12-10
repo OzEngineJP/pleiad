@@ -332,7 +332,8 @@ async function run() {
           super(...args);
           if (new URL(args[0], location.href).pathname !== '/ws') return;
           window.__socket = this;
-          this.addEventListener('message', event => {
+          // 返事を握る印（gateScript）の外で数える（ready の知らせは握らない）
+          EventTarget.prototype.addEventListener.call(this, 'message', event => {
             if (typeof event.data === 'string' && event.data.slice(0, 90).includes('"ready"')) window.__ready++;
           });
         }
