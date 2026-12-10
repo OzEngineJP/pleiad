@@ -276,4 +276,74 @@ export default async function (t) {
   assert.equal(loaded.tenant.id, tenant);
   assert.equal(loaded.account.csrf, 'x');
   t.ok('失敗にサーバーの理由（reason）を載せ、起動の契約（manifest・account・tenant）は変えない', true);
+
+  // 起動の順（v0.49.1-beta.2 の不具合）: 入口より先に、左の列のワークスペースの切り替えが client を読み、quiet でない loadSession を呼ぶ
+  // （web/ui/entry.tsx の useWorkspaceClient → web/client-wire/frame.mjs の deletionScheduled）。入口の判定までは待たせる
+  await startupOrder(t);
+}
+
+async function startupOrder(t) {
+  const release = 'b'.repeat(64);
+  const startup = `/_app/releases/${release}/startup.json`;
+  const account = { csrf: 'x', appApi: { browser: 1 }, pagesEnabled: true, tenants: [{ id: tenant, kind: 'personal' }] };
+  /** signedIn: /session が通るか。expired: ログインの後の読み込みが 401 になるか */
+  function boot({ signedIn, expired = false, memory = new Map() }) {
+    const sessionStorage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };
+    const calls = [];
+    let reloads = 0;
+    const unauthorized = () => json(401, { error: { code: 'unauthorized' } });
+    const plusBrowser = createPlusBrowserTransport(startup, { search: '' }, async path => {
+      calls.push(path);
+      if (path === startup) return json(200, { release, api: { browser: 1 } });
+      if (path === '/session') return signedIn ? json(200, account) : unauthorized();
+      return expired ? unauthorized() : json(200, { workspace_id: workspace });
+    }, { entrance: true, reload: () => { reloads += 1; }, storage: () => sessionStorage, workspaceStorage: () => undefined });
+    // 入口より先に走る部品（ページの client の読み込み口）
+    const early = plusBrowser.loadSession();
+    early.catch(() => {});
+    const screens = [];
+    const entrance = createPlusEntrance({ plusBrowser, location: place('/'), history: {}, storage: () => sessionStorage,
+      fetch: async path => path === '/session/login' ? empty() : empty(404), present: screen => screens.push(screen) });
+    return { plusBrowser, early, entered: settle(entrance.enter()), screens, calls, memory, reloads: () => reloads };
+  }
+
+  // ログアウト → / : 入口の判定（quiet）の 401 だけ。期限切れの印は付けず、読み直さず、「Sign in」の画面
+  const out = boot({ signedIn: false, memory: new Map([[passiveKey, String(Date.now())]]) });
+  assert.equal(await out.entered, 'pending');
+  assert.equal(out.screens.at(-1).kind, 'login');
+  assert.equal(out.reloads(), 0);
+  assert.equal(out.memory.has('pleiad.plus.relogin'), false);
+  assert.deepEqual(out.calls.filter(path => path === '/session'), ['/session']);
+  assert.equal(await settle(out.early), 'pending');
+  t.ok('ログアウトして / を開くと、入口より先の quiet でない読み込みは待ち、401 は入口だけが受けて「ログイン」の画面（期限切れの印も読み直しも無い）', true);
+
+  // 黙ってのログインを試す起動（最初のログインの途中）でも、入口より先の読み込みが印を付けて読み直さない
+  const passive = boot({ signedIn: false });
+  assert.equal(await passive.entered, 'pending');
+  assert.equal(passive.screens.at(-1).kind, 'login');
+  assert.equal(passive.reloads(), 0);
+  assert.equal(passive.memory.has('pleiad.plus.relogin'), false);
+  t.ok('黙ってのログインを試す起動でも、入口より先の読み込みは 401 で読み直さない', true);
+
+  // ログイン中: 入口がログインを確かめたら、待たせていた読み込みが同じ session で終わる
+  const inside = boot({ signedIn: true });
+  const { session } = await inside.entered;
+  assert.equal(session.tenant.id, tenant);
+  assert.equal((await inside.early).tenant.id, tenant);
+  assert.deepEqual(inside.calls.filter(path => path === '/session'), ['/session']);
+  await inside.plusBrowser.loadScope();
+  t.ok('ログイン済みなら、入口の判定の後に待たせていた読み込みが始まり、/session は 1 回だけ読む', true);
+
+  // ログイン中に 401（本当にセッションが切れた）: 今までどおり印を付けて 1 回読み直し、読み直した入口は「期限切れ」
+  const lost = boot({ signedIn: true, expired: true });
+  await lost.entered;
+  const failed = await lost.plusBrowser.loadScope().then(() => null, error => error);
+  assert.equal(failed.status, 401);
+  assert.equal(lost.reloads(), 1);
+  assert.equal(lost.memory.has('pleiad.plus.relogin'), true);
+  const reopened = boot({ signedIn: false, memory: lost.memory });
+  await reopened.entered;
+  assert.equal(reopened.screens.at(-1).kind, 'expired');
+  assert.equal(reopened.reloads(), 0);
+  t.ok('ログイン中に 401 になったら、印を付けて 1 回だけ読み直し、読み直した入口は「セッションの期限が切れました」を出す', true);
 }
