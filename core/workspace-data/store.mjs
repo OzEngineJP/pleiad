@@ -878,6 +878,23 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
         return query('SELECT id, data FROM workspace_moves').all().map(row => ({ ...decode(row.data), id: row.id }));
       },
     },
+    // Visits the blocks of every page, including pages in the trash (they can still be restored). Unreadable pages are skipped.
+    // Used by the notetaker's voice-feature cleanup (core/voice/notes-voices.mjs) to find which files are still referenced.
+    eachPageBlocks(visit) {
+      const read = snapshot => {
+        let doc;
+        try { doc = createPageDocument(snapshot); visit(blocksOf(doc)); }
+        catch { /* skip */ }
+        finally { doc?.destroy(); }
+      };
+      for (const row of query('SELECT snapshot FROM workspace_pages').iterate()) read(row.snapshot);
+      ensureTrash();
+      for (const row of query('SELECT payload FROM workspace_trash').iterate()) {
+        let trash = null;
+        try { trash = decode(row.payload); } catch { /* skip */ }
+        for (const entry of Array.isArray(trash?.pages) ? trash.pages : []) if (typeof entry?.snapshot === 'string') read(fromBase64(entry.snapshot));
+      }
+    },
     commentsFor,
     importComment(comment) {
       query('INSERT INTO workspace_comments VALUES (?, ?, ?, ?)').run(comment.id, comment.pageId, comment.threadId, encode(comment));

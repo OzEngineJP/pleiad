@@ -29,6 +29,7 @@ export const SPAWN_CHILD_EXCEPTIONS = Object.freeze({
   'core/cli-installation.mjs': 'spawnCli が保持役を使えない CLI shim の互換 fallback を起動する',
   'core/claude-login.mjs': 'Claude の対話ログインを端末へ接続して実行する',
   'core/hook-adapter.mjs': 'コピーされた単体アダプターも hook コマンドを実行できるようにする',
+  'core/voice/voiceprint.mjs': '声の特徴を取るネイティブの部品（onnxruntime）を IPC 付きの子で動かし、落ちてもサーバーを道連れにしない（親が消えれば子も終わる）',
 });
 /** 生の child_process API を口の外で読んでよいファイル（Pleiad のソースが無い場所へ単体で写されて動くもの） */
 export const RAW_EXCEPTIONS = Object.freeze(['core/hook-adapter.mjs']);

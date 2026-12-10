@@ -24,6 +24,8 @@ const RECENT_MS = 3000;
 const RECENT_SESSIONS = 8;
 const RECENT_EVENTS = 400;
 const THREAD_CACHE = 256;
+const SWEEP_FIRST_MS = 5 * 60_000;
+const SWEEP_EVERY_MS = 24 * 60 * 60_000;
 
 /**
  * @param {object} d
@@ -36,8 +38,10 @@ const THREAD_CACHE = 256;
  * @param {(key: string, params?: object) => string} d.t
  * @param {(sessionId: string) => Promise<{ channelId: string, threadId: string }|null>} d.resolveThread  bot の会話が属するスレッド
  * @param {(line: string, fields?: object) => void} [d.log]
+ * @param {() => Promise<((item: { ref: string, owner: object|null }) => Promise<boolean|null>|boolean|null)|null>} [d.voicesReferenced]
+ *   整理の前に 1 回呼ぶ。声の特徴のファイルがまだブロックに指されているかを答える関数を返す（true・false・分からなければ null）
  */
-export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env }) {
+export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => null, getPrefs, uiLang, t, resolveThread, log = () => {}, fetch: fetchImpl, now = Date.now, env = process.env, voicesReferenced = null }) {
   const usage = createVoiceUsage({ file: path.join(dataDir, 'voice-usage.json'), now });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   // ノートテイカーは要約の材料（文字起こしの全文。3 時間で数百 KB）を 1 通で送るので、上限を大きくした別の口
@@ -45,7 +49,22 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
   // ノートテイカーの話者を分ける部品（声の特徴を PC の中で取る）と、特徴の置き場所。接続どうしで分け合う。
   // PLEIAD_VOICE_MODEL=off はモデルを取りに行かない（テスト。分ける部品は使えない扱いになる）
   const voiceprint = env.PLEIAD_VOICE_MODEL === 'off' ? null : createVoiceprint({ dir: path.join(dataDir, 'voice-models'), log, now });
-  const voices = createVoicesStore({ dir: path.join(dataDir, 'notetaker-voices'), log });
+  const voices = createVoicesStore({ dir: path.join(dataDir, 'notetaker-voices'), log, now });
+  // 特徴のファイルの整理（どのブロックにも指されていないものを消す。notes-voices.mjs）。起動の少し後と、その後は毎日。
+  // voicesReferenced が無ければ整理しない（どれが指されているか分からないまま消さない）
+  let sweepTimer = null;
+  const sweep = async () => {
+    if (!voicesReferenced) return;
+    let check;
+    try { check = await voicesReferenced(); } catch (e) { log('notes.voices_sweep_failed', { error: String(e?.message ?? e).slice(0, 120) }); return; }
+    if (check) await voices.sweep({ isReferenced: check }).catch(e => log('notes.voices_sweep_failed', { error: String(e?.message ?? e).slice(0, 120) }));
+  };
+  const scheduleSweep = (ms) => {
+    if (!voicesReferenced) return;
+    sweepTimer = setTimeout(() => { sweep().finally(() => { if (sweepTimer) scheduleSweep(SWEEP_EVERY_MS); }); }, ms);
+    sweepTimer.unref?.();
+  };
+  scheduleSweep(SWEEP_FIRST_MS);
   const sessions = new Set();
   const sockets = new Map();  // 通話・ノートテイカー -> その接続（キーが変わったとき、通話の後始末だけでなく接続も閉じるため）
 
@@ -245,7 +264,18 @@ export function createVoiceHost({ dataDir, endpoint, keyStorage = async () => nu
       } catch (e) { log('voice.check_failed', { error: redactKey(String(e?.message ?? e), apiKey).slice(0, 120) }); return 'unreachable'; }
     },
     usage,
-    async close() { for (const s of sockets.keys()) s.close(); for (const s of sessions) s.close(); await usage.flush().catch(() => {}); wss.close(); notesWss.close(); },
+    async close() {
+      clearTimeout(sweepTimer);
+      sweepTimer = null;
+      for (const s of sockets.keys()) s.close();
+      for (const s of sessions) s.close();
+      voiceprint?.close();
+      await usage.flush().catch(() => {});
+      wss.close();
+      notesWss.close();
+    },
+    /** 特徴のファイルを今すぐ整理する（テスト用） */
+    sweepVoices: sweep,
     /** テスト用 */
     get sessionCount() { return sessions.size; },
   };

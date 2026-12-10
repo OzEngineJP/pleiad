@@ -23,7 +23,8 @@
 //                  thread は、PC が閉じていた間に直った・消えた投稿を、次に同期したときに追うため
 //   voices       声の特徴（音ではない）の置き場所 { v: 1, model, dim, ref }。1 行 dim 個の数を、行の id ごとに、この PC のデータの場所の
 //                  notetaker-voices/<ref>.json に置く（ページの文書にも同期にも入れない。core/voice/notes-voices.mjs）。
-//                  分け直しに使い、文字起こしを消す・ブロックを消すと一緒に消す（clearedRecording）
+//                  分け直しに使う（ファイルのある録った PC でだけ）。分け直すたびに新しい ref になる。どのブロックにも指されなくなった
+//                  ファイルは、録った PC の整理が消す（文字起こしを消す clearedRecording・ブロックやページを消す・ほかの PC や AI が消す、のどれでも）
 
 export const NOTETAKER_LIMITS = Object.freeze({
   title: 200,

@@ -4,7 +4,7 @@ import { addPost, addRow, applySpeakers, clearedRecording, clock, defaultSpeaker
 import { parseSummary, summaryRequest } from '../../core/notetaker/summary.mjs';
 import { createPageDocument, insertBlock, setBlockAttributes } from '../../core/workspace-data/document.mjs';
 import { applyPlan, clusterVoices, planSpeakers, unit } from '../../core/notetaker/diarize.mjs';
-import { createNotetaker, forgetBlockVoices, forgetVoices, lastSplit, rememberSplit, splitOf } from '../../web/ui/workspace-pages/notetaker/controller.mjs';
+import { createNotetaker, lastSplit, remapSummaryOwners, rememberSplit, splitOf } from '../../web/ui/workspace-pages/notetaker/controller.mjs';
 
 export const name = 'notetaker';
 export const title = 'ノートテイカー: 記録の形・話し手の差し込み口・要約の取り込み・録る→止める→要約の流れ';
@@ -12,7 +12,7 @@ export const title = 'ノートテイカー: 記録の形・話し手の差し�
 const row = (id, at, source, text, speaker = defaultSpeaker(source)) => ({ id, at, end: at + 1000, source, speaker, text });
 
 /** 偽の接続と録音。サーバーの返事（ready・stopped・summary）は送った直後に返す */
-function harness({ attrs = {}, summaryReply, startError, voice, diarizeReply } = {}) {
+function harness({ attrs = {}, summaryReply, startError, voice, diarizeReply, owner } = {}) {
   let clockMs = 1_700_000_000_000;
   const current = { ...attrs };
   let view = { ...current };
@@ -43,7 +43,7 @@ function harness({ attrs = {}, summaryReply, startError, voice, diarizeReply } =
     attrs: () => view,
     write: (patch, key) => { writes.push([patch, key]); Object.assign(current, patch); setTimeout(() => { view = { ...current }; }, 0); },
     token: 'tok', nameOf: (record, key) => speakerName(record, key), uiLanguage: () => 'ja',
-    onState: state => states.push(state),
+    onState: state => states.push(state), ...(owner ? { owner: () => owner } : {}),
     now: () => clockMs, makeLink, makeRecorder, systemAvailable: () => true,
     // 数秒ごとのまとめ書きだけを時計で動かす（待ち時間の長いタイマーは動かさない）
     setTimer: (fn, ms) => { const id = ++timerSeq; timers.set(id, { fn, ms }); return id; }, clearTimer: (id) => { timers.delete(id); },
@@ -261,18 +261,27 @@ export default async function (t) {
     h.emit({ t: 'row', source: 'system', startMs: 4000, endMs: 6000, text: '別の人です', vid: 'v2' });
     h.advance(90_000);
   };
+  // 要約の担当は、根拠の行（3 行目 = 分けた後は p2）の話し手で書く
+  const todoReply = msg => ({ t: 'summary', id: msg.id, summary: { v: 1, at: 7, sections: [{ kind: 'todos', items: [{ text: '資料を送る', owner: 'p1', cites: [msg.input.rows[2].id], done: false }] }] } });
   {
-    const h = harness({ voice: 'ok', diarizeReply: splitReply });
+    const owner = { place: 'pc', page: 'p1', block: 'b1' };
+    const h = harness({ voice: 'ok', diarizeReply: splitReply, summaryReply: todoReply, owner });
     await recordTwo(h);
     await h.note.stop();
+    const hello = h.sent.find(m => m.t === 'hello');
+    t.ok('録り始めの hello に「話者を分ける」を付ける（相手だけなら、ホストはマイクの音を送る用に持たない）', hello?.transcribe === true && hello.split === 'them');
     const ask = h.sent.find(m => m.t === 'diarize');
     t.ok('止めると、行と声の印を送って分けてもらう（既定は 相手だけ・前の行は無い）',
       ask && ask.split === 'them' && ask.mic === 'keep' && ask.pc === true && ask.cloud === false && ask.rows.length === 3 && ask.rows[1].vid === 'v1' && !ask.rows.some(r => r.old));
+    t.ok('分けるときにブロックの場所（owner）を添える（ホストの整理が確かめる先）', JSON.stringify(ask?.owner) === JSON.stringify(owner));
     const split = h.writes.find(([, key]) => key === 'notetaker:split')?.[0];
     t.ok('返ってきた案を記録に当て、声の特徴の置き場所と選択を書く', split?.transcript.rows[2].speaker === 'p2' && split.voices.ref === REF && split.split === 'them');
     t.ok('分けている間は待ちの印（all）を出し、終わると消える', h.states.some(s => s.splitting === 'all') && h.note.state.splitting === null);
     const summary = h.sent.find(m => m.t === 'summarize');
-    t.ok('要約は分けた後の話し手で作る', h.sent.indexOf(ask) < h.sent.indexOf(summary) && summary.input.rows[2].speaker === 'p2' && 'p2' in summary.input.names);
+    t.ok('要約は分け終わるのを待たずに作り始める', summary && !h.sent.slice(0, h.sent.indexOf(summary)).some(m => m.t === 'diarized'));
+    const owners = h.writes.filter(([, key]) => key === 'notetaker:summary').map(([patch]) => patch.summary.sections[0].items[0].owner);
+    t.ok('要約の担当は、分けた後の話し手に付け替えて書き直す', owners.join() === 'p1,p2' && h.current.summary.sections[0].items[0].owner === 'p2', JSON.stringify(owners));
+    t.ok('分けるのと要約の両方が終わってから接続を閉じる', h.stats().closed === 1);
   }
   {
     const h = harness({ voice: 'ok', diarizeReply: msg => ({ t: 'diarize-error', id: msg.id, code: 'failed' }) });
@@ -293,11 +302,39 @@ export default async function (t) {
     const stopping = h.note.stop();
     for (let i = 0; i < 20 && !h.note.state.consent; i++) await new Promise(resolve => setTimeout(resolve, 0));
     const asked = h.note.state.consent;
+    for (let i = 0; i < 20 && !h.current.summary; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    const summarizedWhileAsking = h.sent.some(m => m.t === 'summarize') && h.current.summary?.v === 1;
     h.note.answerConsent(yes);
     await stopping;
     const ask = h.sent.find(m => m.t === 'diarize');
     t.ok(yes ? 'PC で追いつかなければ、送ってよいかを聞き、同意したら OpenRouter で分ける' : '同意しなければ送らず、自分・相手 のまま要約へ進む',
       asked && !h.note.state.consent && (yes ? ask?.cloud === true && h.current.transcript.rows[2].speaker === 'p2' : !ask && h.current.summary?.v === 1));
+    t.ok(yes ? '同意すると、送らないの知らせは出さない' : '送らないと答えたら、ホストに伝えて音をすぐ捨ててもらう',
+      yes ? !h.sent.some(m => m.t === 'cloud-decline') : h.sent.some(m => m.t === 'cloud-decline'));
+    t.ok('送るかの答えを待つ間も、要約は作る', summarizedWhileAsking);
+  }
+  {
+    // 答えないまま待ちの上限が過ぎたら、送らないのと同じ
+    const h = harness({ voice: 'cloud', diarizeReply: splitReply });
+    await recordTwo(h);
+    const stopping = h.note.stop();
+    for (let i = 0; i < 20 && !h.note.state.consent; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    const wait = [...h.timers].find(([, timer]) => timer.ms === 9 * 60_000);
+    if (wait) { h.timers.delete(wait[0]); wait[1].fn(); }
+    await stopping;
+    t.ok('答えが来ないまま待ちの上限（ホストが音を捨てる 10 分より前）が過ぎたら、送らずに知らせる',
+      Boolean(wait) && !h.note.state.consent && h.sent.some(m => m.t === 'cloud-decline') && !h.sent.some(m => m.t === 'diarize'));
+  }
+  {
+    const before = { v: 1, rows: [row('a', 0, 'system', 'x', 'p1'), row('b', 1000, 'system', 'y', 'p1'), row('c', 2000, 'mic', 'z', 'm1')] };
+    const after = { ...before, rows: [{ ...before.rows[0], speaker: 'p2' }, { ...before.rows[1], speaker: 'p2' }, before.rows[2]] };
+    const summary = { v: 1, at: 1, sections: [{ kind: 'decisions', items: [{ text: 'd', cites: ['a'] }] }, { kind: 'todos', items: [
+      { text: 't1', owner: 'p1', cites: ['a', 'b'] }, { text: 't2', owner: 'm1', cites: ['c'] }, { text: 't3', owner: 'p1', cites: [] }, { text: 't4', cites: ['a'] }] }] };
+    const moved = remapSummaryOwners(summary, before, after);
+    const items = moved.sections[1].items;
+    t.ok('担当の付け替え: 根拠の行が分けた後に誰になったかで決め、根拠が無く分けた後に居ない鍵は担当を外す・担当の無い項目と決定は変えない',
+      items[0].owner === 'p2' && items[1].owner === 'm1' && !('owner' in items[2]) && !('owner' in items[3]) && moved.sections[0] === summary.sections[0], JSON.stringify(items));
+    t.ok('担当の付け替え: 変わらなければ同じものを返す', remapSummaryOwners(summary, before, before) === summary);
   }
 
   // --- 話者を分ける: 録った後に選び直す（⑫）
@@ -338,24 +375,19 @@ export default async function (t) {
     t.ok('今と同じものを選ぶと、記録は変えず選択だけ残す', h.writes.length === 1 && Object.keys(h.writes[0][0]).join() === 'split');
   }
 
-  // --- 話者を分ける: 声の特徴を消す（文字起こしを消す・ブロックを消す。⑫）
   {
-    const sent = [];
-    let closed = 0;
-    const makeLink = ({ onJson }) => ({ connect: async () => {}, send: msg => { sent.push(msg); queueMicrotask(() => onJson({ t: 'voices-deleted', ref: msg.ref })); }, close: () => { closed++; } });
-    await forgetVoices({ ref: REF, token: 'tok', makeLink, setTimer: () => 0 });
-    t.ok('置き場所を消すよう頼み、返事で閉じる', sent.length === 1 && sent[0].t === 'voices-delete' && sent[0].ref === REF && closed === 1);
-    const failing = () => ({ connect: async () => { throw new Error('offline'); }, send: () => {}, close: () => { closed++; } });
-    await forgetVoices({ ref: REF, token: 'tok', makeLink: failing, setTimer: () => 0 });
-    t.ok('繋がらなくても投げない', closed === 2);
-    const blocks = [{ type: 'notetaker', attrs: { blockId: 'b1', voices: { ref: REF } } }, { type: 'paragraph', attrs: { blockId: 'b2' } }];
-    sent.length = 0;
-    await forgetBlockVoices({ blocks, blockId: 'b1', token: 'tok', makeLink, setTimer: () => 0 });
-    t.ok('ノートテイカーのブロックを消すと、その特徴も消す', sent.length === 1 && sent[0].ref === REF);
-    sent.length = 0;
-    const copies = [...blocks, { type: 'notetaker', attrs: { blockId: 'b3', voices: { ref: REF } } }];
-    t.ok('複製したブロックが同じ置き場所を指していれば消さない・ほかの種類は見ない',
-      forgetBlockVoices({ blocks: copies, blockId: 'b1', token: 'tok', makeLink }) === undefined && forgetBlockVoices({ blocks, blockId: 'b2', token: 'tok', makeLink }) === undefined && !sent.length);
+    // 録った PC が別（特徴のファイルはその PC にだけある）: 置き場所は消さずに残し、理由（elsewhere）を出す
+    const h = harness({ attrs: { transcript: roomRecord(), split: 'them', voices: voicesOf, durationMs: 120_000 },
+      diarizeReply: msg => ({ t: 'diarize-error', id: msg.id, code: 'elsewhere' }) });
+    await h.note.resplit('all');
+    t.ok('ほかの PC で分け直そうとしたら、ブロックの置き場所（voices）を消さず、録った PC でだけ分け直せると知らせる',
+      h.note.state.splitError === 'elsewhere' && !h.writes.some(([patch]) => 'voices' in patch) && h.current.voices === voicesOf && h.note.state.splitting === null);
+  }
+
+  // --- 声の特徴を消すのは画面ではなく、録った PC の整理（core/voice/notes-voices.mjs の sweep）。文字起こしを消しても voices の置き場所を消すだけ
+  {
+    const cleared = clearedRecording();
+    t.ok('文字起こしを消すと、ブロックの置き場所（voices）も消す（ファイルは整理が片付ける）', 'voices' in cleared && cleared.voices === null);
   }
 
   // --- ページの文書（本物の検証）。null は「その項目を消す」ので、録り始めの endedAt: null や、消去の差分（clearedRecording）が通る

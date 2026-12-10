@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as Y from 'yjs';
-import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
+import { openWorkspaceData, openWorkspaceStore } from '../../core/workspace-data/index.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
 import { createPageDocument, diffOf, editText, insertBlock, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { rowCalculator } from '../../core/workspace-data-core/database.mjs';
@@ -502,6 +502,18 @@ function trashTests(t, dir) {
     s.restorePage({ deletionId: second.deletionId });
     assert.equal(s.getPage({ id: doomed.id }).parentId, null);
     t.ok('戻す前に親が消えていたときは、いちばん上に戻す', true);
+
+    const live = s.createPage({ title: '残る' });
+    s.editBlocks({ id: live.id, ifRevision: live.revision, edits: [{ type: 'insert', block: { ...paragraph('live-marker'), attrs: { blockId: uuid() } } }] });
+    const binned = s.createPage({ title: '捨てる' });
+    const binnedBody = s.editBlocks({ id: binned.id, ifRevision: binned.revision, edits: [{ type: 'insert', block: { ...paragraph('trash-marker'), attrs: { blockId: uuid() } } }] });
+    s.deletePage({ id: binned.id, ifRevision: binnedBody.page.revision });
+    const seen = [];
+    const withTransfer = openWorkspaceStore(dir, at('2026-11-30T00:00:00Z'));
+    try { withTransfer.transfer.eachPageBlocks(blocks => seen.push(JSON.stringify(blocks))); } finally { withTransfer.close(); }
+    assert.ok(seen.some(text => text.includes('live-marker')));
+    assert.ok(seen.some(text => text.includes('trash-marker')));
+    t.ok('ページのブロックを全部たどるとき、ごみ箱のページ（戻せる）も含める（声の特徴の片付けが消さないため）', true);
 
     const projects = s.createDatabase({ title: '案件', properties: [] }).database;
     const items = s.createDatabase({ title: '項目', properties: [] }).database;

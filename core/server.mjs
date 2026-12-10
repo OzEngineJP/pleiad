@@ -177,6 +177,7 @@ import { preserveHeldProcessesForRestart as preserveClaudeProcessesForRestart, c
 import { stopHeldOpencode, sweepOpencodeEnvFiles } from './backends/opencode-held.mjs';
 import { stopHeldAgy, sweepIdleAtStart } from './backends/antigravity.mjs';
 import { createVoiceHost, VOICE_PATH } from './voice/host.mjs';
+import { voicesRefsOfBlocks } from './voice/notes-voices.mjs';
 import { voiceAllowed as voiceAccess, notesAllowed as notesAccess } from './voice/access.mjs';
 import { createPlyHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
@@ -1026,6 +1027,40 @@ const voiceHost = createVoiceHost({
     return isChannelThreadConversation(bot) ? { channelId: bot.channelId, threadId: bot.threadId } : null;
   },
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
+  // ノートテイカーの声の特徴のファイルが、まだどこかのブロックに指されているか（core/voice/notes-voices.mjs の整理）。
+  // この PC のページ（ゴミ箱の中も）は一度に全部読む。Plus のページは、書いたときの場所（owner）のページを、今選んでいるワークスペースのときだけ読む。
+  // 確かめられないもの（owner の無い古いファイル・ほかのワークスペース・ログアウト中・読めない）は null（消さない）
+  voicesReferenced: async () => {
+    if (!localPages) return null;
+    let refs = null;
+    const localRefs = () => {
+      if (refs) return refs;
+      const local = localPages();
+      try {
+        const found = new Set();
+        local.transfer.eachPageBlocks(blocks => voicesRefsOfBlocks(blocks, found));
+        refs = found;
+      } finally { local.close(); }
+      return refs;
+    };
+    let tenant;
+    const currentTenant = async () => {
+      tenant ??= workspacePagesBackend.run('workspaces', {}).then(list => list?.current ?? null, () => null);
+      return tenant;
+    };
+    return async ({ ref, owner }) => {
+      if (localRefs().has(ref)) return true;
+      if (owner?.place === 'pc') return false;
+      if (owner?.place !== 'plus' || !owner.tenant || owner.tenant !== await currentTenant()) return null;
+      try {
+        const page = await workspacePagesBackend.run('getPage', { id: owner.page });
+        return voicesRefsOfBlocks(page?.blocks).has(ref);
+      } catch (error) {
+        // ページが無い（消えた）ときだけ false。ワークスペースが読めない NOT_FOUND（'Plus workspace unavailable'）は分からない扱い
+        return error?.code === 'NOT_FOUND' && !/workspace/i.test(String(error?.message ?? '')) ? false : null;
+      }
+    };
+  },
 });
 const mcpOAuth = createMcpOAuth({ secrets: mcpSecrets, lockDir: path.join(store.dataDir, 'mcp-locks'),
   // Client ID Metadata Document の URL（設定値。既定は無し。公開する文書のひな形は docs/mcp-oauth-client-metadata.json）

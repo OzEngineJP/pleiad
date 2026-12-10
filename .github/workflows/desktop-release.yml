@@ -56,19 +56,31 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # koffi（computer use の Win32 呼び出し）のネイティブ本体は @koromix/koffi-<os>-<cpu> という別のパッケージで、
-      # npm ci はこの runner（x64）の分しか入れない。arm64 のインストーラーにも入れるため、arm64 の本体を足す。
-      # --force は os / cpu の検査を外す（他の OS の本体は増えず、package.json とロックも変わらない）。版は koffi 本体に合わせる
-      - name: Add koffi native binary for Windows arm64
+      # koffi（computer use の Win32 呼び出し）と sherpa-onnx（ノートテイカーの話者を分ける。core/voice/voiceprint.mjs）のネイティブ本体は
+      # @koromix/koffi-<os>-<cpu>・sherpa-onnx-<os>-<cpu> という別のパッケージで、npm ci はこの runner（x64）の分しか入れない。
+      # arm64 のインストーラーにも入れるため、arm64 の本体を足す。--force は os / cpu の検査を外す（他の OS の本体は増えず、package.json とロックも変わらない）。
+      # 版はそれぞれ koffi・sherpa-onnx-node に合わせる。--no-save で足した分は次の npm install が余分として消すので、1 回の npm install で両方を足す
+      - name: Add native binaries for Windows arm64
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $koffi = (Get-Content -LiteralPath node_modules/koffi/package.json -Raw | ConvertFrom-Json).version
-          npm install --no-save --force "@koromix/koffi-win32-arm64@$koffi"
-          if ($LASTEXITCODE -ne 0) { throw 'koffi win32-arm64 install failed' }
+          $sherpa = (Get-Content -LiteralPath node_modules/sherpa-onnx-node/package.json -Raw | ConvertFrom-Json).version
+          npm install --no-save --force "@koromix/koffi-win32-arm64@$koffi" "sherpa-onnx-win-arm64@$sherpa"
+          if ($LASTEXITCODE -ne 0) { throw 'win32-arm64 native install failed' }
           foreach ($arch in 'x64', 'arm64') {
             if (!(Test-Path -LiteralPath "node_modules/@koromix/koffi-win32-$arch/win32_$arch/koffi.node")) { throw "Missing koffi binary for win32-$arch" }
+            if (!(Test-Path -LiteralPath "node_modules/sherpa-onnx-win-$arch/sherpa-onnx.node")) { throw "Missing sherpa-onnx binary for win-$arch" }
           }
+      # macos-latest（Apple Silicon）1 台で x64 と arm64 を作るので、npm ci が入れない Intel Mac 用の sherpa-onnx の本体を足す（話者を分ける）
+      - name: Add sherpa-onnx native binary for Intel Mac
+        if: runner.os == 'macOS'
+        run: |
+          sherpa="$(node -p "require('./node_modules/sherpa-onnx-node/package.json').version")"
+          npm install --no-save --force "sherpa-onnx-darwin-x64@$sherpa"
+          for arch in x64 arm64; do
+            test -f "node_modules/sherpa-onnx-darwin-$arch/sherpa-onnx.node" || { echo "Missing sherpa-onnx binary for darwin-$arch"; exit 1; }
+          done
       - name: Validate source version and signing configuration
         run: node scripts/release-preflight.mjs
       # 手元の版が無署名を受け入れる版（橋渡しの版）が届いていないと止める

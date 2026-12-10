@@ -16,3 +16,9 @@ if (typeof pty.spawn !== 'function') throw new Error('node-pty を読み込め�
 if (process.platform === 'win32') for (const arch of ['x64', 'arm64']) {
   await fs.access(new URL(`../node_modules/@koromix/koffi-win32-${arch}/win32_${arch}/koffi.node`, import.meta.url));
 }
+// sherpa-onnx（ノートテイカーの話者を分ける。core/voice/voiceprint.mjs）も両 CPU の分が要る。npm ci はビルド機の分しか入れないので、
+// ワークフローが Windows は arm64、macOS（Apple Silicon の 1 台で両方を作る）は x64 を足す
+const sherpaOs = process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'darwin' : null;
+if (sherpaOs) for (const arch of ['x64', 'arm64']) {
+  await fs.access(new URL(`../node_modules/sherpa-onnx-${sherpaOs}-${arch}/sherpa-onnx.node`, import.meta.url));
+}

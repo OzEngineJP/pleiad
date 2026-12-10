@@ -21,8 +21,7 @@ import { Attachment, uploadAttachment } from './Attachments';
 import { attachmentIdOf, deleteAttachmentWithUndo } from './delete-attachment';
 import type { Notice } from '../delete-page';
 import { MarkdownTable } from './MarkdownTable';
-import { Notetaker } from '../notetaker/Notetaker';
-import { forgetBlockVoices } from '../notetaker/controller.mjs';
+import { Notetaker, type NotetakerOwner } from '../notetaker/Notetaker';
 import { Popover } from './Popover';
 import { SharedMarkdown } from './SharedMarkdown';
 import { isStorageLimit } from '../../../../core/plus/storage.mjs';
@@ -117,6 +116,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const workspace = useSyncExternalStore(switcher?.subscribe ?? noSubscription, () => switcher?.subscribe ? switcher.getState() : undefined);
   // The heading names where the page is kept; in a team's workspace (Plus only) it names the team
   const team = workspace?.items?.find(item => item.id === workspace.current && item.group === 'organization')?.name;
+  // Where a notetaker block lives: written next to its voice features so the recording PC's cleanup can check the block still points at them
+  const notetakerOwner = (block: string): NotetakerOwner | null => place === 'pc' ? { place, page: id, block }
+    : place === 'plus' ? { place, page: id, block, ...(workspace?.current ? { tenant: workspace.current } : {}) } : null;
   // A live page tells whether this person may edit it (a page shared read-only to them receives others' edits only)
   const access = useStore(store, state => state.live[id]);
   const readOnly = client.readOnly || access === 'read';
@@ -456,7 +458,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       }
       case 'horizontalRule': return <hr />;
       case 'markdownTable': return <MarkdownTable attrs={attrs} write={readOnly ? undefined : patch => attributes(patch, blockId + ':table')} />;
-      case 'notetaker': return <Notetaker attrs={attrs} write={readOnly ? undefined : (patch, key) => attributes(patch as Block['attrs'], key ? `${blockId}:${key}` : undefined)} />;
+      case 'notetaker': return <Notetaker attrs={attrs} write={readOnly ? undefined : (patch, key) => attributes(patch as Block['attrs'], key ? `${blockId}:${key}` : undefined)}
+        owner={notetakerOwner(blockId)} />;
       case 'image':
       case 'file': return <Attachment attrs={attrs} image={type === 'image'} client={client} pageId={id} />;
       case 'childPage': {
@@ -674,8 +677,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       <Button type="button" onClick={() => {
         void store.edit(id, current => current.blocks.some(block => block.attrs?.blockId === operations.blockId)
           ? [{ type: 'delete', blockId: operations.blockId }] : []);
-        // ノートテイカーなら、この PC に置いた声の特徴（数。音ではない）も消す
-        void forgetBlockVoices({ blocks: doc.blocks, blockId: operations.blockId, token: new URL(location.href).searchParams.get('token') ?? '' });
+        // ノートテイカーの声の特徴（録った PC に置いた数）は、指されなくなったのを録った PC の整理が消す（core/voice/notes-voices.mjs）
         setOperations(undefined);
       }}>{t('workspacePages.actions.delete')}</Button>
       {/* 画像・ファイルのブロックだけの、もう 1 つの削除。ブロックを消し、添付も Plus のごみ箱へ移す（通常の「削除」はブロックだけ。
