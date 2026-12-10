@@ -104,6 +104,7 @@ import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agent
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, withoutSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
+import { windowRows } from './session-list-window.mjs';
 import { createSessionList, eventForDesktop, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
@@ -14349,7 +14350,9 @@ wss.on("connection", (ws, req) => {
         case "listSessions": {
           // externalLimit・automated は、Pleiad の外で作った会話をどこまで出すかの指定（core/session-list.mjs の list）。
           // externalMore は返り値に足し、一覧の終わりの先にまだ外の会話があるかを画面へ知らせる（delta のときだけ）
-          const { delta, since, externalLimit, automated, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+          // window・keep は、画面が一覧を開いていない間に頼む小さい一覧の指定（core/session-list-window.mjs。delta のときだけ効く）。
+          // 古い画面は付けないので全部を返す
+          const { delta, since, externalLimit, automated, window: windowSize, keep, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
           const shown = {
             externalLimit: Number.isInteger(externalLimit) && externalLimit > 0 ? Math.min(externalLimit, EXTERNAL_LIMIT_MAX) : 0,
             automated: automated === true,
@@ -14360,7 +14363,7 @@ wss.on("connection", (ws, req) => {
               const listed = { ...shown, externalWait: since !== undefined };
               const rows = browserScope ? await sessionList({ track: false, browserScope, ...listed }) : await deps.sessions.rows(listed);
               const slim = rows.map(sessionListPresentation);
-              return delta === true ? listDeltas.reply(ws, slim, { since }) : slim;
+              return delta === true ? listDeltas.reply(ws, windowRows(slim, { size: windowSize, keep }), { since }) : slim;
             } } }),
             shape: (result, scope) => shown.externalLimit && result && !Array.isArray(result)
               ? { ...result, externalMore: sessionView.externalMore(shown.externalLimit, { automated: shown.automated, workspaceId: scope?.workspaceId }) }

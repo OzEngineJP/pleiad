@@ -149,6 +149,7 @@ const SUITES = [
   './unit/history-open.mjs',
   './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
+  './unit/session-list-window.mjs',
   './unit/workspace-switch.mjs',
   // ワークスペースの切り替え中の帯の安全弁（web/workspace-switch-gate.mjs）: hold が外れないまま止まっても上限の時間で出す
   './unit/workspace-switch-gate.mjs',

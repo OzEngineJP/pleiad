@@ -255,8 +255,12 @@ function onHostMessage(m) {
       app.channelPresence.reset();
       app.channelPresence.report(true);
       app.detail.reconnect();
+      // つなぎ直したら、見えていない一覧は小さい一覧から頼み直す。通知で開く会話は、その一覧に必ず入れる
+      app.sessionList.reconnected();
+      const wanted = app.mobileNotify.takeOpenTarget();
+      app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId);
       return restoreConversationAtStartup({
-        wanted: app.mobileNotify.takeOpenTarget(),
+        wanted,
         initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
         currentId: () => app.state.current, sessions: () => app.state.sessions,
         listReady: () => app.listLoaded.sessions, openGate: app.openGate,

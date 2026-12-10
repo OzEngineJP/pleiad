@@ -273,7 +273,7 @@ function sameInput(snap, v) {
 
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
-                             onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onMoreExternal }) {
+                             onOpenChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onShown, onRemoteContext, onMoreExternal, onVisible }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const viewport = createViewport(root);
@@ -2331,7 +2331,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     connectFrameList,
     frameLists: viewport.createLists(connectFrameList, () => scrollTopNow),
     // 骨組みの間は描き直さない（古い空の一覧で骨組みを消さない）。次の render が置き換える
-    redraw() { if (dirty && isVisible() && !skeletal) render(); },
+    // 一覧を開いた（見える）ときは、見えない間だけ小さい一覧だった行を、全部へ広げ直す（onVisible。web/session-list-sync.mjs）
+    redraw() {
+      if (isVisible()) onVisible?.();
+      if (dirty && isVisible() && !skeletal) render();
+    },
     /**
      * 会話一覧が届くまでの骨組み。
      * 見えていなくても置く（数本の行だけで軽い）。次の render が行に置き換える

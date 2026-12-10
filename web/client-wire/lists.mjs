@@ -13,6 +13,9 @@ import { createSaveOperation } from '../generated/store.mjs';
 import { endpointOf } from '../agent-connections.mjs';
 import { app } from '../client-app.mjs';
 
+/** 小さい一覧に必ず入れておく、通知などで開く会話の数（上限を超えたら古い方から外す） */
+const LIST_KEEP_MAX = 8;
+
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { jumpToConversation, rowConnItems, selectedMode, commitTitle, applySessionListDelta, openNotificationSettings });
 
@@ -85,7 +88,19 @@ export function wireLists() {
   }));
 
 
+  // 一覧が見えていない間（スマホの引き出しを閉じている）は、小さい一覧だけを頼む。今の会話・起動で開く会話・通知で開く会話は必ず含める
+  const listKeep = new Set();
+  app.rememberListKeep = id => {
+    if (typeof id !== 'string' || !id) return;
+    listKeep.delete(id);
+    listKeep.add(id);
+    if (listKeep.size > LIST_KEEP_MAX) listKeep.delete(listKeep.values().next().value);
+  };
   app.clientSessionList = createClientSessionList({
+    listWindow: {
+      active: () => !app.listVisible?.(),
+      keep: () => [app.state.current, app.initialNativeAddress?.sessionId, ...listKeep].filter(Boolean),
+    },
     sidebarActions: app.sidebarActions, state: app.state, titleSaves: app.titleSaves, sidebarWrites: app.sidebarWrites, turnSettings: app.turnSettings,
     renameHandoffCards: app.renameHandoffCards, syncSettingsHold: app.syncSettingsHold, readCompletions: app.readCompletions, composerWait: app.composerWait, $: app.$,
     listLoaded: app.listLoaded, renderSessions: app.renderSessions, syncTopbar: app.syncTopbar, panels: app.panels, loadBackends: app.loadBackends,
