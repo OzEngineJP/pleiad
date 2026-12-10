@@ -27,6 +27,7 @@ import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding
 import { createBotIdentity as mountIdentity } from './channels/BotIdentity';
 import { createBotFolders as mountFolders } from './channels/BotFolders';
 import { openRoutineDialog as mountRoutine } from './channels/RoutineDialog';
+import { openChannelSettings as mountChannelSettings } from './channels/ChannelSettingsDialog';
 import { createRoutingCandidateUsage as mountUsage } from './channels/RoutingCandidateUsage';
 import { createMessageOverlays as configureMessageOverlays, createMenuPresentation as configureMenuPresentation } from './components/MessageOverlays';
 import type { MenuLabels } from './components/Menu';
@@ -242,6 +243,7 @@ export const createBotOnboarding = mountOnboarding.bind(null, createRoot);
 export const createBotIdentity = mountIdentity.bind(null, createRoot);
 export const createBotFolders = mountFolders.bind(null, createRoot);
 export const openRoutineDialog = mountRoutine.bind(null, createRoot);
+export const openChannelSettings = mountChannelSettings.bind(null, createRoot);
 export const createRoutingCandidateUsage = mountUsage.bind(null, createRoot);
 export { createSidebarActions } from './data/sidebar-actions.mjs';
 export const createSidebarViewport = (scroll: HTMLElement, store: ReturnType<typeof createUiStore>) =>
