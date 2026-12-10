@@ -28,20 +28,25 @@ export default async function (t) {
     onIndex: index => received.push(index),
     onReady: () => ready++,
   });
-  const oldIndex = threadIndex.refresh();
-  const newIndex = threadIndex.refresh();
+  const firstIndex = threadIndex.refresh();
+  const againIndex = threadIndex.refresh();
+  t.ok('読み込み中の再要求は、全件の要求を重ねない', requests.length === 1);
+  const first = [{ id: 'first' }];
+  requests[0].resolve(first);
+  await new Promise(resolve => setImmediate(resolve));
+  // bot の投稿のイベントが続いて再要求が重なっても、初回の結果で一度描く（脇のスケルトンを残さない）
+  t.ok('再要求が重なっても、初回の結果で一覧を出す', threadIndex.loaded && received.length === 1 && received[0] === first && ready === 1);
+  t.ok('終わったら最後に 1 回だけやり直す', requests.length === 2);
   const latest = [{ id: 'latest' }];
   requests[1].resolve(latest);
-  await newIndex;
-  requests[0].resolve([{ id: 'old' }]);
-  await oldIndex;
-  t.ok('遅れて届いた索引で新しい一覧を巻き戻さない', threadIndex.loaded && received.length === 1 && received[0] === latest && ready === 1);
+  t.ok('やり直しの結果を返す', await firstIndex === latest && await againIndex === latest);
+  t.ok('新しい結果で上書きする', received.length === 2 && received[1] === latest && ready === 2 && requests.length === 2);
   const pendingIndex = threadIndex.refresh();
   threadIndex.onEvent({ type: 'channelPost' });
   threadIndex.dispose();
   requests[2].resolve([]);
   await pendingIndex;
-  t.ok('索引の解除で取得済みの応答と次の取得を取り消す', received.length === 1 && await threadIndex.refresh() === undefined && requests.length === 3);
+  t.ok('索引の解除で取得済みの応答と次の取得を取り消す', received.length === 2 && await threadIndex.refresh() === undefined && requests.length === 3);
 
   // ---- 並べ方
   const channels = [
