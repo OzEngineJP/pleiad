@@ -149,6 +149,14 @@ export const DATA_WRITES = [
   { file: 'core/voice/usage.mjs', sites: 1, targets: [
     { name: 'voice-usage.json', limit: 'KEEP_DAYS=31 日分（1 日 3 つの数）。書くたびに古い日を捨てる', reason: '通話の使用量の台帳（費用の安全弁。docs/specs/web.md）。数秒にまとめて書く。固定の小ささ' },
   ] },
+  { file: 'core/voice/notes-voices.mjs', sites: 2, targets: [
+    { name: 'notetaker-voices/<ref>.json（書く途中は同じ場所の .<UUID>.part）', limit: 'ノートテイカーのブロックごとに 1 ファイル。1 ファイルは NOTETAKER_LIMITS.rows=8000 行まで（1 行は 192 個の数で約 1KB、多くておよそ 9MB）',
+      reason: '話者を分けるための声の特徴（埋め込みの数値）だけを残す。音は書かない。ページの文書にも同期にも入れず、この PC にだけ置く。書くのは録音を止めたときと分け直したときに、そのブロックの 1 ファイルだけ（一時ファイルに書き終えてから名前を変える）' },
+  ] },
+  { file: 'core/voice/voiceprint.mjs', sites: 2, targets: [
+    { name: 'voice-models/<VOICE_MODEL.file>（取り込み中は同じ場所の .<UUID>.part）', limit: 'VOICE_MODEL の 1 ファイル（約 28MB。maxBytes=64MB を超えたら取り込みをやめる）。sha256 が合うときだけ置き、置いた後は書き換えない',
+      reason: '話者を分けるモデル（CAM++）。リポジトリに入れず、初めて使うときに決まった出どころから取る。音も声の特徴も書かない' },
+  ] },
   { file: 'core/schedule.mjs', sites: 1, targets: [
     { name: 'schedule.json', limit: '予約中の再開・送信の件数。実行すると行が消える', reason: '台帳。通常は数件。件数に上限は無い', unbounded: true },
   ] },
@@ -406,8 +414,9 @@ export const DATA_WRITES = [
   { file: 'core/bots/inbox.mjs', sites: 1, targets: [
     { name: 'channels/inbox.json', limit: '送り終えた（sent）・結果不明（unknown）は新しい KEEP_DONE=100 件だけ。pending・delivering は配り終えると sent になる一時のもの', reason: 'bot へ届ける前の出来事の保存（保存できなければ受け付けない）。件数は一時の数と 100 に収まる' },
   ] },
-  { file: 'core/channels/store.mjs', sites: 2, targets: [
+  { file: 'core/channels/store.mjs', sites: 3, targets: [
     { name: 'channels/index.json', limit: 'チャンネル・DM の定義と既読の印（channels と reads）。チャンネルを作るのは人と AI で、件数の上限はコードに無いが、通常は数個から数十', reason: '設定の台帳。投稿は入れない（投稿は下の追記ログ）' },
+    { name: 'channels/thread-statuses.json', limit: 'ワークスペースごとのスレッドの状態の組（組はユーザーが数個作る）と、読み替えの印の数 1 つ', reason: '設定の台帳。数十行以下。index.json の外に置く（前の版が index.json を書き直しても消えないように）。変更のときだけ丸ごと書く' },
     { name: 'channels/<channelId>.jsonl', limit: '投稿・編集・削除・リアクションの操作の数（1 行 1 操作）', reason: 'チャンネルの正本。追記だけで、1 投稿の保存が 1 行の追記。読むときに畳む', appendOnly: true },
   ] },
   { file: 'core/memory/store.mjs', sites: 2, targets: [
