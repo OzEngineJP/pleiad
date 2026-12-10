@@ -1,14 +1,15 @@
 // ノートテイカーのサーバー側（core/voice/notes-session.mjs・access.mjs）: hello・チャンネルの振り分け・上限（1 回・1 日・同時に 2 本）・要約と回数の上限・入口の許可
-import { createNotesSession, NOTES_DAILY_MINUTES, NOTES_SESSION_MINUTES, NOTES_SUMMARY_PER_CONNECTION, NOTES_SUMMARY_PER_DAY } from '../../core/voice/notes-session.mjs';
+import { CLOUD_HOLD_MS, createNotesSession, createVoiceTrack, NOTES_DAILY_MINUTES, NOTES_SESSION_MINUTES, NOTES_SUMMARY_PER_CONNECTION, NOTES_SUMMARY_PER_DAY, VOICE_PROVEN_ROWS, VOICE_QUEUE_MAX_MS } from '../../core/voice/notes-session.mjs';
 import { notesAllowed, voiceAllowed } from '../../core/voice/access.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
-import { CLOUD_DIM, CLOUD_VOICE_MODEL } from '../../core/voice/notes-cloud.mjs';
-import { createVoicesStore } from '../../core/voice/notes-voices.mjs';
+import { CLOUD_DIM, CLOUD_KEEP_MS, CLOUD_VOICE_MODEL, cloudChunks, linkSpeakers } from '../../core/voice/notes-cloud.mjs';
+import { createVoicesStore, SWEEP_GRACE_MS, voicesReferenceCheck, voicesRefsIn, voicesRefsOfBlocks } from '../../core/voice/notes-voices.mjs';
 import { createVoiceprint, ensureModel, VOICE_MODEL } from '../../core/voice/voiceprint.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const name = 'notes-session';
 export const title = 'ノートテイカーのサーバー側: hello・チャンネルの振り分け・上限（1 回・1 日・同時の 2 本）・要約の回数の上限・この PC とペアリング済み端末だけが入れる';
@@ -40,11 +41,12 @@ const fakeStt = (calls = []) => ({
 const frame = (channel, pcm) => Buffer.concat([Buffer.from([channel]), pcm]);
 
 /** 声の特徴の偽物: 音の大きさで 3 人を見分ける（0.2 = マイクの人・0.5 と 0.8 = PC の音の別の 2 人）。ready が false なら、この PC では動かせない */
-const fakeVoiceprint = ({ ok = true } = {}) => ({
+const fakeVoiceprint = ({ ok = true, crash = false } = {}) => ({
   model: 'fake', dim: 4, calls: 0,
   ready: async () => ok,
-  embed(pcm) {
+  async embed(pcm) {
     this.calls++;
+    if (crash) throw Object.assign(new Error('runner exited'), { code: 'crash' });   // 子プロセスが落ちたとき
     const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
     let peak = 0;
     for (let i = 0; i + 1 < pcm.byteLength; i += 2) peak = Math.max(peak, Math.abs(view.getInt16(i, true)));
@@ -55,13 +57,14 @@ const fakeVoiceprint = ({ ok = true } = {}) => ({
 
 function make({ usage = fakeUsage(), clients = { stt: fakeStt() }, clock = { at: 1_700_000_000_000 }, tickMs = 10, hello = {}, voiceprint = null, voices = null } = {}) {
   const sent = [];
+  const logs = [];
   let closed = 0;
   const session = createNotesSession({
-    send: (o) => sent.push(o), close: () => { closed++; }, now: () => clock.at, tickMs, clients, voiceprint, voices,
+    send: (o) => sent.push(o), close: () => { closed++; }, now: () => clock.at, tickMs, clients, voiceprint, voices, log: (event, data) => logs.push({ event, ...data }),
     hello: async () => ({ settings: { language: 'auto', sttModel: 'fake', sttFallbackModel: '' }, config: { kind: 'key' }, uiLang: 'ja', usage, todayNotesSeconds: (await usage.today()).notesSeconds, ...hello }),
   });
   const say = (o) => session.onMessage(JSON.stringify(o), false);
-  return { session, sent, say, usage, clock, get closed() { return closed; } };
+  return { session, sent, say, usage, clock, logs, get closed() { return closed; } };
 }
 
 export default async function (t) {
@@ -224,9 +227,9 @@ export default async function (t) {
   }
 
   // ---- 話者を分ける（声の特徴は数だけをこの PC に置き、音は残さない）
-  const record = async (a) => {
-    await a.say({ t: 'hello', transcribe: true });
-    for (const [channel, amplitude] of [[0, 0.2], [1, 0.5], [1, 0.8]]) {
+  const record = async (a, { hello = {}, takes = [[0, 0.2], [1, 0.5], [1, 0.8]] } = {}) => {
+    await a.say({ t: 'hello', transcribe: true, ...hello });
+    for (const [channel, amplitude] of takes) {
       for (let i = 0; i < 22; i++) await a.session.onMessage(frame(channel, loud(amplitude)), true);
       for (let i = 0; i < 16; i++) await a.session.onMessage(frame(channel, Buffer.alloc(1365 * 2)), true);
       await sleep(5);   // 本物の音は 85 ms ごとに届く（その間に特徴を取る）
@@ -250,6 +253,15 @@ export default async function (t) {
     const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
     t.ok('話者: 特徴はブロックごとの置き場所に、行の id ごとの数だけを書く（音は書かない）',
       done?.voices?.model === 'fake' && done.voices.dim === 4 && Object.keys(saved?.rows ?? {}).join() === 'r0,r1,r2' && Object.values(saved.rows).every(v => Object.keys(v).sort().join() === 'd,e,l'));
+    t.ok('話者: 置き場所のファイルにはブロックの場所（owner）を書かない（送られていなければ）', saved && !('owner' in saved));
+    // 書き換えない: 新しく取った特徴で分け直すと、別の置き場所に書き、前のファイルは残す（複製したブロックが同じ ref を指していても壊さない）
+    const owner = { place: 'pc', page: 'p1', block: 'b1', evil: '../x' };
+    await a.say({ t: 'diarize', id: 'd1b', split: 'them', rows, mic: 'keep', pc: true, voices: done?.voices, owner });
+    const rewrote = a.sent.find(m => m.t === 'diarized' && m.id === 'd1b');
+    const second = rewrote?.voices?.ref ? JSON.parse(fs.readFileSync(path.join(dir, `${rewrote.voices.ref}.json`), 'utf8')) : null;
+    t.ok('話者: 分け直しは新しい置き場所に書き、前のファイルは書き換えない（消すのは整理だけ）',
+      rewrote?.voices?.ref && rewrote.voices.ref !== done?.voices?.ref && fs.existsSync(file) && fs.readFileSync(file, 'utf8') === JSON.stringify(saved));
+    t.ok('話者: owner は決まった形だけ書く（知らない項目は捨てる）', JSON.stringify(second?.owner) === JSON.stringify({ place: 'pc', page: 'p1', block: 'b1' }));
     a.session.close();
 
     // 録った後に選び直す: 録らない接続でも、置き場所の特徴でマイクの行だけを分け直せる
@@ -260,13 +272,16 @@ export default async function (t) {
     await b.say({ t: 'diarize', id: 'd2', split: 'all', rows: rows.map(r => ({ ...r, vid: undefined, old: true })), mic: 'fresh', pc: false, voices: done?.voices });
     const again = b.sent.find(m => m.t === 'diarized' && m.id === 'd2');
     t.ok('話者: 置き場所の特徴から分け直し、同じ置き場所を返す（PC の音の行は変えない）', again?.plan.assign.r0 === 'm1' && !('r1' in again.plan.assign) && again.voices?.ref === done?.voices?.ref);
-    await b.say({ t: 'voices-delete', ref: done?.voices?.ref });
-    t.ok('話者: 消すと置き場所のファイルが無くなり、消した返事を返す', !fs.existsSync(file) && b.sent.some(m => m.t === 'voices-deleted' && m.ref === done?.voices?.ref));
     b.session.close();
 
+    // 録った PC が別: この PC に置き場所のファイルが無く、新しい特徴も無ければ断る（ブロックの置き場所は変えない）
     const c = make({ voiceprint: fakeVoiceprint(), voices: store });
-    await c.say({ t: 'voices-delete', ref: '../../etc/passwd' });
-    t.ok('話者: 形の違う置き場所は消さない（道の外へ出ない）', !c.sent.length);
+    await c.say({ t: 'hello', transcribe: false });
+    const away = { v: 1, model: 'fake', dim: 4, ref: '00000000-0000-4000-8000-000000000000' };
+    await c.say({ t: 'diarize', id: 'd5', split: 'all', rows: rows.map(r => ({ ...r, vid: undefined, old: true })), mic: 'fresh', pc: false, voices: away });
+    t.ok('話者: 特徴が録った PC にだけあるときは elsewhere で断る（同期した置き場所を消さない）', c.sent.find(m => m.id === 'd5')?.code === 'elsewhere' && !c.sent.some(m => m.t === 'diarized'));
+    await c.say({ t: 'diarize', id: 'd6', split: 'all', rows, mic: 'fresh', pc: false, voices: { ...away, ref: '../../etc/passwd' } });
+    t.ok('話者: 形の違う置き場所は読まない（道の外へ出ない）', c.sent.find(m => m.id === 'd6')?.t === 'diarized' && c.sent.find(m => m.id === 'd6').voices === null);
     c.session.close();
 
     // この PC で動かせない → 同意があれば OpenRouter で分ける
@@ -278,14 +293,86 @@ export default async function (t) {
     const d = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
     const cloudRows = await record(d);
     t.ok('話者: この PC で動かせなければ、stopped の voice は cloud（送るかは画面が聞く）', d.sent.find(m => m.t === 'stopped')?.voice === 'cloud' && !material.length);
-    await d.say({ t: 'diarize', id: 'd3', split: 'them', rows: cloudRows, mic: 'keep', pc: true, voices: null, cloud: true });
+    await d.say({ t: 'diarize', id: 'd3', split: 'them', rows: cloudRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
     const sentUp = d.sent.find(m => m.t === 'diarized' && m.id === 'd3');
     t.ok('話者: 同意すると録った音を送って分け、相手だけのときは PC の音の声だけを使う',
       material.length === 1 && material[0].items.length === 3 && material[0].items.every(item => item.bytes > 0) && material[0].sources.join() === 'system'
       && sentUp?.plan.assign.r1 === 'p1' && sentUp.plan.assign.r2 === 'p2' && sentUp.voices?.model === CLOUD_VOICE_MODEL && sentUp.voices.dim === CLOUD_DIM);
-    await d.say({ t: 'diarize', id: 'd4', split: 'them', rows: cloudRows, mic: 'keep', pc: true, voices: sentUp?.voices, cloud: true });
-    t.ok('話者: 送った後は音を捨てる（もう一度送ろうとしても材料が無い）', d.sent.find(m => m.id === 'd4')?.code === 'empty' && material.length === 1);
+    t.ok('話者: 送った後は音を捨てる', d.logs.some(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'diarized'));
+    await d.say({ t: 'diarize', id: 'd4', split: 'them', rows: cloudRows, mic: 'keep', pc: true, voices: sentUp?.voices, cloud: true, consent: true });
+    t.ok('話者: 送るのは 1 回だけ（もう一度送ろうとしても、サーバーが断る）', d.sent.find(m => m.id === 'd4')?.code === 'cloud' && material.length === 1);
     d.session.close();
+
+    // 同意の印が無い・送る提案を出していない（PC の中で分けられた）なら、画面が cloud: true を送ってきてもサーバーが送らない
+    const unasked = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
+    const unaskedRows = await record(unasked);
+    await unasked.say({ t: 'diarize', id: 'u1', split: 'them', rows: unaskedRows, mic: 'keep', pc: true, voices: null, cloud: true });
+    t.ok('話者: 同意の印（consent）が無ければ送らず、音も捨てる', unasked.sent.find(m => m.id === 'u1')?.code === 'cloud' && material.length === 1
+      && unasked.logs.some(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'failed'));
+    unasked.session.close();
+    const local = make({ voiceprint: fakeVoiceprint(), voices: store, clients: { stt: fakeStt(), cloud } });
+    const localRows = await record(local);
+    await local.say({ t: 'diarize', id: 'u2', split: 'them', rows: localRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
+    t.ok('話者: 止めた答えが cloud でなければ、同意の印があっても送らない', local.sent.find(m => m.t === 'stopped')?.voice === 'ok'
+      && local.sent.find(m => m.id === 'u2')?.code === 'cloud' && material.length === 1);
+    local.session.close();
+
+    // 送るかの答えが CLOUD_HOLD_MS（10 分）来なければ、音を捨てる（時計の代わりに、止めたときに仕掛けたタイマーを試験で起こす）
+    const realSetTimeout = globalThis.setTimeout;
+    let holdFire = null;
+    globalThis.setTimeout = (fn, ms, ...rest) => {
+      if (ms === CLOUD_HOLD_MS) { holdFire = fn; return realSetTimeout(() => {}, 0); }
+      return realSetTimeout(fn, ms, ...rest);
+    };
+    let heldRows;
+    const held = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
+    try { heldRows = await record(held); } finally { globalThis.setTimeout = realSetTimeout; }
+    t.ok(`話者: 送る提案を出したら、答えを待つ上限（${CLOUD_HOLD_MS / 60_000} 分）のタイマーを仕掛ける`, CLOUD_HOLD_MS === 10 * 60_000 && typeof holdFire === 'function'
+      && held.sent.find(m => m.t === 'stopped')?.voice === 'cloud');
+    holdFire?.();
+    await held.say({ t: 'diarize', id: 'h1', split: 'them', rows: heldRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
+    t.ok('話者: 上限を過ぎたら音を捨て、後から同意しても送らない', held.logs.some(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'timeout')
+      && held.sent.find(m => m.id === 'h1')?.code === 'empty' && material.length === 1);
+    held.session.close();
+
+    // 「送らない」と答えたら、すぐ音を捨てる
+    const declined = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
+    const declinedRows = await record(declined);
+    await declined.say({ t: 'cloud-decline' });
+    t.ok('話者: 送らないと答えると、送るための音をすぐ捨てる', declined.logs.some(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'declined'));
+    await declined.say({ t: 'diarize', id: 'd7', split: 'them', rows: declinedRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
+    t.ok('話者: 断った後に送ろうとしても、サーバーが断る（送らない）', declined.sent.find(m => m.id === 'd7')?.code === 'cloud' && material.length === 1);
+    declined.session.close();
+
+    // 相手だけ（split: them）の録音は、マイクの音を初めから持たない
+    const them = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, clients: { stt: fakeStt(), cloud } });
+    const themRows = await record(them, { hello: { split: 'them' } });
+    await them.say({ t: 'diarize', id: 'd8', split: 'them', rows: themRows, mic: 'keep', pc: true, voices: null, cloud: true, consent: true });
+    t.ok('話者: 相手だけのときは、送るための音を PC の音の分だけ持つ', material.length === 2&& material[1].items.length === 2 && material[1].items.every(item => item.source === 'system'), JSON.stringify(material[1]));
+    them.session.close();
+
+    // 子プロセスが落ちても録音は続き、持っていた音で OpenRouter へ送る提案に回る
+    const crashed = make({ voiceprint: fakeVoiceprint({ crash: true }), voices: store, clients: { stt: fakeStt(), cloud } });
+    const crashedRows = await record(crashed);
+    t.ok('話者: 特徴取りが落ちても行は返り、stopped の voice は cloud', crashedRows.length === 3 && crashed.sent.find(m => m.t === 'stopped')?.voice === 'cloud'
+      && crashed.logs.some(l => l.event === 'notes.voice_failed' && l.code === 'crash'));
+    crashed.session.close();
+
+    // PC の中で間に合っていると分かったら（VOICE_PROVEN_ROWS 行）、送るための音を持ち続けない
+    const fast = make({ voiceprint: fakeVoiceprint(), voices: store, clients: { stt: fakeStt(), cloud } });
+    const takes = Array.from({ length: VOICE_PROVEN_ROWS + 1 }, (_, i) => [i % 2, i % 2 ? 0.5 : 0.2]);
+    await record(fast, { takes });
+    const provenAt = fast.logs.findIndex(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'proven');
+    const stoppedAt = fast.logs.findIndex(l => l.event === 'notes.voice_settled');
+    t.ok(`話者: ${VOICE_PROVEN_ROWS} 行を境の内で取れたら、分け方を決める前に音を捨てる`, provenAt >= 0 && provenAt < stoppedAt
+      && fast.sent.find(m => m.t === 'stopped')?.voice === 'ok', JSON.stringify(fast.logs.map(l => l.event)));
+    fast.session.close();
+
+    // 送れない（キーが無い）なら、初めから音を持たない
+    const keyless = make({ voiceprint: fakeVoiceprint({ ok: false }), voices: store, hello: { config: null } });
+    await record(keyless);
+    t.ok('話者: OpenRouter へ送れない PC では音を持たず、voice は none', keyless.sent.find(m => m.t === 'stopped')?.voice === 'none');
+    keyless.session.close();
 
     const none = make();
     const plain = await record(none);
@@ -293,6 +380,34 @@ export default async function (t) {
     none.session.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // ---- 録っている間に持つ量の上限: 送るための音は CLOUD_KEEP_MS（90 分）まで、特徴取りの待ちは VOICE_QUEUE_MAX_MS（10 分）まで
+  {
+    const fiveMin = { pcm: new Uint8Array(5 * 60_000 * 32), startMs: 0, endMs: 5 * 60_000 };   // 同じ受け口を何度も渡す（メモリーを食わない）
+    const keepLogs = [];
+    const kept = createVoiceTrack({ voiceprint: null, now: Date.now, log: (event, data) => keepLogs.push({ event, ...data }), keep: new Set(['system']) });
+    for (let i = 0; i < 18; i++) kept.take('system', fiveMin);
+    const full = kept.audio.size;
+    kept.take('system', fiveMin);
+    const afterCap = kept.audio.size;
+    kept.take('system', fiveMin);
+    t.ok('上限: 送るための音は 90 分まで持ち、越えたら持っていた音ごと捨て、以後も持たない', CLOUD_KEEP_MS === 90 * 60_000 && full === 18 && afterCap === 0 && kept.audio.size === 0
+      && keepLogs.filter(l => l.event === 'notes.voice_audio_dropped' && l.reason === 'cap').length === 1, JSON.stringify({ full, afterCap, logs: keepLogs }));
+    kept.close();
+
+    const queueLogs = [];
+    let embeds = 0;
+    const neverReady = { model: 'fake', dim: 4, ready: () => new Promise(() => {}), embed: async () => { embeds++; return null; } };
+    const queued = createVoiceTrack({ voiceprint: neverReady, now: Date.now, log: (event, data) => queueLogs.push({ event, ...data }), keep: new Set() });
+    queued.take('mic', fiveMin);
+    queued.take('mic', fiveMin);
+    const atLimit = queueLogs.some(l => l.event === 'notes.voice_failed');
+    queued.take('mic', fiveMin);
+    queued.take('mic', fiveMin);
+    t.ok('上限: 特徴取りの待ちが 10 分ぶんを越えたら、待ちを捨ててこの録音では PC の中で分けるのをやめる', VOICE_QUEUE_MAX_MS === 10 * 60_000 && !atLimit
+      && queueLogs.filter(l => l.event === 'notes.voice_failed' && l.code === 'backlog').length === 1 && embeds === 0, JSON.stringify(queueLogs));
+    queued.close();
   }
 
   // ---- 声の特徴のモデル: 決まった出どころから取り、sha256 を確かめてから置く（リポジトリには入れない）
@@ -309,14 +424,162 @@ export default async function (t) {
     await ensureModel({ dir: modelDir, model, fetch: serve(body) });
     t.ok('モデル: 合えば置き、次からは取りに行かない', placed === path.join(modelDir, 'fake.onnx') && fetches === 2);
 
-    const extractor = { dim: 4, createStream: () => ({ acceptWaveform() {}, inputFinished() {} }), isReady: () => true, compute: () => Float32Array.from([3, 4, 0, 0]) };
-    const vp = createVoiceprint({ dir: modelDir, model, fetch: serve(body), load: () => ({ SpeakerEmbeddingExtractor: function () { return extractor; } }) });
-    const ok = await vp.ready();
-    const e = vp.embed(new Uint8Array(3200));
-    t.ok('モデル: 読み込めたら、行の特徴を長さ 1 にそろえて返す', ok && vp.state === 'ready' && Math.abs(e[0] - 0.6) < 1e-6 && Math.abs(e[1] - 0.8) < 1e-6);
-    const broken = createVoiceprint({ dir: modelDir, model, fetch: serve(body), load: () => { throw new Error('no native module'); } });
-    t.ok('モデル: 部品を読めなければ使わない（呼ぶ側は OpenRouter へ切り替えられる）', !(await broken.ready()) && broken.state === 'unavailable' && broken.embed(new Uint8Array(3200)) === null);
+    // 部品は子プロセス（voiceprint-runner.mjs）で動かす。試験では sherpa-onnx-node と同じ形の偽物（tests/lib/fake-sherpa.cjs）を読ませる
+    const fakeModule = fileURLToPath(new URL('../lib/fake-sherpa.cjs', import.meta.url));
+    const vp = createVoiceprint({ dir: modelDir, model, fetch: serve(body), module: fakeModule, idleMs: 100 });
+    try {
+      const ok = await vp.ready();
+      const e = await vp.embed(new Uint8Array(3200));
+      t.ok('モデル: 子プロセスで読み込めたら、行の特徴を長さ 1 にそろえて返す', ok && vp.state === 'ready' && Math.abs(e?.[0] - 0.6) < 1e-6 && Math.abs(e?.[1] - 0.8) < 1e-6);
+      t.ok('モデル: 短すぎて取れない行は null', (await vp.embed(new Uint8Array(100))) === null);
+      await until(() => vp.state === 'idle', 3000);
+      const again = await vp.embed(new Uint8Array(3200));
+      t.ok('モデル: しばらく使わなければ子を止め、次に使うときに起こし直す', again !== null && vp.state === 'ready');
+      // ネイティブの部品の中で落ちる（偽物は最初の音が -32768 ならプロセスごと終わる）
+      const poison = new Uint8Array(3200); poison[0] = 0x00; poison[1] = 0x80;
+      let crash = null;
+      try { await vp.embed(poison); } catch (error) { crash = error.code; }
+      t.ok('モデル: 子プロセスが落ちても、このプロセス（サーバー）は落ちず、embed が crash で失敗する', crash === 'crash' && vp.state === 'unavailable');
+      t.ok('モデル: 落ちた後はしばらく試し直さない（使わない = OpenRouter へ切り替える）', !(await vp.ready()) && (await vp.embed(new Uint8Array(3200))) === null);
+    } finally { vp.close(); }
+
+    // 1 行の特徴取りが固まる（偽物は最初の音が 16384 なら返さない）→ 時間切れで子を止め、理由は slow のまま（crash に上書きしない）
+    const slowLogs = [];
+    const stuck = createVoiceprint({ dir: modelDir, model, fetch: serve(body), module: fakeModule, embedLimitMs: 500, log: (event, data) => slowLogs.push({ event, ...data }) });
+    try {
+      await stuck.ready();
+      const hang = new Uint8Array(3200); hang[0] = 0x00; hang[1] = 0x40;
+      let slow = null;
+      try { await stuck.embed(hang); } catch (error) { slow = error.code; }
+      const stopped = await until(() => stuck.state === 'unavailable', 5000);
+      const reasons = slowLogs.filter(l => l.event === 'voiceprint.unavailable').map(l => l.code);
+      t.ok('モデル: 特徴取りが時間切れなら子を止め、理由は slow（止めた子の終わりを crash と書き直さない）', slow === 'slow' && stopped && reasons.join() === 'slow', JSON.stringify({ slow, state: stuck.state, reasons }));
+    } finally { stuck.close(); }
+
+    // 部品を読めない OS では、モデル（約 28 MB）を取りに行かない
+    const emptyDir = path.join(modelDir, 'empty');
+    const before = fetches;
+    const broken = createVoiceprint({ dir: emptyDir, model, fetch: serve(body), module: path.join(modelDir, 'no-such-module.cjs') });
+    t.ok('モデル: 部品を読めなければ使わない（呼ぶ側は OpenRouter へ切り替えられる）', !(await broken.ready()) && broken.state === 'unavailable' && (await broken.embed(new Uint8Array(3200))) === null);
+    t.ok('モデル: 部品を先に確かめ、読めなければモデルを取りに行かない', fetches === before && !fs.existsSync(emptyDir));
+    broken.close();
   } finally {
     fs.rmSync(modelDir, { recursive: true, force: true });
+  }
+
+  // ---- OpenRouter へ送る長い録音: 8 分ずつに切り、隣を重ね、重なった行で話し手をつなぐ
+  {
+    const row = (id, ms) => ({ id, pcm: new Uint8Array(Math.round(ms * 32)) });
+    const rows = Array.from({ length: 40 }, (_, i) => row(`r${i}`, 29_700));   // 30 秒ずつ（間 0.3 秒を足すと 30 秒）× 40 = 20 分
+    const chunks = cloudChunks(rows, { maxMs: 8 * 60_000, overlapMs: 60_000 });
+    const span = chunk => chunk.reduce((sum, r) => sum + r.pcm.length / 32 + 300, 0);
+    t.ok('長い録音: 1 回に送る長さは 8 分以内に切る', chunks.length >= 3 && chunks.every(chunk => span(chunk) <= 8 * 60_000), JSON.stringify(chunks.map(c => c.length)));
+    t.ok('長い録音: 隣どうしは 1 分ぶん（2 行）重ね、全部の行を送る', chunks.slice(1).every((chunk, i) => chunks[i].slice(-2).map(r => r.id).join() === chunk.slice(0, 2).map(r => r.id).join())
+      && new Set(chunks.flat().map(r => r.id)).size === rows.length);
+    const huge = cloudChunks([row('big', 20 * 60_000)], { maxMs: 8 * 60_000, overlapMs: 60_000 });
+    t.ok('長い録音: 1 行が長すぎるときは頭だけ送る', huge.length === 1 && huge[0][0].pcm.length / 32 <= 8 * 60_000 - 300);
+
+    const global = new Map();
+    let count = 0;
+    linkSpeakers(global, new Map([['a', '0'], ['b', '1'], ['c', '0']]), () => count++);
+    // 次の切れ目では上流の番号が入れ替わっている（0 と 1 が逆）。重なった行 b・c で前の話し手につなぐ
+    linkSpeakers(global, new Map([['b', '0'], ['c', '1'], ['d', '1'], ['e', '2']]), () => count++);
+    t.ok('長い録音: 切れ目ごとの話し手の番号を、重なった行の多数決でつなぐ（新しい人は新しい番号）',
+      global.get('a') === global.get('c') && global.get('d') === global.get('a') && global.get('b') !== global.get('a') && global.get('e') === 2 && count === 3, JSON.stringify([...global]));
+  }
+
+  // ---- 声の特徴のファイルの整理（どのブロックにも指されていないファイルを、録った PC で消す）
+  {
+    const sweepDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-notes-sweep-'));
+    try {
+      const clock = { at: Date.now() };
+      const store = createVoicesStore({ dir: sweepDir, now: () => clock.at });
+      const info = { model: 'fake', dim: 4 };
+      const voice = { e: Float32Array.from([1, 0, 0, 0]), l: 0.1, d: 100 };
+      const owner = { place: 'pc', page: 'p1', block: 'b1' };
+      const gone = store.write(info, new Map([['r1', voice]]), null, owner);
+      const kept = store.write(info, new Map([['r1', voice]]), null, owner);
+      const unknown = store.write(info, new Map([['r1', voice]]), null, null);
+      fs.writeFileSync(path.join(sweepDir, '.stale.part'), 'x');
+      const verdicts = { [gone]: false, [kept]: true, [unknown]: null };
+      const seen = [];
+      const isReferenced = (item) => { seen.push(item); return verdicts[item.ref]; };
+      const fresh = await store.sweep({ isReferenced });
+      t.ok('整理: 書いたばかりのファイルは確かめない', fresh.checked === 0 && !seen.length);
+      clock.at += SWEEP_GRACE_MS + 1000;
+      const first = await store.sweep({ isReferenced });
+      t.ok('整理: 指されていないと初めて分かっても、すぐは消さない（取り消しが効く間は残す）', first.checked === 3 && first.removed === 0 && store.has(gone)
+        && JSON.stringify(seen.find(item => item.ref === gone)?.owner) === JSON.stringify(owner) && seen.find(item => item.ref === unknown)?.owner === null);
+      t.ok('整理: 古い書きかけ（.part）は消す', !fs.existsSync(path.join(sweepDir, '.stale.part')));
+      clock.at += SWEEP_GRACE_MS;
+      const second = await store.sweep({ isReferenced });
+      t.ok('整理: 指されていない状態が続いたら消す。指されている・分からないファイルは残す', second.removed === 1 && !store.has(gone) && store.has(kept) && store.has(unknown));
+      // 一度指されたら数え直す（取り消しで戻ったブロック）
+      verdicts[kept] = false;
+      await store.sweep({ isReferenced });
+      verdicts[kept] = true;
+      await store.sweep({ isReferenced });
+      verdicts[kept] = false;
+      clock.at += SWEEP_GRACE_MS;   // 初めに指されていないと分かった時から数えれば消える長さ
+      const third = await store.sweep({ isReferenced });
+      t.ok('整理: 間に一度でも指されたら、指されていない期間は数え直す', third.removed === 0 && store.has(kept));
+      const throwing = await store.sweep({ isReferenced: () => { throw new Error('db'); } });
+      t.ok('整理: 確かめに失敗したファイルは消さない', throwing.removed === 0 && store.has(kept) && store.has(unknown));
+    } finally {
+      fs.rmSync(sweepDir, { recursive: true, force: true });
+    }
+
+    const ref1 = '11111111-1111-4111-8111-111111111111', ref2 = '22222222-2222-4222-8222-222222222222';
+    const blocks = [
+      { type: 'notetaker', attrs: { voices: { v: 1, ref: ref1 } } },
+      { type: 'column', content: [{ type: 'notetaker', attrs: { voices: JSON.stringify({ v: 1, ref: ref2 }) } }] },
+      { type: 'notetaker', attrs: { voices: { ref: '../x' } } },
+      { type: 'paragraph', attrs: { voices: { ref: '33333333-3333-4333-8333-333333333333' } } },
+    ];
+    t.ok('整理: ページの本文から、ノートテイカーの置き場所を入れ子・文字の形も含めて集める（形の違う ref・ほかのブロックは拾わない）',
+      [...voicesRefsOfBlocks(blocks)].sort().join() === [ref1, ref2].join());
+
+    // 消してよい（false）は「この PC で書いたファイルが、全部読めたこの PC のどこにも指されていない」ときだけ。少しでも分からなければ null
+    const pcOwner = { place: 'pc', page: 'p1', block: 'b1' };
+    const complete = voicesReferenceCheck({ refs: new Set([ref1]), complete: true });
+    const partial = voicesReferenceCheck({ refs: new Set([ref1]), complete: false });
+    const cases = {
+      'この PC のページが指している': [complete({ ref: ref1, owner: pcOwner }), true],
+      '読めないページがあっても、見つかれば指されている': [partial({ ref: ref1, owner: null }), true],
+      'この PC で書き、全部読めたこの PC のどこにも無い': [complete({ ref: ref2, owner: pcOwner }), false],
+      'この PC で書いたが、読めないページがあった': [partial({ ref: ref2, owner: pcOwner }), null],
+      'Plus のページで書いた（Plus のゴミ箱は読めない）': [complete({ ref: ref2, owner: { place: 'plus', page: 'p1', block: 'b1' } }), null],
+      'ほかのワークスペース（Plus のテナント）で書いた': [complete({ ref: ref2, owner: { place: 'plus', page: 'p1', block: 'b1', tenant: 'team-2' } }), null],
+      'owner が無い（古いファイル・pin したファイル）': [complete({ ref: ref2, owner: null }), null],
+    };
+    const wrong = Object.entries(cases).filter(([, [got, want]]) => got !== want).map(([label, [got]]) => `${label}: ${got}`);
+    t.ok('整理: 判定は pc・plus・ほかのワークスペース・owner 無し・読めないページありで分かれ、消してよいのは pc で全部読めたときだけ', !wrong.length, wrong.join(' / '));
+
+    // Plus へ出ていく ref は、どの形（ブロックの並び・JSON の文字列・Markdown）で書いても拾える
+    const upper = ref2.toUpperCase();
+    const found = voicesRefsIn({ pageId: 'p', edits: [{ op: 'insert', blocks: [{ type: 'notetaker', attrs: { voices: { v: 1, ref: ref1 } } }] }], text: `x ${JSON.stringify({ voices: { ref: upper } })}`, bytes: new Uint8Array(4) });
+    t.ok('pin: Plus へ書く中身から、入れ子・JSON の文字列の中の ref も拾う（大文字は小文字にそろえる）', found.has(ref1) && found.has(ref2) && found.size === 2, JSON.stringify([...found]));
+
+    const pinDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-notes-pin-'));
+    try {
+      const clock = { at: Date.now() };
+      const store = createVoicesStore({ dir: pinDir, now: () => clock.at });
+      const info = { model: 'fake', dim: 4 };
+      const voice = { e: Float32Array.from([1, 0, 0, 0]), l: 0.1, d: 100 };
+      const pinned = store.write(info, new Map([['r1', voice]]), null, pcOwner);
+      const orphan = store.write(info, new Map([['r1', voice]]), null, pcOwner);
+      const before = store.read(pinned, info);
+      t.ok('pin: owner を外して書き直す（特徴はそのまま）。無いファイル・形の違う ref は false', store.pin(pinned) && !('owner' in JSON.parse(fs.readFileSync(path.join(pinDir, `${pinned}.json`), 'utf8')))
+        && store.read(pinned, info).get('r1')?.e[0] === before.get('r1')?.e[0] && store.pin(pinned) && !store.pin('00000000-0000-4000-8000-000000000000') && !store.pin('../x'));
+      // どこにも指されていなくても、pin したファイルは消えない。pin していない pc のファイルは消える
+      const isReferenced = voicesReferenceCheck({ refs: new Set(), complete: true });
+      clock.at += SWEEP_GRACE_MS + 1000;
+      await store.sweep({ isReferenced });
+      clock.at += SWEEP_GRACE_MS;
+      const result = await store.sweep({ isReferenced });
+      t.ok('pin: pin したファイルは整理で消えず、本当に誰も指していない pc のファイルは消える', result.removed === 1 && store.has(pinned) && !store.has(orphan));
+    } finally {
+      fs.rmSync(pinDir, { recursive: true, force: true });
+    }
   }
 }

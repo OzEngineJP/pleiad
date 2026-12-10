@@ -8,8 +8,11 @@ import { createRecorder, systemAudioAvailable } from './recorder.mjs';
 
 const STOP_WAIT_MS = 20_000;      // 「止めた」の返事を待つ上限（出そろわなくても、届いた分で終える）
 const SUMMARY_WAIT_MS = 120_000;  // 要約の返事を待つ上限
-const SPLIT_WAIT_MS = 180_000;    // 話者を分ける返事を待つ上限（OpenRouter へ送るときは数十秒かかる）
-const FORGET_WAIT_MS = 5_000;     // 声の特徴を消す返事を待つ上限
+const SPLIT_WAIT_MS = 180_000;    // 話者を分ける返事を待つ上限（PC の中で分けるとき）
+// OpenRouter へ送って分けるときの上限（8 分ごとに区切って 3 本ずつ送る。90 分の録音で十数本になる。core/voice/notes-cloud.mjs）
+const CLOUD_SPLIT_WAIT_MS = 20 * 60_000;
+// 送るかの答えを待つ上限。過ぎたら「送らない」と同じ（ホストは送るための音を CLOUD_HOLD_MS = 10 分で捨てる。core/voice/notes-session.mjs）
+const CONSENT_WAIT_MS = 9 * 60_000;
 const SPLIT_KEY = 'pleiad.notetaker.split';
 
 /** 最後に選んだ「話者を分ける」（新しいブロックの既定。⑩）。この PC のこのブラウザーにだけ覚える */
@@ -23,29 +26,32 @@ export function rememberSplit(split, storage = globalThis.localStorage) {
 }
 
 /**
- * ノートテイカーのブロックを消すとき、その声の特徴も消す。複製したブロックは同じ置き場所を指すので、ほかに指すブロックが残るなら消さない
- * @param {{ blocks: { type?: string, attrs?: Record<string, any> }[], blockId: string, token: string }} d
+ * 要約の担当（todos の owner = 話し手の鍵）を、話者を分けた後の鍵へ付け替える。要約は分け終わるのを待たずに作るので、
+ * 分ける前の鍵（自分・相手）で書かれている。根拠の行（cites）のうち、その担当だった行が分けた後に誰になったかの多数で決める。
+ * 根拠で決まらなければ、その鍵が分けた後にも居れば残し、居なければ担当を外す。変わらなければ同じ summary を返す
  */
-export function forgetBlockVoices({ blocks, blockId, token, ...rest }) {
-  const block = blocks.find(item => item.attrs?.blockId === blockId);
-  const ref = block?.type === 'notetaker' ? block.attrs?.voices?.ref : undefined;
-  if (typeof ref !== 'string' || blocks.some(item => item !== block && item.type === 'notetaker' && item.attrs?.voices?.ref === ref)) return undefined;
-  return forgetVoices({ ref, token, ...rest });
+export function remapSummaryOwners(summary, before, after) {
+  if (!summary?.sections || !before?.rows || !after?.rows) return summary;
+  const was = new Map(before.rows.map(row => [row.id, row.speaker]));
+  const now = new Map(after.rows.map(row => [row.id, row.speaker]));
+  const keys = new Set(speakerKeys(after));
+  let changed = false;
+  const sections = summary.sections.map(section => section.kind !== 'todos' ? section : { ...section, items: section.items.map(item => {
+    if (!item.owner) return item;
+    const votes = new Map();
+    for (const id of item.cites ?? []) {
+      if (was.get(id) !== item.owner || !now.has(id)) continue;
+      votes.set(now.get(id), (votes.get(now.get(id)) ?? 0) + 1);
+    }
+    const best = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (keys.has(item.owner) ? item.owner : undefined);
+    if (best === item.owner) return item;
+    changed = true;
+    const { owner: _owner, ...rest } = item;
+    return best ? { ...rest, owner: best } : rest;
+  }) });
+  return changed ? { ...summary, sections } : summary;
 }
 
-/**
- * 声の特徴の置き場所を消す（文字起こしを消した・ブロックを消した。⑫）。消せなくても投げない
- * @param {{ ref: string, token: string, makeLink?: typeof createNotesLink, setTimer?: typeof setTimeout }} d
- */
-export async function forgetVoices({ ref, token, makeLink = createNotesLink, setTimer = setTimeout }) {
-  if (typeof ref !== 'string' || !ref) return;
-  let done = () => {};
-  const finished = new Promise(resolve => { done = resolve; setTimer(resolve, FORGET_WAIT_MS); });
-  const link = makeLink({ token, onJson: msg => { if (msg?.t === 'voices-deleted') done(undefined); }, onClose: () => done(undefined) });
-  try { await link.connect(); link.send({ t: 'voices-delete', ref }); await finished; }
-  catch { /* 繋がらなければ消せない（次に消す機会は無い。特徴は数だけで、音ではない） */ }
-  finally { link.close(); }
-}
 const FLUSH_MS = 15_000;         // 届いた行をページの本文へまとめて書く間隔
 const FLUSH_ROWS = 20;            // これだけ行がたまったら間隔を待たずに書く
 const QUEUE_FRAMES = 60;         // 接続の準備が整うまでに溜める音の枠（約 5 秒）
@@ -66,8 +72,10 @@ const QUEUE_FRAMES = 60;         // 接続の準備が整うまでに溜める�
  * @param {(transcript: object, key: string) => string} d.nameOf  話し手の鍵 → 表示の名前（要約へ渡す）
  * @param {() => string} d.uiLanguage  言語が auto のときに使う画面の言語
  * @param {(state: NotetakerState) => void} d.onState
+ * @param {() => ({ place: 'pc' | 'plus', page: string, block: string, tenant?: string } | null)} [d.owner]  ブロックの場所。声の特徴のファイルに
+ *   書き添え、ホストの整理が「まだ指されているか」を確かめる先にする（core/voice/notes-voices.mjs）
  */
-export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onState, now = Date.now,
+export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onState, owner = () => null, now = Date.now,
   makeLink = createNotesLink, makeRecorder = createRecorder, systemAvailable = systemAudioAvailable, setTimer = setTimeout, clearTimer = clearTimeout }) {
   /** @type {NotetakerState} */
   let state = { phase: 'idle', summary: 'idle', summaryError: null, error: null, system: 'off', level: 0, speaking: { mic: false, system: false }, limit: null, startedAt: null,
@@ -78,6 +86,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
   let vids = new Map();      // 行の id → ホストの声の印（この録音の行だけ。数はホストが持つ）
   let oldRows = new Set();   // この録音より前からある行の id
   let consentAnswer = null;  // OpenRouter へ送るかの答えを待つ
+  let holding = false;       // 止めた直後の、話者を分けるのと要約を並べて進めている間（接続と justRecorded を両方が終わるまで残す）
   const pending = new Map(); // 話者を分ける返事を待つ id → { resolve, reject }
 
   const publish = (patch) => { state = { ...state, ...patch }; if (!disposed) onState(state); };
@@ -138,13 +147,14 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     return new Promise((resolve, reject) => {
       ready = resolve; readyReject = reject;
       link = makeLink({ token, onJson, onClose });
-      link.connect().then(() => link?.send({ t: 'hello', language: attrs().language ?? 'auto', transcribe })).catch(reject);
+      // split: 相手だけ（them）なら、ホストは OpenRouter へ送るための音をマイクの分は持たない
+      link.connect().then(() => link?.send({ t: 'hello', language: attrs().language ?? 'auto', transcribe, ...(transcribe ? { split: splitOf(attrs()) } : {}) })).catch(reject);
     }).finally(() => { ready = null; readyReject = null; });
   }
 
   /** 録り始める（押した操作の中で呼ぶ。マイクの許可・音の取り込みはここで始まる） */
   async function start() {
-    if (state.phase !== 'idle' || state.summary === 'working') return;
+    if (state.phase !== 'idle' || state.summary === 'working' || holding) return;
     const session = ++sessionId;
     const current = attrs();
     transcript = current.transcript ?? emptyTranscript();
@@ -179,12 +189,29 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     }
   }
 
-  /** 録るのを止めて、要約を作る */
+  /**
+   * 録るのを止めて、要約を作る。話者を分ける（送るかの答えを待つ間も）のと要約は並べて進め、要約の担当は分け終わった後に付け替える
+   */
   async function stop() {
     if (state.phase !== 'recording') return;
     const voice = await finish(true);
-    await splitAfterStop(voice);
-    await summarize();
+    if (!justRecorded) return;
+    holding = true;
+    try {
+      const [, made] = await Promise.all([splitAfterStop(voice), summarize()]);
+      const after = justRecorded?.transcript;
+      if (made && after && after !== made.record && !disposed) {
+        // 待つ間に人が触った（済みの印など）なら、その今の要約に当てる
+        const current = attrs().summary;
+        const base = current && current.at === made.summary?.at ? current : made.summary;
+        const summary = remapSummaryOwners(base, made.record, after);
+        if (summary !== base) write({ summary }, 'notetaker:summary');
+      }
+    } finally {
+      holding = false;
+      justRecorded = null;
+      link?.close(); link = null;
+    }
   }
 
   /** 録るのを終えて、届いた分を記録に残す。keepLink = このあと同じ接続で要約を作る。返すのはホストの声の特徴の様子（stopped の voice） */
@@ -215,13 +242,15 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
   /** ホストに話者を分けてもらう（返事は当てる案と置き場所） */
   function askSplit(body) {
     const id = `d${now().toString(36)}-${(rowSeq++).toString(36)}`;
+    const place = owner();
     return new Promise((resolve, reject) => {
-      const timer = setTimer(() => { pending.delete(id); reject('failed'); }, SPLIT_WAIT_MS);
+      if (!link) { reject('upstream'); return; }
+      const timer = setTimer(() => { pending.delete(id); reject('failed'); }, body.cloud ? CLOUD_SPLIT_WAIT_MS : SPLIT_WAIT_MS);
       pending.set(id, {
         resolve: (msg) => { clearTimer(timer); pending.delete(id); resolve(msg); },
         reject: (code) => { clearTimer(timer); pending.delete(id); reject(code); },
       });
-      link.send({ t: 'diarize', id, ...body });
+      link.send({ t: 'diarize', id, ...body, ...(place ? { owner: place } : {}) });
     });
   }
 
@@ -238,16 +267,25 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     let cloud = false;
     if (voice === 'cloud') {
       publish({ consent: true });
-      cloud = await new Promise(resolve => { consentAnswer = resolve; });
+      cloud = await new Promise(resolve => {
+        const timer = setTimer(() => resolve(false), CONSENT_WAIT_MS);
+        consentAnswer = (yes) => { clearTimer(timer); resolve(yes); };
+      });
       consentAnswer = null;
       publish({ consent: false });
+      // 送らない（答えなかった・離れたも同じ）: ホストに伝えて、送るための音をすぐ捨ててもらう
+      if (!cloud) link?.send({ t: 'cloud-decline' });
       if (!cloud || !link || disposed) return;
     }
     publish({ splitting: 'all', splitError: null });
     try {
-      const reply = await askSplit({ split, rows: splitRows(justRecorded.transcript), mic: 'keep', pc: true, voices: current.voices ?? null, cloud });
-      if (disposed) return;
-      const next = applyPlan(justRecorded.transcript, reply.plan);
+      const reply = await askSplit({ split, rows: splitRows(justRecorded.transcript), mic: 'keep', pc: true, voices: current.voices ?? null, cloud,
+        // 人が送ることに同意した印（ホストも、これと止めたときの答えを確かめてから送る）
+        ...(cloud ? { consent: true } : {}) });
+      if (disposed || !justRecorded) return;
+      // 答えを待つ間に人が名前を変えたかもしれないので、画面の記録が追いついていればそちらに当てる
+      const latest = attrs().transcript;
+      const next = applyPlan(latest?.rows?.length >= justRecorded.transcript.rows.length ? latest : justRecorded.transcript, reply.plan);
       transcript = next;
       justRecorded = { ...justRecorded, transcript: next };
       write({ transcript: next, voices: reply.voices ?? null, ...(current.split ? {} : { split }) }, 'notetaker:split');
@@ -290,7 +328,7 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     } catch (code) {
       publish({ splitting: null, splitError: typeof code === 'string' ? code : 'failed' });
     } finally {
-      if (state.summary !== 'working') { link?.close(); link = null; }
+      if (state.summary !== 'working' && !holding) { link?.close(); link = null; }
     }
   }
 
@@ -311,11 +349,15 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
     } };
   }
 
-  /** 要約を（作り直しも）作る。止めた直後・⋯ の「作り直す」から。行が無い・短すぎるときは作らず、理由を状態に残す */
+  /**
+   * 要約を（作り直しも）作る。止めた直後・⋯ の「作り直す」から。行が無い・短すぎるときは作らず、理由を状態に残す。
+   * 作れたら { summary, record }（record = 材料にした記録。止めた直後に担当を付け替える元）を返す
+   */
   async function summarize() {
-    if (state.summary === 'working' || state.phase !== 'idle') return;
+    if (state.summary === 'working' || state.phase !== 'idle') return null;
+    const record = justRecorded?.transcript ?? null;
     const { input, error } = summaryInput();
-    if (!input) { justRecorded = null; publish({ summary: 'error', summaryError: error }); return; }
+    if (!input) { if (!holding) justRecorded = null; publish({ summary: 'error', summaryError: error }); return null; }
     publish({ summary: 'working', summaryError: null });
     try {
       if (!link) await connect(false);
@@ -327,12 +369,14 @@ export function createNotetaker({ attrs, write, token, nameOf, uiLanguage, onSta
       });
       write({ summary: reply.summary }, 'notetaker:summary');
       publish({ summary: 'idle', summaryError: null });
+      return record ? { summary: reply.summary, record } : null;
     } catch (code) {
       publish({ summary: 'error', summaryError: typeof code === 'string' ? code : 'upstream' });
+      return null;
     } finally {
-      justRecorded = null;
       summaryWait = null;
-      link?.close(); link = null;
+      // 止めた直後に分けているなら、接続と記録は stop が両方を待ってから閉じる
+      if (!holding) { justRecorded = null; link?.close(); link = null; }
     }
   }
 

@@ -9,7 +9,7 @@ import { clearedRecording, clock, renameSpeaker, selfKey, setSelf, speakerKeys, 
 import { Icon } from '../Icon';
 import type { Block } from '../model';
 import { below } from '../tree/PageMenu';
-import { createNotetaker, forgetVoices, splitOf } from './controller.mjs';
+import { createNotetaker, splitOf } from './controller.mjs';
 import { systemAudioReason } from './recorder.mjs';
 import './notetaker.css';
 
@@ -50,12 +50,15 @@ function useDraft<T>(value: T) {
   return [draft ?? value, setDraft] as const;
 }
 
-export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Record<string, unknown>, key?: string) => void }) {
+/** ブロックの場所（声の特徴のファイルに書き添え、録った PC の整理が「まだ指されているか」を確かめる先。controller.mjs） */
+export type NotetakerOwner = { place: 'pc' | 'plus'; page: string; block: string; tenant?: string };
+
+export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patch: Record<string, unknown>, key?: string) => void; owner?: NotetakerOwner | null }) {
   const a = attrs as Attrs & { title?: string; memo?: Memo; transcript?: Transcript; summary?: Summary; format?: string; formatNote?: string;
     startedAt?: string; durationMs?: number; language?: string; split?: string; voices?: { ref?: string } | null };
   const readOnly = !write;
-  const latest = useRef({ attrs: a, write });
-  latest.current = { attrs: a, write };
+  const latest = useRef({ attrs: a, write, owner });
+  latest.current = { attrs: a, write, owner };
   const [panel, setPanel] = useState<Panel>(NO_PANEL);
   const controller = useRef<ReturnType<typeof createNotetaker> | null>(null);
   const [tab, setTab] = useState<Tab>(a.summary ? 'summary' : 'memo');
@@ -84,6 +87,7 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
       nameOf: (record: object, key: string) => speakerText(record as Transcript, key),
       uiLanguage,
       onState: next => setPanel(next as Panel),
+      owner: () => latest.current.owner ?? null,
     });
     controller.current = own;
     return () => { controller.current = null; void own.dispose(); };
@@ -121,7 +125,10 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
     if (code) return { title: t(`${base}error.${ERRORS.has(code) ? code : 'start'}.title`), detail: t(`${base}error.${ERRORS.has(code) ? code : 'start'}.detail`) };
     if (panel.limit) return { title: t(`${base}limit.${panel.limit}`), detail: '' };
     if (recording && panel.system === 'lost') return { title: t(`${base}systemLost`), detail: t(`${base}systemLostDetail`) };
-    if (panel.splitError) return { title: t(`${base}splitError.title`), detail: t(`${base}splitError.${panel.splitError === 'credit_exhausted' ? 'credit' : 'detail'}`) };
+    if (panel.splitError) {
+      const which = panel.splitError === 'credit_exhausted' ? 'credit' : panel.splitError === 'elsewhere' ? 'elsewhere' : 'detail';
+      return { title: t(`${base}splitError.title`), detail: t(`${base}splitError.${which}`) };
+    }
     if (!readOnly && !busy && reason && !rows.length) return { title: t(`${base}micOnly`), detail: t(`${base}micOnlyWhy.${reason}`) };
     return null;
   }
@@ -149,11 +156,9 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
     ];
   }
 
-  /** 文字起こしを消す。声の特徴（この PC に置いた数）も一緒に消す（⑫） */
+  /** 文字起こしを消す。声の特徴（録った PC に置いた数）は、どのブロックにも指されなくなったのを整理が見て消す（⑫。core/voice/notes-voices.mjs） */
   function clear() {
-    const ref = a.voices?.ref;
     write?.(clearedRecording(), 'notetaker:clear');
-    if (ref) void forgetVoices({ ref, token: token() });
   }
 
   function renameItems(key: string): MenuItem[] {
@@ -184,7 +189,8 @@ export function Notetaker({ attrs, write }: { attrs: Attrs; write?: (patch: Reco
   }
 
   function summaryPane() {
-    if (summarizing) return <div className="nt-skel" role="status" aria-label={t(`${base}summaryWorking`)}>{[40, 90, 75, 60, 85].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>;
+    // 要約は話者を分けるのを待たずに作る。できたら、分けている・送るかを聞いている間も出す（担当は分け終わった後に付け替わる）
+    if (panel.summary === 'working' || (summarizing && !a.summary)) return <div className="nt-skel" role="status" aria-label={t(`${base}summaryWorking`)}>{[40, 90, 75, 60, 85].map((w, i) => <span key={i} style={{ width: `${w}%` }} />)}</div>;
     if (panel.summary === 'error') {
       const code = panel.summaryError ?? 'upstream';
       const known = ['short', 'empty', 'plus', 'parse', 'limit'].includes(code) ? code : 'upstream';

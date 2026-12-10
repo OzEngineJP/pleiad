@@ -43,8 +43,10 @@ function pcUserName() {
  * local        — () => an open store (openWorkspaceStore), closed after each call; leave it out where the host keeps no pages
  * moves        — the page moves of this host (core/plus/page-moves.mjs), for workspace.movePages
  * defaultPlace — async () => 'pc' | 'plus' | undefined: where a Plus member's new top-level pages go (Plus when unset)
+ * onPlusWrite  — (operation, input) => called before each operation goes to Plus (the host pins the notetaker voice files
+ *                whose refs it carries: core/voice/notes-voices.mjs). Throwing stops the write
  */
-export function createWorkspaceOperations({ session, workspaceOf, local, moves, defaultPlace, clock = () => new Date() }) {
+export function createWorkspaceOperations({ session, workspaceOf, local, moves, defaultPlace, onPlusWrite, clock = () => new Date() }) {
   const relays = new Map();
   const pcGrant = { place: 'pc', tenantId: 'personal', uid: null };
 
@@ -197,7 +199,7 @@ export function createWorkspaceOperations({ session, workspaceOf, local, moves, 
     const key = JSON.stringify([fixed.uid, fixed.tenantId]);
     if (!relays.has(key)) {
       if (relays.size >= 20) relays.delete(relays.keys().next().value);
-      relays.set(key, createPlusWorkspacePages({ session, fixed }));
+      relays.set(key, createPlusWorkspacePages({ session, fixed, onWrite: onPlusWrite }));
     }
     return relays.get(key);
   }

@@ -62,8 +62,10 @@ export function relayErrorOf(error) {
  * @param {(switched: { tenantId: string, kind: string, lastSessionId: string | null, switchId: number }) => void} [o.onSwitch]
  *   切り替えが通った後に 1 回呼ぶ（ホストが一覧の取り直しの知らせを出す）。素早く 2 回切り替えたときは、最後の切り替えだけ
  *   （古い切り替えの読み直しが後から返っても、新しい選択を古い答えで上書きしない）
+ * @param {(operation: string, input: unknown) => unknown} [o.onWrite]
+ *   run の操作を Plus へ送る前に呼ぶ（ホストが、入力に出てくるノートテイカーの声の特徴の ref を pin する）。投げたら送らない
  */
-export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}), connectCollab, fixed, lastConversation, onSwitch }) {
+export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}), connectCollab, fixed, lastConversation, onSwitch, onWrite }) {
   const lastOf = tenant => {
     const id = lastConversation?.(conversationWorkspaceOfTenant(tenant));
     return id ? { lastSessionId: id } : {};
@@ -272,7 +274,12 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   return {
     /** 画面の POST /workspace-data/<operation> の本体。誤りは {code, status, quota} の形にして投げる */
     async run(operation, input) {
-      try { return await operations[operation](input); }
+      try {
+        // Plus へ出ていく前に（ノートテイカーの声の特徴のファイルを、この PC の整理が消さないようにする。失敗したら書かない）。
+        // 読むだけの操作にも通す（書く操作の一覧を別に持つと、足した操作が漏れる。読む操作の入力は id だけで軽い）
+        if (onWrite) await onWrite(operation, input);
+        return await operations[operation](input);
+      }
       catch (error) { throw relayErrorOf(error); }
     },
     /**

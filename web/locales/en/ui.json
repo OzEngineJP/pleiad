@@ -6277,7 +6277,8 @@
       "splitError": {
         "title": "Couldn't split the speakers",
         "detail": "The transcript stays as Me and Them.",
-        "credit": "Check your OpenRouter balance or your Plus allowance. The transcript stays as Me and Them."
+        "credit": "Check your OpenRouter balance or your Plus allowance. The transcript stays as Me and Them.",
+        "elsewhere": "Only the computer that recorded this can split it again. The voice features are kept on that computer. The transcript is unchanged."
       },
       "consent": {
         "title": "This PC couldn't keep up with splitting the speakers",

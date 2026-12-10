@@ -378,6 +378,17 @@ async function workspaceSwitchTests(t) {
     account = { signedIn: false };
     t.ok('ログアウト中に作ると 401 UNAUTHORIZED', await code(making.run('createWorkspace', { name: 'Out' })) === 'UNAUTHORIZED' && tries() === before + 1);
     account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
+
+    // Plus へ出ていく前に onWrite（ノートテイカーの声の特徴のファイルを pin する）を通す。onWrite が投げたら Plus へ送らない
+    const seenWrites = [];
+    const pinning = createPlusWorkspacePages({ session, onWrite: (operation, input) => { seenWrites.push([operation, input]); } });
+    await pinning.run('createWorkspace', { name: 'Pinned' });
+    const refused = createPlusWorkspacePages({ session, onWrite: () => { throw new Error('pin failed'); } });
+    const refusedCode = await refused.run('createWorkspace', { name: 'Never' }).then(() => 'sent', error => error?.message === 'pin failed' ? 'refused' : String(error));
+    t.ok('Plus の中継は、どの操作も Plus へ送る前に onWrite に中身を渡し、onWrite が失敗したら送らない',
+      seenWrites.length === 1 && seenWrites[0][0] === 'createWorkspace' && seenWrites[0][1].name === 'Pinned' && tries() === before + 2
+      && refusedCode === 'refused' && !fake.state.operations.some(item => item.operation === 'tenant.create' && item.body.name === 'Never'),
+      JSON.stringify({ seen: seenWrites.map(([operation]) => operation), tries: tries() - before, refusedCode }));
   } finally {
     fake.close();
     await plus.close();

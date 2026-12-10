@@ -878,6 +878,30 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
         return query('SELECT id, data FROM workspace_moves').all().map(row => ({ ...decode(row.data), id: row.id }));
       },
     },
+    // Visits the blocks of every page, including pages in the trash (they can still be restored).
+    // Returns how many pages (or trash entries) could not be read: the caller must treat any skip as "not sure".
+    // Used by the notetaker's voice-feature cleanup (core/voice/notes-voices.mjs) to find which files are still referenced.
+    eachPageBlocks(visit) {
+      let pages = 0, skipped = 0;
+      const read = snapshot => {
+        let doc;
+        try { doc = createPageDocument(snapshot); visit(blocksOf(doc)); pages++; }
+        catch { skipped++; }
+        finally { doc?.destroy(); }
+      };
+      for (const row of query('SELECT snapshot FROM workspace_pages').iterate()) read(row.snapshot);
+      ensureTrash();
+      for (const row of query('SELECT payload FROM workspace_trash').iterate()) {
+        let trash = null;
+        try { trash = decode(row.payload); } catch { /* counted below */ }
+        if (!Array.isArray(trash?.pages)) { skipped++; continue; }
+        for (const entry of trash.pages) {
+          if (typeof entry?.snapshot === 'string') read(fromBase64(entry.snapshot));
+          else skipped++;
+        }
+      }
+      return { pages, skipped };
+    },
     commentsFor,
     importComment(comment) {
       query('INSERT INTO workspace_comments VALUES (?, ?, ?, ?)').run(comment.id, comment.pageId, comment.threadId, encode(comment));
