@@ -74,7 +74,7 @@ async page => {
   await page.goto(URL + route(ch.id));
   await page.locator('#chFeed').waitFor();
   await page.waitForFunction(() => !document.querySelector('#chFeed .ch-loading'));
-  const input = page.locator('#chFeedComposerInput');
+  const input = page.locator('#chFeedPrompt');
 
   // ---- 入力欄の作り: クリップ・案内（Ctrl+Enter）・チップは無い
   check(/Ctrl\+Enter/.test(await input.getAttribute('placeholder')), 'the placeholder tells the send shortcut like Chats');
@@ -85,10 +85,10 @@ async page => {
   await input.click();
   await page.keyboard.type('スクショです');
   await page.keyboard.press('Enter');
-  await paste('#chFeedComposerInput', 'shot1.png', '#3a7');
+  await paste('#chFeedPrompt', 'shot1.png', '#3a7');
   await page.waitForFunction(() => document.querySelectorAll('#chFeedComposer .md-b.md-att img').length === 1, null, { timeout: 8000 });
   check(await page.locator('#chFeedComposer .md-b.md-att').count() === 1 && await page.locator('#chFeedComposer .att-entry, #chFeedComposer .att-strip').count() === 0, 'pasting an image puts one card in the editor (no 添付 N 件 strip)');
-  const value = await page.evaluate(() => document.getElementById('chFeedComposerInput').value);
+  const value = await page.evaluate(() => document.getElementById('chFeedPrompt').value);
   check(/^スクショです\n\[添付\] .*shot1\.png$/.test(value), 'the editor value carries the 添付 mark line (what a bot reads): ' + JSON.stringify(value));
 
   // ---- ファイルの選択（＋）
@@ -108,7 +108,7 @@ async page => {
   check((first.text.match(/\[添付\]/g) ?? []).length === 2, 'the post text keeps both marks');
   check(await page.locator('#chFeed .post-body .msg-att-img img').count() === 1 && await page.locator('#chFeed .post-body .msg-att-file').count() === 1, 'the post shows the image and the file chip');
   check(await page.evaluate(() => { const i = document.querySelector('#chFeed .post-body .msg-att-img img'); return i.complete && i.naturalWidth > 0; }), 'the attached image loads');
-  check(await page.evaluate(() => document.getElementById('chFeedComposerInput').value) === '' && await page.locator('#chFeedComposer .md-b.md-att').count() === 0, 'the composer is empty after posting');
+  check(await page.evaluate(() => document.getElementById('chFeedPrompt').value) === '' && await page.locator('#chFeedComposer .md-b.md-att').count() === 0, 'the composer is empty after posting');
 
   // ---- 画像を押すと大きく見る
   await page.locator('#chFeed .msg-att-zoom').click();
@@ -144,18 +144,18 @@ async page => {
   await page.keyboard.type('下書きのテキスト');
   await show(ch2.id);
   await page.waitForFunction((n) => document.getElementById('channelsPageTitle').textContent === `#${n}`, 'other' + suffix);
-  check(await page.evaluate(() => document.getElementById('chFeedComposerInput').value) === '' && await page.locator('#chFeedComposer .md-b.md-att').count() === 0, 'another channel starts with an empty composer');
+  check(await page.evaluate(() => document.getElementById('chFeedPrompt').value) === '' && await page.locator('#chFeedComposer .md-b.md-att').count() === 0, 'another channel starts with an empty composer');
   await show(ch.id);
   await page.waitForFunction((n) => document.getElementById('channelsPageTitle').textContent === `#${n}`, 'attach' + suffix);
   await page.waitForTimeout(300);
-  check((await page.evaluate(() => document.getElementById('chFeedComposerInput').value)).includes('下書きのテキスト') && await page.locator('#chFeedComposer .md-b.md-att img').count() === 1, 'the draft (text + attachment) comes back with the channel');
+  check((await page.evaluate(() => document.getElementById('chFeedPrompt').value)).includes('下書きのテキスト') && await page.locator('#chFeedComposer .md-b.md-att img').count() === 1, 'the draft (text + attachment) comes back with the channel');
   await page.reload();
   await later.click({ timeout: 4000 }).catch(() => {});
   await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1 && document.getElementById('channelsView'));
   await show(ch.id);
   await page.waitForFunction((n) => !document.querySelector('#chFeed .ch-loading') && document.getElementById('channelsPageTitle').textContent === `#${n}`, 'attach' + suffix);
   await page.waitForTimeout(400);
-  check((await page.evaluate(() => document.getElementById('chFeedComposerInput').value)).includes('下書きのテキスト') && await page.locator('#chFeedComposer .md-b.md-att img').count() === 1, 'the draft survives a reload');
+  check((await page.evaluate(() => document.getElementById('chFeedPrompt').value)).includes('下書きのテキスト') && await page.locator('#chFeedComposer .md-b.md-att img').count() === 1, 'the draft survives a reload');
 
   // ---- スレッドの入力欄も同じ
   await show(ch.id, first.id);
@@ -170,7 +170,7 @@ async page => {
   await page.waitForFunction(() => document.querySelectorAll('#chThread .th-replies .post .msg-att-img').length === 1, null, { timeout: 8000 });
   const reply = (await rpc('channels.read', { channelId: ch.id, threadId: first.id })).posts.at(-1);
   check(reply.threadId === first.id && reply.attachments?.length === 1, 'the thread reply stores its attachment');
-  check(await page.evaluate(() => document.getElementById('chFeedComposerInput').value).then((v) => v.includes('下書きのテキスト')), 'the feed draft is untouched by the thread');
+  check(await page.evaluate(() => document.getElementById('chFeedPrompt').value).then((v) => v.includes('下書きのテキスト')), 'the feed draft is untouched by the thread');
 
   // ---- 入力欄は本文に重なる（承認済み 2026-12-10）: 帯は 0、末尾の余白は入力欄の高さ、空いた所は本文へ届く
   const overlayOf = async ({ composer, box, log, frame }) => await page.evaluate(({ composer, box, log, frame }) => {
@@ -236,7 +236,7 @@ async page => {
   await page.waitForFunction((n) => document.getElementById('channelsPageTitle').textContent === `#${n}`, 'other' + suffix);
   await input.click();
   await page.keyboard.type('B の書きかけ');
-  await paste('#chFeedComposerInput', 'b.png', '#835');
+  await paste('#chFeedPrompt', 'b.png', '#835');
   await page.waitForFunction(() => document.querySelectorAll('#chFeedComposer .md-b.md-att img').length === 1 && !document.querySelector('#chFeedComposer .md-att-up'), null, { timeout: 8000 });
   await page.evaluate(() => window.__releasePost());
   await page.waitForTimeout(500);
@@ -244,15 +244,15 @@ async page => {
   check(afterPosts.length === postsBefore + 1 && afterPosts.filter((p) => p.text.includes('移る前に送る')).length === 1, 'the post lands once in the channel it was sent from');
   check((await rpc('channels.read', { channelId: ch2.id })).posts.length === 0, 'nothing is posted to the channel we moved to');
   check(await page.evaluate((n) => document.getElementById('channelsPageTitle').textContent === `#${n}`, 'other' + suffix)
-    && (await page.evaluate(() => document.getElementById('chFeedComposerInput').value)).startsWith('B の書きかけ')
+    && (await page.evaluate(() => document.getElementById('chFeedPrompt').value)).startsWith('B の書きかけ')
     && await page.locator('#chFeedComposer .md-b.md-att img').count() === 1, 'the channel we moved to keeps its text, attachment and view');
   await show(ch.id);
   await page.waitForFunction((n) => !document.querySelector('#chFeed .ch-loading') && document.getElementById('channelsPageTitle').textContent === `#${n}`, 'attach' + suffix);
   await page.waitForTimeout(300);
-  check(await page.evaluate(() => document.getElementById('chFeedComposerInput').value) === '' && await page.locator('#chFeedComposer .md-b.md-att').count() === 0, 'the sent draft is cleared in the channel it was sent from');
+  check(await page.evaluate(() => document.getElementById('chFeedPrompt').value) === '' && await page.locator('#chFeedComposer .md-b.md-att').count() === 0, 'the sent draft is cleared in the channel it was sent from');
   await show(ch2.id);
   await page.waitForFunction((n) => document.getElementById('channelsPageTitle').textContent === `#${n}`, 'other' + suffix);
   await page.waitForTimeout(300);
-  check((await page.evaluate(() => document.getElementById('chFeedComposerInput').value)).startsWith('B の書きかけ'), 'the other draft is still there after going back and forth');
+  check((await page.evaluate(() => document.getElementById('chFeedPrompt').value)).startsWith('B の書きかけ'), 'the other draft is still there after going back and forth');
   return results;
 }
