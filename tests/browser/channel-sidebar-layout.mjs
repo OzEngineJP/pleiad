@@ -42,12 +42,22 @@ try {
       return {
         row: box(node), name: box(name), nameLines: lines(name), clipped: name ? name.scrollHeight > name.clientHeight + 1 : false, title: name?.getAttribute('title'), text: name?.textContent,
         mark: box(node.querySelector('.channel-thread-mark, .one-mark')), when: box(node.querySelector('.row-when')), more: box(node.querySelector(':scope > .row-more')),
-        workWhen: box(node.querySelector('.thread-work-when')), hovered: node.matches(':hover'),
+        hovered: node.matches(':hover'),
       };
     };
   });
   await installMeasure(rig.ctx);
-  const measure = locator => locator.evaluate(node => window.__layoutMeasure(node));
+  /** 一覧は描き直すたびに行が作り直される。作り直された直後・作り直す前の古い行は箱が 0 なので、
+   *  行を引き直して、箱がある行を測れるまで待つ */
+  const measure = async locator => {
+    let last = null;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      last = await locator.evaluate(node => window.__layoutMeasure(node)).catch(() => null);
+      if (last && last.row.width > 0 && last.row.height > 0) return last;
+      await page.waitForTimeout(50);
+    }
+    throw new Error(`行の箱が 0 のまま（${JSON.stringify(last)}）`);
+  };
   await page.goto(rig.url + '#pleiad/channels/channel/' + encodeURIComponent(short.id));
   const row = key => page.locator(`[data-key="${key}"][role="treeitem"]`);
   const face = row(`c:${channel.id}`);
@@ -126,11 +136,13 @@ try {
   assert.equal(m.title, LONG_FOLDER);
 
   // ---- 長い名前をすべて表示（端末に残る）
-  await page.locator('#filterBtn').click();
-  const toggle = page.locator('#filterPop .li', { hasText: '長い名前をすべて表示' });
-  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  // 絞り込みは Notion 型（.notion-filter）。「表示」の種類に「長い名前をすべて表示」があり、選ぶと #groups.full-names になる
+  await page.locator('.filter-mount .notion-filter-trigger').click();
+  await page.locator('.notion-filter-pop .notion-filter-kind-row', { hasText: '表示' }).click();
+  const toggle = page.locator('.notion-filter-pop .notion-filter-row[role="option"]', { hasText: '長い名前をすべて表示' });
+  assert.equal(await toggle.getAttribute('aria-selected'), 'false');
   await toggle.click();
-  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  await page.waitForFunction(() => document.querySelector('#groups')?.classList.contains('full-names'));
   await page.keyboard.press('Escape');
   await page.reload();
   await longRow.waitFor();
@@ -156,8 +168,7 @@ try {
     assert.ok(m.more.shown && m.more.width === 44 && m.more.height === 44, 'タッチでは ⋮ を 44px で常に出す');
     near(m.more.top + m.more.height / 2, m.row.top + 22, '⋮ は 1 行目の中央');
     m = await measure(phoneRow(`s:thread:${channel.id}:${long.id}`));
-    assert.equal(m.when.display, 'none', '360 幅の時刻は題の下の行に置く');
-    assert.ok(m.workWhen.shown, '題の下の行に時刻');
+    assert.ok(m.when.shown && m.when.right <= m.row.right, '360 幅の時刻も PC と同じく右端に置く');
     assert.ok(m.more.shown);
     m = await measure(phoneRow(`c:${short.id}`));
     near(m.row.height, 44, 'タッチの 1 行のチャンネルの行は 44px のまま');

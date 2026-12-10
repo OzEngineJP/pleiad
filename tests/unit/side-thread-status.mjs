@@ -285,7 +285,8 @@ export default async function (t) {
   for (const prefs of [{}, { fullNames: true }]) {
     const d = installDom(prefs);
     try {
-      const side = createSide({});
+      const seen = {};
+      const side = createSide({ mountSidebarFilter: () => (props) => { seen.value = props; } });
       side.setDirectory({ channels: [{ id: 'a', name: 'とても長いチャンネルの名前', kind: 'channel' }] });
       side.render([], { statuses: [{ status: 'A' }], threads: [{ id: 'thread:a:t1', title: 'とても長いスレッドの題', thread: { channelId: 'a', threadId: 't1' }, status: 'A', lastModified: 1000 }] });
       side.setFace('channels');
@@ -297,26 +298,21 @@ export default async function (t) {
       t.ok('チャンネルの名前に全文のツールチップ', find(face, n => n.classList.contains('grp-name'))?.getAttribute('title') === 'とても長いチャンネルの名前');
       const row = channel && rowOf(channel, 'thread:a:t1');
       t.ok('スレッドの題に全文のツールチップ', find(row, n => n.classList.contains('row-t'))?.getAttribute('title') === 'とても長いスレッドの題');
-      const pop = d.els.get('filterPop');
-      // 絞り込みの欄（input）は空の値から始まる。dom-stub の要素は value を持たないので足す
-      const create = document.createElement;
-      const openFilter = () => {
-        pop.hidden = true;
-        document.createElement = (tag) => Object.assign(create.call(document, tag), tag === 'input' ? { value: '' } : {});
-        try { d.els.get('filterBtn').onclick({ stopPropagation() {} }); } finally { document.createElement = create; }
-      };
-      openFilter();
-      const toggle = find(pop, n => 'fullNames' in n.dataset);
-      t.ok('bot の面の絞り込みに「長い名前をすべて表示」があり、今の値を押下状態で示す',
-        toggle?.textContent.includes('長い名前をすべて表示') && toggle.getAttribute('aria-pressed') === String(on));
-      toggle.onclick();
+      // 絞り込みは React の NotionFilter（mountSidebarFilter）。描くたびに渡る kinds・value を覚え、onChange を直に呼ぶ
+      const display = () => seen.value.kinds.find((k) => k.id === 'display');
+      const shown = () => seen.value.value.some((c) => c.kind === 'display' && c.values.includes('fullNames'));
+      const toggle = display()?.options.find((o) => o.value === 'fullNames');
+      t.ok('bot の面の絞り込みに「長い名前をすべて表示」があり、今の値を条件で示す',
+        toggle?.label === '長い名前をすべて表示' && shown() === on);
+      const others = seen.value.value.filter((c) => c.kind !== 'display');
+      seen.value.onChange(on ? others : [...others, { kind: 'display', values: ['fullNames'] }]);
       const saved = JSON.parse(localStorage.getItem('pleiad-side'));
       t.ok('押すと切り替わり、端末に残す', root.classList.contains('full-names') === !on && Boolean(saved.fullNames) === !on
-        && find(pop, n => 'fullNames' in n.dataset)?.getAttribute('aria-pressed') === String(!on), JSON.stringify(saved));
-      t.ok('絞り込みの状態としては数えない（絞り込みの印を付けない）', !d.els.get('filterBtn').classList.contains('on'));
+        && shown() === !on, JSON.stringify(saved));
+      t.ok('絞り込みの状態としては数えない（ほかの絞り込みの値を変えない）',
+        side.filter.backends.length === 0 && side.filter.dir == null && side.filter.status === undefined && !side.filter.period);
       side.setFace('chats');
-      openFilter();
-      t.ok('チャットの面の絞り込みには出さない', !find(pop, n => 'fullNames' in n.dataset));
+      t.ok('チャットの面の絞り込みには出さない', !display());
     } finally { d.restore(); }
   }
 

@@ -151,6 +151,8 @@ const measure = (page) => page.evaluate(() => {
       whenText: (() => { const w = n.querySelector('.row-when'); return w ? { scroll: w.scrollWidth, client: w.clientWidth, font: getComputedStyle(w).fontSize } : null; })(),
       markEmpty: mark ? mark.childNodes.length === 0 : null,
       more: box(n.querySelector('.row-more')), row: box(n),
+      whenOpacity: (() => { const w = n.querySelector('.row-when'); return w ? Number(getComputedStyle(w).opacity) : 0; })(),
+      moreOpacity: (() => { const w = n.querySelector('.row-more'); return w && getComputedStyle(w).visibility !== 'hidden' ? Number(getComputedStyle(w).opacity) : 0; })(),
     };
   });
   const sidebar = document.getElementById('sidebar').getBoundingClientRect();
@@ -250,19 +252,19 @@ try {
     check(m.names.length >= NAMES.length, `チャンネル名・bot 名が並ぶ${at}`, m.names.length);
     check(m.overlaps.length === 0, `行が縦に重ならない${at}`, m.overlaps);
     check(m.spill.length === 0, `行の中身が行の外へはみ出さない${at}`, m.spill);
-    const wrapped = m.names.filter(n => n.lines > 2);
-    check(wrapped.length === 0, `名前は最大 2 行まで${at}`, wrapped);
+    const wrapped = m.names.filter(n => n.lines > 1);
+    check(wrapped.length === 0, `名前は 1 行（1 文字ずつ折り返さない）${at}`, wrapped);
     const slim = m.names.filter(n => n.text.length >= 3 && n.width < 72);
     check(slim.length === 0, `名前に最低限の幅が残る${at}`, slim);
     const emptyMarks = m.columns.filter((c) => c.markEmpty);
     check(emptyMarks.length > 0 && emptyMarks.every((c) => c.mark.width === 0), `空の印の列は 0 幅${at}`, emptyMarks.map((c) => c.mark?.width));
     const whenClipped = m.columns.filter((c) => c.whenText && c.whenText.scroll > c.whenText.client + 1);
     check(whenClipped.length === 0, `時刻は切れない${at}`, whenClipped.map((c) => ({ text: c.whenText, when: c.when, more: c.more })));
+    const whenOnMenu = m.columns.filter((c) => c.when && c.more && c.when.right > c.more.left + 1 && c.whenOpacity > 0.5 && c.moreOpacity > 0.5);
+    check(whenOnMenu.length === 0, `時刻はメニューと重ならない${at}`, whenOnMenu.map((c) => ({ when: c.when, more: c.more })));
     if (phone) {
-      const whenOnMenu = m.columns.filter((c) => c.when && c.more && c.when.right > c.more.left + 1);
-      check(whenOnMenu.length === 0, `時刻はメニューと重ならない${at}`, whenOnMenu.map((c) => ({ when: c.when, more: c.more })));
       const row = m.columns[0];
-      check(Boolean(row) && row.titleLines <= 2, `スレッドの題は最大 2 行まで${at}`, row?.titleLines);
+      check(Boolean(row) && row.titleLines >= 1 && row.titleLines <= 2, `スレッドの題は最大 2 行${at}`, row?.titleLines);
       check(Boolean(row) && row.when && row.when.width > 0 && row.when.left >= row.title.right - 1
         && row.when.top >= row.row.top && row.when.bottom <= row.row.bottom,
         `スレッドの時刻は題と同じ行の右${at}`, row && { when: row.when, title: row.title, row: row.row });
