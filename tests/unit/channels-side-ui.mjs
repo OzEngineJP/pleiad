@@ -383,6 +383,11 @@ export default async function (t) {
     t.ok('作業中（working）は点を出さず、ラベルも外す',
       !chatWrap.classList.contains('has-wait') && !faceChats.hasAttribute('aria-label') && !faceChats.hasAttribute('title'));
     tabs.setDot('channels', 'mark');
+    t.ok('チャンネルの札の読み上げ名は「チャンネル」（bot ではない）',
+      faceChannels.getAttribute('aria-label') === 'チャンネル · あなたを待っているものがあります', faceChannels.getAttribute('aria-label'));
+    tabs.setDot('channels', 'unread');
+    t.ok('チャンネルの未読の読み上げ名も「チャンネル」から始まる',
+      /^チャンネル · /.test(faceChannels.getAttribute('aria-label') ?? ''), faceChannels.getAttribute('aria-label'));
     tabs.setDot('channels', null);
     t.ok('印が消えたら点と aria-label と title を外す',
       !botWrap.classList.contains('has-wait') && !faceChannels.hasAttribute('aria-label') && !faceChannels.hasAttribute('title'));
