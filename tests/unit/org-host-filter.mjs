@@ -1,0 +1,134 @@
+// 組織のワークスペースで組織につないでいない PC を使わせない（A）と、サイドバーの絞り込みを作る物の初期値に引き継ぐ（B）の試験。画面のない部分。
+//   - creationDefaults（web/new-item-defaults.mjs）: chat・thread・bot・channel ごとに引き継ぐ値・既定のエージェント・つないでいないホスト
+//   - pickerHosts / defaultMainHost（web/workspace-hosts.mjs）: 組織の行・使えない行の理由と「つなぐ」・新しい会話の既定
+//   - createWorkspacePlace（web/workspace-place.mjs）: 既定のホスト・つないでいないホスト・送れない理由・絞り込みからの初期値
+//   - newDraft（web/channels/bot-model.mjs）: bot の下書きに絞り込みの初期値を入れる
+import { creationDefaults } from '../../web/new-item-defaults.mjs';
+import { pickerHosts, defaultMainHost } from '../../web/workspace-hosts.mjs';
+import { createWorkspacePlace } from '../../web/workspace-place.mjs';
+import { newDraft } from '../../web/channels/bot-model.mjs';
+import { t as tr } from '../../web/i18n.mjs';
+import { createWorkspaceHostGate } from '../../web/workspace-host-gate.mjs';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+
+export const name = 'org-host-filter';
+export const title = '組織につないでいない PC を使わせない・絞り込みを作る物の初期値に引き継ぐ';
+
+const ORG = { name: 'Acme Studio', localShared: false, hosts: [{ id: 'pc-org', name: 'Desk', kind: 'pc', status: 'online' }] };
+
+function place({ workspace = () => null, plusHosts = () => null, remoteHosts = () => null } = {}) {
+  const caps = { features: { childHosts: true }, hostName: 'Studio' };
+  const connection = { capabilities: caps, onState: () => () => {}, readCapabilities: async () => caps, request: async () => ({ hosts: [] }) };
+  let cwd = 'D:/work';
+  return createWorkspacePlace({
+    localHost: () => ({ id: 'local', name: 'Studio' }),
+    remoteHosts, plusHosts,
+    connections: { hostConnection: () => connection, hostStateIfOpen: () => 'ready', hasTransport: () => true },
+    canOpen: () => true,
+    getCwd: () => cwd, setCwd: (p) => { cwd = p; },
+    repaint: () => {},
+    workspace,
+  });
+}
+
+export default async function (t) {
+  // ---- creationDefaults
+  {
+    const opts = { defaultHost: 'local', defaultBackend: 'codex', blockedHost: (id) => id === 'pc-out' };
+    const filter = { backends: ['claude', 'codex'], dir: 'D:/repo', status: '作業中', origin: 'external', host: 'pc-org' };
+    const chat = creationDefaults(filter, opts, 'chat');
+    t.ok('chat はホスト・フォルダー・状態・エージェントを引き継ぐ', chat.hostId === 'pc-org' && chat.cwd === 'D:/repo' && chat.status === '作業中' && chat.backend === 'codex', chat);
+    t.ok('複数のエージェントを選んでいて既定が無ければ先頭', creationDefaults({ backends: ['claude', 'agy'] }, opts, 'chat').backend === 'claude');
+    t.ok('出所（Pleiad の外）は初期値に使わない', !('origin' in chat));
+    t.ok('つないでいないホストを絞り込んでいても、作成には既定のホストを使う', creationDefaults({ host: 'pc-out' }, opts, 'chat').hostId === 'local');
+    t.ok('ホストを絞っていなければ既定のホスト', creationDefaults({}, { ...opts, defaultHost: 'cloud-1' }, 'chat').hostId === 'cloud-1');
+    t.ok('状態を絞っていなければ undefined（呼び手の既定のまま）、状態なし（null）はそのまま', creationDefaults({}, opts, 'chat').status === undefined && creationDefaults({ status: null }, opts, 'chat').status === null);
+    const thread = creationDefaults(filter, opts, 'thread');
+    t.ok('スレッドはフォルダーと状態だけ（エージェントの絞り込みは使わない）', thread.cwd === 'D:/repo' && thread.status === '作業中' && !('backend' in thread) && !('hostId' in thread));
+    const bot = creationDefaults(filter, opts, 'bot');
+    t.ok('bot はホスト・触れてよいフォルダー・エージェント', bot.hostId === 'pc-org' && bot.backend === 'codex' && bot.folders.length === 1 && bot.folders[0].path === 'D:/repo' && bot.folders[0].access === 'rw');
+    t.ok('フォルダーを絞っていなければ bot のフォルダーは空', creationDefaults({}, opts, 'bot').folders.length === 0);
+    const channel = creationDefaults(filter, opts, 'channel');
+    t.ok('チャンネルはホストだけ', Object.keys(channel).join() === 'hostId' && channel.hostId === 'pc-org');
+  }
+
+  // ---- pickerHosts（組織）
+  {
+    const list = pickerHosts({ local: { id: 'local', name: 'Studio' }, remoteHosts: { 'pc-home': { name: 'Home' } }, workspace: ORG });
+    const by = Object.fromEntries(list.map((h) => [h.id, h]));
+    t.ok('組織につないだホストは使える', by['pc-org'].available !== false && !by['pc-org'].tip);
+    t.ok('組織につないでいないホストは隠さず、使えない行に理由と吹き出しを付ける', by['pc-home'].available === false && by['pc-home'].status === tr('composer.place.status.notInWorkspace') && by['pc-home'].tip === tr('composer.place.workspaceTip', { workspace: 'Acme Studio' }), by['pc-home']);
+    t.ok('つないでいないこの PC は一覧の最後で、「つなぐ」を持つ', list.at(-1).id === 'local' && list.at(-1).available === false && Boolean(list.at(-1).connect) && !by['pc-home'].connect);
+    const denied = pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, pcNotAllowed: true } }).at(-1);
+    t.ok('個人の PC を許可していない組織では、ボタンを出さず理由だけ', denied.status === tr('composer.place.status.pcNotAllowed') && !denied.connect);
+    const shared = pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, localShared: true } });
+    t.ok('この PC を組織につないでいれば先頭で使える', shared[0].id === 'local' && shared[0].available !== false);
+    t.ok('個人のワークスペースは今のまま（理由を付けない）', pickerHosts({ local: { id: 'local' }, remoteHosts: { 'pc-home': { name: 'Home' } } }).every((h) => !h.tip));
+  }
+
+  // ---- defaultMainHost
+  {
+    const list = pickerHosts({ local: { id: 'local' }, workspace: ORG });
+    t.ok('組織の既定は、使える組織のホストの先頭', defaultMainHost(list, { localId: 'local', workspace: ORG }) === 'pc-org');
+    t.ok('前に選んだホストが使えればそれ', defaultMainHost(pickerHosts({ local: { id: 'local' }, workspace: { ...ORG, hosts: [...ORG.hosts, { id: 'pc-2', kind: 'pc', status: 'online' }] } }), { localId: 'local', workspace: ORG, preferred: 'pc-2' }) === 'pc-2');
+    t.ok('前に選んだホストが組織につないでいなければ使わない', defaultMainHost(list, { localId: 'local', workspace: ORG, preferred: 'local' }) === 'pc-org');
+    const cloudOnly = { name: 'Acme Studio', localShared: false, hosts: [{ id: 'cloud-9', kind: 'cloud', status: 'stopped' }] };
+    t.ok('止まっている組織のクラウドも既定にする（送れば起こす）', defaultMainHost(pickerHosts({ local: { id: 'local' }, workspace: cloudOnly }), { localId: 'local', workspace: cloudOnly }) === 'cloud-9');
+    const placeholder = { name: 'Acme Studio', localShared: false, hosts: [{ id: 'cloud:acme', kind: 'cloud', status: 'none' }] };
+    t.ok('実 ID の無い仮のクラウドの行は既定にしない（未選択）', defaultMainHost(pickerHosts({ local: { id: 'local' }, workspace: placeholder, canOpen: (id) => !id.startsWith('cloud:') }), { localId: 'local', workspace: placeholder }) === null);
+    t.ok('個人のワークスペースは手元', defaultMainHost(pickerHosts({ local: { id: 'local' } }), { localId: 'local', workspace: null }) === 'local');
+  }
+
+  // ---- createWorkspacePlace
+  {
+    let ws = ORG;
+    const p = place({ workspace: () => ws, remoteHosts: () => ({ 'pc-home': { name: 'Home' } }) });
+    t.ok('組織の新しい会話の既定は組織のホスト', p.defaultHostId === 'pc-org' && p.mainHostId === 'pc-org');
+    t.ok('つないでいないこの PC・ほかの PC は作成に使わない', p.blockedHost('local') && p.blockedHost('pc-home') && !p.blockedHost('pc-org'));
+    t.ok('知らないホストも組織のホストでなければ使わない', p.blockedHost('pc-unknown'));
+    t.ok('組織のホストなら送れる', p.blockReason === null);
+    p.presetDraftMain('pc-home');
+    t.ok('絞り込みのホストがつないでいなければ、新しい会話は組織の既定のまま', p.mainHostId === 'pc-org' && p.blockReason === null);
+    ws = { ...ORG, hosts: [] };
+    t.ok('組織につないだホストが 1 つも無ければ未選択で、送れない', p.defaultHostId === null && p.blockReason === 'unset' && p.chipText() === tr('composer.place.chooseHost'));
+    ws = null;
+    t.ok('個人のワークスペースでは何も断らない', !p.blockedHost('pc-home') && p.blockReason === null && p.defaultHostId === 'local');
+    p.presetDraftMain('pc-home');
+    t.ok('個人では絞り込みのホストが新しい会話のメインになる', p.mainHostId === 'pc-home');
+    p.presetDraftMain('local');
+    t.ok('絞り込みが手元なら手元', p.mainHostId === 'local');
+  }
+
+  // ---- bot の下書き
+  {
+    const d = newDraft([], { hostId: 'pc-org', folders: [{ path: 'D:/repo', access: 'rw' }], backend: 'codex' });
+    t.ok('bot の下書きは絞り込みのホスト・フォルダー・エージェントで始まる', d.hostId === 'pc-org' && d.folders[0].path === 'D:/repo' && d.backend === 'codex' && d.step === 1);
+    const plain = newDraft([]);
+    t.ok('初期値が無ければこの PC・フォルダーなし', plain.hostId === 'local' && plain.folders.length === 0 && plain.backend === undefined);
+  }
+
+  // ---- 組織のゲート: 新しい会話の欄を開くだけでは会話を作らない（deferDraft）の判定
+  {
+    let selected = 'personal';
+    let status = 'loading';
+    const listeners = new Set();
+    const store = {
+      getState: () => ({ status, current: selected,
+        items: [{ id: 'personal', kind: 'personal' }, { id: 'org-1', kind: 'organization', name: 'Acme Studio' }] }),
+      subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    };
+    const unwatch = watchCurrentWorkspace(store);
+    let desktop = true;
+    const gate = createWorkspaceHostGate({ request: () => new Promise(() => {}), enabled: () => desktop, onChange: () => {}, target: null });
+    t.ok('選択が読めるまでは、組織かもしれないので作成を遅らせる', gate.active === true);
+    status = 'ready';
+    for (const fn of [...listeners]) fn();
+    t.ok('個人のワークスペースでは作成を遅らせない', gate.active === false);
+    selected = 'org-1';
+    for (const fn of [...listeners]) fn();
+    t.ok('組織では、ホストの答えが届く前から作成を遅らせる', gate.active === true && gate.value === null);
+    desktop = false;
+    t.ok('ブラウザー版（土台がクラウド）では今のまま', gate.active === false);
+    unwatch();
+  }
+}

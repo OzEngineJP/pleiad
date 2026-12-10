@@ -156,6 +156,11 @@ export function wireSession() {
     // ほかのホストの会話の一覧の取得（U-5-1）。口は取りに行く条件を通ったホストにだけ張る（web/remote-session-lists.mjs）
     remoteConnection: (hostId) => app.hostConnections.hostConnection(hostId),
     currentHostId: () => app.hostRouter?.currentHostId ?? 'local',
+    // 作る入口の初期値（web/new-item-defaults.mjs）。新しいチャットの既定のホスト（組織で使えるホストが無ければ null）・既定のエージェント
+    defaultHost: () => (app.defaultHost ? app.defaultHost() : 'local'),
+    blockedHost: (hostId) => Boolean(app.blockedHost?.(hostId)),
+    defaultBackend: () => app.state.backendId ?? null,
+    deferDraft: () => Boolean(app.deferDraft?.()),
     get channelsUi() { return app.channelsUi; }, get nativeNavigation() { return app.nativeNavigation; },
     get startNew() { return app.startNew; }, get openFromSearch() { return app.openFromSearch; },
     get botEnablement() { return app.botEnablement; }, get settleDrawer() { return app.settleDrawer; },
@@ -193,6 +198,7 @@ export function wireSession() {
   app.mainConversationSelection = createMainConversationSelection({
     state: app.state, uiStore: app.uiStore, runtime: app.runtime, draftView: app.draftView, activeBackendId: app.activeBackendId,
     mainHostId: () => app.mainHostId?.() ?? 'local',
+    presetDraftHost: (hostId) => app.presetDraftHost?.(hostId),
     noteSessionHost: app.noteSessionHost,
     hostOfSession: (id) => app.hostRouter?.hostOfSession(id) ?? 'local',
     sessionHost: (id) => app.hostRouter?.knownHostOfSession(id) ?? null,
@@ -272,9 +278,9 @@ export function wireSession() {
       if (currentWorkspaceReady()) app.mainConversationDrafts?.switchBlankDraft?.(currentWorkspaceId());
       const reopen = reopenAfterWorkspaceSwitch(app.state.sessions, event.detail?.lastSessionId);
       if (reopen) {
-        await app.openConversation(reopen, { keepDrawer: true });
+        await app.openConversation(reopen);
       } else {
-        await app.startNew({ keepDrawer: true, lazy: true });
+        await app.startNew({ lazy: true });
       }
     })().catch(() => {}).finally(release);
   });

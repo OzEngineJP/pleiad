@@ -182,6 +182,7 @@
   },
   "turn": {
     "reservedInvalid": "The scheduled settings can no longer be used. Choose again.",
+    "sendSettingsInvalid": "The settings for this message could not be determined. Please send it again.",
     "settingsStopTimeout": "The settings could not be changed right away. The scheduled changes are kept; wait a moment and try again.",
     "aborted": "Stopped.",
     "visualizationSaveFailed": "Could not save the visualization: {{error}}",
@@ -1365,7 +1366,8 @@
       "badFormat": "{{file}} has an unexpected format"
     },
     "hostOnly": "This can only be done on the host's own screen",
-    "pcWorkspacesInvalid": "Invalid PC workspace selection"
+    "pcWorkspacesInvalid": "Invalid PC workspace selection",
+    "workspaceHostRequired": "This host is not connected to the organization workspace."
   },
   "upload": {
     "invalidName": "The folder name contains characters that can't be used.",

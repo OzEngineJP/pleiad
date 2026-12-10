@@ -1638,6 +1638,9 @@ body:is(.settings,.app-area-open) #cbox .recall-open{display:none}
 .conn-note[data-kind=stale] b,.conn-note[data-kind=stop] b,.conn-note[data-kind=host] b{display:block;font-weight:600;color:var(--ink-strong)}
 .conn-note .conn-result{margin-top:4px;color:var(--ink-weak)}
 .conn-note[data-kind=stale] .btn,.conn-note[data-kind=stop] .btn,.conn-note[data-kind=host] .btn{margin-left:auto;flex:none;font-size:var(--fs-s);color:var(--ink-blue)}
+/* 組織のホストが無いのに送ろうとした: 案内を揺らして知らせる */
+.conn-note.pending-bounce{animation:pending-bounce var(--dur) var(--ease-out)}
+@media (prefers-reduced-motion:reduce){.conn-note.pending-bounce{animation:none}}
 /* ホストにつなぐ前の待ち（起動中・確認中）。切れた一行と違い、脇の幅によらず入力欄の上に 1 か所だけ出す */
 .conn-note[data-kind=wait]{color:var(--ink-weak)}
 .conn-note .btn[aria-disabled=true]{cursor:progress}

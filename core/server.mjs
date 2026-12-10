@@ -66,10 +66,10 @@ import path from "node:path";
 import { writeAtomic } from './atomic-file.mjs';
 import os from "node:os";
 import { readLocalFile } from "./local-files.mjs";
-import { createStaticBundle } from './static-bundle.mjs';
+import { createStaticBundle, staticFilePath, versionStaticDocument, writeStaticFile } from './static-bundle.mjs';
 import { omitFromBundle } from './static-bundle-omit.mjs';
 import { publishedWebFile } from './published-web.mjs';
-import { BUNDLE_PATH } from './remote/static-bundle.mjs';
+import { BUNDLE_PATH, STATIC_FILES_HEADER, STATIC_FILES_PREFIX, isStaticDocument } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
   browserCommandTarget, browserHttpResource, browserAccess,
   STATUS_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
@@ -156,7 +156,7 @@ import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection, createLastConversations } from './plus/workspace-selection.mjs';
 import { createOpsNarrow, createFixedScopeNarrow, firstOutsideSession } from './ops/workspace-scope.mjs';
-import { createSharedTurnLedger, createSharedRecheck, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
+import { createSharedTurnLedger, createSharedRecheck, SHARED_RECHECK_MS, stopRemovedSharedTurns, testSharedHostAllowed, SHARED_HOST_CAPABILITIES_ON, SHARED_HOST_DECLARED, isNonOwnerScope, eventForScope, plusDeviceBelongsTo, HOST_REMOVED_REASON, actorOf, actorFromArgs, actorArgs, sameActor, sharedWakeActor } from './remote/shared-host.mjs';
 import { createDefaultPlace } from './plus/default-place.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -253,6 +253,7 @@ import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_
 import { familyOf } from "./lineage.mjs";
 import {
   getBackend, sessionBackend, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
+  setBackendPlusSignIn, listAutomaticDelegationBackends, automaticDelegationBackend,
 } from "./backends/index.mjs";
 import { chatGptConnections } from './backends/pleiad-agent.mjs';
 import { chatGptEndpoint } from './backends/pleiad-agent-chatgpt.mjs';
@@ -1150,9 +1151,10 @@ async function getPlusHosts({ fresh = false } = {}) {
 
 const reviewPlusLogin = startReviewPlusLogin({ session: plusSession, log: line => console.log(`  ${line}`) });
 plusSession.onChange(({ type, status }) => {
+  const backendsChanged = setBackendPlusSignIn(status.signedIn);
   plusHostsCache = null;
   clearCloudCache();
-  emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
+  emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null, ...(backendsChanged && { backendsChanged }) });
   // キー無しの機能: ログインしたら、通話の使い先を人がまだ選んでいなければ（キーも無ければ）仮想のキー plus を通話に選ぶ。自動選択も未選択なら同じく plus（{ autoPlus }）
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、通話の比べと画面の状態を更新する
@@ -1304,12 +1306,14 @@ async function sessionLastActor(sessionId) {
   lastTurnActors.set(sessionId, norm);
   return norm;
 }
-const sharedRecheckMs = Number(process.env.PLEIAD_SHARED_RECHECK_MS);
+const sharedRecheckEnv = Number(process.env.PLEIAD_SHARED_RECHECK_MS);
+// 共有先の見直しの間隔。組織の会話の送信は、この間隔より新しく確かめた共有先ならそのまま使う（requireWorkspaceHost）
+const sharedRecheckMs = Number.isFinite(sharedRecheckEnv) && sharedRecheckEnv > 0 ? sharedRecheckEnv : SHARED_RECHECK_MS;
 const sharedRecheck = createSharedRecheck({
   ledger: sharedTurns,
   hasPending: () => queuedSharedSessions.size > 0 || sharedWsConnections.size > 0,
   recheck: () => plusHost.recheck(),
-  ...(Number.isFinite(sharedRecheckMs) && sharedRecheckMs > 0 ? { intervalMs: sharedRecheckMs } : {}),
+  intervalMs: sharedRecheckMs,
 });
 const closeRemovedSharedConnections = gone => {
   remote.closeSharedWorkspaces(gone);
@@ -1342,6 +1346,21 @@ async function memberWorkspaceShared(workspace) {
   if (sharedTurns.isShared(workspace)) return true;
   await plusHost.confirmWorkspaces();
   return sharedTurns.isShared(workspace) && !sharedTurns.isRemoved(workspace);
+}
+/**
+ * 組織の会話を動かしてよいホストか。クラウドのホストはその組織のものか。PC のホストは、共有中と見直しの間隔より新しく
+ * 確かめてあればそのまま通し（Plus を待たない）、確かめていない・古いときだけ読み直す。読み直せなければ断る
+ */
+async function requireWorkspaceHost(workspaceId) {
+  if (!workspaceId) return;
+  const wanted = workspaceId.toLowerCase();
+  if (cloudRuntime.tenantId) {
+    if (cloudRuntime.tenantId.toLowerCase() === wanted) return;
+  } else {
+    if (!sharedTurns.isSharedFresh(wanted, sharedRecheckMs)) await plusHost.confirmWorkspaces();
+    if (sharedTurns.isSharedFresh(wanted, sharedRecheckMs)) return;
+  }
+  throw Object.assign(new Error(t('remote.workspaceHostRequired')), { code: 'HOST_NOT_IN_WORKSPACE' });
 }
 const plusHost = createPlusHost({
   session: plusSession, store: remote.store, appVersion: APP_VERSION,
@@ -2472,7 +2491,7 @@ async function legacyUseKey(use, service, key) {
   await apiKeys.setUse(use, id);
 }
 const routingUsage = createUsageMonitor({
-  backends: listBackends,
+  backends: listAutomaticDelegationBackends,
   installed: id => installation(id).installed,
   read: providerQuota,
   candidates: async () => [...new Set([
@@ -2611,7 +2630,7 @@ async function keyChoiceInfo(use) {
 }
 /** 設定 › 委譲（段 B の画面）が読む今の状態。キーは hasKey だけ */
 function routingBackend(target, { allowDefault = false } = {}) {
-  const backend = getBackend(target.backend);
+  const backend = automaticDelegationBackend(target.backend);
   if (!backend || (target.endpoint && !endpointCapable(backend))) return null;
   return (allowDefault && target.model == null) || isModelId(target.model) ? backend : null;
 }
@@ -3365,12 +3384,22 @@ const MIME = {
   ".json": "application/json; charset=utf-8",
 };
 
+// 配布物のビルドは固定。開発中はプロセスごとの URL とし、編集したファイルを次の GET で読み直す。
+const staticBuild = BUILD && !process.env.PLEIAD_WEB_DIR ? BUILD : null;
+const staticRevision = staticBuild ?? crypto.randomBytes(12).toString('hex');
+const staticCacheControl = staticBuild ? 'private, max-age=31536000, immutable' : 'no-store';
+
 /** 配る index.html に版を書き込む。web/client.mjs が ready の版と比べ、違えば 1 回だけ読み直す（docs/specs/desktop.md） */
-async function stampBuild(body) {
+async function stampBuild(body, withPreloads = false) {
   const styles = await fs.readFile(path.join(WEB, 'generated', 'styles.links'), 'utf8');
+  const preloads = withPreloads ? await fs.readFile(path.join(WEB, 'generated', 'startup.links'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  }) : '';
   return Buffer.from(String(body)
     .replace('<meta name="pleiad-build" content="">', `<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ''}">`)
-    .replace('<!-- pleiad-react-styles -->', () => styles));
+    .replace('<!-- pleiad-react-styles -->', () => styles)
+    .replace('</head>', () => preloads ? preloads + '\n</head>' : '</head>'));
 }
 const staticBundle = createStaticBundle({
   webDir: WEB, mime: MIME, include: publishedWebFile,
@@ -3777,7 +3806,7 @@ handleRequest = async (req, res) => {
     res.writeHead(204, { "cache-control": "no-store" });
     return res.end();
   }
-  // 画面の殻の束（端末のプロキシが版ごとに保存して自分で配る。docs/specs/remote-relay.md）
+  // 画面の殻の束（古い端末とブラウザーの中継が版ごとに保存して自分で配る。新しい端末は /_static/ で 1 本ずつ取る。docs/specs/remote-relay.md）
   if (url.pathname === BUNDLE_PATH) return staticBundle.handle(req, res, url);
   // WS の外で渡す大きい返事（core/bulk-replies.mjs）。トークンの認証は上で済んでいる
   if (await bulkReplies.handle(req, res, url, browserPartition(browserScope))) return;
@@ -3791,7 +3820,12 @@ handleRequest = async (req, res) => {
     return res.end(req.method === 'HEAD' ? undefined : body);
   }
 
-  const name = url.pathname === "/" ? "/index.html" : url.pathname;
+  const versionedStatic = !browserScope && url.pathname.startsWith(STATIC_FILES_PREFIX);
+  const documentWithVersion = !browserScope && isStaticDocument(url.pathname) && req.headers[STATIC_FILES_HEADER] === '1';
+  const name = versionedStatic ? staticFilePath(url.pathname, staticRevision) : url.pathname === "/" ? "/index.html" : url.pathname;
+  if (versionedStatic && (!name || name.endsWith('.html'))) {
+    return sendStatus(req, res, 404, 'not found');
+  }
   try {
     if (url.pathname === "/local-file" || url.pathname === '/file-preview') {
       const sessions = await store.getAll();
@@ -3915,32 +3949,37 @@ handleRequest = async (req, res) => {
     }
     // PDF.js is loaded only when a PDF is opened. Expose its browser assets,
     // not arbitrary files from node_modules. Cookies protect these too.
-    const pdfAsset = /^\/vendor\/pdfjs\/(build\/(?:pdf|pdf.worker)\.mjs|(?:cmaps|standard_fonts|wasm)\/[a-zA-Z0-9_.-]+)$/.exec(url.pathname);
+    const pdfAsset = /^\/vendor\/pdfjs\/(build\/(?:pdf|pdf.worker)\.mjs|(?:cmaps|standard_fonts|wasm)\/[a-zA-Z0-9_.-]+)$/.exec(name);
     if (pdfAsset) {
       const packageRoot = path.dirname(fileURLToPath(import.meta.resolve('pdfjs-dist/package.json')));
       const body = await fs.readFile(path.join(packageRoot, pdfAsset[1]));
-      res.writeHead(200, { 'content-type':pdfAsset[1].endsWith('.mjs') ? 'text/javascript; charset=utf-8' : pdfAsset[1].endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream', 'x-content-type-options':'nosniff' });
+      const type = pdfAsset[1].endsWith('.mjs') ? MIME['.mjs'] : pdfAsset[1].endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream';
+      if (versionedStatic) return await writeStaticFile(req, res, body, type, staticCacheControl);
+      res.writeHead(200, { 'content-type': type, 'x-content-type-options':'nosniff' });
       return res.end(body);
     }
     // i18next は依存の無い 1 ファイルの ESM。画面は import map の "i18next" でここを読む（web/index.html）
-    if (url.pathname === '/vendor/i18next.mjs') {
+    if (name === '/vendor/i18next.mjs') {
       const body = await fs.readFile(fileURLToPath(import.meta.resolve('i18next')));
+      if (versionedStatic) return await writeStaticFile(req, res, body, MIME['.mjs'], staticCacheControl);
       res.writeHead(200, { 'content-type':'text/javascript; charset=utf-8', 'x-content-type-options':'nosniff' });
       return res.end(body);
     }
     const rel = path.normalize(name).split(path.sep).filter(Boolean).join(path.sep);
     const file = path.join(WEB, rel);
     if (!file.startsWith(WEB + path.sep) || !publishedWebFile(rel.split(path.sep).join('/'))) throw new Error("outside published web/");
+    const type = MIME[path.extname(file)];
+    if (versionedStatic && !type) return sendStatus(req, res, 404, 'not found');
     let body = await fs.readFile(file);
     // 画面を配った版（stampBuild）
-    if (rel === 'index.html') body = await stampBuild(body);
-    const headers = { "content-type": MIME[path.extname(file)] ?? "application/octet-stream" };
+    if (rel === 'index.html') body = await stampBuild(body, documentWithVersion);
     if (tokenOk(viaQuery)) {
       // HttpOnly なので JS からは読めない。SameSite=Strict で他サイトからは送られない
-      headers["set-cookie"] =
-        `${COOKIE_NAME}=${encodeURIComponent(viaQuery)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`;
+      res.setHeader("set-cookie", `${COOKIE_NAME}=${encodeURIComponent(viaQuery)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`);
     }
-    res.writeHead(200, headers);
+    if (documentWithVersion) return await writeStaticFile(req, res, versionStaticDocument(body, staticRevision), type, 'no-store');
+    if (versionedStatic) return await writeStaticFile(req, res, body, type, staticCacheControl);
+    res.writeHead(200, { "content-type": type ?? "application/octet-stream" });
     res.end(body);
   } catch {
     res.writeHead(404).end("not found");
@@ -4129,7 +4168,7 @@ async function isExistingDirectory(dirPath) {
 // 通知などから一覧が作られると、後ろで宣言していたときは一時的な死角（TDZ）で例外になっていた（tests/unit/server-boot-order.mjs）
 let savedCompactionTimes = new Map();
 const sessionView = createSessionList({
-  backends: listBackends(),
+  backends: listBackends({ includeUnavailable: true }),
   backendOf: sessionBackend,
   compose: (backend, native, meta, id) => withWorktree(sessionRow(backend, native, { ...meta, id }, savedCompactionTimes.get(id))),
   isInternal: isInternalConversationMeta,
@@ -6394,6 +6433,8 @@ const measureSessionCreation = process.env.PLEIAD_BACKENDS === 'fake' && process
 // workspaceId: 作る会話のワークスペース（個人は null）。undefined なら、デスクトップで選んでいるワークスペース
 async function createSession(args, workspaceId = undefined, actor = undefined) {
   if (workspaceId === undefined) workspaceId = await desktopWorkspaceId({ wait: true });
+  // 組織につないでいるかは、作るときでなく送るとき（prepareTurn・acceptWritableSend）に確かめる。
+  // 画面はワークスペースを開くたびに下書きを作るので、ここで断ると開くだけで失敗の通知が出る（下書きはホストで何も動かさない）
   if (!args?.requestId) return initializeSession(args, undefined, workspaceId, actor);
   const { requestId, ...input } = args;
   const fingerprint = sha256(JSON.stringify(workspaceId === null ? input : [workspaceId, input]));
@@ -6991,6 +7032,7 @@ async function acceptMessage(sessionId, messageId, args, options) { return withW
 async function acceptWritableMessage(sessionId, messageId, args, { rewind } = {}) {
   compactionScheduler.cancel(sessionId);
   if (rewind) {
+    await requireWorkspaceHost(await conversationWorkspaceId(sessionId));
     // 巻き戻しと受け付けは 1 つの操作。受け付けられない送信（同じ id の別の中身・送信待ちが満杯）は、履歴を変える前に断る。
     // 受け付け済みの再送（応答が届かず送り直した同じ messageId）は、巻き戻し直さない（もう巻き戻してある）
     if (await outbox.check(sessionId, messageId, args) === 'accepted') return outbox.accept(sessionId, messageId, args);
@@ -7171,7 +7213,7 @@ const opsConversations = {
 
 // 選べるもの（agents.*。core/ops/agents.mjs）の本体
 const opsAgents = {
-  list: () => describeBackends(),
+  list: describeBackends,
   models: async (id, cwd, accountId) => {
     let backend = await pickBackend(null, id);
     if (accountId) backend = await backendForAccount(backend, await accountResolve(backend, accountId));
@@ -7312,7 +7354,8 @@ const opsWorktrees = {
   // 変更なし・取り込み済みのときだけ消す（未取り込み・使っているものは残す）
   discard: async (id) => {
     const entry = await worktreeHost.worktrees.get(String(id ?? ''));
-    if (!entry) return { action: 'skip' };
+    // 台帳の外（パネルの「台帳の外」。Issue #728）は、消してよいときだけ片付ける（.git のある無登録・未取り込み・未コミットは残る）
+    if (!entry) return worktreeHost.cleanupStray(String(id ?? ''));
     return worktreeHost.worktrees.settle(entry.id);
   },
   keep: async (id, kept) => {
@@ -8512,7 +8555,11 @@ const opsGit = {
     const rows = await Promise.all(view.rows.map(async (row) => {
       const entry = ledger.find(e => e.state === 'ready' && sameDir(e.path, row.path));
       if (row.here) return { ...row, kind: 'here' };
-      if (!entry) return { ...row, kind: 'plain' };
+      if (!entry) {
+        // Pleiad の形なのに台帳に無い（Issue #728）。理由「台帳の外」と片付けの操作を出す
+        const stray = left.find(l => l.reason === 'stray' && sameDir(l.path, row.path));
+        return stray ? { ...row, kind: 'left', leftover: stray } : { ...row, kind: 'plain' };
+      }
       const leftover = left.find(l => l.id === entry.id);
       const users = await worktreeHost.users(entry, all).catch(() => ({ busy: [], attached: [] }));
       const busy = users.busy.length || users.attached.length;
@@ -11372,7 +11419,7 @@ pleiadAgentPlus = createPlusModelConnection({
 });
 // 別のアカウントの券・ワークスペースの一覧・PC の証明を持ち越さない
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') pleiadAgentPlus.forget(); });
-for (const b of listBackends()) {
+for (const b of listBackends({ includeUnavailable: true })) {
   b.attachHost?.({
     pleiadAgentPlus,
     async pleiadAgentModelKey({ protocol, url, official, keyId }) {
@@ -11496,6 +11543,8 @@ async function rebuildSuppressesIdleCompaction(meta, backendId) {
 
 async function prepareTurn(args, hooks, compactionRevision) {
   const { prompt, sessionId = null } = args ?? {};
+  // 組織の会話は、その組織につないだホストでだけ動かす（人の送信・bot・ルーティン。内部の呼び出しと圧縮は、もう在る会話の手入れなので止めない）
+  if (sessionId && !hooks.internal && !hooks.compact) await requireWorkspaceHost(await conversationWorkspaceId(sessionId));
 
   // 行き先が決まらないターンは始めない。断るのは登録する前。
   const settingsWrite = settingsWrites.get(sessionId);
@@ -13678,6 +13727,7 @@ async function withWritableSession(sessionId, fn) {
 
 async function acceptSend(sessionId, messageId, args) { return withWritableSession(sessionId, () => acceptWritableSend(sessionId, messageId, args)); }
 async function acceptWritableSend(sessionId, messageId, args) {
+  await requireWorkspaceHost(await conversationWorkspaceId(sessionId));
   if (await botSession(sessionId)) await botHost.enablement.requireEnabled();
   const resumePaused = !sessionBusy(sessionId);
   return outbox.accept(sessionId, messageId, args, { resumePaused });
@@ -13727,10 +13777,10 @@ async function prepareQueuedSend(sessionId, item) {
 function sendSettings(value) {
   if (value === undefined) return undefined;
   const limits = { backend: 40, model: 200, effort: 40, mode: 60, endpoint: 200, account: 200, cwd: 8192 };
-  if (!value || typeof value !== 'object' || typeof value.worktreePending !== 'boolean') throw new Error(t('turn.reservedInvalid'));
+  if (!value || typeof value !== 'object' || typeof value.worktreePending !== 'boolean') throw new Error(t('turn.sendSettingsInvalid'));
   const settings = {};
   for (const [key, limit] of Object.entries(limits)) {
-    if (typeof value[key] !== 'string' || value[key].length > limit) throw new Error(t('turn.reservedInvalid'));
+    if (typeof value[key] !== 'string' || value[key].length > limit) throw new Error(t('turn.sendSettingsInvalid'));
     settings[key] = value[key];
   }
   assertBackendAllowed(settings.backend);
@@ -14171,7 +14221,45 @@ wss.on("connection", (ws, req) => {
           if (typeof tenantId !== 'string' || !/^[0-9a-f-]{36}$/.test(tenantId) || typeof enabled !== 'boolean') {
             return reply(false, t('remote.pcWorkspacesInvalid'));
           }
-          return reply(true, await plusSession.client.request('PATCH', `${endpoint}/${tenantId}`, { body: { enabled } }));
+          const result = await plusSession.client.request('PATCH', `${endpoint}/${tenantId}`, { body: { enabled } });
+          plusHostsCache = null;
+          await plusHost.confirmWorkspaces();
+          emitGlobal({ type: 'workspaceHostsChanged', sessionId: null });
+          return reply(true, result);
+        }
+        case 'workspaceHosts': {
+          // 組織のワークスペースで使えるホスト（入力欄のホスト選択。web/workspace-hosts.mjs）。
+          // 「つないだ」は Plus がホストごとに返す workspaces（共有）で決め、この PC への接続の許可のスイッチでは決めない
+          const workspaceId = await desktopWorkspaceId({ wait: true });
+          if (!workspaceId) return reply(true, { hosts: [], localShared: false, pcNotAllowed: false });
+          const wanted = workspaceId.toLowerCase();
+          // 自分のホストの ID は Plus の台帳に載せた ID（ほかの端末からの操作を切っていると、中継の身元はまだ読まれていない）
+          const ownHostId = plusHost.host()?.hostId ?? remote.hostInfo()?.hostId ?? null;
+          const signedIn = plusSession.snapshot().signedIn;
+          const [{ hosts }, ownRows, cloudBody] = await Promise.all([
+            getPlusHosts(),
+            signedIn && ownHostId ? plusSession.client.request('GET', `/v1/hosts/${ownHostId}/workspaces`).catch(() => null) : null,
+            signedIn && /^[0-9a-f-]{36}$/.test(wanted) ? plusSession.client.request('GET', `/v1/tenants/${wanted}/cloud-host`).then(
+              body => ({ status: 200, body }), e => ({ status: e?.status ?? null, code: e?.code ?? 'unavailable', body: e?.body ?? null })) : null,
+          ]);
+          await plusHost.confirmWorkspaces();
+          const ownRow = ownRows?.workspaces?.find(w => typeof w?.id === 'string' && w.id.toLowerCase() === wanted);
+          const snap = plusSession.snapshot();
+          const cloud = cloudBody ? cloudFromApi({ ...cloudBody, signedIn: Boolean(snap.signedIn), accountStatus: snap.account?.status ?? null }) : null;
+          const rows = hosts.filter(host => host.hostId !== ownHostId && host.workspaces?.some(w => (w.shared === true || host.kind === 'cloud') && w.tenantId?.toLowerCase() === wanted))
+            .map(host => ({ id: host.hostId, name: host.name, kind: host.kind === 'cloud' ? 'cloud' : 'pc',
+              status: host.kind === 'cloud' ? host.status : host.online === false ? 'offline' : 'connecting', workspaces: host.workspaces }));
+          // 組織のクラウド。一覧に無ければ cloud-host から足し、止まっていても行は出す（ID は動いているときだけ分かる）
+          if (cloud?.visible && !rows.some(row => row.kind === 'cloud')) {
+            rows.push({ id: cloud.relayHostId ?? `cloud:${wanted}`, name: '', kind: 'cloud',
+              status: cloud.state === 'running' ? 'ready' : 'stopped', workspaces: [{ tenantId: wanted, shared: true }] });
+          }
+          return reply(true, {
+            workspaceId,
+            localShared: sharedTurns.isShared(wanted) && !sharedTurns.isRemoved(wanted),
+            pcNotAllowed: ownRow?.reason === 'pc_not_allowed',
+            hosts: rows,
+          });
         }
         case 'contextSettings':
           return await viaOp('context.settings');
@@ -14839,15 +14927,19 @@ wss.on("connection", (ws, req) => {
 
         // Allocate the host identity before the native engine has a first turn.
         case "newSession": {
-          const { includeSession, requestId, ...request } = args ?? {};
+          const { includeSession, requestId, workspaceId, ...request } = args ?? {};
+          // ブラウザー版はその窓の所、workspaceId を渡した端末はその所に作る。渡さない接続（画面・中継越しの端末の今の版）は
+          // 前と同じく関所の値（opts.workspaceId）か、無ければデスクトップで選んでいる所（個人にはしない）
+          const claimed = local ? undefined : workspaceId;
+          const target = browserScope || claimed !== undefined ? resolveStatusWorkspace({ scope: browserScope, claimed, local }) : null;
+          if (target && !target.ok) return reply(false, target.code, target.code);
           if (requestId != null && (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{8,80}$/.test(requestId))) {
             return reply(false, t('queue.idConflict'));
           }
           return await viaOp('sessions.new', request, {
-            withDeps: deps => requestId || browserScope ? {
+            withDeps: deps => target || requestId ? {
               ...deps, conversations: { ...deps.conversations,
-                // ワークスペースは関所が決めた値（ブラウザー版はその窓の、デスクトップは選んでいる所）
-                create: (input, opts) => createSession({ ...input, requestId }, browserScope ? browserWorkspaceKey(browserScope) : opts?.workspaceId) },
+                create: (input, opts) => createSession({ ...input, requestId }, target ? target.workspaceId : opts?.workspaceId) },
             } : deps,
             shape: async result => {
               if (includeSession !== true) return result;

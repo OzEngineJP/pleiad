@@ -8,7 +8,7 @@ import * as store from "../store.mjs";
 import { wrapBackend as wrapNative, conversationBackend } from "../conversations.mjs";
 import { t } from "../i18n.mjs";
 import { NO_CAPABILITIES, NO_TRAITS, legacyCapabilities, impossible, isCapabilityState } from "./contract.mjs";
-import { AGENTS, DEFAULT_AGENT_IDS, agentPresentation } from "./agents.mjs";
+import { AGENTS, DEFAULT_AGENT_IDS, PLUS_BACKEND_ID, agentPresentation } from "./agents.mjs";
 import { assertBackendAllowed, backendAllowed, managedBackendIds } from './host-policy.mjs';
 
 // id -> そのモジュールの場所（エージェントの記述 core/backends/agents.mjs の module）。ここに無い id は無視する（環境変数からの任意 import は許さない）
@@ -126,7 +126,19 @@ function retiredBackend(id, info) {
 // 既定は記述にある試験用以外の全部。読み込めないものは skip され、CLI を使うものは
 // 最初に使うまでプロセスを起こさないので、使う CLI だけ入っていれば動く
 // （一覧の取得はバックエンドごとに失敗を握るので巻き添えにならない）。
-const wanted = managedBackendIds ?? String(process.env.PLEIAD_BACKENDS ?? DEFAULT_AGENT_IDS.join(","))
+const defaultPlus = managedBackendIds === null && process.env.PLEIAD_BACKENDS === undefined;
+let plusSignedIn = false;
+
+export function setBackendPlusSignIn(signedIn) {
+  const changed = defaultPlus && enabled.has(PLUS_BACKEND_ID) && plusSignedIn !== signedIn;
+  plusSignedIn = signedIn;
+  return changed;
+}
+
+const isDefaultPlus = id => defaultPlus && id === PLUS_BACKEND_ID;
+const needsPlusSignIn = id => isDefaultPlus(id) && !plusSignedIn;
+
+const wanted = managedBackendIds ?? String(process.env.PLEIAD_BACKENDS ?? [...DEFAULT_AGENT_IDS, PLUS_BACKEND_ID].join(","))
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
@@ -151,7 +163,7 @@ if (enabled.size === 0) console.error("  有効なバックエンドが1つも�
 
 /** id で引く。無効・未知・対応を終えたものなら null。 */
 export function getBackend(id) {
-  return enabled.get(id) ?? null;
+  return needsPlusSignIn(id) ? null : enabled.get(id) ?? null;
 }
 
 /** 会話の持ち主として引く。対応を終えたバックエンドなら、その代わり（retired に断る理由を持つ）を返す。 */
@@ -160,22 +172,32 @@ export function sessionBackend(id) {
 }
 
 /** 有効なバックエンドを、PLEIAD_BACKENDS に書かれた順で返す。 */
-export function listBackends() {
-  return [...enabled.values()];
+export function listBackends({ includeUnavailable = false } = {}) {
+  return [...enabled.values()].filter(b => includeUnavailable || !needsPlusSignIn(b.id));
+}
+
+/** 自動委譲の段は、PC の既定表示に追加したエージェントで変えない。 */
+export function listAutomaticDelegationBackends() {
+  return listBackends().filter(b => !isDefaultPlus(b.id));
+}
+
+export function automaticDelegationBackend(id) {
+  return isDefaultPlus(id) ? null : getBackend(id);
 }
 
 /** 有効なものが1つだけならそれ。web の backend 未指定を補うのに使う。 */
 export function defaultBackend() {
-  return enabled.values().next().value ?? null;
+  return listBackends()[0] ?? null;
 }
 
 /**
  * web に渡す一覧。capabilities には「メソッドがあるか」も畳み込む。
  * UI はこれだけを見てボタンを出し分ける（バックエンドの中身は知らない）。
  */
-export function describeBackends() {
-  return listBackends().map((b) => ({
+export function describeBackends(options) {
+  return listBackends(options).map((b) => ({
     id: b.id,
+    ...(isDefaultPlus(b.id) && { requiresPlusSignIn: needsPlusSignIn(b.id), automaticDelegation: false }),
     label: b.label ?? b.id,
     description: b.description ?? "",
     defaultConnectionLabel: b.defaultConnectionLabel,
@@ -252,7 +274,7 @@ export async function resolveBackendForSession(sessionId) {
 
   // 直列で聞くと、バックエンドが増えるほど一覧のクリック1回が遅くなる（codex は
   // stdio JSON-RPC の往復）。同時に聞いて、書かれた順で最初のヒットを採る。
-  const backends = listBackends();
+  const backends = listBackends({ includeUnavailable: true });
   const hits = await Promise.all(backends.map((b) => b.getSession(sessionId).catch(() => null)));
   const i = hits.findIndex(Boolean);
   if (i < 0) {

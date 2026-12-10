@@ -68,10 +68,22 @@ export const disposableIgnoredFile = (file) => {
   if (p === 'temporary/release-notes.md') return true;
   const parts = p.split('/').filter(Boolean);
   if (parts.includes('node_modules')) return true;
+  // 道具が入れ直し・作り直しで必ず同じものを戻す、どの言語・道具でも中身が決まっている置き場だけ（Issue #728）。
+  //   __pycache__・.pytest_cache・.mypy_cache・.ruff_cache: Python と検査の道具の写し（ソースから作り直される）
+  //   .venv: Python の依存（node_modules と同じく、ロックファイルから入れ直せる）
+  //   .next（.next-*・.next_* を含む）・.turbo・.svelte-kit・.nuxt・.parcel-cache: フロントのビルドの写し
+  //   .terraform: provider のプラグイン（状態のファイル terraform.tfstate はこの外に置かれる）
+  //   test-results: 試験の道具が毎回消して作り直す出力
+  // .cache・coverage・build・*.log・playwright-report は、利用者が残したい中身や手で置いたものが入りうるので数えない
+  if (parts.some((part) => DISPOSABLE_DIRS.has(part) || /^\.next[-_]/.test(part))) return true;
+  const name = parts.at(-1) ?? '';
+  // パッケージマネージャーが落ちたときの記録と、TypeScript の差分ビルドの印（どちらも次の実行で作り直される）
+  if (/-debug\.log$/.test(name) || name === 'yarn-error.log' || name.endsWith('.tsbuildinfo')) return true;
   // output/・.playwright-cli/ は可視化や撮った画面が入りうるので、生成物として残す
   if (['dist', '.vite', 'out', 'dist-desktop', '_site'].includes(parts[0])) return true;
   return p === 'web/generated' || p.startsWith('web/generated/');
 };
+const DISPOSABLE_DIRS = new Set(['__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.venv', '.next', '.turbo', '.svelte-kit', '.nuxt', '.parcel-cache', '.terraform', 'test-results']);
 /** 自動で消せない無視された生成物（調べたパスをそのまま返す） */
 export const blockedIgnoredFiles = (files) => (files ?? []).filter((file) => !disposableIgnoredFile(file));
 
@@ -126,11 +138,41 @@ export async function unlinkAll(dir, opts = {}) {
   return { ok: true, removed };
 }
 
+/**
+ * 子の作業のメモ（一回きりのスクリプト・ログ・途中の出力）の置き場。worktree の隣の <id>.tmp で、worktree と一緒に消える（Issue #728）。
+ * worktree の中に置くと未追跡のファイルになって片付けを止め、置き場（<repo>.pleiad）の直下に置くと誰も消さない
+ */
+export const tmpDirOf = (entry) => `${trimEnd(entry.path)}.tmp`;
+
 /** 画面・エージェントへ返す形（台帳の中の秘密は無いが、内部の状態は出さない） */
 export const publicEntry = (e) => ({
   id: e.id, branch: e.branch, path: e.path, origin: e.origin, root: e.root, baseBranch: e.baseBranch ?? null, purpose: e.purpose,
   sessionId: e.sessionId ?? null, parentSessionId: e.parentSessionId ?? null, taskId: e.taskId ?? null, createdAt: e.createdAt, kept: Boolean(e.kept), state: e.state,
+  tmp: e.path ? tmpDirOf(e) : null,
 });
+
+/** 取り込み済みかを gh で確かめ直すまでの間（取り込まれていない答えだけ。取り込み済みの答えは、同じ先頭のあいだずっと使う） */
+export const PR_RECHECK_MS = 6 * 60 * 60 * 1000;
+/** 自動の片付け 1 回で gh を起こす上限（1 本 最大 15 秒。残りは次の回か、人が頼んだ片付けで確かめる） */
+export const PR_LOOKUPS_PER_SWEEP = 5;
+const HASH_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/**
+ * 既定の PR の確かめ: tip を先頭（headRefOid）に持つ、取り込み済み（merged）の PR があるか。
+ * squash・rebase で取り込まれた PR は、コミットが作り直されて祖先の判定にも cherry にも掛からない。先頭が同じ PR が取り込まれていれば、
+ * その先頭のコミットは PR を通して取り込み先に入っている。gh が無い・失敗した・ログインしていないときは null（分からない = 残す）
+ */
+export async function lookupMergedPr({ root, tip }) {
+  if (!HASH_RE.test(String(tip ?? ''))) return null;
+  try {
+    const { runGh } = await import('./git-prs.mjs');
+    const out = await runGh(['pr', 'list', '--state', 'merged', '--search', tip, '--json', 'number,headRefOid', '--limit', '20'], { cwd: root });
+    const list = JSON.parse(out);
+    if (!Array.isArray(list)) return null;
+    const hit = list.find((pr) => pr?.headRefOid === tip);
+    return hit ? { merged: true, number: Number(hit.number) || null } : { merged: false };
+  } catch { return null; }
+}
 
 /**
  * @param {object} o
@@ -144,14 +186,20 @@ export const publicEntry = (e) => ({
 export function createWorktrees({ dataDir, users = async () => ({ busy: [], attached: [] }), release = async () => {}, unhold = async () => {}, now = Date.now, io = fs,
   disabled = false, retryMs = REMOVE_RETRY_MS, backoffMs = REMOVE_BACKOFF_MS, graceMs = NEW_GRACE_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), archiveKeepMs = ARCHIVE_KEEP_MS, log = () => {},
   // 消す git の呼び出し（テストが「掴まれている」を差し込む）
-  remove = wt.worktreeRemove, removeForced = wt.worktreeRemoveForced, pruneArchives = wt.pruneArchiveRefs } = {}) {
+  remove = wt.worktreeRemove, removeForced = wt.worktreeRemoveForced, pruneArchives = wt.pruneArchiveRefs,
+  // squash で取り込まれた PR の確かめ（試験は gh の代わりを差し込む）。リモートの無いリポジトリでは呼ばない
+  prLookup = lookupMergedPr, prRecheckMs = PR_RECHECK_MS, prLookupsPerSweep = PR_LOOKUPS_PER_SWEEP } = {}) {
   const file = path.join(dataDir, 'worktrees.json');
   const logFile = path.join(dataDir, 'worktrees.log');
   const sweepLogFile = path.join(dataDir, 'worktree-sweeps.log');
   let entries = null;          // id -> entry
   let chain = Promise.resolve();
   const busyIds = new Set();   // 作成・片付けの途中の id（同じものを二重に動かさない）
+  /** id → { key, at }。前の回に未取り込みと確かめたときのファイルの印。PR の答えが古くなる（prRecheckMs）と外す */
   const retained = new Map();
+  /** 台帳に無い、Pleiad の形の作業場所（<repo>.pleiad/ply-xxxx）。id → { id, path, repoDir, registered, branch }。自動では消さない */
+  const strays = new Map();
+  const looseSeen = new Map();
   /**
    * 自動の片付け（settle の auto）が 1 つの作業場所をどう済ませたかの累計。本番で「点検を省けているか」を読むためのもの（stats() と worktree-sweeps.log）。
    *   retainedHit: 前の回から何も動いていないので、git を起こさずに残した / leanKept: 1 本の rev-list で未取り込みと確かめて残した
@@ -257,6 +305,30 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     return (entry.baseBranch ? await wt.branchTip(entry.root, entry.baseBranch) : null) ?? (await git.headCommit(entry.root)) ?? entry.base ?? null;
   }
 
+  /** 作業のメモの置き場（<id>.tmp）を消す。中のリンクを外せなければ消さない（リンクの先まで消えうる） */
+  async function removeTmp(entry) {
+    const dir = tmpDirOf(entry);
+    if (!owned(entry) || !await exists(dir)) return true;
+    const links = await unlinkAll(dir, { io });
+    if (!links.ok) { await writeLog({ ev: 'tmp-left', id: entry.id, error: links.error }); return false; }
+    await io.rm(dir, { recursive: true, force: true }).catch(() => {});
+    return !await exists(dir);
+  }
+
+  /**
+   * 作業場所を作った場所（root。入れ子なら別の worktree）が消えていたら、同じリポジトリの本体（repoDir）から git を呼ぶ（Issue #728）。
+   * 本体も無ければ false（ドライブが外れているなどで、触らない）
+   */
+  async function ensureRoot(entry) {
+    if (await exists(entry.root)) return true;
+    if (!entry.repoDir || sameDir(entry.root, entry.repoDir) || !await exists(entry.repoDir)) return false;
+    const from = entry.root;
+    await mutate((all) => { if (all[entry.id]) all[entry.id].root = entry.repoDir; });
+    entry.root = entry.repoDir;
+    await writeLog({ ev: 'root-fallback', id: entry.id, from, to: entry.repoDir });
+    return true;
+  }
+
   /**
    * 登録が外れた後の続き: リンクを外し、残りを消し、ブランチと台帳を片付ける（登録だけ外れた形を最後まで片付ける）。
    * フォルダーが残ったら（また掴まれた）台帳に leftover の印を付け、次の settle・sweep で消し直す
@@ -327,7 +399,10 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       try { await io.mkdir(parent, { recursive: true }); } catch (e) { await rollbackCreating(entry); return { ok: false, reason: 'git', error: String(e?.message ?? e) }; }
       const added = await wt.worktreeAdd(info.root, { path: entry.path, branch: entry.branch, startPoint: head });
       if (!added.ok) { await rollbackCreating(entry); return { ok: false, reason: 'git', error: added.error }; }
-      await mutate(() => { entry.state = 'ready'; });
+      // 作ったときのベースのブランチの upstream（統合先）。後でベースのブランチが消えても・upstream を付け替えても、取り込み先として見る
+      const remotes = entry.baseBranch ? await wt.remoteRefs(info.root, entry.baseBranch) : null;
+      await io.mkdir(tmpDirOf(entry), { recursive: true }).catch(() => {});
+      await mutate(() => { entry.state = 'ready'; if (remotes?.upstream) entry.upstream = remotes.upstream; });
       log(`worktree created ${id}`);
       return { ok: true, entry: { ...entry } };
     } catch (e) {
@@ -352,6 +427,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       await wt.worktreePrune(entry.root);
       const tip = await wt.branchTip(entry.root, entry.branch);
       if (tip === entry.base && !await wt.branchDelete(entry.root, entry.branch)) await wt.branchDeleteContained(entry.root, entry.branch, tip, tip);
+      await removeTmp(entry);
     }
     await mutate((all) => { delete all[entry.id]; });
     await io.rmdir(path.dirname(entry.path)).catch(() => {});
@@ -380,7 +456,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       if (!sameDir(shared, common)) throw new Error('commondir');
       return dir;
     }
-    const optional = work => work.catch(e => { if (e.code === 'ENOENT') return null; throw e; });
+    const optional = work => work.catch(e => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; });
     const stat = file => optional(io.stat(file, { bigint: true }));
     try {
       const [child, root, reftable] = await Promise.all([gitDir(entry.path), gitDir(entry.root), stat(path.join(common, 'reftable'))]);
@@ -389,8 +465,13 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       const refs = new Set([...heads.map(head => /^ref: (.+)$/.exec(head.trim())?.[1]), entry.baseBranch && `refs/heads/${entry.baseBranch}`].filter(Boolean));
       const refFiles = [...refs];
       if (refFiles.some(ref => !ref.startsWith('refs/heads/') || ref.includes('..') || ref.includes('\\'))) return null;
+      // リモートの取り込み先（<remote>/<ベースのブランチ>・作ったときの upstream）と fetch の印。取り込み先がリモートで進んだら印が外れる
+      const remoteNames = (await optional(io.readdir(path.join(common, 'refs/remotes')))) ?? [];
+      const remoteFiles = [...remoteNames.flatMap(name => [path.join(common, 'refs/remotes', name),
+        ...(entry.baseBranch && !entry.baseBranch.includes('..') ? [path.join(common, 'refs/remotes', name, entry.baseBranch)] : [])]),
+        ...(typeof entry.upstream === 'string' && entry.upstream.startsWith('refs/remotes/') && !entry.upstream.includes('..') ? [path.join(common, entry.upstream)] : [])];
       const files = [...[child, root].map(dir => path.join(dir, 'config.worktree')),
-        ...['packed-refs', 'config', 'shallow', 'info/grafts'].map(file => path.join(common, file))];
+        ...['packed-refs', 'config', 'shallow', 'info/grafts', 'FETCH_HEAD'].map(file => path.join(common, file)), path.join(common, 'refs/remotes'), ...remoteFiles];
       const [tips, fileStats, replacements] = await Promise.all([
         Promise.all(refFiles.map(ref => optional(io.readFile(path.join(common, ref), 'utf8')))),
         Promise.all(files.map(stat)), optional(io.readdir(path.join(common, 'refs/replace'))),
@@ -403,8 +484,11 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       // tip のコミット（ブランチの loose ref か、切り離しの hash）。packed-refs の中なら null（ここでは読まない）
       const tipCommit = (tip?.startsWith('refs/heads/') ? tips[refFiles.indexOf(tip)] : tip)?.trim() ?? null;
       const rootHeadText = heads[1].trim();
+      // リモートを追う ref が 1 つでもあるか（無ければ lean でリモートの cherry・PR の確かめに git を起こさない）。packed-refs は loose が無いときだけ読む
+      const hasRemotes = remoteNames.length > 0
+        || Boolean((await optional(io.readFile(path.join(common, 'packed-refs'), 'utf8')))?.includes(' refs/remotes/'));
       return { key: JSON.stringify([child, root, ...heads, ...tips, ...fileStamps]), tip, commit: tipCommit && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(tipCommit) ? tipCommit : null,
-        rootHead: /^ref: (refs\/heads\/.+)$/.exec(rootHeadText)?.[1] ?? rootHeadText };
+        rootHead: /^ref: (refs\/heads\/.+)$/.exec(rootHeadText)?.[1] ?? rootHeadText, hasRemotes };
     } catch { return null; }
   }
 
@@ -420,6 +504,52 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     const [baseTip, rootHead] = await run([() => entry.baseBranch ? wt.branchTip(entry.root, entry.baseBranch) : null, () => git.headCommit(entry.root)]);
     return [...new Set([baseTip, rootHead].filter(Boolean))];
   }
+  /** lean の cherry で照合するリモートの取り込み先の名前（git を起こさずに決まる分だけ。無い名前は cherry が失敗して「取り込み済みでない」になる） */
+  const remoteTargetRefs = (entry) => [...new Set([typeof entry.upstream === 'string' ? entry.upstream : null,
+    entry.baseBranch ? `refs/remotes/origin/${entry.baseBranch}` : null].filter((ref) => ref && wt.isSafeRev(ref)))];
+
+  /**
+   * リモートの取り込み先（Issue #728）: <どのリモートでも>/<ベースのブランチ>・ベースのブランチの今の upstream・作ったときの upstream のうち、今あるもの。
+   * 人がリモートで取り込んで、手元のベースのブランチを進めていない（pull していない）形を拾う。{ refs, oids }。読めなければ null
+   */
+  async function remoteTargets(entry) {
+    const r = await wt.remoteRefs(entry.root, entry.baseBranch);
+    if (!r) return null;
+    const want = new Set([entry.upstream, r.upstream].filter(Boolean));
+    const branchOf = (ref) => ref.slice('refs/remotes/'.length).split('/').slice(1).join('/');
+    const hits = r.remotes.filter((x) => want.has(x.ref) || (entry.baseBranch && branchOf(x.ref) === entry.baseBranch));
+    return { refs: hits.map((x) => x.ref), oids: [...new Set(hits.map((x) => x.oid))] };
+  }
+
+  /**
+   * tip を厳密に含む（tip より先に進んだ）リモートの統合ブランチ（origin/integrate・origin/develop など）。そこへ取り込まれていれば、コミットはリモートに残る。
+   * 次は数えない: Pleiad の作業ブランチ（<remote>/pleiad/…。ほかの子の作業）・先頭が tip と同じもの（開いたままの PR のブランチ。取り込みではない）
+   */
+  async function integrationContainers(entry, tip) {
+    const inside = await wt.remotesContaining(entry.root, tip);
+    return (inside ?? []).filter((x) => x.oid !== tip && !/^refs\/remotes\/[^/]+\/pleiad\//.test(x.ref)).map((x) => x.oid);
+  }
+
+  /**
+   * squash・rebase で取り込まれた PR の確かめ。答えは台帳（prCheck）に覚える: 取り込み済みは同じ先頭のあいだずっと、取り込まれていないは prRecheckMs のあいだ。
+   * mode: 'cache'（覚えた答えだけ。右パネル）/ 'lookup'（人が頼んだ片付け）/ 関数（自動の片付け。gh を起こす前に呼び、false なら覚えた答えだけ）。
+   * 戻り: 覚えた・確かめた答え（{ tip, merged, number?, at }）か null（分からない = 取り込み済みと見ない）
+   */
+  async function prCheck(entry, tip, mode = 'cache') {
+    if (!HASH_RE.test(String(tip ?? ''))) return null;
+    const cached = entry.prCheck?.tip === tip ? entry.prCheck : null;
+    if (cached?.merged || (cached && now() - cached.at < prRecheckMs) || mode === 'cache') return cached;
+    // リモートの無いリポジトリ（試験の一時のリポジトリ・手元だけのもの）では gh を起こさない（リモートを追う ref が 1 つも無ければ無いと見る）
+    const remotes = await git.readGit(entry.root, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']);
+    if (!remotes.ok || !remotes.stdout.trim()) return cached;
+    if (typeof mode === 'function' && !mode()) return cached;
+    const r = await prLookup({ root: entry.root, tip, entry }).catch(() => null);
+    if (!r) { await writeLog({ ev: 'pr-unknown', id: entry.id, tip }); return cached; }
+    const rec = { tip, merged: r.merged === true, ...(r.number ? { number: r.number } : {}), at: now() };
+    await mutate((all) => { if (all[entry.id]) all[entry.id].prCheck = rec; });
+    entry.prCheck = rec;
+    return rec;
+  }
 
   /**
    * 状態。{ exists, ok, dirty（未コミット・未追跡のファイル数）, ahead（ベースからの新しいコミット）, merged, tip, files（ベースとの差のファイル数。files: true のとき）, at }
@@ -432,7 +562,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    *     （isAncestor を 1 つずつ呼んで一つでも true、と同じ）。0 より大きければ、3 つとも解決できたうえで全部の祖先でない = unmergedVerified。
    *     名前が解決できない（ブランチが消えた・ルートの HEAD が空など）ときは git が失敗するので、これまでどおり 1 つずつ確かめる
    */
-  async function inspect(entry, { files = false, auto = false } = {}) {
+  async function inspect(entry, { files = false, auto = false, pr = 'cache' } = {}) {
     if (!await exists(entry.path)) return { exists: false, ok: true, dirty: 0, ahead: 0, merged: false, tip: null };
     // 自動の片付けでは、主スレッドを止める Git の起動を連続させない。右パネルの点検は並列のまま。
     const run = async (checks) => {
@@ -447,27 +577,40 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     const ahead = await wt.countCommits(entry.root, entry.base, tip);
     if (ahead == null) return { exists: true, ok: false };
     let merged = ahead === 0;
+    let via = merged ? 'base' : null;
+    let containers = [];
     let unmergedVerified = false;
     let patch = null;
+    let prMerged = null;
     let targets = [];
     if (!merged) {
-      const unreached = await wt.countUnreachable(entry.root, tip, mergeSources(entry));
+      // 取り込み先: 手元（ベース・ベースのブランチ・ルートの HEAD）とリモート（<remote>/<ベースのブランチ>・upstream）
+      const remote = await remoteTargets(entry);
+      const unreached = await wt.countUnreachable(entry.root, tip, [...mergeSources(entry), ...(remote?.refs ?? [])]);
       if (unreached != null) {
         merged = unreached === 0;
+        if (merged) { via = 'ancestor'; containers = remote?.oids ?? []; }
       } else {
-        targets = await mergeTargets(entry, run);
+        targets = [...new Set([...await mergeTargets(entry, run), ...(remote?.oids ?? [])])];
         const ancestors = await run(targets.map(target => () => wt.isAncestor(entry.root, tip, target)));
         merged = ancestors.some(r => r === true);
+        if (merged) { via = 'ancestor'; containers = targets.filter((_, i) => ancestors[i] === true); }
+      }
+      if (!merged) {
+        // リモートの統合ブランチ（origin/integrate など）へ取り込まれた
+        const inside = await integrationContainers(entry, tip);
+        if (inside.length) { merged = true; via = 'remote'; containers = inside; }
       }
       if (!merged) {
         // チェリーピック・リベースでコミットが作り直された取り込み。ベースが取り込み先から辿れなくても、
         // ベース以降のすべてのコミットが upstream に同じパッチであれば取り込み済み。`+` が 1 つでもあれば残す
-        if (!targets.length) targets = await mergeTargets(entry, run);
+        if (!targets.length) targets = [...new Set([...await mergeTargets(entry, run), ...(remote?.oids ?? [])])];
         let allRejected = targets.length > 0;
         for (const target of targets) {
           const cherry = await wt.cherryMerged(entry.root, tip, entry.base, target);
           if (cherry?.merged) {
             merged = true;
+            via = 'cherry';
             patch = { tip, base: entry.base, upstream: target, at: now() };
             break;
           }
@@ -475,8 +618,14 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
         }
         if (!merged && allRejected) unmergedVerified = true;
       }
+      if (!merged) {
+        // squash で取り込まれた PR（先頭が今の tip と同じ PR が取り込み済み）。gh が無い・分からないときは取り込み済みと見ない
+        const checked = await prCheck(entry, tip, pr);
+        if (checked?.merged) { merged = true; via = 'pr'; prMerged = checked; }
+      }
     }
-    const out = { exists: true, ok: true, dirty: status.dirty, ahead, merged, tip, branch: status.branch, at: entry.createdAt, ...(patch ? { patch } : {}) };
+    const out = { exists: true, ok: true, dirty: status.dirty, ahead, merged, tip, branch: status.branch, at: entry.createdAt, ...(patch ? { patch } : {}),
+      ...(via ? { via } : {}), ...(containers.length ? { containers } : {}), ...(prMerged ? { prMerged } : {}) };
     // 無視された生成物は status に出ない。消してよい状態のときだけ調べ、temporary/ のメモや検証の出力があるものは消さない
     if (out.dirty === 0 && merged) {
       const ignored = await wt.ignoredFiles(entry.path);
@@ -487,7 +636,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
         out.artifactCount = artifacts.length;
       }
     }
-    if (auto) out.unmergedVerified = unmergedVerified;
+    if (auto) out.unmergedVerified = unmergedVerified && !merged;
     // 未追跡を数えない形に落ちた status（時間切れのあとの --untracked-files=no）。dirty は未追跡を含まないので、消す根拠にしない（classify が unknown にする）
     if (status.degraded) out.degraded = true;
     if (!(out.dirty === 0 && merged)) {
@@ -553,7 +702,15 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     const tip = await wt.branchTip(entry.root, entry.branch);
     let branchLeft = false;
     if (tip) {
-      let ok = (await wt.branchDelete(entry.root, entry.branch)) || (container && await wt.branchDeleteContained(entry.root, entry.branch, tip, container));
+      // container は 1 つか複数（リモートの取り込み先・統合ブランチ）。どれかから辿れれば名前を外す
+      const list = [...new Set((Array.isArray(container) ? container : [container]).filter(Boolean))];
+      let ok = await wt.branchDelete(entry.root, entry.branch);
+      for (const c of list) { if (ok) break; ok = await wt.branchDeleteContained(entry.root, entry.branch, tip, c); }
+      if (!ok && entry.prCheck?.merged && entry.prCheck.tip === tip) {
+        // squash で取り込まれた PR の先頭と、今のブランチの先頭が同じ。先頭が同じときだけ参照を外す（コミットは PR の先頭としてリモートに残る）
+        await writeLog({ ev: 'branch-unref', id: entry.id, branch: entry.branch, tip, pr: entry.prCheck.number ?? null, method: 'pr' });
+        ok = await wt.branchDeleteRef(entry.root, entry.branch, tip);
+      }
       if (!ok && entry.patch?.tip === tip && entry.patch?.base === entry.base && entry.patch?.upstream) {
         // リベース・チェリーピックで取り込まれたブランチは、branch -d も祖先判定も通らない。
         // 台帳に残した cherry の先頭と今の先頭が同じで、今も同じパッチが取り込み先にあるときだけ参照を外す
@@ -568,7 +725,10 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       if (branchLeft) await writeLog({ ev: 'branch-left', id: entry.id, branch: entry.branch, tip, container });
     }
     retained.delete(entry.id);
-    if (!keepEntry) await mutate((all) => { delete all[entry.id]; });
+    if (!keepEntry) {
+      await removeTmp(entry);
+      await mutate((all) => { delete all[entry.id]; });
+    }
     await io.rmdir(path.dirname(entry.path)).catch(() => {});
     log(`worktree removed ${entry.id}`);
     return { action: 'removed', branchLeft };
@@ -578,7 +738,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    * 消す。kind は classify の結果（'empty' | 'merged'）。archive は退避の撮影の結果（退避して消すとき）。
    * 戻り: { action: 'removed' | 'kept' | 'failed', why? }。失敗したら台帳は ready に戻し、フォルダーはそのまま
    */
-  async function removeEntry(entry, { kind, release: releasing = [], archived = null, snapshot }) {
+  async function removeEntry(entry, { kind, release: releasing = [], archived = null, snapshot, containers = [] }) {
     if (!owned(entry)) return { action: 'kept', why: 'unowned' };
     const attempts = [];
     const revert = async (why, error) => {
@@ -609,7 +769,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     };
     const removed = await removeWithRetry(entry, doRemove);
     let container = archived?.commit ?? null;
-    if (!container && kind === 'merged') container = await containerFor(entry);
+    if (!container && kind === 'merged') container = [await containerFor(entry), ...containers];
     if (!container && kind === 'empty') container = entry.base;
     if (removed.ok) return finishRemoval(entry, container);
     // git が中身と登録を消してから落ちた形を拾う: 登録が外れ、直下の .git も無い（git は消しにかかるとき先に .git を消す）なら、
@@ -626,7 +786,31 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    * auto: 自動の片付け（sweep）から。消すのに失敗した後の待ち（REMOVE_BACKOFF_MS）の間は試さない（why: 'backoff'）
    * 戻り: { action: 'removed' | 'kept' | 'failed' | 'skip', kind?, why?, info? }
    */
-  async function settle(id, { release: releasing = [], auto = false, snapshot } = {}) {
+  async function settle(id, opts = {}) {
+    const result = await settleOnce(id, opts);
+    await noteKept(id, result);
+    return result;
+  }
+
+  /**
+   * 残した理由（Issue #728）。kept の why（busy・attached・kept・leftover・unowned・root-missing など）か、点検の結果
+   * （dirty: 未コミット・未追跡のファイル / unmerged: どこにも取り込まれていないコミット / artifacts / unknown）
+   */
+  const keptWhy = (r) => r?.action === 'kept' || r?.action === 'failed' || (r?.action === 'skip' && r.why)
+    ? (r.why ?? (r.kind === 'unmerged' && r.info?.dirty > 0 ? 'dirty' : r.kind) ?? 'unknown') : null;
+
+  /** 残した理由が前の回と変わったときだけ、台帳（keptWhy）と worktrees.log に残す（毎回の片付けで記録を膨らませない） */
+  async function noteKept(id, result) {
+    const why = keptWhy(result);
+    const entry = entries?.[id];
+    if (!why || !entry || entry.keptWhy === why) return;
+    // 点検を省いた残し（前の回と同じ・1 本の rev-list）は未コミットのファイルを見ていない。前に dirty と分かっていれば書き換えない
+    if (result.lean && entry.keptWhy === 'dirty') return;
+    await mutate((all) => { if (all[id]) all[id].keptWhy = why; });
+    await writeLog({ ev: 'kept', id, why, ...(result.action === 'failed' ? { failed: true } : {}) });
+  }
+
+  async function settleOnce(id, { release: releasing = [], auto = false, snapshot, prLookups = auto ? 'cache' : 'lookup' } = {}) {
     await load();
     const entry = entries[id];
     if (!entry || entry.state !== 'ready' || busyIds.has(id)) return { action: 'skip' };
@@ -635,6 +819,8 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     if (auto && !due(entry)) { stats.backoff++; return { action: 'skip', why: 'backoff' }; }
     busyIds.add(id);
     try {
+      // 作った場所（入れ子なら親の worktree）が消えていれば本体から。本体も無ければ触らない
+      if (!await ensureRoot(entry)) return { action: 'kept', why: 'root-missing' };
       // フォルダーだけ残ったもの（登録は外れている）を消し直す
       if (entry.leftover === 'folder') {
         if (entry.kept) return { action: 'kept', why: 'kept' };
@@ -649,37 +835,45 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       if (g) return { action: 'kept', why: g };
       const stamp = auto ? await retainedStamp(entry) : null;
       if (auto && !stamp) stats.noStamp++;
-      // 1. 前の回から参照もファイルも動いていない（未取り込みと確かめた印のまま）→ git を起こさない
-      if (stamp && retained.get(id) === stamp.key) { stats.retainedHit++; return { action: 'kept', kind: 'unmerged' }; }
+      // 1. 前の回から参照もファイルも動いていない（未取り込みと確かめた印のまま）→ git を起こさない。
+      //    PR の取り込みは手元のファイルを動かさないので、印は prRecheckMs で古くして確かめ直す
+      const held = retained.get(id);
+      if (stamp && held?.key === stamp.key && now() - held.at < prRecheckMs) { stats.retainedHit++; return { action: 'kept', kind: 'unmerged', lean: true }; }
       retained.delete(id);
-      // 2. 動いた（取り込み先が進んだ・コミットが増えた）→ 1 本の rev-list で「どの取り込み先からも辿れないコミットがある」と確かめられれば、残す。
+      const hold = (key) => retained.set(id, { key, at: now() });
+      // 2. 動いた（取り込み先が進んだ・コミットが増えた）→ 1 本の rev-list で「どの取り込み先からも・どのリモートからも辿れないコミットがある」と確かめられれば、残す。
       //    残す判断だけに使う（消す・分からないは下の全部の点検へ進む）ので、古い・食い違う結果になっても消すのが遅れるだけで、消し過ぎない。
       //    tip がベースのコミットそのもの（変更なし・未コミットのファイルだけ）なら、辿れないコミットは無いので起こさない
       if (stamp?.tip && stamp.commit !== entry.base) {
-        const unreached = await wt.countUnreachable(entry.root, stamp.tip, mergeSources(entry));
+        const unreached = await wt.countUnreachable(entry.root, stamp.tip, mergeSources(entry), { remotes: true });
         if (unreached != null && unreached > 0) {
           // 祖先ではなくても、チェリーピック・リベースで同じパッチが入っていることがある。
           // lean の残す判定でも cherry を確かめ、同じパッチなら下の全部の点検（削除）へ進める
           let patchMerged = false;
-          for (const target of mergeTargetRefs(entry, stamp.rootHead)) {
+          for (const target of [...mergeTargetRefs(entry, stamp.rootHead), ...(stamp.hasRemotes ? remoteTargetRefs(entry) : [])]) {
             if ((await wt.cherryMerged(entry.root, stamp.tip, entry.base, target))?.merged) { patchMerged = true; break; }
           }
+          if (!patchMerged && prLookups !== 'cache' && stamp.hasRemotes) {
+            // squash で取り込まれた PR（下の全部の点検で、改めて確かめて消す）
+            const hash = stamp.commit ?? (await git.readGit(entry.root, ['rev-parse', '--verify', '-q', stamp.tip])).stdout?.trim();
+            if ((await prCheck(entry, hash, prLookups))?.merged) patchMerged = true;
+          } else if (!patchMerged && stamp.commit && entry.prCheck?.merged && entry.prCheck.tip === stamp.commit) patchMerged = true;
           if (!patchMerged) {
             stats.leanKept++;
-            if (stamp.key === (await retainedStamp(entry))?.key) retained.set(id, stamp.key);
-            return { action: 'kept', kind: 'unmerged' };
+            if (stamp.key === (await retainedStamp(entry))?.key) hold(stamp.key);
+            return { action: 'kept', kind: 'unmerged', lean: true };
           }
         }
       }
       if (auto) stats.inspected++;
-      const info = await inspect(entry, { auto });
+      const info = await inspect(entry, { auto, pr: prLookups });
       const kind = classify(info);
       if (info.patch) await mutate((all) => { if (all[id]) all[id].patch = info.patch; });
       if (kind === 'artifacts') await setState(id, 'ready', { holdReason: 'artifacts', artifactFiles: info.artifacts ?? [] });
       else if (entry.holdReason === 'artifacts') await setState(id, 'ready', { holdReason: undefined, artifactFiles: undefined });
       // コミットが未取り込みなら、未ステージのファイルだけが変わっても削除対象にはならない。
       // 作業ファイルの差分だけで残したものや、判定できなかったものは次も点検する。
-      if (stamp && info.unmergedVerified && stamp.key === (await retainedStamp(entry))?.key) retained.set(id, stamp.key);
+      if (stamp && info.unmergedVerified && stamp.key === (await retainedStamp(entry))?.key) hold(stamp.key);
       if (kind === 'missing') {
         if (!owned(entry)) return { action: 'kept', why: 'unowned' };
         await finishRemoval(entry, await containerFor(entry)).catch(() => {});
@@ -692,7 +886,8 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
         if (list && !list.some((w) => sameDir(w.path, entry.path)) && !await hasGitDir(entry.path)) return cleanupLeftovers(entry, await containerFor(entry));
       }
       if (kind !== 'empty' && kind !== 'merged') return { action: 'kept', kind, info };
-      const result = await removeEntry(entry, { kind, release: releasing, snapshot });
+      if (info.via && info.via !== 'base') await writeLog({ ev: 'merged', id, via: info.via, tip: info.tip, ...(info.prMerged?.number ? { pr: info.prMerged.number } : {}) });
+      const result = await removeEntry(entry, { kind, release: releasing, snapshot, containers: info.containers ?? [] });
       return { ...result, kind };
     } finally { busyIds.delete(id); }
   }
@@ -732,22 +927,33 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    */
   async function reconcile() {
     await load();
-    const report = { rolledBack: [], finished: [], dropped: [], restored: [] };
+    const report = { rolledBack: [], finished: [], dropped: [], restored: [], strays: [], failed: [] };
     for (const entry of Object.values(entries)) {
-      if (!owned(entry)) continue;
-      const rootOk = await exists(entry.root);
-      if (!rootOk) continue;
+      // 1 つの失敗（壊れた台帳の項目・読めないフォルダー）で、ほかの突き合わせを止めない
+      try { await reconcileOne(entry, report); }
+      catch (e) { report.failed.push(entry.id); await writeLog({ ev: 'reconcile-failed', id: entry.id, error: String(e?.message ?? e).slice(0, 300) }); }
+    }
+    try { report.strays = (await discover()).map((s) => s.id); }
+    catch (e) { await writeLog({ ev: 'reconcile-failed', id: null, error: String(e?.message ?? e).slice(0, 300) }); }
+    return report;
+  }
+
+  async function reconcileOne(entry, report) {
+    {
+      if (!owned(entry)) return;
+      // 作った場所（入れ子の親の worktree）が消えていれば本体から git を呼ぶ。本体も無ければ（ドライブが外れている）触らない
+      if (!await ensureRoot(entry)) { await noteKept(entry.id, { action: 'kept', why: 'root-missing' }); return; }
       const list = await wt.worktreeList(entry.root);
-      if (!list) continue;
+      if (!list) return;
       const dir = await exists(entry.path);
       const registered = list.some((w) => sameDir(w.path, entry.path));
-      if (entry.state === 'creating') { await rollbackCreating(entry); report.rolledBack.push(entry.id); continue; }
+      if (entry.state === 'creating') { await rollbackCreating(entry); report.rolledBack.push(entry.id); return; }
       if (entry.state === 'removing') {
         // 片付けの途中で落ちた。rename の確かめで残った一時名を先に戻してから、フォルダーの有無で終わらせるか戻すか決める
         const restored = await restoreProbe(entry);
         if (restored.ok && !await exists(entry.path)) { await finishRemoval(entry, await containerFor(entry)); report.finished.push(entry.id); }
         else { await setState(entry.id, 'ready'); report.restored.push(entry.id); }
-        continue;
+        return;
       }
       if (!dir) {
         await finishRemoval(entry, await containerFor(entry));
@@ -755,10 +961,10 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       } else if (!registered) {
         if (entry.leftover === 'folder') {
           // 前の回でフォルダーだけ残った（自分が付けた印。登録は外れている）→ 消し直す（自動の片付けと同じく、失敗の後の待ちの間は試さない）
-          if (!due(entry)) continue;
+          if (!due(entry)) return;
           const r = await cleanupLeftovers(entry, await containerFor(entry));
           if (r.action === 'removed') report.dropped.push(entry.id);
-          continue;
+          return;
         }
         // フォルダーはあるのに git が知らない（登録だけ外れた）。ブランチと台帳は container で片付けるが、
         // 中身は利用者のものかもしれないので触らない（空なら置き場ごと畳む）。半分消えた残りは settle の側で消しきる
@@ -768,7 +974,100 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
         report.dropped.push(entry.id);
       }
     }
-    return report;
+  }
+
+  // ---------------------------------------------------------------- 台帳の外（Issue #728）
+
+  /** 台帳の項目が指すリポジトリの本体（repoDir）。重複は除く */
+  const knownRepoDirs = () => [...new Map(Object.values(entries ?? {}).filter((e) => typeof e.repoDir === 'string' && e.repoDir)
+    .map((e) => [fold(e.repoDir), slash(e.repoDir)])).values()];
+  const pleiadDirOf = (repoDir) => `${path.dirname(slash(repoDir))}/${path.basename(slash(repoDir))}.pleiad`;
+
+  /**
+   * 置き場（<repo>.pleiad）の中の、台帳に無い Pleiad の形の作業場所（名前が ply-xxxx のフォルダー）を拾い直す。
+   * 台帳の書き込みが落ちた・台帳を作り直した・古い版が作ったものなど。自動では消さない（中身が利用者の作業かもしれない）。
+   * 画面に「台帳の外」として出し、人が片付けを押したときだけ cleanupStray が片付ける。
+   * repoDirs を渡すと、台帳に無いリポジトリ（パネルで開いたもの）の置き場も見る。
+   * 戻り: [{ id, path, repoDir, registered（git worktree list にある）, branch }]
+   */
+  async function discover({ repoDirs = [], only = false } = {}) {
+    await load();
+    const repos = new Map([...(only ? [] : knownRepoDirs()), ...repoDirs.filter(Boolean).map(slash)].map((d) => [fold(d), d]));
+    const found = [];
+    for (const repoDir of repos.values()) {
+      const parent = pleiadDirOf(repoDir);
+      const names = await io.readdir(parent, { withFileTypes: true }).catch(() => null);
+      if (!names) continue;
+      const list = (await exists(repoDir)) ? await wt.worktreeList(repoDir) : null;
+      let loose = 0;
+      for (const d of names) {
+        if (!d.isDirectory() || !WORKTREE_ID_RE.test(d.name)) {
+          // 作業のメモの置き場（<id>.tmp）・消す途中の一時名は、作業場所の一部
+          if (!/^(?:pleiad|ply)-[0-9a-f]{4,12}(?:\.tmp|\.ply-removing|\.pleiad-removing)$/.test(d.name)) loose++;
+          continue;
+        }
+        if (entries[d.name]) continue;
+        const p = `${parent}/${d.name}`;
+        const w = list?.find((x) => sameDir(x.path, p));
+        const stray = { id: d.name, path: p, repoDir, registered: Boolean(w), branch: w?.branch ?? null };
+        if (!strays.has(d.name)) await writeLog({ ev: 'stray', id: d.name, registered: stray.registered });
+        strays.set(d.name, stray);
+        found.push(stray);
+      }
+      // 置き場の直下に子が直に書いたファイル（作業の置き場の外）。数だけ残す（消さない）。パネルを開くたびに書かないよう、数が変わったときだけ
+      if (loose && looseSeen.get(fold(repoDir)) !== loose) await writeLog({ ev: 'stray-files', count: loose });
+      looseSeen.set(fold(repoDir), loose);
+    }
+    for (const [id, s] of [...strays]) if (entries[id] || (repos.has(fold(s.repoDir)) && !found.some((f) => f.id === id))) strays.delete(id);
+    return found.map((s) => ({ ...s }));
+  }
+
+  /**
+   * 人が「片付ける」を押した台帳の外の作業場所。
+   *   - git に登録されていて、ブランチが pleiad/<id> → 台帳に戻し（adopted）、ふつうの片付け（settle）に任せる（未コミット・未取り込みは残る）
+   *   - 登録が無く、直下に .git も無い（git が消しかけて落ちた残り）→ リンクを外してから消す
+   *   - 登録が無く、直下に .git がある → 無傷の作業場所かもしれないので消さない（why: 'unregistered-git'）
+   */
+  async function cleanupStray(id, opts = {}) {
+    await load();
+    if (entries[id]) return settle(id, opts);
+    const stray = strays.get(id);
+    if (!stray || busyIds.has(id)) return { action: 'skip' };
+    if (stray.registered) {
+      if (stray.branch !== `pleiad/${id}`) return { action: 'kept', why: 'unowned' };
+      const root = stray.repoDir;
+      const tip = await wt.branchTip(root, stray.branch);
+      const head = await git.headCommit(root);
+      const base = tip && head ? await wt.mergeBase(root, head, tip) : null;
+      if (!base) return { action: 'kept', why: 'unknown' };
+      const current = await git.readGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
+      const name = current.ok ? current.stdout.trim() : '';
+      const entry = { id, state: 'ready', purpose: 'task', repoDir: slash(stray.repoDir), root, origin: slash(stray.repoDir), sub: '', path: stray.path,
+        branch: stray.branch, base, baseBranch: name && name !== 'HEAD' ? name : null,
+        sessionId: null, parentSessionId: null, taskId: null, createdAt: now() - graceMs - 1, kept: false, adopted: true };
+      if (!owned(entry)) return { action: 'kept', why: 'unowned' };
+      await mutate((all) => { all[id] = entry; });
+      strays.delete(id);
+      await writeLog({ ev: 'adopted', id });
+      return settle(id, opts);
+    }
+    if (await hasGitDir(stray.path)) return { action: 'kept', why: 'unregistered-git' };
+    const shaped = { id, repoDir: stray.repoDir, root: stray.repoDir, path: stray.path, branch: `pleiad/${id}` };
+    if (!owned(shaped)) return { action: 'kept', why: 'unowned' };
+    busyIds.add(id);
+    try {
+      const links = await unlinkAll(stray.path, { io });
+      if (!links.ok) { await writeLog({ ev: 'remove-failed', id, why: 'links', error: links.error }); return { action: 'failed', why: 'links', error: links.error }; }
+      await io.rm(stray.path, { recursive: true, force: true }).catch(() => {});
+      if (await exists(stray.path)) return { action: 'failed', why: 'busy' };
+      await removeTmp(shaped);
+      // ブランチは取り込み済みのときだけ外れる（branch -d）。未取り込みのブランチは残す
+      if (await exists(stray.repoDir) && await wt.branchTip(stray.repoDir, shaped.branch)) await wt.branchDelete(stray.repoDir, shaped.branch).catch(() => false);
+      strays.delete(id);
+      await io.rmdir(path.dirname(stray.path)).catch(() => {});
+      await writeLog({ ev: 'stray-removed', id });
+      return { action: 'removed', kind: 'stray' };
+    } finally { busyIds.delete(id); }
   }
 
   /**
@@ -784,17 +1083,26 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     const before = { ...stats };
     const spawnsBefore = git.gitSpawnCount();
     const startedAt = Date.now();
+    // gh（PR の確かめ）を起こすのは 1 回の片付けで prLookupsPerSweep 本まで
+    let lookupsLeft = prLookupsPerSweep;
+    const allowLookup = () => lookupsLeft-- > 0;
     for (const entry of Object.values(entries)) {
       if (entry.state !== 'ready' || entry.kept || !inScope(entry) || now() - entry.createdAt < graceMs) continue;
       stats.considered++;
-      out.push({ id: entry.id, ...(await settle(entry.id, { release: releaseFor(entry), auto: true, snapshot })) });
+      // 1 つの失敗で、ほかの作業場所の片付けを止めない
+      const r = await settle(entry.id, { release: releaseFor(entry), auto: true, snapshot, prLookups: allowLookup })
+        .catch(async (e) => { await writeLog({ ev: 'settle-failed', id: entry.id, error: String(e?.message ?? e).slice(0, 300) }); return { action: 'failed', why: 'error' }; });
+      out.push({ id: entry.id, ...r });
     }
     stats.sweeps++;
     if (out.length) {
+      // 残した理由の内訳（unmerged・dirty・attached・artifacts など）
+      const why = {};
+      for (const r of out) { const w = keptWhy(r); if (w) why[w] = (why[w] ?? 0) + 1; }
       // git は、この間に起こされた分すべて（ほかの呼び出しを含む）。目安として読む
       const summary = { scope: only ? 'touched' : repoDir ? 'repo' : 'all', ms: Date.now() - startedAt, git: git.gitSpawnCount() - spawnsBefore,
         ...Object.fromEntries(Object.keys(stats).filter(k => k !== 'sweeps').map(k => [k, stats[k] - before[k]])),
-        removed: out.filter(r => r.action === 'removed').length };
+        removed: out.filter(r => r.action === 'removed').length, ...(Object.keys(why).length ? { why } : {}) };
       log(`sweep summary ${JSON.stringify(summary)}`);
       await writeSweepLog(summary);
     }
@@ -814,7 +1122,9 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   }
 
   return {
-    create, inspect, classify, settle, archive, reconcile, sweep, owned,
+    create, inspect, classify, settle, archive, reconcile, sweep, owned, discover, cleanupStray,
+    /** 台帳の外の作業場所（前の discover・reconcile で拾ったもの） */
+    strays: () => [...strays.values()].map((s) => ({ ...s })),
     /** 自動の片付けの累計（省けた・点検した件数。本番では worktree-sweeps.log の 1 回ごとの行でも読める） */
     stats: () => ({ ...stats }),
     async list() { await load(); return Object.values(entries).map((e) => ({ ...e })); },

@@ -201,7 +201,44 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
         reason, canRetry: failed && !busy, retryAt: e.retryAt ?? null, removeFailures: e.removeFailures ?? 0, lastError: e.lastError ?? null,
         artifactFiles: state.artifacts ?? e.artifactFiles ?? [], leftover: e.leftover ?? null };
     }))).filter(Boolean);
+    // 台帳の外の作業場所（Issue #728）。自動では消さず、人が「片付ける」を押したときだけ cleanupStray が片付ける
+    const strays = await worktrees.discover({ repoDirs: [repoDir], only: true }).catch(() => []);
+    for (const s of strays) {
+      if (insideDir(cwd, s.path)) continue;
+      rows.push({ id: s.id, branch: s.branch, path: s.path, origin: s.repoDir, baseBranch: null, purpose: null, kept: false,
+        files: null, fileNames: [], at: null, kind: 'stray', mergeSessionId: null, reason: 'stray', canRetry: false, retryAt: null,
+        removeFailures: 0, lastError: null, artifactFiles: [], leftover: null, registered: s.registered });
+    }
     return rows.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  }
+
+  /** 台帳の外の作業場所を片付ける（人が押したとき）。台帳にあれば、ふつうの片付けと同じく終わった委譲の子の会話を戻してから */
+  async function cleanupStray(id) {
+    const snapshot = await store.getAll();
+    const entry = await worktrees.get(id) ?? worktrees.strays().find((s) => s.id === id);
+    if (!entry) return { action: 'skip' };
+    return worktrees.cleanupStray(id, { release: finishedSessions(entry, snapshot), snapshot });
+  }
+
+  /** 委譲のタスクが終わっている（走っていない・届いていない追加の指示が無い） */
+  const finished = (task) => Boolean(task) && !ACTIVE.has(task.status) && !(task.pendingMessages > 0);
+
+  /**
+   * 片付けで cwd を元の場所へ戻してよい会話（Issue #728）: その作業場所の子のタスクの会話と、cwd（予約を含む）がその中にある、
+   * 終わった委譲の子の会話すべて（同じ作業場所を任せ直した前の子・入れ子の子など）。人の会話（委譲でないもの）は戻さない
+   */
+  function finishedSessions(entry, snapshot) {
+    const ids = new Set();
+    const own = entry.purpose === 'task' && entry.taskId ? getTask(entry.taskId) : null;
+    if (own?.sessionId && finished(own)) ids.add(own.sessionId);
+    for (const [id, s] of Object.entries(snapshot ?? {})) {
+      if (ids.has(id) || !(insideDir(s?.cwd, entry.path) || insideDir(s?.nextSettings?.cwd, entry.path))) continue;
+      const taskId = s?.delegation?.taskId;
+      const task = taskId ? getTask(taskId) : null;
+      // 走っているターン・シェルは busy として別に止める（ここで外しても消さない）
+      if (finished(task)) ids.add(id);
+    }
+    return [...ids];
   }
 
   /**
@@ -228,10 +265,7 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
       snapshot = Object.setPrototypeOf(await store.getAll() ?? {}, null);
       for (const [id, session] of changes) update(id, session);
       changes.clear();
-      return await worktrees.sweep({ root, repoDir, only, snapshot, releaseFor: (entry) => {
-        const task = entry.purpose === 'task' && entry.taskId ? getTask(entry.taskId) : null;
-        return task?.sessionId && !ACTIVE.has(task.status) && !(task.pendingMessages > 0) ? [task.sessionId] : [];
-      } });
+      return await worktrees.sweep({ root, repoDir, only, snapshot, releaseFor: (entry) => finishedSessions(entry, snapshot) });
     } finally { unsubscribe?.(); }
   }
 
@@ -271,5 +305,5 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
     return worktrees.archive(id, { release: entry.purpose === 'task' ? u.attached.map((a) => a.sessionId) : [] });
   }
 
-  return { worktrees, users, release, check, split, writers, decideIsolation, createForTask, taskState, taskDone, leftovers, archive, restore, abandon, sweep, repoOf, repoDirOf };
+  return { worktrees, users, release, check, split, writers, decideIsolation, createForTask, taskState, taskDone, leftovers, archive, restore, abandon, sweep, cleanupStray, repoOf, repoDirOf };
 }

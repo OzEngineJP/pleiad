@@ -325,6 +325,8 @@ const SUITES = [
   './unit/worktree-remove-script.mjs',
   // worktree の片付けの改修: cherry-pick・rebase の取り込み判定・無視された生成物を残す・リンクを外せなければ消さない（一時リポジトリ）
   './unit/worktrees-cleanup.mjs',
+  // worktree の残り（Issue #728）: origin/<base>・upstream・取り込み先のリモートでの取り込みの判定・squash の PR（gh の代わり）・広げた生成物・作業のメモの置き場・台帳の外（人が押したときだけ）・終わった子の会話を全部戻す・本体から・1 つの失敗で止めない・残した理由。未コミット・手元だけのコミット・使用中は残る（一時リポジトリと手元の bare）
+  './unit/worktrees-leftovers.mjs',
   // worktree の自動の片付けが起こす git を減らした分: 束ねた判定が昔の判定（1 つずつ）と同じ・変わっていなければ 0 本（index の書き換えでも外れない）・取り込めば消える・カウンターと記録・only は指した場所だけ（一時リポジトリ）
   './unit/worktree-sweep-lean.mjs',
   // worktree（サーバー越し）: ぶつかりの判定・明示的な作成（予約・取り消し・戻す）・委譲の isolate・完了通知と pleiad_task_status の作業場所の行・取り込み後の片付け・退避と作り直し
@@ -1446,6 +1448,8 @@ const SUITES = [
   './unit/bot-instructions.mjs',
   // ほかのスレッド・DM で進めている自分の作業の一覧（行・作業中は全部・溢れは件数・差分）と todos.list { botId: 'self' }
   './unit/bot-other-threads.mjs',
+  // このスレッド・DM に自分が書いた投稿のリンクの一覧（自分の投稿だけ・差分・組み立て直しの後は直近の数件・住所が無いときは id）
+  './unit/bot-own-posts.mjs',
   // スレッドの bot の ToDo は「bot とスレッド」の持ち物（#462）: 候補の切り替えで会話が変わっても同じ一覧・委譲の反映・別の bot と混ざらない・チャンネル削除・形式 6 → 7 の移行
   './unit/bot-thread-todos.mjs',
   // ルーティンが立てたスレッドの会話も普通のスレッドと同じ: ToDo の持ち主・削除・配り・気がかり・末尾の bot の ToDo・形式 7 → 8 の移行
@@ -1543,6 +1547,10 @@ const SUITES = [
   './unit/channels-thread-context.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs
   './unit/bot-page-model.mjs',
+  // 組織につないでいない PC を使わせない・サイドバーの絞り込みを作る物の初期値に引き継ぐ（承認済み 2026-12-11）
+  './unit/org-host-filter.mjs',
+  // 組織の会話の関所が新しい共有先の確かめを使い回す・中継越しの端末の新しい会話は選んでいる所に作る
+  './unit/org-host-gate.mjs',
   // 作業場所の判定（web/work-place.mjs）: 中か外かのパス比較（Windows・UNC・`..`）・理由・core の pickCwd と web の「各 bot の動く場所」が同じ答え・既定のモードの選び方が core と同じ
   './unit/work-place.mjs',
   // 流れの入力欄の「/」候補（web/channels/feed-skills.mjs）: 宛先の bot（@ か呼べるメンバー）・動く場所ごとの取得と名前でのまとめ・見出しと行頭の顔・印の安定

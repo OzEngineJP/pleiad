@@ -51,8 +51,9 @@ export function restoreConversationAtStartup({
   async function openFallback() {
     const recent = mobile() ? newest() : null;
     if (recent) await select(recent.id, { keepDrawer: true });
-    // ブラウザー版（lazyNew）は、開くだけでは「未送信」の会話をサーバーに作らない。新しい会話の欄を整えるだけで、最初の送信で作る。デスクトップ版は今まで通り作る
-    else await startNew({ keepDrawer: true, lazy: lazyNew() });
+    // ブラウザー版と、デスクトップ版の組織のワークスペース（lazyNew）は、開くだけでは「未送信」の会話をサーバーに作らない。
+    // 新しい会話の欄を整えるだけで、最初の送信で作る。デスクトップ版の個人は今まで通り作る
+    else await startNew({ keepDrawer: true, lazy: await lazyNew() });
   }
 
   return listing.then(async () => {

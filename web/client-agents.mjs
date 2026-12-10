@@ -56,6 +56,7 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
   }
 
   function receiveBackends(list) {
+    const changedPlus = backends.find(b => b.automaticDelegation === false);
     backends = list;
     beforeBrands();
     // ロゴと短い名前（エージェントの記述）。脇の行・入口のチップ・入力欄の区切りがここから引く
@@ -64,6 +65,9 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
     preloadBrandMarks(backends);
     for (const b of backends) { applyToolHints(b.toolHints); applySubagentTools(b.subagentTools); }
     onBackends(backends);
+    if (changedPlus && list.some(b => b.id === changedPlus.id && b.requiresPlusSignIn !== changedPlus.requiresPlusSignIn)) {
+      forgetVocab(changedPlus.id);
+    }
   }
 
   async function loadBackends(early = null) {
@@ -81,8 +85,8 @@ export function createClientAgents({ sessions, currentId, getDefaultBackend, fet
   async function reloadBackends() {
     const list = await fetchBackends().catch(() => null);
     if (!Array.isArray(list) || !list.length) return backends;
-    const ids = rows => rows.map(b => b.id).join('\n');
-    if (ids(list) !== ids(backends)) receiveBackends(list);
+    const signature = rows => JSON.stringify(rows.map(b => [b.id, b.requiresPlusSignIn, b.automaticDelegation]));
+    if (signature(list) !== signature(backends)) receiveBackends(list);
     return backends;
   }
 

@@ -1,5 +1,5 @@
 // sessions.*・settings.*・delegation.* の中身（core/ops/）。サーバーを立てずに、純粋な部分と、偽の依存を渡した invoke で確かめる。
-//   - sessions.list: 絞り込み・新しい順・ページ送り（cursor は更新時刻と id）・壊れた cursor
+//   - sessions.list: 絞り込み・新しい順・ページ送り（cursor は更新時刻と id）・壊れた cursor・自動で走った会話を出さない
 //   - sessions.read: messageId の前後・末尾・上限（件数・1 件の字数・合計）・見つからない発言
 //   - sessions.setTitle / setStatus: AI は sessionId を省けば自分の会話・人間は省けない・見つからない会話
 //   - settings.*: human-only は agent に出ない・値の既定・危険度の riskOf（広げる向きだけ guarded）
@@ -8,6 +8,8 @@ import { registry } from '../../core/ops/index.mjs';
 import { OpError } from '../../core/ops/registry.mjs';
 import { MESSAGE_BODY_MAX, LIST_DEFAULT, LIST_MAX, READ_CHARS_DEFAULT, READ_CHARS_MAX, READ_SIDE_MAX, READ_TOTAL_MAX, decodeCursor, listRowOf, pageSessions, readWindow } from '../../core/ops/sessions.mjs';
 import { settings } from '../../core/ops/settings.mjs';
+import { isAutomatedOrigin } from '../../core/external-origin.mjs';
+import { passesFilters } from '../../core/session-search.mjs';
 import { taskRow } from '../../core/ops/delegation.mjs';
 
 export const name = 'ops-sessions';
@@ -43,6 +45,18 @@ export default async function (t) {
   t.ok('場所はそのフォルダーとその下（区切りと大文字小文字を区別しない）。前方一致で別のフォルダーを拾わない',
     ids(pageSessions(rows, { cwd: 'd:/DEV/pleiad' })) === 'b,c,d,e' && ids(pageSessions(rows, { cwd: 'D:\\dev\\plei' })) === '');
   t.ok('委譲の子を除ける', ids(pageSessions(rows, { includeDelegated: false })) === 'a,b,d,e');
+  // 自動で走った会話（codex exec・claude -p）は画面の一覧と同じ判定（isAutomatedOrigin）で外し、検索の作成元の絞り込みでは今までどおり届く
+  const made = [
+    row('h', { lastModified: 800, origin: { by: 'external', place: 'terminal' } }),
+    row('m', { lastModified: 700, origin: { by: 'automated', place: 'terminal' } }),
+    row('p', { lastModified: 600 }),
+  ];
+  t.ok('自動で走った会話は一覧に出さず、数えない。外で作った会話・Pleiad の会話は出す', ids(pageSessions(made, {})) === 'h,p' && pageSessions(made, {}).total === 2
+    && ids(pageSessions(made, { query: '会話 m' })) === '' && ids(pageSessions(made, { backend: 'claude' })) === 'h,p');
+  t.ok('一覧と画面が同じ判定を使う（自動の印だけが真）', isAutomatedOrigin(made[1].origin) && !isAutomatedOrigin(made[0].origin) && !isAutomatedOrigin(undefined));
+  const searchFilter = { includeDelegated: true, since: null, until: null };
+  t.ok('検索（作成元の絞り込みを含む）からは、自動で走った会話も今までどおり届く', passesFilters(made[1], searchFilter) && passesFilters(made[1], { ...searchFilter, origin: 'external' })
+    && !passesFilters(made[1], { ...searchFilter, origin: 'pleiad' }));
   t.ok('出す欄は決まっていて、アカウント・接続先・下書きなどは出さない', Object.keys(listRowOf(rows[0])).join() === 'id,title,backend,status,cwd,parent,delegated,lastModified,createdAt');
 
   // ---- 一覧: ページ送り

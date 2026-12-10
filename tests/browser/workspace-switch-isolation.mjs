@@ -24,7 +24,7 @@ let server, client, browser;
 try {
   server = await startPlusHost({ dataDir, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_LOCALE: '' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, 'plus') });
-  plus.addWorkspace({ name: 'Acme', role: 'owner' });
+  const acmeWorkspace = plus.addWorkspace({ name: 'Acme', role: 'owner' });
   client = await open(server);
   const invoke = (op, args) => client.cmd('invoke', { op, args });
   await client.cmd('authLogin', { backend: 'fake' });
@@ -103,6 +103,22 @@ try {
 
   await page.waitForURL(/#pleiad\/chats/);
   const personal = await seed('個人', 'personal', ['個人: 設計の見直し', '個人: 請求の確認']);
+  // 組織の会話は、その組織につないだホストでだけ送れる（Plus の台帳の共有先で決まる）。つなぐ前の送信はサーバーが断る
+  await choose('Acme');
+  {
+    const { sessionId } = await client.cmd('newSession', { backend: 'fake', cwd });
+    const refused = await client.runTurn({ sessionId, prompt: 'echo:つなぐ前の送信' }).then(() => null, error => error);
+    assert.match(String(refused?.code ?? refused?.message ?? refused), /HOST_NOT_IN_WORKSPACE|組織のワークスペースにつながっていません/);
+    await client.cmd('deleteUnsentSession', { sessionId }).catch(() => {});
+  }
+  await choose('Personal');
+  let ownHost = null;
+  for (let i = 0; i < 100 && !ownHost; i++) {
+    ownHost = Object.values(server.plus.state.hosts).find(host => host.uid === 'user-1') ?? null;
+    if (!ownHost) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(ownHost, 'この PC が Plus に登録される');
+  ownHost.workspaces = [{ tenantId: acmeWorkspace.tenantId, kind: 'organization', name: 'Acme', shared: true }];
   await choose('Acme');
   const acme = await seed('Acme', 'acme', ['Acme: 設計レビュー', 'Acme: 採用の面談']);
   const personalTop = channelHash(personal.bot.dmChannelId);
@@ -304,6 +320,21 @@ try {
   await phone.addInitScript(() => { window.plyRemote = { onOpenSession(callback) { window.openFixtureNotice = callback; } }; });
   await load(phone, '#pleiad/chats');
   await triggerIs(phone, 'Personal');
+  // 手で切り替える: 開いていた個人の会話は残らず、引き出しも閉じる。通知で開く前に、スマホ幅の手動の経路を確かめる
+  const choosePhone = async name => {
+    if (!await phone.evaluate(() => document.documentElement.classList.contains('side-open'))) await phone.locator('#openSidebar').click();
+    await choose(name, phone);
+    await phone.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
+  };
+  await phone.locator('#openSidebar').click();
+  await phone.locator('#groups .row').filter({ hasText: '個人: 設計の見直し' }).first().click();
+  await phone.locator('#log').getByText('個人: 設計の見直し').first().waitFor();
+  await choosePhone('Acme');
+  await phone.waitForFunction(() => {
+    const text = document.getElementById('log')?.innerText ?? '';
+    return !text.includes('個人: 設計の見直し');
+  });
+  await choosePhone('Personal');
   await phone.waitForFunction(() => typeof window.openFixtureNotice === 'function');
   await phone.evaluate(id => window.openFixtureNotice(id), `channel:${acme.channel.id}:${acme.post.id}:${acme.reply.id}`);
   await triggerIs(phone, 'Acme');

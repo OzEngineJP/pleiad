@@ -126,20 +126,19 @@ export function createChatDelivery(ports) {
     ports.persistDraft(key, { text: '', attached: [], revision: cleared, dirty: true }).catch(() => {});
   }
 
-  function acceptChatMessage(request) {
-    return conversationWrites.accept(request);
+  function acceptChatMessage(request, options) {
+    return conversationWrites.accept(request, options);
   }
 
-  async function acceptMainMessage(request) {
+  async function acceptMainMessage(request, options) {
     // メインの履歴を読み直している間も、子の入力欄は子の表示状態に従う。
     if (request.sessionId === ports.freshSessionId) await ports.creatingSession;
     if (request.sessionId === ports.loadingSession) throw new Error(t('chat.composer.historyNotLoaded'));
     await ports.settleChildHosts?.(request.sessionId);
-    return acceptChatMessage(request);
+    return acceptChatMessage(request, options);
   }
 
-  function captureSendSettings() {
-    const { session, draft, backend, account, endpoint } = ports.composerSelection();
+  function captureSendSettings({ session, draft, backend, account, endpoint } = ports.composerSelection()) {
     // 一覧より先に開いた会話は、ホストに保存済みの設定で送る。
     if (ports.current && !session) return undefined;
     const prefs = (ports.prefs.backends ? ports.prefs.backends[backend] : ports.prefs) ?? {};
@@ -154,8 +153,29 @@ export function createChatDelivery(ports) {
       model: draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model ?? (session ? '' : ports.model ?? prefs.model ?? '')),
       effort: draft?.effort ?? (draft?.reset ? '' : session?.nextSettings?.effort ?? session?.effort ?? (session ? '' : ports.effort ?? prefs.effort ?? '')),
       mode: mode ?? (vocab ? ports.selectedMode(session, backend, vocab.modes, draft) : ''),
-      worktreePending: session ? Boolean(session.worktreePending) : null,
+      worktreePending: Boolean(session?.worktreePending),
     };
+  }
+
+  async function refreshSendSettings(request, read, { retry, cold, waited, createdSession }) {
+    const { sessionId, settings } = request;
+    if (!retry && !cold && !waited && (!settings || settings.backend)) return settings;
+    const backends = await read('backends', {});
+    const available = (id) => Boolean(id && backends.some(backend => backend.id === id));
+    const listedSession = ports.sessions.find(session => session.id === sessionId);
+    if (listedSession && ports.current === sessionId) {
+      const current = captureSendSettings();
+      if (available(current?.backend)) return current;
+    }
+    const row = listedSession ?? createdSession;
+    const next = row?.nextSettings;
+    const backend = next?.backend ?? row?.backend;
+    if (row && available(backend)) {
+      return captureSendSettings({ session: row, backend,
+        account: next?.account ?? row.claudeAccount, endpoint: next?.endpoint ?? row.compatEndpoint });
+    }
+    // 画面に宛先の会話の設定がなければ、ホストに保存された設定で送る。
+    return undefined;
   }
 
   /**
@@ -168,6 +188,8 @@ export function createChatDelivery(ports) {
       if (ports.shellComposer.active) return ports.runShellFromComposer();
       if (ports.shellComposer.blocked) return ports.shellComposer.flash();
       if (ports.composerWait.held) { ports.composerWait.point(); return; }
+      // 組織につないだホストが無い・この会話の PC がつないでいない: 送らず、入力欄の上の案内へ焦点を移す
+      if (ports.placeHold?.()) return;
       const upBlock = ports.uploadBlockReason();
       if (upBlock) { ports.notify(upBlock); ports.flashAttachEntry(); return; }
     }
@@ -191,6 +213,8 @@ export function createChatDelivery(ports) {
     ports.slashSkills.close();
     const revision = ports.draftRevision;
     const settings = pending ? pending.settings : captureSendSettings();
+    const creationHost = !target && ports.hostConnections?.hostConnection(pending?.creationRequest?.hostId ?? ports.mainHostId?.() ?? 'local');
+    const cold = creationHost?.cloud && creationHost.state !== 'ready';
     const input = pending ? null : { text, ordered, at, agentLang: ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang,
       inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
     const compact = !pending && text.trim() === '/compact' && !ordered.length;
@@ -205,11 +229,13 @@ export function createChatDelivery(ports) {
     if (captured && !retry) clearSentDraft(target, undefined, [], revision);
     const acceptStart = performance.now();
     let sessionId = target;
+    let createdSession;
     const resolveSession = async () => {
       let id;
       if (pending?.creationRequest && !ports.creatingSession) {
         const result = await conversationWrites.create(pending.creationRequest);
         id = result.sessionId;
+        createdSession = result.session;
         const creationHost = pending.creationRequest.hostId ?? 'local';
         ports.noteSessionHost?.(id, creationHost);
         const inherited = keepsSourceSession(pending.creationRequest.sourceSessionId, creationHost, ports);
@@ -223,11 +249,11 @@ export function createChatDelivery(ports) {
           ports.dropBlankDraft();
         }
       } else {
-        id = await (ports.creatingSession ?? ports.startNew());
+        id = await (ports.creatingSession ?? ports.startNew({ onCreated: session => { createdSession = session; } }));
       }
-      if (captured?.settings?.worktreePending === null) {
+      if (captured?.settings) {
         // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。
-        const row = ports.sessions.find(s => s.id === id);
+        const row = ports.sessions.find(s => s.id === id) ?? createdSession;
         captured.settings.worktreePending = Boolean(row?.worktreePending && row.cwd === captured.settings.cwd);
       }
       waitInfo.newSessionMs = Math.round(performance.now() - acceptStart);
@@ -243,7 +269,8 @@ export function createChatDelivery(ports) {
     try {
       if (captured) {
         // 受け取りは同期で置かれる。応答を待たずに、会話の中へ「送信中」の吹き出しを出す
-        const sending = conversationWrites.send(captured.messageId, captured, () => chatSender.sendCaptured(key, captured, resolveSession));
+        const sending = conversationWrites.send(captured.messageId, captured, () => chatSender.sendCaptured(key, captured, resolveSession,
+          (request, read, waited) => refreshSendSettings(request, read, { retry, cold, waited, createdSession })));
         ports.paintOutbox();
         const receipt = await sending;
         sessionId = receipt.sessionId;
