@@ -52,6 +52,21 @@ private fun jpeg(size: Int = 64): ByteArray = byteArrayOf(0xff.toByte(), 0xd8.to
 private fun png(size: Int = 64): ByteArray =
     byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) + ByteArray(size - 8)
 private fun b64(b: ByteArray) = Base64.getEncoder().encodeToString(b)
+private fun jwt(uid: String): String {
+    val payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""{"sub":"$uid"}""".toByteArray(Charsets.UTF_8))
+    return "eyJhbGciOiJSUzI1NiJ9.$payload.sig"
+}
+
+private fun memoryStore() = object : PlusSession.SessionStore {
+    var record: SessionRecord? = null
+    override fun load() = record
+    override fun save(r: SessionRecord) { record = r }
+    override fun clear() { record = null }
+}
+
+private fun tokenBundle(uid: String, expiresAtMs: Long = 1_000_000L + 3600_000) =
+    TokenBundle(jwt(uid), "refresh-$uid", expiresAtMs, uid = uid, email = "$uid@example.com",
+        tokenProjectId = "test-project", apiKey = "test-api-key")
 
 class PlusAvatarTest {
     private val api = BytesApi()
@@ -166,6 +181,61 @@ class PlusAvatarTest {
         } catch (e: PlusApiError) {
             assertEquals(404, e.status)
         }
+    }
+
+    @Test fun `a uid-scoped send stops when the signed-in account has changed`() {
+        val store = memoryStore()
+        val session = PlusSession(store, nowMs = { 1_000_000L })
+        session.signIn(tokenBundle("u1"))
+        api.respond = { 200 to """{"avatarVersion":12}""".toByteArray() }
+        val first = session.idTokenForUid(null, "u1")!!
+        PlusApi.sendAuthed(Http.client, api.url, first, TAG, "PUT", "/v1/account/avatar", webp())
+        assertEquals(1, api.hits.size)
+        api.hits.clear()
+
+        session.signIn(tokenBundle("u2"))
+        try {
+            val token = session.idTokenForUid(null, "u1") ?: throw PlusApiError(401, "unauthenticated")
+            PlusApi.sendAuthed(Http.client, api.url, token, TAG, "PUT", "/v1/account/avatar", webp())
+            fail("another account's token should not be sent")
+        } catch (e: PlusApiError) {
+            assertEquals(403, e.status)
+            assertEquals("forbidden", e.code)
+        }
+        assertTrue(api.hits.isEmpty())
+    }
+
+    @Test fun `a uid-scoped send stops when a refresh returns another account`() {
+        val store = memoryStore()
+        val session = PlusSession(store, nowMs = { 1_000_000L })
+        session.signIn(tokenBundle("u1", expiresAtMs = 1_000_000L + 4 * 60_000L))
+        api.respond = { hit ->
+            if (hit.path == "/") 200 to """{"id_token":"${jwt("u2")}","expires_in":3600}""".toByteArray()
+            else 200 to """{"avatarVersion":12}""".toByteArray()
+        }
+        try {
+            val token = session.idTokenForUid(api.url, "u1") ?: throw PlusApiError(401, "unauthenticated")
+            PlusApi.sendAuthed(Http.client, api.url, token, TAG, "PUT", "/v1/account/avatar", webp())
+            fail("a refreshed token for another account should not be sent")
+        } catch (e: PlusApiError) {
+            assertEquals(403, e.status)
+            assertEquals("forbidden", e.code)
+        }
+        assertEquals(listOf("/"), api.hits.map { it.path })
+    }
+
+    @Test fun `a refreshed uid-scoped token for the same account can be sent`() {
+        val store = memoryStore()
+        val session = PlusSession(store, nowMs = { 1_000_000L })
+        session.signIn(tokenBundle("u1", expiresAtMs = 1_000_000L + 4 * 60_000L))
+        api.respond = { hit ->
+            if (hit.path == "/") 200 to """{"id_token":"${jwt("u1")}","expires_in":3600}""".toByteArray()
+            else 200 to """{"avatarVersion":12}""".toByteArray()
+        }
+        val token = session.idTokenForUid(api.url, "u1")!!
+        PlusApi.sendAuthed(Http.client, api.url, token, TAG, "PUT", "/v1/account/avatar", webp())
+        assertEquals(listOf("/", "/v1/account/avatar"), api.hits.map { it.path })
+        assertEquals("Bearer ${jwt("u1")}", api.hits.last().auth)
     }
 
     @Test fun `a change shows at once for the signed-in account only`() {
