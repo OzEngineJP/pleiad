@@ -66,6 +66,17 @@ export default async function (t) {
   const statusNames = async () => (await statusRows()).map((x) => x.status);
   const threadRows = async () => (await invoke('channels.threads', { all: true })).threads ?? [];
   const threadStatus = async (threadId) => (await threadRows()).find((x) => x.threadId === threadId)?.status ?? null;
+  // チャンネルのスレッドの状態（ワークスペースの状態の組の名前）
+  const channelThreadStatus = async ({ channelId, threadId }) => {
+    const row = (await invoke('channels.threads', { channelId, all: true })).threads.find((x) => x.threadId === threadId);
+    return (await invoke('channels.get', { channelId })).threadStatuses?.find((s) => s.id === row?.statusId)?.name ?? null;
+  };
+  // 一時チャットのスレッド（会話と同じ状態のグループを使う。一時チャットは個人のもの）
+  const makeHomeThread = async (name, status) => {
+    const root = await invoke('channels.post', { channelId: 'home', text: `${name} の根`, clientId: `client-${name}` });
+    await invoke('channels.setThreadStatus', { channelId: root.channelId, threadId: root.id, status });
+    return { channelId: root.channelId, threadId: root.id };
+  };
   const controlToken = async (sessionId) => {
     await client.runTurn({ sessionId, cwd: dir, backend: 'fake', mode: 'bypass', prompt: 'control-info' }, { ms: 30_000 });
     const loaded = await client.cmd('loadSession', { sessionId });
@@ -121,12 +132,12 @@ export default async function (t) {
     t.ok('A の会話の AI の一覧は A の器だけ（B・個人の器は出ない）',
       aiNames.includes('共有状態') && aiNames.includes('Aだけ') && !aiNames.includes('Bだけ') && !aiNames.includes('個人だけ'), JSON.stringify(aiList).slice(0, 400));
 
-    // A で改名する。B と個人の会話・スレッド・器・アイコンは残る
+    // A で改名する。B と個人の会話・器・アイコンは残る。チャンネルのスレッドの状態は別の組なので動かない
     const renamed = await invoke('statuses.rename', { from: '共有状態', to: 'Aの状態' });
-    t.ok('A での改名は A の会話とスレッドの 2 件を移す', renamed.moved === 2 && !renamed.failed, JSON.stringify(renamed));
+    t.ok('A での改名は A の会話 1 件だけを移す（チャンネルのスレッドは会話の状態を使わない）', renamed.moved === 1 && !renamed.failed, JSON.stringify(renamed));
     const afterA = await rows();
     t.ok('A の会話は新しい状態', afterA.find((x) => x.id === convA)?.status === 'Aの状態', JSON.stringify({ convA, rows: afterA.map((x) => [x.id, x.status]) }));
-    t.ok('A のスレッドは新しい状態', await threadStatus(threadA.threadId) === 'Aの状態', JSON.stringify({ threadA, rows: await threadRows() }));
+    t.ok('A のチャンネルのスレッドは、スレッドの状態の組の名前のまま', await channelThreadStatus(threadA) === '共有状態', JSON.stringify({ threadA, rows: await threadRows() }));
     const listA = await statusNames();
     const iconA = (await statusRows()).find((x) => x.status === 'Aの状態')?.icon;
     const oldA = (await statusRows()).find((x) => x.status === '共有状態');
@@ -136,7 +147,7 @@ export default async function (t) {
     await restartTo(TEAM_B, 'organization');
     const rowsB = await rows();
     t.ok('B の会話は元の状態のまま', rowsB.find((x) => x.id === convB)?.status === '共有状態' && !rowsB.some((x) => x.id === convA), JSON.stringify(rowsB.map((x) => [x.id, x.status])));
-    t.ok('B のスレッドは元の状態のまま', await threadStatus(threadB.threadId) === '共有状態');
+    t.ok('B のスレッドは元の状態のまま', await channelThreadStatus(threadB) === '共有状態');
     const listB = await statusNames();
     const iconB = (await statusRows()).find((x) => x.status === '共有状態')?.icon;
     t.ok('B の器とアイコンは元の名前に残る', listB.includes('共有状態') && listB.includes('Bだけ') && !listB.includes('Aだけ') && iconB === 'B', JSON.stringify({ listB, iconB }));
@@ -229,17 +240,17 @@ export default async function (t) {
       device.close?.();
     }
 
-    // スレッドの書き換えに失敗したときは、その件数を移した数に入れず、旧名の器と改名の記録を残さないままにする
-    const failing = await makeThread('status-fail', '失敗状態');
+    // スレッドの書き換えに失敗したときは、その件数を移した数に入れず、旧名の器と改名の記録を残さないままにする（一時チャットのスレッドは個人の範囲）
+    await restartTo(PERSONAL, 'personal');
+    const failing = await makeHomeThread('status-fail', '失敗状態');
     await invoke('statuses.setIcon', { status: '失敗状態', icon: '!' });
     await threadStatus(failing.threadId);   // スレッドの索引をサーバー側の cache に載せてから、保存表だけを落とす
     const db = openRaw(dbPath(dir));
     try { db.exec('DROP TABLE channel_threads'); } finally { db.close(); }
     const failed = await invoke('statuses.rename', { from: '失敗状態', to: '移せない' });
     t.ok('スレッドの書き換えに失敗すると failed を返し、移した数に入れない', failed.moved === 0 && failed.failed === 1, JSON.stringify(failed));
-    const statusFile = JSON.parse(await fs.readFile(path.join(dir, 'statuses.workspaces.json'), 'utf8'));
-    t.ok('失敗が残るときは旧名の器（アイコン）を残す', statusFile.workspaces?.[TEAM_A]?.['失敗状態']?.icon === '!' && !statusFile.workspaces?.[TEAM_A]?.['移せない'], JSON.stringify(statusFile).slice(0, 500));
     const personalFile = JSON.parse(await fs.readFile(path.join(dir, 'statuses.json'), 'utf8'));
+    t.ok('失敗が残るときは旧名の器（アイコン）を残す', personalFile['失敗状態']?.icon === '!' && !personalFile['移せない'], JSON.stringify(personalFile).slice(0, 500));
     t.ok('個人の表は古い版が読む平らな statuses.json のまま（組織の定義も version・workspaces も入らない）',
       !Object.hasOwn(personalFile, 'version') && !Object.hasOwn(personalFile, 'workspaces') && personalFile['個人の修復後']?.icon === '個'
       && !Object.hasOwn(personalFile, 'Aだけ') && !Object.hasOwn(personalFile, 'Bだけ'), JSON.stringify(personalFile).slice(0, 500));

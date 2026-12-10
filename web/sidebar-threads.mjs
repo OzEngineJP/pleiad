@@ -1,4 +1,3 @@
-import { ARCHIVE_FOLDER, ROOT_FOLDER } from './channels/thread-folders.mjs';
 import { threadFolderItems } from './sidebar-thread-menu.mjs';
 
 export function threadOfRow(id) {
@@ -23,11 +22,6 @@ export function createSidebarThreads({
       .catch((e) => sideNote(t('session.statusFailed', { error: e.message })));
   }
 
-  function organizeThreads(args) {
-    return channelActions.organizeThreads(args)
-      .catch(e => sideNote(t('channels:side.organizeFailed', { error: e.message })));
-  }
-
   function threadFolderMenu(context, x, y) {
     const opener = document.activeElement;
     const actions = {
@@ -38,34 +32,14 @@ export function createSidebarThreads({
       onToggleArchive: (channel) => channelMenu.toggleArchive(channel)
         .catch(error => sideNote(t('channels:side.archiveFailed', { error: error.message }))),
     };
-    showSidebarMenu(x, y, threadFolderItems(actions, organizeThreads), context.folder?.name ?? context.channel.name);
+    showSidebarMenu(x, y, threadFolderItems(actions), context.channel.name);
   }
 
-  /** 作業フォルダーと ID のコピー・スレッドの所属 */
-  function threadMenu(s, x, y, placement) {
-    const { channelId, threadId } = s.thread;
+  /** 作業フォルダーと ID のコピー（検索の当たりなど、スレッドの会話の行の ⋮） */
+  function threadMenu(s, x, y) {
+    const { threadId } = s.thread;
     const cwd = s.cwd || threadCwd(s);
-    const move = (folderId, beforeId) => organizeThreads({ channelId, threadId, action: 'moveThread', folderId, beforeId });
-    const destinations = placement ? [
-      { id: ROOT_FOLDER, name: t('channels:side.noFolder') },
-      ...placement.folders,
-      { id: ARCHIVE_FOLDER, name: t('channels:side.threadArchive') },
-    ] : [];
     showSidebarMenu(x, y, [
-      ...(placement ? [
-        { label: t('channels:side.moveThread'), sub: () => [
-          ...destinations.map(({ id, name }) => ({
-            label: name, checked: id === placement.folderId,
-            disabled: id === placement.folderId,
-            onClick: () => move(id),
-          })),
-          ...(placement.previousId ? [{ label: t('channels:side.moveUp'), onClick: () => move(placement.folderId, placement.previousId) }] : []),
-          ...(placement.nextId ? [{ label: t('channels:side.moveDown'), onClick: () => move(placement.folderId, placement.afterNextId) }] : []),
-        ] },
-        ...(placement.folderId === ARCHIVE_FOLDER ? [{
-          label: t('channels:side.restoreThread'), onClick: () => organizeThreads({ channelId, threadId, action: 'restoreThread' }),
-        }] : []),
-      ] : []),
       // 作業フォルダー（スレッドの bot の会話の作業場所）と ID のコピー（Chats の会話の行と同じ）
       ...(s.workFolders ? [{
         label: t('sidebar.workFolders', { count: s.workFolders.length }),
@@ -76,5 +50,5 @@ export function createSidebarThreads({
       { label: t("session.menu.copyId"), onClick: () => copy(threadId, t("session.menu.idCopied"), t("session.menu.idCopyFailed")) },
     ], s.title || t('session.untitled'));
   }
-  return { setThreadStatusOf, organizeThreads, threadFolderMenu, threadMenu };
+  return { setThreadStatusOf, threadFolderMenu, threadMenu };
 }

@@ -160,9 +160,16 @@ async page => {
   const reply = await rpc('channels.post', { channelId: ch.id, threadId: firstId, text: 'スレッドの返信' });
   const summary = first.locator('.thread-summary');
   await summary.waitFor();
-  check((await summary.locator('.ts-count').textContent()) === '💬 1 件の返信', 'a reply adds the thread summary row');
+  // 件数の前は 💬 か未読の点（スレッドの目次 channels.threads の unread）
+  const countOf = async (at) => {
+    const head = at.locator('.ts-count');
+    const text = await head.textContent();
+    const lead = (await head.locator('.unread-mark').count()) ? '' : '💬 ';
+    return text.startsWith(lead) ? text.slice(text.search(/\d+ 件の返信$/)) : `unexpected: ${text}`;
+  };
+  check(await countOf(summary) === '1 件の返信', 'a reply adds the thread summary row');
   await deliver({ type: 'channelPost', channelId: ch.id, op: 'add', post: { ...reply, id: 'p_reply2', author: { kind: 'bot', botId: 'b_owl' }, text: '返事', at: Date.now() + 5000 } });
-  check((await summary.locator('.ts-count').textContent()) === '💬 2 件の返信', 'a second reply updates the count');
+  check(await countOf(summary) === '2 件の返信', 'a second reply updates the count');
   await deliver({ type: 'channelThread', channelId: ch.id, threadId: firstId, thread: { channelId: ch.id, threadId: firstId, sessions: { b_owl: 's1' }, state: 'working', live: { b_owl: 'working' }, tokens: { input: 0, output: 0, cached: 0 }, calls: 1, stopped: null, updatedAt: now } });
   check((await summary.locator('.ts-status').textContent()).includes('Owl 作業中') && await summary.locator('.ts-status .run').count() === 1, 'a working thread shows who is working with the arc');
   await deliver({ type: 'channelThread', channelId: ch.id, threadId: firstId, thread: { channelId: ch.id, threadId: firstId, sessions: { b_owl: 's1' }, state: 'waiting', live: { b_owl: 'waiting' }, tokens: { input: 0, output: 0, cached: 0 }, calls: 1, stopped: null, updatedAt: now } });
@@ -271,7 +278,7 @@ async page => {
   await channelRow.locator('.row-more').click();
   const channelMenu = page.getByRole('menu').last();
   const channelMenuText = await channelMenu.textContent();
-  check(channelMenuText.includes('アーカイブ') && channelMenuText.includes('フォルダーを作る'), 'the channel row menu offers archive and folder creation');
+  check(channelMenuText.includes('アーカイブ') && !channelMenuText.includes('フォルダーを作る'), 'the channel row menu offers archive and no folder creation (statuses live in the channel)');
   await channelMenu.getByText('チャンネルの設定', { exact: true }).click();
   const dlg = page.locator('dialog.ch-settings');
   await dlg.waitFor({ state: 'visible' });
@@ -298,7 +305,7 @@ async page => {
   await page.evaluate((id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id } })), ch.id);
   await page.locator('.post .thread-summary').first().waitFor();
   const again = page.locator('.post').first();
-  check((await again.locator('.thread-summary .ts-count').textContent()) === '💬 1 件の返信', 'after a reload the thread summary comes from the saved replies');
+  check(await countOf(again.locator('.thread-summary')) === '1 件の返信', 'after a reload the thread summary comes from the saved replies');
   check((await again.locator('.post-body').textContent()).includes('二行目') && await again.locator('.react-pill').count() === 1, 'after a reload the post and its reactions come back');
 
   // ---- 別の面（bot のページ）へ移って同じチャンネルへ戻っても、見出しは「# 名前」のまま（汎用の「Channels」や空にならない）

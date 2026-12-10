@@ -19,7 +19,9 @@ import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { notify } from '../file-actions.mjs';
+import { threadMenuItems, threadWrites, threadActs } from './thread-menu.mjs';
 import { threadDraftKey } from './ch-attach-model.mjs';
+import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
 import { announce } from '../message-actions.mjs';
@@ -497,6 +499,8 @@ export function createThread(host) {
   // 項目は検索・ブラウザー（使えるとき）・ToDo・通話（使えるとき）。700px 以下は頭の行にこれらの入口が無い
   function paintMore() { setEntry('more', { hidden: false, changed: Boolean(todo?.hasUnseen()) }); }
   paintMore();
+  const paneWrites = threadWrites({ invoke: (op, args) => host.invoke(op, args), channelId: () => S.channelId, t, notify,
+    statusOf: (id) => (id === S.threadId ? S.thread?.statusId ?? '' : '') });
   function openThreadMenu(button) {
     const call = head.entries.querySelector('.vc-call');
     const browser = head.store.getState().browser;
@@ -513,6 +517,15 @@ export function createThread(host) {
       usage: usageRunShown && { label: t('usage.header.title'), hint: percent == null ? null : () => menuMeter(percent), onClick: () => usage.open(button) },
       compact: Boolean(info) && { label: t('compaction.short'), hint: contextMetrics(info).percent == null ? null : () => menuMeter(contextMetrics(info).percent), onClick: () => openContextSheet(button) },
     });
+    // スレッドの状態・アーカイブ・題・作業ディレクトリ・セッション ID（流れの根の投稿の ⋯ と同じ項目。web/channels/thread-menu.mjs）
+    if (S.channel?.kind === 'channel' && S.threadId && Array.isArray(S.channel.threadStatuses)) {
+      const id = S.threadId;
+      const row = { threadId: id, statusId: S.thread?.statusId ?? '', title: threadTitle(), cwd: S.thread?.initialCwd ?? null, sessions: S.thread?.sessions ?? {} };
+      if (row.statusId && row.statusId !== ARCHIVE_STATUS && !S.channel.threadStatuses.some((s) => s.id === row.statusId)) row.statusId = '';
+      const { head: top, tail } = threadMenuItems({ t, row, statuses: S.channel.threadStatuses, writable: !S.channel.archivedAt,
+        act: threadActs(paneWrites, id, { notify, botName: (botId) => S.bots.get(botId)?.name ?? botId }) });
+      items.push({ sep: true }, ...top, { sep: true }, ...tail);
+    }
     const channel = S.channel?.home ? t('channels:side.home') : `# ${S.channel?.name ?? ''}`;
     const r = button.getBoundingClientRect();
     host.showMenu(r.right, r.bottom + 4, items, narrow.matches ? head.menuTitle(channel, () => host.closeMenu?.()) : null, { alignRight: true });

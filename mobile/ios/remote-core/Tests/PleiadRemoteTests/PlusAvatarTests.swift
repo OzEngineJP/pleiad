@@ -1,8 +1,62 @@
 // The profile image on the phone (the iOS port of plus/PlusAvatarTest.kt): the same rules as the desktop's
-// core/plus/avatar.mjs and web/plus-avatar.mjs. Only the pure parts; the HTTP calls are covered on Android.
+// core/plus/avatar.mjs and web/plus-avatar.mjs. Mostly the pure parts; the HTTP calls are covered on
+// Android, except the account check on the token and the size cap on the download (a one-shot loopback server).
 import Foundation
 import XCTest
 @testable import PleiadRemote
+
+private final class OneShotHttpServer {
+    private let listener: TcpListener
+    private let writtenBody = BlockingQueue<Int>()
+
+    init(body: Data, contentType: String = "application/octet-stream") throws {
+        listener = try TcpListener(port: 0)
+        let bytes = Bytes(body)
+        spawn("avatar-test-http") { [listener, writtenBody] in
+            var sent = 0
+            do {
+                let sock = try listener.accept()
+                defer { sock.close() }
+                let reader = SocketReader(sock)
+                guard let req = try HttpHead.read(reader) else {
+                    writtenBody.put(0)
+                    return
+                }
+                // Read the request body (the token refresh POSTs a form) so closing does not reset the connection.
+                if let n = Int(req.headers["content-length"] ?? ""), n > 0 { _ = try reader.readFully(n) }
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n"
+                try sock.write(Bytes(head.utf8))
+                while sent < bytes.count {
+                    let end = min(sent + 8192, bytes.count)
+                    try sock.write(Bytes(bytes[sent..<end]))
+                    sent = end
+                }
+            } catch {}
+            writtenBody.put(sent)
+        }
+    }
+
+    var url: String { "http://127.0.0.1:\(listener.port)" }
+    func written() -> Int? { writtenBody.poll(5_000) }
+    func close() { listener.close() }
+}
+
+private final class AvatarMemStore: PlusSession.SessionStore {
+    var record: SessionRecord?
+    func load() -> SessionRecord? { record }
+    func save(_ r: SessionRecord) { record = r }
+    func clear() { record = nil }
+}
+
+private func jwt(_ uid: String) -> String {
+    let payload = Base64URL.encode(Bytes("{\"sub\":\"\(uid)\"}".utf8))
+    return "eyJhbGciOiJSUzI1NiJ9.\(payload).sig"
+}
+
+private func avatarBundle(_ uid: String, expiresAtMs: Int64 = 1_000_000 + 3_600_000) -> TokenBundle {
+    TokenBundle(idToken: jwt(uid), refreshToken: "refresh-\(uid)", expiresAtMs: expiresAtMs, uid: uid,
+                email: "\(uid)@example.com", tokenProjectId: "test-project", apiKey: "test-api-key")
+}
 
 final class PlusAvatarTests: XCTestCase {
     private func webp(_ size: Int = 64) -> Data { Data("RIFF".utf8) + Data([0, 0, 0, 0]) + Data("WEBP".utf8) + Data(count: size - 12) }
@@ -64,5 +118,46 @@ final class PlusAvatarTests: XCTestCase {
         XCTAssertFalse(PlusAvatar.validUid(""))
         XCTAssertFalse(PlusAvatar.validUid(nil))
         XCTAssertEqual("/v1/avatars/u1?v=5", PlusAvatar.path("u1", 5))
+    }
+
+    func testUidScopedTokenRejectsAnotherSignedInAccount() throws {
+        let store = AvatarMemStore()
+        let session = PlusSession(store: store, nowMs: { 1_000_000 })
+        session.signIn(avatarBundle("u1"))
+        let first = try session.idTokenForUid(nil, uid: "u1")
+        XCTAssertEqual(jwt("u1"), first)
+
+        session.signIn(avatarBundle("u2"))
+        XCTAssertThrowsError(try session.idTokenForUid(nil, uid: "u1")) { error in
+            XCTAssertEqual(403, (error as? PlusApiError)?.status)
+            XCTAssertEqual("forbidden", (error as? PlusApiError)?.code)
+        }
+    }
+
+    func testUidScopedTokenRejectsAnotherAccountAfterRefresh() throws {
+        let body = Data("{\"id_token\":\"\(jwt("u2"))\",\"expires_in\":3600}".utf8)
+        let server = try OneShotHttpServer(body: body, contentType: "application/json")
+        defer { server.close() }
+        let store = AvatarMemStore()
+        let session = PlusSession(store: store, nowMs: { 1_000_000 })
+        session.signIn(avatarBundle("u1", expiresAtMs: 1_000_000 + 4 * 60_000))
+        XCTAssertThrowsError(try session.idTokenForUid(server.url, uid: "u1")) { error in
+            XCTAssertEqual(403, (error as? PlusApiError)?.status)
+            XCTAssertEqual("forbidden", (error as? PlusApiError)?.code)
+        }
+    }
+
+    func testReadingTheImageStopsPastTheLimit() throws {
+        let bodySize = 8 * 1024 * 1024
+        let large = try OneShotHttpServer(body: Data(repeating: 0, count: bodySize))
+        defer { large.close() }
+        XCTAssertThrowsError(try PlusApi.getBytesAuthed(large.url, idToken: "id-1", clientTag: "ios/test", path: "", maxBytes: 4096)) { error in
+            XCTAssertEqual(413, (error as? PlusApiError)?.status)
+        }
+        XCTAssertLessThan(large.written() ?? bodySize, bodySize)
+
+        let small = try OneShotHttpServer(body: jpeg(4096))
+        defer { small.close() }
+        XCTAssertEqual(jpeg(4096), try PlusApi.getBytesAuthed(small.url, idToken: "id-1", clientTag: "ios/test", path: "", maxBytes: 4096))
     }
 }

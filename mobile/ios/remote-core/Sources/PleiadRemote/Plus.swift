@@ -251,6 +251,15 @@ public struct TokenBundle {
     public var apiKey: String
 }
 
+enum PlusIdToken {
+    static func uid(_ token: String) -> String? {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count >= 2, let payload = Base64URL.decode(String(parts[1])),
+              let o = try? JSON.parse(payload), let sub = o["sub"]?.string, !sub.isEmpty else { return nil }
+        return sub
+    }
+}
+
 /// An HTTP error from the api (or the token refresh endpoint); error.code/error.message and parsed body when present.
 public struct PlusApiError: Error, CustomStringConvertible {
     public let status: Int
@@ -268,6 +277,49 @@ public struct PlusApiError: Error, CustomStringConvertible {
 
 /// Blocking JSON HTTP for the Plus api (URLSession + a semaphore; always called off the main thread).
 public enum PlusHttp {
+    private final class LimitedBodyDelegate: NSObject, URLSessionDataDelegate {
+        let maxBytes: Int
+        let done = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var body = Data()
+        private var response: URLResponse?
+        private var error: Error?
+        private var tooLarge = false
+
+        init(maxBytes: Int) { self.maxBytes = maxBytes }
+
+        func result() -> (Data, URLResponse?, Error?, Bool) {
+            lock.lock(); defer { lock.unlock() }
+            return (body, response, error, tooLarge)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            lock.lock()
+            self.response = response
+            if response.expectedContentLength > Int64(maxBytes) { tooLarge = true }
+            let cancel = tooLarge
+            lock.unlock()
+            completionHandler(cancel ? .cancel : .allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            lock.lock()
+            if data.count > maxBytes - body.count { tooLarge = true }
+            else { body.append(data) }
+            let cancel = tooLarge
+            lock.unlock()
+            if cancel { dataTask.cancel() }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            lock.lock()
+            self.error = error
+            lock.unlock()
+            done.signal()
+        }
+    }
+
     /// Returns the parsed body ({ } when empty). Throws PlusApiError on a non-2xx, the URLError otherwise.
     public static func request(_ method: String, _ url: String, headers: [String: String] = [:],
                                json: JSON? = nil, form: String? = nil, timeout: TimeInterval = 30) throws -> JSON {
@@ -301,9 +353,38 @@ public enum PlusHttp {
             req.setValue(contentType ?? "application/octet-stream", forHTTPHeaderField: "Content-Type")
             req.httpBody = body
         }
-        let out = try perform(req, timeout: timeout)
+        let out = try performLimited(req, timeout: timeout, maxBytes: maxBytes)
         if out.count > maxBytes { throw PlusApiError(413, "too_large") }
         return out
+    }
+
+    /// Sends the request and waits, cancelling as soon as the body is past maxBytes. Otherwise as perform.
+    private static func performLimited(_ req: URLRequest, timeout: TimeInterval, maxBytes: Int) throws -> Data {
+        let delegate = LimitedBodyDelegate(maxBytes: maxBytes)
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        let task = session.dataTask(with: req)
+        task.resume()
+        if delegate.done.wait(timeout: .now() + timeout + 5) == .timedOut {
+            task.cancel()
+            session.invalidateAndCancel()
+            throw URLError(.timedOut)
+        }
+        session.finishTasksAndInvalidate()
+        let (body, response, error, tooLarge) = delegate.result()
+        if tooLarge { throw PlusApiError(413, "too_large") }
+        if let error { throw error }
+        let res = response as? HTTPURLResponse
+        let status = res?.statusCode ?? 0
+        guard (200...299).contains(status) else {
+            var code = "", detail = ""
+            let parsed = body.isEmpty ? nil : (try? JSON.parse(Bytes(body)))
+            if let o = parsed, let e = o["error"]?.object {
+                code = e["code"]?.string ?? ""
+                detail = e["message"]?.string ?? ""
+            }
+            throw PlusApiError(status, code, detail, body: parsed)
+        }
+        return body
     }
 
     /// Sends the request and waits; returns the 2xx body. Throws PlusApiError on a non-2xx, the URLError otherwise.
@@ -543,6 +624,13 @@ public final class PlusSession {
         let result = idTokenValue
         lock.unlock()
         return result
+    }
+
+    public func idTokenForUid(_ refreshUrl: String?, uid: String, force: Bool = false) throws -> String? {
+        lock.lock(); defer { lock.unlock() }
+        let token = idToken(refreshUrl, force: force)
+        if let token, (store.load()?.uid != uid || PlusIdToken.uid(token) != uid) { throw PlusApiError(403, "forbidden") }
+        return token
     }
 
     /// Lock held.

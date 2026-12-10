@@ -9,7 +9,7 @@ import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createSidebarThreads, threadOfRow } from '../../web/sidebar-threads.mjs';
-import { ARCHIVE_FOLDER, ROOT_FOLDER } from '../../web/channels/thread-folders.mjs';
+import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
 
 export const name = 'side-thread-status';
@@ -156,12 +156,8 @@ export default async function (t) {
     t.ok('チャットの面: 会話は状態の節の中、チャンネルのスレッドは出さない（bot の面に出す）',
       Boolean(rowOf(sectionOf(root, 'A'), 's1')) && !rowOf(root, threadRow.id));
     side.setFace('channels');
-    const threadEl = rowOf(root, threadRow.id);
-    t.ok('bot の面: スレッドはチャンネルの中', Boolean(threadEl) && rowOf(find(root, n => n.dataset.sideKey === 'chsec:c1'), threadRow.id) === threadEl);
-    t.ok('チャンネルのスレッドはドラッグしない', threadEl.draggable !== true);
-    threadEl.treeMenu(0, 0);
-    t.ok('スレッドのメニューはスレッドの行を受け取る', calls[0]?.[0] === 'context' && calls[0]?.[1] === threadRow.id);
-    calls.length = 0;
+    t.ok('bot の面: チャンネルは 1 行で、スレッドの行は脇に出さない',
+      Boolean(find(root, n => n.dataset.sideKey === 'chsec:c1')) && !rowOf(root, threadRow.id));
     side.setFace('chats');
     const secA = sectionOf(root, 'A'), secB = sectionOf(root, 'B');
     const sessEl = rowOf(root, 's1');
@@ -224,8 +220,8 @@ export default async function (t) {
     const thread = { id: 'thread:c1:t1', title: 'dev', thread: { channelId: 'c1', threadId: 't1' }, status: 'A', lastModified: 1000 };
     side.setFace('channels');
     side.render([], { threads: [thread], runningIds: new Set([thread.id]) });
-    const threadMark = find(rowOf(runningMarkDom.els.get('groups'), thread.id), n => n.classList.contains('one-mark'))?.children[0];
-    t.ok('走っているスレッドの行は衛星ではなく弧', threadMark?.className === 'run', threadMark?.className);
+    const threadMark = find(find(runningMarkDom.els.get('groups'), n => n.dataset.sideKey === 'chsec:c1'), n => n.classList.contains('channel-thread-mark'))?.children[0];
+    t.ok('走っているスレッドを持つチャンネルの行は衛星ではなく弧', threadMark?.getAttribute('class') === 'run', threadMark?.getAttribute('class'));
     side.setFace('chats');
     side.render([{ id: 's-run', title: 'chat', status: 'A', lastModified: 900 }], { statuses: [{ status: 'A' }], threads: [thread], runningIds: new Set(['s-run']) });
     const chatMark = find(rowOf(runningMarkDom.els.get('groups'), 's-run'), n => n.className === 'run' || n.className === 'run sat');
@@ -263,8 +259,8 @@ export default async function (t) {
       if (prefs.filter?.dir || prefs.filter?.backends) {
         t.ok('スレッドの持たない値で絞る間はチャンネルを見せない', !channel && !find(root, n => n.dataset.sideKey === 'chsec:z'));
       } else {
-        t.ok('チャンネルは同じ状態フィルターを守り、スレッドを件数で絞らずに全部出す', !!channel && [1, 2, 3, 4, 5, 6].every(i => !!rowOf(channel, `thread:a:t${i}`)) && (prefs.filter ? !rowOf(channel, 'thread:a:t0') : !!rowOf(channel, 'thread:a:t0')));
-        t.ok('スレッドの行の状態アイコンに名前がある', !!find(channel, n => n.classList.contains('row-status') && n.getAttribute('aria-label') === 'A'));
+        t.ok('チャンネルは 1 行だけで、スレッドの行を脇に出さない', !!channel && [0, 1, 2, 3, 4, 5, 6].every(i => !rowOf(root, `thread:a:t${i}`)));
+        t.ok('中のスレッドの待ちをチャンネルの行の印にまとめる', !!find(channel, n => n.classList.contains('channel-thread-mark') && n.children.length === 1));
       }
       const order = root.children.map(n => n.dataset.sec ?? n.dataset.sideKey);
       t.ok('bot の面: ルーティン・チャンネル・Bots の順', order.join() === (prefs.filter ? 'section:channels,section:bots' : 'routines,section:channels,section:bots'), order.join());
@@ -296,8 +292,6 @@ export default async function (t) {
       const channel = find(root, n => n.dataset.sideKey === 'chsec:a');
       const face = channel && find(channel, n => n.classList.contains('channel-thread-face'));
       t.ok('チャンネルの名前に全文のツールチップ', find(face, n => n.classList.contains('grp-name'))?.getAttribute('title') === 'とても長いチャンネルの名前');
-      const row = channel && rowOf(channel, 'thread:a:t1');
-      t.ok('スレッドの題に全文のツールチップ', find(row, n => n.classList.contains('row-t'))?.getAttribute('title') === 'とても長いスレッドの題');
       // 絞り込みは React の NotionFilter（mountSidebarFilter）。描くたびに渡る kinds・value を覚え、onChange を直に呼ぶ
       const display = () => seen.value.kinds.find((k) => k.id === 'display');
       const shown = () => seen.value.value.some((c) => c.kind === 'display' && c.values.includes('fullNames'));
@@ -329,32 +323,38 @@ export default async function (t) {
 
   const archiveDom = installDom();
   try {
-    const moves = [];
-    const side = createSide({ onOrganizeThreads: action => moves.push(action) });
+    const opened = [];
+    const menus = [];
+    const side = createSide({ onOpenChannel: (...args) => opened.push(args), onThreadFolderMenu: (context) => menus.push(context) });
     const root = archiveDom.els.get('groups');
     const row = { id: 'thread:c1:t1', title: 'dev', thread: { channelId: 'c1', threadId: 't1' } };
-    const archived = { ...row, id: 'thread:c1:t2', thread: { channelId: 'c1', threadId: 't2' } };
-    side.setDirectory({ channels: [{ ...channel, threadFolders: { folders: [], groups: { [ARCHIVE_FOLDER]: ['t2'] } } }] });
+    const other = { ...row, id: 'thread:c1:t2', thread: { channelId: 'c1', threadId: 't2' } };
+    side.setDirectory({ channels: [channel] });
     side.setFace('channels');
-    const watch = { threads: [row, archived], unreadIds: new Set([archived.id]), bgWaiting: new Map([[archived.id, 1]]),
-      runningIds: new Set([row.id, archived.id]), waitingIds: new Set([archived.id]) };
+    const watch = { threads: [row, other], unreadIds: new Set([other.id]), bgWaiting: new Map([[other.id, 1]]),
+      runningIds: new Set([row.id, other.id]), waitingIds: new Set([other.id]) };
     side.render([], watch);
-    const head = () => find(root, n => n.classList.contains('channel-archive-head'));
-    const active = rowOf(root, row.id);
-    head().getBoundingClientRect = () => ({ top: 0, height: 32 });
-    active.ondragstart({ ...dragEvent('dragstart'), target: { closest: () => null } });
-    const over = dragEvent('dragover');
-    head().ondragover(over);
-    t.ok('実行中のスレッドのドラッグをアーカイブが受け付ける', over.dataTransfer.dropEffect === 'move' && head().dataset.threadDrop === 'inside');
-    head().ondrop(dragEvent('drop'));
-    t.ok('アーカイブに落とすとスレッドの移動を送る', moves.length === 1 && moves[0].threadId === 't1' && moves[0].folderId === ARCHIVE_FOLDER);
-    for (const [removed, expected] of [[null, 'wait only'], ['waitingIds', 'run sat'], ['runningIds', 'run sat'], ['bgWaiting', 'unread-mark']]) {
+    const head = () => find(root, n => n.dataset.sideKey === 'chsec:c1')?.children[0];
+    t.ok('チャンネルの行にスレッド・フォルダー・アーカイブの行を置かない',
+      !rowOf(root, row.id) && !rowOf(root, other.id) && !find(root, n => n.classList.contains('channel-archive-head') || n.classList.contains('channel-folder')));
+    // 走っている行が 1 つでも裏を待たないなら弧だけ。全部が裏を待つときに衛星（web/sidebar-marks.mjs）
+    for (const [removed, expected] of [[null, 'wait only'], ['waitingIds', 'run'], ['runningIds', 'run sat'], ['bgWaiting', 'unread-mark']]) {
       if (removed) watch[removed] = undefined;
       side.render([], watch);
       const marks = find(head(), n => n.classList.contains('channel-thread-mark')).children;
-      t.ok(`閉じたアーカイブに最優先の印を 1 つ出す (${expected})`, marks.length === 1 && marks[0].getAttribute('class') === expected);
+      t.ok(`チャンネルの行に最優先の印を 1 つ出す (${expected})`, marks.length === 1 && marks[0].getAttribute('class') === expected, marks.map(m => m.getAttribute('class')).join());
     }
+    head().onclick({ target: { closest: () => null } });
+    t.ok('行のどこを押してもチャンネルを開く', opened.length === 1 && opened[0][0] === 'c1', JSON.stringify(opened));
+    head().oncontextmenu({ preventDefault() {}, clientX: 0, clientY: 0 });
+    t.ok('右クリックでチャンネルの ⋮ を開く', menus.length === 1 && menus[0].channel.id === 'c1');
   } finally { archiveDom.restore(); }
+
+  // ---- チャンネルの ⋮ はチャンネルの設定とアーカイブだけ（フォルダーを作るは無い）
+  {
+    const labels = (channel) => threadFolderItems({ channel }).map(i => i.label);
+    t.ok('チャンネルの ⋮ は設定とアーカイブだけ', JSON.stringify(labels({ id: 'c1', name: 'dev' })) === JSON.stringify(['チャンネルの設定', 'アーカイブ']), JSON.stringify(labels({ id: 'c1', name: 'dev' })));
+  }
 
   // ---- 並びは新しい順だけ。状態が長く動いていない会話も浮かせず、印（◌ と日数）も出さない（docs/design-system.md §4.1「行」）
   const orderDom = installDom();
@@ -575,23 +575,19 @@ export default async function (t) {
       menus.every((m) => body(m).includes('side.statusChoices()') && !/state\.sessions\.map\(\(z\) => z\.status\)/.test(body(m))),
       menus.filter((m) => !body(m).includes('side.statusChoices()')).join());
 
-    // bot のスレッドには移動とコピーの操作を出す。
+    // bot のスレッドの会話の行（検索の当たりなど）にはコピーの操作だけを出す（状態はチャンネルの画面で変える）
     const shown = [];
-    const moves = [];
     const threads = createSidebarThreads({
-      channelActions: { organizeThreads: move => { moves.push(move); return Promise.resolve(); } },
+      channelActions: {},
       getIndex: () => ({ threads: [{ channelId: 'c1', threadId: 't1', sessions: { bot: 's1' } }] }),
       sessions: () => [{ id: 's1', cwd: '/work' }],
       showSidebarMenu: (x, y, items) => shown.push(items),
       copy: () => {},
       t: (key) => key,
     });
-    threads.threadMenu({ id: 'thread:c1:t1', thread: { channelId: 'c1', threadId: 't1' }, title: 'x', status: 'チャンネルのスレッドだけ' }, 0, 0, { folderId: ROOT_FOLDER, folders: [] });
+    threads.threadMenu({ id: 'thread:c1:t1', thread: { channelId: 'c1', threadId: 't1' }, title: 'x', status: 'チャンネルのスレッドだけ' }, 0, 0);
     const labels = shown[0].map(item => item.label);
-    t.ok('bot のスレッドのメニューは移動とコピーだけ',
-      JSON.stringify(labels) === JSON.stringify(['channels:side.moveThread', 'session.menu.copyCwd', 'session.menu.copyId']), JSON.stringify(labels));
-    const archive = shown[0]?.find(i => i.label === 'channels:side.moveThread')?.sub().find(i => i.label === 'channels:side.threadArchive');
-    if (archive && !archive.disabled) archive.onClick();
-    t.ok('スレッドのメニューからアーカイブに移せる', moves[0]?.folderId === ARCHIVE_FOLDER && moves[0].threadId === 't1');
+    t.ok('bot のスレッドのメニューはコピーだけ',
+      JSON.stringify(labels) === JSON.stringify(['session.menu.copyCwd', 'session.menu.copyId']), JSON.stringify(labels));
   }
 }

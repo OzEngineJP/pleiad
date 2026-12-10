@@ -14,7 +14,10 @@ import { botIcon } from './bot-icon.mjs';
 import { t } from '../i18n.mjs';
 import { fillPost, dayText, whenText, authorInfo, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
-import { createThreadComposer as defaultCreateThreadComposer, withReaction } from '../generated/react.mjs';
+import { createThreadComposer as defaultCreateThreadComposer, withReaction, createChannelBoard, createChannelViewSwitch } from '../generated/react.mjs';
+import { boardGroups, moveTarget } from './board-model.mjs';
+import { readChannelView, writeChannelView, layoutOf, nextFold } from './channel-view-prefs.mjs';
+import { colsLayoutIcon, rowsLayoutIcon } from '../icons.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
 import { watchComposerOverlay } from '../composer/overlay.mjs';
 import { draftStore, persistDrafts } from './ch-drafts.mjs';
@@ -32,6 +35,8 @@ import { penGlyph, saveTail } from '../resend-band.mjs';
 import { removePost, watchRemovals, maskPending, shownRows } from './post-removal.mjs';
 import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs';
 import { liveRun, usageArg, runVocab } from './agent-run.mjs';
+import { ARCHIVE_STATUS } from './thread-statuses.mjs';
+import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -46,6 +51,8 @@ export function createFeed(host) {
   const S = {
     id: null, hostId: null, channel: null, posts: [], index: new Map(), summaries: {}, threads: {}, nextBefore: null,
     bots: new Map(), loadingOlder: null, seq: 0, readSent: 0, ready: false,
+    postsRead: false,   // 投稿の本文（channels.read）を読んだか。ボードを見ている間は読まない（カードは rows の要約から）
+    rows: new Map(),   // スレッドの目次（channels.threads の行。本文は持たない）: 未読・添付の数・状態・作業場所。チャンネルだけ
     queue: [],   // 読み込んでいる間に届いた出来事。読み終えてから順に当てる（読んだ写しが古くても取りこぼさない）
   };
   const titleI18n = title.getAttribute('data-i18n');
@@ -102,7 +109,11 @@ export function createFeed(host) {
   const usageChip = composer.work.usageChip;
   if (composer.work.wrap) composer.work.wrap.hidden = true;
   const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: () => composer.syncStripVisible() });
-  root.append(log, jump, composer.el);
+  // ボード（docs/design-system.md「チャンネルのボード」）。投稿の列・入力欄と同じ #chFeed の中に置き、root.dataset.view で入れ替える（CSS）
+  const board = createChannelBoard();
+  const viewSwitch = createChannelViewSwitch();
+  let viewPref = readChannelView();
+  root.append(log, jump, composer.el, board.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   body.append(root);
@@ -112,7 +123,9 @@ export function createFeed(host) {
   const postEls = posts.nodes;
   const activity = el('div');
   const mountActivity = (node) => { if (activity.parentNode !== node) node.append(activity); };
-  const archiveOf = (channel) => (channel?.kind === 'channel' ? channel.threadFolders?.groups?.archive ?? [] : []);
+  // アーカイブしたスレッド（根の投稿の id）。流れには出さない。読み込んだ後のスレッドの知らせ（statusId）で増減する
+  const archived = new Set();
+  const isArchived = (id) => S.channel?.kind === 'channel' && (archived.has(id) || S.threads[id]?.statusId === ARCHIVE_STATUS);
   let archiveRevision = 0;
   let archivePostChanges = null;
   const dmActivity = () => S.channel?.kind === 'dm' && paintActivity(activity, S.threads.null, S.posts, ctx);
@@ -125,6 +138,10 @@ export function createFeed(host) {
     get bots() { return S.bots; },
     summaryOf: (id) => S.summaries[id],
     threadOf: (id) => S.threads[id],
+    // 根の投稿の先見せ（約 3 行で溶かす）と足元の札はチャンネルだけ（DM は流れが会話そのもの）
+    preview: () => S.channel?.kind === 'channel',
+    rowOf: (id) => (S.channel?.kind === 'channel' ? S.rows.get(id) ?? null : null),
+    chipOf: (id) => chipOf(id),
     // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
     sessionTitle: (id) => {
       const title = host.state?.sessions?.find((s) => s.id === id)?.title ?? null;
@@ -136,6 +153,7 @@ export function createFeed(host) {
       quick: (p, emoji) => react(p, emoji, true, false),
       openThread: (p) => openThread(p),
       menu: (p, x, y, anchor) => openMenu(p, x, y, anchor),
+      chip: (p, button) => openChipMenu(p, button),
       // 失敗した返事の［やり直す］: bot の返事が流れに並ぶ DM だけ（チャンネルはスレッドの中。web/channels/retry.mjs）
       canRetry: (p) => S.channel?.kind === 'dm' && Boolean(retrySource(S.posts, p)),
       retry: (p) => retryTurn(p),
@@ -241,7 +259,7 @@ export function createFeed(host) {
     for (const n of top.querySelectorAll('.ch-head-x')) n.remove();
     syncTodo();
     syncUsage();
-    if (!ch) return;
+    if (!ch) { paintView(); return; }
     title.removeAttribute('data-i18n');
     const dmBot = ch.kind === 'dm' ? S.bots.get(ch.botId) : null;
     if (dmBot) {
@@ -258,7 +276,12 @@ export function createFeed(host) {
       title.title = ch.name;
     }
     const x = (node) => { node.classList.add('ch-head-x'); top.append(node); return node; };
+    // ［投稿｜ボード］は題の後、並べ方は右端（メンバーの前）。状態の組を持つチャンネルだけ
+    const boards = boardable();
+    if (boards) x(viewSwitch.view);
     x(el('span', 'ch-purpose', ch.kind === 'dm' ? '' : ch.purpose ?? ''));
+    if (boards) x(viewSwitch.layout);
+    paintView();
     const members = el('span', 'ch-members');
     const who = [t('channels:feed.you'), ...memberBots().map((b) => b.name)];
     members.title = t('channels:feed.members', { names: who.join(t('channels:feed.reactionSep')) });
@@ -332,27 +355,28 @@ export function createFeed(host) {
     const seq = ++S.seq;
     archiveRevision += 1;
     archivePostChanges = null;
+    archived.clear();
     S.loadingOlder = null;
     S.ready = false;
+    S.postsRead = false;
     S.queue = [];
     posts.show({ loading: t('channels:feed.loading') });
     try {
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
-      const page = await host.invoke('channels.read', { channelId: id, limit: PAGE, channelFeed: true });
+      // ボードを見ているなら投稿の本文は読まない。カードは目次（channels.threads）の要約から描き、投稿へ戻したときに読む
+      const board = channel?.kind === 'channel' && Array.isArray(channel.threadStatuses) && viewPref.view === 'board';
+      const page = board ? null : await host.invoke('channels.read', { channelId: id, limit: PAGE, channelFeed: true });
       if (seq !== S.seq) return;
       S.channel = channel;
-      // 消して 6 秒の［元に戻す］を待っている投稿は、読み直しても消えたまま（maskPending）
-      S.posts = maskPending((page.posts ?? []).filter((p) => shown(p, page.summaries)));
-      S.index = new Map(S.posts.map((p) => [p.id, p]));
-      S.summaries = page.summaries ?? {};
-      S.threads = Object.fromEntries((page.threads ?? []).map((th) => [th.threadId, th]));
-      S.nextBefore = page.nextBefore ?? null;
-      S.feedThrough = S.nextBefore;
+      if (page) takeFeed(page);
+      else { S.posts = []; S.index = new Map(); S.summaries = {}; S.threads = {}; S.nextBefore = null; S.feedThrough = null; }
       S.ready = true;
+      S.rows = new Map();
       void composer.nextActions.load();
       paintHead();
       paintAll();
+      void loadRows();
       for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
       composer.syncEdit();   // 直しかけの下書き（その場の編集）を、投稿が並んでから戻す
       toBottom();
@@ -361,6 +385,40 @@ export function createFeed(host) {
       if (seq !== S.seq) return;
       posts.show({ error: { message: t('channels:feed.loadFailed', { error: err?.message ?? String(err) }),
         retryLabel: t('channels:feed.retry'), retry: () => load(id) } });
+    }
+  }
+  /** 読んだ最初の頁を流れに入れる */
+  function takeFeed(page) {
+    // 消して 6 秒の［元に戻す］を待っている投稿は、読み直しても消えたまま（maskPending）
+    S.posts = maskPending((page.posts ?? []).filter((p) => shown(p, page.summaries)));
+    S.index = new Map(S.posts.map((p) => [p.id, p]));
+    S.summaries = page.summaries ?? {};
+    S.threads = Object.fromEntries((page.threads ?? []).map((th) => [th.threadId, th]));
+    S.nextBefore = page.nextBefore ?? null;
+    S.feedThrough = S.nextBefore;
+    S.postsRead = true;
+  }
+  /** ボードを見ている間に開いたチャンネルを、投稿へ戻したときに読む（出来事は読み終えるまで溜めて、後から当てる） */
+  async function readFeed() {
+    if (S.postsRead || !S.ready) return;
+    const seq = S.seq, id = S.id;
+    S.ready = false;
+    posts.show({ loading: t('channels:feed.loading') });
+    try {
+      const page = await host.invoke('channels.read', { channelId: id, limit: PAGE, channelFeed: true });
+      if (seq !== S.seq) return;
+      takeFeed(page);
+      S.ready = true;
+      paintAll();
+      for (const ev of S.queue.splice(0)) events[ev.type]?.(ev);
+      composer.syncEdit();
+      toBottom();
+      markRead();
+    } catch (err) {
+      if (seq !== S.seq) return;
+      S.ready = true;
+      posts.show({ error: { message: t('channels:feed.loadFailed', { error: err?.message ?? String(err) }),
+        retryLabel: t('channels:feed.retry'), retry: () => void readFeed() } });
     }
   }
 
@@ -402,7 +460,8 @@ export function createFeed(host) {
     clearTimeout(readTimer);
     readTimer = setTimeout(() => {
       const channelId = S.id;
-      if (!channelId || !S.ready || !active() || !nearBottom()) return;
+      // ボードを見ているだけでは既読にしない（スレッドの既読は、開いたスレッドの面が付ける）
+      if (!channelId || !S.ready || !S.postsRead || boardOn() || !active() || !nearBottom()) return;
       const at = shownReadPosition(S.posts);
       if (at <= S.readSent) return;
       const seq = S.seq;
@@ -422,8 +481,9 @@ export function createFeed(host) {
       return;
     }
     const viewAtSend = host.currentView?.() ?? null;
-    // 脇を状態で絞っているなら、新しいスレッドにその状態を付ける（web/new-item-defaults.mjs。DM のスレッドには状態の見出しが無い）
-    const { status } = dm ? {} : creationDefaults(host.side?.filter ?? {}, {}, 'thread');
+    // 脇を状態で絞っているなら、新しいスレッドにその状態を付ける（web/new-item-defaults.mjs）。チャットの状態を持つのは一時チャットのスレッドだけ
+    // （チャンネルのスレッドの状態はワークスペースの別の組。DM のスレッドには状態が無い）
+    const { status } = dm || !S.channel?.home ? {} : creationDefaults(host.side?.filter ?? {}, {}, 'thread');
     const made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(typeof status === 'string' && status ? { status } : {}) });
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
@@ -467,6 +527,190 @@ export function createFeed(host) {
 
   function openThread(p) {
     host.openThread?.(p.channelId ?? S.id, p.threadId ?? p.id);
+  }
+
+  // ---------------------------------------------------------------- スレッドの目次・状態（web/channels/thread-menu.mjs）
+  // 目次は本文を読まない（channels.threads の行だけ）。動いたら少し待って 1 回だけ読み直す
+  let rowsSeq = 0;
+  let rowsTimer = null;
+  const rowSig = (r) => (r ? [r.unread, r.files, r.statusId, r.title, r.cwd].join('\n') : '');
+  async function loadRows() {
+    clearTimeout(rowsTimer);
+    if (S.channel?.kind !== 'channel') { S.rows = new Map(); return; }
+    const seq = S.seq, mine = ++rowsSeq;
+    try {
+      const got = await host.invoke('channels.threads', { channelId: S.id, all: true, everyRoot: true });
+      if (seq !== S.seq || mine !== rowsSeq) return;
+      const prev = S.rows;
+      S.rows = new Map((got?.threads ?? []).filter((r) => r.channelId === S.id).map((r) => [r.threadId, r]));
+      for (const [id, r] of S.rows) if (rowSig(prev.get(id)) !== rowSig(r) && postEls.has(id)) repaint(id);
+      paintBoard();
+    } catch { /* 目次が読めなくても投稿は読める。札・未読の点・添付の数を出さないだけ */ }
+  }
+  const reloadRows = () => { clearTimeout(rowsTimer); rowsTimer = setTimeout(() => void loadRows(), 400); };
+
+  const statusSet = () => S.channel?.threadStatuses ?? [];
+  const statusIdOfRoot = (id) => S.rows.get(id)?.statusId ?? S.threads[id]?.statusId ?? '';
+  function chipOf(id) {
+    if (S.channel?.kind !== 'channel') return null;
+    const sid = statusIdOfRoot(id);
+    if (!sid || sid === ARCHIVE_STATUS) return null;
+    const s = statusSet().find((x) => x.id === sid);
+    return s ? { name: s.name, ...(s.icon ? { icon: s.icon } : {}) } : null;
+  }
+  /** 書けるか（読み取り専用・アーカイブ済みのチャンネル・古いホストは押せない） */
+  const organizable = () => S.channel?.kind === 'channel' && !S.channel.archivedAt && Array.isArray(S.channel.threadStatuses);
+  /** 目次と描いた行を先に動かす（知らせ channelThread が後で正す） */
+  function setLocalStatus(threadId, statusId) {
+    const row = S.rows.get(threadId);
+    if (row) row.statusId = statusId;
+    if (S.threads[threadId]) S.threads[threadId] = { ...S.threads[threadId], statusId };
+    if (postEls.has(threadId)) repaint(threadId);
+    paintBoard();
+  }
+  const writes = threadWrites({ invoke: (op, args) => host.invoke(op, args), channelId: () => S.id, t, notify,
+    statusOf: statusIdOfRoot, local: setLocalStatus,
+    statuses: (channel) => { if (S.channel) S.channel.threadStatuses = channel.threadStatuses; } });
+  /** 根の投稿のスレッドの項目（流れの ⋯）。DM・返信・古いホストには置かない */
+  function threadItemsOf(p) {
+    if (S.channel?.kind !== 'channel' || p.threadId || !Array.isArray(S.channel.threadStatuses)) return null;
+    const id = p.id;
+    const row = S.rows.get(id) ?? { threadId: id, statusId: statusIdOfRoot(id), title: S.threads[id]?.title ?? '', sessions: S.threads[id]?.sessions ?? {} };
+    return threadMenuItems({ t, row, statuses: statusSet(), writable: organizable(), act: threadActs(writes, id, {
+      notify, botName: (botId) => S.bots.get(botId)?.name ?? botId, renamed: reloadRows }) });
+  }
+  // ---------------------------------------------------------------- ボード（docs/design-system.md「チャンネルのボード」。web/ui/channels/ChannelBoard.tsx）
+  // 表示（投稿｜ボード）・並べ方（列｜縦）・畳んだ節は、この機械の localStorage に 1 つ（channel-view-prefs.mjs）。開くたびに読み直す
+  const boardable = () => S.channel?.kind === 'channel' && Array.isArray(S.channel.threadStatuses);
+  const boardOn = () => boardable() && viewPref.view === 'board';
+  const layoutNow = () => layoutOf(viewPref, narrow());
+  function paintView() {
+    const on = boardOn();
+    if (on) root.dataset.view = 'board';
+    else delete root.dataset.view;
+    if (boardable()) {
+      viewSwitch.render({ view: viewPref.view, layout: layoutNow(), narrow: narrow(), onView: setView, onLayout: setLayout, onLayoutMenu: layoutMenu });
+    }
+    paintBoard();
+  }
+  /** ボードを描き直す。投稿を見ている間は描かない（目次が動くたびに組み直さない） */
+  function paintBoard() {
+    if (!boardOn()) return;
+    board.render({
+      groups: boardGroups({ rows: S.rows.values(), statuses: statusSet(), channelCwd: S.channel.cwd ?? null }),
+      layout: layoutNow(), narrow: narrow(), selected: S.viewThread ?? null, fold: viewPref.fold, writable: organizable(),
+      when: (at) => whenText(at),
+      onOpen: (threadId) => host.openThread(S.id, threadId),
+      onCardMenu: cardMenu,
+      onGroupMenu: groupMenu,
+      onAdd: addStatusMenu,
+      onMove: (threadId, statusId) => void (statusId === ARCHIVE_STATUS ? writes.archive(threadId) : writes.move(threadId, statusId)),
+      onFold: (name, folded) => {
+        const names = ['', ...statusSet().map((s) => s.name)];
+        const mine = new Set(viewPref.fold.filter((n) => names.includes(n)));
+        if (folded) mine.add(name);
+        else mine.delete(name);
+        viewPref = writeChannelView({ fold: nextFold(viewPref.fold, names, [...mine]) });
+        paintBoard();
+      },
+    }, `${S.hostId ?? 'local'}:${S.id}`);
+  }
+  function setView(view) {
+    viewPref = writeChannelView({ view });
+    paintView();
+    if (view !== 'posts') return;
+    if (!S.postsRead) void readFeed().then(() => { if (!boardOn()) composer.focus(); });
+    else { toBottom(); markRead(); composer.focus(); }
+  }
+  function setLayout(layout) {
+    viewPref = writeChannelView({ layout });
+    paintView();
+  }
+  /** メニューを押したボタンの下に出す（右寄せは ⋮） */
+  function menuUnder(button, items, { alignRight = true, title } = {}) {
+    const r = button.getBoundingClientRect();
+    button.setAttribute('aria-expanded', 'true');
+    host.showChannelMenu({ x: alignRight ? r.right : r.left, y: r.bottom + 4, alignRight }, items, title, button, () => button.setAttribute('aria-expanded', 'false'));
+  }
+  /** 狭い幅の頭の ⋮: 並べ方 */
+  function layoutMenu(button) {
+    const cur = layoutNow();
+    menuUnder(button, [
+      { label: t('channels:board.layout.cols'), icon: colsLayoutIcon, checked: cur === 'cols', onClick: () => setLayout('cols') },
+      { label: t('channels:board.layout.list'), icon: rowsLayoutIcon, checked: cur === 'list', onClick: () => setLayout('list') },
+    ], { title: t('channels:board.layout.label') });
+  }
+  /** カードの ⋮: 流れの根の投稿の ⋯ と同じスレッドの項目 */
+  function cardMenu(threadId, button) {
+    const items = threadItemsOf({ id: threadId, threadId: null });
+    if (!items) return;
+    menuUnder(button, [...items.head, { sep: true }, ...items.tail]);
+  }
+  const failedStatus = (err) => notify(t('channels:feed.statusFailed', { error: err?.message ?? String(err) }));
+  /** 状態の組を書き換え、返ったチャンネルの組で描き直す（知らせ channelsChanged が後で正す） */
+  async function organizeStatus(args) {
+    try {
+      const got = await writes.organize(args);
+      if (Array.isArray(got?.threadStatuses) && S.channel) { S.channel.threadStatuses = got.threadStatuses; repaintAll(); paintBoard(); }
+      return got;
+    } catch (err) { failedStatus(err); return null; }
+  }
+  /** 列（節）の ⋮: アイコン・名前・並べ替え・削除（12 秒の［元に戻す］） */
+  function groupMenu(group, button) {
+    const statuses = statusSet();
+    const list = layoutNow() === 'list';
+    const before = moveTarget(statuses, group.id, -1);
+    const after = moveTarget(statuses, group.id, 1);
+    const n = group.cards.length;
+    menuUnder(button, [
+      { label: t('session.menu.changeIcon'), hint: group.icon ?? '', onClick: () => pickStatusIcon(group, button) },
+      { label: t('session.menu.renameStatus'), sub: () => [
+        { input: { placeholder: t('session.menu.newName'), value: group.name, onCommit: (v) => {
+          const name = String(v ?? '').trim();
+          if (name && name !== group.name) void organizeStatus({ action: 'renameStatus', statusId: group.id, name });
+        } } },
+      ] },
+      { label: list ? t('channels:board.moveUp') : t('channels:board.moveLeft'), disabled: before === undefined,
+        onClick: () => void organizeStatus({ action: 'moveStatus', statusId: group.id, beforeId: before }) },
+      { label: list ? t('channels:board.moveDown') : t('channels:board.moveRight'), disabled: after === undefined,
+        onClick: () => void organizeStatus({ action: 'moveStatus', statusId: group.id, beforeId: after }) },
+      { sep: true },
+      { label: t('session.menu.deleteStatus'), danger: true, hint: n ? t('session.menu.deleteStatusHint', { count: n }) : t('session.menu.empty'),
+        onClick: () => void deleteStatus(group) },
+    ], { title: group.name });
+  }
+  function pickStatusIcon(group, anchor) {
+    openEmojiPicker({ anchor, title: t('session.menu.changeIcon'), current: group.icon ?? '',
+      onPick: (icon) => void organizeStatus({ action: 'setStatusIcon', statusId: group.id, icon }),
+      onReset: () => void organizeStatus({ action: 'setStatusIcon', statusId: group.id, icon: '' }) });
+  }
+  async function deleteStatus(group) {
+    const got = await organizeStatus({ action: 'deleteStatus', statusId: group.id });
+    const removed = got?.changed?.removed;
+    if (!removed) return;
+    for (const th of removed.threads ?? []) if (th.channelId === S.id) setLocalStatus(th.threadId, '');
+    notify(t('channels:board.statusDeleted', { name: group.name }),
+      { label: t('channels:feed.undo'), onClick: () => void organizeStatus({ action: 'restoreStatus', ...removed }).then(reloadRows) }, { ms: UNDO_MS });
+  }
+  /** ＋: 新しい状態を作る（名前の入力の段） */
+  function addStatusMenu(button) {
+    menuUnder(button, [
+      { input: { placeholder: t('session.menu.statusName'), onCommit: (v) => {
+        const name = String(v ?? '').trim();
+        if (name) void organizeStatus({ action: 'createStatus', name });
+      } } },
+    ], { alignRight: false, title: t('channels:board.addStatus') });
+  }
+  window.matchMedia?.('(max-width: 700px)').addEventListener?.('change', () => { if (S.ready && !root.hidden) paintView(); });
+
+  /** 状態の札を押した: 状態の一覧を札の下に出す */
+  function openChipMenu(p, button) {
+    if (!organizable()) return;
+    const id = p.id;
+    const items = statusMenuItems({ t, statuses: statusSet(), current: statusIdOfRoot(id), move: (sid) => void writes.move(id, sid), create: (name) => void writes.create(id, name) });
+    const r = button.getBoundingClientRect();
+    button.setAttribute('aria-expanded', 'true');
+    host.showChannelMenu({ x: r.left, y: r.bottom + 4, alignRight: false }, items, undefined, button, () => button.setAttribute('aria-expanded', 'false'));
   }
 
   // ---------------------------------------------------------------- 編集（その場で本文を直す。承認済み 2026-12-11）
@@ -599,6 +843,7 @@ export function createFeed(host) {
       ...(fix.edit ? { editPost: () => beginEdit(p) } : {}),
       ...(fix.remove ? { remove: () => removePost({ invoke: (op, args) => host.invoke(op, args), channelId: S.id, post: p }) } : {}),
       reply: () => openThread(p),
+      thread: threadItemsOf(p),
       pick: (emoji) => react(p, emoji, true, had(emoji)),
       react: () => {
         const at = node?.querySelector('.post-tool.add') ?? anchor;
@@ -654,7 +899,7 @@ export function createFeed(host) {
   function onPost(ev) {
     const { op, post: p } = ev;
     if (!p) return;
-    if (!p.threadId && archiveOf(S.channel).includes(p.id)) return;
+    if (!p.threadId && isArchived(p.id)) return;
     if (!p.threadId && archivePostChanges) archivePostChanges.set(p.id, ev);
     // 取り下げた返信（スレッドの送り直し）は、要約の行の件数から外す（数え直しは次の読み込み）。
     // 流れに直接並ぶ投稿（DM の bot が黙って終えたターンの「…」・送り直した投稿）は列から外す
@@ -693,7 +938,7 @@ export function createFeed(host) {
     try {
       const page = await host.invoke('channels.read', { channelId: S.id, channelFeed: true, feedThrough: S.feedThrough });
       if (seq !== S.seq || revision !== archiveRevision) return;
-      const hidden = new Set(archiveOf(S.channel));
+      const hidden = { has: (id) => isArchived(id) };
       const stick = nearBottom();
       const before = new Map([...postEls].map(([id, node]) => [id, node.getBoundingClientRect().top]));
       const logTop = log.getBoundingClientRect().top;
@@ -743,11 +988,11 @@ export function createFeed(host) {
     if (ev.removed === S.id) { S.seq += 1; S.id = null; S.hostId = null; S.channel = null; root.hidden = true; composer.setDraftKey(null); clearHead(); if (emptyNote) emptyNote.hidden = false; return; }
     if (ev.channel?.id !== S.id) return;
     if (!S.ready) { S.queue.push(ev); return; }
-    const was = new Set(archiveOf(S.channel));
+    const statusesBefore = JSON.stringify(S.channel?.threadStatuses ?? null);
     S.channel = ev.channel;
     paintHead();
-    const archive = archiveOf(S.channel);
-    if (archive.length !== was.size || archive.some((id) => !was.has(id))) refreshArchive();
+    // 状態の名前・印が変わった・消えた: 札を描き直し、目次も読み直す（消した状態のスレッドは状態なしへ）
+    if (JSON.stringify(ev.channel.threadStatuses ?? null) !== statusesBefore) { repaintAll(); reloadRows(); }
   }
 
   const events = {
@@ -756,9 +1001,12 @@ export function createFeed(host) {
     channelPost: (ev) => {
       if (!isHere(ev.channelId)) return;
       if (!S.ready) { S.queue.push(ev); return; }
+      // 投稿を読んでいない（ボードで開いた）間は流れに足さない。目次だけ読み直し、投稿へ戻したときに読む
+      if (!S.postsRead) { if (S.channel?.kind === 'channel') reloadRows(); return; }
       onPost(ev);
       if (S.posts.length) dmActivity();
       else paintAll();
+      if (S.channel?.kind === 'channel') reloadRows();
     },
     channelReaction: (ev) => {
       if (!isHere(ev.channelId)) return;
@@ -769,7 +1017,13 @@ export function createFeed(host) {
     channelThread: (ev) => {
       if (!isHere(ev.channelId) || !ev.thread) return;
       if (!S.ready) { S.queue.push(ev); return; }
+      const wasArchived = isArchived(ev.threadId);
       S.threads[ev.threadId] = ev.thread;
+      if (ev.threadId != null && S.channel?.kind === 'channel') reloadRows();
+      if (ev.thread.statusId === ARCHIVE_STATUS) archived.add(ev.threadId);
+      else archived.delete(ev.threadId);
+      // アーカイブへ移した・戻した: 流れから外す・流れへ戻す
+      if (ev.threadId != null && wasArchived !== isArchived(ev.threadId) && S.postsRead) void refreshArchive();
       if (ev.threadId == null) {
         const stick = nearBottom();
         if (S.posts.length) dmActivity();
@@ -782,7 +1036,8 @@ export function createFeed(host) {
     // 会話の行（エージェント・モデル・次のターンの予約）が動いた: DM の使用量の札を読み直す。行の更新はこの後なので 1 拍置く
     sessionsChanged: () => queueMicrotask(() => { if (S.ready && !root.hidden) syncUsage(); }),
     nextSettings: () => queueMicrotask(() => { if (S.ready && !root.hidden) syncUsage(); }),
-    channelRead: () => {},
+    // スレッドを読んだ: 要約の行の未読の点を消す（目次を読み直す）
+    channelRead: (ev) => { if (isHere(ev.channelId) && S.ready && S.channel?.kind === 'channel') reloadRows(); },
     channelsChanged: (ev) => onChannelsChanged(ev),
     botsChanged: (ev) => {
       if (ev.removed) S.bots.delete(ev.removed);
@@ -815,7 +1070,7 @@ export function createFeed(host) {
 
   return {
     revealPost,
-    isArchivedThread: (id) => archiveOf(S.channel).includes(id),
+    isArchivedThread: (id) => isArchived(id),
     panelSession,
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#chFeed')) return null;
@@ -823,7 +1078,7 @@ export function createFeed(host) {
     },
     foregroundChanged() { if (active()) markRead(); },
     completionScope() {
-      return S.ready && S.id && active() && nearBottom() ? { channelId: S.id, shownAt: shownReadPosition(S.posts) } : null;
+      return S.ready && S.postsRead && !boardOn() && S.id && active() && nearBottom() ? { channelId: S.id, shownAt: shownReadPosition(S.posts) } : null;
     },
     show(view) {
       if (view?.kind !== 'channel' || !view.id) { this.hide(); return; }
@@ -832,14 +1087,16 @@ export function createFeed(host) {
       S.id = view.id;
       S.hostId = hostId;
       S.viewThread = view.threadId ?? null;
+      viewPref = readChannelView();   // ほかの窓で替えた表示は、次にチャンネルを開いたときに当てる
       composer.setDraftKey(feedDraftKey(view.id));   // 書きかけはチャンネルごと（別のチャンネルへ移っても残り、戻ると出る）
       root.hidden = false;
       if (emptyNote) emptyNote.hidden = true;
-      if (!same) { S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.readSent = 0; paintHead(); }
+      if (!same) { S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.rows = new Map(); S.readSent = 0; paintHead(); }
       else paintHead();   // 別の面（bot のページなど）へ移ると hide() が見出しを戻すので、同じチャンネルへ戻ったときも描き直す
-      const done = same ? Promise.resolve().then(() => { toBottom(); markRead(); void composer.nextActions.load(); }) : load(view.id);
+      // ほかの窓でボードから投稿へ替えていたら、読んでいない投稿をここで読む
+      const done = same ? Promise.resolve().then(() => { if (!boardOn() && !S.postsRead) return readFeed(); toBottom(); markRead(); void composer.nextActions.load(); }) : load(view.id);
       return done.then(() => {
-        if (S.id === view.id && !root.hidden && !view.threadId) composer.focus();
+        if (S.id === view.id && !root.hidden && !view.threadId && !boardOn()) composer.focus();
       });
     },
     hide() {

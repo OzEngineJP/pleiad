@@ -7049,7 +7049,8 @@ async function renameStatusGroup(args, actor, workspaceId = null) {
   // 件数で切らない（500 件より古い会話の状態も外す・移す）。sidecar の行は sessionList が全部足し、tag の側は everyTag で全部読む
   const hit = (await sessionList({ limit: 500, track: false, everyTag: true, workspaceId })).filter((x) => (x.status ?? "") === from);
   const channels = botHost?.opsDeps().channels;
-  const threadRows = (await channels?.threads.list().catch(() => [])) ?? [];
+  // 一時チャットのスレッドだけ（チャンネルのスレッドの状態はワークスペースの別の組で、会話の状態とは混ぜない）
+  const threadRows = (await (channels?.threads.withChatStatus ?? channels?.threads.list)?.().catch(() => [])) ?? [];
   const threadWorkspace = new Map();
   const workspaceOfChannel = async (channelId) => {
     if (!threadWorkspace.has(channelId)) {
@@ -7399,7 +7400,7 @@ const opsStatusesFor = (workspaceId = null) => ({
   list: async () => {
     await startSessionView();
     const channels = botHost?.opsDeps().channels;
-    const rows = (await channels?.threads.list().catch(() => [])) ?? [];
+    const rows = (await (channels?.threads.withChatStatus ?? channels?.threads.list)?.().catch(() => [])) ?? [];
     const cache = new Map();
     const extra = [];
     for (const th of rows) {

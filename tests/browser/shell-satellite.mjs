@@ -82,20 +82,13 @@ try {
   capture('chat-face');
 
   ab('open', `http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/channels/channel/${encodeURIComponent(channel.id)}`);
-  const threadKey = `${channel.id}:${post.id}`;
-  await wait(() => evaluate(key => !!document.querySelector(`[data-thread="${key}"]`), threadKey), 'thread row');
-  await wait(() => evaluate(key => !!document.querySelector(`[data-thread="${key}"] .one-mark .run.sat`), threadKey), 'thread row satellite');
-  assert.equal(evaluate(key => !!document.querySelector(`[data-thread="${key}"] .one-mark .run:not(.sat)`), threadKey), false);
   // Bots の bot の行（DM）にも、チャットの行と同じ衛星が出る。弧や未読の丸では出ない
   await wait(() => evaluate(id => !!document.querySelector(`[data-key="b:${id}"] .run.sat`), bot.id), 'bot row satellite');
   assert.equal(evaluate(id => !!document.querySelector(`[data-key="b:${id}"] .run:not(.sat), [data-key="b:${id}"] .unread-mark`), bot.id), false);
   capture('bot-face');
-  // チャンネルを畳むと、その見出しに衛星が出る
-  ab('click', `[data-key="c:${channel.id}"] .chsec-chev`);
-  await wait(() => evaluate(key => !document.querySelector(`[data-thread="${key}"]`), threadKey), 'channel folded');
-  await wait(() => evaluate(id => !!document.querySelector(`[data-key="c:${id}"] .run.sat`), channel.id), 'channel heading satellite');
-  capture('bot-face-folded');
-  console.log('PASS: pleiad_shell の裏のジョブだけが残る会話に、チャットの行・スレッドの行・畳んだチャンネルの見出し・Bots の bot の行（DM）に衛星が出る');
+  // スレッドの行は脇に出さず、チャンネルの行に衛星をまとめる
+  await wait(() => evaluate(id => !!document.querySelector(`[data-key="c:${id}"] .run.sat`), channel.id), 'channel row satellite');
+  console.log('PASS: pleiad_shell の裏のジョブだけが残る会話に、チャットの行・チャンネルの行・Bots の bot の行（DM）に衛星が出る');
 
 } finally {
   // 失敗しても裏のジョブ（作業場所を掴む node）を止めてから消す。消せなくても元のエラーを隠さない

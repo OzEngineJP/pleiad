@@ -391,8 +391,7 @@ export function mountSessionSidebar(ports) {
     }),
     onSetIcon: (status, icon) => sidebarActions.setIcon(status, icon)
       .catch((e) => sideNote(t("session.menu.iconFailed", { error: e.message }))),
-    onContext: (s, x, y, placement) => (s.thread ? threadMenu(s, x, y, placement) : ports.rowMenu(s, x, y)),
-    onOrganizeThreads: (...args) => threads.organizeThreads(...args),
+    onContext: (s, x, y) => (s.thread ? threadMenu(s, x, y) : ports.rowMenu(s, x, y)),
     onThreadFolderMenu: (...args) => threads.threadFolderMenu(...args),
     onGroupContext: (st, x, y) => ports.groupMenu(st, x, y),
     onFamilyContext: (...args) => ports.menus.familyMenu(...args),

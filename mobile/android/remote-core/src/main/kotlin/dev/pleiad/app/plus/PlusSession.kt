@@ -5,6 +5,7 @@ package dev.pleiad.app.plus
 
 import dev.pleiad.app.remote.Http
 import java.io.IOException
+import java.util.Base64
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -79,6 +80,17 @@ data class TokenBundle(
     val tokenProjectId: String,
     val apiKey: String,
 )
+
+internal object PlusIdToken {
+    fun uid(token: String): String? {
+        val payload = token.split('.').takeIf { it.size >= 2 }?.get(1) ?: return null
+        return try {
+            JSONObject(String(Base64.getUrlDecoder().decode(payload), Charsets.UTF_8)).optString("sub").ifEmpty { null }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
 
 /** An HTTP error from the api (or the token refresh endpoint); `error.message`/`error.code` and parsed body when present. */
 class PlusApiError(val status: Int, val code: String, val detail: String = "", val body: JSONObject? = null) : Exception("http $status $code")
@@ -333,6 +345,13 @@ class PlusSession(
         val url = refreshUrl ?: return t
         refreshOnce(url, s)
         return idToken
+    }
+
+    @Synchronized
+    fun idTokenForUid(refreshUrl: String?, uid: String, force: Boolean = false): String? {
+        val token = idToken(refreshUrl, force)
+        if (token != null && (store.load()?.uid != uid || PlusIdToken.uid(token) != uid)) throw PlusApiError(403, "forbidden")
+        return token
     }
 
     private fun refreshOnce(refreshUrl: String, cur: SessionRecord) {

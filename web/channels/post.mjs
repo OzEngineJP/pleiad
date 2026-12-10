@@ -6,9 +6,10 @@ import { el, svgEl } from '../dom.mjs';
 import { fmt, t } from '../i18n.mjs';
 import { runMark } from '../arc.mjs';
 import { durationText } from '../chrome-control.mjs';
-import { backendLogo } from '../side.mjs';
+import { backendLogo, unreadMark } from '../side.mjs';
 import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
-import { renderReactions, addReactionButton } from '../generated/react.mjs';
+import { renderReactions, addReactionButton, threadFoot } from '../generated/react.mjs';
+import { clampPreview } from './preview-clamp.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
@@ -271,38 +272,36 @@ export function liveNamesText(names) {
   return t('channels:feed.liveMore', { first: names[0], count: names.length - 1 });
 }
 
+/**
+ * 根の投稿の足元（web/ui/channels/ThreadFoot.tsx）: 返信の要約（未読の点・状態の字・添付の数）と状態の札。
+ * 要約は返信のあるときだけ、札はスレッドに状態（状態なし・アーカイブ以外）があるときだけ。どちらも無ければ null
+ */
 export function renderSummary(post, ctx) {
+  if (post.threadId) return null;
   const s = ctx.summaryOf?.(post.id);
-  if (!s?.count || post.threadId) return null;
   const th = ctx.threadOf?.(post.id);
-  const b = el('button', 'thread-summary');
-  b.type = 'button';
-  b.setAttribute('aria-label', t('channels:feed.openThread', { count: s.count }));
-  b.append(el('span', 'ts-count', `💬 ${t('channels:feed.replies', { count: s.count })}`));
+  const row = ctx.rowOf?.(post.id) ?? null;
+  const chip = ctx.chipOf?.(post.id) ?? null;
+  const count = s?.count ?? 0;
   // 動いている bot は ThreadState.live から選ぶ（返信した最後の bot や最初の会話の bot ではない。いま動いているのは別の bot のことがある）
   const live = liveBotIds(th).map((id) => ctx.bots.get(id)).filter(Boolean);
   const names = liveNamesText(live.map((b) => b.name));
-  const status = el('span', 'ts-status');
+  let status = null;
   if (th?.state === 'working') {
-    status.classList.add('working');
-    status.append('· ');
-    if (live.length) {
-      for (const bot of live.slice(0, 2)) status.append(botIcon(bot, 'ts-bot-icon'));
-      status.append(` ${names}`);
-    } else status.append(th?.agentName ?? t('channels:feed.unknownBot'));
-    status.append(` ${t('channels:feed.threadWorking')}`, runMark(t('channels:feed.state.working')));
+    status = { kind: 'working', faces: live.slice(0, 2).map((bot) => botIcon(bot, 'ts-bot-icon')),
+      names: live.length ? names : th?.agentName ?? t('channels:feed.unknownBot'), mark: runMark(t('channels:feed.state.working')) };
   } else if (th?.state === 'waiting') {
-    status.classList.add('waiting');
-    status.append('· ', el('span', 'ts-mark', '◆'), ` ${t('channels:feed.threadWaiting', { name: names || th?.agentName || t('channels:feed.unknownBot') })}`);
+    status = { kind: 'waiting', name: names || th?.agentName || t('channels:feed.unknownBot') };
   } else if (th?.state === 'failed') {
-    status.classList.add('failed');
-    status.append('· ', el('span', 'ts-mark', '✕'), ` ${t('channels:feed.state.failed')}`);
-  } else if (s.lastAt) {
-    status.append(`· ${t('channels:feed.lastReply', { when: whenText(s.lastAt) })}`);
+    status = { kind: 'failed' };
+  } else if (s?.lastAt) {
+    status = { kind: 'last', when: whenText(s.lastAt) };
   }
-  b.append(status);
-  b.onclick = () => ctx.actions.openThread(post);
-  return b;
+  return threadFoot({
+    count, unread: row?.unread ? unreadMark() : null, files: row?.files ?? 0, status, chip,
+    onOpen: () => ctx.actions.openThread(post),
+    onChip: (button) => ctx.actions.chip?.(post, button),
+  });
 }
 
 /** bot の返事を書いた先（実際に動いたエージェント・モデル）。その返答の記録 → 会話の行 → bot の定義 */
@@ -361,6 +360,8 @@ export function fillPost(root, post, ctx, keep = null) {
   main.append(head);
 
   const body = el('div', 'post-body');
+  // チャンネルの流れの根は先見せ（約 3 行。続きはスレッドで読む）。DM・スレッドの中・システムの知らせは全文
+  const preview = !post.threadId && !post.deletedAt && info.kind !== 'system' && Boolean(ctx.preview?.());
   if (post.deletedAt) {
     body.append(el('span', 'post-deleted', t('channels:feed.deleted')));
   } else if (isTurnFailure(post) || (post.turn && !hasText(post))) {
@@ -379,7 +380,8 @@ export function fillPost(root, post, ctx, keep = null) {
   } else if (info.kind === 'human') {
     // あなたの投稿は Chats の自分の発言と同じ描き方（添付をその位置に・長ければ畳む。原文は dataset.raw。web/user-message.mjs）
     body.classList.add('body');
-    paintUserBody(body, post.text ?? '', (post.attachments ?? []).map(presentOf));
+    // 流れの先見せ（3 行で切る）では、吹き出しの「続きを読む」の畳みを使わない
+    paintUserBody(body, post.text ?? '', (post.attachments ?? []).map(presentOf), { fold: !preview });
     highlightMentions(body, (post.mentions ?? []).map((m) => (m === 'you' ? t('channels:feed.you') : ctx.bots.get(m)?.name)), (post.mentions ?? []).map((m) => ctx.bots.get(m)));
   } else {
     // 通常の会話の Markdown（style.css の .body）に揃える（承認済み 2026-11-27）。システム行（.post.sys）は小さい字のまま
@@ -401,6 +403,7 @@ export function fillPost(root, post, ctx, keep = null) {
     appendAtEnd(body, mark);
   }
   main.append(body);
+  if (preview && !body.hidden) clampPreview(body, () => ctx.actions.openThread(post));
   if (!post.deletedAt && info.kind === 'human' && post.attachments?.length) {
     const presents = post.attachments.map(presentOf);
     const actions = {

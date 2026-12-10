@@ -1354,7 +1354,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "a225829717cb"
+      "input": "1a05b34ea6b7"
     },
     {
       "id": "channels.pending",
@@ -1544,7 +1544,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "6af6007ac39f"
+      "input": "2e8ecc881d2e"
     },
     {
       "id": "channels.setThreadTitle",
@@ -1613,7 +1613,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "d0c50b27cff0"
+      "input": "62e958fe060b"
     },
     {
       "id": "channels.update",
