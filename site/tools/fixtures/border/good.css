@@ -1,0 +1,8 @@
+* { border: 0; }
+.a { border: none; border-radius: 12px; border-collapse: collapse; }
+.b { border-width: 0; border-top: 0 solid red; border-color: transparent; }
+.c { box-shadow: 0 8px 24px rgba(0, 0, 0, .12), 0 1px 3px rgba(0, 0, 0, .08); }
+.d { outline: none; }
+.e:focus-visible { outline: 2px solid var(--line-blue); box-shadow: 0 0 0 3px #fff; }
+.f { border-top: 1px solid var(--line); } /* lint-border: ok 表の見出しの区切りに必要な実線（試験用） */
+.g { --shadow-soft: 0 12px 32px rgba(0, 0, 0, .1); }
