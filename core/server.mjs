@@ -1053,6 +1053,11 @@ let plusEntrance = false;
 const plusConfig = createPlusConfig({ env: process.env, dataDir: store.dataDir, appVersion: APP_VERSION, log: line => console.log(`  ${line}`),
   optIn: () => plusEntrance });
 const plusSession = createPlusSession({ config: plusConfig, secrets: plusSecrets, openExternal, appVersion: APP_VERSION, lang: () => currentLocale() });
+/** ホストのオーナーの Plus の uid（ログインしていなければ null）。人の投稿・作ったチャンネル・承認の答えに「誰が」を残す（第 2 段 A3） */
+function hostOwnerUid() {
+  const snap = plusSession.snapshot?.();
+  return snap?.signedIn ? snap.account?.uid ?? null : null;
+}
 // アカウントのプロフィール画像（設定・変更・削除は人だけの WS コマンド、読むのは HTTP の /plus-avatar/<uid>）
 const plusAvatar = createPlusAvatar({ session: plusSession });
 
@@ -9166,6 +9171,9 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
   const delegation = opsDelegation();
   return {
     locale: lng,
+    // 人ごとの形（第 2 段 A3）: 画面の操作の主（メンバーなら uid。オーナー・AI は null）と、ホストのオーナーの uid（Plus でなければ null）
+    actorUid: actor?.actorUid ?? null,
+    ownerUid: hostOwnerUid,
     validateInput: managedBackendIds ? validateManagedOpInput : undefined,
     withSessionWrite: withWritableSession,
     app: fixed ? opsAppIn(workspaceId) : opsApp,
@@ -9912,6 +9920,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
   if (loginAsk && selectedProfile && loginOrigin) chromeLoginGroups.remember(sessionId, { profile: selectedProfile, origin: loginOrigin });
   const groupKey = chromeLoginGroups.key({ parent: directParent, profile: selectedProfile, origin: loginOrigin, reason: browserHandoff?.reason });
   const askingMeta = sessionId ? await store.get(sessionId).catch(() => null) : null;
+  // 承認を呼んだ人（第 2 段 A3）: メンバーが始めたターン（委譲の子は祖先のターン）なら、その uid。オーナー・分からなければ null（= オーナー）
+  const requesterUid = [sessionId, ...ancestors].map(id => (id ? sharedTurns.get(id)?.uid : null)).find(Boolean) ?? null;
   const conversationTitle = askingMeta?.title ?? '';
   // 拒否・中断の理由はエージェントに返るので、承認を求めた会話の言語で訳す（settle には messageKey で来る）
   const lng = agentLocaleOf(locale) ?? await agentLocaleFor(sessionId);
@@ -10033,12 +10043,13 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       // スマホに出ている承認・質問の通知を消す（どの端末で答えても、ターンが終わっても）
       pushNotifier.approvalResolved({ id: cards[0].id, sessionId: payload.sessionId });
       // 通知の一覧のあなた待ちを決着させる（承認済み・回答済み・却下・取り消し）
-      void inboxSources.permissionSettled({ id: cards[0].id, answer, kind: payload.kind });
+      void inboxSources.permissionSettled({ id: cards[0].id, answer, kind: payload.kind, answeredBy: answer?.answeredBy ?? null });
       // 人の回答以外（中断・ターンの終わり・ホスト不在）で閉じた質問は、理由と中身を会話に残す（Issue #231）
       if (answer?.allow !== true) noteClosedQuestion(cards[0].id, payload, answer?.messageKey);
       botHost?.onPermission({ id: cards[0].id, ...payload }, 'settled');
       signal?.removeEventListener?.("abort", onAbort);
-      const { messageKey, messageParams, ...rest } = localize(answer);
+      // answeredBy（答えた人の uid）は通知の行に残すだけで、エージェントへは渡さない
+      const { messageKey, messageParams, answeredBy: _answeredBy, ...rest } = localize(answer);
       resolve(rest);
       permissionsChanged();
     };
@@ -10051,6 +10062,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       toolName: payload.toolName ?? null, askedAt: new Date().toISOString(),
       payload: compactWaitingPayload(payload), target: approvalStop(cards[0].id, payload).target,
       detached: Boolean(detached), outlivesTurn: Boolean(outlivesTurn),
+      ...(requesterUid ? { requesterUid } : {}),
     });
     // 呼び出し側へ、元のカードの id と中身の差し替え・外からの決着の口を渡す（最初の送信より前に同期で）
     onOpen?.({
@@ -10091,7 +10103,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
     }
     botHost?.onPermission({ id: cards[0].id, ...payload, askedAt: restoredCards.get(cards[0].id)?.askedAt }, 'open');
     // 通知の一覧のあなた待ち。委譲の子の承認は、カードが出ている依頼元の会話へ飛ぶ
-    if (payload.sessionId) void inboxSources.permissionOpened({ id: cards[0].id, sessionId: payload.sessionId, kind: payload.kind, via: ancestors[0] ?? null, chrome: Boolean(payload.browserHandoff || payload.chromeWait) });
+    if (payload.sessionId) void inboxSources.permissionOpened({ id: cards[0].id, sessionId: payload.sessionId, kind: payload.kind, via: ancestors[0] ?? null, chrome: Boolean(payload.browserHandoff || payload.chromeWait), recipientUid: requesterUid });
     signal?.addEventListener?.("abort", onAbort, { once: true });
     // 離れたスマホへ（画面が居るかによらない。委譲の子の承認・質問は子の会話の分だけ。中継の複製は送らない）
     // （会話名を読むあいだに決着していたら送らない。送ると取り消しが先に行ってしまい、通知が残る）
@@ -11394,7 +11406,7 @@ worktreeSweepSoon();
 // bot・Channels・ルーティン。保持役からターンを付け直す前に組み立てる
 function makeBotHost() {
   return createBotHost({
-    store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos,
+    store, dataDir: store.dataDir, usageStore, sessionSearch, runtime, outbox, todos: sessionTodos, ownerUid: hostOwnerUid,
     createConversation, runTurn, noticeTarget, noticeBlocked: id => noticeOccupied(id), abortSessions, emitGlobal, presentSteeredAttachments,
     // その会話を止めると取り消しで止まる、終わっていない委譲の子がいるか（スレッドの [止める] を確かめている間に、止めるものが残っているかの確認）。
     // ほかのホストに任せた子（会話の id の無い行）も、取り消し（agentTasks.cancelOwner）が止めるので数える
@@ -14825,7 +14837,10 @@ wss.on("connection", (ws, req) => {
           // 文（message）で来たら従来どおりそのまま渡す
           // scope（once / session / always）は pleiad_computer の承認が使う。無ければ always の真偽から読む（今の画面との互換）
           const answeredScope = ['once', 'session', 'always'].includes(scope) ? scope : always ? 'always' : 'once';
+          // 答えた人（第 2 段 A3）: メンバーの接続ならその uid、オーナーなら自分の uid（Plus でなければ残さない）。通知のあなた待ちの行に残す
+          const answeredBy = isNonOwnerScope(browserScope) && typeof browserScope?.uid === 'string' && browserScope.uid ? browserScope.uid : hostOwnerUid();
           w.settle({
+            ...(answeredBy ? { answeredBy } : {}),
             allow: !!allow,
             always: !!always || answeredScope === 'always',
             scope: answeredScope,

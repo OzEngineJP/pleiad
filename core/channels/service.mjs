@@ -15,6 +15,13 @@
 //                                 … bot の post の前（同期）。postId があればその投稿（ターンの投稿）の本文に入れ、null なら新しい投稿。undefined なら下の既定（S4 の dispatch.claimPost）
 //   now      … テストで時計を差し替える
 //   listBots … async () => Bot[]。@ の解析（mentions.mjs）が名前を突き合わせるのに使う。無ければ bot の @ は解かない（'you' だけ）
+//   ownerUid … () => string|null。ホストのオーナーの Plus の uid（Plus でなければ null）。人の投稿の author.uid と、作ったチャンネルの createdBy に入れる（第 2 段 A3）
+//
+// 人ごとの形（第 2 段 A3。宣言が OFF の間はオーナー 1 人で、今の動きは変えない）:
+//   投稿の author: { kind: 'human', uid? }。uid の無い人の投稿は ownerUid() があれば入れて保存する（メンバーは ops が入れて渡す）
+//   チャンネルの people・createdBy は欄に置く（古い版も {...c, ...patch} で残す）。update は people を受ける（画面・ops にはまだ出さない）
+//   既読: オーナーは今までどおり index.json の reads と channel_threads.read_at。ほかの人（readPosition・markRead の uid）は
+//         SQLite の後から足す表 channel_reads_by・channel_thread_reads_by（reads-by.mjs）。招かれた時より前は既読として読む
 //
 // ChannelService（author は types.mjs の Author。操作の主体から ops が決めて渡す）:
 //   start(): Promise<void>・stop(): void・close(): Promise<void>（stop と、スレッドの状態の DB の接続の解放）
@@ -31,7 +38,7 @@
 //   search({ query, channelId?, limit }): Promise<{ hits: { channelId, channelName, postId, threadId, author, at, snippet }[] }>
 //   create({ name, purpose?, cwd?, members? }, author): Promise<Channel>
 //   createDm({ bot }): Promise<Channel>                         … bot を作ったとき（S2 の bots.create が呼ぶ）。同じ bot の DM があればそれを返す
-//   update({ channelId, name?, purpose?, cwd?, members?, memo?, notify? }, author): Promise<Channel>
+//   update({ channelId, name?, purpose?, cwd?, members?, memo?, notify?, people? }, author): Promise<Channel>   … people は ChannelPerson[]（types.mjs の normalizePeople で整える）
 //   archive({ channelId, on }, author): Promise<Channel>
 //   deleteChannel({ channelId }, author): Promise<{ channelId, deleted: true }>  … アーカイブ済みの通常チャンネルとその記録を消す
 //   post({ channelId, threadId?, text, new?, state?, presents?, attachments?, turn?, taint?, routine?, mentions?, hold?, origin?, bySession? }, author): Promise<Post>
@@ -45,7 +52,9 @@
 //   edit({ channelId, postId, text?, state?, presents?, mentions? }, author): Promise<Post>      … 自分の投稿だけ（検査は ops）。text を変えたら mentions も解き直す
 //   remove({ channelId, postId }, author): Promise<void>
 //   react({ channelId, postId, emoji, on }, author): Promise<{ reactions: Post['reactions'] }>   … bot の投稿なら hooks.reacted へ渡す
-//   markRead({ channelId, threadId?, at }): Promise<{ readAt: number }> … 指定したスレッド、または投稿一覧の既読を進める
+//   markRead({ channelId, threadId?, at, uid? }): Promise<{ readAt: number }> … 指定したスレッド、または投稿一覧の既読を進める。
+//        uid（オーナー以外の人）は、その人の既読の表へ書く（channelRead は出さない: 今の画面と通知の既読はオーナーのもの）
+//   readPosition({ channelId, threadId?, uid? }): Promise<number>   … 既読の位置。uid はオーナー以外の人（無ければ招かれた時から）
 //   stopThread({ channelId, threadId, turns? }, author): Promise<ThreadState>
 //        … stopped: { by, at } を残して channelThread を出し、hooks.stopThread へ渡す（ターンを止める・システムの投稿は S4）。
 //          turns（botId → 開始時刻 ms。確かめを開いた時に走っていたターン）を添えると、先に hooks.stopTargets で止めるものがまだあるかを確かめ、
@@ -61,9 +70,10 @@ import { EMOJI_RE } from '../../web/emoji.mjs';
 import { replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
 import { ARCHIVE_STATUS, isReservedStatusName, restoreTargetOf, sameStatusName, statusIdOf } from '../../web/channels/thread-statuses.mjs';
 import { applyStatusAction, planStatusMigration, statusSetKey, THREAD_STATUS_VERSION } from './thread-statuses.mjs';
-import { authorKey, channelWorkspaceId, isAuthor, isId, newId, POST_STATES } from './types.mjs';
+import { authorKey, channelWorkspaceId, humanUid, isAuthor, isId, newId, normalizePeople, personReadFloor, POST_STATES } from './types.mjs';
 import { createChannelStore } from './store.mjs';
-import { createThreadStore, emptyThread, threadTitle } from './threads.mjs';
+import { createThreadStore, emptyThread, threadKey, threadTitle } from './threads.mjs';
+import { createPersonReads } from './reads-by.mjs';
 import { parseMentions } from './mentions.mjs';
 
 export const LIMITS = Object.freeze({ name: 60, purpose: 300, memo: 4000, cwd: 1000, text: 20000, attachments: 50, members: 50, reactionKinds: 30, readDefault: 50, readMax: 100, searchDefault: 20, searchMax: 50 });
@@ -150,11 +160,21 @@ function checkText(text, { allowEmpty = false } = {}) {
   return text;
 }
 
-export function createChannelService({ dir, emit = () => {}, hooks = {}, now = Date.now, listBots = null, wrapThreadStoreForTest = null } = {}) {
+export function createChannelService({ dir, emit = () => {}, hooks = {}, now = Date.now, listBots = null, wrapThreadStoreForTest = null, ownerUid = () => null } = {}) {
   const store = createChannelStore({ dir, now });
   const deleting = new Set();
   // wrapThreadStoreForTest: 試験がスレッドの保存の失敗を混ぜる差し替え口（受け取った store を返す）
   const threadStore = (wrapThreadStoreForTest ?? ((s) => s))(createThreadStore({ dir, now, beforeWrite: requireWritableChannel }));
+  const personReads = createPersonReads({ dataDir: path.dirname(dir) });
+  const hostUid = () => { try { const uid = ownerUid?.(); return typeof uid === 'string' && uid ? uid : null; } catch { return null; } };
+  /** オーナー以外の人の uid か（無い・オーナーの uid は null = オーナーの既読の所を使う） */
+  const otherPerson = (uid) => (typeof uid === 'string' && uid && uid !== hostUid() ? uid : null);
+  /** 人の発言者に、書いた人の uid を入れる（無ければオーナーの uid。Plus でなければそのまま） */
+  const stampAuthor = (author) => {
+    if (author?.kind !== 'human' || humanUid(author)) return author;
+    const uid = hostUid();
+    return uid ? { ...author, uid } : author;
+  };
   const timers = new Set();
 
   const bots = async () => { try { return (await listBots?.()) ?? []; } catch { return []; } };
@@ -411,7 +431,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     },
     stop() { for (const timer of timers) clearTimeout(timer); timers.clear(); edits.clear(); },
     /** stop に加えて、スレッドの状態の DB の接続を離す（データ置き場を消す前。テストの後片付け用） */
-    async close() { this.stop(); await threadStore.close(); },
+    async close() { this.stop(); await threadStore.close(); personReads.close(); },
 
     async list() {
       const [channels, reads, threads] = await Promise.all([store.channels(), store.allReadStates(), threadStore.list()]);
@@ -739,7 +759,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     },
 
     // workspaceId: 作るチャンネルの持ち主のワークスペース（個人・省略は欄なし）。メンバーはそのワークスペースの bot だけ
-    async create({ name, purpose = '', cwd = null, members = [], workspaceId = null }, _author) {
+    async create({ name, purpose = '', cwd = null, members = [], workspaceId = null }, author) {
       await hooks.requireEnabled?.();
       const n = normalizeChannelName(name);
       if (typeof purpose !== 'string' || purpose.length > LIMITS.purpose) throw invalid(`purpose is longer than ${LIMITS.purpose} characters`);
@@ -748,7 +768,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       await checkNameFree(n);
       await hooks.requireEnabled?.();
       const t = now();
-      return saveChannel({ id: newId('channel', t), kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), createdAt: t, lastPostAt: t });
+      // 作った人（人が作ったときだけ。uid が分からなければ書かない = オーナー）
+      const createdBy = humanUid(stampAuthor(author));
+      return saveChannel({ id: newId('channel', t), kind: 'channel', name: n, purpose, cwd: checkCwd(cwd), members: ids, memo: '', ...(workspaceId ? { workspaceId } : {}), ...(createdBy ? { createdBy } : {}), createdAt: t, lastPostAt: t });
     },
     async createDm({ bot }) {
       if (!bot?.id) throw invalid('bot is required');
@@ -758,7 +780,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       // 持ち主は bot の持ち主を控える（読むときは bot に従うので、控えは古い版が開いたときの手掛かり）
       return saveChannel({ id: isId(bot.dmChannelId, 'channel') ? bot.dmChannelId : newId('channel', t), kind: 'dm', name: bot.name, purpose: '', cwd: null, members: [bot.id], memo: '', botId: bot.id, ...(bot.workspaceId ? { workspaceId: bot.workspaceId } : {}), createdAt: t, lastPostAt: t });
     },
-    async update({ channelId, name, purpose, cwd, members, memo, notify }, _author) {
+    async update({ channelId, name, purpose, cwd, members, memo, notify, people }, _author) {
       const channel = await need(channelId);
       if (channel.home && name !== undefined) throw invalid('the Quick chats channel cannot be renamed');
       const patch = {};
@@ -772,6 +794,10 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (notify !== undefined) { if (typeof notify !== 'boolean') throw invalid('notify must be a boolean'); patch.notify = notify; }
       if (cwd !== undefined) patch.cwd = checkCwd(cwd);
       if (members !== undefined) { patch.members = validateMembers(members); await checkMembers(patch.members, workspaceOfChannel(channel, await bots())); }
+      if (people !== undefined) {
+        if (channel.kind !== 'channel' || channel.home) throw invalid('people can be set only on a channel');
+        try { patch.people = normalizePeople(people, { max: LIMITS.members }); } catch (e) { throw invalid(e.message); }
+      }
       return patchChannel(channelId, (c) => ({ ...c, ...patch }));
     },
     async archive({ channelId, on }, _author) {
@@ -796,6 +822,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         }
         await hooks.deletingChannel?.(channelId);
         await threadStore.removeChannel(channelId);
+        personReads.removeChannel(channelId);
         await store.removeChannel(channelId);
         emit({ type: 'channelsChanged', removed: channelId });
         return { channelId, deleted: true };
@@ -807,6 +834,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice, answerTo, actorWorkspaceId, status }, author) {
       await hooks.requirePost?.({ turn }, author);
       if (!isAuthor(author)) throw invalid('author is invalid');
+      author = stampAuthor(author);
       const channel = await need(channelId);
       if (channel.archivedAt) throw new ChannelError('CHANNEL_ARCHIVED', { id: channel.id });
       const files = normalizeAttachments(attachments);
@@ -992,23 +1020,34 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return saved;
     },
 
-    async readPosition({ channelId, threadId }) {
+    async readPosition({ channelId, threadId, uid }) {
+      const person = otherPerson(uid);
+      if (person) {
+        // オーナー以外の人: その人の表。行が無ければ招かれた時から（それより前の投稿を未読にしない）
+        const floor = personReadFloor(await need(channelId), person);
+        const own = threadId ? personReads.threadRead(person, threadKey(channelId, threadId)) : personReads.channelRead(person, channelId)?.readAt;
+        return Math.max(floor, own ?? 0);
+      }
       const read = await store.readState(channelId);
       if (!threadId) return read.readAt;
       const thread = await threadStore.get(channelId, threadId);
       return Math.max(read.legacyThreadReadAt ?? read.readAt, thread?.readAt ?? 0);
     },
 
-    async markRead({ channelId, threadId, at }) {
-      await need(channelId);
+    async markRead({ channelId, threadId, at, uid }) {
+      const channel = await need(channelId);
       if (!Number.isFinite(at)) throw invalid('at must be a number');
+      const person = otherPerson(uid);
       if (threadId) {
         const root = await needPost(channelId, threadId);
         if (root.threadId !== null || root.deletedAt) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
+        // オーナー以外の人の既読は、その人の表だけ進める。channelRead は出さない（今の画面と通知の既読はオーナーのもの。人ごとに届けるのは後の段）
+        if (person) return { readAt: Math.max(personReadFloor(channel, person), personReads.markThread(person, channelId, threadKey(channelId, threadId), at)) };
         const thread = await threadStore.update(channelId, threadId, { readAt: at });
         emit({ type: 'channelRead', channelId, threadId, readAt: thread.readAt });
         return { readAt: thread.readAt };
       }
+      if (person) return { readAt: Math.max(personReadFloor(channel, person), personReads.markChannel(person, channelId, at, at).readAt) };
       const state = await store.setReadState(channelId, { readAt: at, mentionAt: at });
       emit({ type: 'channelRead', channelId, readAt: state.readAt });
       return { readAt: state.readAt };

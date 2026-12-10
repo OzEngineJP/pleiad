@@ -175,6 +175,22 @@ CREATE TABLE IF NOT EXISTS waiting_cards (
   data TEXT NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS waiting_cards_origin ON waiting_cards (origin);
+CREATE TABLE IF NOT EXISTS channel_reads_by (
+  uid TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  read_at REAL NOT NULL,
+  mention_at REAL NOT NULL,
+  PRIMARY KEY (uid, channel_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS channel_reads_by_channel ON channel_reads_by (channel_id);
+CREATE TABLE IF NOT EXISTS channel_thread_reads_by (
+  uid TEXT NOT NULL,
+  thread_key TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  read_at REAL NOT NULL,
+  PRIMARY KEY (uid, thread_key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS channel_thread_reads_by_channel ON channel_thread_reads_by (channel_id);
 `;
 /**
  * 会話の ToDo。持ち主は scope_kind・scope_id（今は 'session' と会話の ID だけ。後でプロジェクト・外のツールの
@@ -836,10 +852,10 @@ export function notificationTable(db) {
         .run(at, channelId, upTo, ...(threadId ? [threadId] : [])).changes);
     },
     /** あなた待ちを決着させる（決着した行は既読にもする）。変えたら true */
-    resolve(dedupeKey, at, outcome) {
+    resolve(dedupeKey, at, outcome, extra = {}) {
       const row = prepared(db, "SELECT id, data FROM notifications WHERE dedupe_key = ? AND kind = 'wait' AND resolved_at IS NULL").get(dedupeKey);
       if (!row) return false;
-      prepared(db, 'UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?), data = ? WHERE id = ?').run(at, at, jsonOf({ ...JSON.parse(row.data), outcome }), row.id);
+      prepared(db, 'UPDATE notifications SET resolved_at = ?, read_at = COALESCE(read_at, ?), data = ? WHERE id = ?').run(at, at, jsonOf({ ...JSON.parse(row.data), ...extra, outcome }), row.id);
       return true;
     },
     /**
@@ -933,10 +949,48 @@ export function mcpProcessTable(db, { limit = 256 } = {}) {
   };
 }
 
+// ---- 人ごとの既読（ホストのオーナー以外。第 2 段 A3。core/channels/reads-by.mjs）------------------
+// オーナーの既読は今までどおり channels/index.json の reads と channel_threads.read_at。ここはほかの人の分だけ。
+// 欠けても失った記録は無い（無ければ招かれた時から読む）ので後から足す表。形式番号は上げない。既読は進める向きにだけ動く
+export function personReadTable(db) {
+  ensureLateTables(db);
+  return {
+    channel(uid, channelId) {
+      const r = prepared(db, 'SELECT read_at, mention_at FROM channel_reads_by WHERE uid = ? AND channel_id = ?').get(uid, channelId);
+      return r ? { readAt: r.read_at, mentionAt: r.mention_at } : null;
+    },
+    markChannel(uid, channelId, readAt, mentionAt) {
+      prepared(db, 'INSERT INTO channel_reads_by (uid, channel_id, read_at, mention_at) VALUES (?, ?, ?, ?) ON CONFLICT (uid, channel_id) DO UPDATE SET read_at = max(read_at, excluded.read_at), mention_at = max(mention_at, excluded.mention_at)')
+        .run(uid, channelId, readAt, mentionAt);
+    },
+    thread(uid, threadKey) {
+      const r = prepared(db, 'SELECT read_at FROM channel_thread_reads_by WHERE uid = ? AND thread_key = ?').get(uid, threadKey);
+      return r ? r.read_at : null;
+    },
+    markThread(uid, channelId, threadKey, readAt) {
+      prepared(db, 'INSERT INTO channel_thread_reads_by (uid, thread_key, channel_id, read_at) VALUES (?, ?, ?, ?) ON CONFLICT (uid, thread_key) DO UPDATE SET read_at = max(read_at, excluded.read_at)')
+        .run(uid, threadKey, channelId, readAt);
+    },
+    /** その人の既読を全部（{ channels: { [channelId]: { readAt, mentionAt } }, threads: { [thread_key]: readAt } }） */
+    allOf(uid) {
+      const channels = {}, threads = {};
+      for (const r of prepared(db, 'SELECT channel_id, read_at, mention_at FROM channel_reads_by WHERE uid = ?').iterate(uid)) channels[r.channel_id] = { readAt: r.read_at, mentionAt: r.mention_at };
+      for (const r of prepared(db, 'SELECT thread_key, read_at FROM channel_thread_reads_by WHERE uid = ?').iterate(uid)) threads[r.thread_key] = r.read_at;
+      return { channels, threads };
+    },
+    removeChannel(channelId) {
+      return Number(prepared(db, 'DELETE FROM channel_reads_by WHERE channel_id = ?').run(channelId).changes)
+        + Number(prepared(db, 'DELETE FROM channel_thread_reads_by WHERE channel_id = ?').run(channelId).changes);
+    },
+  };
+}
+
 // ---- 承認・質問のカード（runtime.waiting の控え）------------------------------------
 // 続きに要る状態だけを持つ。答えを待つ約束は保持役の子の控え（jsonrpc・claude-control）から作り直す。
 // 件数は「答えていないカード」の数だけで、決着すると消える。カードの入力は大きくても切り詰める（core/server.mjs の compactWaitingPayload）。
 // 欠けても失った記録は無い（起動で拾えなかったカードは、取り下げとして会話へ届ける）ので後から足す表。形式番号は上げない
+// data の requesterUid は承認を呼んだ人（メンバーが始めたターン。第 2 段 A3）。無ければホストのオーナーが呼んだもの。
+// 行は決着で消えるので、答えた人（answeredBy）は通知のあなた待ちの行に残す（core/notifications.mjs）
 export function waitingCardTable(db, { ensure = true } = {}) {
   if (ensure) ensureLateTables(db);
   const row = r => ({ id: r.id, sessionId: r.session_id, origin: r.origin, toolName: r.tool_name, askedAt: r.asked_at, ...JSON.parse(r.data) });
@@ -945,7 +999,8 @@ export function waitingCardTable(db, { ensure = true } = {}) {
     load() { return prepared(db, 'SELECT id, session_id, origin, tool_name, asked_at, data FROM waiting_cards ORDER BY asked_at').all().map(row); },
     /** 1 枚を置く（同じ id は置き換える。付け直しで出し直したカードは、元の askedAt を使う） */
     put(card) {
-      const data = jsonOf({ payload: card.payload ?? null, target: card.target ?? '', detached: card.detached === true, outlivesTurn: card.outlivesTurn === true });
+      const data = jsonOf({ payload: card.payload ?? null, target: card.target ?? '', detached: card.detached === true, outlivesTurn: card.outlivesTurn === true,
+        ...(typeof card.requesterUid === 'string' && card.requesterUid ? { requesterUid: card.requesterUid } : {}) });
       prepared(db, 'INSERT INTO waiting_cards (id, session_id, origin, tool_name, asked_at, data) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET session_id = excluded.session_id, origin = excluded.origin, tool_name = excluded.tool_name, asked_at = excluded.asked_at, data = excluded.data')
         .run(card.id, card.sessionId ?? null, card.origin ?? null, card.toolName ?? null, card.askedAt, data);
     },
