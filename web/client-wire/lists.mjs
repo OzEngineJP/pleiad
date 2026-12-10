@@ -5,13 +5,19 @@ import { createHistoryTitle } from '../history/title.mjs';
 import { createHistoryBranches } from '../history/branches.mjs';
 import { openChangeLog } from '../generated/react.mjs';
 import { mountNotificationNavigation } from '../notifications.mjs';
-import { createClientSessionList } from '../session-list-sync.mjs';
+import { createClientSessionList, createListRowsEnsure } from '../session-list-sync.mjs';
 import { mountSidebarWrites } from '../sidebar-writes.mjs';
 import { createRowConnectionMenu } from '../sidebar-menus.mjs';
 import { createConversationBootTitle } from '../conversation-startup.mjs';
 import { createSaveOperation } from '../generated/store.mjs';
 import { endpointOf } from '../agent-connections.mjs';
 import { app } from '../client-app.mjs';
+
+/**
+ * 小さい一覧に必ず入れておく、通知で開く会話・画面に出している会話の数（上限を超えたら古い方から外す）。
+ * サーバーは keep を先頭から 20 件まで受ける（core/session-list-window.mjs）。今の会話・起動で開く会話の 2 つを足しても収まる数
+ */
+const LIST_KEEP_MAX = 18;
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
 Object.assign(app, { jumpToConversation, rowConnItems, selectedMode, commitTitle, applySessionListDelta, openNotificationSettings });
@@ -85,7 +91,19 @@ export function wireLists() {
   }));
 
 
+  // 一覧が見えていない間（スマホの引き出しを閉じている）は、小さい一覧だけを頼む。今の会話・起動で開く会話・通知で開く会話は必ず含める
+  const listKeep = new Set();
+  app.rememberListKeep = id => {
+    if (typeof id !== 'string' || !id) return;
+    listKeep.delete(id);
+    listKeep.add(id);
+    if (listKeep.size > LIST_KEEP_MAX) listKeep.delete(listKeep.values().next().value);
+  };
   app.clientSessionList = createClientSessionList({
+    listWindow: {
+      active: () => !app.listVisible?.(),
+      keep: () => [app.state.current, app.initialNativeAddress?.sessionId, ...listKeep].filter(Boolean),
+    },
     sidebarActions: app.sidebarActions, state: app.state, titleSaves: app.titleSaves, sidebarWrites: app.sidebarWrites, turnSettings: app.turnSettings,
     renameHandoffCards: app.renameHandoffCards, syncSettingsHold: app.syncSettingsHold, readCompletions: app.readCompletions, composerWait: app.composerWait, $: app.$,
     listLoaded: app.listLoaded, renderSessions: app.renderSessions, syncTopbar: app.syncTopbar, panels: app.panels, loadBackends: app.loadBackends,
@@ -98,6 +116,20 @@ export function wireLists() {
     get browserSettings() { return app.browserSettings; }, get deviceSettings() { return app.deviceSettings; },
   });
   ({ sessionList: app.sessionList, refresh: app.refresh, scheduleRefresh: app.scheduleRefresh } = app.clientSessionList);
+  // 画面に出している会話の行を、一覧を閉じている間も手元に置く（スレッドの札・通知の行き先・承認待ちの題など。web/session-list-sync.mjs）
+  app.ensureListRows = createListRowsEnsure({
+    remember: app.rememberListKeep,
+    partial: () => app.sessionList?.partial() ?? false,
+    has: id => app.state.sessions.some(row => row.id === id),
+    refresh: () => app.sessionList.refresh({ listedOnly: true }),
+  });
+  // つなぎ直したら、見えていない一覧は小さい一覧から頼み直す。通知で開く会話（取り出して返す）は、その一覧に必ず入れる
+  app.reconnectListWindow = () => {
+    app.sessionList.reconnected();
+    const wanted = app.mobileNotify.takeOpenTarget();
+    app.rememberListKeep(typeof wanted === 'string' ? wanted : wanted?.sessionId);
+    return wanted;
+  };
 
   // ---------------------------------------------------------------- 履歴と枝（web/branches.mjs）
   app.pendingBranchReload = false; app.pendingHistorySync = false;
@@ -126,6 +158,7 @@ export function wireLists() {
   app.notificationNavigationController = mountNotificationNavigation({
     openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$, state: app.state,
     transport: app.transport, get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
+    ensureListRows: ids => app.ensureListRows(ids),
   });
   ({ notificationNavigation: app.notificationNavigation } = app.notificationNavigationController);
 

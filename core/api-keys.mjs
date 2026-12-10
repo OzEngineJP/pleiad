@@ -183,6 +183,7 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
     authorization: async () => `Bearer ${key}`,
   });
   const plusModel = () => (typeof plus?.model === 'function' ? plus.model() : plus?.model) ?? null;
+  const plusVersion = () => (typeof plus?.version === 'function' ? plus.version() : plus?.version) ?? null;
   const PLUS_PROXY_PURPOSE = { [JUDGE_USE]: 'judge', 'computer:decider': 'computer', voice: 'voice' };
   const coded = (code, message) => Object.assign(new Error(message ?? code), { code });
   function plusEndpoint(use, session, billing = null) {
@@ -192,10 +193,13 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
     const tenantId = billing?.tenantId ?? modelLink?.tenantId ?? null;
     const purpose = PLUS_PROXY_PURPOSE[use];
     const base = `${plusApiBase()}/${workspace ? 'v2' : 'v1'}/proxy/${use === 'voice' ? 'voice' : 'openrouter'}`;
+    const version = plusVersion();
+    const clientHeaders = version ? { 'x-pleiad-client': `desktop/${version}` } : {};
     const lastTickets = new Map();   // model -> 最後に受け取った券（force のときに、そのモデルの券だけを捨てる）
     return {
       kind: 'plus', baseUrl: base, uid: snap.uid ?? snap.account?.uid ?? null,
-      ...(workspace ? { tenantId, headers: () => ({ 'x-pleiad-tenant': tenantId }) } : {}),
+      ...(workspace || version ? { headers: () => ({ ...(workspace ? { 'x-pleiad-tenant': tenantId } : {}), ...clientHeaders }) } : {}),
+      ...(workspace ? { tenantId } : {}),
       // 払う先を読めない送り先は、個人（tenantId なし）と同じものとして扱わせない（通話が続けてよいかを比べる）
       ...(billing?.unavailable ? { unavailable: true } : {}),
       // 個人の作業場所は今までどおり ID トークン。組織（とクラウドのホスト）では用途・モデル・使った人を示す券を取る。
@@ -224,6 +228,8 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       refreshAccount: async () => { await session.status?.({ refresh: true }).catch(() => {}); },
     };
   }
+  const cloudFallbackSession = () => plusSession() ?? { snapshot: () => ({}), status: async () => ({}) };
+  const cloudJudge = use => use === JUDGE_USE && plusModel()?.cloud === true;
   /** 使う側（通話・自動選択）が送る口。null か { kind: 'openrouter'|'plus', baseUrl, authorization } */
   async function endpointFor(use, billing = null) {
     await ensure();
@@ -233,6 +239,9 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       return key ? openEndpoint(use, key, null) : null;
     }
     const id = state.uses[use];
+    // 管理下のクラウドは Plus にサインインしない。judge だけは、人用の割り当てが無くても
+    // クラウドのランタイムの券で Plus へ送る（課金はホストの組織。デスクトップの既定は変えない）
+    if ((!id || id === PLUS_KEY_ID) && cloudJudge(use)) return plusEndpoint(use, cloudFallbackSession(), billing);
     if (!id) return null;
     if (id === PLUS_KEY_ID) {
       const session = plusSession();
@@ -450,11 +459,12 @@ export function createApiKeys({ dataDir, secrets, legacy = {}, endpoints = () =>
       await ensure();
       if (!USES.includes(use)) return { via: null, endpoint: null, reason: null };
       if (migrated() && state.uses[use] === PLUS_KEY_ID) {
+        if (cloudJudge(use)) return { via: 'plus', endpoint: plusEndpoint(use, cloudFallbackSession(), billing), reason: null };
         const reason = plusUnavailable(plusSession());
         return { via: 'plus', endpoint: reason ? null : plusEndpoint(use, plusSession(), billing), reason };
       }
       const endpoint = await endpointFor(use, billing);
-      return { via: endpoint ? 'key' : null, endpoint, reason: null };
+      return { via: endpoint ? endpoint.kind === 'plus' ? 'plus' : 'key' : null, endpoint, reason: null };
     },
     /** 使うキーが選ばれているか（値は読まない）。保留中は古い置き場に値があるか */
     async hasUse(use) {

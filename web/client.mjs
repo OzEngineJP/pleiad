@@ -256,7 +256,7 @@ function onHostMessage(m) {
       app.channelPresence.report(true);
       app.detail.reconnect();
       return restoreConversationAtStartup({
-        wanted: app.mobileNotify.takeOpenTarget(),
+        wanted: app.reconnectListWindow(),   // 一覧を小さく頼み直し、通知で開く会話を keep に入れる（web/client-wire/lists.mjs）
         initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
         currentId: () => app.state.current, sessions: () => app.state.sessions,
         listReady: () => app.listLoaded.sessions, openGate: app.openGate,

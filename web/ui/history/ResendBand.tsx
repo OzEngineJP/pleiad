@@ -4,7 +4,7 @@ import { Button } from '../components/Button';
 import { ShownButton } from '../components/Shown';
 import { RunningMark } from '../components/RunningMark';
 import { KEY_LABELS } from '../../i18n.mjs';
-import { PEN_PATH } from '../../resend-band.mjs';
+import { EDIT_TEXT_PATH, PEN_PATH } from '../../resend-band.mjs';
 import { t } from './history-text';
 
 interface View {
@@ -16,6 +16,8 @@ interface View {
   sendAria: string;
   forkOnly: boolean;
   hasTail: boolean;
+  /** その場で本文を直す（Channels の投稿の「編集」）。ボタンは［保存］だけ */
+  save?: boolean;
   canSend: boolean;
   sending: 'send' | 'branch' | null;
   confirmation: { target: { time: string } } | null;
@@ -42,7 +44,8 @@ export function ResendNote({ view, actions }: { view: View; actions: Actions }) 
   }, [view.confirmation]);
   return <div onKeyDown={event => { if (!view.sending) actions.key(event.nativeEvent); }}>
     <div className="en-1">
-      <Glyph><path d={PEN_PATH} /></Glyph>
+      {/* その場で直す帯は、メニューの「編集」と同じ文の行（web/icons.mjs の editTextIcon） */}
+      <Glyph><path d={view.save ? EDIT_TEXT_PATH : PEN_PATH} /></Glyph>
       <b>{view.title}</b>
       <span className="q">{view.quote}</span>
       <span className="en-acts">
@@ -69,7 +72,7 @@ export function ResendActions({ view, actions, primary }: { view: View; actions:
   return <>
     <ShownButton ref={view.forkOnly ? primary : undefined} className={view.forkOnly ? 'btn btn-primary' : 'btn btn-quiet'}
       aria-label={t('chat.resend.branchLabel')} aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
-      title={`${branch} (${KEY_LABELS.scheduleKeys})`} shown={view.forkOnly || view.hasTail} kind="fast" disabled={!view.canSend}
+      title={`${branch} (${KEY_LABELS.scheduleKeys})`} shown={!view.save && (view.forkOnly || view.hasTail)} kind="fast" disabled={!view.canSend}
       onClick={actions.branch}>
       {view.sending === 'branch' && <RunningMark />}
       <Glyph>
@@ -82,7 +85,7 @@ export function ResendActions({ view, actions, primary }: { view: View; actions:
       aria-keyshortcuts="Control+Enter Meta+Enter" title={`${view.sendLabel} (${KEY_LABELS.sendKeys})`}
       shown={!view.forkOnly} kind="fast" disabled={!view.canSend} onClick={actions.send}>
       {view.sending === 'send' && <RunningMark />}
-      <Glyph><path d="M21 3L10 14M21 3l-7 18-4-7-7-4z" /></Glyph>
+      <Glyph><path d={view.save ? 'm5 12 4 4L19 6' : 'M21 3L10 14M21 3l-7 18-4-7-7-4z'} /></Glyph>
       <span>{view.sendLabel}</span>
     </ShownButton>
   </>;

@@ -38,6 +38,7 @@ export default async function (t) {
   // ターンの終わりの仕事（turnFailedRow ほか）は web/history/turn.mjs の createTurnPresentation の本物を使う
   const functions = [
     ...["onEvent", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "resetThinking", "clearThread"].map(name => cut(source, name)),
+    cut(readWeb('history/approvals.mjs'), 'sendBrowserWaiting'),
     cut(readWeb('history/approvals.mjs'), 'paintWaitingCards'),
   ].join("\n");
   const noop = () => {};

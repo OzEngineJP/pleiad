@@ -21,11 +21,13 @@ import { createFeedSkills } from './feed-skills.mjs';
 import { notify } from '../file-actions.mjs';
 import { threadDraftKey } from './ch-attach-model.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
-import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
+import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
 import { announce } from '../message-actions.mjs';
 import { replyExcerpt } from './reply-excerpt.mjs';
 import { makeBranchRow } from '../branch-view.mjs';
-import { penGlyph } from '../resend-band.mjs';
+import { penGlyph, saveTail } from '../resend-band.mjs';
+import { removePost, watchRemovals, maskPending, shownRows } from './post-removal.mjs';
+import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs';
 import { createDeck } from './deck.mjs';
 import { createChildHostsCache, childHostsView as buildChildHostsView } from './child-hosts.mjs';
 import { mountThreadHeader as defaultMountThreadHeader } from '../generated/react.mjs';
@@ -176,7 +178,9 @@ export function createThread(host) {
     pending: () => S.pending.map((x) => ({ id: x.postId, text: S.index.get(x.postId)?.text ?? '' })).filter((x) => x.text),
     withdrawPending: (postId) => host.invoke('channels.withdrawPending', { channelId: S.channelId, postId }).then(() => refreshPending()),
     sendPending: (postId) => sendPending(postId),
-    edit: { target: (id) => resendTarget(id), send: (ctx) => resendSend(ctx), branch: (ctx) => resendBranch(ctx), decorate: (id, on, tail) => resendDecorate(id, on, tail), locate: (id) => resendLocate(id) },
+    // 編集して再送信・再送信と、その場で直す「編集」（tail.save。was は下書きから戻すときの保存した形か、今の見立て）が同じ帯を使う
+    edit: { target: (id, was) => (was?.save ? saveTarget(id) : resendTarget(id)), send: (ctx) => (ctx.tail?.save ? savePost(ctx) : resendSend(ctx)),
+      branch: (ctx) => resendBranch(ctx), decorate: (id, on, tail) => resendDecorate(id, on, tail), locate: (id) => resendLocate(id) },
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
     // ↑ で呼び出す、自分がこのスレッドに送った投稿（新しい順。チャットの入力欄と同じ決まり）
     recall: () => S.posts.filter((p) => p.author?.kind === 'human' && !p.deletedAt).reverse(),
@@ -586,7 +590,12 @@ export function createThread(host) {
     get bots() { return S.bots; },
     summaryOf: () => null,
     threadOf: () => null,
-    sessionTitle: (id) => host.state?.sessions?.find((s) => s.id === id)?.title ?? null,
+    // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
+    sessionTitle: (id) => {
+      const title = host.state?.sessions?.find((s) => s.id === id)?.title ?? null;
+      if (title == null && id) void host.ensureListRows?.([id]).then((added) => { if (added && S.ready) paintAll(); });
+      return title;
+    },
     streaming: (p) => streams.streaming(p),   // 書きかけが出ている投稿（状態の行を「書いている」にする。web/channels/post.mjs）
     actions: {
       react: (p, emoji, on, had) => react(p, emoji, on, had),
@@ -681,6 +690,8 @@ export function createThread(host) {
   const threadShown = () => Boolean(S.ready && S.threadId && pageBody.classList.contains('channels') && deck.state !== 'feed');
   function syncUsage(bot = receiver()) {
     const shown = threadShown();
+    // 札・文脈の目盛りが引く bot の会話の行（一覧を閉じて一部だけ読んでいる間は無いことがある。届くと sessionsRefreshed が描き直す）
+    if (shown) void host.ensureListRows?.(Object.values(S.thread?.sessions ?? {}));
     const run = shown ? runOf(bot) : null;
     if (run) vocab.want(run);
     const models = run ? vocab.models(run) : null;
@@ -691,6 +702,7 @@ export function createThread(host) {
     if (!threadShown()) { composer.setContext(null); return; }
     const target = pickThreadContextTarget({ thread: S.thread, posts: S.posts, bots: S.bots });
     if (!target) { composer.setContext(null); return; }
+    void host.ensureListRows?.([target.sessionId]);   // 行が届くと sessionsRefreshed がここを呼び直す
     const context = contextStore.read(target.sessionId, host.state?.sessions ?? []);
     composer.setContext({ target, context });
   }
@@ -1042,17 +1054,20 @@ export function createThread(host) {
   }
   const repaintTurns = (sessionId) => { for (const p of S.posts) if (p.turn && (!sessionId || p.turn.sessionId === sessionId)) repaint(p.id); };
 
+  /** 並べる返信（末尾に続く消えた返信は畳む。web/channels/post-removal.mjs） */
+  const shownReplies = () => shownRows(S.posts.slice(1));
+
   function paintRdiv() {
-    const n = Math.max(0, S.posts.length - 1);
+    const n = shownReplies().length;
     const running = paintActivity(activity, S.thread, S.posts.slice(1), ctx);
     rdiv.hidden = !n && running;
     rdiv.textContent = n ? t('channels:thread.replies', { count: n }) : running ? '' : t('channels:thread.noReplies');
   }
 
   function paintAll() {
-    const [first, ...rest] = S.posts;
+    const first = S.posts[0];
     firstPost.show({ posts: first ? [first] : [] });
-    replyPosts.show({ posts: rest });
+    replyPosts.show({ posts: shownReplies() });
     older.hidden = !S.nextBefore;
     paintRdiv();
     paintDelegates();
@@ -1061,7 +1076,7 @@ export function createThread(host) {
   function addPost(p) {
     S.posts.push(p);
     S.index.set(p.id, p);
-    replyPosts.show({ posts: S.posts.slice(1) });
+    replyPosts.show({ posts: shownReplies() });
     postElement(p.id)?.classList.add('enter');
     paintRdiv();
     paintDelegates();
@@ -1074,6 +1089,7 @@ export function createThread(host) {
     heights.cancel();
     Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [], quotes: new Map(), branches: null });
     answerTarget = null; answerOpener = null; paintAnswerTarget();
+    told = { id: null, names: '' }; toldSeq++; fading.clear();
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget(); childHosts.clear();
     perms.replaceChildren();
     firstPost.show(); replyPosts.show();
@@ -1109,7 +1125,8 @@ export function createThread(host) {
       if (seq !== S.seq) return;
       S.channel = channel;
       // 黙って終えたターンの消えた投稿は並べない（「削除された投稿」の行を残さない。post.mjs の vanishedTurnPost）
-      S.posts = (page.posts ?? []).filter((p) => p.id === threadId || !vanishedTurnPost(p));
+      // 消して 6 秒の［元に戻す］を待っている投稿は、読み直しても消えたまま（maskPending）
+      S.posts = maskPending((page.posts ?? []).filter((p) => p.id === threadId || !vanishedTurnPost(p)));
       S.index = new Map(S.posts.map((p) => [p.id, p]));
       S.thread = (page.threads ?? []).find((th) => th.threadId === threadId) ?? null;
       S.nextBefore = page.nextBefore ?? null;
@@ -1168,7 +1185,7 @@ export function createThread(host) {
     try {
       const page = await host.invoke('channels.read', { channelId: S.channelId, threadId: S.threadId, before: S.nextBefore, limit: PAGE });
       if (seq !== S.seq) { probe.cancel(); return; }
-      const olderPosts = (page.posts ?? []).filter((p) => !S.index.has(p.id) && !vanishedTurnPost(p));
+      const olderPosts = maskPending((page.posts ?? []).filter((p) => !S.index.has(p.id) && !vanishedTurnPost(p)));
       scrollFollow.stop();   // 開いた直後の合わせ直しが残っていても、古い行を足す間は末尾へ引き戻さない（#471）
       const before = log.scrollHeight - log.scrollTop;
       S.posts = [S.posts[0], ...olderPosts, ...S.posts.slice(1)];
@@ -1265,9 +1282,13 @@ export function createThread(host) {
     // 原文は、このスレッド（DM）で bot が受けた人の投稿だけ
     const received = p.author?.kind === 'human' && (S.channel?.kind === 'dm' || Object.keys(S.thread?.sessions ?? {}).length > 0);
     const had = (emoji) => (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human');
+    // 編集（その場で直す）・削除（承認済み 2026-12-11。組織のチャンネルには置かない）
+    const fix = postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly() });
     const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
       copyButton: postTool(node, 'copy') ?? null, channelId: S.channelId,
+      ...(fix.edit ? { editPost: () => beginEdit(p) } : {}),
+      ...(fix.remove ? { remove: () => removePost({ invoke: (op, args) => host.invoke(op, args), channelId: S.channelId, post: p }) } : {}),
       pick: (emoji) => react(p, emoji, true, had(emoji)),
       // 「この投稿に返信」: タッチは道具の列が ⋯ だけなので、ここが入口（広い画面でも同じ項目を置く）
       reply: threadReadOnly() || S.channel?.archivedAt ? null : () => selectAnswerTarget(p, more ?? anchor),
@@ -1310,7 +1331,8 @@ export function createThread(host) {
     if (!on || !node) return;
     node.classList.add('edit-src');
     const tag = el('span', 'editing-tag');
-    tag.append(penGlyph(), t('chat.resend.tag'));
+    // その場で直す（tail.save）ときは、メニューの「編集」と同じ字の行の印。送り直すときは鉛筆
+    tag.append(penGlyph(Boolean(tail?.save)), t('chat.resend.tag'));
     node.querySelector('.post-head .post-name')?.after(tag);
     if (!tail?.any) return;
     const idx = S.posts.findIndex((x) => x.id === id);
@@ -1359,6 +1381,103 @@ export function createThread(host) {
       return true;
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
+  // ---------------------------------------------------------------- 編集（その場で本文を直す。承認済み 2026-12-11）
+  // 帯は送り直しと同じ（tail.save）。bot は起こさず、次に届けるときに直したことを伝える。帯の 2 行目は、この投稿を読んだ bot の名前
+  let told = { id: null, names: '' };
+  let toldSeq = 0;
+  function readTold(id) {
+    const seq = ++toldSeq;
+    const channelId = S.channelId;
+    told = { id, names: '' };
+    host.invoke('channels.deliveries', { channelId, postId: id }).then((got) => {
+      if (seq !== toldSeq || S.channelId !== channelId) return;
+      const names = [...new Set((got?.deliveries ?? []).map((d) => S.bots.get(d.botId)?.name).filter(Boolean))].join('、');
+      told = { id, names };
+      if (names && composer.edit.id === id && composer.edit.tail?.save) composer.edit.setTail(saveTail(names));
+    }).catch(() => { /* 読めなければ 2 行目を出さない */ });
+  }
+  /** その場で直す投稿の見立て。直せない（消えた・組織のチャンネル・読み取り専用）なら null */
+  function saveTarget(id) {
+    const p = S.index.get(id);
+    if (!postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly() }).edit) return null;
+    if (told.id !== id) readTold(id);
+    return { time: whenText(p.at), tail: saveTail(told.names) };
+  }
+  function beginEdit(p) {
+    told = { id: null, names: '' };   // 開くたびに読み直す（その後に読んだ bot がいるかもしれない）
+    const found = saveTarget(p.id);
+    if (!found) return;
+    composer.edit.begin({ id: p.id, time: found.time, tail: found.tail }, { text: p.text ?? '', attached: (p.attachments ?? []).map((a) => ({ ...a })) }, { focus: 'text' });
+  }
+  /** ［保存］。添付は外したものも伝わるよう、いつも残すものすべてを渡す。失敗したら帯を残して理由を出す */
+  async function savePost({ id, text }) {
+    const p = S.index.get(id);
+    if (!saveTarget(id)) { composer.edit.targetLost(); return false; }
+    const body = composer.attach.compose(text);
+    try {
+      const saved = await host.invoke('channels.edit', { channelId: S.channelId, postId: id, text: body.text, attachments: body.attachments });
+      announce(t('chat.resend.saved'));
+      // 知らせ（channelPost）より先に応答が届いたときも、直した本文をすぐ出す
+      if (saved?.id === id && S.index.get(id) === p) {
+        const { wake: _wake, addedMembers: _added, ...post } = saved;
+        Object.assign(p, post);
+        repaint(id);
+      }
+      return true;
+    } catch (err) { composer.say(t('chat.resend.saveFailed', { error: err?.message ?? String(err) }), true); return false; }
+  }
+
+  // ---------------------------------------------------------------- 削除（6 秒の［元に戻す］。web/channels/post-removal.mjs）
+  // 消した投稿は列に残して deletedAt を付け、描くときに末尾の消えた返信を畳む。消える行は薄くしてから外し、残る行（後ろに投稿がある・根）は
+  // 「削除された投稿」に入れ替える。元に戻すと、畳んだ行も戻して 1 回光らせる
+  const fading = new Set();
+  async function dropRow(cur, mark) {
+    const before = new Set(shownReplies().map((x) => x.id));
+    mark();
+    if (answerTarget === cur.id) clearAnswerTarget({ focus: false });
+    const after = new Set(shownReplies().map((x) => x.id));
+    const gone = [...before].filter((id) => !after.has(id));
+    if (gone.length) {
+      for (const id of gone) fading.add(id);
+      await Promise.all(gone.map((id) => hideRow(postElement(id))));
+      for (const id of gone) fading.delete(id);
+      paintAll();
+    } else {
+      await swapRow(postElement(cur.id), () => repaint(cur.id));
+      paintRdiv();
+    }
+    afterPosts();
+  }
+  function bringBack(cur) {
+    const before = new Set(shownReplies().map((x) => x.id));
+    const kept = postElement(cur.id);
+    const wasFading = fading.has(cur.id);
+    delete cur.deletedAt;
+    paintAll();
+    const node = postElement(cur.id);
+    if (!node) return;
+    // 畳んだ行（消えかけの行を含む）は現れる。残っていた行は「削除された投稿」から元の本文へ入れ替える
+    for (const x of shownReplies()) if (!before.has(x.id) && x.id !== cur.id) void showRow(postElement(x.id));
+    if (node === kept && !wasFading && !node.hidden) void swapRow(node, () => repaint(cur.id));
+    else { if (node === kept) repaint(cur.id); void showRow(node); }
+    flashPost(node);
+    afterPosts();
+  }
+  watchRemovals({
+    hide(entry) {
+      if (entry.channelId !== S.channelId || !S.ready) return;
+      const cur = S.index.get(entry.post.id);
+      if (!cur || cur.deletedAt) return;
+      void dropRow(cur, () => { cur.deletedAt = entry.at; });
+    },
+    restore(entry) {
+      if (entry.channelId !== S.channelId || !S.ready) return;
+      const cur = S.index.get(entry.post.id);
+      // 消したのがこの画面の印（entry.at）のときだけ戻す（ほかの窓で本当に消えたものは戻さない）
+      if (!cur || cur.deletedAt !== entry.at) return;
+      bringBack(cur);
+    },
+  });
   // ---------------------------------------------------------------- 送信待ち
   let pendingTimer = 0;
   async function refreshPending() {
@@ -1491,7 +1610,7 @@ export function createThread(host) {
   function goTo(p) {
     scrollFollow.stop();
     const node = postElement(p.id);
-    if (!node) return;
+    if (!node) return false;
     endJump?.();
     const release = heights.hold(node);
     const box = log.getBoundingClientRect(), r = node.getBoundingClientRect();
@@ -1513,15 +1632,15 @@ export function createThread(host) {
     };
     endJump = finish;
     raf = requestAnimationFrame(watch);
+    return true;
   }
   async function jumpToPost(id, current = () => true) {
     const seq = S.seq;
     const here = () => seq === S.seq && current();
     const post = await findPostByPaging({ current: here, find: () => S.index.get(id), cursor: () => S.nextBefore, loadOlder });
     if (!here()) return;
-    // 遡りきっても無い（消された・黙って終えたターンの投稿）。リンクを押しても何も起きないように見えないよう、知らせる
-    if (post) goTo(post);
-    else notify(t('channels:thread.postNotFound'));
+    // 遡りきっても無い・消して畳んだ（消された・黙って終えたターンの投稿）。リンクを押しても何も起きないように見えないよう、知らせる
+    if (!post || !goTo(post)) notify(t('channels:thread.postNotFound'));
   }
   /** 通知の一覧から開いたとき、着いたら送って輪を付ける投稿。読み込みが済んでから flushReveal が使う */
   let pendingReveal = null;
@@ -1580,8 +1699,14 @@ export function createThread(host) {
       const cur = S.index.get(p.id);
       if (!cur) return;
       const was = cur.state;
-      Object.assign(cur, p, op === 'delete' ? { deletedAt: p.deletedAt ?? Date.now() } : {});
-      repaint(p.id);   // 保存された本文が伸びた分は、ここで本文に吸収され、書きかけの残りが縮む
+      if (op === 'delete') {
+        // ほかの窓・bot が消した: 末尾なら行を薄くして畳み、途中なら「削除された投稿」へ入れ替える（この窓で消した分は印が付いている）
+        const mark = () => Object.assign(cur, p, { deletedAt: p.deletedAt ?? Date.now() });
+        if (cur.deletedAt) { mark(); if (!fading.has(p.id)) repaint(p.id); } else void dropRow(cur, mark);
+      } else {
+        Object.assign(cur, p);
+        repaint(p.id);   // 保存された本文が伸びた分は、ここで本文に吸収され、書きかけの残りが縮む
+      }
       if (p.turn?.sessionId && was !== p.state && !LIVE.has(p.state)) { tools.refresh(p.turn.sessionId, { force: true }); streams.settled(p.turn.sessionId); }
     }
     paintRdiv();
@@ -1594,8 +1719,12 @@ export function createThread(host) {
   function onRoot(op, p) {
     const cur = S.index.get(p.id);
     if (!cur) return;
-    Object.assign(cur, p, op === 'delete' ? { deletedAt: p.deletedAt ?? Date.now() } : {});
-    repaint(p.id);
+    // 根は消えても「削除された投稿」の行で残す（返信はそのまま）。入れ替えは dropRow が受け持つ
+    if (op === 'delete' && !cur.deletedAt) void dropRow(cur, () => Object.assign(cur, p, { deletedAt: p.deletedAt ?? Date.now() }));
+    else {
+      Object.assign(cur, p, op === 'delete' ? { deletedAt: p.deletedAt ?? Date.now() } : {});
+      repaint(p.id);
+    }
     paintHead();
     toc.refresh(); nav.refresh(); nav.syncRunning();
   }

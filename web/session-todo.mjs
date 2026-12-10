@@ -108,6 +108,7 @@ const BY_KEY = { done: 'done', started: 'started', added: 'added', reopened: 'ch
  * @param {(sessionId: string) => void} [o.openSession] 作った会話を開く（ページの「作った会話」と、bot の行の「スレッド名 ↗」）
  * @param {(sessionId: string) => string} [o.sessionTitle] 作った会話の名前（originTitle）
  * @param {(sessionId: string) => boolean} [o.isHere] 作った会話が今の場所（同じスレッドのほかの bot の会話など）なら true
+ * @param {(ids: string[]) => Promise<boolean>} [o.ensureRows] 作った会話の行を一覧に足す（一覧を閉じて一部だけ読んでいるとき。足したら true）
  */
 export function createSessionTodo(o) {
   const { host, header, entry, narrow } = o;
@@ -251,6 +252,15 @@ export function createSessionTodo(o) {
     const sessionId = it.origin?.sessionId;
     if (!sessionId || sessionId === conversationId || !o.openSession || o.isHere?.(sessionId)) return null;
     return { sessionId, label: o.sessionTitle?.(sessionId) || t('todo.page.openChat') };
+  }
+  /** 開いている bot の ToDo の「スレッド名 ↗」: 名前を引く会話の行が一覧に無ければ（一覧を閉じて一部だけ読んでいる）足してもらい、届いたら塗り直す */
+  function ensureOrigins() {
+    if (!o.ensureRows || !botScope(S.session)) return;
+    const ids = [...new Set(S.items.map(it => it.origin?.sessionId)
+      .filter(id => id && id !== conversationId && !o.isHere?.(id)))].slice(0, 6);
+    if (!ids.length) return;
+    const sid = S.session;
+    void o.ensureRows(ids).then(added => { if (added && S.session === sid && isOpen) refresh(false); });
   }
   function openOrigin(sessionId) { closePage(); close(); o.openSession(sessionId); }
   function fillFoot(p, it) {
@@ -666,7 +676,7 @@ export function createSessionTodo(o) {
     nativeStatus.hidden = !unavailable;
     const current = flowView() ? 'flow' : linksView() ? 'links' : 'list';
     for (const b of seg.children) { const on = b.dataset.v === current; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
-    if (isOpen) apply(anim, how);
+    if (isOpen) { apply(anim, how); ensureOrigins(); }
     drawArtifacts();
     paintDot();
     if (page) renderPage();

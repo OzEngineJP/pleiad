@@ -30,6 +30,18 @@ export function createApprovalPresentation(dependencies) {
     recordWaiting: entry => { if (!runtime?.conversationOnly) slowClient.recordWaiting(entry); },
   });
 
+  /**
+   * 設定 › ブラウザーの「ブラウザーを待っている会話」の名前。一覧を閉じて一部だけ読んでいる間は行が無いことがあるので、
+   * 足してもらい、届いたら名前を送り直す（web/session-list-sync.mjs の createListRowsEnsure。1 つの会話につき 1 回だけ頼む）
+   */
+  function sendBrowserWaiting() {
+    const waiting = [...state.waitingCards.values()].filter(p => p.browserHandoff && !p.remote);
+    dependencies.browserSettings.receiveWaiting(waiting
+      .map(p => state.sessions.find(s => s.id === p.sessionId)?.title || t('session.untitled')));
+    const ids = waiting.map(p => p.sessionId);
+    if (ids.length) void dependencies.ensureListRows?.(ids)?.then(added => { if (added) sendBrowserWaiting(); });
+  }
+
   function paintWaitingCards(ev) {
     if (!sessionLoads.isPending(state.displayLoad)) pruneSettingCards();
     for (const card of state.waitingCards.values()) {
@@ -41,8 +53,7 @@ export function createApprovalPresentation(dependencies) {
     if (state.current && !state.loadingSession && !sessionLoads.isPending(state.displayLoad)) paintPendingPerms(state.current);
     dependencies.channelsUi.onEvent(ev);
     dependencies.browserEntry?.paint();
-    dependencies.browserSettings.receiveWaiting([...state.waitingCards.values()].filter(p => p.browserHandoff && !p.remote)
-      .map(p => state.sessions.find(s => s.id === p.sessionId)?.title || t('session.untitled')));
+    sendBrowserWaiting();
     paintComputerWait();
     if (syncWaitingStatus()) renderSessions();
     syncStopAndResume();

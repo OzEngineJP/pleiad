@@ -151,8 +151,54 @@ export default async function (t) {
     t.ok('edit: bot は自分の投稿は直せて、人の投稿・別の会話の AI の投稿は直せない', (await run(agent('s_bot'), 'channels.edit', { channelId: cid, postId: byBot.result.id, text: '直し' })).ok
       && (await run(agent('s_bot'), 'channels.edit', { channelId: cid, postId: byHuman.result.id, text: 'x' })).code === 'NOT_YOUR_POST' && (await run(agent('s_bot'), 'channels.edit', { channelId: cid, postId: byAgent.result.id, text: 'x' })).code === 'NOT_YOUR_POST');
     t.ok('edit: agent は自分の会話の投稿だけ（別の会話の AI は不可）', (await run(agent('s_chat'), 'channels.edit', { channelId: cid, postId: byAgent.result.id, text: 'AI の直し' })).ok && (await run(agent('s_other'), 'channels.edit', { channelId: cid, postId: byAgent.result.id, text: 'x' })).code === 'NOT_YOUR_POST');
-    t.ok('delete: 自分の投稿は消せる（本文は空で形が残る）・他人のは NOT_YOUR_POST・消した投稿は POST_NOT_FOUND', (await run(HUMAN, 'channels.delete', { channelId: cid, postId: byHuman.result.id })).result.deleted === true
-      && (await run(HUMAN, 'channels.delete', { channelId: cid, postId: byBot.result.id })).code === 'NOT_YOUR_POST' && (await run(HUMAN, 'channels.delete', { channelId: cid, postId: byHuman.result.id })).code === 'POST_NOT_FOUND');
+    t.ok('delete: 自分の投稿は消せる（本文は空で形が残る）・AI は他人の投稿を消せない（NOT_YOUR_POST）・消した投稿は POST_NOT_FOUND', (await run(HUMAN, 'channels.delete', { channelId: cid, postId: byHuman.result.id })).result.deleted === true
+      && (await run(agent('s_chat'), 'channels.delete', { channelId: cid, postId: byBot.result.id })).code === 'NOT_YOUR_POST' && (await run(agent('s_bot'), 'channels.delete', { channelId: cid, postId: byAgent.result.id })).code === 'NOT_YOUR_POST'
+      && (await run(HUMAN, 'channels.delete', { channelId: cid, postId: byHuman.result.id })).code === 'POST_NOT_FOUND');
+    // 人は bot の投稿を消せる（直せない）。消した本文は記録（.jsonl）に残る。組織のチャンネルでは「誰が書いたか」が載るまで断る
+    const botDoomed = await run(agent('s_bot'), 'channels.post', { channelId: cid, text: 'bot の消される返事' });
+    const botDeleted = await run(HUMAN, 'channels.delete', { channelId: cid, postId: botDoomed.result.id });
+    const logs = await Promise.all((await fs.readdir(path.join(tmp, 'channels'), { recursive: true })).filter((f) => f.endsWith('.jsonl')).map((f) => fs.readFile(path.join(tmp, 'channels', f), 'utf8')));
+    t.ok('delete: 人は bot の投稿を消せる。画面からは消えて（本文は空）、記録には本文が残る', botDeleted.ok && botDeleted.result.deleted === true
+      && (await channels.getPost({ channelId: cid, postId: botDoomed.result.id })).deletedAt > 0 && (await channels.getPost({ channelId: cid, postId: botDoomed.result.id })).text === ''
+      && logs.some((s) => s.includes('bot の消される返事')), JSON.stringify(botDeleted));
+    const orgChannel = await channels.create({ name: 'org-ops', workspaceId: 'ws_org' });
+    const orgBotPost = await channels.post({ channelId: orgChannel.id, text: '組織の bot の投稿' }, { kind: 'bot', botId: 'b_owl' });
+    const orgDenied = await run(HUMAN, 'channels.delete', { channelId: orgChannel.id, postId: orgBotPost.id });
+    t.ok('delete: 組織のチャンネルでは、人も bot の投稿を消せない（NOT_YOUR_POST。投稿は残る）', !orgDenied.ok && orgDenied.code === 'NOT_YOUR_POST'
+      && !(await channels.getPost({ channelId: orgChannel.id, postId: orgBotPost.id })).deletedAt, JSON.stringify(orgDenied));
+
+    // 人が直しただけでは起こさない。直して @ を足したら、足した bot だけ起こす（メンバーでなければ足す）
+    const woken = [];
+    const wakeDeps = { ...deps, wake: async (a) => { woken.push(a); return { woken: true }; } };
+    const runW = (p, id, args) => registry.invoke(p, id, args, wakeDeps);
+    const asked = await runW(HUMAN, 'channels.post', { channelId: cid, text: '直す前 @Owl' });
+    const plainEdit = await runW(HUMAN, 'channels.edit', { channelId: cid, postId: asked.result.id, text: '直した後 @Owl' });
+    t.ok('edit: @ を変えずに直しても、誰も起こさない（wake の欄も無い）', plainEdit.ok && woken.length === 0 && plainEdit.result.wake === undefined && plainEdit.result.editedAt > 0, JSON.stringify(plainEdit.result));
+    const addEdit = await runW(HUMAN, 'channels.edit', { channelId: cid, postId: asked.result.id, text: '直した後 @Owl @Lynx も見て' });
+    t.ok('edit: 直して @ を足したら、足した bot（Lynx）だけ起こす。前からいた Owl は起こさない', addEdit.ok && woken.length === 1 && woken[0].botId === 'b_lynx' && woken[0].postId === asked.result.id
+      && addEdit.result.wake?.[0]?.status === 'woken' && addEdit.result.mentions.includes('b_lynx'), JSON.stringify({ woken, wake: addEdit.result.wake }));
+    t.ok('edit: 足した bot がメンバーでなければ、メンバーに足して知らせを返す', addEdit.result.addedMembers?.join() === 'b_lynx'
+      && (await run(HUMAN, 'channels.get', { channelId: cid })).result.members.includes('b_lynx'), JSON.stringify(addEdit.result.addedMembers));
+    const botOwn = await runW(agent('s_bot'), 'channels.post', { channelId: cid, text: 'bot の直す投稿' });
+    const botEdit = await runW(agent('s_bot'), 'channels.edit', { channelId: cid, postId: botOwn.result.id, text: 'bot が直した @Lynx' });
+    t.ok('edit: bot が自分の投稿を直して @ を足しても起こさない（起こすのは人の直しだけ）', botEdit.ok && woken.length === 1, JSON.stringify(woken));
+
+    // 画面の「編集」は添付も差し替える（残す添付のすべてを渡す。[] で外す。省くと今のまま）。本文は添付が残るときだけ空にできる
+    const runEA = (p, args) => registry.invoke(p, 'channels.edit', { channelId: cid, ...args }, attDeps);
+    const attPost = await runAtt(HUMAN, { text: '添付つき', attachments: [{ path: '/tmp/a.txt', name: 'a.txt' }, { path: '/tmp/b.txt', name: 'b.txt' }] });
+    const keepOne = await runEA(HUMAN, { postId: attPost.result.id, text: '', attachments: [{ path: '/tmp/b.txt', name: 'b.txt' }] });
+    t.ok('edit: 人は添付を差し替えられる（確かめた形で保存）。添付が残れば本文は空でよい', keepOne.ok && keepOne.result.text === '' && keepOne.result.attachments?.map((a) => a.path).join() === '/tmp/b.txt'
+      && keepOne.result.attachments[0].origin === 'host', JSON.stringify(keepOne));
+    const textOnly = await runEA(HUMAN, { postId: attPost.result.id, text: '本文だけ直す' });
+    t.ok('edit: attachments を省くと添付は今のまま', textOnly.ok && textOnly.result.attachments?.length === 1, JSON.stringify(textOnly.result.attachments));
+    const emptyAll = await runEA(HUMAN, { postId: attPost.result.id, text: '  ', attachments: [] });
+    t.ok('edit: 本文も添付も空にはできない（INVALID。投稿は今のまま）', !emptyAll.ok && emptyAll.code === 'INVALID'
+      && (await channels.getPost({ channelId: cid, postId: attPost.result.id })).text === '本文だけ直す', JSON.stringify(emptyAll));
+    const dropAll = await runEA(HUMAN, { postId: attPost.result.id, text: '添付を外した', attachments: [] });
+    t.ok('edit: [] を渡すと添付を外す', dropAll.ok && (dropAll.result.attachments ?? []).length === 0, JSON.stringify(dropAll.result.attachments));
+    t.ok('edit: 読めない添付があれば INVALID', (await runEA(HUMAN, { postId: attPost.result.id, text: 'x', attachments: [{ path: '/tmp/missing.txt' }] })).code === 'INVALID');
+    t.ok('edit: 添付を差し替えられるのは人だけ（AI は本文だけ）', (await runEA(agent('s_chat'), { postId: agentAtt.result.id, text: 'AI', attachments: [] })).code === 'INVALID');
+    t.ok('edit: 添付の無い投稿の本文を空にはできない', (await run(HUMAN, 'channels.edit', { channelId: cid, postId: asked.result.id, text: '' })).code === 'INVALID');
 
     // react・既読・止める
     const target = byBot.result.id;

@@ -7,6 +7,8 @@
 // - 書きかけは聞かずに脇へ取り、送り直す・取り消すと戻す。別の発言の編集を選んだら、直していなければ黙って切り替え、直していれば帯の中で聞く
 // - Ctrl/⌘+Enter = 送り直す、Ctrl/⌘+Shift+Enter = 分岐して送る（日時の予約は使わない）、Esc = 取り消す
 // - 状態は下書きと一緒に保存する（snapshot / restore）。会話を切り替えても、読み込み直しても続く
+// - Channels の投稿の「編集」（その場で本文を直す）も同じ帯を使う。tail.save（web/resend-band.mjs の saveTail）のとき、
+//   帯の題は「HH:MM の投稿を編集中」、ボタンは［保存］だけ（分岐しない・消える範囲の薄めも無い）。host.send が保存する
 //
 // 何を送るか（巻き戻して送る・分岐して送る・元の位置の見せ方）は呼び出し側（host）が持つ。ここは状態・帯・ボタン・キー・書きかけの出し入れ。
 import { normalizeEditingState } from '../md-editing-state.mjs';
@@ -75,7 +77,9 @@ export function createEditMode({ composer, t, announce = () => {}, host, mountBa
   const valid = () => { const c = host.read(); return Boolean(c.text.trim() || c.attached.length); };
   // i18n-dynamic: chat.resend.title
   // i18n-dynamic: chat.resend.announce
-  const titleText = () => t(kind === 'reply' ? 'chat.resend.titleReply' : 'chat.resend.title', { time: st.time });
+  // その場で直す（tail.save。Channels の投稿の「編集」）ときは「HH:MM の投稿を編集中」、ボタンは［保存］だけ
+  const saving = () => Boolean(st?.tail?.save);
+  const titleText = () => t(saving() ? 'chat.resend.titlePost' : kind === 'reply' ? 'chat.resend.titleReply' : 'chat.resend.title', { time: st.time });
 
   function render(canSend) {
     const { label, aria } = sendLabels(st.tail);
@@ -83,7 +87,7 @@ export function createEditMode({ composer, t, announce = () => {}, host, mountBa
     ui.view.render({
       title: titleText(), quote: st.quote ? `「${st.quote}」` : '',
       lines: tailLines(st.tail, texts), hasDraft: Boolean(st.stash.text.trim() || st.stash.attached.length),
-      sendLabel: label, sendAria: aria, forkOnly: Boolean(st.tail.forkOnly), hasTail: Boolean(st.tail.any),
+      sendLabel: label, sendAria: aria, forkOnly: Boolean(st.tail.forkOnly), hasTail: Boolean(st.tail.any), save: saving(),
       canSend, sending, confirmation: st.confirm,
     });
   }
@@ -182,7 +186,7 @@ export function createEditMode({ composer, t, announce = () => {}, host, mountBa
   /** 入力欄が編集中になったことを読み上げに伝える（帯の文を添えて） */
   function say() {
     const lines = tailLines(st.tail, texts);
-    announce(t(kind === 'reply' ? 'chat.resend.announceReply' : 'chat.resend.announce', { time: st.time }) + (lines.length ? ` ${lines.join(' ')}` : ''));
+    announce(t(saving() ? 'chat.resend.announcePost' : kind === 'reply' ? 'chat.resend.announceReply' : 'chat.resend.announce', { time: st.time }) + (lines.length ? ` ${lines.join(' ')}` : ''));
   }
 
   function switchTo(next) {
@@ -237,16 +241,17 @@ export function createEditMode({ composer, t, announce = () => {}, host, mountBa
     snapshot() {
       if (!st) return null;
       return { v: 1, id: st.id, time: st.time, quote: st.quote, base: { text: st.base.text, paths: st.base.paths.slice() },
-        stash: { text: st.stash.text, attached: st.stash.attached.map((a) => ({ ...a })), ...(st.stash.editing ? { editing: st.stash.editing } : {}) } };
+        stash: { text: st.stash.text, attached: st.stash.attached.map((a) => ({ ...a })), ...(st.stash.editing ? { editing: st.stash.editing } : {}) },
+        ...(saving() ? { save: true } : {}) };
     },
     /**
-     * 保存した状態を戻す（入力欄の中身は下書きの側で戻してある）。resolve(id) は { tail, time? }、元の発言が無ければ null。
-     * 無いときは編集をやめ、脇の書きかけを今の中身に足す。戻したら true
+     * 保存した状態を戻す（入力欄の中身は下書きの側で戻してある）。resolve(id, saved) は { tail, time? }、元の発言が無ければ null。
+     * saved.save は、その場で直していた（［保存］の帯）か。無いときは編集をやめ、脇の書きかけを今の中身に足す。戻したら true
      */
     restore(saved, resolve) {
       this.reset();
       if (!saved || typeof saved.id !== 'string') return false;
-      const found = resolve(saved.id);
+      const found = resolve(saved.id, saved);
       const editing = normalizeEditingState(saved.stash?.text, saved.stash?.editing);
       const stash = { text: String(saved.stash?.text ?? ''), attached: Array.isArray(saved.stash?.attached) ? saved.stash.attached : [], ...(editing ? { editing } : {}) };
       if (!found) {
@@ -320,7 +325,8 @@ export function createEditMode({ composer, t, announce = () => {}, host, mountBa
       return run('send');
     },
     async branch() {
-      if (!st || sending || !valid()) return false;
+      // その場で直すときは分岐しない（［保存］だけ）
+      if (!st || sending || saving() || !valid()) return false;
       return run('branch');
     },
     /** 帯の中の再描画（走り出した直後など、送る前に呼び手が見直したいとき） */

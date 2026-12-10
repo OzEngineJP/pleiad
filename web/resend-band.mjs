@@ -6,9 +6,12 @@ import { t } from './i18n.mjs';
 import { toolChange } from './render.mjs';
 
 export const PEN_PATH = 'M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3';
-export function penGlyph() {
+// その場で直す（Channels の投稿の「編集」）の印。メニューの「編集」と同じ字の行（web/icons.mjs の editTextIcon）。鉛筆は「編集して再送信」
+export const EDIT_TEXT_PATH = 'M4 6h16M4 11h12M4 16h8';
+/** 「編集中」の札の印。save なら字の行（その場で直す）、そうでなければ鉛筆（送り直す） */
+export function penGlyph(save = false) {
   const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  svg.append(svgEl('path', { d: PEN_PATH }));
+  svg.append(svgEl('path', { d: save ? EDIT_TEXT_PATH : PEN_PATH }));
   return svg;
 }
 
@@ -32,8 +35,17 @@ export function tailInfo(messages, index, { running = false, forkOnly = false } 
   };
 }
 
+/**
+ * その場で本文を直す（Channels の投稿の「編集」）ときの見立て。送り直さないので消えるものは無い。
+ * told は投稿を読んだ bot の名前（「、」でつないだもの。読んだ bot がいなければ ''）
+ */
+export function saveTail(told = '') {
+  return { save: true, told: String(told ?? ''), saved: 0, users: 0, files: false, running: false, forkOnly: false, any: false };
+}
+
 /** 帯に出す文（消えるもの・止まるもの・戻らないもの）。texts.running は文の差し替え（スレッドは「元の会話」を「このスレッド」に） */
 export function tailLines(tail, texts = {}) {
+  if (tail.save) return tail.told ? [t('chat.resend.toldLater', { bot: tail.told })] : [];
   if (tail.forkOnly) return [t('chat.resend.delegated')];
   const lines = [];
   if (tail.saved > 0) lines.push(tail.users > 0 ? t('chat.resend.removeUsers', { count: tail.users }) : t('chat.resend.removeReplies'));
@@ -44,6 +56,7 @@ export function tailLines(tail, texts = {}) {
 
 /** ［送り直す］の名前（走っている返答があれば［止めて送り直す］）と、読み上げに足す「消えるもの」 */
 export function sendLabels(tail) {
+  if (tail.save) return { label: t('chat.resend.save'), aria: t('chat.resend.save') };
   const label = tail.running ? t('chat.resend.stopSend') : t('chat.resend.send');
   const removes = tail.saved > 0
     ? (tail.users > 0 ? t('chat.resend.removesUsers', { count: tail.users }) : t('chat.resend.removesReplies'))

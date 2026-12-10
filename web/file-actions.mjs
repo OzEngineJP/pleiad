@@ -72,10 +72,18 @@ const TOAST_MS = 4000;
 let toastMs = TOAST_MS;
 // toastHover はポインターが載っている間、toastFocus はフォーカスが中にある間。toastBack はフォーカスが入る前に居た所
 let toastTimer, toastHover = false, toastFocus = false, toastBack = null;
+// いま出している知らせが、ボタンを押されずに閉じたとき（時間切れ・✕・次の知らせに替わった）に呼ぶもの（notify の onClose）
+let toastClose = null;
+/** 閉じた合図を 1 度だけ送る（ボタンを押したときは送らない） */
+function settleToast() {
+  const done = toastClose; toastClose = null;
+  if (done) try { done(); } catch (e) { console.error(e); }
+}
 function hideToast(box) {
   clearTimeout(toastTimer); toastHover = toastFocus = false; setShownOnChange(box, false, { kind: 'fast' });
   box.classList.remove('has-action');
   box.querySelector('.file-toast-action')?.remove();
+  settleToast();
 }
 /** 消えるまでの時間を数え直す。ポインターが載っている・フォーカスが中にある間は数えない */
 function armToast(box) {
@@ -109,9 +117,13 @@ function createToast() {
  * 拡大表示（モーダルの dialog）が開いていればその中に出す（外に出すと背景の幕の下に隠れる）
  * @param {string} text
  * @param {{ label: string, onClick: () => void } | null} [action] 文の横に出すボタン（「元に戻す」など）
- * @param {{ ms?: number }} [options] ms: 消えるまでの時間（既定 4000。ゴミ箱の「元に戻す」は 6000）
+ * @param {{ ms?: number, onClose?: () => void }} [options] ms: 消えるまでの時間（既定 4000。ゴミ箱の「元に戻す」は 6000）。
+ *   onClose: ボタンを押されずに閉じたとき（時間切れ・✕・次の知らせに替わった）に 1 度だけ呼ぶ（投稿の削除は、ここでホストへ送る）
  */
-export function notify(text, action = null, { ms = TOAST_MS } = {}) {
+export function notify(text, action = null, { ms = TOAST_MS, onClose = null } = {}) {
+  // 前の知らせは、ここで替わって閉じる（待っていたものを先に片付ける）
+  settleToast();
+  toastClose = typeof onClose === 'function' ? onClose : null;
   toastMs = Number.isFinite(ms) && ms > 0 ? ms : TOAST_MS;
   const host = document.querySelector('dialog[open]') ?? document.body;
   const box = document.querySelector('.file-toast') ?? createToast();
@@ -126,6 +138,7 @@ export function notify(text, action = null, { ms = TOAST_MS } = {}) {
     act.textContent = action.label;
     act.onclick = () => {
       const handler = action.onClick;
+      toastClose = null;   // ボタンで閉じたときは onClose を呼ばない（「元に戻す」で削除を送らない）
       hideToast(box);
       handler();
     };

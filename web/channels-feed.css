@@ -63,6 +63,8 @@
 .post-body > :last-child{margin-bottom:0}
 :is(.post-body,.md-content) .mention{color:var(--ink-blue);font-weight:600}
 .post-deleted{color:var(--ink-weak);font-style:italic}
+/* 編集済みの印は本文の最後の文に続ける（web/channels/post.mjs の appendAtEnd） */
+.post-body .post-edited{margin-left:4px;white-space:nowrap;font-style:normal;font-weight:400}
 .post.deleted .post-av{opacity:.5}
 /* bot のターンの投稿・ルーティンの実行の根の状態（回る弧・◆・✕）。緑の ✓ で成功と見せない */
 /* 行の高さを 16px に決め、弧（14px）・顔（16px）・字・点を同じ中心線にそろえる */

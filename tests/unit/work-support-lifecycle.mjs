@@ -73,6 +73,21 @@ export default async function(t) {
     && sessions.length === 0 && failed.length === 1);
   botNav.dispose();
 
+  // 一覧を閉じて一部だけ読んでいる間（web/session-list-sync.mjs の createListRowsEnsure）: 行が無い会話は、行を足してもらってから行き先を決める
+  const late = { channels: [], sessions: [], asked: [] };
+  let arrived = false;
+  const lateNav = createNotificationNavigation({
+    openSession: async id => { late.sessions.push(id); return true; },
+    jumpToMessage: async () => {}, openSettings: async () => {}, closeDrawer() {},
+    openChannel: async target => { late.channels.push(target); return true; },
+    resolveSession: id => (arrived && id === 's_old' ? { channelId: 'c9', threadId: 't9' } : null),
+    ensureSession: id => (arrived ? null : (late.asked.push(id), Promise.resolve().then(() => { arrived = true; return true; }))),
+  });
+  await lateNav.open('s_old');
+  t.ok('一覧に行が無い bot の会話は、行を足してから bot のスレッドへ開く（Chats で開かない）',
+    late.asked.join() === 's_old' && late.sessions.length === 0 && late.channels[0]?.channelId === 'c9');
+  lateNav.dispose();
+
   await verifyDetail(t);
   await verifyUsage(t);
   await verifyTargets(t);
