@@ -3662,7 +3662,6 @@
       "autoRow": "コンテキストは自動で決める",
       "unknownDefault": "既定",
       "managed": "{{agent}} が自動で管理",
-      "loading": "読み込み中…",
       "running": "このモデルの長さ {{value}} で動きます",
       "modelLength": "モデルの長さ {{value}}"
     },

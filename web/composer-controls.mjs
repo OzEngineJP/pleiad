@@ -687,7 +687,7 @@ function topView(ctx) {
   // エフォート（行の中の棒）
   rows.push(effortRow(d, on.effort, ctx.effortControl));
   // コンテキスト（自動圧縮の線。エフォートの下）
-  if (on.context) rows.push(contextRow(d, on.context, Boolean(ctx.quietWait)));
+  if (on.context) rows.push(contextRow(d, on.context));
   const follow = ctx.effortControl?.follow;
   const contextFollow = d.context && !d.context.managed && !d.context.loading ? ctx.contextControl?.follow : null;
   // 承認モード（常に最後）
@@ -998,15 +998,15 @@ let contextNote = null;
 /**
  * コンテキストの行（自動圧縮の線。範囲の欄は React の web/ui/components/RangeField.tsx）。d.context（web/context-limit.mjs の contextTarget）が無ければ出さない。
  * 選んだ値は onPick(整数) で、選んでいない形（既定・自動）に戻すときは onPick(null)。
- * 線を受け取れないエージェントは「○○ が自動で管理」の選べない行、モデルの一覧を待っている間は「読み込み中…」。
+ * 線を受け取れないエージェントは「○○ が自動で管理」の選べない行、モデルの一覧を待っている間は文字を出さない骨組み。
  */
-function contextRow(d, onPick, quiet = false) {
+function contextRow(d, onPick) {
   const c = d.context;
   if (!c) return null;
   const r = settingRow("prow erow rrow", LAYERS, t("composer.context.label"));
   if (c.managed != null || c.loading) {
-    // 待ちの一言を出さない面（設定 › 委譲の候補の面）は、エフォートの行と同じく骨組みにして、一言は読み上げの名前にだけ残す
-    return unavailableRow(r, c.managed != null ? t("composer.context.managed", { agent: c.managed }) : t("composer.context.loading"), c.managed == null && quiet);
+    // 一覧を待つ間は待ちの文字を出さず、場所取りの骨組みだけにする（読み上げの名前は行の名前）
+    return unavailableRow(r, c.managed != null ? t("composer.context.managed", { agent: c.managed }) : t("composer.context.label"), c.managed == null);
   }
   const delegation = c.kind === "delegation";
   const { min, max, ticks } = contextRange(c);

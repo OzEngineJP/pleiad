@@ -3750,7 +3750,6 @@
       "autoRow": "Decide the context automatically",
       "unknownDefault": "Default",
       "managed": "Managed automatically by {{agent}}",
-      "loading": "Loading…",
       "running": "Runs at this model's length, {{value}}",
       "modelLength": "Model length {{value}}"
     },

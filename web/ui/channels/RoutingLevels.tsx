@@ -526,7 +526,7 @@ function CandidatePickerPopover({
   function renderContextRow() {
     const lb = t('composer.context.label');
     if (context.managed != null || context.loading) {
-      const why = context.managed != null ? t('composer.context.managed', { agent: context.managed }) : t('composer.context.loading');
+      const why = context.managed != null ? t('composer.context.managed', { agent: context.managed }) : lb;
       return <div className="prow erow rrow" data-key="nav:context" aria-disabled="true">
         <span className="ic"><Glyph paths={LAYERS} /></span>
         <span className="lb">{lb}</span>
