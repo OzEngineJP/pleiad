@@ -1,7 +1,8 @@
 // 投稿のメニュー（Chats の発言のメニューと同じ並び。web/message-actions.mjs の messageMenuPlan）。
 // 頭に絵文字の列（よく使う 5 つ ＋ ほかの絵文字）、続いて 返信・リンクをコピー・コピー（bot の返事は返答をコピー）・（ここから分岐）・｜・
-// 編集して再送信・再送信・（エージェントに渡した原文を見る）／bot の返事は報告。タッチと狭い画面は下からのシート（menuAsSheet）。
+// 編集・編集して再送信・再送信・（エージェントに渡した原文を見る）／bot の返事は報告、最後に削除（赤）。タッチと狭い画面は下からのシート（menuAsSheet）。
 // ここから分岐はスレッドの中だけ（channels.branchThread）。編集して再送信・再送信はスレッドのあなたの返信だけ（channels.resend）。
+// 編集（channels.edit）・削除（channels.delete）はあなたの投稿と個人のチャンネルの bot の投稿（bot の投稿は削除だけ）。組織のチャンネルは置かない。
 // bot の会話はスレッドそのものなので「会話を開く」は置かない（会話は脇・目次・原文から辿る）。
 // 右クリック・長押し・Shift+F10・メニューキーは setupMessageMenu（Chats と同じ口）で受ける。
 import { messageMenuPlan, copyToClipboard, setupMessageMenu, reportAiContent, reactionTools, messageMenuTitle, menuAsSheet } from '../message-actions.mjs';
@@ -25,22 +26,25 @@ import { rememberEmoji } from '../emoji-picker.mjs';
  * @param {(() => void)|null} [o.fork] ここから分岐（スレッドの中だけ）
  * @param {(() => void)|null} [o.edit] 編集して再送信（スレッドのあなたの返信だけ）
  * @param {(() => void)|null} [o.resend] 再送信（同じ）
+ * @param {(() => void)|null} [o.editPost] 編集（その場で本文を直す。あなたの投稿だけ）
+ * @param {(() => void)|null} [o.remove] 削除（あなたの投稿と、個人のチャンネルの bot の投稿。最後に赤で置く）
  * @returns {{ items: object[], title: string|undefined, opts: { sheet: boolean, className: string } }}
  */
-export function postMenu({ post, t, name, time, copyButton = null, react, pick = null, channelId = null, reply = null, replyLabel = null, source = null, fork = null, edit = null, resend = null }) {
+export function postMenu({ post, t, name, time, copyButton = null, react, pick = null, channelId = null, reply = null, replyLabel = null, source = null, fork = null, edit = null, resend = null, editPost = null, remove = null }) {
   const kind = post.author?.kind === 'human' ? 'user' : post.author?.kind === 'bot' ? 'ai' : 'cmd';
   const target = { channelId: post.channelId ?? channelId, threadId: post.threadId ?? null, postId: post.id };
   const link = target.channelId ? messageLink(target) : null;
   const plan = messageMenuPlan({ kind, canFork: Boolean(fork), editable: Boolean(edit && resend), source: kind === 'user' && Boolean(source),
-    link: true, reply: reply ? replyLabel ?? t('channels:feed.reply') : '' });
+    link: true, reply: reply ? replyLabel ?? t('channels:feed.reply') : '', inline: kind === 'user' && Boolean(editPost), remove: kind !== 'cmd' && Boolean(remove) });
   const run = { reply: () => reply?.(), linkCopy: () => copyMessageLink(target), copy: () => copyToClipboard(post.text ?? '', copyButton),
-    source: () => source?.(), fork: () => fork?.(), edit: () => edit?.(), resend: () => resend?.(), report: reportAiContent };
+    source: () => source?.(), fork: () => fork?.(), edit: () => edit?.(), resend: () => resend?.(), report: reportAiContent,
+    editPost: () => editPost?.(), delete: () => remove?.() };
   const items = [
     // 頭の絵文字の列（よく使う 5 つ ＋ ほかの絵文字）。付けたものは「最近」の先頭へ。付ける先が無い投稿には置かない
     ...(pick ? [reactionTools({ pick: (emoji) => { rememberEmoji(emoji); pick(emoji); }, more: react })] : []),
     ...plan.map((p) => {
       if (p.sep) return { sep: true };
-      const row = { label: p.label, icon: p.icon, onClick: run[p.key], ...(p.confirm ? { confirm: true } : {}) };
+      const row = { label: p.label, icon: p.icon, onClick: run[p.key], ...(p.confirm ? { confirm: true } : {}), ...(p.danger ? { danger: true } : {}) };
       if (p.key === 'reply' && replyLabel) row.key = 'thread-reply';
       // ほかの PC・中継の先の投稿はリンクにできない。隠さずに無効にする
       if (p.key === 'linkCopy' && !link) Object.assign(row, { disabled: true, title: t('chat.message.linkUnavailable') });
@@ -50,6 +54,21 @@ export function postMenu({ post, t, name, time, copyButton = null, react, pick =
   // シート・タッチは「時刻 · 送った人」（時刻を出す手段が押すことしか無いので）。マウスの浮きメニューは送った人
   const title = messageMenuTitle({ time, name, pointer: name });
   return { items, title, opts: { sheet: menuAsSheet(), className: 'msg-menu' } };
+}
+
+/**
+ * 編集・削除を置くか（承認済み 2026-12-11）。あなたの投稿は両方、bot の投稿は削除だけ（直せない）。
+ * 組織のチャンネル（workspaceId）は、投稿に「誰が書いたか」が載るまで置かない。消えた投稿・読み取り専用・アーカイブ済みも置かない
+ * @param {{ post?: object|null, channel?: { workspaceId?: string|null, archivedAt?: number|null }|null, readOnly?: boolean }} o
+ * @returns {{ edit: boolean, remove: boolean }}
+ */
+export function postFixes({ post, channel, readOnly = false }) {
+  const none = { edit: false, remove: false };
+  if (!post || post.deletedAt || readOnly || channel?.archivedAt || channel?.workspaceId) return none;
+  const kind = post.author?.kind;
+  if (kind === 'human') return { edit: true, remove: true };
+  if (kind === 'bot') return { edit: false, remove: true };
+  return none;
 }
 
 /**

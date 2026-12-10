@@ -314,8 +314,11 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
    * 文脈 = postCursor より後の（無ければスレッドの）投稿のうち、いちばん後ろの trigger より前にあって、trigger ではなく、書き途中でなく、
    * この会話自身のターンの投稿でないもの（30 件・2 万字まで）。trigger より後ろの投稿は、次に渡す（二重に渡さない）。
    * 返りの cursor は、ここまでを渡した印にする投稿の id（書き途中の他の bot の投稿の手前まで。後で書き上がった分を取りこぼさない）
+   * 前に渡した投稿（postCursor まで）が、前に渡した後（sb.changesAt より後）に直された・消されたら、edited / deleted の包みで先頭に添える（それだけでは起こさない）。
+   * 返りの changesAt は、ここまでの直し・削除を渡した印にする時刻（読む前の時刻。読んでいる間の直しを取りこぼさない）
    */
   async function buildPrompt({ sessionId, sb, channel, threadId, items, lng }) {
+    const changesAt = now();
     const [botList, page] = await Promise.all([bots.list(), channels.read({ channelId: channel.id, ...(threadId ? { threadId } : {}), limit: 100 })]);
     // 消した投稿もカーソルの位置を探す材料に残す。消された投稿を境に古い文脈を再送しない。
     const posts = page.posts;
@@ -373,6 +376,16 @@ ${text}`;
       if (p && !p.deletedAt) triggers.push(p);
     }
     const parts = noticeItems.map((i) => i.notice.prompt);
+    // 前に渡した投稿の直し・削除（基準の時刻が無い会話は、今を基準にするだけで何も添えない）。新しい方から数える
+    const since = Number.isFinite(sb?.changesAt) ? sb.changesAt : null;
+    const changed = since === null || from < 0 ? [] : posts.slice(0, from + 1)
+      .filter((p) => !triggerIds.has(p.id) && !own(p) && !p.withdrawnAt && ((p.deletedAt ?? 0) > since || (!p.deletedAt && (p.editedAt ?? 0) > since)))
+      .slice(-CONTEXT_POSTS);
+    for (const p of changed) {
+      parts.push(channelEnvelope(p.deletedAt
+        ? { ...common, post: p.id, from: await nameOf(p.author, botList, lng), at: stamp(p.deletedAt), deleted: 'true', text: '' }
+        : { ...common, post: p.id, from: await nameOf(p.author, botList, lng), at: stamp(p.editedAt), edited: 'true', text: p.text }));
+    }
     if (picked.length) parts.push(channelThreadEnvelope({ ...common, posts: await Promise.all(picked.map(env)) }));
     for (const item of innerItems) parts.push(innerEnvelope({ kind: item.inner.kind === 'wake' ? 'wake' : 'pulse', at: stamp(item.at) }, item.inner.text));
     // 呼んだ bot の返事（reply）は、包みに reply="true" を付ける（固定文: 呼んだ bot の返事は reply の付いた包みで返ってくる）
@@ -393,7 +406,7 @@ ${text}`;
     const addressed = triggers.some((p) => !heardIds.has(p.id));
     const suggestionRequest = nextActionRequest(items, posts, channel, sb?.botId);
     const attachments = triggers.flatMap((p) => Array.isArray(p.attachments) ? p.attachments.map((a) => ({ ...a })) : []);
-    return { prompt: parts.join('\n'), payloadNotes, cursor, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'),
+    return { prompt: parts.join('\n'), payloadNotes, cursor, changesAt, changes: changed.length, incomingText: [...triggers.map((p) => p.text), ...innerItems.map((i) => i.inner.why ?? '')].join('\n'),
       // 人が書いた投稿の本文だけ（関係する記憶を引く手掛かり。bot の発言・心拍の理由は含めない）
       humanText: triggers.filter((p) => p.author?.kind === 'human').map((p) => p.text ?? '').join('\n'), triggers, attachments, inner, heardOnly, addressed, reactions, suggestionRequest, notices: noticeItems.length };
   }
@@ -1281,7 +1294,7 @@ ${text}`;
     if (!target) return;
     // 始めの投稿が「渡った」と確かめられる前は、始めの投稿の文脈（rec.cursor）を基準にする（commit が同じ値を書く）
     const stored = await sidecarOf(sessionId);
-    const sb = stored && !rec.committed ? { ...stored, postCursor: rec.cursor ?? stored.postCursor ?? null } : stored;
+    const sb = stored && !rec.committed ? { ...stored, postCursor: rec.cursor ?? stored.postCursor ?? null, changesAt: rec.changesAt ?? stored.changesAt } : stored;
     for (const group of groupByThread(items)) {
       const channel = await channels.get({ channelId: group[0].channelId }).catch(() => null);
       if (!channel) { await inbox.remove(group.map((i) => i.id)); continue; }
@@ -1296,7 +1309,7 @@ ${text}`;
       const callers = callersOf(group);
       const suggestionRequest = rec.channelId === channel.id && rec.threadId === (group[0].threadId ?? null) ? built.suggestionRequest : null;
       if (confirms) {
-        liveSteers.set(message.id, { sessionId, ids, text: built.prompt, attachments: steerAttachments, cursor: built.cursor, callers, suggestionRequest });
+        liveSteers.set(message.id, { sessionId, ids, text: built.prompt, attachments: steerAttachments, cursor: built.cursor, changesAt: built.changesAt, callers, suggestionRequest });
         turn.control?.touch?.();
       }
       // 人がこのスレッドへ投稿した（聞こえただけでない）: 今の投稿をそこまでで確定し、続きは人の投稿の下の新しい投稿に出す。
@@ -1328,7 +1341,7 @@ ${text}`;
         continue;
       }
       if (!accepted) { liveSteers.delete(message.id); await inbox.mark(ids, 'pending'); return; }
-      if (!confirms) await steered(sessionId, ids, built.prompt, built.cursor, callers, { suggestionRequest, steerKey: message.id, attachments: steerAttachments });
+      if (!confirms) await steered(sessionId, ids, built.prompt, built.cursor, callers, { suggestionRequest, steerKey: message.id, attachments: steerAttachments, changesAt: built.changesAt });
     }
   }
 
@@ -1344,7 +1357,7 @@ ${text}`;
   const lngOf = async (sessionId) => (await Promise.resolve(host.agentLocaleFor?.(sessionId)).catch(() => null)) ?? locale();
 
   /** 途中送信が渡った: 渡した印を残し、会話の画面へ出す */
-  async function steered(sessionId, ids, text, cursor, callers = [], { replay = false, suggestionRequest = null, steerKey = null, attachments = [] } = {}) {
+  async function steered(sessionId, ids, text, cursor, callers = [], { replay = false, suggestionRequest = null, steerKey = null, attachments = [], changesAt = null } = {}) {
     // ターンの終わり（afterResult）の presentWrites の待ちに間に合うよう、最初の await より前に添付の書き出しを始める
     const present = !replay && steerKey && attachments?.length
       ? Promise.resolve(host.presentSteeredAttachments?.(sessionId, { key: steerKey, prompt: text, attachments })).catch((e) => log('could not present steered attachments:', errText(e)))
@@ -1356,8 +1369,9 @@ ${text}`;
     }
     await inbox.mark(ids, 'sent');
     if (rec && !rec.committed && cursor) rec.cursor = cursor;
+    if (rec && !rec.committed && changesAt) rec.changesAt = changesAt;
     if (rec) for (const c of callers) rec.callers.set(c.botId, c);   // 渡った呼び出しの返事も、このターンの終わりに返す
-    if (cursor) await updateSidecar(sessionId, (sb) => ({ ...sb, postCursor: cursor }));
+    if (cursor || changesAt) await updateSidecar(sessionId, (sb) => ({ ...sb, ...(cursor ? { postCursor: cursor } : {}), ...(changesAt ? { changesAt } : {}) }));
     rt()?.turns?.get(sessionId)?.control?.touch?.();
     if (!replay) host.emitSession?.(sessionId, { type: 'channelEvent', rows: channelEventRows(text) });
     if (present) await present;
@@ -1413,7 +1427,7 @@ ${text}`;
     if (!release) { deferForUpdate(sessionId, seen); return; }
     try {
       await inbox.mark(ids, 'delivering');
-      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
+      starting.set(sessionId, { seen, inner: built.inner, heardOnly: built.heardOnly, addressed: built.addressed, suggestionRequest: built.suggestionRequest, itemIds: ids, payloadNotes: built.payloadNotes, incomingText: built.incomingText, humanText: built.humanText, cursor: built.cursor, changesAt: built.changesAt, channelId: channel.id, threadId, botId: items[0].botId, startedAt: now(), taint: sb.taint, callers: callersOf(items) });
       refreshThread(channel.id, threadId);
       const key = threadKeyOf(channel.id, threadId);
       // 待たない（ターンが終わるまで返らない）。始められなかったときだけここで片付ける
@@ -1680,7 +1694,7 @@ ${text}`;
       // 自分の心拍から起きたターン（inner: 結果の行の印）と、心拍が動いている bot か（呼ばれたターンの後にも流れへ 1 行足す）
       inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on),
       suggestionRequest: pre?.suggestionRequest ?? null, superseded,
-      seen: pre?.seen, itemIds: pre?.itemIds ?? [], piggybacked: false, cursor: pre?.cursor ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
+      seen: pre?.seen, itemIds: pre?.itemIds ?? [], piggybacked: false, cursor: pre?.cursor ?? null, changesAt: pre?.changesAt ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
       // 宛先の投稿で起きたのでないターンは、見せるもの（文・提示・承認待ち）ができるまでターンの投稿（「…」）を作らない。黙って終えたら何も残らない。
       // 聞こえた投稿だけ・リアクションだけ・心拍の引き継ぎや予約した起こし（inner）で起きたターンと、
       // Pleiad が内部で始めたターン（pre の無い userInitiated: false。子の完了の知らせ・上限でモデルを切り替えた続き・設定の切り替えの続き）。
@@ -1933,6 +1947,7 @@ ${text}`;
       ...sb,
       ...(tail ? { memRev: tail.memRev, delivered: rec.compactedDuring ? [] : tail.delivered, snapshotDue: rec.compactedDuring ? true : tail.snapshotDue } : {}),
       ...(rec.cursor ? { postCursor: rec.cursor } : {}),
+      ...(rec.changesAt ? { changesAt: rec.changesAt } : {}),
       ...(rec.personaKey ? { personaKey: rec.personaKey } : {}),
       ...(rec.memoKey !== undefined ? { memoKey: rec.memoKey } : {}),
       ...(rec.todoVersions ? { todoVersions: rec.compactedDuring ? {} : rec.todoVersions } : {}),
@@ -1989,7 +2004,7 @@ ${text}`;
           const live = liveSteers.get(event.messageId);
           if (!live) break;
           liveSteers.delete(event.messageId);
-          if (event.type === 'userMessage.delivered') steered(live.sessionId, live.ids, live.text, live.cursor, live.callers, { replay: true }).catch((e) => log('could not restore a delivered event:', errText(e)));
+          if (event.type === 'userMessage.delivered') steered(live.sessionId, live.ids, live.text, live.cursor, live.callers, { replay: true, changesAt: live.changesAt ?? null }).catch((e) => log('could not restore a delivered event:', errText(e)));
           else inbox.mark(live.ids, 'pending').catch(() => {});
           break;
         }
@@ -2035,7 +2050,7 @@ ${text}`;
         const live = liveSteers.get(event.messageId);
         if (!live) break;
         liveSteers.delete(event.messageId);
-        if (event.type === 'userMessage.delivered') steered(live.sessionId, live.ids, live.text, live.cursor, live.callers, { suggestionRequest: live.suggestionRequest, steerKey: event.messageId, attachments: live.attachments }).catch((e) => log('could not record a delivered event:', errText(e)));
+        if (event.type === 'userMessage.delivered') steered(live.sessionId, live.ids, live.text, live.cursor, live.callers, { suggestionRequest: live.suggestionRequest, steerKey: event.messageId, attachments: live.attachments, changesAt: live.changesAt ?? null }).catch((e) => log('could not record a delivered event:', errText(e)));
         else inbox.mark(live.ids, 'pending').catch(() => {});   // 読まれずに捨てられた。ターンの終わりに送り直す
         break;
       }

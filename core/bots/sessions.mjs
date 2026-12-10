@@ -64,6 +64,8 @@ export function botInstructions(bot, locale, { session, origin = null } = {}) {
     agentT(locale, 'guide.bot.silent'),
     // 自分の投稿へのリアクションは reaction の包みで届き、人のリアクションは絵文字・投稿の中身によらず起こす（返すか黙るかは bot が決める。bot・AI のものは起こさず次に渡す）
     agentT(locale, 'guide.bot.reaction'),
+    // 前に届いた投稿を直した・消したことは edited / deleted の包みで、次に届けるときにまとめて伝える（それだけでは起こさない）
+    agentT(locale, 'guide.bot.changed'),
     // 前の投稿を人に見てほしいときのリンク。住所（origin）は Pleiad が今のサーバーのもので埋める（AI に推測させない）。取れないとき・投稿の無い会話（心拍・学習など）では出さない
     origin && !(session != null && !isThreadOrDmConversation(session)) ? agentT(locale, 'guide.bot.msgLink', { origin }) : null,
     // 後で起きるのは会話の中のタイマーではなく Pleiad の予約（brain.wakeAdd）。会話の中のタイマーはターンが止まっている間は鳴らない

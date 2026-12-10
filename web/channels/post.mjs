@@ -23,6 +23,20 @@ export function paintChecklist(body, working) {
 /** 同じ日か */
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 
+// 末尾の行に続けて置ける入れ物（段落・項目・見出し・引用・畳みの残り）。コード・表・添付の枠の中には入れない
+const TRAILING_BLOCK = /^(P|UL|OL|LI|BLOCKQUOTE|H[1-6])$/;
+/** 本文の最後の文の後ろに node を足す（最後が段落なら同じ行、コードや表なら次の行） */
+export function appendAtEnd(body, node) {
+  let at = body;
+  for (;;) {
+    let last = at.lastChild;
+    while (last && ((last.nodeType === 3 && !last.textContent.trim()) || last.matches?.('.fold-controls'))) last = last.previousSibling;
+    if (!last || last.nodeType !== 1 || !(TRAILING_BLOCK.test(last.tagName) || last.classList.contains('fold-rest'))) break;
+    at = last;
+  }
+  at.append(node);
+}
+
 /** 投稿の時刻。今日は時分、それ以外は月日と時分 */
 export function whenText(at, now = Date.now()) {
   if (sameDay(at, now)) return fmt.time(at);
@@ -344,7 +358,6 @@ export function fillPost(root, post, ctx, keep = null) {
   when.dateTime = new Date(post.at).toISOString();
   when.title = fmt.dateTime(post.at);
   head.append(when);
-  if (post.editedAt && !post.deletedAt) head.append(el('span', 'post-edited', t('channels:feed.edited')));
   main.append(head);
 
   const body = el('div', 'post-body');
@@ -380,6 +393,12 @@ export function fillPost(root, post, ctx, keep = null) {
     if (post.mentions?.includes('you')) names.push('you');
     highlightMentions(body, names, (post.mentions ?? []).map((m) => ctx.bots.get(m)));
     if (post.turn) paintChecklist(body, post.state === 'working');
+  }
+  // 編集済みの印は本文の末尾（どこが直ったかを本文の近くで読む）。title は直した時刻
+  if (post.editedAt && !post.deletedAt && !body.hidden) {
+    const mark = el('span', 'post-edited', t('channels:feed.edited'));
+    mark.title = t('channels:feed.editedAt', { time: whenText(post.editedAt) });
+    appendAtEnd(body, mark);
   }
   main.append(body);
   if (!post.deletedAt && info.kind === 'human' && post.attachments?.length) {
