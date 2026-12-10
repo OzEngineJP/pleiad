@@ -1,0 +1,134 @@
+// 組織の会話を動かす関所（core/server.mjs の requireWorkspaceHost）と、画面以外の接続から作る会話の置き場所。
+// 偽の Plus（tests/lib/fake-plus.mjs）の GET /v1/hosts を遅らせ、送信がそれを待つか・何回読むかを数える。
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { startServer } from '../lib/server.mjs';
+import { startPlusHost, PLUS_ACCOUNT } from '../lib/plus-host.mjs';
+import { open } from '../lib/ws-client.mjs';
+import { createSharedTurnLedger } from '../../core/remote/shared-host.mjs';
+
+export const name = 'org-host-gate';
+export const title = '組織の会話の関所: 新しく確かめた共有先は Plus を待たず、古ければ読み直し、読めなければ断る。中継越しの端末の新しい会話は選んでいる所に作る';
+
+const TEAM = 'tenant-a';
+const FRESH_MS = 1500;   // 共有先の見直しの間隔（PLEIAD_SHARED_RECHECK_MS）。これより新しい確かめは使い回す
+const ROUND_TRIP_MS = 400;   // Plus との往復を装う遅れ
+const ENV = { PLEIAD_BACKENDS: 'fake', PLEIAD_BIND: '127.0.0.1', PLEIAD_SHARED_RECHECK_MS: String(FRESH_MS) };
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function markTeam(dir, id, workspaceId) {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  const db = new DatabaseSync(path.join(dir, 'pleiad.db'));
+  try {
+    const row = db.prepare('SELECT data FROM conversations WHERE id = ?').get(id);
+    if (!row) throw new Error(`no conversation ${id}`);
+    const data = JSON.parse(row.data);
+    data.info = { ...data.info, workspaceId };
+    db.prepare('UPDATE conversations SET data = ? WHERE id = ?').run(JSON.stringify(data), id);
+  } finally { db.close(); }
+}
+
+async function ownHostOf(server) {
+  for (let i = 0; i < 100; i++) {
+    const host = Object.values(server.plus.state.hosts).find(h => h.uid === PLUS_ACCOUNT.uid);
+    if (host) return host;
+    await sleep(100);
+  }
+  throw new Error('この PC が Plus に登録されない');
+}
+
+function ledgerRules(t) {
+  let clock = 1_000;
+  const ledger = createSharedTurnLedger({ now: () => clock });
+  t.ok('一度も読めていなければ新しくない', !ledger.isSharedFresh(TEAM, FRESH_MS));
+  ledger.syncShared([TEAM]);
+  t.ok('読めた直後の共有先は新しい', ledger.isSharedFresh(TEAM, FRESH_MS) && ledger.isSharedFresh(TEAM.toUpperCase(), FRESH_MS));
+  t.ok('共有していない組織は新しくない', !ledger.isSharedFresh('tenant-b', FRESH_MS));
+  clock += FRESH_MS;
+  t.ok('見直しの間隔が過ぎたら古い', !ledger.isSharedFresh(TEAM, FRESH_MS));
+  ledger.syncShared([TEAM]);
+  ledger.markRemoved([TEAM]);
+  t.ok('外された知らせは、新しい確かめの中でもすぐ効く', !ledger.isSharedFresh(TEAM, FRESH_MS) && ledger.isRemoved(TEAM));
+}
+
+async function sendGate(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-gate-'));
+  let server = await startServer({ env: ENV, dataDir: dir });
+  let client = await open({ port: server.port, token: server.token });
+  const sessionId = (await client.cmd('newSession', { backend: 'fake', cwd: dir })).sessionId;
+  await client.runTurn({ prompt: 'hello', sessionId, cwd: dir, backend: 'fake', mode: 'bypass' }, { ms: 30_000 });
+  client.close();
+  await server.kill();
+  markTeam(dir, sessionId, TEAM);
+
+  server = await startPlusHost({ env: ENV, dataDir: dir });
+  client = await open({ port: server.port, token: server.token });
+  try {
+    const plus = server.plus.state;
+    (await ownHostOf(server)).workspaces = [{ tenantId: TEAM, kind: 'organization', shared: true }];
+    plus.delayMs = { 'GET /v1/hosts': ROUND_TRIP_MS };
+    const reads = () => plus.calls.filter(c => c.method === 'GET' && c.path === '/v1/hosts').length;
+    const send = async (prompt) => {
+      const before = reads();
+      const start = performance.now();
+      const error = await client.runTurn({ prompt, sessionId, cwd: dir, backend: 'fake', mode: 'bypass' }, { ms: 30_000 }).then(() => null, e => e);
+      return { ms: performance.now() - start, reads: reads() - before, error };
+    };
+
+    const first = await send('first');
+    t.ok('確かめたことが無ければ、Plus を読んでから送る', !first.error && first.reads === 1 && first.ms >= ROUND_TRIP_MS, JSON.stringify(first));
+    const fresh = await send('fresh');
+    t.ok('新しく確かめた共有先なら、Plus を待たずに送る', !fresh.error && fresh.reads === 0 && fresh.ms < ROUND_TRIP_MS, JSON.stringify(fresh));
+
+    await sleep(FRESH_MS + 100);
+    const stale = await send('stale');
+    t.ok('見直しの間隔が過ぎていれば、Plus を読み直してから送る', !stale.error && stale.reads === 1 && stale.ms >= ROUND_TRIP_MS, JSON.stringify(stale));
+
+    await sleep(FRESH_MS + 100);
+    plus.down = true;
+    const down = await send('down');
+    plus.down = false;
+    t.ok('古くて Plus が読めなければ、前に共有中だったものでも断る', /HOST_NOT_IN_WORKSPACE|組織のワークスペースにつながっていません/.test(String(down.error?.code ?? down.error?.message ?? down.error)),
+      String(down.error?.message ?? down.error));
+    const back = await send('back');
+    t.ok('Plus が戻れば読み直して送る', !back.error && back.reads === 1, JSON.stringify(back));
+  } finally {
+    client.close();
+    await server.stop();
+  }
+}
+
+// 中継越しの端末（今の版は newSession に workspaceId を渡さない）が作る会話は、デスクトップで選んでいる組織に入る
+async function remoteNewSession(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-new-'));
+  await fs.writeFile(path.join(dir, 'plus-workspace.json'),
+    JSON.stringify({ version: 1, uid: PLUS_ACCOUNT.uid, tenantId: TEAM, kind: 'organization' }) + '\n', 'utf8');
+  const server = await startPlusHost({ env: ENV, dataDir: dir });
+  const local = await open({ port: server.port, token: server.token });
+  // 中継越しの端末の画面（接続口 core/remote/forward.mjs と同じ印）
+  const remote = await open({ port: server.port, token: server.token, headers: { 'x-forwarded-for': 'pleiad-remote' } });
+  try {
+    const listed = async () => (await local.cmd('listSessions')).map(row => row.id);
+    const fromDesk = (await local.cmd('newSession', { backend: 'fake', cwd: dir })).sessionId;
+    const fromPhone = (await remote.cmd('newSession', { backend: 'fake', cwd: dir })).sessionId;
+    const fromPhoneWithId = (await remote.cmd('newSession', { backend: 'fake', cwd: dir, requestId: 'phone-request-0001' })).sessionId;
+    const personal = (await remote.cmd('newSession', { backend: 'fake', cwd: dir, workspaceId: null })).sessionId;
+    const rows = await listed();
+    t.ok('デスクトップで組織を選んでいれば、画面の新しい会話はその組織の一覧に出る', rows.includes(fromDesk), JSON.stringify(rows));
+    t.ok('中継越しの端末が workspaceId を渡さずに作った会話も、選んでいる組織に入る（個人にしない）',
+      rows.includes(fromPhone) && rows.includes(fromPhoneWithId), JSON.stringify({ rows, fromPhone, fromPhoneWithId }));
+    t.ok('workspaceId を渡した端末は、その所に作る（null は個人）', !rows.includes(personal), JSON.stringify({ rows, personal }));
+  } finally {
+    local.close();
+    remote.close();
+    await server.stop();
+  }
+}
+
+export default async function (t) {
+  ledgerRules(t);
+  await sendGate(t);
+  await remoteNewSession(t);
+}

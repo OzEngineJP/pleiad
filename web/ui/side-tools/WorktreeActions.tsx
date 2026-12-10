@@ -16,6 +16,7 @@ export type WorktreeActionsProps = {
     ask?: Action;
     archive?: Action;
     keep?: Action;
+    cleanup?: Action;
     undo?: string;
     undoAction?: Action;
   };
@@ -25,7 +26,13 @@ export type WorktreeActionsProps = {
 export function WorktreeActions({ model, translate: t }: WorktreeActionsProps) {
   return <div className="wt-item" data-state={model.kind} aria-busy={model.busy}>
     {model.reason && <div className="wt-stat">{model.reason}</div>}
-    {model.keep ? <>
+    {model.cleanup ? <>
+      {/* 台帳の外（片付けるだけ。消してよいときだけ消える） */}
+      <div className="wt-item-acts">
+        <Button className="btn btn-quiet" disabled={model.busy} onClick={model.cleanup}>{t('worktree.left.cleanup')}</Button>
+      </div>
+      {model.message && <div role={model.kind === 'fail' ? 'alert' : 'status'} className={model.kind === 'fail' ? 'wt-stat wt-fail' : 'wt-stat'}>{model.message}</div>}
+    </> : model.keep ? <>
       <div className="wt-item-acts">
         <Button className="btn btn-primary" disabled={model.busy || !model.canAsk} onClick={model.ask}>{t('worktree.left.ask')}</Button>
         <Button className="btn btn-quiet" disabled={model.busy} onClick={model.archive}>

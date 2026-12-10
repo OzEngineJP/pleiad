@@ -23,6 +23,7 @@ import { openEmojiPicker } from '../emoji-picker.mjs';
 import { headingButton } from './routine-entry.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
+import { creationDefaults } from '../new-item-defaults.mjs';
 import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
 import { findPostByPaging, flashPost } from './post-navigation.mjs';
 import { announce } from '../message-actions.mjs';
@@ -411,7 +412,9 @@ export function createFeed(host) {
       return;
     }
     const viewAtSend = host.currentView?.() ?? null;
-    const made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}) });
+    // 脇を状態で絞っているなら、新しいスレッドにその状態を付ける（web/new-item-defaults.mjs。DM のスレッドには状態の見出しが無い）
+    const { status } = dm ? {} : creationDefaults(host.side?.filter ?? {}, {}, 'thread');
+    const made = await host.invoke('channels.post', { channelId, text, ...(attachments?.length ? { attachments } : {}), ...(confirmedWake ? { confirmedWake } : {}), ...(clientId ? { clientId } : {}), ...(typeof status === 'string' && status ? { status } : {}) });
     // @ で選んだ bot がメンバーでなかったので足した（サーバーが投稿の前に足す）。足したことを知らせ、候補にも反映する
     if (made?.addedMembers?.length) {
       const names = made.addedMembers.map((id) => S.bots.get(id)?.name).filter(Boolean);

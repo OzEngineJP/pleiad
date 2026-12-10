@@ -33,38 +33,80 @@ export function hostStatusText(state, { local = false, noTransport = false } = {
  * @param {readonly { id: string, name?: string, kind?: string, status?: string, updateRequired?: boolean }[] | null} [o.plusHosts] Plus のホストの一覧（ブラウザーだけ）
  * @param {(hostId: string) => string | undefined} [o.stateOf] ホストの口の状態（web/host-connection.mjs）。口を張っていなければ undefined
  * @param {(hostId: string) => boolean} [o.canOpen] そのホストを「メイン」として開ける口があるか（デスクトップの手元以外は false）
+ * @param {WorkspaceHosts | null} [o.workspace] 組織のワークスペース（デスクトップの手元だけ）。個人・ブラウザーの土台は null（今のまま）
  */
-export function pickerHosts({ local, remoteHosts = null, plusHosts = null, stateOf = () => undefined, canOpen = () => true }) {
-  const items = [{
+export function pickerHosts({ local, remoteHosts = null, plusHosts = null, stateOf = () => undefined, canOpen = () => true, workspace = null }) {
+  const localItem = {
     id: local.id,
     name: local.name || t('composer.place.localName'),
     status: hostStatusText(stateOf(local.id) ?? 'ready', { local: true }),
     state: stateOf(local.id) ?? 'ready',
     available: true,
     permitted: true,
-  }];
+  };
+  const items = [localItem];
   const seen = new Set([local.id]);
+  // 組織では、組織につないだホストだけを使える。ほかの行は消さず、理由と吹き出しを付けて使えない側へ回す
+  const inWorkspace = new Set((workspace?.hosts ?? []).map(host => host.id));
+  const outside = (item, { connect = false } = {}) => Object.assign(item, {
+    available: false,
+    status: t(workspace.pcNotAllowed && connect ? 'composer.place.status.pcNotAllowed' : 'composer.place.status.notInWorkspace'),
+    tip: t('composer.place.workspaceTip', { workspace: workspace.name }),
+    ...(connect && !workspace.pcNotAllowed ? { connect: {
+      label: t('composer.place.connect'), aria: t('composer.place.connectAria', { name: item.name, workspace: workspace.name }),
+    } } : {}),
+  });
   const add = (id, name, derived) => {
     if (!id || seen.has(id)) return;
     seen.add(id);
     const state = stateOf(id) ?? derived;
     const noTransport = !canOpen(id);
-    items.push({
+    const item = {
       id, name: name || id,
       status: hostStatusText(state, { noTransport: noTransport && state !== 'no-access' && state !== 'offline' }),
-      state,
+      // 口を張れないホスト（デスクトップから見た組織の PC）は、つなぎ待ちの印を回さない（つながる見込みが無い）
+      state: noTransport && state === 'connecting' ? 'ready' : state,
       available: !noTransport && !NOT_MAINABLE.has(state),
       permitted: state !== 'no-access',
-    });
+    };
+    items.push(workspace && !inWorkspace.has(id) ? outside(item) : item);
   };
-  for (const host of plusHosts ?? []) {
-    const derived = host.updateRequired ? 'update-required' : host.status === 'offline' ? 'offline'
-      : host.kind === 'cloud' && host.status !== 'ready' && host.status !== 'online' ? 'cloud-stopped' : 'connecting';
-    add(host.id, host.name, derived);
+  const derivedOf = host => host.updateRequired ? 'update-required' : host.status === 'offline' ? 'offline'
+    : host.kind === 'cloud' && host.status !== 'ready' && host.status !== 'online' ? 'cloud-stopped' : 'connecting';
+  for (const host of workspace?.hosts ?? []) {
+    add(host.id, host.kind === 'cloud' ? host.name || t('composer.place.cloudName', { workspace: workspace.name }) : host.name, derivedOf(host));
   }
+  for (const host of plusHosts ?? []) add(host.id, host.name, derivedOf(host));
   for (const [id, host] of Object.entries(remoteHosts ?? {})) add(id, host?.name,
     host?.online === false ? (host?.cloud === true ? 'cloud-stopped' : 'offline') : 'ready');
+  if (workspace && !workspace.localShared) {
+    // この PC は一覧の下に「使えない行」として残し、右の欄に「つなぐ」を置く
+    items.shift();
+    items.push(outside(localItem, { connect: true }));
+  }
   return items;
+}
+
+/**
+ * @typedef {{ name: string, localShared: boolean, pcNotAllowed?: boolean,
+ *   hosts?: readonly { id: string, name?: string, kind?: string, status?: string, updateRequired?: boolean }[] }} WorkspaceHosts
+ */
+
+/**
+ * 新しいチャットの既定のメイン。前に選んだもの（filter の host を含む）→ 使える組織のホストの先頭 → 組織のクラウド → 未選択（null）。
+ * 組織でなければ手元。
+ * @param {readonly { id: string, available?: boolean }[]} list pickerHosts の結果
+ * @param {{ localId: string, workspace: WorkspaceHosts | null, preferred?: string | null }} o
+ * @returns {string | null}
+ */
+export function defaultMainHost(list, { localId, workspace, preferred = null }) {
+  if (!workspace) return preferred && list.some(item => item.id === preferred && item.available !== false) ? preferred : localId;
+  const usable = list.filter(item => item.available !== false);
+  if (preferred && usable.some(item => item.id === preferred)) return preferred;
+  if (workspace.localShared) return localId;
+  // 組織のクラウドは止まっていても既定にする（送れば起こす）。ただし実 ID の無い仮の行（cloud:<組織>）は開けないので選ばない
+  const cloud = (workspace.hosts ?? []).find(host => host.kind === 'cloud' && !host.id.startsWith('cloud:'));
+  return usable[0]?.id ?? cloud?.id ?? null;
 }
 
 /**

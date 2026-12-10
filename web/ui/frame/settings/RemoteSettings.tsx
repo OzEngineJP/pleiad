@@ -82,11 +82,12 @@ function OtherPcs({ source, t }: { source: RemoteSettingsSource; t: Translate })
   </div>;
 }
 
-export function RemoteSettings({ source, t }: { source: RemoteSettingsSource; t: Translate }) {
-  return <HostRemote source={source} t={t} />;
+/** focusWorkspace: 入力欄の「この PC をつなぐ」から来たとき、この PC のワークスペースの一覧を開いて、その組織のチェックに焦点を当てる */
+export function RemoteSettings({ source, t, focusWorkspace }: { source: RemoteSettingsSource; t: Translate; focusWorkspace?: string }) {
+  return <HostRemote source={source} t={t} focusWorkspace={focusWorkspace} />;
 }
 
-function HostRemote({ source, t }: { source: RemoteSettingsSource; t: Translate }) {
+function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSource; t: Translate; focusWorkspace?: string }) {
   const state = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const { status, plusStatus, hostScreen, reviewMode, busy, message } = state;
   const [adding, setAdding] = useState(false);
@@ -183,6 +184,17 @@ function HostRemote({ source, t }: { source: RemoteSettingsSource; t: Translate 
   const pcRows: PcWorkspace[] = pcEntry?.account === account ? pcEntry.rows : [];
   const pcBusy = pcEntry?.account === account && pcEntry.busy === true;
   const pcFailed = pcEntry?.account === account && pcEntry.error === true;
+  const focusedFor = useRef('');
+  const focusBox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focusWorkspace || !thisPcId || focusedFor.current === focusWorkspace) return;
+    if (!workspacesOpen) { setWorkspacesOpen(true); void source.loadPcWorkspaces(thisPcId); return; }
+    const box = focusBox.current;
+    if (!box) return;
+    focusedFor.current = focusWorkspace;
+    box.scrollIntoView({ block: 'center' });
+    box.focus();
+  }, [focusWorkspace, thisPcId, workspacesOpen, pcRows, source]);
 
   function plusExtra(): ReactNode {
     if (plusLine.kind === 'login') return <Button className="btn" onClick={() => void source.loginPlus()}>{t('settings.remote.plus.loginButton')}</Button>;
@@ -252,6 +264,7 @@ function HostRemote({ source, t }: { source: RemoteSettingsSource; t: Translate 
         {workspacesOpen && <fieldset className="hs-workspaces" aria-busy={pcBusy} aria-label={t('settings.remote.workspaces.title')}>
           {pcRows.map(w => <label key={w.id} className="hs-workspace">
             <Checkbox checked={w.enabled} disabled={pcBusy || w.reason !== null} data-workspace={w.id}
+              ref={w.id === focusWorkspace ? focusBox : undefined}
               onChange={event => void source.requestPcWorkspace(thisPcId, w, event.currentTarget.checked)} />
             <span>{w.kind === 'personal' ? t('settings.remote.workspaces.personal') : w.name}</span>
             {w.reason === 'pc_not_allowed' && <small>{t('settings.remote.workspaces.pcNotAllowed')}</small>}

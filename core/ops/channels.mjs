@@ -536,10 +536,11 @@ export const channelOps = [
       to: z.string().min(1).max(80).optional().describe(D('post', 'to')),
       clientId: z.string().min(8).max(100).optional().describe(D('post', 'clientId')),
       answerTo: z.string().min(1).max(100).optional().describe(D('post', 'answerTo')),
+      status: z.string().trim().max(THREAD_STATUS_MAX).optional().describe(D('post', 'status')),
     }),
     output: z.unknown(),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'post'], positional: ['channelId', 'text'] } },
-    handler: async (ctx, { state, threadId, attachments, confirmedWake, to, clientId, answerTo, ...input }) => {
+    handler: async (ctx, { state, threadId, attachments, confirmedWake, to, clientId, answerTo, status, ...input }) => {
       await ctx.botEnablement?.requireEnabled();
       const author = await authorOf(ctx);
       const args = await homeArgs(ctx, input, { make: author.kind === 'human' });
@@ -549,6 +550,11 @@ export const channelOps = [
       if (answerTo) {
         if (author.kind !== 'human') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'answerTo is only for a human post' }));
         args.answerTo = answerTo;
+      }
+      // 新しいスレッドの状態（脇の状態の絞り込みを引き継ぐ。web/new-item-defaults.mjs）。人が流れへ書く投稿だけ
+      if (status) {
+        if (author.kind !== 'human' || threadId) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'status is only for a human post that starts a thread' }));
+        args.status = status;
       }
       // 宛先のチップ（to）は人だけ。bot・AI は本文の @ で呼ぶ（強さの確認が @ を数える）
       if (to && author.kind !== 'human') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'to is only for a human post; write @name in the text instead' }));

@@ -1263,7 +1263,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "88044904e06c"
+      "input": "07877a43fe41"
     },
     {
       "id": "channels.get",
@@ -1393,7 +1393,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "49f3bdc65941"
+      "input": "4f7045986e01"
     },
     {
       "id": "channels.react",

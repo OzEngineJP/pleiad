@@ -1,5 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { t } from '../../i18n.mjs';
+import { ensureLockTips } from '../../lock-tip.mjs';
 import { Button } from '../components/Button';
 import { Checkbox } from '../components/Checkbox';
 import { Radio } from '../components/Input';
@@ -15,6 +16,10 @@ export type HostPickerItem = {
   available?: boolean;
   /** 利用権なし・bot の制限など許可されていないとき false。既定は true。 */
   permitted?: boolean;
+  /** 使えない理由の吹き出し（.cx-tip。ホバー・焦点・タップで出す）。 */
+  tip?: string;
+  /** 使えない行の右の欄に置く入口（例: 組織に「つなぐ」）。ある行は「子にも許可」のチェックの代わりにこれを出す。 */
+  connect?: { label: string; aria: string };
 };
 
 export type HostPickerListProps = {
@@ -23,6 +28,8 @@ export type HostPickerListProps = {
   childHostIds: readonly string[];
   onSelectMain?: (hostId: string) => void;
   onToggleChildHost?: (hostId: string, allowed: boolean) => void;
+  /** 行の connect を押した。 */
+  onConnect?: (hostId: string) => void;
   /** 会話開始後などでメインを変更できないとき true。 */
   mainFixed?: boolean;
   /** bot スレッドのようにメインが完全固定でラジオを出さないとき true。 */
@@ -65,6 +72,7 @@ export function HostPickerList({
   childHostIds,
   onSelectMain,
   onToggleChildHost,
+  onConnect,
   mainFixed = false,
   mainLocked = false,
   childDisabled = false,
@@ -102,6 +110,9 @@ export function HostPickerList({
       summaryRef.current?.focus({ preventScroll: true });
     }
   }, [isOpen]);
+
+  const tipped = hosts.some(item => item.tip);
+  useEffect(() => { if (tipped) ensureLockTips(); }, [tipped]);
 
   const childSet = new Set(childHostIds);
   const mainHost = hosts.find(item => item.id === mainHostId) ?? hosts[0];
@@ -167,7 +178,9 @@ export function HostPickerList({
             <span className="tick" aria-hidden="true">{isMain ? '✓' : ''}</span>
             <span className="cbody">
               <span className="main">{item.name}</span>
-              <span className="sub" id={statusId}>{item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status}</span>
+              <span className="sub" id={statusId} {...(item.tip ? { 'data-tip': item.tip, tabIndex: 0 } : {})}>
+                {item.state === 'connecting' ? <RunningMark title={item.status} /> : item.status}
+              </span>
             </span>
           </>;
 
@@ -190,6 +203,11 @@ export function HostPickerList({
             )}
             {isMain ? (
               <span className="host-picker-child-cell" />
+            ) : item.connect && onConnect ? (
+              <span className="host-picker-child-cell">
+                <Button className="btn" aria-label={item.connect.aria} aria-describedby={statusId}
+                  onClick={() => onConnect(item.id)}>{item.connect.label}</Button>
+              </span>
             ) : (
               <Checkbox className="host-picker-child-cell"
                 checked={permitted && childSet.has(item.id)}

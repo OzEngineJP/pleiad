@@ -165,7 +165,7 @@ export function createHostRouter({
     return 'local';
   }
 
-  async function requestHost(command, args = {}, options) {
+  async function requestHost(command, args = {}, { prepareSend, ...options } = {}) {
     const targetHost = hostForRequest(command, args);
     const hasHostField = args && Object.hasOwn(args, 'hostId');
     const clean = hasHostField ? (() => { const copy = { ...args }; delete copy.hostId; return copy; })() : args;
@@ -205,6 +205,16 @@ export function createHostRouter({
       }
       return null;
     }
+    async function sendPrepared(connection, send, waited) {
+      if (command !== 'sendMessage' || !prepareSend) return send(command, payload, options);
+      const generation = connection.generation;
+      const prepared = await prepareSend(payload, (name, args) => send(name, args, options), waited);
+      if (connection.generation !== generation || connection.state !== HOST_READY) {
+        const state = connection.state === HOST_READY ? 'connecting' : connection.state;
+        throw Object.assign(failureOf(targetHost, state, { message: statusMessage(state) }), { commandRejected: true });
+      }
+      return send(command, prepared, options);
+    }
     if (targetHost === 'local') {
       if (SENDING.has(command)) {
         // ブラウザーの土台が止まったクラウドでも、送るなら起こして待ってから届ける（PC の土台なら起こさない）
@@ -220,6 +230,7 @@ export function createHostRouter({
             throw failureOf('local', state, { message: statusMessage(state) });
           }
         }
+        return sendPrepared(local, localRequestHost, Boolean(waiting));
       }
       return localRequestHost(command, payload, options);
     }
@@ -233,7 +244,7 @@ export function createHostRouter({
         message,
       });
     }
-    const result = await connection.command(command, payload, options);
+    const result = await sendPrepared(connection, connection.command.bind(connection), Boolean(waiting));
     if (command === 'newSession' && result?.sessionId) {
       sessionHosts.add(result.sessionId, targetHost);
     }

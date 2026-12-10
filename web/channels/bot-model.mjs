@@ -97,10 +97,12 @@ export function nextColor(bots) {
   return first;
 }
 
-/** 作る 3 段（名前 → 色 → 人格）の下書きの初期値。エージェント・モデル・承認モードは既定のまま作る。
-    hostId は作るホスト（U-4-3。この PC から始める） */
-export function newDraft(bots) {
-  return { step: 1, name: '', color: nextColor(bots), persona: '', hostId: 'local' };
+/** 作る 3 段（名前 → 色 → 人格）の下書きの初期値。モデル・承認モードは既定のまま作る。
+ * preset は脇の絞り込みから決めた初期値（作るホスト（U-4-3。無ければこの PC）・触れてよいフォルダー・エージェント）
+ * @param {any[]} bots
+ * @param {{ hostId?: string, folders?: { path: string, access: string }[], backend?: string }} [preset] */
+export function newDraft(bots, { hostId = 'local', folders = [], backend } = {}) {
+  return { step: 1, name: '', color: nextColor(bots), persona: '', hostId: hostId ?? 'local', folders, backend };
 }
 
 /** フォルダー 1 行の読み書きを切り替えた新しい配列（bots.update の folders は置き換え） */
