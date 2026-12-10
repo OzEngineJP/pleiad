@@ -152,39 +152,48 @@ export default async function (t) {
     /host\.invokeOn\(channel\?\.hostId,\s*'bots\.list'/.test(index)
     && /host\.invokeOn\(channel\?\.hostId,\s*'channels\.archive'/.test(index));
   {
-    const stubNames = [
-      'createBotPage', 'createDeleteConfirmation', 'createThreadComposer', 'createRailTipPresentation',
-      'createSideToolOperations', 'createThreadPresentation', 'mountConversation', 'createMarkdownToolbar',
-      'mountLatestButton', 'openTocSheet', 'createTocRowsPresentation', 'showRoutingCandidates',
-      'mountRetryEntry', 'mountRoutingFailure', 'showRetriedTasks', 'createTaskChromePresentation',
-      'openRoutingRetry', 'mountOpenDelegate', 'createMenuPresentation', 'createMessageOverlays',
-      'mountResendBand', 'mountContextStripMeter', 'mountContextStripStatus', 'renderOutbox',
-      'mountContextMeterMenu', 'mountThreadHeader', 'conversationMenuTitle',
-      'createMemoryPageOperations', 'createHostMemoryPageOperations', 'openChannelSettings',
-      'renderReactions', 'addReactionButton', 'withReaction',
-    ];
-    // 畳んだ行は呼ぶ側が el・body を使うので、器だけ同じ形で返す
-    const stubCode = stubNames.map(n => `export const ${n} = () => ({});`).join('\n')
-      + '\nexport const foldRow = ({ id }) => { const el = document.createElement("details"); if (id) el.id = id; const body = document.createElement("div"); el.append(body); return { el, body, setValue: () => {} }; };';
-    const bundled = await build({
+    // React の入口（generated/react.mjs）は組み立てずに stub へ差し替える。stub が出す名前は手で並べない。
+    // 一度 react.mjs を外に置いたまま束ね、束ねた結果が react.mjs から読む名前を拾って、その名前だけを出す
+    // （React へ移すたびに一覧を足し忘れて、この試験が組み立ての段階で落ちていた。#716・#717）。
+    const reactEntry = 'pleiad-react-entry';
+    const others = (b) => {
+      b.onResolve({ filter: /i18n\.mjs$/ }, (args) => ({
+        path: new URL(args.path, pathToFileURL(args.importer)).href,
+        external: true,
+      }));
+      b.onResolve({ filter: /^\// }, (args) => (args.kind === 'entry-point' ? null : { path: args.path, external: true }));
+    };
+    const options = {
       entryPoints: [fileURLToPath(new URL('../../web/channels/index.mjs', import.meta.url))],
       bundle: true,
       platform: 'node',
       format: 'esm',
       write: false,
-      plugins: [{
-        name: 'stub-react-entry',
-        setup(b) {
-          b.onResolve({ filter: /generated\/react\.mjs$/ }, () => ({ path: 'react-stub', namespace: 'stub' }));
-          b.onResolve({ filter: /i18n\.mjs$/ }, (args) => ({
-            path: new URL(args.path, pathToFileURL(args.importer)).href,
-            external: true,
-          }));
-          b.onResolve({ filter: /^\// }, (args) => (args.kind === 'entry-point' ? null : { path: args.path, external: true }));
-          b.onLoad({ filter: /react-stub/, namespace: 'stub' }, () => ({ contents: stubCode }));
-        },
-      }],
-    });
+    };
+    const probe = await build({ ...options, plugins: [{
+      name: 'react-entry-external',
+      setup(b) {
+        b.onResolve({ filter: /generated\/react\.mjs$/ }, () => ({ path: reactEntry, external: true }));
+        others(b);
+      },
+    }] });
+    const probeText = probe.outputFiles[0].text;
+    const quoted = `["']${reactEntry}["']`;
+    const stubNames = [...new Set([...probeText.matchAll(new RegExp(`import\\s*\\{([^}]*)\\}\\s*from\\s*${quoted}`, 'g'))]
+      .flatMap(m => m[1].split(',').map(part => part.trim().split(/\s+as\s+/)[0]).filter(Boolean)))];
+    t.ok('React の入口から読む名前を、束ねた結果から名前つきの import として拾えた（* as や既定の import は名前を拾えないので使わない）',
+      stubNames.length > 0 && !new RegExp(`import\\s+(\\*|\\w+)[^;]*from\\s*${quoted}`).test(probeText), stubNames.join(','));
+    // 畳んだ行は呼ぶ側が el・body を使うので、器だけ同じ形で返す
+    const stubCode = stubNames.filter(n => n !== 'foldRow').map(n => `export const ${n} = () => ({});`).join('\n')
+      + '\nexport const foldRow = ({ id }) => { const el = document.createElement("details"); if (id) el.id = id; const body = document.createElement("div"); el.append(body); return { el, body, setValue: () => {} }; };';
+    const bundled = await build({ ...options, plugins: [{
+      name: 'stub-react-entry',
+      setup(b) {
+        b.onResolve({ filter: /generated\/react\.mjs$/ }, () => ({ path: 'react-stub', namespace: 'stub' }));
+        others(b);
+        b.onLoad({ filter: /react-stub/, namespace: 'stub' }, () => ({ contents: stubCode }));
+      },
+    }] });
     const { setupChannels } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
     const prevDoc = globalThis.document;
     const prevLoc = globalThis.location;
