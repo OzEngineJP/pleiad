@@ -931,7 +931,7 @@ function BotPageInner({ host, mountPoints, bind }: {
               labelOf={backendLabel}
               modelsOf={routingModels}
               modelName={(backend, model, account = '') => stateRef.current.vocabCache.get(JSON.stringify([backend, account, botCwd(bot), '']))?.models?.[model]?.label}
-              agents={() => backends().map(b => b.id).filter(id => id !== 'fake')}
+              agents={() => backends().filter(b => b.id !== 'fake' && b.automaticDelegation !== false).map(b => b.id)}
               agentOf={id => backends().find(b => b.id === id) ?? null}
               reloadAgents={() => host.reloadRoutingAgents?.()}
               openAccount={host.openRoutingAccount}

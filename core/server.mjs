@@ -253,6 +253,7 @@ import { rebuildEnabled, rebuildTrigger, rebuildReplacesIdleCompaction, REBUILD_
 import { familyOf } from "./lineage.mjs";
 import {
   getBackend, sessionBackend, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
+  setBackendPlusSignIn, listAutomaticDelegationBackends, automaticDelegationBackend,
 } from "./backends/index.mjs";
 import { chatGptConnections } from './backends/pleiad-agent.mjs';
 import { chatGptEndpoint } from './backends/pleiad-agent-chatgpt.mjs';
@@ -1150,9 +1151,10 @@ async function getPlusHosts({ fresh = false } = {}) {
 
 const reviewPlusLogin = startReviewPlusLogin({ session: plusSession, log: line => console.log(`  ${line}`) });
 plusSession.onChange(({ type, status }) => {
+  const backendsChanged = setBackendPlusSignIn(status.signedIn);
   plusHostsCache = null;
   clearCloudCache();
-  emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
+  emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null, ...(backendsChanged && { backendsChanged }) });
   // キー無しの機能: ログインしたら、通話の使い先を人がまだ選んでいなければ（キーも無ければ）仮想のキー plus を通話に選ぶ。自動選択も未選択なら同じく plus（{ autoPlus }）
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
   // セッションの出入り・アカウントの読み直しで送り先（useEndpoint）が変わりうるので、通話の比べと画面の状態を更新する
@@ -2472,7 +2474,7 @@ async function legacyUseKey(use, service, key) {
   await apiKeys.setUse(use, id);
 }
 const routingUsage = createUsageMonitor({
-  backends: listBackends,
+  backends: listAutomaticDelegationBackends,
   installed: id => installation(id).installed,
   read: providerQuota,
   candidates: async () => [...new Set([
@@ -2611,7 +2613,7 @@ async function keyChoiceInfo(use) {
 }
 /** 設定 › 委譲（段 B の画面）が読む今の状態。キーは hasKey だけ */
 function routingBackend(target, { allowDefault = false } = {}) {
-  const backend = getBackend(target.backend);
+  const backend = automaticDelegationBackend(target.backend);
   if (!backend || (target.endpoint && !endpointCapable(backend))) return null;
   return (allowDefault && target.model == null) || isModelId(target.model) ? backend : null;
 }
@@ -4129,7 +4131,7 @@ async function isExistingDirectory(dirPath) {
 // 通知などから一覧が作られると、後ろで宣言していたときは一時的な死角（TDZ）で例外になっていた（tests/unit/server-boot-order.mjs）
 let savedCompactionTimes = new Map();
 const sessionView = createSessionList({
-  backends: listBackends(),
+  backends: listBackends({ includeUnavailable: true }),
   backendOf: sessionBackend,
   compose: (backend, native, meta, id) => withWorktree(sessionRow(backend, native, { ...meta, id }, savedCompactionTimes.get(id))),
   isInternal: isInternalConversationMeta,
@@ -7171,7 +7173,7 @@ const opsConversations = {
 
 // 選べるもの（agents.*。core/ops/agents.mjs）の本体
 const opsAgents = {
-  list: () => describeBackends(),
+  list: describeBackends,
   models: async (id, cwd, accountId) => {
     let backend = await pickBackend(null, id);
     if (accountId) backend = await backendForAccount(backend, await accountResolve(backend, accountId));
@@ -11372,7 +11374,7 @@ pleiadAgentPlus = createPlusModelConnection({
 });
 // 別のアカウントの券・ワークスペースの一覧・PC の証明を持ち越さない
 plusSession.onChange(({ type }) => { if (type === 'signedIn' || type === 'signedOut') pleiadAgentPlus.forget(); });
-for (const b of listBackends()) {
+for (const b of listBackends({ includeUnavailable: true })) {
   b.attachHost?.({
     pleiadAgentPlus,
     async pleiadAgentModelKey({ protocol, url, official, keyId }) {

@@ -18,7 +18,7 @@ Antigravity では Agent Client Protocol の初期化、作成または再開、
 - Antigravity は端末で `agy` の認証を行う。専用の接続先を追加する場合はその接続先ごとに認証領域を分ける。使用できる承認モードとログインの結果を設定に表示する。
 - OpenCode は端末で `opencode auth login` を実行して接続先を追加し、`opencode auth logout` で外す。認証のいらないモデルも選べる。
 - Devin と Grok は、それぞれの実行環境で認証した後に設定から検出を確認する。バックエンドが宣言する機能は [接続先の記述](../../core/backends/agents.mjs) を参照。
-- Pleiad Agent は専用のバックエンドから起動する。利用できる接続先と能力はホストの環境に従う。
+- Pleiad Agent は PC では Plus のサインイン中に選べ、外では非活性で出す。
 
 ### 接続先の検証
 
