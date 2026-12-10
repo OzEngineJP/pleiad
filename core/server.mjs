@@ -7312,7 +7312,8 @@ const opsWorktrees = {
   // 変更なし・取り込み済みのときだけ消す（未取り込み・使っているものは残す）
   discard: async (id) => {
     const entry = await worktreeHost.worktrees.get(String(id ?? ''));
-    if (!entry) return { action: 'skip' };
+    // 台帳の外（パネルの「台帳の外」。Issue #728）は、消してよいときだけ片付ける（.git のある無登録・未取り込み・未コミットは残る）
+    if (!entry) return worktreeHost.cleanupStray(String(id ?? ''));
     return worktreeHost.worktrees.settle(entry.id);
   },
   keep: async (id, kept) => {
@@ -8512,7 +8513,11 @@ const opsGit = {
     const rows = await Promise.all(view.rows.map(async (row) => {
       const entry = ledger.find(e => e.state === 'ready' && sameDir(e.path, row.path));
       if (row.here) return { ...row, kind: 'here' };
-      if (!entry) return { ...row, kind: 'plain' };
+      if (!entry) {
+        // Pleiad の形なのに台帳に無い（Issue #728）。理由「台帳の外」と片付けの操作を出す
+        const stray = left.find(l => l.reason === 'stray' && sameDir(l.path, row.path));
+        return stray ? { ...row, kind: 'left', leftover: stray } : { ...row, kind: 'plain' };
+      }
       const leftover = left.find(l => l.id === entry.id);
       const users = await worktreeHost.users(entry, all).catch(() => ({ busy: [], attached: [] }));
       const busy = users.busy.length || users.attached.length;
