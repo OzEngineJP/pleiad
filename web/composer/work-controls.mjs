@@ -92,7 +92,7 @@ export function createWorkControls(h) {
       backends: h.backends(), backend: s.backend, backendSwitchable: false,
       models, modelsPending: !vocab, model: s.model,
       efforts, effortsPending: !ready, effort: s.effort, effortDisabled: !ready || Object.keys(efforts).length <= 1,
-      context: contextTarget({ kind: 'conversation', agent: h.backends().find((b) => b.id === s.backend), models, model: s.model,
+      context: contextTarget({ kind: 'conversation', key: `work:${childId}`, agent: h.backends().find((b) => b.id === s.backend), models, model: s.model,
         measured: h.measured?.(childId) ?? null, value: s.contextLimit, loading: !vocab }),
       accounts: s.backend ? h.accounts(s.backend, s.account, s.model || models['']?.resolvesTo) : null, account: s.account,
       endpoint: s.backend ? h.endpointView(s.backend, s.endpoint) : null,

@@ -18,19 +18,20 @@ export function modelContextTokens(models, model) {
 }
 
 /**
- * @param {{ kind?: 'conversation'|'bot'|'delegation', agent?: { id?: string, label?: string, capabilities?: object }|null,
+ * @param {{ kind?: 'conversation'|'bot'|'delegation', key?: string, agent?: { id?: string, label?: string, capabilities?: object }|null,
  *   models?: object, model?: string, measured?: number|null, value?: number|null, loading?: boolean }} o
+ *   key: どの会話・どの候補の行か（丸めた一言を別の行に出さないための印）
  *   measured: 前のターンで測った窓（一覧に長さが無いモデル。Codex は最初のターンの後に分かる）
  * @returns {{ kind: string, managed: string|null, loading: boolean, modelTokens: number|null, value: number|null, defaultValue: number|null }}
  */
-export function contextTarget({ kind = "conversation", agent = null, models, model, measured = null, value = null, loading = false }) {
+export function contextTarget({ kind = "conversation", key = "", agent = null, models, model, measured = null, value = null, loading = false }) {
   const caps = agent?.capabilities;
   // 能力の印があって、線を受け取れないエージェント（Antigravity・OpenCode・Devin・Pleiad Agent）は、選べない行にする
   const managed = caps && !caps.autoCompactWindow ? agent?.label ?? agent?.id ?? "" : null;
   const listed = modelContextTokens(models, model);
   const modelTokens = listed ?? (Number.isInteger(measured) && measured > 0 ? measured : null);
   const defaultValue = kind === "bot" ? BOT_CONTEXT_DEFAULT : kind === "conversation" ? modelTokens : null;
-  return { kind, managed, loading, modelTokens, value: Number.isInteger(value) && value > 0 ? value : null, defaultValue };
+  return { kind, key, managed, loading, modelTokens, value: Number.isInteger(value) && value > 0 ? value : null, defaultValue };
 }
 
 /**

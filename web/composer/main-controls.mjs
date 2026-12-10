@@ -263,7 +263,7 @@ export function createMainControls(ports) {
           efforts: effortsReady ? ports.efforts : {}, effortsPending: !effortsReady, effort: ports.effort, effortDisabled: !effortsReady || ports.effortDisabled,
           // コンテキスト（自動圧縮の線）。選んだ値は会話の contextLimit（予約を通さない。web/context-limit.mjs）
           context: contextTarget({
-            kind: "conversation", agent: ports.backends.find((b) => b.id === bid), models: modelsReady ? ports.models : {}, model: ports.model,
+            kind: "conversation", key: `conversation:${ports.current ?? "draft"}`, agent: ports.backends.find((b) => b.id === bid), models: modelsReady ? ports.models : {}, model: ports.model,
             measured: ports.current ? ports.contextWindow?.windowTokens : null, loading: !modelsReady,
             value: choice.draft && Object.hasOwn(choice.draft, "contextLimit") ? choice.draft.contextLimit : choice.session?.contextLimit,
           }),

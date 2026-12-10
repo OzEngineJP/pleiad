@@ -1,5 +1,5 @@
 import { contextMetrics } from '../../conversation-usage.mjs';
-import { formatTokens } from '../../controls/range-field.mjs';
+import { formatTokens } from '../../controls/tokens.mjs';
 import { Fragment, type MouseEvent } from 'react';
 import { fmt } from '../../i18n.mjs';
 import { t } from './history-text';
