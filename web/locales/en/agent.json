@@ -454,7 +454,7 @@
     "halted": "Execution has been stopped.",
     "aborted": "Aborted.",
     "withContext": "{{task}}\n\nContext from the requester:\n{{context}}",
-    "worktreeInstruction": "\n\n---\nDo this work in a git worktree.\nWorktree: {{path}} (branch {{branch}}, created from {{origin}})\nWork only inside this worktree. Do not write to absolute paths in the original location ({{origin}}).\nDependencies (node_modules and the like) are not installed. Install them yourself if needed.\nWhen finished, commit your changes to this branch. The requester merges them back.",
+    "worktreeInstruction": "\n\n---\nDo this work in a git worktree.\nWorktree: {{path}} (branch {{branch}}, created from {{origin}})\nWork only inside this worktree. Do not write to absolute paths in the original location ({{origin}}).\nDependencies (node_modules and the like) are not installed. Install them yourself if needed.\nPut one-off scripts, logs and intermediate output in {{tmp}} (it is removed together with the worktree). Do not put them inside the worktree or next to it. Anything to keep follows the repository's rules.\nWhen finished, commit your changes to this branch. The requester merges them back.",
     "offsetInvalid": "offset must be an integer of 0 or more.",
     "secondsInvalid": "seconds must be from 1 to 30.",
     "remoteBadTaskId": "The taskId in the host's message is malformed (an ID that matches a local task is not accepted either).",
