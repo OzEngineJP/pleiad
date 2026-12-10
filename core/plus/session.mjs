@@ -40,6 +40,11 @@ function pickAccount(body) {
     usage: pick(body.usage, ['credits', 'periodStart', 'resetAt']),
     ...(body.billing ? { billing: pick(body.billing, ['state', 'source', 'renewsAt', 'endsAt', 'graceEndsAt', 'manage', 'contracts', 'canPurchase']) } : {}),
     sync: pick(body.sync, ['enabled']),
+    // プロフィール画像の版（無ければ null）と、Google の写真を写せるか。古い api は avatarVersion を返さず、欄ごと持たない（画像の入口を出さない）
+    ...(Object.hasOwn(body, 'avatarVersion') && {
+      avatarVersion: Number.isSafeInteger(body.avatarVersion) && body.avatarVersion > 0 ? body.avatarVersion : null,
+      googlePhoto: body.googlePhoto === true,
+    }),
   };
 }
 
@@ -476,6 +481,12 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     refresh() { emit('config'); return statusShape(); },
     /** 変わるたびに知らせる。fn({ type: 'config'|'signedIn'|'signedOut'|'account'|'login', status }) */
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    /** プロフィール画像を変えた・消したあと（core/plus/avatar.mjs）。account を読み直さずに版だけ変えて知らせる */
+    noteAvatar(uid, avatarVersion) {
+      if (!account || account.uid !== uid || stored?.uid !== uid || !Object.hasOwn(account, 'avatarVersion')) return;
+      account = { ...account, avatarVersion };
+      emit('account');
+    },
     /** B4 が呼ぶ。status.host を差し替えて知らせる */
     setHost(next) { host = next ?? null; emit('account'); },
     /** 試験と B4 用: 状態の写し（読み取りだけ） */

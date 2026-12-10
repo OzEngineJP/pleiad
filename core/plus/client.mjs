@@ -41,16 +41,25 @@ function errorFrom(status, body, headers) {
  * @param {Function} [o.onAccountDisabled] 403 account_disabled のとき（覚えているアカウントを disabled に）
  */
 export function createPlusClient({ config, getIdToken, appVersion = '0.0.0', fetchFn = fetch, onAuthFailure = () => {}, onNotPlus = () => {}, onAccountDisabled = () => {} }) {
-  async function send(method, path, { body, auth, signal, token, headers: extra, redirect, expectedUid } = {}) {
+  async function send(method, path, { body, raw, binary, auth, signal, token, headers: extra, redirect, expectedUid } = {}) {
     const headers = { ...extra, 'x-pleiad-client': `desktop/${appVersion}`, 'x-pleiad-admission': '2' };
     if (auth) headers.authorization = `Bearer ${token ?? await getIdToken({ expectedUid })}`;
-    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (raw !== undefined) headers['content-type'] = 'application/octet-stream';
+    else if (body !== undefined) headers['content-type'] = 'application/json';
     let res;
     try {
-      res = await fetchFn(`${config.apiBase}${path}`, { method, headers, redirect, body: body === undefined ? undefined : JSON.stringify(body), signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      const payload = raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body);
+      res = await fetchFn(`${config.apiBase}${path}`, { method, headers, redirect, body: payload, signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     } catch (e) {
       if (e?.name === 'AbortError' && signal?.aborted) throw e;
       throw new PlusError({ code: 'network', message: String(e?.message ?? e).slice(0, 200) });
+    }
+    // 画像などの本文はそのまま返す（プロフィール画像。core/plus/avatar.mjs）。誤りの応答は JSON として読む
+    if (binary && res.ok) {
+      let bytes;
+      try { bytes = Buffer.from(await res.arrayBuffer()); }
+      catch (e) { throw new PlusError({ code: 'network', message: String(e?.message ?? e).slice(0, 200) }); }
+      return { bytes, contentType: res.headers.get('content-type') ?? '' };
     }
     let json = null;
     try { json = await res.json(); } catch { /* 本文の無い応答 */ }
@@ -62,10 +71,11 @@ export function createPlusClient({ config, getIdToken, appVersion = '0.0.0', fet
    * api を呼ぶ。auth のときは ID トークンを付け、401 unauthenticated は 1 回だけ取り直してやり直す。
    * 2 回目も 401 なら onAuthFailure を呼んでから投げる。403 account_disabled は onAccountDisabled を呼ぶ。
    * headers は足すヘッダー（同期の券 X-Pleiad-Sync-Ticket など。core/plus/sync/ticket.mjs）。
+   * raw はそのまま送るバイト列（application/octet-stream）。binary のときは成功の本文を { bytes, contentType } で返す。
    */
-  async function request(method, path, { body, auth = true, signal, headers, redirect, expectedUid } = {}) {
+  async function request(method, path, { body, raw, binary, auth = true, signal, headers, redirect, expectedUid } = {}) {
     try {
-      return await send(method, path, { body, auth, signal, headers, redirect, expectedUid });
+      return await send(method, path, { body, raw, binary, auth, signal, headers, redirect, expectedUid });
     } catch (e) {
       if (!(e instanceof PlusError) || !auth) throw followup(e);
       if (e.status === 401 && e.code === 'unauthenticated') {
@@ -73,7 +83,7 @@ export function createPlusClient({ config, getIdToken, appVersion = '0.0.0', fet
         let token;
         try { token = await getIdToken({ force: true, expectedUid }); }
         catch (re) { throw followup(re); }
-        try { return await send(method, path, { body, auth, signal, token, headers, redirect }); }
+        try { return await send(method, path, { body, raw, binary, auth, signal, token, headers, redirect }); }
         catch (re) {
           if (re instanceof PlusError && re.status === 401) { try { onAuthFailure(); } catch {} }
           throw followup(re);

@@ -85,6 +85,9 @@ export const COMMANDS = new Set([
   'plusLogin',            // {} -> { started: true }。外のブラウザーでログインを始める。人だけ
   'plusLoginCancel',      // {} -> PlusStatus。進行中のログインをやめる。人だけ
   'plusLogout',           // {} -> PlusStatus。人だけ
+  'plusAvatarSet',        // { image: base64（256×256 の WebP か JPEG、100 KB まで） } -> { avatarVersion }。プロフィール画像を置く・替える。人だけ
+  'plusAvatarGoogle',     // {} -> { avatarVersion }。Google の写真を 1 回だけ写して置く（無ければ conflict）。人だけ
+  'plusAvatarDelete',     // {} -> { avatarVersion: null }。プロフィール画像を消す。人だけ
   'remotePcWorkspaces',   // { pcHostId, tenantId?, enabled? } -> { workspaces } (互換: hostId)
   'presence',             // { visible, sessionId } -> 'ok'。見ている会話を知らせる（変わるたびと 1 分ごと）
   'notifyStatus',         // {} -> { pc: { done, reply, failed }, devices: [{ id, name, platform, connected, notify: { registered, enabled, muted, lastSentAt } }], relayConnected }
