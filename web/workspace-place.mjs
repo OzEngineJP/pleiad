@@ -6,7 +6,7 @@
 //   - 既存の会話の null（一覧なし = 従来どおり制限なし）は [] や「今あるホスト全部」と混ぜず、別の表示にする
 //   - 古いホスト（hostCapabilities.features.childHosts が無い）では黙ってチェックを付けず、保存できない旨を画面に出す
 import { t } from './i18n.mjs';
-import { pickerHosts, changeMain, placeLabel } from './workspace-hosts.mjs';
+import { pickerHosts, changeMain, placeLabel, defaultMainHost } from './workspace-hosts.mjs';
 import { baseName } from './path-names.mjs';
 
 /**
@@ -26,6 +26,8 @@ import { baseName } from './path-names.mjs';
  * @param {() => readonly string[]} [o.getDraftChildHosts] 新しい会話の下書きに選んだ「子にも許可」を読む
  * @param {(hosts: string[]) => void} [o.setDraftChildHosts] 新しい会話の下書きに選んだ「子にも許可」を書く
  * @param {() => void} o.repaint チップとポップの描き直し
+ * @param {() => import('./workspace-hosts.mjs').WorkspaceHosts | null} [o.workspace] 組織のワークスペースのホスト（デスクトップの組織だけ。web/workspace-host-gate.mjs）。
+ *   あれば、組織につないでいないホストを使えない行にし、新しい会話の既定を組織のホストにする（無ければ未選択）
  */
 export function createWorkspacePlace({
   localHost,
@@ -43,6 +45,7 @@ export function createWorkspacePlace({
   getDraftChildHosts,
   setDraftChildHosts,
   repaint,
+  workspace = () => null,
 }) {
   /** 新しい会話（まだ ID が無い間）の選択。getDraftChildHosts が渡されればそちら（state.draft）を正本にする */
   let draftChosenMain = null;
@@ -214,11 +217,20 @@ export function createWorkspacePlace({
     if (hostId == null) return null;
     return hostId === 'local' ? localHost().id : hostId;
   };
-  const chosenMainFor = (sid) => (sid ? hostOfExisting(sid) ?? entries.get(sid)?.chosenMain ?? null : draftChosenMain);
+  // 新しい会話のメイン。組織では、選んだものが使えなければ組織の既定（使える組織のホストの先頭 → 組織のクラウド）。どれも無ければ null（未選択）
+  const draftMain = () => {
+    const ws = workspace();
+    if (!ws) return draftChosenMain;
+    return defaultMainHost(hosts(localHost().id), { localId: localHost().id, workspace: ws, preferred: draftChosenMain });
+  };
+  const chosenMainFor = (sid) => (sid ? hostOfExisting(sid) ?? entries.get(sid)?.chosenMain ?? null : draftMain());
   const mainId = (sid = syncSession()) => chosenMainFor(sid) ?? localHost().id;
+  /** 新しい会話で、組織につないだホストが 1 つも無い（チップは「ホストを選ぶ」、送れない） */
+  const unsetFor = (sid) => !sid && Boolean(workspace()) && draftMain() === null;
 
   function hosts(main = mainId()) {
-    return pickerHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen: openable });
+    return pickerHosts({ local: localHost(), remoteHosts: remoteHosts(), plusHosts: plusHosts(), stateOf: (id) => stateOf(id, main), canOpen: openable,
+      workspace: workspace() });
   }
 
   const nameOf = (hostId, list = hosts()) => list.find((host) => host.id === hostId)?.name ?? hostId;
@@ -303,7 +315,8 @@ export function createWorkspacePlace({
     const mainRaw = mainId(sid);
     watchHost(mainRaw);
     const list = hosts(mainRaw);
-    const local = list[0].id;
+    // 組織では手元の行が一覧の最後へ回るので、先頭ではなく手元の ID で引く
+    const local = localHost().id;
     const main = isLocalId(mainRaw) ? local : mainRaw;
     const connection = connections.hostConnection(main);
     const caps = connection.capabilities;
@@ -351,8 +364,13 @@ export function createWorkspacePlace({
       explanation = t('composer.place.childLoading');
     }
 
+    const unset = unsetFor(sid);
+    // 前の会話・選んだホストが組織につないでいない（使えない行に理由の吹き出しが付いている）
+    const outside = Boolean(workspace()) && Boolean(list.find((item) => item.id === main)?.tip);
     return {
-      hosts: list, mainHostId: main, childHostIds,
+      hosts: list, mainHostId: unset ? '' : main, childHostIds,
+      ...(unset ? { unset: true } : {}),
+      ...(outside ? { outsideWorkspace: true } : {}),
       mainFixed: Boolean(mainFixed()),
       childDisabled,
       ...(summaryNote ? { summaryNote } : {}),
@@ -367,6 +385,7 @@ export function createWorkspacePlace({
   /** チップの字（ホスト名 / フォルダー名） */
   function chipText(cwd = getCwd()) {
     const sid = syncSession();
+    if (unsetFor(sid)) return t('composer.place.chooseHost');
     const main = mainId(sid);
     const folderName = cwd ? baseName(cwd) : t('composer.cwd.unset');
     // 手元がメインのときはホスト名ではなく「この PC」。ほかのホストはホスト名のまま
@@ -397,6 +416,17 @@ export function createWorkspacePlace({
       }
     }
     if (next.cwd && next.cwd !== getCwd()) setCwd(next.cwd);
+    repaint();
+  }
+
+  /**
+   * 新しい会話の欄のメインを、作る入口の初期値（サイドバーの絞り込み）で決める。作業ディレクトリは呼び手が決めるので動かさない。
+   * 'local' は手元。組織で使えないホストなら draftMain が組織の既定へ戻す
+   */
+  function presetDraftMain(hostId) {
+    if (syncSession()) return;
+    draftChosenMain = !hostId || isLocalId(hostId) ? null : hostId;
+    if (draftChosenMain) watchHost(draftChosenMain);
     repaint();
   }
 
@@ -550,9 +580,31 @@ export function createWorkspacePlace({
   }
 
   return {
-    place, chipText, selectMain, toggleChild, refresh, warmHosts, wake, applyNewSession, settle,
+    place, chipText, selectMain, presetDraftMain, toggleChild, refresh, warmHosts, wake, applyNewSession, settle,
+    /** 新しい会話の既定のホスト（人が選ぶ前）。手元は 'local'。組織で使えるホストが無ければ null */
+    get defaultHostId() {
+      const ws = workspace();
+      const id = ws ? defaultMainHost(hosts(localHost().id), { localId: localHost().id, workspace: ws }) : localHost().id;
+      return id == null ? null : isLocalId(id) ? 'local' : id;
+    },
+    /** そのホストが今の組織につないでいない（組織の作成には使わない）。個人のワークスペースでは false */
+    blockedHost(hostId) {
+      if (!workspace()) return false;
+      const id = isLocalId(hostId) ? localHost().id : hostId;
+      const row = hosts(localHost().id).find((item) => item.id === id);
+      return Boolean(row?.tip) || (!row && !(workspace().hosts ?? []).some((host) => host.id === id));
+    },
     /** 画面の外へ渡す鍵。手元（Plus のブラウザーでは土台）は実 ID でも 'local' で返す（会話の作成・読み込みが 'local' を手元の印に使う） */
     get mainHostId() { return isLocalId(mainId()) ? 'local' : mainId(); },
+    /** 送れない理由（組織のワークスペースだけ）。'unset': 新しい会話で使えるホストが無い / 'outside': メインが組織につないでいない / null */
+    get blockReason() {
+      const sid = syncSession();
+      if (!workspace()) return null;
+      if (unsetFor(sid)) return 'unset';
+      return hosts().find((item) => item.id === mainId(sid))?.tip ? 'outside' : null;
+    },
+    /** 今のメインのホスト名（案内の文に使う） */
+    get mainHostName() { return nameOf(mainId()); },
     get childHostIds() {
       const sid = syncSession();
       if (!sid) return readDraftChildren();

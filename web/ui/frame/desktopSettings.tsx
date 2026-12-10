@@ -60,8 +60,8 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       const { RemoteSettings } = await import('./settings/RemoteSettings');
       const { GeneralSettings } = await import('./settings/GeneralSettings');
       const deviceSource = sources.device;
-      return () => <>
-        <RemoteSettings source={remote} t={t} />
+      return ({ path }) => <>
+        <RemoteSettings source={remote} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
         {deviceSource && <GeneralSettings source={deviceSource.general} t={t} />}
       </>;
     },

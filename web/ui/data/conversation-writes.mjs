@@ -564,7 +564,7 @@ export function createMainConversationSelection(ports) {
    * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
    * 最初の送信（chat-delivery の resolveSession が creatingSession ?? startNew() で作る）まで待つ。何も入れずに閉じれば何も残らない
    */
-  async function startNew({ status = null, cwd = "", backend, changes, childHosts, keepDrawer = false, retryRequest, lazy = false } = {}) {
+  async function startNew({ status = null, cwd = "", backend, hostId, changes, childHosts, keepDrawer = false, retryRequest, lazy = false } = {}) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
@@ -590,6 +590,8 @@ export function createMainConversationSelection(ports) {
       : null;
     state.current = null;
     ports.watchTaskRoot(null);
+    // hostId: 脇の絞り込みから引き継ぐメインのホスト（web/new-item-defaults.mjs）。渡されたときだけ下書きの選択を置き換える
+    if (hostId !== undefined && !retryRequest) ports.presetDraftHost?.(hostId);
     // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
     const previousRequest = !source ? ports.drafts.get('')?.creationRequest : null;
     const creationHost = ports.mainHostId?.() ?? 'local';

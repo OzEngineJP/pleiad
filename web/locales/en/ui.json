@@ -662,7 +662,7 @@
         "loading": "Loading workspaces…",
         "failed": "Close and reopen workspace settings to try again",
         "shareConfirmTitle": "Share this PC with the organization",
-        "shareConfirmBody": "Share only a PC dedicated to organization work. Sharing this PC with \"{{name}}\" lets organization members use AI on this PC (members can use it only in a version that supports this feature; the sharing setting is kept until then). Choose only a PC without personal files or credentials.",
+        "shareConfirmBody": "Sharing with “{{name}}” lets every member of {{name}}, and {{name}}'s bots and routines, run AI on this PC. Share only a PC used solely for organization work, with no personal files or credentials.",
         "shareConfirmAction": "Share"
       },
       "locked": "Can't connect to the relay because the saved secrets can't be read.",
@@ -3185,7 +3185,10 @@
       "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.", "action": "Check again" },
       "hostRemoved": { "title": "This host was removed from the workspace", "body": "Running work was stopped. If you need to continue, check with a workspace admin." },
       "hostUnavailable": { "title": "This host isn't available right now", "body": "It is still in the workspace. Ask its owner or a workspace admin to check the host's version, sharing settings, and access. Running work was stopped.", "action": "Check again" },
-      "workspaceMissing": { "title": "That workspace isn't available", "body": "The workspace in the URL isn't in this account. Remove ?workspace= from the URL, or use the name of a workspace you can use." }
+      "workspaceMissing": { "title": "That workspace isn't available", "body": "The workspace in the URL isn't in this account. Remove ?workspace= from the URL, or use the name of a workspace you can use." },
+      "noWorkspaceHost": { "title": "No hosts available", "body": "{{workspace}} conversations run on hosts connected to {{workspace}}. Connect this PC, or ask an organization admin for a host.", "action": "Connect this PC" },
+      "notInWorkspace": { "title": "This conversation's PC isn't connected to {{workspace}}", "body": "You can still read it. To keep sending, connect {{pc}} to {{workspace}}.", "action": "Connect this PC" },
+      "pcNotAllowed": { "title": "No hosts available", "body": "{{workspace}} doesn't allow personal PCs. Ask an organization admin for a host." }
     },
     "openSidebarTitle": "Open sidebar ({{key}})",
     "openSidebar": "Open sidebar",
@@ -3665,6 +3668,11 @@
       "childLoadFailedSummary": "Failed to load",
       "childLoadFailed": "Could not load child host permissions. Open this menu again to retry",
       "childSaveFailed": "Could not save child host permissions",
+      "chooseHost": "Choose a host",
+      "workspaceTip": "{{workspace}} conversations can run only on hosts connected to {{workspace}}",
+      "connect": "Connect",
+      "connectAria": "Connect {{name}} to {{workspace}}",
+      "cloudName": "{{workspace}} cloud",
       "status": {
         "ready": "Online",
         "local": "Online",
@@ -3676,7 +3684,9 @@
         "noAccess": "No access",
         "updateRequired": "Update required",
         "error": "Cannot connect",
-        "noTransport": "Not available from here yet"
+        "noTransport": "Not available from here yet",
+        "notInWorkspace": "Not connected to this workspace",
+        "pcNotAllowed": "This organization doesn't allow personal PCs"
       }
     },
     "agent": "Agent",

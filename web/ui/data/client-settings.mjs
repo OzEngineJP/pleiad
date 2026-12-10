@@ -140,6 +140,8 @@ export function createClientSettings(dependencies) {
       remoteSettings.event(ev); return true;
     }
     // Pleiad Plus のアカウントの状態（設定 › Pleiad Plus）
+    // この PC を組織へ共有した・外した（core/server.mjs の pcWorkspaces）。入力欄のホストの一覧を読み直す（web/workspace-host-gate.mjs）
+    if (ev.type === 'workspaceHostsChanged') { window.dispatchEvent(new CustomEvent('pleiad:workspace-hosts-changed')); return true; }
     if (ev.type === 'plusStatus') {
       sessionTodo.onEvent(ev);
       plusSettings.event(ev); remoteSettings.event(ev); paintSideFoot();

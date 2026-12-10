@@ -49,7 +49,8 @@
 textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .bp-ob-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 /* 作るホストの選択（U-4-3）。2 つ以上のホストのときだけ名前の下に出る */
-.bp-ob-hostlabel{margin-top:12px}
+.bp-ob-hostlabel,.bp-ob-folderlabel{margin-top:12px}
+.bp-ob-folders .bp-fold{background:var(--surface-1)}
 .bp-ob-host-select{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;height:38px;margin:0 0 4px;
   padding:0 12px;border:0;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink);font:inherit;font-size:14px;
   text-align:left;cursor:pointer;box-shadow:inset 0 0 0 1px var(--line)}
