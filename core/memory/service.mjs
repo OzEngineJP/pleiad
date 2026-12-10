@@ -53,7 +53,7 @@ import { canonicalWorkspace, slashPath } from '../git-root.mjs';
 import { createMemoryStore, fingerprintOf, isLayer, isTier, isWorkspace, oneLine, isUse, isOrg, isExpires, isRef, isScene, tierOfUse } from './store.mjs';
 import { createMemoryIndex } from './index.mjs';
 import { MemoryError, checkText, checkSources, sourceResolvers, capWeight } from './guard.mjs';
-import { strengthOf, isFaded, isForgettable, FADED_BELOW } from './strength.mjs';
+import { strengthOf, fadedAt, isForgettable, FADED_BELOW, FORGET_AFTER_DAYS } from './strength.mjs';
 import { foldDelta, pickTieredCore, coreFitCounts, coreSnapshot, turnContext as turnContextText, sameWorkspace, fitEntries, SEARCH_MAX, SEARCH_TOTAL_TOKENS, RELATED_MAX } from './tail.mjs';
 
 export { MemoryError };
@@ -74,18 +74,20 @@ const dayOf = (at) => new Date(at).toISOString().slice(0, 10);
 const pastDue = (entry, at) => Boolean(entry.expires) && entry.expires < dayOf(at);
 
 /** 外へ出す行に今の強さ・使った時刻・会話の始めに渡すか（handedAtStart）を付ける（保存はしない。強さは小数 2 桁）。used は store.usedAt()（id → ms） */
-const withStrength = (entry, at, used = new Map()) => {
+const withStrength = (entry, at, used = new Map(), { usedSince = 0 } = {}) => {
   const lastUsedAt = used.get(entry.id) ?? null;
   const strength = strengthOf(entry, at, { recalledAt: lastUsedAt ?? 0 });
   const faded = strength < FADED_BELOW;
   const handedAtStart = !faded && !archived(entry) && entry.kind !== 'promise' && (entry.tier === 'always' || entry.tier === 'workspace');
-  return { ...entry, strength: Math.round(strength * 100) / 100, faded, handedAtStart, lastUsedAt };
+  const human = entry.by?.kind === 'human' || entry.origBy?.kind === 'human';
+  const fadedSince = human ? Infinity : fadedAt(entry, { recalledAt: Math.max(lastUsedAt ?? 0, usedSince) });
+  const forgetAt = Number.isFinite(fadedSince) ? Math.round(fadedSince + FORGET_AFTER_DAYS * 86_400_000) : null;
+  return { ...entry, strength: Math.round(strength * 100) / 100, faded, handedAtStart, lastUsedAt, forgetAt };
 };
 
-/** 関係する記憶として渡してよいか（始めに渡す記憶・保存だけ・約束・薄れたもの・期日を過ぎたものは外す。仕様・出来事の記憶が毎ターン入らないよう、使い道が決まった事実・場面のふるまいと、まだ見直していない段なしの記憶だけ） */
+/** 関係する記憶として渡してよいか（始めに渡す記憶・保存だけ・約束・期日を過ぎたものは外す。薄れたものも、人の発言に関係するときは渡す。仕様・出来事の記憶が毎ターン入らないよう、使い道が決まった事実・場面のふるまいと、まだ見直していない段なしの記憶だけ） */
 const relatable = (here, at, used) => (entry) => {
   if (archived(entry) || entry.kind === 'promise' || pastDue(entry, at)) return false;
-  if (isFaded(entry, at, { recalledAt: used.get(entry.id) ?? 0 })) return false;
   if (entry.use === 'rule' || entry.use === 'dated') return false;
   if (entry.tier === 'workspace' && !sameWorkspace(entry.workspace, here)) return false;
   return true;
@@ -266,7 +268,8 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       await catchUp();
       const at = now();
       const used = store.usedAt();
-      return (layer ? store.entries(layer) : store.entries()).map((e) => withStrength(e, at, used));
+      const since = store.usedSince(at);
+      return (layer ? store.entries(layer) : store.entries()).map((e) => withStrength(e, at, used, { usedSince: since }));
     },
     async get({ id } = {}) {
       await catchUp();

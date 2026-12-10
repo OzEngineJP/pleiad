@@ -1057,6 +1057,7 @@
         "account": "Registered connection id (a Claude account). Only a person (the screen); an agent gets NEEDS_UI.",
         "endpoint": "Compatible endpoint id. Only a person (the screen); an agent gets NEEDS_UI.",
         "autoPick": "true: from the next turn, choose the agent, endpoint, account, model and effort automatically from the delegation settings (the approval mode is never chosen). false: turn it off and reserve the values chosen before it was turned on. Only a person (the screen); an agent gets NEEDS_UI.",
+        "contextLimit": "The auto-compaction line in tokens (an integer of 70000 or more). null clears the choice (back to the current value). Takes effect from the next turn. Only a person (the screen); an agent gets NEEDS_UI.",
         "remember": "Remember the chosen value as the default. Only a person (the screen); an agent uses settings.set."
       },
       "applyTurnSettings": {
@@ -2442,7 +2443,7 @@
       "events": "Which events show a notification on this PC (done, reply: a reply is needed, failed; true / false). Only the fields passed are merged. Account scope."
     },
     "compaction": {
-      "auto": "Auto compaction on or off (enabled, and enabled per agent). The numbers (token threshold, idle minutes, the room for a delegated Claude child) are fixed and cannot be changed; an old value passed for them is ignored."
+      "auto": "Auto compaction on or off (enabled, and enabled per agent). The numbers (token threshold, idle minutes, the room for a delegated Claude child) cannot be changed here; an old value passed for them is ignored. The auto-compaction line can be chosen per conversation or candidate (contextLimit in sessions.setTurnSettings; if none is chosen, the current value applies)."
     },
     "contextRebuild": "At conversation boundaries (after idle time, agent switches), hands over a handoff rebuilt from Pleiad's records instead of a summary (true / false). While on, idle auto compaction is stopped.",
     "browserAccess": "Browser use permission (always: always allow, ask: ask first, off: don't use; default always). ask confirms before opening a site not always-allowed in \"Allowed sites\" and before external loads. off gives conversations no browser and refuses the agent's browser tools. Loosening (off → ask, ask → always) needs the user's approval (except in a conversation in a mode with no confirmations and no limits). If either of the older confirmAgentSites / confirmExternalLoads is on, it is ask.",

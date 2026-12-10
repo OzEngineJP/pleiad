@@ -43,13 +43,18 @@ export default async function(t) {
     assert.equal(menuMeter(140).querySelector('i').style.width, '100%');
     assert.ok(menuMeter(99.6).textContent.includes('99%'), 'a quota below its limit must not read 100%');
     const info = { usage: { usedTokens: 60000, windowTokens: 200000 }, auto: { enabled: true, minTokens: 150000 }, compact: true, session: {} };
+    // 分母は「自動圧縮が始まる線」。選んでいなければモデルの長さ（bot は 200k）、選んでいればその線
     assert.equal(contextMetrics(info).percent, 30);
-    assert.equal(contextMetrics(info).remaining, 90000);
+    assert.equal(contextMetrics(info).remaining, 140000);
+    const chosen = contextMetrics({ ...info, session: { contextLimit: 150000 } });
+    assert.equal(chosen.percent, 40);
+    assert.equal(chosen.remaining, 90000);
+    assert.equal(contextMetrics({ ...info, session: { contextLimit: 300000 } }).percent, 30, 'a line above the model length is capped at the model length');
     assert.equal(contextMetrics({ ...info, session: { autoCompactionOff: true } }).remaining, null);
     assert.equal(contextMetrics({ ...info, compact: false }).remaining, null);
     assert.equal(contextMetrics({ ...info, usage: { usedTokens: 0, windowTokens: 0 } }).percent, null);
     assert.equal(contextMetrics({ ...info, usage: null }).percent, null);
-    assert.equal(contextMetrics({ ...info, usage: { usedTokens: 170000, windowTokens: 200000 } }).remaining, 0);
+    assert.equal(contextMetrics({ ...info, session: { contextLimit: 150000 }, usage: { usedTokens: 170000, windowTokens: 200000 } }).remaining, 0);
     t.ok('文脈の率と自動圧縮までの残りを分け、値が不明な棒は出さない', true);
     const { mountHeaderUsage } = await loadReactView(new URL('../../web/ui/composer/HeaderUsage.tsx', import.meta.url));
     env = makeEnv({ width: 390 });

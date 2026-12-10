@@ -173,7 +173,7 @@
     "web/composer-controls.mjs control input": 1,
     "web/composer-controls.mjs dom createElement": 1,
     "web/composer-controls.mjs dom document.documentElement": 1,
-    "web/composer-controls.mjs dom el": 79,
+    "web/composer-controls.mjs dom el": 78,
     "web/composer-controls.mjs dom getElementById": 1,
     "web/composer-controls.mjs dom querySelector": 16,
     "web/composer-controls.mjs dom querySelectorAll": 4,

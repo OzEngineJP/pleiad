@@ -25,6 +25,9 @@ import { runMark } from "./arc.mjs";
 import { percentText } from "./header-usage.mjs";
 import { show, hide } from "./motion.mjs";
 import { setShownOnChange } from "./ui/shown-state.mjs";
+import { formatTokens } from "./controls/tokens.mjs";
+import { loadReactEntry } from "./react-entry.mjs";
+import { contextRange, runningNote } from "./context-limit.mjs";
 
 /** 一覧の「既定」の札 */
 const DEFAULT_TAG = () => t("chat.model.default");
@@ -419,6 +422,7 @@ const CHECK = "M5 12.5l4.5 4.5L19 7.5";
 const SEARCH = ["M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z", "M20 20l-4.2-4.2"];
 const CUBE = ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M4 7.5l8 4.5 8-4.5M12 12v9"];
 const GAUGE = ["M4 18a8 8 0 1 1 16 0", "M12 18l4-5"];
+const LAYERS = ["M4 8l8-4 8 4-8 4z", "M4 12l8 4 8-4", "M4 16l8 4 8-4"];
 const CHART = "M5 19V11M12 19V5M19 19v-6";
 const REOPEN = "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5";
 const PLUG = "M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5";
@@ -447,6 +451,22 @@ function weekMeta(usage) {
     m.append(el("span", "usage-mini-label", usage.label), percent);
   } else m.append(t("composer.account.week", { percent }));
   return m;
+}
+/** 行の右に置く値の枠（字・読み上げ・範囲の欄の取り付け先） */
+const rowValue = (cls, text) => el("span", cls, text);
+/** 設定の行（エフォート・コンテキスト）の骨組み: アイコン + 名前 */
+function settingRow(cls, ic, label) {
+  const r = el("div", cls);
+  r.append(icon(glyph(...ic)), el("span", "lb", label));
+  return r;
+}
+/** 設定の行を選べない形にする。理由は右に出す（quiet は場所取りの骨組みにして、理由は読み上げの名前にだけ残す） */
+function unavailableRow(r, why, quiet = false) {
+  r.setAttribute("aria-disabled", "true");
+  const v = rowValue(quiet ? "evalue none rm-skel" : "evalue none", quiet ? "" : why);
+  if (quiet) { v.setAttribute("role", "status"); v.setAttribute("aria-label", why); } else v.title = why;
+  r.append(v, endMark(""));
+  return r;
 }
 /** 1 段目の行。onClick が無ければ押せない行（値を見せるだけ。右端の印を出さない） */
 function navRow({ key, ic, label, value, note, two, warn, meta, danger, onClick, title }) {
@@ -666,7 +686,10 @@ function topView(ctx) {
   rows.push(navRow({ key: "nav:model", ic: glyph(...CUBE), label: t("composer.model.title"), value: modelValue, onClick: () => go("model") }));
   // エフォート（行の中の棒）
   rows.push(effortRow(d, on.effort, ctx.effortControl));
+  // コンテキスト（自動圧縮の線。エフォートの下）
+  if (on.context) rows.push(contextRow(d, on.context));
   const follow = ctx.effortControl?.follow;
+  const contextFollow = d.context && !d.context.managed && !d.context.loading ? ctx.contextControl?.follow : null;
   // 承認モード（常に最後）
   if (d.modesPending) rows.push(navRow({ key: "nav:mode", ic: glyph(SHIELD), label: t("chat.composer.mode"), value: "…" }));
   else if (Object.keys(d.modes ?? {}).length) {
@@ -677,7 +700,11 @@ function topView(ctx) {
       onClick: d.modeDisabled || !on.mode ? null : () => go("mode") }));
   }
   const out = [plist(rows)];
-  if (follow) out.push(plist([optRow({ key: "effort:conversation", sel: follow.selected, name: follow.label, onPick: follow.pick })]));
+  const follows = [];
+  if (follow) follows.push(optRow({ key: "effort:conversation", sel: follow.selected, name: follow.label, onPick: follow.pick }));
+  // 委譲の候補: コンテキストは自動で決める（選んでいないときに ✓。効かせ方はエフォートの「会話の既定に従う」と同じ）
+  if (contextFollow) follows.push(optRow({ key: "context:auto", sel: contextFollow.selected, name: contextFollow.label, onPick: contextFollow.pick }));
+  if (follows.length) out.push(plist(follows));
   if (ctx.footer) out.push(ctx.footer());
   return out;
 }
@@ -891,18 +918,12 @@ function compatModelView(ctx) {
  * 既定の段を選ぶと '' を保存する（既定が変われば追従する）。段を持たないモデルは「このモデルでは選べません」
  */
 function effortRow(d, onPick, control) {
-  const r = el("div", "prow erow");
-  r.append(icon(glyph(...GAUGE)), el("span", "lb", t("composer.effort.label")));
+  const r = settingRow("prow erow", GAUGE, t("composer.effort.label"));
   const { stops, def, current } = effortStops(d.efforts, d.effort);
   if (!stops.length || d.effortDisabled) {
-    r.setAttribute("aria-disabled", "true");
     const why = d.effortsPending ? t("composer.effort.loading") : d.efforts?.[""]?.reason ?? t("composer.effort.none");
     // 待ちの一言を出さない面（設定 › 委譲の候補の面）は、場所取りの骨組みを出し、一言は読み上げの名前にだけ残す
-    const quiet = d.effortsPending && control?.quiet;
-    const v = el("span", quiet ? "evalue none rm-skel" : "evalue none", quiet ? "" : why);
-    if (quiet) { v.setAttribute("role", "status"); v.setAttribute("aria-label", why); } else v.title = why;
-    r.append(v, endMark(""));
-    return r;
+    return unavailableRow(r, why, d.effortsPending && control?.quiet);
   }
   // 既定に従うときに誰の設定が効くか（既定の段が分からず、どの段も指さないときの読み上げ）
   // i18n-dynamic: composer.effort.defaultFollow.
@@ -921,7 +942,7 @@ function effortRow(d, onPick, control) {
     slider.append(b);
     return b;
   });
-  const value = el("span", "evalue");
+  const value = rowValue("evalue");
   value.setAttribute("aria-hidden", "true");
   let at = stops.indexOf(control ? d.effort : current);   // -1: 既定の段が分からず既定に従っている（どの段も指さない）
   const paint = (k) => {
@@ -969,6 +990,44 @@ function effortRow(d, onPick, control) {
   slider.addEventListener("pointercancel", () => { if (!drag) return; drag = null; paint(at); });
   paint(at);
   r.append(slider, value, endMark(""));
+  return r;
+}
+
+/** 直前に丸めたときの一言（選んだ後の描き直しで消えないよう、少しの間だけ持つ）。key は行の持ち主（会話・候補）で、別の行には出さない */
+let contextNote = null;
+/**
+ * コンテキストの行（自動圧縮の線。範囲の欄は React の web/ui/components/RangeField.tsx）。d.context（web/context-limit.mjs の contextTarget）が無ければ出さない。
+ * 選んだ値は onPick(整数) で、選んでいない形（既定・自動）に戻すときは onPick(null)。
+ * 線を受け取れないエージェントは「○○ が自動で管理」の選べない行、モデルの一覧を待っている間は文字を出さない骨組み。
+ */
+function contextRow(d, onPick) {
+  const c = d.context;
+  if (!c) return null;
+  const r = settingRow("prow erow rrow", LAYERS, t("composer.context.label"));
+  if (c.managed != null || c.loading) {
+    // 一覧を待つ間は待ちの文字を出さず、場所取りの骨組みだけにする（読み上げの名前は行の名前）
+    return unavailableRow(r, c.managed != null ? t("composer.context.managed", { agent: c.managed }) : t("composer.context.label"), c.managed == null);
+  }
+  const delegation = c.kind === "delegation";
+  const { min, max, ticks } = contextRange(c);
+  const mine = contextNote?.key === c.key && Date.now() - contextNote.at < 6000;
+  const host = rowValue("ui-range-host");
+  r.append(host, endMark(""));
+  void loadReactEntry().then(({ mountRangeField }) => mountRangeField(host, {
+    label: t("composer.context.label"), numLabel: t("composer.context.numLabel"), dataKey: "context",
+    min, max, ticks, value: c.value, defaultValue: c.defaultValue,
+    // 選んでいないとき: 委譲は「自動」、モデルの長さが分からない会話は「既定」（実行時に丸める）
+    emptyText: delegation ? t("composer.context.auto") : t("composer.context.unknownDefault"),
+    emptyHint: delegation ? t("composer.context.auto") : t("composer.context.unknownDefault"),
+    startValue: delegation ? 170_000 : undefined,
+    defaultMark: t("composer.context.defMark"),
+    message: (mine ? contextNote.text : "") || runningNote(c, formatTokens),
+    messages: {
+      invalid: (b) => t("composer.context.range", b),
+      clamped: (b) => t("composer.context.clamped", b),
+    },
+    onCommit: (v, info) => { contextNote = info?.note ? { key: c.key, text: info.note, at: Date.now() } : null; onPick(v); },
+  })).catch((e) => console.error("context row: React entry failed to mount", e)); // 入口が読めない環境（DOM の無い試験）でも、ほかの行を巻き込んで落とさない
   return r;
 }
 

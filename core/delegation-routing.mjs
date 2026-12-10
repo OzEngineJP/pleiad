@@ -9,6 +9,7 @@
 //   委譲先          … 段の候補を左から、使用量の枠で飛ばしながら選ぶ（route）。無ければ 1 つ上の段へ
 
 import { STALE_MS } from './delegation-usage.mjs';
+import { validContextLimit } from './compaction-settings.mjs';
 import { FOLDER, ownFields, ownMarks, scoped, viewAt, withoutScopedValue } from './settings-scope.mjs';
 // 思考の強さの語彙と合わせ方は画面と同じもの（web/delegation-effort.mjs）
 import { EFFORT_LEVELS, fitEffort } from '../web/delegation-effort.mjs';
@@ -222,7 +223,7 @@ export function normalizeSettings(raw, { strict = false } = {}) {
   const fail = (code, detail) => { if (strict) throw new RoutingSettingsError(code, detail); };
   const out = { enabled: DEFAULTS.enabled, judge: DEFAULTS.judge,
     levels: DEFAULTS.levels.map(l => ({ ...l })), kinds: DEFAULTS.kinds.map(k => ({ ...k })),
-    avoidPercent: DEFAULTS.avoidPercent, paceLimit: DEFAULTS.paceLimit, tiers: {}, table: {}, efforts: {} };
+    avoidPercent: DEFAULTS.avoidPercent, paceLimit: DEFAULTS.paceLimit, tiers: {}, table: {}, efforts: {}, contexts: {} };
   for (const key of Object.keys(src)) if (!Object.hasOwn(out, key) && !RETIRED_KEYS.includes(key)) fail('unknownKey', { key });
   if (src.enabled !== undefined) {
     if (typeof src.enabled === 'boolean') out.enabled = src.enabled; else fail('notBoolean', { key: 'enabled' });
@@ -295,11 +296,28 @@ export function normalizeSettings(raw, { strict = false } = {}) {
       out.efforts[level] = next;
     }
   }
+  // 候補ごとの自動圧縮の線（contexts[レベル][候補] = トークン数）。選んだ候補だけが入る（'*' も既定も無い。無ければ「自動」）
+  if (src.contexts !== undefined) {
+    if (!isPlain(src.contexts)) fail('notObject', { key: 'contexts' });
+    else for (const [level, row] of Object.entries(src.contexts)) {
+      if (!levelIds.has(level)) { fail('unknownLevel', { level }); continue; }
+      if (!isPlain(row) || Object.keys(row).length > 40) { fail('badContexts', { level }); continue; }
+      const next = {};
+      for (const [key, value] of Object.entries(row)) {
+        if (!parseCandidate(key)) { fail('badEffortKey', { level, key: key.slice(0, 80) }); continue; }
+        if (!validContextLimit(value)) { fail('badContext', { level, value: String(value).slice(0, 40) }); continue; }
+        next[key] = value;
+      }
+      out.contexts[level] = next;
+    }
+  }
   // 設定に無いレベル・種類は既定で補う（レベルの候補は空、種類の行は 中1つ上・高2つ上）
   for (const level of out.levels) {
     if (!Array.isArray(out.tiers[level.id])) out.tiers[level.id] = [...(DEFAULTS.tiers[level.id] ?? [])];
     if (!isPlain(out.efforts[level.id])) out.efforts[level.id] = { ...(DEFAULTS.efforts[level.id] ?? {}) };
+    if (!isPlain(out.contexts[level.id])) out.contexts[level.id] = {};
   }
+  for (const level of out.levels) for (const key of Object.keys(out.contexts[level.id])) if (!out.tiers[level.id].includes(key)) delete out.contexts[level.id][key];
   for (const kind of out.kinds) if (!Array.isArray(out.table[kind.id])) out.table[kind.id] = defaultTableRow(kind.id, out.levels);
   // レベルから外した候補の上書きは持ち越さない（外して入れ直した候補に前の上書きが付かない）
   for (const level of out.levels) for (const key of Object.keys(out.efforts[level.id])) if (key !== '*' && !out.tiers[level.id].includes(key)) delete out.efforts[level.id][key];
@@ -321,6 +339,19 @@ export function pruneEfforts(rawEfforts, settings) {
     const merged = { ...base, ...kept };
     const sameAsDefault = Object.keys(merged).length === Object.keys(base).length && Object.entries(base).every(([k, v]) => merged[k] === v);
     if (!sameAsDefault) out[level.id] = kept;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** 保存する delegationRouting の contexts から、レベルに無い候補と空の行を落とす。空になれば undefined */
+export function pruneContexts(rawContexts, settings) {
+  if (!isPlain(rawContexts)) return undefined;
+  const out = {};
+  for (const level of settings.levels) {
+    const row = rawContexts[level.id];
+    if (!isPlain(row)) continue;
+    const kept = Object.fromEntries(Object.entries(row).filter(([key, value]) => (settings.tiers[level.id] ?? []).includes(key) && validContextLimit(value)));
+    if (Object.keys(kept).length) out[level.id] = kept;
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -354,6 +385,8 @@ export function layerRouting(prefs, patch, layer, { check, manage } = {}) {
   // 段から外した候補の上書きは保存しない（外して入れ直したときに前の上書きが付かない）
   const efforts = pruneEfforts(own.efforts, settings);
   if (efforts) own.efforts = efforts; else delete own.efforts;
+  const contexts = pruneContexts(own.contexts, settings);
+  if (contexts) own.contexts = contexts; else delete own.contexts;
   for (const key of marks) if (!Object.hasOwn(own, key)) own[key] = null;
   return { own, settings };
 }
@@ -678,6 +711,12 @@ export function decideEffort({ settings, tier, candidate, capability }) {
   const effort = fitEffort(levels, wanted);
   if (!effort) return { send: '', effort: null, source: 'none' };   // 語彙の外の強さしか持たないモデルは、何も送らない
   return { send: effort, effort, source: own !== undefined ? 'override' : 'tier', tier, ...(effort !== wanted ? { asked: wanted } : {}) };
+}
+
+/** 子へ渡す自動圧縮の線（トークン数）。選んでいなければ null（子の線は今までどおり自動で決める） */
+export function contextLimitFor({ settings, tier, candidate }) {
+  const v = tier ? settings?.contexts?.[tier]?.[candidate] : null;
+  return validContextLimit(v) ? v : null;
 }
 
 /** 強さを引くレベル。やり直し（人が選んだ候補）は元のレベルにその候補があればそれ、無ければ候補が入っている最初のレベル、どこにも無ければ null */

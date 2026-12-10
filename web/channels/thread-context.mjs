@@ -2,7 +2,9 @@
 // 対象は、スレッドに bot が 1 体ならその会話、複数ならいま動いている（作業中・あなた待ち）bot、いなければいちばん最近返事をした bot の会話。
 // DOM を触らない純粋関数として切り出し、tests/unit/channels-thread-context.mjs が直接検証する。
 
-const LIVE_STATES = new Set(['working', 'waiting']);
+import { meterLine } from '../context-limit.mjs';
+
+const LIVE_STATES =new Set(['working', 'waiting']);
 
 function validUsage(usage) {
   return Boolean(usage && Number.isFinite(usage.usedTokens) && Number.isFinite(usage.windowTokens) && usage.windowTokens > 0);
@@ -138,6 +140,8 @@ export function createThreadContextStore() {
       const compactionAt = e?.hasCompactionAt ? (e.compactionAt ?? null) : (row?.compactionAt ?? null);
       return {
         usage,
+        limit: row?.contextLimit ?? null,
+        bot: Boolean(row?.bot),
         compactionAt,
         compactionPhase: e?.compactionPhase ?? null,
         rebuildPhase: e?.rebuildPhase ?? null,
@@ -153,6 +157,7 @@ export function createThreadContextStore() {
 export function buildThreadContextView({ target, context, narrow = false, t, compactNumber, compactTime }) {
   if (!target || !context) return { show: false };
   const { usage, compactionAt, compactionPhase } = context;
+  const line = usage ? meterLine({ limit: context.limit, windowTokens: usage.windowTokens, bot: context.bot }) : null;
   // 記録からの組み立て直しの間は、帯に待機文を出さない。動く印は会話の中の区切りの位置にだけ出す
   const show = Boolean(usage || compactionAt || compactionPhase);
   if (!show) return { show: false };
@@ -161,10 +166,10 @@ export function buildThreadContextView({ target, context, narrow = false, t, com
     : compactionPhase?.phase === 'failed' ? 'failed'
       : compactionAt ? 'scheduled' : null;
   const time = compactionAt ? compactTime(compactionAt) : '';
-  const amounts = usage ? {
-    rate: Math.round(100 * usage.usedTokens / usage.windowTokens),
+  const amounts = usage && line ? {
+    rate: Math.round(100 * usage.usedTokens / line),
     used: compactNumber(usage.usedTokens),
-    window: compactNumber(usage.windowTokens),
+    window: compactNumber(line),
   } : null;
   const showMeter = Boolean((usage || (narrow && phase === 'scheduled')) && !(narrow && (phase === 'running' || phase === 'failed')));
   const scheduled = phase === 'scheduled';

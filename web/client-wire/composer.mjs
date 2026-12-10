@@ -237,6 +237,7 @@ export function wireComposer() {
     get backends() { return app.state.backends; },
     get base() { return app.state.base; },
     get busy() { return app.state.busy; },
+    get contextWindow() { return app.state.contextWindow; },
     get current() { return app.sessionAccess.currentId(); },
     get cwd() { return app.state.cwd; }, set cwd(value) { app.state.cwd = value; },
     get draft() { return app.state.draft; },

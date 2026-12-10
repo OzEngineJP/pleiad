@@ -74,6 +74,17 @@ export default async function (t) {
     t.ok('未掲載モデルの明示した段を一覧で断らない', !withEffort.error && withEffortTask?.effort === 'future-effort', JSON.stringify(withEffort));
     await settle(withEffort.taskId);
 
+    // 窓の指定つきの名前（'opus[1m]' の [1m]・'[200k]'）は、指定を除いた名前の行と同じものとして扱う。一覧に無い名前は指定があっても注意する
+    const sized = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'smart[1m]', task: 'echo:G' });
+    t.ok('一覧の行に [1m] を付けた名前は「一覧に無い」注意を出さない', !sized.error && !sized.modelWarning, JSON.stringify(sized.modelWarning ?? sized));
+    await settle(sized.taskId);
+    const sizedLower = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'fast[200k]', task: 'echo:H' });
+    t.ok('[200k] の指定でも同じ', !sizedLower.error && !sizedLower.modelWarning, JSON.stringify(sizedLower.modelWarning ?? sizedLower));
+    await settle(sizedLower.taskId);
+    const sizedUnknown = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'no-such-model[1m]', task: 'echo:I' });
+    t.ok('一覧に無い名前は [1m] を付けても注意する', sizedUnknown.modelWarning?.code === 'model_not_in_list', JSON.stringify(sizedUnknown.modelWarning ?? sizedUnknown));
+    await settle(sizedUnknown.taskId);
+
     // 一覧そのものが読めていない（既定の行だけ）ときは、一覧に無いと決めつけず「確かめられなかった」という注意にする
     fss.writeFileSync(modelsFile, JSON.stringify({ normal: {}, refreshed: {} }));
     const unreadable = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'fake', model: 'uncharted-model', task: 'echo:F' });

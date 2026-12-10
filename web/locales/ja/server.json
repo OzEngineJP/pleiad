@@ -214,6 +214,7 @@
   "settings": {
     "modeUnavailable": "選択した承認モードは使用できません",
     "autoPickInvalid": "autoPick は true か false で指定してください",
+    "contextLimitInvalid": "コンテキスト（自動圧縮の線）は 70,000 トークン以上の整数か null で指定してください",
     "autoPickUnavailable": "エージェントとモデルの自動選択は、自分の会話だけで使えます（bot・委譲の子には使えません）",
     "endpointInvalid": "接続先の指定が不正です",
     "endpointNotRegistered": "選択した接続先は登録されていません",
