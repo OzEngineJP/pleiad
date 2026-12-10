@@ -264,7 +264,7 @@ export function createMainControls(ports) {
           // コンテキスト（自動圧縮の線）。選んだ値は会話の contextLimit（予約を通さない。web/context-limit.mjs）
           context: contextTarget({
             kind: "conversation", key: `conversation:${ports.current ?? "draft"}`, agent: ports.backends.find((b) => b.id === bid), models: modelsReady ? ports.models : {}, model: ports.model,
-            measured: ports.current ? ports.contextWindow?.windowTokens : null, loading: !modelsReady,
+            measured: ports.current ? ports.contextWindow?.windowTokens : null, known: endpointView(bid)?.row?.options?.contextTokens ?? null, loading: !modelsReady,
             value: choice.draft && Object.hasOwn(choice.draft, "contextLimit") ? choice.draft.contextLimit : choice.session?.contextLimit,
           }),
           accounts: ports.accountShown ? accountOptions(ports.usageSource.get(bid)?.quota) : null, account: ports.account,

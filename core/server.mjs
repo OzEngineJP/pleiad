@@ -98,7 +98,7 @@ import { createModelRejects } from './model-rejects.mjs';
 import { buildSendRow, buildPostRow, decideFire, sendArgs, decorateScheduled, addRecord, MAX_PER_SESSION, MAX_TOTAL } from './send-schedule.mjs';
 import { createCompactionScheduler, idleCompactionGuards } from './compaction-scheduler.mjs';
 import { normalizeCompactionSettings, compactionForSave, delegatedCompactPlan, botCompactPlan, validContextBase,
-  validContextLimit, effectiveContextLimit, contextLimitWindow, botRebuildTokens } from './compaction-settings.mjs';
+  validContextLimit, contextLimitWindow, botRebuildTokens } from './compaction-settings.mjs';
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
@@ -10194,8 +10194,11 @@ agentTasks = await createAgentTasks({
       }
       rejected[targetCandidate(next.target)] = getBackend(next.target.backend) ? 'model_unknown' : 'unavailable';
     }
+    const nextCandidate = candidateId(backend.id, model, account || null, endpoint || null);
     const { decided, effort } = await routedEffort({ settings, tier: next.tier ?? null,
-      candidate: candidateId(backend.id, model, account || null, endpoint || null), backend, model, cwd, endpoint });
+      candidate: nextCandidate, backend, model, cwd, endpoint });
+    // 次の候補に選んである自動圧縮の線（コンテキスト）。選んでいなければ null（前の候補の線を持ち越さない）
+    const nextLimit = contextLimitFor({ settings, tier: next.tier ?? effortTierFor({ settings, candidate: nextCandidate }), candidate: nextCandidate });
     const modes = backend.modes();
     const mode = continuing ? switchMode : modes[task.mode] ? task.mode : firstMode(modes);
     const label = accountKind(backend) && next.target.accountLabel && (next.target.account ?? null) === account ? { accountLabel: next.target.accountLabel } : {};
@@ -10213,14 +10216,18 @@ agentTasks = await createAgentTasks({
       attempts: [...(prev.attempts ?? []), attempt] };
     if (continuing) {
       if (failed.signal.aborted || sessionBusy(oldSessionId)) return null;
+      // 線（コンテキスト）は候補ごと。次の候補の線（無ければ null = 自動）を、ほかの設定と一緒に渡す（予約を通らず会話に直接書かれる）
+      const priorLimit = validContextLimit(child.contextLimit) ? child.contextLimit : null;
+      const restoreLimit = () => priorLimit === nextLimit ? null : reserveTurnSettings({ sessionId: oldSessionId, contextLimit: priorLimit }).catch(() => {});
       const reserved = await reserveTurnSettings({ sessionId: oldSessionId, backend: backend.id, model, effort, mode,
-        ...(accountKind(backend) ? { account } : {}), endpoint: endpoint || '', keepPrefs: true }, { delegated: true, limitSwitch: true });
-      if (!reserved) return null;
+        ...(accountKind(backend) ? { account } : {}), endpoint: endpoint || '', contextLimit: nextLimit, keepPrefs: true }, { delegated: true, limitSwitch: true }).catch(async e => { await restoreLimit(); throw e; });
+      if (!reserved) { await restoreLimit(); return null; }
       const rollback = async () => {
         const current = await store.get(oldSessionId);
         if (JSON.stringify(current.nextSettings) !== JSON.stringify(reserved)) return;
         await store.setSessionData(oldSessionId, 'nextSettings', null, { durable: true });
         emitGlobal({ type: 'nextSettings', sessionId: oldSessionId, nextSettings: null });
+        await restoreLimit();
       };
       return { sessionId: oldSessionId, backend: backend.id, model, effort, cwd, mode, routing, rollback };
     }
@@ -10232,6 +10239,8 @@ agentTasks = await createAgentTasks({
       await chromeProfiles?.inherit(owner, sessionId);
       await store.setMode(sessionId, mode); await store.setModel(sessionId, model);
       await store.setSessionData(sessionId, 'effort', effort);
+      // 次の候補の線（無ければ null。失敗した子の線は持ち越さない）
+      await store.setSessionData(sessionId, 'contextLimit', nextLimit, { durable: true });
       const previous = await store.get(oldSessionId).catch(() => null);
       await store.setSessionData(sessionId, 'delegation', { taskId: task.taskId, parentSessionId: owner, manager: 'ply',
         ...(previous?.delegation?.remote ? { remote: previous.delegation.remote } : {}) }, { durable: true });
@@ -11368,10 +11377,11 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : null;
   const tokens = line ? await modelContextTokens(backend, model, cwd, meta) : null;
   const chosen = line ? contextLimitWindow(line, tokens) : null;
-  // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける。選んだ線があれば、組み立て直しの線もそれに揃う
+  // bot は固定の部分を測らず、組み立て直しの閾値（minTokens）の上の安全網（botCompactPlan）を付ける。
+  // 線を選んだ bot の CLI の線は「選んだ線」そのもの（chosen）。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。
+  // 安全網の式（minTokens + 5 万）に通すと、7 万の床のせいで 70k・100k を選んでも 153k になる。自動圧縮が全体でオフなら付けないのは今までどおり
   if (!meta.delegation) {
-    if (meta.bot) return line ? (chosen ? botCompactPlan({ ...compactionSettings, minTokens: botRebuildTokens(compactionSettings, effectiveContextLimit(line, tokens)) })?.window ?? null : null)
-      : botCompactPlan(compactionSettings)?.window ?? null;
+    if (meta.bot) return line ? (compactionSettings.enabled ? chosen : null) : botCompactPlan(compactionSettings)?.window ?? null;
     return chosen;
   }
   turn.contextBaseKey = { cwd, model: model || '' };
@@ -11391,12 +11401,16 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
 }
 
 /**
- * いま使うモデルの長さ（トークン）。モデルの一覧の contextTokens（Claude の「… with 1M context」・[1m]）→ 前のターンで測った窓
+ * いま使うモデルの長さ（トークン）。互換の接続先に書いてある長さ（options.contextTokens）→ モデルの一覧の長さ
+ * （Claude は contextTokens〈「… with 1M context」・[1m]〉、Grok は contextWindowTokens）→ 前のターンで測った窓
  * （contextWindow.windowTokens）の順。分からなければ null（呼ぶ側は 40 万に丸める）
  */
 async function modelContextTokens(backend, model, cwd, meta) {
+  const declared = meta?.compatEndpoint ? (await endpointRow(meta.compatEndpoint).catch(() => null))?.options?.contextTokens : null;
+  if (Number.isInteger(declared) && declared > 0) return declared;
   const models = await backend.models(cwd, { passive: true }).catch(() => null);
-  const listed = models?.[model ?? '']?.contextTokens;
+  const entry = models?.[model ?? ''];
+  const listed = entry?.contextTokens ?? entry?.contextWindowTokens ?? (entry?.resolvesTo ? models?.[entry.resolvesTo]?.contextTokens ?? models?.[entry.resolvesTo]?.contextWindowTokens : undefined);
   if (Number.isInteger(listed) && listed > 0) return listed;
   const measured = meta?.contextWindow?.windowTokens;
   return Number.isInteger(measured) && measured > 0 ? measured : null;

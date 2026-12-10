@@ -10,10 +10,11 @@ export const CONTEXT_TICKS = [100_000, 200_000, 400_000];
 export const CONTEXT_UNKNOWN_CAP = 400_000;
 export const BOT_CONTEXT_DEFAULT = 200_000;
 
-/** モデルの一覧の contextTokens（Claude の 1M など）。既定の行（''）は、解決先のモデルの値を使う */
+/** モデルの一覧の長さ。Claude は contextTokens（1M など）、Grok は contextWindowTokens（_meta.totalContextTokens）で返す。既定の行（''）は、解決先のモデルの値を使う */
+export const listedTokens = (entry) => entry?.contextTokens ?? entry?.contextWindowTokens;
 export function modelContextTokens(models, model) {
   const entry = models?.[model ?? ""];
-  const n = entry?.contextTokens ?? models?.[entry?.resolvesTo]?.contextTokens;
+  const n = listedTokens(entry) ?? listedTokens(models?.[entry?.resolvesTo]);
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
@@ -22,13 +23,14 @@ export function modelContextTokens(models, model) {
  *   models?: object, model?: string, measured?: number|null, value?: number|null, loading?: boolean }} o
  *   key: どの会話・どの候補の行か（丸めた一言を別の行に出さないための印）
  *   measured: 前のターンで測った窓（一覧に長さが無いモデル。Codex は最初のターンの後に分かる）
+ *   known: 分かっているモデルの長さ（互換の接続先の options.contextTokens）。一覧・測った窓より先に使う
  * @returns {{ kind: string, managed: string|null, loading: boolean, modelTokens: number|null, value: number|null, defaultValue: number|null }}
  */
-export function contextTarget({ kind = "conversation", key = "", agent = null, models, model, measured = null, value = null, loading = false }) {
+export function contextTarget({ kind = "conversation", key = "", agent = null, models, model, measured = null, known = null, value = null, loading = false }) {
   const caps = agent?.capabilities;
   // 能力の印があって、線を受け取れないエージェント（Antigravity・OpenCode・Devin・Pleiad Agent）は、選べない行にする
   const managed = caps && !caps.autoCompactWindow ? agent?.label ?? agent?.id ?? "" : null;
-  const listed = modelContextTokens(models, model);
+  const listed = (Number.isInteger(known) && known > 0 ? known : null) ?? modelContextTokens(models, model);
   const modelTokens = listed ?? (Number.isInteger(measured) && measured > 0 ? measured : null);
   const defaultValue = kind === "bot" ? BOT_CONTEXT_DEFAULT : kind === "conversation" ? modelTokens : null;
   return { kind, key, managed, loading, modelTokens, value: Number.isInteger(value) && value > 0 ? value : null, defaultValue };

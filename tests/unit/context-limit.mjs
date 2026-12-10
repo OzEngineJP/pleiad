@@ -4,7 +4,8 @@
 //   - core/bots/routing.mjs・core/delegation-routing.mjs: 候補ごとの線（contexts）の丸め・引き継ぎ
 //   - web/context-limit.mjs: 行に渡す形（既定・自動で管理・長さ不明）とメーターの分母
 import { AUTO_COMPACT_WINDOW_ENV, BOT_CONTEXT_LIMIT_DEFAULT, CONTEXT_LIMIT_MIN, CONTEXT_LIMIT_UNKNOWN_CAP,
-  botContextLimit, botRebuildTokens, contextLimitWindow, effectiveContextLimit, validContextLimit } from '../../core/compaction-settings.mjs';
+  botContextLimit, botCompactPlan, botRebuildTokens, contextLimitWindow, delegatedCompactPlan, delegatedCompactThreshold, delegatedCompactWindow,
+  effectiveContextLimit, validContextLimit } from '../../core/compaction-settings.mjs';
 import { contextTokensOf, tokensFromSize } from '../../core/backends/claude-models.mjs';
 import { botCandidateContext, validateBotRouting } from '../../core/bots/routing.mjs';
 import { contextLimitFor, pruneContexts } from '../../core/delegation-routing.mjs';
@@ -22,12 +23,16 @@ export default async function (t) {
   t.ok('モデルの長さが分からなければ 40 万に丸める', effectiveContextLimit(900_000, null) === CONTEXT_LIMIT_UNKNOWN_CAP && effectiveContextLimit(300_000, null) === 300_000);
 
   // ---- Claude の窓 ----
-  t.ok('Claude の窓 = 線 + 33,000（CLI の閾値は窓 − 33,000）', contextLimitWindow(200_000, 1_000_000, {}) === '233000' && contextLimitWindow(500_001, 1_000_000, {}) === '533001',
+  t.ok('Claude の窓 = 線 + 33,000（CLI の閾値は窓 − 33,000）', contextLimitWindow(200_000, 1_000_000, {}) === 233_000 && contextLimitWindow(500_001, 1_000_000, {}) === 533_001,
     String(contextLimitWindow(200_000, 1_000_000, {})));
+  t.ok('窓は数（Grok の Number.isFinite の守りを通る。Claude は env に入れるとき String() する）', typeof contextLimitWindow(200_000, 1_000_000, {}) === 'number'
+    && typeof delegatedCompactWindow(170_000, {}) === 'number' && typeof delegatedCompactPlan({ delegatedHeadroom: 100_000 }, { tokens: 80_000 }, {})?.window === 'number'
+    && typeof botCompactPlan({ enabled: true, minTokens: 150_000 }, {})?.window === 'number');
+  t.ok('選んだ線は Codex の閾値にそのまま戻る（窓 − 33,000）', [70_000, 123_457, 300_000, 900_000].every(line => delegatedCompactThreshold(contextLimitWindow(line, 1_000_000, {})) === line));
   t.ok('線がモデルの長さ以上なら渡さない（CLI の既定のままで足りる）', contextLimitWindow(1_000_000, 1_000_000, {}) === null && contextLimitWindow(900_000, 200_000, {}) === null);
   t.ok('選んでいなければ渡さない', contextLimitWindow(null, 1_000_000, {}) === null);
   t.ok('利用者が環境変数に同名を置いていれば渡さない', contextLimitWindow(200_000, 1_000_000, { [AUTO_COMPACT_WINDOW_ENV]: '150000' }) === null);
-  t.ok('下限の線でも CLI の窓の下限（10 万）に収まる', Number(contextLimitWindow(CONTEXT_LIMIT_MIN, 1_000_000, {})) >= 100_000, String(contextLimitWindow(CONTEXT_LIMIT_MIN, 1_000_000, {})));
+  t.ok('下限の線でも CLI の窓の下限（10 万）に収まる', contextLimitWindow(CONTEXT_LIMIT_MIN, 1_000_000, {}) >= 100_000, String(contextLimitWindow(CONTEXT_LIMIT_MIN, 1_000_000, {})));
 
   // ---- bot ----
   t.ok('bot の既定の線は 20 万', BOT_CONTEXT_LIMIT_DEFAULT === 200_000 && botContextLimit(undefined) === 200_000 && botContextLimit(300_000) === 300_000 && botContextLimit(1) === 200_000);
@@ -85,5 +90,25 @@ export default async function (t) {
   t.ok('選んでいなければ、会話はモデルの長さ・bot は 20 万', meterLine({ windowTokens: 1_000_000 }) === 1_000_000 && meterLine({ windowTokens: 1_000_000, bot: true }) === 200_000);
   t.ok('選んだ線がモデルの長さより長ければ、モデルの長さ（実際に動く長さ）', meterLine({ limit: 900_000, windowTokens: 200_000 }) === 200_000 && meterLine({ windowTokens: 100_000, bot: true }) === 100_000);
   t.ok('モデルの長さが分からなければ線をそのまま。どちらも無ければ null', meterLine({ limit: 300_000 }) === 300_000 && meterLine({ bot: true }) === 200_000 && meterLine({}) === null);
+  // モデルを変えて、保存してある線が新しいモデルの長さを超えたとき: 走らせる値もメーターも、新しいモデルの長さに揃う
+  {
+    const saved = 900_000, shorter = 200_000;
+    t.ok('保存した線が新しいモデルの長さを超えたら、実行値もメーターもモデルの長さ（CLI の既定のままで足りるので窓は渡さない）',
+      effectiveContextLimit(saved, shorter) === shorter && contextLimitWindow(saved, shorter, {}) === null && meterLine({ limit: saved, windowTokens: shorter }) === shorter
+      && contextTarget({ models: { m: { contextTokens: shorter } }, model: 'm', value: saved }).modelTokens === shorter);
+    t.ok('長さの分かるモデルへ戻れば、保存した線は（長さに収まる分は）そのまま効く', effectiveContextLimit(150_000, shorter) === 150_000 && contextLimitWindow(150_000, shorter, {}) === 183_000);
+  }
+
+  // ---- モデルの長さの読み取り（Grok・互換の接続先） ----
+  const grokModels = { '': { resolvesTo: 'grok-x', contextWindowTokens: 256_000 }, 'grok-x': { contextWindowTokens: 256_000 }, 'grok-y': { contextWindowTokens: null } };
+  t.ok('Grok の一覧の contextWindowTokens も読む（contextTokens が無いとき）。既定の行もそのまま・解決先からも読める',
+    modelContextTokens(grokModels, 'grok-x') === 256_000 && modelContextTokens(grokModels, '') === 256_000 && modelContextTokens(grokModels, 'grok-y') === null
+    && modelContextTokens({ '': { resolvesTo: 'grok-x' }, 'grok-x': { contextWindowTokens: 131_072 } }, '') === 131_072);
+  t.ok('両方あれば contextTokens が先', modelContextTokens({ a: { contextTokens: 1_000_000, contextWindowTokens: 200_000 } }, 'a') === 1_000_000);
+  const declared = contextTarget({ models, model: 'opus', known: 64_000 });
+  t.ok('互換の接続先に書いてある長さ（known）は、一覧・測った窓より先に使う', declared.modelTokens === 64_000 && declared.defaultValue === 64_000
+    &&contextTarget({ models, model: 'sonnet', measured: 272_000, known: 128_000 }).modelTokens === 128_000
+    && contextTarget({ models, model: 'opus', known: 0 }).modelTokens === 1_000_000 && contextTarget({ models, model: 'sonnet', known: null }).modelTokens === null,
+    JSON.stringify(declared));
   t.ok('壊れた線は無視する', meterLine({ limit: 0, windowTokens: 200_000 }) === 200_000 && meterLine({ limit: 1.5, windowTokens: 200_000 }) === 200_000);
 }

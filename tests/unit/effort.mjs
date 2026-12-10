@@ -79,5 +79,12 @@ export default async function(t) {
     await client.cmd('setTurnSettings', { sessionId, contextLimit: null });
     assert.equal((await get()).contextLimit ?? null, null);
     t.ok('自動圧縮の線を会話に保ち、null で未選択へ戻す', true);
+    // 分岐（fork。inheritSettings を通る）は、選んでいる線も引き継ぐ。選んでいなければ持たない
+    const beforeBranch = await client.cmd('fork', { sessionId });
+    assert.equal((await client.cmd('listSessions')).find(s => s.id === beforeBranch.sessionId).contextLimit ?? null, null);
+    await client.cmd('setTurnSettings', { sessionId, contextLimit: 123_457 });
+    const branched = await client.cmd('fork', { sessionId });
+    assert.equal((await client.cmd('listSessions')).find(s => s.id === branched.sessionId).contextLimit, 123_457);
+    t.ok('分岐しても自動圧縮の線が残る（選んでいなければ持たない）', true);
   } finally { client?.close(); await server?.stop(); await fs.rm(dataDir, { recursive: true, force: true }); }
 }

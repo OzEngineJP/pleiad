@@ -84,6 +84,7 @@ export function createWorkControls(h) {
     const models = vocab?.models ?? {};
     const modes = vocab?.modes ?? {};
     // 委譲で worktree を割り当てられた子は、作業場所を「元の場所 ⑂ worktree」で読み取りだけ出す（戻す・替えるは出さない）
+    const endpoint = s.backend ? h.endpointView(s.backend, s.endpoint) : null;
     const wt = h.item(childId)?.worktree;
     const split = wt?.origin ? { origin: wt.origin, branch: wt.branch ?? '', path: wt.path ?? '' } : null;
     return {
@@ -93,9 +94,9 @@ export function createWorkControls(h) {
       models, modelsPending: !vocab, model: s.model,
       efforts, effortsPending: !ready, effort: s.effort, effortDisabled: !ready || Object.keys(efforts).length <= 1,
       context: contextTarget({ kind: 'conversation', key: `work:${childId}`, agent: h.backends().find((b) => b.id === s.backend), models, model: s.model,
-        measured: h.measured?.(childId) ?? null, value: s.contextLimit, loading: !vocab }),
+        measured: h.measured?.(childId) ?? null, known: endpoint?.row?.options?.contextTokens ?? null, value: s.contextLimit, loading: !vocab }),
       accounts: s.backend ? h.accounts(s.backend, s.account, s.model || models['']?.resolvesTo) : null, account: s.account,
-      endpoint: s.backend ? h.endpointView(s.backend, s.endpoint) : null,
+      endpoint,
       modes, modesPending: !vocab, mode: s.mode || (Object.keys(modes)[0] ?? ''),
       // 子のエージェントは決まっている。面の頭にはロゴと名前だけを出す（Channels のスレッドの面と同じ）
       destination: { sent: true, bot: null, backendLabel: h.labelOf },

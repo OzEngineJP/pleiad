@@ -670,7 +670,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       const catalogPending = loading && !catalogKnown(backend, account);
       const agent = agentOf(backend);
       const context = contextTarget({ kind: contextKind, key: `${contextKind}:${tier}:${adding ? 'new' : id}`, agent: agent ? { ...agent, label: labelOf(backend) } : null, models: current, model,
-        value: adding ? draftContext : contextsOf(getData().settings)[tier]?.[id], loading: catalogPending });
+        known: epRow?.options?.contextTokens ?? null, value: adding ? draftContext : contextsOf(getData().settings)[tier]?.[id], loading: catalogPending });
       renderModel({ pop, explicitModels: true, allowDefault, blocked, quietWait: true,
         target: { backend, backendSwitchable: true, backends: backendIds().map(b => ({ id: b, label: labelOf(b) })),
           backendUsage: b => usage(b, undefined, model), backendHasAccounts: b => Boolean(accountsOf(b)),

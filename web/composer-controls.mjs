@@ -999,7 +999,7 @@ function contextRow(d, onPick) {
       clamped: (b) => t("composer.context.clamped", b),
     },
     onCommit: (v, info) => { contextNote = info?.note ? { key: c.key, text: info.note, at: Date.now() } : null; onPick(v); },
-  }));
+  })).catch((e) => console.error("context row: React entry failed to mount", e)); // 入口が読めない環境（DOM の無い試験）でも、ほかの行を巻き込んで落とさない
   return r;
 }
 

@@ -66,7 +66,9 @@ export function compactionForSave(raw, settings) {
 }
 
 /**
- * 閾値 threshold の委譲の子の Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（文字列）。付けないときは null。
+ * 閾値 threshold の委譲の子の Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（トークン数の整数）。付けないときは null。
+ * 数値で持つ（runArgs.autoCompactWindow は Claude が env に入れるとき String() し、Codex は閾値へ、Grok は割合へ換算する。
+ * 文字列だと Grok の Number.isFinite の守りで弾かれる）。
  * 閾値が無い（0 以下）、または利用者が process.env に同名を置いている（そちらを優先）なら付けない。
  * 閾値は 70000 以上に上げ、窓は 10 万〜100 万に丸める
  */
@@ -74,7 +76,7 @@ export function delegatedCompactWindow(threshold, env = process.env) {
   if (!Number.isInteger(threshold) || threshold <= 0) return null;
   if (env?.[AUTO_COMPACT_WINDOW_ENV] != null && String(env[AUTO_COMPACT_WINDOW_ENV]).trim() !== '') return null;
   const tokens = Math.max(threshold, DELEGATED_TOKENS_MIN);
-  return String(Math.min(Math.max(tokens + AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN), AUTO_COMPACT_WINDOW_MAX));
+  return Math.min(Math.max(tokens + AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN), AUTO_COMPACT_WINDOW_MAX);
 }
 
 /** runArgs.autoCompactWindow（Claude の窓 W）から、閾値を直接受ける CLI（Codex の model_auto_compact_token_limit）に渡すトークン数を戻す */
@@ -116,7 +118,7 @@ export function effectiveContextLimit(line, modelTokens = null) {
 }
 
 /**
- * 選んだ線を、Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（文字列）にする。付けないときは null。
+ * 選んだ線を、Claude の CLI に渡す CLAUDE_CODE_AUTO_COMPACT_WINDOW の値（トークン数の整数）にする。付けないときは null。
  * 線 + 33000 を窓にする（CLI の閾値は窓 − 33000）。選んでいない・利用者が process.env に同名を置いている・
  * 線がモデルの長さ以上（CLI の既定のままで足りる）なら付けない。窓は CLI の範囲（10 万〜100 万）に丸める
  */
@@ -140,13 +142,14 @@ export function botRebuildTokens(settings, line) {
  * bot の Claude のこのターンの自動圧縮の窓（CLAUDE_CODE_AUTO_COMPACT_WINDOW の値）。付けないときは null。
  * 閾値は固定の部分に依らず minTokens + BOT_COMPACT_MARGIN。自動圧縮が全体でオフ（enabled: false）なら付けない。
  * 組み立て直しの設定に依らず効く（OFF の人の bot も、ターンの途中で育ちすぎたら圧縮する）。
- * 線を選んでいる bot は組み立て直しの線を「選んだ線 − 5 万」にする（botRebuildTokens）ので、settings.minTokens をそれに替えて呼べば同じ式で線に揃う
+ * 線を選んでいる bot はこの式を使わない。CLI の線は選んだ線そのもの（contextLimitWindow）で、「選んだ線 − 5 万」にするのは組み立て直しの線（botRebuildTokens）だけ
+ * （7 万の床で組み立て直しの線を持ち上げると、70k・100k を選んだときの CLI の線が 103k・133k でなく 153k になる）
  */
 export function botCompactPlan(settings, env = process.env) {
   if (!settings?.enabled || !Number.isInteger(settings.minTokens)) return null;
   const threshold = Math.max(settings.minTokens + BOT_COMPACT_MARGIN, DELEGATED_TOKENS_MIN);
   const window = delegatedCompactWindow(threshold, env);
-  return window ? { threshold: Number(window) - AUTO_COMPACT_WINDOW_MARGIN, window } : null;
+  return window ? { threshold: window - AUTO_COMPACT_WINDOW_MARGIN, window } : null;
 }
 
 /** 固定の部分として使ってよい値（最初のリクエストの文脈のトークン数） */
@@ -164,5 +167,5 @@ export function delegatedCompactPlan(settings, base, env = process.env) {
   const tokens = known ? base.tokens : DEFAULT_CONTEXT_BASE;
   const window = delegatedCompactWindow(tokens + headroom, env);
   if (!window) return null;
-  return { threshold: Number(window) - AUTO_COMPACT_WINDOW_MARGIN, base: tokens, source: known ? base.source ?? 'recent' : 'default', headroom, window };
+  return { threshold: window - AUTO_COMPACT_WINDOW_MARGIN, base: tokens, source: known ? base.source ?? 'recent' : 'default', headroom, window };
 }

@@ -640,6 +640,8 @@ export async function inheritSettings(sourceId, childId) {
       // 会話の言語（エージェントに渡す文の言語。core/server.mjs）。分岐・切り替えた先も同じ言語で続ける（履歴と同じ言語のまま）
       agentLocale: source.agentLocale || undefined,
       contextSession: structuredClone(source.contextSession ?? null),
+      // 自動圧縮の線（コンテキスト）。選んでいれば、分岐した先も同じ線で続ける
+      contextLimit: Number.isInteger(source.contextLimit) ? source.contextLimit : undefined,
       // エージェントとモデルを自動で選ぶ設定。分岐した先も同じ設定で続ける（選んだ結果は引き継ぎ、次のターンで確かめ直す）
       autoPick: source.autoPick ? structuredClone(source.autoPick) : undefined,
     });

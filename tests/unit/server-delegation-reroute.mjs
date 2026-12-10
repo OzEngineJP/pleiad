@@ -34,7 +34,7 @@ export default async function (t) {
   const server = await startServer({ dataDir: scratch, env: {
     PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
     PLEIAD_FAKE_GATE_DIR: gateDir, PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0',
-    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,claude-opus-5-5-high,gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high',
+    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,claude-opus-5-5-high,gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high,gemini-3.8-linea-high,gemini-3.8-lineb-high',
     PLEIAD_ROUTING_USAGE: 'on' } });
   // 承認カード（子の承認の中継・親より強い子の引き上げの確認）が出たら許して進める。引き上げは server-agent-tasks・server-delegation-settings が数える
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
@@ -379,6 +379,39 @@ export default async function (t) {
     const pinnedRefusedRow = await settle(pinnedRefused.data.taskId);
     t.ok('固定の委譲でモデルを断られても、作り直さず同じ子の会話で失敗になる', pinnedRefusedRow?.status === 'failed' && pinnedRefusedRow.sessionId === pinnedRefused.data.sessionId
       && !(pinnedRefusedRow.routing?.attempts ?? []).length, JSON.stringify({ s: pinnedRefusedRow?.status, at: pinnedRefusedRow?.routing?.attempts }));
+
+    // ---- 自動圧縮の線（コンテキスト）は候補ごと。任せ直しで次の候補へ移ったら、子の会話の線もその候補の値に替わる（選んでいなければ null に戻す）
+    const lineOf = async id => (await c.cmd('listSessions')).find(s => s.id === id)?.contextLimit ?? null;
+    const setLines = async (t1, contexts) => c.cmd('setDelegationRouting', { settings: { table: { trivial: ['t1', 't1', 't1'] }, tiers: { t1 }, contexts: { t1: contexts } } });
+    // 上限で同じ子の会話を次の候補で続ける: A（線なし）→ B（12 万）
+    await setLines(['antigravity:gemini-3.8-linea-high', 'fake:fast'], { 'fake:fast': 120_000 });
+    const noToLine = await delegate(sid, { kind: 'trivial', task: 'limit-no-reply' });
+    t.ok('（準備）最初の候補 A（agy・線なし）の子は線を持たずに始まる', noToLine.data?.routing?.target?.model === 'gemini-3.8-linea-high', noToLine.text.slice(0, 200));
+    const noToLineRow = await settle(noToLine.data.taskId);
+    t.ok('継続: A（線なし）→ B（12 万）。同じ子の会話の線が B の 12 万に替わる', noToLineRow?.status === 'completed' && noToLineRow.model === 'fast'
+      && noToLineRow.sessionId === noToLine.data.sessionId && await lineOf(noToLine.data.sessionId) === 120_000,
+      JSON.stringify({ s: noToLineRow?.status, m: noToLineRow?.model, line: await lineOf(noToLine.data.sessionId) }));
+    // 継続: A（12 万）→ B（線なし）
+    await setLines(['antigravity:gemini-3.8-lineb-high', 'fake:fast'], { 'antigravity:gemini-3.8-lineb-high': 120_000 });
+    const toNoLine = await delegate(sid, { kind: 'trivial', task: 'limit-no-reply' });
+    t.ok('（準備）最初の候補 A（agy・12 万）の子は 12 万で始まる', toNoLine.data?.routing?.target?.model === 'gemini-3.8-lineb-high', toNoLine.text.slice(0, 200));
+    const toNoLineRow = await settle(toNoLine.data.taskId);
+    t.ok('継続: A（12 万）→ B（線なし）。同じ子の会話の線が外れる（A の 12 万を持ち越さない）', toNoLineRow?.status === 'completed' && toNoLineRow.model === 'fast'
+      && toNoLineRow.sessionId === toNoLine.data.sessionId && await lineOf(toNoLine.data.sessionId) === null,
+      JSON.stringify({ s: toNoLineRow?.status, m: toNoLineRow?.model, line: await lineOf(toNoLine.data.sessionId) }));
+    // 新しい子へ作り直す（最初のターンでモデルを断られる）: A（線なし）→ B（12 万）と A（12 万）→ B（線なし）
+    await setLines(['fake:rejected-a', 'fake:fast'], { 'fake:fast': 120_000 });
+    const newToLine = await delegate(sid, { kind: 'trivial', task: 'echo:new-child-line' });
+    const newToLineRow = await settle(newToLine.data.taskId);
+    t.ok('新しい子: A（線なし）→ B（12 万）。作り直した子は B の 12 万を持つ', newToLineRow?.status === 'completed' && newToLineRow.model === 'fast'
+      && newToLineRow.sessionId !== newToLine.data.sessionId && await lineOf(newToLineRow.sessionId) === 120_000,
+      JSON.stringify({ s: newToLineRow?.status, line: newToLineRow ? await lineOf(newToLineRow.sessionId) : undefined }));
+    await setLines(['fake:rejected-a', 'fake:fast'], { 'fake:rejected-a': 120_000 });
+    const newFromLine = await delegate(sid, { kind: 'trivial', task: 'echo:new-child-no-line' });
+    const newFromLineRow = await settle(newFromLine.data.taskId);
+    t.ok('新しい子: A（12 万）→ B（線なし）。作り直した子は A の 12 万を持たない', newFromLineRow?.status === 'completed' && newFromLineRow.model === 'fast'
+      && newFromLineRow.sessionId !== newFromLine.data.sessionId && await lineOf(newFromLineRow.sessionId) === null,
+      JSON.stringify({ s: newFromLineRow?.status, line: newFromLineRow ? await lineOf(newFromLineRow.sessionId) : undefined }));
 
     // 後片付け: 走っている子を止める
     for (const task of await c.cmd('agentTasks')) if (['queued', 'running'].includes(task.status)) await c.cmd('cancelAgentTask', { taskId: task.taskId }).catch(() => {});
