@@ -145,6 +145,14 @@ export default async function (t) {
       await endOf(idle, y, from);
       await sleep(50);
       t.ok("loadSession の空の watch の後も、本文の流れは届かない", deltas(idle, from, y) === 0, String(deltas(idle, from, y)));
+
+      // null の watchSession は宣言の取り下げ（見張りを外す）。宣言していない接続と同じく、全部の会話の流れが届く形に戻る
+      await idle.cmd("watchSession", { sessionId: null });
+      from = idle.mark();
+      await runner.cmd("runTurn", { ...turn, prompt: "echo:取り下げた後の返答", sessionId: y });
+      await endOf(idle, y, from);
+      await sleep(50);
+      t.ok("null で宣言を取り下げると、本文の流れがまた届く", deltas(idle, from, y) > 0, String(deltas(idle, from, y)));
     } finally { idle.close(); }
 
     // ---- 一覧の使い回し: 変えた直後の一覧に載る ----

@@ -13,8 +13,22 @@ import { app } from '../client-app.mjs';
 // 中断の返事を失った後の読み直しが、口の返事待ちのまま残らない上限
 const RUNNING_REREAD_TIMEOUT_MS = 10_000;
 
+/**
+ * つないだ直後に、その口で開いている会話（main の枠）を宣言する。そのホストの会話を開いていなければ空（''）で宣言し、
+ * 全部の会話の流れ（文字の書きかけ）を受けないようにする（core/server.mjs の watchDeclared）。会話を開けば loadSession の watch が上書きする
+ */
+function declareMainWatch(hostId, send) {
+  const router = app.hostRouter;
+  const sessionId = router ? (router.matchesCurrent(hostId, router.currentSessionId) ? router.currentSessionId : '') : app.state?.current || '';
+  send('watchSession', { sessionId }).catch(() => {});
+}
+
 export function wireHosts({ protocolVersion }) {
   app.localRequestHost = app.requestHost;
+  // 手元の口の ready。入口（web/client.mjs の onHostMessage）より先に購読するので、起動の会話の読み込み（loadSession の watch）より前に届く
+  app.transport.subscribe?.(frame => {
+    if (frame.kind === 'ready' && frame.protocolVersion === protocolVersion) declareMainWatch('local', (command, args) => app.transport.request(command, args));
+  });
   const canSendToRemoteHost = hostId => (command, args) => app.approvals.isReady(hostId)
     || command !== 'resolvePermission' && (command !== 'invoke' || args.op !== 'secrets.answerRequest');
   const desktopHostBridge = window.plyDesktop?.hostConnections ? {
@@ -39,11 +53,7 @@ export function wireHosts({ protocolVersion }) {
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
-          // 開いている会話（main の枠）を宣言する。このホストの会話を開いていなければ空で宣言し、
-          // 全部の会話の流れ（文字の書きかけ）を受けないようにする（core/server.mjs の watchDeclared）
-          const router = app.hostRouter;
-          const watched = router?.matchesCurrent(hostId, router.currentSessionId) ? router.currentSessionId : '';
-          connection.command('watchSession', { sessionId: watched }).catch(() => {});
+          declareMainWatch(hostId, (command, args) => connection.command(command, args));
         } else if (state !== 'ready' && prevState === 'ready') {
           app.approvals?.disconnectHost?.(hostId);
         }

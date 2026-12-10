@@ -4609,7 +4609,7 @@ function giveUp() {
 // 今までどおり全部届くので、modal の枠だけを宣言しても絞りは変わらない（後から main を宣言した時点で modal の枠も効き始める）
 // main を空で宣言した接続（会話を開いていない画面・開いている会話が別のホストの口。watchDeclared）は「どの会話も見ていない」として絞る。
 // 空の宣言は前は「宣言なし」と同じ扱いで全部の流れが届き、一覧だけの画面にも 1 回の返事で約 1,000 件・135 KB が流れていた。
-// 宣言を送らない古い画面には、今までどおり全部届く
+// 宣言を送らない古い画面には、今までどおり全部届く。sessionId を null で送ると宣言を取り下げ、全部届く形に戻る（見張りを外す）
 // 3 つ目の枠 thread: スレッドの画面が開いているスレッド（{ channelId, threadId }。会話の id ではない）。
 // そのスレッドに書いている途中の bot の会話の書きかけ（THREAD_STREAM_EVENTS）だけを、この枠の接続へ足して送る（保存は今のまま）。
 // 枠を宣言していない接続への配信は変わらない（中継のスマホも、スレッドを開いた接続だけが増える）。
@@ -4620,10 +4620,15 @@ const watchDeclared = new WeakSet();   // main の枠を一度でも宣言した
 const WATCH_EXEMPT = new Set(["turnEnd"]);
 // thread の枠へは、書きかけの流れ（THREAD_STREAM_EVENTS）のほかに、そのスレッドの bot の会話の圧縮・組み立て直しの出来事も届ける（入力欄の文脈メーター。読むだけ。使用量はターンの終わりの会話の一覧の更新で読む）。ほかの会話の分は増えない
 const THREAD_SLOT_EVENTS = new Set([...THREAD_STREAM_EVENTS, "compaction", "contextRebuild"]);
-/** slot: 'modal' なら modal の枠、それ以外は main の枠。sessionId が空ならその枠を外す */
+/**
+ * slot: 'modal' なら modal の枠、それ以外は main の枠。sessionId が空ならその枠を外す。
+ * main の枠は、文字（空の '' も含む）なら宣言、null・省略なら宣言そのものを取り下げる（宣言しない接続と同じく全部届く。前の版の「見張りを外す」と同じ）
+ */
 function setWatch(ws, slot, sessionId) {
   const map = slot === "modal" ? watchingModal : watching;
-  if (map === watching) watchDeclared.add(ws);
+  if (map === watching) {
+    if (typeof sessionId === "string") watchDeclared.add(ws); else watchDeclared.delete(ws);
+  }
   if (typeof sessionId === "string" && sessionId) map.set(ws, sessionId); else map.delete(ws);
 }
 /** thread の枠: channelId と threadId の両方が文字のときだけ登録し、足りなければ外す。登録できたら true */
@@ -14854,7 +14859,8 @@ wss.on("connection", (ws, req) => {
           // watch: この接続がいま開いている会話（sendTo の watching）。読み出しを待つ前に決める。
           // 以後の流れはこの会話の分だけが届き、読み出しの間に来た分は streamCursor で重複を除く
           if (msg.args?.watch) {
-            setWatch(ws, "main", sessionId);
+            // 会話の無い読み込み（新しい会話の空の画面）は「どの会話も見ていない」の宣言（取り下げではない）
+            setWatch(ws, "main", typeof sessionId === "string" ? sessionId : "");
             if (!browserScope || browserRemote) browserUnifyWs.snapshot(ws, sessionId);
           }
           if (!sessionId) return reply(true, { messages: [], presents: [] });
